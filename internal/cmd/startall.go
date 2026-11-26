@@ -231,7 +231,7 @@ func runStartAll(ctx *Context, _ []string) error {
 	runProjectStores(serviceCtx, projects)
 
 	// Use serviceCtx so auth initialization can respond to termination signals
-	server, err := newServer(serviceCtx, resourceService, stores, serverOpts...)
+	server, err := newServer(serviceCtx, resourceService, stores, projects, serverOpts...)
 	if err != nil {
 		return fmt.Errorf("failed to initialize server: %w", err)
 	}
