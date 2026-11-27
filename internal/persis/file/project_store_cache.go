@@ -21,8 +21,9 @@ import (
 //
 //	registry drops P, or marks  -> release P's stores, withdraw the release
 //	  it deleting                  of each project no longer marked deleting,
-//	                               tell subscribers, then record every
-//	                               project marked deleting as released
+//	                               tell subscribers, then record the delete
+//	                               mark of every project marked deleting as
+//	                               released
 //	registry gains P            -> after the withdrawal, open P's stores
 //
 // Stores that fail to open are opened again after a wait that grows from
@@ -42,8 +43,8 @@ type ProjectStoreCache struct {
 	// it has been read. mu guards them.
 	listed []project.Project
 	read   bool
-	// released is the last set of IDs recorded, and unrecorded reports that
-	// a later record failed. changeMu guards them.
+	// released is the last set of marks recorded, and unrecorded reports
+	// that a later record failed. changeMu guards them.
 	released   []string
 	unrecorded bool
 	// onChange is called after each change the cache follows.
@@ -212,13 +213,13 @@ func (c *ProjectStoreCache) Projects() ([]project.Project, bool) {
 }
 
 // follow opens and releases stores to match projects, the registry's
-// content. It returns the projects marked deleting, and whether stores
-// failed to open.
+// content. It returns the delete marks of the projects marked deleting, and
+// whether stores failed to open.
 func (c *ProjectStoreCache) follow(ctx context.Context, projects []project.Project) (deleting []string, failed bool) {
 	live := make(map[string]bool, len(projects))
 	for _, p := range projects {
 		if p.Deleting {
-			deleting = append(deleting, p.ID)
+			deleting = append(deleting, p.DeleteMark)
 		} else {
 			live[p.ID] = true
 		}
@@ -265,29 +266,29 @@ func (c *ProjectStoreCache) follow(ctx context.Context, projects []project.Proje
 	return deleting, failed
 }
 
-// stillDeleting returns the IDs of recorded that deleting still holds.
+// stillDeleting returns the marks of recorded that deleting still holds.
 func stillDeleting(recorded, deleting []string) []string {
-	var ids []string
-	for _, id := range recorded {
-		if slices.Contains(deleting, id) {
-			ids = append(ids, id)
+	var marks []string
+	for _, mark := range recorded {
+		if slices.Contains(deleting, mark) {
+			marks = append(marks, mark)
 		}
 	}
-	return ids
+	return marks
 }
 
-// recordReleased records ids once the cache holds none of their stores,
-// unless they are the IDs recorded last. After a failed record, the next
-// change records its IDs whatever they are.
-func (c *ProjectStoreCache) recordReleased(ctx context.Context, ids []string) {
-	slices.Sort(ids)
-	if !c.unrecorded && slices.Equal(ids, c.released) {
+// recordReleased records marks, the delete marks of projects whose stores
+// the cache holds none of, unless they are the marks recorded last. After a
+// failed record, the next change records its marks whatever they are.
+func (c *ProjectStoreCache) recordReleased(ctx context.Context, marks []string) {
+	slices.Sort(marks)
+	if !c.unrecorded && slices.Equal(marks, c.released) {
 		return
 	}
-	if err := c.releases.SetReleasedProjects(ctx, ids); err != nil {
+	if err := c.releases.SetReleasedProjects(ctx, marks); err != nil {
 		c.unrecorded = true
 		logger.Warn(ctx, "Failed to record released projects", tag.Error(err))
 		return
 	}
-	c.released, c.unrecorded = ids, false
+	c.released, c.unrecorded = marks, false
 }
