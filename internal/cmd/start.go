@@ -959,11 +959,8 @@ func dispatchToCoordinatorAndWait(ctx *Context, d *ir.DAG, dagRunID string, opts
 		taskOpts...,
 	)
 
-	err := ctx.checkProjectDispatch()
-	if err == nil {
-		err = dispatchThroughInterrupt(signalCtx, coordinatorCli, dispatch.DispatchRequest{Task: task},
-			coordinator.DefaultConfig().RequestTimeout, func() { noticeInterrupted(ctx, progress) })
-	}
+	err := dispatchThroughInterrupt(signalCtx, coordinatorCli, dispatch.DispatchRequest{Task: task},
+		coordinator.DefaultConfig().RequestTimeout, func() { noticeInterrupted(ctx, progress) })
 	if err != nil {
 		if opts.seed != nil {
 			intake.MarkSeedFailed(ctx, ctx.Persistence.DAGRunRepository, opts.seed, err)
