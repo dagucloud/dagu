@@ -80,7 +80,7 @@ func (c *testClock) Advance(d time.Duration) { c.now = c.now.Add(d) }
 
 func newTestConnections(client coordinator.ConnectionTokenClient) (*remoteConnections, *testClock) {
 	clock := &testClock{now: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)}
-	c := newRemoteConnections(client, serviceregistry.HostInfo{}, coordinator.SecretReferenceRun{
+	c := newRemoteConnections(client, serviceregistry.HostInfo{}, coordinator.WorkerAttempt{
 		WorkerID: "worker-1", AttemptKey: "key-1", AttemptID: "attempt-1", DAGName: "child",
 	}, "claim-1")
 	c.now = clock.Now

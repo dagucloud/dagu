@@ -16,7 +16,6 @@ import (
 	"regexp"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/agentsession"
@@ -271,9 +270,9 @@ type Handler struct {
 	zombieDetectorStarted bool
 	zombieDetectorDone    chan struct{}
 
-	// cleanupCursor picks the project whose agent session cleanups a claim
-	// checks besides the default project's.
-	cleanupCursor atomic.Uint64
+	// cleanupCursors pick, for each worker, the project whose agent session
+	// cleanups its claim checks besides the default project's.
+	cleanupCursors cleanupCursors
 
 	eventSourceInstance string
 }
@@ -2524,13 +2523,14 @@ func (h *Handler) ClaimAgentSessionCleanup(
 		logger.Warn(ctx, "Failed to claim an agent session cleanup of the default project", tag.Error(err))
 	}
 	// Each project queues the cleanups of its own removed runs. A call
-	// checks the default project and one other, in turn, so an idle claim
-	// reads at most two queues.
+	// checks the default project and one other, in turn for each worker, so
+	// an idle claim reads at most two queues and each worker checks every
+	// project within as many claims as there are projects.
 	scopes := h.projects.Projects()
 	if len(scopes) == 0 {
 		return &coordinatorv1.ClaimAgentSessionCleanupResponse{}, nil
 	}
-	scope := scopes[h.cleanupCursor.Add(1)%uint64(len(scopes))]
+	scope := scopes[h.cleanupCursors.next(req.WorkerId, time.Now())%uint64(len(scopes))]
 	scoped, err := h.inProject(ctx, scope)
 	if err == nil {
 		if resp, err = h.claimAgentSessionCleanup(scoped, req.WorkerId); err == nil {
@@ -2632,12 +2632,6 @@ func (h *Handler) RunHeartbeat(ctx context.Context, req *coordinatorv1.RunHeartb
 			continue
 		}
 		reason, err := h.refreshRunningTaskLease(taskCtx, req.WorkerId, task, observedAt)
-		if status.Code(err) == codes.PermissionDenied {
-			// The task names another project than its lease does.
-			logger.Warn(ctx, "Skipping run heartbeat for an attempt of another project",
-				tag.AttemptKey(task.AttemptKey), tag.Error(err))
-			continue
-		}
 		if err != nil {
 			return nil, err
 		}
@@ -2673,8 +2667,12 @@ func (h *Handler) refreshRunningTaskLease(
 		return "", status.Error(codes.Internal, "failed to load distributed run lease: "+err.Error())
 	}
 	if err := h.validateAttemptLease(ctx, lease, identity); err != nil {
-		if status.Code(err) == codes.FailedPrecondition {
+		switch status.Code(err) {
+		case codes.FailedPrecondition:
 			return cancelReasonLeaseMismatch, nil
+		case codes.PermissionDenied:
+			// None of the task's calls can reach its run, so the worker stops it.
+			return cancelReasonOtherProject, nil
 		}
 		return "", err
 	}
