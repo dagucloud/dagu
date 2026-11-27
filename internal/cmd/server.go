@@ -128,11 +128,12 @@ func (c *Context) servedProjects(cache *persisfile.ProjectStoreCache) []frontend
 
 // registerServer lists the server in the service registry, where the
 // projects that cache releases are recorded, so a project delete waits for
-// it. The returned func removes the entry once the server stops. It does
-// nothing on a nil cache.
-func (c *Context) registerServer(ctx context.Context, cache *persisfile.ProjectStoreCache) (unregister func()) {
+// it. The returned func removes the entry once the server stops. A server
+// that is not registered would not hold off a project delete, so a failed
+// registration is an error. It does nothing on a nil cache.
+func (c *Context) registerServer(ctx context.Context, cache *persisfile.ProjectStoreCache) (unregister func(), err error) {
 	if cache == nil {
-		return func() {}
+		return func() {}, nil
 	}
 	registry := c.serverStores.ServiceRegistry
 	hostname, _ := os.Hostname()
@@ -144,11 +145,9 @@ func (c *Context) registerServer(ctx context.Context, cache *persisfile.ProjectS
 		StartedAt: time.Now(),
 	}
 	if err := registry.Register(ctx, serviceregistry.ServiceNameServer, host); err != nil {
-		// A project delete then does not wait for this server.
-		logger.Error(ctx, "Failed to register with service registry", tag.Error(err))
-		return func() {}
+		return nil, fmt.Errorf("failed to register with service registry: %w", err)
 	}
-	return func() { registry.Unregister(context.WithoutCancel(ctx)) }
+	return func() { registry.Unregister(context.WithoutCancel(ctx)) }, nil
 }
 
 // runServer initializes and runs the web UI server and its resource monitoring service.
@@ -239,7 +238,11 @@ func runServer(ctx *Context, _ []string, serverOpts ...frontend.ServerOption) er
 	serverOpts = append(serverOpts, frontend.WithOnStopped(onWebStopped))
 	projects := serviceCtx.followProjects(serviceCtx)
 	serverOpts = append(serverOpts, serviceCtx.servedProjects(projects)...)
-	defer serviceCtx.registerServer(serviceCtx, projects)()
+	unregister, err := serviceCtx.registerServer(serviceCtx, projects)
+	if err != nil {
+		return err
+	}
+	defer unregister()
 
 	// Initialize server (includes auth setup). Use serviceCtx so auth providers can
 	// respond to termination signals during potentially slow network operations.

@@ -19,10 +19,11 @@ import (
 // ProjectStoreCache holds the stores of every registered project, keyed by
 // project ID, and follows the registry as it changes:
 //
-//	registry gains P            -> open P's stores
-//	registry drops P, or marks  -> release P's stores, tell subscribers,
-//	  it deleting                  then record every project marked
-//	                               deleting as released
+//	registry drops P, or marks  -> release P's stores, withdraw the release
+//	  it deleting                  of each project no longer marked deleting,
+//	                               tell subscribers, then record every
+//	                               project marked deleting as released
+//	registry gains P            -> after the withdrawal, open P's stores
 //
 // Stores that fail to open are opened again after a wait that grows from
 // openRetryMin to openRetryMax, until they open.
@@ -230,6 +231,11 @@ func (c *ProjectStoreCache) follow(ctx context.Context, projects []project.Proje
 		}
 	}
 	c.mu.Unlock()
+	// Withdrawn before any store opens, so that a project whose delete was
+	// refused is no longer recorded as released once its stores are open
+	// again, and a later delete waits for this process again. New releases
+	// are recorded only after the subscribers return.
+	c.recordReleased(ctx, stillDeleting(c.released, deleting))
 
 	for _, p := range projects {
 		if !live[p.ID] {
@@ -257,6 +263,17 @@ func (c *ProjectStoreCache) follow(ctx context.Context, projects []project.Proje
 	c.listed, c.read = slices.Clone(projects), true
 	c.mu.Unlock()
 	return deleting, failed
+}
+
+// stillDeleting returns the IDs of recorded that deleting still holds.
+func stillDeleting(recorded, deleting []string) []string {
+	var ids []string
+	for _, id := range recorded {
+		if slices.Contains(deleting, id) {
+			ids = append(ids, id)
+		}
+	}
+	return ids
 }
 
 // recordReleased records ids once the cache holds none of their stores,
