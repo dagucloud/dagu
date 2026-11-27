@@ -232,6 +232,7 @@ func runStartAll(ctx *Context, _ []string) error {
 	serverOpts = append(serverOpts, frontend.WithOnStopped(onWebStopped))
 	serverOpts = append(serverOpts, serviceCtx.servedProjects(projects)...)
 	runProjectStores(serviceCtx, projects)
+	defer serviceCtx.registerServer(serviceCtx, projects)()
 
 	// Use serviceCtx so auth initialization can respond to termination signals
 	server, err := newServer(serviceCtx, resourceService, stores, projects, serverOpts...)

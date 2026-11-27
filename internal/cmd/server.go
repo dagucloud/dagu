@@ -38,6 +38,7 @@ import (
 	apiv1 "github.com/dagucloud/dagu/v2/internal/service/frontend/api/v1"
 	frontendfile "github.com/dagucloud/dagu/v2/internal/service/frontend/file"
 	"github.com/dagucloud/dagu/v2/internal/service/resource"
+	"github.com/dagucloud/dagu/v2/internal/serviceregistry"
 	"github.com/dagucloud/dagu/v2/internal/tunnel"
 	"github.com/spf13/cobra"
 )
@@ -123,6 +124,31 @@ func (c *Context) servedProjects(cache *persisfile.ProjectStoreCache) []frontend
 	}
 	projects := frontendfile.NewWebhookProjects(c.Config, c.serverStores, projectregistry.New(c.Config.Paths.DataDir), cache)
 	return []frontend.ServerOption{frontend.WithAPIOption(apiv1.WithWebhookProjects(projects))}
+}
+
+// registerServer lists the server in the service registry, where the
+// projects that cache releases are recorded, so a project delete waits for
+// it. The returned func removes the entry once the server stops. It does
+// nothing on a nil cache.
+func (c *Context) registerServer(ctx context.Context, cache *persisfile.ProjectStoreCache) (unregister func()) {
+	if cache == nil {
+		return func() {}
+	}
+	registry := c.serverStores.ServiceRegistry
+	hostname, _ := os.Hostname()
+	host := serviceregistry.HostInfo{
+		ID:        fmt.Sprintf("%s-%d-%d", hostname, os.Getpid(), time.Now().Unix()),
+		Host:      hostname,
+		Port:      c.Config.Server.Port,
+		Status:    serviceregistry.ServiceStatusActive,
+		StartedAt: time.Now(),
+	}
+	if err := registry.Register(ctx, serviceregistry.ServiceNameServer, host); err != nil {
+		// A project delete then does not wait for this server.
+		logger.Error(ctx, "Failed to register with service registry", tag.Error(err))
+		return func() {}
+	}
+	return func() { registry.Unregister(context.WithoutCancel(ctx)) }
 }
 
 // runServer initializes and runs the web UI server and its resource monitoring service.
@@ -213,6 +239,7 @@ func runServer(ctx *Context, _ []string, serverOpts ...frontend.ServerOption) er
 	serverOpts = append(serverOpts, frontend.WithOnStopped(onWebStopped))
 	projects := serviceCtx.followProjects(serviceCtx)
 	serverOpts = append(serverOpts, serviceCtx.servedProjects(projects)...)
+	defer serviceCtx.registerServer(serviceCtx, projects)()
 
 	// Initialize server (includes auth setup). Use serviceCtx so auth providers can
 	// respond to termination signals during potentially slow network operations.
