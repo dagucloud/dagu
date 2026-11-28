@@ -325,8 +325,9 @@ A worker has neither.
 
 - A metadata change by a person never changes token state, except a
   change of `subject`, as [Status Transitions](#status-transitions) states,
-  and a change of a `client_credentials` connection's scopes, as
-  [Providers](#providers) states.
+  a change of a `client_credentials` connection's scopes, as
+  [Providers](#providers) states, and a URL change that Specs 093 and 095
+  pair with a new credential.
   A token refresh never changes metadata.
 
 #### Token State
