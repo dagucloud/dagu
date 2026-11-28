@@ -1682,7 +1682,8 @@ The Workers page is the list of workers on System status.
   the fields of the `POST /api/v1/workers/invites` body: `address`,
   `reusable`, and `expiresIn`. `labels` go into the commands.
 - Without `address`, it creates no invite, as the dialog shows step 3 only
-  after step 2.
+  after step 2. It refuses an `address` and `labels` as step 2 and step 3
+  do, with `invalid_tool_input`, before asking any coordinator.
 - `coordinators` holds, for each coordinator, `ready`, its report or
   `error`, the `changes` of step 1 while it is not ready, and the `notes`
   that step 1 keeps even when ready. `addressOptions` holds `initial`, the value
@@ -1691,9 +1692,12 @@ The Workers page is the list of workers on System status.
   invite.
 - The result that creates the invite holds `inviteId`, `invite`, `kind`,
   `expiresAt`, and `commands`: `linux`, `docker`, and, for a reusable
-  invite only, `kubernetes`, as step 3's tabs give them.
+  invite only, `kubernetes`, as step 3's tabs give them. On a server with no
+  published image, `commands` holds only `linux`, and `imageUnavailable`
+  says why.
 - Only the result that creates the invite contains it. Each call is in the
   audit log, and the entry of the call that creates an invite has its ID.
+  The entries of the call record no string the caller sent.
 - A non-admin gets `unauthorized`. No coordinator running or reachable
   gives `resource_unavailable`, and only coordinators of an earlier release
   give `conflict`.
