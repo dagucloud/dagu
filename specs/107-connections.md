@@ -465,7 +465,9 @@ A worker has neither.
   acts as the client itself, and only an admin changes its scopes or bound
   hosts.
 - OAuth apps are server-wide. A connection in any project may use any app
-  of its provider, except a `dcr` app of another connection.
+  of its provider, except a `dcr` app of another connection, and a `model`
+  app, which only Share of [Spec 093](093-model-connections.md#shared-keys)
+  attaches to a project.
 
 #### The Notification Connection
 
@@ -498,7 +500,7 @@ A worker has neither.
 | `microsoft` | `authorization_code`, `device_code`, `client_credentials` | `tenant` on the app. Refresh tokens rotate. Each access token serves one resource |
 | `oauth2` | `authorization_code`, `client_credentials` | Endpoints, scopes, and `bound_hosts` are required. PKCE is on unless the app's `pkce` turns it off. Each scope is a scope token of RFC 6749, section 3.3. No endpoint URL holds a credential, in its userinfo or its query. A changed scope of a `client_credentials` connection discards its stored access token and granted scopes, increases `generation`, and fetches one for the new scopes, under the connection's lock; every fetch of that grant reads the stored scopes under the lock, so no token of the old scopes stays stored. A refused refresh token sets `needs_reconnect`; a refused `client_credentials` grant is a failure that may pass |
 | `mcp` | `authorization_code`, `static` | Discovery and client registration as [Any MCP Server](#any-mcp-server) states. A fixed token or headers as [Spec 095](095-mcp-servers.md#static-credentials) states |
-| `model` | `api_key`, `authorization_code`, `device_code`, `none` | A model API, as [Spec 093](093-model-connections.md) states |
+| `model` | `api_key`, `none` | A model API, as [Spec 093](093-model-connections.md) states |
 
 ### Service Presets
 
