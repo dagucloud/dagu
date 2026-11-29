@@ -41,10 +41,11 @@ type mockWikiStore struct {
 	attachments  map[string]map[string][]byte
 	failAll      bool // when true, all operations return errForced
 	lastListOpts wiki.ListPagesOptions
-	// inexactDirectories are IDs that PathExists reports as directories
-	// although no real directory is stored under that exact spelling, as
-	// with a case variant on a case-insensitive file system or a symlink.
-	inexactDirectories map[string]struct{}
+	// inexactDirectories maps an ID to the stored directory that the file
+	// system resolves it to although the spelling differs, as with a case
+	// variant on a case-insensitive file system or a symlink. PathExists
+	// reports the ID as a directory, and Rename moves the stored one.
+	inexactDirectories map[string]string
 }
 
 type mockWorkspaceStore struct {
@@ -193,6 +194,9 @@ func (m *mockWikiStore) Rename(_ context.Context, oldID, newID string) error {
 	}
 	if err := wiki.ValidatePageID(newID); err != nil {
 		return wiki.ErrInvalidPageID
+	}
+	if stored, ok := m.inexactDirectories[oldID]; ok {
+		oldID = stored
 	}
 	if newID == oldID || strings.HasPrefix(newID, oldID+"/") {
 		return wiki.ErrPagePathConflict

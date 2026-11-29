@@ -15250,8 +15250,9 @@ paths:
     patch:
       summary: "Update a workspace"
       description: |
-        Updates a workspace. A rename moves the workspace's Wiki folder to the
-        new name. When the workspace has no Wiki folder, an existing Wiki
+        Updates a workspace. A rename moves the workspace's Wiki folder, the
+        real folder spelled exactly as the current name, to the new name. A
+        folder that differs in letter case or is a symlink stays. When the workspace has no Wiki folder, an existing Wiki
         folder spelled exactly as the new name becomes its Wiki, and only
         users with access to the workspace see those pages. A rename
         conflicts with a Wiki page named after either name, with a Wiki

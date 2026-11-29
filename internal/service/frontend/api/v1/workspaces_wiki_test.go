@@ -139,7 +139,7 @@ func TestCreateWorkspaceRejectsInexactWikiFolder(t *testing.T) {
 		pages: map[string]*wiki.Page{
 			"Ops/runbook": {ID: "Ops/runbook", Title: "runbook", Content: "content"},
 		},
-		inexactDirectories: map[string]struct{}{"ops": {}},
+		inexactDirectories: map[string]string{"ops": "Ops"},
 	}
 	workspaceStore := &mockWorkspaceStore{}
 	setup := newWikiPageTestSetupWithStore(t, wikiStore, workspaceStore)
@@ -157,7 +157,7 @@ func TestUpdateWorkspaceRejectsInexactWikiFolder(t *testing.T) {
 		pages: map[string]*wiki.Page{
 			"Platform/readme": {ID: "Platform/readme", Title: "readme", Content: "content"},
 		},
-		inexactDirectories: map[string]struct{}{"platform": {}},
+		inexactDirectories: map[string]string{"platform": "Platform"},
 	}
 	workspaceStore := &mockWorkspaceStore{workspaces: []*workspacepkg.Workspace{
 		{ID: "workspace-id", Name: "ops"},
@@ -172,6 +172,32 @@ func TestUpdateWorkspaceRejectsInexactWikiFolder(t *testing.T) {
 	require.NoError(t, err)
 	assert.IsType(t, apigen.UpdateWorkspace409JSONResponse{}, response)
 	assert.Equal(t, "ops", workspaceStore.workspaces[0].Name)
+}
+
+// A folder that only matches the workspace name by letter case, or a
+// symlink, is not the workspace's wiki, so a rename leaves it in place.
+func TestUpdateWorkspaceKeepsInexactWikiFolder(t *testing.T) {
+	wikiStore := &mockWikiStore{
+		pages: map[string]*wiki.Page{
+			"Ops/runbook": {ID: "Ops/runbook", Title: "runbook", Content: "content"},
+		},
+		inexactDirectories: map[string]string{"ops": "Ops"},
+	}
+	workspaceStore := &mockWorkspaceStore{workspaces: []*workspacepkg.Workspace{
+		{ID: "workspace-id", Name: "ops"},
+	}}
+	setup := newWikiPageTestSetupWithStore(t, wikiStore, workspaceStore)
+	newName := apigen.WorkspaceName("platform")
+
+	response, err := setup.api.UpdateWorkspace(adminCtx(), apigen.UpdateWorkspaceRequestObject{
+		WorkspaceId: "workspace-id",
+		Body:        &apigen.UpdateWorkspaceRequest{Name: &newName},
+	})
+	require.NoError(t, err)
+	assert.IsType(t, apigen.UpdateWorkspace200JSONResponse{}, response)
+	assert.Equal(t, "platform", workspaceStore.workspaces[0].Name)
+	assert.Contains(t, wikiStore.pages, "Ops/runbook")
+	assert.NotContains(t, wikiStore.pages, "platform/runbook")
 }
 
 // Renaming a workspace that has no wiki folder onto an existing wiki folder
