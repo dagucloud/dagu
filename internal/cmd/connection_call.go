@@ -394,21 +394,30 @@ func toolArguments(raw string) (json.RawMessage, error) {
 // every control character escaped, so that an MCP server's text cannot
 // move the cursor or recolor the terminal and no value is lost. It fails
 // when the output holds an error.
-func printToolOutput(out io.Writer, output map[string]any) error {
-	var buf bytes.Buffer
-	enc := json.NewEncoder(&buf)
-	enc.SetEscapeHTML(false)
-	enc.SetIndent("", "  ")
-	if err := enc.Encode(output); err != nil {
-		return err
+func printToolOutput(out io.Writer, output json.RawMessage) error {
+	if len(output) == 0 {
+		output = json.RawMessage(`{}`)
 	}
+	var buf bytes.Buffer
+	if err := json.Indent(&buf, output, "", "  "); err != nil {
+		return fmt.Errorf("the server sent an output that is no JSON: %w", err)
+	}
+	buf.WriteByte('\n')
 	if _, err := io.WriteString(out, escapeControls(buf.String())); err != nil {
 		return err
 	}
-	if failure, ok := output["error"].(map[string]any); ok {
-		return fmt.Errorf("%s: %s", printable(fmt.Sprint(failure["kind"])), printable(fmt.Sprint(failure["message"])))
+	var result struct {
+		Error *struct {
+			Kind    string `json:"kind"`
+			Message string `json:"message"`
+		} `json:"error"`
+		IsError bool `json:"is_error"`
 	}
-	if isError, _ := output["is_error"].(bool); isError {
+	_ = json.Unmarshal(output, &result)
+	if result.Error != nil {
+		return fmt.Errorf("%s: %s", printable(result.Error.Kind), printable(result.Error.Message))
+	}
+	if result.IsError {
 		return errors.New("the tool reported an error")
 	}
 	return nil

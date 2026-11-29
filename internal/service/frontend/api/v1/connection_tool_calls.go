@@ -33,22 +33,21 @@ const (
 	// or next form, within the server's 60-second write deadline.
 	toolCallWait = 50 * time.Second
 	// maxToolCalls and maxToolCallsPerUser bound the Try it calls in
-	// flight in this process.
-	maxToolCalls        = 16
+	// flight in this process. With the bounds below, a held call keeps at
+	// most its arguments and one form as JSON, and a call reading its
+	// responses peaks at about 8 MiB (BenchmarkToolCallMemory).
+	maxToolCalls        = 8
 	maxToolCallsPerUser = 4
 	// maxToolCallArguments bounds a call's arguments as JSON.
 	maxToolCallArguments = 64 << 10
 	// maxToolCallForm bounds a confirmation request, and the content of
-	// its answer, as JSON. Each call reserves both, one form at a time.
+	// its answer, as JSON.
 	maxToolCallForm = 64 << 10
-	// maxHeldToolCallBytes bounds what the calls in flight reserve
-	// together.
-	maxHeldToolCallBytes = 4 << 20
 	// maxToolCallOutput bounds the output that a call returns.
-	maxToolCallOutput = 512 << 10
+	maxToolCallOutput = 192 << 10
 	// maxToolCallResponses bounds the bytes a call reads from the MCP
-	// server: its output, its forms, and its initialize response.
-	maxToolCallResponses = maxToolCallOutput + 2*maxToolCallForm
+	// server: its output and a form.
+	maxToolCallResponses = maxToolCallOutput + maxToolCallForm
 	// toolCallTooLarge is the error kind of an output over
 	// maxToolCallOutput, as of responses over maxToolCallResponses.
 	toolCallTooLarge = "too_large"
@@ -90,11 +89,11 @@ func (a *API) CallConnectionTool(ctx context.Context, request api.CallConnection
 	if !slices.Contains(mcpServers(conn), server) {
 		return nil, badConnectionRequest(fmt.Sprintf("%q is not an MCP service of connection %q", server, conn.Name))
 	}
-	args, err := jsonValues(body.Arguments, "arguments", maxToolCallArguments)
+	args, err := jsonObjectText(body.Arguments, "arguments", maxToolCallArguments)
 	if err != nil {
 		return nil, err
 	}
-	call, err := a.toolCalls.hold(connectUser(ctx), conn.ID, len(valueOf(body.Arguments)))
+	call, err := a.toolCalls.hold(connectUser(ctx), conn.ID)
 	if err != nil {
 		return nil, err
 	}
@@ -161,6 +160,31 @@ func (a *API) CancelToolCalls() {
 	a.toolCalls.cancelAll()
 }
 
+// jsonObjectText returns raw when it is one JSON object of at most limit
+// bytes, kept as written, so that a held call keeps no decoded copy. An
+// absent object is nil.
+func jsonObjectText(raw *json.RawMessage, field string, limit int) (json.RawMessage, error) {
+	if raw == nil || string(*raw) == "null" {
+		return nil, nil
+	}
+	if len(*raw) > limit {
+		return nil, tooLargeField(field, limit)
+	}
+	text := bytes.TrimSpace(*raw)
+	if len(text) == 0 || text[0] != '{' || !json.Valid(text) {
+		return nil, badConnectionRequest(field + " must be a JSON object")
+	}
+	return text, nil
+}
+
+func tooLargeField(field string, limit int) error {
+	return &Error{
+		HTTPStatus: http.StatusRequestEntityTooLarge,
+		Code:       api.ErrorCodePayloadTooLarge,
+		Message:    fmt.Sprintf("%s is larger than %d KiB", field, limit>>10),
+	}
+}
+
 // jsonValues decodes raw, a JSON object of at most limit bytes, keeping
 // its numbers as written. An absent object has no values.
 func jsonValues(raw *json.RawMessage, field string, limit int) (map[string]any, error) {
@@ -168,11 +192,7 @@ func jsonValues(raw *json.RawMessage, field string, limit int) (map[string]any, 
 		return map[string]any{}, nil
 	}
 	if len(*raw) > limit {
-		return nil, &Error{
-			HTTPStatus: http.StatusRequestEntityTooLarge,
-			Code:       api.ErrorCodePayloadTooLarge,
-			Message:    fmt.Sprintf("%s is larger than %d KiB", field, limit>>10),
-		}
+		return nil, tooLargeField(field, limit)
 	}
 	dec := json.NewDecoder(bytes.NewReader(*raw))
 	dec.UseNumber()
@@ -209,8 +229,6 @@ type toolCalls struct {
 	// calls is keyed by each call's current ID: that of the form it
 	// shows, or one no one has seen.
 	calls map[string]*toolCall
-	// bytes is what the calls reserve together.
-	bytes int
 }
 
 // toolCall is one Try it call. Its goroutine runs the call and reports
@@ -226,11 +244,8 @@ type toolCall struct {
 	// user started the call, and connection is the ID of its connection.
 	user       string
 	connection string
-	// size is what the call reserves: its arguments, one form, and its
-	// answer.
-	size      int
-	expiresAt time.Time
-	events    chan toolCallEvent
+	expiresAt  time.Time
+	events     chan toolCallEvent
 	// slot admits one form at a time, since go-sdk handles a server's
 	// requests concurrently.
 	slot chan struct{}
@@ -256,12 +271,11 @@ type toolCallEvent struct {
 }
 
 // hold registers a call by user through the connection whose ID is
-// connectionID, with arguments of argBytes as JSON.
-func (t *toolCalls) hold(user, connectionID string, argBytes int) (*toolCall, error) {
-	size := argBytes + 2*maxToolCallForm
+// connectionID.
+func (t *toolCalls) hold(user, connectionID string) (*toolCall, error) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	if len(t.calls) >= maxToolCalls || t.bytes+size > maxHeldToolCallBytes {
+	if len(t.calls) >= maxToolCalls {
 		return nil, errTooManyToolCalls
 	}
 	mine := 0
@@ -280,13 +294,11 @@ func (t *toolCalls) hold(user, connectionID string, argBytes int) (*toolCall, er
 		id:         rand.Text(),
 		user:       user,
 		connection: connectionID,
-		size:       size,
 		expiresAt:  time.Now().Add(toolCallHold),
 		events:     make(chan toolCallEvent, 1),
 		slot:       make(chan struct{}, 1),
 	}
 	t.calls[c.id] = c
-	t.bytes += size
 	return c, nil
 }
 
@@ -412,7 +424,6 @@ func (t *toolCalls) drop(c *toolCall) {
 	defer t.mu.Unlock()
 	if t.calls[c.id] == c {
 		delete(t.calls, c.id)
-		t.bytes -= c.size
 	}
 }
 
@@ -443,7 +454,8 @@ func toolCallResponse(c *toolCall, event toolCallEvent) api.ConnectionToolCallRe
 	if event.confirm == nil {
 		return api.ConnectionToolCallResponse{
 			Status: api.ConnectionToolCallResponseStatusDone,
-			Output: ptrOf(jsonObject(event.output)),
+			// The output goes out as the call wrote it, with no decoded copy.
+			Output: &event.output,
 		}
 	}
 	confirmation := &api.ConnectionToolConfirmation{Message: event.confirm.Message}

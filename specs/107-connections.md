@@ -1253,11 +1253,10 @@ an event, so a first connect from `pending` sends none.
 - A form over 64 KiB, or one in url mode, which Dagu does not advertise,
   is cancelled without being shown, so the person sees only the tool's
   result.
-- A server holds at most 16 Try it calls, 4 per user, and 4 MiB of their
-  arguments, forms, and answers; another call gets 429. Arguments or
-  answer content over 64 KiB get 413. A call that reads more than 640 KiB
-  of responses, or returns more than 512 KiB of output, fails with kind
-  `too_large`.
+- A server holds at most 8 Try it calls, 4 per user; another call gets
+  429. Arguments or answer content over 64 KiB get 413. A call that reads
+  more than 256 KiB of responses, or returns more than 192 KiB of output,
+  fails with kind `too_large`.
 
 ### CLI
 

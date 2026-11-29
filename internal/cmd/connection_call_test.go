@@ -47,7 +47,9 @@ func confirmReply() api.ConnectionToolCallResponse {
 }
 
 func doneReply(output map[string]any) api.ConnectionToolCallResponse {
-	return api.ConnectionToolCallResponse{Status: api.ConnectionToolCallResponseStatusDone, Output: &output}
+	raw, _ := json.Marshal(output)
+	out := json.RawMessage(raw)
+	return api.ConnectionToolCallResponse{Status: api.ConnectionToolCallResponseStatusDone, Output: &out}
 }
 
 // On a terminal, call shows the server's form without control characters,

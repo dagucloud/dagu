@@ -448,9 +448,12 @@ func TestCallConnectionTool(t *testing.T) {
 	require.NoError(t, err)
 	done := resp.(apigen.CallConnectionTool200JSONResponse)
 	assert.Equal(t, apigen.ConnectionToolCallResponseStatusDone, done.Status)
-	failure := valueOf(done.Output)["error"].(map[string]any)
-	assert.Equal(t, "auth", failure["kind"])
-	assert.Equal(t, "reconnect_required", failure["detail"])
+	var output struct {
+		Error map[string]any `json:"error"`
+	}
+	require.NoError(t, json.Unmarshal(valueOf(done.Output), &output))
+	assert.Equal(t, "auth", output.Error["kind"])
+	assert.Equal(t, "reconnect_required", output.Error["detail"])
 
 	var apiErr *apiv1.Error
 	require.ErrorAs(t, answer(json.RawMessage(`{}`)), &apiErr)

@@ -5568,7 +5568,7 @@ export interface paths {
         put?: never;
         /**
          * Try an MCP tool of a connection
-         * @description Calls the tool once, as an mcp.call step with the connection and server does, and returns the step's output. When the MCP server asks to confirm the action, returns its form and a call ID instead. The server holds the call in memory for up to 10 minutes from its start; only the user who started it may answer. Each request waits at most 50 seconds for the output or the next form; a call that takes longer fails with kind timeout. Responses over 640 KiB fail the call with kind too_large, and so does an output over 512 KiB. A form over 64 KiB, or one in url mode, which Dagu does not advertise, is cancelled without being shown. Each call is audited without its arguments. A server that is not one of the connection's MCP services is refused with 400, arguments over 64 KiB with 413, and a call beyond 16 in flight on this server, 4 per user, or 4 MiB of held arguments and forms with 429. Needs developer or above in the workspace.
+         * @description Calls the tool once, as an mcp.call step with the connection and server does, and returns the step's output. When the MCP server asks to confirm the action, returns its form and a call ID instead. The server holds the call in memory for up to 10 minutes from its start; only the user who started it may answer. Each request waits at most 50 seconds for the output or the next form; a call that takes longer fails with kind timeout. Responses over 256 KiB fail the call with kind too_large, and so does an output over 192 KiB. A form over 64 KiB, or one in url mode, which Dagu does not advertise, is cancelled without being shown. Each call is audited without its arguments. A server that is not one of the connection's MCP services is refused with 400, arguments over 64 KiB with 413, and a call beyond 8 in flight on this server, or 4 per user, with 429. Needs developer or above in the workspace.
          */
         post: operations["callConnectionTool"];
         delete?: never;
@@ -11000,7 +11000,7 @@ export interface components {
              * @enum {string}
              */
             status: ConnectionToolCallResponseStatus;
-            /** @description What an mcp.call step writes to its output: content, structured_content, json, and is_error, or error with its kind and message. */
+            /** @description What an mcp.call step writes to its output: content, structured_content, json, and is_error, or error with its kind and message, as the step writes it. */
             output?: {
                 [key: string]: unknown;
             };
