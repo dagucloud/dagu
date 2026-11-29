@@ -278,12 +278,12 @@ func TestDAGListActivityTruncatesByStart(t *testing.T) {
 }
 
 // Runs canceled in the queue take none of the 60 places, so they do not hide
-// the runs before them.
+// the runs before them, also when there are more of them than places.
 func TestDAGListActivityLeavesOutRunsCanceledInTheQueue(t *testing.T) {
 	server := test.SetupServer(t)
 	dag := createActivityDAG(t, server, "activity_canceled")
 	seedActivityRun(t, server, dag, activityRun{id: "ran", status: ir.Succeeded, startAgo: 3 * time.Hour, took: time.Minute})
-	for i := range 60 {
+	for i := range 70 {
 		seedActivityRun(t, server, dag, activityRun{
 			id: fmt.Sprintf("canceled-%02d", i), status: ir.Aborted, startAgo: time.Duration(i+1) * time.Minute, unstarted: true,
 		})

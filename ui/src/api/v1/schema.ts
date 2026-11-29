@@ -1114,12 +1114,14 @@ export interface paths {
          * @description Gives the activity over a window that ends now of each DAG that a
          *     `fileName` names, in the order of the request, each name once. A name
          *     that names no DAG of `GET /dags` that the caller can see is left out,
-         *     with no error. A plain DAG lists its runs that started in the window,
-         *     the last started first, and its runs still in progress. It finds them
-         *     among the runs created since one window before the window, at most the
-         *     1000 created last, so a run that waited in a queue for longer shows
-         *     only while it is the latest run. A service DAG gives the buckets of its
-         *     run history instead.
+         *     with no error. A plain DAG lists its runs that started in the window
+         *     and its runs still in progress, the last started first, at most 60:
+         *     the 60 that started last of the runs it reads. It reads the runs
+         *     created since one window before the window, the created last first,
+         *     until it holds more than 60 that show, and at most the 1000 created
+         *     last, so it can leave out a run created before 1000 newer runs. A run
+         *     created before one window before the window shows only while it is the
+         *     latest run. A service DAG gives the buckets of its run history instead.
          *
          */
         get: operations["getDAGListActivity"];

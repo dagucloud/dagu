@@ -31,11 +31,11 @@ const (
 
 // DAGRunsChanged is told, after each read of the DAG-run events, the
 // snapshots of the root runs whose state changed in them, possibly none. It
-// drops the activity kept for their DAGs, then lists their DAG files in the
-// change feed, so that a list that reads the activity after the feed names a
-// file reads the new activity.
+// applies them to the activity kept for their DAGs, then lists their DAG files
+// in the change feed, so that a list that reads the activity after the feed
+// names a file reads the new activity.
 func (a *API) DAGRunsChanged(changes []*eventstore.DAGRunStatusSnapshot) {
-	a.activities.changed(changedDAGNames(changes), time.Now())
+	a.activities.changed(changes, time.Now())
 	a.runChanges.record(changes)
 }
 
@@ -61,19 +61,6 @@ func (a *API) GetDAGRunChangesData(ctx context.Context, _ string) (any, error) {
 
 func (a *API) dagRunChanges(ctx context.Context) api.DAGRunChanges {
 	return a.runChanges.read(a.workspaceFilterForContext(ctx))
-}
-
-// changedDAGNames returns the names of the DAGs of changes, each once.
-func changedDAGNames(changes []*eventstore.DAGRunStatusSnapshot) []string {
-	names := make([]string, 0, len(changes))
-	seen := make(map[string]struct{}, len(changes))
-	for _, change := range changes {
-		if _, ok := seen[change.Name]; !ok {
-			seen[change.Name] = struct{}{}
-			names = append(names, change.Name)
-		}
-	}
-	return names
 }
 
 // changedFile is the file name of the DAG of a change: the stem of its file,
