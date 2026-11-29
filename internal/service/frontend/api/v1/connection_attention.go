@@ -28,6 +28,8 @@ const connectionAttentionMaxAge = 5 * time.Minute
 
 // refreshTokenExpiryWarning is how long before a refresh token's reported
 // expiry its connection counts for the badge (Spec 107, User Interface).
+// An expiry exactly this far ahead counts. The UI's SIGN_IN_WARNING_MS in
+// ui/src/pages/connections/shared.tsx marks the same span on the page.
 const refreshTokenExpiryWarning = 48 * time.Hour
 
 // GetConnectionAttention counts the connections that need reconnecting, or
@@ -67,7 +69,10 @@ func (a *API) connectionAttention(ctx context.Context) (api.ConnectionAttention,
 	if err != nil {
 		return attention, err
 	}
-	warnAt := time.Now().Add(refreshTokenExpiryWarning)
+	warnAt := a.attention.clock().Add(refreshTokenExpiryWarning)
+	// The link of the badge opens the first workspace, so those with a
+	// connection to reconnect come first.
+	var broken, expiringOnly []string
 	for ws, found := range counts {
 		expiring := 0
 		for _, expiry := range found.refreshTokenExpiries {
@@ -87,9 +92,15 @@ func (a *API) connectionAttention(ctx context.Context) (api.ConnectionAttention,
 		}
 		attention.NeedsReconnect += found.needsReconnect
 		attention.RefreshTokenExpiring += expiring
-		attention.Workspaces = append(attention.Workspaces, connectionWorkspaceToAPI(ws))
+		if found.needsReconnect > 0 {
+			broken = append(broken, connectionWorkspaceToAPI(ws))
+		} else {
+			expiringOnly = append(expiringOnly, connectionWorkspaceToAPI(ws))
+		}
 	}
-	slices.Sort(attention.Workspaces)
+	slices.Sort(broken)
+	slices.Sort(expiringOnly)
+	attention.Workspaces = append(append(attention.Workspaces, broken...), expiringOnly...)
 	return attention, nil
 }
 
@@ -161,10 +172,21 @@ type attentionCounts struct {
 	// readMu lets one read run at a time; callers that wait reuse it.
 	readMu sync.Mutex
 
+	// now is the clock that expiries are counted against, or nil for the
+	// system clock.
+	now func() time.Time
+
 	mu      sync.Mutex
 	counts  map[string]workspaceAttention
 	readGen uint64
 	readAt  time.Time
+}
+
+func (c *attentionCounts) clock() time.Time {
+	if c.now != nil {
+		return c.now()
+	}
+	return time.Now()
 }
 
 func (c *attentionCounts) invalidate() {

@@ -10773,7 +10773,7 @@ export interface components {
             needsReconnect: number;
             /** @description Connected connections in those workspaces whose refresh token expires within two days, or has expired, by the expiry the provider reported. */
             refreshTokenExpiring: number;
-            /** @description The workspaces of the connections that either count holds, sorted, with global for the connections of DAGs without a workspace label. */
+            /** @description The workspaces of the connections that either count holds, with global for the connections of DAGs without a workspace label. Those with a connection in needs_reconnect come first, then the others, each part sorted. */
             workspaces: string[];
         };
         ConnectionListResponse: {
