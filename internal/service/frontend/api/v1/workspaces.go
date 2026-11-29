@@ -74,16 +74,18 @@ func (a *API) CreateWorkspace(ctx context.Context, request api.CreateWorkspaceRe
 	a.workspaceWikiMu.Lock()
 	defer a.workspaceWikiMu.Unlock()
 
+	// An existing wiki/<name>/ folder becomes the workspace's wiki. Only a
+	// page named <name> conflicts, since it would sit beside that wiki.
 	wikiStore := a.wikiStore
 	if wikiStore != nil {
-		pageExists, directoryExists, err := wikiStore.PathExists(ctx, body.Name)
+		pageExists, _, err := wikiStore.PathExists(ctx, body.Name)
 		if err != nil {
 			return nil, fmt.Errorf("failed to inspect workspace Wiki page path: %w", err)
 		}
-		if pageExists || directoryExists {
+		if pageExists {
 			return api.CreateWorkspace409JSONResponse{
 				Code:    api.ErrorCodeAlreadyExists,
-				Message: "Workspace name conflicts with an existing Wiki page path",
+				Message: "Workspace name conflicts with an existing Wiki page",
 			}, nil
 		}
 	}
@@ -196,10 +198,18 @@ func (a *API) UpdateWorkspace(ctx context.Context, request api.UpdateWorkspaceRe
 		if err != nil {
 			return nil, fmt.Errorf("failed to inspect new workspace Wiki page path: %w", err)
 		}
-		if oldPageExists || newPageExists || newDirectoryExists {
+		if oldPageExists || newPageExists {
 			return api.UpdateWorkspace409JSONResponse{
 				Code:    api.ErrorCodeAlreadyExists,
-				Message: "Workspace rename conflicts with an existing Wiki page path",
+				Message: "Workspace rename conflicts with an existing Wiki page",
+			}, nil
+		}
+		// A folder under the new name is adopted, as on create, unless the
+		// workspace has its own wiki folder: two folders are never merged.
+		if oldDirectoryExists && newDirectoryExists {
+			return api.UpdateWorkspace409JSONResponse{
+				Code:    api.ErrorCodeAlreadyExists,
+				Message: "Workspace rename conflicts with existing Wiki pages under the new name",
 			}, nil
 		}
 		if oldDirectoryExists {

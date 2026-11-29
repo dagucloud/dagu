@@ -15161,6 +15161,11 @@ paths:
                 $ref: "#/components/schemas/Error"
     post:
       summary: "Create a workspace"
+      description: |
+        Creates a workspace. An existing Wiki folder with the workspace name
+        becomes the workspace's Wiki: its pages leave the default Wiki and
+        only users with access to the workspace see them. An existing Wiki
+        page with the workspace name is a conflict.
       operationId: "createWorkspace"
       tags:
         - "workspaces"
@@ -15186,7 +15191,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/Error"
         "409":
-          description: "Name already exists"
+          description: "Name already exists or conflicts with a Wiki page"
           content:
             application/json:
               schema:
@@ -15243,6 +15248,13 @@ paths:
                 $ref: "#/components/schemas/Error"
     patch:
       summary: "Update a workspace"
+      description: |
+        Updates a workspace. A rename moves the workspace's Wiki folder to the
+        new name. When the workspace has no Wiki folder, an existing Wiki
+        folder with the new name becomes its Wiki, and only users with access
+        to the workspace see those pages. A rename conflicts with a Wiki page
+        named after either name, and with a Wiki folder under the new name
+        when the workspace has its own.
       operationId: "updateWorkspace"
       tags:
         - "workspaces"
@@ -15273,7 +15285,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/Error"
         "409":
-          description: "Name already exists"
+          description: "Name already exists or conflicts with Wiki pages"
           content:
             application/json:
               schema:

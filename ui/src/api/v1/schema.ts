@@ -5555,7 +5555,14 @@ export interface paths {
         /** List all workspaces */
         get: operations["listWorkspaces"];
         put?: never;
-        /** Create a workspace */
+        /**
+         * Create a workspace
+         * @description Creates a workspace. An existing Wiki folder with the workspace name
+         *     becomes the workspace's Wiki: its pages leave the default Wiki and
+         *     only users with access to the workspace see them. An existing Wiki
+         *     page with the workspace name is a conflict.
+         *
+         */
         post: operations["createWorkspace"];
         delete?: never;
         options?: never;
@@ -5598,7 +5605,16 @@ export interface paths {
         delete: operations["deleteWorkspace"];
         options?: never;
         head?: never;
-        /** Update a workspace */
+        /**
+         * Update a workspace
+         * @description Updates a workspace. A rename moves the workspace's Wiki folder to the
+         *     new name. When the workspace has no Wiki folder, an existing Wiki
+         *     folder with the new name becomes its Wiki, and only users with access
+         *     to the workspace see those pages. A rename conflicts with a Wiki page
+         *     named after either name, and with a Wiki folder under the new name
+         *     when the workspace has its own.
+         *
+         */
         patch: operations["updateWorkspace"];
         trace?: never;
     };
@@ -30167,7 +30183,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Name already exists */
+            /** @description Name already exists or conflicts with a Wiki page */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -30321,7 +30337,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Name already exists */
+            /** @description Name already exists or conflicts with Wiki pages */
             409: {
                 headers: {
                     [name: string]: unknown;
