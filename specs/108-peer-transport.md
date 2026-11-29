@@ -1566,21 +1566,22 @@ The Workers page is the list of workers on System status.
   was used up or expired shows as such for 7 days after it ended, then
   leaves the list, also while the page's refresh is paused.
 - The list reads the invites once the page's first workers list arrived,
-  when the page opens or shows another node,
-  when its refresh resumes or is run by hand, after a delete, and once 5
-  seconds after the last of the workers that join. A join is a worker ID,
-  certificate, or invite the list did not show before, so a worker that
-  leaves and comes back is no join. The list reads nothing while the tab is
-  hidden, and does not retry a failed read on its own. A delete reads the
-  local invites again when it ends, also after a switch to another node
-  and back. Reads asked for while the tab is hidden run as one once it
-  shows, and reads asked for during a read share it, except that a read
-  started before a delete, a join, or a new baseline, as on a return to a
-  node, does not answer for after it. A list whose workers could not be
-  read takes an empty list as its baseline. An invite's state turns with
-  its expiry on the same clock. On a remote node, a 403 says the
-  credentials this server uses for that node lack admin access there. Only
-  the last read of a node shows its list or its failure.
+  when the page opens or shows another node, when its refresh resumes or
+  is run by hand, after a delete, after an invite is created in Add
+  worker, and once 5 seconds after the last of the workers that join. A
+  join is a worker ID, certificate, or invite the list did not show
+  before, so a worker that leaves and comes back is no join. The list
+  reads nothing while the tab is hidden, and does not retry a failed read
+  on its own. A delete reads the local invites again when it ends, and so
+  does a created invite, also after a switch to another node and back.
+  Reads asked for while the tab is hidden run as one once it shows, and
+  reads asked for during a read share it, except that a read started
+  before a delete, a created invite, a join, or a new baseline, as on a
+  return to a node, does not answer for after it. A list whose workers
+  could not be read takes an empty list as its baseline. An invite's state
+  turns with its expiry on the same clock. On a remote node, a 403 says
+  the credentials this server uses for that node lack admin access there.
+  Only the last read of a node shows its list or its failure.
 - On a remote node, the page lists the invites and the workers but offers
   no **Delete**, **Remove**, or **Stop runs now**, since the server refuses
   them for a remote node. Above the invites, and below the workers when one

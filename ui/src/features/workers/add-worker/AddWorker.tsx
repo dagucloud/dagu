@@ -22,6 +22,7 @@ import { useIsAdmin } from '@/contexts/AuthContext';
 import { useRemoteNode } from '@/contexts/RemoteNodeContext';
 import { useClient } from '@/hooks/api';
 import { I18nText } from '@/i18n/I18nText';
+import { useWorkerActions } from '../hooks/useWorkerAdmin';
 import {
   addressProblem,
   goTrimSpace,
@@ -119,6 +120,7 @@ export function AddWorkerDialog({
   onClose,
 }: AddWorkerProps & { onClose: () => void }) {
   const client = useClient();
+  const { rereadInvites } = useWorkerActions();
   const [readiness, setReadiness] = React.useState<Readiness>({
     state: 'loading',
   });
@@ -356,7 +358,11 @@ export function AddWorkerDialog({
             address={validAddress}
             workers={workers}
             invites={invites}
-            onInvite={(invite) => setInvites((prev) => [...prev, invite])}
+            onInvite={(invite) => {
+              setInvites((prev) => [...prev, invite]);
+              // The invites list behind the dialog shows the new invite.
+              rereadInvites(LOCAL_NODE);
+            }}
             onCreating={(pending) => {
               setCreating(pending);
             }}
