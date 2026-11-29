@@ -84,6 +84,21 @@ func TestHTTPRequestReconnectRequired(t *testing.T) {
 	expectRecorded(t, "never connected", home.dir, dagu.ProjectPath("."))
 }
 
+// While experimental_connections is off, a run with an http.request that
+// names a connection stops before its first step.
+func TestHTTPRequestWhileOff(t *testing.T) {
+	t.Parallel()
+
+	home := apiConnection(t, "127.0.0.1:9", "https://auth.example.com/token", true)
+	// The later entry overrides the switch that newHome turns on.
+	env := append(home.env, "DAGU_EXPERIMENTAL_CONNECTIONS=false")
+	dagu := harness.NewRunner(t)
+	result := dagu.RunWithEnv(env, "start", "http_request_pending.yaml")
+	result.ExpectNonZeroExitCode()
+	result.ExpectStderrContains(`connection "work-api": connections are not enabled`)
+	dagu.ExpectNoFile("executed.txt")
+}
+
 // A URL from a reference is checked when the step sends it: plain HTTP
 // fails the step before any request, and the run's other steps run.
 func TestHTTPRequestReferencedURL(t *testing.T) {

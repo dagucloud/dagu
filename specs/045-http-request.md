@@ -35,16 +35,17 @@ Workflow authors can make an HTTP request and consume its result.
   response. Any other mapped status fails the step with the mapped code, which
   `retry_policy.exit_code` and `continue_on.exit_code` match. A non-2xx status
   not in the map exits `1`. Keys must be in `300`–`599` or `3xx`–`5xx`.
-- `with.connection` names a connection (Spec 107) whose access token the
-  request carries as `Authorization: Bearer <token>`. The name is a literal.
-  The token is sent only over HTTPS to one of the connection's bound hosts. A
-  redirect is followed only to HTTPS on the same host and port as the
-  request. A 401 to the stored token refreshes it once and sends the request
-  again; a 401 to that request is the step's response. A 401 after a
-  redirect is the step's response, since the server may have taken the
-  first request already. The token is masked
-  in the step's logs and outputs, and the step records the connection in its
-  node status.
+- `with.connection` is experimental: it needs `experimental_connections:
+  true` in the Dagu configuration, and while that is off a run that names a
+  connection fails before its first step. It names a connection (Spec 107)
+  whose access token the request carries as `Authorization: Bearer <token>`.
+  The name is a literal. The token is sent only over HTTPS to one of the
+  connection's bound hosts. A redirect is followed only to HTTPS on the same
+  host and port as the request. A 401 to the stored token refreshes it once
+  and sends the request again; a 401 to that request is the step's response.
+  A 401 after a redirect is the step's response, since the server may have
+  taken the first request already. The token is masked in the step's logs
+  and outputs, and the step records the connection in its node status.
 
 ## Errors
 
