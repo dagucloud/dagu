@@ -243,6 +243,11 @@ A client picks its transport from the first row that matches:
   the server certificate to name `coordinator.dagu.invalid` and to allow
   server authentication. It does not compare the dialed address with the
   certificate.
+- A client on built-in TLS sends the host it dials as the TLS server name,
+  so a proxy in front of several coordinators can route each connection by
+  it without ending TLS. An IP address goes out as no server name, as TLS
+  requires. The coordinator presents the same certificate whatever name a
+  client sends.
 
 #### Unlisted Addresses
 

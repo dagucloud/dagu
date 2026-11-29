@@ -796,10 +796,15 @@ func (c *connectionCredentials) ClientHandshake(ctx context.Context, _ string, r
 		return h2cCredentials{source: plan.choice.source, tlsError: plan.tlsError}.ClientHandshake(ctx, address, rawConn)
 	}
 	conn := &handshakeConn{Conn: rawConn}
-	creds := credentials.NewTLS(builtinTLSConfig(plan))
-	// The authority sets the name to verify: built-in TLS checks the name
-	// every coordinator certificate carries, not the dialed address.
-	tlsConn, info, err := creds.ClientHandshake(ctx, coordinatorCertName, conn)
+	host := address
+	if h, _, err := net.SplitHostPort(address); err == nil {
+		host = h
+	}
+	creds := credentials.NewTLS(builtinTLSConfig(plan, host))
+	// The authority is the server name the connection sends. Built-in TLS
+	// checks the certificate for the name every coordinator certificate
+	// carries, not for it.
+	tlsConn, info, err := creds.ClientHandshake(ctx, address, conn)
 	if err != nil {
 		c.link.handshakeFailed(err)
 		t.failed(address, plan, conn, err)
