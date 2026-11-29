@@ -56,8 +56,8 @@ func TestStartTransport(t *testing.T) {
 		{name: "SkipTLSVerify", config: Config{SkipTLSVerify: true}, want: "TLS (from peer.insecure: false)"},
 		// TLS files without peer.insecure: false select no TLS.
 		{name: "UnsetIgnoresTLSFiles", config: unset(Config{CAFile: "ca.crt"}), want: "h2c (from no TLS source)"},
-		{name: "WorkerCertificate", config: unset(Config{workerCert: &tls.Certificate{}, BuiltinCAFile: "ca.crt", PublishedCAFile: published}), want: "built-in TLS (from worker certificate)"},
-		{name: "InsecureFalseWorkerCertificate", config: Config{workerCert: &tls.Certificate{}}, want: "built-in TLS (from worker certificate)"},
+		{name: "WorkerCertificate", config: unset(Config{workerCert: &workerCredential{}, BuiltinCAFile: "ca.crt", PublishedCAFile: published}), want: "built-in TLS (from worker certificate)"},
+		{name: "InsecureFalseWorkerCertificate", config: Config{workerCert: &workerCredential{}}, want: "built-in TLS (from worker certificate)"},
 		{name: "Invite", config: unset(Config{invite: &Invite{}, PublishedCAFile: published}), want: "built-in TLS (from worker.invite)"},
 		{name: "InsecureFalseInvite", config: Config{invite: &Invite{}}, want: "built-in TLS (from worker.invite)"},
 		{name: "CACertFile", config: unset(Config{BuiltinCAFile: "ca.crt", PublishedCAFile: published}), want: "built-in TLS (from peer.ca_cert_file)"},
@@ -377,7 +377,7 @@ func workerCertificateConfig(t *testing.T, ca *PeerCA) Config {
 	der, _, err := ca.issueWorkerCertificate(key.Public(), "cert-1", "invite-1", time.Now())
 	require.NoError(t, err)
 	config := unset(*DefaultConfig())
-	config.workerCert = &tls.Certificate{Certificate: [][]byte{der}, PrivateKey: key}
+	config.workerCert = &workerCredential{cert: tls.Certificate{Certificate: [][]byte{der}, PrivateKey: key}}
 	config.workerCA = ca.cert
 	config.Token = "peer-token"
 	config.DialTimeout = time.Second
@@ -398,6 +398,33 @@ func TestClientTransportWorkerCertificate(t *testing.T) {
 	assert.True(t, coord.lastTLS.Load())
 	assert.True(t, coord.lastCert.Load())
 	assert.Empty(t, coord.lastToken.Load())
+}
+
+// After a renewal replaced the worker certificate, the client's next call
+// presents the renewed one, on a connection that replaces the one opened
+// with the old certificate (Spec 108 §Renewal).
+func TestClientTransportReplacedWorkerCertificate(t *testing.T) {
+	ca := newTestCA(t)
+	coord := serveTestCoordinator(t, builtinCredentials(t, ca))
+	config := workerCertificateConfig(t, ca)
+	member := coord.member("")
+	cli := newTestClient(t, &config, member)
+	healthCheck(t, cli, member)
+	before := coord.lastCertSerial.Load()
+
+	current, _ := config.workerCert.current()
+	key := current.PrivateKey.(*ecdsa.PrivateKey)
+	der, _, err := ca.issueWorkerCertificate(key.Public(), "cert-1", "invite-1", time.Now())
+	require.NoError(t, err)
+	renewed, err := x509.ParseCertificate(der)
+	require.NoError(t, err)
+	config.ReplaceWorkerCertificate(tls.Certificate{Certificate: [][]byte{der}, PrivateKey: key, Leaf: renewed})
+
+	healthCheck(t, cli, member)
+	assert.NotEqual(t, before, coord.lastCertSerial.Load())
+	assert.Equal(t, renewed.SerialNumber.String(), coord.lastCertSerial.Load())
+	healthCheck(t, cli, member)
+	assert.Equal(t, renewed.SerialNumber.String(), coord.lastCertSerial.Load(), "the new connection stays")
 }
 
 // An invite worker never falls back to h2c, also not through a window that
@@ -475,9 +502,11 @@ type testCoordinator struct {
 	// lastReason is the h2c reason the last call carried.
 	lastReason atomic.Value
 	// lastToken is the peer token the last call carried, and lastCert
-	// reports whether its connection presented a client certificate.
-	lastToken atomic.Value
-	lastCert  atomic.Bool
+	// reports whether its connection presented a client certificate, with
+	// lastCertSerial the serial number of that certificate.
+	lastToken      atomic.Value
+	lastCert       atomic.Bool
+	lastCertSerial atomic.Value
 }
 
 func serveTestCoordinator(t *testing.T, creds credentials.TransportCredentials, opts ...grpc.ServerOption) *testCoordinator {
@@ -490,6 +519,9 @@ func serveTestCoordinator(t *testing.T, creds credentials.TransportCredentials, 
 		info, isTLS := p.AuthInfo.(credentials.TLSInfo)
 		coord.lastTLS.Store(isTLS)
 		coord.lastCert.Store(isTLS && len(info.State.PeerCertificates) > 0)
+		if isTLS && len(info.State.PeerCertificates) > 0 {
+			coord.lastCertSerial.Store(info.State.PeerCertificates[0].SerialNumber.String())
+		}
 		md, _ := metadata.FromIncomingContext(ctx)
 		coord.lastReason.Store(strings.Join(md.Get(h2cReasonMetadataKey), ","))
 		coord.lastToken.Store(strings.Join(md.Get(peerTokenMetadataKey), ","))

@@ -210,8 +210,15 @@ func workerConfig(dataDir, invite string) *config.Config {
 // seconds.
 var testLockTiming = lockTiming{wait: 300 * time.Millisecond, retry: 10 * time.Millisecond}
 
-// open opens the membership of cfg, enrolling through fake.
+// open opens the membership of cfg, enrolling through fake. It renews
+// nothing.
 func open(t *testing.T, cfg *config.Config, fake *fakeEnroll) (*Membership, error) {
+	t.Helper()
+	return openWith(t, cfg, fake, nil)
+}
+
+// openWith is open with renewals through renew, when set.
+func openWith(t *testing.T, cfg *config.Config, fake *fakeEnroll, renew func(context.Context, *coordinator.Config, string) (tls.Certificate, error)) (*Membership, error) {
 	t.Helper()
 	if fake == nil {
 		fake = &fakeEnroll{}
@@ -220,6 +227,7 @@ func open(t *testing.T, cfg *config.Config, fake *fakeEnroll) (*Membership, erro
 		lock:           testLockTiming,
 		enroll:         fake.enroll,
 		newClient:      fake.newClient,
+		renew:          renew,
 		retryPolicy:    backoff.NewConstantBackoffPolicy(0),
 		environment:    fake.environment,
 		terminationLog: fake.terminationLog,

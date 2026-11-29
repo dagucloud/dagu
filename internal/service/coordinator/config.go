@@ -6,6 +6,7 @@ package coordinator
 import (
 	"crypto/tls"
 	"crypto/x509"
+	"sync"
 	"time"
 
 	appconfig "github.com/dagucloud/dagu/v2/internal/cmn/config"
@@ -45,11 +46,12 @@ type Config struct {
 	// certificate yet. Its connections verify coordinators against the
 	// invite's pin, and serve enrollment only.
 	invite *Invite
-	// workerCert is the worker certificate and key of an invite worker.
+	// workerCert is the worker certificate and key of an invite worker,
+	// shared by the copies of the config so a renewal reaches each of them.
 	// Its connections present it in place of the peer token and verify
 	// coordinators against workerCA, the CA certificate that enrollment
 	// returned.
-	workerCert *tls.Certificate
+	workerCert *workerCredential
 	workerCA   *x509.Certificate
 	// onRemoved, when set, is called each time a coordinator refuses
 	// workerCert as revoked, whatever the call. NewWorkerClient sets it.
@@ -123,9 +125,44 @@ func (c *Config) WithInvite(invite Invite) *Config {
 func (c *Config) WithWorkerCertificate(cert tls.Certificate, ca *x509.Certificate) *Config {
 	clone := *c
 	clone.invite = nil
-	clone.workerCert, clone.workerCA = &cert, ca
+	clone.workerCert, clone.workerCA = &workerCredential{cert: cert}, ca
 	clone.onRemoved = nil
 	return &clone
+}
+
+// ReplaceWorkerCertificate makes the clients of c and of its copies present
+// cert, a renewal of their worker certificate with the same key, on the
+// connections they open from now on. A connection opened before is replaced
+// at its next call, and calls in flight end on it. It does nothing when c
+// has no worker certificate.
+func (c *Config) ReplaceWorkerCertificate(cert tls.Certificate) {
+	if c.workerCert != nil {
+		c.workerCert.replace(cert)
+	}
+}
+
+// workerCredential is an invite worker's certificate and key. Each
+// replacement starts a new generation, so connections opened before it can
+// be told apart.
+type workerCredential struct {
+	mu         sync.RWMutex
+	cert       tls.Certificate
+	generation uint64
+}
+
+// current returns the certificate and its generation.
+func (w *workerCredential) current() (*tls.Certificate, uint64) {
+	w.mu.RLock()
+	defer w.mu.RUnlock()
+	cert := w.cert
+	return &cert, w.generation
+}
+
+func (w *workerCredential) replace(cert tls.Certificate) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.cert = cert
+	w.generation++
 }
 
 // Validate checks if the configuration is valid
