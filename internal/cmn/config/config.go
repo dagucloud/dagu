@@ -878,7 +878,7 @@ type Scheduler struct {
 	Port                    int           // Health check port (default: 8090)
 	LockStaleThreshold      time.Duration // Default: 30s
 	LockRetryInterval       time.Duration // Default: 5s
-	ZombieDetectionInterval time.Duration // Default: 45s; 0 disables
+	ZombieDetectionInterval time.Duration // Default: 45s; 0 disables the scheduler's check, and the coordinator then uses 45s
 	RetryFailureWindow      time.Duration // Default: 24h; 0 disables DAG-level retry scanning. Current limitation: the window is evaluated from the original DAG-run timestamp/day bucket, not the latest failed attempt timestamp.
 	FailureThreshold        int           // Default: 3
 	// FailoverRecoveryWindow is how far back a scheduler that takes over from

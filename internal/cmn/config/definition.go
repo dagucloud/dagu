@@ -481,7 +481,7 @@ type SchedulerDef struct {
 	Port                    int    `mapstructure:"port"`
 	LockStaleThreshold      string `mapstructure:"lock_stale_threshold"`      // Default: 30s
 	LockRetryInterval       string `mapstructure:"lock_retry_interval"`       // Default: 5s
-	ZombieDetectionInterval string `mapstructure:"zombie_detection_interval"` // Default: 45s, 0 to disable
+	ZombieDetectionInterval string `mapstructure:"zombie_detection_interval"` // Default: 45s; 0 disables the scheduler's check, and the coordinator then uses 45s
 	RetryFailureWindow      string `mapstructure:"retry_failure_window"`      // Default: 24h, 0 to disable retry scanning. Current limitation: the window is evaluated from the original DAG-run timestamp/day bucket, not the latest failed attempt timestamp.
 	FailoverRecoveryWindow  string `mapstructure:"failover_recovery_window"`  // Default: 2m, 0 to disable
 	HeartbeatInterval       string `mapstructure:"heartbeat_interval"`        // Deprecated: use proc.heartbeat_interval

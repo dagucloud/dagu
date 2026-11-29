@@ -423,8 +423,8 @@ A step with `nodes` fails before any node starts, with the error, when:
 
 - a reference in its selector resolves to anything but one label key or
   value;
-- its selector matches no nodes (`selector matched no nodes`), only disabled
-  nodes, or more than 1,000;
+- its selector matches no nodes (`selector matched no nodes: <selector>`),
+  only disabled nodes, or more than 1,000;
 - it is retried, and each of its recorded nodes has left the inventory or is
   disabled, with none that keeps a result;
 - the inventory cannot be read;
@@ -453,8 +453,9 @@ worker node whose worker is offline (`worker node "tokyo-gw" is offline`).
 
 ## Examples
 
-This DAG validates. Until a child run reaches its node, both of its node
-steps fail on each node before any command runs, as [Status](#status) says.
+`rollout` starts `deploy-one` once for each node that matches
+`web,env=prod`, one node at a time, and each child run is bound to its
+node. `clean` runs its command on each of those nodes.
 
 ```yaml
 steps:
