@@ -88,6 +88,7 @@ function app(overrides: Partial<OAuthApp>): OAuthApp {
     clientId: 'agent.apps.googleusercontent.com',
     clientType: OAuthClientType.web,
     agent: true,
+    pkce: true,
     status: OAuthAppStatus.ok,
     clientSecretConfigured: true,
     createdAt: '2026-11-01T00:00:00Z',

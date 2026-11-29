@@ -5322,7 +5322,7 @@ export interface paths {
         put?: never;
         /**
          * Create a connection
-         * @description Creates a connection in pending status, without tokens, for the authorization code grant. The workspace must exist. Needs manager or above in the workspace, and admin to allow token export.
+         * @description Creates a connection in pending status, without tokens, for the authorization code grant. A client_credentials connection fetches its token at once: it is connected when the fetch succeeds, and otherwise pending with the provider's error as its reason. The workspace must exist. Needs manager or above in the workspace, and admin to allow token export or to use client_credentials.
          */
         post: operations["createConnection"];
         delete?: never;
@@ -5489,6 +5489,33 @@ export interface paths {
          * @description Makes the session's tokens live. Only the user who started the session may confirm it; another user gets 403 and the session stays in confirm. Needs manager or above in the workspace.
          */
         post: operations["confirmConnectionAuthorization"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/connections/{name}/token": {
+        parameters: {
+            query?: {
+                /** @description The workspace that owns the connection: global, or omitted, for the connections of DAGs without a workspace label, or a lowercase workspace name. */
+                workspace?: components["parameters"]["ConnectionWorkspace"];
+                /** @description name of the remote node */
+                remoteNode?: components["parameters"]["RemoteNode"];
+            };
+            header?: never;
+            path: {
+                name: components["parameters"]["ConnectionName"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Fetch a token without a user
+         * @description The reconnect of a client_credentials connection: fetches a new token with the client's credentials and makes it live, increasing the generation. A failed fetch returns 502 with the provider's error and changes no status. A connection of another grant is refused with 400. Needs manager or above in the workspace.
+         */
+        post: operations["fetchConnectionToken"];
         delete?: never;
         options?: never;
         head?: never;
@@ -10742,6 +10769,9 @@ export interface components {
             /** @description True when an admin attests that the client is set up for use by an AI-powered agent. */
             agent: boolean;
             tenant?: string;
+            endpoints?: components["schemas"]["OAuthAppEndpoints"];
+            /** @description False only for an oauth2 app whose admin turned PKCE off for a server that rejects it. */
+            pkce: boolean;
             /** @enum {string} */
             status: OAuthAppStatus;
             statusReason?: string;
@@ -10751,13 +10781,23 @@ export interface components {
             /** Format: date-time */
             updatedAt: string;
         };
+        /** @description The URLs of an oauth2 server. Each is HTTPS, or plain HTTP to a loopback address. */
+        OAuthAppEndpoints: {
+            /** @description Needed for the authorization code grant. */
+            authorizeUrl?: string;
+            /** @description Required. */
+            tokenUrl?: string;
+            /** @description Where a removed connection's refresh token is revoked (RFC 7009). Without it, no token is revoked. */
+            revokeUrl?: string;
+            deviceUrl?: string;
+        };
         OAuthAppListResponse: {
             apps: components["schemas"]["OAuthApp"][];
         };
         CreateOAuthAppRequest: {
             name: string;
             /**
-             * @description oauth2 and mcp apps are refused until requests take their endpoints.
+             * @description mcp apps are refused until requests take what discovery finds.
              * @enum {string}
              */
             provider: CreateOAuthAppRequestProvider;
@@ -10768,6 +10808,9 @@ export interface components {
             clientType?: components["schemas"]["OAuthClientType"];
             agent?: boolean;
             tenant?: string;
+            endpoints?: components["schemas"]["OAuthAppEndpoints"];
+            /** @description oauth2 only. Defaults to true. False turns PKCE off for a server that rejects it. */
+            pkce?: boolean;
         };
         UpdateOAuthAppRequest: {
             name?: string;
@@ -10777,6 +10820,8 @@ export interface components {
             clientType?: components["schemas"]["OAuthClientType"];
             agent?: boolean;
             tenant?: string;
+            endpoints?: components["schemas"]["OAuthAppEndpoints"];
+            pkce?: boolean;
         };
         /** @enum {string} */
         ConnectionAccess: ConnectionAccess;
@@ -10840,6 +10885,12 @@ export interface components {
             name: string;
             /** @description The ID of the OAuth app. The connection takes its provider. */
             app: string;
+            /**
+             * @description Defaults to authorization_code. client_credentials, for an oauth2 app with a client secret, fetches the client's own token at once and needs admin.
+             * @enum {string}
+             */
+            grant?: CreateConnectionRequestGrant;
+            /** @description Presets of the provider. An oauth2 connection has none, and names its scopes and bound hosts instead. */
             services: components["schemas"]["ConnectionServiceRequest"][];
             scopes?: string[];
             /** @description Hostnames or host:port entries, without a scheme, path, or wildcard. */
@@ -30171,6 +30222,34 @@ export interface operations {
             default: components["responses"]["ConnectionError"];
         };
     };
+    fetchConnectionToken: {
+        parameters: {
+            query?: {
+                /** @description The workspace that owns the connection: global, or omitted, for the connections of DAGs without a workspace label, or a lowercase workspace name. */
+                workspace?: components["parameters"]["ConnectionWorkspace"];
+                /** @description name of the remote node */
+                remoteNode?: components["parameters"]["RemoteNode"];
+            };
+            header?: never;
+            path: {
+                name: components["parameters"]["ConnectionName"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Connection connected */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Connection"];
+                };
+            };
+            default: components["responses"]["ConnectionError"];
+        };
+    };
     testConnection: {
         parameters: {
             query?: {
@@ -31285,7 +31364,8 @@ export enum OAuthAppStatus {
 }
 export enum CreateOAuthAppRequestProvider {
     google = "google",
-    microsoft = "microsoft"
+    microsoft = "microsoft",
+    oauth2 = "oauth2"
 }
 export enum ConnectionAccess {
     read = "read",
@@ -31302,6 +31382,10 @@ export enum ConnectionStatus {
     connected = "connected",
     needs_reconnect = "needs_reconnect",
     broken = "broken"
+}
+export enum CreateConnectionRequestGrant {
+    authorization_code = "authorization_code",
+    client_credentials = "client_credentials"
 }
 export enum ConnectionRedirectMode {
     server_callback = "server_callback",
