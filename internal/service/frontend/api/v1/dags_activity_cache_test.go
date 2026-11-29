@@ -269,6 +269,33 @@ func TestActivityCacheKeepsOutReadsPastManyChanges(t *testing.T) {
 	assert.False(t, ok)
 }
 
+// A change drops a kept activity older than one bucket of its window, so that
+// the events of a busy DAG do not keep its stale activity in a full cache in
+// place of an activity that lists can still reuse.
+func TestActivityCacheDropsStaleActivityOnChange(t *testing.T) {
+	t.Parallel()
+	at := time.Date(2026, 11, 29, 12, 0, 0, 0, time.UTC)
+	later := at.Add(time.Hour)
+	window := 24 * time.Hour
+	latest := ir.DAGRunStatus{DAGRunID: "r1", AttemptID: "a1", Status: ir.Succeeded}
+	activity := &openapiv1.DAGListActivity{Runs: []openapiv1.DAGListActivityRun{}}
+	quiet := func(i int) activityKey {
+		return activityKey{dag: fmt.Sprintf("quiet-%d", i), window: window}
+	}
+
+	var cache activityCache
+	cache.changed(nil, at)
+	cache.put(activityKey{dag: "busy", window: window}, latest, at, activity)
+	for i := range activityCacheSize - 1 {
+		cache.put(quiet(i), latest, later.Add(-time.Minute), activity)
+	}
+	cache.changed([]*eventstore.DAGRunStatusSnapshot{runEvent("busy", "r2", ir.Running, later)}, later)
+	cache.put(activityKey{dag: "new", window: window}, latest, later.Add(time.Second), activity)
+
+	_, ok := cache.getFollowed(quiet(0), later.Add(2*time.Second))
+	assert.True(t, ok, "a stale activity pushed out one that lists can reuse")
+}
+
 func runEvent(dag, id string, status ir.Status, started time.Time) *eventstore.DAGRunStatusSnapshot {
 	event := &eventstore.DAGRunStatusSnapshot{Name: dag, DAGRunID: id, Status: status}
 	if !started.IsZero() {

@@ -213,8 +213,10 @@ func (c *activityCache) put(key activityKey, latest ir.DAGRunStatus, readAt time
 
 // changed records that the run events were read at, and applies the changes
 // read then, in event order, to the activity kept for their DAGs. A change
-// drops an activity that it cannot change in place: that of a service DAG,
-// which holds buckets, not runs, and a truncated one that loses a run.
+// drops an activity that lists no longer reuse, so that it does not keep its
+// place in the cache, and one that it cannot change in place: that of a
+// service DAG, which holds buckets, not runs, and a truncated one that loses a
+// run.
 func (c *activityCache) changed(changes []*eventstore.DAGRunStatusSnapshot, at time.Time) {
 	c.followedAt.Store(at.UnixNano())
 	if len(changes) == 0 {
@@ -237,7 +239,7 @@ func (c *activityCache) changed(changes []*eventstore.DAGRunStatusSnapshot, at t
 			continue
 		}
 		kept, ok := entries.Peek(key)
-		if !ok || key.service {
+		if !ok || key.service || at.Sub(kept.readAt) >= c.maxAge(key, at) {
 			entries.Remove(key)
 			continue
 		}
