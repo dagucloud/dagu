@@ -569,7 +569,7 @@ dagu peer init --out <dir>
 
 ## Other Commands
 
-- `dagu example [id] [--connection <name>]` — Show built-in example DAGs. The `connection-*` examples are starter DAGs that name the connection `--connection` gives (default `work`); `--connection` with another example, or without an ID, fails
+- `dagu example [id] [--connection <name>]` — Show built-in example DAGs. Experimental: only with `experimental_connections: true`, the `connection-*` examples follow the built-in ones; they are starter DAGs that name the connection `--connection` gives (default `work`). `--connection` with another example, or without an ID, fails, and while the switch is off the flag is unknown
 - `dagu version` — Show version
 - `dagu upgrade [--check] [--version/-v <ver>] [--dry-run] [--yes/-y]` — Self-update binary
 - `dagu license <activate [key]|deactivate|check>` — Manage license; `activate` without a key prints a Dagu Console approval URL and waits for an owner to approve this server
