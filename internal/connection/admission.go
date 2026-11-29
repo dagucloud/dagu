@@ -21,7 +21,7 @@ var ErrDisabled = errors.New("connections are not enabled; set experimental_conn
 
 // Admit checks that a run of a DAG in workspace may use the connection
 // named name, calling servers through it as MCP servers and sending its
-// token to urls. It fails with an error that names the connection when the
+// token to origins, each a URL or its scheme and host. It fails with an error that names the connection when the
 // workspace has no such connection, when a server is not one of its
 // services or its preset has no MCP server, when a Google MCP server on a
 // connection that signs in a user needs an app with Agent set, or when a
@@ -33,7 +33,7 @@ var ErrDisabled = errors.New("connections are not enabled; set experimental_conn
 //
 // Admit reads no token: a connection that is pending, needs reconnecting,
 // or uses an invalid app passes, and fails when a step asks for its token.
-func Admit(ctx context.Context, store Store, workspace, name string, servers, urls []string) error {
+func Admit(ctx context.Context, store Store, workspace, name string, servers, origins []string) error {
 	key := Key{Workspace: secret.NormalizeWorkspace(workspace), Name: name}
 	conn, err := store.Get(ctx, key)
 	if errors.Is(err, ErrNotFound) {
@@ -42,7 +42,7 @@ func Admit(ctx context.Context, store Store, workspace, name string, servers, ur
 	if err != nil {
 		return fmt.Errorf("connection %q: %w", name, err)
 	}
-	for _, raw := range urls {
+	for _, raw := range origins {
 		if err := conn.admitURL(raw); err != nil {
 			return fmt.Errorf("connection %q: %w", name, err)
 		}

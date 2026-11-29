@@ -52,8 +52,9 @@ handler_on:
 	}, dag.Connections)
 }
 
-// An http.request step declares its connection with its literal URL, which
-// admission checks. A URL that holds a reference is left to the step.
+// An http.request step declares its connection with the origin of its
+// literal URL, which admission checks, once per origin. A URL that holds a
+// reference is left to the step.
 func TestCollectHTTPRequestConnections(t *testing.T) {
 	t.Parallel()
 
@@ -65,16 +66,16 @@ steps:
   - id: list
     action: http.request
     with: {connection: ops-mail, method: GET, url: "https://gmail.googleapis.com/gmail/v1/users/me/messages"}
-  - id: again
+  - id: labels
     action: http.request
-    with: {connection: ops-mail, method: GET, url: "https://gmail.googleapis.com/gmail/v1/users/me/messages"}
+    with: {connection: ops-mail, method: GET, url: "https://Gmail.googleapis.com/gmail/v1/users/me/labels"}
   - id: one
     action: http.request
     with: {connection: ops-mail, method: GET, url: "https://gmail.googleapis.com/gmail/v1/users/me/messages/${params.id}"}
 `))
 	require.NoError(t, err)
 	assert.Equal(t, []ir.ConnectionRef{
-		{Name: "ops-mail", URLs: []string{"https://gmail.googleapis.com/gmail/v1/users/me/messages"}},
+		{Name: "ops-mail", Origins: []string{"https://gmail.googleapis.com"}},
 	}, dag.Connections)
 }
 

@@ -96,7 +96,7 @@ func (c *storeConnectionChecker) CheckConnection(ctx context.Context, workspace 
 	if err := c.load(); err != nil {
 		return fmt.Errorf("connection %q: %w", ref.Name, err)
 	}
-	return connection.Admit(ctx, c.store, workspace, ref.Name, ref.Servers, ref.URLs)
+	return connection.Admit(ctx, c.store, workspace, ref.Name, ref.Servers, ref.Origins)
 }
 
 func (c *storeConnectionChecker) Connections(workspace string) runtime.Connections {

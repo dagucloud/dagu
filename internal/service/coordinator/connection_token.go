@@ -109,7 +109,7 @@ func (h *Handler) ResolveConnectionToken(ctx context.Context, req *coordinatorv1
 	key := connection.Key{Workspace: secretpkg.NormalizeWorkspace(ws), Name: ref.Name}
 
 	if req.GetCheckOnly() {
-		if err := connection.Admit(ctx, h.connectionStore, ws, ref.Name, ref.Servers, ref.URLs); err != nil {
+		if err := connection.Admit(ctx, h.connectionStore, ws, ref.Name, ref.Servers, ref.Origins); err != nil {
 			return nil, connectionRPCError(err, codes.InvalidArgument)
 		}
 	}
