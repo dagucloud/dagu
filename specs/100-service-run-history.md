@@ -378,8 +378,8 @@ Rules:
   the runs created since one window before the window, the 60 created last that show. A run that
   waited in a queue shows when it is among them, in the order it started, and a run that waited
   for longer than one window shows only while it is the latest run. A run that does not show, such
-  as a run canceled in the queue, takes no place, among the 1000 runs created last. When more runs
-  could show, the activity is truncated.
+  as a run canceled in the queue, takes no place: the activity reads up to the 1000 runs created
+  last to pass such runs. When more runs could show, the activity is truncated.
 - `GET /dags` does not read the activity.
 
 ### Compact Count
