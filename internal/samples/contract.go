@@ -218,7 +218,7 @@ type Options struct {
 	// (specs/100-service-run-history.md). The recorder records no started and
 	// no stopped event, writes the raw line of each sample before Record
 	// returns, keeps the end of the newest sample for NewestEnd, records gap
-	// events, and records the uptime.
+	// events, and records the uptime. It holds no file open between two calls.
 	RunHistory bool
 	// MaxEventBytes bounds the size of the events file. Above it, the recorder
 	// drops the oldest events. Zero sets no bound. OpenRecorder rejects a bound

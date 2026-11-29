@@ -104,6 +104,9 @@ type store struct {
 	dir   string
 	apps  [len(tierDirs)]*appender
 	lastT map[string]int64 // last aggregate time of the files that were read or written
+	// closeWrites closes the file of each append, for a store that is rare to
+	// write and that stays open for long.
+	closeWrites bool
 }
 
 func newStore(dir string) *store {
@@ -191,8 +194,19 @@ func (a *appender) close() error {
 	return err
 }
 
-// appendTo appends to a file of the tier. It keeps one open file for each tier.
+// appendOnce appends to a file and closes it.
+func appendOnce(path string, b []byte) error {
+	a := &appender{path: path}
+	err := a.write(b)
+	return errors.Join(err, a.close())
+}
+
+// appendTo appends to a file of the tier. It keeps one open file for each tier,
+// unless the store closes the file of each append.
 func (s *store) appendTo(t Tier, path string, b []byte) error {
+	if s.closeWrites {
+		return appendOnce(path, b)
+	}
 	a := s.apps[t]
 	if a == nil || a.path != path {
 		if a != nil {

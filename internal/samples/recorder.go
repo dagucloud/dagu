@@ -55,6 +55,7 @@ func openRecorder(ctx context.Context, dir string, opts Options) (*recorder, err
 		return nil, errf("MaxEventBytes %d is under the minimum of %d", opts.MaxEventBytes, minEventBytes)
 	}
 	r := &recorder{st: newStore(dir), now: now, opts: opts}
+	r.st.closeWrites = opts.RunHistory
 	// The repair can remove the raw file of the newest sample, so the end of the
 	// sample is read before it.
 	r.lastEnd, r.gapAfter, r.hasEnd = r.st.newestEnd()
@@ -121,10 +122,8 @@ func (r *recorder) boundEvents() error {
 }
 
 func (s *store) appendEvent(e Event) error {
-	a := &appender{path: s.eventsPath()}
 	// The events file is rare to write, so each write opens and closes it.
-	err := a.write(e.encode())
-	return errors.Join(err, a.close())
+	return appendOnce(s.eventsPath(), e.encode())
 }
 
 func (r *recorder) Record(ctx context.Context, s Sample) error {
