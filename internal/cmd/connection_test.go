@@ -553,6 +553,35 @@ func TestConnectionRemoveNeedsYes(t *testing.T) {
 	assert.Contains(t, fake.sent(), "DELETE /connections/work?workspace=ops")
 }
 
+// The command group stays out of the help while connections are
+// experimental.
+func TestConnectionHidden(t *testing.T) {
+	t.Parallel()
+	assert.True(t, Connection().Hidden)
+}
+
+// A server with connections off answers every connection endpoint 404,
+// which the CLI reports as connections not enabled there. Another 404 from
+// a server with connections on stays as it is.
+func TestConnectionsDisabledOnServer(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+
+	_, client := newFakeConnectionAPI(t, map[string]any{})
+	c, _ := testConnectionCLI(client, strings.NewReader(""), nil)
+	_, err := client.oauthApps(ctx)
+	assert.EqualError(t, c.whenDisabled(ctx, err),
+		"connections are not enabled on the server at "+client.baseURL+"; set experimental_connections: true on it to use them")
+
+	_, client = newFakeConnectionAPI(t, map[string]any{
+		"GET /connection-providers": api.ConnectionProviderListResponse{},
+	})
+	c, _ = testConnectionCLI(client, strings.NewReader(""), nil)
+	_, err = client.oauthApps(ctx)
+	require.Error(t, err)
+	assert.Equal(t, err, c.whenDisabled(ctx, err))
+}
+
 // The local context calls the server that the configuration describes,
 // with its basic auth credentials, and says what to do when no server
 // answers.
