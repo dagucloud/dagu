@@ -269,7 +269,10 @@ function ConnectionView({
               {dayjs(connection.refreshTokenExpiresAt).format(
                 'MMM D, YYYY HH:mm'
               )}{' '}
-              <SignInEnds expiresAt={connection.refreshTokenExpiresAt} bare />
+              {/* As on the list, only a connected sign-in counts down. */}
+              {connected && (
+                <SignInEnds expiresAt={connection.refreshTokenExpiresAt} bare />
+              )}
             </Detail>
           )}
         </dl>

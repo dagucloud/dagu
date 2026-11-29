@@ -684,9 +684,12 @@ func TestConnectionAttention(t *testing.T) {
 // A connected connection counts from two days before its reported refresh
 // token expiry, the boundary included, and after the expiry too. A
 // connection in needs_reconnect counts once, as needing a reconnect. The
-// workspaces with such a connection come first.
+// workspaces with such a connection come first. An expiry counts by the time
+// of each request, so a later request counts one that crossed the mark
+// without another read.
 func TestConnectionAttentionExpiry(t *testing.T) {
-	now := time.Date(2026, 11, 29, 12, 0, 0, 0, time.UTC)
+	start := time.Date(2026, 11, 29, 12, 0, 0, 0, time.UTC)
+	now := start
 	f := newConnectionsFixture(t, apiv1.WithConnectionAttentionClockForTest(func() time.Time { return now }))
 	admin := f.admin()
 	require.NoError(t, f.workspaces.Create(t.Context(), workspace.NewWorkspace("dev", "")))
@@ -707,17 +710,27 @@ func TestConnectionAttentionExpiry(t *testing.T) {
 		require.NoError(t, err)
 		_, err = f.store.UpdateTokenState(t.Context(), conn, func(st *connection.TokenState) error {
 			st.Status = c.status
-			st.RefreshTokenExpiresAt = now.Add(c.expiry)
+			st.RefreshTokenExpiresAt = start.Add(c.expiry)
 			return nil
 		})
 		require.NoError(t, err)
 	}
 
-	resp, err := f.api.GetConnectionAttention(admin, apigen.GetConnectionAttentionRequestObject{})
-	require.NoError(t, err)
+	attention := func() apigen.ConnectionAttention {
+		resp, err := f.api.GetConnectionAttention(admin, apigen.GetConnectionAttentionRequestObject{})
+		require.NoError(t, err)
+		return apigen.ConnectionAttention(resp.(apigen.GetConnectionAttention200JSONResponse))
+	}
 	assert.Equal(t, apigen.ConnectionAttention{
 		NeedsReconnect:       1,
 		RefreshTokenExpiring: 2,
 		Workspaces:           []string{"ops", "dev"},
-	}, apigen.ConnectionAttention(resp.(apigen.GetConnectionAttention200JSONResponse)))
+	}, attention())
+
+	now = start.Add(time.Second)
+	assert.Equal(t, apigen.ConnectionAttention{
+		NeedsReconnect:       1,
+		RefreshTokenExpiring: 3,
+		Workspaces:           []string{"ops", "dev"},
+	}, attention())
 }
