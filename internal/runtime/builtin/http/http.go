@@ -428,8 +428,7 @@ func refusedAtFirstHop(rsp *resty.Response) bool {
 // originOnly cuts the URL that err names to its scheme and host, since a
 // redirect's target, such as a pre-signed link, can grant access by itself.
 func originOnly(err error) error {
-	var uerr *neturl.Error
-	if errors.As(err, &uerr) {
+	if uerr, ok := errors.AsType[*neturl.Error](err); ok {
 		uerr.URL = origin(uerr.URL)
 	}
 	return err

@@ -6,6 +6,7 @@ package http
 import (
 	"context"
 	"crypto/tls"
+	"maps"
 	nethttp "net/http"
 	"net/http/httptest"
 	"net/url"
@@ -293,9 +294,7 @@ func TestConnectionConflicts(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			cfg := get("https://api.example.com")
-			for k, v := range tt.with {
-				cfg[k] = v
-			}
+			maps.Copy(cfg, tt.with)
 			step := ir.Step{Command: tt.command, ExecutorConfig: ir.ExecutorConfig{Type: executorType, Config: cfg}}
 			err := validateStep(step)
 			if tt.wantErr == "" {
