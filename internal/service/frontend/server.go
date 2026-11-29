@@ -692,7 +692,6 @@ func NewServer(setup ServerConfig, opts ...ServerOption) (*Server, error) {
 	if stores.Connections != nil && stores.Connect != nil {
 		apiOpts = append(apiOpts,
 			apiv1.WithConnections(stores.Connections, stores.Connect, stores.ToolCatalog),
-			apiv1.WithConnectionTokens(stores.ConnectionTokens),
 			apiv1.WithConnectionStatusRecorder(stores.RecordConnectionStatus),
 		)
 	}
@@ -2057,6 +2056,11 @@ func (srv *Server) shutdownActions(ctx context.Context) shutdownActions {
 	if srv.httpServer != nil {
 		actions.beforeHTTPShutdown = func() {
 			logger.Info(ctx, "Server is shutting down", tag.Addr(srv.httpServer.Addr))
+			// A held Try it call would keep its request open past the
+			// shutdown budget.
+			if srv.apiV1 != nil {
+				srv.apiV1.CancelToolCalls()
+			}
 		}
 		actions.disableHTTPKeepAlives = func() {
 			srv.httpServer.SetKeepAlivesEnabled(false)

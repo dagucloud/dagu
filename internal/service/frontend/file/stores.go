@@ -378,7 +378,6 @@ func newConnectEngine(
 		return nil, nil, err
 	}
 	stores.ToolCatalog = catalog
-	stores.ConnectionTokens = tokens
 	return connections, engine, nil
 }
 

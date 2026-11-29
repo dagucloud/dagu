@@ -4,10 +4,13 @@
 package api
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"slices"
 	"sync"
@@ -26,20 +29,28 @@ const (
 	// toolCallHold bounds a Try it call, with its waits for confirmation
 	// answers, from its start (Spec 107 §Constraints).
 	toolCallHold = 10 * time.Minute
-	// maxToolCalls bounds the Try it calls in flight in this process.
-	maxToolCalls = 100
+	// toolCallWait bounds how long one request waits for the call's output
+	// or next form, within the server's 60-second write deadline.
+	toolCallWait = 50 * time.Second
+	// maxToolCalls and maxToolCallsPerUser bound the Try it calls in
+	// flight in this process.
+	maxToolCalls        = 16
+	maxToolCallsPerUser = 4
 	// maxToolCallArguments bounds a call's arguments as JSON.
-	maxToolCallArguments = 256 << 10
-	// maxToolCallForm bounds a confirmation request as JSON. Each call
-	// reserves it for its forms, one at a time.
+	maxToolCallArguments = 64 << 10
+	// maxToolCallForm bounds a confirmation request, and the content of
+	// its answer, as JSON. Each call reserves both, one form at a time.
 	maxToolCallForm = 64 << 10
-	// maxHeldToolCallBytes bounds the arguments and forms that the calls in
-	// flight hold together.
-	maxHeldToolCallBytes = 8 << 20
+	// maxHeldToolCallBytes bounds what the calls in flight reserve
+	// together.
+	maxHeldToolCallBytes = 4 << 20
 	// maxToolCallOutput bounds the output that a call returns.
-	maxToolCallOutput = 1 << 20
+	maxToolCallOutput = 512 << 10
+	// maxToolCallResponses bounds the bytes a call reads from the MCP
+	// server: its output, its forms, and its initialize response.
+	maxToolCallResponses = maxToolCallOutput + 2*maxToolCallForm
 	// toolCallTooLarge is the error kind of an output over
-	// maxToolCallOutput, which no mcp.call step reports.
+	// maxToolCallOutput, as of responses over maxToolCallResponses.
 	toolCallTooLarge = "too_large"
 )
 
@@ -47,27 +58,22 @@ var (
 	errToolCallNotFound = &Error{
 		HTTPStatus: http.StatusNotFound,
 		Code:       api.ErrorCodeCallNotFound,
-		Message:    "The call is not waiting on this server: it ended, its 10 minutes passed, or another server holds it. Call the tool again",
+		Message:    "No form of a call on this server has this ID: it was answered, the call ended or passed its 10 minutes, or another server holds it. Call the tool again",
 	}
 	errToolCallNotStarter = &Error{
 		HTTPStatus: http.StatusForbidden,
 		Code:       api.ErrorCodeForbidden,
 		Message:    "Only the user who started the call may answer it",
 	}
-	errToolCallNotAsking = &Error{
-		HTTPStatus: http.StatusConflict,
-		Code:       api.ErrorCodeConflict,
-		Message:    "The call is not waiting for an answer",
-	}
 	errTooManyToolCalls = &Error{
 		HTTPStatus: http.StatusTooManyRequests,
 		Code:       api.ErrorCodeRateLimited,
 		Message:    "Too many tool calls are in flight on this server. Answer one, or try again when one ends",
 	}
-	errToolCallArgumentsTooLarge = &Error{
-		HTTPStatus: http.StatusRequestEntityTooLarge,
-		Code:       api.ErrorCodePayloadTooLarge,
-		Message:    fmt.Sprintf("The arguments are larger than %d KiB", maxToolCallArguments>>10),
+	errTooManyUserToolCalls = &Error{
+		HTTPStatus: http.StatusTooManyRequests,
+		Code:       api.ErrorCodeRateLimited,
+		Message:    fmt.Sprintf("You have %d tool calls in flight. Answer one, or try again when one ends", maxToolCallsPerUser),
 	}
 )
 
@@ -79,22 +85,16 @@ func (a *API) CallConnectionTool(ctx context.Context, request api.CallConnection
 	if err != nil {
 		return nil, err
 	}
-	if a.connectionTokens == nil {
-		return nil, errConnectionsUnavailable
-	}
 	body := valueOf(request.Body)
 	server := valueOf(body.Server)
 	if !slices.Contains(mcpServers(conn), server) {
 		return nil, badConnectionRequest(fmt.Sprintf("%q is not an MCP service of connection %q", server, conn.Name))
 	}
-	args, err := json.Marshal(valueOf(body.Arguments))
+	args, err := jsonValues(body.Arguments, "arguments", maxToolCallArguments)
 	if err != nil {
-		return nil, badConnectionRequest("arguments must be a JSON object")
+		return nil, err
 	}
-	if len(args) > maxToolCallArguments {
-		return nil, errToolCallArgumentsTooLarge
-	}
-	call, err := a.toolCalls.hold(connectUser(ctx), conn.ID, len(args))
+	call, err := a.toolCalls.hold(connectUser(ctx), conn.ID, len(valueOf(body.Arguments)))
 	if err != nil {
 		return nil, err
 	}
@@ -102,14 +102,14 @@ func (a *API) CallConnectionTool(ctx context.Context, request api.CallConnection
 	details := connectionAuditKey(conn)
 	details["server"] = server
 	details["tool"] = request.Tool
-	details["call"] = call.id
 	a.logAudit(ctx, audit.CategoryConnection, "connection_tool_call", details)
 	tool := mcp.ToolCall{
-		Source:     a.connectionTokens,
-		Connection: conn,
-		Server:     server,
-		Tool:       request.Tool,
-		Arguments:  valueOf(body.Arguments),
+		Source:           a.connectEngine.Tokens(),
+		Connection:       conn,
+		Server:           server,
+		Tool:             request.Tool,
+		Arguments:        args,
+		MaxResponseBytes: maxToolCallResponses,
 	}
 	event, err := a.toolCalls.run(ctx, call, func(ctx context.Context, answer mcpclient.Answer) json.RawMessage {
 		tool.Answer = answer
@@ -121,8 +121,8 @@ func (a *API) CallConnectionTool(ctx context.Context, request api.CallConnection
 	return api.CallConnectionTool200JSONResponse(toolCallResponse(call, event)), nil
 }
 
-// AnswerConnectionToolCall sends the person's answer to the confirmation
-// request of a call that this process holds.
+// AnswerConnectionToolCall sends the person's answer to the form that the
+// ID names, of a call that this process holds.
 func (a *API) AnswerConnectionToolCall(ctx context.Context, request api.AnswerConnectionToolCallRequestObject) (api.AnswerConnectionToolCallResponseObject, error) {
 	conn, err := a.getConnection(ctx, request.Name, request.Params.Workspace, auth.Role.CanWrite)
 	if err != nil {
@@ -134,7 +134,11 @@ func (a *API) AnswerConnectionToolCall(ctx context.Context, request api.AnswerCo
 	}
 	answer := &sdk.ElicitResult{Action: string(body.Action)}
 	if body.Action == api.ConnectionToolCallAnswerActionAccept {
-		answer.Content = valueOf(body.Content)
+		content, err := jsonValues(body.Content, "content", maxToolCallForm)
+		if err != nil {
+			return nil, err
+		}
+		answer.Content = formValues(content)
 	}
 	call, err := a.toolCalls.answer(request.Call, connectUser(ctx), conn.ID, answer)
 	if err != nil {
@@ -142,52 +146,111 @@ func (a *API) AnswerConnectionToolCall(ctx context.Context, request api.AnswerCo
 	}
 	// The entry holds no form value, which may carry what the person typed.
 	details := connectionAuditKey(conn)
-	details["call"] = call.id
 	details["action"] = answer.Action
 	a.logAudit(ctx, audit.CategoryConnection, "connection_tool_call_answer", details)
-	event, err := call.wait(ctx)
+	event, err := a.toolCalls.wait(ctx, call)
 	if err != nil {
 		return nil, err
 	}
 	return api.AnswerConnectionToolCall200JSONResponse(toolCallResponse(call, event)), nil
 }
 
+// CancelToolCalls ends every Try it call in flight, so that their requests
+// return before the server shuts down.
+func (a *API) CancelToolCalls() {
+	a.toolCalls.cancelAll()
+}
+
+// jsonValues decodes raw, a JSON object of at most limit bytes, keeping
+// its numbers as written. An absent object has no values.
+func jsonValues(raw *json.RawMessage, field string, limit int) (map[string]any, error) {
+	if raw == nil || string(*raw) == "null" {
+		return map[string]any{}, nil
+	}
+	if len(*raw) > limit {
+		return nil, &Error{
+			HTTPStatus: http.StatusRequestEntityTooLarge,
+			Code:       api.ErrorCodePayloadTooLarge,
+			Message:    fmt.Sprintf("%s is larger than %d KiB", field, limit>>10),
+		}
+	}
+	dec := json.NewDecoder(bytes.NewReader(*raw))
+	dec.UseNumber()
+	var values map[string]any
+	if err := dec.Decode(&values); err != nil || values == nil || !errors.Is(dec.Decode(&struct{}{}), io.EOF) {
+		return nil, badConnectionRequest(field + " must be a JSON object")
+	}
+	return values, nil
+}
+
+// formValues turns the numbers of a form's flat values into Go numbers,
+// which go-sdk checks against the form's schema: an int64 when one holds
+// the number exactly, else a float64.
+func formValues(values map[string]any) map[string]any {
+	for key, v := range values {
+		n, ok := v.(json.Number)
+		if !ok {
+			continue
+		}
+		if i, err := n.Int64(); err == nil {
+			values[key] = i
+		} else if f, err := n.Float64(); err == nil {
+			values[key] = f
+		}
+	}
+	return values
+}
+
 // toolCalls holds the Try it calls in flight in this process, so that a
-// confirmation answer reaches the call that asked for it. Only the process
-// that received a call can answer it.
+// confirmation answer reaches the form it answers. Only the process that
+// received a call can answer it.
 type toolCalls struct {
-	mu    sync.Mutex
+	mu sync.Mutex
+	// calls is keyed by each call's current ID: that of the form it
+	// shows, or one no one has seen.
 	calls map[string]*toolCall
 	// bytes is what the calls reserve together.
 	bytes int
 }
 
-// toolCall is one Try it call. Its goroutine runs the call and reports each
-// confirmation request, then the output, on events:
+// toolCall is one Try it call. Its goroutine runs the call and reports
+// each confirmation request, then the output, on events. Each form gets a
+// new ID, and its answer or end gives the call another, so an answer
+// reaches only the form that the person was shown:
 //
-//	hold -> run --> confirm --answer--> confirm ... --> output, dropped
-//	         \______________________________________/
-//	          ends toolCallHold after the start, or when a waiter leaves
+//	hold -> run --> form (new ID) --answer--> form (new ID) ... --> output
+//	         \____________________________________________________/
+//	          ends toolCallHold after the start, when a waiter leaves,
+//	          or when a request waits toolCallWait
 type toolCall struct {
-	id string
 	// user started the call, and connection is the ID of its connection.
 	user       string
 	connection string
-	// size is what the call reserves: its arguments and one form.
+	// size is what the call reserves: its arguments, one form, and its
+	// answer.
 	size      int
 	expiresAt time.Time
-	cancel    context.CancelFunc
 	events    chan toolCallEvent
-	answers   chan *sdk.ElicitResult
+	// slot admits one form at a time, since go-sdk handles a server's
+	// requests concurrently.
+	slot chan struct{}
 
-	mu sync.Mutex
-	// asking reports a confirmation request that awaits its answer.
-	asking bool
+	// id, form, and cancel are guarded by toolCalls.mu. form is the form
+	// that awaits its answer, or nil.
+	id     string
+	form   *toolCallForm
+	cancel context.CancelFunc
 }
 
-// toolCallEvent is a confirmation request of the server, or the call's
-// output once it ends.
+// toolCallForm is a form shown to the person, which takes one answer.
+type toolCallForm struct {
+	answer chan *sdk.ElicitResult
+}
+
+// toolCallEvent is a confirmation request of the server with the ID that
+// answers it, or the call's output once it ends.
 type toolCallEvent struct {
+	id      string
 	confirm *sdk.ElicitParams
 	output  json.RawMessage
 }
@@ -195,11 +258,20 @@ type toolCallEvent struct {
 // hold registers a call by user through the connection whose ID is
 // connectionID, with arguments of argBytes as JSON.
 func (t *toolCalls) hold(user, connectionID string, argBytes int) (*toolCall, error) {
-	size := argBytes + maxToolCallForm
+	size := argBytes + 2*maxToolCallForm
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if len(t.calls) >= maxToolCalls || t.bytes+size > maxHeldToolCallBytes {
 		return nil, errTooManyToolCalls
+	}
+	mine := 0
+	for _, c := range t.calls {
+		if c.user == user {
+			mine++
+		}
+	}
+	if mine >= maxToolCallsPerUser {
+		return nil, errTooManyUserToolCalls
 	}
 	if t.calls == nil {
 		t.calls = make(map[string]*toolCall)
@@ -211,7 +283,7 @@ func (t *toolCalls) hold(user, connectionID string, argBytes int) (*toolCall, er
 		size:       size,
 		expiresAt:  time.Now().Add(toolCallHold),
 		events:     make(chan toolCallEvent, 1),
-		answers:    make(chan *sdk.ElicitResult, 1),
+		slot:       make(chan struct{}, 1),
 	}
 	t.calls[c.id] = c
 	t.bytes += size
@@ -222,12 +294,17 @@ func (t *toolCalls) hold(user, connectionID string, argBytes int) (*toolCall, er
 // The call outlives ctx, but not its hold.
 func (t *toolCalls) run(ctx context.Context, c *toolCall, do func(context.Context, mcpclient.Answer) json.RawMessage) (toolCallEvent, error) {
 	callCtx, cancel := context.WithDeadline(context.WithoutCancel(ctx), c.expiresAt)
+	t.mu.Lock()
 	c.cancel = cancel
+	t.mu.Unlock()
 	go func() {
 		defer cancel()
-		out := do(callCtx, c.ask)
+		out := do(callCtx, func(ctx context.Context, req *sdk.ElicitRequest) (*sdk.ElicitResult, error) {
+			return t.ask(ctx, c, req)
+		})
 		if len(out) > maxToolCallOutput {
-			out = tooLargeOutput(len(out))
+			out = errorOutput(toolCallTooLarge, fmt.Sprintf("the output is %d KiB, more than the %d KiB that Try it returns; run the tool in an mcp.call step",
+				len(out)>>10, maxToolCallOutput>>10))
 		}
 		t.drop(c)
 		// A waiter that left has nothing to receive the output.
@@ -236,83 +313,130 @@ func (t *toolCalls) run(ctx context.Context, c *toolCall, do func(context.Contex
 		default:
 		}
 	}()
-	return c.wait(ctx)
+	return t.wait(ctx, c)
 }
 
-func (t *toolCalls) drop(c *toolCall) {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	delete(t.calls, c.id)
-	t.bytes -= c.size
-}
-
-// tooLargeOutput stands for an output of size bytes, which a call does not
-// return.
-func tooLargeOutput(size int) json.RawMessage {
-	out, _ := json.Marshal(map[string]any{"error": map[string]any{
-		"kind": toolCallTooLarge,
-		"message": fmt.Sprintf("the output is %d KiB, more than the %d KiB that Try it returns; run the tool in an mcp.call step",
-			size>>10, maxToolCallOutput>>10),
-	}})
-	return out
-}
-
-// answer hands answer to the confirmation request that the call named id
-// awaits, when user started it through the connection whose ID is
-// connectionID.
-func (t *toolCalls) answer(id, user, connectionID string, answer *sdk.ElicitResult) (*toolCall, error) {
-	t.mu.Lock()
-	c := t.calls[id]
-	t.mu.Unlock()
-	if c == nil || c.connection != connectionID {
-		return nil, errToolCallNotFound
+// ask shows the server's confirmation request to the person, under a new
+// ID, and returns their answer. A form in url mode, which Dagu does not
+// advertise, or over maxToolCallForm, is cancelled without being shown.
+func (t *toolCalls) ask(ctx context.Context, c *toolCall, req *sdk.ElicitRequest) (*sdk.ElicitResult, error) {
+	cancelled := &sdk.ElicitResult{Action: "cancel"}
+	if req.Params.Mode != "" && req.Params.Mode != "form" {
+		return cancelled, nil
 	}
-	if c.user != user {
-		return nil, errToolCallNotStarter
-	}
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if !c.asking {
-		return nil, errToolCallNotAsking
-	}
-	c.asking = false
-	c.answers <- answer
-	return c, nil
-}
-
-// ask hands the server's confirmation request to the person, and returns
-// their answer. A request over maxToolCallForm, which the call has not
-// reserved, is cancelled without asking.
-func (c *toolCall) ask(ctx context.Context, req *sdk.ElicitRequest) (*sdk.ElicitResult, error) {
 	if form, err := json.Marshal(req.Params); err != nil || len(form) > maxToolCallForm {
-		return &sdk.ElicitResult{Action: "cancel"}, nil
+		return cancelled, nil
 	}
-	c.mu.Lock()
-	c.asking = true
-	c.mu.Unlock()
 	select {
-	case c.events <- toolCallEvent{confirm: req.Params}:
+	case c.slot <- struct{}{}:
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+	defer func() { <-c.slot }()
+	form := &toolCallForm{answer: make(chan *sdk.ElicitResult, 1)}
+	t.mu.Lock()
+	t.rekey(c)
+	c.form = form
+	id := c.id
+	t.mu.Unlock()
+	defer func() {
+		t.mu.Lock()
+		defer t.mu.Unlock()
+		if c.form == form {
+			c.form = nil
+			t.rekey(c)
+		}
+	}()
+	select {
+	case c.events <- toolCallEvent{id: id, confirm: req.Params}:
 	case <-ctx.Done():
 		return nil, ctx.Err()
 	}
 	select {
-	case answer := <-c.answers:
+	case answer := <-form.answer:
 		return answer, nil
 	case <-ctx.Done():
 		return nil, ctx.Err()
 	}
 }
 
-// wait returns the call's next event. A waiter that leaves ends the call,
-// since no one would see its next event.
-func (c *toolCall) wait(ctx context.Context) (toolCallEvent, error) {
+// answer hands answer to the form whose ID is id, when user started its
+// call through the connection whose ID is connectionID.
+func (t *toolCalls) answer(id, user, connectionID string, answer *sdk.ElicitResult) (*toolCall, error) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	c := t.calls[id]
+	if c == nil || c.connection != connectionID || c.form == nil {
+		return nil, errToolCallNotFound
+	}
+	if c.user != user {
+		return nil, errToolCallNotStarter
+	}
+	c.form.answer <- answer
+	c.form = nil
+	t.rekey(c)
+	return c, nil
+}
+
+// wait returns the call's next event. A waiter that leaves, or that waits
+// toolCallWait, ends the call, since no one would see its next event.
+func (t *toolCalls) wait(ctx context.Context, c *toolCall) (toolCallEvent, error) {
+	timer := time.NewTimer(toolCallWait)
+	defer timer.Stop()
 	select {
 	case event := <-c.events:
 		return event, nil
 	case <-ctx.Done():
-		c.cancel()
+		t.cancelCall(c)
 		return toolCallEvent{}, ctx.Err()
+	case <-timer.C:
+		t.cancelCall(c)
+		return toolCallEvent{output: errorOutput("timeout", fmt.Sprintf(
+			"the tool sent no output or form within %d seconds, the longest a Try it request waits; run it in an mcp.call step",
+			int(toolCallWait.Seconds())))}, nil
 	}
+}
+
+// rekey gives c a new ID, which no one has seen, while it is held.
+func (t *toolCalls) rekey(c *toolCall) {
+	if t.calls[c.id] != c {
+		return
+	}
+	delete(t.calls, c.id)
+	c.id = rand.Text()
+	t.calls[c.id] = c
+}
+
+func (t *toolCalls) drop(c *toolCall) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.calls[c.id] == c {
+		delete(t.calls, c.id)
+		t.bytes -= c.size
+	}
+}
+
+func (t *toolCalls) cancelCall(c *toolCall) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	c.cancel()
+}
+
+func (t *toolCalls) cancelAll() {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	for _, c := range t.calls {
+		if c.cancel != nil {
+			c.cancel()
+		}
+	}
+}
+
+// errorOutput is an output whose error has kind and message, as an
+// mcp.call step writes one.
+func errorOutput(kind, message string) json.RawMessage {
+	out, _ := json.Marshal(map[string]any{"error": map[string]any{"kind": kind, "message": message}})
+	return out
 }
 
 func toolCallResponse(c *toolCall, event toolCallEvent) api.ConnectionToolCallResponse {
@@ -330,7 +454,7 @@ func toolCallResponse(c *toolCall, event toolCallEvent) api.ConnectionToolCallRe
 	}
 	return api.ConnectionToolCallResponse{
 		Status:       api.ConnectionToolCallResponseStatusConfirm,
-		Call:         ptrOf(c.id),
+		Call:         ptrOf(event.id),
 		Confirmation: confirmation,
 		ExpiresAt:    ptrOf(c.expiresAt),
 	}

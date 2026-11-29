@@ -487,7 +487,6 @@ func newConnectionsFixture(t *testing.T, opts ...apiv1.APIOption) *connectionsFi
 	require.NoError(t, err)
 	opts = append([]apiv1.APIOption{
 		apiv1.WithConnections(store, engine, catalog),
-		apiv1.WithConnectionTokens(f.tokens),
 		apiv1.WithWorkspaceStore(workspaces),
 		apiv1.WithAuditService(audit.New(f.audit)),
 	}, opts...)

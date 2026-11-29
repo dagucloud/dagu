@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"strings"
 	"testing"
 	"time"
 
@@ -403,16 +404,17 @@ func managerIn(ws, id string) context.Context {
 	})
 }
 
-// Try it needs developer and one of the connection's MCP services. A call
-// returns what an mcp.call step writes, here the auth error of a pending
-// connection, and is audited without its arguments. An answer to a call
-// this server does not hold fails with call_not_found.
+// Try it needs developer and one of the connection's MCP services, and
+// refuses arguments or answer content over 64 KiB. A call returns what an
+// mcp.call step writes, here the auth error of a pending connection, and is
+// audited without its arguments. An answer to a form this server does not
+// hold fails with call_not_found.
 func TestCallConnectionTool(t *testing.T) {
 	f := newConnectionsFixture(t)
 	admin := f.admin()
 	f.createConnection(t, admin, "ops", "work", f.createApp(t, admin).Id)
 	developer := asConnectionUser(auth.RoleViewer, &auth.WorkspaceAccess{Grants: []auth.WorkspaceGrant{{Workspace: "ops", Role: auth.RoleDeveloper}}})
-	args := map[string]any{"query": "typed-by-the-person"}
+	args := json.RawMessage(`{"query":"typed-by-the-person"}`)
 	call := func(ctx context.Context, server string) (apigen.CallConnectionToolResponseObject, error) {
 		return f.api.CallConnectionTool(ctx, apigen.CallConnectionToolRequestObject{
 			Name: "work", Tool: "search_threads",
@@ -420,11 +422,27 @@ func TestCallConnectionTool(t *testing.T) {
 			Body:   &apigen.ConnectionToolCallRequest{Server: &server, Arguments: &args},
 		})
 	}
+	answer := func(content json.RawMessage) error {
+		_, err := f.api.AnswerConnectionToolCall(developer, apigen.AnswerConnectionToolCallRequestObject{
+			Name: "work", Call: "unknown",
+			Params: apigen.AnswerConnectionToolCallParams{Workspace: new("ops")},
+			Body:   &apigen.ConnectionToolCallAnswer{Action: apigen.ConnectionToolCallAnswerActionAccept, Content: &content},
+		})
+		return err
+	}
+	oversized := json.RawMessage(`{"text":"` + strings.Repeat("x", 64<<10) + `"}`)
 
 	_, err := call(viewerIn("ops"), "gmail")
 	requireForbidden(t, err)
 	_, err = call(developer, "calendar")
 	requireStatus(t, http.StatusBadRequest, err)
+	_, err = f.api.CallConnectionTool(developer, apigen.CallConnectionToolRequestObject{
+		Name: "work", Tool: "search_threads",
+		Params: apigen.CallConnectionToolParams{Workspace: new("ops")},
+		Body:   &apigen.ConnectionToolCallRequest{Server: new("gmail"), Arguments: &oversized},
+	})
+	requireStatus(t, http.StatusRequestEntityTooLarge, err)
+	requireStatus(t, http.StatusRequestEntityTooLarge, answer(oversized))
 
 	resp, err := call(developer, "gmail")
 	require.NoError(t, err)
@@ -434,13 +452,8 @@ func TestCallConnectionTool(t *testing.T) {
 	assert.Equal(t, "auth", failure["kind"])
 	assert.Equal(t, "reconnect_required", failure["detail"])
 
-	_, err = f.api.AnswerConnectionToolCall(developer, apigen.AnswerConnectionToolCallRequestObject{
-		Name: "work", Call: "unknown",
-		Params: apigen.AnswerConnectionToolCallParams{Workspace: new("ops")},
-		Body:   &apigen.ConnectionToolCallAnswer{Action: apigen.ConnectionToolCallAnswerActionAccept},
-	})
 	var apiErr *apiv1.Error
-	require.ErrorAs(t, err, &apiErr)
+	require.ErrorAs(t, answer(json.RawMessage(`{}`)), &apiErr)
 	assert.Equal(t, apigen.ErrorCodeCallNotFound, apiErr.Code)
 
 	assert.Equal(t, "connection_tool_call", auditActions(f.audit)[len(f.audit.entries)-1])

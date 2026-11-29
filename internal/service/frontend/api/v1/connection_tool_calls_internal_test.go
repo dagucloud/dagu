@@ -6,6 +6,7 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"sync"
 	"testing"
 	"time"
 
@@ -16,43 +17,107 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/connection/mcpclient"
 )
 
-// askOnce asks one confirmation and returns the answer's action as its
-// output.
-func askOnce(ctx context.Context, answer mcpclient.Answer) json.RawMessage {
-	res, err := answer(ctx, &sdk.ElicitRequest{Params: &sdk.ElicitParams{Message: "Send the draft?"}})
-	if err != nil {
-		return json.RawMessage(`{"error":{"kind":"canceled"}}`)
+// askEach asks each question in order, as one call, and returns the
+// actions answered, keyed by question.
+func askEach(questions ...string) func(context.Context, mcpclient.Answer) json.RawMessage {
+	return func(ctx context.Context, answer mcpclient.Answer) json.RawMessage {
+		answered := map[string]string{}
+		for _, q := range questions {
+			res, err := answer(ctx, &sdk.ElicitRequest{Params: &sdk.ElicitParams{Message: q}})
+			if err != nil {
+				return errorOutput("canceled", err.Error())
+			}
+			answered[q] = res.Action
+		}
+		out, _ := json.Marshal(answered)
+		return out
 	}
-	out, _ := json.Marshal(map[string]string{"answered": res.Action})
-	return out
 }
 
-// A held call shows its form, takes an answer only from its starter
-// through its connection, and is gone once it returns its output.
+// heldCalls reports the calls in flight and what they reserve.
+func heldCalls(calls *toolCalls) (int, int) {
+	calls.mu.Lock()
+	defer calls.mu.Unlock()
+	return len(calls.calls), calls.bytes
+}
+
+// Each form of a call gets its own ID. An answer reaches only the form it
+// names, from the call's starter through its connection, so a replayed
+// answer to an earlier form never answers a later one. The call is gone
+// once it returns its output.
 func TestToolCallAnswered(t *testing.T) {
 	var calls toolCalls
 	c, err := calls.hold("starter", "conn-1", 10)
 	require.NoError(t, err)
-	event, err := calls.run(t.Context(), c, askOnce)
+	first, err := calls.run(t.Context(), c, askEach("Send?", "Archive?"))
 	require.NoError(t, err)
-	require.NotNil(t, event.confirm)
-	assert.Equal(t, "Send the draft?", event.confirm.Message)
+	require.NotNil(t, first.confirm)
+	assert.Equal(t, "Send?", first.confirm.Message)
 
 	accept := &sdk.ElicitResult{Action: "accept"}
-	_, err = calls.answer(c.id, "other", "conn-1", accept)
+	_, err = calls.answer(first.id, "other", "conn-1", accept)
 	assert.Equal(t, errToolCallNotStarter, err)
-	_, err = calls.answer(c.id, "starter", "conn-2", accept)
+	_, err = calls.answer(first.id, "starter", "conn-2", accept)
 	assert.Equal(t, errToolCallNotFound, err)
 
-	answered, err := calls.answer(c.id, "starter", "conn-1", accept)
+	_, err = calls.answer(first.id, "starter", "conn-1", accept)
 	require.NoError(t, err)
-	event, err = answered.wait(t.Context())
+	second, err := calls.wait(t.Context(), c)
 	require.NoError(t, err)
-	assert.JSONEq(t, `{"answered":"accept"}`, string(event.output))
+	require.NotNil(t, second.confirm)
+	assert.Equal(t, "Archive?", second.confirm.Message)
+	assert.NotEqual(t, first.id, second.id)
 
-	_, err = calls.answer(c.id, "starter", "conn-1", accept)
+	_, err = calls.answer(first.id, "starter", "conn-1", accept)
+	assert.Equal(t, errToolCallNotFound, err, "a replay of the first answer")
+	_, err = calls.answer(second.id, "starter", "conn-1", &sdk.ElicitResult{Action: "decline"})
+	require.NoError(t, err)
+	done, err := calls.wait(t.Context(), c)
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"Send?":"accept","Archive?":"decline"}`, string(done.output))
+
+	_, err = calls.answer(second.id, "starter", "conn-1", accept)
 	assert.Equal(t, errToolCallNotFound, err)
-	assert.Zero(t, calls.bytes)
+	n, bytes := heldCalls(&calls)
+	assert.Zero(t, n)
+	assert.Zero(t, bytes)
+}
+
+// Forms that a server sends at once are shown one at a time, and each
+// answer reaches the form it names.
+func TestToolCallConcurrentForms(t *testing.T) {
+	var calls toolCalls
+	c, err := calls.hold("starter", "conn-1", 0)
+	require.NoError(t, err)
+	event, err := calls.run(t.Context(), c, func(ctx context.Context, answer mcpclient.Answer) json.RawMessage {
+		var mu sync.Mutex
+		answered := map[string]string{}
+		var wg sync.WaitGroup
+		for _, q := range []string{"A?", "B?"} {
+			wg.Go(func() {
+				res, err := answer(ctx, &sdk.ElicitRequest{Params: &sdk.ElicitParams{Message: q}})
+				if err == nil {
+					mu.Lock()
+					answered[q] = res.Action
+					mu.Unlock()
+				}
+			})
+		}
+		wg.Wait()
+		out, _ := json.Marshal(answered)
+		return out
+	})
+	require.NoError(t, err)
+
+	want := map[string]string{"A?": "accept", "B?": "decline"}
+	for range 2 {
+		require.NotNil(t, event.confirm)
+		_, err = calls.answer(event.id, "starter", "conn-1", &sdk.ElicitResult{Action: want[event.confirm.Message]})
+		require.NoError(t, err)
+		event, err = calls.wait(t.Context(), c)
+		require.NoError(t, err)
+	}
+	assert.JSONEq(t, `{"A?":"accept","B?":"decline"}`, string(event.output))
 }
 
 // A waiter that leaves ends the call, which frees its place.
@@ -68,28 +133,33 @@ func TestToolCallWaiterLeaves(t *testing.T) {
 	})
 	require.ErrorIs(t, err, context.Canceled)
 	require.Eventually(t, func() bool {
-		calls.mu.Lock()
-		defer calls.mu.Unlock()
-		return len(calls.calls) == 0 && calls.bytes == 0
+		n, bytes := heldCalls(&calls)
+		return n == 0 && bytes == 0
 	}, 5*time.Second, 10*time.Millisecond)
 }
 
-// The calls in flight are bounded in number and in the bytes they hold.
+// The calls in flight are bounded per user, in number, and in the bytes
+// they reserve.
 func TestToolCallsBounded(t *testing.T) {
-	var byCount toolCalls
-	for range maxToolCalls {
-		_, err := byCount.hold("user", "conn-1", 0)
+	var perUser toolCalls
+	for range maxToolCallsPerUser {
+		_, err := perUser.hold("user", "conn-1", 0)
 		require.NoError(t, err)
 	}
-	_, err := byCount.hold("user", "conn-1", 0)
+	_, err := perUser.hold("user", "conn-1", 0)
+	assert.Equal(t, errTooManyUserToolCalls, err)
+	_, err = perUser.hold("other", "conn-1", 0)
+	assert.NoError(t, err)
+
+	var byCount toolCalls
+	for i := range maxToolCalls {
+		_, err := byCount.hold(string(rune('a'+i)), "conn-1", 0)
+		require.NoError(t, err)
+	}
+	_, err = byCount.hold("late", "conn-1", 0)
 	assert.Equal(t, errTooManyToolCalls, err)
 
-	var byBytes toolCalls
-	perCall := maxToolCallArguments + maxToolCallForm
-	for range maxHeldToolCallBytes / perCall {
-		_, err := byBytes.hold("user", "conn-1", maxToolCallArguments)
-		require.NoError(t, err)
-	}
-	_, err = byBytes.hold("user", "conn-1", maxToolCallArguments)
+	byBytes := toolCalls{bytes: maxHeldToolCallBytes - 2*maxToolCallForm}
+	_, err = byBytes.hold("user", "conn-1", 1)
 	assert.Equal(t, errTooManyToolCalls, err)
 }

@@ -15156,7 +15156,7 @@ paths:
       - $ref: "#/components/parameters/RemoteNode"
     post:
       summary: "Try an MCP tool of a connection"
-      description: "Calls the tool once, as an mcp.call step with the connection and server does, and returns the step's output. When the MCP server asks to confirm the action, returns its form and a call ID instead. The server holds the call in memory for up to 10 minutes from its start; only the user who started it may answer. Each call is audited without its arguments. A server that is not one of the connection's MCP services is refused with 400, and more than 100 calls in flight on this server with 429. Needs developer or above in the workspace."
+      description: "Calls the tool once, as an mcp.call step with the connection and server does, and returns the step's output. When the MCP server asks to confirm the action, returns its form and a call ID instead. The server holds the call in memory for up to 10 minutes from its start; only the user who started it may answer. Each request waits at most 50 seconds for the output or the next form; a call that takes longer fails with kind timeout. Responses over 640 KiB fail the call with kind too_large, and so does an output over 512 KiB. A form over 64 KiB, or one in url mode, which Dagu does not advertise, is cancelled without being shown. Each call is audited without its arguments. A server that is not one of the connection's MCP services is refused with 400, arguments over 64 KiB with 413, and a call beyond 16 in flight on this server, 4 per user, or 4 MiB of held arguments and forms with 429. Needs developer or above in the workspace."
       operationId: "callConnectionTool"
       tags:
         - "connections"
@@ -15188,7 +15188,7 @@ paths:
       - $ref: "#/components/parameters/RemoteNode"
     post:
       summary: "Answer a Try it confirmation"
-      description: "Sends the person's answer to the MCP server's confirmation request and returns the tool's output, or the server's next form. A call that ended, that another server holds, or that this server no longer knows fails with 404 and code call_not_found; call the tool again. Another user gets 403 and the call keeps waiting. A call that is not waiting for an answer gets 409. Needs developer or above in the workspace."
+      description: "Sends the person's answer to the MCP server's confirmation request and returns the tool's output, or the server's next form with a new call ID. An answer names the ID of the form it answers. An ID of an earlier form, of a call that ended, or of a call that another server holds fails with 404 and code call_not_found; call the tool again. Another user gets 403 and the form keeps waiting. Content over 64 KiB is refused with 413. The request waits at most 50 seconds, as a call does. Needs developer or above in the workspace."
       operationId: "answerConnectionToolCall"
       tags:
         - "connections"
@@ -26103,7 +26103,8 @@ components:
         arguments:
           type: object
           additionalProperties: true
-          description: "The tool's arguments, as mcp.call's with.arguments."
+          x-go-type: json.RawMessage
+          description: "The tool's arguments, as mcp.call's with.arguments, at most 64 KiB as JSON. Numbers keep their literal."
 
     ConnectionToolCallResponse:
       type: object
@@ -26122,7 +26123,7 @@ components:
           description: "What an mcp.call step writes to its output: content, structured_content, json, and is_error, or error with its kind and message."
         call:
           type: string
-          description: "The ID that answers the confirmation."
+          description: "The ID that answers this form. Each form of a call gets its own."
         confirmation:
           $ref: "#/components/schemas/ConnectionToolConfirmation"
         expiresAt:
@@ -26158,7 +26159,8 @@ components:
         content:
           type: object
           additionalProperties: true
-          description: "The form's values, with accept."
+          x-go-type: json.RawMessage
+          description: "The form's values, with accept, at most 64 KiB as JSON. Numbers keep their literal."
 
     ViewColumn:
       type: string
