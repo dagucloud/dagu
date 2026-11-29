@@ -264,6 +264,8 @@ func TestPeerTransportCertificate(t *testing.T) {
 			}
 			assert.ElementsMatch(t, tc.wantIPs, ips)
 			assert.Equal(t, []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}, leaf.ExtKeyUsage)
+			require.Len(t, leaf.URIs, 1)
+			assert.Equal(t, "urn:dagu:coordinator", leaf.URIs[0].String())
 			assert.False(t, leaf.IsCA)
 		})
 	}

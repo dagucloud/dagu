@@ -455,8 +455,12 @@ dagu peer init --out <dir>
   and never writes them.
 - The certificate's `notAfter` is `99991231235959Z`. Its subject alternative
   names are the DNS name `coordinator.dagu.invalid`, the advertised host as
-  a DNS name or an IP address, and the host name. Its extended key usage is
-  server authentication only.
+  a DNS name or an IP address, the host name, and the URI
+  `urn:dagu:coordinator`, which marks it as a coordinator certificate. Its
+  extended key usage is server authentication only.
+- Clients tell a coordinator certificate by its name, its URI, and its
+  usage, never by its `notAfter`, so its lifetime can change without a
+  client update.
 - A name that is not ASCII appears in its IDNA form. A name without one is
   left out, and the coordinator still starts.
 - The coordinator's TLS handshake sends the server certificate followed by
@@ -600,7 +604,7 @@ worker                                          coordinator
 - A coordinator whose CA does not have the pin belongs to a different Dagu
   only when its server certificate is a
   [coordinator certificate](#coordinator-certificate): it names
-  `coordinator.dagu.invalid`, has the `notAfter` of no expiry date, allows
+  `coordinator.dagu.invalid`, carries the URI `urn:dagu:coordinator`, allows
   server authentication only, and a CA in the handshake signed it. Any
   other certificate is own certificates, and the worker counts that
   coordinator as unavailable.

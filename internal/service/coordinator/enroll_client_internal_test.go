@@ -14,6 +14,7 @@ import (
 	"encoding/asn1"
 	"math/big"
 	"net"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -165,6 +166,7 @@ func profileCredentials(t *testing.T, ca *PeerCA, change func(*x509.Certificate)
 		DNSNames:    []string{coordinatorCertName},
 		NotAfter:    peerCANoExpiry,
 		ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+		URIs:        []*url.URL{{Scheme: "urn", Opaque: coordinatorCertMarker}},
 	}
 	change(template)
 	leaf := signedBy(t, ca, key.Public(), template)
@@ -182,12 +184,14 @@ var notCoordinatorProfiles = map[string]func(*x509.Certificate){
 	"ExtraUsage": func(c *x509.Certificate) {
 		c.UnknownExtKeyUsage = []asn1.ObjectIdentifier{{1, 3, 6, 1, 4, 1, 99999, 1}}
 	},
+	"NoMarker": func(c *x509.Certificate) { c.URIs = nil },
 }
 
 // Only a certificate with the profile of a coordinator certificate is one
-// of built-in TLS during enrollment; one that only resembles it, from the
-// invite's CA, is own certificates. A coordinator certificate whose
-// coordinator does not know Enroll is one that predates it.
+// of built-in TLS during enrollment, whatever its expiry; one that only
+// resembles it, from the invite's CA, is own certificates. A coordinator
+// certificate whose coordinator does not know Enroll is one that predates
+// it.
 func TestEnrollCoordinatorProfile(t *testing.T) {
 	ca := newTestCA(t)
 	invite, _, err := newInvite(ca.cert)
@@ -200,6 +204,9 @@ func TestEnrollCoordinatorProfile(t *testing.T) {
 		want  error
 	}{
 		"Coordinator": {creds: profileCredentials(t, ca, func(*x509.Certificate) {}), want: ErrNoBuiltinTLS},
+		"CoordinatorWithExpiry": {creds: profileCredentials(t, ca, func(c *x509.Certificate) {
+			c.NotAfter = time.Now().Add(24 * time.Hour)
+		}), want: ErrNoBuiltinTLS},
 	}
 	for name, change := range notCoordinatorProfiles {
 		cases[name] = struct {
