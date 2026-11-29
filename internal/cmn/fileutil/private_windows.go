@@ -5,7 +5,11 @@
 
 package fileutil
 
-import "golang.org/x/sys/windows"
+import (
+	"runtime"
+
+	"golang.org/x/sys/windows"
+)
 
 // makePrivate replaces the access list of dir with one entry that grants
 // the current user full access, inherited by everything below it, and
@@ -15,6 +19,11 @@ func makePrivate(dir string) error {
 	if err != nil {
 		return err
 	}
+	// The entry holds the SID as a raw address, which the collector does not
+	// trace, so the SID stays pinned until the access list has copied it.
+	var pinner runtime.Pinner
+	pinner.Pin(user.User.Sid)
+	defer pinner.Unpin()
 	acl, err := windows.ACLFromEntries([]windows.EXPLICIT_ACCESS{{
 		AccessPermissions: windows.GENERIC_ALL,
 		AccessMode:        windows.GRANT_ACCESS,
