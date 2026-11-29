@@ -158,6 +158,32 @@ func (s *Server) ImportInventories(t *testing.T, inventories []map[string]any) {
 		WithBearerToken(s.adminToken(t)).ExpectStatus(http.StatusOK).Send(t)
 }
 
+// CreateConnection registers an OAuth app with clientSecret and creates the
+// pending connection name on it, for DAGs without a workspace label, as
+// the administrator of a server from NewAuthServer.
+func (s *Server) CreateConnection(t *testing.T, name, clientSecret string) {
+	t.Helper()
+
+	token := s.adminToken(t)
+	clientID, clientType, agent := "client-id", api.OAuthClientTypeDesktop, true
+	resp := s.server.Client().Post("/api/v1/oauth-apps", api.CreateOAuthAppRequest{
+		Name:         "Mail",
+		Provider:     api.CreateOAuthAppRequestProviderGoogle,
+		ClientId:     &clientID,
+		ClientSecret: &clientSecret,
+		ClientType:   &clientType,
+		Agent:        &agent,
+	}).WithBearerToken(token).ExpectStatus(http.StatusCreated).Send(t)
+	var app api.OAuthApp
+	resp.Unmarshal(t, &app)
+
+	s.server.Client().Post("/api/v1/connections", api.CreateConnectionRequest{
+		Name:     name,
+		App:      app.Id,
+		Services: []api.ConnectionServiceRequest{{Name: "gmail", Access: api.ConnectionAccessRead}},
+	}).WithBearerToken(token).ExpectStatus(http.StatusCreated).Send(t)
+}
+
 func (s *Server) CreateDAG(t *testing.T, name, spec string) {
 	t.Helper()
 

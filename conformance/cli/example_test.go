@@ -4,6 +4,7 @@
 package cli_test
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/dagucloud/dagu/v2/conformance/harness"
@@ -27,6 +28,29 @@ func TestExampleShowsOneByID(t *testing.T) {
 	result.ExpectExitCode(0)
 	require.Contains(t, result.Stdout(), "Parallel Steps")
 	require.Contains(t, result.Stdout(), "steps:")
+}
+
+// The connection starter DAGs end the list and name the --connection.
+func TestExampleStarterNamesConnection(t *testing.T) {
+	t.Parallel()
+
+	dagu := harness.NewRunner(t)
+	list := dagu.Run("example")
+	list.ExpectExitCode(0)
+	var id string
+	for line := range strings.Lines(list.Stdout()) {
+		if fields := strings.Fields(line); len(fields) > 1 && fields[1] == "connection-mcp-call" {
+			id = fields[0]
+		}
+	}
+	require.NotEmpty(t, id, "the list names connection-mcp-call")
+
+	result := dagu.Run("example", id, "--connection", "ops-api")
+	result.ExpectExitCode(0)
+	require.Contains(t, result.Stdout(), "connection: ops-api")
+
+	dagu.Run("example", id, "--connection", "Ops API").ExpectNonZeroExitCode()
+	dagu.Run("example", "1", "--connection", "ops-api").ExpectNonZeroExitCode()
 }
 
 func TestExampleRejectsUnknownID(t *testing.T) {
