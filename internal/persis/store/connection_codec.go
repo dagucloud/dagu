@@ -33,6 +33,7 @@ type appRecord struct {
 	Tenant          string                `json:"tenant,omitempty"`
 	Endpoints       *endpointsRecord      `json:"endpoints,omitempty"`
 	DisablePKCE     bool                  `json:"pkce_disabled,omitempty"`
+	TokenAuth       connection.TokenAuth  `json:"token_auth,omitempty"`
 	Status          connection.AppStatus  `json:"status"`
 	StatusReason    string                `json:"status_reason,omitempty"`
 	CreatedAt       time.Time             `json:"created_at"`
@@ -154,6 +155,7 @@ func (c connectionCodec) appToRecord(app *connection.App) (*appRecord, error) {
 		Agent:           app.Agent,
 		Tenant:          app.Tenant,
 		DisablePKCE:     app.DisablePKCE,
+		TokenAuth:       app.TokenAuth,
 		Status:          app.Status,
 		StatusReason:    app.StatusReason,
 		CreatedAt:       app.CreatedAt,
@@ -181,6 +183,7 @@ func (c connectionCodec) appFromRecord(rec *appRecord) (*connection.App, error) 
 		Agent:        rec.Agent,
 		Tenant:       rec.Tenant,
 		DisablePKCE:  rec.DisablePKCE,
+		TokenAuth:    rec.TokenAuth,
 		Status:       rec.Status,
 		StatusReason: rec.StatusReason,
 		CreatedAt:    rec.CreatedAt,

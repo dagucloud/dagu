@@ -539,6 +539,9 @@ func (f *fixture) addConnection(t *testing.T, workspace, clientID, accountID str
 		ClientID:     clientID,
 		ClientSecret: "secret",
 		ClientType:   connection.ClientTypeWeb,
+		// The fixture's server, so that an app with its client ID holds the
+		// same client.
+		Endpoints: &connection.Endpoints{Token: f.provider.server.URL},
 	})
 	require.NoError(t, err)
 	conn, err := f.store.Create(ctx, &connection.Connection{

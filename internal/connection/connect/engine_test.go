@@ -149,14 +149,14 @@ func TestRefreshTokenExpiryFromExchange(t *testing.T) {
 
 // A consent names the other connections of its workspace that hold the
 // same account through the same client, whichever app record holds it.
-// One in another workspace, of another client, or of another account is
-// not named. A connection whose token state cannot be read is skipped,
-// since the check only warns.
+// One in another workspace, of another client, of the same client ID on
+// another server, or of another account is not named. A connection whose
+// token state cannot be read is skipped, since the check only warns.
 func TestConsentNamesDuplicates(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
 	ctx := context.Background()
-	appWith := func(clientID string) string {
+	appWith := func(clientID, tokenURL string) string {
 		app, err := f.store.CreateApp(ctx, &connection.App{
 			Name:         clientID,
 			Provider:     f.conn.Provider,
@@ -164,11 +164,14 @@ func TestConsentNamesDuplicates(t *testing.T) {
 			ClientID:     clientID,
 			ClientSecret: "secret",
 			ClientType:   connection.ClientTypeWeb,
+			Endpoints:    &connection.Endpoints{Token: tokenURL},
 		})
 		require.NoError(t, err)
 		return app.ID
 	}
-	sameClient, otherClient := appWith("client"), appWith("other-client")
+	sameClient, otherClient := appWith("client", f.provider.server.URL), appWith("other-client", f.provider.server.URL)
+	// A client ID, like an account's sub, is unique only per server.
+	otherServer := appWith("client", "https://other.example/token")
 	var broken *connection.Connection
 	for _, other := range []struct {
 		workspace, name, app, accountID string
@@ -178,6 +181,7 @@ func TestConsentNamesDuplicates(t *testing.T) {
 		{"ops", "broken", f.conn.App, "sub-1"},
 		{"ops", "colleague", f.conn.App, "sub-2"},
 		{"ops", "stranger", otherClient, "sub-1"},
+		{"ops", "namesake", otherServer, "sub-1"},
 		{"dev", "elsewhere", f.conn.App, "sub-1"},
 	} {
 		conn, err := f.store.Create(ctx, &connection.Connection{

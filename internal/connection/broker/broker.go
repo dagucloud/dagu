@@ -391,7 +391,12 @@ func (b *Broker) refreshHeld(
 			return connection.AccessToken{}, nil, b.recordFailure(ctx, conn, lock, state, req.resource, reason)
 		}
 		switch code := tokenErr.Code; {
-		case code == codeInvalidGrant && conn.Grant != connection.GrantClientCredentials:
+		case code == codeInvalidGrant && conn.Grant == connection.GrantClientCredentials:
+			// The grant has no refresh token to reconnect, and the error is
+			// about this connection's request, such as its scopes, not the
+			// app, so it is recorded as a failure that may pass.
+			return connection.AccessToken{}, nil, b.recordFailure(ctx, conn, lock, state, req.resource, reason)
+		case code == codeInvalidGrant:
 			// Another process may have rotated the refresh token, or a
 			// reconnect replaced it, since this one read it.
 			current, err := b.store.TokenState(ctx, conn)
@@ -404,10 +409,8 @@ func (b *Broker) refreshHeld(
 			}
 			change, err := b.markNeedsReconnect(ctx, conn, lock, state, reason)
 			return connection.AccessToken{}, change, err
-		case code == codeInvalidGrant, code == codeInvalidClient, code == codeUnauthorizedClient:
-			// A grant without a refresh token never needs a reconnect, so
-			// its refused grant counts against the app as a refused client
-			// does. An admin may have fixed the client during the refresh.
+		case code == codeInvalidClient, code == codeUnauthorizedClient:
+			// An admin may have fixed the client during the refresh.
 			current, err := b.store.GetApp(ctx, app.ID)
 			if err != nil {
 				return connection.AccessToken{}, nil, fmt.Errorf("connection %q: %w", conn.Name, err)
@@ -481,9 +484,8 @@ func tokenGrant(app *connection.App) (oauthrefresh.Grant, error) {
 			return oauthrefresh.Grant{}, fmt.Errorf("OAuth app %q has no token endpoint", app.Name)
 		}
 		grant.TokenURL = app.Endpoints.Token
-		// RFC 6749 requires every server to take HTTP Basic, and some take
-		// nothing else.
-		grant.BasicAuth = app.Provider == connection.ProviderOAuth2
+		// The exchange sends the secret the same way (generic.Provider).
+		grant.BasicAuth = app.Provider == connection.ProviderOAuth2 && app.UsesBasicAuth()
 	default:
 		return oauthrefresh.Grant{}, fmt.Errorf("OAuth app %q has unknown provider %q", app.Name, app.Provider)
 	}

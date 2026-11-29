@@ -61,17 +61,17 @@ func (p *Provider) ParseClientFile([]byte, connect.RedirectOptions) (*connection
 	return nil, fmt.Errorf("%w: an %s app is registered from its endpoints, client ID, and secret, not a client file", connection.ErrInvalid, connection.ProviderOAuth2)
 }
 
-// Endpoint returns the authorization and token URLs that app names. A
-// client with a secret authenticates with HTTP Basic, and with the secret
-// in the form when the server refuses that. A public client sends only its
-// client ID.
+// Endpoint returns the authorization and token URLs that app names. The
+// client sends its secret as the app's TokenAuth says, the same way as the
+// broker's refreshes do, so a server that takes the exchange takes them
+// too. A public client sends only its client ID.
 func (p *Provider) Endpoint(app *connection.App) (oauth2.Endpoint, error) {
 	if app.Endpoints == nil || app.Endpoints.Authorize == "" || app.Endpoints.Token == "" {
 		return oauth2.Endpoint{}, errors.New("the app names no authorize and token URLs")
 	}
-	style := oauth2.AuthStyleAutoDetect
-	if app.ClientSecret == "" {
-		style = oauth2.AuthStyleInParams
+	style := oauth2.AuthStyleInParams
+	if app.UsesBasicAuth() {
+		style = oauth2.AuthStyleInHeader
 	}
 	return oauth2.Endpoint{AuthURL: app.Endpoints.Authorize, TokenURL: app.Endpoints.Token, AuthStyle: style}, nil
 }
@@ -148,7 +148,7 @@ func (p *Provider) Revoke(ctx context.Context, app *connection.App, refreshToken
 	if app.Endpoints == nil || app.Endpoints.Revoke == "" {
 		return connect.ErrNotRevocable
 	}
-	grant := oauthrefresh.Grant{ClientID: app.ClientID, ClientSecret: app.ClientSecret, BasicAuth: true}
+	grant := oauthrefresh.Grant{ClientID: app.ClientID, ClientSecret: app.ClientSecret, BasicAuth: app.UsesBasicAuth()}
 	return grant.Revoke(ctx, app.Endpoints.Revoke, refreshToken, refreshTokenHint)
 }
 

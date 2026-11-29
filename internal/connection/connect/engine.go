@@ -648,21 +648,21 @@ func (e *Engine) duplicates(ctx context.Context, conn *connection.Connection, ap
 		logger.Warn(ctx, "Duplicate connection check skipped", tag.Name(conn.Name), tag.Error(err))
 		return nil
 	}
-	sameClient := map[string]bool{app.ID: true}
+	onClient := map[string]bool{app.ID: true}
 	var names []string
 	for _, other := range conns {
 		if other.ID == conn.ID || other.Provider != app.Provider {
 			continue
 		}
-		same, seen := sameClient[other.App]
+		same, seen := onClient[other.App]
 		if !seen {
 			otherApp, err := e.store.GetApp(ctx, other.App)
 			if err != nil {
 				logger.Warn(ctx, "Duplicate connection check skipped a connection", tag.Name(other.Name), tag.Error(err))
 				continue
 			}
-			same = otherApp.ClientID == app.ClientID
-			sameClient[other.App] = same
+			same = sameClient(otherApp, app)
+			onClient[other.App] = same
 		}
 		if !same {
 			continue

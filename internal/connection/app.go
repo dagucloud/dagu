@@ -29,7 +29,10 @@ type App struct {
 	Endpoints *Endpoints
 	// DisablePKCE turns PKCE off for a ProviderOAuth2 server that rejects
 	// it. PKCE is on for every other app.
-	DisablePKCE  bool
+	DisablePKCE bool
+	// TokenAuth is how a ProviderOAuth2 client with a secret sends it to
+	// the token and revoke endpoints. Empty means TokenAuthBasic.
+	TokenAuth    TokenAuth
 	Status       AppStatus
 	StatusReason string
 	CreatedAt    time.Time
@@ -52,6 +55,19 @@ const (
 	ProviderMicrosoft Provider = "microsoft"
 	ProviderOAuth2    Provider = "oauth2"
 	ProviderMCP       Provider = "mcp"
+)
+
+// TokenAuth is how a client sends its secret to a token endpoint, named as
+// RFC 7591's token_endpoint_auth_method names it.
+type TokenAuth string
+
+const (
+	// TokenAuthBasic sends it with HTTP Basic, which RFC 6749 requires
+	// every server to take.
+	TokenAuthBasic TokenAuth = "client_secret_basic"
+	// TokenAuthPost sends it in the form, for a server that takes nothing
+	// else.
+	TokenAuthPost TokenAuth = "client_secret_post"
 )
 
 // AppKind says who owns a client.
@@ -127,7 +143,17 @@ func (a *App) Validate() error {
 	if a.DisablePKCE && a.Provider != ProviderOAuth2 {
 		return invalidf("PKCE can be turned off only for %s", ProviderOAuth2)
 	}
+	switch {
+	case a.TokenAuth == "":
+	case a.Provider != ProviderOAuth2:
+		return invalidf("the token endpoint auth method is set only for %s", ProviderOAuth2)
+	case a.TokenAuth != TokenAuthBasic && a.TokenAuth != TokenAuthPost:
+		return invalidf("unknown token endpoint auth method %q", a.TokenAuth)
+	}
 	if a.Provider == ProviderOAuth2 {
+		if a.Endpoints == nil || a.Endpoints.Token == "" {
+			return invalidf("an %s app needs its token URL", ProviderOAuth2)
+		}
 		if err := a.Endpoints.validate(); err != nil {
 			return err
 		}
@@ -138,6 +164,13 @@ func (a *App) Validate() error {
 		return invalidf("unknown app status %q", a.Status)
 	}
 	return nil
+}
+
+// UsesBasicAuth reports whether a's client sends its secret to an oauth2
+// server's token and revoke endpoints with HTTP Basic. A client without a
+// secret, or one set to TokenAuthPost, sends its credentials in the form.
+func (a *App) UsesBasicAuth() bool {
+	return a.ClientSecret != "" && a.TokenAuth != TokenAuthPost
 }
 
 func validateProvider(p Provider) error {

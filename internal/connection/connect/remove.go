@@ -191,7 +191,23 @@ func (e *Engine) sameGrant(a, b *connection.App) bool {
 	if s, ok := e.providers[a.Provider].(GrantSharer); ok {
 		return s.SameGrant(a, b)
 	}
-	return a.ClientID == b.ClientID
+	return sameClient(a, b)
+}
+
+// sameClient reports whether apps a and b hold one client: one client ID
+// at one token endpoint. A client ID, like an account's sub, is unique only
+// per server.
+func sameClient(a, b *connection.App) bool {
+	return a.ClientID == b.ClientID && tokenEndpoint(a) == tokenEndpoint(b)
+}
+
+// tokenEndpoint returns the token URL that app names, or "" for a provider
+// whose endpoints Dagu knows.
+func tokenEndpoint(app *connection.App) string {
+	if app.Endpoints == nil {
+		return ""
+	}
+	return app.Endpoints.Token
 }
 
 func (e *Engine) holdsGrant(ctx context.Context, conn *connection.Connection, accountID string) (bool, error) {
@@ -229,11 +245,27 @@ func (e *Engine) holdsGrant(ctx context.Context, conn *connection.Connection, ac
 		if err != nil {
 			return false, fmt.Errorf("connection %q: %w", other.Name, err)
 		}
-		if st.AccountID == accountID || (st.Session != nil && st.Session.Tokens.AccountID == accountID) {
+		if holdsAccount(st, accountID) {
 			return true, nil
 		}
 	}
 	return false, nil
+}
+
+// holdsAccount reports whether st holds a refresh token of accountID, live
+// or in a session. Without an account ID, as from a server that names no
+// account, only a refresh token that also has none counts: one that a
+// connected connection holds, or that its session holds in confirm. A
+// pending connection, a waiting session, and a client_credentials
+// connection hold no grant of a consent.
+func holdsAccount(st *connection.TokenState, accountID string) bool {
+	if accountID != "" {
+		return st.AccountID == accountID || (st.Session != nil && st.Session.Tokens.AccountID == accountID)
+	}
+	live := st.Status == connection.TokenStatusConnected && st.RefreshToken != "" && st.AccountID == ""
+	s := st.Session
+	staged := s != nil && s.Phase == connection.SessionPhaseConfirm && s.Tokens.RefreshToken != "" && s.Tokens.AccountID == ""
+	return live || staged
 }
 
 // revoker returns conn's provider when it can revoke a token as which, or

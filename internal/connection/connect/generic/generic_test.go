@@ -34,30 +34,31 @@ var paste = connect.StartOptions{User: starter, Redirect: connect.RedirectOption
 // it off, and then sends neither challenge nor verifier. The account comes
 // from the ID token of an OpenID Connect server, which must name the app's
 // client. A server without one names no account, and the session is
-// confirmed without one. The server takes the secret only in the way its
-// case names, so the exchange finds that way.
+// confirmed without one. The exchange sends the secret as the app's token
+// auth says, and the server takes it only that way.
 func TestConnect(t *testing.T) {
 	t.Parallel()
 	verified := map[string]any{"sub": "sub-1", "email": "user@example.com", "email_verified": true}
 	tests := []struct {
 		name        string
-		auth        oauth2test.AuthStyle
+		auth        connection.TokenAuth
 		claims      map[string]any
 		disablePKCE bool
 		wantAccount string
 		wantID      string
 		wantFailure bool
 	}{
-		{name: "PKCE", auth: oauth2test.AuthBasic, claims: verified, wantAccount: "user@example.com", wantID: "sub-1"},
-		{name: "PKCEOff", auth: oauth2test.AuthForm, claims: verified, disablePKCE: true, wantAccount: "user@example.com", wantID: "sub-1"},
-		{name: "NoIDToken", auth: oauth2test.AuthBasic},
-		{name: "OtherAudience", auth: oauth2test.AuthBasic, claims: map[string]any{"sub": "sub-1", "aud": "other"}, wantFailure: true},
+		{name: "PKCE", claims: verified, wantAccount: "user@example.com", wantID: "sub-1"},
+		{name: "PKCEOff", auth: connection.TokenAuthPost, claims: verified, disablePKCE: true, wantAccount: "user@example.com", wantID: "sub-1"},
+		{name: "NoIDToken"},
+		{name: "OtherAudience", claims: map[string]any{"sub": "sub-1", "aud": "other"}, wantFailure: true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			f := newFixture(t, oauth2test.Options{Auth: tt.auth, IDClaims: tt.claims, ExpiresIn: 3600}, func(app *connection.App) {
+			f := newFixture(t, oauth2test.Options{Auth: serverAuth(tt.auth), IDClaims: tt.claims, ExpiresIn: 3600}, func(app *connection.App) {
 				app.DisablePKCE = tt.disablePKCE
+				app.TokenAuth = tt.auth
 			})
 			conn := f.connection(t, connection.GrantAuthorizationCode)
 
@@ -92,42 +93,65 @@ func TestConnect(t *testing.T) {
 	}
 }
 
-// The broker refreshes an oauth2 connection at the app's token URL with
-// HTTP Basic, and keeps the refresh token that the server rotated, so the
-// next refresh succeeds.
+// The broker refreshes an oauth2 connection at the app's token URL, sending
+// the secret the way the exchange did, and keeps the refresh token that the
+// server rotated, so the next refresh succeeds.
 func TestRefreshKeepsRotatedToken(t *testing.T) {
 	t.Parallel()
-	f := newFixture(t, oauth2test.Options{Auth: oauth2test.AuthBasic, ExpiresIn: 3600})
-	conn := f.connection(t, connection.GrantAuthorizationCode)
-	auth, err := f.engine.Start(t.Context(), conn, paste)
-	require.NoError(t, err)
-	_, err = f.engine.Complete(t.Context(), conn, f.callback(t, auth))
-	require.NoError(t, err)
-	require.NoError(t, f.engine.Confirm(t.Context(), conn, auth.SessionID, starter))
+	for _, auth := range []connection.TokenAuth{connection.TokenAuthBasic, connection.TokenAuthPost} {
+		f := newFixture(t, oauth2test.Options{Auth: serverAuth(auth), ExpiresIn: 3600}, func(app *connection.App) {
+			app.TokenAuth = auth
+		})
+		conn := f.connection(t, connection.GrantAuthorizationCode)
+		f.signIn(t, conn)
 
-	var refreshTokens []string
-	for range 2 {
-		f.expire(t, conn)
-		token, _, err := f.tokens.Token(t.Context(), conn, "", broker.StepMinTTL)
-		require.NoError(t, err)
-		st := f.state(t, conn)
-		assert.Equal(t, st.AccessTokens[""].Token, token)
-		refreshTokens = append(refreshTokens, st.RefreshToken)
+		var refreshTokens []string
+		for range 2 {
+			f.expire(t, conn)
+			token, _, err := f.tokens.Token(t.Context(), conn, "", broker.StepMinTTL)
+			require.NoError(t, err, auth)
+			st := f.state(t, conn)
+			assert.Equal(t, st.AccessTokens[""].Token, token)
+			refreshTokens = append(refreshTokens, st.RefreshToken)
+		}
+		assert.NotEqual(t, refreshTokens[0], refreshTokens[1])
+		for _, r := range f.server.Requests()[1:] {
+			assert.Equal(t, oauth2test.Request{GrantType: "refresh_token", Basic: auth == connection.TokenAuthBasic}, r)
+		}
 	}
-	assert.NotEqual(t, refreshTokens[0], refreshTokens[1])
-	for _, r := range f.server.Requests()[1:] {
-		assert.Equal(t, oauth2test.Request{GrantType: "refresh_token", Basic: true}, r)
-	}
+}
+
+// A refresh token that the server refuses needs this connection's
+// reconnect. The app and its other connections stay as they are.
+func TestRefusedRefreshNeedsReconnect(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, oauth2test.Options{ExpiresIn: 3600})
+	conn := f.connection(t, connection.GrantAuthorizationCode)
+	f.signIn(t, conn)
+	_, err := f.store.UpdateTokenState(t.Context(), conn, func(st *connection.TokenState) error {
+		st.RefreshToken = "rt-unknown"
+		return nil
+	})
+	require.NoError(t, err)
+
+	f.expire(t, conn)
+	_, _, err = f.tokens.Token(t.Context(), conn, "", broker.StepMinTTL)
+	require.ErrorIs(t, err, broker.ErrNeedsAttention)
+	assert.Equal(t, connection.TokenStatusNeedsReconnect, f.state(t, conn).Status)
+	app, err := f.store.GetApp(t.Context(), conn.App)
+	require.NoError(t, err)
+	assert.Equal(t, connection.AppStatusOK, app.Status)
 }
 
 // A client_credentials connection fetches its token at create, with no
 // session and no refresh token, and the broker fetches a new one at its
-// expiry. The server takes the secret only in the form, which the fetch
-// falls back to. A fetch that the server refuses leaves the connection
-// pending with the provider's error, without the secret.
+// expiry. A fetch that the server refuses leaves the connection pending
+// with the provider's error, which hides the secret that the server quoted.
 func TestClientCredentials(t *testing.T) {
 	t.Parallel()
-	f := newFixture(t, oauth2test.Options{Auth: oauth2test.AuthForm, ExpiresIn: 3600})
+	f := newFixture(t, oauth2test.Options{Auth: oauth2test.AuthForm, ExpiresIn: 3600}, func(app *connection.App) {
+		app.TokenAuth = connection.TokenAuthPost
+	})
 	conn := f.connection(t, connection.GrantClientCredentials)
 
 	require.NoError(t, f.engine.Fetch(t.Context(), conn))
@@ -147,9 +171,11 @@ func TestClientCredentials(t *testing.T) {
 	refused := f.connection(t, connection.GrantClientCredentials, func(app *connection.App) { app.ClientSecret = "wrong-secret" })
 	err = f.engine.Fetch(t.Context(), refused)
 	require.ErrorIs(t, err, connect.ErrFetchFailed)
+	assert.NotContains(t, err.Error(), "wrong-secret")
 	st = f.state(t, refused)
 	assert.Equal(t, connection.TokenStatusPending, st.Status)
 	assert.Contains(t, st.StatusReason, "invalid_client")
+	assert.Contains(t, st.StatusReason, "[redacted]")
 	assert.NotContains(t, st.StatusReason, "wrong-secret")
 }
 
@@ -176,32 +202,62 @@ func TestClientCredentialsRefusedAtExpiry(t *testing.T) {
 	assert.Equal(t, connection.TokenStatusConnected, f.state(t, conn).Status)
 }
 
-// Removing a connection revokes its refresh token at the app's revoke URL.
-// An app without one revokes nothing and reports no revocation.
+// Removing a connection whose server names no account revokes its refresh
+// token at the app's revoke URL, unless another connection of the same
+// client holds a refresh token without an account, which may be of the
+// same grant. A pending connection, a client_credentials one, and one on
+// another server with the same client ID hold no such token. An app
+// without a revoke URL revokes nothing and reports no revocation.
 func TestRemoveRevokes(t *testing.T) {
 	t.Parallel()
-	for _, withRevokeURL := range []bool{true, false} {
-		f := newFixture(t, oauth2test.Options{ExpiresIn: 3600}, func(app *connection.App) {
-			if !withRevokeURL {
-				app.Endpoints.Revoke = ""
+	tests := []struct {
+		name        string
+		noRevokeURL bool
+		sibling     func(t *testing.T, f *fixture)
+		wantRevoked bool
+	}{
+		{name: "Alone", wantRevoked: true},
+		{name: "NoRevokeURL", noRevokeURL: true},
+		{name: "PendingSibling", wantRevoked: true, sibling: func(t *testing.T, f *fixture) {
+			f.connection(t, connection.GrantAuthorizationCode)
+		}},
+		{name: "ClientCredentialsSibling", wantRevoked: true, sibling: func(t *testing.T, f *fixture) {
+			require.NoError(t, f.engine.Fetch(t.Context(), f.connection(t, connection.GrantClientCredentials)))
+		}},
+		{name: "OtherServerSibling", wantRevoked: true, sibling: func(t *testing.T, f *fixture) {
+			other := oauth2test.New(t, oauth2test.Options{ClientID: clientID, ClientSecret: clientSecret, ExpiresIn: 3600})
+			f.signIn(t, f.connection(t, connection.GrantAuthorizationCode, func(app *connection.App) {
+				app.Endpoints = &connection.Endpoints{Authorize: other.AuthorizeURL(), Token: other.TokenURL(), Revoke: other.RevokeURL()}
+			}))
+		}},
+		{name: "ConnectedSibling", sibling: func(t *testing.T, f *fixture) {
+			f.signIn(t, f.connection(t, connection.GrantAuthorizationCode))
+		}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			f := newFixture(t, oauth2test.Options{ExpiresIn: 3600}, func(app *connection.App) {
+				if tt.noRevokeURL {
+					app.Endpoints.Revoke = ""
+				}
+			})
+			conn := f.connection(t, connection.GrantAuthorizationCode)
+			f.signIn(t, conn)
+			live := f.state(t, conn).RefreshToken
+			if tt.sibling != nil {
+				tt.sibling(t, f)
+			}
+
+			require.NoError(t, f.engine.Remove(t.Context(), conn))
+			if tt.wantRevoked {
+				assert.Equal(t, []string{live}, f.server.Revoked())
+				assert.Equal(t, []connect.Revocation{{Connection: conn.Key(), ConnectionID: conn.ID, App: conn.App, Token: connect.RevokedLive}}, f.revocations.list())
+			} else {
+				assert.Empty(t, f.server.Revoked())
+				assert.Empty(t, f.revocations.list())
 			}
 		})
-		conn := f.connection(t, connection.GrantAuthorizationCode)
-		auth, err := f.engine.Start(t.Context(), conn, paste)
-		require.NoError(t, err)
-		_, err = f.engine.Complete(t.Context(), conn, f.callback(t, auth))
-		require.NoError(t, err)
-		require.NoError(t, f.engine.Confirm(t.Context(), conn, auth.SessionID, starter))
-		live := f.state(t, conn).RefreshToken
-
-		require.NoError(t, f.engine.Remove(t.Context(), conn))
-		if withRevokeURL {
-			assert.Equal(t, []string{live}, f.server.Revoked())
-			assert.Equal(t, []connect.Revocation{{Connection: conn.Key(), ConnectionID: conn.ID, App: conn.App, Token: connect.RevokedLive}}, f.revocations.list())
-		} else {
-			assert.Empty(t, f.server.Revoked())
-			assert.Empty(t, f.revocations.list())
-		}
 	}
 }
 
@@ -266,6 +322,25 @@ func (f *fixture) connection(t *testing.T, grant connection.Grant, appOpts ...fu
 	})
 	require.NoError(t, err)
 	return conn
+}
+
+// signIn connects conn through paste mode and confirms the session.
+func (f *fixture) signIn(t *testing.T, conn *connection.Connection) {
+	t.Helper()
+	auth, err := f.engine.Start(t.Context(), conn, paste)
+	require.NoError(t, err)
+	_, err = f.engine.Complete(t.Context(), conn, f.callback(t, auth))
+	require.NoError(t, err)
+	require.NoError(t, f.engine.Confirm(t.Context(), conn, auth.SessionID, starter))
+}
+
+// serverAuth returns the server's auth style that takes only what an app
+// set to auth sends.
+func serverAuth(auth connection.TokenAuth) oauth2test.AuthStyle {
+	if auth == connection.TokenAuthPost {
+		return oauth2test.AuthForm
+	}
+	return oauth2test.AuthBasic
 }
 
 // callback consents at the server and returns the redirect it lands on.

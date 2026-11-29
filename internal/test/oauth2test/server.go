@@ -163,7 +163,7 @@ func (s *Server) token(w http.ResponseWriter, r *http.Request) {
 	}
 	basic, ok := s.authenticate(r)
 	if !ok {
-		reply(w, http.StatusUnauthorized, map[string]any{"error": "invalid_client"})
+		refuseClient(w, r)
 		return
 	}
 	req := Request{GrantType: r.PostForm.Get("grant_type"), Basic: basic, Verifier: r.PostForm.Get("code_verifier"), Scope: r.PostForm.Get("scope")}
@@ -205,7 +205,7 @@ func (s *Server) revoke(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if _, ok := s.authenticate(r); !ok {
-		reply(w, http.StatusUnauthorized, map[string]any{"error": "invalid_client"})
+		refuseClient(w, r)
 		return
 	}
 	s.mu.Lock()
@@ -214,6 +214,20 @@ func (s *Server) revoke(w http.ResponseWriter, r *http.Request) {
 	s.revoked = append(s.revoked, token)
 	delete(s.refresh, token)
 	w.WriteHeader(http.StatusOK)
+}
+
+// refuseClient answers invalid_client, quoting the credentials r sent, as a
+// careless server might, so that a test sees whether the client hides its
+// secret in what it reports.
+func refuseClient(w http.ResponseWriter, r *http.Request) {
+	id, secret, _ := r.BasicAuth()
+	if id == "" {
+		id, secret = r.PostForm.Get("client_id"), r.PostForm.Get("client_secret")
+	}
+	reply(w, http.StatusUnauthorized, map[string]any{
+		"error":             "invalid_client",
+		"error_description": "client " + id + " with secret " + secret + " is not accepted",
+	})
 }
 
 // authenticate checks the client of r as the server's AuthStyle requires,

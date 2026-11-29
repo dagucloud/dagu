@@ -22,9 +22,6 @@ import (
 const (
 	tokenRequestTimeout = 15 * time.Second
 	maxTokenResponse    = 1 << 20
-	// errInvalidClient is the error code of a token endpoint that refuses
-	// the client's authentication.
-	errInvalidClient = "invalid_client"
 )
 
 // tokenHTTPClient follows no redirect, so a client secret or refresh token
@@ -51,9 +48,9 @@ type Grant struct {
 	RefreshToken string
 	// Scopes are sent with the request when set. Microsoft requires them.
 	Scopes []string
-	// BasicAuth sends the client secret with HTTP Basic (RFC 6749, section
-	// 2.3.1), and again in the form when the endpoint refuses that with
-	// invalid_client or HTTP 401. Without it, the secret goes in the form.
+	// BasicAuth sends the client ID and secret with HTTP Basic (RFC 6749,
+	// section 2.3.1) instead of in the form. A client without a secret
+	// always sends its ID in the form.
 	BasicAuth bool
 }
 
@@ -96,9 +93,16 @@ func (g Grant) Refresh(ctx context.Context, cached *oauth2.Token) (*oauth2.Token
 
 // ClientCredentials asks for an access token of the client itself, with
 // the client credentials grant (RFC 6749, section 4.4). The token's scope
-// extra holds the scopes the endpoint reports. Errors are as for Refresh.
+// extra holds the scopes the endpoint reports. It carries no refresh
+// token, which the grant does not issue (section 4.4.3). Errors are as for
+// Refresh.
 func (g Grant) ClientCredentials(ctx context.Context) (*oauth2.Token, error) {
-	return g.request(ctx, url.Values{"grant_type": {"client_credentials"}})
+	token, err := g.request(ctx, url.Values{"grant_type": {"client_credentials"}})
+	if err != nil {
+		return nil, err
+	}
+	token.RefreshToken = ""
+	return token, nil
 }
 
 // Revoke revokes token at revokeURL (RFC 7009), naming its kind with hint,
@@ -164,20 +168,9 @@ func (g Grant) request(ctx context.Context, form url.Values) (*oauth2.Token, err
 }
 
 // post sends form to endpoint with the client's credentials, and returns
-// the status and at most maxTokenResponse bytes of the body. With
-// BasicAuth and a secret, a refusal of HTTP Basic is sent again with the
-// secret in the form.
+// the status and at most maxTokenResponse bytes of the body.
 func (g Grant) post(ctx context.Context, endpoint string, form url.Values) (int, []byte, error) {
-	if g.BasicAuth && g.ClientSecret != "" {
-		status, data, err := g.send(ctx, endpoint, form, true)
-		if err != nil || !refusesClient(status, data) {
-			return status, data, err
-		}
-	}
-	return g.send(ctx, endpoint, form, false)
-}
-
-func (g Grant) send(ctx context.Context, endpoint string, form url.Values, basic bool) (int, []byte, error) {
+	basic := g.BasicAuth && g.ClientSecret != ""
 	body := maps.Clone(form)
 	if !basic {
 		body.Set("client_id", g.ClientID)
@@ -204,16 +197,6 @@ func (g Grant) send(ctx context.Context, endpoint string, form url.Values, basic
 		return 0, nil, fmt.Errorf("read the response: %w", err)
 	}
 	return resp.StatusCode, data, nil
-}
-
-// refusesClient reports whether an endpoint's answer refuses the client's
-// authentication.
-func refusesClient(status int, data []byte) bool {
-	if status == http.StatusUnauthorized {
-		return true
-	}
-	e := oauthError(data)
-	return e != nil && e.Code == errInvalidClient
 }
 
 // oauthError returns the OAuth error that a JSON body holds, or nil.
