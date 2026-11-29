@@ -272,14 +272,16 @@ func initEncryptedStores(
 		return
 	}
 
-	connectEvents := &frontend.ConnectEvents{}
-	connections, connectEngine, err := newConnectEngine(cfg, server, encryptor, connectEvents, stores)
-	if err != nil {
-		logger.Warn(ctx, "Failed to create connect engine", tag.Error(err))
-	} else {
-		stores.Connections = connections
-		stores.Connect = connectEngine
-		stores.ConnectEvents = connectEvents
+	if cfg.ConnectionsEnabled {
+		connectEvents := &frontend.ConnectEvents{}
+		connections, connectEngine, err := newConnectEngine(cfg, server, encryptor, connectEvents, stores)
+		if err != nil {
+			logger.Warn(ctx, "Failed to create connect engine", tag.Error(err))
+		} else {
+			stores.Connections = connections
+			stores.Connect = connectEngine
+			stores.ConnectEvents = connectEvents
+		}
 	}
 
 	remoteNodeStore, err := newRemoteNodeStore(cfg, server, encryptor)

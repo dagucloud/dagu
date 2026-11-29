@@ -21,6 +21,14 @@ func (a *API) GetOpenapiJson(ctx context.Context, _ api.GetOpenapiJsonRequestObj
 	if err != nil {
 		return nil, err
 	}
+	// The document leaves out the endpoints that hideConnectionRoutes hides.
+	if paths, ok := doc["paths"].(map[string]any); ok && !a.config.ConnectionsEnabled {
+		for path := range paths {
+			if isConnectionPath(path, "") {
+				delete(paths, path)
+			}
+		}
+	}
 
 	return api.GetOpenapiJson200JSONResponse(doc), nil
 }

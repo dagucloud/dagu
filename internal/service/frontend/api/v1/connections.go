@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 
 	"github.com/dagucloud/dagu/v2/api/v1"
@@ -43,8 +44,35 @@ var (
 	errTokenStateRead = errors.New("token state read")
 )
 
+// connectionRouteRoots are the first path segments of the connection
+// endpoints.
+var connectionRouteRoots = []string{"oauth-apps", "connections", "connection-attention", "connection-providers"}
+
 func badConnectionRequest(message string) *Error {
 	return &Error{HTTPStatus: http.StatusBadRequest, Code: api.ErrorCodeBadRequest, Message: message}
+}
+
+// hideConnectionRoutes answers every connection endpoint as the router
+// answers a path it does not serve, for use while connections are off.
+func hideConnectionRoutes(mountedAPIPath string) func(http.Handler) http.Handler {
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if isConnectionPath(r.URL.Path, mountedAPIPath) {
+				http.NotFound(w, r)
+				return
+			}
+			next.ServeHTTP(w, r)
+		})
+	}
+}
+
+func isConnectionPath(path, mountedAPIPath string) bool {
+	relative, ok := strings.CutPrefix(path, strings.TrimSuffix(mountedAPIPath, "/"))
+	if !ok {
+		return false
+	}
+	root, _, _ := strings.Cut(strings.TrimPrefix(relative, "/"), "/")
+	return slices.Contains(connectionRouteRoots, root)
 }
 
 // ListConnections lists the connections of one workspace.

@@ -725,6 +725,9 @@ func (a *API) ConfigureRoutes(ctx context.Context, r chi.Router, writeTimeout ti
 		r.Use(a.restAuditSubjectMiddleware())
 		r.Use(remoteNodeAuthorization)
 		r.Use(workerAccessAuthorization)
+		if !a.config.ConnectionsEnabled {
+			r.Use(hideConnectionRoutes(mountedAPIPath))
+		}
 		r.Use(humanTaskInputMiddleware(mountedAPIPath))
 		r.Use(inventoryBodyMiddleware(mountedAPIPath))
 		if a.config.Server.StrictValidation {

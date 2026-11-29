@@ -65,7 +65,8 @@ type Stores struct {
 	// Projects is the project registry. It is nil while projects are off.
 	Projects project.Registry
 	// Connections keeps OAuth apps and connections. It is nil without
-	// encrypted storage, as Connect, ToolCatalog, and ConnectEvents are.
+	// encrypted storage or while connections are off, as Connect,
+	// ToolCatalog, and ConnectEvents are.
 	Connections connection.Store
 	// Connect runs connect sessions.
 	Connect *connect.Engine

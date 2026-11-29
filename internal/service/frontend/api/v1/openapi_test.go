@@ -37,6 +37,27 @@ func TestOpenapiJSON_StrictValidation(t *testing.T) {
 	require.Contains(t, doc.Paths, "/openapi.json")
 }
 
+// The document lists the connection endpoints only while connections are on.
+func TestOpenapiJSON_Connections(t *testing.T) {
+	t.Parallel()
+
+	for _, connectionsOn := range []bool{false, true} {
+		server := test.SetupServer(t, test.WithConfigMutator(func(cfg *config.Config) {
+			cfg.ConnectionsEnabled = connectionsOn
+		}))
+		resp := server.Client().Get("/api/v1/openapi.json").
+			ExpectStatus(http.StatusOK).
+			Send(t)
+
+		doc := decodeOpenAPIDocument(t, resp.Body)
+		for _, path := range []string{"/oauth-apps", "/connections", "/connections/{name}", "/connection-attention", "/connection-providers"} {
+			_, listed := doc.Paths[path]
+			require.Equal(t, connectionsOn, listed, path)
+		}
+		require.Contains(t, doc.Paths, "/node-connection-tests")
+	}
+}
+
 func TestHumanTaskCompletionBodyLimit(t *testing.T) {
 	server := test.SetupServer(t)
 
