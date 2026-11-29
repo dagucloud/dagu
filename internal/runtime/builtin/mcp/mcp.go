@@ -52,6 +52,12 @@ type caller struct {
 	// maskSecrets masks a token in the step's logs from the moment the
 	// call takes it; nil outside a step.
 	maskSecrets func(...string)
+	// conns hands out the call's connection in place of the run's; nil in
+	// a step.
+	conns broker.Connections
+	// answer answers the server's confirmation requests; nil declines
+	// them, as a step does.
+	answer mcpclient.Answer
 }
 
 func newCaller(ctx context.Context, step ir.Step) (executor.Executor, error) {
@@ -154,7 +160,10 @@ func (c *caller) call(ctx context.Context) (*sdk.CallToolResult, redactor, *call
 		obs.base = cc.bearer
 		transport.Endpoint = cc.endpoint
 		transport.OAuthHandler = cc.bearer
-		client = mcpclient.NewClient(cc.elicited)
+		client = mcpclient.NewClient(cc.decline)
+		if c.answer != nil {
+			client = mcpclient.NewClient(cc.redacted(c.answer, redact))
+		}
 	}
 
 	res, err := c.callTool(ctx, client, transport)

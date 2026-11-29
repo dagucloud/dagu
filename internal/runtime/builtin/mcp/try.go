@@ -1,0 +1,65 @@
+// Copyright (C) 2026 Yota Hamada
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+package mcp
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"io"
+
+	"github.com/dagucloud/dagu/v2/internal/connection"
+	"github.com/dagucloud/dagu/v2/internal/connection/broker"
+	"github.com/dagucloud/dagu/v2/internal/connection/mcpclient"
+)
+
+// ToolCall is one tools/call that a person makes through a connection,
+// outside any run (Spec 107 §REST API, Try it).
+type ToolCall struct {
+	// Source hands out the connection's tokens.
+	Source broker.Source
+	// Connection is the connection the call goes through.
+	Connection *connection.Connection
+	// Server names the connection's service whose MCP server to call, or
+	// is empty for an mcp connection.
+	Server string
+	// Tool and Arguments are as an mcp.call step's with.tool and
+	// with.arguments.
+	Tool      string
+	Arguments map[string]any
+	// Answer receives each confirmation request of the server, with the
+	// call's tokens redacted, and returns the person's answer.
+	Answer mcpclient.Answer
+}
+
+// Run makes the call as an mcp.call step with connection and server makes
+// it, and returns what such a step writes to its output: the tool's result,
+// or an object whose error names its kind. Tokens are redacted from it.
+func (t ToolCall) Run(ctx context.Context) json.RawMessage {
+	var out bytes.Buffer
+	c := &caller{
+		stdout: &out,
+		stderr: io.Discard,
+		cfg: config{
+			Connection: t.Connection.Name,
+			Server:     t.Server,
+			Tool:       t.Tool,
+			Arguments:  t.Arguments,
+		},
+		conns:  oneConnection{Source: t.Source, conn: t.Connection},
+		answer: t.Answer,
+	}
+	_ = c.Run(ctx)
+	return out.Bytes()
+}
+
+// oneConnection hands out one connection, whatever the name asked for.
+type oneConnection struct {
+	broker.Source
+	conn *connection.Connection
+}
+
+func (o oneConnection) Connection(context.Context, string) (*connection.Connection, error) {
+	return o.conn, nil
+}

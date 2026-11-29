@@ -296,3 +296,29 @@ func TestConnectionConfirmationRequired(t *testing.T) {
 	assert.Contains(t, msg, "Workspace admin")
 	assert.Contains(t, msg, "provider: connection")
 }
+
+// Try it hands the server's confirmation request to the person and sends
+// their answer, then returns what a step would write.
+func TestToolCallAnswer(t *testing.T) {
+	t.Parallel()
+	srv := newConnServer(t, nil)
+	conn := &connection.Connection{Name: "work", Provider: connection.ProviderMCP, Resource: srv.srv.URL}
+	for _, action := range []string{"accept", "decline"} {
+		t.Run(action, func(t *testing.T) {
+			t.Parallel()
+			var asked string
+			out := ToolCall{
+				Source:     &tokenSource{conn: conn},
+				Connection: conn,
+				Tool:       "send",
+				Answer: func(_ context.Context, req *sdk.ElicitRequest) (*sdk.ElicitResult, error) {
+					asked = req.Params.Message
+					return &sdk.ElicitResult{Action: action}, nil
+				},
+			}.Run(t.Context())
+			assert.Equal(t, "Send the draft to ops@example.com?", asked)
+			content := decode(t, string(out))["content"].([]any)
+			assert.Equal(t, "confirmation "+action, content[0].(map[string]any)["text"])
+		})
+	}
+}
