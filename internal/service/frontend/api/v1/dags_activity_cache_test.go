@@ -190,7 +190,8 @@ func TestActivityCacheAppliesRunChanges(t *testing.T) {
 }
 
 // A change keeps at most activityRunLimit runs, the last started, and then
-// tells that the activity is truncated.
+// tells that the activity is truncated. A truncated activity that loses a run
+// is read again, as a run it left out may take the place.
 func TestActivityCacheTruncatesChangedActivity(t *testing.T) {
 	t.Parallel()
 	at := time.Date(2026, 11, 29, 12, 0, 0, 0, time.UTC)
@@ -213,6 +214,11 @@ func TestActivityCacheTruncatesChangedActivity(t *testing.T) {
 	assert.Equal(t, "new", got.Runs[0].DagRunId)
 	assert.Equal(t, fmt.Sprintf("r%02d", activityRunLimit-2), got.Runs[activityRunLimit-1].DagRunId)
 	assert.True(t, got.Truncated)
+
+	retried := runEvent("d", "r00", ir.Queued, at.Add(-time.Minute))
+	cache.changed([]*eventstore.DAGRunStatusSnapshot{retried}, at.Add(3*time.Second))
+	_, ok = cache.getFollowed(key, at.Add(4*time.Second))
+	assert.False(t, ok, "a truncated activity lost a run")
 }
 
 // While the run events are followed, a kept activity is reused without the

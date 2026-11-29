@@ -73,7 +73,8 @@ func activityKeyOf(dag *ir.DAG, window time.Duration) activityKey {
 // activityCache keeps the activity of each listed DAG with the latest run
 // that it was read for, and reuses it for at most one bucket of its window.
 // While the run events are followed, they change the activity of a plain DAG
-// in place, and drop the activity of a service DAG. Otherwise the activity of
+// in place, and drop an activity they cannot change so, such as that of a
+// service DAG. Otherwise the activity of
 // a plain DAG lasts at most activityCacheMaxAge, which bounds the changes that
 // the latest run does not show, such as the retry of an older run. A service
 // DAG starts a run each few seconds, so its activity does not wait for its
@@ -211,8 +212,9 @@ func (c *activityCache) put(key activityKey, latest ir.DAGRunStatus, readAt time
 }
 
 // changed records that the run events were read at, and applies the changes
-// read then, in event order, to the activity kept for their DAGs. The activity
-// of a service DAG holds buckets, not runs, so a change drops it.
+// read then, in event order, to the activity kept for their DAGs. A change
+// drops an activity that it cannot change in place: that of a service DAG,
+// which holds buckets, not runs, and a truncated one that loses a run.
 func (c *activityCache) changed(changes []*eventstore.DAGRunStatusSnapshot, at time.Time) {
 	c.followedAt.Store(at.UnixNano())
 	if len(changes) == 0 {
@@ -239,9 +241,12 @@ func (c *activityCache) changed(changes []*eventstore.DAGRunStatusSnapshot, at t
 			entries.Remove(key)
 			continue
 		}
-		for _, change := range dagChanges {
-			kept.activity = withRunChange(kept.activity, change)
+		activity, ok := withRunChanges(kept.activity, dagChanges)
+		if !ok {
+			entries.Remove(key)
+			continue
 		}
+		kept.activity = activity
 		entries.Add(key, kept)
 	}
 }
@@ -273,6 +278,21 @@ func changesUnseen(latest ir.DAGRunStatus, activity *api.DAGListActivity) bool {
 	return slices.ContainsFunc(activity.Runs, func(run api.DAGListActivityRun) bool {
 		return run.DagRunId != latest.DAGRunID && ir.Status(run.Status).IsActive()
 	})
+}
+
+// withRunChanges returns the activity with changes applied in order. It
+// reports false when a change leaves a place that only a new read can fill:
+// a truncated activity that loses a run may have left out a run that would
+// take it. It does not change the given activity.
+func withRunChanges(activity *api.DAGListActivity, changes []*eventstore.DAGRunStatusSnapshot) (*api.DAGListActivity, bool) {
+	for _, change := range changes {
+		listed := len(activity.Runs)
+		activity = withRunChange(activity, change)
+		if activity.Truncated && len(activity.Runs) < listed {
+			return nil, false
+		}
+	}
+	return activity, true
 }
 
 // withRunChange returns the activity with the run of change as the change
