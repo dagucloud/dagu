@@ -14,6 +14,7 @@ import (
 	neturl "net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -401,7 +402,10 @@ func (e *http) send(ctx context.Context) (*resty.Response, error) {
 	e.client.SetTransport(auth)
 	e.client.SetRedirectPolicy(resty.FlexibleRedirectPolicy(maxRedirects), resty.RedirectPolicyFunc(auth.checkRedirect))
 	rsp, err := e.req.Execute(method, e.url)
-	if err != nil || !refusedAtFirstHop(rsp) {
+	// A 401 after a redirect answers a request the server may have taken
+	// already, such as a POST that a 303 turned into a GET, so only a 401
+	// to the first request is resent.
+	if err != nil || rsp.StatusCode() != nethttp.StatusUnauthorized || auth.redirected() {
 		return rsp, originOnly(err)
 	}
 	if body := rsp.RawBody(); body != nil {
@@ -414,25 +418,35 @@ func (e *http) send(ctx context.Context) (*resty.Response, error) {
 	return rsp, originOnly(err)
 }
 
-// refusedAtFirstHop reports whether rsp is a 401 to the request as it was
-// first sent. A 401 to a redirect's request, whose method or URL changed,
-// answers a request the server already processed, so it is not resent.
-func refusedAtFirstHop(rsp *resty.Response) bool {
-	if rsp.StatusCode() != nethttp.StatusUnauthorized || rsp.RawResponse == nil || rsp.Request.RawRequest == nil {
-		return false
-	}
-	first, last := rsp.Request.RawRequest, rsp.RawResponse.Request
-	return last == nil || (last.Method == first.Method && last.URL.String() == first.URL.String())
-}
+// absoluteURL matches an absolute URL in an error's text.
+var absoluteURL = regexp.MustCompile(`[A-Za-z][A-Za-z0-9+.-]*://[^\s"'<>]+`)
 
-// originOnly cuts the URL that err names to its scheme and host, since a
-// redirect's target, such as a pre-signed link, can grant access by itself.
+// originOnly cuts each URL that err names to its scheme and host, since a
+// redirect's target, such as a pre-signed link, can grant access by
+// itself. A Location that does not parse is left out, as it may be
+// relative.
 func originOnly(err error) error {
-	if uerr, ok := errors.AsType[*neturl.Error](err); ok {
-		uerr.URL = origin(uerr.URL)
+	uerr, ok := errors.AsType[*neturl.Error](err)
+	if !ok {
+		return err
 	}
+	uerr.URL = origin(uerr.URL)
+	msg := uerr.Err.Error()
+	if strings.Contains(msg, "failed to parse Location header") {
+		msg = "failed to parse the redirect's Location header"
+	}
+	uerr.Err = &redactedError{msg: absoluteURL.ReplaceAllStringFunc(msg, origin), err: uerr.Err}
 	return err
 }
+
+// redactedError is err with its text replaced by msg.
+type redactedError struct {
+	msg string
+	err error
+}
+
+func (e *redactedError) Error() string { return e.msg }
+func (e *redactedError) Unwrap() error { return e.err }
 
 // succeeded reports whether rsp has a 2xx status or one that status_exit_codes
 // maps to 0.

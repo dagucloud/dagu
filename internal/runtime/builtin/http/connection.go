@@ -110,6 +110,8 @@ type connectionAuth struct {
 	token string
 	// sent is the token of the latest request.
 	sent string
+	// followed reports that a redirect was followed.
+	followed bool
 }
 
 // newConnectionAuth resolves the connection named name and takes its
@@ -170,10 +172,23 @@ func (a *connectionAuth) RoundTrip(req *nethttp.Request) (*nethttp.Response, err
 // checkRedirect follows a redirect only to HTTPS on the host and port of
 // the first request, since every hop carries the token.
 func (a *connectionAuth) checkRedirect(req *nethttp.Request, via []*nethttp.Request) error {
-	if len(via) == 0 || (strings.EqualFold(req.URL.Scheme, "https") && hostPort(req.URL) == hostPort(via[0].URL)) {
+	if len(via) == 0 {
+		return nil
+	}
+	if strings.EqualFold(req.URL.Scheme, "https") && hostPort(req.URL) == hostPort(via[0].URL) {
+		a.mu.Lock()
+		defer a.mu.Unlock()
+		a.followed = true
 		return nil
 	}
 	return fmt.Errorf("refused a redirect to %s://%s: a request with connection %q's token follows a redirect only to HTTPS on the same host and port", req.URL.Scheme, req.URL.Host, a.conn.Name)
+}
+
+// redirected reports whether a request followed a redirect.
+func (a *connectionAuth) redirected() bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.followed
 }
 
 // renew reports the token that a 401 refused and keeps the token the

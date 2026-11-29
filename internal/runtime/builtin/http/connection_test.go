@@ -185,26 +185,59 @@ func TestConnectionResendForm(t *testing.T) {
 	assert.Equal(t, []string{"nightly", "nightly"}, got)
 }
 
-// A 401 that answers a redirect's request is not resent: the server took
-// the first request already, as a POST that a 303 turns into a GET.
+// A 401 after a redirect is not resent: the server may have taken the
+// first request already, as a POST that a 303 turns into a GET, or one
+// that 307s lead back to the first URL with its method.
 func TestConnectionRefusedAfterRedirect(t *testing.T) {
 	t.Parallel()
-	var posts atomic.Int32
-	srv := newAPIServer(t, func(w nethttp.ResponseWriter, r *nethttp.Request) {
-		if r.Method == nethttp.MethodPost {
-			posts.Add(1)
-			nethttp.Redirect(w, r, "/v1/messages/1", nethttp.StatusSeeOther)
-			return
-		}
-		w.WriteHeader(nethttp.StatusUnauthorized)
-	})
-	source := srv.source()
-	cfg := map[string]any{"connection": "work", "method": "POST", "url": srv.srv.URL + "/v1/messages", "body": "hi"}
+	tests := []struct {
+		name string
+		// handle answers the nth POST, counting from 1.
+		handle    func(w nethttp.ResponseWriter, r *nethttp.Request, n int32)
+		wantPosts int32
+	}{
+		{
+			name: "SeeOther",
+			handle: func(w nethttp.ResponseWriter, r *nethttp.Request, _ int32) {
+				nethttp.Redirect(w, r, "/v1/messages/1", nethttp.StatusSeeOther)
+			},
+			wantPosts: 1,
+		},
+		{
+			name: "BackToFirstURL",
+			handle: func(w nethttp.ResponseWriter, r *nethttp.Request, n int32) {
+				switch {
+				case n == 1:
+					nethttp.Redirect(w, r, "/v1/route", nethttp.StatusTemporaryRedirect)
+				case r.URL.Path == "/v1/route":
+					nethttp.Redirect(w, r, "/v1/messages", nethttp.StatusTemporaryRedirect)
+				default:
+					w.WriteHeader(nethttp.StatusUnauthorized)
+				}
+			},
+			wantPosts: 3,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			var posts atomic.Int32
+			srv := newAPIServer(t, func(w nethttp.ResponseWriter, r *nethttp.Request) {
+				if r.Method != nethttp.MethodPost {
+					w.WriteHeader(nethttp.StatusUnauthorized)
+					return
+				}
+				tt.handle(w, r, posts.Add(1))
+			})
+			source := srv.source()
+			cfg := map[string]any{"connection": "work", "method": "POST", "url": srv.srv.URL + "/v1/messages", "body": "hi"}
 
-	_, _, err := runConnected(t, srv, source, cfg)
-	require.ErrorIs(t, err, errHTTPStatusCode)
-	assert.EqualValues(t, 1, posts.Load())
-	assert.Empty(t, source.reports())
+			_, _, err := runConnected(t, srv, source, cfg)
+			require.ErrorIs(t, err, errHTTPStatusCode)
+			assert.Equal(t, tt.wantPosts, posts.Load())
+			assert.Empty(t, source.reports())
+		})
+	}
 }
 
 // The token goes only over HTTPS to a bound host. Any other target fails
@@ -252,6 +285,9 @@ func TestConnectionRedirect(t *testing.T) {
 			nethttp.Redirect(w, r, other.srv.URL+"/obj?X-Signature=signed", nethttp.StatusFound)
 		case "/plain":
 			nethttp.Redirect(w, r, "http://"+r.Host+"/done", nethttp.StatusFound)
+		case "/unparsable":
+			w.Header().Set("Location", other.srv.URL+"/obj?X-Signature=signed#%zz")
+			w.WriteHeader(nethttp.StatusFound)
 		default:
 			_, _ = w.Write([]byte("done"))
 		}
@@ -262,9 +298,13 @@ func TestConnectionRedirect(t *testing.T) {
 	require.NoError(t, err)
 	assert.Contains(t, out, "done")
 
-	for _, path := range []string{"/other", "/plain"} {
+	for path, wantErr := range map[string]string{
+		"/other":      "follows a redirect only to HTTPS on the same host and port",
+		"/plain":      "follows a redirect only to HTTPS on the same host and port",
+		"/unparsable": "failed to parse the redirect's Location header",
+	} {
 		_, _, err = runConnected(t, srv, source, get(srv.srv.URL+path))
-		require.ErrorContains(t, err, "follows a redirect only to HTTPS on the same host and port")
+		require.ErrorContains(t, err, wantErr)
 		assert.NotContains(t, err.Error(), "X-Signature")
 	}
 	assert.Empty(t, other.authorizations())

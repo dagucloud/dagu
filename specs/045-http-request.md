@@ -40,9 +40,9 @@ Workflow authors can make an HTTP request and consume its result.
   The token is sent only over HTTPS to one of the connection's bound hosts. A
   redirect is followed only to HTTPS on the same host and port as the
   request. A 401 to the stored token refreshes it once and sends the request
-  again; a 401 to that request is the step's response. A 401 to a redirect's
-  request, whose method or URL differs from the first request's, is the
-  step's response, since the server already took the first request. The token is masked
+  again; a 401 to that request is the step's response. A 401 after a
+  redirect is the step's response, since the server may have taken the
+  first request already. The token is masked
   in the step's logs and outputs, and the step records the connection in its
   node status.
 
