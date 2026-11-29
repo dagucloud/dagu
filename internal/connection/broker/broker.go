@@ -755,8 +755,10 @@ func result(token *oauth2.Token) (string, time.Duration, error) {
 	return token.AccessToken, expiresIn, nil
 }
 
+// sameCredentials reports whether apps a and b authenticate their client
+// alike: the same ID and secret, sent the same way.
 func sameCredentials(a, b *connection.App) bool {
-	return a.ClientID == b.ClientID && a.ClientSecret == b.ClientSecret
+	return a.ClientID == b.ClientID && a.ClientSecret == b.ClientSecret && a.TokenAuth == b.TokenAuth
 }
 
 // redact removes the secrets a refresh sent from a provider's error text,

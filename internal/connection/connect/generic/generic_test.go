@@ -202,6 +202,35 @@ func TestClientCredentialsRefusedAtExpiry(t *testing.T) {
 	assert.Equal(t, connection.TokenStatusConnected, f.state(t, conn).Status)
 }
 
+// How the client sends its secret is part of its credentials: a server
+// that refuses the way an admin set makes the app invalid, and setting the
+// way back makes it ok, with no change of secret.
+func TestTokenAuthChangeRestoresApp(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, oauth2test.Options{Auth: oauth2test.AuthForm, ExpiresIn: 3600}, func(app *connection.App) {
+		app.TokenAuth = connection.TokenAuthPost
+	})
+	conn := f.connection(t, connection.GrantClientCredentials)
+	require.NoError(t, f.engine.Fetch(t.Context(), conn))
+	setTokenAuth := func(auth connection.TokenAuth) connection.AppStatus {
+		app, err := f.store.UpdateApp(t.Context(), conn.App, func(app *connection.App) error {
+			app.TokenAuth = auth
+			return nil
+		})
+		require.NoError(t, err)
+		return app.Status
+	}
+
+	setTokenAuth(connection.TokenAuthBasic)
+	f.expire(t, conn)
+	_, _, err := f.tokens.Token(t.Context(), conn, "", broker.StepMinTTL)
+	require.ErrorIs(t, err, broker.ErrNeedsAttention)
+
+	assert.Equal(t, connection.AppStatusOK, setTokenAuth(connection.TokenAuthPost))
+	_, _, err = f.tokens.Token(t.Context(), conn, "", broker.StepMinTTL)
+	require.NoError(t, err)
+}
+
 // Removing a connection whose server names no account revokes its refresh
 // token at the app's revoke URL, unless another connection of the same
 // client holds a refresh token without an account, which may be of the
