@@ -44,11 +44,13 @@ var (
 	}
 )
 
-// Connection returns the command group for connections (Spec 107 §CLI).
+// Connection returns the command group for connections (Spec 107 §CLI). It
+// stays hidden while connections are experimental.
 func Connection() *cobra.Command {
 	cmd := NewCommand(&cobra.Command{
 		Use:     "connection",
 		Aliases: []string{"connections"},
+		Hidden:  true,
 		Short:   "Add, list, test, reconnect, and remove connections",
 		Long: `Work with connections: named OAuth sign-ins, such as a Google Workspace
 account, that a workspace's DAGs name from steps such as mcp.call.
@@ -111,7 +113,7 @@ func connectionCommand(cmd *cobra.Command, flags []commandLineFlag, run func(ctx
 		if err != nil {
 			return err
 		}
-		return c.explain(run(ctx, c, args))
+		return c.explain(c.whenDisabled(ctx, run(ctx, c, args)))
 	})
 }
 
@@ -249,6 +251,22 @@ func trustCAFile(client *remoteClient, path string) error {
 	}
 	client.client.Transport.(*http.Transport).TLSClientConfig.RootCAs = pool
 	return nil
+}
+
+// whenDisabled replaces err with one that says the server does not serve
+// connections when err is a 404 and the server does not serve the
+// connection providers either, which it serves whenever connections are
+// on. Such a server has experimental_connections off or predates
+// connections.
+func (c *connectionCLI) whenDisabled(ctx context.Context, err error) error {
+	if rerr, ok := errors.AsType[*remoteError](err); !ok || !rerr.NotFound() {
+		return err
+	}
+	_, probeErr := c.client.connectionProviders(ctx)
+	if rerr, ok := errors.AsType[*remoteError](probeErr); !ok || !rerr.NotFound() {
+		return err
+	}
+	return fmt.Errorf("the server at %s does not serve connections: experimental_connections is off there, or the server predates connections", c.client.baseURL)
 }
 
 // explain adds to err what to do when the local server is not running,

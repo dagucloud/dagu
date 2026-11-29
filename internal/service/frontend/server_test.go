@@ -1263,6 +1263,38 @@ func TestRunChangesTopicNeedsTheEventService(t *testing.T) {
 	assert.Contains(t, body, `"topic":"dagrunchanges:all"`)
 }
 
+// While connections are off, the connection attention topic is refused as a
+// topic of an unknown type is.
+func TestConnectionAttentionTopicNeedsConnections(t *testing.T) {
+	t.Parallel()
+	stream := func(connectionsOn bool, topic string) string {
+		mux := sse.NewMultiplexer(sse.StreamConfig{HeartbeatInterval: time.Hour}, nil)
+		t.Cleanup(mux.Shutdown)
+		srv := &Server{
+			config:       &config.Config{ConnectionsEnabled: connectionsOn},
+			apiV1:        &apiv1.API{},
+			eventService: eventstore.New(nil),
+		}
+		srv.registerDedicatedSSEFetchers(mux)
+		ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+		defer cancel()
+		req := httptest.NewRequest(
+			http.MethodGet,
+			"/api/v1/events/stream?topic="+url.QueryEscape(topic),
+			nil,
+		).WithContext(ctx)
+		recorder := httptest.NewRecorder()
+		sse.NewMultiplexHandler(mux, nil).HandleStream(recorder, req)
+		return recorder.Body.String()
+	}
+
+	assert.Contains(t, stream(false, "nosuchtopic:all"), `"code":"unsupported_topic"`)
+	assert.Contains(t, stream(false, "connectionattention:all"), `"code":"unsupported_topic"`)
+	body := stream(true, "connectionattention:all")
+	assert.NotContains(t, body, "unsupported_topic")
+	assert.Contains(t, body, `"topic":"connectionattention:all"`)
+}
+
 // A reset of the stream of app events tells of files, not of runs: the change
 // feed keeps its changes, so the lists do not read all their activity again.
 func TestAppStreamResetKeepsRunChanges(t *testing.T) {

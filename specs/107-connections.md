@@ -4,6 +4,14 @@
 
 Partly implemented.
 
+Until the generic `oauth2` provider ships, this spec's behavior sits behind
+the undocumented `experimental_connections` switch, off by default (decided
+2026-11-29; this overrides the "No switch" rule of #4217). With the switch
+off, no connection endpoint, SSE topic, UI page, or CLI help exists; stored
+records stay untouched; DAGs that declare connections still load, and a run
+of one fails before its first step, saying connections are not enabled.
+Conformance tests for this spec turn the switch on.
+
 Behavior lands in parts, tracked in #4217. Each part that implements a
 section of this spec updates this status, adds conformance tests for what
 the binary shows, and updates the spec that owns the step or setting it

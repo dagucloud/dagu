@@ -103,6 +103,7 @@ func SetupCoordinator(t *testing.T, opts ...HelperOption) *Coordinator {
 	tokens, err := broker.New(broker.Config{Store: cfg.ConnectionStore, Locks: serverStores.ConnectionLocks()})
 	require.NoError(t, err)
 	cfg.ConnectionTokens = tokens
+	cfg.ConnectionsEnabled = helper.Config.ConnectionsEnabled
 	cfg.WorkerNodeStore, err = store.NewWorkerNodeStore(helper.Backend.Collection(persis.CollectionWorkerNodes), helper.WorkerHeartbeatStore)
 	require.NoError(t, err)
 	cfg.DispatchTaskStore = helper.DispatchTaskStore

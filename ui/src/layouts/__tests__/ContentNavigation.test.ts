@@ -64,12 +64,20 @@ describe('getBreadcrumbItems', () => {
       getBreadcrumbItems(
         '/connections/work-google',
         undefined,
-        '?workspace=ops'
+        '?workspace=ops',
+        true
       )
     ).toEqual([
       { label: 'Home', to: '/home' },
       { label: 'Connections', to: '/connections?workspace=ops' },
       { label: 'work-google', to: '/connections/work-google?workspace=ops' },
+    ]);
+  });
+
+  it('shows a connection page as not found while connections are off', () => {
+    expect(getBreadcrumbItems('/connections')).toEqual([
+      { label: 'Home', to: '/home' },
+      { label: 'Page not found', to: '/connections' },
     ]);
   });
 

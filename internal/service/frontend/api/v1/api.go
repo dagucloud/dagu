@@ -115,6 +115,7 @@ type API struct {
 	workspaceWikiMu      sync.RWMutex
 	secretStore          secretpkg.Store
 	connectionStore      connection.Store
+	storedConnections    func() (connection.Store, error)
 	connectEngine        *connect.Engine
 	toolCatalog          *toolcatalog.Reader
 	connectionStatus     func(context.Context, broker.StatusChange)
@@ -351,6 +352,16 @@ func WithConnections(store connection.Store, engine *connect.Engine, catalog *to
 		a.connectionStore = store
 		a.connectEngine = engine
 		a.toolCatalog = catalog
+	}
+}
+
+// WithStoredConnections returns an APIOption that sets what opens the
+// connections stored by an earlier run while the API has no connection
+// store. Workspace deletes and renames check them. open returns nil when
+// none are stored.
+func WithStoredConnections(open func() (connection.Store, error)) APIOption {
+	return func(a *API) {
+		a.storedConnections = open
 	}
 }
 
@@ -725,6 +736,9 @@ func (a *API) ConfigureRoutes(ctx context.Context, r chi.Router, writeTimeout ti
 		r.Use(a.restAuditSubjectMiddleware())
 		r.Use(remoteNodeAuthorization)
 		r.Use(workerAccessAuthorization)
+		if !a.config.ConnectionsEnabled {
+			r.Use(hideConnectionRoutes(mountedAPIPath))
+		}
 		r.Use(humanTaskInputMiddleware(mountedAPIPath))
 		r.Use(inventoryBodyMiddleware(mountedAPIPath))
 		if a.config.Server.StrictValidation {

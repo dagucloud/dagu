@@ -13,6 +13,10 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/secret"
 )
 
+// ErrDisabled refuses a connection that a run declares while the
+// experimental_connections switch is off.
+var ErrDisabled = errors.New("connections are not enabled; set experimental_connections: true to use them")
+
 // Admit checks that a run of a DAG in workspace may use the connection
 // named name, calling servers through it as MCP servers. It fails with an
 // error that names the connection when the workspace has no such

@@ -8,6 +8,7 @@ import {
   BreadcrumbSeparator,
 } from '@/components/ui/breadcrumb';
 import { Button } from '@/components/ui/button';
+import { useConfig } from '@/contexts/ConfigContext';
 import { cn } from '@/lib/utils';
 import { useI18n } from '@/i18n/I18nProvider';
 import { translate, type TranslationKey } from '@/i18n/messages';
@@ -102,7 +103,8 @@ const DAG_SECTION_KEYS: Record<string, TranslationKey> = {
 export function getBreadcrumbItems(
   pathname: string,
   t: Translate = (key) => translate('en', key),
-  search = ''
+  search = '',
+  connectionsEnabled = false
 ): BreadcrumbItemData[] {
   const normalized = pathname.replace(/\/+$/, '') || '/';
   const segments = normalized.split('/').filter(Boolean);
@@ -149,6 +151,12 @@ export function getBreadcrumbItems(
         to: `/calendars/${segments[1]}${query}`,
       });
     }
+    return items;
+  }
+
+  // While connections are off, their pages do not exist.
+  if (segments[0] === 'connections' && !connectionsEnabled) {
+    items.push({ label: t('navigation.pageNotFound'), to: normalized });
     return items;
   }
 
@@ -356,7 +364,8 @@ export function ContentNavigation({
 }): React.ReactElement {
   const { t } = useI18n();
   const { search } = useLocation();
-  const items = getBreadcrumbItems(pathname, t, search);
+  const connectionsEnabled = useConfig().connectionsEnabled === true;
+  const items = getBreadcrumbItems(pathname, t, search, connectionsEnabled);
 
   return (
     <div className="hidden min-h-12 items-center gap-3 border-b border-border bg-background/95 px-4 md:flex">

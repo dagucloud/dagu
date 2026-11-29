@@ -1514,6 +1514,21 @@ func TestLoad_ProjectsSwitch(t *testing.T) {
 	})
 }
 
+func TestLoad_ConnectionsSwitch(t *testing.T) {
+	t.Run("OffByDefault", func(t *testing.T) {
+		assert.False(t, loadFromYAML(t, "# empty").ConnectionsEnabled)
+	})
+
+	t.Run("Config", func(t *testing.T) {
+		assert.True(t, loadFromYAML(t, "experimental_connections: true\n").ConnectionsEnabled)
+	})
+
+	t.Run("Environment", func(t *testing.T) {
+		cfg := loadWithEnv(t, "# empty", map[string]string{"DAGU_EXPERIMENTAL_CONNECTIONS": "true"})
+		assert.True(t, cfg.ConnectionsEnabled)
+	})
+}
+
 // A path counts as explicit when config.yaml or the environment sets it,
 // even when Viper also holds a default for it.
 func TestLoad_ExplicitPaths(t *testing.T) {

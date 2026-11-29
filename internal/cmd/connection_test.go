@@ -20,6 +20,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -551,6 +552,51 @@ func TestConnectionRemoveNeedsYes(t *testing.T) {
 
 	require.NoError(t, c.remove(context.Background(), "work", true))
 	assert.Contains(t, fake.sent(), "DELETE /connections/work?workspace=ops")
+}
+
+// The command group stays out of the root help while connections are
+// experimental, and its own help still answers.
+func TestConnectionHidden(t *testing.T) {
+	t.Parallel()
+	help := func(args ...string) string {
+		t.Helper()
+		root := &cobra.Command{Use: "dagu"}
+		root.AddCommand(Connection(), &cobra.Command{Use: "status", Short: "Show status", Run: func(*cobra.Command, []string) {}})
+		var out bytes.Buffer
+		root.SetOut(&out)
+		root.SetErr(&out)
+		root.SetArgs(args)
+		require.NoError(t, root.Execute())
+		return out.String()
+	}
+
+	rootHelp := help("--help")
+	assert.Contains(t, rootHelp, "status")
+	assert.NotContains(t, rootHelp, "connection")
+	assert.Contains(t, help("connection", "--help"), "Work with connections")
+}
+
+// A server with connections off, or one that predates them, answers every
+// connection endpoint 404, which the CLI reports as the server not serving
+// connections. Another 404 from a server with connections on stays as it
+// is.
+func TestConnectionsDisabledOnServer(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+
+	_, client := newFakeConnectionAPI(t, map[string]any{})
+	c, _ := testConnectionCLI(client, strings.NewReader(""), nil)
+	_, err := client.oauthApps(ctx)
+	assert.EqualError(t, c.whenDisabled(ctx, err),
+		"the server at "+client.baseURL+" does not serve connections: experimental_connections is off there, or the server predates connections")
+
+	_, client = newFakeConnectionAPI(t, map[string]any{
+		"GET /connection-providers": api.ConnectionProviderListResponse{},
+	})
+	c, _ = testConnectionCLI(client, strings.NewReader(""), nil)
+	_, err = client.oauthApps(ctx)
+	require.Error(t, err)
+	assert.Equal(t, err, c.whenDisabled(ctx, err))
 }
 
 // The local context calls the server that the configuration describes,

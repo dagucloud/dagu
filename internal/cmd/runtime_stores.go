@@ -52,7 +52,10 @@ func (c *Context) runtimeStores() executionStores {
 	if inventories != nil {
 		stores.Nodes = inventory.NewProjectNodes(inventories, c.runtimeWorkerNodeStore())
 	}
-	if c.serverStores != nil {
+	switch {
+	case !c.Config.ConnectionsEnabled:
+		stores.Connections = agent.NewDisabledConnectionChecker()
+	case c.serverStores != nil:
 		recorder := c.connectionStatusRecorder(eventstore.SourceServiceCLI)
 		stores.Connections = agent.NewStoreConnectionChecker(c.serverStores.ConnectionStore, c.serverStores.ConnectionLocks(), recorder.Record)
 	}

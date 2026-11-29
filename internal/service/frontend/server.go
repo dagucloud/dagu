@@ -695,6 +695,9 @@ func NewServer(setup ServerConfig, opts ...ServerOption) (*Server, error) {
 			apiv1.WithConnectionStatusRecorder(stores.RecordConnectionStatus),
 		)
 	}
+	if stores.StoredConnections != nil {
+		apiOpts = append(apiOpts, apiv1.WithStoredConnections(stores.StoredConnections))
+	}
 	if stores.Profile != nil {
 		apiOpts = append(apiOpts, apiv1.WithProfileStore(stores.Profile))
 	}
@@ -809,6 +812,7 @@ func NewServer(setup ServerConfig, opts ...ServerOption) (*Server, error) {
 			ProxyButtonLabel:      cfg.Server.Auth.Proxy.ButtonLabel,
 			TerminalEnabled:       cfg.Server.Terminal.Enabled && authSvc != nil,
 			GitSyncEnabled:        cfg.GitSync.Enabled,
+			ConnectionsEnabled:    cfg.ConnectionsEnabled,
 			WorkspaceStore:        wsStore,
 			SetupRequiredChecker:  &setupChecker{authSvc: authSvc, fallback: setupRequired},
 			UpdateChecker:         updateInfoChecker,
@@ -1869,10 +1873,13 @@ func (srv *Server) registerDedicatedSSEFetchers(registrar *sse.Multiplexer) {
 		registrar.SetMaxInterval(sse.TopicTypeDAGRunChanges, dagRunChangesMaxInterval)
 		// Connection events and removals wake the attention topic. Without
 		// the event store it is unsupported, and the badge polls instead.
-		registrar.RegisterFetcher(sse.TopicTypeConnectionAttention, srv.apiV1.GetConnectionAttentionData)
-		registrar.SetRefreshMode(sse.TopicTypeConnectionAttention, sse.TopicRefreshModeOnDemand)
-		registrar.SetMinInterval(sse.TopicTypeConnectionAttention, connectionAttentionMinInterval)
-		registrar.SetMaxInterval(sse.TopicTypeConnectionAttention, connectionAttentionMaxInterval)
+		// While connections are off, the topic does not exist.
+		if srv.config != nil && srv.config.ConnectionsEnabled {
+			registrar.RegisterFetcher(sse.TopicTypeConnectionAttention, srv.apiV1.GetConnectionAttentionData)
+			registrar.SetRefreshMode(sse.TopicTypeConnectionAttention, sse.TopicRefreshModeOnDemand)
+			registrar.SetMinInterval(sse.TopicTypeConnectionAttention, connectionAttentionMinInterval)
+			registrar.SetMaxInterval(sse.TopicTypeConnectionAttention, connectionAttentionMaxInterval)
+		}
 		if appStreamAvailable {
 			registrar.SetRefreshMode(sse.TopicTypeDAGsList, sse.TopicRefreshModeOnDemand)
 			registrar.SetPublishOnWake(sse.TopicTypeDAGsList, true)

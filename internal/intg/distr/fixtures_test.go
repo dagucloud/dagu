@@ -103,6 +103,12 @@ func withConfigMutator(mutator func(*config.Config)) fixtureOption {
 	}
 }
 
+// withConnections turns experimental_connections on for the coordinator
+// and its workers.
+func withConnections() fixtureOption {
+	return withConfigMutator(func(c *config.Config) { c.ConnectionsEnabled = true })
+}
+
 func withDAGsDir(dir string) fixtureOption {
 	return func(c *fixtureConfig) { c.dagsDir = dir }
 }

@@ -47,6 +47,32 @@ func badConnectionRequest(message string) *Error {
 	return &Error{HTTPStatus: http.StatusBadRequest, Code: api.ErrorCodeBadRequest, Message: message}
 }
 
+// hideConnectionRoutes answers every connection endpoint as the router
+// answers a path it does not serve, for use while connections are off.
+func hideConnectionRoutes(mountedAPIPath string) func(http.Handler) http.Handler {
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if isConnectionPath(r.URL.Path, mountedAPIPath) {
+				http.NotFound(w, r)
+				return
+			}
+			next.ServeHTTP(w, r)
+		})
+	}
+}
+
+// isConnectionPath reports whether path, under mountedAPIPath, is that of
+// a connection endpoint: its first segment is oauth-apps or connections,
+// or starts with connection-.
+func isConnectionPath(path, mountedAPIPath string) bool {
+	relative, ok := strings.CutPrefix(path, strings.TrimSuffix(mountedAPIPath, "/"))
+	if !ok {
+		return false
+	}
+	root, _, _ := strings.Cut(strings.TrimPrefix(relative, "/"), "/")
+	return root == "oauth-apps" || root == "connections" || strings.HasPrefix(root, "connection-")
+}
+
 // ListConnections lists the connections of one workspace.
 func (a *API) ListConnections(ctx context.Context, request api.ListConnectionsRequestObject) (api.ListConnectionsResponseObject, error) {
 	ws, err := a.connectionWorkspace(ctx, request.Params.Workspace, auth.Role.IsSet)
@@ -239,10 +265,17 @@ func (a *API) AuditRevocation(ctx context.Context, r connect.Revocation) {
 // owns connections. Either would orphan them, and a workspace created later
 // under the old name would inherit them.
 func (a *API) requireNoConnections(ctx context.Context, workspaceName string) error {
-	if a.connectionStore == nil {
+	store := a.connectionStore
+	if store == nil && a.storedConnections != nil {
+		var err error
+		if store, err = a.storedConnections(); err != nil {
+			return fmt.Errorf("failed to open the stored connections: %w", err)
+		}
+	}
+	if store == nil {
 		return nil
 	}
-	conns, err := a.connectionStore.List(ctx, workspaceName)
+	conns, err := store.List(ctx, workspaceName)
 	if err != nil {
 		return fmt.Errorf("failed to list the workspace's connections: %w", err)
 	}

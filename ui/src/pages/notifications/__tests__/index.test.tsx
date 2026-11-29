@@ -7,6 +7,7 @@ import { MemoryRouter } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { AppBarContext } from '@/contexts/AppBarContext';
+import { ConfigContext, type Config } from '@/contexts/ConfigContext';
 import { NotificationEventType } from '@/api/v1/schema';
 
 vi.hoisted(() => {
@@ -19,6 +20,7 @@ vi.hoisted(() => {
 const mocks = vi.hoisted(() => ({
   canManageCommandChannels: true,
   commandChannelsEnabled: true,
+  connectionsEnabled: false,
   useQuery: vi.fn(),
   client: {
     PUT: vi.fn(),
@@ -148,19 +150,23 @@ function renderRulesPage(
 
   const page = (workspaceName?: string, remoteNode = 'local') => (
     <MemoryRouter>
-      <AppBarContext.Provider
-        value={
-          {
-            setTitle: vi.fn(),
-            selectedRemoteNode: remoteNode,
-            workspaceSelection: workspaceName
-              ? { kind: 'workspace', workspace: workspaceName }
-              : { kind: 'all' },
-          } as never
-        }
+      <ConfigContext.Provider
+        value={{ connectionsEnabled: mocks.connectionsEnabled } as Config}
       >
-        <NotificationRulesPage />
-      </AppBarContext.Provider>
+        <AppBarContext.Provider
+          value={
+            {
+              setTitle: vi.fn(),
+              selectedRemoteNode: remoteNode,
+              workspaceSelection: workspaceName
+                ? { kind: 'workspace', workspace: workspaceName }
+                : { kind: 'all' },
+            } as never
+          }
+        >
+          <NotificationRulesPage />
+        </AppBarContext.Provider>
+      </ConfigContext.Provider>
     </MemoryRouter>
   );
   const view = render(page(workspaceName));
@@ -174,6 +180,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   mocks.canManageCommandChannels = true;
   mocks.commandChannelsEnabled = true;
+  mocks.connectionsEnabled = false;
   mocks.client.PUT.mockImplementation(
     async (_path: string, { body }: { body: object }) => ({ data: body })
   );
@@ -844,6 +851,39 @@ describe('NotificationRulesPage', () => {
       screen.getAllByRole('checkbox', { name: 'Failed' })[1]
     ).toBeChecked();
   });
+
+  // A new route selects the connection events only while connections are
+  // on, and only then are they offered.
+  it.each([
+    { connectionsEnabled: true, offered: true },
+    { connectionsEnabled: false, offered: false },
+  ])(
+    'offers connection events when connectionsEnabled is $connectionsEnabled',
+    async ({ connectionsEnabled, offered }) => {
+      const user = userEvent.setup();
+      mocks.connectionsEnabled = connectionsEnabled;
+      renderRulesPage([
+        { id: 'email', name: 'email-test', type: 'email', enabled: true },
+      ]);
+
+      await user.click(screen.getByRole('button', { name: 'Add rule' }));
+      await user.click(
+        within(screen.getByRole('dialog')).getByRole('button', {
+          name: /email-test/,
+        })
+      );
+
+      const options = screen.queryAllByRole('checkbox', {
+        name: 'Connection needs attention',
+      });
+      if (offered) {
+        expect(options).toHaveLength(2);
+        expect(options[1]).toBeChecked();
+      } else {
+        expect(options).toHaveLength(0);
+      }
+    }
+  );
 
   it('locks rule tests to a local command channel without access', async () => {
     const user = userEvent.setup();
