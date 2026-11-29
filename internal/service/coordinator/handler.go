@@ -4177,7 +4177,7 @@ func (h *Handler) reconcileLease(ctx context.Context, lease dispatch.DAGRunLease
 		return
 	}
 	if reconciledWorkerID, ok := remoteWorkerID(reconciledStatus, workerID); ok {
-		ownership.restoreConfirmedFromStatus(ctx, reconciledWorkerID, reconciledStatus, attemptID)
+		ownership.restoreConfirmedFromStatus(ctx, reconciledWorkerID, h.withAcceptingCertificate(ctx, reconciledWorkerID, reconciledStatus), attemptID)
 	}
 }
 
@@ -4216,6 +4216,22 @@ func (h *Handler) repairStaleRun(
 		)
 	}
 	return reconciledStatus, repaired, err
+}
+
+// withAcceptingCertificate returns status naming the certificate that
+// accepted its run. A status that records none takes the certificate of the
+// heartbeat of workerID that confirmed the run.
+func (h *Handler) withAcceptingCertificate(ctx context.Context, workerID string, status *ir.DAGRunStatus) *ir.DAGRunStatus {
+	if status.CertificateID != "" || h.workerHeartbeatStore == nil {
+		return status
+	}
+	record, err := h.workerHeartbeatStore.Get(ctx, workerID)
+	if err != nil || record.CertificateID == "" {
+		return status
+	}
+	confirmed := *status
+	confirmed.CertificateID = record.CertificateID
+	return &confirmed
 }
 
 func (h *Handler) reconcileRemoteStatuses(ctx context.Context, now time.Time) {
@@ -4270,7 +4286,7 @@ func (h *Handler) reconcileRemoteStatuses(ctx context.Context, now time.Time) {
 			continue
 		}
 		if reconciledWorkerID, ok := remoteWorkerID(reconciledStatus, status.WorkerID); ok {
-			ownership.restoreConfirmedFromStatus(ctx, reconciledWorkerID, reconciledStatus, leaseState.attemptID)
+			ownership.restoreConfirmedFromStatus(ctx, reconciledWorkerID, h.withAcceptingCertificate(ctx, reconciledWorkerID, reconciledStatus), leaseState.attemptID)
 		}
 
 	}
@@ -4370,7 +4386,7 @@ func (h *Handler) reconcileActiveRuns(ctx context.Context, now time.Time) {
 			continue
 		}
 		if reconciledWorkerID, ok := remoteWorkerID(reconciledStatus, workerID); ok {
-			ownership.restoreConfirmedFromStatus(ctx, reconciledWorkerID, reconciledStatus, record.AttemptID)
+			ownership.restoreConfirmedFromStatus(ctx, reconciledWorkerID, h.withAcceptingCertificate(ctx, reconciledWorkerID, reconciledStatus), record.AttemptID)
 			continue
 		}
 

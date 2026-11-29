@@ -306,10 +306,14 @@ func (o *attemptOwnership) upsertLeaseFromStatus(
 		ClaimedAt:       now.UnixMilli(),
 		LastHeartbeatAt: now.UnixMilli(),
 	}
-	// A lease written again from a worker's report names the certificate
-	// that reported it, so the worker's later calls for the run pass.
+	// A lease written again names the certificate that accepted the run, so
+	// the worker's later calls for the run pass: the reporting worker's, or
+	// else the one the run's status records.
+	lease.CertificateID = status.CertificateID
 	if o.callerCertificateID != nil {
-		lease.CertificateID = o.callerCertificateID(ctx)
+		if id := o.callerCertificateID(ctx); id != "" {
+			lease.CertificateID = id
+		}
 	}
 	if existing, err := o.leaseStore.Get(ctx, attemptKey); err == nil && existing != nil {
 		lease.ClaimedAt = existing.ClaimedAt

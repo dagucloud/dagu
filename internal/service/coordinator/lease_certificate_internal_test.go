@@ -5,15 +5,96 @@ package coordinator
 
 import (
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/tls"
+	"crypto/x509"
+	"path/filepath"
+	"slices"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/grpc/credentials"
+	"google.golang.org/grpc/peer"
 
+	"github.com/dagucloud/dagu/v2/internal/dispatch"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/proto/convert"
 	coordinatorv1 "github.com/dagucloud/dagu/v2/proto/coordinator/v1"
 )
+
+// A lease that the stale-run check writes again, for a run with no lease
+// that a fresh worker heartbeat still lists, names the certificate that
+// accepted the run: the one the run's status records, or else the one of
+// the heartbeat that confirmed the run. The worker's run heartbeats then
+// keep counting for its run (Spec 108 §Runs of a Certificate).
+func TestRestoredLeaseKeepsAcceptingCertificate(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		inStatus bool
+	}{
+		{name: "FromStatus", inStatus: true},
+		{name: "FromHeartbeat"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			ca, err := LoadOrCreatePeerCA(filepath.Join(t.TempDir(), "peer", "ca.pem"))
+			require.NoError(t, err)
+			key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+			require.NoError(t, err)
+			der, _, err := ca.issueWorkerCertificate(key.Public(), "cert-a", "invite-1", time.Now())
+			require.NoError(t, err)
+			cert, err := x509.ParseCertificate(der)
+			require.NoError(t, err)
+			workerCtx := peer.NewContext(ctx, &peer.Peer{AuthInfo: credentials.TLSInfo{
+				State: tls.ConnectionState{VerifiedChains: [][]*x509.Certificate{{cert, ca.cert}}},
+			}})
+
+			store := newMockDAGRunStore()
+			baseDir := filepath.Join(t.TempDir(), "distributed")
+			leaseStore := newTestDAGRunLeaseStore(baseDir)
+			heartbeatStore := newTestWorkerHeartbeatStore(baseDir)
+			h := NewHandler(HandlerConfig{
+				DAGRunRepository:        store.repository,
+				WorkerHeartbeatStore:    heartbeatStore,
+				DAGRunLeaseStore:        leaseStore,
+				StaleHeartbeatThreshold: time.Minute,
+				StaleLeaseThreshold:     time.Second,
+				PeerCA:                  ca,
+			})
+			status := &ir.DAGRunStatus{
+				Name: "lease-dag", DAGRunID: "run-lease", AttemptID: "attempt-1", AttemptKey: "lease-key-1",
+				Status: ir.Running, WorkerID: "worker-1", Nodes: []*ir.Node{{Status: ir.NodeRunning}},
+			}
+			if tc.inStatus {
+				status.CertificateID = "cert-a"
+			}
+			store.addAttempt(ir.DAGRunRef{Name: "lease-dag", ID: "run-lease"}, status)
+			task := &dispatch.RunningTask{DAGRunID: "run-lease", DAGName: "lease-dag", AttemptKey: "lease-key-1"}
+			require.NoError(t, heartbeatStore.Upsert(ctx, dispatch.WorkerHeartbeatRecord{
+				WorkerID: "worker-1", CertificateID: "cert-a", LastHeartbeatAt: time.Now().UTC().UnixMilli(),
+				Stats: &dispatch.WorkerStats{RunningTasks: []*dispatch.RunningTask{task}},
+			}))
+
+			h.detectStaleLeases(ctx)
+
+			lease, err := leaseStore.Get(ctx, "lease-key-1")
+			require.NoError(t, err)
+			assert.Equal(t, "cert-a", lease.CertificateID)
+			resp, err := h.RunHeartbeat(workerCtx, &coordinatorv1.RunHeartbeatRequest{
+				WorkerId:     "worker-1",
+				RunningTasks: []*coordinatorv1.RunningTask{{AttemptKey: "lease-key-1", DagRunId: "run-lease", DagName: "lease-dag"}},
+			})
+			require.NoError(t, err)
+			assert.False(t, slices.ContainsFunc(resp.CancelledRuns, func(run *coordinatorv1.CancelledRun) bool {
+				return run.AttemptKey == "lease-key-1"
+			}), "the worker's own run is not cancelled")
+		})
+	}
+}
 
 // A run heartbeat counts for a run only with the worker certificate that
 // accepted it: one with another certificate that names the run's worker

@@ -686,8 +686,11 @@ retry as a new certificate.
   worker is refused: a request with `PermissionDenied`, the others as for a
   superseded attempt. A call on the peer token acts for any run, as before
   this spec, since every worker on it shares one credential.
-- A lease written again from a worker's status report names the
-  certificate that reported it.
+- A lease written again names the certificate that accepted the run: the
+  one that reported the status it is written from, or else the one the
+  run's status records. A lease that the stale-run check writes again for
+  a run whose status records none names the certificate of the heartbeat
+  that confirmed the run.
 - A run's status keeps the certificate that accepted the run, which the
   coordinator records from the lease. A report about a run that ended,
   whose lease is gone, counts only with that certificate.
