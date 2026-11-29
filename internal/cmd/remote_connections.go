@@ -158,6 +158,16 @@ func (c *remoteClient) testConnection(ctx context.Context, workspace, name strin
 	return out.Services, nil
 }
 
+// fetchConnectionToken fetches a new token for a client_credentials
+// connection, as its reconnect.
+func (c *remoteClient) fetchConnectionToken(ctx context.Context, workspace, name string) (*api.Connection, error) {
+	var out api.Connection
+	if err := c.do(ctx, http.MethodPost, connectionPath(name, "/token"), nil, &out, workspaceQuery(workspace)); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
 // connectionTools returns the tools response, and its body as the server
 // sent it, whose input schemas keep their numbers exact.
 func (c *remoteClient) connectionTools(ctx context.Context, workspace, name, server string) (*api.ConnectionToolsResponse, json.RawMessage, error) {

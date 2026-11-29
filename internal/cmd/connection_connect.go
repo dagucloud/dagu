@@ -203,11 +203,12 @@ func (c *connectionCLI) awaitSession(ctx context.Context, conn *api.Connection, 
 // page, and then the sign-in URL.
 func (c *connectionCLI) showBeforeConsent(ctx context.Context, conn *api.Connection, start *api.ConnectionAuthorizationStart, paste, open bool) {
 	c.term.printf("Register this redirect URI in the client: %s\n", start.RedirectUri)
-	trust := "the admin trusts it under API controls"
+	c.term.printf("Client ID: %s\n", start.ClientId)
+	// Only a provider whose organizations trust clients, such as Google
+	// Workspace, has a page for it.
 	if links := c.setupLinks(ctx, conn.Provider); links != nil && links.AdminTrust != nil {
-		trust += ": " + *links.AdminTrust
+		c.term.printf("  If a Workspace admin's policy blocks this client, the admin trusts it under API controls: %s\n", *links.AdminTrust)
 	}
-	c.term.printf("Client ID: %s\n  If a Workspace admin's policy blocks this client, %s\n", start.ClientId, trust)
 
 	opened := false
 	if open && c.term.openBrowser != nil && safeBrowserURL(start.AuthorizationUrl) {
@@ -354,7 +355,13 @@ func (c *connectionCLI) settle(ctx context.Context, conn *api.Connection, sessio
 	switch status.Phase {
 	case api.ConnectionAuthorizationPhaseConfirm:
 		account := derefString(status.Account)
-		ok, err := c.term.confirm(ctx, fmt.Sprintf("Signed in as %s. Is this the right account?", account), true)
+		question := fmt.Sprintf("Signed in as %s. Is this the right account?", account)
+		if account == "" {
+			// A server without OpenID Connect names no account.
+			account = "the sign-in"
+			question = "Signed in. The server names no account. Keep this sign-in?"
+		}
+		ok, err := c.term.confirm(ctx, question, true)
 		if err == nil && !ok {
 			err = fmt.Errorf("%s was not confirmed", account)
 		}

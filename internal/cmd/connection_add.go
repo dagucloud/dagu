@@ -80,6 +80,7 @@ consent, it asks to confirm the account and checks each service.`,
 		}
 		return c.addGoogle(ctx, req)
 	}))
+	cmd.AddCommand(connectionAddOAuth2Command())
 	return cmd
 }
 
@@ -89,7 +90,8 @@ func connectionReconnectCommand() *cobra.Command {
 		Short: "Sign in a connection's account again",
 		Long: `Sign in a connection's account again, such as after it needs a reconnect
 or gains a service. The previous tokens stay live until the account is
-confirmed. When the same account signs in, it is confirmed without asking.`,
+confirmed. When the same account signs in, it is confirmed without asking.
+A client_credentials connection fetches the client's token again instead.`,
 		Args: cobra.ExactArgs(1),
 	}, []commandLineFlag{connectionNoBrowserFlag, connectionWorkspaceFlag}, func(ctx *Context, c *connectionCLI, args []string) error {
 		noBrowser, err := ctx.Command.Flags().GetBool(connectionNoBrowserFlag.name)
@@ -107,6 +109,13 @@ func (c *connectionCLI) reconnect(ctx context.Context, name string, noBrowser bo
 	conn, err := c.client.connection(ctx, c.workspace, name)
 	if err != nil {
 		return err
+	}
+	if conn.Grant == api.ConnectionGrantClientCredentials {
+		fetched, err := c.client.fetchConnectionToken(ctx, c.workspace, name)
+		if err != nil {
+			return err
+		}
+		return c.reportFetched(fetched)
 	}
 	app, err := c.client.oauthApp(ctx, conn.App)
 	if err != nil {
