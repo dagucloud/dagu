@@ -994,13 +994,6 @@ func (s *DispatchTaskStore) indexedOutstandingAttempt(ctx context.Context, attem
 	return false, nil
 }
 
-func taskHoldUntil(payload dispatchTaskPayload) time.Time {
-	if payload.Task == nil {
-		return time.Time{}
-	}
-	return payload.Task.HoldUntil
-}
-
 // ListExpiredHeld returns the held pending tasks whose wait has passed at now.
 // They stay in the store, unclaimable, until DeletePending removes them, so a
 // coordinator that fails between failing the run and dropping the task finds
