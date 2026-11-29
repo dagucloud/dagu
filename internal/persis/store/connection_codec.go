@@ -91,6 +91,7 @@ type refreshErrorRecord struct {
 type tokensRecord struct {
 	Account               string                       `json:"account,omitempty"`
 	AccountID             string                       `json:"account_id,omitempty"`
+	Tenant                string                       `json:"tenant,omitempty"`
 	RefreshTokenEnc       string                       `json:"refresh_token_enc,omitempty"`
 	RefreshTokenExpiresAt time.Time                    `json:"refresh_token_expires_at,omitzero"`
 	AccessTokens          map[string]accessTokenRecord `json:"access_tokens,omitempty"`
@@ -327,6 +328,7 @@ func (c connectionCodec) tokensToRecord(tokens connection.Tokens) (tokensRecord,
 	rec := tokensRecord{
 		Account:               tokens.Account,
 		AccountID:             tokens.AccountID,
+		Tenant:                tokens.Tenant,
 		RefreshTokenEnc:       refresh,
 		RefreshTokenExpiresAt: tokens.RefreshTokenExpiresAt,
 		GrantedScopes:         tokens.GrantedScopes,
@@ -352,6 +354,7 @@ func (c connectionCodec) tokensFromRecord(rec tokensRecord) (connection.Tokens, 
 	tokens := connection.Tokens{
 		Account:               rec.Account,
 		AccountID:             rec.AccountID,
+		Tenant:                rec.Tenant,
 		RefreshToken:          refresh,
 		RefreshTokenExpiresAt: rec.RefreshTokenExpiresAt,
 		GrantedScopes:         rec.GrantedScopes,

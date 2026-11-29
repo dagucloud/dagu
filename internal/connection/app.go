@@ -5,6 +5,7 @@ package connection
 
 import (
 	"fmt"
+	"regexp"
 	"time"
 )
 
@@ -50,6 +51,17 @@ const (
 	ProviderOAuth2    Provider = "oauth2"
 	ProviderMCP       Provider = "mcp"
 )
+
+// Tenants of a Microsoft app that name no single tenant.
+const (
+	// microsoftTenantCommon signs in work, school, and personal accounts.
+	microsoftTenantCommon = "common"
+	// microsoftTenantOrganizations signs in work and school accounts.
+	microsoftTenantOrganizations = "organizations"
+)
+
+// tenantIDPattern matches a Microsoft tenant ID, a GUID.
+var tenantIDPattern = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
 
 // AppKind says who owns a client.
 type AppKind string
@@ -118,6 +130,11 @@ func (a *App) Validate() error {
 	if a.Tenant != "" && a.Provider != ProviderMicrosoft {
 		return invalidf("a tenant is set only for %s", ProviderMicrosoft)
 	}
+	if a.Provider == ProviderMicrosoft {
+		if err := a.validateMicrosoft(); err != nil {
+			return err
+		}
+	}
 	if a.Endpoints != nil && a.Provider != ProviderOAuth2 && a.Provider != ProviderMCP {
 		return invalidf("endpoints are set only for %s and %s", ProviderOAuth2, ProviderMCP)
 	}
@@ -125,6 +142,22 @@ func (a *App) Validate() error {
 	case AppStatusOK, AppStatusInvalid:
 	default:
 		return invalidf("unknown app status %q", a.Status)
+	}
+	return nil
+}
+
+// validateMicrosoft checks the fields that the Microsoft identity platform
+// rules: the tenant, and the secret that only a web client sends.
+func (a *App) validateMicrosoft() error {
+	switch {
+	case a.Tenant != microsoftTenantCommon && a.Tenant != microsoftTenantOrganizations && !tenantIDPattern.MatchString(a.Tenant):
+		return invalidf("a Microsoft app's tenant is %s, %s, or a tenant ID, not %q", microsoftTenantCommon, microsoftTenantOrganizations, a.Tenant)
+	case a.ClientType == ClientTypeWeb && a.ClientSecret == "":
+		return invalidf("a Microsoft web client needs its client secret")
+	case a.ClientType == ClientTypeDesktop && a.ClientSecret != "":
+		// Microsoft refuses a secret from a client registered under Mobile
+		// and desktop applications.
+		return invalidf("a Microsoft desktop client is a public client and has no secret")
 	}
 	return nil
 }

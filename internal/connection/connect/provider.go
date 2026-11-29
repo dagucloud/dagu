@@ -121,6 +121,9 @@ type Identity struct {
 	Account string
 	// AccountID is the provider's immutable ID for the account.
 	AccountID string
+	// Tenant is the Microsoft tenant ID the account signed in to, or
+	// empty for other providers.
+	Tenant string
 	// VouchedEmail is the email address the provider vouches for: one it
 	// reports as verified, or one in the tenant the app names. It is empty
 	// when the provider vouches for none.

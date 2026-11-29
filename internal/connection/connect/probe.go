@@ -29,7 +29,8 @@ func (e *Engine) Test(ctx context.Context, conn *connection.Connection) ([]conne
 	if err != nil {
 		return nil, err
 	}
-	access, expiresIn, err := e.tokens.Token(ctx, conn, "", broker.StepMinTTL)
+	// The probes call the resource that the consent's token is for.
+	access, expiresIn, err := e.tokens.Token(ctx, conn, consentResource(conn), broker.StepMinTTL)
 	if err != nil {
 		return nil, err
 	}
@@ -64,4 +65,50 @@ func (e *Engine) Providers() []connection.Provider {
 func (e *Engine) Guide(provider connection.Provider) Guide {
 	guide, _ := e.providers[provider].(Guide)
 	return guide
+}
+
+// ProbeServices runs check on each of services together, and returns one
+// result per service, in order. check returns the service's error, or ""
+// when it works. Once ctx ends, it returns at once, reporting each service
+// whose check did not finish as failed.
+func ProbeServices(ctx context.Context, services []connection.Service, check func(connection.Service) string) []connection.Probe {
+	type result struct {
+		index int
+		err   string
+	}
+	results := make(chan result, len(services))
+	for i, svc := range services {
+		go func() {
+			results <- result{index: i, err: check(svc)}
+		}()
+	}
+	probes := make([]connection.Probe, len(services))
+	done := make([]bool, len(services))
+	record := func(r result) {
+		probes[r.index] = connection.Probe{Service: services[r.index].Name, Error: r.err}
+		done[r.index] = true
+	}
+	for range services {
+		select {
+		case r := <-results:
+			record(r)
+		case <-ctx.Done():
+			// Results that arrived with the deadline still count.
+			for drained := false; !drained; {
+				select {
+				case r := <-results:
+					record(r)
+				default:
+					drained = true
+				}
+			}
+			for i, svc := range services {
+				if !done[i] {
+					probes[i] = connection.Probe{Service: svc.Name, Error: "the check did not finish: " + ctx.Err().Error()}
+				}
+			}
+			return probes
+		}
+	}
+	return probes
 }

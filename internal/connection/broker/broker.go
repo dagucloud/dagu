@@ -24,6 +24,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -379,7 +380,7 @@ func (b *Broker) refreshHeld(
 		if state.RefreshToken == "" {
 			return connection.AccessToken{}, nil, reconnectRequired(conn, "the connection has no refresh token")
 		}
-		token, err := b.refresh(ctx, app, state)
+		token, err := b.refresh(ctx, conn, app, state, req.resource)
 		if err == nil {
 			at, err := b.save(ctx, conn, lock, state, req.resource, token)
 			return at, nil, err
@@ -422,21 +423,23 @@ func (b *Broker) refreshHeld(
 	}
 }
 
-func (b *Broker) refresh(ctx context.Context, app *connection.App, state *connection.TokenState) (*oauth2.Token, error) {
+// refresh asks the provider for a token of resource with the refresh token
+// of state.
+func (b *Broker) refresh(ctx context.Context, conn *connection.Connection, app *connection.App, state *connection.TokenState, resource string) (*oauth2.Token, error) {
 	grant := oauthrefresh.Grant{
 		ClientID:     app.ClientID,
 		ClientSecret: app.ClientSecret,
 		RefreshToken: state.RefreshToken,
 	}
-	// Microsoft requires scopes on a refresh. Other providers grant the
-	// scopes of the original grant when none are sent (RFC 6749, section
-	// 6).
+	// Microsoft requires scopes on a refresh, and issues a token for the
+	// one resource they name. Other providers grant the scopes of the
+	// original grant when none are sent (RFC 6749, section 6).
 	switch app.Provider {
 	case connection.ProviderGoogle:
 		grant.TokenURL = googleTokenURL
 	case connection.ProviderMicrosoft:
 		grant.TokenURL = oauthrefresh.MicrosoftTokenURL(app.Tenant)
-		grant.Scopes = oauthrefresh.MicrosoftScopes(state.GrantedScopes)
+		grant.Scopes = oauthrefresh.MicrosoftScopes(conn.ResourceScopes(resource, state.GrantedScopes))
 	case connection.ProviderOAuth2, connection.ProviderMCP:
 		if app.Endpoints == nil || app.Endpoints.Token == "" {
 			return nil, fmt.Errorf("OAuth app %q has no token endpoint", app.Name)
@@ -675,7 +678,16 @@ func resourceKey(conn *connection.Connection, resource string) (string, error) {
 			return "", nil
 		}
 	case connection.ProviderMicrosoft:
-		// Microsoft resources come with its service presets.
+		resources := conn.Resources()
+		if resource == "" && len(resources) == 1 {
+			return resources[0], nil
+		}
+		if resource == "" {
+			return "", fmt.Errorf("connection %q serves several resources (%s); name one", conn.Name, strings.Join(resources, ", "))
+		}
+		if slices.Contains(resources, resource) {
+			return resource, nil
+		}
 	}
 	return "", fmt.Errorf("connection %q does not serve resource %q", conn.Name, resource)
 }

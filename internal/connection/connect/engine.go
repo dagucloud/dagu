@@ -197,8 +197,11 @@ const (
 type SessionStatus struct {
 	Phase Phase
 	// Account and the fields after it are set in PhaseConfirm.
-	Account               string
-	AccountID             string
+	Account   string
+	AccountID string
+	// Tenant is the Microsoft tenant ID the account signed in to, which
+	// the starter sees before confirming. It is empty for other providers.
+	Tenant                string
 	GrantedScopes         []string
 	RefreshTokenExpiresAt time.Time
 	// RefreshTokenFix says what to do about the end that
@@ -552,6 +555,7 @@ func (e *Engine) Session(ctx context.Context, conn *connection.Connection, sessi
 		status.Phase = PhaseConfirm
 		status.Account = s.Tokens.Account
 		status.AccountID = s.Tokens.AccountID
+		status.Tenant = s.Tokens.Tenant
 		status.GrantedScopes = s.Tokens.GrantedScopes
 		status.RefreshTokenExpiresAt = s.Tokens.RefreshTokenExpiresAt
 		status.Probes = s.Probes
@@ -620,7 +624,7 @@ func (e *Engine) consent(ctx context.Context, conn *connection.Connection, st au
 		probes[i].Error = redact(probes[i].Error, secrets...)
 	}
 	return consentTokens{
-		Tokens:       tokensOf(token, id, cfg.Scopes, exchangedAt),
+		Tokens:       tokensOf(token, id, cfg.Scopes, consentResource(conn), exchangedAt),
 		vouchedEmail: id.VouchedEmail,
 	}, consentChecks{probes: probes, duplicates: duplicates}, nil
 }
@@ -667,12 +671,24 @@ func (e *Engine) duplicates(ctx context.Context, conn *connection.Connection, ap
 	return names
 }
 
-// tokensOf returns the tokens of a consent whose exchange returned token
-// at exchangedAt.
-func tokensOf(token *oauth2.Token, id Identity, requested []string, exchangedAt time.Time) connection.Tokens {
+// consentResource returns the resource that a consent's access token of
+// conn is for: the first that its requested scopes name, which the
+// provider issues the token for, or the one resource of a connection that
+// has one.
+func consentResource(conn *connection.Connection) string {
+	if resources := conn.Resources(); len(resources) > 0 {
+		return resources[0]
+	}
+	return ""
+}
+
+// tokensOf returns the tokens of a consent whose exchange returned token,
+// an access token for resource, at exchangedAt.
+func tokensOf(token *oauth2.Token, id Identity, requested []string, resource string, exchangedAt time.Time) connection.Tokens {
 	tokens := connection.Tokens{
 		Account:       id.Account,
 		AccountID:     id.AccountID,
+		Tenant:        id.Tenant,
 		RefreshToken:  token.RefreshToken,
 		GrantedScopes: requested,
 	}
@@ -683,7 +699,7 @@ func tokensOf(token *oauth2.Token, id Identity, requested []string, exchangedAt 
 	}
 	if token.AccessToken != "" {
 		tokens.AccessTokens = map[string]connection.AccessToken{
-			"": {Token: token.AccessToken, ExpiresAt: token.Expiry, IssuedAt: exchangedAt},
+			resource: {Token: token.AccessToken, ExpiresAt: token.Expiry, IssuedAt: exchangedAt},
 		}
 	}
 	if secs := extraSeconds(token, refreshTokenExpiresIn); secs > 0 {

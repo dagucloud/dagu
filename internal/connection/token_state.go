@@ -46,7 +46,10 @@ type Tokens struct {
 	Account string
 	// AccountID is the provider's immutable ID for the account. Accounts
 	// are compared by it, never by Account.
-	AccountID    string
+	AccountID string
+	// Tenant is the Microsoft tenant ID the account signed in to, which
+	// the confirmation shows. It is empty for other providers.
+	Tenant       string
 	RefreshToken string
 	// RefreshTokenExpiresAt is zero unless the provider reports it.
 	RefreshTokenExpiresAt time.Time

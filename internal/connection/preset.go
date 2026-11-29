@@ -29,6 +29,14 @@ type Preset struct {
 
 const googleScopePrefix = "https://www.googleapis.com/auth/"
 
+// microsoftGraph is the resource of a Microsoft scope that names none,
+// such as Mail.Read.
+const microsoftGraph = "https://graph.microsoft.com"
+
+// microsoftOIDCScopes name no resource. Microsoft takes them beside the
+// scopes of any one resource.
+var microsoftOIDCScopes = []string{"openid", "profile", "email", "offline_access"}
+
 // presets follow each product's MCP setup guide. A guide lists every scope
 // its tools use; those that allow no change form ReadScopes and the rest
 // form WriteScopes.
@@ -136,15 +144,41 @@ var presets = []Preset{
 		APIs:    []string{"workspacemcp.googleapis.com"},
 		Preview: true,
 	},
+	// Microsoft presets call Graph. Their shared scopes reach the
+	// mailboxes and calendars that the account may open, such as a shared
+	// mailbox. No scope below needs an admin's consent.
+	{
+		Provider:    ProviderMicrosoft,
+		Name:        "mail",
+		RESTHosts:   []string{"graph.microsoft.com"},
+		ReadScopes:  []string{"Mail.Read", "Mail.Read.Shared"},
+		WriteScopes: []string{"Mail.ReadWrite", "Mail.ReadWrite.Shared", "Mail.Send", "Mail.Send.Shared"},
+	},
+	{
+		Provider:    ProviderMicrosoft,
+		Name:        "calendar",
+		RESTHosts:   []string{"graph.microsoft.com"},
+		ReadScopes:  []string{"Calendars.Read", "Calendars.Read.Shared"},
+		WriteScopes: []string{"Calendars.ReadWrite", "Calendars.ReadWrite.Shared"},
+	},
+	{
+		Provider:    ProviderMicrosoft,
+		Name:        "files",
+		RESTHosts:   []string{"graph.microsoft.com"},
+		ReadScopes:  []string{"Files.Read.All"},
+		WriteScopes: []string{"Files.ReadWrite.All"},
+	},
 }
 
 // userScopes are asked for by every connection of a provider that signs in
 // a user, whatever its services. Google's let Dagu show the account. A
 // service account connection takes its account from its subject instead,
 // and domain-wide delegation fails a token request for a scope the admin
-// did not authorize.
+// did not authorize. Microsoft's keep the grant refreshable, and put the
+// account's tenant, object ID, and name in the ID token.
 var userScopes = map[Provider][]string{
-	ProviderGoogle: {"openid", "email"},
+	ProviderGoogle:    {"openid", "email"},
+	ProviderMicrosoft: {"offline_access", "openid", "profile", "User.Read"},
 }
 
 // LookupPreset returns a copy of the preset of provider named service.
@@ -248,6 +282,55 @@ func (c *Connection) MissingScopes(svc Service, granted []string) []string {
 		}
 	}
 	return missing
+}
+
+// Resources returns the resources that accept c's access tokens, each
+// once, in the order of the scopes that c requests. It is empty for a
+// provider whose connections have one resource. A Microsoft access token
+// serves one resource, so the broker keeps one per resource.
+func (c *Connection) Resources() []string {
+	var resources []string
+	for _, scope := range c.RequestedScopes() {
+		if r := scopeResource(c.Provider, scope); r != "" {
+			resources = appendUnique(resources, r)
+		}
+	}
+	return resources
+}
+
+// ServiceResource returns the resource whose access tokens c's service
+// takes, or empty for a provider whose connections have one resource.
+func (c *Connection) ServiceResource(service string) string {
+	p, ok := LookupPreset(c.Provider, service)
+	if !ok || len(p.ReadScopes) == 0 {
+		return ""
+	}
+	return scopeResource(c.Provider, p.ReadScopes[0])
+}
+
+// ResourceScopes returns the scopes of granted that a token for resource
+// is refreshed with: those of resource and those that name no resource.
+func (c *Connection) ResourceScopes(resource string, granted []string) []string {
+	var scopes []string
+	for _, scope := range granted {
+		if r := scopeResource(c.Provider, scope); r == "" || r == resource {
+			scopes = append(scopes, scope)
+		}
+	}
+	return scopes
+}
+
+// scopeResource returns the resource of a scope of provider: for
+// Microsoft, the scheme and host that start the scope, or Graph for a
+// scope that names none. Other providers' scopes name no resource.
+func scopeResource(provider Provider, scope string) string {
+	if provider != ProviderMicrosoft || slices.Contains(microsoftOIDCScopes, scope) {
+		return ""
+	}
+	if u, err := url.Parse(scope); err == nil && u.Scheme != "" && u.Host != "" {
+		return u.Scheme + "://" + u.Host
+	}
+	return microsoftGraph
 }
 
 func googleScopes(names ...string) []string {

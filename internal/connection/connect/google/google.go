@@ -257,46 +257,10 @@ func (p *Provider) Identity(ctx context.Context, _ *connection.App, token *oauth
 // service with an MCP server lists its tools through the catalog; any
 // other service reads its REST profile.
 func (p *Provider) Probe(ctx context.Context, app *connection.App, conn *connection.Connection, token *oauth2.Token) []connection.Probe {
-	type result struct {
-		index int
-		err   string
-	}
 	granted := grantedScopes(token, conn)
-	results := make(chan result, len(conn.Services))
-	for i, svc := range conn.Services {
-		go func() {
-			results <- result{index: i, err: p.probe(ctx, app, conn, svc, token, granted)}
-		}()
-	}
-	probes := make([]connection.Probe, len(conn.Services))
-	done := make([]bool, len(conn.Services))
-	record := func(r result) {
-		probes[r.index] = connection.Probe{Service: conn.Services[r.index].Name, Error: r.err}
-		done[r.index] = true
-	}
-	for range conn.Services {
-		select {
-		case r := <-results:
-			record(r)
-		case <-ctx.Done():
-			// Results that arrived with the deadline still count.
-			for drained := false; !drained; {
-				select {
-				case r := <-results:
-					record(r)
-				default:
-					drained = true
-				}
-			}
-			for i, svc := range conn.Services {
-				if !done[i] {
-					probes[i] = connection.Probe{Service: svc.Name, Error: "the check did not finish: " + ctx.Err().Error()}
-				}
-			}
-			return probes
-		}
-	}
-	return probes
+	return connect.ProbeServices(ctx, conn.Services, func(svc connection.Service) string {
+		return p.probe(ctx, app, conn, svc, token, granted)
+	})
 }
 
 // probe checks svc and returns its error, or "" when it works.
