@@ -72,25 +72,42 @@ func TestExampleCommand(t *testing.T) {
 		}
 	})
 
-	// The connection starter DAGs come last and name the --connection.
+	// While experimental_connections is on, the connection starter DAGs
+	// follow the built-in examples and name the --connection.
 	t.Run("StarterNamesConnection", func(t *testing.T) {
+		t.Setenv("DAGU_HOME", t.TempDir())
+		t.Setenv("DAGU_EXPERIMENTAL_CONNECTIONS", "true")
 		out, err := runExampleCmd("example")
 		require.NoError(t, err)
 		assert.Contains(t, out, "connection-mcp-call")
 
-		last := fmt.Sprintf("%d", cmd.ExampleCount())
-		out, err = runExampleCmd("example", last)
+		starter := fmt.Sprintf("%d", cmd.ExampleCount()+1)
+		out, err = runExampleCmd("example", starter)
 		require.NoError(t, err)
 		assert.Contains(t, out, `connection: "work"`)
-		out, err = runExampleCmd("example", last, "--connection", "ops-mail")
+		out, err = runExampleCmd("example", starter, "--connection", "ops-mail")
 		require.NoError(t, err)
 		assert.Contains(t, out, `connection: "ops-mail"`)
 
-		_, err = runExampleCmd("example", last, "--connection", "Ops Mail")
+		_, err = runExampleCmd("example", starter, "--connection", "Ops Mail")
 		require.Error(t, err)
 		_, err = runExampleCmd("example", "1", "--connection", "ops-mail")
 		require.ErrorContains(t, err, "connection-* examples")
 		_, err = runExampleCmd("example", "--connection", "ops-mail")
 		require.ErrorContains(t, err, "connection-* example")
+	})
+
+	// While it is off, neither the starter DAGs nor the flag exist.
+	t.Run("StarterHiddenWhileOff", func(t *testing.T) {
+		t.Setenv("DAGU_HOME", t.TempDir())
+		out, err := runExampleCmd("example")
+		require.NoError(t, err)
+		assert.NotContains(t, out, "connection-mcp-call")
+
+		starter := fmt.Sprintf("%d", cmd.ExampleCount()+1)
+		_, err = runExampleCmd("example", starter)
+		require.Error(t, err)
+		_, err = runExampleCmd("example", "1", "--connection", "ops-mail")
+		require.ErrorContains(t, err, "unknown flag: --connection")
 	})
 }

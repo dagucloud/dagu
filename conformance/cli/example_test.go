@@ -30,12 +30,16 @@ func TestExampleShowsOneByID(t *testing.T) {
 	require.Contains(t, result.Stdout(), "steps:")
 }
 
-// The connection starter DAGs end the list and name the --connection.
+// connectionsOn is the environment that turns experimental_connections on.
+var connectionsOn = []string{"DAGU_EXPERIMENTAL_CONNECTIONS=true"}
+
+// While experimental_connections is on, the connection starter DAGs end
+// the list and name the --connection.
 func TestExampleStarterNamesConnection(t *testing.T) {
 	t.Parallel()
 
 	dagu := harness.NewRunner(t)
-	list := dagu.Run("example")
+	list := dagu.RunWithEnv(connectionsOn, "example")
 	list.ExpectExitCode(0)
 	var id string
 	for line := range strings.Lines(list.Stdout()) {
@@ -45,11 +49,22 @@ func TestExampleStarterNamesConnection(t *testing.T) {
 	}
 	require.NotEmpty(t, id, "the list names connection-mcp-call")
 
-	result := dagu.Run("example", id, "--connection", "ops-api")
+	result := dagu.RunWithEnv(connectionsOn, "example", id, "--connection", "ops-api")
 	result.ExpectExitCode(0)
 	require.Contains(t, result.Stdout(), `connection: "ops-api"`)
 
-	dagu.Run("example", id, "--connection", "Ops API").ExpectNonZeroExitCode()
+	dagu.RunWithEnv(connectionsOn, "example", id, "--connection", "Ops API").ExpectNonZeroExitCode()
+	dagu.RunWithEnv(connectionsOn, "example", "1", "--connection", "ops-api").ExpectNonZeroExitCode()
+}
+
+// While it is off, the list has no starter DAG and the flag is unknown.
+func TestExampleStarterHiddenWhileOff(t *testing.T) {
+	t.Parallel()
+
+	dagu := harness.NewRunner(t)
+	list := dagu.Run("example")
+	list.ExpectExitCode(0)
+	require.NotContains(t, list.Stdout(), "connection-mcp-call")
 	dagu.Run("example", "1", "--connection", "ops-api").ExpectNonZeroExitCode()
 }
 
