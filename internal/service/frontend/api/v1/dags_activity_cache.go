@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/dagucloud/dagu/v2/api/v1"
+	"github.com/dagucloud/dagu/v2/internal/eventstore"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	lru "github.com/hashicorp/golang-lru/v2"
 )
@@ -30,9 +31,9 @@ const (
 )
 
 // listedDAGActivity gives the activity of a DAG of a list over the window that
-// ends at now. While the run events are followed, a kept activity lasts until
-// an event tells that the runs of its DAG changed, so the latest run of the
-// DAG is read only when its activity is not kept.
+// ends at now. While the run events are followed, they change a kept activity
+// as the runs of its DAG change, so the latest run of the DAG is read only
+// when its activity is not kept.
 func (a *API) listedDAGActivity(ctx context.Context, dag *ir.DAG, now time.Time, window time.Duration) (*api.DAGListActivity, error) {
 	if activity, ok := a.activities.getFollowed(activityKeyOf(dag, window), now); ok {
 		return withRunsSince(activity, now.Add(-window)), nil
@@ -71,19 +72,24 @@ func activityKeyOf(dag *ir.DAG, window time.Duration) activityKey {
 
 // activityCache keeps the activity of each listed DAG with the latest run
 // that it was read for, and reuses it for at most one bucket of its window.
-// While the run events are followed, the activity of a DAG lasts until an
-// event tells that the runs of the DAG changed. Otherwise the activity of a
-// plain DAG lasts at most activityCacheMaxAge, which bounds the changes that
+// While the run events are followed, they change the activity of a plain DAG
+// in place, and drop the activity of a service DAG. Otherwise the activity of
+// a plain DAG lasts at most activityCacheMaxAge, which bounds the changes that
 // the latest run does not show, such as the retry of an older run. A service
 // DAG starts a run each few seconds, so its activity does not wait for its
 // latest run to stay the same, and lasts at most serviceActivityMaxAge.
 type activityCache struct {
-	once    sync.Once
+	once sync.Once
+	// mu orders the reads that keep an activity with the run events that
+	// change it, so that a read that began before a change is not kept.
+	mu      sync.Mutex
 	entries *lru.Cache[activityKey, keptActivity]
 	// changedAt holds when the runs of each DAG last changed, so that an
-	// activity whose read began before that change and ended after it is not
-	// reused.
+	// activity whose read began before that change is not kept.
 	changedAt *lru.Cache[string, time.Time]
+	// forgottenAt is the latest change that changedAt no longer holds. A read
+	// that began before it may miss a change of any DAG.
+	forgottenAt time.Time
 	// followedAt is when the run events were last read, in Unix nanoseconds,
 	// or 0 before the first read.
 	followedAt atomic.Int64
@@ -123,7 +129,12 @@ func latestRunKeyOf(status ir.DAGRunStatus) latestRunKey {
 func (c *activityCache) store() *lru.Cache[activityKey, keptActivity] {
 	c.once.Do(func() {
 		c.entries, _ = lru.New[activityKey, keptActivity](activityCacheSize)
-		c.changedAt, _ = lru.New[string, time.Time](activityCacheSize)
+		// Changes are added under mu only, so mu guards forgottenAt too.
+		c.changedAt, _ = lru.NewWithEvict(activityCacheSize, func(_ string, at time.Time) {
+			if at.After(c.forgottenAt) {
+				c.forgottenAt = at
+			}
+		})
 	})
 	return c.entries
 }
@@ -133,18 +144,14 @@ func (c *activityCache) changes() *lru.Cache[string, time.Time] {
 	return c.changedAt
 }
 
-// get returns the activity kept for key when it is still recent at now, was
-// read after the last change of the runs of its DAG and, for a plain DAG, for
-// the same latest run.
+// get returns the activity kept for key when it is still recent at now and,
+// for a plain DAG, was read for the same latest run.
 func (c *activityCache) get(key activityKey, latest ir.DAGRunStatus, now time.Time) (*api.DAGListActivity, bool) {
 	kept, ok := c.store().Get(key)
 	if !ok {
 		return nil, false
 	}
 	if age := now.Sub(kept.readAt); age < 0 || age >= c.maxAge(key, now) {
-		return nil, false
-	}
-	if c.changedSince(key.dag, kept.readAt) {
 		return nil, false
 	}
 	if key.service {
@@ -160,9 +167,8 @@ func (c *activityCache) get(key activityKey, latest ir.DAGRunStatus, now time.Ti
 }
 
 // getFollowed returns the activity kept for key while the run events are
-// followed, when it is still recent at now and no event told of a change of
-// the runs of its DAG since it was read. It needs no latest run, as the
-// events tell of every change.
+// followed, when it is still recent at now. It needs no latest run, as the
+// events change the kept activity as the runs change.
 func (c *activityCache) getFollowed(key activityKey, now time.Time) (*api.DAGListActivity, bool) {
 	if !c.follows(now) {
 		return nil, false
@@ -172,9 +178,6 @@ func (c *activityCache) getFollowed(key activityKey, now time.Time) (*api.DAGLis
 		return nil, false
 	}
 	if age := now.Sub(kept.readAt); age < 0 || age >= c.maxAge(key, now) {
-		return nil, false
-	}
-	if c.changedSince(key.dag, kept.readAt) {
 		return nil, false
 	}
 	return kept.activity, true
@@ -195,30 +198,51 @@ func (c *activityCache) maxAge(key activityKey, now time.Time) time.Duration {
 	}
 }
 
-// put keeps an activity read for the latest run at now.
-func (c *activityCache) put(key activityKey, latest ir.DAGRunStatus, now time.Time, activity *api.DAGListActivity) {
-	c.store().Add(key, keptActivity{latest: latestRunKeyOf(latest), readAt: now, activity: activity})
-}
-
-// changed records that the run events were read at, and that the runs of the
-// DAGs of names changed then. It drops the activity kept for those DAGs. The
-// time of the change keeps out an activity whose read began before it.
-func (c *activityCache) changed(names []string, at time.Time) {
-	c.followedAt.Store(at.UnixNano())
-	if len(names) == 0 {
+// put keeps an activity whose read for the latest run began at readAt, unless
+// a run of its DAG changed since then: the read may have missed the change,
+// which the events have already applied.
+func (c *activityCache) put(key activityKey, latest ir.DAGRunStatus, readAt time.Time, activity *api.DAGListActivity) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.changedSince(key.dag, readAt) {
 		return
 	}
+	c.store().Add(key, keptActivity{latest: latestRunKeyOf(latest), readAt: readAt, activity: activity})
+}
+
+// changed records that the run events were read at, and applies the changes
+// read then, in event order, to the activity kept for their DAGs. The activity
+// of a service DAG holds buckets, not runs, so a change drops it.
+func (c *activityCache) changed(changes []*eventstore.DAGRunStatusSnapshot, at time.Time) {
+	c.followedAt.Store(at.UnixNano())
+	if len(changes) == 0 {
+		return
+	}
+	byDAG := make(map[string][]*eventstore.DAGRunStatusSnapshot, len(changes))
+	for _, change := range changes {
+		byDAG[change.Name] = append(byDAG[change.Name], change)
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
 	changedAt := c.changes()
-	changedDAGs := make(map[string]struct{}, len(names))
-	for _, name := range names {
+	for name := range byDAG {
 		changedAt.Add(name, at)
-		changedDAGs[name] = struct{}{}
 	}
 	entries := c.store()
 	for _, key := range entries.Keys() {
-		if _, ok := changedDAGs[key.dag]; ok {
-			entries.Remove(key)
+		dagChanges, ok := byDAG[key.dag]
+		if !ok {
+			continue
 		}
+		kept, ok := entries.Peek(key)
+		if !ok || key.service {
+			entries.Remove(key)
+			continue
+		}
+		for _, change := range dagChanges {
+			kept.activity = withRunChange(kept.activity, change)
+		}
+		entries.Add(key, kept)
 	}
 }
 
@@ -229,10 +253,14 @@ func (c *activityCache) follows(now time.Time) bool {
 	return followed != 0 && now.Sub(time.Unix(0, followed)) < activityFollowGrace
 }
 
-// changedSince reports whether the runs of the DAG changed at or after readAt.
+// changedSince reports whether the runs of the DAG may have changed at or
+// after readAt: they did, or a change that the cache no longer holds came
+// then. The caller holds mu.
 func (c *activityCache) changedSince(dag string, readAt time.Time) bool {
-	at, ok := c.changes().Peek(dag)
-	return ok && !readAt.After(at)
+	if at, ok := c.changes().Peek(dag); ok {
+		return !readAt.After(at)
+	}
+	return !readAt.After(c.forgottenAt)
 }
 
 // changesUnseen reports whether the activity of a plain DAG can change while
@@ -245,6 +273,36 @@ func changesUnseen(latest ir.DAGRunStatus, activity *api.DAGListActivity) bool {
 	return slices.ContainsFunc(activity.Runs, func(run api.DAGListActivityRun) bool {
 		return run.DagRunId != latest.DAGRunID && ir.Status(run.Status).IsActive()
 	})
+}
+
+// withRunChange returns the activity with the run of change as the change
+// tells: listed when it shows in an activity, or left out, as a retry that
+// waits in the queue is. The runs stay the last started first, at most
+// activityRunLimit. It does not change the given activity.
+func withRunChange(activity *api.DAGListActivity, change *eventstore.DAGRunStatusSnapshot) *api.DAGListActivity {
+	changed := *activity
+	changed.Runs = slices.DeleteFunc(slices.Clone(activity.Runs), func(run api.DAGListActivityRun) bool {
+		return run.DagRunId == change.DAGRunID
+	})
+	status := ir.DAGRunStatus{
+		DAGRunID:   change.DAGRunID,
+		Status:     change.Status,
+		StartedAt:  change.StartedAt,
+		FinishedAt: change.FinishedAt,
+		BackfillID: change.BackfillID,
+	}
+	if !showsInActivity(status) {
+		return &changed
+	}
+	changed.Runs = append(changed.Runs, toListActivityRun(status))
+	slices.SortStableFunc(changed.Runs, func(x, y api.DAGListActivityRun) int {
+		return runTime(y.StartedAt).Compare(runTime(x.StartedAt))
+	})
+	if len(changed.Runs) > activityRunLimit {
+		changed.Runs = changed.Runs[:activityRunLimit]
+		changed.Truncated = true
+	}
+	return &changed
 }
 
 // withRunsSince leaves out the runs that ended and started before since, as
