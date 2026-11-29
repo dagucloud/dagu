@@ -16,17 +16,22 @@ import (
 const (
 	stepFieldConnection = "connection"
 	stepFieldServer     = "server"
+	stepFieldURL        = "url"
 )
+
+// httpStepType is the executor of http.request, whose literal URL a run
+// checks against the connection's bound hosts.
+const httpStepType = "http"
 
 // connectionStepTypes are the executors whose with block takes a
 // connection.
-var connectionStepTypes = []string{"mcp"}
+var connectionStepTypes = []string{"mcp", httpStepType}
 
 // collectConnections records the connections that steps name in
 // with.connection, including foreach bodies and handlers, and that secrets
 // of the connection provider name in key. Each connection is listed once,
-// with the servers that steps name beside it. Names and servers must be
-// literals, so that a run checks them before any value is evaluated and
+// with the servers that steps name beside it and the literal http.request
+// URLs that receive its token. Names and servers must be literals, so that a run checks them before any value is evaluated and
 // building a DAG reads no connection record. A value that is not a string
 // is left to the executor's config schema, which rejects it.
 func (s *dagBuildState) collectConnections() {
@@ -54,6 +59,11 @@ func (s *dagBuildState) collectConnections() {
 			return
 		}
 		i := indexOf(name)
+		// A URL that holds a reference is checked when the step sends it.
+		if u, ok := cfg[stepFieldURL].(string); ok && step.ExecutorConfig.Type == httpStepType &&
+			!value.HasAnyReference(u) && !slices.Contains(refs[i].URLs, u) {
+			refs[i].URLs = append(refs[i].URLs, u)
+		}
 		server, ok := cfg[stepFieldServer].(string)
 		if !ok {
 			return
