@@ -61,6 +61,9 @@ export function WorkspaceSelector({
   const createErrorId = useId();
   const inputRef = useRef<HTMLInputElement>(null);
   const createStateRef = useRef<'idle' | 'submitted' | 'cancelled'>('idle');
+  // Identifies the current create attempt. A request that completes after
+  // its input was cancelled or reopened must not change the newer one.
+  const createAttemptRef = useRef(0);
   const selection = sanitizeWorkspaceSelection(workspaceSelection);
   const selectedValue =
     selection.kind === WorkspaceKind.workspace && selection.workspace
@@ -82,7 +85,15 @@ export function WorkspaceSelector({
     setCreateError(null);
   }, []);
 
+  const openCreate = useCallback(() => {
+    createAttemptRef.current += 1;
+    createStateRef.current = 'idle';
+    setCreateError(null);
+    setIsCreating(true);
+  }, []);
+
   const cancelCreate = useCallback(() => {
+    createAttemptRef.current += 1;
     createStateRef.current = 'cancelled';
     closeCreate();
   }, [closeCreate]);
@@ -97,17 +108,18 @@ export function WorkspaceSelector({
       closeCreate();
       return;
     }
+    const attempt = ++createAttemptRef.current;
     setCreateError(null);
     try {
       await onCreate(name);
     } catch (err) {
-      if (createStateRef.current !== 'submitted') return;
+      if (createAttemptRef.current !== attempt) return;
       createStateRef.current = 'idle';
       setCreateError(failureMessage(err));
       inputRef.current?.focus();
       return;
     }
-    if (createStateRef.current === 'submitted') closeCreate();
+    if (createAttemptRef.current === attempt) closeCreate();
   }, [closeCreate, failureMessage, onCreate]);
 
   const handleKeyDown = useCallback(
@@ -213,8 +225,7 @@ export function WorkspaceSelector({
           value={selectedValue}
           onValueChange={(v) => {
             if (v === NEW_VALUE) {
-              createStateRef.current = 'idle';
-              setIsCreating(true);
+              openCreate();
             } else if (v === ALL_VALUE) {
               handleSelect({ kind: WorkspaceKind.all });
             } else if (v === DEFAULT_VALUE) {

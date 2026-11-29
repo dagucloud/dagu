@@ -823,6 +823,35 @@ describe('sidebar workspace selector', () => {
     expect(screen.getByPlaceholderText('Workspace name...')).toHaveValue('ops');
   });
 
+  // A request that settles after its input was cancelled and reopened must
+  // not close the new input or show its error there.
+  it('ignores a create that settles after the input was reopened', async () => {
+    let rejectFirst: (reason: Error) => void = () => {};
+    const createWorkspace = vi
+      .fn()
+      .mockImplementationOnce(
+        () =>
+          new Promise<void>((_, reject) => {
+            rejectFirst = reject;
+          })
+      )
+      .mockImplementationOnce(() => new Promise<void>(() => {}));
+    renderMenu('/cockpit', {}, { createWorkspace });
+
+    await submitNewWorkspace('ops');
+    fireEvent.keyDown(screen.getByPlaceholderText('Workspace name...'), {
+      key: 'Escape',
+    });
+    await submitNewWorkspace('platform');
+    rejectFirst(new Error('Workspace with this name already exists'));
+
+    expect(createWorkspace).toHaveBeenCalledTimes(2);
+    expect(await screen.findByPlaceholderText('Workspace name...')).toHaveValue(
+      'platform'
+    );
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
+
   it('keeps the delete dialog open with the server error when delete fails', async () => {
     const user = userEvent.setup();
     const deleteWorkspace = vi
