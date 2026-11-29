@@ -46,7 +46,7 @@ const (
 	ServiceScheduler
 
 	// ServiceWorker is the worker service that polls the coordinator for tasks.
-	// Requires: Core, Paths, Worker, Coordinator (peer config)
+	// Requires: Core, Paths, Worker, Coordinator (peer config), Queues
 	ServiceWorker
 
 	// ServiceCoordinator is the coordinator gRPC server for distributed execution.
@@ -151,7 +151,7 @@ var serviceRequirements = map[Service]ConfigSection{
 	ServiceNone:        SectionAll,
 	ServiceServer:      SectionServer | SectionScheduler | SectionCoordinator | SectionUI | SectionQueues | SectionMonitoring | SectionGitSync | SectionTunnel | SectionLicense | SectionProc,
 	ServiceScheduler:   SectionScheduler | SectionCoordinator | SectionQueues | SectionProc,
-	ServiceWorker:      SectionWorker | SectionCoordinator | SectionProc,
+	ServiceWorker:      SectionWorker | SectionCoordinator | SectionProc | SectionQueues,
 	ServiceCoordinator: SectionCoordinator | SectionProc,
 	ServiceAgent:       SectionQueues | SectionProc | SectionLicense,
 }

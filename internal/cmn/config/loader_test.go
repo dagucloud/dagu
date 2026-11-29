@@ -2904,6 +2904,37 @@ auth:
 	assert.Contains(t, err.Error(), "read auth.basic.password_file:")
 }
 
+// A worker executing dag.enqueue must see the same queue settings as other runtimes.
+func TestLoad_WorkerQueueConfig(t *testing.T) {
+	t.Run("Default", func(t *testing.T) {
+		cfg := testLoad(t, WithService(ServiceWorker))
+		assert.True(t, cfg.Queues.Enabled)
+	})
+
+	for _, enabled := range []bool{true, false} {
+		t.Run(fmt.Sprintf("enabled=%t", enabled), func(t *testing.T) {
+			configFile := filepath.Join(t.TempDir(), "config.yaml")
+			require.NoError(t, os.WriteFile(configFile, []byte(fmt.Sprintf(`
+queues:
+  enabled: %t
+  config:
+    - name: batch
+      max_concurrency: 2
+`, enabled)), 0o600))
+
+			cfg := testLoad(t, WithConfigFile(configFile), WithService(ServiceWorker))
+			assert.Equal(t, enabled, cfg.Queues.Enabled)
+			assert.Equal(t, []QueueConfig{{Name: "batch", MaxActiveRuns: 2}}, cfg.Queues.Config)
+			if enabled {
+				require.NotNil(t, cfg.FindQueueConfig("batch"))
+				assert.Equal(t, 2, cfg.QueueLimit("batch"))
+			} else {
+				assert.Nil(t, cfg.FindQueueConfig("batch"))
+			}
+		})
+	}
+}
+
 func TestLoad_MetricsAccess(t *testing.T) {
 	t.Run("MetricsAccessPublic", func(t *testing.T) {
 		cfg := loadFromYAML(t, `
