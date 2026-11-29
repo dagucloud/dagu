@@ -14874,7 +14874,7 @@ paths:
           $ref: "#/components/responses/ConnectionError"
     post:
       summary: "Create a connection"
-      description: "Creates a connection in pending status, without tokens, for the authorization code grant. The workspace must exist. Needs manager or above in the workspace, and admin to allow token export."
+      description: "Creates a connection in pending status, without tokens, for the authorization code grant. A client_credentials connection fetches its token at once: it is connected when the fetch succeeds, and otherwise pending with the provider's error as its reason. The workspace must exist. Needs manager or above in the workspace, and admin to allow token export or to use client_credentials."
       operationId: "createConnection"
       tags:
         - "connections"
@@ -15085,6 +15085,27 @@ paths:
           application/json:
             schema:
               $ref: "#/components/schemas/ConfirmConnectionAuthorizationRequest"
+      responses:
+        "200":
+          description: "Connection connected"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Connection"
+        default:
+          $ref: "#/components/responses/ConnectionError"
+
+  /connections/{name}/token:
+    parameters:
+      - $ref: "#/components/parameters/ConnectionName"
+      - $ref: "#/components/parameters/ConnectionWorkspace"
+      - $ref: "#/components/parameters/RemoteNode"
+    post:
+      summary: "Fetch a token without a user"
+      description: "The reconnect of a client_credentials connection: fetches a new token with the client's credentials and makes it live, increasing the generation. A failed fetch returns 502 with the provider's error and changes no status. A connection of another grant is refused with 400. Needs manager or above in the workspace."
+      operationId: "fetchConnectionToken"
+      tags:
+        - "connections"
       responses:
         "200":
           description: "Connection connected"
@@ -25495,6 +25516,7 @@ components:
         - clientId
         - clientType
         - agent
+        - pkce
         - status
         - clientSecretConfigured
         - createdAt
@@ -25521,6 +25543,11 @@ components:
           description: "True when an admin attests that the client is set up for use by an AI-powered agent."
         tenant:
           type: string
+        endpoints:
+          $ref: "#/components/schemas/OAuthAppEndpoints"
+        pkce:
+          type: boolean
+          description: "False only for an oauth2 app whose admin turned PKCE off for a server that rejects it."
         status:
           type: string
           enum:
@@ -25536,6 +25563,23 @@ components:
         updatedAt:
           type: string
           format: date-time
+
+    OAuthAppEndpoints:
+      type: object
+      additionalProperties: false
+      description: "The URLs of an oauth2 server. Each is HTTPS, or plain HTTP to a loopback address."
+      properties:
+        authorizeUrl:
+          type: string
+          description: "Needed for the authorization code grant."
+        tokenUrl:
+          type: string
+          description: "Required."
+        revokeUrl:
+          type: string
+          description: "Where a removed connection's refresh token is revoked (RFC 7009). Without it, no token is revoked."
+        deviceUrl:
+          type: string
 
     OAuthAppListResponse:
       type: object
@@ -25558,10 +25602,11 @@ components:
           type: string
         provider:
           type: string
-          description: "oauth2 and mcp apps are refused until requests take their endpoints."
+          description: "mcp apps are refused until requests take what discovery finds."
           enum:
             - google
             - microsoft
+            - oauth2
         clientFile:
           type: string
           writeOnly: true
@@ -25577,6 +25622,11 @@ components:
           type: boolean
         tenant:
           type: string
+        endpoints:
+          $ref: "#/components/schemas/OAuthAppEndpoints"
+        pkce:
+          type: boolean
+          description: "oauth2 only. Defaults to true. False turns PKCE off for a server that rejects it."
 
     UpdateOAuthAppRequest:
       type: object
@@ -25596,6 +25646,10 @@ components:
           type: boolean
         tenant:
           type: string
+        endpoints:
+          $ref: "#/components/schemas/OAuthAppEndpoints"
+        pkce:
+          type: boolean
 
     ConnectionAccess:
       type: string
@@ -25759,8 +25813,15 @@ components:
         app:
           type: string
           description: "The ID of the OAuth app. The connection takes its provider."
+        grant:
+          type: string
+          description: "Defaults to authorization_code. client_credentials, for an oauth2 app with a client secret, fetches the client's own token at once and needs admin."
+          enum:
+            - authorization_code
+            - client_credentials
         services:
           type: array
+          description: "Presets of the provider. An oauth2 connection has none, and names its scopes and bound hosts instead."
           items:
             $ref: "#/components/schemas/ConnectionServiceRequest"
         scopes:

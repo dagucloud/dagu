@@ -76,6 +76,11 @@ func (a *API) CreateOAuthApp(ctx context.Context, request api.CreateOAuthAppRequ
 	app.Name = body.Name
 	app.Agent = valueOf(body.Agent)
 	app.Tenant = valueOf(body.Tenant)
+	app.Endpoints = appEndpoints(body.Endpoints)
+	app.DisablePKCE = body.Pkce != nil && !*body.Pkce
+	if err := validateAppFields(app); err != nil {
+		return nil, err
+	}
 	created, err := a.connectionStore.CreateApp(ctx, app)
 	if err != nil {
 		return nil, connectionWriteError("create OAuth app", err)
@@ -143,7 +148,13 @@ func (a *API) UpdateOAuthApp(ctx context.Context, request api.UpdateOAuthAppRequ
 		if body.Tenant != nil {
 			app.Tenant = *body.Tenant
 		}
-		return nil
+		if body.Endpoints != nil {
+			app.Endpoints = appEndpoints(body.Endpoints)
+		}
+		if body.Pkce != nil {
+			app.DisablePKCE = !*body.Pkce
+		}
+		return validateAppFields(app)
 	})
 	if errors.Is(err, connection.ErrAppNotFound) {
 		return nil, errOAuthAppNotFound
@@ -248,11 +259,46 @@ func toOAuthAppResponse(app *connection.App) api.OAuthApp {
 		ClientType:             api.OAuthClientType(app.ClientType),
 		Agent:                  app.Agent,
 		Tenant:                 ptrOf(app.Tenant),
+		Endpoints:              toAppEndpoints(app.Endpoints),
+		Pkce:                   !app.DisablePKCE,
 		Status:                 api.OAuthAppStatus(app.Status),
 		StatusReason:           ptrOf(app.StatusReason),
 		ClientSecretConfigured: app.ClientSecret != "",
 		CreatedAt:              app.CreatedAt,
 		UpdatedAt:              app.UpdatedAt,
+	}
+}
+
+// validateAppFields checks what an app needs beyond what the store
+// validates: an oauth2 app names its token URL.
+func validateAppFields(app *connection.App) error {
+	if app.Provider == connection.ProviderOAuth2 && (app.Endpoints == nil || app.Endpoints.Token == "") {
+		return badConnectionRequest("An oauth2 app needs endpoints with its tokenUrl")
+	}
+	return nil
+}
+
+func appEndpoints(e *api.OAuthAppEndpoints) *connection.Endpoints {
+	if e == nil {
+		return nil
+	}
+	return &connection.Endpoints{
+		Authorize: strings.TrimSpace(valueOf(e.AuthorizeUrl)),
+		Token:     strings.TrimSpace(valueOf(e.TokenUrl)),
+		Revoke:    strings.TrimSpace(valueOf(e.RevokeUrl)),
+		Device:    strings.TrimSpace(valueOf(e.DeviceUrl)),
+	}
+}
+
+func toAppEndpoints(e *connection.Endpoints) *api.OAuthAppEndpoints {
+	if e == nil {
+		return nil
+	}
+	return &api.OAuthAppEndpoints{
+		AuthorizeUrl: ptrOf(e.Authorize),
+		TokenUrl:     ptrOf(e.Token),
+		RevokeUrl:    ptrOf(e.Revoke),
+		DeviceUrl:    ptrOf(e.Device),
 	}
 }
 
@@ -266,13 +312,18 @@ func connectionLabel(conn *connection.Connection) string {
 }
 
 func oauthAppAuditDetails(app *connection.App, secretChanged bool) map[string]any {
-	return map[string]any{
+	details := map[string]any{
 		"id":                    app.ID,
 		"name":                  app.Name,
 		"provider":              string(app.Provider),
 		"client_id":             app.ClientID,
 		"client_type":           string(app.ClientType),
 		"agent":                 app.Agent,
+		"pkce":                  !app.DisablePKCE,
 		"client_secret_changed": secretChanged,
 	}
+	if e := app.Endpoints; e != nil {
+		details["endpoints"] = map[string]string{"authorize": e.Authorize, "token": e.Token, "revoke": e.Revoke, "device": e.Device}
+	}
+	return details
 }
