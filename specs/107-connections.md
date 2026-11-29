@@ -44,10 +44,7 @@ Implemented so far:
 - Try it in the [REST API](#rest-api) and the [CLI](#cli):
   `POST .../tools/{tool}/call` and `POST .../calls/{id}/confirmation`,
   with their [Permissions](#permissions) and [Audit](#audit), and
-  `dagu connection call`. An answer may return the server's next form.
-  A call holds at most 256 KiB of arguments, a form of at most 64 KiB, and
-  returns at most 1 MiB of output, or an error of kind `too_large`. A
-  server holds at most 100 calls, and 8 MiB of their arguments and forms.
+  `dagu connection call`, with the bounds that REST API states.
 - `http.request` with `connection`
   ([Rules per Consumer](#rules-per-consumer), [Binding](#binding)), in a
   local run and on a worker, with its [Run Records](#run-records) and
@@ -1211,8 +1208,8 @@ an event, so a first connect from `pending` sends none.
 | `POST /connections/{name}/import` | Create a connection from an existing refresh token. See [Import](#import) |
 | `POST /connections/{name}/test` | Probe each service |
 | `GET /connections/{name}/tools?server=` | MCP tools with their input schemas, read from the tool catalog |
-| `POST /connections/{name}/tools/{tool}/call` | Try a tool. Returns the result, or a confirmation form and a call ID |
-| `POST /connections/{name}/calls/{id}/confirmation` | Answer a confirmation request. Returns the tool's result |
+| `POST /connections/{name}/tools/{tool}/call` | Try a tool. Returns the output an `mcp.call` step writes, or a confirmation form and its ID |
+| `POST /connections/{name}/calls/{id}/confirmation` | Answer the form that the ID names. Returns the output, or the server's next form and its ID |
 | `GET /connection-templates?provider=` | Starter DAGs for a provider |
 
 - `GET /oauth/callback` and `GET /oauth/client-metadata.json` are public
@@ -1244,10 +1241,23 @@ an event, so a first connect from `pending` sends none.
   otherwise `failed` with a reason: the provider's error, `expired`,
   `cancelled`, or `replaced`.
 - A Try it call that waits for a confirmation answer is held for up to 10
-  minutes. Only the replica that received the call can answer it. An answer
-  that reaches another replica, or arrives later, fails with
-  `call_not_found`.
+  minutes from its start. Only the replica that received the call can
+  answer it. An answer that reaches another replica, arrives later, or
+  names an earlier form of the call, fails with `call_not_found`. Each
+  form gets a new ID, and a call shows one form at a time.
 - Only the user who started a Try it call may answer its confirmation.
+- Each Try it request waits at most 50 seconds for the output or the next
+  form, within the server's 60-second write deadline. A tool that takes
+  longer fails with kind `timeout`. A request that ends before then ends
+  the call.
+- A form over 64 KiB, or one in url mode, which Dagu does not advertise,
+  is cancelled without being shown, so the person sees only the tool's
+  result.
+- A server holds at most 16 Try it calls, 4 per user, and 4 MiB of their
+  arguments, forms, and answers; another call gets 429. Arguments or
+  answer content over 64 KiB get 413. A call that reads more than 640 KiB
+  of responses, or returns more than 512 KiB of output, fails with kind
+  `too_large`.
 
 ### CLI
 
@@ -1268,7 +1278,7 @@ dagu connection test NAME
 dagu connection reconnect NAME
 dagu connection remove NAME [--yes]
 dagu connection tools NAME [--server S] [--json]
-dagu connection call NAME --server S --tool T --args JSON [--yes]
+dagu connection call NAME --tool T [--server S] [--args JSON] [--yes]
 dagu connection apps list
 dagu connection apps remove APP
 ```
@@ -1313,9 +1323,11 @@ dagu connection apps remove APP
 - `--client-file` registers an app and needs `admin`. A manager names an
   existing app with `--app`.
 - `call` shows a server's confirmation form on a terminal and sends the
-  person's answer. Without a terminal it fails with
+  person's answer. An interrupt or the end of the input cancels the form.
+  Without a terminal it declines each form and fails with
   `confirmation_required`. `--yes` skips only Dagu's own question before a
-  tool that is not read-only, never the server's.
+  tool that is not read-only, never the server's. `--server` is left out
+  for an `mcp` connection, and `--args` for a tool without arguments.
 - No command prints a client secret, key, refresh token, or access token.
 
 ### User Interface
