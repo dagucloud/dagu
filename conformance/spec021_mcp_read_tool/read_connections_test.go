@@ -9,6 +9,7 @@ import (
 
 	api "github.com/dagucloud/dagu/v2/api/v1"
 	"github.com/dagucloud/dagu/v2/conformance/mcptest"
+	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/stretchr/testify/require"
 )
 
@@ -17,7 +18,7 @@ const connectionClientSecret = "conformance-client-secret"
 // A viewer reads the global connections and one connection, without its
 // tools, which need a developer, and without the app's client secret.
 func TestReadConnectionTargets(t *testing.T) {
-	server := mcptest.NewAuthServer(t)
+	server := mcptest.NewAuthServer(t, func(cfg *config.Config) { cfg.ConnectionsEnabled = true })
 	server.CreateConnection(t, "work", connectionClientSecret)
 	session := server.Connect(t, server.CreateAPIKey(t, "viewer", api.CreateAPIKeyRequestAllowedSurfacesMcp))
 
@@ -49,4 +50,17 @@ func requireNoSecret(t *testing.T, data map[string]any) {
 	payload, err := json.Marshal(data)
 	require.NoError(t, err)
 	require.NotContains(t, string(payload), connectionClientSecret)
+}
+
+// While experimental_connections is off, both targets read as unknown.
+func TestReadConnectionTargetsOff(t *testing.T) {
+	server := mcptest.NewAuthServer(t)
+	session := server.Connect(t, server.CreateAPIKey(t, "viewer", api.CreateAPIKeyRequestAllowedSurfacesMcp))
+
+	for _, args := range []map[string]any{
+		{"target": "connections"},
+		{"target": "connection", "name": "work"},
+	} {
+		requireReadError(t, callRead(t, session, args), "unsupported_read_target")
+	}
 }

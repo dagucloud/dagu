@@ -75,6 +75,12 @@ func isConnectionPath(path, mountedAPIPath string) bool {
 	return root == "oauth-apps" || root == "connections" || strings.HasPrefix(root, "connection-")
 }
 
+// ConnectionsEnabled reports whether the experimental_connections switch
+// is on, so callers outside the router can hide connections as it does.
+func (a *API) ConnectionsEnabled() bool {
+	return a.config != nil && a.config.ConnectionsEnabled
+}
+
 // ListConnections lists the connections of one workspace.
 func (a *API) ListConnections(ctx context.Context, request api.ListConnectionsRequestObject) (api.ListConnectionsResponseObject, error) {
 	ws, err := a.connectionWorkspace(ctx, request.Params.Workspace, auth.Role.IsSet)

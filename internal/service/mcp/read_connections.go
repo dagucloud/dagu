@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -18,6 +19,67 @@ import (
 
 // toolsNeedDeveloper explains a connection read without tools.
 const toolsNeedDeveloper = "Listing a connection's tools needs developer or above in its workspace."
+
+// textReplacement is one mention of connections and the text that takes
+// its place while connections are off.
+type textReplacement struct{ with, without string }
+
+// withoutConnectionSchema holds the mentions of connections in the read
+// tool's input schema.
+var withoutConnectionSchema = []textReplacement{
+	{`, "connections", "connection"]`, `]`},
+	{"node name for the node target, connection name for the connection target, or reference topic name.", "node name for the node target, or reference topic name."},
+	{"nodes (labels, inventory, name, page, perPage), and connections (page, perPage).", "and nodes (labels, inventory, name, page, perPage)."},
+	{" For connections and connection: global (when omitted) or a workspace name; default is not accepted.", ""},
+}
+
+// withoutConnectionText holds the mentions of connections in the
+// reference texts. A reference line that starts with one of
+// connectionLinePrefixes is dropped instead.
+var withoutConnectionText = []textReplacement{
+	{"node inventories, connections, and reference resources", "node inventories, and reference resources"},
+	{"nodes, node, inventories, connections, and connection.", "nodes, node, and inventories."},
+	{"DAG name, node name, connection name, or reference topic name. Required for dag, dag_spec, dag_profile, run, run_logs, step_log, foreach_items, foreach_item, node, and connection.", "DAG name, node name, or reference topic name. Required for dag, dag_spec, dag_profile, run, run_logs, step_log, foreach_items, foreach_item, and node."},
+	{"Forbidden for references, dags, runs, nodes, inventories, and connections.", "Forbidden for references, dags, runs, nodes, and inventories."},
+	{"foreach_items, nodes, and connections.\n", "foreach_items, and nodes.\n"},
+	{" For connections and connection, global (when omitted; the connections of DAGs without a workspace label) or a workspace name; default is not accepted.", ""},
+}
+
+var connectionLinePrefixes = []string{"- Connections:", "- connections ", "- connection ", "- connections:"}
+
+// connectionsEnabled reports whether the experimental_connections switch
+// is on, which the connection targets and their reference text need.
+func (svc *Service) connectionsEnabled() bool {
+	return svc.api != nil && svc.api.ConnectionsEnabled()
+}
+
+// referenceText returns ref's text, without its connection text while
+// connections are off.
+func (svc *Service) referenceText(ref referenceResource) string {
+	if svc.connectionsEnabled() {
+		return ref.text
+	}
+	return withoutConnections(ref.text)
+}
+
+func withoutConnections(text string) string {
+	text = replaceAll(text, withoutConnectionText)
+	lines := strings.SplitAfter(text, "\n")
+	kept := lines[:0]
+	for _, line := range lines {
+		if !slices.ContainsFunc(connectionLinePrefixes, func(prefix string) bool { return strings.HasPrefix(line, prefix) }) {
+			kept = append(kept, line)
+		}
+	}
+	return strings.Join(kept, "")
+}
+
+func replaceAll(text string, replacements []textReplacement) string {
+	for _, r := range replacements {
+		text = strings.Replace(text, r.with, r.without, 1)
+	}
+	return text
+}
 
 // connectionView is what dagu_read shows of a connection: never a token,
 // client secret, or key.

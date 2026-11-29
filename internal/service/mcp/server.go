@@ -224,8 +224,8 @@ func registerTools(server *mcpsdk.Server, svc *Service) {
 		Meta:        runInspectorToolMeta(),
 		Name:        toolRead,
 		Title:       "Read Dagu state",
-		Description: "Read DAG specs and default profiles, workspace-aware Wiki pages, DAG-run details, logs, list views, node inventories, connections, and Dagu MCP reference resources.",
-		InputSchema: readToolInputSchema(),
+		Description: readToolDescription(svc.connectionsEnabled()),
+		InputSchema: readToolInputSchema(svc.connectionsEnabled()),
 		Annotations: &mcpsdk.ToolAnnotations{
 			OpenWorldHint: falsePtr,
 			ReadOnlyHint:  true,
@@ -257,6 +257,15 @@ func registerTools(server *mcpsdk.Server, svc *Service) {
 			Title:           "Execute DAG-runs and decide waiting steps",
 		},
 	}, svc.executeTool)
+}
+
+// readToolDescription describes the read tool, naming connections only
+// while they are on.
+func readToolDescription(connections bool) string {
+	if connections {
+		return "Read DAG specs and default profiles, workspace-aware Wiki pages, DAG-run details, logs, list views, node inventories, connections, and Dagu MCP reference resources."
+	}
+	return "Read DAG specs and default profiles, workspace-aware Wiki pages, DAG-run details, logs, list views, node inventories, and Dagu MCP reference resources."
 }
 
 func registerResources(server *mcpsdk.Server, svc *Service) {
@@ -913,7 +922,7 @@ func (svc *Service) readResourceText(ctx context.Context, rawURI string) (string
 		if !ok {
 			return "", "", mcpsdk.ResourceNotFoundError(rawURI)
 		}
-		return ref.text, resourceMIMEText, nil
+		return svc.referenceText(ref), resourceMIMEText, nil
 	case "dags":
 		if len(segments) == 0 {
 			if readErr := validateReadQuery(readTargetDAGs, parsed.RawQuery, true, rawURI); readErr != nil {

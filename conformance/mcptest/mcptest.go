@@ -31,13 +31,18 @@ func NewServer(t *testing.T) *Server {
 	return &Server{server: test.SetupServer(t)}
 }
 
-func NewAuthServer(t *testing.T) *Server {
+// NewAuthServer returns a server with built-in auth and an admin account.
+// Each mutate changes its configuration first.
+func NewAuthServer(t *testing.T, mutate ...func(*config.Config)) *Server {
 	t.Helper()
 
 	server := test.SetupServer(t, test.WithConfigMutator(func(cfg *config.Config) {
 		cfg.Server.Auth.Mode = config.AuthModeBuiltin
 		cfg.Server.Auth.Builtin.Token.Secret = "jwt-secret-key"
 		cfg.Server.Auth.Builtin.Token.TTL = 24 * time.Hour
+		for _, m := range mutate {
+			m(cfg)
+		}
 	}))
 
 	server.Client().Post("/api/v1/auth/setup", api.SetupRequest{

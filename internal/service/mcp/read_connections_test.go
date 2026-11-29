@@ -116,6 +116,49 @@ func TestReadConnections(t *testing.T) {
 	}
 }
 
+// While experimental_connections is off, the read tool neither lists nor
+// serves the connection targets, and its schema and reference texts do
+// not mention them.
+func TestConnectionTargetsOff(t *testing.T) {
+	t.Parallel()
+	api := frontendapi.New(nil, nil, nil, nil, runtime.Manager{}, &config.Config{}, nil, nil, prometheus.NewRegistry(), nil)
+	svc := &Service{api: api}
+	ctx := auth.WithUser(context.Background(), auth.NewUser("admin", "", auth.RoleAdmin))
+
+	for _, target := range []string{readTargetConnections, readTargetConnection} {
+		failed, output := callReadTool(t, ctx, svc, map[string]any{"target": target, "name": "work"})
+		assert.True(t, failed)
+		assert.Equal(t, readErrorUnsupportedReadTarget, output["code"], target)
+	}
+
+	var schema map[string]any
+	require.NoError(t, json.Unmarshal(readToolInputSchema(false), &schema))
+	assert.NotContains(t, string(readToolInputSchema(false)), "connection")
+	assert.Contains(t, string(readToolInputSchema(true)), `"connections", "connection"`)
+
+	for _, topic := range []string{"authoring", "tools", "read-tool"} {
+		ref, ok := referenceByTopic(topic)
+		require.True(t, ok)
+		off := svc.referenceText(ref)
+		for _, mention := range []string{"with.connection", "target=connection", "connections lists", "connection name", "connections (", "connections, and"} {
+			assert.NotContains(t, off, mention, topic)
+		}
+	}
+	// Each mention to replace is still in the text, so a reworded reference
+	// fails here instead of showing connections while they are off.
+	all := ""
+	for _, topic := range []string{"authoring", "tools", "read-tool"} {
+		ref, _ := referenceByTopic(topic)
+		all += ref.text
+	}
+	for _, r := range withoutConnectionText {
+		assert.Contains(t, all, r.with)
+	}
+	for _, r := range withoutConnectionSchema {
+		assert.Contains(t, string(readToolInputSchema(true)), r.with)
+	}
+}
+
 // readConnectionTarget calls dagu_read and returns its structured output
 // as a client decodes it.
 func readConnectionTarget(t *testing.T, ctx context.Context, svc *Service, args map[string]any) (bool, map[string]any) {
@@ -133,7 +176,10 @@ func readConnectionTarget(t *testing.T, ctx context.Context, svc *Service, args 
 func newConnectionReadFixture(t *testing.T) (*Service, connection.Store) {
 	t.Helper()
 	dataDir := t.TempDir()
-	cfg := &config.Config{Paths: config.PathsConfig{DataDir: dataDir, WorkspacesDir: filepath.Join(dataDir, "workspaces")}}
+	cfg := &config.Config{
+		Paths:              config.PathsConfig{DataDir: dataDir, WorkspacesDir: filepath.Join(dataDir, "workspaces")},
+		ConnectionsEnabled: true,
+	}
 	stores := persisfile.NewServerStores(cfg)
 	store, err := stores.ConnectionStore()
 	require.NoError(t, err)

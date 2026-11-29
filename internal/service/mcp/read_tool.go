@@ -106,8 +106,10 @@ type readInput struct {
 	URI          string `json:"uri,omitempty" jsonschema:"Resource URI to read directly, for example dagu://reference/authoring."`
 }
 
-func readToolInputSchema() json.RawMessage {
-	return json.RawMessage(`{
+// readToolInputSchema returns the read tool's input schema, which lists the
+// connection targets only while connections are on.
+func readToolInputSchema(connections bool) json.RawMessage {
+	schema := `{
 		"type": "object",
 		"properties": {
 			"target": {
@@ -179,7 +181,11 @@ func readToolInputSchema() json.RawMessage {
 			}
 		},
 		"additionalProperties": false
-	}`)
+	}`
+	if !connections {
+		schema = replaceAll(schema, withoutConnectionSchema)
+	}
+	return json.RawMessage(schema)
 }
 
 type readToolError struct {
@@ -204,6 +210,15 @@ type readResourcePath struct {
 
 func (svc *Service) readTool(ctx context.Context, req *mcpsdk.CallToolRequest) (*mcpsdk.CallToolResult, error) {
 	input, readErr := parseReadToolInput(req.Params.Arguments)
+	// While connections are off, their targets read as unknown, before
+	// any check of their fields.
+	target := input.Target
+	if readErr != nil {
+		target = readErr.Target
+	}
+	if !svc.connectionsEnabled() && (target == readTargetConnections || target == readTargetConnection) {
+		readErr = unsupportedReadTargetError(target)
+	}
 	if readErr != nil {
 		return readErrorResult(readErr), nil
 	}
@@ -236,7 +251,7 @@ func (svc *Service) readToolImpl(ctx context.Context, input readInput) (*mcpsdk.
 		if !ok {
 			return nil, nil, resourceNotFoundReadError(input, "reference topic not found")
 		}
-		data = map[string]any{"text": ref.text, "mimeType": resourceMIMEText}
+		data = map[string]any{"text": svc.referenceText(ref), "mimeType": resourceMIMEText}
 	case readTargetDAGs:
 		if err = svc.requireAPI(); err == nil {
 			data, err = svc.listDAGs(ctx, input.Query)
