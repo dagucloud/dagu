@@ -373,12 +373,13 @@ Rules:
   run that has not started, does not empty it.
 - A `window` that is missing, or outside 60 to 604800 seconds, gets `400`. No `fileName`, or more
   than 100, gets `400`.
-- For a DAG that is not a service DAG, the activity lists the runs that started in the window, the
-  last started first, at most 60, and the runs still in progress. It finds them among the runs
-  created since one window before the window, at most the 1000 created last, so a run that waited
-  in a queue for longer shows only while it is the latest run. When more runs were created, the
-  activity is truncated. A run can start after runs created after it, so the order in which
-  runs were created does not decide which runs it lists.
+- For a DAG that is not a service DAG, the activity lists the runs that started in the window and
+  the runs still in progress, the last started first, at most 60. It chooses them by creation: of
+  the runs created since one window before the window, the 60 created last that show. A run that
+  waited in a queue shows when it is among them, in the order it started, and a run that waited
+  for longer than one window shows only while it is the latest run. A run that does not show, such
+  as a run canceled in the queue, takes no place, among the 1000 runs created last. When more runs
+  could show, the activity is truncated.
 - `GET /dags` does not read the activity.
 
 ### Compact Count

@@ -29,9 +29,9 @@ const (
 	// so that the request line stays under the 8 KiB that common proxies
 	// accept.
 	maxActivityFileNames = 100
-	// activityScanLimit bounds the runs that the activity of one DAG reads to
-	// find the runs that started last: the runs created last since one window
-	// before the window.
+	// activityScanLimit bounds the runs that the activity of one DAG reads
+	// when the runs created last do not show, such as runs canceled in the
+	// queue.
 	activityScanLimit = 1000
 )
 
@@ -161,11 +161,13 @@ func (a *API) serviceActivity(ctx context.Context, dag *ir.DAG, latest ir.DAGRun
 	return activity, nil
 }
 
-// dagActivity lists the runs of a DAG that started since `since`, the last
-// started first, at most activityRunLimit, and the runs still in progress. It
-// looks for them among the runs created since one window before `since`, at
-// most activityScanLimit created last, so a run that waited in a queue for
-// longer shows only while it is the latest run.
+// dagActivity lists the runs of a DAG that started since `since` or are still
+// in progress, the last started first, at most activityRunLimit. It chooses
+// them by creation: of the runs created since one window before `since`, it
+// takes the activityRunLimit created last that show, so that a DAG with many
+// runs reads about as many as it lists. A run that waited in a queue shows
+// when it is among them, and a run that waited for longer than one window
+// shows only while it is the latest run.
 // Backfill runs are left out, and so are runs that never started. A service
 // DAG gets the buckets of its run history instead. `latest` is the latest
 // status that the list already read; it may be empty when the server keeps
@@ -182,47 +184,76 @@ func (a *API) dagActivity(ctx context.Context, dag *ir.DAG, latest ir.DAGRunStat
 	if latestStart := runTime(latest.StartedAt); !latestStart.IsZero() && latestStart.Before(from) && !latest.Status.IsActive() {
 		return activity, nil
 	}
-	page, err := a.dagRunRepository.ListStatusesPage(ctx, persis.DAGRunListOptions{
-		ExactName: dag.Name,
-		From:      persis.NewUTC(from),
-		Statuses:  startedRunStatuses,
-		// A run can start after runs created after it, as a run started outside
-		// the queue does, so the runs created since `from` are read to find the
-		// runs that started last.
-		Limit: activityScanLimit,
-		// The activity cache keeps what the list needs, and these reads would
-		// push out of the shared status cache what other pages read.
-		SkipStatusCache: true,
-		// The list shows a backfill on its own.
-		ExcludeBackfill: true,
-	})
+	runs, complete, err := a.activityRuns(ctx, dag, from, since)
 	if err != nil {
 		return activity, fmt.Errorf("list recent runs of %s: %w", dag.Name, err)
 	}
-	runs := make([]ir.DAGRunStatus, 0, len(page.Items))
-	for _, status := range page.Items {
-		if inActivity(*status, since) {
-			runs = append(runs, *status)
-		}
-	}
 	// A latest run created before `from`, as a retried run can be, shows when
-	// it started in the window or is still active. A retry in the queue keeps
-	// the start of its previous attempt, but it has not started again.
+	// it started in the window or is still active.
 	listed := slices.ContainsFunc(runs, func(run ir.DAGRunStatus) bool {
 		return run.DAGRunID == latest.DAGRunID
 	})
-	if !listed && latest.Status != ir.Queued && latest.BackfillID == "" && inActivity(latest, since) {
+	if !listed && showsInActivity(latest) && inActivity(latest, since) {
 		runs = append(runs, latest)
 	}
 	slices.SortStableFunc(runs, func(x, y ir.DAGRunStatus) int {
 		return runTime(y.StartedAt).Compare(runTime(x.StartedAt))
 	})
 	// With more runs created than it reads, the activity may miss runs.
-	activity.Truncated = len(runs) > activityRunLimit || page.NextCursor != ""
+	activity.Truncated = len(runs) > activityRunLimit || !complete
 	for _, run := range runs[:min(len(runs), activityRunLimit)] {
 		activity.Runs = append(activity.Runs, toListActivityRun(run))
 	}
 	return activity, nil
+}
+
+// activityRuns returns the runs created since `from` that show in an activity
+// since `since`, the created last first. It reads one more run than an
+// activity lists, then the rest of the runs, up to activityScanLimit in all,
+// only when runs that do not show took places in that read. complete reports
+// whether it read every run created since `from`.
+func (a *API) activityRuns(ctx context.Context, dag *ir.DAG, from, since time.Time) ([]ir.DAGRunStatus, bool, error) {
+	options := persis.DAGRunListOptions{
+		ExactName: dag.Name,
+		From:      persis.NewUTC(from),
+		Statuses:  startedRunStatuses,
+		Limit:     activityRunLimit + 1,
+		// The activity cache keeps what the list needs, and these reads would
+		// push out of the shared status cache what other pages read.
+		SkipStatusCache: true,
+		// The list shows a backfill on its own.
+		ExcludeBackfill: true,
+	}
+	var runs []ir.DAGRunStatus
+	read := 0
+	for {
+		page, err := a.dagRunRepository.ListStatusesPage(ctx, options)
+		if err != nil {
+			return nil, false, err
+		}
+		read += len(page.Items)
+		for _, status := range page.Items {
+			if inActivity(*status, since) {
+				runs = append(runs, *status)
+			}
+		}
+		if page.NextCursor == "" {
+			return runs, true, nil
+		}
+		if len(runs) > activityRunLimit || read >= activityScanLimit {
+			return runs, false, nil
+		}
+		options.Cursor = page.NextCursor
+		options.Limit = activityScanLimit - read
+	}
+}
+
+// showsInActivity reports whether a run can show in an activity: it started
+// and is not a backfill run. A retry that waits in the queue keeps the start
+// of its previous attempt, but it has not started again.
+func showsInActivity(status ir.DAGRunStatus) bool {
+	return status.BackfillID == "" && slices.Contains(startedRunStatuses, status.Status) &&
+		!runTime(status.StartedAt).IsZero()
 }
 
 // inActivity reports whether a run shows in an activity since `since`: it
