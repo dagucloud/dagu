@@ -23,6 +23,9 @@ type attemptOwnershipConfig struct {
 	ActiveRunStore      dispatch.ActiveDistributedRunStore
 	StaleLeaseThreshold time.Duration
 	Now                 func() time.Time
+	// CallerCertificateID returns the worker certificate a call carries, or
+	// "" for none.
+	CallerCertificateID func(context.Context) string
 }
 
 type attemptOwnership struct {
@@ -31,6 +34,7 @@ type attemptOwnership struct {
 	activeRunStore      dispatch.ActiveDistributedRunStore
 	staleLeaseThreshold time.Duration
 	now                 func() time.Time
+	callerCertificateID func(context.Context) string
 }
 
 var errProfileMismatch = errors.New("runtime profile does not match the active attempt")
@@ -46,6 +50,7 @@ func newAttemptOwnership(cfg attemptOwnershipConfig) *attemptOwnership {
 		activeRunStore:      cfg.ActiveRunStore,
 		staleLeaseThreshold: cfg.StaleLeaseThreshold,
 		now:                 now,
+		callerCertificateID: cfg.CallerCertificateID,
 	}
 }
 
@@ -56,6 +61,7 @@ func (h *Handler) attemptOwnership() *attemptOwnership {
 		ActiveRunStore:      h.activeDistributedRunStore,
 		StaleLeaseThreshold: h.staleLeaseThreshold,
 		Now:                 func() time.Time { return h.clock().UTC() },
+		CallerCertificateID: h.callerCertificateID,
 	})
 }
 
@@ -299,6 +305,15 @@ func (o *attemptOwnership) upsertLeaseFromStatus(
 		Owner:           o.owner,
 		ClaimedAt:       now.UnixMilli(),
 		LastHeartbeatAt: now.UnixMilli(),
+	}
+	// A lease written again names the certificate that accepted the run, so
+	// the worker's later calls for the run pass: the reporting worker's, or
+	// else the one the run's status records.
+	lease.CertificateID = status.CertificateID
+	if o.callerCertificateID != nil {
+		if id := o.callerCertificateID(ctx); id != "" {
+			lease.CertificateID = id
+		}
 	}
 	if existing, err := o.leaseStore.Get(ctx, attemptKey); err == nil && existing != nil {
 		lease.ClaimedAt = existing.ClaimedAt

@@ -257,7 +257,7 @@ func (h *Handler) leaseDAG(ctx context.Context, workerID, attemptKey, attemptID,
 		}
 		return nil, status.Error(codes.Internal, err.Error())
 	}
-	if lease.WorkerID != workerID || lease.AttemptID != attemptID {
+	if lease.WorkerID != workerID || lease.AttemptID != attemptID || !h.heldByCaller(ctx, lease) {
 		return nil, status.Error(codes.PermissionDenied, deniedMessage)
 	}
 	if !lease.IsFresh(time.Now().UTC(), h.staleLeaseThreshold) {

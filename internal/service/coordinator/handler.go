@@ -2141,8 +2141,11 @@ func (h *Handler) releasePreparedDispatchAttempt(ctx context.Context, dagRunID s
 	}
 }
 
-// GetWorkers returns the list of currently connected workers
-func (h *Handler) GetWorkers(_ context.Context, _ *coordinatorv1.GetWorkersRequest) (*coordinatorv1.GetWorkersResponse, error) {
+// GetWorkers returns the list of currently connected workers. A call with a
+// worker certificate lists only the workers that use that certificate.
+func (h *Handler) GetWorkers(ctx context.Context, _ *coordinatorv1.GetWorkersRequest) (*coordinatorv1.GetWorkersResponse, error) {
+	caller := h.callerCertificateID(ctx)
+	listed := func(certificateID string) bool { return caller == "" || certificateID == caller }
 	if h.workerHeartbeatStore == nil {
 		h.mu.Lock()
 		defer h.mu.Unlock()
@@ -2150,6 +2153,9 @@ func (h *Handler) GetWorkers(_ context.Context, _ *coordinatorv1.GetWorkersReque
 		workers := make([]*coordinatorv1.WorkerInfo, 0, len(h.heartbeats))
 		now := time.Now()
 		for _, hb := range h.heartbeats {
+			if !listed(hb.certificateID) {
+				continue
+			}
 			workerInfo := &coordinatorv1.WorkerInfo{
 				WorkerId:        hb.workerID,
 				Labels:          hb.labels,
@@ -2182,6 +2188,9 @@ func (h *Handler) GetWorkers(_ context.Context, _ *coordinatorv1.GetWorkersReque
 	now := time.Now()
 
 	for _, hb := range records {
+		if !listed(hb.CertificateID) {
+			continue
+		}
 		workerInfo := &coordinatorv1.WorkerInfo{
 			WorkerId:        hb.WorkerID,
 			Labels:          hb.Labels,
@@ -3064,6 +3073,9 @@ func (h *Handler) ReportStatus(ctx context.Context, req *coordinatorv1.ReportSta
 			return nil, status.Error(codes.Internal, "failed to bootstrap sub-attempt: "+bootstrapErr.Error())
 		}
 		if bootstrapped {
+			if activeLease != nil {
+				dagRunStatus.CertificateID = activeLease.CertificateID
+			}
 			h.transformLogPaths(dagRunStatus)
 			h.keepLegacyLogPaths(nil, dagRunStatus)
 			if err := h.transformArtifactPaths(ctx, bootstrappedAttempt, nil, dagRunStatus); err != nil {
@@ -3099,6 +3111,12 @@ func (h *Handler) ReportStatus(ctx context.Context, req *coordinatorv1.ReportSta
 	if leaseMissing && latestStatus.Status != ir.NotStarted && !latestStatus.Status.IsTerminal() {
 		logRejectedRemoteStatusUpdate(ctx, req.WorkerId, dagRunStatus, latestStatus, remoteAttemptRejectedLeaseInactive)
 		return &coordinatorv1.ReportStatusResponse{Accepted: false, Error: remoteAttemptRejectedLeaseInactive}, nil
+	}
+	// A run that ended has no lease left, so its status names the
+	// certificate that accepted it.
+	if leaseMissing && latestStatus.Status.IsTerminal() && !h.callerIs(ctx, latestStatus.CertificateID) {
+		logRejectedRemoteStatusUpdate(ctx, req.WorkerId, dagRunStatus, latestStatus, remoteAttemptRejectedSuperseded)
+		return &coordinatorv1.ReportStatusResponse{Accepted: false, Error: remoteAttemptRejectedSuperseded}, nil
 	}
 	profileErr := h.reconcileStatusProfile(ctx, activeLease, latestStatus, dagRunStatus)
 	if errors.Is(profileErr, errProfileMismatch) {
@@ -3146,6 +3164,12 @@ func (h *Handler) ReportStatus(ctx context.Context, req *coordinatorv1.ReportSta
 	// retries on that worker.
 	if dagRunStatus.BoundWorker == "" {
 		dagRunStatus.BoundWorker = latestStatus.BoundWorker
+	}
+	// The coordinator, not the worker, records the certificate that
+	// accepted the run, which its lease names while it lasts.
+	dagRunStatus.CertificateID = latestStatus.CertificateID
+	if activeLease != nil && activeLease.CertificateID != "" {
+		dagRunStatus.CertificateID = activeLease.CertificateID
 	}
 
 	attempt := latestAttempt
@@ -4153,7 +4177,7 @@ func (h *Handler) reconcileLease(ctx context.Context, lease dispatch.DAGRunLease
 		return
 	}
 	if reconciledWorkerID, ok := remoteWorkerID(reconciledStatus, workerID); ok {
-		ownership.restoreConfirmedFromStatus(ctx, reconciledWorkerID, reconciledStatus, attemptID)
+		ownership.restoreConfirmedFromStatus(ctx, reconciledWorkerID, h.withAcceptingCertificate(ctx, reconciledWorkerID, reconciledStatus), attemptID)
 	}
 }
 
@@ -4192,6 +4216,22 @@ func (h *Handler) repairStaleRun(
 		)
 	}
 	return reconciledStatus, repaired, err
+}
+
+// withAcceptingCertificate returns status naming the certificate that
+// accepted its run. A status that records none takes the certificate of the
+// heartbeat of workerID that confirmed the run.
+func (h *Handler) withAcceptingCertificate(ctx context.Context, workerID string, status *ir.DAGRunStatus) *ir.DAGRunStatus {
+	if status.CertificateID != "" || h.workerHeartbeatStore == nil {
+		return status
+	}
+	record, err := h.workerHeartbeatStore.Get(ctx, workerID)
+	if err != nil || record.CertificateID == "" {
+		return status
+	}
+	confirmed := *status
+	confirmed.CertificateID = record.CertificateID
+	return &confirmed
 }
 
 func (h *Handler) reconcileRemoteStatuses(ctx context.Context, now time.Time) {
@@ -4246,7 +4286,7 @@ func (h *Handler) reconcileRemoteStatuses(ctx context.Context, now time.Time) {
 			continue
 		}
 		if reconciledWorkerID, ok := remoteWorkerID(reconciledStatus, status.WorkerID); ok {
-			ownership.restoreConfirmedFromStatus(ctx, reconciledWorkerID, reconciledStatus, leaseState.attemptID)
+			ownership.restoreConfirmedFromStatus(ctx, reconciledWorkerID, h.withAcceptingCertificate(ctx, reconciledWorkerID, reconciledStatus), leaseState.attemptID)
 		}
 
 	}
@@ -4346,7 +4386,7 @@ func (h *Handler) reconcileActiveRuns(ctx context.Context, now time.Time) {
 			continue
 		}
 		if reconciledWorkerID, ok := remoteWorkerID(reconciledStatus, workerID); ok {
-			ownership.restoreConfirmedFromStatus(ctx, reconciledWorkerID, reconciledStatus, record.AttemptID)
+			ownership.restoreConfirmedFromStatus(ctx, reconciledWorkerID, h.withAcceptingCertificate(ctx, reconciledWorkerID, reconciledStatus), record.AttemptID)
 			continue
 		}
 
