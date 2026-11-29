@@ -162,12 +162,12 @@ func (a *API) serviceActivity(ctx context.Context, dag *ir.DAG, latest ir.DAGRun
 }
 
 // dagActivity lists the runs of a DAG that started since `since` or are still
-// in progress, the last started first, at most activityRunLimit. It chooses
-// them by creation: of the runs created since one window before `since`, it
-// takes the activityRunLimit created last that show, so that a DAG with many
-// runs reads about as many as it lists. A run that waited in a queue shows
-// when it is among them, and a run that waited for longer than one window
-// shows only while it is the latest run.
+// in progress, the last started first, at most activityRunLimit: those that
+// started last of the runs it reads. It reads the runs created since one
+// window before `since`, the created last first, until it holds more than
+// activityRunLimit that show, so that a DAG with many runs reads about as many
+// as it lists. A run created before then shows only while it is the latest
+// run.
 // Backfill runs are left out, and so are runs that never started. A service
 // DAG gets the buckets of its run history instead. `latest` is the latest
 // status that the list already read; it may be empty when the server keeps
