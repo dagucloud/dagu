@@ -4,6 +4,7 @@
 package api_test
 
 import (
+	"cmp"
 	"context"
 	"net/http"
 	"testing"
@@ -26,6 +27,7 @@ func TestCreateOAuth2App(t *testing.T) {
 		name       string
 		endpoints  *apigen.OAuthAppEndpoints
 		pkce       *bool
+		tokenAuth  *apigen.OAuthTokenAuth
 		provider   apigen.CreateOAuthAppRequestProvider
 		wantStatus int
 	}{
@@ -36,11 +38,15 @@ func TestCreateOAuth2App(t *testing.T) {
 		{name: "NoTokenURL", endpoints: &apigen.OAuthAppEndpoints{AuthorizeUrl: new("https://auth.example.com/authorize")}, wantStatus: http.StatusBadRequest},
 		{name: "NoEndpoints", wantStatus: http.StatusBadRequest},
 		{name: "PKCEOffForGoogle", provider: apigen.CreateOAuthAppRequestProviderGoogle, pkce: new(false), wantStatus: http.StatusBadRequest},
+		{name: "FormAuth", endpoints: endpoints("https://auth.example.com"), tokenAuth: new(apigen.OAuthTokenAuthClientSecretPost)},
+		{name: "TokenAuthForGoogle", provider: apigen.CreateOAuthAppRequestProviderGoogle, tokenAuth: new(apigen.OAuthTokenAuthClientSecretPost), wantStatus: http.StatusBadRequest},
+		{name: "SecretInQuery", endpoints: &apigen.OAuthAppEndpoints{TokenUrl: new("https://auth.example.com/token?client_secret=" + testClientSecret)}, wantStatus: http.StatusBadRequest},
+		{name: "UserInfo", endpoints: &apigen.OAuthAppEndpoints{TokenUrl: new("https://dagu:" + testClientSecret + "@auth.example.com/token")}, wantStatus: http.StatusBadRequest},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			body := oauth2AppRequest(tt.endpoints)
-			body.Pkce = tt.pkce
+			body.Pkce, body.TokenAuth = tt.pkce, tt.tokenAuth
 			if tt.provider != "" {
 				body.Provider, body.Endpoints = tt.provider, nil
 			}
@@ -48,14 +54,45 @@ func TestCreateOAuth2App(t *testing.T) {
 			err = expectResponse[apigen.CreateOAuthApp201JSONResponse](resp, err)
 			if tt.wantStatus != 0 {
 				requireStatus(t, tt.wantStatus, err)
+				assert.NotContains(t, err.Error(), testClientSecret)
 				return
 			}
 			require.NoError(t, err)
 			app := resp.(apigen.CreateOAuthApp201JSONResponse)
 			assert.Equal(t, tt.endpoints, app.Endpoints)
 			assert.Equal(t, tt.pkce == nil, app.Pkce)
+			assert.Equal(t, cmp.Or(valueOf(tt.tokenAuth), apigen.OAuthTokenAuthClientSecretBasic), valueOf(app.TokenAuth))
 		})
 	}
+}
+
+// A change of an oauth2 app's endpoints replaces only the URLs it gives,
+// as the change of any other field does, and an empty URL clears one.
+func TestUpdateOAuth2AppEndpoints(t *testing.T) {
+	f := newConnectionsFixture(t)
+	created := f.createOAuth2App(t, &apigen.OAuthAppEndpoints{
+		AuthorizeUrl: new("https://auth.example.com/authorize"),
+		TokenUrl:     new("https://auth.example.com/token"),
+		RevokeUrl:    new("https://auth.example.com/revoke"),
+	}, testClientSecret)
+
+	resp, err := f.api.UpdateOAuthApp(f.admin(), apigen.UpdateOAuthAppRequestObject{
+		AppId: created.Id,
+		Body: &apigen.UpdateOAuthAppRequest{Endpoints: &apigen.OAuthAppEndpoints{
+			TokenUrl: new("https://auth.example.com/v2/token"), RevokeUrl: new(""),
+		}},
+	})
+	require.NoError(t, expectResponse[apigen.UpdateOAuthApp200JSONResponse](resp, err))
+	assert.Equal(t, &apigen.OAuthAppEndpoints{
+		AuthorizeUrl: new("https://auth.example.com/authorize"),
+		TokenUrl:     new("https://auth.example.com/v2/token"),
+	}, resp.(apigen.UpdateOAuthApp200JSONResponse).Endpoints)
+
+	resp, err = f.api.UpdateOAuthApp(f.admin(), apigen.UpdateOAuthAppRequestObject{
+		AppId: created.Id,
+		Body:  &apigen.UpdateOAuthAppRequest{Endpoints: &apigen.OAuthAppEndpoints{TokenUrl: new("")}},
+	})
+	requireStatus(t, http.StatusBadRequest, expectResponse[apigen.UpdateOAuthApp200JSONResponse](resp, err))
 }
 
 // A client_credentials connection needs admin, an oauth2 app with a secret,
@@ -109,6 +146,22 @@ func TestOAuth2ClientCredentials(t *testing.T) {
 	require.NoError(t, expectResponse[apigen.FetchConnectionToken200JSONResponse](fetched, err))
 	assert.Equal(t, int64(2), f.storedState(t, "work").Generation)
 
+	// New scopes fetch a token for them at once, since the stored one was
+	// granted for the old scopes.
+	patched, err := f.api.UpdateConnection(admin, apigen.UpdateConnectionRequestObject{
+		Name: "work", Params: apigen.UpdateConnectionParams{Workspace: new("ops")},
+		Body: &apigen.UpdateConnectionRequest{Scopes: &[]string{"read", "write"}},
+	})
+	require.NoError(t, expectResponse[apigen.UpdateConnection200JSONResponse](patched, err))
+	assert.Equal(t, int64(3), f.storedState(t, "work").Generation)
+	requests := server.Requests()
+	assert.Equal(t, "read write", requests[len(requests)-1].Scope)
+
+	// A scope outside RFC 6749's characters, such as one with a zero-width
+	// space pasted after it, is refused.
+	_, err = create(admin, "pasted", func(b *apigen.CreateConnectionRequest) { b.Scopes = &[]string{"read\u200b"} })
+	requireStatus(t, http.StatusBadRequest, err)
+
 	refused := f.createOAuth2App(t, &apigen.OAuthAppEndpoints{TokenUrl: new(server.TokenURL())}, "wrong-secret")
 	pending, err := create(admin, "refused", func(b *apigen.CreateConnectionRequest) { b.App = refused.Id })
 	require.NoError(t, err)
@@ -117,12 +170,33 @@ func TestOAuth2ClientCredentials(t *testing.T) {
 	again, err := f.api.FetchConnectionToken(admin, apigen.FetchConnectionTokenRequestObject{Name: "refused", Params: apigen.FetchConnectionTokenParams{Workspace: new("ops")}})
 	requireStatus(t, http.StatusBadGateway, expectResponse[apigen.FetchConnectionToken200JSONResponse](again, err))
 
+	// A connection of another grant reconnects through /authorization, and
+	// its refused fetch writes no audit entry.
+	signIn := f.createOAuth2App(t, endpoints(server.URL), testClientSecret)
+	_, err = create(admin, "user", func(b *apigen.CreateConnectionRequest) { b.App, b.Grant = signIn.Id, nil })
+	require.NoError(t, err)
+	fetches := len(auditActionsOf(f.audit, "connection_token_fetch"))
+	wrong, err := f.api.FetchConnectionToken(admin, apigen.FetchConnectionTokenRequestObject{Name: "user", Params: apigen.FetchConnectionTokenParams{Workspace: new("ops")}})
+	requireStatus(t, http.StatusBadRequest, expectResponse[apigen.FetchConnectionToken200JSONResponse](wrong, err))
+	assert.Len(t, auditActionsOf(f.audit, "connection_token_fetch"), fetches)
+
 	for _, resp := range []any{app, conn, fetched, pending, f.audit.entries} {
 		payload := mustJSON(t, resp)
 		for _, secret := range []string{testClientSecret, "wrong-secret", "at-1", "at-2"} {
 			assert.NotContains(t, payload, secret)
 		}
 	}
+}
+
+// auditActionsOf returns the entries of store whose action is action.
+func auditActionsOf(store *recordingAuditStore, action string) []string {
+	var out []string
+	for _, a := range auditActions(store) {
+		if a == action {
+			out = append(out, a)
+		}
+	}
+	return out
 }
 
 func (f *connectionsFixture) createOAuth2App(t *testing.T, e *apigen.OAuthAppEndpoints, secret string) apigen.OAuthApp {

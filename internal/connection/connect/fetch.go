@@ -91,6 +91,37 @@ func (e *Engine) fetchLocked(ctx context.Context, conn *connection.Connection, l
 	return nil
 }
 
+// Rescope discards the stored access tokens of conn, a client_credentials
+// connection whose scopes changed, since they were granted for the old
+// ones, and fetches a token for the new scopes as Fetch does. It holds the
+// connection's lock throughout, so a fetch or refresh that read the old
+// scopes ends before it, and it increases the generation as it discards,
+// so a refresh that lost the lock drops its result. When the fetch fails,
+// no token is left, and the next token request fetches again.
+func (e *Engine) Rescope(ctx context.Context, conn *connection.Connection) error {
+	if conn.Grant != connection.GrantClientCredentials {
+		return fmt.Errorf("%w: a token fetch for the %s grant", ErrUnsupported, conn.Grant)
+	}
+	lock, err := e.lock(ctx, conn.Key())
+	if err != nil {
+		return fmt.Errorf("connection %q: %w", conn.Name, err)
+	}
+	defer lock.Unlock()
+	ctx = context.WithoutCancel(ctx)
+	_, err = e.store.UpdateTokenState(ctx, conn, func(st *connection.TokenState) error {
+		if err := lock.Held(); err != nil {
+			return err
+		}
+		st.AccessTokens = nil
+		st.Generation++
+		return nil
+	})
+	if err != nil {
+		return fmt.Errorf("connection %q: discard the tokens of the old scopes: %w", conn.Name, err)
+	}
+	return e.fetchLocked(ctx, conn, lock)
+}
+
 // fetchToken asks conn's app for a token of conn's scopes, and returns it
 // with the time of the fetch. Its error holds no secret.
 func (e *Engine) fetchToken(ctx context.Context, conn *connection.Connection) (*oauth2.Token, time.Time, error) {

@@ -9,8 +9,8 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
-	"unicode"
 
 	"github.com/dagucloud/dagu/v2/api/v1"
 	"github.com/dagucloud/dagu/v2/internal/audit"
@@ -116,8 +116,29 @@ func (a *API) CreateConnection(ctx context.Context, request api.CreateConnection
 			return nil, err
 		}
 	}
-	// Workspace deletes and renames hold the write lock while they check
-	// for connections, so none runs between this check and the create.
+	created, err := a.createConnection(ctx, ws, body, grant)
+	if err != nil {
+		return nil, err
+	}
+	a.logAudit(ctx, audit.CategoryConnection, "connection_create", connectionAuditDetails(created))
+	if created.Grant == connection.GrantClientCredentials {
+		// The fetch runs after the workspace lock is released, so a slow
+		// token endpoint holds up no other write. A failed fetch leaves the
+		// connection pending with its error, which the response shows.
+		a.auditTokenFetch(ctx, created, a.connectEngine.Fetch(ctx, created))
+	}
+	resp, err := a.connectionResponse(ctx, created)
+	if err != nil {
+		return nil, err
+	}
+	return api.CreateConnection201JSONResponse(resp), nil
+}
+
+// createConnection stores the connection that body describes in ws.
+// Workspace deletes and renames hold the write lock while they check for
+// connections, so none runs between the workspace check and the create;
+// once created, the connection is what they find.
+func (a *API) createConnection(ctx context.Context, ws string, body *api.CreateConnectionRequest, grant connection.Grant) (*connection.Connection, error) {
 	a.workspaceWikiMu.RLock()
 	defer a.workspaceWikiMu.RUnlock()
 	if err := a.requireWorkspaceExists(ctx, ws); err != nil {
@@ -158,17 +179,7 @@ func (a *API) CreateConnection(ctx context.Context, request api.CreateConnection
 	if err != nil {
 		return nil, connectionWriteError("create connection", err)
 	}
-	a.logAudit(ctx, audit.CategoryConnection, "connection_create", connectionAuditDetails(created))
-	if created.Grant == connection.GrantClientCredentials {
-		// A failed fetch leaves the connection pending with the provider's
-		// error, which the response shows.
-		a.auditTokenFetch(ctx, created, a.connectEngine.Fetch(ctx, created))
-	}
-	resp, err := a.connectionResponse(ctx, created)
-	if err != nil {
-		return nil, err
-	}
-	return api.CreateConnection201JSONResponse(resp), nil
+	return created, nil
 }
 
 // GetConnection returns one connection.
@@ -197,10 +208,12 @@ func (a *API) UpdateConnection(ctx context.Context, request api.UpdateConnection
 	// Both checks run against the record the update replaces, so a change
 	// that lands first, or a connection created again under the name, is
 	// not judged by a stale copy.
+	var rescoped bool
 	updated, err := a.connectionStore.Update(ctx, conn.Key(), func(c *connection.Connection) error {
 		if c.ID != conn.ID {
 			return connection.ErrNotFound
 		}
+		rescoped = c.Grant == connection.GrantClientCredentials && body.Scopes != nil && !slices.Equal(c.Scopes, *body.Scopes)
 		if body.AllowTokenExport != nil && *body.AllowTokenExport != c.AllowTokenExport {
 			if err := a.requireAdmin(ctx); err != nil {
 				return err
@@ -232,6 +245,11 @@ func (a *API) UpdateConnection(ctx context.Context, request api.UpdateConnection
 		return nil, connectionWriteError("update connection", err)
 	}
 	a.logAudit(ctx, audit.CategoryConnection, "connection_update", connectionAuditDetails(updated))
+	if rescoped {
+		// The stored token was granted for the old scopes. A failed fetch
+		// leaves none, so the next token request fetches again.
+		a.auditTokenFetch(ctx, updated, a.connectEngine.Rescope(ctx, updated))
+	}
 	resp, err := a.connectionResponse(ctx, updated)
 	if err != nil {
 		return nil, err
@@ -245,6 +263,9 @@ func (a *API) FetchConnectionToken(ctx context.Context, request api.FetchConnect
 	conn, err := a.getConnection(ctx, request.Name, request.Params.Workspace, auth.Role.CanManageAudit)
 	if err != nil {
 		return nil, err
+	}
+	if conn.Grant != connection.GrantClientCredentials {
+		return nil, badConnectionRequest(fmt.Sprintf("Connection %q uses the %s grant, whose reconnect signs in through /authorization", conn.Name, conn.Grant))
 	}
 	err = a.connectEngine.Fetch(ctx, conn)
 	a.auditTokenFetch(ctx, conn, err)
@@ -562,8 +583,8 @@ func validateConnectionFields(conn *connection.Connection) error {
 		}
 	}
 	for _, scope := range conn.Scopes {
-		if scope == "" || strings.ContainsFunc(scope, unicode.IsSpace) {
-			return badConnectionRequest(fmt.Sprintf("scope %q must be one word, without spaces", scope))
+		if !validScope(scope) {
+			return badConnectionRequest(fmt.Sprintf("scope %q must be one word of printable ASCII, without quotes or backslashes (RFC 6749, section 3.3)", scope))
 		}
 	}
 	for _, svc := range conn.Services {
@@ -577,6 +598,14 @@ func validateConnectionFields(conn *connection.Connection) error {
 		}
 	}
 	return nil
+}
+
+// validScope reports whether s is a scope token of RFC 6749, section 3.3:
+// one or more of %x21, %x23-5B, and %x5D-7E.
+func validScope(s string) bool {
+	return s != "" && !strings.ContainsFunc(s, func(r rune) bool {
+		return r < 0x21 || r > 0x7e || r == '"' || r == '\\'
+	})
 }
 
 // validBoundHost reports whether entry is a hostname or host:port, with no
