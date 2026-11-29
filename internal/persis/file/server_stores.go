@@ -5,7 +5,10 @@ package file
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"io/fs"
+	"os"
 	"sync"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
@@ -182,6 +185,17 @@ func (s *ServerStores) AuditStore(retentionDays int, opts ...fileaudit.Option) (
 // directory.
 func (s *ServerStores) CalendarStore(opts ...filecalendar.Option) (*filecalendar.Store, error) {
 	return filecalendar.New(s.cfg.Paths.CalendarsDir, opts...)
+}
+
+// StoredConnectionStore opens the connection store when its connections
+// directory exists, and returns nil, creating nothing, when it does not.
+func (s *ServerStores) StoredConnectionStore() (connection.Store, error) {
+	if col, ok := s.backend.Collection(persis.CollectionConnections).(*Collection); ok {
+		if _, err := os.Stat(col.dir); errors.Is(err, fs.ErrNotExist) {
+			return nil, nil
+		}
+	}
+	return s.ConnectionStore()
 }
 
 // ConnectionStore opens the store of OAuth apps, connections, their token

@@ -695,6 +695,9 @@ func NewServer(setup ServerConfig, opts ...ServerOption) (*Server, error) {
 			apiv1.WithConnectionStatusRecorder(stores.RecordConnectionStatus),
 		)
 	}
+	if stores.StoredConnections != nil {
+		apiOpts = append(apiOpts, apiv1.WithStoredConnections(stores.StoredConnections))
+	}
 	if stores.Profile != nil {
 		apiOpts = append(apiOpts, apiv1.WithProfileStore(stores.Profile))
 	}

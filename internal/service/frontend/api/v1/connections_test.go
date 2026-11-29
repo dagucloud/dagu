@@ -365,6 +365,46 @@ func TestWorkspaceWithConnections(t *testing.T) {
 	require.NoError(t, expectResponse[apigen.DeleteWorkspace204Response](delResp, err))
 }
 
+// While connections are off, the API has no connection store, yet a
+// workspace that owns connections an earlier run stored still cannot be
+// deleted or renamed. Without stored connections, deleting a workspace
+// creates no connection directory.
+func TestWorkspaceWithStoredConnections(t *testing.T) {
+	f := newConnectionsFixture(t)
+	admin := f.admin()
+	app := f.createApp(t, admin)
+	f.createConnection(t, admin, "ops", "work", app.Id)
+
+	off := func(dataDir string) (*apiv1.API, workspace.Store) {
+		cfg := &config.Config{Paths: config.PathsConfig{DataDir: dataDir, WorkspacesDir: filepath.Join(dataDir, "workspaces")}}
+		stores := persisfile.NewServerStores(cfg)
+		workspaces, err := stores.WorkspaceStore()
+		require.NoError(t, err)
+		return apiv1.New(nil, nil, nil, nil, runtime.Manager{}, cfg, nil, nil, prometheus.NewRegistry(), nil,
+			apiv1.WithWorkspaceStore(workspaces),
+			apiv1.WithStoredConnections(stores.StoredConnectionStore),
+		), workspaces
+	}
+
+	stored, _ := off(f.dataDir)
+	ws, err := f.workspaces.GetByName(t.Context(), "ops")
+	require.NoError(t, err)
+	rename := "ops2"
+	updResp, err := stored.UpdateWorkspace(admin, apigen.UpdateWorkspaceRequestObject{WorkspaceId: ws.ID, Body: &apigen.UpdateWorkspaceJSONRequestBody{Name: &rename}})
+	requireStatus(t, http.StatusConflict, expectResponse[apigen.UpdateWorkspace200JSONResponse](updResp, err))
+	delResp, err := stored.DeleteWorkspace(admin, apigen.DeleteWorkspaceRequestObject{WorkspaceId: ws.ID})
+	requireStatus(t, http.StatusConflict, expectResponse[apigen.DeleteWorkspace204Response](delResp, err))
+
+	dataDir := t.TempDir()
+	fresh, workspaces := off(dataDir)
+	require.NoError(t, workspaces.Create(t.Context(), workspace.NewWorkspace("dev", "")))
+	dev, err := workspaces.GetByName(t.Context(), "dev")
+	require.NoError(t, err)
+	delResp, err = fresh.DeleteWorkspace(admin, apigen.DeleteWorkspaceRequestObject{WorkspaceId: dev.ID})
+	require.NoError(t, expectResponse[apigen.DeleteWorkspace204Response](delResp, err))
+	assert.NoDirExists(t, filepath.Join(dataDir, "connections"))
+}
+
 // A connection request is refused when no run could use the connection or
 // the store would hold a host it must not: a workspace name with uppercase
 // letters, a workspace that does not exist and whose later namesake would

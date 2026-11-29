@@ -265,10 +265,17 @@ func (a *API) AuditRevocation(ctx context.Context, r connect.Revocation) {
 // owns connections. Either would orphan them, and a workspace created later
 // under the old name would inherit them.
 func (a *API) requireNoConnections(ctx context.Context, workspaceName string) error {
-	if a.connectionStore == nil {
+	store := a.connectionStore
+	if store == nil && a.storedConnections != nil {
+		var err error
+		if store, err = a.storedConnections(); err != nil {
+			return fmt.Errorf("failed to open the stored connections: %w", err)
+		}
+	}
+	if store == nil {
 		return nil
 	}
-	conns, err := a.connectionStore.List(ctx, workspaceName)
+	conns, err := store.List(ctx, workspaceName)
 	if err != nil {
 		return fmt.Errorf("failed to list the workspace's connections: %w", err)
 	}
