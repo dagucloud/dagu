@@ -30337,7 +30337,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Name already exists or conflicts with Wiki pages */
+            /** @description Name already exists, conflicts with a Wiki page, or both names have a Wiki folder */
             409: {
                 headers: {
                     [name: string]: unknown;
