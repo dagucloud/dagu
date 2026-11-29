@@ -311,7 +311,7 @@ func (s *claimReleaseStore) ListBoundPending(context.Context, time.Time) ([]*dis
 	return nil, nil
 }
 
-func (s *claimReleaseStore) ExpirePending(context.Context, string, string, time.Time) (bool, error) {
+func (s *claimReleaseStore) ExpirePending(context.Context, string, string, time.Time, time.Time) (bool, error) {
 	return false, nil
 }
 
@@ -377,7 +377,7 @@ func (s *pollingDispatchStore) ListBoundPending(context.Context, time.Time) ([]*
 	return nil, nil
 }
 
-func (s *pollingDispatchStore) ExpirePending(context.Context, string, string, time.Time) (bool, error) {
+func (s *pollingDispatchStore) ExpirePending(context.Context, string, string, time.Time, time.Time) (bool, error) {
 	return false, nil
 }
 

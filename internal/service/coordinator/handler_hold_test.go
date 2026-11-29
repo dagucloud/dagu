@@ -579,6 +579,8 @@ func TestBoundDispatchGraceCountsFromEnqueue(t *testing.T) {
 	require.NoError(t, f.heartbeats.Upsert(t.Context(), dispatch.WorkerHeartbeatRecord{
 		WorkerID: "tokyo-gw", LastHeartbeatAt: time.Now().Add(-time.Hour).UnixMilli(),
 	}))
+	// Past the start guard, so only the enqueue cutoff keeps the run.
+	f.h.startedAt = time.Now().Add(-2 * holdWait)
 
 	f.h.expireGoneWorkerDispatches(t.Context(), time.Now().Add(10*time.Second))
 	assert.Equal(t, ir.NotStarted, f.status(t, "run-new").Status)
@@ -622,7 +624,7 @@ func TestBoundDispatchExpiredTaskFailedByHeldPass(t *testing.T) {
 	tasks, err := f.dispatches.ListBoundPending(t.Context(), now)
 	require.NoError(t, err)
 	require.Len(t, tasks, 1)
-	expired, err := f.dispatches.ExpirePending(t.Context(), tasks[0].AttemptKey, "worker node is gone", now)
+	expired, err := f.dispatches.ExpirePending(t.Context(), tasks[0].AttemptKey, "worker node is gone", now, now)
 	require.NoError(t, err)
 	require.True(t, expired)
 	assert.Equal(t, ir.NotStarted, f.status(t, "run-crash").Status)

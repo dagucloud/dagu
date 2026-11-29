@@ -43,7 +43,8 @@ func (h *Handler) expireGoneWorkerDispatches(ctx context.Context, now time.Time)
 	if grace <= 0 || now.Sub(h.startedAt) < grace {
 		return
 	}
-	tasks, err := h.dispatchTaskStore.ListBoundPending(ctx, now.Add(-grace))
+	cutoff := now.Add(-grace)
+	tasks, err := h.dispatchTaskStore.ListBoundPending(ctx, cutoff)
 	if err != nil {
 		logger.Warn(ctx, "Failed to list pending dispatches bound to a worker node", tag.Error(err))
 		return
@@ -58,7 +59,7 @@ func (h *Handler) expireGoneWorkerDispatches(ctx context.Context, now time.Time)
 		if !gone {
 			continue
 		}
-		expired, err := h.dispatchTaskStore.ExpirePending(context.WithoutCancel(ctx), task.AttemptKey, reason, now)
+		expired, err := h.dispatchTaskStore.ExpirePending(context.WithoutCancel(ctx), task.AttemptKey, reason, cutoff, now)
 		if err != nil {
 			logger.Warn(ctx, "Failed to expire a dispatch bound to a gone worker",
 				tag.WorkerID(task.BoundNode), tag.RunID(task.DAGRunID), tag.Error(err))

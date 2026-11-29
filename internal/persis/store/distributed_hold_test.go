@@ -193,7 +193,7 @@ func TestDispatchTaskStore_ExpirePending(t *testing.T) {
 	now := time.Now()
 
 	require.NoError(t, s.Enqueue(ctx, boundTask("gone")))
-	expired, err := s.ExpirePending(ctx, "key-gone", "worker node is offline", now)
+	expired, err := s.ExpirePending(ctx, "key-gone", "worker node is offline", now, now)
 	require.NoError(t, err)
 	assert.True(t, expired)
 
@@ -210,7 +210,7 @@ func TestDispatchTaskStore_ExpirePending(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, bound, "an expired task is no longer a bound wait")
 
-	expired, err = s.ExpirePending(ctx, "key-gone", "again", now)
+	expired, err = s.ExpirePending(ctx, "key-gone", "again", now, now)
 	require.NoError(t, err)
 	assert.True(t, expired)
 	listed, err = s.ListExpiredHeld(ctx, now)
@@ -235,7 +235,51 @@ func TestDispatchTaskStore_ExpirePendingLosesToClaim(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, claimed)
 
-	expired, err := s.ExpirePending(ctx, "key-taken", "gone", time.Now())
+	expired, err := s.ExpirePending(ctx, "key-taken", "gone", time.Now(), time.Now())
 	require.NoError(t, err)
 	assert.False(t, expired)
+}
+
+// A task enqueued at or after the cutoff, as one requeued after a lapsed
+// claim, has not waited the grace and is not expired; an empty reason is
+// refused.
+func TestDispatchTaskStore_ExpirePendingAfterCutoff(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	s := heldStore(t, time.Hour)
+	cutoff := time.Now().Add(-time.Minute)
+
+	require.NoError(t, s.Enqueue(ctx, boundTask("fresh")))
+	expired, err := s.ExpirePending(ctx, "key-fresh", "gone", cutoff, time.Now())
+	require.NoError(t, err)
+	assert.False(t, expired)
+
+	_, err = s.ExpirePending(ctx, "key-fresh", "", time.Now().Add(time.Minute), time.Now())
+	require.Error(t, err)
+
+	claimed, err := s.ClaimNext(ctx, dispatch.DispatchTaskClaim{WorkerID: "node-a", PollerID: "p"})
+	require.NoError(t, err)
+	assert.NotNil(t, claimed, "a task left alone stays claimable")
+}
+
+// An expired task is refused by a claim whose clock is behind the expiry,
+// since the expiry does not depend on clocks.
+func TestDispatchTaskStore_ExpiredRefusedOnEarlierClock(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	s := heldStore(t, time.Hour)
+	now := time.Now()
+
+	require.NoError(t, s.Enqueue(ctx, boundTask("skew")))
+	expired, err := s.ExpirePending(ctx, "key-skew", "gone", now.Add(time.Minute), now.Add(time.Minute))
+	require.NoError(t, err)
+	require.True(t, expired)
+
+	claimed, err := s.ClaimNext(ctx, dispatch.DispatchTaskClaim{WorkerID: "node-a", PollerID: "p"})
+	require.NoError(t, err)
+	assert.Nil(t, claimed)
+
+	listed, err := s.ListExpiredHeld(ctx, now)
+	require.NoError(t, err)
+	require.Len(t, listed, 1, "an expired task is listed before its HoldUntil")
 }

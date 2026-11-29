@@ -1899,7 +1899,7 @@ func (s *failingDispatchTaskStore) ListBoundPending(context.Context, time.Time) 
 	return nil, nil
 }
 
-func (s *failingDispatchTaskStore) ExpirePending(context.Context, string, string, time.Time) (bool, error) {
+func (s *failingDispatchTaskStore) ExpirePending(context.Context, string, string, time.Time, time.Time) (bool, error) {
 	return false, nil
 }
 

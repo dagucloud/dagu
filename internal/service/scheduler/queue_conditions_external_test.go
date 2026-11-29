@@ -1549,7 +1549,7 @@ func (s *queueConditionDispatchTaskStore) ListBoundPending(context.Context, time
 	return nil, nil
 }
 
-func (s *queueConditionDispatchTaskStore) ExpirePending(context.Context, string, string, time.Time) (bool, error) {
+func (s *queueConditionDispatchTaskStore) ExpirePending(context.Context, string, string, time.Time, time.Time) (bool, error) {
 	return false, nil
 }
 

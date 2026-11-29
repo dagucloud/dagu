@@ -130,12 +130,13 @@ type DispatchTaskStore interface {
 	// ListBoundPending returns the pending tasks bound to a worker node,
 	// held ones aside, enqueued before cutoff.
 	ListBoundPending(ctx context.Context, cutoff time.Time) ([]*DispatchTask, error)
-	// ExpirePending ends the wait of the pending task of an attempt at now:
-	// the task becomes unclaimable and ListExpiredHeld returns it, with
-	// reason as its ExpiredReason. It reports false when no pending task of
-	// the attempt remains to expire, as when a worker claimed it first, and
-	// is repeatable for a task already expired.
-	ExpirePending(ctx context.Context, attemptKey, reason string, now time.Time) (bool, error)
+	// ExpirePending ends the wait of the pending task of an attempt, enqueued
+	// before cutoff, at now: the task becomes unclaimable and ListExpiredHeld
+	// returns it, with reason, which must not be empty, as its ExpiredReason.
+	// It reports false when no such task remains to expire, as when a worker
+	// claimed it first or it was requeued at or after cutoff, and is
+	// repeatable for a task already expired.
+	ExpirePending(ctx context.Context, attemptKey, reason string, cutoff, now time.Time) (bool, error)
 	// DeletePending removes the pending task of an attempt, if any. A task
 	// already claimed is left alone.
 	DeletePending(ctx context.Context, attemptKey string) error

@@ -1365,7 +1365,7 @@ func (m *mockDispatchTaskStore) ListBoundPending(context.Context, time.Time) ([]
 	return nil, nil
 }
 
-func (m *mockDispatchTaskStore) ExpirePending(context.Context, string, string, time.Time) (bool, error) {
+func (m *mockDispatchTaskStore) ExpirePending(context.Context, string, string, time.Time, time.Time) (bool, error) {
 	return false, nil
 }
 
