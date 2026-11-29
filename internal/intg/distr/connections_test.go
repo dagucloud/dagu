@@ -63,7 +63,7 @@ func TestConnections_CheckedOnWorker(t *testing.T) {
 	}{
 		{name: "Missing"},
 		{name: "Present", create: true, wantStarted: true, wantError: `connection "work-google": the connection was never connected`},
-		{name: "Off", off: true, create: true, wantError: `connection "work-google": connections are not enabled`},
+		{name: "Off", off: true, create: true, wantError: `connection "work-google": connections are not enabled on the coordinator`},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

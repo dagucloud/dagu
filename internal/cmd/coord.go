@@ -256,7 +256,15 @@ func newCoordinator(
 		return nil, nil, fmt.Errorf("failed to create listener on %s: %w", addr, err)
 	}
 
-	connections, tokens := coordinatorConnections(ctx)
+	// While connections are off, the coordinator opens no connection store,
+	// which would create its directories, and refuses every token request.
+	var (
+		connections connection.Store
+		tokens      broker.Source
+	)
+	if cfg.ConnectionsEnabled {
+		connections, tokens = coordinatorConnections(ctx)
+	}
 	// Create the handler with DAG-run status persistence and streamed log storage.
 	handler := coordinator.NewHandler(coordinator.HandlerConfig{
 		DAGRunRepository:          persistence.DAGRunRepository,

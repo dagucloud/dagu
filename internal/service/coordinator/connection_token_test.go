@@ -247,7 +247,7 @@ func TestResolveConnectionTokenDisabled(t *testing.T) {
 			WorkerId: "worker-1", AttemptKey: run.attemptKey, AttemptId: run.attemptID, Connection: "work", CheckOnly: checkOnly,
 		})
 		assert.Equal(t, codes.PermissionDenied, status.Code(err))
-		assert.ErrorContains(t, err, `connection "work": connections are not enabled`)
+		assert.ErrorContains(t, err, `connection "work": connections are not enabled on the coordinator; set experimental_connections: true on it`)
 	}
 }
 
