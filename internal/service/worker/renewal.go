@@ -7,6 +7,7 @@ import (
 	"context"
 	"crypto/tls"
 	"crypto/x509"
+	"fmt"
 	"log/slog"
 	"time"
 
@@ -91,8 +92,8 @@ func (m *Membership) keepRenewed(ctx context.Context) {
 
 // renewIfDue renews the worker certificate when it is due, with the first
 // coordinator in worker.coordinators that renews it. It returns a refusal as
-// revoked at once, and otherwise the last coordinator's error when none
-// renewed it.
+// revoked at once, the error of keeping a renewed certificate, and otherwise
+// the last coordinator's error when none renewed it.
 func (m *Membership) renewIfDue(ctx context.Context) error {
 	cred := m.currentCredential()
 	if cred == nil || cred.removed || !renewalDue(cred.cert.Leaf, time.Now()) {
@@ -102,8 +103,7 @@ func (m *Membership) renewIfDue(ctx context.Context) error {
 	for _, address := range m.cfg.Worker.Coordinators {
 		cert, err := m.opts.renew(ctx, m.config, address)
 		if err == nil {
-			m.keepRenewal(ctx, cert)
-			return nil
+			return m.keepRenewal(ctx, cert)
 		}
 		if coordinator.IsWorkerRemoved(err) || ctx.Err() != nil {
 			return err
@@ -114,24 +114,23 @@ func (m *Membership) renewIfDue(ctx context.Context) error {
 	return last
 }
 
-// keepRenewal makes the worker present renewal, the renewed certificate for
-// its key, on every later connection, and keeps it when the worker keeps its
-// credential. A credential that a refusal as revoked marked meanwhile stays
-// as it is.
-func (m *Membership) keepRenewal(ctx context.Context, renewal tls.Certificate) {
+// keepRenewal keeps renewal, the renewed certificate for its key, when the
+// worker keeps its credential, and then makes the worker present it on every
+// later connection. A renewal it cannot keep leaves the current certificate
+// in use, so a later attempt keeps the next one. A credential that a refusal
+// as revoked marked meanwhile stays as it is.
+func (m *Membership) keepRenewal(ctx context.Context, renewal tls.Certificate) error {
 	m.credMu.Lock()
 	defer m.credMu.Unlock()
 	if m.cred == nil || m.cred.removed {
-		return
+		return nil
 	}
 	cert := tls.Certificate{Certificate: renewal.Certificate, PrivateKey: m.cred.cert.PrivateKey, Leaf: renewal.Leaf}
 	renewed := *m.cred
 	renewed.cert = cert
 	if m.lock != nil {
-		// The certificate it replaces is still valid, so a restart that
-		// finds it renews it again.
 		if err := m.store.save(&renewed); err != nil {
-			logger.Warn(ctx, "Failed to keep the renewed worker certificate", slog.String("reason", reason(err)))
+			return fmt.Errorf("keep the renewed certificate: %s", reason(err))
 		}
 	}
 	m.cred = &renewed
@@ -140,6 +139,7 @@ func (m *Membership) keepRenewal(ctx context.Context, renewal tls.Certificate) {
 		slog.String("certificate-id", cert.Leaf.Subject.CommonName),
 		slog.Time("expires-at", cert.Leaf.NotAfter),
 	)
+	return nil
 }
 
 // currentCredential returns the credential the worker uses, nil until it

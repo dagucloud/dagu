@@ -12,6 +12,9 @@ import (
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"math/big"
+	"os"
+	"path/filepath"
+	"runtime"
 	"sync"
 	"testing"
 	"time"
@@ -30,11 +33,13 @@ const certLifetime = 90 * 24 * time.Hour
 // fakeRenew renews the certificate that enroll enrolled, signing its key
 // again with ca for 90 days, unless errs holds an error for the address. It
 // records the addresses it is called for, and the last certificate it issued.
+// With hold set, it renews once hold is closed.
 type fakeRenew struct {
 	ca     testCA
 	enroll *fakeEnroll
 	errs   map[string]error
 	called chan struct{}
+	hold   chan struct{}
 
 	mu     sync.Mutex
 	calls  []string
@@ -47,6 +52,9 @@ func newFakeRenew(ca testCA, enroll *fakeEnroll, errs map[string]error) *fakeRen
 
 func (f *fakeRenew) renew(_ context.Context, _ *coordinator.Config, address string) (tls.Certificate, error) {
 	defer func() { f.called <- struct{}{} }()
+	if f.hold != nil {
+		<-f.hold
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.calls = append(f.calls, address)
@@ -189,6 +197,35 @@ func TestMembershipRenews(t *testing.T) {
 			assert.Equal(t, want, m.cred.cert.Certificate[0])
 		})
 	}
+}
+
+// A renewal that the worker cannot keep in its data directory leaves the
+// current certificate in use, so a later attempt renews again (Spec 108
+// §Renewal).
+func TestMembershipRenewalNotKept(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("needs a rename onto a directory to fail")
+	}
+	ca := newTestCA(t)
+	fake := enrolling(ca)
+	renew := newFakeRenew(ca, fake, nil)
+	renew.hold = make(chan struct{})
+	dataDir := t.TempDir()
+	m, err := openWith(t, workerConfig(dataDir, ca.invite(t)), fake, renew.renew)
+	require.NoError(t, err)
+	require.NoError(t, connect(t.Context(), t, m))
+	enrolled := m.currentCredential().cert.Certificate[0]
+
+	// A directory in place of the credential file fails the save.
+	path := credentialPath(dataDir)
+	require.NoError(t, os.Remove(path))
+	require.NoError(t, os.MkdirAll(filepath.Join(path, "blocked"), 0o700))
+	close(renew.hold)
+	renew.wait(t, 1)
+	require.NoError(t, m.Close())
+
+	assert.NotNil(t, renew.issued, "the coordinator renewed it")
+	assert.Equal(t, enrolled, m.cred.cert.Certificate[0])
 }
 
 // A refusal of the renewal as revoked is handled as on any other call: the
