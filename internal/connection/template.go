@@ -17,8 +17,10 @@ type Template struct {
 }
 
 // templateConnection stands for the connection's name in a template's
-// spec. Spec replaces it only after the name passes ValidateName, so the
-// name cannot change the YAML's structure.
+// spec, inside double quotes, so a name such as 123 or true stays a
+// string. Spec replaces it only after the name passes ValidateName, whose
+// names hold no quote or backslash, so a name cannot change the YAML's
+// structure.
 const templateConnection = "<connection>"
 
 // templates work with a connection of any provider.
@@ -45,7 +47,7 @@ steps:
   - id: call
     action: mcp.call
     with:
-      connection: <connection>
+      connection: "<connection>"
       url: ${params.URL}
       tool: ${params.TOOL}
       arguments: ${params.ARGUMENTS}
@@ -60,7 +62,7 @@ func Templates() []Template {
 
 // Spec returns t's DAG YAML, which names the connection name. It fails
 // with ErrInvalid when name is not a valid connection name.
-func (t *Template) Spec(name string) (string, error) {
+func (t Template) Spec(name string) (string, error) {
 	if err := ValidateName(name); err != nil {
 		return "", err
 	}

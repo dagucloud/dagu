@@ -47,7 +47,7 @@ func TestExampleStarterNamesConnection(t *testing.T) {
 
 	result := dagu.Run("example", id, "--connection", "ops-api")
 	result.ExpectExitCode(0)
-	require.Contains(t, result.Stdout(), "connection: ops-api")
+	require.Contains(t, result.Stdout(), `connection: "ops-api"`)
 
 	dagu.Run("example", id, "--connection", "Ops API").ExpectNonZeroExitCode()
 	dagu.Run("example", "1", "--connection", "ops-api").ExpectNonZeroExitCode()

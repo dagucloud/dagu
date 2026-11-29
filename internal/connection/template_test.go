@@ -17,21 +17,24 @@ import (
 )
 
 // Each template loads as a valid DAG that declares only the given
-// connection.
+// connection, also for valid names that YAML would read as a number, a
+// boolean, or null.
 func TestTemplatesLoad(t *testing.T) {
 	t.Parallel()
 	templates := connection.Templates()
 	require.NotEmpty(t, templates)
 	for _, tmpl := range templates {
-		t.Run(tmpl.ID, func(t *testing.T) {
-			t.Parallel()
-			yaml, err := tmpl.Spec("work")
-			require.NoError(t, err)
-			dag, err := spec.LoadYAML(context.Background(), []byte(yaml), spec.WithoutEval(), spec.WithName(tmpl.ID))
-			require.NoError(t, err)
-			require.NoError(t, dag.Validate())
-			assert.Equal(t, []ir.ConnectionRef{{Name: "work"}}, dag.Connections)
-		})
+		for _, name := range []string{"work", "123", "true", "null", "0x1f", "0o17"} {
+			t.Run(tmpl.ID+"/"+name, func(t *testing.T) {
+				t.Parallel()
+				yaml, err := tmpl.Spec(name)
+				require.NoError(t, err)
+				dag, err := spec.LoadYAML(context.Background(), []byte(yaml), spec.WithoutEval(), spec.WithName(tmpl.ID))
+				require.NoError(t, err)
+				require.NoError(t, dag.Validate())
+				assert.Equal(t, []ir.ConnectionRef{{Name: name}}, dag.Connections)
+			})
+		}
 	}
 }
 

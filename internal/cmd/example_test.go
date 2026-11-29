@@ -81,14 +81,16 @@ func TestExampleCommand(t *testing.T) {
 		last := fmt.Sprintf("%d", cmd.ExampleCount())
 		out, err = runExampleCmd("example", last)
 		require.NoError(t, err)
-		assert.Contains(t, out, "connection: work")
+		assert.Contains(t, out, `connection: "work"`)
 		out, err = runExampleCmd("example", last, "--connection", "ops-mail")
 		require.NoError(t, err)
-		assert.Contains(t, out, "connection: ops-mail")
+		assert.Contains(t, out, `connection: "ops-mail"`)
 
 		_, err = runExampleCmd("example", last, "--connection", "Ops Mail")
 		require.Error(t, err)
 		_, err = runExampleCmd("example", "1", "--connection", "ops-mail")
 		require.ErrorContains(t, err, "connection-* examples")
+		_, err = runExampleCmd("example", "--connection", "ops-mail")
+		require.ErrorContains(t, err, "connection-* example")
 	})
 }

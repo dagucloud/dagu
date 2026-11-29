@@ -425,7 +425,7 @@ func TestListConnectionTemplates(t *testing.T) {
 	templates := resp.(apigen.ListConnectionTemplates200JSONResponse).Templates
 	require.NotEmpty(t, templates)
 	for _, tmpl := range templates {
-		assert.Contains(t, tmpl.Spec, "connection: work\n", tmpl.Id)
+		assert.Contains(t, tmpl.Spec, `connection: "work"`, tmpl.Id)
 	}
 
 	_, err = list("Work Google")

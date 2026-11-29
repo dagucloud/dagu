@@ -570,7 +570,7 @@ are starter DAGs for a connection; --connection fills in its name.`,
 		Example: `  dagu example      List all available examples
   dagu example 1    Show the parallel-steps example
   dagu example 7    Show the http-requests example
-  dagu example 16 --connection work`,
+  dagu example ` + strconv.Itoa(len(examples)+1) + ` --connection work`,
 		ValidArgs: func() []string {
 			list := exampleList()
 			args := make([]string, len(list))
@@ -590,6 +590,9 @@ func runExample(cmd *cobra.Command, args []string) error {
 	w := cmd.OutOrStdout()
 
 	if len(args) == 0 {
+		if cmd.Flags().Changed(exampleConnectionFlag) {
+			return errors.New("--connection needs the ID of a connection-* example")
+		}
 		return listExamples(cmd)
 	}
 
