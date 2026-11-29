@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	nethttp "net/http"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -25,20 +26,30 @@ import (
 	"github.com/go-viper/mapstructure/v2"
 )
 
+const executorType = "http"
+
+// maxRedirects is the number of redirects a request follows.
+const maxRedirects = 10
+
 var (
-	_ executor.Executor  = (*http)(nil)
-	_ executor.ExitCoder = (*http)(nil)
+	_ executor.Executor          = (*http)(nil)
+	_ executor.ExitCoder         = (*http)(nil)
+	_ executor.SecretMaskerAware = (*http)(nil)
 )
 
 type http struct {
 	stdout    io.Writer
 	stderr    io.Writer
+	client    *resty.Client
 	req       *resty.Request
 	reqCancel context.CancelFunc
 	url       string
 	method    string
 	cfg       *httpConfig
 	exitCode  int
+	// maskSecrets masks a token in the step's logs from the moment the
+	// step takes it; nil outside a step.
+	maskSecrets func(...string)
 }
 
 type httpConfig struct {
@@ -60,6 +71,9 @@ type httpConfig struct {
 	// to the step exit code. An exact code wins over a class. A status mapped
 	// to 0 is a success; an unmapped one exits 1.
 	StatusExitCodes map[string]int `json:"status_exit_codes,omitzero" mapstructure:"status_exit_codes"`
+	// Connection names the connection whose token the request carries in
+	// place of an Authorization header.
+	Connection string `json:"connection" mapstructure:"connection"`
 }
 
 // httpJSONResult is the stdout of format: json. A silent success leaves
@@ -77,6 +91,10 @@ func newHTTP(ctx context.Context, step ir.Step) (executor.Executor, error) {
 		if err := decodeHTTPConfigFromString(ctx, step.Script, &reqCfg); err != nil {
 			return nil, err
 		}
+		// A run declares only the connections that with names.
+		if reqCfg.Connection != "" {
+			return nil, errors.New("http executor: connection must be set in with")
+		}
 	} else if step.ExecutorConfig.Config != nil {
 		if err := decodeHTTPConfig(
 			step.ExecutorConfig.Config, &reqCfg,
@@ -85,6 +103,9 @@ func newHTTP(ctx context.Context, step ir.Step) (executor.Executor, error) {
 		}
 	}
 	if err := validateStatusExitCodes(reqCfg.StatusExitCodes); err != nil {
+		return nil, err
+	}
+	if err := reqCfg.checkConnection(); err != nil {
 		return nil, err
 	}
 
@@ -166,6 +187,7 @@ func newHTTP(ctx context.Context, step ir.Step) (executor.Executor, error) {
 	return &http{
 		stdout:    os.Stdout,
 		stderr:    os.Stderr,
+		client:    client,
 		req:       req,
 		reqCancel: cancel,
 		method:    method,
@@ -182,6 +204,10 @@ func (e *http) SetStdout(out io.Writer) {
 
 func (e *http) SetStderr(out io.Writer) {
 	e.stderr = out
+}
+
+func (e *http) SetSecretMasker(mask func(...string)) {
+	e.maskSecrets = mask
 }
 
 func (e *http) Kill(_ os.Signal) error {
@@ -315,8 +341,8 @@ func (e *http) hasFileOutput() bool {
 	return e.cfg.Output != ""
 }
 
-func (e *http) Run(_ context.Context) error {
-	rsp, err := e.req.Execute(strings.ToUpper(e.method), e.url)
+func (e *http) Run(ctx context.Context) error {
+	rsp, err := e.send(ctx)
 	if err != nil {
 		return err
 	}
@@ -347,6 +373,33 @@ func (e *http) Run(_ context.Context) error {
 		return e.statusError(resCode)
 	}
 	return nil
+}
+
+// send sends the request. Through a connection, a request whose token the
+// server refused with HTTP 401 is sent once more with the token the source
+// returns (Spec 107 §Rejected Tokens).
+func (e *http) send(ctx context.Context) (*resty.Response, error) {
+	method := strings.ToUpper(e.method)
+	if e.cfg.Connection == "" {
+		return e.req.Execute(method, e.url)
+	}
+	auth, err := newConnectionAuth(ctx, e.cfg.Connection, e.url, e.client.GetClient().Transport, e.maskSecrets)
+	if err != nil {
+		return nil, fmt.Errorf("http.request: %w", err)
+	}
+	e.client.SetTransport(auth)
+	e.client.SetRedirectPolicy(resty.FlexibleRedirectPolicy(maxRedirects), resty.RedirectPolicyFunc(auth.checkRedirect))
+	rsp, err := e.req.Execute(method, e.url)
+	if err != nil || rsp.StatusCode() != nethttp.StatusUnauthorized {
+		return rsp, err
+	}
+	if body := rsp.RawBody(); body != nil {
+		_ = body.Close()
+	}
+	if err := auth.renew(ctx); err != nil {
+		return nil, fmt.Errorf("http.request: %w", err)
+	}
+	return e.req.Execute(method, e.url)
 }
 
 // succeeded reports whether rsp has a 2xx status or one that status_exit_codes
@@ -502,9 +555,10 @@ func splitMethodURL(cmdWithArgs string) (string, string) {
 }
 
 func init() {
-	executor.RegisterExecutor("http", newHTTP, nil, registry.ExecutorCapabilities{
+	executor.RegisterExecutor(executorType, newHTTP, validateStep, registry.ExecutorCapabilities{
 		Command:    true,
 		Script:     true,
 		PathInputs: []string{"output", "files"},
+		Connection: stepConnection,
 	})
 }

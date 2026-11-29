@@ -4276,12 +4276,27 @@
           "then": {
             "not": { "required": ["body"] }
           }
+        },
+        {
+          "$comment": "Debug output and a skipped certificate check would expose the connection's token; the executor also rejects an Authorization header beside connection.",
+          "if": { "required": ["connection"] },
+          "then": {
+            "properties": {
+              "debug": { "not": { "const": true } },
+              "skip_tls_verify": { "not": { "const": true } }
+            }
+          }
         }
       ],
       "properties": {
         "method": {
           "type": "string",
           "description": "HTTP method for action: http.request."
+        },
+        "connection": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Name of the connection whose token the request carries, only over HTTPS to the connection's bound hosts. A literal name. Cannot be combined with debug: true, skip_tls_verify: true, or an Authorization header."
         },
         "url": {
           "type": "string",
