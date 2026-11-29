@@ -189,8 +189,8 @@ func (r *recorder) Record(ctx context.Context, s Sample) error {
 	}
 	// The raw line of a run longer than the raw retention leaves with the hour
 	// of its start, so the end of the newest sample has its own file.
-	if r.opts.RunHistory && (err == nil || errors.Is(err, errCloseAfterWrite)) {
-		err = errors.Join(err, r.st.writeEnd(r.lastEnd, r.gapAfter))
+	if r.opts.RunHistory && err == nil {
+		err = r.st.writeEnd(r.lastEnd, r.gapAfter)
 	}
 	if r.up != nil {
 		err = errors.Join(err, r.up.add(start, end, s.ActiveGap.Milliseconds(), r.now().UnixMilli()))
@@ -228,12 +228,11 @@ func (r *recorder) writeRaw() error {
 	if len(r.buf) == 0 {
 		return nil
 	}
-	err := r.st.appendTo(TierRaw, r.rawPath, r.buf)
-	if err != nil && !errors.Is(err, errCloseAfterWrite) {
+	if err := r.st.appendTo(TierRaw, r.rawPath, r.buf); err != nil {
 		return err
 	}
 	r.buf = r.buf[:0]
-	return err
+	return nil
 }
 
 // closeMinute writes the open minute and rolls up the buckets that ended before

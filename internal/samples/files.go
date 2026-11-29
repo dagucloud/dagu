@@ -147,16 +147,15 @@ func (s *store) listRange(t Tier, lo, hi int64) []fileInfo {
 	return slices.DeleteFunc(all, func(f fileInfo) bool { return f.end <= lo || f.start >= hi })
 }
 
-// errCloseAfterWrite marks an append whose bytes reached the file and whose
-// close then failed. The caller does not write the bytes again.
-var errCloseAfterWrite = errors.New("samples: close failed after the write")
-
 // appender appends to one file. The file opens when the first write comes.
 type appender struct {
 	path string
 	f    *os.File
-	// unsynced is set when a write closed the file before a sync.
+	// unsynced is set when a write closed the file before a sync. closeErr
+	// keeps the error of that close for the next sync or close, as the
+	// write-back error of an open file waits for them.
 	unsynced bool
+	closeErr error
 }
 
 func (a *appender) write(b []byte) error {
@@ -191,11 +190,12 @@ func (a *appender) sync() error {
 	if !a.unsynced {
 		return nil
 	}
-	if err := syncFile(a.path); err != nil {
-		return err
+	err := syncFile(a.path)
+	if err == nil {
+		a.unsynced = false
 	}
-	a.unsynced = false
-	return nil
+	err, a.closeErr = errors.Join(a.closeErr, err), nil
+	return err
 }
 
 // syncFile syncs a closed file. A removed file has nothing to sync.
@@ -211,18 +211,19 @@ func syncFile(path string) error {
 }
 
 func (a *appender) close() error {
+	err := a.closeErr
+	a.closeErr = nil
 	if a.f == nil {
-		return nil
+		return err
 	}
-	err := a.f.Close()
+	err = errors.Join(err, a.f.Close())
 	a.f = nil
 	return err
 }
 
 // appendTo appends to a file of the tier. It keeps one open file for each tier,
 // unless the store closes the file of each append; a sync then opens the last
-// file of each tier again. An error that wraps errCloseAfterWrite leaves the
-// bytes in the file.
+// file of each tier again.
 func (s *store) appendTo(t Tier, path string, b []byte) error {
 	a := s.apps[t]
 	if a == nil || a.path != path {
@@ -240,10 +241,11 @@ func (s *store) appendTo(t Tier, path string, b []byte) error {
 	if err := a.write(b); err != nil {
 		return errors.Join(err, a.close())
 	}
+	// The bytes are in the file, so a retry must not write them again: the
+	// error of the close waits for the next sync or close.
 	a.unsynced = true
-	if err := a.close(); err != nil {
-		return fmt.Errorf("%w: %w", errCloseAfterWrite, err)
-	}
+	a.closeErr = errors.Join(a.closeErr, a.f.Close())
+	a.f = nil
 	return nil
 }
 
@@ -456,12 +458,11 @@ func (s *store) putFile(t Tier, start int64, list []agg) error {
 		for i := range list {
 			buf = list[i].appendJSON(buf)
 		}
-		err := s.appendTo(t, path, buf)
-		if err != nil && !errors.Is(err, errCloseAfterWrite) {
+		if err := s.appendTo(t, path, buf); err != nil {
 			return err
 		}
 		s.lastT[path] = list[len(list)-1].T
-		return err
+		return nil
 	}
 	// The file holds records of the same buckets, or older ones. Compare the
 	// text of the lines, so that an unchanged file is not decoded or written.
