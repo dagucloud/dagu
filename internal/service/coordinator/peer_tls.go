@@ -16,6 +16,7 @@ import (
 	"io"
 	"log/slog"
 	"net"
+	"net/url"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -34,6 +35,10 @@ const (
 	// coordinatorCertName is the name every coordinator certificate carries.
 	// Clients on built-in TLS check it instead of the dialed address.
 	coordinatorCertName = "coordinator.dagu.invalid"
+	// coordinatorCertMarker is the opaque part of the urn: URI by which a
+	// coordinator certificate tells itself apart from own certificates from
+	// the same CA.
+	coordinatorCertMarker = "dagu:coordinator"
 	// tlsHandshakeRecord is the first byte of a TLS connection: the record
 	// type of the ClientHello.
 	tlsHandshakeRecord = 0x16
@@ -159,7 +164,8 @@ func (c *peekedConn) Read(p []byte) (int, error) {
 
 // issueCoordinatorCertificate returns a server certificate signed by ca, with
 // no expiry date, naming coordinatorCertName and each of hosts as a DNS name
-// or an IP address. Its chain holds the CA certificate.
+// or an IP address, and marked by the URI urn:dagu:coordinator. Its chain
+// holds the CA certificate.
 func (ca *PeerCA) issueCoordinatorCertificate(ctx context.Context, hosts []string) (tls.Certificate, error) {
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
@@ -176,6 +182,7 @@ func (ca *PeerCA) issueCoordinatorCertificate(ctx context.Context, hosts []strin
 		NotAfter:     peerCANoExpiry,
 		KeyUsage:     x509.KeyUsageDigitalSignature,
 		ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+		URIs:         []*url.URL{{Scheme: "urn", Opaque: coordinatorCertMarker}},
 	}
 	addCertificateNames(ctx, template, append([]string{coordinatorCertName}, hosts...))
 	der, err := x509.CreateCertificate(rand.Reader, template, ca.cert, key.Public(), ca.key)

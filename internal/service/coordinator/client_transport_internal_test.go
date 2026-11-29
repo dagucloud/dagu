@@ -427,6 +427,32 @@ func TestClientTransportReplacedWorkerCertificate(t *testing.T) {
 	assert.Equal(t, renewed.SerialNumber.String(), coord.lastCertSerial.Load(), "the new connection stays")
 }
 
+// A client on built-in TLS sends the host it dials as the server name, so a
+// proxy in front of several coordinators can route by it, and checks the
+// certificate for coordinator.dagu.invalid, which here names no other host
+// (Spec 108 §Built-in TLS Sources).
+func TestClientTransportSendsDialedHost(t *testing.T) {
+	ca := newTestCA(t)
+	cert, err := ca.issueCoordinatorCertificate(t.Context(), nil)
+	require.NoError(t, err)
+	serverNames := make(chan string, 4)
+	coord := serveTestCoordinator(t, credentials.NewTLS(&tls.Config{
+		MinVersion: tls.VersionTLS13,
+		ClientAuth: tls.RequestClientCert,
+		GetCertificate: func(hello *tls.ClientHelloInfo) (*tls.Certificate, error) {
+			serverNames <- hello.ServerName
+			return &cert, nil
+		},
+	}))
+	config := workerCertificateConfig(t, ca)
+	member := serviceregistry.HostInfo{ID: "coord-localhost", Host: "localhost", Port: coord.port}
+	cli := newTestClient(t, &config, member)
+
+	healthCheck(t, cli, member)
+	assert.Equal(t, "localhost", <-serverNames)
+	assert.True(t, coord.lastCert.Load())
+}
+
 // An invite worker never falls back to h2c, also not through a window that
 // another process on the host opened (Spec 108 §Fallback to h2c).
 func TestClientTransportWorkerCertificateNoFallback(t *testing.T) {

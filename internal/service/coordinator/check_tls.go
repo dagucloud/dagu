@@ -73,9 +73,9 @@ func checkHandshake(ctx context.Context, config *Config, plan connectionPlan, co
 	}
 	state := tlsConn.ConnectionState()
 	handshake := &TLSHandshake{
-		// A pinned handshake verifies the chain itself, and fails without
-		// a match.
-		Verified:    len(state.VerifiedChains) > 0 || plan.pin != "",
+		// A built-in TLS handshake verifies the chain itself, and does not
+		// complete without a match.
+		Verified:    len(state.VerifiedChains) > 0 || (!plan.h2c() && state.HandshakeComplete),
 		Certificate: describeServerCertificate(state.PeerCertificates, state.VerifiedChains),
 	}
 	if err == nil {
@@ -104,7 +104,7 @@ func checkHandshake(ctx context.Context, config *Config, plan connectionPlan, co
 // host, and the name the server certificate must carry.
 func handshakeConfig(config *Config, plan connectionPlan, host string) (*tls.Config, string, error) {
 	if !plan.h2c() {
-		tlsConfig := builtinTLSConfig(plan)
+		tlsConfig := builtinTLSConfig(plan, host)
 		tlsConfig.NextProtos = []string{"h2"}
 		return tlsConfig, coordinatorCertName, nil
 	}
@@ -119,17 +119,32 @@ func handshakeConfig(config *Config, plan connectionPlan, host string) (*tls.Con
 }
 
 // builtinTLSConfig returns the TLS configuration of a built-in TLS
-// connection on plan, for the client's connections and for the check alike.
-// It checks the name every coordinator certificate carries, not the dialed
-// address, and presents the worker certificate of plan, if any.
-func builtinTLSConfig(plan connectionPlan) *tls.Config {
-	tlsConfig := &tls.Config{RootCAs: plan.roots, MinVersion: tls.VersionTLS13, ServerName: coordinatorCertName}
+// connection on plan to host, for the client's connections and for the
+// check alike. It sends host as the server name, so a proxy in front of
+// several coordinators can route by it, but checks the name every
+// coordinator certificate carries, not host. It presents the worker
+// certificate of plan, if any.
+func builtinTLSConfig(plan connectionPlan, host string) *tls.Config {
+	tlsConfig := &tls.Config{
+		RootCAs:    plan.roots,
+		MinVersion: tls.VersionTLS13,
+		ServerName: host,
+		// VerifyConnection checks the chain for coordinatorCertName in
+		// place of host.
+		InsecureSkipVerify: true, //nolint:gosec
+		VerifyConnection: func(state tls.ConnectionState) error {
+			return verifyCoordinatorChain(state.PeerCertificates, plan.roots)
+		},
+	}
 	if plan.cert != nil {
 		tlsConfig.Certificates = []tls.Certificate{*plan.cert}
 		// The worker's CA can also sign own certificates, which are no
 		// coordinator of built-in TLS.
 		tlsConfig.VerifyConnection = func(state tls.ConnectionState) error {
-			if len(state.PeerCertificates) == 0 || !isCoordinatorCertificate(state.PeerCertificates[0]) {
+			if err := verifyCoordinatorChain(state.PeerCertificates, plan.roots); err != nil {
+				return err
+			}
+			if !isCoordinatorCertificate(state.PeerCertificates[0]) {
 				return errNotBuiltinCertificate
 			}
 			return nil
@@ -137,12 +152,30 @@ func builtinTLSConfig(plan connectionPlan) *tls.Config {
 	}
 	if plan.pin != "" {
 		// verifyPinnedChain checks the chain against the pin instead.
-		tlsConfig.InsecureSkipVerify = true //nolint:gosec
 		tlsConfig.VerifyConnection = func(state tls.ConnectionState) error {
 			return verifyPinnedChain(state.PeerCertificates, plan.pin)
 		}
 	}
 	return tlsConfig
+}
+
+// verifyCoordinatorChain checks the server certificates certs as crypto/tls
+// checks them for the server name coordinatorCertName: the first chains to
+// roots through the others, names coordinatorCertName, and allows server
+// authentication. It fails with a *tls.CertificateVerificationError, as
+// crypto/tls does.
+func verifyCoordinatorChain(certs []*x509.Certificate, roots *x509.CertPool) error {
+	if len(certs) == 0 {
+		return errors.New("tls: the server sent no certificate")
+	}
+	options := x509.VerifyOptions{Roots: roots, DNSName: coordinatorCertName, Intermediates: x509.NewCertPool()}
+	for _, cert := range certs[1:] {
+		options.Intermediates.AddCert(cert)
+	}
+	if _, err := certs[0].Verify(options); err != nil {
+		return &tls.CertificateVerificationError{UnverifiedCertificates: certs, Err: err}
+	}
+	return nil
 }
 
 // fallbackFrom returns the source of the h2c the client falls back to after

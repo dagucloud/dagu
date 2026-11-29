@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/url"
 	"slices"
 	"strings"
 
@@ -202,12 +203,15 @@ func isBuiltinChain(certs []*x509.Certificate) bool {
 
 // isCoordinatorCertificate reports whether cert is one a coordinator issues
 // itself for built-in TLS, by Spec 108 §Coordinator Certificate: it lists
-// coordinatorCertName itself as a DNS name, not through a wildcard, has no
-// expiry date, and allows server authentication and nothing else. Own
-// certificates can name coordinatorCertName, but not have all three.
+// coordinatorCertName itself as a DNS name, not through a wildcard, carries
+// the URI urn:dagu:coordinator, and allows server authentication and
+// nothing else. Own certificates can name coordinatorCertName, but not have
+// all three.
 func isCoordinatorCertificate(cert *x509.Certificate) bool {
 	return slices.Contains(cert.DNSNames, coordinatorCertName) &&
-		cert.NotAfter.Equal(peerCANoExpiry) &&
+		slices.ContainsFunc(cert.URIs, func(uri *url.URL) bool {
+			return uri.Scheme == "urn" && uri.Opaque == coordinatorCertMarker
+		}) &&
 		len(cert.ExtKeyUsage) == 1 && cert.ExtKeyUsage[0] == x509.ExtKeyUsageServerAuth &&
 		len(cert.UnknownExtKeyUsage) == 0
 }
