@@ -441,7 +441,18 @@ func (b *Broker) refresh(ctx context.Context, conn *connection.Connection, app *
 	ctx, cancel := context.WithTimeout(ctx, b.locks.StaleThreshold()/2)
 	defer cancel()
 	if conn.Grant == connection.GrantClientCredentials {
-		grant.Scopes = conn.RequestedScopes()
+		// The caller's record may predate a change of scopes, so the token
+		// is fetched for the stored ones, read under the lock. A change of
+		// scopes after this read increases the generation, which save
+		// checks.
+		current, err := b.store.Get(ctx, conn.Key())
+		if err == nil && current.ID != conn.ID {
+			err = connection.ErrNotFound
+		}
+		if err != nil {
+			return nil, fmt.Errorf("connection %q: %w", conn.Name, err)
+		}
+		grant.Scopes = current.RequestedScopes()
 		return grant.ClientCredentials(ctx)
 	}
 	grant.RefreshToken = state.RefreshToken

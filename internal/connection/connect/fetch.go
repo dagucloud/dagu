@@ -8,6 +8,9 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
+
+	"golang.org/x/oauth2"
 
 	"github.com/dagucloud/dagu/v2/internal/connection"
 	"github.com/dagucloud/dagu/v2/internal/connection/broker"
@@ -19,32 +22,42 @@ import (
 var ErrFetchFailed = errors.New("token fetch failed")
 
 // Fetch obtains a token for conn, whose client_credentials grant signs in
-// no user, without a session: at its create, and as its reconnect. A fetch
+// no user, without a session: at its create, and as its reconnect. It
+// fetches under the connection's lock, for the scopes the connection holds
+// once the lock is taken, so a broker refresh and another fetch wait their
+// turn and never store a token of scopes that changed meanwhile. A fetch
 // that succeeds makes the token live, sets connected, and increases the
 // generation, in one write. A failed fetch changes no status, and a
-// pending connection keeps the provider's error as its reason. Any other
-// grant fails with ErrUnsupported.
+// pending connection keeps the error as its reason. Any other grant fails
+// with ErrUnsupported.
 func (e *Engine) Fetch(ctx context.Context, conn *connection.Connection) error {
 	if conn.Grant != connection.GrantClientCredentials {
 		return fmt.Errorf("%w: a token fetch for the %s grant", ErrUnsupported, conn.Grant)
 	}
-	_, app, err := e.client(ctx, conn)
+	lock, err := e.lock(ctx, conn.Key())
 	if err != nil {
-		return err
+		return fmt.Errorf("connection %q: %w", conn.Name, err)
 	}
-	callCtx, cancel := e.callContext(ctx)
-	defer cancel()
-	token, err := broker.ClientCredentials(callCtx, app, conn)
-	if err == nil && strings.TrimSpace(token.AccessToken) == "" {
-		err = errors.New("the token endpoint returned an empty access token")
-	}
-	fetchedAt := e.now()
+	defer lock.Unlock()
+	return e.fetchLocked(context.WithoutCancel(ctx), conn, lock)
+}
 
+// fetchLocked runs Fetch while lock is held. It reads conn again, so the
+// scopes it fetches for are the stored ones.
+func (e *Engine) fetchLocked(ctx context.Context, conn *connection.Connection, lock connection.Lock) error {
+	current, err := e.store.Get(ctx, conn.Key())
+	if err == nil && current.ID != conn.ID {
+		err = connection.ErrNotFound
+	}
+	if err != nil {
+		return fmt.Errorf("connection %q: %w", conn.Name, err)
+	}
+	token, fetchedAt, err := e.fetchToken(ctx, current)
 	writeCtx, cancelWrite := writeContext(ctx)
 	defer cancelWrite()
 	if err != nil {
 		reason := truncate(err.Error(), maxReasonBytes)
-		_, werr := e.store.UpdateTokenState(writeCtx, conn, func(st *connection.TokenState) error {
+		_, werr := e.store.UpdateTokenState(writeCtx, current, func(st *connection.TokenState) error {
 			if st.Status != connection.TokenStatusPending {
 				return errUnchanged
 			}
@@ -52,15 +65,19 @@ func (e *Engine) Fetch(ctx context.Context, conn *connection.Connection) error {
 			return nil
 		})
 		if werr != nil && !errors.Is(werr, errUnchanged) {
-			return fmt.Errorf("connection %q: %w: %s; record it: %w", conn.Name, ErrFetchFailed, reason, werr)
+			return fmt.Errorf("connection %q: %w: %w; record it: %w", conn.Name, ErrFetchFailed, err, werr)
 		}
-		return fmt.Errorf("connection %q: %w: %s", conn.Name, ErrFetchFailed, reason)
+		return fmt.Errorf("connection %q: %w: %w", conn.Name, ErrFetchFailed, err)
 	}
 	// The connection's subject is its account, empty for a client that acts
 	// as itself.
-	id := Identity{Account: conn.Subject, AccountID: conn.Subject}
-	tokens := tokensOf(token, id, conn.RequestedScopes(), fetchedAt)
-	_, err = e.store.UpdateTokenState(writeCtx, conn, func(st *connection.TokenState) error {
+	id := Identity{Account: current.Subject, AccountID: current.Subject}
+	tokens := tokensOf(token, id, current.RequestedScopes(), fetchedAt)
+	_, err = e.store.UpdateTokenState(writeCtx, current, func(st *connection.TokenState) error {
+		// A holder that lost the lock may race the next one's write.
+		if err := lock.Held(); err != nil {
+			return err
+		}
 		st.Tokens = tokens
 		st.Generation++
 		st.Status = connection.TokenStatusConnected
@@ -72,4 +89,20 @@ func (e *Engine) Fetch(ctx context.Context, conn *connection.Connection) error {
 		return fmt.Errorf("connection %q: save the fetched token: %w", conn.Name, err)
 	}
 	return nil
+}
+
+// fetchToken asks conn's app for a token of conn's scopes, and returns it
+// with the time of the fetch. Its error holds no secret.
+func (e *Engine) fetchToken(ctx context.Context, conn *connection.Connection) (*oauth2.Token, time.Time, error) {
+	_, app, err := e.client(ctx, conn)
+	if err != nil {
+		return nil, time.Time{}, err
+	}
+	callCtx, cancel := e.callContext(ctx)
+	defer cancel()
+	token, err := broker.ClientCredentials(callCtx, app, conn)
+	if err == nil && strings.TrimSpace(token.AccessToken) == "" {
+		err = errors.New("the token endpoint returned an empty access token")
+	}
+	return token, e.now(), err
 }

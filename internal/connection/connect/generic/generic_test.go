@@ -186,6 +186,27 @@ func TestClientCredentials(t *testing.T) {
 	assert.NotContains(t, st.StatusReason, "wrong-secret")
 }
 
+// A run holds the connection record it read at its start. When the
+// scopes changed since, the broker fetches a token for the stored scopes,
+// not the run's.
+func TestClientCredentialsUsesStoredScopes(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, oauth2test.Options{ExpiresIn: 3600})
+	conn := f.connection(t, connection.GrantClientCredentials)
+	require.NoError(t, f.engine.Fetch(t.Context(), conn))
+	_, err := f.store.Update(t.Context(), conn.Key(), func(c *connection.Connection) error {
+		c.Scopes = []string{"read"}
+		return nil
+	})
+	require.NoError(t, err)
+
+	f.expire(t, conn)
+	_, _, err = f.tokens.Token(t.Context(), conn, "", broker.StepMinTTL)
+	require.NoError(t, err)
+	requests := f.server.Requests()
+	assert.Equal(t, "read", requests[len(requests)-1].Scope)
+}
+
 // A client_credentials connection has no refresh token to reconnect, so a
 // client that the server refuses at expiry makes the app invalid, and the
 // connection keeps its status.
