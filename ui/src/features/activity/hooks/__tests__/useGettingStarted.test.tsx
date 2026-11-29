@@ -78,7 +78,7 @@ type Served = {
   channels?: object;
   remoteAccess?: object;
   keys?: object;
-  connections?: object;
+  attention?: object;
   failing?: string;
 };
 
@@ -86,19 +86,20 @@ const requestNames: Record<string, keyof Served> = {
   '/notification-channels': 'channels',
   '/license/remote-access': 'remoteAccess',
   '/api-keys': 'keys',
-  '/connections': 'connections',
+  '/connection-attention': 'attention',
 };
 
 const noKeys = { apiKeys: [] };
 const mcpKey = { apiKeys: [{ id: 'k1', allowedSurfaces: ['mcp'] }] };
-const noConnections = { connections: [] };
+const noneSignedIn = { needsReconnect: 0, workspaces: [], signedIn: [] };
 
-// Answers each request from `served`, with no API keys or connections unless
+// Answers each request from `served`, with no API keys or signed-in
+// connections unless
 // it names some; `failing` names a request that errors.
 function serve(served: Served) {
   const answers: Served = {
     keys: noKeys,
-    connections: noConnections,
+    attention: noneSignedIn,
     ...served,
   };
   useQueryMock.mockImplementation((path, init) => {
@@ -464,21 +465,22 @@ describe('useGettingStarted', () => {
       vi.mocked(useAuth).mockReturnValue({ user: { role: 'admin' } } as never);
     });
 
+    function signedIn(workspace: string) {
+      return { ...noneSignedIn, signedIn: [{ workspace, count: 1 }] };
+    }
+
     it.each([
-      ['no connection yet', noConnections, false],
-      ['a connection', { connections: [{ name: 'work' }] }, true],
-    ])('reads the workspace once with %s', (_, connections, done) => {
-      serve({
-        sample: list(examples),
-        channels: { channels: [] },
-        connections,
-      });
+      ['no signed-in connection', noneSignedIn, false],
+      ['one in another workspace', signedIn('ops'), false],
+      ['one in the workspace', signedIn('global'), true],
+    ])('reads the badge count with %s', (_, attention, done) => {
+      serve({ sample: list(examples), channels: { channels: [] }, attention });
 
       const { result } = renderGettingStarted();
 
-      expect(requests().filter(([path]) => path === '/connections')).toEqual([
-        ['/connections', { workspace: 'global', remoteNode: 'local' }],
-      ]);
+      expect(
+        requests().filter(([path]) => path === '/connection-attention')
+      ).toEqual([['/connection-attention', { remoteNode: 'local' }]]);
       expect(result.current).toMatchObject({
         steps: [
           {},
@@ -491,12 +493,14 @@ describe('useGettingStarted', () => {
       });
     });
 
-    it('leaves the step out when connections cannot be read', () => {
-      serve({
-        sample: list(examples),
-        channels: { channels: [] },
-        failing: 'connections',
-      });
+    it.each([
+      ['the count fails', { failing: 'attention' }],
+      [
+        'a server counts no signed-in connections',
+        { attention: { needsReconnect: 0, workspaces: [] } },
+      ],
+    ])('leaves the step out when %s', (_, served) => {
+      serve({ sample: list(examples), channels: { channels: [] }, ...served });
 
       const { result } = renderGettingStarted();
 
@@ -509,9 +513,9 @@ describe('useGettingStarted', () => {
 
       const { result } = renderGettingStarted({ remoteNode: 'edge' });
 
-      expect(requests().filter(([path]) => path === '/connections')).toEqual(
-        []
-      );
+      expect(
+        requests().filter(([path]) => path === '/connection-attention')
+      ).toEqual([]);
       expect(stepIDs(result.current)).not.toContain('account');
     });
   });

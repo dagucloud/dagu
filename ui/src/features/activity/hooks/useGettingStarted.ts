@@ -58,7 +58,7 @@ const FIRST_CALL_REFRESH_MS = 10_000;
 export function useGettingStarted(): GettingStarted {
   const { selectedRemoteNode, workspaceSelection } = useContext(AppBarContext);
   const remoteNode = selectedRemoteNode || 'local';
-  // Connections are kept on each server, so the step reads only the local
+  // Connections are kept on each server, so the step counts only the local
   // server's, in the app bar's workspace, where a manager creates them.
   const connectionWorkspace = workspaceForSelection(workspaceSelection);
   const { canManage: canManageConnections } =
@@ -139,17 +139,15 @@ export function useGettingStarted(): GettingStarted {
     active && canCreateKey ? { params: { query: { remoteNode } } } : null,
     queryOptions
   );
-  // Read once while the checklist shows; nothing polls it.
-  const { data: connectionList, error: connectionsError } = useQuery(
-    '/connections',
+  // The navigation badge's read, shared by key and kept current by its
+  // stream, so this step reads the cache and fetches only when it is empty.
+  // It names every workspace, so a workspace switch sends no request.
+  const { data: attention, error: attentionError } = useQuery(
+    '/connection-attention',
     active && hasAccountStep
-      ? {
-          params: {
-            query: { workspace: connectionWorkspace, remoteNode: LOCAL_NODE },
-          },
-        }
+      ? { params: { query: { remoteNode: LOCAL_NODE } } }
       : null,
-    queryOptions
+    { ...queryOptions, revalidateIfStale: false, shouldRetryOnError: false }
   );
 
   const failed =
@@ -178,7 +176,7 @@ export function useGettingStarted(): GettingStarted {
     (!community || !canAddChannel || !!channelList) &&
     (!isAdmin || !online || !!remoteAccess || !!remoteAccessError) &&
     (!canCreateKey || !!keyList || !!keysError) &&
-    (!hasAccountStep || !!connectionList || !!connectionsError);
+    (!hasAccountStep || !!attention || !!attentionError);
 
   let steps: GettingStartedStep[] = [];
   let next: string | undefined;
@@ -195,12 +193,14 @@ export function useGettingStarted(): GettingStarted {
     if (hasAlertStep) {
       steps.push({ id: 'alert', done: alerted, canConnect, canAddChannel });
     }
-    // Left out, as the AI app step is, when the list fails, such as on a
-    // server without encrypted storage for connections.
-    if (hasAccountStep && connectionList) {
+    // Left out, as the AI app step is, when the read fails or comes from a
+    // server too old to count signed-in connections.
+    if (hasAccountStep && attention?.signedIn) {
       steps.push({
         id: 'account',
-        done: connectionList.connections.length > 0,
+        done: attention.signedIn.some(
+          (entry) => entry.workspace === connectionWorkspace
+        ),
         workspace: connectionWorkspace,
       });
     }

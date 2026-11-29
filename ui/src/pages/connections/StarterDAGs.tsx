@@ -56,20 +56,27 @@ export function StarterDAGs({
     if (spec === null) return;
     setCreating(true);
     setError(null);
-    const { error: apiError } = await client.POST('/dags', {
-      params: { query: { remoteNode: LOCAL_NODE } },
-      body: {
-        name,
-        spec:
-          connection.workspace === GLOBAL_WORKSPACE
-            ? spec
-            : ensureWorkspaceLabelInDAGSpec(spec, connection.workspace),
-      },
-    });
-    setCreating(false);
-    if (apiError) {
-      setError(apiError.message || ts('Could not create the DAG.'));
+    try {
+      const { error: apiError } = await client.POST('/dags', {
+        params: { query: { remoteNode: LOCAL_NODE } },
+        body: {
+          name,
+          spec:
+            connection.workspace === GLOBAL_WORKSPACE
+              ? spec
+              : ensureWorkspaceLabelInDAGSpec(spec, connection.workspace),
+        },
+      });
+      if (apiError) {
+        setError(apiError.message || ts('Could not create the DAG.'));
+        return;
+      }
+    } catch {
+      // Not retried: the server may have created the DAG.
+      setError(ts('Could not create the DAG.'));
       return;
+    } finally {
+      setCreating(false);
     }
     navigate(`/dags/${encodeURIComponent(name)}/spec`);
   }
