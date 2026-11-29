@@ -125,13 +125,15 @@ function renderGettingStarted({
   license = community,
   remoteNode = 'local',
   authMode = 'builtin',
+  connectionsEnabled = false,
 }: {
   license?: LicenseStatus;
   remoteNode?: string;
   authMode?: string;
+  connectionsEnabled?: boolean;
 } = {}) {
   const wrapper = ({ children }: { children: React.ReactNode }) => (
-    <ConfigContext.Provider value={{ authMode } as never}>
+    <ConfigContext.Provider value={{ authMode, connectionsEnabled } as never}>
       <AppBarContext.Provider
         value={{ selectedRemoteNode: remoteNode } as never}
       >
@@ -476,7 +478,7 @@ describe('useGettingStarted', () => {
     ])('reads the badge count with %s', (_, attention, done) => {
       serve({ sample: list(examples), channels: { channels: [] }, attention });
 
-      const { result } = renderGettingStarted();
+      const { result } = renderGettingStarted({ connectionsEnabled: true });
 
       expect(
         requests().filter(([path]) => path === '/connection-attention')
@@ -502,16 +504,30 @@ describe('useGettingStarted', () => {
     ])('leaves the step out when %s', (_, served) => {
       serve({ sample: list(examples), channels: { channels: [] }, ...served });
 
-      const { result } = renderGettingStarted();
+      const { result } = renderGettingStarted({ connectionsEnabled: true });
 
       expect(result.current.status).toBe('visible');
+      expect(stepIDs(result.current)).not.toContain('account');
+    });
+
+    it('asks nothing while connections are off', () => {
+      serve({ sample: list(examples), channels: { channels: [] } });
+
+      const { result } = renderGettingStarted();
+
+      expect(
+        requests().filter(([path]) => path === '/connection-attention')
+      ).toEqual([]);
       expect(stepIDs(result.current)).not.toContain('account');
     });
 
     it('asks nothing of a remote node', () => {
       serve({ sample: list(examples), channels: { channels: [] } });
 
-      const { result } = renderGettingStarted({ remoteNode: 'edge' });
+      const { result } = renderGettingStarted({
+        remoteNode: 'edge',
+        connectionsEnabled: true,
+      });
 
       expect(
         requests().filter(([path]) => path === '/connection-attention')

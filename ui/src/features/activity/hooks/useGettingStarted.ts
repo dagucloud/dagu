@@ -58,15 +58,19 @@ const FIRST_CALL_REFRESH_MS = 10_000;
 export function useGettingStarted(): GettingStarted {
   const { selectedRemoteNode, workspaceSelection } = useContext(AppBarContext);
   const remoteNode = selectedRemoteNode || 'local';
+  const { authMode, connectionsEnabled } = useConfig();
   // Connections are kept on each server, so the step counts only the local
-  // server's, in the app bar's workspace, where a manager creates them.
+  // server's, in the app bar's workspace, where a manager creates them. It
+  // shows only while the experimental connections are on.
   const connectionWorkspace = workspaceForSelection(workspaceSelection);
   const { canManage: canManageConnections } =
     useConnectionAccess(connectionWorkspace);
-  const hasAccountStep = canManageConnections && remoteNode === LOCAL_NODE;
+  const hasAccountStep =
+    connectionsEnabled === true &&
+    canManageConnections &&
+    remoteNode === LOCAL_NODE;
   const canWrite = useCanWrite();
   const isAdmin = useIsAdmin();
-  const { authMode } = useConfig();
   const canAddChannel = useCanManageNotifications();
   const { license, loading, error: licenseError } = useLicenseState();
   const [stored, setStored] = useStoredValue(
