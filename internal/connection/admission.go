@@ -21,11 +21,12 @@ var ErrDisabled = errors.New("connections are not enabled; set experimental_conn
 
 // Admit checks that a run of a DAG in workspace may use the connection
 // named name, calling servers through it as MCP servers and sending its
-// token to origins, each a URL or its scheme and host. It fails with an error that names the connection when the
-// workspace has no such connection, when a server is not one of its
-// services or its preset has no MCP server, when a Google MCP server on a
-// connection that signs in a user needs an app with Agent set, or when a
-// URL is not HTTPS on one of its bound hosts.
+// token to origins, each a URL or its scheme and host. It fails with an
+// error that names the connection when the workspace has no such
+// connection, when a server is not one of its services or its preset has
+// no MCP server, when a Google MCP server on a connection that signs in a
+// user needs an app with Agent set, or when an origin is not HTTPS on one
+// of its bound hosts.
 //
 // An empty workspace is that of DAGs without a workspace label, whose
 // connections are in secret.GlobalWorkspace. No other workspace falls back
