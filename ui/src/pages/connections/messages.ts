@@ -156,6 +156,8 @@ export const connectionMessages = defineMessages({
     'App name': 'App name',
     'Client JSON file': 'Client JSON file',
     'Register app': 'Register app',
+    'Sign-in ends {when}': 'Sign-in ends {when}',
+    'Sign-in ended {when}': 'Sign-in ended {when}',
   },
   'zh-CN': {
     'Accounts that DAGs in this workspace use by name. Dagu keeps and refreshes their tokens.':
@@ -304,6 +306,8 @@ export const connectionMessages = defineMessages({
     'App name': '应用名称',
     'Client JSON file': '客户端 JSON 文件',
     'Register app': '注册应用',
+    'Sign-in ends {when}': '登录到期：{when}',
+    'Sign-in ended {when}': '登录已到期：{when}',
   },
   ja: {
     'Accounts that DAGs in this workspace use by name. Dagu keeps and refreshes their tokens.':
@@ -458,6 +462,8 @@ export const connectionMessages = defineMessages({
     'App name': 'アプリ名',
     'Client JSON file': 'クライアント JSON ファイル',
     'Register app': 'アプリを登録',
+    'Sign-in ends {when}': 'サインインの期限: {when}',
+    'Sign-in ended {when}': 'サインインの期限切れ: {when}',
   },
   de: {
     'Accounts that DAGs in this workspace use by name. Dagu keeps and refreshes their tokens.':
@@ -615,6 +621,8 @@ export const connectionMessages = defineMessages({
     'App name': 'App-Name',
     'Client JSON file': 'Client-JSON-Datei',
     'Register app': 'App registrieren',
+    'Sign-in ends {when}': 'Anmeldung endet {when}',
+    'Sign-in ended {when}': 'Anmeldung endete {when}',
   },
   fr: {
     'Accounts that DAGs in this workspace use by name. Dagu keeps and refreshes their tokens.':
@@ -770,5 +778,7 @@ export const connectionMessages = defineMessages({
     'App name': 'Nom de l’application',
     'Client JSON file': 'Fichier JSON du client',
     'Register app': 'Enregistrer l’application',
+    'Sign-in ends {when}': 'La connexion expire {when}',
+    'Sign-in ended {when}': 'La connexion a expiré {when}',
   },
 });

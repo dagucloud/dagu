@@ -15,6 +15,8 @@ import { CopyButton } from '@/components/ui/copy-button';
 import { useAuth } from '@/contexts/AuthContext';
 import { useConfig } from '@/contexts/ConfigContext';
 import { useI18n } from '@/i18n/I18nProvider';
+import dayjs from '@/lib/dayjs';
+import { cn } from '@/lib/utils';
 import { WorkspaceKind, sanitizeWorkspaceSelection } from '@/lib/workspace';
 import type { WorkspaceSelection } from '@/lib/workspace';
 import { effectiveWorkspaceRole, roleAtLeast } from '@/lib/workspaceAccess';
@@ -32,6 +34,9 @@ export const GLOBAL_WORKSPACE = 'global';
 
 /** The connections API serves only the server the browser talks to. */
 export const LOCAL_NODE = 'local';
+
+/** How long before a refresh token's expiry the sign-in shows a warning. */
+const SIGN_IN_WARNING_MS = 2 * 24 * 60 * 60_000;
 
 export const PROVIDER_LABELS: Record<ConnectionProviderName, string> = {
   [ConnectionProviderName.google]: 'Google Workspace',
@@ -162,5 +167,35 @@ export function RemoteNodeNotice(): React.ReactElement {
         'Remote nodes do not serve their connections. Select the local server to see its connections.'
       )}
     />
+  );
+}
+
+/**
+ * The time left until a refresh token's reported expiry, as of this render,
+ * marked as a warning within two days of it.
+ */
+export function SignInEnds({
+  expiresAt,
+  className,
+}: {
+  expiresAt: string;
+  className?: string;
+}): React.ReactElement | null {
+  const { ts, locale } = useI18n();
+  const at = dayjs(expiresAt);
+  if (!at.isValid()) return null;
+  const left = at.valueOf() - Date.now();
+  const when = at.locale(locale === 'zh-CN' ? 'zh-cn' : locale).fromNow();
+  return (
+    <span
+      className={cn(
+        left < SIGN_IN_WARNING_MS ? 'text-warning' : 'text-muted-foreground',
+        className
+      )}
+    >
+      {left > 0
+        ? ts('Sign-in ends {when}', { when })
+        : ts('Sign-in ended {when}', { when })}
+    </span>
   );
 }

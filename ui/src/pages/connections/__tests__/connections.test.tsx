@@ -229,6 +229,41 @@ describe('ConnectionsPage', () => {
     const other = screen.getByRole('link', { name: 'mail' }).closest('tr')!;
     expect(within(other).getByText('Needs reconnect')).toBeVisible();
   });
+
+  // The time left is computed at render from the expiry the list carries,
+  // and turns into a warning inside the last two days.
+  it('shows the time left on a reported refresh token expiry', async () => {
+    const day = 24 * 60 * 60_000;
+    mocks.routes['GET /connections'] = () => ({
+      connections: [
+        connection({
+          refreshTokenExpiresAt: new Date(Date.now() + 5 * day).toISOString(),
+        }),
+        connection({
+          name: 'soon',
+          refreshTokenExpiresAt: new Date(Date.now() + day).toISOString(),
+        }),
+        connection({ name: 'lasting' }),
+      ],
+    });
+
+    renderAt('/connections?workspace=ops');
+
+    const row = (await screen.findByRole('link', { name: 'work' })).closest(
+      'tr'
+    )!;
+    expect(within(row).getByText('Sign-in ends in 5 days')).not.toHaveClass(
+      'text-warning'
+    );
+    const soon = screen.getByRole('link', { name: 'soon' }).closest('tr')!;
+    expect(within(soon).getByText('Sign-in ends in a day')).toHaveClass(
+      'text-warning'
+    );
+    const lasting = screen
+      .getByRole('link', { name: 'lasting' })
+      .closest('tr')!;
+    expect(within(lasting).queryByText(/Sign-in/)).toBeNull();
+  });
 });
 
 describe('ConnectionPage', () => {

@@ -31,6 +31,7 @@ import {
   LOCAL_NODE,
   PROVIDER_LABELS,
   RemoteNodeNotice,
+  SignInEnds,
   connectionPath,
   useConnectionAccess,
   workspaceForSelection,
@@ -176,6 +177,12 @@ function ConnectionList(): React.ReactElement {
                   </TableCell>
                   <TableCell>
                     <ConnectionStatusBadge status={connection.status} />
+                    {connection.refreshTokenExpiresAt && (
+                      <SignInEnds
+                        expiresAt={connection.refreshTokenExpiresAt}
+                        className="mt-1 block whitespace-normal"
+                      />
+                    )}
                   </TableCell>
                 </TableRow>
               ))
