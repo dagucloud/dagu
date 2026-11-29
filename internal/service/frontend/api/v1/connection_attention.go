@@ -26,8 +26,12 @@ import (
 // shows within the topic's maximum interval plus this age.
 const connectionAttentionMaxAge = 5 * time.Minute
 
-// GetConnectionAttention counts the connections that need reconnecting in
-// the workspaces the caller can see.
+// refreshTokenExpiryWarning is how long before a refresh token's reported
+// expiry its connection counts for the badge (Spec 107, User Interface).
+const refreshTokenExpiryWarning = 48 * time.Hour
+
+// GetConnectionAttention counts the connections that need reconnecting, or
+// whose refresh token expires soon, in the workspaces the caller can see.
 func (a *API) GetConnectionAttention(ctx context.Context, _ api.GetConnectionAttentionRequestObject) (api.GetConnectionAttentionResponseObject, error) {
 	attention, err := a.connectionAttention(ctx)
 	if err != nil {
@@ -48,8 +52,9 @@ func (a *API) ConnectionsChanged() {
 	a.attention.invalidate()
 }
 
-// connectionAttention sums, over the workspaces the caller can see, the
-// counts that one shared read of the connections found.
+// connectionAttention sums, over the workspaces the caller can see, what
+// one shared read of the connections found. An expiry counts by the time of
+// this call, so it crosses the two-day mark without another read.
 func (a *API) connectionAttention(ctx context.Context) (api.ConnectionAttention, error) {
 	attention := api.ConnectionAttention{Workspaces: []string{}}
 	if a.connectionStore == nil {
@@ -58,11 +63,21 @@ func (a *API) connectionAttention(ctx context.Context) (api.ConnectionAttention,
 	// The read serves other callers too, so one caller's cancel must not
 	// end it.
 	readCtx := context.WithoutCancel(ctx)
-	counts, err := a.attention.get(func() (map[string]int, error) { return a.readNeedsReconnect(readCtx) })
+	counts, err := a.attention.get(func() (map[string]workspaceAttention, error) { return a.readAttention(readCtx) })
 	if err != nil {
 		return attention, err
 	}
-	for ws, n := range counts {
+	warnAt := time.Now().Add(refreshTokenExpiryWarning)
+	for ws, found := range counts {
+		expiring := 0
+		for _, expiry := range found.refreshTokenExpiries {
+			if !expiry.After(warnAt) {
+				expiring++
+			}
+		}
+		if found.needsReconnect == 0 && expiring == 0 {
+			continue
+		}
 		role, ok, err := a.effectiveRoleForWorkspace(ctx, ws)
 		if err != nil {
 			return attention, err
@@ -70,20 +85,30 @@ func (a *API) connectionAttention(ctx context.Context) (api.ConnectionAttention,
 		if !ok || !role.IsSet() {
 			continue
 		}
-		attention.NeedsReconnect += n
+		attention.NeedsReconnect += found.needsReconnect
+		attention.RefreshTokenExpiring += expiring
 		attention.Workspaces = append(attention.Workspaces, connectionWorkspaceToAPI(ws))
 	}
 	slices.Sort(attention.Workspaces)
 	return attention, nil
 }
 
-// readNeedsReconnect counts the connections in needs_reconnect per
-// workspace. It lists each workspace with the store's tolerant List, so an
-// unreadable record hides only itself, and reads each status with the
-// plain token state read: a missing or undecodable state is not one that
-// needs reconnecting. The notification connection belongs to no workspace
-// and is left out.
-func (a *API) readNeedsReconnect(ctx context.Context) (map[string]int, error) {
+// workspaceAttention is what one read found in a workspace.
+type workspaceAttention struct {
+	// needsReconnect counts the connections in needs_reconnect.
+	needsReconnect int
+	// refreshTokenExpiries holds the reported refresh token expiry of each
+	// connected connection that has one.
+	refreshTokenExpiries []time.Time
+}
+
+// readAttention reads, per workspace, the connections in needs_reconnect
+// and the refresh token expiries of the connected ones. It lists each
+// workspace with the store's tolerant List, so an unreadable record hides
+// only itself, and reads each status with the plain token state read: a
+// missing or undecodable state is not one that needs reconnecting. The
+// notification connection belongs to no workspace and is left out.
+func (a *API) readAttention(ctx context.Context) (map[string]workspaceAttention, error) {
 	workspaces := []string{secretpkg.GlobalWorkspace}
 	if a.workspaceStore != nil {
 		list, err := a.workspaceStore.List(ctx)
@@ -94,7 +119,7 @@ func (a *API) readNeedsReconnect(ctx context.Context) (map[string]int, error) {
 			workspaces = append(workspaces, ws.Name)
 		}
 	}
-	counts := make(map[string]int)
+	counts := make(map[string]workspaceAttention)
 	for _, ws := range workspaces {
 		conns, err := a.connectionStore.List(ctx, ws)
 		if err != nil {
@@ -110,9 +135,16 @@ func (a *API) readNeedsReconnect(ctx context.Context) (map[string]int, error) {
 			if err != nil {
 				return nil, fmt.Errorf("failed to read connection status: %w", err)
 			}
-			if state.Status == connection.TokenStatusNeedsReconnect {
-				counts[ws]++
+			found := counts[ws]
+			switch {
+			case state.Status == connection.TokenStatusNeedsReconnect:
+				found.needsReconnect++
+			case state.Status == connection.TokenStatusConnected && !state.RefreshTokenExpiresAt.IsZero():
+				found.refreshTokenExpiries = append(found.refreshTokenExpiries, state.RefreshTokenExpiresAt)
+			default:
+				continue
 			}
+			counts[ws] = found
 		}
 	}
 	return counts, nil
@@ -130,7 +162,7 @@ type attentionCounts struct {
 	readMu sync.Mutex
 
 	mu      sync.Mutex
-	counts  map[string]int
+	counts  map[string]workspaceAttention
 	readGen uint64
 	readAt  time.Time
 }
@@ -139,7 +171,7 @@ func (c *attentionCounts) invalidate() {
 	c.generation.Add(1)
 }
 
-func (c *attentionCounts) get(read func() (map[string]int, error)) (map[string]int, error) {
+func (c *attentionCounts) get(read func() (map[string]workspaceAttention, error)) (map[string]workspaceAttention, error) {
 	if counts, ok := c.current(); ok {
 		return counts, nil
 	}
@@ -160,7 +192,7 @@ func (c *attentionCounts) get(read func() (map[string]int, error)) (map[string]i
 	return counts, nil
 }
 
-func (c *attentionCounts) current() (map[string]int, bool) {
+func (c *attentionCounts) current() (map[string]workspaceAttention, bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.readAt.IsZero() || c.readGen != c.generation.Load() || time.Since(c.readAt) >= connectionAttentionMaxAge {

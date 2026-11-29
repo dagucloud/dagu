@@ -639,8 +639,9 @@ func auditActions(store *recordingAuditStore) []string {
 }
 
 // The attention count covers only the workspaces the caller can see, and
-// only the connections that need reconnecting. A removal and a reported
-// status change each read the connections again.
+// only the connections that need reconnecting or whose refresh token
+// expires within two days. A removal and a reported status change each read
+// the connections again.
 func TestConnectionAttention(t *testing.T) {
 	removed := 0
 	f := newConnectionsFixture(t, apiv1.WithConnectionRemovedNotifier(func() { removed++ }))
@@ -679,4 +680,20 @@ func TestConnectionAttention(t *testing.T) {
 	setStatus("dev", "other", connection.TokenStatusConnected)
 	f.api.ConnectionsChanged()
 	assert.Equal(t, apigen.ConnectionAttention{Workspaces: []string{}}, attention(admin))
+
+	// A refresh token counts within two days of its reported expiry.
+	setExpiry := func(ws, name string, in time.Duration) {
+		conn, err := f.store.Get(t.Context(), connection.Key{Workspace: ws, Name: name})
+		require.NoError(t, err)
+		_, err = f.store.UpdateTokenState(t.Context(), conn, func(st *connection.TokenState) error {
+			st.RefreshTokenExpiresAt = time.Now().Add(in)
+			return nil
+		})
+		require.NoError(t, err)
+	}
+	setExpiry("dev", "other", 24*time.Hour)
+	setExpiry("ops", "fine", 5*24*time.Hour)
+	f.api.ConnectionsChanged()
+	assert.Equal(t, apigen.ConnectionAttention{RefreshTokenExpiring: 1, Workspaces: []string{"dev"}}, attention(admin))
+	assert.Equal(t, apigen.ConnectionAttention{Workspaces: []string{}}, attention(viewerIn("ops")))
 }

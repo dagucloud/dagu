@@ -487,19 +487,34 @@ export const mainListItems = React.forwardRef<
     suppressActive: pinnedViewActive[item.to] ?? false,
   }));
   const attention = useConnectionAttention();
-  // The link opens a workspace that holds a connection to reconnect.
+  // The badge names each reason with its count. The link opens a workspace
+  // that holds such a connection.
+  const attentionReasons = (
+    [
+      {
+        count: attention.needsReconnect,
+        title: 'navigation.connectionsNeedReconnect',
+        label: 'navigation.needReconnectSuffix',
+      },
+      {
+        count: attention.refreshTokenExpiring,
+        title: 'navigation.connectionsSignInEnding',
+        label: 'navigation.signInEndingSuffix',
+      },
+    ] as const
+  ).filter((reason) => reason.count > 0);
   const connectionsItem =
-    attention.needsReconnect > 0
+    attentionReasons.length > 0
       ? {
           to: `${CONNECTIONS_PATH}?${new URLSearchParams({ workspace: attention.workspaces[0] ?? '' })}`,
           activePaths: [CONNECTIONS_PATH],
           badge: {
-            title: t('navigation.connectionsNeedReconnect', {
-              count: attention.needsReconnect,
-            }),
-            label: t('navigation.needReconnectSuffix', {
-              count: attention.needsReconnect,
-            }),
+            title: attentionReasons
+              .map((reason) => t(reason.title, { count: reason.count }))
+              .join('\n'),
+            label: attentionReasons
+              .map((reason) => t(reason.label, { count: reason.count }))
+              .join(''),
           },
         }
       : {};

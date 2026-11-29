@@ -78,8 +78,10 @@ Implemented so far:
   have no rules of their own yet. An admin's change of an `invalid` app's
   client ID or secret, which returns it to `ok`, records
   `connection.restored`.
-- The Connections navigation badge for connections that need
-  reconnecting. Refresh tokens that expire soon do not mark it yet.
+- The Connections navigation badge, for connections that need
+  reconnecting and for connected ones whose reported refresh token expiry
+  is within two days. The Connections page and the connection page show
+  the time left until that expiry.
 
 The tests against Google also settle whether Docs, Sheets, and Slides
 answer `NOT_FOUND` rather than `PERMISSION_DENIED` for a resource ID that
@@ -1328,6 +1330,8 @@ dagu connection apps remove APP
 - The Connections navigation item shows a badge while any connection the
   user can see needs reconnecting, or has a refresh token that expires
   within two days.
+- For a refresh token whose expiry the provider reported, of any provider,
+  the Connections page and the connection page show the time left.
 - On a server that runs DAGs locally, creating a connection says that DAG
   authors can read its tokens.
 - Choosing both agent and other use in the Google wizard creates two

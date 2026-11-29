@@ -89,6 +89,10 @@ export const messages = {
     'navigation.connectionsNeedReconnect':
       'Connections needing reconnect: {count}',
     'navigation.needReconnectSuffix': ', needing reconnect: {count}',
+    'navigation.connectionsSignInEnding':
+      'Connections whose sign-in ends within two days: {count}',
+    'navigation.signInEndingSuffix':
+      ', sign-in ending within two days: {count}',
     'navigation.routing': 'Routing',
     'navigation.incidentConnections': 'Incident Connections',
     'navigation.incidentRouting': 'Incident Routing',
@@ -268,6 +272,8 @@ export const messages = {
     'navigation.connections': '连接',
     'navigation.connectionsNeedReconnect': '需要重新连接的连接：{count}',
     'navigation.needReconnectSuffix': '，需要重新连接：{count}',
+    'navigation.connectionsSignInEnding': '两天内登录到期的连接：{count}',
+    'navigation.signInEndingSuffix': '，两天内登录到期：{count}',
     'navigation.routing': '路由',
     'navigation.incidentConnections': '事件连接',
     'navigation.incidentRouting': '事件路由',
@@ -443,6 +449,9 @@ export const messages = {
     'navigation.connections': '接続',
     'navigation.connectionsNeedReconnect': '再接続が必要な接続: {count}',
     'navigation.needReconnectSuffix': '、再接続が必要: {count}',
+    'navigation.connectionsSignInEnding':
+      '2 日以内にサインインの期限が来る接続: {count}',
+    'navigation.signInEndingSuffix': '、2 日以内にサインインの期限: {count}',
     'navigation.routing': 'ルーティング',
     'navigation.incidentConnections': 'インシデント接続',
     'navigation.incidentRouting': 'インシデントルーティング',
@@ -623,6 +632,10 @@ export const messages = {
     'navigation.connectionsNeedReconnect':
       'Neu zu verbindende Verbindungen: {count}',
     'navigation.needReconnectSuffix': ', neu zu verbinden: {count}',
+    'navigation.connectionsSignInEnding':
+      'Verbindungen, deren Anmeldung binnen zwei Tagen endet: {count}',
+    'navigation.signInEndingSuffix':
+      ', Anmeldung endet binnen zwei Tagen: {count}',
     'navigation.routing': 'Weiterleitung',
     'navigation.incidentConnections': 'Störungs-Verbindungen',
     'navigation.incidentRouting': 'Störungs-Weiterleitung',
@@ -807,6 +820,10 @@ export const messages = {
     'navigation.connectionsNeedReconnect':
       'Connexions à reconnecter\u00a0: {count}',
     'navigation.needReconnectSuffix': ', à reconnecter\u00a0: {count}',
+    'navigation.connectionsSignInEnding':
+      'Connexions dont l’accès expire sous deux jours\u00a0: {count}',
+    'navigation.signInEndingSuffix':
+      ', accès expirant sous deux jours\u00a0: {count}',
     'navigation.routing': 'Routage',
     'navigation.incidentConnections': 'Connexions d’incidents',
     'navigation.incidentRouting': 'Routage des incidents',

@@ -174,6 +174,7 @@ beforeEach(() => {
   useViewsMock.mockReturnValue({ views: [] });
   useConnectionAttentionMock.mockReturnValue({
     needsReconnect: 0,
+    refreshTokenExpiring: 0,
     workspaces: [],
   });
   useAuthMock.mockReturnValue({
@@ -340,6 +341,7 @@ describe('sidebar menu', () => {
   it('marks Connections while connections need reconnecting', () => {
     useConnectionAttentionMock.mockReturnValue({
       needsReconnect: 2,
+      refreshTokenExpiring: 0,
       workspaces: ['dev', 'ops'],
     });
     renderMenu('/cockpit', {}, {}, false);
@@ -361,6 +363,26 @@ describe('sidebar menu', () => {
         { name: /Connections/ }
       )
     ).not.toBeInTheDocument();
+  });
+
+  it('marks Connections while a sign-in ends within two days', () => {
+    useConnectionAttentionMock.mockReturnValue({
+      needsReconnect: 1,
+      refreshTokenExpiring: 3,
+      workspaces: ['ops'],
+    });
+    renderMenu('/cockpit', {}, {}, false);
+
+    const link = within(
+      screen.getByRole('group', { name: 'Configure' })
+    ).getByRole('link', {
+      name: 'Connections, needing reconnect: 1, sign-in ending within two days: 3',
+    });
+    expect(link).toHaveAttribute('href', '/connections?workspace=ops');
+    expect(link).toHaveAttribute(
+      'title',
+      'Connections needing reconnect: 1\nConnections whose sign-in ends within two days: 3'
+    );
   });
 
   it('shows Git Sync to all-workspace viewers', () => {
