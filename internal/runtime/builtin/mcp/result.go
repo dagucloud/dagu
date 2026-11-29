@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"cmp"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/url"
@@ -35,12 +36,16 @@ const (
 	kindTooLarge = "too_large"
 )
 
+// output is the step output. Its fields are in name order, as the output
+// has always printed them.
 type output struct {
-	Content           []any `json:"content"`
-	StructuredContent any   `json:"structured_content"`
-	JSON              any   `json:"json"`
-	IsError           bool  `json:"is_error"`
-	Raw               any   `json:"raw,omitempty"`
+	Content []any `json:"content"`
+	IsError bool  `json:"is_error"`
+	// JSON is the tool's JSON text as it sent it, which keeps its numbers
+	// and needs no decoded copy.
+	JSON              json.RawMessage `json:"json"`
+	Raw               any             `json:"raw,omitempty"`
+	StructuredContent any             `json:"structured_content"`
 }
 
 type errorOutput struct {
@@ -118,7 +123,7 @@ func newOutput(res *sdk.CallToolResult, includeRaw bool, files *agentstep.Artifa
 // textJSON returns the JSON object or array a tool returned as its only text
 // item, for tools that send JSON as text instead of structured content. It is
 // nil when the tool sent structured content, which already holds the result.
-func textJSON(res *sdk.CallToolResult) any {
+func textJSON(res *sdk.CallToolResult) json.RawMessage {
 	if res.StructuredContent != nil {
 		return nil
 	}
@@ -131,9 +136,12 @@ func textJSON(res *sdk.CallToolResult) any {
 	if len(texts) != 1 {
 		return nil
 	}
-	switch v := decodeJSON(texts[0]).(type) {
-	case map[string]any, []any:
-		return v
+	text := strings.TrimSpace(texts[0])
+	if text == "" || (text[0] != '{' && text[0] != '[') {
+		return nil
+	}
+	if raw := json.RawMessage(text); json.Valid(raw) {
+		return raw
 	}
 	return nil
 }
@@ -230,16 +238,102 @@ func (r redactor) walk(v any) any {
 	return v
 }
 
+// writeRedacted writes v as JSON with secrets masked in its string values
+// only, as walk masks them. It encodes v once, and passes over the encoding
+// token by token only when a secret occurs in it, so no decoded copy of v
+// is built.
 func writeRedacted(w io.Writer, v any, r redactor) error {
 	var buf bytes.Buffer
 	if err := writeJSON(&buf, v); err != nil {
 		return err
 	}
-	dec := json.NewDecoder(&buf)
-	dec.UseNumber()
-	var tree any
-	if err := dec.Decode(&tree); err != nil {
+	if !r.occursIn(buf.Bytes()) {
+		_, err := buf.WriteTo(w)
 		return err
 	}
-	return writeJSON(w, r.walk(tree))
+	var out bytes.Buffer
+	if err := r.redactJSON(&out, buf.Bytes()); err != nil {
+		return err
+	}
+	out.WriteByte('\n')
+	_, err := out.WriteTo(w)
+	return err
+}
+
+// occursIn reports whether a secret may occur in data, which writeJSON
+// encoded. The encoder escapes each character on its own, so a string that
+// holds a secret holds the secret's encoding.
+func (r redactor) occursIn(data []byte) bool {
+	for _, secret := range r {
+		if bytes.Contains(data, encodedString(secret)) {
+			return true
+		}
+	}
+	return false
+}
+
+// encodedString returns s as writeJSON encodes it, without its quotes.
+func encodedString(s string) []byte {
+	var buf bytes.Buffer
+	_ = writeJSON(&buf, s)
+	encoded := bytes.TrimSpace(buf.Bytes())
+	return encoded[1 : len(encoded)-1]
+}
+
+// redactJSON writes the one JSON value of data to out with secrets masked
+// in its string values, keeping keys, numbers, and booleans as written.
+func (r redactor) redactJSON(out *bytes.Buffer, data []byte) error {
+	type frame struct {
+		object bool
+		items  int
+	}
+	var stack []frame
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.UseNumber()
+	for {
+		tok, err := dec.Token()
+		if errors.Is(err, io.EOF) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		isKey := false
+		if delim, ok := tok.(json.Delim); !ok || (delim != '}' && delim != ']') {
+			if n := len(stack); n > 0 {
+				top := &stack[n-1]
+				switch {
+				case top.object && top.items%2 == 1:
+					out.WriteByte(':')
+				case top.items > 0:
+					out.WriteByte(',')
+				}
+				isKey = top.object && top.items%2 == 0
+				top.items++
+			}
+		}
+		switch t := tok.(type) {
+		case json.Delim:
+			out.WriteByte(byte(t))
+			if t == '{' || t == '[' {
+				stack = append(stack, frame{object: t == '{'})
+			} else {
+				stack = stack[:len(stack)-1]
+			}
+		case string:
+			if !isKey {
+				t = r.apply(t)
+			}
+			out.WriteByte('"')
+			out.Write(encodedString(t))
+			out.WriteByte('"')
+		case json.Number:
+			out.WriteString(string(t))
+		default:
+			if err := writeJSON(out, t); err != nil {
+				return err
+			}
+			out.Truncate(out.Len() - 1)
+		}
+	}
 }

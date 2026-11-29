@@ -24,10 +24,11 @@ type ToolCall struct {
 	// Server names the connection's service whose MCP server to call, or
 	// is empty for an mcp connection.
 	Server string
-	// Tool and Arguments are as an mcp.call step's with.tool and
-	// with.arguments.
-	Tool      string
-	Arguments map[string]any
+	// Tool is as an mcp.call step's with.tool.
+	Tool string
+	// Arguments is a JSON object, as an mcp.call step's with.arguments,
+	// sent as written; nil sends none.
+	Arguments json.RawMessage
 	// Answer receives each confirmation request of the server, with the
 	// call's tokens redacted, and returns the person's answer.
 	Answer mcpclient.Answer
@@ -49,8 +50,8 @@ func (t ToolCall) Run(ctx context.Context) json.RawMessage {
 			Connection: t.Connection.Name,
 			Server:     t.Server,
 			Tool:       t.Tool,
-			Arguments:  t.Arguments,
 		},
+		arguments:        t.Arguments,
 		conns:            oneConnection{Source: t.Source, conn: t.Connection},
 		answer:           t.Answer,
 		maxResponseBytes: t.MaxResponseBytes,

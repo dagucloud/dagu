@@ -220,12 +220,16 @@ func TestRedactorPreservesJSONSyntax(t *testing.T) {
 	t.Parallel()
 	r := newRedactor(map[string]string{"X-Key": `q"u\ote`}, "https://h/mcp?v=1&api_key=longsecret")
 	var buf bytes.Buffer
-	val := map[string]any{"n": 1, "ok": true, "s": `has q"u\ote and longsecret`}
+	val := map[string]any{
+		"n": 1, "ok": true, "s": `has q"u\ote and longsecret`,
+		"longsecret": []any{"longsecret", nil, map[string]any{}, json.RawMessage(`{"k":[2,"q\"u\\ote"]}`)},
+	}
 	require.NoError(t, writeRedacted(&buf, val, r))
 	got := decode(t, buf.String())
 	assert.Equal(t, float64(1), got["n"])
 	assert.Equal(t, true, got["ok"])
 	assert.Equal(t, "has *** and ***", got["s"])
+	assert.Equal(t, []any{"***", nil, map[string]any{}, map[string]any{"k": []any{float64(2), "***"}}}, got["longsecret"], "keys stay as written")
 }
 
 func TestNoRetryWhenResponseDropped(t *testing.T) {

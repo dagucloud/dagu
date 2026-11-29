@@ -6,6 +6,7 @@ package mcp
 import (
 	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -61,6 +62,9 @@ type caller struct {
 	// maxResponseBytes bounds the response bytes of the call's session; 0,
 	// as in a step, sets no bound.
 	maxResponseBytes int64
+	// arguments, when set, is sent as the tool's arguments as written, in
+	// place of cfg.Arguments.
+	arguments json.RawMessage
 }
 
 func newCaller(ctx context.Context, step ir.Step) (executor.Executor, error) {
@@ -138,7 +142,12 @@ func (c *caller) call(ctx context.Context) (*sdk.CallToolResult, redactor, *call
 	redact := newRedactor(c.cfg.Headers, c.cfg.URL)
 	base := newBaseTransport()
 	defer base.CloseIdleConnections()
-	obs := &observingTransport{base: base, headers: c.cfg.Headers, limit: c.maxResponseBytes}
+	// Every request of the session ends once the call returns, so that a
+	// request that go-sdk sends on a context that never ends, such as the
+	// POST of a reply to the server, cannot outlive the call.
+	session, endSession := context.WithCancel(context.WithoutCancel(ctx))
+	defer endSession()
+	obs := &observingTransport{base: base, headers: c.cfg.Headers, limit: c.maxResponseBytes, session: session}
 
 	transport := &sdk.StreamableClientTransport{
 		Endpoint: c.cfg.URL,
@@ -203,7 +212,10 @@ func (c *caller) callTool(ctx context.Context, client *sdk.Client, transport sdk
 	defer closeSession(session)
 
 	params := &sdk.CallToolParams{Name: c.cfg.Tool}
-	if c.cfg.Arguments != nil {
+	switch {
+	case c.arguments != nil:
+		params.Arguments = c.arguments
+	case c.cfg.Arguments != nil:
 		params.Arguments = c.cfg.Arguments
 	}
 	return session.CallTool(ctx, params)

@@ -34,6 +34,9 @@ type observingTransport struct {
 	// bound.
 	limit int64
 	read  atomic.Int64
+	// session ends every request of the session when it ends; nil leaves
+	// each request to its own context.
+	session context.Context
 
 	mu      sync.Mutex
 	over    bool
@@ -45,10 +48,22 @@ type observingTransport struct {
 }
 
 func (t *observingTransport) RoundTrip(req *http.Request) (*http.Response, error) {
-	ctx := req.Context()
-	cancel := func() {}
+	var (
+		ctx    context.Context
+		cancel context.CancelFunc
+	)
 	if req.Method == http.MethodDelete {
-		ctx, cancel = context.WithTimeout(ctx, closeTimeout)
+		ctx, cancel = context.WithTimeout(req.Context(), closeTimeout)
+	} else {
+		ctx, cancel = context.WithCancel(req.Context())
+	}
+	if t.session != nil {
+		stop := context.AfterFunc(t.session, cancel)
+		release := cancel
+		cancel = func() {
+			stop()
+			release()
+		}
 	}
 	req = req.Clone(ctx)
 	for k, v := range t.headers {
