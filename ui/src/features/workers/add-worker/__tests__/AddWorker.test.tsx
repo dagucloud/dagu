@@ -3,6 +3,7 @@
 
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { SWRConfig } from 'swr';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   BuiltinTLSReason,
@@ -11,11 +12,13 @@ import {
   WorkerAccessReason,
   WorkerConnection,
   WorkerHealthStatus,
+  WorkerInviteKind,
   WorkerVersionDrift,
   type components,
 } from '@/api/v1/schema';
 import { ConfigContext, type Config } from '@/contexts/ConfigContext';
 import { RemoteNodeProvider } from '@/contexts/RemoteNodeContext';
+import WorkerInvites from '../../components/WorkerInvites';
 import { AddWorker } from '../AddWorker';
 
 type Worker = components['schemas']['Worker'];
@@ -966,6 +969,44 @@ describe('AddWorker', () => {
     expect(
       screen.getByRole('button', { name: 'Command copied' })
     ).toBeInTheDocument();
+  });
+
+  // System status lists its invites below the workers; an invite the dialog
+  // makes shows there with no refresh of the page.
+  it('lists a new invite below the workers at once', async () => {
+    let listed: components['schemas']['WorkerInvite'][] = [];
+    // The invites store reads `response.ok`, as fetch sets it.
+    api.GET.mockImplementation(async (path: string) =>
+      path === '/workers/invites'
+        ? { data: { invites: listed }, response: { status: 200, ok: true } }
+        : answer(200, readiness())
+    );
+    render(
+      <SWRConfig value={{ provider: () => new Map() }}>
+        {view()}
+        <WorkerInvites workers={[]} live refreshes={0} />
+      </SWRConfig>
+    );
+    await settle();
+    expect(screen.getByText('No invites')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Add worker' }));
+    await settle();
+    typeAddress('192.168.1.20:50055');
+    listed = [
+      {
+        id: 'inv-1',
+        kind: WorkerInviteKind.single_use,
+        createdBy: 'admin',
+        createdAt: new Date().toISOString(),
+        useCount: 0,
+        address: '192.168.1.20:50055',
+      },
+    ];
+    await createInvite();
+
+    expect(screen.queryByText('No invites')).toBeNull();
+    expect(screen.getByLabelText('Invite inv-1')).toBeInTheDocument();
   });
 
   // The whole ID names the objects, so IDs that share a prefix do not.
