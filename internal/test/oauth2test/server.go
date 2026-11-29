@@ -154,7 +154,9 @@ func (s *Server) authorize(w http.ResponseWriter, r *http.Request) {
 	back.Set("code", code)
 	back.Set("state", q.Get("state"))
 	redirect.RawQuery = back.Encode()
-	http.Redirect(w, r, redirect.String(), http.StatusFound)
+	// An authorization endpoint redirects to the client's redirect URI by
+	// design, and this server serves tests only.
+	http.Redirect(w, r, redirect.String(), http.StatusFound) //nolint:gosec // Redirecting to the client is the endpoint's job.
 }
 
 func (s *Server) token(w http.ResponseWriter, r *http.Request) {

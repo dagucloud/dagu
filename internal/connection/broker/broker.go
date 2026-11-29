@@ -498,9 +498,12 @@ func fetchesTokens(grant connection.Grant) bool {
 	switch grant {
 	case connection.GrantAuthorizationCode, connection.GrantDeviceCode, connection.GrantClientCredentials:
 		return true
-	default:
+	case connection.GrantServiceAccount:
+		// A service account's token comes from a signed assertion, which
+		// the broker does not make yet.
 		return false
 	}
+	return false
 }
 
 // save writes the refreshed token of resource. A concurrent write, such as
