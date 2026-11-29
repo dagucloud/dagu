@@ -5,6 +5,7 @@ package samples
 
 import (
 	"context"
+	"errors"
 	"math"
 	"math/rand/v2"
 	"os"
@@ -350,6 +351,23 @@ func TestAppendAfterCutLine(t *testing.T) {
 	got, err := os.ReadFile(path)
 	require.NoError(t, err)
 	require.Equal(t, "{\"cut\n{}\n", string(got))
+}
+
+// A store that closes each append keeps a failed close for its next sync. A
+// close on a regular file cannot be made to fail, so the error is seeded. The
+// appends after it, which a long-lived run history makes for as long as it
+// runs, must leave the kept error as it is instead of wrapping it again.
+func TestDeferredCloseError(t *testing.T) {
+	st := newStore(t.TempDir())
+	st.closeWrites = true
+	errClose := errors.New("close failed")
+	st.closeErr = errClose
+	for range 3 {
+		require.NoError(t, st.appendTo(TierRaw, st.path(TierRaw, t0.Unix()), []byte("{}\n")))
+	}
+	require.Same(t, errClose, st.closeErr)
+	require.ErrorIs(t, st.syncAll(), errClose)
+	require.NoError(t, st.syncAll())
 }
 
 // Two steps never share a store, whatever their names.

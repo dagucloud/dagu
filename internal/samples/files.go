@@ -105,9 +105,9 @@ type store struct {
 	apps  [len(tierDirs)]*appender
 	lastT map[string]int64 // last aggregate time of the files that were read or written
 	// closeWrites closes the file of each append, for a store that is rare to
-	// write and that stays open for long. closeErr keeps the errors of those
-	// closes for the next sync or close of the store, as the write-back error
-	// of an open file waits for them.
+	// write and that stays open for long. closeErr keeps the first error of
+	// those closes for the next sync or close of the store, as the write-back
+	// error of an open file waits for them.
 	closeWrites bool
 	closeErr    error
 }
@@ -241,7 +241,9 @@ func (s *store) appendTo(t Tier, path string, b []byte) error {
 	// The bytes are in the file, so a retry must not write them again: the
 	// error of the close waits for the next sync or close of the store.
 	a.unsynced = true
-	s.closeErr = errors.Join(s.closeErr, a.close())
+	if err := a.close(); err != nil && s.closeErr == nil {
+		s.closeErr = err
+	}
 	return nil
 }
 
