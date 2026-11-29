@@ -27,6 +27,7 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from '@/components/ui/tooltip';
+import { useConfig } from '@/contexts/ConfigContext';
 import { useRemoteNode } from '@/contexts/RemoteNodeContext';
 import { buildDAGRunPageURL } from '@/features/dag-runs/lib/dagRunUrls';
 import { ManualActionSubject } from '@/features/dags/components/common/ManualActionSubject';
@@ -263,7 +264,7 @@ function ManualAudit({ node }: { node: ApiNode }) {
 
 /**
  * The connection the step used and its account, with Reconnect when the
- * connection handed the step no token.
+ * connection handed the step no token and connections are on.
  */
 function ConnectionFacts({
   node,
@@ -272,9 +273,20 @@ function ConnectionFacts({
   node: ApiNode;
   workspace?: string;
 }) {
-  const { ts } = useI18n();
   const conn = node.connection;
   if (!conn) return null;
+  return <ConnectionLine conn={conn} workspace={workspace} />;
+}
+
+function ConnectionLine({
+  conn,
+  workspace,
+}: {
+  conn: NonNullable<ApiNode['connection']>;
+  workspace?: string;
+}) {
+  const { ts } = useI18n();
+  const connectionsEnabled = useConfig().connectionsEnabled === true;
   return (
     <AuditLine label={ts('Connection:')}>
       <span
@@ -289,11 +301,15 @@ function ConnectionFacts({
           <span className={cn('ml-1.5', warning.text)}>
             {ts('Reconnect required')}
           </span>
-          <Button asChild variant="outline" size="xs" className="ml-1.5">
-            <Link to={connectionPath(conn.name, workspace || GLOBAL_WORKSPACE)}>
-              {ts('Reconnect')}
-            </Link>
-          </Button>
+          {connectionsEnabled && (
+            <Button asChild variant="outline" size="xs" className="ml-1.5">
+              <Link
+                to={connectionPath(conn.name, workspace || GLOBAL_WORKSPACE)}
+              >
+                {ts('Reconnect')}
+              </Link>
+            </Button>
+          )}
         </>
       )}
     </AuditLine>
