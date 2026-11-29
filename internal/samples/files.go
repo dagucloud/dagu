@@ -105,8 +105,11 @@ type store struct {
 	apps  [len(tierDirs)]*appender
 	lastT map[string]int64 // last aggregate time of the files that were read or written
 	// closeWrites closes the file of each append, for a store that is rare to
-	// write and that stays open for long.
+	// write and that stays open for long. closeErr keeps the errors of those
+	// closes for the next sync or close of the store, as the write-back error
+	// of an open file waits for them.
 	closeWrites bool
+	closeErr    error
 }
 
 func newStore(dir string) *store {
@@ -151,11 +154,8 @@ func (s *store) listRange(t Tier, lo, hi int64) []fileInfo {
 type appender struct {
 	path string
 	f    *os.File
-	// unsynced is set when a write closed the file before a sync. closeErr
-	// keeps the error of that close for the next sync or close, as the
-	// write-back error of an open file waits for them.
+	// unsynced is set when a write closed the file before a sync.
 	unsynced bool
-	closeErr error
 }
 
 func (a *appender) write(b []byte) error {
@@ -190,12 +190,11 @@ func (a *appender) sync() error {
 	if !a.unsynced {
 		return nil
 	}
-	err := syncFile(a.path)
-	if err == nil {
-		a.unsynced = false
+	if err := syncFile(a.path); err != nil {
+		return err
 	}
-	err, a.closeErr = errors.Join(a.closeErr, err), nil
-	return err
+	a.unsynced = false
+	return nil
 }
 
 // syncFile syncs a closed file. A removed file has nothing to sync.
@@ -211,12 +210,10 @@ func syncFile(path string) error {
 }
 
 func (a *appender) close() error {
-	err := a.closeErr
-	a.closeErr = nil
 	if a.f == nil {
-		return err
+		return nil
 	}
-	err = errors.Join(err, a.f.Close())
+	err := a.f.Close()
 	a.f = nil
 	return err
 }
@@ -242,10 +239,9 @@ func (s *store) appendTo(t Tier, path string, b []byte) error {
 		return errors.Join(err, a.close())
 	}
 	// The bytes are in the file, so a retry must not write them again: the
-	// error of the close waits for the next sync or close.
+	// error of the close waits for the next sync or close of the store.
 	a.unsynced = true
-	a.closeErr = errors.Join(a.closeErr, a.f.Close())
-	a.f = nil
+	s.closeErr = errors.Join(s.closeErr, a.close())
 	return nil
 }
 
@@ -261,7 +257,8 @@ func (s *store) forget(path string) {
 }
 
 func (s *store) syncAll() error {
-	var errs []error
+	errs := []error{s.closeErr}
+	s.closeErr = nil
 	for _, a := range s.apps {
 		if a != nil {
 			errs = append(errs, a.sync())
@@ -271,7 +268,8 @@ func (s *store) syncAll() error {
 }
 
 func (s *store) closeAll() error {
-	var errs []error
+	errs := []error{s.closeErr}
+	s.closeErr = nil
 	for i, a := range s.apps {
 		if a != nil {
 			errs = append(errs, a.close())
