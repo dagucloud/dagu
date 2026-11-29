@@ -31,6 +31,10 @@ type ToolCall struct {
 	// Answer receives each confirmation request of the server, with the
 	// call's tokens redacted, and returns the person's answer.
 	Answer mcpclient.Answer
+	// MaxResponseBytes bounds the bytes that the call reads from the
+	// server's responses, its initialize response included. A call past it
+	// fails with kind too_large. Zero sets no bound.
+	MaxResponseBytes int64
 }
 
 // Run makes the call as an mcp.call step with connection and server makes
@@ -47,8 +51,9 @@ func (t ToolCall) Run(ctx context.Context) json.RawMessage {
 			Tool:       t.Tool,
 			Arguments:  t.Arguments,
 		},
-		conns:  oneConnection{Source: t.Source, conn: t.Connection},
-		answer: t.Answer,
+		conns:            oneConnection{Source: t.Source, conn: t.Connection},
+		answer:           t.Answer,
+		maxResponseBytes: t.MaxResponseBytes,
 	}
 	_ = c.Run(ctx)
 	return out.Bytes()

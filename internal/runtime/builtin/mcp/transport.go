@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"strings"
 	"sync"
+	"sync/atomic"
 )
 
 // maxRateLimitBody bounds the part of an HTTP 429 body read for the
@@ -29,8 +30,13 @@ const maxRateLimitMessage = 200
 type observingTransport struct {
 	base    http.RoundTripper
 	headers map[string]string
+	// limit bounds the bytes read from all response bodies; 0 sets no
+	// bound.
+	limit int64
+	read  atomic.Int64
 
 	mu      sync.Mutex
+	over    bool
 	authz   int
 	redir   int
 	unavail int
@@ -198,10 +204,26 @@ type cancelBody struct {
 
 func (b *cancelBody) Read(p []byte) (int, error) {
 	n, err := b.ReadCloser.Read(p)
+	if limit := b.obs.limit; limit > 0 && b.obs.read.Add(int64(n)) > limit {
+		b.obs.mu.Lock()
+		b.obs.over = true
+		b.obs.mu.Unlock()
+		return n, errResponseTooLarge
+	}
 	if err != nil && !errors.Is(err, io.EOF) {
 		b.obs.recordNetworkError(err)
 	}
 	return n, err
+}
+
+// errResponseTooLarge stops the read of a session's responses past the
+// transport's limit.
+var errResponseTooLarge = errors.New("the server's responses passed the call's byte limit")
+
+func (t *observingTransport) overLimit() bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.over
 }
 
 func (b *cancelBody) Close() error {

@@ -100,6 +100,9 @@ func newConnServer(t *testing.T, refuse func(http.ResponseWriter, string) bool) 
 	server.AddTool(tool("leak", func(context.Context, *sdk.CallToolRequest) (*sdk.CallToolResult, error) {
 		return &sdk.CallToolResult{Content: text("token at-1 and at-2")}, nil
 	}))
+	server.AddTool(tool("big", func(context.Context, *sdk.CallToolRequest) (*sdk.CallToolResult, error) {
+		return &sdk.CallToolResult{Content: text(strings.Repeat("x", 64<<10))}, nil
+	}))
 	server.AddTool(tool("send", func(ctx context.Context, req *sdk.CallToolRequest) (*sdk.CallToolResult, error) {
 		res, err := req.Session.Elicit(ctx, &sdk.ElicitParams{
 			Message:         "Send the draft to ops@example.com?",
@@ -321,4 +324,46 @@ func TestToolCallAnswer(t *testing.T) {
 			assert.Equal(t, "confirmation "+action, content[0].(map[string]any)["text"])
 		})
 	}
+}
+
+// An answer that waits for a person ends with the call, so a form that no
+// one answers does not keep the session open after the call's context
+// ends. go-sdk itself never cancels the answer's context.
+func TestToolCallUnansweredEnds(t *testing.T) {
+	t.Parallel()
+	srv := newConnServer(t, nil)
+	conn := &connection.Connection{Name: "work", Provider: connection.ProviderMCP, Resource: srv.srv.URL}
+	answered := make(chan error, 1)
+	ctx, cancel := context.WithTimeout(t.Context(), 500*time.Millisecond)
+	defer cancel()
+	start := time.Now()
+
+	out := ToolCall{
+		Source: &tokenSource{conn: conn}, Connection: conn, Tool: "send",
+		Answer: func(ctx context.Context, _ *sdk.ElicitRequest) (*sdk.ElicitResult, error) {
+			<-ctx.Done()
+			answered <- ctx.Err()
+			return nil, ctx.Err()
+		},
+	}.Run(ctx)
+
+	assert.Equal(t, kindTimeout, decode(t, string(out))["error"].(map[string]any)["kind"])
+	assert.Less(t, time.Since(start), closeTimeout, "the session closes without waiting out its close timeout")
+	select {
+	case err := <-answered:
+		assert.Error(t, err)
+	default:
+		t.Fatal("the answer still waits after the call ended")
+	}
+}
+
+// A call whose responses pass its byte bound fails with too_large.
+func TestToolCallResponseBound(t *testing.T) {
+	t.Parallel()
+	srv := newConnServer(t, nil)
+	conn := &connection.Connection{Name: "work", Provider: connection.ProviderMCP, Resource: srv.srv.URL}
+
+	out := ToolCall{Source: &tokenSource{conn: conn}, Connection: conn, Tool: "big", MaxResponseBytes: 16 << 10}.Run(t.Context())
+
+	assert.Equal(t, kindTooLarge, decode(t, string(out))["error"].(map[string]any)["kind"])
 }

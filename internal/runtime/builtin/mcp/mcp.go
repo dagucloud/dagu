@@ -58,6 +58,9 @@ type caller struct {
 	// answer answers the server's confirmation requests; nil declines
 	// them, as a step does.
 	answer mcpclient.Answer
+	// maxResponseBytes bounds the response bytes of the call's session; 0,
+	// as in a step, sets no bound.
+	maxResponseBytes int64
 }
 
 func newCaller(ctx context.Context, step ir.Step) (executor.Executor, error) {
@@ -135,7 +138,7 @@ func (c *caller) call(ctx context.Context) (*sdk.CallToolResult, redactor, *call
 	redact := newRedactor(c.cfg.Headers, c.cfg.URL)
 	base := newBaseTransport()
 	defer base.CloseIdleConnections()
-	obs := &observingTransport{base: base, headers: c.cfg.Headers}
+	obs := &observingTransport{base: base, headers: c.cfg.Headers, limit: c.maxResponseBytes}
 
 	transport := &sdk.StreamableClientTransport{
 		Endpoint: c.cfg.URL,
@@ -160,10 +163,11 @@ func (c *caller) call(ctx context.Context) (*sdk.CallToolResult, redactor, *call
 		obs.base = cc.bearer
 		transport.Endpoint = cc.endpoint
 		transport.OAuthHandler = cc.bearer
-		client = mcpclient.NewClient(cc.decline)
+		answer := mcpclient.Answer(cc.decline)
 		if c.answer != nil {
-			client = mcpclient.NewClient(cc.redacted(c.answer, redact))
+			answer = withCallContext(ctx, cc.redacted(c.answer, redact))
 		}
+		client = mcpclient.NewClient(answer)
 	}
 
 	res, err := c.callTool(ctx, client, transport)
@@ -177,6 +181,18 @@ func (c *caller) call(ctx context.Context) (*sdk.CallToolResult, redactor, *call
 		return nil, redact, classify(ctx, err, obs, cc, redact)
 	}
 	return res, redact, nil
+}
+
+// withCallContext returns answer, given a context that also ends with ctx.
+// go-sdk never cancels a client handler's context, so an answer that waits
+// for a person would otherwise outlive the call, and keep its session open.
+func withCallContext(ctx context.Context, answer mcpclient.Answer) mcpclient.Answer {
+	return func(hctx context.Context, req *sdk.ElicitRequest) (*sdk.ElicitResult, error) {
+		actx, cancel := context.WithCancel(hctx)
+		defer cancel()
+		defer context.AfterFunc(ctx, cancel)()
+		return answer(actx, req)
+	}
 }
 
 func (c *caller) callTool(ctx context.Context, client *sdk.Client, transport sdk.Transport) (*sdk.CallToolResult, error) {
@@ -214,6 +230,9 @@ func classify(ctx context.Context, err error, obs *observingTransport, cc *conne
 		return &callError{kind: kindTimeout, message: "call timed out"}
 	case errors.Is(ctx.Err(), context.Canceled):
 		return &callError{kind: kindCanceled, message: "call canceled"}
+	}
+	if obs.overLimit() {
+		return &callError{kind: kindTooLarge, message: fmt.Sprintf("the server's responses are larger than %d KiB", obs.limit>>10)}
 	}
 	if cc != nil {
 		// A refresh after a refusal can find the connection needs

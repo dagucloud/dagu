@@ -30,6 +30,9 @@ const (
 	// kindConfirmationRequired is a confirmation request from the server
 	// of a call through a connection, which mcp.call declines.
 	kindConfirmationRequired = "confirmation_required"
+	// kindTooLarge is a call whose responses passed its byte bound, which
+	// only a ToolCall sets.
+	kindTooLarge = "too_large"
 )
 
 type output struct {
