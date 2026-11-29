@@ -476,7 +476,7 @@ A worker has neither.
 | --- | --- | --- |
 | `google` | `authorization_code`, `service_account` | A service account uses domain-wide delegation and needs no agent flag |
 | `microsoft` | `authorization_code`, `device_code`, `client_credentials` | `tenant` on the app. Refresh tokens rotate. Each access token serves one resource |
-| `oauth2` | `authorization_code`, `client_credentials` | Endpoints, scopes, and `bound_hosts` are required. PKCE is on unless the app's `pkce` turns it off. Each scope is a scope token of RFC 6749, section 3.3. No endpoint URL holds a credential, in its userinfo or its query. A changed scope of a `client_credentials` connection discards its stored access token and fetches one for the new scopes. A refused refresh token sets `needs_reconnect`; a refused `client_credentials` grant is a failure that may pass |
+| `oauth2` | `authorization_code`, `client_credentials` | Endpoints, scopes, and `bound_hosts` are required. PKCE is on unless the app's `pkce` turns it off. Each scope is a scope token of RFC 6749, section 3.3. No endpoint URL holds a credential, in its userinfo or its query. A changed scope of a `client_credentials` connection discards its stored access token, increases `generation`, and fetches one for the new scopes, under the connection's lock; every fetch of that grant reads the stored scopes under the lock, so no token of the old scopes stays stored. A refused refresh token sets `needs_reconnect`; a refused `client_credentials` grant is a failure that may pass |
 | `mcp` | `authorization_code` | Discovery and client registration as [Any MCP Server](#any-mcp-server) states |
 
 ### Service Presets
@@ -755,10 +755,15 @@ starter (UI or CLI)          Dagu server                       provider
   Dagu also says that publishing an app in Testing status to Production,
   or making it Internal, removes Google's seven-day limit.
 - **Duplicates.** A second connection in the same project for the same
-  `account_id` and client is created with a warning. Apps with the same
-  provider and `client_id` count as one client. A connection in another
-  project for the same account produces no warning. A connection whose
-  token state cannot be read is skipped, so this check never fails a
+  `account_id` and client is created with a warning. Apps of the same
+  provider with the same `client_id` and the same normalized token URL
+  count as one client: a client ID and an account's `sub` are unique only
+  per server. The token URL is compared with its scheme and host in lower
+  case, without the scheme's default port or a trailing slash on its path;
+  apps of a provider whose endpoints Dagu knows have none to compare. A
+  connection whose server names no account matches none. A connection in
+  another project for the same account produces no warning. A connection
+  whose token state cannot be read is skipped, so this check never fails a
   consent.
 
 #### Consent Errors
@@ -828,7 +833,11 @@ Each of these fails the session.
   provider supports revocation.
 - Remove does not revoke while another connection on this server, in any
   project or for notifications, holds the same `account_id` on the same
-  client: an app of the same provider with the same client ID. For
+  client: an app of the same provider with the same client ID and
+  normalized token URL, as [Duplicates](#checks-after-consent) compares
+  them. Without an account ID, only another connection that holds a refresh
+  token without one, live while `connected` or in a session in `confirm`,
+  counts. For
   `google`, whose revocation ends the account's tokens for every client of
   a Google Cloud project, the same client is any app in the same project,
   read from the project number that starts its client ID. Apps whose

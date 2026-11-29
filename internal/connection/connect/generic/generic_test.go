@@ -318,14 +318,56 @@ func TestRemoveRevokes(t *testing.T) {
 	}
 }
 
+// A fetch that read the old scopes and a rescope for new ones never leave
+// a token of the old scopes: the rescope waits for the fetch to end, then
+// replaces its token. The server holds the fetch's answer until the
+// rescope waits for the lock, or has ended without waiting.
+func TestRescopeRacesFetch(t *testing.T) {
+	t.Parallel()
+	held, release := make(chan struct{}, 1), make(chan struct{})
+	f := newFixture(t, oauth2test.Options{ExpiresIn: 3600, OnToken: func(r oauth2test.Request) {
+		if r.Scope == "read write" {
+			held <- struct{}{}
+			<-release
+		}
+	}})
+	conn := f.connection(t, connection.GrantClientCredentials)
+	fetched := make(chan error, 1)
+	go func() { fetched <- f.engine.Fetch(t.Context(), conn) }()
+	<-held
+
+	narrowed, err := f.store.Update(t.Context(), conn.Key(), func(c *connection.Connection) error {
+		c.Scopes = []string{"read"}
+		return nil
+	})
+	require.NoError(t, err)
+	rescoped := make(chan error, 1)
+	go func() { rescoped <- f.engine.Rescope(t.Context(), narrowed) }()
+	select {
+	case <-f.lockWaits:
+	case err := <-rescoped:
+		rescoped <- err
+	}
+	close(release)
+	require.NoError(t, <-fetched)
+	require.NoError(t, <-rescoped)
+
+	st := f.state(t, conn)
+	assert.Equal(t, []string{"read"}, st.GrantedScopes)
+	requests := f.server.Requests()
+	assert.Equal(t, "read", requests[len(requests)-1].Scope)
+}
+
 type fixture struct {
 	server      *oauth2test.Server
 	store       connection.Store
 	engine      *connect.Engine
 	tokens      *broker.Broker
 	revocations *revocations
-	appOpts     []func(*connection.App)
-	created     int
+	// lockWaits receives when the engine waits for a connection's lock.
+	lockWaits chan struct{}
+	appOpts   []func(*connection.App)
+	created   int
 }
 
 // newFixture returns an engine with the generic provider and a server
@@ -341,10 +383,13 @@ func newFixture(t *testing.T, opts oauth2test.Options, appOpts ...func(*connecti
 	require.NoError(t, err)
 	tokens, err := broker.New(broker.Config{Store: store, Locks: stores.ConnectionLocks()})
 	require.NoError(t, err)
-	f := &fixture{server: oauth2test.New(t, opts), store: store, tokens: tokens, revocations: &revocations{}, appOpts: appOpts}
+	f := &fixture{
+		server: oauth2test.New(t, opts), store: store, tokens: tokens, revocations: &revocations{},
+		lockWaits: make(chan struct{}, 1), appOpts: appOpts,
+	}
 	f.engine, err = connect.New(connect.Config{
 		Store:     store,
-		Locks:     stores.ConnectionLocks(),
+		Locks:     waitingLocks{Locks: stores.ConnectionLocks(), waits: f.lockWaits},
 		Providers: map[connection.Provider]connect.Provider{connection.ProviderOAuth2: generic.New()},
 		Encryptor: enc,
 		Tokens:    tokens,
@@ -426,6 +471,21 @@ func (f *fixture) state(t *testing.T, conn *connection.Connection) *connection.T
 	st, err := f.store.TokenState(t.Context(), conn)
 	require.NoError(t, err)
 	return st
+}
+
+// waitingLocks are connection locks that report each wait for a lock that
+// another holder has.
+type waitingLocks struct {
+	connection.Locks
+	waits chan struct{}
+}
+
+func (l waitingLocks) WaitUnlocked(ctx context.Context, key connection.Key) error {
+	select {
+	case l.waits <- struct{}{}:
+	default:
+	}
+	return l.Locks.WaitUnlocked(ctx, key)
 }
 
 type revocations struct {

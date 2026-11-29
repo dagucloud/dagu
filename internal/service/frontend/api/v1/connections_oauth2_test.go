@@ -153,7 +153,8 @@ func TestOAuth2ClientCredentials(t *testing.T) {
 		Body: &apigen.UpdateConnectionRequest{Scopes: &[]string{"read", "write"}},
 	})
 	require.NoError(t, expectResponse[apigen.UpdateConnection200JSONResponse](patched, err))
-	assert.Equal(t, int64(3), f.storedState(t, "work").Generation)
+	// The discard of the old token and the new fetch each increase it.
+	assert.Equal(t, int64(4), f.storedState(t, "work").Generation)
 	requests := server.Requests()
 	assert.Equal(t, "read write", requests[len(requests)-1].Scope)
 
