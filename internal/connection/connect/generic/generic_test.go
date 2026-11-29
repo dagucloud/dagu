@@ -4,6 +4,7 @@
 package generic_test
 
 import (
+	"cmp"
 	"context"
 	"net/url"
 	"sync"
@@ -44,19 +45,24 @@ func TestConnect(t *testing.T) {
 		auth        connection.TokenAuth
 		claims      map[string]any
 		disablePKCE bool
+		serverAuth  oauth2test.AuthStyle
 		wantAccount string
 		wantID      string
-		wantFailure bool
+		wantFailure string
 	}{
 		{name: "PKCE", claims: verified, wantAccount: "user@example.com", wantID: "sub-1"},
 		{name: "PKCEOff", auth: connection.TokenAuthPost, claims: verified, disablePKCE: true, wantAccount: "user@example.com", wantID: "sub-1"},
 		{name: "NoIDToken"},
-		{name: "OtherAudience", claims: map[string]any{"sub": "sub-1", "aud": "other"}, wantFailure: true},
+		{name: "OtherAudience", claims: map[string]any{"sub": "sub-1", "aud": "other"}, wantFailure: "another client"},
+		// A server that refuses HTTP Basic answers invalid_client, and the
+		// failure names the other way to send the secret.
+		{name: "WrongTokenAuth", serverAuth: oauth2test.AuthForm, wantFailure: "set the app's token_auth to client_secret_post"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			f := newFixture(t, oauth2test.Options{Auth: serverAuth(tt.auth), IDClaims: tt.claims, ExpiresIn: 3600}, func(app *connection.App) {
+			style := cmp.Or(tt.serverAuth, serverAuth(tt.auth))
+			f := newFixture(t, oauth2test.Options{Auth: style, IDClaims: tt.claims, ExpiresIn: 3600}, func(app *connection.App) {
 				app.DisablePKCE = tt.disablePKCE
 				app.TokenAuth = tt.auth
 			})
@@ -70,8 +76,9 @@ func TestConnect(t *testing.T) {
 			assert.Equal(t, "read write", u.Query().Get("scope"))
 
 			_, err = f.engine.Complete(t.Context(), conn, f.callback(t, auth))
-			if tt.wantFailure {
+			if tt.wantFailure != "" {
 				require.ErrorIs(t, err, connect.ErrConsentFailed)
+				assert.ErrorContains(t, err, tt.wantFailure)
 				return
 			}
 			require.NoError(t, err)

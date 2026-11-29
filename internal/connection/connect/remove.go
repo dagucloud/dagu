@@ -8,6 +8,9 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
+	"net/url"
+	"strings"
 	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
@@ -201,14 +204,36 @@ func sameClient(a, b *connection.App) bool {
 	return a.ClientID == b.ClientID && tokenEndpoint(a) == tokenEndpoint(b)
 }
 
-// tokenEndpoint returns the token URL that app names, or "" for a provider
-// whose endpoints Dagu knows.
+// tokenEndpoint returns the token URL that app names, normalized so that
+// one server entered two ways compares equal: the scheme and host in lower
+// case, without the scheme's default port or a trailing slash on the path.
+// It returns "" for a provider whose endpoints Dagu knows.
 func tokenEndpoint(app *connection.App) string {
-	if app.Endpoints == nil {
+	if app.Endpoints == nil || app.Endpoints.Token == "" {
 		return ""
 	}
-	return app.Endpoints.Token
+	u, err := url.Parse(app.Endpoints.Token)
+	if err != nil {
+		return app.Endpoints.Token
+	}
+	u.Scheme = strings.ToLower(u.Scheme)
+	host, port := strings.ToLower(u.Hostname()), u.Port()
+	if port == defaultPorts[u.Scheme] {
+		port = ""
+	}
+	u.Host = host
+	if port != "" {
+		u.Host = net.JoinHostPort(host, port)
+	} else if strings.Contains(host, ":") {
+		u.Host = "[" + host + "]"
+	}
+	u.Path = strings.TrimRight(u.Path, "/")
+	u.RawPath = ""
+	return u.String()
 }
+
+// defaultPorts are the ports that a URL of each scheme names by default.
+var defaultPorts = map[string]string{"https": "443", "http": "80"}
 
 func (e *Engine) holdsGrant(ctx context.Context, conn *connection.Connection, accountID string) (bool, error) {
 	app, err := e.store.GetApp(ctx, conn.App)

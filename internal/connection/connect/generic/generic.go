@@ -16,6 +16,7 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"time"
 
 	"golang.org/x/oauth2"
 
@@ -32,9 +33,14 @@ const (
 	refreshTokenHint = "refresh_token"
 )
 
+// errInvalidClient is the token endpoint's answer for a client it does not
+// accept.
+const errInvalidClient = "invalid_client"
+
 var (
 	_ connect.Provider = (*Provider)(nil)
 	_ connect.Revoker  = (*Provider)(nil)
+	_ connect.Advisor  = (*Provider)(nil)
 )
 
 // Provider connects the servers of oauth2 apps.
@@ -134,6 +140,28 @@ func (p *Provider) Identity(_ context.Context, app *connection.App, token *oauth
 // Probe checks nothing: an oauth2 connection has no services.
 func (p *Provider) Probe(context.Context, *connection.App, *connection.Connection, *oauth2.Token) []connection.Probe {
 	return nil
+}
+
+// ConsentFix explains invalid_client, which a server also answers to a
+// client that sends its secret in a way it does not take.
+func (p *Provider) ConsentFix(code string, app *connection.App, _ string) string {
+	if code != errInvalidClient {
+		return ""
+	}
+	if app.ClientSecret == "" {
+		return "The client ID is wrong, or the server needs a client secret: register the app with one."
+	}
+	other := connection.TokenAuthPost
+	if !app.UsesBasicAuth() {
+		other = connection.TokenAuthBasic
+	}
+	return fmt.Sprintf("The client ID or secret is wrong, or the server takes the secret another way: set the app's token_auth to %s.", other)
+}
+
+// RefreshTokenFix gives no advice: RFC 6749 defines no refresh token end
+// for a server to report.
+func (p *Provider) RefreshTokenFix(time.Duration) string {
+	return ""
 }
 
 // RevokeScope reports that a server's revocation may end the account's
