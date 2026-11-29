@@ -1009,14 +1009,18 @@ function AppInner({ config: initialConfig }: Props): React.ReactElement {
                                           path="/integrations"
                                           element={<IntegrationsPage />}
                                         />
-                                        <Route
-                                          path="/connections"
-                                          element={<ConnectionsPage />}
-                                        />
-                                        <Route
-                                          path="/connections/:name"
-                                          element={<ConnectionPage />}
-                                        />
+                                        {config.connectionsEnabled && (
+                                          <>
+                                            <Route
+                                              path="/connections"
+                                              element={<ConnectionsPage />}
+                                            />
+                                            <Route
+                                              path="/connections/:name"
+                                              element={<ConnectionPage />}
+                                            />
+                                          </>
+                                        )}
                                         <Route
                                           path="/notifications"
                                           element={

@@ -3,6 +3,7 @@
 
 import Title from '@/components/ui/title';
 import { AppBarContext } from '@/contexts/AppBarContext';
+import { useConfig } from '@/contexts/ConfigContext';
 import { useI18n } from '@/i18n/I18nProvider';
 import React from 'react';
 import { Link } from 'react-router-dom';
@@ -15,6 +16,7 @@ type IntegrationLink = {
 
 export default function IntegrationsPage(): React.ReactElement {
   const { setTitle } = React.useContext(AppBarContext);
+  const { connectionsEnabled } = useConfig();
   const { t } = useI18n();
 
   React.useEffect(() => {
@@ -22,11 +24,15 @@ export default function IntegrationsPage(): React.ReactElement {
   }, [setTitle, t]);
 
   const integrationLinks: IntegrationLink[] = [
-    {
-      to: '/connections',
-      label: t('navigation.connections'),
-      description: t('integrations.connectionsDescription'),
-    },
+    ...(connectionsEnabled
+      ? [
+          {
+            to: '/connections',
+            label: t('navigation.connections'),
+            description: t('integrations.connectionsDescription'),
+          },
+        ]
+      : []),
     {
       to: '/webhooks',
       label: t('navigation.webhooks'),

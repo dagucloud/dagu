@@ -88,6 +88,7 @@ const config: Config = {
   proxyButtonLabel: '',
   terminalEnabled: true,
   gitSyncEnabled: true,
+  connectionsEnabled: true,
   updateAvailable: false,
   latestVersion: '',
   upgradeCommand: '',
@@ -348,6 +349,17 @@ describe('sidebar menu', () => {
     // The link opens a workspace that holds one of the connections.
     expect(link).toHaveAttribute('href', '/connections?workspace=dev');
     expect(link).toHaveAttribute('title', 'Connections needing reconnect: 2');
+  });
+
+  it('leaves out Connections while connections are off', () => {
+    renderMenu('/cockpit', { connectionsEnabled: false });
+
+    expect(
+      within(screen.getByRole('group', { name: 'Configure' })).queryByRole(
+        'link',
+        { name: /Connections/ }
+      )
+    ).not.toBeInTheDocument();
   });
 
   it('shows Git Sync to all-workspace viewers', () => {

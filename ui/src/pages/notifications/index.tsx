@@ -56,6 +56,7 @@ import {
 } from '@/components/ui/dropdown-menu';
 import { MonitoringOffer } from '@/components/MonitoringOffer';
 import { AppBarContext } from '@/contexts/AppBarContext';
+import { useConfig } from '@/contexts/ConfigContext';
 import { useClient, useQuery } from '@/hooks/api';
 import { whenEnabled } from '@/hooks/queryUtils';
 import { cn } from '@/lib/utils';
@@ -193,7 +194,7 @@ const blankRouteSet: DraftRouteSet = {
 };
 
 // A saved route without events receives these run events. A new route
-// also selects the connection events.
+// also selects the connection events while connections are on.
 const IMPLICIT_ROUTE_EVENTS = [
   NotificationRouteEventType.dag_run_failed,
   NotificationRouteEventType.dag_run_aborted,
@@ -201,8 +202,7 @@ const IMPLICIT_ROUTE_EVENTS = [
   NotificationRouteEventType.dag_run_waiting,
 ];
 
-const DEFAULT_ROUTE_EVENTS = [
-  ...IMPLICIT_ROUTE_EVENTS,
+const CONNECTION_ROUTE_EVENTS = [
   NotificationRouteEventType.connection_needs_attention,
   NotificationRouteEventType.connection_restored,
 ];
@@ -687,6 +687,13 @@ function RouteRuleCard({
   const { ts } = useI18n();
   const client = useClient();
   const fieldId = useId();
+  const { connectionsEnabled } = useConfig();
+  // While connections are off, a route offers only the run events.
+  const eventOptions = connectionsEnabled
+    ? ROUTE_EVENT_OPTIONS
+    : ROUTE_EVENT_OPTIONS.filter(
+        (option) => !CONNECTION_ROUTE_EVENTS.includes(option.value)
+      );
   const channel = channels.find((item) => item.id === route.channelId);
   const Icon = providerIcon(channel?.type);
   const label = channelLabel(channel, route.channelId);
@@ -858,7 +865,7 @@ function RouteRuleCard({
           />
         </p>
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
-          {ROUTE_EVENT_OPTIONS.map((event) => {
+          {eventOptions.map((event) => {
             const checked = route.events.includes(event.value);
             return (
               <label
@@ -1034,6 +1041,7 @@ function NotificationRulesContent() {
     workspaceSelection?.kind === WorkspaceKind.workspace &&
     !!selectedWorkspaceName;
   const remoteNode = appBarContext.selectedRemoteNode || 'local';
+  const { connectionsEnabled } = useConfig();
   const [globalRoutes, setGlobalRoutes] = useState<DraftRouteSet>({
     ...blankRouteSet,
     routes: [],
@@ -1274,7 +1282,14 @@ function NotificationRulesContent() {
       ...current,
       routes: [
         ...current.routes,
-        { channelId, enabled: true, events: [...DEFAULT_ROUTE_EVENTS] },
+        {
+          channelId,
+          enabled: true,
+          events: [
+            ...IMPLICIT_ROUTE_EVENTS,
+            ...(connectionsEnabled ? CONNECTION_ROUTE_EVENTS : []),
+          ],
+        },
       ],
     }));
     setAddRuleOpen(false);

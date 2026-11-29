@@ -2,8 +2,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { components } from '@/api/v1/schema';
+import { useConfig } from '@/contexts/ConfigContext';
 import { useRemoteNode } from '@/contexts/RemoteNodeContext';
 import { useQuery } from '@/hooks/api';
+import { whenEnabled } from '@/hooks/queryUtils';
 import { useSSE } from '@/hooks/useSSE';
 import { sseFallbackOptions, useSSECacheSync } from '@/hooks/useSSECacheSync';
 
@@ -22,18 +24,20 @@ const NO_ATTENTION: ConnectionAttention = { needsReconnect: 0, workspaces: [] };
  * Returns how many connections the user can see need reconnecting, and
  * their workspaces. The live stream sends it again only when it changes.
  * While another node is selected, the tab's stream is that node's, so the
- * count is polled rather than held on a second stream.
+ * count is polled rather than held on a second stream. While connections
+ * are off, it neither streams nor reads.
  */
 export function useConnectionAttention(): ConnectionAttention {
+  const enabled = useConfig().connectionsEnabled === true;
   const streamLocal = useRemoteNode() === LOCAL_NODE;
   const sse = useSSE<ConnectionAttention>(
     '/events/connection-attention',
-    streamLocal,
+    enabled && streamLocal,
     LOCAL_NODE
   );
   const { data, mutate } = useQuery(
     '/connection-attention',
-    { params: { query: { remoteNode: LOCAL_NODE } } },
+    whenEnabled(enabled, { params: { query: { remoteNode: LOCAL_NODE } } }),
     sseFallbackOptions(sse, FALLBACK_INTERVAL_MS)
   );
   useSSECacheSync(sse, mutate);

@@ -6,19 +6,28 @@ import React from 'react';
 import { MemoryRouter } from 'react-router-dom';
 import { describe, expect, it, vi } from 'vitest';
 import { AppBarContext } from '@/contexts/AppBarContext';
+import { ConfigContext, type Config } from '@/contexts/ConfigContext';
 import IntegrationsPage from '..';
 
-describe('IntegrationsPage', () => {
-  it('renders integration links', () => {
-    const setTitle = vi.fn();
+function renderPage(connectionsEnabled: boolean) {
+  const setTitle = vi.fn();
 
-    render(
-      <MemoryRouter>
+  render(
+    <MemoryRouter>
+      <ConfigContext.Provider value={{ connectionsEnabled } as Config}>
         <AppBarContext.Provider value={{ setTitle } as never}>
           <IntegrationsPage />
         </AppBarContext.Provider>
-      </MemoryRouter>
-    );
+      </ConfigContext.Provider>
+    </MemoryRouter>
+  );
+
+  return { setTitle };
+}
+
+describe('IntegrationsPage', () => {
+  it('renders integration links', () => {
+    const { setTitle } = renderPage(true);
 
     expect(
       screen.getByRole('heading', { name: /integrations/i })
@@ -41,5 +50,14 @@ describe('IntegrationsPage', () => {
       screen.getByText('Explore authenticated REST API endpoints.')
     ).toBeVisible();
     expect(setTitle).toHaveBeenCalledWith('Integrations');
+  });
+
+  it('leaves out Connections while connections are off', () => {
+    renderPage(false);
+
+    expect(
+      screen.queryByRole('link', { name: /connections/i })
+    ).not.toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /webhooks/i })).toBeVisible();
   });
 });
