@@ -127,6 +127,44 @@ func TestCompleteConfirmsExpectedAccount(t *testing.T) {
 	assert.Contains(t, mustJSON(t, last), testAccount)
 }
 
+// A reconnect of a connected connection records no status change, so its
+// new tokens read the connections again and wake the attention topic: an
+// expiry that the old tokens had stops counting at once.
+func TestReconnectRefreshesAttention(t *testing.T) {
+	changed := 0
+	f := newConnectionsFixture(t, apiv1.WithConnectionChangedNotifier(func() { changed++ }))
+	admin := f.admin()
+	f.createConnection(t, admin, "ops", "work", f.createDesktopApp(t, admin).Id)
+	f.connect(t, "ops", "work")
+	conn, err := f.store.Get(t.Context(), connection.Key{Workspace: "ops", Name: "work"})
+	require.NoError(t, err)
+	_, err = f.store.UpdateTokenState(t.Context(), conn, func(st *connection.TokenState) error {
+		st.RefreshTokenExpiresAt = time.Now().Add(time.Hour)
+		return nil
+	})
+	require.NoError(t, err)
+	attention := func() apigen.ConnectionAttention {
+		resp, err := f.api.GetConnectionAttention(admin, apigen.GetConnectionAttentionRequestObject{})
+		require.NoError(t, err)
+		return apigen.ConnectionAttention(resp.(apigen.GetConnectionAttention200JSONResponse))
+	}
+	require.Equal(t, 1, attention().RefreshTokenExpiring)
+
+	start := f.startAuthorization(t, admin, &apigen.StartConnectionAuthorizationRequest{ExpectedAccount: new(testAccount)})
+	authURL, err := url.Parse(start.AuthorizationUrl)
+	require.NoError(t, err)
+	state := authURL.Query().Get("state")
+	resp, err := f.api.CompleteConnectionAuthorization(admin, apigen.CompleteConnectionAuthorizationRequestObject{
+		Name:   "work",
+		Params: apigen.CompleteConnectionAuthorizationParams{Workspace: new("ops")},
+		Body:   &apigen.CompleteConnectionAuthorizationRequest{State: &state, Code: new(testCode)},
+	})
+	require.NoError(t, expectResponse[apigen.CompleteConnectionAuthorization204Response](resp, err))
+
+	assert.Equal(t, 1, changed)
+	assert.Equal(t, apigen.ConnectionAttention{Workspaces: []string{}}, attention())
+}
+
 // Only a manager starts, completes, confirms, or cancels a connect. A
 // developer, who may test the connection, may do none of them.
 func TestConnectRoles(t *testing.T) {

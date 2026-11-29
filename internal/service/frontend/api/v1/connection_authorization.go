@@ -152,6 +152,7 @@ func (a *API) ConfirmConnectionAuthorization(ctx context.Context, request api.Co
 // the account they signed in, and returns conn as the API shows it. The
 // entry is written even when conn cannot be read back.
 func (a *API) auditConfirm(ctx context.Context, conn *connection.Connection) (api.Connection, error) {
+	a.attentionChanged()
 	resp, err := a.connectionResponse(ctx, conn)
 	details := connectionAuditKey(conn)
 	details["account"] = valueOf(resp.Account)
