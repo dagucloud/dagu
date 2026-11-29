@@ -305,7 +305,7 @@ func (b *Broker) fetch(ctx context.Context, conn *connection.Connection, req req
 		if at, done, err := req.settle(conn, app, state); done || err != nil {
 			return at, change, err
 		}
-		if conn.Grant != connection.GrantAuthorizationCode && conn.Grant != connection.GrantDeviceCode {
+		if !fetchesTokens(conn.Grant) {
 			return connection.AccessToken{}, change, fmt.Errorf("connection %q: the %s grant cannot fetch tokens", conn.Name, conn.Grant)
 		}
 
@@ -376,10 +376,10 @@ func (b *Broker) refreshHeld(
 		if at, done, err := req.settle(conn, app, state); done || err != nil {
 			return at, nil, err
 		}
-		if state.RefreshToken == "" {
+		if state.RefreshToken == "" && conn.Grant != connection.GrantClientCredentials {
 			return connection.AccessToken{}, nil, reconnectRequired(conn, "the connection has no refresh token")
 		}
-		token, err := b.refresh(ctx, app, state)
+		token, err := b.refresh(ctx, conn, app, state)
 		if err == nil {
 			at, err := b.save(ctx, conn, lock, state, req.resource, token)
 			return at, nil, err
@@ -390,8 +390,8 @@ func (b *Broker) refreshHeld(
 		if !errors.As(err, &tokenErr) {
 			return connection.AccessToken{}, nil, b.recordFailure(ctx, conn, lock, state, req.resource, reason)
 		}
-		switch tokenErr.Code {
-		case codeInvalidGrant:
+		switch code := tokenErr.Code; {
+		case code == codeInvalidGrant && conn.Grant != connection.GrantClientCredentials:
 			// Another process may have rotated the refresh token, or a
 			// reconnect replaced it, since this one read it.
 			current, err := b.store.TokenState(ctx, conn)
@@ -404,8 +404,10 @@ func (b *Broker) refreshHeld(
 			}
 			change, err := b.markNeedsReconnect(ctx, conn, lock, state, reason)
 			return connection.AccessToken{}, change, err
-		case codeInvalidClient, codeUnauthorizedClient:
-			// An admin may have fixed the client during the refresh.
+		case code == codeInvalidGrant, code == codeInvalidClient, code == codeUnauthorizedClient:
+			// A grant without a refresh token never needs a reconnect, so
+			// its refused grant counts against the app as a refused client
+			// does. An admin may have fixed the client during the refresh.
 			current, err := b.store.GetApp(ctx, app.ID)
 			if err != nil {
 				return connection.AccessToken{}, nil, fmt.Errorf("connection %q: %w", conn.Name, err)
@@ -422,35 +424,81 @@ func (b *Broker) refreshHeld(
 	}
 }
 
-func (b *Broker) refresh(ctx context.Context, app *connection.App, state *connection.TokenState) (*oauth2.Token, error) {
-	grant := oauthrefresh.Grant{
-		ClientID:     app.ClientID,
-		ClientSecret: app.ClientSecret,
-		RefreshToken: state.RefreshToken,
-	}
-	// Microsoft requires scopes on a refresh. Other providers grant the
-	// scopes of the original grant when none are sent (RFC 6749, section
-	// 6).
-	switch app.Provider {
-	case connection.ProviderGoogle:
-		grant.TokenURL = googleTokenURL
-	case connection.ProviderMicrosoft:
-		grant.TokenURL = oauthrefresh.MicrosoftTokenURL(app.Tenant)
-		grant.Scopes = oauthrefresh.MicrosoftScopes(state.GrantedScopes)
-	case connection.ProviderOAuth2, connection.ProviderMCP:
-		if app.Endpoints == nil || app.Endpoints.Token == "" {
-			return nil, fmt.Errorf("OAuth app %q has no token endpoint", app.Name)
-		}
-		grant.TokenURL = app.Endpoints.Token
-	default:
-		return nil, fmt.Errorf("OAuth app %q has unknown provider %q", app.Name, app.Provider)
+// refresh asks the provider for a new token of conn: with the refresh
+// token of state, or, for the client credentials grant, with the client's
+// credentials alone.
+func (b *Broker) refresh(ctx context.Context, conn *connection.Connection, app *connection.App, state *connection.TokenState) (*oauth2.Token, error) {
+	grant, err := tokenGrant(app)
+	if err != nil {
+		return nil, err
 	}
 	// The call ends before three quarters of the stale threshold, after
 	// which a holder whose renewals failed may no longer write, and a
 	// hanging endpoint delays only this connection's callers.
 	ctx, cancel := context.WithTimeout(ctx, b.locks.StaleThreshold()/2)
 	defer cancel()
+	if conn.Grant == connection.GrantClientCredentials {
+		grant.Scopes = conn.RequestedScopes()
+		return grant.ClientCredentials(ctx)
+	}
+	grant.RefreshToken = state.RefreshToken
+	// Microsoft requires scopes on a refresh. Other providers grant the
+	// scopes of the original grant when none are sent (RFC 6749, section
+	// 6).
+	if app.Provider == connection.ProviderMicrosoft {
+		grant.Scopes = oauthrefresh.MicrosoftScopes(state.GrantedScopes)
+	}
 	return grant.Refresh(ctx, nil)
+}
+
+// ClientCredentials asks app's token endpoint for a token of conn, a
+// connection with the client credentials grant, for conn's scopes. Its
+// error holds no secret.
+func ClientCredentials(ctx context.Context, app *connection.App, conn *connection.Connection) (*oauth2.Token, error) {
+	grant, err := tokenGrant(app)
+	if err != nil {
+		return nil, err
+	}
+	grant.Scopes = conn.RequestedScopes()
+	token, err := grant.ClientCredentials(ctx)
+	if err != nil {
+		return nil, errors.New(redact(err.Error(), app.ClientSecret))
+	}
+	return token, nil
+}
+
+// tokenGrant returns the requests of app's client to its provider's token
+// endpoint.
+func tokenGrant(app *connection.App) (oauthrefresh.Grant, error) {
+	grant := oauthrefresh.Grant{ClientID: app.ClientID, ClientSecret: app.ClientSecret}
+	switch app.Provider {
+	case connection.ProviderGoogle:
+		grant.TokenURL = googleTokenURL
+	case connection.ProviderMicrosoft:
+		grant.TokenURL = oauthrefresh.MicrosoftTokenURL(app.Tenant)
+	case connection.ProviderOAuth2, connection.ProviderMCP:
+		if app.Endpoints == nil || app.Endpoints.Token == "" {
+			return oauthrefresh.Grant{}, fmt.Errorf("OAuth app %q has no token endpoint", app.Name)
+		}
+		grant.TokenURL = app.Endpoints.Token
+		// RFC 6749 requires every server to take HTTP Basic, and some take
+		// nothing else.
+		grant.BasicAuth = app.Provider == connection.ProviderOAuth2
+	default:
+		return oauthrefresh.Grant{}, fmt.Errorf("OAuth app %q has unknown provider %q", app.Name, app.Provider)
+	}
+	return grant, nil
+}
+
+// fetchesTokens reports whether the broker obtains new tokens for a
+// connection of grant.
+func fetchesTokens(grant connection.Grant) bool {
+	switch grant {
+	case connection.GrantAuthorizationCode, connection.GrantDeviceCode, connection.GrantClientCredentials:
+		return true
+	default:
+		return false
+	}
 }
 
 // save writes the refreshed token of resource. A concurrent write, such as

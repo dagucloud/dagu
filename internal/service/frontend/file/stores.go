@@ -23,6 +23,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/connection"
 	"github.com/dagucloud/dagu/v2/internal/connection/broker"
 	"github.com/dagucloud/dagu/v2/internal/connection/connect"
+	"github.com/dagucloud/dagu/v2/internal/connection/connect/generic"
 	"github.com/dagucloud/dagu/v2/internal/connection/connect/google"
 	"github.com/dagucloud/dagu/v2/internal/connection/statusevent"
 	"github.com/dagucloud/dagu/v2/internal/connection/toolcatalog"
@@ -365,6 +366,7 @@ func newConnectEngine(
 		Locks: server.ConnectionLocks(),
 		Providers: map[connection.Provider]connect.Provider{
 			connection.ProviderGoogle: googleProvider,
+			connection.ProviderOAuth2: generic.New(),
 		},
 		Encryptor:       encryptor,
 		Tokens:          tokens,

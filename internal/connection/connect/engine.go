@@ -277,7 +277,14 @@ func (e *Engine) Start(ctx context.Context, conn *connection.Connection, opts St
 	if err != nil {
 		return nil, err
 	}
-	verifier := oauth2.GenerateVerifier()
+	// An oauth2 app may turn PKCE off for a server that rejects it. The
+	// state then holds no verifier.
+	var verifier string
+	var authOpts []oauth2.AuthCodeOption
+	if !app.DisablePKCE {
+		verifier = oauth2.GenerateVerifier()
+		authOpts = append(authOpts, oauth2.S256ChallengeOption(verifier))
+	}
 	expiresAt := e.now().Add(sessionTTL)
 	state, err := sealState(e.enc, authState{
 		Workspace:       conn.Workspace,
@@ -308,7 +315,7 @@ func (e *Engine) Start(ctx context.Context, conn *connection.Connection, opts St
 		return nil, fmt.Errorf("connection %q: start the session: %w", conn.Name, err)
 	}
 	e.revoke(ctx, conn, dropped, RevokedUnconfirmed)
-	authOpts := append([]oauth2.AuthCodeOption{oauth2.S256ChallengeOption(verifier)}, provider.AuthorizationParams(conn)...)
+	authOpts = append(authOpts, provider.AuthorizationParams(conn)...)
 	return &Authorization{
 		SessionID: sessionID,
 		URL:       cfg.AuthCodeURL(state, authOpts...),
@@ -589,7 +596,11 @@ func (e *Engine) consent(ctx context.Context, conn *connection.Connection, st au
 		return consentTokens{}, consentChecks{}, err
 	}
 	secrets := []string{code, st.Verifier, app.ClientSecret}
-	token, err := provider.Exchange(ctx, cfg, conn, code, oauth2.VerifierOption(st.Verifier))
+	var exchangeOpts []oauth2.AuthCodeOption
+	if st.Verifier != "" {
+		exchangeOpts = append(exchangeOpts, oauth2.VerifierOption(st.Verifier))
+	}
+	token, err := provider.Exchange(ctx, cfg, conn, code, exchangeOpts...)
 	if err != nil {
 		var re *oauth2.RetrieveError
 		if errors.As(err, &re) && re.ErrorCode != "" {
@@ -608,9 +619,6 @@ func (e *Engine) consent(ctx context.Context, conn *connection.Connection, st au
 	id, err := provider.Identity(ctx, app, token)
 	if err != nil {
 		return consentTokens{}, consentChecks{}, fmt.Errorf("read the account: %s", redact(err.Error(), secrets...))
-	}
-	if id.AccountID == "" {
-		return consentTokens{}, consentChecks{}, errors.New("the provider returned no account ID")
 	}
 	// The duplicate check reads only the store, so it runs before the
 	// probes, which may use up the calls' deadline.
@@ -631,6 +639,10 @@ func (e *Engine) consent(ctx context.Context, conn *connection.Connection, st au
 // workspaces never count, so the check reveals none of them. The check
 // only warns, so a record it cannot read is skipped and logged.
 func (e *Engine) duplicates(ctx context.Context, conn *connection.Connection, app *connection.App, accountID string) []string {
+	// A consent whose provider names no account matches none.
+	if accountID == "" {
+		return nil
+	}
 	conns, err := e.store.List(ctx, conn.Workspace)
 	if err != nil {
 		logger.Warn(ctx, "Duplicate connection check skipped", tag.Name(conn.Name), tag.Error(err))

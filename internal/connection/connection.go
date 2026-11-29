@@ -110,6 +110,9 @@ func (c *Connection) Validate() error {
 	default:
 		return invalidf("unknown grant %q", c.Grant)
 	}
+	if c.Provider == ProviderOAuth2 && c.Grant != GrantAuthorizationCode && c.Grant != GrantClientCredentials {
+		return invalidf("an %s connection uses the %s or %s grant, not %s", ProviderOAuth2, GrantAuthorizationCode, GrantClientCredentials, c.Grant)
+	}
 	for _, svc := range c.Services {
 		if err := ValidateName(svc.Name); err != nil {
 			return fmt.Errorf("service: %w", err)

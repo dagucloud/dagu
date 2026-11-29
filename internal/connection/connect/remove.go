@@ -20,6 +20,11 @@ import (
 // server's write timeout: consentTimeout, then writeTimeout, then this.
 const revokeTimeout = 5 * time.Second
 
+// ErrNotRevocable is what a Revoker returns for an app whose provider
+// offers no revocation endpoint. The token is then left unrevoked, and no
+// revocation is reported.
+var ErrNotRevocable = errors.New("the provider offers no token revocation")
+
 // RevokedToken names the refresh token that a revocation is of.
 type RevokedToken string
 
@@ -260,6 +265,9 @@ func (e *Engine) revoke(ctx context.Context, conn *connection.Connection, token 
 	app, err := e.store.GetApp(revokeCtx, conn.App)
 	if err == nil {
 		err = r.Revoke(revokeCtx, app, token)
+		if errors.Is(err, ErrNotRevocable) {
+			return
+		}
 		if err != nil {
 			reason = redact(err.Error(), token, app.ClientSecret)
 		}

@@ -245,6 +245,9 @@ func (p *Provider) Identity(ctx context.Context, _ *connection.App, token *oauth
 	if err := json.Unmarshal(body, &info); err != nil {
 		return connect.Identity{}, fmt.Errorf("decode Google's userinfo: %w", err)
 	}
+	if info.Sub == "" {
+		return connect.Identity{}, errors.New("google's userinfo names no account ID")
+	}
 	id := connect.Identity{Account: info.Email, AccountID: info.Sub}
 	if info.EmailVerified {
 		id.VouchedEmail = info.Email

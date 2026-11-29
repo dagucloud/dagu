@@ -26,7 +26,10 @@ type App struct {
 	// or a tenant ID.
 	Tenant string
 	// Endpoints is set only for ProviderOAuth2 and ProviderMCP.
-	Endpoints    *Endpoints
+	Endpoints *Endpoints
+	// DisablePKCE turns PKCE off for a ProviderOAuth2 server that rejects
+	// it. PKCE is on for every other app.
+	DisablePKCE  bool
 	Status       AppStatus
 	StatusReason string
 	CreatedAt    time.Time
@@ -120,6 +123,14 @@ func (a *App) Validate() error {
 	}
 	if a.Endpoints != nil && a.Provider != ProviderOAuth2 && a.Provider != ProviderMCP {
 		return invalidf("endpoints are set only for %s and %s", ProviderOAuth2, ProviderMCP)
+	}
+	if a.DisablePKCE && a.Provider != ProviderOAuth2 {
+		return invalidf("PKCE can be turned off only for %s", ProviderOAuth2)
+	}
+	if a.Provider == ProviderOAuth2 {
+		if err := a.Endpoints.validate(); err != nil {
+			return err
+		}
 	}
 	switch a.Status {
 	case AppStatusOK, AppStatusInvalid:

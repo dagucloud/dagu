@@ -1,0 +1,283 @@
+// Copyright (C) 2026 Yota Hamada
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+// Package oauth2test runs an OAuth 2.0 server on loopback for tests. It
+// serves the authorization code grant with PKCE, refresh with rotated
+// refresh tokens, client credentials, and revocation (RFC 7009), and can
+// return an OpenID Connect ID token.
+package oauth2test
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"testing"
+)
+
+// AuthStyle is how the server requires a client to send its secret.
+type AuthStyle string
+
+const (
+	// AuthAny takes the secret with HTTP Basic or in the form.
+	AuthAny AuthStyle = ""
+	// AuthBasic takes the secret only with HTTP Basic.
+	AuthBasic AuthStyle = "basic"
+	// AuthForm takes the secret only in the form.
+	AuthForm AuthStyle = "form"
+)
+
+// Options configure a Server.
+type Options struct {
+	// ClientID and ClientSecret name the one client the server knows. An
+	// empty secret makes it a public client.
+	ClientID     string
+	ClientSecret string
+	Auth         AuthStyle
+	// IDClaims, when set, are the claims of an ID token that the code
+	// exchange returns, beside aud, which names the client.
+	IDClaims map[string]any
+	// ExpiresIn is each access token's lifetime in seconds. Zero issues
+	// tokens without an expiry.
+	ExpiresIn int
+}
+
+// Request is a token request the server answered.
+type Request struct {
+	GrantType string
+	// Basic reports that the client sent its secret with HTTP Basic.
+	Basic bool
+	// Verifier is the PKCE verifier the request sent.
+	Verifier string
+	Scope    string
+}
+
+// Server is an OAuth 2.0 server on loopback HTTP. Its endpoints are
+// <URL>/authorize, <URL>/token, and <URL>/revoke.
+type Server struct {
+	URL string
+
+	opts     Options
+	mu       sync.Mutex
+	issued   int
+	codes    map[string]codeGrant
+	refresh  map[string]bool
+	requests []Request
+	revoked  []string
+}
+
+// codeGrant is what an authorization request left for its code.
+type codeGrant struct {
+	redirectURI string
+	challenge   string
+	scope       string
+}
+
+// New starts a server that the test's cleanup stops.
+func New(t testing.TB, opts Options) *Server {
+	t.Helper()
+	s := &Server{opts: opts, codes: map[string]codeGrant{}, refresh: map[string]bool{}}
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /authorize", s.authorize)
+	mux.HandleFunc("POST /token", s.token)
+	mux.HandleFunc("POST /revoke", s.revoke)
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	s.URL = srv.URL
+	return s
+}
+
+// AuthorizeURL, TokenURL, and RevokeURL are the server's endpoints.
+func (s *Server) AuthorizeURL() string { return s.URL + "/authorize" }
+func (s *Server) TokenURL() string     { return s.URL + "/token" }
+func (s *Server) RevokeURL() string    { return s.URL + "/revoke" }
+
+// Consent consents as a browser would at authorizationURL, and returns the
+// URL the browser lands on: the redirect URI with the code and the state.
+func (s *Server) Consent(t testing.TB, authorizationURL string) string {
+	t.Helper()
+	client := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, authorizationURL, nil)
+	if err != nil {
+		t.Fatalf("oauth2test: consent: %v", err)
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		t.Fatalf("oauth2test: consent: %v", err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusFound {
+		t.Fatalf("oauth2test: consent answered HTTP %d", resp.StatusCode)
+	}
+	return resp.Header.Get("Location")
+}
+
+// Requests returns the token requests the server answered, in order.
+func (s *Server) Requests() []Request {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.Clone(s.requests)
+}
+
+// Revoked returns the tokens revoked so far, in order.
+func (s *Server) Revoked() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.Clone(s.revoked)
+}
+
+func (s *Server) authorize(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	redirect, err := url.Parse(q.Get("redirect_uri"))
+	if err != nil || q.Get("client_id") != s.opts.ClientID || q.Get("response_type") != "code" {
+		http.Error(w, "bad authorization request", http.StatusBadRequest)
+		return
+	}
+	if q.Get("code_challenge") != "" && q.Get("code_challenge_method") != "S256" {
+		http.Error(w, "only S256 is supported", http.StatusBadRequest)
+		return
+	}
+	s.mu.Lock()
+	s.issued++
+	code := "code-" + strconv.Itoa(s.issued)
+	s.codes[code] = codeGrant{redirectURI: redirect.String(), challenge: q.Get("code_challenge"), scope: q.Get("scope")}
+	s.mu.Unlock()
+	back := redirect.Query()
+	back.Set("code", code)
+	back.Set("state", q.Get("state"))
+	redirect.RawQuery = back.Encode()
+	http.Redirect(w, r, redirect.String(), http.StatusFound)
+}
+
+func (s *Server) token(w http.ResponseWriter, r *http.Request) {
+	if err := r.ParseForm(); err != nil {
+		reply(w, http.StatusBadRequest, map[string]any{"error": "invalid_request"})
+		return
+	}
+	basic, ok := s.authenticate(r)
+	if !ok {
+		reply(w, http.StatusUnauthorized, map[string]any{"error": "invalid_client"})
+		return
+	}
+	req := Request{GrantType: r.PostForm.Get("grant_type"), Basic: basic, Verifier: r.PostForm.Get("code_verifier"), Scope: r.PostForm.Get("scope")}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.requests = append(s.requests, req)
+	switch req.GrantType {
+	case "authorization_code":
+		g, ok := s.codes[r.PostForm.Get("code")]
+		delete(s.codes, r.PostForm.Get("code"))
+		if !ok || g.redirectURI != r.PostForm.Get("redirect_uri") || !verifies(g.challenge, req.Verifier) {
+			reply(w, http.StatusBadRequest, map[string]any{"error": "invalid_grant"})
+			return
+		}
+		body := s.issue(g.scope, true)
+		if s.opts.IDClaims != nil {
+			body["id_token"] = s.idToken()
+		}
+		reply(w, http.StatusOK, body)
+	case "refresh_token":
+		rt := r.PostForm.Get("refresh_token")
+		if !s.refresh[rt] {
+			reply(w, http.StatusBadRequest, map[string]any{"error": "invalid_grant"})
+			return
+		}
+		// The server rotates refresh tokens: the one used ends.
+		delete(s.refresh, rt)
+		reply(w, http.StatusOK, s.issue(req.Scope, true))
+	case "client_credentials":
+		reply(w, http.StatusOK, s.issue(req.Scope, false))
+	default:
+		reply(w, http.StatusBadRequest, map[string]any{"error": "unsupported_grant_type"})
+	}
+}
+
+func (s *Server) revoke(w http.ResponseWriter, r *http.Request) {
+	if err := r.ParseForm(); err != nil {
+		w.WriteHeader(http.StatusBadRequest)
+		return
+	}
+	if _, ok := s.authenticate(r); !ok {
+		reply(w, http.StatusUnauthorized, map[string]any{"error": "invalid_client"})
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	token := r.PostForm.Get("token")
+	s.revoked = append(s.revoked, token)
+	delete(s.refresh, token)
+	w.WriteHeader(http.StatusOK)
+}
+
+// authenticate checks the client of r as the server's AuthStyle requires,
+// and reports whether it sent its secret with HTTP Basic.
+func (s *Server) authenticate(r *http.Request) (basic, ok bool) {
+	id, secret, basic := r.BasicAuth()
+	if basic {
+		id, _ = url.QueryUnescape(id)
+		secret, _ = url.QueryUnescape(secret)
+	} else {
+		id, secret = r.PostForm.Get("client_id"), r.PostForm.Get("client_secret")
+	}
+	switch {
+	case basic && s.opts.Auth == AuthForm, !basic && secret != "" && s.opts.Auth == AuthBasic:
+		return basic, false
+	}
+	return basic, id == s.opts.ClientID && secret == s.opts.ClientSecret
+}
+
+// issue returns a token response for scope, with a new refresh token when
+// withRefresh is set. The caller holds s.mu.
+func (s *Server) issue(scope string, withRefresh bool) map[string]any {
+	s.issued++
+	n := strconv.Itoa(s.issued)
+	body := map[string]any{"access_token": "at-" + n, "token_type": "Bearer"}
+	if scope != "" {
+		body["scope"] = scope
+	}
+	if s.opts.ExpiresIn > 0 {
+		body["expires_in"] = s.opts.ExpiresIn
+	}
+	if withRefresh {
+		rt := "rt-" + n
+		s.refresh[rt] = true
+		body["refresh_token"] = rt
+	}
+	return body
+}
+
+// idToken returns an unsigned JWT of the server's ID claims, which a
+// client that took it from the token endpoint over TLS may accept.
+func (s *Server) idToken() string {
+	claims := map[string]any{"aud": s.opts.ClientID}
+	for k, v := range s.opts.IDClaims {
+		claims[k] = v
+	}
+	header, _ := json.Marshal(map[string]string{"alg": "none", "typ": "JWT"})
+	payload, _ := json.Marshal(claims)
+	enc := base64.RawURLEncoding
+	return strings.Join([]string{enc.EncodeToString(header), enc.EncodeToString(payload), ""}, ".")
+}
+
+// verifies reports whether verifier answers challenge (RFC 7636, S256). A
+// request without a challenge must send no verifier.
+func verifies(challenge, verifier string) bool {
+	if challenge == "" {
+		return verifier == ""
+	}
+	sum := sha256.Sum256([]byte(verifier))
+	return base64.RawURLEncoding.EncodeToString(sum[:]) == challenge
+}
+
+func reply(w http.ResponseWriter, status int, body map[string]any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(body)
+}
