@@ -609,8 +609,12 @@ export const mainListItems = React.forwardRef<
                   onSelectWorkspace={(selection) =>
                     void selectWorkspace?.(selection)
                   }
-                  onCreate={(name) => void createWorkspace?.(name)}
-                  onDelete={(id) => void deleteWorkspace?.(id)}
+                  onCreate={async (name) => {
+                    await createWorkspace?.(name);
+                  }}
+                  onDelete={async (id) => {
+                    await deleteWorkspace?.(id);
+                  }}
                   canWrite={canWrite && isOpen}
                   variant="sidebar"
                   collapsed={!isOpen}

@@ -8,6 +8,7 @@ import {
   screen,
   within,
 } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import React from 'react';
 import { MemoryRouter } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -17,7 +18,7 @@ import { ConfigContext, type Config } from '@/contexts/ConfigContext';
 import { UserPreferencesProvider } from '@/contexts/UserPreference';
 import { I18nProvider } from '@/i18n/I18nProvider';
 import { mainListItems as MainListItems } from '../menu';
-import { defaultWorkspaceSelection } from '@/lib/workspace';
+import { defaultWorkspaceSelection, WorkspaceKind } from '@/lib/workspace';
 
 const useAuthMock = vi.fn();
 const useIsAdminMock = vi.fn();
@@ -777,5 +778,76 @@ describe('sidebar menu', () => {
     expect(
       screen.queryByRole('link', { name: 'Users (Pro)' })
     ).not.toBeInTheDocument();
+  });
+});
+
+describe('sidebar workspace selector', () => {
+  async function submitNewWorkspace(name: string): Promise<void> {
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('combobox', { name: 'Workspace' }));
+    await user.click(screen.getByRole('option', { name: 'New workspace' }));
+    await user.type(
+      screen.getByPlaceholderText('Workspace name...'),
+      `${name}{Enter}`
+    );
+  }
+
+  it('closes the name input once the workspace is created', async () => {
+    const createWorkspace = vi.fn().mockResolvedValue(undefined);
+    renderMenu('/cockpit', {}, { createWorkspace });
+
+    await submitNewWorkspace('ops');
+
+    expect(createWorkspace).toHaveBeenCalledWith('ops');
+    expect(
+      await screen.findByRole('combobox', { name: 'Workspace' })
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByPlaceholderText('Workspace name...')
+    ).not.toBeInTheDocument();
+  });
+
+  it('keeps the name input open with the server error when create fails', async () => {
+    const createWorkspace = vi
+      .fn()
+      .mockRejectedValue(
+        new Error('Workspace name conflicts with an existing Wiki page')
+      );
+    renderMenu('/cockpit', {}, { createWorkspace });
+
+    await submitNewWorkspace('ops');
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Workspace name conflicts with an existing Wiki page'
+    );
+    expect(screen.getByPlaceholderText('Workspace name...')).toHaveValue('ops');
+  });
+
+  it('keeps the delete dialog open with the server error when delete fails', async () => {
+    const user = userEvent.setup();
+    const deleteWorkspace = vi
+      .fn()
+      .mockRejectedValue(
+        new Error('Delete workspace Wiki pages before deleting the workspace')
+      );
+    renderMenu(
+      '/cockpit',
+      {},
+      {
+        workspaces: [{ id: 'ws-1', name: 'ops' }],
+        workspaceSelection: { kind: WorkspaceKind.workspace, workspace: 'ops' },
+        deleteWorkspace,
+      }
+    );
+
+    await user.click(screen.getByRole('button', { name: 'Delete Workspace' }));
+    const dialog = screen.getByRole('dialog');
+    await user.click(within(dialog).getByRole('button', { name: 'Delete' }));
+
+    expect(deleteWorkspace).toHaveBeenCalledWith('ws-1');
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent(
+      'Delete workspace Wiki pages before deleting the workspace'
+    );
+    expect(dialog).toBeVisible();
   });
 });
