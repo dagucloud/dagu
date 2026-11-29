@@ -3189,6 +3189,10 @@ export const baseFrench = {
   'Open Workflows': 'Ouvrir les workflows',
   'Scheduling guide': 'Guide de planification',
   'Add a notification channel': 'Ajouter un canal de notification',
+  'Connect an account': 'Connecter un compte',
+  'Sign in to an OAuth account once, and let workflows call its APIs and MCP tools by name.':
+    'Connectez-vous une fois à un compte OAuth pour que les workflows appellent ses API et ses outils MCP par son nom.',
+  'Open Connections': 'Ouvrir les connexions',
   'Connect an AI app': 'Connecter une application d’IA',
   'Let Claude, ChatGPT, or a coding agent run and edit workflows here over MCP.':
     'Laissez Claude, ChatGPT ou un agent de codage exécuter et modifier les workflows de ce serveur via MCP.',

@@ -3098,6 +3098,10 @@ export const baseEnglish = {
   'Open Workflows': 'Open Workflows',
   'Scheduling guide': 'Scheduling guide',
   'Add a notification channel': 'Add a notification channel',
+  'Connect an account': 'Connect an account',
+  'Sign in to an OAuth account once, and let workflows call its APIs and MCP tools by name.':
+    'Sign in to an OAuth account once, and let workflows call its APIs and MCP tools by name.',
+  'Open Connections': 'Open Connections',
   'Connect an AI app': 'Connect an AI app',
   'Let Claude, ChatGPT, or a coding agent run and edit workflows here over MCP.':
     'Let Claude, ChatGPT, or a coding agent run and edit workflows here over MCP.',

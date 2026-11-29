@@ -3136,6 +3136,10 @@ export const baseGerman = {
   'Open Workflows': 'Abläufe öffnen',
   'Scheduling guide': 'Anleitung Zeitpläne',
   'Add a notification channel': 'Benachrichtigungskanal hinzufügen',
+  'Connect an account': 'Konto verbinden',
+  'Sign in to an OAuth account once, and let workflows call its APIs and MCP tools by name.':
+    'Melden Sie sich einmal bei einem OAuth-Konto an, damit Abläufe seine APIs und MCP-Tools über seinen Namen aufrufen.',
+  'Open Connections': 'Verbindungen öffnen',
   'Connect an AI app': 'KI-App verbinden',
   'Let Claude, ChatGPT, or a coding agent run and edit workflows here over MCP.':
     'Claude, ChatGPT oder einen Coding-Agenten hier per MCP Abläufe ausführen und bearbeiten lassen.',

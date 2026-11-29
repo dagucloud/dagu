@@ -16,6 +16,11 @@ import { useStoredValue } from '@/hooks/useStoredValue';
 import { isLicenseManagedByEnv } from '@/lib/license';
 import { WorkspaceKind } from '@/lib/workspace';
 import {
+  LOCAL_NODE,
+  useConnectionAccess,
+  workspaceForSelection,
+} from '@/pages/connections/shared';
+import {
   DAG_SAMPLE_SIZE,
   progressFromSample,
   RETRY_EXAMPLE_FILE,
@@ -31,6 +36,7 @@ export type GettingStartedStep =
   | { id: 'create'; done: boolean }
   | { id: 'schedule'; done: boolean }
   | { id: 'alert'; done: boolean; canConnect: boolean; canAddChannel: boolean }
+  | { id: 'account'; done: boolean; workspace: string }
   | { id: 'ai'; done: boolean; canUseCloud: boolean; canCreateKey: boolean };
 
 export type GettingStarted =
@@ -50,8 +56,14 @@ const FIRST_CALL_REFRESH_MS = 10_000;
  * pending; when a request fails it is hidden and nothing is remembered.
  */
 export function useGettingStarted(): GettingStarted {
-  const { selectedRemoteNode } = useContext(AppBarContext);
+  const { selectedRemoteNode, workspaceSelection } = useContext(AppBarContext);
   const remoteNode = selectedRemoteNode || 'local';
+  // Connections are kept on each server, so the step reads only the local
+  // server's, in the app bar's workspace, where a manager creates them.
+  const connectionWorkspace = workspaceForSelection(workspaceSelection);
+  const { canManage: canManageConnections } =
+    useConnectionAccess(connectionWorkspace);
+  const hasAccountStep = canManageConnections && remoteNode === LOCAL_NODE;
   const canWrite = useCanWrite();
   const isAdmin = useIsAdmin();
   const { authMode } = useConfig();
@@ -127,6 +139,18 @@ export function useGettingStarted(): GettingStarted {
     active && canCreateKey ? { params: { query: { remoteNode } } } : null,
     queryOptions
   );
+  // Read once while the checklist shows; nothing polls it.
+  const { data: connectionList, error: connectionsError } = useQuery(
+    '/connections',
+    active && hasAccountStep
+      ? {
+          params: {
+            query: { workspace: connectionWorkspace, remoteNode: LOCAL_NODE },
+          },
+        }
+      : null,
+    queryOptions
+  );
 
   const failed =
     !!sampleError || !!scheduledError || !!channelsError || !!licenseError;
@@ -153,7 +177,8 @@ export function useGettingStarted(): GettingStarted {
     !loading &&
     (!community || !canAddChannel || !!channelList) &&
     (!isAdmin || !online || !!remoteAccess || !!remoteAccessError) &&
-    (!canCreateKey || !!keyList || !!keysError);
+    (!canCreateKey || !!keyList || !!keysError) &&
+    (!hasAccountStep || !!connectionList || !!connectionsError);
 
   let steps: GettingStartedStep[] = [];
   let next: string | undefined;
@@ -169,6 +194,15 @@ export function useGettingStarted(): GettingStarted {
     ];
     if (hasAlertStep) {
       steps.push({ id: 'alert', done: alerted, canConnect, canAddChannel });
+    }
+    // Left out, as the AI app step is, when the list fails, such as on a
+    // server without encrypted storage for connections.
+    if (hasAccountStep && connectionList) {
+      steps.push({
+        id: 'account',
+        done: connectionList.connections.length > 0,
+        workspace: connectionWorkspace,
+      });
     }
     if ((canUseCloud || canCreateKey) && !aiUnknown) {
       steps.push({ id: 'ai', done: connectedAI, canUseCloud, canCreateKey });

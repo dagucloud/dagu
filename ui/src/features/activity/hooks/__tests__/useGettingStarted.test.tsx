@@ -6,6 +6,7 @@ import * as React from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { AppBarContext } from '@/contexts/AppBarContext';
 import {
+  useAuth,
   useCanManageNotifications,
   useCanWrite,
   useIsAdmin,
@@ -17,6 +18,7 @@ import { type GettingStarted, useGettingStarted } from '../useGettingStarted';
 
 vi.mock('@/hooks/api', () => ({ useQuery: vi.fn() }));
 vi.mock('@/contexts/AuthContext', () => ({
+  useAuth: vi.fn(),
   useCanManageNotifications: vi.fn(),
   useCanWrite: vi.fn(),
   useIsAdmin: vi.fn(),
@@ -76,6 +78,7 @@ type Served = {
   channels?: object;
   remoteAccess?: object;
   keys?: object;
+  connections?: object;
   failing?: string;
 };
 
@@ -83,15 +86,21 @@ const requestNames: Record<string, keyof Served> = {
   '/notification-channels': 'channels',
   '/license/remote-access': 'remoteAccess',
   '/api-keys': 'keys',
+  '/connections': 'connections',
 };
 
 const noKeys = { apiKeys: [] };
 const mcpKey = { apiKeys: [{ id: 'k1', allowedSurfaces: ['mcp'] }] };
+const noConnections = { connections: [] };
 
-// Answers each request from `served`, with no API keys unless it names some;
-// `failing` names a request that errors.
+// Answers each request from `served`, with no API keys or connections unless
+// it names some; `failing` names a request that errors.
 function serve(served: Served) {
-  const answers: Served = { keys: noKeys, ...served };
+  const answers: Served = {
+    keys: noKeys,
+    connections: noConnections,
+    ...served,
+  };
   useQueryMock.mockImplementation((path, init) => {
     if (!init) return { data: undefined };
     const name =
@@ -149,6 +158,8 @@ describe('useGettingStarted', () => {
     vi.mocked(useCanWrite).mockReturnValue(true);
     vi.mocked(useIsAdmin).mockReturnValue(true);
     vi.mocked(useCanManageNotifications).mockReturnValue(true);
+    // No user, so no role that may create connections.
+    vi.mocked(useAuth).mockReturnValue({ user: null } as never);
   });
 
   it('shows a fresh install its first steps', () => {
@@ -374,8 +385,10 @@ describe('useGettingStarted', () => {
     const { result } = renderGettingStarted(options);
 
     expect(requests().filter(([path]) => path === '/api-keys')).toEqual([]);
-    expect(result.current).toMatchObject({
-      steps: [{}, {}, {}, {}, { id: 'ai', canCreateKey: false }],
+    const steps =
+      result.current.status === 'visible' ? result.current.steps : [];
+    expect(steps.find((step) => step.id === 'ai')).toMatchObject({
+      canCreateKey: false,
     });
   });
 
@@ -444,5 +457,62 @@ describe('useGettingStarted', () => {
       expect(query.remoteNode).toBe('edge');
     }
     expect(stored('edge')).toBe('started');
+  });
+
+  describe('connect an account', () => {
+    beforeEach(() => {
+      vi.mocked(useAuth).mockReturnValue({ user: { role: 'admin' } } as never);
+    });
+
+    it.each([
+      ['no connection yet', noConnections, false],
+      ['a connection', { connections: [{ name: 'work' }] }, true],
+    ])('reads the workspace once with %s', (_, connections, done) => {
+      serve({
+        sample: list(examples),
+        channels: { channels: [] },
+        connections,
+      });
+
+      const { result } = renderGettingStarted();
+
+      expect(requests().filter(([path]) => path === '/connections')).toEqual([
+        ['/connections', { workspace: 'global', remoteNode: 'local' }],
+      ]);
+      expect(result.current).toMatchObject({
+        steps: [
+          {},
+          {},
+          {},
+          {},
+          { id: 'account', done, workspace: 'global' },
+          {},
+        ],
+      });
+    });
+
+    it('leaves the step out when connections cannot be read', () => {
+      serve({
+        sample: list(examples),
+        channels: { channels: [] },
+        failing: 'connections',
+      });
+
+      const { result } = renderGettingStarted();
+
+      expect(result.current.status).toBe('visible');
+      expect(stepIDs(result.current)).not.toContain('account');
+    });
+
+    it('asks nothing of a remote node', () => {
+      serve({ sample: list(examples), channels: { channels: [] } });
+
+      const { result } = renderGettingStarted({ remoteNode: 'edge' });
+
+      expect(requests().filter(([path]) => path === '/connections')).toEqual(
+        []
+      );
+      expect(stepIDs(result.current)).not.toContain('account');
+    });
   });
 });

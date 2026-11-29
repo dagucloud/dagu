@@ -3130,6 +3130,10 @@ export const baseJapanese = {
   'Open Workflows': 'ワークフローを開く',
   'Scheduling guide': 'スケジュールのガイド',
   'Add a notification channel': '通知チャネルを追加',
+  'Connect an account': 'アカウントを接続',
+  'Sign in to an OAuth account once, and let workflows call its APIs and MCP tools by name.':
+    'OAuth アカウントに一度サインインすれば、ワークフローが名前でその API と MCP ツールを呼び出せます。',
+  'Open Connections': '接続を開く',
   'Connect an AI app': 'AI アプリを接続',
   'Let Claude, ChatGPT, or a coding agent run and edit workflows here over MCP.':
     'Claude、ChatGPT、コーディングエージェントが MCP 経由でここのワークフローを実行・編集できるようにします。',

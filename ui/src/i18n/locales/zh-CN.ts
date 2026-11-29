@@ -3014,6 +3014,10 @@ export const baseChinese = {
   'Open Workflows': '打开工作流',
   'Scheduling guide': '计划指南',
   'Add a notification channel': '添加通知频道',
+  'Connect an account': '连接账户',
+  'Sign in to an OAuth account once, and let workflows call its APIs and MCP tools by name.':
+    '只需登录一次 OAuth 账户，工作流即可按名称调用它的 API 和 MCP 工具。',
+  'Open Connections': '打开连接',
   'Connect an AI app': '连接 AI 应用',
   'Let Claude, ChatGPT, or a coding agent run and edit workflows here over MCP.':
     '让 Claude、ChatGPT 或编码智能体通过 MCP 在此运行和编辑工作流。',
