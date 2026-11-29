@@ -269,7 +269,7 @@ function ConnectionView({
               {dayjs(connection.refreshTokenExpiresAt).format(
                 'MMM D, YYYY HH:mm'
               )}{' '}
-              <SignInEnds expiresAt={connection.refreshTokenExpiresAt} />
+              <SignInEnds expiresAt={connection.refreshTokenExpiresAt} bare />
             </Detail>
           )}
         </dl>

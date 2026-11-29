@@ -35,7 +35,12 @@ export const GLOBAL_WORKSPACE = 'global';
 /** The connections API serves only the server the browser talks to. */
 export const LOCAL_NODE = 'local';
 
-/** How long before a refresh token's expiry the sign-in shows a warning. */
+/**
+ * How long before a refresh token's reported expiry the sign-in shows a
+ * warning, the boundary included. The server's refreshTokenExpiryWarning
+ * (internal/service/frontend/api/v1/connection_attention.go) counts the
+ * same span for the navigation badge.
+ */
 const SIGN_IN_WARNING_MS = 2 * 24 * 60 * 60_000;
 
 export const PROVIDER_LABELS: Record<ConnectionProviderName, string> = {
@@ -172,30 +177,41 @@ export function RemoteNodeNotice(): React.ReactElement {
 
 /**
  * The time left until a refresh token's reported expiry, as of this render,
- * marked as a warning within two days of it.
+ * marked as a warning within two days of it. Bare shows the time alone, for
+ * a place that already names the sign-in's end.
  */
 export function SignInEnds({
   expiresAt,
+  bare = false,
   className,
 }: {
   expiresAt: string;
+  bare?: boolean;
   className?: string;
 }): React.ReactElement | null {
   const { ts, locale } = useI18n();
   const at = dayjs(expiresAt);
   if (!at.isValid()) return null;
   const left = at.valueOf() - Date.now();
-  const when = at.locale(locale === 'zh-CN' ? 'zh-cn' : locale).fromNow();
+  // dayjs zh-cn writes "5 天后"; Chinese puts no space between number and
+  // unit.
+  const when = at
+    .locale(locale === 'zh-CN' ? 'zh-cn' : locale)
+    .fromNow()
+    .replace(/(\d)\s+(?=[\u4e00-\u9fff])/g, '$1');
+  const text = bare
+    ? `(${when})`
+    : left > 0
+      ? ts('Sign-in ends {when}', { when })
+      : ts('Sign-in ended {when}', { when });
   return (
     <span
       className={cn(
-        left < SIGN_IN_WARNING_MS ? 'text-warning' : 'text-muted-foreground',
+        left <= SIGN_IN_WARNING_MS ? 'text-warning' : 'text-muted-foreground',
         className
       )}
     >
-      {left > 0
-        ? ts('Sign-in ends {when}', { when })
-        : ts('Sign-in ended {when}', { when })}
+      {text}
     </span>
   );
 }

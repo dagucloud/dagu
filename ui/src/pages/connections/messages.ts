@@ -778,7 +778,7 @@ export const connectionMessages = defineMessages({
     'App name': 'Nom de l’application',
     'Client JSON file': 'Fichier JSON du client',
     'Register app': 'Enregistrer l’application',
-    'Sign-in ends {when}': 'La connexion expire {when}',
-    'Sign-in ended {when}': 'La connexion a expiré {when}',
+    'Sign-in ends {when}': 'L’accès expire {when}',
+    'Sign-in ended {when}': 'L’accès a expiré {when}',
   },
 });

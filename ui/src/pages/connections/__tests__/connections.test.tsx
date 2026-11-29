@@ -231,17 +231,23 @@ describe('ConnectionsPage', () => {
   });
 
   // The time left is computed at render from the expiry the list carries,
-  // and turns into a warning inside the last two days.
+  // with the boundary of the badge: a warning from two days before. Only a
+  // connected connection counts down.
   it('shows the time left on a reported refresh token expiry', async () => {
-    const day = 24 * 60 * 60_000;
+    vi.useFakeTimers({ toFake: ['Date'] });
+    const now = new Date('2026-11-29T12:00:00Z').getTime();
+    vi.setSystemTime(now);
+    const hour = 60 * 60_000;
+    const at = (hours: number) => new Date(now + hours * hour).toISOString();
     mocks.routes['GET /connections'] = () => ({
       connections: [
+        connection({ name: 'soon', refreshTokenExpiresAt: at(47) }),
+        connection({ name: 'later', refreshTokenExpiresAt: at(49) }),
+        connection({ name: 'ended', refreshTokenExpiresAt: at(-24) }),
         connection({
-          refreshTokenExpiresAt: new Date(Date.now() + 5 * day).toISOString(),
-        }),
-        connection({
-          name: 'soon',
-          refreshTokenExpiresAt: new Date(Date.now() + day).toISOString(),
+          name: 'broken',
+          status: ConnectionStatus.needs_reconnect,
+          refreshTokenExpiresAt: at(1),
         }),
         connection({ name: 'lasting' }),
       ],
@@ -249,20 +255,19 @@ describe('ConnectionsPage', () => {
 
     renderAt('/connections?workspace=ops');
 
-    const row = (await screen.findByRole('link', { name: 'work' })).closest(
-      'tr'
-    )!;
-    expect(within(row).getByText('Sign-in ends in 5 days')).not.toHaveClass(
-      'text-warning'
-    );
-    const soon = screen.getByRole('link', { name: 'soon' }).closest('tr')!;
-    expect(within(soon).getByText('Sign-in ends in a day')).toHaveClass(
-      'text-warning'
-    );
-    const lasting = screen
-      .getByRole('link', { name: 'lasting' })
-      .closest('tr')!;
-    expect(within(lasting).queryByText(/Sign-in/)).toBeNull();
+    const row = async (name: string) =>
+      (await screen.findByRole('link', { name })).closest('tr')!;
+    expect(
+      within(await row('soon')).getByText('Sign-in ends in 2 days')
+    ).toHaveClass('text-warning');
+    expect(
+      within(await row('later')).getByText('Sign-in ends in 2 days')
+    ).not.toHaveClass('text-warning');
+    expect(
+      within(await row('ended')).getByText('Sign-in ended a day ago')
+    ).toHaveClass('text-warning');
+    expect(within(await row('broken')).queryByText(/Sign-in/)).toBeNull();
+    expect(within(await row('lasting')).queryByText(/Sign-in/)).toBeNull();
   });
 });
 

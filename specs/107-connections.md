@@ -821,9 +821,8 @@ Each of these fails the session.
 - Remove is exclusive with a refresh of the same connection. A refresh that
   races a remove drops its result, and the connection stays removed.
 - The confirmation says that connections on other servers that use the
-  same client may lose access, and lists where the connection is used.
-  For `google`, it says the same Google Cloud project instead of the same
-  client.
+  same client may lose access. For `google`, it says the same Google Cloud
+  project instead of the same client.
 - After a remove, a DAG that names the connection fails at run start, or,
   for mail and SMTP, when it uses the account. The error names the
   connection.
@@ -1317,26 +1316,24 @@ dagu connection apps remove APP
 - A Connections page lists each connection the user can see in the current
   project, with its name, provider, account, and status.
 - A connection page shows the status and its reason, the account, services
-  and granted scopes, the project, and Reconnect, Test, and Remove. It lists
-  the DAGs that name the connection, or the notification SMTP settings for
-  the notification connection. A connection that a base config names is
-  listed once, as used by the base config.
-- Remove, and a reconnect with a different account, show where the
-  connection is used before they apply.
+  and granted scopes, the project, and Reconnect, Test, and Remove.
 - The consent popup opens before any request, so a browser does not block
   it. A blocked popup falls back to a link. Copy sign-in link gives the
   authorization URL to the account's owner.
 - Try it asks before calling a tool that is not marked read-only.
 - The Connections navigation item shows a badge while any connection the
-  user can see needs reconnecting, or has a refresh token that expires
-  within two days.
-- For a refresh token whose expiry the provider reported, of any provider,
-  the Connections page and the connection page show the time left.
+  user can see needs reconnecting, or is connected with a refresh token
+  that expires within two days or has expired. Its dot is a warning when
+  no connection needs reconnecting.
+- For a connected connection whose refresh token expiry the provider
+  reported, of any provider, the Connections page and the connection page
+  show the time left, as a warning within the same two days.
 - On a server that runs DAGs locally, creating a connection says that DAG
   authors can read its tokens.
-- Choosing both agent and other use in the Google wizard creates two
-  connections, `<name>-agent` with an agent app and `<name>` with a
-  standard app. `<name>` then has at most 57 characters.
+- Future: choosing both agent and other use in the Google wizard would
+  create two connections, `<name>-agent` with an agent app and `<name>`
+  with a standard app, so `<name>` would have at most 57 characters. Until
+  then, a user adds the two connections one by one.
 - Add mailbox creates another connection on the same app with a new
   `subject`, and needs `admin`.
 - The notification settings page connects, reconnects, and removes the
