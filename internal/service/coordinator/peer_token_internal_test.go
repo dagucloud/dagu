@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -19,6 +20,8 @@ import (
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/peer"
 	"google.golang.org/grpc/status"
+
+	coordinatorv1 "github.com/dagucloud/dagu/v2/proto/coordinator/v1"
 )
 
 func TestLoadOrCreatePeerToken(t *testing.T) {
@@ -145,10 +148,8 @@ func TestPeerTokenAuthWorkerCertificate(t *testing.T) {
 	require.NoError(t, err)
 	otherCA, err := LoadOrCreatePeerCA(filepath.Join(dir, "other", "ca.pem"))
 	require.NoError(t, err)
-	leaf := &x509.Certificate{Subject: pkix.Name{CommonName: "certificate-id"}}
-	ctx := peer.NewContext(context.Background(), &peer.Peer{AuthInfo: credentials.TLSInfo{
-		State: tls.ConnectionState{VerifiedChains: [][]*x509.Certificate{{leaf, peerCA.cert}}},
-	}})
+	leaf := &x509.Certificate{Subject: pkix.Name{CommonName: "certificate-id"}, NotAfter: time.Now().Add(time.Hour)}
+	ctx := workerCertificateContext(leaf, peerCA)
 
 	for _, tc := range []struct {
 		name     string
@@ -169,4 +170,37 @@ func TestPeerTokenAuthWorkerCertificate(t *testing.T) {
 			assert.Equal(t, tc.wantCode, status.Code(auth.authorize(ctx, method)))
 		})
 	}
+}
+
+// A call with a worker certificate past its expiry is refused, also on a
+// connection whose handshake came before the expiry, except Enroll, which
+// its invite admits. A certificate with no expiry date stays accepted
+// (Spec 108 §Renewal).
+func TestPeerTokenAuthExpiredWorkerCertificate(t *testing.T) {
+	const poll = "/coordinator.v1.CoordinatorService/Poll"
+	peerCA, err := LoadOrCreatePeerCA(filepath.Join(t.TempDir(), "peer", "ca.pem"))
+	require.NoError(t, err)
+	h := NewHandler(HandlerConfig{PeerCA: peerCA})
+	h.removals.load(nil)
+	expiry := time.Date(2026, time.March, 1, 0, 0, 0, 0, time.UTC)
+	h.clock = func() time.Time { return expiry.Add(time.Second) }
+	auth := NewPeerTokenAuth("token", true, true)
+	auth.AcceptWorkerCertificates(h)
+
+	expired := workerCertificateContext(&x509.Certificate{Subject: pkix.Name{CommonName: "expired"}, NotAfter: expiry}, peerCA)
+	err = auth.authorize(expired, poll)
+	assert.Equal(t, codes.Unauthenticated, status.Code(err))
+	assert.Equal(t, "the worker certificate expired: enroll the worker again", status.Convert(err).Message())
+	assert.NoError(t, auth.authorize(expired, coordinatorv1.CoordinatorService_Enroll_FullMethodName))
+
+	legacy := workerCertificateContext(&x509.Certificate{Subject: pkix.Name{CommonName: "legacy"}, NotAfter: peerCANoExpiry}, peerCA)
+	assert.NoError(t, auth.authorize(legacy, poll))
+}
+
+// workerCertificateContext is the context of a call over TLS whose client
+// certificate leaf chains to ca.
+func workerCertificateContext(leaf *x509.Certificate, ca *PeerCA) context.Context {
+	return peer.NewContext(context.Background(), &peer.Peer{AuthInfo: credentials.TLSInfo{
+		State: tls.ConnectionState{VerifiedChains: [][]*x509.Certificate{{leaf, ca.cert}}},
+	}})
 }

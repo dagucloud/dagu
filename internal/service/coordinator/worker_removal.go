@@ -1217,6 +1217,7 @@ func certificateRecord(cert *x509.Certificate, req *coordinatorv1.HeartbeatReque
 		WorkerID:        req.WorkerId,
 		Host:            req.Host,
 		CreatedAt:       cert.NotBefore.Add(certBackdate).UTC(),
+		ExpiresAt:       certificateExpiry(cert),
 		LastHeartbeatAt: at,
 	}
 	record.InviteID = certificateInviteID(cert)

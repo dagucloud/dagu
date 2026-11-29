@@ -53,6 +53,7 @@ const (
 	CoordinatorService_ListInvites_FullMethodName                 = "/coordinator.v1.CoordinatorService/ListInvites"
 	CoordinatorService_DeleteInvite_FullMethodName                = "/coordinator.v1.CoordinatorService/DeleteInvite"
 	CoordinatorService_Enroll_FullMethodName                      = "/coordinator.v1.CoordinatorService/Enroll"
+	CoordinatorService_RenewCertificate_FullMethodName            = "/coordinator.v1.CoordinatorService/RenewCertificate"
 	CoordinatorService_RemoveWorker_FullMethodName                = "/coordinator.v1.CoordinatorService/RemoveWorker"
 )
 
@@ -145,6 +146,10 @@ type CoordinatorServiceClient interface {
 	// Enroll issues a worker certificate for the key of a certificate signing
 	// request, admitted by an invite. It needs built-in TLS and no peer token.
 	Enroll(ctx context.Context, in *EnrollRequest, opts ...grpc.CallOption) (*EnrollResponse, error)
+	// RenewCertificate issues the calling worker certificate again, with the
+	// same certificate ID, invite, and key and a later expiry. It takes the
+	// worker certificate and no peer token, and refuses one in removal.
+	RenewCertificate(ctx context.Context, in *RenewCertificateRequest, opts ...grpc.CallOption) (*RenewCertificateResponse, error)
 	// RemoveWorker revokes the certificates of a worker that joined with an
 	// invite: at once when the worker is not connected, and once the runs it
 	// holds end when it is. It takes the peer token.
@@ -487,6 +492,16 @@ func (c *coordinatorServiceClient) Enroll(ctx context.Context, in *EnrollRequest
 	return out, nil
 }
 
+func (c *coordinatorServiceClient) RenewCertificate(ctx context.Context, in *RenewCertificateRequest, opts ...grpc.CallOption) (*RenewCertificateResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(RenewCertificateResponse)
+	err := c.cc.Invoke(ctx, CoordinatorService_RenewCertificate_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c *coordinatorServiceClient) RemoveWorker(ctx context.Context, in *RemoveWorkerRequest, opts ...grpc.CallOption) (*RemoveWorkerResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(RemoveWorkerResponse)
@@ -586,6 +601,10 @@ type CoordinatorServiceServer interface {
 	// Enroll issues a worker certificate for the key of a certificate signing
 	// request, admitted by an invite. It needs built-in TLS and no peer token.
 	Enroll(context.Context, *EnrollRequest) (*EnrollResponse, error)
+	// RenewCertificate issues the calling worker certificate again, with the
+	// same certificate ID, invite, and key and a later expiry. It takes the
+	// worker certificate and no peer token, and refuses one in removal.
+	RenewCertificate(context.Context, *RenewCertificateRequest) (*RenewCertificateResponse, error)
 	// RemoveWorker revokes the certificates of a worker that joined with an
 	// invite: at once when the worker is not connected, and once the runs it
 	// holds end when it is. It takes the peer token.
@@ -692,6 +711,9 @@ func (UnimplementedCoordinatorServiceServer) DeleteInvite(context.Context, *Dele
 }
 func (UnimplementedCoordinatorServiceServer) Enroll(context.Context, *EnrollRequest) (*EnrollResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method Enroll not implemented")
+}
+func (UnimplementedCoordinatorServiceServer) RenewCertificate(context.Context, *RenewCertificateRequest) (*RenewCertificateResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method RenewCertificate not implemented")
 }
 func (UnimplementedCoordinatorServiceServer) RemoveWorker(context.Context, *RemoveWorkerRequest) (*RemoveWorkerResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method RemoveWorker not implemented")
@@ -1235,6 +1257,24 @@ func _CoordinatorService_Enroll_Handler(srv interface{}, ctx context.Context, de
 	return interceptor(ctx, in, info, handler)
 }
 
+func _CoordinatorService_RenewCertificate_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(RenewCertificateRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(CoordinatorServiceServer).RenewCertificate(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: CoordinatorService_RenewCertificate_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(CoordinatorServiceServer).RenewCertificate(ctx, req.(*RenewCertificateRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _CoordinatorService_RemoveWorker_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(RemoveWorkerRequest)
 	if err := dec(in); err != nil {
@@ -1367,6 +1407,10 @@ var CoordinatorService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "Enroll",
 			Handler:    _CoordinatorService_Enroll_Handler,
+		},
+		{
+			MethodName: "RenewCertificate",
+			Handler:    _CoordinatorService_RenewCertificate_Handler,
 		},
 		{
 			MethodName: "RemoveWorker",

@@ -24,9 +24,10 @@ var _ persis.WorkerCertificateStore = (*WorkerCertificateStore)(nil)
 // certificate in state removing or revoked also has a removal record under
 // "removals/", which holds the whole certificate and its state, so reading
 // the removals reads only those records. A certificate without a removal
-// record is active. A removal record is never deleted, and once it exists
-// the certificate record only carries newer heartbeats, so pruning it loses
-// nothing.
+// record is active. A removal record is deleted only after the certificate
+// record, once no certificate with its ID is valid. Until then the
+// certificate record only carries newer heartbeats, so pruning it alone
+// loses nothing.
 type WorkerCertificateStore struct {
 	col persis.Collection
 }
@@ -45,6 +46,7 @@ type workerCertificateStoredRecord struct {
 	LastHeartbeatAt  time.Time                `json:"last_heartbeat_at,omitzero"`
 	EnrolledAs       string                   `json:"enrolled_as,omitempty"`
 	EnrolledRemovals int64                    `json:"enrolled_removals,omitempty"`
+	ExpiresAt        time.Time                `json:"expires_at,omitzero"`
 }
 
 type workerIDSeenRecord struct {
@@ -102,6 +104,13 @@ const (
 	// workerCertificateRetention is how long an active certificate's
 	// record stays without a heartbeat.
 	workerCertificateRetention = 90 * 24 * time.Hour
+
+	// workerCertificateRevokedRetention is how long a revoked certificate's
+	// records stay after the expiry they hold. A renewal that a removal
+	// reached while it was issued can hand out a certificate valid for up
+	// to 90 days past that expiry, and the extra day covers clocks that
+	// differ between coordinators.
+	workerCertificateRevokedRetention = 91 * 24 * time.Hour
 )
 
 // workerCertificateStateRank orders the states a certificate moves through.
@@ -141,9 +150,10 @@ func (s *WorkerCertificateStore) Get(ctx context.Context, id string) (persis.Wor
 
 // load returns the certificate with id in its state, and its removal
 // record or nil. It reads the certificate record before the removal
-// record. A removal record is never deleted, so one missing at the second
-// read was missing at the first, and the result is a state the certificate
-// held during the call.
+// record. A removal record is deleted only after the certificate record,
+// once no certificate with its ID is valid, so for a certificate that can
+// still connect one missing at the second read was missing at the first,
+// and the result is a state the certificate held during the call.
 func (s *WorkerCertificateStore) load(ctx context.Context, id string) (persis.WorkerCertificate, *persis.Record, error) {
 	certRec, cert, certErr := s.getCertificate(ctx, id)
 	// An unreadable certificate record still lets the removal record, which
@@ -279,6 +289,9 @@ func (s *WorkerCertificateStore) RecordHeartbeat(ctx context.Context, cert persi
 			next.CreatedAt = stored.CreatedAt
 			next.EnrolledAs = stored.EnrolledAs
 			next.EnrolledRemovals = stored.EnrolledRemovals
+			// A heartbeat with an older copy of the certificate does not
+			// lower the expiry a renewal recorded.
+			next.ExpiresAt = laterTime(stored.ExpiresAt, cert.ExpiresAt)
 			next.WorkerIDs = seeWorkerID(knownWorkerIDs(stored), cert.WorkerID, cert.LastHeartbeatAt)
 		case errors.Is(err, persis.ErrWorkerCertificateNotFound):
 			next.WorkerIDs = seeWorkerID(nil, cert.WorkerID, cert.LastHeartbeatAt)
@@ -306,6 +319,51 @@ func (s *WorkerCertificateStore) RecordHeartbeat(ctx context.Context, cert persi
 		return fmt.Errorf("worker certificate store: record heartbeat of %q: %w", cert.ID, err)
 	}
 	return nil
+}
+
+func (s *WorkerCertificateStore) Renew(ctx context.Context, id string, expiresAt time.Time) (persis.WorkerCertificate, error) {
+	var result persis.WorkerCertificate
+	err := retryConflict(ctx, func(ctx context.Context) error {
+		current, stored, err := s.getCertificate(ctx, id)
+		if err != nil {
+			return err
+		}
+		// A removal written after this read is caught by the caller's read
+		// of the certificate after the renewal is recorded.
+		_, removed, err := s.getRemoval(ctx, id)
+		if err != nil {
+			return err
+		}
+		if removed != nil {
+			result = withHeartbeat(*removed, stored)
+			return nil
+		}
+		result = stored
+		if !expiresAt.After(stored.ExpiresAt) {
+			return nil
+		}
+		result.ExpiresAt = expiresAt
+		rec, err := encodeWorkerCertificate(result)
+		if err != nil {
+			return err
+		}
+		return createOrSwap(ctx, s.col, current, rec)
+	})
+	switch {
+	case errors.Is(err, persis.ErrWorkerCertificateNotFound):
+		return persis.WorkerCertificate{}, err
+	case err != nil:
+		return persis.WorkerCertificate{}, fmt.Errorf("worker certificate store: renew %q: %w", id, err)
+	}
+	return result, nil
+}
+
+// laterTime returns the later of a and b.
+func laterTime(a, b time.Time) time.Time {
+	if b.After(a) {
+		return b
+	}
+	return a
 }
 
 // heartbeatWriteDue reports whether the heartbeat reported in cert is to be
@@ -652,13 +710,22 @@ func (s *WorkerCertificateStore) Prune(ctx context.Context, now time.Time) (int,
 	}
 	// A removal written after this read holds the whole certificate, so a
 	// certificate record pruned under it loses nothing.
-	removals, err := s.listRemoved(ctx, nil)
+	removalRecs, err := listAllStrictExcept(ctx, s.col, persis.ListQuery{Prefix: workerCertificateRemovalPrefix}, nil)
 	if err != nil {
-		return 0, err
+		return 0, fmt.Errorf("worker certificate store: list removals: %w", err)
 	}
-	removedIDs := make(map[string]bool, len(removals))
-	for _, cert := range removals {
+	removedIDs := make(map[string]bool, len(removalRecs))
+	var expired []*persis.Record
+	for _, rec := range removalRecs {
+		cert, err := decodeWorkerCertificateRemoval(rec)
+		if err != nil {
+			return 0, err
+		}
 		removedIDs[cert.ID] = true
+		if cert.State == persis.WorkerCertificateRevoked && !cert.ExpiresAt.IsZero() &&
+			now.Sub(cert.ExpiresAt) > workerCertificateRevokedRetention {
+			expired = append(expired, rec)
+		}
 	}
 	removed := 0
 	for _, rec := range recs {
@@ -684,6 +751,22 @@ func (s *WorkerCertificateStore) Prune(ctx context.Context, now time.Time) (int,
 		}
 		if err != nil {
 			return removed, fmt.Errorf("worker certificate store: delete certificate %q: %w", cert.ID, err)
+		}
+		removed++
+	}
+	// The certificate record goes first, so a certificate left with its
+	// removal record alone after a failure stays revoked.
+	for _, rec := range expired {
+		id := strings.TrimPrefix(rec.ID, workerCertificateRemovalPrefix)
+		if err := s.col.Delete(ctx, workerCertificatePrefix+id); err != nil {
+			return removed, fmt.Errorf("worker certificate store: delete certificate %q: %w", id, err)
+		}
+		err := s.col.CompareAndDelete(ctx, rec)
+		if errors.Is(err, persis.ErrConflict) || errors.Is(err, persis.ErrNotFound) {
+			continue
+		}
+		if err != nil {
+			return removed, fmt.Errorf("worker certificate store: delete removal of %q: %w", id, err)
 		}
 		removed++
 	}
@@ -755,6 +838,7 @@ func storedWorkerCertificate(cert persis.WorkerCertificate) workerCertificateSto
 		LastHeartbeatAt:  cert.LastHeartbeatAt.UTC(),
 		EnrolledAs:       cert.EnrolledAs,
 		EnrolledRemovals: cert.EnrolledRemovals,
+		ExpiresAt:        cert.ExpiresAt.UTC(),
 	}
 }
 
@@ -772,6 +856,7 @@ func (r workerCertificateStoredRecord) certificate(state persis.WorkerCertificat
 		LastHeartbeatAt:  r.LastHeartbeatAt,
 		EnrolledAs:       r.EnrolledAs,
 		EnrolledRemovals: r.EnrolledRemovals,
+		ExpiresAt:        r.ExpiresAt,
 	}
 }
 

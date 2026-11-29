@@ -121,7 +121,7 @@ func (f *removalFixture) enroll(t *testing.T, id string) removalWorker {
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	require.NoError(t, err)
 	certID := uuid.NewString()
-	der, err := f.ca.issueWorkerCertificate(&key.PublicKey, certID, "invite-1", f.now)
+	der, _, err := f.ca.issueWorkerCertificate(&key.PublicKey, certID, "invite-1", f.now)
 	require.NoError(t, err)
 	cert, err := x509.ParseCertificate(der)
 	require.NoError(t, err)
@@ -1041,6 +1041,7 @@ func TestCertificateHeartbeat(t *testing.T) {
 	assert.Equal(t, persis.WorkerCertificate{
 		ID: w.certID, InviteID: "invite-1", KeyFingerprint: fingerprint[:], State: persis.WorkerCertificateActive,
 		WorkerID: w.id, WorkerIDs: []persis.WorkerIDSeen{{ID: w.id, SeenAt: f.now}}, Host: "host-" + w.id, CreatedAt: got.CreatedAt, LastHeartbeatAt: f.now,
+		ExpiresAt: w.cert.NotAfter,
 	}, got)
 	assert.True(t, got.CreatedAt.Equal(removalStart), "the enrollment time, from the certificate: %v", got.CreatedAt)
 }

@@ -42,6 +42,9 @@ const (
 	// removedDuringEnrollMessage refuses an enrollment of a worker ID that
 	// a removal ran for alongside it.
 	removedDuringEnrollMessage = "this worker was removed while it enrolled; enroll it again"
+	// workerCertLifetime is how long a worker certificate is valid after it
+	// is issued or renewed.
+	workerCertLifetime = 90 * 24 * time.Hour
 )
 
 // Enroll issues a worker certificate for the key of the request's
@@ -96,7 +99,7 @@ func (h *Handler) Enroll(ctx context.Context, req *coordinatorv1.EnrollRequest) 
 	// The record takes the issuance time at the certificate's precision,
 	// so a record written again from the certificate keeps it.
 	issuedAt := now.Truncate(time.Second)
-	der, err := h.peerCA.issueWorkerCertificate(csr.PublicKey, certID, invite.ID, issuedAt)
+	der, expiresAt, err := h.peerCA.issueWorkerCertificate(csr.PublicKey, certID, invite.ID, issuedAt)
 	if err != nil {
 		logger.Error(ctx, "Failed to issue a worker certificate", tag.Error(err))
 		return nil, status.Error(codes.Internal, "failed to issue the worker certificate")
@@ -115,6 +118,7 @@ func (h *Handler) Enroll(ctx context.Context, req *coordinatorv1.EnrollRequest) 
 		WorkerID:       req.WorkerId,
 		Host:           req.Host,
 		CreatedAt:      issuedAt,
+		ExpiresAt:      expiresAt,
 
 		EnrolledAs:       req.WorkerId,
 		EnrolledRemovals: workerRemovals,
@@ -196,19 +200,20 @@ func parseWorkerCSR(der []byte) (*x509.CertificateRequest, error) {
 }
 
 // issueWorkerCertificate returns a DER certificate for key, signed by ca,
-// with no expiry date. Its subject common name is certID and a URI
-// urn:dagu:invite:<inviteID> names its invite. It allows client
-// authentication only and is not a CA.
-func (ca *PeerCA) issueWorkerCertificate(key crypto.PublicKey, certID, inviteID string, now time.Time) ([]byte, error) {
+// and its expiry, workerCertLifetime after now. Its subject common name is
+// certID and a URI urn:dagu:invite:<inviteID> names its invite. It allows
+// client authentication only and is not a CA.
+func (ca *PeerCA) issueWorkerCertificate(key crypto.PublicKey, certID, inviteID string, now time.Time) ([]byte, time.Time, error) {
 	serial, err := newCertSerial()
 	if err != nil {
-		return nil, fmt.Errorf("generate worker certificate serial number: %w", err)
+		return nil, time.Time{}, fmt.Errorf("generate worker certificate serial number: %w", err)
 	}
+	expiresAt := now.Add(workerCertLifetime)
 	template := &x509.Certificate{
 		SerialNumber:          serial,
 		Subject:               pkix.Name{CommonName: certID},
 		NotBefore:             now.Add(-certBackdate),
-		NotAfter:              peerCANoExpiry,
+		NotAfter:              expiresAt,
 		KeyUsage:              x509.KeyUsageDigitalSignature,
 		ExtKeyUsage:           []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth},
 		BasicConstraintsValid: true,
@@ -216,7 +221,16 @@ func (ca *PeerCA) issueWorkerCertificate(key crypto.PublicKey, certID, inviteID 
 	}
 	der, err := x509.CreateCertificate(rand.Reader, template, ca.cert, key, ca.key)
 	if err != nil {
-		return nil, fmt.Errorf("issue worker certificate: %w", err)
+		return nil, time.Time{}, fmt.Errorf("issue worker certificate: %w", err)
 	}
-	return der, nil
+	return der, expiresAt, nil
+}
+
+// certificateExpiry returns the expiry of the worker certificate cert, or
+// zero when it has no expiry date.
+func certificateExpiry(cert *x509.Certificate) time.Time {
+	if cert.NotAfter.Equal(peerCANoExpiry) {
+		return time.Time{}
+	}
+	return cert.NotAfter.UTC()
 }

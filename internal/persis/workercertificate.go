@@ -75,6 +75,13 @@ type WorkerCertificateStore interface {
 	// unreadable record is recorded again from cert.
 	RecordHeartbeat(ctx context.Context, cert WorkerCertificate) error
 
+	// Renew records that the certificate id was issued again to expire at
+	// expiresAt, and returns the record as stored. The record keeps the
+	// later of its expiry and expiresAt. A certificate in removal stays as
+	// it is, and its record is returned in its state. It returns
+	// [ErrWorkerCertificateNotFound] when the certificate has no record.
+	Renew(ctx context.Context, id string, expiresAt time.Time) (WorkerCertificate, error)
+
 	// MarkRemoving moves an active certificate to removing, naming workerID
 	// as the worker that holds it, at the time now gives as the record is
 	// written. With stopRuns, it also records, in the same write, that the
@@ -109,8 +116,10 @@ type WorkerCertificateStore interface {
 	SetState(ctx context.Context, id string, state WorkerCertificateState) (WorkerCertificate, error)
 
 	// Prune deletes the records in state active whose last heartbeat, or
-	// enrollment before the first, is more than 90 days before now. It
-	// returns the number deleted. Records in other states stay.
+	// enrollment before the first, is more than 90 days before now, and
+	// the records in state revoked whose expiry is more than 91 days
+	// before now. It returns the number of certificates deleted. Records
+	// in state removing, and revoked ones without an expiry, stay.
 	Prune(ctx context.Context, now time.Time) (int, error)
 }
 
@@ -134,6 +143,9 @@ type WorkerCertificate struct {
 	Environment WorkerEnvironment
 	// CreatedAt is the enrollment time.
 	CreatedAt time.Time
+	// ExpiresAt is the expiry of the certificate's latest issuance, or zero
+	// for a certificate with no expiry date.
+	ExpiresAt time.Time
 	// LastHeartbeatAt is zero before the first recorded heartbeat.
 	LastHeartbeatAt time.Time
 	// EnrolledAs is the worker ID the certificate enrolled as, and
