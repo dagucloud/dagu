@@ -104,6 +104,12 @@ type store struct {
 	dir   string
 	apps  [len(tierDirs)]*appender
 	lastT map[string]int64 // last aggregate time of the files that were read or written
+	// closeWrites closes the file of each append, for a store that is rare to
+	// write and that stays open for long. closeErr keeps the errors of those
+	// closes for the next sync or close of the store, as the write-back error
+	// of an open file waits for them.
+	closeWrites bool
+	closeErr    error
 }
 
 func newStore(dir string) *store {
@@ -148,6 +154,8 @@ func (s *store) listRange(t Tier, lo, hi int64) []fileInfo {
 type appender struct {
 	path string
 	f    *os.File
+	// unsynced is set when a write closed the file before a sync.
+	unsynced bool
 }
 
 func (a *appender) write(b []byte) error {
@@ -176,10 +184,29 @@ func (a *appender) write(b []byte) error {
 }
 
 func (a *appender) sync() error {
-	if a.f == nil {
+	if a.f != nil {
+		return a.f.Sync()
+	}
+	if !a.unsynced {
 		return nil
 	}
-	return a.f.Sync()
+	if err := syncFile(a.path); err != nil {
+		return err
+	}
+	a.unsynced = false
+	return nil
+}
+
+// syncFile syncs a closed file. A removed file has nothing to sync.
+func syncFile(path string) error {
+	f, err := os.OpenFile(path, os.O_WRONLY, 0) //nolint:gosec
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	return errors.Join(f.Sync(), f.Close())
 }
 
 func (a *appender) close() error {
@@ -191,7 +218,9 @@ func (a *appender) close() error {
 	return err
 }
 
-// appendTo appends to a file of the tier. It keeps one open file for each tier.
+// appendTo appends to a file of the tier. It keeps one open file for each tier,
+// unless the store closes the file of each append; a sync then opens the last
+// file of each tier again.
 func (s *store) appendTo(t Tier, path string, b []byte) error {
 	a := s.apps[t]
 	if a == nil || a.path != path {
@@ -203,7 +232,17 @@ func (s *store) appendTo(t Tier, path string, b []byte) error {
 		a = &appender{path: path}
 		s.apps[t] = a
 	}
-	return a.write(b)
+	if !s.closeWrites {
+		return a.write(b)
+	}
+	if err := a.write(b); err != nil {
+		return errors.Join(err, a.close())
+	}
+	// The bytes are in the file, so a retry must not write them again: the
+	// error of the close waits for the next sync or close of the store.
+	a.unsynced = true
+	s.closeErr = errors.Join(s.closeErr, a.close())
+	return nil
 }
 
 // forget closes the open file of a path, before the file is replaced or removed.
@@ -218,7 +257,8 @@ func (s *store) forget(path string) {
 }
 
 func (s *store) syncAll() error {
-	var errs []error
+	errs := []error{s.closeErr}
+	s.closeErr = nil
 	for _, a := range s.apps {
 		if a != nil {
 			errs = append(errs, a.sync())
@@ -228,7 +268,8 @@ func (s *store) syncAll() error {
 }
 
 func (s *store) closeAll() error {
-	var errs []error
+	errs := []error{s.closeErr}
+	s.closeErr = nil
 	for i, a := range s.apps {
 		if a != nil {
 			errs = append(errs, a.close())

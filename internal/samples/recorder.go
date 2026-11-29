@@ -55,6 +55,7 @@ func openRecorder(ctx context.Context, dir string, opts Options) (*recorder, err
 		return nil, errf("MaxEventBytes %d is under the minimum of %d", opts.MaxEventBytes, minEventBytes)
 	}
 	r := &recorder{st: newStore(dir), now: now, opts: opts}
+	r.st.closeWrites = opts.RunHistory
 	// The repair can remove the raw file of the newest sample, so the end of the
 	// sample is read before it.
 	r.lastEnd, r.gapAfter, r.hasEnd = r.st.newestEnd()
