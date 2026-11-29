@@ -25,8 +25,8 @@ call of
 [Coordinator Calls](#coordinator-calls), the
 [REST API](#rest-api), the
 [Coordinator Side](#coordinator-side) of enrollment with the
-[Worker Certificate](#worker-certificate) and its record, the coordinator
-side of [Renewal](#renewal), [Revocation](#revocation), and
+[Worker Certificate](#worker-certificate) and its record,
+[Renewal](#renewal), the coordinator side of [Revocation](#revocation) and
 [Removal](#removal), the
 [Worker Side](#worker-side) of enrollment, the
 [Worker Files](#worker-files), the [Worker Start](#worker-start), the

@@ -74,6 +74,9 @@ func CoordinatorClientConfig(cfg *config.Config, localRegistry serviceregistry.S
 		if cred != nil && !writable() {
 			return StartClient{}, errCannotReplace(cfg.Paths.DataDir)
 		}
+	case keptExpired:
+		// No coordinator accepts it, so the start stops before dialing.
+		return StartClient{}, errExpired()
 	case keptRemoved:
 		// The check still dials with it, to show what coordinators answer.
 		removed = errRemoved(kubernetes)

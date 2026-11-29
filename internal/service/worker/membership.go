@@ -5,6 +5,7 @@ package worker
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -161,9 +162,15 @@ type Membership struct {
 	// directory. Otherwise it enrolls with a key in memory.
 	writable bool
 	// cred is the credential the worker uses, nil until it enrolls or on
-	// the peer token.
-	cred *credential
-	lock *fileutil.FileLock
+	// the peer token. Once the worker connected, a renewal and a refusal as
+	// revoked change it under credMu.
+	cred   *credential
+	credMu sync.Mutex
+	lock   *fileutil.FileLock
+	// stopRenewal ends the renewals that Connect started, and renewalDone
+	// is closed once they ended.
+	stopRenewal context.CancelFunc
+	renewalDone chan struct{}
 	// connected reports that Connect returned the worker's client, whose
 	// refusals as revoked then end the worker. Before it, a refusal only
 	// sets refusedAtStart.
@@ -183,9 +190,12 @@ type Membership struct {
 
 // joinOptions are what a Membership waits, enrolls, and retries with.
 type joinOptions struct {
-	lock        lockTiming
-	enroll      func(context.Context, *coordinator.Config, string, *coordinatorv1.EnrollRequest) (*coordinatorv1.EnrollResponse, error)
-	newClient   func(context.Context, []string, *coordinator.Config, func()) (coordinator.Client, string, error)
+	lock      lockTiming
+	enroll    func(context.Context, *coordinator.Config, string, *coordinatorv1.EnrollRequest) (*coordinatorv1.EnrollResponse, error)
+	newClient func(context.Context, []string, *coordinator.Config, func()) (coordinator.Client, string, error)
+	// renew renews the worker certificate with one coordinator. Without it,
+	// the membership renews nothing.
+	renew       func(context.Context, *coordinator.Config, string) (tls.Certificate, error)
 	retryPolicy backoff.RetryPolicy
 	// environment is where the worker runs, and terminationLog the file
 	// Kubernetes reads the termination message from.
@@ -204,6 +214,7 @@ func OpenMembership(ctx context.Context, cfg *config.Config, localRegistry servi
 		lock:           defaultLockTiming,
 		enroll:         coordinator.Enroll,
 		newClient:      coordinator.NewWorkerClient,
+		renew:          coordinator.RenewWorkerCertificate,
 		retryPolicy:    enrollRetryPolicy(),
 		environment:    coordinator.ProcessEnvironment,
 		terminationLog: terminationLogPath,
@@ -287,6 +298,9 @@ const (
 	// keptRemoved exits, since a coordinator refused the certificate as
 	// revoked.
 	keptRemoved
+	// keptExpired exits, since the certificate expired and there is no
+	// worker.invite to enroll again with.
+	keptExpired
 )
 
 // keptUseOf returns what a worker with worker.invite invite, nil without
@@ -302,11 +316,17 @@ func keptUseOf(cred *credential, invite *coordinator.Invite) keptUse {
 	case cred.removed && cred.inviteDigest != invite.Digest():
 		// A different invite enrolls a removed worker again.
 		return keptUnused
+	case !cred.removed && cred.expired(time.Now()):
+		// An expired certificate gives way to a new enrollment.
+		return keptUnused
 	}
 	// A certificate from the invite's CA makes a restart keep it, so a
 	// single-use invite is not used up.
-	if cred.removed {
+	switch {
+	case cred.removed:
 		return keptRemoved
+	case cred.expired(time.Now()):
+		return keptExpired
 	}
 	return keptConnect
 }
@@ -319,6 +339,8 @@ func (m *Membership) start(ctx context.Context, cred *credential) error {
 	case keptRemoved:
 		m.cred = cred
 		return m.removedFailure(ctx)
+	case keptExpired:
+		return errExpired()
 	case keptUnused:
 		if cred != nil && !m.writable {
 			return errCannotReplace(m.cfg.Paths.DataDir)
@@ -460,7 +482,9 @@ func (m *Membership) StartTransport() (string, error) {
 // revoked, unless worker.invite is another invite, with which it enrolls
 // again, and when no reachable coordinator's CA signed it. A worker that
 // NewWorker creates with the membership stops once a coordinator refuses the
-// certificate of the client as revoked on any later call.
+// certificate of the client as revoked on any later call. A worker that
+// holds a worker certificate renews it, by Spec 108 §Renewal, until ctx ends
+// or the membership closes.
 func (m *Membership) Connect(ctx context.Context, workerID string) (coordinator.Client, error) {
 	for {
 		if m.invite != nil && m.cred == nil {
@@ -472,6 +496,9 @@ func (m *Membership) Connect(ctx context.Context, workerID string) (coordinator.
 			return newCoordinatorClient(ctx, m.cfg, m.config)
 		}
 		client, err := m.workerClient(ctx)
+		if client != nil {
+			m.startRenewal(ctx)
+		}
 		if err != nil || client != nil {
 			return client, err
 		}
@@ -702,6 +729,8 @@ func (m *Membership) removedAtStart(ctx context.Context) error {
 // recordRemoval marks the worker's certificate as refused as revoked, and
 // keeps the mark with the certificate when the worker keeps one.
 func (m *Membership) recordRemoval(ctx context.Context) {
+	m.credMu.Lock()
+	defer m.credMu.Unlock()
 	if m.cred == nil || m.cred.removed {
 		return
 	}
@@ -746,9 +775,14 @@ func writeTerminationMessage(ctx context.Context, path, message string) {
 	}
 }
 
-// Close releases the certificate lock, once a removal under way is recorded.
-// A refusal that arrives after Close is not recorded.
+// Close ends the renewals and releases the certificate lock, once a removal
+// under way is recorded. A refusal that arrives after Close is not recorded.
 func (m *Membership) Close() error {
+	// A renewal keeps its certificate under the lock, so it ends first.
+	if m.stopRenewal != nil {
+		m.stopRenewal()
+		<-m.renewalDone
+	}
 	// A revoke under way holds the Once until it has recorded the refusal.
 	m.revokedOnce.Do(func() {})
 	if m.lock == nil {
