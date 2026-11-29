@@ -5555,7 +5555,15 @@ export interface paths {
         /** List all workspaces */
         get: operations["listWorkspaces"];
         put?: never;
-        /** Create a workspace */
+        /**
+         * Create a workspace
+         * @description Creates a workspace. An existing Wiki folder spelled exactly as the
+         *     workspace name becomes the workspace's Wiki: its pages leave the
+         *     default Wiki and only users with access to the workspace see them.
+         *     An existing Wiki page with the workspace name is a conflict, and so
+         *     is a Wiki folder that differs in letter case or is a symlink.
+         *
+         */
         post: operations["createWorkspace"];
         delete?: never;
         options?: never;
@@ -5598,7 +5606,20 @@ export interface paths {
         delete: operations["deleteWorkspace"];
         options?: never;
         head?: never;
-        /** Update a workspace */
+        /**
+         * Update a workspace
+         * @description Updates a workspace. A rename moves the workspace's Wiki folder, the
+         *     real folder spelled exactly as the current name, to the new name. A
+         *     folder that differs in letter case or is a symlink stays. When the
+         *     workspace has no Wiki folder, an existing Wiki folder spelled
+         *     exactly as the new name becomes its Wiki, and only
+         *     users with access to the workspace see those pages. A rename
+         *     conflicts with a Wiki page named after either name, with a Wiki
+         *     folder under the new name when the workspace has its own, and with a
+         *     Wiki folder under the new name that differs in letter case or is a
+         *     symlink.
+         *
+         */
         patch: operations["updateWorkspace"];
         trace?: never;
     };
@@ -30167,7 +30188,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Name already exists */
+            /** @description Name exists, or conflicts with a Wiki page, a case-variant folder, or a symlink */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -30321,7 +30342,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Name already exists */
+            /** @description Name exists, or conflicts with a Wiki page, a second folder, a case variant, or a symlink */
             409: {
                 headers: {
                     [name: string]: unknown;
