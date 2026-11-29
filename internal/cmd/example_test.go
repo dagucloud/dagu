@@ -44,6 +44,11 @@ func extractExampleYAML(out string) string {
 }
 
 func TestExampleCommand(t *testing.T) {
+	// The command reads the configuration for experimental_connections, so
+	// every subtest reads an empty home and none of the developer's.
+	t.Setenv("DAGU_HOME", t.TempDir())
+	t.Setenv("DAGU_EXPERIMENTAL_CONNECTIONS", "false")
+
 	t.Run("ListAll", func(t *testing.T) {
 		out, err := runExampleCmd("example")
 		require.NoError(t, err)
@@ -75,7 +80,6 @@ func TestExampleCommand(t *testing.T) {
 	// While experimental_connections is on, the connection starter DAGs
 	// follow the built-in examples and name the --connection.
 	t.Run("StarterNamesConnection", func(t *testing.T) {
-		t.Setenv("DAGU_HOME", t.TempDir())
 		t.Setenv("DAGU_EXPERIMENTAL_CONNECTIONS", "true")
 		out, err := runExampleCmd("example")
 		require.NoError(t, err)
@@ -99,7 +103,6 @@ func TestExampleCommand(t *testing.T) {
 
 	// While it is off, neither the starter DAGs nor the flag exist.
 	t.Run("StarterHiddenWhileOff", func(t *testing.T) {
-		t.Setenv("DAGU_HOME", t.TempDir())
 		out, err := runExampleCmd("example")
 		require.NoError(t, err)
 		assert.NotContains(t, out, "connection-mcp-call")
