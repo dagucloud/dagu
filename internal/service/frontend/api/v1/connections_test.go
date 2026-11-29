@@ -452,7 +452,11 @@ type connectionsFixture struct {
 func newConnectionsFixture(t *testing.T, opts ...apiv1.APIOption) *connectionsFixture {
 	t.Helper()
 	dataDir := t.TempDir()
-	cfg := &config.Config{Paths: config.PathsConfig{DataDir: dataDir, WorkspacesDir: filepath.Join(dataDir, "workspaces")}}
+	cfg := &config.Config{
+		Paths: config.PathsConfig{DataDir: dataDir, WorkspacesDir: filepath.Join(dataDir, "workspaces")},
+		// The handlers run as they do behind experimental_connections.
+		ConnectionsEnabled: true,
+	}
 	stores := persisfile.NewServerStores(cfg)
 	store, err := stores.ConnectionStore()
 	require.NoError(t, err)
