@@ -547,3 +547,11 @@ func (v *wikiView) PathExists(ctx context.Context, id string) (pageExists, direc
 	}
 	return v.store.PathExists(ctx, storedID)
 }
+
+func (v *wikiView) ExactDirectoryExists(ctx context.Context, id string) (bool, error) {
+	storedID, ok, err := v.stored(ctx, id)
+	if err != nil || !ok {
+		return false, err
+	}
+	return v.store.ExactDirectoryExists(ctx, storedID)
+}

@@ -26,6 +26,19 @@ func workspaceStoreUnavailable() *Error {
 	}
 }
 
+const inexactWikiFolderMessage = "Workspace name conflicts with a Wiki folder that differs in letter case or is a symlink"
+
+// adoptableWikiFolder reports whether the Wiki folder at name can become
+// that workspace's wiki. Visibility matches the first page ID segment
+// exactly, so only a real folder spelled exactly as name qualifies.
+func adoptableWikiFolder(ctx context.Context, store wiki.PageStore, name string) (bool, error) {
+	exact, err := store.ExactDirectoryExists(ctx, name)
+	if err != nil {
+		return false, fmt.Errorf("failed to inspect workspace Wiki folder: %w", err)
+	}
+	return exact, nil
+}
+
 // ListWorkspaces returns all workspaces.
 func (a *API) ListWorkspaces(ctx context.Context, _ api.ListWorkspacesRequestObject) (api.ListWorkspacesResponseObject, error) {
 	if a.workspaceStore == nil {
@@ -74,11 +87,11 @@ func (a *API) CreateWorkspace(ctx context.Context, request api.CreateWorkspaceRe
 	a.workspaceWikiMu.Lock()
 	defer a.workspaceWikiMu.Unlock()
 
-	// An existing wiki/<name>/ folder becomes the workspace's wiki. Only a
-	// page named <name> conflicts, since it would sit beside that wiki.
+	// An existing wiki/<name>/ folder becomes the workspace's wiki. A page
+	// named <name> conflicts, since it would sit beside that wiki.
 	wikiStore := a.wikiStore
 	if wikiStore != nil {
-		pageExists, _, err := wikiStore.PathExists(ctx, body.Name)
+		pageExists, directoryExists, err := wikiStore.PathExists(ctx, body.Name)
 		if err != nil {
 			return nil, fmt.Errorf("failed to inspect workspace Wiki page path: %w", err)
 		}
@@ -87,6 +100,18 @@ func (a *API) CreateWorkspace(ctx context.Context, request api.CreateWorkspaceRe
 				Code:    api.ErrorCodeAlreadyExists,
 				Message: "Workspace name conflicts with an existing Wiki page",
 			}, nil
+		}
+		if directoryExists {
+			adoptable, err := adoptableWikiFolder(ctx, wikiStore, body.Name)
+			if err != nil {
+				return nil, err
+			}
+			if !adoptable {
+				return api.CreateWorkspace409JSONResponse{
+					Code:    api.ErrorCodeAlreadyExists,
+					Message: inexactWikiFolderMessage,
+				}, nil
+			}
 		}
 	}
 
@@ -211,6 +236,18 @@ func (a *API) UpdateWorkspace(ctx context.Context, request api.UpdateWorkspaceRe
 				Code:    api.ErrorCodeAlreadyExists,
 				Message: "Workspace rename conflicts with existing Wiki pages under the new name",
 			}, nil
+		}
+		if newDirectoryExists {
+			adoptable, err := adoptableWikiFolder(ctx, wikiStore, updated.Name)
+			if err != nil {
+				return nil, err
+			}
+			if !adoptable {
+				return api.UpdateWorkspace409JSONResponse{
+					Code:    api.ErrorCodeAlreadyExists,
+					Message: inexactWikiFolderMessage,
+				}, nil
+			}
 		}
 		if oldDirectoryExists {
 			if err := wikiStore.Rename(ctx, existing.Name, updated.Name); err != nil {

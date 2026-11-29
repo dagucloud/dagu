@@ -1390,6 +1390,47 @@ func (s *Store) PathExists(_ context.Context, id string) (pageExists, directoryE
 	return s.pathExists(id)
 }
 
+// ExactDirectoryExists reports whether id names a page directory that is a
+// real directory, not a symlink, and whose stored name matches id exactly,
+// letter case included.
+func (s *Store) ExactDirectoryExists(_ context.Context, id string) (bool, error) {
+	if err := wikimodel.ValidatePageID(id); err != nil {
+		return false, err
+	}
+	if _, err := s.dirPath(id); err != nil {
+		return false, err
+	}
+
+	s.mutationMu.Lock()
+	defer s.mutationMu.Unlock()
+
+	// A stat matches any letter case on case-insensitive file systems, so
+	// each parent's entries are read to compare the stored spelling. Entry
+	// types are not followed, so a symlink is never a directory here.
+	dir := s.baseDir
+	for segment := range strings.SplitSeq(id, "/") {
+		entries, err := os.ReadDir(dir)
+		if err != nil {
+			if os.IsNotExist(err) {
+				return false, nil
+			}
+			return false, err
+		}
+		found := false
+		for _, entry := range entries {
+			if entry.Name() == segment {
+				found = entry.IsDir()
+				break
+			}
+		}
+		if !found {
+			return false, nil
+		}
+		dir = filepath.Join(dir, segment)
+	}
+	return true, nil
+}
+
 // Rename moves a page or every page under a directory path.
 func (s *Store) Rename(ctx context.Context, oldID, newID string) error {
 	if err := wikimodel.ValidatePageID(oldID); err != nil {

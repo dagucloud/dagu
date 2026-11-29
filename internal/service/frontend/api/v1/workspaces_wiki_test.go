@@ -132,6 +132,48 @@ func TestCreateWorkspaceRejectsWikiPage(t *testing.T) {
 	assert.Empty(t, workspaceStore.workspaces)
 }
 
+// Visibility matches the stored folder name exactly, so a folder that only
+// matches by letter case, or a symlink, cannot become the workspace wiki.
+func TestCreateWorkspaceRejectsInexactWikiFolder(t *testing.T) {
+	wikiStore := &mockWikiStore{
+		pages: map[string]*wiki.Page{
+			"Ops/runbook": {ID: "Ops/runbook", Title: "runbook", Content: "content"},
+		},
+		inexactDirectories: map[string]struct{}{"ops": {}},
+	}
+	workspaceStore := &mockWorkspaceStore{}
+	setup := newWikiPageTestSetupWithStore(t, wikiStore, workspaceStore)
+
+	response, err := setup.api.CreateWorkspace(adminCtx(), apigen.CreateWorkspaceRequestObject{
+		Body: &apigen.CreateWorkspaceRequest{Name: "ops"},
+	})
+	require.NoError(t, err)
+	assert.IsType(t, apigen.CreateWorkspace409JSONResponse{}, response)
+	assert.Empty(t, workspaceStore.workspaces)
+}
+
+func TestUpdateWorkspaceRejectsInexactWikiFolder(t *testing.T) {
+	wikiStore := &mockWikiStore{
+		pages: map[string]*wiki.Page{
+			"Platform/readme": {ID: "Platform/readme", Title: "readme", Content: "content"},
+		},
+		inexactDirectories: map[string]struct{}{"platform": {}},
+	}
+	workspaceStore := &mockWorkspaceStore{workspaces: []*workspacepkg.Workspace{
+		{ID: "workspace-id", Name: "ops"},
+	}}
+	setup := newWikiPageTestSetupWithStore(t, wikiStore, workspaceStore)
+	newName := apigen.WorkspaceName("platform")
+
+	response, err := setup.api.UpdateWorkspace(adminCtx(), apigen.UpdateWorkspaceRequestObject{
+		WorkspaceId: "workspace-id",
+		Body:        &apigen.UpdateWorkspaceRequest{Name: &newName},
+	})
+	require.NoError(t, err)
+	assert.IsType(t, apigen.UpdateWorkspace409JSONResponse{}, response)
+	assert.Equal(t, "ops", workspaceStore.workspaces[0].Name)
+}
+
 // Renaming a workspace that has no wiki folder onto an existing wiki folder
 // adopts that folder, as creating the workspace would.
 func TestUpdateWorkspaceAdoptsWikiFolder(t *testing.T) {

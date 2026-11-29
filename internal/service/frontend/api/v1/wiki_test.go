@@ -41,6 +41,10 @@ type mockWikiStore struct {
 	attachments  map[string]map[string][]byte
 	failAll      bool // when true, all operations return errForced
 	lastListOpts wiki.ListPagesOptions
+	// inexactDirectories are IDs that PathExists reports as directories
+	// although no real directory is stored under that exact spelling, as
+	// with a case variant on a case-insensitive file system or a symlink.
+	inexactDirectories map[string]struct{}
 }
 
 type mockWorkspaceStore struct {
@@ -246,14 +250,28 @@ func (m *mockWikiStore) PathExists(_ context.Context, id string) (pageExists, di
 		return false, false, err
 	}
 	_, pageExists = m.pages[id]
+	_, directoryExists = m.inexactDirectories[id]
+	return pageExists, directoryExists || m.hasPagesUnder(id), nil
+}
+
+func (m *mockWikiStore) ExactDirectoryExists(_ context.Context, id string) (bool, error) {
+	if m.failAll {
+		return false, errForced
+	}
+	if err := wiki.ValidatePageID(id); err != nil {
+		return false, err
+	}
+	return m.hasPagesUnder(id), nil
+}
+
+func (m *mockWikiStore) hasPagesUnder(id string) bool {
 	prefix := id + "/"
 	for pageID := range m.pages {
 		if strings.HasPrefix(pageID, prefix) {
-			directoryExists = true
-			break
+			return true
 		}
 	}
-	return pageExists, directoryExists, nil
+	return false
 }
 
 func (m *mockWikiStore) DeleteBatch(_ context.Context, ids []string) ([]string, []wiki.DeleteError, error) {

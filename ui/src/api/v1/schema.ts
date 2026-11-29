@@ -5557,10 +5557,11 @@ export interface paths {
         put?: never;
         /**
          * Create a workspace
-         * @description Creates a workspace. An existing Wiki folder with the workspace name
-         *     becomes the workspace's Wiki: its pages leave the default Wiki and
-         *     only users with access to the workspace see them. An existing Wiki
-         *     page with the workspace name is a conflict.
+         * @description Creates a workspace. An existing Wiki folder spelled exactly as the
+         *     workspace name becomes the workspace's Wiki: its pages leave the
+         *     default Wiki and only users with access to the workspace see them.
+         *     An existing Wiki page with the workspace name is a conflict, and so
+         *     is a Wiki folder that differs in letter case or is a symlink.
          *
          */
         post: operations["createWorkspace"];
@@ -5609,10 +5610,12 @@ export interface paths {
          * Update a workspace
          * @description Updates a workspace. A rename moves the workspace's Wiki folder to the
          *     new name. When the workspace has no Wiki folder, an existing Wiki
-         *     folder with the new name becomes its Wiki, and only users with access
-         *     to the workspace see those pages. A rename conflicts with a Wiki page
-         *     named after either name, and with a Wiki folder under the new name
-         *     when the workspace has its own.
+         *     folder spelled exactly as the new name becomes its Wiki, and only
+         *     users with access to the workspace see those pages. A rename
+         *     conflicts with a Wiki page named after either name, with a Wiki
+         *     folder under the new name when the workspace has its own, and with a
+         *     Wiki folder under the new name that differs in letter case or is a
+         *     symlink.
          *
          */
         patch: operations["updateWorkspace"];
