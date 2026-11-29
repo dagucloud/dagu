@@ -37,10 +37,17 @@ Implemented so far:
 - [Using a Connection](#using-a-connection),
   [Confirmation Requests](#confirmation-requests), and [Masking](#masking)
   for `mcp.call`, in a local run and on a worker, with its
-  [Run Records](#run-records), shown on the run page. Until Try it and
-  `http.request` with `connection` land, the `confirmation_required` error
-  names only the Workspace admin's confirmation rules and `http.request`
-  with a token from a `provider: connection` secret.
+  [Run Records](#run-records), shown on the run page. Until Try it lands
+  in the UI, the `confirmation_required` error names
+  `dagu connection call`, the Workspace admin's confirmation rules, and
+  `http.request` with a token from a `provider: connection` secret.
+- Try it in the [REST API](#rest-api) and the [CLI](#cli):
+  `POST .../tools/{tool}/call` and `POST .../calls/{id}/confirmation`,
+  with their [Permissions](#permissions) and [Audit](#audit), and
+  `dagu connection call`. An answer may return the server's next form.
+  A call holds at most 256 KiB of arguments, a form of at most 64 KiB, and
+  returns at most 1 MiB of output, or an error of kind `too_large`. A
+  server holds at most 100 calls, and 8 MiB of their arguments and forms.
 - `http.request` with `connection`
   ([Rules per Consumer](#rules-per-consumer), [Binding](#binding)), in a
   local run and on a worker, with its [Run Records](#run-records) and
@@ -65,7 +72,7 @@ Implemented so far:
   connect confirmed at once is audited only at its start, since the
   callback has no Dagu user.
 - [CLI](#cli): `dagu connection providers`, `add google`, `list`, `show`,
-  `test`, `reconnect`, `remove`, `tools`, and `apps list` and
+  `test`, `reconnect`, `remove`, `tools`, `call`, and `apps list` and
   `apps remove`, without `--notifications`, through a remote context or
   this host's server.
 - [Events](#events), recorded by the server, a local run, or the

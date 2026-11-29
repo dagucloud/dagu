@@ -468,6 +468,7 @@ dagu connection reconnect <name> [--no-browser] [--workspace <name>]
 dagu connection test <name> [--workspace <name>]
 dagu connection remove <name> [--yes/-y] [--workspace <name>]
 dagu connection tools <name> [--server <service>] [--json] [--workspace <name>]
+dagu connection call <name> --tool <tool> [--server <service>] [--args <json>] [--yes/-y] [--workspace <name>]
 dagu connection apps list
 dagu connection apps remove <id|name>
 ```
@@ -476,6 +477,7 @@ dagu connection apps remove <id|name>
 - `list` — The workspace's connections: name, provider, account (`-` before a sign-in), status (`pending`, `connected`, `needs_reconnect`, or `broken`), and services as `--services` takes them
 - `show` — One connection: workspace, provider, app (its name when the caller may read apps, else its ID), status with its reason, account, services, extra scopes and bound hosts, granted scopes, last refresh, refresh token expiry, and token export. A service whose scopes were not granted names them and the `reconnect` command that grants them
 - `tools` — The MCP tools of each service, or of the one `--server` names, from the server's tool catalog, relisted when older than 10 minutes: name, `read-only` or `writes` from the tool's `readOnlyHint`, and the description's first line. Control characters in a tool's text are dropped, and tabs become spaces. A listing that takes longer than the server's 60-second answer goes on in the server, so running the command again shortly reads it. `--json` prints the server's response as sent, with each input schema. Fails when a service's tools could not be listed
+- `call` — Calls one MCP tool, as an `mcp.call` step with `connection` and `server` does, and prints the step's output as JSON without control characters; `--server` is left out for an `mcp` connection, and `--args` takes a JSON object. A tool the catalog does not mark read-only is called only after a yes, or with `--yes`. When the MCP server asks to confirm the action, its form is shown on a terminal and the answer sent; without a terminal the form is declined and the command fails with `confirmation_required`. `--yes` never answers the server's form. The server holds a waiting call for at most 10 minutes from its start, and only the server that took the call can answer it. Needs developer in the workspace. Fails when the call or the tool reports an error
 - `apps list` — The OAuth apps, without secrets: ID, name, provider, client type, agent flag, status, and client ID
 - `apps remove` — Removes an app by ID or by name, which must be unique; an app that a connection uses is refused. Needs admin
 
