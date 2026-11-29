@@ -5406,6 +5406,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/connection-templates": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List starter DAGs
+         * @description Lists the starter DAGs, which work with a connection of any provider, each naming the given connection. The DAGs carry no workspace label. A connection name that breaks the name rule is refused with 400. Needs a signed-in user.
+         */
+        get: operations["listConnectionTemplates"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/connections/{name}/authorization": {
         parameters: {
             query?: {
@@ -10958,6 +10978,16 @@ export interface components {
             /** @description The redirect modes the server offers, in the order the server picks the first that works for the app's client type when mode is omitted. loopback works only for a client that listens on 127.0.0.1, such as the CLI. */
             redirects: components["schemas"]["ConnectionRedirect"][];
             providers: components["schemas"]["ConnectionProvider"][];
+        };
+        ConnectionTemplate: {
+            /** @description Identifies the template, such as mcp-call. */
+            id: string;
+            description: string;
+            /** @description The DAG's YAML, naming the requested connection. */
+            spec: string;
+        };
+        ConnectionTemplateListResponse: {
+            templates: components["schemas"]["ConnectionTemplate"][];
         };
         StartConnectionAuthorizationRequest: {
             mode?: components["schemas"]["ConnectionRedirectMode"];
@@ -30073,6 +30103,32 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ConnectionProviderListResponse"];
+                };
+            };
+            default: components["responses"]["ConnectionError"];
+        };
+    };
+    listConnectionTemplates: {
+        parameters: {
+            query: {
+                /** @description name of the remote node */
+                remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description The connection name each DAG names. */
+                connection: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Starter DAGs */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConnectionTemplateListResponse"];
                 };
             };
             default: components["responses"]["ConnectionError"];
