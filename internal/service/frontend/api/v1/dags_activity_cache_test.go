@@ -124,6 +124,9 @@ func TestActivityCacheFollowsRunChanges(t *testing.T) {
 	assert.True(t, ok, "no run of the DAG changed")
 	assert.Same(t, olderRunning, kept)
 
+	// The first read of the service DAG is past serviceActivityMaxAge, so a
+	// fresh one makes the change the only reason for a miss.
+	cache.put(service, running, later, olderRunning)
 	cache.changed([]*eventstore.DAGRunStatusSnapshot{runEvent("s", "r3", ir.Running, later)}, later)
 	_, ok = cache.get(service, running, later)
 	assert.False(t, ok, "a run of the service DAG changed")
