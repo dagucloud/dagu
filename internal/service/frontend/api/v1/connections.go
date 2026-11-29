@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
-	"slices"
 	"strings"
 
 	"github.com/dagucloud/dagu/v2/api/v1"
@@ -44,10 +43,6 @@ var (
 	errTokenStateRead = errors.New("token state read")
 )
 
-// connectionRouteRoots are the first path segments of the connection
-// endpoints.
-var connectionRouteRoots = []string{"oauth-apps", "connections", "connection-attention", "connection-providers"}
-
 func badConnectionRequest(message string) *Error {
 	return &Error{HTTPStatus: http.StatusBadRequest, Code: api.ErrorCodeBadRequest, Message: message}
 }
@@ -66,13 +61,16 @@ func hideConnectionRoutes(mountedAPIPath string) func(http.Handler) http.Handler
 	}
 }
 
+// isConnectionPath reports whether path, under mountedAPIPath, is that of
+// a connection endpoint: its first segment is oauth-apps or connections,
+// or starts with connection-.
 func isConnectionPath(path, mountedAPIPath string) bool {
 	relative, ok := strings.CutPrefix(path, strings.TrimSuffix(mountedAPIPath, "/"))
 	if !ok {
 		return false
 	}
 	root, _, _ := strings.Cut(strings.TrimPrefix(relative, "/"), "/")
-	return slices.Contains(connectionRouteRoots, root)
+	return root == "oauth-apps" || root == "connections" || strings.HasPrefix(root, "connection-")
 }
 
 // ListConnections lists the connections of one workspace.
