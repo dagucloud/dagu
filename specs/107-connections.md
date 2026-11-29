@@ -27,10 +27,9 @@ Implemented so far:
   on a worker. Its `options.service` must name one of the connection's
   services. A Microsoft connection, whose service selects its resource,
   exports no token until the Microsoft presets land.
-- [Admission Checks](#admission-checks), except the literal `http.request`
-  URL check, on a local run from the CLI or the embedded engine, and on a
-  run on a worker, including the embedded engine's worker, through the
-  check-only request.
+- [Admission Checks](#admission-checks) on a local run from the CLI or
+  the embedded engine, and on a run on a worker, including the embedded
+  engine's worker, through the check-only request.
 - [Workers](#workers): the coordinator answers token, check-only, and
   rejected-token requests, and dispatches a DAG that declares connections
   only to workers that make them.
@@ -41,6 +40,12 @@ Implemented so far:
   `http.request` with `connection` land, the `confirmation_required` error
   names only the Workspace admin's confirmation rules and `http.request`
   with a token from a `provider: connection` secret.
+- `http.request` with `connection`
+  ([Rules per Consumer](#rules-per-consumer), [Binding](#binding)), in a
+  local run and on a worker, with its [Run Records](#run-records) and
+  [Masking](#masking). A step asks for the connection's only resource, so
+  a Microsoft connection sends no token until the Microsoft presets land.
+  The `oauth2` provider's connect flow, API, and CLI are not built yet.
 - The [Connect Flow](#connect-flow) for `google` inside the server: the
   authorization request, the server callback, confirmation, the
   [checks after consent](#checks-after-consent), and the
@@ -1109,7 +1114,7 @@ The owning specs define each field. Every use follows these rules.
 | Consumer | Rules |
 | --- | --- |
 | `mcp.call` | `connection` replaces `url` and `headers.Authorization`. With a `google` or `microsoft` connection, `server` names a preset. With an `mcp` connection, `server` is not allowed. A `url` must be on the bound hosts. `headers` may not set `Authorization`. An `auth` error carries the connection's name, and `reconnect_required` when it needs reconnecting |
-| `http.request` | The token is added only to an HTTPS request to a bound host. `connection` cannot be combined with `debug: true` or with `headers.Authorization` |
+| `http.request` | The token is added only to an HTTPS request to a bound host. `connection` cannot be combined with `debug: true`, `skip_tls_verify: true`, or `headers.Authorization` |
 | Mail accounts, a DAG's `smtp`, and the notification SMTP settings | `connection` replaces `oauth` and `password`, and takes a `google` or `microsoft` connection. A `provider` that differs from the connection's fails when the account is used. With `connection`, a mail account takes no `imap` or `smtp` block, and `smtp` takes no host or port. Gmail API actions need `gmail` with `write`. Google SMTP, Microsoft mail, and Microsoft SMTP need `mailbox` |
 | `connection` secret provider | Works only when `allow_token_export` is set. The token stays valid for at least 50 minutes, or half the provider's token lifetime when that is shorter. Its value is masked like any secret. `options.service`, when set, names one of the connection's services; for a Microsoft connection it selects the resource. No other option is allowed |
 
@@ -1467,8 +1472,8 @@ Token issuance is not audited. No audit entry holds a secret.
   `smtp` with `connection` and a host or port, fails validation, naming the
   field.
 - An `mcp.call` with `connection` and a `headers.Authorization`, or an
-  `http.request` with `connection` and `debug: true` or
-  `headers.Authorization`, fails validation.
+  `http.request` with `connection` and `debug: true`,
+  `skip_tls_verify: true`, or `headers.Authorization`, fails validation.
 - An `http.request` URL from a reference that is off the bound hosts or not
   HTTPS fails the step before any request.
 - A redirect that [Binding](#binding) does not allow fails the request.
