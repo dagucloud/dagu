@@ -6,6 +6,7 @@ package api_test
 import (
 	"encoding/json"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 
@@ -37,7 +38,9 @@ func TestOpenapiJSON_StrictValidation(t *testing.T) {
 	require.Contains(t, doc.Paths, "/openapi.json")
 }
 
-// The document lists the connection endpoints only while connections are on.
+// The document lists the connection endpoints, their tag, and the
+// components only they use only while connections are on. Components that
+// other endpoints use stay, whatever their names.
 func TestOpenapiJSON_Connections(t *testing.T) {
 	t.Parallel()
 
@@ -55,6 +58,32 @@ func TestOpenapiJSON_Connections(t *testing.T) {
 			require.Equal(t, connectionsOn, listed, path)
 		}
 		require.Contains(t, doc.Paths, "/node-connection-tests")
+
+		var parts struct {
+			Tags []struct {
+				Name string `json:"name"`
+			} `json:"tags"`
+			Components struct {
+				Schemas    map[string]json.RawMessage `json:"schemas"`
+				Parameters map[string]json.RawMessage `json:"parameters"`
+			} `json:"components"`
+		}
+		require.NoError(t, json.Unmarshal([]byte(resp.Body), &parts))
+		tagged := slices.ContainsFunc(parts.Tags, func(tag struct {
+			Name string `json:"name"`
+		}) bool {
+			return tag.Name == "connections"
+		})
+		require.Equal(t, connectionsOn, tagged, "connections tag")
+		for _, schema := range []string{"Connection", "OAuthApp", "ConnectionAttention", "ConnectionProvider"} {
+			_, listed := parts.Components.Schemas[schema]
+			require.Equal(t, connectionsOn, listed, schema)
+		}
+		_, listed := parts.Components.Parameters["ConnectionName"]
+		require.Equal(t, connectionsOn, listed, "ConnectionName parameter")
+		for _, schema := range []string{"NodeConnection", "WorkerConnection"} {
+			require.Contains(t, parts.Components.Schemas, schema)
+		}
 	}
 }
 
