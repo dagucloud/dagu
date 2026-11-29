@@ -63,15 +63,22 @@ Implemented so far:
   [Permissions](#permissions) and [Audit](#audit), the audit of
   revocations, and [Deleting a Project](#deleting-a-project) for a
   workspace, which also cannot be renamed while it owns connections. The
-  API takes only `google` and `microsoft` apps, since no request sets an
-  app's `endpoints` or a connection's `resource` yet, and creates a
-  connection only for the `authorization_code` grant. A server callback
+  API takes `google`, `microsoft`, and `oauth2` apps, but not `mcp` ones,
+  since no request sets a connection's `resource` yet, and creates a
+  connection for the `authorization_code` grant, or for
+  `client_credentials` on an `oauth2` app. A server callback
   connect confirmed at once is audited only at its start, since the
   callback has no Dagu user.
-- [CLI](#cli): `dagu connection providers`, `add google`, `list`, `show`,
-  `test`, `reconnect`, `remove`, `tools`, `call`, and `apps list` and
-  `apps remove`, without `--notifications`, through a remote context or
-  this host's server.
+- [CLI](#cli): `dagu connection providers`, `add google`, `add oauth2`,
+  `list`, `show`, `test`, `reconnect`, `remove`, `tools`, `call`, and
+  `apps list` and `apps remove`, without `--notifications`, through a
+  remote context or this host's server.
+- The `oauth2` provider ([Providers](#providers)) in the API and the CLI:
+  apps with endpoints and `pkce`, connections with the authorization code
+  grant in every redirect mode, and `client_credentials` connections,
+  whose token the broker fetches again at expiry. The UI's Custom OAuth2
+  tile is not yet. The device URL is stored but unused until device code
+  lands.
 - [Events](#events), recorded by the server, a local run, or the
   coordinator, whichever made the change, and written to the
   [Audit](#audit) log. Notification routes offer both types, and new
@@ -709,7 +716,15 @@ starter (UI or CLI)          Dagu server                       provider
   shows each missing scope, with Reconnect. The connection is still
   created.
 - **Identity.** Dagu reads `account` and `account_id` and shows them for
-  confirmation.
+  confirmation. An `oauth2` server names the account only with an OpenID
+  Connect ID token, which the token response carries when the connection
+  asks for `openid`. The token must name the app's client in `aud`.
+  `account_id` is its `sub`, `account` its email, preferred username,
+  name, or `sub`, and the email is vouched for when `email_verified` is
+  true. Without an ID token the connection has no account, and the
+  starter confirms the session as it is: such a session is never confirmed
+  without asking, matches no duplicate, and, on Remove, counts as holding
+  the grant of every account-less connection of its client.
 - **Refresh token.** A consent whose access token expires needs a refresh
   token. Without one, the session fails. An access token without an expiry
   serves without one.
@@ -1207,6 +1222,7 @@ an event, so a first connect from `pending` sends none.
 | `DELETE /connections/{name}/authorization` | Cancel the session |
 | `POST /connections/{name}/import` | Create a connection from an existing refresh token. See [Import](#import) |
 | `POST /connections/{name}/test` | Probe each service |
+| `POST /connections/{name}/token` | Reconnect a `client_credentials` connection: fetch a new token with the client's credentials |
 | `GET /connections/{name}/tools?server=` | MCP tools with their input schemas, read from the tool catalog |
 | `POST /connections/{name}/tools/{tool}/call` | Try a tool. Returns the output an `mcp.call` step writes, or a confirmation form and its ID |
 | `POST /connections/{name}/calls/{id}/confirmation` | Answer the form that the ID names. Returns the output, or the server's next form and its ID |
@@ -1269,7 +1285,8 @@ dagu connection add google NAME --app APP --subject ADDRESS
 dagu connection add microsoft NAME --services mail,calendar [--device-code]
 dagu connection add mcp NAME --url URL
 dagu connection add oauth2 NAME --authorize-url URL --token-url URL \
-    --scopes a,b --bound-host HOST
+    --client-id ID [--client-secret-stdin] --scopes a,b --bound-host HOST \
+    [--grant client_credentials] [--app APP] [--no-pkce]
 dagu connection import NAME --provider P --client-file FILE --refresh-token-stdin
 dagu connection list
 dagu connection show NAME
@@ -1378,7 +1395,8 @@ dagu connection apps remove APP
 | List and read OAuth apps, without secrets | `manager` or above in any project, or whoever may change the notification settings |
 | Set `allow_token_export` | `admin` |
 | Create, connect, reconnect, change, or remove a connection | `manager` or above in its project |
-| Add a service account or Microsoft client credentials connection, or change its `subject` | `admin` |
+| Add a service account or client credentials connection, or change its `subject` | `admin` |
+| Change the scopes or bound hosts of a client credentials connection | `admin` |
 | Create, connect, reconnect, or remove the notification connection | Whoever may change the notification settings: `developer` or above before v3.0, `admin` from v3.0 |
 | Test a connection, list its tools | `developer` or above in its project |
 | Try a tool | `developer` or above in its project |
