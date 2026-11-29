@@ -1403,6 +1403,12 @@ func (h *Handler) callerCertificateID(ctx context.Context) string {
 // on the peer token acts for any lease, since every worker on it shares one
 // credential.
 func (h *Handler) heldByCaller(ctx context.Context, lease *dispatch.DAGRunLease) bool {
+	return h.callerIs(ctx, lease.CertificateID)
+}
+
+// callerIs reports whether the call carries the worker certificate
+// certificateID, or no worker certificate.
+func (h *Handler) callerIs(ctx context.Context, certificateID string) bool {
 	cert := h.callerCertificate(ctx)
-	return cert == nil || lease.CertificateID == cert.Subject.CommonName
+	return cert == nil || certificateID == cert.Subject.CommonName
 }

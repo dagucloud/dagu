@@ -3073,6 +3073,9 @@ func (h *Handler) ReportStatus(ctx context.Context, req *coordinatorv1.ReportSta
 			return nil, status.Error(codes.Internal, "failed to bootstrap sub-attempt: "+bootstrapErr.Error())
 		}
 		if bootstrapped {
+			if activeLease != nil {
+				dagRunStatus.CertificateID = activeLease.CertificateID
+			}
 			h.transformLogPaths(dagRunStatus)
 			h.keepLegacyLogPaths(nil, dagRunStatus)
 			if err := h.transformArtifactPaths(ctx, bootstrappedAttempt, nil, dagRunStatus); err != nil {
@@ -3108,6 +3111,12 @@ func (h *Handler) ReportStatus(ctx context.Context, req *coordinatorv1.ReportSta
 	if leaseMissing && latestStatus.Status != ir.NotStarted && !latestStatus.Status.IsTerminal() {
 		logRejectedRemoteStatusUpdate(ctx, req.WorkerId, dagRunStatus, latestStatus, remoteAttemptRejectedLeaseInactive)
 		return &coordinatorv1.ReportStatusResponse{Accepted: false, Error: remoteAttemptRejectedLeaseInactive}, nil
+	}
+	// A run that ended has no lease left, so its status names the
+	// certificate that accepted it.
+	if leaseMissing && latestStatus.Status.IsTerminal() && !h.callerIs(ctx, latestStatus.CertificateID) {
+		logRejectedRemoteStatusUpdate(ctx, req.WorkerId, dagRunStatus, latestStatus, remoteAttemptRejectedSuperseded)
+		return &coordinatorv1.ReportStatusResponse{Accepted: false, Error: remoteAttemptRejectedSuperseded}, nil
 	}
 	profileErr := h.reconcileStatusProfile(ctx, activeLease, latestStatus, dagRunStatus)
 	if errors.Is(profileErr, errProfileMismatch) {
@@ -3155,6 +3164,12 @@ func (h *Handler) ReportStatus(ctx context.Context, req *coordinatorv1.ReportSta
 	// retries on that worker.
 	if dagRunStatus.BoundWorker == "" {
 		dagRunStatus.BoundWorker = latestStatus.BoundWorker
+	}
+	// The coordinator, not the worker, records the certificate that
+	// accepted the run, which its lease names while it lasts.
+	dagRunStatus.CertificateID = latestStatus.CertificateID
+	if activeLease != nil && activeLease.CertificateID != "" {
+		dagRunStatus.CertificateID = activeLease.CertificateID
 	}
 
 	attempt := latestAttempt

@@ -291,7 +291,11 @@ type DAGRunStatus struct {
 	// BoundWorker names the worker node a run was started bound to, so a
 	// later dispatch of the run goes to that worker or is refused, never
 	// to a node that has taken the name since.
-	BoundWorker        string                `json:"boundWorker,omitempty"`
+	BoundWorker string `json:"boundWorker,omitempty"`
+	// CertificateID is the worker certificate that accepted the run on a
+	// worker, or empty. It outlives the run's lease, so a report after the
+	// run ended is checked against it.
+	CertificateID      string                `json:"certificateId,omitempty"`
 	ProfileName        string                `json:"profileName,omitempty"`
 	ProfileResolvedAt  string                `json:"profileResolvedAt,omitempty"`
 	ProfileEntries     []RuntimeProfileEntry `json:"profileEntries,omitempty"`

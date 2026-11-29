@@ -688,6 +688,9 @@ retry as a new certificate.
   this spec, since every worker on it shares one credential.
 - A lease written again from a worker's status report names the
   certificate that reported it.
+- A run's status keeps the certificate that accepted the run, which the
+  coordinator records from the lease. A report about a run that ended,
+  whose lease is gone, counts only with that certificate.
 - `GetWorkers` with a worker certificate lists only the workers that use
   that certificate.
 
