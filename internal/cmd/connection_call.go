@@ -13,6 +13,7 @@ import (
 	"io"
 	"maps"
 	"slices"
+	"strconv"
 	"strings"
 	"unicode"
 
@@ -26,9 +27,6 @@ const (
 	// to confirm the action where no person can answer, as mcp.call names
 	// it.
 	confirmationRequired = "confirmation_required"
-	// emptyString is what a person types for an empty string, since an
-	// empty answer leaves an optional field out.
-	emptyString = `""`
 )
 
 var (
@@ -234,23 +232,29 @@ func (c *connectionCLI) askField(ctx context.Context, key string, field map[stri
 	label := printable(cmp.Or(stringField(field, "title"), key))
 	kind := stringField(field, "type")
 	options := choices(field)
+	if kind == "array" {
+		options = choices(mapField(field, "items"))
+	}
 	hint := kind
 	switch {
 	case kind == "array":
-		hint = "comma-separated: " + strings.Join(choices(mapField(field, "items")), "|")
+		hint = "numbers of the choices, comma-separated"
 	case len(options) > 0:
-		hint = strings.Join(options, "|")
+		hint = "number of the choice"
 	case kind == "string":
-		hint = `string, "" for an empty one`
+		hint = `text, or a JSON string such as ""`
 	}
 	if desc := stringField(field, "description"); desc != "" {
 		c.term.printf("  %s\n", printable(firstLine(desc)))
+	}
+	for i, option := range options {
+		c.term.printf("  %d) %s\n", i+1, printable(option))
 	}
 	suffix := ""
 	if !required {
 		suffix = ", optional"
 	}
-	c.term.printf("%s (%s%s): ", label, printable(hint), suffix)
+	c.term.printf("%s (%s%s): ", label, hint, suffix)
 	answer, err := c.term.readAnswer(ctx)
 	if err != nil {
 		return nil, err
@@ -261,12 +265,31 @@ func (c *connectionCLI) askField(ctx context.Context, key string, field map[stri
 		}
 		return nil, nil
 	}
-	return fieldValue(kind, answer, options, choices(mapField(field, "items")))
+	return fieldValue(kind, answer, options)
 }
 
-// fieldValue returns the value of answer for a field of kind. A string or
-// an array item must be one of options or items, when the field names any.
-func fieldValue(kind, answer string, options, items []string) (any, error) {
+// fieldValue returns the value of answer for a field of kind. A field with
+// options, or an array field, takes the numbers of its choices, so that any
+// choice's text can be picked. A string field takes its text as typed, or
+// as a JSON string when it starts with a quote.
+func fieldValue(kind, answer string, options []string) (any, error) {
+	if kind == "array" || len(options) > 0 {
+		var picked []any
+		for part := range strings.SplitSeq(answer, ",") {
+			i, err := strconv.Atoi(strings.TrimSpace(part))
+			if err != nil || i < 1 || i > len(options) {
+				return nil, invalidAnswer(fmt.Sprintf("answer a number from 1 to %d", len(options)))
+			}
+			picked = append(picked, options[i-1])
+		}
+		if kind == "array" {
+			return picked, nil
+		}
+		if len(picked) != 1 {
+			return nil, invalidAnswer("answer one number")
+		}
+		return picked[0], nil
+	}
 	switch kind {
 	case "boolean":
 		switch strings.ToLower(answer) {
@@ -282,22 +305,13 @@ func fieldValue(kind, answer string, options, items []string) (any, error) {
 			return nil, invalidAnswer("answer a " + map[string]string{"integer": "whole number", "number": "number"}[kind])
 		}
 		return n, nil
-	case "array":
-		var picked []any
-		for item := range strings.SplitSeq(answer, ",") {
-			item = strings.TrimSpace(item)
-			if len(items) > 0 && !slices.Contains(items, item) {
-				return nil, invalidAnswer("answer from " + strings.Join(items, ", "))
-			}
-			picked = append(picked, item)
+	}
+	if strings.HasPrefix(answer, `"`) {
+		var text string
+		if err := json.Unmarshal([]byte(answer), &text); err != nil {
+			return nil, invalidAnswer(`a value that starts with " must be a JSON string`)
 		}
-		return picked, nil
-	}
-	if answer == emptyString {
-		answer = ""
-	}
-	if len(options) > 0 && !slices.Contains(options, answer) {
-		return nil, invalidAnswer("answer one of " + strings.Join(options, ", "))
+		return text, nil
 	}
 	return answer, nil
 }
@@ -376,18 +390,19 @@ func toolArguments(raw string) (json.RawMessage, error) {
 	return compact.Bytes(), nil
 }
 
-// printToolOutput prints the output of an mcp.call step as JSON, without
-// the control characters that an MCP server's text may carry, and fails
-// when it holds an error.
+// printToolOutput prints the output of an mcp.call step as JSON, with
+// every control character escaped, so that an MCP server's text cannot
+// move the cursor or recolor the terminal and no value is lost. It fails
+// when the output holds an error.
 func printToolOutput(out io.Writer, output map[string]any) error {
 	var buf bytes.Buffer
 	enc := json.NewEncoder(&buf)
 	enc.SetEscapeHTML(false)
 	enc.SetIndent("", "  ")
-	if err := enc.Encode(withoutControls(output)); err != nil {
+	if err := enc.Encode(output); err != nil {
 		return err
 	}
-	if _, err := buf.WriteTo(out); err != nil {
+	if _, err := io.WriteString(out, escapeControls(buf.String())); err != nil {
 		return err
 	}
 	if failure, ok := output["error"].(map[string]any); ok {
@@ -399,36 +414,15 @@ func printToolOutput(out io.Writer, output map[string]any) error {
 	return nil
 }
 
-// withoutControls drops control characters from every string value in v,
-// other than the tab and line breaks that JSON escapes. In an object key,
-// such a character is written as its \u escape instead, so that two keys
-// stay apart.
-func withoutControls(v any) any {
-	switch t := v.(type) {
-	case string:
-		return mapControls(t, func(rune) string { return "" })
-	case []any:
-		for i := range t {
-			t[i] = withoutControls(t[i])
-		}
-	case map[string]any:
-		out := make(map[string]any, len(t))
-		for k, e := range t {
-			key := mapControls(k, func(r rune) string { return fmt.Sprintf(`\u%04x`, r) })
-			out[key] = withoutControls(e)
-		}
-		return out
-	}
-	return v
-}
-
-// mapControls replaces each control character of s, other than the tab and
-// line breaks, with what replace returns.
-func mapControls(s string, replace func(rune) string) string {
+// escapeControls writes each control character that the JSON encoder
+// leaves as is, DEL and the C1 range, as its \u escape. In encoded JSON
+// such a character occurs only inside a string, where the escape stands
+// for it exactly.
+func escapeControls(encoded string) string {
 	var b strings.Builder
-	for _, r := range s {
-		if unicode.IsControl(r) && r != '\t' && r != '\n' && r != '\r' {
-			b.WriteString(replace(r))
+	for _, r := range encoded {
+		if unicode.IsControl(r) && r >= unicode.MaxASCII {
+			fmt.Fprintf(&b, `\u%04x`, r)
 			continue
 		}
 		b.WriteRune(r)

@@ -37,7 +37,7 @@ func confirmReply() api.ConnectionToolCallResponse {
 				"type": "object",
 				"properties": map[string]any{
 					"copies": map[string]any{"type": "integer"},
-					"labels": map[string]any{"type": "array", "items": map[string]any{"type": "string", "enum": []any{"work", "home"}}},
+					"labels": map[string]any{"type": "array", "items": map[string]any{"type": "string", "enum": []any{"work", "home, office"}}},
 					"note":   map[string]any{"type": "string"},
 				},
 				"required": []any{"note"},
@@ -52,8 +52,8 @@ func doneReply(output map[string]any) api.ConnectionToolCallResponse {
 
 // On a terminal, call shows the server's form without control characters,
 // asks again for a value a field cannot take, sends the answer, and prints
-// the output without control characters either. Arguments keep their
-// numbers as written.
+// the output with every control character escaped, so no value is lost.
+// Arguments keep their numbers as written.
 func TestConnectionCallConfirm(t *testing.T) {
 	t.Parallel()
 	fake, client := newFakeConnectionAPI(t, map[string]any{
@@ -63,12 +63,14 @@ func TestConnectionCallConfirm(t *testing.T) {
 			"content":  []any{map[string]any{"type": "text", "text": "sent \x1b[31mred\x1b[0m\u009b"}},
 			"is_error": false,
 			"id\x1b":   "A",
-			"id\u009b": "B",
+			`id\u001b`: "B",
+			"id\u009b": "C",
 		}),
 	})
-	// Accept; copies: +2 and NaN are no JSON numbers; labels: one choice
-	// is unknown; note is required and "" gives an empty one.
-	input := "y\n+2\nNaN\n2\nwork,away\nwork,home\n\n\"\"\n"
+	// Accept; copies: +2 and NaN are no JSON numbers; labels: 3 is no
+	// choice, and the second choice holds a comma; note is required, and a
+	// JSON string gives its exact text.
+	input := "y\n+2\nNaN\n2\n3\n1,2\n\n\"\\\"\\\"\"\n"
 	c, out := testConnectionCLI(client, strings.NewReader(input), nil)
 	c.term.interactive = true
 
@@ -88,15 +90,17 @@ func TestConnectionCallConfirm(t *testing.T) {
 	}
 	fake.body(t, answerPath, &answer)
 	assert.Equal(t, "accept", answer.Action)
-	assert.JSONEq(t, `{"copies":2,"labels":["work","home"],"note":""}`, string(answer.Content))
+	assert.JSONEq(t, `{"copies":2,"labels":["work","home, office"],"note":"\"\""}`, string(answer.Content))
 	printed := out.String()
 	assert.Contains(t, printed, "The server asks: Send the draft?[2J")
 	assert.Equal(t, 2, strings.Count(printed, "answer a whole number"))
-	assert.Contains(t, printed, "answer from work, home")
+	assert.Contains(t, printed, "answer a number from 1 to 2")
+	assert.Contains(t, printed, "  2) home, office")
 	assert.Contains(t, printed, "note is required")
-	assert.Contains(t, printed, `"text": "sent [31mred[0m"`)
-	assert.Contains(t, printed, `"id\\u001b": "A"`, "keys that differ in a control character stay apart")
-	assert.Contains(t, printed, `"id\\u009b": "B"`)
+	assert.Contains(t, printed, `"text": "sent \u001b[31mred\u001b[0m\u009b"`)
+	assert.Contains(t, printed, `"id\u001b": "A"`, "keys that differ in a control character stay apart")
+	assert.Contains(t, printed, `"id\\u001b": "B"`)
+	assert.Contains(t, printed, `"id\u009b": "C"`)
 	assert.NotContains(t, printed, "\x1b")
 	assert.NotContains(t, printed, "\u009b")
 	assert.NotContains(t, printed, "may change data", "a read-only tool is called without asking")
