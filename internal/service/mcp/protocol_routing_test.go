@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 )
@@ -79,13 +80,22 @@ func TestHTTPHandlerPreservesLegacyStatefulSession(t *testing.T) {
 
 	tools := postProtocolRoutingRequest(t, server.URL, "2025-11-25", sessionID, "tools/list", nil)
 	require.Equal(t, http.StatusOK, tools.StatusCode)
-	require.Equal(t, sessionID, tools.Header.Get("Mcp-Session-Id"))
+	// The SDK returns the session ID on initialization, not necessarily
+	// on every later response. Prove continuity by using it again.
+	if returned := tools.Header.Get("Mcp-Session-Id"); returned != "" {
+		require.Equal(t, sessionID, returned)
+	}
 	toolsResult := readProtocolRoutingResponse(t, tools)
 	payload, ok := toolsResult["result"].(map[string]any)
 	require.True(t, ok)
 	listedTools, ok := payload["tools"].([]any)
 	require.True(t, ok)
 	require.Len(t, listedTools, 3)
+	again := postProtocolRoutingRequest(t, server.URL, "2025-11-25", sessionID, "tools/list", nil)
+	require.Equal(t, http.StatusOK, again.StatusCode)
+	againResult := readProtocolRoutingResponse(t, again)
+	require.Equal(t, "tools/list", againResult["id"])
+	require.NotNil(t, againResult["result"])
 }
 
 func postProtocolRoutingRequest(t *testing.T, endpoint, version, sessionID, method string, params map[string]any) *http.Response {
@@ -123,7 +133,7 @@ func postProtocolRoutingRequest(t *testing.T, endpoint, version, sessionID, meth
 		request.Header.Set("Mcp-Session-Id", sessionID)
 	}
 
-	response, err := (&http.Client{}).Do(request)
+	response, err := (&http.Client{Timeout: 10 * time.Second}).Do(request)
 	require.NoError(t, err)
 	return response
 }
