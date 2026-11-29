@@ -154,6 +154,24 @@
         white-space: nowrap;
       }
 
+      .tallies {
+        align-items: center;
+        background: var(--dagu-bg-subtle);
+        display: flex;
+        flex-wrap: wrap;
+        gap: 4px 14px;
+        grid-column: 1 / -1;
+        padding: 8px 12px;
+      }
+
+      .tally {
+        align-items: center;
+        display: inline-flex;
+        font-size: 12px;
+        gap: 6px;
+        white-space: nowrap;
+      }
+
       .actions {
         display: flex;
         flex-wrap: wrap;
@@ -203,6 +221,14 @@
 
       .step-log {
         padding: 3px 7px;
+      }
+
+      .steps-toggle {
+        margin-top: 8px;
+      }
+
+      .steps:empty + .steps-toggle {
+        margin-top: 0;
       }
 
       .dot {
@@ -318,6 +344,7 @@
           <div class="metric-label">Steps</div>
           <div class="metric-value" id="step-count">—</div>
         </div>
+        <div class="tallies hidden" id="step-tallies"></div>
       </div>
 
       <div class="actions hidden" id="actions">
@@ -328,10 +355,17 @@
       </div>
 
       <div class="section hidden" id="steps-section">
-        <div class="section-title">
-          <span>Steps</span><span class="count" id="steps-count"></span>
+        <div class="section-title" id="steps-heading">
+          <span id="steps-title">Steps</span><span class="count" id="steps-count"></span>
         </div>
         <div class="steps" id="steps"></div>
+        <button
+          aria-controls="steps"
+          aria-expanded="false"
+          class="steps-toggle hidden"
+          id="steps-toggle"
+          type="button"
+        ></button>
       </div>
 
       <div class="section hidden" id="runs-section">
@@ -360,6 +394,14 @@
         let runIdentity = {};
         let latestRun = null;
         let busy = false;
+        // The run on screen, as runKey gives it, and whether its step list
+        // shows every step. Another run starts with the list collapsed.
+        let shownRun = "";
+        let expanded = false;
+
+        // A run with more steps than this lists only the steps that need
+        // attention until its list is expanded.
+        const compactAfter = 10;
 
         const elements = {
           actions: document.getElementById("actions"),
@@ -379,9 +421,13 @@
           startedAt: document.getElementById("started-at"),
           status: document.getElementById("run-status"),
           stepCount: document.getElementById("step-count"),
+          stepTallies: document.getElementById("step-tallies"),
           steps: document.getElementById("steps"),
           stepsCount: document.getElementById("steps-count"),
+          stepsHeading: document.getElementById("steps-heading"),
           stepsSection: document.getElementById("steps-section"),
+          stepsTitle: document.getElementById("steps-title"),
+          stepsToggle: document.getElementById("steps-toggle"),
           stop: document.getElementById("stop"),
           summary: document.getElementById("summary"),
         };
@@ -425,6 +471,25 @@
           if (value.includes("running") || value.includes("retry")) return "info";
           if (value.includes("queue") || value.includes("wait")) return "warning";
           return "";
+        }
+
+        // A step needs attention when it failed, runs, or waits for a person.
+        function needsAttention(label) {
+          return ["danger", "info", "warning"].includes(statusClass(label));
+        }
+
+        // The number of steps in each status, succeeded first, then the
+        // statuses that need attention, then the rest.
+        function tallies(nodes) {
+          const order = ["success", "danger", "info", "warning", ""];
+          const counts = new Map();
+          for (const node of nodes) {
+            const label = text(node?.statusLabel, "Unknown");
+            counts.set(label, (counts.get(label) || 0) + 1);
+          }
+          return [...counts].sort(
+            ([a], [b]) => order.indexOf(statusClass(a)) - order.indexOf(statusClass(b)),
+          );
         }
 
         function formatTime(value) {
@@ -591,6 +656,24 @@
           }
         }
 
+        // A resource read gives the run's nodes; dagu_read gives its steps.
+        function runNodes(run) {
+          return Array.isArray(run?.nodes)
+            ? run.nodes
+            : Array.isArray(run?.steps)
+              ? run.steps.map((step) => ({ step: { name: step?.name }, statusLabel: step?.statusLabel }))
+              : [];
+        }
+
+        // Runs on two servers can share a DAG name and run ID.
+        function runKey(run) {
+          return JSON.stringify([
+            text(runIdentity.server),
+            text(run?.name || runIdentity.name),
+            text(run?.dagRunId || runIdentity.dagRunId),
+          ]);
+        }
+
         function renderRun(run) {
           elements.eyebrow.textContent = "Dagu run";
           latestRun = run || {};
@@ -598,12 +681,7 @@
           const name = text(run?.name || runIdentity.name, "Dagu run");
           const id = text(run?.dagRunId || runIdentity.dagRunId);
           const label = text(run?.statusLabel, "Unknown");
-          // A resource read gives the run's nodes; dagu_read gives its steps.
-          const nodes = Array.isArray(run?.nodes)
-            ? run.nodes
-            : Array.isArray(run?.steps)
-              ? run.steps.map((step) => ({ step: { name: step?.name }, statusLabel: step?.statusLabel }))
-              : [];
+          const nodes = runNodes(run);
 
           elements.runName.textContent = name;
           elements.runID.textContent = id;
@@ -616,10 +694,43 @@
           setControls(run);
           elements.runsSection.classList.add("hidden");
 
+          elements.stepTallies.replaceChildren();
+          elements.stepTallies.classList.toggle("hidden", nodes.length === 0);
+          for (const [label, count] of tallies(nodes)) {
+            const tally = document.createElement("span");
+            tally.className = "tally";
+            const dot = document.createElement("span");
+            dot.className = `dot ${statusClass(label)}`.trim();
+            tally.append(dot, `${count} ${label}`);
+            elements.stepTallies.append(tally);
+          }
+          const key = runKey(run);
+          if (key !== shownRun) {
+            shownRun = key;
+            expanded = false;
+          }
+          renderSteps(nodes);
+          hideMessage();
+        }
+
+        // Lists a run's steps: every step of a short or expanded run, and
+        // only the steps that need attention of a long one.
+        function renderSteps(nodes) {
+          const long = nodes.length > compactAfter;
+          const compact = long && !expanded;
+          const shown = compact
+            ? nodes.filter((node) => needsAttention(node?.statusLabel)).length
+            : nodes.length;
           elements.steps.replaceChildren();
           elements.stepsSection.classList.toggle("hidden", nodes.length === 0);
-          elements.stepsCount.textContent = nodes.length ? String(nodes.length) : "";
+          elements.stepsHeading.classList.toggle("hidden", shown === 0);
+          elements.stepsTitle.textContent = compact ? "Needs attention" : "Steps";
+          elements.stepsCount.textContent = shown ? String(shown) : "";
+          elements.stepsToggle.classList.toggle("hidden", !long || (compact && shown === nodes.length));
+          elements.stepsToggle.textContent = compact ? `Show all ${nodes.length} steps` : "Show fewer steps";
+          elements.stepsToggle.setAttribute("aria-expanded", String(!compact));
           for (const [index, node] of nodes.entries()) {
+            if (compact && !needsAttention(node?.statusLabel)) continue;
             const row = document.createElement("div");
             row.className = "step";
 
@@ -647,7 +758,6 @@
             }
             elements.steps.append(row);
           }
-          hideMessage();
         }
 
         function renderRunList(items) {
@@ -966,6 +1076,10 @@
           }
         });
 
+        elements.stepsToggle.addEventListener("click", () => {
+          expanded = !expanded;
+          renderSteps(runNodes(latestRun));
+        });
         elements.refresh.addEventListener("click", () => loadRunResource());
         elements.logs.addEventListener("click", () => loadLogs());
         elements.stop.addEventListener("click", () => execute("stop"));
