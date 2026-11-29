@@ -345,15 +345,16 @@ func TestDeleteInvite(t *testing.T) {
 }
 
 // The worker certificate names a random certificate ID and the invite,
-// allows client authentication only, has no expiry date, and takes only the
-// key from the request. Its record is active (Spec 108 §Worker Certificate,
-// §Certificate Records).
+// allows client authentication only, is valid for 90 days, and takes only
+// the key from the request. Its record is active and holds the expiry
+// (Spec 108 §Worker Certificate, §Certificate Records).
 func TestEnroll(t *testing.T) {
 	t.Parallel()
 	server := startPeerTLSServer(t, certHosts)
 	created := server.createInvite(t, &coordinatorv1.CreateInviteRequest{})
 	key := newWorkerKey(t)
 
+	before := time.Now().Truncate(time.Second)
 	resp, err := server.tlsClient(t).Enroll(t.Context(), enrollRequest(t, created.Invite, key))
 	require.NoError(t, err)
 	assert.Equal(t, server.caCert.Raw, resp.CaCertificate)
@@ -365,7 +366,7 @@ func TestEnroll(t *testing.T) {
 	_, err = cert.Verify(x509.VerifyOptions{Roots: roots, KeyUsages: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth}})
 	require.NoError(t, err)
 	assert.True(t, key.PublicKey.Equal(cert.PublicKey))
-	assert.Equal(t, time.Date(9999, time.December, 31, 23, 59, 59, 0, time.UTC), cert.NotAfter)
+	assert.WithinRange(t, cert.NotAfter, before.Add(workerCertLifetime), time.Now().Add(workerCertLifetime))
 	assert.Equal(t, []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth}, cert.ExtKeyUsage)
 	assert.False(t, cert.IsCA)
 	assert.Empty(t, cert.DNSNames)
@@ -382,6 +383,7 @@ func TestEnroll(t *testing.T) {
 	assert.Equal(t, enrollHost, record.Host)
 	fingerprint := sha256.Sum256(cert.RawSubjectPublicKeyInfo)
 	assert.Equal(t, fingerprint[:], record.KeyFingerprint)
+	assert.True(t, cert.NotAfter.Equal(record.ExpiresAt))
 
 	invite, err := server.shared.invites.Get(t.Context(), created.Record.Id)
 	require.NoError(t, err)

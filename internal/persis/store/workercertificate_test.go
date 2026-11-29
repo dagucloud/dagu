@@ -22,7 +22,10 @@ import (
 
 var enrolledAt = time.Date(2026, 11, 27, 9, 0, 0, 0, time.UTC)
 
-const retention = 90 * 24 * time.Hour
+const (
+	retention        = 90 * 24 * time.Hour
+	revokedRetention = 91 * 24 * time.Hour
+)
 
 // newWorkerCertificateStore opens the store on the file backend, whose
 // listing order and write times differ from the memory backend's.
@@ -822,28 +825,34 @@ func TestWorkerCertificateStore_RecordHeartbeatAfterPrune(t *testing.T) {
 func TestWorkerCertificateStore_Prune(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
-	s, _ := newWorkerCertificateStore(t)
+	s, col := newWorkerCertificateStore(t)
 	now := enrolledAt.Add(200 * 24 * time.Hour)
-	// The age counts from the last heartbeat, or from enrollment before the
-	// first.
+	// An active certificate's age counts from the last heartbeat, or from
+	// enrollment before the first. A revoked one goes 91 days after its
+	// expiry, and stays when it has no expiry date.
 	certs := map[string]struct {
 		state         persis.WorkerCertificateState
 		createdAt     time.Time
 		lastHeartbeat time.Time
+		expiresAt     time.Time
 		kept          bool
 	}{
-		"at-limit":          {persis.WorkerCertificateActive, enrolledAt, now.Add(-retention), true},
-		"past-limit":        {persis.WorkerCertificateActive, enrolledAt, now.Add(-retention - time.Nanosecond), false},
-		"recent-heartbeat":  {persis.WorkerCertificateActive, enrolledAt, now.Add(-time.Hour), true},
-		"never-heartbeat":   {persis.WorkerCertificateActive, enrolledAt, time.Time{}, false},
-		"enrolled-recently": {persis.WorkerCertificateActive, now.Add(-time.Hour), time.Time{}, true},
-		"removing-past":     {persis.WorkerCertificateRemoving, enrolledAt, now.Add(-retention - time.Hour), true},
-		"revoked-past":      {persis.WorkerCertificateRevoked, enrolledAt, now.Add(-retention - time.Hour), true},
+		"at-limit":           {persis.WorkerCertificateActive, enrolledAt, now.Add(-retention), time.Time{}, true},
+		"past-limit":         {persis.WorkerCertificateActive, enrolledAt, now.Add(-retention - time.Nanosecond), time.Time{}, false},
+		"recent-heartbeat":   {persis.WorkerCertificateActive, enrolledAt, now.Add(-time.Hour), time.Time{}, true},
+		"never-heartbeat":    {persis.WorkerCertificateActive, enrolledAt, time.Time{}, time.Time{}, false},
+		"enrolled-recently":  {persis.WorkerCertificateActive, now.Add(-time.Hour), time.Time{}, time.Time{}, true},
+		"removing-past":      {persis.WorkerCertificateRemoving, enrolledAt, now.Add(-retention - time.Hour), time.Time{}, true},
+		"removing-expired":   {persis.WorkerCertificateRemoving, enrolledAt, enrolledAt, enrolledAt, true},
+		"revoked-past":       {persis.WorkerCertificateRevoked, enrolledAt, now.Add(-retention - time.Hour), time.Time{}, true},
+		"revoked-at-limit":   {persis.WorkerCertificateRevoked, enrolledAt, enrolledAt, now.Add(-revokedRetention), true},
+		"revoked-past-limit": {persis.WorkerCertificateRevoked, enrolledAt, enrolledAt, now.Add(-revokedRetention - time.Nanosecond), false},
 	}
 	for id, c := range certs {
 		cert := workerCertificate(id)
 		cert.CreatedAt = c.createdAt
 		cert.LastHeartbeatAt = c.lastHeartbeat
+		cert.ExpiresAt = c.expiresAt
 		createCertificate(t, s, cert)
 		if c.state != persis.WorkerCertificateActive {
 			setState(t, s, id, c.state)
@@ -853,7 +862,7 @@ func TestWorkerCertificateStore_Prune(t *testing.T) {
 	removed, err := s.Prune(ctx, now)
 	require.NoError(t, err)
 
-	assert.Equal(t, 2, removed)
+	assert.Equal(t, 3, removed)
 	for id, c := range certs {
 		_, err := s.Get(ctx, id)
 		if c.kept {
@@ -862,4 +871,46 @@ func TestWorkerCertificateStore_Prune(t *testing.T) {
 			assert.ErrorIs(t, err, persis.ErrWorkerCertificateNotFound, id)
 		}
 	}
+	_, err = col.Get(ctx, "certs/revoked-past-limit")
+	assert.ErrorIs(t, err, persis.ErrNotFound, "a pruned revoked certificate leaves no certificate record")
+	removals, err := s.ListRemovals(ctx, nil)
+	require.NoError(t, err)
+	assert.Len(t, removals, 4)
+}
+
+// A renewal records the later of the stored and the new expiry, and leaves a
+// certificate in removal as it is. A heartbeat with an older copy of the
+// certificate does not lower the expiry.
+func TestWorkerCertificateStore_Renew(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	s, _ := newWorkerCertificateStore(t)
+	cert := workerCertificate("cert-1")
+	cert.ExpiresAt = enrolledAt.Add(retention)
+	createCertificate(t, s, cert)
+	renewedTo := cert.ExpiresAt.Add(30 * 24 * time.Hour)
+
+	renewed, err := s.Renew(ctx, cert.ID, renewedTo)
+	require.NoError(t, err)
+	assert.Equal(t, persis.WorkerCertificateActive, renewed.State)
+	assert.Equal(t, renewedTo, renewed.ExpiresAt)
+	renewed, err = s.Renew(ctx, cert.ID, cert.ExpiresAt)
+	require.NoError(t, err)
+	assert.Equal(t, renewedTo, renewed.ExpiresAt, "an earlier expiry does not replace a later one")
+
+	beat := cert
+	beat.LastHeartbeatAt = enrolledAt.Add(48 * time.Hour)
+	recordHeartbeat(t, s, beat)
+	stored := getCertificate(t, s, cert.ID)
+	assert.Equal(t, beat.LastHeartbeatAt, stored.LastHeartbeatAt)
+	assert.Equal(t, renewedTo, stored.ExpiresAt)
+
+	setState(t, s, cert.ID, persis.WorkerCertificateRemoving)
+	inRemoval, err := s.Renew(ctx, cert.ID, renewedTo.Add(time.Hour))
+	require.NoError(t, err)
+	assert.Equal(t, persis.WorkerCertificateRemoving, inRemoval.State)
+	assert.Equal(t, renewedTo, getCertificate(t, s, cert.ID).ExpiresAt)
+
+	_, err = s.Renew(ctx, "missing", renewedTo)
+	assert.ErrorIs(t, err, persis.ErrWorkerCertificateNotFound)
 }

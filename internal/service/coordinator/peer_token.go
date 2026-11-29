@@ -50,6 +50,9 @@ const (
 	// with a wrong peer token, and one without the token it needs.
 	peerTokenMismatchMessage = "the peer token does not match the coordinator's peer token" //nolint:gosec // A message, not a credential.
 	peerTokenMissingMessage  = "the coordinator requires a peer token: set peer.token"
+	// expiredWorkerCertificateMessage refuses a call with a worker
+	// certificate past its expiry, also on a connection opened before it.
+	expiredWorkerCertificateMessage = "the worker certificate expired: enroll the worker again"
 )
 
 // peerTokenOnlyMethods take the peer token whatever coordinator.require_token
@@ -185,6 +188,8 @@ type PeerTokenAuth struct {
 	workerCA *x509.Certificate
 	// removals refuses the worker certificates that were revoked.
 	removals *workerRemovals
+	// now reads the time that worker certificate expiries are checked at.
+	now func() time.Time
 
 	warnMu   sync.Mutex
 	lastWarn time.Time
@@ -198,16 +203,17 @@ func NewPeerTokenAuth(token string, configured, require bool) *PeerTokenAuth {
 
 // AcceptWorkerCertificates makes a call over TLS with a client certificate
 // that the peer CA of h issued count as a call with the peer token, also
-// when the token is required, unless h revoked the certificate.
-// Administration calls refuse such a call with PermissionDenied. It does
-// nothing when h has no peer CA, and must be called before the server
-// serves.
+// when the token is required, unless h revoked the certificate or it
+// expired. Administration calls refuse such a call with PermissionDenied.
+// It does nothing when h has no peer CA, and must be called before the
+// server serves.
 func (a *PeerTokenAuth) AcceptWorkerCertificates(h *Handler) {
 	if h.peerCA == nil {
 		return
 	}
 	a.workerCA = h.peerCA.cert
 	a.removals = &h.removals
+	a.now = func() time.Time { return h.clock() }
 }
 
 // UnaryInterceptor checks the peer token on unary calls.
@@ -247,6 +253,10 @@ func (a *PeerTokenAuth) authorize(ctx context.Context, method string) error {
 		return nil
 	}
 	if cert != nil {
+		// The handshake checks the expiry only when a connection opens.
+		if a.now().After(cert.NotAfter) {
+			return status.Error(codes.Unauthenticated, expiredWorkerCertificateMessage)
+		}
 		if peerTokenOnlyMethods[method] {
 			return status.Error(codes.PermissionDenied, "this call needs the peer token; a worker certificate cannot make it")
 		}
