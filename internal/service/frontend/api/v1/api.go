@@ -366,7 +366,6 @@ func WithStoredConnections(open func() (connection.Store, error)) APIOption {
 	}
 }
 
-
 // WithConnectionStatusRecorder returns an APIOption that sets where the
 // API records the status changes it makes to OAuth apps.
 func WithConnectionStatusRecorder(record func(context.Context, broker.StatusChange)) APIOption {
