@@ -993,17 +993,27 @@ describe('AddWorker', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Add worker' }));
     await settle();
     typeAddress('192.168.1.20:50055');
-    listed = [
-      {
-        id: 'inv-1',
-        kind: WorkerInviteKind.single_use,
-        createdBy: 'admin',
-        createdAt: new Date().toISOString(),
-        useCount: 0,
-        address: '192.168.1.20:50055',
-      },
-    ];
-    await createInvite();
+    // The server lists the invite only once it has created it.
+    const created = deferred<void>();
+    api.POST.mockImplementation(async () => {
+      await created.promise;
+      listed = [
+        {
+          id: 'inv-1',
+          kind: WorkerInviteKind.single_use,
+          createdBy: 'admin',
+          createdAt: new Date().toISOString(),
+          useCount: 0,
+          address: '192.168.1.20:50055',
+        },
+      ];
+      return answer(201, { id: 'inv-1', invite: INVITE });
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Create invite' }));
+    await settle();
+    expect(screen.getByText('No invites')).toBeInTheDocument();
+    created.resolve();
+    await settle();
 
     expect(screen.queryByText('No invites')).toBeNull();
     expect(screen.getByLabelText('Invite inv-1')).toBeInTheDocument();
