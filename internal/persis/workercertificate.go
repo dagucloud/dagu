@@ -54,11 +54,14 @@ type WorkerCertificateStore interface {
 	// during the enrollment.
 	ConfirmEnrollment(ctx context.Context, workerID string, removals int64) (bool, error)
 
-	// ListRemovals returns the certificates in state removing or revoked.
-	// Its cost grows with those certificates only, not with every record.
-	// It fails when one cannot be read, so no revoked certificate is left
-	// out.
-	ListRemovals(ctx context.Context) ([]WorkerCertificateRemoval, error)
+	// ListRemovals returns the certificates in state removing or revoked,
+	// leaving out unread those whose ID skip reports; a nil skip reports
+	// none. A revoked certificate stays revoked, so a caller that skips the
+	// ones it already holds as revoked reads only the removals that may
+	// have changed. Its cost grows with the certificates it reads, not with
+	// every record. It fails when one it reads cannot be read, so no
+	// revoked certificate is left out.
+	ListRemovals(ctx context.Context, skip func(id string) bool) ([]WorkerCertificateRemoval, error)
 
 	// RecordHeartbeat records a heartbeat sent with the certificate at
 	// cert.LastHeartbeatAt, with the worker ID, host, and environment it

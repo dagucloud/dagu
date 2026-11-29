@@ -123,7 +123,7 @@ func TestWorkerCertificateStore_ListRemovals(t *testing.T) {
 	require.NoError(t, err)
 	setState(t, s, "revoked", persis.WorkerCertificateRevoked)
 
-	removals, err := s.ListRemovals(ctx)
+	removals, err := s.ListRemovals(ctx, nil)
 	require.NoError(t, err)
 	assert.ElementsMatch(t, []persis.WorkerCertificateRemoval{
 		{
@@ -194,7 +194,7 @@ func TestWorkerCertificateStore_MarkRemovingNamesHeartbeatWorker(t *testing.T) {
 	recordHeartbeat(t, s, beat)
 
 	named := func() string {
-		removals, err := s.ListRemovals(ctx)
+		removals, err := s.ListRemovals(ctx, nil)
 		require.NoError(t, err)
 		require.Len(t, removals, 1)
 		return removals[0].WorkerID
@@ -358,10 +358,30 @@ func TestWorkerCertificateStore_ListRemovalsFailsOnUnreadableRecord(t *testing.T
 	createCertificate(t, s, workerCertificate("cert-1"))
 	require.NoError(t, col.Put(t.Context(), &persis.Record{ID: "removals/cert-1", Data: []byte(`{"state":"unknown"}`)}))
 
-	_, err := s.ListRemovals(t.Context())
+	_, err := s.ListRemovals(t.Context(), nil)
 	assert.Error(t, err)
 	_, err = s.List(t.Context())
 	assert.Error(t, err)
+}
+
+// A removal that skip reports is left out unread, so its record does not
+// fail the read even when it cannot be read.
+func TestWorkerCertificateStore_ListRemovalsSkipsUnread(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	s, col := newWorkerCertificateStore(t)
+	for _, id := range []string{"removing", "revoked"} {
+		createCertificate(t, s, workerCertificate(id))
+	}
+	setState(t, s, "removing", persis.WorkerCertificateRemoving)
+	setState(t, s, "revoked", persis.WorkerCertificateRevoked)
+	require.NoError(t, col.Put(ctx, &persis.Record{ID: "removals/revoked", Data: []byte(`{"state":"unknown"}`)}))
+
+	removals, err := s.ListRemovals(ctx, func(id string) bool { return id == "revoked" })
+	require.NoError(t, err)
+	require.Len(t, removals, 1)
+	assert.Equal(t, "removing", removals[0].ID)
+	assert.Equal(t, persis.WorkerCertificateRemoving, removals[0].State)
 }
 
 func TestWorkerCertificateStore_SetState(t *testing.T) {

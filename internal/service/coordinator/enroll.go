@@ -83,7 +83,7 @@ func (h *Handler) Enroll(ctx context.Context, req *coordinatorv1.EnrollRequest) 
 		logger.Error(ctx, "Failed to read the worker's removals", tag.WorkerID(req.WorkerId), tag.Error(err))
 		return nil, status.Error(codes.Internal, "failed to check the key")
 	}
-	removals, err := h.workerCertificates.ListRemovals(ctx)
+	removals, err := h.workerCertificates.ListRemovals(ctx, nil)
 	if err != nil {
 		logger.Error(ctx, "Failed to read the removed workers", tag.Error(err))
 		return nil, status.Error(codes.Internal, "failed to check the key")
@@ -131,7 +131,7 @@ func (h *Handler) Enroll(ctx context.Context, req *coordinatorv1.EnrollRequest) 
 	// never handed out. A removal that began after the confirmation finds
 	// the record in its last listing and revokes it itself. The invite stays
 	// used, as when recording the certificate fails.
-	after, err := h.workerCertificates.ListRemovals(ctx)
+	after, err := h.workerCertificates.ListRemovals(ctx, nil)
 	if err != nil {
 		logger.Error(ctx, "Failed to read the removed workers", slog.String("certificate-id", certID), tag.Error(err))
 		return nil, status.Error(codes.Internal, "failed to check the key")

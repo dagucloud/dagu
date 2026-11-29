@@ -94,8 +94,10 @@ type workerRemovals struct {
 	now func() time.Time
 }
 
-// load adds removals, a complete read of the certificates in removal, to
-// the copy and marks it read.
+// load adds removals, a read of the certificates in removal that the copy
+// does not hold as revoked, to the copy and marks it read. A revoked
+// certificate stays revoked, so the copy then holds every certificate in
+// removal.
 func (r *workerRemovals) load(removals []persis.WorkerCertificateRemoval) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -193,6 +195,13 @@ func (r *workerRemovals) refusal(id string) error {
 		return status.Error(codes.Unauthenticated, removedWorkerMessage)
 	}
 	return nil
+}
+
+// revoked reports whether the copy holds the certificate id as revoked.
+func (r *workerRemovals) revoked(id string) bool {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	return r.byID[id].State == persis.WorkerCertificateRevoked
 }
 
 // get returns the certificate id in removal, or false when it is active.
@@ -939,10 +948,12 @@ func (h *Handler) rereadRemovals(ctx context.Context) {
 }
 
 // loadRemovals reads the certificates in removal into the copy and wakes
-// the stop deadlines. A failed read keeps the last copy, whose deadlines
-// still revoke, and reports false.
+// the stop deadlines. It skips the certificates the copy holds as revoked,
+// so a reread reads only the removals under way and new ones, not every
+// past one. A failed read keeps the last copy, whose deadlines still
+// revoke, and reports false.
 func (h *Handler) loadRemovals(ctx context.Context) bool {
-	removals, err := h.workerCertificates.ListRemovals(ctx)
+	removals, err := h.workerCertificates.ListRemovals(ctx, h.removals.revoked)
 	if err != nil {
 		logger.Warn(ctx, "Failed to read the removed workers", tag.Error(err))
 		return false
