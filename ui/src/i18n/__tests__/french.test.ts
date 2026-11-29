@@ -6,6 +6,7 @@ import { backfillMessages } from '@/features/backfills/messages';
 import { workspaceModules } from '@/features/workflow-workspace/messages';
 import { addWorkerMessages } from '@/features/workers/add-worker/messages';
 import { workerAdminMessages } from '@/features/workers/messages';
+import { connectionMessages } from '@/pages/connections/messages';
 import { inventoryMessages } from '@/pages/nodes/inventories/messages';
 import { nodeTestMessages, workerNodeMessages } from '@/pages/nodes/messages';
 import { findFrenchTextProblems } from '@/testing/frenchText';
@@ -29,6 +30,7 @@ const MODULES: Readonly<Record<string, MessageModule>> = {
   workerNodes: workerNodeMessages,
   inventories: inventoryMessages,
   workerAdmin: workerAdminMessages,
+  connections: connectionMessages,
 };
 
 function sameKeys(a: Catalog, b: Catalog): boolean {
