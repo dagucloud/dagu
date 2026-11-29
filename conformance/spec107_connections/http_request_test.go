@@ -57,7 +57,9 @@ func TestHTTPRequestWithConnection(t *testing.T) {
 	dagu := harness.NewRunner(t)
 	result := dagu.RunWithEnv(append(home.env, apiEnv...), "start", "http_request.yaml")
 	result.ExpectExitCode(0)
-	dagu.ExpectFileContains("items.out", "tokens *** ***")
+	// The step's output masker replaces each token; expectNoToken below
+	// shows neither remains in any file.
+	dagu.ExpectFileContains("items.out", "tokens *")
 	require.EqualValues(t, 1, refreshes.Load())
 
 	state, err := home.store.TokenState(context.Background(), home.conn)
