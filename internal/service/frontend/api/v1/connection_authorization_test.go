@@ -402,3 +402,47 @@ func managerIn(ws, id string) context.Context {
 		AuthProvider:    auth.AuthProviderCloud,
 	})
 }
+
+// Try it needs developer and one of the connection's MCP services. A call
+// returns what an mcp.call step writes, here the auth error of a pending
+// connection, and is audited without its arguments. An answer to a call
+// this server does not hold fails with call_not_found.
+func TestCallConnectionTool(t *testing.T) {
+	f := newConnectionsFixture(t)
+	admin := f.admin()
+	f.createConnection(t, admin, "ops", "work", f.createApp(t, admin).Id)
+	developer := asConnectionUser(auth.RoleViewer, &auth.WorkspaceAccess{Grants: []auth.WorkspaceGrant{{Workspace: "ops", Role: auth.RoleDeveloper}}})
+	args := map[string]any{"query": "typed-by-the-person"}
+	call := func(ctx context.Context, server string) (apigen.CallConnectionToolResponseObject, error) {
+		return f.api.CallConnectionTool(ctx, apigen.CallConnectionToolRequestObject{
+			Name: "work", Tool: "search_threads",
+			Params: apigen.CallConnectionToolParams{Workspace: new("ops")},
+			Body:   &apigen.ConnectionToolCallRequest{Server: &server, Arguments: &args},
+		})
+	}
+
+	_, err := call(viewerIn("ops"), "gmail")
+	requireForbidden(t, err)
+	_, err = call(developer, "calendar")
+	requireStatus(t, http.StatusBadRequest, err)
+
+	resp, err := call(developer, "gmail")
+	require.NoError(t, err)
+	done := resp.(apigen.CallConnectionTool200JSONResponse)
+	assert.Equal(t, apigen.ConnectionToolCallResponseStatusDone, done.Status)
+	failure := valueOf(done.Output)["error"].(map[string]any)
+	assert.Equal(t, "auth", failure["kind"])
+	assert.Equal(t, "reconnect_required", failure["detail"])
+
+	_, err = f.api.AnswerConnectionToolCall(developer, apigen.AnswerConnectionToolCallRequestObject{
+		Name: "work", Call: "unknown",
+		Params: apigen.AnswerConnectionToolCallParams{Workspace: new("ops")},
+		Body:   &apigen.ConnectionToolCallAnswer{Action: apigen.ConnectionToolCallAnswerActionAccept},
+	})
+	var apiErr *apiv1.Error
+	require.ErrorAs(t, err, &apiErr)
+	assert.Equal(t, apigen.ErrorCodeCallNotFound, apiErr.Code)
+
+	assert.Equal(t, "connection_tool_call", auditActions(f.audit)[len(f.audit.entries)-1])
+	assert.NotContains(t, mustJSON(t, f.audit.entries), "typed-by-the-person")
+}

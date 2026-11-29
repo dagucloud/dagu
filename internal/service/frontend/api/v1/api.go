@@ -118,6 +118,8 @@ type API struct {
 	storedConnections    func() (connection.Store, error)
 	connectEngine        *connect.Engine
 	toolCatalog          *toolcatalog.Reader
+	connectionTokens     broker.Source // Hands out the tokens of Try it calls
+	toolCalls            toolCalls     // Try it calls in flight
 	connectionStatus     func(context.Context, broker.StatusChange)
 	attention            attentionCounts
 	publicURL            func() string // The server's usable public URL, or empty
@@ -362,6 +364,14 @@ func WithConnections(store connection.Store, engine *connect.Engine, catalog *to
 func WithStoredConnections(open func() (connection.Store, error)) APIOption {
 	return func(a *API) {
 		a.storedConnections = open
+	}
+}
+
+// WithConnectionTokens returns an APIOption that sets where Try it calls
+// get their connections' tokens.
+func WithConnectionTokens(source broker.Source) APIOption {
+	return func(a *API) {
+		a.connectionTokens = source
 	}
 }
 

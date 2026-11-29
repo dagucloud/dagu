@@ -15144,6 +15144,70 @@ paths:
         default:
           $ref: "#/components/responses/ConnectionError"
 
+  /connections/{name}/tools/{tool}/call:
+    parameters:
+      - $ref: "#/components/parameters/ConnectionName"
+      - name: tool
+        in: path
+        required: true
+        schema:
+          type: string
+      - $ref: "#/components/parameters/ConnectionWorkspace"
+      - $ref: "#/components/parameters/RemoteNode"
+    post:
+      summary: "Try an MCP tool of a connection"
+      description: "Calls the tool once, as an mcp.call step with the connection and server does, and returns the step's output. When the MCP server asks to confirm the action, returns its form and a call ID instead. The server holds the call in memory for up to 10 minutes from its start; only the user who started it may answer. Each call is audited without its arguments. A server that is not one of the connection's MCP services is refused with 400, and more than 100 calls in flight on this server with 429. Needs developer or above in the workspace."
+      operationId: "callConnectionTool"
+      tags:
+        - "connections"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ConnectionToolCallRequest"
+      responses:
+        "200":
+          description: "The tool's output, or a confirmation form"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ConnectionToolCallResponse"
+        default:
+          $ref: "#/components/responses/ConnectionError"
+
+  /connections/{name}/calls/{call}/confirmation:
+    parameters:
+      - $ref: "#/components/parameters/ConnectionName"
+      - name: call
+        in: path
+        required: true
+        schema:
+          type: string
+      - $ref: "#/components/parameters/ConnectionWorkspace"
+      - $ref: "#/components/parameters/RemoteNode"
+    post:
+      summary: "Answer a Try it confirmation"
+      description: "Sends the person's answer to the MCP server's confirmation request and returns the tool's output, or the server's next form. A call that ended, that another server holds, or that this server no longer knows fails with 404 and code call_not_found; call the tool again. Another user gets 403 and the call keeps waiting. A call that is not waiting for an answer gets 409. Needs developer or above in the workspace."
+      operationId: "answerConnectionToolCall"
+      tags:
+        - "connections"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ConnectionToolCallAnswer"
+      responses:
+        "200":
+          description: "The tool's output, or the next confirmation form"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ConnectionToolCallResponse"
+        default:
+          $ref: "#/components/responses/ConnectionError"
+
   /workspaces:
     get:
       summary: "List all workspaces"
@@ -17379,6 +17443,7 @@ components:
         - "conflict"
         - "human_task_resume_failed"
         - "payload_too_large"
+        - "call_not_found"
 
     WebhookRequest:
       type: object
@@ -26027,6 +26092,73 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/ConnectionToolServer"
+
+    ConnectionToolCallRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        server:
+          type: string
+          description: "The service whose MCP server to call. Omitted for an mcp connection."
+        arguments:
+          type: object
+          additionalProperties: true
+          description: "The tool's arguments, as mcp.call's with.arguments."
+
+    ConnectionToolCallResponse:
+      type: object
+      required:
+        - status
+      properties:
+        status:
+          type: string
+          enum:
+            - done
+            - confirm
+          description: "done carries output; confirm carries call, confirmation, and expiresAt."
+        output:
+          type: object
+          additionalProperties: true
+          description: "What an mcp.call step writes to its output: content, structured_content, json, and is_error, or error with its kind and message."
+        call:
+          type: string
+          description: "The ID that answers the confirmation."
+        confirmation:
+          $ref: "#/components/schemas/ConnectionToolConfirmation"
+        expiresAt:
+          type: string
+          format: date-time
+          description: "When the server stops holding the call."
+
+    ConnectionToolConfirmation:
+      type: object
+      required:
+        - message
+      properties:
+        message:
+          type: string
+          description: "The MCP server's question."
+        requestedSchema:
+          type: object
+          additionalProperties: true
+          description: "The form's fields as a flat JSON Schema object, as MCP form elicitation sends it."
+
+    ConnectionToolCallAnswer:
+      type: object
+      additionalProperties: false
+      required:
+        - action
+      properties:
+        action:
+          type: string
+          enum:
+            - accept
+            - decline
+            - cancel
+        content:
+          type: object
+          additionalProperties: true
+          description: "The form's values, with accept."
 
     ViewColumn:
       type: string

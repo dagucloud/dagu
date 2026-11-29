@@ -77,6 +77,9 @@ type Stores struct {
 	// ToolCatalog reads the tool catalogs of connections. It is the
 	// process's one reader, which Connect's probes also save through.
 	ToolCatalog *toolcatalog.Reader
+	// ConnectionTokens is the process's broker, which hands out the tokens
+	// of Connect's probes, the catalog's listings, and Try it calls.
+	ConnectionTokens broker.Source
 	// ConnectEvents receives what Connect reports.
 	ConnectEvents *ConnectEvents
 	// RecordConnectionStatus records a status change that this process
