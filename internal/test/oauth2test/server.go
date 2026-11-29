@@ -12,6 +12,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -271,9 +272,7 @@ func (s *Server) issue(scope string, withRefresh bool) map[string]any {
 // client that took it from the token endpoint over TLS may accept.
 func (s *Server) idToken() string {
 	claims := map[string]any{"aud": s.opts.ClientID}
-	for k, v := range s.opts.IDClaims {
-		claims[k] = v
-	}
+	maps.Copy(claims, s.opts.IDClaims)
 	header, _ := json.Marshal(map[string]string{"alg": "none", "typ": "JWT"})
 	payload, _ := json.Marshal(claims)
 	enc := base64.RawURLEncoding
