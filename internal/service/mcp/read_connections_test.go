@@ -65,33 +65,35 @@ func TestReadConnections(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	failed, listed := readConnectionTarget(t, viewer, svc, map[string]any{"target": readTargetConnections, "workspace": "ops"})
+	failed, listed := readConnectionTarget(t, viewer, svc, map[string]any{"target": readTargetConnections, "workspace": "ops", "query": "perPage=10"})
 	require.False(t, failed, listed)
 	items := listed["data"].(map[string]any)["items"].([]any)
 	require.Len(t, items, 1)
+	assert.EqualValues(t, 1, listed["data"].(map[string]any)["pagination"].(map[string]any)["totalRecords"])
 	item := items[0].(map[string]any)
 	assert.Equal(t, "work", item["name"])
 	assert.Equal(t, "google", item["provider"])
 	assert.Equal(t, "connected", item["status"])
 	assert.Equal(t, "ops@example.com", item["account"])
+	assert.Equal(t, []any{}, item["boundHosts"])
 	assert.NotContains(t, item, "tools")
 
-	failed, read := readConnectionTarget(t, developer, svc, map[string]any{"target": readTargetConnection, "name": "work", "workspace": "ops"})
-	require.False(t, failed, read)
-	data := read["data"].(map[string]any)
+	failed, developerRead := readConnectionTarget(t, developer, svc, map[string]any{"target": readTargetConnection, "name": "work", "workspace": "ops"})
+	require.False(t, failed, developerRead)
+	data := developerRead["data"].(map[string]any)
 	servers := data["tools"].([]any)
 	require.Len(t, servers, 1)
 	gmail := servers[0].(map[string]any)
 	assert.Equal(t, "gmail", gmail["server"])
 	assert.Equal(t, "search_threads", gmail["tools"].([]any)[0].(map[string]any)["name"])
 
-	failed, read = readConnectionTarget(t, viewer, svc, map[string]any{"target": readTargetConnection, "name": "work", "workspace": "ops"})
+	failed, read := readConnectionTarget(t, viewer, svc, map[string]any{"target": readTargetConnection, "name": "work", "workspace": "ops"})
 	require.False(t, failed, read)
 	data = read["data"].(map[string]any)
 	assert.NotContains(t, data, "tools")
 	assert.Equal(t, toolsNeedDeveloper, data["toolsOmitted"])
 
-	for _, output := range []map[string]any{listed, read} {
+	for _, output := range []map[string]any{listed, developerRead, read} {
 		payload, err := json.Marshal(output)
 		require.NoError(t, err)
 		for _, secret := range []string{testConnectionSecret, testConnectionRefreshToken, testConnectionAccessToken} {
@@ -103,10 +105,15 @@ func TestReadConnections(t *testing.T) {
 		ID: "cloud:outsider", Username: "outsider", Role: auth.RoleViewer, AuthProvider: auth.AuthProviderCloud,
 		WorkspaceAccess: &auth.WorkspaceAccess{Grants: []auth.WorkspaceGrant{{Workspace: "sales", Role: auth.RoleDeveloper}}},
 	})
-	failed, _ = callReadTool(t, outsider, svc, map[string]any{"target": readTargetConnections, "workspace": "ops"})
-	assert.True(t, failed)
-	failed, _ = callReadTool(t, outsider, svc, map[string]any{"target": readTargetConnection, "name": "work", "workspace": "ops"})
-	assert.True(t, failed)
+	// A hidden workspace reads as not found, so it is not revealed.
+	for _, args := range []map[string]any{
+		{"target": readTargetConnections, "workspace": "ops"},
+		{"target": readTargetConnection, "name": "work", "workspace": "ops"},
+	} {
+		failed, output := callReadTool(t, outsider, svc, args)
+		assert.True(t, failed)
+		assert.Equal(t, readErrorResourceNotFound, output["code"], args)
+	}
 }
 
 // readConnectionTarget calls dagu_read and returns its structured output

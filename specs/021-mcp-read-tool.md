@@ -52,7 +52,7 @@ Tool input is a JSON object. Fields outside this table fail with
 | `stepName` | string | Target mode only. | Required for `step_log`, `foreach_items`, and `foreach_item`; forbidden for all other targets. | Step name inside the DAG-run. |
 | `item` | string | Target mode only. | Required for `foreach_item`; optional for `step_log`, where it requires `bodyStepName`; forbidden for all other targets. | Foreach item path: the item index, or for an item of a nested foreach the `foreachParent` a body step reports followed by `.` and the index. |
 | `bodyStepName` | string | Target mode only. | Optional for `step_log`, where it requires `item`; forbidden for all other targets. | Body step name or ID inside the foreach item. |
-| `query` | string | Target mode only. | Optional only for `dags`, `wiki`, `runs`, `run_logs`, `step_log`, `foreach_items`, and `nodes`; forbidden for all other targets. | URL query string without a leading `?`. |
+| `query` | string | Target mode only. | Optional only for `dags`, `wiki`, `runs`, `run_logs`, `step_log`, `foreach_items`, `nodes`, and `connections`; forbidden for all other targets. | URL query string without a leading `?`. |
 | `workspace` | string | Target mode only. | Required for `wiki_page`, where `all` is not allowed; optional for `wiki`, `wiki_search`, and `dag_search`, defaulting to `all`; optional for `connections` and `connection`, defaulting to `global`, the connections of DAGs without a workspace label; forbidden for all other targets. | Workspace selector. For `connections` and `connection`, `global` or a workspace name. |
 | `path` | string | Target mode only. | Required for `wiki_page` and `workbook`; forbidden for all other targets. | Wiki page path without the `.md` extension, or for `workbook` a file path on the server. |
 | `password` | string | Target mode only. | Optional for `workbook`; forbidden for all other targets. | Password of a protected workbook, kept exactly as supplied. It is not recorded in the audit log. |
@@ -139,7 +139,7 @@ Rules:
 | `nodes` | None. | `query`. | Omitted. | Node collection model. |
 | `node` | `name`. | None. | Omitted. | Node model. |
 | `inventories` | None. | None. | Omitted. | Inventory collection model. |
-| `connections` | None. | `workspace`. | Omitted. | Connection collection model. |
+| `connections` | None. | `workspace`, `query`. | Omitted. | Connection collection model. |
 | `connection` | `name`. | `workspace`. | Omitted. | Connection model. |
 
 Minimum `data` models:
@@ -162,8 +162,8 @@ Minimum `data` models:
 | Node collection | `data.items` is an array of node models in name order, one page of the nodes the query selects. `data.pagination` is an object describing the returned page. |
 | Node | The node as `GET /nodes/{name}` returns it ([Spec 088](088-node-inventory.md)): `data.name`, `data.kind`, and `data.host` strings, `data.labels` array of strings, and `data.disabled` boolean. An inventory node, of kind `ssh`, has its inventory's defaults applied, and also has `data.timeout` string, `data.port` number, `data.inventory` object with `id` and `name` strings, and `data.auth` object. `data.auth` holds only key paths and secret names, as `keyPath`, `keySecret`, `passwordSecret`, and `passphraseSecret` strings, never a secret value. A worker node, of kind `worker`, also has `data.online` boolean and `data.lastSeenAt` string. `node` matches `name` without case. |
 | Inventory collection | `data.items` is an array in name order. Each item has `id` and `name` strings, `nodeCount` and `version` numbers, and `createdAt` and `updatedAt` strings, and carries `description` when the inventory has one. |
-| Connection collection | `data.items` is an array of connection models in name order, without `tools` or `toolsOmitted`: the connections of one workspace, as `GET /connections` lists them, with the same roles ([Spec 107](107-connections.md)). |
-| Connection | `data.name`, `data.workspace`, `data.provider`, and `data.status` strings, `data.services` array of objects with `name` and `access` strings and `missingScopes` array of strings, and `data.account` and `data.statusReason` strings when known. For `developer` or above in the connection's workspace, `data.tools` is an array with one object per MCP service: `server` string, `tools` array of tools with `name` string and `inputSchema` object, `listedAt` string, and `error` string when no catalog was saved. The tools come from the saved catalog, whatever its age; the read lists no server. For other roles, `data.toolsOmitted` is a string and `data.tools` is absent. No field holds a token, client secret, or key. |
+| Connection collection | `data.items` is an array of connection models in name order, without `tools` or `toolsOmitted`: one page of the connections of one workspace, as `GET /connections` lists them, with the same roles ([Spec 107](107-connections.md)). `data.pagination` is an object describing the returned page. Only the page's connections have their status read. |
+| Connection | `data.name`, `data.workspace`, `data.provider`, and `data.status` strings, `data.services` array of objects with `name` and `access` strings and `missingScopes` array of strings, `data.boundHosts` array of strings, and `data.account`, `data.resource`, and `data.statusReason` strings when known. A step's `with.url` beside `with.connection` must be on the hosts of the services, `boundHosts`, or `resource`. For `developer` or above in the connection's workspace, `data.tools` is an array with one object per MCP service: `server` string, `tools` array of tools with `name` string and `inputSchema` object, `listedAt` string, and `error` string when no catalog was saved. The tools come from the saved catalog, whatever its age; the read lists no server. For other roles, `data.toolsOmitted` is a string and `data.tools` is absent. No field holds a token, client secret, or key. |
 | Wiki collection | `data.pagination` is an object describing the returned page. Tree mode returns `data.tree`, and flat mode returns `data.items`; entries carry `id` strings and canonical `dagu://wiki/{workspace}/{path}` URIs for pages. |
 | Wiki page | `data.id` is the page path string. `data.content` is the Markdown string. `data.mimeType` is `text/markdown`. `data.uri` is the canonical `dagu://wiki/{workspace}/{path}` URI. |
 | Wiki search | `data.results` is an array. Each result has `id` string, `uri` string, `matches` array of snippets, and `hasMoreMatches` boolean. `data.hasMore` is a boolean, and `data.nextCursor` is an opaque cursor string when another page is available. |
@@ -178,7 +178,8 @@ absence of additional fields.
 Rules:
 
 - The `query` field is allowed only in target mode for `dags`, `wiki`,
-  `runs`, `run_logs`, `step_log`, `foreach_items`, and `nodes`.
+  `runs`, `run_logs`, `step_log`, `foreach_items`, `nodes`, and
+  `connections`.
 - The `query` field must not start with `?`.
 - The same parameter names are allowed in URI-mode collection and log URIs.
 - Query parameter order is not normative.
@@ -226,6 +227,8 @@ outside the table below fail with `invalid_tool_input` in target mode and
 | `nodes` | `name` | Non-empty string. Keeps the nodes whose name contains it, compared without case. |
 | `nodes` | `page` | Integer greater than or equal to `1`. |
 | `nodes` | `perPage` | Integer from `1` through `200`. |
+| `connections` | `page` | Integer greater than or equal to `1`. |
+| `connections` | `perPage` | Integer from `1` through `200`. Without `page` and `perPage`, the first page of 50. |
 
 For `step_log`, at most one of `tail`, `head`, and `offset` may be supplied.
 `limit` may be combined only with `offset`; `limit` alone reads from the

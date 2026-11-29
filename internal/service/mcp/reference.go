@@ -167,8 +167,8 @@ Fields:
 - stepName: required for step_log, foreach_items, and foreach_item. Forbidden for other targets.
 - item: foreach item path. Required for foreach_item; optional for step_log together with bodyStepName. A top-level item is its index; an item of a nested foreach is the foreachParent its body step reports, a dot, and the index, such as 2.inner.0.
 - bodyStepName: body step inside a foreach item for step_log. Requires item. Forbidden for other targets.
-- query: URL query string without a leading question mark. Allowed for dags, wiki, runs, run_logs, step_log, foreach_items, and nodes.
-- workspace: all, default, or a workspace name. Optional for wiki, wiki_search, and dag_search; omitted means all accessible workspaces. Required for wiki_page, where all is not allowed. For connections and connection, global (the default, for DAGs without a workspace label) or a workspace name.
+- query: URL query string without a leading question mark. Allowed for dags, wiki, runs, run_logs, step_log, foreach_items, nodes, and connections.
+- workspace: all, default, or a workspace name. Optional for wiki, wiki_search, and dag_search; omitted means all accessible workspaces. Required for wiki_page, where all is not allowed. For connections and connection, global (when omitted; the connections of DAGs without a workspace label) or a workspace name; default is not accepted.
 - path: Wiki page path without .md, required for wiki_page; or a workbook file path on the server, required for workbook.
 - password: optional for workbook, the password of a protected workbook. Forbidden for other targets. It is not recorded in the audit log.
 - search: search text. Required for wiki_search and dag_search.
@@ -199,7 +199,7 @@ Targets:
 - nodes lists nodes in name order, one page at a time: inventory nodes, with each inventory's defaults applied, have kind ssh, name, inventory, host, port, user, auth, labels, timeout, disabled, and the other connection settings; workers that set worker.id have kind worker, name, host, labels, online, and lastSeenAt. auth holds key paths and secret names, never secret values.
 - node reads one node by name, compared without case.
 - inventories lists every inventory with its id, name, description, nodeCount, and version.
-- connections lists the connections of one workspace, as the Connections page does: name, workspace, provider, account, services with their access and missingScopes, status, and statusReason. It needs viewer or above in the workspace and returns no tools.
+- connections lists the connections of one workspace in name order, one page at a time, as the Connections page does: name, workspace, provider, account, services with their access and missingScopes, boundHosts, resource, status, and statusReason, with pagination. A with.url beside with.connection must be on the hosts of the services, boundHosts, or resource. It needs viewer or above in the workspace and returns no tools.
 - connection reads one connection with the same fields, plus tools: for each MCP service, the tools of its last saved catalog with their input schemas, and listedAt. Dagu never lists a server for this read, so a service not listed yet carries an error instead. Tools need developer or above in the workspace; a viewer gets toolsOmitted instead. Neither target returns a token, client secret, or key.
 
 Query parameters:
@@ -210,6 +210,7 @@ Query parameters:
 - run_logs: tail. Values from 1 to 10000 are honored.
 - step_log: tail, head, offset, limit, stream. tail, head, and limit accept 1 to 10000. Use at most one of tail, head, and offset; limit may be used alone or with offset. limit alone reads from the beginning of the log. stream is stdout or stderr; omitted means both.
 - foreach_items: parent, status, page, perPage. status is one of not_started, running, succeeded, failed, or aborted. perPage accepts 1 to 500 and defaults to 50.
+- connections: page, perPage. perPage accepts 1 to 200; without either, the first page of 50.
 - nodes: labels, inventory, name, page, perPage. labels is a node selector: comma-separated terms, each key, key=value, or a glob of either, and a leading ! negates a term; a node matches every term. inventory is an inventory ID or name, compared without case. name keeps nodes whose name contains it. perPage accepts 1 to 200 and defaults to 50. Encode spaces, for example inventory=Tokyo+production.
 
 Output:

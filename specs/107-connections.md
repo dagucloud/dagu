@@ -86,7 +86,9 @@ Implemented so far:
 - [MCP Read Targets](#mcp-read-targets), and `GET /connection-templates`
   with one `mcp.call` starter DAG for any connection, shown in the connect
   dialog's last step and by `dagu example`. The getting started list
-  offers "Connect an account".
+  offers "Connect an account", done once the workspace has a connection
+  that signed in, read from the count the navigation badge uses.
+  `GET /connections` takes `page` and `perPage`.
 - [Events](#events), recorded by the server, a local run, or the
   coordinator, whichever made the change, and written to the
   [Audit](#audit) log. Notification routes offer both types, and new
@@ -1411,12 +1413,14 @@ dagu connection apps remove APP
 ### MCP Read Targets
 
 - `dagu_read` takes `target=connections` and `target=connection`. Both
-  return names, providers, services, and status, and never a secret, with
-  the roles of the Connections list.
+  return names, providers, services, bound hosts, resource, and status,
+  and never a secret, with the roles of the Connections list.
+- `target=connections` returns one page, 50 connections unless `perPage`
+  says otherwise, and reads the status of only that page's connections. It
+  returns no tools.
 - `target=connection` also returns each MCP service's tools from its saved
   catalog, never listing a server, for `developer` or above in the
-  connection's project. `target=connections` returns no tools, so it reads
-  no more than the Connections list does.
+  connection's project.
 
 ### Permissions
 

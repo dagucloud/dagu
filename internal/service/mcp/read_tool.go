@@ -96,7 +96,7 @@ type readInput struct {
 	Item         string `json:"item,omitempty" jsonschema:"Foreach item path for the foreach_item target, or with bodyStepName for step_log. A top-level item is its index; a nested item is the foreachParent a body step reports, a dot, and the index."`
 	BodyStepName string `json:"bodyStepName,omitempty" jsonschema:"Body step name inside a foreach item for the step_log target; requires item."`
 	Query        string `json:"query,omitempty" jsonschema:"URL query string for list targets, for example page=1&perPage=100 or status=running."`
-	Workspace    string `json:"workspace,omitempty" jsonschema:"Workspace: all, default, or a workspace name. Required for wiki_page and optional for wiki, wiki_search, and dag_search. For connections and connection: global, the default, or a workspace name."`
+	Workspace    string `json:"workspace,omitempty" jsonschema:"Workspace: all, default, or a workspace name. Required for wiki_page and optional for wiki, wiki_search, and dag_search. For connections and connection: global (when omitted) or a workspace name; default is not accepted."`
 	Path         string `json:"path,omitempty" jsonschema:"Wiki page path without the .md extension (required for wiki_page), or a workbook file path the server can read (required for workbook)."`
 	Password     string `json:"password,omitempty" jsonschema:"Password of a protected workbook. Optional for workbook; not recorded in the audit log."`
 	Search       string `json:"search,omitempty" jsonschema:"Search text. Required for wiki_search and dag_search."`
@@ -141,11 +141,11 @@ func readToolInputSchema() json.RawMessage {
 			},
 			"query": {
 				"type": "string",
-				"description": "URL query string without a leading question mark. Allowed for dags, wiki, runs, run_logs (tail), step_log (tail, head, offset, limit, stream), foreach_items (parent, status, page, perPage), and nodes (labels, inventory, name, page, perPage)."
+				"description": "URL query string without a leading question mark. Allowed for dags, wiki, runs, run_logs (tail), step_log (tail, head, offset, limit, stream), foreach_items (parent, status, page, perPage), nodes (labels, inventory, name, page, perPage), and connections (page, perPage)."
 			},
 			"workspace": {
 				"type": "string",
-				"description": "Workspace: all, default, or a workspace name. Required for wiki_page and optional for wiki, wiki_search, and dag_search. For connections and connection: global, the default, or a workspace name."
+				"description": "Workspace: all, default, or a workspace name. Required for wiki_page and optional for wiki, wiki_search, and dag_search. For connections and connection: global (when omitted) or a workspace name; default is not accepted."
 			},
 			"path": {
 				"type": "string",
@@ -378,7 +378,7 @@ func (svc *Service) readToolImpl(ctx context.Context, input readInput) (*mcpsdk.
 		}
 	case readTargetConnections:
 		if err = svc.requireAPI(); err == nil {
-			data, err = svc.listConnections(ctx, input.Workspace)
+			data, err = svc.listConnections(ctx, input.Workspace, input.Query)
 		}
 	case readTargetConnection:
 		if err = svc.requireAPI(); err == nil {
@@ -1113,7 +1113,7 @@ func validateTargetReadInput(input *readInput) *readToolError {
 		if input.Query != "" {
 			return invalidTargetField(input.Target, readFieldQuery)
 		}
-	case readTargetInventories, readTargetConnections:
+	case readTargetInventories:
 		if input.Name != "" {
 			return invalidTargetField(input.Target, readFieldName)
 		}
@@ -1122,6 +1122,16 @@ func validateTargetReadInput(input *readInput) *readToolError {
 		}
 		if input.Query != "" {
 			return invalidTargetField(input.Target, readFieldQuery)
+		}
+	case readTargetConnections:
+		if input.Name != "" {
+			return invalidTargetField(input.Target, readFieldName)
+		}
+		if input.DAGRunID != "" {
+			return invalidTargetField(input.Target, readFieldDAGRunID)
+		}
+		if err := validateReadQuery(input.Target, input.Query, false, ""); err != nil {
+			return err
 		}
 	case readTargetConnection:
 		if input.Name == "" {
@@ -1221,6 +1231,11 @@ func isAllowedReadQueryParam(target, key string) bool {
 		case "labels", "inventory", "name", "page", "perPage":
 			return true
 		}
+	case readTargetConnections:
+		switch key {
+		case "page", "perPage":
+			return true
+		}
 	}
 	return false
 }
@@ -1295,6 +1310,13 @@ func validReadQueryValue(target, key, value string) bool {
 		switch key {
 		case "labels", "inventory", "name":
 			return value != ""
+		case "page":
+			return validIntRange(value, 1, 0)
+		case "perPage":
+			return validIntRange(value, 1, 200)
+		}
+	case readTargetConnections:
+		switch key {
 		case "page":
 			return validIntRange(value, 1, 0)
 		case "perPage":
