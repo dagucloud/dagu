@@ -14856,13 +14856,15 @@ paths:
   /connections:
     get:
       summary: "List connections"
-      description: "Lists the connections of one workspace with their status, without secrets. Needs viewer or above in the workspace."
+      description: "Lists the connections of one workspace in name order with their status, without secrets. With page or perPage, it returns that page and its pagination, and reads the status of only that page's connections. Needs viewer or above in the workspace."
       operationId: "listConnections"
       tags:
         - "connections"
       parameters:
         - $ref: "#/components/parameters/ConnectionWorkspace"
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/Page"
+        - $ref: "#/components/parameters/PerPage"
       responses:
         "200":
           description: "Connections"
@@ -25826,6 +25828,23 @@ components:
           description: "The workspaces of the connections that either count holds, with global for the connections of DAGs without a workspace label. Those with a connection in needs_reconnect come first, then the others, each part sorted."
           items:
             type: string
+        signedIn:
+          type: array
+          description: "Each workspace the caller can see that has a connection whose account signed in, any status but pending, with how many it has, sorted by workspace."
+          items:
+            $ref: "#/components/schemas/ConnectionWorkspaceCount"
+
+    ConnectionWorkspaceCount:
+      type: object
+      required:
+        - workspace
+        - count
+      properties:
+        workspace:
+          type: string
+          description: "The workspace, or global for the connections of DAGs without a workspace label."
+        count:
+          type: integer
 
     ConnectionListResponse:
       type: object
@@ -25836,6 +25855,8 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/Connection"
+        pagination:
+          $ref: "#/components/schemas/Pagination"
 
     CreateConnectionRequest:
       type: object

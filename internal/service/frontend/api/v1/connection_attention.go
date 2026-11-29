@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"log/slog"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -32,8 +33,9 @@ const connectionAttentionMaxAge = 5 * time.Minute
 // ui/src/pages/connections/shared.tsx marks the same span on the page.
 const refreshTokenExpiryWarning = 48 * time.Hour
 
-// GetConnectionAttention counts the connections that need reconnecting, or
-// whose refresh token expires soon, in the workspaces the caller can see.
+// GetConnectionAttention counts the connections that need reconnecting,
+// those whose refresh token expires soon, and those whose account signed
+// in, in the workspaces the caller can see.
 func (a *API) GetConnectionAttention(ctx context.Context, _ api.GetConnectionAttentionRequestObject) (api.GetConnectionAttentionResponseObject, error) {
 	attention, err := a.connectionAttention(ctx)
 	if err != nil {
@@ -58,7 +60,8 @@ func (a *API) ConnectionsChanged() {
 // one shared read of the connections found. An expiry counts by the time of
 // this call, so it crosses the two-day mark without another read.
 func (a *API) connectionAttention(ctx context.Context) (api.ConnectionAttention, error) {
-	attention := api.ConnectionAttention{Workspaces: []string{}}
+	signedIn := []api.ConnectionWorkspaceCount{}
+	attention := api.ConnectionAttention{Workspaces: []string{}, SignedIn: &signedIn}
 	if a.connectionStore == nil {
 		return attention, nil
 	}
@@ -80,9 +83,6 @@ func (a *API) connectionAttention(ctx context.Context) (api.ConnectionAttention,
 				expiring++
 			}
 		}
-		if found.needsReconnect == 0 && expiring == 0 {
-			continue
-		}
 		role, ok, err := a.effectiveRoleForWorkspace(ctx, ws)
 		if err != nil {
 			return attention, err
@@ -92,15 +92,18 @@ func (a *API) connectionAttention(ctx context.Context) (api.ConnectionAttention,
 		}
 		attention.NeedsReconnect += found.needsReconnect
 		attention.RefreshTokenExpiring += expiring
-		if found.needsReconnect > 0 {
+		switch {
+		case found.needsReconnect > 0:
 			broken = append(broken, connectionWorkspaceToAPI(ws))
-		} else {
+		case expiring > 0:
 			expiringOnly = append(expiringOnly, connectionWorkspaceToAPI(ws))
 		}
+		signedIn = append(signedIn, api.ConnectionWorkspaceCount{Workspace: connectionWorkspaceToAPI(ws), Count: found.signedIn})
 	}
 	slices.Sort(broken)
 	slices.Sort(expiringOnly)
 	attention.Workspaces = append(append(attention.Workspaces, broken...), expiringOnly...)
+	slices.SortFunc(signedIn, func(x, y api.ConnectionWorkspaceCount) int { return strings.Compare(x.Workspace, y.Workspace) })
 	return attention, nil
 }
 
@@ -111,10 +114,14 @@ type workspaceAttention struct {
 	// refreshTokenExpiries holds the reported refresh token expiry of each
 	// connected connection that has one.
 	refreshTokenExpiries []time.Time
+	// signedIn counts the connections whose account signed in: every
+	// status but pending.
+	signedIn int
 }
 
-// readAttention reads, per workspace, the connections in needs_reconnect
-// and the refresh token expiries of the connected ones. It lists each
+// readAttention reads, per workspace that has a connection whose account
+// signed in, those connections, the ones in needs_reconnect, and the
+// refresh token expiries of the connected ones. It lists each
 // workspace with the store's tolerant List, so an unreadable record hides
 // only itself, and reads each status with the plain token state read: a
 // missing or undecodable state is not one that needs reconnecting. The
@@ -146,14 +153,16 @@ func (a *API) readAttention(ctx context.Context) (map[string]workspaceAttention,
 			if err != nil {
 				return nil, fmt.Errorf("failed to read connection status: %w", err)
 			}
+			if state.Status == connection.TokenStatusPending {
+				continue
+			}
 			found := counts[ws]
+			found.signedIn++
 			switch {
 			case state.Status == connection.TokenStatusNeedsReconnect:
 				found.needsReconnect++
 			case state.Status == connection.TokenStatusConnected && !state.RefreshTokenExpiresAt.IsZero():
 				found.refreshTokenExpiries = append(found.refreshTokenExpiries, state.RefreshTokenExpiresAt)
-			default:
-				continue
 			}
 			counts[ws] = found
 		}
