@@ -212,6 +212,19 @@ func (r *workerRemovals) get(id string) (persis.WorkerCertificateRemoval, bool) 
 	return removal, ok
 }
 
+// removedWorker reports whether a certificate of the worker workerID is in
+// removal, removing or revoked.
+func (r *workerRemovals) removedWorker(workerID string) bool {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	for _, removal := range r.byID {
+		if removal.WorkerID == workerID {
+			return true
+		}
+	}
+	return false
+}
+
 // stopDeadlines returns when the wait for stopped runs of each removing
 // certificate ends, also when it has already passed.
 func (r *workerRemovals) stopDeadlines() map[string]time.Time {

@@ -1895,6 +1895,14 @@ func (s *failingDispatchTaskStore) ListStalePending(context.Context, time.Time) 
 	return nil, nil
 }
 
+func (s *failingDispatchTaskStore) ListBoundPending(context.Context, time.Time) ([]*dispatch.DispatchTask, error) {
+	return nil, nil
+}
+
+func (s *failingDispatchTaskStore) ExpirePending(context.Context, string, string, time.Time) (bool, error) {
+	return false, nil
+}
+
 func (s *failingDispatchTaskStore) DeletePending(context.Context, string) error {
 	return nil
 }

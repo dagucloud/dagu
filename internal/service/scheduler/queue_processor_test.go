@@ -1361,6 +1361,14 @@ func (m *mockDispatchTaskStore) ListStalePending(context.Context, time.Time) ([]
 	return nil, nil
 }
 
+func (m *mockDispatchTaskStore) ListBoundPending(context.Context, time.Time) ([]*dispatch.DispatchTask, error) {
+	return nil, nil
+}
+
+func (m *mockDispatchTaskStore) ExpirePending(context.Context, string, string, time.Time) (bool, error) {
+	return false, nil
+}
+
 func (m *mockDispatchTaskStore) DeletePending(context.Context, string) error {
 	return nil
 }

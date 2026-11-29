@@ -179,6 +179,16 @@ worker:
   run at once, with `worker node "tokyo-gw" is offline`, rather than
   waiting for it. A start, a retry, a restart, or a resume fails before any
   attempt exists, a request with 409, and a queued run fails.
+- A run already handed to the coordinator, which waits for its worker to
+  poll, does not wait for a worker that is gone. Once the worker has sent no
+  heartbeat, and the run's task has waited, for the coordinator's
+  `worker_wait_timeout` (the stale heartbeat threshold when that is 0), the
+  coordinator fails the run, with `worker node "tokyo-gw" is offline and did
+  not take the run within 2m0s`, or `worker node "tokyo-gw" was removed
+  before it took the run` when the worker was removed, and the run releases
+  its queue slot. A worker that polls under the same node ID before then
+  still takes the run, and a coordinator that has just started waits that
+  long before it judges any worker gone.
 - A name that no longer names the recorded worker node, because the worker
   was forgotten or an inventory node, which wins a name from a worker, took
   it, fails the run the same way (`node "tokyo-gw": the run was started
