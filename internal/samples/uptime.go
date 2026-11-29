@@ -313,11 +313,12 @@ func (s *store) putUp(t Tier, sec, ms int64) error {
 	}
 	line := appendUpLine(nil, sec, ms)
 	if sec > last {
-		if err := s.appendTo(t, path, line); err != nil {
+		err := s.appendTo(t, path, line)
+		if err != nil && !errors.Is(err, errCloseAfterWrite) {
 			return err
 		}
 		s.lastT[path] = sec
-		return nil
+		return err
 	}
 	lines := make(map[int64][]byte)
 	err = eachLine(path, func(l []byte) bool {

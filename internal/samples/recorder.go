@@ -122,8 +122,10 @@ func (r *recorder) boundEvents() error {
 }
 
 func (s *store) appendEvent(e Event) error {
+	a := &appender{path: s.eventsPath()}
 	// The events file is rare to write, so each write opens and closes it.
-	return appendOnce(s.eventsPath(), e.encode())
+	err := a.write(e.encode())
+	return errors.Join(err, a.close())
 }
 
 func (r *recorder) Record(ctx context.Context, s Sample) error {
@@ -187,8 +189,8 @@ func (r *recorder) Record(ctx context.Context, s Sample) error {
 	}
 	// The raw line of a run longer than the raw retention leaves with the hour
 	// of its start, so the end of the newest sample has its own file.
-	if r.opts.RunHistory && err == nil {
-		err = r.st.writeEnd(r.lastEnd, r.gapAfter)
+	if r.opts.RunHistory && (err == nil || errors.Is(err, errCloseAfterWrite)) {
+		err = errors.Join(err, r.st.writeEnd(r.lastEnd, r.gapAfter))
 	}
 	if r.up != nil {
 		err = errors.Join(err, r.up.add(start, end, s.ActiveGap.Milliseconds(), r.now().UnixMilli()))
@@ -226,11 +228,12 @@ func (r *recorder) writeRaw() error {
 	if len(r.buf) == 0 {
 		return nil
 	}
-	if err := r.st.appendTo(TierRaw, r.rawPath, r.buf); err != nil {
+	err := r.st.appendTo(TierRaw, r.rawPath, r.buf)
+	if err != nil && !errors.Is(err, errCloseAfterWrite) {
 		return err
 	}
 	r.buf = r.buf[:0]
-	return nil
+	return err
 }
 
 // closeMinute writes the open minute and rolls up the buckets that ended before
