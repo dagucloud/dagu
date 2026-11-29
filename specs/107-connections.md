@@ -20,7 +20,8 @@ changes (Specs 044, 045, 069, 073, and 098).
 Implemented so far:
 
 - [Declared Connections](#declared-connections) for `mcp.call`'s
-  `connection` and `server`, and for `secrets` entries with
+  `connection` and `server`, `http.request`'s `connection` with the
+  origins of its literal URLs, and `secrets` entries with
   `provider: connection`.
 - The `connection` secret provider
   ([Rules per Consumer](#rules-per-consumer)), on a local run and on a run
@@ -1114,7 +1115,7 @@ The owning specs define each field. Every use follows these rules.
 | Consumer | Rules |
 | --- | --- |
 | `mcp.call` | `connection` replaces `url` and `headers.Authorization`. With a `google` or `microsoft` connection, `server` names a preset. With an `mcp` connection, `server` is not allowed. A `url` must be on the bound hosts. `headers` may not set `Authorization`. An `auth` error carries the connection's name, and `reconnect_required` when it needs reconnecting |
-| `http.request` | The token is added only to an HTTPS request to a bound host. `connection` cannot be combined with `debug: true`, `skip_tls_verify: true`, or `headers.Authorization` |
+| `http.request` | The token is added only to an HTTPS request to a bound host. `connection` cannot be combined with `debug: true`, `skip_tls_verify: true`, `headers.Authorization`, `headers.Host`, or a URL in `command` or `args`. A 401 to a redirect's request, whose method or URL changed, is not resent |
 | Mail accounts, a DAG's `smtp`, and the notification SMTP settings | `connection` replaces `oauth` and `password`, and takes a `google` or `microsoft` connection. A `provider` that differs from the connection's fails when the account is used. With `connection`, a mail account takes no `imap` or `smtp` block, and `smtp` takes no host or port. Gmail API actions need `gmail` with `write`. Google SMTP, Microsoft mail, and Microsoft SMTP need `mailbox` |
 | `connection` secret provider | Works only when `allow_token_export` is set. The token stays valid for at least 50 minutes, or half the provider's token lifetime when that is shorter. Its value is masked like any secret. `options.service`, when set, names one of the connection's services; for a Microsoft connection it selects the resource. No other option is allowed |
 
@@ -1473,7 +1474,8 @@ Token issuance is not audited. No audit entry holds a secret.
   field.
 - An `mcp.call` with `connection` and a `headers.Authorization`, or an
   `http.request` with `connection` and `debug: true`,
-  `skip_tls_verify: true`, or `headers.Authorization`, fails validation.
+  `skip_tls_verify: true`, `headers.Authorization`, `headers.Host`, or a
+  `command` or `args`, fails validation.
 - An `http.request` URL from a reference that is off the bound hosts or not
   HTTPS fails the step before any request.
 - A redirect that [Binding](#binding) does not allow fails the request.

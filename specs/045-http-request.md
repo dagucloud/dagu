@@ -40,7 +40,9 @@ Workflow authors can make an HTTP request and consume its result.
   The token is sent only over HTTPS to one of the connection's bound hosts. A
   redirect is followed only to HTTPS on the same host and port as the
   request. A 401 to the stored token refreshes it once and sends the request
-  again; a 401 to that request is the step's response. The token is masked
+  again; a 401 to that request is the step's response. A 401 to a redirect's
+  request, whose method or URL differs from the first request's, is the
+  step's response, since the server already took the first request. The token is masked
   in the step's logs and outputs, and the step records the connection in its
   node status.
 
@@ -55,8 +57,9 @@ it, suggests that field. A non-success HTTP response fails the step unless
 existing file, a failed response preserves that file and writes the error body
 to stdout.
 
-`with.connection` beside `with.debug: true`, `with.skip_tls_verify: true`, or
-an `Authorization` key in `with.headers` fails validation. A literal
+`with.connection` beside `with.debug: true`, `with.skip_tls_verify: true`, an
+`Authorization` or `Host` key in `with.headers`, or a `command` or `args`
+fails validation. A literal
 `with.url` that is not HTTPS on the connection's bound hosts fails the run
 before its first step. A `with.url` from a reference that is not fails the
 step before any request. A redirect that the connection does not allow fails
