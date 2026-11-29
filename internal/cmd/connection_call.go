@@ -13,7 +13,6 @@ import (
 	"io"
 	"maps"
 	"slices"
-	"strconv"
 	"strings"
 	"unicode"
 
@@ -22,9 +21,15 @@ import (
 	api "github.com/dagucloud/dagu/v2/api/v1"
 )
 
-// confirmationRequired is the error kind of a call whose server asked to
-// confirm the action where no person can answer, as mcp.call names it.
-const confirmationRequired = "confirmation_required"
+const (
+	// confirmationRequired is the error kind of a call whose server asked
+	// to confirm the action where no person can answer, as mcp.call names
+	// it.
+	confirmationRequired = "confirmation_required"
+	// emptyString is what a person types for an empty string, since an
+	// empty answer leaves an optional field out.
+	emptyString = `""`
+)
 
 var (
 	connectionCallServerFlag = commandLineFlag{
@@ -57,8 +62,9 @@ connection and server does, and print the step's output as JSON.
 
 A tool that is not marked read-only is called only after a yes, or with
 --yes. When the MCP server asks to confirm the action, its form is shown
-on a terminal and the answer is sent. Without a terminal the call fails
-with confirmation_required. --yes never answers the server's form.
+on a terminal and the answer is sent. Without a terminal the form is
+declined and the call fails with confirmation_required. --yes never
+answers the server's form.
 
 Fails when the call or the tool reports an error.`,
 		Args: cobra.ExactArgs(1),
@@ -108,11 +114,16 @@ func (c *connectionCLI) call(ctx context.Context, name, server, tool, rawArgs st
 		body.Server = &server
 	}
 	resp, err := c.client.callConnectionTool(ctx, c.workspace, name, tool, body)
+	asked := ""
 	for err == nil && resp.Status == api.ConnectionToolCallResponseStatusConfirm {
+		asked = printable(valueOrEmpty(resp.Confirmation).Message)
 		resp, err = c.confirmCall(ctx, name, resp)
 	}
 	if err != nil {
 		return err
+	}
+	if asked != "" && !c.term.interactive {
+		return fmt.Errorf("%s: the server asked to confirm the action (%s), which needs a terminal to answer", confirmationRequired, asked)
 	}
 	return printToolOutput(c.term.out, valueOrEmpty(resp.Output))
 }
@@ -135,31 +146,46 @@ func (c *connectionCLI) readOnly(ctx context.Context, name, server, tool string)
 	return false
 }
 
-// confirmCall shows the server's form and sends the person's answer. With
-// no terminal, it declines, so that the server stops holding the call, and
-// fails with confirmation_required.
+// confirmCall shows the server's form and sends the person's answer, which
+// returns the output or the next form. With no terminal, it declines, so
+// that the server stops holding the call. When the person cannot answer,
+// as on an interrupt or the end of the input, it cancels the form.
 func (c *connectionCLI) confirmCall(ctx context.Context, name string, resp *api.ConnectionToolCallResponse) (*api.ConnectionToolCallResponse, error) {
 	confirmation := valueOrEmpty(resp.Confirmation)
-	message := printable(confirmation.Message)
 	call := derefString(resp.Call)
-	if !c.term.interactive {
-		_, _ = c.client.answerConnectionToolCall(ctx, c.workspace, name, call, api.ConnectionToolCallAnswer{Action: api.ConnectionToolCallAnswerActionDecline})
-		return nil, fmt.Errorf("%s: the server asked to confirm the action (%s), which needs a terminal to answer", confirmationRequired, message)
-	}
-	c.term.printf("The server asks: %s\n", message)
-	ok, err := c.term.confirm(ctx, "Accept?", false)
-	if err != nil {
-		return nil, err
-	}
 	answer := api.ConnectionToolCallAnswer{Action: api.ConnectionToolCallAnswerActionDecline}
-	if ok {
-		content, err := c.fillForm(ctx, derefMap(confirmation.RequestedSchema))
-		if err != nil {
+	if c.term.interactive {
+		var err error
+		if answer, err = c.askConfirmation(ctx, confirmation); err != nil {
+			// The cancel outlives an interrupt, so the server stops
+			// holding the form.
+			cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), cancelTimeout)
+			defer cancel()
+			_, _ = c.client.answerConnectionToolCall(cctx, c.workspace, name, call,
+				api.ConnectionToolCallAnswer{Action: api.ConnectionToolCallAnswerActionCancel})
 			return nil, err
 		}
-		answer = api.ConnectionToolCallAnswer{Action: api.ConnectionToolCallAnswerActionAccept, Content: &content}
 	}
 	return c.client.answerConnectionToolCall(ctx, c.workspace, name, call, answer)
+}
+
+// askConfirmation shows the form and returns the person's answer.
+func (c *connectionCLI) askConfirmation(ctx context.Context, confirmation api.ConnectionToolConfirmation) (api.ConnectionToolCallAnswer, error) {
+	c.term.printf("The server asks: %s\n", printable(confirmation.Message))
+	ok, err := c.term.confirm(ctx, "Accept?", false)
+	if err != nil || !ok {
+		return api.ConnectionToolCallAnswer{Action: api.ConnectionToolCallAnswerActionDecline}, err
+	}
+	content, err := c.fillForm(ctx, derefMap(confirmation.RequestedSchema))
+	if err != nil {
+		return api.ConnectionToolCallAnswer{}, err
+	}
+	raw, err := json.Marshal(content)
+	if err != nil {
+		return api.ConnectionToolCallAnswer{}, err
+	}
+	values := json.RawMessage(raw)
+	return api.ConnectionToolCallAnswer{Action: api.ConnectionToolCallAnswerActionAccept, Content: &values}, nil
 }
 
 // fillForm asks for each field of a form's flat JSON Schema, in name
@@ -207,14 +233,15 @@ func (e invalidAnswer) Error() string { return string(e) }
 func (c *connectionCLI) askField(ctx context.Context, key string, field map[string]any, required bool) (any, error) {
 	label := printable(cmp.Or(stringField(field, "title"), key))
 	kind := stringField(field, "type")
+	options := choices(field)
 	hint := kind
-	enum, _ := field["enum"].([]any)
-	if len(enum) > 0 {
-		choices := make([]string, len(enum))
-		for i, v := range enum {
-			choices[i] = printable(fmt.Sprint(v))
-		}
-		hint = strings.Join(choices, "|")
+	switch {
+	case kind == "array":
+		hint = "comma-separated: " + strings.Join(choices(mapField(field, "items")), "|")
+	case len(options) > 0:
+		hint = strings.Join(options, "|")
+	case kind == "string":
+		hint = `string, "" for an empty one`
 	}
 	if desc := stringField(field, "description"); desc != "" {
 		c.term.printf("  %s\n", printable(firstLine(desc)))
@@ -223,7 +250,7 @@ func (c *connectionCLI) askField(ctx context.Context, key string, field map[stri
 	if !required {
 		suffix = ", optional"
 	}
-	c.term.printf("%s (%s%s): ", label, hint, suffix)
+	c.term.printf("%s (%s%s): ", label, printable(hint), suffix)
 	answer, err := c.term.readAnswer(ctx)
 	if err != nil {
 		return nil, err
@@ -234,6 +261,12 @@ func (c *connectionCLI) askField(ctx context.Context, key string, field map[stri
 		}
 		return nil, nil
 	}
+	return fieldValue(kind, answer, options, choices(mapField(field, "items")))
+}
+
+// fieldValue returns the value of answer for a field of kind. A string or
+// an array item must be one of options or items, when the field names any.
+func fieldValue(kind, answer string, options, items []string) (any, error) {
 	switch kind {
 	case "boolean":
 		switch strings.ToLower(answer) {
@@ -243,26 +276,78 @@ func (c *connectionCLI) askField(ctx context.Context, key string, field map[stri
 			return false, nil
 		}
 		return nil, invalidAnswer("answer y or n")
-	case "integer":
-		if _, err := strconv.ParseInt(answer, 10, 64); err != nil {
-			return nil, invalidAnswer("answer a whole number")
+	case "integer", "number":
+		n, ok := jsonNumber(answer)
+		if !ok || (kind == "integer" && strings.ContainsAny(answer, ".eE")) {
+			return nil, invalidAnswer("answer a " + map[string]string{"integer": "whole number", "number": "number"}[kind])
 		}
-		return json.Number(answer), nil
-	case "number":
-		if _, err := strconv.ParseFloat(answer, 64); err != nil {
-			return nil, invalidAnswer("answer a number")
+		return n, nil
+	case "array":
+		var picked []any
+		for item := range strings.SplitSeq(answer, ",") {
+			item = strings.TrimSpace(item)
+			if len(items) > 0 && !slices.Contains(items, item) {
+				return nil, invalidAnswer("answer from " + strings.Join(items, ", "))
+			}
+			picked = append(picked, item)
 		}
-		return json.Number(answer), nil
+		return picked, nil
 	}
-	if len(enum) > 0 && !slices.ContainsFunc(enum, func(v any) bool { return fmt.Sprint(v) == answer }) {
-		return nil, invalidAnswer("answer one of " + hint)
+	if answer == emptyString {
+		answer = ""
+	}
+	if len(options) > 0 && !slices.Contains(options, answer) {
+		return nil, invalidAnswer("answer one of " + strings.Join(options, ", "))
 	}
 	return answer, nil
+}
+
+// choices returns the values a field allows: its enum, or the consts of
+// its oneOf or anyOf, as MCP's single- and multi-select fields name them.
+func choices(field map[string]any) []string {
+	var out []string
+	if enum, ok := field["enum"].([]any); ok {
+		for _, v := range enum {
+			out = append(out, fmt.Sprint(v))
+		}
+		return out
+	}
+	for _, key := range []string{"oneOf", "anyOf"} {
+		options, _ := field[key].([]any)
+		for _, o := range options {
+			if v, ok := mapOf(o)["const"]; ok {
+				out = append(out, fmt.Sprint(v))
+			}
+		}
+	}
+	return out
+}
+
+// jsonNumber returns s as a JSON number when it is exactly one, which
+// leaves out text such as +2 or NaN that Go would parse.
+func jsonNumber(s string) (json.Number, bool) {
+	dec := json.NewDecoder(strings.NewReader(s))
+	dec.UseNumber()
+	var v any
+	if err := dec.Decode(&v); err != nil || !errors.Is(dec.Decode(&struct{}{}), io.EOF) {
+		return "", false
+	}
+	n, ok := v.(json.Number)
+	return n, ok
 }
 
 func stringField(field map[string]any, key string) string {
 	s, _ := field[key].(string)
 	return s
+}
+
+func mapField(field map[string]any, key string) map[string]any {
+	return mapOf(field[key])
+}
+
+func mapOf(v any) map[string]any {
+	m, _ := v.(map[string]any)
+	return m
 }
 
 func valueOrEmpty[T any](v *T) T {
@@ -273,19 +358,22 @@ func valueOrEmpty[T any](v *T) T {
 	return *v
 }
 
-// toolArguments decodes --args, which must hold one JSON object, keeping
-// its numbers as written.
-func toolArguments(raw string) (map[string]any, error) {
+// toolArguments checks that --args holds one JSON object, which is sent as
+// written, so its numbers keep their literal.
+func toolArguments(raw string) (json.RawMessage, error) {
 	if strings.TrimSpace(raw) == "" {
-		return map[string]any{}, nil
+		return json.RawMessage(`{}`), nil
 	}
 	dec := json.NewDecoder(strings.NewReader(raw))
-	dec.UseNumber()
-	var args map[string]any
+	var args map[string]json.RawMessage
 	if err := dec.Decode(&args); err != nil || args == nil || !errors.Is(dec.Decode(&struct{}{}), io.EOF) {
 		return nil, errors.New("--args must be one JSON object")
 	}
-	return args, nil
+	var compact bytes.Buffer
+	if err := json.Compact(&compact, []byte(raw)); err != nil {
+		return nil, errors.New("--args must be one JSON object")
+	}
+	return compact.Bytes(), nil
 }
 
 // printToolOutput prints the output of an mcp.call step as JSON, without
@@ -311,17 +399,14 @@ func printToolOutput(out io.Writer, output map[string]any) error {
 	return nil
 }
 
-// withoutControls drops control characters from every string in v, other
-// than the tab and line breaks that JSON escapes.
+// withoutControls drops control characters from every string value in v,
+// other than the tab and line breaks that JSON escapes. In an object key,
+// such a character is written as its \u escape instead, so that two keys
+// stay apart.
 func withoutControls(v any) any {
 	switch t := v.(type) {
 	case string:
-		return strings.Map(func(r rune) rune {
-			if unicode.IsControl(r) && r != '\t' && r != '\n' && r != '\r' {
-				return -1
-			}
-			return r
-		}, t)
+		return mapControls(t, func(rune) string { return "" })
 	case []any:
 		for i := range t {
 			t[i] = withoutControls(t[i])
@@ -329,9 +414,24 @@ func withoutControls(v any) any {
 	case map[string]any:
 		out := make(map[string]any, len(t))
 		for k, e := range t {
-			out[withoutControls(k).(string)] = withoutControls(e)
+			key := mapControls(k, func(r rune) string { return fmt.Sprintf(`\u%04x`, r) })
+			out[key] = withoutControls(e)
 		}
 		return out
 	}
 	return v
+}
+
+// mapControls replaces each control character of s, other than the tab and
+// line breaks, with what replace returns.
+func mapControls(s string, replace func(rune) string) string {
+	var b strings.Builder
+	for _, r := range s {
+		if unicode.IsControl(r) && r != '\t' && r != '\n' && r != '\r' {
+			b.WriteString(replace(r))
+			continue
+		}
+		b.WriteRune(r)
+	}
+	return b.String()
 }
