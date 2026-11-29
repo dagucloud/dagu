@@ -71,4 +71,24 @@ func TestExampleCommand(t *testing.T) {
 			require.NoError(t, err, "example %d failed to load", i)
 		}
 	})
+
+	// The connection starter DAGs come last and name the --connection.
+	t.Run("StarterNamesConnection", func(t *testing.T) {
+		out, err := runExampleCmd("example")
+		require.NoError(t, err)
+		assert.Contains(t, out, "connection-mcp-call")
+
+		last := fmt.Sprintf("%d", cmd.ExampleCount())
+		out, err = runExampleCmd("example", last)
+		require.NoError(t, err)
+		assert.Contains(t, out, "connection: work")
+		out, err = runExampleCmd("example", last, "--connection", "ops-mail")
+		require.NoError(t, err)
+		assert.Contains(t, out, "connection: ops-mail")
+
+		_, err = runExampleCmd("example", last, "--connection", "Ops Mail")
+		require.Error(t, err)
+		_, err = runExampleCmd("example", "1", "--connection", "ops-mail")
+		require.ErrorContains(t, err, "connection-* examples")
+	})
 }

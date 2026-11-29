@@ -4,11 +4,14 @@
 package cmd
 
 import (
+	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/stringutil"
+	"github.com/dagucloud/dagu/v2/internal/connection"
 	"github.com/spf13/cobra"
 )
 
@@ -17,7 +20,19 @@ type exampleEntry struct {
 	Name        string
 	Description string
 	Content     string
+	// template is set for a connection's starter DAG, whose content names
+	// the connection that --connection gives.
+	template *connection.Template
 }
+
+const (
+	exampleConnectionFlag = "connection"
+	// exampleConnection is the connection name that starter DAGs show
+	// unless --connection names another.
+	exampleConnection = "work"
+	// exampleConnectionPrefix starts the names of the starter DAGs.
+	exampleConnectionPrefix = "connection-"
+)
 
 var examples = []exampleEntry{
 	{
@@ -524,24 +539,42 @@ steps:
 	},
 }
 
+// exampleList returns the built-in examples followed by the starter DAGs
+// of connections.
+func exampleList() []exampleEntry {
+	list := slices.Clone(examples)
+	for _, tmpl := range connection.Templates() {
+		list = append(list, exampleEntry{
+			ID:          len(list) + 1,
+			Name:        exampleConnectionPrefix + tmpl.ID,
+			Description: tmpl.Description,
+			template:    &tmpl,
+		})
+	}
+	return list
+}
+
 // ExampleCount returns the number of available examples.
-func ExampleCount() int { return len(examples) }
+func ExampleCount() int { return len(exampleList()) }
 
 // Example creates the 'example' CLI command that displays example DAG definitions.
 func Example() *cobra.Command {
-	return &cobra.Command{
+	cmd := &cobra.Command{
 		Use:   "example [id]",
 		Short: "Show example DAG definitions",
 		Long: `Display example DAG definitions to help you get started.
 
 Run without arguments to list all available examples.
-Use a numeric ID to show a specific example.`,
+Use a numeric ID to show a specific example. The connection-* examples
+are starter DAGs for a connection; --connection fills in its name.`,
 		Example: `  dagu example      List all available examples
   dagu example 1    Show the parallel-steps example
-  dagu example 7    Show the http-requests example`,
+  dagu example 7    Show the http-requests example
+  dagu example 16 --connection work`,
 		ValidArgs: func() []string {
-			args := make([]string, len(examples))
-			for i, e := range examples {
+			list := exampleList()
+			args := make([]string, len(list))
+			for i, e := range list {
 				args[i] = strconv.Itoa(e.ID)
 			}
 			return args
@@ -549,6 +582,8 @@ Use a numeric ID to show a specific example.`,
 		Args: cobra.MaximumNArgs(1),
 		RunE: runExample,
 	}
+	cmd.Flags().String(exampleConnectionFlag, exampleConnection, "Connection name that a connection-* starter DAG names")
+	return cmd
 }
 
 func runExample(cmd *cobra.Command, args []string) error {
@@ -562,21 +597,42 @@ func runExample(cmd *cobra.Command, args []string) error {
 		return cmd.Help()
 	}
 
+	list := exampleList()
 	id, err := strconv.Atoi(args[0])
 	if err != nil {
-		return fmt.Errorf("invalid example ID %q: must be a number between 1 and %d", args[0], len(examples))
+		return fmt.Errorf("invalid example ID %q: must be a number between 1 and %d", args[0], len(list))
 	}
 
-	if id < 1 || id > len(examples) {
-		return fmt.Errorf("invalid example ID %q: must be between 1 and %d", args[0], len(examples))
+	if id < 1 || id > len(list) {
+		return fmt.Errorf("invalid example ID %q: must be between 1 and %d", args[0], len(list))
 	}
 
-	e := examples[id-1]
+	e := list[id-1]
+	content, err := exampleContent(cmd, e)
+	if err != nil {
+		return err
+	}
 	_, _ = fmt.Fprintf(w, "# Example %d: %s\n", e.ID, titleCase(e.Name))
 	_, _ = fmt.Fprintf(w, "# %s\n\n", e.Description)
-	_, _ = fmt.Fprint(w, e.Content)
+	_, _ = fmt.Fprint(w, content)
 
 	return nil
+}
+
+// exampleContent returns e's YAML, with the --connection name filled in
+// for a starter DAG.
+func exampleContent(cmd *cobra.Command, e exampleEntry) (string, error) {
+	if e.template == nil {
+		if cmd.Flags().Changed(exampleConnectionFlag) {
+			return "", errors.New("--connection applies only to the connection-* examples")
+		}
+		return e.Content, nil
+	}
+	name, err := cmd.Flags().GetString(exampleConnectionFlag)
+	if err != nil {
+		return "", err
+	}
+	return e.template.Spec(name)
 }
 
 func listExamples(cmd *cobra.Command) error {
@@ -585,7 +641,7 @@ func listExamples(cmd *cobra.Command) error {
 	_, _ = fmt.Fprintln(w, "Available DAG examples:")
 	_, _ = fmt.Fprintln(w)
 
-	for _, e := range examples {
+	for _, e := range exampleList() {
 		_, _ = fmt.Fprintf(w, "  %-4d %-24s %s\n", e.ID, e.Name, e.Description)
 	}
 
