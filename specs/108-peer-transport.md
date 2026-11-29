@@ -62,6 +62,7 @@ This spec defines:
 - the h2c reasons a client sends, and how the coordinator reports them
 - invites, their kinds, and their records
 - enrollment, the worker's certificate, its files, and its lock
+- the expiry and renewal of worker certificates
 - revocation, removal with running runs, and certificate record pruning
 - join readiness
 - configuration conflicts
@@ -638,9 +639,41 @@ retry as a new certificate.
 - A URI subject alternative name `urn:dagu:invite:<invite ID>` names the
   invite.
 - The extended key usage is client authentication only. It is not a CA.
-- `notAfter` is `99991231235959Z`.
+- `notAfter` is 90 days after its issuance. A worker renews it, as
+  [Renewal](#renewal) states.
 - The coordinator takes only the key from the request. Names and extensions
   the request asks for have no effect.
+
+#### Renewal
+
+- `RenewCertificate` takes the calling worker certificate and no peer
+  token. It returns the certificate issued again with the same certificate
+  ID, invite, and key, valid for 90 days from the call, and records the new
+  `notAfter` before it returns.
+- It refuses:
+  - a call without a worker certificate, with `Unauthenticated`
+  - a revoked certificate, as [Revocation](#revocation) states
+  - a `removing` certificate, also one that a removal reached while it was
+    issued, with `FailedPrecondition`; the new certificate is not returned
+  - a certificate whose record was pruned, with `FailedPrecondition`, until
+    a heartbeat writes the record again
+  - a certificate with no expiry date, with `FailedPrecondition`
+- A renewal revokes nothing. The certificate it replaces stays valid until
+  its own `notAfter`, so run processes and copies of the worker that still
+  hold it keep working.
+- A worker renews its certificate once less than two thirds of its
+  validity remain, 30 days after issuance for a 90-day certificate: at
+  start, and at a check once a day while it runs. It keeps the renewed
+  certificate as it keeps its enrollment and uses it for every later
+  connection. A refusal as revoked stops it as
+  [Worker Start](#worker-start) states. Any other failure keeps the current
+  certificate, and the worker tries again an hour later.
+- A call with an expired worker certificate fails with `Unauthenticated`
+  and the message `the worker certificate expired: enroll the worker
+  again`, also on a connection opened before it expired. `Enroll` is the
+  exception, as its invite admits it.
+- A worker certificate with no expiry date, as builds before this rule
+  issued, is accepted as before and is never renewed.
 
 #### Certificate Records
 
@@ -659,9 +692,11 @@ The `worker_certificates` collection keeps one record per certificate:
 | `last_heartbeat_at` | The time of its last recorded heartbeat, or none before the first |
 | `enrolled_as` | The worker ID it enrolled as, or none for a record written before the field |
 | `enrolled_removals` | How many removals of that worker ID had begun when its enrollment started |
+| `expires_at` | The `notAfter` of its latest issuance, or none for a certificate with no expiry date |
 
 - `Enroll` refuses the key of a certificate from the moment it is
-  `removing`. A worker enrolls again with a new key.
+  `removing` until its record is pruned. A worker enrolls again with a new
+  key.
 - A heartbeat with a worker certificate that is not newer than the stored
   `last_heartbeat_at` writes nothing. Otherwise it writes the record when
   the stored `last_heartbeat_at` is more than 24 hours old, or none, when
@@ -673,11 +708,17 @@ The `worker_certificates` collection keeps one record per certificate:
   and the least recently seen beyond 8 goes. So a removal finds a worker
   by any ID it reported lately, while workers that share a certificate
   write at most once a minute each. It writes the record again when it was
-  pruned. It keeps the stored state.
+  pruned, with the `notAfter` of the certificate the heartbeat came with as
+  `expires_at`. It keeps the stored state.
 - Once a day, each coordinator deletes the records in state `active` whose
   `last_heartbeat_at`, or `created_at` when it is none, is more than 90
   days old.
-- Records in state `revoked` stay.
+- It also deletes the records in state `revoked` whose `expires_at` is more
+  than 91 days old. A renewal that a removal reached while it was issued
+  extends `notAfter` by less than 90 days past the `expires_at` the removal
+  kept, so no certificate with the ID is valid by then; the extra day
+  covers clocks that differ between coordinators.
+- Records in state `revoked` without `expires_at` stay.
 - A coordinator accepts a worker certificate when it chains to the peer CA
   and its ID is not in the revoked set. A certificate whose record was
   pruned still connects.
@@ -708,6 +749,8 @@ The `worker_certificates` collection keeps one record per certificate:
 | A certificate whose CA does not have the pin of `worker.invite` | Enrolls again with the invite and uses the new certificate from then on. A restart with the same invite then keeps the new certificate |
 | A certificate the coordinator refuses as revoked, and an invite other than the one it enrolled with | Enrolls again with the new invite and uses the new certificate from then on |
 | A certificate the coordinator refuses as revoked, and the same invite or none | Exits with the message of [Messages](#messages) |
+| A certificate that has expired, and `worker.invite` | Enrolls again with the invite and uses the new certificate from then on |
+| A certificate that has expired, and no `worker.invite` | Exits with the message of [Messages](#messages) |
 | A certificate no reachable coordinator's CA signed, and no invite of another CA | Exits with the message of [Messages](#messages) |
 | A certificate, and `peer.insecure: true` | Row 1 of [Client Transport](#client-transport) applies: the worker uses h2c and the peer token, and warns at start that its certificate is unused |
 
@@ -771,7 +814,8 @@ The `worker_certificates` collection keeps one record per certificate:
 - The coordinator that revokes applies it at once. Every other coordinator
   rereads the revoked set, and the set of `removing` certificates, every 30
   seconds, also when idle.
-- `Enroll` refuses a request whose key is the key of a revoked certificate.
+- `Enroll` refuses a request whose key is the key of a revoked certificate
+  whose record was not pruned.
 
 #### Removal
 
@@ -1630,6 +1674,8 @@ The Workers page is the list of workers on System status.
 | Downgraded, its published CA certificate left behind | Client on the peer token | The older coordinator's registry entry has no `"tls": "builtin"`, so the client uses h2c. A client that dials before the entry changes falls back on the failed handshake |
 
 - A remote worker keeps its configuration until it gets an invite.
+- A worker certificate with no expiry date, which builds before
+  [Renewal](#renewal) issued, stays valid and is never renewed.
 - No run data, index, or migration changes.
 
 ## Constraints
@@ -1640,8 +1686,10 @@ The Workers page is the list of workers on System status.
   rereads, the cancel requests, and every other removal; a revocation
   write that fails is tried again at most every 5 seconds, for that
   removal alone. It prunes certificate and ended invite records once a
-  day. Nothing else in this spec runs on a timer. A worker's
-  certificate lock needs no refresh.
+  day. A worker checks its certificate's expiry once a day and calls the
+  coordinator only when renewal is due, about once every 30 days, and at
+  most once an hour after a failed renewal. Nothing else in this spec runs
+  on a timer. A worker's certificate lock needs no refresh.
 - The reread reads the records of `removing` and `revoked` certificates
   only, so its cost grows with removed workers, not with enrollments.
 - A client that uses the published CA certificate reads it and the registry
@@ -1690,6 +1738,7 @@ A worker prints the cause and the next step:
 | The same with the `worker.invite` it enrolled with, or another invite from that CA | `<host>:<port> belongs to a different Dagu (its CA does not match the invite)`<br>`Check the coordinator address.` |
 | The worker certificate is refused as revoked | `This worker was removed from the coordinator`<br>`Get a new command from "Add worker" to add it again.` |
 | The same, in Kubernetes | `This worker was removed from the coordinator`<br>`Scale its Deployment down to stop it, or get a new command from "Add worker" to add it again.` |
+| The worker certificate expired, and the worker has no `worker.invite` | `This worker's certificate expired`<br>`Get a new command from "Add worker" to add it again.` |
 | The lock is held by a live worker | `Another worker uses this data directory`<br>`Give each worker its own data directory or volume.` |
 | The coordinator refuses h2c | `The coordinator requires TLS`<br>The change for the h2c reason, as [Require TLS](#require-tls) states |
 
@@ -1719,6 +1768,9 @@ handshake error that caused the fallback.
 | `Enroll` with the key of a `removing` or revoked certificate | `PermissionDenied`: `this key belongs to a removed worker` |
 | `Enroll` of a worker ID that a removal ran for alongside it | `PermissionDenied`: `this worker was removed while it enrolled; enroll it again`. The rejected certificate is revoked, so its key is refused, and a single-use invite is spent: a new enrollment needs a new key, together with a reusable invite that is still valid or a new invite |
 | A call with a revoked worker certificate | `Unauthenticated`: `this worker was removed from the coordinator` |
+| A call with an expired worker certificate, other than `Enroll` | `Unauthenticated`: `the worker certificate expired: enroll the worker again` |
+| `RenewCertificate` without a worker certificate | `Unauthenticated` |
+| `RenewCertificate` with a `removing` certificate, one whose record was pruned, or one with no expiry date | `FailedPrecondition`; nothing is issued |
 | A call with a worker certificate to a coordinator that could not yet read the revoked set | `Unavailable`, so the worker tries again or tries the next coordinator |
 | A removal of a worker on the peer token | `FailedPrecondition`, saying to stop the worker on its host or to change the peer token |
 | An acceptance of a task by a worker whose certificate is `removing` | Not accepted. Refused before its lease is written, the task returns to the queue when its claim expires; refused after, it ends through the stale-lease check. A retry of an acceptance that holds its lease goes on, as [Removal](#removal) states. When the certificate is `revoked`: `Unauthenticated`, with the message above |

@@ -9557,6 +9557,110 @@ func (b0 EnrollResponse_builder) Build() *EnrollResponse {
 	return m0
 }
 
+// The calling worker certificate identifies what is renewed.
+type RenewCertificateRequest struct {
+	state         protoimpl.MessageState `protogen:"hybrid.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *RenewCertificateRequest) Reset() {
+	*x = RenewCertificateRequest{}
+	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[83]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RenewCertificateRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RenewCertificateRequest) ProtoMessage() {}
+
+func (x *RenewCertificateRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[83]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+type RenewCertificateRequest_builder struct {
+	_ [0]func() // Prevents comparability and use of unkeyed literals for the builder.
+
+}
+
+func (b0 RenewCertificateRequest_builder) Build() *RenewCertificateRequest {
+	m0 := &RenewCertificateRequest{}
+	b, x := &b0, m0
+	_, _ = b, x
+	return m0
+}
+
+type RenewCertificateResponse struct {
+	state         protoimpl.MessageState `protogen:"hybrid.v1"`
+	Certificate   []byte                 `protobuf:"bytes,1,opt,name=certificate,proto3" json:"certificate,omitempty"` // DER worker certificate
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *RenewCertificateResponse) Reset() {
+	*x = RenewCertificateResponse{}
+	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[84]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RenewCertificateResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RenewCertificateResponse) ProtoMessage() {}
+
+func (x *RenewCertificateResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[84]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+func (x *RenewCertificateResponse) GetCertificate() []byte {
+	if x != nil {
+		return x.Certificate
+	}
+	return nil
+}
+
+func (x *RenewCertificateResponse) SetCertificate(v []byte) {
+	if v == nil {
+		v = []byte{}
+	}
+	x.Certificate = v
+}
+
+type RenewCertificateResponse_builder struct {
+	_ [0]func() // Prevents comparability and use of unkeyed literals for the builder.
+
+	Certificate []byte
+}
+
+func (b0 RenewCertificateResponse_builder) Build() *RenewCertificateResponse {
+	m0 := &RenewCertificateResponse{}
+	b, x := &b0, m0
+	_, _ = b, x
+	x.Certificate = b.Certificate
+	return m0
+}
+
 type RemoveWorkerRequest struct {
 	state    protoimpl.MessageState `protogen:"hybrid.v1"`
 	WorkerId string                 `protobuf:"bytes,1,opt,name=worker_id,json=workerId,proto3" json:"worker_id,omitempty"`
@@ -9572,7 +9676,7 @@ type RemoveWorkerRequest struct {
 
 func (x *RemoveWorkerRequest) Reset() {
 	*x = RemoveWorkerRequest{}
-	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[83]
+	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[85]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9584,7 +9688,7 @@ func (x *RemoveWorkerRequest) String() string {
 func (*RemoveWorkerRequest) ProtoMessage() {}
 
 func (x *RemoveWorkerRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[83]
+	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[85]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9669,7 +9773,7 @@ type RemoveWorkerResponse struct {
 
 func (x *RemoveWorkerResponse) Reset() {
 	*x = RemoveWorkerResponse{}
-	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[84]
+	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[86]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9681,7 +9785,7 @@ func (x *RemoveWorkerResponse) String() string {
 func (*RemoveWorkerResponse) ProtoMessage() {}
 
 func (x *RemoveWorkerResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[84]
+	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[86]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10281,7 +10385,10 @@ const file_proto_coordinator_v1_coordinator_proto_rawDesc = "" +
 	"\x11keeps_certificate\x18\x05 \x01(\bR\x10keepsCertificate\"Y\n" +
 	"\x0eEnrollResponse\x12 \n" +
 	"\vcertificate\x18\x01 \x01(\fR\vcertificate\x12%\n" +
-	"\x0eca_certificate\x18\x02 \x01(\fR\rcaCertificate\"\x8f\x01\n" +
+	"\x0eca_certificate\x18\x02 \x01(\fR\rcaCertificate\"\x19\n" +
+	"\x17RenewCertificateRequest\"<\n" +
+	"\x18RenewCertificateResponse\x12 \n" +
+	"\vcertificate\x18\x01 \x01(\fR\vcertificate\"\x8f\x01\n" +
 	"\x13RemoveWorkerRequest\x12\x1b\n" +
 	"\tworker_id\x18\x01 \x01(\tR\bworkerId\x124\n" +
 	"\x04runs\x18\x02 \x01(\x0e2 .coordinator.v1.RemoveWorkerRunsR\x04runs\x12%\n" +
@@ -10340,7 +10447,7 @@ const file_proto_coordinator_v1_coordinator_proto_rawDesc = "" +
 	"\x12WorkerRemovalState\x12$\n" +
 	" WORKER_REMOVAL_STATE_UNSPECIFIED\x10\x00\x12!\n" +
 	"\x1dWORKER_REMOVAL_STATE_REMOVING\x10\x01\x12 \n" +
-	"\x1cWORKER_REMOVAL_STATE_REMOVED\x10\x022\xde\x17\n" +
+	"\x1cWORKER_REMOVAL_STATE_REMOVED\x10\x022\xc5\x18\n" +
 	"\x12CoordinatorService\x12A\n" +
 	"\x04Poll\x12\x1b.coordinator.v1.PollRequest\x1a\x1c.coordinator.v1.PollResponse\x12M\n" +
 	"\bDispatch\x12\x1f.coordinator.v1.DispatchRequest\x1a .coordinator.v1.DispatchResponse\x12S\n" +
@@ -10374,11 +10481,12 @@ const file_proto_coordinator_v1_coordinator_proto_rawDesc = "" +
 	"\fCreateInvite\x12#.coordinator.v1.CreateInviteRequest\x1a$.coordinator.v1.CreateInviteResponse\x12V\n" +
 	"\vListInvites\x12\".coordinator.v1.ListInvitesRequest\x1a#.coordinator.v1.ListInvitesResponse\x12Y\n" +
 	"\fDeleteInvite\x12#.coordinator.v1.DeleteInviteRequest\x1a$.coordinator.v1.DeleteInviteResponse\x12G\n" +
-	"\x06Enroll\x12\x1d.coordinator.v1.EnrollRequest\x1a\x1e.coordinator.v1.EnrollResponse\x12Y\n" +
+	"\x06Enroll\x12\x1d.coordinator.v1.EnrollRequest\x1a\x1e.coordinator.v1.EnrollResponse\x12e\n" +
+	"\x10RenewCertificate\x12'.coordinator.v1.RenewCertificateRequest\x1a(.coordinator.v1.RenewCertificateResponse\x12Y\n" +
 	"\fRemoveWorker\x12#.coordinator.v1.RemoveWorkerRequest\x1a$.coordinator.v1.RemoveWorkerResponseBAZ?github.com/dagucloud/dagu/v2/proto/coordinator/v1;coordinatorv1b\x06proto3"
 
 var file_proto_coordinator_v1_coordinator_proto_enumTypes = make([]protoimpl.EnumInfo, 11)
-var file_proto_coordinator_v1_coordinator_proto_msgTypes = make([]protoimpl.MessageInfo, 89)
+var file_proto_coordinator_v1_coordinator_proto_msgTypes = make([]protoimpl.MessageInfo, 91)
 var file_proto_coordinator_v1_coordinator_proto_goTypes = []any{
 	(Operation)(0),                              // 0: coordinator.v1.Operation
 	(WorkerHealthStatus)(0),                     // 1: coordinator.v1.WorkerHealthStatus
@@ -10474,139 +10582,143 @@ var file_proto_coordinator_v1_coordinator_proto_goTypes = []any{
 	(*InviteRecord)(nil),                        // 91: coordinator.v1.InviteRecord
 	(*EnrollRequest)(nil),                       // 92: coordinator.v1.EnrollRequest
 	(*EnrollResponse)(nil),                      // 93: coordinator.v1.EnrollResponse
-	(*RemoveWorkerRequest)(nil),                 // 94: coordinator.v1.RemoveWorkerRequest
-	(*RemoveWorkerResponse)(nil),                // 95: coordinator.v1.RemoveWorkerResponse
-	nil,                                         // 96: coordinator.v1.PollRequest.LabelsEntry
-	nil,                                         // 97: coordinator.v1.Task.WorkerSelectorEntry
-	nil,                                         // 98: coordinator.v1.WorkerInfo.LabelsEntry
-	nil,                                         // 99: coordinator.v1.HeartbeatRequest.LabelsEntry
+	(*RenewCertificateRequest)(nil),             // 94: coordinator.v1.RenewCertificateRequest
+	(*RenewCertificateResponse)(nil),            // 95: coordinator.v1.RenewCertificateResponse
+	(*RemoveWorkerRequest)(nil),                 // 96: coordinator.v1.RemoveWorkerRequest
+	(*RemoveWorkerResponse)(nil),                // 97: coordinator.v1.RemoveWorkerResponse
+	nil,                                         // 98: coordinator.v1.PollRequest.LabelsEntry
+	nil,                                         // 99: coordinator.v1.Task.WorkerSelectorEntry
+	nil,                                         // 100: coordinator.v1.WorkerInfo.LabelsEntry
+	nil,                                         // 101: coordinator.v1.HeartbeatRequest.LabelsEntry
 }
 var file_proto_coordinator_v1_coordinator_proto_depIdxs = []int32{
-	96, // 0: coordinator.v1.PollRequest.labels:type_name -> coordinator.v1.PollRequest.LabelsEntry
-	15, // 1: coordinator.v1.PollResponse.task:type_name -> coordinator.v1.Task
-	15, // 2: coordinator.v1.DispatchRequest.task:type_name -> coordinator.v1.Task
-	0,  // 3: coordinator.v1.Task.operation:type_name -> coordinator.v1.Operation
-	97, // 4: coordinator.v1.Task.worker_selector:type_name -> coordinator.v1.Task.WorkerSelectorEntry
-	40, // 5: coordinator.v1.Task.previous_status:type_name -> coordinator.v1.DAGRunStatusProto
-	18, // 6: coordinator.v1.GetWorkersResponse.workers:type_name -> coordinator.v1.WorkerInfo
-	98, // 7: coordinator.v1.WorkerInfo.labels:type_name -> coordinator.v1.WorkerInfo.LabelsEntry
-	37, // 8: coordinator.v1.WorkerInfo.running_tasks:type_name -> coordinator.v1.RunningTask
-	1,  // 9: coordinator.v1.WorkerInfo.health_status:type_name -> coordinator.v1.WorkerHealthStatus
-	2,  // 10: coordinator.v1.WorkerInfo.connection:type_name -> coordinator.v1.WorkerConnection
-	7,  // 11: coordinator.v1.WorkerInfo.environment:type_name -> coordinator.v1.HostEnvironment
-	21, // 12: coordinator.v1.GetH2CCallersResponse.callers:type_name -> coordinator.v1.H2CCaller
-	99, // 13: coordinator.v1.HeartbeatRequest.labels:type_name -> coordinator.v1.HeartbeatRequest.LabelsEntry
-	36, // 14: coordinator.v1.HeartbeatRequest.stats:type_name -> coordinator.v1.WorkerStats
-	23, // 15: coordinator.v1.HeartbeatRequest.machine:type_name -> coordinator.v1.MachineSample
-	7,  // 16: coordinator.v1.HeartbeatRequest.environment:type_name -> coordinator.v1.HostEnvironment
-	24, // 17: coordinator.v1.MachineSample.memory:type_name -> coordinator.v1.MachineUsage
-	24, // 18: coordinator.v1.MachineSample.disk:type_name -> coordinator.v1.MachineUsage
-	24, // 19: coordinator.v1.MachineSample.log_disk:type_name -> coordinator.v1.MachineUsage
-	25, // 20: coordinator.v1.MachineSample.load:type_name -> coordinator.v1.MachineLoad
-	35, // 21: coordinator.v1.HeartbeatResponse.cancelled_runs:type_name -> coordinator.v1.CancelledRun
-	37, // 22: coordinator.v1.RunHeartbeatRequest.running_tasks:type_name -> coordinator.v1.RunningTask
-	35, // 23: coordinator.v1.RunHeartbeatResponse.cancelled_runs:type_name -> coordinator.v1.CancelledRun
-	37, // 24: coordinator.v1.WorkerStats.running_tasks:type_name -> coordinator.v1.RunningTask
-	40, // 25: coordinator.v1.ReportStatusRequest.status:type_name -> coordinator.v1.DAGRunStatusProto
-	3,  // 26: coordinator.v1.LogChunk.stream_type:type_name -> coordinator.v1.LogStreamType
-	45, // 27: coordinator.v1.WorkspaceBundleChunk.bundle:type_name -> coordinator.v1.WorkspaceBundle
-	40, // 28: coordinator.v1.GetDAGRunStatusResponse.status:type_name -> coordinator.v1.DAGRunStatusProto
-	55, // 29: coordinator.v1.StateEntry.ref:type_name -> coordinator.v1.StateRef
-	56, // 30: coordinator.v1.StateEntry.updated_by:type_name -> coordinator.v1.StateUpdateSource
-	55, // 31: coordinator.v1.GetStateRequest.ref:type_name -> coordinator.v1.StateRef
-	57, // 32: coordinator.v1.GetStateResponse.entry:type_name -> coordinator.v1.StateEntry
-	55, // 33: coordinator.v1.PutStateRequest.ref:type_name -> coordinator.v1.StateRef
-	56, // 34: coordinator.v1.PutStateRequest.updated_by:type_name -> coordinator.v1.StateUpdateSource
-	57, // 35: coordinator.v1.PutStateResponse.entry:type_name -> coordinator.v1.StateEntry
-	55, // 36: coordinator.v1.DeleteStateRequest.ref:type_name -> coordinator.v1.StateRef
-	57, // 37: coordinator.v1.ListStateResponse.entries:type_name -> coordinator.v1.StateEntry
-	71, // 38: coordinator.v1.RuntimeProfileLayer.entries:type_name -> coordinator.v1.RuntimeProfileEntry
-	72, // 39: coordinator.v1.ResolveRuntimeProfileResponse.defaults:type_name -> coordinator.v1.RuntimeProfileLayer
-	72, // 40: coordinator.v1.ResolveRuntimeProfileResponse.selected:type_name -> coordinator.v1.RuntimeProfileLayer
-	76, // 41: coordinator.v1.ResolveConnectionTokenResponse.binding:type_name -> coordinator.v1.ConnectionBinding
-	77, // 42: coordinator.v1.ConnectionBinding.services:type_name -> coordinator.v1.ConnectionService
-	80, // 43: coordinator.v1.ResolveNodesResponse.nodes:type_name -> coordinator.v1.ResolvedNode
-	80, // 44: coordinator.v1.ResolveNodesResponse.bastions:type_name -> coordinator.v1.ResolvedNode
-	81, // 45: coordinator.v1.ResolveNodesResponse.trusted_host_keys:type_name -> coordinator.v1.TrustedHostKey
-	4,  // 46: coordinator.v1.ResolvedNode.kind:type_name -> coordinator.v1.NodeKind
-	84, // 47: coordinator.v1.GetJoinReadinessResponse.host_source:type_name -> coordinator.v1.ConfigSource
-	7,  // 48: coordinator.v1.GetJoinReadinessResponse.environment:type_name -> coordinator.v1.HostEnvironment
-	5,  // 49: coordinator.v1.GetJoinReadinessResponse.builtin_tls_reason:type_name -> coordinator.v1.BuiltinTLSReason
-	6,  // 50: coordinator.v1.ConfigSource.kind:type_name -> coordinator.v1.ConfigSourceKind
-	91, // 51: coordinator.v1.CreateInviteResponse.record:type_name -> coordinator.v1.InviteRecord
-	91, // 52: coordinator.v1.ListInvitesResponse.invites:type_name -> coordinator.v1.InviteRecord
-	8,  // 53: coordinator.v1.InviteRecord.kind:type_name -> coordinator.v1.InviteKind
-	9,  // 54: coordinator.v1.RemoveWorkerRequest.runs:type_name -> coordinator.v1.RemoveWorkerRuns
-	10, // 55: coordinator.v1.RemoveWorkerResponse.state:type_name -> coordinator.v1.WorkerRemovalState
-	11, // 56: coordinator.v1.CoordinatorService.Poll:input_type -> coordinator.v1.PollRequest
-	13, // 57: coordinator.v1.CoordinatorService.Dispatch:input_type -> coordinator.v1.DispatchRequest
-	16, // 58: coordinator.v1.CoordinatorService.GetWorkers:input_type -> coordinator.v1.GetWorkersRequest
-	19, // 59: coordinator.v1.CoordinatorService.GetH2CCallers:input_type -> coordinator.v1.GetH2CCallersRequest
-	22, // 60: coordinator.v1.CoordinatorService.Heartbeat:input_type -> coordinator.v1.HeartbeatRequest
-	27, // 61: coordinator.v1.CoordinatorService.AckTaskClaim:input_type -> coordinator.v1.AckTaskClaimRequest
-	29, // 62: coordinator.v1.CoordinatorService.ClaimAgentSessionCleanup:input_type -> coordinator.v1.ClaimAgentSessionCleanupRequest
-	31, // 63: coordinator.v1.CoordinatorService.CompleteAgentSessionCleanup:input_type -> coordinator.v1.CompleteAgentSessionCleanupRequest
-	33, // 64: coordinator.v1.CoordinatorService.RunHeartbeat:input_type -> coordinator.v1.RunHeartbeatRequest
-	38, // 65: coordinator.v1.CoordinatorService.ReportStatus:input_type -> coordinator.v1.ReportStatusRequest
-	41, // 66: coordinator.v1.CoordinatorService.StreamLogs:input_type -> coordinator.v1.LogChunk
-	43, // 67: coordinator.v1.CoordinatorService.StreamArtifacts:input_type -> coordinator.v1.ArtifactChunk
-	46, // 68: coordinator.v1.CoordinatorService.PutWorkspaceBundle:input_type -> coordinator.v1.WorkspaceBundleChunk
-	48, // 69: coordinator.v1.CoordinatorService.HasWorkspaceBundle:input_type -> coordinator.v1.HasWorkspaceBundleRequest
-	50, // 70: coordinator.v1.CoordinatorService.GetWorkspaceBundle:input_type -> coordinator.v1.GetWorkspaceBundleRequest
-	51, // 71: coordinator.v1.CoordinatorService.GetDAGRunStatus:input_type -> coordinator.v1.GetDAGRunStatusRequest
-	53, // 72: coordinator.v1.CoordinatorService.RequestCancel:input_type -> coordinator.v1.RequestCancelRequest
-	58, // 73: coordinator.v1.CoordinatorService.GetState:input_type -> coordinator.v1.GetStateRequest
-	60, // 74: coordinator.v1.CoordinatorService.PutState:input_type -> coordinator.v1.PutStateRequest
-	62, // 75: coordinator.v1.CoordinatorService.DeleteState:input_type -> coordinator.v1.DeleteStateRequest
-	64, // 76: coordinator.v1.CoordinatorService.ListState:input_type -> coordinator.v1.ListStateRequest
-	66, // 77: coordinator.v1.CoordinatorService.GetDAG:input_type -> coordinator.v1.GetDAGRequest
-	68, // 78: coordinator.v1.CoordinatorService.ResolveSecretReference:input_type -> coordinator.v1.ResolveSecretReferenceRequest
-	70, // 79: coordinator.v1.CoordinatorService.ResolveRuntimeProfile:input_type -> coordinator.v1.ResolveRuntimeProfileRequest
-	78, // 80: coordinator.v1.CoordinatorService.ResolveNodes:input_type -> coordinator.v1.ResolveNodesRequest
-	74, // 81: coordinator.v1.CoordinatorService.ResolveConnectionToken:input_type -> coordinator.v1.ResolveConnectionTokenRequest
-	82, // 82: coordinator.v1.CoordinatorService.GetJoinReadiness:input_type -> coordinator.v1.GetJoinReadinessRequest
-	85, // 83: coordinator.v1.CoordinatorService.CreateInvite:input_type -> coordinator.v1.CreateInviteRequest
-	87, // 84: coordinator.v1.CoordinatorService.ListInvites:input_type -> coordinator.v1.ListInvitesRequest
-	89, // 85: coordinator.v1.CoordinatorService.DeleteInvite:input_type -> coordinator.v1.DeleteInviteRequest
-	92, // 86: coordinator.v1.CoordinatorService.Enroll:input_type -> coordinator.v1.EnrollRequest
-	94, // 87: coordinator.v1.CoordinatorService.RemoveWorker:input_type -> coordinator.v1.RemoveWorkerRequest
-	12, // 88: coordinator.v1.CoordinatorService.Poll:output_type -> coordinator.v1.PollResponse
-	14, // 89: coordinator.v1.CoordinatorService.Dispatch:output_type -> coordinator.v1.DispatchResponse
-	17, // 90: coordinator.v1.CoordinatorService.GetWorkers:output_type -> coordinator.v1.GetWorkersResponse
-	20, // 91: coordinator.v1.CoordinatorService.GetH2CCallers:output_type -> coordinator.v1.GetH2CCallersResponse
-	26, // 92: coordinator.v1.CoordinatorService.Heartbeat:output_type -> coordinator.v1.HeartbeatResponse
-	28, // 93: coordinator.v1.CoordinatorService.AckTaskClaim:output_type -> coordinator.v1.AckTaskClaimResponse
-	30, // 94: coordinator.v1.CoordinatorService.ClaimAgentSessionCleanup:output_type -> coordinator.v1.ClaimAgentSessionCleanupResponse
-	32, // 95: coordinator.v1.CoordinatorService.CompleteAgentSessionCleanup:output_type -> coordinator.v1.CompleteAgentSessionCleanupResponse
-	34, // 96: coordinator.v1.CoordinatorService.RunHeartbeat:output_type -> coordinator.v1.RunHeartbeatResponse
-	39, // 97: coordinator.v1.CoordinatorService.ReportStatus:output_type -> coordinator.v1.ReportStatusResponse
-	42, // 98: coordinator.v1.CoordinatorService.StreamLogs:output_type -> coordinator.v1.StreamLogsResponse
-	44, // 99: coordinator.v1.CoordinatorService.StreamArtifacts:output_type -> coordinator.v1.StreamArtifactsResponse
-	47, // 100: coordinator.v1.CoordinatorService.PutWorkspaceBundle:output_type -> coordinator.v1.PutWorkspaceBundleResponse
-	49, // 101: coordinator.v1.CoordinatorService.HasWorkspaceBundle:output_type -> coordinator.v1.HasWorkspaceBundleResponse
-	46, // 102: coordinator.v1.CoordinatorService.GetWorkspaceBundle:output_type -> coordinator.v1.WorkspaceBundleChunk
-	52, // 103: coordinator.v1.CoordinatorService.GetDAGRunStatus:output_type -> coordinator.v1.GetDAGRunStatusResponse
-	54, // 104: coordinator.v1.CoordinatorService.RequestCancel:output_type -> coordinator.v1.RequestCancelResponse
-	59, // 105: coordinator.v1.CoordinatorService.GetState:output_type -> coordinator.v1.GetStateResponse
-	61, // 106: coordinator.v1.CoordinatorService.PutState:output_type -> coordinator.v1.PutStateResponse
-	63, // 107: coordinator.v1.CoordinatorService.DeleteState:output_type -> coordinator.v1.DeleteStateResponse
-	65, // 108: coordinator.v1.CoordinatorService.ListState:output_type -> coordinator.v1.ListStateResponse
-	67, // 109: coordinator.v1.CoordinatorService.GetDAG:output_type -> coordinator.v1.GetDAGResponse
-	69, // 110: coordinator.v1.CoordinatorService.ResolveSecretReference:output_type -> coordinator.v1.ResolveSecretReferenceResponse
-	73, // 111: coordinator.v1.CoordinatorService.ResolveRuntimeProfile:output_type -> coordinator.v1.ResolveRuntimeProfileResponse
-	79, // 112: coordinator.v1.CoordinatorService.ResolveNodes:output_type -> coordinator.v1.ResolveNodesResponse
-	75, // 113: coordinator.v1.CoordinatorService.ResolveConnectionToken:output_type -> coordinator.v1.ResolveConnectionTokenResponse
-	83, // 114: coordinator.v1.CoordinatorService.GetJoinReadiness:output_type -> coordinator.v1.GetJoinReadinessResponse
-	86, // 115: coordinator.v1.CoordinatorService.CreateInvite:output_type -> coordinator.v1.CreateInviteResponse
-	88, // 116: coordinator.v1.CoordinatorService.ListInvites:output_type -> coordinator.v1.ListInvitesResponse
-	90, // 117: coordinator.v1.CoordinatorService.DeleteInvite:output_type -> coordinator.v1.DeleteInviteResponse
-	93, // 118: coordinator.v1.CoordinatorService.Enroll:output_type -> coordinator.v1.EnrollResponse
-	95, // 119: coordinator.v1.CoordinatorService.RemoveWorker:output_type -> coordinator.v1.RemoveWorkerResponse
-	88, // [88:120] is the sub-list for method output_type
-	56, // [56:88] is the sub-list for method input_type
-	56, // [56:56] is the sub-list for extension type_name
-	56, // [56:56] is the sub-list for extension extendee
-	0,  // [0:56] is the sub-list for field type_name
+	98,  // 0: coordinator.v1.PollRequest.labels:type_name -> coordinator.v1.PollRequest.LabelsEntry
+	15,  // 1: coordinator.v1.PollResponse.task:type_name -> coordinator.v1.Task
+	15,  // 2: coordinator.v1.DispatchRequest.task:type_name -> coordinator.v1.Task
+	0,   // 3: coordinator.v1.Task.operation:type_name -> coordinator.v1.Operation
+	99,  // 4: coordinator.v1.Task.worker_selector:type_name -> coordinator.v1.Task.WorkerSelectorEntry
+	40,  // 5: coordinator.v1.Task.previous_status:type_name -> coordinator.v1.DAGRunStatusProto
+	18,  // 6: coordinator.v1.GetWorkersResponse.workers:type_name -> coordinator.v1.WorkerInfo
+	100, // 7: coordinator.v1.WorkerInfo.labels:type_name -> coordinator.v1.WorkerInfo.LabelsEntry
+	37,  // 8: coordinator.v1.WorkerInfo.running_tasks:type_name -> coordinator.v1.RunningTask
+	1,   // 9: coordinator.v1.WorkerInfo.health_status:type_name -> coordinator.v1.WorkerHealthStatus
+	2,   // 10: coordinator.v1.WorkerInfo.connection:type_name -> coordinator.v1.WorkerConnection
+	7,   // 11: coordinator.v1.WorkerInfo.environment:type_name -> coordinator.v1.HostEnvironment
+	21,  // 12: coordinator.v1.GetH2CCallersResponse.callers:type_name -> coordinator.v1.H2CCaller
+	101, // 13: coordinator.v1.HeartbeatRequest.labels:type_name -> coordinator.v1.HeartbeatRequest.LabelsEntry
+	36,  // 14: coordinator.v1.HeartbeatRequest.stats:type_name -> coordinator.v1.WorkerStats
+	23,  // 15: coordinator.v1.HeartbeatRequest.machine:type_name -> coordinator.v1.MachineSample
+	7,   // 16: coordinator.v1.HeartbeatRequest.environment:type_name -> coordinator.v1.HostEnvironment
+	24,  // 17: coordinator.v1.MachineSample.memory:type_name -> coordinator.v1.MachineUsage
+	24,  // 18: coordinator.v1.MachineSample.disk:type_name -> coordinator.v1.MachineUsage
+	24,  // 19: coordinator.v1.MachineSample.log_disk:type_name -> coordinator.v1.MachineUsage
+	25,  // 20: coordinator.v1.MachineSample.load:type_name -> coordinator.v1.MachineLoad
+	35,  // 21: coordinator.v1.HeartbeatResponse.cancelled_runs:type_name -> coordinator.v1.CancelledRun
+	37,  // 22: coordinator.v1.RunHeartbeatRequest.running_tasks:type_name -> coordinator.v1.RunningTask
+	35,  // 23: coordinator.v1.RunHeartbeatResponse.cancelled_runs:type_name -> coordinator.v1.CancelledRun
+	37,  // 24: coordinator.v1.WorkerStats.running_tasks:type_name -> coordinator.v1.RunningTask
+	40,  // 25: coordinator.v1.ReportStatusRequest.status:type_name -> coordinator.v1.DAGRunStatusProto
+	3,   // 26: coordinator.v1.LogChunk.stream_type:type_name -> coordinator.v1.LogStreamType
+	45,  // 27: coordinator.v1.WorkspaceBundleChunk.bundle:type_name -> coordinator.v1.WorkspaceBundle
+	40,  // 28: coordinator.v1.GetDAGRunStatusResponse.status:type_name -> coordinator.v1.DAGRunStatusProto
+	55,  // 29: coordinator.v1.StateEntry.ref:type_name -> coordinator.v1.StateRef
+	56,  // 30: coordinator.v1.StateEntry.updated_by:type_name -> coordinator.v1.StateUpdateSource
+	55,  // 31: coordinator.v1.GetStateRequest.ref:type_name -> coordinator.v1.StateRef
+	57,  // 32: coordinator.v1.GetStateResponse.entry:type_name -> coordinator.v1.StateEntry
+	55,  // 33: coordinator.v1.PutStateRequest.ref:type_name -> coordinator.v1.StateRef
+	56,  // 34: coordinator.v1.PutStateRequest.updated_by:type_name -> coordinator.v1.StateUpdateSource
+	57,  // 35: coordinator.v1.PutStateResponse.entry:type_name -> coordinator.v1.StateEntry
+	55,  // 36: coordinator.v1.DeleteStateRequest.ref:type_name -> coordinator.v1.StateRef
+	57,  // 37: coordinator.v1.ListStateResponse.entries:type_name -> coordinator.v1.StateEntry
+	71,  // 38: coordinator.v1.RuntimeProfileLayer.entries:type_name -> coordinator.v1.RuntimeProfileEntry
+	72,  // 39: coordinator.v1.ResolveRuntimeProfileResponse.defaults:type_name -> coordinator.v1.RuntimeProfileLayer
+	72,  // 40: coordinator.v1.ResolveRuntimeProfileResponse.selected:type_name -> coordinator.v1.RuntimeProfileLayer
+	76,  // 41: coordinator.v1.ResolveConnectionTokenResponse.binding:type_name -> coordinator.v1.ConnectionBinding
+	77,  // 42: coordinator.v1.ConnectionBinding.services:type_name -> coordinator.v1.ConnectionService
+	80,  // 43: coordinator.v1.ResolveNodesResponse.nodes:type_name -> coordinator.v1.ResolvedNode
+	80,  // 44: coordinator.v1.ResolveNodesResponse.bastions:type_name -> coordinator.v1.ResolvedNode
+	81,  // 45: coordinator.v1.ResolveNodesResponse.trusted_host_keys:type_name -> coordinator.v1.TrustedHostKey
+	4,   // 46: coordinator.v1.ResolvedNode.kind:type_name -> coordinator.v1.NodeKind
+	84,  // 47: coordinator.v1.GetJoinReadinessResponse.host_source:type_name -> coordinator.v1.ConfigSource
+	7,   // 48: coordinator.v1.GetJoinReadinessResponse.environment:type_name -> coordinator.v1.HostEnvironment
+	5,   // 49: coordinator.v1.GetJoinReadinessResponse.builtin_tls_reason:type_name -> coordinator.v1.BuiltinTLSReason
+	6,   // 50: coordinator.v1.ConfigSource.kind:type_name -> coordinator.v1.ConfigSourceKind
+	91,  // 51: coordinator.v1.CreateInviteResponse.record:type_name -> coordinator.v1.InviteRecord
+	91,  // 52: coordinator.v1.ListInvitesResponse.invites:type_name -> coordinator.v1.InviteRecord
+	8,   // 53: coordinator.v1.InviteRecord.kind:type_name -> coordinator.v1.InviteKind
+	9,   // 54: coordinator.v1.RemoveWorkerRequest.runs:type_name -> coordinator.v1.RemoveWorkerRuns
+	10,  // 55: coordinator.v1.RemoveWorkerResponse.state:type_name -> coordinator.v1.WorkerRemovalState
+	11,  // 56: coordinator.v1.CoordinatorService.Poll:input_type -> coordinator.v1.PollRequest
+	13,  // 57: coordinator.v1.CoordinatorService.Dispatch:input_type -> coordinator.v1.DispatchRequest
+	16,  // 58: coordinator.v1.CoordinatorService.GetWorkers:input_type -> coordinator.v1.GetWorkersRequest
+	19,  // 59: coordinator.v1.CoordinatorService.GetH2CCallers:input_type -> coordinator.v1.GetH2CCallersRequest
+	22,  // 60: coordinator.v1.CoordinatorService.Heartbeat:input_type -> coordinator.v1.HeartbeatRequest
+	27,  // 61: coordinator.v1.CoordinatorService.AckTaskClaim:input_type -> coordinator.v1.AckTaskClaimRequest
+	29,  // 62: coordinator.v1.CoordinatorService.ClaimAgentSessionCleanup:input_type -> coordinator.v1.ClaimAgentSessionCleanupRequest
+	31,  // 63: coordinator.v1.CoordinatorService.CompleteAgentSessionCleanup:input_type -> coordinator.v1.CompleteAgentSessionCleanupRequest
+	33,  // 64: coordinator.v1.CoordinatorService.RunHeartbeat:input_type -> coordinator.v1.RunHeartbeatRequest
+	38,  // 65: coordinator.v1.CoordinatorService.ReportStatus:input_type -> coordinator.v1.ReportStatusRequest
+	41,  // 66: coordinator.v1.CoordinatorService.StreamLogs:input_type -> coordinator.v1.LogChunk
+	43,  // 67: coordinator.v1.CoordinatorService.StreamArtifacts:input_type -> coordinator.v1.ArtifactChunk
+	46,  // 68: coordinator.v1.CoordinatorService.PutWorkspaceBundle:input_type -> coordinator.v1.WorkspaceBundleChunk
+	48,  // 69: coordinator.v1.CoordinatorService.HasWorkspaceBundle:input_type -> coordinator.v1.HasWorkspaceBundleRequest
+	50,  // 70: coordinator.v1.CoordinatorService.GetWorkspaceBundle:input_type -> coordinator.v1.GetWorkspaceBundleRequest
+	51,  // 71: coordinator.v1.CoordinatorService.GetDAGRunStatus:input_type -> coordinator.v1.GetDAGRunStatusRequest
+	53,  // 72: coordinator.v1.CoordinatorService.RequestCancel:input_type -> coordinator.v1.RequestCancelRequest
+	58,  // 73: coordinator.v1.CoordinatorService.GetState:input_type -> coordinator.v1.GetStateRequest
+	60,  // 74: coordinator.v1.CoordinatorService.PutState:input_type -> coordinator.v1.PutStateRequest
+	62,  // 75: coordinator.v1.CoordinatorService.DeleteState:input_type -> coordinator.v1.DeleteStateRequest
+	64,  // 76: coordinator.v1.CoordinatorService.ListState:input_type -> coordinator.v1.ListStateRequest
+	66,  // 77: coordinator.v1.CoordinatorService.GetDAG:input_type -> coordinator.v1.GetDAGRequest
+	68,  // 78: coordinator.v1.CoordinatorService.ResolveSecretReference:input_type -> coordinator.v1.ResolveSecretReferenceRequest
+	70,  // 79: coordinator.v1.CoordinatorService.ResolveRuntimeProfile:input_type -> coordinator.v1.ResolveRuntimeProfileRequest
+	78,  // 80: coordinator.v1.CoordinatorService.ResolveNodes:input_type -> coordinator.v1.ResolveNodesRequest
+	74,  // 81: coordinator.v1.CoordinatorService.ResolveConnectionToken:input_type -> coordinator.v1.ResolveConnectionTokenRequest
+	82,  // 82: coordinator.v1.CoordinatorService.GetJoinReadiness:input_type -> coordinator.v1.GetJoinReadinessRequest
+	85,  // 83: coordinator.v1.CoordinatorService.CreateInvite:input_type -> coordinator.v1.CreateInviteRequest
+	87,  // 84: coordinator.v1.CoordinatorService.ListInvites:input_type -> coordinator.v1.ListInvitesRequest
+	89,  // 85: coordinator.v1.CoordinatorService.DeleteInvite:input_type -> coordinator.v1.DeleteInviteRequest
+	92,  // 86: coordinator.v1.CoordinatorService.Enroll:input_type -> coordinator.v1.EnrollRequest
+	94,  // 87: coordinator.v1.CoordinatorService.RenewCertificate:input_type -> coordinator.v1.RenewCertificateRequest
+	96,  // 88: coordinator.v1.CoordinatorService.RemoveWorker:input_type -> coordinator.v1.RemoveWorkerRequest
+	12,  // 89: coordinator.v1.CoordinatorService.Poll:output_type -> coordinator.v1.PollResponse
+	14,  // 90: coordinator.v1.CoordinatorService.Dispatch:output_type -> coordinator.v1.DispatchResponse
+	17,  // 91: coordinator.v1.CoordinatorService.GetWorkers:output_type -> coordinator.v1.GetWorkersResponse
+	20,  // 92: coordinator.v1.CoordinatorService.GetH2CCallers:output_type -> coordinator.v1.GetH2CCallersResponse
+	26,  // 93: coordinator.v1.CoordinatorService.Heartbeat:output_type -> coordinator.v1.HeartbeatResponse
+	28,  // 94: coordinator.v1.CoordinatorService.AckTaskClaim:output_type -> coordinator.v1.AckTaskClaimResponse
+	30,  // 95: coordinator.v1.CoordinatorService.ClaimAgentSessionCleanup:output_type -> coordinator.v1.ClaimAgentSessionCleanupResponse
+	32,  // 96: coordinator.v1.CoordinatorService.CompleteAgentSessionCleanup:output_type -> coordinator.v1.CompleteAgentSessionCleanupResponse
+	34,  // 97: coordinator.v1.CoordinatorService.RunHeartbeat:output_type -> coordinator.v1.RunHeartbeatResponse
+	39,  // 98: coordinator.v1.CoordinatorService.ReportStatus:output_type -> coordinator.v1.ReportStatusResponse
+	42,  // 99: coordinator.v1.CoordinatorService.StreamLogs:output_type -> coordinator.v1.StreamLogsResponse
+	44,  // 100: coordinator.v1.CoordinatorService.StreamArtifacts:output_type -> coordinator.v1.StreamArtifactsResponse
+	47,  // 101: coordinator.v1.CoordinatorService.PutWorkspaceBundle:output_type -> coordinator.v1.PutWorkspaceBundleResponse
+	49,  // 102: coordinator.v1.CoordinatorService.HasWorkspaceBundle:output_type -> coordinator.v1.HasWorkspaceBundleResponse
+	46,  // 103: coordinator.v1.CoordinatorService.GetWorkspaceBundle:output_type -> coordinator.v1.WorkspaceBundleChunk
+	52,  // 104: coordinator.v1.CoordinatorService.GetDAGRunStatus:output_type -> coordinator.v1.GetDAGRunStatusResponse
+	54,  // 105: coordinator.v1.CoordinatorService.RequestCancel:output_type -> coordinator.v1.RequestCancelResponse
+	59,  // 106: coordinator.v1.CoordinatorService.GetState:output_type -> coordinator.v1.GetStateResponse
+	61,  // 107: coordinator.v1.CoordinatorService.PutState:output_type -> coordinator.v1.PutStateResponse
+	63,  // 108: coordinator.v1.CoordinatorService.DeleteState:output_type -> coordinator.v1.DeleteStateResponse
+	65,  // 109: coordinator.v1.CoordinatorService.ListState:output_type -> coordinator.v1.ListStateResponse
+	67,  // 110: coordinator.v1.CoordinatorService.GetDAG:output_type -> coordinator.v1.GetDAGResponse
+	69,  // 111: coordinator.v1.CoordinatorService.ResolveSecretReference:output_type -> coordinator.v1.ResolveSecretReferenceResponse
+	73,  // 112: coordinator.v1.CoordinatorService.ResolveRuntimeProfile:output_type -> coordinator.v1.ResolveRuntimeProfileResponse
+	79,  // 113: coordinator.v1.CoordinatorService.ResolveNodes:output_type -> coordinator.v1.ResolveNodesResponse
+	75,  // 114: coordinator.v1.CoordinatorService.ResolveConnectionToken:output_type -> coordinator.v1.ResolveConnectionTokenResponse
+	83,  // 115: coordinator.v1.CoordinatorService.GetJoinReadiness:output_type -> coordinator.v1.GetJoinReadinessResponse
+	86,  // 116: coordinator.v1.CoordinatorService.CreateInvite:output_type -> coordinator.v1.CreateInviteResponse
+	88,  // 117: coordinator.v1.CoordinatorService.ListInvites:output_type -> coordinator.v1.ListInvitesResponse
+	90,  // 118: coordinator.v1.CoordinatorService.DeleteInvite:output_type -> coordinator.v1.DeleteInviteResponse
+	93,  // 119: coordinator.v1.CoordinatorService.Enroll:output_type -> coordinator.v1.EnrollResponse
+	95,  // 120: coordinator.v1.CoordinatorService.RenewCertificate:output_type -> coordinator.v1.RenewCertificateResponse
+	97,  // 121: coordinator.v1.CoordinatorService.RemoveWorker:output_type -> coordinator.v1.RemoveWorkerResponse
+	89,  // [89:122] is the sub-list for method output_type
+	56,  // [56:89] is the sub-list for method input_type
+	56,  // [56:56] is the sub-list for extension type_name
+	56,  // [56:56] is the sub-list for extension extendee
+	0,   // [0:56] is the sub-list for field type_name
 }
 
 func init() { file_proto_coordinator_v1_coordinator_proto_init() }
@@ -10624,7 +10736,7 @@ func file_proto_coordinator_v1_coordinator_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_proto_coordinator_v1_coordinator_proto_rawDesc), len(file_proto_coordinator_v1_coordinator_proto_rawDesc)),
 			NumEnums:      11,
-			NumMessages:   89,
+			NumMessages:   91,
 			NumExtensions: 0,
 			NumServices:   1,
 		},
