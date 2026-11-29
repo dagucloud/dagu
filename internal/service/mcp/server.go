@@ -68,8 +68,24 @@ type resourceWatcher struct {
 // NewHTTPHandler returns a Streamable HTTP MCP handler backed by the Dagu API.
 // Open event streams carry periodic SSE comments so proxies keep them open.
 func NewHTTPHandler(api *frontendapi.API) http.Handler {
-	server := NewServer(api)
-	return withSSEHeartbeat(newStreamableHandler(server), sseHeartbeatInterval)
+	stateful := withSSEHeartbeat(newStreamableHandler(NewServer(api)), sseHeartbeatInterval)
+	stateless := newStatelessStreamableHandler(api)
+	return routeStreamableMCPHandlers(stateful, stateless)
+}
+
+// newStatelessStreamableHandler serves self-contained modern MCP requests.
+// It disables resource subscriptions and remote human-step decisions while
+// preserving the existing read, change, and run-control tools.
+func newStatelessStreamableHandler(api *frontendapi.API) http.Handler {
+	server := newServer(api, &remoteCalls{approvals: func(context.Context) bool { return false }})
+	return mcpsdk.NewStreamableHTTPHandler(
+		func(*http.Request) *mcpsdk.Server { return server },
+		&mcpsdk.StreamableHTTPOptions{
+			Stateless:                    true,
+			JSONResponse:                 true,
+			PropagateRequestCancellation: true,
+		},
+	)
 }
 
 // newStreamableHandler serves server over Streamable HTTP. Replies to POST are
