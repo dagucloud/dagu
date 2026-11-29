@@ -275,6 +275,7 @@ A worker has neither.
 | `tenant` | `microsoft` only: `common`, `organizations`, or a tenant ID. Client credentials need a tenant ID |
 | `endpoints` | `oauth2` and `mcp` only: the authorize, token, revoke, and device URLs |
 | `pkce` | `oauth2` only. On by default. An admin may turn it off for a provider that rejects PKCE |
+| `token_auth` | `oauth2` only: how a client with a secret sends it to the token and revoke endpoints, `client_secret_basic` (the default) or `client_secret_post` (RFC 7591). The code exchange, refreshes, client credentials, and revocations all send it that way, with no retry the other way |
 | `status` | `ok` or `invalid` |
 | `status_reason` | The provider's error code and text when `invalid`, without secrets |
 
@@ -434,12 +435,15 @@ A worker has neither.
   needs an account another project connected connects it again, with its
   own consent and refresh token. A reconnect or removal in one project
   leaves the other working.
-- Service account and Microsoft client credentials connections are added
-  only by admins, in any project. Their key stays in the app, so connections
-  in several projects can share one key, and rotating it is one change to
-  the app.
-- A service account or client credentials connection acts as one mailbox,
-  its `subject`. A second mailbox needs a second connection on the same app.
+- Service account and client credentials connections are added only by
+  admins, in any project. Their key or secret stays in the app, so
+  connections in several projects can share one, and rotating it is one
+  change to the app.
+- A service account or Microsoft client credentials connection acts as one
+  mailbox, its `subject`. A second mailbox needs a second connection on the
+  same app. An `oauth2` client credentials connection has no `subject`: it
+  acts as the client itself, and only an admin changes its scopes or bound
+  hosts.
 - OAuth apps are server-wide. A connection in any project may use any app
   of its provider, except a `dcr` app of another connection.
 
@@ -472,7 +476,7 @@ A worker has neither.
 | --- | --- | --- |
 | `google` | `authorization_code`, `service_account` | A service account uses domain-wide delegation and needs no agent flag |
 | `microsoft` | `authorization_code`, `device_code`, `client_credentials` | `tenant` on the app. Refresh tokens rotate. Each access token serves one resource |
-| `oauth2` | `authorization_code`, `client_credentials` | Endpoints, scopes, and `bound_hosts` are required. PKCE is on unless the app's `pkce` turns it off |
+| `oauth2` | `authorization_code`, `client_credentials` | Endpoints, scopes, and `bound_hosts` are required. PKCE is on unless the app's `pkce` turns it off. Each scope is a scope token of RFC 6749, section 3.3. No endpoint URL holds a credential, in its userinfo or its query. A changed scope of a `client_credentials` connection discards its stored access token and fetches one for the new scopes. A refused refresh token sets `needs_reconnect`; a refused `client_credentials` grant is a failure that may pass |
 | `mcp` | `authorization_code` | Discovery and client registration as [Any MCP Server](#any-mcp-server) states |
 
 ### Service Presets
@@ -1286,7 +1290,7 @@ dagu connection add microsoft NAME --services mail,calendar [--device-code]
 dagu connection add mcp NAME --url URL
 dagu connection add oauth2 NAME --authorize-url URL --token-url URL \
     --client-id ID [--client-secret-stdin] --scopes a,b --bound-host HOST \
-    [--grant client_credentials] [--app APP] [--no-pkce]
+    [--grant client_credentials] [--app APP] [--no-pkce] [--token-auth basic|post]
 dagu connection import NAME --provider P --client-file FILE --refresh-token-stdin
 dagu connection list
 dagu connection show NAME

@@ -60,7 +60,17 @@ var (
 		usage:  "For a new OAuth app: turn PKCE off, for a server that rejects it",
 		isBool: true,
 	}
+	connectionTokenAuthFlag = commandLineFlag{
+		name:  "token-auth",
+		usage: "For a new OAuth app: how the client sends its secret to the token endpoint, basic (HTTP Basic, the default) or post (in the form)",
+	}
 )
+
+// tokenAuthNames are the values --token-auth takes.
+var tokenAuthNames = map[string]api.OAuthTokenAuth{
+	"basic": api.OAuthTokenAuthClientSecretBasic,
+	"post":  api.OAuthTokenAuthClientSecretPost,
+}
 
 func connectionAddOAuth2Command() *cobra.Command {
 	return connectionCommand(&cobra.Command{
@@ -89,7 +99,7 @@ the server returns the client's own token at once.`,
 	}, []commandLineFlag{
 		connectionScopesFlag, connectionBoundHostFlag, connectionGrantFlag, connectionAppFlag,
 		connectionAuthorizeURLFlag, connectionTokenURLFlag, connectionRevokeURLFlag, connectionClientIDFlag,
-		connectionClientSecretStdinFlag, connectionClientTypeFlag, connectionNoPKCEFlag,
+		connectionClientSecretStdinFlag, connectionClientTypeFlag, connectionNoPKCEFlag, connectionTokenAuthFlag,
 		connectionNoBrowserFlag, connectionWorkspaceFlag,
 	}, func(ctx *Context, c *connectionCLI, args []string) error {
 		req, err := oauth2AddRequestOf(ctx, args)
@@ -114,7 +124,9 @@ type oauth2AddRequest struct {
 	secretStdin bool
 	clientType  api.OAuthClientType
 	noPKCE      bool
-	noBrowser   bool
+	// tokenAuth is empty for the server's default.
+	tokenAuth api.OAuthTokenAuth
+	noBrowser bool
 }
 
 func oauth2AddRequestOf(ctx *Context, args []string) (oauth2AddRequest, error) {
@@ -123,12 +135,12 @@ func oauth2AddRequestOf(ctx *Context, args []string) (oauth2AddRequest, error) {
 		req.name = args[0]
 	}
 	flags := ctx.Command.Flags()
-	var scopes, grant, authorizeURL, tokenURL, revokeURL, clientType string
+	var scopes, grant, authorizeURL, tokenURL, revokeURL, clientType, tokenAuth string
 	for name, dst := range map[string]*string{
 		connectionScopesFlag.name: &scopes, connectionGrantFlag.name: &grant, connectionAppFlag.name: &req.appRef,
 		connectionAuthorizeURLFlag.name: &authorizeURL, connectionTokenURLFlag.name: &tokenURL,
 		connectionRevokeURLFlag.name: &revokeURL, connectionClientIDFlag.name: &req.clientID,
-		connectionClientTypeFlag.name: &clientType,
+		connectionClientTypeFlag.name: &clientType, connectionTokenAuthFlag.name: &tokenAuth,
 	} {
 		v, err := ctx.StringParam(name)
 		if err != nil {
@@ -160,7 +172,15 @@ func oauth2AddRequestOf(ctx *Context, args []string) (oauth2AddRequest, error) {
 	if clientType != "" && req.clientType != api.OAuthClientTypeWeb && req.clientType != api.OAuthClientTypeDesktop {
 		return req, errors.New("--client-type must be web or desktop")
 	}
-	registers := authorizeURL != "" || tokenURL != "" || revokeURL != "" || req.clientID != "" || req.secretStdin || clientType != "" || req.noPKCE
+	if tokenAuth != "" {
+		auth, ok := tokenAuthNames[tokenAuth]
+		if !ok {
+			return req, errors.New("--token-auth must be basic or post")
+		}
+		req.tokenAuth = auth
+	}
+	registers := authorizeURL != "" || tokenURL != "" || revokeURL != "" || req.clientID != "" ||
+		req.secretStdin || clientType != "" || req.noPKCE || tokenAuth != ""
 	if req.appRef != "" && registers {
 		return req, errors.New("pass --app, or the flags that register a new app, not both")
 	}
@@ -186,6 +206,9 @@ func (c *connectionCLI) addOAuth2(ctx context.Context, req oauth2AddRequest) err
 		Scopes:     &req.scopes,
 		BoundHosts: &req.boundHosts,
 	})
+	if isRemoteStatus(err, http.StatusForbidden) && req.grant == api.CreateConnectionRequestGrantClientCredentials {
+		err = fmt.Errorf("%w\nA client_credentials connection acts as the OAuth app itself, so only an admin adds one. Ask an admin to add it", err)
+	}
 	if err != nil && registered {
 		return c.unregister(app, err)
 	}
@@ -205,8 +228,10 @@ func (c *connectionCLI) addOAuth2(ctx context.Context, req oauth2AddRequest) err
 // connection.
 func (c *connectionCLI) reportFetched(conn *api.Connection) error {
 	if conn.Status != api.ConnectionStatusConnected {
+		// The reason is the token endpoint's text, which may hold control
+		// characters.
 		return fmt.Errorf("the token fetch failed: %s\nConnection %s stays pending. Fetch again with '%s', or remove it with '%s'",
-			derefString(conn.StatusReason), conn.Name, c.command("reconnect", conn.Name), c.command("remove", conn.Name))
+			printable(derefString(conn.StatusReason)), conn.Name, c.command("reconnect", conn.Name), c.command("remove", conn.Name))
 	}
 	c.term.printf("Fetched the client's token. Connection %s is ready.\n", conn.Name)
 	return nil
@@ -279,6 +304,10 @@ func (c *connectionCLI) oauth2App(ctx context.Context, req *oauth2AddRequest) (*
 		clientType = c.defaultClientType(ctx, req.grant)
 	}
 	pkce := !req.noPKCE
+	var tokenAuth *api.OAuthTokenAuth
+	if req.tokenAuth != "" {
+		tokenAuth = &req.tokenAuth
+	}
 	app, err := c.client.createOAuthApp(ctx, api.CreateOAuthAppRequest{
 		Name:         req.name,
 		Provider:     api.CreateOAuthAppRequestProviderOauth2,
@@ -287,8 +316,12 @@ func (c *connectionCLI) oauth2App(ctx context.Context, req *oauth2AddRequest) (*
 		ClientType:   &clientType,
 		Endpoints:    &req.endpoints,
 		Pkce:         &pkce,
+		TokenAuth:    tokenAuth,
 	})
 	if isRemoteStatus(err, http.StatusForbidden) {
+		if req.grant == api.CreateConnectionRequestGrantClientCredentials {
+			return nil, false, fmt.Errorf("%w\nA client_credentials connection, and its OAuth app, need admin. Ask an admin to add the connection", err)
+		}
 		return nil, false, fmt.Errorf("%w\nRegistering an OAuth app needs admin. Ask an admin to register it, then name it with --app", err)
 	}
 	if err != nil {
@@ -298,14 +331,13 @@ func (c *connectionCLI) oauth2App(ctx context.Context, req *oauth2AddRequest) (*
 }
 
 // clientSecret reads the new app's client secret: from stdin with
-// --client-secret-stdin, or without echo on a terminal. Without either,
-// the client is public and has none.
+// --client-secret-stdin, or without echo on a terminal, which asks for it
+// either way. Without either, the client is public and has none.
 func (c *connectionCLI) clientSecret(ctx context.Context, req *oauth2AddRequest) (string, error) {
 	switch {
-	case req.secretStdin:
 	case c.term.interactive:
 		c.term.printf("Client secret, not shown (leave empty for a public client): ")
-	default:
+	case !req.secretStdin:
 		return "", nil
 	}
 	secret, err := c.term.readSecret(ctx)

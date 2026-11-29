@@ -354,7 +354,8 @@ func transient(err error) bool {
 func (c *connectionCLI) settle(ctx context.Context, conn *api.Connection, session string, status *api.ConnectionAuthorization) (*signedIn, error) {
 	switch status.Phase {
 	case api.ConnectionAuthorizationPhaseConfirm:
-		account := derefString(status.Account)
+		// The account comes from the provider, which may be any OAuth server.
+		account := printable(derefString(status.Account))
 		question := fmt.Sprintf("Signed in as %s. Is this the right account?", account)
 		if account == "" {
 			// A server without OpenID Connect names no account.

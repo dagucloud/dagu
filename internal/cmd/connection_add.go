@@ -112,6 +112,10 @@ func (c *connectionCLI) reconnect(ctx context.Context, name string, noBrowser bo
 	}
 	if conn.Grant == api.ConnectionGrantClientCredentials {
 		fetched, err := c.client.fetchConnectionToken(ctx, c.workspace, name)
+		if isRemoteStatus(err, http.StatusBadGateway) {
+			// The message holds the token endpoint's text.
+			return errors.New(printable(err.Error()))
+		}
 		if err != nil {
 			return err
 		}
@@ -397,7 +401,7 @@ func (c *connectionCLI) unregister(app *api.OAuthApp, createErr error) error {
 	ctx, cancel := context.WithTimeout(context.Background(), cancelTimeout)
 	defer cancel()
 	if err := c.client.deleteOAuthApp(ctx, app.Id); err != nil {
-		return fmt.Errorf("%w\nThe OAuth app %s (%s) that the client file registered stays, since deleting it failed: %w", createErr, app.Name, app.Id, err)
+		return fmt.Errorf("%w\nThe OAuth app %s (%s) that this command registered stays, since deleting it failed: %w", createErr, app.Name, app.Id, err)
 	}
 	return createErr
 }

@@ -50,7 +50,7 @@ func TestConnectionAddOAuth2ClientCredentials(t *testing.T) {
 		name: "reports", scopes: []string{"reports.read"}, boundHosts: []string{"reports.example.com"},
 		grant:     api.CreateConnectionRequestGrantClientCredentials,
 		endpoints: api.OAuthAppEndpoints{TokenUrl: new("https://auth.example.com/token")},
-		clientID:  "dagu", secretStdin: true,
+		clientID:  "dagu", secretStdin: true, tokenAuth: api.OAuthTokenAuthClientSecretPost,
 	})
 	require.NoError(t, err, out.String())
 	var app api.CreateOAuthAppRequest
@@ -60,6 +60,7 @@ func TestConnectionAddOAuth2ClientCredentials(t *testing.T) {
 	assert.Equal(t, testClientSecret, *app.ClientSecret)
 	assert.Equal(t, api.OAuthClientTypeWeb, *app.ClientType)
 	assert.True(t, *app.Pkce)
+	assert.Equal(t, api.OAuthTokenAuthClientSecretPost, *app.TokenAuth)
 	var conn api.CreateConnectionRequest
 	fake.body(t, "POST /connections", &conn)
 	assert.Equal(t, api.CreateConnectionRequestGrantClientCredentials, *conn.Grant)
@@ -95,6 +96,27 @@ func TestConnectionAddOAuth2WithoutAccount(t *testing.T) {
 	assert.Contains(t, out.String(), "Signed in. The server names no account. Keep this sign-in? [Y/n]")
 	assert.Contains(t, fake.sent(), "POST /connections/work/authorization/confirm?workspace=ops")
 	assert.NotContains(t, out.String(), "If a Workspace admin's policy blocks this client")
+}
+
+// A failed fetch reports the token endpoint's error without the control
+// characters it may hold, which could rewrite what the terminal shows.
+func TestConnectionAddOAuth2FetchFailed(t *testing.T) {
+	t.Parallel()
+	pending := testOAuth2Connection("reports", api.ConnectionGrantClientCredentials, api.ConnectionStatusPending)
+	pending.StatusReason = new("invalid_scope: \x1b[2K\rConnection reports is ready.")
+	_, client := newFakeConnectionAPI(t, map[string]any{
+		"GET /oauth-apps":   api.OAuthAppListResponse{Apps: []api.OAuthApp{testOAuth2App()}},
+		"POST /connections": pending,
+	})
+	c, _ := testConnectionCLI(client, strings.NewReader(""), nil)
+
+	err := c.addOAuth2(context.Background(), oauth2AddRequest{
+		name: "reports", scopes: []string{"reports.read"}, boundHosts: []string{"reports.example.com"},
+		grant: api.CreateConnectionRequestGrantClientCredentials, appRef: "app-2",
+	})
+
+	require.ErrorContains(t, err, "the token fetch failed: invalid_scope: [2K Connection reports is ready.")
+	assert.NotContains(t, err.Error(), "\x1b")
 }
 
 // Without a terminal, a request that lacks what the connection or its new
