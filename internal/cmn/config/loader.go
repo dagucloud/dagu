@@ -533,6 +533,7 @@ func (l *ConfigLoader) buildConfig(def Definition) (*Config, error) {
 		return nil, err
 	}
 	cfg.ProjectsEnabled = l.v.GetBool(projectsSwitchKey)
+	cfg.ConnectionsEnabled = l.v.GetBool(connectionsSwitchKey)
 	if err := l.loadSecretFiles(&def); err != nil {
 		return nil, err
 	}

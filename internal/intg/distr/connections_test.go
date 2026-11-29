@@ -48,22 +48,31 @@ steps:
 // the coordinator before its first step. A connection its workspace lacks
 // fails the child with no step started. Once the workspace has it, the step
 // starts, and fails without a token: the connection was never connected.
+// While connections are off, the coordinator refuses the check, and the
+// child fails with no step started and says why.
 func TestConnections_CheckedOnWorker(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
 		name        string
+		off         bool
 		create      bool
 		wantStarted bool
-		// wantError is part of the started step's error.
+		// wantError is part of the started step's error, or of the child's
+		// error when no step started.
 		wantError string
 	}{
 		{name: "Missing"},
 		{name: "Present", create: true, wantStarted: true, wantError: `connection "work-google": the connection was never connected`},
+		{name: "Off", off: true, create: true, wantError: `connection "work-google": connections are not enabled`},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			f := newTestFixture(t, connectionDAG)
+			var opts []fixtureOption
+			if !tt.off {
+				opts = append(opts, withConnections())
+			}
+			f := newTestFixture(t, connectionDAG, opts...)
 			if tt.create {
 				createWorkGoogle(t, f)
 			}
@@ -80,6 +89,8 @@ func TestConnections_CheckedOnWorker(t *testing.T) {
 			require.Equal(t, tt.wantStarted, started, "child nodes: %+v", child.Nodes)
 			if tt.wantStarted {
 				require.Contains(t, child.Nodes[0].Error, tt.wantError)
+			} else {
+				require.Contains(t, child.Error, tt.wantError)
 			}
 		})
 	}
@@ -126,7 +137,7 @@ func TestConnections_ExportOnWorker(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			f := newTestFixture(t, exportDAG, withLogPersistence())
+			f := newTestFixture(t, exportDAG, withConnections(), withLogPersistence())
 			store, conn := createWorkGoogle(t, f)
 			ctx := f.coord.Context
 			_, err := store.Update(ctx, connection.Key{Workspace: "ops", Name: "work-google"}, func(c *connection.Connection) error {

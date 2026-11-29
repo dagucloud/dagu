@@ -274,6 +274,7 @@ func newCoordinator(
 		ProfileStore:              profileStore,
 		ConnectionStore:           connections,
 		ConnectionTokens:          tokens,
+		ConnectionsEnabled:        cfg.ConnectionsEnabled,
 		ProjectsEnabled:           cfg.ProjectsEnabled,
 		NodeInventory:             nodeInventory,
 		TrustedHostKeys:           hostKeys,

@@ -121,20 +121,32 @@ steps:
 }
 
 // An embedded run checks the connections its DAG declares before its first
-// step, as a local run of the CLI does.
+// step, as a local run of the CLI does. While connections are off, the
+// check refuses every connection.
 func TestEngineRunChecksConnections(t *testing.T) {
-	ctx, cancel := context.WithTimeout(context.Background(), engineTestTimeout(20*time.Second))
-	defer cancel()
+	for _, tc := range []struct {
+		name          string
+		connectionsOn bool
+		wantErr       string
+	}{
+		{name: "On", connectionsOn: true, wantErr: `connection not found: "missing"`},
+		{name: "Off", wantErr: `connection "missing": connections are not enabled`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(context.Background(), engineTestTimeout(20*time.Second))
+			defer cancel()
 
-	home := t.TempDir()
-	engine, err := dagu.New(ctx, dagu.Options{HomeDir: home})
-	require.NoError(t, err, "New()")
-	defer func() {
-		require.NoError(t, engine.Close(context.Background()))
-	}()
+			home := t.TempDir()
+			configFile := filepath.Join(home, "config.yaml")
+			require.NoError(t, os.WriteFile(configFile, fmt.Appendf(nil, "experimental_connections: %t\n", tc.connectionsOn), 0o600))
+			engine, err := dagu.New(ctx, dagu.Options{HomeDir: home, ConfigFile: configFile})
+			require.NoError(t, err, "New()")
+			defer func() {
+				require.NoError(t, engine.Close(context.Background()))
+			}()
 
-	marker := filepath.Join(home, "executed.txt")
-	run, err := engine.RunYAML(ctx, []byte(fmt.Sprintf(`
+			marker := filepath.Join(home, "executed.txt")
+			run, err := engine.RunYAML(ctx, []byte(fmt.Sprintf(`
 name: embedded-connection
 steps:
   - name: first
@@ -144,10 +156,12 @@ steps:
     action: mcp.call
     with: {connection: missing, server: gmail, tool: search_threads}
 `, marker)))
-	require.NoError(t, err, "RunYAML()")
-	_, err = run.Wait(ctx)
-	require.ErrorContains(t, err, `connection not found: "missing"`, "Wait()")
-	require.NoFileExists(t, marker)
+			require.NoError(t, err, "RunYAML()")
+			_, err = run.Wait(ctx)
+			require.ErrorContains(t, err, tc.wantErr, "Wait()")
+			require.NoFileExists(t, marker)
+		})
+	}
 }
 
 // An embedded run reads the secret and profile default of the workspace its

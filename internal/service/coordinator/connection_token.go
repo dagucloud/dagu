@@ -82,6 +82,9 @@ func (cli *clientImpl) ResolveConnectionToken(ctx context.Context, owner service
 // worker holds declares, resolved in the DAG's workspace. The notification
 // connection, which belongs to no workspace, never resolves.
 func (h *Handler) ResolveConnectionToken(ctx context.Context, req *coordinatorv1.ResolveConnectionTokenRequest) (*coordinatorv1.ResolveConnectionTokenResponse, error) {
+	if !h.connectionsEnabled {
+		return nil, status.Errorf(codes.PermissionDenied, "connection %q: %v", req.GetConnection(), connection.ErrDisabled)
+	}
 	if h.connectionStore == nil || h.connectionTokens == nil {
 		return nil, status.Error(codes.Unavailable, "connection store is not configured")
 	}

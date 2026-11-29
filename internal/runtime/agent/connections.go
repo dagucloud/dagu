@@ -48,6 +48,23 @@ func NewStoreConnectionChecker(
 	return &storeConnectionChecker{open: open, locks: locks, onStatusChange: onStatusChange}
 }
 
+// NewDisabledConnectionChecker returns a checker that refuses every
+// connection a run declares, with connection.ErrDisabled.
+func NewDisabledConnectionChecker() ConnectionChecker {
+	return disabledConnectionChecker{}
+}
+
+type disabledConnectionChecker struct{}
+
+func (disabledConnectionChecker) CheckConnection(_ context.Context, _ string, ref ir.ConnectionRef) error {
+	return fmt.Errorf("connection %q: %w", ref.Name, connection.ErrDisabled)
+}
+
+// Connections returns nil: a run whose check fails starts no step.
+func (disabledConnectionChecker) Connections(string) runtime.Connections {
+	return nil
+}
+
 // storeConnectionChecker opens its store on first use, so a run whose DAG
 // declares no connection reads no connection file.
 type storeConnectionChecker struct {

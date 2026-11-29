@@ -62,8 +62,8 @@ func connections(t *testing.T) ([]string, connection.Store) {
 	return env, store
 }
 
-// newHome returns a new dagu home, the environment that points dagu at it,
-// and its connection store.
+// newHome returns a new dagu home, the environment that points dagu at it
+// with connections on, and its connection store.
 func newHome(t *testing.T) (string, []string, connection.Store) {
 	t.Helper()
 
@@ -71,7 +71,7 @@ func newHome(t *testing.T) (string, []string, connection.Store) {
 	cfg := &config.Config{Paths: config.PathsConfig{DataDir: filepath.Join(home, "data")}}
 	store, err := file.NewServerStores(cfg).ConnectionStore()
 	require.NoError(t, err)
-	return home, []string{"DAGU_HOME=" + home, "DAGU_DATA_DIR=" + cfg.Paths.DataDir}, store
+	return home, []string{"DAGU_HOME=" + home, "DAGU_DATA_DIR=" + cfg.Paths.DataDir, "DAGU_EXPERIMENTAL_CONNECTIONS=true"}, store
 }
 
 // A run whose connection check fails stops before its first step, and the
@@ -118,6 +118,22 @@ func dataDir(env []string) string {
 		}
 	}
 	return ""
+}
+
+// While experimental_connections is off, a run that declares a connection
+// stops before its first step, also when the connection would pass the
+// checks, and the error says connections are not enabled.
+func TestAdmissionWhileOff(t *testing.T) {
+	t.Parallel()
+
+	env, _ := connections(t)
+	// The later entry overrides the switch that newHome turns on.
+	env = append(env, "DAGU_EXPERIMENTAL_CONNECTIONS=false")
+	dagu := harness.NewRunner(t)
+	result := dagu.RunWithEnv(env, "start", "admitted.yaml")
+	result.ExpectNonZeroExitCode()
+	result.ExpectStderrContains(`connection "work-google": connections are not enabled`)
+	dagu.ExpectNoFile("executed.txt")
 }
 
 // A run whose connections pass the checks reaches its first step.

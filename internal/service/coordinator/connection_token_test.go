@@ -129,6 +129,7 @@ func newConnectionRun(t *testing.T) connectionRun {
 	handler := coordinator.NewHandler(coordinator.HandlerConfig{
 		ConnectionStore:     conns,
 		ConnectionTokens:    tokens,
+		ConnectionsEnabled:  true,
 		DAGRunRepository:    repo,
 		DAGRunLeaseStore:    leases,
 		StaleLeaseThreshold: time.Minute,
@@ -234,6 +235,22 @@ func TestResolveConnectionTokenNeedsAttention(t *testing.T) {
 	}
 }
 
+// While connections are off, the coordinator refuses every request, also
+// for a connection the run declares, with an error that says so.
+func TestResolveConnectionTokenDisabled(t *testing.T) {
+	t.Parallel()
+	run := newConnectionRun(t)
+	off := coordinator.NewHandler(coordinator.HandlerConfig{ConnectionStore: run.conns, ConnectionTokens: run.tokens})
+
+	for _, checkOnly := range []bool{true, false} {
+		_, err := off.ResolveConnectionToken(context.Background(), &coordinatorv1.ResolveConnectionTokenRequest{
+			WorkerId: "worker-1", AttemptKey: run.attemptKey, AttemptId: run.attemptID, Connection: "work", CheckOnly: checkOnly,
+		})
+		assert.Equal(t, codes.PermissionDenied, status.Code(err))
+		assert.ErrorContains(t, err, `connection "work": connections are not enabled`)
+	}
+}
+
 func TestResolveConnectionTokenDenied(t *testing.T) {
 	t.Parallel()
 	run := newConnectionRun(t)
@@ -257,12 +274,12 @@ func TestResolveConnectionTokenDenied(t *testing.T) {
 	assert.Equal(t, codes.PermissionDenied, status.Code(err))
 	assert.ErrorContains(t, err, "a child named by a reference cannot use connections on the worker that runs its parent")
 
-	_, err = coordinator.NewHandler(coordinator.HandlerConfig{}).ResolveConnectionToken(context.Background(),
+	_, err = coordinator.NewHandler(coordinator.HandlerConfig{ConnectionsEnabled: true}).ResolveConnectionToken(context.Background(),
 		&coordinatorv1.ResolveConnectionTokenRequest{Connection: "work"})
 	assert.Equal(t, codes.Unavailable, status.Code(err), "no connection store")
 
 	// FailedPrecondition is kept for a connection that needs reconnecting.
-	_, err = coordinator.NewHandler(coordinator.HandlerConfig{ConnectionStore: run.conns, ConnectionTokens: run.tokens}).ResolveConnectionToken(context.Background(),
+	_, err = coordinator.NewHandler(coordinator.HandlerConfig{ConnectionStore: run.conns, ConnectionTokens: run.tokens, ConnectionsEnabled: true}).ResolveConnectionToken(context.Background(),
 		&coordinatorv1.ResolveConnectionTokenRequest{WorkerId: "worker-1", AttemptKey: run.attemptKey, AttemptId: run.attemptID, Connection: "work"})
 	assert.Equal(t, codes.Internal, status.Code(err), "no lease store")
 }

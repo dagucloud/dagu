@@ -222,6 +222,7 @@ type Handler struct {
 	profileStore              profilepkg.Store                   // Runtime profiles for workers
 	connectionStore           connection.Store                   // Connections that runs on workers declare
 	connectionTokens          broker.Source                      // Access tokens of those connections
+	connectionsEnabled        bool                               // Whether experimental_connections is on
 	projectsEnabled           bool                               // Resolve secrets and profiles without workspace layers
 	nodeInventory             inventory.Store                    // Inventory nodes for runs on workers
 	trustedHostKeys           runctx.TrustedHostKeys             // Host keys trusted for inventory nodes
@@ -325,6 +326,9 @@ type HandlerConfig struct {
 	// ResolveConnectionToken returns Unavailable.
 	ConnectionStore  connection.Store
 	ConnectionTokens broker.Source
+	// ConnectionsEnabled answers connection tokens. While it is off,
+	// ResolveConnectionToken refuses every request with PermissionDenied.
+	ConnectionsEnabled bool
 
 	// ProjectsEnabled resolves secrets and runtime profiles in the
 	// project alone: the workspace a request names adds no layer.
@@ -431,6 +435,7 @@ func NewHandler(cfg HandlerConfig) *Handler {
 		profileStore:              cfg.ProfileStore,
 		connectionStore:           cfg.ConnectionStore,
 		connectionTokens:          cfg.ConnectionTokens,
+		connectionsEnabled:        cfg.ConnectionsEnabled,
 		projectsEnabled:           cfg.ProjectsEnabled,
 		nodeInventory:             cfg.NodeInventory,
 		trustedHostKeys:           cfg.TrustedHostKeys,

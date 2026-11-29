@@ -56,6 +56,9 @@ type Config struct {
 	// ProjectsEnabled turns projects on. It comes from the undocumented
 	// experimental_projects key and is off by default.
 	ProjectsEnabled bool
+	// ConnectionsEnabled turns connections on. It comes from the
+	// undocumented experimental_connections key and is off by default.
+	ConnectionsEnabled bool
 }
 
 // OpenCodeConfig configures the process-local managed OpenCode service.
