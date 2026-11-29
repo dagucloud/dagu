@@ -45,7 +45,7 @@ var configSchema = &jsonschema.Schema{
 		"connection": {
 			Type: "string",
 			Description: "Name of the connection whose token the request carries, only over HTTPS to its bound hosts. " +
-				"Cannot be combined with debug, skip_tls_verify, or an Authorization header.",
+				"Cannot be combined with debug, skip_tls_verify, or an Authorization or Host header.",
 		},
 		"status_exit_codes": {
 			Type: "object",

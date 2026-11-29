@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	nethttp "net/http"
+	neturl "net/url"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -108,6 +109,9 @@ func newHTTP(ctx context.Context, step ir.Step) (executor.Executor, error) {
 	if err := reqCfg.checkConnection(); err != nil {
 		return nil, err
 	}
+	if err := checkConnectionTarget(step); err != nil {
+		return nil, err
+	}
 
 	// Extract method and url from Commands field.
 	// Prefer CmdWithArgs (fully expanded) over Command/Args (not expanded)
@@ -164,31 +168,12 @@ func newHTTP(ctx context.Context, step ir.Step) (executor.Executor, error) {
 			InsecureSkipVerify: true, // nolint:gosec
 		})
 	}
-	req := client.R().SetContext(ctx)
-	if len(reqCfg.Headers) > 0 {
-		req = req.SetHeaders(reqCfg.Headers)
-	}
-	if len(reqCfg.Query) > 0 {
-		req = req.SetQueryParams(reqCfg.Query)
-	}
-	if len(reqCfg.Form) > 0 {
-		req = req.SetMultipartFormData(reqCfg.Form)
-	}
-	if len(reqCfg.Files) > 0 {
-		req = req.SetFiles(reqCfg.Files)
-	}
-	if len(reqCfg.Form) == 0 && len(reqCfg.Files) == 0 {
-		req = req.SetBody([]byte(reqCfg.Body))
-	}
-	if reqCfg.Output != "" {
-		req = req.SetDoNotParseResponse(true)
-	}
 
 	return &http{
 		stdout:    os.Stdout,
 		stderr:    os.Stderr,
 		client:    client,
-		req:       req,
+		req:       newRequest(ctx, client, &reqCfg),
 		reqCancel: cancel,
 		method:    method,
 		url:       url,
@@ -196,6 +181,32 @@ func newHTTP(ctx context.Context, step ir.Step) (executor.Executor, error) {
 		// A failure exits 1 unless status_exit_codes maps the response status.
 		exitCode: 1,
 	}, nil
+}
+
+// newRequest builds the request that cfg describes on client. Multipart
+// fields are read as the request is sent, so a request sent again is built
+// anew.
+func newRequest(ctx context.Context, client *resty.Client, cfg *httpConfig) *resty.Request {
+	req := client.R().SetContext(ctx)
+	if len(cfg.Headers) > 0 {
+		req = req.SetHeaders(cfg.Headers)
+	}
+	if len(cfg.Query) > 0 {
+		req = req.SetQueryParams(cfg.Query)
+	}
+	if len(cfg.Form) > 0 {
+		req = req.SetMultipartFormData(cfg.Form)
+	}
+	if len(cfg.Files) > 0 {
+		req = req.SetFiles(cfg.Files)
+	}
+	if len(cfg.Form) == 0 && len(cfg.Files) == 0 {
+		req = req.SetBody([]byte(cfg.Body))
+	}
+	if cfg.Output != "" {
+		req = req.SetDoNotParseResponse(true)
+	}
+	return req
 }
 
 func (e *http) SetStdout(out io.Writer) {
@@ -390,8 +401,8 @@ func (e *http) send(ctx context.Context) (*resty.Response, error) {
 	e.client.SetTransport(auth)
 	e.client.SetRedirectPolicy(resty.FlexibleRedirectPolicy(maxRedirects), resty.RedirectPolicyFunc(auth.checkRedirect))
 	rsp, err := e.req.Execute(method, e.url)
-	if err != nil || rsp.StatusCode() != nethttp.StatusUnauthorized {
-		return rsp, err
+	if err != nil || !refusedAtFirstHop(rsp) {
+		return rsp, originOnly(err)
 	}
 	if body := rsp.RawBody(); body != nil {
 		_ = body.Close()
@@ -399,7 +410,29 @@ func (e *http) send(ctx context.Context) (*resty.Response, error) {
 	if err := auth.renew(ctx); err != nil {
 		return nil, fmt.Errorf("http.request: %w", err)
 	}
-	return e.req.Execute(method, e.url)
+	rsp, err = newRequest(e.req.Context(), e.client, e.cfg).Execute(method, e.url)
+	return rsp, originOnly(err)
+}
+
+// refusedAtFirstHop reports whether rsp is a 401 to the request as it was
+// first sent. A 401 to a redirect's request, whose method or URL changed,
+// answers a request the server already processed, so it is not resent.
+func refusedAtFirstHop(rsp *resty.Response) bool {
+	if rsp.StatusCode() != nethttp.StatusUnauthorized || rsp.RawResponse == nil || rsp.Request.RawRequest == nil {
+		return false
+	}
+	first, last := rsp.Request.RawRequest, rsp.RawResponse.Request
+	return last == nil || (last.Method == first.Method && last.URL.String() == first.URL.String())
+}
+
+// originOnly cuts the URL that err names to its scheme and host, since a
+// redirect's target, such as a pre-signed link, can grant access by itself.
+func originOnly(err error) error {
+	var uerr *neturl.Error
+	if errors.As(err, &uerr) {
+		uerr.URL = origin(uerr.URL)
+	}
+	return err
 }
 
 // succeeded reports whether rsp has a 2xx status or one that status_exit_codes

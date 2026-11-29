@@ -38,6 +38,9 @@ func validateStep(step ir.Step) error {
 	if step.ExecutorConfig.Type != executorType || stepConnection(step) == "" {
 		return nil
 	}
+	if err := checkConnectionTarget(step); err != nil {
+		return err
+	}
 	// Only the fields the check reads are decoded, so a reference in
 	// another field, which resolves at run time, hides no conflict.
 	fields := make(map[string]any, len(connectionFields))
@@ -54,10 +57,21 @@ func validateStep(step ir.Step) error {
 	return cfg.checkConnection()
 }
 
+// checkConnectionTarget rejects a step with a connection whose URL comes
+// from command or args, since a run checks only with.url before its first
+// step.
+func checkConnectionTarget(step ir.Step) error {
+	if stepConnection(step) != "" && (len(step.Commands) > 0 || step.Command != "" || len(step.Args) > 0) {
+		return errors.New("http.request: with.connection takes its URL from with.url, not from command or args")
+	}
+	return nil
+}
+
 // checkConnection rejects a config that would expose the token of its
-// connection or replace it: debug output shows request headers, a skipped
-// certificate check lets any server receive the token, and an
-// Authorization header takes the token's place.
+// connection or send it elsewhere: debug output shows request headers, a
+// skipped certificate check lets any server receive the token, an
+// Authorization header takes the token's place, and a Host header sends the
+// request to another virtual host than the URL's.
 func (c *httpConfig) checkConnection() error {
 	if c.Connection == "" {
 		return nil
@@ -71,6 +85,9 @@ func (c *httpConfig) checkConnection() error {
 	for name := range c.Headers {
 		if strings.EqualFold(name, "Authorization") {
 			return errors.New("http.request: with.headers must not set Authorization with with.connection")
+		}
+		if strings.EqualFold(name, "Host") {
+			return errors.New("http.request: with.headers must not set Host with with.connection")
 		}
 	}
 	return nil
@@ -107,6 +124,11 @@ func newConnectionAuth(ctx context.Context, name, target string, base nethttp.Ro
 	if err != nil {
 		return nil, connectionError(name, err)
 	}
+	// A Microsoft connection has a token per resource, which its service
+	// presets select; a step asks for the only one.
+	if conn.Provider == connection.ProviderMicrosoft {
+		return nil, fmt.Errorf("connection %q: http.request cannot use a Microsoft connection yet", name)
+	}
 	u, err := url.Parse(target)
 	if err != nil || !conn.BindsURL(u) {
 		return nil, fmt.Errorf("connection %q: the token is sent only over HTTPS to the connection's bound hosts, and %s is not one", name, origin(target))
@@ -131,7 +153,9 @@ func (a *connectionAuth) keep(token string) {
 }
 
 func (a *connectionAuth) RoundTrip(req *nethttp.Request) (*nethttp.Response, error) {
-	if !a.conn.BindsURL(req.URL) {
+	// A Host that differs from the URL's would route the token to another
+	// virtual host behind the bound address.
+	if !a.conn.BindsURL(req.URL) || (req.Host != "" && !strings.EqualFold(req.Host, req.URL.Host)) {
 		return nil, fmt.Errorf("refused to send connection %q's token to %s://%s, which is not HTTPS on a bound host", a.conn.Name, req.URL.Scheme, req.URL.Host)
 	}
 	a.mu.Lock()

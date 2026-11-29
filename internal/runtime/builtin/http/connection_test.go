@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -79,10 +80,15 @@ func newAPIServer(t *testing.T, handler nethttp.HandlerFunc) *apiServer {
 	return s
 }
 
-// source returns a token source whose connection is bound to the server.
-func (s *apiServer) source() *tokenSource {
-	u, _ := url.Parse(s.srv.URL)
-	return &tokenSource{conn: &connection.Connection{Name: "work", Provider: connection.ProviderOAuth2, BoundHosts: []string{u.Host}}}
+// source returns a token source whose connection is bound to the server
+// and to also.
+func (s *apiServer) source(also ...*apiServer) *tokenSource {
+	var hosts []string
+	for _, srv := range append([]*apiServer{s}, also...) {
+		u, _ := url.Parse(srv.srv.URL)
+		hosts = append(hosts, u.Host)
+	}
+	return &tokenSource{conn: &connection.Connection{Name: "work", Provider: connection.ProviderOAuth2, BoundHosts: hosts}}
 }
 
 func (s *apiServer) authorizations() []string {
@@ -91,15 +97,18 @@ func (s *apiServer) authorizations() []string {
 	return slices.Clone(s.auth)
 }
 
-// runConnected sends a GET of target through source's connection, trusting
-// srv's certificate, with the step's masker recording what it is given.
-func runConnected(t *testing.T, srv *apiServer, source *tokenSource, target string) (string, []string, error) {
+// get is the with block of a GET of target through the connection.
+func get(target string) map[string]any {
+	return map[string]any{"connection": "work", "method": "GET", "url": target}
+}
+
+// runConnected runs a step with the with block cfg through source's
+// connection, trusting srv's certificate, with the step's masker recording
+// what it is given.
+func runConnected(t *testing.T, srv *apiServer, source *tokenSource, cfg map[string]any) (string, []string, error) {
 	t.Helper()
 	ctx := daguruntime.NewContext(t.Context(), &ir.DAG{Name: "http-test"}, "run-1", "", daguruntime.WithConnections(source))
-	exec, err := newHTTP(ctx, ir.Step{ExecutorConfig: ir.ExecutorConfig{
-		Type:   executorType,
-		Config: map[string]any{"connection": "work", "method": "GET", "url": target},
-	}})
+	exec, err := newHTTP(ctx, ir.Step{ExecutorConfig: ir.ExecutorConfig{Type: executorType, Config: cfg}})
 	require.NoError(t, err)
 	e := exec.(*http)
 	roots := srv.srv.Client().Transport.(*nethttp.Transport).TLSClientConfig.RootCAs
@@ -138,7 +147,7 @@ func TestConnectionRequest(t *testing.T) {
 			})
 			source := srv.source()
 
-			out, masked, err := runConnected(t, srv, source, srv.srv.URL+"/v1/items")
+			out, masked, err := runConnected(t, srv, source, get(srv.srv.URL+"/v1/items"))
 			assert.Equal(t, tt.wantAuth, srv.authorizations())
 			assert.Equal(t, tt.wantAuth[len(tt.wantAuth)-1], "Bearer "+masked[len(masked)-1])
 			if tt.wantErr {
@@ -152,6 +161,51 @@ func TestConnectionRequest(t *testing.T) {
 	}
 }
 
+// The request sent again after a 401 carries the form fields the first one
+// did.
+func TestConnectionResendForm(t *testing.T) {
+	t.Parallel()
+	var mu sync.Mutex
+	var got []string
+	srv := newAPIServer(t, func(w nethttp.ResponseWriter, r *nethttp.Request) {
+		mu.Lock()
+		got = append(got, r.FormValue("description"))
+		mu.Unlock()
+		if r.Header.Get("Authorization") == "Bearer at-1" {
+			w.WriteHeader(nethttp.StatusUnauthorized)
+		}
+	})
+	cfg := map[string]any{"connection": "work", "method": "POST", "url": srv.srv.URL + "/v1/uploads", "form": map[string]any{"description": "nightly"}}
+
+	_, _, err := runConnected(t, srv, srv.source(), cfg)
+	require.NoError(t, err)
+	mu.Lock()
+	defer mu.Unlock()
+	assert.Equal(t, []string{"nightly", "nightly"}, got)
+}
+
+// A 401 that answers a redirect's request is not resent: the server took
+// the first request already, as a POST that a 303 turns into a GET.
+func TestConnectionRefusedAfterRedirect(t *testing.T) {
+	t.Parallel()
+	var posts atomic.Int32
+	srv := newAPIServer(t, func(w nethttp.ResponseWriter, r *nethttp.Request) {
+		if r.Method == nethttp.MethodPost {
+			posts.Add(1)
+			nethttp.Redirect(w, r, "/v1/messages/1", nethttp.StatusSeeOther)
+			return
+		}
+		w.WriteHeader(nethttp.StatusUnauthorized)
+	})
+	source := srv.source()
+	cfg := map[string]any{"connection": "work", "method": "POST", "url": srv.srv.URL + "/v1/messages", "body": "hi"}
+
+	_, _, err := runConnected(t, srv, source, cfg)
+	require.ErrorIs(t, err, errHTTPStatusCode)
+	assert.EqualValues(t, 1, posts.Load())
+	assert.Empty(t, source.reports())
+}
+
 // The token goes only over HTTPS to a bound host. Any other target fails
 // before a request is sent.
 func TestConnectionUnboundTarget(t *testing.T) {
@@ -163,14 +217,29 @@ func TestConnectionUnboundTarget(t *testing.T) {
 		"OtherHost": "https://localhost:" + u.Port() + "/v1/items",
 	} {
 		t.Run(name, func(t *testing.T) {
-			_, _, err := runConnected(t, srv, srv.source(), target)
+			_, _, err := runConnected(t, srv, srv.source(), get(target))
 			require.ErrorContains(t, err, "the token is sent only over HTTPS to the connection's bound hosts")
 		})
 	}
 	assert.Empty(t, srv.authorizations())
 }
 
-// A redirect is followed only to HTTPS on the same host and port.
+// A Microsoft connection, whose token depends on the resource, fails with
+// a message saying so.
+func TestConnectionMicrosoft(t *testing.T) {
+	t.Parallel()
+	srv := newAPIServer(t, func(w nethttp.ResponseWriter, _ *nethttp.Request) { _, _ = w.Write([]byte("ok")) })
+	source := srv.source()
+	source.conn.Provider = connection.ProviderMicrosoft
+
+	_, _, err := runConnected(t, srv, source, get(srv.srv.URL+"/v1/items"))
+	require.ErrorContains(t, err, "cannot use a Microsoft connection yet")
+	assert.Empty(t, srv.authorizations())
+}
+
+// A redirect is followed only to HTTPS on the same host and port, also
+// when the connection binds the target. A refused target's path and query,
+// which may sign a link, stay out of the error.
 func TestConnectionRedirect(t *testing.T) {
 	t.Parallel()
 	other := newAPIServer(t, func(w nethttp.ResponseWriter, _ *nethttp.Request) { _, _ = w.Write([]byte("other")) })
@@ -179,33 +248,43 @@ func TestConnectionRedirect(t *testing.T) {
 		case "/same":
 			nethttp.Redirect(w, r, "/done", nethttp.StatusFound)
 		case "/other":
-			nethttp.Redirect(w, r, other.srv.URL+"/done", nethttp.StatusFound)
+			nethttp.Redirect(w, r, other.srv.URL+"/obj?X-Signature=signed", nethttp.StatusFound)
+		case "/plain":
+			nethttp.Redirect(w, r, "http://"+r.Host+"/done", nethttp.StatusFound)
 		default:
 			_, _ = w.Write([]byte("done"))
 		}
 	})
+	source := srv.source(other)
 
-	out, _, err := runConnected(t, srv, srv.source(), srv.srv.URL+"/same")
+	out, _, err := runConnected(t, srv, source, get(srv.srv.URL+"/same"))
 	require.NoError(t, err)
 	assert.Contains(t, out, "done")
 
-	_, _, err = runConnected(t, srv, srv.source(), srv.srv.URL+"/other")
-	require.ErrorContains(t, err, "follows a redirect only to HTTPS on the same host and port")
+	for _, path := range []string{"/other", "/plain"} {
+		_, _, err = runConnected(t, srv, source, get(srv.srv.URL+path))
+		require.ErrorContains(t, err, "follows a redirect only to HTTPS on the same host and port")
+		assert.NotContains(t, err.Error(), "X-Signature")
+	}
 	assert.Empty(t, other.authorizations())
 }
 
-// A field that would expose or replace the connection's token fails when
-// the DAG loads.
+// A field that would expose the connection's token, replace it, or send it
+// elsewhere fails when the DAG loads.
 func TestConnectionConflicts(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
 		name    string
 		with    map[string]any
+		command string
 		wantErr string
 	}{
 		{name: "Debug", with: map[string]any{"debug": true}, wantErr: "with.debug cannot be combined with with.connection"},
 		{name: "SkipTLSVerify", with: map[string]any{"skip_tls_verify": true}, wantErr: "with.skip_tls_verify cannot be combined"},
 		{name: "Authorization", with: map[string]any{"headers": map[string]any{"authorization": "Bearer x"}}, wantErr: "must not set Authorization"},
+		{name: "Host", with: map[string]any{"headers": map[string]any{"Host": "other.example.com"}}, wantErr: "must not set Host"},
+		// Admission checks with.url only, so a URL may not come from command.
+		{name: "Command", command: "GET", wantErr: "takes its URL from with.url, not from command or args"},
 		// A reference in another field resolves at run time.
 		{name: "ReferenceElsewhere", with: map[string]any{"debug": true, "timeout": "${T}"}, wantErr: "with.debug cannot be combined"},
 		{name: "Allowed", with: map[string]any{"headers": map[string]any{"Accept": "application/json"}}},
@@ -213,11 +292,12 @@ func TestConnectionConflicts(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			cfg := map[string]any{"connection": "work", "method": "GET", "url": "https://api.example.com"}
+			cfg := get("https://api.example.com")
 			for k, v := range tt.with {
 				cfg[k] = v
 			}
-			err := validateStep(ir.Step{ExecutorConfig: ir.ExecutorConfig{Type: executorType, Config: cfg}})
+			step := ir.Step{Command: tt.command, ExecutorConfig: ir.ExecutorConfig{Type: executorType, Config: cfg}}
+			err := validateStep(step)
 			if tt.wantErr == "" {
 				assert.NoError(t, err)
 				return

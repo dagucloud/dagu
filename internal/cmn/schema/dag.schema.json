@@ -4296,7 +4296,7 @@
         "connection": {
           "type": "string",
           "minLength": 1,
-          "description": "Name of the connection whose token the request carries, only over HTTPS to the connection's bound hosts. A literal name. Cannot be combined with debug: true, skip_tls_verify: true, or an Authorization header."
+          "description": "Name of the connection whose token the request carries, only over HTTPS to the connection's bound hosts. A literal name. Cannot be combined with debug: true, skip_tls_verify: true, an Authorization or Host header, or a command URL."
         },
         "url": {
           "type": "string",
