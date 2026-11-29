@@ -275,6 +275,7 @@ var remoteNodeOperationAccess = map[string]remoteNodeAccess{
 	"DeleteConnection": remoteNodeAccessDenied,
 
 	"ListConnectionProviders":         remoteNodeAccessDenied,
+	"ListConnectionTemplates":         remoteNodeAccessDenied,
 	"StartConnectionAuthorization":    remoteNodeAccessDenied,
 	"GetConnectionAuthorization":      remoteNodeAccessDenied,
 	"CancelConnectionAuthorization":   remoteNodeAccessDenied,

@@ -149,6 +149,21 @@ func (r *Reader) Catalog(ctx context.Context, conn *connection.Connection, servi
 	}
 }
 
+// Stored returns the catalog of service for conn as last saved, whatever
+// its age, and never lists the server. It fails with
+// connection.ErrCatalogNotFound when none was saved. service is as for
+// Catalog.
+func (r *Reader) Stored(ctx context.Context, conn *connection.Connection, service string) (*connection.Catalog, error) {
+	if conn == nil {
+		return nil, connection.ErrNotFound
+	}
+	t, err := resolve(conn, service)
+	if err != nil {
+		return nil, err
+	}
+	return r.store.Catalog(ctx, conn, t.service)
+}
+
 // Probe lists service for conn with lister, whatever the stored catalog's
 // age, and saves the result, as a check after consent does with tokens
 // that are not live yet. It waits while another listing holds the

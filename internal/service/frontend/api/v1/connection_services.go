@@ -18,6 +18,10 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/connection/toolcatalog"
 )
 
+// errNotListedYet reports a service whose tools no listing has saved, such
+// as one whose sign-in has not finished.
+var errNotListedYet = errors.New("the tools were not listed yet; the connection page and dagu connection tools list them")
+
 // ListConnectionProviders lists the providers that the server connects and
 // the redirect modes it offers.
 func (a *API) ListConnectionProviders(ctx context.Context, _ api.ListConnectionProvidersRequestObject) (api.ListConnectionProvidersResponseObject, error) {
@@ -38,6 +42,45 @@ func (a *API) ListConnectionProviders(ctx context.Context, _ api.ListConnectionP
 	}
 	if resp.Providers == nil {
 		resp.Providers = []api.ConnectionProvider{}
+	}
+	return resp, nil
+}
+
+// ListConnectionTemplates lists the starter DAGs, each naming the requested
+// connection.
+func (a *API) ListConnectionTemplates(_ context.Context, request api.ListConnectionTemplatesRequestObject) (api.ListConnectionTemplatesResponseObject, error) {
+	templates := connection.Templates()
+	resp := api.ListConnectionTemplates200JSONResponse{Templates: make([]api.ConnectionTemplate, 0, len(templates))}
+	for _, tmpl := range templates {
+		spec, err := tmpl.Spec(request.Params.Connection)
+		if err != nil {
+			return nil, badConnectionRequest(err.Error())
+		}
+		resp.Templates = append(resp.Templates, api.ConnectionTemplate{Id: tmpl.ID, Description: tmpl.Description, Spec: spec})
+	}
+	return resp, nil
+}
+
+// StoredConnectionTools returns the tools that each MCP service of the
+// named connection listed when its catalog was last saved, without
+// listing any server. A service without a saved catalog has an error and
+// no tools. It needs developer or above in the connection's workspace.
+func (a *API) StoredConnectionTools(ctx context.Context, name string, workspace *string) ([]api.ConnectionToolServer, error) {
+	if a.connectionStore == nil || a.toolCatalog == nil {
+		return nil, errConnectionsUnavailable
+	}
+	conn, err := a.getConnection(ctx, name, workspace, auth.Role.CanWrite)
+	if err != nil {
+		return nil, err
+	}
+	servers := mcpServers(conn)
+	resp := make([]api.ConnectionToolServer, len(servers))
+	for i, server := range servers {
+		catalog, err := a.toolCatalog.Stored(ctx, conn, server)
+		if errors.Is(err, connection.ErrCatalogNotFound) {
+			err = errNotListedYet
+		}
+		resp[i] = toConnectionToolServer(server, catalog, err)
 	}
 	return resp, nil
 }

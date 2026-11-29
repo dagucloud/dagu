@@ -14988,6 +14988,31 @@ paths:
         default:
           $ref: "#/components/responses/ConnectionError"
 
+  /connection-templates:
+    get:
+      summary: "List starter DAGs"
+      description: "Lists the starter DAGs, which work with a connection of any provider, each naming the given connection. The DAGs carry no workspace label. A connection name that breaks the name rule is refused with 400. Needs a signed-in user."
+      operationId: "listConnectionTemplates"
+      tags:
+        - "connections"
+      parameters:
+        - $ref: "#/components/parameters/RemoteNode"
+        - name: connection
+          in: query
+          required: true
+          description: "The connection name each DAG names."
+          schema:
+            type: string
+      responses:
+        "200":
+          description: "Starter DAGs"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ConnectionTemplateListResponse"
+        default:
+          $ref: "#/components/responses/ConnectionError"
+
   /connections/{name}/authorization:
     parameters:
       - $ref: "#/components/parameters/ConnectionName"
@@ -25978,6 +26003,32 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/ConnectionProvider"
+
+    ConnectionTemplate:
+      type: object
+      required:
+        - id
+        - description
+        - spec
+      properties:
+        id:
+          type: string
+          description: "Identifies the template, such as mcp-call."
+        description:
+          type: string
+        spec:
+          type: string
+          description: "The DAG's YAML, naming the requested connection."
+
+    ConnectionTemplateListResponse:
+      type: object
+      required:
+        - templates
+      properties:
+        templates:
+          type: array
+          items:
+            $ref: "#/components/schemas/ConnectionTemplate"
 
     StartConnectionAuthorizationRequest:
       type: object
