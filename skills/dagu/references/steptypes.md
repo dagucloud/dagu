@@ -59,7 +59,7 @@ steps:
 
 - Use string-form `output: VAR_NAME` only for small stdout values. Large reports, JSON dumps, Markdown summaries, and logs belong in `stdout.artifact` / `stderr.artifact`.
 
-A script or CLI that takes a bearer token can get a connection's access token (an OAuth sign-in such as a Google Workspace account) from the `connection` secret provider:
+Connections are experimental and off by default: they need `experimental_connections: true` in the Dagu configuration. While they are off, a run that declares a connection fails before its first step. A script or CLI that takes a bearer token can get a connection's access token (an OAuth sign-in such as a Google Workspace account) from the `connection` secret provider:
 
 ```yaml
 labels:
@@ -649,7 +649,7 @@ Image, audio, and blob resource data is base64 in the output by default. With `s
 
 Put credentials in `headers`, never in the URL. Values of headers and URL query parameters whose name contains `auth`, `key`, `token`, `secret`, `cookie`, or `password` are masked in the output. Redirects are not followed.
 
-A connection (an OAuth sign-in such as a Google Workspace account, set up by an admin or manager through the REST API) takes the place of `url` and the `Authorization` header. `server` names the connection's service, such as `gmail`, whose MCP server the call uses; `url` is still allowed, but only on the connection's bound hosts over HTTPS. Both names are literals, and the run checks them before its first step. Dagu sends the token, refreshes it once when the server refuses it, and masks it in the step's logs and output. `headers` may not set `Authorization` beside `connection`.
+A connection (an OAuth sign-in such as a Google Workspace account, set up by an admin or manager through the REST API) takes the place of `url` and the `Authorization` header. Connections are experimental and off by default: they need `experimental_connections: true` in the Dagu configuration. While they are off, a run that declares a connection fails before its first step. `server` names the connection's service, such as `gmail`, whose MCP server the call uses; `url` is still allowed, but only on the connection's bound hosts over HTTPS. Both names are literals, and the run checks them before its first step. Dagu sends the token, refreshes it once when the server refuses it, and masks it in the step's logs and output. `headers` may not set `Authorization` beside `connection`.
 
 ```yaml
 labels:
