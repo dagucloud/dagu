@@ -173,7 +173,7 @@ func (s *WorkerCertificateStore) List(ctx context.Context) ([]persis.WorkerCerti
 	if err != nil {
 		return nil, fmt.Errorf("worker certificate store: list: %w", err)
 	}
-	removals, err := s.listRemoved(ctx)
+	removals, err := s.listRemoved(ctx, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -206,8 +206,8 @@ func (s *WorkerCertificateStore) List(ctx context.Context) ([]persis.WorkerCerti
 	return certs, nil
 }
 
-func (s *WorkerCertificateStore) ListRemovals(ctx context.Context) ([]persis.WorkerCertificateRemoval, error) {
-	removed, err := s.listRemoved(ctx)
+func (s *WorkerCertificateStore) ListRemovals(ctx context.Context, skip func(id string) bool) ([]persis.WorkerCertificateRemoval, error) {
+	removed, err := s.listRemoved(ctx, skip)
 	if err != nil {
 		return nil, err
 	}
@@ -227,9 +227,14 @@ func (s *WorkerCertificateStore) ListRemovals(ctx context.Context) ([]persis.Wor
 }
 
 // listRemoved returns the certificates that have a removal record, as
-// their removal records hold them. It fails when one cannot be read.
-func (s *WorkerCertificateStore) listRemoved(ctx context.Context) ([]persis.WorkerCertificate, error) {
-	recs, err := listAllStrict(ctx, s.col, persis.ListQuery{Prefix: workerCertificateRemovalPrefix})
+// their removal records hold them, leaving out unread those whose ID skip
+// reports. It fails when one it reads cannot be read.
+func (s *WorkerCertificateStore) listRemoved(ctx context.Context, skip func(id string) bool) ([]persis.WorkerCertificate, error) {
+	var skipRecord func(string) bool
+	if skip != nil {
+		skipRecord = func(recID string) bool { return skip(strings.TrimPrefix(recID, workerCertificateRemovalPrefix)) }
+	}
+	recs, err := listAllStrictExcept(ctx, s.col, persis.ListQuery{Prefix: workerCertificateRemovalPrefix}, skipRecord)
 	if err != nil {
 		return nil, fmt.Errorf("worker certificate store: list removals: %w", err)
 	}
@@ -647,7 +652,7 @@ func (s *WorkerCertificateStore) Prune(ctx context.Context, now time.Time) (int,
 	}
 	// A removal written after this read holds the whole certificate, so a
 	// certificate record pruned under it loses nothing.
-	removals, err := s.listRemoved(ctx)
+	removals, err := s.listRemoved(ctx, nil)
 	if err != nil {
 		return 0, err
 	}

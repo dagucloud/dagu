@@ -483,7 +483,7 @@ func TestRemoveStaleIDOfConnectedCertificate(t *testing.T) {
 	resp := f.remove(t, first)
 	assert.Equal(t, coordinatorv1.WorkerRemovalState_WORKER_REMOVAL_STATE_REMOVING, resp.State)
 	assert.Equal(t, persis.WorkerCertificateRemoving, f.state(t, first))
-	removals, err := f.certs.ListRemovals(t.Context())
+	removals, err := f.certs.ListRemovals(t.Context(), nil)
 	require.NoError(t, err)
 	require.Len(t, removals, 1)
 	assert.Equal(t, restarted.id, removals[0].WorkerID)
@@ -745,6 +745,31 @@ func TestRemovalOnAnotherCoordinator(t *testing.T) {
 	assert.Equal(t, codes.Unauthenticated, status.Code(other.removals.refusal(w.certID)))
 }
 
+// A reread reads no removal that the coordinator already holds as revoked,
+// since a revoked certificate stays revoked, so its cost does not grow with
+// past removals. An unreadable revoked record shows that it is not read:
+// the reread still applies a removal made elsewhere and keeps refusing the
+// revoked certificate.
+func TestRereadSkipsRevokedRemovals(t *testing.T) {
+	f := newRemovalFixture(t)
+	revoked := f.enroll(t, "worker-a")
+	f.remove(t, revoked)
+	require.Equal(t, persis.WorkerCertificateRevoked, f.state(t, revoked))
+	other := f.coordinator(t)
+	removing := f.enroll(t, "worker-b")
+	f.heartbeat(t, f.h, removing, "run-1")
+	f.remove(t, removing)
+	require.NoError(t, f.certRecords.Put(t.Context(), &persis.Record{
+		ID: "removals/" + revoked.certID, Data: []byte(`{"state":"unknown"}`),
+	}))
+
+	require.True(t, other.loadRemovals(t.Context()))
+	removal, ok := other.removals.get(removing.certID)
+	require.True(t, ok)
+	assert.Equal(t, persis.WorkerCertificateRemoving, removal.State)
+	assert.Equal(t, codes.Unauthenticated, status.Code(other.removals.refusal(revoked.certID)))
+}
+
 // A worker that restarted with a new worker ID on the same certificate,
 // before the record took the new ID, holds a run when it is removed with
 // finish. Its certificate stays removing while it holds the run, also when
@@ -785,7 +810,7 @@ type failingRemovals struct {
 	persis.WorkerCertificateStore
 }
 
-func (failingRemovals) ListRemovals(context.Context) ([]persis.WorkerCertificateRemoval, error) {
+func (failingRemovals) ListRemovals(context.Context, func(string) bool) ([]persis.WorkerCertificateRemoval, error) {
 	return nil, errors.New("unreadable removal record")
 }
 
@@ -941,12 +966,12 @@ type secondRemovalsFail struct {
 	reads int
 }
 
-func (s *secondRemovalsFail) ListRemovals(ctx context.Context) ([]persis.WorkerCertificateRemoval, error) {
+func (s *secondRemovalsFail) ListRemovals(ctx context.Context, skip func(string) bool) ([]persis.WorkerCertificateRemoval, error) {
 	s.reads++
 	if s.reads == 2 {
 		return nil, errors.New("unreadable removal record")
 	}
-	return s.WorkerCertificateStore.ListRemovals(ctx)
+	return s.WorkerCertificateStore.ListRemovals(ctx, skip)
 }
 
 // Enroll refuses when it cannot check the key again after recording the

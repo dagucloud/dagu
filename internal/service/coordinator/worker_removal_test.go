@@ -380,7 +380,7 @@ func TestRemoveWorkerNamesHolderAfterRename(t *testing.T) {
 	resp, err := server.removeCertificate(t, cert.Subject.CommonName)
 	require.NoError(t, err)
 	assert.Equal(t, coordinatorv1.WorkerRemovalState_WORKER_REMOVAL_STATE_REMOVING, resp.State)
-	removals, err := server.shared.certs.ListRemovals(t.Context())
+	removals, err := server.shared.certs.ListRemovals(t.Context(), nil)
 	require.NoError(t, err)
 	require.Len(t, removals, 1)
 	assert.Equal(t, removals[0].WorkerID, resp.WorkerId)
