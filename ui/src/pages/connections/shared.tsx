@@ -200,7 +200,7 @@ export function SignInEnds({
     .fromNow()
     .replace(/(\d)\s+(?=[\u4e00-\u9fff])/g, '$1');
   const text = bare
-    ? `(${when})`
+    ? ts('({when})', { when })
     : left > 0
       ? ts('Sign-in ends {when}', { when })
       : ts('Sign-in ended {when}', { when });

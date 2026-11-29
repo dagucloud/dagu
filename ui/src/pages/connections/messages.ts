@@ -158,6 +158,7 @@ export const connectionMessages = defineMessages({
     'Register app': 'Register app',
     'Sign-in ends {when}': 'Sign-in ends {when}',
     'Sign-in ended {when}': 'Sign-in ended {when}',
+    '({when})': '({when})',
   },
   'zh-CN': {
     'Accounts that DAGs in this workspace use by name. Dagu keeps and refreshes their tokens.':
@@ -308,6 +309,7 @@ export const connectionMessages = defineMessages({
     'Register app': '注册应用',
     'Sign-in ends {when}': '登录到期：{when}',
     'Sign-in ended {when}': '登录已到期：{when}',
+    '({when})': '（{when}）',
   },
   ja: {
     'Accounts that DAGs in this workspace use by name. Dagu keeps and refreshes their tokens.':
@@ -464,6 +466,7 @@ export const connectionMessages = defineMessages({
     'Register app': 'アプリを登録',
     'Sign-in ends {when}': 'サインインの期限: {when}',
     'Sign-in ended {when}': 'サインインの期限切れ: {when}',
+    '({when})': '（{when}）',
   },
   de: {
     'Accounts that DAGs in this workspace use by name. Dagu keeps and refreshes their tokens.':
@@ -623,6 +626,7 @@ export const connectionMessages = defineMessages({
     'Register app': 'App registrieren',
     'Sign-in ends {when}': 'Anmeldung endet {when}',
     'Sign-in ended {when}': 'Anmeldung endete {when}',
+    '({when})': '({when})',
   },
   fr: {
     'Accounts that DAGs in this workspace use by name. Dagu keeps and refreshes their tokens.':
@@ -780,5 +784,6 @@ export const connectionMessages = defineMessages({
     'Register app': 'Enregistrer l’application',
     'Sign-in ends {when}': 'L’accès expire {when}',
     'Sign-in ended {when}': 'L’accès a expiré {when}',
+    '({when})': '({when})',
   },
 });
