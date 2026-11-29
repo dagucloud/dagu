@@ -26,7 +26,8 @@ call of
 [REST API](#rest-api), the
 [Coordinator Side](#coordinator-side) of enrollment with the
 [Worker Certificate](#worker-certificate) and its record,
-[Renewal](#renewal), the coordinator side of [Revocation](#revocation) and
+[Renewal](#renewal), [Runs of a Certificate](#runs-of-a-certificate), the
+coordinator side of [Revocation](#revocation) and
 [Removal](#removal), the
 [Worker Side](#worker-side) of enrollment, the
 [Worker Files](#worker-files), the [Worker Start](#worker-start), the
@@ -675,6 +676,20 @@ retry as a new certificate.
   exception, as its invite admits it.
 - A worker certificate with no expiry date, as builds before this rule
   issued, is accepted as before and is never renewed.
+
+#### Runs of a Certificate
+
+- A call about a run acts for the run only with the worker certificate
+  that accepted it: a status report, a run heartbeat, a log or artifact
+  stream, and a request for a secret, connection token, node, or runtime
+  profile. A call with another worker certificate that names the run's
+  worker is refused: a request with `PermissionDenied`, the others as for a
+  superseded attempt. A call on the peer token acts for any run, as before
+  this spec, since every worker on it shares one credential.
+- A lease written again from a worker's status report names the
+  certificate that reported it.
+- `GetWorkers` with a worker certificate lists only the workers that use
+  that certificate.
 
 #### Certificate Records
 

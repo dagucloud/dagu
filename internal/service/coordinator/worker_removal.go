@@ -1388,3 +1388,21 @@ func (h *Handler) callerCertificate(ctx context.Context) *x509.Certificate {
 	}
 	return workerCertificate(ctx, h.peerCA.cert)
 }
+
+// callerCertificateID returns the ID of the worker certificate the call
+// carries, or "" for none.
+func (h *Handler) callerCertificateID(ctx context.Context) string {
+	if cert := h.callerCertificate(ctx); cert != nil {
+		return cert.Subject.CommonName
+	}
+	return ""
+}
+
+// heldByCaller reports whether the call may act for lease. A call with a
+// worker certificate acts only for a lease that certificate accepted. A call
+// on the peer token acts for any lease, since every worker on it shares one
+// credential.
+func (h *Handler) heldByCaller(ctx context.Context, lease *dispatch.DAGRunLease) bool {
+	cert := h.callerCertificate(ctx)
+	return cert == nil || lease.CertificateID == cert.Subject.CommonName
+}

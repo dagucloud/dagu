@@ -183,7 +183,7 @@ func (h *Handler) authorizeRuntimeProfile(ctx context.Context, req *coordinatorv
 		}
 		return status.Error(codes.Internal, err.Error())
 	}
-	if lease.WorkerID != req.GetWorkerId() || lease.AttemptID != req.GetAttemptId() {
+	if lease.WorkerID != req.GetWorkerId() || lease.AttemptID != req.GetAttemptId() || !h.heldByCaller(ctx, lease) {
 		return status.Error(codes.PermissionDenied, runtimeProfileAccessDenied)
 	}
 	if !lease.IsFresh(time.Now().UTC(), h.staleLeaseThreshold) {

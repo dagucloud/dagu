@@ -2141,8 +2141,11 @@ func (h *Handler) releasePreparedDispatchAttempt(ctx context.Context, dagRunID s
 	}
 }
 
-// GetWorkers returns the list of currently connected workers
-func (h *Handler) GetWorkers(_ context.Context, _ *coordinatorv1.GetWorkersRequest) (*coordinatorv1.GetWorkersResponse, error) {
+// GetWorkers returns the list of currently connected workers. A call with a
+// worker certificate lists only the workers that use that certificate.
+func (h *Handler) GetWorkers(ctx context.Context, _ *coordinatorv1.GetWorkersRequest) (*coordinatorv1.GetWorkersResponse, error) {
+	caller := h.callerCertificateID(ctx)
+	listed := func(certificateID string) bool { return caller == "" || certificateID == caller }
 	if h.workerHeartbeatStore == nil {
 		h.mu.Lock()
 		defer h.mu.Unlock()
@@ -2150,6 +2153,9 @@ func (h *Handler) GetWorkers(_ context.Context, _ *coordinatorv1.GetWorkersReque
 		workers := make([]*coordinatorv1.WorkerInfo, 0, len(h.heartbeats))
 		now := time.Now()
 		for _, hb := range h.heartbeats {
+			if !listed(hb.certificateID) {
+				continue
+			}
 			workerInfo := &coordinatorv1.WorkerInfo{
 				WorkerId:        hb.workerID,
 				Labels:          hb.labels,
@@ -2182,6 +2188,9 @@ func (h *Handler) GetWorkers(_ context.Context, _ *coordinatorv1.GetWorkersReque
 	now := time.Now()
 
 	for _, hb := range records {
+		if !listed(hb.CertificateID) {
+			continue
+		}
 		workerInfo := &coordinatorv1.WorkerInfo{
 			WorkerId:        hb.WorkerID,
 			Labels:          hb.Labels,
