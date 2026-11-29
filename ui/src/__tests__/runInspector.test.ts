@@ -655,5 +655,56 @@ describe('run inspector', () => {
     });
     await vi.waitFor(() => expect(inspector.steps()).toEqual([]));
     expect(inspector.toggle()).toBe('Show all 13 steps');
+
+    // Coming back to the first run starts it as a summary again.
+    inspector.notify('ui/notifications/tool-result', {
+      structuredContent: {
+        target: 'run',
+        uri: longRunURI,
+        data: longRun('succeeded'),
+      },
+    });
+    await vi.waitFor(() => expect(inspector.title()).toBe('release'));
+    expect(inspector.steps()).toEqual([]);
+    expect(inspector.toggle()).toBe('Show all 13 steps');
+  });
+
+  // Runs on two servers can share a DAG name and run ID.
+  it("starts another server's run of the same ID as a summary", async () => {
+    const inspector = openInspector({ serverTools: {}, serverResources: {} });
+    await waitForInit(inspector);
+    inspector.notify('ui/notifications/tool-input', {
+      arguments: {
+        target: 'run',
+        server: 'prod',
+        name: 'release',
+        dagRunId: 'r2',
+      },
+    });
+    inspector.notify('ui/notifications/tool-result', {
+      structuredContent: fromCloud({
+        target: 'run',
+        uri: longRunURI,
+        data: longRun('succeeded'),
+      }),
+    });
+    await vi.waitFor(() =>
+      expect(inspector.toggle()).toBe('Show all 13 steps')
+    );
+    inspector.click('steps-toggle');
+    expect(inspector.steps()).toHaveLength(13);
+
+    inspector.notify('ui/notifications/tool-input', {
+      arguments: { target: 'run', name: 'release', dagRunId: 'r2' },
+    });
+    inspector.notify('ui/notifications/tool-result', {
+      structuredContent: {
+        target: 'run',
+        uri: longRunURI,
+        data: longRun('succeeded'),
+      },
+    });
+    await vi.waitFor(() => expect(inspector.steps()).toEqual([]));
+    expect(inspector.toggle()).toBe('Show all 13 steps');
   });
 });

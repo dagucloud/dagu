@@ -394,8 +394,10 @@
         let runIdentity = {};
         let latestRun = null;
         let busy = false;
-        // The run, as name/dagRunId, whose step list shows every step.
-        let expandedRun = "";
+        // The run on screen, as runKey gives it, and whether its step list
+        // shows every step. Another run starts with the list collapsed.
+        let shownRun = "";
+        let expanded = false;
 
         // A run with more steps than this lists only the steps that need
         // attention until its list is expanded.
@@ -663,8 +665,13 @@
               : [];
         }
 
+        // Runs on two servers can share a DAG name and run ID.
         function runKey(run) {
-          return `${text(run?.name || runIdentity.name)}/${text(run?.dagRunId || runIdentity.dagRunId)}`;
+          return JSON.stringify([
+            text(runIdentity.server),
+            text(run?.name || runIdentity.name),
+            text(run?.dagRunId || runIdentity.dagRunId),
+          ]);
         }
 
         function renderRun(run) {
@@ -697,15 +704,20 @@
             tally.append(dot, `${count} ${label}`);
             elements.stepTallies.append(tally);
           }
-          renderSteps(nodes, runKey(run));
+          const key = runKey(run);
+          if (key !== shownRun) {
+            shownRun = key;
+            expanded = false;
+          }
+          renderSteps(nodes);
           hideMessage();
         }
 
         // Lists a run's steps: every step of a short or expanded run, and
         // only the steps that need attention of a long one.
-        function renderSteps(nodes, key) {
+        function renderSteps(nodes) {
           const long = nodes.length > compactAfter;
-          const compact = long && expandedRun !== key;
+          const compact = long && !expanded;
           const shown = compact
             ? nodes.filter((node) => needsAttention(node?.statusLabel)).length
             : nodes.length;
@@ -1065,9 +1077,8 @@
         });
 
         elements.stepsToggle.addEventListener("click", () => {
-          const key = runKey(latestRun);
-          expandedRun = expandedRun === key ? "" : key;
-          renderSteps(runNodes(latestRun), key);
+          expanded = !expanded;
+          renderSteps(runNodes(latestRun));
         });
         elements.refresh.addEventListener("click", () => loadRunResource());
         elements.logs.addEventListener("click", () => loadLogs());
