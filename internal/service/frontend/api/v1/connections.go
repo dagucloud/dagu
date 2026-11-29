@@ -550,8 +550,10 @@ func connectableApp(app *connection.App, grant connection.Grant) error {
 		if app.ClientSecret == "" {
 			return badConnectionRequest(fmt.Sprintf("OAuth app %q has no client secret, which the %s grant needs", app.Name, grant))
 		}
+	case connection.GrantDeviceCode, connection.GrantServiceAccount:
+		return badConnectionRequest(fmt.Sprintf("The API does not take the %s grant yet", grant))
 	default:
-		return badConnectionRequest(fmt.Sprintf("The API does not take the %s grant", grant))
+		return badConnectionRequest(fmt.Sprintf("Unknown grant %q", grant))
 	}
 	return nil
 }

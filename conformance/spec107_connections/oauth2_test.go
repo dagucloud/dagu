@@ -44,7 +44,8 @@ func TestOAuth2AuthorizationCode(t *testing.T) {
 		ClientID: oauth2ClientID, ClientSecret: oauth2ClientSecret, ExpiresIn: 3600,
 		IDClaims: map[string]any{"sub": "sub-1", "email": "user@example.com", "email_verified": true},
 	})
-	dagu, env, store, api := startServer(t)
+	s := startServer(t)
+	dagu, env, store, api := s.dagu, s.env, s.store, s.api
 
 	var app struct{ ID string }
 	api.call(t, http.MethodPost, "/oauth-apps", map[string]any{
@@ -95,7 +96,8 @@ func TestOAuth2ClientCredentials(t *testing.T) {
 		t.Skip("fixture uses POSIX shell snippets")
 	}
 	provider := oauth2test.New(t, oauth2test.Options{ClientID: oauth2ClientID, ClientSecret: oauth2ClientSecret, ExpiresIn: 3600})
-	dagu, env, store, _ := startServer(t)
+	s := startServer(t)
+	dagu, env, store := s.dagu, s.env, s.store
 
 	add := dagu.RunWithStdin(env, strings.NewReader(oauth2ClientSecret+"\n"), "connection", "add", "oauth2", "work-api",
 		"--grant", "client_credentials", "--token-url", provider.TokenURL(), "--client-id", oauth2ClientID,
@@ -132,10 +134,17 @@ func TestOAuth2ClientCredentials(t *testing.T) {
 	require.Equal(t, []oauth2test.Request{want, want}, provider.Requests())
 }
 
-// startServer starts a server without authentication in a new home, and
-// returns a runner, the home's environment and store, and the server's
-// API.
-func startServer(t *testing.T) (*harness.Runner, []string, connection.Store, restAPI) {
+// serverHome is a dagu home with connections on, and its server.
+type serverHome struct {
+	dagu  *harness.Runner
+	env   []string
+	store connection.Store
+	api   restAPI
+}
+
+// startServer starts a server without authentication in a new home whose
+// environment turns connections on.
+func startServer(t *testing.T) serverHome {
 	t.Helper()
 	_, home, store := newHome(t)
 	dagu := harness.NewRunner(t)
@@ -144,7 +153,7 @@ func startServer(t *testing.T) (*harness.Runner, []string, connection.Store, res
 	server := dagu.StartWithEnv(env, "server")
 	t.Cleanup(server.Stop)
 	waitForListener(t, server, fmt.Sprintf("127.0.0.1:%d", port))
-	return dagu, env, store, restAPI(fmt.Sprintf("http://127.0.0.1:%d/api/v1", port))
+	return serverHome{dagu: dagu, env: env, store: store, api: restAPI(fmt.Sprintf("http://127.0.0.1:%d/api/v1", port))}
 }
 
 // liveToken returns the access token that work-api holds.
