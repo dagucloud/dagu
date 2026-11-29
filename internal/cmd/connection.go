@@ -253,9 +253,11 @@ func trustCAFile(client *remoteClient, path string) error {
 	return nil
 }
 
-// whenDisabled replaces err with one that says connections are off on the
-// server when err is a 404 and the server does not serve the connection
-// providers either, which it serves whenever connections are on.
+// whenDisabled replaces err with one that says the server does not serve
+// connections when err is a 404 and the server does not serve the
+// connection providers either, which it serves whenever connections are
+// on. Such a server has experimental_connections off or predates
+// connections.
 func (c *connectionCLI) whenDisabled(ctx context.Context, err error) error {
 	if rerr, ok := errors.AsType[*remoteError](err); !ok || !rerr.NotFound() {
 		return err
@@ -264,7 +266,7 @@ func (c *connectionCLI) whenDisabled(ctx context.Context, err error) error {
 	if rerr, ok := errors.AsType[*remoteError](probeErr); !ok || !rerr.NotFound() {
 		return err
 	}
-	return fmt.Errorf("connections are not enabled on the server at %s; set experimental_connections: true on it to use them", c.client.baseURL)
+	return fmt.Errorf("the server at %s does not serve connections: experimental_connections is off there, or the server predates connections", c.client.baseURL)
 }
 
 // explain adds to err what to do when the local server is not running,

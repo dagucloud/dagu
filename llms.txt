@@ -2531,7 +2531,7 @@ dagu nodes export [--inventory <name|id>]
 
 ### dagu connection
 
-Experimental: the command is hidden, and the server must set `experimental_connections: true`; otherwise every subcommand fails, saying connections are not enabled on that server.
+Experimental: the command is hidden, and the server must set `experimental_connections: true`; otherwise every subcommand fails, saying the server does not serve connections.
 
 Add and manage connections: named OAuth sign-ins, such as a Google Workspace account, that a workspace's DAGs name from `mcp.call` (Spec 107). `connections` is an alias. Every subcommand calls the server's REST API: a remote context's server, or, with the local context, the server this host's configuration describes (`localhost` when it binds every address), which must be running; with builtin auth, the local context has no API key, so use a remote context. No command prints a client secret, refresh token, or access token.
 
