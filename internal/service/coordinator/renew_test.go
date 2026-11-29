@@ -6,6 +6,7 @@ package coordinator_test
 import (
 	"crypto/ecdsa"
 	"crypto/rand"
+	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"math/big"
@@ -18,6 +19,7 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
+	"github.com/dagucloud/dagu/v2/internal/service/coordinator"
 	coordinatorv1 "github.com/dagucloud/dagu/v2/proto/coordinator/v1"
 )
 
@@ -155,4 +157,34 @@ func TestRenewCertificateNoExpiry(t *testing.T) {
 	assertServed(t, worker)
 	_, err = worker.RenewCertificate(t.Context(), &coordinatorv1.RenewCertificateRequest{})
 	assertRenewalRefused(t, err, codes.FailedPrecondition, "this worker certificate does not expire, so it is not renewed")
+}
+
+// workerConfig returns a client configuration that presents the worker
+// certificate cert for key, verifying coordinators against the server's CA.
+func (s peerTLSServer) workerConfig(cert *x509.Certificate, key *ecdsa.PrivateKey) *coordinator.Config {
+	config := coordinator.DefaultConfig().WithWorkerCertificate(
+		tls.Certificate{Certificate: [][]byte{cert.Raw}, PrivateKey: key, Leaf: cert}, s.caCert)
+	config.DialTimeout = 5 * time.Second
+	return config
+}
+
+// RenewWorkerCertificate returns the renewed certificate with the worker's
+// key, and the coordinator's refusal of a revoked certificate as one that
+// IsWorkerRemoved reports (Spec 108 §Renewal).
+func TestRenewWorkerCertificate(t *testing.T) {
+	t.Parallel()
+	server := startPeerTLSServer(t, certHosts)
+	key, cert, _ := server.enrolled(t)
+	config := server.workerConfig(cert, key)
+
+	renewed, err := coordinator.RenewWorkerCertificate(t.Context(), config, server.addr)
+	require.NoError(t, err)
+	assert.Equal(t, key, renewed.PrivateKey)
+	require.NotNil(t, renewed.Leaf)
+	assert.Equal(t, cert.Subject.CommonName, renewed.Leaf.Subject.CommonName)
+	assert.Equal(t, renewed.Certificate[0], renewed.Leaf.Raw)
+
+	server.remove(t, coordinatorv1.RemoveWorkerRuns_REMOVE_WORKER_RUNS_FINISH)
+	_, err = coordinator.RenewWorkerCertificate(t.Context(), config, server.addr)
+	assert.True(t, coordinator.IsWorkerRemoved(err), "%v", err)
 }

@@ -5,12 +5,18 @@ package coordinator
 
 import (
 	"context"
+	"crypto"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
 	"crypto/tls"
 	"errors"
 	"fmt"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/peer"
@@ -25,12 +31,12 @@ import (
 func TestIsWorkerRemoved(t *testing.T) {
 	t.Parallel()
 	removed := status.Error(codes.Unauthenticated, removedWorkerMessage)
-	assert.True(t, isWorkerRemoved(removed))
-	assert.True(t, isWorkerRemoved(fmt.Errorf("heartbeat failed: %w", removed)))
-	assert.False(t, isWorkerRemoved(status.Error(codes.PermissionDenied, removedWorkerMessage)))
-	assert.False(t, isWorkerRemoved(status.Error(codes.Unauthenticated, "the peer token does not match the coordinator's peer token")))
-	assert.False(t, isWorkerRemoved(errors.New(removedWorkerMessage)))
-	assert.False(t, isWorkerRemoved(nil))
+	assert.True(t, IsWorkerRemoved(removed))
+	assert.True(t, IsWorkerRemoved(fmt.Errorf("heartbeat failed: %w", removed)))
+	assert.False(t, IsWorkerRemoved(status.Error(codes.PermissionDenied, removedWorkerMessage)))
+	assert.False(t, IsWorkerRemoved(status.Error(codes.Unauthenticated, "the peer token does not match the coordinator's peer token")))
+	assert.False(t, IsWorkerRemoved(errors.New(removedWorkerMessage)))
+	assert.False(t, IsWorkerRemoved(nil))
 }
 
 // endedStream is a client stream whose call ended with err.
@@ -92,4 +98,48 @@ func TestRemovedWorkerCheckAnswer(t *testing.T) {
 	assert.Equal(t, removedWorkerCheckAnswer, removedWorkerAnswer(coordinatorv1.HostEnvironment_HOST_ENVIRONMENT_CONTAINER))
 	assert.Equal(t, removedWorkerCheckAnswerKubernetes, removedWorkerAnswer(coordinatorv1.HostEnvironment_HOST_ENVIRONMENT_KUBERNETES))
 	assert.Equal(t, removedWorkerAnswer(ProcessEnvironment()), removedWorkerError{}.Error())
+}
+
+// A renewal reply counts only when it renews the worker's certificate: same
+// certificate ID, invite, and key, from the worker's CA, for client
+// authentication only, and expiring no earlier (Spec 108 §Renewal).
+func TestCheckRenewal(t *testing.T) {
+	ca := newTestCA(t)
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	require.NoError(t, err)
+	issuedAt := time.Now().Truncate(time.Second)
+	der, _, err := ca.issueWorkerCertificate(key.Public(), "cert-1", "invite-1", issuedAt)
+	require.NoError(t, err)
+	current := &tls.Certificate{Certificate: [][]byte{der}, PrivateKey: key}
+	otherKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	require.NoError(t, err)
+	issue := func(ca *PeerCA, key crypto.PublicKey, certID, inviteID string, at time.Time) []byte {
+		der, _, err := ca.issueWorkerCertificate(key, certID, inviteID, at)
+		require.NoError(t, err)
+		return der
+	}
+
+	for _, tc := range []struct {
+		name    string
+		reply   []byte
+		wantErr string
+	}{
+		{name: "Renewal", reply: issue(ca, key.Public(), "cert-1", "invite-1", issuedAt.Add(time.Hour))},
+		{name: "OtherKey", reply: issue(ca, otherKey.Public(), "cert-1", "invite-1", issuedAt.Add(time.Hour)), wantErr: "another key"},
+		{name: "OtherCertificateID", reply: issue(ca, key.Public(), "cert-2", "invite-1", issuedAt.Add(time.Hour)), wantErr: "another certificate ID"},
+		{name: "OtherInvite", reply: issue(ca, key.Public(), "cert-1", "invite-2", issuedAt.Add(time.Hour)), wantErr: "another certificate ID or invite"},
+		{name: "OtherCA", reply: issue(newTestCA(t), key.Public(), "cert-1", "invite-1", issuedAt.Add(time.Hour)), wantErr: "does not chain"},
+		{name: "Earlier", reply: issue(ca, key.Public(), "cert-1", "invite-1", issuedAt.Add(-time.Hour)), wantErr: "expires earlier"},
+		{name: "Unreadable", reply: []byte("not a certificate"), wantErr: "cannot be read"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			renewed, err := checkRenewal(tc.reply, current, ca.cert)
+			if tc.wantErr == "" {
+				require.NoError(t, err)
+				assert.Equal(t, tc.reply, renewed.Raw)
+				return
+			}
+			assert.ErrorContains(t, err, tc.wantErr)
+		})
+	}
 }

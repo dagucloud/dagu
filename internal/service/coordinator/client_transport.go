@@ -214,6 +214,11 @@ func newClientTransport(config *Config) *clientTransport {
 // that dial it.
 func (t *clientTransport) newLink(address string) (*connLink, []grpc.DialOption) {
 	link := &connLink{transport: t, address: address}
+	if t.config.workerCert != nil {
+		// A link that has not connected yet presents the current
+		// certificate when it does.
+		_, link.certGeneration = t.config.workerCert.current()
+	}
 	opts := []grpc.DialOption{
 		grpc.WithChainUnaryInterceptor(link.unaryInterceptor),
 		grpc.WithChainStreamInterceptor(link.streamInterceptor),
@@ -229,8 +234,10 @@ func (t *clientTransport) newLink(address string) (*connLink, []grpc.DialOption)
 type connectionPlan struct {
 	choice transportChoice
 	roots  *x509.CertPool
-	// cert is the worker certificate the connection presents, or nil.
-	cert *tls.Certificate
+	// cert is the worker certificate the connection presents, or nil, and
+	// certGeneration the generation it is of.
+	cert           *tls.Certificate
+	certGeneration uint64
 	// pin is the pin of an invite, which verifies the coordinator in place
 	// of roots during enrollment.
 	pin string
@@ -255,7 +262,11 @@ func (t *clientTransport) plan(ctx context.Context, address string) (connectionP
 	case t.config.workerCert != nil:
 		roots := x509.NewCertPool()
 		roots.AddCert(t.config.workerCA)
-		return connectionPlan{choice: transportChoice{transportBuiltinTLS, sourceWorkerCert}, roots: roots, cert: t.config.workerCert}, nil
+		cert, generation := t.config.workerCert.current()
+		return connectionPlan{
+			choice: transportChoice{transportBuiltinTLS, sourceWorkerCert}, roots: roots,
+			cert: cert, certGeneration: generation,
+		}, nil
 	case t.config.invite != nil:
 		return connectionPlan{choice: transportChoice{transportBuiltinTLS, sourceInvite}, pin: t.config.invite.pin}, nil
 	}
@@ -387,7 +398,7 @@ func (t *clientTransport) awaitReady(ctx context.Context, cc *grpc.ClientConn) {
 // succeeds. A refusal of a connection that an h2c window put on h2c ends the
 // window, and the client opens a new connection.
 func (t *clientTransport) report(ctx context.Context, link *connLink, method string, err error, p *peer.Peer) {
-	if t.config.onRemoved != nil && isWorkerRemoved(err) {
+	if t.config.onRemoved != nil && IsWorkerRemoved(err) {
 		t.config.onRemoved()
 	}
 	refusal := isRequireTLSRefusal(err)
@@ -468,10 +479,13 @@ type connLink struct {
 	h2c      bool
 	windowed bool
 	// redial reports that a new connection would pick another transport.
-	redial   bool
-	checked  time.Time
-	inflight int
-	retired  bool
+	redial bool
+	// certGeneration is the generation of the worker certificate the
+	// current transport connection presents.
+	certGeneration uint64
+	checked        time.Time
+	inflight       int
+	retired        bool
 	// handshakeErr is why the last TLS handshake failed, which gRPC
 	// reports only as Unavailable.
 	handshakeErr error
@@ -486,6 +500,7 @@ func (l *connLink) connected(plan connectionPlan) {
 	defer l.mu.Unlock()
 	l.h2c = plan.h2c()
 	l.windowed = plan.windowed
+	l.certGeneration = plan.certGeneration
 	l.redial = false
 	l.checked = l.transport.now()
 }
@@ -523,7 +538,16 @@ func (l *connLink) stale() bool {
 	now := l.transport.now()
 	l.mu.Lock()
 	switch {
-	case l.retired || !l.h2c:
+	case l.retired:
+		l.mu.Unlock()
+		return false
+	case l.certReplaced():
+		// A renewal replaced the worker certificate, so a new connection
+		// presents the renewed one.
+		l.redial = true
+		l.mu.Unlock()
+		return true
+	case !l.h2c:
 		l.mu.Unlock()
 		return false
 	case l.redial:
@@ -549,6 +573,17 @@ func (l *connLink) stale() bool {
 	defer l.mu.Unlock()
 	l.redial = l.redial || redial
 	return l.redial
+}
+
+// certReplaced reports whether the worker certificate was replaced since the
+// current transport connection opened. The caller holds l.mu.
+func (l *connLink) certReplaced() bool {
+	source := l.transport.config.workerCert
+	if source == nil {
+		return false
+	}
+	_, generation := source.current()
+	return generation != l.certGeneration
 }
 
 // retire hands the connection to the transport, which closes it once no

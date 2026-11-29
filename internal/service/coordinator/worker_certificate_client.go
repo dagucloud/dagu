@@ -4,7 +4,10 @@
 package coordinator
 
 import (
+	"bytes"
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"errors"
 	"fmt"
 
@@ -44,9 +47,9 @@ func removedWorkerAnswer(environment coordinatorv1.HostEnvironment) string {
 	return removedWorkerCheckAnswer
 }
 
-// isWorkerRemoved reports whether err is a coordinator's refusal of a worker
+// IsWorkerRemoved reports whether err is a coordinator's refusal of a worker
 // certificate as revoked, also when an error wraps it.
-func isWorkerRemoved(err error) bool {
+func IsWorkerRemoved(err error) bool {
 	// The status itself, not one that FromError builds around the message
 	// of an error that wraps it.
 	var withStatus interface{ GRPCStatus() *status.Status }
@@ -94,7 +97,7 @@ func newWorkerClient(ctx context.Context, addresses []string, config *Config, on
 		switch {
 		case err == nil:
 			return New(registry, &clientConfig), "", nil
-		case isWorkerRemoved(err):
+		case IsWorkerRemoved(err):
 			return nil, "", err
 		case ctx.Err() != nil:
 			return nil, "", ctx.Err()
@@ -140,4 +143,73 @@ func confirmWorkerCertificate(ctx context.Context, config *Config, address strin
 		return false, ErrInviteCAMismatch
 	}
 	return authenticated, err
+}
+
+// ErrInvalidRenewal reports a reply to a renewal whose certificate does not
+// renew the worker certificate.
+var ErrInvalidRenewal = errors.New("the coordinator returned a certificate that does not renew this worker's")
+
+// RenewWorkerCertificate asks the coordinator at address to renew the worker
+// certificate of config, a config from WithWorkerCertificate, and returns
+// the renewed certificate with the same key. It fails with the
+// coordinator's refusal, which IsWorkerRemoved reports for a revoked
+// certificate, and with ErrInvalidRenewal for a reply that does not renew
+// the certificate.
+func RenewWorkerCertificate(ctx context.Context, config *Config, address string) (tls.Certificate, error) {
+	if config.workerCert == nil {
+		return tls.Certificate{}, errors.New("a renewal needs a worker certificate")
+	}
+	current, _ := config.workerCert.current()
+	cli := New(nil, config).(*clientImpl)
+	c, err := cli.createClient(address)
+	if err != nil {
+		return tls.Certificate{}, err
+	}
+	defer func() { _ = c.conn.Close() }()
+
+	callCtx, cancel := context.WithTimeout(ctx, config.DialTimeout)
+	defer cancel()
+	resp, err := c.client.RenewCertificate(callCtx, &coordinatorv1.RenewCertificateRequest{})
+	if err != nil {
+		return tls.Certificate{}, err
+	}
+	leaf, err := checkRenewal(resp.Certificate, current, config.workerCA)
+	if err != nil {
+		return tls.Certificate{}, fmt.Errorf("%w: %v", ErrInvalidRenewal, err)
+	}
+	return tls.Certificate{Certificate: [][]byte{resp.Certificate}, PrivateKey: current.PrivateKey, Leaf: leaf}, nil
+}
+
+// checkRenewal returns the certificate der when it renews current: it has
+// the same certificate ID, invite, and key, chains to ca for client
+// authentication only, and expires no earlier.
+func checkRenewal(der []byte, current *tls.Certificate, ca *x509.Certificate) (*x509.Certificate, error) {
+	old := current.Leaf
+	if old == nil {
+		parsed, err := x509.ParseCertificate(current.Certificate[0])
+		if err != nil {
+			return nil, fmt.Errorf("the current certificate cannot be read: %w", err)
+		}
+		old = parsed
+	}
+	renewed, err := x509.ParseCertificate(der)
+	if err != nil {
+		return nil, fmt.Errorf("the certificate cannot be read: %w", err)
+	}
+	if _, err := renewed.Verify(x509.VerifyOptions{Roots: certPool(ca), KeyUsages: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth}}); err != nil {
+		return nil, fmt.Errorf("the certificate does not chain to the CA: %w", err)
+	}
+	if !bytes.Equal(renewed.RawSubjectPublicKeyInfo, old.RawSubjectPublicKeyInfo) {
+		return nil, errors.New("the certificate is for another key")
+	}
+	if renewed.IsCA || len(renewed.UnknownExtKeyUsage) > 0 || len(renewed.ExtKeyUsage) != 1 || renewed.ExtKeyUsage[0] != x509.ExtKeyUsageClientAuth {
+		return nil, errors.New("the certificate allows more than client authentication")
+	}
+	if renewed.Subject.CommonName != old.Subject.CommonName || inviteIDOf(renewed) != inviteIDOf(old) {
+		return nil, errors.New("the certificate names another certificate ID or invite")
+	}
+	if renewed.NotAfter.Before(old.NotAfter) {
+		return nil, errors.New("the certificate expires earlier")
+	}
+	return renewed, nil
 }
