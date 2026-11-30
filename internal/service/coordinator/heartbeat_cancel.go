@@ -27,9 +27,10 @@ const (
 	cancelReasonWorkerStopped  = "worker removed with stop"
 )
 
-// trackerRetention is how long an attemptTracker keeps an attempt that
-// nothing reports any more. It is longer than a gap between the heartbeats
-// of a running attempt, so a gap does not restart the wait for its data.
+// trackerRetention is the shortest time an attemptTracker keeps an attempt
+// that nothing reports any more. It is longer than a gap between the
+// heartbeats of a running attempt, so a gap does not restart the wait for
+// its data.
 const trackerRetention = 10 * time.Minute
 
 // attemptTracker records since when an attempt has been observed in a state,
@@ -37,9 +38,10 @@ const trackerRetention = 10 * time.Minute
 // as missing for a moment, so the coordinator acts on missing data only after
 // it stays missing for a grace period.
 type attemptTracker struct {
-	mu       sync.Mutex
-	entries  map[string]trackedAttempt // Keyed by attempt key
-	prunedAt time.Time                 // When unreported entries were last dropped
+	mu        sync.Mutex
+	entries   map[string]trackedAttempt // Keyed by attempt key
+	retention time.Duration             // Replaces trackerRetention when longer
+	prunedAt  time.Time                 // When unreported entries were last dropped
 }
 
 type trackedAttempt struct {
@@ -67,16 +69,26 @@ func (m *attemptTracker) observe(attemptKey string, now time.Time, grace time.Du
 	return !ok, now.Sub(entry.since) >= grace
 }
 
-// pruneLocked drops the attempts that nothing has reported for
-// trackerRetention, such as attempts whose worker stopped running them. It
-// scans the entries at most once per trackerRetention.
+// keepFor makes the tracker keep an attempt that nothing reports for at
+// least d, for an observer that reports attempts less often than
+// trackerRetention.
+func (m *attemptTracker) keepFor(d time.Duration) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.retention = d
+}
+
+// pruneLocked drops the attempts that nothing has reported for the
+// retention, such as attempts whose worker stopped running them. It scans
+// the entries at most once per retention.
 func (m *attemptTracker) pruneLocked(now time.Time) {
-	if now.Sub(m.prunedAt) < trackerRetention {
+	retention := max(trackerRetention, m.retention)
+	if now.Sub(m.prunedAt) < retention {
 		return
 	}
 	m.prunedAt = now
 	for key, entry := range m.entries {
-		if now.Sub(entry.lastSeen) > trackerRetention {
+		if now.Sub(entry.lastSeen) > retention {
 			delete(m.entries, key)
 		}
 	}

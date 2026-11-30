@@ -4144,7 +4144,8 @@ func TestHandler_ZombieDetection(t *testing.T) {
 	})
 
 	// A status that stays corrupted for the stale lease threshold drops the
-	// lease and the active-run record.
+	// lease and the active-run record on the next stale-run pass, also when
+	// passes run less often than the coordinator keeps unreported attempts.
 	t.Run("DetectStaleLeasesDeletesTrackingForCorruptedStatus", func(t *testing.T) {
 		t.Parallel()
 
@@ -4161,6 +4162,11 @@ func TestHandler_ZombieDetection(t *testing.T) {
 		})
 		now := time.Now().UTC()
 		h.clock = func() time.Time { return now }
+		const interval = 15 * time.Minute
+		stopped, stop := context.WithCancel(ctx)
+		stop()
+		h.StartZombieDetector(stopped, interval)
+		h.WaitZombieDetector()
 
 		ref := ir.DAGRunRef{Name: "lease-dag", ID: "run-corrupted"}
 		attemptKey := "lease-key-corrupted"
@@ -4198,7 +4204,7 @@ func TestHandler_ZombieDetection(t *testing.T) {
 		_, err := leaseStore.Get(ctx, attemptKey)
 		require.NoError(t, err)
 
-		now = now.Add(time.Second)
+		now = now.Add(interval)
 		h.detectStaleLeases(ctx)
 
 		assert.Zero(t, store.ListStatusesCallCount())

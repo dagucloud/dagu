@@ -3928,6 +3928,9 @@ func (h *Handler) StartZombieDetector(ctx context.Context, interval time.Duratio
 	}
 	h.zombieDetectorStarted = true
 	h.zombieDetectorDone = make(chan struct{})
+	// A stale-run pass observes a missing run once per interval, so the
+	// wait for it must outlast the gap between two passes.
+	h.missingRuns.keepFor(2 * interval)
 
 	go func() {
 		defer close(h.zombieDetectorDone)
