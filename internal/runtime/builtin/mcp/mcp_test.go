@@ -35,6 +35,10 @@ var (
 	pdfData = []byte("%PDF fake document")
 )
 
+// largeData returns a file whose result exceeds the SDK's default cap on one
+// server-sent event once it is base64-encoded.
+func largeData() []byte { return bytes.Repeat([]byte{'x'}, sdk.DefaultMaxEventSize) }
+
 type fixture struct {
 	srv     *httptest.Server
 	mu      sync.Mutex
@@ -73,6 +77,11 @@ func newFixture(t *testing.T) *fixture {
 			&sdk.TextContent{Text: "chart"},
 			&sdk.ImageContent{Data: pngData, MIMEType: "image/png"},
 			&sdk.EmbeddedResource{Resource: &sdk.ResourceContents{URI: "file:///report.pdf", MIMEType: "application/pdf", Blob: pdfData}},
+		}}, nil
+	}))
+	server.AddTool(tool("large", func(context.Context, *sdk.CallToolRequest) (*sdk.CallToolResult, error) {
+		return &sdk.CallToolResult{Content: []sdk.Content{
+			&sdk.EmbeddedResource{Resource: &sdk.ResourceContents{URI: "file:///large.pdf", MIMEType: "application/pdf", Blob: largeData()}},
 		}}, nil
 	}))
 	server.AddTool(tool("slow", func(ctx context.Context, _ *sdk.CallToolRequest) (*sdk.CallToolResult, error) {
@@ -249,6 +258,19 @@ func TestCallSaveBinaryKeepsCallsApart(t *testing.T) {
 	for _, path := range paths {
 		assertArtifact(t, dir, path, pngData)
 	}
+}
+
+// The fixture answers in server-sent events, and a large file must arrive
+// whole there as it does in a JSON response.
+func TestCallReadsLargeResult(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	dir := t.TempDir()
+
+	out, err := run(withArtifacts(t, dir), t, f.cfg("large", map[string]any{"save_binary": true}))
+	require.NoError(t, err)
+	doc := decode(t, out)["content"].([]any)[0].(map[string]any)
+	assertArtifact(t, dir, doc["path"], largeData())
 }
 
 func TestCallSaveBinaryFailure(t *testing.T) {
