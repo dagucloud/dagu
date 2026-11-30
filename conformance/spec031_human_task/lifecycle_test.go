@@ -15,6 +15,7 @@ import (
 )
 
 func TestAcknowledgementCheckpointAndResume(t *testing.T) {
+	t.Parallel()
 	dagu := harness.NewRunner(t)
 	env := sharedEnv(t)
 	const runID = "spec031-ack"
@@ -42,6 +43,7 @@ func TestAcknowledgementCheckpointAndResume(t *testing.T) {
 // A stopped waiting run ends aborted without running the steps after its
 // task, rejects completion, and opens the task again when retried.
 func TestStopEndsWaitingRunAborted(t *testing.T) {
+	t.Parallel()
 	dagu := harness.NewRunner(t)
 	env := sharedEnv(t)
 	const runID = "spec031-stop"
@@ -67,6 +69,7 @@ func TestStopEndsWaitingRunAborted(t *testing.T) {
 // A partial foreach can leave an independent human checkpoint waiting while
 // completion resumes the newly eligible branch without reopening that gate.
 func TestPartialCheckpointResume(t *testing.T) {
+	t.Parallel()
 	dagu := harness.NewRunner(t)
 	env := sharedEnv(t)
 	const runID = "spec031-partial-foreach"
@@ -111,6 +114,7 @@ func readFileContent(t *testing.T, path string) string {
 }
 
 func TestTypedFormDefaultsAndOutputs(t *testing.T) {
+	t.Parallel()
 	dagu := harness.NewRunner(t)
 	env := sharedEnv(t)
 	const runID = "spec031-form"
@@ -142,7 +146,9 @@ func TestTypedFormDefaultsAndOutputs(t *testing.T) {
 }
 
 func TestMultipleAndSequentialCheckpoints(t *testing.T) {
+	t.Parallel()
 	t.Run("independent ordinary branch", func(t *testing.T) {
+		t.Parallel()
 		dagu := harness.NewRunner(t)
 		env := sharedEnv(t)
 		const runID = "spec031-independent"
@@ -160,6 +166,7 @@ func TestMultipleAndSequentialCheckpoints(t *testing.T) {
 	})
 
 	t.Run("independent tasks", func(t *testing.T) {
+		t.Parallel()
 		dagu := harness.NewRunner(t)
 		env := sharedEnv(t)
 		const runID = "spec031-multiple"
@@ -180,6 +187,7 @@ func TestMultipleAndSequentialCheckpoints(t *testing.T) {
 	})
 
 	t.Run("independent task branches", func(t *testing.T) {
+		t.Parallel()
 		dagu := harness.NewRunner(t)
 		env := sharedEnv(t)
 		const runID = "spec031-independent-tasks"
@@ -204,6 +212,7 @@ func TestMultipleAndSequentialCheckpoints(t *testing.T) {
 	})
 
 	t.Run("sequential tasks", func(t *testing.T) {
+		t.Parallel()
 		dagu := harness.NewRunner(t)
 		env := sharedEnv(t)
 		const runID = "spec031-sequential"
@@ -227,6 +236,7 @@ func TestMultipleAndSequentialCheckpoints(t *testing.T) {
 }
 
 func TestStoredPromptFormAndDAGSnapshot(t *testing.T) {
+	t.Parallel()
 	dagu := harness.NewRunner(t)
 	env := sharedEnv(t)
 	const runID = "spec031-snapshot"
@@ -255,6 +265,7 @@ func TestStoredPromptFormAndDAGSnapshot(t *testing.T) {
 }
 
 func TestAdditionalPropertiesDoNotCreateOutputs(t *testing.T) {
+	t.Parallel()
 	dagu := harness.NewRunner(t)
 	env := sharedEnv(t)
 	const runID = "spec031-additional"
@@ -275,7 +286,9 @@ func TestAdditionalPropertiesDoNotCreateOutputs(t *testing.T) {
 }
 
 func TestConcurrentCompletion(t *testing.T) {
+	t.Parallel()
 	t.Run("same canonical input", func(t *testing.T) {
+		t.Parallel()
 		dagu := harness.NewRunner(t)
 		env := sharedEnv(t)
 		const runID = "spec031-concurrent-same"
@@ -292,6 +305,7 @@ func TestConcurrentCompletion(t *testing.T) {
 	})
 
 	t.Run("different canonical input", func(t *testing.T) {
+		t.Parallel()
 		dagu := harness.NewRunner(t)
 		env := sharedEnv(t)
 		const runID = "spec031-concurrent-different"
@@ -318,6 +332,7 @@ func TestConcurrentCompletion(t *testing.T) {
 }
 
 func TestPreconditionSkipAndDryRun(t *testing.T) {
+	t.Parallel()
 	dagu := harness.NewRunner(t)
 	env := sharedEnv(t)
 
@@ -340,6 +355,7 @@ func TestPreconditionSkipAndDryRun(t *testing.T) {
 // at the next iteration, rejects a request made for the earlier review, and
 // lets completion finish the run once.
 func TestPushBackReviewLoop(t *testing.T) {
+	t.Parallel()
 	dagu := harness.NewRunner(t)
 	env := sharedEnv(t)
 	const runID = "spec031-review"
@@ -383,6 +399,7 @@ func TestPushBackReviewLoop(t *testing.T) {
 // Push-back feedback asks a step to revise its earlier work, so a harness step
 // that first runs after the push-back keeps its own prompt unchanged.
 func TestPushBackFeedbackSkipsPromptOfHarnessStepThatNeverRan(t *testing.T) {
+	t.Parallel()
 	dagu := harness.NewRunner(t)
 	env := sharedEnv(t)
 	const runID = "spec031-harness-first-run"
@@ -445,6 +462,7 @@ func runConcurrentCompletions(
 }
 
 func TestArtifactReferencesResolveWhenTaskOpens(t *testing.T) {
+	t.Parallel()
 	dagu := harness.NewRunner(t)
 	env := sharedEnv(t)
 	const runID = "spec031-artifacts"
@@ -463,6 +481,7 @@ func TestArtifactReferencesResolveWhenTaskOpens(t *testing.T) {
 }
 
 func TestArtifactReferenceEscapingArtifactDirFailsWithoutOpening(t *testing.T) {
+	t.Parallel()
 	dagu := harness.NewRunner(t)
 	env := sharedEnv(t)
 	const runID = "spec031-artifact-escape"

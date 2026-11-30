@@ -80,6 +80,7 @@ func (f peerFixture) joinReadiness(t *testing.T, addr string, creds credentials.
 // built-in TLS call one coordinator on one port, and join readiness reports
 // built-in TLS (Spec 108 §One Port, §Join Readiness).
 func TestOnePort(t *testing.T) {
+	t.Parallel()
 	dagu := harness.NewRunner(t)
 	peer := newPeerFixture(t, dagu)
 	addr := serveCoordinator(t, dagu, peer.env, servingBuiltinTLS)
@@ -97,6 +98,7 @@ func TestOnePort(t *testing.T) {
 // A coordinator without CA settings serves built-in TLS from the CA it
 // generates (Spec 108 §Coordinator Line).
 func TestGeneratedCATransport(t *testing.T) {
+	t.Parallel()
 	dagu := harness.NewRunner(t)
 	addr := serveCoordinator(t, dagu, nil, "Coordinator transport: built-in TLS and h2c (from the generated CA)")
 	expectServing(t, addr, insecure.NewCredentials())
@@ -105,6 +107,7 @@ func TestGeneratedCATransport(t *testing.T) {
 // A coordinator with its own certificates serves TLS only, as before Spec
 // 108 (Spec 108 §One Port).
 func TestOwnCertificatesTransport(t *testing.T) {
+	t.Parallel()
 	dagu := harness.NewRunner(t)
 	certFile, keyFile := peercert.Write(t, t.TempDir(), peercert.Options{Name: "server", DNSNames: []string{"coordinator.test"}})
 	addr := serveCoordinator(t, dagu, nil, "Coordinator transport: TLS (from peer.cert_file)",

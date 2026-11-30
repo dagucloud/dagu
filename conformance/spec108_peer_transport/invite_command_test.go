@@ -36,6 +36,7 @@ var inviteOutput = regexp.MustCompile(`^Invite \(single use, expires \d{4}-\d\d-
 // host. The invite enrolls a worker and appears in no log (Spec 108
 // §dagu worker invite).
 func TestWorkerInvite(t *testing.T) {
+	t.Parallel()
 	dagu := harness.NewRunner(t)
 	peer := newPeerFixture(t, dagu)
 	// The later --coordinator.host wins over the loopback default of
@@ -73,6 +74,7 @@ func TestWorkerInvite(t *testing.T) {
 // than loopback, which the address rule refuses (Spec 108
 // §dagu worker invite).
 func TestWorkerInviteJoinsWorker(t *testing.T) {
+	t.Parallel()
 	host := machineAddress(t)
 	dagu := harness.NewRunner(t)
 	peer := newPeerFixture(t, dagu)
@@ -127,6 +129,7 @@ func machineAddress(t *testing.T) string {
 // the change to make to standard error, creates no invite, and exits with code 1 (Spec 108
 // §dagu worker invite).
 func TestWorkerInviteLoopbackOnly(t *testing.T) {
+	t.Parallel()
 	dagu := harness.NewRunner(t)
 	peer := newPeerFixture(t, dagu)
 	coordinator := startCommandCoordinator(t, dagu, peer)
@@ -145,6 +148,7 @@ func TestWorkerInviteLoopbackOnly(t *testing.T) {
 // could not print and exit with code 1, instead of ending on the signal
 // with the invite still valid (Spec 108 §dagu worker invite).
 func TestWorkerInviteClosedStdout(t *testing.T) {
+	t.Parallel()
 	dagu := harness.NewRunner(t)
 	peer := newPeerFixture(t, dagu)
 	coordinator := startCommandCoordinator(t, dagu, peer, "--coordinator.host=0.0.0.0")
@@ -165,6 +169,7 @@ func TestWorkerInviteClosedStdout(t *testing.T) {
 // the debug level, so its output says nothing of where that CA is kept
 // (Spec 108 §dagu worker invite).
 func TestWorkerInviteDebugLog(t *testing.T) {
+	t.Parallel()
 	dagu := harness.NewRunner(t)
 	env := []string{"DAGU_HOME=" + dagu.ProjectPath("home")}
 	port := harness.FreePort(t)

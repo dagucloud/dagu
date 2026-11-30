@@ -712,6 +712,10 @@ func isolatedEnv(t *testing.T) []string {
 		"CI=1",
 		"NO_COLOR=1",
 		"DAGU_AUTH_MODE=none",
+		// A scheduler serves its health check on a fixed port by default, so
+		// tests that start schedulers side by side turn it off; a test that
+		// needs it sets a port of its own.
+		"DAGU_SCHEDULER_PORT=0",
 		"DAGU_HOME="+filepath.Join(root, "dagu"),
 		"DAGU_SKIP_EXAMPLES=true",
 		"HOME="+home,

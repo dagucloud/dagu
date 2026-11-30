@@ -35,6 +35,7 @@ import (
 // generates. Only the create response contains the invite (Spec 108 §REST
 // API, §Secrets in Output).
 func TestInviteAPI(t *testing.T) {
+	t.Parallel()
 	dagu := harness.NewRunner(t)
 	services := startStartAll(t, dagu, "DAGU_AUTH_MODE=none")
 	defer services.process.Stop()
@@ -154,6 +155,7 @@ func (f peerFixture) enrollWorker(t *testing.T, addr, invite, id string) (coordi
 // not connected is removed at once. A removal that names another
 // certificate is refused (Spec 108 §REST API, §Removal).
 func TestRemoveWorkerAPI(t *testing.T) {
+	t.Parallel()
 	dagu := harness.NewRunner(t)
 	peer := newPeerFixture(t, dagu)
 	services := startStartAll(t, dagu, append(peer.env, "DAGU_AUTH_MODE=none")...)
@@ -267,6 +269,7 @@ const removingMinimum = 30 * time.Second
 // though its heartbeat row stays until stale cleanup, and shows removing
 // until then (Spec 108 §Workers List).
 func TestRemovedWorkerLeavesList(t *testing.T) {
+	t.Parallel()
 	dagu := harness.NewRunner(t)
 	peer := newPeerFixture(t, dagu)
 	services := startStartAll(t, dagu, append(peer.env, "DAGU_AUTH_MODE=none")...)

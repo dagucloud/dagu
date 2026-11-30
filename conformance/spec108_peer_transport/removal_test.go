@@ -33,6 +33,7 @@ import (
 // token and refuses the worker's own certificate (Spec 108 §Revocation,
 // §Removal).
 func TestRemoveWorker(t *testing.T) {
+	t.Parallel()
 	const removed = "this worker was removed from the coordinator"
 	dagu := harness.NewRunner(t)
 	peer := newPeerFixture(t, dagu)

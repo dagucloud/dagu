@@ -11,6 +11,7 @@ import (
 )
 
 func TestCompletionCommandInputErrorsDoNotMutateWaitingRun(t *testing.T) {
+	t.Parallel()
 	dagu := harness.NewRunner(t)
 	env := sharedEnv(t)
 	const runID = "spec031-input-errors"
@@ -100,6 +101,7 @@ func TestCompletionCommandInputErrorsDoNotMutateWaitingRun(t *testing.T) {
 }
 
 func TestNestedDuplicateJSONMemberIsRejected(t *testing.T) {
+	t.Parallel()
 	dagu := harness.NewRunner(t)
 	env := sharedEnv(t)
 	const runID = "spec031-nested-duplicate"
@@ -115,7 +117,9 @@ func TestNestedDuplicateJSONMemberIsRejected(t *testing.T) {
 }
 
 func TestAcknowledgementSizeConflictAndTerminalErrors(t *testing.T) {
+	t.Parallel()
 	t.Run("acknowledgement rejects input", func(t *testing.T) {
+		t.Parallel()
 		dagu := harness.NewRunner(t)
 		env := sharedEnv(t)
 		const runID = "spec031-ack-input"
@@ -126,6 +130,7 @@ func TestAcknowledgementSizeConflictAndTerminalErrors(t *testing.T) {
 	})
 
 	t.Run("maximum size", func(t *testing.T) {
+		t.Parallel()
 		dagu := harness.NewRunner(t)
 		env := sharedEnv(t)
 		const runID = "spec031-size"
@@ -136,6 +141,7 @@ func TestAcknowledgementSizeConflictAndTerminalErrors(t *testing.T) {
 	})
 
 	t.Run("different prior input", func(t *testing.T) {
+		t.Parallel()
 		dagu := harness.NewRunner(t)
 		env := sharedEnv(t)
 		const runID = "spec031-conflict"
@@ -148,6 +154,7 @@ func TestAcknowledgementSizeConflictAndTerminalErrors(t *testing.T) {
 	})
 
 	t.Run("terminal run", func(t *testing.T) {
+		t.Parallel()
 		dagu := harness.NewRunner(t)
 		env := sharedEnv(t)
 		const runID = "spec031-terminal"
@@ -159,6 +166,7 @@ func TestAcknowledgementSizeConflictAndTerminalErrors(t *testing.T) {
 	})
 
 	t.Run("missing run", func(t *testing.T) {
+		t.Parallel()
 		dagu := harness.NewRunner(t)
 		env := sharedEnv(t)
 		result := complete(t, dagu, env, "missing-run", "maintenance_started", "acknowledgement.yaml")
@@ -167,6 +175,7 @@ func TestAcknowledgementSizeConflictAndTerminalErrors(t *testing.T) {
 }
 
 func TestCompletionRequiresLocalCLIContext(t *testing.T) {
+	t.Parallel()
 	dagu := harness.NewRunner(t)
 	env := sharedEnv(t)
 

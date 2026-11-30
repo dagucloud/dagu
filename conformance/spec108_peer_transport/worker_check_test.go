@@ -21,6 +21,7 @@ import (
 // published CA certificate and sends the peer token there (Spec 108 §dagu
 // worker --check).
 func TestWorkerCheckBuiltinTLS(t *testing.T) {
+	t.Parallel()
 	dagu := harness.NewRunner(t)
 	sharedHome := []string{"DAGU_HOME=" + t.TempDir()}
 	addr := startCoordinator(t, dagu, sharedHome)
@@ -45,6 +46,7 @@ func TestWorkerCheckBuiltinTLS(t *testing.T) {
 // too. A coordinator under coordinator.require_tls refuses the call, and the
 // check says so as the worker does (Spec 108 §Require TLS, §Messages).
 func TestWorkerCheckH2C(t *testing.T) {
+	t.Parallel()
 	dagu := harness.NewRunner(t)
 	addr := startCoordinator(t, dagu, nil)
 	strict := startCoordinator(t, dagu, []string{"DAGU_COORDINATOR_REQUIRE_TLS=true"})
@@ -84,6 +86,7 @@ func TestWorkerCheckH2C(t *testing.T) {
 
 // An address that does not answer gets the message of Spec 108 §Messages.
 func TestWorkerCheckUnreachable(t *testing.T) {
+	t.Parallel()
 	port := strconv.Itoa(harness.FreePort(t))
 	addr := net.JoinHostPort("127.0.0.1", port)
 
@@ -98,6 +101,7 @@ func TestWorkerCheckUnreachable(t *testing.T) {
 // A failed handshake names what the certificate covers, the address dialed,
 // and the CA the certificate chains to (Spec 108 §dagu worker --check).
 func TestWorkerCheckHandshake(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	certFile, keyFile := peercert.Write(t, dir, peercert.Options{Name: "server", DNSNames: []string{"coordinator.test"}})
 	otherCA, _ := peercert.Write(t, dir, peercert.Options{Name: "other"})
@@ -133,6 +137,7 @@ func TestWorkerCheckHandshake(t *testing.T) {
 // another CA signed, and the check says which (Spec 108 §dagu worker
 // --check).
 func TestWorkerCheckClientCertificate(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	serverCert, serverKey := peercert.Write(t, dir, peercert.Options{Name: "server", IPAddresses: []net.IP{net.IPv4(127, 0, 0, 1)}})
 	clientCA, _ := peercert.Write(t, dir, peercert.Options{Name: "client-ca"})
@@ -165,6 +170,7 @@ func TestWorkerCheckClientCertificate(t *testing.T) {
 // service registry of its data directory, then fails since the worker does
 // not start without worker.coordinators (Spec 108 §dagu worker --check).
 func TestWorkerCheckRegistry(t *testing.T) {
+	t.Parallel()
 	dagu := harness.NewRunner(t)
 	sharedHome := []string{"DAGU_HOME=" + t.TempDir()}
 	addr := startCoordinator(t, dagu, sharedHome)

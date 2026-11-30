@@ -22,6 +22,7 @@ const (
 // A worker logs the transport it uses, and what selected it, at start
 // (Spec 108 §Start Line).
 func TestWorkerStartLine(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name string
 		args []string
@@ -41,6 +42,7 @@ func TestWorkerStartLine(t *testing.T) {
 // A worker takes --peer.ca-cert-file and uses built-in TLS from it (Spec 108
 // §Keys, §Start Line).
 func TestWorkerCACertFileFlag(t *testing.T) {
+	t.Parallel()
 	dagu := harness.NewRunner(t)
 	dagu.Run("peer", "init", "--out", "peer").ExpectExitCode(0)
 	worker := startWorker(t, dagu, "--peer.ca-cert-file=peer/ca.crt")
@@ -50,6 +52,7 @@ func TestWorkerCACertFileFlag(t *testing.T) {
 // A TLS file without peer.insecure: false selects no TLS, as before Spec 108,
 // and the worker says how to use it (Spec 108 §Ignored File).
 func TestWorkerIgnoredFile(t *testing.T) {
+	t.Parallel()
 	dagu := harness.NewRunner(t)
 	worker := startWorker(t, dagu, "--config", dagu.ProjectPath("client-ca.yaml"))
 	output := waitForOutput(t, worker, h2cNoSource)
@@ -61,6 +64,7 @@ func TestWorkerIgnoredFile(t *testing.T) {
 // peer.insecure: false without a TLS setting still fails at start (Spec 108
 // §Client Transport).
 func TestWorkerInsecureFalseWithoutTLS(t *testing.T) {
+	t.Parallel()
 	dagu := harness.NewRunner(t)
 	result := dagu.Run("worker", "--worker.health-port=0",
 		fmt.Sprintf("--worker.coordinators=127.0.0.1:%d", harness.FreePort(t)),

@@ -31,6 +31,7 @@ import (
 // no second worker, and enrollment over h2c is refused (Spec 108
 // §Enrollment, §Coordinator Calls).
 func TestEnrollment(t *testing.T) {
+	t.Parallel()
 	dagu := harness.NewRunner(t)
 	peer := newPeerFixture(t, dagu)
 	addr := serveCoordinator(t, dagu, append(peer.env, "DAGU_COORDINATOR_REQUIRE_TOKEN=true"), servingBuiltinTLS)
@@ -72,6 +73,7 @@ func TestEnrollment(t *testing.T) {
 // A coordinator with own certificates serves no invite calls and says why
 // (Spec 108 §Coordinator Calls).
 func TestInvitesWithOwnCertificates(t *testing.T) {
+	t.Parallel()
 	dagu := harness.NewRunner(t)
 	certFile, keyFile := peercert.Write(t, t.TempDir(), peercert.Options{Name: "server", DNSNames: []string{"coordinator.test"}})
 	const token = "own-certificates-token"

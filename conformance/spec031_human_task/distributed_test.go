@@ -14,6 +14,7 @@ import (
 )
 
 func TestDistributedHumanTaskReleasesWorkerAndResumesElsewhere(t *testing.T) {
+	t.Parallel()
 	dagu := harness.NewRunner(t)
 	env := sharedEnv(t)
 	serverPort := harness.FreePort(t)

@@ -163,6 +163,7 @@ var explicitSources = map[string]map[string]string{
 // reaches no history, no DAG list entry and no retry; it disappears after the
 // TTL.
 func TestEphemeralStepRunLeavesNoTrace(t *testing.T) {
+	t.Parallel()
 	server := newServer(t)
 	const name = "ephemeral_trace"
 	createDAG(t, server, name, stepRunDAG)
@@ -215,6 +216,7 @@ func TestEphemeralStepRunLeavesNoTrace(t *testing.T) {
 // Outputs supplied in the request feed the selected step, with no source run,
 // for a saved DAG and for a spec text, whether the run is ephemeral or not.
 func TestOutputsFeedSelectedStep(t *testing.T) {
+	t.Parallel()
 	server := newServer(t)
 	const name = "step_run_outputs"
 	createDAG(t, server, name, stepRunDAG)
@@ -244,6 +246,7 @@ func TestOutputsFeedSelectedStep(t *testing.T) {
 // stays literal text (Spec 007), so the selected step runs with that text and
 // fails when its shell rejects it.
 func TestUnsuppliedOutputLeavesReferenceLiteral(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS == "windows" {
 		t.Skip("relies on sh rejecting the unresolved reference")
 	}
@@ -265,6 +268,7 @@ func TestUnsuppliedOutputLeavesReferenceLiteral(t *testing.T) {
 
 // A request for the whole DAG cannot be ephemeral.
 func TestEphemeralNeedsSteps(t *testing.T) {
+	t.Parallel()
 	server := newServer(t)
 	const name = "ephemeral_needs_steps"
 	createDAG(t, server, name, stepRunDAG)
@@ -289,6 +293,7 @@ func TestEphemeralNeedsSteps(t *testing.T) {
 // values and has no reused input. A source must be for a step in outputs. A
 // source run that does not exist is accepted.
 func TestOutputsSources(t *testing.T) {
+	t.Parallel()
 	server := newServer(t)
 	const name = "outputs_sources_rules"
 	createDAG(t, server, name, stepRunDAG)
@@ -372,6 +377,7 @@ func runDetails(t *testing.T, server test.Server, name, runID string) api.DAGRun
 // A run seeded from outputsFromRunId records the source run for each step
 // that carried outputs.
 func TestReusedInputsFromRun(t *testing.T) {
+	t.Parallel()
 	server := newServer(t)
 	const name = "reused_from_run"
 	createDAG(t, server, name, stepRunDAG)
@@ -406,6 +412,7 @@ func TestReusedInputsFromRun(t *testing.T) {
 // Only a skipped step that a selected step depends on carries outputs: the
 // steps that nothing selected reads have no entry, whatever the source run has.
 func TestReusedInputsOnlyUpstream(t *testing.T) {
+	t.Parallel()
 	server := newServer(t)
 	const name = "reused_only_upstream"
 	createDAG(t, server, name, stepRunDAG)
@@ -432,6 +439,7 @@ func TestReusedInputsOnlyUpstream(t *testing.T) {
 // A run seeded from supplied outputs records the run each step names, and a
 // supplied step wins over outputsFromRunId.
 func TestReusedInputsFromCache(t *testing.T) {
+	t.Parallel()
 	server := newServer(t)
 	const name = "reused_from_cache"
 	createDAG(t, server, name, stepRunDAG)
@@ -471,6 +479,7 @@ func TestReusedInputsFromCache(t *testing.T) {
 // An ephemeral run says so in its details, appears in the DAG history only
 // when the request opts in, and is still removed after the TTL.
 func TestEphemeralRunInHistory(t *testing.T) {
+	t.Parallel()
 	server := newServer(t)
 	const name = "ephemeral_history"
 	createDAG(t, server, name, stepRunDAG)

@@ -55,6 +55,7 @@ func markerNames(t *testing.T, dir string) []string {
 // only when the selection has a graph end step. A handler that is not called
 // leaves no node in the run status. The init handler runs as for any run.
 func TestSelectedStepsCallHandlersOnlyForEndStep(t *testing.T) {
+	t.Parallel()
 	server := newServer(t)
 
 	tests := []struct {
@@ -106,6 +107,7 @@ func TestSelectedStepsCallHandlersOnlyForEndStep(t *testing.T) {
 
 // A run of the whole DAG calls the handlers as before.
 func TestFullRunCallsHandlers(t *testing.T) {
+	t.Parallel()
 	server := newServer(t)
 	markers := t.TempDir()
 	const dagName = "handlers_full"

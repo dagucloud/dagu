@@ -183,6 +183,7 @@ func (s startAll) h2cCallers(t *testing.T) []string {
 // System status still lists a refused caller (Spec 108 §start-all After the
 // Upgrade, §Require TLS, §h2c Callers).
 func TestStartAllBuiltinTLS(t *testing.T) {
+	t.Parallel()
 	dagu := harness.NewRunner(t)
 	services := startStartAll(t, dagu, "DAGU_COORDINATOR_REQUIRE_TLS=true")
 	output := waitForOutput(t, services.process,
@@ -207,6 +208,7 @@ func TestStartAllBuiltinTLS(t *testing.T) {
 // and the Workers list says why it uses h2c (Spec 108 §Versions, §Workers
 // List).
 func TestH2CWorkerServed(t *testing.T) {
+	t.Parallel()
 	dagu := harness.NewRunner(t)
 	services := startStartAll(t, dagu)
 	worker := dagu.StartWithEnv(nil, "worker", "--worker.id=h2c-worker", "--worker.health-port=0",
@@ -221,6 +223,7 @@ func TestH2CWorkerServed(t *testing.T) {
 // as an older version on the Workers list, and its other calls are listed
 // as h2c callers (Spec 108 §Two Transports on One Port, §h2c Callers).
 func TestOlderH2CProcess(t *testing.T) {
+	t.Parallel()
 	dagu := harness.NewRunner(t)
 	services := startStartAll(t, dagu)
 	client := coordinatorv1.NewCoordinatorServiceClient(dialCoordinator(t, services.coordinator, insecure.NewCredentials()))
@@ -239,6 +242,7 @@ func TestOlderH2CProcess(t *testing.T) {
 // plaintext gRPC falls back to h2c and keeps working (Spec 108 §Plaintext
 // Proxy).
 func TestPlaintextProxyFallback(t *testing.T) {
+	t.Parallel()
 	dagu := harness.NewRunner(t)
 	services := startStartAll(t, dagu)
 	proxy := plaintextProxy(t, services.coordinator)
