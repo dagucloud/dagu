@@ -340,53 +340,44 @@ test.describe('workspace deep links', () => {
   // R11: the old Executions route is the workflow route. It redirects, with
   // replace, to /dags/:f with every key; ?run opens the Run panel on the run
   // (parity:chg-classic-executions-link).
-  test('redirects /executions to the workflow route', async ({
-    page,
-    request,
-    inlineDAG,
-    gotoWorkspace,
-  }) => {
-    // A phone shows the run in its run picker: phone.spec covers it.
-    test.skip(
-      (page.viewportSize()?.width ?? 0) < 768,
-      'the timeline bars need a wide window'
-    );
-    test.setTimeout(150_000);
-    const token = await adminToken(request);
-    const dag = await inlineDAG(labelledSpec('classic-links'));
-    const runId = await runToEnd(request, token, dag);
-    const base = `/dags/${encodeURIComponent(dag.fileName)}`;
-    const carried = { remoteNode: 'local', workspace: WORKSPACE };
+  // The timeline bars need a wide window. A phone shows the run in its run
+  // picker: phone.spec covers it.
+  test(
+    'redirects /executions to the workflow route',
+    { tag: '@desktop' },
+    async ({ page, request, inlineDAG, gotoWorkspace }) => {
+      test.setTimeout(150_000);
+      const token = await adminToken(request);
+      const dag = await inlineDAG(labelledSpec('classic-links'));
+      const runId = await runToEnd(request, token, dag);
+      const base = `/dags/${encodeURIComponent(dag.fileName)}`;
+      const carried = { remoteNode: 'local', workspace: WORKSPACE };
 
-    await test.step('/executions?run', async () => {
-      await gotoWorkspace(page, withCarry(`${base}/executions?run=${runId}`));
-      await expectAt(page, base, { ...carried, run: runId });
-      // ?run in the URL at load opens the Run panel on that run.
-      await expectZone(page, 'editor');
-      await expectZone(page, 'dock');
-      await expect(page.getByTestId(`ww-run-bar-${runId}`)).toHaveAttribute(
-        'aria-selected',
-        'true',
-        { timeout: 30_000 }
-      );
-    });
+      await test.step('/executions?run', async () => {
+        await gotoWorkspace(page, withCarry(`${base}/executions?run=${runId}`));
+        await expectAt(page, base, { ...carried, run: runId });
+        // ?run in the URL at load opens the Run panel on that run.
+        await expectZone(page, 'editor');
+        await expectZone(page, 'dock');
+        await expect(page.getByTestId(`ww-run-bar-${runId}`)).toHaveAttribute(
+          'aria-selected',
+          'true',
+          { timeout: 30_000 }
+        );
+      });
 
-    await test.step('/executions', async () => {
-      await gotoWorkspace(page, withCarry(`${base}/executions`));
-      // No run in the link: the page names the latest run.
-      await expectAt(page, base, { ...carried, run: runId });
-      await expectZone(page, 'editor');
-    });
-  });
+      await test.step('/executions', async () => {
+        await gotoWorkspace(page, withCarry(`${base}/executions`));
+        // No run in the link: the page names the latest run.
+        await expectAt(page, base, { ...carried, run: runId });
+        await expectZone(page, 'editor');
+      });
+    }
+  );
 });
 
-test.describe('workspace deep links to runs', () => {
-  // The run list, the NDV and the dock need the desktop layout.
-  test.skip(
-    ({ viewport }) => (viewport?.width ?? 0) < 768,
-    'desktop layout only'
-  );
-
+// The run list, the NDV and the dock need the desktop layout.
+test.describe('workspace deep links to runs', { tag: '@desktop' }, () => {
   test.beforeEach(async ({ page }) => {
     await signIn(page);
   });

@@ -119,13 +119,8 @@ async function openDockTab(page: Page, name: string): Promise<Locator> {
   return panel;
 }
 
-test.describe('workspace without Mermaid', () => {
-  // The dock shows every tab inline from 1024px.
-  test.skip(
-    ({ viewport }) => (viewport?.width ?? 0) < 1024,
-    'desktop layout only'
-  );
-
+// The dock shows every tab inline from 1024px.
+test.describe('workspace without Mermaid', { tag: '@desktop' }, () => {
   test('the workspace page loads no Mermaid code', async ({
     page,
     request,

@@ -222,12 +222,7 @@ async function factBoxes(page: Page): Promise<FactBox[]> {
   );
 }
 
-test.describe('workspace run header', () => {
-  test.skip(
-    ({ viewport }) => (viewport?.width ?? 0) < 1152,
-    'desktop layout only'
-  );
-
+test.describe('workspace run header', { tag: '@desktop' }, () => {
   const created: string[] = [];
   const stopped: Array<{ dagName: string; runId: string }> = [];
 

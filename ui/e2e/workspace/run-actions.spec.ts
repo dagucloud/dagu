@@ -227,13 +227,8 @@ async function runIdOf(response: Response): Promise<string> {
   return body.dagRunId as string;
 }
 
-test.describe('workspace run actions', () => {
-  // The run chip and the run actions of the bar show from the md breakpoint.
-  test.skip(
-    ({ viewport }) => (viewport?.width ?? 0) < 768,
-    'desktop layout only'
-  );
-
+// The run chip and the run actions of the bar show from the md breakpoint.
+test.describe('workspace run actions', { tag: '@desktop' }, () => {
   test.beforeEach(async ({ page }) => {
     await signIn(page);
   });

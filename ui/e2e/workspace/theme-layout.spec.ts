@@ -352,13 +352,8 @@ function runState(page: Page) {
     .first();
 }
 
-test.describe('workspace theme and layout', () => {
-  // Each test sets its own viewports; one project is enough.
-  test.skip(
-    ({ viewport }) => (viewport?.width ?? 0) < 768,
-    'runs once, in the desktop project'
-  );
-
+// Each test sets its own viewports; one project is enough.
+test.describe('workspace theme and layout', { tag: '@desktop' }, () => {
   for (const theme of THEMES) {
     for (const locale of LOCALES) {
       test(`fits the bar in ${theme} and ${locale}`, async ({

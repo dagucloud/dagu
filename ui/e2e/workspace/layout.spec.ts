@@ -58,13 +58,8 @@ async function documentScrolls(page: Page) {
   }));
 }
 
-test.describe('workspace layout', () => {
-  // Each test sets its own viewport; one project is enough.
-  test.skip(
-    ({ viewport }) => (viewport?.width ?? 0) < 768,
-    'runs once, in the desktop project'
-  );
-
+// Each test sets its own viewport; one project is enough.
+test.describe('workspace layout', { tag: '@desktop' }, () => {
   test.beforeEach(async ({ page }) => {
     // The Run panel starts collapsed, at its default height when it opens.
     await page.addInitScript((keys) => {
@@ -635,11 +630,7 @@ test.describe('workspace layout', () => {
 });
 
 // A laptop opens the YAML and the Run panel until the user closes them.
-test.describe('workspace defaults on a laptop', () => {
-  test.skip(
-    ({ viewport }) => (viewport?.width ?? 0) < 1024,
-    'laptop layout only'
-  );
+test.describe('workspace defaults on a laptop', { tag: '@desktop' }, () => {
   test.use({ storageState: { cookies: [], origins: [] } });
 
   test('opens the YAML and the Run panel, and remembers a close', async ({

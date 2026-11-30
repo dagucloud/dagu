@@ -257,14 +257,9 @@ async function setFailed(page: Page, key: string): Promise<void> {
   await expect(dialog).toBeHidden({ timeout: 30_000 });
 }
 
-test.describe('workspace node details view', () => {
-  // The docked NDV, the node menu and the dock tab strip need the desktop
-  // layout.
-  test.skip(
-    ({ viewport }) => (viewport?.width ?? 0) < 768,
-    'desktop layout only'
-  );
-
+// The docked NDV, the node menu and the dock tab strip need the desktop
+// layout.
+test.describe('workspace node details view', { tag: '@desktop' }, () => {
   test.beforeEach(async ({ page }) => {
     await signIn(page);
   });

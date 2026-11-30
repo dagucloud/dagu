@@ -230,13 +230,8 @@ async function saveThroughReview(page: Page): Promise<void> {
   await expect(saveButton(page)).toBeDisabled({ timeout: 30_000 });
 }
 
-test.describe('workspace single tab', () => {
-  // The Run panel with its timeline needs the desktop layout.
-  test.skip(
-    ({ viewport }) => (viewport?.width ?? 0) < 768,
-    'desktop layout only'
-  );
-
+// The Run panel with its timeline needs the desktop layout.
+test.describe('workspace single tab', { tag: '@desktop' }, () => {
   const created: string[] = [];
 
   test.beforeEach(async ({ page }) => {

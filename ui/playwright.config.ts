@@ -71,9 +71,12 @@ export default defineConfig({
     screenshot: 'only-on-failure',
     video: 'retain-on-failure',
   },
+  // A test tagged for one layout runs only in its project, so it does not
+  // count as skipped in the other project's share of a shard.
   projects: [
     {
       name: 'chromium',
+      grepInvert: /@phone/,
       use: {
         ...devices['Desktop Chrome'],
         browserName: 'chromium',
@@ -83,6 +86,7 @@ export default defineConfig({
     {
       name: 'workspace-mobile',
       testDir: './e2e/workspace',
+      grepInvert: /@desktop/,
       use: {
         ...devices['Desktop Chrome'],
         browserName: 'chromium',

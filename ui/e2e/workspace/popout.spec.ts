@@ -129,13 +129,8 @@ async function subRunOf(
   return subRunId;
 }
 
-test.describe('workspace pop-out logs', () => {
-  // The dock tab strip and the log toolbars need the desktop layout.
-  test.skip(
-    ({ viewport }) => (viewport?.width ?? 0) < 768,
-    'desktop layout only'
-  );
-
+// The dock tab strip and the log toolbars need the desktop layout.
+test.describe('workspace pop-out logs', { tag: '@desktop' }, () => {
   test.beforeEach(async ({ page }) => {
     await signIn(page);
   });

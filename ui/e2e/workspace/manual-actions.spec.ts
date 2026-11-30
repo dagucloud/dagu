@@ -134,13 +134,8 @@ async function openDock(page: Page): Promise<Locator> {
   return dock;
 }
 
-test.describe('workspace manual actions', () => {
-  // The docked step view and the dock tab strip need the desktop layout.
-  test.skip(
-    ({ viewport }) => (viewport?.width ?? 0) < 768,
-    'desktop layout only'
-  );
-
+// The docked step view and the dock tab strip need the desktop layout.
+test.describe('workspace manual actions', { tag: '@desktop' }, () => {
   test.beforeEach(async ({ page }) => {
     await signIn(page);
   });

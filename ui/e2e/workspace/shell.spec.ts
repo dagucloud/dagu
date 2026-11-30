@@ -108,13 +108,8 @@ function barButton(page: Page, name: string): Locator {
   return page.getByTestId('ww-bar').getByRole('button', { name, exact: true });
 }
 
-test.describe('workspace shell', () => {
-  // The pin and the canvas NDV need the desktop layout.
-  test.skip(
-    ({ viewport }) => (viewport?.width ?? 0) < 768,
-    'desktop layout only'
-  );
-
+// The pin and the canvas NDV need the desktop layout.
+test.describe('workspace shell', { tag: '@desktop' }, () => {
   test.beforeEach(async ({ page }) => {
     await signIn(page);
   });
