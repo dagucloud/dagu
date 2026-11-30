@@ -71,7 +71,7 @@ func parallelUnlessWindows(t *testing.T) {
 	t.Helper()
 
 	if goruntime.GOOS != "windows" {
-		parallelUnlessWindows(t)
+		t.Parallel()
 	}
 }
 
