@@ -101,6 +101,10 @@ steps:
 }
 
 func TestScheduleEditWhileSuspendedDoesNotSuppressNewSlot(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Parallel()
+	}
+
 	tmpDir := t.TempDir()
 	dagsDir := filepath.Join(tmpDir, "dags")
 	require.NoError(t, os.MkdirAll(dagsDir, 0o755))
@@ -238,6 +242,10 @@ func (s *observedPauseStore) checkedAtOrAfter(t time.Time) bool {
 // A pause is written by the API process and must be observed by the running
 // scheduler without a restart, and reversed the same way.
 func TestSchedulerPauseSuppressesDispatchUntilResumed(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Parallel()
+	}
+
 	tmpDir := t.TempDir()
 	dagsDir := filepath.Join(tmpDir, "dags")
 	require.NoError(t, os.MkdirAll(dagsDir, 0o755))
