@@ -597,6 +597,39 @@ func TestValidateDiscoveredDAGs(t *testing.T) {
 	}
 }
 
+// A directory argument also validates the child DAG files that its DAG
+// files call, in a directory that DAG discovery leaves out too, and a child
+// file that cannot be read is an error of its caller. A file argument
+// validates that file alone.
+func TestValidateCalledChildDAGs(t *testing.T) {
+	th := test.SetupCommand(t)
+
+	dir := t.TempDir()
+	parent := filepath.Join(dir, "parent.yaml")
+	child := filepath.Join(dir, "etl", "daily.yaml")
+	require.NoError(t, os.MkdirAll(filepath.Dir(child), 0o750))
+	require.NoError(t, os.WriteFile(parent, []byte("steps:\n  - id: run_etl\n    call: etl/daily\n"), 0o600))
+	require.NoError(t, os.WriteFile(child, []byte("steps:\n  - id: load\n    run: echo load\n    depends: [transform]\n"), 0o600))
+
+	stderr, err := runValidateCommand(t, th, dir)
+	require.Error(t, err)
+	assert.Equal(t, "Error: Validation failed for "+child+
+		"\n- field 'depends': step load depends on non-existent step transform (value: transform)\n", stderr)
+
+	stderr, err = runValidateCommand(t, th, parent)
+	require.NoError(t, err)
+	assert.Empty(t, stderr)
+
+	require.NoError(t, os.Chmod(child, 0))
+	t.Cleanup(func() { _ = os.Chmod(child, 0o600) })
+	if _, err := os.ReadFile(child); err == nil {
+		t.Skip("the file stays readable")
+	}
+	stderr, err = runValidateCommand(t, th, dir)
+	require.Error(t, err)
+	assert.True(t, strings.HasPrefix(stderr, "Error: Validation failed for "+parent+"\n- step run_etl: child DAG etl/daily: "), stderr)
+}
+
 // A directory that discovery cannot read fails the selection, so a DAG in
 // it is not left unchecked. A file symbolic link out of the directory, which
 // the symlink setting leaves out, is no error.

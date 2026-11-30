@@ -4,7 +4,9 @@
 package cmd
 
 import (
+	"context"
 	"path/filepath"
+	"slices"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 	"github.com/dagucloud/dagu/v2/internal/dagtest"
@@ -34,13 +36,51 @@ func testedDAGFile(path string) string {
 	return base + ".yaml"
 }
 
-// checkUntestedDAG loads the DAG file of dag as the DAG of a test file
-// loads, and reports dag as an invalid file when it fails to load, else as
-// a DAG without tests. Nothing of the DAG runs.
-func checkUntestedDAG(ctx *Context, dag testFileRef, report *testReport) {
-	if _, findings := dagtest.LoadDAG(ctx, dag.path, testLoadOptions(ctx)...); len(findings) > 0 {
-		report.writeInvalidFile(dag.report, findings)
-		return
+// checkDAGsWithoutTests loads each DAG file of s that no selected test
+// file tests as the DAG of a test file loads, and reports it as an invalid
+// file when it fails to load, else as a DAG without tests. The child DAG
+// files that the DAG files of s call, and that s holds nowhere, are checked
+// after them, in the order found, as are their own children, so a broken
+// child fails the run even where DAG discovery leaves out its directory.
+// Nothing of any DAG runs.
+func checkDAGsWithoutTests(ctx *Context, s testSelection, report *testReport) error {
+	if len(s.dags) == 0 {
+		return nil
 	}
-	report.addUntestedDAG(dag.report)
+	tested := s.testedDAGs()
+	queue := slices.Clone(s.dags)
+	for i := 0; i < len(queue); i++ {
+		dag := queue[i]
+		fileCtx, err := ctx.inProjectOf(dag.path)
+		if err != nil {
+			return &exitStatusError{code: testExitInvalid, err: err}
+		}
+		loaded, findings := dagtest.LoadDAG(fileCtx, dag.path, testLoadOptions(fileCtx)...)
+		isTested := tested.has(dag.resolved)
+		if isTested {
+			// Its test file reports a DAG that fails to load.
+			findings = nil
+		}
+		if loaded != nil {
+			children, errs := fileCtx.calledDAGFiles(foundFile{path: dag.path, abs: dag.path, resolved: dag.resolved}, loaded)
+			for _, err := range errs {
+				findings = append(findings, dagtest.Finding{Message: err.Error()})
+			}
+			for _, child := range children {
+				if s.selected.add(child.resolved) {
+					queue = append(queue, testFileRef{path: child.abs, report: testReportPath(child.abs), resolved: child.resolved})
+				}
+			}
+		}
+		switch {
+		case len(findings) > 0:
+			report.writeInvalidFile(dag.report, findings)
+		case !isTested:
+			report.addUntestedDAG(dag.report)
+		}
+		if ctx.Err() != nil {
+			return context.Cause(ctx)
+		}
+	}
+	return nil
 }

@@ -192,15 +192,8 @@ func runTest(ctx *Context, args []string) error {
 			updateErrs = append(updateErrs, err)
 		}
 	}
-	for _, dag := range selection.untestedDAGs() {
-		fileCtx, err := ctx.inProjectOf(dag.path)
-		if err != nil {
-			return &exitStatusError{code: testExitInvalid, err: err}
-		}
-		checkUntestedDAG(fileCtx, dag, report)
-		if ctx.Err() != nil {
-			return context.Cause(ctx)
-		}
+	if err := checkDAGsWithoutTests(ctx, selection, report); err != nil {
+		return err
 	}
 	if err := report.writeSummary(); err != nil {
 		return err
@@ -352,21 +345,15 @@ func (s *testSelection) addDir(ctx *Context, dir string) (int, error) {
 	return found + len(dags), err
 }
 
-// untestedDAGs returns the DAG files that no selected test file tests, in
-// report order.
-func (s testSelection) untestedDAGs() []testFileRef {
-	if len(s.dags) == 0 {
-		return nil
-	}
+// testedDAGs records the DAG files that the selected test files test.
+func (s testSelection) testedDAGs() selectedFiles {
 	tested := selectedFiles{}
 	for _, f := range s.files {
 		if dag, err := fileAt(testedDAGFile(f.path)); err == nil {
 			tested.add(dag.resolved)
 		}
 	}
-	return slices.DeleteFunc(slices.Clone(s.dags), func(dag testFileRef) bool {
-		return tested.has(dag.resolved)
-	})
+	return tested
 }
 
 // selectArgument lists the files that arg selects in selection.
