@@ -20,7 +20,8 @@ const untestedDAGLoadMessage = "the DAG fails to load: "
 // testedDAGFile returns the DAG file that the test file at path tests
 // (Spec 101, Where Test Files Live): its dag resolved against the test
 // file's directory, else the DAG file beside it. A test file that does not
-// decode tests the DAG file beside it.
+// decode tests the DAG file beside it. It mirrors testedDAGPath in
+// internal/dagtest; keep the two in step.
 func testedDAGFile(path string) string {
 	var file struct {
 		DAG string `yaml:"dag"`
@@ -40,7 +41,8 @@ func testedDAGFile(path string) string {
 
 // checkUntestedDAG loads the DAG file of dag as the DAG of a test file
 // loads, and reports dag as an invalid file when it fails to load, else as
-// a DAG without tests. Nothing of the DAG runs.
+// a DAG without tests. Nothing of the DAG runs. Its load options mirror
+// loadTestedDAG in internal/dagtest; keep the two in step.
 func checkUntestedDAG(ctx *Context, dag testFileRef, report *testReport) {
 	opts := append(testLoadOptions(ctx), spec.DeferAllParamEvals(), spec.KeepActionWith())
 	if _, err := spec.Load(ctx, dag.path, opts...); err != nil {
@@ -51,7 +53,8 @@ func checkUntestedDAG(ctx *Context, dag testFileRef, report *testReport) {
 }
 
 // untestedDAGFindings returns one finding for each error that a DAG load
-// joined.
+// joined. It mirrors loadFindings in internal/dagtest; keep the two in
+// step.
 func untestedDAGFindings(err error) []dagtest.Finding {
 	errs := []error{err}
 	if joined, ok := err.(interface{ Unwrap() []error }); ok {
