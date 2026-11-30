@@ -1338,6 +1338,9 @@ Rules:
   `handler_on.<event>`.
 - An invalid case has one line per error, then its fix (see
   [The Fix](#the-fix)). An invalid file has one line per error.
+- A failure or error whose message spans lines continues on lines with the
+  same two-space indent, and blank lines inside the message are left out,
+  so no line of it reads as the line of a case or file.
 - A failed run-status assertion reads
   `status: expected <expected>, got <actual>`, and a failed run-level
   attempts assertion reads `attempts: expected <expected>, got <actual>`.
@@ -1402,14 +1405,17 @@ Rules:
   - `PASS` is bold green, `FAIL` bold red, and `INVALID` bold yellow.
     `<file>` and the case name keep the default color, and `(<duration>)`
     is dim.
-  - A failure line is red, and an error line yellow.
+  - A failure line is red. An error line keeps the default color, since
+    yellow text is pale on light terminal themes.
   - `fix, ready to paste:`, `fix for the test file, ready to paste:`, and
     the fix under each are cyan.
   - The `default mock:`, `approved automatically:`, notification,
     `case directory`, and `expect` lines are dim. A kept host value keeps
     the default color.
-  - The summary is bold: red when a case failed, yellow when none failed
-    and a case or file is invalid, and green otherwise.
+  - Each count of the summary is bold. Unless it is `0`, the passed count
+    is green, the failed count red, and the invalid case and invalid file
+    counts yellow. The rest of the summary, the count of DAGs without tests
+    included, keeps the default color.
 
 #### JSON Report
 

@@ -102,18 +102,20 @@ Output:
 
 | Condition | Exit code | Stdout | Stderr |
 | --- | --- | --- | --- |
-| Every selected file is valid | `0` | Empty. | Empty, or warnings and notices. |
-| A selected file is invalid | `1` | Empty. | One validation error for each invalid file. |
+| Every selected file is valid | `0` | Empty. | Empty, or warnings, notices, and the summary. |
+| A selected file is invalid | `1` | Empty. | One validation error for each invalid file, the warnings and notices of the valid ones, and the summary. |
 | The arguments are invalid | `2` | Empty. | The error. No file is validated. |
 
 The validation error of a file starts with `Error: Validation failed for
-<file>` and lists one error per line after it. `<file>` is the file argument as
-given, or the path under a directory argument. For a DAG name it is the name or
-the file the name resolved to. For a child DAG file below the directory of
-the file that calls it, it is the caller's directory as named joined with the
-child's path below it, such as `workflows/etl/daily.yaml`; for a child
-elsewhere it is its absolute path. A blank line separates the errors of two
-files.
+<file>` and lists one error per line after it, each starting with `- `. An
+error that spans lines continues on lines indented by two spaces, without
+blank lines. `<file>` is the file argument as given, or the path under a
+directory argument. For a DAG name it is the name or the file the name
+resolved to. For a child DAG file below the directory of the file that
+calls it, it is the caller's directory as named joined with the child's
+path below it, such as `workflows/etl/daily.yaml`; for a child elsewhere it
+is its absolute path. A blank line separates each validation error from
+the lines before and after it.
 
 Validation failures must not print command usage text. A successful validation
 writes nothing to stderr beyond warnings and notices. It writes one deprecation
@@ -135,6 +137,14 @@ Each warning and notice is one plain line on stderr that starts with
   `<file>: warning: <message> (reason: <reason>)`.
 - `--quiet` leaves out every warning and notice.
 
+When more than one file is selected, the last line on stderr is the summary,
+`<n> DAGs: <valid> valid, <invalid> invalid`, followed by
+`, <warnings> warnings` when a warning was written. `DAGs` and `warnings`
+are singular when their count is 1:
+`4 DAGs: 3 valid, 1 invalid, 1 warning`. A single selected file has no
+summary, so a valid DAG with nothing to report writes nothing. `--quiet`
+leaves out the summary.
+
 Color:
 
 - `dagu validate` colors its output on stderr, and `dagu test` its text
@@ -151,7 +161,11 @@ Color:
 - Color changes no text: without its ANSI escape sequences, colored output
   is the plain output.
 - In a validation error, `Error:` is bold red, `<file>` bold, and each error
-  line red. A warning is yellow, and a notice dim.
+  line red. In a warning, only `warning:` is colored, bold yellow, and the
+  text keeps the default color. A notice is dim.
+- Each count of the summary is bold. Unless it is `0`, the valid count is
+  green, the invalid count red, and the warning count yellow. The rest of
+  the summary keeps the default color.
 
 ## Documents
 

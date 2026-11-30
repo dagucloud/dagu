@@ -6,6 +6,7 @@ package cmd
 import (
 	"io"
 	"os"
+	"strconv"
 	"strings"
 
 	"golang.org/x/term"
@@ -14,12 +15,15 @@ import (
 // textStyle is the parameter of an ANSI SGR escape sequence.
 type textStyle string
 
-// Styles of the text output of dagu test and dagu validate.
+// Styles of the text output of dagu test and dagu validate. Yellow appears
+// only in bold labels and counts, since plain yellow text is pale on many
+// light terminal themes.
 const (
+	// stylePlain leaves text in the default style.
+	stylePlain      textStyle = ""
 	styleBold       textStyle = "1"
 	styleDim        textStyle = "2"
 	styleRed        textStyle = "31"
-	styleYellow     textStyle = "33"
 	styleCyan       textStyle = "36"
 	styleBoldRed    textStyle = "1;31"
 	styleBoldGreen  textStyle = "1;32"
@@ -65,7 +69,7 @@ func colorForced(name string) bool {
 // paint returns text in style. Each line is styled on its own, so a viewer
 // that resets styles at the end of a line shows every line styled.
 func (p palette) paint(style textStyle, text string) string {
-	if !p.on {
+	if !p.on || style == stylePlain {
 		return text
 	}
 	lines := strings.Split(text, "\n")
@@ -75,4 +79,13 @@ func (p palette) paint(style textStyle, text string) string {
 		}
 	}
 	return strings.Join(lines, "\n")
+}
+
+// count returns n as a count of a summary line: bold, and in style when n
+// is not zero, so a zero count draws no attention.
+func (p palette) count(n int, style textStyle) string {
+	if n == 0 {
+		style = styleBold
+	}
+	return p.paint(style, strconv.Itoa(n))
 }

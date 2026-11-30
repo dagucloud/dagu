@@ -19,8 +19,9 @@ import (
 var ansiSequence = regexp.MustCompile("\x1b\\[[0-9;]*m")
 
 // With color on, the text report styles each element, and without its
-// escape sequences it is the plain report. A kept host value stays in the
-// default color.
+// escape sequences it is the plain report. Error lines and a kept host value
+// stay in the default color, and every line of a message that spans lines
+// gets the indent of its first line.
 func TestTextReportColor(t *testing.T) {
 	t.Parallel()
 
@@ -47,7 +48,10 @@ func TestTextReportColor(t *testing.T) {
 			fix:     "mocks:\n  deploy: {}\n",
 			fileFix: "secrets:\n  - name: TOKEN\n",
 		})
-		report.writeInvalidFile("broken.yaml", []dagtest.Finding{{Message: "the DAG fails to load"}})
+		report.writeInvalidFile("broken.yaml", []dagtest.Finding{
+			{Message: "the DAG fails to load: decoding failed:\n\n'spec.step' has invalid keys: typo"},
+		})
+		report.addUntestedDAG("notes.yaml")
 		require.NoError(t, report.writeSummary())
 		return out.String()
 	}
@@ -63,7 +67,7 @@ func TestTextReportColor(t *testing.T) {
 		"\x1b[1;31mFAIL\x1b[0m release.test.yaml: stops \x1b[2m(0.06s)\x1b[0m\n"+
 		"  \x1b[31mstep deploy: expected skipped, got aborted\x1b[0m\n"+
 		"\x1b[1;33mINVALID\x1b[0m ship.test.yaml: ships\n"+
-		"  \x1b[33msecret TOKEN: has no value\x1b[0m\n"+
+		"  secret TOKEN: has no value\n"+
 		"  \x1b[36mfix, ready to paste:\x1b[0m\n"+
 		"    \x1b[36mmocks:\x1b[0m\n"+
 		"    \x1b[36m  deploy: {}\x1b[0m\n"+
@@ -71,13 +75,15 @@ func TestTextReportColor(t *testing.T) {
 		"    \x1b[36msecrets:\x1b[0m\n"+
 		"    \x1b[36m  - name: TOKEN\x1b[0m\n"+
 		"\x1b[1;33mINVALID\x1b[0m broken.yaml\n"+
-		"  \x1b[33mthe DAG fails to load\x1b[0m\n"+
-		"\x1b[1;31m3 cases: 1 passed, 1 failed, 1 invalid, 1 invalid file\x1b[0m\n", colored)
+		"  the DAG fails to load: decoding failed:\n"+
+		"  'spec.step' has invalid keys: typo\n"+
+		"\x1b[1m3\x1b[0m cases: \x1b[1;32m1\x1b[0m passed, \x1b[1;31m1\x1b[0m failed, \x1b[1;33m1\x1b[0m invalid, "+
+		"\x1b[1;33m1\x1b[0m invalid file, \x1b[1m1\x1b[0m DAG without tests\n", colored)
 	assert.Equal(t, write(palette{}), ansiSequence.ReplaceAllString(colored, ""))
 }
 
-// The summary is green when every case passed, red when a case failed, and
-// yellow when none failed and a case or file is invalid.
+// Each count of the summary is bold, and colored by its outcome unless it is
+// zero, so a zero count draws no attention.
 func TestTextReportSummaryColor(t *testing.T) {
 	t.Parallel()
 
@@ -86,10 +92,8 @@ func TestTextReportSummaryColor(t *testing.T) {
 		report testReport
 		want   string
 	}{
-		{"Passed", testReport{passed: 2, untestedDAGs: 1}, "\x1b[1;32m2 cases: 2 passed, 0 failed, 1 DAG without tests\x1b[0m\n"},
-		{"Failed", testReport{passed: 1, failed: 1, invalid: 1}, "\x1b[1;31m3 cases: 1 passed, 1 failed, 1 invalid\x1b[0m\n"},
-		{"InvalidCase", testReport{passed: 1, invalid: 1}, "\x1b[1;33m2 cases: 1 passed, 0 failed, 1 invalid\x1b[0m\n"},
-		{"InvalidFile", testReport{passed: 1, invalidFiles: 1}, "\x1b[1;33m1 case: 1 passed, 0 failed, 1 invalid file\x1b[0m\n"},
+		{"Passed", testReport{passed: 2}, "\x1b[1m2\x1b[0m cases: \x1b[1;32m2\x1b[0m passed, \x1b[1m0\x1b[0m failed\n"},
+		{"Failed", testReport{failed: 1}, "\x1b[1m1\x1b[0m case: \x1b[1m0\x1b[0m passed, \x1b[1;31m1\x1b[0m failed\n"},
 	} {
 		var out bytes.Buffer
 		report := tc.report

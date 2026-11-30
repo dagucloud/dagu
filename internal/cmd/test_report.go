@@ -196,7 +196,7 @@ func (r *testReport) writeInvalidFile(file string, errs []dagtest.Finding) {
 	}
 	r.printf("%s %s\n", r.color.paint(styleBoldYellow, "INVALID"), file)
 	for _, err := range errs {
-		r.writeDetail(styleYellow, err.String())
+		r.writeDetail(stylePlain, err.String())
 	}
 }
 
@@ -244,7 +244,7 @@ func (r *testReport) writeCaseDetails(c caseResult) {
 	switch c.result() {
 	case resultInvalid:
 		for _, err := range c.errors {
-			r.writeDetail(styleYellow, err.String())
+			r.writeDetail(stylePlain, err.String())
 		}
 		r.writeFix("fix, ready to paste:", c.fix)
 		r.writeFix("fix for the test file, ready to paste:", c.fileFix)
@@ -267,16 +267,21 @@ func (r *testReport) writeCaseDetails(c caseResult) {
 	}
 	if c.update != nil {
 		for _, k := range c.update.kept {
-			r.printf("  %s\n", k)
+			r.writeDetail(stylePlain, k.String())
 		}
 		r.writeDetail(styleDim, c.update.line())
 	}
 }
 
-// writeDetail writes text in style as a line that follows the line of its
-// case or file.
+// writeDetail writes text in style under the line of its case or file. Every
+// line of a text that spans lines gets the same indent, and blank lines are
+// left out, so no line of it reads as the line of a case or file.
 func (r *testReport) writeDetail(style textStyle, text string) {
-	r.printf("  %s\n", r.color.paint(style, text))
+	for line := range strings.SplitSeq(text, "\n") {
+		if strings.TrimSpace(line) != "" {
+			r.printf("  %s\n", r.color.paint(style, line))
+		}
+	}
 }
 
 // writeFix writes a fix under its title, indented by four spaces.
@@ -299,33 +304,22 @@ func (r *testReport) writeSummary() error {
 	if r.junit != nil {
 		return r.junit.write(r.out)
 	}
+	// Each count is colored by its outcome, so the line reads part by part.
+	c := r.color
 	total := r.passed + r.failed + r.invalid
-	summary := fmt.Sprintf("%d %s: %d passed, %d failed", total, plural(total, "case", "cases"), r.passed, r.failed)
+	summary := fmt.Sprintf("%s %s: %s passed, %s failed", c.count(total, styleBold), plural(total, "case", "cases"),
+		c.count(r.passed, styleBoldGreen), c.count(r.failed, styleBoldRed))
 	if r.invalid > 0 {
-		summary += fmt.Sprintf(", %d invalid", r.invalid)
+		summary += fmt.Sprintf(", %s invalid", c.count(r.invalid, styleBoldYellow))
 	}
 	if r.invalidFiles > 0 {
-		summary += fmt.Sprintf(", %d invalid %s", r.invalidFiles, plural(r.invalidFiles, "file", "files"))
+		summary += fmt.Sprintf(", %s invalid %s", c.count(r.invalidFiles, styleBoldYellow), plural(r.invalidFiles, "file", "files"))
 	}
 	if r.untestedDAGs > 0 {
-		summary += fmt.Sprintf(", %d %s without tests", r.untestedDAGs, plural(r.untestedDAGs, "DAG", "DAGs"))
+		summary += fmt.Sprintf(", %s %s without tests", c.count(r.untestedDAGs, styleBold), plural(r.untestedDAGs, "DAG", "DAGs"))
 	}
-	r.printf("%s\n", r.color.paint(r.summaryStyle(), summary))
+	r.printf("%s\n", summary)
 	return nil
-}
-
-// summaryStyle returns the style of the summary line: red when a case
-// failed, yellow when none failed and a case or file is invalid, and green
-// otherwise.
-func (r *testReport) summaryStyle() textStyle {
-	switch {
-	case r.failed > 0:
-		return styleBoldRed
-	case r.invalid > 0 || r.invalidFiles > 0:
-		return styleBoldYellow
-	default:
-		return styleBoldGreen
-	}
 }
 
 // exitStatus returns the exit status of the reported cases: the highest

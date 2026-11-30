@@ -115,7 +115,8 @@ func TestValidate(t *testing.T) {
 
 // dagu validate takes several files and directories. A directory selects
 // the DAG files under it and skips test files, every selected file is
-// validated, and each invalid file prints its own error.
+// validated, each invalid file prints its own error, and a summary counts
+// the files when more than one is selected.
 func TestValidateSeveralFiles(t *testing.T) {
 	t.Parallel()
 
@@ -141,10 +142,10 @@ func TestValidateSeveralFiles(t *testing.T) {
 		result := dagu.Run("validate", "workflows")
 		result.ExpectExitCode(1)
 		result.ExpectStdout("")
-		result.ExpectStderr(failed("workflows/invalid.yaml", nameError))
+		result.ExpectStderr(failed("workflows/invalid.yaml", nameError) + "\n2 DAGs: 1 valid, 1 invalid\n")
 	})
 
-	t.Run("valid DAGs print nothing", func(t *testing.T) {
+	t.Run("valid DAGs print only the summary", func(t *testing.T) {
 		t.Parallel()
 
 		dagu := harness.NewRunner(t)
@@ -155,7 +156,7 @@ func TestValidateSeveralFiles(t *testing.T) {
 		result := dagu.Run("validate", "workflows/", "minimal_valid.yaml")
 		result.ExpectExitCode(0)
 		result.ExpectStdout("")
-		result.ExpectStderr("")
+		result.ExpectStderr("2 DAGs: 2 valid, 0 invalid\n")
 	})
 
 	t.Run("each invalid file argument prints its own error", func(t *testing.T) {
@@ -167,7 +168,7 @@ func TestValidateSeveralFiles(t *testing.T) {
 		result.ExpectExitCode(1)
 		result.ExpectStdout("")
 		result.ExpectStderr(failed("empty_steps.yaml", "- entrypoint document steps must be a non-empty sequence\n") +
-			"\n" + failed("entrypoint_name_forbidden.yaml", nameError))
+			"\n" + failed("entrypoint_name_forbidden.yaml", nameError) + "\n2 DAGs: 0 valid, 2 invalid\n")
 	})
 
 	// A test file argument is an invalid argument, so nothing is validated.
@@ -202,7 +203,8 @@ func TestValidateSeveralFiles(t *testing.T) {
 
 		result = dagu.RunWithEnv([]string{"DAGU_DAG_DISCOVERY_RECURSIVE=true"}, "validate", "workflows")
 		result.ExpectExitCode(1)
-		result.ExpectStderr(failed("workflows/k8s/deployment.yaml", "- entrypoint document must define steps\n"))
+		result.ExpectStderr(failed("workflows/k8s/deployment.yaml", "- entrypoint document must define steps\n") +
+			"\n2 DAGs: 1 valid, 1 invalid\n")
 	})
 
 	// A directory argument also validates the child DAG files that its DAG
@@ -218,7 +220,8 @@ func TestValidateSeveralFiles(t *testing.T) {
 		result := dagu.Run("validate", "workflows")
 		result.ExpectExitCode(1)
 		result.ExpectStderr(failed("workflows/etl/daily.yaml",
-			"- field 'depends': step load depends on non-existent step transform (value: transform)\n"))
+			"- field 'depends': step load depends on non-existent step transform (value: transform)\n") +
+			"\n2 DAGs: 1 valid, 1 invalid\n")
 
 		result = dagu.Run("validate", "workflows/release.yaml")
 		result.ExpectExitCode(0)
@@ -241,9 +244,9 @@ func TestValidateSeveralFiles(t *testing.T) {
 	})
 }
 
-// Errors and warnings go to a pipe as plain lines that start with the file,
-// also with CI variables set. FORCE_COLOR colors them without changing their
-// text, also under TERM=dumb, and NO_COLOR wins over it.
+// Errors, warnings, and the summary go to a pipe as plain lines, also with
+// CI variables set. FORCE_COLOR colors them without changing their text,
+// also under TERM=dumb, and NO_COLOR wins over it.
 func TestValidateColor(t *testing.T) {
 	t.Parallel()
 
@@ -261,17 +264,21 @@ func TestValidateColor(t *testing.T) {
 		result.ExpectStderr(want)
 	}
 
-	const warning = ": warning: Deprecated DAG syntax: steps[0].command is deprecated; use run"
+	const deprecation = " Deprecated DAG syntax: steps[0].command is deprecated; use run"
 	plain := "Error: Validation failed for " + invalid + "\n" +
 		"- entrypoint document must not define name\n" +
-		legacy + warning + "\n"
+		"\n" +
+		legacy + ": warning:" + deprecation + "\n" +
+		"2 DAGs: 1 valid, 1 invalid, 1 warning\n"
 	run(plain)
 	run(plain, "CI=true", "GITHUB_ACTIONS=true")
 	run(plain, "NO_COLOR=1", "FORCE_COLOR=1")
 	run(plain, "FORCE_COLOR=false")
 	colored := "\x1b[1;31mError:\x1b[0m Validation failed for \x1b[1m" + invalid + "\x1b[0m\n" +
 		"\x1b[31m- entrypoint document must not define name\x1b[0m\n" +
-		"\x1b[33m" + legacy + warning + "\x1b[0m\n"
+		"\n" +
+		legacy + ": \x1b[1;33mwarning:\x1b[0m" + deprecation + "\n" +
+		"\x1b[1m2\x1b[0m DAGs: \x1b[1;32m1\x1b[0m valid, \x1b[1;31m1\x1b[0m invalid, \x1b[1;33m1\x1b[0m warning\n"
 	run(colored, "FORCE_COLOR=1")
 	run(colored, "CLICOLOR_FORCE=1")
 	run(colored, "TERM=dumb", "FORCE_COLOR=1")

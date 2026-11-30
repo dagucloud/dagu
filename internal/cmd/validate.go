@@ -58,7 +58,8 @@ DAG; dagu test runs it.
 
 Files are validated in lexicographic order, then the child DAG files in
 the order found, and every file is validated even after one is invalid.
-Each invalid file prints its own error.
+Each invalid file prints its own error, and with more than one file a last
+line counts them by outcome.
 
 References whose value only exists during a run, such as ${context.paths.*}
 or an environment variable supplied by the operator, are not reported by
@@ -100,7 +101,8 @@ Example:
 
 // runValidate validates every file that args select, and the child DAG
 // files that the files of directory arguments call, and writes the error of
-// each invalid one to stderr as it is found.
+// each invalid one to stderr as it is found, then a summary when it
+// validates more than one file.
 func runValidate(ctx *Context, args []string, showUnresolved bool) error {
 	files, selected, err := selectValidateFiles(ctx, args)
 	if err != nil {
@@ -120,12 +122,11 @@ func runValidate(ctx *Context, args []string, showUnresolved bool) error {
 		if err == nil {
 			continue
 		}
-		// A blank line separates the error of one file from the next.
-		if len(errs) > 0 {
-			report.println()
-		}
 		report.writeError(ctx.Command.ErrPrefix(), err)
 		errs = append(errs, err)
+	}
+	if len(files) > 1 {
+		report.writeSummary(len(files), len(errs))
 	}
 	if len(errs) == 0 {
 		return nil
@@ -280,16 +281,27 @@ func libraryScheduleWarning(ctx *Context, dag *ir.DAG) (string, error) {
 }
 
 // validateReport writes what dagu validate finds to stderr: the error of
-// each invalid file, and the warnings and notices of each valid one.
+// each invalid file, the warnings and notices of each valid one, and a
+// summary.
 type validateReport struct {
 	out   io.Writer
 	color palette
-	// quiet leaves out warnings and notices.
+	// quiet leaves out warnings, notices, and the summary.
 	quiet bool
+	// warnings counts the warnings, for the summary.
+	warnings int
+	// wrote and afterError say whether anything is written and whether an
+	// error block came last, so that a blank line separates each error
+	// block from the lines around it.
+	wrote, afterError bool
 }
 
 // writeError writes the error of an invalid file after prefix.
 func (r *validateReport) writeError(prefix string, err error) {
+	if r.wrote {
+		r.println()
+	}
+	r.wrote, r.afterError = true, true
 	prefix = r.color.paint(styleBoldRed, prefix)
 	failure, ok := errors.AsType[*validationFailure](err)
 	if !ok {
@@ -302,18 +314,44 @@ func (r *validateReport) writeError(prefix string, err error) {
 	}
 }
 
-// writeWarning writes a line that warns about file.
+// writeWarning writes a line that warns about file. Only its label is
+// colored, so the text stays readable on a light terminal theme.
 func (r *validateReport) writeWarning(file, text string) {
+	r.warnings++
 	if !r.quiet {
-		r.println(r.color.paint(styleYellow, file+": warning: "+text))
+		r.writeLine(file + ": " + r.color.paint(styleBoldYellow, "warning:") + " " + text)
 	}
 }
 
 // writeNotice writes a line that informs about file.
 func (r *validateReport) writeNotice(file, text string) {
 	if !r.quiet {
-		r.println(r.color.paint(styleDim, file+": "+text))
+		r.writeLine(r.color.paint(styleDim, file+": "+text))
 	}
+}
+
+// writeSummary writes the last line, which counts the validated files by
+// outcome and the warnings.
+func (r *validateReport) writeSummary(files, invalid int) {
+	if r.quiet {
+		return
+	}
+	c := r.color
+	summary := fmt.Sprintf("%s %s: %s valid, %s invalid", c.count(files, styleBold), plural(files, "DAG", "DAGs"),
+		c.count(files-invalid, styleBoldGreen), c.count(invalid, styleBoldRed))
+	if r.warnings > 0 {
+		summary += fmt.Sprintf(", %s %s", c.count(r.warnings, styleBoldYellow), plural(r.warnings, "warning", "warnings"))
+	}
+	r.writeLine(summary)
+}
+
+// writeLine writes a line that is not part of an error block.
+func (r *validateReport) writeLine(text string) {
+	if r.afterError {
+		r.println()
+	}
+	r.wrote, r.afterError = true, false
+	r.println(text)
 }
 
 func (r *validateReport) println(args ...any) {

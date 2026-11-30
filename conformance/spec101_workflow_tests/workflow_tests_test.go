@@ -229,9 +229,9 @@ func TestWorkflowTestColor(t *testing.T) {
 	require.Equal(t, plain, run("text", "NO_COLOR=1", "FORCE_COLOR=1"))
 	colored := run("text", "FORCE_COLOR=1")
 	expectLines(t, colored,
-		"\x1b[1;33mINVALID\x1b[0m workflows/fix.test.yaml: every source is unhandled\n  \x1b[33m",
+		"\x1b[1;33mINVALID\x1b[0m workflows/fix.test.yaml: every source is unhandled\n  param ",
 		"\n  \x1b[36mfix, ready to paste:\x1b[0m\n    \x1b[36m",
-		"\n\x1b[1;33m1 case: 0 passed, 0 failed, 1 invalid\x1b[0m\n",
+		"\n\x1b[1m1\x1b[0m case: \x1b[1m0\x1b[0m passed, \x1b[1m0\x1b[0m failed, \x1b[1;33m1\x1b[0m invalid\n",
 	)
 	require.Equal(t, plain, regexp.MustCompile("\x1b\\[[0-9;]*m").ReplaceAllString(colored, ""))
 	for _, format := range []string{"json", "junit"} {

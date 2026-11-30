@@ -366,6 +366,9 @@ func TestValidatePaths(t *testing.T) {
 		// args are paths under the test's directory.
 		args []string
 		want []failure
+		// summary is the last line, written when more than one file is
+		// selected.
+		summary string
 	}{
 		{
 			name: "Directory",
@@ -381,19 +384,22 @@ func TestValidatePaths(t *testing.T) {
 				"skills/s/assets/data.yaml": namedDAG,
 				"workspaces/ops/base.yaml":  namedDAG,
 			},
-			args: []string{"."},
-			want: []failure{{"a.yaml", nameError}, {"b/invalid.yml", nameError}},
+			args:    []string{"."},
+			want:    []failure{{"a.yaml", nameError}, {"b/invalid.yml", nameError}},
+			summary: "3 DAGs: 1 valid, 2 invalid",
 		},
 		{
-			name:  "AllValid",
-			files: map[string]string{"a.yaml": validDAG, "b/c.yml": validDAG, "b/c.test.yml": testFile},
-			args:  []string{"."},
+			name:    "AllValid",
+			files:   map[string]string{"a.yaml": validDAG, "b/c.yml": validDAG, "b/c.test.yml": testFile},
+			args:    []string{"."},
+			summary: "2 DAGs: 2 valid, 0 invalid",
 		},
 		{
-			name:  "Files",
-			files: map[string]string{"z.yaml": namedDAG, "ok.yaml": validDAG, "a.yaml": namedDAG},
-			args:  []string{"z.yaml", "ok.yaml", "a.yaml"},
-			want:  []failure{{"a.yaml", nameError}, {"z.yaml", nameError}},
+			name:    "Files",
+			files:   map[string]string{"z.yaml": namedDAG, "ok.yaml": validDAG, "a.yaml": namedDAG},
+			args:    []string{"z.yaml", "ok.yaml", "a.yaml"},
+			want:    []failure{{"a.yaml", nameError}, {"z.yaml", nameError}},
+			summary: "3 DAGs: 1 valid, 2 invalid",
 		},
 		{
 			name:  "SelectedTwice",
@@ -421,6 +427,10 @@ func TestValidatePaths(t *testing.T) {
 			for _, f := range tc.want {
 				file := filepath.Join(dir, filepath.FromSlash(f.file))
 				blocks = append(blocks, "Error: Validation failed for "+file+"\n- "+f.line+"\n")
+			}
+			// A blank line separates each error block from the lines around it.
+			if tc.summary != "" {
+				blocks = append(blocks, tc.summary+"\n")
 			}
 			assert.Equal(t, strings.Join(blocks, "\n"), stderr)
 			if len(tc.want) == 0 {
@@ -576,7 +586,8 @@ func TestValidateCalledChildDAGs(t *testing.T) {
 	stderr, err := runValidateCommand(t, th, dir)
 	require.Error(t, err)
 	assert.Equal(t, "Error: Validation failed for "+child+
-		"\n- field 'depends': step load depends on non-existent step transform (value: transform)\n", stderr)
+		"\n- field 'depends': step load depends on non-existent step transform (value: transform)\n"+
+		"\n2 DAGs: 1 valid, 1 invalid\n", stderr)
 
 	stderr, err = runValidateCommand(t, th, parent)
 	require.NoError(t, err)
@@ -587,7 +598,8 @@ func TestValidateCalledChildDAGs(t *testing.T) {
 	stderr, err = runValidateCommand(t, th, parent, dir)
 	require.Error(t, err)
 	assert.Equal(t, "Error: Validation failed for "+child+
-		"\n- field 'depends': step load depends on non-existent step transform (value: transform)\n", stderr)
+		"\n- field 'depends': step load depends on non-existent step transform (value: transform)\n"+
+		"\n2 DAGs: 1 valid, 1 invalid\n", stderr)
 
 	require.NoError(t, os.Chmod(child, 0))
 	t.Cleanup(func() { _ = os.Chmod(child, 0o600) })
@@ -615,7 +627,8 @@ func TestValidateChildOfLocalDAG(t *testing.T) {
 	stderr, err := runValidateCommand(t, th, dir)
 	require.Error(t, err)
 	assert.Equal(t, "Error: Validation failed for "+child+
-		"\n- field 'depends': step load depends on non-existent step transform (value: transform)\n", stderr)
+		"\n- field 'depends': step load depends on non-existent step transform (value: transform)\n"+
+		"\n2 DAGs: 1 valid, 1 invalid\n", stderr)
 }
 
 // A directory that discovery cannot read fails the selection, so a DAG in
@@ -688,8 +701,10 @@ steps:
 }
 
 // With color forced, the error of an invalid file has a bold red "Error:",
-// a bold file, and red error lines, a warning is yellow, and a notice is
-// dim. NO_COLOR turns color off over FORCE_COLOR. The test sets environment
+// a bold file, and red error lines, a warning has a bold yellow label, a
+// notice is dim, and each count of the summary is bold and colored unless it
+// is zero. A blank line separates the error block from the lines after it.
+// NO_COLOR turns color off over FORCE_COLOR. The test sets environment
 // variables, so it does not run in parallel.
 func TestValidateColor(t *testing.T) {
 	th := test.SetupCommand(t)
@@ -715,12 +730,40 @@ steps:
 
 	assert.Equal(t, "\x1b[1;31mError:\x1b[0m Validation failed for \x1b[1m"+invalid+"\x1b[0m\n"+
 		"\x1b[31m- entrypoint document must not define name\x1b[0m\n"+
-		"\x1b[33m"+valid+": warning: Deprecated DAG syntax: steps[0].command is deprecated; use run\x1b[0m\n"+
-		"\x1b[2m"+valid+": inferred build -> deploy (steps[1].run)\x1b[0m\n", run(""))
+		"\n"+
+		valid+": \x1b[1;33mwarning:\x1b[0m Deprecated DAG syntax: steps[0].command is deprecated; use run\n"+
+		"\x1b[2m"+valid+": inferred build -> deploy (steps[1].run)\x1b[0m\n"+
+		"\x1b[1m2\x1b[0m DAGs: \x1b[1;32m1\x1b[0m valid, \x1b[1;31m1\x1b[0m invalid, \x1b[1;33m1\x1b[0m warning\n", run(""))
 	assert.Equal(t, "Error: Validation failed for "+invalid+"\n"+
 		"- entrypoint document must not define name\n"+
+		"\n"+
 		valid+": warning: Deprecated DAG syntax: steps[0].command is deprecated; use run\n"+
-		valid+": inferred build -> deploy (steps[1].run)\n", run("1"))
+		valid+": inferred build -> deploy (steps[1].run)\n"+
+		"2 DAGs: 1 valid, 1 invalid, 1 warning\n", run("1"))
+}
+
+// An error that spans lines keeps every line under its "- " line, indented
+// by two spaces, with no blank line inside it. --quiet leaves out the
+// summary along with the warnings, and keeps the errors.
+func TestValidateErrorLayout(t *testing.T) {
+	th := test.SetupCommand(t)
+
+	typo := th.CreateDAGFile(t, "typo.yaml", "steps:\n  - run: echo ok\n    typo: true\n")
+	legacy := th.CreateDAGFile(t, "legacy.yaml", "steps:\n  - command: echo legacy\n")
+
+	stderr, err := runValidateCommand(t, th, typo)
+	require.Error(t, err)
+	lines := strings.Split(strings.TrimSuffix(stderr, "\n"), "\n")
+	require.Greater(t, len(lines), 2, stderr)
+	assert.Equal(t, "Error: Validation failed for "+typo, lines[0])
+	assert.True(t, strings.HasPrefix(lines[1], "- "), stderr)
+	for _, line := range lines[2:] {
+		assert.Regexp(t, `^  \S`, line, stderr)
+	}
+
+	stderr, err = runValidateCommand(t, th, "--quiet", legacy, typo)
+	require.Error(t, err)
+	assert.Equal(t, strings.Join(lines, "\n")+"\n", stderr)
 }
 
 // validStderr runs dagu validate with args, which must pass, and returns
