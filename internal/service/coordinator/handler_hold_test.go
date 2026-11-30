@@ -16,8 +16,11 @@ import (
 	"google.golang.org/grpc/status"
 
 	"github.com/dagucloud/dagu/v2/internal/dispatch"
+	"github.com/dagucloud/dagu/v2/internal/inventory"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/persis"
+	"github.com/dagucloud/dagu/v2/internal/persis/store"
+	persistestutil "github.com/dagucloud/dagu/v2/internal/persis/testutil"
 	"github.com/dagucloud/dagu/v2/internal/proto/convert"
 	// The mcp.call steps of the definitions above declare connections.
 	_ "github.com/dagucloud/dagu/v2/internal/runtime/builtin/mcp"
@@ -584,6 +587,35 @@ func TestBoundDispatchGraceCountsFromEnqueue(t *testing.T) {
 
 	f.h.expireGoneWorkerDispatches(t.Context(), time.Now().Add(10*time.Second))
 	assert.Equal(t, ir.NotStarted, f.status(t, "run-new").Status)
+}
+
+// The stale heartbeat pass drops a heartbeat record well before the grace
+// ends, and the worker node record then dates the worker's last heartbeat,
+// so the run waits out the grace from then.
+func TestBoundDispatchGraceCountsFromNodeLastSeen(t *testing.T) {
+	f := newHoldFixture(t, holdWait)
+	nodes, err := store.NewWorkerNodeStore(persistestutil.NewMemoryBackend().Collection(persis.CollectionWorkerNodes), f.heartbeats)
+	require.NoError(t, err)
+	f.h.workerNodes = newWorkerNodeRecorder(nodes)
+	enqueued := time.Now()
+	f.dispatchBound(t, "run-dropped")
+
+	// As the stale pass leaves a worker last seen 30s after the dispatch.
+	lastSeen := enqueued.Add(30 * time.Second)
+	require.NoError(t, nodes.Record(t.Context(), inventory.WorkerNode{Name: "tokyo-gw", LastSeenAt: lastSeen}))
+	_, err = f.heartbeats.DeleteStale(t.Context(), lastSeen)
+	require.NoError(t, err)
+	_, err = f.heartbeats.Get(t.Context(), "tokyo-gw")
+	require.ErrorIs(t, err, dispatch.ErrWorkerHeartbeatNotFound)
+
+	// The task has waited the grace, but the worker has been silent 50s.
+	f.h.expireGoneWorkerDispatches(t.Context(), enqueued.Add(80*time.Second))
+	assert.Equal(t, ir.NotStarted, f.status(t, "run-dropped").Status)
+
+	f.h.expireGoneWorkerDispatches(t.Context(), enqueued.Add(100*time.Second))
+	runStatus := f.status(t, "run-dropped")
+	assert.Equal(t, ir.Failed, runStatus.Status)
+	assert.Equal(t, `worker node "tokyo-gw" is offline and did not take the run within 1m0s`, runStatus.Error)
 }
 
 // A coordinator that just started has not heard its workers, so it fails no
