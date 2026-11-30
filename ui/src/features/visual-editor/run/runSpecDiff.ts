@@ -38,15 +38,6 @@ export interface RunSpecNames {
   live?: ApiDAGDetails;
 }
 
-/**
- * Types that the server built for each text, which cover a type from the base
- * config. A text without a `type` key has its type.
- */
-export interface RunSpecTypes {
-  snapshot?: DagType;
-  live?: DagType;
-}
-
 // Top-level keys that are not the head of the DAG: the steps, and the keys
 // that describe, schedule, notify, retain, or limit runs, which cannot change
 // what a step gives. The server leaves out the same keys (intake/reuse.go).
@@ -121,6 +112,19 @@ function headValue(js: unknown): unknown {
 }
 
 /**
+ * The head with the type that a text without a `type` key inherits from the
+ * base config, which the server compares too. "graph" is the type of a
+ * missing key, so it adds nothing.
+ */
+function withInheritedType(head: unknown, type: DagType): unknown {
+  if (type === 'graph' || head === null || typeof head !== 'object') {
+    return head;
+  }
+  if (Array.isArray(head) || 'type' in head) return head;
+  return { ...head, type };
+}
+
+/**
  * The parsed top-level keys without the steps, the keys that only describe
  * or schedule runs, and the handlers other than init, with the later
  * documents: they define the local sub-DAGs that steps can call. The server
@@ -132,7 +136,7 @@ export function headOf(model: DagDocModel): string | null {
       model.sanitizedText ?? model.text
     );
     if (!doc || doc.errors.length > 0) return null;
-    const head = headValue(doc.toJS());
+    const head = withInheritedType(headValue(doc.toJS()), model.dagType);
     if (later.length === 0) return canonical(head);
     if (later.some((d) => d.errors.length > 0)) return null;
     return canonical([head, ...later.map((d) => d.toJS())]);
@@ -186,7 +190,7 @@ export function diffRunSpec(
   snapshotText: string,
   liveText: string,
   names: RunSpecNames = {},
-  types: RunSpecTypes = {}
+  types: { snapshot?: DagType; live?: DagType } = {}
 ): RunSpecDiff {
   const result: RunSpecDiff = {
     headChanged: false,

@@ -432,17 +432,44 @@ describe.skipIf(realSchema === null)('RunSnapshotCanvas', () => {
 
   // The definition has no `type` key: the run took the type of the base
   // config, which only the type of the run shows.
-  it('draws the steps with the type of the run', async () => {
-    h.runSpec =
+  describe('a type from the base config', () => {
+    const keyless =
       'steps:\n  - name: fetch\n    run: a\n  - name: transform\n    run: b\n';
-    h.runType = 'chain';
-    h.run = makeRun(runDetails('run-1', [node('fetch'), node('transform')]));
-    renderCanvas();
-    await findNode('steps[0]');
+    const runOf = (id: string) =>
+      makeRun(runDetails(id, [node('fetch'), node('transform')]));
+    const edgeIds = () => lastGraph().edges.map((edge) => edge.id);
 
-    expect(lastGraph().edges.map((edge) => edge.id)).toEqual([
-      'order:steps[0]->steps[1]',
-    ]);
+    it('draws the steps with the type of the run', async () => {
+      h.runSpec = keyless;
+      h.runType = 'chain';
+      h.run = runOf('run-1');
+      renderCanvas();
+      await findNode('steps[0]');
+
+      expect(edgeIds()).toEqual(['order:steps[0]->steps[1]']);
+    });
+
+    // Two runs can share a text and differ in the type of the base config.
+    it('keeps the type of the last run while the next one loads', async () => {
+      const url = '/dags/demo?run=run-1&def=run';
+      h.runSpec = keyless;
+      h.run = runOf('run-1');
+      const view = render(canvasTree(url));
+      await findNode('steps[0]');
+      expect(edgeIds()).toEqual([]);
+
+      h.runType = 'chain';
+      h.run = runOf('run-2');
+      view.rerender(canvasTree(url));
+      await waitFor(() =>
+        expect(edgeIds()).toEqual(['order:steps[0]->steps[1]'])
+      );
+
+      h.runLoading = true;
+      h.run = runOf('run-3');
+      view.rerender(canvasTree(url));
+      expect(edgeIds()).toEqual(['order:steps[0]->steps[1]']);
+    });
   });
 
   it('takes the handlers from the run', async () => {

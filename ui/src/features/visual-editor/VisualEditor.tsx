@@ -52,6 +52,7 @@ import type {
   CanvasViewHandle,
   DagDocModel,
   DagEditOp,
+  DagType,
   EditorCustomActionHint,
   EditorHostProps,
   EditResult,
@@ -144,6 +145,12 @@ export interface VisualEditorValidation {
   dag?: ApiDAGDetails;
   issues: ValidationIssue[];
   referenceScope?: ReferenceScope;
+  /**
+   * Type of a DAG whose text has no `type` key: the type of the base config.
+   * Defaults to the type of `dag`, which holds while the text stays the one
+   * that built `dag`.
+   */
+  inheritedType?: DagType;
 }
 
 export interface VisualEditorProps extends EditorHostProps {
@@ -445,7 +452,7 @@ export function VisualEditor(props: VisualEditorProps): ReactElement {
   const { ts } = useI18n();
   const { schema } = useSchema();
   const details = validation?.dag;
-  const inheritedType = details?.type;
+  const inheritedType = validation?.inheritedType ?? details?.type;
   const { model, frozen, sync } = useDocModel(text, inheritedType);
 
   const names = useMemo(
@@ -1246,6 +1253,7 @@ export function VisualEditor(props: VisualEditorProps): ReactElement {
     {
       scope: validation?.referenceScope,
       model: canPublish ? model : undefined,
+      inheritedType,
     }
   );
   const candidatesAtPath = useCallback(

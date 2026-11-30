@@ -224,6 +224,33 @@ hist_retention_days: 3
     });
   });
 
+  // The server compares the base config too: a type that it gives a text
+  // without a `type` key is part of the head.
+  describe('an inherited type', () => {
+    const text = 'steps:\n  - {name: a, run: echo a}\n';
+
+    it('changes the head when it changes', () => {
+      const diff = diffRunSpec(text, text, {}, { live: 'build' });
+      expect(diff.headChanged).toBe(true);
+    });
+
+    it('leaves the head of equal types as it is', () => {
+      const diff = diffRunSpec(
+        text,
+        text,
+        {},
+        { snapshot: 'build', live: 'build' }
+      );
+      expect(diff.headChanged).toBe(false);
+    });
+
+    it('keeps the head of a text that sets the type', () => {
+      const typed = `type: graph\n${text}`;
+      const diff = diffRunSpec(typed, typed, {}, { live: 'build' });
+      expect(diff.headChanged).toBe(false);
+    });
+  });
+
   it('names an unnamed step with the names of the server', () => {
     const before = 'steps:\n  - run: echo one\n  - run: echo two\n';
     const after = 'steps:\n  - run: echo one\n  - run: echo 2\n';

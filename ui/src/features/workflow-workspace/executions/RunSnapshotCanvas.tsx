@@ -349,9 +349,13 @@ function useKeptSpec(
     modelUri: string;
   } | null>(null);
   if (spec.text !== null) {
-    if (kept.current?.text !== spec.text) {
-      kept.current = { text: spec.text, type: spec.type, modelUri };
-    }
+    // Two runs can share a text and differ in the type from the base config.
+    kept.current = {
+      text: spec.text,
+      type: spec.type,
+      modelUri:
+        kept.current?.text === spec.text ? kept.current.modelUri : modelUri,
+    };
     return { ...spec, modelUri: kept.current.modelUri };
   }
   if (spec.isLoading && spec.error === null && kept.current !== null) {

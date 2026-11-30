@@ -25,6 +25,7 @@ import { AlertTriangle, FileCode, Save } from 'lucide-react';
 import React, { useEffect } from 'react';
 import { flushSync } from 'react-dom';
 import type { KeyedMutator } from 'swr';
+import { isMap } from 'yaml';
 import type { components, paths } from '../../../../api/v1/schema';
 import { Button } from '@/components/ui/button';
 import {
@@ -88,6 +89,7 @@ import {
   parseDagDocLenient,
   resolveStepNames,
 } from '@/features/visual-editor/doc/parse';
+import { parseDocumentAsServer } from '@/features/visual-editor/doc/serverYaml';
 import {
   plainIssueMessage,
   refineIssue,
@@ -115,6 +117,7 @@ import type {
   VisualEditorValidation,
 } from '@/features/visual-editor';
 import type {
+  DagType,
   EditResult,
   StepCommandGates,
   TextEdit,
@@ -243,6 +246,26 @@ const NO_RUN_GATES: StepCommandGates = {
   hasSubRuns: () => false,
 };
 const ignoreStepCommand = () => undefined;
+
+/**
+ * The type of the base config: the type of a built DAG whose text has no
+ * `type` key. A text that sets the type tells nothing of the base config.
+ */
+function inheritedTypeOf(
+  built: readonly [
+    string | null | undefined,
+    components['schemas']['DAGDetails'] | undefined,
+  ][]
+): DagType {
+  for (const [text, dag] of built) {
+    if (text == null || !dag?.type) continue;
+    const doc = parseDocumentAsServer(text);
+    if (isMap(doc.contents) && doc.contents.has('type')) continue;
+    return dag.type;
+  }
+  return 'graph';
+}
+
 let parsedDraft: {
   text: string;
   model: ReturnType<typeof parseDagDoc>;
@@ -642,6 +665,16 @@ function DAGSpec({
     savedResult,
     serverSpec,
   ]);
+  // The validation trails the text: after a `type` key is removed, the type
+  // of the last built DAG is still the one that the key set.
+  const inheritedType = React.useMemo(
+    () =>
+      inheritedTypeOf([
+        [liveValidation?.spec, liveValidation?.dag],
+        [serverSpec, savedResult?.dag ?? data?.dag],
+      ]),
+    [liveValidation, serverSpec, savedResult, data?.dag]
+  );
 
   // A child workflow edits its own document of the file: its editor gets the
   // text of that document, and each edit goes back into the file.
@@ -675,7 +708,7 @@ function DAGSpec({
   latestReference.current = {
     text: currentValue ?? serverSpec ?? '',
     scope: visualValidation.referenceScope,
-    inheritedType: visualValidation.dag?.type,
+    inheritedType,
   };
   const referenceState = React.useCallback((): ReferenceEditorState => {
     const { text, scope, inheritedType } = latestReference.current;
@@ -893,8 +926,8 @@ function DAGSpec({
     ]
   );
   const shownValidation = React.useMemo<VisualEditorValidation>(
-    () => ({ ...visualValidation, issues: allIssues }),
-    [visualValidation, allIssues]
+    () => ({ ...visualValidation, issues: allIssues, inheritedType }),
+    [visualValidation, allIssues, inheritedType]
   );
   const lineOfIssue = React.useCallback(
     (issue: components['schemas']['ValidationIssue']): number | null =>
