@@ -91,8 +91,8 @@ func TestReadPDFTextAndScannedPages(t *testing.T) {
 func TestReadImageScalesDown(t *testing.T) {
 	t.Parallel()
 
-	large := image.NewRGBA(image.Rect(0, 0, 4000, 3000))
-	for x := range 4000 {
+	large := image.NewRGBA(image.Rect(0, 0, 2000, 1500))
+	for x := range 2000 {
 		large.Set(x, 0, color.RGBA{R: 255, A: 255})
 	}
 	var buf bytes.Buffer
