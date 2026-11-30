@@ -70,6 +70,10 @@ type Node struct {
 
 	// handler is the lifecycle handler the node runs, or empty for a step.
 	handler ir.HandlerType
+
+	// repeatCheck is the failed check the next execution follows, set by an
+	// until repeat policy. Guarded by mu.
+	repeatCheck *executor.RepeatCheck
 }
 
 func NewNode(step ir.Step, state NodeState) *Node {

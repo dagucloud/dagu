@@ -46,6 +46,7 @@ var _ executor.ProgressCallbackAware = (*harnessExecutor)(nil)
 var _ executor.NodeStatusDeterminer = (*harnessExecutor)(nil)
 var _ executor.PushBackAware = (*harnessExecutor)(nil)
 var _ executor.PushBackPreviousStdoutAware = (*harnessExecutor)(nil)
+var _ executor.RepeatCheckAware = (*harnessExecutor)(nil)
 
 const failedStdoutTailLimit = 1024
 
@@ -86,6 +87,7 @@ type harnessExecutor struct {
 	pushBackInputs         map[string]string
 	pushBackIteration      int
 	pushBackPreviousStdout string
+	repeatCheck            *executor.RepeatCheck
 	agentSession           *ir.AgentSession
 	progressCallback       func()
 	managedHost            opencodehost.Config
@@ -236,7 +238,31 @@ func (e *harnessExecutor) SetPushBackPreviousStdout(path string) {
 	e.pushBackPreviousStdout = path
 }
 
+func (e *harnessExecutor) SetRepeatCheck(check executor.RepeatCheck) {
+	e.repeatCheck = &check
+}
+
+// effectivePrompt is the prompt with the context of a push-back and of a
+// failed repeat check, when the step has them.
 func (e *harnessExecutor) effectivePrompt() string {
+	prompt := e.pushBackPrompt()
+	if e.repeatCheck == nil {
+		return prompt
+	}
+	var sb strings.Builder
+	sb.WriteString(prompt)
+	sb.WriteString("\n\n## Repeat Context\n\n")
+	if e.repeatCheck.Limit > 0 {
+		fmt.Fprintf(&sb, "Attempt: %d of %d\n", e.repeatCheck.Attempt, e.repeatCheck.Limit)
+	} else {
+		fmt.Fprintf(&sb, "Attempt: %d\n", e.repeatCheck.Attempt)
+	}
+	fmt.Fprintf(&sb, "The check `%s` failed. Last output: %s\n", e.repeatCheck.Command, e.repeatCheck.OutputFile)
+	sb.WriteString("The work is done only when this check passes. Read the output and fix what it reports, even if the task above does not mention it.")
+	return sb.String()
+}
+
+func (e *harnessExecutor) pushBackPrompt() string {
 	if e.pushBackIteration == 0 {
 		return e.prompt
 	}

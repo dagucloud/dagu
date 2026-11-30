@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"os/exec"
 	"strconv"
 	"strings"
@@ -397,7 +398,7 @@ func runShellCommand(ctx context.Context, shell []string, commandToRun string, w
 	args = appendShellCommandFlag(shell[0], args)
 	args = append(args, commandToRun)
 	cmd := exec.CommandContext(ctx, shell[0], args...) // nolint:gosec
-	prepareConditionCommand(cmd)
+	prepareConditionCommand(ctx, cmd)
 	cmd.Env = append(cmd.Env, AllEnvs(ctx)...)
 	if workingDir != "" {
 		cmd.Dir = workingDir
@@ -441,7 +442,7 @@ func hasShellCommandFlag(shell string, args []string) bool {
 
 func runDirectCommand(ctx context.Context, commandToRun string, workingDir string) error {
 	cmd := exec.CommandContext(ctx, commandToRun)
-	prepareConditionCommand(cmd)
+	prepareConditionCommand(ctx, cmd)
 	cmd.Env = append(cmd.Env, AllEnvs(ctx)...)
 	if workingDir != "" {
 		cmd.Dir = workingDir
@@ -452,14 +453,29 @@ func runDirectCommand(ctx context.Context, commandToRun string, workingDir strin
 	return nil
 }
 
+// conditionOutputKey carries the file that receives a command check's output.
+type conditionOutputKey struct{}
+
+// withConditionOutput makes the command checks run under ctx write their
+// stdout and stderr to out.
+func withConditionOutput(ctx context.Context, out *os.File) context.Context {
+	return context.WithValue(ctx, conditionOutputKey{}, out)
+}
+
 // prepareConditionCommand groups the check's process and points the context
 // kill at that group, so abort or timeout also reaps children the check
-// spawned. Stdout and stderr stay unset: the result is the exit status alone,
-// and without output pipes a lingering descendant cannot delay it.
-func prepareConditionCommand(cmd *exec.Cmd) {
+// spawned. Stdout and stderr stay unset unless ctx carries an output file:
+// the result is the exit status alone, and without output pipes a lingering
+// descendant cannot delay it. A file is handed to the process as is, so it
+// adds no pipe either.
+func prepareConditionCommand(ctx context.Context, cmd *exec.Cmd) {
 	cmdutil.SetupCommand(cmd)
 	cmd.Cancel = func() error {
 		return cmdutil.TerminateProcessGroup(cmd, cmdutil.ForceTermination())
+	}
+	if out, ok := ctx.Value(conditionOutputKey{}).(*os.File); ok && out != nil {
+		cmd.Stdout = out
+		cmd.Stderr = out
 	}
 }
 

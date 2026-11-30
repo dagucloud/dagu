@@ -1,0 +1,28 @@
+// Copyright (C) 2026 Yota Hamada
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+package runtime
+
+import (
+	"errors"
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+)
+
+func TestRepeatCheckOutput(t *testing.T) {
+	t.Parallel()
+
+	reason := errors.New("condition was not met: exit status 1")
+	mask := func(b []byte) []byte { return []byte(strings.ReplaceAll(string(b), "hunter2", "*******")) }
+
+	// Masking comes first, so the cut cannot leave part of a secret.
+	got := repeatCheckOutput([]byte(strings.Repeat("a", maxRepeatCheckOutput)+"hunter2"), reason, mask)
+	assert.Len(t, got, maxRepeatCheckOutput)
+	assert.True(t, strings.HasSuffix(string(got), "a*******"))
+
+	// A check that printed nothing leaves the reason it was not met.
+	got = repeatCheckOutput([]byte(" \n"), reason, mask)
+	assert.Equal(t, reason.Error()+"\n", string(got))
+}

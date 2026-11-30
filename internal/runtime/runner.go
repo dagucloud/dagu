@@ -2458,7 +2458,7 @@ func (r *Runner) evalWhileCondition(ctx context.Context, shell []string, node *N
 // evaluation error for the caller to report.
 func (r *Runner) evalUntilCondition(ctx context.Context, shell []string, node *Node, rp ir.RepeatPolicy, execErr error) (bool, error) {
 	if rp.Condition != nil {
-		err := r.evalRepeatCondition(ctx, shell, node, rp.Condition)
+		err := r.evalUntilCheck(ctx, shell, node, rp)
 		if err != nil && !errors.Is(err, ErrConditionNotMet) {
 			return false, err
 		}
