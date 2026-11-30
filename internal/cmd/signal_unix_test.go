@@ -29,6 +29,7 @@ import (
 
 // Supervisors must remain alive until signaled runners persist terminal state.
 func TestSignalPropagation(t *testing.T) {
+	t.Parallel()
 	for _, commandName := range []string{"server", "scheduler", "start-all"} {
 		for _, shutdownSignal := range []os.Signal{syscall.SIGTERM, syscall.SIGINT} {
 			t.Run(commandName+"/"+shutdownSignal.String(), func(t *testing.T) {
@@ -56,6 +57,7 @@ func TestSignalPropagation(t *testing.T) {
 // A supervisor with a drain timeout waits for a run to end on its own, and
 // sends it no signal.
 func TestSignalDrain(t *testing.T) {
+	t.Parallel()
 	for _, commandName := range []string{"server", "scheduler", "start-all"} {
 		t.Run(commandName, func(t *testing.T) {
 			run := startSignalRunWithEnv(t, commandName, 10, []string{"DAGU_SIGNAL_DRAIN_TIMEOUT=60s"}, finishOnRelease)
@@ -79,6 +81,7 @@ func finishOnRelease(yaml string) string {
 
 // A supervisor must finish shutdown while a runner's startup secret stays blocked.
 func TestSignalDuringStartup(t *testing.T) {
+	t.Parallel()
 	for _, shutdownSignal := range []os.Signal{syscall.SIGTERM, syscall.SIGINT} {
 		t.Run(shutdownSignal.String(), func(t *testing.T) {
 			th := test.SetupCommand(t, test.WithBuiltExecutable())
@@ -154,6 +157,7 @@ steps:
 
 // Runner cleanup can outlast start-all's separate service shutdown budget.
 func TestSignalCleanupBeyondServiceTimeout(t *testing.T) {
+	t.Parallel()
 	run := startSignalRun(t, "start-all", 50)
 	require.NoError(t, run.command.Process.Signal(syscall.SIGTERM))
 	run.waitForFile(t, run.stopped)
@@ -166,6 +170,7 @@ func TestSignalCleanupBeyondServiceTimeout(t *testing.T) {
 }
 
 func TestSignalCleanupTimeout(t *testing.T) {
+	t.Parallel()
 	for _, commandName := range []string{"server", "scheduler", "start-all"} {
 		for _, scenario := range []string{"Step", "Repeat"} {
 			t.Run(commandName+"/"+scenario, func(t *testing.T) {
@@ -193,6 +198,7 @@ func TestSignalCleanupTimeout(t *testing.T) {
 }
 
 func TestSignalHandlerBudgets(t *testing.T) {
+	t.Parallel()
 	for _, commandName := range []string{"server", "scheduler", "start-all"} {
 		t.Run(commandName, func(t *testing.T) {
 			marker := filepath.Join(t.TempDir(), "exited")
@@ -218,6 +224,7 @@ func TestSignalHandlerBudgets(t *testing.T) {
 // The abort handler holds until the step cleanup budget has passed and the
 // run's cancel poll has redelivered the stop.
 func TestStopHandlers(t *testing.T) {
+	t.Parallel()
 	const cleanupBudget = time.Second
 	th := test.SetupCommand(t, test.WithBuiltExecutable())
 	dir := t.TempDir()
@@ -301,6 +308,7 @@ handler_on:
 // A cleanup command must survive automatic resends until the DAG deadline,
 // including standalone runs without supervisor signal propagation.
 func TestSignalCleanupWithoutPropagation(t *testing.T) {
+	t.Parallel()
 	th := test.SetupCommand(t, test.WithBuiltExecutable())
 	dir := t.TempDir()
 	ready := filepath.Join(dir, "ready")
@@ -347,6 +355,7 @@ steps:
 }
 
 func TestSecondSignalDuringRunCleanup(t *testing.T) {
+	t.Parallel()
 	for _, commandName := range []string{"server", "scheduler", "start-all"} {
 		t.Run(commandName, func(t *testing.T) {
 			run := startSignalRun(t, commandName, 10)
@@ -368,6 +377,7 @@ func TestSecondSignalDuringRunCleanup(t *testing.T) {
 // sudo. Unlike a second SIGINT, a repeated SIGTERM must not cut runner
 // cleanup short.
 func TestRepeatedTerminateDuringRunCleanup(t *testing.T) {
+	t.Parallel()
 	for _, commandName := range []string{"server", "scheduler", "start-all"} {
 		t.Run(commandName, func(t *testing.T) {
 			run := startSignalRun(t, commandName, 10)
@@ -386,6 +396,7 @@ func TestRepeatedTerminateDuringRunCleanup(t *testing.T) {
 
 // A standalone coordinator must unregister before it exits on a signal.
 func TestCoordinatorSignalShutdown(t *testing.T) {
+	t.Parallel()
 	for _, shutdownSignal := range []os.Signal{syscall.SIGTERM, syscall.SIGINT} {
 		t.Run(shutdownSignal.String(), func(t *testing.T) {
 			th := test.SetupCommand(t, test.WithBuiltExecutable())
@@ -421,6 +432,7 @@ func TestCoordinatorSignalShutdown(t *testing.T) {
 // its runs. start-all must exit as a whole instead of serving on with a
 // stopped scheduler.
 func TestSchedulerUnsupportedSignal(t *testing.T) {
+	t.Parallel()
 	for _, commandName := range []string{"scheduler", "start-all"} {
 		for _, shutdownSignal := range []os.Signal{syscall.SIGHUP, syscall.SIGQUIT} {
 			t.Run(commandName+"/"+shutdownSignal.String(), func(t *testing.T) {
@@ -442,6 +454,7 @@ func TestSchedulerUnsupportedSignal(t *testing.T) {
 // A standalone worker must stop its poll loop on SIGINT and SIGTERM and exit
 // cleanly instead of being killed by the default signal action.
 func TestWorkerSignalShutdown(t *testing.T) {
+	t.Parallel()
 	for _, shutdownSignal := range []os.Signal{syscall.SIGTERM, syscall.SIGINT} {
 		t.Run(shutdownSignal.String(), func(t *testing.T) {
 			th := test.SetupCommand(t, test.WithBuiltExecutable())
