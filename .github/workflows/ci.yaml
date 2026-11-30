@@ -574,23 +574,35 @@ jobs:
           mkdir -p ./.local/bin
           go build -o ./.local/bin/dagu.exe ./cmd
 
+      # As on Linux, the whole packages and the split tests run side by side.
       - name: Test (Windows)
         shell: bash
         run: |
+          run_lane() {
+            local status=0 packages run args
+            while IFS=$'\t' read -r packages run; do
+              args=(-timeout=20m -count=1)
+              if [[ -n "${run}" ]]; then
+                args+=(-run "${run}")
+              fi
+              # shellcheck disable=SC2086 # packages is a space-separated list.
+              if ! go test "${args[@]}" ${packages}; then
+                status=1
+                # Report port use right away: ports held in TIME_WAIT free up
+                # about two minutes after a failure, before a later step runs.
+                pwsh -NoProfile -NonInteractive -File scripts/ci/windows-socket-report.ps1 || true
+              fi
+            done
+            return "${status}"
+          }
+          plan="${RUNNER_TEMP}/go-test-plan.tsv"
+          awk -F'\t' '$2 == ""' "${plan}" | run_lane &
+          whole=$!
+          awk -F'\t' '$2 != ""' "${plan}" | run_lane &
+          split=$!
           status=0
-          while IFS=$'\t' read -r -u 3 packages run; do
-            args=(-timeout=20m -count=1)
-            if [[ -n "${run}" ]]; then
-              args+=(-run "${run}")
-            fi
-            # shellcheck disable=SC2086 # packages is a space-separated list.
-            if ! go test "${args[@]}" ${packages}; then
-              status=1
-              # Report port use right away: ports held in TIME_WAIT free up
-              # about two minutes after a failure, before a later step runs.
-              pwsh -NoProfile -NonInteractive -File scripts/ci/windows-socket-report.ps1 || true
-            fi
-          done 3< "${RUNNER_TEMP}/go-test-plan.tsv"
+          wait "${whole}" || status=1
+          wait "${split}" || status=1
           exit "${status}"
 
       - name: Trim Go caches
