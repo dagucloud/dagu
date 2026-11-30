@@ -101,7 +101,11 @@ func (h *Handler) boundWorkerGone(ctx context.Context, node string, now time.Tim
 	if !lastSeen.IsZero() && now.Sub(lastSeen) < grace {
 		return "", false, nil
 	}
-	if h.removals.removedWorker(node) {
+	removed, err := h.workerRemoved(ctx, node)
+	if err != nil {
+		return "", false, err
+	}
+	if removed {
 		return fmt.Sprintf("worker node %q was removed before it took the run", node), true, nil
 	}
 	return fmt.Sprintf("worker node %q is offline and did not take the run within %s", node, grace), true, nil

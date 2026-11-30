@@ -539,20 +539,59 @@ func TestBoundDispatchFailsWhenWorkerOffline(t *testing.T) {
 	f.pollNone(t, "tokyo-gw", nil)
 }
 
-// The run of a worker whose certificate was removed says so.
+// The run of a worker whose certificate was removed says so. A removal of a
+// certificate the worker replaced by joining again does not count.
 func TestBoundDispatchFailsWhenWorkerRemoved(t *testing.T) {
-	f := newHoldFixture(t, holdWait)
-	f.dispatchBound(t, "run-removed")
-	require.NoError(t, f.heartbeats.Upsert(t.Context(), dispatch.WorkerHeartbeatRecord{
-		WorkerID: "tokyo-gw", LastHeartbeatAt: time.Now().Add(-time.Hour).UnixMilli(),
-	}))
-	f.h.removals.apply(persis.WorkerCertificateRemoval{ID: "cert-1", WorkerID: "tokyo-gw", State: persis.WorkerCertificateRevoked})
+	type cert struct {
+		id      string
+		age     time.Duration
+		revoked bool
+	}
+	tests := []struct {
+		name  string
+		certs []cert
+		want  string
+	}{
+		{
+			name:  "Removed",
+			certs: []cert{{id: "cert-1", age: time.Hour, revoked: true}},
+			want:  `worker node "tokyo-gw" was removed before it took the run`,
+		},
+		{
+			name:  "JoinedAgain",
+			certs: []cert{{id: "cert-1", age: 2 * time.Hour, revoked: true}, {id: "cert-2", age: time.Hour}},
+			want:  `worker node "tokyo-gw" is offline and did not take the run within 1m0s`,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			f := newHoldFixture(t, holdWait)
+			certs, err := store.NewWorkerCertificateStore(persistestutil.NewMemoryBackend().Collection(persis.CollectionWorkerCertificates))
+			require.NoError(t, err)
+			f.h.workerCertificates = certs
+			for _, c := range tt.certs {
+				require.NoError(t, certs.Create(t.Context(), persis.WorkerCertificate{
+					ID: c.id, KeyFingerprint: make([]byte, 32), State: persis.WorkerCertificateActive,
+					WorkerID: "tokyo-gw", CreatedAt: time.Now().Add(-c.age),
+				}))
+				if c.revoked {
+					revoked, err := certs.SetState(t.Context(), c.id, persis.WorkerCertificateRevoked)
+					require.NoError(t, err)
+					f.h.removals.apply(removalOf(revoked))
+				}
+			}
+			f.dispatchBound(t, "run-removed")
+			require.NoError(t, f.heartbeats.Upsert(t.Context(), dispatch.WorkerHeartbeatRecord{
+				WorkerID: "tokyo-gw", LastHeartbeatAt: time.Now().Add(-time.Hour).UnixMilli(),
+			}))
 
-	f.h.expireGoneWorkerDispatches(t.Context(), time.Now().Add(2*holdWait))
+			f.h.expireGoneWorkerDispatches(t.Context(), time.Now().Add(2*holdWait))
 
-	runStatus := f.status(t, "run-removed")
-	assert.Equal(t, ir.Failed, runStatus.Status)
-	assert.Equal(t, `worker node "tokyo-gw" was removed before it took the run`, runStatus.Error)
+			runStatus := f.status(t, "run-removed")
+			assert.Equal(t, ir.Failed, runStatus.Status)
+			assert.Equal(t, tt.want, runStatus.Error)
+		})
+	}
 }
 
 // A worker that heartbeated within the grace is not gone, so a replacement
