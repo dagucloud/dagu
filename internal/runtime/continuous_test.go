@@ -314,6 +314,8 @@ func shellStep(name, script string, rp ir.RepeatPolicy) ir.Step {
 }
 
 func TestContinuousStepRecordsSamplesAndCoalescesStatus(t *testing.T) {
+	t.Parallel()
+
 	counter := filepath.Join(t.TempDir(), "n")
 	// The fifth execution fails with a message on the standard error.
 	script := fmt.Sprintf(`n=$(cat %[1]s 2>/dev/null || echo 0); n=$((n+1)); echo $n > %[1]s; `+
@@ -361,6 +363,8 @@ func TestContinuousStepRecordsSamplesAndCoalescesStatus(t *testing.T) {
 // A failed execution is recorded before the retry wait, so its duration does
 // not include the wait.
 func TestContinuousStepRecordsBeforeRetryWait(t *testing.T) {
+	t.Parallel()
+
 	const retryInterval = 1500 * time.Millisecond
 	step := shellStep("probe", "exit 3", ir.RepeatPolicy{
 		RepeatMode: ir.RepeatModeUntil,
@@ -380,6 +384,8 @@ func TestContinuousStepRecordsBeforeRetryWait(t *testing.T) {
 
 // A step with a limit keeps today's behavior.
 func TestRepeatWithLimitIsNotContinuous(t *testing.T) {
+	t.Parallel()
+
 	step := shellStep("limited", "exit 0", ir.RepeatPolicy{
 		RepeatMode: ir.RepeatModeWhile,
 		Limit:      3,
@@ -400,6 +406,8 @@ func TestRepeatWithLimitIsNotContinuous(t *testing.T) {
 }
 
 func TestContinuousStepContinuesWhenStoreIsNotImplemented(t *testing.T) {
+	t.Parallel()
+
 	step := shellStep("beat", "exit 0", ir.RepeatPolicy{
 		RepeatMode: ir.RepeatModeWhile,
 		Interval:   time.Millisecond,
@@ -434,6 +442,8 @@ func TestContinuousStepContinuesWhenStoreIsNotImplemented(t *testing.T) {
 // The log of 100 000 executions stays within 4 segments of 2 MiB. It keeps
 // the last execution and the failed ones that are in the kept part.
 func TestBoundedLogsStayWithinLimit(t *testing.T) {
+	t.Parallel()
+
 	path := filepath.Join(t.TempDir(), "step.out")
 	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
 	require.NoError(t, err)

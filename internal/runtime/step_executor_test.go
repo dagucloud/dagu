@@ -138,6 +138,8 @@ func (f *flushObservingLogWriterFactory) NewStepWriter(_ context.Context, _ stri
 }
 
 func TestStepExecutorPeriodicallyFlushesRemoteOutputWhileExecutorRuns(t *testing.T) {
+	t.Parallel()
+
 	started := make(chan struct{})
 	release := make(chan struct{})
 	var releaseOnce sync.Once

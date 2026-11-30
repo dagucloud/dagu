@@ -34,6 +34,8 @@ import (
 
 // TestManager exercises DAG run manager status and control behavior.
 func TestManager(t *testing.T) {
+	t.Parallel()
+
 	th := test.Setup(t, test.WithBuiltExecutable())
 
 	t.Run("Valid", func(t *testing.T) {

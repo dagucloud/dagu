@@ -340,6 +340,9 @@ type Agent struct {
 	// snapshot in place of its timer, so a test can order it after a step
 	// starts.
 	runningStatusSnapshot <-chan time.Time
+	// cancelRequestPoll, when set, replaces cancelRequestPollInterval, so a
+	// test does not wait out the default interval.
+	cancelRequestPoll time.Duration
 }
 
 type stopRequest struct {
@@ -2298,7 +2301,11 @@ func (a *Agent) writeStatusLocally(ctx context.Context, attempt runstate.Attempt
 
 // watchCancelRequested is a goroutine that watches for cancel requests
 func (a *Agent) watchCancelRequested(ctx context.Context, attempt runstate.Attempt) {
-	ticker := time.NewTicker(5 * time.Second)
+	interval := cancelRequestPollInterval
+	if a.cancelRequestPoll > 0 {
+		interval = a.cancelRequestPoll
+	}
+	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 
 	for {
@@ -2328,6 +2335,10 @@ func (a *Agent) Signal(ctx context.Context, sig os.Signal) {
 // wait before read the running status
 const waitForRunning = time.Millisecond * 100
 const artifactFinalizeTimeout = 3 * time.Minute
+
+// cancelRequestPollInterval is how often a run checks for a durable cancel
+// request.
+const cancelRequestPollInterval = 5 * time.Second
 
 var remoteStatusPushTimeout = 5 * time.Second
 var remoteTerminalStatusPushTimeout = 3 * time.Minute
