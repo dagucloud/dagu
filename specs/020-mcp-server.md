@@ -34,9 +34,20 @@ Rules:
 - Requests sent to any other path are outside this spec.
 - The endpoint must not expose filesystem paths or storage paths as MCP route
   structure.
-- While a standalone event stream (`GET`) is open, the server writes an SSE
-  comment immediately after the response headers and again at intervals of no
-  more than 30 seconds. Clients ignore SSE comments.
+- The endpoint serves MCP protocol revision `2026-07-28` and the earlier
+  revisions the server supports.
+- A request whose `Mcp-Protocol-Version` header names `2026-07-28` or a later
+  revision is served without a session. `server/discover` lists `2026-07-28`
+  in `supportedVersions`, and responses carry no `Mcp-Session-Id`.
+- A client on an earlier revision initializes a session, and its later
+  requests carry the session's `Mcp-Session-Id`.
+- A client gets the same tools, resources, prompts, and resource update
+  notifications on every revision. On `2026-07-28` it receives the
+  notifications on a `subscriptions/listen` stream.
+- While an event stream is open, whether a standalone event stream (`GET`) or a
+  `subscriptions/listen` stream, the server writes an SSE comment immediately
+  after the response headers and again at intervals of no more than 30
+  seconds. Clients ignore SSE comments.
 
 ### Authentication
 

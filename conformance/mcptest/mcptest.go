@@ -79,7 +79,15 @@ func StructuredMap(t *testing.T, result *mcpsdk.CallToolResult) map[string]any {
 func (s *Server) Connect(t *testing.T, token string) *mcpsdk.ClientSession {
 	t.Helper()
 
-	session, err := s.TryConnect(t, token)
+	return s.ConnectWithProtocol(t, token, "")
+}
+
+// ConnectWithProtocol connects on MCP protocol revision version, or on the
+// client's latest revision when version is empty.
+func (s *Server) ConnectWithProtocol(t *testing.T, token, version string) *mcpsdk.ClientSession {
+	t.Helper()
+
+	session, err := s.tryConnect(t, token, version)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = session.Close() })
 	return session
@@ -94,6 +102,12 @@ func decodeMap(t *testing.T, data []byte) map[string]any {
 }
 
 func (s *Server) TryConnect(t *testing.T, token string) (*mcpsdk.ClientSession, error) {
+	t.Helper()
+
+	return s.tryConnect(t, token, "")
+}
+
+func (s *Server) tryConnect(t *testing.T, token, version string) (*mcpsdk.ClientSession, error) {
 	t.Helper()
 
 	ctx := Context(t)
@@ -115,7 +129,7 @@ func (s *Server) TryConnect(t *testing.T, token string) (*mcpsdk.ClientSession, 
 		}
 	}
 
-	return client.Connect(ctx, transport, nil)
+	return client.Connect(ctx, transport, &mcpsdk.ClientSessionOptions{ProtocolVersion: version})
 }
 
 func (s *Server) CreateAPIKey(t *testing.T, name string, surfaces ...api.CreateAPIKeyRequestAllowedSurfaces) string {
