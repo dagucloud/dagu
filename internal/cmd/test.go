@@ -268,7 +268,7 @@ func selectTestFiles(ctx context.Context, root string, args []string) ([]testFil
 			return err
 		}
 		if !slices.ContainsFunc(files, func(f testFileRef) bool {
-			return sameTestFilePath(f.path, abs)
+			return sameFilePath(f.path, abs)
 		}) {
 			files = append(files, testFileRef{path: abs, report: testReportPath(abs)})
 		}
@@ -283,9 +283,9 @@ func selectTestFiles(ctx context.Context, root string, args []string) ([]testFil
 	return files, nil
 }
 
-// sameTestFilePath handles case-only aliases while keeping distinct files
-// on case-sensitive filesystems separate.
-func sameTestFilePath(a, b string) bool {
+// sameFilePath handles case-only aliases while keeping distinct files on
+// case-sensitive filesystems separate.
+func sameFilePath(a, b string) bool {
 	if a == b {
 		return true
 	}
@@ -313,7 +313,7 @@ func selectArgument(ctx context.Context, root, arg string, add func(string) erro
 	case err != nil:
 		return err
 	case info.IsDir():
-		return walkTestFiles(arg, add)
+		return walkFiles(arg, spec.IsTestFile, add)
 	case spec.IsTestFile(arg):
 		return add(arg)
 	case fileutil.IsYAMLFile(arg):
@@ -361,16 +361,17 @@ func namedDAGFile(ctx context.Context, dagsDir, name string) (string, error) {
 	return dag.Location, nil
 }
 
-// walkTestFiles calls add for each test file under dir. Directories whose
-// names start with . are skipped, and symbolic links are not followed.
-func walkTestFiles(dir string, add func(string) error) error {
+// walkFiles calls add, in lexical order, with the path of each regular file
+// under dir that selects accepts. Directories whose names start with . are
+// skipped, and symbolic links are not followed.
+func walkFiles(dir string, selects func(path string) bool, add func(string) error) error {
 	return filepath.WalkDir(dir, func(path string, entry fs.DirEntry, err error) error {
 		switch {
 		case err != nil:
 			return err
 		case entry.IsDir() && path != dir && strings.HasPrefix(entry.Name(), "."):
 			return filepath.SkipDir
-		case entry.Type().IsRegular() && spec.IsTestFile(path):
+		case entry.Type().IsRegular() && selects(path):
 			return add(path)
 		default:
 			return nil
