@@ -4,13 +4,17 @@
 package cmd
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"log/slog"
 	"os"
+	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
+	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
 	cmnvalue "github.com/dagucloud/dagu/v2/internal/cmn/value"
@@ -21,7 +25,7 @@ import (
 	"github.com/spf13/cobra"
 )
 
-// Validate creates the 'validate' CLI command that checks a DAG spec for errors.
+// Validate creates the 'validate' CLI command that checks DAG specs for errors.
 //
 // It follows the same validation logic used by the API's UpdateDAGSpec handler:
 // - Load the YAML without evaluation
@@ -32,19 +36,34 @@ import (
 // error handling in tests without requiring subprocess patterns.
 func Validate() *cobra.Command {
 	cmd := &cobra.Command{
-		Use:          "validate [flags] <DAG definition>",
-		Short:        "Validate a DAG specification",
+		Use:          "validate [flags] <DAG file, DAG name, or directory>...",
+		Short:        "Validate DAG specifications",
 		SilenceUsage: true,
-		Long: `Validate a DAG YAML file without executing it.
+		Long: `Validate DAG YAML files without executing them.
 
 Prints a human-readable result instead of structured logs.
 Checks structural correctness and references (e.g., step dependencies)
 similar to the server-side spec validation.
 
+A directory argument validates every .yaml and .yml file under it, except
+test files (*.test.yaml and *.test.yml). Directories whose names start with
+. are skipped, and symbolic links are not followed. An argument that is not
+an existing path is a DAG name, resolved in the DAGs directory. A test file
+argument is invalid, since a test file is not a DAG; dagu test runs it.
+
+Files are validated in lexicographic order, and every file is validated
+even after one is invalid. Each invalid file prints its own error.
+
 References whose value only exists during a run, such as ${context.paths.*}
 or an environment variable supplied by the operator, are not reported by
-default. Pass --show-unresolved to list them as well.`,
-		Args: cobra.ExactArgs(1),
+default. Pass --show-unresolved to list them as well.
+
+Exit status: 0 when every file is valid, and 1 otherwise.
+
+Example:
+  dagu validate workflows/
+  dagu validate workflows/release.yaml workflows/etl.yaml`,
+		Args: cobra.MinimumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx, err := NewContext(cmd, nil)
 			if err != nil {
@@ -64,10 +83,97 @@ default. Pass --show-unresolved to list them as well.`,
 	return cmd
 }
 
+// runValidate validates every file that args select and writes the error of
+// each invalid one to stderr as it is found.
 func runValidate(ctx *Context, args []string, showUnresolved bool) error {
-	validatedInput, err := validateWorkflowFile(args[0])
+	files, err := selectValidateFiles(args)
 	if err != nil {
-		return errors.New(formatValidationErrors(args[0], err))
+		return err
+	}
+	var errs []error
+	for _, file := range files {
+		err := validateDAGFile(ctx, file, showUnresolved)
+		if err == nil {
+			continue
+		}
+		// A blank line separates the error of one file from the next.
+		if len(errs) > 0 {
+			_, _ = fmt.Fprintln(ctx.Command.ErrOrStderr())
+		}
+		_, _ = fmt.Fprintln(ctx.Command.ErrOrStderr(), ctx.Command.ErrPrefix(), err.Error())
+		errs = append(errs, err)
+	}
+	if len(errs) == 0 {
+		return nil
+	}
+	// Each error is already written.
+	ctx.Command.SilenceErrors = true
+	return errors.Join(errs...)
+}
+
+// validateFileRef is a file that dagu validate checks.
+type validateFileRef struct {
+	// path names the file as the argument or the directory walk gives it.
+	path string
+	// abs identifies the file across arguments.
+	abs string
+}
+
+// selectValidateFiles returns the files that args select, in lexicographic
+// order of their paths: each argument that is not a directory, as given,
+// and every DAG file under each directory argument. A file that several
+// arguments select is listed once.
+func selectValidateFiles(args []string) ([]string, error) {
+	var files []validateFileRef
+	add := func(path string) error {
+		abs, err := filepath.Abs(path)
+		if err != nil {
+			return err
+		}
+		if !slices.ContainsFunc(files, func(f validateFileRef) bool {
+			return sameFilePath(f.abs, abs)
+		}) {
+			files = append(files, validateFileRef{path: path, abs: abs})
+		}
+		return nil
+	}
+	for _, arg := range args {
+		var err error
+		if info, statErr := os.Stat(arg); statErr == nil && info.IsDir() {
+			err = walkFiles(arg, isDAGFile, add)
+		} else {
+			// A file argument, or a DAG name, is validated as given.
+			err = add(arg)
+		}
+		if err != nil {
+			return nil, err
+		}
+	}
+	slices.SortFunc(files, func(a, b validateFileRef) int {
+		return cmp.Compare(filepath.ToSlash(a.path), filepath.ToSlash(b.path))
+	})
+	paths := make([]string, len(files))
+	for i, f := range files {
+		paths[i] = f.path
+	}
+	return paths, nil
+}
+
+// isDAGFile reports whether path names a file that can hold a DAG: a YAML
+// file that is not a test file.
+func isDAGFile(path string) bool {
+	return fileutil.IsYAMLFile(path) && !spec.IsTestFile(path)
+}
+
+// validateDAGFile validates the DAG that file names, a path or a DAG name,
+// and logs its warnings and notices.
+func validateDAGFile(ctx *Context, file string, showUnresolved bool) error {
+	if spec.IsTestFile(file) {
+		return errors.New(formatValidationErrors(file, spec.ErrTestFile))
+	}
+	validatedInput, err := validateWorkflowFile(file)
+	if err != nil {
+		return errors.New(formatValidationErrors(file, err))
 	}
 
 	// Try loading the DAG without evaluation, resolving relative names against DAGsDir
@@ -76,10 +182,10 @@ func runValidate(ctx *Context, args []string, showUnresolved bool) error {
 		spec.WithCalendarsDir(ctx.Config.Paths.CalendarsDir),
 	)
 
-	loadResult, err := spec.LoadWithResult(ctx, args[0], loadOpts...)
+	loadResult, err := spec.LoadWithResult(ctx, file, loadOpts...)
 	if err != nil {
 		// Collect and return a formatted error message
-		return errors.New(formatValidationErrors(args[0], err))
+		return errors.New(formatValidationErrors(file, err))
 	}
 	dag := loadResult.DAG
 
@@ -91,7 +197,7 @@ func runValidate(ctx *Context, args []string, showUnresolved bool) error {
 
 	// Run additional DAG-level validation (e.g., dependency references)
 	if vErr := dag.Validate(); vErr != nil {
-		return errors.New(formatValidationErrors(args[0], vErr))
+		return errors.New(formatValidationErrors(file, vErr))
 	}
 
 	warnings := append(dag.BuildWarnings, collectDeprecatedSyntaxWarnings(dag)...)
@@ -99,9 +205,9 @@ func runValidate(ctx *Context, args []string, showUnresolved bool) error {
 	if err != nil {
 		return err
 	}
-	logValidationWarnings(ctx, args[0], append(warnings, libraryWarning))
-	logValueReferenceNotices(ctx, args[0], loadResult.ValueReferenceNotices, showUnresolved)
-	logInferredDependencies(ctx, args[0], dag)
+	logValidationWarnings(ctx, file, append(warnings, libraryWarning))
+	logValueReferenceNotices(ctx, file, loadResult.ValueReferenceNotices, showUnresolved)
+	logInferredDependencies(ctx, file, dag)
 
 	return nil
 }
