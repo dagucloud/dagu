@@ -4,7 +4,9 @@
 package cmd
 
 import (
+	"context"
 	"path/filepath"
+	"slices"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 	"github.com/dagucloud/dagu/v2/internal/dagtest"
@@ -12,15 +14,11 @@ import (
 	"github.com/goccy/go-yaml"
 )
 
-// untestedDAGLoadMessage starts each error of a DAG without tests that
-// fails to load, as it starts the error of a test file whose DAG fails to
-// load.
-const untestedDAGLoadMessage = "the DAG fails to load: "
-
 // testedDAGFile returns the DAG file that the test file at path tests
 // (Spec 101, Where Test Files Live): its dag resolved against the test
 // file's directory, else the DAG file beside it. A test file that does not
-// decode tests the DAG file beside it.
+// decode tests the DAG file beside it. It mirrors testedDAGPath in
+// internal/dagtest; keep the two in step.
 func testedDAGFile(path string) string {
 	var file struct {
 		DAG string `yaml:"dag"`
@@ -38,28 +36,51 @@ func testedDAGFile(path string) string {
 	return base + ".yaml"
 }
 
-// checkUntestedDAG loads the DAG file of dag as the DAG of a test file
-// loads, and reports dag as an invalid file when it fails to load, else as
-// a DAG without tests. Nothing of the DAG runs.
-func checkUntestedDAG(ctx *Context, dag testFileRef, report *testReport) {
-	opts := append(testLoadOptions(ctx), spec.DeferAllParamEvals(), spec.KeepActionWith())
-	if _, err := spec.Load(ctx, dag.path, opts...); err != nil {
-		report.writeInvalidFile(dag.report, untestedDAGFindings(err))
-		return
+// checkDAGsWithoutTests loads each DAG file of s that no selected test
+// file tests as the DAG of a test file loads, and reports it as an invalid
+// file when it fails to load, else as a DAG without tests. The child DAG
+// files that the DAG files of s call, and that s holds nowhere, are checked
+// after them, in the order found, as are their own children, so a broken
+// child fails the run even where DAG discovery leaves out its directory.
+// Nothing of any DAG runs.
+func checkDAGsWithoutTests(ctx *Context, s testSelection, report *testReport) error {
+	if len(s.dags) == 0 {
+		return nil
 	}
-	report.addUntestedDAG(dag.report)
-}
-
-// untestedDAGFindings returns one finding for each error that a DAG load
-// joined.
-func untestedDAGFindings(err error) []dagtest.Finding {
-	errs := []error{err}
-	if joined, ok := err.(interface{ Unwrap() []error }); ok {
-		errs = joined.Unwrap()
+	tested := s.testedDAGs()
+	queue := slices.Clone(s.dags)
+	for i := 0; i < len(queue); i++ {
+		dag := queue[i]
+		fileCtx, err := ctx.inProjectOf(dag.path)
+		if err != nil {
+			return &exitStatusError{code: testExitInvalid, err: err}
+		}
+		loaded, findings := dagtest.LoadDAG(fileCtx, dag.path, testLoadOptions(fileCtx)...)
+		isTested := tested.has(dag.resolved)
+		if isTested {
+			// Its test file reports a DAG that fails to load.
+			findings = nil
+		}
+		if loaded != nil {
+			children, errs := fileCtx.calledDAGFiles(foundFile{path: dag.path, abs: dag.path, resolved: dag.resolved}, loaded)
+			for _, err := range errs {
+				findings = append(findings, dagtest.Finding{Message: err.Error()})
+			}
+			for _, child := range children {
+				if s.selected.add(child.resolved) {
+					queue = append(queue, testFileRef{path: child.abs, report: testReportPath(child.abs), resolved: child.resolved})
+				}
+			}
+		}
+		switch {
+		case len(findings) > 0:
+			report.writeInvalidFile(dag.report, findings)
+		case !isTested:
+			report.addUntestedDAG(dag.report)
+		}
+		if ctx.Err() != nil {
+			return context.Cause(ctx)
+		}
 	}
-	findings := make([]dagtest.Finding, 0, len(errs))
-	for _, err := range errs {
-		findings = append(findings, dagtest.Finding{Message: untestedDAGLoadMessage + err.Error()})
-	}
-	return findings
+	return nil
 }

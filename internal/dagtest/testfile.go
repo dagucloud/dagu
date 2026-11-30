@@ -276,14 +276,25 @@ func LoadFile(ctx context.Context, path string, opts ...spec.LoadOption) (*File,
 	return file, nil
 }
 
+// LoadDAG loads the DAG file at path with opts as LoadFile loads the DAG
+// that a test file tests, and returns the findings that make it fail to
+// load, worded as a test file reports them. A type: build DAG loads.
+func LoadDAG(ctx context.Context, path string, opts ...spec.LoadOption) (*ir.DAG, []Finding) {
+	dag, err := spec.Load(ctx, path, append(slices.Clip(opts), spec.DeferAllParamEvals(), spec.KeepActionWith())...)
+	if err != nil {
+		return nil, loadFindings(err)
+	}
+	return dag, nil
+}
+
 // loadTestedDAG loads the DAG a test file tests with opts, with every
 // params[].eval deferred to the run, and with each action step's with kept
 // as written. A DAG that fails to load, and a
 // type: build DAG, return the findings that make the test file invalid.
 func loadTestedDAG(ctx context.Context, dagPath string, opts []spec.LoadOption) (*ir.DAG, []Finding) {
-	dag, err := spec.Load(ctx, dagPath, append(slices.Clip(opts), spec.DeferAllParamEvals(), spec.KeepActionWith())...)
-	if err != nil {
-		return nil, loadFindings(err)
+	dag, findings := LoadDAG(ctx, dagPath, opts...)
+	if len(findings) > 0 {
+		return nil, findings
 	}
 	if dag.Type == ir.TypeBuild {
 		return nil, []Finding{{Message: "the DAG is a type: build DAG, whose path outputs a test cannot mock (Spec 033)"}}

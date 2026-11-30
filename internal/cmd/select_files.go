@@ -5,13 +5,16 @@ package cmd
 
 import (
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
+	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v2/internal/persis"
+	filedag "github.com/dagucloud/dagu/v2/internal/persis/file/dag"
 	"github.com/dagucloud/dagu/v2/internal/spec"
 	"github.com/dagucloud/dagu/v2/internal/workspace"
 )
@@ -119,8 +122,134 @@ func walkFiles(dir string, selects func(name string) bool, add func(foundFile) e
 // is read as a DAGs directory, so walkFiles skips them under it.
 var reservedDirs = []string{spec.SkillsDirName, workspace.BaseConfigDirName}
 
-// isDAGFile reports whether path names a file that can hold a DAG: a YAML
-// file that is not a test file.
-func isDAGFile(path string) bool {
-	return fileutil.IsYAMLFile(path) && !spec.IsTestFile(path)
+// dagFilesIn returns the DAG files that DAG discovery finds in dir, read as
+// a DAG directory, with the options the server discovers with, in lexical
+// order of their paths. The base config of the project that holds a file,
+// and a file symbolic link that the symlink settings leave out, are left
+// out. A directory or file that discovery cannot read is an error, so the
+// DAGs in it are not left unchecked.
+func (c *Context) dagFilesIn(dir string) ([]foundFile, error) {
+	scan, err := filedag.Discover(dir, dagDiscoveryOptions(c.Config))
+	if err != nil {
+		return nil, err
+	}
+	failures := slices.DeleteFunc(scan.Errors, func(err error) bool {
+		return errors.Is(err, filedag.ErrExternalSymlinkDisabled)
+	})
+	if len(failures) > 0 {
+		return nil, fmt.Errorf("%s: %w", dir, errors.Join(failures...))
+	}
+	root, err := filepath.Abs(dir)
+	if err != nil {
+		return nil, err
+	}
+	files := make([]foundFile, 0, len(scan.Files))
+	for _, discovered := range scan.Files {
+		rel := filepath.FromSlash(discovered.RelPath)
+		file := foundFile{path: filepath.Join(dir, rel), abs: filepath.Join(root, rel), resolved: discovered.ResolvedPath}
+		baseConfig, err := c.isBaseConfig(file.abs)
+		if err != nil {
+			return nil, err
+		}
+		if !baseConfig {
+			files = append(files, file)
+		}
+	}
+	return files, nil
+}
+
+// calledDAGFiles returns the files of the child DAGs that dag, loaded from
+// the DAG file parent, calls by a name known before the run, found as its
+// run finds them. A file below parent's directory is named below it as
+// parent is named. A child that no file holds is left to the run. A child
+// whose file does not load at all is an error, since the run that calls it
+// fails.
+func (c *Context) calledDAGFiles(parent foundFile, dag *ir.DAG) ([]foundFile, []error) {
+	calls := childDAGCalls(dag)
+	if len(calls) == 0 {
+		return nil, nil
+	}
+	repository, err := c.dagRepository(dagRepositoryConfig{SearchPaths: []string{filepath.Dir(dag.Location)}})
+	if err != nil {
+		return nil, []error{err}
+	}
+	var (
+		files []foundFile
+		errs  []error
+	)
+	for _, call := range calls {
+		// A child with build errors still names its file, which its own
+		// check then reports.
+		child, err := repository.GetDetails(c, call.dag, persis.DAGLoadOptions{AllowBuildErrors: true})
+		switch {
+		case errors.Is(err, persis.ErrDAGNotFound):
+		case err != nil:
+			errs = append(errs, fmt.Errorf("step %s: child DAG %s: %w", call.step, call.dag, err))
+		case child.Location != "":
+			files = append(files, childFile(parent, child.Location))
+		}
+	}
+	return files, errs
+}
+
+// childDAGCall is a child DAG that a step starts or enqueues.
+type childDAGCall struct {
+	// step names the step or lifecycle handler.
+	step string
+	// dag names the child DAG.
+	dag string
+}
+
+// childDAGCalls returns the child DAGs, each once, that the steps and
+// lifecycle handlers of dag start or enqueue by a name known before the run,
+// and those that the documents of dag's own file which they call start or
+// enqueue. A document of dag's own file is not one of them.
+func childDAGCalls(dag *ir.DAG) []childDAGCall {
+	var calls []childDAGCall
+	seen := map[string]bool{}
+	var walk func(*ir.DAG)
+	walk = func(caller *ir.DAG) {
+		for _, step := range stepsAndHandlers(caller) {
+			if step == nil || step.SubDAG == nil {
+				continue
+			}
+			name := step.SubDAG.Name
+			// A name with a value reference is known only during the run.
+			if name == "" || strings.Contains(name, "$") || seen[name] {
+				continue
+			}
+			seen[name] = true
+			if local := dag.LocalDAGs[name]; local != nil {
+				walk(local)
+				continue
+			}
+			calls = append(calls, childDAGCall{step: step.Name, dag: name})
+		}
+	}
+	walk(dag)
+	return calls
+}
+
+// stepsAndHandlers returns the steps of dag, then its lifecycle handlers.
+func stepsAndHandlers(dag *ir.DAG) []*ir.Step {
+	steps := make([]*ir.Step, 0, len(dag.Steps)+6)
+	for i := range dag.Steps {
+		steps = append(steps, &dag.Steps[i])
+	}
+	on := dag.HandlerOn
+	return append(steps, on.Init, on.Failure, on.Success, on.Abort, on.Exit, on.Wait)
+}
+
+// childFile returns the file at location that a child DAG of parent
+// resolves to, named below parent's directory as parent is named when it
+// lies there.
+func childFile(parent foundFile, location string) foundFile {
+	resolved, err := filepath.EvalSymlinks(location)
+	if err != nil {
+		resolved = location
+	}
+	if rel, err := filepath.Rel(filepath.Dir(parent.resolved), resolved); err == nil && filepath.IsLocal(rel) {
+		return foundFile{path: filepath.Join(filepath.Dir(parent.path), rel), abs: filepath.Join(filepath.Dir(parent.abs), rel), resolved: resolved}
+	}
+	return foundFile{path: location, abs: location, resolved: resolved}
 }

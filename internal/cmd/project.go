@@ -282,21 +282,33 @@ func (c *Context) inProjectOf(path string) (*Context, error) {
 }
 
 // isBaseConfig reports whether the file at path is the base config of the
-// project c addresses, which can lie among its DAG files but is no DAG.
-func (c *Context) isBaseConfig(path string) bool {
+// project that inProjectOf finds for it, which can lie among that project's
+// DAG files but is no DAG.
+func (c *Context) isBaseConfig(path string) (bool, error) {
 	if c.projectStores == nil {
-		return false
+		return false, nil
 	}
 	file, _ := c.projectStores.BaseConfig()
+	if c.Config.ProjectsEnabled {
+		owner, err := c.projectOf(path)
+		if err != nil {
+			return false, err
+		}
+		if owner != "" && !strings.EqualFold(owner, c.project.Name) {
+			if file, err = c.Config.ProjectBaseConfig(owner); err != nil {
+				return false, err
+			}
+		}
+	}
 	if file == "" || !strings.EqualFold(filepath.Base(path), filepath.Base(file)) {
-		return false
+		return false, nil
 	}
 	first, err := os.Stat(path)
 	if err != nil {
-		return false
+		return false, nil
 	}
 	second, err := os.Stat(file)
-	return err == nil && os.SameFile(first, second)
+	return err == nil && os.SameFile(first, second), nil
 }
 
 // projectPaths returns the directories of the addressed project.

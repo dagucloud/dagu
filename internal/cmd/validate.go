@@ -48,17 +48,19 @@ Prints a human-readable result instead of structured logs.
 Checks structural correctness and references (e.g., step dependencies)
 similar to the server-side spec validation.
 
-A directory argument validates every .yaml and .yml file under it, except
-test files (*.test.yaml and *.test.yml). It may be a symbolic link to a
-directory. Below it, directories whose names start with . are skipped, and
-symbolic links are not followed. The skills and workspaces directories
-directly under it are skipped, as in a DAGs directory. A directory under
-which no DAG file is selected is an error. An argument that is not an
-existing path is a DAG name, resolved in the DAGs directory. A test file
-argument is invalid, since a test file is not a DAG; dagu test runs it.
+A directory argument validates the DAG files that DAG discovery finds in
+it, with the dag_discovery settings the server uses: the .yaml and .yml
+files at its top, except test files (*.test.yaml and *.test.yml), and with
+dag_discovery.recursive the ones below it too, and the child DAG files
+that those call, wherever they lie. It may be a symbolic link to a
+directory. A directory in which no DAG file is found is an error. An
+argument that is not an existing path is a DAG name, resolved in the DAGs
+directory. A test file argument is invalid, since a test file is not a
+DAG; dagu test runs it.
 
-Files are validated in lexicographic order, and every file is validated
-even after one is invalid. Each invalid file prints its own error.
+Files are validated in lexicographic order, then the child DAG files in
+the order found, and every file is validated even after one is invalid.
+Each invalid file prints its own error.
 
 References whose value only exists during a run, such as ${context.paths.*}
 or an environment variable supplied by the operator, are not reported by
@@ -98,16 +100,23 @@ Example:
 	return cmd
 }
 
-// runValidate validates every file that args select and writes the error of
+// runValidate validates every file that args select, and the child DAG
+// files that the files of directory arguments call, and writes the error of
 // each invalid one to stderr as it is found.
 func runValidate(ctx *Context, args []string, showUnresolved bool) error {
-	files, err := selectValidateFiles(ctx, args)
+	files, selected, err := selectValidateFiles(ctx, args)
 	if err != nil {
 		return &exitStatusError{code: validateExitInvalidArgs, err: err}
 	}
 	var errs []error
-	for _, file := range files {
-		err := validateDAGFile(ctx, file, showUnresolved)
+	// The child DAG files join the list as they are found.
+	for i := 0; i < len(files); i++ {
+		children, err := validateDAGFile(ctx, files[i], showUnresolved)
+		for _, child := range children {
+			if selected.add(child.resolved) {
+				files = append(files, validateFile{foundFile: child, scanned: true})
+			}
+		}
 		if err == nil {
 			continue
 		}
@@ -126,64 +135,89 @@ func runValidate(ctx *Context, args []string, showUnresolved bool) error {
 	return errors.Join(errs...)
 }
 
+// validateFile is a file that dagu validate checks.
+type validateFile struct {
+	foundFile
+	// scanned is set for a file that a directory argument selects, or that
+	// such a file calls as a child DAG. The child DAG files that a scanned
+	// file calls are validated too.
+	scanned bool
+}
+
+// validateFileIndex returns the index of the file of files whose resolved
+// path names the file at resolved, or -1.
+func validateFileIndex(files []validateFile, resolved string) int {
+	return slices.IndexFunc(files, func(f validateFile) bool { return sameFilePath(f.resolved, resolved) })
+}
+
 // selectValidateFiles returns the files that args select, in lexicographic
 // order of their paths: each argument that is not a directory, as given,
-// and every DAG file under each directory argument other than the base
-// config of the addressed project. A file that several arguments select is
-// listed once. A test file argument, and a directory argument under which
-// no DAG file is selected, are errors.
-func selectValidateFiles(ctx *Context, args []string) ([]string, error) {
-	var files []string
+// and the DAG files that DAG discovery finds in each directory argument,
+// with the record of every file it lists. A file that several arguments
+// select is listed once. A test file argument, and a directory argument in
+// which no DAG file is found, are errors.
+func selectValidateFiles(ctx *Context, args []string) ([]validateFile, selectedFiles, error) {
+	var files []validateFile
 	selected := selectedFiles{}
-	add := func(file foundFile) {
-		if selected.add(file.resolved) {
-			files = append(files, file.path)
+	add := func(file foundFile, scanned bool) {
+		switch {
+		case selected.add(file.resolved):
+			files = append(files, validateFile{foundFile: file, scanned: scanned})
+		case scanned:
+			// A file that a file argument and a directory argument both
+			// select is a file of the directory.
+			files[validateFileIndex(files, file.resolved)].scanned = true
 		}
 	}
 	for _, arg := range args {
 		if info, err := os.Stat(arg); err == nil && info.IsDir() {
-			found := 0
-			err := walkFiles(arg, isDAGFile, func(file foundFile) error {
-				if !ctx.isBaseConfig(file.abs) {
-					found++
-					add(file)
-				}
-				return nil
-			})
-			if err == nil && found == 0 {
+			dags, err := ctx.dagFilesIn(arg)
+			if err == nil && len(dags) == 0 {
 				err = fmt.Errorf("%s has no DAG file", arg)
 			}
 			if err != nil {
-				return nil, err
+				return nil, nil, err
+			}
+			for _, dag := range dags {
+				add(dag, true)
 			}
 			continue
 		}
 		if spec.IsTestFile(arg) {
-			return nil, fmt.Errorf("%s: %w", arg, spec.ErrTestFile)
+			return nil, nil, fmt.Errorf("%s: %w", arg, spec.ErrTestFile)
 		}
 		// A file argument, or a DAG name, is validated as given.
 		file, err := fileAt(arg)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
-		add(file)
+		add(file, false)
 	}
-	slices.SortFunc(files, func(a, b string) int {
-		return cmp.Compare(filepath.ToSlash(a), filepath.ToSlash(b))
+	slices.SortFunc(files, func(a, b validateFile) int {
+		return cmp.Compare(filepath.ToSlash(a.path), filepath.ToSlash(b.path))
 	})
-	return files, nil
+	return files, selected, nil
 }
 
 // validateDAGFile validates the DAG that file names, a path or a DAG name,
-// and logs its warnings and notices.
-func validateDAGFile(ctx *Context, file string, showUnresolved bool) error {
+// in the project whose DAG directory holds it, and logs its warnings and
+// notices. For a scanned target it returns the child DAG files that the DAG
+// calls, and a child that does not load is one of its errors.
+func validateDAGFile(ctx *Context, target validateFile, showUnresolved bool) ([]foundFile, error) {
+	file := target.path
 	validatedInput, err := validateWorkflowFile(file)
 	if err != nil {
-		return errors.New(formatValidationErrors(file, err))
+		return nil, errors.New(formatValidationErrors(file, err))
 	}
 
+	// A file in another project's DAG directory loads with that project's
+	// base config, as it runs.
+	fileCtx, err := ctx.inProjectOf(file)
+	if err != nil {
+		return nil, errors.New(formatValidationErrors(file, err))
+	}
 	// Try loading the DAG without evaluation, resolving relative names against DAGsDir
-	loadOpts := append(ctx.projectLoadOptions(),
+	loadOpts := append(fileCtx.projectLoadOptions(),
 		spec.WithoutEval(),
 		spec.WithCalendarsDir(ctx.Config.Paths.CalendarsDir),
 	)
@@ -191,31 +225,46 @@ func validateDAGFile(ctx *Context, file string, showUnresolved bool) error {
 	loadResult, err := spec.LoadWithResult(ctx, file, loadOpts...)
 	if err != nil {
 		// Collect and return a formatted error message
-		return errors.New(formatValidationErrors(file, err))
+		return nil, errors.New(formatValidationErrors(file, err))
 	}
 	dag := loadResult.DAG
 
+	var (
+		children []foundFile
+		problems ir.ErrorList
+	)
+	if target.scanned {
+		children, problems = fileCtx.calledDAGFiles(target.foundFile, dag)
+	}
+
 	if !validatedInput && dag.Location != "" {
 		if _, err := validateWorkflowFile(dag.Location); err != nil {
-			return errors.New(formatValidationErrors(dag.Location, err))
+			return children, errors.New(formatValidationErrors(dag.Location, err))
 		}
 	}
 
 	// Run additional DAG-level validation (e.g., dependency references)
 	if vErr := dag.Validate(); vErr != nil {
-		return errors.New(formatValidationErrors(file, vErr))
+		if list, ok := errors.AsType[ir.ErrorList](vErr); ok {
+			problems = append(list, problems...)
+		} else {
+			problems = append(ir.ErrorList{vErr}, problems...)
+		}
+	}
+	if len(problems) > 0 {
+		return children, errors.New(formatValidationErrors(file, problems))
 	}
 
 	warnings := append(dag.BuildWarnings, collectDeprecatedSyntaxWarnings(dag)...)
 	libraryWarning, err := libraryScheduleWarning(ctx, dag)
 	if err != nil {
-		return err
+		return children, err
 	}
 	logValidationWarnings(ctx, file, append(warnings, libraryWarning))
 	logValueReferenceNotices(ctx, file, loadResult.ValueReferenceNotices, showUnresolved)
 	logInferredDependencies(ctx, file, dag)
 
-	return nil
+	return children, nil
 }
 
 // libraryScheduleWarning returns the warning for a library DAG that sets a

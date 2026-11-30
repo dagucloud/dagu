@@ -119,6 +119,20 @@ func TestLoadFileInvalid(t *testing.T) {
 	}
 }
 
+// LoadDAG words a load failure as a test file of the DAG reports it, and
+// loads a type: build DAG, which only a test of it rejects.
+func TestLoadDAG(t *testing.T) {
+	t.Parallel()
+
+	_, findings := dagtest.LoadDAG(context.Background(), testFilePath("invalid/broken.yaml"))
+	require.Len(t, findings, 1)
+	assert.Equal(t, "the DAG fails to load: failed to process document 0: failed to build DAG: field 'depends': step a depends on non-existent step missing (value: missing)", findings[0].String())
+
+	dag, findings := dagtest.LoadDAG(context.Background(), testFilePath("invalid/compile.yaml"))
+	require.Empty(t, findings)
+	assert.Equal(t, ir.TypeBuild, dag.Type)
+}
+
 func TestLoadFileDAGPath(t *testing.T) {
 	t.Parallel()
 

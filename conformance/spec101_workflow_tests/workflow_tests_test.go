@@ -542,6 +542,60 @@ func TestWorkflowTestDAGsWithoutTests(t *testing.T) {
 	})
 }
 
+// The DAG files of the DAGs directory are the ones DAG discovery finds with
+// the configured dag_discovery settings, the DAGs the server loads. A
+// Kubernetes manifest in a subdirectory is then checked only with recursive
+// discovery on.
+func TestWorkflowTestDiscoveredDAGs(t *testing.T) {
+	t.Parallel()
+
+	newProject := func(t *testing.T) *harness.Runner {
+		t.Helper()
+		dagu := harness.NewRunner(t)
+		dagu.WriteFile("dags/deploy.yaml", "steps:\n  - id: deploy\n    run: ./deploy.sh\n")
+		dagu.WriteFile("dags/k8s/deployment.yaml", "apiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: deploy\n")
+		return dagu
+	}
+
+	t.Run("recursive off", func(t *testing.T) {
+		t.Parallel()
+
+		dagu := newProject(t)
+		result := dagu.RunWithEnv([]string{"DAGU_DAGS_DIR=" + dagu.ProjectPath("dags")}, "test")
+		result.ExpectExitCode(0)
+		result.ExpectStdout("0 cases: 0 passed, 0 failed, 1 DAG without tests\n")
+	})
+
+	// A child DAG that a DAG calls is checked although discovery leaves out
+	// its directory, since the run of the caller loads it.
+	t.Run("called child DAG", func(t *testing.T) {
+		t.Parallel()
+
+		dagu := newProject(t)
+		dagu.WriteFile("dags/release.yaml", "steps:\n  - id: run_etl\n    action: dag.run\n    with:\n      dag: etl/daily\n")
+		dagu.WriteFile("dags/etl/daily.yaml", "steps:\n  - id: load\n    run: ./load.sh\n    depends: [transform]\n")
+		result := dagu.RunWithEnv([]string{"DAGU_DAGS_DIR=" + dagu.ProjectPath("dags")}, "test")
+		result.ExpectExitCode(2)
+		expectLines(t, result.Stdout(),
+			"INVALID dags/etl/daily.yaml\n  the DAG fails to load: ",
+			"0 cases: 0 passed, 0 failed, 1 invalid file, 2 DAGs without tests\n",
+		)
+	})
+
+	t.Run("recursive on", func(t *testing.T) {
+		t.Parallel()
+
+		dagu := newProject(t)
+		env := []string{"DAGU_DAGS_DIR=" + dagu.ProjectPath("dags"), "DAGU_DAG_DISCOVERY_RECURSIVE=true"}
+		result := dagu.RunWithEnv(env, "test")
+		result.ExpectExitCode(2)
+		expectLines(t, result.Stdout(),
+			"INVALID dags/k8s/deployment.yaml\n  the DAG fails to load: ",
+			"0 cases: 0 passed, 0 failed, 1 invalid file, 1 DAG without tests\n",
+		)
+	})
+}
+
 // A DAG file argument, or a DAG name resolved against the DAGs directory,
 // runs the test files beside the DAG file, and a test file selected twice
 // runs once. A DAG file without one exits with status 2 and names the

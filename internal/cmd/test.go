@@ -80,14 +80,17 @@ runner as dagu start, in its own temporary directory, with step actions
 replaced by scripted results. An action with side effects that the case
 neither mocks nor lists under real makes the case invalid, and nothing runs.
 
-A directory argument runs every test file under it, and loads every DAG
-file under it that no test file tests, so a DAG that fails to load is
-reported even without a test file. With no argument, the DAGs directory is
-used the same way. A directory argument under which nothing is selected is
-an error. A DAG file argument runs the test files beside it: release.yaml
-runs release.test.yaml and release.test.yml, whichever exist. An argument
-that is not an existing path is a DAG name, resolved as dagu start resolves
-it, and runs that DAG's test files.
+A directory argument runs every test file under it, at any depth. It also
+loads each DAG file that DAG discovery finds in it with the dag_discovery
+settings the server uses, the DAGs the server loads, that no test file
+tests, so a DAG that fails to load is reported even without a test file.
+The child DAGs that those DAGs call are loaded the same way, wherever they
+lie. With no argument, the DAGs directory is used the same way. A directory
+argument under which nothing is selected is an error. A DAG file argument
+runs the test files beside it: release.yaml runs release.test.yaml and
+release.test.yml, whichever exist. An argument that is not an existing path
+is a DAG name, resolved as dagu start resolves it, and runs that DAG's test
+files.
 
 --format json writes one JSON object to stdout once every case has ended.
 --format junit writes one JUnit XML document instead, which CI systems such
@@ -190,15 +193,8 @@ func runTest(ctx *Context, args []string) error {
 			updateErrs = append(updateErrs, err)
 		}
 	}
-	for _, dag := range selection.untestedDAGs() {
-		fileCtx, err := ctx.inProjectOf(dag.path)
-		if err != nil {
-			return &exitStatusError{code: testExitInvalid, err: err}
-		}
-		checkUntestedDAG(fileCtx, dag, report)
-		if ctx.Err() != nil {
-			return context.Cause(ctx)
-		}
+	if err := checkDAGsWithoutTests(ctx, selection, report); err != nil {
+		return err
 	}
 	if err := report.writeSummary(); err != nil {
 		return err
@@ -270,8 +266,9 @@ type testFileRef struct {
 type testSelection struct {
 	// files are the test files, in run order.
 	files []testFileRef
-	// dags are the DAG files under the directory arguments, or under the
-	// DAGs directory without an argument, in report order.
+	// dags are the DAG files that DAG discovery finds in the directory
+	// arguments, or in the DAGs directory without an argument, in report
+	// order.
 	dags []testFileRef
 	// selected records every file of files and dags.
 	selected selectedFiles
@@ -281,10 +278,10 @@ type testSelection struct {
 // each test file argument, the test files beside each DAG file argument and
 // beside the DAG file of each DAG name, and every test file under each
 // directory argument, or under root when there is no argument. Its DAG
-// files are every DAG file under those directories other than the base
-// config of the addressed project. An argument that is no existing path is
-// a DAG name, resolved under root as dagu start resolves it. A directory
-// argument under which nothing is selected is an error.
+// files are the DAG files that DAG discovery finds in those directories. An
+// argument that is no existing path is a DAG name, resolved under root as
+// dagu start resolves it. A directory argument under which nothing is
+// selected is an error.
 func selectTestFiles(ctx *Context, root string, args []string) (testSelection, error) {
 	selection := testSelection{selected: selectedFiles{}}
 	if len(args) == 0 {
@@ -330,36 +327,34 @@ func (s *testSelection) addTestFile(path string) error {
 	return err
 }
 
-// addDir lists every test file and DAG file under dir other than the base
-// config of the project that ctx addresses, and returns how many it found.
+// addDir lists every test file under dir and every DAG file that DAG
+// discovery finds in dir, and returns how many it found.
 func (s *testSelection) addDir(ctx *Context, dir string) (int, error) {
 	found := 0
-	selects := func(name string) bool { return spec.IsTestFile(name) || isDAGFile(name) }
-	err := walkFiles(dir, selects, func(file foundFile) error {
-		if !ctx.isBaseConfig(file.abs) {
-			found++
-			s.add(file)
-		}
+	err := walkFiles(dir, spec.IsTestFile, func(file foundFile) error {
+		found++
+		s.add(file)
 		return nil
 	})
-	return found, err
+	if err != nil {
+		return found, err
+	}
+	dags, err := ctx.dagFilesIn(dir)
+	for _, dag := range dags {
+		s.add(dag)
+	}
+	return found + len(dags), err
 }
 
-// untestedDAGs returns the DAG files that no selected test file tests, in
-// report order.
-func (s testSelection) untestedDAGs() []testFileRef {
-	if len(s.dags) == 0 {
-		return nil
-	}
+// testedDAGs records the DAG files that the selected test files test.
+func (s testSelection) testedDAGs() selectedFiles {
 	tested := selectedFiles{}
 	for _, f := range s.files {
 		if dag, err := fileAt(testedDAGFile(f.path)); err == nil {
 			tested.add(dag.resolved)
 		}
 	}
-	return slices.DeleteFunc(slices.Clone(s.dags), func(dag testFileRef) bool {
-		return tested.has(dag.resolved)
-	})
+	return tested
 }
 
 // selectArgument lists the files that arg selects in selection.
