@@ -206,16 +206,17 @@ func TestWorkflowTestFix(t *testing.T) {
 }
 
 // dagu test --init writes a test file whose case passes, and never replaces
-// one (RFC 020 criterion 43). The mocks it writes keep the commands of
-// release.yaml from running.
+// one (RFC 020 criterion 43). The file starts with default_mock: {}, and
+// mocks holds only the sources it leaves unhandled, such as the step
+// precondition of migrate.yaml. No fixture command runs.
 func TestWorkflowTestInit(t *testing.T) {
 	t.Parallel()
 
-	const written = `mocks:
-  build:
-    outputs:
-      image_tag: ""
-  deploy: {}
+	tests := []struct {
+		name    string
+		written string
+	}{
+		{"release", `default_mock: {}
 cases:
   - name: initial
     expect:
@@ -223,28 +224,49 @@ cases:
       steps:
         build: succeeded
         deploy: succeeded
-`
-	dagu := harness.NewRunner(t)
-	require.NoError(t, os.Remove(dagu.ProjectPath("workflows/release.test.yaml")))
+`},
+		{"migrate", `default_mock: {}
+mocks:
+  migrate:
+    precondition: met
+cases:
+  - name: initial
+    precondition: met
+    expect:
+      status: succeeded
+      steps:
+        migrate: succeeded
+        notify: succeeded
+`},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 
-	result := dagu.Run("test", "--init", "workflows/release.yaml")
-	result.ExpectExitCode(0)
-	result.ExpectStdout("workflows/release.test.yaml\n")
-	dagu.ExpectFileContent("workflows/release.test.yaml", written)
+			dag, testFile := "workflows/"+tc.name+".yaml", "workflows/"+tc.name+".test.yaml"
+			dagu := harness.NewRunner(t)
+			require.NoError(t, os.Remove(dagu.ProjectPath(testFile)))
 
-	result = dagu.Run("test", "workflows/release.test.yaml")
-	result.ExpectExitCode(0)
-	expectLines(t, result.Stdout(), "PASS workflows/release.test.yaml: initial (", "1 case: 1 passed, 0 failed\n")
+			result := dagu.Run("test", "--init", dag)
+			result.ExpectExitCode(0)
+			result.ExpectStdout(testFile + "\n")
+			dagu.ExpectFileContent(testFile, tc.written)
 
-	result = dagu.Run("test", "--init", "workflows/release.yaml")
-	result.ExpectExitCode(2)
-	result.ExpectStdout("")
-	result.ExpectStderrContains("workflows/release.test.yaml already exists")
-	dagu.ExpectFileContent("workflows/release.test.yaml", written)
-	for _, pattern := range leftovers {
-		matches, err := filepath.Glob(dagu.ProjectPath(pattern))
-		require.NoError(t, err)
-		require.Empty(t, matches)
+			result = dagu.Run("test", testFile)
+			result.ExpectExitCode(0)
+			expectLines(t, result.Stdout(), "PASS "+testFile+": initial (", "1 case: 1 passed, 0 failed\n")
+
+			result = dagu.Run("test", "--init", dag)
+			result.ExpectExitCode(2)
+			result.ExpectStdout("")
+			result.ExpectStderrContains(testFile + " already exists")
+			dagu.ExpectFileContent(testFile, tc.written)
+			for _, pattern := range leftovers {
+				matches, err := filepath.Glob(dagu.ProjectPath(pattern))
+				require.NoError(t, err)
+				require.Empty(t, matches)
+			}
+		})
 	}
 }
 
