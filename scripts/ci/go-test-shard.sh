@@ -11,11 +11,13 @@
 #
 # Packages matched by --split are divided by top-level test name, so one slow
 # package spreads across every shard. The remaining packages are dealt out
-# whole. For a given TOTAL, every test belongs to exactly one shard.
+# whole, and with a TOTAL of 1 so are the split ones. For a given TOTAL, every
+# test belongs to exactly one shard.
 #
 # The regexp lists test names. Windows caps a command line at 32767
-# characters, so a shard's split tests are printed over as many lines as it
-# takes to keep each regexp under 8000 characters.
+# characters, so there a shard's split tests are printed over as many lines as
+# it takes to keep each regexp under 8000 characters. Elsewhere one argument
+# holds up to 128 KiB, and a shard's split tests fit on one line.
 
 set -euo pipefail
 
@@ -36,6 +38,15 @@ total=$2
 shift 2
 [[ "${index}" =~ ^[1-9][0-9]*$ && "${total}" =~ ^[1-9][0-9]*$ ]] || usage
 ((index <= total)) || usage
+# A single shard runs every test, so naming them would only lengthen the call.
+if ((total == 1)); then
+  split_patterns=()
+fi
+
+limit=100000
+if [[ "$(go env GOOS)" == "windows" ]]; then
+  limit=8000
+fi
 
 module="$(go list -m)"
 packages="$(go list "$@" | LC_ALL=C sort -u)"
@@ -78,7 +89,7 @@ awk -v module="${module}" '
     print (dir == "." ? module : module "/" dir), name
   }
 ' "${split_files[@]}" | LC_ALL=C sort -u -k2,2 -k1,1 | awk \
-  -v shard="${index}" -v total="${total}" -v limit=8000 '
+  -v shard="${index}" -v total="${total}" -v limit="${limit}" '
     function flush() {
       if (list != "") printf "%s\t^(%s)$\n", list, regexp
       regexp = ""; list = ""; split("", names); split("", pkgs)
