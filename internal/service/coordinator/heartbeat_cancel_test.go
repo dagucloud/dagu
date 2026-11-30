@@ -10,7 +10,7 @@ import (
 	"github.com/stretchr/testify/assert"
 )
 
-func TestMissingTracker(t *testing.T) {
+func TestAttemptTracker(t *testing.T) {
 	t.Parallel()
 
 	const grace = time.Minute
@@ -21,7 +21,7 @@ func TestMissingTracker(t *testing.T) {
 	t.Run("KeepsWaitAcrossHeartbeatGaps", func(t *testing.T) {
 		t.Parallel()
 
-		var m missingTracker
+		var m attemptTracker
 		first, expired := m.observe("attempt-a", start, grace)
 		assert.True(t, first)
 		assert.False(t, expired)
@@ -32,26 +32,26 @@ func TestMissingTracker(t *testing.T) {
 		assert.True(t, expired)
 	})
 
-	t.Run("RestartsWaitOnceFound", func(t *testing.T) {
+	t.Run("RestartsWaitOnceCleared", func(t *testing.T) {
 		t.Parallel()
 
-		var m missingTracker
+		var m attemptTracker
 		m.observe("attempt-a", start, grace)
-		m.found("attempt-a")
+		m.clear("attempt-a")
 		first, expired := m.observe("attempt-a", start.Add(grace), grace)
 		assert.True(t, first)
 		assert.False(t, expired)
 	})
 
-	// An attempt that no heartbeat reports for missingRetention, such as one
+	// An attempt that no heartbeat reports for trackerRetention, such as one
 	// whose worker stopped running it, is dropped and starts a new wait.
 	t.Run("DropsUnreportedAttempts", func(t *testing.T) {
 		t.Parallel()
 
-		var m missingTracker
+		var m attemptTracker
 		m.observe("attempt-a", start, grace)
-		m.observe("attempt-b", start.Add(missingRetention+time.Second), grace)
-		first, expired := m.observe("attempt-a", start.Add(missingRetention+time.Second), grace)
+		m.observe("attempt-b", start.Add(trackerRetention+time.Second), grace)
+		first, expired := m.observe("attempt-a", start.Add(trackerRetention+time.Second), grace)
 		assert.True(t, first)
 		assert.False(t, expired)
 	})

@@ -4143,6 +4143,8 @@ func TestHandler_ZombieDetection(t *testing.T) {
 		assert.Empty(t, records)
 	})
 
+	// A status that stays corrupted for the stale lease threshold drops the
+	// lease and the active-run record.
 	t.Run("DetectStaleLeasesDeletesTrackingForCorruptedStatus", func(t *testing.T) {
 		t.Parallel()
 
@@ -4157,6 +4159,8 @@ func TestHandler_ZombieDetection(t *testing.T) {
 			ActiveDistributedRunStore: activeStore,
 			StaleLeaseThreshold:       time.Second,
 		})
+		now := time.Now().UTC()
+		h.clock = func() time.Time { return now }
 
 		ref := ir.DAGRunRef{Name: "lease-dag", ID: "run-corrupted"}
 		attemptKey := "lease-key-corrupted"
@@ -4191,12 +4195,87 @@ func TestHandler_ZombieDetection(t *testing.T) {
 		}))
 
 		h.detectStaleLeases(ctx)
+		_, err := leaseStore.Get(ctx, attemptKey)
+		require.NoError(t, err)
+
+		now = now.Add(time.Second)
+		h.detectStaleLeases(ctx)
 
 		assert.Zero(t, store.ListStatusesCallCount())
-		_, err := leaseStore.Get(ctx, attemptKey)
+		_, err = leaseStore.Get(ctx, attemptKey)
 		assert.ErrorIs(t, err, dispatch.ErrDAGRunLeaseNotFound)
 		_, err = activeStore.Get(ctx, attemptKey)
 		assert.ErrorIs(t, err, dispatch.ErrActiveRunNotFound)
+	})
+
+	// A deleted lease never comes back for a running attempt, so one read
+	// that misses the run during a storage stall must not delete it. Once
+	// storage recovers, heartbeats keep the run going past the threshold.
+	t.Run("DetectStaleLeasesKeepsLeaseThroughMissedRead", func(t *testing.T) {
+		t.Parallel()
+
+		ctx := context.Background()
+		store := newMockDAGRunStore()
+		baseDir := filepath.Join(t.TempDir(), "distributed")
+		leaseStore := newTestDAGRunLeaseStore(baseDir)
+		activeStore := newTestActiveDistributedRunStore(baseDir)
+		h := NewHandler(HandlerConfig{
+			DAGRunRepository:          store.repository,
+			DAGRunLeaseStore:          leaseStore,
+			ActiveDistributedRunStore: activeStore,
+			StaleLeaseThreshold:       time.Minute,
+		})
+		now := time.Now().UTC()
+		h.clock = func() time.Time { return now }
+
+		ref := ir.DAGRunRef{Name: "lease-dag", ID: "run-1"}
+		attemptKey := "lease-key-1"
+		store.addAttempt(ref, &ir.DAGRunStatus{
+			Name:       "lease-dag",
+			DAGRunID:   "run-1",
+			Root:       ref,
+			AttemptID:  "attempt-1",
+			AttemptKey: attemptKey,
+			Status:     ir.Running,
+			WorkerID:   "worker-1",
+		})
+		require.NoError(t, leaseStore.Upsert(ctx, dispatch.DAGRunLease{
+			AttemptKey:      attemptKey,
+			DAGRun:          ref,
+			Root:            ref,
+			AttemptID:       "attempt-1",
+			QueueName:       "lease-dag",
+			WorkerID:        "worker-1",
+			LastHeartbeatAt: now.UnixMilli(),
+			ClaimedAt:       now.UnixMilli(),
+		}))
+		require.NoError(t, activeStore.Upsert(ctx, dispatch.ActiveDistributedRun{
+			AttemptKey: attemptKey,
+			DAGRun:     ref,
+			Root:       ref,
+			AttemptID:  "attempt-1",
+			WorkerID:   "worker-1",
+			Status:     ir.Running,
+		}))
+
+		store.findAttemptErr = dagrun.ErrDAGRunIDNotFound
+		h.detectStaleLeases(ctx)
+		store.findAttemptErr = nil
+
+		_, err := leaseStore.Get(ctx, attemptKey)
+		require.NoError(t, err)
+		_, err = activeStore.Get(ctx, attemptKey)
+		require.NoError(t, err)
+
+		now = now.Add(time.Minute)
+		resp, err := h.RunHeartbeat(ctx, &coordinatorv1.RunHeartbeatRequest{
+			WorkerId: "worker-1",
+			RunningTasks: []*coordinatorv1.RunningTask{
+				{AttemptKey: attemptKey, DagRunId: "run-1", DagName: "lease-dag"},
+			},
+		})
+		require.NoError(t, err)
+		assert.Empty(t, resp.CancelledRuns)
 	})
 }
 

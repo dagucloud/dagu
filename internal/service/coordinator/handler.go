@@ -253,10 +253,11 @@ type Handler struct {
 	// sees what an earlier call stored.
 	admissionLocks runLockSet
 
-	// Running attempts whose run data, or whose lease, a heartbeat found
-	// missing.
-	missingRuns   missingTracker
-	missingLeases missingTracker
+	// Running attempts whose run data or lease was found missing, and those
+	// that a heartbeat has told their worker to cancel.
+	missingRuns   attemptTracker
+	missingLeases attemptTracker
+	cancelsSent   attemptTracker
 
 	// Stale heartbeat threshold - configurable
 	staleHeartbeatThreshold time.Duration
@@ -2566,7 +2567,7 @@ func (h *Handler) RunHeartbeat(ctx context.Context, req *coordinatorv1.RunHeartb
 			return nil, err
 		}
 		if reason != "" {
-			cancelledRuns = appendCancelledRun(ctx, cancelledRuns, req.WorkerId, task, reason)
+			cancelledRuns = h.appendCancelledRun(ctx, cancelledRuns, req.WorkerId, task, reason)
 		}
 	}
 
@@ -2608,7 +2609,7 @@ func (h *Handler) refreshRunningTaskLease(
 		}
 		return "", status.Error(codes.Internal, "failed to refresh run lease: "+err.Error())
 	}
-	h.missingLeases.found(task.AttemptKey)
+	h.missingLeases.clear(task.AttemptKey)
 	return "", nil
 }
 
@@ -3003,7 +3004,7 @@ func (h *Handler) getCancelledRunsForWorker(ctx context.Context, workerID string
 	var cancelledRuns []*coordinatorv1.CancelledRun
 	for _, task := range stats.RunningTasks {
 		if reason := h.runCancelReason(ctx, task); reason != "" {
-			cancelledRuns = appendCancelledRun(ctx, cancelledRuns, workerID, task, reason)
+			cancelledRuns = h.appendCancelledRun(ctx, cancelledRuns, workerID, task, reason)
 		}
 	}
 	// A removal with stop asks through the lease, which the request was
@@ -3011,7 +3012,7 @@ func (h *Handler) getCancelledRunsForWorker(ctx context.Context, workerID string
 	// read.
 	if cert := h.callerCertificate(ctx); cert != nil {
 		for _, task := range h.stoppedRuns(ctx, cert.Subject.CommonName, stats.RunningTasks) {
-			cancelledRuns = appendCancelledRun(ctx, cancelledRuns, workerID, task, cancelReasonWorkerStopped)
+			cancelledRuns = h.appendCancelledRun(ctx, cancelledRuns, workerID, task, cancelReasonWorkerStopped)
 		}
 	}
 	return cancelledRuns
@@ -3041,7 +3042,7 @@ func (h *Handler) runCancelReason(ctx context.Context, task *coordinatorv1.Runni
 		// returns an older attempt, so the mismatch waits like missing data.
 		return h.cancelIfStillMissing(ctx, &h.missingRuns, task, cancelReasonOtherAttempt)
 	}
-	h.missingRuns.found(task.AttemptKey)
+	h.missingRuns.clear(task.AttemptKey)
 	if isCancellableTerminalRunStatus(runStatus.Status) {
 		return cancelReasonFailed
 	}
@@ -4118,6 +4119,31 @@ func (h *Handler) reconcileLeases(ctx context.Context, now time.Time) {
 	}
 }
 
+// dropTrackingIfStillMissing deletes the lease and active-run record of an
+// attempt whose run cannot be read as that attempt, once that has lasted for
+// the stale lease threshold. A read during a storage stall can miss the run,
+// and a lease once deleted ends the attempt.
+func (h *Handler) dropTrackingIfStillMissing(
+	ctx context.Context,
+	ownership *attemptOwnership,
+	dagRun ir.DAGRunRef,
+	attemptKey string,
+	reason string,
+	leaseMessage string,
+	activeRunMessage string,
+) {
+	if !h.stillMissing(ctx, &h.missingRuns, dagRun, attemptKey, reason) {
+		return
+	}
+	logger.Warn(ctx, "Dropping distributed lease of a run that stays missing",
+		tag.DAG(dagRun.Name),
+		tag.RunID(dagRun.ID),
+		tag.AttemptKey(attemptKey),
+		tag.Reason(reason),
+	)
+	ownership.deleteTracking(ctx, context.WithoutCancel(ctx), dagRun, attemptKey, leaseMessage, activeRunMessage)
+}
+
 func (h *Handler) reconcileLease(ctx context.Context, lease dispatch.DAGRunLease, now time.Time) {
 	if lease.AttemptKey == "" {
 		logger.Warn(ctx, "Skipping distributed lease reconciliation due to missing attempt key",
@@ -4134,7 +4160,7 @@ func (h *Handler) reconcileLease(ctx context.Context, lease dispatch.DAGRunLease
 	case errors.Is(err, dagrun.ErrDAGRunIDNotFound),
 		errors.Is(err, dagrun.ErrNoStatusData),
 		errors.Is(err, dagrun.ErrCorruptedStatusData):
-		ownership.deleteTracking(ctx, context.WithoutCancel(ctx), lease.DAGRun, lease.AttemptKey,
+		h.dropTrackingIfStillMissing(ctx, ownership, lease.DAGRun, lease.AttemptKey, cancelReasonRunMissing,
 			"Failed to delete distributed lease for missing leased run",
 			"Failed to delete active distributed run for missing leased run",
 		)
@@ -4167,12 +4193,13 @@ func (h *Handler) reconcileLease(ctx context.Context, lease dispatch.DAGRunLease
 
 	workerID, ok := remoteWorkerID(runStatus, lease.WorkerID)
 	if !ok || !dispatch.LeaseIdentityMatchesStatus(&lease, runStatus, attemptID) {
-		ownership.deleteTracking(ctx, context.WithoutCancel(ctx), lease.DAGRun, lease.AttemptKey,
+		h.dropTrackingIfStillMissing(ctx, ownership, lease.DAGRun, lease.AttemptKey, cancelReasonOtherAttempt,
 			"Failed to delete superseded distributed lease",
 			"Failed to delete superseded active distributed run",
 		)
 		return
 	}
+	h.missingRuns.clear(lease.AttemptKey)
 
 	switch runStatus.Status {
 	case ir.Running, ir.NotStarted, ir.Queued:
@@ -4362,7 +4389,7 @@ func (h *Handler) reconcileActiveRuns(ctx context.Context, now time.Time) {
 		case errors.Is(err, dagrun.ErrDAGRunIDNotFound),
 			errors.Is(err, dagrun.ErrNoStatusData),
 			errors.Is(err, dagrun.ErrCorruptedStatusData):
-			ownership.deleteTracking(ctx, context.WithoutCancel(ctx), record.DAGRun, record.AttemptKey,
+			h.dropTrackingIfStillMissing(ctx, ownership, record.DAGRun, record.AttemptKey, cancelReasonRunMissing,
 				"Failed to delete distributed lease for missing indexed run",
 				"Failed to delete active distributed run for missing indexed run",
 			)
@@ -4379,12 +4406,13 @@ func (h *Handler) reconcileActiveRuns(ctx context.Context, now time.Time) {
 
 		workerID, ok := remoteWorkerID(runStatus, record.WorkerID)
 		if !ok || !ownership.indexedRunMatchesStatus(record, runStatus) {
-			ownership.deleteTracking(ctx, context.WithoutCancel(ctx), record.DAGRun, record.AttemptKey,
+			h.dropTrackingIfStillMissing(ctx, ownership, record.DAGRun, record.AttemptKey, cancelReasonOtherAttempt,
 				"Failed to delete superseded distributed lease from active index",
 				"Failed to delete superseded active distributed run",
 			)
 			continue
 		}
+		h.missingRuns.clear(record.AttemptKey)
 
 		claimKey := runStatus.EffectiveClaimKey()
 		if claimKey == "" {
