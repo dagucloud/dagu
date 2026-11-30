@@ -361,16 +361,18 @@ func namedDAGFile(ctx context.Context, dagsDir, name string) (string, error) {
 	return dag.Location, nil
 }
 
-// walkFiles calls add, in lexical order, with the path of each regular file
-// under dir that selects accepts. Directories whose names start with . are
+// walkFiles calls add, in lexical order, with the path under dir of each
+// regular file below dir that selects accepts. dir may be a symbolic link
+// to a directory. Below dir, directories whose names start with . are
 // skipped, and symbolic links are not followed.
 func walkFiles(dir string, selects func(path string) bool, add func(string) error) error {
-	return filepath.WalkDir(dir, func(path string, entry fs.DirEntry, err error) error {
+	return fs.WalkDir(os.DirFS(dir), ".", func(name string, entry fs.DirEntry, err error) error {
+		path := filepath.Join(dir, filepath.FromSlash(name))
 		switch {
 		case err != nil:
-			return err
-		case entry.IsDir() && path != dir && strings.HasPrefix(entry.Name(), "."):
-			return filepath.SkipDir
+			return fmt.Errorf("%s: %w", path, err)
+		case entry.IsDir() && name != "." && strings.HasPrefix(entry.Name(), "."):
+			return fs.SkipDir
 		case entry.Type().IsRegular() && selects(path):
 			return add(path)
 		default:

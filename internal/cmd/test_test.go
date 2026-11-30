@@ -191,6 +191,31 @@ func TestTestPathWinsOverName(t *testing.T) {
 	}
 }
 
+// A directory argument that is a symbolic link selects the test files under
+// its target, reported under the argument. Links below it are not followed.
+func TestTestLinkedDirectory(t *testing.T) {
+	t.Parallel()
+
+	home := writeInitDAG(t, "release.yaml", selectedDAG)
+	dags := filepath.Join(home, "dags")
+	writeTestFile(t, filepath.Join(dags, "release.test.yaml"), passingCase("release"))
+	other := t.TempDir()
+	writeTestFile(t, filepath.Join(other, "release.test.yaml"), passingCase("other"))
+	linked := filepath.Join(t.TempDir(), "linked")
+	for target, link := range map[string]string{dags: linked, other: filepath.Join(dags, "other")} {
+		if err := os.Symlink(target, link); err != nil {
+			t.Skipf("symbolic links are unavailable: %v", err)
+		}
+	}
+
+	stdout, err := runTestCommand(t, home, linked)
+	require.NoError(t, err)
+	assertInOrder(t, stdout,
+		"PASS "+testReportPath(filepath.Join(linked, "release.test.yaml"))+": release (",
+		"1 case: 1 passed, 0 failed\n",
+	)
+}
+
 // --run and --update apply to the test files that a DAG argument selects as
 // they do to a test file argument.
 func TestTestDAGArgumentFlags(t *testing.T) {
