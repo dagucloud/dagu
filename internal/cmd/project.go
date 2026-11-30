@@ -235,9 +235,9 @@ func (c *Context) checkProjectEnqueue() error {
 	return project.RefuseOtherProject(c.projectName(), project.ErrQueuedRun)
 }
 
-// ownTestFiles keeps the test files that lie in the addressed project's DAG
+// ownFiles keeps the selected files that lie in the addressed project's DAG
 // directory and in no project nested in it.
-func (c *Context) ownTestFiles(files []testFileRef) ([]testFileRef, error) {
+func (c *Context) ownFiles(files []testFileRef) ([]testFileRef, error) {
 	if !c.Config.ProjectsEnabled || c.projectStores == nil {
 		return files, nil
 	}
@@ -279,6 +279,24 @@ func (c *Context) inProjectOf(path string) (*Context, error) {
 	clone.DAGRunMgr = runtime.NewManager(persistence.DAGRunRepository, persistence.ProcRepository, c.Config,
 		projectManagerOptions(c.Config, p)...)
 	return &clone, nil
+}
+
+// isBaseConfig reports whether the file at path is the base config of the
+// project c addresses, which can lie among its DAG files but is no DAG.
+func (c *Context) isBaseConfig(path string) bool {
+	if c.projectStores == nil {
+		return false
+	}
+	file, _ := c.projectStores.BaseConfig()
+	if file == "" || !strings.EqualFold(filepath.Base(path), filepath.Base(file)) {
+		return false
+	}
+	first, err := os.Stat(path)
+	if err != nil {
+		return false
+	}
+	second, err := os.Stat(file)
+	return err == nil && os.SameFile(first, second)
 }
 
 // projectPaths returns the directories of the addressed project.

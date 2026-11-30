@@ -4,11 +4,15 @@
 package cmd_test
 
 import (
+	"bytes"
 	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/dagucloud/dagu/v2/internal/cmd"
 	"github.com/dagucloud/dagu/v2/internal/test"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
@@ -372,4 +376,193 @@ steps:
 		require.Error(t, err)
 		require.Contains(t, err.Error(), "Validation failed")
 	})
+}
+
+// dagu validate checks each file argument and each DAG file under a
+// directory argument, in lexicographic order, and a file that two arguments
+// select once. Every file is checked even after one fails, and each invalid
+// file writes its own error block to stderr.
+func TestValidatePaths(t *testing.T) {
+	th := test.SetupCommand(t)
+
+	const (
+		validDAG = "steps:\n  - run: echo ok\n"
+		// namedDAG is invalid: an entrypoint document must not define name.
+		namedDAG  = "name: named\nsteps:\n  - run: echo ok\n"
+		nameError = "entrypoint document must not define name"
+		testFile  = "cases:\n  - name: smoke\n"
+	)
+	// failure is the error block of one invalid file.
+	type failure struct{ file, line string }
+	tests := []struct {
+		name string
+		// files holds the files to write, by slash path under the test's
+		// directory.
+		files map[string]string
+		// args are paths under the test's directory.
+		args []string
+		want []failure
+	}{
+		{
+			name: "Directory",
+			files: map[string]string{
+				"valid.yaml":           validDAG,
+				"a.yaml":               namedDAG,
+				"b/invalid.yml":        namedDAG,
+				"b/valid.test.yaml":    testFile,
+				".hidden/invalid.yaml": namedDAG,
+				"notes.txt":            namedDAG,
+				// The skills and workspaces directories at the top hold
+				// skill files and base configs, not DAGs.
+				"skills/s/assets/data.yaml": namedDAG,
+				"workspaces/ops/base.yaml":  namedDAG,
+			},
+			args: []string{"."},
+			want: []failure{{"a.yaml", nameError}, {"b/invalid.yml", nameError}},
+		},
+		{
+			name:  "AllValid",
+			files: map[string]string{"a.yaml": validDAG, "b/c.yml": validDAG, "b/c.test.yml": testFile},
+			args:  []string{"."},
+		},
+		{
+			name:  "Files",
+			files: map[string]string{"z.yaml": namedDAG, "ok.yaml": validDAG, "a.yaml": namedDAG},
+			args:  []string{"z.yaml", "ok.yaml", "a.yaml"},
+			want:  []failure{{"a.yaml", nameError}, {"z.yaml", nameError}},
+		},
+		{
+			name:  "SelectedTwice",
+			files: map[string]string{"sub/a.yaml": namedDAG},
+			args:  []string{"sub", "sub/a.yaml"},
+			want:  []failure{{"sub/a.yaml", nameError}},
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			for name, content := range tc.files {
+				path := filepath.Join(dir, filepath.FromSlash(name))
+				require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o750))
+				require.NoError(t, os.WriteFile(path, []byte(content), 0o600))
+			}
+			args := make([]string, 0, len(tc.args))
+			for _, arg := range tc.args {
+				args = append(args, filepath.Join(dir, filepath.FromSlash(arg)))
+			}
+
+			stderr, err := runValidateCommand(t, th, args...)
+
+			blocks := make([]string, 0, len(tc.want))
+			for _, f := range tc.want {
+				file := filepath.Join(dir, filepath.FromSlash(f.file))
+				blocks = append(blocks, "Error: Validation failed for "+file+"\n- "+f.line+"\n")
+			}
+			assert.Equal(t, strings.Join(blocks, "\n"), stderr)
+			if len(tc.want) == 0 {
+				require.NoError(t, err)
+			} else {
+				require.Error(t, err)
+			}
+		})
+	}
+}
+
+// A directory argument under which no DAG file is selected is an invalid
+// argument, so a mistyped path does not pass, and nothing is validated.
+func TestValidateSelectsNothing(t *testing.T) {
+	th := test.SetupCommand(t)
+
+	dir := t.TempDir()
+	for _, name := range []string{"notes.txt", "release.test.yaml"} {
+		require.NoError(t, os.WriteFile(filepath.Join(dir, name), []byte("steps: []\n"), 0o600))
+	}
+	invalid := filepath.Join(t.TempDir(), "invalid.yaml")
+	require.NoError(t, os.WriteFile(invalid, []byte("steps: []\n"), 0o600))
+
+	release := filepath.Join(dir, "release.test.yaml")
+	for name, tc := range map[string]struct {
+		args []string
+		want string
+	}{
+		"EmptyDirectory":   {[]string{invalid, dir}, dir + " has no DAG file"},
+		"TestFileArgument": {[]string{invalid, release}, release + ": a test file is not a DAG; run it with dagu test"},
+		"NoArgument":       {nil, "requires at least 1 arg(s), only received 0"},
+		"UnknownFlag":      {[]string{"--unknown", invalid}, "unknown flag: --unknown"},
+	} {
+		stderr, err := runValidateCommand(t, th, tc.args...)
+		var exit interface{ ExitStatus() int }
+		require.ErrorAs(t, err, &exit, name)
+		assert.Equal(t, 2, exit.ExitStatus(), name)
+		assert.EqualError(t, err, tc.want, name)
+		assert.Empty(t, stderr, name)
+	}
+}
+
+// The skills and workspaces directories at the top of a directory argument
+// are skipped without being read, so an unreadable one does not fail it.
+func TestValidateSkipsReservedDirectories(t *testing.T) {
+	th := test.SetupCommand(t)
+
+	dir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "a.yaml"), []byte("steps:\n  - run: echo ok\n"), 0o600))
+	for _, name := range []string{"skills", "workspaces"} {
+		locked := filepath.Join(dir, name, "locked")
+		require.NoError(t, os.MkdirAll(locked, 0o750))
+		require.NoError(t, os.Chmod(locked, 0))
+		t.Cleanup(func() { _ = os.Chmod(locked, 0o750) })
+	}
+
+	stderr, err := runValidateCommand(t, th, dir)
+	require.NoError(t, err)
+	assert.Empty(t, stderr)
+}
+
+// A directory argument that is a symbolic link selects the DAG files under
+// its target, named under the argument. Links below it are not followed. A
+// file that the target, a link to it, and a link to the file all select is
+// validated once, under the path of the first argument.
+func TestValidateLinkedDirectory(t *testing.T) {
+	th := test.SetupCommand(t)
+
+	const namedDAG = "name: named\nsteps:\n  - run: echo ok\n"
+	target := t.TempDir()
+	other := t.TempDir()
+	for _, path := range []string{filepath.Join(target, "a.yaml"), filepath.Join(other, "b.yaml")} {
+		require.NoError(t, os.WriteFile(path, []byte(namedDAG), 0o600))
+	}
+	linked := filepath.Join(t.TempDir(), "linked")
+	alias := filepath.Join(target, "alias.yaml")
+	links := map[string]string{
+		target:                          linked,
+		other:                           filepath.Join(target, "other"),
+		filepath.Join(target, "a.yaml"): alias,
+	}
+	for oldname, newname := range links {
+		if err := os.Symlink(oldname, newname); err != nil {
+			t.Skipf("symbolic links are unavailable: %v", err)
+		}
+	}
+	failed := func(file string) string {
+		return "Error: Validation failed for " + file + "\n- entrypoint document must not define name\n"
+	}
+
+	stderr, err := runValidateCommand(t, th, linked)
+	require.Error(t, err)
+	assert.Equal(t, failed(filepath.Join(linked, "a.yaml")), stderr)
+
+	stderr, err = runValidateCommand(t, th, target, linked, alias)
+	require.Error(t, err)
+	assert.Equal(t, failed(filepath.Join(target, "a.yaml")), stderr)
+}
+
+// runValidateCommand runs dagu validate with args and returns its stderr.
+func runValidateCommand(t *testing.T, th test.Command, args ...string) (string, error) {
+	t.Helper()
+
+	command := cmd.Validate()
+	var stderr bytes.Buffer
+	command.SetErr(&stderr)
+	err := th.RunCommandWithError(t, command, test.CmdTest{Args: append([]string{"validate"}, args...)})
+	return stderr.String(), err
 }

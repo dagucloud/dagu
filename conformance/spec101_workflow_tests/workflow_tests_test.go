@@ -475,14 +475,70 @@ func TestWorkflowTestSelection(t *testing.T) {
 		expectLines(t, result.Stdout(), selected...)
 	})
 
+	// A directory argument that selects nothing is an invalid argument, so a
+	// mistyped path does not pass.
 	t.Run("nothing selected", func(t *testing.T) {
 		t.Parallel()
 
 		dagu := harness.NewRunner(t)
 		dagu.Mkdir("empty")
 		result := dagu.Run("test", "empty")
+		result.ExpectExitCode(2)
+		result.ExpectStdout("")
+		result.ExpectStderrContains("empty has no test file or DAG file")
+	})
+
+	t.Run("empty DAGs directory without arguments", func(t *testing.T) {
+		t.Parallel()
+
+		dagu := harness.NewRunner(t)
+		dagu.Mkdir("empty")
+		result := dagu.RunWithEnv([]string{"DAGU_DAGS_DIR=" + dagu.ProjectPath("empty")}, "test")
 		result.ExpectExitCode(0)
 		result.ExpectStdout("0 cases: 0 passed, 0 failed\n")
+	})
+}
+
+// A directory also selects its DAG files without tests. One that fails to
+// load is an invalid file, and one that loads is counted, so a broken DAG
+// without a test file fails dagu test.
+func TestWorkflowTestDAGsWithoutTests(t *testing.T) {
+	t.Parallel()
+
+	newProject := func(t *testing.T) *harness.Runner {
+		t.Helper()
+		dagu := harness.NewRunner(t)
+		dagu.WriteFile("ci/release.yaml", "steps:\n  - id: deploy\n    run: ./deploy.sh\n")
+		dagu.WriteFile("ci/release.test.yaml", "default_mock: {}\ncases:\n  - name: deploys\n    expect:\n      status: succeeded\n")
+		dagu.WriteFile("ci/report.yaml", "steps:\n  - id: report\n    run: ./report.sh\n")
+		dagu.WriteFile("ci/sync.yaml", "steps:\n  - id: sync\n    run: ./sync.sh\n    retry_polcy:\n      limit: 3\n")
+		return dagu
+	}
+
+	t.Run("text", func(t *testing.T) {
+		t.Parallel()
+
+		result := newProject(t).Run("test", "ci")
+		result.ExpectExitCode(2)
+		expectLines(t, result.Stdout(),
+			"PASS ci/release.test.yaml: deploys (",
+			"INVALID ci/sync.yaml\n  the DAG fails to load: ",
+			"retry_polcy",
+			"1 case: 1 passed, 0 failed, 1 invalid file, 1 DAG without tests\n",
+		)
+		result.ExpectStdoutNotContains("ci/report.yaml")
+	})
+
+	t.Run("json", func(t *testing.T) {
+		t.Parallel()
+
+		result := newProject(t).Run("test", "--format", "json", "ci")
+		result.ExpectExitCode(2)
+		report := decodeReport(t, result.Stdout())
+		require.Len(t, report.Cases, 1)
+		require.Len(t, report.InvalidFiles, 1)
+		require.Equal(t, "ci/sync.yaml", report.InvalidFiles[0].File)
+		require.Equal(t, []string{"ci/report.yaml"}, report.UntestedDAGs)
 	})
 }
 

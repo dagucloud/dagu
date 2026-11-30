@@ -4,8 +4,10 @@
 package cmd
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -189,6 +191,150 @@ func TestTestPathWinsOverName(t *testing.T) {
 		assert.Contains(t, stdout, want, arg)
 		assert.NotContains(t, stdout, "named", arg)
 	}
+}
+
+// A directory argument that is a symbolic link selects the test files under
+// its target, reported under the argument. Links below it are not followed.
+// A test file that the target and the link both select runs once, under the
+// path of the first argument.
+func TestTestLinkedDirectory(t *testing.T) {
+	t.Parallel()
+
+	home := writeInitDAG(t, "release.yaml", selectedDAG)
+	dags := filepath.Join(home, "dags")
+	writeTestFile(t, filepath.Join(dags, "release.test.yaml"), passingCase("release"))
+	other := t.TempDir()
+	writeTestFile(t, filepath.Join(other, "release.test.yaml"), passingCase("other"))
+	linked := filepath.Join(t.TempDir(), "linked")
+	for target, link := range map[string]string{dags: linked, other: filepath.Join(dags, "other")} {
+		if err := os.Symlink(target, link); err != nil {
+			t.Skipf("symbolic links are unavailable: %v", err)
+		}
+	}
+
+	stdout, err := runTestCommand(t, home, linked)
+	require.NoError(t, err)
+	assertInOrder(t, stdout,
+		"PASS "+testReportPath(filepath.Join(linked, "release.test.yaml"))+": release (",
+		"1 case: 1 passed, 0 failed\n",
+	)
+
+	stdout, err = runTestCommand(t, home, dags, linked)
+	require.NoError(t, err)
+	assertInOrder(t, stdout,
+		"PASS "+testReportPath(filepath.Join(dags, "release.test.yaml"))+": release (",
+		"1 case: 1 passed, 0 failed\n",
+	)
+}
+
+// A directory argument, and the DAGs directory without an argument, also
+// select the DAG files under them that no selected test file tests, beside
+// it or through dag. Each loads as a tested DAG loads: one that fails is an
+// invalid file, and one that loads is counted as a DAG without tests. The
+// skills and workspaces directories at the top hold no DAG file.
+func TestTestUntestedDAGs(t *testing.T) {
+	t.Parallel()
+
+	home := writeInitDAG(t, "release.yaml", selectedDAG)
+	dags := filepath.Join(home, "dags")
+	for name, content := range map[string]string{
+		"release.test.yaml":            passingCase("release"),
+		"etl/daily.yaml":               selectedDAG,
+		"suite.test.yaml":              "dag: etl/daily.yaml\n" + passingCase("daily"),
+		"notes.yaml":                   selectedDAG,
+		"broken.yaml":                  selectedDAG + "typo: true\n",
+		"skills/s/assets/data.yaml":    "users: [alice]\n",
+		"workspaces/ops/base.yaml":     "typo: true\n",
+		".hidden/broken.yaml":          "typo: true\n",
+		"etl/notes.txt":                "typo: true\n",
+		"etl/.archive/old/broken.yaml": "typo: true\n",
+	} {
+		writeTestFile(t, filepath.Join(dags, filepath.FromSlash(name)), content)
+	}
+	broken := testReportPath(filepath.Join(dags, "broken.yaml"))
+	notes := testReportPath(filepath.Join(dags, "notes.yaml"))
+
+	for name, args := range map[string][]string{"Directory": {dags}, "NoArgument": nil} {
+		stdout, err := runTestCommand(t, home, args...)
+		var exit *exitStatusError
+		require.ErrorAs(t, err, &exit, name)
+		assert.Equal(t, testExitInvalid, exit.code, name)
+		assertInOrder(t, stdout,
+			"PASS "+testReportPath(filepath.Join(dags, "release.test.yaml"))+": release (",
+			"PASS "+testReportPath(filepath.Join(dags, "suite.test.yaml"))+": daily (",
+			"INVALID "+broken+"\n  the DAG fails to load: ",
+			"2 cases: 2 passed, 0 failed, 1 invalid file, 1 DAG without tests\n",
+		)
+		assert.Equal(t, 1, strings.Count(stdout, "INVALID"), name)
+	}
+
+	stdout, err := runTestCommand(t, home, "--format", "json", dags)
+	require.Error(t, err)
+	var report struct {
+		InvalidFiles []struct {
+			File string `json:"file"`
+		} `json:"invalid_files"`
+		UntestedDAGs []string `json:"untested_dags"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(stdout), &report))
+	require.Len(t, report.InvalidFiles, 1)
+	assert.Equal(t, broken, report.InvalidFiles[0].File)
+	assert.Equal(t, []string{notes}, report.UntestedDAGs)
+
+	stdout, err = runTestCommand(t, home, "--format", "junit", dags)
+	require.Error(t, err)
+	assert.Contains(t, stdout, `<testsuite name="`+broken+`" tests="1" failures="0" errors="1"`)
+	assert.NotContains(t, stdout, notes)
+}
+
+// --run and --update leave the DAGs without tests checked and unchanged.
+func TestTestUntestedDAGFlags(t *testing.T) {
+	t.Parallel()
+
+	home := writeInitDAG(t, "release.yaml", selectedDAG)
+	dags := filepath.Join(home, "dags")
+	writeTestFile(t, filepath.Join(dags, "release.test.yaml"), passingCase("release"))
+	writeTestFile(t, filepath.Join(dags, "notes.yaml"), selectedDAG)
+
+	for _, flag := range []string{"--run=nothing", "--update"} {
+		stdout, err := runTestCommand(t, home, flag, dags)
+		require.NoError(t, err, flag)
+		assert.Contains(t, stdout, ", 1 DAG without tests\n", flag)
+		assertFileContent(t, filepath.Join(dags, "notes.yaml"), selectedDAG)
+	}
+}
+
+// A directory argument under which nothing is selected is an invalid
+// argument, so a mistyped path does not pass. Without an argument, a DAGs
+// directory that holds nothing selects nothing and passes.
+func TestTestSelectsNothing(t *testing.T) {
+	t.Parallel()
+
+	home := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(home, "config.yaml"), []byte("skip_examples: true\n"), 0o600))
+	require.NoError(t, os.MkdirAll(filepath.Join(home, "dags"), 0o750))
+	empty := t.TempDir()
+	writeTestFile(t, filepath.Join(empty, "notes.txt"), "not a DAG\n")
+
+	stdout, err := runTestCommand(t, home, empty)
+	var exit *exitStatusError
+	require.ErrorAs(t, err, &exit)
+	assert.Equal(t, testExitInvalid, exit.code)
+	assert.EqualError(t, err, empty+" has no test file or DAG file")
+	assert.Empty(t, stdout)
+
+	stdout, err = runTestCommand(t, home)
+	require.NoError(t, err)
+	assert.Equal(t, "0 cases: 0 passed, 0 failed\n", stdout)
+
+	// The base config is not a DAG, so a directory that holds only it
+	// selects nothing.
+	baseConfig := filepath.Join(empty, "base.yaml")
+	writeTestFile(t, baseConfig, "env:\n  - REGION: eu\n")
+	config := filepath.Join(home, "config.yaml")
+	require.NoError(t, os.WriteFile(config, []byte("skip_examples: true\npaths:\n  base_config: "+baseConfig+"\n"), 0o600))
+	_, err = runTestCommand(t, home, empty)
+	assert.EqualError(t, err, empty+" has no test file or DAG file")
 }
 
 // --run and --update apply to the test files that a DAG argument selects as

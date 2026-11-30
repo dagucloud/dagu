@@ -80,11 +80,14 @@ runner as dagu start, in its own temporary directory, with step actions
 replaced by scripted results. An action with side effects that the case
 neither mocks nor lists under real makes the case invalid, and nothing runs.
 
-A directory argument runs every test file under it. With no argument, every
-test file under the DAGs directory runs. A DAG file argument runs the test
-files beside it: release.yaml runs release.test.yaml and release.test.yml,
-whichever exist. An argument that is not an existing path is a DAG name,
-resolved as dagu start resolves it, and runs that DAG's test files.
+A directory argument runs every test file under it, and loads every DAG
+file under it that no test file tests, so a DAG that fails to load is
+reported even without a test file. With no argument, the DAGs directory is
+used the same way. A directory argument under which nothing is selected is
+an error. A DAG file argument runs the test files beside it: release.yaml
+runs release.test.yaml and release.test.yml, whichever exist. An argument
+that is not an existing path is a DAG name, resolved as dagu start resolves
+it, and runs that DAG's test files.
 
 --format json writes one JSON object to stdout once every case has ended.
 --format junit writes one JUnit XML document instead, which CI systems such
@@ -102,7 +105,7 @@ assertion, keeps stdout and stderr assertions as written, and leaves
 invalid cases and runs that do not finish as they are.
 
 Exit status: 0 when every case passed, 1 when a case failed, and 2 when a
-test file or case is invalid or the arguments are.
+test file, case, or DAG without tests is invalid, or the arguments are.
 
 Example:
   dagu test workflows/
@@ -155,9 +158,11 @@ func runTest(ctx *Context, args []string) error {
 	if opts.init {
 		return runTestInit(ctx, args[0], opts)
 	}
-	files, err := selectTestFiles(ctx, ctx.projectPaths().DAGsDir, args)
+	selection, err := selectTestFiles(ctx, ctx.projectPaths().DAGsDir, args)
 	if err == nil && len(args) == 0 {
-		files, err = ctx.ownTestFiles(files)
+		if selection.files, err = ctx.ownFiles(selection.files); err == nil {
+			selection.dags, err = ctx.ownFiles(selection.dags)
+		}
 	}
 	if err != nil {
 		return &exitStatusError{code: testExitInvalid, err: err}
@@ -172,7 +177,7 @@ func runTest(ctx *Context, args []string) error {
 	}
 	// A test file that --update cannot write does not stop the others.
 	var updateErrs []error
-	for _, file := range files {
+	for _, file := range selection.files {
 		// A test file runs in the project of the DAG it tests.
 		fileCtx, err := ctx.inProjectOf(file.path)
 		if err != nil {
@@ -183,6 +188,16 @@ func runTest(ctx *Context, args []string) error {
 				return err
 			}
 			updateErrs = append(updateErrs, err)
+		}
+	}
+	for _, dag := range selection.untestedDAGs() {
+		fileCtx, err := ctx.inProjectOf(dag.path)
+		if err != nil {
+			return &exitStatusError{code: testExitInvalid, err: err}
+		}
+		checkUntestedDAG(fileCtx, dag, report)
+		if ctx.Err() != nil {
+			return context.Cause(ctx)
 		}
 	}
 	if err := report.writeSummary(); err != nil {
@@ -239,69 +254,116 @@ func testOptionsFromFlags(ctx *Context) (testOptions, error) {
 	return opts, err
 }
 
-// testFileRef is a selected test file.
+// testFileRef is a selected test file or DAG file.
 type testFileRef struct {
 	// path is the file's absolute path.
 	path string
 	// report names the file in the report.
 	report string
+	// resolved is path with symbolic links resolved, which identifies the
+	// file.
+	resolved string
 }
 
-// selectTestFiles returns the test files that args select, in the order
-// they run: each test file argument, the test files beside each DAG file
-// argument and beside the DAG file of each DAG name, and every test file
-// under each directory argument, or under root when there is no argument.
-// An argument that is no existing path is a DAG name, resolved under root
-// as dagu start resolves it. A file that several arguments select is
-// listed once.
-func selectTestFiles(ctx context.Context, root string, args []string) ([]testFileRef, error) {
+// testSelection holds the files that the arguments of dagu test select,
+// each once.
+type testSelection struct {
+	// files are the test files, in run order.
+	files []testFileRef
+	// dags are the DAG files under the directory arguments, or under the
+	// DAGs directory without an argument, in report order.
+	dags []testFileRef
+	// selected records every file of files and dags.
+	selected selectedFiles
+}
+
+// selectTestFiles returns the files that args select. Its test files are
+// each test file argument, the test files beside each DAG file argument and
+// beside the DAG file of each DAG name, and every test file under each
+// directory argument, or under root when there is no argument. Its DAG
+// files are every DAG file under those directories other than the base
+// config of the addressed project. An argument that is no existing path is
+// a DAG name, resolved under root as dagu start resolves it. A directory
+// argument under which nothing is selected is an error.
+func selectTestFiles(ctx *Context, root string, args []string) (testSelection, error) {
+	selection := testSelection{selected: selectedFiles{}}
 	if len(args) == 0 {
 		if _, err := os.Stat(root); errors.Is(err, fs.ErrNotExist) {
-			return nil, nil
+			return selection, nil
 		}
-		args = []string{root}
-	}
-	var files []testFileRef
-	add := func(path string) error {
-		abs, err := filepath.Abs(path)
-		if err != nil {
-			return err
+		// A DAGs directory that holds nothing selects nothing.
+		if _, err := selection.addDir(ctx, root); err != nil {
+			return selection, err
 		}
-		if !slices.ContainsFunc(files, func(f testFileRef) bool {
-			return sameTestFilePath(f.path, abs)
-		}) {
-			files = append(files, testFileRef{path: abs, report: testReportPath(abs)})
-		}
-		return nil
 	}
 	for _, arg := range args {
-		if err := selectArgument(ctx, root, arg, add); err != nil {
-			return nil, err
+		if err := selectArgument(ctx, root, arg, &selection); err != nil {
+			return selection, err
 		}
 	}
-	slices.SortFunc(files, func(a, b testFileRef) int { return cmp.Compare(a.report, b.report) })
-	return files, nil
+	byReport := func(a, b testFileRef) int { return cmp.Compare(a.report, b.report) }
+	slices.SortFunc(selection.files, byReport)
+	slices.SortFunc(selection.dags, byReport)
+	return selection, nil
 }
 
-// sameTestFilePath handles case-only aliases while keeping distinct files
-// on case-sensitive filesystems separate.
-func sameTestFilePath(a, b string) bool {
-	if a == b {
-		return true
+// add lists file among the test files, or among the DAG files for a DAG
+// file, unless the selection holds it.
+func (s *testSelection) add(file foundFile) {
+	if !s.selected.add(file.resolved) {
+		return
 	}
-	if !strings.EqualFold(a, b) {
-		return false
+	ref := testFileRef{path: file.abs, report: testReportPath(file.abs), resolved: file.resolved}
+	if spec.IsTestFile(file.abs) {
+		s.files = append(s.files, ref)
+	} else {
+		s.dags = append(s.dags, ref)
 	}
-	first, err := os.Lstat(a)
-	if err != nil {
-		return false
-	}
-	second, err := os.Lstat(b)
-	return err == nil && os.SameFile(first, second)
 }
 
-// selectArgument calls add for each test file that arg selects.
-func selectArgument(ctx context.Context, root, arg string, add func(string) error) error {
+// addTestFile lists the test file at path.
+func (s *testSelection) addTestFile(path string) error {
+	file, err := fileAt(path)
+	if err == nil {
+		s.add(file)
+	}
+	return err
+}
+
+// addDir lists every test file and DAG file under dir other than the base
+// config of the project that ctx addresses, and returns how many it found.
+func (s *testSelection) addDir(ctx *Context, dir string) (int, error) {
+	found := 0
+	selects := func(name string) bool { return spec.IsTestFile(name) || isDAGFile(name) }
+	err := walkFiles(dir, selects, func(file foundFile) error {
+		if !ctx.isBaseConfig(file.abs) {
+			found++
+			s.add(file)
+		}
+		return nil
+	})
+	return found, err
+}
+
+// untestedDAGs returns the DAG files that no selected test file tests, in
+// report order.
+func (s testSelection) untestedDAGs() []testFileRef {
+	if len(s.dags) == 0 {
+		return nil
+	}
+	tested := selectedFiles{}
+	for _, f := range s.files {
+		if dag, err := fileAt(testedDAGFile(f.path)); err == nil {
+			tested.add(dag.resolved)
+		}
+	}
+	return slices.DeleteFunc(slices.Clone(s.dags), func(dag testFileRef) bool {
+		return tested.has(dag.resolved)
+	})
+}
+
+// selectArgument lists the files that arg selects in selection.
+func selectArgument(ctx *Context, root, arg string, selection *testSelection) error {
 	info, err := os.Stat(arg)
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
@@ -309,15 +371,19 @@ func selectArgument(ctx context.Context, root, arg string, add func(string) erro
 		if err != nil {
 			return err
 		}
-		return addDAGTestFiles(arg, dagPath, add)
+		return addDAGTestFiles(arg, dagPath, selection.addTestFile)
 	case err != nil:
 		return err
 	case info.IsDir():
-		return walkTestFiles(arg, add)
+		found, err := selection.addDir(ctx, arg)
+		if err == nil && found == 0 {
+			return fmt.Errorf("%s has no test file or DAG file", arg)
+		}
+		return err
 	case spec.IsTestFile(arg):
-		return add(arg)
+		return selection.addTestFile(arg)
 	case fileutil.IsYAMLFile(arg):
-		return addDAGTestFiles(arg, arg, add)
+		return addDAGTestFiles(arg, arg, selection.addTestFile)
 	default:
 		return fmt.Errorf("%s is not a test file; its name must end in .test.yaml or .test.yml", arg)
 	}
@@ -359,23 +425,6 @@ func namedDAGFile(ctx context.Context, dagsDir, name string) (string, error) {
 		return "", fmt.Errorf("%s does not exist, and the DAGs directory %s has no DAG of that name", name, dagsDir)
 	}
 	return dag.Location, nil
-}
-
-// walkTestFiles calls add for each test file under dir. Directories whose
-// names start with . are skipped, and symbolic links are not followed.
-func walkTestFiles(dir string, add func(string) error) error {
-	return filepath.WalkDir(dir, func(path string, entry fs.DirEntry, err error) error {
-		switch {
-		case err != nil:
-			return err
-		case entry.IsDir() && path != dir && strings.HasPrefix(entry.Name(), "."):
-			return filepath.SkipDir
-		case entry.Type().IsRegular() && spec.IsTestFile(path):
-			return add(path)
-		default:
-			return nil
-		}
-	})
 }
 
 // testReportPath names a test file in the report: its path relative to the

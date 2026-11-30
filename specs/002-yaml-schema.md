@@ -41,12 +41,38 @@ steps:
 Validation command:
 
 ```sh
-dagu validate <path/to/dag_file>
+dagu validate <DAG file, DAG name, or directory>...
 ```
 
 Rules:
 
-- `<path/to/dag_file>` is the YAML file to validate.
+- The command takes one or more arguments. Each one selects files to validate.
+- A file argument selects that file.
+- A directory argument selects every file under it, at any depth, whose name
+  ends in `.yaml` or `.yml` and is not a test file. Directories whose names
+  start with `.` are skipped. A directory argument may be a symbolic link to a
+  directory, but symbolic links under it are not followed. The directories
+  `skills` and `workspaces` directly under it are skipped, and the base
+  config of the project the command addresses is not selected. These are the
+  rules by which `dagu test` selects DAG files
+  ([Spec 101](101-workflow-tests.md)).
+- A directory argument under which no file is selected is an invalid
+  argument, so a mistyped path does not pass. The error names the directory:
+  `workflows/ has no DAG file`.
+- An argument that is not an existing path is a DAG name. It resolves in the
+  DAGs directory of the loaded configuration, with `.yaml` appended unless the
+  name ends in `.yaml` or `.yml`. A name that resolves to no file is selected
+  and reported as an invalid file, as a missing file argument is.
+- A test file is a file whose name ends in `.test.yaml` or `.test.yml`. It is
+  not a DAG. A test file argument is an invalid argument, and its error names
+  it as a test file: `release.test.yaml: a test file is not a DAG; run it with
+  dagu test`.
+- A file that more than one argument selects is validated once, also when the
+  arguments reach it through a symbolic link or a name that differs only in
+  case.
+- Files are validated in lexicographic order of their paths, with `/` as the
+  separator.
+- Every selected file is validated, even after one is invalid.
 - The command validates the YAML stream and the root fields listed in this spec.
 - The command must not execute steps.
 - The command does not validate behavior owned by later specs except where those specs explicitly extend validation.
@@ -55,12 +81,21 @@ Output:
 
 | Condition | Exit code | Stdout | Stderr |
 | --- | --- | --- | --- |
-| Success | `0` | Empty. | Empty, or deprecation warnings. |
-| Failure | Non-zero | Empty. | Validation error. |
+| Every selected file is valid | `0` | Empty. | Empty, or warnings and notices. |
+| A selected file is invalid | `1` | Empty. | One validation error for each invalid file. |
+| The arguments are invalid | `2` | Empty. | The error. No file is validated. |
+
+The validation error of a file starts with `Error: Validation failed for
+<file>` and lists one error per line after it. `<file>` is the file argument as
+given, or the path under a directory argument. For a DAG name it is the name or
+the file the name resolved to. A blank line separates the errors of two files.
 
 Validation failures must not print command usage text. A successful validation
-writes nothing to stderr beyond one deprecation warning for each deprecated
-construct the file uses, and each warning must name the replacement.
+writes nothing to stderr beyond warnings and notices. It writes one deprecation
+warning for each deprecated construct the file uses, which must name the
+replacement. Other warnings and notices include the inferred dependencies of
+[Spec 007](007-value-resolution-steps.md) and the warning that a library DAG
+with a schedule never starts a run.
 
 ## Documents
 
