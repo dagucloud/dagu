@@ -54,6 +54,8 @@ import { RunSnapshotCanvas } from '../RunSnapshotCanvas';
 const h = vi.hoisted(() => ({
   queries: [] as { path: string; init: unknown }[],
   runSpec: '' as string | null,
+  /** The type of the DAG that the run used. */
+  runType: undefined as string | undefined,
   /** The definition of the selected run is still loading. */
   runLoading: false,
   post: vi.fn(),
@@ -103,7 +105,7 @@ vi.mock('@/hooks/api', () => ({
       if (h.runLoading) return { data: undefined };
       return h.runSpec === null
         ? { data: undefined, error: { code: 'not_found', message: 'x' } }
-        : { data: { spec: h.runSpec } };
+        : { data: { spec: h.runSpec, type: h.runType } };
     }
     if (path === '/dags/{fileName}/spec') {
       return { data: { spec: h.savedSpec } };
@@ -339,6 +341,7 @@ beforeEach(() => {
   h.graphs = [];
   h.canvasProps = [];
   h.runSpec = yamlArraySteps;
+  h.runType = undefined;
   h.runLoading = false;
   h.runError = null;
   h.savedSpec = 'name: saved\n';
@@ -425,6 +428,21 @@ describe.skipIf(realSchema === null)('RunSnapshotCanvas', () => {
       'three',
     ]);
     expect(lastEditor().selectedStepName).toBe('cmd_2');
+  });
+
+  // The definition has no `type` key: the run took the type of the base
+  // config, which only the type of the run shows.
+  it('draws the steps with the type of the run', async () => {
+    h.runSpec =
+      'steps:\n  - name: fetch\n    run: a\n  - name: transform\n    run: b\n';
+    h.runType = 'chain';
+    h.run = makeRun(runDetails('run-1', [node('fetch'), node('transform')]));
+    renderCanvas();
+    await findNode('steps[0]');
+
+    expect(lastGraph().edges.map((edge) => edge.id)).toEqual([
+      'order:steps[0]->steps[1]',
+    ]);
   });
 
   it('takes the handlers from the run', async () => {

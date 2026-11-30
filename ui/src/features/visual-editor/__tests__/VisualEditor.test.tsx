@@ -4,7 +4,7 @@
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { NodeStatus } from '@/api/v1/schema';
+import { DAGType, NodeStatus } from '@/api/v1/schema';
 import { UserPreferencesProvider } from '@/contexts/UserPreference';
 import { parseDagDoc } from '../doc/parse';
 import { realSchema } from '../inspector/__tests__/realSchema';
@@ -298,6 +298,46 @@ describe.skipIf(realSchema === null)('VisualEditor', () => {
 
     expect(state.text).toContain('- name: http_request');
     expect(state.text).not.toContain('depends');
+  });
+
+  // A file without a `type` key has the type of the base config, which only
+  // the DAG that the server built shows.
+  describe('a type from the base config', () => {
+    const steps =
+      'steps:\n  - name: a\n    run: echo a\n  - name: b\n    run: echo b\n';
+    const chainBase = {
+      issues: [],
+      dag: { name: 'example', type: DAGType.chain },
+    };
+    const edgeIds = () =>
+      [...document.querySelectorAll('[data-flow-edge]')].map((edge) =>
+        edge.getAttribute('data-flow-edge')
+      );
+
+    it('draws the order of the chain', () => {
+      renderEditor({ initial: steps, validation: chainBase });
+
+      expect(edgeIds()).toEqual(['order:steps[0]->steps[1]']);
+    });
+
+    it('adds a step with no depends', () => {
+      renderEditor({ initial: steps, validation: chainBase });
+
+      fireEvent.keyDown(screen.getByTestId('ve-canvas'), { key: 'n' });
+      const search = paletteSearch();
+      fireEvent.change(search, { target: { value: 'http.request' } });
+      fireEvent.keyDown(search, { key: 'Enter' });
+
+      expect(state.text).toContain('- name: http_request');
+      expect(state.text).not.toContain('depends');
+    });
+
+    // The details of the server can lag a `type` key that was just typed.
+    it('follows the type that the file sets', () => {
+      renderEditor({ initial: `type: graph\n${steps}`, validation: chainBase });
+
+      expect(edgeIds()).toEqual([]);
+    });
   });
 
   // The flow of the definition of done: add a step after a selected step,

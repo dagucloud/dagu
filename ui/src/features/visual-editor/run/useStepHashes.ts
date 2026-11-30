@@ -35,7 +35,7 @@ export function useLiveStepHashes(p: {
         ? failed
           ? new Map<string, string>()
           : null
-        : stepHashes(text, dag),
+        : stepHashes(text, dag, dag?.type),
     [text, dag, failed]
   );
 }
@@ -63,9 +63,10 @@ export function useRunStepHashes(p: {
       : null
   );
   const text = spec.data?.spec;
+  const type = spec.data?.type;
   const { names } = p;
   return useMemo(
-    () => (text === undefined ? null : stepHashes(text, names)),
-    [text, names]
+    () => (text === undefined ? null : stepHashes(text, names, type)),
+    [text, names, type]
   );
 }

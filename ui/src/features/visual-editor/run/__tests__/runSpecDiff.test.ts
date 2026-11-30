@@ -209,6 +209,19 @@ hist_retention_days: 3
       );
       expect([...diff.changed]).toEqual([]);
     });
+
+    // A text without a `type` key has the type of the base config.
+    it('counts the order of a text that inherits chain', () => {
+      const steps = (first: string, second: string) =>
+        `steps:\n  - ${first}\n  - ${second}\n`;
+      const diff = diffRunSpec(
+        steps('{name: a, run: echo a}', '{name: b, run: echo b}'),
+        steps('{name: b, run: echo b}', '{name: a, run: echo a}'),
+        {},
+        { snapshot: 'chain', live: 'chain' }
+      );
+      expect([...diff.changed].sort()).toEqual(['a', 'b']);
+    });
   });
 
   it('names an unnamed step with the names of the server', () => {

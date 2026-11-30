@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import type { DagDocModel } from './contracts';
+import type { DagDocModel, DagType } from './contracts';
 import { parseDagDocLenient } from './doc';
 
 /** Delay before typed text is parsed again. */
@@ -29,14 +29,19 @@ export interface DocModelState {
  * error of their own are placeholders and the other steps stay. While the
  * rest of the text does not parse, the model of the last text that parsed
  * stays, and `frozen` is true. Until a text parses, the model is the current
- * one, with `ok` false.
+ * one, with `ok` false. `inheritedType` is the type of a DAG whose text has
+ * no `type` key: the type of the base config.
  */
 export function useDocModel(
   text: string,
+  inheritedType?: DagType,
   delayMs: number = DOC_MODEL_DELAY_MS
 ): DocModelState {
   const [parsedText, setParsedText] = useState(text);
-  const parsed = useMemo(() => parseDagDocLenient(parsedText), [parsedText]);
+  const parsed = useMemo(
+    () => parseDagDocLenient(parsedText, inheritedType),
+    [parsedText, inheritedType]
+  );
   const settled = parsed.ok && parsed.parseErrors.length === 0;
   const wait = settled ? delayMs : Math.min(delayMs, FROZEN_MODEL_DELAY_MS);
 

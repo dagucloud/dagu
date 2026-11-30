@@ -670,18 +670,28 @@ function DAGSpec({
   const latestReference = React.useRef({
     text: '',
     scope: undefined as ReferenceEditorState['scope'],
+    inheritedType: undefined as ReferenceEditorState['inheritedType'],
   });
   latestReference.current = {
     text: currentValue ?? serverSpec ?? '',
     scope: visualValidation.referenceScope,
+    inheritedType: visualValidation.dag?.type,
   };
   const referenceState = React.useCallback((): ReferenceEditorState => {
-    const { text, scope } = latestReference.current;
+    const { text, scope, inheritedType } = latestReference.current;
     const cached = referenceSource.current;
-    if (cached.text !== text || cached.state.scope !== scope) {
+    if (
+      cached.text !== text ||
+      cached.state.scope !== scope ||
+      cached.state.inheritedType !== inheritedType
+    ) {
       referenceSource.current = {
         text,
-        state: { scope, model: parseDagDoc(text) },
+        state: {
+          scope,
+          model: parseDagDoc(text, inheritedType),
+          inheritedType,
+        },
       };
     }
     return referenceSource.current.state;

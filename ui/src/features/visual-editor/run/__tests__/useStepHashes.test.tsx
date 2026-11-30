@@ -5,6 +5,7 @@ import { renderHook } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ApiDAGDetails } from '../../contracts';
 import { parseDagDocLenient } from '../../doc';
+import { stepHashes } from '../stepHashes';
 import { useLiveStepHashes, useRunStepHashes } from '../useStepHashes';
 
 // `stepHashes` shares one result between the calls with the same text and
@@ -13,12 +14,15 @@ vi.mock('../../doc', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../doc')>();
   return { ...actual, parseDagDocLenient: vi.fn(actual.parseDagDocLenient) };
 });
-const h = vi.hoisted(() => ({ runSpec: undefined as string | undefined }));
+const h = vi.hoisted(() => ({
+  runSpec: undefined as string | undefined,
+  runType: undefined as string | undefined,
+}));
 vi.mock('@/hooks/api', () => ({
   useQuery: (_path: string, init: unknown) => ({
     data:
       init !== null && h.runSpec !== undefined
-        ? { spec: h.runSpec }
+        ? { spec: h.runSpec, type: h.runType }
         : undefined,
   }),
 }));
@@ -53,6 +57,7 @@ function mountRows(text: string, rows: number, dag?: ApiDAGDetails) {
 
 beforeEach(() => {
   h.runSpec = undefined;
+  h.runType = undefined;
   vi.mocked(parseDagDocLenient).mockClear();
 });
 
@@ -101,5 +106,27 @@ describe('the live and the run hashes', () => {
     );
     expect(parseDagDocLenient).toHaveBeenCalledTimes(1);
     expect(run.result.current).toBe(live.result.current);
+  });
+
+  // The text has no `type` key: the run spec and the live details give the
+  // type of the base config.
+  it('hash both texts with the type that the server built', () => {
+    const text = chain(2);
+    h.runSpec = text;
+    h.runType = 'chain';
+    const dag = { name: 'wf', type: 'chain' } as ApiDAGDetails;
+    const live = renderHook(() =>
+      useLiveStepHashes({
+        fileName: 'wf.yaml',
+        liveText: text,
+        dag,
+        enabled: true,
+      })
+    );
+    const run = renderHook(() =>
+      useRunStepHashes({ dagName: 'wf', runId: 'r1', enabled: true })
+    );
+    expect(run.result.current).toEqual(live.result.current);
+    expect(run.result.current?.get('s1')).not.toBe(stepHashes(text).get('s1'));
   });
 });

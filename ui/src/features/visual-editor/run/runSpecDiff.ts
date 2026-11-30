@@ -1,7 +1,7 @@
 // Copyright (C) 2026 Yota Hamada
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-import type { ApiDAGDetails, DagDocModel } from '../contracts';
+import type { ApiDAGDetails, DagDocModel, DagType } from '../contracts';
 import {
   parseAllDocumentsAsServer,
   parseDagDocLenient,
@@ -36,6 +36,15 @@ export interface RunSpecDiff {
 export interface RunSpecNames {
   snapshot?: ApiDAGDetails;
   live?: ApiDAGDetails;
+}
+
+/**
+ * Types that the server built for each text, which cover a type from the base
+ * config. A text without a `type` key has its type.
+ */
+export interface RunSpecTypes {
+  snapshot?: DagType;
+  live?: DagType;
 }
 
 // Top-level keys that are not the head of the DAG: the steps, and the keys
@@ -176,7 +185,8 @@ function stepsByName(
 export function diffRunSpec(
   snapshotText: string,
   liveText: string,
-  names: RunSpecNames = {}
+  names: RunSpecNames = {},
+  types: RunSpecTypes = {}
 ): RunSpecDiff {
   const result: RunSpecDiff = {
     headChanged: false,
@@ -184,8 +194,8 @@ export function diffRunSpec(
     removedFromLive: new Set(),
     addedInLive: new Set(),
   };
-  const snapshot = parseDagDocLenient(snapshotText);
-  const live = parseDagDocLenient(liveText);
+  const snapshot = parseDagDocLenient(snapshotText, types.snapshot);
+  const live = parseDagDocLenient(liveText, types.live);
   if (!snapshot.ok || !live.ok) {
     result.headChanged = true;
     return result;

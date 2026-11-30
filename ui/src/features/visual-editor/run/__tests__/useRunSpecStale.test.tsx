@@ -10,6 +10,8 @@ const { useQueryMock, specs } = vi.hoisted(() => ({
   specs: {
     run: undefined as string | undefined,
     saved: undefined as string | undefined,
+    // The type of the DAG that the server built for each spec.
+    type: undefined as string | undefined,
   },
 }));
 
@@ -27,16 +29,23 @@ function stale(runId: string | null = 'r1') {
 beforeEach(() => {
   specs.run = undefined;
   specs.saved = undefined;
+  specs.type = undefined;
   useQueryMock.mockReset();
   useQueryMock.mockImplementation((path: string) => {
     if (path === '/dag-runs/{name}/{dagRunId}/spec') {
       return {
-        data: specs.run === undefined ? undefined : { spec: specs.run },
+        data:
+          specs.run === undefined
+            ? undefined
+            : { spec: specs.run, type: specs.type },
       };
     }
     if (path === '/dags/{fileName}/spec') {
       return {
-        data: specs.saved === undefined ? undefined : { spec: specs.saved },
+        data:
+          specs.saved === undefined
+            ? undefined
+            : { spec: specs.saved, dag: { name: 'dag', type: specs.type } },
       };
     }
     return { data: undefined };
@@ -117,6 +126,14 @@ describe('useRunSpecDiff', () => {
     specs.run = 'steps:\n  - name: a\n    run: x\n';
     specs.saved = 'steps:\n  - name: a\n    run: y\n';
     expect([...(diff()?.changed ?? [])]).toEqual(['a']);
+  });
+
+  // Neither text has a `type` key: the type comes from the base config.
+  it('follows the type that the server built for each definition', () => {
+    specs.run = 'steps:\n  - name: a\n    run: x\n  - name: b\n    run: y\n';
+    specs.saved = 'steps:\n  - name: b\n    run: y\n  - name: a\n    run: x\n';
+    specs.type = 'chain';
+    expect([...(diff()?.changed ?? [])].sort()).toEqual(['a', 'b']);
   });
 
   it('is null until the definitions are loaded and without a runId', () => {
