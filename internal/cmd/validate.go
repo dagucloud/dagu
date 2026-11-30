@@ -26,6 +26,19 @@ import (
 // arguments are invalid. An invalid DAG makes it exit with status 1.
 const validateExitInvalidArgs = 2
 
+var validateVerboseFlag = commandLineFlag{
+	name:      "verbose",
+	shorthand: "v",
+	usage:     "Also print notes, such as the dependencies inferred from step output references",
+	isBool:    true,
+}
+
+// Labels of dagu validate other than labelError, in the label column.
+const (
+	labelWarn = "WARN"
+	labelNote = "NOTE"
+)
+
 // Validate creates the 'validate' CLI command that checks DAG specs for errors.
 //
 // It follows the same validation logic used by the API's UpdateDAGSpec handler:
@@ -58,8 +71,10 @@ DAG; dagu test runs it.
 
 Files are validated in lexicographic order, then the child DAG files in
 the order found, and every file is validated even after one is invalid.
-Each invalid file prints its own error, and with more than one file a last
-line counts them by outcome.
+Each finding prints one line with its file: ERROR for each error of an
+invalid file, and WARN for each warning. -v also prints NOTE lines, such
+as the dependencies inferred from step output references. With more than
+one file, a last line counts them by outcome.
 
 References whose value only exists during a run, such as ${context.paths.*}
 or an environment variable supplied by the operator, are not reported by
@@ -82,16 +97,20 @@ Example:
 			if err != nil {
 				return fmt.Errorf("initialization error: %w", err)
 			}
-			showUnresolved, err := cmd.Flags().GetBool("show-unresolved")
+			showUnresolved, err := cmd.Flags().GetBool(showUnresolvedFlag.name)
 			if err != nil {
 				return fmt.Errorf("initialization error: %w", err)
 			}
-			return runValidate(ctx, args, showUnresolved)
+			verbose, err := cmd.Flags().GetBool(validateVerboseFlag.name)
+			if err != nil {
+				return fmt.Errorf("initialization error: %w", err)
+			}
+			return runValidate(ctx, args, showUnresolved, verbose)
 		},
 	}
 
 	// Initialize flags required by NewContext
-	initFlags(cmd, showUnresolvedFlag)
+	initFlags(cmd, showUnresolvedFlag, validateVerboseFlag)
 	cmd.SetFlagErrorFunc(func(_ *cobra.Command, err error) error {
 		return &exitStatusError{code: validateExitInvalidArgs, err: err}
 	})
@@ -103,13 +122,13 @@ Example:
 // files that the files of directory arguments call, and writes the error of
 // each invalid one to stderr as it is found, then a summary when it
 // validates more than one file.
-func runValidate(ctx *Context, args []string, showUnresolved bool) error {
+func runValidate(ctx *Context, args []string, showUnresolved, verbose bool) error {
 	files, selected, err := selectValidateFiles(ctx, args)
 	if err != nil {
 		return &exitStatusError{code: validateExitInvalidArgs, err: err}
 	}
 	stderr := ctx.Command.ErrOrStderr()
-	report := &validateReport{out: stderr, color: paletteFor(stderr), quiet: ctx.Quiet}
+	report := &validateReport{out: stderr, color: paletteFor(stderr), quiet: ctx.Quiet, verbose: verbose, warned: map[string]struct{}{}}
 	var errs []error
 	// The child DAG files join the list as they are found.
 	for i := 0; i < len(files); i++ {
@@ -122,7 +141,7 @@ func runValidate(ctx *Context, args []string, showUnresolved bool) error {
 		if err == nil {
 			continue
 		}
-		report.writeError(ctx.Command.ErrPrefix(), err)
+		report.writeError(files[i].path, err)
 		errs = append(errs, err)
 	}
 	if len(files) > 1 {
@@ -280,98 +299,106 @@ func libraryScheduleWarning(ctx *Context, dag *ir.DAG) (string, error) {
 	return "library DAGs are not scheduled, so the schedule of this DAG never starts a run", nil
 }
 
-// validateReport writes what dagu validate finds to stderr: the error of
-// each invalid file, the warnings and notices of each valid one, and a
-// summary.
+// validateReport writes what dagu validate finds to stderr, one line for
+// each finding with the file it is about: the errors of each invalid file,
+// the warnings and notes of each valid one, and a summary.
 type validateReport struct {
 	out   io.Writer
 	color palette
-	// quiet leaves out warnings, notices, and the summary.
+	// quiet leaves out warnings, notes, and the summary.
 	quiet bool
-	// warnings counts the warnings, for the summary.
-	warnings int
-	// wrote and afterError say whether anything is written and whether an
-	// error block came last, so that a blank line separates each error
-	// block from the lines around it.
-	wrote, afterError bool
+	// verbose also writes the notes that need no action, such as the
+	// inferred dependencies.
+	verbose bool
+	// warned holds the files with a warning, for the summary.
+	warned map[string]struct{}
+	// wrote is set once a line is written.
+	wrote bool
 }
 
-// writeError writes the error of an invalid file after prefix.
-func (r *validateReport) writeError(prefix string, err error) {
-	if r.wrote {
-		r.println()
+// writeError writes an ERROR line for each error of the invalid file.
+func (r *validateReport) writeError(file string, err error) {
+	messages := []string{err.Error()}
+	if failure, ok := errors.AsType[*validationFailure](err); ok {
+		file, messages = failure.file, failure.messages
 	}
-	r.wrote, r.afterError = true, true
-	prefix = r.color.paint(styleBoldRed, prefix)
-	failure, ok := errors.AsType[*validationFailure](err)
-	if !ok {
-		r.println(prefix, err.Error())
-		return
-	}
-	r.println(prefix, "Validation failed for "+r.color.paint(styleBold, failure.file))
-	for _, line := range failure.lines {
-		r.println(r.color.paint(styleRed, line))
+	for _, message := range messages {
+		r.writeFinding(labelError, styleBoldRed, file, message)
 	}
 }
 
-// writeWarning writes a line that warns about file. Only its label is
-// colored, so the text stays readable on a light terminal theme.
+// writeWarning writes a WARN line about file. Only its label is colored, so
+// the text stays readable on a light terminal theme.
 func (r *validateReport) writeWarning(file, text string) {
-	r.warnings++
+	r.warned[file] = struct{}{}
 	if !r.quiet {
-		r.writeLine(file + ": " + r.color.paint(styleBoldYellow, "warning:") + " " + text)
+		r.writeFinding(labelWarn, styleBoldYellow, file, sentence(text))
 	}
 }
 
-// writeNotice writes a line that informs about file.
-func (r *validateReport) writeNotice(file, text string) {
+// writeNote writes a dim NOTE line about file.
+func (r *validateReport) writeNote(file, text string) {
 	if !r.quiet {
-		r.writeLine(r.color.paint(styleDim, file+": "+text))
+		r.wrote = true
+		r.println(r.color.paint(styleDim, labelNote+strings.Repeat(" ", labelWidth-len(labelNote))+file+": "+text))
 	}
 }
 
-// writeSummary writes the last line, which counts the validated files by
-// outcome and the warnings.
+// writeFinding writes a line about file: label in style, in the label
+// column, then the file and message. The lines of a message that spans lines
+// align with the file.
+func (r *validateReport) writeFinding(label string, style textStyle, file, message string) {
+	r.wrote = true
+	first, rest, _ := strings.Cut(message, "\n")
+	r.println(r.color.paint(style, label) + strings.Repeat(" ", labelWidth-len(label)) + file + ": " + first)
+	for line := range strings.SplitSeq(rest, "\n") {
+		if strings.TrimSpace(line) != "" {
+			r.println(detailIndent + line)
+		}
+	}
+}
+
+// writeSummary writes the last line, after a blank line, which counts the
+// validated files by outcome.
 func (r *validateReport) writeSummary(files, invalid int) {
 	if r.quiet {
 		return
 	}
-	c := r.color
-	summary := fmt.Sprintf("%s %s: %s valid, %s invalid", c.count(files, styleBold), plural(files, "DAG", "DAGs"),
-		c.count(files-invalid, styleBoldGreen), c.count(invalid, styleBoldRed))
-	if r.warnings > 0 {
-		summary += fmt.Sprintf(", %s %s", c.count(r.warnings, styleBoldYellow), plural(r.warnings, "warning", "warnings"))
-	}
-	r.writeLine(summary)
-}
-
-// writeLine writes a line that is not part of an error block.
-func (r *validateReport) writeLine(text string) {
-	if r.afterError {
+	if r.wrote {
 		r.println()
 	}
-	r.wrote, r.afterError = true, false
-	r.println(text)
+	c := r.color
+	summary := fmt.Sprintf("DAGs: %s valid", c.count(files-invalid, styleBoldGreen))
+	if invalid > 0 {
+		summary += fmt.Sprintf(", %s invalid", c.count(invalid, styleBoldRed))
+	}
+	if n := len(r.warned); n > 0 {
+		summary += fmt.Sprintf(", %s with warnings", c.count(n, styleBoldYellow))
+	}
+	r.println(summary)
 }
 
 func (r *validateReport) println(args ...any) {
 	_, _ = fmt.Fprintln(r.out, args...)
 }
 
-// writeInferredDependencies reports each edge that a step-output reference
-// added to the dependency graph, so the schedule is visible without reading
-// values.
+// writeInferredDependencies notes, when verbose, each edge that a
+// step-output reference added to the dependency graph, so the schedule is
+// visible without reading values.
 func (r *validateReport) writeInferredDependencies(file string, dag *ir.DAG) {
+	if !r.verbose {
+		return
+	}
 	for _, step := range dag.Steps {
 		for _, dep := range step.InferredDepends {
-			r.writeNotice(file, fmt.Sprintf("inferred %s -> %s (%s)", dep.Step, step.Name, dep.Field))
+			r.writeNote(file, fmt.Sprintf("%s -> %s is inferred from %s.", dep.Step, step.Name, dep.Field))
 		}
 	}
 }
 
 // writeValueReferenceNotices reports value-reference notices. One that names
 // something the spec does not define is a warning. One that only lacks a
-// value because validation evaluates the spec outside a run is a notice,
+// value because validation evaluates the spec outside a run is a note,
 // written with showUnresolved.
 func (r *validateReport) writeValueReferenceNotices(file string, notices []cmnvalue.ValueReferenceNotice, showUnresolved bool) {
 	for _, notice := range notices {
@@ -387,13 +414,13 @@ func (r *validateReport) writeValueReferenceNotices(file string, notices []cmnva
 		}
 		text := notice.Message
 		if notice.Reason != "" {
-			text += " (reason: " + string(notice.Reason) + ")"
+			text = strings.TrimSuffix(text, ".") + " (reason: " + string(notice.Reason) + ")."
 		}
 		if class == cmnvalue.NoticeClassDefect {
 			r.writeWarning(file, text)
 			continue
 		}
-		r.writeNotice(file, text)
+		r.writeNote(file, text)
 	}
 }
 
@@ -576,10 +603,8 @@ func collectDeprecatedSyntaxWarnings(dag *ir.DAG) []string {
 // validationFailure is the error of an invalid file.
 type validationFailure struct {
 	file string
-	// lines holds one line per error, starting with "- ", and the
-	// continuation lines of an error that spans lines, indented by two
-	// spaces.
-	lines []string
+	// messages holds one message per error, without blank lines.
+	messages []string
 }
 
 // newValidationFailure returns the failure of file with the errors of a
@@ -594,21 +619,33 @@ func newValidationFailure(file string, err error) *validationFailure {
 
 	failure := &validationFailure{file: file}
 	for _, m := range msgs {
-		for i, line := range strings.Split(strings.TrimRight(m, "\n"), "\n") {
-			if strings.TrimSpace(line) == "" {
-				continue
+		var lines []string
+		for line := range strings.SplitSeq(m, "\n") {
+			if strings.TrimSpace(line) != "" {
+				lines = append(lines, line)
 			}
-			if i == 0 {
-				line = "- " + line
-			} else {
-				line = "  " + line
-			}
-			failure.lines = append(failure.lines, line)
+		}
+		if len(lines) > 0 {
+			failure.messages = append(failure.messages, strings.Join(lines, "\n"))
 		}
 	}
 	return failure
 }
 
+// Error lists each error on a line that starts with "- ", and indents the
+// lines of an error that spans lines.
 func (f *validationFailure) Error() string {
-	return strings.Join(append([]string{"Validation failed for " + f.file}, f.lines...), "\n")
+	var b strings.Builder
+	b.WriteString("Validation failed for " + f.file)
+	for _, m := range f.messages {
+		for i, line := range strings.Split(m, "\n") {
+			if i == 0 {
+				b.WriteString("\n- ")
+			} else {
+				b.WriteString("\n  ")
+			}
+			b.WriteString(line)
+		}
+	}
+	return b.String()
 }

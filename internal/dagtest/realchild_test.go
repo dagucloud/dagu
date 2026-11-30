@@ -45,13 +45,21 @@ steps:
 	c := file.Cases[0]
 	require.Empty(t, c.Errors)
 
-	childFix := "a child of a real step takes no mock; mock "
 	assert.Equal(t, []string{
-		"step call, child child, secret TOKEN: a real step may read it; " + childFix + "call instead",
-		"step call, child child, step write: command has side effects; " + childFix + "call instead",
-		"step dynamic: child DAG ${params.child} is known only during the run; mock it",
-		"step missing: child DAG absent cannot be resolved: not found; mock it",
-		"handler_on.exit, child child, secret TOKEN: a real step may read it; " + childFix + "handler_on.exit instead",
-		"handler_on.exit, child child, step write: command has side effects; " + childFix + "handler_on.exit instead",
-	}, findingStrings(dagtest.CheckRealChildren(file.DAG, c, resolve)))
+		`step call, child child, secret TOKEN: In child DAG "child", which step "call" runs for real, secret "TOKEN" needs a test value because a step runs for real; mock step "call" instead.`,
+		`step call, child child, step write: In child DAG "child", which step "call" runs for real, step "write" runs a command; mock step "call" instead.`,
+		`step dynamic: Step "dynamic" runs child DAG ${params.child}, which is known only during the run, so the step needs a mock.`,
+		`step missing: Step "missing" runs child DAG "absent", which cannot be resolved, so the step needs a mock: not found.`,
+		`handler_on.exit, child child, secret TOKEN: In child DAG "child", which step "handler_on.exit" runs for real, secret "TOKEN" needs a test value because a step runs for real; mock step "handler_on.exit" instead.`,
+		`handler_on.exit, child child, step write: In child DAG "child", which step "handler_on.exit" runs for real, step "write" runs a command; mock step "handler_on.exit" instead.`,
+	}, labeledFindings(dagtest.CheckRealChildren(file.DAG, c, resolve)))
+}
+
+// labeledFindings returns each finding as its source, then its message.
+func labeledFindings(findings []dagtest.Finding) []string {
+	out := make([]string, 0, len(findings))
+	for _, f := range findings {
+		out = append(out, f.Source+": "+f.Message)
+	}
+	return out
 }

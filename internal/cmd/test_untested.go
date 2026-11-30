@@ -74,7 +74,7 @@ func checkDAGsWithoutTests(ctx *Context, s testSelection, report *testReport) er
 		}
 		switch {
 		case len(findings) > 0:
-			report.writeInvalidFile(dag.report, findings)
+			report.writeUnloadedDAG(dag.report, findings)
 		case !isTested:
 			report.addUntestedDAG(dag.report)
 		}

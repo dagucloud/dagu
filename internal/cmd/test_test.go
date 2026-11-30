@@ -26,8 +26,8 @@ func TestTestReadsAsDAG(t *testing.T) {
 	var exit *exitStatusError
 	require.ErrorAs(t, err, &exit)
 	assert.Equal(t, testExitInvalid, exit.code)
-	assert.Contains(t, stdout, "INVALID "+testReportPath(testPath)+"\n"+
-		"  reads as a DAG, with steps and no cases, but Dagu treats it as a test file and does not run it as a DAG; rename it, for example to smoke-test.yaml\n")
+	assert.Contains(t, stdout, "ERROR  "+testReportPath(testPath)+": test file is invalid\n"+
+		"       The file reads as a DAG, with steps and no cases, but Dagu treats it as a test file and does not run it as a DAG; rename it, for example to smoke-test.yaml.\n")
 }
 
 // selectedDAG is a DAG whose one step runs for real in a case.
@@ -64,7 +64,7 @@ func TestTestDAGArgument(t *testing.T) {
 			args:     []string{"release.yaml"},
 			absolute: true,
 			cases:    []string{"release.test.yaml"},
-			summary:  "1 case: 1 passed, 0 failed\n",
+			summary:  "Cases: 1 passed\n",
 		},
 		{
 			name:     "BothExtensions",
@@ -72,21 +72,21 @@ func TestTestDAGArgument(t *testing.T) {
 			args:     []string{"release.yaml", "release.test.yml"},
 			absolute: true,
 			cases:    []string{"release.test.yaml", "release.test.yml"},
-			summary:  "2 cases: 2 passed, 0 failed\n",
+			summary:  "Cases: 2 passed\n",
 		},
 		{
 			name:    "Name",
 			files:   []string{"release.test.yaml", "release.test.yml"},
 			args:    []string{"release"},
 			cases:   []string{"release.test.yaml", "release.test.yml"},
-			summary: "2 cases: 2 passed, 0 failed\n",
+			summary: "Cases: 2 passed\n",
 		},
 		{
 			name:    "NestedName",
 			files:   []string{"etl/daily.test.yaml"},
 			args:    []string{"etl/daily"},
 			cases:   []string{"etl/daily.test.yaml"},
-			summary: "1 case: 1 passed, 0 failed\n",
+			summary: "Cases: 1 passed\n",
 		},
 	}
 	for _, tt := range tests {
@@ -111,7 +111,7 @@ func TestTestDAGArgument(t *testing.T) {
 			require.NoError(t, err)
 			var lines []string
 			for _, c := range tt.cases {
-				lines = append(lines, "PASS "+testReportPath(filepath.Join(dags, c))+": "+c+" (")
+				lines = append(lines, "PASS   "+testReportPath(filepath.Join(dags, c))+": "+c+"  ")
 			}
 			assertInOrder(t, stdout, append(lines, tt.summary)...)
 		})
@@ -127,12 +127,12 @@ func TestTestDAGArgumentCaseAlias(t *testing.T) {
 	alias := filepath.Join(dags, "Release.test.yaml")
 	writeTestFile(t, testFile, passingCase("release"))
 
-	want := "1 case: 1 passed, 0 failed\n"
+	want := "Cases: 1 passed\n"
 	if _, err := os.Stat(alias); os.IsNotExist(err) {
 		// On case-sensitive filesystems these names select two separate tests.
 		writeTestFile(t, filepath.Join(dags, "Release.yaml"), selectedDAG)
 		writeTestFile(t, alias, passingCase("Release"))
-		want = "2 cases: 2 passed, 0 failed\n"
+		want = "Cases: 2 passed\n"
 	} else {
 		require.NoError(t, err)
 	}
@@ -183,8 +183,8 @@ func TestTestPathWinsOverName(t *testing.T) {
 	t.Chdir(work)
 
 	for arg, want := range map[string]string{
-		"release.yaml": "PASS release.test.yaml: file (",
-		"nightly":      "PASS nightly/smoke.test.yaml: directory (",
+		"release.yaml": "PASS   release.test.yaml: file  ",
+		"nightly":      "PASS   nightly/smoke.test.yaml: directory  ",
 	} {
 		stdout, err := runTestCommand(t, home, arg)
 		require.NoError(t, err, arg)
@@ -215,15 +215,15 @@ func TestTestLinkedDirectory(t *testing.T) {
 	stdout, err := runTestCommand(t, home, linked)
 	require.NoError(t, err)
 	assertInOrder(t, stdout,
-		"PASS "+testReportPath(filepath.Join(linked, "release.test.yaml"))+": release (",
-		"1 case: 1 passed, 0 failed\n",
+		"PASS   "+testReportPath(filepath.Join(linked, "release.test.yaml"))+": release  ",
+		"Cases: 1 passed\n",
 	)
 
 	stdout, err = runTestCommand(t, home, dags, linked)
 	require.NoError(t, err)
 	assertInOrder(t, stdout,
-		"PASS "+testReportPath(filepath.Join(dags, "release.test.yaml"))+": release (",
-		"1 case: 1 passed, 0 failed\n",
+		"PASS   "+testReportPath(filepath.Join(dags, "release.test.yaml"))+": release  ",
+		"Cases: 1 passed\n",
 	)
 }
 
@@ -260,12 +260,12 @@ func TestTestUntestedDAGs(t *testing.T) {
 		require.ErrorAs(t, err, &exit, name)
 		assert.Equal(t, testExitInvalid, exit.code, name)
 		assertInOrder(t, stdout,
-			"PASS "+testReportPath(filepath.Join(dags, "release.test.yaml"))+": release (",
-			"PASS "+testReportPath(filepath.Join(dags, "suite.test.yaml"))+": daily (",
-			"INVALID "+broken+"\n  the DAG fails to load: ",
-			"2 cases: 2 passed, 0 failed, 1 invalid file, 1 DAG without tests\n",
+			"PASS   "+testReportPath(filepath.Join(dags, "release.test.yaml"))+": release  ",
+			"PASS   "+testReportPath(filepath.Join(dags, "suite.test.yaml"))+": daily  ",
+			"ERROR  "+broken+": DAG does not load\n       DAG: unknown field \"typo\". Did you mean \"type\"?\n",
+			"Cases: 2 passed\nDAGs: 1 does not load, 1 has no tests\n",
 		)
-		assert.Equal(t, 1, strings.Count(stdout, "INVALID"), name)
+		assert.Equal(t, 1, strings.Count(stdout, "ERROR"), name)
 	}
 
 	stdout, err := runTestCommand(t, home, "--format", "json", dags)
@@ -319,21 +319,21 @@ func TestTestDiscoveredDAGs(t *testing.T) {
 			if err := os.Symlink(filepath.Join(t.TempDir(), "gone.yaml"), filepath.Join(dags, "gone.yaml")); err != nil {
 				t.Skipf("symbolic links are unavailable: %v", err)
 			}
-			passed := "PASS " + testReportPath(filepath.Join(dags, "etl", "deploy.test.yaml")) + ": deploy ("
+			passed := "PASS   " + testReportPath(filepath.Join(dags, "etl", "deploy.test.yaml")) + ": deploy  "
 			manifestPath := testReportPath(filepath.Join(dags, "k8s", "deployment.yaml"))
 
 			for name, args := range map[string][]string{"NoArgument": nil, "Directory": {dags}} {
 				stdout, err := runTestCommand(t, home, args...)
 				if !tc.invalid {
 					require.NoError(t, err, name)
-					assertInOrder(t, stdout, passed, "1 case: 1 passed, 0 failed\n")
+					assertInOrder(t, stdout, passed, "Cases: 1 passed\n")
 					assert.NotContains(t, stdout, manifestPath, name)
 					continue
 				}
 				var exit *exitStatusError
 				require.ErrorAs(t, err, &exit, name)
 				assert.Equal(t, testExitInvalid, exit.code, name)
-				assertInOrder(t, stdout, passed, "INVALID "+manifestPath+"\n", "1 case: 1 passed, 0 failed, 1 invalid file\n")
+				assertInOrder(t, stdout, passed, "ERROR  "+manifestPath+": DAG does not load\n", "Cases: 1 passed\nDAGs: 1 does not load\n")
 			}
 		})
 	}
@@ -367,25 +367,25 @@ func TestTestCalledChildDAGs(t *testing.T) {
 		{
 			name:    "BrokenChild",
 			child:   brokenChild,
-			want:    []string{"INVALID <child>\n  the DAG fails to load: ", "0 cases: 0 passed, 0 failed, 1 invalid file, 1 DAG without tests\n"},
+			want:    []string{"ERROR  <child>: DAG does not load\n       ", "Cases: 0 passed\nDAGs: 1 does not load, 1 has no tests\n"},
 			invalid: true,
 		},
 		{
 			name:  "ValidChild",
 			child: validChild,
-			want:  []string{"0 cases: 0 passed, 0 failed, 2 DAGs without tests\n"},
+			want:  []string{"Cases: 0 passed\nDAGs: 2 have no tests\n"},
 		},
 		{
 			name:    "TestedCaller",
 			child:   brokenChild,
 			tested:  true,
-			want:    []string{"PASS ", "INVALID <child>\n", "1 case: 1 passed, 0 failed, 1 invalid file\n"},
+			want:    []string{"PASS ", "ERROR  <child>: DAG does not load\n", "Cases: 1 passed\nDAGs: 1 does not load\n"},
 			invalid: true,
 		},
 		{
 			name:    "UnparsableChild",
 			child:   "steps: [\n",
-			want:    []string{"INVALID <child>\n  the DAG fails to load: ", "0 cases: 0 passed, 0 failed, 1 invalid file, 1 DAG without tests\n"},
+			want:    []string{"ERROR  <child>: DAG does not load\n       ", "Cases: 0 passed\nDAGs: 1 does not load, 1 has no tests\n"},
 			invalid: true,
 		},
 		{
@@ -394,13 +394,13 @@ func TestTestCalledChildDAGs(t *testing.T) {
 			name:       "UnreadableChild",
 			child:      validChild,
 			unreadable: true,
-			want:       []string{"INVALID <parent>\n  step run_etl: child DAG etl/daily: ", "0 cases: 0 passed, 0 failed, 1 invalid file\n"},
+			want:       []string{"ERROR  <parent>: DAG does not load\n       step run_etl: child DAG etl/daily: ", "Cases: 0 passed\nDAGs: 1 does not load\n"},
 			invalid:    true,
 		},
 		{
 			// A child that no file holds is left to the run.
 			name: "MissingChild",
-			want: []string{"0 cases: 0 passed, 0 failed, 1 DAG without tests\n"},
+			want: []string{"Cases: 0 passed\nDAGs: 1 has no tests\n"},
 		},
 	}
 	for _, tc := range tests {
@@ -462,11 +462,11 @@ func TestTestSkillsDirectoryCase(t *testing.T) {
 	stdout, err := runTestCommand(t, home, dags)
 	if ignoresCase {
 		require.NoError(t, err)
-		assert.Equal(t, "0 cases: 0 passed, 0 failed, 1 DAG without tests\n", stdout)
+		assert.Equal(t, "Cases: 0 passed\nDAGs: 1 has no tests\n", stdout)
 		return
 	}
 	require.Error(t, err)
-	assert.Contains(t, stdout, "INVALID "+testReportPath(asset)+"\n")
+	assert.Contains(t, stdout, "ERROR  "+testReportPath(asset)+": DAG does not load\n")
 }
 
 // --run and --update leave the DAGs without tests checked and unchanged.
@@ -481,7 +481,7 @@ func TestTestUntestedDAGFlags(t *testing.T) {
 	for _, flag := range []string{"--run=nothing", "--update"} {
 		stdout, err := runTestCommand(t, home, flag, dags)
 		require.NoError(t, err, flag)
-		assert.Contains(t, stdout, ", 1 DAG without tests\n", flag)
+		assert.Contains(t, stdout, "\nDAGs: 1 has no tests\n", flag)
 		assertFileContent(t, filepath.Join(dags, "notes.yaml"), selectedDAG)
 	}
 }
@@ -507,7 +507,7 @@ func TestTestSelectsNothing(t *testing.T) {
 
 	stdout, err = runTestCommand(t, home)
 	require.NoError(t, err)
-	assert.Equal(t, "0 cases: 0 passed, 0 failed\n", stdout)
+	assert.Equal(t, "Cases: 0 passed\n", stdout)
 
 	// The base config is not a DAG, so a directory that holds only it
 	// selects nothing.
@@ -533,7 +533,7 @@ func TestTestDAGArgumentFlags(t *testing.T) {
 
 		stdout, err := runTestCommand(t, home, "--run", "second", "release")
 		require.NoError(t, err)
-		assert.Contains(t, stdout, "PASS "+testReportPath(testPath)+": second (")
+		assert.Contains(t, stdout, "PASS   "+testReportPath(testPath)+": second  ")
 		assert.NotContains(t, stdout, "first")
 	})
 
@@ -546,7 +546,7 @@ func TestTestDAGArgumentFlags(t *testing.T) {
 
 		stdout, err := runTestCommand(t, home, "--update", filepath.Join(home, "dags", "release.yaml"))
 		require.NoError(t, err)
-		assertInOrder(t, stdout, "PASS "+testReportPath(testPath)+": stale (", "  expect updated\n")
+		assertInOrder(t, stdout, "PASS   "+testReportPath(testPath)+": stale  ", "       Expect updated.\n")
 		assertFileContent(t, testPath, "cases:\n  - name: stale\n    expect:\n      status: succeeded\n      steps:\n        note: succeeded\n")
 	})
 }

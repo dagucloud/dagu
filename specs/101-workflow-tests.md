@@ -228,7 +228,7 @@ Rules:
 - A DAG without tests loads as a tested DAG loads (see
   [Loading the DAG](#loading-the-dag)). None of its steps runs.
 - A DAG without tests that fails to load is reported as an invalid file,
-  with one error per load error: `the DAG fails to load: <error>`.
+  with one error per load error, as the loader words it.
 - A DAG without tests that loads is counted in the report. A `type: build`
   DAG loads like any other.
 - A child DAG that a selected DAG file calls is checked as a DAG without
@@ -259,6 +259,7 @@ Flags:
 | `--timeout <duration>` | `5m` | Longest a case may run, as a duration such as `30s` or `5m`. It must be greater than zero |
 | `--format <format>` | `text` | `text`, `json`, or `junit` |
 | `--keep` | off | Keep each case directory and report its path |
+| `-v`, `--verbose` | off | Also report the steps the default mock replaced, the waits approved automatically, and the notifications each case would have sent |
 | `--init` | off | Write a test file for the DAG file given as the one argument. See [Authoring Flags](#authoring-flags) |
 | `--update` | off | Rewrite each case's `expect` from its run. See [Authoring Flags](#authoring-flags) |
 
@@ -679,7 +680,36 @@ Rules:
 - Only a line in `real` runs an action that is not side-effect free.
 
 The error of an invalid case lists every unhandled source at once, one line
-per source, as `<label>: <message>`:
+per source, as a sentence that names the source and what it would run:
+
+| Source | Line |
+| --- | --- |
+| A step action that is not side-effect free | `Step "<step>" runs <action> but has no mock.` |
+| A step precondition | `Step "<step>" has a precondition that runs a command.` |
+| A command-check repeat condition | `Step "<step>" repeats on a condition that runs a command.` |
+| An object-form `output` with `from: file` | `Step "<step>" reads its outputs from a file but has no mock.` |
+| A continuous step | `Step "<step>" repeats without a limit but has no mock.` |
+| A `foreach` body step | `Body step "<body step>" of step "<step>" <does>, so step "<step>" needs a mock.` |
+| A waiting step whose wait needs values | `Step "<step>" waits for values the test does not give.` |
+| A DAG `secrets` entry | `Secret "<name>" needs a test value because a step runs for real.` |
+| An SSH credential ref | `SSH credential "<ref>" needs a test value because a step runs for real.` |
+| A DAG-level precondition | `The DAG has a precondition that runs a command.` |
+| A substituting `params[].eval` | `Param "<name>" is computed by a command.` |
+| A source in the child DAG of a real step | `In child DAG "<DAG name>", which step "<step>" runs for real, <line>; mock step "<step>" instead.` |
+
+Rules:
+
+- `<step>` and `<body step>` are the step's `id`, or its `name` when it has
+  no `id`. A handler's `<step>` is `handler_on.<event>`.
+- `<action>` is the action's name, such as `ssh.run`, or `a command` for a
+  command step, followed by ` on nodes` for a step with `nodes`.
+- `<does>` is what the body step's line says after its step, without its
+  end: `runs a command`, for example.
+- In the line of a source in a child DAG, `<line>` is the line of the source
+  in the child DAG, starting in lower case and without its period.
+- The line names what would run. The fix that follows it names the field
+  that handles it.
+- The JSON report gives each error the label of its source as `source`:
 
 | Source | Label |
 | --- | --- |
@@ -692,31 +722,23 @@ per source, as `<label>: <message>`:
 | A DAG `secrets` entry | `secret <name>` |
 | An SSH credential ref | `secret <ref>` |
 
-Rules:
-
-- `<step>` and `<body step>` are the step's `id`, or its `name` when it has
-  no `id`.
-- The message names what would run and how the test handles it. It
-  contains `mock` or the test field that handles the source: `real`,
-  `precondition`, `condition`, `review`, `params`, or `secrets`. For a step
-  action, it names the action.
 - Sources are listed in this order: params in declaration order, secrets in
   declaration order, SSH credential refs in lexicographic order, DAG-level
   preconditions, steps in the order the DAG declares them, then handlers in
   the order `init`, `success`, `failure`, `abort`, `exit`, `wait`. Several
-  sources of one step are listed in the order of the table.
+  sources of one step are listed in the order of the first table.
 
 ```text
-INVALID workflows/release.test.yaml: a failed build stops the deploy
-  param build_date: eval runs a command; give it a value under params
-  step deploy: action ssh.run has side effects; mock it or list it under real
-  handler_on.failure: action mail.send has side effects; mock it or list it under real
-  fix, ready to paste:
-    params:
-      build_date: ""
-    mocks:
-      deploy: {}
-      handler_on.failure: {}
+ERROR  workflows/release.test.yaml: a failed build stops the deploy
+       Param "build_date" is computed by a command.
+       Step "deploy" runs ssh.run but has no mock.
+       Step "handler_on.failure" runs mail.send but has no mock.
+       Add this to the case:
+         params:
+           build_date: ""
+         mocks:
+           deploy: {}
+           handler_on.failure: {}
 ```
 
 A test cannot reach a real system by forgetting a mock. Running a real action
@@ -729,12 +751,13 @@ every listed source, ready to paste.
 
 Rules:
 
-- The line `fix, ready to paste:` follows the error lines, and the fix
-  follows it, indented by four spaces. Its fields are case fields, in the
-  order `params`, `precondition`, `mocks`, and the entries of each field
+- The line `Add this to the case:` follows the error lines, and the fix
+  follows it, indented by two more spaces. Its fields are case fields, in
+  the order `params`, `precondition`, `mocks`, and the entries of each field
   follow the order of the error lines.
 - A `secrets` entry, which only the test file takes, follows instead under
-  the line `fix for the test file, ready to paste:`, indented the same way.
+  the line `Add this to the test file:`, indented the same way.
+- A fix with no entry has no line.
 - Pasted into the case, merged into the fields the case already has, the fix
   makes every listed source handled. A source in the child DAG of a real
   step has no entry, since no field handles it.
@@ -1287,135 +1310,150 @@ otherwise, with `/` as the separator on every platform.
 #### Text Report
 
 ```text
-PASS workflows/release.test.yaml: deploys the built image (0.08s)
-FAIL workflows/release.test.yaml: a failed build stops the deploy (0.06s)
-  step deploy: expected skipped, got aborted (upstream step build failed)
-2 cases: 1 passed, 1 failed
+ERROR  workflows/migrate.test.yaml: runs pending migrations
+       Step "migrate" runs a command but has no mock.
+       Step "migrate" has a precondition that runs a command.
+       Add this to the case:
+         mocks:
+           migrate:
+             precondition: met
+PASS   workflows/release.test.yaml: deploys the built image  0.21s
+FAIL   workflows/release.test.yaml: a failed build stops the deploy  0.17s
+       Step "deploy": expected status skipped, got aborted.
+ERROR  workflows/cleanup.yaml: DAG does not load
+       Step "backup": unknown field "depnds". Did you mean "depends"?
+
+Cases: 1 passed, 1 failed, 1 error
+DAGs: 1 does not load, 2 have no tests
 ```
 
 Rules:
 
-- One line starts each case, in run order:
-  - `PASS <file>: <case name> (<duration>)` for a case that passed
-  - `FAIL <file>: <case name> (<duration>)` for a case that failed
-  - `INVALID <file>: <case name>` for an invalid case
-- An invalid test file has one line, `INVALID <file>`, and none of its cases
-  appears. A DAG without tests that fails to load has the same line, with
-  `<file>` naming the DAG file. A DAG without tests that loads has no line.
+- One line starts each case, in run order. It starts with a label in a
+  column seven characters wide:
+  - `PASS   <file>: <case name>  <duration>` for a case that passed
+  - `FAIL   <file>: <case name>  <duration>` for a case that failed
+  - `ERROR  <file>: <case name>` for an invalid case
+- An invalid test file has one line, `ERROR  <file>: test file is invalid`,
+  and none of its cases appears. A DAG without tests that fails to load has
+  the line `ERROR  <file>: DAG does not load`, with `<file>` naming the DAG
+  file. A DAG without tests that loads has no line.
 - `<duration>` is the case's wall-clock time in seconds, with two decimal
   places, followed by `s`.
-- Lines indented by two spaces follow the line of their case or file. A case
-  that ran has, in this order:
+- The lines that follow the line of a case or file are indented by seven
+  spaces, so they align with `<file>`. Each is a short sentence, and ends
+  with a period unless it quotes an error from loading the DAG. A line
+  whose text spans lines continues on lines with the same indent, and blank
+  lines inside it are left out.
+- A case that ran has, in this order:
   - one line per failed assertion;
-  - `default mock: <steps>`, when the default mock applied to a step or
-    handler;
-  - `approved automatically: <steps>`, when a wait was approved
-    automatically;
-  - one line per notification the run would have sent;
-  - `case directory <path>`, with `--keep`.
+  - with `-v` (`--verbose`): `Default mock: <steps>.`, when the default
+    mock applied to a step or handler; `Approved automatically: <steps>.`,
+    when a wait was approved automatically; and one line per notification
+    the run would have sent;
+  - `Kept the case directory "<path>".`, with `--keep`.
 - With `--update`, the last line of each case says what happened to its
-  `expect` (see [Authoring Flags](#authoring-flags)): `expect updated`,
-  `expect unchanged`, or `expect kept: <reason>`. Before it comes one line
-  per assertion that stays as written because the run's value holds a host
-  value, in the order of the failures.
+  `expect` (see [Authoring Flags](#authoring-flags)): `Expect updated.`,
+  `Expect unchanged.`, or `Expect kept because <reason>.` Before it comes
+  one line per assertion that stays as written because the run's value
+  holds a host value, in the order of the failures.
 - A kept host value reads
-  `<label>: kept, it holds the value of host variable <names>; set <variables> under env`.
-  `<label>` is the start of the assertion's failure line:
-  `step <key> output <name>`, `step <key> called_with.run`,
-  `step <key> called_with.with.<name>`, `step <key> called_with.env.<name>`,
-  or `notifications`. `<names>` lists the host variables whose values the
-  run's value holds, sorted and separated by `, `, and the line reads
-  `the values of host variables` when there are more than one.
-  `<variables>` lists the variables of the step's call that hold those
-  values, sorted and separated by `, `. A variable that Dagu passes to
-  every step, such as `PATH`, is listed only when its own value is one of
-  those values, or when it is the kept variable itself. `; set <variables>
-  under env` is left out when no variable of the call holds them, and
-  always for `notifications`.
+  `<label> kept as written because it holds the value of host variable <names>; set <variables> under env.`
+  `<label>` names the assertion: `Step "<key>" output "<name>"`,
+  `Step "<key>" command`, `Step "<key>" input "<name>"`,
+  `Step "<key>" variable "<name>"`, or `Notifications`. `<names>` lists
+  the host variables whose values the run's value holds, sorted and
+  separated by `, `, and the line reads `the values of host variables` when
+  there are more than one. `<variables>` lists the variables of the step's
+  call that hold those values, sorted and separated by `, `. A variable that
+  Dagu passes to every step, such as `PATH`, is listed only when its own
+  value is one of those values, or when it is the kept variable itself.
+  `; set <variables> under env` is left out when no variable of the call
+  holds them, and always for `Notifications`.
 - `<steps>` lists step labels in the order the DAG declares the steps, then
   handlers, separated by `, `. A step label is the step's `id`, or its
   `name` when it has no `id`, and a handler's label is
   `handler_on.<event>`.
 - An invalid case has one line per error, then its fix (see
   [The Fix](#the-fix)). An invalid file has one line per error.
-- A failure or error whose message spans lines continues on lines with the
-  same two-space indent, and blank lines inside the message are left out,
-  so no line of it reads as the line of a case or file.
-- A failed run-status assertion reads
-  `status: expected <expected>, got <actual>`, and a failed run-level
-  attempts assertion reads `attempts: expected <expected>, got <actual>`.
-- A failed step-status assertion reads
-  `step <key>: expected <expected>, got <actual>`.
-- A failed attempts assertion reads
-  `step <key> attempts: expected <expected>, got <actual>`.
-- A failed output assertion reads
-  `step <key> output <name>: expected <expected>, got <actual>`. Both values
-  are compact JSON with host values masked: the expected YAML value, and
-  the published value as a JSON string for a text output or as its JSON
-  text for a `type: json` output. `<actual>` is `nothing` when the step
-  published no such output.
-- A failed stream assertion reads `step <key> stdout: does not contain
-  <text>` or `step <key> stdout: does not match <regexp>`, with `stderr` for
-  the stderr stream. `<text>` and `<regexp>` are JSON strings.
-- A failed `called_with` assertion reads
-  `step <key> called_with.run: expected <expected>, got <actual>`, with
-  `called_with.with.<name>` for a `with` input and `called_with.env.<name>`
-  for a variable. A failed `contains` or `matches` reads
-  `step <key> called_with.run: expected to contain <text>, got <actual>` or
-  `step <key> called_with.run: expected to match <regexp>, got <actual>`.
-  Both values are compact JSON with secrets and host values masked, and
-  `<actual>` is `nothing` when the call has no such input or variable. A
-  step with no execution reads
-  `step <key> called_with: expected a call, got none`.
-- A failed notifications assertion reads
-  `notifications: expected <list>, got <list>`. Each list writes each
-  notification as its `kind`, followed by ` step <step>` and
-  ` to <recipients>` when they are set, separated by `; `, or `none` when it
-  is empty.
-- `<key>` is the step key as `expect.steps` writes it. A failure line may
-  end with a reason in parentheses, such as the upstream step that ended the
-  step. The reason is informational, and its text is not part of this
-  contract.
-- A notification line reads `notification <kind>: <recipients>`, or
-  `notification mail_on_error, step <step>: <recipients>` for a step's
+- A failed assertion reads as follows. `<key>` is the step key as
+  `expect.steps` writes it, which is `handler_on.<event>` for a handler:
+  - run status: `Run: expected status <expected>, got <actual>.`, and run
+    attempts: `Run: expected <n> attempts, got <actual>.`;
+  - step status: `Step "<key>": expected status <expected>, got <actual>.`,
+    and step attempts: `Step "<key>": expected <n> attempts, got <actual>.`.
+    `attempts` is `attempt` when `<n>` is 1;
+  - output: `Step "<key>": output "<name>" is <actual>, expected <expected>.`
+    Both values are compact JSON with host values masked: the published
+    value as a JSON string for a text output or as its JSON text for a
+    `type: json` output, and the expected YAML value. The line reads
+    `is not set` in place of `is <actual>` when the step published no such
+    output;
+  - stream: `Step "<key>": stdout does not contain <text>.` or
+    `Step "<key>": stdout does not match <regexp>.`, with `stderr` for the
+    stderr stream. `<text>` and `<regexp>` are JSON strings;
+  - `called_with` run text: `Step "<key>": called with <actual>, expected <expected>.`,
+    both as the command's text; `contains` and `matches`:
+    `Step "<key>": called with <actual>, expected it to contain <text>.` and
+    `... expected it to match <regexp>.`, with `<text>` and `<regexp>` as
+    JSON strings; a `with` input: `Step "<key>": input "<name>" is <actual>, expected <expected>.`,
+    and a variable: `Step "<key>": variable "<name>" is <actual>, expected <expected>.`,
+    as compact JSON. Values have secrets and host values masked, and a line
+    reads `is not set` when the call has no such input or variable. A step
+    with no execution reads `Step "<key>": expected a call, got none.`;
+  - notifications: `Notifications: expected <list>, got <list>.` Each list
+    writes each notification as its `kind`, followed by
+    ` of step "<step>"` and ` to <recipients>` when they are set, separated
+    by `; `, or `none` when it is empty;
+  - `--timeout`: `Did not finish within <timeout>.`, such as
+    `Did not finish within 5m.`;
+  - a limit: `Step "<label>": <reason>.`, with the reason the step's error
+    gives;
+  - a run that could not complete: the reason, as a sentence.
+- A failure line may end with a reason in parentheses, such as the upstream
+  step that ended the step. The reason is informational, and its text is
+  not part of this contract.
+- A notification line reads `Would send <kind> to <recipients>.`, or
+  `Would send mail_on_error of step "<step>" to <recipients>.` for a step's
   `mail_on_error`. `<kind>` is `mail_on.failure`, `mail_on.success`, or
   `mail_on.wait`. Recipients are separated by `, `.
-- An error line reads `<label>: <message>`, or `<message>` when the error
-  has no label. A fail-closed source has the label
-  [the fail-closed rule](#the-fail-closed-rule) gives it. Another case error
-  has the path of the field it concerns in the merged case, such as
-  `mocks.build.outputs` or `expect.steps.deploy`, with `[<index>]` for a list
-  item, counted from 0. A test file error has the path of the field in the
-  file, or no label.
-- In an invalid case, field errors come first, sorted by label, then the
-  unhandled sources in their order.
-- The last line is the summary,
-  `<n> cases: <passed> passed, <failed> failed`. `<n>` counts the cases that
-  passed, failed, or were invalid. `, <invalid> invalid` follows when a case
-  is invalid, `, <files> invalid files` follows when a test file or a DAG
-  without tests is invalid, and `, <dags> DAGs without tests` follows when a
-  DAG without tests loads. `cases`, `files`, and `DAGs` are singular when
-  their count is 1:
-  `3 cases: 3 passed, 0 failed, 1 invalid file, 2 DAGs without tests`.
+- An error line names what it is about. A fail-closed source reads as
+  [the fail-closed rule](#the-fail-closed-rule) words it. Another case
+  error names the field it concerns, by its path in the merged case such as
+  `mocks.build.outputs` or `expect.steps.deploy`, with `[<index>]` for a
+  list item, counted from 0, as `Field <path> <what is wrong>.`, or
+  `Unknown field <path>.` for a field that a case does not define. A test
+  file error names the field by its path in the file, or the file as a
+  whole. A test file whose DAG fails to load reads
+  `The tested DAG does not load: <error>`, one line per load error.
+- In an invalid case, field errors come first, sorted by their field, then
+  the unhandled sources in their order.
+- A blank line, then the summary, end the report:
+  - `Cases: <passed> passed`, followed by `, <failed> failed` when a case
+    failed and `, <errors> errors` when a case is invalid;
+  - `Test files: <files> are invalid`, when a test file is invalid;
+  - `DAGs: <dags> do not load`, when a DAG without tests fails to load,
+    and `<dags> have no tests`, when a DAG without tests loads, separated by
+    `, ` when both apply. The line is left out when neither does.
+  `errors` is `error`, `are invalid` is `is invalid`, `do not load` is
+  `does not load`, and `have no tests` is `has no tests` when their count is
+  1. The blank line is left out when no case or file has a line.
 - The text report is colored by the color rule of
   [Spec 002](002-yaml-schema.md#command), applied to stdout, so a report
   written to a pipe or a file, CI logs included, has no escape sequences
   unless `FORCE_COLOR` or `CLICOLOR_FORCE` asks for them. Color changes no
   text, and the JSON and JUnit reports are never colored. With color on:
-  - `PASS` is bold green, `FAIL` bold red, and `INVALID` bold yellow.
-    `<file>` and the case name keep the default color, and `(<duration>)`
-    is dim.
-  - A failure line is red. An error line keeps the default color, since
-    yellow text is pale on light terminal themes.
-  - `fix, ready to paste:`, `fix for the test file, ready to paste:`, and
-    the fix under each are cyan.
-  - The `default mock:`, `approved automatically:`, notification,
-    `case directory`, and `expect` lines are dim. A kept host value keeps
-    the default color.
+  - `PASS` is bold green, and `FAIL` and `ERROR` are bold red. `<file>` and
+    the case name keep the default color, and `<duration>` is dim.
+  - A failure line is red. An error line keeps the default color.
+  - `Add this to the case:`, `Add this to the test file:`, and the fix
+    under each are cyan.
+  - The `-v` lines, the case directory line, and the `Expect` line are dim.
+    A kept host value keeps the default color.
   - Each count of the summary is bold. Unless it is `0`, the passed count
-    is green, the failed count red, and the invalid case and invalid file
-    counts yellow. The rest of the summary, the count of DAGs without tests
-    included, keeps the default color.
+    is green, and the failed, error, invalid test file, and DAGs that do
+    not load counts are red. The rest of the summary, the count of DAGs
+    without tests included, keeps the default color.
 
 #### JSON Report
 
@@ -1471,7 +1509,7 @@ and `env`, present when any, the variables of the step's call that hold
 them, sorted. See [Host Values](#host-values).
 
 Error object: `source`, the label, present when the error has one, and
-`message`.
+`message`, the error line of the text report.
 
 Notification object: `kind`, which is `mail_on.failure`, `mail_on.success`,
 `mail_on.wait`, or `mail_on_error`; `step`, present for `mail_on_error`; and
@@ -1491,7 +1529,7 @@ Actions and GitLab show each case as a test result:
 <testsuites tests="1" failures="1" errors="0" time="0.061">
   <testsuite name="workflows/release.test.yaml" tests="1" failures="1" errors="0" time="0.061">
     <testcase name="a failed build stops the deploy" classname="workflows/release.test.yaml" time="0.061">
-      <failure message="step deploy: expected skipped, got aborted">  step deploy: expected skipped, got aborted&#xA;</failure>
+      <failure message="Step &#34;deploy&#34;: expected status skipped, got aborted.">       Step &#34;deploy&#34;: expected status skipped, got aborted.&#xA;</failure>
     </testcase>
   </testsuite>
 </testsuites>
@@ -1511,9 +1549,9 @@ Rules:
   every suite on `testsuites`.
 - A failed case has one `failure` element, and an invalid case one `error`
   element. Its `message` is the first failure or error line, and its text is
-  every line that follows the case's line in the text report, indented as
-  there, such as the fix of an invalid case. A case that passed holds those
-  lines, when it has any, in `system-out`.
+  every line that follows the case's line in the text report with `-v`,
+  indented as there, such as the fix of an invalid case. A case that passed
+  holds those lines, when it has any, in `system-out`.
 - An invalid test file is a suite with one `testcase` named `<file>`, whose
   `error` holds the file's error lines. So is a DAG without tests that
   fails to load. A DAG without tests that loads has no suite.
@@ -1647,7 +1685,7 @@ a step it adds in the same shape:
   that object are still written. The case reports each kept value as a
   failure, masked as [Host Values](#host-values) says, and a line names the
   host variables and the variables to set under the case's `env`, such as
-  `step deploy called_with.env.TOKEN: kept, it holds the value of host variable HOST_TOKEN; set TOKEN under env`.
+  `Step "deploy" variable "TOKEN" kept as written because it holds the value of host variable HOST_TOKEN; set TOKEN under env.`
   Once the case sets those variables, its run takes their values from the
   case, and `--update` writes the values that hold no host value.
 - A case that is invalid, or whose run does not finish, such as one that
@@ -1670,9 +1708,9 @@ a step it adds in the same shape:
   value from the host, and then it reports that failure.
 - The last line of each case in the text report, and `update` in the JSON
   report, say what happened to its `expect`, whether or not the case
-  passes: `expect updated` (`updated`) when its text changed,
-  `expect unchanged` (`unchanged`) when the run left its text as it was, and
-  `expect kept: <reason>` (`kept`) when it stays as written whatever the run
+  passes: `Expect updated.` (`updated`) when its text changed,
+  `Expect unchanged.` (`unchanged`) when the run left its text as it was, and
+  `Expect kept because <reason>.` (`kept`) when it stays as written whatever the run
   did. `<reason>` is `the case is invalid`, `the run did not finish`,
   `the case is written in flow style or uses a YAML anchor, alias, or merge key`,
   or `the expect could not be rewritten in place`.
@@ -1852,9 +1890,9 @@ cases:
 ```
 
 `dagu test workflows/` exits with status 0. Stdout contains
-`PASS workflows/release.test.yaml: deploys the built image`,
-`PASS workflows/release.test.yaml: a failed build stops the deploy`, and
-`2 cases: 2 passed, 0 failed`.
+`PASS   workflows/release.test.yaml: deploys the built image`,
+`PASS   workflows/release.test.yaml: a failed build stops the deploy`, and
+`Cases: 2 passed`.
 
 ### DAGs Without Tests
 
@@ -1878,10 +1916,10 @@ steps:
 ```
 
 `dagu test workflows/` exits with status 2. Stdout contains the two `PASS`
-lines of `workflows/release.test.yaml`, then `INVALID workflows/sync.yaml`
-and its error, which starts with `  the DAG fails to load:` and names
-`retry_polcy`, then
-`2 cases: 2 passed, 0 failed, 1 invalid file, 1 DAG without tests`.
+lines of `workflows/release.test.yaml`, then
+`ERROR  workflows/sync.yaml: DAG does not load` and its error,
+`Step "sync": unknown field "retry_polcy". Did you mean "retry_policy"?`,
+then `Cases: 2 passed` and `DAGs: 1 does not load, 1 has no tests`.
 
 ### A Failed Assertion
 
@@ -1902,9 +1940,9 @@ cases:
 ```
 
 `dagu test workflows/release.test.yaml` exits with status 1. Stdout contains
-`FAIL workflows/release.test.yaml: a failed build skips the deploy`,
-`step deploy: expected skipped, got aborted`, and
-`1 case: 0 passed, 1 failed`.
+`FAIL   workflows/release.test.yaml: a failed build skips the deploy`,
+`Step "deploy": expected status skipped, got aborted.`, and
+`Cases: 0 passed, 1 failed`.
 
 `dagu test --format json workflows/release.test.yaml` exits with status 1.
 Stdout is one JSON object. Its only case has `result` `fail` and the failure
@@ -1952,20 +1990,20 @@ cases:
 ```
 
 `dagu test workflows/ship.test.yaml` exits with status 2, and no command
-runs. Stdout contains `INVALID workflows/ship.test.yaml: ships` and, in this
-order, lines that start with `param build_date: `, `step deploy: `, and
-`handler_on.failure: `. The `step deploy` line names `ssh.run`, and the
-`handler_on.failure` line names `mail.send`. No line names `service`: its
+runs. Stdout contains `ERROR  workflows/ship.test.yaml: ships` and, in this
+order, the lines `Param "build_date" is computed by a command.`,
+`Step "deploy" runs ssh.run but has no mock.`, and
+`Step "handler_on.failure" runs mail.send but has no mock.`. No line names `service`: its
 `eval` has no command substitution, so it evaluates as in a real run. The
 error lines end with this fix:
 
 ```text
-  fix, ready to paste:
-    params:
-      build_date: ""
-    mocks:
-      deploy: {}
-      handler_on.failure: {}
+       Add this to the case:
+         params:
+           build_date: ""
+         mocks:
+           deploy: {}
+           handler_on.failure: {}
 ```
 
 With the fix pasted into the case, `dagu test workflows/ship.test.yaml`
@@ -1993,9 +2031,9 @@ cases:
 ```
 
 `dagu test workflows/release.test.yaml` exits with status 0, and no process
-starts. Under the first case, stdout contains `default mock: build, deploy`,
-and `build` publishes `image_tag` as an empty string. Under the second, it
-contains `default mock: deploy`.
+starts. With `-v`, stdout contains `Default mock: build, deploy.` under the
+first case, whose `build` publishes `image_tag` as an empty string, and
+`Default mock: deploy.` under the second.
 
 ### Routing on a Mocked Output
 
@@ -2128,7 +2166,7 @@ cases:
 `dagu test workflows/migrate.test.yaml` exits with status 2. The first two
 cases pass, and no `test` command runs. `precondition: met` passes the
 negated DAG-level condition. The third case is invalid, and its error line
-starts with `precondition: `.
+reads `The DAG has a precondition that runs a command.`
 
 ### Scripting a Repeat Condition
 
@@ -2171,7 +2209,7 @@ cases:
 
 `dagu test workflows/poll.test.yaml` exits with status 2. The first case
 passes without waiting for a repeat interval. The second case is invalid,
-and its error line starts with `step poll: `.
+and its error line starts with `Step "poll"`.
 
 ### Bounding a Continuous Step
 
@@ -2225,7 +2263,7 @@ cases:
 `dagu test workflows/heartbeat.test.yaml` exits with status 2. The first
 case passes well before `--timeout`, also while a live run of the DAG runs
 on the same host, and the live run is not stopped. The second case is
-invalid, and its error line starts with `step tick: `.
+invalid, and its error line starts with `Step "tick"`.
 
 ### Human Tasks
 
@@ -2286,7 +2324,8 @@ cases:
 
 `dagu test workflows/window.test.yaml` exits with status 2. The first two
 cases pass without waiting for a person. The third case is invalid, and its
-error line starts with `step choose_window: ` and names `review`.
+error line reads `Step "choose_window" waits for values the test does not give.`,
+and its fix sets `review`.
 
 ### Approval Gates
 
@@ -2348,9 +2387,10 @@ cases:
 `dagu test workflows/gate.test.yaml` exits with status 2. In the first case,
 the run reaches `waiting` and runs `handler_on.wait` before each gate is
 settled. The gate of `release` needs no values, so it is approved
-automatically, and stdout contains `approved automatically: release`. The
-second case passes. The third case is invalid, and its error line starts
-with `step announce: ` and names `review`.
+automatically, and with `-v` stdout contains `Approved automatically: release.`
+The second case passes. The third case is invalid, its error line reads
+`Step "announce" waits for values the test does not give.`, and its fix
+sets `review`.
 
 ### Foreach
 
@@ -2393,7 +2433,7 @@ cases:
 
 `dagu test workflows/episodes.test.yaml` exits with status 2. In the first
 case, no item body runs. The second case is invalid, and its error line
-starts with `step summarize, body step one: `.
+starts with `Body step "one" of step "summarize"`.
 
 ### Side Effects That Stay Off
 
@@ -2428,8 +2468,8 @@ cases:
 ```
 
 `dagu test workflows/uploader.test.yaml` exits with status 0. Stdout
-contains `PASS workflows/uploader.test.yaml: failing tests send mail` and
-`notification mail_on.failure: oncall@example.com`. No mail is sent, no span
+contains `PASS   workflows/uploader.test.yaml: failing tests send mail`, and
+with `-v` also `Would send mail_on.failure to oncall@example.com.` No mail is sent, no span
 is exported, no container is created, and `workflows/result.txt` does not
 exist. With `--keep`, the reported case directory holds a redirect file that
 contains `FAIL`.
@@ -2505,8 +2545,8 @@ cases:
 `dagu test workflows/publish.test.yaml` exits with status 2, with
 `PUBLISH_TOKEN` unset. The first case passes: `API_TOKEN` resolves to its
 placeholder, which the log masks. The second case is invalid, and no command
-runs. Its error line starts with `secret API_TOKEN: `, and its fix is under
-`fix for the test file, ready to paste:`.
+runs. Its error line starts with `Secret "API_TOKEN"`, and its fix is under
+`Add this to the test file:`.
 
 ### Run Retries
 
@@ -2606,7 +2646,7 @@ cases:
 `dagu test workflows/report.test.yaml` exits with status 0. The `stats`
 assertion lists one of two keys and matches. With `notifications: []` in the
 second case instead, the case fails, and stdout contains
-`notifications: expected none, got mail_on.failure to oncall@example.com`.
+`Notifications: expected none, got mail_on.failure to oncall@example.com.`
 
 ### What a Step Was Called With
 
@@ -2683,9 +2723,9 @@ cases:
 `NOTIFY_TOKEN` unset, and no process starts. The first case passes: the
 `with` assertion lists two of four inputs, and `API_TOKEN` compares as its
 placeholder. The second case fails, and stdout contains
-`step deploy called_with.run: expected to contain "v1.2.3", got "./deploy.sh \"v1.2.4\""`.
+`Step "deploy": called with ./deploy.sh "v1.2.4", expected it to contain "v1.2.3".`
 The third case is invalid, and its error line reads
-`expect.steps.notify.called_with.run: the step runs action http.request, which takes no run; assert with`.
+`Field expect.steps.notify.called_with.run is set, but the step runs action http.request, which takes no run; assert with.`
 
 ### A Value From the Host
 
@@ -2723,9 +2763,9 @@ cases:
 
 With `SYNC_TOKEN` set on the host, `dagu test --update workflows/sync.test.yaml`
 exits with status 1. The first case keeps its `TOKEN`, and its lines read
-`step sync called_with.env.TOKEN: expected "test-token", got "*******"`,
-`step sync called_with.env.TOKEN: kept, it holds the value of host variable SYNC_TOKEN; set TOKEN under env`,
-and `expect unchanged`. The second case sets `TOKEN` under `env`, so its run
+`Step "sync": variable "TOKEN" is "*******", expected "test-token".`,
+`Step "sync" variable "TOKEN" kept as written because it holds the value of host variable SYNC_TOKEN; set TOKEN under env.`,
+and `Expect unchanged.` The second case sets `TOKEN` under `env`, so its run
 takes no value from the host: its `TOKEN` is rewritten to `test-token`, and
 it passes.
 
@@ -2788,7 +2828,7 @@ cases:
 
 `dagu test workflows/poll_n.test.yaml` exits with status 1. The first two
 cases pass. The third case fails, and stdout contains
-`step tick: repeat limit 0 leaves the step continuous; mock it with results`.
+`Step "tick": repeat limit 0 leaves the step continuous; mock it with results.`
 
 ### Writing a Test File
 
@@ -2807,8 +2847,8 @@ cases:
         deploy: succeeded
 ```
 
-`dagu test workflows/release.test.yaml` then exits with status 0, and
-stdout contains `default mock: build, deploy`. A second
+`dagu test -v workflows/release.test.yaml` then exits with status 0, and
+stdout contains `Default mock: build, deploy.` A second
 `dagu test --init workflows/release.yaml` exits with status 2 and writes
 nothing.
 
@@ -2821,7 +2861,7 @@ mocks:
 ```
 
 `dagu test --update workflows/release.test.yaml` then exits with status 0.
-The case's report ends with `expect updated`, and the command rewrites only
+The case's report ends with `Expect updated.`, and the command rewrites only
 the case's `expect`, to `status: failed` with `build: failed` and
 `deploy: aborted`.
 
@@ -2834,8 +2874,8 @@ steps:
 ```
 
 `dagu test workflows/smoke.test.yaml` exits with status 2. Stdout contains
-`INVALID workflows/smoke.test.yaml` and an error line that contains
-`rename`.
+`ERROR  workflows/smoke.test.yaml: test file is invalid` and an error line
+that contains `rename`.
 
 ### A Build DAG
 
@@ -2864,5 +2904,5 @@ cases:
 ```
 
 `dagu test workflows/compile.test.yaml` exits with status 2. Stdout contains
-`INVALID workflows/compile.test.yaml` and an error line that contains
-`Spec 033`.
+`ERROR  workflows/compile.test.yaml: test file is invalid` and an error
+line that contains `Spec 033`.

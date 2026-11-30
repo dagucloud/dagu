@@ -40,7 +40,7 @@ steps:
       provider: claude
       prompt: Review this repository.
 `)
-		assertContainsAll(t, validStderr(t, th, dagFile), dagFile+": warning: ", "working_dir", "review")
+		assertContainsAll(t, validStderr(t, th, dagFile), "WARN   "+dagFile+": ", "working_dir", "review")
 	})
 
 	t.Run("StateExpectedVersionExpression", func(t *testing.T) {
@@ -104,7 +104,7 @@ steps:
   - command: echo legacy
 `)
 
-		assertContainsAll(t, validStderr(t, th, dagFile), dagFile+": warning: ", "deprecated", "steps[0].command", "use run")
+		assert.Equal(t, "WARN   "+dagFile+`: Step "1": command is deprecated. Use run.`+"\n", validStderr(t, th, dagFile))
 	})
 
 	t.Run("ValueReferenceNotices", func(t *testing.T) {
@@ -136,7 +136,7 @@ steps:
 `)
 
 		assertContainsAll(t, validStderr(t, th, "--show-unresolved", dagFile),
-			dagFile+": ${context.paths.artifacts_dir}", "(reason: namespace_unavailable)")
+			"NOTE   "+dagFile+": ${context.paths.artifacts_dir}", "(reason: namespace_unavailable).")
 	})
 
 	t.Run("UnknownContextFieldIsReported", func(t *testing.T) {
@@ -147,7 +147,7 @@ steps:
 `)
 
 		assertContainsAll(t, validStderr(t, th, dagFile),
-			dagFile+": warning: ${context.paths.artifact_dir}", "(reason: unknown_context_field)")
+			"WARN   "+dagFile+": ${context.paths.artifact_dir}", "(reason: unknown_context_field).")
 	})
 
 	t.Run("ForeachReferenceOutsideItemScopeIsReported", func(t *testing.T) {
@@ -185,7 +185,8 @@ steps:
     run: echo ${steps.build.outputs.image}
 `)
 
-		assert.Equal(t, dagFile+": inferred build -> deploy (steps[1].run)\n", validStderr(t, th, dagFile))
+		assert.Empty(t, validStderr(t, th, dagFile))
+		assert.Equal(t, "NOTE   "+dagFile+": build -> deploy is inferred from steps[1].run.\n", validStderr(t, th, "-v", dagFile))
 	})
 
 	t.Run("StepOutputReferenceCycle", func(t *testing.T) {
@@ -386,20 +387,20 @@ func TestValidatePaths(t *testing.T) {
 			},
 			args:    []string{"."},
 			want:    []failure{{"a.yaml", nameError}, {"b/invalid.yml", nameError}},
-			summary: "3 DAGs: 1 valid, 2 invalid",
+			summary: "DAGs: 1 valid, 2 invalid",
 		},
 		{
 			name:    "AllValid",
 			files:   map[string]string{"a.yaml": validDAG, "b/c.yml": validDAG, "b/c.test.yml": testFile},
 			args:    []string{"."},
-			summary: "2 DAGs: 2 valid, 0 invalid",
+			summary: "DAGs: 2 valid",
 		},
 		{
 			name:    "Files",
 			files:   map[string]string{"z.yaml": namedDAG, "ok.yaml": validDAG, "a.yaml": namedDAG},
 			args:    []string{"z.yaml", "ok.yaml", "a.yaml"},
 			want:    []failure{{"a.yaml", nameError}, {"z.yaml", nameError}},
-			summary: "3 DAGs: 1 valid, 2 invalid",
+			summary: "DAGs: 1 valid, 2 invalid",
 		},
 		{
 			name:  "SelectedTwice",
@@ -426,13 +427,17 @@ func TestValidatePaths(t *testing.T) {
 			blocks := make([]string, 0, len(tc.want))
 			for _, f := range tc.want {
 				file := filepath.Join(dir, filepath.FromSlash(f.file))
-				blocks = append(blocks, "Error: Validation failed for "+file+"\n- "+f.line+"\n")
+				blocks = append(blocks, "ERROR  "+file+": "+f.line+"\n")
 			}
-			// A blank line separates each error block from the lines around it.
+			want := strings.Join(blocks, "")
+			// A blank line comes before the summary.
+			if tc.summary != "" && want != "" {
+				want += "\n"
+			}
 			if tc.summary != "" {
-				blocks = append(blocks, tc.summary+"\n")
+				want += tc.summary + "\n"
 			}
-			assert.Equal(t, strings.Join(blocks, "\n"), stderr)
+			assert.Equal(t, want, stderr)
 			if len(tc.want) == 0 {
 				require.NoError(t, err)
 			} else {
@@ -518,7 +523,7 @@ func TestValidateLinkedDirectory(t *testing.T) {
 		}
 	}
 	failed := func(file string) string {
-		return "Error: Validation failed for " + file + "\n- entrypoint document must not define name\n"
+		return "ERROR  " + file + ": entrypoint document must not define name\n"
 	}
 
 	stderr, err := runValidateCommand(t, th, linked)
@@ -564,7 +569,7 @@ func TestValidateDiscoveredDAGs(t *testing.T) {
 				return
 			}
 			require.Error(t, err)
-			assert.True(t, strings.HasPrefix(stderr, "Error: Validation failed for "+deployment+"\n"), stderr)
+			assert.True(t, strings.HasPrefix(stderr, "ERROR  "+deployment+": "), stderr)
 		})
 	}
 }
@@ -585,9 +590,8 @@ func TestValidateCalledChildDAGs(t *testing.T) {
 
 	stderr, err := runValidateCommand(t, th, dir)
 	require.Error(t, err)
-	assert.Equal(t, "Error: Validation failed for "+child+
-		"\n- field 'depends': step load depends on non-existent step transform (value: transform)\n"+
-		"\n2 DAGs: 1 valid, 1 invalid\n", stderr)
+	assert.Equal(t, "ERROR  "+child+": field 'depends': step load depends on non-existent step transform (value: transform)\n"+
+		"\nDAGs: 1 valid, 1 invalid\n", stderr)
 
 	stderr, err = runValidateCommand(t, th, parent)
 	require.NoError(t, err)
@@ -597,9 +601,8 @@ func TestValidateCalledChildDAGs(t *testing.T) {
 	// directory, whose children are validated.
 	stderr, err = runValidateCommand(t, th, parent, dir)
 	require.Error(t, err)
-	assert.Equal(t, "Error: Validation failed for "+child+
-		"\n- field 'depends': step load depends on non-existent step transform (value: transform)\n"+
-		"\n2 DAGs: 1 valid, 1 invalid\n", stderr)
+	assert.Equal(t, "ERROR  "+child+": field 'depends': step load depends on non-existent step transform (value: transform)\n"+
+		"\nDAGs: 1 valid, 1 invalid\n", stderr)
 
 	require.NoError(t, os.Chmod(child, 0))
 	t.Cleanup(func() { _ = os.Chmod(child, 0o600) })
@@ -608,7 +611,7 @@ func TestValidateCalledChildDAGs(t *testing.T) {
 	}
 	stderr, err = runValidateCommand(t, th, dir)
 	require.Error(t, err)
-	assert.True(t, strings.HasPrefix(stderr, "Error: Validation failed for "+parent+"\n- step run_etl: child DAG etl/daily: "), stderr)
+	assert.True(t, strings.HasPrefix(stderr, "ERROR  "+parent+": step run_etl: child DAG etl/daily: "), stderr)
 }
 
 // A child DAG file that a document of the selected file calls is validated
@@ -626,9 +629,8 @@ func TestValidateChildOfLocalDAG(t *testing.T) {
 
 	stderr, err := runValidateCommand(t, th, dir)
 	require.Error(t, err)
-	assert.Equal(t, "Error: Validation failed for "+child+
-		"\n- field 'depends': step load depends on non-existent step transform (value: transform)\n"+
-		"\n2 DAGs: 1 valid, 1 invalid\n", stderr)
+	assert.Equal(t, "ERROR  "+child+": field 'depends': step load depends on non-existent step transform (value: transform)\n"+
+		"\nDAGs: 1 valid, 1 invalid\n", stderr)
 }
 
 // A directory that discovery cannot read fails the selection, so a DAG in
@@ -667,9 +669,10 @@ func TestValidateDiscoveryErrors(t *testing.T) {
 // recursiveDiscovery turns dag_discovery.recursive on.
 var recursiveDiscovery = test.WithConfigMutator(func(cfg *config.Config) { cfg.DAGDiscovery.Recursive = true })
 
-// The warnings and notices of a valid file are plain lines on stderr that
-// start with the file: a warning with "warning: ", and a value-reference
-// notice ends with its reason. --quiet leaves them out.
+// The warnings and notes of a valid file are lines on stderr with the file:
+// a WARN line for a warning, and a NOTE line for a runtime-only reference
+// with --show-unresolved, and for an inferred dependency with -v. A
+// value-reference line ends with its reason. --quiet leaves them out.
 func TestValidateNotices(t *testing.T) {
 	th := test.SetupCommand(t)
 
@@ -684,28 +687,27 @@ steps:
   - id: archive
     run: cp report.csv "${context.paths.artifacts_dir}/"
 `)
-	// notice matches a value-reference notice, whose message the value
+	// reference matches a value-reference line, whose message the value
 	// package owns.
-	notice := func(start, reason string) string {
-		return "^" + regexp.QuoteMeta(dagFile+": "+start) + ".* " + regexp.QuoteMeta("(reason: "+reason+")") + "$"
+	reference := func(label, start, reason string) string {
+		return "^" + regexp.QuoteMeta(label+dagFile+": "+start) + ".* " + regexp.QuoteMeta("(reason: "+reason+").") + "$"
 	}
 
-	lines := strings.Split(strings.TrimSuffix(validStderr(t, th, "--show-unresolved", dagFile), "\n"), "\n")
+	lines := strings.Split(strings.TrimSuffix(validStderr(t, th, "--show-unresolved", "-v", dagFile), "\n"), "\n")
 	require.Len(t, lines, 4)
-	assert.Equal(t, dagFile+": warning: Deprecated DAG syntax: steps[0].command is deprecated; use run", lines[0])
-	assert.Regexp(t, notice("warning: ${context.paths.artifact_dir} was left unchanged", "unknown_context_field"), lines[1])
-	assert.Regexp(t, notice("${context.paths.artifacts_dir} was left unchanged", "namespace_unavailable"), lines[2])
-	assert.Equal(t, dagFile+": inferred build -> check (steps[1].run)", lines[3])
+	assert.Equal(t, "WARN   "+dagFile+`: Step "build": command is deprecated. Use run.`, lines[0])
+	assert.Regexp(t, reference("WARN   ", "${context.paths.artifact_dir} was left unchanged", "unknown_context_field"), lines[1])
+	assert.Regexp(t, reference("NOTE   ", "${context.paths.artifacts_dir} was left unchanged", "namespace_unavailable"), lines[2])
+	assert.Equal(t, "NOTE   "+dagFile+": build -> check is inferred from steps[1].run.", lines[3])
 
-	assert.Empty(t, validStderr(t, th, "--quiet", "--show-unresolved", dagFile))
+	assert.Len(t, strings.Split(strings.TrimSuffix(validStderr(t, th, dagFile), "\n"), "\n"), 2)
+	assert.Empty(t, validStderr(t, th, "--quiet", "--show-unresolved", "-v", dagFile))
 }
 
-// With color forced, the error of an invalid file has a bold red "Error:",
-// a bold file, and red error lines, a warning has a bold yellow label, a
-// notice is dim, and each count of the summary is bold and colored unless it
-// is zero. A blank line separates the error block from the lines after it.
-// NO_COLOR turns color off over FORCE_COLOR. The test sets environment
-// variables, so it does not run in parallel.
+// With color forced, ERROR is bold red, WARN bold yellow, and a NOTE line
+// dim, and each count of the summary is bold and colored. Only the labels
+// and counts are colored. NO_COLOR turns color off over FORCE_COLOR. The
+// test sets environment variables, so it does not run in parallel.
 func TestValidateColor(t *testing.T) {
 	th := test.SetupCommand(t)
 
@@ -723,47 +725,40 @@ steps:
 		t.Setenv("NO_COLOR", noColor)
 		t.Setenv("FORCE_COLOR", "1")
 		t.Setenv("TERM", "")
-		stderr, err := runValidateCommand(t, th, invalid, valid)
+		stderr, err := runValidateCommand(t, th, "-v", invalid, valid)
 		require.Error(t, err)
 		return stderr
 	}
 
-	assert.Equal(t, "\x1b[1;31mError:\x1b[0m Validation failed for \x1b[1m"+invalid+"\x1b[0m\n"+
-		"\x1b[31m- entrypoint document must not define name\x1b[0m\n"+
+	assert.Equal(t, "\x1b[1;31mERROR\x1b[0m  "+invalid+": entrypoint document must not define name\n"+
+		"\x1b[1;33mWARN\x1b[0m   "+valid+`: Step "build": command is deprecated. Use run.`+"\n"+
+		"\x1b[2mNOTE   "+valid+": build -> deploy is inferred from steps[1].run.\x1b[0m\n"+
 		"\n"+
-		valid+": \x1b[1;33mwarning:\x1b[0m Deprecated DAG syntax: steps[0].command is deprecated; use run\n"+
-		"\x1b[2m"+valid+": inferred build -> deploy (steps[1].run)\x1b[0m\n"+
-		"\x1b[1m2\x1b[0m DAGs: \x1b[1;32m1\x1b[0m valid, \x1b[1;31m1\x1b[0m invalid, \x1b[1;33m1\x1b[0m warning\n", run(""))
-	assert.Equal(t, "Error: Validation failed for "+invalid+"\n"+
-		"- entrypoint document must not define name\n"+
+		"DAGs: \x1b[1;32m1\x1b[0m valid, \x1b[1;31m1\x1b[0m invalid, \x1b[1;33m1\x1b[0m with warnings\n", run(""))
+	assert.Equal(t, "ERROR  "+invalid+": entrypoint document must not define name\n"+
+		"WARN   "+valid+`: Step "build": command is deprecated. Use run.`+"\n"+
+		"NOTE   "+valid+": build -> deploy is inferred from steps[1].run.\n"+
 		"\n"+
-		valid+": warning: Deprecated DAG syntax: steps[0].command is deprecated; use run\n"+
-		valid+": inferred build -> deploy (steps[1].run)\n"+
-		"2 DAGs: 1 valid, 1 invalid, 1 warning\n", run("1"))
+		"DAGs: 1 valid, 1 invalid, 1 with warnings\n", run("1"))
 }
 
-// An error that spans lines keeps every line under its "- " line, indented
-// by two spaces, with no blank line inside it. --quiet leaves out the
-// summary along with the warnings, and keeps the errors.
-func TestValidateErrorLayout(t *testing.T) {
+// Each unknown field of a file is an ERROR line of its own. --quiet leaves
+// out the warnings and the summary, and keeps the errors.
+func TestValidateUnknownFields(t *testing.T) {
 	th := test.SetupCommand(t)
 
-	typo := th.CreateDAGFile(t, "typo.yaml", "steps:\n  - run: echo ok\n    typo: true\n")
 	legacy := th.CreateDAGFile(t, "legacy.yaml", "steps:\n  - command: echo legacy\n")
+	typo := th.CreateDAGFile(t, "typo.yaml", "steps:\n  - id: backup\n    run: ./backup.sh\n    depnds: [x]\n    zzzz: 1\n")
+	errorLines := "ERROR  " + typo + `: Step "backup": unknown field "depnds". Did you mean "depends"?` + "\n" +
+		"ERROR  " + typo + `: Step "backup": unknown field "zzzz".` + "\n"
 
 	stderr, err := runValidateCommand(t, th, typo)
 	require.Error(t, err)
-	lines := strings.Split(strings.TrimSuffix(stderr, "\n"), "\n")
-	require.Greater(t, len(lines), 2, stderr)
-	assert.Equal(t, "Error: Validation failed for "+typo, lines[0])
-	assert.True(t, strings.HasPrefix(lines[1], "- "), stderr)
-	for _, line := range lines[2:] {
-		assert.Regexp(t, `^  \S`, line, stderr)
-	}
+	assert.Equal(t, errorLines, stderr)
 
 	stderr, err = runValidateCommand(t, th, "--quiet", legacy, typo)
 	require.Error(t, err)
-	assert.Equal(t, strings.Join(lines, "\n")+"\n", stderr)
+	assert.Equal(t, errorLines, stderr)
 }
 
 // validStderr runs dagu validate with args, which must pass, and returns

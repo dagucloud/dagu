@@ -24,82 +24,82 @@ func TestLoadFileInvalid(t *testing.T) {
 		{
 			file: "unknown.test.yaml",
 			want: []string{
-				"schedule: is not a field of a test file",
-				"mocks.check.retries: is not a field of a test file",
-				"mocks.check.review.comment: is not a field of a test file",
-				"mocks.other.results[0].precondition: is not a field of a test file",
-				"cases[0].timeout: is not a field of a test file",
-				"cases[0].expect.duration: is not a field of a test file",
-				"cases[0].expect.steps.check.exit_code: is not a field of a test file",
-				"cases[0].expect.steps.check.stdout.equals: is not a field of a test file",
-				"cases[0].expect.notifications[0].subject: is not a field of a test file",
+				"Unknown field schedule.",
+				"Unknown field mocks.check.retries.",
+				"Unknown field mocks.check.review.comment.",
+				"Unknown field mocks.other.results[0].precondition.",
+				"Unknown field cases[0].timeout.",
+				"Unknown field cases[0].expect.duration.",
+				"Unknown field cases[0].expect.steps.check.exit_code.",
+				"Unknown field cases[0].expect.steps.check.stdout.equals.",
+				"Unknown field cases[0].expect.notifications[0].subject.",
 			},
 		},
 		{
 			file: "types.test.yaml",
 			want: []string{
-				"params.list: must be a scalar",
-				"params.count: is not a valid !!int",
-				"env: must be a map",
-				"real: must be a list",
-				"mocks.check.exit_code: must be an integer",
-				"mocks.check.stdout: must be a string",
-				"mocks.check.results: must be a list",
-				"mocks.check.review: must be a map",
-				"cases[0]: must be a map",
-				"cases[1].scheduled_at: is not a valid !!timestamp",
-				"cases[1].expect.attempts: must be an integer",
-				"cases[1].expect.steps.check: must be a status token or a map",
+				"Field params.list must be a scalar.",
+				"Field params.count is not a valid !!int.",
+				"Field env must be a map.",
+				"Field real must be a list.",
+				"Field mocks.check.exit_code must be an integer.",
+				"Field mocks.check.stdout must be a string.",
+				"Field mocks.check.results must be a list.",
+				"Field mocks.check.review must be a map.",
+				"Field cases[0] must be a map.",
+				"Field cases[1].scheduled_at is not a valid !!timestamp.",
+				"Field cases[1].expect.attempts must be an integer.",
+				"Field cases[1].expect.steps.check must be a status token or a map.",
 			},
 		},
-		{file: "no_cases.test.yaml", want: []string{"cases: is required"}},
-		{file: "empty_cases.test.yaml", want: []string{"cases: must list at least one case"}},
+		{file: "no_cases.test.yaml", want: []string{"Field cases is required."}},
+		{file: "empty_cases.test.yaml", want: []string{"Field cases must list at least one case."}},
 		{
 			file: "case_fields.test.yaml",
 			want: []string{
-				"cases[0].name: is required and must not be empty",
-				"cases[2].expect: is required",
-				`cases[2].name: "twice" names another case of the file`,
-				"cases[3].name: is required and must not be empty",
+				"Field cases[0].name is required and must not be empty.",
+				"Field cases[2].expect is required.",
+				`Field cases[2].name repeats the case name "twice".`,
+				"Field cases[3].name is required and must not be empty.",
 			},
 		},
 		{
 			file: "duplicate.test.yaml",
 			want: []string{
-				"mocks.check: appears more than once",
-				"mocks.twice.<<: appears more than once; merge a list of maps instead",
+				"Field mocks.check appears more than once.",
+				"Field mocks.twice.<< appears more than once; merge a list of maps instead.",
 			},
 		},
 		{
 			file: "smoke.test.yaml",
-			want: []string{"reads as a DAG, with steps and no cases, but Dagu treats it as a test file and does not run it as a DAG; rename it, for example to smoke-test.yaml"},
+			want: []string{"The file reads as a DAG, with steps and no cases, but Dagu treats it as a test file and does not run it as a DAG; rename it, for example to smoke-test.yaml."},
 		},
 		{
 			file: "subdag.test.yaml",
-			want: []string{"reads as a DAG, with steps and no cases, but Dagu treats it as a test file and does not run it as a DAG; rename it, for example to subdag-test.yaml"},
+			want: []string{"The file reads as a DAG, with steps and no cases, but Dagu treats it as a test file and does not run it as a DAG; rename it, for example to subdag-test.yaml."},
 		},
 		{
 			file: "merged.test.yaml",
-			want: []string{"reads as a DAG, with steps and no cases, but Dagu treats it as a test file and does not run it as a DAG; rename it, for example to merged-test.yaml"},
+			want: []string{"The file reads as a DAG, with steps and no cases, but Dagu treats it as a test file and does not run it as a DAG; rename it, for example to merged-test.yaml."},
 		},
-		{file: "list.test.yaml", want: []string{"the top level must be a map"}},
-		{file: "syntax.test.yaml", want: []string{"not valid YAML: yaml: line 1: did not find expected node content"}},
-		{file: "two_docs.test.yaml", want: []string{"holds more than one YAML document"}},
-		{file: "alias_loop.test.yaml", want: []string{`not valid YAML: anchor "loop" holds an alias of itself`}},
-		{file: "alias_bomb.test.yaml", want: []string{"not valid YAML: its aliases expand it too far"}},
+		{file: "list.test.yaml", want: []string{"The top level of the test file must be a map."}},
+		{file: "syntax.test.yaml", want: []string{"The test file is not valid YAML: yaml: line 1: did not find expected node content"}},
+		{file: "two_docs.test.yaml", want: []string{"The test file holds more than one YAML document."}},
+		{file: "alias_loop.test.yaml", want: []string{`The test file is not valid YAML: anchor "loop" holds an alias of itself`}},
+		{file: "alias_bomb.test.yaml", want: []string{"The test file is not valid YAML: its aliases expand it too far"}},
 		{
 			file: "orphan.test.yaml",
-			want: []string{"no DAG file " + testFilePath("invalid/orphan.yaml") + " or " + testFilePath("invalid/orphan.yml") + " beside the test file; set dag"},
+			want: []string{"No DAG file " + testFilePath("invalid/orphan.yaml") + " or " + testFilePath("invalid/orphan.yml") + " is beside the test file; set dag."},
 		},
-		{file: "names_test_file.test.yaml", want: []string{"dag: names a test file, not a DAG"}},
-		{file: "missing_dag.test.yaml", want: []string{"dag: DAG file " + testFilePath("invalid/nowhere.yaml") + " does not exist"}},
+		{file: "names_test_file.test.yaml", want: []string{"Field dag names a test file, not a DAG."}},
+		{file: "missing_dag.test.yaml", want: []string{"Field dag names DAG file " + testFilePath("invalid/nowhere.yaml") + ", which does not exist."}},
 		{
 			file: "broken.test.yaml",
-			want: []string{"the DAG fails to load: failed to process document 0: failed to build DAG: field 'depends': step a depends on non-existent step missing (value: missing)"},
+			want: []string{"The tested DAG does not load: field 'depends': step a depends on non-existent step missing (value: missing)"},
 		},
 		{
 			file: "compile.test.yaml",
-			want: []string{"the DAG is a type: build DAG, whose path outputs a test cannot mock (Spec 033)"},
+			want: []string{"The tested DAG is a type: build DAG, whose path outputs a test cannot mock (Spec 033)."},
 		},
 	}
 
@@ -126,7 +126,7 @@ func TestLoadDAG(t *testing.T) {
 
 	_, findings := dagtest.LoadDAG(context.Background(), testFilePath("invalid/broken.yaml"))
 	require.Len(t, findings, 1)
-	assert.Equal(t, "the DAG fails to load: failed to process document 0: failed to build DAG: field 'depends': step a depends on non-existent step missing (value: missing)", findings[0].String())
+	assert.Equal(t, "field 'depends': step a depends on non-existent step missing (value: missing)", findings[0].String())
 
 	dag, findings := dagtest.LoadDAG(context.Background(), testFilePath("invalid/compile.yaml"))
 	require.Empty(t, findings)
@@ -163,86 +163,86 @@ func TestLoadFileCaseErrors(t *testing.T) {
 	want := map[string][]string{
 		"valid": nil,
 		"unknown keys": {
-			"mocks.deplooy: names no step or handler of the DAG",
-			"mocks.handler_on.success: names no step or handler of the DAG",
-			"mocks.onFailure: names no step or handler of the DAG",
+			"Field mocks.deplooy names no step or handler of the DAG.",
+			"Field mocks.handler_on.success names no step or handler of the DAG.",
+			"Field mocks.onFailure names no step or handler of the DAG.",
 		},
-		"one step twice": {"mocks.build image: names the same step as mocks.build"},
+		"one step twice": {"Field mocks.build image names the same step as mocks.build."},
 		"inline fields and results": {
-			"mocks.child.results: must hold at least one result",
-			"mocks.untitled: sets results together with inline result fields",
+			"Field mocks.child.results must hold at least one result.",
+			"Field mocks.untitled sets results together with inline result fields.",
 		},
-		"missing outputs": {"mocks.build.outputs: leaves out declared outputs image_tag, manifest"},
+		"missing outputs": {"Field mocks.build.outputs leaves out declared outputs image_tag, manifest."},
 		"wrong outputs": {
-			"mocks.build.outputs.extra: is not an output the step declares",
-			"mocks.build.outputs.image_tag: must be a string, as the step declares it with type string",
+			"Field mocks.build.outputs.extra is not an output the step declares.",
+			"Field mocks.build.outputs.image_tag must be a string, as the step declares it with type string.",
 		},
 		"outputs per result": {
-			"mocks.build.results[0].outputs.image_tag: must be a string, as the step declares it with type string",
-			"mocks.build.results[1].outputs: leaves out declared outputs manifest",
+			"Field mocks.build.results[0].outputs.image_tag must be a string, as the step declares it with type string.",
+			"Field mocks.build.results[1].outputs leaves out declared outputs manifest.",
 		},
 		"outputs without id": {
-			"mocks.untitled.outputs: the step has no id, so no reference can read its outputs; give the step an id",
+			"Field mocks.untitled.outputs is set, but the step has no id, so no reference can read its outputs; give the step an id.",
 		},
-		"runtime outputs": {"mocks.child.outputs.bad-name: is not a valid output name"},
+		"runtime outputs": {"Field mocks.child.outputs.bad-name is not a valid output name."},
 		// Field errors come first, sorted by label, then the unhandled
 		// sources of the fail-closed rule.
 		"real steps": {
-			"mocks.build: sets a result field on a step that runs for real; set only precondition and review",
-			`real[0]: "fanout" is a foreach step, which cannot run for real; mock it`,
-			`real[2]: "deplooy" names no step or handler of the DAG`,
-			`real[4]: "gate" names the same step as real[3]`,
-			"secret API_TOKEN: a real step may read it; give it a value under secrets",
-			"step fanout, body step one: command has side effects; mock the whole foreach step",
+			"Field mocks.build sets a result field on a step that runs for real; set only precondition and review.",
+			`Field real[0] names "fanout", a foreach step, which cannot run for real; mock it.`,
+			`Field real[2] names "deplooy", which is no step or handler of the DAG.`,
+			`Field real[4] names "gate", the same step as real[3].`,
+			"Secret \"API_TOKEN\" needs a test value because a step runs for real.",
+			"Body step \"one\" of step \"fanout\" runs a command, so step \"fanout\" needs a mock.",
 		},
 		"human task result": {
-			"mocks.sign_off: sets a result field on a human.task step, which has no action to replace",
+			"Field mocks.sign_off sets a result field on a human.task step, which has no action to replace.",
 		},
 		"fields without a source": {
-			"mocks.route.precondition: the step has no precondition that runs a command",
-			"mocks.route.results[0].condition: the step has no repeat condition that runs a command",
-			"mocks.route.review: the step does not wait for a person",
+			"Field mocks.route.precondition is set, but the step has no precondition that runs a command.",
+			"Field mocks.route.results[0].condition is set, but the step has no repeat condition that runs a command.",
+			"Field mocks.route.review is set, but the step does not wait for a person.",
 		},
 		"bad values": {
-			`mocks.gate.precondition: "maybe" must be met or not_met`,
-			`mocks.poll.results[0].condition: "sometimes" must be met or not_met`,
-			`mocks.ship.review.decision: "later" must be approve or reject`,
-			"precondition: the DAG has no precondition that runs a command",
-			`trigger: "subdag" is not a trigger type a case can set; use manual, scheduler, webhook, retry, catchup, restart, backfill, or file`,
+			`Field mocks.gate.precondition must be met or not_met, not "maybe".`,
+			`Field mocks.poll.results[0].condition must be met or not_met, not "sometimes".`,
+			`Field mocks.ship.review.decision must be approve or reject, not "later".`,
+			"Field precondition is set, but the DAG has no precondition that runs a command.",
+			`Trigger "subdag" is not a type a case can set; use manual, scheduler, webhook, retry, catchup, restart, backfill, or file.`,
 		},
 		"review values": {
-			"mocks.ship.review.values: leaves out required inputs ticket",
-			"mocks.ship.review.values.links: must be a scalar",
-			"mocks.sign_off.review.decision: a human.task cannot be rejected; approve it with values",
+			"Field mocks.ship.review.values leaves out required inputs ticket.",
+			"Field mocks.ship.review.values.links must be a scalar.",
+			"Field mocks.sign_off.review.decision rejects a human.task, which cannot be rejected; approve it with values.",
 		},
 		"default mock outputs": {
-			"default_mock.results[0].outputs: the default mock sets no outputs; mock the step under mocks to set them",
+			"Field default_mock.results[0].outputs is set, but the default mock sets no outputs; mock the step under mocks to set them.",
 		},
 		"bad expect": {
-			"expect.attempts: must not be negative",
-			`expect.notifications[0].kind: "mail" must be one of mail_on.failure, mail_on.success, mail_on.wait, mail_on_error`,
-			"expect.notifications[1].step: is valid only with kind mail_on_error",
-			`expect.notifications[2].step: "nope" names no step or handler of the DAG`,
-			`expect.status: "done" must be one of succeeded, failed, aborted, partially_succeeded, rejected`,
-			"expect.steps.build image: names the same step as expect.steps.build",
-			"expect.steps.build.outputs.nope: is not an output the step declares",
-			`expect.steps.build.status: "skippedd" must be one of succeeded, failed, aborted, partially_succeeded, rejected, skipped, not_started`,
-			"expect.steps.deplooy: names no step or handler of the DAG",
-			"expect.steps.gate: holds no assertion",
-			"expect.steps.route.attempts: must not be negative",
-			"expect.steps.route.stdout.matches: is not a valid RE2 expression: error parsing regexp: missing closing ): `(`",
+			"Field expect.attempts must not be negative.",
+			`Field expect.notifications[0].kind must be one of mail_on.failure, mail_on.success, mail_on.wait, mail_on_error, not "mail".`,
+			"Field expect.notifications[1].step is valid only with kind mail_on_error.",
+			`Field expect.notifications[2].step names "nope", which is no step or handler of the DAG.`,
+			`Field expect.status must be one of succeeded, failed, aborted, partially_succeeded, rejected, not "done".`,
+			"Field expect.steps.build image names the same step as expect.steps.build.",
+			"Field expect.steps.build.outputs.nope is not an output the step declares.",
+			`Field expect.steps.build.status must be one of succeeded, failed, aborted, partially_succeeded, rejected, skipped, not_started, not "skippedd".`,
+			"Field expect.steps.deplooy names no step or handler of the DAG.",
+			"Field expect.steps.gate holds no assertion.",
+			"Field expect.steps.route.attempts must not be negative.",
+			"Field expect.steps.route.stdout.matches is not a valid RE2 expression: error parsing regexp: missing closing ): `(`.",
 		},
-		"empty expect": {"expect: holds no assertion"},
+		"empty expect": {"Field expect holds no assertion."},
 		"bad called_with": {
-			"expect.steps.build.called_with.with: the step runs a command, which takes no with; assert run",
-			"expect.steps.child.called_with.env: holds no assertion",
-			"expect.steps.child.called_with.with: holds no assertion",
-			"expect.steps.fanout.called_with: a foreach step calls only its body steps, which have no step key",
-			"expect.steps.gate.called_with.run: must set contains, matches, or both",
-			"expect.steps.poll.called_with.run.matches: is not a valid RE2 expression: error parsing regexp: missing closing ): `(`",
-			"expect.steps.route.called_with.run: the step runs action router.route, which takes no run; assert with",
-			"expect.steps.ship.called_with: holds no assertion",
-			"expect.steps.sign_off.called_with: a human.task step has no action to call",
+			"Field expect.steps.build.called_with.with is set, but the step runs a command, which takes no with; assert run.",
+			"Field expect.steps.child.called_with.env holds no assertion.",
+			"Field expect.steps.child.called_with.with holds no assertion.",
+			"Field expect.steps.fanout.called_with asserts a call on a foreach step, which calls only its body steps, and they have no step key.",
+			"Field expect.steps.gate.called_with.run must set contains, matches, or both.",
+			"Field expect.steps.poll.called_with.run.matches is not a valid RE2 expression: error parsing regexp: missing closing ): `(`.",
+			"Field expect.steps.route.called_with.run is set, but the step runs action router.route, which takes no run; assert with.",
+			"Field expect.steps.ship.called_with holds no assertion.",
+			"Field expect.steps.sign_off.called_with asserts a call on a human.task step, which has no action to call.",
 		},
 	}
 
@@ -266,7 +266,7 @@ func TestLoadFileRunsNoEval(t *testing.T) {
 
 	c := loadCase(t, "selector.test.yaml", "the eval waits for a test value")
 	assert.NoFileExists(t, marker)
-	assert.Equal(t, []string{"param region: eval runs a command; give it a value under params"}, findingStrings(c.Errors))
+	assert.Equal(t, []string{"Param \"region\" is computed by a command."}, findingStrings(c.Errors))
 }
 
 // A secrets key is checked against the DAG in every case of the file.
@@ -274,7 +274,7 @@ func TestLoadFileUnknownSecret(t *testing.T) {
 	t.Parallel()
 
 	c := loadCase(t, "secrets.test.yaml", "a secrets key names no secret")
-	assert.Equal(t, []string{"secrets.NOPE: names no DAG secret or SSH credential ref"}, findingStrings(c.Errors))
+	assert.Equal(t, []string{"Field secrets.NOPE names no DAG secret or SSH credential ref."}, findingStrings(c.Errors))
 }
 
 func TestLoadFileMerge(t *testing.T) {
@@ -366,9 +366,9 @@ func TestLoadFileDefaultMock(t *testing.T) {
 	// unhandled.
 	empty := file.Cases[1]
 	assert.Equal(t, []string{
-		"step tick: repeat policy has no limit; mock it with a result or list it under real",
-		"step gate: precondition runs a command; set precondition in its mock or list it under real",
-		"step ship: approval waits for required values; set review in its mock",
+		"Step \"tick\" repeats without a limit but has no mock.",
+		"Step \"gate\" has a precondition that runs a command.",
+		"Step \"ship\" waits for values the test does not give.",
 	}, findingStrings(empty.Errors))
 	assert.Equal(t, map[string]dagtest.Script{
 		"build": {DefaultMock: true, ReplacesAction: true, Results: []dagtest.Result{{Outputs: emptyOutputs}}},

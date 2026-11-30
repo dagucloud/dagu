@@ -36,7 +36,7 @@ func checkInitArgs(opts testOptions, args []string) error {
 
 // initUnfinished ends the report of a written case whose run did not
 // finish, since no run observed its expect.
-const initUnfinished = "the run did not finish, so the written expect is status: succeeded, not the run's result"
+const initUnfinished = "The run did not finish, so the written expect is status: succeeded, not the run's result."
 
 // factsOfRun checks a case's run against the run's own facts, which pass
 // once the run finishes.
@@ -73,14 +73,14 @@ func runTestInit(ctx *Context, dagPath string, opts testOptions) error {
 	}
 	result.file = testReportPath(abs)
 	out := ctx.Command.OutOrStdout()
-	report := &testReport{out: out, color: paletteFor(out)}
+	report := &testReport{out: out, color: paletteFor(out), verbose: opts.verbose}
 	report.printf("%s\n", result.file)
 	if result.result() == resultPass {
 		return nil
 	}
 	report.writeCase(result)
 	if result.result() == resultFail {
-		report.printf("  %s\n", initUnfinished)
+		report.writeDetail(stylePlain, initUnfinished)
 	}
 	// The report already names why the written case does not pass.
 	ctx.Command.SilenceErrors = true
