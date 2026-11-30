@@ -55,8 +55,9 @@ This spec does not define:
 
 A workflow author tests how a DAG behaves through the same runner as
 `dagu start`, without editing the DAG and without running anything with side
-effects that the test does not name. A missing mock makes the case invalid
-instead of reaching a real system.
+effects that the test does not name. A step that the test does not name
+takes the default mock instead of reaching a real system, and a source that
+the default mock cannot handle makes the case invalid.
 
 ## Related Specs
 
@@ -93,7 +94,8 @@ A mock is the value of a step key under `mocks`, or the default mock where
 it applies.
 
 The default mock is the case's `default_mock`, or the file's when the case
-sets none. See [The Default Mock](#the-default-mock).
+sets none, or `{}` when neither sets one. See
+[The Default Mock](#the-default-mock).
 
 An execution is one run of a step's action: the first attempt, a retry, or a
 repeat iteration.
@@ -246,7 +248,7 @@ A test file is never a DAG:
 | `env` | map | no | DAG-level `env` entries for every case |
 | `secrets` | map | no | Values for DAG `secrets` entries, by `name`, and for SSH credential refs. Needed only in a case with a real step. See [Secrets](#secrets) |
 | `mocks` | map | no | Mocks for every case, by step key |
-| `default_mock` | map | no | A mock for every step and handler that needs one and that `mocks` and `real` do not name. See [The Default Mock](#the-default-mock) |
+| `default_mock` | map | no | A mock for every step and handler that needs one and that `mocks` and `real` do not name. Defaults to `{}`. See [The Default Mock](#the-default-mock) |
 | `real` | list | no | Step keys of the steps that run their real action in every case |
 | `cases` | list | yes | The cases. It must not be empty |
 
@@ -480,14 +482,15 @@ A mock under `mocks` makes the case invalid when:
 
 #### The Default Mock
 
-`default_mock` is a mock with the fields of a mock. It counts as the mock of
-every step and handler that needs handling under
-[the fail-closed rule](#the-fail-closed-rule) and that `mocks` and `real` do
-not name. It never runs anything real, so a test keeps the guarantee of the
-rule without a line per step:
+The default mock counts as the mock of every step and handler that needs
+handling under [the fail-closed rule](#the-fail-closed-rule) and that
+`mocks` and `real` do not name. It is `{}` unless the case or the test file
+sets `default_mock`, a mock with the fields of a mock. It never runs anything
+real, so a step with side effects that a test does not name succeeds without
+running its action, and a test keeps the guarantee of the rule without a
+line per step:
 
 ```yaml
-default_mock: {}
 mocks:
   build:
     exit_code: 1
@@ -498,8 +501,14 @@ cases:
         deploy: aborted
 ```
 
+`deploy` takes the default mock `{}`. A `default_mock` with other fields,
+such as `exit_code: 1`, replaces `{}`.
+
 Rules:
 
+- When neither the case nor the test file sets `default_mock`, the case
+  behaves as if the file had `default_mock: {}`. Writing `default_mock: {}`
+  changes nothing.
 - A step or handler needs handling when it has a source of the fail-closed
   table on it. The default mock applies to such a step or handler, including
   a handler that the base config adds.
@@ -530,8 +539,9 @@ Rules:
 - Each step it applies to counts its own executions through its `results`.
 - A `default_mock` that sets `outputs`, inline or in a result, makes the case
   invalid. See [Named Outputs](#named-outputs) for what its results publish.
-- The report lists every step and handler it applied to, so an author sees
-  which steps the test never scripted.
+- The report lists every step and handler it applied to, whether or not
+  `default_mock` is written, so an author sees which steps the test never
+  scripted.
 
 ### Side-Effect-Free Actions
 
@@ -568,7 +578,7 @@ source in this table that the case does not handle as the table says:
 
 | Source | Handled by |
 | --- | --- |
-| A step action that is not side-effect free | A mock that replaces the action, including `{}` and the default mock, or the step in `real` |
+| A step action that is not side-effect free | A mock that replaces the action, including `{}` and the default mock, or the step in `real`. The default mock replaces it when `mocks` and `real` do not name the step |
 | A step precondition with a command check or a substituting `eval` (Spec 023) | `precondition` in the step's mock, or the step in `real` |
 | A command-check `repeat_policy.condition` (Spec 075) | `condition` in every result of the step's mock, or the step in `real` |
 | An object-form `output` entry with `from: file`, on a step whose action is not replaced | A mock that replaces the action, including the default mock, or the step in `real` |
@@ -592,7 +602,9 @@ Rules:
 - An `eval` that is not substituting runs no command. It evaluates as in a
   real run and needs nothing from the test.
 - The default mock counts as the mock of every step and handler it applies
-  to. See [The Default Mock](#the-default-mock).
+  to. It is `{}` unless the test sets `default_mock`, so a step action that
+  is not side-effect free, and a `foreach` body step, never need a line in
+  the test. See [The Default Mock](#the-default-mock).
 - No person answers in a test. A wait that needs no values is approved
   automatically, and a wait that needs values takes `review`, even when the
   step's action is real. See
@@ -632,14 +644,15 @@ Rules:
 ```text
 INVALID workflows/release.test.yaml: a failed build stops the deploy
   param build_date: eval runs a command; give it a value under params
-  step deploy: action ssh.run has side effects; mock it or list it under real
-  handler_on.failure: action mail.send has side effects; mock it or list it under real
+  precondition: command check or substituting eval runs a command; set precondition in the case
+  step deploy: precondition runs a command; set precondition in its mock or list it under real
   fix, ready to paste:
     params:
       build_date: ""
+    precondition: met
     mocks:
-      deploy: {}
-      handler_on.failure: {}
+      deploy:
+        precondition: met
 ```
 
 A test cannot reach a real system by forgetting a mock. Running a real action
@@ -661,14 +674,18 @@ Rules:
 - Pasted into the case, merged into the fields the case already has, the fix
   makes every listed source handled. A source in the child DAG of a real
   step has no entry, since no field handles it.
-- A mock in the fix holds the step's current mock, if any, with the fields
-  the step's sources need added.
+- A mock in the fix holds the step's mock under `mocks`, or else the
+  default mock as it applies to the step, with the fields the step's sources
+  need added. The fix holds no mock for a step that has no unhandled source.
+- Where the default mock replaces the action of a step with `id` and known
+  outputs, the step's mock in the fix sets `outputs` in each result with
+  exit code 0, with the values the default mock publishes: each known output
+  as `""`, or `null` for a `type: json` output.
 - Each source adds this entry:
 
 | Source | Entry |
 | --- | --- |
-| A step action that is not side-effect free, or a `foreach` body step | The mock `{}` on the step, or on its `foreach` step. On a step with known outputs, the mock sets `outputs` with each known output as `""`, or `null` for a `type: json` output |
-| An object-form `output` with `from: file`, or a continuous step, on a step with a side-effect-free action | The mock `exit_code: 0`, with `outputs` as above |
+| An object-form `output` with `from: file`, or a continuous step, on a step with a side-effect-free action | The mock `exit_code: 0`. On a step with `id` and known outputs, the result also sets each known output as `""`, or `null` for a `type: json` output |
 | A step precondition | `precondition: met` in the step's mock |
 | A command-check repeat condition | A `condition` that stops the step, `not_met` for `while` and `met` for `until`, in each result that has none. A `condition` that a result already sets stays. An inline mock becomes a one-item `results`, with its inline result fields moved into that result. A mock with no result field gains one result |
 | A wait that needs values | `review` with `decision: approve` and a value for each required name. See below |
@@ -847,8 +864,8 @@ Rules:
   do not change.
 - A real step keeps its retry and repeat intervals and backoff. Its action
   reaches a real system, and its intervals protect that system.
-- A wait action such as `wait.duration` is not side-effect free, so a test
-  mocks it like any other action.
+- A wait action such as `wait.duration` is not side-effect free, so its mock
+  or the default mock replaces it like any other such action.
 - `timeout_sec` applies as in a real run. A replaced action returns at once,
   so only a real step can reach a timeout.
 
@@ -1229,8 +1246,8 @@ Rules:
 - Lines indented by two spaces follow the line of their case or file. A case
   that ran has, in this order:
   - one line per failed assertion;
-  - `default mock: <steps>`, when the default mock applied to a step or
-    handler;
+  - `default mock: <steps>`, when the default mock, written or `{}`,
+    applied to a step or handler;
   - `approved automatically: <steps>`, when a wait was approved
     automatically;
   - one line per notification the run would have sent;
@@ -1458,12 +1475,14 @@ a step it adds in the same shape:
   of `<name>.yml` sets `dag: <name>.yml`, since without `dag` it would test
   `<name>.yaml`.
 - The test file holds `params` and `mocks` with an entry for every source of
-  the fail-closed rule that the DAG has, as [The Fix](#the-fix) writes them,
-  and a `params` entry for every required param without a default, with its
-  first `enum` value or `""`. It holds one case named `initial`, with the
-  case's `precondition: met` when the DAG has a DAG-level precondition that
-  needs it, and an `expect` written from a run of that case. `--timeout`
-  bounds that run.
+  the fail-closed rule that the DAG has and the default mock leaves
+  unhandled, as [The Fix](#the-fix) writes them, and a `params` entry for
+  every required param without a default, with its first `enum` value or
+  `""`. It writes no `default_mock`, so every other step and handler with a
+  source takes `{}`. It holds one case named `initial`, with the case's
+  `precondition: met` when the DAG has a DAG-level precondition that needs
+  it, and an `expect` written from a run of that case. `--timeout` bounds
+  that run.
 - It prints the path of the file it wrote and exits with status 0. When the
   case it wrote is still invalid, such as with a value marked for
   replacement, the case's `expect` is `status: succeeded`, the case's
@@ -1779,6 +1798,9 @@ steps:
     run: ./build.sh
   - id: deploy
     depends: build
+    preconditions:
+      - condition: test -f /etc/deploy.lock
+        negate: true
     action: ssh.run
     with:
       host: prod.example.invalid
@@ -1796,8 +1818,6 @@ handler_on:
 
 ```yaml
 # workflows/ship.test.yaml
-mocks:
-  build: {}
 cases:
   - name: ships
     expect:
@@ -1806,23 +1826,25 @@ cases:
 
 `dagu test workflows/ship.test.yaml` exits with status 2, and no command
 runs. Stdout contains `INVALID workflows/ship.test.yaml: ships` and, in this
-order, lines that start with `param build_date: `, `step deploy: `, and
-`handler_on.failure: `. The `step deploy` line names `ssh.run`, and the
-`handler_on.failure` line names `mail.send`. No line names `service`: its
-`eval` has no command substitution, so it evaluates as in a real run. The
-error lines end with this fix:
+order, lines that start with `param build_date: ` and
+`step deploy: precondition `. No line names `service`: its `eval` has no
+command substitution, so it evaluates as in a real run. The default mock
+replaces the actions of `build`, `deploy`, and `handler_on.failure`, so no
+line reports them as actions with side effects. The error lines end with
+this fix:
 
 ```text
   fix, ready to paste:
     params:
       build_date: ""
     mocks:
-      deploy: {}
-      handler_on.failure: {}
+      deploy:
+        precondition: met
 ```
 
 With the fix pasted into the case, `dagu test workflows/ship.test.yaml`
-exits with status 0.
+exits with status 0, and stdout contains
+`default mock: build, handler_on.failure`.
 
 ### The Default Mock
 
@@ -1830,7 +1852,6 @@ With `workflows/release.yaml` from [A Passing Test](#a-passing-test):
 
 ```yaml
 # workflows/release.test.yaml
-default_mock: {}
 cases:
   - name: every step succeeds by default
     expect:
@@ -1843,12 +1864,23 @@ cases:
       steps:
         build: failed
         deploy: aborted
+  - name: a default mock that fails every step
+    default_mock:
+      exit_code: 1
+    expect:
+      status: failed
+      steps:
+        build: failed
+        deploy: aborted
 ```
 
 `dagu test workflows/release.test.yaml` exits with status 0, and no process
 starts. Under the first case, stdout contains `default mock: build, deploy`,
 and `build` publishes `image_tag` as an empty string. Under the second, it
-contains `default mock: deploy`.
+contains `default mock: deploy`. Under the third, the case's `default_mock`
+replaces `{}`, and stdout contains `default mock: build, deploy`. With
+`default_mock: {}` added at the top of the file, every case reports the
+same.
 
 ### Routing on a Mocked Output
 
@@ -2239,14 +2271,16 @@ cases:
     expect:
       steps:
         summarize: succeeded
-  - name: a foreach with a command body is invalid
+  - name: a foreach with a command body takes the default mock
     expect:
       status: succeeded
+      steps:
+        summarize: succeeded
 ```
 
-`dagu test workflows/episodes.test.yaml` exits with status 2. In the first
-case, no item body runs. The second case is invalid, and its error line
-starts with `step summarize, body step one: `.
+`dagu test workflows/episodes.test.yaml` exits with status 0, and no item
+body runs. In the second case, the default mock replaces the whole
+`foreach` step, and stdout contains `default mock: summarize`.
 
 ### Side Effects That Stay Off
 
@@ -2650,11 +2684,6 @@ test file beside it, `dagu test --init workflows/release.yaml` exits with
 status 0, prints `workflows/release.test.yaml`, and writes:
 
 ```yaml
-mocks:
-  build:
-    outputs:
-      image_tag: ""
-  deploy: {}
 cases:
   - name: initial
     expect:
@@ -2664,15 +2693,17 @@ cases:
         deploy: succeeded
 ```
 
-`dagu test workflows/release.test.yaml` then exits with status 0. A second
+The default mock handles every source of `release.yaml`, so the file holds
+no mock. `dagu test workflows/release.test.yaml` then exits with status 0,
+and stdout contains `default mock: build, deploy`. A second
 `dagu test --init workflows/release.yaml` exits with status 2 and writes
 nothing.
 
-After the file's `build` mock gets `exit_code: 1`,
+After the file gets the mock `build: {exit_code: 1}` under `mocks`,
 `dagu test --update workflows/release.test.yaml` exits with status 0, its
-report follows the case's `PASS` line with `expect updated`, and it rewrites
-only the case's `expect`, to `status: failed` with `build: failed` and
-`deploy: aborted`.
+report follows the case's `PASS` line with `default mock: deploy` and
+`expect updated`, and it rewrites only the case's `expect`, to
+`status: failed` with `build: failed` and `deploy: aborted`.
 
 ### A Test File That Reads as a DAG
 

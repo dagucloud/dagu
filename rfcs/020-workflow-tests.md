@@ -349,6 +349,13 @@ cases:
 - The report lists the steps and handlers that took the default mock, so an
   author sees which steps the test never scripted.
 
+> **Update, 2026-11-30:** the default mock became implicit. A test file
+> without `default_mock` behaves as if it had `default_mock: {}`
+> (Spec 101). Nearly every test file wrote that line, and adding a step made
+> every case of its test files invalid. The report still lists every step
+> that took the default mock, so a missing mock stays visible, and only a
+> line in `real` runs an action with side effects.
+
 ### Side-effect-free actions run for real
 
 An executor may register itself as side-effect free in
@@ -1018,7 +1025,8 @@ test start a real command its author thought was mocked.
   missing line would call a real agent, deploy, or send mail from CI.
 - **Unmocked steps succeed implicitly, as in `dagu dry`.** A missing mock
   would go unnoticed. `default_mock` gives the same brevity only when the
-  test asks for it, and the report lists the steps that took it.
+  test asks for it, and the report lists the steps that took it. Adopted
+  on 2026-11-30; see [The default mock](#the-default-mock).
 - **Every secret needs a test value.** Committed test files would carry fake
   credentials, and nothing gains in safety: only a `real` step can use a
   secret, and a case with one still needs every value.
