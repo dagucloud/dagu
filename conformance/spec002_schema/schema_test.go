@@ -186,6 +186,25 @@ func TestValidateSeveralFiles(t *testing.T) {
 		result.ExpectStderr("Error: workflows/release.test.yaml: a test file is not a DAG; run it with dagu test\n")
 	})
 
+	// A directory selects the DAG files that DAG discovery finds with the
+	// configured settings, the DAGs the server loads, as dagu test does. A
+	// manifest in a subdirectory is validated only with recursive discovery.
+	t.Run("directory follows DAG discovery", func(t *testing.T) {
+		t.Parallel()
+
+		dagu := harness.NewRunner(t)
+		dagu.WriteFile("workflows/valid.yaml", validDAG)
+		dagu.WriteFile("workflows/k8s/deployment.yaml", "apiVersion: apps/v1\nkind: Deployment\n")
+
+		result := dagu.Run("validate", "workflows")
+		result.ExpectExitCode(0)
+		result.ExpectStderr("")
+
+		result = dagu.RunWithEnv([]string{"DAGU_DAG_DISCOVERY_RECURSIVE=true"}, "validate", "workflows")
+		result.ExpectExitCode(1)
+		result.ExpectStderr(failed("workflows/k8s/deployment.yaml", "- entrypoint document must define steps\n"))
+	})
+
 	// A mistyped path does not pass: a directory argument that selects no
 	// DAG file is an invalid argument, and nothing is validated.
 	t.Run("directory without DAG files is an invalid argument", func(t *testing.T) {

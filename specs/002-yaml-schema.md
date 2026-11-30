@@ -48,16 +48,24 @@ Rules:
 
 - The command takes one or more arguments. Each one selects files to validate.
 - A file argument selects that file.
-- A directory argument selects every file under it, at any depth, whose name
-  ends in `.yaml` or `.yml` and is not a test file. Directories whose names
-  start with `.` are skipped. A directory argument may be a symbolic link to a
-  directory, but symbolic links under it are not followed. The directories
-  `skills` and `workspaces` directly under it are skipped, and the base
-  config of the project the command addresses is not selected. These are the
-  rules by which `dagu test` selects DAG files
-  ([Spec 101](101-workflow-tests.md)).
-- A directory argument under which no file is selected is an invalid
-  argument, so a mistyped path does not pass. The error names the directory:
+- A directory argument is read as a DAGs directory. It selects the DAG files
+  that DAG discovery finds in it with the `dag_discovery` settings of the
+  loaded configuration, the files the server loads as DAGs: files whose
+  names end in `.yaml` or `.yml` and are not test files, only at its top
+  unless `dag_discovery.recursive` is on. With `dag_discovery.recursive`,
+  discovery skips directories whose names start with `.`, the directories
+  that `dag_discovery.skip_directories` names, the directories `workspaces`
+  and `skills` directly under it (also `Skills` where a file system that
+  ignores case serves it for `skills`), and a nested project DAG directory or
+  library. A file symbolic link is selected as `dag_discovery.symlinks`
+  allows. The base config of the project whose DAG directory holds a file is
+  not selected. A directory argument may be a symbolic link to a directory.
+  These are the rules by which `dagu test` selects DAG files
+  ([Spec 101](101-workflow-tests.md)), so both commands agree on which files
+  under a directory are DAGs. A file argument is validated as given,
+  wherever it lies.
+- A directory argument in which no DAG file is found is an invalid argument,
+  so a mistyped path does not pass. The error names the directory:
   `workflows/ has no DAG file`.
 - An argument that is not an existing path is a DAG name. It resolves in the
   DAGs directory of the loaded configuration, with `.yaml` appended unless the

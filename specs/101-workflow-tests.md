@@ -164,21 +164,37 @@ Rules:
   existing path always wins over a DAG name.
 - Every flag applies to the test files that a DAG file or DAG name selects
   as it applies to a test file argument.
-- A directory argument selects every test file and every DAG file under
-  it, at any depth. Directories whose names start with `.` are skipped. A
-  directory argument may be a symbolic link to a directory, but symbolic
-  links under it are not followed.
-- A directory argument is read as a DAGs directory. The directories
-  `skills` and `workspaces` directly under it hold skill files (Spec 096)
-  and workspace base configs, which DAG discovery skips, so they are
-  skipped, and DAG files in them are not checked. The base config of the
-  project that the command addresses is not selected either.
-- A directory argument under which no test file and no DAG file is selected
-  is an invalid argument, so a mistyped path does not pass.
-- With no argument, `dagu test` selects every test file and every DAG file
-  under the DAGs directory of the loaded configuration, by the same
-  directory rules. A DAGs directory that holds none selects nothing, and
-  that is not an error.
+- A directory argument selects every test file under it, at any depth.
+  Directories whose names start with `.` are skipped, and so are the
+  directories `skills` and `workspaces` directly under it, which hold skill
+  files (Spec 096) and workspace base configs. A directory argument may be
+  a symbolic link to a directory, but symbolic links under it are not
+  followed.
+- A directory argument is read as a DAGs directory. It selects the DAG
+  files that DAG discovery finds in it with the `dag_discovery` settings of
+  the loaded configuration, the files the server loads as DAGs:
+  - Without `dag_discovery.recursive`, the default, only the DAG files at
+    its top are selected. A Kubernetes manifest at `k8s/deployment.yaml`
+    beside the DAGs is not selected, and does not make the run invalid.
+  - With `dag_discovery.recursive`, the DAG files below it are selected
+    too. Discovery skips directories whose names start with `.`, the
+    directories that `dag_discovery.skip_directories` names, the
+    directories `workspaces` and `skills` directly under it (also when a
+    file system that ignores case serves `skills` as `Skills`, Spec 096),
+    and a nested project DAG directory or library (Spec 102).
+  - A file symbolic link is selected as `dag_discovery.symlinks` allows. A
+    file that discovery passes over, such as a link out of the directory,
+    is not selected.
+  - A file that is the base config of the project whose DAG directory holds
+    it, such as `base.yaml` of another project (Spec 102), is not a DAG and
+    is not selected.
+- A directory argument under which no test file is selected and in which
+  discovery finds no DAG file is an invalid argument, so a mistyped path
+  does not pass.
+- With no argument, `dagu test` selects the test files under the DAGs
+  directory of the loaded configuration and the DAG files that discovery
+  finds in it, by the same rules. A DAGs directory that holds none selects
+  nothing, and that is not an error.
 - A DAG file argument and a DAG name select test files only.
 - A file that more than one argument selects runs once, also when the
   arguments reach it through a symbolic link or a name that differs only in
@@ -195,8 +211,9 @@ Rules:
 
 ### DAGs Without Tests
 
-`dagu test workflows/` checks every DAG under `workflows/`, as `go test
-./...` builds every package, so CI needs only that one command.
+`dagu test workflows/` checks every DAG that the server loads from
+`workflows/`, as `go test ./...` builds every package, so CI needs only
+that one command.
 
 Rules:
 
@@ -1645,8 +1662,9 @@ stderr when:
 
 - an argument is not an existing path, and does not resolve to an
   existing DAG file as a DAG name;
-- no test file and no DAG file is selected under a directory argument. The
-  error names the directory: `workflows/ has no test file or DAG file`;
+- no test file is selected under a directory argument and discovery finds
+  no DAG file in it. The error names the directory:
+  `workflows/ has no test file or DAG file`;
 - without `--init`, a file argument is neither a test file nor a DAG file;
 - no test file sits beside the DAG file that a DAG file or DAG name argument
   selects. The error names the command that writes one:
