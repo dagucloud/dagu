@@ -2213,17 +2213,22 @@ func TestHandler_Heartbeat(t *testing.T) {
 		assert.Equal(t, initial.UnixMilli(), lease.LastHeartbeatAt)
 	})
 
+	// A corrupt lease cancels only its own task, and only once it stays
+	// unreadable for the stale lease threshold.
 	t.Run("RunHeartbeatIsolatesCorruptLease", func(t *testing.T) {
 		t.Parallel()
 
 		baseStore := newTestDAGRunLeaseStore(filepath.Join(t.TempDir(), "distributed"))
 		leaseStore := corruptLeaseStore{DAGRunLeaseStore: baseStore, attemptKey: "corrupt-key"}
 		h := NewHandler(HandlerConfig{
-			DAGRunLeaseStore: leaseStore,
-			Owner:            dispatch.CoordinatorEndpoint{ID: "coord-a"},
+			DAGRunLeaseStore:    leaseStore,
+			StaleLeaseThreshold: time.Minute,
+			Owner:               dispatch.CoordinatorEndpoint{ID: "coord-a"},
 		})
+		now := time.Now().UTC()
+		h.clock = func() time.Time { return now }
 		ctx := context.Background()
-		initial := time.Now().Add(-10 * time.Second).UTC()
+		initial := now.Add(-10 * time.Second)
 		require.NoError(t, baseStore.Upsert(ctx, dispatch.DAGRunLease{
 			AttemptKey:      "valid-key",
 			DAGRun:          ir.NewDAGRunRef("test-dag", "run-123"),
@@ -2231,22 +2236,28 @@ func TestHandler_Heartbeat(t *testing.T) {
 			WorkerID:        "worker-1",
 			LastHeartbeatAt: initial.UnixMilli(),
 		}))
-
-		resp, err := h.RunHeartbeat(ctx, &coordinatorv1.RunHeartbeatRequest{
+		req := &coordinatorv1.RunHeartbeatRequest{
 			WorkerId:           "worker-1",
 			OwnerCoordinatorId: "coord-a",
 			RunningTasks: []*coordinatorv1.RunningTask{
 				{AttemptKey: "corrupt-key", DagRunId: "run-123", DagName: "test-dag"},
 				{AttemptKey: "valid-key", DagRunId: "run-123", DagName: "test-dag"},
 			},
-		})
+		}
+
+		resp, err := h.RunHeartbeat(ctx, req)
 		require.NoError(t, err)
-		require.Len(t, resp.CancelledRuns, 1)
-		assert.Equal(t, "corrupt-key", resp.CancelledRuns[0].AttemptKey)
+		assert.Empty(t, resp.CancelledRuns)
 
 		lease, err := baseStore.Get(ctx, "valid-key")
 		require.NoError(t, err)
 		assert.Greater(t, lease.LastHeartbeatAt, initial.UnixMilli())
+
+		now = now.Add(time.Minute)
+		resp, err = h.RunHeartbeat(ctx, req)
+		require.NoError(t, err)
+		require.Len(t, resp.CancelledRuns, 1)
+		assert.Equal(t, "corrupt-key", resp.CancelledRuns[0].AttemptKey)
 	})
 
 	t.Run("RunHeartbeatRepairsStaleLeaseFailureForOwnedAttempt", func(t *testing.T) {
@@ -2658,26 +2669,58 @@ func TestHandler_Heartbeat(t *testing.T) {
 		assert.False(t, attempt.WasWritten())
 	})
 
-	t.Run("RunHeartbeatCancelsTaskWhenLeaseMissing", func(t *testing.T) {
+	// A brief storage stall can report a lease as missing. The task is
+	// cancelled only once its lease stays missing for the stale lease
+	// threshold, counted from the latest stall.
+	t.Run("RunHeartbeatCancelsTaskWhenLeaseStaysMissing", func(t *testing.T) {
 		t.Parallel()
 
 		leaseStore := newTestDAGRunLeaseStore(filepath.Join(t.TempDir(), "distributed"))
 		h := NewHandler(HandlerConfig{
-			DAGRunLeaseStore: leaseStore,
-			Owner:            dispatch.CoordinatorEndpoint{ID: "coord-a", Host: "127.0.0.1", Port: 1234},
+			DAGRunLeaseStore:    leaseStore,
+			StaleLeaseThreshold: time.Minute,
+			Owner:               dispatch.CoordinatorEndpoint{ID: "coord-a", Host: "127.0.0.1", Port: 1234},
 		})
+		now := time.Now().UTC()
+		h.clock = func() time.Time { return now }
 		ctx := context.Background()
-
-		resp, err := h.RunHeartbeat(ctx, &coordinatorv1.RunHeartbeatRequest{
+		req := &coordinatorv1.RunHeartbeatRequest{
 			WorkerId:           "worker-1",
 			OwnerCoordinatorId: "coord-a",
 			RunningTasks: []*coordinatorv1.RunningTask{
-				{AttemptKey: "missing-attempt-key", DagRunId: "run-123", DagName: "test-dag"},
+				{AttemptKey: "attempt-key-1", DagRunId: "run-123", DagName: "test-dag"},
 			},
-		})
-		require.NoError(t, err)
-		require.Len(t, resp.CancelledRuns, 1)
-		assert.Equal(t, "missing-attempt-key", resp.CancelledRuns[0].AttemptKey)
+		}
+		heartbeat := func() []*coordinatorv1.CancelledRun {
+			t.Helper()
+			resp, err := h.RunHeartbeat(ctx, req)
+			require.NoError(t, err)
+			return resp.CancelledRuns
+		}
+
+		assert.Empty(t, heartbeat())
+
+		now = now.Add(30 * time.Second)
+		require.NoError(t, leaseStore.Upsert(ctx, dispatch.DAGRunLease{
+			AttemptKey:      "attempt-key-1",
+			DAGRun:          ir.NewDAGRunRef("test-dag", "run-123"),
+			AttemptID:       "attempt-1",
+			WorkerID:        "worker-1",
+			LastHeartbeatAt: now.UnixMilli(),
+		}))
+		assert.Empty(t, heartbeat())
+
+		now = now.Add(20 * time.Second)
+		require.NoError(t, leaseStore.Delete(ctx, "attempt-key-1"))
+		assert.Empty(t, heartbeat())
+
+		now = now.Add(time.Minute - time.Millisecond)
+		assert.Empty(t, heartbeat())
+
+		now = now.Add(time.Millisecond)
+		cancelled := heartbeat()
+		require.Len(t, cancelled, 1)
+		assert.Equal(t, "attempt-key-1", cancelled[0].AttemptKey)
 	})
 
 	t.Run("RunHeartbeatAcceptsAttemptFromDifferentCoordinatorEndpoint", func(t *testing.T) {
@@ -6298,7 +6341,7 @@ func TestHandler_GetCancelledRunsForWorker(t *testing.T) {
 			},
 		}
 
-		result := h.getCancelledRunsForWorker(ctx, stats)
+		result := h.getCancelledRunsForWorker(ctx, "worker-1", stats)
 		require.Nil(t, result)
 	})
 
@@ -6309,7 +6352,7 @@ func TestHandler_GetCancelledRunsForWorker(t *testing.T) {
 		h := NewHandler(HandlerConfig{DAGRunRepository: store.repository})
 		ctx := context.Background()
 
-		result := h.getCancelledRunsForWorker(ctx, nil)
+		result := h.getCancelledRunsForWorker(ctx, "worker-1", nil)
 		require.Nil(t, result)
 	})
 
@@ -6324,7 +6367,7 @@ func TestHandler_GetCancelledRunsForWorker(t *testing.T) {
 			RunningTasks: []*coordinatorv1.RunningTask{},
 		}
 
-		result := h.getCancelledRunsForWorker(ctx, stats)
+		result := h.getCancelledRunsForWorker(ctx, "worker-1", stats)
 		require.Nil(t, result)
 	})
 }
@@ -6584,7 +6627,7 @@ func TestHandler_GetCancelledRunsForWorker_Full(t *testing.T) {
 			},
 		}
 
-		result := h.getCancelledRunsForWorker(ctx, stats)
+		result := h.getCancelledRunsForWorker(ctx, "worker-1", stats)
 		require.Len(t, result, 1)
 		assert.Equal(t, expectedAttemptKey, result[0].AttemptKey)
 	})
@@ -6610,7 +6653,7 @@ func TestHandler_GetCancelledRunsForWorker_Full(t *testing.T) {
 			},
 		}
 
-		result := h.getCancelledRunsForWorker(ctx, stats)
+		result := h.getCancelledRunsForWorker(ctx, "worker-1", stats)
 		assert.Empty(t, result)
 	})
 
@@ -6636,7 +6679,7 @@ func TestHandler_GetCancelledRunsForWorker_Full(t *testing.T) {
 			},
 		}
 
-		result := h.getCancelledRunsForWorker(ctx, stats)
+		result := h.getCancelledRunsForWorker(ctx, "worker-1", stats)
 		require.Len(t, result, 1)
 		assert.Equal(t, "attempt-key-1", result[0].AttemptKey)
 	})
@@ -6663,7 +6706,56 @@ func TestHandler_GetCancelledRunsForWorker_Full(t *testing.T) {
 			},
 		}
 
-		result := h.getCancelledRunsForWorker(ctx, stats)
+		result := h.getCancelledRunsForWorker(ctx, "worker-1", stats)
+		require.Len(t, result, 1)
+		assert.Equal(t, "attempt-key-1", result[0].AttemptKey)
+	})
+
+	// A brief storage stall can report a running attempt's run as missing.
+	// The attempt is cancelled only once its run stays missing for the stale
+	// lease threshold, counted from the latest stall.
+	t.Run("ReturnsCancelledRunsForRunsThatStayMissing", func(t *testing.T) {
+		t.Parallel()
+
+		store := newMockDAGRunStore()
+		h := NewHandler(HandlerConfig{
+			DAGRunRepository:    store.repository,
+			StaleLeaseThreshold: time.Minute,
+		})
+		now := time.Now().UTC()
+		h.clock = func() time.Time { return now }
+		ctx := context.Background()
+
+		ref := ir.DAGRunRef{Name: "test-dag", ID: "run-123"}
+		store.addAttempt(ref, &ir.DAGRunStatus{
+			Name:       "test-dag",
+			DAGRunID:   "run-123",
+			AttemptID:  "attempt-1",
+			AttemptKey: "attempt-key-1",
+			Status:     ir.Running,
+		})
+		stats := &coordinatorv1.WorkerStats{
+			RunningTasks: []*coordinatorv1.RunningTask{
+				{DagRunId: "run-123", DagName: "test-dag", AttemptKey: "attempt-key-1"},
+			},
+		}
+
+		store.findAttemptErr = dagrun.ErrDAGRunIDNotFound
+		assert.Empty(t, h.getCancelledRunsForWorker(ctx, "worker-1", stats))
+
+		now = now.Add(30 * time.Second)
+		store.findAttemptErr = nil
+		assert.Empty(t, h.getCancelledRunsForWorker(ctx, "worker-1", stats))
+
+		now = now.Add(20 * time.Second)
+		store.findAttemptErr = dagrun.ErrNoStatusData
+		assert.Empty(t, h.getCancelledRunsForWorker(ctx, "worker-1", stats))
+
+		now = now.Add(time.Minute - time.Millisecond)
+		assert.Empty(t, h.getCancelledRunsForWorker(ctx, "worker-1", stats))
+
+		now = now.Add(time.Millisecond)
+		result := h.getCancelledRunsForWorker(ctx, "worker-1", stats)
 		require.Len(t, result, 1)
 		assert.Equal(t, "attempt-key-1", result[0].AttemptKey)
 	})
@@ -6690,7 +6782,7 @@ func TestHandler_GetCancelledRunsForWorker_Full(t *testing.T) {
 			},
 		}
 
-		result := h.getCancelledRunsForWorker(ctx, stats)
+		result := h.getCancelledRunsForWorker(ctx, "worker-1", stats)
 		assert.Empty(t, result)
 	})
 }
