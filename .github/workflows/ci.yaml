@@ -390,7 +390,7 @@ jobs:
       # no race detector, so the detector would only slow the harness. It is
       # one of the heavy checks.
       - name: Conformance
-        if: ${{ needs.changes.outputs.heavy == 'true' }}
+        if: ${{ !cancelled() && needs.changes.outputs.heavy == 'true' }}
         shell: bash
         env:
           DAGU_BIN: ${{ github.workspace }}/.local/bin/dagu
@@ -528,7 +528,7 @@ jobs:
       # pays a JIT/antivirus penalty that can exceed the timeout, so pay it here
       # instead of inside a test.
       - name: Warm up Windows PowerShell
-        if: ${{ needs.changes.outputs.heavy == 'true' }}
+        if: ${{ !cancelled() && needs.changes.outputs.heavy == 'true' }}
         shell: powershell
         run: Write-Output warmup
 
@@ -536,7 +536,7 @@ jobs:
       # suite. Windows runs two conformance packages at a time, as more of
       # them at once starve the slow process starts there.
       - name: Conformance (Windows)
-        if: ${{ needs.changes.outputs.heavy == 'true' }}
+        if: ${{ !cancelled() && needs.changes.outputs.heavy == 'true' }}
         shell: bash
         env:
           DAGU_BIN: ${{ github.workspace }}/.local/bin/dagu.exe
