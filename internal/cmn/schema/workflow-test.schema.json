@@ -27,7 +27,7 @@
     },
     "default_mock": {
       "$ref": "#/definitions/mock",
-      "description": "A mock for every step and handler that needs handling under the fail-closed rule and that mocks and real do not name. Its fields apply only where they handle a source. It must not set outputs."
+      "description": "A mock for every step and handler that needs handling under the fail-closed rule and that mocks and real do not name. Defaults to {}, which replaces each action that is not side-effect free with a successful result. Its fields apply only where they handle a source. It must not set outputs."
     },
     "real": {
       "$ref": "#/definitions/stepKeys",
