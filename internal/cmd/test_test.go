@@ -193,6 +193,8 @@ func TestTestPathWinsOverName(t *testing.T) {
 
 // A directory argument that is a symbolic link selects the test files under
 // its target, reported under the argument. Links below it are not followed.
+// A test file that the target and the link both select runs once, under the
+// path of the first argument.
 func TestTestLinkedDirectory(t *testing.T) {
 	t.Parallel()
 
@@ -212,6 +214,13 @@ func TestTestLinkedDirectory(t *testing.T) {
 	require.NoError(t, err)
 	assertInOrder(t, stdout,
 		"PASS "+testReportPath(filepath.Join(linked, "release.test.yaml"))+": release (",
+		"1 case: 1 passed, 0 failed\n",
+	)
+
+	stdout, err = runTestCommand(t, home, dags, linked)
+	require.NoError(t, err)
+	assertInOrder(t, stdout,
+		"PASS "+testReportPath(filepath.Join(dags, "release.test.yaml"))+": release (",
 		"1 case: 1 passed, 0 failed\n",
 	)
 }

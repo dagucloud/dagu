@@ -117,17 +117,13 @@ func runValidate(ctx *Context, args []string, showUnresolved bool) error {
 // arguments select is listed once.
 func selectValidateFiles(args []string) ([]string, error) {
 	var files []string
-	// selected holds the absolute path of each listed file under its lower
-	// case form, which a case-only alias of the file shares.
-	selected := map[string][]string{}
+	selected := selectedFiles{}
 	add := func(path string) error {
 		abs, err := filepath.Abs(path)
 		if err != nil {
 			return err
 		}
-		key := strings.ToLower(abs)
-		if !slices.ContainsFunc(selected[key], func(f string) bool { return sameFilePath(f, abs) }) {
-			selected[key] = append(selected[key], abs)
+		if selected.add(abs) {
 			files = append(files, path)
 		}
 		return nil

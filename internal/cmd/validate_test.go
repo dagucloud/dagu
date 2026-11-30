@@ -453,22 +453,19 @@ func TestValidatePaths(t *testing.T) {
 				require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o750))
 				require.NoError(t, os.WriteFile(path, []byte(content), 0o600))
 			}
-			args := []string{"validate"}
+			args := make([]string, 0, len(tc.args))
 			for _, arg := range tc.args {
 				args = append(args, filepath.Join(dir, filepath.FromSlash(arg)))
 			}
 
-			command := cmd.Validate()
-			var stderr bytes.Buffer
-			command.SetErr(&stderr)
-			err := th.RunCommandWithError(t, command, test.CmdTest{Args: args})
+			stderr, err := runValidateCommand(t, th, args...)
 
 			blocks := make([]string, 0, len(tc.want))
 			for _, f := range tc.want {
 				file := filepath.Join(dir, filepath.FromSlash(f.file))
 				blocks = append(blocks, "Error: Validation failed for "+file+"\n- "+f.line+"\n")
 			}
-			assert.Equal(t, strings.Join(blocks, "\n"), stderr.String())
+			assert.Equal(t, strings.Join(blocks, "\n"), stderr)
 			if len(tc.want) == 0 {
 				require.NoError(t, err)
 			} else {
@@ -479,7 +476,9 @@ func TestValidatePaths(t *testing.T) {
 }
 
 // A directory argument that is a symbolic link selects the DAG files under
-// its target, named under the argument. Links below it are not followed.
+// its target, named under the argument. Links below it are not followed. A
+// file that the target, a link to it, and a link to the file all select is
+// validated once, under the path of the first argument.
 func TestValidateLinkedDirectory(t *testing.T) {
 	th := test.SetupCommand(t)
 
@@ -490,22 +489,37 @@ func TestValidateLinkedDirectory(t *testing.T) {
 		require.NoError(t, os.WriteFile(path, []byte(namedDAG), 0o600))
 	}
 	linked := filepath.Join(t.TempDir(), "linked")
+	alias := filepath.Join(target, "alias.yaml")
 	links := map[string]string{
 		target:                          linked,
 		other:                           filepath.Join(target, "other"),
-		filepath.Join(target, "a.yaml"): filepath.Join(target, "alias.yaml"),
+		filepath.Join(target, "a.yaml"): alias,
 	}
 	for oldname, newname := range links {
 		if err := os.Symlink(oldname, newname); err != nil {
 			t.Skipf("symbolic links are unavailable: %v", err)
 		}
 	}
+	failed := func(file string) string {
+		return "Error: Validation failed for " + file + "\n- entrypoint document must not define name\n"
+	}
+
+	stderr, err := runValidateCommand(t, th, linked)
+	require.Error(t, err)
+	assert.Equal(t, failed(filepath.Join(linked, "a.yaml")), stderr)
+
+	stderr, err = runValidateCommand(t, th, target, linked, alias)
+	require.Error(t, err)
+	assert.Equal(t, failed(filepath.Join(target, "a.yaml")), stderr)
+}
+
+// runValidateCommand runs dagu validate with args and returns its stderr.
+func runValidateCommand(t *testing.T, th test.Command, args ...string) (string, error) {
+	t.Helper()
 
 	command := cmd.Validate()
 	var stderr bytes.Buffer
 	command.SetErr(&stderr)
-	err := th.RunCommandWithError(t, command, test.CmdTest{Args: []string{"validate", linked}})
-	require.Error(t, err)
-	assert.Equal(t, "Error: Validation failed for "+filepath.Join(linked, "a.yaml")+
-		"\n- entrypoint document must not define name\n", stderr.String())
+	err := th.RunCommandWithError(t, command, test.CmdTest{Args: append([]string{"validate"}, args...)})
+	return stderr.String(), err
 }

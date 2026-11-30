@@ -262,14 +262,13 @@ func selectTestFiles(ctx context.Context, root string, args []string) ([]testFil
 		args = []string{root}
 	}
 	var files []testFileRef
+	selected := selectedFiles{}
 	add := func(path string) error {
 		abs, err := filepath.Abs(path)
 		if err != nil {
 			return err
 		}
-		if !slices.ContainsFunc(files, func(f testFileRef) bool {
-			return sameFilePath(f.path, abs)
-		}) {
+		if selected.add(abs) {
 			files = append(files, testFileRef{path: abs, report: testReportPath(abs)})
 		}
 		return nil
@@ -281,6 +280,28 @@ func selectTestFiles(ctx context.Context, root string, args []string) ([]testFil
 	}
 	slices.SortFunc(files, func(a, b testFileRef) int { return cmp.Compare(a.report, b.report) })
 	return files, nil
+}
+
+// selectedFiles records the files that a command's arguments select, so
+// that a file several arguments select is listed once, whether they name it
+// through a symbolic link or a case-only alias.
+type selectedFiles map[string][]string
+
+// add records the file at abs, an absolute path, and reports whether it was
+// not recorded before.
+func (s selectedFiles) add(abs string) bool {
+	// A path that does not resolve, such as a DAG name, is its own identity.
+	resolved, err := filepath.EvalSymlinks(abs)
+	if err != nil {
+		resolved = abs
+	}
+	// A case-only alias of a recorded file shares its lower case form.
+	key := strings.ToLower(resolved)
+	if slices.ContainsFunc(s[key], func(f string) bool { return sameFilePath(f, resolved) }) {
+		return false
+	}
+	s[key] = append(s[key], resolved)
+	return true
 }
 
 // sameFilePath handles case-only aliases while keeping distinct files on
