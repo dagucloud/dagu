@@ -13,6 +13,9 @@ import { findFrenchTextProblems } from '@/testing/frenchText';
 import { messages } from '../messages';
 import { baseStaticMessages, staticMessages } from '../staticMessages';
 import { translateStatic } from '../translateStatic';
+import { preloadStaticCatalogs } from '@/test/catalogs';
+
+preloadStaticCatalogs();
 
 type Catalog = Readonly<Record<string, string>>;
 

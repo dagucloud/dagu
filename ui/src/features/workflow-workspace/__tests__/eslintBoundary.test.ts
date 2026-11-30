@@ -19,7 +19,12 @@ const outsideFile = 'src/features/dags/__virtual__/Probe.tsx';
 let eslint: ESLint;
 
 beforeAll(() => {
-  eslint = new ESLint({ cwd: uiRoot });
+  // The tests read only the messages of the guard rules, so no other rule
+  // runs.
+  eslint = new ESLint({
+    cwd: uiRoot,
+    ruleFilter: ({ ruleId }) => ruleId.startsWith('no-restricted-'),
+  });
 });
 
 // Only the import rule matters: the probe text has unused imports.

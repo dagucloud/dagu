@@ -15,6 +15,9 @@ import {
   groupSlots,
   summarizeBackfill,
 } from '../backfillState';
+import { preloadStaticCatalogs } from '@/test/catalogs';
+
+preloadStaticCatalogs();
 
 function backfill(
   status: BackfillStatus,

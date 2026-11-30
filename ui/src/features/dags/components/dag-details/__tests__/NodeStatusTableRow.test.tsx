@@ -410,15 +410,15 @@ describe('NodeStatusTableRow', () => {
     'polls the expanded log of a %s step only while it runs',
     (_, status, interval) => {
       // Running status text animates and reads the reduced-motion preference.
-      Object.defineProperty(window, 'matchMedia', {
-        writable: true,
-        value: vi.fn().mockImplementation((query: string) => ({
+      vi.stubGlobal(
+        'matchMedia',
+        vi.fn().mockImplementation((query: string) => ({
           matches: false,
           media: query,
           addEventListener: vi.fn(),
           removeEventListener: vi.fn(),
-        })),
-      });
+        }))
+      );
       mockedUseQuery.mockClear();
       const node = {
         ...timedNode,

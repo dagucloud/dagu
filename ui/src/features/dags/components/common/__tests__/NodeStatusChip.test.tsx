@@ -7,15 +7,15 @@ import { NodeStatus, NodeStatusLabel } from '@/api/v1/schema';
 import NodeStatusChip from '../NodeStatusChip';
 
 function preferReducedMotion(matches: boolean) {
-  Object.defineProperty(window, 'matchMedia', {
-    writable: true,
-    value: vi.fn().mockImplementation((query: string) => ({
+  vi.stubGlobal(
+    'matchMedia',
+    vi.fn().mockImplementation((query: string) => ({
       matches,
       media: query,
       addEventListener: vi.fn(),
       removeEventListener: vi.fn(),
-    })),
-  });
+    }))
+  );
 }
 
 // The spinner frame before and after `ms` of the clock.

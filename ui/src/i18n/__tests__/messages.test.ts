@@ -2,6 +2,9 @@ import { describe, expect, it, onTestFinished, vi } from 'vitest';
 import { messages, translate } from '../messages';
 import { staticMessages } from '../staticMessages';
 import { translateStatic } from '../translateStatic';
+import { preloadStaticCatalogs } from '@/test/catalogs';
+
+preloadStaticCatalogs();
 
 describe('translations', () => {
   it('uses English as the default locale', () => {

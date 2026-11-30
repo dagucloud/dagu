@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { act, renderHook, waitFor } from '@testing-library/react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   CALENDAR_PREVIEW_DEBOUNCE_MS,
   useCalendarPreview,
@@ -44,6 +44,9 @@ function render(baseline: string) {
 describe('useCalendarPreview', () => {
   beforeEach(() => {
     post.mockReset();
+  });
+  afterEach(() => {
+    vi.useRealTimers();
   });
 
   // Changes are marked against the saved content, so saving must bring a
@@ -96,6 +99,7 @@ describe('useCalendarPreview', () => {
   });
 
   it('waits for a pause in typing while the first preview loads', async () => {
+    vi.useFakeTimers();
     post.mockReturnValue(new Promise(() => undefined));
     const { rerender } = renderHook(
       (props: { spec: string }) =>
@@ -108,15 +112,15 @@ describe('useCalendarPreview', () => {
         }),
       { initialProps: { spec: 'holidays: []\n' } }
     );
-    await waitFor(() => expect(post).toHaveBeenCalledTimes(1));
-
-    rerender({ spec: 'holidays: [2027-01-1' });
-    await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
+    await act(() => vi.advanceTimersByTimeAsync(0));
     expect(post).toHaveBeenCalledTimes(1);
 
-    await waitFor(() => expect(post).toHaveBeenCalledTimes(2), {
-      timeout: CALENDAR_PREVIEW_DEBOUNCE_MS + 1000,
-    });
+    rerender({ spec: 'holidays: [2027-01-1' });
+    await act(() => vi.advanceTimersByTimeAsync(50));
+    expect(post).toHaveBeenCalledTimes(1);
+
+    await act(() => vi.advanceTimersByTimeAsync(CALENDAR_PREVIEW_DEBOUNCE_MS));
+    expect(post).toHaveBeenCalledTimes(2);
     expect(post.mock.lastCall?.[1]).toMatchObject({
       body: { spec: 'holidays: [2027-01-1' },
     });

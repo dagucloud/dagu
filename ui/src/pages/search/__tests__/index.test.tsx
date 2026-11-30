@@ -38,10 +38,7 @@ class IntersectionObserverMock {
 beforeEach(() => {
   cleanup();
   vi.clearAllMocks();
-  Object.defineProperty(window, 'IntersectionObserver', {
-    writable: true,
-    value: IntersectionObserverMock,
-  });
+  vi.stubGlobal('IntersectionObserver', IntersectionObserverMock);
   window.sessionStorage.clear();
 });
 

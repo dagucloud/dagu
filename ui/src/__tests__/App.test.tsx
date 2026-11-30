@@ -12,6 +12,9 @@ import { useLicense } from '@/hooks/useLicense';
 import { useWorkflowOverlay } from '@/features/peek/WorkflowOverlay';
 import userEvent from '@testing-library/user-event';
 import { useLocation } from 'react-router-dom';
+import { preloadStaticCatalogs } from '@/test/catalogs';
+
+preloadStaticCatalogs();
 
 const {
   clientMock,

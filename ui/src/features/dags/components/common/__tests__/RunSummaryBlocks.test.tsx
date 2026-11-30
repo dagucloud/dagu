@@ -22,6 +22,9 @@ import {
   RunStatusMessage,
   RuntimeConditions,
 } from '../RunSummaryBlocks';
+import { preloadStaticCatalogs } from '@/test/catalogs';
+
+preloadStaticCatalogs();
 
 type DAGRunDetails = components['schemas']['DAGRunDetails'];
 type Node = components['schemas']['Node'];

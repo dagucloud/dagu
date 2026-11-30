@@ -121,15 +121,15 @@ describe('BackfillPage', () => {
   beforeEach(() => {
     // The status of a running backfill animates and reads the reduced-motion
     // preference.
-    Object.defineProperty(window, 'matchMedia', {
-      writable: true,
-      value: vi.fn().mockImplementation((query: string) => ({
+    vi.stubGlobal(
+      'matchMedia',
+      vi.fn().mockImplementation((query: string) => ({
         matches: false,
         media: query,
         addEventListener: vi.fn(),
         removeEventListener: vi.fn(),
-      })),
-    });
+      }))
+    );
     useQueryMock.mockReset();
     mocks.post.mockReset();
     mocks.sse.mockReset();

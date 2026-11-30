@@ -9,6 +9,9 @@ import { UserPreferencesProvider } from '@/contexts/UserPreference';
 import { I18nProvider } from '@/i18n/I18nProvider';
 import { DISMISSED_BACKFILLS_KEY } from '../../hooks/useBackfillNotice';
 import { DAGBackfillChip } from '../DAGBackfillChip';
+import { preloadStaticCatalogs } from '@/test/catalogs';
+
+preloadStaticCatalogs();
 
 function renderChip(status: BackfillStatus, failed = 0) {
   return render(

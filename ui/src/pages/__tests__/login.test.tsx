@@ -17,6 +17,9 @@ import { ConfigContext, type Config } from '@/contexts/ConfigContext';
 import { UserPreferencesProvider } from '@/contexts/UserPreference';
 import { I18nProvider } from '@/i18n/I18nProvider';
 import LoginPage from '../login';
+import { preloadStaticCatalogs } from '@/test/catalogs';
+
+preloadStaticCatalogs();
 
 // Signing in authenticates the session until the next test.
 const session = vi.hoisted(() => ({ authenticated: false }));

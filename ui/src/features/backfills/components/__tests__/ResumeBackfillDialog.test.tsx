@@ -1,7 +1,13 @@
 // Copyright (C) 2026 Yota Hamada
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   BackfillOnFailure,
@@ -13,6 +19,9 @@ import {
 import { UserPreferencesProvider } from '@/contexts/UserPreference';
 import { I18nProvider } from '@/i18n/I18nProvider';
 import { ResumeBackfillDialog } from '../ResumeBackfillDialog';
+import { preloadStaticCatalogs } from '@/test/catalogs';
+
+preloadStaticCatalogs();
 
 type Backfill = components['schemas']['Backfill'];
 type BackfillPlan = components['schemas']['BackfillPlan'];
@@ -64,8 +73,16 @@ function renderDialog(onResumed = vi.fn()) {
 
 describe('ResumeBackfillDialog', () => {
   beforeEach(() => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
     post.mockReset();
   });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  // The dialog asks for a plan 400 ms after the last change. A test moves the
+  // clock past that instead of waiting for it.
+  const replan = () => act(() => vi.advanceTimersByTimeAsync(400));
 
   it('shows the plan, then resumes with its revision', async () => {
     post
@@ -79,6 +96,7 @@ describe('ResumeBackfillDialog', () => {
     const onResumed = renderDialog();
 
     expect(screen.getByRole('button', { name: 'Resume' })).toBeDisabled();
+    await replan();
     expect(await screen.findByText('Runs 2 slots')).toBeInTheDocument();
     expect(
       screen.getByText('Live runs may wait behind an executing backfill run.')
@@ -119,6 +137,7 @@ describe('ResumeBackfillDialog', () => {
       });
     const onResumed = renderDialog();
 
+    await replan();
     fireEvent.click(
       await screen.findByRole('button', { name: 'Resume 2 runs' })
     );
@@ -137,6 +156,7 @@ describe('ResumeBackfillDialog', () => {
         () => new Promise((resolve) => (answer = resolve))
       );
     renderDialog();
+    await replan();
     await screen.findByText('Runs 2 slots');
 
     fireEvent.change(screen.getByRole('spinbutton'), {
@@ -147,6 +167,7 @@ describe('ResumeBackfillDialog', () => {
     ).toBeDisabled();
     expect(screen.getByText('Runs 2 slots')).toBeInTheDocument();
 
+    await replan();
     await waitFor(() => expect(post).toHaveBeenCalledTimes(2));
     answer({ data: { plan: plan('r2', 2) } });
     await waitFor(() =>
@@ -184,6 +205,7 @@ describe('ResumeBackfillDialog', () => {
         </UserPreferencesProvider>
       );
 
+      await replan();
       expect(await screen.findByText(/^Rien à reprendre/)).toBeInTheDocument();
       expect(
         screen.getByRole('button', { name: 'Reprendre les exécutions (0)' })

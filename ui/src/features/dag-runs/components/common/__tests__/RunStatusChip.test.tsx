@@ -46,15 +46,15 @@ const detailsCalls = () =>
 
 beforeEach(() => {
   // A running status reads the reduced-motion preference.
-  Object.defineProperty(window, 'matchMedia', {
-    writable: true,
-    value: vi.fn().mockImplementation((query: string) => ({
+  vi.stubGlobal(
+    'matchMedia',
+    vi.fn().mockImplementation((query: string) => ({
       matches: false,
       media: query,
       addEventListener: vi.fn(),
       removeEventListener: vi.fn(),
-    })),
-  });
+    }))
+  );
   h.nodes = [];
   h.service = true;
   h.probe = 'data';

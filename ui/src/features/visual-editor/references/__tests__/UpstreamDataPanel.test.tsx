@@ -22,6 +22,9 @@ import {
   OUTPUTS_RETRY_MS,
   UpstreamDataPanel,
 } from '../UpstreamDataPanel';
+import { preloadStaticCatalogs } from '@/test/catalogs';
+
+preloadStaticCatalogs();
 
 type HookResult = {
   data?: StepOutputs;
