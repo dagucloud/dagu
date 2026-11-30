@@ -212,6 +212,19 @@ func (r *workerRemovals) get(id string) (persis.WorkerCertificateRemoval, bool) 
 	return removal, ok
 }
 
+// removedWorker reports whether a certificate of the worker workerID is in
+// removal, removing or revoked.
+func (r *workerRemovals) removedWorker(workerID string) bool {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	for _, removal := range r.byID {
+		if removal.WorkerID == workerID {
+			return true
+		}
+	}
+	return false
+}
+
 // stopDeadlines returns when the wait for stopped runs of each removing
 // certificate ends, also when it has already passed.
 func (r *workerRemovals) stopDeadlines() map[string]time.Time {
@@ -1304,6 +1317,29 @@ func (h *Handler) workerInRemoval(ctx context.Context, workerID string) (bool, e
 	}
 	h.removals.apply(removalOf(record))
 	return true, nil
+}
+
+// workerRemoved reports whether the certificate the worker workerID enrolled
+// with last is in removal, removing or revoked. A certificate removed before
+// the worker joined again with a new one does not count.
+func (h *Handler) workerRemoved(ctx context.Context, workerID string) (bool, error) {
+	if !h.removals.removedWorker(workerID) {
+		return false, nil
+	}
+	if h.workerCertificates == nil {
+		return true, nil
+	}
+	certs, err := h.workerCertificates.List(ctx)
+	if err != nil {
+		return false, err
+	}
+	var latest *persis.WorkerCertificate
+	for i := range certs {
+		if pairsWith(certs[i], workerID) && (latest == nil || certs[i].CreatedAt.After(latest.CreatedAt)) {
+			latest = &certs[i]
+		}
+	}
+	return latest == nil || latest.State != persis.WorkerCertificateActive, nil
 }
 
 // dropClaim deletes the claim claimToken, whose acceptance was refused after

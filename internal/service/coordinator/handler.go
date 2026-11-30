@@ -5,6 +5,7 @@ package coordinator
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -261,6 +262,11 @@ type Handler struct {
 	// How long a dispatch waits for a matching worker; 0 refuses at once.
 	workerWaitTimeout time.Duration
 
+	// startedAt is when the handler was created. A coordinator that just
+	// started has not heard its workers' heartbeats yet, so it judges none
+	// gone before a grace has passed.
+	startedAt time.Time
+
 	// Zombie detector shutdown synchronization
 	zombieDetectorMu      sync.Mutex
 	zombieDetectorStarted bool
@@ -448,6 +454,7 @@ func NewHandler(cfg HandlerConfig) *Handler {
 		workerInvites:             cfg.WorkerInviteStore,
 		workerCertificates:        cfg.WorkerCertificateStore,
 		clock:                     time.Now,
+		startedAt:                 time.Now(),
 		removalReread:             removalRereadInterval,
 		removalStarted:            make(chan struct{}, 1),
 		staleHeartbeatThreshold:   cfg.StaleHeartbeatThreshold,
@@ -1971,7 +1978,7 @@ func (h *Handler) expireHeldDispatches(ctx context.Context, now time.Time) {
 }
 
 // failHeldDispatch fails the run of one held task that no worker claimed in
-// time, then drops the task. A run that is no longer queued, was claimed after
+// time, then drops the task. A run that is no longer waiting, was claimed after
 // all, or no longer exists only loses the stale task. A run that cannot be read
 // keeps its task, so the next pass tries again instead of leaving the run
 // queued with nothing behind it.
@@ -1992,13 +1999,13 @@ func (h *Handler) failHeldDispatch(ctx context.Context, task *dispatch.DispatchT
 		logger.Warn(ctx, "Failed to read the run of a held dispatch past its wait",
 			tag.RunID(task.DAGRunID), tag.Error(err))
 		return
-	case runStatus != nil && runStatus.Status == ir.Queued && runStatus.WorkerID == "" &&
+	case runStatus != nil && (runStatus.Status == ir.Queued || runStatus.Status == ir.NotStarted) && runStatus.WorkerID == "" &&
 		(task.AttemptID == "" || runStatus.AttemptID == task.AttemptID):
 		// runStatus may be the cached status other readers share.
 		failed := *runStatus
 		failed.Status = ir.Failed
 		failed.FinishedAt = stringutil.FormatTime(now)
-		failed.Error = heldDispatchFailure(task, h.workerWaitTimeout)
+		failed.Error = cmp.Or(task.ExpiredReason, heldDispatchFailure(task, h.workerWaitTimeout))
 		if writeErr := h.writeHeldAttemptStatus(storeCtx, task.DAGRunID, attempt, failed); writeErr != nil {
 			logger.Warn(ctx, "Failed to fail the run of a held dispatch past its wait",
 				tag.RunID(task.DAGRunID), tag.Error(writeErr))
@@ -3963,10 +3970,14 @@ func (h *Handler) detectAndCleanupZombies(ctx context.Context) {
 	// restarts or owner coordinator loss.
 	h.detectStaleLeases(ctx)
 
-	// Pass 3: held dispatches whose wait for a matching worker has passed.
+	// Pass 3: pending dispatches bound to a worker that is gone become
+	// expired holds, which the next step fails.
+	h.expireGoneWorkerDispatches(ctx, time.Now().UTC())
+
+	// Pass 4: held dispatches whose wait for a matching worker has passed.
 	h.expireHeldDispatches(ctx, time.Now().UTC())
 
-	// Pass 4: pending dispatches left behind by runs that moved on.
+	// Pass 5: pending dispatches left behind by runs that moved on.
 	h.dropOrphanedDispatches(ctx, time.Now().UTC())
 }
 

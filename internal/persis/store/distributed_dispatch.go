@@ -91,6 +91,8 @@ type dispatchTaskIndexEntry struct {
 	attemptKey     string
 	claimToken     string
 	targetWorkerID string
+	// boundNode is the task's BoundNode.
+	boundNode      string
 	workerSelector map[string]string
 	hasTask        bool
 	enqueuedAt     int64
@@ -98,6 +100,9 @@ type dispatchTaskIndexEntry struct {
 	// holdUntil is the task's HoldUntil in Unix milliseconds, 0 when the
 	// task was not held for a worker.
 	holdUntil int64
+	// expired is set when the coordinator ended the task's wait, so it
+	// is no longer claimable whatever HoldUntil says on another clock.
+	expired   bool
 	createdAt time.Time
 	updatedAt time.Time
 
@@ -364,11 +369,13 @@ func dispatchTaskIndexEntryFromRecord(rec *persis.Record, payload dispatchTaskPa
 		entry.queueName = payload.Task.QueueName
 		entry.attemptKey = payload.Task.AttemptKey
 		entry.targetWorkerID = payload.Task.TargetWorkerID
+		entry.boundNode = payload.Task.BoundNode
 		entry.workerSelector = maps.Clone(payload.Task.WorkerSelector)
 		entry.needsConnectionTokens = payload.Task.NeedsConnectionTokens
 		if !payload.Task.HoldUntil.IsZero() {
 			entry.holdUntil = payload.Task.HoldUntil.UnixMilli()
 		}
+		entry.expired = payload.Task.ExpiredReason != ""
 	}
 	return entry
 }
@@ -378,6 +385,14 @@ func dispatchTaskIndexEntryFromRecord(rec *persis.Record, payload dispatchTaskPa
 // drop it.
 func holdExpired(holdUntil time.Time, now time.Time) bool {
 	return !holdUntil.IsZero() && !now.Before(holdUntil)
+}
+
+// taskExpired reports whether a pending task is no longer claimable at now:
+// its hold has passed, or the coordinator ended its wait. The second does
+// not depend on clocks, so a claim that read its clock before the expiry
+// was written still refuses the task.
+func taskExpired(task *dispatch.DispatchTask, now time.Time) bool {
+	return task.ExpiredReason != "" || holdExpired(task.HoldUntil, now)
 }
 
 // dispatchNoMatchKey identifies a claim's worker, label set, and whether
@@ -685,7 +700,7 @@ func (s *DispatchTaskStore) claimNextPending(ctx context.Context, claim dispatch
 			s.index.addPending(rec, payload)
 			continue
 		}
-		if holdExpired(payload.Task.HoldUntil, now) {
+		if taskExpired(payload.Task, now) {
 			// The coordinator fails the run and drops the task.
 			s.index.addPending(rec, payload)
 			continue
@@ -979,13 +994,6 @@ func (s *DispatchTaskStore) indexedOutstandingAttempt(ctx context.Context, attem
 	return false, nil
 }
 
-func taskHoldUntil(payload dispatchTaskPayload) time.Time {
-	if payload.Task == nil {
-		return time.Time{}
-	}
-	return payload.Task.HoldUntil
-}
-
 // ListExpiredHeld returns the held pending tasks whose wait has passed at now.
 // They stay in the store, unclaimable, until DeletePending removes them, so a
 // coordinator that fails between failing the run and dropping the task finds
@@ -1000,7 +1008,7 @@ func (s *DispatchTaskStore) ListExpiredHeld(ctx context.Context, now time.Time) 
 	var expired []*dispatch.DispatchTask
 	for _, id := range append([]string(nil), s.index.pendingIDs...) {
 		entry, ok := s.index.pending[id]
-		if !ok || entry.holdUntil == 0 || now.UnixMilli() < entry.holdUntil {
+		if !ok || entry.holdUntil == 0 || (!entry.expired && now.UnixMilli() < entry.holdUntil) {
 			continue
 		}
 		rec, err := s.col.Get(ctx, id)
@@ -1015,7 +1023,7 @@ func (s *DispatchTaskStore) ListExpiredHeld(ctx context.Context, now time.Time) 
 		if err != nil {
 			return nil, err
 		}
-		if !holdExpired(taskHoldUntil(payload), now) {
+		if payload.Task == nil || !taskExpired(payload.Task, now) {
 			s.index.addPending(rec, payload)
 			continue
 		}
@@ -1061,6 +1069,139 @@ func (s *DispatchTaskStore) ListStalePending(ctx context.Context, cutoff time.Ti
 		stale = append(stale, cloneDispatchTask(payload.Task))
 	}
 	return stale, nil
+}
+
+// ListBoundPending returns the pending tasks bound to a worker node, held ones
+// aside, enqueued before cutoff. The index selects them, so a pass reads one
+// record per bound task and none while no run is bound.
+func (s *DispatchTaskStore) ListBoundPending(ctx context.Context, cutoff time.Time) ([]*dispatch.DispatchTask, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	if err := s.ensureDispatchIndex(ctx); err != nil {
+		return nil, err
+	}
+	var bound []*dispatch.DispatchTask
+	for _, id := range append([]string(nil), s.index.pendingIDs...) {
+		entry, ok := s.index.pending[id]
+		if !ok || !entry.hasTask || entry.boundNode == "" || entry.holdUntil != 0 ||
+			!dispatchRecordTimestamp(entry.enqueuedAt, entry.createdAt).Before(cutoff) {
+			continue
+		}
+		rec, err := s.col.Get(ctx, id)
+		if err != nil {
+			if errors.Is(err, persis.ErrNotFound) {
+				s.index.removePending(id)
+				continue
+			}
+			return nil, err
+		}
+		payload, err := dispatchTaskPayloadFromRecord(rec)
+		if err != nil {
+			return nil, err
+		}
+		if payload.Task == nil || payload.Task.BoundNode == "" || !payload.Task.HoldUntil.IsZero() ||
+			!dispatchRecordTimestamp(payload.EnqueuedAt, rec.CreatedAt).Before(cutoff) {
+			s.index.addPending(rec, payload)
+			continue
+		}
+		bound = append(bound, cloneDispatchTask(payload.Task))
+	}
+	return bound, nil
+}
+
+// ExpirePending ends the wait of the pending task of an attempt, enqueued
+// before cutoff: it rewrites the record with HoldUntil at now and the reason,
+// so the task is no longer claimable and ListExpiredHeld returns it. The
+// cutoff is checked against the record it rewrites, so a task requeued after
+// a lapsed claim, which has not waited again, is left alone. The rewrite replaces the record
+// only if it is unchanged, as a claim removes it only if it is unchanged, so
+// a worker's claim and the expiry cannot both succeed. The task stays in the
+// store until DeletePending, so a coordinator that fails between expiring it
+// and failing its run finds it again.
+func (s *DispatchTaskStore) ExpirePending(ctx context.Context, attemptKey, reason string, cutoff, now time.Time) (bool, error) {
+	if attemptKey == "" {
+		return false, nil
+	}
+	if reason == "" {
+		return false, errors.New("dispatch task store: an expiry needs a reason")
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	if err := s.ensureDispatchIndex(ctx); err != nil {
+		return false, err
+	}
+	for _, id := range append([]string(nil), s.index.pendingIDs...) {
+		entry, ok := s.index.pending[id]
+		if !ok || entry.attemptKey != attemptKey {
+			continue
+		}
+		expired, err := s.expirePendingRecord(ctx, id, reason, cutoff, now)
+		if err != nil {
+			return false, err
+		}
+		if expired {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+// expirePendingRecord expires the pending record id, reporting false when it
+// is gone, a claim took it, it is held for a worker, or it was enqueued at or
+// after cutoff.
+func (s *DispatchTaskStore) expirePendingRecord(ctx context.Context, id, reason string, cutoff, now time.Time) (bool, error) {
+	var expired bool
+	err := retryConflict(ctx, func(ctx context.Context) error {
+		expired = false
+		rec, err := s.col.Get(ctx, id)
+		if errors.Is(err, persis.ErrNotFound) {
+			s.index.removePending(id)
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		payload, err := dispatchTaskPayloadFromRecord(rec)
+		if err != nil {
+			return err
+		}
+		if payload.Task == nil {
+			s.index.addPending(rec, payload)
+			return nil
+		}
+		if payload.Task.ExpiredReason != "" {
+			// Another pass expired it already.
+			s.index.addPending(rec, payload)
+			expired = true
+			return nil
+		}
+		if !payload.Task.HoldUntil.IsZero() ||
+			!dispatchRecordTimestamp(payload.EnqueuedAt, rec.CreatedAt).Before(cutoff) {
+			s.index.addPending(rec, payload)
+			return nil
+		}
+		payload.Task = cloneDispatchTask(payload.Task)
+		payload.Task.HoldUntil = now.UTC()
+		payload.Task.ExpiredReason = reason
+		next, err := s.newDispatchRecord(id, payload, rec.CreatedAt, now.UTC())
+		if err != nil {
+			return err
+		}
+		err = s.col.CompareAndSwap(ctx, id, rec.Data, next.Data)
+		if errors.Is(err, persis.ErrNotFound) {
+			s.index.removePending(id)
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		s.index.addPending(next, payload)
+		expired = true
+		return nil
+	})
+	return expired, err
 }
 
 // DeletePending removes the pending tasks of an attempt. A task a worker has

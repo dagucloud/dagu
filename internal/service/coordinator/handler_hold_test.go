@@ -16,7 +16,11 @@ import (
 	"google.golang.org/grpc/status"
 
 	"github.com/dagucloud/dagu/v2/internal/dispatch"
+	"github.com/dagucloud/dagu/v2/internal/inventory"
 	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v2/internal/persis"
+	"github.com/dagucloud/dagu/v2/internal/persis/store"
+	persistestutil "github.com/dagucloud/dagu/v2/internal/persis/testutil"
 	"github.com/dagucloud/dagu/v2/internal/proto/convert"
 	// The mcp.call steps of the definitions above declare connections.
 	_ "github.com/dagucloud/dagu/v2/internal/runtime/builtin/mcp"
@@ -495,4 +499,209 @@ func TestDropOrphanedDispatchesChecksRun(t *testing.T) {
 			require.Len(t, stale, 1)
 		})
 	}
+}
+
+// boundTask returns a task bound to the worker node tokyo-gw.
+func boundTask(runID string) *coordinatorv1.Task {
+	task := cpuTask(runID)
+	task.WorkerSelector = nil
+	task.TargetWorkerId, task.BoundNode = "tokyo-gw", "tokyo-gw"
+	return task
+}
+
+// dispatchBound admits a run bound to tokyo-gw while its worker is online, as
+// a run admitted before the worker went away.
+func (f *holdFixture) dispatchBound(t *testing.T, runID string) {
+	t.Helper()
+	f.heartbeat(t, "tokyo-gw", nil)
+	_, err := f.h.Dispatch(t.Context(), &coordinatorv1.DispatchRequest{Task: boundTask(runID)})
+	require.NoError(t, err)
+	assert.Equal(t, ir.NotStarted, f.status(t, runID).Status)
+}
+
+// A bound run whose worker stopped heartbeating fails with the reason, and
+// the task is gone, so a worker that returns later does not start it.
+func TestBoundDispatchFailsWhenWorkerOffline(t *testing.T) {
+	f := newHoldFixture(t, holdWait)
+	f.dispatchBound(t, "run-bound")
+	require.NoError(t, f.heartbeats.Upsert(t.Context(), dispatch.WorkerHeartbeatRecord{
+		WorkerID: "tokyo-gw", LastHeartbeatAt: time.Now().Add(-time.Hour).UnixMilli(),
+	}))
+
+	f.h.expireGoneWorkerDispatches(t.Context(), time.Now().Add(2*holdWait))
+
+	runStatus := f.status(t, "run-bound")
+	assert.Equal(t, ir.Failed, runStatus.Status)
+	assert.Equal(t, `worker node "tokyo-gw" is offline and did not take the run within 1m0s`, runStatus.Error)
+	assert.NotEmpty(t, runStatus.FinishedAt)
+
+	f.heartbeat(t, "tokyo-gw", nil)
+	f.pollNone(t, "tokyo-gw", nil)
+}
+
+// The run of a worker whose certificate was removed says so. A removal of a
+// certificate the worker replaced by joining again does not count.
+func TestBoundDispatchFailsWhenWorkerRemoved(t *testing.T) {
+	type cert struct {
+		id      string
+		age     time.Duration
+		revoked bool
+	}
+	tests := []struct {
+		name  string
+		certs []cert
+		want  string
+	}{
+		{
+			name:  "Removed",
+			certs: []cert{{id: "cert-1", age: time.Hour, revoked: true}},
+			want:  `worker node "tokyo-gw" was removed before it took the run`,
+		},
+		{
+			name:  "JoinedAgain",
+			certs: []cert{{id: "cert-1", age: 2 * time.Hour, revoked: true}, {id: "cert-2", age: time.Hour}},
+			want:  `worker node "tokyo-gw" is offline and did not take the run within 1m0s`,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			f := newHoldFixture(t, holdWait)
+			certs, err := store.NewWorkerCertificateStore(persistestutil.NewMemoryBackend().Collection(persis.CollectionWorkerCertificates))
+			require.NoError(t, err)
+			f.h.workerCertificates = certs
+			for _, c := range tt.certs {
+				require.NoError(t, certs.Create(t.Context(), persis.WorkerCertificate{
+					ID: c.id, KeyFingerprint: make([]byte, 32), State: persis.WorkerCertificateActive,
+					WorkerID: "tokyo-gw", CreatedAt: time.Now().Add(-c.age),
+				}))
+				if c.revoked {
+					revoked, err := certs.SetState(t.Context(), c.id, persis.WorkerCertificateRevoked)
+					require.NoError(t, err)
+					f.h.removals.apply(removalOf(revoked))
+				}
+			}
+			f.dispatchBound(t, "run-removed")
+			require.NoError(t, f.heartbeats.Upsert(t.Context(), dispatch.WorkerHeartbeatRecord{
+				WorkerID: "tokyo-gw", LastHeartbeatAt: time.Now().Add(-time.Hour).UnixMilli(),
+			}))
+
+			f.h.expireGoneWorkerDispatches(t.Context(), time.Now().Add(2*holdWait))
+
+			runStatus := f.status(t, "run-removed")
+			assert.Equal(t, ir.Failed, runStatus.Status)
+			assert.Equal(t, tt.want, runStatus.Error)
+		})
+	}
+}
+
+// A worker that heartbeated within the grace is not gone, so a replacement
+// under the same node ID still takes the run.
+func TestBoundDispatchWaitsForReplacementWithinGrace(t *testing.T) {
+	f := newHoldFixture(t, holdWait)
+	f.dispatchBound(t, "run-replaced")
+	// The worker's last heartbeat is 45s before the pass, inside the 1m grace.
+	require.NoError(t, f.heartbeats.Upsert(t.Context(), dispatch.WorkerHeartbeatRecord{
+		WorkerID: "tokyo-gw", LastHeartbeatAt: time.Now().Add(45 * time.Second).UnixMilli(),
+	}))
+
+	f.h.expireGoneWorkerDispatches(t.Context(), time.Now().Add(90*time.Second))
+	assert.Equal(t, ir.NotStarted, f.status(t, "run-replaced").Status)
+
+	polled, err := f.h.Poll(t.Context(), &coordinatorv1.PollRequest{WorkerId: "tokyo-gw", PollerId: "p1"})
+	require.NoError(t, err)
+	require.NotNil(t, polled.Task)
+	assert.Equal(t, "run-replaced", polled.Task.DagRunId)
+}
+
+// A run is not failed before its task has waited the grace, however long ago
+// its worker was last seen.
+func TestBoundDispatchGraceCountsFromEnqueue(t *testing.T) {
+	f := newHoldFixture(t, holdWait)
+	f.dispatchBound(t, "run-new")
+	require.NoError(t, f.heartbeats.Upsert(t.Context(), dispatch.WorkerHeartbeatRecord{
+		WorkerID: "tokyo-gw", LastHeartbeatAt: time.Now().Add(-time.Hour).UnixMilli(),
+	}))
+	// Past the start guard, so only the enqueue cutoff keeps the run.
+	f.h.startedAt = time.Now().Add(-2 * holdWait)
+
+	f.h.expireGoneWorkerDispatches(t.Context(), time.Now().Add(10*time.Second))
+	assert.Equal(t, ir.NotStarted, f.status(t, "run-new").Status)
+}
+
+// The stale heartbeat pass drops a heartbeat record well before the grace
+// ends, and the worker node record then dates the worker's last heartbeat,
+// so the run waits out the grace from then.
+func TestBoundDispatchGraceCountsFromNodeLastSeen(t *testing.T) {
+	f := newHoldFixture(t, holdWait)
+	nodes, err := store.NewWorkerNodeStore(persistestutil.NewMemoryBackend().Collection(persis.CollectionWorkerNodes), f.heartbeats)
+	require.NoError(t, err)
+	f.h.workerNodes = newWorkerNodeRecorder(nodes)
+	enqueued := time.Now()
+	f.dispatchBound(t, "run-dropped")
+
+	// As the stale pass leaves a worker last seen 30s after the dispatch.
+	lastSeen := enqueued.Add(30 * time.Second)
+	require.NoError(t, nodes.Record(t.Context(), inventory.WorkerNode{Name: "tokyo-gw", LastSeenAt: lastSeen}))
+	_, err = f.heartbeats.DeleteStale(t.Context(), lastSeen)
+	require.NoError(t, err)
+	_, err = f.heartbeats.Get(t.Context(), "tokyo-gw")
+	require.ErrorIs(t, err, dispatch.ErrWorkerHeartbeatNotFound)
+
+	// The task has waited the grace, but the worker has been silent 50s.
+	f.h.expireGoneWorkerDispatches(t.Context(), enqueued.Add(80*time.Second))
+	assert.Equal(t, ir.NotStarted, f.status(t, "run-dropped").Status)
+
+	f.h.expireGoneWorkerDispatches(t.Context(), enqueued.Add(100*time.Second))
+	runStatus := f.status(t, "run-dropped")
+	assert.Equal(t, ir.Failed, runStatus.Status)
+	assert.Equal(t, `worker node "tokyo-gw" is offline and did not take the run within 1m0s`, runStatus.Error)
+}
+
+// A coordinator that just started has not heard its workers, so it fails no
+// bound run before the grace has passed.
+func TestBoundDispatchWaitsOutCoordinatorStart(t *testing.T) {
+	f := newHoldFixture(t, holdWait)
+	f.dispatchBound(t, "run-restart")
+	require.NoError(t, f.heartbeats.Upsert(t.Context(), dispatch.WorkerHeartbeatRecord{
+		WorkerID: "tokyo-gw", LastHeartbeatAt: time.Now().Add(-time.Hour).UnixMilli(),
+	}))
+	f.h.startedAt = time.Now().Add(90 * time.Second)
+
+	f.h.expireGoneWorkerDispatches(t.Context(), time.Now().Add(2*holdWait))
+	assert.Equal(t, ir.NotStarted, f.status(t, "run-restart").Status)
+}
+
+// A task a worker claimed in time is the worker's, not the pass's.
+func TestBoundDispatchClaimedInTimeIsLeftAlone(t *testing.T) {
+	f := newHoldFixture(t, holdWait)
+	f.dispatchBound(t, "run-claimed")
+	polled, err := f.h.Poll(t.Context(), &coordinatorv1.PollRequest{WorkerId: "tokyo-gw", PollerId: "p1"})
+	require.NoError(t, err)
+	require.NotNil(t, polled.Task)
+	require.NoError(t, f.heartbeats.Upsert(t.Context(), dispatch.WorkerHeartbeatRecord{
+		WorkerID: "tokyo-gw", LastHeartbeatAt: time.Now().Add(-time.Hour).UnixMilli(),
+	}))
+
+	f.h.expireGoneWorkerDispatches(t.Context(), time.Now().Add(2*holdWait))
+	assert.Equal(t, ir.NotStarted, f.status(t, "run-claimed").Status)
+}
+
+// A task expired before a restart is failed by the held-dispatch pass, so
+// the run does not stay queued when the coordinator stopped between the two.
+func TestBoundDispatchExpiredTaskFailedByHeldPass(t *testing.T) {
+	f := newHoldFixture(t, holdWait)
+	f.dispatchBound(t, "run-crash")
+	now := time.Now().Add(2 * holdWait)
+	tasks, err := f.dispatches.ListBoundPending(t.Context(), now)
+	require.NoError(t, err)
+	require.Len(t, tasks, 1)
+	expired, err := f.dispatches.ExpirePending(t.Context(), tasks[0].AttemptKey, "worker node is gone", now, now)
+	require.NoError(t, err)
+	require.True(t, expired)
+	assert.Equal(t, ir.NotStarted, f.status(t, "run-crash").Status)
+
+	ExpireHeldDispatchesForTest(f.h, now)
+	runStatus := f.status(t, "run-crash")
+	assert.Equal(t, ir.Failed, runStatus.Status)
+	assert.Equal(t, "worker node is gone", runStatus.Error)
 }

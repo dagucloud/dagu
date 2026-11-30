@@ -89,6 +89,10 @@ type DispatchTask struct {
 	// matching it. Until then the task waits for one to register; after it
 	// the coordinator fails the run instead.
 	HoldUntil time.Time
+	// ExpiredReason is the run error the coordinator records when it ends
+	// the wait of a pending task before a worker took it, as when the worker
+	// the run is bound to is gone. Empty for a task that waits for HoldUntil.
+	ExpiredReason string `json:",omitempty"`
 	// NeedsConnectionTokens is set when the run's DAG declares connections,
 	// so only a worker that asks for connection tokens may claim the task.
 	NeedsConnectionTokens bool `json:",omitempty"`
