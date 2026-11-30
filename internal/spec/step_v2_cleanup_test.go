@@ -34,12 +34,12 @@ handler_on:
 `))
 
 	require.Equal(t, []string{
-		"Deprecated DAG syntax: step_types is deprecated; use actions",
-		"Deprecated DAG syntax: steps.first.command is deprecated; use run",
-		"Deprecated DAG syntax: steps.second.type is deprecated; use action",
-		"Deprecated DAG syntax: steps.second.with is deprecated with legacy execution syntax; use action with with",
-		"Deprecated DAG syntax: handler_on.failure.command is deprecated; use run",
-		"Deprecated DAG syntax: handler_on.success.script is deprecated; use run",
+		"DAG: step_types is deprecated. Use actions.",
+		"Step \"first\": command is deprecated. Use run.",
+		"Step \"second\": type is deprecated. Use action.",
+		"Step \"second\": with is deprecated in legacy execution syntax. Use action with with.",
+		"handler_on.failure: command is deprecated. Use run.",
+		"handler_on.success: script is deprecated. Use run.",
 	}, warnings)
 }
 
@@ -52,7 +52,7 @@ steps:
 `))
 
 	require.Equal(t, []string{
-		"Deprecated DAG syntax: steps[0] string shorthand is deprecated; use run",
+		"Step \"1\": the string shorthand is deprecated. Use run.",
 	}, warnings)
 }
 

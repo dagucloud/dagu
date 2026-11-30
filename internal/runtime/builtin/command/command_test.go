@@ -1532,7 +1532,7 @@ steps:
   - name: missing
 `))
 	require.Error(t, err)
-	assert.Equal(t, "failed to process document 0: failed to build DAG: field 'command': step command is required", err.Error())
+	assert.Equal(t, "failed to build DAG: field 'command': step command is required", err.Error())
 	assert.NotContains(t, err.Error(), "executor_config")
 	assert.NotContains(t, err.Error(), "value:")
 	assert.ErrorIs(t, err, ir.ErrStepCommandIsRequired)

@@ -6,6 +6,7 @@ package spec
 import (
 	"context"
 	"fmt"
+	"reflect"
 	"regexp"
 	"strings"
 
@@ -429,7 +430,9 @@ func validateHarnessPromptCommand(ctx stepBuildContext, raw map[string]any) erro
 			"use %s to send this to the agent, or `run:` to execute it locally", agentForm))
 }
 
-func decodeStep(raw map[string]any) (*step, error) {
+// decodeStep decodes the step written as raw. location names the step in
+// the error of a key that a step does not define.
+func decodeStep(raw map[string]any, location string) (*step, error) {
 	if err := validateStepConfigAliasRaw(raw); err != nil {
 		return nil, err
 	}
@@ -442,7 +445,10 @@ func decodeStep(raw map[string]any) (*step, error) {
 		DecodeHook:  typedUnionDecodeHook(),
 	})
 	if err := md.Decode(raw); err != nil {
-		return nil, ir.NewValidationError("steps", raw, withLegacyKeyHint(err))
+		if errs := unknownFields(err, reflect.TypeFor[step](), within(location)); errs != nil {
+			return nil, locatedErrors("steps", raw, errs)
+		}
+		return nil, ir.NewValidationError("steps", raw, err)
 	}
 	_, st.outputsSet = raw["outputs"]
 	_, st.inputsSet = raw["inputs"]
@@ -476,7 +482,7 @@ func buildStepFromRaw(ctx stepBuildContext, idx int, raw map[string]any, names m
 	if err != nil {
 		return nil, err
 	}
-	st, err := decodeStep(normalizedRaw)
+	st, err := decodeStep(normalizedRaw, stepLocation(raw, idx))
 	if err != nil {
 		return nil, err
 	}
@@ -520,7 +526,7 @@ func buildStepFromSpec(
 			if err != nil {
 				return nil, err
 			}
-			normalizedSpec, err := decodeStep(normalizedRaw)
+			normalizedSpec, err := decodeStep(normalizedRaw, builtStepLocation(raw, idx, forcedName))
 			if err != nil {
 				return nil, err
 			}
@@ -558,6 +564,19 @@ func buildStepFromSpec(
 	finalizeBuiltStepName(names, builtStep, idx)
 	keepActionWith(ctx, builtStep, written)
 	return builtStep, nil
+}
+
+// builtStepLocation names a step that buildStepFromSpec builds in an
+// error: a handler by its field under handler_on, a step forcedName names
+// by that name, and any other step as stepLocation names it.
+func builtStepLocation(raw map[string]any, idx int, forcedName string) string {
+	if field := handlerFieldName(ir.HandlerType(forcedName)); field != "" {
+		return "handler_on." + field
+	}
+	if forcedName != "" {
+		return fmt.Sprintf("Step %q", forcedName)
+	}
+	return stepLocation(raw, idx)
 }
 
 // injectChainDependencies adds implicit dependencies for chain type execution.

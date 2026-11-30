@@ -59,6 +59,26 @@ func TestEditorIssuesBadDepends(t *testing.T) {
 	assert.Equal(t, "steps[1].depends", *issue.FieldPath)
 }
 
+// Each unknown field of a step is an issue of its own that names its
+// location, without the value of the step, and is attributed to that step.
+func TestEditorIssuesUnknownField(t *testing.T) {
+	server := test.SetupServer(t)
+	body := validateIssues(t, server,
+		"steps:\n  - name: a\n    command: echo a\n  - name: b\n    command: echo b\n    depnds: a\n    timeout_secs: 5\n")
+
+	require.False(t, body.Valid)
+	issues := errorIssues(t, body)
+	require.Len(t, issues, 2)
+	assert.Equal(t, `Step "b": unknown field "depnds". Did you mean "depends"?`, issues[0].Message)
+	assert.Equal(t, `Step "b": unknown field "timeout_secs". Did you mean "timeout_sec"?`, issues[1].Message)
+	for _, issue := range issues {
+		require.NotNil(t, issue.StepName)
+		assert.Equal(t, "b", *issue.StepName)
+		require.NotNil(t, issue.StepPath)
+		assert.Equal(t, "steps[1]", *issue.StepPath)
+	}
+}
+
 func TestEditorIssuesSyntaxPosition(t *testing.T) {
 	server := test.SetupServer(t)
 	body := validateIssues(t, server, "steps:\n  - name: a\n   command: echo\n  x: [\n")
