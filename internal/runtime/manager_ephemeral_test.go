@@ -35,10 +35,9 @@ func (p freshProcesses) FreshEntriesByDAGName(context.Context, string, string) (
 	return p, nil
 }
 
-// An ephemeral run's process entry stays fresh for a moment after the run
-// ends, as any run's does. It is passed over: the DAG's latest status is the
-// next fresh run's, or else the newest run of its history, which ephemeral
-// runs never reach.
+// An ephemeral run's fresh process entry is passed over, also while the run
+// is running: the DAG's latest status is the next fresh run's, or else the
+// newest run of its history, which ephemeral runs never reach.
 func TestLatestStatusSkipsAFreshEphemeralRun(t *testing.T) {
 	t.Parallel()
 
@@ -68,7 +67,7 @@ func TestLatestStatusSkipsAFreshEphemeralRun(t *testing.T) {
 	write(dag, "normal", ir.Succeeded, persis.DAGRunCreateAttemptOptions{})
 	write(parentDAG, "parent", ir.Succeeded, persis.DAGRunCreateAttemptOptions{})
 	child := write(dag, "child", ir.Running, persis.DAGRunCreateAttemptOptions{RootDAGRun: ir.NewDAGRunRef("parent", "parent")})
-	ephemeral := write(dag, "ephemeral", ir.Succeeded, persis.DAGRunCreateAttemptOptions{Ephemeral: true})
+	ephemeral := write(dag, "ephemeral", ir.Running, persis.DAGRunCreateAttemptOptions{Ephemeral: true})
 
 	for name, tc := range map[string]struct {
 		fresh freshProcesses
