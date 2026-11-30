@@ -1394,6 +1394,22 @@ Rules:
   DAG without tests loads. `cases`, `files`, and `DAGs` are singular when
   their count is 1:
   `3 cases: 3 passed, 0 failed, 1 invalid file, 2 DAGs without tests`.
+- The text report is colored by the color rule of
+  [Spec 002](002-yaml-schema.md#command), applied to stdout, so a report
+  written to a pipe or a file, CI logs included, has no escape sequences
+  unless `FORCE_COLOR` or `CLICOLOR_FORCE` asks for them. Color changes no
+  text, and the JSON and JUnit reports are never colored. With color on:
+  - `PASS` is bold green, `FAIL` bold red, and `INVALID` bold yellow.
+    `<file>` and the case name keep the default color, and `(<duration>)`
+    is dim.
+  - A failure line is red, and an error line yellow.
+  - `fix, ready to paste:`, `fix for the test file, ready to paste:`, and
+    the fix under each are cyan.
+  - The `default mock:`, `approved automatically:`, notification,
+    `case directory`, and `expect` lines are dim. A kept host value keeps
+    the default color.
+  - The summary is bold: red when a case failed, yellow when none failed
+    and a case or file is invalid, and green otherwise.
 
 #### JSON Report
 

@@ -107,7 +107,7 @@ func runValidate(ctx *Context, args []string, showUnresolved bool) error {
 		return &exitStatusError{code: validateExitInvalidArgs, err: err}
 	}
 	stderr := ctx.Command.ErrOrStderr()
-	report := &validateReport{out: stderr, quiet: ctx.Quiet}
+	report := &validateReport{out: stderr, color: paletteFor(stderr), quiet: ctx.Quiet}
 	var errs []error
 	// The child DAG files join the list as they are found.
 	for i := 0; i < len(files); i++ {
@@ -207,14 +207,14 @@ func validateDAGFile(ctx *Context, report *validateReport, target validateFile, 
 	file := target.path
 	validatedInput, err := validateWorkflowFile(file)
 	if err != nil {
-		return nil, errors.New(formatValidationErrors(file, err))
+		return nil, newValidationFailure(file, err)
 	}
 
 	// A file in another project's DAG directory loads with that project's
 	// base config, as it runs.
 	fileCtx, err := ctx.inProjectOf(file)
 	if err != nil {
-		return nil, errors.New(formatValidationErrors(file, err))
+		return nil, newValidationFailure(file, err)
 	}
 	// Try loading the DAG without evaluation, resolving relative names against DAGsDir
 	loadOpts := append(fileCtx.projectLoadOptions(),
@@ -224,8 +224,7 @@ func validateDAGFile(ctx *Context, report *validateReport, target validateFile, 
 
 	loadResult, err := spec.LoadWithResult(ctx, file, loadOpts...)
 	if err != nil {
-		// Collect and return a formatted error message
-		return nil, errors.New(formatValidationErrors(file, err))
+		return nil, newValidationFailure(file, err)
 	}
 	dag := loadResult.DAG
 
@@ -239,7 +238,7 @@ func validateDAGFile(ctx *Context, report *validateReport, target validateFile, 
 
 	if !validatedInput && dag.Location != "" {
 		if _, err := validateWorkflowFile(dag.Location); err != nil {
-			return children, errors.New(formatValidationErrors(dag.Location, err))
+			return children, newValidationFailure(dag.Location, err)
 		}
 	}
 
@@ -252,7 +251,7 @@ func validateDAGFile(ctx *Context, report *validateReport, target validateFile, 
 		}
 	}
 	if len(problems) > 0 {
-		return children, errors.New(formatValidationErrors(file, problems))
+		return children, newValidationFailure(file, problems)
 	}
 
 	warnings := append(dag.BuildWarnings, collectDeprecatedSyntaxWarnings(dag)...)
@@ -283,27 +282,37 @@ func libraryScheduleWarning(ctx *Context, dag *ir.DAG) (string, error) {
 // validateReport writes what dagu validate finds to stderr: the error of
 // each invalid file, and the warnings and notices of each valid one.
 type validateReport struct {
-	out io.Writer
+	out   io.Writer
+	color palette
 	// quiet leaves out warnings and notices.
 	quiet bool
 }
 
 // writeError writes the error of an invalid file after prefix.
 func (r *validateReport) writeError(prefix string, err error) {
-	r.println(prefix, err.Error())
+	prefix = r.color.paint(styleBoldRed, prefix)
+	failure, ok := errors.AsType[*validationFailure](err)
+	if !ok {
+		r.println(prefix, err.Error())
+		return
+	}
+	r.println(prefix, "Validation failed for "+r.color.paint(styleBold, failure.file))
+	for _, line := range failure.lines {
+		r.println(r.color.paint(styleRed, line))
+	}
 }
 
 // writeWarning writes a line that warns about file.
 func (r *validateReport) writeWarning(file, text string) {
 	if !r.quiet {
-		r.println(file + ": warning: " + text)
+		r.println(r.color.paint(styleYellow, file+": warning: "+text))
 	}
 }
 
 // writeNotice writes a line that informs about file.
 func (r *validateReport) writeNotice(file, text string) {
 	if !r.quiet {
-		r.println(file + ": " + text)
+		r.println(r.color.paint(styleDim, file+": "+text))
 	}
 }
 
@@ -526,9 +535,18 @@ func collectDeprecatedSyntaxWarnings(dag *ir.DAG) []string {
 	return warnings
 }
 
-// formatValidationErrors builds a readable error output from a (possibly wrapped) error.
-func formatValidationErrors(file string, err error) string {
-	// Collect message strings
+// validationFailure is the error of an invalid file.
+type validationFailure struct {
+	file string
+	// lines holds one line per error, starting with "- ", and the
+	// continuation lines of an error that spans lines, indented by two
+	// spaces.
+	lines []string
+}
+
+// newValidationFailure returns the failure of file with the errors of a
+// (possibly wrapped) error.
+func newValidationFailure(file string, err error) *validationFailure {
 	var msgs []string
 	if list, ok := errors.AsType[ir.ErrorList](err); ok {
 		msgs = list.ToStringList()
@@ -536,24 +554,23 @@ func formatValidationErrors(file string, err error) string {
 		msgs = []string{err.Error()}
 	}
 
-	// Build readable, consistent output: one bullet per error, and if an
-	// error spans multiple lines, indent subsequent lines for readability.
-	var sb strings.Builder
-	fmt.Fprintf(&sb, "Validation failed for %s\n", file)
+	failure := &validationFailure{file: file}
 	for _, m := range msgs {
-		lines := strings.Split(strings.TrimRight(m, "\n"), "\n")
-		for i, line := range lines {
+		for i, line := range strings.Split(strings.TrimRight(m, "\n"), "\n") {
 			if strings.TrimSpace(line) == "" {
 				continue
 			}
 			if i == 0 {
-				sb.WriteString("- ")
+				line = "- " + line
 			} else {
-				sb.WriteString("  ") // indent continuation lines of the same error
+				line = "  " + line
 			}
-			sb.WriteString(line)
-			sb.WriteByte('\n')
+			failure.lines = append(failure.lines, line)
 		}
 	}
-	return strings.TrimRight(sb.String(), "\n")
+	return failure
+}
+
+func (f *validationFailure) Error() string {
+	return strings.Join(append([]string{"Validation failed for " + f.file}, f.lines...), "\n")
 }

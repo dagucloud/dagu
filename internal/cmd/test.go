@@ -171,7 +171,8 @@ func runTest(ctx *Context, args []string) error {
 		return &exitStatusError{code: testExitInvalid, err: err}
 	}
 
-	report := &testReport{out: ctx.Command.OutOrStdout()}
+	out := ctx.Command.OutOrStdout()
+	report := &testReport{out: out, color: paletteFor(out)}
 	switch {
 	case opts.json:
 		report.json = newJSONTestReport()

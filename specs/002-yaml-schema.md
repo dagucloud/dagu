@@ -135,6 +135,22 @@ Each warning and notice is one plain line on stderr that starts with
   `<file>: warning: <message> (reason: <reason>)`.
 - `--quiet` leaves out every warning and notice.
 
+Color:
+
+- `dagu validate` colors its output on stderr, and `dagu test` its text
+  report on stdout ([Spec 101](101-workflow-tests.md)), only when that
+  stream is a terminal, or when `FORCE_COLOR` or `CLICOLOR_FORCE` is set to
+  a non-empty value other than `0`.
+- `NO_COLOR` set to a non-empty value, or `TERM=dumb`, turns color off, also
+  when `FORCE_COLOR` or `CLICOLOR_FORCE` is set.
+- No CI variable, such as `GITHUB_ACTIONS`, turns color on. Piped and
+  redirected output, CI logs included, has no escape sequences unless
+  `FORCE_COLOR` or `CLICOLOR_FORCE` asks for them.
+- Color changes no text: without its ANSI escape sequences, colored output
+  is the plain output.
+- In a validation error, `Error:` is bold red, `<file>` bold, and each error
+  line red. A warning is yellow, and a notice dim.
+
 ## Documents
 
 Rules:

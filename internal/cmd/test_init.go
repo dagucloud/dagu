@@ -72,7 +72,8 @@ func runTestInit(ctx *Context, dagPath string, opts testOptions) error {
 		return err
 	}
 	result.file = testReportPath(abs)
-	report := &testReport{out: ctx.Command.OutOrStdout()}
+	out := ctx.Command.OutOrStdout()
+	report := &testReport{out: out, color: paletteFor(out)}
 	report.printf("%s\n", result.file)
 	if result.result() == resultPass {
 		return nil

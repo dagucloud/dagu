@@ -241,6 +241,40 @@ func TestValidateSeveralFiles(t *testing.T) {
 	})
 }
 
+// Errors and warnings go to a pipe as plain lines that start with the file,
+// also with CI variables set. FORCE_COLOR colors them without changing their
+// text, and NO_COLOR wins over it.
+func TestValidateColor(t *testing.T) {
+	t.Parallel()
+
+	dagu := harness.NewRunner(t)
+	dagu.WriteFile("workflows/a.yaml", "name: deploy\nsteps:\n  - run: echo ok\n")
+	dagu.WriteFile("workflows/b.yaml", "steps:\n  - command: echo legacy\n")
+	invalid, legacy := filepath.FromSlash("workflows/a.yaml"), filepath.FromSlash("workflows/b.yaml")
+	// The harness sets NO_COLOR, which each run clears unless env sets it.
+	run := func(want string, env ...string) {
+		t.Helper()
+		result := dagu.RunWithEnv(append([]string{"NO_COLOR=", "TERM="}, env...), "validate", "workflows")
+		result.ExpectExitCode(1)
+		result.ExpectStdout("")
+		result.ExpectStderr(want)
+	}
+
+	const warning = ": warning: Deprecated DAG syntax: steps[0].command is deprecated; use run"
+	plain := "Error: Validation failed for " + invalid + "\n" +
+		"- entrypoint document must not define name\n" +
+		legacy + warning + "\n"
+	run(plain)
+	run(plain, "CI=true", "GITHUB_ACTIONS=true")
+	run(plain, "NO_COLOR=1", "FORCE_COLOR=1")
+	run(plain, "TERM=dumb", "FORCE_COLOR=1")
+	colored := "\x1b[1;31mError:\x1b[0m Validation failed for \x1b[1m" + invalid + "\x1b[0m\n" +
+		"\x1b[31m- entrypoint document must not define name\x1b[0m\n" +
+		"\x1b[33m" + legacy + warning + "\x1b[0m\n"
+	run(colored, "FORCE_COLOR=1")
+	run(colored, "CLICOLOR_FORCE=1")
+}
+
 // Only validation rejects a name in the entrypoint document. Running such a
 // DAG still works and uses the name, so DAGs written before the rule keep
 // running.

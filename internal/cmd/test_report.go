@@ -168,6 +168,8 @@ func (c caseResult) result() string {
 // report is written as each case ends.
 type testReport struct {
 	out io.Writer
+	// color styles the text report.
+	color palette
 	// json and junit collect the report for --format json and --format
 	// junit, which is written once every case has ended. Both nil writes
 	// text.
@@ -192,9 +194,9 @@ func (r *testReport) writeInvalidFile(file string, errs []dagtest.Finding) {
 		r.junit.addInvalidFile(file, errs)
 		return
 	}
-	r.printf("INVALID %s\n", file)
+	r.printf("%s %s\n", r.color.paint(styleBoldYellow, "INVALID"), file)
 	for _, err := range errs {
-		r.printf("  %s\n", err)
+		r.writeDetail(styleYellow, err.String())
 	}
 }
 
@@ -224,13 +226,14 @@ func (r *testReport) writeCase(c caseResult) {
 		r.junit.addCase(c)
 		return
 	}
+	duration := r.color.paint(styleDim, fmt.Sprintf("(%.2fs)", c.duration.Seconds()))
 	switch c.result() {
 	case resultInvalid:
-		r.printf("INVALID %s: %s\n", c.file, c.name)
+		r.printf("%s %s: %s\n", r.color.paint(styleBoldYellow, "INVALID"), c.file, c.name)
 	case resultFail:
-		r.printf("FAIL %s: %s (%.2fs)\n", c.file, c.name, c.duration.Seconds())
+		r.printf("%s %s: %s %s\n", r.color.paint(styleBoldRed, "FAIL"), c.file, c.name, duration)
 	default:
-		r.printf("PASS %s: %s (%.2fs)\n", c.file, c.name, c.duration.Seconds())
+		r.printf("%s %s: %s %s\n", r.color.paint(styleBoldGreen, "PASS"), c.file, c.name, duration)
 	}
 	r.writeCaseDetails(c)
 }
@@ -241,33 +244,39 @@ func (r *testReport) writeCaseDetails(c caseResult) {
 	switch c.result() {
 	case resultInvalid:
 		for _, err := range c.errors {
-			r.printf("  %s\n", err)
+			r.writeDetail(styleYellow, err.String())
 		}
 		r.writeFix("fix, ready to paste:", c.fix)
 		r.writeFix("fix for the test file, ready to paste:", c.fileFix)
 	case resultFail:
 		for _, failure := range c.failures {
-			r.printf("  %s\n", failure)
+			r.writeDetail(styleRed, failure.String())
 		}
 	}
 	if len(c.defaultMocked) > 0 {
-		r.printf("  default mock: %s\n", strings.Join(c.defaultMocked, ", "))
+		r.writeDetail(styleDim, "default mock: "+strings.Join(c.defaultMocked, ", "))
 	}
 	if len(c.autoApproved) > 0 {
-		r.printf("  approved automatically: %s\n", strings.Join(c.autoApproved, ", "))
+		r.writeDetail(styleDim, "approved automatically: "+strings.Join(c.autoApproved, ", "))
 	}
 	for _, n := range c.notifications {
-		r.printf("  %s\n", n.line())
+		r.writeDetail(styleDim, n.line())
 	}
 	if c.caseDir != "" {
-		r.printf("  case directory %s\n", c.caseDir)
+		r.writeDetail(styleDim, "case directory "+c.caseDir)
 	}
 	if c.update != nil {
 		for _, k := range c.update.kept {
 			r.printf("  %s\n", k)
 		}
-		r.printf("  %s\n", c.update.line())
+		r.writeDetail(styleDim, c.update.line())
 	}
+}
+
+// writeDetail writes text in style as a line that follows the line of its
+// case or file.
+func (r *testReport) writeDetail(style textStyle, text string) {
+	r.printf("  %s\n", r.color.paint(style, text))
 }
 
 // writeFix writes a fix under its title, indented by four spaces.
@@ -275,9 +284,9 @@ func (r *testReport) writeFix(title, fix string) {
 	if fix == "" {
 		return
 	}
-	r.printf("  %s\n", title)
+	r.writeDetail(styleCyan, title)
 	for line := range strings.Lines(fix) {
-		r.printf("    %s", line)
+		r.printf("    %s", r.color.paint(styleCyan, line))
 	}
 }
 
@@ -291,18 +300,32 @@ func (r *testReport) writeSummary() error {
 		return r.junit.write(r.out)
 	}
 	total := r.passed + r.failed + r.invalid
-	r.printf("%d %s: %d passed, %d failed", total, plural(total, "case", "cases"), r.passed, r.failed)
+	summary := fmt.Sprintf("%d %s: %d passed, %d failed", total, plural(total, "case", "cases"), r.passed, r.failed)
 	if r.invalid > 0 {
-		r.printf(", %d invalid", r.invalid)
+		summary += fmt.Sprintf(", %d invalid", r.invalid)
 	}
 	if r.invalidFiles > 0 {
-		r.printf(", %d invalid %s", r.invalidFiles, plural(r.invalidFiles, "file", "files"))
+		summary += fmt.Sprintf(", %d invalid %s", r.invalidFiles, plural(r.invalidFiles, "file", "files"))
 	}
 	if r.untestedDAGs > 0 {
-		r.printf(", %d %s without tests", r.untestedDAGs, plural(r.untestedDAGs, "DAG", "DAGs"))
+		summary += fmt.Sprintf(", %d %s without tests", r.untestedDAGs, plural(r.untestedDAGs, "DAG", "DAGs"))
 	}
-	r.printf("\n")
+	r.printf("%s\n", r.color.paint(r.summaryStyle(), summary))
 	return nil
+}
+
+// summaryStyle returns the style of the summary line: red when a case
+// failed, yellow when none failed and a case or file is invalid, and green
+// otherwise.
+func (r *testReport) summaryStyle() textStyle {
+	switch {
+	case r.failed > 0:
+		return styleBoldRed
+	case r.invalid > 0 || r.invalidFiles > 0:
+		return styleBoldYellow
+	default:
+		return styleBoldGreen
+	}
 }
 
 // exitStatus returns the exit status of the reported cases: the highest

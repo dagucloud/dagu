@@ -687,6 +687,42 @@ steps:
 	assert.Empty(t, validStderr(t, th, "--quiet", "--show-unresolved", dagFile))
 }
 
+// With color forced, the error of an invalid file has a bold red "Error:",
+// a bold file, and red error lines, a warning is yellow, and a notice is
+// dim. NO_COLOR turns color off over FORCE_COLOR. The test sets environment
+// variables, so it does not run in parallel.
+func TestValidateColor(t *testing.T) {
+	th := test.SetupCommand(t)
+
+	invalid := th.CreateDAGFile(t, "a_named.yaml", "name: named\nsteps:\n  - run: echo ok\n")
+	valid := th.CreateDAGFile(t, "b_notices.yaml", `
+steps:
+  - id: build
+    command: printf 'image=v1\n' >> "$DAGU_OUTPUT_FILE"
+    outputs:
+      - name: image
+  - id: deploy
+    run: echo ${steps.build.outputs.image}
+`)
+	run := func(noColor string) string {
+		t.Setenv("NO_COLOR", noColor)
+		t.Setenv("FORCE_COLOR", "1")
+		t.Setenv("TERM", "")
+		stderr, err := runValidateCommand(t, th, invalid, valid)
+		require.Error(t, err)
+		return stderr
+	}
+
+	assert.Equal(t, "\x1b[1;31mError:\x1b[0m Validation failed for \x1b[1m"+invalid+"\x1b[0m\n"+
+		"\x1b[31m- entrypoint document must not define name\x1b[0m\n"+
+		"\x1b[33m"+valid+": warning: Deprecated DAG syntax: steps[0].command is deprecated; use run\x1b[0m\n"+
+		"\x1b[2m"+valid+": inferred build -> deploy (steps[1].run)\x1b[0m\n", run(""))
+	assert.Equal(t, "Error: Validation failed for "+invalid+"\n"+
+		"- entrypoint document must not define name\n"+
+		valid+": warning: Deprecated DAG syntax: steps[0].command is deprecated; use run\n"+
+		valid+": inferred build -> deploy (steps[1].run)\n", run("1"))
+}
+
 // validStderr runs dagu validate with args, which must pass, and returns
 // its stderr.
 func validStderr(t *testing.T, th test.Command, args ...string) string {

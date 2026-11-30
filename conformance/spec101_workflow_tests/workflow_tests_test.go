@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strings"
 	"testing"
@@ -202,6 +203,39 @@ func TestWorkflowTestFix(t *testing.T) {
 		matches, err := filepath.Glob(dagu.ProjectPath(pattern))
 		require.NoError(t, err)
 		require.Empty(t, matches)
+	}
+}
+
+// The text report goes to a pipe without color, also with CI variables set.
+// FORCE_COLOR colors it without changing its text, NO_COLOR wins over it,
+// and the JSON and JUnit reports stay the same. The one case of
+// fix.test.yaml is invalid, so every run reports the same.
+func TestWorkflowTestColor(t *testing.T) {
+	t.Parallel()
+
+	dagu := harness.NewRunner(t)
+	// The harness sets NO_COLOR, which each run clears unless env sets it.
+	run := func(format string, env ...string) string {
+		t.Helper()
+		result := dagu.RunWithEnv(append([]string{"NO_COLOR=", "TERM="}, env...),
+			"test", "--format", format, "workflows/fix.test.yaml")
+		result.ExpectExitCode(2)
+		return result.Stdout()
+	}
+
+	plain := run("text")
+	require.NotContains(t, plain, "\x1b")
+	require.Equal(t, plain, run("text", "CI=true", "GITHUB_ACTIONS=true"))
+	require.Equal(t, plain, run("text", "NO_COLOR=1", "FORCE_COLOR=1"))
+	colored := run("text", "FORCE_COLOR=1")
+	expectLines(t, colored,
+		"\x1b[1;33mINVALID\x1b[0m workflows/fix.test.yaml: every source is unhandled\n  \x1b[33m",
+		"\n  \x1b[36mfix, ready to paste:\x1b[0m\n    \x1b[36m",
+		"\n\x1b[1;33m1 case: 0 passed, 0 failed, 1 invalid\x1b[0m\n",
+	)
+	require.Equal(t, plain, regexp.MustCompile("\x1b\\[[0-9;]*m").ReplaceAllString(colored, ""))
+	for _, format := range []string{"json", "junit"} {
+		require.Equal(t, run(format), run(format, "FORCE_COLOR=1"), format)
 	}
 }
 
