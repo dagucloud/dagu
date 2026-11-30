@@ -161,8 +161,9 @@ Rules:
 - Every flag applies to the test files that a DAG file or DAG name selects
   as it applies to a test file argument.
 - A directory argument selects every test file under it, at any depth.
-  Directories whose names start with `.` are skipped, and symbolic links are
-  not followed.
+  Directories whose names start with `.` are skipped. A directory argument
+  may be a symbolic link to a directory, but symbolic links under it are not
+  followed.
 - With no argument, `dagu test` selects every test file under the DAGs
   directory of the loaded configuration, by the same directory rule.
 - A test file that more than one argument selects runs once.
