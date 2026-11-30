@@ -481,6 +481,8 @@ func TestConditionsOnValues(t *testing.T) {
 		run := newTestRun(t)
 		run.elements = newFakeElements()
 		run.llm = nil
+		// The production wait of an exact when, which no value check takes.
+		run.pacing = defaultPacing
 		began := time.Now()
 		execution := run.execute(`{"ai": "never", "variables": {"same": "あり", "second": ""}, "do": [
 			{"wait": "1ms", "when": {"value": "%same%", "equals": "あり"}},

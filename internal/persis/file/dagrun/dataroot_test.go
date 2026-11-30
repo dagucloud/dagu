@@ -23,6 +23,8 @@ import (
 )
 
 func TestDataRoot(t *testing.T) {
+	t.Parallel()
+
 	t.Run("NewDataRoot", func(t *testing.T) {
 		t.Parallel()
 
@@ -212,6 +214,8 @@ func TestDataRootRuns(t *testing.T) {
 }
 
 func TestDataRootRetentionCleanup(t *testing.T) {
+	t.Parallel()
+
 	t.Run("RemoveAllBeforeCurrentTime", func(t *testing.T) {
 		root := setupTestDataRoot(t)
 
@@ -619,6 +623,8 @@ func TestDataRootUtils(t *testing.T) {
 }
 
 func TestInTimeRange(t *testing.T) {
+	t.Parallel()
+
 	base := time.Date(2024, 1, 15, 12, 0, 0, 0, time.UTC)
 	start := time.Date(2024, 1, 15, 10, 0, 0, 0, time.UTC)
 	end := time.Date(2024, 1, 15, 14, 0, 0, 0, time.UTC)
@@ -643,6 +649,8 @@ func TestInTimeRange(t *testing.T) {
 }
 
 func TestSummaryFromIndexEntry(t *testing.T) {
+	t.Parallel()
+
 	entry := dagrunindex.Entry{
 		DagRunDir:        "dag-run_20240115_120000Z_test",
 		DagRunID:         "test-id",
@@ -682,6 +690,8 @@ func TestSummaryFromIndexEntry(t *testing.T) {
 }
 
 func TestListDAGRunsInRange_IndexPath(t *testing.T) {
+	t.Parallel()
+
 	root := setupTestDataRoot(t)
 
 	// Create 12 runs on the same day with actual status files to trigger index.
@@ -705,6 +715,8 @@ func TestListDAGRunsInRange_IndexPath(t *testing.T) {
 }
 
 func TestListDAGRunsInRange_FallbackPath(t *testing.T) {
+	t.Parallel()
+
 	root := setupTestDataRoot(t)
 
 	// Create fewer than MinRunsForIndex (10) runs to stay on fallback path.
@@ -723,6 +735,8 @@ func TestListDAGRunsInRange_FallbackPath(t *testing.T) {
 }
 
 func TestListDAGRunsInRange_StartAfterEnd(t *testing.T) {
+	t.Parallel()
+
 	root := setupTestDataRoot(t)
 
 	start := persis.NewUTC(time.Date(2024, 6, 16, 0, 0, 0, 0, time.UTC))

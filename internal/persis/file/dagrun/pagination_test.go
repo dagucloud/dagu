@@ -212,6 +212,8 @@ func seedOracleRuns(t *testing.T) *oracleSeed {
 // Lists read lazily, whole, or switching midway must all return the runs a
 // whole-day read returns, in the same order, across every page.
 func TestQueryStatusesMatchesOracle(t *testing.T) {
+	t.Parallel()
+
 	seed := seedOracleRuns(t)
 	base := time.Date(2026, 3, 1, 0, 0, 0, 0, time.UTC)
 
@@ -240,25 +242,36 @@ func TestQueryStatusesMatchesOracle(t *testing.T) {
 		"SelectiveHit": {minDayRuns: 1, resolveShare: 1},
 	}
 
+	wants := make(map[string][]string, len(filters))
 	for filterName, filter := range filters {
-		want := seed.expected(t, filter)
-		require.NotEmpty(t, want, filterName)
-		for tuningName, tuning := range tunings {
-			for _, limit := range []int{0, 3, 100} {
-				t.Run(fmt.Sprintf("%s/%s/Limit%d", filterName, tuningName, limit), func(t *testing.T) {
-					seed.th.Backend.listTuning = tuning
-					query := filter
-					query.Limit = limit
-					require.Equal(t, want, listAll(t, seed.th.Backend, query))
-				})
+		wants[filterName] = seed.expected(t, filter)
+		require.NotEmpty(t, wants[filterName], filterName)
+	}
+	// Each tuning reads through a store of its own, so the tunings run in
+	// parallel over the same runs, as processes that list them at once do.
+	for tuningName, tuning := range tunings {
+		t.Run(tuningName, func(t *testing.T) {
+			t.Parallel()
+			store := NewStore(seed.th.TmpDir, WithArtifactDir(filepath.Join(seed.th.TmpDir, "artifacts")))
+			store.listTuning = tuning
+			for filterName, filter := range filters {
+				for _, limit := range []int{0, 3, 100} {
+					t.Run(fmt.Sprintf("%s/Limit%d", filterName, limit), func(t *testing.T) {
+						query := filter
+						query.Limit = limit
+						require.Equal(t, wants[filterName], listAll(t, store, query))
+					})
+				}
 			}
-		}
+		})
 	}
 }
 
 // A list that leaves DAGs out skips their directories, including one whose
 // name the directory spells differently, without reading anything there.
 func TestQueryStatusesSkipsExcludedDAGs(t *testing.T) {
+	t.Parallel()
+
 	seed := &oracleSeed{th: setupTestRepository(t)}
 	base := time.Date(2026, 3, 1, 0, 0, 0, 0, time.UTC)
 	for i := range 2 {
@@ -330,6 +343,8 @@ func seedIndexedDay(t *testing.T, th RepositoryTest, dag *ir.DAG) {
 // A lazy read lists finished runs from the day's index, so a page of them
 // reads no status from disk, including runs created in the same second.
 func TestQueryStatusesLazyReadUsesIndex(t *testing.T) {
+	t.Parallel()
+
 	th := setupTestRepository(t)
 	seedIndexedDay(t, th, &ir.DAG{Name: "indexed"})
 
@@ -347,6 +362,8 @@ func TestQueryStatusesLazyReadUsesIndex(t *testing.T) {
 // The index of the day orders and filters the other runs, and tells whether
 // a next page exists.
 func TestQueryStatusesFullStatusReadsThePage(t *testing.T) {
+	t.Parallel()
+
 	th := setupTestRepository(t)
 	seedIndexedDay(t, th, &ir.DAG{Name: "indexed", Steps: []ir.Step{{Name: "s"}}})
 
@@ -369,6 +386,8 @@ func TestQueryStatusesFullStatusReadsThePage(t *testing.T) {
 // reads in the cache: neither the whole statuses of a page nor the runs that
 // no index covers.
 func TestQueryStatusesSkipStatusCache(t *testing.T) {
+	t.Parallel()
+
 	th := setupTestRepository(t)
 	seedIndexedDay(t, th, &ir.DAG{Name: "indexed", Steps: []ir.Step{{Name: "s"}}})
 	unindexed := &ir.DAG{Name: "unindexed", Steps: []ir.Step{{Name: "s"}}}
@@ -420,6 +439,8 @@ func (e fakeDirEntry) Type() fs.FileMode {
 func (e fakeDirEntry) Info() (fs.FileInfo, error) { return nil, nil }
 
 func TestNextRunGroup(t *testing.T) {
+	t.Parallel()
+
 	entries := []os.DirEntry{
 		fakeDirEntry{name: ".dagrun.index"},
 		fakeDirEntry{name: "dag-run_20260301_000000Z_a", dir: true},

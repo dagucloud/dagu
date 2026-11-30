@@ -49,7 +49,7 @@ func (w *fakeWindows) set(list ...desktop.WindowID) {
 // steadyOver wraps elements with a reader whose step sent its last input at
 // sent, within an operation that never ends.
 func steadyOver(els desktop.Elements, windows *fakeWindows, sent time.Time) *steadyElements {
-	return newSteadyElements(els, windows.get, func() time.Time { return sent }, context.Background)
+	return newSteadyElements(els, windows.get, func() time.Time { return sent }, context.Background, defaultSteady)
 }
 
 // A read right after input waits until the screen has been left alone for a
@@ -115,7 +115,7 @@ func TestSteadyReadWaitsAgainAfterUnsettledWindows(t *testing.T) {
 
 	windows := &fakeWindows{list: []desktop.WindowID{{Handle: 1}}}
 	els := steadyOver(newFakeElements(), windows, time.Time{})
-	els.settleFor, els.settleLimit = 100*time.Millisecond, 300*time.Millisecond
+	els.timing.settle, els.timing.limit = 100*time.Millisecond, 300*time.Millisecond
 	_, err := els.FrontWindow()
 	require.NoError(t, err)
 
@@ -129,7 +129,7 @@ func TestSteadyReadWaitsAgainAfterUnsettledWindows(t *testing.T) {
 	began := time.Now()
 	_, err = els.FrontWindow()
 	require.NoError(t, err)
-	assert.GreaterOrEqual(t, time.Since(began), els.settleFor, "the next read waits again")
+	assert.GreaterOrEqual(t, time.Since(began), els.timing.settle, "the next read waits again")
 	assert.False(t, els.unsettled, "the windows settled")
 }
 
@@ -142,7 +142,7 @@ func TestSteadyReadEndsWithItsOperation(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
 	defer cancel()
 	sent := time.Now()
-	els := newSteadyElements(fake, (&fakeWindows{}).get, func() time.Time { return sent }, func() context.Context { return ctx })
+	els := newSteadyElements(fake, (&fakeWindows{}).get, func() time.Time { return sent }, func() context.Context { return ctx }, defaultSteady)
 	_, err := els.FrontWindow()
 	require.ErrorIs(t, err, context.DeadlineExceeded)
 	assert.Less(t, time.Since(sent), quietAfterInput, "the wait ended with the operation")

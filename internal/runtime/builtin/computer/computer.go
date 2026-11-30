@@ -55,6 +55,8 @@ type computerExecutor struct {
 	newProvider  providerFactory
 	newSession   sessionFactory
 	settle       settleTiming
+	steady       steadyTiming
+	pacing       pacing
 	// desktopLock is the directory of the lock that gives one step at a
 	// time the desktop; empty uses the data directory.
 	desktopLock string
@@ -91,6 +93,25 @@ type computerExecutor struct {
 	hasNodeStatus bool
 }
 
+// pacing is how long a step waits for the desktop to show what it did, and
+// how often it looks meanwhile. defaultPacing gives each the constant it is
+// named after: typed is typedSettle, exactWhen is exactWhenWait, and so on.
+type pacing struct {
+	typed, typedPoll     time.Duration
+	choose, choosePoll   time.Duration
+	reach, reachPoll     time.Duration
+	foreground           time.Duration
+	exactPoll, exactWhen time.Duration
+}
+
+var defaultPacing = pacing{
+	typed: typedSettle, typedPoll: typedPoll,
+	choose: chooseSettle, choosePoll: choosePoll,
+	reach: reachWait, reachPoll: reachPoll,
+	foreground: foregroundSettle,
+	exactPoll:  exactPollInterval, exactWhen: exactWhenWait,
+}
+
 func newExecutor(_ context.Context, step ir.Step) (executor.Executor, error) {
 	cfg, err := checkStep(step)
 	if err != nil {
@@ -109,6 +130,8 @@ func newExecutor(_ context.Context, step ir.Step) (executor.Executor, error) {
 		newProvider:     runtime.NewLLMProvider,
 		newSession:      computeruse.New,
 		settle:          defaultSettle,
+		steady:          defaultSteady,
+		pacing:          defaultPacing,
 		desktopLock:     userDesktopLock(),
 		idlePoll:        defaultIdlePoll,
 		personWait:      defaultPersonWait,

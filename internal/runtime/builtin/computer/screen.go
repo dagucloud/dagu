@@ -213,7 +213,7 @@ func (r *run) reachPoint(ctx context.Context, index int, at image.Point) error {
 		return nil
 	}
 	seen, inside := shown.windowAt(at)
-	deadline := time.Now().Add(reachWait)
+	deadline := time.Now().Add(r.exec.pacing.reach)
 	raised := false
 	for {
 		on := r.driver.WindowAt(at)
@@ -232,7 +232,7 @@ func (r *run) reachPoint(ctx context.Context, index int, at image.Point) error {
 		} else if !time.Now().Before(deadline) {
 			return fmt.Errorf("a window of %s lies over that spot and stayed in front of %s", on.App, describeWindow(seen))
 		}
-		if err := sleep(ctx, reachPoll); err != nil {
+		if err := sleep(ctx, r.exec.pacing.reachPoll); err != nil {
 			return err
 		}
 	}

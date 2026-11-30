@@ -240,7 +240,7 @@ func (r *run) execute(ctx context.Context) error {
 			if err == nil {
 				fallback := time.Duration(0)
 				if !c.judged() && !c.onValue() {
-					fallback = exactWhenWait
+					fallback = r.exec.pacing.exactWhen
 				}
 				holds, reason, err = r.await(ctx, i, c, c.window(fallback), op.timeout())
 			}
@@ -646,7 +646,7 @@ func (r *run) await(ctx context.Context, index int, c condition, window, timeout
 	defer r.during(ctx)()
 	interval := conditionPollInterval
 	if !c.judged() {
-		interval = exactPollInterval
+		interval = r.exec.pacing.exactPoll
 	}
 	for {
 		if !c.judged() {
@@ -831,7 +831,7 @@ func (r *run) elementsReader() (desktop.Elements, error) {
 		return nil, fmt.Errorf("open the elements: %w", err)
 	}
 	routed := &routedElements{Elements: els, own: r.ownRead}
-	r.elements = newSteadyElements(markedElements{Elements: routed, driver: r.driver}, r.settledWindows, r.driver.InputSentAt, func() context.Context { return r.operation })
+	r.elements = newSteadyElements(markedElements{Elements: routed, driver: r.driver}, r.settledWindows, r.driver.InputSentAt, func() context.Context { return r.operation }, r.exec.steady)
 	return r.elements, nil
 }
 

@@ -14,11 +14,16 @@ import (
 	"github.com/klippa-app/go-pdfium/references"
 	"github.com/klippa-app/go-pdfium/requests"
 	"github.com/klippa-app/go-pdfium/webassembly"
+	"github.com/tetratelabs/wazero"
 )
 
 // pdfiumMu reads one PDF at a time: PDFium's runtime takes a few hundred MB
 // while it reads, and is let go after each file.
 var pdfiumMu sync.Mutex
+
+// pdfiumRuntime configures the runtime PDFium runs on; nil is go-pdfium's
+// default, which compiles the module to machine code.
+var pdfiumRuntime wazero.RuntimeConfig
 
 // readPDF reads a PDF's pages with PDFium, carried as WebAssembly so every
 // system reads the same way. A page with no text of its own is a scan, and
@@ -26,7 +31,7 @@ var pdfiumMu sync.Mutex
 func readPDF(ctx context.Context, data []byte) ([]Page, error) {
 	pdfiumMu.Lock()
 	defer pdfiumMu.Unlock()
-	pool, err := webassembly.Init(webassembly.Config{Context: ctx, MaxIdle: 1, MaxTotal: 1})
+	pool, err := webassembly.Init(webassembly.Config{Context: ctx, MaxIdle: 1, MaxTotal: 1, RuntimeConfig: pdfiumRuntime})
 	if err != nil {
 		return nil, fmt.Errorf("the PDF reader could not start: %w", err)
 	}

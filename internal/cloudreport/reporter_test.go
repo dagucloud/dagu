@@ -96,6 +96,8 @@ func (b stubBacklog) Backlog(context.Context) (int64, time.Time, bool) {
 // Reports carry the audit level, and what waits to be sent while an audit
 // shipper runs in the process and knows it (RFC 021 Verification 22).
 func TestReportCarriesAudit(t *testing.T) {
+	t.Parallel()
+
 	oldest := time.Date(2026, 10, 10, 9, 14, 3, 0, time.UTC)
 	for name, tc := range map[string]struct {
 		audit Audit

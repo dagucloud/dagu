@@ -19,6 +19,8 @@ import (
 )
 
 func TestLatestStatusesReturnsNewestRunPerDAG(t *testing.T) {
+	t.Parallel()
+
 	ctx := context.Background()
 	baseDir := t.TempDir()
 	repository := newFileRepository(baseDir, persis.DAGRunRepositoryOptions{})
@@ -57,6 +59,8 @@ func TestLatestStatusesReturnsNewestRunPerDAG(t *testing.T) {
 // A pointer update can lose a lock race, leaving the pointer on an older run.
 // A run created after the cutoff must still be found.
 func TestLatestStatusesFindsRunsAPointerMissed(t *testing.T) {
+	t.Parallel()
+
 	ctx := context.Background()
 	baseDir := t.TempDir()
 	repository := newFileRepository(baseDir, persis.DAGRunRepositoryOptions{})

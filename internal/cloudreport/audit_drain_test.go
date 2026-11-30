@@ -49,7 +49,8 @@ func drainFor(s *AuditShipper, send, end time.Duration) time.Time {
 }
 
 // A stopping server with a backlog and a reachable Console sends all of it
-// before it exits (RFC 021 Verification 9).
+// before it exits (RFC 021 Verification 9). The drain sends for a real 22
+// seconds, so the test runs alone rather than beside others that load the CPU.
 func TestAuditDrainSendsTheBacklog(t *testing.T) {
 	d := newAuditDir(t)
 	console := newAuditFakeConsole(t)
@@ -66,6 +67,8 @@ func TestAuditDrainSendsTheBacklog(t *testing.T) {
 // Draining is the last chance to send, so the backoff after a failure gives
 // way to it.
 func TestAuditDrainRetriesAfterAFailure(t *testing.T) {
+	t.Parallel()
+
 	d := newAuditDir(t)
 	console := newAuditFakeConsole(t)
 	failed := false
@@ -89,6 +92,8 @@ func TestAuditDrainRetriesAfterAFailure(t *testing.T) {
 // A hold Console asks for that ends before the send time is waited out, and
 // the entries go.
 func TestAuditDrainWaitsOutAShortHold(t *testing.T) {
+	t.Parallel()
+
 	d := newAuditDir(t)
 	console := newAuditFakeConsole(t)
 	held := false
@@ -113,6 +118,8 @@ func TestAuditDrainWaitsOutAShortHold(t *testing.T) {
 // With Console unreachable, a stopping server still ends its drain in time
 // (RFC 021 Verification 11).
 func TestAuditDrainEndsInTime(t *testing.T) {
+	t.Parallel()
+
 	d := newAuditDir(t)
 	console := newAuditFakeConsole(t)
 	s, _ := startSendingShipper(t, d, console)
@@ -127,6 +134,8 @@ func TestAuditDrainEndsInTime(t *testing.T) {
 // A batch already in flight when the drain starts ends with the drain's send
 // time, not the request timeout, so the drain still ends in time.
 func TestAuditDrainEndsABatchInFlight(t *testing.T) {
+	t.Parallel()
+
 	d := newAuditDir(t)
 	writeCommands(t, d, 1)
 	console := newAuditFakeConsole(t)
@@ -148,6 +157,8 @@ func TestAuditDrainEndsABatchInFlight(t *testing.T) {
 // What a stopping server could not send goes as one stopped gap, which is not
 // saved: the entries stay on disk and go after the next start.
 func TestAuditDrainReportsWhatIsLeft(t *testing.T) {
+	t.Parallel()
+
 	d := newAuditDir(t)
 	console := newAuditFakeConsole(t)
 	s, _ := startSendingShipper(t, d, console)
@@ -170,7 +181,7 @@ func TestAuditDrainReportsWhatIsLeft(t *testing.T) {
 
 // A stopping server over Console's quota keeps its entries, sends no gap
 // against Console's wish, and the entries go after the next start (RFC 021
-// Verification 10).
+// Verification 10). The drain is timed in real time, so the test runs alone.
 func TestAuditDrainKeepsEntriesOverQuota(t *testing.T) {
 	d := newAuditDir(t)
 	console := newAuditFakeConsole(t)
@@ -200,6 +211,8 @@ func TestAuditDrainKeepsEntriesOverQuota(t *testing.T) {
 // server, the bytes on disk and the oldest entry; once all is stored, nothing.
 // A process standing by reads it from the same state.
 func TestAuditShipperBacklog(t *testing.T) {
+	t.Parallel()
+
 	d := newAuditDir(t)
 	first := d.write(t, testClockStart, audit.NewEntry(audit.CategoryTerminal, "command", "u1", "ops"))
 	writeCommands(t, d, 2)
@@ -240,12 +253,16 @@ func TestAuditShipperBacklog(t *testing.T) {
 // more than a read of entries the level skips, it leaves the time out and
 // still counts the bytes.
 func TestAuditShipperBacklogReadsBounded(t *testing.T) {
+	t.Parallel()
+
 	d := newAuditDir(t)
 	unmarked, err := fileaudit.New(d.dir, 0)
 	require.NoError(t, err)
-	for range 50 {
+	details := `{"command":"` + strings.Repeat("x", 100<<10) + `"}`
+	// The skipped entries take more than one read of 4 MiB.
+	for range 4<<20/len(details) + 2 {
 		entry := audit.NewEntry(audit.CategoryTerminal, "command", "u1", "ops")
-		entry.Timestamp, entry.Details = testClockStart, `{"command":"`+strings.Repeat("x", 100<<10)+`"}`
+		entry.Timestamp, entry.Details = testClockStart, details
 		require.NoError(t, unmarked.Append(t.Context(), entry))
 	}
 	d.write(t, testClockStart, audit.NewEntry(audit.CategoryTerminal, "command", "u1", "ops"))

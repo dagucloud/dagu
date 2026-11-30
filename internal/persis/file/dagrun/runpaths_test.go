@@ -21,6 +21,8 @@ import (
 // A rebuild of the retry candidates reads statuses through the shared status
 // cache, so every later reader of the cache still gets resolved paths.
 func TestRunPathsRetryCandidateRebuild(t *testing.T) {
+	t.Parallel()
+
 	ctx := context.Background()
 	root := t.TempDir()
 	dirs := runpath.Dirs{Log: filepath.Join(root, "logs"), Artifact: filepath.Join(root, "artifacts")}
@@ -55,6 +57,8 @@ func TestRunPathsRetryCandidateRebuild(t *testing.T) {
 // A write that compacts a status file grown past its limit keeps the record
 // in its stored form, so a long-running run keeps relative paths.
 func TestRunPathsSizeCompaction(t *testing.T) {
+	t.Parallel()
+
 	ctx := context.Background()
 	root := t.TempDir()
 	dirs := runpath.Dirs{Log: filepath.Join(root, "logs"), Artifact: filepath.Join(root, "artifacts")}

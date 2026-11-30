@@ -541,9 +541,8 @@ func TestReportRunsSizeCap(t *testing.T) {
 	_, clock := newEventReporterAt(t, console.credentials, dir, testClockStart, config.ReportErrors)
 	longName := strings.Repeat("あ", 300) // 900 bytes
 	longError := strings.Repeat("\u0001", 3000)
-	var ids []string
-	for i := range 45 {
-		failed := run("etl", fmt.Sprintf("run-%d", i), ir.Failed)
+	failedRun := func(id string) *ir.DAGRunStatus {
+		failed := run("etl", id, ir.Failed)
 		for j := range maxFailedSteps {
 			node := &ir.Node{Step: ir.Step{Name: fmt.Sprintf("%02d-%s", j, longName)}, Status: ir.NodeFailed}
 			// One error more than a run carries, so the cap is reached.
@@ -552,6 +551,13 @@ func TestReportRunsSizeCap(t *testing.T) {
 			}
 			failed.Nodes = append(failed.Nodes, node)
 		}
+		return failed
+	}
+	// More runs than two reports carry, so a third follows.
+	runs := 2*maxFinishedBytes/encodedSize(newFinishedRun(failedRun("run-0"), testRecordedAt)) + 1
+	var ids []string
+	for i := range runs {
+		failed := failedRun(fmt.Sprintf("run-%d", i))
 		dir.emit(eventstore.TypeDAGRunFailed, failed)
 		ids = append(ids, failed.DAGRunID)
 	}

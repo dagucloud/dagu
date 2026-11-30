@@ -22,6 +22,8 @@ import (
 // The percentiles of a histogram are within the width of a bin of the exact
 // percentiles.
 func TestPercentileAccuracy(t *testing.T) {
+	t.Parallel()
+
 	rng := rand.New(rand.NewPCG(1, 2))
 	var a agg
 	var us []int64
@@ -56,6 +58,8 @@ func TestPercentileAccuracy(t *testing.T) {
 
 // Two histograms add, so that the roll-up of parts gives the aggregate of the whole.
 func TestMergeEqualsWhole(t *testing.T) {
+	t.Parallel()
+
 	var whole, left, right agg
 	for i := range 1000 {
 		v := int64(100 + i*7)
@@ -72,6 +76,8 @@ func TestMergeEqualsWhole(t *testing.T) {
 
 // A second roll-up gives the same files, and the rebuilt tiers equal the tiers of the recorder.
 func TestRollupIdempotent(t *testing.T) {
+	t.Parallel()
+
 	dir := t.TempDir()
 	clk := &clock{t: t0}
 	r := newRecorder(t, dir, clk)
@@ -104,6 +110,8 @@ func TestRollupIdempotent(t *testing.T) {
 // A tier drops a file only when its whole span is past the retention, and the
 // next tier keeps its aggregates.
 func TestRetention(t *testing.T) {
+	t.Parallel()
+
 	dir := t.TempDir()
 	clk := &clock{t: t0}
 	r := newRecorder(t, dir, clk)
@@ -135,6 +143,8 @@ func TestRetention(t *testing.T) {
 
 // A crash leaves temporary files, cut lines and lost aggregates. The next open repairs them.
 func TestCrashRepair(t *testing.T) {
+	t.Parallel()
+
 	dir := t.TempDir()
 	clk := &clock{t: t0}
 	r := newRecorder(t, dir, clk)
@@ -169,6 +179,8 @@ func TestCrashRepair(t *testing.T) {
 
 // A crash loses the samples of the open minute and nothing else.
 func TestCrashLosesOneMinute(t *testing.T) {
+	t.Parallel()
+
 	dir := t.TempDir()
 	clk := &clock{t: t0}
 	r := newRecorder(t, dir, clk)
@@ -197,6 +209,8 @@ func TestCrashLosesOneMinute(t *testing.T) {
 }
 
 func TestEvents(t *testing.T) {
+	t.Parallel()
+
 	dir := t.TempDir()
 	clk := &clock{t: t0}
 	ctx := context.Background()
@@ -265,6 +279,8 @@ func TestEvents(t *testing.T) {
 
 // An outage goes on over a restart: no second failed event, one recovered event with the whole outage.
 func TestOutageAcrossRestart(t *testing.T) {
+	t.Parallel()
+
 	dir := t.TempDir()
 	clk := &clock{t: t0}
 	ctx := context.Background()
@@ -293,6 +309,8 @@ func TestOutageAcrossRestart(t *testing.T) {
 // An outage goes on over a crash, which writes no stopped event: the count
 // keeps the failed samples that the store holds after the last counted event.
 func TestOutageAcrossCrash(t *testing.T) {
+	t.Parallel()
+
 	dir := t.TempDir()
 	clk := &clock{t: t0}
 	ctx := context.Background()
@@ -317,6 +335,8 @@ func TestOutageAcrossCrash(t *testing.T) {
 // A sample that a flush wrote before a crash stays in the aggregates, though
 // its minute had not ended when the store opened again.
 func TestCrashKeepsFlushedMinute(t *testing.T) {
+	t.Parallel()
+
 	dir := t.TempDir()
 	ctx := context.Background()
 	clk := &clock{t: t0.Add(5 * time.Second)}
@@ -343,6 +363,8 @@ func TestCrashKeepsFlushedMinute(t *testing.T) {
 // A crash can cut the last line of a file. The next record starts on a line
 // of its own, so that it is read.
 func TestAppendAfterCutLine(t *testing.T) {
+	t.Parallel()
+
 	path := filepath.Join(t.TempDir(), "cut.jsonl")
 	require.NoError(t, os.WriteFile(path, []byte(`{"cut`), 0o600))
 	a := &appender{path: path}
@@ -358,6 +380,8 @@ func TestAppendAfterCutLine(t *testing.T) {
 // appends after it, which a long-lived run history makes for as long as it
 // runs, must leave the kept error as it is instead of wrapping it again.
 func TestDeferredCloseError(t *testing.T) {
+	t.Parallel()
+
 	st := newStore(t.TempDir())
 	st.closeWrites = true
 	errClose := errors.New("close failed")
@@ -372,6 +396,8 @@ func TestDeferredCloseError(t *testing.T) {
 
 // Two steps never share a store, whatever their names.
 func TestDirIsUniquePerStep(t *testing.T) {
+	t.Parallel()
+
 	names := []string{"a.b", "a b", "a_b", "Beat", "beat", "抽出", "変換", strings.Repeat("x", 100), strings.Repeat("x", 101)}
 	seen := map[string]string{}
 	for _, name := range names {
@@ -386,6 +412,8 @@ func TestDirIsUniquePerStep(t *testing.T) {
 
 // A backfill that stops early still closes its files, and writes what it has.
 func TestBackfillClosesOnError(t *testing.T) {
+	t.Parallel()
+
 	dir := t.TempDir()
 	ctx, cancel := context.WithCancel(context.Background())
 	start := time.Date(2029, 3, 10, 0, 0, 0, 0, time.UTC)
@@ -412,6 +440,8 @@ func TestBackfillClosesOnError(t *testing.T) {
 // A backfill that ends inside an hour still writes that hour and its day, so
 // that the tiers hold every sample, also past the retention of the finer tiers.
 func TestBackfillWritesOpenBuckets(t *testing.T) {
+	t.Parallel()
+
 	start := time.Date(2029, 3, 10, 0, 0, 0, 0, time.UTC)
 	end := start.Add(26*time.Hour + 30*time.Minute)
 	const n = 26*60 + 30
@@ -435,6 +465,8 @@ func TestBackfillWritesOpenBuckets(t *testing.T) {
 
 // A backfill that ends inside an outage leaves the count to the next start.
 func TestBackfillOutageAcrossRestart(t *testing.T) {
+	t.Parallel()
+
 	dir := t.TempDir()
 	ctx := context.Background()
 	start := time.Date(2029, 3, 10, 0, 0, 0, 0, time.UTC)
@@ -460,6 +492,8 @@ func TestBackfillOutageAcrossRestart(t *testing.T) {
 // A clock that steps back stores the sample at the time of the newest sample,
 // so that the raw buckets stay in time order.
 func TestClockStepsBack(t *testing.T) {
+	t.Parallel()
+
 	dir := t.TempDir()
 	clk := &clock{t: t0}
 	r := newRecorder(t, dir, clk)
@@ -500,6 +534,8 @@ func TestClockStepsBack(t *testing.T) {
 }
 
 func TestEmptyStore(t *testing.T) {
+	t.Parallel()
+
 	rd := OpenReader(filepath.Join(t.TempDir(), "none"))
 	ctx := context.Background()
 	s, err := rd.Samples(ctx, SampleQuery{From: t0, To: t0.Add(time.Hour), MaxPoints: 100})
@@ -514,7 +550,8 @@ func TestEmptyStore(t *testing.T) {
 	require.Len(t, a.Windows, 4)
 }
 
-// The recorder holds one minute in memory and the files grow by the spec.
+// The recorder holds one minute in memory and the files grow by the spec. The
+// heap is measured for the whole process, so the test runs alone.
 func TestBounds(t *testing.T) {
 	dir := t.TempDir()
 	clk := &clock{t: t0}
@@ -601,6 +638,8 @@ func mustFirst(t *testing.T, rd Reader) Event {
 // A run history has no started and no stopped event, and an outage goes on
 // over a stop and over a crash.
 func TestNoLifecycleEvents(t *testing.T) {
+	t.Parallel()
+
 	ctx := context.Background()
 	fail := func(int) (time.Duration, int, string) { return time.Second, 1, "x" }
 
@@ -638,6 +677,8 @@ func TestNoLifecycleEvents(t *testing.T) {
 
 // In a run history, a reader opened at the same time sees a sample at once.
 func TestSampleSeenAtOnce(t *testing.T) {
+	t.Parallel()
+
 	dir := t.TempDir()
 	clk := &clock{t: t0}
 	ctx := context.Background()
@@ -661,6 +702,8 @@ func TestSampleSeenAtOnce(t *testing.T) {
 // The failed and the recovered events keep the run ID of the sample that caused
 // them. The raw line does not.
 func TestEventRunID(t *testing.T) {
+	t.Parallel()
+
 	dir := t.TempDir()
 	clk := &clock{t: t0}
 	r := openWith(t, dir, runOpts(clk))
@@ -682,6 +725,8 @@ func TestEventRunID(t *testing.T) {
 // A gap event needs a long pause after a sample that allows one, and the bound
 // survives a reopen.
 func TestGapEvent(t *testing.T) {
+	t.Parallel()
+
 	dir := t.TempDir()
 	clk := &clock{t: t0}
 	o := runOpts(clk)
@@ -740,7 +785,13 @@ func TestGapEvent(t *testing.T) {
 // The events file stays under its bound, and a cursor stays exact over the
 // compactions.
 func TestEventsBound(t *testing.T) {
-	const bound = 4 << 20
+	t.Parallel()
+
+	// An event here takes about 60 bytes, so the early events fill less than
+	// the half of the bound a compaction keeps, and all of them pass the
+	// bound twice.
+	const bound = 16 * minEventBytes
+	const early, total = 400, 2000
 	dir := t.TempDir()
 	clk := &clock{t: t0}
 	o := Options{Now: clk.now, MaxEventBytes: bound}
@@ -749,11 +800,11 @@ func TestEventsBound(t *testing.T) {
 	r := openWith(t, dir, o)
 	// Every other sample fails: each sample makes an event.
 	fn := func(i int) (time.Duration, int, string) { return time.Second, i % 2, "failed run" }
-	feed(t, r, clk, t0, 20000, time.Second, fn)
-	early, err := rd.Events(ctx, EventQuery{Limit: 1})
+	feed(t, r, clk, t0, early, time.Second, fn)
+	first, err := rd.Events(ctx, EventQuery{Limit: 1})
 	require.NoError(t, err)
-	require.NotEmpty(t, early.NextCursor)
-	feed(t, r, clk, t0.Add(20000*time.Second), 80000, time.Second, func(i int) (time.Duration, int, string) { return fn(i + 20000) })
+	require.NotEmpty(t, first.NextCursor)
+	feed(t, r, clk, t0.Add(early*time.Second), total-early, time.Second, func(i int) (time.Duration, int, string) { return fn(i + early) })
 	// The recorder stays open: a close adds a stopped event at the time of the
 	// newest sample.
 	st, err := os.Stat(filepath.Join(dir, eventsFileName))
@@ -761,7 +812,7 @@ func TestEventsBound(t *testing.T) {
 	require.Less(t, st.Size(), int64(bound))
 
 	// The cursor points to an event that the compactions dropped.
-	_, err = rd.Events(ctx, EventQuery{Before: early.NextCursor})
+	_, err = rd.Events(ctx, EventQuery{Before: first.NextCursor})
 	require.ErrorIs(t, err, ErrInvalidCursor)
 
 	// The pages cover the kept events with no hole, the newest first.
@@ -782,13 +833,15 @@ func TestEventsBound(t *testing.T) {
 		}
 		cur = p.NextCursor
 	}
-	require.Greater(t, n, 20000)
-	require.Equal(t, t0.Add(99999*time.Second), mustFirst(t, rd).Time)
+	require.Greater(t, n, early)
+	require.Equal(t, t0.Add((total-1)*time.Second), mustFirst(t, rd).Time)
 }
 
 // After a compaction, a cursor is invalid, or it gives the events just before
 // the event that it was taken at.
 func TestCursorOverCompaction(t *testing.T) {
+	t.Parallel()
+
 	dir := t.TempDir()
 	clk := &clock{t: t0}
 	o := Options{Now: clk.now, MaxEventBytes: minEventBytes}
@@ -828,6 +881,8 @@ func TestCursorOverCompaction(t *testing.T) {
 // kept, gives an empty page: the events before it are gone. A cursor at a later
 // event still gives the events just before it.
 func TestCursorAtFirstKeptEvent(t *testing.T) {
+	t.Parallel()
+
 	ctx := context.Background()
 	dir := t.TempDir()
 	path := filepath.Join(dir, eventsFileName)
@@ -867,6 +922,8 @@ func TestCursorAtFirstKeptEvent(t *testing.T) {
 
 // An outage that opens after a compaction goes on over a restart.
 func TestOutageAfterCompaction(t *testing.T) {
+	t.Parallel()
+
 	dir := t.TempDir()
 	clk := &clock{t: t0}
 	o := Options{Now: clk.now, RunHistory: true, MaxEventBytes: minEventBytes}
@@ -895,6 +952,8 @@ func TestOutageAfterCompaction(t *testing.T) {
 
 // A bound too small to keep an event is rejected; zero sets no bound.
 func TestEventsBoundMinimum(t *testing.T) {
+	t.Parallel()
+
 	ctx := context.Background()
 	_, err := OpenRecorder(ctx, t.TempDir(), Options{MaxEventBytes: minEventBytes - 1})
 	require.Error(t, err)
@@ -908,6 +967,8 @@ func TestEventsBoundMinimum(t *testing.T) {
 // A compaction that fails does not lose the sample whose event was appended,
 // and the next sample compacts the file.
 func TestRecordAfterFailedCompaction(t *testing.T) {
+	t.Parallel()
+
 	const bound = minEventBytes
 	ctx := context.Background()
 	dir := t.TempDir()
@@ -943,6 +1004,8 @@ func TestRecordAfterFailedCompaction(t *testing.T) {
 }
 
 func TestNewestEnd(t *testing.T) {
+	t.Parallel()
+
 	dir := filepath.Join(t.TempDir(), "store")
 	_, ok, err := NewestEnd(dir)
 	require.NoError(t, err)
@@ -989,6 +1052,8 @@ func TestNewestEnd(t *testing.T) {
 // the repair of a reopen removes its raw line, and the next run still finds the
 // end of it.
 func TestNewestEndLongRun(t *testing.T) {
+	t.Parallel()
+
 	ctx := context.Background()
 	dir := t.TempDir()
 	clk := &clock{t: t0}
@@ -1039,6 +1104,8 @@ func BenchmarkRecord(b *testing.B) {
 // The open outage of a run history counts its failed runs from its start,
 // and ends with the run that recovers.
 func TestReadOutage(t *testing.T) {
+	t.Parallel()
+
 	dir := t.TempDir()
 	clk := &clock{t: t0}
 	r := openWith(t, dir, runOpts(clk))
@@ -1068,6 +1135,8 @@ func TestReadOutage(t *testing.T) {
 
 // A bucket sums the durations of its samples.
 func TestBucketSum(t *testing.T) {
+	t.Parallel()
+
 	dir := t.TempDir()
 	clk := &clock{t: t0}
 	r := openWith(t, dir, runOpts(clk))
