@@ -823,6 +823,50 @@ func TestHTTPHandlerServesStreamableMCP(t *testing.T) {
 	require.Len(t, resource.Contents, 1)
 }
 
+// A sessionless 2026-07-28 request is refused with a JSON-RPC error naming
+// the versions the handler serves, so the client can renegotiate to one of
+// them instead of losing the connection.
+func TestHTTPHandlerOffersLegacyVersions(t *testing.T) {
+	const modernVersion = "2026-07-28"
+	httpServer := httptest.NewServer(NewHTTPHandler(nil))
+	t.Cleanup(httpServer.Close)
+
+	body, err := json.Marshal(map[string]any{
+		"jsonrpc": "2.0",
+		"id":      1,
+		"method":  "tools/list",
+		"params": map[string]any{"_meta": map[string]any{
+			mcpsdk.MetaKeyProtocolVersion:    modernVersion,
+			mcpsdk.MetaKeyClientInfo:         map[string]any{"name": "dagu-mcp-test", "version": "v0.0.0"},
+			mcpsdk.MetaKeyClientCapabilities: map[string]any{},
+		}},
+	})
+	require.NoError(t, err)
+	req, err := http.NewRequest(http.MethodPost, httpServer.URL, strings.NewReader(string(body)))
+	require.NoError(t, err)
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept", "application/json, text/event-stream")
+	req.Header.Set("Mcp-Protocol-Version", modernVersion)
+
+	res, err := http.DefaultClient.Do(req)
+	require.NoError(t, err)
+	defer func() { _ = res.Body.Close() }()
+	require.Equal(t, http.StatusBadRequest, res.StatusCode)
+	require.Equal(t, "application/json", res.Header.Get("Content-Type"))
+
+	var reply struct {
+		Error struct {
+			Code int64                                 `json:"code"`
+			Data mcpsdk.UnsupportedProtocolVersionData `json:"data"`
+		} `json:"error"`
+	}
+	require.NoError(t, json.NewDecoder(res.Body).Decode(&reply))
+	require.EqualValues(t, mcpsdk.CodeUnsupportedProtocolVersion, reply.Error.Code)
+	require.Equal(t, modernVersion, reply.Error.Data.Requested)
+	require.Contains(t, reply.Error.Data.Supported, "2025-11-25")
+	require.NotContains(t, reply.Error.Data.Supported, modernVersion)
+}
+
 // Each call from Dagu Cloud stands alone, so the handler keeps no sessions
 // and offers no subscriptions.
 func TestCloudHandlerIsStateless(t *testing.T) {
