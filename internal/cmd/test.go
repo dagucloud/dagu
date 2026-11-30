@@ -370,7 +370,11 @@ func walkFiles(dir string, selects func(path string) bool, add func(string) erro
 		path := filepath.Join(dir, filepath.FromSlash(name))
 		switch {
 		case err != nil:
-			return fmt.Errorf("%s: %w", path, err)
+			// The error names the path under dir, not the name below it.
+			if pathErr, ok := errors.AsType[*fs.PathError](err); ok {
+				return &fs.PathError{Op: pathErr.Op, Path: path, Err: pathErr.Err}
+			}
+			return err
 		case entry.IsDir() && name != "." && strings.HasPrefix(entry.Name(), "."):
 			return fs.SkipDir
 		case entry.Type().IsRegular() && selects(path):
