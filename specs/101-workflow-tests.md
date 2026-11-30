@@ -9,6 +9,7 @@ Implemented.
 This spec covers:
 
 - the `dagu test` command: its arguments, flags, report, and exit status
+- the check of DAG files without tests that a directory holds
 - where test files live, and which DAG a test file tests
 - the test file and case schema, and the JSON Schema that describes it
 - mocks: result fields, step fields, results per execution, and the default
@@ -83,6 +84,11 @@ A test file is a YAML file whose name ends in `.test.yaml` or `.test.yml`.
 
 The tested DAG is the DAG file that a test file tests.
 
+A DAG file is a file whose name ends in `.yaml` or `.yml` and that is not a
+test file.
+
+A DAG without tests is a selected DAG file that no selected test file tests.
+
 A case is one entry of a test file's `cases`. Each case is one run of the
 tested DAG.
 
@@ -142,9 +148,7 @@ itself, and the isolation this spec defines differ.
 
 Rules:
 
-- Without `--init`, a file argument must be a test file or a DAG file. A
-  DAG file is a file whose name ends in `.yaml` or `.yml` and is not a test
-  file.
+- Without `--init`, a file argument must be a test file or a DAG file.
 - A DAG file argument selects the test files beside it whose names are the
   DAG file's name without `.yaml` or `.yml`, followed by `.test.yaml` or
   `.test.yml`, whichever exist: `release.yaml`, like `release.yml`,
@@ -160,13 +164,25 @@ Rules:
   existing path always wins over a DAG name.
 - Every flag applies to the test files that a DAG file or DAG name selects
   as it applies to a test file argument.
-- A directory argument selects every test file under it, at any depth.
-  Directories whose names start with `.` are skipped. A directory argument
-  may be a symbolic link to a directory, but symbolic links under it are not
-  followed.
-- With no argument, `dagu test` selects every test file under the DAGs
-  directory of the loaded configuration, by the same directory rule.
-- A test file that more than one argument selects runs once.
+- A directory argument selects every test file and every DAG file under
+  it, at any depth. Directories whose names start with `.` are skipped. A
+  directory argument may be a symbolic link to a directory, but symbolic
+  links under it are not followed.
+- A directory argument is read as a DAGs directory. The directories
+  `skills` and `workspaces` directly under it hold skill files (Spec 096)
+  and workspace base configs, which DAG discovery skips, so no DAG file is
+  selected under them. The base config of the project is not selected
+  either.
+- A directory argument under which no test file and no DAG file is selected
+  is an invalid argument, so a mistyped path does not pass.
+- With no argument, `dagu test` selects every test file and every DAG file
+  under the DAGs directory of the loaded configuration, by the same
+  directory rules. A DAGs directory that holds none selects nothing, and
+  that is not an error.
+- A DAG file argument and a DAG name select test files only.
+- A file that more than one argument selects runs once, also when the
+  arguments reach it through a symbolic link or a name that differs only in
+  case.
 - Test files run one at a time, in lexicographic order of their report paths
   (see [Report](#report)).
 - The cases of a test file run one at a time, in file order.
@@ -174,6 +190,28 @@ Rules:
   does not stop the other cases of its file.
 - Selecting no test file, or no case through `--run`, is not an error. The
   report counts zero cases, and the exit status is 0.
+
+### DAGs Without Tests
+
+`dagu test workflows/` checks every DAG under `workflows/`, as `go test
+./...` builds every package, so CI needs only that one command.
+
+Rules:
+
+- A test file tests the DAG file that
+  [Where Test Files Live](#where-test-files-live) gives it, beside it by
+  name or through `dag`. A test file that is not valid YAML tests the DAG
+  file beside it.
+- A DAG without tests loads as a tested DAG loads (see
+  [Loading the DAG](#loading-the-dag)). None of its steps runs.
+- A DAG without tests that fails to load is reported as an invalid file,
+  with one error per load error: `the DAG fails to load: <error>`.
+- A DAG without tests that loads is counted in the report. A `type: build`
+  DAG loads like any other.
+- DAGs without tests are checked after every selected test file has run, in
+  lexicographic order of their report paths.
+- `--run` and `--update` do not change which DAGs are checked, and
+  `--update` writes nothing for them.
 
 Flags:
 
@@ -1224,7 +1262,8 @@ Rules:
   - `FAIL <file>: <case name> (<duration>)` for a case that failed
   - `INVALID <file>: <case name>` for an invalid case
 - An invalid test file has one line, `INVALID <file>`, and none of its cases
-  appears.
+  appears. A DAG without tests that fails to load has the same line, with
+  `<file>` naming the DAG file. A DAG without tests that loads has no line.
 - `<duration>` is the case's wall-clock time in seconds, with two decimal
   places, followed by `s`.
 - Lines indented by two spaces follow the line of their case or file. A case
@@ -1312,8 +1351,11 @@ Rules:
 - The last line is the summary,
   `<n> cases: <passed> passed, <failed> failed`. `<n>` counts the cases that
   passed, failed, or were invalid. `, <invalid> invalid` follows when a case
-  is invalid, and `, <files> invalid files` follows when a test file is
-  invalid. `cases` and `files` are singular when their count is 1.
+  is invalid, `, <files> invalid files` follows when a test file or a DAG
+  without tests is invalid, and `, <dags> DAGs without tests` follows when a
+  DAG without tests loads. `cases`, `files`, and `DAGs` are singular when
+  their count is 1:
+  `3 cases: 3 passed, 0 failed, 1 invalid file, 2 DAGs without tests`.
 
 #### JSON Report
 
@@ -1329,7 +1371,8 @@ Top-level fields:
 | Field | Present | Meaning |
 | --- | --- | --- |
 | `cases` | always | One object per case that ran or was invalid, in run order |
-| `invalid_files` | when a test file is invalid | One object per invalid test file, in run order |
+| `invalid_files` | when a test file or a DAG without tests is invalid | One object per invalid test file, in run order, then one per DAG without tests that fails to load |
+| `untested_dags` | when a DAG without tests loads | `<file>` of each DAG without tests that loads, in report order |
 
 Case object:
 
@@ -1374,7 +1417,8 @@ Notification object: `kind`, which is `mail_on.failure`, `mail_on.success`,
 `mail_on.wait`, or `mail_on_error`; `step`, present for `mail_on_error`; and
 `to`, the list of recipients.
 
-Invalid file object: `file`, and `errors`, a list of error objects.
+Invalid file object: `file`, and `errors`, a list of error objects. For a
+DAG without tests, `file` names the DAG file.
 
 #### JUnit Report
 
@@ -1411,7 +1455,8 @@ Rules:
   there, such as the fix of an invalid case. A case that passed holds those
   lines, when it has any, in `system-out`.
 - An invalid test file is a suite with one `testcase` named `<file>`, whose
-  `error` holds the file's error lines.
+  `error` holds the file's error lines. So is a DAG without tests that
+  fails to load. A DAG without tests that loads has no suite.
 
 ### JSON Schema
 
@@ -1583,9 +1628,9 @@ a step it adds in the same shape:
 
 | Status | Meaning |
 | --- | --- |
-| 0 | Every selected case passed, or no case was selected |
+| 0 | Every selected case passed, or no case was selected, and every DAG without tests loads |
 | 1 | At least one case failed |
-| 2 | At least one test file or case is invalid, or the arguments are invalid |
+| 2 | At least one test file, case, or DAG without tests is invalid, or the arguments are invalid |
 
 The highest applicable status wins.
 
@@ -1598,6 +1643,8 @@ stderr when:
 
 - an argument is not an existing path, and does not resolve to an
   existing DAG file as a DAG name;
+- no test file and no DAG file is selected under a directory argument. The
+  error names the directory: `workflows/ has no test file or DAG file`;
 - without `--init`, a file argument is neither a test file nor a DAG file;
 - no test file sits beside the DAG file that a DAG file or DAG name argument
   selects. The error names the command that writes one:
@@ -1745,6 +1792,33 @@ cases:
 `PASS workflows/release.test.yaml: deploys the built image`,
 `PASS workflows/release.test.yaml: a failed build stops the deploy`, and
 `2 cases: 2 passed, 0 failed`.
+
+### DAGs Without Tests
+
+With `workflows/release.yaml` and its test file above, and two DAG files
+without test files:
+
+```yaml
+# workflows/report.yaml
+steps:
+  - id: report
+    run: ./report.sh
+```
+
+```yaml
+# workflows/sync.yaml
+steps:
+  - id: sync
+    run: ./sync.sh
+    retry_polcy:
+      limit: 3
+```
+
+`dagu test workflows/` exits with status 2. Stdout contains the two `PASS`
+lines of `workflows/release.test.yaml`, then `INVALID workflows/sync.yaml`
+and its error, which starts with `  the DAG fails to load:` and names
+`retry_polcy`, then
+`2 cases: 2 passed, 0 failed, 1 invalid file, 1 DAG without tests`.
 
 ### A Failed Assertion
 
