@@ -17,8 +17,7 @@ import (
 )
 
 const (
-	// maxRepeatCheckOutput bounds the output a failed repeat check leaves for
-	// the next execution. A longer output keeps its end.
+	// maxRepeatCheckOutput bounds what a failed check leaves; a longer one keeps its end.
 	maxRepeatCheckOutput = 64 << 10
 	// maxRepeatCheckRead bounds how much output is read to mask it.
 	maxRepeatCheckRead = 1 << 20
@@ -109,16 +108,16 @@ func (n *Node) saveRepeatCheckOutput(path string, reason error) error {
 }
 
 // repeatCheckOutput returns the text the next execution reads about a failed
-// check: the end of output with secrets masked, or the reason when the check
-// printed nothing. Masking comes before the cut, so that the cut cannot leave
-// part of a secret.
+// check: the end of its output, or the reason when it printed nothing, with
+// secrets masked. Masking comes before the cut, so the cut cannot leave part of
+// a secret.
 func repeatCheckOutput(output []byte, reason error, mask func([]byte) []byte) []byte {
+	if len(strings.TrimSpace(string(output))) == 0 {
+		output = []byte(reason.Error() + "\n")
+	}
 	output = mask(output)
 	if len(output) > maxRepeatCheckOutput {
 		output = output[len(output)-maxRepeatCheckOutput:]
-	}
-	if len(strings.TrimSpace(string(output))) == 0 {
-		return []byte(reason.Error() + "\n")
 	}
 	return output
 }

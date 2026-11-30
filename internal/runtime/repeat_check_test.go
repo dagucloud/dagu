@@ -20,8 +20,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// repeatCheckRun is what one execution was told about the failed check before
-// it, and the output file read while it ran.
+// repeatCheckRun is what one execution was told about the check before it.
 type repeatCheckRun struct {
 	check  *runtimeexec.RepeatCheck
 	output string
@@ -88,9 +87,7 @@ func runRepeatUntil(t *testing.T, condition *ir.Condition, limit int) []repeatCh
 	return probe.runs
 }
 
-// An until check that is not met leaves its output for the next execution.
-// The first execution has none, and each later one gets the output of the
-// latest check.
+// A failed until check leaves its output for the next execution, not the first.
 func TestRepeatUntilGivesFailedCheckOutputToNextExecution(t *testing.T) {
 	check := test.ForOS(
 		"echo check-failed-output; exit 1",
@@ -111,8 +108,7 @@ func TestRepeatUntilGivesFailedCheckOutputToNextExecution(t *testing.T) {
 	}
 }
 
-// A check that compares a value has no output of its own, so the next
-// execution reads why the check was not met.
+// A check that compares a value leaves the reason it was not met.
 func TestRepeatUntilExpectedCheckLeavesReason(t *testing.T) {
 	runs := runRepeatUntil(t, &ir.Condition{Condition: "unit", Expected: "integration"}, 2)
 

@@ -22,7 +22,8 @@ func TestRepeatCheckOutput(t *testing.T) {
 	assert.Len(t, got, maxRepeatCheckOutput)
 	assert.True(t, strings.HasSuffix(string(got), "a*******"))
 
-	// A check that printed nothing leaves the reason it was not met.
-	got = repeatCheckOutput([]byte(" \n"), reason, mask)
-	assert.Equal(t, reason.Error()+"\n", string(got))
+	// A check that printed nothing leaves its reason, masked and cut the same way.
+	got = repeatCheckOutput([]byte(" \n"), errors.New(strings.Repeat("b", maxRepeatCheckOutput)+"hunter2"), mask)
+	assert.Len(t, got, maxRepeatCheckOutput)
+	assert.True(t, strings.HasSuffix(string(got), "b*******\n"))
 }
