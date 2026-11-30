@@ -1578,15 +1578,24 @@ func stopRuntimeWorker(t *testing.T, handle browserHandle) {
 	t.Helper()
 	targets, err := listTargets(t.Context(), handle.CDPURL)
 	require.NoError(t, err)
+	isWorker := func(target devToolsTarget) bool {
+		return target.Type == "service_worker" && strings.HasPrefix(target.URL, "chrome-extension://"+handle.ExtensionID+"/")
+	}
 	workers := 0
 	for _, target := range targets {
-		if target.Type == "service_worker" && strings.HasPrefix(target.URL, "chrome-extension://"+handle.ExtensionID+"/") {
+		if isWorker(target) {
 			_, err := getDevTools(t.Context(), handle.CDPURL, "/json/close/"+target.ID)
 			require.NoError(t, err)
 			workers++
 		}
 	}
 	require.Positive(t, workers, "the browser lists the runtime's worker")
+	// A closed worker can stay listed for a moment, while one that stopped
+	// idle is gone, so the wait ends once the browser no longer lists it.
+	require.Eventually(t, func() bool {
+		targets, err := listTargets(t.Context(), handle.CDPURL)
+		return err == nil && !slices.ContainsFunc(targets, isWorker)
+	}, 10*time.Second, 50*time.Millisecond, "the runtime's worker stops")
 }
 
 // wakesRuntime reports whether the browser at cdpURL shows the page the
