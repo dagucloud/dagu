@@ -9,6 +9,7 @@ on:
       - "*.go"
       - "**/*.go"
       - "cmd/**"
+      - "conformance/**"
       - "go.mod"
       - "go.sum"
       - "internal/**"
@@ -36,6 +37,7 @@ on:
       - "*.go"
       - "**/*.go"
       - "cmd/**"
+      - "conformance/**"
       - "go.mod"
       - "go.sum"
       - "internal/**"
@@ -84,6 +86,9 @@ jobs:
       windows: ${{ steps.filter.outputs.windows }}
       windows_specific: ${{ steps.filter.outputs.windows_specific }}
       e2e: ${{ steps.filter.outputs.e2e }}
+      # The heavy checks run on main and on a pull request with the full-ci
+      # label.
+      heavy: ${{ github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-ci') }}
     steps:
       - name: Check out code
         uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
@@ -141,11 +146,16 @@ jobs:
               *.go|go.mod|go.sum|Makefile|llms.txt|skills/*|scripts/ci/*|.github/opencode/*|.github/actions/setup-go-cache/*|.github/workflows/ci.yaml)
                 go_changed=true
                 ;;
+              # Tests read the fixtures and embedded files beside the code.
+              cmd/*|internal/*|conformance/*)
+                go_changed=true
+                ;;
             esac
 
-            # The Windows jobs test Go code alone, not docs or skills.
+            # The Windows jobs test Go code and the conformance suite, not docs
+            # or skills.
             case "${file}" in
-              *.go|go.mod|go.sum|scripts/ci/*|.github/actions/setup-go-cache/*|.github/workflows/ci.yaml)
+              *.go|go.mod|go.sum|conformance/*|scripts/ci/*|.github/actions/setup-go-cache/*|.github/workflows/ci.yaml)
                 windows_changed=true
                 ;;
             esac
@@ -307,7 +317,7 @@ jobs:
           key: ${{ steps.go.outputs.cache-key }}
 
   test-ubuntu:
-    name: Test on ubuntu-latest (${{ matrix.suite }} ${{ matrix.shard }}/${{ matrix.shards }})
+    name: Test on ubuntu-latest (${{ matrix.shard }}/${{ matrix.shards }})
     needs: changes
     if: needs.changes.outputs.go == 'true'
     runs-on: ubuntu-latest
@@ -316,12 +326,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { suite: unit, shard: 1, shards: 3 }
-          - { suite: unit, shard: 2, shards: 3 }
-          - { suite: unit, shard: 3, shards: 3 }
-          # The integration suite runs about as long as a unit shard, so
-          # splitting it would only pay each job's setup again.
-          - { suite: intg, shard: 1, shards: 1 }
+          - { shard: 1, shards: 3 }
+          - { shard: 2, shards: 3 }
+          - { shard: 3, shards: 3 }
     steps:
       - name: Check out code
         uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
@@ -333,14 +340,13 @@ jobs:
           go-version: ${{ env.GO_VERSION }}
 
       - name: Login to Docker Hub
-        if: ${{ matrix.suite == 'intg' && (github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login != 'dependabot[bot]')) }}
+        if: ${{ github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login != 'dependabot[bot]') }}
         uses: docker/login-action@4907a6ddec9925e35a0a9e82d7399ccc52663121 # v4.1.0
         with:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
 
       - name: Pre-pull integration test images
-        if: ${{ matrix.suite == 'intg' }}
         shell: bash
         run: |
           images=(
@@ -365,7 +371,9 @@ jobs:
 
       - name: Plan test shard
         shell: bash
-        run: scripts/ci/go-test-suite.sh "${{ matrix.suite }}" "${{ matrix.shard }}" "${{ matrix.shards }}" > "${RUNNER_TEMP}/go-test-plan.tsv"
+        run: |
+          scripts/ci/go-test-suite.sh go "${{ matrix.shard }}" "${{ matrix.shards }}" > "${RUNNER_TEMP}/go-test-plan.tsv"
+          scripts/ci/go-test-suite.sh conformance "${{ matrix.shard }}" "${{ matrix.shards }}" > "${RUNNER_TEMP}/conformance-plan.tsv"
 
       - name: Build
         run: |
@@ -378,22 +386,34 @@ jobs:
           scripts/ci/run-go-test-plan.sh "${RUNNER_TEMP}/go-test-plan.tsv" \
             gotestsum --format=standard-quiet -- -v -race -count=1 -ldflags="${GO_LDFLAGS}"
 
+      # The conformance suite drives the dagu binary built above, which has
+      # no race detector, so the detector would only slow the harness. It is
+      # one of the heavy checks.
+      - name: Conformance
+        if: ${{ needs.changes.outputs.heavy == 'true' }}
+        shell: bash
+        env:
+          DAGU_BIN: ${{ github.workspace }}/.local/bin/dagu
+        run: |
+          scripts/ci/run-go-test-plan.sh "${RUNNER_TEMP}/conformance-plan.tsv" \
+            gotestsum --format=testname --format-hide-empty-pkg -- -v -count=1 -parallel=4 -ldflags=-w
+
       # One shard saves the cache that the other test jobs restore, so it
       # also compiles, without linking, the test packages of every other
       # shard and of the conformance suite.
       - name: Compile every test package
-        if: ${{ github.ref == 'refs/heads/main' && matrix.suite == 'unit' && matrix.shard == 1 }}
+        if: ${{ github.ref == 'refs/heads/main' && matrix.shard == 1 }}
         run: |
           go list -export -race -test ./... > /dev/null
           go list -export -test ./conformance/... > /dev/null
 
       - name: Trim Go caches
-        if: ${{ github.ref == 'refs/heads/main' && matrix.suite == 'unit' && matrix.shard == 1 }}
+        if: ${{ github.ref == 'refs/heads/main' && matrix.shard == 1 }}
         shell: bash
         run: scripts/ci/trim-go-cache.sh
 
       - name: Save Go caches
-        if: ${{ github.ref == 'refs/heads/main' && matrix.suite == 'unit' && matrix.shard == 1 }}
+        if: ${{ github.ref == 'refs/heads/main' && matrix.shard == 1 }}
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ steps.go.outputs.cache-paths }}
@@ -453,7 +473,7 @@ jobs:
           make test-e2e-run
 
   test-windows:
-    name: Test on windows-latest (${{ matrix.suite }} ${{ matrix.shard }}/${{ matrix.shards }})
+    name: Test on windows-latest (${{ matrix.shard }}/${{ matrix.shards }})
     needs: changes
     # A pull request runs this job when it changes Go code that builds only
     # for Windows, or with the full-ci or windows-ci label.
@@ -469,10 +489,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { suite: unit, shard: 1, shards: 2 }
-          - { suite: unit, shard: 2, shards: 2 }
-          - { suite: intg, shard: 1, shards: 2 }
-          - { suite: intg, shard: 2, shards: 2 }
+          - { shard: 1, shards: 2 }
+          - { shard: 2, shards: 2 }
     steps:
       - name: Check out code
         uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
@@ -485,7 +503,9 @@ jobs:
 
       - name: Plan test shard
         shell: bash
-        run: scripts/ci/go-test-suite.sh "${{ matrix.suite }}" "${{ matrix.shard }}" "${{ matrix.shards }}" > "${RUNNER_TEMP}/go-test-plan.tsv"
+        run: |
+          scripts/ci/go-test-suite.sh go "${{ matrix.shard }}" "${{ matrix.shards }}" > "${RUNNER_TEMP}/go-test-plan.tsv"
+          scripts/ci/go-test-suite.sh conformance "${{ matrix.shard }}" "${{ matrix.shards }}" > "${RUNNER_TEMP}/conformance-plan.tsv"
 
       - name: Build (Windows)
         shell: bash
@@ -503,20 +523,43 @@ jobs:
           scripts/ci/run-go-test-plan.sh "${RUNNER_TEMP}/go-test-plan.tsv" \
             go test -timeout=20m -count=1 -ldflags="${GO_LDFLAGS}"
 
+      # Conformance fixtures spawn Windows PowerShell (powershell.exe) under a
+      # bounded command-substitution timeout. The first spawn on a fresh runner
+      # pays a JIT/antivirus penalty that can exceed the timeout, so pay it here
+      # instead of inside a test.
+      - name: Warm up Windows PowerShell
+        if: ${{ needs.changes.outputs.heavy == 'true' }}
+        shell: powershell
+        run: Write-Output warmup
+
+      # The windows-ci label runs the Windows tests without the conformance
+      # suite. Windows runs two conformance packages at a time, as more of
+      # them at once starve the slow process starts there.
+      - name: Conformance (Windows)
+        if: ${{ needs.changes.outputs.heavy == 'true' }}
+        shell: bash
+        env:
+          DAGU_BIN: ${{ github.workspace }}/.local/bin/dagu.exe
+          ON_FAILURE: pwsh -NoProfile -NonInteractive -File scripts/ci/windows-socket-report.ps1
+        run: |
+          go install gotest.tools/gotestsum
+          scripts/ci/run-go-test-plan.sh "${RUNNER_TEMP}/conformance-plan.tsv" \
+            gotestsum --format=testname --format-hide-empty-pkg -- -v -count=1 -p=2 -parallel=4 -ldflags=-w
+
       # As on Linux, the shard that saves the cache compiles the test packages
       # of the others.
       - name: Compile every test package
-        if: ${{ github.ref == 'refs/heads/main' && matrix.suite == 'unit' && matrix.shard == 1 }}
+        if: ${{ github.ref == 'refs/heads/main' && matrix.shard == 1 }}
         shell: bash
         run: go list -export -test ./... > /dev/null
 
       - name: Trim Go caches
-        if: ${{ github.ref == 'refs/heads/main' && matrix.suite == 'unit' && matrix.shard == 1 }}
+        if: ${{ github.ref == 'refs/heads/main' && matrix.shard == 1 }}
         shell: bash
         run: scripts/ci/trim-go-cache.sh
 
       - name: Save Go caches
-        if: ${{ github.ref == 'refs/heads/main' && matrix.suite == 'unit' && matrix.shard == 1 }}
+        if: ${{ github.ref == 'refs/heads/main' && matrix.shard == 1 }}
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ steps.go.outputs.cache-paths }}
