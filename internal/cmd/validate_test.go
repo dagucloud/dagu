@@ -443,11 +443,6 @@ func TestValidatePaths(t *testing.T) {
 			args:  []string{"release.yaml", "release.test.yaml"},
 			want:  []failure{{"release.test.yaml", "a test file is not a DAG; run it with dagu test"}},
 		},
-		{
-			name:  "NoDAGFile",
-			files: map[string]string{"notes.txt": namedDAG, "release.test.yaml": testFile},
-			args:  []string{"."},
-		},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -477,6 +472,26 @@ func TestValidatePaths(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A directory argument under which no DAG file is selected is an invalid
+// argument, so a mistyped path does not pass, and nothing is validated.
+func TestValidateSelectsNothing(t *testing.T) {
+	th := test.SetupCommand(t)
+
+	dir := t.TempDir()
+	for _, name := range []string{"notes.txt", "release.test.yaml"} {
+		require.NoError(t, os.WriteFile(filepath.Join(dir, name), []byte("steps: []\n"), 0o600))
+	}
+	invalid := filepath.Join(t.TempDir(), "invalid.yaml")
+	require.NoError(t, os.WriteFile(invalid, []byte("steps: []\n"), 0o600))
+
+	stderr, err := runValidateCommand(t, th, invalid, dir)
+	var exit interface{ ExitStatus() int }
+	require.ErrorAs(t, err, &exit)
+	assert.Equal(t, 2, exit.ExitStatus())
+	assert.EqualError(t, err, dir+" has no DAG file")
+	assert.Empty(t, stderr)
 }
 
 // A directory argument that is a symbolic link selects the DAG files under

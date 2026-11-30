@@ -304,6 +304,30 @@ func TestTestUntestedDAGFlags(t *testing.T) {
 	}
 }
 
+// A directory argument under which nothing is selected is an invalid
+// argument, so a mistyped path does not pass. Without an argument, a DAGs
+// directory that holds nothing selects nothing and passes.
+func TestTestSelectsNothing(t *testing.T) {
+	t.Parallel()
+
+	home := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(home, "config.yaml"), []byte("skip_examples: true\n"), 0o600))
+	require.NoError(t, os.MkdirAll(filepath.Join(home, "dags"), 0o750))
+	empty := t.TempDir()
+	writeTestFile(t, filepath.Join(empty, "notes.txt"), "not a DAG\n")
+
+	stdout, err := runTestCommand(t, home, empty)
+	var exit *exitStatusError
+	require.ErrorAs(t, err, &exit)
+	assert.Equal(t, testExitInvalid, exit.code)
+	assert.EqualError(t, err, empty+" has no test file or DAG file")
+	assert.Empty(t, stdout)
+
+	stdout, err = runTestCommand(t, home)
+	require.NoError(t, err)
+	assert.Equal(t, "0 cases: 0 passed, 0 failed\n", stdout)
+}
+
 // --run and --update apply to the test files that a DAG argument selects as
 // they do to a test file argument.
 func TestTestDAGArgumentFlags(t *testing.T) {

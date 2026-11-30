@@ -282,13 +282,14 @@ type testSelection struct {
 // directory argument, or under root when there is no argument. Its DAG
 // files are every DAG file under those directories. An argument that is no
 // existing path is a DAG name, resolved under root as dagu start resolves
-// it.
+// it. A directory argument under which nothing is selected is an error.
 func selectTestFiles(ctx context.Context, root string, args []string) (testSelection, error) {
 	selection := testSelection{selected: selectedFiles{}}
 	if len(args) == 0 {
 		if _, err := os.Stat(root); errors.Is(err, fs.ErrNotExist) {
 			return selection, nil
 		}
+		// A DAGs directory that holds nothing selects nothing.
 		if _, err := selection.addDir(root); err != nil {
 			return selection, err
 		}
@@ -370,7 +371,10 @@ func selectArgument(ctx context.Context, root, arg string, selection *testSelect
 	case err != nil:
 		return err
 	case info.IsDir():
-		_, err := selection.addDir(arg)
+		found, err := selection.addDir(arg)
+		if err == nil && found == 0 {
+			return fmt.Errorf("%s has no test file or DAG file", arg)
+		}
 		return err
 	case spec.IsTestFile(arg):
 		return selection.addTestFile(arg)

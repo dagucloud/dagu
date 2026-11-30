@@ -24,6 +24,10 @@ import (
 	"github.com/spf13/cobra"
 )
 
+// validateExitInvalidArgs is the exit status of dagu validate when its
+// arguments are invalid. An invalid DAG makes it exit with status 1.
+const validateExitInvalidArgs = 2
+
 // Validate creates the 'validate' CLI command that checks DAG specs for errors.
 //
 // It follows the same validation logic used by the API's UpdateDAGSpec handler:
@@ -88,7 +92,7 @@ Example:
 func runValidate(ctx *Context, args []string, showUnresolved bool) error {
 	files, err := selectValidateFiles(ctx, args)
 	if err != nil {
-		return err
+		return &exitStatusError{code: validateExitInvalidArgs, err: err}
 	}
 	var errs []error
 	for _, file := range files {
@@ -115,7 +119,8 @@ func runValidate(ctx *Context, args []string, showUnresolved bool) error {
 // order of their paths: each argument that is not a directory, as given,
 // and every DAG file under each directory argument other than the base
 // config of the addressed project. A file that several arguments select is
-// listed once.
+// listed once. A directory argument under which no DAG file is selected is
+// an error.
 func selectValidateFiles(ctx *Context, args []string) ([]string, error) {
 	var files []string
 	selected := selectedFiles{}
@@ -126,12 +131,17 @@ func selectValidateFiles(ctx *Context, args []string) ([]string, error) {
 	}
 	for _, arg := range args {
 		if info, err := os.Stat(arg); err == nil && info.IsDir() {
+			found := 0
 			err := walkFiles(arg, isDAGFileBelow, func(file foundFile) error {
 				if !ctx.isBaseConfig(file.abs) {
+					found++
 					add(file)
 				}
 				return nil
 			})
+			if err == nil && found == 0 {
+				err = fmt.Errorf("%s has no DAG file", arg)
+			}
 			if err != nil {
 				return nil, err
 			}
