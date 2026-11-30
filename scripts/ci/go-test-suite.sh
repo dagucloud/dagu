@@ -34,6 +34,8 @@ case "${suite}" in
     split=(
       --split ./internal/cmd
       --split ./internal/runtime
+      --split ./internal/runtime/builtin/browser
+      --split ./internal/runtime/builtin/computer
       --split ./internal/service/frontend/api/v1
     )
     ;;
