@@ -58,6 +58,10 @@ type LocalRequest struct {
 	ArtifactBaseDir string
 
 	BuildAttempt LocalAttemptBuilder
+
+	// DAGRunRepository tells whether the run of a live process has ended.
+	// Without it, every live process holds a DAG that sets restart_policy.
+	DAGRunRepository *persis.DAGRunRepository
 }
 
 // LocalPreparation is the successfully prepared local execution ownership.
@@ -125,8 +129,8 @@ func PrepareLocalExecution(ctx context.Context, req LocalRequest) (*LocalPrepara
 }
 
 // checkServiceProcess refuses a root run of a DAG that sets restart_policy next to
-// the live process of another. It runs under the process lock, so of two starts
-// that race, the second sees the first.
+// the live process of another run that has not ended. It runs under the process
+// lock, so of two starts that race, the second sees the first.
 func (r LocalRequest) checkServiceProcess(ctx context.Context) error {
 	if !r.DAG.RestartPolicy.Enabled() || !r.Parent.Zero() {
 		return nil
@@ -136,11 +140,30 @@ func (r LocalRequest) checkServiceProcess(ctx context.Context) error {
 		return fmt.Errorf("failed to list live runs: %w", err)
 	}
 	for _, entry := range entries {
-		if entry.IsRoot() && entry.Meta.DAGRunID != r.DAGRunID {
-			return fmt.Errorf("%w: run %s of DAG %s is running", runtime.ErrServiceRunActive, entry.Meta.DAGRunID, r.DAG.Name)
+		if !entry.IsRoot() || entry.Meta.DAGRunID == r.DAGRunID || r.runEnded(ctx, entry) {
+			continue
 		}
+		return fmt.Errorf("%w: run %s of DAG %s is running", runtime.ErrServiceRunActive, entry.Meta.DAGRunID, r.DAG.Name)
 	}
 	return nil
+}
+
+// runEnded reports whether the attempt of a live process has a final status.
+// Such a process only cleans up after its run, which the status already shows
+// as ended. A run that cannot be read has not ended.
+func (r LocalRequest) runEnded(ctx context.Context, entry proc.ProcEntry) bool {
+	if r.DAGRunRepository == nil {
+		return false
+	}
+	attempt, err := r.DAGRunRepository.FindAttempt(ctx, entry.DAGRun())
+	if err != nil {
+		return false
+	}
+	status, err := attempt.ReadStatus(ctx)
+	if err != nil || status == nil {
+		return false
+	}
+	return status.AttemptID == entry.Meta.AttemptID && status.Status.IsTerminal()
 }
 
 func (r LocalRequest) validate() error {

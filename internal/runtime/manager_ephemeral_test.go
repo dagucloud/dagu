@@ -35,10 +35,9 @@ func (p freshProcesses) FreshEntriesByDAGName(context.Context, string, string) (
 	return p, nil
 }
 
-// An ephemeral run's process entry stays fresh for a moment after the run
-// ends, as any run's does. It is passed over: the DAG's latest status is the
-// next fresh run's, or else the newest run of its history, which ephemeral
-// runs never reach.
+// An ephemeral run's fresh process entry is passed over, also while the run
+// is running: the DAG's latest status is the next fresh run's, or else the
+// newest run of its history, which ephemeral runs never reach.
 func TestLatestStatusSkipsAFreshEphemeralRun(t *testing.T) {
 	t.Parallel()
 
@@ -50,11 +49,11 @@ func TestLatestStatusSkipsAFreshEphemeralRun(t *testing.T) {
 	root := t.TempDir()
 	repo := testutil.NewFileDAGRunRepositoryWithEphemeral(filepath.Join(root, "dag-runs"),
 		filepath.Join(root, "dag-runs-ephemeral"), persis.DAGRunRepositoryOptions{})
-	write := func(dag *ir.DAG, runID string, opts persis.DAGRunCreateAttemptOptions) procctrl.ProcEntry {
+	write := func(dag *ir.DAG, runID string, status ir.Status, opts persis.DAGRunCreateAttemptOptions) procctrl.ProcEntry {
 		attempt, err := repo.CreateAttempt(ctx, dag, time.Now(), runID, opts)
 		require.NoError(t, err)
 		require.NoError(t, attempt.Open(ctx))
-		require.NoError(t, attempt.Write(ctx, ir.NewStatusBuilder(dag).Create(runID, ir.Succeeded, 0, time.Now(),
+		require.NoError(t, attempt.Write(ctx, ir.NewStatusBuilder(dag).Create(runID, status, 0, time.Now(),
 			ir.WithAttemptID(attempt.ID()), ir.WithEphemeral(opts.Ephemeral))))
 		require.NoError(t, attempt.Close(ctx))
 		rootName, rootID := dag.Name, runID
@@ -65,10 +64,10 @@ func TestLatestStatusSkipsAFreshEphemeralRun(t *testing.T) {
 			Name: dag.Name, DAGRunID: runID, AttemptID: attempt.ID(), RootName: rootName, RootDAGRunID: rootID,
 		}}
 	}
-	write(dag, "normal", persis.DAGRunCreateAttemptOptions{})
-	write(parentDAG, "parent", persis.DAGRunCreateAttemptOptions{})
-	child := write(dag, "child", persis.DAGRunCreateAttemptOptions{RootDAGRun: ir.NewDAGRunRef("parent", "parent")})
-	ephemeral := write(dag, "ephemeral", persis.DAGRunCreateAttemptOptions{Ephemeral: true})
+	write(dag, "normal", ir.Succeeded, persis.DAGRunCreateAttemptOptions{})
+	write(parentDAG, "parent", ir.Succeeded, persis.DAGRunCreateAttemptOptions{})
+	child := write(dag, "child", ir.Running, persis.DAGRunCreateAttemptOptions{RootDAGRun: ir.NewDAGRunRef("parent", "parent")})
+	ephemeral := write(dag, "ephemeral", ir.Running, persis.DAGRunCreateAttemptOptions{Ephemeral: true})
 
 	for name, tc := range map[string]struct {
 		fresh freshProcesses
