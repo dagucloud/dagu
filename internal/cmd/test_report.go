@@ -177,6 +177,9 @@ type testReport struct {
 	failed       int
 	invalid      int
 	invalidFiles int
+	// untestedDAGs counts the DAG files that load and that no selected
+	// test file tests.
+	untestedDAGs int
 }
 
 func (r *testReport) writeInvalidFile(file string, errs []dagtest.Finding) {
@@ -192,6 +195,15 @@ func (r *testReport) writeInvalidFile(file string, errs []dagtest.Finding) {
 	r.printf("INVALID %s\n", file)
 	for _, err := range errs {
 		r.printf("  %s\n", err)
+	}
+}
+
+// addUntestedDAG counts the DAG file that file names, which loads and which
+// no selected test file tests. Only the JSON report lists it.
+func (r *testReport) addUntestedDAG(file string) {
+	r.untestedDAGs++
+	if r.json != nil {
+		r.json.UntestedDAGs = append(r.json.UntestedDAGs, file)
 	}
 }
 
@@ -285,6 +297,9 @@ func (r *testReport) writeSummary() error {
 	}
 	if r.invalidFiles > 0 {
 		r.printf(", %d invalid %s", r.invalidFiles, plural(r.invalidFiles, "file", "files"))
+	}
+	if r.untestedDAGs > 0 {
+		r.printf(", %d %s without tests", r.untestedDAGs, plural(r.untestedDAGs, "DAG", "DAGs"))
 	}
 	r.printf("\n")
 	return nil

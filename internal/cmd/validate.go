@@ -14,7 +14,6 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
 	cmnvalue "github.com/dagucloud/dagu/v2/internal/cmn/value"
@@ -87,7 +86,7 @@ Example:
 // runValidate validates every file that args select and writes the error of
 // each invalid one to stderr as it is found.
 func runValidate(ctx *Context, args []string, showUnresolved bool) error {
-	files, err := selectValidateFiles(args)
+	files, err := selectValidateFiles(ctx, args)
 	if err != nil {
 		return err
 	}
@@ -114,43 +113,41 @@ func runValidate(ctx *Context, args []string, showUnresolved bool) error {
 
 // selectValidateFiles returns the files that args select, in lexicographic
 // order of their paths: each argument that is not a directory, as given,
-// and every DAG file under each directory argument. A file that several
-// arguments select is listed once.
-func selectValidateFiles(args []string) ([]string, error) {
+// and every DAG file under each directory argument other than the base
+// config of the addressed project. A file that several arguments select is
+// listed once.
+func selectValidateFiles(ctx *Context, args []string) ([]string, error) {
 	var files []string
 	selected := selectedFiles{}
-	add := func(path string) error {
-		abs, err := filepath.Abs(path)
-		if err != nil {
-			return err
+	add := func(file foundFile) {
+		if selected.add(file.resolved) {
+			files = append(files, file.path)
 		}
-		if selected.add(abs) {
-			files = append(files, path)
-		}
-		return nil
 	}
 	for _, arg := range args {
-		var err error
-		if info, statErr := os.Stat(arg); statErr == nil && info.IsDir() {
-			err = walkFiles(arg, isDAGFile, add)
-		} else {
-			// A file argument, or a DAG name, is validated as given.
-			err = add(arg)
+		if info, err := os.Stat(arg); err == nil && info.IsDir() {
+			err := walkFiles(arg, isDAGFileBelow, func(file foundFile) error {
+				if !ctx.isBaseConfig(file.abs) {
+					add(file)
+				}
+				return nil
+			})
+			if err != nil {
+				return nil, err
+			}
+			continue
 		}
+		// A file argument, or a DAG name, is validated as given.
+		file, err := fileAt(arg)
 		if err != nil {
 			return nil, err
 		}
+		add(file)
 	}
 	slices.SortFunc(files, func(a, b string) int {
 		return cmp.Compare(filepath.ToSlash(a), filepath.ToSlash(b))
 	})
 	return files, nil
-}
-
-// isDAGFile reports whether path names a file that can hold a DAG: a YAML
-// file that is not a test file.
-func isDAGFile(path string) bool {
-	return fileutil.IsYAMLFile(path) && !spec.IsTestFile(path)
 }
 
 // validateDAGFile validates the DAG that file names, a path or a DAG name,

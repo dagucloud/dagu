@@ -270,9 +270,9 @@ func TestProjectTestFiles(t *testing.T) {
 	selected := func(projectName string) []string {
 		ctx, err := NewContext(h.command(t, "test", projectName), nil)
 		require.NoError(t, err)
-		files, err := selectTestFiles(ctx, ctx.projectPaths().DAGsDir, nil)
+		selection, err := selectTestFiles(ctx, ctx.projectPaths().DAGsDir, nil)
 		require.NoError(t, err)
-		files, err = ctx.ownTestFiles(files)
+		files, err := ctx.ownFiles(selection.files)
 		require.NoError(t, err)
 		var paths []string
 		for _, f := range files {

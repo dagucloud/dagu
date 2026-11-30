@@ -412,6 +412,10 @@ func TestValidatePaths(t *testing.T) {
 				"b/valid.test.yaml":    testFile,
 				".hidden/invalid.yaml": namedDAG,
 				"notes.txt":            namedDAG,
+				// The skills and workspaces directories at the top hold
+				// skill files and base configs, not DAGs.
+				"skills/s/assets/data.yaml": namedDAG,
+				"workspaces/ops/base.yaml":  namedDAG,
 			},
 			args: []string{"."},
 			want: []failure{{"a.yaml", nameError}, {"b/invalid.yml", nameError}},
