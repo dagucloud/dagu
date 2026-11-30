@@ -121,6 +121,12 @@ const (
 	ownerHeartbeatTimeout        = dagrun.DefaultStaleLeaseThreshold
 )
 
+// Reasons a worker cancels a running task.
+const (
+	cancelByCoordinator  = "coordinator directive"
+	cancelByOwnerTimeout = "owner coordinator unreachable"
+)
+
 // Machine samples the resources of the machine a worker runs on, or of its
 // container when that has limits.
 type Machine interface {
@@ -1020,7 +1026,7 @@ func (w *Worker) sendOwnerRunHeartbeats(ctx context.Context) {
 
 		w.markOwnerHeartbeatSuccess(group.tasks, time.Now().UTC())
 		if resp != nil && len(resp.CancelledRuns) > 0 {
-			w.processCancellations(ctx, resp.CancelledRuns)
+			w.processCancellations(ctx, resp.CancelledRuns, cancelByCoordinator)
 		}
 	}
 }
@@ -1059,7 +1065,7 @@ func (w *Worker) cancelTasksForOwnerTimeout(ctx context.Context, owner servicere
 		timedOut = append(timedOut, &coordinatorv1.CancelledRun{AttemptKey: task.AttemptKey})
 	}
 	if len(timedOut) > 0 {
-		w.processCancellations(ctx, timedOut)
+		w.processCancellations(ctx, timedOut, cancelByOwnerTimeout)
 	}
 }
 
@@ -1104,7 +1110,7 @@ func (w *Worker) sendHeartbeat(ctx context.Context) error {
 
 	// Process cancellation directives from the coordinator
 	if resp != nil && len(resp.CancelledRuns) > 0 {
-		w.processCancellations(ctx, resp.CancelledRuns)
+		w.processCancellations(ctx, resp.CancelledRuns, cancelByCoordinator)
 	}
 
 	return nil
@@ -1198,16 +1204,17 @@ func (w *Worker) signalRunningTasks(sig os.Signal) {
 	}
 }
 
-// processCancellations cancels tasks that the coordinator has marked for cancellation
-func (w *Worker) processCancellations(ctx context.Context, cancelledRuns []*coordinatorv1.CancelledRun) {
+// processCancellations cancels the listed tasks for reason.
+func (w *Worker) processCancellations(ctx context.Context, cancelledRuns []*coordinatorv1.CancelledRun, reason string) {
 	w.pollersMu.Lock()
 	defer w.pollersMu.Unlock()
 
 	for _, run := range cancelledRuns {
 		if cancelFunc, exists := w.cancelFuncs[run.AttemptKey]; exists {
-			logger.Info(ctx, "Cancelling task per coordinator directive",
+			logger.Info(ctx, "Cancelling task",
 				tag.WorkerID(w.id),
-				tag.AttemptKey(run.AttemptKey))
+				tag.AttemptKey(run.AttemptKey),
+				tag.Reason(reason))
 			cancelFunc()
 		}
 	}

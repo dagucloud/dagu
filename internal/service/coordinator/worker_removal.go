@@ -725,27 +725,27 @@ func (h *Handler) stopAttempt(ctx context.Context, certID, attemptKey string) {
 	}
 }
 
-// stoppedRuns returns the attempt keys of tasks whose lease records a stop
-// request of the removal of the certificate certID. It reads the leases
-// only while this coordinator's copy shows that certificate in a removal
-// with stop, so a heartbeat of any other worker reads none. A stop that
+// stoppedRuns returns the tasks whose lease records a stop request of the
+// removal of the certificate certID. It reads the leases only while this
+// coordinator's copy shows that certificate in a removal with stop, so a
+// heartbeat of any other worker reads none. A stop that
 // another coordinator requested reaches the worker here from the next
 // reread of the removals, within 30 seconds.
-func (h *Handler) stoppedRuns(ctx context.Context, certID string, tasks []*coordinatorv1.RunningTask) []string {
+func (h *Handler) stoppedRuns(ctx context.Context, certID string, tasks []*coordinatorv1.RunningTask) []*coordinatorv1.RunningTask {
 	if h.dagRunLeaseStore == nil {
 		return nil
 	}
 	if removal, ok := h.removals.get(certID); !ok || !removal.StopRequested {
 		return nil
 	}
-	var stopped []string
+	var stopped []*coordinatorv1.RunningTask
 	for _, task := range tasks {
 		if task.GetAttemptKey() == "" {
 			continue
 		}
 		lease, err := h.dagRunLeaseStore.Get(ctx, task.AttemptKey)
 		if err == nil && lease.StopRequested && lease.CertificateID == certID {
-			stopped = append(stopped, task.AttemptKey)
+			stopped = append(stopped, task)
 		}
 	}
 	return stopped
