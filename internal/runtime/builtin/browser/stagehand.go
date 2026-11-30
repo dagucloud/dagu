@@ -585,6 +585,7 @@ func startEngine(ctx context.Context, browser *stagehand.Browser, cdpURL string,
 		pageCallTimeout: pageCallTimeout,
 		settleWait:      settleTimeout,
 		botCheckWait:    botCheckWait,
+		filePickerWait:  filePickerWait,
 	}
 	// An unanswered dialog blocks its page, and the runtime does not answer
 	// dialogs itself.
@@ -669,6 +670,9 @@ type stagehandEngine struct {
 	settleWait time.Duration
 	// botCheckWait bounds the wait for a bot check to pass.
 	botCheckWait time.Duration
+	// filePickerWait bounds the wait for the file picker an upload's click
+	// opens.
+	filePickerWait time.Duration
 	// certificateEventsSeen is the last certificate proxy event taken.
 	certificateEventsSeen int64
 	// slot is the open browser slot this process keeps for the browser

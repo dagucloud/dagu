@@ -32,6 +32,7 @@ import (
 	stagehand "github.com/browserbase/stagehand/packages/sdk-go/v4"
 	"github.com/dagucloud/dagu/v2/internal/browserhost"
 	"github.com/dagucloud/dagu/v2/internal/browserhost/writegate"
+	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 	"github.com/dagucloud/dagu/v2/internal/cmn/procutil"
 	"github.com/dagucloud/dagu/v2/internal/test/chrometest"
 	"github.com/stretchr/testify/assert"
@@ -76,6 +77,7 @@ func testBrowserDir(t *testing.T) string {
 
 func TestMain(m *testing.M) {
 	code := m.Run()
+	testBrowsers.endAll()
 	if browserDir != "" {
 		_ = os.RemoveAll(browserDir)
 	}
@@ -133,11 +135,10 @@ func (m *shopModel) generate(_ context.Context, req generateRequest) (generateRe
 	return generateResponse{JSON: json.RawMessage(answer), Usage: tokenUsage{Input: 10, Output: 2}}, nil
 }
 
-// launchShop starts a browser on the shop page. Browsers in these tests run
-// without the sandbox, which cannot start on every CI host.
-func launchShop(t *testing.T, model *shopModel) engine {
+// openShop opens the shop page in a borrowed browser.
+func openShop(t *testing.T, model *shopModel) engine {
 	t.Helper()
-	eng := launchBrowser(t, launchOptions{Generate: model.generate})
+	eng := borrowBrowser(t, borrowOptions{Generate: model.generate})
 	require.NoError(t, eng.Goto(t.Context(), serveShop(t), time.Minute))
 	return eng
 }
@@ -147,22 +148,198 @@ func launchShop(t *testing.T, model *shopModel) engine {
 func launchBrowser(t *testing.T, opts launchOptions) engine {
 	t.Helper()
 	chrometest.Require(t)
-	ctx := t.Context()
-	opts.Executable = cmp.Or(opts.Executable, chrometest.Path())
-	opts.Headless = true
 	if opts.UserDataDir == "" {
 		opts.UserDataDir = browserProfileDir(t)
 	}
+	eng, err := startTestBrowser(t, opts)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = eng.Close(context.WithoutCancel(t.Context())) })
+	return eng
+}
+
+// startTestBrowser launches a headless test browser with opts. Browsers in
+// these tests run without the sandbox, which cannot start on every CI host.
+func startTestBrowser(t *testing.T, opts launchOptions) (engine, error) {
+	t.Helper()
+	opts.Executable = cmp.Or(opts.Executable, chrometest.Path())
+	opts.Headless = true
 	opts.NoSandbox = true
 	opts.BrowserDir = cmp.Or(opts.BrowserDir, testBrowserDir(t))
 	var eng engine
 	err := withStartupSlot(func() (err error) {
-		eng, err = stagehandLauncher{}.Launch(ctx, opts)
+		eng, err = stagehandLauncher{}.Launch(t.Context(), opts)
 		return err
 	})
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = eng.Close(context.WithoutCancel(ctx)) })
+	return eng, err
+}
+
+// borrowBrowser returns an engine on a test browser that tests take turns to
+// drive, as the commands of a browser session do: the engine reattaches to a
+// browser no other test drives, and once the test ends the browser is left
+// as a launch leaves it, with one blank page and no cookies, for the next. A
+// test that needs a launch option, or that ends or breaks the browser,
+// launches one of its own.
+func borrowBrowser(t *testing.T, opts borrowOptions) engine {
+	t.Helper()
+	chrometest.Require(t)
+	ctx := t.Context()
+	pooled := testBrowsers.take(t)
+	// The reattach starts no browser, so it does not wait for a startup slot.
+	eng, err := stagehandLauncher{}.Reattach(ctx, pooled.launched.Handle(), launchOptions{
+		Generate:       opts.Generate,
+		DownloadsDir:   opts.DownloadsDir,
+		DismissConfirm: opts.DismissConfirm,
+	})
+	if err != nil {
+		testBrowsers.end(context.WithoutCancel(ctx), pooled)
+		require.NoError(t, err)
+	}
+	t.Cleanup(func() { testBrowsers.giveBack(t, eng.(*stagehandEngine), pooled) })
 	return eng
+}
+
+// borrowOptions are the launch options a borrowed browser takes: those a
+// reattach sets afresh. Allowed domains are not among them, as the browser
+// keeps them after the engine detaches.
+type borrowOptions struct {
+	Generate       generateFunc
+	DownloadsDir   string
+	DismissConfirm bool
+}
+
+// maxTestBrowsers bounds the test browsers tests take turns to drive. Past
+// it a test waits for a browser to come back rather than launch another: a
+// launch waits for a startup slot, and a browser in use comes back within
+// seconds.
+const maxTestBrowsers = 4
+
+// testBrowsers holds the test browsers tests take turns to drive.
+var testBrowsers = browserPool{
+	idle: make(chan pooledBrowser, maxTestBrowsers),
+	open: make(chan struct{}, maxTestBrowsers),
+}
+
+// browserPool holds test browsers kept running between the tests that take
+// turns to drive them. A test that drives one never waits for another,
+// itself or through its subtests, so the tests waiting for one hold none.
+type browserPool struct {
+	// idle holds the browsers no test drives.
+	idle chan pooledBrowser
+	// open holds one token for each browser running.
+	open chan struct{}
+}
+
+// pooledBrowser is a test browser tests take turns to drive: the engine that
+// launched it, detached, and the profile it runs on.
+type pooledBrowser struct {
+	launched engine
+	profile  string
+}
+
+// take returns a browser no test drives, launching one while there are
+// fewer than maxTestBrowsers. The browser outlives the test that launched
+// it.
+func (p *browserPool) take(t *testing.T) pooledBrowser {
+	t.Helper()
+	select {
+	case pooled := <-p.idle:
+		return pooled
+	default:
+	}
+	select {
+	case pooled := <-p.idle:
+		return pooled
+	case p.open <- struct{}{}:
+	}
+
+	profile, err := os.MkdirTemp("", "dagu-browser-test-")
+	if err != nil {
+		<-p.open
+		require.NoError(t, err)
+	}
+	launched, err := startTestBrowser(t, launchOptions{UserDataDir: profile})
+	if err != nil {
+		_ = fileutil.RemoveAll(profile)
+		<-p.open
+		require.NoError(t, err)
+	}
+	pooled := pooledBrowser{launched: launched, profile: profile}
+	if err := launched.Detach(t.Context()); err != nil {
+		p.end(context.WithoutCancel(t.Context()), pooled)
+		require.NoError(t, err)
+	}
+	return pooled
+}
+
+// giveBack resets the browser eng drives for the next test and detaches eng.
+// A browser the test failed with, or one that cannot be reset, is closed
+// instead, as it may be what failed.
+func (p *browserPool) giveBack(t *testing.T, eng *stagehandEngine, pooled pooledBrowser) {
+	ctx := context.WithoutCancel(t.Context())
+	reusable := !t.Failed()
+	if reusable {
+		if err := resetBrowser(ctx, eng); err != nil {
+			t.Logf("close the test browser, which could not be reset: %v", err)
+			reusable = false
+		}
+	}
+	if err := eng.Detach(ctx); err != nil || !reusable {
+		p.end(ctx, pooled)
+		return
+	}
+	p.idle <- pooled
+}
+
+// end closes a browser no other engine drives and removes its profile.
+func (p *browserPool) end(ctx context.Context, pooled pooledBrowser) {
+	_ = pooled.launched.Close(ctx)
+	_ = fileutil.RemoveAll(pooled.profile)
+	<-p.open
+}
+
+// endAll closes the browsers once no test needs them.
+func (p *browserPool) endAll() {
+	var closing sync.WaitGroup
+	defer closing.Wait()
+	for {
+		select {
+		case pooled := <-p.idle:
+			closing.Go(func() { p.end(context.Background(), pooled) })
+		default:
+			return
+		}
+	}
+}
+
+// resetBrowser leaves the browser eng drives as a launch leaves it: one blank
+// page and no cookies.
+func resetBrowser(ctx context.Context, eng *stagehandEngine) error {
+	ctx, cancel := context.WithTimeout(ctx, pageCallTimeout)
+	defer cancel()
+	browserContext, err := eng.browser.Context()
+	if err != nil {
+		return err
+	}
+	pages, err := browserContext.Pages(ctx)
+	if err != nil {
+		return err
+	}
+	blank, err := browserContext.NewPage(ctx, "about:blank")
+	if err != nil {
+		return err
+	}
+	for _, page := range pages {
+		// A window can close itself meanwhile, as one a search answer closes.
+		_ = page.Close(ctx)
+	}
+	left, err := browserContext.Pages(ctx)
+	if err != nil {
+		return err
+	}
+	if len(left) != 1 || left[0].PageID() != blank.PageID() {
+		return fmt.Errorf("%d pages are left open", len(left))
+	}
+	return browserContext.ClearCookies(ctx, nil)
 }
 
 // startupSlot lets one test browser start at a time. The runtime gives its
@@ -258,7 +435,7 @@ func startSleeperTree(t *testing.T) (*exec.Cmd, int) {
 func TestStagehandExtractWithRuntimeSchema(t *testing.T) {
 	t.Parallel()
 
-	eng := launchShop(t, &shopModel{})
+	eng := openShop(t, &shopModel{})
 	schema := json.RawMessage(`{"type":"object","additionalProperties":false,"required":["title","items","status"],"properties":{"title":{"type":"string"},"items":{"type":"array","items":{"type":"object","required":["name","price"],"properties":{"name":{"type":"string"},"price":{"type":"number"}}}},"status":{"type":"string","enum":["open","closed"]}}}`)
 
 	data, err := eng.Extract(t.Context(), "The shop title, items, and status", schema, time.Minute)
@@ -270,7 +447,7 @@ func TestStagehandActRecordsReplayableActions(t *testing.T) {
 	t.Parallel()
 
 	model := &shopModel{}
-	eng := launchShop(t, model)
+	eng := openShop(t, model)
 
 	outcome, err := eng.Act(t.Context(), "Click the Submit button", nil, nil, time.Minute)
 	require.NoError(t, err)
@@ -292,7 +469,7 @@ func TestStagehandActRecordsReplayableActions(t *testing.T) {
 func TestStagehandReplayHiddenElement(t *testing.T) {
 	t.Parallel()
 
-	eng := launchBrowser(t, launchOptions{Generate: (&shopModel{}).generate})
+	eng := borrowBrowser(t, borrowOptions{Generate: (&shopModel{}).generate})
 	require.NoError(t, eng.Goto(t.Context(), `data:text/html,<dialog><input></dialog><input>`, time.Minute))
 	typeInto := func(selector string) recordedAction {
 		return recordedAction{Selector: selector, Method: "type", Arguments: []string{"10"}}
@@ -389,7 +566,7 @@ func savePage(banner bool) string {
 func TestStagehandReplayMissesShiftedElement(t *testing.T) {
 	t.Parallel()
 
-	eng := launchBrowser(t, launchOptions{Generate: treeModel(where(buttonNamed("Save")), "click")})
+	eng := borrowBrowser(t, borrowOptions{Generate: treeModel(where(buttonNamed("Save")), "click")})
 	require.NoError(t, eng.Goto(t.Context(), savePage(false), time.Minute))
 	outcome, err := eng.Act(t.Context(), "Click Save", nil, nil, time.Minute)
 	require.NoError(t, err)
@@ -428,7 +605,7 @@ func priceForm(banner bool) string {
 func TestStagehandReplayMissesShiftedSelect(t *testing.T) {
 	t.Parallel()
 
-	eng := launchBrowser(t, launchOptions{Generate: treeModel(where(selectOffering("7000万円未満")), "selectOptionFromDropdown", "7000万円未満")})
+	eng := borrowBrowser(t, borrowOptions{Generate: treeModel(where(selectOffering("7000万円未満")), "selectOptionFromDropdown", "7000万円未満")})
 	require.NoError(t, eng.Goto(t.Context(), priceForm(false), time.Minute))
 	outcome, err := eng.Act(t.Context(), "Choose 7000万円未満 as the upper price", nil, nil, time.Minute)
 	require.NoError(t, err)
@@ -475,7 +652,7 @@ func TestStagehandReplayMissesShiftedRow(t *testing.T) {
 		}
 		return nodeWhere(row.children, buttonNamed("Delete"))
 	}
-	eng := launchBrowser(t, launchOptions{Generate: treeModel(betaDelete, "click")})
+	eng := borrowBrowser(t, borrowOptions{Generate: treeModel(betaDelete, "click")})
 	require.NoError(t, eng.Goto(t.Context(), deleteList("Alpha", "Beta"), time.Minute))
 	outcome, err := eng.Act(t.Context(), "Delete Beta", nil, nil, time.Minute)
 	require.NoError(t, err)
@@ -514,7 +691,7 @@ func TestStagehandReplayMissesShiftedRow(t *testing.T) {
 func TestStagehandActMissingOption(t *testing.T) {
 	t.Parallel()
 
-	eng := launchBrowser(t, launchOptions{Generate: treeModel(where(selectOffering("7000万円未満")), "selectOptionFromDropdown", "%upper%")})
+	eng := borrowBrowser(t, borrowOptions{Generate: treeModel(where(selectOffering("7000万円未満")), "selectOptionFromDropdown", "%upper%")})
 	require.NoError(t, eng.Goto(t.Context(), priceForm(false), time.Minute))
 	upper := map[string]string{"upper": "8000万円未満"}
 	outcome, err := eng.Act(t.Context(), "Choose %upper% as the upper price", upper, func(string) bool { return false }, time.Minute)
@@ -555,7 +732,7 @@ const end = Date.now() + 300; while (Date.now() < end) {}">
 func TestStagehandActSelectThatReloads(t *testing.T) {
 	t.Parallel()
 
-	eng := launchBrowser(t, launchOptions{Generate: treeModel(where(selectOffering("100")), selectOptionMethod, "100")})
+	eng := borrowBrowser(t, borrowOptions{Generate: treeModel(where(selectOffering("100")), selectOptionMethod, "100")})
 	require.NoError(t, eng.Goto(t.Context(), servePerPage(t), time.Minute))
 	document, err := eng.DocumentID(t.Context())
 	require.NoError(t, err)
@@ -600,7 +777,7 @@ load();
 func TestStagehandWaitsForWhatThePageFetches(t *testing.T) {
 	t.Parallel()
 
-	eng := launchBrowser(t, launchOptions{Generate: (&shopModel{}).generate})
+	eng := borrowBrowser(t, borrowOptions{Generate: (&shopModel{}).generate})
 	require.NoError(t, eng.Goto(t.Context(), servePager(t), time.Minute))
 	text, err := eng.PageText(t.Context())
 	require.NoError(t, err)
@@ -648,7 +825,7 @@ document.getElementById('sign-in').onclick = () => fetch('/session', {method: 'P
 func TestStagehandWaitsForThePageAPressOpens(t *testing.T) {
 	t.Parallel()
 
-	eng := launchBrowser(t, launchOptions{Generate: (&shopModel{}).generate})
+	eng := borrowBrowser(t, borrowOptions{Generate: (&shopModel{}).generate})
 	require.NoError(t, eng.Goto(t.Context(), serveSignIn(t), time.Minute))
 
 	replayed, err := eng.Replay(t.Context(), recordedAction{Selector: "xpath=/html/body/button[1]", Method: "click"}, nil, time.Minute)
@@ -750,7 +927,7 @@ func TestStagehandWaitsForTheFrameAPressLoads(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			eng := launchBrowser(t, launchOptions{Generate: tc.generate})
+			eng := borrowBrowser(t, borrowOptions{Generate: tc.generate})
 			require.NoError(t, eng.Goto(t.Context(), serveFramedSearch(t), time.Minute))
 			// A press returns once the page has settled, long before the wait
 			// for it would give up.
@@ -870,7 +1047,7 @@ func TestStagehandWorksBehindASearchingWindow(t *testing.T) {
 		}
 		return generateResponse{JSON: json.RawMessage(fmt.Sprintf(`{"found":%t}`, strings.Contains(text, "Road repair")))}, nil
 	}
-	eng := launchBrowser(t, launchOptions{Generate: model})
+	eng := borrowBrowser(t, borrowOptions{Generate: model})
 	require.NoError(t, eng.Goto(t.Context(), serveWindowedSearch(t, answerAfter(1500*time.Millisecond)), time.Minute))
 	eng.(*stagehandEngine).settleWait = 200 * time.Millisecond
 
@@ -900,7 +1077,7 @@ func TestStagehandWorksBehindASearchingWindow(t *testing.T) {
 func TestStagehandWaitsForAPostAfterItsWindow(t *testing.T) {
 	t.Parallel()
 
-	eng := launchBrowser(t, launchOptions{Generate: (&shopModel{}).generate})
+	eng := borrowBrowser(t, borrowOptions{Generate: (&shopModel{}).generate})
 	require.NoError(t, eng.Goto(t.Context(), serveWindowedSearch(t, answerAfter(1500*time.Millisecond)), time.Minute))
 
 	require.NoError(t, windowedSearchPress(t.Context(), eng, 5, time.Minute))
@@ -916,7 +1093,7 @@ func TestStagehandWaitsForAPostAfterItsWindow(t *testing.T) {
 func TestStagehandSearchingWindowWaitEndsWithTimeout(t *testing.T) {
 	t.Parallel()
 
-	eng := launchBrowser(t, launchOptions{Generate: (&shopModel{}).generate})
+	eng := borrowBrowser(t, borrowOptions{Generate: (&shopModel{}).generate})
 	answer, release := gatedAnswer()
 	require.NoError(t, eng.Goto(t.Context(), serveWindowedSearch(t, answer), time.Minute))
 	eng.(*stagehandEngine).settleWait = 200 * time.Millisecond
@@ -950,7 +1127,7 @@ func TestStagehandWorksInAWindowThatStays(t *testing.T) {
 
 	t.Run("dialog", func(t *testing.T) {
 		t.Parallel()
-		eng := launchBrowser(t, launchOptions{Generate: (&shopModel{}).generate})
+		eng := borrowBrowser(t, borrowOptions{Generate: (&shopModel{}).generate})
 		require.NoError(t, eng.Goto(t.Context(), serveWindowedSearch(t, answerAfter(0)), time.Minute))
 
 		require.NoError(t, windowedSearchPress(t.Context(), eng, 2, time.Minute))
@@ -974,7 +1151,7 @@ func TestStagehandWorksInAWindowThatStays(t *testing.T) {
 	})
 	t.Run("details", func(t *testing.T) {
 		t.Parallel()
-		eng := launchBrowser(t, launchOptions{Generate: (&shopModel{}).generate})
+		eng := borrowBrowser(t, borrowOptions{Generate: (&shopModel{}).generate})
 		require.NoError(t, eng.Goto(t.Context(), serveWindowedSearch(t, answerAfter(1500*time.Millisecond)), time.Minute))
 		eng.(*stagehandEngine).settleWait = 200 * time.Millisecond
 
@@ -1035,7 +1212,7 @@ func TestStagehandPressClosesItsWindow(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			eng := launchBrowser(t, launchOptions{Generate: treeModel(where(buttonNamed("Register")), "click")})
+			eng := borrowBrowser(t, borrowOptions{Generate: treeModel(where(buttonNamed("Register")), "click")})
 			closeRegions := func() error {
 				browserContext, err := eng.(*stagehandEngine).browser.Context()
 				if err != nil {
@@ -1111,7 +1288,7 @@ func serveRefreshedDetails(t *testing.T, answer func(context.Context)) (string, 
 func TestStagehandHeldWindowLetGoAfterItsLoad(t *testing.T) {
 	t.Parallel()
 
-	eng := launchBrowser(t, launchOptions{Generate: (&shopModel{}).generate})
+	eng := borrowBrowser(t, borrowOptions{Generate: (&shopModel{}).generate})
 	answer, release := gatedAnswer()
 	site, refreshing := serveRefreshedDetails(t, answer)
 	require.NoError(t, eng.Goto(t.Context(), site, time.Minute))
@@ -1172,7 +1349,7 @@ func TestStagehandActPerformsOneAction(t *testing.T) {
 		answer := fmt.Sprintf(`{"action":{"elementId":%q,"description":"menu button","method":"click","arguments":[]},"twoStep":true}`, id)
 		return generateResponse{JSON: json.RawMessage(answer)}, nil
 	}
-	eng := launchBrowser(t, launchOptions{Generate: model})
+	eng := borrowBrowser(t, borrowOptions{Generate: model})
 	require.NoError(t, eng.Goto(t.Context(), "data:text/html,"+url.PathEscape(menuPage), 30*time.Second))
 
 	outcome, err := eng.Act(t.Context(), "Open the menu", nil, nil, time.Minute)
@@ -1304,10 +1481,10 @@ func TestStagehandReattachAfterProcessExit(t *testing.T) {
 		_ = os.RemoveAll(handle.ExtensionDir)
 	})
 
-	// The extension's service worker stops after about 30 seconds idle;
-	// reattaching must wake it.
-	time.Sleep(35 * time.Second)
 	require.NoError(t, browserhost.Probe(t.Context(), handle.CDPURL), "the browser outlives the process")
+	// The browser stops the extension's service worker after about 30
+	// seconds idle; reattaching must wake it.
+	stopRuntimeWorker(t, handle)
 
 	model := &shopModel{}
 	var eng engine
@@ -1399,31 +1576,66 @@ func refusingRuntimeSockets(t *testing.T, refused int32) (browserHandle, *atomic
 // a worker left idle.
 func stopRuntimeWorker(t *testing.T, handle browserHandle) {
 	t.Helper()
-	get := func(path string) []byte {
-		req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, handle.CDPURL+path, nil)
-		require.NoError(t, err)
-		resp, err := http.DefaultClient.Do(req)
-		require.NoError(t, err)
-		defer func() { _ = resp.Body.Close() }()
-		body, err := io.ReadAll(resp.Body)
-		require.NoError(t, err)
-		require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
-		return body
-	}
-	var targets []struct {
-		ID   string `json:"id"`
-		Type string `json:"type"`
-		URL  string `json:"url"`
-	}
-	require.NoError(t, json.Unmarshal(get("/json/list"), &targets))
+	targets, err := listTargets(t.Context(), handle.CDPURL)
+	require.NoError(t, err)
 	workers := 0
 	for _, target := range targets {
 		if target.Type == "service_worker" && strings.HasPrefix(target.URL, "chrome-extension://"+handle.ExtensionID+"/") {
-			get("/json/close/" + target.ID)
+			_, err := getDevTools(t.Context(), handle.CDPURL, "/json/close/"+target.ID)
+			require.NoError(t, err)
 			workers++
 		}
 	}
 	require.Positive(t, workers, "the browser lists the runtime's worker")
+}
+
+// wakesRuntime reports whether the browser at cdpURL shows the page the
+// runtime opens to wake its extension's service worker, which it does while
+// it waits for the worker to start.
+func wakesRuntime(ctx context.Context, cdpURL string) bool {
+	targets, err := listTargets(ctx, cdpURL)
+	return err == nil && slices.ContainsFunc(targets, func(target devToolsTarget) bool {
+		return strings.HasPrefix(target.URL, "chrome-extension://") && strings.HasSuffix(target.URL, "/wake-service-worker.html")
+	})
+}
+
+// devToolsTarget is a target the browser lists on its DevTools endpoint.
+type devToolsTarget struct {
+	ID   string `json:"id"`
+	Type string `json:"type"`
+	URL  string `json:"url"`
+}
+
+// listTargets lists the targets of the browser at cdpURL.
+func listTargets(ctx context.Context, cdpURL string) ([]devToolsTarget, error) {
+	body, err := getDevTools(ctx, cdpURL, "/json/list")
+	if err != nil {
+		return nil, err
+	}
+	var targets []devToolsTarget
+	return targets, json.Unmarshal(body, &targets)
+}
+
+// getDevTools requests path from the DevTools endpoint of the browser at
+// cdpURL.
+func getDevTools(ctx context.Context, cdpURL, path string) ([]byte, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, cdpURL+path, nil)
+	if err != nil {
+		return nil, err
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return nil, err
+	}
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("%s: %s: %s", path, resp.Status, body)
+	}
+	return body, nil
 }
 
 const reportBody = "id,total\n1,10\n2,20\n"
@@ -1474,7 +1686,7 @@ func TestStagehandWaitsForDownloads(t *testing.T) {
 	chrometest.Require(t)
 
 	downloads := t.TempDir()
-	eng := launchBrowser(t, launchOptions{DownloadsDir: downloads, Generate: reportModel})
+	eng := borrowBrowser(t, borrowOptions{DownloadsDir: downloads, Generate: reportModel})
 	require.NoError(t, eng.Goto(t.Context(), serveReport(t), time.Minute))
 
 	outcome, err := eng.Act(t.Context(), "Click the Download report link", nil, nil, time.Minute)
@@ -1527,7 +1739,7 @@ func TestStagehandGotoEndsWithItsLoad(t *testing.T) {
 	t.Parallel()
 
 	downloads := t.TempDir()
-	eng := launchBrowser(t, launchOptions{DownloadsDir: downloads, Generate: reportModel})
+	eng := borrowBrowser(t, borrowOptions{DownloadsDir: downloads, Generate: reportModel})
 	site := serveLoads(t)
 	// A load that never reports would wait out this timeout and fail.
 	const timeout = 30 * time.Second
@@ -1588,7 +1800,7 @@ func TestStagehandGotoFailsWhenItsLoadIsCancelled(t *testing.T) {
 	})
 	server := httptest.NewServer(mux)
 	t.Cleanup(server.Close)
-	eng := launchBrowser(t, launchOptions{Generate: reportModel})
+	eng := borrowBrowser(t, borrowOptions{Generate: reportModel})
 	const timeout = 30 * time.Second
 	require.NoError(t, eng.Goto(t.Context(), server.URL+"/start", timeout))
 
@@ -1605,7 +1817,7 @@ func TestStagehandGotoFailsWhenItsLoadIsCancelled(t *testing.T) {
 func TestStagehandPageChecks(t *testing.T) {
 	t.Parallel()
 
-	eng := launchShop(t, &shopModel{})
+	eng := openShop(t, &shopModel{})
 	text, err := eng.PageText(t.Context())
 	require.NoError(t, err)
 	assert.Contains(t, text, "Widget Shop")
@@ -1668,7 +1880,7 @@ func serveFrames(t *testing.T) string {
 func TestStagehandPageChecksReadFrames(t *testing.T) {
 	t.Parallel()
 
-	eng := launchBrowser(t, launchOptions{Generate: (&shopModel{}).generate})
+	eng := borrowBrowser(t, borrowOptions{Generate: (&shopModel{}).generate})
 	require.NoError(t, eng.Goto(t.Context(), serveFrames(t), time.Minute))
 
 	text, err := eng.PageText(t.Context())
@@ -1696,7 +1908,7 @@ func TestStagehandPageChecksReadFrames(t *testing.T) {
 func TestStagehandWaitsForSelectorInFrames(t *testing.T) {
 	t.Parallel()
 
-	eng := launchBrowser(t, launchOptions{Generate: (&shopModel{}).generate})
+	eng := borrowBrowser(t, borrowOptions{Generate: (&shopModel{}).generate})
 	require.NoError(t, eng.Goto(t.Context(), serveFrames(t), time.Minute))
 
 	for _, selector := range []string{
@@ -1716,7 +1928,7 @@ func TestStagehandWaitsForSelectorInFrames(t *testing.T) {
 func TestStagehandDocumentID(t *testing.T) {
 	t.Parallel()
 
-	eng := launchShop(t, &shopModel{})
+	eng := openShop(t, &shopModel{})
 	first, err := eng.DocumentID(t.Context())
 	require.NoError(t, err)
 	again, err := eng.DocumentID(t.Context())
@@ -1739,7 +1951,7 @@ func TestStagehandDocumentID(t *testing.T) {
 func TestStagehandReportsBrowserProcess(t *testing.T) {
 	t.Parallel()
 
-	eng := launchShop(t, &shopModel{})
+	eng := launchBrowser(t, launchOptions{Generate: (&shopModel{}).generate})
 	handle := eng.Handle()
 	require.Positive(t, handle.BrowserPID)
 	process, err := os.FindProcess(handle.BrowserPID)
@@ -1877,7 +2089,7 @@ result.textContent = (confirm("Continue?") ? "confirmed" : "cancelled") + "/" + 
 func TestStagehandAcceptsDialogs(t *testing.T) {
 	t.Parallel()
 
-	eng := launchShop(t, &shopModel{})
+	eng := openShop(t, &shopModel{})
 	require.NoError(t, eng.Goto(t.Context(), "data:text/html,"+url.PathEscape(dialogPage), 30*time.Second))
 
 	text, err := eng.PageText(t.Context())
@@ -1895,7 +2107,7 @@ func TestStagehandAcceptsDialogs(t *testing.T) {
 func TestStagehandDismissesConfirm(t *testing.T) {
 	t.Parallel()
 
-	eng := launchBrowser(t, launchOptions{Generate: (&shopModel{}).generate, DismissConfirm: true})
+	eng := borrowBrowser(t, borrowOptions{Generate: (&shopModel{}).generate, DismissConfirm: true})
 	require.NoError(t, eng.Goto(t.Context(), "data:text/html,"+url.PathEscape(dialogPage), 30*time.Second))
 
 	text, err := eng.PageText(t.Context())
@@ -1940,7 +2152,7 @@ func TestStagehandReportsBlockedRequests(t *testing.T) {
 func TestStagehandBoundsUnresponsivePage(t *testing.T) {
 	t.Parallel()
 
-	eng := launchShop(t, &shopModel{})
+	eng := borrowBrowser(t, borrowOptions{Generate: (&shopModel{}).generate})
 	require.NoError(t, eng.Goto(t.Context(), "data:text/html,"+url.PathEscape("<p>busy</p>"), 30*time.Second))
 	// The page starts spinning only once the navigation has returned, so a
 	// slow host cannot make the navigation itself wait on the busy page.
@@ -1960,7 +2172,7 @@ func TestStagehandBoundsUnresponsivePage(t *testing.T) {
 func TestStagehandSelectorWaitKeepsItsTimeout(t *testing.T) {
 	t.Parallel()
 
-	eng := launchShop(t, &shopModel{})
+	eng := borrowBrowser(t, borrowOptions{Generate: (&shopModel{}).generate})
 	require.NoError(t, eng.Goto(t.Context(), "data:text/html,"+url.PathEscape("<p>busy</p>"), 30*time.Second))
 	_, err := eng.(*stagehandEngine).evaluate(t.Context(), "setTimeout(() => { for (;;) {} }, 0)")
 	require.NoError(t, err)
@@ -2081,22 +2293,43 @@ func TestStagehandFailedLaunchEndsBrowser(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("the browser wrapper is a shell script")
 	}
-	if testing.Short() {
-		t.Skip("waits out the runtime's fixed startup minute")
-	}
 	// The wrapper records the browser's arguments and disables extensions,
 	// so the runtime extension never starts.
 	wrapper := filepath.Join(t.TempDir(), "chrome")
 	chrome := "'" + strings.ReplaceAll(chrometest.Path(), "'", `'\''`) + "'"
 	script := fmt.Sprintf("#!/bin/sh\nprintf '%%s\\n' \"$@\" > \"$0.args\"\nexec %s \"$@\" --disable-extensions\n", chrome)
 	require.NoError(t, os.WriteFile(wrapper, []byte(script), 0o700))
+	// A line of the recorded arguments counts once it is written whole.
+	argsPort := regexp.MustCompile(`--remote-debugging-port=(\d+)\n`)
 
-	// A kept user agent spares the probe, which would wait out the same
-	// minute first.
+	// The runtime gives its extension a fixed minute to start. The launch
+	// ends sooner, as that minute would end it, once the runtime is seen
+	// waiting for the extension.
+	ctx, giveUp := context.WithCancel(t.Context())
+	defer giveUp()
+	go func() {
+		defer giveUp()
+		tick := time.NewTicker(100 * time.Millisecond)
+		defer tick.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-tick.C:
+			}
+			args, _ := os.ReadFile(wrapper + ".args")
+			if port := argsPort.FindSubmatch(args); port != nil && wakesRuntime(ctx, "http://127.0.0.1:"+string(port[1])) {
+				return
+			}
+		}
+	}()
+
+	// A kept user agent spares the probe, which would wait for the extension
+	// first.
 	browserDir := t.TempDir()
 	require.NoError(t, keepUserAgent(browserDir, headedUserAgent{Executable: wrapper, Product: "Chrome/1.0.0.0", UserAgent: "Mozilla/5.0 Chrome/1.0.0.0"}))
 	err := withStartupSlot(func() error {
-		_, err := stagehandLauncher{}.Launch(t.Context(), launchOptions{
+		_, err := stagehandLauncher{}.Launch(ctx, launchOptions{
 			Executable:  wrapper,
 			Headless:    true,
 			UserDataDir: browserProfileDir(t),
@@ -2110,7 +2343,7 @@ func TestStagehandFailedLaunchEndsBrowser(t *testing.T) {
 
 	args, err := os.ReadFile(wrapper + ".args")
 	require.NoError(t, err, "the browser started")
-	port := regexp.MustCompile(`--remote-debugging-port=(\d+)`).FindSubmatch(args)
+	port := argsPort.FindSubmatch(args)
 	require.NotNil(t, port, string(args))
 	require.Eventually(t, func() bool {
 		return errors.Is(browserhost.Probe(context.Background(), "http://127.0.0.1:"+string(port[1])), browserhost.ErrUnreachable)
@@ -2151,7 +2384,7 @@ func pageUserAgent(t *testing.T, eng engine, pageURL string) (header, script str
 func TestStagehandLooksHeaded(t *testing.T) {
 	t.Parallel()
 
-	eng := launchBrowser(t, launchOptions{Generate: (&shopModel{}).generate})
+	eng := borrowBrowser(t, borrowOptions{Generate: (&shopModel{}).generate})
 	header, script, brands := pageUserAgent(t, eng, serveUserAgent(t))
 	assert.Equal(t, header, script, "the request and the page's scripts see the same user agent")
 	assert.Contains(t, header, headedProduct)
@@ -2166,7 +2399,13 @@ func TestStagehandScreenHoldsWindow(t *testing.T) {
 	t.Parallel()
 
 	for name, size := range map[string]*viewport{"default size": nil, "large viewport": {Width: 2400, Height: 1300}} {
-		eng := launchBrowser(t, launchOptions{Viewport: size, Generate: (&shopModel{}).generate})
+		// Browsers to borrow are launched at the default size.
+		var eng engine
+		if size == nil {
+			eng = borrowBrowser(t, borrowOptions{Generate: (&shopModel{}).generate})
+		} else {
+			eng = launchBrowser(t, launchOptions{Viewport: size, Generate: (&shopModel{}).generate})
+		}
 		require.NoError(t, eng.Goto(t.Context(), "data:text/html,<p>screen</p>", time.Minute))
 		raw, err := eng.(*stagehandEngine).evaluate(t.Context(), `[screen.width, screen.height, outerWidth, outerHeight]`)
 		require.NoError(t, err)
@@ -2345,8 +2584,8 @@ func TestStagehandTellsRefusedPages(t *testing.T) {
 
 	// The check frames' sites are not reached.
 	eng := launchBrowser(t, launchOptions{AllowedDomains: []string{"127.0.0.1"}, Generate: (&shopModel{}).generate})
-	// The checks here never pass.
-	eng.(*stagehandEngine).botCheckWait = time.Second
+	// The checks here never pass, so each goto waits for them only briefly.
+	eng.(*stagehandEngine).botCheckWait = 200 * time.Millisecond
 	site := serveRefusals(t)
 	host := urlHost(site)
 	for path, want := range map[string]refusal{
@@ -2419,7 +2658,7 @@ func TestStagehandWaitEndingMidReadKeepsBrowser(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			eng := launchBrowser(t, launchOptions{Generate: (&shopModel{}).generate})
+			eng := borrowBrowser(t, borrowOptions{Generate: (&shopModel{}).generate})
 			e := eng.(*stagehandEngine)
 			tc.limit(e, 0)
 			require.NoError(t, eng.Goto(t.Context(), server.URL+tc.path, time.Minute))
@@ -2461,7 +2700,7 @@ func serveCheckThatPasses(t *testing.T) string {
 func TestStagehandWaitsForBotCheckToPass(t *testing.T) {
 	t.Parallel()
 
-	eng := launchBrowser(t, launchOptions{Generate: (&shopModel{}).generate})
+	eng := borrowBrowser(t, borrowOptions{Generate: (&shopModel{}).generate})
 	require.NoError(t, eng.Goto(t.Context(), serveCheckThatPasses(t), time.Minute))
 	text, err := eng.PageText(t.Context())
 	require.NoError(t, err)
@@ -2488,7 +2727,7 @@ func TestStagehandSnapshotOutlinesThePage(t *testing.T) {
 <a href="/help">Help</a></body></html>`)
 	}))
 	t.Cleanup(server.Close)
-	eng := launchBrowser(t, launchOptions{Generate: (&shopModel{}).generate})
+	eng := borrowBrowser(t, borrowOptions{Generate: (&shopModel{}).generate})
 	require.NoError(t, eng.Goto(t.Context(), server.URL+"/login", time.Minute))
 
 	snap, err := eng.Snapshot(t.Context())
@@ -2662,7 +2901,7 @@ func serveRowForm(t *testing.T) string {
 func TestStagehandNamesControlsByTheirRow(t *testing.T) {
 	t.Parallel()
 
-	eng := launchBrowser(t, launchOptions{Generate: (&shopModel{}).generate})
+	eng := borrowBrowser(t, borrowOptions{Generate: (&shopModel{}).generate})
 	require.NoError(t, eng.Goto(t.Context(), serveRowForm(t), time.Minute))
 	snap, err := eng.Snapshot(t.Context())
 	require.NoError(t, err)
@@ -2908,7 +3147,7 @@ func TestStagehandExtractBlankAnswers(t *testing.T) {
 				}
 				return generateResponse{JSON: json.RawMessage(tt.answer)}, nil
 			}
-			eng := launchBrowser(t, launchOptions{Generate: answer})
+			eng := borrowBrowser(t, borrowOptions{Generate: answer})
 			require.NoError(t, eng.Goto(t.Context(), serveShop(t), time.Minute))
 			var warnings []string
 			op := &operator{eng: eng, bridge: &modelBridge{}, warn: func(_ int, message string) { warnings = append(warnings, message) }}
