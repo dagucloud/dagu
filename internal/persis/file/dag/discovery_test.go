@@ -4,10 +4,12 @@
 package dag
 
 import (
+	"errors"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
@@ -401,5 +403,55 @@ func TestDiscoverConfinedSymlinks(t *testing.T) {
 		require.Len(t, result.Errors, 1)
 		assert.ErrorIs(t, result.Errors[0], ErrExternalSymlinkDisabled)
 		assert.ErrorContains(t, result.Errors[0], "a project never follows a symbolic link out of its DAG directory")
+	}
+}
+
+// A file symlink whose target is missing is judged by where its target path
+// points, as a link that resolves is: one out of the root is a skipped link
+// unless discovery follows links out of it, one inside the root is passed
+// over by a walk that follows no link, and any other is a failure.
+func TestDiscoverDanglingFileSymlinks(t *testing.T) {
+	root := t.TempDir()
+	symlinkOrSkip(t, filepath.Join(t.TempDir(), "gone.yaml"), filepath.Join(root, "outside.yaml"))
+	symlinkOrSkip(t, "gone.yaml", filepath.Join(root, "inside.yaml"))
+
+	// outcome is what discovery records for a link.
+	type outcome int
+	const (
+		skipped outcome = iota // an error that wraps ErrExternalSymlinkDisabled
+		passed                 // no error
+		failed                 // any other error
+	)
+	tests := []struct {
+		name    string
+		opts    DiscoveryOptions
+		outside outcome
+		inside  outcome
+	}{
+		{name: "Top", opts: DiscoveryOptions{}, outside: skipped, inside: failed},
+		{name: "TopSymlinks", opts: DiscoveryOptions{Symlinks: true}, outside: failed, inside: failed},
+		{name: "TopConfined", opts: DiscoveryOptions{Symlinks: true, ConfineSymlinks: true}, outside: skipped, inside: failed},
+		{name: "Recursive", opts: DiscoveryOptions{Recursive: true}, outside: skipped, inside: passed},
+		{name: "RecursiveSymlinks", opts: DiscoveryOptions{Recursive: true, Symlinks: true}, outside: failed, inside: failed},
+		{name: "RecursiveConfined", opts: DiscoveryOptions{Recursive: true, Symlinks: true, ConfineSymlinks: true}, outside: skipped, inside: failed},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			result, err := Discover(root, tc.opts)
+			require.NoError(t, err)
+			assert.Empty(t, result.Files)
+			got := map[string]outcome{"outside.yaml": passed, "inside.yaml": passed}
+			for _, err := range result.Errors {
+				for name := range got {
+					if strings.HasPrefix(err.Error(), name+":") {
+						got[name] = failed
+						if errors.Is(err, ErrExternalSymlinkDisabled) {
+							got[name] = skipped
+						}
+					}
+				}
+			}
+			assert.Equal(t, map[string]outcome{"outside.yaml": tc.outside, "inside.yaml": tc.inside}, got)
+		})
 	}
 }

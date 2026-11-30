@@ -290,8 +290,9 @@ func TestTestUntestedDAGs(t *testing.T) {
 // The DAG files of a directory are the ones DAG discovery finds with the
 // configured options, the DAGs the server loads: only those at the top
 // unless dag_discovery.recursive is on, and none in a skipped directory. A
-// manifest beside the DAGs is then no invalid file. Test files are found at
-// any depth.
+// manifest beside the DAGs is then no invalid file, nor is a link out of the
+// directory whose target is gone, which the server does not follow. Test
+// files are found at any depth.
 func TestTestDiscoveredDAGs(t *testing.T) {
 	t.Parallel()
 
@@ -315,6 +316,9 @@ func TestTestDiscoveredDAGs(t *testing.T) {
 			dags := filepath.Join(home, "dags")
 			writeTestFile(t, filepath.Join(dags, "k8s", "deployment.yaml"), manifest)
 			writeTestFile(t, filepath.Join(dags, "etl", "deploy.test.yaml"), "dag: ../deploy.yaml\n"+passingCase("deploy"))
+			if err := os.Symlink(filepath.Join(t.TempDir(), "gone.yaml"), filepath.Join(dags, "gone.yaml")); err != nil {
+				t.Skipf("symbolic links are unavailable: %v", err)
+			}
 			passed := "PASS " + testReportPath(filepath.Join(dags, "etl", "deploy.test.yaml")) + ": deploy ("
 			manifestPath := testReportPath(filepath.Join(dags, "k8s", "deployment.yaml"))
 
