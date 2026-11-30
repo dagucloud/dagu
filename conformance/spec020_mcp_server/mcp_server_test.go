@@ -30,6 +30,7 @@ const (
 )
 
 func TestStreamableHTTPExposesExpectedTools(t *testing.T) {
+	t.Parallel()
 	server := mcptest.NewServer(t)
 	session := server.Connect(t, "")
 	ctx := mcptest.Context(t)
@@ -47,6 +48,7 @@ func TestStreamableHTTPExposesExpectedTools(t *testing.T) {
 }
 
 func TestStreamableHTTPReadsReferenceResource(t *testing.T) {
+	t.Parallel()
 	server := mcptest.NewServer(t)
 	session := server.Connect(t, "")
 	ctx := mcptest.Context(t)
@@ -77,6 +79,7 @@ func TestStreamableHTTPReadsReferenceResource(t *testing.T) {
 }
 
 func TestAPIKeySurfaceControlsMCPConnection(t *testing.T) {
+	t.Parallel()
 	server := mcptest.NewAuthServer(t)
 	ctx := mcptest.Context(t)
 
@@ -96,6 +99,7 @@ func TestAPIKeySurfaceControlsMCPConnection(t *testing.T) {
 // A client that speaks only 2026-07-28 stops when server/discover leaves that
 // revision out, so the endpoint serves it without a session.
 func TestSessionlessRevisionNeedsNoSession(t *testing.T) {
+	t.Parallel()
 	server := mcptest.NewServer(t)
 	session := server.ConnectWithProtocol(t, "", sessionlessRevision)
 	ctx := mcptest.Context(t)
@@ -110,6 +114,7 @@ func TestSessionlessRevisionNeedsNoSession(t *testing.T) {
 // Proxies such as Cloudflare hold the response headers until the first body
 // byte, so an idle standalone stream must still send a byte right away.
 func TestStandaloneStreamStartsWithComment(t *testing.T) {
+	t.Parallel()
 	server := mcptest.NewServer(t)
 	session := server.ConnectWithProtocol(t, "", sessionRevision)
 
@@ -134,6 +139,7 @@ func TestStandaloneStreamStartsWithComment(t *testing.T) {
 // A sessionless client receives resource updates on a subscriptions/listen
 // stream, which must send a byte right away for the same reason.
 func TestListenStreamStartsWithComment(t *testing.T) {
+	t.Parallel()
 	server := mcptest.NewServer(t)
 
 	body, err := json.Marshal(map[string]any{

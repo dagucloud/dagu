@@ -12,6 +12,7 @@ import (
 )
 
 func TestChangeInputValidationErrors(t *testing.T) {
+	t.Parallel()
 	fixture := newChangeFixture(t)
 	validSpec := fixtureSpec(t, "valid_initial.yaml")
 
@@ -216,6 +217,7 @@ func TestChangeInputValidationErrors(t *testing.T) {
 }
 
 func TestChangeAuthenticationErrors(t *testing.T) {
+	t.Parallel()
 	server := mcptest.NewAuthServer(t)
 	rejected, err := server.TryConnect(t, "")
 	if rejected != nil {

@@ -89,6 +89,7 @@ func stepURL(name, runID, step, endpoint string, query url.Values) string {
 }
 
 func TestNonContinuousStepIsNotFound(t *testing.T) {
+	t.Parallel()
 	server := test.SetupServer(t)
 	runID := finishedRun(t, server, "plain", plainDAG)
 
@@ -105,6 +106,7 @@ func TestNonContinuousStepIsNotFound(t *testing.T) {
 }
 
 func TestParamsAreValidated(t *testing.T) {
+	t.Parallel()
 	server := test.SetupServer(t)
 	runID := finishedRun(t, server, "beat", beatDAG)
 
@@ -143,6 +145,7 @@ func skipUntilStore(t *testing.T) {
 }
 
 func TestEmptyStore(t *testing.T) {
+	t.Parallel()
 	skipUntilStore(t)
 	server := test.SetupServer(t)
 	runID := finishedRun(t, server, "beat", beatDAG)
@@ -168,6 +171,7 @@ func TestEmptyStore(t *testing.T) {
 
 // A store of three years answers in bounded size and time.
 func TestThreeYearsOfSamples(t *testing.T) {
+	t.Parallel()
 	skipUntilStore(t)
 	server := test.SetupServer(t)
 	runID := finishedRun(t, server, "beat", beatDAG)
