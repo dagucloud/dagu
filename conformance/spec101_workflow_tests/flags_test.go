@@ -152,14 +152,14 @@ func TestWorkflowTestJSONAssertions(t *testing.T) {
 	result := dagu.Run("test", "--format", "json", "workflows/report.test.yaml", "workflows/default.test.yaml", "workflows/gate.test.yaml")
 	result.ExpectExitCode(2)
 	report := decodeReport(t, result.Stdout())
-	require.Len(t, report.Cases, 9)
+	require.Len(t, report.Cases, 10)
 
 	require.Equal(t, []string{"build", "deploy"}, report.Cases[0].DefaultMocked)
-	require.Equal(t, []string{"release"}, report.Cases[3].AutoApproved)
+	require.Equal(t, []string{"release"}, report.Cases[4].AutoApproved)
 	mail := map[string]any{"kind": "mail_on.failure", "to": []any{"oncall@example.com"}}
-	require.Equal(t, []map[string]any{mail}, report.Cases[7].Notifications)
+	require.Equal(t, []map[string]any{mail}, report.Cases[8].Notifications)
 
-	failed := report.Cases[8]
+	failed := report.Cases[9]
 	require.Equal(t, "every failed assertion is reported", failed.Name)
 	require.Equal(t, []map[string]any{
 		{"field": "attempts", "expected": float64(2), "actual": float64(1)},

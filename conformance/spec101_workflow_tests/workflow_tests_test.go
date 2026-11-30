@@ -47,43 +47,43 @@ func TestWorkflowTests(t *testing.T) {
 			"1 case: 0 passed, 1 failed\n",
 		}},
 		// The param service has an eval without command substitution, so
-		// no line names it.
+		// no line names it. The actions with side effects take the default
+		// mock, so only the eval and the precondition are unhandled, and the
+		// fix holds only them.
 		{"ship.test.yaml", 2, []string{
-			"INVALID workflows/ship.test.yaml: ships\n",
-			"  param build_date: ",
-			"  step deploy: action ssh.run ",
-			"  step hook: action http.request ",
-			"  step summary: action chat.completion ",
-			"  step lint: command ",
-			"  step lint: precondition ",
-			"  handler_on.failure: action mail.send ",
-			`  fix, ready to paste:
+			"INVALID workflows/ship.test.yaml: ships\n" +
+				"  param build_date: eval runs a command; give it a value under params\n" +
+				"  step lint: precondition runs a command; set precondition in its mock or list it under real\n" +
+				`  fix, ready to paste:
     params:
       build_date: ""
     mocks:
-      deploy: {}
-      hook: {}
-      summary: {}
       lint:
         precondition: met
-      handler_on.failure: {}
-`,
-			"PASS workflows/ship.test.yaml: handling every source ships (",
+PASS workflows/ship.test.yaml: handling every source ships (`,
+			"  default mock: deploy, hook, summary, handler_on.failure\n",
 			"2 cases: 1 passed, 0 failed, 1 invalid\n",
 		}},
 		{"inputs.test.yaml", 2, []string{
 			"INVALID workflows/inputs.test.yaml: a param dagu start rejects is invalid\n  params: ",
 			"3 cases: 2 passed, 0 failed, 1 invalid\n",
 		}},
+		// No default_mock is written, so every case takes {} as its default
+		// mock, and a case's own default_mock still replaces it.
 		{"default.test.yaml", 2, []string{
 			"PASS workflows/default.test.yaml: every step succeeds by default (",
 			"  default mock: build, deploy\n",
+			"PASS workflows/default.test.yaml: a failed build stops the deploy (",
+			"  default mock: deploy\n",
+			"PASS workflows/default.test.yaml: an explicit default mock fails every step (",
+			"  default mock: build, deploy\n",
 			"INVALID workflows/default.test.yaml: a mock without its declared output is invalid\n  mocks.build.outputs: ",
-			"3 cases: 2 passed, 0 failed, 1 invalid\n",
+			"4 cases: 3 passed, 0 failed, 1 invalid\n",
 		}},
 		{"change.test.yaml", 0, []string{"4 cases: 4 passed, 0 failed\n"}},
 		{"migrate.test.yaml", 2, []string{
 			"INVALID workflows/migrate.test.yaml: an unscripted DAG precondition is invalid\n  precondition: ",
+			"  fix, ready to paste:\n    precondition: met\n",
 			"3 cases: 2 passed, 0 failed, 1 invalid\n",
 		}},
 		{"poll.test.yaml", 2, []string{
@@ -104,9 +104,10 @@ func TestWorkflowTests(t *testing.T) {
 			"  step announce: approval waits for required values; set review",
 			"3 cases: 2 passed, 0 failed, 1 invalid\n",
 		}},
-		{"episodes.test.yaml", 2, []string{
+		{"episodes.test.yaml", 0, []string{
 			"PASS workflows/episodes.test.yaml: a mocked foreach succeeds without expanding items (",
-			"INVALID workflows/episodes.test.yaml: a foreach with a command body is invalid\n  step summarize, body step one: ",
+			"PASS workflows/episodes.test.yaml: a foreach with a command body takes the default mock (",
+			"  default mock: summarize\n",
 		}},
 		{"parent.test.yaml", 2, []string{
 			"PASS workflows/parent.test.yaml: a real child of side-effect-free steps runs in the case (",
@@ -206,17 +207,13 @@ func TestWorkflowTestFix(t *testing.T) {
 }
 
 // dagu test --init writes a test file whose case passes, and never replaces
-// one (RFC 020 criterion 43). The mocks it writes keep the commands of
-// release.yaml from running.
+// one (RFC 020 criterion 43). release.yaml has no source that the default
+// mock leaves unhandled, so the file holds only the case, and the default
+// mock keeps the commands of release.yaml from running.
 func TestWorkflowTestInit(t *testing.T) {
 	t.Parallel()
 
-	const written = `mocks:
-  build:
-    outputs:
-      image_tag: ""
-  deploy: {}
-cases:
+	const written = `cases:
   - name: initial
     expect:
       status: succeeded

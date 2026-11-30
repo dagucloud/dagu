@@ -10,6 +10,8 @@ cases:
     expect:
       steps:
         summarize: succeeded
-  - name: a foreach with a command body is invalid
+  - name: a foreach with a command body takes the default mock
     expect:
       status: succeeded
+      steps:
+        summarize: succeeded

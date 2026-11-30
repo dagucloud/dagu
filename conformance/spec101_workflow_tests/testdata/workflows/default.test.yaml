@@ -1,5 +1,4 @@
 dag: release.yaml
-default_mock: {}
 cases:
   - name: every step succeeds by default
     expect:
@@ -9,6 +8,14 @@ cases:
       build:
         exit_code: 1
     expect:
+      steps:
+        build: failed
+        deploy: aborted
+  - name: an explicit default mock fails every step
+    default_mock:
+      exit_code: 1
+    expect:
+      status: failed
       steps:
         build: failed
         deploy: aborted

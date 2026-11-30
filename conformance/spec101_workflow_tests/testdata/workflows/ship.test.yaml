@@ -5,17 +5,14 @@ cases:
     expect:
       status: succeeded
   # A param with a value runs no eval, and one without substitution
-  # evaluates as in a real run.
+  # evaluates as in a real run. The steps that mocks does not name take
+  # the default mock.
   - name: handling every source ships
     params:
       build_date: ""
     mocks:
-      deploy: {}
-      hook: {}
-      summary: {}
       lint:
         precondition: met
-      handler_on.failure: {}
     expect:
       status: succeeded
       steps:
