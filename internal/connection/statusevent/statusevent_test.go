@@ -88,8 +88,15 @@ func TestRecord(t *testing.T) {
 	recorded, _, err := eventService.ReadNotificationEvents(ctx, eventstore.DAGRunCursor{})
 	require.NoError(t, err)
 	require.Len(t, recorded, 2)
-	assert.Equal(t, eventstore.TypeConnectionNeedsAttention, recorded[0].Type)
-	appChange, err := eventstore.ConnectionChangeFromEvent(recorded[0])
+	// Events recorded within one tick of the clock, as on Windows, come back
+	// in either order, so each is found by its type.
+	byType := map[eventstore.EventType]*eventstore.Event{}
+	for _, event := range recorded {
+		byType[event.Type] = event
+	}
+	require.Contains(t, byType, eventstore.TypeConnectionNeedsAttention)
+	require.Contains(t, byType, eventstore.TypeConnectionRestored)
+	appChange, err := eventstore.ConnectionChangeFromEvent(byType[eventstore.TypeConnectionNeedsAttention])
 	require.NoError(t, err)
 	assert.Equal(t, google.ID, appChange.AppID)
 	assert.Equal(t, "Google", appChange.AppName)
@@ -100,8 +107,7 @@ func TestRecord(t *testing.T) {
 		{Name: "shared"},
 	}, appChange.Connections)
 
-	assert.Equal(t, eventstore.TypeConnectionRestored, recorded[1].Type)
-	connChange, err := eventstore.ConnectionChangeFromEvent(recorded[1])
+	connChange, err := eventstore.ConnectionChangeFromEvent(byType[eventstore.TypeConnectionRestored])
 	require.NoError(t, err)
 	assert.Equal(t, []eventstore.ConnectionName{{Workspace: "ops", Name: "work"}}, connChange.Connections)
 	assert.Equal(t, "connected", connChange.Status)
