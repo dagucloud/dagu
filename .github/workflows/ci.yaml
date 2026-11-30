@@ -326,18 +326,17 @@ jobs:
           group=0
           while IFS=$'\t' read -r -u 3 packages run; do
             group=$((group + 1))
-            args=(-v -race -count=1 -coverpkg=./... -covermode=atomic -coverprofile="coverage-${group}.out")
+            args=(-v -race -count=1)
             if [[ -n "${run}" ]]; then
               args+=(-run "${run}")
             fi
             # shellcheck disable=SC2086 # packages is a space-separated list.
             gotestsum --format=standard-quiet -- "${args[@]}" ${packages} || status=1
           done 3< "${RUNNER_TEMP}/go-test-plan.tsv"
-          { echo "mode: atomic"; tail -q -n +2 coverage-*.out; } > coverage.out
           exit "${status}"
 
       # One shard saves the cache that every Go job restores; it compiles the
-      # binary and nearly every package with the race detector and coverage.
+      # binary and nearly every package with the race detector.
       - name: Trim Go caches
         if: ${{ github.ref == 'refs/heads/main' && matrix.suite == 'unit' && matrix.shard == 1 }}
         shell: bash
@@ -349,15 +348,6 @@ jobs:
         with:
           path: ${{ steps.go.outputs.cache-paths }}
           key: ${{ steps.go.outputs.cache-key }}
-
-      - name: Upload coverage
-        uses: codecov/codecov-action@fb8b3582c8e4def4969c97caa2f19720cb33a72f # v7.0.0
-        with:
-          files: ./coverage.out
-          flags: ubuntu-${{ matrix.suite }}
-          name: ubuntu-${{ matrix.suite }}-${{ matrix.shard }}
-        env:
-          CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}
 
   # Checks that need a different toolchain setup than the test shards.
   test-compat:
