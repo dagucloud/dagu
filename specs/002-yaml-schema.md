@@ -88,10 +88,11 @@ given, or the path under a directory argument. For a DAG name it is the name or
 the file the name resolved to. A blank line separates the errors of two files.
 
 Validation failures must not print command usage text. A successful validation
-writes nothing to stderr beyond warnings and notices: one deprecation warning
-for each deprecated construct the file uses, which must name the replacement,
-and the warnings and notices that later specs define, such as the inferred
-dependencies of [Spec 007](007-value-resolution-steps.md).
+writes nothing to stderr beyond warnings and notices. It writes one deprecation
+warning for each deprecated construct the file uses, which must name the
+replacement. Other warnings and notices include the inferred dependencies of
+[Spec 007](007-value-resolution-steps.md) and the warning that a library DAG
+with a schedule never starts a run.
 
 ## Documents
 
