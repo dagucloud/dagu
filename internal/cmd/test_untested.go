@@ -12,11 +12,6 @@ import (
 	"github.com/goccy/go-yaml"
 )
 
-// untestedDAGLoadMessage starts each error of a DAG without tests that
-// fails to load, as it starts the error of a test file whose DAG fails to
-// load.
-const untestedDAGLoadMessage = "the DAG fails to load: "
-
 // testedDAGFile returns the DAG file that the test file at path tests
 // (Spec 101, Where Test Files Live): its dag resolved against the test
 // file's directory, else the DAG file beside it. A test file that does not
@@ -41,28 +36,11 @@ func testedDAGFile(path string) string {
 
 // checkUntestedDAG loads the DAG file of dag as the DAG of a test file
 // loads, and reports dag as an invalid file when it fails to load, else as
-// a DAG without tests. Nothing of the DAG runs. Its load options mirror
-// loadTestedDAG in internal/dagtest; keep the two in step.
+// a DAG without tests. Nothing of the DAG runs.
 func checkUntestedDAG(ctx *Context, dag testFileRef, report *testReport) {
-	opts := append(testLoadOptions(ctx), spec.DeferAllParamEvals(), spec.KeepActionWith())
-	if _, err := spec.Load(ctx, dag.path, opts...); err != nil {
-		report.writeInvalidFile(dag.report, untestedDAGFindings(err))
+	if _, findings := dagtest.LoadDAG(ctx, dag.path, testLoadOptions(ctx)...); len(findings) > 0 {
+		report.writeInvalidFile(dag.report, findings)
 		return
 	}
 	report.addUntestedDAG(dag.report)
-}
-
-// untestedDAGFindings returns one finding for each error that a DAG load
-// joined. It mirrors loadFindings in internal/dagtest; keep the two in
-// step.
-func untestedDAGFindings(err error) []dagtest.Finding {
-	errs := []error{err}
-	if joined, ok := err.(interface{ Unwrap() []error }); ok {
-		errs = joined.Unwrap()
-	}
-	findings := make([]dagtest.Finding, 0, len(errs))
-	for _, err := range errs {
-		findings = append(findings, dagtest.Finding{Message: untestedDAGLoadMessage + err.Error()})
-	}
-	return findings
 }
