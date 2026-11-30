@@ -367,13 +367,18 @@ func (r *Response) Unmarshal(t *testing.T, v any) {
 }
 
 // waitForServerStart polls the health endpoint until the server is ready.
+// serverStartTimeout bounds the wait for a test server to answer its health
+// check. A CI runner busy with other test binaries can take seconds to
+// schedule the server's first request.
+const serverStartTimeout = 30 * time.Second
+
 func waitForServerStart(t *testing.T, url string, serveErr <-chan error) {
 	t.Helper()
 
 	const retryDelay = 100 * time.Millisecond
 
 	client := &http.Client{Timeout: 500 * time.Millisecond}
-	deadline := time.Now().Add(10 * time.Second)
+	deadline := time.Now().Add(serverStartTimeout)
 	var lastErr error
 
 	for time.Now().Before(deadline) {
@@ -401,5 +406,5 @@ func waitForServerStart(t *testing.T, url string, serveErr <-chan error) {
 		time.Sleep(retryDelay)
 	}
 
-	t.Fatalf("server health endpoint did not become ready within 10s: %v", lastErr)
+	t.Fatalf("server health endpoint did not become ready within %s: %v", serverStartTimeout, lastErr)
 }
