@@ -41,12 +41,29 @@ steps:
 Validation command:
 
 ```sh
-dagu validate <path/to/dag_file>
+dagu validate <DAG file, DAG name, or directory>...
 ```
 
 Rules:
 
-- `<path/to/dag_file>` is the YAML file to validate.
+- The command takes one or more arguments. Each one selects files to validate.
+- A file argument selects that file.
+- A directory argument selects every file under it, at any depth, whose name
+  ends in `.yaml` or `.yml` and is not a test file. Directories whose names
+  start with `.` are skipped. A directory argument may be a symbolic link to a
+  directory, but symbolic links under it are not followed. These are the
+  directory rules of `dagu test` ([Spec 101](101-workflow-tests.md)).
+- A directory that holds no such file selects nothing. That is not an error.
+- An argument that is not an existing path is a DAG name. It resolves in the
+  DAGs directory of the loaded configuration, with `.yaml` appended unless the
+  name ends in `.yaml` or `.yml`. A name that resolves to no file is invalid.
+- A test file is a file whose name ends in `.test.yaml` or `.test.yml`. It is
+  not a DAG. A test file argument is invalid, and its error says that it is a
+  test file.
+- A file that more than one argument selects is validated once.
+- Files are validated in lexicographic order of their paths, with `/` as the
+  separator.
+- Every selected file is validated, even after one is invalid.
 - The command validates the YAML stream and the root fields listed in this spec.
 - The command must not execute steps.
 - The command does not validate behavior owned by later specs except where those specs explicitly extend validation.
@@ -55,8 +72,13 @@ Output:
 
 | Condition | Exit code | Stdout | Stderr |
 | --- | --- | --- | --- |
-| Success | `0` | Empty. | Empty, or deprecation warnings. |
-| Failure | Non-zero | Empty. | Validation error. |
+| Every selected file is valid | `0` | Empty. | Empty, or deprecation warnings. |
+| A selected file is invalid | `1` | Empty. | One validation error for each invalid file. |
+
+The validation error of a file starts with `Error: Validation failed for
+<file>` and lists one error per line after it. `<file>` is the file argument as
+given, or the path under a directory argument. For a DAG name it is the name or
+the file the name resolved to. A blank line separates the errors of two files.
 
 Validation failures must not print command usage text. A successful validation
 writes nothing to stderr beyond one deprecation warning for each deprecated
