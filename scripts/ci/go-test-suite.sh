@@ -6,7 +6,8 @@
 #
 #   scripts/ci/go-test-suite.sh SUITE INDEX TOTAL
 #
-#   go           every package except the conformance suite
+#   go           every package except the conformance suite, and on Windows
+#                the distributed integration tests
 #   conformance  the binary-level specification tests under conformance
 #
 # Prints the plan described in go-test-shard.sh and a summary on stderr.
@@ -24,9 +25,14 @@ total=$3
 module="$(go list -m)"
 case "${suite}" in
   go)
+    # The distributed integration tests check coordination that does not
+    # depend on the system. On Windows they run one at a time for over ten
+    # minutes, while the conformance suite runs distributed workers there.
+    skip_windows="${module}/internal/intg/distr"
+    [[ "$(go env GOOS)" == "windows" ]] || skip_windows=""
     packages="$(
-      go list ./... | awk -v conformance="${module}/conformance" '
-        $0 != conformance && index($0, conformance "/") != 1
+      go list ./... | awk -v conformance="${module}/conformance" -v skip="${skip_windows}" '
+        $0 != conformance && index($0, conformance "/") != 1 && $0 != skip
       '
     )"
     # Each of these runs for minutes on its own, longer than a whole shard.
