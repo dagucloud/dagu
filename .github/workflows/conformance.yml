@@ -148,7 +148,9 @@ jobs:
         run: scripts/ci/go-test-suite.sh conformance "${{ matrix.shard }}" "${{ matrix.shards }}" > "${RUNNER_TEMP}/go-test-plan.tsv"
 
       # The -run filter goes through GOFLAGS because make would expand the $ in
-      # the regexp; go commands other than go test ignore it.
+      # the regexp; go commands other than go test ignore it. The binaries
+      # leave out the debug info that CI never reads, which makes each link
+      # several times faster.
       # The tests drive the dagu binary, built without the race detector, so
       # the detector would only slow the harness; the unit and integration
       # suites run the server code under it. Windows runs two packages at a
@@ -160,6 +162,7 @@ jobs:
           while IFS=$'\t' read -r -u 3 packages run; do
             GOFLAGS="${run:+-run=${run}}" make conformance \
               CONFORMANCE_TEST_TARGET="${packages}" \
-              GO_TEST_FLAGS="${{ runner.os == 'Windows' && '-v -p=2' || '-v' }}" || status=1
+              LDFLAGS="-s -w -X 'main.version=$(git describe --tags)'" \
+              GO_TEST_FLAGS="${{ runner.os == 'Windows' && '-v -p=2' || '-v' }} -ldflags=-w" || status=1
           done 3< "${RUNNER_TEMP}/go-test-plan.tsv"
           exit "${status}"

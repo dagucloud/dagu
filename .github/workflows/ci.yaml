@@ -67,6 +67,9 @@ concurrency:
 env:
   GO_VERSION: "1.27.4"
   NODE_VERSION: "20"
+  # CI never reads the symbol table or debug info of the binaries it builds,
+  # and leaving them out makes each link several times faster.
+  GO_LDFLAGS: -s -w
 
 jobs:
   changes:
@@ -324,14 +327,14 @@ jobs:
 
       - name: Build
         run: |
-          make bin
+          make bin LDFLAGS="${GO_LDFLAGS}"
 
       - name: Test
         shell: bash
         run: |
           go install gotest.tools/gotestsum
           scripts/ci/run-go-test-plan.sh "${RUNNER_TEMP}/go-test-plan.tsv" \
-            gotestsum --format=standard-quiet -- -v -race -count=1
+            gotestsum --format=standard-quiet -- -v -race -count=1 -ldflags="${GO_LDFLAGS}"
 
       # One shard saves the cache that the other test jobs restore, so it
       # also compiles, without linking, the test packages of every other
@@ -486,7 +489,7 @@ jobs:
           PLAYWRIGHT_FULLY_PARALLEL: "true"
           PLAYWRIGHT_TEST_ARGS: --shard=${{ matrix.shard }}/${{ matrix.shard_total }}
         run: |
-          make test-e2e-build
+          make test-e2e-build LDFLAGS="${GO_LDFLAGS}"
           make test-e2e-run
 
   test-windows:
@@ -528,7 +531,7 @@ jobs:
         shell: bash
         run: |
           mkdir -p ./.local/bin
-          go build -o ./.local/bin/dagu.exe ./cmd
+          go build -ldflags="${GO_LDFLAGS}" -o ./.local/bin/dagu.exe ./cmd
 
       - name: Test (Windows)
         shell: bash
@@ -538,7 +541,7 @@ jobs:
           ON_FAILURE: pwsh -NoProfile -NonInteractive -File scripts/ci/windows-socket-report.ps1
         run: |
           scripts/ci/run-go-test-plan.sh "${RUNNER_TEMP}/go-test-plan.tsv" \
-            go test -timeout=20m -count=1
+            go test -timeout=20m -count=1 -ldflags="${GO_LDFLAGS}"
 
       # As on Linux, the shard that saves the cache compiles the test packages
       # of the others.
