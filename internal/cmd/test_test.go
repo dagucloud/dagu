@@ -346,7 +346,7 @@ func TestTestCalledChildDAGs(t *testing.T) {
 	t.Parallel()
 
 	const (
-		parent      = "steps:\n  - id: run_etl\n    call: etl/daily\n"
+		parent      = "steps:\n  - id: run_etl\n    action: dag.run\n    with:\n      dag: etl/daily\n"
 		parentTest  = "default_mock: {}\ncases:\n  - name: runs\n    expect:\n      status: succeeded\n"
 		validChild  = "steps:\n  - id: load\n    run: echo load\n"
 		brokenChild = "steps:\n  - id: load\n    run: echo load\n    depends: [transform]\n"

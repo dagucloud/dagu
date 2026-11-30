@@ -205,6 +205,26 @@ func TestValidateSeveralFiles(t *testing.T) {
 		result.ExpectStderr(failed("workflows/k8s/deployment.yaml", "- entrypoint document must define steps\n"))
 	})
 
+	// A directory argument also validates the child DAG files that its DAG
+	// files call, though discovery leaves out their directory. A file
+	// argument validates that file alone.
+	t.Run("directory validates called child DAGs", func(t *testing.T) {
+		t.Parallel()
+
+		dagu := harness.NewRunner(t)
+		dagu.WriteFile("workflows/release.yaml", "steps:\n  - id: run_etl\n    action: dag.run\n    with:\n      dag: etl/daily\n")
+		dagu.WriteFile("workflows/etl/daily.yaml", "steps:\n  - id: load\n    run: echo load\n    depends: [transform]\n")
+
+		result := dagu.Run("validate", "workflows")
+		result.ExpectExitCode(1)
+		result.ExpectStderr(failed("workflows/etl/daily.yaml",
+			"- field 'depends': step load depends on non-existent step transform (value: transform)\n"))
+
+		result = dagu.Run("validate", "workflows/release.yaml")
+		result.ExpectExitCode(0)
+		result.ExpectStderr("")
+	})
+
 	// A mistyped path does not pass: a directory argument that selects no
 	// DAG file is an invalid argument, and nothing is validated.
 	t.Run("directory without DAG files is an invalid argument", func(t *testing.T) {

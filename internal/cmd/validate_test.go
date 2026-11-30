@@ -608,7 +608,7 @@ func TestValidateCalledChildDAGs(t *testing.T) {
 	parent := filepath.Join(dir, "parent.yaml")
 	child := filepath.Join(dir, "etl", "daily.yaml")
 	require.NoError(t, os.MkdirAll(filepath.Dir(child), 0o750))
-	require.NoError(t, os.WriteFile(parent, []byte("steps:\n  - id: run_etl\n    call: etl/daily\n"), 0o600))
+	require.NoError(t, os.WriteFile(parent, []byte("steps:\n  - id: run_etl\n    action: dag.run\n    with:\n      dag: etl/daily\n"), 0o600))
 	require.NoError(t, os.WriteFile(child, []byte("steps:\n  - id: load\n    run: echo load\n    depends: [transform]\n"), 0o600))
 
 	stderr, err := runValidateCommand(t, th, dir)

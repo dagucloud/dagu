@@ -566,6 +566,22 @@ func TestWorkflowTestDiscoveredDAGs(t *testing.T) {
 		result.ExpectStdout("0 cases: 0 passed, 0 failed, 1 DAG without tests\n")
 	})
 
+	// A child DAG that a DAG calls is checked although discovery leaves out
+	// its directory, since the run of the caller loads it.
+	t.Run("called child DAG", func(t *testing.T) {
+		t.Parallel()
+
+		dagu := newProject(t)
+		dagu.WriteFile("dags/release.yaml", "steps:\n  - id: run_etl\n    action: dag.run\n    with:\n      dag: etl/daily\n")
+		dagu.WriteFile("dags/etl/daily.yaml", "steps:\n  - id: load\n    run: ./load.sh\n    depends: [transform]\n")
+		result := dagu.RunWithEnv([]string{"DAGU_DAGS_DIR=" + dagu.ProjectPath("dags")}, "test")
+		result.ExpectExitCode(2)
+		expectLines(t, result.Stdout(),
+			"INVALID dags/etl/daily.yaml\n  the DAG fails to load: ",
+			"0 cases: 0 passed, 0 failed, 1 invalid file, 2 DAGs without tests\n",
+		)
+	})
+
 	t.Run("recursive on", func(t *testing.T) {
 		t.Parallel()
 
