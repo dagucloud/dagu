@@ -16,8 +16,9 @@
 #
 # The regexp lists test names. Windows caps a command line at 32767
 # characters, so there a shard's split tests are printed over as many lines as
-# it takes to keep each regexp under 8000 characters. Elsewhere one argument
-# holds up to 128 KiB, and a shard's split tests fit on one line.
+# it takes to keep each regexp under 24000 characters, which leaves room for
+# the packages and flags. Elsewhere one argument holds up to 128 KiB, and a
+# shard's split tests fit on one line.
 
 set -euo pipefail
 
@@ -45,7 +46,7 @@ fi
 
 limit=100000
 if [[ "$(go env GOOS)" == "windows" ]]; then
-  limit=8000
+  limit=24000
 fi
 
 module="$(go list -m)"
