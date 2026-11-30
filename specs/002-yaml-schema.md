@@ -58,7 +58,8 @@ Rules:
   and `skills` directly under it (also `Skills` where a file system that
   ignores case serves it for `skills`), and a nested project DAG directory or
   library. A file symbolic link is selected as `dag_discovery.symlinks`
-  allows. The base config of the project whose DAG directory holds a file is
+  allows, and a link whose target is gone is judged by where its target path
+  points. The base config of the project whose DAG directory holds a file is
   not selected. A directory argument may be a symbolic link to a directory.
   A directory or file in it that discovery cannot read is an invalid
   argument.
@@ -66,6 +67,12 @@ Rules:
   ([Spec 101](101-workflow-tests.md)), so both commands agree on which files
   under a directory are DAGs. A file argument is validated as given,
   wherever it lies.
+- A directory argument also selects the child DAG files that its selected
+  files call, and the ones those call, also in a directory that DAG
+  discovery leaves out, by the rules of DAGs without tests in
+  [Spec 101](101-workflow-tests.md). A child file that cannot be read is an
+  error of the file that calls it: `step <step>: child DAG <name>: <error>`.
+  A file argument does not select the child DAGs it calls.
 - A directory argument in which no DAG file is found is an invalid argument,
   so a mistyped path does not pass. The error names the directory:
   `workflows/ has no DAG file`.
@@ -81,7 +88,7 @@ Rules:
   arguments reach it through a symbolic link or a name that differs only in
   case.
 - Files are validated in lexicographic order of their paths, with `/` as the
-  separator.
+  separator, and then the child DAG files in the order they are found.
 - Every selected file is validated, even after one is invalid.
 - A file in a project's DAG directory is validated with that project's base
   config, as it runs ([Spec 102](102-projects.md)).
@@ -100,7 +107,11 @@ Output:
 The validation error of a file starts with `Error: Validation failed for
 <file>` and lists one error per line after it. `<file>` is the file argument as
 given, or the path under a directory argument. For a DAG name it is the name or
-the file the name resolved to. A blank line separates the errors of two files.
+the file the name resolved to. For a child DAG file below the directory of
+the file that calls it, it is the caller's directory as named joined with the
+child's path below it, such as `workflows/etl/daily.yaml`; for a child
+elsewhere it is its absolute path. A blank line separates the errors of two
+files.
 
 Validation failures must not print command usage text. A successful validation
 writes nothing to stderr beyond warnings and notices. It writes one deprecation

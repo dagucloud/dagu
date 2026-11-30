@@ -84,7 +84,8 @@ A directory argument runs every test file under it, at any depth. It also
 loads each DAG file that DAG discovery finds in it with the dag_discovery
 settings the server uses, the DAGs the server loads, that no test file
 tests, so a DAG that fails to load is reported even without a test file.
-With no argument, the DAGs directory is used the same way. A directory
+The child DAGs that those DAGs call are loaded the same way, wherever they
+lie. With no argument, the DAGs directory is used the same way. A directory
 argument under which nothing is selected is an error. A DAG file argument
 runs the test files beside it: release.yaml runs release.test.yaml and
 release.test.yml, whichever exist. An argument that is not an existing path

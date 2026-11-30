@@ -183,9 +183,12 @@ Rules:
     file system that ignores case serves `skills` as `Skills`, Spec 096),
     and a nested project DAG directory or library (Spec 102).
   - A file symbolic link is selected as `dag_discovery.symlinks` allows,
-    and a link that the setting leaves out is not selected. A directory or
-    file that discovery cannot read, such as an unreadable subdirectory, is
-    an invalid argument, so the DAGs in it are not left unchecked.
+    and a link that the setting leaves out is not selected. A link whose
+    target is gone is judged by where its target path points, so one that
+    points out of the directory is left out as a link that resolves out of
+    it is, not an error. A directory or file that discovery cannot read,
+    such as an unreadable subdirectory, is an invalid argument, so the DAGs
+    in it are not left unchecked.
   - A file that is the base config of the project whose DAG directory holds
     it, such as `base.yaml` of another project (Spec 102), is not a DAG and
     is not selected.
@@ -228,8 +231,22 @@ Rules:
   with one error per load error: `the DAG fails to load: <error>`.
 - A DAG without tests that loads is counted in the report. A `type: build`
   DAG loads like any other.
+- A child DAG that a selected DAG file calls is checked as a DAG without
+  tests, and so are the child DAGs it calls, also in a directory that DAG
+  discovery leaves out, since the run of the caller loads it:
+  - A child is one that a step or lifecycle handler starts or enqueues, such
+    as through `dag.run`, `dag.enqueue`, or `parallel`, by a name without a
+    value reference. A document of the caller's own file is not a separate
+    child.
+  - A child resolves as the run of the caller resolves it.
+  - A child that resolves to no file is left to the run.
+  - A child file that cannot be read is an error of the caller, which is
+    reported as an invalid file: `step <step>: child DAG <name>: <error>`.
+  - The children of a tested DAG are checked too, since a mock on the step
+    that calls a child never loads it.
 - DAGs without tests are checked after every selected test file has run, in
-  lexicographic order of their report paths.
+  lexicographic order of their report paths, and then the child DAGs in the
+  order they are found.
 - `--run` and `--update` do not change which DAGs are checked, and
   `--update` writes nothing for them.
 

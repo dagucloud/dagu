@@ -51,14 +51,16 @@ similar to the server-side spec validation.
 A directory argument validates the DAG files that DAG discovery finds in
 it, with the dag_discovery settings the server uses: the .yaml and .yml
 files at its top, except test files (*.test.yaml and *.test.yml), and with
-dag_discovery.recursive the ones below it too. It may be a symbolic link to
-a directory. A directory in which no DAG file is found is an error. An
+dag_discovery.recursive the ones below it too, and the child DAG files
+that those call, wherever they lie. It may be a symbolic link to a
+directory. A directory in which no DAG file is found is an error. An
 argument that is not an existing path is a DAG name, resolved in the DAGs
 directory. A test file argument is invalid, since a test file is not a
 DAG; dagu test runs it.
 
-Files are validated in lexicographic order, and every file is validated
-even after one is invalid. Each invalid file prints its own error.
+Files are validated in lexicographic order, then the child DAG files in
+the order found, and every file is validated even after one is invalid.
+Each invalid file prints its own error.
 
 References whose value only exists during a run, such as ${context.paths.*}
 or an environment variable supplied by the operator, are not reported by
