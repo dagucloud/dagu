@@ -11,6 +11,7 @@ import (
 
 	"github.com/dagucloud/dagu/v2/api/v1"
 	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v2/internal/proc"
 	"github.com/dagucloud/dagu/v2/internal/test"
 	"github.com/stretchr/testify/require"
 )
@@ -164,7 +165,9 @@ steps:
 }
 
 // A DAG with a restart_policy has one run at a time: no request starts a run
-// next to the active one. Once none is active, a manual start works again.
+// next to the active one. Once none is active, a manual start works again. The
+// process of an ended run, which cleans up after the final status, changes
+// neither.
 func TestServiceDAGRunsOneAtATime(t *testing.T) {
 	server := test.SetupServer(t)
 
@@ -179,17 +182,18 @@ steps:
 	server.Client().Post("/api/v1/dags", api.CreateNewDAGJSONRequestBody{Name: name, Spec: &spec}).
 		ExpectStatus(http.StatusCreated).Send(t)
 
-	start := func() string {
+	start := func() *ir.DAGRunStatus {
 		var started api.ExecuteDAG200JSONResponse
 		server.Client().Post("/api/v1/dags/"+name+"/start", api.ExecuteDAGJSONRequestBody{}).
 			ExpectStatus(http.StatusOK).Send(t).Unmarshal(t, &started)
-		waitForDAGRunStatus(t, server, name, started.DagRunId, 10*time.Second, func(status *ir.DAGRunStatus) bool {
+		return waitForDAGRunStatus(t, server, name, started.DagRunId, 10*time.Second, func(status *ir.DAGRunStatus) bool {
 			return status.Status == ir.Succeeded
 		})
-		return started.DagRunId
 	}
-	start()
-	ended := start()
+	holdProcRecord(t, server, start())
+	last := start()
+	holdProcRecord(t, server, last)
+	ended := last.DAGRunID
 
 	server.Client().Post("/api/v1/dags/"+name+"/enqueue", api.EnqueueDAGDAGRunJSONRequestBody{}).
 		ExpectStatus(http.StatusOK).Send(t)
@@ -214,6 +218,28 @@ steps:
 			server.Client().Post(tt.path, tt.body).ExpectStatus(http.StatusConflict).Send(t)
 		})
 	}
+}
+
+// holdProcRecord keeps a live process record for an ended run until the test
+// ends, as the run's process does while it cleans up.
+func holdProcRecord(t *testing.T, server test.Server, status *ir.DAGRunStatus) {
+	t.Helper()
+
+	group := (&ir.DAG{Name: status.Name}).ProcGroup()
+	// The record of the run's own process may share the file name of this one.
+	require.Eventually(t, func() bool {
+		alive, err := server.ProcRepository.IsRunAlive(server.Context, group, status.DAGRun())
+		return err == nil && !alive
+	}, 10*time.Second, 50*time.Millisecond)
+	handle, err := server.ProcRepository.Acquire(server.Context, group, proc.ProcMeta{
+		Name:         status.Name,
+		DAGRunID:     status.DAGRunID,
+		AttemptID:    status.AttemptID,
+		RootName:     status.Name,
+		RootDAGRunID: status.DAGRunID,
+	})
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, handle.Stop(server.Context)) })
 }
 
 // The scheduler follows the current definition, so neither a run whose snapshot
