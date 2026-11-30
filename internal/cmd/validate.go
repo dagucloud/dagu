@@ -46,10 +46,11 @@ Checks structural correctness and references (e.g., step dependencies)
 similar to the server-side spec validation.
 
 A directory argument validates every .yaml and .yml file under it, except
-test files (*.test.yaml and *.test.yml). Directories whose names start with
-. are skipped, and symbolic links are not followed. An argument that is not
-an existing path is a DAG name, resolved in the DAGs directory. A test file
-argument is invalid, since a test file is not a DAG; dagu test runs it.
+test files (*.test.yaml and *.test.yml). It may be a symbolic link to a
+directory. Below it, directories whose names start with . are skipped, and
+symbolic links are not followed. An argument that is not an existing path
+is a DAG name, resolved in the DAGs directory. A test file argument is
+invalid, since a test file is not a DAG; dagu test runs it.
 
 Files are validated in lexicographic order, and every file is validated
 even after one is invalid. Each invalid file prints its own error.

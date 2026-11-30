@@ -2307,7 +2307,7 @@ After a change in behavior, `dagu test --update [<test file, DAG file, DAG name,
 
 ### dagu validate
 
-Validate DAG YAML without executing: `dagu validate <DAG file, DAG name, or directory>...`. A directory validates every `.yaml` and `.yml` file under it, skipping test files (`*.test.yaml`, `*.test.yml`) and directories whose names start with `.`; a test file argument is an error. Every file is validated even after one fails, each invalid file prints its own `Error: Validation failed for <file>` block, and the exit status is 1 when any file is invalid. A valid DAG prints nothing. `dagu test` already validates each DAG it tests, so CI runs `dagu validate workflows/` to cover DAGs without a test file, then `dagu test workflows/`.
+Validate DAG YAML without executing: `dagu validate <DAG file, DAG name, or directory>...`. A directory validates every `.yaml` and `.yml` file under it, skipping test files (`*.test.yaml`, `*.test.yml`) and directories whose names start with `.`; a test file argument is an error. Every file is validated even after one fails, each invalid file prints its own `Error: Validation failed for <file>` block, and the exit status is 1 when any file is invalid. A valid DAG prints nothing, or only its deprecation warnings. `dagu test` already validates each DAG it tests, so CI runs `dagu validate workflows/` to cover DAGs without a test file, then `dagu test workflows/`.
 
 ### dagu status
 
