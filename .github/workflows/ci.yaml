@@ -356,33 +356,12 @@ jobs:
         run: |
           make bin
 
-      # The packages that run whole and the tests split by name run side by
-      # side, so the few long split packages overlap the many short ones.
       - name: Test
         shell: bash
         run: |
           go install gotest.tools/gotestsum
-          run_lane() {
-            local status=0 packages run args
-            while IFS=$'\t' read -r packages run; do
-              args=(-v -race -count=1)
-              if [[ -n "${run}" ]]; then
-                args+=(-run "${run}")
-              fi
-              # shellcheck disable=SC2086 # packages is a space-separated list.
-              gotestsum --format=standard-quiet -- "${args[@]}" ${packages} || status=1
-            done
-            return "${status}"
-          }
-          plan="${RUNNER_TEMP}/go-test-plan.tsv"
-          awk -F'\t' '$2 == ""' "${plan}" | run_lane &
-          whole=$!
-          awk -F'\t' '$2 != ""' "${plan}" | run_lane &
-          split=$!
-          status=0
-          wait "${whole}" || status=1
-          wait "${split}" || status=1
-          exit "${status}"
+          scripts/ci/run-go-test-plan.sh "${RUNNER_TEMP}/go-test-plan.tsv" \
+            gotestsum --format=standard-quiet -- -v -race -count=1
 
       # One shard saves the cache that every Go job restores; it compiles the
       # binary and nearly every package with the race detector.
@@ -574,36 +553,15 @@ jobs:
           mkdir -p ./.local/bin
           go build -o ./.local/bin/dagu.exe ./cmd
 
-      # As on Linux, the whole packages and the split tests run side by side.
       - name: Test (Windows)
         shell: bash
+        env:
+          # Report port use right away: ports held in TIME_WAIT free up about
+          # two minutes after a failure, before a later step runs.
+          ON_FAILURE: pwsh -NoProfile -NonInteractive -File scripts/ci/windows-socket-report.ps1
         run: |
-          run_lane() {
-            local status=0 packages run args
-            while IFS=$'\t' read -r packages run; do
-              args=(-timeout=20m -count=1)
-              if [[ -n "${run}" ]]; then
-                args+=(-run "${run}")
-              fi
-              # shellcheck disable=SC2086 # packages is a space-separated list.
-              if ! go test "${args[@]}" ${packages}; then
-                status=1
-                # Report port use right away: ports held in TIME_WAIT free up
-                # about two minutes after a failure, before a later step runs.
-                pwsh -NoProfile -NonInteractive -File scripts/ci/windows-socket-report.ps1 || true
-              fi
-            done
-            return "${status}"
-          }
-          plan="${RUNNER_TEMP}/go-test-plan.tsv"
-          awk -F'\t' '$2 == ""' "${plan}" | run_lane &
-          whole=$!
-          awk -F'\t' '$2 != ""' "${plan}" | run_lane &
-          split=$!
-          status=0
-          wait "${whole}" || status=1
-          wait "${split}" || status=1
-          exit "${status}"
+          scripts/ci/run-go-test-plan.sh "${RUNNER_TEMP}/go-test-plan.tsv" \
+            go test -timeout=20m -count=1
 
       - name: Trim Go caches
         if: ${{ github.ref == 'refs/heads/main' && matrix.suite == 'unit' && matrix.shard == 1 }}
