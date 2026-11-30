@@ -188,9 +188,10 @@ Rules:
 - The cases of a test file run one at a time, in file order.
 - An invalid test file does not stop the other test files. An invalid case
   does not stop the other cases of its file.
-- Selecting no test file, or no case through `--run`, is not an error. The
-  report counts zero cases, and the exit status is 0 unless a selected DAG
-  without tests is invalid.
+- Selecting no test file, or no case through `--run`, is not an error by
+  itself. The report counts zero cases, and the exit status follows
+  [Exit Status](#exit-status), so an invalid test file or DAG without tests
+  still makes it 2.
 
 ### DAGs Without Tests
 
