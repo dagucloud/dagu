@@ -111,29 +111,24 @@ func runValidate(ctx *Context, args []string, showUnresolved bool) error {
 	return errors.Join(errs...)
 }
 
-// validateFileRef is a file that dagu validate checks.
-type validateFileRef struct {
-	// path names the file as the argument or the directory walk gives it.
-	path string
-	// abs identifies the file across arguments.
-	abs string
-}
-
 // selectValidateFiles returns the files that args select, in lexicographic
 // order of their paths: each argument that is not a directory, as given,
 // and every DAG file under each directory argument. A file that several
 // arguments select is listed once.
 func selectValidateFiles(args []string) ([]string, error) {
-	var files []validateFileRef
+	var files []string
+	// selected holds the absolute path of each listed file under its lower
+	// case form, which a case-only alias of the file shares.
+	selected := map[string][]string{}
 	add := func(path string) error {
 		abs, err := filepath.Abs(path)
 		if err != nil {
 			return err
 		}
-		if !slices.ContainsFunc(files, func(f validateFileRef) bool {
-			return sameFilePath(f.abs, abs)
-		}) {
-			files = append(files, validateFileRef{path: path, abs: abs})
+		key := strings.ToLower(abs)
+		if !slices.ContainsFunc(selected[key], func(f string) bool { return sameFilePath(f, abs) }) {
+			selected[key] = append(selected[key], abs)
+			files = append(files, path)
 		}
 		return nil
 	}
@@ -149,14 +144,10 @@ func selectValidateFiles(args []string) ([]string, error) {
 			return nil, err
 		}
 	}
-	slices.SortFunc(files, func(a, b validateFileRef) int {
-		return cmp.Compare(filepath.ToSlash(a.path), filepath.ToSlash(b.path))
+	slices.SortFunc(files, func(a, b string) int {
+		return cmp.Compare(filepath.ToSlash(a), filepath.ToSlash(b))
 	})
-	paths := make([]string, len(files))
-	for i, f := range files {
-		paths[i] = f.path
-	}
-	return paths, nil
+	return files, nil
 }
 
 // isDAGFile reports whether path names a file that can hold a DAG: a YAML
