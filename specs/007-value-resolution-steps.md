@@ -146,9 +146,9 @@ Rules:
   requires an explicit `depends` entry.
 - Inferred dependencies are stored on the step separately from `depends`.
   `dagu validate` reports each one as
-  `inferred: <producer> -> <consumer> (<field path>)`, the API carries them in
-  a field separate from `depends`, and the UI graph draws them with a distinct
-  line style.
+  `<file>: inferred <producer> -> <consumer> (<field path>)`, the API
+  carries them in a field separate from `depends`, and the UI graph draws
+  them with a distinct line style.
 
 ### Validation
 
@@ -230,7 +230,7 @@ steps:
 ```
 
 `deploy` runs after `build` and the reference resolves to `v1.2.3`.
-`dagu validate` reports `inferred: build -> deploy (steps[1].run)`.
+`dagu validate` reports `<file>: inferred build -> deploy (steps[1].run)`.
 
 Inferred dependency cycle:
 

@@ -205,7 +205,7 @@ func TestDefectAndRuntimeOnlyNoticeClassification(t *testing.T) {
 		dagu := harness.NewRunner(t)
 		result := dagu.Run("validate", "inferred_dependency_env.yaml")
 		result.ExpectExitCode(0)
-		result.ExpectStderrContains("inferred: build -> deploy (steps[1].env[0])")
+		result.ExpectStderrContains("inferred_dependency_env.yaml: inferred build -> deploy (steps[1].env[0])")
 		result.ExpectStderrNotContains("${steps.build.outputs.image}")
 	})
 

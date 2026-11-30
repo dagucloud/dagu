@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -32,7 +33,6 @@ steps:
 	})
 
 	t.Run("HarnessWorkingDirWarning", func(t *testing.T) {
-		th.LoggingOutput.Reset()
 		dagFile := th.CreateDAGFile(t, "harness_warning.yaml", `steps:
   - id: review
     action: harness.run
@@ -40,10 +40,7 @@ steps:
       provider: claude
       prompt: Review this repository.
 `)
-		th.RunCommand(t, cmd.Validate(), test.CmdTest{
-			Args:        []string{"validate", dagFile},
-			ExpectedOut: []string{"working_dir", "review"},
-		})
+		assertContainsAll(t, validStderr(t, th, dagFile), dagFile+": warning: ", "working_dir", "review")
 	})
 
 	t.Run("StateExpectedVersionExpression", func(t *testing.T) {
@@ -102,20 +99,15 @@ steps:
 	})
 
 	t.Run("LegacySyntaxWarnsButSucceeds", func(t *testing.T) {
-		th.LoggingOutput.Reset()
 		dagFile := th.CreateDAGFile(t, "legacy_syntax.yaml", `
 steps:
   - command: echo legacy
 `)
 
-		th.RunCommand(t, cmd.Validate(), test.CmdTest{
-			Args:        []string{"validate", dagFile},
-			ExpectedOut: []string{"deprecated", "steps[0].command", "use run"},
-		})
+		assertContainsAll(t, validStderr(t, th, dagFile), dagFile+": warning: ", "deprecated", "steps[0].command", "use run")
 	})
 
 	t.Run("ValueReferenceNotices", func(t *testing.T) {
-		th.LoggingOutput.Reset()
 		dagFile := th.CreateDAGFile(t, "value_resolution_notice.yaml", `
 consts:
   - image: ${consts.missing}
@@ -123,69 +115,51 @@ steps:
   - run: echo ok
 `)
 
-		th.RunCommand(t, cmd.Validate(), test.CmdTest{
-			Args:        []string{"validate", dagFile},
-			ExpectedOut: []string{"${consts.missing}", "was left unchanged", "consts.image"},
-		})
+		assertContainsAll(t, validStderr(t, th, dagFile), "${consts.missing}", "was left unchanged", "consts.image")
 	})
 
 	t.Run("RuntimeOnlyNoticesAreHiddenByDefault", func(t *testing.T) {
-		th.LoggingOutput.Reset()
 		dagFile := th.CreateDAGFile(t, "runtime_only_notice.yaml", `
 steps:
   - id: archive
     run: cp report.csv "${context.paths.artifacts_dir}/"
 `)
 
-		th.RunCommand(t, cmd.Validate(), test.CmdTest{
-			Args: []string{"validate", dagFile},
-		})
-		require.NotContains(t, th.LoggingOutput.String(), "context.paths.artifacts_dir")
+		assert.Empty(t, validStderr(t, th, dagFile))
 	})
 
 	t.Run("RuntimeOnlyNoticesAreShownOnRequest", func(t *testing.T) {
-		th.LoggingOutput.Reset()
 		dagFile := th.CreateDAGFile(t, "runtime_only_notice_shown.yaml", `
 steps:
   - id: archive
     run: cp report.csv "${context.paths.artifacts_dir}/"
 `)
 
-		th.RunCommand(t, cmd.Validate(), test.CmdTest{
-			Args:        []string{"validate", "--show-unresolved", dagFile},
-			ExpectedOut: []string{"${context.paths.artifacts_dir}", "reason=namespace_unavailable"},
-		})
+		assertContainsAll(t, validStderr(t, th, "--show-unresolved", dagFile),
+			dagFile+": ${context.paths.artifacts_dir}", "(reason: namespace_unavailable)")
 	})
 
 	t.Run("UnknownContextFieldIsReported", func(t *testing.T) {
-		th.LoggingOutput.Reset()
 		dagFile := th.CreateDAGFile(t, "unknown_context_field.yaml", `
 steps:
   - id: archive
     run: cp report.csv "${context.paths.artifact_dir}/"
 `)
 
-		th.RunCommand(t, cmd.Validate(), test.CmdTest{
-			Args:        []string{"validate", dagFile},
-			ExpectedOut: []string{"${context.paths.artifact_dir}", "reason=unknown_context_field"},
-		})
+		assertContainsAll(t, validStderr(t, th, dagFile),
+			dagFile+": warning: ${context.paths.artifact_dir}", "(reason: unknown_context_field)")
 	})
 
 	t.Run("ForeachReferenceOutsideItemScopeIsReported", func(t *testing.T) {
-		th.LoggingOutput.Reset()
 		dagFile := th.CreateDAGFile(t, "foreach_reference_outside_item_scope.yaml", `
 steps:
   - run: echo ${foreach.item}
 `)
 
-		th.RunCommand(t, cmd.Validate(), test.CmdTest{
-			Args:        []string{"validate", dagFile},
-			ExpectedOut: []string{"${foreach.item}", "reason=namespace_unavailable"},
-		})
+		assertContainsAll(t, validStderr(t, th, dagFile), "${foreach.item}", "(reason: namespace_unavailable)")
 	})
 
 	t.Run("StepEnvIsInScopeForOtherStepFields", func(t *testing.T) {
-		th.LoggingOutput.Reset()
 		dagFile := th.CreateDAGFile(t, "step_env_scope.yaml", `
 steps:
   - id: call
@@ -197,14 +171,10 @@ steps:
       url: ${env.MY_ENDPOINT}
 `)
 
-		th.RunCommand(t, cmd.Validate(), test.CmdTest{
-			Args: []string{"validate", "--show-unresolved", dagFile},
-		})
-		require.NotContains(t, th.LoggingOutput.String(), "MY_ENDPOINT")
+		assert.NotContains(t, validStderr(t, th, "--show-unresolved", dagFile), "MY_ENDPOINT")
 	})
 
 	t.Run("StepOutputReferenceInfersDependency", func(t *testing.T) {
-		th.LoggingOutput.Reset()
 		dagFile := th.CreateDAGFile(t, "step_output_inferred_dependency.yaml", `
 steps:
   - id: build
@@ -215,11 +185,7 @@ steps:
     run: echo ${steps.build.outputs.image}
 `)
 
-		th.RunCommand(t, cmd.Validate(), test.CmdTest{
-			Args:        []string{"validate", dagFile},
-			ExpectedOut: []string{"inferred: build -> deploy (steps[1].run)"},
-		})
-		require.NotContains(t, th.LoggingOutput.String(), "was left unchanged")
+		assert.Equal(t, dagFile+": inferred build -> deploy (steps[1].run)\n", validStderr(t, th, dagFile))
 	})
 
 	t.Run("StepOutputReferenceCycle", func(t *testing.T) {
@@ -244,16 +210,12 @@ steps:
 	})
 
 	t.Run("V2SyntaxDoesNotWarn", func(t *testing.T) {
-		th.LoggingOutput.Reset()
 		dagFile := th.CreateDAGFile(t, "v2_syntax.yaml", `
 steps:
   - run: echo ok
 `)
 
-		th.RunCommand(t, cmd.Validate(), test.CmdTest{
-			Args: []string{"validate", dagFile},
-		})
-		require.NotContains(t, th.LoggingOutput.String(), "deprecated")
+		assert.Empty(t, validStderr(t, th, dagFile))
 	})
 
 	t.Run("MixedRunAndLegacyFails", func(t *testing.T) {
@@ -691,6 +653,58 @@ func TestValidateDiscoveryErrors(t *testing.T) {
 
 // recursiveDiscovery turns dag_discovery.recursive on.
 var recursiveDiscovery = test.WithConfigMutator(func(cfg *config.Config) { cfg.DAGDiscovery.Recursive = true })
+
+// The warnings and notices of a valid file are plain lines on stderr that
+// start with the file: a warning with "warning: ", and a value-reference
+// notice ends with its reason. --quiet leaves them out.
+func TestValidateNotices(t *testing.T) {
+	th := test.SetupCommand(t)
+
+	dagFile := th.CreateDAGFile(t, "notices.yaml", `
+steps:
+  - id: build
+    command: printf 'image=v1\n' >> "$DAGU_OUTPUT_FILE"
+    outputs:
+      - name: image
+  - id: check
+    run: echo ${steps.build.outputs.image} ${context.paths.artifact_dir}
+  - id: archive
+    run: cp report.csv "${context.paths.artifacts_dir}/"
+`)
+	// notice matches a value-reference notice, whose message the value
+	// package owns.
+	notice := func(start, reason string) string {
+		return "^" + regexp.QuoteMeta(dagFile+": "+start) + ".* " + regexp.QuoteMeta("(reason: "+reason+")") + "$"
+	}
+
+	lines := strings.Split(strings.TrimSuffix(validStderr(t, th, "--show-unresolved", dagFile), "\n"), "\n")
+	require.Len(t, lines, 4)
+	assert.Equal(t, dagFile+": warning: Deprecated DAG syntax: steps[0].command is deprecated; use run", lines[0])
+	assert.Regexp(t, notice("warning: ${context.paths.artifact_dir} was left unchanged", "unknown_context_field"), lines[1])
+	assert.Regexp(t, notice("${context.paths.artifacts_dir} was left unchanged", "namespace_unavailable"), lines[2])
+	assert.Equal(t, dagFile+": inferred build -> check (steps[1].run)", lines[3])
+
+	assert.Empty(t, validStderr(t, th, "--quiet", "--show-unresolved", dagFile))
+}
+
+// validStderr runs dagu validate with args, which must pass, and returns
+// its stderr.
+func validStderr(t *testing.T, th test.Command, args ...string) string {
+	t.Helper()
+
+	stderr, err := runValidateCommand(t, th, args...)
+	require.NoError(t, err)
+	return stderr
+}
+
+// assertContainsAll asserts that text contains each of parts.
+func assertContainsAll(t *testing.T, text string, parts ...string) {
+	t.Helper()
+
+	for _, part := range parts {
+		assert.Contains(t, text, part)
+	}
+}
 
 // runValidateCommand runs dagu validate with args and returns its stderr.
 func runValidateCommand(t *testing.T, th test.Command, args ...string) (string, error) {

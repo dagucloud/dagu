@@ -122,6 +122,19 @@ replacement. Other warnings and notices include the inferred dependencies of
 [Spec 007](007-value-resolution-steps.md) and the warning that a library DAG
 with a schedule never starts a run.
 
+Each warning and notice is one plain line on stderr that starts with
+`<file>`:
+
+- A warning reads `<file>: warning: <text>`:
+  `workflows/release.yaml: warning: Deprecated DAG syntax: steps[0].command is deprecated; use run`.
+- An inferred dependency reads
+  `<file>: inferred <producer> -> <consumer> (<field path>)`:
+  `workflows/release.yaml: inferred build -> check (steps[1].run)`.
+- A value-reference notice ([Spec 003](003-value-resolution.md)) reads
+  `<file>: <message> (reason: <reason>)`, and a defect
+  `<file>: warning: <message> (reason: <reason>)`.
+- `--quiet` leaves out every warning and notice.
+
 ## Documents
 
 Rules:
