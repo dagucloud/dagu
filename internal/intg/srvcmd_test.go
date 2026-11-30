@@ -91,6 +91,8 @@ steps:
 // TestServer_BasePath verifies that when BasePath is set in the configuration,
 // the API endpoints are served under that base path and not on the root.
 func TestServer_BasePath(t *testing.T) {
+	parallelUnlessWindows(t)
+
 	listener, port := test.ReserveServerListener(t)
 	configFile := writeServerConfig(t, port, "/dagu", false)
 	startServer(t, configFile, port, "/dagu", listener)
@@ -100,6 +102,8 @@ func TestServer_BasePath(t *testing.T) {
 
 // TestServer_RemoteNode verifies that remote node health checks work with and without a base path.
 func TestServer_RemoteNode(t *testing.T) {
+	parallelUnlessWindows(t)
+
 	testCases := []struct {
 		name     string
 		basePath string
@@ -109,6 +113,7 @@ func TestServer_RemoteNode(t *testing.T) {
 	}
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
+			parallelUnlessWindows(t)
 			listener, port := test.ReserveServerListener(t)
 			configFile := writeServerConfig(t, port, tc.basePath, true)
 			startServer(t, configFile, port, tc.basePath, listener)

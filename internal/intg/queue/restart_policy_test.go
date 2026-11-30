@@ -93,6 +93,8 @@ func countStatus(runs []ir.DAGRunStatus, status ir.Status) int {
 }
 
 func TestRestartPolicyRestartsEndedRuns(t *testing.T) {
+	parallelUnlessWindows(t)
+
 	for _, tt := range []struct {
 		name   string
 		script string
@@ -147,6 +149,8 @@ func TestRestartPolicyKeepsOneRun(t *testing.T) {
 }
 
 func TestRestartPolicyStop(t *testing.T) {
+	parallelUnlessWindows(t)
+
 	for _, tt := range []struct {
 		policy    string
 		restarted bool
@@ -277,6 +281,8 @@ func TestRestartPolicyFailsLostQueuedRun(t *testing.T) {
 // Dequeuing a restart counts as an operator stop: an unless-stopped DAG stays
 // stopped, and an always DAG goes on with a new run.
 func TestRestartPolicyDequeue(t *testing.T) {
+	parallelUnlessWindows(t)
+
 	for _, tt := range []struct {
 		policy    string
 		restarted bool

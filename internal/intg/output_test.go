@@ -33,6 +33,8 @@ func outputsTestParallel(t *testing.T) {
 }
 
 func TestLargeOutput_128KB(t *testing.T) {
+	parallelUnlessWindows(t)
+
 	th := test.Setup(t)
 
 	// Load DAG that reads a 128KB file
@@ -279,6 +281,8 @@ func runOutputsCollectionCase(t *testing.T, tc outputsCollectionCase) {
 }
 
 func TestOutputsCollection(t *testing.T) {
+	parallelUnlessWindows(t)
+
 	for _, tc := range outputsCollectionCases {
 		t.Run(tc.name, func(t *testing.T) {
 			runOutputsCollectionCase(t, tc.outputsCollectionCase)

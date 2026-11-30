@@ -94,6 +94,8 @@ func (s *sshServerContainer) sshPasswordConfig(shell string) string {
 
 // TestSSHExecutorIntegration tests SSH executor with a real SSH server in Docker
 func TestSSHExecutorIntegration(t *testing.T) {
+	parallelUnlessWindows(t)
+
 	if testing.Short() {
 		t.Skip("Skipping integration test in short mode")
 	}
@@ -670,6 +672,8 @@ steps:
 // TestSSHCredentialsFromSecrets authenticates with keys, passphrases, and
 // passwords read from the secret registry instead of from disk.
 func TestSSHCredentialsFromSecrets(t *testing.T) {
+	parallelUnlessWindows(t)
+
 	if testing.Short() {
 		t.Skip("Skipping integration test in short mode")
 	}

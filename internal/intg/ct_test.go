@@ -511,6 +511,8 @@ steps:
 }
 
 func TestDockerExecutor_ExecInExistingContainer(t *testing.T) {
+	parallelUnlessWindows(t)
+
 	requireLinuxContainerRuntime(t)
 
 	th := test.Setup(t)

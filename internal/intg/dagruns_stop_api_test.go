@@ -17,6 +17,8 @@ import (
 )
 
 func TestAPITerminateLocalRun_DoesNotRequireCoordinator(t *testing.T) {
+	parallelUnlessWindows(t)
+
 	server := test.SetupServer(t)
 	h := intgharness.New(t, server.Helper)
 

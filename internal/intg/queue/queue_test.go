@@ -42,6 +42,8 @@ steps:
 }
 
 func TestParallelQueueFixturesRemainIsolated(t *testing.T) {
+	parallelUnlessWindows(t)
+
 	for i := range 2 {
 		t.Run(fmt.Sprintf("fixture-%d", i), func(t *testing.T) {
 			f := newFixture(t, `
@@ -78,7 +80,7 @@ steps:
   - name: sleep
     run: |
 %s
-`, indentQueueTestScript(markQueueRunStartedAndWaitCommand(startedDir, releaseFile), 6)), WithQueue("global-queue"), WithGlobalQueue("global-queue", 3)).
+`, indentQueueTestScript(markQueueRunStartedAndWaitCommand(startedDir, releaseFile), 6)), WithQueue("global-queue"), WithGlobalQueue("global-queue", 3), WithoutParallelTests()).
 		Enqueue(3).StartScheduler(30 * time.Second)
 	released := false
 	stopped := false
@@ -292,6 +294,8 @@ steps:
 }
 
 func TestSchedulerRetryScanner(t *testing.T) {
+	parallelUnlessWindows(t)
+
 	t.Run("EligibleFailedRunRetries", func(t *testing.T) {
 		markerPath := filepath.Join(t.TempDir(), "failure.marker")
 		f := newFixture(t, fmt.Sprintf(`

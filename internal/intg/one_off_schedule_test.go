@@ -189,6 +189,8 @@ steps:
 // Scheduled runs load dotenv files the same way manual runs do (#2934),
 // including a working_dir resolved from base-config env (#2140).
 func TestOneOffScheduleLoadsDotenv(t *testing.T) {
+	parallelUnlessWindows(t)
+
 	tmpDir := t.TempDir()
 	dagsDir := filepath.Join(tmpDir, "dags")
 	appDir := filepath.Join(tmpDir, "app")

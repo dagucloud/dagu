@@ -43,6 +43,7 @@ type fixture struct {
 	retryWindow  time.Duration
 	procConfig   *procConfig
 	schedConfig  *schedulerConfig
+	alone        bool
 }
 
 type procConfig struct {
@@ -55,17 +56,27 @@ type schedulerConfig struct {
 	failureThreshold        int
 }
 
+// parallelUnlessWindows marks t parallel except on Windows, where queue tests
+// run one at a time. A test that only groups subtests calls it as well, so
+// it does not hold back the other tests while its subtests run.
+func parallelUnlessWindows(t *testing.T) {
+	t.Helper()
+	if runtime.GOOS != "windows" {
+		t.Parallel()
+	}
+}
+
 // newFixture creates a new queue integration test fixture.
 func newFixture(t *testing.T, dagYAML string, opts ...func(*fixture)) *fixture {
 	t.Helper()
-	if runtime.GOOS != "windows" && !raceEnabled() {
-		t.Parallel()
-	}
 
 	f := &fixture{t: t, schedDone: make(chan error, 1)}
 
 	for _, opt := range opts {
 		opt(f)
+	}
+	if !f.alone {
+		parallelUnlessWindows(t)
 	}
 
 	helperOpts := []test.HelperOption{
@@ -152,6 +163,13 @@ func WithGlobalQueue(name string, maxActiveRuns int) func(*fixture) {
 			MaxActiveRuns: maxActiveRuns,
 		})
 	}
+}
+
+// WithoutParallelTests runs the test before the parallel tests start, for a
+// test that bounds how far apart its runs start: the load of other tests
+// delays process starts by more than that bound.
+func WithoutParallelTests() func(*fixture) {
+	return func(f *fixture) { f.alone = true }
 }
 
 // WithRetryWindow overrides scheduler.retry_failure_window for the fixture.

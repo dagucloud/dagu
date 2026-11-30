@@ -64,6 +64,17 @@ type procConfig struct {
 
 type fixtureOption func(*fixtureConfig)
 
+// parallelUnlessWindows marks t parallel except on Windows, where the test
+// runs alone: its heartbeat and lease thresholds stay short there, and
+// Windows starts step processes slowly.
+func parallelUnlessWindows(t *testing.T) {
+	t.Helper()
+
+	if goruntime.GOOS != "windows" {
+		t.Parallel()
+	}
+}
+
 func distrTestTimeout(timeout time.Duration) time.Duration {
 	switch {
 	case goruntime.GOOS == "windows" && raceEnabled():

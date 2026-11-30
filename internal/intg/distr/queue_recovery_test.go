@@ -19,6 +19,8 @@ import (
 )
 
 func TestExecution_QueuedDispatch_ConsumesBulkItems(t *testing.T) {
+	t.Parallel()
+
 	const (
 		queueName = "bulk-q"
 	)
@@ -99,6 +101,8 @@ func queuedDispatchBulkTimeout() time.Duration {
 }
 
 func TestExecution_QueuedDispatch_RecoversWhenWorkerRegistersLater(t *testing.T) {
+	t.Parallel()
+
 	f := newTestFixture(t, `
 type: graph
 name: worker-late-worker-test
@@ -124,6 +128,8 @@ steps:
 }
 
 func TestExecution_QueuedDispatch_RecoversWhenMatchingWorkerRegistersLater(t *testing.T) {
+	t.Parallel()
+
 	f := newTestFixture(t, `
 type: graph
 name: worker-selector-recovery-test
@@ -155,6 +161,8 @@ steps:
 // it, so dropping its pending task would leave it queued with nothing left to
 // run it.
 func TestExecution_QueuedDispatch_WaitsForBusyWorker(t *testing.T) {
+	parallelUnlessWindows(t)
+
 	const queueName = "busy-worker-q"
 	releaseFile := filepath.Join(t.TempDir(), "busy-worker.release")
 	t.Cleanup(func() {

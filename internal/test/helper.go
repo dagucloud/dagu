@@ -9,11 +9,13 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"flag"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -205,13 +207,51 @@ func WithBuiltExecutable() HelperOption {
 	}
 }
 
+// MainOption configures Main.
+type MainOption func(*mainOptions)
+
+type mainOptions struct {
+	parallelPerCPU int
+}
+
+// WithParallelPerCPU runs n parallel tests at once for each CPU, unless the
+// command line sets -parallel, in a package whose tests mostly wait on
+// processes, servers, and timers rather than compute. Windows, where
+// processes start slowly, keeps the default of one per CPU.
+func WithParallelPerCPU(n int) MainOption {
+	return func(opts *mainOptions) {
+		opts.parallelPerCPU = n
+	}
+}
+
 // Main runs the tests of a package and then removes the executable that
 // WithBuiltExecutable built for them.
-func Main(m *testing.M) {
+func Main(m *testing.M, opts ...MainOption) {
+	var options mainOptions
+	for _, opt := range opts {
+		opt(&options)
+	}
+	if options.parallelPerCPU > 1 && runtime.GOOS != "windows" {
+		flag.Parse()
+		if !flagSet("test.parallel") {
+			_ = flag.Set("test.parallel", strconv.Itoa(options.parallelPerCPU*runtime.GOMAXPROCS(0)))
+		}
+	}
 	mainRunning = true
 	code := m.Run()
 	removeBuiltExecutable()
 	os.Exit(code)
+}
+
+// flagSet reports whether the command line sets the flag name.
+func flagSet(name string) bool {
+	set := false
+	flag.Visit(func(f *flag.Flag) {
+		if f.Name == name {
+			set = true
+		}
+	})
+	return set
 }
 
 // noLiveRuns stops no run: a test's data directory has no v2 run.

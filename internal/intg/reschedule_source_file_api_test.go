@@ -18,6 +18,8 @@ import (
 )
 
 func TestAPIRescheduleQueuedFileRunUsesStoredSourceFile(t *testing.T) {
+	parallelUnlessWindows(t)
+
 	server := test.SetupServer(t, test.WithConfigMutator(func(cfg *config.Config) {
 		cfg.Queues.Enabled = true
 		cfg.Queues.Config = []config.QueueConfig{

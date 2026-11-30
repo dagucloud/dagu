@@ -85,6 +85,8 @@ func activeRunCount(runs []ir.DAGRunStatus) int {
 // when the lease expires, and the scheduler restarts the DAG on another worker.
 // At no point do two runs of the DAG overlap.
 func TestDistributedRun_ServiceDAGRestartsOnAnotherWorkerAfterCrash(t *testing.T) {
+	t.Parallel()
+
 	heartbeatThreshold := testStaleHeartbeatThreshold
 	leaseThreshold := testStaleLeaseThreshold
 	runningTimeout := 20 * time.Second
@@ -157,6 +159,8 @@ func TestDistributedRun_ServiceDAGRestartsOnAnotherWorkerAfterCrash(t *testing.T
 // active. The new scheduler takes over without starting a second run, and
 // restarts the DAG once the run has ended.
 func TestDistributedRun_ServiceDAGKeepsOneRunAcrossSchedulerFailover(t *testing.T) {
+	t.Parallel()
+
 	releaseFile := filepath.Join(t.TempDir(), "service.release")
 	f := newTestFixture(t, serviceWorkerDAGYAML("service-failover", releaseFile))
 	defer func() {
