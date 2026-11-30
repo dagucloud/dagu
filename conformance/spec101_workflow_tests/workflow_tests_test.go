@@ -217,7 +217,7 @@ func TestWorkflowTestColor(t *testing.T) {
 	// The harness sets NO_COLOR, which each run clears unless env sets it.
 	run := func(format string, env ...string) string {
 		t.Helper()
-		result := dagu.RunWithEnv(append([]string{"NO_COLOR=", "TERM="}, env...),
+		result := dagu.RunWithEnv(append([]string{"NO_COLOR=", "TERM=", "FORCE_COLOR=", "CLICOLOR_FORCE="}, env...),
 			"test", "--format", format, "workflows/fix.test.yaml")
 		result.ExpectExitCode(2)
 		return result.Stdout()

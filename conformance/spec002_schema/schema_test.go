@@ -254,7 +254,8 @@ func TestValidateColor(t *testing.T) {
 	// The harness sets NO_COLOR, which each run clears unless env sets it.
 	run := func(want string, env ...string) {
 		t.Helper()
-		result := dagu.RunWithEnv(append([]string{"NO_COLOR=", "TERM="}, env...), "validate", "workflows")
+		result := dagu.RunWithEnv(append([]string{"NO_COLOR=", "TERM=", "FORCE_COLOR=", "CLICOLOR_FORCE="}, env...),
+			"validate", "workflows")
 		result.ExpectExitCode(1)
 		result.ExpectStdout("")
 		result.ExpectStderr(want)
