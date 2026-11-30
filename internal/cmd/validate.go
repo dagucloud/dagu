@@ -48,14 +48,14 @@ Prints a human-readable result instead of structured logs.
 Checks structural correctness and references (e.g., step dependencies)
 similar to the server-side spec validation.
 
-A directory argument validates every .yaml and .yml file under it, except
-test files (*.test.yaml and *.test.yml). It may be a symbolic link to a
-directory. Below it, directories whose names start with . are skipped, and
-symbolic links are not followed. The skills and workspaces directories
-directly under it are skipped, as in a DAGs directory. A directory under
-which no DAG file is selected is an error. An argument that is not an
-existing path is a DAG name, resolved in the DAGs directory. A test file
-argument is invalid, since a test file is not a DAG; dagu test runs it.
+A directory argument validates the DAG files that DAG discovery finds in
+it, with the dag_discovery settings the server uses: the .yaml and .yml
+files at its top, except test files (*.test.yaml and *.test.yml), and with
+dag_discovery.recursive the ones below it too. It may be a symbolic link to
+a directory. A directory in which no DAG file is found is an error. An
+argument that is not an existing path is a DAG name, resolved in the DAGs
+directory. A test file argument is invalid, since a test file is not a
+DAG; dagu test runs it.
 
 Files are validated in lexicographic order, and every file is validated
 even after one is invalid. Each invalid file prints its own error.
@@ -128,10 +128,9 @@ func runValidate(ctx *Context, args []string, showUnresolved bool) error {
 
 // selectValidateFiles returns the files that args select, in lexicographic
 // order of their paths: each argument that is not a directory, as given,
-// and every DAG file under each directory argument other than the base
-// config of the addressed project. A file that several arguments select is
-// listed once. A test file argument, and a directory argument under which
-// no DAG file is selected, are errors.
+// and the DAG files that DAG discovery finds in each directory argument. A
+// file that several arguments select is listed once. A test file argument,
+// and a directory argument in which no DAG file is found, are errors.
 func selectValidateFiles(ctx *Context, args []string) ([]string, error) {
 	var files []string
 	selected := selectedFiles{}
@@ -142,19 +141,15 @@ func selectValidateFiles(ctx *Context, args []string) ([]string, error) {
 	}
 	for _, arg := range args {
 		if info, err := os.Stat(arg); err == nil && info.IsDir() {
-			found := 0
-			err := walkFiles(arg, isDAGFile, func(file foundFile) error {
-				if !ctx.isBaseConfig(file.abs) {
-					found++
-					add(file)
-				}
-				return nil
-			})
-			if err == nil && found == 0 {
+			dags, err := ctx.dagFilesIn(arg)
+			if err == nil && len(dags) == 0 {
 				err = fmt.Errorf("%s has no DAG file", arg)
 			}
 			if err != nil {
 				return nil, err
+			}
+			for _, dag := range dags {
+				add(dag)
 			}
 			continue
 		}

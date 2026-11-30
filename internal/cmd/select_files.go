@@ -11,7 +11,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
+	filedag "github.com/dagucloud/dagu/v2/internal/persis/file/dag"
 	"github.com/dagucloud/dagu/v2/internal/spec"
 	"github.com/dagucloud/dagu/v2/internal/workspace"
 )
@@ -119,8 +119,31 @@ func walkFiles(dir string, selects func(name string) bool, add func(foundFile) e
 // is read as a DAGs directory, so walkFiles skips them under it.
 var reservedDirs = []string{spec.SkillsDirName, workspace.BaseConfigDirName}
 
-// isDAGFile reports whether path names a file that can hold a DAG: a YAML
-// file that is not a test file.
-func isDAGFile(path string) bool {
-	return fileutil.IsYAMLFile(path) && !spec.IsTestFile(path)
+// dagFilesIn returns the DAG files that DAG discovery finds in dir, read as
+// a DAG directory, with the options the server discovers with, in lexical
+// order of their paths. The base config of the project that holds a file is
+// left out. So is a file that discovery passes over with an error, such as
+// a symbolic link out of dir, since the server loads none of them.
+func (c *Context) dagFilesIn(dir string) ([]foundFile, error) {
+	scan, err := filedag.Discover(dir, dagDiscoveryOptions(c.Config))
+	if err != nil {
+		return nil, err
+	}
+	root, err := filepath.Abs(dir)
+	if err != nil {
+		return nil, err
+	}
+	files := make([]foundFile, 0, len(scan.Files))
+	for _, discovered := range scan.Files {
+		rel := filepath.FromSlash(discovered.RelPath)
+		file := foundFile{path: filepath.Join(dir, rel), abs: filepath.Join(root, rel), resolved: discovered.ResolvedPath}
+		baseConfig, err := c.isBaseConfig(file.abs)
+		if err != nil {
+			return nil, err
+		}
+		if !baseConfig {
+			files = append(files, file)
+		}
+	}
+	return files, nil
 }

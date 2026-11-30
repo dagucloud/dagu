@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/dagucloud/dagu/v2/internal/cmd"
+	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/test"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -378,12 +379,13 @@ steps:
 	})
 }
 
-// dagu validate checks each file argument and each DAG file under a
-// directory argument, in lexicographic order, and a file that two arguments
-// select once. Every file is checked even after one fails, and each invalid
-// file writes its own error block to stderr.
+// dagu validate checks each file argument and each DAG file that discovery
+// finds in a directory argument, here at any depth, in lexicographic order,
+// and a file that two arguments select once. Every file is checked even
+// after one fails, and each invalid file writes its own error block to
+// stderr.
 func TestValidatePaths(t *testing.T) {
-	th := test.SetupCommand(t)
+	th := test.SetupCommand(t, recursiveDiscovery)
 
 	const (
 		validDAG = "steps:\n  - run: echo ok\n"
@@ -502,7 +504,7 @@ func TestValidateSelectsNothing(t *testing.T) {
 // The skills and workspaces directories at the top of a directory argument
 // are skipped without being read, so an unreadable one does not fail it.
 func TestValidateSkipsReservedDirectories(t *testing.T) {
-	th := test.SetupCommand(t)
+	th := test.SetupCommand(t, recursiveDiscovery)
 
 	dir := t.TempDir()
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "a.yaml"), []byte("steps:\n  - run: echo ok\n"), 0o600))
@@ -555,6 +557,48 @@ func TestValidateLinkedDirectory(t *testing.T) {
 	require.Error(t, err)
 	assert.Equal(t, failed(filepath.Join(target, "a.yaml")), stderr)
 }
+
+// A directory argument selects the DAG files that DAG discovery finds with
+// the configured options, as dagu test does: only those at the top unless
+// dag_discovery.recursive is on, and none in a skipped directory.
+func TestValidateDiscoveredDAGs(t *testing.T) {
+	const manifest = "apiVersion: apps/v1\nkind: Deployment\n"
+	tests := []struct {
+		name   string
+		mutate func(*config.Config)
+		// invalid is set when the manifest is reported as invalid.
+		invalid bool
+	}{
+		{name: "TopLevel", mutate: func(*config.Config) {}},
+		{name: "Recursive", mutate: func(cfg *config.Config) { cfg.DAGDiscovery.Recursive = true }, invalid: true},
+		{name: "SkipDirectories", mutate: func(cfg *config.Config) {
+			cfg.DAGDiscovery.Recursive = true
+			cfg.DAGDiscovery.SkipDirs = []string{"k8s"}
+		}},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			th := test.SetupCommand(t, test.WithConfigMutator(tc.mutate))
+			dir := t.TempDir()
+			deployment := filepath.Join(dir, "k8s", "deployment.yaml")
+			require.NoError(t, os.MkdirAll(filepath.Dir(deployment), 0o750))
+			require.NoError(t, os.WriteFile(deployment, []byte(manifest), 0o600))
+			require.NoError(t, os.WriteFile(filepath.Join(dir, "deploy.yaml"), []byte("steps:\n  - run: echo ok\n"), 0o600))
+
+			stderr, err := runValidateCommand(t, th, dir)
+			if !tc.invalid {
+				require.NoError(t, err)
+				assert.Empty(t, stderr)
+				return
+			}
+			require.Error(t, err)
+			assert.True(t, strings.HasPrefix(stderr, "Error: Validation failed for "+deployment+"\n"), stderr)
+		})
+	}
+}
+
+// recursiveDiscovery turns dag_discovery.recursive on.
+var recursiveDiscovery = test.WithConfigMutator(func(cfg *config.Config) { cfg.DAGDiscovery.Recursive = true })
 
 // runValidateCommand runs dagu validate with args and returns its stderr.
 func runValidateCommand(t *testing.T, th test.Command, args ...string) (string, error) {

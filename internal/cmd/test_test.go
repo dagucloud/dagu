@@ -287,6 +287,78 @@ func TestTestUntestedDAGs(t *testing.T) {
 	assert.NotContains(t, stdout, notes)
 }
 
+// The DAG files of a directory are the ones DAG discovery finds with the
+// configured options, the DAGs the server loads: only those at the top
+// unless dag_discovery.recursive is on, and none in a skipped directory. A
+// manifest beside the DAGs is then no invalid file. Test files are found at
+// any depth.
+func TestTestDiscoveredDAGs(t *testing.T) {
+	t.Parallel()
+
+	const manifest = "apiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: deploy\n"
+	tests := []struct {
+		name   string
+		config string
+		// invalid is set when the manifest is reported as invalid.
+		invalid bool
+	}{
+		{name: "TopLevel"},
+		{name: "Recursive", config: "dag_discovery:\n  recursive: true\n", invalid: true},
+		{name: "SkipDirectories", config: "dag_discovery:\n  recursive: true\n  skip_directories: [k8s]\n"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			home := writeInitDAG(t, "deploy.yaml", selectedDAG)
+			require.NoError(t, os.WriteFile(filepath.Join(home, "config.yaml"), []byte("debug: false\n"+tc.config), 0o600))
+			dags := filepath.Join(home, "dags")
+			writeTestFile(t, filepath.Join(dags, "k8s", "deployment.yaml"), manifest)
+			writeTestFile(t, filepath.Join(dags, "etl", "deploy.test.yaml"), "dag: ../deploy.yaml\n"+passingCase("deploy"))
+			passed := "PASS " + testReportPath(filepath.Join(dags, "etl", "deploy.test.yaml")) + ": deploy ("
+			manifestPath := testReportPath(filepath.Join(dags, "k8s", "deployment.yaml"))
+
+			for name, args := range map[string][]string{"NoArgument": nil, "Directory": {dags}} {
+				stdout, err := runTestCommand(t, home, args...)
+				if !tc.invalid {
+					require.NoError(t, err, name)
+					assertInOrder(t, stdout, passed, "1 case: 1 passed, 0 failed\n")
+					assert.NotContains(t, stdout, manifestPath, name)
+					continue
+				}
+				var exit *exitStatusError
+				require.ErrorAs(t, err, &exit, name)
+				assert.Equal(t, testExitInvalid, exit.code, name)
+				assertInOrder(t, stdout, passed, "INVALID "+manifestPath+"\n", "1 case: 1 passed, 0 failed, 1 invalid file\n")
+			}
+		})
+	}
+}
+
+// Discovery skips the skills directory (Spec 096), also as Skills where
+// the file system ignores case and serves it for skills. Where it does
+// not, Skills is an ordinary directory and its files are checked.
+func TestTestSkillsDirectoryCase(t *testing.T) {
+	t.Parallel()
+
+	home := writeInitDAG(t, "deploy.yaml", selectedDAG)
+	require.NoError(t, os.WriteFile(filepath.Join(home, "config.yaml"), []byte("debug: false\ndag_discovery:\n  recursive: true\n"), 0o600))
+	dags := filepath.Join(home, "dags")
+	asset := filepath.Join(dags, "Skills", "s", "assets", "data.yaml")
+	writeTestFile(t, asset, "users: [alice]\n")
+	_, err := os.Stat(filepath.Join(dags, "skills"))
+	ignoresCase := err == nil
+
+	stdout, err := runTestCommand(t, home, dags)
+	if ignoresCase {
+		require.NoError(t, err)
+		assert.Equal(t, "0 cases: 0 passed, 0 failed, 1 DAG without tests\n", stdout)
+		return
+	}
+	require.Error(t, err)
+	assert.Contains(t, stdout, "INVALID "+testReportPath(asset)+"\n")
+}
+
 // --run and --update leave the DAGs without tests checked and unchanged.
 func TestTestUntestedDAGFlags(t *testing.T) {
 	t.Parallel()

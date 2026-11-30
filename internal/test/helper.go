@@ -466,9 +466,11 @@ func writeHelperConfigFile(t *testing.T, cfg *config.Config, configPath string) 
 		configData["experimental_projects"] = true
 		paths["projects_dir"] = cfg.Paths.ProjectsDir
 	}
-	configData["dag_discovery"] = map[string]any{
-		"recursive": cfg.DAGDiscovery.Recursive,
+	discovery := map[string]any{"recursive": cfg.DAGDiscovery.Recursive}
+	if len(cfg.DAGDiscovery.SkipDirs) > 0 {
+		discovery["skip_directories"] = cfg.DAGDiscovery.SkipDirs
 	}
+	configData["dag_discovery"] = discovery
 
 	if cfg.Queues.Enabled || len(cfg.Queues.Config) > 0 {
 		qcfg := map[string]any{
