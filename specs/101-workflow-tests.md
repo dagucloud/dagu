@@ -1457,13 +1457,22 @@ a step it adds in the same shape:
   `<name>.yml`. When `<name>.yaml` sits beside `<name>.yml`, the test file
   of `<name>.yml` sets `dag: <name>.yml`, since without `dag` it would test
   `<name>.yaml`.
+- The test file holds `default_mock: {}`, also when no step of the DAG
+  needs a mock. A step added to the DAG later then needs no new entry when
+  the default mock handles its sources.
 - The test file holds `params` and `mocks` with an entry for every source of
-  the fail-closed rule that the DAG has, as [The Fix](#the-fix) writes them,
-  and a `params` entry for every required param without a default, with its
-  first `enum` value or `""`. It holds one case named `initial`, with the
-  case's `precondition: met` when the DAG has a DAG-level precondition that
-  needs it, and an `expect` written from a run of that case. `--timeout`
-  bounds that run.
+  the fail-closed rule that the DAG has and that the default mock `{}`
+  leaves unhandled, as [The Fix](#the-fix) writes them for a case with that
+  default mock, and a `params` entry for every required param without a
+  default, with its first `enum` value or `""`. A step or handler whose
+  every source the default mock handles has no entry under `mocks`, and
+  `mocks` is left out when no step or handler needs one. An entry that replaces the action of a step with an
+  `id` and known outputs sets each of them as the default mock publishes it.
+- The fields of the test file come in the order `dag`, `params`,
+  `default_mock`, `mocks`, `cases`.
+- It holds one case named `initial`, with the case's `precondition: met`
+  when the DAG has a DAG-level precondition that needs it, and an `expect`
+  written from a run of that case. `--timeout` bounds that run.
 - It prints the path of the file it wrote and exits with status 0. When the
   case it wrote is still invalid, such as with a value marked for
   replacement, the case's `expect` is `status: succeeded`, the case's
@@ -2650,11 +2659,7 @@ test file beside it, `dagu test --init workflows/release.yaml` exits with
 status 0, prints `workflows/release.test.yaml`, and writes:
 
 ```yaml
-mocks:
-  build:
-    outputs:
-      image_tag: ""
-  deploy: {}
+default_mock: {}
 cases:
   - name: initial
     expect:
@@ -2664,14 +2669,22 @@ cases:
         deploy: succeeded
 ```
 
-`dagu test workflows/release.test.yaml` then exits with status 0. A second
+`dagu test workflows/release.test.yaml` then exits with status 0, and
+stdout contains `default mock: build, deploy`. A second
 `dagu test --init workflows/release.yaml` exits with status 2 and writes
 nothing.
 
-After the file's `build` mock gets `exit_code: 1`,
-`dagu test --update workflows/release.test.yaml` exits with status 0, its
-report follows the case's `PASS` line with `expect updated`, and it rewrites
-only the case's `expect`, to `status: failed` with `build: failed` and
+The author then adds a mock of `build` to the file:
+
+```yaml
+mocks:
+  build:
+    exit_code: 1
+```
+
+`dagu test --update workflows/release.test.yaml` then exits with status 0.
+The case's report ends with `expect updated`, and the command rewrites only
+the case's `expect`, to `status: failed` with `build: failed` and
 `deploy: aborted`.
 
 ### A Test File That Reads as a DAG

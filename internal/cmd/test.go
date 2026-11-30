@@ -92,9 +92,9 @@ as GitHub Actions and GitLab show as per-case results.
 --keep keeps each case directory and reports its path.
 
 --init writes the test file of the DAG file given as the one argument, with
-a mock for every step that needs one and one case that expects the result
-of a run with those mocks, and prints its path. It never replaces a test
-file.
+default_mock: {}, a mock for each step that the default mock cannot handle,
+and one case that expects the result of a run with those mocks, and prints
+its path. It never replaces a test file.
 
 --update runs the selected cases and rewrites the expect of each from its
 run, so a change in behavior shows as a diff to review. It never removes an
