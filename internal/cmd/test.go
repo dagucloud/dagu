@@ -195,9 +195,7 @@ func runTest(ctx *Context, args []string) error {
 		if err != nil {
 			return &exitStatusError{code: testExitInvalid, err: err}
 		}
-		if !fileCtx.isBaseConfig(dag.path) {
-			checkUntestedDAG(fileCtx, dag, report)
-		}
+		checkUntestedDAG(fileCtx, dag, report)
 		if ctx.Err() != nil {
 			return context.Cause(ctx)
 		}
@@ -283,17 +281,18 @@ type testSelection struct {
 // each test file argument, the test files beside each DAG file argument and
 // beside the DAG file of each DAG name, and every test file under each
 // directory argument, or under root when there is no argument. Its DAG
-// files are every DAG file under those directories. An argument that is no
-// existing path is a DAG name, resolved under root as dagu start resolves
-// it. A directory argument under which nothing is selected is an error.
-func selectTestFiles(ctx context.Context, root string, args []string) (testSelection, error) {
+// files are every DAG file under those directories other than the base
+// config of the addressed project. An argument that is no existing path is
+// a DAG name, resolved under root as dagu start resolves it. A directory
+// argument under which nothing is selected is an error.
+func selectTestFiles(ctx *Context, root string, args []string) (testSelection, error) {
 	selection := testSelection{selected: selectedFiles{}}
 	if len(args) == 0 {
 		if _, err := os.Stat(root); errors.Is(err, fs.ErrNotExist) {
 			return selection, nil
 		}
 		// A DAGs directory that holds nothing selects nothing.
-		if _, err := selection.addDir(root); err != nil {
+		if _, err := selection.addDir(ctx, root); err != nil {
 			return selection, err
 		}
 	}
@@ -331,14 +330,16 @@ func (s *testSelection) addTestFile(path string) error {
 	return err
 }
 
-// addDir lists every test file and DAG file under dir and returns how many
-// it found.
-func (s *testSelection) addDir(dir string) (int, error) {
+// addDir lists every test file and DAG file under dir other than the base
+// config of the project that ctx addresses, and returns how many it found.
+func (s *testSelection) addDir(ctx *Context, dir string) (int, error) {
 	found := 0
-	selects := func(name string) bool { return spec.IsTestFile(name) || isDAGFileBelow(name) }
+	selects := func(name string) bool { return spec.IsTestFile(name) || isDAGFile(name) }
 	err := walkFiles(dir, selects, func(file foundFile) error {
-		found++
-		s.add(file)
+		if !ctx.isBaseConfig(file.abs) {
+			found++
+			s.add(file)
+		}
 		return nil
 	})
 	return found, err
@@ -362,7 +363,7 @@ func (s testSelection) untestedDAGs() []testFileRef {
 }
 
 // selectArgument lists the files that arg selects in selection.
-func selectArgument(ctx context.Context, root, arg string, selection *testSelection) error {
+func selectArgument(ctx *Context, root, arg string, selection *testSelection) error {
 	info, err := os.Stat(arg)
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
@@ -374,7 +375,7 @@ func selectArgument(ctx context.Context, root, arg string, selection *testSelect
 	case err != nil:
 		return err
 	case info.IsDir():
-		found, err := selection.addDir(arg)
+		found, err := selection.addDir(ctx, arg)
 		if err == nil && found == 0 {
 			return fmt.Errorf("%s has no test file or DAG file", arg)
 		}

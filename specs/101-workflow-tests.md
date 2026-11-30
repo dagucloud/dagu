@@ -170,9 +170,9 @@ Rules:
   links under it are not followed.
 - A directory argument is read as a DAGs directory. The directories
   `skills` and `workspaces` directly under it hold skill files (Spec 096)
-  and workspace base configs, which DAG discovery skips, so no DAG file is
-  selected under them. The base config of the project is not selected
-  either.
+  and workspace base configs, which DAG discovery skips, so they are
+  skipped, and DAG files in them are not checked. The base config of the
+  project that the command addresses is not selected either.
 - A directory argument under which no test file and no DAG file is selected
   is an invalid argument, so a mistyped path does not pass.
 - With no argument, `dagu test` selects every test file and every DAG file

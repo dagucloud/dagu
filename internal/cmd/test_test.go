@@ -326,6 +326,15 @@ func TestTestSelectsNothing(t *testing.T) {
 	stdout, err = runTestCommand(t, home)
 	require.NoError(t, err)
 	assert.Equal(t, "0 cases: 0 passed, 0 failed\n", stdout)
+
+	// The base config is not a DAG, so a directory that holds only it
+	// selects nothing.
+	baseConfig := filepath.Join(empty, "base.yaml")
+	writeTestFile(t, baseConfig, "env:\n  - REGION: eu\n")
+	config := filepath.Join(home, "config.yaml")
+	require.NoError(t, os.WriteFile(config, []byte("skip_examples: true\npaths:\n  base_config: "+baseConfig+"\n"), 0o600))
+	_, err = runTestCommand(t, home, empty)
+	assert.EqualError(t, err, empty+" has no test file or DAG file")
 }
 
 // --run and --update apply to the test files that a DAG argument selects as

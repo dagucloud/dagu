@@ -84,9 +84,10 @@ func sameFilePath(a, b string) bool {
 
 // walkFiles calls add, in lexical order, for each regular file below dir
 // whose slash path relative to dir selects accepts. dir may be a symbolic
-// link to a directory. Below dir, directories whose names start with . are
-// skipped, and symbolic links are not followed, so each file's resolved
-// path is its path below the resolved dir.
+// link to a directory. Below dir, directories whose names start with . and
+// the reserved directories directly under dir are skipped, and symbolic
+// links are not followed, so each file's resolved path is its path below
+// the resolved dir.
 func walkFiles(dir string, selects func(name string) bool, add func(foundFile) error) error {
 	root, err := fileAt(dir)
 	if err != nil {
@@ -102,7 +103,7 @@ func walkFiles(dir string, selects func(name string) bool, add func(foundFile) e
 				return &fs.PathError{Op: pathErr.Op, Path: path, Err: pathErr.Err}
 			}
 			return err
-		case entry.IsDir() && name != "." && strings.HasPrefix(entry.Name(), "."):
+		case entry.IsDir() && name != "." && (strings.HasPrefix(entry.Name(), ".") || slices.Contains(reservedDirs, name)):
 			return fs.SkipDir
 		case entry.Type().IsRegular() && selects(name):
 			return add(foundFile{path: path, abs: filepath.Join(root.abs, rel), resolved: filepath.Join(root.resolved, rel)})
@@ -114,21 +115,12 @@ func walkFiles(dir string, selects func(name string) bool, add func(foundFile) e
 
 // reservedDirs are the directories at the top of a DAGs directory that
 // hold files other than DAGs, which DAG discovery skips: the skills
-// directory (Spec 096) and the workspace base configs.
+// directory (Spec 096) and the workspace base configs. A directory argument
+// is read as a DAGs directory, so walkFiles skips them under it.
 var reservedDirs = []string{spec.SkillsDirName, workspace.BaseConfigDirName}
 
 // isDAGFile reports whether path names a file that can hold a DAG: a YAML
 // file that is not a test file.
 func isDAGFile(path string) bool {
 	return fileutil.IsYAMLFile(path) && !spec.IsTestFile(path)
-}
-
-// isDAGFileBelow reports whether name, a slash path below a directory
-// argument, names a file that can hold a DAG. A directory argument is read
-// as a DAGs directory, so its reserved directories hold none.
-func isDAGFileBelow(name string) bool {
-	if top, _, nested := strings.Cut(name, "/"); nested && slices.Contains(reservedDirs, top) {
-		return false
-	}
-	return isDAGFile(name)
 }

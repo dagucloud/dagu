@@ -52,7 +52,7 @@ A directory argument validates every .yaml and .yml file under it, except
 test files (*.test.yaml and *.test.yml). It may be a symbolic link to a
 directory. Below it, directories whose names start with . are skipped, and
 symbolic links are not followed. The skills and workspaces directories
-directly under it hold no DAG, as in a DAGs directory. A directory under
+directly under it are skipped, as in a DAGs directory. A directory under
 which no DAG file is selected is an error. An argument that is not an
 existing path is a DAG name, resolved in the DAGs directory. A test file
 argument is invalid, since a test file is not a DAG; dagu test runs it.
@@ -135,7 +135,7 @@ func selectValidateFiles(ctx *Context, args []string) ([]string, error) {
 	for _, arg := range args {
 		if info, err := os.Stat(arg); err == nil && info.IsDir() {
 			found := 0
-			err := walkFiles(arg, isDAGFileBelow, func(file foundFile) error {
+			err := walkFiles(arg, isDAGFile, func(file foundFile) error {
 				if !ctx.isBaseConfig(file.abs) {
 					found++
 					add(file)

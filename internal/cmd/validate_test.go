@@ -494,6 +494,25 @@ func TestValidateSelectsNothing(t *testing.T) {
 	assert.Empty(t, stderr)
 }
 
+// The skills and workspaces directories at the top of a directory argument
+// are skipped without being read, so an unreadable one does not fail it.
+func TestValidateSkipsReservedDirectories(t *testing.T) {
+	th := test.SetupCommand(t)
+
+	dir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "a.yaml"), []byte("steps:\n  - run: echo ok\n"), 0o600))
+	for _, name := range []string{"skills", "workspaces"} {
+		locked := filepath.Join(dir, name, "locked")
+		require.NoError(t, os.MkdirAll(locked, 0o750))
+		require.NoError(t, os.Chmod(locked, 0))
+		t.Cleanup(func() { _ = os.Chmod(locked, 0o750) })
+	}
+
+	stderr, err := runValidateCommand(t, th, dir)
+	require.NoError(t, err)
+	assert.Empty(t, stderr)
+}
+
 // A directory argument that is a symbolic link selects the DAG files under
 // its target, named under the argument. Links below it are not followed. A
 // file that the target, a link to it, and a link to the file all select is
