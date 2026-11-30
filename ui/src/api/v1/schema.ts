@@ -7784,13 +7784,14 @@ export interface components {
          * @enum {string}
          */
         WorkerHealthStatus: WorkerHealthStatus;
+        /**
+         * @description Execution type. 'graph' resolves dependencies, 'chain' runs steps in order, 'agent' lets an LLM choose each step, and 'build' adds file-derived dependencies and materialization reuse. A spec without a type key takes it from the base config.
+         * @enum {string}
+         */
+        DAGType: DAGType;
         /** @description Detailed DAG configuration information */
         DAGDetails: {
-            /**
-             * @description Execution type. 'graph' resolves dependencies, 'chain' runs steps in order, 'agent' lets an LLM choose each step, and 'build' adds file-derived dependencies and materialization reuse.
-             * @enum {string}
-             */
-            type?: DAGDetailsType;
+            type?: components["schemas"]["DAGType"];
             /** @description Goals an agent DAG must satisfy. Present only for type agent. */
             tasks?: components["schemas"]["AgentTask"][];
             /**
@@ -15679,6 +15680,7 @@ export interface operations {
                     "application/json": {
                         /** @description The DAG spec in YAML format */
                         spec: string;
+                        type?: components["schemas"]["DAGType"];
                     };
                 };
             };
@@ -30691,7 +30693,7 @@ export enum WorkerHealthStatus {
     warning = "warning",
     unhealthy = "unhealthy"
 }
-export enum DAGDetailsType {
+export enum DAGType {
     graph = "graph",
     chain = "chain",
     agent = "agent",

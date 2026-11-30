@@ -945,11 +945,11 @@ func toDAGDetails(dag *ir.DAG) *api.DAGDetails {
 
 // agentDAGType exposes the DAG execution type, which the UI uses to decide
 // whether agent-specific views apply.
-func agentDAGType(dagType string) *api.DAGDetailsType {
+func agentDAGType(dagType string) *api.DAGType {
 	if dagType == "" {
 		return nil
 	}
-	return ptrOf(api.DAGDetailsType(dagType))
+	return ptrOf(api.DAGType(dagType))
 }
 
 // declaredAgentTasks lists the goals an agent DAG declares, before any
