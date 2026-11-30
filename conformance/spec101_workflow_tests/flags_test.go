@@ -39,6 +39,7 @@ type jsonReport struct {
 		File   string           `json:"file"`
 		Errors []map[string]any `json:"errors"`
 	} `json:"invalid_files"`
+	UntestedDAGs []string `json:"untested_dags"`
 }
 
 // jsonKept is a kept object of the JSON report.

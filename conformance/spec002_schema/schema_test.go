@@ -186,16 +186,19 @@ func TestValidateSeveralFiles(t *testing.T) {
 			"- a test file is not a DAG; run it with dagu test\n")
 	})
 
-	t.Run("directory without DAG files is not an error", func(t *testing.T) {
+	// A mistyped path does not pass: a directory argument that selects no
+	// DAG file is an invalid argument, and nothing is validated.
+	t.Run("directory without DAG files is an invalid argument", func(t *testing.T) {
 		t.Parallel()
 
 		dagu := harness.NewRunner(t)
 		dagu.WriteFile("workflows/release.test.yaml", testFile)
+		dagu.WriteFile("workflows/skills/s/assets/data.yaml", namedDAG)
 
-		result := dagu.Run("validate", "workflows")
-		result.ExpectExitCode(0)
+		result := dagu.Run("validate", "empty_steps.yaml", "workflows")
+		result.ExpectExitCode(2)
 		result.ExpectStdout("")
-		result.ExpectStderr("")
+		result.ExpectStderr("Error: workflows has no DAG file\n")
 	})
 }
 
