@@ -100,27 +100,101 @@ Rules:
 
 Output:
 
+```text
+$ dagu validate workflows/
+ERROR  workflows/cleanup.yaml: Step "backup": unknown field "depnds". Did you mean "depends"?
+WARN   workflows/legacy.yaml: Step "fetch": command is deprecated. Use run.
+
+DAGs: 4 valid, 1 invalid, 1 with warnings
+```
+
 | Condition | Exit code | Stdout | Stderr |
 | --- | --- | --- | --- |
-| Every selected file is valid | `0` | Empty. | Empty, or warnings and notices. |
-| A selected file is invalid | `1` | Empty. | One validation error for each invalid file. |
+| Every selected file is valid | `0` | Empty. | Empty, or warnings, notes, and the summary. |
+| A selected file is invalid | `1` | Empty. | One line for each error of each invalid file, the warnings and notes of the valid ones, and the summary. |
 | The arguments are invalid | `2` | Empty. | The error. No file is validated. |
 
-The validation error of a file starts with `Error: Validation failed for
-<file>` and lists one error per line after it. `<file>` is the file argument as
-given, or the path under a directory argument. For a DAG name it is the name or
-the file the name resolved to. For a child DAG file below the directory of
-the file that calls it, it is the caller's directory as named joined with the
-child's path below it, such as `workflows/etl/daily.yaml`; for a child
-elsewhere it is its absolute path. A blank line separates the errors of two
-files.
+Rules:
 
-Validation failures must not print command usage text. A successful validation
-writes nothing to stderr beyond warnings and notices. It writes one deprecation
-warning for each deprecated construct the file uses, which must name the
-replacement. Other warnings and notices include the inferred dependencies of
-[Spec 007](007-value-resolution-steps.md) and the warning that a library DAG
-with a schedule never starts a run.
+- Each finding is a line on stderr that starts with a label in a column
+  seven characters wide, then `<file>: `, then its message:
+  - `ERROR  <file>: <error>` for each error of an invalid file;
+  - `WARN   <file>: <warning>` for each warning of a valid file;
+  - `NOTE   <file>: <note>` for each note of a valid file.
+- `<file>` is the file argument as given, or the path under a directory
+  argument. For a DAG name it is the name or the file the name resolved to.
+  For a child DAG file below the directory of the file that calls it, it is
+  the caller's directory as named joined with the child's path below it,
+  such as `workflows/etl/daily.yaml`; for a child elsewhere it is its
+  absolute path.
+- An error or warning whose text spans lines continues on lines indented by
+  seven spaces, so they align with `<file>`, without blank lines.
+- Validation failures must not print command usage text.
+- A file has one warning for each deprecated construct it uses, which names
+  the construct and its replacement:
+  `Step "fetch": command is deprecated. Use run.` The construct is named by
+  where it is: `Step "<step>"` for a step, `handler_on.<event>` for a
+  handler, and `DAG` for a root field. `<step>` is the step's `id`, else its
+  `name`, else its position in `steps` counted from 1. A construct in a
+  later document is followed by ` of DAG "<name>"`.
+- A file also warns when it is a library DAG with a schedule, which never
+  starts a run, and for each value-reference notice of the defect class
+  ([Spec 003](003-value-resolution.md)). A value-reference notice ends with
+  its reason: `<message> (reason: <reason>).`
+- A note is a value-reference notice of the runtime-only class, written with
+  `--show-unresolved`, or an inferred dependency of
+  [Spec 007](007-value-resolution-steps.md), written with `-v`
+  (`--verbose`): `<producer> -> <consumer> is inferred from <field path>.`
+- `--quiet` leaves out every warning and note.
+- When more than one file is validated, a blank line and the summary end
+  stderr: `DAGs: <valid> valid`, followed by `, <invalid> invalid` when a
+  file is invalid and `, <warned> with warnings` when a file has a warning.
+  `<valid>` counts the files without an error, those with a warning
+  included. A single validated file has no summary, so a valid DAG with
+  nothing to report writes nothing. `--quiet` leaves out the summary.
+
+Unknown fields:
+
+- Each key that a field does not define is an error of its own:
+  `<location>: unknown field "<key>".`, followed by a hint when one
+  applies. The error does not include the value of the field.
+- `<location>` names the field the key is in: `Step "<step>"` for a step,
+  `handler_on.<event>` for a handler, `DAG` for the root of the document,
+  and the field path for another field, such as `smtp`, `defaults`, or
+  `container`. A field below a step follows its step:
+  `Step "backup" retry_policy`. `<step>` is as for warnings above.
+- A key that an earlier version of the schema used gives its replacement:
+  a camelCase key `Did you mean "<snake_case key>"?`, and a removed key a
+  sentence that names what replaces it, such as
+  `It is no longer supported; use "preconditions".`
+- Otherwise the hint is `Did you mean "<field>"?` with the key of the field
+  that is closest to `<key>` by Damerau-Levenshtein distance, counting the
+  swap of two adjacent characters as one edit, when that distance is at
+  most 2 and at most a third of the length of `<key>`. Of keys at the same
+  distance, the first in lexicographic order is named. No hint follows when
+  no key is that close.
+- In a file of one document, an error does not name the document.
+
+Color:
+
+- `dagu validate` colors its output on stderr, and `dagu test` its text
+  report on stdout ([Spec 101](101-workflow-tests.md)), only when that
+  stream is a terminal, or when `FORCE_COLOR` or `CLICOLOR_FORCE` is set to
+  a non-empty value other than `0` or `false`.
+- `NO_COLOR` set to a non-empty value turns color off, also when
+  `FORCE_COLOR` or `CLICOLOR_FORCE` is set.
+- `TERM=dumb` turns off the color of a terminal. `FORCE_COLOR` or
+  `CLICOLOR_FORCE` still turns color on under it.
+- No CI variable, such as `GITHUB_ACTIONS`, turns color on. Piped and
+  redirected output, CI logs included, has no escape sequences unless
+  `FORCE_COLOR` or `CLICOLOR_FORCE` asks for them.
+- Color changes no text: without its ANSI escape sequences, colored output
+  is the plain output.
+- `ERROR` is bold red and `WARN` bold yellow, and the rest of their lines
+  keeps the default color. A `NOTE` line is dim.
+- Each count of the summary is bold. Unless it is `0`, the valid count is
+  green, the invalid count red, and the count with warnings yellow. The
+  rest of the summary keeps the default color.
 
 ## Documents
 
@@ -199,7 +273,9 @@ Validation must fail when:
 - The entrypoint document defines `name`.
 - A later document omits `name`.
 - Two DAG documents use the same `name`.
-- A document contains an unknown root field.
+- A document contains an unknown root field, or a step or another field
+  contains a key it does not define. See Unknown fields under
+  [Command](#command).
 - A document contains duplicate root keys.
 
 Validation errors should identify the invalid field path when possible.
@@ -239,7 +315,7 @@ steps:
     run: echo child
 ```
 
-Invalid unknown root field:
+Invalid unknown root field, reported as `DAG: unknown field "unknown".`:
 
 ```yaml
 unknown: true

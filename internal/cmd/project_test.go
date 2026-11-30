@@ -307,9 +307,11 @@ func TestProjectBaseConfigNotSelected(t *testing.T) {
 		"    template:\n      exec:\n        command: /bin/echo\n"
 	require.NoError(t, os.WriteFile(filepath.Join(intraday, "base.yaml"), []byte(baseConfig), 0o600))
 
+	// The one warning is the deprecated type: of the step, and no summary
+	// follows, since base.yaml is not selected.
 	_, stderr, err := h.runDagu(t, []*cobra.Command{Validate()}, "validate", "--project=weather", intraday)
 	require.NoError(t, err)
-	assert.Empty(t, stderr)
+	assert.Equal(t, "WARN   "+forecast+`: Step "1": type is deprecated. Use action.`+"\n", stderr)
 
 	stdout, _, err := h.runDagu(t, []*cobra.Command{Test()}, "test", "--project=weather", "--format=json", intraday)
 	require.NoError(t, err)

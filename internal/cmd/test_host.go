@@ -350,17 +350,28 @@ type keptValue struct {
 
 // String writes the kept assertion as a line of the text report.
 func (k keptValue) String() string {
-	label := k.field
-	if name, ok := strings.CutPrefix(k.field, failureOutputPrefix); ok {
-		label = "output " + name
+	var what string
+	switch {
+	case k.field == failureNotifications:
+		what = "Notifications"
+	case strings.HasPrefix(k.field, failureOutputPrefix):
+		what = fmt.Sprintf("output %q", strings.TrimPrefix(k.field, failureOutputPrefix))
+	case strings.HasPrefix(k.field, failureCallInputPrefix):
+		what = fmt.Sprintf("input %q", strings.TrimPrefix(k.field, failureCallInputPrefix))
+	case strings.HasPrefix(k.field, failureCallEnvPrefix):
+		what = fmt.Sprintf("variable %q", strings.TrimPrefix(k.field, failureCallEnvPrefix))
+	case k.field == failureCallRun:
+		what = "command"
+	default:
+		what = k.field
 	}
 	if k.step != "" {
-		label = "step " + k.step + " " + label
+		what = fmt.Sprintf("Step %q %s", k.step, what)
 	}
-	line := fmt.Sprintf("%s: kept, it holds the %s of %s %s", label,
+	line := fmt.Sprintf("%s kept as written because it holds the %s of %s %s", what,
 		plural(len(k.vars), "value", "values"), plural(len(k.vars), "host variable", "host variables"), strings.Join(k.vars, ", "))
 	if len(k.env) > 0 {
 		line += "; set " + strings.Join(k.env, ", ") + " under env"
 	}
-	return line
+	return line + "."
 }

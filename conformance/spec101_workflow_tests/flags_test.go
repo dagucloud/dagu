@@ -128,12 +128,12 @@ func TestWorkflowTestJUnit(t *testing.T) {
 
 	failing := report.Suites[0]
 	require.Equal(t, "workflows/failing.test.yaml", failing.Name)
-	require.Equal(t, "status: expected succeeded, got failed", failing.Cases[0].Failure.Message)
-	require.Contains(t, failing.Cases[0].Failure.Text, "  step deploy: expected skipped, got aborted")
+	require.Equal(t, "Run: expected status succeeded, got failed.", failing.Cases[0].Failure.Message)
+	require.Contains(t, failing.Cases[0].Failure.Text, "       Step \"deploy\": expected status skipped, got aborted.")
 
 	ship := report.Suites[1]
 	require.Len(t, ship.Cases, 2)
-	require.Contains(t, ship.Cases[0].Error.Message, "param build_date")
+	require.Contains(t, ship.Cases[0].Error.Message, `Param "build_date"`)
 	require.Equal(t, "0.000", ship.Cases[0].Time)
 	require.Nil(t, ship.Cases[1].Failure)
 	require.Nil(t, ship.Cases[1].Error)
@@ -198,9 +198,9 @@ func TestWorkflowTestRun(t *testing.T) {
 		stdout          string
 	}{
 		{"selects", "stops", "release.test.yaml", 0,
-			"PASS workflows/release.test.yaml: a failed build stops the deploy ("},
-		{"selects none", "^none$", "release.test.yaml", 0, "0 cases: 0 passed, 0 failed\n"},
-		{"file error", "none", "smoke.test.yaml", 2, "INVALID workflows/smoke.test.yaml\n"},
+			"PASS   workflows/release.test.yaml: a failed build stops the deploy  "},
+		{"selects none", "^none$", "release.test.yaml", 0, "Cases: 0 passed\n"},
+		{"file error", "none", "smoke.test.yaml", 2, "ERROR  workflows/smoke.test.yaml: test file is invalid\n"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -234,9 +234,9 @@ func TestWorkflowTestKeep(t *testing.T) {
 			if format == "json" {
 				dir = decodeReport(t, result.Stdout()).Cases[0].CaseDir
 			} else {
-				_, after, ok := strings.Cut(result.Stdout(), "  case directory ")
+				_, after, ok := strings.Cut(result.Stdout(), `Kept the case directory "`)
 				require.True(t, ok, result.Stdout())
-				dir, _, _ = strings.Cut(after, "\n")
+				dir, _, _ = strings.Cut(after, "\".\n")
 			}
 			require.True(t, filepath.IsAbs(dir), dir)
 			var redirect string

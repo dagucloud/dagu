@@ -9,6 +9,8 @@ import (
 	"io"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/jsonutil"
 	"github.com/dagucloud/dagu/v2/internal/dagtest"
@@ -103,47 +105,105 @@ type caseFailure struct {
 	message string
 }
 
-// String returns the failure as a line of the text report.
+// String returns the failure as a sentence of the text report.
 func (f caseFailure) String() string {
+	subject := "Run"
+	if f.step != "" {
+		subject = fmt.Sprintf("Step %q", f.step)
+	}
 	switch {
 	case f.field == failureError:
-		return fmt.Sprint(f.actual)
+		return sentence(fmt.Sprint(f.actual))
 	case f.field == failureTimeout:
-		return fmt.Sprintf("timeout: did not finish within %v", f.expected)
+		return fmt.Sprintf("Did not finish within %s.", shortDuration(f.expected))
 	case f.field == failureLimit:
-		return fmt.Sprintf("step %s: %s", f.step, f.message)
+		return fmt.Sprintf("%s: %s", subject, endSentence(f.message))
 	case f.field == failureNotifications:
-		return fmt.Sprintf("notifications: expected %s, got %s",
+		return fmt.Sprintf("Notifications: expected %s, got %s.",
 			notificationList(f.expected.([]testNotification)), notificationList(f.actual.([]testNotification)))
-	case strings.HasPrefix(f.field, failureOutputPrefix):
-		actual := "nothing"
-		if f.actual != nil {
-			actual = fmt.Sprintf("%s", f.actual)
-		}
-		return fmt.Sprintf("step %s output %s: expected %s, got %s", f.step, strings.TrimPrefix(f.field, failureOutputPrefix), f.expected, actual)
-	case f.field == failureCall:
-		return fmt.Sprintf("step %s called_with: expected a call, got none", f.step)
-	case f.field == failureCallRun+failureContains:
-		return fmt.Sprintf("step %s %s: expected to contain %s, got %s", f.step, failureCallRun, f.expected, f.actual)
-	case f.field == failureCallRun+failureMatches:
-		return fmt.Sprintf("step %s %s: expected to match %s, got %s", f.step, failureCallRun, f.expected, f.actual)
-	case strings.HasPrefix(f.field, failureCall):
-		actual := "nothing"
-		if f.actual != nil {
-			actual = fmt.Sprintf("%s", f.actual)
-		}
-		return fmt.Sprintf("step %s %s: expected %s, got %s", f.step, f.field, f.expected, actual)
-	case strings.HasSuffix(f.field, failureContains):
-		return fmt.Sprintf("step %s %s: does not contain %s", f.step, strings.TrimSuffix(f.field, failureContains), quoteJSON(f.expected))
-	case strings.HasSuffix(f.field, failureMatches):
-		return fmt.Sprintf("step %s %s: does not match %s", f.step, strings.TrimSuffix(f.field, failureMatches), quoteJSON(f.expected))
-	case f.step == "":
-		return fmt.Sprintf("%s: expected %v, got %v", f.field, f.expected, f.actual)
 	case f.field == failureStatus:
-		return fmt.Sprintf("step %s: expected %v, got %v", f.step, f.expected, f.actual)
+		return fmt.Sprintf("%s: expected status %v, got %v.", subject, f.expected, f.actual)
+	case f.field == failureAttempts:
+		return fmt.Sprintf("%s: expected %v %s, got %v.", subject, f.expected, plural(f.expected.(int), "attempt", "attempts"), f.actual)
+	case strings.HasPrefix(f.field, failureOutputPrefix):
+		return valueFailure(subject, fmt.Sprintf("output %q", strings.TrimPrefix(f.field, failureOutputPrefix)), f.expected, f.actual)
+	case f.field == failureCall:
+		return fmt.Sprintf("%s: expected a call, got none.", subject)
+	case f.field == failureCallRun:
+		return fmt.Sprintf("%s: called with %s, expected %s.", subject, plainText(f.actual), plainText(f.expected))
+	case f.field == failureCallRun+failureContains:
+		return fmt.Sprintf("%s: called with %s, expected it to contain %s.", subject, plainText(f.actual), f.expected)
+	case f.field == failureCallRun+failureMatches:
+		return fmt.Sprintf("%s: called with %s, expected it to match %s.", subject, plainText(f.actual), f.expected)
+	case strings.HasPrefix(f.field, failureCallInputPrefix):
+		return valueFailure(subject, fmt.Sprintf("input %q", strings.TrimPrefix(f.field, failureCallInputPrefix)), f.expected, f.actual)
+	case strings.HasPrefix(f.field, failureCallEnvPrefix):
+		return valueFailure(subject, fmt.Sprintf("variable %q", strings.TrimPrefix(f.field, failureCallEnvPrefix)), f.expected, f.actual)
+	case strings.HasSuffix(f.field, failureContains):
+		return fmt.Sprintf("%s: %s does not contain %s.", subject, strings.TrimSuffix(f.field, failureContains), quoteJSON(f.expected))
+	case strings.HasSuffix(f.field, failureMatches):
+		return fmt.Sprintf("%s: %s does not match %s.", subject, strings.TrimSuffix(f.field, failureMatches), quoteJSON(f.expected))
 	default:
-		return fmt.Sprintf("step %s %s: expected %v, got %v", f.step, f.field, f.expected, f.actual)
+		return fmt.Sprintf("%s: %s expected %v, got %v.", subject, f.field, f.expected, f.actual)
 	}
+}
+
+// valueFailure writes the failure of a value the step published or was
+// called with. An actual of nil is a value the step does not have.
+func valueFailure(subject, what string, expected, actual any) string {
+	if actual == nil {
+		return fmt.Sprintf("%s: %s is not set, expected %s.", subject, what, expected)
+	}
+	return fmt.Sprintf("%s: %s is %s, expected %s.", subject, what, actual, expected)
+}
+
+// plainText returns a value that is a JSON string as its text, so a command
+// reads as written, and any other value as it is.
+func plainText(v any) string {
+	var text string
+	if raw, ok := v.(json.RawMessage); ok && json.Unmarshal(raw, &text) == nil {
+		return text
+	}
+	return fmt.Sprint(v)
+}
+
+// shortDuration writes a duration without its trailing zero units, such as
+// 5m for five minutes.
+func shortDuration(v any) string {
+	d, ok := v.(time.Duration)
+	if !ok {
+		return fmt.Sprint(v)
+	}
+	text := d.String()
+	if strings.HasSuffix(text, "m0s") {
+		text = strings.TrimSuffix(text, "0s")
+	}
+	if strings.HasSuffix(text, "h0m") {
+		text = strings.TrimSuffix(text, "0m")
+	}
+	return text
+}
+
+// sentence returns text as a sentence: its first word capitalized when it
+// is a plain word, not a path or a name such as steps[0], and a period at
+// its end unless it ends a sentence already.
+func sentence(text string) string {
+	word, _, _ := strings.Cut(text, " ")
+	if word == "" || strings.ContainsFunc(word, func(r rune) bool { return !unicode.IsLetter(r) }) {
+		return endSentence(text)
+	}
+	r, size := utf8.DecodeRuneInString(text)
+	return endSentence(string(unicode.ToUpper(r)) + text[size:])
+}
+
+// endSentence returns text with a period at its end unless it ends a
+// sentence already.
+func endSentence(text string) string {
+	text = strings.TrimRight(text, " \n")
+	if text == "" || strings.HasSuffix(text, ".") || strings.HasSuffix(text, "?") || strings.HasSuffix(text, "!") {
+		return text
+	}
+	return text + "."
 }
 
 // Results of a case.
@@ -164,26 +224,62 @@ func (c caseResult) result() string {
 	}
 }
 
+// Layout of the text report: a label column of labelWidth, then the file
+// and what the line is about. The lines under it align with the file.
+const (
+	labelWidth   = 7
+	detailIndent = "       "
+)
+
+// Labels of the text report.
+const (
+	labelPass  = "PASS"
+	labelFail  = "FAIL"
+	labelError = "ERROR"
+)
+
 // testReport writes the report of dagu test and counts the cases. The text
 // report is written as each case ends.
 type testReport struct {
 	out io.Writer
+	// color styles the text report.
+	color palette
+	// verbose also writes the default mock, the automatic approvals, and
+	// the notifications of each case.
+	verbose bool
 	// json and junit collect the report for --format json and --format
 	// junit, which is written once every case has ended. Both nil writes
 	// text.
-	json         *jsonTestReport
-	junit        *junitTestReport
-	passed       int
-	failed       int
-	invalid      int
-	invalidFiles int
+	json    *jsonTestReport
+	junit   *junitTestReport
+	passed  int
+	failed  int
+	invalid int
+	// invalidTestFiles counts the test files that are invalid, and
+	// unloadedDAGs the DAG files without tests that fail to load.
+	invalidTestFiles int
+	unloadedDAGs     int
 	// untestedDAGs counts the DAG files that load and that no selected
 	// test file tests.
 	untestedDAGs int
+	// wrote is set once the text report has a line.
+	wrote bool
 }
 
-func (r *testReport) writeInvalidFile(file string, errs []dagtest.Finding) {
-	r.invalidFiles++
+// writeInvalidTestFile reports a test file that is invalid, so none of
+// its cases runs.
+func (r *testReport) writeInvalidTestFile(file string, errs []dagtest.Finding) {
+	r.invalidTestFiles++
+	r.writeInvalidFile(file, "test file is invalid", errs)
+}
+
+// writeUnloadedDAG reports a DAG file without tests that fails to load.
+func (r *testReport) writeUnloadedDAG(file string, errs []dagtest.Finding) {
+	r.unloadedDAGs++
+	r.writeInvalidFile(file, "DAG does not load", errs)
+}
+
+func (r *testReport) writeInvalidFile(file, what string, errs []dagtest.Finding) {
 	if r.json != nil {
 		r.json.InvalidFiles = append(r.json.InvalidFiles, jsonInvalidFile{File: file, Errors: jsonErrors(errs)})
 		return
@@ -192,10 +288,8 @@ func (r *testReport) writeInvalidFile(file string, errs []dagtest.Finding) {
 		r.junit.addInvalidFile(file, errs)
 		return
 	}
-	r.printf("INVALID %s\n", file)
-	for _, err := range errs {
-		r.printf("  %s\n", err)
-	}
+	r.writeHeadline(labelError, styleBoldRed, file+": "+what)
+	r.writeFindings(errs)
 }
 
 // addUntestedDAG counts the DAG file that file names, which loads and which
@@ -224,15 +318,30 @@ func (r *testReport) writeCase(c caseResult) {
 		r.junit.addCase(c)
 		return
 	}
+	duration := "  " + r.color.paint(styleDim, fmt.Sprintf("%.2fs", c.duration.Seconds()))
 	switch c.result() {
 	case resultInvalid:
-		r.printf("INVALID %s: %s\n", c.file, c.name)
+		r.writeHeadline(labelError, styleBoldRed, c.file+": "+c.name)
 	case resultFail:
-		r.printf("FAIL %s: %s (%.2fs)\n", c.file, c.name, c.duration.Seconds())
+		r.writeHeadline(labelFail, styleBoldRed, c.file+": "+c.name+duration)
 	default:
-		r.printf("PASS %s: %s (%.2fs)\n", c.file, c.name, c.duration.Seconds())
+		r.writeHeadline(labelPass, styleBoldGreen, c.file+": "+c.name+duration)
 	}
 	r.writeCaseDetails(c)
+}
+
+// writeHeadline writes the line of a case or file: its label in style, in
+// the label column, then text.
+func (r *testReport) writeHeadline(label string, style textStyle, text string) {
+	r.wrote = true
+	r.printf("%s%s%s\n", r.color.paint(style, label), strings.Repeat(" ", labelWidth-len(label)), text)
+}
+
+// writeFindings writes the errors of an invalid case or file.
+func (r *testReport) writeFindings(errs []dagtest.Finding) {
+	for _, err := range errs {
+		r.writeDetail(stylePlain, err.String())
+	}
 }
 
 // writeCaseDetails writes the lines that follow the case's line in the text
@@ -240,44 +349,56 @@ func (r *testReport) writeCase(c caseResult) {
 func (r *testReport) writeCaseDetails(c caseResult) {
 	switch c.result() {
 	case resultInvalid:
-		for _, err := range c.errors {
-			r.printf("  %s\n", err)
-		}
-		r.writeFix("fix, ready to paste:", c.fix)
-		r.writeFix("fix for the test file, ready to paste:", c.fileFix)
+		r.writeFindings(c.errors)
+		r.writeFix("Add this to the case:", c.fix)
+		r.writeFix("Add this to the test file:", c.fileFix)
 	case resultFail:
 		for _, failure := range c.failures {
-			r.printf("  %s\n", failure)
+			r.writeDetail(styleRed, failure.String())
 		}
 	}
-	if len(c.defaultMocked) > 0 {
-		r.printf("  default mock: %s\n", strings.Join(c.defaultMocked, ", "))
-	}
-	if len(c.autoApproved) > 0 {
-		r.printf("  approved automatically: %s\n", strings.Join(c.autoApproved, ", "))
-	}
-	for _, n := range c.notifications {
-		r.printf("  %s\n", n.line())
+	if r.verbose {
+		if len(c.defaultMocked) > 0 {
+			r.writeDetail(styleDim, "Default mock: "+strings.Join(c.defaultMocked, ", ")+".")
+		}
+		if len(c.autoApproved) > 0 {
+			r.writeDetail(styleDim, "Approved automatically: "+strings.Join(c.autoApproved, ", ")+".")
+		}
+		for _, n := range c.notifications {
+			r.writeDetail(styleDim, n.line())
+		}
 	}
 	if c.caseDir != "" {
-		r.printf("  case directory %s\n", c.caseDir)
+		r.writeDetail(styleDim, `Kept the case directory "`+c.caseDir+`".`)
 	}
 	if c.update != nil {
 		for _, k := range c.update.kept {
-			r.printf("  %s\n", k)
+			r.writeDetail(stylePlain, k.String())
 		}
-		r.printf("  %s\n", c.update.line())
+		r.writeDetail(styleDim, c.update.line())
 	}
 }
 
-// writeFix writes a fix under its title, indented by four spaces.
+// writeDetail writes text in style under the line of its case or file,
+// aligned with its file. Every line of a text that spans lines gets the same
+// indent, and blank lines are left out, so no line of it reads as the line
+// of a case or file.
+func (r *testReport) writeDetail(style textStyle, text string) {
+	for line := range strings.SplitSeq(text, "\n") {
+		if strings.TrimSpace(line) != "" {
+			r.printf("%s%s\n", detailIndent, r.color.paint(style, line))
+		}
+	}
+}
+
+// writeFix writes a fix under its title, indented by two more spaces.
 func (r *testReport) writeFix(title, fix string) {
-	if fix == "" {
+	if strings.TrimSpace(fix) == "" {
 		return
 	}
-	r.printf("  %s\n", title)
+	r.writeDetail(styleCyan, title)
 	for line := range strings.Lines(fix) {
-		r.printf("    %s", line)
+		r.printf("%s  %s", detailIndent, r.color.paint(styleCyan, line))
 	}
 }
 
@@ -290,18 +411,32 @@ func (r *testReport) writeSummary() error {
 	if r.junit != nil {
 		return r.junit.write(r.out)
 	}
-	total := r.passed + r.failed + r.invalid
-	r.printf("%d %s: %d passed, %d failed", total, plural(total, "case", "cases"), r.passed, r.failed)
-	if r.invalid > 0 {
-		r.printf(", %d invalid", r.invalid)
+	if r.wrote {
+		r.printf("\n")
 	}
-	if r.invalidFiles > 0 {
-		r.printf(", %d invalid %s", r.invalidFiles, plural(r.invalidFiles, "file", "files"))
+	// Each count is colored by its outcome, so a line reads part by part.
+	c := r.color
+	cases := fmt.Sprintf("Cases: %s passed", c.count(r.passed, styleBoldGreen))
+	if r.failed > 0 {
+		cases += fmt.Sprintf(", %s failed", c.count(r.failed, styleBoldRed))
+	}
+	if r.invalid > 0 {
+		cases += fmt.Sprintf(", %s %s", c.count(r.invalid, styleBoldRed), plural(r.invalid, "error", "errors"))
+	}
+	r.printf("%s\n", cases)
+	if r.invalidTestFiles > 0 {
+		r.printf("Test files: %s %s\n", c.count(r.invalidTestFiles, styleBoldRed), plural(r.invalidTestFiles, "is invalid", "are invalid"))
+	}
+	var dags []string
+	if r.unloadedDAGs > 0 {
+		dags = append(dags, fmt.Sprintf("%s %s", c.count(r.unloadedDAGs, styleBoldRed), plural(r.unloadedDAGs, "does not load", "do not load")))
 	}
 	if r.untestedDAGs > 0 {
-		r.printf(", %d %s without tests", r.untestedDAGs, plural(r.untestedDAGs, "DAG", "DAGs"))
+		dags = append(dags, fmt.Sprintf("%s %s", c.count(r.untestedDAGs, styleBold), plural(r.untestedDAGs, "has no tests", "have no tests")))
 	}
-	r.printf("\n")
+	if len(dags) > 0 {
+		r.printf("DAGs: %s\n", strings.Join(dags, ", "))
+	}
 	return nil
 }
 
@@ -309,7 +444,7 @@ func (r *testReport) writeSummary() error {
 // that applies.
 func (r *testReport) exitStatus() int {
 	switch {
-	case r.invalid > 0 || r.invalidFiles > 0:
+	case r.invalid > 0 || r.invalidTestFiles > 0 || r.unloadedDAGs > 0:
 		return testExitInvalid
 	case r.failed > 0:
 		return testExitFailed
@@ -343,7 +478,7 @@ type testNotification struct {
 func (n testNotification) String() string {
 	text := n.Kind
 	if n.Step != "" {
-		text += " step " + n.Step
+		text += fmt.Sprintf(" of step %q", n.Step)
 	}
 	if n.To != nil {
 		text += " to " + strings.Join(n.To, ", ")
@@ -353,11 +488,7 @@ func (n testNotification) String() string {
 
 // line writes the notification as a line of a case that ran.
 func (n testNotification) line() string {
-	to := strings.Join(n.To, ", ")
-	if n.Step != "" {
-		return fmt.Sprintf("notification %s, step %s: %s", n.Kind, n.Step, to)
-	}
-	return fmt.Sprintf("notification %s: %s", n.Kind, to)
+	return "Would send " + n.String() + "."
 }
 
 // notificationList writes the notifications of a notifications failure,

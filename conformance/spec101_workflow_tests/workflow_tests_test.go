@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strings"
 	"testing"
@@ -35,122 +36,119 @@ func TestWorkflowTests(t *testing.T) {
 		lines []string
 	}{
 		{"release.test.yaml", 0, []string{
-			"PASS workflows/release.test.yaml: deploys the built image (",
-			"PASS workflows/release.test.yaml: a failed build stops the deploy (",
-			"2 cases: 2 passed, 0 failed\n",
+			"PASS   workflows/release.test.yaml: deploys the built image  ",
+			"PASS   workflows/release.test.yaml: a failed build stops the deploy  ",
+			"\nCases: 2 passed\n",
 		}},
 		{"failing.test.yaml", 1, []string{
-			"FAIL workflows/failing.test.yaml: a failed build skips the deploy (",
-			"  status: expected succeeded, got failed\n",
-			"  step deploy: expected skipped, got aborted\n",
-			"  step build attempts: expected 2, got 1\n",
-			"1 case: 0 passed, 1 failed\n",
+			"FAIL   workflows/failing.test.yaml: a failed build skips the deploy  ",
+			"       Run: expected status succeeded, got failed.\n",
+			"       Step \"deploy\": expected status skipped, got aborted.\n",
+			"       Step \"build\": expected 2 attempts, got 1.\n",
+			"\nCases: 0 passed, 1 failed\n",
 		}},
 		// The param service has an eval without command substitution, so
 		// no line names it.
 		{"ship.test.yaml", 2, []string{
-			"INVALID workflows/ship.test.yaml: ships\n",
-			"  param build_date: ",
-			"  step deploy: action ssh.run ",
-			"  step hook: action http.request ",
-			"  step summary: action chat.completion ",
-			"  step lint: command ",
-			"  step lint: precondition ",
-			"  handler_on.failure: action mail.send ",
-			`  fix, ready to paste:
-    params:
-      build_date: ""
-    mocks:
-      deploy: {}
-      hook: {}
-      summary: {}
-      lint:
-        precondition: met
-      handler_on.failure: {}
+			"ERROR  workflows/ship.test.yaml: ships\n",
+			"       Param \"build_date\" is computed by a command.\n",
+			"       Step \"deploy\" runs ssh.run but has no mock.\n",
+			"       Step \"hook\" runs http.request but has no mock.\n",
+			"       Step \"summary\" runs chat.completion but has no mock.\n",
+			"       Step \"lint\" runs a command but has no mock.\n",
+			"       Step \"lint\" has a precondition that runs a command.\n",
+			"       Step \"handler_on.failure\" runs mail.send but has no mock.\n",
+			`       Add this to the case:
+         params:
+           build_date: ""
+         mocks:
+           deploy: {}
+           hook: {}
+           summary: {}
+           lint:
+             precondition: met
+           handler_on.failure: {}
 `,
-			"PASS workflows/ship.test.yaml: handling every source ships (",
-			"2 cases: 1 passed, 0 failed, 1 invalid\n",
+			"PASS   workflows/ship.test.yaml: handling every source ships  ",
+			"\nCases: 1 passed, 1 error\n",
 		}},
 		{"inputs.test.yaml", 2, []string{
-			"INVALID workflows/inputs.test.yaml: a param dagu start rejects is invalid\n  params: ",
-			"3 cases: 2 passed, 0 failed, 1 invalid\n",
+			"ERROR  workflows/inputs.test.yaml: a param dagu start rejects is invalid\n       ",
+			"\nCases: 2 passed, 1 error\n",
 		}},
 		{"default.test.yaml", 2, []string{
-			"PASS workflows/default.test.yaml: every step succeeds by default (",
-			"  default mock: build, deploy\n",
-			"INVALID workflows/default.test.yaml: a mock without its declared output is invalid\n  mocks.build.outputs: ",
-			"3 cases: 2 passed, 0 failed, 1 invalid\n",
+			"PASS   workflows/default.test.yaml: every step succeeds by default  ",
+			"ERROR  workflows/default.test.yaml: a mock without its declared output is invalid\n       Field mocks.build.outputs ",
+			"\nCases: 2 passed, 1 error\n",
 		}},
-		{"change.test.yaml", 0, []string{"4 cases: 4 passed, 0 failed\n"}},
+		{"change.test.yaml", 0, []string{"\nCases: 4 passed\n"}},
 		{"migrate.test.yaml", 2, []string{
-			"INVALID workflows/migrate.test.yaml: an unscripted DAG precondition is invalid\n  precondition: ",
-			"3 cases: 2 passed, 0 failed, 1 invalid\n",
+			"ERROR  workflows/migrate.test.yaml: an unscripted DAG precondition is invalid\n       The DAG has a precondition that runs a command.\n",
+			"\nCases: 2 passed, 1 error\n",
 		}},
 		{"poll.test.yaml", 2, []string{
-			"PASS workflows/poll.test.yaml: polls until nothing is pending (",
-			"INVALID workflows/poll.test.yaml: a result without condition is invalid\n  step poll: ",
-			"INVALID workflows/poll.test.yaml: an unbounded side-effect-free step is invalid\n  step idle: ",
-			"PASS workflows/poll.test.yaml: without a limit the results bound a mocked step (",
-			"FAIL workflows/poll.test.yaml: without a limit an unmocked step fails the case (",
-			"  step tick: repeat limit 0 leaves the step continuous; mock it with results\n",
+			"PASS   workflows/poll.test.yaml: polls until nothing is pending  ",
+			"ERROR  workflows/poll.test.yaml: a result without condition is invalid\n       Step \"poll\" ",
+			"ERROR  workflows/poll.test.yaml: an unbounded side-effect-free step is invalid\n       Step \"idle\" ",
+			"PASS   workflows/poll.test.yaml: without a limit the results bound a mocked step  ",
+			"FAIL   workflows/poll.test.yaml: without a limit an unmocked step fails the case  ",
+			"       Step \"tick\": repeat limit 0 leaves the step continuous; mock it with results.\n",
 		}},
 		{"window.test.yaml", 2, []string{
-			"  step choose_window: human.task waits for required values; set review",
-			"3 cases: 2 passed, 0 failed, 1 invalid\n",
+			"       Step \"choose_window\" waits for values the test does not give.\n",
+			"         mocks:\n           choose_window:\n             review:\n",
+			"\nCases: 2 passed, 1 error\n",
 		}},
 		{"gate.test.yaml", 2, []string{
-			"PASS workflows/gate.test.yaml: an approved release is announced (",
-			"  approved automatically: release\n",
-			"  step announce: approval waits for required values; set review",
-			"3 cases: 2 passed, 0 failed, 1 invalid\n",
+			"PASS   workflows/gate.test.yaml: an approved release is announced  ",
+			"       Step \"announce\" waits for values the test does not give.\n",
+			"         mocks:\n           announce:\n",
+			"             review:\n",
+			"\nCases: 2 passed, 1 error\n",
 		}},
 		{"episodes.test.yaml", 2, []string{
-			"PASS workflows/episodes.test.yaml: a mocked foreach succeeds without expanding items (",
-			"INVALID workflows/episodes.test.yaml: a foreach with a command body is invalid\n  step summarize, body step one: ",
+			"PASS   workflows/episodes.test.yaml: a mocked foreach succeeds without expanding items  ",
+			"ERROR  workflows/episodes.test.yaml: a foreach with a command body is invalid\n       Body step \"one\" of step \"summarize\" ",
 		}},
 		{"parent.test.yaml", 2, []string{
-			"PASS workflows/parent.test.yaml: a real child of side-effect-free steps runs in the case (",
-			"INVALID workflows/parent.test.yaml: a real child with a command step is invalid\n  step call, child child, step write: ",
+			"PASS   workflows/parent.test.yaml: a real child of side-effect-free steps runs in the case  ",
+			"ERROR  workflows/parent.test.yaml: a real child with a command step is invalid\n       In child DAG \"child\", which step \"call\" runs for real, step \"write\" ",
 		}},
-		{"service.test.yaml", 0, []string{"2 cases: 2 passed, 0 failed\n"}},
+		{"service.test.yaml", 0, []string{"\nCases: 2 passed\n"}},
 		{"publish.test.yaml", 2, []string{
-			"PASS workflows/publish.test.yaml: a case without a real step needs no secret (",
-			"INVALID workflows/publish.test.yaml: a real step needs every secret\n  secret API_TOKEN: ",
+			"PASS   workflows/publish.test.yaml: a case without a real step needs no secret  ",
+			"ERROR  workflows/publish.test.yaml: a real step needs every secret\n       Secret \"API_TOKEN\" ",
+			"       Add this to the test file:\n",
 		}},
-		{"nightly.test.yaml", 0, []string{"PASS workflows/nightly.test.yaml: the second run attempt succeeds ("}},
-		{"uploader.test.yaml", 0, []string{
-			"PASS workflows/uploader.test.yaml: failing tests send mail (",
-			"  notification mail_on.failure: oncall@example.com\n",
-		}},
+		{"nightly.test.yaml", 0, []string{"PASS   workflows/nightly.test.yaml: the second run attempt succeeds  "}},
+		{"uploader.test.yaml", 0, []string{"PASS   workflows/uploader.test.yaml: failing tests send mail  "}},
 		// A stream assertion reads the last execution, so the first try of
 		// the retried check is not in its stdout.
 		{"report.test.yaml", 1, []string{
-			"PASS workflows/report.test.yaml: the summary reports the count (",
-			"PASS workflows/report.test.yaml: a failed check sends one mail (",
-			"  notification mail_on.failure: oncall@example.com\n",
-			"FAIL workflows/report.test.yaml: every failed assertion is reported (",
-			"  attempts: expected 2, got 1\n",
-			"  step count output files: expected \"03\", got \"3\"\n",
-			"  step count output stats: expected {\"lines\":41}, got {\"files\":3,\"lines\":40}\n",
-			"  step summary stdout: does not contain \"4 files\"\n",
-			"  step summary stderr: does not match \"error\"\n",
-			"  notifications: expected none, got mail_on.failure to oncall@example.com\n",
-			"  notification mail_on.failure: oncall@example.com\n",
-			"3 cases: 2 passed, 1 failed\n",
+			"PASS   workflows/report.test.yaml: the summary reports the count  ",
+			"PASS   workflows/report.test.yaml: a failed check sends one mail  ",
+			"FAIL   workflows/report.test.yaml: every failed assertion is reported  ",
+			"       Run: expected 2 attempts, got 1.\n",
+			"       Step \"count\": output \"files\" is \"3\", expected \"03\".\n",
+			"       Step \"count\": output \"stats\" is {\"files\":3,\"lines\":40}, expected {\"lines\":41}.\n",
+			"       Step \"summary\": stdout does not contain \"4 files\".\n",
+			"       Step \"summary\": stderr does not match \"error\".\n",
+			"       Notifications: expected none, got mail_on.failure to oncall@example.com.\n",
+			"\nCases: 2 passed, 1 failed\n",
 		}},
 		// The mocked deploy is checked against the command it would have
 		// run, with the mocked tag in it, and notify against its with
 		// inputs, the secret as its placeholder.
 		{"called.test.yaml", 2, []string{
-			"PASS workflows/called.test.yaml: deploys the built image (",
-			"FAIL workflows/called.test.yaml: a wrong tag reaches the deploy (",
-			`  step deploy called_with.run: expected to contain "v1.2.3", got "touch deploy.ran \"v1.2.4\""` + "\n",
-			"INVALID workflows/called.test.yaml: an action step takes no run\n",
-			"  expect.steps.notify.called_with.run: the step runs action http.request, which takes no run; assert with\n",
-			"3 cases: 1 passed, 1 failed, 1 invalid\n",
+			"PASS   workflows/called.test.yaml: deploys the built image  ",
+			"FAIL   workflows/called.test.yaml: a wrong tag reaches the deploy  ",
+			`       Step "deploy": called with touch deploy.ran "v1.2.4", expected it to contain "v1.2.3".` + "\n",
+			"ERROR  workflows/called.test.yaml: an action step takes no run\n",
+			"       Field expect.steps.notify.called_with.run is set, but the step runs action http.request, which takes no run; assert with.\n",
+			"\nCases: 1 passed, 1 failed, 1 error\n",
 		}},
-		{"smoke.test.yaml", 2, []string{"INVALID workflows/smoke.test.yaml\n", "rename", "0 cases: 0 passed, 0 failed, 1 invalid file\n"}},
-		{"compile.test.yaml", 2, []string{"INVALID workflows/compile.test.yaml\n", "Spec 033"}},
+		{"smoke.test.yaml", 2, []string{"ERROR  workflows/smoke.test.yaml: test file is invalid\n", "rename", "\nCases: 0 passed\nTest files: 1 is invalid\n"}},
+		{"compile.test.yaml", 2, []string{"ERROR  workflows/compile.test.yaml: test file is invalid\n", "Spec 033"}},
 	}
 
 	for _, tc := range cases {
@@ -171,6 +169,29 @@ func TestWorkflowTests(t *testing.T) {
 	}
 }
 
+// -v adds the steps the default mock replaced, the waits approved
+// automatically, and the notifications a case would have sent, which the
+// report leaves out without it.
+func TestWorkflowTestVerbose(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct{ file, line string }{
+		{"default.test.yaml", "       Default mock: build, deploy.\n"},
+		{"gate.test.yaml", "       Approved automatically: release.\n"},
+		{"uploader.test.yaml", "       Would send mail_on.failure to oncall@example.com.\n"},
+	} {
+		t.Run(tc.file, func(t *testing.T) {
+			t.Parallel()
+
+			dagu := harness.NewRunner(t)
+			verbose := dagu.Run("test", "-v", "workflows/"+tc.file)
+			require.Contains(t, verbose.Stdout(), tc.line)
+			plain := dagu.Run("test", "workflows/"+tc.file)
+			require.NotContains(t, plain.Stdout(), tc.line)
+		})
+	}
+}
+
 // The fix an invalid case prints, pasted into its test file, makes the case
 // valid (RFC 020 criterion 42). The case is the file's last entry, so its
 // fields end the file. The JSON report holds the same fix.
@@ -180,8 +201,8 @@ func TestWorkflowTestFix(t *testing.T) {
 	dagu := harness.NewRunner(t)
 	result := dagu.Run("test", "workflows/fix.test.yaml")
 	result.ExpectExitCode(2)
-	fix := pastedBlock(t, result.Stdout(), "  fix, ready to paste:\n")
-	fileFix := pastedBlock(t, result.Stdout(), "  fix for the test file, ready to paste:\n")
+	fix := pastedBlock(t, result.Stdout(), "       Add this to the case:\n")
+	fileFix := pastedBlock(t, result.Stdout(), "       Add this to the test file:\n")
 
 	report := decodeReport(t, dagu.Run("test", "--format", "json", "workflows/fix.test.yaml").Stdout())
 	require.Equal(t, fix, report.Cases[0].Fix)
@@ -197,11 +218,44 @@ func TestWorkflowTestFix(t *testing.T) {
 
 	result = dagu.Run("test", "workflows/fix.test.yaml")
 	result.ExpectExitCode(0)
-	expectLines(t, result.Stdout(), "PASS workflows/fix.test.yaml: every source is unhandled (")
+	expectLines(t, result.Stdout(), "PASS   workflows/fix.test.yaml: every source is unhandled  ")
 	for _, pattern := range leftovers {
 		matches, err := filepath.Glob(dagu.ProjectPath(pattern))
 		require.NoError(t, err)
 		require.Empty(t, matches)
+	}
+}
+
+// The text report goes to a pipe without color, also with CI variables set.
+// FORCE_COLOR colors it without changing its text, NO_COLOR wins over it,
+// and the JSON and JUnit reports stay the same. The one case of
+// fix.test.yaml is invalid, so every run reports the same.
+func TestWorkflowTestColor(t *testing.T) {
+	t.Parallel()
+
+	dagu := harness.NewRunner(t)
+	// The harness sets NO_COLOR, which each run clears unless env sets it.
+	run := func(format string, env ...string) string {
+		t.Helper()
+		result := dagu.RunWithEnv(append([]string{"NO_COLOR=", "TERM=", "FORCE_COLOR=", "CLICOLOR_FORCE="}, env...),
+			"test", "--format", format, "workflows/fix.test.yaml")
+		result.ExpectExitCode(2)
+		return result.Stdout()
+	}
+
+	plain := run("text")
+	require.NotContains(t, plain, "\x1b")
+	require.Equal(t, plain, run("text", "CI=true", "GITHUB_ACTIONS=true"))
+	require.Equal(t, plain, run("text", "NO_COLOR=1", "FORCE_COLOR=1"))
+	colored := run("text", "FORCE_COLOR=1")
+	expectLines(t, colored,
+		"\x1b[1;31mERROR\x1b[0m  workflows/fix.test.yaml: every source is unhandled\n       Param ",
+		"\n       \x1b[36mAdd this to the case:\x1b[0m\n         \x1b[36m",
+		"\nCases: \x1b[1m0\x1b[0m passed, \x1b[1;31m1\x1b[0m error\n",
+	)
+	require.Equal(t, plain, regexp.MustCompile("\x1b\\[[0-9;]*m").ReplaceAllString(colored, ""))
+	for _, format := range []string{"json", "junit"} {
+		require.Equal(t, run(format), run(format, "FORCE_COLOR=1"), format)
 	}
 }
 
@@ -254,7 +308,7 @@ cases:
 
 			result = dagu.Run("test", testFile)
 			result.ExpectExitCode(0)
-			expectLines(t, result.Stdout(), "PASS "+testFile+": initial (", "1 case: 1 passed, 0 failed\n")
+			expectLines(t, result.Stdout(), "PASS   "+testFile+": initial  ", "Cases: 1 passed\n")
 
 			result = dagu.Run("test", "--init", dag)
 			result.ExpectExitCode(2)
@@ -315,19 +369,19 @@ cases:
             contains: build ok
         deploy: aborted
 ` + holds
-	const stdoutFailure = "  step build stdout: does not contain \"build ok\"\n"
+	const stdoutFailure = "       Step \"build\": stdout does not contain \"build ok\".\n"
 
 	result := dagu.Run("test", "--update", "workflows/release.test.yaml")
 	result.ExpectExitCode(1)
 	expectLines(t, result.Stdout(),
-		"FAIL workflows/release.test.yaml: the build passes (", stdoutFailure, "  expect updated\n",
-		"PASS workflows/release.test.yaml: a failed build stops the deploy (", "  expect unchanged\n")
+		"FAIL   workflows/release.test.yaml: the build passes  ", stdoutFailure, "       Expect updated.\n",
+		"PASS   workflows/release.test.yaml: a failed build stops the deploy  ", "       Expect unchanged.\n")
 	dagu.ExpectFileContent("workflows/release.test.yaml", updated)
 
 	result = dagu.Run("test", "workflows/release.test.yaml")
 	result.ExpectExitCode(1)
-	expectLines(t, result.Stdout(), "FAIL workflows/release.test.yaml: the build passes (", stdoutFailure,
-		"PASS workflows/release.test.yaml: a failed build stops the deploy (", "2 cases: 1 passed, 1 failed\n")
+	expectLines(t, result.Stdout(), "FAIL   workflows/release.test.yaml: the build passes  ", stdoutFailure,
+		"PASS   workflows/release.test.yaml: a failed build stops the deploy  ", "Cases: 1 passed, 1 failed\n")
 
 	result = dagu.Run("test", "--update", "--format", "json", "workflows/release.test.yaml")
 	result.ExpectExitCode(1)
@@ -376,11 +430,11 @@ cases:
 	result := dagu.RunWithEnv([]string{"SYNC_TOKEN=" + hostToken}, "test", "--update", "workflows/sync.test.yaml")
 	result.ExpectExitCode(1)
 	expectLines(t, result.Stdout(),
-		"FAIL workflows/sync.test.yaml: the host token reaches the sync (",
-		`  step sync called_with.env.TOKEN: expected "test-token", got "*******"`+"\n",
-		"  step sync called_with.env.TOKEN: kept, it holds the value of host variable SYNC_TOKEN; set TOKEN under env\n",
-		"  expect unchanged\n",
-		"PASS workflows/sync.test.yaml: the case sets the token (", "  expect updated\n")
+		"FAIL   workflows/sync.test.yaml: the host token reaches the sync  ",
+		`       Step "sync": variable "TOKEN" is "*******", expected "test-token".`+"\n",
+		"       Step \"sync\" variable \"TOKEN\" kept as written because it holds the value of host variable SYNC_TOKEN; set TOKEN under env.\n",
+		"       Expect unchanged.\n",
+		"PASS   workflows/sync.test.yaml: the case sets the token  ", "       Expect updated.\n")
 	require.NotContains(t, result.Stdout(), hostToken)
 	dagu.ExpectFileContent("workflows/sync.test.yaml", kept+"test-token\n")
 
@@ -451,9 +505,9 @@ func TestWorkflowTestSelection(t *testing.T) {
 	// Files run in the order of their report paths. A file named twice runs
 	// once, and a directory whose name starts with . is skipped.
 	selected := []string{
-		"PASS selection/nested/two.test.yml: two (",
-		"PASS selection/one.test.yaml: one (",
-		"2 cases: 2 passed, 0 failed\n",
+		"PASS   selection/nested/two.test.yml: two  ",
+		"PASS   selection/one.test.yaml: one  ",
+		"Cases: 2 passed\n",
 	}
 
 	t.Run("arguments", func(t *testing.T) {
@@ -495,7 +549,7 @@ func TestWorkflowTestSelection(t *testing.T) {
 		dagu.Mkdir("empty")
 		result := dagu.RunWithEnv([]string{"DAGU_DAGS_DIR=" + dagu.ProjectPath("empty")}, "test")
 		result.ExpectExitCode(0)
-		result.ExpectStdout("0 cases: 0 passed, 0 failed\n")
+		result.ExpectStdout("Cases: 0 passed\n")
 	})
 }
 
@@ -521,10 +575,10 @@ func TestWorkflowTestDAGsWithoutTests(t *testing.T) {
 		result := newProject(t).Run("test", "ci")
 		result.ExpectExitCode(2)
 		expectLines(t, result.Stdout(),
-			"PASS ci/release.test.yaml: deploys (",
-			"INVALID ci/sync.yaml\n  the DAG fails to load: ",
+			"PASS   ci/release.test.yaml: deploys  ",
+			"ERROR  ci/sync.yaml: DAG does not load\n       ",
 			"retry_polcy",
-			"1 case: 1 passed, 0 failed, 1 invalid file, 1 DAG without tests\n",
+			"Cases: 1 passed\nDAGs: 1 does not load, 1 has no tests\n",
 		)
 		result.ExpectStdoutNotContains("ci/report.yaml")
 	})
@@ -563,7 +617,7 @@ func TestWorkflowTestDiscoveredDAGs(t *testing.T) {
 		dagu := newProject(t)
 		result := dagu.RunWithEnv([]string{"DAGU_DAGS_DIR=" + dagu.ProjectPath("dags")}, "test")
 		result.ExpectExitCode(0)
-		result.ExpectStdout("0 cases: 0 passed, 0 failed, 1 DAG without tests\n")
+		result.ExpectStdout("Cases: 0 passed\nDAGs: 1 has no tests\n")
 	})
 
 	// A child DAG that a DAG calls is checked although discovery leaves out
@@ -577,8 +631,8 @@ func TestWorkflowTestDiscoveredDAGs(t *testing.T) {
 		result := dagu.RunWithEnv([]string{"DAGU_DAGS_DIR=" + dagu.ProjectPath("dags")}, "test")
 		result.ExpectExitCode(2)
 		expectLines(t, result.Stdout(),
-			"INVALID dags/etl/daily.yaml\n  the DAG fails to load: ",
-			"0 cases: 0 passed, 0 failed, 1 invalid file, 2 DAGs without tests\n",
+			"ERROR  dags/etl/daily.yaml: DAG does not load\n       ",
+			"Cases: 0 passed\nDAGs: 1 does not load, 2 have no tests\n",
 		)
 	})
 
@@ -590,8 +644,8 @@ func TestWorkflowTestDiscoveredDAGs(t *testing.T) {
 		result := dagu.RunWithEnv(env, "test")
 		result.ExpectExitCode(2)
 		expectLines(t, result.Stdout(),
-			"INVALID dags/k8s/deployment.yaml\n  the DAG fails to load: ",
-			"0 cases: 0 passed, 0 failed, 1 invalid file, 1 DAG without tests\n",
+			"ERROR  dags/k8s/deployment.yaml: DAG does not load\n       ",
+			"Cases: 0 passed\nDAGs: 1 does not load, 1 has no tests\n",
 		)
 	})
 }
@@ -610,9 +664,9 @@ func TestWorkflowTestDAGArgument(t *testing.T) {
 		result := dagu.Run("test", "workflows/release.yaml", "workflows/release.test.yaml")
 		result.ExpectExitCode(0)
 		expectLines(t, result.Stdout(),
-			"PASS workflows/release.test.yaml: deploys the built image (",
-			"PASS workflows/release.test.yaml: a failed build stops the deploy (",
-			"2 cases: 2 passed, 0 failed\n",
+			"PASS   workflows/release.test.yaml: deploys the built image  ",
+			"PASS   workflows/release.test.yaml: a failed build stops the deploy  ",
+			"Cases: 2 passed\n",
 		)
 	})
 
@@ -624,8 +678,8 @@ func TestWorkflowTestDAGArgument(t *testing.T) {
 		result := dagu.RunWithEnv(env, "test", "--run", "deploys", "release")
 		result.ExpectExitCode(0)
 		expectLines(t, result.Stdout(),
-			"PASS workflows/release.test.yaml: deploys the built image (",
-			"1 case: 1 passed, 0 failed\n",
+			"PASS   workflows/release.test.yaml: deploys the built image  ",
+			"Cases: 1 passed\n",
 		)
 	})
 
@@ -648,8 +702,8 @@ func TestWorkflowTestTimeout(t *testing.T) {
 	result := dagu.Run("test", "--timeout", "1s", "workflows/slow.test.yaml")
 	result.ExpectExitCode(1)
 	expectLines(t, result.Stdout(),
-		"FAIL workflows/slow.test.yaml: a real step outlasts the timeout (",
-		"  timeout: did not finish within 1s\n",
+		"FAIL   workflows/slow.test.yaml: a real step outlasts the timeout  ",
+		"       Did not finish within 1s.\n",
 	)
 	// The stop is logged in the case's log, not in the report.
 	result.ExpectStderr("")
@@ -724,7 +778,7 @@ func expectLines(t *testing.T, out string, parts ...string) {
 	}
 }
 
-// pastedBlock returns the lines indented by four spaces that follow title
+// pastedBlock returns the lines indented by nine spaces that follow title
 // in out, without that indent.
 func pastedBlock(t *testing.T, out, title string) string {
 	t.Helper()
@@ -733,7 +787,7 @@ func pastedBlock(t *testing.T, out, title string) string {
 	require.True(t, ok, "missing %q in:\n%s", title, out)
 	var block strings.Builder
 	for line := range strings.Lines(rest) {
-		text, ok := strings.CutPrefix(line, "    ")
+		text, ok := strings.CutPrefix(line, "         ")
 		if !ok {
 			break
 		}

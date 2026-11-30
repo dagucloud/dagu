@@ -114,9 +114,16 @@ type ValidationError struct {
 	Field string
 	Value any
 	Err   error
+	// Located marks an Err whose message names the place it is about, so
+	// the error, and a ValidationError that wraps it directly, reads as that
+	// message alone.
+	Located bool
 }
 
 func (e *ValidationError) Error() string {
+	if e.located() {
+		return e.Err.Error()
+	}
 	if e.Value == nil {
 		return fmt.Sprintf("field '%s': %v", e.Field, e.Err)
 	}
@@ -125,6 +132,16 @@ func (e *ValidationError) Error() string {
 
 func (e *ValidationError) Unwrap() error {
 	return e.Err
+}
+
+// located reports whether Located is set on e or on the validation error
+// that e wraps directly.
+func (e *ValidationError) located() bool {
+	if e.Located {
+		return true
+	}
+	inner, ok := e.Err.(*ValidationError)
+	return ok && inner.located()
 }
 
 // NewValidationError wraps an error with field context so other packages can build LoadError instances.

@@ -64,9 +64,15 @@ var (
 		usage:  "Rewrite the expect of each case from its run",
 		isBool: true,
 	}
+	testVerboseFlag = commandLineFlag{
+		name:      "verbose",
+		shorthand: "v",
+		usage:     "Also print the default mock, automatic approvals, and notifications of each case",
+		isBool:    true,
+	}
 )
 
-var testFlags = []commandLineFlag{testRunFlag, testTimeoutFlag, testFormatFlag, testKeepFlag, testInitFlag, testUpdateFlag}
+var testFlags = []commandLineFlag{testRunFlag, testTimeoutFlag, testFormatFlag, testKeepFlag, testInitFlag, testUpdateFlag, testVerboseFlag}
 
 // Test returns the cobra command that runs workflow tests.
 func Test() *cobra.Command {
@@ -95,7 +101,9 @@ files.
 --format json writes one JSON object to stdout once every case has ended.
 --format junit writes one JUnit XML document instead, which CI systems such
 as GitHub Actions and GitLab show as per-case results.
---keep keeps each case directory and reports its path.
+--keep keeps each case directory and reports its path. -v also prints the
+steps the default mock replaced, the waits approved automatically, and the
+notifications each case would have sent.
 
 --init writes the test file of the DAG file given as the one argument, with
 default_mock: {}, a mock for each step that the default mock cannot handle,
@@ -143,6 +151,9 @@ type testOptions struct {
 	init bool
 	// update rewrites the expect of each case from its run.
 	update bool
+	// verbose also reports the default mock, the automatic approvals, and
+	// the notifications of each case.
+	verbose bool
 }
 
 func runTest(ctx *Context, args []string) error {
@@ -171,7 +182,8 @@ func runTest(ctx *Context, args []string) error {
 		return &exitStatusError{code: testExitInvalid, err: err}
 	}
 
-	report := &testReport{out: ctx.Command.OutOrStdout()}
+	out := ctx.Command.OutOrStdout()
+	report := &testReport{out: out, color: paletteFor(out), verbose: opts.verbose}
 	switch {
 	case opts.json:
 		report.json = newJSONTestReport()
@@ -246,7 +258,10 @@ func testOptionsFromFlags(ctx *Context) (testOptions, error) {
 	if opts.init, err = ctx.Command.Flags().GetBool(testInitFlag.name); err != nil {
 		return opts, err
 	}
-	opts.update, err = ctx.Command.Flags().GetBool(testUpdateFlag.name)
+	if opts.update, err = ctx.Command.Flags().GetBool(testUpdateFlag.name); err != nil {
+		return opts, err
+	}
+	opts.verbose, err = ctx.Command.Flags().GetBool(testVerboseFlag.name)
 	return opts, err
 }
 
@@ -444,7 +459,7 @@ func runTestFile(ctx *Context, file testFileRef, opts testOptions, report *testR
 		if !ok {
 			invalid = &dagtest.InvalidFileError{Errors: []dagtest.Finding{{Message: err.Error()}}}
 		}
-		report.writeInvalidFile(file.report, invalid.Errors)
+		report.writeInvalidTestFile(file.report, invalid.Errors)
 		return nil
 	}
 	var update *dagtest.Update

@@ -143,7 +143,7 @@ func TestNewDraftRefuses(t *testing.T) {
 		{"TestFile", map[string]string{"release.yaml": draftDAG, "release.test.yaml": ""}, "release.test.yaml", "is a test file; give the DAG file it tests"},
 		{"NotYAML", map[string]string{"release.json": draftDAG}, "release.json", "is not a DAG file; its name must end in .yaml or .yml"},
 		{"Directory", map[string]string{"release.yaml/x.yaml": draftDAG}, "release.yaml", "is a directory, not a DAG file"},
-		{"LoadFails", map[string]string{"release.yaml": "steps:\n  - retries: 1\n"}, "release.yaml", "the DAG fails to load"},
+		{"LoadFails", map[string]string{"release.yaml": "steps:\n  - retries: 1\n"}, "release.yaml", "The tested DAG does not load"},
 		{"BuildDAG", map[string]string{"compile.yaml": `
 type: build
 steps:

@@ -14,9 +14,9 @@ func describeAction(step ir.Step) string {
 	var what string
 	switch step.ExecutorConfig.Type {
 	case "", "command", "shell":
-		what = "command"
+		what = "a command"
 	default:
-		what = "action " + spec.ActionName(&step)
+		what = spec.ActionName(&step)
 	}
 	if step.Nodes != nil {
 		what += " on nodes"

@@ -23,7 +23,7 @@ func TestJUnitReport(t *testing.T) {
 
 	var out bytes.Buffer
 	report := &testReport{out: &out, junit: newJUnitTestReport()}
-	report.writeInvalidFile("smoke.test.yaml", []dagtest.Finding{{Source: "cases[0]", Message: "unknown field"}})
+	report.writeInvalidTestFile("smoke.test.yaml", []dagtest.Finding{{Source: "cases[0].mock", Message: "Unknown field cases[0].mock."}})
 	report.writeCase(caseResult{
 		file: "release.test.yaml", name: "a failed build stops the deploy", duration: 61 * time.Millisecond,
 		failures: []caseFailure{
@@ -37,7 +37,7 @@ func TestJUnitReport(t *testing.T) {
 	})
 	report.writeCase(caseResult{
 		file: "ship.test.yaml", name: "ships", duration: 5 * time.Millisecond,
-		errors: []dagtest.Finding{{Source: "param build_date", Message: "reads the host clock"}},
+		errors: []dagtest.Finding{{Source: "param build_date", Message: `Param "build_date" is computed by a command.`}},
 		fix:    "params:\n  build_date: 2026-01-01\n",
 	})
 	require.NoError(t, report.writeSummary())
@@ -45,20 +45,20 @@ func TestJUnitReport(t *testing.T) {
 	assert.Equal(t, xml.Header+`<testsuites tests="4" failures="1" errors="2" time="0.141">
   <testsuite name="smoke.test.yaml" tests="1" failures="0" errors="1" time="0.000">
     <testcase name="smoke.test.yaml" classname="smoke.test.yaml" time="0.000">
-      <error message="cases[0]: unknown field">  cases[0]: unknown field&#xA;</error>
+      <error message="Unknown field cases[0].mock.">       Unknown field cases[0].mock.&#xA;</error>
     </testcase>
   </testsuite>
   <testsuite name="release.test.yaml" tests="2" failures="1" errors="0" time="0.141">
     <testcase name="a failed build stops the deploy" classname="release.test.yaml" time="0.061">
-      <failure message="status: expected succeeded, got failed">  status: expected succeeded, got failed&#xA;  step deploy: expected skipped, got aborted&#xA;</failure>
+      <failure message="Run: expected status succeeded, got failed.">       Run: expected status succeeded, got failed.&#xA;       Step &#34;deploy&#34;: expected status skipped, got aborted.&#xA;</failure>
     </testcase>
     <testcase name="deploys &lt;image&gt; &amp; &#34;tag&#34;" classname="release.test.yaml" time="0.080">
-      <system-out>  default mock: build&#xA;</system-out>
+      <system-out>       Default mock: build.&#xA;</system-out>
     </testcase>
   </testsuite>
   <testsuite name="ship.test.yaml" tests="1" failures="0" errors="1" time="0.000">
     <testcase name="ships" classname="ship.test.yaml" time="0.000">
-      <error message="param build_date: reads the host clock">  param build_date: reads the host clock&#xA;  fix, ready to paste:&#xA;    params:&#xA;      build_date: 2026-01-01&#xA;</error>
+      <error message="Param &#34;build_date&#34; is computed by a command.">       Param &#34;build_date&#34; is computed by a command.&#xA;       Add this to the case:&#xA;         params:&#xA;           build_date: 2026-01-01&#xA;</error>
     </testcase>
   </testsuite>
 </testsuites>
@@ -84,7 +84,7 @@ func TestJUnitMultilineName(t *testing.T) {
 	var doc junitTestSuites
 	require.NoError(t, xml.Unmarshal(out.Bytes(), &doc))
 	require.NotNil(t, doc.Suites[0].Cases[0].Failure)
-	assert.Equal(t, "  status: expected succeeded, got failed\n", doc.Suites[0].Cases[0].Failure.Text)
+	assert.Equal(t, "       Run: expected status succeeded, got failed.\n", doc.Suites[0].Cases[0].Failure.Text)
 }
 
 func TestTestFormatJUnit(t *testing.T) {

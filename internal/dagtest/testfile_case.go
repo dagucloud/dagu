@@ -61,6 +61,12 @@ func (b *caseBuilder) fail(label, format string, args ...any) {
 	b.errs = append(b.errs, Finding{Source: label, Message: fmt.Sprintf(format, args...)})
 }
 
+// failField adds the error of the field at label, a sentence that says
+// what is wrong with it.
+func (b *caseBuilder) failField(label, predicate string, args ...any) {
+	b.fail(label, "Field %s %s.", label, fmt.Sprintf(predicate, args...))
+}
+
 // keyedMock is a mock under mocks and the step its key names.
 type keyedMock struct {
 	key    string
@@ -145,7 +151,7 @@ func (b *caseBuilder) trigger(value *string) ir.TriggerType {
 	}
 	trigger := ir.ParseTriggerType(*value)
 	if trigger == ir.TriggerTypeUnknown || trigger == ir.TriggerTypeSubDAG {
-		b.fail("trigger", "%q is not a trigger type a case can set; use manual, scheduler, webhook, retry, catchup, restart, backfill, or file", *value)
+		b.fail("trigger", "Trigger %q is not a type a case can set; use manual, scheduler, webhook, retry, catchup, restart, backfill, or file.", *value)
 	}
 	return trigger
 }
@@ -161,7 +167,7 @@ func (b *caseBuilder) met(label string, value *string) *bool {
 		met = true
 	case "not_met":
 	default:
-		b.fail(label, "%q must be met or not_met", *value)
+		b.failField(label, "must be met or not_met, not %q", *value)
 	}
 	return &met
 }
@@ -185,11 +191,11 @@ func (b *caseBuilder) resolveMocks(entries []mockEntry) []keyedMock {
 		label := "mocks." + e.key
 		t, ok := b.steps.byKey[e.key]
 		if !ok {
-			b.fail(label, "names no step or handler of the DAG")
+			b.failField(label, "names no step or handler of the DAG")
 			continue
 		}
 		if i := slices.IndexFunc(out, func(m keyedMock) bool { return m.target == t }); i >= 0 {
-			b.fail(label, "names the same step as mocks.%s", out[i].key)
+			b.failField(label, "names the same step as mocks.%s", out[i].key)
 			continue
 		}
 		out = append(out, keyedMock{key: e.key, mock: e.mock, target: t})
@@ -213,10 +219,10 @@ func (b *caseBuilder) mergeReal(file, own []string) []*stepTarget {
 			index++
 			switch {
 			case !ok:
-				b.fail(label, "%q names no step or handler of the DAG", key)
+				b.failField(label, "names %q, which is no step or handler of the DAG", key)
 				continue
 			case seen[t] != "":
-				b.fail(label, "%q names the same step as %s", key, seen[t])
+				b.failField(label, "names %q, the same step as %s", key, seen[t])
 				continue
 			}
 			b.checkReal(label, key, t)
@@ -301,7 +307,7 @@ func (b *caseBuilder) review(label string, step *ir.Step, r *reviewSpec) *Review
 	case "reject":
 		review.Reject = true
 	default:
-		b.fail(label+".decision", "%q must be approve or reject", r.decision)
+		b.failField(label+".decision", "must be approve or reject, not %q", r.decision)
 	}
 	if len(r.values) > 0 {
 		review.Values = make(map[string]any, len(r.values))
@@ -325,7 +331,7 @@ var (
 
 func (b *caseBuilder) expect(e expectSpec) Expect {
 	if e.status == nil && e.attempts == nil && len(e.steps) == 0 && !e.hasNotifications {
-		b.fail("expect", "holds no assertion")
+		b.failField("expect", "holds no assertion")
 	}
 	out := Expect{
 		Status:   b.token("expect.status", e.status, runStatuses),
@@ -337,13 +343,13 @@ func (b *caseBuilder) expect(e expectSpec) Expect {
 		t, ok := b.steps.byKey[s.key]
 		switch {
 		case !ok:
-			b.fail(label, "names no step or handler of the DAG")
+			b.failField(label, "names no step or handler of the DAG")
 			continue
 		case seen[t] != "":
-			b.fail(label, "names the same step as expect.steps.%s", seen[t])
+			b.failField(label, "names the same step as expect.steps.%s", seen[t])
 			continue
 		case s.empty:
-			b.fail(label, "holds no assertion")
+			b.failField(label, "holds no assertion")
 		}
 		seen[t] = s.key
 		out.Steps = append(out.Steps, b.stepExpect(label, t, s))
@@ -387,16 +393,16 @@ func (b *caseBuilder) callExpect(label string, step ir.Step, c callSpec) *CallEx
 	out := &CallExpect{With: c.with}
 	switch {
 	case c.run == nil && c.with == nil && c.env == nil:
-		b.fail(label, "holds no assertion")
+		b.failField(label, "holds no assertion")
 		return out
 	case step.HumanTask != nil:
-		b.fail(label, "a human.task step has no action to call")
+		b.failField(label, "asserts a call on a human.task step, which has no action to call")
 		return out
 	case step.Foreach != nil:
-		b.fail(label, "a foreach step calls only its body steps, which have no step key")
+		b.failField(label, "asserts a call on a foreach step, which calls only its body steps, and they have no step key")
 		return out
 	case step.Nodes != nil:
-		b.fail(label, "a step with nodes resolves its command in the child run of each node; assert on the child DAG's steps")
+		b.failField(label, "asserts a call on a step with nodes, which resolves its command in the child run of each node; assert on the child DAG's steps")
 		return out
 	}
 	if c.run != nil {
@@ -405,14 +411,14 @@ func (b *caseBuilder) callExpect(label string, step ir.Step, c callSpec) *CallEx
 	switch {
 	case c.with == nil:
 	case step.ActionWith == nil && hasRun(step):
-		b.fail(label+".with", "the step runs a command, which takes no with; assert run")
+		b.failField(label+".with", "is set, but the step runs a command, which takes no with; assert run")
 	case step.ActionWith == nil:
-		b.fail(label+".with", "the step is not written with action, so it takes no with")
+		b.failField(label+".with", "is set, but the step is not written with action, so it takes no with")
 	case len(c.with) == 0:
-		b.fail(label+".with", "holds no assertion")
+		b.failField(label+".with", "holds no assertion")
 	}
 	if c.env != nil && len(c.env) == 0 {
-		b.fail(label+".env", "holds no assertion")
+		b.failField(label+".env", "holds no assertion")
 	}
 	for _, e := range c.env {
 		out.Env = append(out.Env, EnvExpect{Name: e.name, Value: e.value})
@@ -424,15 +430,15 @@ func (b *caseBuilder) callExpect(label string, step ir.Step, c callSpec) *CallEx
 func (b *caseBuilder) runExpect(label string, step ir.Step, r runSpec) *RunExpect {
 	switch {
 	case step.ActionWith != nil:
-		b.fail(label, "the step runs action %s, which takes no run; assert with", spec.ActionName(&step))
+		b.failField(label, "is set, but the step runs action %s, which takes no run; assert with", spec.ActionName(&step))
 	case !hasRun(step):
-		b.fail(label, "the step has no command or script")
+		b.failField(label, "is set, but the step has no command or script")
 	}
 	if r.stream == nil {
 		return &RunExpect{Text: r.text}
 	}
 	if r.stream.contains == nil && r.stream.matches == nil {
-		b.fail(label, "must set contains, matches, or both")
+		b.failField(label, "must set contains, matches, or both")
 	}
 	stream := b.stream(label, r.stream)
 	return &RunExpect{Contains: stream.Contains, Matches: stream.Matches}
@@ -445,19 +451,19 @@ func hasRun(step ir.Step) bool {
 
 func (b *caseBuilder) notification(label string, n notificationSpec) Notification {
 	if !slices.Contains(notificationKinds, n.kind) {
-		b.fail(label+".kind", "%q must be one of %s", n.kind, strings.Join(notificationKinds, ", "))
+		b.failField(label+".kind", "must be one of %s, not %q", strings.Join(notificationKinds, ", "), n.kind)
 	}
 	out := Notification{Kind: n.kind, To: n.to}
 	if n.step == "" {
 		return out
 	}
 	if n.kind != "mail_on_error" {
-		b.fail(label+".step", "is valid only with kind mail_on_error")
+		b.failField(label+".step", "is valid only with kind mail_on_error")
 	}
 	if t, ok := b.steps.byKey[n.step]; ok {
 		out.Step = t.step.Name
 	} else {
-		b.fail(label+".step", "%q names no step or handler of the DAG", n.step)
+		b.failField(label+".step", "names %q, which is no step or handler of the DAG", n.step)
 	}
 	return out
 }
@@ -467,14 +473,14 @@ func (b *caseBuilder) token(label string, value *string, allowed []string) strin
 		return ""
 	}
 	if !slices.Contains(allowed, *value) {
-		b.fail(label, "%q must be one of %s", *value, strings.Join(allowed, ", "))
+		b.failField(label, "must be one of %s, not %q", strings.Join(allowed, ", "), *value)
 	}
 	return *value
 }
 
 func (b *caseBuilder) attempts(label string, value *int) *int {
 	if value != nil && *value < 0 {
-		b.fail(label, "must not be negative")
+		b.failField(label, "must not be negative")
 	}
 	return value
 }
@@ -487,7 +493,7 @@ func (b *caseBuilder) stream(label string, s *streamSpec) *StreamExpect {
 	if s.matches != nil {
 		re, err := regexp.Compile(*s.matches)
 		if err != nil {
-			b.fail(label+".matches", "is not a valid RE2 expression: %v", err)
+			b.failField(label+".matches", "is not a valid RE2 expression: %v", err)
 		}
 		out.Matches = re
 	}

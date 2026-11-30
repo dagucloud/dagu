@@ -75,9 +75,7 @@ func (r *junitTestReport) suite(file string) *junitTestSuite {
 // named after the file, since none of its cases runs.
 func (r *junitTestReport) addInvalidFile(file string, errs []dagtest.Finding) {
 	var text strings.Builder
-	for _, err := range errs {
-		fmt.Fprintf(&text, "  %s\n", err)
-	}
+	(&testReport{out: &text}).writeFindings(errs)
 	s := r.suite(file)
 	s.Tests++
 	s.Errors++
@@ -139,11 +137,11 @@ func (r *junitTestReport) write(out io.Writer) error {
 	return err
 }
 
-// caseDetails returns the lines that follow the case's line in the text
-// report, indented as there.
+// caseDetails returns the lines that follow the case's line in the
+// verbose text report, indented as there.
 func caseDetails(c caseResult) string {
 	var text strings.Builder
-	(&testReport{out: &text}).writeCaseDetails(c)
+	(&testReport{out: &text, verbose: true}).writeCaseDetails(c)
 	return text.String()
 }
 

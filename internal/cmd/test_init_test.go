@@ -94,7 +94,7 @@ cases:
 
 	stdout, err = runTestCommand(t, home, testPath)
 	require.NoError(t, err)
-	assert.Contains(t, stdout, "PASS "+testReportPath(testPath)+": initial (")
+	assert.Contains(t, stdout, "PASS   "+testReportPath(testPath)+": initial  ")
 }
 
 // A written case that does not pass expects status: succeeded, and its
@@ -104,7 +104,7 @@ cases:
 func TestTestInitNotPassing(t *testing.T) {
 	t.Parallel()
 
-	const unfinished = "  the run did not finish, so the written expect is status: succeeded, not the run's result\n"
+	const unfinished = "       The run did not finish, so the written expect is status: succeeded, not the run's result.\n"
 	tests := []struct {
 		name   string
 		dag    string
@@ -131,8 +131,8 @@ steps:
             pattern: "^[A-Z]{3}$"
 `,
 			code:   testExitInvalid,
-			result: "INVALID",
-			report: "  mocks.ask.review.values: the task's form rejects them",
+			result: "ERROR ",
+			report: "       Field mocks.ask.review.values holds values the task's form rejects",
 			file: `default_mock: {}
 mocks:
   ask:
@@ -162,8 +162,8 @@ steps:
       limit: ${params.n}
 `,
 			code:   testExitFailed,
-			result: "FAIL",
-			report: "  step tick: repeat limit 0 leaves the step continuous; mock it with results\n" + unfinished,
+			result: "FAIL  ",
+			report: "       Step \"tick\": repeat limit 0 leaves the step continuous; mock it with results.\n" + unfinished,
 			file: `default_mock: {}
 cases:
   - name: initial

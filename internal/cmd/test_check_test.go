@@ -87,17 +87,17 @@ func TestCheckOutputs(t *testing.T) {
 		failure string
 	}{
 		{"TextExact", dagtest.OutputExpect{Name: "files", Value: "3"}, ""},
-		{"TextDiffers", dagtest.OutputExpect{Name: "files", Value: "03"}, `step count output files: expected "03", got "3"`},
+		{"TextDiffers", dagtest.OutputExpect{Name: "files", Value: "03"}, `Step "count": output "files" is "3", expected "03".`},
 		{"TextAsJSON", dagtest.OutputExpect{Name: "files", Value: 3}, ""},
 		{"Subset", dagtest.OutputExpect{Name: "stats", Value: map[string]any{"files": 3}, JSON: true}, ""},
 		{"SubsetDiffers", dagtest.OutputExpect{Name: "stats", Value: map[string]any{"lines": 41}, JSON: true},
-			`step count output stats: expected {"lines":41}, got ` + stats},
+			`Step "count": output "stats" is ` + stats + `, expected {"lines":41}.`},
 		{"ArrayExact", dagtest.OutputExpect{Name: "stats", Value: map[string]any{"tags": []any{"a"}}, JSON: true},
-			`step count output stats: expected {"tags":["a"]}, got ` + stats},
+			`Step "count": output "stats" is ` + stats + `, expected {"tags":["a"]}.`},
 		{"NumberByValue", dagtest.OutputExpect{Name: "ratio", Value: 1.5}, ""},
 		{"TextNotJSON", dagtest.OutputExpect{Name: "note", Value: map[string]any{"a": 1}},
-			`step count output note: expected {"a":1}, got "not json"`},
-		{"NotPublished", dagtest.OutputExpect{Name: "missing", Value: "x"}, `step count output missing: expected "x", got nothing`},
+			`Step "count": output "note" is "not json", expected {"a":1}.`},
+		{"NotPublished", dagtest.OutputExpect{Name: "missing", Value: "x"}, `Step "count": output "missing" is not set, expected "x".`},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
@@ -123,7 +123,7 @@ func TestCheckNotifications(t *testing.T) {
 	dag := &ir.DAG{Steps: []ir.Step{{Name: "load data", ID: "load"}}}
 	failure := agent.Notification{Kind: agent.NotificationMailOnFailure, To: []string{"a@example.com", "b@example.com"}}
 	stepError := agent.Notification{Kind: agent.NotificationMailOnError, Step: "load data", To: []string{"a@example.com"}}
-	sentLine := "mail_on_error step load to a@example.com; mail_on.failure to a@example.com, b@example.com"
+	sentLine := `mail_on_error of step "load" to a@example.com; mail_on.failure to a@example.com, b@example.com`
 
 	for _, tt := range []struct {
 		name     string
@@ -144,11 +144,11 @@ func TestCheckNotifications(t *testing.T) {
 			{Kind: "mail_on.failure", To: []string{"a@example.com"}},
 		}, ""},
 		{"None", []agent.Notification{stepError, failure}, []dagtest.Notification{},
-			"notifications: expected none, got " + sentLine},
+			"Notifications: expected none, got " + sentLine + "."},
 		{"OtherRecipients", []agent.Notification{stepError, failure}, []dagtest.Notification{
 			{Kind: "mail_on_error", Step: "load data"},
 			{Kind: "mail_on.failure", To: []string{"a@example.com"}},
-		}, "notifications: expected mail_on_error step load; mail_on.failure to a@example.com, got " + sentLine},
+		}, `Notifications: expected mail_on_error of step "load"; mail_on.failure to a@example.com, got ` + sentLine + "."},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
@@ -273,17 +273,17 @@ func TestCheckCalledWith(t *testing.T) {
 	require.ErrorAs(t, err, &exit)
 	assert.Equal(t, testExitFailed, exit.code)
 	assertInOrder(t, stdout,
-		"PASS "+reported+": deploy takes the built tag (",
-		"PASS "+reported+": the run contains and matches the tag (",
-		"FAIL "+reported+": every mismatch is reported (",
-		`  step deploy called_with.run: expected to contain "v1.2.3", got "./deploy.sh \"v1.2.4\""`+"\n"+
-			`  step deploy called_with.env.IMAGE_TAG: expected "v1.2.3", got "v1.2.4"`+"\n"+
-			`  step deploy called_with.env.DAGU_TEST_UNSET_CALLED_WITH_VAR: expected "x", got nothing`+"\n"+
-			`  step notify called_with.with.body: expected "deployed v1.2.3", got "deployed v1.2.4"`+"\n"+
-			`  step notify called_with.with.headers: expected {"Authorization":"Bearer other"}, got {"Authorization":"Bearer *******"}`+"\n"+
-			`  step notify called_with.with.timeout: expected 30, got nothing`+"\n"+
-			`  step handler_on.failure called_with: expected a call, got none`+"\n",
-		"3 cases: 2 passed, 1 failed\n")
+		"PASS   "+reported+": deploy takes the built tag  ",
+		"PASS   "+reported+": the run contains and matches the tag  ",
+		"FAIL   "+reported+": every mismatch is reported  ",
+		`       Step "deploy": called with ./deploy.sh "v1.2.4", expected it to contain "v1.2.3".`+"\n"+
+			`       Step "deploy": variable "IMAGE_TAG" is "v1.2.4", expected "v1.2.3".`+"\n"+
+			`       Step "deploy": variable "DAGU_TEST_UNSET_CALLED_WITH_VAR" is not set, expected "x".`+"\n"+
+			`       Step "notify": input "body" is "deployed v1.2.4", expected "deployed v1.2.3".`+"\n"+
+			`       Step "notify": input "headers" is {"Authorization":"Bearer *******"}, expected {"Authorization":"Bearer other"}.`+"\n"+
+			`       Step "notify": input "timeout" is not set, expected 30.`+"\n"+
+			`       Step "handler_on.failure": expected a call, got none.`+"\n",
+		"Cases: 2 passed, 1 failed\n")
 
 	stdout, err = runTestCommand(t, home, "--format", "json", "--run", "every mismatch", testPath)
 	require.ErrorAs(t, err, &exit)
@@ -339,5 +339,5 @@ cases:
 
 	stdout, err := runTestCommand(t, home, testPath)
 	require.NoError(t, err, stdout)
-	assert.Contains(t, stdout, "PASS "+testReportPath(testPath)+": greets the param (")
+	assert.Contains(t, stdout, "PASS   "+testReportPath(testPath)+": greets the param  ")
 }

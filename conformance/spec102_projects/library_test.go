@@ -158,7 +158,7 @@ func TestLibraryScheduleWarning(t *testing.T) {
 
 	in := newLibraryInstall(t)
 	nightly := in.write(t, "library/nightly.yaml", "schedule: \"0 1 * * *\"\nsteps:\n  - id: noop\n    run: \"true\"\n")
-	const warning = "library DAGs are not scheduled"
+	const warning = "Library DAGs are not scheduled"
 
 	result := in.run(true, nil, "validate", nightly)
 	result.ExpectExitCode(0)

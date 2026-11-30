@@ -108,16 +108,16 @@ handler_on:
 
 	reported := testReportPath(testPath)
 	failures := []string{
-		"FAIL " + reported + ": the summary reports the count (",
-		`  step summary stdout: does not contain "3 files changed"` + "\n",
-		"FAIL " + reported + ": a failed count publishes nothing (",
-		`  step count output files: expected "3", got nothing` + "\n",
+		"FAIL   " + reported + ": the summary reports the count  ",
+		`       Step "summary": stdout does not contain "3 files changed".` + "\n",
+		"FAIL   " + reported + ": a failed count publishes nothing  ",
+		`       Step "count": output "files" is not set, expected "3".` + "\n",
 	}
 	stdout, err := runTestCommand(t, home, "--update", testPath)
 	var exit *exitStatusError
 	require.ErrorAs(t, err, &exit)
 	assert.Equal(t, testExitFailed, exit.code)
-	assertInOrder(t, stdout, failures[0], failures[1], "  expect updated\n", failures[2], failures[3], "  expect updated\n")
+	assertInOrder(t, stdout, failures[0], failures[1], "       Expect updated.\n", failures[2], failures[3], "       Expect updated.\n")
 	assertFileContent(t, testPath, mocks+`cases:
   # Four files changed since this case was written.
   - name: the summary reports the count
@@ -161,7 +161,7 @@ handler_on:
 	require.ErrorAs(t, err, &exit)
 	assert.Equal(t, testExitFailed, exit.code)
 	assertInOrder(t, stdout, failures...)
-	assert.Contains(t, stdout, "2 cases: 0 passed, 2 failed\n")
+	assert.Contains(t, stdout, "Cases: 0 passed, 2 failed\n")
 	assert.NotContains(t, stdout, "\n  expect ")
 }
 
@@ -209,15 +209,15 @@ func TestTestUpdateCalledWith(t *testing.T) {
 	require.NoError(t, os.WriteFile(testPath, []byte(calledWithMocks+"cases:\n"+stale("v1.2.2", "old")+kept), 0o600))
 
 	reported := testReportPath(testPath)
-	timeout := "  step notify called_with.with.timeout: expected 30, got nothing\n"
-	contains := `  step deploy called_with.run: expected to contain "v1.2.2", got "./deploy.sh \"v1.2.3\""` + "\n"
+	timeout := "       Step \"notify\": input \"timeout\" is not set, expected 30.\n"
+	contains := `       Step "deploy": called with ./deploy.sh "v1.2.3", expected it to contain "v1.2.2".` + "\n"
 	stdout, err := runTestCommand(t, home, "--update", testPath)
 	var exit *exitStatusError
 	require.ErrorAs(t, err, &exit)
 	assert.Equal(t, testExitFailed, exit.code)
 	assertInOrder(t, stdout,
-		"FAIL "+reported+": deploy takes the built tag (", timeout, "  expect updated\n",
-		"FAIL "+reported+": the tag is in the run (", contains, "  expect unchanged\n")
+		"FAIL   "+reported+": deploy takes the built tag  ", timeout, "       Expect updated.\n",
+		"FAIL   "+reported+": the tag is in the run  ", contains, "       Expect unchanged.\n")
 	assertFileContent(t, testPath, calledWithMocks+"cases:\n"+stale("v1.2.3", "<secret:API_TOKEN>")+kept)
 }
 
@@ -318,21 +318,21 @@ func TestTestUpdateHostValues(t *testing.T) {
 	require.ErrorAs(t, err, &exit)
 	assert.Equal(t, testExitFailed, exit.code)
 	assertInOrder(t, stdout,
-		"FAIL "+reported+": host values stay out (",
-		`  step deploy called_with.run: expected "./deploy.sh old", got "./deploy.sh ******* --zone us-east-1"`+"\n",
-		`  step deploy called_with.env.TOKEN: expected "old", got "*******"`+"\n",
-		`  step deploy called_with.env.TEST_UPDATE_PASS_TOKEN: expected "old", got "*******"`+"\n",
-		`  step deploy called_with.env.DAG_TEST_UPDATE_FORWARDED: expected "old", got "`+updateForwarded+`"`+"\n",
-		`  step deploy called_with.env.AREA: expected "old", got "*******"`+"\n",
-		`  step notify called_with.with.headers: expected {"Authorization":"Bearer old"}, got {"Authorization":"Bearer *******"}`+"\n",
-		"  step deploy called_with.run: kept, it holds the value of host variable TEST_UPDATE_HOST_TOKEN; set TOKEN under env\n",
-		"  step deploy called_with.env.TOKEN: kept, it holds the value of host variable TEST_UPDATE_HOST_TOKEN; set TOKEN under env\n",
-		"  step deploy called_with.env.TEST_UPDATE_PASS_TOKEN: kept, it holds the value of host variable TEST_UPDATE_PASS_TOKEN; set TEST_UPDATE_PASS_TOKEN under env\n",
-		"  step deploy called_with.env.DAG_TEST_UPDATE_FORWARDED: kept, it holds the value of host variable DAG_TEST_UPDATE_FORWARDED; set DAG_TEST_UPDATE_FORWARDED under env\n",
-		"  step deploy called_with.env.AREA: kept, it holds the value of host variable TEST_UPDATE_HOST_REGION; set AREA under env\n",
-		"  step notify called_with.with.headers: kept, it holds the value of host variable TEST_UPDATE_HOST_TOKEN; set TOKEN under env\n",
-		"  expect updated\n",
-		"PASS "+reported+": the case sets the token (", "  expect updated\n")
+		"FAIL   "+reported+": host values stay out  ",
+		`       Step "deploy": called with ./deploy.sh ******* --zone us-east-1, expected ./deploy.sh old.`+"\n",
+		`       Step "deploy": variable "TOKEN" is "*******", expected "old".`+"\n",
+		`       Step "deploy": variable "TEST_UPDATE_PASS_TOKEN" is "*******", expected "old".`+"\n",
+		`       Step "deploy": variable "DAG_TEST_UPDATE_FORWARDED" is "`+updateForwarded+`", expected "old".`+"\n",
+		`       Step "deploy": variable "AREA" is "*******", expected "old".`+"\n",
+		`       Step "notify": input "headers" is {"Authorization":"Bearer *******"}, expected {"Authorization":"Bearer old"}.`+"\n",
+		"       Step \"deploy\" command kept as written because it holds the value of host variable TEST_UPDATE_HOST_TOKEN; set TOKEN under env.\n",
+		"       Step \"deploy\" variable \"TOKEN\" kept as written because it holds the value of host variable TEST_UPDATE_HOST_TOKEN; set TOKEN under env.\n",
+		"       Step \"deploy\" variable \"TEST_UPDATE_PASS_TOKEN\" kept as written because it holds the value of host variable TEST_UPDATE_PASS_TOKEN; set TEST_UPDATE_PASS_TOKEN under env.\n",
+		"       Step \"deploy\" variable \"DAG_TEST_UPDATE_FORWARDED\" kept as written because it holds the value of host variable DAG_TEST_UPDATE_FORWARDED; set DAG_TEST_UPDATE_FORWARDED under env.\n",
+		"       Step \"deploy\" variable \"AREA\" kept as written because it holds the value of host variable TEST_UPDATE_HOST_REGION; set AREA under env.\n",
+		"       Step \"notify\" input \"headers\" kept as written because it holds the value of host variable TEST_UPDATE_HOST_TOKEN; set TOKEN under env.\n",
+		"       Expect updated.\n",
+		"PASS   "+reported+": the case sets the token  ", "       Expect updated.\n")
 	assert.NotContains(t, stdout, updateHostToken)
 	assert.NotContains(t, stdout, updatePassToken)
 	updated := mocks + kept("eu-west-1") + pinned("test-token", "test-forwarded")
@@ -430,18 +430,18 @@ cases:
 	require.ErrorAs(t, err, &exit)
 	assert.Equal(t, testExitFailed, exit.code)
 	assertInOrder(t, stdout,
-		"FAIL "+testReportPath(testPath)+": parts stay out (",
-		`  step notify called_with.with.headers: expected {"Authorization":"old","X-Code":"old","X-Pin":"old","X-Region":"us-east-1"}, got {"Authorization":"*******","X-Code":"*******","X-Pin":"*******","X-Region":"us-east-1"}`+"\n",
-		`  step notify called_with.with.body: expected {"pin":0,"user":"old"}, got `,
-		`  step notify called_with.env.PIN: expected "old", got "*******"`+"\n",
-		`  step notify called_with.env.CODE: expected "old", got "*******"`+"\n",
-		"  notifications: expected none, got mail_on.success to ops-7e21@example.com\n",
-		"  step notify called_with.with.headers: kept, it holds the value of host variable TEST_UPDATE_HOST_AUTH; set AUTH, CODE, PIN under env\n",
-		"  step notify called_with.with.body: kept, it holds the value of host variable TEST_UPDATE_HOST_AUTH; set AUTH, CODE, PIN under env\n",
-		"  step notify called_with.env.PIN: kept, it holds the value of host variable TEST_UPDATE_HOST_AUTH; set AUTH, CODE, PIN under env\n",
-		"  step notify called_with.env.CODE: kept, it holds the value of host variable TEST_UPDATE_HOST_AUTH; set AUTH, CODE, PIN under env\n",
-		"  notifications: kept, it holds the value of host variable TEST_UPDATE_HOST_MAIL\n",
-		"  expect updated\n")
+		"FAIL   "+testReportPath(testPath)+": parts stay out  ",
+		`       Step "notify": input "headers" is {"Authorization":"*******","X-Code":"*******","X-Pin":"*******","X-Region":"us-east-1"}, expected {"Authorization":"old","X-Code":"old","X-Pin":"old","X-Region":"us-east-1"}.`+"\n",
+		`       Step "notify": input "body" is `,
+		`       Step "notify": variable "PIN" is "*******", expected "old".`+"\n",
+		`       Step "notify": variable "CODE" is "*******", expected "old".`+"\n",
+		"       Notifications: expected none, got mail_on.success to ops-7e21@example.com.\n",
+		"       Step \"notify\" input \"headers\" kept as written because it holds the value of host variable TEST_UPDATE_HOST_AUTH; set AUTH, CODE, PIN under env.\n",
+		"       Step \"notify\" input \"body\" kept as written because it holds the value of host variable TEST_UPDATE_HOST_AUTH; set AUTH, CODE, PIN under env.\n",
+		"       Step \"notify\" variable \"PIN\" kept as written because it holds the value of host variable TEST_UPDATE_HOST_AUTH; set AUTH, CODE, PIN under env.\n",
+		"       Step \"notify\" variable \"CODE\" kept as written because it holds the value of host variable TEST_UPDATE_HOST_AUTH; set AUTH, CODE, PIN under env.\n",
+		"       Notifications kept as written because it holds the value of host variable TEST_UPDATE_HOST_MAIL.\n",
+		"       Expect updated.\n")
 	for _, part := range []string{updateHostToken, user, pin, resolvedPin} {
 		assert.NotContains(t, stdout, part)
 	}
@@ -507,9 +507,9 @@ steps:
 	require.ErrorAs(t, err, &exit)
 	reported := testReportPath(testPath)
 	assertInOrder(t, stdout,
-		"PASS "+reported+": finished (", "  expect unchanged\n",
-		"FAIL "+reported+": unfinished (", "  expect kept: the run did not finish\n",
-		"INVALID "+reported+": invalid\n", "  expect kept: the case is invalid\n")
+		"PASS   "+reported+": finished  ", "       Expect unchanged.\n",
+		"FAIL   "+reported+": unfinished  ", "       Expect kept because the run did not finish.\n",
+		"ERROR  "+reported+": invalid\n", "       Expect kept because the case is invalid.\n")
 	assertFileContent(t, testPath, updated)
 }
 

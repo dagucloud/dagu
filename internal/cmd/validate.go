@@ -7,15 +7,13 @@ import (
 	"cmp"
 	"errors"
 	"fmt"
-	"log/slog"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
 	"sort"
 	"strings"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
 	cmnvalue "github.com/dagucloud/dagu/v2/internal/cmn/value"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/spec"
@@ -27,6 +25,19 @@ import (
 // validateExitInvalidArgs is the exit status of dagu validate when its
 // arguments are invalid. An invalid DAG makes it exit with status 1.
 const validateExitInvalidArgs = 2
+
+var validateVerboseFlag = commandLineFlag{
+	name:      "verbose",
+	shorthand: "v",
+	usage:     "Also print notes, such as the dependencies inferred from step output references",
+	isBool:    true,
+}
+
+// Labels of dagu validate other than labelError, in the label column.
+const (
+	labelWarn = "WARN"
+	labelNote = "NOTE"
+)
 
 // Validate creates the 'validate' CLI command that checks DAG specs for errors.
 //
@@ -60,7 +71,10 @@ DAG; dagu test runs it.
 
 Files are validated in lexicographic order, then the child DAG files in
 the order found, and every file is validated even after one is invalid.
-Each invalid file prints its own error.
+Each finding prints one line with its file: ERROR for each error of an
+invalid file, and WARN for each warning. -v also prints NOTE lines, such
+as the dependencies inferred from step output references. With more than
+one file, a last line counts them by outcome.
 
 References whose value only exists during a run, such as ${context.paths.*}
 or an environment variable supplied by the operator, are not reported by
@@ -83,16 +97,20 @@ Example:
 			if err != nil {
 				return fmt.Errorf("initialization error: %w", err)
 			}
-			showUnresolved, err := cmd.Flags().GetBool("show-unresolved")
+			showUnresolved, err := cmd.Flags().GetBool(showUnresolvedFlag.name)
 			if err != nil {
 				return fmt.Errorf("initialization error: %w", err)
 			}
-			return runValidate(ctx, args, showUnresolved)
+			verbose, err := cmd.Flags().GetBool(validateVerboseFlag.name)
+			if err != nil {
+				return fmt.Errorf("initialization error: %w", err)
+			}
+			return runValidate(ctx, args, showUnresolved, verbose)
 		},
 	}
 
 	// Initialize flags required by NewContext
-	initFlags(cmd, showUnresolvedFlag)
+	initFlags(cmd, showUnresolvedFlag, validateVerboseFlag)
 	cmd.SetFlagErrorFunc(func(_ *cobra.Command, err error) error {
 		return &exitStatusError{code: validateExitInvalidArgs, err: err}
 	})
@@ -102,16 +120,19 @@ Example:
 
 // runValidate validates every file that args select, and the child DAG
 // files that the files of directory arguments call, and writes the error of
-// each invalid one to stderr as it is found.
-func runValidate(ctx *Context, args []string, showUnresolved bool) error {
+// each invalid one to stderr as it is found, then a summary when it
+// validates more than one file.
+func runValidate(ctx *Context, args []string, showUnresolved, verbose bool) error {
 	files, selected, err := selectValidateFiles(ctx, args)
 	if err != nil {
 		return &exitStatusError{code: validateExitInvalidArgs, err: err}
 	}
+	stderr := ctx.Command.ErrOrStderr()
+	report := &validateReport{out: stderr, color: paletteFor(stderr), quiet: ctx.Quiet, verbose: verbose, warned: map[string]struct{}{}}
 	var errs []error
 	// The child DAG files join the list as they are found.
 	for i := 0; i < len(files); i++ {
-		children, err := validateDAGFile(ctx, files[i], showUnresolved)
+		children, err := validateDAGFile(ctx, report, files[i], showUnresolved)
 		for _, child := range children {
 			if selected.add(child.resolved) {
 				files = append(files, validateFile{foundFile: child, scanned: true})
@@ -120,12 +141,11 @@ func runValidate(ctx *Context, args []string, showUnresolved bool) error {
 		if err == nil {
 			continue
 		}
-		// A blank line separates the error of one file from the next.
-		if len(errs) > 0 {
-			_, _ = fmt.Fprintln(ctx.Command.ErrOrStderr())
-		}
-		_, _ = fmt.Fprintln(ctx.Command.ErrOrStderr(), ctx.Command.ErrPrefix(), err.Error())
+		report.writeError(files[i].path, err)
 		errs = append(errs, err)
+	}
+	if len(files) > 1 {
+		report.writeSummary(len(files), len(errs))
 	}
 	if len(errs) == 0 {
 		return nil
@@ -200,21 +220,21 @@ func selectValidateFiles(ctx *Context, args []string) ([]validateFile, selectedF
 }
 
 // validateDAGFile validates the DAG that file names, a path or a DAG name,
-// in the project whose DAG directory holds it, and logs its warnings and
-// notices. For a scanned target it returns the child DAG files that the DAG
-// calls, and a child that does not load is one of its errors.
-func validateDAGFile(ctx *Context, target validateFile, showUnresolved bool) ([]foundFile, error) {
+// in the project whose DAG directory holds it, and writes its warnings and
+// notices to report. For a scanned target it returns the child DAG files
+// that the DAG calls, and a child that does not load is one of its errors.
+func validateDAGFile(ctx *Context, report *validateReport, target validateFile, showUnresolved bool) ([]foundFile, error) {
 	file := target.path
 	validatedInput, err := validateWorkflowFile(file)
 	if err != nil {
-		return nil, errors.New(formatValidationErrors(file, err))
+		return nil, newValidationFailure(file, err)
 	}
 
 	// A file in another project's DAG directory loads with that project's
 	// base config, as it runs.
 	fileCtx, err := ctx.inProjectOf(file)
 	if err != nil {
-		return nil, errors.New(formatValidationErrors(file, err))
+		return nil, newValidationFailure(file, err)
 	}
 	// Try loading the DAG without evaluation, resolving relative names against DAGsDir
 	loadOpts := append(fileCtx.projectLoadOptions(),
@@ -224,8 +244,7 @@ func validateDAGFile(ctx *Context, target validateFile, showUnresolved bool) ([]
 
 	loadResult, err := spec.LoadWithResult(ctx, file, loadOpts...)
 	if err != nil {
-		// Collect and return a formatted error message
-		return nil, errors.New(formatValidationErrors(file, err))
+		return nil, newValidationFailure(file, err)
 	}
 	dag := loadResult.DAG
 
@@ -239,7 +258,7 @@ func validateDAGFile(ctx *Context, target validateFile, showUnresolved bool) ([]
 
 	if !validatedInput && dag.Location != "" {
 		if _, err := validateWorkflowFile(dag.Location); err != nil {
-			return children, errors.New(formatValidationErrors(dag.Location, err))
+			return children, newValidationFailure(dag.Location, err)
 		}
 	}
 
@@ -252,7 +271,7 @@ func validateDAGFile(ctx *Context, target validateFile, showUnresolved bool) ([]
 		}
 	}
 	if len(problems) > 0 {
-		return children, errors.New(formatValidationErrors(file, problems))
+		return children, newValidationFailure(file, problems)
 	}
 
 	warnings := append(dag.BuildWarnings, collectDeprecatedSyntaxWarnings(dag)...)
@@ -260,9 +279,9 @@ func validateDAGFile(ctx *Context, target validateFile, showUnresolved bool) ([]
 	if err != nil {
 		return children, err
 	}
-	logValidationWarnings(ctx, file, append(warnings, libraryWarning))
-	logValueReferenceNotices(ctx, file, loadResult.ValueReferenceNotices, showUnresolved)
-	logInferredDependencies(ctx, file, dag)
+	report.writeWarnings(file, append(warnings, libraryWarning))
+	report.writeValueReferenceNotices(file, loadResult.ValueReferenceNotices, showUnresolved)
+	report.writeInferredDependencies(file, dag)
 
 	return children, nil
 }
@@ -280,20 +299,108 @@ func libraryScheduleWarning(ctx *Context, dag *ir.DAG) (string, error) {
 	return "library DAGs are not scheduled, so the schedule of this DAG never starts a run", nil
 }
 
-// logInferredDependencies reports each edge that a step-output reference added
-// to the dependency graph, so the schedule is visible without reading values.
-func logInferredDependencies(ctx *Context, file string, dag *ir.DAG) {
-	for _, step := range dag.Steps {
-		for _, dep := range step.InferredDepends {
-			logger.Info(ctx, fmt.Sprintf("inferred: %s -> %s (%s)", dep.Step, step.Name, dep.Field), tag.File(file))
+// validateReport writes what dagu validate finds to stderr, one line for
+// each finding with the file it is about: the errors of each invalid file,
+// the warnings and notes of each valid one, and a summary.
+type validateReport struct {
+	out   io.Writer
+	color palette
+	// quiet leaves out warnings, notes, and the summary.
+	quiet bool
+	// verbose also writes the notes that need no action, such as the
+	// inferred dependencies.
+	verbose bool
+	// warned holds the files with a warning, for the summary.
+	warned map[string]struct{}
+	// wrote is set once a line is written.
+	wrote bool
+}
+
+// writeError writes an ERROR line for each error of the invalid file.
+func (r *validateReport) writeError(file string, err error) {
+	messages := []string{err.Error()}
+	if failure, ok := errors.AsType[*validationFailure](err); ok {
+		file, messages = failure.file, failure.messages
+	}
+	for _, message := range messages {
+		r.writeFinding(labelError, styleBoldRed, file, message)
+	}
+}
+
+// writeWarning writes a WARN line about file. Only its label is colored, so
+// the text stays readable on a light terminal theme.
+func (r *validateReport) writeWarning(file, text string) {
+	r.warned[file] = struct{}{}
+	if !r.quiet {
+		r.writeFinding(labelWarn, styleBoldYellow, file, sentence(text))
+	}
+}
+
+// writeNote writes a dim NOTE line about file.
+func (r *validateReport) writeNote(file, text string) {
+	if !r.quiet {
+		r.wrote = true
+		r.println(r.color.paint(styleDim, labelNote+strings.Repeat(" ", labelWidth-len(labelNote))+file+": "+text))
+	}
+}
+
+// writeFinding writes a line about file: label in style, in the label
+// column, then the file and message. The lines of a message that spans lines
+// align with the file.
+func (r *validateReport) writeFinding(label string, style textStyle, file, message string) {
+	r.wrote = true
+	first, rest, _ := strings.Cut(message, "\n")
+	r.println(r.color.paint(style, label) + strings.Repeat(" ", labelWidth-len(label)) + file + ": " + first)
+	for line := range strings.SplitSeq(rest, "\n") {
+		if strings.TrimSpace(line) != "" {
+			r.println(detailIndent + line)
 		}
 	}
 }
 
-// logValueReferenceNotices reports value-reference notices, separating the ones
-// that name something the spec does not define from the ones that only lack a
-// value because validation evaluates the spec outside a run.
-func logValueReferenceNotices(ctx *Context, file string, notices []cmnvalue.ValueReferenceNotice, showUnresolved bool) {
+// writeSummary writes the last line, after a blank line, which counts the
+// validated files by outcome.
+func (r *validateReport) writeSummary(files, invalid int) {
+	if r.quiet {
+		return
+	}
+	if r.wrote {
+		r.println()
+	}
+	c := r.color
+	summary := fmt.Sprintf("DAGs: %s valid", c.count(files-invalid, styleBoldGreen))
+	if invalid > 0 {
+		summary += fmt.Sprintf(", %s invalid", c.count(invalid, styleBoldRed))
+	}
+	if n := len(r.warned); n > 0 {
+		summary += fmt.Sprintf(", %s with warnings", c.count(n, styleBoldYellow))
+	}
+	r.println(summary)
+}
+
+func (r *validateReport) println(args ...any) {
+	_, _ = fmt.Fprintln(r.out, args...)
+}
+
+// writeInferredDependencies notes, when verbose, each edge that a
+// step-output reference added to the dependency graph, so the schedule is
+// visible without reading values.
+func (r *validateReport) writeInferredDependencies(file string, dag *ir.DAG) {
+	if !r.verbose {
+		return
+	}
+	for _, step := range dag.Steps {
+		for _, dep := range step.InferredDepends {
+			r.writeNote(file, fmt.Sprintf("%s -> %s is inferred from %s.", dep.Step, step.Name, dep.Field))
+		}
+	}
+}
+
+// writeValueReferenceNotices reports value-reference notices. One that names
+// something the spec does not define is a warning. One that only lacks a
+// value because validation evaluates the spec outside a run is a note,
+// written with showUnresolved.
+func (r *validateReport) writeValueReferenceNotices(file string, notices []cmnvalue.ValueReferenceNotice, showUnresolved bool) {
 	for _, notice := range notices {
 		if notice.Message == "" {
 			continue
@@ -305,19 +412,20 @@ func logValueReferenceNotices(ctx *Context, file string, notices []cmnvalue.Valu
 		if class == cmnvalue.NoticeClassRuntimeOnly && !showUnresolved {
 			continue
 		}
-		fields := []slog.Attr{tag.File(file)}
+		text := notice.Message
 		if notice.Reason != "" {
-			fields = append(fields, tag.Reason(string(notice.Reason)))
+			text = strings.TrimSuffix(text, ".") + " (reason: " + string(notice.Reason) + ")."
 		}
 		if class == cmnvalue.NoticeClassDefect {
-			logger.Warn(ctx, notice.Message, fields...)
+			r.writeWarning(file, text)
 			continue
 		}
-		logger.Info(ctx, notice.Message, fields...)
+		r.writeNote(file, text)
 	}
 }
 
-func logValidationWarnings(ctx *Context, file string, warnings []string) {
+// writeWarnings writes each distinct warning once.
+func (r *validateReport) writeWarnings(file string, warnings []string) {
 	seen := make(map[string]struct{}, len(warnings))
 	for _, warning := range warnings {
 		if warning == "" {
@@ -327,7 +435,7 @@ func logValidationWarnings(ctx *Context, file string, warnings []string) {
 			continue
 		}
 		seen[warning] = struct{}{}
-		logger.Warn(ctx, warning, tag.File(file))
+		r.writeWarning(file, warning)
 	}
 }
 
@@ -492,9 +600,16 @@ func collectDeprecatedSyntaxWarnings(dag *ir.DAG) []string {
 	return warnings
 }
 
-// formatValidationErrors builds a readable error output from a (possibly wrapped) error.
-func formatValidationErrors(file string, err error) string {
-	// Collect message strings
+// validationFailure is the error of an invalid file.
+type validationFailure struct {
+	file string
+	// messages holds one message per error, without blank lines.
+	messages []string
+}
+
+// newValidationFailure returns the failure of file with the errors of a
+// (possibly wrapped) error.
+func newValidationFailure(file string, err error) *validationFailure {
 	var msgs []string
 	if list, ok := errors.AsType[ir.ErrorList](err); ok {
 		msgs = list.ToStringList()
@@ -502,24 +617,35 @@ func formatValidationErrors(file string, err error) string {
 		msgs = []string{err.Error()}
 	}
 
-	// Build readable, consistent output: one bullet per error, and if an
-	// error spans multiple lines, indent subsequent lines for readability.
-	var sb strings.Builder
-	fmt.Fprintf(&sb, "Validation failed for %s\n", file)
+	failure := &validationFailure{file: file}
 	for _, m := range msgs {
-		lines := strings.Split(strings.TrimRight(m, "\n"), "\n")
-		for i, line := range lines {
-			if strings.TrimSpace(line) == "" {
-				continue
+		var lines []string
+		for line := range strings.SplitSeq(m, "\n") {
+			if strings.TrimSpace(line) != "" {
+				lines = append(lines, line)
 			}
-			if i == 0 {
-				sb.WriteString("- ")
-			} else {
-				sb.WriteString("  ") // indent continuation lines of the same error
-			}
-			sb.WriteString(line)
-			sb.WriteByte('\n')
+		}
+		if len(lines) > 0 {
+			failure.messages = append(failure.messages, strings.Join(lines, "\n"))
 		}
 	}
-	return strings.TrimRight(sb.String(), "\n")
+	return failure
+}
+
+// Error lists each error on a line that starts with "- ", and indents the
+// lines of an error that spans lines.
+func (f *validationFailure) Error() string {
+	var b strings.Builder
+	b.WriteString("Validation failed for " + f.file)
+	for _, m := range f.messages {
+		for i, line := range strings.Split(m, "\n") {
+			if i == 0 {
+				b.WriteString("\n- ")
+			} else {
+				b.WriteString("\n  ")
+			}
+			b.WriteString(line)
+		}
+	}
+	return b.String()
 }
