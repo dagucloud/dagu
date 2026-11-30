@@ -6,6 +6,7 @@ package cmd
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -290,6 +291,29 @@ func TestProjectTestFiles(t *testing.T) {
 	assert.Equal(t, "weather", fileCtx.project.Name)
 	assert.Equal(t, "weather", fileCtx.DAGRunMgr.Project())
 	assert.Equal(t, "default", ctx.project.Name, "the addressed project stays as it was")
+}
+
+// A directory argument that reaches another project's DAG directory leaves
+// out that project's base.yaml, which is its base config and no DAG, as it
+// leaves out the base config of the addressed project.
+func TestProjectBaseConfigNotSelected(t *testing.T) {
+	t.Parallel()
+	h := newProjectsHome(t, true)
+	forecast := h.file(t, "projects/intraday/forecast.yaml")
+	intraday := filepath.Dir(forecast)
+	require.NoError(t, os.WriteFile(filepath.Join(intraday, "base.yaml"), []byte("env:\n  - REGION: eu\n"), 0o600))
+
+	_, stderr, err := h.runDagu(t, []*cobra.Command{Validate()}, "validate", "--project=weather", intraday)
+	require.NoError(t, err)
+	assert.Empty(t, stderr)
+
+	stdout, _, err := h.runDagu(t, []*cobra.Command{Test()}, "test", "--project=weather", "--format=json", intraday)
+	require.NoError(t, err)
+	var report struct {
+		UntestedDAGs []string `json:"untested_dags"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(stdout), &report))
+	assert.Equal(t, []string{testReportPath(forecast)}, report.UntestedDAGs)
 }
 
 // runDagu runs args with the home's flags on a root that holds commands.
