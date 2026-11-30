@@ -80,11 +80,14 @@ runner as dagu start, in its own temporary directory, with step actions
 replaced by scripted results. An action with side effects that the case
 neither mocks nor lists under real makes the case invalid, and nothing runs.
 
-A directory argument runs every test file under it. With no argument, every
-test file under the DAGs directory runs. A DAG file argument runs the test
-files beside it: release.yaml runs release.test.yaml and release.test.yml,
-whichever exist. An argument that is not an existing path is a DAG name,
-resolved as dagu start resolves it, and runs that DAG's test files.
+A directory argument runs every test file under it, and loads every DAG
+file under it that no test file tests, so a DAG that fails to load is
+reported even without a test file. With no argument, the DAGs directory is
+used the same way. A directory argument under which nothing is selected is
+an error. A DAG file argument runs the test files beside it: release.yaml
+runs release.test.yaml and release.test.yml, whichever exist. An argument
+that is not an existing path is a DAG name, resolved as dagu start resolves
+it, and runs that DAG's test files.
 
 --format json writes one JSON object to stdout once every case has ended.
 --format junit writes one JUnit XML document instead, which CI systems such
@@ -102,7 +105,7 @@ assertion, keeps stdout and stderr assertions as written, and leaves
 invalid cases and runs that do not finish as they are.
 
 Exit status: 0 when every case passed, 1 when a case failed, and 2 when a
-test file or case is invalid or the arguments are.
+test file, case, or DAG without tests is invalid, or the arguments are.
 
 Example:
   dagu test workflows/

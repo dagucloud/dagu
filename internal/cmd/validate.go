@@ -51,9 +51,11 @@ similar to the server-side spec validation.
 A directory argument validates every .yaml and .yml file under it, except
 test files (*.test.yaml and *.test.yml). It may be a symbolic link to a
 directory. Below it, directories whose names start with . are skipped, and
-symbolic links are not followed. An argument that is not an existing path
-is a DAG name, resolved in the DAGs directory. A test file argument is
-invalid, since a test file is not a DAG; dagu test runs it.
+symbolic links are not followed. The skills and workspaces directories
+directly under it hold no DAG, as in a DAGs directory. A directory under
+which no DAG file is selected is an error. An argument that is not an
+existing path is a DAG name, resolved in the DAGs directory. A test file
+argument is invalid, since a test file is not a DAG; dagu test runs it.
 
 Files are validated in lexicographic order, and every file is validated
 even after one is invalid. Each invalid file prints its own error.
@@ -62,7 +64,8 @@ References whose value only exists during a run, such as ${context.paths.*}
 or an environment variable supplied by the operator, are not reported by
 default. Pass --show-unresolved to list them as well.
 
-Exit status: 0 when every file is valid, and 1 otherwise.
+Exit status: 0 when every file is valid, 1 when a file is invalid, and 2
+when the arguments are invalid.
 
 Example:
   dagu validate workflows/
