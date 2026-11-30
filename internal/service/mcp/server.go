@@ -34,6 +34,10 @@ const (
 
 	defaultRunWatchPollInterval = 2 * time.Second
 	defaultRunWatchMaxErrors    = 30
+
+	// sessionlessRevision is the first MCP protocol revision whose requests
+	// carry everything a call needs, so its clients keep no session.
+	sessionlessRevision = "2026-07-28"
 )
 
 // Service owns the Dagu MCP server and the small amount of state needed for
@@ -66,18 +70,46 @@ type resourceWatcher struct {
 }
 
 // NewHTTPHandler returns a Streamable HTTP MCP handler backed by the Dagu API.
-// Open event streams carry periodic SSE comments so proxies keep them open.
+// Clients on protocol revision 2026-07-28 or later are served without a
+// session; clients on earlier revisions initialize one. Open event streams
+// carry periodic SSE comments so proxies keep them open.
 func NewHTTPHandler(api *frontendapi.API) http.Handler {
-	server := NewServer(api)
-	return withSSEHeartbeat(newStreamableHandler(server), sseHeartbeatInterval)
+	return newHTTPHandler(NewServer(api), sseHeartbeatInterval)
 }
 
-// newStreamableHandler serves server over Streamable HTTP. Replies to POST are
-// plain JSON, so server-initiated messages use the standalone event stream.
-func newStreamableHandler(server *mcpsdk.Server) http.Handler {
+// newHTTPHandler serves server to clients of every protocol revision and
+// writes an SSE comment on open event streams every heartbeat.
+func newHTTPHandler(server *mcpsdk.Server, heartbeat time.Duration) http.Handler {
+	sessions := newSessionHandler(server)
+	sessionless := newSessionlessHandler(server)
+	return withSSEHeartbeat(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// Every request of a sessionless revision names it in this header. A
+		// session client sends none on initialize and then names the earlier
+		// revision its session negotiated.
+		if r.Header.Get("Mcp-Protocol-Version") >= sessionlessRevision {
+			sessionless.ServeHTTP(w, r)
+			return
+		}
+		sessions.ServeHTTP(w, r)
+	}), heartbeat)
+}
+
+// newSessionHandler serves server to clients that initialize a session.
+// Replies to POST are plain JSON, so server-initiated messages use the
+// standalone event stream.
+func newSessionHandler(server *mcpsdk.Server) http.Handler {
 	return mcpsdk.NewStreamableHTTPHandler(
 		func(*http.Request) *mcpsdk.Server { return server },
 		&mcpsdk.StreamableHTTPOptions{JSONResponse: true},
+	)
+}
+
+// newSessionlessHandler serves server to requests that each stand alone. A
+// call ends when its request ends.
+func newSessionlessHandler(server *mcpsdk.Server) http.Handler {
+	return mcpsdk.NewStreamableHTTPHandler(
+		func(*http.Request) *mcpsdk.Server { return server },
+		&mcpsdk.StreamableHTTPOptions{Stateless: true, JSONResponse: true, PropagateRequestCancellation: true},
 	)
 }
 
@@ -93,10 +125,7 @@ func NewCloudHandler(api *frontendapi.API, approvals func(context.Context) bool)
 // of its own, and ends the work of a call when its request ends.
 func newCloudHandler(server *mcpsdk.Server) http.Handler {
 	server.AddReceivingMiddleware(endWithRequest)
-	handler := mcpsdk.NewStreamableHTTPHandler(
-		func(*http.Request) *mcpsdk.Server { return server },
-		&mcpsdk.StreamableHTTPOptions{Stateless: true, JSONResponse: true, PropagateRequestCancellation: true},
-	)
+	handler := newSessionlessHandler(server)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		ctx := audit.WithSourceContext(r.Context(), ensureMCPSourceContext(r.Context()))
 		ctx = context.WithValue(ctx, requestContextKey{}, r.Context())

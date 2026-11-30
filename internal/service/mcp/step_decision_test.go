@@ -6,6 +6,7 @@ package mcp
 import (
 	"context"
 	"encoding/json"
+	"net/http/httptest"
 	"path/filepath"
 	"testing"
 	"time"
@@ -191,6 +192,31 @@ func TestRejectApprovalGate(t *testing.T) {
 	node := fixture.node(t, "gate_b")
 	require.Equal(t, ir.NodeRejected, node.Status)
 	require.Equal(t, "announcement is premature", node.RejectionReason)
+}
+
+// A client on a sessionless revision decides steps on the local endpoint as a
+// session client does.
+func TestSessionlessClientRejectsApprovalGate(t *testing.T) {
+	fixture := newDecisionFixture(t)
+	httpServer := httptest.NewServer(NewHTTPHandler(fixture.svc.api))
+	t.Cleanup(httpServer.Close)
+	ctx, cancel := context.WithTimeout(context.Background(), testConnectTimeout)
+	defer cancel()
+	session := connectHTTPTestClient(t, ctx, httpServer.URL, sessionlessRevision, nil, false)
+	require.Equal(t, sessionlessRevision, session.InitializeResult().ProtocolVersion)
+
+	result, err := session.CallTool(ctx, &mcpsdk.CallToolParams{
+		Name: toolExecute,
+		Arguments: map[string]any{
+			"action":   executeActionReject,
+			"name":     decisionDAGName,
+			"dagRunId": decisionDAGRunID,
+			"stepName": "gate_b",
+		},
+	})
+	require.NoError(t, err)
+	require.False(t, result.IsError, result.StructuredContent)
+	require.Equal(t, ir.NodeRejected, fixture.node(t, "gate_b").Status)
 }
 
 func TestPushBackApprovalGate(t *testing.T) {

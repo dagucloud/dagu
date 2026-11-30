@@ -39,6 +39,9 @@ import (
 
 const testConnectTimeout = 5 * time.Second
 
+// sessionRevision is a protocol revision whose clients initialize a session.
+const sessionRevision = "2025-11-25"
+
 func TestServerExposesCompactToolSurface(t *testing.T) {
 	ctx := context.Background()
 	session := connectTestClient(t, ctx, NewServer(nil))
@@ -800,71 +803,91 @@ func TestReadToolValidatesDAGQuery(t *testing.T) {
 	}
 }
 
-func TestHTTPHandlerServesStreamableMCP(t *testing.T) {
-	ctx, cancel := context.WithTimeout(context.Background(), testConnectTimeout)
-	defer cancel()
-	httpServer := httptest.NewServer(NewHTTPHandler(nil))
-	t.Cleanup(httpServer.Close)
+// A client that speaks only 2026-07-28, such as ChatGPT, stops when
+// server/discover leaves that revision out, so the handler serves that
+// revision without a session. Clients on earlier revisions keep the session
+// they initialize. Both get the same tools, resources, and subscriptions.
+func TestHTTPHandlerServesEveryRevision(t *testing.T) {
+	for _, tc := range []struct {
+		version     string
+		withSession bool
+	}{
+		{version: sessionRevision, withSession: true},
+		{version: sessionlessRevision, withSession: false},
+	} {
+		t.Run(tc.version, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(context.Background(), testConnectTimeout)
+			defer cancel()
+			httpServer := httptest.NewServer(NewHTTPHandler(nil))
+			t.Cleanup(httpServer.Close)
 
-	client := mcpsdk.NewClient(&mcpsdk.Implementation{Name: "dagu-mcp-test", Version: "v0.0.0"}, nil)
-	session, err := client.Connect(ctx, &mcpsdk.StreamableClientTransport{
-		Endpoint:             httpServer.URL,
-		DisableStandaloneSSE: true,
-	}, nil)
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = session.Close() })
+			session := connectHTTPTestClient(t, ctx, httpServer.URL, tc.version, nil, false)
+			require.Equal(t, tc.version, session.InitializeResult().ProtocolVersion)
+			require.Equal(t, tc.withSession, session.ID() != "")
+			require.True(t, session.InitializeResult().Capabilities.Resources.Subscribe)
 
-	result, err := session.ListTools(ctx, nil)
-	require.NoError(t, err)
-	require.Len(t, result.Tools, 3)
-
-	resource, err := session.ReadResource(ctx, &mcpsdk.ReadResourceParams{URI: runInspectorURI})
-	require.NoError(t, err)
-	require.Len(t, resource.Contents, 1)
+			result, err := session.ListTools(ctx, nil)
+			require.NoError(t, err)
+			require.Len(t, result.Tools, 3)
+			resource, err := session.ReadResource(ctx, &mcpsdk.ReadResourceParams{URI: runInspectorURI})
+			require.NoError(t, err)
+			require.Len(t, resource.Contents, 1)
+		})
+	}
 }
 
-// A sessionless 2026-07-28 request is refused with a JSON-RPC error naming
-// the versions the handler serves, so the client can renegotiate to one of
-// them instead of losing the connection.
-func TestHTTPHandlerOffersLegacyVersions(t *testing.T) {
-	const modernVersion = "2026-07-28"
-	httpServer := httptest.NewServer(NewHTTPHandler(nil))
-	t.Cleanup(httpServer.Close)
-
+// A sessionless client cannot cancel a call with a notification, which comes
+// in a request of its own, so the call ends when its request ends.
+func TestHTTPHandlerEndsASessionlessCallWithItsRequest(t *testing.T) {
+	server := mcpsdk.NewServer(&mcpsdk.Implementation{Name: "test", Version: "v0.0.0"}, nil)
+	started, ended := make(chan struct{}), make(chan struct{})
+	mcpsdk.AddTool(server, &mcpsdk.Tool{Name: "block"},
+		func(ctx context.Context, _ *mcpsdk.CallToolRequest, _ struct{}) (*mcpsdk.CallToolResult, any, error) {
+			close(started)
+			<-ctx.Done()
+			close(ended)
+			return &mcpsdk.CallToolResult{}, nil, nil
+		})
 	body, err := json.Marshal(map[string]any{
 		"jsonrpc": "2.0",
 		"id":      1,
-		"method":  "tools/list",
-		"params": map[string]any{"_meta": map[string]any{
-			mcpsdk.MetaKeyProtocolVersion:    modernVersion,
-			mcpsdk.MetaKeyClientInfo:         map[string]any{"name": "dagu-mcp-test", "version": "v0.0.0"},
-			mcpsdk.MetaKeyClientCapabilities: map[string]any{},
-		}},
+		"method":  "tools/call",
+		"params": map[string]any{
+			"name":      "block",
+			"arguments": map[string]any{},
+			"_meta": map[string]any{
+				mcpsdk.MetaKeyProtocolVersion:    sessionlessRevision,
+				mcpsdk.MetaKeyClientInfo:         map[string]any{"name": "dagu-mcp-test", "version": "v0.0.0"},
+				mcpsdk.MetaKeyClientCapabilities: map[string]any{},
+			},
+		},
 	})
 	require.NoError(t, err)
-	req, err := http.NewRequest(http.MethodPost, httpServer.URL, strings.NewReader(string(body)))
-	require.NoError(t, err)
+	ctx, cancel := context.WithCancel(context.Background())
+	req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/mcp", strings.NewReader(string(body)))
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "application/json, text/event-stream")
-	req.Header.Set("Mcp-Protocol-Version", modernVersion)
+	req.Header.Set("Mcp-Protocol-Version", sessionlessRevision)
+	req.Header.Set("Mcp-Method", "tools/call")
+	req.Header.Set("Mcp-Name", "block")
+	served := make(chan struct{})
+	go func() {
+		defer close(served)
+		newHTTPHandler(server, sseHeartbeatInterval).ServeHTTP(httptest.NewRecorder(), req)
+	}()
 
-	res, err := http.DefaultClient.Do(req)
-	require.NoError(t, err)
-	defer func() { _ = res.Body.Close() }()
-	require.Equal(t, http.StatusBadRequest, res.StatusCode)
-	require.Equal(t, "application/json", res.Header.Get("Content-Type"))
-
-	var reply struct {
-		Error struct {
-			Code int64                                 `json:"code"`
-			Data mcpsdk.UnsupportedProtocolVersionData `json:"data"`
-		} `json:"error"`
+	select {
+	case <-started:
+	case <-time.After(testConnectTimeout):
+		t.Fatal("the tool did not start")
 	}
-	require.NoError(t, json.NewDecoder(res.Body).Decode(&reply))
-	require.EqualValues(t, mcpsdk.CodeUnsupportedProtocolVersion, reply.Error.Code)
-	require.Equal(t, modernVersion, reply.Error.Data.Requested)
-	require.Contains(t, reply.Error.Data.Supported, "2025-11-25")
-	require.NotContains(t, reply.Error.Data.Supported, modernVersion)
+	cancel()
+	select {
+	case <-ended:
+	case <-time.After(testConnectTimeout):
+		t.Fatal("the tool kept running after its request ended")
+	}
+	<-served
 }
 
 // Each call from Dagu Cloud stands alone, so the handler keeps no sessions
