@@ -93,9 +93,9 @@ document.getElementById('statement').addEventListener('change', async (event) =>
 // browserCommandTimeout bounds a command that starts or drives a browser.
 const browserCommandTimeout = 2 * time.Minute
 
-// browserSlot lets one test run browsers at a time, as in the browser
+// browserSlot lets two tests run browsers at a time, as in the browser
 // actions' conformance tests.
-var browserSlot = make(chan struct{}, 1)
+var browserSlot = make(chan struct{}, 2)
 
 const (
 	kindAct     = "act"

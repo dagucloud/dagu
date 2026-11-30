@@ -175,10 +175,10 @@ const bidsAnswerDelay = 7 * time.Second
 // one takes tens of seconds when the conformance job loads the runner.
 const browserCommandTimeout = 2 * time.Minute
 
-// browserSlot lets one test run browsers at a time. The browser runtime gives
-// its extension a fixed minute to start, which overlapping browser startups
-// on a loaded CI runner can exceed together.
-var browserSlot = make(chan struct{}, 1)
+// browserSlot lets two tests run browsers at a time. The browser runtime
+// gives its extension a fixed minute to start, which many overlapping browser
+// startups on a loaded CI runner can exceed together; one start takes seconds.
+var browserSlot = make(chan struct{}, 2)
 
 // Model request kinds, told apart by the response schema the browser
 // runtime asks for.
