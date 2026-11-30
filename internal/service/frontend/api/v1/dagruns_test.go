@@ -335,6 +335,38 @@ func TestGetDAGRunSpec(t *testing.T) {
 	).ExpectStatus(http.StatusNotFound).Send(t)
 }
 
+// A spec without a type key runs with the base config's type. The response
+// carries that type, since the spec text alone does not show it.
+func TestGetDAGRunSpecBaseType(t *testing.T) {
+	server := test.SetupServer(t)
+	require.NoError(t, os.WriteFile(server.Config.Paths.BaseConfig, []byte("type: chain\n"), 0o600))
+	const dagName = "spec_base_type_dag"
+	const dagRunID = "spec-base-type-run"
+
+	dagSpec := `steps:
+  - id: first
+    run: echo first
+  - id: second
+    run: echo second`
+
+	_ = server.Client().Post("/api/v1/dags", api.CreateNewDAGJSONRequestBody{
+		Name: dagName,
+		Spec: &dagSpec,
+	}).ExpectStatus(http.StatusCreated).Send(t)
+
+	dag, err := server.DAGRepository.GetDetails(server.Context, dagName, persis.DAGLoadOptions{})
+	require.NoError(t, err)
+	seedLatestDAGRunStatus(t, server, dag, dagRunID, ir.Succeeded, seedDAGRunStatusOptions{})
+
+	var specBody api.GetDAGRunSpec200JSONResponse
+	server.Client().Get(
+		fmt.Sprintf("/api/v1/dag-runs/%s/%s/spec", dagName, dagRunID),
+	).ExpectStatus(http.StatusOK).Send(t).Unmarshal(t, &specBody)
+	require.NotContains(t, specBody.Spec, "type:")
+	require.NotNil(t, specBody.Type)
+	require.Equal(t, api.DAGTypeChain, *specBody.Type)
+}
+
 func TestLogPageLimits(t *testing.T) {
 	for _, strict := range []bool{false, true} {
 		t.Run(fmt.Sprintf("strict=%t", strict), func(t *testing.T) {

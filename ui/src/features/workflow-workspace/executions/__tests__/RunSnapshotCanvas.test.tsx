@@ -54,6 +54,8 @@ import { RunSnapshotCanvas } from '../RunSnapshotCanvas';
 const h = vi.hoisted(() => ({
   queries: [] as { path: string; init: unknown }[],
   runSpec: '' as string | null,
+  /** The type of the DAG that the run used. */
+  runType: undefined as string | undefined,
   /** The definition of the selected run is still loading. */
   runLoading: false,
   post: vi.fn(),
@@ -103,7 +105,7 @@ vi.mock('@/hooks/api', () => ({
       if (h.runLoading) return { data: undefined };
       return h.runSpec === null
         ? { data: undefined, error: { code: 'not_found', message: 'x' } }
-        : { data: { spec: h.runSpec } };
+        : { data: { spec: h.runSpec, type: h.runType } };
     }
     if (path === '/dags/{fileName}/spec') {
       return { data: { spec: h.savedSpec } };
@@ -339,6 +341,7 @@ beforeEach(() => {
   h.graphs = [];
   h.canvasProps = [];
   h.runSpec = yamlArraySteps;
+  h.runType = undefined;
   h.runLoading = false;
   h.runError = null;
   h.savedSpec = 'name: saved\n';
@@ -425,6 +428,48 @@ describe.skipIf(realSchema === null)('RunSnapshotCanvas', () => {
       'three',
     ]);
     expect(lastEditor().selectedStepName).toBe('cmd_2');
+  });
+
+  // The definition has no `type` key: the run took the type of the base
+  // config, which only the type of the run shows.
+  describe('a type from the base config', () => {
+    const keyless =
+      'steps:\n  - name: fetch\n    run: a\n  - name: transform\n    run: b\n';
+    const runOf = (id: string) =>
+      makeRun(runDetails(id, [node('fetch'), node('transform')]));
+    const edgeIds = () => lastGraph().edges.map((edge) => edge.id);
+
+    it('draws the steps with the type of the run', async () => {
+      h.runSpec = keyless;
+      h.runType = 'chain';
+      h.run = runOf('run-1');
+      renderCanvas();
+      await findNode('steps[0]');
+
+      expect(edgeIds()).toEqual(['order:steps[0]->steps[1]']);
+    });
+
+    // Two runs can share a text and differ in the type of the base config.
+    it('keeps the type of the last run while the next one loads', async () => {
+      const url = '/dags/demo?run=run-1&def=run';
+      h.runSpec = keyless;
+      h.run = runOf('run-1');
+      const view = render(canvasTree(url));
+      await findNode('steps[0]');
+      expect(edgeIds()).toEqual([]);
+
+      h.runType = 'chain';
+      h.run = runOf('run-2');
+      view.rerender(canvasTree(url));
+      await waitFor(() =>
+        expect(edgeIds()).toEqual(['order:steps[0]->steps[1]'])
+      );
+
+      h.runLoading = true;
+      h.run = runOf('run-3');
+      view.rerender(canvasTree(url));
+      expect(edgeIds()).toEqual(['order:steps[0]->steps[1]']);
+    });
   });
 
   it('takes the handlers from the run', async () => {

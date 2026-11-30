@@ -10,7 +10,11 @@ import {
   yamlHttpJq,
   yamlMapSteps,
 } from '../../testing/fixtures';
-import type { ReferenceCandidate, ReferenceScope } from '../../contracts';
+import type {
+  DagType,
+  ReferenceCandidate,
+  ReferenceScope,
+} from '../../contracts';
 import { parseDagDoc, parseDagDocLenient } from '../../doc/parse';
 import { editorLocale, findOwningStep } from '../editorState';
 import {
@@ -1115,7 +1119,8 @@ describe('registerReferenceCompletion', () => {
   });
 
   // The provider runs on the keystroke, before the parsed model has that text.
-  it('offers a publishable output while the model is behind the text', () => {
+  // `fetch` publishes nothing, so `use` can be offered its stdout.
+  function suggestWhileModelBehind(inheritedType?: DagType): string[] {
     const typed = [
       'steps:',
       '  - id: fetch',
@@ -1150,7 +1155,11 @@ describe('registerReferenceCompletion', () => {
     const { monaco, registerCompletionItemProvider } = fakeMonaco();
     registerReferenceCompletion(
       monaco,
-      () => ({ scope, model: parseDagDoc(typed.replace(' ${', '')) }),
+      () => ({
+        scope,
+        model: parseDagDoc(typed.replace(' ${', ''), inheritedType),
+        inheritedType,
+      }),
       MODEL_URI
     );
     const [, provider] = registerCompletionItemProvider.mock
@@ -1161,7 +1170,18 @@ describe('registerReferenceCompletion', () => {
       model.getPositionAt(at(typed, '${', 2)),
       { triggerKind: 1 }
     ).suggestions;
-    expect(items.map((item) => item.insertText)).toContain(
+    return items.map((item) => item.insertText);
+  }
+
+  it('offers a publishable output while the model is behind the text', () => {
+    expect(suggestWhileModelBehind()).toContain(
+      '${steps.fetch.outputs.stdout}'
+    );
+  });
+
+  // Spec 033: a scalar output makes a build step lose its reuse.
+  it('offers no publishable output in a DAG that inherits build', () => {
+    expect(suggestWhileModelBehind('build')).not.toContain(
       '${steps.fetch.outputs.stdout}'
     );
   });

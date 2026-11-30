@@ -3775,6 +3775,8 @@ paths:
                   spec:
                     type: string
                     description: "The DAG spec in YAML format"
+                  type:
+                    $ref: "#/components/schemas/DAGType"
                 required:
                   - spec
         "404":
@@ -19940,14 +19942,17 @@ components:
         - "warning"
         - "unhealthy"
 
+    DAGType:
+      type: string
+      enum: [graph, chain, agent, build]
+      description: "Execution type. 'graph' resolves dependencies, 'chain' runs steps in order, 'agent' lets an LLM choose each step, and 'build' adds file-derived dependencies and materialization reuse. A spec without a type key takes it from the base config."
+
     DAGDetails:
       type: object
       description: "Detailed DAG configuration information"
       properties:
         type:
-          type: string
-          enum: [graph, chain, agent, build]
-          description: "Execution type. 'graph' resolves dependencies, 'chain' runs steps in order, 'agent' lets an LLM choose each step, and 'build' adds file-derived dependencies and materialization reuse."
+          $ref: "#/components/schemas/DAGType"
         tasks:
           type: array
           description: "Goals an agent DAG must satisfy. Present only for type agent."
