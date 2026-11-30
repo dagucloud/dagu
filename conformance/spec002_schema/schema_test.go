@@ -180,7 +180,10 @@ func TestValidateSeveralFiles(t *testing.T) {
 		result := dagu.Run("validate", "workflows/release.yaml", "workflows/release.test.yaml")
 		result.ExpectExitCode(1)
 		result.ExpectStdout("")
-		result.ExpectStderr(failed("workflows/release.test.yaml", "- a test file is not a DAG; run it with dagu test\n"))
+		// The error names a file argument as given, so the separator stays /
+		// on Windows.
+		result.ExpectStderr("Error: Validation failed for workflows/release.test.yaml\n" +
+			"- a test file is not a DAG; run it with dagu test\n")
 	})
 
 	t.Run("directory without DAG files is not an error", func(t *testing.T) {
