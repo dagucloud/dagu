@@ -365,6 +365,33 @@ func TestLoadFileDefaultMock(t *testing.T) {
 	}, empty.Steps)
 }
 
+// A file without default_mock takes {} as its default mock: it replaces the
+// actions with side effects that the case does not name, and the fix holds
+// only what the remaining sources need.
+func TestLoadFileImplicitDefaultMock(t *testing.T) {
+	t.Parallel()
+
+	file := loadTestFile(t, "implicit.test.yaml")
+	require.Len(t, file.Cases, 2)
+
+	handled := file.Cases[0]
+	assert.Empty(t, handled.Errors)
+	assert.Equal(t, []string{"build", "child", "handler_on.exit"}, handled.DefaultMocked)
+	assert.Equal(t, dagtest.Script{
+		DefaultMock: true, ReplacesAction: true,
+		Results: []dagtest.Result{{Outputs: map[string]any{"image_tag": "", "manifest": nil}}},
+	}, handled.Steps["build"])
+	assert.Equal(t, dagtest.Script{DefaultMock: true, ReplacesAction: true}, handled.Steps["child"])
+	assert.Equal(t, dagtest.Script{DefaultMock: true, ReplacesAction: true}, handled.Handlers[ir.HandlerOnExit])
+
+	unhandled := file.Cases[1]
+	assert.Equal(t, []string{
+		"precondition: command check or substituting eval runs a command; set precondition in the case",
+		"step gate: precondition runs a command; set precondition in its mock or list it under real",
+	}, findingStrings(unhandled.Errors))
+	assert.Equal(t, "precondition: met\nmocks:\n  gate:\n    precondition: met\n", unhandled.Fix)
+}
+
 // The fix holds each step's current mock, by the key it is written under,
 // with the fields its sources need: an inline mock becomes one result to
 // take a stopping condition, a successful result publishes the known
@@ -391,8 +418,7 @@ func TestLoadFileFix(t *testing.T) {
         outputs:
           tag: v1
         condition: not_met
-`+review+`  fanout: {}
-  gate:
+`+review+`  gate:
     precondition: met
   watch:
     results:

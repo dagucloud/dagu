@@ -99,7 +99,7 @@ func buildCase(dag *ir.DAG, steps *stepIndex, file fileSpec, cs caseSpec) Case {
 		params:      params,
 		mocks:       mocks,
 		real:        real,
-		defaultMock: cmp.Or(cs.defaultMock, file.defaultMock),
+		defaultMock: *cmp.Or(cs.defaultMock, file.defaultMock, &mockSpec{}),
 	})
 
 	slices.SortFunc(b.errs, func(x, y Finding) int {

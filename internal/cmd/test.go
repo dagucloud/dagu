@@ -78,7 +78,11 @@ func Test() *cobra.Command {
 ends in .test.yaml or .test.yml. Each case runs the DAG through the same
 runner as dagu start, in its own temporary directory, with step actions
 replaced by scripted results. An action with side effects that the case
-neither mocks nor lists under real makes the case invalid, and nothing runs.
+neither mocks nor lists under real takes the default mock, which succeeds
+with no output, and the report lists it. Only a step listed under real runs
+an action with side effects. A source the default mock cannot handle, such
+as a precondition that runs a command, makes the case invalid, and nothing
+runs.
 
 A directory argument runs every test file under it. With no argument, every
 test file under the DAGs directory runs. A DAG file argument runs the test
@@ -92,9 +96,9 @@ as GitHub Actions and GitLab show as per-case results.
 --keep keeps each case directory and reports its path.
 
 --init writes the test file of the DAG file given as the one argument, with
-a mock for every step that needs one and one case that expects the result
-of a run with those mocks, and prints its path. It never replaces a test
-file.
+the params, precondition, and mocks that the default mock leaves unhandled
+and one case that expects the result of a run with them, and prints its
+path. It never replaces a test file.
 
 --update runs the selected cases and rewrites the expect of each from its
 run, so a change in behavior shows as a diff to review. It never removes an

@@ -18,10 +18,12 @@ import (
 // draftDAG is a DAG whose one step has side effects.
 const draftDAG = "steps:\n  - id: build\n    run: ./build.sh\n"
 
-// A draft handles each source of the fail-closed rule as the fix does,
-// gives each required param without a default a value, and writes the
-// expect in the shape of one written from a run. The written file passes
-// the schema and loads with a valid case.
+// A draft handles each source of the fail-closed rule that the default mock
+// leaves unhandled as the fix does, gives each required param without a
+// default a value, and writes the expect in the shape of one written from a
+// run. The mock of build keeps the outputs the default mock would publish,
+// and the handler takes the default mock. The written file passes the
+// schema and loads with a valid case.
 func TestNewDraft(t *testing.T) {
 	t.Parallel()
 
@@ -40,6 +42,8 @@ steps:
   - name: build image
     id: build
     run: ./build.sh
+    preconditions:
+      - condition: test -f src
     outputs:
       - name: tag
   - name: notify
@@ -77,7 +81,7 @@ mocks:
   build:
     outputs:
       tag: ""
-  handler_on.failure: {}
+    precondition: met
 cases:
   - name: initial
     precondition: met

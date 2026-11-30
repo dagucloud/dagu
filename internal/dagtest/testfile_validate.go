@@ -15,13 +15,14 @@ import (
 )
 
 // caseSources holds the merged fields of a case that validate checks against
-// the tested DAG.
+// the tested DAG. Its default mock is the case's default_mock, else the
+// file's, else {}.
 type caseSources struct {
 	file        fileSpec
 	params      []entry
 	mocks       []keyedMock
 	real        []*stepTarget
-	defaultMock *mockSpec
+	defaultMock mockSpec
 }
 
 // validate reports the case fields the tested DAG rejects, applies the
@@ -38,7 +39,14 @@ func (b *caseBuilder) validate(c *Case, src caseSources) []Finding {
 	if c.Precondition != nil && !slices.ContainsFunc(b.dag.Preconditions, (*ir.Condition).RunsCommand) {
 		b.fail("precondition", "the DAG has no precondition that runs a command")
 	}
+	check := b.checkSources(c, src)
+	b.buildFix(c, check.sources, src.mocks)
+	return check.findings
+}
 
+// checkSources applies the default mock to c and checks the fail-closed
+// rule against the fields of src.
+func (b *caseBuilder) checkSources(c *Case, src caseSources) *checker {
 	handling := Handling{
 		Mocks:        make(map[string]MockFields, len(src.mocks)),
 		Precondition: c.Precondition != nil,
@@ -53,14 +61,10 @@ func (b *caseBuilder) validate(c *Case, src caseSources) []Finding {
 	for _, m := range src.mocks {
 		handling.Mocks[m.target.label] = mockFields(m.mock)
 	}
-	if src.defaultMock != nil {
-		fields := mockFields(*src.defaultMock)
-		handling.DefaultMock = &fields
-		b.applyDefaultMock(c, *src.defaultMock, src)
-	}
-	check := checkFailClosed(b.dag, handling)
-	b.buildFix(c, check.sources, src.mocks)
-	return check.findings
+	fields := mockFields(src.defaultMock)
+	handling.DefaultMock = &fields
+	b.applyDefaultMock(c, src.defaultMock, src)
+	return checkFailClosed(b.dag, handling)
 }
 
 // checkReal reports a step that real cannot take.

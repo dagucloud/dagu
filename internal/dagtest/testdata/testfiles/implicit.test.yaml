@@ -1,0 +1,22 @@
+# Without default_mock, each case takes {} as its default mock.
+dag: defaults.yaml
+mocks:
+  tick:
+    exit_code: 0
+  gate:
+    precondition: met
+  ship:
+    review:
+      decision: approve
+      values:
+        ticket: T-1
+cases:
+  - name: the steps that mocks does not name take the default mock
+    precondition: met
+    expect:
+      status: succeeded
+  - name: a source the default mock cannot handle stays unhandled
+    mocks:
+      gate: {}
+    expect:
+      status: succeeded

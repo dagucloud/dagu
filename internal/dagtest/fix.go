@@ -146,7 +146,9 @@ func (c *Case) script(t *stepTarget) Script {
 
 // setScript copies the fields of a script. A single result is written
 // inline. A step without an id takes no outputs under mocks, so the ones the
-// default mock publishes for it are left out.
+// default mock publishes for it are left out. A lone default result left
+// with no field is the result {} takes on a step whose action has side
+// effects, so it is left out too.
 func (m *fixMock) setScript(s Script) {
 	for _, r := range s.Results {
 		result := fixResult{stdout: r.Stdout, stderr: r.Stderr, outputs: r.Outputs, condition: metText(r.Condition)}
@@ -160,6 +162,9 @@ func (m *fixMock) setScript(s Script) {
 	}
 	if len(m.results) == 1 {
 		m.inline, m.results = &m.results[0], nil
+	}
+	if s.DefaultMock && m.inline != nil && m.inline.empty() && !sideEffectFree(*m.target.step) {
+		m.inline = nil
 	}
 	m.precondition = metText(s.Precondition)
 	if s.Review == nil {
@@ -223,6 +228,11 @@ func (m *fixMock) handle(kind sourceKind) {
 	case sourceParam, sourceSecret, sourceDAGPrecondition:
 		// Not on a step; buildFix handles them.
 	}
+}
+
+// empty reports whether the result sets no field.
+func (r fixResult) empty() bool {
+	return r.exitCode == nil && r.stdout == "" && r.stderr == "" && r.outputs == nil && r.condition == ""
 }
 
 // eachResult calls fn on each result of the mock, inline or listed.

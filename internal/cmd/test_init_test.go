@@ -16,10 +16,11 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// --init writes a test file whose case expects the facts of a run with its
-// mocks: a param for each required param without a default and each eval
-// that runs a command, the DAG-level precondition, step attempts above one,
-// handlers, and notifications. dagu test then passes the case.
+// --init writes a test file whose case expects the facts of a run under the
+// default mock: a param for each required param without a default and each
+// eval that runs a command, the DAG-level precondition, step attempts above
+// one, handlers, and notifications. It writes no mock that the default mock
+// makes unneeded, and dagu test then passes the case.
 func TestTestInit(t *testing.T) {
 	t.Parallel()
 
@@ -64,9 +65,6 @@ handler_on:
 	assertFileContent(t, testPath, `params:
   region: eu
   stamp: ""
-mocks:
-  poll: {}
-  handler_on.exit: {}
 cases:
   - name: initial
     precondition: met
