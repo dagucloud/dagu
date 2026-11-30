@@ -484,6 +484,7 @@ func TestProjectDispatch(t *testing.T) {
 // base config of the run's project: base.yaml in a project's DAG directory,
 // and paths.base_config only in the default project.
 func TestRestoreRunDAGUsesProjectBaseConfig(t *testing.T) {
+	t.Parallel()
 	h := newProjectsHome(t, true)
 	for path, host := range map[string]string{
 		filepath.Join(h.home, "base.yaml"):                        "server.example",

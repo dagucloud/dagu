@@ -392,6 +392,7 @@ func TestXlsxStdinErrorsAndLimit(t *testing.T) {
 }
 
 func TestXlsxStdinAcceptsLimit(t *testing.T) {
+	t.Parallel()
 	path := writeTestWorkbook(t)
 	input := workbookAtSize(t, path, 64<<20)
 	_, err := runXlsxWithStdin(t, input, "read", "-", "--format", "json")

@@ -32,7 +32,13 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+// queueDispatchRetryEnv marks a retry as the queue's dispatch of a queued run,
+// as the scheduler launches it.
+var queueDispatchRetryEnv = []string{runenv.EnvKeyQueueDispatchRetry + "=1"}
+
 func TestRetryCommand(t *testing.T) {
+	t.Parallel()
+
 	t.Run("RetryDAGWithFilePath", func(t *testing.T) {
 		t.Parallel()
 
@@ -189,6 +195,8 @@ steps:
 
 	// A queued retry must not publish a state that the source can overwrite.
 	t.Run("QueuedRetryRejectsLiveSource", func(t *testing.T) {
+		t.Parallel()
+
 		const dagName = "queued-retry-live-source-dag"
 		th := test.SetupCommand(t, test.WithConfigMutator(func(cfg *config.Config) {
 			cfg.Queues = config.Queues{
@@ -251,8 +259,9 @@ steps:
 	})
 
 	t.Run("QueueDispatchRetryTreatsMissingRunAsStaleDispatch", func(t *testing.T) {
-		th := test.SetupCommand(t)
-		t.Setenv(runenv.EnvKeyQueueDispatchRetry, "1")
+		t.Parallel()
+
+		th := test.SetupCommand(t, test.WithBuiltExecutable())
 
 		dagFile := th.DAG(t, `name: queue-dispatch-stale-retry
 steps:
@@ -260,16 +269,15 @@ steps:
     run: echo stale dispatch
 `)
 
-		err := th.RunCommandWithError(t, cmd.Retry(), test.CmdTest{
-			Args: []string{"retry", "--run-id=missing-run", dagFile.Location},
-		})
+		output, err := test.RunBuiltCLICommand(t, th.Helper, queueDispatchRetryEnv, "retry", "--run-id=missing-run", dagFile.Location)
 		require.Error(t, err)
-		require.Contains(t, err.Error(), "dag-run is not queued")
+		require.Contains(t, string(output), "dag-run is not queued")
 	})
 
 	t.Run("QueueDispatchRetryUsesQueuedAttempt", func(t *testing.T) {
-		th := test.SetupCommand(t)
-		t.Setenv(runenv.EnvKeyQueueDispatchRetry, "1")
+		t.Parallel()
+
+		th := test.SetupCommand(t, test.WithBuiltExecutable())
 
 		dagFile := th.DAG(t, fmt.Sprintf(`name: queue-dispatch-existing-attempt
 steps:
@@ -302,7 +310,7 @@ steps:
 		writeStatus(t, th.Context, attempt, status)
 
 		args := []string{"retry", fmt.Sprintf("--run-id=%s", runID), dagFile.Location}
-		th.RunCommand(t, cmd.Retry(), test.CmdTest{Args: args})
+		test.RunBuiltCLI(t, th.Helper, queueDispatchRetryEnv, args...)
 
 		latestAttempt, err := th.DAGRunRepository.FindAttempt(th.Context, ir.NewDAGRunRef(dagFile.Name, runID))
 		require.NoError(t, err)
@@ -315,8 +323,9 @@ steps:
 	})
 
 	t.Run("QueueDispatchKeepsRetryDisabledAndTriggerSubject", func(t *testing.T) {
-		th := test.SetupCommand(t)
-		t.Setenv(runenv.EnvKeyQueueDispatchRetry, "1")
+		t.Parallel()
+
+		th := test.SetupCommand(t, test.WithBuiltExecutable())
 
 		dagFile := th.DAG(t, `name: queue-dispatch-retry-disabled
 steps:
@@ -344,9 +353,7 @@ steps:
 		)
 		writeStatus(t, th.Context, attempt, status)
 
-		th.RunCommand(t, cmd.Retry(), test.CmdTest{
-			Args: []string{"retry", "--run-id=" + runID, dagFile.Location},
-		})
+		test.RunBuiltCLI(t, th.Helper, queueDispatchRetryEnv, "retry", "--run-id="+runID, dagFile.Location)
 
 		latest, err := th.DAGRunRepository.FindAttempt(th.Context, ir.NewDAGRunRef(dagFile.Name, runID))
 		require.NoError(t, err)
@@ -358,8 +365,9 @@ steps:
 	})
 
 	t.Run("QueueDispatchRetryTriggerCreatesNewAttempt", func(t *testing.T) {
-		th := test.SetupCommand(t)
-		t.Setenv(runenv.EnvKeyQueueDispatchRetry, "1")
+		t.Parallel()
+
+		th := test.SetupCommand(t, test.WithBuiltExecutable())
 
 		dagFile := th.DAG(t, `name: queue-dispatch-retry-attempt
 steps:
@@ -386,7 +394,7 @@ steps:
 		writeStatus(t, th.Context, attempt, status)
 
 		args := []string{"retry", fmt.Sprintf("--run-id=%s", runID), dagFile.Location}
-		th.RunCommand(t, cmd.Retry(), test.CmdTest{Args: args})
+		test.RunBuiltCLI(t, th.Helper, queueDispatchRetryEnv, args...)
 
 		latestAttempt, err := th.DAGRunRepository.FindAttempt(th.Context, ir.NewDAGRunRef(dagFile.Name, runID))
 		require.NoError(t, err)
@@ -572,8 +580,9 @@ steps:
 	})
 
 	t.Run("QueuedCatchupRetryRestoresEnvSecretsFromPersistedFullDAG", func(t *testing.T) {
-		th := test.SetupCommand(t)
-		t.Setenv("QUEUED_CATCHUP_SECRET_SOURCE", "from-host")
+		t.Parallel()
+
+		th := test.SetupCommand(t, test.WithBuiltExecutable())
 
 		dagFile := th.DAG(t, `name: queued-catchup-secret-dag
 secrets:
@@ -617,7 +626,7 @@ steps:
 		))
 
 		args := []string{"retry", fmt.Sprintf("--run-id=%s", runID), dagFile.Location}
-		th.RunCommand(t, cmd.Retry(), test.CmdTest{Args: args})
+		test.RunBuiltCLI(t, th.Helper, []string{"QUEUED_CATCHUP_SECRET_SOURCE=from-host"}, args...)
 
 		latestAttempt, err := th.DAGRunRepository.FindAttempt(th.Context, ir.NewDAGRunRef(dagFile.Name, runID))
 		require.NoError(t, err)
@@ -701,6 +710,8 @@ steps:
 }
 
 func TestRetryCommand_BuiltExecutableRestoresExplicitEnv(t *testing.T) {
+	t.Parallel()
+
 	th := test.SetupCommand(t, test.WithBuiltExecutable())
 	markerPath := th.TempFile(t, "retry-marker", nil)
 	require.NoError(t, os.Remove(markerPath))
@@ -745,6 +756,8 @@ steps:
 }
 
 func TestRetryCommand_DownstreamRequiresStep(t *testing.T) {
+	t.Parallel()
+
 	th := test.SetupCommand(t)
 	dagFile := th.DAG(t, `steps:
   - name: "1"

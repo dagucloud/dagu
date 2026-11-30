@@ -17,7 +17,11 @@ import (
 )
 
 func TestServerCommand(t *testing.T) {
+	t.Parallel()
+
 	t.Run("StartServer", func(t *testing.T) {
+		t.Parallel()
+
 		th := test.SetupCommand(t)
 		cancelWhenLogContains(t, th, "Server is starting")
 		listener, port := test.ReserveServerListener(t)
@@ -28,6 +32,8 @@ func TestServerCommand(t *testing.T) {
 
 	})
 	t.Run("StartServerWithConfig", func(t *testing.T) {
+		t.Parallel()
+
 		th := test.SetupCommand(t)
 		listener, port := test.ReserveServerListener(t)
 		configFile := th.TempFile(t, "server-config.yaml", fmt.Appendf(nil, "host: 127.0.0.1\nport: %s\n", port))
@@ -38,6 +44,8 @@ func TestServerCommand(t *testing.T) {
 		})
 	})
 	t.Run("WarnTestNamedDAG", func(t *testing.T) {
+		t.Parallel()
+
 		th := test.SetupCommand(t)
 		th.CreateDAGFile(t, "smoke.test.yaml", testNamedDAG)
 		cancelWhenLogContains(t, th, "Server is starting")
@@ -48,6 +56,8 @@ func TestServerCommand(t *testing.T) {
 		})
 	})
 	t.Run("PortInUse", func(t *testing.T) {
+		t.Parallel()
+
 		th := test.SetupCommand(t)
 		_, port := test.ReserveServerListener(t)
 		err := commandError(t, th, cmd.Server(), "server", "--host=127.0.0.1", "--port="+port)
@@ -57,6 +67,8 @@ func TestServerCommand(t *testing.T) {
 }
 
 func TestServerSecondInterruptTerminatesBlockedCleanup(t *testing.T) {
+	t.Parallel()
+
 	assertSecondInterruptTerminatesBlockedCleanup(t, "server", "Resource monitoring service stopped")
 }
 

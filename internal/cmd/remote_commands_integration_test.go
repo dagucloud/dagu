@@ -19,6 +19,8 @@ import (
 )
 
 func TestRemoteRunQuotedParams(t *testing.T) {
+	t.Parallel()
+
 	const fileName = "remote-input"
 	const dagName = "remote-declared"
 	server := test.SetupServer(t)
@@ -34,6 +36,8 @@ steps:
 
 	for _, command := range []string{"start", "enqueue"} {
 		t.Run(command, func(t *testing.T) {
+			t.Parallel()
+
 			for _, tt := range []struct {
 				name       string
 				flags      []string
@@ -50,6 +54,8 @@ steps:
 				{name: "Dash", dash: []string{"--", "hello world"}, wantParams: "1=hello world"},
 			} {
 				t.Run(tt.name, func(t *testing.T) {
+					t.Parallel()
+
 					runID := command + "-" + strings.ToLower(tt.name)
 					args := []string{command, "--context=review", "--run-id=" + runID}
 					args = append(args, tt.flags...)
@@ -86,6 +92,8 @@ steps:
 
 	for _, endpoint := range []string{"start", "enqueue"} {
 		t.Run("API/"+endpoint, func(t *testing.T) {
+			t.Parallel()
+
 			params := `"hello world"`
 			runID := "api-" + endpoint
 			path := "/api/v1/dags/" + fileName + "/" + endpoint

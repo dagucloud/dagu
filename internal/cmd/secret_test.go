@@ -26,6 +26,8 @@ import (
 )
 
 func TestSecretResolve(t *testing.T) {
+	t.Parallel()
+
 	th := test.SetupCommand(t)
 	store := file.NewSecretStore(th.Context, th.Config, th.Backend.Collection(persis.CollectionSecrets))
 	require.NotNil(t, store)
@@ -145,6 +147,8 @@ func TestSecretResolve(t *testing.T) {
 
 // A read that cannot be audited must not reveal the value.
 func TestSecretResolveRequiresAudit(t *testing.T) {
+	t.Parallel()
+
 	th := test.SetupCommand(t)
 	store := file.NewSecretStore(th.Context, th.Config, th.Backend.Collection(persis.CollectionSecrets))
 	require.NotNil(t, store)

@@ -21,6 +21,8 @@ import (
 )
 
 func TestCleanupCommand(t *testing.T) {
+	t.Parallel()
+
 	t.Run("DeletesAllHistoryWithRetentionZero", func(t *testing.T) {
 		t.Parallel()
 
@@ -308,10 +310,12 @@ func TestCleanupCommand(t *testing.T) {
 		assert.Empty(t, browserReplayCacheSteps(t, th, dagName))
 		assert.Empty(t, computerReplayCacheSteps(t, th, dagName))
 	})
+}
 
-	// Preview lines are printed with fmt.Printf. The command harness records
-	// logs only, so these tests read process stdout and must not run in
-	// parallel.
+// Preview lines are printed with fmt.Printf. The command harness records
+// logs only, so these tests read process stdout and must not run in
+// parallel.
+func TestCleanupDryRunOutput(t *testing.T) {
 	t.Run("DryRunListsReplayCaches", func(t *testing.T) {
 		tests := []struct {
 			name string
