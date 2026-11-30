@@ -494,6 +494,10 @@ func linkTargetOutside(root, relPath string) (outside, link bool) {
 	if !filepath.IsAbs(target) {
 		target = filepath.Join(filepath.Dir(entry), target)
 	}
+	// A directory link on the target path can lead it out of root.
+	if resolved, err := resolveExisting(target); err == nil {
+		target = resolved
+	}
 	if pathWithinRoot(target, rootAbs) {
 		return false, true
 	}

@@ -409,11 +409,15 @@ func TestDiscoverConfinedSymlinks(t *testing.T) {
 // A file symlink whose target is missing is judged by where its target path
 // points, as a link that resolves is: one out of the root is a skipped link
 // unless discovery follows links out of it, one inside the root is passed
-// over by a walk that follows no link, and any other is a failure.
+// over by a walk that follows no link, and any other is a failure. A target
+// path that leaves the root through a directory link points out of it.
 func TestDiscoverDanglingFileSymlinks(t *testing.T) {
 	root := t.TempDir()
 	symlinkOrSkip(t, filepath.Join(t.TempDir(), "gone.yaml"), filepath.Join(root, "outside.yaml"))
 	symlinkOrSkip(t, "gone.yaml", filepath.Join(root, "inside.yaml"))
+	// bridged.yaml points out of the root through the directory link bridge.
+	symlinkOrSkip(t, t.TempDir(), filepath.Join(root, "bridge"))
+	symlinkOrSkip(t, filepath.Join("bridge", "gone.yaml"), filepath.Join(root, "bridged.yaml"))
 
 	// outcome is what discovery records for a link.
 	type outcome int
@@ -440,7 +444,7 @@ func TestDiscoverDanglingFileSymlinks(t *testing.T) {
 			result, err := Discover(root, tc.opts)
 			require.NoError(t, err)
 			assert.Empty(t, result.Files)
-			got := map[string]outcome{"outside.yaml": passed, "inside.yaml": passed}
+			got := map[string]outcome{"outside.yaml": passed, "inside.yaml": passed, "bridged.yaml": passed}
 			for _, err := range result.Errors {
 				for name := range got {
 					if strings.HasPrefix(err.Error(), name+":") {
@@ -451,7 +455,7 @@ func TestDiscoverDanglingFileSymlinks(t *testing.T) {
 					}
 				}
 			}
-			assert.Equal(t, map[string]outcome{"outside.yaml": tc.outside, "inside.yaml": tc.inside}, got)
+			assert.Equal(t, map[string]outcome{"outside.yaml": tc.outside, "inside.yaml": tc.inside, "bridged.yaml": tc.outside}, got)
 		})
 	}
 }
