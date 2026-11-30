@@ -149,6 +149,9 @@ jobs:
 
       # The -run filter goes through GOFLAGS because make would expand the $ in
       # the regexp; go commands other than go test ignore it.
+      # The tests drive the dagu binary, built without the race detector, so
+      # the detector would only slow the harness; the unit and integration
+      # suites run the server code under it.
       - name: Run conformance tests
         shell: bash
         run: |
@@ -156,6 +159,6 @@ jobs:
           while IFS=$'\t' read -r -u 3 packages run; do
             GOFLAGS="${run:+-run=${run}}" make conformance \
               CONFORMANCE_TEST_TARGET="${packages}" \
-              GO_TEST_FLAGS="${{ runner.os == 'Windows' && '-v -p=1' || '-v --race' }}" || status=1
+              GO_TEST_FLAGS="${{ runner.os == 'Windows' && '-v -p=1' || '-v' }}" || status=1
           done 3< "${RUNNER_TEMP}/go-test-plan.tsv"
           exit "${status}"
