@@ -363,8 +363,15 @@ jobs:
           scripts/ci/run-go-test-plan.sh "${RUNNER_TEMP}/go-test-plan.tsv" \
             gotestsum --format=standard-quiet -- -v -race -count=1
 
-      # One shard saves the cache that every Go job restores; it compiles the
-      # binary and nearly every package with the race detector.
+      # One shard saves the cache that the other test jobs restore, so it
+      # also compiles, without linking, the test packages of every other
+      # shard and of the conformance suite.
+      - name: Compile every test package
+        if: ${{ github.ref == 'refs/heads/main' && matrix.suite == 'unit' && matrix.shard == 1 }}
+        run: |
+          go list -export -race -test ./... > /dev/null
+          go list -export -test ./conformance/... > /dev/null
+
       - name: Trim Go caches
         if: ${{ github.ref == 'refs/heads/main' && matrix.suite == 'unit' && matrix.shard == 1 }}
         shell: bash
@@ -562,6 +569,13 @@ jobs:
         run: |
           scripts/ci/run-go-test-plan.sh "${RUNNER_TEMP}/go-test-plan.tsv" \
             go test -timeout=20m -count=1
+
+      # As on Linux, the shard that saves the cache compiles the test packages
+      # of the others.
+      - name: Compile every test package
+        if: ${{ github.ref == 'refs/heads/main' && matrix.suite == 'unit' && matrix.shard == 1 }}
+        shell: bash
+        run: go list -export -test ./... > /dev/null
 
       - name: Trim Go caches
         if: ${{ github.ref == 'refs/heads/main' && matrix.suite == 'unit' && matrix.shard == 1 }}
