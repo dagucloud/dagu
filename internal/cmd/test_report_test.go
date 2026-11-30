@@ -99,11 +99,11 @@ func TestTextReportSummaryColor(t *testing.T) {
 	}
 }
 
-// Color is on when FORCE_COLOR or CLICOLOR_FORCE asks for it, and off for
-// output that is not a terminal, under NO_COLOR or TERM=dumb whatever else
-// is set, and with only CI variables set. The JSON and JUnit reports are
-// the same with color forced. The test sets environment variables, so it
-// does not run in parallel.
+// Color is on when FORCE_COLOR or CLICOLOR_FORCE asks for it, also under
+// TERM=dumb, and off for output that is not a terminal, under NO_COLOR
+// whatever else is set, and with only CI variables set. The JSON and JUnit
+// reports are the same with color forced. The test sets environment
+// variables, so it does not run in parallel.
 func TestTestColor(t *testing.T) {
 	home := writeInitDAG(t, "ship.yaml", "steps:\n  - id: deploy\n    run: ./deploy.sh\n")
 	writeTestFile(t, filepath.Join(home, "dags", "ship.test.yaml"), passingCase("ships"))
@@ -137,9 +137,10 @@ func TestTestColor(t *testing.T) {
 		{"CI", map[string]string{"CI": "true", "GITHUB_ACTIONS": "true"}, false},
 		{"ForceColor", map[string]string{"FORCE_COLOR": "1"}, true},
 		{"ForceColorZero", map[string]string{"FORCE_COLOR": "0"}, false},
+		{"ForceColorFalse", map[string]string{"FORCE_COLOR": "false"}, false},
 		{"CLIColorForce", map[string]string{"CLICOLOR_FORCE": "1"}, true},
 		{"NoColorWins", map[string]string{"NO_COLOR": "1", "FORCE_COLOR": "1", "CLICOLOR_FORCE": "1"}, false},
-		{"DumbTerminal", map[string]string{"TERM": "dumb", "FORCE_COLOR": "1"}, false},
+		{"ForceColorDumbTerminal", map[string]string{"TERM": "dumb", "FORCE_COLOR": "1"}, true},
 	} {
 		stdout := run(tc.env)
 		if !tc.colored {

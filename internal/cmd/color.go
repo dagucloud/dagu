@@ -32,17 +32,21 @@ type palette struct {
 	on bool
 }
 
-// paletteFor returns the palette of text written to w. Color is on when w
-// is a terminal, or when FORCE_COLOR or CLICOLOR_FORCE is set to a value
-// other than 0. NO_COLOR and TERM=dumb turn it off over both. No CI
-// variable turns it on, so piped and redirected output, CI logs included,
-// carries no escape sequences unless one of those two asks for them.
+// paletteFor returns the palette of text written to w. NO_COLOR turns color
+// off over everything else. Otherwise FORCE_COLOR or CLICOLOR_FORCE set to a
+// value other than 0 or false turns it on, also under TERM=dumb, and without
+// them color is on when w is a terminal other than TERM=dumb. No CI variable
+// turns it on, so piped and redirected output, CI logs included, carries no
+// escape sequences unless one of those two asks for them.
 func paletteFor(w io.Writer) palette {
-	if os.Getenv("NO_COLOR") != "" || os.Getenv("TERM") == "dumb" {
+	if os.Getenv("NO_COLOR") != "" {
 		return palette{}
 	}
 	if colorForced("FORCE_COLOR") || colorForced("CLICOLOR_FORCE") {
 		return palette{on: true}
+	}
+	if os.Getenv("TERM") == "dumb" {
+		return palette{}
 	}
 	file, ok := w.(*os.File)
 	return palette{on: ok && term.IsTerminal(int(file.Fd()))}
@@ -50,8 +54,12 @@ func paletteFor(w io.Writer) palette {
 
 // colorForced reports whether the environment variable name asks for color.
 func colorForced(name string) bool {
-	value := os.Getenv(name)
-	return value != "" && value != "0"
+	switch os.Getenv(name) {
+	case "", "0", "false":
+		return false
+	default:
+		return true
+	}
 }
 
 // paint returns text in style. Each line is styled on its own, so a viewer

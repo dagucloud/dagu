@@ -140,9 +140,11 @@ Color:
 - `dagu validate` colors its output on stderr, and `dagu test` its text
   report on stdout ([Spec 101](101-workflow-tests.md)), only when that
   stream is a terminal, or when `FORCE_COLOR` or `CLICOLOR_FORCE` is set to
-  a non-empty value other than `0`.
-- `NO_COLOR` set to a non-empty value, or `TERM=dumb`, turns color off, also
-  when `FORCE_COLOR` or `CLICOLOR_FORCE` is set.
+  a non-empty value other than `0` or `false`.
+- `NO_COLOR` set to a non-empty value turns color off, also when
+  `FORCE_COLOR` or `CLICOLOR_FORCE` is set.
+- `TERM=dumb` turns off the color of a terminal. `FORCE_COLOR` or
+  `CLICOLOR_FORCE` still turns color on under it.
 - No CI variable, such as `GITHUB_ACTIONS`, turns color on. Piped and
   redirected output, CI logs included, has no escape sequences unless
   `FORCE_COLOR` or `CLICOLOR_FORCE` asks for them.
