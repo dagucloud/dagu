@@ -170,15 +170,22 @@ func selectValidateFiles(ctx *Context, args []string) ([]string, error) {
 }
 
 // validateDAGFile validates the DAG that file names, a path or a DAG name,
-// and logs its warnings and notices.
+// in the project whose DAG directory holds it, and logs its warnings and
+// notices.
 func validateDAGFile(ctx *Context, file string, showUnresolved bool) error {
 	validatedInput, err := validateWorkflowFile(file)
 	if err != nil {
 		return errors.New(formatValidationErrors(file, err))
 	}
 
+	// A file in another project's DAG directory loads with that project's
+	// base config, as it runs.
+	fileCtx, err := ctx.inProjectOf(file)
+	if err != nil {
+		return errors.New(formatValidationErrors(file, err))
+	}
 	// Try loading the DAG without evaluation, resolving relative names against DAGsDir
-	loadOpts := append(ctx.projectLoadOptions(),
+	loadOpts := append(fileCtx.projectLoadOptions(),
 		spec.WithoutEval(),
 		spec.WithCalendarsDir(ctx.Config.Paths.CalendarsDir),
 	)

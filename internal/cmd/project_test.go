@@ -295,13 +295,17 @@ func TestProjectTestFiles(t *testing.T) {
 
 // A directory argument that reaches another project's DAG directory leaves
 // out that project's base.yaml, which is its base config and no DAG, as it
-// leaves out the base config of the addressed project.
+// leaves out the base config of the addressed project. Each DAG there loads
+// with that base config, so a step type it defines resolves.
 func TestProjectBaseConfigNotSelected(t *testing.T) {
 	t.Parallel()
 	h := newProjectsHome(t, true)
-	forecast := h.file(t, "projects/intraday/forecast.yaml")
-	intraday := filepath.Dir(forecast)
-	require.NoError(t, os.WriteFile(filepath.Join(intraday, "base.yaml"), []byte("env:\n  - REGION: eu\n"), 0o600))
+	intraday := filepath.Join(h.dags, "projects", "intraday")
+	forecast := filepath.Join(intraday, "forecast.yaml")
+	require.NoError(t, os.WriteFile(forecast, []byte("steps:\n  - type: greet\n"), 0o600))
+	baseConfig := "step_types:\n  greet:\n    type: command\n    input_schema:\n      type: object\n" +
+		"    template:\n      exec:\n        command: /bin/echo\n"
+	require.NoError(t, os.WriteFile(filepath.Join(intraday, "base.yaml"), []byte(baseConfig), 0o600))
 
 	_, stderr, err := h.runDagu(t, []*cobra.Command{Validate()}, "validate", "--project=weather", intraday)
 	require.NoError(t, err)

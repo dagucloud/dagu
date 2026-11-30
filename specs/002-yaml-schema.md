@@ -83,6 +83,8 @@ Rules:
 - Files are validated in lexicographic order of their paths, with `/` as the
   separator.
 - Every selected file is validated, even after one is invalid.
+- A file in a project's DAG directory is validated with that project's base
+  config, as it runs ([Spec 102](102-projects.md)).
 - The command validates the YAML stream and the root fields listed in this spec.
 - The command must not execute steps.
 - The command does not validate behavior owned by later specs except where those specs explicitly extend validation.
