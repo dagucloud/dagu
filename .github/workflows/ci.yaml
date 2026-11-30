@@ -176,19 +176,20 @@ jobs:
           echo "windows_specific=${windows_specific}" >> "${GITHUB_OUTPUT}"
           echo "e2e=${e2e_changed}" >> "${GITHUB_OUTPUT}"
 
-  # Lint Go code
+  # Lint Go code, and run the tests that build without the race detector or
+  # for another architecture or JSON backend.
   golint:
-    name: Go Linter
+    name: Lint and compatibility
     needs: changes
     if: needs.changes.outputs.go == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - name: Check out code
         uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
 
-      # The linter compiles plain export data for each GOOS, which the race
-      # builds of the test cache never hold, so it keeps a small cache of its
-      # own.
+      # These builds are none that the race builds of the test cache hold, so
+      # the job keeps a cache of its own.
       - name: Set up Go
         id: go
         uses: ./.github/actions/setup-go-cache
@@ -251,6 +252,47 @@ jobs:
             GOOS="${goos}" golangci-lint run --timeout=10m ${packages} || status=1
           done
           exit "${status}"
+
+      - name: Install tested OpenCode release
+        run: |
+          npm ci --ignore-scripts --prefix .github/opencode
+          mkdir -p .github/opencode/bin
+          cp .github/opencode/node_modules/opencode-linux-x64-baseline/bin/opencode .github/opencode/bin/opencode
+          chmod 0755 .github/opencode/bin/opencode
+          echo "${GITHUB_WORKSPACE}/.github/opencode/bin" >> "${GITHUB_PATH}"
+
+      - name: Test managed OpenCode capabilities
+        env:
+          DAGU_TEST_OPENCODE_EXECUTABLE: opencode
+          DAGU_TEST_OPENCODE_VERSION: 1.18.11
+        run: go test ./internal/opencodehost -run '^TestRealOpenCodeCapabilities$' -count=1
+
+      - name: Test managed OpenCode v2 execution
+        env:
+          DAGU_TEST_OPENCODE_V2_EXECUTABLE: ${{ github.workspace }}/.github/opencode/node_modules/@opencode/cli-linux-x64-baseline/bin/opencode
+          DAGU_TEST_OPENCODE_V2_VERSION: 2.1.4
+        run: go test ./internal/runtime/builtin/harness -run '^TestRealV2Run$' -count=1
+
+      - name: Test with the legacy JSON backend
+        env:
+          GOEXPERIMENT: nojsonv2
+        run: go test ./internal/ir/... ./internal/persis/...
+
+      - name: Test jq on 386
+        env:
+          GOARCH: '386'
+          CGO_ENABLED: '0'
+        run: go test ./internal/runtime/builtin/jq
+
+      # The isolation tests of untrusted steps need the user ID 0 and
+      # no-new-privileges; DAGU_TEST_REQUIRE_ISOLATION=1 makes them fail, not
+      # skip, without these.
+      - name: Test untrusted step isolation as root
+        run: |
+          go test -c -o /tmp/untrusted.test ./internal/runtime/untrusted
+          chmod 0755 /tmp/untrusted.test
+          cd internal/runtime/untrusted
+          sudo env DAGU_TEST_REQUIRE_ISOLATION=1 setpriv --no-new-privs /tmp/untrusted.test -test.count=1 -test.v
 
       - name: Trim Go caches
         if: ${{ github.ref == 'refs/heads/main' }}
@@ -352,79 +394,6 @@ jobs:
 
       - name: Save Go caches
         if: ${{ github.ref == 'refs/heads/main' && matrix.suite == 'unit' && matrix.shard == 1 }}
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ${{ steps.go.outputs.cache-paths }}
-          key: ${{ steps.go.outputs.cache-key }}
-
-  # Checks that need a different toolchain setup than the test shards.
-  test-compat:
-    name: Test compatibility
-    needs: changes
-    if: needs.changes.outputs.go == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    steps:
-      - name: Check out code
-        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
-
-      # These checks build without the race detector, and for another
-      # architecture or JSON backend, none of which the test cache holds.
-      - name: Set up Go
-        id: go
-        uses: ./.github/actions/setup-go-cache
-        with:
-          go-version: ${{ env.GO_VERSION }}
-          cache-name: go-compat
-
-      - name: Install tested OpenCode release
-        run: |
-          npm ci --ignore-scripts --prefix .github/opencode
-          mkdir -p .github/opencode/bin
-          cp .github/opencode/node_modules/opencode-linux-x64-baseline/bin/opencode .github/opencode/bin/opencode
-          chmod 0755 .github/opencode/bin/opencode
-          echo "${GITHUB_WORKSPACE}/.github/opencode/bin" >> "${GITHUB_PATH}"
-
-      - name: Test managed OpenCode capabilities
-        env:
-          DAGU_TEST_OPENCODE_EXECUTABLE: opencode
-          DAGU_TEST_OPENCODE_VERSION: 1.18.11
-        run: go test ./internal/opencodehost -run '^TestRealOpenCodeCapabilities$' -count=1
-
-      - name: Test managed OpenCode v2 execution
-        env:
-          DAGU_TEST_OPENCODE_V2_EXECUTABLE: ${{ github.workspace }}/.github/opencode/node_modules/@opencode/cli-linux-x64-baseline/bin/opencode
-          DAGU_TEST_OPENCODE_V2_VERSION: 2.1.4
-        run: go test ./internal/runtime/builtin/harness -run '^TestRealV2Run$' -count=1
-
-      - name: Test with the legacy JSON backend
-        env:
-          GOEXPERIMENT: nojsonv2
-        run: go test ./internal/ir/... ./internal/persis/...
-
-      - name: Test jq on 386
-        env:
-          GOARCH: '386'
-          CGO_ENABLED: '0'
-        run: go test ./internal/runtime/builtin/jq
-
-      # The isolation tests of untrusted steps need the user ID 0 and
-      # no-new-privileges; DAGU_TEST_REQUIRE_ISOLATION=1 makes them fail, not
-      # skip, without these.
-      - name: Test untrusted step isolation as root
-        run: |
-          go test -c -o /tmp/untrusted.test ./internal/runtime/untrusted
-          chmod 0755 /tmp/untrusted.test
-          cd internal/runtime/untrusted
-          sudo env DAGU_TEST_REQUIRE_ISOLATION=1 setpriv --no-new-privs /tmp/untrusted.test -test.count=1 -test.v
-
-      - name: Trim Go caches
-        if: ${{ github.ref == 'refs/heads/main' }}
-        shell: bash
-        run: scripts/ci/trim-go-cache.sh
-
-      - name: Save Go caches
-        if: ${{ github.ref == 'refs/heads/main' }}
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ steps.go.outputs.cache-paths }}
