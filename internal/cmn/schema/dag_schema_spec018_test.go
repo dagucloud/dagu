@@ -5,6 +5,7 @@ package schema_test
 
 import (
 	"encoding/json"
+	"sync"
 	"testing"
 
 	dagschema "github.com/dagucloud/dagu/v2/internal/cmn/schema"
@@ -211,13 +212,21 @@ func TestDAGSchemaSpec018DefaultMaxConcurrent(t *testing.T) {
 	}
 }
 
+// resolvedDAGSchema resolves the DAG schema once: resolving takes seconds
+// under the race detector, and a resolved schema only reads its state as it
+// validates, so the tests share it.
+var resolvedDAGSchema = sync.OnceValues(func() (*jsonschema.Resolved, error) {
+	var schema jsonschema.Schema
+	if err := json.Unmarshal(dagschema.DAGSchemaJSON, &schema); err != nil {
+		return nil, err
+	}
+	return schema.Resolve(&jsonschema.ResolveOptions{ValidateDefaults: true})
+})
+
 func mustResolveDAGSchema(t *testing.T) *jsonschema.Resolved {
 	t.Helper()
 
-	var schema jsonschema.Schema
-	require.NoError(t, json.Unmarshal(dagschema.DAGSchemaJSON, &schema))
-
-	resolved, err := schema.Resolve(&jsonschema.ResolveOptions{ValidateDefaults: true})
+	resolved, err := resolvedDAGSchema()
 	require.NoError(t, err)
 	return resolved
 }
