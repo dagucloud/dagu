@@ -32,6 +32,7 @@ const (
 // reconnect leaves the live tokens until it is confirmed, so its cancel
 // keeps them. No response or audit entry holds a token, code, or secret.
 func TestConnectFlow(t *testing.T) {
+	t.Parallel()
 	f := newConnectionsFixture(t)
 	admin := f.admin()
 	app := f.createDesktopApp(t, admin)
@@ -106,6 +107,7 @@ func TestConnectFlow(t *testing.T) {
 // A paste connect whose expected account the provider vouches for goes
 // live inside the complete, which audits the confirm with the account.
 func TestCompleteConfirmsExpectedAccount(t *testing.T) {
+	t.Parallel()
 	f := newConnectionsFixture(t)
 	admin := f.admin()
 	f.createConnection(t, admin, "ops", "work", f.createDesktopApp(t, admin).Id)
@@ -130,6 +132,7 @@ func TestCompleteConfirmsExpectedAccount(t *testing.T) {
 // Only a manager starts, completes, confirms, or cancels a connect. A
 // developer, who may test the connection, may do none of them.
 func TestConnectRoles(t *testing.T) {
+	t.Parallel()
 	f := newConnectionsFixture(t)
 	admin := f.admin()
 	f.createConnection(t, admin, "ops", "work", f.createDesktopApp(t, admin).Id)
@@ -173,6 +176,7 @@ func TestConnectRoles(t *testing.T) {
 // server's localhost origin must list the callback at that origin, since a
 // session started there redirects to it.
 func TestClientFileLocalhost(t *testing.T) {
+	t.Parallel()
 	f := newConnectionsFixture(t)
 	ctx := apiv1.WithLocalhostOrigin(f.admin(), "http://localhost:8080")
 	create := func(redirect string) error {
@@ -191,6 +195,7 @@ func TestClientFileLocalhost(t *testing.T) {
 // The redirect mode follows the app's client type and the server's public
 // URL. A mode that does not work starts no session.
 func TestStartConnectionRedirect(t *testing.T) {
+	t.Parallel()
 	start := func(f *connectionsFixture, mode *apigen.ConnectionRedirectMode) (apigen.StartConnectionAuthorizationResponseObject, error) {
 		return f.api.StartConnectionAuthorization(f.admin(), apigen.StartConnectionAuthorizationRequestObject{
 			Name:   "work",
@@ -224,6 +229,7 @@ func TestStartConnectionRedirect(t *testing.T) {
 // the redirect modes, with the URI to register, follow the server's public
 // URL.
 func TestListConnectionProviders(t *testing.T) {
+	t.Parallel()
 	list := func(f *connectionsFixture) apigen.ListConnectionProviders200JSONResponse {
 		t.Helper()
 		resp, err := f.api.ListConnectionProviders(viewerIn("ops"), apigen.ListConnectionProvidersRequestObject{})
@@ -260,6 +266,7 @@ func TestListConnectionProviders(t *testing.T) {
 // tools come from the stored catalog. A developer may do both and a viewer
 // neither. A connection that never connected cannot be tested.
 func TestTestConnectionAndTools(t *testing.T) {
+	t.Parallel()
 	f := newConnectionsFixture(t)
 	admin := f.admin()
 	f.createConnection(t, admin, "ops", "work", f.createApp(t, admin).Id)

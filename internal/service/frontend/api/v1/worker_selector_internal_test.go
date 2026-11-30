@@ -22,6 +22,7 @@ import (
 // Runtime-param resolution rebuilds the DAG from its YAML. The task handed to
 // the coordinator must still carry the request's selector, not the YAML's.
 func TestStartDispatchCarriesPerRunWorkerSelectorAfterResolution(t *testing.T) {
+	t.Parallel()
 	api, dag := setupEditRetryAPI(t, t.TempDir(), `name: routed
 params:
   - KEY: fallback
@@ -50,6 +51,7 @@ steps:
 
 // A narrowed start reaches the coordinator with its node list.
 func TestStartDispatchCarriesTargetNodes(t *testing.T) {
+	t.Parallel()
 	api, dag := setupEditRetryAPI(t, t.TempDir(), `name: narrowed
 worker_selector:
   zone: a
@@ -74,6 +76,7 @@ steps:
 // A run of selected steps is seeded from the resolved DAG, so the selector
 // must be put back on it before the seed is persisted and dispatched.
 func TestSelectedStepsCarryPerRunWorkerSelector(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	api, dag := setupEditRetryAPI(t, t.TempDir(), `name: routed_steps
 params:
@@ -109,6 +112,7 @@ steps:
 // A reschedule from the snapshot keeps the selector the run was routed
 // with. The snapshot's YAML alone would not: the selector never lived in it.
 func TestRescheduleKeepsPerRunWorkerSelector(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	tmpDir := t.TempDir()
 	api, dag := setupEditRetryAPI(t, tmpDir, `name: routed_again

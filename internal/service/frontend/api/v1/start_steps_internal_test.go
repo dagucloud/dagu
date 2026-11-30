@@ -23,6 +23,7 @@ import (
 // A distributed selected-steps run is seeded as a queued manual run and
 // dispatched as a retry of that attempt, carrying the source run's outputs.
 func TestStartStepsDispatchesSeed(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	api, sourceDAG := setupEditRetryAPI(t, t.TempDir(), editRetrySourceYAML())
 	seedEditRetrySourceAttempt(t, ctx, api.dagRunRepository, sourceDAG, "source-run")
@@ -74,6 +75,7 @@ func TestStartStepsDispatchesSeed(t *testing.T) {
 // Supplied outputs are seeded onto the skipped step, replacing the value the
 // source run recorded for the same output.
 func TestStartStepsSetsOutputs(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	api, sourceDAG := setupEditRetryAPI(t, t.TempDir(), editRetrySourceYAML())
 	seedEditRetrySourceAttempt(t, ctx, api.dagRunRepository, sourceDAG, "source-run")
@@ -107,6 +109,7 @@ func TestStartStepsSetsOutputs(t *testing.T) {
 }
 
 func TestStartStepsRejects(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	api, dag := setupEditRetryAPI(t, t.TempDir(), editRetrySourceYAML())
 
@@ -274,6 +277,7 @@ func TestStartStepsRejects(t *testing.T) {
 // it is now. The parameters count: a default from outside the DAG file, such
 // as the base config, changes them without changing the file.
 func TestStartStepsRejectsAChangedStep(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	api, dag := setupEditRetryAPI(t, t.TempDir(), editRetrySourceYAML())
 	seedEditRetrySourceAttempt(t, ctx, api.dagRunRepository, dag, "same-run")
@@ -333,6 +337,7 @@ func TestStartStepsRejectsAChangedStep(t *testing.T) {
 
 // A preview plans a run as its start would and reports each carried step.
 func TestPreviewSelectedSteps(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	api, dag := setupEditRetryAPI(t, t.TempDir(), editRetrySourceYAML())
 	seedEditRetrySourceAttempt(t, ctx, api.dagRunRepository, dag, "same-run")
@@ -378,6 +383,7 @@ func TestPreviewSelectedSteps(t *testing.T) {
 // An ephemeral run takes explicit outputs with no source run, is found by its
 // ID, appears in no listing, and refuses retry, reschedule and edit.
 func TestStartStepsEphemeral(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	tmp := t.TempDir()
 	api, _ := setupEditRetryAPI(t, tmp, editRetrySourceYAML())
@@ -428,6 +434,7 @@ func TestStartStepsEphemeral(t *testing.T) {
 // The audit entry of a start request names the supplied outputs without their
 // values and marks an ephemeral run.
 func TestSelectedStepsAudit(t *testing.T) {
+	t.Parallel()
 	details := map[string]any{}
 	addSelectedStepsAudit(details, stepSelection{
 		steps:     []string{"consume"},

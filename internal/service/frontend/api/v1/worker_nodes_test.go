@@ -46,6 +46,7 @@ func newWorkerNodeTestAPI(t *testing.T, opts ...apiv1.APIOption) *apiv1.API {
 }
 
 func TestWorkerNodeAPI_List(t *testing.T) {
+	t.Parallel()
 	api := newWorkerNodeTestAPI(t)
 
 	resp := listNodes(t, api, apigen.ListInventoryNodesParams{})
@@ -73,6 +74,7 @@ func TestWorkerNodeAPI_List(t *testing.T) {
 }
 
 func TestWorkerNodeAPI_Get(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	api := newWorkerNodeTestAPI(t)
 
@@ -100,6 +102,7 @@ func TestWorkerNodeAPI_Get(t *testing.T) {
 // Forgetting a worker needs the admin role, refuses an online worker and an
 // inventory node, and is audited.
 func TestWorkerNodeAPI_Forget(t *testing.T) {
+	t.Parallel()
 	auditStore := &recordingAuditStore{}
 	api := newWorkerNodeTestAPI(t, apiv1.WithAuthService(stubAuthService{}), apiv1.WithAuditService(audit.New(auditStore)))
 	manager := auth.WithUser(context.Background(), &auth.User{Username: "m", Role: auth.RoleManager})

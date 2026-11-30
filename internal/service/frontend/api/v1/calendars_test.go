@@ -352,6 +352,7 @@ func TestPreviewCalendar(t *testing.T) {
 // The server wires the calendar store and routes, so a calendar created
 // over HTTP is readable and previewable.
 func TestCalendarHTTP(t *testing.T) {
+	t.Parallel()
 	server := test.SetupServer(t)
 
 	server.Client().Post("/api/v1/calendars", api.CreateCalendarJSONRequestBody{Name: "ops"}).

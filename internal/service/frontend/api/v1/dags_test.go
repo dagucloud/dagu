@@ -120,6 +120,7 @@ func asGetDAGSpecResp(t *testing.T, respObj any) *api.GetDAGSpec200JSONResponse 
 }
 
 func TestDAGRunHistoryReturnsNotFoundForMissingDAG(t *testing.T) {
+	t.Parallel()
 	server := test.SetupServer(t)
 
 	server.Client().Get("/api/v1/dags/missing-dag/dag-runs").
@@ -129,6 +130,7 @@ func TestDAGRunHistoryReturnsNotFoundForMissingDAG(t *testing.T) {
 // The history of a workflow comes in pages, each with the cursor of the next
 // page of older runs.
 func TestDAGRunHistoryPages(t *testing.T) {
+	t.Parallel()
 	server := test.SetupServer(t)
 	spec := "steps:\n  - run: echo hi\n"
 	dagName := "history_pages"
@@ -172,6 +174,7 @@ func TestDAGRunHistoryPages(t *testing.T) {
 }
 
 func TestDAGWritesDisabledInReadOnlyMode(t *testing.T) {
+	t.Parallel()
 	// Setup server with gitSync.enabled=true, pushEnabled=false (read-only mode)
 	server := test.SetupServer(t, test.WithConfigMutator(func(cfg *config.Config) {
 		cfg.GitSync.Enabled = true
@@ -205,6 +208,7 @@ func TestDAGWritesDisabledInReadOnlyMode(t *testing.T) {
 }
 
 func TestDAGWritesAllowedWhenPushEnabled(t *testing.T) {
+	t.Parallel()
 	// Setup server with gitSync.enabled=true, pushEnabled=true
 	server := test.SetupServer(t, test.WithConfigMutator(func(cfg *config.Config) {
 		cfg.GitSync.Enabled = true
@@ -223,6 +227,7 @@ func TestDAGWritesAllowedWhenPushEnabled(t *testing.T) {
 }
 
 func TestDAGWritesAllowedWhenGitSyncDisabled(t *testing.T) {
+	t.Parallel()
 	// Setup server with gitSync.enabled=false (default)
 	server := test.SetupServer(t, test.WithConfigMutator(func(cfg *config.Config) {
 		cfg.GitSync.Enabled = false
@@ -242,6 +247,7 @@ func TestDAGWritesAllowedWhenGitSyncDisabled(t *testing.T) {
 // Start forms label a titled param by its title and keep its name visible,
 // so the details response carries both.
 func TestDAGDetailsParamTitle(t *testing.T) {
+	t.Parallel()
 	server := test.SetupServer(t)
 	definition := `params:
   - name: region
@@ -270,6 +276,7 @@ steps:
 // A param with an eval is marked computed, so start forms leave it unset
 // and its default stays the fallback for an eval that fails.
 func TestDAGDetailsComputedParam(t *testing.T) {
+	t.Parallel()
 	server := test.SetupServer(t)
 	definition := `params:
   - name: region
@@ -296,6 +303,7 @@ steps:
 }
 
 func TestDAGSpecWarnings(t *testing.T) {
+	t.Parallel()
 	server := test.SetupServer(t)
 	for _, tc := range []struct {
 		name     string
@@ -356,6 +364,7 @@ func TestDAGSpecWarnings(t *testing.T) {
 // The editor previews fire times from an unsaved spec, and the saved DAG's
 // spec and details pages show the same list.
 func TestDAGSpecUpcomingRuns(t *testing.T) {
+	t.Parallel()
 	server := test.SetupServer(t)
 	name := "upcoming_runs"
 	definition := `schedule:
@@ -428,6 +437,7 @@ steps:
 // the hourly one is listed first. The search reaches past the ten listed
 // runs, so the result does not depend on the time of day of the request.
 func TestDAGScheduleCoincidences(t *testing.T) {
+	t.Parallel()
 	server := test.SetupServer(t)
 	name := "coincidences"
 	validate := func(t *testing.T, definition string) *api.DAGDetails {
@@ -502,6 +512,7 @@ steps:
 // A calendar's holidays show in the preview as skipped dates, and the
 // calendar list names the calendars the editor can complete.
 func TestDAGSpecCalendars(t *testing.T) {
+	t.Parallel()
 	server := test.SetupServer(t)
 	calendarsDir := server.Config.Paths.CalendarsDir
 	require.NotEmpty(t, calendarsDir)
@@ -566,6 +577,7 @@ steps:
 }
 
 func TestDAGSpecInheritsBaseGraphType(t *testing.T) {
+	t.Parallel()
 	server := test.SetupServer(t)
 
 	require.NoError(t, os.WriteFile(server.Config.Paths.BaseConfig, []byte("type: graph\n"), 0600))
@@ -627,6 +639,7 @@ steps:
 }
 
 func TestCreateNewDAGPathTraversal(t *testing.T) {
+	t.Parallel()
 	server := test.SetupServer(t)
 
 	traversalNames := []string{
@@ -668,6 +681,7 @@ func TestCreateNewDAGPathTraversal(t *testing.T) {
 // The .test suffix is reserved for test files, so a DAG is neither created
 // nor renamed under it, while its name field may end in .test.
 func TestDAGNameTestSuffixReserved(t *testing.T) {
+	t.Parallel()
 	server := test.SetupServer(t)
 	spec := "name: smoke.test\nsteps:\n  - command: echo test"
 
@@ -685,6 +699,7 @@ func TestDAGNameTestSuffixReserved(t *testing.T) {
 }
 
 func TestDAGFileNameRejectsEncodedTraversal(t *testing.T) {
+	t.Parallel()
 	server := test.SetupServer(t)
 
 	tests := []struct {
@@ -724,9 +739,11 @@ func TestDAGFileNameRejectsEncodedTraversal(t *testing.T) {
 }
 
 func TestDAG(t *testing.T) {
+	t.Parallel()
 	server := test.SetupServer(t)
 
 	t.Run("CreateExecuteDelete", func(t *testing.T) {
+		t.Parallel()
 		spec := fmt.Sprintf(`
 steps:
   - %s
@@ -762,13 +779,14 @@ steps:
 			}
 
 			return dagRunStatus.DagRun.Status == api.Status(ir.Succeeded)
-		}, dagRunEventuallyTimeout(5*time.Second), time.Second, "expected DAG to complete")
+		}, dagRunEventuallyTimeout(5*time.Second), 50*time.Millisecond, "expected DAG to complete")
 
 		// Delete the created DAG
 		_ = server.Client().Delete("/api/v1/dags/test_dag").ExpectStatus(http.StatusNoContent).Send(t)
 	})
 
 	t.Run("ListDAGsSorting", func(t *testing.T) {
+		t.Parallel()
 		// Test that ListDAGs respects sort parameters
 		resp := server.Client().Get("/api/v1/dags?sort=name&order=asc").ExpectStatus(http.StatusOK).Send(t)
 		var apiResp api.ListDAGs200JSONResponse
@@ -781,6 +799,7 @@ steps:
 	})
 
 	t.Run("ExecuteDAGWithSingleton", func(t *testing.T) {
+		t.Parallel()
 		// Create a new DAG
 		_ = server.Client().Post("/api/v1/dags", api.CreateNewDAG201JSONResponse{
 			Name: "test_singleton_dag",
@@ -801,6 +820,7 @@ steps:
 	})
 
 	t.Run("ExecuteDAGWithJSONParams", func(t *testing.T) {
+		t.Parallel()
 		// Case 1: DAG with named params defined - JSON keys map to those params.
 		// Verifies that JSON parameters are parsed as named key-value pairs,
 		// not tokenized by whitespace (regression test for JSON params bug).
@@ -835,7 +855,7 @@ steps:
 				return false
 			}
 			return dagRunDetails.DagRun.Status == api.Status(ir.Succeeded)
-		}, dagRunEventuallyTimeout(10*time.Second), 500*time.Millisecond, "DAG should complete")
+		}, dagRunEventuallyTimeout(10*time.Second), 50*time.Millisecond, "DAG should complete")
 
 		require.NotNil(t, dagRunDetails.DagRun.Params)
 		params := *dagRunDetails.DagRun.Params
@@ -847,6 +867,7 @@ steps:
 	})
 
 	t.Run("ExecuteDAGWithJSONPositionalArg", func(t *testing.T) {
+		t.Parallel()
 		// Case 2: No named params defined - JSON passed as positional arg.
 		// The entire JSON is stored as $1 and accessible via JSON path syntax ${1.key}.
 		spec := `
@@ -878,7 +899,7 @@ steps:
 				return false
 			}
 			return dagRunDetails.DagRun.Status == api.Status(ir.Succeeded)
-		}, dagRunEventuallyTimeout(10*time.Second), 500*time.Millisecond, "DAG should complete")
+		}, dagRunEventuallyTimeout(10*time.Second), 50*time.Millisecond, "DAG should complete")
 
 		require.NotNil(t, dagRunDetails.DagRun.Params)
 		params := *dagRunDetails.DagRun.Params
@@ -889,6 +910,7 @@ steps:
 	})
 
 	t.Run("ExecuteDAGAllowsFewerPositionalParamsThanDeclared", func(t *testing.T) {
+		t.Parallel()
 		spec := `
 params: "p1 p2"
 steps:
@@ -917,12 +939,13 @@ steps:
 				return false
 			}
 			return dagRunStatus.DagRun.Status == api.Status(ir.Succeeded)
-		}, dagRunEventuallyTimeout(5*time.Second), 500*time.Millisecond)
+		}, dagRunEventuallyTimeout(5*time.Second), 50*time.Millisecond)
 
 		_ = server.Client().Delete("/api/v1/dags/" + dagName).ExpectStatus(http.StatusNoContent).Send(t)
 	})
 
 	t.Run("ExecuteDAGRejectsTooManyPositionalParams", func(t *testing.T) {
+		t.Parallel()
 		spec := `
 params: "p1 p2"
 steps:
@@ -950,6 +973,7 @@ steps:
 	})
 
 	t.Run("ExecuteDAGWithLabels", func(t *testing.T) {
+		t.Parallel()
 		spec := `
 steps:
   - name: echo_labels
@@ -977,13 +1001,14 @@ steps:
 				return false
 			}
 			return details.DagRunDetails.Labels != nil
-		}, 5*time.Second, 250*time.Millisecond)
+		}, dagRunEventuallyTimeout(5*time.Second), 50*time.Millisecond)
 		assert.ElementsMatch(t, labels, *details.DagRunDetails.Labels)
 
 		_ = server.Client().Delete("/api/v1/dags/" + dagName).ExpectStatus(http.StatusNoContent).Send(t)
 	})
 
 	t.Run("ExecuteDAGWithInvalidLabels", func(t *testing.T) {
+		t.Parallel()
 		spec := `
 steps:
   - name: echo
@@ -1009,6 +1034,7 @@ steps:
 	})
 
 	t.Run("EnqueueDAGWithLabels", func(t *testing.T) {
+		t.Parallel()
 		spec := `
 steps:
   - name: echo_labels
@@ -1036,13 +1062,14 @@ steps:
 				return false
 			}
 			return details.DagRunDetails.Labels != nil
-		}, 5*time.Second, 250*time.Millisecond)
+		}, dagRunEventuallyTimeout(5*time.Second), 50*time.Millisecond)
 		assert.ElementsMatch(t, labels, *details.DagRunDetails.Labels)
 
 		_ = server.Client().Delete("/api/v1/dags/" + dagName).ExpectStatus(http.StatusNoContent).Send(t)
 	})
 
 	t.Run("StartAndEnqueueRefuseParamsOverTheLimit", func(t *testing.T) {
+		t.Parallel()
 		spec := `
 params:
   - PAYLOAD: ""
@@ -1074,6 +1101,7 @@ steps:
 	// A per-run selector is kept in the run's own DAG snapshot, which is what
 	// the queue dispatcher, a retry, and a reschedule read.
 	t.Run("EnqueueDAGWithWorkerSelector", func(t *testing.T) {
+		t.Parallel()
 		spec := `
 worker_selector: local
 steps:
@@ -1104,6 +1132,7 @@ steps:
 	})
 
 	t.Run("WorkerSelectorRefusedWhenInvalidOrWithApproval", func(t *testing.T) {
+		t.Parallel()
 		plain := `
 steps:
   - name: echo
@@ -1146,6 +1175,7 @@ steps:
 	})
 
 	t.Run("EnqueueDAGWithInvalidLabels", func(t *testing.T) {
+		t.Parallel()
 		spec := `
 steps:
   - name: echo
@@ -1171,6 +1201,7 @@ steps:
 	})
 
 	t.Run("EnqueueDAGRunFromSpec", func(t *testing.T) {
+		t.Parallel()
 		spec := fmt.Sprintf(`
 steps:
   - %s
@@ -1196,10 +1227,11 @@ steps:
 
 			s := dagRun.DagRunDetails.Status
 			return s == api.Status(ir.Queued) || s == api.Status(ir.Running) || s == api.Status(ir.Succeeded)
-		}, 5*time.Second, 250*time.Millisecond, "expected DAG-run to reach queued state")
+		}, dagRunEventuallyTimeout(5*time.Second), 50*time.Millisecond, "expected DAG-run to reach queued state")
 	})
 
 	t.Run("HistoryGridDataUsesExecutionOrder", func(t *testing.T) {
+		t.Parallel()
 		spec := `
 type: graph
 steps:
@@ -1233,7 +1265,7 @@ steps:
 				return false
 			}
 			return dagRunStatus.DagRun.Status == api.Status(ir.Succeeded)
-		}, dagRunEventuallyTimeout(10*time.Second), 500*time.Millisecond, "expected DAG to complete")
+		}, dagRunEventuallyTimeout(10*time.Second), 50*time.Millisecond, "expected DAG to complete")
 
 		resp = server.Client().Get("/api/v1/dags/" + dagName + "/dag-runs").
 			ExpectStatus(http.StatusOK).Send(t)
@@ -1251,10 +1283,17 @@ steps:
 		require.Less(t, pos["c_leaf"], pos["a_root"])
 		require.Less(t, pos["a_root"], pos["b_mid"])
 	})
+}
+
+// Not parallel: the DAG runs read host environment variables that the test
+// sets. The subtests run in parallel with one another under them.
+func TestDAGExplicitHostEnv(t *testing.T) {
+	t.Setenv("API_START_EXPLICIT_ENV", "from-host")
+	t.Setenv("API_ENQUEUE_EXPLICIT_ENV", "from-host")
+	server := test.SetupServer(t)
 
 	t.Run("StartPreservesExplicitEnvFromFilteredChild", func(t *testing.T) {
-		t.Setenv("API_START_EXPLICIT_ENV", "from-host")
-
+		t.Parallel()
 		spec := fmt.Sprintf(`
 env:
   - EXPORTED_SECRET: ${API_START_EXPLICIT_ENV}
@@ -1291,7 +1330,7 @@ steps:
 				return false
 			}
 			return status.Status == ir.Succeeded
-		}, dagRunEventuallyTimeout(10*time.Second), 200*time.Millisecond)
+		}, dagRunEventuallyTimeout(10*time.Second), 50*time.Millisecond)
 
 		attempt, err := server.DAGRunRepository.FindAttempt(server.Context, ref)
 		require.NoError(t, err)
@@ -1301,8 +1340,7 @@ steps:
 	})
 
 	t.Run("EnqueuePersistsExplicitEnvForFilteredChild", func(t *testing.T) {
-		t.Setenv("API_ENQUEUE_EXPLICIT_ENV", "from-host")
-
+		t.Parallel()
 		spec := fmt.Sprintf(`
 queue: api_enqueue_explicit_env
 env:
@@ -1365,7 +1403,7 @@ steps:
 				return false
 			}
 			return latestStatus.Status == ir.Succeeded
-		}, dagRunEventuallyTimeout(10*time.Second), 200*time.Millisecond)
+		}, dagRunEventuallyTimeout(10*time.Second), 50*time.Millisecond)
 
 		latestAttempt, err := server.DAGRunRepository.FindAttempt(server.Context, ir.NewDAGRunRef(dagName, body.DagRunId))
 		require.NoError(t, err)
@@ -1376,6 +1414,7 @@ steps:
 }
 
 func TestDAGQuotedEquals(t *testing.T) {
+	t.Parallel()
 	server := test.SetupServer(t)
 	const dagName = "quoted_equals"
 	server.CreateDAGFile(t, server.Config.Paths.DAGsDir, dagName, []byte(`params: default
@@ -1399,13 +1438,14 @@ steps:
 			require.Eventually(t, func() bool {
 				return getJSONWhenAvailable(t, server, "/api/v1/dag-runs/"+dagName+"/"+runID, &details) &&
 					details.DagRunDetails.Params != nil
-			}, dagRunEventuallyTimeout(5*time.Second), 100*time.Millisecond)
+			}, dagRunEventuallyTimeout(5*time.Second), 50*time.Millisecond)
 			require.Equal(t, `1=a=b bare c="x y"`, *details.DagRunDetails.Params)
 		})
 	}
 }
 
 func TestListDAGsMatchesFileNameWhenDagNameDiffers(t *testing.T) {
+	t.Parallel()
 	server := test.SetupServer(t)
 
 	spec := `
@@ -1435,6 +1475,7 @@ steps:
 }
 
 func TestRecursiveDAGDiscoveryUsesFileNameAPI(t *testing.T) {
+	t.Parallel()
 	server := test.SetupServer(t, test.WithConfigMutator(func(cfg *config.Config) {
 		cfg.DAGDiscovery.Recursive = true
 	}))
@@ -1474,10 +1515,11 @@ steps:
 			return false
 		}
 		return status.DagRun.Status == api.Status(ir.Succeeded)
-	}, dagRunEventuallyTimeout(5*time.Second), 200*time.Millisecond)
+	}, dagRunEventuallyTimeout(5*time.Second), 50*time.Millisecond)
 }
 
 func TestExternalDAGFileSymlinkAPI(t *testing.T) {
+	t.Parallel()
 	server := test.SetupServer(t, test.WithConfigMutator(func(cfg *config.Config) {
 		cfg.DAGDiscovery.Symlinks = true
 	}))
@@ -2595,6 +2637,7 @@ func TestGetDAGDetails_NonExistent_Returns404(t *testing.T) {
 }
 
 func TestGetDAGsListDataIncludingAltDirs(t *testing.T) {
+	t.Parallel()
 	t.Run("lists DAGs from both directories with query filters applied to the combined set", func(t *testing.T) {
 		baseDir := t.TempDir()
 		altDir := t.TempDir()
@@ -3236,6 +3279,7 @@ steps:
 `
 
 func TestValidateIssuesAndScope(t *testing.T) {
+	t.Parallel()
 	server := test.SetupServer(t)
 	name := "validate_scope"
 
@@ -3273,6 +3317,7 @@ func TestValidateIssuesAndScope(t *testing.T) {
 }
 
 func TestValidateIssuesInvalidSpec(t *testing.T) {
+	t.Parallel()
 	server := test.SetupServer(t)
 	name := "validate_invalid"
 
@@ -3294,6 +3339,7 @@ func TestValidateIssuesInvalidSpec(t *testing.T) {
 }
 
 func TestValidateIssuesBaseConfig(t *testing.T) {
+	t.Parallel()
 	server := test.SetupServer(t)
 	require.NoError(t, os.WriteFile(server.Config.Paths.BaseConfig, []byte("type: graph\n"), 0600))
 	name := "validate_base"
@@ -3311,6 +3357,7 @@ func TestValidateIssuesBaseConfig(t *testing.T) {
 }
 
 func TestDAGSpecSha256(t *testing.T) {
+	t.Parallel()
 	server := test.SetupServer(t)
 	spec := "steps:\n  - run: echo hash\n"
 	server.Client().Post("/api/v1/dags", api.CreateNewDAGJSONRequestBody{
@@ -3327,6 +3374,7 @@ func TestDAGSpecSha256(t *testing.T) {
 }
 
 func TestUpdateDAGSpecSha256(t *testing.T) {
+	t.Parallel()
 	server := test.SetupServer(t)
 	spec := "steps:\n  - run: echo one\n"
 	server.Client().Post("/api/v1/dags", api.CreateNewDAGJSONRequestBody{
@@ -3351,6 +3399,7 @@ func TestUpdateDAGSpecSha256(t *testing.T) {
 }
 
 func TestUpdateDAGSpecConflict(t *testing.T) {
+	t.Parallel()
 	server := test.SetupServer(t)
 	spec := "steps:\n  - run: echo one\n"
 	server.Client().Post("/api/v1/dags", api.CreateNewDAGJSONRequestBody{

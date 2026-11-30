@@ -88,6 +88,7 @@ func TestOpenapiJSON_Connections(t *testing.T) {
 }
 
 func TestHumanTaskCompletionBodyLimit(t *testing.T) {
+	t.Parallel()
 	server := test.SetupServer(t)
 
 	for _, operation := range []string{"complete", "push-back"} {

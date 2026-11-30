@@ -17,9 +17,11 @@ import (
 )
 
 func TestSingleton(t *testing.T) {
+	t.Parallel()
 	server := test.SetupServer(t)
 
 	t.Run("ExecuteDAGConflict", func(t *testing.T) {
+		t.Parallel()
 		release := newHoldFile(t)
 		spec := fmt.Sprintf(`
 steps:
@@ -49,7 +51,7 @@ steps:
 			var dagRunStatus api.GetDAGDAGRunDetails200JSONResponse
 			statusResp.Unmarshal(t, &dagRunStatus)
 			return dagRunStatus.DagRun.Status == api.Status(ir.Running)
-		}, 5*time.Second, 100*time.Millisecond)
+		}, dagRunEventuallyTimeout(5*time.Second), 50*time.Millisecond)
 
 		// Try to execute it again with singleton: true - should conflict
 		server.Client().Post("/api/v1/dags/singleton_exec_dag/start", api.ExecuteDAGJSONRequestBody{
@@ -66,6 +68,7 @@ steps:
 	})
 
 	t.Run("EnqueueDAGConflict_Running", func(t *testing.T) {
+		t.Parallel()
 		release := newHoldFile(t)
 		spec := fmt.Sprintf(`
 steps:
@@ -92,7 +95,7 @@ steps:
 			var dagRunStatus api.GetDAGDAGRunDetails200JSONResponse
 			statusResp.Unmarshal(t, &dagRunStatus)
 			return dagRunStatus.DagRun.Status == api.Status(ir.Running)
-		}, 5*time.Second, 100*time.Millisecond)
+		}, dagRunEventuallyTimeout(5*time.Second), 50*time.Millisecond)
 
 		// Try to enqueue it with singleton: true - should conflict because it's running
 		singleton := true
@@ -110,6 +113,7 @@ steps:
 	})
 
 	t.Run("EnqueueDAGConflict_Queued", func(t *testing.T) {
+		t.Parallel()
 		spec := `
 steps:
   - name: sleep
@@ -139,6 +143,7 @@ steps:
 	})
 
 	t.Run("EnqueueDAGRunFromSpecConflict", func(t *testing.T) {
+		t.Parallel()
 		spec := `
 name: singleton_inline_enq_dag
 steps:
@@ -169,6 +174,7 @@ steps:
 // process of an ended run, which cleans up after the final status, changes
 // neither.
 func TestServiceDAGRunsOneAtATime(t *testing.T) {
+	t.Parallel()
 	server := test.SetupServer(t)
 
 	const name = "service_dag"
@@ -230,7 +236,7 @@ func holdProcRecord(t *testing.T, server test.Server, status *ir.DAGRunStatus) {
 	require.Eventually(t, func() bool {
 		alive, err := server.ProcRepository.IsRunAlive(server.Context, group, status.DAGRun())
 		return err == nil && !alive
-	}, 10*time.Second, 50*time.Millisecond)
+	}, dagRunEventuallyTimeout(10*time.Second), 50*time.Millisecond)
 	handle, err := server.ProcRepository.Acquire(server.Context, group, proc.ProcMeta{
 		Name:         status.Name,
 		DAGRunID:     status.DAGRunID,
@@ -245,6 +251,7 @@ func holdProcRecord(t *testing.T, server test.Server, status *ir.DAGRunStatus) {
 // The scheduler follows the current definition, so neither a run whose snapshot
 // predates the restart_policy nor a spec in the request gets around it.
 func TestServiceDAGFollowsCurrentDefinition(t *testing.T) {
+	t.Parallel()
 	server := test.SetupServer(t)
 
 	const name = "service_dag_later"

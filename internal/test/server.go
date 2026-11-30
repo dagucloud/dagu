@@ -33,6 +33,10 @@ import (
 // Server represents a test HTTP server instance
 type Server struct {
 	Helper
+
+	// transport carries the requests of all clients of the server, so they
+	// reuse connections instead of opening one per request.
+	transport *http.Transport
 }
 
 // runStopTimeout bounds how long a test's cleanup waits for its runs to stop.
@@ -99,7 +103,9 @@ func SetupServer(t *testing.T, opts ...HelperOption) Server {
 	helper.Context = launcher.ContextWithProcessRegistry(helper.Context, runs)
 	t.Cleanup(func() { stopRuns(t, helper.Context, runs) })
 
-	srv := Server{Helper: helper}
+	transport := &http.Transport{}
+	t.Cleanup(transport.CloseIdleConnections)
+	srv := Server{Helper: helper, transport: transport}
 
 	server, err := srv.newFrontendServer(listener)
 	if err != nil {
@@ -176,11 +182,16 @@ func (srv *Server) healthURL() string {
 	return fmt.Sprintf("http://%s:%d%s", srv.Config.Server.Host, srv.Config.Server.Port, healthPath)
 }
 
-// Client returns an HTTP client for the server
+// Client returns an HTTP client for the server. Each client keeps its own
+// cookies; all clients of a server share its connections.
 func (srv *Server) Client() *APIClient {
+	client := resty.New()
+	if srv.transport != nil {
+		client.SetTransport(srv.transport)
+	}
 	return &APIClient{
 		server: srv,
-		client: resty.New(),
+		client: client,
 	}
 }
 

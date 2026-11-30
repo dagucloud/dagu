@@ -230,7 +230,7 @@ func TestLicenseConnect_Conflicts(t *testing.T) {
 // Choosing what to report when connecting starts reporting once the license
 // is installed, and the approval page learns the level in effect from the
 // connect URL. Uses t.Setenv because a license set in the environment blocks
-// connecting.
+// connecting; the subtests run in parallel with one another under it.
 func TestLicenseConnect_Report(t *testing.T) {
 	t.Setenv("DAGU_LICENSE", "")
 	t.Setenv("DAGU_LICENSE_KEY", "")
@@ -262,6 +262,7 @@ func TestLicenseConnect_Report(t *testing.T) {
 	}
 
 	t.Run("chosen level", func(t *testing.T) {
+		t.Parallel()
 		server := connectServer(t, pendingManager(t), newMonitoring(t, ""))
 
 		var started api.LicenseConnectStatus
@@ -276,6 +277,7 @@ func TestLicenseConnect_Report(t *testing.T) {
 	})
 
 	t.Run("configured level wins", func(t *testing.T) {
+		t.Parallel()
 		server := connectServer(t, pendingManager(t), newMonitoring(t, config.ReportHealth))
 
 		var started api.LicenseConnectStatus
@@ -287,6 +289,7 @@ func TestLicenseConnect_Report(t *testing.T) {
 	})
 
 	t.Run("unknown level", func(t *testing.T) {
+		t.Parallel()
 		server := connectServer(t, pendingManager(t), newMonitoring(t, ""))
 
 		server.Client().Post("/api/v1/license/connect", map[string]string{"report": "everything"}).
@@ -299,6 +302,7 @@ func TestLicenseConnect_Report(t *testing.T) {
 	})
 
 	t.Run("already licensed", func(t *testing.T) {
+		t.Parallel()
 		server := connectServer(t, defaultTestLicenseManager(), newMonitoring(t, ""))
 
 		server.Client().Post("/api/v1/license/connect", map[string]string{"report": "runs"}).
@@ -310,6 +314,7 @@ func TestLicenseConnect_Report(t *testing.T) {
 	// A link without the level would let the approval page say that
 	// nothing is reported when the server may report.
 	t.Run("unreadable level", func(t *testing.T) {
+		t.Parallel()
 		settings := filepath.Join(t.TempDir(), "report-settings.json")
 		require.NoError(t, os.WriteFile(settings, []byte("{"), 0o600))
 		monitoring := cloudreport.NewMonitoring("", filemonitor.NewStateStore(settings))
@@ -320,6 +325,7 @@ func TestLicenseConnect_Report(t *testing.T) {
 	})
 
 	t.Run("nothing reported", func(t *testing.T) {
+		t.Parallel()
 		server := connectServer(t, pendingManager(t), newMonitoring(t, ""))
 
 		var started api.LicenseConnectStatus
@@ -1029,7 +1035,8 @@ func TestLicenseMonitoring_Audit(t *testing.T) {
 
 // Choosing remote access when connecting sets the level MCP calls get once
 // the license is installed, unless configuration sets it. Uses t.Setenv
-// because a license set in the environment blocks connecting.
+// because a license set in the environment blocks connecting; the subtests
+// run in parallel with one another under it.
 func TestLicenseConnect_RemoteAccess(t *testing.T) {
 	t.Setenv("DAGU_LICENSE", "")
 	t.Setenv("DAGU_LICENSE_KEY", "")
@@ -1050,6 +1057,7 @@ func TestLicenseConnect_RemoteAccess(t *testing.T) {
 	}
 
 	t.Run("chosen level", func(t *testing.T) {
+		t.Parallel()
 		server := connectServer(t, config.CloudConfig{})
 
 		var started api.LicenseConnectStatus
@@ -1061,6 +1069,7 @@ func TestLicenseConnect_RemoteAccess(t *testing.T) {
 	})
 
 	t.Run("configured level wins", func(t *testing.T) {
+		t.Parallel()
 		server := connectServer(t, config.CloudConfig{RemoteAccess: config.RemoteAccessViewer})
 
 		server.Client().Post("/api/v1/license/connect", map[string]string{"remoteAccess": "developer"}).
@@ -1070,6 +1079,7 @@ func TestLicenseConnect_RemoteAccess(t *testing.T) {
 	})
 
 	t.Run("unknown level", func(t *testing.T) {
+		t.Parallel()
 		server := connectServer(t, config.CloudConfig{})
 
 		server.Client().Post("/api/v1/license/connect", map[string]string{"remoteAccess": "admin"}).

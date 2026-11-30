@@ -111,8 +111,39 @@ func activityRunIDs(activity *api.DAGListActivity) []string {
 	return ids
 }
 
-func TestDAGListActivityLimitedToTheWindow(t *testing.T) {
+// The tests of the DAG list activity share one server: each test makes its
+// own DAGs, and each read names the DAGs it reads.
+func TestDAGListActivity(t *testing.T) {
+	t.Parallel()
 	server := test.SetupServer(t)
+	for _, tt := range []struct {
+		name string
+		run  func(*testing.T, test.Server)
+	}{
+		{"LimitedToTheWindow", dagListActivityLimitedToTheWindow},
+		{"OfAnIdleDAGIsEmpty", dagListActivityOfAnIdleDAGIsEmpty},
+		{"IsBounded", dagListActivityIsBounded},
+		{"AroundQueuedAndLongRuns", dagListActivityAroundQueuedAndLongRuns},
+		{"OfRunsQueuedBeforeTheyStarted", dagListActivityOfRunsQueuedBeforeTheyStarted},
+		{"OfRunsThatWaitedFromBeforeTheWindow", dagListActivityOfRunsThatWaitedFromBeforeTheWindow},
+		{"DoesNotAssumeRunsStartInOrder", dagListActivityDoesNotAssumeRunsStartInOrder},
+		{"TruncatesByStart", dagListActivityTruncatesByStart},
+		{"LeavesOutRunsCanceledInTheQueue", dagListActivityLeavesOutRunsCanceledInTheQueue},
+		{"LeavesOutBackfillRuns", dagListActivityLeavesOutBackfillRuns},
+		{"RejectsAWindowOutOfRange", dagListActivityRejectsAWindowOutOfRange},
+		{"LimitsNames", dagListActivityLimitsNames},
+		{"KeepsRequestOrder", dagListActivityKeepsRequestOrder},
+		{"LeavesOutUnknownNames", dagListActivityLeavesOutUnknownNames},
+		{"TellsWhenItRead", dagListActivityTellsWhenItRead},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			tt.run(t, server)
+		})
+	}
+}
+
+func dagListActivityLimitedToTheWindow(t *testing.T, server test.Server) {
 	dag := createActivityDAG(t, server, "activity_window")
 	seedActivityRun(t, server, dag, activityRun{id: "older", status: ir.Succeeded, startAgo: 72 * time.Hour, took: time.Minute})
 	seedActivityRun(t, server, dag, activityRun{id: "first", status: ir.Succeeded, startAgo: 3 * time.Hour, took: 5 * time.Minute})
@@ -130,8 +161,7 @@ func TestDAGListActivityLimitedToTheWindow(t *testing.T) {
 
 }
 
-func TestDAGListActivityOfAnIdleDAGIsEmpty(t *testing.T) {
-	server := test.SetupServer(t)
+func dagListActivityOfAnIdleDAGIsEmpty(t *testing.T, server test.Server) {
 	idle := createActivityDAG(t, server, "activity_idle")
 	createActivityDAG(t, server, "activity_never")
 	seedActivityRun(t, server, idle, activityRun{id: "ancient", status: ir.Succeeded, startAgo: 2 * 365 * 24 * time.Hour, took: time.Minute})
@@ -144,8 +174,7 @@ func TestDAGListActivityOfAnIdleDAGIsEmpty(t *testing.T) {
 	}
 }
 
-func TestDAGListActivityIsBounded(t *testing.T) {
-	server := test.SetupServer(t)
+func dagListActivityIsBounded(t *testing.T, server test.Server) {
 	dag := createActivityDAG(t, server, "activity_busy")
 	const total = 65
 	for i := range total {
@@ -183,8 +212,7 @@ func TestDAGListActivityIsBounded(t *testing.T) {
 // before it. A retry in the queue is not listed either, though it keeps the
 // start of its previous attempt. A run that started before the window and is
 // still active, here waiting on a person, is listed.
-func TestDAGListActivityAroundQueuedAndLongRuns(t *testing.T) {
-	server := test.SetupServer(t)
+func dagListActivityAroundQueuedAndLongRuns(t *testing.T, server test.Server) {
 	dag := createActivityDAG(t, server, "activity_queue")
 	seedActivityRun(t, server, dag, activityRun{id: "done", status: ir.Succeeded, startAgo: time.Hour, took: time.Minute})
 	seedActivityRun(t, server, dag, activityRun{id: "going", status: ir.Running, startAgo: 10 * time.Minute})
@@ -206,8 +234,7 @@ func TestDAGListActivityAroundQueuedAndLongRuns(t *testing.T) {
 // A run keeps the time it was created, when it was queued, which can be before
 // the window it starts in. Such a latest run is listed whether it still runs
 // or has ended, and the runs are in the order they started.
-func TestDAGListActivityOfRunsQueuedBeforeTheyStarted(t *testing.T) {
-	server := test.SetupServer(t)
+func dagListActivityOfRunsQueuedBeforeTheyStarted(t *testing.T, server test.Server) {
 	running := createActivityDAG(t, server, "activity_late_running")
 	seedActivityRun(t, server, running, activityRun{id: "running", status: ir.Running, startAgo: 2 * time.Hour, queuedFor: 28 * time.Hour})
 	ended := createActivityDAG(t, server, "activity_late_ended")
@@ -227,8 +254,7 @@ func TestDAGListActivityOfRunsQueuedBeforeTheyStarted(t *testing.T) {
 // A run that waited in the queue from before the window and started in it
 // shows, also when a newer run is the latest. A run that started before the
 // window does not.
-func TestDAGListActivityOfRunsThatWaitedFromBeforeTheWindow(t *testing.T) {
-	server := test.SetupServer(t)
+func dagListActivityOfRunsThatWaitedFromBeforeTheWindow(t *testing.T, server test.Server) {
 	dag := createActivityDAG(t, server, "activity_waited")
 	seedActivityRun(t, server, dag, activityRun{id: "before", status: ir.Succeeded, startAgo: 40 * time.Hour, took: time.Minute})
 	seedActivityRun(t, server, dag, activityRun{id: "waited", status: ir.Succeeded, startAgo: 2 * time.Hour, queuedFor: 28 * time.Hour, took: time.Minute})
@@ -240,8 +266,7 @@ func TestDAGListActivityOfRunsThatWaitedFromBeforeTheWindow(t *testing.T) {
 // A run can start after a run created after it, as a run started outside the
 // queue does. Such a run shows when it started in the window, whether the
 // newer run is the latest run or a run in the window follows it.
-func TestDAGListActivityDoesNotAssumeRunsStartInOrder(t *testing.T) {
-	server := test.SetupServer(t)
+func dagListActivityDoesNotAssumeRunsStartInOrder(t *testing.T, server test.Server) {
 	seed := func(name string, recent bool) {
 		dag := createActivityDAG(t, server, name)
 		seedActivityRun(t, server, dag, activityRun{id: "waited", status: ir.Succeeded, startAgo: 2 * time.Hour, queuedFor: 28 * time.Hour, took: time.Minute})
@@ -260,8 +285,7 @@ func TestDAGListActivityDoesNotAssumeRunsStartInOrder(t *testing.T) {
 
 // With more runs in the window than the activity lists, it lists the runs
 // that started last, also when one of them was created before the others.
-func TestDAGListActivityTruncatesByStart(t *testing.T) {
-	server := test.SetupServer(t)
+func dagListActivityTruncatesByStart(t *testing.T, server test.Server) {
 	dag := createActivityDAG(t, server, "activity_order_truncated")
 	seedActivityRun(t, server, dag, activityRun{id: "failed-late", status: ir.Failed, startAgo: 30 * time.Minute, queuedFor: 19 * time.Hour, took: time.Minute})
 	for i := range 60 {
@@ -279,8 +303,7 @@ func TestDAGListActivityTruncatesByStart(t *testing.T) {
 
 // Runs canceled in the queue take none of the 60 places, so they do not hide
 // the runs before them, also when there are more of them than places.
-func TestDAGListActivityLeavesOutRunsCanceledInTheQueue(t *testing.T) {
-	server := test.SetupServer(t)
+func dagListActivityLeavesOutRunsCanceledInTheQueue(t *testing.T, server test.Server) {
 	dag := createActivityDAG(t, server, "activity_canceled")
 	seedActivityRun(t, server, dag, activityRun{id: "ran", status: ir.Succeeded, startAgo: 3 * time.Hour, took: time.Minute})
 	for i := range 70 {
@@ -295,8 +318,7 @@ func TestDAGListActivityLeavesOutRunsCanceledInTheQueue(t *testing.T) {
 	assert.False(t, activity.Truncated)
 }
 
-func TestDAGListActivityLeavesOutBackfillRuns(t *testing.T) {
-	server := test.SetupServer(t)
+func dagListActivityLeavesOutBackfillRuns(t *testing.T, server test.Server) {
 	idle := createActivityDAG(t, server, "activity_backfill_idle")
 	seedActivityRun(t, server, idle, activityRun{id: "live", status: ir.Succeeded, startAgo: 72 * time.Hour, took: time.Minute})
 	seedActivityRun(t, server, idle, activityRun{id: "slot", status: ir.Succeeded, startAgo: time.Hour, took: time.Minute, backfill: "fill"})
@@ -316,6 +338,10 @@ func TestDAGListActivityLeavesOutBackfillRuns(t *testing.T) {
 
 // A list keeps the activity of a DAG, and the next list shows a new run of
 // the DAG at once.
+//
+// Not parallel, on a server of its own: the second list must come before the
+// server first reads the run events, a second after it starts. From then on
+// a list follows those events, and this test writes its runs without them.
 func TestDAGListActivityShowsANewRunAtOnce(t *testing.T) {
 	server := test.SetupServer(t)
 	dag := createActivityDAG(t, server, "activity_new")
@@ -326,8 +352,7 @@ func TestDAGListActivityShowsANewRunAtOnce(t *testing.T) {
 	assert.Equal(t, []string{"second", "first"}, activityRunIDs(listActivity(t, server, "activity_new")["activity_new"]))
 }
 
-func TestDAGListActivityRejectsAWindowOutOfRange(t *testing.T) {
-	server := test.SetupServer(t)
+func dagListActivityRejectsAWindowOutOfRange(t *testing.T, server test.Server) {
 	for _, window := range []string{"10", "604801", ""} {
 		server.Client().Get("/api/v1/dag-list-activity?" + activityQuery(window, "x")).
 			ExpectStatus(http.StatusBadRequest).Send(t)
@@ -335,8 +360,7 @@ func TestDAGListActivityRejectsAWindowOutOfRange(t *testing.T) {
 }
 
 // A request names from 1 to 100 DAGs.
-func TestDAGListActivityLimitsNames(t *testing.T) {
-	server := test.SetupServer(t)
+func dagListActivityLimitsNames(t *testing.T, server test.Server) {
 	tooMany := make([]string, 101)
 	for i := range tooMany {
 		tooMany[i] = fmt.Sprintf("dag_%03d", i)
@@ -348,8 +372,7 @@ func TestDAGListActivityLimitsNames(t *testing.T) {
 }
 
 // The activity comes in the order of the request, each DAG once.
-func TestDAGListActivityKeepsRequestOrder(t *testing.T) {
-	server := test.SetupServer(t)
+func dagListActivityKeepsRequestOrder(t *testing.T, server test.Server) {
 	for _, name := range []string{"order_a", "order_b", "order_c"} {
 		createActivityDAG(t, server, name)
 	}
@@ -359,8 +382,7 @@ func TestDAGListActivityKeepsRequestOrder(t *testing.T) {
 }
 
 // A name that names no DAG of the list is left out, with no error.
-func TestDAGListActivityLeavesOutUnknownNames(t *testing.T) {
-	server := test.SetupServer(t)
+func dagListActivityLeavesOutUnknownNames(t *testing.T, server test.Server) {
 	createActivityDAG(t, server, "known")
 
 	page := readActivityPage(t, server, "known", "missing", "../known", "")
@@ -369,8 +391,7 @@ func TestDAGListActivityLeavesOutUnknownNames(t *testing.T) {
 }
 
 // readAt is the server time when the activity was read, to the millisecond.
-func TestDAGListActivityTellsWhenItRead(t *testing.T) {
-	server := test.SetupServer(t)
+func dagListActivityTellsWhenItRead(t *testing.T, server test.Server) {
 	createActivityDAG(t, server, "read_at")
 
 	before := time.Now().Truncate(time.Millisecond)

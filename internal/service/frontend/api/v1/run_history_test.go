@@ -54,6 +54,7 @@ func historyDir(t *testing.T, a *API, dagName string) string {
 }
 
 func TestRunHistoryServiceDAGWithNoHistory(t *testing.T) {
+	t.Parallel()
 	fake := &fakeSamplesReader{}
 	a := newRunHistoryAPI(t, fake)
 	ctx := t.Context()
@@ -82,6 +83,7 @@ func TestRunHistoryServiceDAGWithNoHistory(t *testing.T) {
 }
 
 func TestRunHistoryNotFound(t *testing.T) {
+	t.Parallel()
 	a := newRunHistoryAPI(t, &fakeSamplesReader{})
 	ctx := t.Context()
 
@@ -120,6 +122,7 @@ func TestRunHistoryNotFound(t *testing.T) {
 // The scheduler no longer records its runs, so its run in progress adds no up
 // time.
 func TestRunHistoryOfFormerServiceDAG(t *testing.T) {
+	t.Parallel()
 	now := time.Now().UTC().Truncate(time.Second)
 	// The history starts 3 hours ago and has no up time in the window.
 	recorded := samples.Uptime{Start: now.Add(-24 * time.Hour), To: now, Since: now.Add(-3 * time.Hour)}
@@ -151,6 +154,7 @@ func TestRunHistoryOfFormerServiceDAG(t *testing.T) {
 }
 
 func TestRunHistoryQueryRanges(t *testing.T) {
+	t.Parallel()
 	fake := &fakeSamplesReader{}
 	a := newRunHistoryAPI(t, fake)
 	ctx := t.Context()
@@ -194,6 +198,7 @@ func TestRunHistoryQueryRanges(t *testing.T) {
 }
 
 func TestRunHistoryEventsMapping(t *testing.T) {
+	t.Parallel()
 	t0 := time.Date(2026, 3, 1, 12, 0, 0, 0, time.UTC)
 	fake := &fakeSamplesReader{page: samples.EventPage{
 		NextCursor: "c2",
@@ -246,6 +251,7 @@ func TestRunHistoryEventsMapping(t *testing.T) {
 }
 
 func TestRunHistorySamplesAndAvailabilityMapping(t *testing.T) {
+	t.Parallel()
 	t0 := time.Date(2026, 3, 1, 12, 0, 0, 0, time.UTC)
 	fake := &fakeSamplesReader{
 		series: samples.Series{
@@ -282,6 +288,7 @@ func TestRunHistorySamplesAndAvailabilityMapping(t *testing.T) {
 // A service DAG gets the buckets of its run history, whatever its latest run
 // is. A DAG that is not a service DAG still lists its runs.
 func TestServiceDAGActivity(t *testing.T) {
+	t.Parallel()
 	t0 := time.Date(2026, 3, 1, 12, 0, 0, 0, time.UTC)
 	fake := &fakeSamplesReader{series: samples.Series{
 		Tier: samples.TierMinute,
@@ -333,6 +340,7 @@ func TestServiceDAGActivity(t *testing.T) {
 // The availability gives the uptime of a window next to the success rate, and
 // leaves it out when the run history has no record of the window.
 func TestRunHistoryAvailabilityUptime(t *testing.T) {
+	t.Parallel()
 	now := time.Now().UTC()
 	known := samples.Uptime{
 		Start: now.Add(-4 * time.Hour), To: now, Up: 3 * time.Hour,
@@ -358,6 +366,7 @@ func TestRunHistoryAvailabilityUptime(t *testing.T) {
 
 // The run in progress counts in the uptime, from the latest status.
 func TestRunHistoryAvailabilityActiveRun(t *testing.T) {
+	t.Parallel()
 	now := time.Now().UTC().Truncate(time.Second)
 	fake := &fakeSamplesReader{availability: samples.Availability{
 		Windows: []samples.WindowStat{{
@@ -393,6 +402,7 @@ func TestRunHistoryAvailabilityActiveRun(t *testing.T) {
 }
 
 func TestActiveRunStart(t *testing.T) {
+	t.Parallel()
 	started := "2026-03-01T12:00:00Z"
 	for status, want := range map[ir.Status]bool{
 		ir.Running: true, ir.Waiting: true, ir.Queued: false, ir.Succeeded: false, ir.Failed: false, ir.NotStarted: false,
@@ -406,6 +416,7 @@ func TestActiveRunStart(t *testing.T) {
 // The activity of a service DAG gives the uptime of its window, with the run
 // in progress, and leaves it out when the history has no record.
 func TestServiceDAGActivityUptime(t *testing.T) {
+	t.Parallel()
 	now := time.Now().UTC()
 	since := now.Add(-time.Hour)
 	fake := &fakeSamplesReader{newestEnd: now.Add(-30 * time.Minute), uptime: samples.Uptime{
@@ -433,6 +444,7 @@ func TestServiceDAGActivityUptime(t *testing.T) {
 
 // The samples of the run history give the uptime of their window.
 func TestRunHistorySamplesUptime(t *testing.T) {
+	t.Parallel()
 	now := time.Now().UTC()
 	fake := &fakeSamplesReader{newestEnd: now, uptime: samples.Uptime{
 		Start: now.Add(-time.Hour), To: now, Up: 45 * time.Minute, Since: now.Add(-2 * time.Hour),
@@ -453,6 +465,7 @@ func TestRunHistorySamplesUptime(t *testing.T) {
 // A bucket gives its up time as upMs, also with no run. The run in progress
 // adds its time to the buckets that it covers, from the end of the newest run.
 func TestServiceDAGActivityBucketUp(t *testing.T) {
+	t.Parallel()
 	now := time.Now().UTC().Truncate(time.Minute)
 	since := now.Add(-time.Hour)
 	fake := &fakeSamplesReader{
@@ -489,6 +502,7 @@ func TestServiceDAGActivityBucketUp(t *testing.T) {
 // newest recorded run, which the history already counts. A history with no
 // recorded uptime counts the run from its start, as its uptime does.
 func TestRunHistorySamplesActiveRun(t *testing.T) {
+	t.Parallel()
 	now := time.Now().UTC().Truncate(time.Second)
 	fake := &fakeSamplesReader{
 		newestEnd: now.Add(-30 * time.Minute),
