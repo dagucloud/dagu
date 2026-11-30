@@ -597,6 +597,39 @@ func TestValidateDiscoveredDAGs(t *testing.T) {
 	}
 }
 
+// A directory that discovery cannot read fails the selection, so a DAG in
+// it is not left unchecked. A file symbolic link out of the directory, which
+// the symlink setting leaves out, is no error.
+func TestValidateDiscoveryErrors(t *testing.T) {
+	th := test.SetupCommand(t, recursiveDiscovery)
+
+	dir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "a.yaml"), []byte("steps:\n  - run: echo ok\n"), 0o600))
+	outside := filepath.Join(t.TempDir(), "outside.yaml")
+	require.NoError(t, os.WriteFile(outside, []byte("name: named\nsteps:\n  - run: echo ok\n"), 0o600))
+	if err := os.Symlink(outside, filepath.Join(dir, "linked.yaml")); err != nil {
+		t.Skipf("symbolic links are unavailable: %v", err)
+	}
+
+	stderr, err := runValidateCommand(t, th, dir)
+	require.NoError(t, err)
+	assert.Empty(t, stderr)
+
+	blocked := filepath.Join(dir, "blocked")
+	require.NoError(t, os.MkdirAll(blocked, 0o750))
+	require.NoError(t, os.Chmod(blocked, 0))
+	t.Cleanup(func() { _ = os.Chmod(blocked, 0o750) })
+	if _, err := os.ReadDir(blocked); err == nil {
+		t.Skip("the directory stays readable")
+	}
+
+	_, err = runValidateCommand(t, th, dir)
+	var exit interface{ ExitStatus() int }
+	require.ErrorAs(t, err, &exit)
+	assert.Equal(t, 2, exit.ExitStatus())
+	assert.ErrorContains(t, err, "blocked")
+}
+
 // recursiveDiscovery turns dag_discovery.recursive on.
 var recursiveDiscovery = test.WithConfigMutator(func(cfg *config.Config) { cfg.DAGDiscovery.Recursive = true })
 

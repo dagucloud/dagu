@@ -182,9 +182,10 @@ Rules:
     directories `workspaces` and `skills` directly under it (also when a
     file system that ignores case serves `skills` as `Skills`, Spec 096),
     and a nested project DAG directory or library (Spec 102).
-  - A file symbolic link is selected as `dag_discovery.symlinks` allows. A
-    file that discovery passes over, such as a link out of the directory,
-    is not selected.
+  - A file symbolic link is selected as `dag_discovery.symlinks` allows,
+    and a link that the setting leaves out is not selected. A directory or
+    file that discovery cannot read, such as an unreadable subdirectory, is
+    an invalid argument, so the DAGs in it are not left unchecked.
   - A file that is the base config of the project whose DAG directory holds
     it, such as `base.yaml` of another project (Spec 102), is not a DAG and
     is not selected.
@@ -1665,6 +1666,8 @@ stderr when:
 - no test file is selected under a directory argument and discovery finds
   no DAG file in it. The error names the directory:
   `workflows/ has no test file or DAG file`;
+- discovery cannot read a directory or file in a directory argument, or in
+  the DAGs directory without an argument. The error names the directory;
 - without `--init`, a file argument is neither a test file nor a DAG file;
 - no test file sits beside the DAG file that a DAG file or DAG name argument
   selects. The error names the command that writes one:

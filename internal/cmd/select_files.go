@@ -5,6 +5,7 @@ package cmd
 
 import (
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -121,13 +122,20 @@ var reservedDirs = []string{spec.SkillsDirName, workspace.BaseConfigDirName}
 
 // dagFilesIn returns the DAG files that DAG discovery finds in dir, read as
 // a DAG directory, with the options the server discovers with, in lexical
-// order of their paths. The base config of the project that holds a file is
-// left out. So is a file that discovery passes over with an error, such as
-// a symbolic link out of dir, since the server loads none of them.
+// order of their paths. The base config of the project that holds a file,
+// and a file symbolic link that the symlink settings leave out, are left
+// out. A directory or file that discovery cannot read is an error, so the
+// DAGs in it are not left unchecked.
 func (c *Context) dagFilesIn(dir string) ([]foundFile, error) {
 	scan, err := filedag.Discover(dir, dagDiscoveryOptions(c.Config))
 	if err != nil {
 		return nil, err
+	}
+	failures := slices.DeleteFunc(scan.Errors, func(err error) bool {
+		return errors.Is(err, filedag.ErrExternalSymlinkDisabled)
+	})
+	if len(failures) > 0 {
+		return nil, fmt.Errorf("%s: %w", dir, errors.Join(failures...))
 	}
 	root, err := filepath.Abs(dir)
 	if err != nil {

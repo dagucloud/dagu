@@ -60,6 +60,8 @@ Rules:
   library. A file symbolic link is selected as `dag_discovery.symlinks`
   allows. The base config of the project whose DAG directory holds a file is
   not selected. A directory argument may be a symbolic link to a directory.
+  A directory or file in it that discovery cannot read is an invalid
+  argument.
   These are the rules by which `dagu test` selects DAG files
   ([Spec 101](101-workflow-tests.md)), so both commands agree on which files
   under a directory are DAGs. A file argument is validated as given,
