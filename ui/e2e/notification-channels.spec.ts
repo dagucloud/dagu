@@ -1,7 +1,8 @@
 // Copyright (C) 2026 Yota Hamada
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-import { expect, type Locator, type Page, test } from '@playwright/test';
+import type { Locator, Page } from '@playwright/test';
+import { expect, test } from './helpers/test';
 import { createServer } from 'node:http';
 import { loadStack, loginViaAPI, loginViaUI, uniqueName } from './helpers/e2e';
 

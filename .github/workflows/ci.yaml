@@ -400,25 +400,15 @@ jobs:
           key: ${{ steps.go.outputs.cache-key }}
 
   e2e:
-    name: E2E (${{ matrix.shard }}/${{ matrix.shard_total }})
+    name: E2E
     needs: changes
     # A pull request runs this job only with the full-ci label.
     if: needs.changes.outputs.e2e == 'true' && (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-ci'))
     # Playwright does not support Chromium on the ubuntu-26.04 image yet.
     runs-on: ubuntu-24.04
     timeout-minutes: 35
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - shard: 1
-            shard_total: 3
-          - shard: 2
-            shard_total: 3
-          - shard: 3
-            shard_total: 3
     concurrency:
-      group: ci-e2e-${{ github.event.pull_request.number || github.ref }}-shard-${{ matrix.shard }}
+      group: ci-e2e-${{ github.event.pull_request.number || github.ref }}
       cancel-in-progress: true
     steps:
       - name: Check out code
@@ -455,8 +445,9 @@ jobs:
         env:
           CI: "true"
           DAGU_LICENSE_PRIVKEY_B64: ${{ secrets.DAGU_LICENSE_PRIVKEY_B64 }}
+          # Each Playwright worker runs its tests on a Dagu stack of its own.
+          DAGU_E2E_WORKERS: "3"
           PLAYWRIGHT_FULLY_PARALLEL: "true"
-          PLAYWRIGHT_TEST_ARGS: --shard=${{ matrix.shard }}/${{ matrix.shard_total }}
         run: |
           make test-e2e-build LDFLAGS="${GO_LDFLAGS}"
           make test-e2e-run

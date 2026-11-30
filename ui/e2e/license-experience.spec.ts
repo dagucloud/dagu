@@ -1,7 +1,8 @@
 // Copyright (C) 2026 Yota Hamada
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-import { expect, test, type Page } from '@playwright/test';
+import type { Page } from '@playwright/test';
+import { expect, test } from './helpers/test';
 import { loadStack, loginViaUI } from './helpers/e2e';
 import type { LicenseStatus } from '../src/contexts/ConfigContext';
 import {

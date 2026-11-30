@@ -217,13 +217,17 @@ test.describe('workspace shell', { tag: '@desktop' }, () => {
     await writeSpec(request, token, fileName, external);
 
     // The live spec stream shows the change; a save attempt that the server
-    // rejects (409) loads it too. Either way the dialog must come.
+    // rejects (409) loads it too. Either way the dialog must come. The save
+    // starts only once the stream had a first try: a Review dialog that
+    // opens after the external change dialog would cover it.
     const externalDialog = page.getByRole('dialog', {
       name: 'External Changes Detected',
     });
     const review = page.getByRole('dialog', { name: 'Review changes' });
+    let attempts = 0;
     await expect(async () => {
-      if (!(await externalDialog.isVisible())) {
+      attempts += 1;
+      if (attempts > 1 && !(await externalDialog.isVisible())) {
         if (await review.isVisible()) {
           await review
             .getByRole('button', { name: 'Save', exact: true })

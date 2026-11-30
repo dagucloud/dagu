@@ -1,12 +1,7 @@
 // Copyright (C) 2026 Yota Hamada
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-import {
-  test as base,
-  expect,
-  type APIRequestContext,
-  type Page,
-} from '@playwright/test';
+import type { APIRequestContext, Page } from '@playwright/test';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import {
@@ -18,6 +13,7 @@ import {
   waitForDAGAvailable,
   writeLocalDAG,
 } from '../../helpers/e2e';
+import { test as base, expect } from '../../helpers/test';
 
 export { expect };
 

@@ -10,6 +10,7 @@ import {
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { stackEnv, workerStackIndex } from './stacks';
 
 export type StackConfig = {
   stateDir: string;
@@ -129,13 +130,11 @@ const LEGACY_WORKSPACE_STORAGE_KEY = 'dagu-selected-workspace';
 const LEGACY_COCKPIT_WORKSPACE_STORAGE_KEY = 'dagu_cockpit_workspace';
 const repoRoot = path.resolve(__dirname, '../../..');
 const stackScriptPath = path.resolve(repoRoot, 'scripts/e2e/start-stack.sh');
-const stackFilePath =
-  process.env.DAGU_E2E_STACK_FILE ??
-  path.resolve(
-    process.env.DAGU_E2E_STATE_DIR ??
-      path.resolve(repoRoot, 'ui/test-results/e2e-stack'),
-    'stack.json'
-  );
+const workerStackEnv = stackEnv(workerStackIndex());
+const stackFilePath = path.join(
+  workerStackEnv.DAGU_E2E_STATE_DIR,
+  'stack.json'
+);
 
 let cachedStack: StackConfig | null = null;
 
@@ -148,6 +147,7 @@ export function hasRBACLicenseSourceConfigured(): boolean {
   );
 }
 
+/** Returns the stack of the worker that runs the caller. */
 export async function loadStack(): Promise<StackConfig> {
   if (cachedStack) {
     return cachedStack;
@@ -616,29 +616,11 @@ export async function stopService(
   serviceName: string,
   signal: 'TERM' | 'KILL' = 'TERM'
 ): Promise<void> {
-  const stack = await loadStack();
-  execFileSync(stackScriptPath, ['stop-service', serviceName, signal], {
-    cwd: repoRoot,
-    env: {
-      ...process.env,
-      DAGU_E2E_STATE_DIR: stack.stateDir,
-      DAGU_E2E_BIN: stack.binPath,
-    },
-    stdio: 'pipe',
-  });
+  runStackScript(['stop-service', serviceName, signal]);
 }
 
 export async function startService(serviceName: string): Promise<void> {
-  const stack = await loadStack();
-  execFileSync(stackScriptPath, ['start-service', serviceName], {
-    cwd: repoRoot,
-    env: {
-      ...process.env,
-      DAGU_E2E_STATE_DIR: stack.stateDir,
-      DAGU_E2E_BIN: stack.binPath,
-    },
-    stdio: 'pipe',
-  });
+  runStackScript(['start-service', serviceName]);
 }
 
 export function killProcess(
@@ -704,6 +686,16 @@ export async function getLatestLocalRunStatusRecord(
   }
 
   return null;
+}
+
+// Runs the stack script on the stack of this worker. The script waits on the
+// ports of that stack when it starts a service.
+function runStackScript(args: string[]): void {
+  execFileSync(stackScriptPath, args, {
+    cwd: repoRoot,
+    env: { ...process.env, ...workerStackEnv },
+    stdio: 'pipe',
+  });
 }
 
 function authHeaders(token: string): Record<string, string> {
