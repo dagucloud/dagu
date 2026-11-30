@@ -170,20 +170,20 @@ func TestValidateSeveralFiles(t *testing.T) {
 			"\n" + failed("entrypoint_name_forbidden.yaml", nameError))
 	})
 
+	// A test file argument is an invalid argument, so nothing is validated.
 	t.Run("test file argument is not a DAG", func(t *testing.T) {
 		t.Parallel()
 
 		dagu := harness.NewRunner(t)
-		dagu.WriteFile("workflows/release.yaml", validDAG)
+		dagu.WriteFile("workflows/release.yaml", namedDAG)
 		dagu.WriteFile("workflows/release.test.yaml", testFile)
 
 		result := dagu.Run("validate", "workflows/release.yaml", "workflows/release.test.yaml")
-		result.ExpectExitCode(1)
+		result.ExpectExitCode(2)
 		result.ExpectStdout("")
 		// The error names a file argument as given, so the separator stays /
 		// on Windows.
-		result.ExpectStderr("Error: Validation failed for workflows/release.test.yaml\n" +
-			"- a test file is not a DAG; run it with dagu test\n")
+		result.ExpectStderr("Error: workflows/release.test.yaml: a test file is not a DAG; run it with dagu test\n")
 	})
 
 	// A mistyped path does not pass: a directory argument that selects no

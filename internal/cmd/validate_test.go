@@ -437,12 +437,6 @@ func TestValidatePaths(t *testing.T) {
 			args:  []string{"sub", "sub/a.yaml"},
 			want:  []failure{{"sub/a.yaml", nameError}},
 		},
-		{
-			name:  "TestFileArgument",
-			files: map[string]string{"release.yaml": validDAG, "release.test.yaml": testFile},
-			args:  []string{"release.yaml", "release.test.yaml"},
-			want:  []failure{{"release.test.yaml", "a test file is not a DAG; run it with dagu test"}},
-		},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -486,12 +480,23 @@ func TestValidateSelectsNothing(t *testing.T) {
 	invalid := filepath.Join(t.TempDir(), "invalid.yaml")
 	require.NoError(t, os.WriteFile(invalid, []byte("steps: []\n"), 0o600))
 
-	stderr, err := runValidateCommand(t, th, invalid, dir)
-	var exit interface{ ExitStatus() int }
-	require.ErrorAs(t, err, &exit)
-	assert.Equal(t, 2, exit.ExitStatus())
-	assert.EqualError(t, err, dir+" has no DAG file")
-	assert.Empty(t, stderr)
+	release := filepath.Join(dir, "release.test.yaml")
+	for name, tc := range map[string]struct {
+		args []string
+		want string
+	}{
+		"EmptyDirectory":   {[]string{invalid, dir}, dir + " has no DAG file"},
+		"TestFileArgument": {[]string{invalid, release}, release + ": a test file is not a DAG; run it with dagu test"},
+		"NoArgument":       {nil, "requires at least 1 arg(s), only received 0"},
+		"UnknownFlag":      {[]string{"--unknown", invalid}, "unknown flag: --unknown"},
+	} {
+		stderr, err := runValidateCommand(t, th, tc.args...)
+		var exit interface{ ExitStatus() int }
+		require.ErrorAs(t, err, &exit, name)
+		assert.Equal(t, 2, exit.ExitStatus(), name)
+		assert.EqualError(t, err, tc.want, name)
+		assert.Empty(t, stderr, name)
+	}
 }
 
 // The skills and workspaces directories at the top of a directory argument

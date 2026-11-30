@@ -70,7 +70,12 @@ when the arguments are invalid.
 Example:
   dagu validate workflows/
   dagu validate workflows/release.yaml workflows/etl.yaml`,
-		Args: cobra.MinimumNArgs(1),
+		Args: func(cmd *cobra.Command, args []string) error {
+			if err := cobra.MinimumNArgs(1)(cmd, args); err != nil {
+				return &exitStatusError{code: validateExitInvalidArgs, err: err}
+			}
+			return nil
+		},
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx, err := NewContext(cmd, nil)
 			if err != nil {
@@ -86,6 +91,9 @@ Example:
 
 	// Initialize flags required by NewContext
 	initFlags(cmd, showUnresolvedFlag)
+	cmd.SetFlagErrorFunc(func(_ *cobra.Command, err error) error {
+		return &exitStatusError{code: validateExitInvalidArgs, err: err}
+	})
 
 	return cmd
 }
@@ -122,8 +130,8 @@ func runValidate(ctx *Context, args []string, showUnresolved bool) error {
 // order of their paths: each argument that is not a directory, as given,
 // and every DAG file under each directory argument other than the base
 // config of the addressed project. A file that several arguments select is
-// listed once. A directory argument under which no DAG file is selected is
-// an error.
+// listed once. A test file argument, and a directory argument under which
+// no DAG file is selected, are errors.
 func selectValidateFiles(ctx *Context, args []string) ([]string, error) {
 	var files []string
 	selected := selectedFiles{}
@@ -150,6 +158,9 @@ func selectValidateFiles(ctx *Context, args []string) ([]string, error) {
 			}
 			continue
 		}
+		if spec.IsTestFile(arg) {
+			return nil, fmt.Errorf("%s: %w", arg, spec.ErrTestFile)
+		}
 		// A file argument, or a DAG name, is validated as given.
 		file, err := fileAt(arg)
 		if err != nil {
@@ -166,9 +177,6 @@ func selectValidateFiles(ctx *Context, args []string) ([]string, error) {
 // validateDAGFile validates the DAG that file names, a path or a DAG name,
 // and logs its warnings and notices.
 func validateDAGFile(ctx *Context, file string, showUnresolved bool) error {
-	if spec.IsTestFile(file) {
-		return errors.New(formatValidationErrors(file, spec.ErrTestFile))
-	}
 	validatedInput, err := validateWorkflowFile(file)
 	if err != nil {
 		return errors.New(formatValidationErrors(file, err))

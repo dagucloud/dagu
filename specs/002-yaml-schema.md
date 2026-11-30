@@ -52,18 +52,21 @@ Rules:
   ends in `.yaml` or `.yml` and is not a test file. Directories whose names
   start with `.` are skipped. A directory argument may be a symbolic link to a
   directory, but symbolic links under it are not followed. The directories
-  `skills` and `workspaces` directly under it, and the base config of the
-  project, hold no DAG file. These are the rules by which `dagu test` selects
-  DAG files ([Spec 101](101-workflow-tests.md)).
+  `skills` and `workspaces` directly under it are skipped, and the base
+  config of the project the command addresses is not selected. These are the
+  rules by which `dagu test` selects DAG files
+  ([Spec 101](101-workflow-tests.md)).
 - A directory argument under which no file is selected is an invalid
   argument, so a mistyped path does not pass. The error names the directory:
   `workflows/ has no DAG file`.
 - An argument that is not an existing path is a DAG name. It resolves in the
   DAGs directory of the loaded configuration, with `.yaml` appended unless the
-  name ends in `.yaml` or `.yml`. A name that resolves to no file is invalid.
+  name ends in `.yaml` or `.yml`. A name that resolves to no file is selected
+  and reported as an invalid file, as a missing file argument is.
 - A test file is a file whose name ends in `.test.yaml` or `.test.yml`. It is
-  not a DAG. A test file argument is invalid, and its error says that it is a
-  test file.
+  not a DAG. A test file argument is an invalid argument, and its error names
+  it as a test file: `release.test.yaml: a test file is not a DAG; run it with
+  dagu test`.
 - A file that more than one argument selects is validated once, also when the
   arguments reach it through a symbolic link or a name that differs only in
   case.
