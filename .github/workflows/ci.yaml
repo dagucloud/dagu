@@ -173,57 +173,7 @@ jobs:
           echo "windows_specific=${windows_specific}" >> "${GITHUB_OUTPUT}"
           echo "e2e=${e2e_changed}" >> "${GITHUB_OUTPUT}"
 
-  # Checks that need no linter: formatting, go fix, and generated files.
-  gocheck:
-    name: Go Checks
-    needs: changes
-    if: needs.changes.outputs.go == 'true'
-    runs-on: ubuntu-latest
-    steps:
-      - name: Check out code
-        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
-
-      # go fix keeps its analysis in the build cache, which the race builds
-      # of the test cache never hold, so it keeps a small cache of its own.
-      - name: Set up Go
-        id: go
-        uses: ./.github/actions/setup-go-cache
-        with:
-          go-version: ${{ env.GO_VERSION }}
-          cache-name: go-fix
-
-      - name: Check formatting (go fmt)
-        run: |
-          go fmt ./...
-          # Fail if formatting changed any files
-          git diff --exit-code || (echo "Go files are not formatted. Please run 'make fmt'" && exit 1)
-
-      - name: Check modernize (go fix)
-        run: |
-          diff=$(go fix -embedlit=false -diff ./... 2>&1) || true
-          if [ -n "$diff" ]; then
-            echo "Go files need modernization. Please run 'make fmt'"
-            echo "$diff"
-            exit 1
-          fi
-
-      - name: Check llms.txt is current
-        run: |
-          make llms
-          git diff --exit-code -- llms.txt || (echo "llms.txt is stale. Please run 'make llms'" && exit 1)
-
-      - name: Trim Go caches
-        if: ${{ github.ref == 'refs/heads/main' }}
-        shell: bash
-        run: scripts/ci/trim-go-cache.sh
-
-      - name: Save Go caches
-        if: ${{ github.ref == 'refs/heads/main' }}
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ${{ steps.go.outputs.cache-paths }}
-          key: ${{ steps.go.outputs.cache-key }}
-
+  # Lint Go code
   golint:
     name: Go Linter
     needs: changes
@@ -249,6 +199,26 @@ jobs:
       - name: Keep linter results in the Go cache
         shell: bash
         run: echo "GOLANGCI_LINT_CACHE=$(go env GOCACHE)/golangci-lint" >> "${GITHUB_ENV}"
+
+      - name: Check formatting (go fmt)
+        run: |
+          go fmt ./...
+          # Fail if formatting changed any files
+          git diff --exit-code || (echo "Go files are not formatted. Please run 'make fmt'" && exit 1)
+
+      - name: Check modernize (go fix)
+        run: |
+          diff=$(go fix -embedlit=false -diff ./... 2>&1) || true
+          if [ -n "$diff" ]; then
+            echo "Go files need modernization. Please run 'make fmt'"
+            echo "$diff"
+            exit 1
+          fi
+
+      - name: Check llms.txt is current
+        run: |
+          make llms
+          git diff --exit-code -- llms.txt || (echo "llms.txt is stale. Please run 'make llms'" && exit 1)
 
       # The linter is built from this module's requirements, as make lint
       # does, so it reads the export data of this module's Go; a release
