@@ -20,19 +20,25 @@ const (
 	cancelReasonLeaseMissing   = "lease missing"
 	cancelReasonLeaseMismatch  = "lease belongs to another attempt"
 	cancelReasonRunMissing     = "run data missing"
-	cancelReasonSuperseded     = "superseded by a newer attempt"
+	cancelReasonOtherAttempt   = "latest status names another attempt"
 	cancelReasonFailed         = "run already finished without success"
 	cancelReasonRequested      = "cancel requested"
 	cancelReasonWorkerStopped  = "worker removed with stop"
 )
+
+// missingRetention is how long a missingTracker keeps an attempt that no
+// heartbeat reports any more. It is longer than a gap between the heartbeats
+// of a running attempt, so a gap does not restart the wait for its data.
+const missingRetention = 10 * time.Minute
 
 // missingTracker records since when heartbeats have found the data of a
 // running attempt missing. Shared storage that stalls can report a file as
 // missing for a moment, so an attempt is cancelled for missing data only
 // after the data stays missing for a grace period.
 type missingTracker struct {
-	mu      sync.Mutex
-	entries map[string]missingEntry // Keyed by attempt key
+	mu       sync.Mutex
+	entries  map[string]missingEntry // Keyed by attempt key
+	prunedAt time.Time               // When unreported entries were last dropped
 }
 
 type missingEntry struct {
@@ -50,13 +56,7 @@ func (m *missingTracker) observe(attemptKey string, now time.Time, grace time.Du
 	if m.entries == nil {
 		m.entries = make(map[string]missingEntry)
 	}
-	// Forget attempts that no heartbeat has reported for a grace period,
-	// such as attempts whose worker stopped running them.
-	for key, entry := range m.entries {
-		if now.Sub(entry.lastSeen) > grace {
-			delete(m.entries, key)
-		}
-	}
+	m.pruneLocked(now)
 	entry, ok := m.entries[attemptKey]
 	if !ok {
 		entry.since = now
@@ -64,6 +64,21 @@ func (m *missingTracker) observe(attemptKey string, now time.Time, grace time.Du
 	entry.lastSeen = now
 	m.entries[attemptKey] = entry
 	return !ok, now.Sub(entry.since) >= grace
+}
+
+// pruneLocked drops the attempts that no heartbeat has reported for
+// missingRetention, such as attempts whose worker stopped running them. It
+// scans the entries at most once per missingRetention.
+func (m *missingTracker) pruneLocked(now time.Time) {
+	if now.Sub(m.prunedAt) < missingRetention {
+		return
+	}
+	m.prunedAt = now
+	for key, entry := range m.entries {
+		if now.Sub(entry.lastSeen) > missingRetention {
+			delete(m.entries, key)
+		}
+	}
 }
 
 // found records that the data of attemptKey was read.

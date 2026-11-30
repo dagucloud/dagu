@@ -253,7 +253,8 @@ type Handler struct {
 	// sees what an earlier call stored.
 	admissionLocks runLockSet
 
-	// Running attempts whose run data or lease heartbeats have not found.
+	// Running attempts whose run data, or whose lease, a heartbeat found
+	// missing.
 	missingRuns   missingTracker
 	missingLeases missingTracker
 
@@ -3035,11 +3036,12 @@ func (h *Handler) runCancelReason(ctx context.Context, task *coordinatorv1.Runni
 		)
 		return ""
 	}
-	h.missingRuns.found(task.AttemptKey)
-
 	if runStatus.AttemptKey != "" && runStatus.AttemptKey != task.AttemptKey {
-		return cancelReasonSuperseded
+		// A stalled read that misses the status file of the newest attempt
+		// returns an older attempt, so the mismatch waits like missing data.
+		return h.cancelIfStillMissing(ctx, &h.missingRuns, task, cancelReasonOtherAttempt)
 	}
+	h.missingRuns.found(task.AttemptKey)
 	if isCancellableTerminalRunStatus(runStatus.Status) {
 		return cancelReasonFailed
 	}

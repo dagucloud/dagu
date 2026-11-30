@@ -6657,11 +6657,19 @@ func TestHandler_GetCancelledRunsForWorker_Full(t *testing.T) {
 		assert.Empty(t, result)
 	})
 
+	// A stalled read that misses the newest attempt's status returns an older
+	// attempt, so an attempt whose run names another attempt is cancelled only
+	// once that lasts for the stale lease threshold.
 	t.Run("ReturnsCancelledRunsForSupersededAttempts", func(t *testing.T) {
 		t.Parallel()
 
 		store := newMockDAGRunStore()
-		h := NewHandler(HandlerConfig{DAGRunRepository: store.repository})
+		h := NewHandler(HandlerConfig{
+			DAGRunRepository:    store.repository,
+			StaleLeaseThreshold: time.Minute,
+		})
+		now := time.Now().UTC()
+		h.clock = func() time.Time { return now }
 		ctx := context.Background()
 
 		ref := ir.DAGRunRef{Name: "test-dag", ID: "run-789"}
@@ -6679,6 +6687,9 @@ func TestHandler_GetCancelledRunsForWorker_Full(t *testing.T) {
 			},
 		}
 
+		assert.Empty(t, h.getCancelledRunsForWorker(ctx, "worker-1", stats))
+
+		now = now.Add(time.Minute)
 		result := h.getCancelledRunsForWorker(ctx, "worker-1", stats)
 		require.Len(t, result, 1)
 		assert.Equal(t, "attempt-key-1", result[0].AttemptKey)
