@@ -202,29 +202,42 @@ type childDAGCall struct {
 
 // childDAGCalls returns the child DAGs, each once, that the steps and
 // lifecycle handlers of dag start or enqueue by a name known before the run,
-// other than the documents of dag's own file.
+// and those that the documents of dag's own file which they call start or
+// enqueue. A document of dag's own file is not one of them.
 func childDAGCalls(dag *ir.DAG) []childDAGCall {
+	var calls []childDAGCall
+	seen := map[string]bool{}
+	var walk func(*ir.DAG)
+	walk = func(caller *ir.DAG) {
+		for _, step := range stepsAndHandlers(caller) {
+			if step == nil || step.SubDAG == nil {
+				continue
+			}
+			name := step.SubDAG.Name
+			// A name with a value reference is known only during the run.
+			if name == "" || strings.Contains(name, "$") || seen[name] {
+				continue
+			}
+			seen[name] = true
+			if local := dag.LocalDAGs[name]; local != nil {
+				walk(local)
+				continue
+			}
+			calls = append(calls, childDAGCall{step: step.Name, dag: name})
+		}
+	}
+	walk(dag)
+	return calls
+}
+
+// stepsAndHandlers returns the steps of dag, then its lifecycle handlers.
+func stepsAndHandlers(dag *ir.DAG) []*ir.Step {
 	steps := make([]*ir.Step, 0, len(dag.Steps)+6)
 	for i := range dag.Steps {
 		steps = append(steps, &dag.Steps[i])
 	}
 	on := dag.HandlerOn
-	steps = append(steps, on.Init, on.Failure, on.Success, on.Abort, on.Exit, on.Wait)
-	var calls []childDAGCall
-	seen := map[string]bool{}
-	for _, step := range steps {
-		if step == nil || step.SubDAG == nil {
-			continue
-		}
-		name := step.SubDAG.Name
-		// A name with a value reference is known only during the run.
-		if name == "" || strings.Contains(name, "$") || seen[name] || dag.LocalDAGs[name] != nil {
-			continue
-		}
-		seen[name] = true
-		calls = append(calls, childDAGCall{step: step.Name, dag: name})
-	}
-	return calls
+	return append(steps, on.Init, on.Failure, on.Success, on.Abort, on.Exit, on.Wait)
 }
 
 // childFile returns the file at location that a child DAG of parent

@@ -237,7 +237,8 @@ Rules:
   - A child is one that a step or lifecycle handler starts or enqueues, such
     as through `dag.run`, `dag.enqueue`, or `parallel`, by a name without a
     value reference. A document of the caller's own file is not a separate
-    child.
+    child, but the children that such a document calls are children of the
+    caller.
   - A child resolves as the run of the caller resolves it.
   - A child that resolves to no file is left to the run.
   - A child file that cannot be read is an error of the caller, which is

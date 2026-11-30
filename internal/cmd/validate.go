@@ -144,6 +144,12 @@ type validateFile struct {
 	scanned bool
 }
 
+// validateFileIndex returns the index of the file of files whose resolved
+// path names the file at resolved, or -1.
+func validateFileIndex(files []validateFile, resolved string) int {
+	return slices.IndexFunc(files, func(f validateFile) bool { return sameFilePath(f.resolved, resolved) })
+}
+
 // selectValidateFiles returns the files that args select, in lexicographic
 // order of their paths: each argument that is not a directory, as given,
 // and the DAG files that DAG discovery finds in each directory argument,
@@ -154,8 +160,13 @@ func selectValidateFiles(ctx *Context, args []string) ([]validateFile, selectedF
 	var files []validateFile
 	selected := selectedFiles{}
 	add := func(file foundFile, scanned bool) {
-		if selected.add(file.resolved) {
+		switch {
+		case selected.add(file.resolved):
 			files = append(files, validateFile{foundFile: file, scanned: scanned})
+		case scanned:
+			// A file that a file argument and a directory argument both
+			// select is a file of the directory.
+			files[validateFileIndex(files, file.resolved)].scanned = true
 		}
 	}
 	for _, arg := range args {

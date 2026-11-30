@@ -620,6 +620,13 @@ func TestValidateCalledChildDAGs(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, stderr)
 
+	// A file that a file argument also names is still a file of the
+	// directory, whose children are validated.
+	stderr, err = runValidateCommand(t, th, parent, dir)
+	require.Error(t, err)
+	assert.Equal(t, "Error: Validation failed for "+child+
+		"\n- field 'depends': step load depends on non-existent step transform (value: transform)\n", stderr)
+
 	require.NoError(t, os.Chmod(child, 0))
 	t.Cleanup(func() { _ = os.Chmod(child, 0o600) })
 	if _, err := os.ReadFile(child); err == nil {
@@ -628,6 +635,25 @@ func TestValidateCalledChildDAGs(t *testing.T) {
 	stderr, err = runValidateCommand(t, th, dir)
 	require.Error(t, err)
 	assert.True(t, strings.HasPrefix(stderr, "Error: Validation failed for "+parent+"\n- step run_etl: child DAG etl/daily: "), stderr)
+}
+
+// A child DAG file that a document of the selected file calls is validated
+// too, since the run of that document loads it.
+func TestValidateChildOfLocalDAG(t *testing.T) {
+	th := test.SetupCommand(t)
+
+	dir := t.TempDir()
+	child := filepath.Join(dir, "etl", "daily.yaml")
+	require.NoError(t, os.MkdirAll(filepath.Dir(child), 0o750))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "parent.yaml"), []byte(
+		"steps:\n  - id: run_worker\n    action: dag.run\n    with:\n      dag: worker\n"+
+			"---\nname: worker\nsteps:\n  - id: run_etl\n    action: dag.run\n    with:\n      dag: etl/daily\n"), 0o600))
+	require.NoError(t, os.WriteFile(child, []byte("steps:\n  - id: load\n    run: echo load\n    depends: [transform]\n"), 0o600))
+
+	stderr, err := runValidateCommand(t, th, dir)
+	require.Error(t, err)
+	assert.Equal(t, "Error: Validation failed for "+child+
+		"\n- field 'depends': step load depends on non-existent step transform (value: transform)\n", stderr)
 }
 
 // A directory that discovery cannot read fails the selection, so a DAG in

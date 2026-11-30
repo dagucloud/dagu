@@ -72,7 +72,9 @@ Rules:
   discovery leaves out, by the rules of DAGs without tests in
   [Spec 101](101-workflow-tests.md). A child file that cannot be read is an
   error of the file that calls it: `step <step>: child DAG <name>: <error>`.
-  A file argument does not select the child DAGs it calls.
+  A file argument does not select the child DAGs it calls, also when
+  another selected file calls it, unless a directory argument also selects
+  that file.
 - A directory argument in which no DAG file is found is an invalid argument,
   so a mistyped path does not pass. The error names the directory:
   `workflows/ has no DAG file`.
