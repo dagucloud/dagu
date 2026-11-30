@@ -20,7 +20,7 @@ import (
 )
 
 func TestActionOutputsFromDistributedWorker(t *testing.T) {
-	t.Parallel()
+	parallelUnlessWindows(t)
 
 	t.Run("childWorker", func(t *testing.T) {
 		actionDir := writeActionOutputBundle(t, `
@@ -102,7 +102,7 @@ func requireNodeByID(t *testing.T, status ir.DAGRunStatus, id string) *ir.Node {
 }
 
 func TestSubDAG_LocalCallsDistributed(t *testing.T) {
-	t.Parallel()
+	parallelUnlessWindows(t)
 
 	t.Run("localParentCallsDistributedChild", func(t *testing.T) {
 		f := newTestFixture(t, `
@@ -130,7 +130,7 @@ steps:
 }
 
 func TestSubDAG_FileWorkerSelectorEnv(t *testing.T) {
-	t.Parallel()
+	parallelUnlessWindows(t)
 
 	f := newTestFixture(t, `
 steps:
@@ -173,7 +173,7 @@ steps:
 }
 
 func TestSubDAG_CallStepWorkerSelector(t *testing.T) {
-	t.Parallel()
+	parallelUnlessWindows(t)
 
 	t.Run("immediateParentDispatchesChildUsingCallStepSelector", func(t *testing.T) {
 		f := newTestFixture(t, `
@@ -217,7 +217,7 @@ steps:
 }
 
 func TestSubDAG_FailurePropagation(t *testing.T) {
-	t.Parallel()
+	parallelUnlessWindows(t)
 
 	t.Run("childFailurePropagatesToParent", func(t *testing.T) {
 		f := newTestFixture(t, `
@@ -259,7 +259,7 @@ steps:
 // A child that fails on a worker gives the parent step the exit code of its
 // failing step, as a child run in the parent's process does.
 func TestSubDAG_FailureExitCode(t *testing.T) {
-	t.Parallel()
+	parallelUnlessWindows(t)
 
 	f := newTestFixture(t, `
 steps:
@@ -383,7 +383,7 @@ steps:
 }
 
 func TestSubDAG_UnmetChildPreconditionContinuesOnSkipped(t *testing.T) {
-	t.Parallel()
+	parallelUnlessWindows(t)
 
 	f := newTestFixture(t, `
 steps:
@@ -432,7 +432,7 @@ steps:
 }
 
 func TestSubDAG_NoMatchingWorker(t *testing.T) {
-	t.Parallel()
+	parallelUnlessWindows(t)
 
 	t.Run("failsWhenNoWorkerMatchesSelector", func(t *testing.T) {
 		f := newTestFixture(t, `
@@ -467,7 +467,7 @@ steps:
 }
 
 func TestSubDAG_DifferentWorkers(t *testing.T) {
-	t.Parallel()
+	parallelUnlessWindows(t)
 
 	t.Run("parentAndChildOnDifferentWorkers", func(t *testing.T) {
 		childYAML := `
@@ -505,7 +505,7 @@ steps:
 }
 
 func TestSubDAG_SharedNothingNestedNamedFileDependencies(t *testing.T) {
-	t.Parallel()
+	parallelUnlessWindows(t)
 
 	const (
 		stageDependency = "stage-input.txt"
@@ -594,7 +594,7 @@ steps:
 }
 
 func TestSubDAG_DispatchedParentRunsInlineNamedChild(t *testing.T) {
-	t.Parallel()
+	parallelUnlessWindows(t)
 
 	f := newTestFixture(t, `
 name: nested-inline-root
@@ -653,7 +653,7 @@ steps:
 }
 
 func TestSubDAG_DispatchedParentDefersSourceLessNamedChildDependencies(t *testing.T) {
-	t.Parallel()
+	parallelUnlessWindows(t)
 
 	const (
 		childDependency = "nested-inline-child.txt"
@@ -720,7 +720,7 @@ steps:
 }
 
 func TestSubDAG_InSameFile(t *testing.T) {
-	t.Parallel()
+	parallelUnlessWindows(t)
 
 	t.Run("parentAndChildInSameYAMLFile", func(t *testing.T) {
 		f := newTestFixture(t, `
@@ -751,7 +751,7 @@ steps:
 }
 
 func TestSubDAG_ParentWithInlineChildOnWorker(t *testing.T) {
-	t.Parallel()
+	parallelUnlessWindows(t)
 
 	t.Run("parentDispatchedToWorkerWithInlineSubDAG", func(t *testing.T) {
 		// The parent DAG has a worker_selector so the entire multi-document
@@ -793,7 +793,7 @@ steps:
 }
 
 func TestSubDAG_PassEnvDistributed(t *testing.T) {
-	t.Parallel()
+	parallelUnlessWindows(t)
 
 	readChildResult := func(t *testing.T, f *testFixture) string {
 		t.Helper()
@@ -819,7 +819,7 @@ func TestSubDAG_PassEnvDistributed(t *testing.T) {
 	}
 
 	t.Run("selective", func(t *testing.T) {
-		t.Parallel()
+		parallelUnlessWindows(t)
 		f := newTestFixture(t, `
 env:
   - TODAY: "2026-03-05"
@@ -849,7 +849,7 @@ steps:
 	})
 
 	t.Run("all", func(t *testing.T) {
-		t.Parallel()
+		parallelUnlessWindows(t)
 		f := newTestFixture(t, `
 env:
   - TODAY: "2026-03-05"
@@ -879,7 +879,7 @@ steps:
 	})
 
 	t.Run("defaultNoInheritance", func(t *testing.T) {
-		t.Parallel()
+		parallelUnlessWindows(t)
 		f := newTestFixture(t, `
 env:
   - TODAY: "2026-03-05"
@@ -907,7 +907,7 @@ steps:
 	})
 
 	t.Run("parallel", func(t *testing.T) {
-		t.Parallel()
+		parallelUnlessWindows(t)
 		f := newTestFixture(t, `
 env:
   - TODAY: "2026-03-05"

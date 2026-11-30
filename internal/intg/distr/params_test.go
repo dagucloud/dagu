@@ -16,7 +16,7 @@ import (
 )
 
 func TestParams_DistributedSubDAGInlineDefsSuccess(t *testing.T) {
-	t.Parallel()
+	parallelUnlessWindows(t)
 
 	f := newTestFixture(t, `
 steps:
@@ -73,7 +73,7 @@ steps:
 }
 
 func TestParams_DistributedSubDAGInlineDefsFailure(t *testing.T) {
-	t.Parallel()
+	parallelUnlessWindows(t)
 
 	f := newTestFixture(t, `
 steps:
@@ -121,7 +121,7 @@ steps:
 // required params on the worker. The child has no worker_selector so the
 // parent dispatches it without resolving its params first.
 func TestParams_DistributedSubDAGRequiredMissing(t *testing.T) {
-	t.Parallel()
+	parallelUnlessWindows(t)
 
 	f := newTestFixture(t, `
 steps:
@@ -163,7 +163,7 @@ steps:
 }
 
 func TestParams_DistributedQueuedRunRuntimeParams(t *testing.T) {
-	t.Parallel()
+	parallelUnlessWindows(t)
 
 	f := newTestFixture(t, `
 name: queued-runtime-params

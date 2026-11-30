@@ -17,7 +17,7 @@ import (
 )
 
 func TestOneOffScheduleRunsDistributed(t *testing.T) {
-	t.Parallel()
+	parallelUnlessWindows(t)
 
 	scheduledAt := time.Date(2026, 3, 29, 2, 10, 0, 0, time.UTC)
 	armedAt := scheduledAt.Add(-time.Minute)

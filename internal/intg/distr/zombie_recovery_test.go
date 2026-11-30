@@ -57,7 +57,7 @@ func rollingReplacementLogCommand(before, after, releasePath string) string {
 // TestDistributedRun_WorkerCrash_MarkedFailed verifies that a hard-killed
 // worker causes its claim-bound parent and inline sub-DAG to fail.
 func TestDistributedRun_WorkerCrash_MarkedFailed(t *testing.T) {
-	t.Parallel()
+	parallelUnlessWindows(t)
 
 	heartbeatThreshold := testStaleHeartbeatThreshold
 	leaseThreshold := testStaleLeaseThreshold
@@ -145,7 +145,7 @@ func TestDistributedSubDAG_StaleLeaseMarkedFailedAndCleansLease(t *testing.T) {
 // TestDistributedRun_HeartbeatRefreshKeepsQuietRunAlive verifies that inline
 // sub-DAGs remain running past the lease threshold while their claim is alive.
 func TestDistributedRun_HeartbeatRefreshKeepsQuietRunAlive(t *testing.T) {
-	t.Parallel()
+	parallelUnlessWindows(t)
 
 	heartbeatThreshold := testStaleHeartbeatThreshold
 	leaseThreshold := testStaleLeaseThreshold
@@ -249,7 +249,7 @@ steps:
 }
 
 func TestDistributedRun_CoordinatorRollingReplacementPreservesActiveRun(t *testing.T) {
-	t.Parallel()
+	parallelUnlessWindows(t)
 
 	heartbeatThreshold := testStaleHeartbeatThreshold
 	// Leave enough lease headroom for graceful coordinator drain and the next
@@ -495,7 +495,7 @@ steps:
 // distributed run completes, both the DAG run status and queue state are
 // consistent: run shows Succeeded, queue has no active entries.
 func TestDistributedRun_StatusAndQueueConsistency(t *testing.T) {
-	t.Parallel()
+	parallelUnlessWindows(t)
 
 	f := newTestFixture(t, `
 type: graph
@@ -541,7 +541,7 @@ steps:
 // TestDistributedRun_CoordinatorOwnsSharedLease verifies that distributed runs
 // create a shared lease while active and remove it after completion.
 func TestDistributedRun_CoordinatorOwnsSharedLease(t *testing.T) {
-	t.Parallel()
+	parallelUnlessWindows(t)
 
 	releaseFile := filepath.Join(t.TempDir(), "lease-stamp.release")
 	t.Cleanup(func() {

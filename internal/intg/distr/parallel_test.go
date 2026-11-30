@@ -19,7 +19,7 @@ import (
 )
 
 func TestParallel_MultipleItems(t *testing.T) {
-	t.Parallel()
+	parallelUnlessWindows(t)
 
 	t.Run("parallelExecutionOnWorkers", func(t *testing.T) {
 		f := newTestFixture(t, `
@@ -84,7 +84,7 @@ steps:
 }
 
 func TestParallel_SameWorkerType(t *testing.T) {
-	t.Parallel()
+	parallelUnlessWindows(t)
 
 	t.Run("allItemsGoToSameWorkerType", func(t *testing.T) {
 		f := newTestFixture(t, `
@@ -137,7 +137,7 @@ steps:
 }
 
 func TestParallel_ChildSelectorParams(t *testing.T) {
-	t.Parallel()
+	parallelUnlessWindows(t)
 
 	f := newTestFixture(t, `
 steps:
@@ -174,7 +174,7 @@ steps:
 }
 
 func TestParallel_PartialFailure(t *testing.T) {
-	t.Parallel()
+	parallelUnlessWindows(t)
 
 	t.Run("partialFailurePropagatesToParentStep", func(t *testing.T) {
 		childCommand := `      if [ "$1" = "fail" ]; then
@@ -228,7 +228,7 @@ steps:
 }
 
 func TestParallel_NoMatchingWorkers(t *testing.T) {
-	t.Parallel()
+	parallelUnlessWindows(t)
 
 	t.Run("failsGracefullyWhenNoWorkersMatch", func(t *testing.T) {
 		f := newTestFixture(t, `
@@ -263,7 +263,7 @@ steps:
 }
 
 func TestParallel_ForceLocalSubDAGsFromDistributedWorker(t *testing.T) {
-	t.Parallel()
+	parallelUnlessWindows(t)
 
 	t.Run("workerDispatchedParentRunsLocalChildren", func(t *testing.T) {
 		f := newTestFixture(t, `
@@ -311,7 +311,7 @@ steps:
 }
 
 func TestParallel_MixedLocalAndDistributed(t *testing.T) {
-	t.Parallel()
+	parallelUnlessWindows(t)
 
 	t.Run("mixedLocalAndDistributedExecution", func(t *testing.T) {
 		tmpDir := t.TempDir()

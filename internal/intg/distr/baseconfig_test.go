@@ -21,11 +21,11 @@ import (
 )
 
 func TestBaseConfig_SMTPRetry(t *testing.T) {
-	t.Parallel()
+	parallelUnlessWindows(t)
 
 	for _, mode := range []string{"local", "direct", "queued"} {
 		t.Run(mode, func(t *testing.T) {
-			t.Parallel()
+			parallelUnlessWindows(t)
 			basePath := filepath.Join(t.TempDir(), "base.yaml")
 			base, firstMail := receiveSMTP(t)
 			require.NoError(t, os.WriteFile(basePath, []byte(base), 0600))
@@ -160,7 +160,7 @@ func receiveSMTP(t *testing.T) (string, smtpInbox) {
 }
 
 func TestBaseConfig_WorkerWithoutLocalBaseConfig(t *testing.T) {
-	t.Parallel()
+	parallelUnlessWindows(t)
 
 	t.Run("workerUsesEmbeddedBaseConfig", func(t *testing.T) {
 		// Create a base config only on the coordinator side
@@ -194,7 +194,7 @@ steps:
 }
 
 func TestBaseConfig_MultipleEnvVarsMerged(t *testing.T) {
-	t.Parallel()
+	parallelUnlessWindows(t)
 
 	t.Run("baseAndDAGEnvVarsMerged", func(t *testing.T) {
 		baseDir := t.TempDir()
@@ -228,7 +228,7 @@ steps:
 }
 
 func TestBaseConfig_SubDAGPropagation(t *testing.T) {
-	t.Parallel()
+	parallelUnlessWindows(t)
 
 	t.Run("baseConfigForwardedToSubDAG", func(t *testing.T) {
 		baseDir := t.TempDir()

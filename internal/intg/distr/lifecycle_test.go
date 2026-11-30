@@ -23,7 +23,7 @@ import (
 )
 
 func TestCancellation_SingleTask(t *testing.T) {
-	t.Parallel()
+	parallelUnlessWindows(t)
 
 	t.Run("cancellationPropagatesToRemoteWorker", func(t *testing.T) {
 		f := newTestFixture(t, fmt.Sprintf(`
@@ -71,10 +71,10 @@ steps:
 }
 
 func TestCancellation_SubDAG(t *testing.T) {
-	t.Parallel()
+	parallelUnlessWindows(t)
 
 	t.Run("parentCancelPropagatesToChildOnWorker", func(t *testing.T) {
-		t.Parallel()
+		parallelUnlessWindows(t)
 		f := newTestFixture(t, fmt.Sprintf(`
 steps:
   - action: dag.run
@@ -136,7 +136,7 @@ steps:
 	})
 
 	t.Run("cancelPropagatesToSubDAGOnWorker", func(t *testing.T) {
-		t.Parallel()
+		parallelUnlessWindows(t)
 		f := newTestFixture(t, fmt.Sprintf(`
 steps:
   - name: run-local-on-worker
@@ -230,7 +230,7 @@ steps:
 }
 
 func TestCancellation_ConcurrentWorkers(t *testing.T) {
-	t.Parallel()
+	parallelUnlessWindows(t)
 
 	t.Run("cancellationWithHighConcurrency", func(t *testing.T) {
 		tmpDir := t.TempDir()
@@ -295,7 +295,7 @@ steps:
 }
 
 func TestCancellation_GracefulShutdown(t *testing.T) {
-	t.Parallel()
+	parallelUnlessWindows(t)
 
 	t.Run("gracefulShutdownOnSIGTERM", func(t *testing.T) {
 		f := newTestFixture(t, fmt.Sprintf(`
@@ -335,7 +335,7 @@ steps:
 // Stopping a worker must let its running DAG run clean up and run its
 // lifecycle handlers before the run context is canceled.
 func TestCancellation_WorkerStopDrainsRun(t *testing.T) {
-	t.Parallel()
+	parallelUnlessWindows(t)
 
 	if runtime.GOOS == "windows" {
 		t.Skip("uses a POSIX shell trap")
@@ -387,7 +387,7 @@ steps:
 // the worker cancels the run, waits for the canceled run to report its final
 // status, and Stop returns without an error.
 func TestCancellation_WorkerStopDeadlineCancelsHangingHandler(t *testing.T) {
-	t.Parallel()
+	parallelUnlessWindows(t)
 
 	if runtime.GOOS == "windows" {
 		t.Skip("uses POSIX shell steps")
@@ -442,7 +442,7 @@ steps:
 }
 
 func TestCancellation_ParallelItems(t *testing.T) {
-	t.Parallel()
+	parallelUnlessWindows(t)
 
 	t.Run("cancelParallelExecutionOnWorkers", func(t *testing.T) {
 		tmpDir := t.TempDir()
@@ -518,10 +518,10 @@ steps:
 }
 
 func TestRetry_WithWorkerSelector(t *testing.T) {
-	t.Parallel()
+	parallelUnlessWindows(t)
 
 	t.Run("retryDispatchesToCoordinator", func(t *testing.T) {
-		t.Parallel()
+		parallelUnlessWindows(t)
 		f := newTestFixture(t, `
 type: graph
 name: retry-cmd-test
@@ -563,7 +563,7 @@ steps:
 	})
 
 	t.Run("retryDispatchesToCoordinator_NoNameField", func(t *testing.T) {
-		t.Parallel()
+		parallelUnlessWindows(t)
 		f := newTestFixture(t, `
 type: graph
 worker_selector:

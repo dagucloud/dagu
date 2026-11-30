@@ -19,7 +19,7 @@ import (
 )
 
 func TestExecution_QueuedDispatch_ConsumesBulkItems(t *testing.T) {
-	t.Parallel()
+	parallelUnlessWindows(t)
 
 	const (
 		queueName = "bulk-q"
@@ -101,7 +101,7 @@ func queuedDispatchBulkTimeout() time.Duration {
 }
 
 func TestExecution_QueuedDispatch_RecoversWhenWorkerRegistersLater(t *testing.T) {
-	t.Parallel()
+	parallelUnlessWindows(t)
 
 	f := newTestFixture(t, `
 type: graph
@@ -128,7 +128,7 @@ steps:
 }
 
 func TestExecution_QueuedDispatch_RecoversWhenMatchingWorkerRegistersLater(t *testing.T) {
-	t.Parallel()
+	parallelUnlessWindows(t)
 
 	f := newTestFixture(t, `
 type: graph
