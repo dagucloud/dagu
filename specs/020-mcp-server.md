@@ -9,8 +9,8 @@ acceptance, `dagu://` resource reads, and the bundled skill that Dagu serves
 through the MCP Skills extension.
 
 This spec does not define the MCP tool specs (`dagu_read`, `dagu_change`, or
-`dagu_execute`), prompts, subscriptions, audit events, Web UI behavior, storage
-internals, or MCP SDK internals.
+`dagu_execute`), prompts, subscription semantics, audit events, Web UI
+behavior, storage internals, or MCP SDK internals.
 
 ## Goal
 

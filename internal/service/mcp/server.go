@@ -80,7 +80,7 @@ func NewHTTPHandler(api *frontendapi.API) http.Handler {
 // newHTTPHandler serves server to clients of every protocol revision and
 // writes an SSE comment on open event streams every heartbeat.
 func newHTTPHandler(server *mcpsdk.Server, heartbeat time.Duration) http.Handler {
-	sessions := newStreamableHandler(server)
+	sessions := newSessionHandler(server)
 	sessionless := newSessionlessHandler(server)
 	return withSSEHeartbeat(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// Every request of a sessionless revision names it in this header. A
@@ -94,9 +94,10 @@ func newHTTPHandler(server *mcpsdk.Server, heartbeat time.Duration) http.Handler
 	}), heartbeat)
 }
 
-// newStreamableHandler serves server over Streamable HTTP. Replies to POST are
-// plain JSON, so server-initiated messages use the standalone event stream.
-func newStreamableHandler(server *mcpsdk.Server) http.Handler {
+// newSessionHandler serves server to clients that initialize a session.
+// Replies to POST are plain JSON, so server-initiated messages use the
+// standalone event stream.
+func newSessionHandler(server *mcpsdk.Server) http.Handler {
 	return mcpsdk.NewStreamableHTTPHandler(
 		func(*http.Request) *mcpsdk.Server { return server },
 		&mcpsdk.StreamableHTTPOptions{JSONResponse: true},

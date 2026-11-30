@@ -803,62 +803,37 @@ func TestReadToolValidatesDAGQuery(t *testing.T) {
 	}
 }
 
-func TestHTTPHandlerServesStreamableMCP(t *testing.T) {
-	ctx, cancel := context.WithTimeout(context.Background(), testConnectTimeout)
-	defer cancel()
-	httpServer := httptest.NewServer(NewHTTPHandler(nil))
-	t.Cleanup(httpServer.Close)
-
-	client := mcpsdk.NewClient(&mcpsdk.Implementation{Name: "dagu-mcp-test", Version: "v0.0.0"}, nil)
-	session, err := client.Connect(ctx, &mcpsdk.StreamableClientTransport{
-		Endpoint:             httpServer.URL,
-		DisableStandaloneSSE: true,
-	}, nil)
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = session.Close() })
-
-	result, err := session.ListTools(ctx, nil)
-	require.NoError(t, err)
-	require.Len(t, result.Tools, 3)
-
-	resource, err := session.ReadResource(ctx, &mcpsdk.ReadResourceParams{URI: runInspectorURI})
-	require.NoError(t, err)
-	require.Len(t, resource.Contents, 1)
-}
-
 // A client that speaks only 2026-07-28, such as ChatGPT, stops when
-// server/discover leaves that revision out, so the handler serves it without
-// a session and still offers resource subscriptions.
-func TestHTTPHandlerServesSessionlessRevision(t *testing.T) {
-	ctx, cancel := context.WithTimeout(context.Background(), testConnectTimeout)
-	defer cancel()
-	httpServer := httptest.NewServer(NewHTTPHandler(nil))
-	t.Cleanup(httpServer.Close)
+// server/discover leaves that revision out, so the handler serves that
+// revision without a session. Clients on earlier revisions keep the session
+// they initialize. Both get the same tools, resources, and subscriptions.
+func TestHTTPHandlerServesEveryRevision(t *testing.T) {
+	for _, tc := range []struct {
+		version     string
+		withSession bool
+	}{
+		{version: sessionRevision, withSession: true},
+		{version: sessionlessRevision, withSession: false},
+	} {
+		t.Run(tc.version, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(context.Background(), testConnectTimeout)
+			defer cancel()
+			httpServer := httptest.NewServer(NewHTTPHandler(nil))
+			t.Cleanup(httpServer.Close)
 
-	session := connectHTTPTestClient(t, ctx, httpServer.URL, sessionlessRevision, nil, false)
-	require.Equal(t, sessionlessRevision, session.InitializeResult().ProtocolVersion)
-	require.Empty(t, session.ID())
-	require.True(t, session.InitializeResult().Capabilities.Resources.Subscribe)
+			session := connectHTTPTestClient(t, ctx, httpServer.URL, tc.version, nil, false)
+			require.Equal(t, tc.version, session.InitializeResult().ProtocolVersion)
+			require.Equal(t, tc.withSession, session.ID() != "")
+			require.True(t, session.InitializeResult().Capabilities.Resources.Subscribe)
 
-	result, err := session.ListTools(ctx, nil)
-	require.NoError(t, err)
-	require.Len(t, result.Tools, 3)
-}
-
-// Clients on earlier revisions keep the session they initialize.
-func TestHTTPHandlerKeepsSessionsForEarlierRevisions(t *testing.T) {
-	ctx, cancel := context.WithTimeout(context.Background(), testConnectTimeout)
-	defer cancel()
-	httpServer := httptest.NewServer(NewHTTPHandler(nil))
-	t.Cleanup(httpServer.Close)
-
-	session := connectHTTPTestClient(t, ctx, httpServer.URL, sessionRevision, nil, false)
-	require.Equal(t, sessionRevision, session.InitializeResult().ProtocolVersion)
-	require.NotEmpty(t, session.ID())
-
-	result, err := session.ListTools(ctx, nil)
-	require.NoError(t, err)
-	require.Len(t, result.Tools, 3)
+			result, err := session.ListTools(ctx, nil)
+			require.NoError(t, err)
+			require.Len(t, result.Tools, 3)
+			resource, err := session.ReadResource(ctx, &mcpsdk.ReadResourceParams{URI: runInspectorURI})
+			require.NoError(t, err)
+			require.Len(t, resource.Contents, 1)
+		})
+	}
 }
 
 // A sessionless client cannot cancel a call with a notification, which comes

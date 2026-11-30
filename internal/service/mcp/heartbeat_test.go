@@ -16,7 +16,7 @@ import (
 )
 
 func TestSSEHeartbeatRepeats(t *testing.T) {
-	handler := withSSEHeartbeat(newStreamableHandler(NewServer(nil)), 10*time.Millisecond)
+	handler := withSSEHeartbeat(newSessionHandler(NewServer(nil)), 10*time.Millisecond)
 	httpServer := httptest.NewServer(handler)
 	t.Cleanup(httpServer.Close)
 
