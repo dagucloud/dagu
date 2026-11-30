@@ -56,6 +56,9 @@ runs:
         # finish saves it once and later commits restore a stale build cache.
         cache: false
 
+    # Builds read the extracted modules, and the hash files beside the zips
+    # mark a module as complete, so the zips themselves, a quarter of the
+    # module cache, stay out of the cache.
     - name: Locate Go caches
       id: paths
       shell: bash
@@ -63,6 +66,7 @@ runs:
         {
           echo "paths<<EOF"
           go env GOCACHE GOMODCACHE
+          echo "!$(go env GOMODCACHE)/cache/download/**/*.zip"
           echo "EOF"
         } >> "${GITHUB_OUTPUT}"
 
