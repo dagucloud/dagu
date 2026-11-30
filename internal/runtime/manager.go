@@ -633,11 +633,12 @@ func (m *Manager) readLatestStatus(ctx context.Context, dag *ir.DAG, backfill bo
 			if readErr != nil || st.AttemptID != entry.Meta.AttemptID {
 				break
 			}
-			if st.Ephemeral || (st.BackfillID != "" && !backfill) {
+			if st.Ephemeral || (st.BackfillID != "" && !backfill) || st.Status.IsTerminal() {
 				// An ephemeral run reaches no history, and a backfill run
 				// stands for its DAG only when the DAG has no other run,
-				// which the history tells. The next fresh run may stand for
-				// the DAG.
+				// which the history tells. A run with a final status has a
+				// process that only cleans up, and a later run may have been
+				// queued meanwhile. The next fresh run may stand for the DAG.
 				continue
 			}
 			st = m.resolveRunningStatus(ctx, dag, attempt, st, entry.IsRoot())

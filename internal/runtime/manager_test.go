@@ -1562,24 +1562,13 @@ func TestCheckServiceRun(t *testing.T) {
 			th := test.Setup(t)
 			dag := th.DAG(t, tt.spec)
 			const runID = "run-1"
-			createdAt := time.Now().Add(-tt.age)
-			attempt, err := th.DAGRunRepository.CreateAttempt(th.Context, dag.DAG, createdAt, runID, persis.DAGRunCreateAttemptOptions{})
-			require.NoError(t, err)
-			require.NoError(t, attempt.Open(th.Context))
-			require.NoError(t, attempt.Write(th.Context, ir.DAGRunStatus{
-				Name:      dag.Name,
-				DAGRunID:  runID,
-				AttemptID: attempt.ID(),
-				Status:    tt.status,
-				CreatedAt: createdAt.UnixMilli(),
-			}))
-			require.NoError(t, attempt.Close(th.Context))
+			writeServiceRun(t, th, dag.DAG, runID, time.Now().Add(-tt.age), tt.status)
 
 			newRun := "run-2"
 			if tt.ownRun {
 				newRun = runID
 			}
-			err = th.DAGRunMgr.CheckServiceRun(th.Context, dag.DAG, newRun)
+			err := th.DAGRunMgr.CheckServiceRun(th.Context, dag.DAG, newRun)
 			if tt.refused {
 				require.ErrorIs(t, err, runtime.ErrServiceRunActive)
 				return
@@ -1595,4 +1584,44 @@ func TestCheckServiceRun(t *testing.T) {
 		dag := th.DAG(t, service)
 		require.NoError(t, th.DAGRunMgr.CheckServiceRun(th.Context, dag.DAG, "run-1"))
 	})
+
+	// The process of an ended run cleans up after its final status. Its live
+	// record does not hide a run queued meanwhile.
+	t.Run("QueuedNextToExitingRun", func(t *testing.T) {
+		t.Parallel()
+
+		th := test.Setup(t)
+		dag := th.DAG(t, service)
+		ended := writeServiceRun(t, th, dag.DAG, "ended", time.Now().Add(-time.Minute), ir.Succeeded)
+		writeServiceRun(t, th, dag.DAG, "queued", time.Now(), ir.Queued)
+		handle, err := th.ProcRepository.Acquire(th.Context, dag.ProcGroup(), procctrl.ProcMeta{
+			Name:         dag.Name,
+			DAGRunID:     "ended",
+			AttemptID:    ended,
+			RootName:     dag.Name,
+			RootDAGRunID: "ended",
+		})
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = handle.Stop(th.Context) })
+
+		require.ErrorIs(t, th.DAGRunMgr.CheckServiceRun(th.Context, dag.DAG, "run-3"), runtime.ErrServiceRunActive)
+	})
+}
+
+// writeServiceRun stores a run of dag with a status and returns its attempt ID.
+func writeServiceRun(t *testing.T, th test.Helper, dag *ir.DAG, runID string, createdAt time.Time, status ir.Status) string {
+	t.Helper()
+
+	attempt, err := th.DAGRunRepository.CreateAttempt(th.Context, dag, createdAt, runID, persis.DAGRunCreateAttemptOptions{})
+	require.NoError(t, err)
+	require.NoError(t, attempt.Open(th.Context))
+	require.NoError(t, attempt.Write(th.Context, ir.DAGRunStatus{
+		Name:      dag.Name,
+		DAGRunID:  runID,
+		AttemptID: attempt.ID(),
+		Status:    status,
+		CreatedAt: createdAt.UnixMilli(),
+	}))
+	require.NoError(t, attempt.Close(th.Context))
+	return attempt.ID()
 }
