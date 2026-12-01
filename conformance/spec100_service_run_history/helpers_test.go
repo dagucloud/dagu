@@ -121,8 +121,8 @@ func (p *project) startScheduler() *harness.Process {
 	return proc
 }
 
-// startServer starts `dagu server` on the DAGs of the project and waits for
-// its health route.
+// startServer starts `dagu server` on the DAGs of the project and waits until
+// its health route answers and the server says it bound the port.
 func (p *project) startServer() {
 	p.t.Helper()
 	port := harness.FreePort(p.t)
@@ -130,6 +130,10 @@ func (p *project) startServer() {
 		"server", "--host=127.0.0.1", fmt.Sprintf("--port=%d", port), "--dags="+p.dags)
 	p.server = proc
 	p.base = fmt.Sprintf("http://127.0.0.1:%d/api/v1", port)
+	// Another process can take the port after FreePort releases it. Its
+	// health route answers while this server fails to bind and exits, so
+	// the health answer alone does not show that this server runs.
+	bound := fmt.Sprintf(`msg="Server is starting" addr=127.0.0.1:%d`, port)
 	// A server that accepts the connection and does not answer must not hold
 	// the poll past its deadline.
 	client := &http.Client{Timeout: 5 * time.Second}
@@ -145,13 +149,13 @@ func (p *project) startServer() {
 		resp, err := client.Do(req)
 		if err == nil {
 			_ = resp.Body.Close()
-			if resp.StatusCode == http.StatusOK {
+			if resp.StatusCode == http.StatusOK && strings.Contains(proc.Output(), bound) {
 				return
 			}
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
-	require.FailNow(p.t, "the server did not answer", "%s", proc.Output())
+	require.FailNow(p.t, "the server did not answer, or did not bind the port", "%s", proc.Output())
 }
 
 // get sends a GET request and returns the status code and the body.
