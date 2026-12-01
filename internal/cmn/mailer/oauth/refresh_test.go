@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/mailer/oauthconfig"
@@ -81,6 +82,24 @@ func TestTokenClientSurvivesDefaultTransportReset(t *testing.T) {
 	defer mu.Unlock()
 	require.Len(t, addrs, 2)
 	assert.Equal(t, addrs[0], addrs[1])
+}
+
+// A token endpoint's redirect is not followed, so a 307 never resends the
+// form, with the client secret, to the redirect target.
+func TestTokenClientFollowsNoRedirect(t *testing.T) {
+	t.Parallel()
+	var reached atomic.Int32
+	target := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { reached.Add(1) }))
+	t.Cleanup(target.Close)
+	redirecting := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, target.URL, http.StatusTemporaryRedirect)
+	}))
+	t.Cleanup(redirecting.Close)
+	cfg := &clientcredentials.Config{ClientID: "client", ClientSecret: "secret", TokenURL: redirecting.URL}
+
+	_, err := cfg.TokenSource(tokenHTTPContext(context.Background())).Token()
+	require.ErrorContains(t, err, "307")
+	assert.Zero(t, reached.Load())
 }
 
 func TestMicrosoftMailScopes(t *testing.T) {
