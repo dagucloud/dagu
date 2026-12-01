@@ -41,8 +41,9 @@ Implemented so far:
   for `mcp.call`, in a local run and on a worker, with its
   [Run Records](#run-records), shown on the run page. The
   `confirmation_required` error names Try it on the connection's page,
-  `dagu connection call`, the provider admin's confirmation rules, and
-  `http.request` with a token from a `provider: connection` secret.
+  `dagu connection call`, asking the provider's admin to change the
+  confirmation rules, and `http.request` with a token from a
+  `provider: connection` secret.
 - Try it in the [REST API](#rest-api) and the [CLI](#cli):
   `POST .../tools/{tool}/call` and `POST .../calls/{id}/confirmation`,
   with their [Permissions](#permissions) and [Audit](#audit), and
@@ -1430,7 +1431,7 @@ dagu connection apps remove APP
   `--no-browser` they only print it. In paste mode they ask for the pasted
   redirect URL. They wait for the session and ask the user to confirm the
   account. Before consent they print the redirect URI to register and the
-  client ID that a Workspace admin may have to trust.
+  client ID, and for Google, where a Workspace admin trusts the client.
 - `reconnect` names the connection's account as the expected account, so
   a session of the same account is confirmed without asking, as
   [Confirmation](#confirmation) states.
