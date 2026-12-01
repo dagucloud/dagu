@@ -606,8 +606,15 @@ func (l *ConfigLoader) loadCoreConfig(cfg *Config, def Definition) error {
 		SkipExamples:           l.v.GetBool("skip_examples"),
 		EnvPassthrough:         envPassthrough,
 		EnvPassthroughPrefixes: envPassthroughPrefixes,
+		LoginShellPath:         strings.TrimSpace(def.LoginShellPath),
 		BaseEnv:                baseEnv,
 		Peer:                   l.loadPeerConfig(def.Peer),
+	}
+	if cfg.Core.LoginShellPath == "" {
+		cfg.Core.LoginShellPath = LoginShellPathAuto
+	}
+	if !slices.Contains(LoginShellPathModes, cfg.Core.LoginShellPath) {
+		return fmt.Errorf("login_shell_path must be one of %s, got %q", strings.Join(LoginShellPathModes, ", "), cfg.Core.LoginShellPath)
 	}
 	cfg.OpenCode = OpenCodeConfig{
 		Executable:     strings.TrimSpace(l.v.GetString("opencode.executable")),
@@ -2649,6 +2656,7 @@ var envBindings = []envBinding{
 	{key: "dag_discovery.skip_directories", env: "DAG_DISCOVERY_SKIP_DIRECTORIES"},
 	{key: "env_passthrough", env: "ENV_PASSTHROUGH"},
 	{key: "env_passthrough_prefixes", env: "ENV_PASSTHROUGH_PREFIXES"},
+	{key: "login_shell_path", env: "LOGIN_SHELL_PATH"},
 	{key: "opencode.executable", env: "OPENCODE_EXECUTABLE"},
 	{key: "opencode.env_passthrough", env: "OPENCODE_ENV_PASSTHROUGH"},
 	{key: "browser.sandbox", env: "BROWSER_SANDBOX"},

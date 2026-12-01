@@ -117,6 +117,21 @@ func TestWorkerCheckWithoutCoordinators(t *testing.T) {
 	})
 }
 
+// dagu worker --check launches no runs, so it starts no login shell, also
+// when login_shell_path asks for the login shell PATH.
+func TestWorkerCheckStartsNoLoginShell(t *testing.T) {
+	marker := filepath.Join(t.TempDir(), "shell-started")
+	shell := filepath.Join(t.TempDir(), "shell")
+	require.NoError(t, os.WriteFile(shell, []byte("#!/bin/sh\ntouch "+marker+"\n"), 0o700))
+	t.Setenv("SHELL", shell)
+	t.Setenv("DAGU_LOGIN_SHELL_PATH", "always")
+
+	_, err := runWorkerCheck(t)
+
+	require.EqualError(t, err, "worker.coordinators is required")
+	require.NoFileExists(t, marker)
+}
+
 func runWorkerCheck(t *testing.T, args ...string) (string, error) {
 	t.Helper()
 	return runWorkerCheckIn(t, checkHome(t), args...)
