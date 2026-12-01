@@ -58,6 +58,19 @@ func (c *Context) inLibrary() bool {
 	return c.projectStores != nil && c.projectStores.InLibrary()
 }
 
+// libraryDAGFile reports whether the DAG file at path is a library DAG of
+// the addressed project. It is false while projects are off.
+func (c *Context) libraryDAGFile(path string) (bool, error) {
+	if !c.Config.ProjectsEnabled || c.projectStores == nil {
+		return false, nil
+	}
+	stores, err := c.projectStores.RunStores(c, path)
+	if err != nil {
+		return false, err
+	}
+	return stores.InLibrary(), nil
+}
+
 // dispatchProject returns the scope in which the coordinator records the
 // runs the command sends to workers: those of the addressed project's own
 // DAGs, or of its library DAGs. It is the zero scope while projects are off.

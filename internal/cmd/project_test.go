@@ -550,7 +550,9 @@ func TestRmDefinitionWithActiveDistributedRun(t *testing.T) {
 		}))
 	}
 
-	for _, arg := range []string{"forecast", shared} {
+	// A bare name finds the library file too, through the repository's
+	// library fallback.
+	for _, arg := range []string{"forecast", shared, "shared"} {
 		_, _, err := h.runDagu(t, []*cobra.Command{Rm()}, "rm", "-d", "-f", "--project", "weather", arg)
 		assert.ErrorContains(t, err, "active distributed run", arg)
 	}
