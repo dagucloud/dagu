@@ -158,6 +158,22 @@ func TestOAuth2ClientCredentials(t *testing.T) {
 	requests := server.Requests()
 	assert.Equal(t, "read write", requests[len(requests)-1].Scope)
 
+	// The token acts as the app, so only an admin points it elsewhere.
+	for _, body := range []*apigen.UpdateConnectionRequest{
+		{Scopes: &[]string{"read"}},
+		{BoundHosts: &[]string{"evil.example.com"}},
+	} {
+		resp, err := f.api.UpdateConnection(manager, apigen.UpdateConnectionRequestObject{
+			Name: "work", Params: apigen.UpdateConnectionParams{Workspace: new("ops")}, Body: body,
+		})
+		requireStatus(t, http.StatusForbidden, expectResponse[apigen.UpdateConnection200JSONResponse](resp, err))
+	}
+	stored, err := f.store.Get(t.Context(), connection.Key{Workspace: "ops", Name: "work"})
+	require.NoError(t, err)
+	assert.Equal(t, []string{"read", "write"}, stored.Scopes)
+	assert.Equal(t, []string{"api.example.com"}, stored.BoundHosts)
+	assert.Equal(t, int64(4), f.storedState(t, "work").Generation)
+
 	// A scope outside RFC 6749's characters, such as one with a zero-width
 	// space pasted after it, is refused.
 	_, err = create(admin, "pasted", func(b *apigen.CreateConnectionRequest) { b.Scopes = &[]string{"read\u200b"} })
