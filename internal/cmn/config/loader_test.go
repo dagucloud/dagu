@@ -254,6 +254,7 @@ func TestLoad_Env(t *testing.T) {
 			SkipExamples:           false,
 			EnvPassthrough:         []string{},
 			EnvPassthroughPrefixes: []string{},
+			LoginShellPath:         LoginShellPathAuto,
 			Peer: Peer{
 				Insecure:        true, // Default is true
 				InsecureUnset:   true,
@@ -989,6 +990,21 @@ func TestLoad_BrowserWriteGate(t *testing.T) {
 	require.ErrorContains(t, testLoadWithError(t), `browser.write_gate must be one of off, record, ask, rehearse, got "loose"`)
 }
 
+func TestLoad_LoginShellPath(t *testing.T) {
+	t.Setenv("DAGU_LOGIN_SHELL_PATH", "")
+	require.Equal(t, LoginShellPathAuto, testLoad(t).Core.LoginShellPath)
+
+	configFile := filepath.Join(t.TempDir(), "config.yaml")
+	require.NoError(t, os.WriteFile(configFile, []byte("login_shell_path: never\n"), 0o600))
+	require.Equal(t, LoginShellPathNever, testLoad(t, WithConfigFile(configFile)).Core.LoginShellPath)
+
+	t.Setenv("DAGU_LOGIN_SHELL_PATH", "always")
+	require.Equal(t, LoginShellPathAlways, testLoad(t, WithConfigFile(configFile)).Core.LoginShellPath)
+
+	t.Setenv("DAGU_LOGIN_SHELL_PATH", "sometimes")
+	require.ErrorContains(t, testLoadWithError(t), `login_shell_path must be one of auto, always, never, got "sometimes"`)
+}
+
 func TestLoad_BrowserClientCertificates(t *testing.T) {
 	dir := t.TempDir()
 	configFile := filepath.Join(dir, "config.yaml")
@@ -1188,6 +1204,7 @@ scheduler:
 			SkipExamples:           true,
 			EnvPassthrough:         []string{},
 			EnvPassthroughPrefixes: []string{},
+			LoginShellPath:         LoginShellPathAuto,
 			Peer: Peer{
 				CertFile:        "/path/to/peer-cert.pem",
 				KeyFile:         "/path/to/peer-key.pem",

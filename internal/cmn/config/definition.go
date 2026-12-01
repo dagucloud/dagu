@@ -29,6 +29,7 @@ type Definition struct {
 	TZ                     string       `mapstructure:"tz"`
 	EnvPassthrough         []string     `mapstructure:"env_passthrough"`
 	EnvPassthroughPrefixes []string     `mapstructure:"env_passthrough_prefixes"`
+	LoginShellPath         string       `mapstructure:"login_shell_path"`
 	OpenCode               *OpenCodeDef `mapstructure:"opencode"`
 	Browser                *BrowserDef  `mapstructure:"browser"`
 
