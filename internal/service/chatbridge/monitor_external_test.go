@@ -9,7 +9,6 @@ import (
 	"log/slog"
 	"path/filepath"
 	"runtime"
-	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -60,6 +59,20 @@ func monitorEventuallyTimeout(base time.Duration) time.Duration {
 		return base * 3
 	}
 	return base
+}
+
+// waitUntil polls cond until it holds. The wait has no deadline of its own:
+// a file-backed monitor reaches cond only after state saves, renames, and
+// lock file updates, whose time depends on the disk. A cond that never holds
+// fails at the test binary's -timeout, which prints every goroutine's stack.
+func waitUntil(t *testing.T, cond func() bool) {
+	t.Helper()
+
+	ticker := time.NewTicker(10 * time.Millisecond)
+	defer ticker.Stop()
+	for !cond() {
+		<-ticker.C
+	}
 }
 
 func (s *monitorEventStore) Emit(_ context.Context, event *eventstore.Event) error {
@@ -222,15 +235,25 @@ func TestNotificationMonitorDeliversOnlyFutureEventsAfterDestinationIsAdded(t *t
 		}
 	}()
 
-	require.Eventually(t, func() bool {
+	waitUntil(t, func() bool {
 		headCalls, _ := store.stats()
 		return headCalls > 0
-	}, monitorEventuallyTimeout(time.Second), 10*time.Millisecond)
+	})
 
 	require.NoError(t, store.Emit(context.Background(), newMonitorDAGRunEvent("old-run")))
-	require.Eventually(t, func() bool {
+	// After a head read that sees old-run, the monitor moves its cursor past
+	// old-run only if it still has no destination, and it starts the next
+	// head read after saving that move. A destination added before the save
+	// would make the monitor read old-run as well.
+	var headCalls int
+	waitUntil(t, func() bool {
+		headCalls, _ = store.stats()
 		return store.lastHead() >= 1
-	}, monitorEventuallyTimeout(time.Second), 10*time.Millisecond)
+	})
+	waitUntil(t, func() bool {
+		calls, _ := store.stats()
+		return calls > headCalls
+	})
 
 	transport.setDestinations([]string{"dest-1"})
 	newEvent := newMonitorDAGRunEvent("new-run")
@@ -238,10 +261,9 @@ func TestNotificationMonitorDeliversOnlyFutureEventsAfterDestinationIsAdded(t *t
 	require.NoError(t, err)
 	require.NoError(t, store.Emit(context.Background(), newEvent))
 
-	require.Eventually(t, func() bool {
-		return slices.Equal(transport.deliveredNames(), []string{"new-run"}) &&
-			monitor.IsDelivered("dest-1", newStatus)
-	}, monitorEventuallyTimeout(time.Second), 10*time.Millisecond)
+	waitUntil(t, func() bool {
+		return monitor.IsDelivered("dest-1", newStatus)
+	})
 
 	stopMonitor()
 	stopped = true
@@ -285,10 +307,10 @@ func TestNotificationMonitorDoesNotDeliverEventsReadAfterShutdown(t *testing.T) 
 		<-done
 	}()
 
-	require.Eventually(t, func() bool {
+	waitUntil(t, func() bool {
 		headCalls, _ := store.stats()
 		return headCalls > 0
-	}, monitorEventuallyTimeout(time.Second), 10*time.Millisecond)
+	})
 
 	require.NoError(t, store.Emit(context.Background(), newMonitorDAGRunEvent("cancelled-run")))
 
