@@ -183,7 +183,10 @@ func TestACPRun(t *testing.T) {
 			}
 			dag := &ir.DAG{Harnesses: ir.HarnessDefinitions{"test": {Protocol: "acp", Binary: binary, PrefixArgs: []string{"-test.run=^TestACPAgent$", "--", "--acp-test-agent", tc.mode}}}}
 			ctx := newHarnessTestContext(t, dag, step)
-			ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+			// Only a guard: a wait or blocked run ends when its prompt
+			// arrives, and the agent process can start slowly on a busy
+			// runner.
+			ctx, cancel := context.WithTimeout(ctx, time.Minute)
 			defer cancel()
 			exec, err := newHarness(ctx, step)
 			require.NoError(t, err)
