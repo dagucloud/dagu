@@ -114,6 +114,7 @@ type QueueProcessor struct {
 	isPaused               IsPausedFunc
 	queues                 sync.Map // map[string]*queue
 	wakeUpCh               chan struct{}
+	runEndCh               chan struct{} // wakes a pass the minimum interval does not hold back
 	dispatchHandoffs       chan struct{}
 	quit                   chan struct{}
 	wg                     sync.WaitGroup
@@ -329,6 +330,7 @@ func NewQueueProcessor(
 		procRepository:   procRepository,
 		dagExecutor:      dagExecutor,
 		wakeUpCh:         make(chan struct{}, 1),
+		runEndCh:         make(chan struct{}, 1),
 		dispatchHandoffs: make(chan struct{}, maxConcurrentDispatchHandoffs),
 		quit:             make(chan struct{}),
 		// Seed prevTime in the past so Start()'s initial wake-up is not
@@ -396,25 +398,32 @@ func (p *QueueProcessor) Stop() {
 
 func (p *QueueProcessor) loop(ctx context.Context) {
 	for {
+		runEnded := false
 		select {
 		case <-ctx.Done():
 			return
 		case <-p.quit:
 			return
 		case <-p.wakeUpCh:
+		case <-p.runEndCh:
+			runEnded = true
 		case <-time.After(p.fallbackInterval):
 			// wake up the queue processor on interval in case event is missed
 		}
 
-		// Prevent too frequent execution
-		select {
-		case <-ctx.Done():
-			return
-		case <-p.quit:
-			return
-		case <-time.After(time.Until(p.prevTime.Add(queueProcessMinInterval))):
-			p.prevTime = time.Now()
+		// Prevent too frequent execution. A run's end frees a slot of its
+		// queue, so the pass it wakes is not held back.
+		if !runEnded {
+			select {
+			case <-ctx.Done():
+				return
+			case <-p.quit:
+				return
+			case <-p.runEndCh:
+			case <-time.After(time.Until(p.prevTime.Add(queueProcessMinInterval))):
+			}
 		}
+		p.prevTime = time.Now()
 
 		// Now process each queue
 		queueList, err := p.queueStore.QueueList(ctx)
@@ -511,6 +520,7 @@ func (p *QueueProcessor) newQueueDispatcher() *queueDispatcher {
 		leaseStaleThreshold:    p.leaseStaleThreshold,
 		isClosed:               p.isClosed,
 		wakeUp:                 p.wakeUp,
+		runEnded:               p.runEnded,
 		acquireDispatchHandoff: p.acquireDispatchHandoff,
 	})
 }
@@ -748,6 +758,14 @@ func currentStatusString(status *ir.DAGRunStatus) string {
 func (p *QueueProcessor) wakeUp() {
 	select {
 	case p.wakeUpCh <- struct{}{}:
+	default:
+	}
+}
+
+// runEnded wakes a pass at once after a run this processor started ends.
+func (p *QueueProcessor) runEnded() {
+	select {
+	case p.runEndCh <- struct{}{}:
 	default:
 	}
 }
