@@ -366,9 +366,26 @@ type Core struct {
 	SkipExamples           bool   // Skip auto-creation of example DAGs and default base config
 	EnvPassthrough         []string
 	EnvPassthroughPrefixes []string
-	Peer                   Peer
-	BaseEnv                BaseEnv
+	// LoginShellPath is when the commands that launch runs take the PATH of
+	// the user's login shell, one of LoginShellPathModes.
+	LoginShellPath string
+	Peer           Peer
+	BaseEnv        BaseEnv
 }
+
+// Values of login_shell_path.
+const (
+	// LoginShellPathAuto takes the login shell PATH when a service manager
+	// started the process.
+	LoginShellPathAuto = "auto"
+	// LoginShellPathAlways always takes the login shell PATH.
+	LoginShellPathAlways = "always"
+	// LoginShellPathNever keeps the PATH of the process.
+	LoginShellPathNever = "never"
+)
+
+// LoginShellPathModes are the values login_shell_path takes.
+var LoginShellPathModes = []string{LoginShellPathAuto, LoginShellPathAlways, LoginShellPathNever}
 
 // Server contains the API server configuration.
 type Server struct {

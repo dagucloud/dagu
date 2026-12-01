@@ -169,7 +169,7 @@ func TestCrossOriginCard(t *testing.T) {
 func TestDroppedResponse(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
-	f.rpc = func(w http.ResponseWriter, _ *http.Request, method string, params obj) bool {
+	f.rpc = func(w http.ResponseWriter, _ *http.Request, _ string, params obj) bool {
 		f.sends.Add(1)
 		f.mu.Lock()
 		f.sentParams = append(f.sentParams, params)

@@ -14,6 +14,7 @@ import (
 
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/runtime/executor"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	sqlexec "github.com/dagucloud/dagu/v2/internal/runtime/builtin/sql"
@@ -84,7 +85,7 @@ func TestRace_ConnectionManagerConcurrent(t *testing.T) {
 
 	cm, err := sqlexec.NewConnectionManager(ctx, driver, cfg)
 	require.NoError(t, err)
-	defer cm.Close()
+	defer closeManager(t, cm)
 
 	numGoroutines := 20
 	var wg sync.WaitGroup
@@ -94,7 +95,7 @@ func TestRace_ConnectionManagerConcurrent(t *testing.T) {
 		wg.Go(func() {
 
 			cm.Acquire()
-			defer cm.Release()
+			defer func() { assert.NoError(t, cm.Release()) }()
 
 			// Concurrent DB access
 			_, err := cm.DB().ExecContext(ctx, "SELECT 1")
@@ -109,7 +110,7 @@ func TestRace_ConnectionManagerConcurrent(t *testing.T) {
 }
 
 // TestRace_DriverRegistryConcurrent tests concurrent access to the driver registry.
-func TestRace_DriverRegistryConcurrent(t *testing.T) {
+func TestRace_DriverRegistryConcurrent(_ *testing.T) {
 	numGoroutines := 50
 	var wg sync.WaitGroup
 
@@ -145,7 +146,7 @@ func TestRace_TransactionConcurrent(t *testing.T) {
 
 	cm, err := sqlexec.NewConnectionManager(ctx, driver, cfg)
 	require.NoError(t, err)
-	defer cm.Close()
+	defer closeManager(t, cm)
 
 	db := cm.DB()
 
@@ -188,7 +189,7 @@ func TestRace_TransactionConcurrent(t *testing.T) {
 }
 
 // TestRace_ResultWriter tests concurrent result writer operations.
-func TestRace_ResultWriter(t *testing.T) {
+func TestRace_ResultWriter(_ *testing.T) {
 	numGoroutines := 10
 	var wg sync.WaitGroup
 
@@ -212,7 +213,7 @@ func TestRace_ResultWriter(t *testing.T) {
 }
 
 // TestRace_ParamConversion tests concurrent parameter conversion.
-func TestRace_ParamConversion(t *testing.T) {
+func TestRace_ParamConversion(_ *testing.T) {
 	numGoroutines := 20
 	var wg sync.WaitGroup
 
@@ -246,7 +247,7 @@ func TestRace_ParamConversion(t *testing.T) {
 }
 
 // TestRace_ConfigParsing tests concurrent config parsing.
-func TestRace_ConfigParsing(t *testing.T) {
+func TestRace_ConfigParsing(_ *testing.T) {
 	ctx := context.Background()
 	numGoroutines := 20
 	var wg sync.WaitGroup

@@ -326,7 +326,7 @@ func (e *fakeEngine) load(url string) {
 
 // errFakeSessionLost is how the browser runtime reports an operation whose
 // page session was detached.
-var errFakeSessionLost = fmt.Errorf("%w: Failed to perform act: -32001 Session with given id not found.", errPageSessionLost)
+var errFakeSessionLost = fmt.Errorf("%w: Failed to perform act: -32001 Session with given id not found", errPageSessionLost)
 
 // errFakeContextLost is how the browser runtime reports an operation whose
 // script context a new document replaced.

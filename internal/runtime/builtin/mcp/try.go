@@ -41,8 +41,11 @@ type ToolCall struct {
 // Run makes the call as an mcp.call step with connection and server makes
 // it, and returns what such a step writes to its output: the tool's result,
 // or an object whose error names its kind. Tokens are redacted from it.
-func (t ToolCall) Run(ctx context.Context) json.RawMessage {
+// Run returns once the output is ready, without waiting for the session to
+// close, and closed is closed once the session has closed.
+func (t ToolCall) Run(ctx context.Context) (output json.RawMessage, closed <-chan struct{}) {
 	var out bytes.Buffer
+	done := make(chan struct{})
 	c := &caller{
 		stdout: &out,
 		stderr: io.Discard,
@@ -55,9 +58,10 @@ func (t ToolCall) Run(ctx context.Context) json.RawMessage {
 		conns:            oneConnection{Source: t.Source, conn: t.Connection},
 		answer:           t.Answer,
 		maxResponseBytes: t.MaxResponseBytes,
+		closed:           done,
 	}
 	_ = c.Run(ctx)
-	return out.Bytes()
+	return out.Bytes(), done
 }
 
 // oneConnection hands out one connection, whatever the name asked for.

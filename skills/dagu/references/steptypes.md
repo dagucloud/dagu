@@ -59,7 +59,7 @@ steps:
 
 - Use string-form `output: VAR_NAME` only for small stdout values. Large reports, JSON dumps, Markdown summaries, and logs belong in `stdout.artifact` / `stderr.artifact`.
 
-Connections are experimental and off by default: they need `experimental_connections: true` in the Dagu configuration. While they are off, a run that declares a connection fails before its first step. A script or CLI that takes a bearer token can get a connection's access token (an OAuth sign-in such as a Google Workspace account) from the `connection` secret provider:
+Connections are experimental and off by default: they need `experimental_connections: true` in the Dagu configuration. While they are off, a run that declares a connection fails before its first step. A script or CLI that takes a bearer token can get a connection's access token (an OAuth sign-in such as a Google Workspace account, or an `oauth2` connection to any OAuth 2.0 server, including one with the `client_credentials` grant) from the `connection` secret provider:
 
 ```yaml
 labels:
@@ -75,7 +75,7 @@ steps:
 ```
 
 - It works only when an admin has set `allow_token_export` on the connection; otherwise the run fails before its first step, naming the connection. Prefer a connection-aware step such as `mcp.call`, which needs no export.
-- `key` is a literal connection name in the DAG's workspace, and the run checks it before its first step. `options.service`, the only option, must name one of the connection's services.
+- `key` is a literal connection name in the DAG's workspace, and the run checks it before its first step. `options.service`, the only option, must name one of the connection's services; an `oauth2` connection has none, so leave it out.
 - The token is fetched once, at run start, and stays valid for at least 50 minutes, or half the provider's token lifetime when that is shorter. A longer step should use a connection-aware step.
 - The value is masked in logs and run status like any secret, but the script can still send or print it, so pass it only to the provider's own hosts.
 
@@ -680,7 +680,7 @@ steps:
       arguments: { query: "is:unread newer_than:1d" }
 ```
 
-Through a connection, an `auth` error carries `connection`, and `detail: reconnect_required` when the connection needs reconnecting or `detail: insufficient_scope` with the missing `scope`. A server that asks to confirm the action fails the call with `confirmation_required`; approve it once with `dagu connection call` (experimental, like connections: it needs `experimental_connections: true`) and save the approval where the provider's form offers that, ask the Workspace admin to change the confirmation rules, or call the provider's API with `http.request` and a token from a `provider: connection` secret.
+Through a connection, an `auth` error carries `connection`, and `detail: reconnect_required` when the connection needs reconnecting or `detail: insufficient_scope` with the missing `scope`. A server that asks to confirm the action fails the call with `confirmation_required`; approve it once with Try it on the connection's page or with `dagu connection call` (experimental, like connections: they need `experimental_connections: true`), which call the tool anew and do not resume the step, so check that call's result before retrying the run, and save the approval where the provider's form offers that, ask the Workspace admin to change the confirmation rules, or call the provider's API with `http.request` and a token from a `provider: connection` secret.
 
 `with` fields: `url`, `tool`, `connection`, `server`, `arguments` (object, or a `${...}` reference to a JSON object), `headers`, `include_raw`, `save_binary`.
 

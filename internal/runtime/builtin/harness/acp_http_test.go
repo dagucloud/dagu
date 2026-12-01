@@ -26,8 +26,16 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+// acpHTTPPeer is a fake ACP HTTP agent and the requests it has seen.
+type acpHTTPPeer struct {
+	server    *httptest.Server
+	prompted  <-chan struct{}
+	cancelled <-chan struct{}
+	deleted   *atomic.Int32
+}
+
 // newACPHTTPPeer checks ACP connection/session headers and independent SSE routing.
-func newACPHTTPPeer(t *testing.T, mode string) (*httptest.Server, <-chan struct{}, <-chan struct{}, *atomic.Int32) {
+func newACPHTTPPeer(t *testing.T, mode string) acpHTTPPeer {
 	t.Helper()
 	connection, session := make(chan any, 10), make(chan any, 10)
 	promptIDs := make(chan any, 1)
@@ -139,7 +147,7 @@ func newACPHTTPPeer(t *testing.T, mode string) (*httptest.Server, <-chan struct{
 		}
 	}))
 	t.Cleanup(server.Close)
-	return server, prompted, cancelled, deleted
+	return acpHTTPPeer{server: server, prompted: prompted, cancelled: cancelled, deleted: deleted}
 }
 
 // TestACPHTTP checks real POST/SSE/DELETE exchanges, cookies, and permission callbacks.
@@ -150,8 +158,8 @@ func TestACPHTTP(t *testing.T) {
 			if mode == "denied" {
 				peerMode = "permission"
 			}
-			server, _, _, deleted := newACPHTTPPeer(t, peerMode)
-			def := &ir.HarnessDefinition{Protocol: "acp", Transport: "http", URL: server.URL, Cwd: "/remote/workspace", Headers: map[string]string{"Authorization": "Bearer ${ACP_TOKEN}"}}
+			peer := newACPHTTPPeer(t, peerMode)
+			def := &ir.HarnessDefinition{Protocol: "acp", Transport: "http", URL: peer.server.URL, Cwd: "/remote/workspace", Headers: map[string]string{"Authorization": "Bearer ${ACP_TOKEN}"}}
 			step := ir.Step{ExecutorConfig: ir.ExecutorConfig{Config: map[string]any{"provider": "remote", "acp_permission": "allow"}}, Commands: []ir.CommandEntry{{Command: "hello"}}}
 			if mode == "denied" {
 				step.ExecutorConfig.Config["acp_permission"] = "deny"
@@ -177,11 +185,11 @@ func TestACPHTTP(t *testing.T) {
 			if mode == "drop" || mode == "denied" {
 				require.Error(t, err)
 				require.Empty(t, out.String())
-				require.EqualValues(t, 1, deleted.Load())
+				require.EqualValues(t, 1, peer.deleted.Load())
 				return
 			}
 			require.NoError(t, err)
-			require.EqualValues(t, 1, deleted.Load())
+			require.EqualValues(t, 1, peer.deleted.Load())
 			if mode == "echo" {
 				require.Equal(t, "http:hello", out.String())
 			}
@@ -191,8 +199,8 @@ func TestACPHTTP(t *testing.T) {
 
 // TestACPHTTPStop checks cancellation routing, DELETE cleanup, and bounded shutdown.
 func TestACPHTTPStop(t *testing.T) {
-	server, prompted, cancelled, deleted := newACPHTTPPeer(t, "wait")
-	def := &ir.HarnessDefinition{Protocol: "acp", Transport: "http", URL: server.URL, Cwd: "/remote/workspace", Headers: map[string]string{"Authorization": "Bearer test-token"}}
+	peer := newACPHTTPPeer(t, "wait")
+	def := &ir.HarnessDefinition{Protocol: "acp", Transport: "http", URL: peer.server.URL, Cwd: "/remote/workspace", Headers: map[string]string{"Authorization": "Bearer test-token"}}
 	step := ir.Step{ExecutorConfig: ir.ExecutorConfig{Config: map[string]any{"provider": "remote"}}, Commands: []ir.CommandEntry{{Command: "hello"}}}
 	ctx := newHarnessTestContext(t, &ir.DAG{Harnesses: ir.HarnessDefinitions{"remote": def}}, step)
 	exec, err := newHarness(ctx, step)
@@ -200,7 +208,7 @@ func TestACPHTTPStop(t *testing.T) {
 	done := make(chan error, 1)
 	go func() { done <- exec.Run(ctx) }()
 	select {
-	case <-prompted:
+	case <-peer.prompted:
 	case <-time.After(5 * time.Second):
 		t.Fatal("HTTP agent did not receive prompt")
 	}
@@ -212,11 +220,11 @@ func TestACPHTTPStop(t *testing.T) {
 		t.Fatal("HTTP agent did not stop")
 	}
 	select {
-	case <-cancelled:
+	case <-peer.cancelled:
 	case <-time.After(time.Second):
 		t.Fatal("HTTP agent did not receive cancellation")
 	}
-	require.EqualValues(t, 1, deleted.Load())
+	require.EqualValues(t, 1, peer.deleted.Load())
 }
 
 // TestACPWSS verifies a full executor turn over TLS using an explicit private CA.
@@ -237,10 +245,10 @@ func TestACPWSS(t *testing.T) {
 
 // TestACPHTTPS verifies TLS verification and HTTP/2 multiplexing of scoped SSE streams.
 func TestACPHTTPS(t *testing.T) {
-	peer, _, _, deleted := newACPHTTPPeer(t, "echo")
+	peer := newACPHTTPPeer(t, "echo")
 	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		assert.Equal(t, 2, r.ProtoMajor)
-		peer.Config.Handler.ServeHTTP(w, r)
+		peer.server.Config.Handler.ServeHTTP(w, r)
 	}))
 	server.EnableHTTP2 = true
 	var connections atomic.Int32
@@ -265,7 +273,7 @@ func TestACPHTTPS(t *testing.T) {
 	exec.SetStdout(&out)
 	require.NoError(t, exec.Run(ctx))
 	require.Equal(t, "http:hello", out.String())
-	require.EqualValues(t, 1, deleted.Load())
+	require.EqualValues(t, 1, peer.deleted.Load())
 	require.Eventually(t, func() bool { return connections.Load() == 0 }, time.Second, 10*time.Millisecond, "private CA transport left an idle connection open")
 }
 
@@ -294,6 +302,8 @@ func TestACPRemoteClientReleaseClosesBusyConnections(t *testing.T) {
 			open.Add(1)
 		case http.StateClosed, http.StateHijacked:
 			open.Add(-1)
+		case http.StateActive, http.StateIdle:
+			// An open connection changing state is already counted.
 		}
 	}
 	server.StartTLS()
@@ -327,6 +337,9 @@ func TestACPRemoteClientReleaseClosesBusyConnections(t *testing.T) {
 	}
 	require.Eventually(t, func() bool { return open.Load() == 0 }, 5*time.Second, 10*time.Millisecond)
 
-	_, err = client.Get(server.URL)
+	response, err := client.Get(server.URL)
+	if err == nil {
+		_ = response.Body.Close()
+	}
 	require.Error(t, err, "a released client dials nothing new")
 }

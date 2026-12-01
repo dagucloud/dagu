@@ -136,7 +136,7 @@ func TestValidateStep(t *testing.T) {
 		{
 			name: "wildcard inside allowed domain",
 			with: `{"browser":{"allowed_domains":["shop.*.example.com"]},"do":[{"act":"a"}]}`,
-			want: `may use * only as a leading *.`,
+			want: `may use * only in a leading "*."`,
 		},
 		{
 			name: "allowed domain with a scheme",

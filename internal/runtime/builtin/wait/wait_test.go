@@ -855,7 +855,7 @@ func TestRequestErrorClearsNestedLocalAddress(t *testing.T) {
 func TestHTTPClientSideErrorNotBlamedOnServer(t *testing.T) {
 	t.Parallel()
 
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {}))
+	server := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
 	defer server.Close()
 
 	stderr := runHTTPUntilLogged(t, newHTTPWait(t, map[string]any{

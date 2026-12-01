@@ -281,6 +281,7 @@ var remoteNodeOperationAccess = map[string]remoteNodeAccess{
 	"CompleteConnectionAuthorization": remoteNodeAccessDenied,
 	"ConfirmConnectionAuthorization":  remoteNodeAccessDenied,
 	"TestConnection":                  remoteNodeAccessDenied,
+	"FetchConnectionToken":            remoteNodeAccessDenied,
 	"ListConnectionTools":             remoteNodeAccessDenied,
 	"GetConnectionAttention":          remoteNodeAccessDenied,
 	"CallConnectionTool":              remoteNodeAccessDenied,

@@ -288,7 +288,7 @@ steps:
 
 - Use string-form `output: VAR_NAME` only for small stdout values. Large reports, JSON dumps, Markdown summaries, and logs belong in `stdout.artifact` / `stderr.artifact`.
 
-Connections are experimental and off by default: they need `experimental_connections: true` in the Dagu configuration. While they are off, a run that declares a connection fails before its first step. A script or CLI that takes a bearer token can get a connection's access token (an OAuth sign-in such as a Google Workspace account) from the `connection` secret provider:
+Connections are experimental and off by default: they need `experimental_connections: true` in the Dagu configuration. While they are off, a run that declares a connection fails before its first step. A script or CLI that takes a bearer token can get a connection's access token (an OAuth sign-in such as a Google Workspace account, or an `oauth2` connection to any OAuth 2.0 server, including one with the `client_credentials` grant) from the `connection` secret provider:
 
 ```yaml
 labels:
@@ -304,7 +304,7 @@ steps:
 ```
 
 - It works only when an admin has set `allow_token_export` on the connection; otherwise the run fails before its first step, naming the connection. Prefer a connection-aware step such as `mcp.call`, which needs no export.
-- `key` is a literal connection name in the DAG's workspace, and the run checks it before its first step. `options.service`, the only option, must name one of the connection's services.
+- `key` is a literal connection name in the DAG's workspace, and the run checks it before its first step. `options.service`, the only option, must name one of the connection's services; an `oauth2` connection has none, so leave it out.
 - The token is fetched once, at run start, and stays valid for at least 50 minutes, or half the provider's token lifetime when that is shorter. A longer step should use a connection-aware step.
 - The value is masked in logs and run status like any secret, but the script can still send or print it, so pass it only to the provider's own hosts.
 
@@ -909,7 +909,7 @@ steps:
       arguments: { query: "is:unread newer_than:1d" }
 ```
 
-Through a connection, an `auth` error carries `connection`, and `detail: reconnect_required` when the connection needs reconnecting or `detail: insufficient_scope` with the missing `scope`. A server that asks to confirm the action fails the call with `confirmation_required`; approve it once with `dagu connection call` (experimental, like connections: it needs `experimental_connections: true`) and save the approval where the provider's form offers that, ask the Workspace admin to change the confirmation rules, or call the provider's API with `http.request` and a token from a `provider: connection` secret.
+Through a connection, an `auth` error carries `connection`, and `detail: reconnect_required` when the connection needs reconnecting or `detail: insufficient_scope` with the missing `scope`. A server that asks to confirm the action fails the call with `confirmation_required`; approve it once with Try it on the connection's page or with `dagu connection call` (experimental, like connections: they need `experimental_connections: true`), which call the tool anew and do not resume the step, so check that call's result before retrying the run, and save the approval where the provider's form offers that, ask the Workspace admin to change the confirmation rules, or call the provider's API with `http.request` and a token from a `provider: connection` secret.
 
 `with` fields: `url`, `tool`, `connection`, `server`, `arguments` (object, or a `${...}` reference to a JSON object), `headers`, `include_raw`, `save_binary`.
 
@@ -2553,11 +2553,12 @@ dagu nodes export [--inventory <name|id>]
 
 Experimental: the command is hidden, and the server must set `experimental_connections: true`; otherwise every subcommand fails, saying the server does not serve connections.
 
-Add and manage connections: named OAuth sign-ins, such as a Google Workspace account, that a workspace's DAGs name from `mcp.call` (Spec 107). `connections` is an alias. Every subcommand calls the server's REST API: a remote context's server, or, with the local context, the server this host's configuration describes (`localhost` when it binds every address), which must be running; with builtin auth, the local context has no API key, so use a remote context. No command prints a client secret, refresh token, or access token.
+Add and manage connections: named OAuth sign-ins, such as a Google Workspace account or any OAuth 2.0 server, that a workspace's DAGs name from `mcp.call` (Spec 107). `connections` is an alias. Every subcommand calls the server's REST API: a remote context's server, or, with the local context, the server this host's configuration describes (`localhost` when it binds every address), which must be running; with builtin auth, the local context has no API key, so use a remote context. No command prints a client secret, refresh token, or access token.
 
 ```sh
 dagu connection providers
 dagu connection add google [<name>] --services gmail,calendar:write [--agent] [--app <id|name> | --client-file <file>] [--no-browser] [--workspace <name>]
+dagu connection add oauth2 [<name>] --scopes a,b --bound-host <host> [--bound-host <host>] [--grant authorization_code|client_credentials] [--app <id|name> | --token-url <url> [--authorize-url <url>] [--revoke-url <url>] --client-id <id> [--client-secret-stdin] [--client-type web|desktop] [--no-pkce] [--token-auth basic|post]] [--no-browser] [--workspace <name>]
 dagu connection list [--workspace <name>]
 dagu connection show <name> [--workspace <name>]
 dagu connection reconnect <name> [--no-browser] [--workspace <name>]
@@ -2578,8 +2579,9 @@ dagu connection apps remove <id|name>
 - `apps remove` — Removes an app by ID or by name, which must be unique; an app that a connection uses is refused. Needs admin
 
 - `add google` — Creates the connection on an OAuth app and signs in its account. `--app` names an app an admin registered; `--client-file` registers Google's client JSON as a new app named after the connection, which needs admin. Without either, it uses the one Google app whose agent flag matches `--agent`, or asks. `--agent` is for AI agents through `mcp.call`: Google requires a separate client with its agent setting. Without a name or `--services` it asks on a terminal, and fails without one
+- `add oauth2` — Creates a connection to any OAuth 2.0 server. `--scopes` and `--bound-host` are required: Dagu sends the token only over HTTPS to a bound host (`hostname` or `host:port`); a script given an exported token can send it anywhere. `--app` names an `oauth2` app an admin registered; otherwise the endpoint and client flags register one named after the connection, which needs admin. Every URL is HTTPS, or plain HTTP to a loopback address. The client secret comes from the first line of stdin with `--client-secret-stdin`, or is asked for without echo on a terminal; without one the client is public. PKCE (S256) is on unless `--no-pkce`. `--token-auth post` sends the secret in the form for a server that refuses HTTP Basic, the default; set it as the client is registered at the server, since Dagu never tries the other way. The default client type is `web` for `client_credentials`; for `authorization_code` it is `web` when the server has a public URL, else `desktop`. With `authorization_code` it signs in as `add google` does; the account comes from the server's ID token when `--scopes` includes `openid`, and otherwise the connection has no account and the sign-in is confirmed as it is. Add the scope the server needs to return a refresh token, such as `offline_access`. `--grant client_credentials`, which needs admin and an app with a secret, fetches the client's own token at once, and the broker fetches a new one at expiry; such a connection has no account and no refresh token. On a terminal it asks for what is missing
 - Sign-in: a web client uses the mode the server picks, the server callback; a desktop client uses a listener on `127.0.0.1` when a browser opens on this host, else paste mode, where the person pastes the address the browser lands on (read without echo). `--no-browser`, and SSH, print the URL instead of opening it. Before consent it prints the redirect URI to register in the client and the client ID a Workspace admin may have to trust. It then waits, asks to confirm the account, warns about another connection of the workspace on the same account and client, and prints each service with its access and check. Ctrl-C, or a failure, at any point before the confirm cancels the session. The cancel discards the unconfirmed tokens; when it cannot reach the server, the tokens stay until a later sign-in or remove touches the session, and the CLI names the command to run. While the server is unreachable for a moment, the CLI says so once and keeps waiting until the 10-minute session ends. A new connection whose sign-in fails stays `pending`. Hints for the next command keep `--workspace` and `--context`
-- `reconnect` — Signs the account in again; the previous tokens stay live until the confirm. It expects the account the connection holds, so the same account is confirmed without asking, and its services are then tested
+- `reconnect` — Signs the account in again; the previous tokens stay live until the confirm. It expects the account the connection holds, so the same account is confirmed without asking, and its services are then tested. A `client_credentials` connection fetches the client's token again instead
 - `test` — Probes each service with the live token; fails when any service fails
 - `remove` — Removes the connection with its tokens and revokes its refresh token, unless another connection on the server holds the same account and client. Connections on other servers that use the same client, for Google any client of the same Google Cloud project, may lose access. Asks first; without a terminal it needs `--yes`
 - `--workspace` — The workspace that owns the connection; default `global`, the connections of DAGs without a workspace label

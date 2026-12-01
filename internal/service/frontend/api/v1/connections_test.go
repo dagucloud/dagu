@@ -26,6 +26,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/connection"
 	"github.com/dagucloud/dagu/v2/internal/connection/broker"
 	"github.com/dagucloud/dagu/v2/internal/connection/connect"
+	"github.com/dagucloud/dagu/v2/internal/connection/connect/generic"
 	"github.com/dagucloud/dagu/v2/internal/connection/connect/google"
 	"github.com/dagucloud/dagu/v2/internal/connection/toolcatalog"
 	persisfile "github.com/dagucloud/dagu/v2/internal/persis/file"
@@ -332,9 +333,10 @@ func TestCreateOAuthAppFromClientFile(t *testing.T) {
 	requireStatus(t, http.StatusBadRequest, err)
 }
 
-// Apps of oauth2 and mcp are refused, since no request sets the endpoints
-// they need, nor the resource URL of an mcp connection. The schema leaves
-// them out, and the handler refuses them also without request validation.
+// An mcp app is refused, since no request sets what discovery finds nor the
+// resource URL of an mcp connection, and so is an oauth2 app without its
+// endpoints. The schema leaves mcp out, and the handler refuses it also
+// without request validation.
 func TestCreateOAuthAppProviders(t *testing.T) {
 	t.Parallel()
 	f := newConnectionsFixture(t)
@@ -492,8 +494,11 @@ func newConnectionsFixture(t *testing.T, opts ...apiv1.APIOption) *connectionsFi
 		Locks:     stores.ConnectionLocks(),
 		Encryptor: enc,
 		Tokens:    f.tokens,
-		Providers: map[connection.Provider]connect.Provider{connection.ProviderGoogle: f.provider},
-		OnRevoke:  func(ctx context.Context, r connect.Revocation) { f.api.AuditRevocation(ctx, r) },
+		Providers: map[connection.Provider]connect.Provider{
+			connection.ProviderGoogle: f.provider,
+			connection.ProviderOAuth2: generic.New(),
+		},
+		OnRevoke: func(ctx context.Context, r connect.Revocation) { f.api.AuditRevocation(ctx, r) },
 	})
 	require.NoError(t, err)
 	opts = append([]apiv1.APIOption{

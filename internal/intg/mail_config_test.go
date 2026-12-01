@@ -55,10 +55,10 @@ steps:
 		// Note: DAG struct is NOT mutated with env isolation.
 		// Evaluation happens at runtime in the agent.
 		// Success of the run verifies configs were processed correctly.
-		require.NotNil(t, dag.DAG.SMTP)
+		require.NotNil(t, dag.SMTP)
 		// Templates are preserved in DAG struct
-		require.Equal(t, "${SMTP_HOST}", dag.DAG.SMTP.Host)
-		require.Equal(t, "${SMTP_PASSWORD}", dag.DAG.SMTP.Password)
+		require.Equal(t, "${SMTP_HOST}", dag.SMTP.Host)
+		require.Equal(t, "${SMTP_PASSWORD}", dag.SMTP.Password)
 	})
 
 	t.Run("SMTPOAuthWithEnvAndSecretReferences", func(t *testing.T) {
@@ -93,9 +93,9 @@ steps:
 		dag.AssertOutputs(t, map[string]any{
 			"RESULT": "SMTP OAuth config evaluated successfully",
 		})
-		require.NotNil(t, dag.DAG.SMTP)
-		require.NotNil(t, dag.DAG.SMTP.OAuth)
-		require.Equal(t, "${OAUTH_CLIENT_SECRET}", dag.DAG.SMTP.OAuth.ClientSecret)
+		require.NotNil(t, dag.SMTP)
+		require.NotNil(t, dag.SMTP.OAuth)
+		require.Equal(t, "${OAUTH_CLIENT_SECRET}", dag.SMTP.OAuth.ClientSecret)
 	})
 
 	t.Run("InvalidSMTPOAuthSetupMarksRunFailed", func(t *testing.T) {
@@ -148,10 +148,10 @@ steps:
 
 		// Note: DAG struct preserves templates with env isolation.
 		// Evaluation happens at runtime in the agent.
-		require.NotNil(t, dag.DAG.WaitMail)
-		require.Equal(t, "alerts@example.com", dag.DAG.WaitMail.From)
-		require.Equal(t, []string{"${OPS_EMAIL}"}, dag.DAG.WaitMail.To)
-		require.Equal(t, "${WAIT_PREFIX}", dag.DAG.WaitMail.Prefix)
+		require.NotNil(t, dag.WaitMail)
+		require.Equal(t, "alerts@example.com", dag.WaitMail.From)
+		require.Equal(t, []string{"${OPS_EMAIL}"}, dag.WaitMail.To)
+		require.Equal(t, "${WAIT_PREFIX}", dag.WaitMail.Prefix)
 	})
 
 	t.Run("MultipleRecipientsWithEnvVars", func(t *testing.T) {
@@ -185,8 +185,8 @@ steps:
 
 		// Note: DAG struct preserves templates with env isolation.
 		// Evaluation happens at runtime in the agent.
-		require.NotNil(t, dag.DAG.ErrorMail)
-		require.Equal(t, []string{"${ADMIN1}", "${ADMIN2}"}, dag.DAG.ErrorMail.To)
+		require.NotNil(t, dag.ErrorMail)
+		require.Equal(t, []string{"${ADMIN1}", "${ADMIN2}"}, dag.ErrorMail.To)
 	})
 
 	t.Run("AllMailConfigsWithMixedSources", func(t *testing.T) {
@@ -247,19 +247,19 @@ steps:
 		// verifies configs were processed correctly.
 
 		// SMTP config preserves templates
-		require.NotNil(t, dag.DAG.SMTP)
-		require.Equal(t, "${SMTP_HOST}", dag.DAG.SMTP.Host)
-		require.Equal(t, "${SMTP_USER}", dag.DAG.SMTP.Username)
-		require.Equal(t, "${SMTP_PASS}", dag.DAG.SMTP.Password)
+		require.NotNil(t, dag.SMTP)
+		require.Equal(t, "${SMTP_HOST}", dag.SMTP.Host)
+		require.Equal(t, "${SMTP_USER}", dag.SMTP.Username)
+		require.Equal(t, "${SMTP_PASS}", dag.SMTP.Password)
 
 		// error_mail config preserves templates
-		require.NotNil(t, dag.DAG.ErrorMail)
-		require.Equal(t, "${SMTP_USER}", dag.DAG.ErrorMail.From)
-		require.Equal(t, []string{"${ADMIN_EMAIL}", "${OPS_EMAIL}"}, dag.DAG.ErrorMail.To)
+		require.NotNil(t, dag.ErrorMail)
+		require.Equal(t, "${SMTP_USER}", dag.ErrorMail.From)
+		require.Equal(t, []string{"${ADMIN_EMAIL}", "${OPS_EMAIL}"}, dag.ErrorMail.To)
 
 		// info_mail config preserves templates
-		require.NotNil(t, dag.DAG.InfoMail)
-		require.Equal(t, "${SMTP_USER}", dag.DAG.InfoMail.From)
-		require.Equal(t, []string{"${OPS_EMAIL}"}, dag.DAG.InfoMail.To)
+		require.NotNil(t, dag.InfoMail)
+		require.Equal(t, "${SMTP_USER}", dag.InfoMail.From)
+		require.Equal(t, []string{"${OPS_EMAIL}"}, dag.InfoMail.To)
 	})
 }

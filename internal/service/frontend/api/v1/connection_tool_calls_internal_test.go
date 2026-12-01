@@ -19,19 +19,26 @@ import (
 
 // askEach asks each question in order, as one call, and returns the
 // actions answered, keyed by question.
-func askEach(questions ...string) func(context.Context, mcpclient.Answer) json.RawMessage {
-	return func(ctx context.Context, answer mcpclient.Answer) json.RawMessage {
+func askEach(questions ...string) func(context.Context, mcpclient.Answer) (json.RawMessage, <-chan struct{}) {
+	return func(ctx context.Context, answer mcpclient.Answer) (json.RawMessage, <-chan struct{}) {
 		answered := map[string]string{}
 		for _, q := range questions {
 			res, err := answer(ctx, &sdk.ElicitRequest{Params: &sdk.ElicitParams{Message: q}})
 			if err != nil {
-				return errorOutput("canceled", err.Error())
+				return errorOutput("canceled", err.Error()), closedSession()
 			}
 			answered[q] = res.Action
 		}
 		out, _ := json.Marshal(answered)
-		return out
+		return out, closedSession()
 	}
+}
+
+// closedSession reports a call whose session has already closed.
+func closedSession() <-chan struct{} {
+	closed := make(chan struct{})
+	close(closed)
+	return closed
 }
 
 // heldCalls reports the calls in flight.
@@ -87,7 +94,7 @@ func TestToolCallConcurrentForms(t *testing.T) {
 	var calls toolCalls
 	c, err := calls.hold("starter", "conn-1")
 	require.NoError(t, err)
-	event, err := calls.run(t.Context(), c, func(ctx context.Context, answer mcpclient.Answer) json.RawMessage {
+	event, err := calls.run(t.Context(), c, func(ctx context.Context, answer mcpclient.Answer) (json.RawMessage, <-chan struct{}) {
 		var mu sync.Mutex
 		answered := map[string]string{}
 		var wg sync.WaitGroup
@@ -103,7 +110,7 @@ func TestToolCallConcurrentForms(t *testing.T) {
 		}
 		wg.Wait()
 		out, _ := json.Marshal(answered)
-		return out
+		return out, closedSession()
 	})
 	require.NoError(t, err)
 
@@ -125,12 +132,36 @@ func TestToolCallWaiterLeaves(t *testing.T) {
 	require.NoError(t, err)
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	_, err = calls.run(ctx, c, func(ctx context.Context, _ mcpclient.Answer) json.RawMessage {
+	_, err = calls.run(ctx, c, func(ctx context.Context, _ mcpclient.Answer) (json.RawMessage, <-chan struct{}) {
 		<-ctx.Done()
-		return nil
+		return nil, closedSession()
 	})
 	require.ErrorIs(t, err, context.Canceled)
 	require.Eventually(t, func() bool { return heldCalls(&calls) == 0 }, 5*time.Second, 10*time.Millisecond)
+}
+
+// A call whose session still closes keeps its place in the limits until
+// the close ends, though its output goes out at once.
+func TestToolCallClosingHoldsPlace(t *testing.T) {
+	var calls toolCalls
+	c, err := calls.hold("user", "conn-1")
+	require.NoError(t, err)
+	closing := make(chan struct{})
+	event, err := calls.run(t.Context(), c, func(context.Context, mcpclient.Answer) (json.RawMessage, <-chan struct{}) {
+		return json.RawMessage(`{"ok":true}`), closing
+	})
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"ok":true}`, string(event.output))
+
+	for range maxToolCallsPerUser - 1 {
+		_, err := calls.hold("user", "conn-1")
+		require.NoError(t, err)
+	}
+	_, err = calls.hold("user", "conn-1")
+	assert.Equal(t, errTooManyUserToolCalls, err, "the closing call gave up its place")
+
+	close(closing)
+	require.Eventually(t, func() bool { return heldCalls(&calls) == maxToolCallsPerUser-1 }, 5*time.Second, 10*time.Millisecond)
 }
 
 // The calls in flight are bounded per user and in number.

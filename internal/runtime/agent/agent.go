@@ -1115,7 +1115,9 @@ func (a *Agent) Run(ctx context.Context) (runErr error) {
 					runErr = errors.Join(runErr, snapshotErr)
 				}
 			}
-			a.writeStatus(ctx, attempt, st)
+			if err := a.writeStatus(ctx, attempt, st); err != nil {
+				runErr = errors.Join(runErr, fmt.Errorf("persist failed DAG-run status: %w", err))
+			}
 		}
 		if err := attempt.Close(ctx); err != nil {
 			logger.Error(ctx, "Failed to close DAG-run attempt", tag.Error(err))
@@ -1157,15 +1159,16 @@ func (a *Agent) Run(ctx context.Context) (runErr error) {
 	}
 
 	// Setup the reporter to send notifications (must be after mail config evaluation)
-	if err := a.setupReporter(initializationCtx); err != nil {
+	if err := a.setupReporter(); err != nil {
 		initErr = err
 		return initErr
 	}
 
-	// Update the initial persisted status.
+	// Update the initial persisted status. A failed write is logged, and
+	// later status writes record the run again.
 	st := a.Status(ctx)
 	st.Status = ir.Running
-	a.writeStatus(ctx, attempt, st)
+	_ = a.writeStatus(ctx, attempt, st)
 
 	// If there was an error resolving secrets, stop execution here
 	if secretErr != nil {
@@ -1189,7 +1192,7 @@ func (a *Agent) Run(ctx context.Context) (runErr error) {
 		return initErr
 	}
 
-	a.writeStatus(ctx, attempt, a.Status(ctx))
+	_ = a.writeStatus(ctx, attempt, a.Status(ctx))
 
 	// Start the unix socket server for receiving HTTP requests from
 	// the local client (e.g., the frontend server, etc).
@@ -1200,7 +1203,7 @@ func (a *Agent) Run(ctx context.Context) (runErr error) {
 
 	// Ensure working directory exists
 	if a.preparesForRealSteps() {
-		if err := os.MkdirAll(a.evaluatedWorkingDir, 0o755); err != nil {
+		if err := os.MkdirAll(a.evaluatedWorkingDir, 0o755); err != nil { //nolint:gosec // a working directory for the user's steps keeps the usual mode
 			initErr = fmt.Errorf("failed to create working directory: %w", err)
 			return initErr
 		}
@@ -1490,13 +1493,16 @@ func (a *Agent) Run(ctx context.Context) (runErr error) {
 	stopRequested = a.stopRequest != nil || startupCtx.Err() != nil
 	a.lock.Unlock()
 	if stopRequested {
+		stopRunningStatus()
 		return context.Canceled
 	}
 	executionStarted = true
+	stepsCtx, releaseSteps := a.stepsContext(ctx)
+	defer releaseSteps()
 	// Browser steps that give the same browser.share name use one browser,
 	// which stays open until the run ends. Goroutines started above read
 	// ctx, so the steps get a context of their own.
-	stepsCtx, closeBrowsers := browser.WithSharedBrowsers(ctx)
+	stepsCtx, closeBrowsers := browser.WithSharedBrowsers(stepsCtx)
 	defer func() {
 		if err := closeBrowsers(); err != nil {
 			logger.Warn(ctx, "Failed to close shared browsers", tag.Error(err))
@@ -1622,6 +1628,8 @@ func (a *Agent) shouldDelayTerminalStatus(status ir.Status) bool {
 	switch status {
 	case ir.Waiting:
 		return true
+	case ir.NotStarted, ir.Running, ir.Queued:
+		return false
 	case ir.Failed, ir.Aborted, ir.Succeeded, ir.PartiallySucceeded, ir.Rejected:
 		if a.statusPusher == nil {
 			return true
@@ -2327,6 +2335,32 @@ func (a *Agent) watchCancelRequested(ctx context.Context, attempt runstate.Attem
 	}
 }
 
+// stepsContext returns the context the steps run on. Cancelling ctx stops
+// the run, as a worker does: the steps see the cancellation only after the
+// runner records a forced stop, so a step that returns as soon as its
+// context ends is aborted, not failed. A deadline of ctx reaches the steps
+// unchanged. The returned func releases the context.
+func (a *Agent) stepsContext(ctx context.Context) (context.Context, func()) {
+	parent, cancelDeadline := context.WithoutCancel(ctx), context.CancelFunc(func() {})
+	if deadline, ok := ctx.Deadline(); ok {
+		parent, cancelDeadline = context.WithDeadline(parent, deadline)
+	}
+	stepsCtx, cancel := context.WithCancel(parent)
+	runner, plan := a.runner, a.plan
+	stop := context.AfterFunc(ctx, func() {
+		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			return
+		}
+		runner.Stop(context.WithoutCancel(ctx), plan, cmdutil.ForceTermination(), nil, false)
+		cancel()
+	})
+	return stepsCtx, func() {
+		stop()
+		cancel()
+		cancelDeadline()
+	}
+}
+
 // Signal requests that running child processes stop.
 func (a *Agent) Signal(ctx context.Context, sig os.Signal) {
 	a.stopChildren(ctx, sig, false)
@@ -2383,7 +2417,7 @@ func (a *Agent) HandleHTTP(ctx context.Context) sock.HTTPHandlerFunc {
 }
 
 // setupReporter setups the reporter to send the report to the user.
-func (a *Agent) setupReporter(ctx context.Context) error {
+func (a *Agent) setupReporter() error {
 	// Lock to prevent race condition.
 	a.lock.Lock()
 	defer a.lock.Unlock()
@@ -2695,7 +2729,7 @@ func (a *Agent) resolveCredentialRefs(ctx context.Context, binding *nodeBinding)
 // credentialMaskPrefix starts the label of each SSH credential value in the
 // masked set. Maskers parse NAME=value pairs, and a ref holds neither "=" nor
 // ":", so a label never splits a value and never collides with a variable.
-const credentialMaskPrefix = "ssh-credential:"
+const credentialMaskPrefix = "ssh-credential:" //nolint:gosec // A mask label prefix, not a credential.
 
 // credentialMasks labels each resolved credential value by its ref, for
 // masking.

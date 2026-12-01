@@ -135,15 +135,17 @@ func (s *ConnectionStore) UpdateApp(ctx context.Context, id string, fn func(*con
 		if err != nil {
 			return nil, err
 		}
-		before := *app
+		// fn may change the endpoints in place, so the token URL is kept apart.
+		before, beforeTokenURL := *app, app.TokenURL()
 		if err := fn(app); err != nil {
 			return nil, err
 		}
 		app.ID, app.CreatedAt, app.UpdatedAt = before.ID, before.CreatedAt, time.Now().UTC()
-		// How the client sends its secret is part of its credentials: a server
-		// refuses a client that sends it the wrong way as it refuses a wrong
-		// secret.
-		if app.ClientID != before.ClientID || app.ClientSecret != before.ClientSecret || app.TokenAuth != before.TokenAuth {
+		// Where and how the client sends its secret are part of its
+		// credentials: a server refuses a client that sends it the wrong way,
+		// or to the wrong endpoint, as it refuses a wrong secret.
+		if app.ClientID != before.ClientID || app.ClientSecret != before.ClientSecret || app.TokenAuth != before.TokenAuth ||
+			app.TokenURL() != beforeTokenURL {
 			app.Status, app.StatusReason = connection.AppStatusOK, ""
 		}
 		if err := app.Validate(); err != nil {

@@ -4,7 +4,6 @@
 package browser
 
 import (
-	"bufio"
 	"cmp"
 	"context"
 	"encoding/json"
@@ -423,30 +422,6 @@ func startSleeper(t *testing.T) *exec.Cmd {
 		_ = cmd.Wait()
 	})
 	return cmd
-}
-
-// startSleeperTree starts a process that stands in for a browser and a child
-// of it that stands in for a helper, and returns the child's process ID.
-func startSleeperTree(t *testing.T) (*exec.Cmd, int) {
-	t.Helper()
-	cmd := exec.Command(os.Args[0], "-test.run=^TestSleeperHelper$")
-	cmd.Env = append(os.Environ(), sleeperHelperEnv+"=tree")
-	stdout, err := cmd.StdoutPipe()
-	require.NoError(t, err)
-	require.NoError(t, cmd.Start())
-	t.Cleanup(func() {
-		_ = cmd.Process.Kill()
-		_ = cmd.Wait()
-	})
-	var helperPID int
-	_, err = fmt.Fscanf(bufio.NewReader(stdout), "SLEEPER %d\n", &helperPID)
-	require.NoError(t, err)
-	t.Cleanup(func() {
-		if helper, err := os.FindProcess(helperPID); err == nil {
-			_ = helper.Kill()
-		}
-	})
-	return cmd, helperPID
 }
 
 func TestStagehandExtractWithRuntimeSchema(t *testing.T) {
@@ -1622,23 +1597,37 @@ func refusingRuntimeSockets(t *testing.T, handle browserHandle, refused int32) (
 }
 
 // stopRuntimeWorker ends the runtime's service worker, as the browser does to
-// a worker left idle.
+// a worker left idle. The runtime's heartbeat page reconnects to a stopped
+// worker within a moment, which starts it again, so the page is closed first.
 func stopRuntimeWorker(t *testing.T, handle browserHandle) {
 	t.Helper()
-	targets, err := listTargets(t.Context(), handle.CDPURL)
-	require.NoError(t, err)
+	extensionURL := "chrome-extension://" + handle.ExtensionID + "/"
 	isWorker := func(target devToolsTarget) bool {
-		return target.Type == "service_worker" && strings.HasPrefix(target.URL, "chrome-extension://"+handle.ExtensionID+"/")
+		return target.Type == "service_worker" && strings.HasPrefix(target.URL, extensionURL)
 	}
-	workers := 0
-	for _, target := range targets {
-		if isWorker(target) {
-			_, err := getDevTools(t.Context(), handle.CDPURL, "/json/close/"+target.ID)
-			require.NoError(t, err)
-			workers++
+	isHeartbeat := func(target devToolsTarget) bool {
+		return target.URL == extensionURL+"offscreen/service-worker-heartbeat.html"
+	}
+	// The worker opens the heartbeat page after it starts, without waiting.
+	var targets []devToolsTarget
+	require.Eventually(t, func() bool {
+		var err error
+		targets, err = listTargets(t.Context(), handle.CDPURL)
+		return err == nil && slices.ContainsFunc(targets, isHeartbeat)
+	}, 10*time.Second, 50*time.Millisecond, "the runtime opens its heartbeat page")
+	closeTargets := func(match func(devToolsTarget) bool) int {
+		closed := 0
+		for _, target := range targets {
+			if match(target) {
+				_, err := getDevTools(t.Context(), handle.CDPURL, "/json/close/"+target.ID)
+				require.NoError(t, err)
+				closed++
+			}
 		}
+		return closed
 	}
-	require.Positive(t, workers, "the browser lists the runtime's worker")
+	closeTargets(isHeartbeat)
+	require.Positive(t, closeTargets(isWorker), "the browser lists the runtime's worker")
 	// A closed worker can stay listed for a moment, while one that stopped
 	// idle is gone, so the wait ends once the browser no longer lists it.
 	require.Eventually(t, func() bool {

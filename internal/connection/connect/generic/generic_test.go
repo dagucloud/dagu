@@ -6,7 +6,11 @@ package generic_test
 import (
 	"cmp"
 	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"net/url"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -188,7 +192,7 @@ func TestClientCredentials(t *testing.T) {
 
 // A run holds the connection record it read at its start. When the
 // scopes changed since, the broker fetches a token for the stored scopes,
-// not the run's.
+// not the run's, and records them as granted.
 func TestClientCredentialsUsesStoredScopes(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t, oauth2test.Options{ExpiresIn: 3600})
@@ -205,6 +209,7 @@ func TestClientCredentialsUsesStoredScopes(t *testing.T) {
 	require.NoError(t, err)
 	requests := f.server.Requests()
 	assert.Equal(t, "read", requests[len(requests)-1].Scope)
+	assert.Equal(t, []string{"read"}, f.state(t, conn).GrantedScopes)
 }
 
 // A client_credentials connection has no refresh token to reconnect, so a
@@ -228,6 +233,28 @@ func TestClientCredentialsRefusedAtExpiry(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, connection.AppStatusInvalid, app.Status)
 	assert.Equal(t, connection.TokenStatusConnected, f.state(t, conn).Status)
+}
+
+// A failed fetch's error, which the API returns and audits, holds at most
+// a bounded part of the provider's error, and still matches its cause.
+func TestFetchErrorBounded(t *testing.T) {
+	t.Parallel()
+	refusing := refusingServer(t, "invalid_scope", strings.Repeat("x", 100_000))
+	f := newFixture(t, oauth2test.Options{})
+	conn := f.connection(t, connection.GrantClientCredentials, func(app *connection.App) {
+		app.Endpoints.Token = refusing
+	})
+
+	err := f.engine.Fetch(t.Context(), conn)
+	require.ErrorIs(t, err, connect.ErrFetchFailed)
+	assert.Contains(t, err.Error(), "invalid_scope")
+	assert.Less(t, len(err.Error()), 1024)
+
+	// A fetch that never reached the provider is not its refusal.
+	require.NoError(t, f.store.DeleteApp(t.Context(), conn.App))
+	err = f.engine.Fetch(t.Context(), conn)
+	require.ErrorIs(t, err, connection.ErrAppNotFound)
+	assert.NotErrorIs(t, err, connect.ErrFetchFailed)
 }
 
 // How the client sends its secret is part of its credentials: a server
@@ -257,6 +284,46 @@ func TestTokenAuthChangeRestoresApp(t *testing.T) {
 	assert.Equal(t, connection.AppStatusOK, setTokenAuth(connection.TokenAuthPost))
 	_, _, err = f.tokens.Token(t.Context(), conn, "", broker.StepMinTTL)
 	require.NoError(t, err)
+}
+
+// The token URL is part of the client's credentials too: a server that
+// refuses the client makes the app invalid, and pointing the app back at
+// the right one makes it ok, with no change of secret.
+func TestTokenURLChangeRestoresApp(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, oauth2test.Options{ExpiresIn: 3600})
+	conn := f.connection(t, connection.GrantClientCredentials)
+	require.NoError(t, f.engine.Fetch(t.Context(), conn))
+	setTokenURL := func(tokenURL string) connection.AppStatus {
+		app, err := f.store.UpdateApp(t.Context(), conn.App, func(app *connection.App) error {
+			app.Endpoints = &connection.Endpoints{Token: tokenURL}
+			return nil
+		})
+		require.NoError(t, err)
+		return app.Status
+	}
+
+	setTokenURL(refusingServer(t, "invalid_client", "unknown client"))
+	f.expire(t, conn)
+	_, _, err := f.tokens.Token(t.Context(), conn, "", broker.StepMinTTL)
+	require.ErrorIs(t, err, broker.ErrNeedsAttention)
+
+	assert.Equal(t, connection.AppStatusOK, setTokenURL(f.server.TokenURL()))
+	_, _, err = f.tokens.Token(t.Context(), conn, "", broker.StepMinTTL)
+	require.NoError(t, err)
+}
+
+// refusingServer returns the URL of a token endpoint that refuses every
+// request with code and description.
+func refusingServer(t *testing.T, code, description string) string {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusBadRequest)
+		_ = json.NewEncoder(w).Encode(map[string]string{"error": code, "error_description": description})
+	}))
+	t.Cleanup(srv.Close)
+	return srv.URL
 }
 
 // Removing a connection whose server names no account revokes its refresh
@@ -318,14 +385,56 @@ func TestRemoveRevokes(t *testing.T) {
 	}
 }
 
+// A fetch that read the old scopes and a rescope for new ones never leave
+// a token of the old scopes: the rescope waits for the fetch to end, then
+// replaces its token. The server holds the fetch's answer until the
+// rescope waits for the lock, or has ended without waiting.
+func TestRescopeRacesFetch(t *testing.T) {
+	t.Parallel()
+	held, release := make(chan struct{}, 1), make(chan struct{})
+	f := newFixture(t, oauth2test.Options{ExpiresIn: 3600, OnToken: func(r oauth2test.Request) {
+		if r.Scope == "read write" {
+			held <- struct{}{}
+			<-release
+		}
+	}})
+	conn := f.connection(t, connection.GrantClientCredentials)
+	fetched := make(chan error, 1)
+	go func() { fetched <- f.engine.Fetch(t.Context(), conn) }()
+	<-held
+
+	narrowed, err := f.store.Update(t.Context(), conn.Key(), func(c *connection.Connection) error {
+		c.Scopes = []string{"read"}
+		return nil
+	})
+	require.NoError(t, err)
+	rescoped := make(chan error, 1)
+	go func() { rescoped <- f.engine.Rescope(t.Context(), narrowed) }()
+	select {
+	case <-f.lockWaits:
+	case err := <-rescoped:
+		rescoped <- err
+	}
+	close(release)
+	require.NoError(t, <-fetched)
+	require.NoError(t, <-rescoped)
+
+	st := f.state(t, conn)
+	assert.Equal(t, []string{"read"}, st.GrantedScopes)
+	requests := f.server.Requests()
+	assert.Equal(t, "read", requests[len(requests)-1].Scope)
+}
+
 type fixture struct {
 	server      *oauth2test.Server
 	store       connection.Store
 	engine      *connect.Engine
 	tokens      *broker.Broker
 	revocations *revocations
-	appOpts     []func(*connection.App)
-	created     int
+	// lockWaits receives when the engine waits for a connection's lock.
+	lockWaits chan struct{}
+	appOpts   []func(*connection.App)
+	created   int
 }
 
 // newFixture returns an engine with the generic provider and a server
@@ -341,10 +450,13 @@ func newFixture(t *testing.T, opts oauth2test.Options, appOpts ...func(*connecti
 	require.NoError(t, err)
 	tokens, err := broker.New(broker.Config{Store: store, Locks: stores.ConnectionLocks()})
 	require.NoError(t, err)
-	f := &fixture{server: oauth2test.New(t, opts), store: store, tokens: tokens, revocations: &revocations{}, appOpts: appOpts}
+	f := &fixture{
+		server: oauth2test.New(t, opts), store: store, tokens: tokens, revocations: &revocations{},
+		lockWaits: make(chan struct{}, 1), appOpts: appOpts,
+	}
 	f.engine, err = connect.New(connect.Config{
 		Store:     store,
-		Locks:     stores.ConnectionLocks(),
+		Locks:     waitingLocks{Locks: stores.ConnectionLocks(), waits: f.lockWaits},
 		Providers: map[connection.Provider]connect.Provider{connection.ProviderOAuth2: generic.New()},
 		Encryptor: enc,
 		Tokens:    tokens,
@@ -426,6 +538,21 @@ func (f *fixture) state(t *testing.T, conn *connection.Connection) *connection.T
 	st, err := f.store.TokenState(t.Context(), conn)
 	require.NoError(t, err)
 	return st
+}
+
+// waitingLocks are connection locks that report each wait for a lock that
+// another holder has.
+type waitingLocks struct {
+	connection.Locks
+	waits chan struct{}
+}
+
+func (l waitingLocks) WaitUnlocked(ctx context.Context, key connection.Key) error {
+	select {
+	case l.waits <- struct{}{}:
+	default:
+	}
+	return l.Locks.WaitUnlocked(ctx, key)
 }
 
 type revocations struct {

@@ -294,15 +294,15 @@ func (r *Local) Run(ctx context.Context, req executor.SubWorkflowRequest) (*ir.R
 		return statusToRunStatus(retryTarget, req.RunID), nil
 	}
 
-	dag, workspaceDir, cleanup, err := loadInProcessDAG(ctx, req)
+	dag, workspace, err := loadInProcessDAG(ctx, req)
 	if err != nil {
 		return nil, err
 	}
-	defer cleanup()
+	defer workspace.cleanup()
 
 	opts := rtagent.Options{
 		TriggerType: ir.TriggerTypeSubDAG,
-		WorkDir:     workspaceDir,
+		WorkDir:     workspace.dir,
 	}
 	if req.Workspace != nil {
 		opts.WorkspaceSeed = &executor.WorkspaceSeed{
@@ -412,11 +412,11 @@ func (r *Local) Retry(ctx context.Context, req executor.SubWorkflowRetryRequest)
 		return nil, err
 	}
 
-	dag, workspaceDir, cleanup, err := loadInProcessDAG(ctx, req.SubWorkflowRequest)
+	dag, workspace, err := loadInProcessDAG(ctx, req.SubWorkflowRequest)
 	if err != nil {
 		return nil, err
 	}
-	defer cleanup()
+	defer workspace.cleanup()
 
 	opts := rtagent.Options{
 		RetryTarget:         retryTarget,
@@ -424,7 +424,7 @@ func (r *Local) Retry(ctx context.Context, req executor.SubWorkflowRetryRequest)
 		IncludeDownstream:   req.IncludeDownstream,
 		BypassPreconditions: req.BypassPreconditions,
 		TriggerType:         queue.ExecutionTriggerType(retryTarget),
-		WorkDir:             workspaceDir,
+		WorkDir:             workspace.dir,
 	}
 	if req.Workspace != nil {
 		opts.WorkspaceSeed = &executor.WorkspaceSeed{
@@ -694,25 +694,23 @@ func validateInProcessRequest(req executor.SubWorkflowRequest) error {
 	return nil
 }
 
+// loadInProcessDAG loads the child DAG and, when req carries a workspace, the
+// workspace it was extracted to. The caller cleans up the workspace.
 func loadInProcessDAG(
 	ctx context.Context,
 	req executor.SubWorkflowRequest,
-) (*ir.DAG, string, func(), error) {
-	cleanup := func() {}
+) (*ir.DAG, localWorkspace, error) {
+	var workspace localWorkspace
 	workDir := req.WorkDir
-	workspaceDir := ""
 	target := req.DAG.Location
 	if req.Workspace != nil {
-		var workspaceTarget string
-		var workspaceCleanup func()
 		var err error
-		workspaceDir, workspaceTarget, workspaceCleanup, err = materializeLocalWorkspace(req)
+		workspace, err = materializeLocalWorkspace(req)
 		if err != nil {
-			return nil, "", nil, err
+			return nil, localWorkspace{}, err
 		}
-		cleanup = workspaceCleanup
-		workDir = workspaceDir
-		target = workspaceTarget
+		workDir = workspace.dir
+		target = workspace.dagPath
 	}
 
 	loadOpts := inProcessLoadOptions(ctx, req, workDir)
@@ -732,8 +730,8 @@ func loadInProcessDAG(
 		dag, err = dag.NodeStepChild(req.NodeStep)
 	}
 	if err != nil {
-		cleanup()
-		return nil, "", nil, fmt.Errorf("failed to load child workflow DAG: %w", err)
+		workspace.cleanup()
+		return nil, localWorkspace{}, fmt.Errorf("failed to load child workflow DAG: %w", err)
 	}
 	// Build paths remain anchored to the authored definition when a local
 	// child is reloaded from a temporary copy.
@@ -748,7 +746,7 @@ func loadInProcessDAG(
 		(dag.BaseConfigWorkspace != nil && *dag.BaseConfigWorkspace == "") {
 		dag.BaseConfigWorkspace = baseWorkspace
 	}
-	return dag, workspaceDir, cleanup, nil
+	return dag, workspace, nil
 }
 
 func inProcessLoadOptions(

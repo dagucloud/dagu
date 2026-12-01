@@ -48,6 +48,9 @@ type Options struct {
 	// ExpiresIn is each access token's lifetime in seconds. Zero issues
 	// tokens without an expiry.
 	ExpiresIn int
+	// OnToken, when set, runs for each token request the server takes,
+	// before it answers, so a test can hold the answer back.
+	OnToken func(Request)
 }
 
 // Request is a token request the server answered.
@@ -170,6 +173,9 @@ func (s *Server) token(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	req := Request{GrantType: r.PostForm.Get("grant_type"), Basic: basic, Verifier: r.PostForm.Get("code_verifier"), Scope: r.PostForm.Get("scope")}
+	if s.opts.OnToken != nil {
+		s.opts.OnToken(req)
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.requests = append(s.requests, req)

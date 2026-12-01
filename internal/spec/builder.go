@@ -33,10 +33,6 @@ type buildContext struct {
 	// They are merged with DAG-local defaults before building steps and handlers.
 	baseDefaults *defaults
 
-	// buildEnv is a temporary map used during ir.DAG building to pass env vars to params
-	// This is not serialized and is cleared after build completes
-	buildEnv map[string]string
-
 	// envScope is a shared state pointer for thread-safe environment variable handling.
 	// It holds accumulated env vars (OS + DAG env) and is used by transformers
 	// to expand variables without mutating global os.Env.
@@ -270,7 +266,7 @@ var (
 )
 
 // parseSecretRefs parses secret references from the YAML definition.
-func parseSecretRefs(ctx buildContext, d *dag) ([]secretref.Ref, error) {
+func parseSecretRefs(_ buildContext, d *dag) ([]secretref.Ref, error) {
 	secretRefs := d.Secrets
 
 	// Convert secretRef to secretref.Ref and validate
@@ -383,7 +379,7 @@ func generateTypedStepName(existingNames map[string]struct{}, step *ir.Step, ind
 }
 
 // normalizedStepData converts string to map[string]any for subsequent process
-func normalizeStepData(ctx buildContext, data []any) []any {
+func normalizeStepData(_ buildContext, data []any) []any {
 	// Convert string steps to map format for shorthand syntax support
 	normalized := make([]any, len(data))
 	for i, item := range data {

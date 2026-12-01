@@ -3984,9 +3984,7 @@ steps:
 `
 		ctx := context.Background()
 		// Set PATH env var for substitution test
-		origPath := os.Getenv("PATH")
-		defer func() { os.Setenv("PATH", origPath) }()
-		os.Setenv("PATH", "/usr/bin")
+		t.Setenv("PATH", "/usr/bin")
 
 		dag, err := spec.LoadYAML(ctx, []byte(yaml))
 		require.NoError(t, err)

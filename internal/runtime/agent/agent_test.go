@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"os"
@@ -22,6 +23,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/crypto"
 	"github.com/dagucloud/dagu/v2/internal/cmn/sock"
 	"github.com/dagucloud/dagu/v2/internal/dagrun"
+	"github.com/dagucloud/dagu/v2/internal/executor/registry"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/launcher"
 	"github.com/dagucloud/dagu/v2/internal/persis"
@@ -95,6 +97,54 @@ func writeEnvFileCommand(path, name string) string {
 		fmt.Sprintf("printf '%%s' \"${%s:-}\" > %s", name, test.PosixQuote(path)),
 		fmt.Sprintf("Set-Content -Path %s -Value $env:%s -NoNewline", test.PowerShellQuote(path), name),
 	)
+}
+
+// contextBoundExecutor runs until its context ends or it is killed, and
+// returns at once on either, as a process killed by its context does.
+type contextBoundExecutor struct {
+	started  chan<- struct{}
+	killed   chan struct{}
+	killOnce sync.Once
+}
+
+func (*contextBoundExecutor) SetStdout(io.Writer) {}
+
+func (*contextBoundExecutor) SetStderr(io.Writer) {}
+
+func (e *contextBoundExecutor) Kill(os.Signal) error {
+	e.killOnce.Do(func() { close(e.killed) })
+	return nil
+}
+
+func (e *contextBoundExecutor) Run(ctx context.Context) error {
+	close(e.started)
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-e.killed:
+		return errors.New("killed")
+	}
+}
+
+// registerContextBoundExecutor registers a contextBoundExecutor for one step
+// and returns its type and a channel closed when the step starts.
+func registerContextBoundExecutor(t *testing.T) (string, <-chan struct{}) {
+	t.Helper()
+
+	executorType := "test-context-bound-" + t.Name()
+	started := make(chan struct{})
+	runtimeexec.RegisterExecutor(
+		executorType,
+		func(context.Context, ir.Step) (runtimeexec.Executor, error) {
+			return &contextBoundExecutor{started: started, killed: make(chan struct{})}, nil
+		},
+		nil,
+		registry.ExecutorCapabilities{},
+	)
+	t.Cleanup(func() {
+		runtimeexec.UnregisterExecutor(executorType)
+	})
+	return executorType, started
 }
 
 func waitForTestFile(t *testing.T, path string, timeout time.Duration) {
@@ -240,10 +290,11 @@ func TestStopHandlerBudgets(t *testing.T) {
 			require.Equal(t, "done", string(data))
 			status := dagAgent.Status(th.Context)
 			require.Equal(t, ir.NodeSucceeded, status.OnExit.Status)
-			if handler == "init" {
+			switch handler {
+			case "init":
 				require.Equal(t, ir.NodeSucceeded, status.OnInit.Status)
 				require.Equal(t, ir.NodeNotStarted, status.Nodes[0].Status)
-			} else if handler == "abort" {
+			case "abort":
 				require.Equal(t, ir.NodeSucceeded, status.OnAbort.Status)
 			}
 		})
@@ -365,11 +416,12 @@ func TestStopStartup(t *testing.T) {
 				// blocksInProvider is whether the phase blocks inside a provider
 				// that ignores cancellation.
 				blocksInProvider := false
-				if phase == "Secrets" {
+				switch phase {
+				case "Secrets":
 					blocksInProvider = true
 					yaml += "secrets:\n  - name: TOKEN\n    ref: prod/token\n"
 					opts.SecretReferenceResolver = startupSecretResolver{barrier: barrier}
-				} else if phase == "Profile" || phase == "LatePanic" {
+				case "Profile", "LatePanic":
 					blocksInProvider = true
 					opts.ProfileName = "initial-profile"
 					resolver := startupProfileResolver{barrier: barrier}
@@ -377,14 +429,14 @@ func TestStopStartup(t *testing.T) {
 						resolver.panicValue = "late startup panic"
 					}
 					opts.ProfileResolver = resolver
-				} else if phase == "Factory" {
+				case "Factory":
 					opts.SubWorkflowRunnerFactory = func(ctx context.Context) (runtimeexec.SubWorkflowRunner, error) {
 						close(barrier.started)
 						<-ctx.Done()
 						close(barrier.returned)
 						return nil, ctx.Err()
 					}
-				} else if phase == "Socket" {
+				case "Socket":
 					opts.SocketServerFactory = func(string, sock.HTTPHandlerFunc) (agent.SocketServer, error) {
 						return startupSocketServer{barrier: barrier}, nil
 					}
@@ -1396,6 +1448,35 @@ steps:
 
 		// wait for the DAG to be canceled
 		dag.AssertLatestStatus(t, ir.Aborted)
+	})
+	// A worker stops a run by cancelling its context. A step that returns as
+	// soon as the context ends must still end aborted, not failed.
+	t.Run("ContextCancelAborts", func(t *testing.T) {
+		t.Parallel()
+		th := test.Setup(t)
+		executorType, started := registerContextBoundExecutor(t)
+		dag := th.DAG(t, `steps:
+  - name: wait
+    action: noop
+`)
+		dag.Steps[0].ExecutorConfig = ir.ExecutorConfig{Type: executorType}
+		dagAgent := dag.Agent()
+		ctx, cancel := context.WithCancel(dagAgent.Context)
+		defer cancel()
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			_ = dagAgent.Run(ctx)
+		}()
+
+		waitForCancel(t, started, agentRunStartTimeout())
+		cancel()
+		waitForCancel(t, done, agentRunCompletionTimeout())
+
+		status, err := th.DAGRunMgr.GetLatestStatus(th.Context, dag.DAG)
+		require.NoError(t, err)
+		require.Equal(t, ir.Aborted, status.Status)
+		require.Equal(t, ir.NodeAborted, status.Nodes[0].Status)
 	})
 	t.Run("ExitHandler", func(t *testing.T) {
 		t.Parallel()

@@ -97,6 +97,12 @@
         "type": "string"
       }
     },
+    "login_shell_path": {
+      "type": "string",
+      "enum": ["auto", "always", "never"],
+      "default": "auto",
+      "description": "When start-all, scheduler, server and worker give the runs they launch the PATH of the user's login shell. auto does so when launchd or systemd started the process."
+    },
     "auth": {
       "$ref": "#/definitions/AuthDef"
     },

@@ -1809,7 +1809,7 @@ func TestDockerClientRespectsDockerHostEnv(t *testing.T) {
 
 	cli, err := client.New(client.FromEnv)
 	require.NoError(t, err)
-	defer cli.Close()
+	defer func() { require.NoError(t, cli.Close()) }()
 
 	assert.Equal(t, "tcp://test-host:2375", cli.DaemonHost())
 }
@@ -1835,7 +1835,7 @@ func TestDaemonClientOpts_SelectedHostIsolatedFromDockerTLSEnv(t *testing.T) {
 	sockHost := "unix:///run/podman/podman.sock"
 	cli, err := client.New(daemonClientOpts(sockHost)...)
 	require.NoError(t, err, "selected host must not inherit Docker TLS env")
-	defer cli.Close()
+	defer func() { require.NoError(t, cli.Close()) }()
 	assert.Equal(t, sockHost, cli.DaemonHost(), "explicit selection wins over DOCKER_HOST")
 }
 

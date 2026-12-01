@@ -110,7 +110,7 @@ func (a *API) CallConnectionTool(ctx context.Context, request api.CallConnection
 		Arguments:        args,
 		MaxResponseBytes: maxToolCallResponses,
 	}
-	event, err := a.toolCalls.run(ctx, call, func(ctx context.Context, answer mcpclient.Answer) json.RawMessage {
+	event, err := a.toolCalls.run(ctx, call, func(ctx context.Context, answer mcpclient.Answer) (json.RawMessage, <-chan struct{}) {
 		tool.Answer = answer
 		return tool.Run(ctx)
 	})
@@ -303,26 +303,32 @@ func (t *toolCalls) hold(user, connectionID string) (*toolCall, error) {
 }
 
 // run starts c's tool call, which do makes, and returns its first event.
-// The call outlives ctx, but not its hold.
-func (t *toolCalls) run(ctx context.Context, c *toolCall, do func(context.Context, mcpclient.Answer) json.RawMessage) (toolCallEvent, error) {
+// The call outlives ctx, but not its hold. do returns the output and a
+// channel closed once the call's session has closed. A call whose session
+// still closes keeps its place in the limits until the close ends, though
+// its output goes out at once.
+func (t *toolCalls) run(ctx context.Context, c *toolCall, do func(context.Context, mcpclient.Answer) (json.RawMessage, <-chan struct{})) (toolCallEvent, error) {
 	callCtx, cancel := context.WithDeadline(context.WithoutCancel(ctx), c.expiresAt)
 	t.mu.Lock()
 	c.cancel = cancel
 	t.mu.Unlock()
 	go func() {
 		defer cancel()
-		out := do(callCtx, func(ctx context.Context, req *sdk.ElicitRequest) (*sdk.ElicitResult, error) {
+		out, closed := do(callCtx, func(ctx context.Context, req *sdk.ElicitRequest) (*sdk.ElicitResult, error) {
 			return t.ask(ctx, c, req)
 		})
 		if len(out) > maxToolCallOutput {
 			out = errorOutput(toolCallTooLarge, fmt.Sprintf("the output is %d KiB, more than the %d KiB that Try it returns; run the tool in an mcp.call step",
 				len(out)>>10, maxToolCallOutput>>10))
 		}
-		t.drop(c)
-		// A waiter that left has nothing to receive the output.
 		select {
-		case c.events <- toolCallEvent{output: out}:
+		case <-closed:
+			t.drop(c)
+			c.deliver(out)
 		default:
+			c.deliver(out)
+			<-closed
+			t.drop(c)
 		}
 	}()
 	return t.wait(ctx, c)
@@ -424,6 +430,15 @@ func (t *toolCalls) drop(c *toolCall) {
 	defer t.mu.Unlock()
 	if t.calls[c.id] == c {
 		delete(t.calls, c.id)
+	}
+}
+
+// deliver hands out to the call's waiter. A waiter that left has nothing to
+// receive it.
+func (c *toolCall) deliver(out json.RawMessage) {
+	select {
+	case c.events <- toolCallEvent{output: out}:
+	default:
 	}
 }
 

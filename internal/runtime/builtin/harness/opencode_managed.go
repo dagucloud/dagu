@@ -132,13 +132,14 @@ func (e *harnessExecutor) runManagedOpenCode(
 	e.agentSession.RestartPending = false
 	e.mu.Unlock()
 
-	events, eventErrs, closeEvents, err := client.subscribe(ctx)
+	stream, err := client.subscribe(ctx)
 	if err != nil {
 		return e.finishManagedRunError(ctx, client, sessionID, err)
 	}
-	defer closeEvents()
+	defer stream.cancel()
+	events, eventErrs := stream.events, stream.errs
 
-	resumed, err := e.applyManagedInteractionResponses(ctx, client, sessionID)
+	resumed, err := e.applyManagedInteractionResponses(ctx, client)
 	if err != nil {
 		return e.finishManagedRunError(ctx, client, sessionID, err)
 	}
@@ -208,7 +209,6 @@ func (e *harnessExecutor) runManagedOpenCode(
 				events = nil
 			}
 		case err, ok := <-commandErrs:
-			commandErrs = nil
 			if ok && err != nil {
 				return e.finishManagedRunError(ctx, client, sessionID, err)
 			}
@@ -447,7 +447,7 @@ func managedFileParts(workDir string, value any) ([]map[string]any, error) {
 		if !filepath.IsAbs(path) {
 			path = filepath.Join(workDir, path)
 		}
-		file, err := os.Open(path)
+		file, err := os.Open(path) //nolint:gosec // The DAG author names the attachments.
 		if err != nil {
 			return nil, fmt.Errorf("read OpenCode attachment %s: %w", path, err)
 		}
@@ -476,7 +476,7 @@ func managedFileParts(workDir string, value any) ([]map[string]any, error) {
 	return parts, nil
 }
 
-func (e *harnessExecutor) applyManagedInteractionResponses(ctx context.Context, client *openCodeClient, sessionID string) (bool, error) {
+func (e *harnessExecutor) applyManagedInteractionResponses(ctx context.Context, client *openCodeClient) (bool, error) {
 	e.mu.Lock()
 	interactions := append([]ir.AgentInteraction(nil), e.agentSession.Interactions...)
 	e.mu.Unlock()
@@ -857,16 +857,16 @@ func (e *harnessExecutor) refreshManagedMessages(ctx context.Context, client *op
 	if err != nil {
 		return nil, err
 	}
-	chat, events, usage, models := normalizeOpenCodeMessages(messages)
+	transcript := normalizeOpenCodeMessages(messages)
 	e.mu.Lock()
 	generation := e.agentSession.Generation
-	changed := !reflect.DeepEqual(e.savedMessages, chat) || e.agentSession.Usage != usage
-	e.savedMessages = chat
+	changed := !reflect.DeepEqual(e.savedMessages, transcript.chat) || e.agentSession.Usage != transcript.usage
+	e.savedMessages = transcript.chat
 	eventIndexes := make(map[string]int, len(e.agentSession.Events))
 	for i := range e.agentSession.Events {
 		eventIndexes[e.agentSession.Events[i].ID] = i
 	}
-	for _, event := range events {
+	for _, event := range transcript.events {
 		if i, ok := eventIndexes[event.ID]; ok {
 			existing := e.agentSession.Events[i]
 			event.Sequence = existing.Sequence
@@ -885,7 +885,7 @@ func (e *harnessExecutor) refreshManagedMessages(ctx context.Context, client *op
 		eventIndexes[event.ID] = len(e.agentSession.Events) - 1
 		changed = true
 	}
-	e.agentSession.Usage = usage
+	e.agentSession.Usage = transcript.usage
 	if len(e.agentSession.Events) > maxManagedAgentEvents {
 		e.agentSession.Events = append([]ir.AgentSessionEvent(nil), e.agentSession.Events[len(e.agentSession.Events)-maxManagedAgentEvents:]...)
 		changed = true
@@ -893,7 +893,7 @@ func (e *harnessExecutor) refreshManagedMessages(ctx context.Context, client *op
 	e.mu.Unlock()
 	// The session's totals replace what it reported before, so a resumed
 	// session does not count its earlier calls twice.
-	modelusage.FromContext(ctx).SetReported(fmt.Sprintf("opencode:%s:%d", sessionID, generation), models)
+	modelusage.FromContext(ctx).SetReported(fmt.Sprintf("opencode:%s:%d", sessionID, generation), transcript.models)
 	if changed {
 		e.notifyProgress()
 	}
@@ -985,10 +985,19 @@ func openCodeErrorMessage(raw json.RawMessage) string {
 	return strings.TrimSpace(value.Name)
 }
 
-// normalizeOpenCodeMessages turns a session's messages into the step's chat,
-// its events, the session's usage, and that usage by the model each
-// assistant message came from.
-func normalizeOpenCodeMessages(messages []openCodeMessage) ([]ir.LLMMessage, []ir.AgentSessionEvent, ir.AgentUsage, []ir.ModelUsage) {
+// openCodeTranscript is what a session's messages give the step.
+type openCodeTranscript struct {
+	chat   []ir.LLMMessage
+	events []ir.AgentSessionEvent
+	// usage is the session's total usage.
+	usage ir.AgentUsage
+	// models is the usage by the model each assistant message came from.
+	models []ir.ModelUsage
+}
+
+// normalizeOpenCodeMessages turns a session's messages into the step's
+// transcript.
+func normalizeOpenCodeMessages(messages []openCodeMessage) openCodeTranscript {
 	chat := make([]ir.LLMMessage, 0, len(messages))
 	var events []ir.AgentSessionEvent
 	var usage ir.AgentUsage
@@ -1078,7 +1087,7 @@ func normalizeOpenCodeMessages(messages []openCodeMessage) ([]ir.LLMMessage, []i
 		}
 		chat = append(chat, msg)
 	}
-	return chat, events, usage, models
+	return openCodeTranscript{chat: chat, events: events, usage: usage, models: models}
 }
 
 // addOpenCodeStep adds one model step's tokens. OpenCode counts the prompt

@@ -327,7 +327,8 @@ func TestJSONLReader_NullValues(t *testing.T) {
 	}
 
 	reader := NewJSONLReader(r, opts)
-	reader.ReadHeader()
+	_, err := reader.ReadHeader()
+	require.NoError(t, err)
 
 	// JSON null -> nil
 	row1, err := reader.ReadRow()
@@ -352,7 +353,8 @@ func TestJSONLReader_MissingFields(t *testing.T) {
 	}
 
 	reader := NewJSONLReader(r, opts)
-	reader.ReadHeader()
+	_, err := reader.ReadHeader()
+	require.NoError(t, err)
 
 	row, err := reader.ReadRow()
 	require.NoError(t, err)
@@ -372,7 +374,8 @@ func TestJSONLReader_SkipEmptyLines(t *testing.T) {
 	}
 
 	reader := NewJSONLReader(r, opts)
-	reader.ReadHeader()
+	_, err := reader.ReadHeader()
+	require.NoError(t, err)
 
 	row1, err := reader.ReadRow()
 	require.NoError(t, err)
@@ -395,9 +398,10 @@ not valid json
 	}
 
 	reader := NewJSONLReader(r, opts)
-	reader.ReadHeader()
+	_, err := reader.ReadHeader()
+	require.NoError(t, err)
 
-	_, err := reader.ReadRow()
+	_, err = reader.ReadRow()
 	require.NoError(t, err)
 
 	// Invalid JSON should return error
@@ -426,9 +430,10 @@ func TestJSONLReader_AutoDetectColumns(t *testing.T) {
 	// Find name and age positions
 	var nameVal, ageVal any
 	for i, col := range columns {
-		if col == "name" {
+		switch col {
+		case "name":
 			nameVal = row1[i]
-		} else if col == "age" {
+		case "age":
 			ageVal = row1[i]
 		}
 	}
@@ -439,9 +444,10 @@ func TestJSONLReader_AutoDetectColumns(t *testing.T) {
 	row2, err := reader.ReadRow()
 	require.NoError(t, err)
 	for i, col := range columns {
-		if col == "name" {
+		switch col {
+		case "name":
 			nameVal = row2[i]
-		} else if col == "age" {
+		case "age":
 			ageVal = row2[i]
 		}
 	}
