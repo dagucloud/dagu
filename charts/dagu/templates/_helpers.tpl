@@ -46,6 +46,25 @@
 {{- default .Chart.AppVersion .Values.image.tag -}}
 {{- end }}
 
+{{- /*
+The path of a worker's readiness probe. /ready answers 503 until the worker
+reaches a coordinator; images before 2.28.0, its prereleases included, serve
+only /health. Only the X.Y.Z core of a version tag is compared, so any
+prerelease suffix is safe. A tag that is not a version, such as latest, is
+taken to serve /ready.
+*/ -}}
+{{- define "dagu.workerReadyPath" -}}
+{{- $tag := include "dagu.imageTag" . | trimPrefix "v" -}}
+{{- $core := regexFind "^[0-9]+\\.[0-9]+\\.[0-9]+" $tag -}}
+{{- $suffix := trimPrefix $core $tag -}}
+{{- $version := and $core (or (eq $suffix "") (hasPrefix "-" $suffix)) -}}
+{{- if and $version (or (semverCompare "<2.28.0" $core) (and (eq $core "2.28.0") (ne $suffix ""))) -}}
+/health
+{{- else -}}
+/ready
+{{- end -}}
+{{- end }}
+
 {{- define "dagu.versionLabel" -}}
 {{- $version := include "dagu.imageTag" . | replace "+" "_" | trunc 63 | trimAll "._-" -}}
 {{- default "unknown" $version -}}
