@@ -641,14 +641,42 @@ func (f *testFixture) startWithLabels(labels string) error {
 	f.t.Helper()
 	subCmdBuilder := launcher.NewSubCmdBuilder(f.coord.Config)
 	startSpec := subCmdBuilder.Start(f.dagWrapper.DAG, launcher.StartOptions{Quiet: true, Labels: labels})
-	return launcher.Start(f.coord.Context, asUser(startSpec))
+	return f.launch(asUser(startSpec))
 }
 
 func (f *testFixture) retry(dagRunID string) error {
 	f.t.Helper()
 	subCmdBuilder := launcher.NewSubCmdBuilder(f.coord.Config)
 	retrySpec := subCmdBuilder.Retry(f.dagWrapper.DAG, launcher.RetryOptions{DAGRunID: dagRunID})
-	return launcher.Start(f.coord.Context, asUser(retrySpec))
+	return f.launch(asUser(retrySpec))
+}
+
+// commandExitWait bounds how long the cleanup of a test waits for a command
+// it started to exit before ending it.
+const commandExitWait = 10 * time.Second
+
+// launch starts the dagu command spec without waiting for it. The command
+// follows its run, so the test's cleanup, which runs before the coordinator
+// and workers stop, waits for it to exit and ends it if it outlives the
+// wait. No command then outlives the services it talks to.
+func (f *testFixture) launch(spec launcher.CmdSpec) error {
+	f.t.Helper()
+	proc, err := launcher.StartProcess(f.coord.Context, spec)
+	if err != nil {
+		return err
+	}
+	f.t.Cleanup(func() {
+		select {
+		case <-proc.Done:
+			return
+		case <-time.After(distrTestTimeout(commandExitWait)):
+		}
+		if p, err := os.FindProcess(proc.PID); err == nil {
+			_ = p.Kill()
+		}
+		<-proc.Done
+	})
+	return nil
 }
 
 // asUser returns spec as a user runs the command: without the placement
