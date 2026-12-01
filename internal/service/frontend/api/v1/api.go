@@ -118,6 +118,7 @@ type API struct {
 	storedConnections    func() (connection.Store, error)
 	connectEngine        *connect.Engine
 	toolCatalog          *toolcatalog.Reader
+	toolCalls            toolCalls // Try it calls in flight
 	connectionStatus     func(context.Context, broker.StatusChange)
 	attention            attentionCounts
 	publicURL            func() string // The server's usable public URL, or empty

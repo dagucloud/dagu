@@ -71,6 +71,7 @@ a client secret, refresh token, or access token.`,
 	cmd.AddCommand(connectionReconnectCommand())
 	cmd.AddCommand(connectionRemoveCommand())
 	cmd.AddCommand(connectionToolsCommand())
+	cmd.AddCommand(connectionCallCommand())
 	cmd.AddCommand(connectionAppsCommand())
 	return cmd
 }

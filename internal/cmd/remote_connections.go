@@ -175,3 +175,33 @@ func (c *remoteClient) connectionTools(ctx context.Context, workspace, name, ser
 	}
 	return &out, raw, nil
 }
+
+// callTimeout bounds a Try it request, which waits for the tool's output
+// or the server's form. The server's 60-second write deadline ends the
+// answer sooner.
+const callTimeout = 60 * time.Second
+
+// callConnectionTool calls tool through the connection for a person.
+func (c *remoteClient) callConnectionTool(ctx context.Context, workspace, name, tool string, body api.ConnectionToolCallRequest) (*api.ConnectionToolCallResponse, error) {
+	return c.toolCall(ctx, connectionPath(name, "/tools/"+url.PathEscape(tool)+"/call"), body, workspace)
+}
+
+// answerConnectionToolCall sends the person's answer to the form of call.
+func (c *remoteClient) answerConnectionToolCall(ctx context.Context, workspace, name, call string, body api.ConnectionToolCallAnswer) (*api.ConnectionToolCallResponse, error) {
+	return c.toolCall(ctx, connectionPath(name, "/calls/"+url.PathEscape(call)+"/confirmation"), body, workspace)
+}
+
+func (c *remoteClient) toolCall(ctx context.Context, path string, body any, workspace string) (*api.ConnectionToolCallResponse, error) {
+	var raw json.RawMessage
+	if err := c.atLeast(callTimeout).do(ctx, http.MethodPost, path, body, &raw, workspaceQuery(workspace)); err != nil {
+		return nil, err
+	}
+	// Numbers stay literal, since a tool's output may hold any.
+	var out api.ConnectionToolCallResponse
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	if err := dec.Decode(&out); err != nil {
+		return nil, fmt.Errorf("failed to decode the call response: %w", err)
+	}
+	return &out, nil
+}

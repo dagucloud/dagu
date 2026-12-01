@@ -2056,6 +2056,11 @@ func (srv *Server) shutdownActions(ctx context.Context) shutdownActions {
 	if srv.httpServer != nil {
 		actions.beforeHTTPShutdown = func() {
 			logger.Info(ctx, "Server is shutting down", tag.Addr(srv.httpServer.Addr))
+			// A held Try it call would keep its request open past the
+			// shutdown budget.
+			if srv.apiV1 != nil {
+				srv.apiV1.CancelToolCalls()
+			}
 		}
 		actions.disableHTTPKeepAlives = func() {
 			srv.httpServer.SetKeepAlivesEnabled(false)

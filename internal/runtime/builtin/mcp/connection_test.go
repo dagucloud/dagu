@@ -6,12 +6,15 @@ package mcp
 import (
 	"context"
 	"crypto/tls"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"os"
+	goruntime "runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -99,6 +102,9 @@ func newConnServer(t *testing.T, refuse func(http.ResponseWriter, string) bool) 
 	server := sdk.NewServer(&sdk.Implementation{Name: "test", Version: "1"}, nil)
 	server.AddTool(tool("leak", func(context.Context, *sdk.CallToolRequest) (*sdk.CallToolResult, error) {
 		return &sdk.CallToolResult{Content: text("token at-1 and at-2")}, nil
+	}))
+	server.AddTool(tool("big", func(context.Context, *sdk.CallToolRequest) (*sdk.CallToolResult, error) {
+		return &sdk.CallToolResult{Content: text(strings.Repeat("x", 64<<10))}, nil
 	}))
 	server.AddTool(tool("send", func(ctx context.Context, req *sdk.CallToolRequest) (*sdk.CallToolResult, error) {
 		res, err := req.Session.Elicit(ctx, &sdk.ElicitParams{
@@ -295,4 +301,157 @@ func TestConnectionConfirmationRequired(t *testing.T) {
 	assert.Contains(t, msg, "Send the draft to ops@example.com?")
 	assert.Contains(t, msg, "Workspace admin")
 	assert.Contains(t, msg, "provider: connection")
+}
+
+// Try it hands the server's confirmation request to the person and sends
+// their answer, then returns what a step would write.
+func TestToolCallAnswer(t *testing.T) {
+	t.Parallel()
+	srv := newConnServer(t, nil)
+	conn := &connection.Connection{Name: "work", Provider: connection.ProviderMCP, Resource: srv.srv.URL}
+	for _, action := range []string{"accept", "decline"} {
+		t.Run(action, func(t *testing.T) {
+			t.Parallel()
+			var asked string
+			out := ToolCall{
+				Source:     &tokenSource{conn: conn},
+				Connection: conn,
+				Tool:       "send",
+				Answer: func(_ context.Context, req *sdk.ElicitRequest) (*sdk.ElicitResult, error) {
+					asked = req.Params.Message
+					return &sdk.ElicitResult{Action: action}, nil
+				},
+			}.Run(t.Context())
+			assert.Equal(t, "Send the draft to ops@example.com?", asked)
+			content := decode(t, string(out))["content"].([]any)
+			assert.Equal(t, "confirmation "+action, content[0].(map[string]any)["text"])
+		})
+	}
+}
+
+// An answer that waits for a person ends with the call, so a form that no
+// one answers does not keep the session open after the call's context
+// ends. go-sdk itself never cancels the answer's context.
+//
+// The test does not run in parallel, so that it can count goroutines.
+func TestToolCallUnansweredEnds(t *testing.T) {
+	srv := newConnServer(t, nil)
+	conn := &connection.Connection{Name: "work", Provider: connection.ProviderMCP, Resource: srv.srv.URL}
+	answered := make(chan error, 1)
+	ctx, cancel := context.WithTimeout(t.Context(), 500*time.Millisecond)
+	defer cancel()
+	before := len(clientGoroutines())
+	start := time.Now()
+
+	out := ToolCall{
+		Source: &tokenSource{conn: conn}, Connection: conn, Tool: "send",
+		Answer: func(ctx context.Context, _ *sdk.ElicitRequest) (*sdk.ElicitResult, error) {
+			<-ctx.Done()
+			answered <- ctx.Err()
+			return nil, ctx.Err()
+		},
+	}.Run(ctx)
+
+	assert.Equal(t, kindTimeout, decode(t, string(out))["error"].(map[string]any)["kind"])
+	assert.Less(t, time.Since(start), closeTimeout, "the session closes without waiting out its close timeout")
+	select {
+	case err := <-answered:
+		assert.Error(t, err)
+	default:
+		t.Fatal("the answer still waits after the call ended")
+	}
+	requireGoroutinesSettle(t, before)
+}
+
+// A server that asks to confirm and then never replies to the POST that
+// carries the answer cannot keep the session's goroutines once the call
+// ends. The server answers by hand, so that only the client's goroutines
+// can outlive the call.
+//
+// The test does not run in parallel, so that it can count goroutines.
+func TestToolCallAnswerUnreplied(t *testing.T) {
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			ID     json.RawMessage `json:"id"`
+			Method string          `json:"method"`
+		}
+		body, _ := io.ReadAll(r.Body)
+		_ = json.Unmarshal(body, &req)
+		switch {
+		case req.Method == "initialize":
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = fmt.Fprintf(w, `{"jsonrpc":"2.0","id":%s,"result":{"protocolVersion":"2025-06-18","capabilities":{"tools":{}},"serverInfo":{"name":"raw","version":"1"}}}`, req.ID)
+		case req.Method == "tools/call":
+			w.Header().Set("Content-Type", "text/event-stream")
+			_, _ = io.WriteString(w, "event: message\ndata: {\"jsonrpc\":\"2.0\",\"id\":\"ask-1\",\"method\":\"elicitation/create\","+
+				"\"params\":{\"message\":\"Send?\",\"requestedSchema\":{\"type\":\"object\",\"properties\":{}}}}\n\n")
+			w.(http.Flusher).Flush()
+			<-r.Context().Done()
+		case len(req.ID) > 0 && req.Method == "":
+			// The reply to the confirmation request is never answered.
+			<-r.Context().Done()
+		case len(req.ID) > 0:
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = fmt.Fprintf(w, `{"jsonrpc":"2.0","id":%s,"error":{"code":-32601,"message":"method not found"}}`, req.ID)
+		default:
+			w.WriteHeader(http.StatusAccepted)
+		}
+	}))
+	defer srv.Close()
+	conn := &connection.Connection{Name: "work", Provider: connection.ProviderMCP, Resource: srv.URL}
+	ctx, cancel := context.WithTimeout(t.Context(), 500*time.Millisecond)
+	defer cancel()
+	before := len(clientGoroutines())
+
+	out := ToolCall{
+		Source: &tokenSource{conn: conn}, Connection: conn, Tool: "send",
+		Answer: func(context.Context, *sdk.ElicitRequest) (*sdk.ElicitResult, error) {
+			return &sdk.ElicitResult{Action: "accept"}, nil
+		},
+	}.Run(ctx)
+
+	assert.Equal(t, kindTimeout, decode(t, string(out))["error"].(map[string]any)["kind"], string(out))
+	requireGoroutinesSettle(t, before)
+}
+
+// clientFrames mark a goroutine of the MCP client: its session, its
+// connections, and this package's call. The test servers' goroutines run
+// in the same process and do not count.
+var clientFrames = []string{"streamableClientConn", "(*ClientSession)", "net/http.(*persistConn)", "builtin/mcp.(*caller)", "mcpclient."}
+
+// clientGoroutines returns the stacks of the MCP client's goroutines.
+func clientGoroutines() []string {
+	buf := make([]byte, 1<<22)
+	var client []string
+	for stack := range strings.SplitSeq(string(buf[:goruntime.Stack(buf, true)]), "\n\n") {
+		if slices.ContainsFunc(clientFrames, func(frame string) bool { return strings.Contains(stack, frame) }) {
+			client = append(client, stack)
+		}
+	}
+	return client
+}
+
+// requireGoroutinesSettle waits for the client's goroutines to fall back
+// to before, the count before the call, and prints their stacks when they
+// do not.
+func requireGoroutinesSettle(t *testing.T, before int) {
+	t.Helper()
+	deadline := time.Now().Add(2 * closeTimeout)
+	for len(clientGoroutines()) > before && time.Now().Before(deadline) {
+		time.Sleep(20 * time.Millisecond)
+	}
+	if left := clientGoroutines(); len(left) > before {
+		t.Fatalf("%d client goroutines outlive the call:\n%s", len(left)-before, strings.Join(left, "\n\n"))
+	}
+}
+
+// A call whose responses pass its byte bound fails with too_large.
+func TestToolCallResponseBound(t *testing.T) {
+	t.Parallel()
+	srv := newConnServer(t, nil)
+	conn := &connection.Connection{Name: "work", Provider: connection.ProviderMCP, Resource: srv.srv.URL}
+
+	out := ToolCall{Source: &tokenSource{conn: conn}, Connection: conn, Tool: "big", MaxResponseBytes: 16 << 10}.Run(t.Context())
+
+	assert.Equal(t, kindTooLarge, decode(t, string(out))["error"].(map[string]any)["kind"])
 }

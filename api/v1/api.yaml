@@ -15144,6 +15144,70 @@ paths:
         default:
           $ref: "#/components/responses/ConnectionError"
 
+  /connections/{name}/tools/{tool}/call:
+    parameters:
+      - $ref: "#/components/parameters/ConnectionName"
+      - name: tool
+        in: path
+        required: true
+        schema:
+          type: string
+      - $ref: "#/components/parameters/ConnectionWorkspace"
+      - $ref: "#/components/parameters/RemoteNode"
+    post:
+      summary: "Try an MCP tool of a connection"
+      description: "Calls the tool once, as an mcp.call step with the connection and server does, and returns the step's output. When the MCP server asks to confirm the action, returns its form and a call ID instead. The server holds the call in memory for up to 10 minutes from its start; only the user who started it may answer. Each request waits at most 50 seconds for the output or the next form; a call that takes longer fails with kind timeout. Responses over 192 KiB fail the call with kind too_large, and so does an output over 128 KiB. A form over 64 KiB, or one in url mode, which Dagu does not advertise, is cancelled without being shown. Each call is audited without its arguments. A server that is not one of the connection's MCP services is refused with 400, arguments over 64 KiB with 413, and a call beyond 8 in flight on this server, or 4 per user, with 429. Needs developer or above in the workspace."
+      operationId: "callConnectionTool"
+      tags:
+        - "connections"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ConnectionToolCallRequest"
+      responses:
+        "200":
+          description: "The tool's output, or a confirmation form"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ConnectionToolCallResponse"
+        default:
+          $ref: "#/components/responses/ConnectionError"
+
+  /connections/{name}/calls/{call}/confirmation:
+    parameters:
+      - $ref: "#/components/parameters/ConnectionName"
+      - name: call
+        in: path
+        required: true
+        schema:
+          type: string
+      - $ref: "#/components/parameters/ConnectionWorkspace"
+      - $ref: "#/components/parameters/RemoteNode"
+    post:
+      summary: "Answer a Try it confirmation"
+      description: "Sends the person's answer to the MCP server's confirmation request and returns the tool's output, or the server's next form with a new call ID. An answer names the ID of the form it answers. An ID of an earlier form, of a call that ended, or of a call that another server holds fails with 404 and code call_not_found; call the tool again. Another user gets 403 and the form keeps waiting. Content over 64 KiB is refused with 413. The request waits at most 50 seconds, as a call does. Needs developer or above in the workspace."
+      operationId: "answerConnectionToolCall"
+      tags:
+        - "connections"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ConnectionToolCallAnswer"
+      responses:
+        "200":
+          description: "The tool's output, or the next confirmation form"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ConnectionToolCallResponse"
+        default:
+          $ref: "#/components/responses/ConnectionError"
+
   /workspaces:
     get:
       summary: "List all workspaces"
@@ -17379,6 +17443,7 @@ components:
         - "conflict"
         - "human_task_resume_failed"
         - "payload_too_large"
+        - "call_not_found"
 
     WebhookRequest:
       type: object
@@ -26027,6 +26092,76 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/ConnectionToolServer"
+
+    ConnectionToolCallRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        server:
+          type: string
+          description: "The service whose MCP server to call. Omitted for an mcp connection."
+        arguments:
+          type: object
+          additionalProperties: true
+          x-go-type: json.RawMessage
+          description: "The tool's arguments, as mcp.call's with.arguments, at most 64 KiB as JSON. Numbers keep their literal."
+
+    ConnectionToolCallResponse:
+      type: object
+      required:
+        - status
+      properties:
+        status:
+          type: string
+          enum:
+            - done
+            - confirm
+          description: "done carries output; confirm carries call, confirmation, and expiresAt."
+        output:
+          type: object
+          additionalProperties: true
+          x-go-type: json.RawMessage
+          description: "What an mcp.call step writes to its output: content, structured_content, json, and is_error, or error with its kind and message, as the step writes it."
+        call:
+          type: string
+          description: "The ID that answers this form. Each form of a call gets its own."
+        confirmation:
+          $ref: "#/components/schemas/ConnectionToolConfirmation"
+        expiresAt:
+          type: string
+          format: date-time
+          description: "When the server stops holding the call."
+
+    ConnectionToolConfirmation:
+      type: object
+      required:
+        - message
+      properties:
+        message:
+          type: string
+          description: "The MCP server's question."
+        requestedSchema:
+          type: object
+          additionalProperties: true
+          description: "The form's fields as a flat JSON Schema object, as MCP form elicitation sends it."
+
+    ConnectionToolCallAnswer:
+      type: object
+      additionalProperties: false
+      required:
+        - action
+      properties:
+        action:
+          type: string
+          enum:
+            - accept
+            - decline
+            - cancel
+        content:
+          type: object
+          additionalProperties: true
+          x-go-type: json.RawMessage
+          description: "The form's values, with accept, at most 64 KiB as JSON. Numbers keep their literal."
 
     ViewColumn:
       type: string

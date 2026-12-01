@@ -283,6 +283,8 @@ var remoteNodeOperationAccess = map[string]remoteNodeAccess{
 	"TestConnection":                  remoteNodeAccessDenied,
 	"ListConnectionTools":             remoteNodeAccessDenied,
 	"GetConnectionAttention":          remoteNodeAccessDenied,
+	"CallConnectionTool":              remoteNodeAccessDenied,
+	"AnswerConnectionToolCall":        remoteNodeAccessDenied,
 }
 
 // remoteNodeProfileOperations take a runtime profile in the request body.

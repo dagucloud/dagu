@@ -188,10 +188,10 @@ func TestOutputJSON(t *testing.T) {
 	t.Parallel()
 	for name, tc := range map[string]struct {
 		res  *sdk.CallToolResult
-		want any
+		want json.RawMessage
 	}{
-		"object":         {&sdk.CallToolResult{Content: text(`{"title":"t"}`)}, map[string]any{"title": "t"}},
-		"array":          {&sdk.CallToolResult{Content: text(` [1] `)}, []any{json.Number("1")}},
+		"object":         {&sdk.CallToolResult{Content: text(`{"title":"t"}`)}, json.RawMessage(`{"title":"t"}`)},
+		"array":          {&sdk.CallToolResult{Content: text(` [1] `)}, json.RawMessage(`[1]`)},
 		"plain text":     {&sdk.CallToolResult{Content: text("hello")}, nil},
 		"scalar":         {&sdk.CallToolResult{Content: text("42")}, nil},
 		"trailing text":  {&sdk.CallToolResult{Content: text(`{"a":1} and more`)}, nil},

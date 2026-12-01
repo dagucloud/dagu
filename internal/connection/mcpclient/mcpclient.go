@@ -320,17 +320,24 @@ func providerMessage(resp *http.Response) string {
 	return http.StatusText(resp.StatusCode)
 }
 
+// Answer returns a person's answer to an MCP server's confirmation
+// request.
+type Answer func(context.Context, *sdk.ElicitRequest) (*sdk.ElicitResult, error)
+
 // NewClient returns Dagu's MCP client for a session that uses a connection.
 // It advertises form elicitation, as Spec 107 requires of such a client,
-// and declines every request at once: only a person accepts one. onElicit,
-// when set, receives each request before it is declined.
-func NewClient(onElicit func(*sdk.ElicitRequest)) *sdk.Client {
+// and passes each confirmation request to answer. A nil answer declines
+// every request at once: only a person accepts one.
+func NewClient(answer Answer) *sdk.Client {
+	if answer == nil {
+		answer = decline
+	}
 	return sdk.NewClient(&sdk.Implementation{Name: "dagu", Version: config.Version}, &sdk.ClientOptions{
-		ElicitationHandler: func(_ context.Context, req *sdk.ElicitRequest) (*sdk.ElicitResult, error) {
-			if onElicit != nil {
-				onElicit(req)
-			}
-			return &sdk.ElicitResult{Action: "decline"}, nil
-		},
+		ElicitationHandler: answer,
 	})
+}
+
+// decline is the Answer that declines a confirmation request.
+func decline(context.Context, *sdk.ElicitRequest) (*sdk.ElicitResult, error) {
+	return &sdk.ElicitResult{Action: "decline"}, nil
 }
