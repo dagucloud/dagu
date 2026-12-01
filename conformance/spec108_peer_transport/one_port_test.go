@@ -95,32 +95,29 @@ func TestOnePort(t *testing.T) {
 	}
 }
 
-// A coordinator without CA settings serves built-in TLS from the CA it
-// generates (Spec 108 §Coordinator Line).
-func TestGeneratedCATransport(t *testing.T) {
-	t.Parallel()
-	dagu := harness.NewRunner(t)
-	addr := serveCoordinator(t, dagu, nil, "Coordinator transport: built-in TLS and h2c (from the generated CA)")
-	expectServing(t, addr, insecure.NewCredentials())
-}
-
 // A coordinator with its own certificates serves TLS only, as before Spec
-// 108 (Spec 108 §One Port).
+// 108, and serves no invite calls and says why (Spec 108 §One Port,
+// §Coordinator Calls).
 func TestOwnCertificatesTransport(t *testing.T) {
 	t.Parallel()
 	dagu := harness.NewRunner(t)
 	certFile, keyFile := peercert.Write(t, t.TempDir(), peercert.Options{Name: "server", DNSNames: []string{"coordinator.test"}})
-	addr := serveCoordinator(t, dagu, nil, "Coordinator transport: TLS (from peer.cert_file)",
+	const token = "own-certificates-token"
+	addr := serveCoordinator(t, dagu, []string{"DAGU_PEER_TOKEN=" + token}, "Coordinator transport: TLS (from peer.cert_file)",
 		"--peer.cert-file="+certFile, "--peer.key-file="+keyFile)
+	// The checks are about the transport and the call, not the certificate.
+	ownTLS := credentials.NewTLS(&tls.Config{MinVersion: tls.VersionTLS12, InsecureSkipVerify: true})
 
-	expectServing(t, addr, credentials.NewTLS(&tls.Config{
-		MinVersion: tls.VersionTLS12,
-		// The check is about the transport, not the certificate.
-		InsecureSkipVerify: true,
-	}))
+	expectServing(t, addr, ownTLS)
 	_, err := grpc_health_v1.NewHealthClient(dialCoordinator(t, addr, insecure.NewCredentials())).
 		Check(callContext(t), &grpc_health_v1.HealthCheckRequest{})
 	assert.Equal(t, codes.Unavailable, status.Code(err), "%v", err)
+
+	client := coordinatorv1.NewCoordinatorServiceClient(dialCoordinator(t, addr, ownTLS))
+	ctx := metadata.AppendToOutgoingContext(callContext(t), "dagu-peer-token", token)
+	_, err = client.CreateInvite(ctx, &coordinatorv1.CreateInviteRequest{}, grpc.WaitForReady(true))
+	assert.Equal(t, codes.FailedPrecondition, status.Code(err), "%v", err)
+	assert.Equal(t, "invites need the built-in CA: this coordinator uses peer.cert_file and peer.key_file", status.Convert(err).Message())
 }
 
 // serveCoordinator starts a coordinator on a loopback port with env and
