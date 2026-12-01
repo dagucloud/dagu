@@ -42,7 +42,7 @@ func (l *OIDCPolicyLoader) Load() (OIDCPolicy, error) {
 	bindOIDCPolicyEnvironment(v)
 
 	for i, filename := range l.configFiles {
-		data, err := os.ReadFile(filename)
+		data, err := os.ReadFile(filename) //nolint:gosec // the config files the server loaded at startup
 		if err != nil {
 			return OIDCPolicy{}, fmt.Errorf("read OIDC policy config %q: %w", filename, err)
 		}

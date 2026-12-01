@@ -114,8 +114,11 @@ func renderConfigPaths(ctx *Context) error {
 	}
 
 	for _, r := range rows {
-		if r.value != "" {
-			fmt.Fprintf(w, "%s:\t%s\n", r.label, r.value)
+		if r.value == "" {
+			continue
+		}
+		if _, err := fmt.Fprintf(w, "%s:\t%s\n", r.label, r.value); err != nil {
+			return err
 		}
 	}
 
@@ -124,9 +127,13 @@ func renderConfigPaths(ctx *Context) error {
 
 func renderSettingsTable(out io.Writer, settings []config.Setting) error {
 	w := tabwriter.NewWriter(out, 0, 0, 3, ' ', 0)
-	fmt.Fprintln(w, "KEY\tVALUE\tSOURCE")
+	if _, err := fmt.Fprintln(w, "KEY\tVALUE\tSOURCE"); err != nil {
+		return err
+	}
 	for _, s := range settings {
-		fmt.Fprintf(w, "%s\t%s\t%s\n", s.Key, s.Value, s.Source)
+		if _, err := fmt.Fprintf(w, "%s\t%s\t%s\n", s.Key, s.Value, s.Source); err != nil {
+			return err
+		}
 	}
 	return w.Flush()
 }

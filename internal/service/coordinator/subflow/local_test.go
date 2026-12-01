@@ -188,10 +188,10 @@ func TestLocalEnqueueUsesStoresForDAG(t *testing.T) {
 	runID := uuid.Must(uuid.NewV7()).String()
 	require.NoError(t, enqueue(runID))
 	require.Equal(t, child.Location, picked)
-	items, err := th.QueueStore.List(th.Context, child.DAG.ProcGroup())
+	items, err := th.QueueStore.List(th.Context, child.ProcGroup())
 	require.NoError(t, err)
 	require.Len(t, items, 1)
-	attempt, err := th.DAGRunRepository.FindAttempt(th.Context, ir.NewDAGRunRef(child.DAG.Name, runID))
+	attempt, err := th.DAGRunRepository.FindAttempt(th.Context, ir.NewDAGRunRef(child.Name, runID))
 	require.NoError(t, err)
 	status, err := attempt.ReadStatus(th.Context)
 	require.NoError(t, err)
@@ -227,7 +227,7 @@ func TestLocalRunUsesStateStoreForDAG(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, ir.Succeeded, result.Status)
 
-	ref := dagrun.StateRef{Scope: dagrun.StateScopeDAG, Namespace: child.DAG.Name, Key: "owner"}
+	ref := dagrun.StateRef{Scope: dagrun.StateScopeDAG, Namespace: child.Name, Key: "owner"}
 	_, err = picked.Get(th.Context, ref)
 	require.NoError(t, err)
 	_, err = th.StateStore.Get(th.Context, ref)
