@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
@@ -145,6 +146,9 @@ func TestMigratedProjectWikiFindsRootInAnyCase(t *testing.T) {
 	t.Parallel()
 
 	f := newWikiFixture(t)
+	if !fileutil.IsCaseInsensitiveFS(f.cfg.Paths.WikiDir) {
+		t.Skip("the file system tells team from Team")
+	}
 	ctx := t.Context()
 	store := f.wiki(t, f.teamProject(t))
 
@@ -155,6 +159,21 @@ func TestMigratedProjectWikiFindsRootInAnyCase(t *testing.T) {
 	assert.Equal(t, "plan", search.Items[0].ID)
 	_, err = store.Get(ctx, "plan")
 	require.NoError(t, err)
+}
+
+// TestMigratedProjectWikiRootMatchesCase: where the file system tells case
+// apart, team/ is another directory than Team/, so it is not Team's wiki,
+// as v2 matched workspace directories exactly.
+func TestMigratedProjectWikiRootMatchesCase(t *testing.T) {
+	f := newWikiFixture(t)
+	if fileutil.IsCaseInsensitiveFS(f.cfg.Paths.WikiDir) {
+		t.Skip("the file system does not tell team from Team")
+	}
+	store := f.wiki(t, f.teamProject(t))
+
+	assert.Empty(t, flatIDs(t, store))
+	_, err := store.Get(t.Context(), "plan")
+	require.ErrorIs(t, err, wiki.ErrPageNotFound)
 }
 
 func TestMigratedProjectWikiStaysInPlace(t *testing.T) {
@@ -251,66 +270,61 @@ func TestWikiPagesLeftBehindAreLogged(t *testing.T) {
 	assert.Equal(t, 1, entry.Count)
 }
 
-// TestMovedWikiLeavesProjectOfOtherCase registers project Ops from
-// workspace Ops beside ops. Their v2 names differ only in case, so each
-// has its own directory on a file system that tells case apart. Moving ops
-// leaves the pages and history of Ops where they are, and no warning counts
-// them as pages ops left behind.
-func TestMovedWikiLeavesProjectOfOtherCase(t *testing.T) {
-	f := newWikiFixture(t)
-	if fileutil.IsCaseInsensitiveFS(f.cfg.Paths.WikiDir) {
-		t.Skip("the file system does not tell ops from Ops")
+// TestMovedWikiLeavesOtherCase moves ops while a directory whose name
+// differs from ops only in case holds other pages: those of project Ops2,
+// migrated from workspace Ops, or those of a default-wiki folder OPS, which
+// v2 kept apart from workspace ops. On a file system that tells case apart,
+// neither directory is ops's, so its pages and history stay, and no warning
+// counts them as pages ops left behind.
+func TestMovedWikiLeavesOtherCase(t *testing.T) {
+	for name, otherWiki := range map[string]func(t *testing.T, f *wikiFixture) wiki.PageStore{
+		"project": func(t *testing.T, f *wikiFixture) wiki.PageStore {
+			other, err := f.registry.Create(t.Context(), project.CreateInput{Name: "Ops2", MigratedFrom: "Ops"})
+			require.NoError(t, err)
+			require.NoError(t, os.MkdirAll(filepath.Join(f.cfg.Paths.WikiDir, "Ops"), 0o750))
+			return f.wiki(t, other)
+		},
+		// Pages under OPS/ written through the shared store, as v2's
+		// default wiki wrote them.
+		"folder": func(_ *testing.T, f *wikiFixture) wiki.PageStore {
+			return &wikiView{store: f.wikis.shared, root: "OPS"}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newWikiFixture(t)
+			if fileutil.IsCaseInsensitiveFS(f.cfg.Paths.WikiDir) {
+				t.Skip("the file system does not tell ops from OPS")
+			}
+			ctx := t.Context()
+			other := otherWiki(t, f)
+			require.NoError(t, other.Create(ctx, "plan", "v1"))
+			require.NoError(t, other.Update(ctx, "plan", "v2"))
+			_, err := other.PutAttachment(ctx, "plan", "diagram.png", strings.NewReader("png"))
+			require.NoError(t, err)
+			require.NoError(t, f.wiki(t, f.ops).Update(ctx, "runbook", "v2"))
+
+			moveOpsWiki(t, f)
+			// The next open reads the wiki directory anew, as after a restart,
+			// and finds only the other directory left.
+			f.wikis.checkedAt = time.Time{}
+			var logs bytes.Buffer
+			logCtx := logger.WithLogger(ctx, logger.NewLogger(logger.WithWriter(&logs), logger.WithQuiet()))
+			store, err := f.wikis.storeOf(logCtx, f.ops)
+			require.NoError(t, err)
+
+			moved, err := store.ListRevisions(ctx, "runbook")
+			require.NoError(t, err)
+			assert.Len(t, moved, 1)
+			revisions, err := other.ListRevisions(ctx, "plan")
+			require.NoError(t, err)
+			assert.Len(t, revisions, 1)
+			file, _, err := other.OpenAttachment(ctx, "plan", "diagram.png")
+			require.NoError(t, err)
+			require.NoError(t, file.Close())
+			assert.Equal(t, []string{"plan"}, flatIDs(t, other))
+			assert.NotContains(t, logs.String(), "Wiki pages left")
+		})
 	}
-	ctx := t.Context()
-	other, err := f.registry.Create(ctx, project.CreateInput{Name: "Ops2", MigratedFrom: "Ops"})
-	require.NoError(t, err)
-	require.NoError(t, os.MkdirAll(filepath.Join(f.cfg.Paths.WikiDir, "Ops"), 0o750))
-	otherWiki := f.wiki(t, other)
-	require.NoError(t, otherWiki.Create(ctx, "plan", "v1"))
-	require.NoError(t, otherWiki.Update(ctx, "plan", "v2"))
-	_, err = otherWiki.PutAttachment(ctx, "plan", "diagram.png", strings.NewReader("png"))
-	require.NoError(t, err)
-
-	moveOpsWiki(t, f)
-	var logs bytes.Buffer
-	logCtx := logger.WithLogger(ctx, logger.NewLogger(logger.WithWriter(&logs), logger.WithQuiet()))
-	_, err = f.wikis.storeOf(logCtx, f.ops)
-	require.NoError(t, err)
-
-	revisions, err := otherWiki.ListRevisions(ctx, "plan")
-	require.NoError(t, err)
-	assert.Len(t, revisions, 1)
-	_, _, err = otherWiki.OpenAttachment(ctx, "plan", "diagram.png")
-	require.NoError(t, err)
-	assert.Equal(t, []string{"plan"}, flatIDs(t, otherWiki))
-	assert.NotContains(t, logs.String(), "Wiki pages left")
-}
-
-// TestMovedWikiLeavesFolderOfOtherCase keeps an Ops directory beside ops
-// that no migrated project owns. The in-place wiki of ops reads only ops, so
-// moving it takes only that directory's history.
-func TestMovedWikiLeavesFolderOfOtherCase(t *testing.T) {
-	f := newWikiFixture(t)
-	if fileutil.IsCaseInsensitiveFS(f.cfg.Paths.WikiDir) {
-		t.Skip("the file system does not tell ops from Ops")
-	}
-	ctx := t.Context()
-	require.NoError(t, f.wikis.shared.Create(ctx, "Ops/runbook", "other v1"))
-	require.NoError(t, f.wikis.shared.Update(ctx, "Ops/runbook", "other v2"))
-	require.NoError(t, f.wiki(t, f.ops).Update(ctx, "runbook", "v2"))
-
-	moveOpsWiki(t, f)
-	store := f.wiki(t, f.ops)
-
-	revisions, err := store.ListRevisions(ctx, "runbook")
-	require.NoError(t, err)
-	require.Len(t, revisions, 1)
-	revision, err := store.GetRevision(ctx, "runbook", revisions[0].Rev)
-	require.NoError(t, err)
-	assert.Equal(t, "needle [[home]]", revision.Content)
-	left, err := f.wikis.shared.ListRevisions(ctx, "Ops/runbook")
-	require.NoError(t, err)
-	assert.Len(t, left, 1)
 }
 
 // TestProjectOfOtherCaseWithoutFolderStartsEmpty registers project Ops2

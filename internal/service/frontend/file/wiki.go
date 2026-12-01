@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -16,6 +17,7 @@ import (
 	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
+	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
 	"github.com/dagucloud/dagu/v2/internal/pagination"
@@ -52,6 +54,10 @@ type projectWikis struct {
 	// shared is the store of the default wiki directory.
 	shared   *filewiki.Store
 	defaults *wikiView
+	// foldCase reports whether the file system of the default wiki directory
+	// ignores letter case, so that names differing only in case name one
+	// directory.
+	foldCase bool
 
 	mu        sync.Mutex
 	checkedAt time.Time
@@ -72,6 +78,7 @@ func newProjectWikis(cfg *config.Config, registry project.Registry, shared *file
 		cfg:      cfg,
 		registry: registry,
 		shared:   shared,
+		foldCase: fileutil.IsCaseInsensitiveFS(cfg.Paths.WikiDir),
 		own:      make(map[string]*filewiki.Store),
 		opening:  make(map[string]*sync.Mutex),
 	}
@@ -160,19 +167,27 @@ func (w *projectWikis) cachedStore(id string) *filewiki.Store {
 }
 
 // inPlaceDirs returns a function that reports whether a top-level directory
-// of the default wiki directory is the one inPlaceRoot gives for the
-// migrated project from workspace name, so the move takes the history of the
-// pages its in-place wiki showed and no other. Call it after migratedRoots.
+// of the default wiki directory holds the pages of the migrated project from
+// workspace name, by the rule inPlaceRoot follows. Call it after
+// migratedRoots.
 func (w *projectWikis) inPlaceDirs(name string) func(dir string) bool {
-	root := w.inPlaceRoot(name)
-	return func(dir string) bool { return dir == root }
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if inAnyCase(name, slices.Collect(maps.Keys(w.onDisk)), w.foldCase) {
+		return func(dir string) bool { return strings.EqualFold(dir, name) }
+	}
+	return func(dir string) bool { return dir == name }
 }
 
-// sharesFold reports whether another of names differs from name only in
-// case. Such projects each own only the directory spelled as their name.
-// Any other project owns its directory in whatever case it is spelled.
-func sharesFold(name string, names []string) bool {
-	return slices.ContainsFunc(names, func(other string) bool {
+// inAnyCase reports whether the in-place directory of the migrated project
+// from workspace name matches name without regard to case. It does only on
+// a file system that ignores case, where such names are one directory, and
+// only while no other of names differs from name only in case. Otherwise
+// the directory is spelled exactly as name. The rule cannot follow the
+// directories on disk, since moving the project's own directory away
+// leaves the others.
+func inAnyCase(name string, names []string, foldCase bool) bool {
+	return foldCase && !slices.ContainsFunc(names, func(other string) bool {
 		return other != name && strings.EqualFold(other, name)
 	})
 }
@@ -265,7 +280,7 @@ func (w *projectWikis) migratedRoots(ctx context.Context) ([]string, error) {
 	onDisk := make(map[string]string, len(names))
 	for _, name := range names {
 		onDisk[name] = name
-		if !sharesFold(name, names) {
+		if inAnyCase(name, names, w.foldCase) {
 			onDisk[name] = diskSpelling(name, dirs)
 		}
 		for _, dir := range dirs {
@@ -279,9 +294,9 @@ func (w *projectWikis) migratedRoots(ctx context.Context) ([]string, error) {
 }
 
 // inPlaceRoot returns the directory under the default wiki directory that
-// holds the pages of the migrated project from workspace name: the one
-// spelled as name when sharesFold says so, and otherwise the one on disk
-// that matches name without regard to case. Call it after migratedRoots.
+// holds the pages of the migrated project from workspace name: the one on
+// disk that matches name without regard to case when inAnyCase says so, and
+// otherwise the one spelled as name. Call it after migratedRoots.
 func (w *projectWikis) inPlaceRoot(name string) string {
 	w.mu.Lock()
 	defer w.mu.Unlock()

@@ -1070,11 +1070,12 @@ Rules:
 
 - Project `X`'s wiki is `<wiki>/X/` until `<projects_dir>/X/wiki/` exists.
   Its pages keep their attachments, revisions, and page metadata.
-- `<wiki>/X/` is the directory whose name matches `X`'s workspace name
-  without regard to case. When another migrated project's workspace name
-  differs from `X`'s only in case, it is the directory spelled exactly as
-  `X`'s workspace name, and `X`'s wiki is empty until that directory
-  exists. The move and the warning below follow the same rule.
+- `<wiki>/X/` is the directory spelled exactly as `X`'s workspace name, as
+  v2 matched it. On a file system that ignores case, it is the directory
+  whose name matches without regard to case, unless another migrated
+  project's workspace name differs from `X`'s only in case. `X`'s wiki is
+  empty until that directory exists. The move and the warning below follow
+  the same rule.
 - The default project's wiki leaves `<wiki>/X/` out, compared without regard
   to case. Its lists, search, and reads show no page there, and a write
   there, including a rename into or out of it, is refused as a conflict.
