@@ -305,13 +305,11 @@ func wakeTopicsForDAGRunEvent(mux *Multiplexer, event *eventstore.Event, service
 	}
 	_, serviceDAGRun := serviceDAGs[dagName]
 
-	if snapshot.Name != "" && snapshot.DAGRunID != "" {
-		mux.WakeTopic(TopicTypeDAGRun, snapshot.Name+"/"+snapshot.DAGRunID)
-	}
+	mux.WakeDAGRun(snapshot.Name, snapshot.DAGFile, snapshot.DAGRunID)
 
 	root := snapshot.Root
 	if root.Name != "" && root.DAGRunID != "" && (root.Name != snapshot.Name || root.DAGRunID != snapshot.DAGRunID) {
-		mux.WakeTopic(TopicTypeDAGRun, root.Name+"/"+root.DAGRunID)
+		mux.WakeDAGRun(root.Name, "", root.DAGRunID)
 		mux.WakeTopic(TopicTypeSubDAGRun, root.Name+"/"+root.DAGRunID+"/"+snapshot.DAGRunID)
 		if snapshot.Parent.Name != "" && snapshot.Parent.DAGRunID != "" {
 			mux.WakeTopic(TopicTypeSubDAGRun, root.Name+"/"+root.DAGRunID+"/"+snapshot.Parent.DAGRunID)

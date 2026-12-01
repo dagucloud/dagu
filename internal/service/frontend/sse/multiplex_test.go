@@ -14,6 +14,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
@@ -1424,6 +1425,107 @@ func TestMultiplexTopicMaxIntervalRefetchesWithoutWakes(t *testing.T) {
 		time.Sleep(maxInterval)
 		synctest.Wait()
 		require.Equal(t, int32(4), fetches.Load(), "the maximum interval refetches without a wake")
+	})
+}
+
+// A topic refetches at its maximum interval only while its last payload is
+// not settled; once settled, only a wake refetches it, and that fetch checks
+// again.
+func TestMultiplexTopicMaxIntervalStopsWhenSettled(t *testing.T) {
+	t.Parallel()
+
+	synctest.Test(t, func(t *testing.T) {
+		const maxInterval = 3 * time.Second
+
+		mux := NewMultiplexer(StreamConfig{}, nil)
+		t.Cleanup(mux.Shutdown)
+
+		var fetches atomic.Int32
+		var ended atomic.Bool
+		mux.RegisterFetcher(TopicTypeDAGRun, func(context.Context, string) (any, error) {
+			return map[string]any{"revision": fetches.Add(1), "ended": ended.Load()}, nil
+		})
+		mux.SetRefreshMode(TopicTypeDAGRun, TopicRefreshModeOnDemand)
+		mux.SetMaxInterval(TopicTypeDAGRun, maxInterval)
+		mux.SetSettledCheck(TopicTypeDAGRun, func(payload []byte) bool {
+			var p struct {
+				Ended bool `json:"ended"`
+			}
+			return json.Unmarshal(payload, &p) == nil && p.Ended
+		})
+
+		result, err := mux.createSession(context.Background(), httptest.NewRecorder(), []string{"dagrun:test/run-1"}, 0)
+		require.NoError(t, err)
+		defer mux.removeSession(result.session)
+		result.session.bootstrapTopics(t.Context(), 0, result.topics)
+		require.Equal(t, int32(1), fetches.Load())
+
+		time.Sleep(maxInterval)
+		synctest.Wait()
+		require.Equal(t, int32(2), fetches.Load(), "a run in progress refetches at the maximum interval")
+
+		ended.Store(true)
+		time.Sleep(maxInterval)
+		synctest.Wait()
+		require.Equal(t, int32(3), fetches.Load(), "the refetch that sees the end")
+		time.Sleep(3 * maxInterval)
+		synctest.Wait()
+		require.Equal(t, int32(3), fetches.Load(), "an ended run refetches no more without a wake")
+
+		ended.Store(false)
+		mux.WakeTopic(TopicTypeDAGRun, "test/run-1")
+		synctest.Wait()
+		require.Equal(t, int32(4), fetches.Load(), "a wake refetches")
+		time.Sleep(maxInterval)
+		synctest.Wait()
+		require.Equal(t, int32(5), fetches.Load(), "a run in progress again refetches at the maximum interval")
+	})
+}
+
+// A run event wakes the topics of its run whether a client named the DAG by
+// its name or by its file, with or without the YAML extension, and leaves
+// the topics of other runs alone.
+func TestMultiplexerWakeDAGRunMatchesNameOrFile(t *testing.T) {
+	t.Parallel()
+
+	synctest.Test(t, func(t *testing.T) {
+		mux := NewMultiplexer(StreamConfig{}, nil)
+		t.Cleanup(mux.Shutdown)
+
+		var mu sync.Mutex
+		fetches := map[string]int{}
+		mux.RegisterFetcher(TopicTypeDAGRun, func(_ context.Context, identifier string) (any, error) {
+			mu.Lock()
+			defer mu.Unlock()
+			fetches[identifier]++
+			return map[string]int{identifier: fetches[identifier]}, nil
+		})
+		mux.SetRefreshMode(TopicTypeDAGRun, TopicRefreshModeOnDemand)
+
+		topics := []string{
+			"dagrun:report/run-1",
+			"dagrun:report-file/run-1",
+			"dagrun:report-file.yaml/run-1",
+			"dagrun:report/run-2",
+			"dagrun:other/run-1",
+		}
+		result, err := mux.createSession(context.Background(), httptest.NewRecorder(), topics, 0)
+		require.NoError(t, err)
+		defer mux.removeSession(result.session)
+		result.session.bootstrapTopics(t.Context(), 0, result.topics)
+
+		mux.WakeDAGRun("report", "report-file", "run-1")
+		synctest.Wait()
+
+		mu.Lock()
+		defer mu.Unlock()
+		assert.Equal(t, map[string]int{
+			"report/run-1":           2,
+			"report-file/run-1":      2,
+			"report-file.yaml/run-1": 2,
+			"report/run-2":           1,
+			"other/run-1":            1,
+		}, fetches)
 	})
 }
 

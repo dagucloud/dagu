@@ -128,6 +128,11 @@ const (
 	// backfillMaxInterval bounds how stale a backfill gets when no run event
 	// wakes it, such as when the scheduler ends it or queues no run yet.
 	backfillMaxInterval = 30 * time.Second
+	// dagRunMaxInterval bounds how stale a run in progress gets when no run
+	// event wakes it: its steps change without an event, and a run event can
+	// come before the topic of a run that was just started exists. A run
+	// that ended is read again only when an event wakes its topic.
+	dagRunMaxInterval = 5 * time.Second
 )
 
 var wikiSSETopicTypes = [...]sse.TopicType{
@@ -1872,6 +1877,10 @@ func (srv *Server) registerDedicatedSSEFetchers(registrar *sse.Multiplexer) {
 			registrar.SetRefreshMode(topicType, sse.TopicRefreshModeOnDemand)
 		}
 		registrar.SetMaxInterval(sse.TopicTypeBackfill, backfillMaxInterval)
+		for _, topicType := range []sse.TopicType{sse.TopicTypeDAGRun, sse.TopicTypeSubDAGRun} {
+			registrar.SetMaxInterval(topicType, dagRunMaxInterval)
+			registrar.SetSettledCheck(topicType, apiv1.DAGRunDetailsEnded)
+		}
 		// Only the run events feed the change feed, so without them the
 		// topic is unsupported and a list polls the activity instead.
 		registrar.RegisterFetcher(sse.TopicTypeDAGRunChanges, srv.apiV1.GetDAGRunChangesData)
