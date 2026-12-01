@@ -119,7 +119,9 @@ When another Dagu already serves the same data folder, such as the
 service or a `dagu start-all` in a terminal, Dagu Desktop does not register
 its own service. It opens the running server's UI, and the tray reads "Run
 by launchd" (or Homebrew, systemd, the Windows service, another process).
-The app never starts, stops or updates that server.
+The app never starts, stops or updates that server. When that server can
+prove itself through the desktop sign-in handoff, the window signs in on
+its own; otherwise the window shows the server's sign-in page.
 
 A later phase adds "Let Dagu Desktop run Dagu", which turns off the other
 service, registers Dagu Desktop's, and keeps the data folder.
@@ -138,9 +140,10 @@ service, registers Dagu Desktop's, and keeps the data folder.
 ### Updates
 
 - The app checks for updates daily and downloads them in the background.
-- Installing an update replaces the app, then restarts the background
-  service on the new version. Scheduling pauses for a few seconds; runs in
-  progress keep running. The tray offers "Restart to Update", and the app
+- Installing an update replaces the app and, when Dagu was running,
+  restarts the background service on the new version. Scheduling pauses
+  for a few seconds; runs in progress keep running. A stopped Dagu stays
+  stopped. The tray offers "Restart to Update", and the app
   installs a downloaded update at the next start of Dagu Desktop.
 - The web UI update banner inside the app is replaced by that prompt. In an
   outside browser it reads "Update from Dagu Desktop".
@@ -291,14 +294,29 @@ data folder:
 - Each start of the server writes a random 256-bit secret into its service
   registry entry, a file readable only by the user. Another local user can
   bind a port but cannot read that file.
-- New endpoint `POST /api/v1/auth/desktop`, served only when
-  `DAGU_DESKTOP=1` and only to loopback clients. Dagu Desktop sends a nonce;
-  the server answers with an HMAC of it under the secret and a nonce of its
-  own; the app checks that HMAC, then answers with an HMAC of the server's
-  nonce; the server returns a session token for the desktop user.
+- New endpoint `POST /api/v1/auth/desktop`, served only to loopback
+  clients by any server that wrote a secret `k` into its registry entry. A
+  setting turns it off. One handshake runs as follows:
+  1. The app sends a random client nonce `cn`.
+  2. The server picks a random server nonce `sn`, keeps it for one use and
+     at most 30 seconds, and returns `sn` with
+     `HMAC(k, "dagu-desktop/server" || cn || sn)`.
+  3. The app checks that proof, then sends `cn`, `sn` and
+     `HMAC(k, "dagu-desktop/client" || cn || sn)`.
+  4. The server checks the client proof against the stored `sn`, discards
+     `sn`, and returns a session token for the desktop user.
+
+  The two proofs carry different labels and both cover the whole
+  handshake, so a proof taken from one role or one handshake cannot be
+  replayed as another.
 - Dagu Desktop loads the UI only after the server's proof checks out, and
   hands the token to the window before the UI loads. When the UI later
   navigates to `/login`, it signs in again the same way.
+- A server that cannot prove itself, such as an older version without the
+  endpoint, or a system service whose registry entry belongs to another
+  account, gets no stored credential. The window shows that server's own
+  sign-in page, as a browser would, and the tray marks the server as not
+  verified.
 - First start: Dagu Desktop starts the service once with
   `DAGU_AUTH_BUILTIN_INITIAL_ADMIN_USERNAME` set to the OS user and
   `..._PASSWORD_FILE` pointing at a random password in a file readable only
@@ -391,7 +409,7 @@ top of that rule.
   not offer its own update for them and only notes a newer release.
 - New secrets: the repository GPG private key and its passphrase.
 
-### Updates
+### Update mechanism
 
 - The app version is the Dagu tag. The bundled `dagu` changes only with the
   app.
@@ -399,7 +417,8 @@ top of that rule.
   half is pinned in the app. It covers the macOS app, the Windows NSIS
   installs and the AppImage.
 - After installing an update, Dagu Desktop refreshes the service's copy of
-  `dagu` where there is one and restarts the service.
+  `dagu` where there is one. It restarts the service only if Dagu was
+  running before the update; a stopped Dagu stays stopped.
 - The release publishes `latest.json` last, after every bundle, at a stable
   URL (`releases/latest/download/latest.json`).
 
@@ -503,8 +522,9 @@ case-insensitive file systems.
 - Go tests for install method detection (environment variable and CLI
   link), the desktop run-binary copy, cleanup that keeps a copy in use,
   the lifeline, the registry entry and its file permissions, and the
-  handoff: a wrong proof is rejected, and the endpoint is absent without
-  `DAGU_DESKTOP=1` and refuses non-loopback clients.
+  handoff: a wrong proof, a server proof replayed as a client proof, and a
+  reused or expired server nonce are rejected, and non-loopback clients are
+  refused.
 - A `desktop.yaml` workflow, filtered to `desktop/**` and gated by
   `full-ci`: `cargo fmt`, `clippy`, tests, unsigned bundles on every
   target, and a `--smoke` launch (under xvfb on Linux) that registers the
