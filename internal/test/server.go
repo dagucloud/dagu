@@ -379,9 +379,11 @@ func (r *Response) Unmarshal(t *testing.T, v any) {
 
 // waitForServerStart polls the health endpoint until the server is ready.
 // serverStartTimeout bounds the wait for a test server to answer its health
-// check. A CI runner busy with other test binaries can take seconds to
-// schedule the server's first request.
-const serverStartTimeout = 30 * time.Second
+// check, which only catches a server that hangs: one that fails reports it
+// at once. The first server of a test process parses the API specification,
+// and a CI runner busy with race-enabled test binaries has stretched that
+// past 30 seconds.
+const serverStartTimeout = 2 * time.Minute
 
 func waitForServerStart(t *testing.T, url string, serveErr <-chan error) {
 	t.Helper()
