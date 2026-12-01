@@ -735,6 +735,13 @@ func TestServerRejectsRebindingHostWithoutAuth(t *testing.T) {
 	require.NoError(t, resp.Body.Close())
 }
 
+// serveStartTimeout is how long a test gives Serve to start: to bind its
+// address, report it ready, or fail. Serve builds its routes first, and the
+// first Serve of the test process also parses the OpenAPI spec, which every
+// concurrent Serve waits for. Under the race detector on a busy runner that
+// can take several seconds, so the timeout only catches a Serve that hangs.
+const serveStartTimeout = 30 * time.Second
+
 // startServeTestServer serves cfg on an IPv4 loopback listener until the test
 // ends and returns its base URL with a client that closes every connection.
 func startServeTestServer(t *testing.T, cfg *config.Config, configure func(*Server)) (string, *http.Client) {
@@ -781,7 +788,7 @@ func startServeTestServer(t *testing.T, cfg *config.Config, configure func(*Serv
 			return false
 		}
 		return resp.Body.Close() == nil
-	}, 10*time.Second, 20*time.Millisecond, "server never started serving")
+	}, serveStartTimeout, 20*time.Millisecond, "server never started serving")
 	return baseURL, client
 }
 
@@ -821,7 +828,7 @@ func serveError(t *testing.T, cfg *config.Config, opts ...ServerOption) error {
 	select {
 	case err := <-done:
 		return err
-	case <-time.After(5 * time.Second):
+	case <-time.After(serveStartTimeout):
 		t.Fatal("Serve kept running without serving")
 		return nil
 	}
@@ -944,7 +951,7 @@ func TestServeWithoutNotificationMonitors(t *testing.T) {
 			case <-ready:
 			case err := <-serveDone:
 				t.Fatalf("Serve returned before it was ready: %v", err)
-			case <-time.After(5 * time.Second):
+			case <-time.After(serveStartTimeout):
 				t.Fatal("server never became ready")
 			}
 			assert.Equal(t, tt.wantLeases, leases.Load())
