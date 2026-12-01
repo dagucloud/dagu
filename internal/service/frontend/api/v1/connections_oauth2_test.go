@@ -43,10 +43,12 @@ func TestCreateOAuth2App(t *testing.T) {
 		{name: "SecretInQuery", endpoints: &apigen.OAuthAppEndpoints{TokenUrl: new("https://auth.example.com/token?client_secret=" + testClientSecret)}, wantStatus: http.StatusBadRequest},
 		{name: "TokenInQuery", endpoints: &apigen.OAuthAppEndpoints{TokenUrl: new("https://auth.example.com/token?token=" + testClientSecret)}, wantStatus: http.StatusBadRequest},
 		{name: "CamelCaseSecret", endpoints: &apigen.OAuthAppEndpoints{TokenUrl: new("https://auth.example.com/token?clientSecret=" + testClientSecret)}, wantStatus: http.StatusBadRequest},
+		{name: "SecretSuffix", endpoints: &apigen.OAuthAppEndpoints{TokenUrl: new("https://auth.example.com/token?subscription-key=" + testClientSecret)}, wantStatus: http.StatusBadRequest},
+		{name: "AzureSig", endpoints: &apigen.OAuthAppEndpoints{TokenUrl: new("https://auth.example.com/token?sig=" + testClientSecret)}, wantStatus: http.StatusBadRequest},
 		// u.Query would drop these pairs, and with them the credential.
 		{name: "MalformedEscape", endpoints: &apigen.OAuthAppEndpoints{TokenUrl: new("https://auth.example.com/token?client_secret=" + testClientSecret + "%zz")}, wantStatus: http.StatusBadRequest},
 		{name: "Semicolon", endpoints: &apigen.OAuthAppEndpoints{TokenUrl: new("https://auth.example.com/token?x=1;client_secret=" + testClientSecret)}, wantStatus: http.StatusBadRequest},
-		{name: "PlainQuery", endpoints: &apigen.OAuthAppEndpoints{TokenUrl: new("https://auth.example.com/token?tenant=acme")}},
+		{name: "PlainQuery", endpoints: &apigen.OAuthAppEndpoints{TokenUrl: new("https://auth.example.com/token?tenant=acme&api-version=2&token_type_hint=x")}},
 		{name: "UserInfo", endpoints: &apigen.OAuthAppEndpoints{TokenUrl: new("https://dagu:" + testClientSecret + "@auth.example.com/token")}, wantStatus: http.StatusBadRequest},
 	}
 	for _, tt := range tests {

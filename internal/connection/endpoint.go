@@ -15,13 +15,17 @@ import (
 // localhostName is the one hostname that counts as a loopback address.
 const localhostName = "localhost"
 
-// secretParams are query parameters that hold a credential, lowercased and
-// without separators (see paramKey). An endpoint URL is shown to every
-// manager and kept in clear, so it may carry none: the client secret has
-// its own encrypted field.
-var secretParams = []string{
-	"clientsecret", "secret", "password", "token", "accesstoken", "refreshtoken", "apikey", "xapikey",
-}
+// An endpoint URL is shown to every manager and kept in clear, so its query
+// may carry no credential: the client secret has its own encrypted field.
+// Names are compared in paramKey's form.
+var (
+	// secretSuffixes end the names of parameters that hold a credential,
+	// such as client_secret, auth_token, or subscription-key.
+	secretSuffixes = []string{"secret", "token", "password", "key"}
+	// secretParams hold a credential without such an ending, such as the
+	// signature of an Azure shared access signature.
+	secretParams = []string{"sig"}
+)
 
 // validate reports whether each URL of e, which an admin entered, is
 // HTTPS, or plain HTTP to a loopback address.
@@ -75,7 +79,9 @@ func validateEndpointURL(raw string) error {
 
 func holdsSecretParam(query url.Values) bool {
 	for name := range query {
-		if slices.Contains(secretParams, paramKey(name)) {
+		key := paramKey(name)
+		if slices.Contains(secretParams, key) ||
+			slices.ContainsFunc(secretSuffixes, func(s string) bool { return strings.HasSuffix(key, s) }) {
 			return true
 		}
 	}
