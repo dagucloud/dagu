@@ -14,6 +14,8 @@ import {
   ConnectionProviderName,
   ConnectionRedirectMode,
   ConnectionStatus,
+  ConnectionToolCallResponseStatus,
+  ErrorCode,
   OAuthClientType,
   UserRole,
   type components,
@@ -34,6 +36,14 @@ const mocks = vi.hoisted(() => ({
   role: 'manager',
 }));
 
+/** A handler's answer that the client reports as an API error. */
+class ApiFailure {
+  constructor(
+    readonly status: number,
+    readonly error: { code: string; message: string }
+  ) {}
+}
+
 function call(method: string) {
   return async (path: string, init: { params?: unknown; body?: unknown }) => {
     const key = `${method} ${path}`;
@@ -45,7 +55,11 @@ function call(method: string) {
         response: { status: 404 },
       };
     }
-    return { data: await handler(init ?? {}), response: { status: 200 } };
+    const data = await handler(init ?? {});
+    if (data instanceof ApiFailure) {
+      return { error: data.error, response: { status: data.status } };
+    }
+    return { data, response: { status: 200 } };
   };
 }
 
@@ -626,5 +640,232 @@ describe('ConnectionPage', () => {
     expect(
       within(dialog).getByRole('link', { name: 'Open sign-in page' })
     ).toHaveAttribute('href', AUTHORIZATION_URL);
+  });
+});
+
+describe('Tools panel', () => {
+  type ConnectionTool = components['schemas']['ConnectionTool'];
+
+  // MCP's default dialect, which the schema form does not compile as is.
+  const SEARCH: ConnectionTool = {
+    name: 'search_threads',
+    inputSchema: {
+      $schema: 'https://json-schema.org/draft/2020-12/schema',
+      type: 'object',
+      properties: { query: { type: 'string' } },
+      required: ['query'],
+    },
+    annotations: { readOnlyHint: true },
+  };
+  const SEND: ConnectionTool = {
+    name: 'send_message',
+    inputSchema: {
+      type: 'object',
+      properties: { draft_id: { type: 'string' } },
+    },
+  };
+  const DONE = {
+    status: ConnectionToolCallResponseStatus.done,
+    output: { content: [{ type: 'text', text: 'Message sent.' }] },
+  };
+  const CONFIRM = {
+    status: ConnectionToolCallResponseStatus.confirm,
+    call: 'c1',
+    confirmation: {
+      message: 'Send the draft to ops@example.com?',
+      requestedSchema: {
+        type: 'object',
+        properties: { remember: { type: 'boolean', title: 'Remember' } },
+      },
+    },
+    expiresAt: '2026-11-01T00:10:00Z',
+  };
+
+  // The bodies that the call endpoint received, and the requests that the
+  // confirmation endpoint received.
+  let calls: unknown[] = [];
+  let answers: { params?: unknown; body?: unknown }[] = [];
+
+  beforeEach(() => {
+    calls = [];
+    answers = [];
+    mocks.role = UserRole.developer;
+    mocks.routes['GET /connections/{name}'] = () => connection();
+    mocks.routes['GET /connections/{name}/tools'] = () => ({
+      servers: [{ server: 'gmail', tools: [SEARCH, SEND] }],
+    });
+  });
+
+  function respondToCalls(...responses: unknown[]) {
+    mocks.routes['POST /connections/{name}/tools/{tool}/call'] = (init) => {
+      calls.push(init.body);
+      return responses.shift();
+    };
+  }
+
+  function respondToAnswers(response: unknown) {
+    mocks.routes['POST /connections/{name}/calls/{call}/confirmation'] = (
+      init
+    ) => {
+      answers.push(init);
+      return response;
+    };
+  }
+
+  async function openTool(
+    user: ReturnType<typeof userEvent.setup>,
+    name: string
+  ) {
+    renderAt('/connections/work?workspace=ops');
+    await user.click(await screen.findByRole('button', { name }));
+  }
+
+  /** Opens search_threads and calls it until the server's form shows. */
+  async function openConfirmation(user: ReturnType<typeof userEvent.setup>) {
+    await openTool(user, 'search_threads');
+    await user.type(screen.getByRole('textbox', { name: /query/ }), 'x');
+    await user.click(screen.getByRole('button', { name: 'Try it' }));
+    return screen.findByRole('region', { name: 'Confirmation request' });
+  }
+
+  it('builds a form from the input schema and shows the result', async () => {
+    const user = userEvent.setup();
+    respondToCalls(DONE);
+    await openTool(user, 'search_threads');
+
+    // query is required, so the form does not call without it.
+    await user.click(screen.getByRole('button', { name: 'Try it' }));
+    expect(calls).toEqual([]);
+
+    await user.type(
+      screen.getByRole('textbox', { name: /query/ }),
+      'is:unread'
+    );
+    await user.click(screen.getByRole('button', { name: 'Try it' }));
+
+    const result = await screen.findByRole('region', { name: 'Result' });
+    expect(within(result).getByText(/Message sent\./)).toBeVisible();
+    expect(calls).toEqual([
+      { server: 'gmail', arguments: { query: 'is:unread' } },
+    ]);
+  });
+
+  it('asks before calling a tool that is not read-only', async () => {
+    const user = userEvent.setup();
+    respondToCalls(DONE);
+    await openTool(user, 'send_message');
+
+    await user.click(screen.getByRole('button', { name: 'Try it' }));
+    const question = await screen.findByRole('dialog');
+    expect(
+      within(question).getByText(/send_message is not marked read-only/)
+    ).toBeVisible();
+    expect(calls).toEqual([]);
+
+    await user.click(within(question).getByRole('button', { name: 'Call' }));
+    expect(await screen.findByRole('region', { name: 'Result' })).toBeVisible();
+    expect(calls).toHaveLength(1);
+  });
+
+  it('answers the server form through the confirmation endpoint', async () => {
+    const user = userEvent.setup();
+    respondToCalls(CONFIRM);
+    respondToAnswers(DONE);
+
+    const form = await openConfirmation(user);
+    expect(
+      within(form).getByText('Send the draft to ops@example.com?')
+    ).toBeVisible();
+    await user.click(within(form).getByRole('checkbox', { name: 'Remember' }));
+    await user.click(within(form).getByRole('button', { name: 'Accept' }));
+
+    expect(await screen.findByRole('region', { name: 'Result' })).toBeVisible();
+    expect(answers).toEqual([
+      {
+        params: {
+          path: { name: 'work', call: 'c1' },
+          query: { workspace: 'ops', remoteNode: 'local' },
+        },
+        body: { action: 'accept', content: { remember: true } },
+      },
+    ]);
+  });
+
+  it('cancels an unanswered form when the panel closes', async () => {
+    const user = userEvent.setup();
+    respondToCalls(CONFIRM);
+    respondToAnswers(DONE);
+    await openConfirmation(user);
+
+    await user.click(screen.getByRole('button', { name: 'search_threads' }));
+
+    await waitFor(() =>
+      expect(answers.map((answer) => answer.body)).toEqual([
+        { action: 'cancel' },
+      ])
+    );
+  });
+
+  // Another replica, or the end of the call, answers call_not_found; the
+  // page offers to call the tool again with the same arguments.
+  it('offers to call again when the call is gone', async () => {
+    const user = userEvent.setup();
+    respondToCalls(CONFIRM, DONE);
+    respondToAnswers(
+      new ApiFailure(404, {
+        code: ErrorCode.call_not_found,
+        message: 'call not found',
+      })
+    );
+    const form = await openConfirmation(user);
+    await user.click(within(form).getByRole('button', { name: 'Decline' }));
+
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent('This server no longer holds the call.');
+    await user.click(within(alert).getByRole('button', { name: 'Call again' }));
+
+    expect(await screen.findByRole('region', { name: 'Result' })).toBeVisible();
+    expect(calls).toEqual([
+      { server: 'gmail', arguments: { query: 'x' } },
+      { server: 'gmail', arguments: { query: 'x' } },
+    ]);
+  });
+
+  it('offers Try it only to a developer of the workspace', async () => {
+    mocks.role = UserRole.viewer;
+    const { unmount } = renderAt('/connections/work?workspace=ops');
+    expect(await screen.findByText('Connected')).toBeVisible();
+    expect(screen.queryByRole('button', { name: 'search_threads' })).toBeNull();
+    unmount();
+
+    const user = userEvent.setup();
+    mocks.role = UserRole.developer;
+    await openTool(user, 'search_threads');
+    expect(screen.getByRole('button', { name: 'Try it' })).toBeEnabled();
+  });
+
+  it('copies the tool as an mcp.call step', async () => {
+    const user = userEvent.setup();
+    await openTool(user, 'search_threads');
+    await user.type(
+      screen.getByRole('textbox', { name: /query/ }),
+      'is:unread'
+    );
+
+    await user.click(screen.getByRole('button', { name: 'Copy as step' }));
+
+    expect(await navigator.clipboard.readText()).toBe(
+      [
+        '- id: call_search_threads',
+        '  action: mcp.call',
+        '  with:',
+        '    connection: work',
+        '    server: gmail',
+        '    tool: search_threads',
+        '    arguments:',
+        '      query: is:unread',
+        '',
+      ].join('\n')
+    );
   });
 });

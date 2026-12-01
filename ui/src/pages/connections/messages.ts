@@ -159,6 +159,24 @@ export const connectionMessages = defineMessages({
     'Sign-in ends {when}': 'Sign-in ends {when}',
     'Sign-in ended {when}': 'Sign-in ended {when}',
     '({when})': '({when})',
+    'Try it': 'Try it',
+    'Copy as step': 'Copy as step',
+    'Calling {tool}…': 'Calling {tool}…',
+    'Call again': 'Call again',
+    'Call {tool}?': 'Call {tool}?',
+    Call: 'Call',
+    '{tool} is not marked read-only, so the call may change data in the connected account.':
+      '{tool} is not marked read-only, so the call may change data in the connected account.',
+    'This server no longer holds the call. It ended, or another server holds it.':
+      'This server no longer holds the call. It ended, or another server holds it.',
+    'The call failed.': 'The call failed.',
+    'Confirmation request': 'Confirmation request',
+    'The MCP server asks to confirm the action:':
+      'The MCP server asks to confirm the action:',
+    'Answer by {time}.': 'Answer by {time}.',
+    Decline: 'Decline',
+    Accept: 'Accept',
+    'The tool reported an error.': 'The tool reported an error.',
   },
   'zh-CN': {
     'Accounts that DAGs in this workspace use by name. Dagu keeps and refreshes their tokens.':
@@ -310,6 +328,23 @@ export const connectionMessages = defineMessages({
     'Sign-in ends {when}': '登录到期：{when}',
     'Sign-in ended {when}': '登录已到期：{when}',
     '({when})': '（{when}）',
+    'Try it': '试用',
+    'Copy as step': '复制为步骤',
+    'Calling {tool}…': '正在调用 {tool}…',
+    'Call again': '重新调用',
+    'Call {tool}?': '调用 {tool}？',
+    Call: '调用',
+    '{tool} is not marked read-only, so the call may change data in the connected account.':
+      '{tool} 未标记为只读，调用可能会更改已连接账号中的数据。',
+    'This server no longer holds the call. It ended, or another server holds it.':
+      '此服务器已不再保留该调用。调用已结束，或由另一台服务器保留。',
+    'The call failed.': '调用失败。',
+    'Confirmation request': '确认请求',
+    'The MCP server asks to confirm the action:': 'MCP 服务器请求确认此操作：',
+    'Answer by {time}.': '请在 {time} 前回复。',
+    Decline: '拒绝',
+    Accept: '接受',
+    'The tool reported an error.': '工具报告了错误。',
   },
   ja: {
     'Accounts that DAGs in this workspace use by name. Dagu keeps and refreshes their tokens.':
@@ -467,6 +502,24 @@ export const connectionMessages = defineMessages({
     'Sign-in ends {when}': 'サインインの期限: {when}',
     'Sign-in ended {when}': 'サインインの期限切れ: {when}',
     '({when})': '（{when}）',
+    'Try it': '試す',
+    'Copy as step': 'ステップとしてコピー',
+    'Calling {tool}…': '{tool} を呼び出しています…',
+    'Call again': 'もう一度呼び出す',
+    'Call {tool}?': '{tool} を呼び出しますか？',
+    Call: '呼び出す',
+    '{tool} is not marked read-only, so the call may change data in the connected account.':
+      '{tool} は読み取り専用として示されていないため、呼び出すと接続先アカウントのデータが変更される可能性があります。',
+    'This server no longer holds the call. It ended, or another server holds it.':
+      'このサーバーはもうこの呼び出しを保持していません。呼び出しが終了したか、別のサーバーが保持しています。',
+    'The call failed.': '呼び出しに失敗しました。',
+    'Confirmation request': '確認リクエスト',
+    'The MCP server asks to confirm the action:':
+      'MCP サーバーが操作の確認を求めています:',
+    'Answer by {time}.': '{time} までに回答してください。',
+    Decline: '拒否',
+    Accept: '承認',
+    'The tool reported an error.': 'ツールがエラーを報告しました。',
   },
   de: {
     'Accounts that DAGs in this workspace use by name. Dagu keeps and refreshes their tokens.':
@@ -627,6 +680,24 @@ export const connectionMessages = defineMessages({
     'Sign-in ends {when}': 'Anmeldung endet {when}',
     'Sign-in ended {when}': 'Anmeldung endete {when}',
     '({when})': '({when})',
+    'Try it': 'Ausprobieren',
+    'Copy as step': 'Als Schritt kopieren',
+    'Calling {tool}…': '{tool} wird aufgerufen…',
+    'Call again': 'Erneut aufrufen',
+    'Call {tool}?': '{tool} aufrufen?',
+    Call: 'Aufrufen',
+    '{tool} is not marked read-only, so the call may change data in the connected account.':
+      '{tool} ist nicht als schreibgeschützt markiert, daher kann der Aufruf Daten im verbundenen Konto ändern.',
+    'This server no longer holds the call. It ended, or another server holds it.':
+      'Dieser Server hält den Aufruf nicht mehr. Er ist beendet, oder ein anderer Server hält ihn.',
+    'The call failed.': 'Der Aufruf ist fehlgeschlagen.',
+    'Confirmation request': 'Bestätigungsanfrage',
+    'The MCP server asks to confirm the action:':
+      'Der MCP-Server bittet, die Aktion zu bestätigen:',
+    'Answer by {time}.': 'Antworten Sie bis {time}.',
+    Decline: 'Ablehnen',
+    Accept: 'Annehmen',
+    'The tool reported an error.': 'Das Tool hat einen Fehler gemeldet.',
   },
   fr: {
     'Accounts that DAGs in this workspace use by name. Dagu keeps and refreshes their tokens.':
@@ -785,5 +856,23 @@ export const connectionMessages = defineMessages({
     'Sign-in ends {when}': 'L’accès expire {when}',
     'Sign-in ended {when}': 'L’accès a expiré {when}',
     '({when})': '({when})',
+    'Try it': 'Essayer',
+    'Copy as step': 'Copier comme étape',
+    'Calling {tool}…': 'Appel de {tool}…',
+    'Call again': 'Appeler à nouveau',
+    'Call {tool}?': 'Appeler {tool}\u00a0?',
+    Call: 'Appeler',
+    '{tool} is not marked read-only, so the call may change data in the connected account.':
+      '{tool} n’est pas marqué en lecture seule\u00a0: l’appel peut modifier des données du compte connecté.',
+    'This server no longer holds the call. It ended, or another server holds it.':
+      'Ce serveur ne détient plus l’appel. Il est terminé, ou un autre serveur le détient.',
+    'The call failed.': 'L’appel a échoué.',
+    'Confirmation request': 'Demande de confirmation',
+    'The MCP server asks to confirm the action:':
+      'Le serveur MCP demande de confirmer l’action\u00a0:',
+    'Answer by {time}.': 'Répondez avant {time}.',
+    Decline: 'Refuser',
+    Accept: 'Accepter',
+    'The tool reported an error.': 'L’outil a signalé une erreur.',
   },
 });
