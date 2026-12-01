@@ -5,9 +5,8 @@ import { expect, test } from './helpers/test';
 import {
   loadStack,
   loginViaAPI,
-  loginViaUI,
+  signInAsAdmin,
   uniqueName,
-  useDefaultWorkspaceScope,
   waitForDAGAvailable,
   writeLocalDAG,
 } from './helpers/e2e';
@@ -36,8 +35,7 @@ steps:
 `
   );
   await waitForDAGAvailable(request, token, fileName);
-  await loginViaUI(page, stack.auth.adminUsername, stack.auth.adminPassword);
-  await useDefaultWorkspaceScope(page);
+  await signInAsAdmin(page, { defaultScope: true });
 
   await page.goto('/dags/');
   await page.getByPlaceholder('Filter by workflow name...').fill(dagName);

@@ -5,9 +5,8 @@ import { expect, test } from './helpers/test';
 import {
   loadStack,
   loginViaAPI,
-  loginViaUI,
+  signInAsAdmin,
   uniqueName,
-  useDefaultWorkspaceScope,
   waitForDAGAvailable,
   writeLocalDAG,
 } from './helpers/e2e';
@@ -23,9 +22,7 @@ function firstMondayOfMarch(): string {
 
 test.describe('Business calendars', () => {
   test.beforeEach(async ({ page }) => {
-    const stack = await loadStack();
-    await loginViaUI(page, stack.auth.adminUsername, stack.auth.adminPassword);
-    await useDefaultWorkspaceScope(page);
+    await signInAsAdmin(page, { defaultScope: true });
   });
 
   test('creates a calendar, previews a holiday, and keeps it while a DAG uses it', async ({

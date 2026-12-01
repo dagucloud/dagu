@@ -6,7 +6,7 @@ import {
   enqueueDAG,
   loadStack,
   loginViaAPI,
-  loginViaUI,
+  signInAsAdmin,
   uniqueName,
   waitForDAGAvailable,
   waitForRunStatus,
@@ -54,7 +54,7 @@ steps:
   const newerRun = await enqueueDAG(request, token, fileName);
   await waitForRunStatus(request, token, name, newerRun, ['succeeded']);
 
-  await loginViaUI(page, stack.auth.adminUsername, stack.auth.adminPassword);
+  await signInAsAdmin(page);
   await page.goto(`/artifacts?name=${encodeURIComponent(name)}`);
   const tree = page.getByRole('tree', { name: 'Artifacts', exact: true });
   const first = tree.getByRole('treeitem', { name: 'a.txt', exact: true });

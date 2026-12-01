@@ -13,7 +13,7 @@ import {
   getWorkers,
   loadStack,
   loginViaAPI,
-  loginViaUI,
+  signInAsAdmin,
   waitForQueueCounts,
   waitForWorkerSet,
 } from './helpers/e2e';
@@ -55,7 +55,7 @@ test('exercises the web UI against the real distributed worker stack', async ({
   };
 
   try {
-    await loginViaUI(page, stack.auth.adminUsername, stack.auth.adminPassword);
+    await signInAsAdmin(page);
     const token = await loginViaAPI(
       request,
       stack.auth.adminUsername,

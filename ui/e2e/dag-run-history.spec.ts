@@ -6,7 +6,7 @@ import { expect, test } from './helpers/test';
 import {
   loadStack,
   loginViaAPI,
-  loginViaUI,
+  signInAsAdmin,
   startDAG,
   uniqueName,
   waitForDAGAvailable,
@@ -49,7 +49,7 @@ steps:
     await waitForDAGAvailable(request, token, fileName);
     const runId = await startDAG(request, token, fileName);
     await waitForRunStatus(request, token, dagName, runId, ['succeeded']);
-    await loginViaUI(page, stack.auth.adminUsername, stack.auth.adminPassword);
+    await signInAsAdmin(page);
 
     const here = () => {
       const url = new URL(page.url());
@@ -145,7 +145,7 @@ steps:
   await waitForRunStatus(request, token, dagName, plainRunId, ['succeeded']);
   const runId = await startDAG(request, token, fileName, { dagName: runName });
   await waitForRunStatus(request, token, runName, runId, ['succeeded']);
-  await loginViaUI(page, stack.auth.adminUsername, stack.auth.adminPassword);
+  await signInAsAdmin(page);
 
   const expectRunShown = async () => {
     await expect(page.getByTestId('ww-identity').first()).toContainText(

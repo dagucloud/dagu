@@ -6,7 +6,7 @@ import {
   getStepStdout,
   loadStack,
   loginViaAPI,
-  loginViaUI,
+  signInAsAdmin,
   startDAG,
   uniqueName,
   waitForDAGAvailable,
@@ -20,7 +20,7 @@ test.describe('Human task push-back', () => {
     request,
   }) => {
     const stack = await loadStack();
-    await loginViaUI(page, stack.auth.adminUsername, stack.auth.adminPassword);
+    await signInAsAdmin(page);
     const token = await loginViaAPI(
       request,
       stack.auth.adminUsername,

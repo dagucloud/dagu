@@ -5,8 +5,8 @@ import { expect, test } from './helpers/test';
 import {
   loadStack,
   loginViaAPI,
-  loginViaUI,
   selectRemoteNode,
+  signInAsAdmin,
   uniqueName,
   waitForDAGAvailable,
   writeLocalDAG,
@@ -18,7 +18,7 @@ test('adds a remote node and browses remote DAGs through the UI', async ({
   request,
 }) => {
   const stack = await loadStack();
-  await loginViaUI(page, stack.auth.adminUsername, stack.auth.adminPassword);
+  await signInAsAdmin(page);
   const token = await loginViaAPI(
     request,
     stack.auth.adminUsername,

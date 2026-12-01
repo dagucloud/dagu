@@ -6,9 +6,8 @@ import { expect, test } from './helpers/test';
 import {
   loadStack,
   loginViaAPI,
-  loginViaUI,
+  signInAsAdmin,
   uniqueName,
-  useDefaultWorkspaceScope,
   waitForDAGAvailable,
   writeLocalDAG,
 } from './helpers/e2e';
@@ -22,12 +21,13 @@ function dagDefinitionsEntry(page: Page, dagName: string) {
 
 test.describe('DAG CRUD operations', () => {
   test.beforeEach(async ({ page }) => {
-    const stack = await loadStack();
-    await loginViaUI(page, stack.auth.adminUsername, stack.auth.adminPassword);
-    await useDefaultWorkspaceScope(page);
+    await signInAsAdmin(page, { defaultScope: true });
   });
 
-  test('creates a new DAG from the UI', async ({ page }) => {
+  // An invalid name keeps the dialog open; a valid one creates the file.
+  test('creates a new DAG from the UI and rejects an invalid name', async ({
+    page,
+  }) => {
     const dagName = uniqueName('e2e-create');
 
     await page.goto('/dags/');
@@ -35,7 +35,13 @@ test.describe('DAG CRUD operations', () => {
 
     const dialog = page.getByRole('dialog');
     await expect(dialog).toBeVisible();
-    await dialog.getByLabel('Workflow name').fill(dagName);
+    const name = dialog.getByLabel('Workflow name');
+    await name.fill('invalid name with spaces!');
+    await dialog.getByRole('button', { name: 'Create' }).click();
+    await expect(dialog).toBeVisible();
+    expect(new URL(page.url()).pathname).toMatch(/^\/dags\/?$/);
+
+    await name.fill(dagName);
     await dialog.getByRole('button', { name: 'Create' }).click();
 
     // The workflow page is the workspace; the new file opens in its editor.
@@ -365,19 +371,5 @@ steps:
         { timeout: 15_000 }
       )
       .toBeFalsy();
-  });
-
-  test('rejects DAG creation with invalid name', async ({ page }) => {
-    await page.goto('/dags/');
-    await page.getByRole('button', { name: 'Create new DAG' }).click();
-
-    const dialog = page.getByRole('dialog');
-    await expect(dialog).toBeVisible();
-    await dialog.getByLabel('Workflow name').fill('invalid name with spaces!');
-    await dialog.getByRole('button', { name: 'Create' }).click();
-
-    // Dialog stays open — validation prevents creation
-    await expect(dialog).toBeVisible();
-    await expect(page).not.toHaveURL(/\/spec$/);
   });
 });

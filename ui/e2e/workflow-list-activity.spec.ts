@@ -5,10 +5,9 @@ import { expect, test } from './helpers/test';
 import {
   loadStack,
   loginViaAPI,
-  loginViaUI,
+  signInAsAdmin,
   startDAG,
   uniqueName,
-  useDefaultWorkspaceScope,
   waitForDAGAvailable,
   waitForRunStatus,
   writeLocalDAG,
@@ -44,8 +43,7 @@ steps:
   const second = await startDAG(request, token, fileName);
   await waitForRunStatus(request, token, dagName, second, ['succeeded']);
 
-  await loginViaUI(page, stack.auth.adminUsername, stack.auth.adminPassword);
-  await useDefaultWorkspaceScope(page);
+  await signInAsAdmin(page, { defaultScope: true });
   await page.setViewportSize({ width: 1500, height: 900 });
   await page.goto('/dags/');
   await page.getByPlaceholder('Filter by workflow name...').fill(dagName);
