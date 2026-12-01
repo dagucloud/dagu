@@ -119,9 +119,9 @@ func TestConnectionAddOAuth2FetchFailed(t *testing.T) {
 	assert.NotContains(t, err.Error(), "\x1b")
 }
 
-// A client_credentials connection without a secret fails before it
-// registers an app that the server would refuse.
-func TestConnectionAddOAuth2ClientCredentialsNeedsSecret(t *testing.T) {
+// An empty line from --client-secret-stdin fails before any app is
+// registered, rather than registering a public client.
+func TestConnectionAddOAuth2EmptySecretStdin(t *testing.T) {
 	t.Parallel()
 	fake, client := newFakeConnectionAPI(t, map[string]any{})
 	c, _ := testConnectionCLI(client, strings.NewReader("\n"), nil)
@@ -133,7 +133,7 @@ func TestConnectionAddOAuth2ClientCredentialsNeedsSecret(t *testing.T) {
 		clientID:  "dagu", secretStdin: true,
 	})
 
-	require.ErrorContains(t, err, "needs a client secret")
+	require.ErrorContains(t, err, "--client-secret-stdin read an empty client secret")
 	assert.NotContains(t, fake.sent(), "POST /oauth-apps")
 }
 

@@ -203,7 +203,7 @@ func (c *connectionCLI) awaitSession(ctx context.Context, conn *api.Connection, 
 // page, and then the sign-in URL.
 func (c *connectionCLI) showBeforeConsent(ctx context.Context, conn *api.Connection, start *api.ConnectionAuthorizationStart, paste, open bool) {
 	c.term.printf("Register this redirect URI in the client: %s\n", start.RedirectUri)
-	c.term.printf("Client ID: %s\n", start.ClientId)
+	c.term.printf("Client ID: %s\n", printable(start.ClientId))
 	// Only a provider whose organizations trust clients, such as Google
 	// Workspace, has a page for it.
 	if links := c.setupLinks(ctx, conn.Provider); links != nil && links.AdminTrust != nil {

@@ -349,7 +349,13 @@ func (c *connectionCLI) clientSecret(ctx context.Context, req *oauth2AddRequest)
 	if err != nil {
 		return "", fmt.Errorf("failed to read the client secret: %w", err)
 	}
-	return strings.TrimSpace(secret), nil
+	secret = strings.TrimSpace(secret)
+	// Off a terminal, the flag promises a secret, so an empty line is a
+	// mistake, not a public client.
+	if secret == "" && req.secretStdin && !c.term.interactive {
+		return "", errors.New("--client-secret-stdin read an empty client secret")
+	}
+	return secret, nil
 }
 
 // defaultClientType returns web when the server has a callback that a web
