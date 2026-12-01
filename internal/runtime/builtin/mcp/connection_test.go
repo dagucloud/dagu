@@ -94,11 +94,14 @@ type connServer struct {
 
 	mu   sync.Mutex
 	auth []string
+	// confirmed receives what each confirmation request of the send tool
+	// got back from the client: its answer, or the error.
+	confirmed chan string
 }
 
 func newConnServer(t *testing.T, refuse func(http.ResponseWriter, string) bool) *connServer {
 	t.Helper()
-	s := &connServer{refuse: refuse}
+	s := &connServer{refuse: refuse, confirmed: make(chan string, 8)}
 	server := sdk.NewServer(&sdk.Implementation{Name: "test", Version: "1"}, nil)
 	server.AddTool(tool("leak", func(context.Context, *sdk.CallToolRequest) (*sdk.CallToolResult, error) {
 		return &sdk.CallToolResult{Content: text("token at-1 and at-2")}, nil
@@ -112,8 +115,10 @@ func newConnServer(t *testing.T, refuse func(http.ResponseWriter, string) bool) 
 			RequestedSchema: map[string]any{"type": "object", "properties": map[string]any{}},
 		})
 		if err != nil {
+			s.confirmed <- "error: " + err.Error()
 			return nil, err
 		}
+		s.confirmed <- res.Action
 		return &sdk.CallToolResult{Content: text("confirmation " + res.Action)}, nil
 	}))
 	handler := sdk.NewStreamableHTTPHandler(func(*http.Request) *sdk.Server { return server }, nil)
@@ -331,7 +336,10 @@ func TestToolCallAnswer(t *testing.T) {
 
 // An answer that waits for a person ends with the call, so a form that no
 // one answers does not keep the session open after the call's context
-// ends. go-sdk itself never cancels the answer's context.
+// ends. go-sdk itself never cancels the answer's context. The server gets
+// cancel for the form, so its tool and the session end too; go-sdk would
+// refuse that reply once the session started closing, leaving the server's
+// tool waiting and its session's DELETE unanswered.
 //
 // The test does not run in parallel, so that it can count goroutines.
 func TestToolCallUnansweredEnds(t *testing.T) {
@@ -359,6 +367,12 @@ func TestToolCallUnansweredEnds(t *testing.T) {
 		assert.Error(t, err)
 	default:
 		t.Fatal("the answer still waits after the call ended")
+	}
+	select {
+	case got := <-srv.confirmed:
+		assert.Equal(t, "cancel", got)
+	default:
+		t.Fatal("the server never learned that the form was dismissed")
 	}
 	requireGoroutinesSettle(t, before)
 }
