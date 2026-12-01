@@ -17,8 +17,6 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/stringutil"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/persis"
-	"github.com/dagucloud/dagu/v2/internal/persis/file"
-	"github.com/dagucloud/dagu/v2/internal/persis/store"
 	"github.com/dagucloud/dagu/v2/internal/schedulerstate"
 	"github.com/dagucloud/dagu/v2/internal/service/scheduler"
 	"github.com/dagucloud/dagu/v2/internal/spec"
@@ -157,21 +155,13 @@ func TestScheduleEditWhileSuspendedDoesNotSuppressNewSlot(t *testing.T) {
 	require.NoError(t, attempt.Close(th.Context))
 
 	// The planner applies a schedule edit from its own event queue, after
-	// the entry reader has it. The saved watermark shows when it did.
-	stateStore := store.NewSchedulerStateStore(
-		file.NewCollection(filepath.Join(th.Config.Paths.DataDir, "scheduler")),
-	)
-	sc, err := scheduler.New(th.Config, scheduler.Dependencies{
-		EntryReader:         th.EntryReader,
-		DAGRunManager:       th.DAGRunMgr,
-		DAGRepository:       th.DAGRepository,
-		DAGRunRepository:    th.DAGRunRepository,
-		QueueStore:          th.QueueStore,
-		ProcRepository:      th.ProcRepository,
-		ServiceRegistry:     th.ServiceRegistry,
-		CoordinatorClient:   th.CoordinatorCli,
-		SchedulerPauseStore: th.PauseStore,
-		SchedulerStateStore: stateStore,
+	// the entry reader has it, and one write can send the edit more than
+	// once. The marker DAG written after the edit shows when the planner has
+	// applied all of it.
+	const markerName = "issue-2042-edit-applied"
+	events := newMarkedEntryReader(th.Context, th.EntryReader, markerName)
+	sc, err := th.NewSchedulerInstance(t, func(deps *scheduler.Dependencies) {
+		deps.EntryReader = events
 	})
 	require.NoError(t, err)
 
@@ -216,11 +206,10 @@ func TestScheduleEditWhileSuspendedDoesNotSuppressNewSlot(t *testing.T) {
 
 	probe.RequireLoadedSchedule(dagName, "5 10 * * *", 5*time.Second)
 	// An edit the planner has not applied when the slot comes misses it, so
-	// the clock is released only once the planner has the new schedule.
-	probe.RequireEventually("expected the planner to apply the edited schedule", 5*time.Second, func() bool {
-		watermark, err := stateStore.LoadDAG(th.Context, dagName)
-		return err == nil && !watermark.SkipSuccessResetAt.IsZero()
-	})
+	// the clock is released only once the planner has every event of it.
+	require.NoError(t, fileutil.WriteFileAtomic(filepath.Join(dagsDir, markerName+".yaml"),
+		[]byte("steps:\n  - name: step\n    command: echo \"marker\"\n"), 0o644))
+	probe.RequireEventually("expected the planner to apply the edited schedule", 5*time.Second, events.markerTaken)
 
 	require.NoError(t, th.DAGRepository.SetSuspended(th.Context, dag.FileName(), false))
 	releasedAt.Store(time.Now().UnixNano())
@@ -361,4 +350,44 @@ func TestSchedulerPauseSuppressesDispatchUntilResumed(t *testing.T) {
 	})
 
 	probe.Stop(context.Background(), cancel, 5*time.Second)
+}
+
+// markedEntryReader hands the scheduler's planner the events of an entry
+// reader and reports when the planner has taken an event of the DAG named
+// marker. The planner applies each event before it takes the next, so by
+// then it has applied every event sent before the marker's.
+type markedEntryReader struct {
+	scheduler.EntryReader
+	marker string
+	ctx    context.Context
+	events chan scheduler.DAGChangeEvent
+	taken  atomic.Bool
+}
+
+func newMarkedEntryReader(ctx context.Context, reader scheduler.EntryReader, marker string) *markedEntryReader {
+	return &markedEntryReader{EntryReader: reader, marker: marker, ctx: ctx}
+}
+
+// Events forwards the reader's events one at a time, so each send ends only
+// when the planner takes the event. The scheduler calls it once.
+func (r *markedEntryReader) Events() <-chan scheduler.DAGChangeEvent {
+	r.events = make(chan scheduler.DAGChangeEvent)
+	go func() {
+		defer close(r.events)
+		for event := range r.EntryReader.Events() {
+			select {
+			case r.events <- event:
+			case <-r.ctx.Done():
+				return
+			}
+			if event.DAG != nil && event.DAG.Name == r.marker {
+				r.taken.Store(true)
+			}
+		}
+	}()
+	return r.events
+}
+
+func (r *markedEntryReader) markerTaken() bool {
+	return r.taken.Load()
 }
