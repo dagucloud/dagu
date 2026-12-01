@@ -1700,10 +1700,10 @@ The Workers page is the list of workers on System status.
 - While a coordinator is not ready, or does not report, it creates no
   invite.
 - The result that creates the invite holds `inviteId`, `invite`, `kind`,
-  `expiresAt` when the invite expires, and `commands`: `linux`, `docker`, and, for a reusable
-  invite only, `kubernetes`, as step 3's tabs give them. On a server with no
-  published image, `commands` holds only `linux`, and `imageUnavailable`
-  says why.
+  `expiresAt` when the invite expires, and `commands`: `linux`, `docker`,
+  and, for a reusable invite only, `kubernetes`, as step 3's tabs give
+  them. On a server with no published image, `commands` holds only
+  `linux`, and `imageUnavailable` says why.
 - Only the result that creates the invite contains it. Each call is in the
   audit log, including one refused for its `address`, `labels`, or
   `expiresIn`, and the entry of the call that creates an invite has its
@@ -1712,8 +1712,8 @@ The Workers page is the list of workers on System status.
   is refused before it is audited, as for every `dagu_execute` action.
 - It is for local MCP callers only: a signed-in admin or an admin API key
   on the server's MCP endpoint. It follows the access rule of the worker
-  REST API, so with `auth.mode: none` any local MCP caller may use it. A call that Dagu Cloud carries over the
-  relay runs below admin, as
+  REST API, so with `auth.mode: none` any local MCP caller may use it. A
+  call that Dagu Cloud carries over the relay runs below admin, as
   [RFC 002](../rfcs/002-dagu-cloud-connector.md) keeps every relay call,
   so it gets `unauthorized`, is audited, and creates no invite. Dagu Cloud
   creates no worker invite.
