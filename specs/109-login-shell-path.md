@@ -45,6 +45,7 @@ installs a tool later.
 ### Processes
 
 `dagu start-all`, `dagu scheduler`, `dagu server` and `dagu worker` apply this spec when they start.
+`dagu worker --check` launches no runs and does not apply it.
 
 Rules:
 
@@ -84,6 +85,7 @@ Rules:
 - The shell environment is the process environment with `DAGU_RESOLVING_ENVIRONMENT=1`. A shell
   startup file may test it to skip slow setup.
 - Dagu ignores the other output and the exit status of the shell.
+- When the shell exits, Dagu ends the processes that its startup files left in its session.
 - The shell must print the `PATH` within 10 seconds. Dagu then ends the shell and the processes of
   its session.
 

@@ -79,6 +79,21 @@ func TestPATHFailures(t *testing.T) {
 	}
 }
 
+// A process that a startup file leaves in the background ends with the
+// shell, so each start of Dagu leaves none behind.
+func TestPATHEndsBackgroundProcesses(t *testing.T) {
+	pidFile := filepath.Join(t.TempDir(), "pid")
+	shell := writeShell(t, `sleep 60 &
+echo $! > `+pidFile+`
+PATH=/usr/bin:/bin
+eval "$4"`)
+
+	path, err := PATH(context.Background(), shell)
+	require.NoError(t, err)
+	require.Equal(t, "/usr/bin:/bin", path)
+	requireProcessEnds(t, pidFile)
+}
+
 // A shell that hangs is ended together with the processes it started, and
 // PATH returns once the deadline passes.
 func TestPATHEndsHangingShell(t *testing.T) {
@@ -93,11 +108,17 @@ wait`)
 	_, err := PATH(ctx, shell)
 	require.ErrorContains(t, err, "printed no PATH within")
 	require.Less(t, time.Since(start), 5*time.Second)
+	requireProcessEnds(t, pidFile)
+}
 
-	data, readErr := os.ReadFile(pidFile)
-	require.NoError(t, readErr)
-	pid, convErr := strconv.Atoi(strings.TrimSpace(string(data)))
-	require.NoError(t, convErr)
+// requireProcessEnds fails the test unless the process whose ID pidFile holds
+// has ended.
+func requireProcessEnds(t *testing.T, pidFile string) {
+	t.Helper()
+	data, err := os.ReadFile(pidFile)
+	require.NoError(t, err)
+	pid, err := strconv.Atoi(strings.TrimSpace(string(data)))
+	require.NoError(t, err)
 	require.Eventually(t, func() bool {
 		return syscall.Kill(pid, 0) == syscall.ESRCH
 	}, 5*time.Second, 50*time.Millisecond, "the background process of the shell still runs")

@@ -53,6 +53,10 @@ func PATH(ctx context.Context, shell string) (string, error) {
 	cmd.WaitDelay = time.Second
 
 	out, runErr := cmd.Output()
+	if cmd.Process != nil {
+		// End what the startup files left running in the session of the shell.
+		_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+	}
 	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
 		return "", fmt.Errorf("login shell %s printed no PATH within %s", shell, timeout)
 	}
