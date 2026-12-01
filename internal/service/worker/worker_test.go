@@ -706,6 +706,8 @@ func (m stubMachine) Since(time.Time) (resource.Sample, bool) {
 }
 
 func TestWorkerStopWithoutStart(t *testing.T) {
+	t.Parallel()
+
 	t.Run("StopUnstartedWorker", func(t *testing.T) {
 		labels := make(map[string]string)
 
@@ -721,6 +723,8 @@ func TestWorkerStopWithoutStart(t *testing.T) {
 }
 
 func TestWorkerStopDeadline(t *testing.T) {
+	t.Parallel()
+
 	// startWorkerWithRun starts a worker whose only task runs handle and
 	// returns once that task has started.
 	startWorkerWithRun := func(t *testing.T, cfg *config.Config, handle func(context.Context) error) *worker.Worker {
@@ -835,6 +839,8 @@ func TestWorkerStopDeadline(t *testing.T) {
 }
 
 func TestWorkerDefaultID(t *testing.T) {
+	t.Parallel()
+
 	t.Run("GeneratesDefaultIDWhenEmpty", func(t *testing.T) {
 		labels := make(map[string]string)
 
@@ -960,6 +966,8 @@ func TestRunningTaskTracking(t *testing.T) {
 }
 
 func TestWorkerConnectionFailure(t *testing.T) {
+	t.Parallel()
+
 	t.Run("HandleConnectionFailure", func(t *testing.T) {
 		// Create worker with a mock coordinator client that always fails
 		var pollCount atomic.Int32
@@ -1066,6 +1074,8 @@ func requireWorkerRegistered(t *testing.T, coord *test.Coordinator, workerID str
 }
 
 func TestWorkerCancellation(t *testing.T) {
+	t.Parallel()
+
 	t.Run("CancelClaimedTaskBeforeExecutionWhenOwnerRejectsAttempt", func(t *testing.T) {
 		mockCoordinatorCli := newMockCoordinatorCli()
 		var validationCalls atomic.Int32

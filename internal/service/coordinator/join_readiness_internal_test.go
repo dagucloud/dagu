@@ -51,6 +51,8 @@ func joinReadiness(t *testing.T, cfg JoinReadinessConfig, probe hostProbe) *coor
 // Each host is a coordinator.host value a coordinator starts with. Only a
 // listener on all interfaces lists the interface addresses.
 func TestJoinReadinessListenHost(t *testing.T) {
+	t.Parallel()
+
 	interfaces := []string{"127.0.0.1/8", "192.168.1.20/24", "10.0.0.5/8"}
 	allInterfaces := []string{"192.168.1.20", "10.0.0.5"}
 	tests := []struct {
@@ -87,6 +89,8 @@ func TestJoinReadinessListenHost(t *testing.T) {
 }
 
 func TestJoinReadinessBuiltinTLSReason(t *testing.T) {
+	t.Parallel()
+
 	ownCertificates := coordinatorv1.BuiltinTLSReason_BUILTIN_TLS_REASON_OWN_CERTIFICATES
 	resp := joinReadiness(t, JoinReadinessConfig{BuiltinTLSReason: ownCertificates}, fakeHostProbe(t, hostEnvironment))
 	assert.False(t, resp.BuiltinTls)
@@ -98,6 +102,8 @@ func TestJoinReadinessBuiltinTLSReason(t *testing.T) {
 }
 
 func TestJoinReadinessReportsSettings(t *testing.T) {
+	t.Parallel()
+
 	tests := []struct {
 		name   string
 		source appconfig.ValueSource
@@ -141,6 +147,8 @@ func TestJoinReadinessReportsSettings(t *testing.T) {
 }
 
 func TestDetectEnvironment(t *testing.T) {
+	t.Parallel()
+
 	tests := []struct {
 		name  string
 		env   map[string]string
@@ -170,6 +178,8 @@ func TestDetectEnvironment(t *testing.T) {
 
 // Addresses are reported only on a host, where they are the machine's own.
 func TestJoinReadinessEnvironment(t *testing.T) {
+	t.Parallel()
+
 	for _, environment := range []coordinatorv1.HostEnvironment{containerEnvironment, kubernetesEnvironment} {
 		t.Run(environment.String(), func(t *testing.T) {
 			for _, host := range []string{"0.0.0.0", "192.168.1.20"} {
@@ -182,6 +192,8 @@ func TestJoinReadinessEnvironment(t *testing.T) {
 }
 
 func TestJoinReadinessAddresses(t *testing.T) {
+	t.Parallel()
+
 	probe := fakeHostProbe(t, hostEnvironment,
 		"127.0.0.1/8",
 		"::1/128",
@@ -198,6 +210,8 @@ func TestJoinReadinessAddresses(t *testing.T) {
 // A failure to list interfaces leaves the suggestions empty and the rest of
 // the report intact.
 func TestJoinReadinessAddressesFail(t *testing.T) {
+	t.Parallel()
+
 	probe := fakeHostProbe(t, hostEnvironment)
 	probe.interfaceAddrs = func() ([]net.Addr, error) { return nil, errors.New("no interfaces") }
 	resp := joinReadiness(t, JoinReadinessConfig{ListenHost: "0.0.0.0", BuiltinTLS: true}, probe)

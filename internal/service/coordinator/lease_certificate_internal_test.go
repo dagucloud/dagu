@@ -32,6 +32,8 @@ import (
 // the heartbeat that confirmed the run. The worker's run heartbeats then
 // keep counting for its run (Spec 108 §Runs of a Certificate).
 func TestRestoredLeaseKeepsAcceptingCertificate(t *testing.T) {
+	t.Parallel()
+
 	for _, tc := range []struct {
 		name     string
 		inStatus bool
@@ -101,6 +103,8 @@ func TestRestoredLeaseKeepsAcceptingCertificate(t *testing.T) {
 // leaves the lease as it was. A call on the peer token counts as before
 // (Spec 108 §Runs of a Certificate).
 func TestRunHeartbeatNeedsLeaseCertificate(t *testing.T) {
+	t.Parallel()
+
 	f := newRemovalFixture(t)
 	a, b := f.enroll(t, "worker-a"), f.enroll(t, "worker-b")
 
@@ -132,6 +136,8 @@ func TestRunHeartbeatNeedsLeaseCertificate(t *testing.T) {
 // other worker's ID or runs. The peer token lists every worker (Spec 108
 // §Runs of a Certificate).
 func TestGetWorkersForWorkerCertificate(t *testing.T) {
+	t.Parallel()
+
 	f := newRemovalFixture(t)
 	a, b := f.enroll(t, "worker-a"), f.enroll(t, "worker-b")
 	f.heartbeat(t, f.h, a, "run-1")
@@ -157,6 +163,8 @@ func TestGetWorkersForWorkerCertificate(t *testing.T) {
 // it is written, and one from another certificate is refused (Spec 108 §Runs
 // of a Certificate).
 func TestReportStatusKeepsAcceptingCertificate(t *testing.T) {
+	t.Parallel()
+
 	f := newRemovalFixture(t)
 	a, b := f.enroll(t, "worker-a"), f.enroll(t, "worker-b")
 	ref := ir.DAGRunRef{Name: "dag", ID: "run-1"}
@@ -198,6 +206,8 @@ func TestReportStatusKeepsAcceptingCertificate(t *testing.T) {
 // certificate, so the worker's later calls for the run pass (Spec 108 §Runs
 // of a Certificate).
 func TestLeaseFromStatusNamesReportingCertificate(t *testing.T) {
+	t.Parallel()
+
 	f := newRemovalFixture(t)
 	a := f.enroll(t, "worker-a")
 	f.h.attemptOwnership().syncFromStatus(a.ctx, a.id, &ir.DAGRunStatus{

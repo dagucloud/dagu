@@ -41,6 +41,8 @@ import (
 
 // Each row of Spec 108 §Client Transport, in its order of precedence.
 func TestStartTransport(t *testing.T) {
+	t.Parallel()
+
 	published := publishedCA(t, newTestCA(t))
 	garbage := filepath.Join(t.TempDir(), "peer-ca.crt")
 	require.NoError(t, os.WriteFile(garbage, []byte("not a certificate"), 0o600))
@@ -82,6 +84,8 @@ func TestStartTransport(t *testing.T) {
 // registry entry that reports it, and h2c for the others (Spec 108 §Built-in
 // TLS Sources).
 func TestClientTransportFromRegistry(t *testing.T) {
+	t.Parallel()
+
 	ca := newTestCA(t)
 	coord := serveTestCoordinator(t, builtinCredentials(t, ca))
 
@@ -115,6 +119,8 @@ func TestClientTransportFromRegistry(t *testing.T) {
 // address that a registry entry lists, or with peer.ca_cert_file (Spec 108
 // §Unlisted Addresses).
 func TestClientTransportNoFallbackOnVerification(t *testing.T) {
+	t.Parallel()
+
 	coord := serveTestCoordinator(t, builtinCredentials(t, newTestCA(t)))
 	other := publishedCA(t, newTestCA(t))
 
@@ -141,6 +147,8 @@ func TestClientTransportNoFallbackOnVerification(t *testing.T) {
 // 10 minutes, and built-in TLS again on the next connection after that
 // (Spec 108 §Unlisted Addresses).
 func TestClientTransportUnlistedAddress(t *testing.T) {
+	t.Parallel()
+
 	coord := serveTestCoordinator(t, builtinCredentials(t, newTestCA(t)))
 	local := serviceregistry.HostInfo{Host: "127.0.0.1", Port: 1, TLS: serviceregistry.TLSBuiltin}
 	config := unset(*DefaultConfig())
@@ -171,6 +179,8 @@ func TestClientTransportUnlistedAddress(t *testing.T) {
 // h2c. When the window ends, the client opens a new connection, which tries
 // built-in TLS again (Spec 108 §Fallback to h2c).
 func TestClientTransportFallback(t *testing.T) {
+	t.Parallel()
+
 	coord := serveTestCoordinator(t, insecure.NewCredentials())
 	config := unset(*DefaultConfig())
 	config.PublishedCAFile = publishedCA(t, newTestCA(t))
@@ -200,6 +210,8 @@ func TestClientTransportFallback(t *testing.T) {
 // A client on h2c, as every client before Spec 108 is, still calls a
 // coordinator that serves built-in TLS (Spec 108 §One Port).
 func TestClientTransportInsecureClient(t *testing.T) {
+	t.Parallel()
+
 	coord := serveTestCoordinator(t, builtinCredentials(t, newTestCA(t)))
 	config := DefaultConfig()
 	member := coord.member(serviceregistry.TLSBuiltin)
@@ -212,6 +224,8 @@ func TestClientTransportInsecureClient(t *testing.T) {
 // coordinator.require_tls refuses h2c calls but health checks, and the
 // client logs the refusal once (Spec 108 §Require TLS).
 func TestClientTransportRequireTLS(t *testing.T) {
+	t.Parallel()
+
 	ca := newTestCA(t)
 	coord := serveTestCoordinator(t, builtinCredentials(t, ca),
 		grpc.ChainUnaryInterceptor(RequireTLSUnaryInterceptor()),
@@ -333,6 +347,8 @@ func TestClientTransportRequireTLS(t *testing.T) {
 // A client sends why it uses h2c on each call over h2c, from the same
 // choice that picked h2c, and nothing over TLS (Spec 108 §h2c Reasons).
 func TestClientTransportH2CReason(t *testing.T) {
+	t.Parallel()
+
 	ca := newTestCA(t)
 	builtin := serveTestCoordinator(t, builtinCredentials(t, ca))
 	plain := serveTestCoordinator(t, insecure.NewCredentials())
@@ -388,6 +404,8 @@ func workerCertificateConfig(t *testing.T, ca *PeerCA) Config {
 // the coordinator against the CA it stored, and sends no peer token (Spec
 // 108 §Worker Side).
 func TestClientTransportWorkerCertificate(t *testing.T) {
+	t.Parallel()
+
 	ca := newTestCA(t)
 	coord := serveTestCoordinator(t, builtinCredentials(t, ca))
 	config := workerCertificateConfig(t, ca)
@@ -404,6 +422,8 @@ func TestClientTransportWorkerCertificate(t *testing.T) {
 // presents the renewed one, on a connection that replaces the one opened
 // with the old certificate (Spec 108 §Renewal).
 func TestClientTransportReplacedWorkerCertificate(t *testing.T) {
+	t.Parallel()
+
 	ca := newTestCA(t)
 	coord := serveTestCoordinator(t, builtinCredentials(t, ca))
 	config := workerCertificateConfig(t, ca)
@@ -432,6 +452,8 @@ func TestClientTransportReplacedWorkerCertificate(t *testing.T) {
 // certificate for coordinator.dagu.invalid, which here names no other host
 // (Spec 108 §Built-in TLS Sources).
 func TestClientTransportSendsDialedHost(t *testing.T) {
+	t.Parallel()
+
 	ca := newTestCA(t)
 	cert, err := ca.issueCoordinatorCertificate(t.Context(), nil)
 	require.NoError(t, err)
@@ -456,6 +478,8 @@ func TestClientTransportSendsDialedHost(t *testing.T) {
 // An invite worker never falls back to h2c, also not through a window that
 // another process on the host opened (Spec 108 §Fallback to h2c).
 func TestClientTransportWorkerCertificateNoFallback(t *testing.T) {
+	t.Parallel()
+
 	coord := serveTestCoordinator(t, insecure.NewCredentials())
 	config := workerCertificateConfig(t, newTestCA(t))
 	member := coord.member(serviceregistry.TLSBuiltin)
@@ -478,6 +502,8 @@ func TestClientTransportWorkerCertificateNoFallback(t *testing.T) {
 // Own certificates that name coordinator.dagu.invalid and come with their
 // CA are not one of another Dagu, and get the change to make instead.
 func TestClientTransportWorkerCertificateOtherDagu(t *testing.T) {
+	t.Parallel()
+
 	workerCA := newTestCA(t)
 	for _, tc := range []struct {
 		name  string

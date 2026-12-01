@@ -37,6 +37,8 @@ func (s *afterRenew) Renew(ctx context.Context, id string, expiresAt time.Time) 
 // handed out. The coordinator then knows the certificate to be removing
 // (Spec 108 §Renewal).
 func TestRemovalDuringRenewal(t *testing.T) {
+	t.Parallel()
+
 	f := newRemovalFixture(t)
 	w := f.enroll(t, "worker-a")
 	f.heartbeat(t, f.h, w)

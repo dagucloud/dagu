@@ -46,6 +46,8 @@ func TestConfigFromPeerKeepsRetryDefaults(t *testing.T) {
 }
 
 func TestDefaultConfig(t *testing.T) {
+	t.Parallel()
+
 	config := coordinator.DefaultConfig()
 
 	assert.True(t, config.Insecure)
@@ -61,6 +63,8 @@ func TestDefaultConfig(t *testing.T) {
 }
 
 func TestConfigValidate(t *testing.T) {
+	t.Parallel()
+
 	tests := []struct {
 		name    string
 		config  *coordinator.Config
@@ -197,6 +201,8 @@ func TestConfigValidate(t *testing.T) {
 }
 
 func TestConfigValidateDefaults(t *testing.T) {
+	t.Parallel()
+
 	// Test that Validate sets proper defaults
 	config := &coordinator.Config{
 		Insecure:       true,

@@ -752,6 +752,8 @@ func TestTransformArtifactPathsUsesDAGSpecificDirWithoutGlobalArtifactDir(t *tes
 }
 
 func TestCreateAttemptForTaskCarriesDAGLabels(t *testing.T) {
+	t.Parallel()
+
 	registerCommandExecutorCapsForCoordinatorTest()
 
 	h := NewHandler(HandlerConfig{DAGRunRepository: newMockDAGRunStore().repository})
@@ -778,6 +780,8 @@ func TestCreateAttemptForTaskCarriesDAGLabels(t *testing.T) {
 // A task dispatched with its own selector is persisted with it, so a retry or
 // a queued re-dispatch of the attempt routes the way the run was routed.
 func TestCreateAttemptForTaskAppliesWorkerSelector(t *testing.T) {
+	t.Parallel()
+
 	registerCommandExecutorCapsForCoordinatorTest()
 
 	definition := "name: routed\nworker_selector: local\nsteps:\n  - name: step1\n    run: echo hello"
@@ -838,6 +842,8 @@ func TestCreateAttemptForTaskAppliesWorkerSelector(t *testing.T) {
 // The child of a command step with nodes is recorded as the step alone, in a
 // node: required DAG, as the worker runs it.
 func TestCreateSubAttemptForTaskNarrowsToNodeStep(t *testing.T) {
+	t.Parallel()
+
 	registerCommandExecutorCapsForCoordinatorTest()
 
 	h := NewHandler(HandlerConfig{DAGRunRepository: newMockDAGRunStore().repository})
@@ -868,6 +874,8 @@ func TestCreateSubAttemptForTaskNarrowsToNodeStep(t *testing.T) {
 // A run that is already queued keeps its queue, which may be an enqueue-time
 // override absent from the YAML.
 func TestDispatchQueueIdentity(t *testing.T) {
+	t.Parallel()
+
 	registerCommandExecutorCapsForCoordinatorTest()
 
 	for _, tt := range []struct {
@@ -972,6 +980,8 @@ func TestDispatchQueueIdentity(t *testing.T) {
 }
 
 func TestCreateAttemptForTaskReturnsStorageErrors(t *testing.T) {
+	t.Parallel()
+
 	registerCommandExecutorCapsForCoordinatorTest()
 
 	newTask := func(runID string) *coordinatorv1.Task {
@@ -1003,6 +1013,8 @@ func TestCreateAttemptForTaskReturnsStorageErrors(t *testing.T) {
 }
 
 func TestAttemptInitializationClosesAfterWriteFailure(t *testing.T) {
+	t.Parallel()
+
 	registerCommandExecutorCapsForCoordinatorTest()
 
 	t.Run("RootAttempt", func(t *testing.T) {
@@ -1679,6 +1691,8 @@ func TestHandler_DispatchRejectsStaleQueueDispatchRetry(t *testing.T) {
 }
 
 func TestHandlerDispatchPreparesAuthoritativeDAGWorkspace(t *testing.T) {
+	t.Parallel()
+
 	registerCommandExecutorCapsForCoordinatorTest()
 
 	ctx := context.Background()
@@ -1748,6 +1762,8 @@ func TestHandlerDispatchPreparesAuthoritativeDAGWorkspace(t *testing.T) {
 }
 
 func TestHandlerDispatchRejectsChangedNamedDAGBeforeAttemptCreation(t *testing.T) {
+	t.Parallel()
+
 	registerCommandExecutorCapsForCoordinatorTest()
 
 	ctx := context.Background()
@@ -1788,6 +1804,8 @@ func TestHandlerDispatchRejectsChangedNamedDAGBeforeAttemptCreation(t *testing.T
 }
 
 func TestPrepareDispatchTaskWorkspaceUsesRuntimeParams(t *testing.T) {
+	t.Parallel()
+
 	registerCommandExecutorCapsForCoordinatorTest()
 
 	for _, tc := range []struct {

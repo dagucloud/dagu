@@ -203,6 +203,8 @@ func TestLocalEnqueueUsesStoresForDAG(t *testing.T) {
 // A child agent keeps its DAG state in the store that its option picks for
 // the child DAG.
 func TestLocalRunUsesStateStoreForDAG(t *testing.T) {
+	t.Parallel()
+
 	th := test.Setup(t)
 	child := th.DAG(t, "name: state-child\nsteps:\n  - name: set\n    action: state.set\n    with:\n      key: owner\n      value: child\n")
 	picked := store.NewDAGStateStore(persisfile.NewCollection(t.TempDir()))
@@ -279,6 +281,8 @@ func TestLocalRetryReadsStoredChildAttemptStatus(t *testing.T) {
 }
 
 func TestLocalRunWithoutStatusStoreStartsFresh(t *testing.T) {
+	t.Parallel()
+
 	th := test.Setup(t)
 	child := th.DAG(t, `name: local-no-store-child
 steps:
@@ -364,6 +368,8 @@ steps:
 }
 
 func TestLocalRunPreservesBuildPathBaseFromCopiedDefinition(t *testing.T) {
+	t.Parallel()
+
 	if goruntime.GOOS == "windows" {
 		t.Skip("uses a POSIX command")
 	}
@@ -417,6 +423,8 @@ steps:
 }
 
 func TestLocalRunChildParamsOverrideInheritedParentEnv(t *testing.T) {
+	t.Parallel()
+
 	th := test.Setup(t)
 	child := th.DAG(t, `name: precedence-child
 params:
@@ -454,6 +462,8 @@ steps:
 }
 
 func TestLocalRunPreparesDeclaredTools(t *testing.T) {
+	t.Parallel()
+
 	th := test.Setup(t)
 	binDir := t.TempDir()
 	toolPath := filepath.Join(binDir, "child-tool")
@@ -500,6 +510,8 @@ steps:
 }
 
 func TestLocalRunReusesSucceededChildForExternalStepRetry(t *testing.T) {
+	t.Parallel()
+
 	th := test.Setup(t)
 	rootDAG := th.DAG(t, `name: retry-parent
 steps:
@@ -555,6 +567,8 @@ steps:
 }
 
 func TestLocalRunRepairsStaleChildBeforeRetry(t *testing.T) {
+	t.Parallel()
+
 	th := test.Setup(t)
 	rootDAG := th.DAG(t, `name: stale-parent
 steps:

@@ -51,6 +51,8 @@ func listedCallers(callers *H2CCallers) []string {
 // over TLS, workers' calls, and health checks are not (Spec 108 §h2c
 // Callers).
 func TestH2CCallersRecord(t *testing.T) {
+	t.Parallel()
+
 	callers, advance := newTestH2CCallers()
 	tlsCall := peer.NewContext(context.Background(), &peer.Peer{
 		Addr:     &net.TCPAddr{IP: net.ParseIP("10.0.0.9"), Port: 40000},
@@ -88,6 +90,8 @@ var nonWorkerMethods = map[string]bool{
 // Every coordinator call is either a worker's call or another process's, so
 // a new call needs a decision before the h2c callers list or skip it.
 func TestH2CCallersClassifyEveryMethod(t *testing.T) {
+	t.Parallel()
+
 	desc := coordinatorv1.CoordinatorService_ServiceDesc
 	var methods []string
 	for _, method := range desc.Methods {
@@ -105,6 +109,8 @@ func TestH2CCallersClassifyEveryMethod(t *testing.T) {
 
 // A caller leaves the list 10 minutes after its last call, with no timer.
 func TestH2CCallersExpire(t *testing.T) {
+	t.Parallel()
+
 	callers, advance := newTestH2CCallers()
 	callers.observe(h2cCall("10.0.0.1", h2cReasonNoTLS), getWorkersMethod)
 	advance(5 * time.Minute)
@@ -119,6 +125,8 @@ func TestH2CCallersExpire(t *testing.T) {
 
 // The list keeps at most 64 entries and drops the oldest call first.
 func TestH2CCallersBound(t *testing.T) {
+	t.Parallel()
+
 	callers, advance := newTestH2CCallers()
 	for i := range maxH2CCallers + 1 {
 		callers.observe(h2cCall(fmt.Sprintf("10.0.1.%d", i), h2cReasonNoTLS), getWorkersMethod)
@@ -134,6 +142,8 @@ func TestH2CCallersBound(t *testing.T) {
 // GetH2CCallers returns the list with each caller's last call time, and an
 // empty one from a handler that records none.
 func TestGetH2CCallers(t *testing.T) {
+	t.Parallel()
+
 	callers, _ := newTestH2CCallers()
 	callers.observe(h2cCall("10.0.0.1", h2cReasonNetworkPath), getWorkersMethod)
 

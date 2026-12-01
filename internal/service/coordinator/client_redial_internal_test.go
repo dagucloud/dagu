@@ -33,6 +33,8 @@ import (
 // health check meanwhile opens a connection that the proxy accepts and
 // closes, which falls back to h2c (Spec 108 §Fallback to h2c).
 func TestClientTransportNoResendAfterTransport(t *testing.T) {
+	t.Parallel()
+
 	ca := newTestCA(t)
 	var applied atomic.Int32
 	entered := make(chan struct{}, 1)
@@ -75,6 +77,8 @@ func TestClientTransportNoResendAfterTransport(t *testing.T) {
 // reset tries built-in TLS again after the first refusal, before its window
 // ends (Spec 108 §Require TLS).
 func TestClientTransportRefusalRedials(t *testing.T) {
+	t.Parallel()
+
 	ca := newTestCA(t)
 	conns := make(chan net.Conn, 4)
 	var applied atomic.Int32
@@ -104,6 +108,8 @@ func TestClientTransportRefusalRedials(t *testing.T) {
 // before its coordinator registers, moves to built-in TLS once the registry
 // reports it (Spec 108 §Built-in TLS Sources).
 func TestClientTransportRegistryRedials(t *testing.T) {
+	t.Parallel()
+
 	ca := newTestCA(t)
 	coord := serveTestCoordinator(t, builtinCredentials(t, ca))
 	member := coord.member(serviceregistry.TLSBuiltin)
@@ -129,6 +135,8 @@ func TestClientTransportRegistryRedials(t *testing.T) {
 // finishes its call on it. The replaced connection closes once no call has
 // used it for retireGrace.
 func TestClientTransportRetiredConnectionGrace(t *testing.T) {
+	t.Parallel()
+
 	ca := newTestCA(t)
 	coord := serveTestCoordinator(t, builtinCredentials(t, ca))
 	member := coord.member(serviceregistry.TLSBuiltin)
@@ -156,6 +164,8 @@ func TestClientTransportRetiredConnectionGrace(t *testing.T) {
 // closes that connection with the current ones, also while a stream is
 // still in flight on it.
 func TestClientTransportCleanupClosesRetired(t *testing.T) {
+	t.Parallel()
+
 	ca := newTestCA(t)
 	coord := serveTestCoordinator(t, builtinCredentials(t, ca))
 	member := coord.member(serviceregistry.TLSBuiltin)
@@ -191,6 +201,8 @@ func TestClientTransportCleanupClosesRetired(t *testing.T) {
 // fails, and a transport-level failure does not fall back (Spec 108 §Client
 // Transport).
 func TestClientTransportInsecureFalse(t *testing.T) {
+	t.Parallel()
+
 	ca := newTestCA(t)
 	for _, tc := range []struct {
 		name  string
@@ -221,6 +233,8 @@ func TestClientTransportInsecureFalse(t *testing.T) {
 // The clients of a process, and later processes on the host, share an h2c
 // window: only the first pays the failed handshake and logs the warning.
 func TestClientTransportSharedWindow(t *testing.T) {
+	t.Parallel()
+
 	coord := serveTestCoordinator(t, insecure.NewCredentials())
 	member := coord.member(serviceregistry.TLSBuiltin)
 	record := filepath.Join(t.TempDir(), "peer-h2c.json")

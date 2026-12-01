@@ -19,6 +19,8 @@ import (
 // Windows a process opened stay open when the record can be read but no
 // longer written, also one it renewed.
 func TestH2CWindowsKeepUnwrittenWindows(t *testing.T) {
+	t.Parallel()
+
 	if runtime.GOOS == "windows" {
 		t.Skip("directory permissions do not stop writes on Windows")
 	}
@@ -54,6 +56,8 @@ func TestH2CWindowsKeepUnwrittenWindows(t *testing.T) {
 // that reads it, however late that process starts, and the next save drops
 // it from the record.
 func TestH2CWindowsDropSkewedClock(t *testing.T) {
+	t.Parallel()
+
 	file := filepath.Join(t.TempDir(), "peer-h2c.json")
 	now := time.Now()
 	ahead := now.AddDate(1, 0, 0)
@@ -73,6 +77,8 @@ func TestH2CWindowsDropSkewedClock(t *testing.T) {
 // A window that one process ended stays ended when another process, which
 // read it earlier, saves its own.
 func TestH2CWindowsKeepEndedWindowsEnded(t *testing.T) {
+	t.Parallel()
+
 	file := filepath.Join(t.TempDir(), "peer-h2c.json")
 	now := time.Now()
 	first, second := newH2CWindows(file, "host-a"), newH2CWindows(file, "host-a")
@@ -97,6 +103,8 @@ func TestH2CWindowsKeepEndedWindowsEnded(t *testing.T) {
 // On a data directory that hosts share, a host uses only its own windows,
 // and keeps the windows of the others in the record.
 func TestH2CWindowsPerHost(t *testing.T) {
+	t.Parallel()
+
 	file := filepath.Join(t.TempDir(), "peer-h2c.json")
 	now := time.Now()
 	require.True(t, newH2CWindows(file, "host-a").open("x:1", windowUntil(now), now))

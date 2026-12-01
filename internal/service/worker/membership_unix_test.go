@@ -22,6 +22,8 @@ import (
 // refusal is recorded and the termination message written, and Close waits
 // for the recording before it releases the lock (Spec 108 §Removed Worker).
 func TestMembershipRevokeSignalsFirst(t *testing.T) {
+	t.Parallel()
+
 	ca := newTestCA(t)
 	dataDir := t.TempDir()
 	// Writing a FIFO blocks until it is read, which holds the recording.

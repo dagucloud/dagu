@@ -445,6 +445,8 @@ actions:
 // Worker registration can complete after the first availability snapshot.
 // Direct and child dispatches must retain their configured retry budget.
 func TestClientDispatchWorkerRegistration(t *testing.T) {
+	t.Parallel()
+
 	const workerID = "gpu-worker"
 	labels := map[string]string{"type": "gpu"}
 	for _, tt := range []struct {
@@ -1918,6 +1920,8 @@ func TestClientRPCFailuresPreserveActiveLogStream(t *testing.T) {
 }
 
 func TestClientHeartbeatUsesConfiguredTimeout(t *testing.T) {
+	t.Parallel()
+
 	config := coordinator.DefaultConfig()
 	config.HeartbeatTimeout = 200 * time.Millisecond
 
@@ -2022,6 +2026,8 @@ func TestClientHeartbeatReturnsDeadlineAfterFailoverExhaustion(t *testing.T) {
 }
 
 func TestClientHeartbeatReturnsCallerCancellation(t *testing.T) {
+	t.Parallel()
+
 	started := make(chan struct{})
 	mockCoord := &mockCoordinatorService{
 		heartbeatFunc: func(ctx context.Context, _ *coordinatorv1.HeartbeatRequest) (*coordinatorv1.HeartbeatResponse, error) {
