@@ -237,7 +237,13 @@ steps:
 	assert.Greater(t, lease.LastHeartbeatAt, initialLease)
 	assert.WithinDuration(t, time.Now(), time.UnixMilli(lease.LastHeartbeatAt), freshWindow)
 
-	time.Sleep(leaseObservationWindow)
+	// A lease refreshed past the stale threshold shows the run outlived it.
+	require.Eventually(t, func() bool {
+		current, err := f.coord.DAGRunLeaseStore.Get(f.coord.Context, status.AttemptKey)
+		return err == nil && current != nil &&
+			time.Duration(current.LastHeartbeatAt-initialLease)*time.Millisecond > leaseObservationWindow
+	}, distrTestTimeout(leaseObservationWindow+heartbeatRefreshTimeout), 100*time.Millisecond,
+		"heartbeat should keep refreshing the lease past the stale threshold")
 	status, subRuns, ok := readRunningInlineSubDAGs(f, 2)
 	require.True(t, ok, "inline sub-DAGs should remain active beyond the stale threshold")
 	require.Len(t, subRuns, 2)
