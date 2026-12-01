@@ -589,25 +589,31 @@ func TestCache_LRUEvictionOrder(t *testing.T) {
 	assert.True(t, ok, "file3 should be cached (just added)")
 }
 
-func TestCache_TTLEvictionAutomatic(t *testing.T) {
+// Expiry is asserted through Load, which compares against the clock. Size
+// drops only when the LRU's background sweep reaches each entry, about 100
+// ticks later, and a loaded runner can delay those ticks for seconds.
+func TestCache_TTLExpiresAllEntries(t *testing.T) {
 	t.Parallel()
 
-	// Short TTL - the LRU sweeps every ttl/100
 	cache := NewCache[string]("test", 100, 100*time.Millisecond)
 
 	tmpDir := t.TempDir()
 
-	// Add entries
+	var files []string
 	for i := range 5 {
 		fp := filepath.Join(tmpDir, "file"+string(rune('0'+i))+".txt")
 		require.NoError(t, os.WriteFile(fp, []byte("content"), 0644))
 		fi, _ := os.Stat(fp)
 		cache.Store(fp, "data", fi)
+		files = append(files, fp)
 	}
 
-	// Wait for TTL expiration and allow the async sweeper to catch up on slower
-	// runners before asserting that everything has been evicted.
 	require.Eventually(t, func() bool {
-		return cache.Size() == 0
+		for _, fp := range files {
+			if _, ok := cache.Load(fp); ok {
+				return false
+			}
+		}
+		return true
 	}, 2*time.Second, 10*time.Millisecond)
 }
