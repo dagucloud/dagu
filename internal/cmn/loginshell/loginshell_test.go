@@ -52,6 +52,17 @@ exit 1`)
 	require.Equal(t, "/opt/tools/bin:/usr/bin:/bin", path)
 }
 
+// A PATH without /usr/bin is still read, since reading it must not depend on
+// the PATH.
+func TestPATHWithoutSystemDirectories(t *testing.T) {
+	shell := writeShell(t, `PATH=/opt/custom-tools
+eval "$4"`)
+
+	path, err := PATH(context.Background(), shell)
+	require.NoError(t, err)
+	require.Equal(t, "/opt/custom-tools", path)
+}
+
 func TestPATHMarksResolution(t *testing.T) {
 	shell := writeShell(t, `PATH="/resolving-$DAGU_RESOLVING_ENVIRONMENT:/usr/bin:/bin"
 eval "$4"`)

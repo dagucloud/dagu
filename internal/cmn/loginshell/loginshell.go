@@ -38,7 +38,9 @@ func PATH(ctx context.Context, shell string) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
-	script := "echo " + beginMarker + "; printenv PATH; echo " + endMarker
+	// /usr/bin/env runs whatever PATH the startup files set, and it exists on
+	// macOS, Linux distributions and NixOS.
+	script := "echo " + beginMarker + "; /usr/bin/env; echo " + endMarker
 	cmd := exec.CommandContext(ctx, shell, "-l", "-i", "-c", script) //nolint:gosec // the user's own login shell
 	cmd.Env = append(os.Environ(), resolvingEnvKey+"=1")
 	if home, err := os.UserHomeDir(); err == nil {
@@ -54,13 +56,14 @@ func PATH(ctx context.Context, shell string) (string, error) {
 
 	out, runErr := cmd.Output()
 	if cmd.Process != nil {
-		// End what the startup files left running in the session of the shell.
+		// End what the startup files left running in the process group of the
+		// shell.
 		_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
 	}
 	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
 		return "", fmt.Errorf("login shell %s printed no PATH within %s", shell, timeout)
 	}
-	path, ok := between(string(out), beginMarker, endMarker)
+	path, ok := pathEntry(between(string(out), beginMarker, endMarker))
 	if !ok {
 		if runErr != nil {
 			return "", fmt.Errorf("run login shell %s: %w", shell, runErr)
@@ -70,14 +73,27 @@ func PATH(ctx context.Context, shell string) (string, error) {
 	return path, nil
 }
 
-// between returns the trimmed text between the first begin marker and the
-// end marker after it, when that text is not empty.
-func between(s, begin, end string) (string, bool) {
+// between returns the text between the first begin marker and the end marker
+// after it, or "" when s lacks either.
+func between(s, begin, end string) string {
 	_, rest, found := strings.Cut(s, begin)
 	if !found {
-		return "", false
+		return ""
 	}
 	text, _, found := strings.Cut(rest, end)
-	text = strings.TrimSpace(text)
-	return text, found && text != ""
+	if !found {
+		return ""
+	}
+	return text
+}
+
+// pathEntry returns the value of the first non-empty PATH entry in env, the
+// output of env.
+func pathEntry(env string) (string, bool) {
+	for line := range strings.Lines(env) {
+		if value, found := strings.CutPrefix(strings.TrimSpace(line), "PATH="); found && value != "" {
+			return value, true
+		}
+	}
+	return "", false
 }
