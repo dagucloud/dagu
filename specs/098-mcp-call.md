@@ -49,7 +49,7 @@ stored and does not send `tools/call` again.
 | `url` | yes, without `connection` | Absolute `http` or `https` endpoint. User info in the URL is rejected. With `connection`, it must be HTTPS on the connection's bound hosts. |
 | `tool` | yes | Tool name. |
 | `connection` | no | A connection of [Spec 107](107-connections.md), by name. The name is a literal. |
-| `server` | no | The connection's service to call, such as `gmail`. A literal. Requires `connection`. |
+| `server` | no | The connection's service to call, such as `gmail`. A literal. Requires `connection`, and is not allowed with an `mcp` connection, which calls its one MCP server. |
 | `arguments` | no | JSON object passed as the tool arguments. Dagu references resolve as in other `with` values. |
 | `headers` | no | Map of request headers. Use `${SECRET}` references for credentials. With `connection`, `Authorization` is not allowed. |
 | `include_raw` | no | When true, adds the full MCP result as `raw`, masked like the rest of the output. |
@@ -69,9 +69,10 @@ an `Authorization` header, following Spec 107
 - The endpoint is `url` when set. Otherwise, a `google` or `microsoft`
   connection calls the MCP server of the preset that `server` names, such
   as `https://gmailmcp.googleapis.com/mcp/v1` for `gmail`, and an `mcp`
-  connection calls its own server, which takes no `server`. The token goes
-  only over HTTPS to a bound host. An endpoint that is not one fails the
-  step with kind `auth` before any request.
+  connection calls its own server, the connection's `resource`, which
+  takes no `server`: a run that names one beside it fails before its first
+  step. The token goes only over HTTPS to a bound host. An endpoint that
+  is not one fails the step with kind `auth` before any request.
 - The token stays valid for at least 5 minutes when the call takes it. It is
   masked in the step's logs from the step's start and redacted from its
   output, as is a token taken later in the step.

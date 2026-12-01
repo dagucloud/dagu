@@ -69,16 +69,20 @@ Implemented so far:
   [Permissions](#permissions) and [Audit](#audit), the audit of
   revocations, and [Deleting a Project](#deleting-a-project) for a
   workspace, which also cannot be renamed while it owns connections. The
-  API takes `google`, `microsoft`, and `oauth2` apps, but not `mcp` ones,
-  since no request sets a connection's `resource` yet, and creates a
-  connection for the `authorization_code` grant, or for
-  `client_credentials` on an `oauth2` app. A server callback
-  connect confirmed at once is audited only at its start, since the
-  callback has no Dagu user.
+  API takes apps of every provider, and creates a connection for the
+  `authorization_code` grant, or for `client_credentials` on an `oauth2`
+  app. A server callback connect confirmed at once is audited only at its
+  start, since the callback has no Dagu user.
 - [CLI](#cli): `dagu connection providers`, `add google`, `add oauth2`,
-  `list`, `show`, `test`, `reconnect`, `remove`, `tools`, `call`, and
-  `apps list` and `apps remove`, without `--notifications`, through a
-  remote context or this host's server.
+  `add mcp`, `list`, `show`, `test`, `reconnect`, `remove`, `tools`,
+  `call`, and `apps list` and `apps remove`, without `--notifications`,
+  through a remote context or this host's server.
+- The `mcp` provider ([Any MCP Server](#any-mcp-server)) in the API and
+  the CLI: `POST /connections` with `resource` runs discovery and picks
+  or registers the client, the connect flow sends `resource`, refreshes
+  send it too, and admission refuses a `server` beside an `mcp`
+  connection. `GET /oauth/client-metadata.json` serves the Client ID
+  Metadata Document. The UI's Any MCP server tile is not yet.
 - The `oauth2` provider ([Providers](#providers)) in the API and the CLI:
   apps with endpoints and `pkce`, connections with the authorization code
   grant in every redirect mode, and `client_credentials` connections,
@@ -290,7 +294,7 @@ A worker has neither.
 | `tenant` | `microsoft` only: `common`, `organizations`, or a tenant ID. Client credentials need a tenant ID |
 | `endpoints` | `oauth2` and `mcp` only: the authorize, token, revoke, and device URLs |
 | `pkce` | `oauth2` only. On by default. An admin may turn it off for a provider that rejects PKCE |
-| `token_auth` | `oauth2` only: how a client with a secret sends it to the token and revoke endpoints, `client_secret_basic` (the default) or `client_secret_post` (RFC 7591). The code exchange, refreshes, client credentials, and revocations all send it that way, with no retry the other way |
+| `token_auth` | `oauth2` and `mcp` only: how a client with a secret sends it to the token and revoke endpoints, `client_secret_basic` (the default) or `client_secret_post` (RFC 7591). The code exchange, refreshes, client credentials, and revocations all send it that way, with no retry the other way |
 | `status` | `ok` or `invalid` |
 | `status_reason` | The provider's error code and text when `invalid`, without secrets |
 
@@ -304,7 +308,9 @@ A worker has neither.
 - A `dcr` app belongs to the one connection that registered it. It is
   created and deleted with that connection, and no other connection may use
   it.
-- A server has at most one `cimd` app. It holds no secret.
+- A server has at most one `cimd` app per authorization server, since an
+  app holds its server's endpoints. Every `cimd` app has the same client
+  ID, the document's URL, and holds no secret.
 
 #### Connection Metadata
 
@@ -907,6 +913,34 @@ authorization spec:
 4. Dagu runs the connect flow with PKCE and `resource`. The connection's
    `resource` is the server's canonical URL.
 
+- Discovery runs once, when the connection is created, before it is
+  stored. A connection's `resource` never changes, so no tool catalog
+  outlives the URL it was listed from; a new URL is a new connection.
+- The URL is HTTPS without a credential, a fragment, or the default port.
+  Discovery fetches only HTTPS URLs and follows at most five redirects,
+  each to HTTPS. Registration and token requests follow none. Each request
+  takes at most 10 seconds and a discovery at most 30, and each response is
+  read up to 1 MiB.
+- Unless the MCP server's host has a loopback, private, or link-local
+  address, no fetch of discovery or registration reaches such an address,
+  checked as it dials, and the token and revocation endpoints may not
+  resolve to one.
+- A server without protected resource metadata, or an authorization server
+  without metadata or without PKCE `S256`, is refused.
+- The scopes are those that the server's challenge names, else those of
+  its protected resource metadata, with `offline_access` when the
+  authorization server offers it, unless the request names its own.
+- A `dcr` client is public, using PKCE without a secret, unless the
+  authorization server takes no public client. Its redirect URI is the
+  server callback when the server has a usable public URL, else the paste
+  redirect, which an OAuth 2.1 server also matches for a loopback listener
+  on any port.
+- Each refresh of an `mcp` connection sends `resource`.
+- An authorization server that takes neither a Client ID Metadata Document
+  nor registration fails the create, naming the redirect URI and endpoints
+  of the client to register. A manager may then name an `mcp` app that an
+  admin added.
+
 ### Token Broker
 
 #### Contract
@@ -1085,7 +1119,8 @@ editor's server-side validation runs the same checks.
 
 - The name resolves in the run's project.
 - A step's `server` names one of the connection's services. For a provider
-  with presets, that service's preset has an MCP URL.
+  with presets, that service's preset has an MCP URL. An `mcp` connection
+  takes no `server`.
 - A literal `http.request` URL is HTTPS and on the bound hosts.
 - A Google MCP preset used by a user connection, not a service account,
   uses an app with `agent` set.
@@ -1261,7 +1296,7 @@ an event, so a first connect from `pending` sends none.
 | `GET /connection-providers` | Providers, presets, scope sets, setup links, and this server's redirect URIs and modes |
 | `GET`, `POST /oauth-apps` | List apps, or create one. A Google client JSON file is accepted as downloaded. When the server has a public URL, a web client's file is refused unless its redirect URIs list the server callback, and the error names that URI. A desktop client's file is not checked, since Google accepts any loopback port |
 | `GET`, `PATCH`, `DELETE /oauth-apps/{id}` | Read, change, or delete an app that no connection uses |
-| `GET`, `POST /connections` | List connections with their status, or create one in `pending` |
+| `GET`, `POST /connections` | List connections with their status, or create one in `pending`. With `resource`, an MCP server's URL, it creates an `mcp` connection, discovering and picking its client as [Any MCP Server](#any-mcp-server) states, on the `mcp` app that `app` names when set |
 | `GET`, `PATCH`, `DELETE /connections/{name}` | Read, change metadata, or remove |
 | `POST /connections/{name}/authorization` | Start a connect or reconnect. Takes the redirect mode, the loopback redirect URI, and an optional expected account. Returns the authorization URL and a session handle |
 | `GET /connections/{name}/authorization` | The result of the session that a handle names. See below |
@@ -1331,7 +1366,7 @@ dagu connection add google [NAME] --services gmail,calendar:write [--agent] \
 dagu connection add google NAME --service-account KEY --subject ADDRESS
 dagu connection add google NAME --app APP --subject ADDRESS
 dagu connection add microsoft NAME --services mail,calendar [--device-code]
-dagu connection add mcp NAME --url URL
+dagu connection add mcp NAME --url URL [--app APP] [--scopes a,b] [--no-browser]
 dagu connection add oauth2 NAME --scopes a,b --bound-host HOST [--grant client_credentials] \
     [--app APP | --token-url URL [--authorize-url URL] --client-id ID \
     [--client-secret-stdin] [--no-pkce] [--token-auth basic|post]]
