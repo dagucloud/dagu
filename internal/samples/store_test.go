@@ -115,8 +115,9 @@ func TestRetention(t *testing.T) {
 	dir := t.TempDir()
 	clk := &clock{t: t0}
 	r := newRecorder(t, dir, clk)
-	const n = 10 * 24 * 120
-	feed(t, r, clk, t0, n, 30*time.Second, okFn)
+	// Ten days of samples, one each 5 minutes, outlast the raw and minute tiers.
+	const n = 10 * 24 * 12
+	feed(t, r, clk, t0, n, 5*time.Minute, okFn)
 	require.NoError(t, r.Close(context.Background()))
 	now := clk.t.Unix()
 
@@ -1059,8 +1060,10 @@ func TestNewestEndLongRun(t *testing.T) {
 	clk := &clock{t: t0}
 	o := runOpts(clk)
 	r := openWith(t, dir, o)
-	clk.t = t0.Add(72 * time.Hour)
-	require.NoError(t, r.Record(ctx, Sample{Time: t0, Duration: 72 * time.Hour, GapAfter: 65 * time.Second}))
+	// Past the raw retention by more than the hour of the run's start.
+	const long = 30 * time.Hour
+	clk.t = t0.Add(long)
+	require.NoError(t, r.Record(ctx, Sample{Time: t0, Duration: long, GapAfter: 65 * time.Second}))
 	require.NoError(t, r.Close(ctx))
 	for range 2 {
 		clk.t = clk.t.Add(time.Minute)
@@ -1070,12 +1073,12 @@ func TestNewestEndLongRun(t *testing.T) {
 	end, ok, err := NewestEnd(dir)
 	require.NoError(t, err)
 	require.True(t, ok)
-	require.Equal(t, t0.Add(72*time.Hour), end)
+	require.Equal(t, t0.Add(long), end)
 
 	// The next run starts 5 s after the end: no gap event, and the restart
 	// counts as active time.
 	r = openWith(t, dir, o)
-	start := t0.Add(72*time.Hour + 5*time.Second)
+	start := t0.Add(long + 5*time.Second)
 	clk.t = start.Add(time.Hour)
 	require.NoError(t, r.Record(ctx, Sample{
 		Time: start, Duration: time.Hour, GapAfter: 65 * time.Second, ActiveGap: 15 * time.Second,

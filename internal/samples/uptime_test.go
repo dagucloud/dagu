@@ -563,7 +563,9 @@ func TestAvailabilityUptime(t *testing.T) {
 }
 
 // Each window of the availability has the uptime that Uptime gives for the
-// same span, over a history that spans the three tiers.
+// same span, over a history that spans the three tiers. The start of each
+// window but the yearly one falls inside a run. Short runs keep the minute
+// buckets to write few.
 func TestAvailabilityMatchesUptime(t *testing.T) {
 	t.Parallel()
 
@@ -573,7 +575,7 @@ func TestAvailabilityMatchesUptime(t *testing.T) {
 	const day = 24 * time.Hour
 	at := t0
 	for _, run := range []struct{ up, gap time.Duration }{
-		{20 * day, 2 * day}, {10 * day, 30 * time.Hour}, {5 * day, 7 * time.Hour}, {20 * time.Hour, 0},
+		{3 * day, 9 * day}, {day, 11 * day}, {day, 5 * day}, {36 * time.Hour, 0},
 	} {
 		recordRun(t, r, clk, at, run.up)
 		at = at.Add(run.up + run.gap)
