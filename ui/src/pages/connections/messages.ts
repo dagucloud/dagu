@@ -182,6 +182,82 @@ export const connectionMessages = defineMessages({
     'The tool reported an error.': 'The tool reported an error.',
     'The server did not answer in time.': 'The server did not answer in time.',
     'The call has ended.': 'The call has ended.',
+    'Custom OAuth2': 'Custom OAuth2',
+    'Any OAuth 2.0 server, by its endpoints, scopes, and hosts.':
+      'Any OAuth 2.0 server, by its endpoints, scopes, and hosts.',
+    'Connect an OAuth2 server': 'Connect an OAuth2 server',
+    'No OAuth2 app fits this server yet.':
+      'No OAuth2 app fits this server yet.',
+    'Client secret set': 'Client secret set',
+    'Ask an admin to register an OAuth2 app with the server’s authorization and token URLs, and:':
+      'Ask an admin to register an OAuth2 app with the server’s authorization and token URLs, and:',
+    'Register an OAuth2 app': 'Register an OAuth2 app',
+    'Authorization URL': 'Authorization URL',
+    'Token URL': 'Token URL',
+    'Revocation URL': 'Revocation URL',
+    'Device authorization URL': 'Device authorization URL',
+    'Needed to sign in an account. Leave it empty for an app used only with client credentials.':
+      'Needed to sign in an account. Leave it empty for an app used only with client credentials.',
+    'Optional. Where a removed connection’s refresh token is revoked. Without it, Dagu revokes nothing.':
+      'Optional. Where a removed connection’s refresh token is revoked. Without it, Dagu revokes nothing.',
+    'Optional.': 'Optional.',
+    'Enter a full URL, such as https://auth.example.com/token.':
+      'Enter a full URL, such as https://auth.example.com/token.',
+    'The URL names no host.': 'The URL names no host.',
+    'The URL holds a user name or password. Remove it.':
+      'The URL holds a user name or password. Remove it.',
+    'The URL has a fragment (#). Remove it.':
+      'The URL has a fragment (#). Remove it.',
+    'The URL holds a credential in its query. Remove it, and give the client secret in its own field.':
+      'The URL holds a credential in its query. Remove it, and give the client secret in its own field.',
+    'Use HTTPS. Plain HTTP works only to a loopback address, such as http://127.0.0.1.':
+      'Use HTTPS. Plain HTTP works only to a loopback address, such as http://127.0.0.1.',
+    'Client secret': 'Client secret',
+    'Optional. Leave it empty for a public client. Dagu stores the secret encrypted and never shows it again.':
+      'Optional. Leave it empty for a public client. Dagu stores the secret encrypted and never shows it again.',
+    'Client type': 'Client type',
+    'Web application': 'Web application',
+    'Desktop app': 'Desktop app',
+    'Use PKCE': 'Use PKCE',
+    'Turn it off only for a server that rejects PKCE.':
+      'Turn it off only for a server that rejects PKCE.',
+    'How the client sends its secret': 'How the client sends its secret',
+    'HTTP Basic (client_secret_basic)': 'HTTP Basic (client_secret_basic)',
+    'In the form (client_secret_post)': 'In the form (client_secret_post)',
+    'Sign in an account': 'Sign in an account',
+    'Steps act as the account that signs in.':
+      'Steps act as the account that signs in.',
+    'The app names no authorization URL, or this server cannot receive its sign-in.':
+      'The app names no authorization URL, or this server cannot receive its sign-in.',
+    'Client credentials': 'Client credentials',
+    'The connection acts as the OAuth app itself, with no account to sign in. Dagu fetches the client’s own token now and again when it expires. Only an admin adds or changes such a connection.':
+      'The connection acts as the OAuth app itself, with no account to sign in. Dagu fetches the client’s own token now and again when it expires. Only an admin adds or changes such a connection.',
+    'The app has no client secret, which this grant needs.':
+      'The app has no client secret, which this grant needs.',
+    Scopes: 'Scopes',
+    'Not a scope: {scopes}. A scope is one word of printable ASCII, without quotes or backslashes.':
+      'Not a scope: {scopes}. A scope is one word of printable ASCII, without quotes or backslashes.',
+    'Separate scopes with spaces. Add openid to show the account that signed in.':
+      'Separate scopes with spaces. Add openid to show the account that signed in.',
+    'Bound hosts': 'Bound hosts',
+    'Not a host: {hosts}. Give a hostname or host:port, without a scheme, path, or wildcard.':
+      'Not a host: {hosts}. Give a hostname or host:port, without a scheme, path, or wildcard.',
+    'The hosts that may receive the token, separated by spaces or commas. Dagu sends it to no other host.':
+      'The hosts that may receive the token, separated by spaces or commas. Dagu sends it to no other host.',
+    Grant: 'Grant',
+    'Could not change the connection.': 'Could not change the connection.',
+    'Edit scopes and hosts': 'Edit scopes and hosts',
+    'Reconnect to ask for the new scopes.':
+      'Reconnect to ask for the new scopes.',
+    'Saving new scopes fetches a token for them at once.':
+      'Saving new scopes fetches a token for them at once.',
+    'The token keeps its scopes until the next reconnect asks for the new ones.':
+      'The token keeps its scopes until the next reconnect asks for the new ones.',
+    'Could not fetch a token.': 'Could not fetch a token.',
+    'An app needs an authorization URL this server can sign in through, or a client secret for client credentials.':
+      'An app needs an authorization URL this server can sign in through, or a client secret for client credentials.',
+    'A comma does not separate scopes: {scopes}. Separate scopes with spaces.':
+      'A comma does not separate scopes: {scopes}. Separate scopes with spaces.',
   },
   'zh-CN': {
     'Accounts that DAGs in this workspace use by name. Dagu keeps and refreshes their tokens.':
@@ -355,6 +431,78 @@ export const connectionMessages = defineMessages({
     'The tool reported an error.': '工具报告了错误。',
     'The server did not answer in time.': '服务器未及时响应。',
     'The call has ended.': '调用已结束。',
+    'Custom OAuth2': '自定义 OAuth2',
+    'Any OAuth 2.0 server, by its endpoints, scopes, and hosts.':
+      '任意 OAuth 2.0 服务器，按其端点、权限范围和主机配置。',
+    'Connect an OAuth2 server': '连接 OAuth2 服务器',
+    'No OAuth2 app fits this server yet.': '还没有适合此服务器的 OAuth2 应用。',
+    'Client secret set': '已设置客户端密钥',
+    'Ask an admin to register an OAuth2 app with the server’s authorization and token URLs, and:':
+      '请管理员注册一个 OAuth2 应用，提供服务器的授权 URL 和令牌 URL，并且：',
+    'Register an OAuth2 app': '注册 OAuth2 应用',
+    'Authorization URL': '授权 URL',
+    'Token URL': '令牌 URL',
+    'Revocation URL': '撤销 URL',
+    'Device authorization URL': '设备授权 URL',
+    'Needed to sign in an account. Leave it empty for an app used only with client credentials.':
+      '登录账号时需要。仅用于客户端凭据的应用可留空。',
+    'Optional. Where a removed connection’s refresh token is revoked. Without it, Dagu revokes nothing.':
+      '可选。删除连接时在此撤销其刷新令牌。未填写时，Dagu 不撤销任何令牌。',
+    'Optional.': '可选。',
+    'Enter a full URL, such as https://auth.example.com/token.':
+      '请输入完整的 URL，例如 https://auth.example.com/token。',
+    'The URL names no host.': '该 URL 未指定主机。',
+    'The URL holds a user name or password. Remove it.':
+      '该 URL 包含用户名或密码。请删除。',
+    'The URL has a fragment (#). Remove it.': '该 URL 包含片段 (#)。请删除。',
+    'The URL holds a credential in its query. Remove it, and give the client secret in its own field.':
+      '该 URL 的查询参数中包含凭据。请删除，并在单独的字段中填写客户端密钥。',
+    'Use HTTPS. Plain HTTP works only to a loopback address, such as http://127.0.0.1.':
+      '请使用 HTTPS。纯 HTTP 仅适用于环回地址，例如 http://127.0.0.1。',
+    'Client secret': '客户端密钥',
+    'Optional. Leave it empty for a public client. Dagu stores the secret encrypted and never shows it again.':
+      '可选。公共客户端请留空。Dagu 会加密保存密钥，且不会再次显示。',
+    'Client type': '客户端类型',
+    'Web application': 'Web 应用',
+    'Desktop app': '桌面应用',
+    'Use PKCE': '使用 PKCE',
+    'Turn it off only for a server that rejects PKCE.':
+      '仅在服务器拒绝 PKCE 时关闭。',
+    'How the client sends its secret': '客户端发送密钥的方式',
+    'HTTP Basic (client_secret_basic)': 'HTTP Basic (client_secret_basic)',
+    'In the form (client_secret_post)': '表单参数 (client_secret_post)',
+    'Sign in an account': '登录账号',
+    'Steps act as the account that signs in.': '步骤以登录的账号身份执行。',
+    'The app names no authorization URL, or this server cannot receive its sign-in.':
+      '该应用未指定授权 URL，或此服务器无法接收其登录。',
+    'Client credentials': '客户端凭据',
+    'The connection acts as the OAuth app itself, with no account to sign in. Dagu fetches the client’s own token now and again when it expires. Only an admin adds or changes such a connection.':
+      '连接以 OAuth 应用本身的身份执行，无需登录账号。Dagu 现在获取客户端自己的令牌，并在令牌过期时重新获取。只有管理员可以添加或更改此类连接。',
+    'The app has no client secret, which this grant needs.':
+      '该应用没有客户端密钥，而此授权方式需要密钥。',
+    Scopes: '权限范围',
+    'Not a scope: {scopes}. A scope is one word of printable ASCII, without quotes or backslashes.':
+      '无效的权限范围：{scopes}。权限范围是一个由可打印 ASCII 字符组成的单词，不含引号或反斜杠。',
+    'Separate scopes with spaces. Add openid to show the account that signed in.':
+      '用空格分隔权限范围。添加 openid 可显示登录的账号。',
+    'Bound hosts': '绑定主机',
+    'Not a host: {hosts}. Give a hostname or host:port, without a scheme, path, or wildcard.':
+      '无效的主机：{hosts}。请填写主机名或 host:port，不含协议、路径或通配符。',
+    'The hosts that may receive the token, separated by spaces or commas. Dagu sends it to no other host.':
+      '可以接收令牌的主机，用空格或逗号分隔。Dagu 不会将令牌发送到其他主机。',
+    Grant: '授权方式',
+    'Could not change the connection.': '无法更改连接。',
+    'Edit scopes and hosts': '编辑权限范围和主机',
+    'Reconnect to ask for the new scopes.': '重新连接以请求新的权限范围。',
+    'Saving new scopes fetches a token for them at once.':
+      '保存新的权限范围后会立即为其获取令牌。',
+    'The token keeps its scopes until the next reconnect asks for the new ones.':
+      '令牌保持原有权限范围，直到下次重新连接时请求新的权限范围。',
+    'Could not fetch a token.': '无法获取令牌。',
+    'An app needs an authorization URL this server can sign in through, or a client secret for client credentials.':
+      '应用需要此服务器可用于登录的授权 URL，或用于客户端凭据的客户端密钥。',
+    'A comma does not separate scopes: {scopes}. Separate scopes with spaces.':
+      '逗号不能分隔权限范围：{scopes}。请用空格分隔权限范围。',
   },
   ja: {
     'Accounts that DAGs in this workspace use by name. Dagu keeps and refreshes their tokens.':
@@ -536,6 +684,82 @@ export const connectionMessages = defineMessages({
     'The server did not answer in time.':
       'サーバーが時間内に応答しませんでした。',
     'The call has ended.': '呼び出しは終了しました。',
+    'Custom OAuth2': 'カスタム OAuth2',
+    'Any OAuth 2.0 server, by its endpoints, scopes, and hosts.':
+      '任意の OAuth 2.0 サーバー。エンドポイント、スコープ、ホストで指定します。',
+    'Connect an OAuth2 server': 'OAuth2 サーバーに接続',
+    'No OAuth2 app fits this server yet.':
+      'このサーバーに合う OAuth2 アプリはまだありません。',
+    'Client secret set': 'クライアント シークレット設定済み',
+    'Ask an admin to register an OAuth2 app with the server’s authorization and token URLs, and:':
+      'サーバーの認可 URL とトークン URL を指定し、次の条件で OAuth2 アプリを登録するよう管理者に依頼してください:',
+    'Register an OAuth2 app': 'OAuth2 アプリを登録',
+    'Authorization URL': '認可 URL',
+    'Token URL': 'トークン URL',
+    'Revocation URL': '失効 URL',
+    'Device authorization URL': 'デバイス認可 URL',
+    'Needed to sign in an account. Leave it empty for an app used only with client credentials.':
+      'アカウントのサインインに必要です。クライアント資格情報だけで使うアプリでは空のままにします。',
+    'Optional. Where a removed connection’s refresh token is revoked. Without it, Dagu revokes nothing.':
+      '任意。削除した接続のリフレッシュ トークンを失効させる場所です。指定しない場合、Dagu は何も失効させません。',
+    'Optional.': '任意。',
+    'Enter a full URL, such as https://auth.example.com/token.':
+      'https://auth.example.com/token のような完全な URL を入力してください。',
+    'The URL names no host.': 'URL にホストがありません。',
+    'The URL holds a user name or password. Remove it.':
+      'URL にユーザー名かパスワードが含まれています。削除してください。',
+    'The URL has a fragment (#). Remove it.':
+      'URL にフラグメント (#) があります。削除してください。',
+    'The URL holds a credential in its query. Remove it, and give the client secret in its own field.':
+      'URL のクエリに資格情報が含まれています。削除し、クライアント シークレットは専用の欄に入力してください。',
+    'Use HTTPS. Plain HTTP works only to a loopback address, such as http://127.0.0.1.':
+      'HTTPS を使ってください。プレーンな HTTP はループバック アドレス (http://127.0.0.1 など) にのみ使えます。',
+    'Client secret': 'クライアント シークレット',
+    'Optional. Leave it empty for a public client. Dagu stores the secret encrypted and never shows it again.':
+      '任意。パブリック クライアントでは空のままにします。Dagu はシークレットを暗号化して保存し、再び表示することはありません。',
+    'Client type': 'クライアントの種類',
+    'Web application': 'Web アプリケーション',
+    'Desktop app': 'デスクトップ アプリ',
+    'Use PKCE': 'PKCE を使う',
+    'Turn it off only for a server that rejects PKCE.':
+      'PKCE を拒否するサーバーの場合にのみオフにします。',
+    'How the client sends its secret': 'クライアントがシークレットを送る方法',
+    'HTTP Basic (client_secret_basic)': 'HTTP Basic (client_secret_basic)',
+    'In the form (client_secret_post)': 'フォーム内 (client_secret_post)',
+    'Sign in an account': 'アカウントでサインイン',
+    'Steps act as the account that signs in.':
+      'ステップはサインインしたアカウントとして動作します。',
+    'The app names no authorization URL, or this server cannot receive its sign-in.':
+      'このアプリには認可 URL がないか、このサーバーがそのサインインを受け取れません。',
+    'Client credentials': 'クライアント資格情報',
+    'The connection acts as the OAuth app itself, with no account to sign in. Dagu fetches the client’s own token now and again when it expires. Only an admin adds or changes such a connection.':
+      '接続は OAuth アプリ自身として動作し、サインインするアカウントはありません。Dagu はクライアント自身のトークンを今取得し、期限切れのたびに再取得します。このような接続を追加・変更できるのは管理者だけです。',
+    'The app has no client secret, which this grant needs.':
+      'このアプリにはこのグラントに必要なクライアント シークレットがありません。',
+    Scopes: 'スコープ',
+    'Not a scope: {scopes}. A scope is one word of printable ASCII, without quotes or backslashes.':
+      'スコープではありません: {scopes}。スコープは印字可能な ASCII からなる 1 語で、引用符とバックスラッシュは使えません。',
+    'Separate scopes with spaces. Add openid to show the account that signed in.':
+      'スコープはスペースで区切ります。サインインしたアカウントを表示するには openid を追加します。',
+    'Bound hosts': 'バインド ホスト',
+    'Not a host: {hosts}. Give a hostname or host:port, without a scheme, path, or wildcard.':
+      'ホストではありません: {hosts}。ホスト名か host:port を、スキーム、パス、ワイルドカードなしで指定してください。',
+    'The hosts that may receive the token, separated by spaces or commas. Dagu sends it to no other host.':
+      'トークンを受け取れるホストです。スペースかカンマで区切ります。Dagu はほかのホストにトークンを送りません。',
+    Grant: 'グラント',
+    'Could not change the connection.': '接続を変更できませんでした。',
+    'Edit scopes and hosts': 'スコープとホストを編集',
+    'Reconnect to ask for the new scopes.':
+      '新しいスコープを要求するには再接続してください。',
+    'Saving new scopes fetches a token for them at once.':
+      '新しいスコープを保存すると、そのスコープのトークンをすぐに取得します。',
+    'The token keeps its scopes until the next reconnect asks for the new ones.':
+      'トークンのスコープは、次の再接続で新しいスコープを要求するまで変わりません。',
+    'Could not fetch a token.': 'トークンを取得できませんでした。',
+    'An app needs an authorization URL this server can sign in through, or a client secret for client credentials.':
+      'アプリには、このサーバーがサインインに使える認可 URL か、クライアント資格情報用のクライアント シークレットが必要です。',
+    'A comma does not separate scopes: {scopes}. Separate scopes with spaces.':
+      'カンマではスコープを区切れません: {scopes}。スコープはスペースで区切ってください。',
   },
   de: {
     'Accounts that DAGs in this workspace use by name. Dagu keeps and refreshes their tokens.':
@@ -720,6 +944,83 @@ export const connectionMessages = defineMessages({
     'The server did not answer in time.':
       'Der Server hat nicht rechtzeitig geantwortet.',
     'The call has ended.': 'Der Aufruf ist beendet.',
+    'Custom OAuth2': 'Eigener OAuth2-Server',
+    'Any OAuth 2.0 server, by its endpoints, scopes, and hosts.':
+      'Jeder OAuth 2.0-Server, über seine Endpunkte, Scopes und Hosts.',
+    'Connect an OAuth2 server': 'OAuth2-Server verbinden',
+    'No OAuth2 app fits this server yet.':
+      'Noch keine OAuth2-App passt zu diesem Server.',
+    'Client secret set': 'Client-Secret gesetzt',
+    'Ask an admin to register an OAuth2 app with the server’s authorization and token URLs, and:':
+      'Bitten Sie einen Admin, eine OAuth2-App mit der Autorisierungs- und Token-URL des Servers zu registrieren, und mit:',
+    'Register an OAuth2 app': 'OAuth2-App registrieren',
+    'Authorization URL': 'Autorisierungs-URL',
+    'Token URL': 'Token-URL',
+    'Revocation URL': 'Widerrufs-URL',
+    'Device authorization URL': 'Geräteautorisierungs-URL',
+    'Needed to sign in an account. Leave it empty for an app used only with client credentials.':
+      'Nötig, um ein Konto anzumelden. Leer lassen für eine App, die nur Client-Anmeldedaten nutzt.',
+    'Optional. Where a removed connection’s refresh token is revoked. Without it, Dagu revokes nothing.':
+      'Optional. Hier wird das Refresh-Token einer entfernten Verbindung widerrufen. Ohne sie widerruft Dagu nichts.',
+    'Optional.': 'Optional.',
+    'Enter a full URL, such as https://auth.example.com/token.':
+      'Geben Sie eine vollständige URL ein, etwa https://auth.example.com/token.',
+    'The URL names no host.': 'Die URL nennt keinen Host.',
+    'The URL holds a user name or password. Remove it.':
+      'Die URL enthält einen Benutzernamen oder ein Passwort. Entfernen Sie es.',
+    'The URL has a fragment (#). Remove it.':
+      'Die URL hat ein Fragment (#). Entfernen Sie es.',
+    'The URL holds a credential in its query. Remove it, and give the client secret in its own field.':
+      'Die URL enthält Anmeldedaten in ihrer Query. Entfernen Sie sie und geben Sie das Client-Secret in seinem eigenen Feld an.',
+    'Use HTTPS. Plain HTTP works only to a loopback address, such as http://127.0.0.1.':
+      'Verwenden Sie HTTPS. Reines HTTP geht nur an eine Loopback-Adresse, etwa http://127.0.0.1.',
+    'Client secret': 'Client-Secret',
+    'Optional. Leave it empty for a public client. Dagu stores the secret encrypted and never shows it again.':
+      'Optional. Für einen öffentlichen Client leer lassen. Dagu speichert das Secret verschlüsselt und zeigt es nie wieder an.',
+    'Client type': 'Client-Typ',
+    'Web application': 'Webanwendung',
+    'Desktop app': 'Desktop-App',
+    'Use PKCE': 'PKCE verwenden',
+    'Turn it off only for a server that rejects PKCE.':
+      'Nur für einen Server ausschalten, der PKCE ablehnt.',
+    'How the client sends its secret': 'Wie der Client sein Secret sendet',
+    'HTTP Basic (client_secret_basic)': 'HTTP Basic (client_secret_basic)',
+    'In the form (client_secret_post)': 'Im Formular (client_secret_post)',
+    'Sign in an account': 'Konto anmelden',
+    'Steps act as the account that signs in.':
+      'Schritte handeln als das angemeldete Konto.',
+    'The app names no authorization URL, or this server cannot receive its sign-in.':
+      'Die App nennt keine Autorisierungs-URL, oder dieser Server kann ihre Anmeldung nicht empfangen.',
+    'Client credentials': 'Client-Anmeldedaten',
+    'The connection acts as the OAuth app itself, with no account to sign in. Dagu fetches the client’s own token now and again when it expires. Only an admin adds or changes such a connection.':
+      'Die Verbindung handelt als die OAuth-App selbst, ohne Konto zum Anmelden. Dagu holt das eigene Token des Clients jetzt und erneut, wenn es abläuft. Nur ein Admin fügt eine solche Verbindung hinzu oder ändert sie.',
+    'The app has no client secret, which this grant needs.':
+      'Die App hat kein Client-Secret, das dieser Grant braucht.',
+    Scopes: 'Scopes',
+    'Not a scope: {scopes}. A scope is one word of printable ASCII, without quotes or backslashes.':
+      'Kein Scope: {scopes}. Ein Scope ist ein Wort aus druckbarem ASCII, ohne Anführungszeichen oder Backslashes.',
+    'Separate scopes with spaces. Add openid to show the account that signed in.':
+      'Trennen Sie Scopes durch Leerzeichen. Fügen Sie openid hinzu, um das angemeldete Konto anzuzeigen.',
+    'Bound hosts': 'Gebundene Hosts',
+    'Not a host: {hosts}. Give a hostname or host:port, without a scheme, path, or wildcard.':
+      'Kein Host: {hosts}. Geben Sie einen Hostnamen oder host:port an, ohne Schema, Pfad oder Platzhalter.',
+    'The hosts that may receive the token, separated by spaces or commas. Dagu sends it to no other host.':
+      'Die Hosts, die das Token erhalten dürfen, durch Leerzeichen oder Kommas getrennt. Dagu sendet es an keinen anderen Host.',
+    Grant: 'Grant',
+    'Could not change the connection.':
+      'Die Verbindung konnte nicht geändert werden.',
+    'Edit scopes and hosts': 'Scopes und Hosts bearbeiten',
+    'Reconnect to ask for the new scopes.':
+      'Verbinden Sie neu, um die neuen Scopes anzufordern.',
+    'Saving new scopes fetches a token for them at once.':
+      'Beim Speichern neuer Scopes wird sofort ein Token für sie geholt.',
+    'The token keeps its scopes until the next reconnect asks for the new ones.':
+      'Das Token behält seine Scopes, bis die nächste Neuverbindung die neuen anfordert.',
+    'Could not fetch a token.': 'Es konnte kein Token geholt werden.',
+    'An app needs an authorization URL this server can sign in through, or a client secret for client credentials.':
+      'Eine App braucht eine Autorisierungs-URL, über die dieser Server anmelden kann, oder ein Client-Secret für Client-Anmeldedaten.',
+    'A comma does not separate scopes: {scopes}. Separate scopes with spaces.':
+      'Ein Komma trennt keine Scopes: {scopes}. Trennen Sie Scopes durch Leerzeichen.',
   },
   fr: {
     'Accounts that DAGs in this workspace use by name. Dagu keeps and refreshes their tokens.':
@@ -901,5 +1202,83 @@ export const connectionMessages = defineMessages({
     'The tool reported an error.': 'L’outil a signalé une erreur.',
     'The server did not answer in time.': 'Le serveur n’a pas répondu à temps.',
     'The call has ended.': 'L’appel est terminé.',
+    'Custom OAuth2': 'OAuth2 personnalisé',
+    'Any OAuth 2.0 server, by its endpoints, scopes, and hosts.':
+      'Tout serveur OAuth 2.0, par ses points de terminaison, ses portées et ses hôtes.',
+    'Connect an OAuth2 server': 'Connecter un serveur OAuth2',
+    'No OAuth2 app fits this server yet.':
+      'Aucune application OAuth2 ne convient encore à ce serveur.',
+    'Client secret set': 'Secret client défini',
+    'Ask an admin to register an OAuth2 app with the server’s authorization and token URLs, and:':
+      'Demandez à un administrateur d’enregistrer une application OAuth2 avec les URL d’autorisation et de jeton du serveur, et\u00a0:',
+    'Register an OAuth2 app': 'Enregistrer une application OAuth2',
+    'Authorization URL': 'URL d’autorisation',
+    'Token URL': 'URL de jeton',
+    'Revocation URL': 'URL de révocation',
+    'Device authorization URL': 'URL d’autorisation d’appareil',
+    'Needed to sign in an account. Leave it empty for an app used only with client credentials.':
+      'Nécessaire pour connecter un compte. Laissez-la vide pour une application utilisée uniquement avec les identifiants client.',
+    'Optional. Where a removed connection’s refresh token is revoked. Without it, Dagu revokes nothing.':
+      'Facultatif. Là où le jeton d’actualisation d’une connexion supprimée est révoqué. Sans elle, Dagu ne révoque rien.',
+    'Optional.': 'Facultatif.',
+    'Enter a full URL, such as https://auth.example.com/token.':
+      'Saisissez une URL complète, par exemple https://auth.example.com/token.',
+    'The URL names no host.': 'L’URL ne nomme aucun hôte.',
+    'The URL holds a user name or password. Remove it.':
+      'L’URL contient un nom d’utilisateur ou un mot de passe. Supprimez-le.',
+    'The URL has a fragment (#). Remove it.':
+      'L’URL contient un fragment (#). Supprimez-le.',
+    'The URL holds a credential in its query. Remove it, and give the client secret in its own field.':
+      'L’URL contient un identifiant dans sa requête. Supprimez-le, et indiquez le secret client dans son propre champ.',
+    'Use HTTPS. Plain HTTP works only to a loopback address, such as http://127.0.0.1.':
+      'Utilisez HTTPS. Le HTTP simple ne fonctionne que vers une adresse de bouclage, comme http://127.0.0.1.',
+    'Client secret': 'Secret client',
+    'Optional. Leave it empty for a public client. Dagu stores the secret encrypted and never shows it again.':
+      'Facultatif. Laissez-le vide pour un client public. Dagu stocke le secret chiffré et ne l’affiche plus jamais.',
+    'Client type': 'Type de client',
+    'Web application': 'Application Web',
+    'Desktop app': 'Application de bureau',
+    'Use PKCE': 'Utiliser PKCE',
+    'Turn it off only for a server that rejects PKCE.':
+      'Désactivez-le uniquement pour un serveur qui refuse PKCE.',
+    'How the client sends its secret': 'Comment le client envoie son secret',
+    'HTTP Basic (client_secret_basic)':
+      'Authentification HTTP Basic (client_secret_basic)',
+    'In the form (client_secret_post)':
+      'Dans le formulaire (client_secret_post)',
+    'Sign in an account': 'Connecter un compte',
+    'Steps act as the account that signs in.':
+      'Les étapes agissent en tant que compte connecté.',
+    'The app names no authorization URL, or this server cannot receive its sign-in.':
+      'L’application ne nomme aucune URL d’autorisation, ou ce serveur ne peut pas recevoir sa connexion.',
+    'Client credentials': 'Identifiants client',
+    'The connection acts as the OAuth app itself, with no account to sign in. Dagu fetches the client’s own token now and again when it expires. Only an admin adds or changes such a connection.':
+      'La connexion agit en tant qu’application OAuth elle-même, sans compte à connecter. Dagu récupère le jeton propre au client maintenant, puis à nouveau à son expiration. Seul un administrateur ajoute ou modifie une telle connexion.',
+    'The app has no client secret, which this grant needs.':
+      'L’application n’a pas de secret client, dont ce type d’autorisation a besoin.',
+    Scopes: 'Portées',
+    'Not a scope: {scopes}. A scope is one word of printable ASCII, without quotes or backslashes.':
+      'Portée invalide\u00a0: {scopes}. Une portée est un mot en ASCII imprimable, sans guillemets ni barres obliques inverses.',
+    'Separate scopes with spaces. Add openid to show the account that signed in.':
+      'Séparez les portées par des espaces. Ajoutez openid pour afficher le compte connecté.',
+    'Bound hosts': 'Hôtes liés',
+    'Not a host: {hosts}. Give a hostname or host:port, without a scheme, path, or wildcard.':
+      'Hôte invalide\u00a0: {hosts}. Indiquez un nom d’hôte ou host:port, sans schéma, chemin ni caractère générique.',
+    'The hosts that may receive the token, separated by spaces or commas. Dagu sends it to no other host.':
+      'Les hôtes qui peuvent recevoir le jeton, séparés par des espaces ou des virgules. Dagu ne l’envoie à aucun autre hôte.',
+    Grant: 'Type d’autorisation',
+    'Could not change the connection.': 'Impossible de modifier la connexion.',
+    'Edit scopes and hosts': 'Modifier les portées et les hôtes',
+    'Reconnect to ask for the new scopes.':
+      'Reconnectez pour demander les nouvelles portées.',
+    'Saving new scopes fetches a token for them at once.':
+      'L’enregistrement de nouvelles portées récupère aussitôt un jeton pour elles.',
+    'The token keeps its scopes until the next reconnect asks for the new ones.':
+      'Le jeton garde ses portées jusqu’à la prochaine reconnexion, qui demande les nouvelles.',
+    'Could not fetch a token.': 'Impossible de récupérer un jeton.',
+    'An app needs an authorization URL this server can sign in through, or a client secret for client credentials.':
+      'Une application a besoin d’une URL d’autorisation par laquelle ce serveur peut connecter un compte, ou d’un secret client pour les identifiants client.',
+    'A comma does not separate scopes: {scopes}. Separate scopes with spaces.':
+      'Une virgule ne sépare pas les portées\u00a0: {scopes}. Séparez les portées par des espaces.',
   },
 });

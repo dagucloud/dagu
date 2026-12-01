@@ -72,6 +72,7 @@ vi.mock('@/hooks/api', async () => {
   const client = {
     GET: call('GET'),
     POST: call('POST'),
+    PATCH: call('PATCH'),
     DELETE: call('DELETE'),
   };
   return {
@@ -709,6 +710,154 @@ describe('ConnectionPage', () => {
     expect(
       within(dialog).getByRole('link', { name: 'Open sign-in page' })
     ).toHaveAttribute('href', AUTHORIZATION_URL);
+  });
+});
+
+describe('OAuth2 connection page', () => {
+  // The body of the last PATCH of the connection.
+  let patched: unknown;
+
+  function oauth2Routes(grant: ConnectionGrant, scopes = ['read']) {
+    let current = connection({
+      provider: ConnectionProviderName.oauth2,
+      grant,
+      services: [],
+      scopes,
+      boundHosts: ['api.example.com'],
+      grantedScopes: ['read'],
+    });
+    patched = undefined;
+    mocks.routes['GET /connections/{name}'] = () => current;
+    mocks.routes['GET /connections/{name}/tools'] = () => ({ servers: [] });
+    mocks.routes['GET /oauth-apps/{appId}'] = () => ({
+      id: 'app-1',
+      name: 'Example',
+    });
+    mocks.routes['PATCH /connections/{name}'] = ({ body }) => {
+      patched = body;
+      current = { ...current, ...(body as Partial<Connection>) };
+      return current;
+    };
+  }
+
+  // A manager changes a signed-in connection; its token keeps the old
+  // scopes until a reconnect asks for the new ones.
+  it('changes scopes and bound hosts', async () => {
+    const user = userEvent.setup();
+    oauth2Routes(ConnectionGrant.authorization_code);
+
+    renderAt('/connections/work?workspace=ops');
+    expect(await screen.findByText('Example')).toBeVisible();
+    await user.click(
+      screen.getByRole('button', { name: 'Edit scopes and hosts' })
+    );
+    const scopes = screen.getByLabelText('Scopes');
+    expect(scopes).toHaveValue('read');
+    await user.clear(scopes);
+    await user.type(scopes, 'read "write"');
+    expect(screen.getByText(/Not a scope: "write"/)).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
+    await user.clear(scopes);
+    await user.type(scopes, 'read write');
+    const hosts = screen.getByLabelText('Bound hosts');
+    await user.clear(hosts);
+    await user.type(hosts, 'api.example.com, files.example.com');
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+
+    expect(
+      await screen.findByText('Reconnect to ask for the new scopes.')
+    ).toBeVisible();
+    expect(patched).toEqual({
+      scopes: ['read', 'write'],
+      boundHosts: ['api.example.com', 'files.example.com'],
+    });
+    expect(screen.getByText('files.example.com')).toBeVisible();
+  });
+
+  // The scopes and hosts of a client credentials connection are an
+  // admin's, and its reconnect fetches the client's token again.
+  it('leaves client credentials scopes to an admin', async () => {
+    const user = userEvent.setup();
+    oauth2Routes(ConnectionGrant.client_credentials);
+    mocks.routes['POST /connections/{name}/token'] = () => connection();
+
+    renderAt('/connections/work?workspace=ops');
+    await user.click(await screen.findByRole('button', { name: 'Reconnect' }));
+
+    await waitFor(() =>
+      expect(mocks.events).toContain('POST /connections/{name}/token')
+    );
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(
+      screen.queryByRole('button', { name: 'Edit scopes and hosts' })
+    ).toBeNull();
+  });
+
+  // Reading apps needs developer or above, or manager in some workspace,
+  // so a viewer sees the app's ID without asking for it.
+  it('shows a viewer the app ID', async () => {
+    mocks.role = UserRole.viewer;
+    oauth2Routes(ConnectionGrant.authorization_code);
+
+    renderAt('/connections/work?workspace=ops');
+
+    expect(await screen.findByText('app-1')).toBeVisible();
+    expect(mocks.events).not.toContain('GET /oauth-apps/{appId}');
+  });
+
+  // A scope token may hold a comma, and a hosts-only edit sends no
+  // scopes, so it cannot split or rewrite one.
+  it('keeps scopes on a hosts-only edit', async () => {
+    const user = userEvent.setup();
+    oauth2Routes(ConnectionGrant.authorization_code, [
+      'urn:example:read,write',
+    ]);
+
+    renderAt('/connections/work?workspace=ops');
+    await user.click(
+      await screen.findByRole('button', { name: 'Edit scopes and hosts' })
+    );
+    expect(screen.queryByText(/Not a scope/)).toBeNull();
+    expect(
+      screen.getByText(
+        /A comma does not separate scopes: urn:example:read,write/
+      )
+    ).toBeVisible();
+    await user.type(screen.getByLabelText('Bound hosts'), ' files.example.com');
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+
+    await waitFor(() =>
+      expect(patched).toEqual({
+        boundHosts: ['api.example.com', 'files.example.com'],
+      })
+    );
+    expect(screen.getByText('urn:example:read,write')).toBeVisible();
+  });
+
+  it('lets an admin change client credentials scopes', async () => {
+    const user = userEvent.setup();
+    mocks.role = UserRole.admin;
+    oauth2Routes(ConnectionGrant.client_credentials);
+
+    renderAt('/connections/work?workspace=ops');
+    await user.click(
+      await screen.findByRole('button', { name: 'Edit scopes and hosts' })
+    );
+    expect(
+      screen.getByText('Saving new scopes fetches a token for them at once.')
+    ).toBeVisible();
+    await user.type(screen.getByLabelText('Scopes'), ' admin');
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+
+    await waitFor(() =>
+      expect(patched).toEqual({
+        scopes: ['read', 'admin'],
+        boundHosts: ['api.example.com'],
+      })
+    );
+    expect(
+      screen.queryByText('Reconnect to ask for the new scopes.')
+    ).toBeNull();
   });
 });
 

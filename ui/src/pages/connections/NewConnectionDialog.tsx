@@ -4,7 +4,7 @@
 import {
   ConnectionAccess,
   ConnectionProviderName,
-  ConnectionRedirectMode,
+  CreateConnectionRequestGrant,
   CreateOAuthAppRequestProvider,
   OAuthAppKind,
   OAuthAppStatus,
@@ -39,14 +39,26 @@ import { useI18n } from '@/i18n/I18nProvider';
 import { cn } from '@/lib/utils';
 import { ExternalLink, Loader2 } from 'lucide-react';
 import React, { useEffect, useRef, useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { useNavigate } from 'react-router-dom';
 import { ScopeList } from './ConnectDialog';
+import {
+  EMPTY_OAUTH2_DRAFT,
+  OAuth2AppStep,
+  OAuth2ConnectionStep,
+  type OAuth2Draft,
+  defaultGrant,
+  oauth2DraftReady,
+} from './OAuth2Steps';
+import { fitsOAuth2, splitList, splitScopes } from './oauth2';
 import {
   type ConnectionPageState,
   CopyableValue,
   GLOBAL_WORKSPACE,
   LOCAL_NODE,
+  NameField,
   PROVIDER_LABELS,
+  TokenReadWarning,
+  clientToRegister,
   connectionPath,
   signInRedirect,
 } from './shared';
@@ -56,7 +68,13 @@ type Provider = components['schemas']['ConnectionProvider'];
 type ProviderList = components['schemas']['ConnectionProviderListResponse'];
 type OAuthApp = components['schemas']['OAuthApp'];
 
-type Step = 'gallery' | 'services' | 'agents' | 'app';
+type Step =
+  | 'gallery'
+  | 'services'
+  | 'agents'
+  | 'app'
+  | 'oauth2-app'
+  | 'oauth2-connection';
 
 // The rule of Spec 107, Names.
 const NAME_PATTERN = /^[a-z0-9][a-z0-9-]{0,62}$/;
@@ -76,12 +94,13 @@ const SERVICE_LABELS: Record<string, string> = {
   search: 'Search',
 };
 
-// M1 connects Google only; C20, C25, and C34 enable the other tiles.
-const GALLERY: { provider: ConnectionProviderName; enabled: boolean }[] = [
-  { provider: ConnectionProviderName.google, enabled: true },
-  { provider: ConnectionProviderName.microsoft, enabled: false },
-  { provider: ConnectionProviderName.mcp, enabled: false },
-  { provider: ConnectionProviderName.oauth2, enabled: false },
+// Each enabled tile opens its wizard at start; C20 and C34 enable the
+// others.
+const GALLERY: { provider: ConnectionProviderName; start?: Step }[] = [
+  { provider: ConnectionProviderName.google, start: 'services' },
+  { provider: ConnectionProviderName.microsoft },
+  { provider: ConnectionProviderName.mcp },
+  { provider: ConnectionProviderName.oauth2, start: 'oauth2-app' },
 ];
 
 /** The scopes the chosen services ask for, with the provider's own. */
@@ -108,19 +127,6 @@ function enableApisUrl(presets: Preset[]): string | undefined {
   if (!link || apis.length === 0) return undefined;
   const url = new URL(link);
   return `${url.origin}${url.pathname}?apiid=${apis.join(',')}`;
-}
-
-/**
- * The client an admin registers for this server: a web client when the
- * server receives the callback itself, else a desktop client for paste.
- */
-function clientToRegister(providers: ProviderList) {
-  const callback = providers.redirects.find(
-    (offer) => offer.mode === ConnectionRedirectMode.server_callback
-  );
-  return callback
-    ? { clientType: OAuthClientType.web, redirectUri: callback.redirectUri }
-    : { clientType: OAuthClientType.desktop, redirectUri: undefined };
 }
 
 /** Whether a connection of this server can sign in through the app. */
@@ -165,9 +171,10 @@ function clientFileType(text: string): OAuthClientType | null {
 
 /**
  * Adds a connection to a workspace: the provider gallery, then the Google
- * wizard's Services, Agents, and OAuth app steps. Creating the connection
- * opens its page, where the Consent and Done steps run in the connect
- * dialog.
+ * wizard's Services, Agents, and OAuth app steps, or the OAuth2 wizard's
+ * OAuth app and connection steps. Creating the connection opens its page,
+ * where the Consent and Done steps run in the connect dialog. A client
+ * credentials connection fetches its token as it is created instead.
  */
 export function NewConnectionDialog({
   workspace,
@@ -189,6 +196,7 @@ export function NewConnectionDialog({
   const [chosen, setChosen] = useState<Record<string, ConnectionAccess>>({});
   const [agent, setAgent] = useState<boolean | null>(null);
   const [appId, setAppId] = useState<string | null>(null);
+  const [oauth2, setOAuth2] = useState<OAuth2Draft>(EMPTY_OAUTH2_DRAFT);
   const [creating, setCreating] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const {
@@ -196,6 +204,23 @@ export function NewConnectionDialog({
     error: providersError,
     mutate: reloadProviders,
   } = useQuery('/connection-providers', whenEnabled(open, QUERY));
+  const oauth2Wizard = step === 'oauth2-app' || step === 'oauth2-connection';
+  // Fetched once per opening of the OAuth2 wizard, and again only after an
+  // admin registers an app.
+  const {
+    data: appList,
+    error: appsError,
+    mutate: reloadApps,
+  } = useQuery('/oauth-apps', whenEnabled(open && oauth2Wizard, QUERY));
+  const isAdmin = useIsAdmin();
+  // Only an app the OAuth app step offers can carry the wizard on.
+  const oauth2App =
+    oauth2Wizard && providers
+      ? appList?.apps.find(
+          (app) =>
+            app.id === appId && fitsOAuth2(app, isAdmin, providers.redirects)
+        )
+      : undefined;
   const google = providers?.providers.find(
     (provider) => provider.name === ConnectionProviderName.google
   );
@@ -204,6 +229,11 @@ export function NewConnectionDialog({
   );
   const nameValid = NAME_PATTERN.test(name);
   const taken = existing.includes(name);
+  // A client credentials connection has its token once created, so its
+  // page opens without signing in.
+  const signsIn =
+    !oauth2Wizard ||
+    oauth2.grant === CreateConnectionRequestGrant.authorization_code;
 
   function go(to: Step) {
     setError(null);
@@ -216,6 +246,7 @@ export function NewConnectionDialog({
     setChosen({});
     setAgent(null);
     setAppId(null);
+    setOAuth2(EMPTY_OAUTH2_DRAFT);
     setError(null);
     onClose();
   }
@@ -233,14 +264,23 @@ export function NewConnectionDialog({
     try {
       const { error: apiError } = await client.POST('/connections', {
         params: { query: { workspace, remoteNode: LOCAL_NODE } },
-        body: {
-          name,
-          app: appId,
-          services: presets.map((preset) => ({
-            name: preset.name,
-            access: chosen[preset.name]!,
-          })),
-        },
+        body: oauth2Wizard
+          ? {
+              name,
+              app: appId,
+              grant: oauth2.grant,
+              services: [],
+              scopes: splitScopes(oauth2.scopes),
+              boundHosts: splitList(oauth2.hosts),
+            }
+          : {
+              name,
+              app: appId,
+              services: presets.map((preset) => ({
+                name: preset.name,
+                access: chosen[preset.name]!,
+              })),
+            },
       });
       if (apiError) {
         throw new Error(
@@ -249,7 +289,7 @@ export function NewConnectionDialog({
       }
       const target = connectionPath(name, workspace);
       reset();
-      navigate(target, { state: { connect: true } as ConnectionPageState });
+      navigate(target, { state: { connect: signsIn } as ConnectionPageState });
     } catch (err) {
       setError(
         err instanceof Error && err.message
@@ -269,12 +309,24 @@ export function NewConnectionDialog({
     },
     agents: { ready: agent !== null, to: 'app' },
     app: { ready: !!appId },
+    'oauth2-app': { ready: !!oauth2App, to: 'oauth2-connection' },
+    'oauth2-connection': {
+      ready:
+        nameValid &&
+        !taken &&
+        !!oauth2App &&
+        !!providers &&
+        oauth2DraftReady(oauth2, oauth2App, providers),
+    },
   };
   const back: Partial<Record<Step, Step>> = {
     services: 'gallery',
     agents: 'services',
     app: 'agents',
+    'oauth2-app': 'gallery',
+    'oauth2-connection': 'oauth2-app',
   };
+  const createStep = step === 'app' || step === 'oauth2-connection';
 
   return (
     <Dialog open={open} onOpenChange={(isOpen) => !isOpen && close()}>
@@ -283,7 +335,9 @@ export function NewConnectionDialog({
           <DialogTitle>
             {step === 'gallery'
               ? ts('New connection')
-              : ts('Connect Google Workspace')}
+              : oauth2Wizard
+                ? ts('Connect an OAuth2 server')
+                : ts('Connect Google Workspace')}
           </DialogTitle>
           <DialogDescription>
             {ts('The connection belongs to workspace {workspace}.', {
@@ -313,7 +367,17 @@ export function NewConnectionDialog({
               <p className="text-muted-foreground">{ts('Loading...')}</p>
             )
           )}
-          {step === 'gallery' && <Gallery onPick={() => go('services')} />}
+          {step === 'gallery' && (
+            <Gallery
+              onPick={(start) => {
+                // Each wizard lists its own provider's apps, so an app
+                // picked in one never carries into the other.
+                setAppId(null);
+                setOAuth2(EMPTY_OAUTH2_DRAFT);
+                go(start);
+              }}
+            />
+          )}
           {step === 'services' && google && (
             <ServicesStep
               provider={google}
@@ -344,6 +408,32 @@ export function NewConnectionDialog({
               onApp={setAppId}
             />
           )}
+          {step === 'oauth2-app' && providers && (
+            <OAuth2AppStep
+              providers={providers}
+              apps={appList?.apps}
+              loadError={appsError}
+              onRetry={() => reloadApps()}
+              appId={appId}
+              onApp={(app) => {
+                setAppId(app.id);
+                setOAuth2({ ...oauth2, grant: defaultGrant(app, providers) });
+              }}
+            />
+          )}
+          {step === 'oauth2-connection' && providers && oauth2App && (
+            <OAuth2ConnectionStep
+              app={oauth2App}
+              providers={providers}
+              workspace={workspace}
+              name={name}
+              nameValid={nameValid}
+              taken={taken}
+              onName={setName}
+              draft={oauth2}
+              onDraft={setOAuth2}
+            />
+          )}
         </div>
 
         <DialogFooter>
@@ -361,14 +451,14 @@ export function NewConnectionDialog({
               {ts('Cancel')}
             </Button>
           )}
-          {step === 'app' ? (
+          {createStep ? (
             <Button
               variant="primary"
-              disabled={!next.app.ready || creating}
+              disabled={!next[step].ready || creating}
               onClick={() => void create()}
             >
               {creating && <Loader2 className="h-4 w-4 animate-spin" />}
-              {ts('Create and sign in')}
+              {signsIn ? ts('Create and sign in') : ts('Create')}
             </Button>
           ) : step !== 'gallery' ? (
             <Button
@@ -385,25 +475,37 @@ export function NewConnectionDialog({
   );
 }
 
-function Gallery({ onPick }: { onPick: () => void }): React.ReactElement {
+function Gallery({
+  onPick,
+}: {
+  onPick: (start: Step) => void;
+}): React.ReactElement {
   const { ts } = useI18n();
+  const descriptions: Partial<Record<ConnectionProviderName, string>> = {
+    [ConnectionProviderName.google]: ts(
+      'Gmail, Calendar, Drive, Docs, and more.'
+    ),
+    [ConnectionProviderName.oauth2]: ts(
+      'Any OAuth 2.0 server, by its endpoints, scopes, and hosts.'
+    ),
+  };
   return (
     <div className="grid gap-2 sm:grid-cols-2">
-      {GALLERY.map((tile) => (
+      {GALLERY.map(({ provider, start }) => (
         <button
-          key={tile.provider}
+          key={provider}
           type="button"
-          disabled={!tile.enabled}
-          onClick={onPick}
+          disabled={!start}
+          onClick={() => start && onPick(start)}
           className="rounded-md border border-border bg-card px-3 py-2 text-left transition-colors enabled:hover:border-border-strong enabled:hover:bg-muted disabled:cursor-not-allowed disabled:opacity-60"
         >
           <span className="block font-medium">
-            {PROVIDER_LABELS[tile.provider]}
+            {provider === ConnectionProviderName.oauth2
+              ? ts('Custom OAuth2')
+              : PROVIDER_LABELS[provider]}
           </span>
           <span className="block text-xs text-muted-foreground">
-            {tile.enabled
-              ? ts('Gmail, Calendar, Drive, Docs, and more.')
-              : ts('Not available yet.')}
+            {start ? descriptions[provider] : ts('Not available yet.')}
           </span>
         </button>
       ))}
@@ -432,7 +534,6 @@ function ServicesStep({
 }): React.ReactElement {
   const { ts } = useI18n();
   const scopes = requestedScopes(provider, chosen);
-  const invalid = name !== '' && !nameValid;
 
   function toggle(service: string, on: boolean) {
     const nextChosen = { ...chosen };
@@ -443,48 +544,14 @@ function ServicesStep({
 
   return (
     <div className="space-y-3">
-      <div className="space-y-1.5">
-        <Label htmlFor="connection-name">{ts('Name')}</Label>
-        <Input
-          id="connection-name"
-          value={name}
-          onChange={(event) => onName(event.target.value)}
-          placeholder="work-google"
-          autoComplete="off"
-          className="h-8"
-          aria-invalid={invalid || taken}
-          aria-describedby={
-            invalid || taken
-              ? 'connection-name-error connection-name-hint'
-              : 'connection-name-hint'
-          }
-        />
-        {invalid && (
-          <p id="connection-name-error" className="text-xs text-destructive">
-            {ts(
-              'Use only lowercase letters, digits, and hyphens, and start with a letter or digit.'
-            )}
-          </p>
-        )}
-        {taken && (
-          <p id="connection-name-error" className="text-xs text-destructive">
-            {ts('This workspace already has a connection named {name}.', {
-              name,
-            })}{' '}
-            <Link
-              to={connectionPath(name, workspace)}
-              className="font-medium underline"
-            >
-              {ts('Open it')}
-            </Link>
-          </p>
-        )}
-        <p id="connection-name-hint" className="text-xs text-muted-foreground">
-          {ts(
-            'DAGs name the connection with this. Up to 63 lowercase letters, digits, and hyphens, starting with a letter or digit.'
-          )}
-        </p>
-      </div>
+      <NameField
+        workspace={workspace}
+        name={name}
+        nameValid={nameValid}
+        taken={taken}
+        onName={onName}
+        placeholder="work-google"
+      />
 
       <fieldset className="space-y-1.5">
         <legend className="mb-1 text-sm font-medium">{ts('Services')}</legend>
@@ -733,11 +800,7 @@ function AppStep({
         apps.length === 0 && <AskAdmin providers={providers} agent={agent} />
       )}
 
-      <p className="rounded-md bg-warning/10 p-2 text-xs">
-        {ts(
-          'DAGs that run on this server, rather than on a worker, run as Dagu’s user, so their authors can read this connection’s tokens.'
-        )}
-      </p>
+      <TokenReadWarning />
     </div>
   );
 }

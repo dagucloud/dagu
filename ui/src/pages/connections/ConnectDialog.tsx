@@ -3,6 +3,7 @@
 
 import {
   ConnectionAuthorizationPhase,
+  ConnectionProviderName,
   ConnectionRedirectMode,
   ConnectionStatus,
   type components,
@@ -177,14 +178,16 @@ export function ConnectDialog({
                     value={redirectUri}
                   />
                 )}
-                {clientId && (
-                  <CopyableValue
-                    label={ts(
-                      'Client ID, which a Workspace admin may have to trust'
-                    )}
-                    value={clientId}
-                  />
-                )}
+                {/* Only Google asks a Workspace admin to trust the client. */}
+                {clientId &&
+                  connection.provider === ConnectionProviderName.google && (
+                    <CopyableValue
+                      label={ts(
+                        'Client ID, which a Workspace admin may have to trust'
+                      )}
+                      value={clientId}
+                    />
+                  )}
               </div>
               {phase === ConnectionAuthorizationPhase.waiting &&
                 flow.session && (
@@ -335,7 +338,8 @@ function ConfirmAccount({
         <div className="text-xs font-medium text-muted-foreground">
           {ts('Signed in as')}
         </div>
-        <div className="font-medium">{state.account}</div>
+        {/* An oauth2 server names the account only for the openid scope. */}
+        <div className="font-medium">{state.account || ts('None')}</div>
       </div>
       {otherAccount && (
         <p className="rounded-md bg-warning/10 p-2">
