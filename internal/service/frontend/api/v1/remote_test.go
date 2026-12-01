@@ -191,6 +191,70 @@ func TestRemoteNodeAuthorization(t *testing.T) {
 	}
 }
 
+// A public path skips sign-in, but a remote node runs a forwarded request with
+// its stored credential, so a request for a remote node needs a signed-in
+// caller on every path.
+func TestRemoteNodeNeedsSignIn(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name       string
+		method     string
+		path       string
+		signedIn   bool
+		wantCall   bool
+		wantStatus int
+	}{
+		{name: "public metrics", method: http.MethodGet, path: "/api/v1/metrics", wantStatus: http.StatusForbidden},
+		{name: "public metrics posted", method: http.MethodPost, path: "/api/v1/metrics", wantStatus: http.StatusUnauthorized},
+		{name: "health", method: http.MethodGet, path: "/api/v1/health", wantStatus: http.StatusUnauthorized},
+		{name: "setup", method: http.MethodGet, path: "/api/v1/auth/setup", wantStatus: http.StatusUnauthorized},
+		{name: "webhook", method: http.MethodGet, path: "/api/v1/webhooks/deploy", wantStatus: http.StatusUnauthorized},
+		{name: "signed-in caller", method: http.MethodGet, path: "/api/v1/dags", signedIn: true, wantCall: true},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			var remoteCalled atomic.Bool
+			remote := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				remoteCalled.Store(true)
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = w.Write([]byte(`{}`))
+			}))
+			t.Cleanup(remote.Close)
+
+			a := &API{
+				config: &config.Config{Server: config.Server{
+					APIBasePath: "/api/v1",
+					Metrics:     config.MetricsAccessPublic,
+					Auth: config.Auth{
+						Mode:  config.AuthModeBasic,
+						Basic: config.AuthBasic{Username: "admin", Password: "secret"},
+					},
+				}},
+				remoteNodeResolver: remotenode.NewResolver([]config.RemoteNode{{
+					Name:       "edge",
+					APIBaseURL: remote.URL + "/api/v1",
+				}}, nil),
+			}
+			router := chi.NewRouter()
+			require.NoError(t, a.ConfigureRoutes(t.Context(), router, time.Second))
+
+			request := httptest.NewRequest(test.method, test.path+"?remoteNode=edge", nil)
+			if test.signedIn {
+				request.SetBasicAuth("admin", "secret")
+			}
+			recorder := httptest.NewRecorder()
+			router.ServeHTTP(recorder, request)
+
+			assert.Equal(t, test.wantCall, remoteCalled.Load())
+			if !test.wantCall {
+				assert.Equal(t, test.wantStatus, recorder.Code)
+			}
+		})
+	}
+}
+
 // Only the remote node knows whether its runtime profile is protected, so a run
 // that names a profile is checked against the remote node before it is
 // forwarded, as the remote node would check it for the caller's own role.
