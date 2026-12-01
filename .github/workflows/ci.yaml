@@ -385,8 +385,13 @@ jobs:
         run: |
           make bin LDFLAGS="${GO_LDFLAGS}"
 
+      # A race-built program sleeps a second as it exits, so that other
+      # goroutines can report a race; each test binary and each helper
+      # process the tests start would pay it.
       - name: Test
         shell: bash
+        env:
+          GORACE: atexit_sleep_ms=0
         run: |
           go install gotest.tools/gotestsum
           scripts/ci/run-go-test-plan.sh "${RUNNER_TEMP}/go-test-plan.tsv" \
