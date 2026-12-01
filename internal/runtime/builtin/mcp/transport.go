@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 )
 
 // maxRateLimitBody bounds the part of an HTTP 429 body read for the
@@ -37,6 +38,8 @@ type observingTransport struct {
 	// session ends every request of the session when it ends; nil leaves
 	// each request to its own context.
 	session context.Context
+	// closeWait bounds the DELETE that closes the session.
+	closeWait time.Duration
 
 	mu      sync.Mutex
 	over    bool
@@ -53,7 +56,7 @@ func (t *observingTransport) RoundTrip(req *http.Request) (*http.Response, error
 		cancel context.CancelFunc
 	)
 	if req.Method == http.MethodDelete {
-		ctx, cancel = context.WithTimeout(req.Context(), closeTimeout)
+		ctx, cancel = context.WithTimeout(req.Context(), t.closeWait)
 	} else {
 		ctx, cancel = context.WithCancel(req.Context())
 	}

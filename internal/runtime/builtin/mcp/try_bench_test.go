@@ -135,7 +135,7 @@ func BenchmarkToolCallMemory(b *testing.B) {
 				var peak, allocated, out uint64
 				for b.Loop() {
 					p, a := peakHeap(func() {
-						res := ToolCall{Source: &tokenSource{conn: conn}, Connection: conn, Tool: "t", MaxResponseBytes: budget}.Run(b.Context())
+						res, _ := ToolCall{Source: &tokenSource{conn: conn}, Connection: conn, Tool: "t", MaxResponseBytes: budget}.Run(b.Context())
 						resp, _ := json.Marshal(struct {
 							Output json.RawMessage `json:"output"`
 						}{res})
