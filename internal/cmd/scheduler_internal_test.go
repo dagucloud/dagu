@@ -45,27 +45,3 @@ func TestProjectLeasesShowOwnRuns(t *testing.T) {
 	}
 	assert.Nil(t, ownLeases(nil, weather))
 }
-
-// A unit sees an attempt of its project that the coordinator still holds
-// for a worker, so it does not fail the waiting run, while the task fills
-// none of the unit's queues and the unit reserves no admission.
-func TestUnitDispatchTasks(t *testing.T) {
-	t.Parallel()
-	ctx := context.Background()
-	shared := store.NewDispatchTaskStore(testutil.NewMemoryBackend().Collection("dispatch_tasks"))
-	require.NoError(t, shared.Enqueue(ctx, &dispatch.DispatchTask{
-		DAGRunID: "run-1", Target: "service", QueueName: "service",
-		AttemptID: "attempt-1", AttemptKey: "attempt-key-1",
-		Project: dispatch.ProjectScope{ID: "weather-id"},
-	}))
-	var tasks dispatch.DispatchTaskStore = unitDispatchTasks{DispatchTaskStore: shared}
-
-	pending, err := tasks.HasOutstandingAttempt(ctx, "attempt-key-1", time.Minute)
-	require.NoError(t, err)
-	assert.True(t, pending)
-	count, err := tasks.CountOutstandingByQueue(ctx, "service", time.Minute)
-	require.NoError(t, err)
-	assert.Zero(t, count)
-	_, admits := tasks.(dispatch.DispatchAdmissionStore)
-	assert.False(t, admits)
-}

@@ -544,3 +544,54 @@ func (h stopHook) Cleanup(context.Context) error {
 	h.onStop()
 	return nil
 }
+
+// A unit sends no run to a worker, so its queue scan reads no distributed
+// state, while its restart scanner still sees an attempt of its project
+// that the coordinator holds for a worker and does not fail the run.
+func TestUnitReadsDistributedStateOnlyToRestart(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	root := t.TempDir()
+	cfg := &config.Config{ProjectsEnabled: true}
+	cfg.Core.Location = time.UTC
+	cfg.Paths = config.PathsConfig{
+		DAGsDir:     filepath.Join(root, "dags"),
+		ProjectsDir: filepath.Join(root, "projects"),
+		DataDir:     filepath.Join(root, "data"),
+		LogDir:      filepath.Join(root, "logs"),
+	}
+	server := persisfile.NewServerStores(cfg)
+	weather := project.Project{ID: "weather-id", Name: "weather"}
+	stores, err := persisfile.NewProjectStores(ctx, cfg, server, weather, persisfile.ProjectStoreOptions{})
+	require.NoError(t, err)
+	status := &ir.DAGRunStatus{Name: "service", DAGRunID: "run-1", AttemptID: "attempt-1"}
+	require.NoError(t, server.DispatchTaskStore.Enqueue(ctx, &dispatch.DispatchTask{
+		DAGRunID: "run-1", Target: "service", QueueName: "service", AttemptID: "attempt-1",
+		AttemptKey: dispatch.AttemptKeyForStatus(status, status.AttemptID),
+		Project:    dispatch.ProjectScope{ID: weather.ID},
+	}))
+
+	process := &Scheduler{clock: time.Now, dagExecutor: &DAGExecutor{}}
+	baseConfig, workspaceDir := stores.BaseConfig()
+	unit, err := process.newUnit(cfg, weather, stores, Dependencies{
+		EntryReader: filedag.NewFileEntryReader(stores.Paths.DAGsDir, stores.DAGRepository,
+			false, baseConfig, workspaceDir),
+		DAGRunManager:     runtime.NewManager(stores.DAGRunRepository, stores.ProcRepository, cfg),
+		DAGRepository:     stores.DAGRepository,
+		DAGRunRepository:  stores.DAGRunRepository,
+		QueueStore:        stores.QueueStore,
+		ProcRepository:    stores.ProcRepository,
+		DAGRunLeaseStore:  server.DAGRunLeaseStore,
+		DispatchTaskStore: server.DispatchTaskStore,
+	})
+	require.NoError(t, err)
+
+	assert.Nil(t, unit.queueProcessor.dispatchTaskStore)
+	assert.Nil(t, unit.queueProcessor.dispatchAdmissionStore)
+	assert.Nil(t, unit.queueProcessor.dagRunLeaseStore)
+	require.NotNil(t, unit.restartScanner.cfg.IsDispatchPending)
+	pending, err := unit.restartScanner.cfg.IsDispatchPending(ctx, status)
+	require.NoError(t, err)
+	assert.True(t, pending)
+	assert.NotNil(t, unit.restartScanner.cfg.HasDistributedRun)
+}

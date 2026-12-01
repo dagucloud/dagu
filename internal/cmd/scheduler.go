@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
@@ -106,10 +105,10 @@ func newScheduler(ctx *Context, deps scheduler.Dependencies, projects *persisfil
 
 // unitDependencies returns the dependencies of the scheduler unit of
 // project p, from its stores and the stores every project shares. A unit
-// holds no public webhook URL: the webhooks are the default project's. It
-// sees the leases of its project's runs on workers, and whether the
-// coordinator still holds one of its runs for a worker, but sends no run to
-// a worker, so no dispatch task occupies its queues.
+// holds no public webhook URL: the webhooks are the default project's. Its
+// restart scanner sees the leases of its project's runs on workers, and
+// whether the coordinator still holds one of its runs for a worker; the unit
+// sends no run to a worker, so its queues read neither.
 func unitDependencies(ctx *Context, p project.Project, stores *persisfile.ProjectStores) (scheduler.Dependencies, error) {
 	deps, err := schedulerfile.NewDependencies(ctx, ctx.Config, ctx.serverStores, stores.ProjectSettings,
 		unitEventDedupeBytes(ctx))
@@ -141,9 +140,7 @@ func unitDependencies(ctx *Context, p project.Project, stores *persisfile.Projec
 	deps.LicenseManager = ctx.LicenseManager
 	deps.LibraryDAGRunRepository, deps.LibraryProcRepository = stores.LibraryRuns()
 	deps.DAGRunLeaseStore = ownLeases(server.DAGRunLeaseStore, dispatch.ProjectScope{ID: p.ID})
-	if server.DispatchTaskStore != nil {
-		deps.DispatchTaskStore = unitDispatchTasks{DispatchTaskStore: server.DispatchTaskStore}
-	}
+	deps.DispatchTaskStore = server.DispatchTaskStore
 	return deps, nil
 }
 
@@ -184,18 +181,6 @@ func (l projectLeases) own(leases []dispatch.DAGRunLease, err error) ([]dispatch
 		}
 	}
 	return own, nil
-}
-
-// unitDispatchTasks lets a scheduler unit see whether the coordinator still
-// holds an attempt of its project for a worker, so the unit does not fail
-// a run that waits for one. A unit sends no run to a worker, so no dispatch
-// task occupies its queues, and it reserves no admission.
-type unitDispatchTasks struct {
-	dispatch.DispatchTaskStore
-}
-
-func (unitDispatchTasks) CountOutstandingByQueue(context.Context, string, time.Duration) (int, error) {
-	return 0, nil
 }
 
 // unitEventDedupeShare is the part of a project's event dedupe budget that
