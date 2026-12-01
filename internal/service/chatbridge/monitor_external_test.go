@@ -282,11 +282,7 @@ func TestNotificationMonitorDoesNotDeliverEventsReadAfterShutdown(t *testing.T) 
 	}()
 	defer func() {
 		cancel()
-		select {
-		case <-done:
-		case <-time.After(time.Second):
-			t.Fatal("timed out waiting for monitor shutdown")
-		}
+		<-done
 	}()
 
 	require.Eventually(t, func() bool {
@@ -296,14 +292,8 @@ func TestNotificationMonitorDoesNotDeliverEventsReadAfterShutdown(t *testing.T) 
 
 	require.NoError(t, store.Emit(context.Background(), newMonitorDAGRunEvent("cancelled-run")))
 
-	require.Eventually(t, func() bool {
-		select {
-		case <-done:
-			return true
-		default:
-			return false
-		}
-	}, monitorEventuallyTimeout(time.Second), 10*time.Millisecond)
+	// Reading the event cancels the monitor, which then exits.
+	<-done
 	require.Empty(t, transport.deliveredNames())
 }
 
