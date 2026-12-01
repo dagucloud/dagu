@@ -686,6 +686,52 @@ func TestQueueProcessorLimitsConcurrentQueueScans(t *testing.T) {
 	}
 }
 
+func TestQueueProcessorRunsPassAtOnceWhenRunEnds(t *testing.T) {
+	t.Parallel()
+
+	queueStore := &countingQueueListStore{passes: make(chan struct{}, 8)}
+	processor := NewQueueProcessor(queueStore, nil, nil, nil, config.Queues{})
+	ctx, cancel := context.WithCancel(context.Background())
+	processor.Start(ctx, nil)
+	t.Cleanup(func() {
+		cancel()
+		processor.Stop()
+	})
+
+	waitForPass := func(within time.Duration) bool {
+		select {
+		case <-queueStore.passes:
+			return true
+		case <-time.After(within):
+			return false
+		}
+	}
+	require.True(t, waitForPass(time.Second), "initial pass did not run")
+
+	// A plain wake-up waits for the minimum interval between passes.
+	processor.wakeUp()
+	require.False(t, waitForPass(queueProcessMinInterval/3), "plain wake-up skipped the minimum interval")
+	require.True(t, waitForPass(2*queueProcessMinInterval), "plain wake-up never ran a pass")
+
+	// The wake-up of a run's end does not.
+	processor.wakeUpAfterRunEnd()
+	require.True(t, waitForPass(queueProcessMinInterval/3), "run end waited for the minimum interval")
+}
+
+// countingQueueListStore reports each queue pass by its QueueList call.
+type countingQueueListStore struct {
+	queuedomain.QueueStore
+	passes chan struct{}
+}
+
+func (s *countingQueueListStore) QueueList(context.Context) ([]string, error) {
+	select {
+	case s.passes <- struct{}{}:
+	default:
+	}
+	return nil, nil
+}
+
 func TestQueueProcessorRestartsBoundedScanAfterCursorInvalidation(t *testing.T) {
 	t.Parallel()
 

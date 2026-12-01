@@ -119,6 +119,7 @@ type QueueProcessor struct {
 	wg                     sync.WaitGroup
 	stopOnce               sync.Once
 	prevTime               time.Time
+	skipMinInterval        atomic.Bool
 	lock                   sync.Mutex
 	backoffConfig          BackoffConfig
 	leaseStaleThreshold    time.Duration
@@ -406,15 +407,18 @@ func (p *QueueProcessor) loop(ctx context.Context) {
 			// wake up the queue processor on interval in case event is missed
 		}
 
-		// Prevent too frequent execution
-		select {
-		case <-ctx.Done():
-			return
-		case <-p.quit:
-			return
-		case <-time.After(time.Until(p.prevTime.Add(queueProcessMinInterval))):
-			p.prevTime = time.Now()
+		// Prevent too frequent execution, except for the pass that the end
+		// of a run wakes, which may free a slot for a queued run.
+		if !p.skipMinInterval.Swap(false) {
+			select {
+			case <-ctx.Done():
+				return
+			case <-p.quit:
+				return
+			case <-time.After(time.Until(p.prevTime.Add(queueProcessMinInterval))):
+			}
 		}
+		p.prevTime = time.Now()
 
 		// Now process each queue
 		queueList, err := p.queueStore.QueueList(ctx)
@@ -511,6 +515,7 @@ func (p *QueueProcessor) newQueueDispatcher() *queueDispatcher {
 		leaseStaleThreshold:    p.leaseStaleThreshold,
 		isClosed:               p.isClosed,
 		wakeUp:                 p.wakeUp,
+		wakeUpAfterRunEnd:      p.wakeUpAfterRunEnd,
 		acquireDispatchHandoff: p.acquireDispatchHandoff,
 	})
 }
@@ -750,6 +755,13 @@ func (p *QueueProcessor) wakeUp() {
 	case p.wakeUpCh <- struct{}{}:
 	default:
 	}
+}
+
+// wakeUpAfterRunEnd wakes the processor for a pass that is not held back by
+// the minimum interval between passes.
+func (p *QueueProcessor) wakeUpAfterRunEnd() {
+	p.skipMinInterval.Store(true)
+	p.wakeUp()
 }
 
 // removeInactiveQueues removes queues that are no longer active, preserving global queues from config.

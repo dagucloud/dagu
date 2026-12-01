@@ -43,6 +43,7 @@ type queueDispatchDeps struct {
 	leaseStaleThreshold    time.Duration
 	isClosed               func() bool
 	wakeUp                 func()
+	wakeUpAfterRunEnd      func()
 	acquireDispatchHandoff func(context.Context) (func(), bool)
 }
 
@@ -63,6 +64,7 @@ type queueDispatcher struct {
 	leaseStaleThreshold    time.Duration
 	isClosed               func() bool
 	wakeUp                 func()
+	wakeUpAfterRunEnd      func()
 	acquireDispatchHandoff func(context.Context) (func(), bool)
 }
 
@@ -381,6 +383,9 @@ func newQueueDispatcher(deps queueDispatchDeps) *queueDispatcher {
 	if deps.wakeUp == nil {
 		deps.wakeUp = func() {}
 	}
+	if deps.wakeUpAfterRunEnd == nil {
+		deps.wakeUpAfterRunEnd = deps.wakeUp
+	}
 	if deps.acquireDispatchHandoff == nil {
 		deps.acquireDispatchHandoff = func(context.Context) (func(), bool) {
 			return func() {}, true
@@ -402,6 +407,7 @@ func newQueueDispatcher(deps queueDispatchDeps) *queueDispatcher {
 		leaseStaleThreshold:    deps.leaseStaleThreshold,
 		isClosed:               deps.isClosed,
 		wakeUp:                 deps.wakeUp,
+		wakeUpAfterRunEnd:      deps.wakeUpAfterRunEnd,
 		acquireDispatchHandoff: deps.acquireDispatchHandoff,
 	}
 }
@@ -850,7 +856,7 @@ func (d *queueDispatcher) dispatchQueuedItem(
 	execDoneCh := make(chan struct{})
 	var execDoneErr error
 	go func() {
-		defer d.wakeUp()
+		defer d.wakeUpAfterRunEnd()
 		err := d.dagExecutor.ExecuteDAG(ctx, dag, dispatch.DispatchOperationRetry, runID, status, status.TriggerType, status.ScheduleTime)
 		execDoneErr = err
 		close(execDoneCh)
