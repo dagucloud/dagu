@@ -85,6 +85,10 @@ func (h *Handler) inProject(ctx context.Context, scope dispatch.ProjectScope) (c
 			return ctx, status.Error(codes.Unavailable, err.Error())
 		}
 		scoped.stores = stores
+		if stores.EventService == nil {
+			// The project's events never go to the default project's store.
+			ctx = eventstore.WithoutService(ctx)
+		}
 	}
 	return h.eventContext(context.WithValue(ctx, scopedStoresKey{}, scoped)), nil
 }

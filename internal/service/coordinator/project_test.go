@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/dispatch"
+	"github.com/dagucloud/dagu/v2/internal/eventstore"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/proto/convert"
 	coordinatorv1 "github.com/dagucloud/dagu/v2/proto/coordinator/v1"
@@ -250,4 +251,27 @@ func TestHandlerRefusesUnservedProject(t *testing.T) {
 	h := NewHandler(HandlerConfig{Projects: stubProjects{scope: dispatch.ProjectScope{ID: "weather-id"}}})
 	_, err = h.GetDAGRunStatus(ctx, &coordinatorv1.GetDAGRunStatusRequest{DagName: "forecast", DagRunId: "run-1", Project: unknown})
 	assert.Equal(t, codes.Unavailable, status.Code(err), err)
+}
+
+// A project whose event store is not open records no run events, rather
+// than recording them in the default project's store that an outer context
+// names.
+func TestProjectWithoutEventStoreRecordsNoEvents(t *testing.T) {
+	t.Parallel()
+	weather := dispatch.ProjectScope{ID: "weather-id"}
+	h := NewHandler(HandlerConfig{
+		EventService: eventstore.New(nil),
+		Projects:     stubProjects{scope: weather, stores: &ProjectStores{}},
+	})
+
+	scoped, err := h.inProject(h.eventContext(t.Context()), weather)
+	require.NoError(t, err)
+	_, _, ok := eventstore.FromContext(scoped)
+	assert.False(t, ok)
+
+	defaults, err := h.inProject(scoped, dispatch.ProjectScope{})
+	require.NoError(t, err)
+	service, _, ok := eventstore.FromContext(defaults)
+	require.True(t, ok)
+	assert.Same(t, h.defaults.EventService, service)
 }
