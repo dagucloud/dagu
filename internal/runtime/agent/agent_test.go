@@ -252,14 +252,14 @@ func TestStopHandlerBudgets(t *testing.T) {
 
 // A second stop shares the first stop's cleanup deadline. Both calls return
 // once that deadline forces termination; a restarted deadline would hold them
-// until about five seconds. Process teardown time is not part of the bound.
+// a second longer. Process teardown time is not part of the bound.
 func TestStopConcurrentDeadline(t *testing.T) {
 	t.Parallel()
 
+	const budget, secondStopAfter = 1500 * time.Millisecond, time.Second
 	th := test.Setup(t)
 	ready := filepath.Join(t.TempDir(), "ready")
 	dag := th.DAG(t, fmt.Sprintf(`
-max_clean_up_time_sec: 3
 steps:
   - script: %q
     repeat_policy:
@@ -267,6 +267,7 @@ steps:
       condition: "true"
       expected: "true"
 `, writeFileCommand(ready, "started")+"\n"+test.Sleep(30*time.Second)))
+	dag.MaxCleanUpTime = budget
 	dagAgent := dag.Agent()
 	done := make(chan struct{})
 	go func() { defer close(done); _ = dagAgent.Run(th.Context) }()
@@ -278,9 +279,9 @@ steps:
 	started := time.Now()
 	firstStop, secondStop := make(chan struct{}), make(chan struct{})
 	go func() { defer close(firstStop); dagAgent.Signal(th.Context, os.Interrupt) }()
-	time.Sleep(2 * time.Second)
+	time.Sleep(secondStopAfter)
 	go func() { defer close(secondStop); dagAgent.Signal(th.Context, os.Interrupt) }()
-	deadline := started.Add(4 * time.Second)
+	deadline := started.Add(secondStopAfter + budget)
 	waitForCancel(t, firstStop, time.Until(deadline))
 	waitForCancel(t, secondStop, time.Until(deadline))
 	waitForCancel(t, done, agentRunCompletionTimeout())
@@ -532,12 +533,12 @@ func TestRejectedStatus(t *testing.T) {
 func TestStopSharedDeadline(t *testing.T) {
 	t.Parallel()
 
+	const budget = 1500 * time.Millisecond
 	th := test.Setup(t)
 	dir := t.TempDir()
 	ready, release := filepath.Join(dir, "ready"), filepath.Join(dir, "release")
 	handlerReady, handlerRelease := filepath.Join(dir, "handler-ready"), filepath.Join(dir, "handler-release")
 	dag := th.DAG(t, fmt.Sprintf(`
-max_clean_up_time_sec: 3
 steps:
   - name: probe
     script: %q
@@ -549,6 +550,7 @@ handler_on:
   exit:
     script: %q
 `, signalFileThenWaitScript(ready, release, 50*time.Millisecond), signalFileThenWaitScript(handlerReady, handlerRelease, 50*time.Millisecond)))
+	dag.MaxCleanUpTime = budget
 	dagAgent := dag.Agent()
 	done := make(chan struct{})
 	go func() { defer close(done); _ = dagAgent.Run(th.Context) }()
@@ -563,14 +565,16 @@ handler_on:
 	started := time.Now()
 	go func() { defer close(firstStop); dagAgent.Signal(th.Context, os.Interrupt) }()
 	// Finishing steps releases stop callers without limiting the exit handler.
-	time.Sleep(2 * time.Second)
+	// The steps are released a second before the deadline, and the handler
+	// is checked a second after it.
+	time.Sleep(budget - time.Second)
 	require.NoError(t, os.WriteFile(release, nil, 0600))
 	waitForTestFile(t, handlerReady, agentRunStartTimeout())
 	waitForCancel(t, firstStop, time.Second)
 	secondStop := make(chan struct{})
 	go func() { defer close(secondStop); dagAgent.Signal(th.Context, os.Interrupt) }()
 	waitForCancel(t, secondStop, time.Second)
-	time.Sleep(time.Until(started.Add(4 * time.Second)))
+	time.Sleep(time.Until(started.Add(budget + time.Second)))
 	dagAgent.Signal(th.Context, os.Kill)
 	select {
 	case <-done:
@@ -1347,11 +1351,11 @@ steps:
 	t.Run("FinishWithTimeout", func(t *testing.T) {
 		t.Parallel()
 		th := test.Setup(t)
-		timeoutDAG := th.DAG(t, fmt.Sprintf(`timeout_sec: 2
-steps:
+		timeoutDAG := th.DAG(t, fmt.Sprintf(`steps:
   - %q
   - %q
-`, test.Sleep(time.Second), test.Sleep(2*time.Second)))
+`, test.Sleep(100*time.Millisecond), test.Sleep(30*time.Second)))
+		timeoutDAG.Timeout = 500 * time.Millisecond
 		dagAgent := timeoutDAG.Agent()
 		dagAgent.RunError(t)
 
