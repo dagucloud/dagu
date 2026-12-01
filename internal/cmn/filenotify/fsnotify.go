@@ -127,9 +127,9 @@ func (w *fsNotifyWatcher) pump(events <-chan fsnotify.Event, errs <-chan error) 
 			case closing == nil:
 			case len(eventQueue) < maxQueuedEvents:
 				eventQueue = append(eventQueue, event)
-			case !overflowed:
+			case !overflowed && len(errorQueue) < maxQueuedErrors:
 				overflowed = true
-				errorQueue = enqueueError(errorQueue, fsnotify.ErrEventOverflow)
+				errorQueue = append(errorQueue, fsnotify.ErrEventOverflow)
 			}
 		case err, ok := <-errs:
 			if !ok {

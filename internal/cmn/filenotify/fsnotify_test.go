@@ -128,3 +128,47 @@ func (b *batchBackend) call(closing bool) error {
 func (b *batchBackend) Add(string) error    { return b.call(false) }
 func (b *batchBackend) Remove(string) error { return b.call(false) }
 func (b *batchBackend) Close() error        { return b.call(true) }
+
+// Events dropped while the error queue is full are reported by the next
+// overflow once the error queue has room, so no loss goes unreported.
+func TestEventWatcherReportsOverflowAfterFullErrorQueue(t *testing.T) {
+	t.Parallel()
+
+	backend := &chanBackend{events: make(chan fsnotify.Event), errors: make(chan error)}
+	w := newFSNotifyWatcher(backend, backend.events, backend.errors)
+	t.Cleanup(func() { _ = w.Close() })
+	// Each send returns once the wrapper has taken the value, so the
+	// wrapper queues them in this order.
+	for range maxQueuedErrors {
+		backend.errors <- errBackend
+	}
+	for i := range maxQueuedEvents + 1 {
+		backend.events <- fsnotify.Event{Name: fmt.Sprintf("dir-%d", i)}
+	}
+	for range maxQueuedErrors {
+		require.ErrorIs(t, <-w.Errors(), errBackend)
+	}
+
+	backend.events <- fsnotify.Event{Name: "late"}
+	select {
+	case err := <-w.Errors():
+		assert.ErrorIs(t, err, fsnotify.ErrEventOverflow)
+	case <-time.After(5 * time.Second):
+		require.FailNow(t, "the dropped events were not reported")
+	}
+}
+
+// chanBackend is a backend whose events and errors a test sends by hand.
+type chanBackend struct {
+	events chan fsnotify.Event
+	errors chan error
+}
+
+func (*chanBackend) Add(string) error    { return nil }
+func (*chanBackend) Remove(string) error { return nil }
+
+func (b *chanBackend) Close() error {
+	close(b.events)
+	close(b.errors)
+	return nil
+}
