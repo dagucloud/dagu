@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	llmpkg "github.com/dagucloud/dagu/v2/internal/llm"
@@ -576,6 +577,14 @@ func TestToThinkingRequest(t *testing.T) {
 	})
 }
 
+// fastRetry retries a model request as often as production does, without
+// its delays.
+var fastRetry = func() llmpkg.LogicalRetryConfig {
+	cfg := llmpkg.DefaultLogicalRetryConfig()
+	cfg.InitialInterval, cfg.MaxInterval = time.Millisecond, time.Millisecond
+	return cfg
+}()
+
 type mockProvider struct {
 	chatFunc       func(ctx context.Context, req *llmpkg.ChatRequest) (*llmpkg.ChatResponse, error)
 	chatStreamFunc func(ctx context.Context, req *llmpkg.ChatRequest) (<-chan llmpkg.StreamEvent, error)
@@ -603,6 +612,7 @@ func TestExecutor_RunSimpleForModel_RetriesTransientChatFailure(t *testing.T) {
 	executor := &Executor{
 		stdout: stdoutWriter(&stdout),
 		step:   ir.Step{LLM: cfg},
+		retry:  fastRetry,
 	}
 
 	provider := &mockProvider{
@@ -641,6 +651,7 @@ func TestEmptyAnswerRetry(t *testing.T) {
 	executor := &Executor{
 		stdout: stdoutWriter(&stdout),
 		step:   ir.Step{LLM: cfg},
+		retry:  fastRetry,
 	}
 
 	provider := &mockProvider{
@@ -674,6 +685,8 @@ func TestEmptyAnswerRetry(t *testing.T) {
 }
 
 func TestEmptyAnswerFailure(t *testing.T) {
+	t.Parallel()
+
 	var calls atomic.Int32
 	stream := false
 	cfg := &ir.LLMConfig{Provider: "openai", Model: "gpt-4o", Stream: &stream}
@@ -681,6 +694,7 @@ func TestEmptyAnswerFailure(t *testing.T) {
 	executor := &Executor{
 		stdout: stdoutWriter(&stdout),
 		step:   ir.Step{LLM: cfg},
+		retry:  fastRetry,
 	}
 
 	provider := &mockProvider{
@@ -711,6 +725,8 @@ func TestEmptyAnswerFailure(t *testing.T) {
 }
 
 func TestEmptyAnswerCancellation(t *testing.T) {
+	t.Parallel()
+
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	var calls atomic.Int32
@@ -736,6 +752,8 @@ func TestEmptyAnswerCancellation(t *testing.T) {
 }
 
 func TestNilChatResponseFailure(t *testing.T) {
+	t.Parallel()
+
 	var calls atomic.Int32
 	stream := false
 	cfg := &ir.LLMConfig{Provider: "openai", Model: "gpt-4o", Stream: &stream}
@@ -759,11 +777,13 @@ func TestNilChatResponseFailure(t *testing.T) {
 }
 
 func TestUnsolicitedToolCallFails(t *testing.T) {
+	t.Parallel()
+
 	var calls atomic.Int32
 	stream := false
 	cfg := &ir.LLMConfig{Provider: "openai", Model: "gpt-4o", Stream: &stream}
 	var stdout bytes.Buffer
-	executor := &Executor{stdout: stdoutWriter(&stdout), step: ir.Step{LLM: cfg}}
+	executor := &Executor{stdout: stdoutWriter(&stdout), step: ir.Step{LLM: cfg}, retry: fastRetry}
 	provider := &mockProvider{
 		chatFunc: func(context.Context, *llmpkg.ChatRequest) (*llmpkg.ChatResponse, error) {
 			calls.Add(1)
@@ -801,6 +821,7 @@ func TestExecutor_RunSimpleForModel_RetriesStreamBeforeFirstDelta(t *testing.T) 
 	executor := &Executor{
 		stdout: stdoutWriter(&stdout),
 		step:   ir.Step{LLM: cfg},
+		retry:  fastRetry,
 	}
 
 	provider := &mockProvider{
@@ -826,6 +847,8 @@ func TestExecutor_RunSimpleForModel_RetriesStreamBeforeFirstDelta(t *testing.T) 
 }
 
 func TestEmptyStreamRetry(t *testing.T) {
+	t.Parallel()
+
 	var calls atomic.Int32
 	stream := true
 	cfg := &ir.LLMConfig{Provider: "openai", Model: "gpt-4o", Stream: &stream}
@@ -833,6 +856,7 @@ func TestEmptyStreamRetry(t *testing.T) {
 	executor := &Executor{
 		stdout: stdoutWriter(&stdout),
 		step:   ir.Step{LLM: cfg},
+		retry:  fastRetry,
 	}
 
 	provider := &mockProvider{
@@ -866,6 +890,8 @@ func TestEmptyStreamRetry(t *testing.T) {
 }
 
 func TestEmptyStreamFailure(t *testing.T) {
+	t.Parallel()
+
 	var calls atomic.Int32
 	stream := true
 	cfg := &ir.LLMConfig{Provider: "openai", Model: "gpt-4o", Stream: &stream}
@@ -873,6 +899,7 @@ func TestEmptyStreamFailure(t *testing.T) {
 	executor := &Executor{
 		stdout: stdoutWriter(&stdout),
 		step:   ir.Step{LLM: cfg},
+		retry:  fastRetry,
 	}
 
 	provider := &mockProvider{
@@ -945,6 +972,7 @@ func TestExecutor_ExecuteToolStep_RetriesTransientChatFailure(t *testing.T) {
 	executor := &Executor{
 		stdout: stdoutWriter(&stdout),
 		step:   ir.Step{LLM: cfg},
+		retry:  fastRetry,
 	}
 
 	provider := &mockProvider{
@@ -981,7 +1009,7 @@ func TestEmptyToolAnswer(t *testing.T) {
 	var calls atomic.Int32
 	var stdout bytes.Buffer
 	cfg := &ir.LLMConfig{Provider: "openai", Model: "gpt-4o"}
-	executor := &Executor{stdout: stdoutWriter(&stdout), step: ir.Step{LLM: cfg}}
+	executor := &Executor{stdout: stdoutWriter(&stdout), step: ir.Step{LLM: cfg}, retry: fastRetry}
 
 	provider := &mockProvider{
 		chatFunc: func(_ context.Context, _ *llmpkg.ChatRequest) (*llmpkg.ChatResponse, error) {

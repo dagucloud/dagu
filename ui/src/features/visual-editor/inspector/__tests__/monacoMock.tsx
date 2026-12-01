@@ -1,7 +1,9 @@
 // Copyright (C) 2026 Yota Hamada
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+import { screen } from '@testing-library/react';
 import { useEffect, useRef } from 'react';
+import { loadLazy } from '@/test/loadLazy';
 
 /** The completion providers that editors registered, in order. */
 export const completionProviders: { language: string; disposed: boolean }[] =
@@ -88,3 +90,12 @@ export const monacoModule = {
   default: MockEditor,
   loader: { config() {} },
 };
+
+/**
+ * The editor of a MonacoField once its lazy chunk has loaded. The load
+ * waits inside act, so React shows the editor without its reveal delay.
+ */
+export async function findFieldEditor(): Promise<HTMLElement> {
+  await loadLazy(() => import('../MonacoFieldEditor'));
+  return screen.getByTestId('monaco');
+}

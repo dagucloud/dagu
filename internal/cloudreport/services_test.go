@@ -376,18 +376,25 @@ func TestFitServiceDAGsDropsTheOldestHoursFirst(t *testing.T) {
 
 // A list far past the size of a report, as from a server that could not
 // report for days, is cut to fit without encoding it again for each cut.
+// The list is four times what a report carries, so the cuts run into the
+// thousands.
 func TestFitServiceDAGsCutsALargeList(t *testing.T) {
 	t.Parallel()
 
 	start := time.Date(2026, 10, 1, 0, 0, 0, 0, time.UTC)
+	hour := func(h int) serviceHour {
+		return serviceHour{Start: formatTime(start.Add(time.Duration(h) * time.Hour)), Count: 100, Failures: 1}
+	}
+	perDAG := 4 * maxServiceDAGBytes / maxServiceDAGs / encodedLen(hour(0))
 	var entries []serviceDAGEntry
 	for i := range maxServiceDAGs {
-		hours := make([]serviceHour, 24*7)
+		hours := make([]serviceHour, perDAG)
 		for h := range hours {
-			hours[h] = serviceHour{Start: formatTime(start.Add(time.Duration(h) * time.Hour)), Count: 100, Failures: 1}
+			hours[h] = hour(h)
 		}
 		entries = append(entries, serviceDAGEntry{Workflow: fmt.Sprintf("dag-%03d", i), State: "running", Hours: hours})
 	}
+	require.Greater(t, encodedLen(entries), 3*maxServiceDAGBytes)
 
 	fitted := fitServiceDAGs(entries)
 

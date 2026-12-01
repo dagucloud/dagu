@@ -1269,6 +1269,13 @@ describe('opAddDependency', () => {
     );
   });
 
+  it('gives chainType for a text that inherits chain', () => {
+    const result = add(GRAPH, 'steps[0]', 'steps[3]', {
+      inheritedType: 'chain',
+    });
+    expect(failed(result).code).toBe('chainType');
+  });
+
   it('gives agentType for an agent DAG', () => {
     expect(failed(add(AGENT_DAG, 'steps[0]', 'steps[0]')).code).toBe(
       'agentType'

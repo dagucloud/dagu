@@ -286,7 +286,7 @@ func (h *Handler) leaseAttempt(ctx context.Context, workerID, attemptKey, attemp
 		}
 		return nil, status.Error(codes.Internal, err.Error())
 	}
-	if lease.WorkerID != workerID || lease.AttemptID != attemptID {
+	if lease.WorkerID != workerID || lease.AttemptID != attemptID || !h.heldByCaller(ctx, lease) {
 		return nil, status.Error(codes.PermissionDenied, deniedMessage)
 	}
 	if err := h.checkLeasePool(ctx, lease.WorkerPool); err != nil {

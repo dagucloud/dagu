@@ -51,6 +51,16 @@ func indentTestScript(script string, spaces int) string {
 	return strings.Join(lines, "\n")
 }
 
+// parallelUnlessWindows marks t parallel except on Windows, where the tests
+// that call it run one at a time.
+func parallelUnlessWindows(t *testing.T) {
+	t.Helper()
+
+	if runtime.GOOS != "windows" {
+		t.Parallel()
+	}
+}
+
 func requireLinuxContainerRuntime(t *testing.T) {
 	t.Helper()
 

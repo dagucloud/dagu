@@ -342,6 +342,19 @@ steps:
 `);
   });
 
+  it('drops depends in a text that inherits chain', () => {
+    const text = 'steps:\n  - name: build\n    run: make build\n';
+    const result = done(
+      pasteStepsOp(
+        parseDagDoc(text, 'chain'),
+        '- name: smoke\n  depends: [build]\n  run: make smoke\n',
+        'steps[0]'
+      ),
+      text
+    );
+    expect(result.text).toBe(`${text}  - name: smoke\n    run: make smoke\n`);
+  });
+
   it('goes after a parallel group that holds the anchor', () => {
     const result = done(
       pasteStepsOp(

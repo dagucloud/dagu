@@ -34,9 +34,8 @@ steps:
     run: echo hi
 `
 
-func validateScope(t *testing.T, name, spec string) api.ValidateDAGSpec200JSONResponse {
+func validateScope(t *testing.T, server test.Server, name, spec string) api.ValidateDAGSpec200JSONResponse {
 	t.Helper()
-	server := test.SetupServer(t)
 	var body api.ValidateDAGSpec200JSONResponse
 	server.Client().Post("/api/v1/dags/validate", api.ValidateDAGSpecJSONRequestBody{
 		Name: &name, Spec: spec,
@@ -44,8 +43,28 @@ func validateScope(t *testing.T, name, spec string) api.ValidateDAGSpec200JSONRe
 	return body
 }
 
-func TestValidateScopeVariables(t *testing.T) {
-	body := validateScope(t, "scope_variables", scopeVariablesSpec)
+// The validate endpoint keeps nothing of a request, so the tests of the
+// reference scope share one server.
+func TestValidateScope(t *testing.T) {
+	t.Parallel()
+	server := test.SetupServer(t)
+	for _, tt := range []struct {
+		name string
+		run  func(*testing.T, test.Server)
+	}{
+		{"Variables", validateScopeVariables},
+		{"HidesValues", validateScopeHidesValues},
+		{"MapConst", validateScopeMapConst},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			tt.run(t, server)
+		})
+	}
+}
+
+func validateScopeVariables(t *testing.T, server test.Server) {
+	body := validateScope(t, server, "scope_variables", scopeVariablesSpec)
 	require.True(t, body.Valid, "%v", body.Errors)
 	require.NotNil(t, body.ReferenceScope)
 	scope := body.ReferenceScope
@@ -69,8 +88,8 @@ func TestValidateScopeVariables(t *testing.T) {
 
 // The reference scope never carries an env value, a secret key or a secret
 // option. The "dag" details can echo the spec, so only the scope is searched.
-func TestValidateScopeHidesValues(t *testing.T) {
-	body := validateScope(t, "scope_hides_values", scopeVariablesSpec)
+func validateScopeHidesValues(t *testing.T, server test.Server) {
+	body := validateScope(t, server, "scope_hides_values", scopeVariablesSpec)
 	require.NotNil(t, body.ReferenceScope)
 
 	raw, err := json.Marshal(body.ReferenceScope)
@@ -90,7 +109,7 @@ func TestValidateScopeHidesValues(t *testing.T) {
 
 // A map const is invalid (specs/004): the load reports it and the scope lists
 // no const for it. The env value must not leak from the partial scope.
-func TestValidateScopeMapConst(t *testing.T) {
+func validateScopeMapConst(t *testing.T, server test.Server) {
 	spec := `
 env:
   - API_TOKEN: ` + scopeSecretValue + `
@@ -102,7 +121,7 @@ steps:
   - name: one
     run: echo hi
 `
-	body := validateScope(t, "scope_map_const", spec)
+	body := validateScope(t, server, "scope_map_const", spec)
 	require.False(t, body.Valid)
 	require.Len(t, body.Errors, 1)
 	assert.Contains(t, body.Errors[0], "consts.table")

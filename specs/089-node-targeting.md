@@ -179,6 +179,16 @@ worker:
   run at once, with `worker node "tokyo-gw" is offline`, rather than
   waiting for it. A start, a retry, a restart, or a resume fails before any
   attempt exists, a request with 409, and a queued run fails.
+- A run already handed to the coordinator, which waits for its worker to
+  poll, does not wait for a worker that is gone. Once the worker has sent no
+  heartbeat, and the run's task has waited, for the coordinator's
+  `worker_wait_timeout` (the stale heartbeat threshold when that is 0), the
+  coordinator fails the run, with `worker node "tokyo-gw" is offline and did
+  not take the run within 2m0s`, or `worker node "tokyo-gw" was removed
+  before it took the run` when the worker was removed, and the run releases
+  its queue slot. A worker that polls under the same node ID before then
+  still takes the run, and a coordinator that has just started waits that
+  long before it judges any worker gone.
 - A name that no longer names the recorded worker node, because the worker
   was forgotten or an inventory node, which wins a name from a worker, took
   it, fails the run the same way (`node "tokyo-gw": the run was started
@@ -324,6 +334,13 @@ step, runs a step with nodes again only on the nodes that did not succeed:
 - After the run's process died during the step, the retry does the same.
   A child run still recorded as running runs its unfinished steps again.
 
+If a process stops while holding a DAG's run lock, a start, retry, or
+status change that needs the lock can fail with
+`failed to acquire lock for dag-run` while the lock is fresh. Creating
+a child attempt needs the root DAG's lock and can fail with
+`failed to acquire lock for sub dag-run`. Once the lock is more than 30
+seconds old, a later operation can take it over and proceed.
+
 A step whose previous attempt recorded no nodes, such as one whose selector
 failed or one recorded before this version, matches its selector again, and
 so does a step whose records cannot be read or parsed, with a warning in the
@@ -416,8 +433,8 @@ A step with `nodes` fails before any node starts, with the error, when:
 
 - a reference in its selector resolves to anything but one label key or
   value;
-- its selector matches no nodes (`selector matched no nodes`), only disabled
-  nodes, or more than 1,000;
+- its selector matches no nodes (`selector matched no nodes: <selector>`),
+  only disabled nodes, or more than 1,000;
 - it is retried, and each of its recorded nodes has left the inventory or is
   disabled, with none that keeps a result;
 - the inventory cannot be read;
@@ -446,8 +463,9 @@ worker node whose worker is offline (`worker node "tokyo-gw" is offline`).
 
 ## Examples
 
-This DAG validates. Until a child run reaches its node, both of its node
-steps fail on each node before any command runs, as [Status](#status) says.
+`rollout` starts `deploy-one` once for each node that matches
+`web,env=prod`, one node at a time, and each child run is bound to its
+node. `clean` runs its command on each of those nodes.
 
 ```yaml
 steps:

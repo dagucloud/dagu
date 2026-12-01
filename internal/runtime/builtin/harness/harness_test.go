@@ -126,27 +126,27 @@ func TestNormalizeOpenCodeMessages(t *testing.T) {
 		},
 	}}
 
-	chat, events, usage, models := normalizeOpenCodeMessages(messages)
+	got := normalizeOpenCodeMessages(messages)
 
-	require.Len(t, chat, 2)
-	assert.Equal(t, ir.LLMRoleAssistant, chat[0].Role)
-	assert.Equal(t, "Done\nAll tests passed", chat[0].Content)
-	require.Len(t, chat[0].ToolCalls, 1)
-	assert.Equal(t, "bash", chat[0].ToolCalls[0].Function.Name)
-	assert.Contains(t, chat[0].ToolCalls[0].Function.Arguments, "go test ./...")
-	require.NotNil(t, chat[0].Metadata)
-	assert.Equal(t, 23, chat[0].Metadata.TotalTokens)
-	require.NotNil(t, chat[1].Metadata)
-	assert.Equal(t, 5, chat[1].Metadata.TotalTokens)
-	require.Len(t, events, 6)
-	assert.NotEqual(t, events[0].ID, events[1].ID)
-	assert.Equal(t, int64(28), usage.TotalTokens)
-	assert.Equal(t, 0.30, usage.Cost)
-	require.Len(t, models, 1)
+	require.Len(t, got.chat, 2)
+	assert.Equal(t, ir.LLMRoleAssistant, got.chat[0].Role)
+	assert.Equal(t, "Done\nAll tests passed", got.chat[0].Content)
+	require.Len(t, got.chat[0].ToolCalls, 1)
+	assert.Equal(t, "bash", got.chat[0].ToolCalls[0].Function.Name)
+	assert.Contains(t, got.chat[0].ToolCalls[0].Function.Arguments, "go test ./...")
+	require.NotNil(t, got.chat[0].Metadata)
+	assert.Equal(t, 23, got.chat[0].Metadata.TotalTokens)
+	require.NotNil(t, got.chat[1].Metadata)
+	assert.Equal(t, 5, got.chat[1].Metadata.TotalTokens)
+	require.Len(t, got.events, 6)
+	assert.NotEqual(t, got.events[0].ID, got.events[1].ID)
+	assert.Equal(t, int64(28), got.usage.TotalTokens)
+	assert.Equal(t, 0.30, got.usage.Cost)
+	require.Len(t, got.models, 1)
 	assert.Equal(t, ir.ModelUsage{
 		Provider: "openai", Model: "gpt-5", Calls: 2, InputTokens: 14, OutputTokens: 11, ReasoningTokens: 3,
 		Cost: 0.30, CostReportedCalls: 2,
-	}, models[0])
+	}, got.models[0])
 }
 
 // A step's model usage from an OpenCode session names the model of each
@@ -155,13 +155,13 @@ func TestNormalizeOpenCodeMessages(t *testing.T) {
 func TestOpenCodeModelUsageCountsCache(t *testing.T) {
 	t.Parallel()
 
-	_, _, _, models := normalizeOpenCodeMessages([]openCodeMessage{{
+	models := normalizeOpenCodeMessages([]openCodeMessage{{
 		Info:  json.RawMessage(`{"role":"assistant","id":"message-1","providerID":"anthropic","modelID":"claude-sonnet-4-6"}`),
 		Parts: []json.RawMessage{json.RawMessage(`{"type":"step-finish","tokens":{"input":5,"output":20,"reasoning":4,"cache":{"read":300,"write":40}}}`)},
 	}, {
 		Info:  json.RawMessage(`{"role":"user","id":"message-2"}`),
 		Parts: []json.RawMessage{json.RawMessage(`{"type":"text","text":"more"}`)},
-	}})
+	}}).models
 	assert.Equal(t, []ir.ModelUsage{{
 		Provider: "anthropic", Model: "claude-sonnet-4-6", Calls: 1,
 		InputTokens: 345, CachedInputTokens: 300, CacheWriteTokens: 40, OutputTokens: 20, ReasoningTokens: 4,
@@ -1320,7 +1320,7 @@ func TestManagedOpenCodeSessionPermissionRepliesOnce(t *testing.T) {
 	}}}}
 	client := &openCodeClient{host: opencodehost.Config{URL: server.URL, Password: "secret"}, http: server.Client()}
 
-	resumed, err := exec.applyManagedInteractionResponses(t.Context(), client, "session-1")
+	resumed, err := exec.applyManagedInteractionResponses(t.Context(), client)
 
 	require.NoError(t, err)
 	assert.True(t, resumed)
@@ -2512,8 +2512,8 @@ func TestBuildHarnessContainerRunConfig_AcceptsResourceLimits(t *testing.T) {
 	applied := dockerexec.ApplyResourceLimitsToConfig(cfg, limits)
 	require.True(t, applied, "image-mode harness config must accept resource limits")
 	require.NotNil(t, cfg.Host)
-	assert.Equal(t, int64(500)*1_000_000, cfg.Host.Resources.NanoCPUs)
-	assert.Equal(t, int64(1024*1024*1024), cfg.Host.Resources.Memory)
+	assert.Equal(t, int64(500)*1_000_000, cfg.Host.NanoCPUs)
+	assert.Equal(t, int64(1024*1024*1024), cfg.Host.Memory)
 }
 
 func TestMergedContainerEnv(t *testing.T) {
@@ -2780,8 +2780,6 @@ func newHarnessTestContextWith(t *testing.T, dag *ir.DAG, step ir.Step, opts []r
 	return runtime.WithEnv(ctx, runtime.NewEnv(ctx, step))
 }
 
-const subagentReply = `[{"info":{"id":"msg-1","role":"user"},"parts":[]},{"info":{"id":"msg-2","role":"assistant","parentID":"msg-1","finish":"stop","time":{"completed":1}},"parts":[{"type":"text","text":"done"}]}]`
-
 const subagentReplyV2 = `[{"id":"msg-1","type":"user","text":"p","time":{"created":1}},{"id":"msg-2","type":"assistant","time":{"created":2,"completed":3},"content":[{"type":"text","text":"done"}],"finish":"stop"},{"id":"msg-3","type":"idle","outcome":"succeeded","time":{"created":4}}]`
 
 func subagentHost(t *testing.T, configure func(*managedTestHost)) *managedTestHost {
@@ -2820,17 +2818,21 @@ func TestOpenCodeFamilySelectsByParent(t *testing.T) {
 	assert.True(t, other.idle(), "an unrelated session's family ignores the other active sessions")
 }
 
+// The subagent stays busy for status polls past the second in which an idle
+// root still counts as starting, so a step that overlooked the subagent would
+// succeed while it runs.
 func TestManagedOpenCodeSuccessWaitsForSubagent(t *testing.T) {
 	t.Parallel()
 
 	host := subagentHost(t, func(h *managedTestHost) { h.busy["session-child"] = true })
 	exec := resumedSubagentExecutor(t)
+	exec.reconcileInterval = 20 * time.Millisecond
+	busyPolls := int(time.Second/exec.reconcileInterval) + 5
 	var childDone atomic.Bool
 	go func() {
-		for host.count("GET /session/status") < 1 {
-			time.Sleep(20 * time.Millisecond)
+		for host.count("GET /session/status") < busyPolls {
+			time.Sleep(10 * time.Millisecond)
 		}
-		time.Sleep(300 * time.Millisecond)
 		childDone.Store(true)
 		host.setBusy("session-child", false)
 	}()
@@ -2922,6 +2924,8 @@ func TestManagedOpenCodeLeftoverJob(t *testing.T) {
 			host := subagentHost(t, func(h *managedTestHost) { h.shellJob = "sh_1" })
 			exec := resumedSubagentExecutor(t)
 			exec.agentSession.SessionOwned = owned
+			exec.reconcileInterval = 20 * time.Millisecond
+			exec.jobGracePeriod = 100 * time.Millisecond
 
 			stdout, err := exec.runManagedOpenCode(runtime.WithEnv(t.Context(), runtime.Env{}), providerConfig{flags: map[string]any{}}, host.config)
 

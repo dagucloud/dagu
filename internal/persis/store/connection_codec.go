@@ -32,6 +32,8 @@ type appRecord struct {
 	Agent           bool                  `json:"agent,omitempty"`
 	Tenant          string                `json:"tenant,omitempty"`
 	Endpoints       *endpointsRecord      `json:"endpoints,omitempty"`
+	DisablePKCE     bool                  `json:"pkce_disabled,omitempty"`
+	TokenAuth       connection.TokenAuth  `json:"token_auth,omitempty"`
 	Status          connection.AppStatus  `json:"status"`
 	StatusReason    string                `json:"status_reason,omitempty"`
 	CreatedAt       time.Time             `json:"created_at"`
@@ -43,6 +45,9 @@ type endpointsRecord struct {
 	Token     string `json:"token,omitempty"`
 	Revoke    string `json:"revoke,omitempty"`
 	Device    string `json:"device,omitempty"`
+	Issuer    string `json:"issuer,omitempty"`
+	// IssuerInResponse is set only for an issuer that RFC 9207 binds.
+	IssuerInResponse bool `json:"issuer_in_response,omitempty"`
 }
 
 type connectionRecord struct {
@@ -152,13 +157,18 @@ func (c connectionCodec) appToRecord(app *connection.App) (*appRecord, error) {
 		ClientType:      app.ClientType,
 		Agent:           app.Agent,
 		Tenant:          app.Tenant,
+		DisablePKCE:     app.DisablePKCE,
+		TokenAuth:       app.TokenAuth,
 		Status:          app.Status,
 		StatusReason:    app.StatusReason,
 		CreatedAt:       app.CreatedAt,
 		UpdatedAt:       app.UpdatedAt,
 	}
 	if e := app.Endpoints; e != nil {
-		rec.Endpoints = &endpointsRecord{Authorize: e.Authorize, Token: e.Token, Revoke: e.Revoke, Device: e.Device}
+		rec.Endpoints = &endpointsRecord{
+			Authorize: e.Authorize, Token: e.Token, Revoke: e.Revoke, Device: e.Device,
+			Issuer: e.Issuer, IssuerInResponse: e.IssuerInResponse,
+		}
 	}
 	return rec, nil
 }
@@ -178,13 +188,18 @@ func (c connectionCodec) appFromRecord(rec *appRecord) (*connection.App, error) 
 		ClientType:   rec.ClientType,
 		Agent:        rec.Agent,
 		Tenant:       rec.Tenant,
+		DisablePKCE:  rec.DisablePKCE,
+		TokenAuth:    rec.TokenAuth,
 		Status:       rec.Status,
 		StatusReason: rec.StatusReason,
 		CreatedAt:    rec.CreatedAt,
 		UpdatedAt:    rec.UpdatedAt,
 	}
 	if e := rec.Endpoints; e != nil {
-		app.Endpoints = &connection.Endpoints{Authorize: e.Authorize, Token: e.Token, Revoke: e.Revoke, Device: e.Device}
+		app.Endpoints = &connection.Endpoints{
+			Authorize: e.Authorize, Token: e.Token, Revoke: e.Revoke, Device: e.Device,
+			Issuer: e.Issuer, IssuerInResponse: e.IssuerInResponse,
+		}
 	}
 	return app, nil
 }

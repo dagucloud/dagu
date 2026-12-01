@@ -4,10 +4,8 @@
 package spec032_agent_test
 
 import (
-	"os"
 	"path/filepath"
 	"strconv"
-	"strings"
 	"testing"
 	"time"
 
@@ -148,7 +146,7 @@ func TestAgentAskUserSuspendsAndResumes(t *testing.T) {
 	start := dagu.RunWithEnv(env, "start", "--run-id="+runID, "runtime_ask_user.yaml")
 	start.ExpectExitCode(0)
 
-	waitingStatus := waitForAgentStatus(t, dagu, env, runID, "runtime_ask_user.yaml", "Waiting")
+	waitingStatus := dagu.WaitForStatus(env, runID, "runtime_ask_user.yaml", "Waiting")
 	require.Contains(t, waitingStatus.Stdout(), "ask_user")
 	require.Contains(t, waitingStatus.Stdout(), "Proceed with the work?")
 
@@ -156,44 +154,6 @@ func TestAgentAskUserSuspendsAndResumes(t *testing.T) {
 		"--run-id="+runID, "--step=ask_user", "--input=answer=yes", "spec032_runtime_ask_user")
 	complete.ExpectExitCode(0)
 
-	waitForAgentStatus(t, dagu, env, runID, "runtime_ask_user.yaml", "Succeeded")
-	waitForAgentFileContent(t, dagu.ProjectPath("work.out"), "run\n")
-}
-
-func waitForAgentStatus(
-	t *testing.T,
-	dagu *harness.Runner,
-	env []string,
-	runID, file, status string,
-) *harness.Result {
-	t.Helper()
-
-	deadline := time.Now().Add(harness.WaitTimeout(t))
-	var result *harness.Result
-	for time.Now().Before(deadline) {
-		result = dagu.RunWithEnv(env, "status", "--run-id="+runID, file)
-		if result.ExitCode() == 0 && strings.Contains(result.Stdout(), status) {
-			return result
-		}
-		time.Sleep(50 * time.Millisecond)
-	}
-	if result == nil {
-		t.Fatal("status command was not run")
-	}
-	t.Fatalf("DAG-run %s did not reach %s\nstdout:\n%s\nstderr:\n%s", runID, status, result.Stdout(), result.Stderr())
-	return nil
-}
-
-func waitForAgentFileContent(t *testing.T, path, expected string) {
-	t.Helper()
-
-	deadline := time.Now().Add(harness.WaitTimeout(t))
-	for time.Now().Before(deadline) {
-		actual, err := os.ReadFile(path) // #nosec G304 -- the caller supplies a test-project path.
-		if err == nil && string(actual) == expected {
-			return
-		}
-		time.Sleep(50 * time.Millisecond)
-	}
-	t.Fatalf("file %s never reached content %q", path, expected)
+	dagu.WaitForStatus(env, runID, "runtime_ask_user.yaml", "Succeeded")
+	harness.WaitForFileContent(t, dagu.ProjectPath("work.out"), "run\n")
 }

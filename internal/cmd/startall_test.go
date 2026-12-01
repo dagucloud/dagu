@@ -6,6 +6,7 @@ package cmd_test
 import (
 	"crypto/x509"
 	"fmt"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -16,7 +17,11 @@ import (
 )
 
 func TestStartAllCommand(t *testing.T) {
+	t.Parallel()
+
 	t.Run("StartAll", func(t *testing.T) {
+		t.Parallel()
+
 		th := test.SetupCommand(t, test.WithCoordinatorEnabled())
 		cancelWhenLogContains(t, th, "Scheduler initialization", "Coordinator initialization")
 		th.RunCommand(t, cmd.StartAll(), test.CmdTest{
@@ -31,12 +36,16 @@ func TestStartAllCommand(t *testing.T) {
 
 	})
 	t.Run("StartAllWithConfig", func(t *testing.T) {
+		t.Parallel()
+
 		th := test.SetupCommand(t)
 		cancelWhenLogContains(t, th, "Scheduler initialization", "Coordinator initialization")
 		th.RunCommand(t, cmd.StartAll(), test.CmdTest{
 			Args: []string{
 				"start-all",
 				"--config", test.TestdataPath(t, "cli/config_startall.yaml"),
+				// The test's home keeps the scheduler lock apart from other tests.
+				"--dagu-home", filepath.Dir(th.Config.Paths.DataDir),
 				fmt.Sprintf("--coordinator.port=%s", findPort(t)),
 			},
 			ExpectedOut: []string{"54322", "dagu_test", "Coordinator initialization"},
@@ -44,6 +53,8 @@ func TestStartAllCommand(t *testing.T) {
 	})
 	// The scheduler and the server share one process, which warns once.
 	t.Run("WarnTestNamedDAG", func(t *testing.T) {
+		t.Parallel()
+
 		th := test.SetupCommand(t)
 		th.CreateDAGFile(t, "smoke.test.yaml", testNamedDAG)
 		cancelWhenLogContains(t, th, "Scheduler started", "Server is starting")
@@ -56,6 +67,8 @@ func TestStartAllCommand(t *testing.T) {
 	// refuses when the certificate lacks client authentication. It warns and
 	// still starts, since local runs do not dial.
 	t.Run("WarnServerOnlyCertificate", func(t *testing.T) {
+		t.Parallel()
+
 		th := test.SetupCommand(t, test.WithCoordinatorEnabled())
 		certFile, keyFile := peercert.Write(t, t.TempDir(), peercert.Options{
 			Name:        "server",
@@ -78,6 +91,8 @@ func TestStartAllCommand(t *testing.T) {
 		})
 	})
 	t.Run("WebPortInUse", func(t *testing.T) {
+		t.Parallel()
+
 		th := test.SetupCommand(t)
 		_, port := test.ReserveServerListener(t)
 		err := commandError(t, th, cmd.StartAll(), "start-all", "--host=127.0.0.1", "--port="+port)
@@ -85,6 +100,8 @@ func TestStartAllCommand(t *testing.T) {
 		require.ErrorContains(t, err, "DAGU_PORT")
 	})
 	t.Run("CoordinatorPortInUse", func(t *testing.T) {
+		t.Parallel()
+
 		th := test.SetupCommand(t, test.WithCoordinatorEnabled())
 		_, coordinatorPort := test.ReserveServerListener(t)
 		err := commandError(t, th, cmd.StartAll(),
@@ -99,5 +116,7 @@ func TestStartAllCommand(t *testing.T) {
 }
 
 func TestStartAllSecondInterruptTerminatesBlockedCleanup(t *testing.T) {
+	t.Parallel()
+
 	assertSecondInterruptTerminatesBlockedCleanup(t, "start-all", "All services stopped gracefully")
 }

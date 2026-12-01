@@ -21,6 +21,8 @@ import (
 // TestAttempt_WriteAfterWriteError checks that one failed write does not fail
 // the writes after it, nor the compaction on close.
 func TestAttempt_WriteAfterWriteError(t *testing.T) {
+	t.Parallel()
+
 	ctx := context.Background()
 	// failNextWrite puts a read-only descriptor of the same file in place of
 	// the writer's, so the next write fails while the handle still names the

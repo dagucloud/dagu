@@ -140,20 +140,20 @@ func decodeFile(path string, data []byte) (fileSpec, []Finding) {
 	var root yaml.Node
 	dec := yaml.NewDecoder(bytes.NewReader(data))
 	if err := dec.Decode(&root); err != nil && !errors.Is(err, io.EOF) {
-		return fileSpec{}, []Finding{{Message: "not valid YAML: " + err.Error()}}
+		return fileSpec{}, []Finding{{Message: "The test file is not valid YAML: " + err.Error()}}
 	}
 	if err := checkAliases(&root); err != nil {
-		return fileSpec{}, []Finding{{Message: "not valid YAML: " + err.Error()}}
+		return fileSpec{}, []Finding{{Message: "The test file is not valid YAML: " + err.Error()}}
 	}
 	if readsAsDAG(&root) {
-		return fileSpec{}, []Finding{{Message: spec.TestNamedDAGHint(path)}}
+		return fileSpec{}, []Finding{{Message: "The file " + spec.TestNamedDAGHint(path) + "."}}
 	}
 	var next yaml.Node
 	if err := dec.Decode(&next); !errors.Is(err, io.EOF) {
-		return fileSpec{}, []Finding{{Message: "holds more than one YAML document"}}
+		return fileSpec{}, []Finding{{Message: "The test file holds more than one YAML document."}}
 	}
 	if len(root.Content) == 0 || resolve(root.Content[0]).Kind != yaml.MappingNode {
-		return fileSpec{}, []Finding{{Message: "the top level must be a map"}}
+		return fileSpec{}, []Finding{{Message: "The top level of the test file must be a map."}}
 	}
 	top := resolve(root.Content[0])
 
@@ -225,8 +225,14 @@ func (d *decoder) fail(path, format string, args ...any) {
 	d.errs = append(d.errs, Finding{Source: path, Message: fmt.Sprintf(format, args...)})
 }
 
+// failField adds the error of the field at path, a sentence that says what
+// is wrong with it.
+func (d *decoder) failField(path, predicate string, args ...any) {
+	d.fail(path, "Field %s %s.", path, fmt.Sprintf(predicate, args...))
+}
+
 func (d *decoder) unknown(f field) {
-	d.fail(f.path, "is not a field of a test file")
+	d.fail(f.path, "Unknown field %s.", f.path)
 }
 
 func (d *decoder) file(n *yaml.Node) fileSpec {
@@ -257,7 +263,7 @@ func (d *decoder) file(n *yaml.Node) fileSpec {
 		}
 	}
 	if !hasCases {
-		d.fail("cases", "is required")
+		d.failField("cases", "is required")
 	}
 	return f
 }
@@ -267,7 +273,7 @@ func (d *decoder) cases(n *yaml.Node, path string) []caseSpec {
 	names := make(map[string]bool)
 	items := d.items(n, path)
 	if resolve(n).Kind == yaml.SequenceNode && len(items) == 0 {
-		d.fail(path, "must list at least one case")
+		d.failField(path, "must list at least one case")
 	}
 	for i, item := range items {
 		itemPath := indexPath(path, i)
@@ -277,9 +283,9 @@ func (d *decoder) cases(n *yaml.Node, path string) []caseSpec {
 		c := d.caseSpec(item, itemPath)
 		switch {
 		case c.name == "":
-			d.fail(itemPath+".name", "is required and must not be empty")
+			d.failField(itemPath+".name", "is required and must not be empty")
 		case names[c.name]:
-			d.fail(itemPath+".name", "%q names another case of the file", c.name)
+			d.failField(itemPath+".name", "repeats the case name %q", c.name)
 		}
 		names[c.name] = true
 		cases = append(cases, c)
@@ -319,7 +325,7 @@ func (d *decoder) caseSpec(n *yaml.Node, path string) caseSpec {
 		}
 	}
 	if !hasExpect {
-		d.fail(join(path, "expect"), "is required")
+		d.failField(join(path, "expect"), "is required")
 	}
 	return c
 }
@@ -413,7 +419,7 @@ func (d *decoder) review(n *yaml.Node, path string) *reviewSpec {
 		}
 	}
 	if !hasDecision {
-		d.fail(join(path, "decision"), "is required")
+		d.failField(join(path, "decision"), "is required")
 	}
 	return r
 }
@@ -452,7 +458,7 @@ func (d *decoder) stepExpect(f field) stepExpectSpec {
 		return s
 	}
 	if kind != yaml.MappingNode {
-		d.fail(f.path, "must be a status token or a map")
+		d.failField(f.path, "must be a status token or a map")
 		return s
 	}
 	fields := d.fields(f.value, f.path)
@@ -554,7 +560,7 @@ type field struct {
 // checks it first when it would also report a missing field.
 func (d *decoder) isMap(n *yaml.Node, path string) bool {
 	if resolve(n).Kind != yaml.MappingNode {
-		d.fail(path, "must be a map")
+		d.failField(path, "must be a map")
 		return false
 	}
 	return true
@@ -574,7 +580,7 @@ func (d *decoder) fields(n *yaml.Node, path string) []field {
 		key, value := resolve(n.Content[i]), n.Content[i+1]
 		if key.ShortTag() == "!!merge" {
 			if hasMerge {
-				d.fail(join(path, key.Value), "appears more than once; merge a list of maps instead")
+				d.failField(join(path, key.Value), "appears more than once; merge a list of maps instead")
 				continue
 			}
 			hasMerge = true
@@ -595,7 +601,7 @@ func (d *decoder) fields(n *yaml.Node, path string) []field {
 		case out[j].merged:
 			out[j] = f
 		default:
-			d.fail(f.path, "appears more than once")
+			d.failField(f.path, "appears more than once")
 		}
 	}
 	return out
@@ -622,7 +628,7 @@ func (d *decoder) merged(n *yaml.Node, path string) []field {
 func (d *decoder) items(n *yaml.Node, path string) []*yaml.Node {
 	n = resolve(n)
 	if n.Kind != yaml.SequenceNode {
-		d.fail(path, "must be a list")
+		d.failField(path, "must be a list")
 		return nil
 	}
 	return n.Content
@@ -634,7 +640,7 @@ func (d *decoder) entries(n *yaml.Node, path string) []entry {
 	for _, fd := range d.fields(n, path) {
 		value := resolve(fd.value)
 		if value.Kind != yaml.ScalarNode {
-			d.fail(fd.path, "must be a scalar")
+			d.failField(fd.path, "must be a scalar")
 			continue
 		}
 		if d.tagged(value, fd.path) {
@@ -661,7 +667,7 @@ func (d *decoder) optStr(n *yaml.Node, path string) *string {
 func (d *decoder) str(n *yaml.Node, path string) string {
 	n = resolve(n)
 	if n.Kind != yaml.ScalarNode || n.ShortTag() != "!!str" && n.ShortTag() != "!!timestamp" {
-		d.fail(path, "must be a string")
+		d.failField(path, "must be a string")
 		return ""
 	}
 	d.tagged(n, path)
@@ -673,7 +679,7 @@ func (d *decoder) str(n *yaml.Node, path string) string {
 func (d *decoder) tagged(n *yaml.Node, path string) bool {
 	var v any
 	if err := n.Decode(&v); err != nil {
-		d.fail(path, "is not a valid %s", n.ShortTag())
+		d.failField(path, "is not a valid %s", n.ShortTag())
 		return false
 	}
 	return true
@@ -683,7 +689,7 @@ func (d *decoder) int(n *yaml.Node, path string) int {
 	var v int
 	n = resolve(n)
 	if n.Kind != yaml.ScalarNode || n.ShortTag() != "!!int" || n.Decode(&v) != nil {
-		d.fail(path, "must be an integer")
+		d.failField(path, "must be an integer")
 	}
 	return v
 }
@@ -714,7 +720,7 @@ func (d *decoder) value(n *yaml.Node, path string) any {
 	}
 	var v any
 	if err := n.Decode(&v); err != nil {
-		d.fail(path, "%v", err)
+		d.failField(path, "does not decode: %v", err)
 	}
 	return v
 }

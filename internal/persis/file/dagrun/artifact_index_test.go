@@ -93,6 +93,8 @@ func (f artifactIndexFixture) writeTo(
 }
 
 func TestArtifactIndexWrite(t *testing.T) {
+	t.Parallel()
+
 	t.Run("RecordsFinishedRun", func(t *testing.T) {
 		f := newArtifactIndexFixture(t)
 		dir := f.runDir(t, f.artifactRoot, "run-1", true)
@@ -234,6 +236,8 @@ func TestArtifactIndexWrite(t *testing.T) {
 // root, and listing them on their own would name a root the viewer may not
 // see.
 func TestArtifactIndexSkipsChildRuns(t *testing.T) {
+	t.Parallel()
+
 	t.Run("ChildIsNotIndexed", func(t *testing.T) {
 		f := newArtifactIndexFixture(t)
 		f.root = ir.NewDAGRunRef("parent-dag", "parent-run")
@@ -266,6 +270,8 @@ func TestArtifactIndexSkipsChildRuns(t *testing.T) {
 }
 
 func TestArtifactIndexRemoval(t *testing.T) {
+	t.Parallel()
+
 	t.Run("RemovesRecordAndEmptiedDateDirs", func(t *testing.T) {
 		f := newArtifactIndexFixture(t)
 		dir := f.runDir(t, f.artifactRoot, "run-1", true)

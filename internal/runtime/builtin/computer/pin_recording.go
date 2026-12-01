@@ -247,6 +247,9 @@ func pinAction(rec recordedAction) ([]pinnedStep, string) {
 		return nil, unpinnableHoldKey
 	case computeruse.KindMouseDown, computeruse.KindMouseUp:
 		return nil, unpinnableButton
+	case computeruse.KindScreenshot, computeruse.KindZoom, computeruse.KindCursorPosition:
+		// Reading the screen is never recorded.
+		return nil, unpinnableUnsupported
 	}
 	return nil, unpinnableUnsupported
 }

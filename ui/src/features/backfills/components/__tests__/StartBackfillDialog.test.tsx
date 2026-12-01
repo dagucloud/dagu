@@ -1,7 +1,13 @@
 // Copyright (C) 2026 Yota Hamada
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   BackfillOnFailure,
@@ -17,6 +23,9 @@ import {
   loadsRange,
   StartBackfillDialog,
 } from '../StartBackfillDialog';
+import { preloadStaticCatalogs } from '@/test/catalogs';
+
+preloadStaticCatalogs();
 
 type BackfillPlan = components['schemas']['BackfillPlan'];
 
@@ -74,10 +83,18 @@ const lastBody = () =>
 
 describe('StartBackfillDialog', () => {
   beforeEach(() => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
     post.mockReset();
     details.dag = undefined;
     auth.admin = true;
   });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  // The dialog asks for a plan 400 ms after the last change. A test moves the
+  // clock past that instead of waiting for it.
+  const replan = () => act(() => vi.advanceTimersByTimeAsync(400));
 
   // A missed span opens with its bounds as fire times, sent unchanged until
   // one is edited. An edited bound keeps the offset the span was recorded
@@ -105,6 +122,7 @@ describe('StartBackfillDialog', () => {
       '2026-11-01T09:00'
     );
     expect(screen.getByText('Times are in UTC+09:00.')).toBeInTheDocument();
+    await replan();
     await waitFor(() =>
       expect(lastBody()).toMatchObject({
         from: '2026-11-01T09:00:00+09:00',
@@ -115,6 +133,7 @@ describe('StartBackfillDialog', () => {
     fireEvent.change(screen.getByLabelText('Last fire time'), {
       target: { value: '2026-11-01T12:00' },
     });
+    await replan();
     await waitFor(() =>
       expect(lastBody()).toMatchObject({
         from: '2026-11-01T09:00:00+09:00',
@@ -140,6 +159,7 @@ describe('StartBackfillDialog', () => {
       from: '2026-10-01T00:00:00Z',
     });
 
+    await replan();
     expect(await screen.findByText('Runs 2 slots')).toBeInTheDocument();
     expect(
       screen.getByRole('radio', { name: /^Fill gaps\s*2$/ })
@@ -179,6 +199,7 @@ describe('StartBackfillDialog', () => {
     fireEvent.change(screen.getByLabelText('Profile'), {
       target: { value: 'night' },
     });
+    await replan();
     await waitFor(() =>
       expect(lastBody()).toMatchObject({ profile: 'night', dryRun: true })
     );
@@ -209,6 +230,7 @@ describe('StartBackfillDialog', () => {
     fireEvent.change(screen.getByLabelText('Profile'), {
       target: { value: 'prod' },
     });
+    await replan();
     await waitFor(() =>
       expect(lastBody()).toMatchObject({ profile: 'prod', dryRun: true })
     );
@@ -227,10 +249,12 @@ describe('StartBackfillDialog', () => {
     fireEvent.click(await screen.findByRole('button', { name: /^Options/ }));
     const region = screen.getByLabelText(/region/);
     expect(region).toHaveValue('us');
+    await replan();
     await waitFor(() => expect(lastBody()).toMatchObject({ dryRun: true }));
     expect(lastBody()).not.toHaveProperty('params');
 
     fireEvent.change(region, { target: { value: 'eu' } });
+    await replan();
     await waitFor(() =>
       expect(lastBody()).toMatchObject({
         params: '[{"region":"eu"}]',
@@ -256,6 +280,7 @@ describe('StartBackfillDialog', () => {
     fireEvent.change(screen.getByLabelText(/size/), {
       target: { value: 'large' },
     });
+    await replan();
     await waitFor(() =>
       expect(lastBody()).toMatchObject({ params: '[{"size":"large"}]' })
     );
@@ -292,6 +317,7 @@ describe('StartBackfillDialog', () => {
       from: '2026-10-01T00:00:00Z',
     });
 
+    await replan();
     fireEvent.click(
       await screen.findByRole('button', { name: 'Start 2 runs' })
     );
@@ -303,9 +329,11 @@ describe('StartBackfillDialog', () => {
     post.mockResolvedValue({ data: { plan: plan('r1', 5) } });
     renderDialog({ kind: 'range', from: '2026-10-01T00:00:00Z' });
 
+    await replan();
     fireEvent.click(
       await screen.findByRole('radio', { name: /Redo everything/ })
     );
+    await replan();
     const confirm = await screen.findByRole('checkbox', {
       name: 'Run 2 slots that succeeded again',
     });
@@ -334,9 +362,11 @@ describe('StartBackfillDialog', () => {
     );
     renderDialog({ kind: 'range', from: '2026-10-01T00:00:00Z' });
 
+    await replan();
     fireEvent.click(
       await screen.findByRole('radio', { name: /Redo everything/ })
     );
+    await replan();
     fireEvent.click(
       await screen.findByRole('checkbox', {
         name: 'Run 2 slots that succeeded again',
@@ -359,6 +389,7 @@ describe('StartBackfillDialog', () => {
       slots: ['2026-10-01T02:00:00Z', '2026-10-02T02:00:00Z'],
     });
 
+    await replan();
     expect(await screen.findByText('Runs 2 slots')).toBeInTheDocument();
     expect(screen.queryByRole('radio', { name: /Fill gaps/ })).toBeNull();
     expect(lastBody()).toMatchObject({
@@ -375,6 +406,7 @@ describe('StartBackfillDialog', () => {
         () => new Promise((resolve) => (answer = resolve))
       );
     renderDialog({ kind: 'range', from: '2026-10-01T00:00:00Z' });
+    await replan();
     await screen.findByText('Runs 2 slots');
 
     fireEvent.click(
@@ -382,6 +414,7 @@ describe('StartBackfillDialog', () => {
     );
     expect(screen.getByRole('button', { name: 'Start 2 runs' })).toBeDisabled();
 
+    await replan();
     await waitFor(() => expect(post).toHaveBeenCalledTimes(2));
     answer({ data: { plan: plan('r2', 3) } });
     await waitFor(() =>
@@ -422,6 +455,7 @@ describe('StartBackfillDialog', () => {
         </UserPreferencesProvider>
       );
 
+      await replan();
       expect(await screen.findByText(/^Rien à exécuter/)).toBeInTheDocument();
       expect(
         screen.getByRole('button', { name: 'Démarrer les exécutions (0)' })

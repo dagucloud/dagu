@@ -175,7 +175,7 @@ order, comparing bytes.
 
 It prints one line per inventory, in import order, created ones first:
 `created <name>` or `replaced <name>`, or with `--dry-run`, `would create
-<name>` or `would replace <name>`.
+<name>` or `would replace <name>`. The names start in one aligned column.
 
 ### Export
 

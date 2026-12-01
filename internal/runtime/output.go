@@ -287,6 +287,10 @@ func (oc *OutputCoordinator) flushWritersWithMode(ifDue bool) error {
 			if err := v.Flush(); err != nil {
 				lastErr = err
 			}
+		case *os.File:
+			if err := fileutil.Sync(v); err != nil {
+				lastErr = err
+			}
 		case interface{ Sync() error }:
 			if err := v.Sync(); err != nil {
 				lastErr = err
@@ -355,7 +359,7 @@ func (oc *OutputCoordinator) closeResources() error {
 		oc.StderrRedirectFile,
 	} {
 		if f != nil {
-			if err := syncRegularFile(f); err != nil {
+			if err := fileutil.Sync(f); err != nil {
 				lastErr = err
 			}
 			_ = f.Close()
@@ -368,15 +372,6 @@ func (oc *OutputCoordinator) closeResources() error {
 		}
 	}
 	return lastErr
-}
-
-// syncRegularFile syncs f when it is a regular file. A pipe, terminal or
-// device such as /dev/null has nothing to persist, and fsync on it fails.
-func syncRegularFile(f *os.File) error {
-	if info, err := f.Stat(); err == nil && !info.Mode().IsRegular() {
-		return nil
-	}
-	return f.Sync()
 }
 
 func (oc *OutputCoordinator) setupStdoutRedirect(ctx context.Context, data NodeData) error {
@@ -588,7 +583,7 @@ func (oc *OutputCoordinator) setupFile(ctx context.Context, stepName, filePath s
 		open = fileutil.OpenOrCreateFileForRandomWrite
 	} else if untrustedRun(ctx) {
 		open = func(path string) (*os.File, error) {
-			return OpenStepFile(ctx, path, os.O_CREATE|os.O_WRONLY|os.O_APPEND|os.O_SYNC, 0o600)
+			return OpenStepFile(ctx, path, os.O_CREATE|os.O_WRONLY|os.O_APPEND|fileutil.SyncWritesFlag(), 0o600)
 		}
 	}
 	file, err := open(absFilePath)

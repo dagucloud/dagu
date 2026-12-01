@@ -10,12 +10,7 @@ const DONE = ['succeeded', 'partially_succeeded'] as const;
 // the bottom switches between the graph, the Activity panel and the YAML.
 // The core flows work from it: pick a run, open the log of a step, read the
 // YAML and go back to the graph.
-test.describe('workspace on a phone', () => {
-  test.skip(
-    ({ viewport }) => (viewport?.width ?? 0) >= 768,
-    'phone layout only'
-  );
-
+test.describe('workspace on a phone', { tag: '@phone' }, () => {
   test('switches the views and reads a run from the views bar', async ({
     page,
     request,

@@ -4,15 +4,22 @@
 import type { APIRequestContext, Page } from '@playwright/test';
 import {
   listDAGRuns,
-  loadStack,
-  loginViaAPI,
   startDAG,
   uniqueName,
   waitForDAGAvailable,
   waitForRunStatus,
   writeLocalDAG,
 } from '../helpers/e2e';
-import { expect, signIn, test } from './fixtures';
+import {
+  adminToken,
+  createDAG as createWorkerDAG,
+  deleteDAG,
+  expect,
+  query,
+  runToEnd,
+  signIn,
+  test as base,
+} from './fixtures';
 
 // parity:chg-run-url-latest (the redirect to the latest run) and the run
 // header: facts as wide as their text, the whole run ID, no tooltip that
@@ -81,14 +88,27 @@ steps:
     run: sleep 60
 `;
 
-async function adminToken(request: APIRequestContext): Promise<string> {
-  const stack = await loadStack();
-  return loginViaAPI(
-    request,
-    stack.auth.adminUsername,
-    stack.auth.adminPassword
-  );
-}
+/** FINISHED with two runs, oldest first. */
+type FinishedDAG = { fileName: string; older: string; newest: string };
+
+const test = base.extend<
+  object,
+  {
+    /** The tests of a worker share it: they only read the runs. */
+    finishedDAG: FinishedDAG;
+  }
+>({
+  finishedDAG: [
+    async ({ workerAPI }, use) => {
+      const dag = await createWorkerDAG(workerAPI, FINISHED, 'e2e-ws-head');
+      const older = await runToEnd(workerAPI, dag);
+      const newest = await runToEnd(workerAPI, dag);
+      await use({ fileName: dag.fileName, older, newest });
+      await deleteDAG(workerAPI, dag.fileName);
+    },
+    { scope: 'worker', timeout: 120_000 },
+  ],
+});
 
 function headers(token: string): Record<string, string> {
   return { Authorization: `Bearer ${token}` };
@@ -105,10 +125,6 @@ async function createDAG(
   created.push(fileName);
   await waitForDAGAvailable(request, token, fileName);
   return { dagName, fileName };
-}
-
-function query(page: Page, key: string): string | null {
-  return new URL(page.url()).searchParams.get(key);
 }
 
 async function openWorkflow(
@@ -222,12 +238,7 @@ async function factBoxes(page: Page): Promise<FactBox[]> {
   );
 }
 
-test.describe('workspace run header', () => {
-  test.skip(
-    ({ viewport }) => (viewport?.width ?? 0) < 1152,
-    'desktop layout only'
-  );
-
+test.describe('workspace run header', { tag: '@desktop' }, () => {
   const created: string[] = [];
   const stopped: Array<{ dagName: string; runId: string }> = [];
 
@@ -259,21 +270,11 @@ test.describe('workspace run header', () => {
   // parity:chg-run-url-latest
   test('names the latest run in the URL and keeps the dock closed', async ({
     page,
-    request,
+    finishedDAG,
     gotoWorkspace,
   }) => {
     test.setTimeout(120_000);
-    const token = await adminToken(request);
-    const { dagName, fileName } = await createDAG(
-      request,
-      token,
-      created,
-      FINISHED
-    );
-    const older = await startDAG(request, token, fileName);
-    await waitForRunStatus(request, token, dagName, older, ['succeeded']);
-    const newest = await startDAG(request, token, fileName);
-    await waitForRunStatus(request, token, dagName, newest, ['succeeded']);
+    const { fileName, older, newest } = finishedDAG;
 
     await page.setViewportSize({ width: 1920, height: 900 });
     await openWorkflow(page, gotoWorkspace, fileName);
@@ -319,19 +320,11 @@ test.describe('workspace run header', () => {
 
   test('keeps the facts as wide as their text, with the whole ID and no repeating tooltip', async ({
     page,
-    request,
+    finishedDAG,
     gotoWorkspace,
   }) => {
     test.setTimeout(150_000);
-    const token = await adminToken(request);
-    const { dagName, fileName } = await createDAG(
-      request,
-      token,
-      created,
-      FINISHED
-    );
-    const runId = await startDAG(request, token, fileName);
-    await waitForRunStatus(request, token, dagName, runId, ['succeeded']);
+    const { fileName, newest: runId } = finishedDAG;
 
     await page.setViewportSize({ width: 1920, height: 900 });
     await openWorkflow(page, gotoWorkspace, fileName);
@@ -374,12 +367,14 @@ test.describe('workspace run header', () => {
         await expect(id).not.toHaveAttribute('title', /.+/);
 
         // The status icon says only what the row leaves out: nothing at a bar
-        // that shows every fact, the trigger below 1280px. Never the ID.
+        // that shows every fact, the trigger below 1280px. Never the ID. With
+        // nothing to say, the icon is no tooltip trigger (one has data-state),
+        // so a hover opens nothing.
         const identity = page.getByTestId('ww-run-chip-identity');
         await identity.hover();
-        await page.waitForTimeout(700);
         const tooltip = page.getByRole('tooltip');
-        if (expected.includes('Trigger')) {
+        if ((expected as readonly string[]).includes('Trigger')) {
+          await expect(identity).not.toHaveAttribute('data-state');
           await expect(tooltip).toHaveCount(0);
         } else {
           await expect(tooltip).toContainText('Manual');

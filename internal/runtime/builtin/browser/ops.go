@@ -673,7 +673,7 @@ func (r *run) keepFormSnapshot(ctx context.Context, index int) (string, error) {
 	}
 	name := fmt.Sprintf("commit-%d.txt", index)
 	text := r.masker.MaskString(snap.URL + "\n" + snap.Title + "\n\n" + snap.Tree)
-	if err := os.MkdirAll(r.artifacts.Dir(), 0o755); err != nil {
+	if err := os.MkdirAll(r.artifacts.Dir(), 0o755); err != nil { //nolint:gosec // a directory for the step's output keeps the usual mode
 		return "", err
 	}
 	if err := os.WriteFile(filepath.Join(r.artifacts.Dir(), name), []byte(text), 0o644); err != nil { //nolint:gosec // run artifacts are readable like the rest
@@ -757,7 +757,7 @@ func (r *run) keepWriteGateReport(stoppedAt *int, write *writegate.Event) {
 	}
 	data, err := encodeReport(report)
 	if err == nil {
-		err = os.MkdirAll(r.artifacts.Dir(), 0o755)
+		err = os.MkdirAll(r.artifacts.Dir(), 0o755) //nolint:gosec // a directory for the step's output keeps the usual mode
 	}
 	if err == nil {
 		err = os.WriteFile(filepath.Join(r.artifacts.Dir(), writeGateFile), data, 0o644) //nolint:gosec // run artifacts are readable like the rest
@@ -1117,10 +1117,7 @@ func (r *run) finish(ctx context.Context, summary string, files []string) error 
 	r.exec.setOutputs(r.outputs)
 	encoder := json.NewEncoder(r.exec.stdout)
 	encoder.SetEscapeHTML(false)
-	if err := encoder.Encode(r.outputs); err != nil {
-		return err
-	}
-	return nil
+	return encoder.Encode(r.outputs)
 }
 
 // fail captures the failure, closes the browser, and returns the masked

@@ -19,6 +19,8 @@ import (
 )
 
 func TestCronLoopWakeGap(t *testing.T) {
+	t.Parallel()
+
 	for _, mode := range []string{"catchup", "disabled", "queues-disabled"} {
 		t.Run(mode, func(t *testing.T) {
 			base := time.Date(2026, 1, 2, 12, 0, 0, 0, time.UTC)
@@ -71,6 +73,8 @@ func TestCronLoopWakeGap(t *testing.T) {
 }
 
 func TestCronLoopBackwardClock(t *testing.T) {
+	t.Parallel()
+
 	base := time.Date(2026, 1, 2, 12, 0, 0, 0, time.UTC)
 	planner, _ := newTestTickPlanner(&mockStateStore{state: newMockState(base)})
 	planner.cfg.Clock = func() time.Time { return base }

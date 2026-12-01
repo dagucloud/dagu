@@ -49,6 +49,7 @@ func TestDAGRunChangesFollowsTheCaller(t *testing.T) {
 }
 
 func TestDAGRunChangesEndpoint(t *testing.T) {
+	t.Parallel()
 	server := test.SetupServer(t)
 	var changes api.DAGRunChanges
 	server.Client().Get("/api/v1/dag-run-changes").ExpectStatus(http.StatusOK).Send(t).Unmarshal(t, &changes)

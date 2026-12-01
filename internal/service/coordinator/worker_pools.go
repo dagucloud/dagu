@@ -30,9 +30,9 @@ import (
 // must be allowed by the pool, and each call of an attempt must come from the
 // pool that claimed it.
 
-// workerMethods lists the calls of a worker. The other calls need only a valid
+// poolWorkerMethods lists the calls of a worker. The other calls need only a valid
 // client certificate.
-var workerMethods = map[string]struct{}{
+var poolWorkerMethods = map[string]struct{}{
 	coordinatorv1.CoordinatorService_Poll_FullMethodName:                        {},
 	coordinatorv1.CoordinatorService_Heartbeat_FullMethodName:                   {},
 	coordinatorv1.CoordinatorService_AckTaskClaim_FullMethodName:                {},
@@ -50,7 +50,7 @@ var workerMethods = map[string]struct{}{
 
 // IsWorkerMethod reports whether the full gRPC method name is a call of a worker.
 func IsWorkerMethod(fullMethod string) bool {
-	_, ok := workerMethods[fullMethod]
+	_, ok := poolWorkerMethods[fullMethod]
 	return ok
 }
 

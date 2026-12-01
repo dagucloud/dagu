@@ -10,6 +10,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
+	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
 	"github.com/dagucloud/dagu/v2/internal/connection"
 	"github.com/dagucloud/dagu/v2/internal/connection/broker"
 	"github.com/dagucloud/dagu/v2/internal/ir"
@@ -18,6 +20,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/spec"
 	"github.com/dagucloud/dagu/v2/internal/workspace"
 	coordinatorv1 "github.com/dagucloud/dagu/v2/proto/coordinator/v1"
+	"google.golang.org/genproto/googleapis/rpc/errdetails"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 )
@@ -27,7 +30,14 @@ const (
 	// connectionField is the YAML key of every field that declares a
 	// connection.
 	connectionField = "connection"
+	// connectionErrorDomain is the domain of the error details that a
+	// connection token answer carries.
+	connectionErrorDomain = "dagu.connection"
 )
+
+// ConnectionNeedsAttentionReason is the error detail reason of a token
+// answer for a connection that needs reconnecting or whose app is invalid.
+const ConnectionNeedsAttentionReason = "CONNECTION_NEEDS_ATTENTION"
 
 // ConnectionTokenClient answers, for a run on a worker, the connections its
 // DAG declares.
@@ -72,6 +82,12 @@ func (cli *clientImpl) ResolveConnectionToken(ctx context.Context, owner service
 // worker holds declares, resolved in the DAG's workspace. The notification
 // connection, which belongs to no workspace, never resolves.
 func (h *Handler) ResolveConnectionToken(ctx context.Context, req *coordinatorv1.ResolveConnectionTokenRequest) (*coordinatorv1.ResolveConnectionTokenResponse, error) {
+	// Only the coordinator's switch counts for a run on a worker, so the
+	// refusal names the coordinator.
+	if !h.connectionsEnabled {
+		return nil, status.Errorf(codes.PermissionDenied,
+			"connection %q: connections are not enabled on the coordinator; set experimental_connections: true on it to use them", req.GetConnection())
+	}
 	if h.connectionStore == nil || h.connectionTokens == nil {
 		return nil, status.Error(codes.Unavailable, "connection store is not configured")
 	}
@@ -93,7 +109,7 @@ func (h *Handler) ResolveConnectionToken(ctx context.Context, req *coordinatorv1
 	key := connection.Key{Workspace: secretpkg.NormalizeWorkspace(ws), Name: ref.Name}
 
 	if req.GetCheckOnly() {
-		if err := connection.Admit(ctx, h.connectionStore, ws, ref.Name, ref.Servers); err != nil {
+		if err := connection.Admit(ctx, h.connectionStore, ws, ref.Name, ref.Servers, ref.Origins); err != nil {
 			return nil, connectionRPCError(err, codes.InvalidArgument)
 		}
 	}
@@ -118,7 +134,21 @@ func (h *Handler) ResolveConnectionToken(ctx context.Context, req *coordinatorv1
 		return nil, connectionRPCError(err, codes.Internal)
 	}
 	resp.ExpiresInSeconds = expiresInSeconds(expiresIn)
+	// Only a token answer reads the account, so admission reads no token
+	// state (Spec 107 §Admission Checks).
+	resp.Binding.Account = h.connectionAccount(ctx, conn)
 	return resp, nil
+}
+
+// connectionAccount returns the account that conn acts as. A token state
+// that cannot be read leaves it empty, since the account is only shown.
+func (h *Handler) connectionAccount(ctx context.Context, conn *connection.Connection) string {
+	state, err := h.connectionStore.TokenState(ctx, conn)
+	if err != nil {
+		logger.Debug(ctx, "Failed to read the account of a connection", tag.Name(conn.Name), tag.Error(err))
+		return ""
+	}
+	return state.Account
 }
 
 // connectionLeaseError returns the error of a request whose lease check
@@ -222,5 +252,13 @@ func connectionRPCError(err error, fallback codes.Code) error {
 	case errors.Is(err, context.DeadlineExceeded):
 		code = codes.DeadlineExceeded
 	}
-	return status.Error(code, err.Error())
+	st := status.New(code, err.Error())
+	// A detail, which an older worker ignores, tells a broken connection
+	// from a pending one.
+	if errors.Is(err, broker.ErrNeedsAttention) {
+		if detailed, detailErr := st.WithDetails(&errdetails.ErrorInfo{Reason: ConnectionNeedsAttentionReason, Domain: connectionErrorDomain}); detailErr == nil {
+			st = detailed
+		}
+	}
+	return st.Err()
 }

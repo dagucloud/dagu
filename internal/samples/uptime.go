@@ -126,6 +126,7 @@ type upState struct {
 
 func openUp(ctx context.Context, dir string, lastEnd int64) (*upState, error) {
 	u := &upState{st: newStore(filepath.Join(dir, upDirName)), to: lastEnd}
+	u.st.closeWrites = true
 	since, err := readSince(u.st.dir)
 	if err != nil {
 		return nil, err

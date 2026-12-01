@@ -35,7 +35,7 @@ func TestBrowserWriteGateAsksBeforeTheCommitAct(t *testing.T) {
 		t.Skip("write_gate ask is not supported on Windows")
 	}
 	requireBrowser(t)
-	t.Setenv("DAGU_BROWSER_SANDBOX", "false")
+	t.Parallel()
 
 	var saves atomic.Int64
 	page := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -54,6 +54,7 @@ func TestBrowserWriteGateAsksBeforeTheCommitAct(t *testing.T) {
 	}))
 	t.Cleanup(model.Close)
 	server := test.SetupServer(t)
+	disableBrowserSandbox(t, server)
 
 	spec := func(mode string) string {
 		return fmt.Sprintf(`llm:

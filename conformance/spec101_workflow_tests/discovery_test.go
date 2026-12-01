@@ -40,8 +40,8 @@ func TestTestFileIsNotADAG(t *testing.T) {
 	run := dagu.RunWithEnv(env, "test")
 	run.ExpectExitCode(0)
 	expectLines(t, run.Stdout(),
-		"PASS dags/release.test.yaml: deploys the built image (",
-		"2 cases: 2 passed, 0 failed\n",
+		"PASS   dags/release.test.yaml: deploys the built image  ",
+		"Cases: 2 passed\n",
 	)
 }
 
@@ -72,5 +72,5 @@ func TestTestNamedDAG(t *testing.T) {
 
 	run := dagu.RunWithEnv(env, "test", "dags/smoke.test.yaml")
 	run.ExpectExitCode(2)
-	expectLines(t, run.Stdout(), "INVALID dags/smoke.test.yaml\n", "  "+hint+"\n")
+	expectLines(t, run.Stdout(), "ERROR  dags/smoke.test.yaml: test file is invalid\n", "       The file "+hint+".\n")
 }

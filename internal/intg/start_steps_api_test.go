@@ -16,6 +16,8 @@ import (
 )
 
 func TestAPIStartSteps(t *testing.T) {
+	parallelUnlessWindows(t)
+
 	server := test.SetupServer(t)
 	dagName := "intg_start_steps"
 	spec := startStepsSpec(dagName)
@@ -57,6 +59,8 @@ func TestAPIStartSteps(t *testing.T) {
 
 // Supplied outputs stand in for a skipped step without any earlier run.
 func TestAPIStartStepsSetsOutputs(t *testing.T) {
+	parallelUnlessWindows(t)
+
 	server := test.SetupServer(t)
 	dagName := "intg_start_steps_outputs"
 	spec := startStepsSpec(dagName)
@@ -84,6 +88,8 @@ func TestAPIStartStepsSetsOutputs(t *testing.T) {
 }
 
 func TestAPIStartStepsFromSpec(t *testing.T) {
+	parallelUnlessWindows(t)
+
 	server := test.SetupServer(t)
 	dagName := "intg_start_steps_inline"
 
@@ -105,6 +111,8 @@ func TestAPIStartStepsFromSpec(t *testing.T) {
 // changed, and the steps after them; the others carry their outputs. The
 // same definition again runs every step.
 func TestAPIRunReusesUnchangedSteps(t *testing.T) {
+	parallelUnlessWindows(t)
+
 	server := test.SetupServer(t)
 	dagName := "intg_reuse_unchanged"
 
@@ -149,6 +157,8 @@ func TestAPIRunReusesUnchangedSteps(t *testing.T) {
 // Runs given the same parameters reuse each other's steps; other
 // parameters run every step.
 func TestAPIRunReusesStepsOfTheSameParameters(t *testing.T) {
+	parallelUnlessWindows(t)
+
 	server := test.SetupServer(t)
 	dagName := "intg_reuse_params"
 	spec := "params:\n  - LIMIT: 10\n" + startStepsSpec(dagName)
@@ -180,6 +190,8 @@ func TestAPIRunReusesStepsOfTheSameParameters(t *testing.T) {
 }
 
 func TestAPIStartStepsRejects(t *testing.T) {
+	parallelUnlessWindows(t)
+
 	server := test.SetupServer(t)
 	dagName := "intg_start_steps_rejects"
 	spec := startStepsSpec(dagName)

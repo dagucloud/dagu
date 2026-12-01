@@ -1,0 +1,196 @@
+// Copyright (C) 2026 Yota Hamada
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+package spec107_connections_test
+
+import (
+	"bytes"
+	"context"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"runtime"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/require"
+
+	"github.com/dagucloud/dagu/v2/conformance/harness"
+	"github.com/dagucloud/dagu/v2/internal/connection"
+	"github.com/dagucloud/dagu/v2/internal/secret"
+	"github.com/dagucloud/dagu/v2/internal/test/oauth2test"
+)
+
+const (
+	oauth2ClientID     = "dagu-conformance"
+	oauth2ClientSecret = "conformance-oauth2-secret"
+)
+
+// An oauth2 app connects any OAuth 2.0 server: here one on loopback HTTP,
+// which an admin may enter. The connect runs in paste mode through the
+// REST API with PKCE S256, and the server's ID token names the account.
+// A step then exports the connection's token unchanged, and no output
+// holds the client secret.
+func TestOAuth2AuthorizationCode(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS == "windows" {
+		t.Skip("fixture uses POSIX shell snippets")
+	}
+	provider := oauth2test.New(t, oauth2test.Options{
+		ClientID: oauth2ClientID, ClientSecret: oauth2ClientSecret, ExpiresIn: 3600,
+		IDClaims: map[string]any{"sub": "sub-1", "email": "user@example.com", "email_verified": true},
+	})
+	s := startServer(t)
+	dagu, env, store, api := s.dagu, s.env, s.store, s.api
+
+	var app struct{ ID string }
+	api.call(t, http.MethodPost, "/oauth-apps", map[string]any{
+		"name": "example", "provider": "oauth2", "clientId": oauth2ClientID, "clientSecret": oauth2ClientSecret,
+		"clientType": "desktop",
+		"endpoints":  map[string]string{"authorizeUrl": provider.AuthorizeURL(), "tokenUrl": provider.TokenURL()},
+	}, &app)
+	api.call(t, http.MethodPost, "/connections", map[string]any{
+		"name": "work-api", "app": app.ID, "services": []any{}, "scopes": []string{"openid", "read"},
+		"boundHosts": []string{"api.example.com"}, "allowTokenExport": true,
+	}, nil)
+	var start struct {
+		Session          string
+		AuthorizationURL string `json:"authorizationUrl"`
+	}
+	api.call(t, http.MethodPost, "/connections/work-api/authorization", map[string]any{"mode": "paste"}, &start)
+	authURL, err := url.Parse(start.AuthorizationURL)
+	require.NoError(t, err)
+	require.Equal(t, "S256", authURL.Query().Get("code_challenge_method"))
+
+	landed := provider.Consent(t, start.AuthorizationURL)
+	api.call(t, http.MethodPost, "/connections/work-api/authorization/complete", map[string]any{"redirectUrl": landed}, nil)
+	var session struct{ Phase, Account string }
+	api.call(t, http.MethodGet, "/connections/work-api/authorization?session="+start.Session, nil, &session)
+	require.Equal(t, "confirm", session.Phase)
+	require.Equal(t, "user@example.com", session.Account)
+	var conn struct{ Status, Account string }
+	api.call(t, http.MethodPost, "/connections/work-api/authorization/confirm", map[string]any{"session": start.Session}, &conn)
+	require.Equal(t, "connected", conn.Status)
+	exchange := provider.Requests()[0]
+	require.Equal(t, "authorization_code", exchange.GrantType)
+	require.NotEmpty(t, exchange.Verifier)
+
+	result := dagu.RunWithEnv(env, "start", "oauth2_token_export.yaml")
+	result.ExpectExitCode(0)
+	dagu.ExpectFileContent("token.hex", hex.EncodeToString([]byte(liveToken(t, store))))
+	result.ExpectStdoutNotContains(oauth2ClientSecret)
+	result.ExpectStderrNotContains(oauth2ClientSecret)
+}
+
+// A client_credentials connection, added from the CLI with its app's
+// secret on stdin, holds the client's own token at once. When the token
+// expires, the step that exports it gets a new one from the server's
+// client credentials grant, with no refresh token involved.
+func TestOAuth2ClientCredentials(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS == "windows" {
+		t.Skip("fixture uses POSIX shell snippets")
+	}
+	provider := oauth2test.New(t, oauth2test.Options{ClientID: oauth2ClientID, ClientSecret: oauth2ClientSecret, ExpiresIn: 3600})
+	s := startServer(t)
+	dagu, env, store := s.dagu, s.env, s.store
+
+	add := dagu.RunWithStdin(env, strings.NewReader(oauth2ClientSecret+"\n"), "connection", "add", "oauth2", "work-api",
+		"--grant", "client_credentials", "--token-url", provider.TokenURL(), "--client-id", oauth2ClientID,
+		"--client-secret-stdin", "--scopes", "reports.read", "--bound-host", "reports.example.com")
+	add.ExpectExitCode(0)
+	require.Contains(t, add.Stdout(), "Connection work-api is ready.")
+	add.ExpectStdoutNotContains(oauth2ClientSecret)
+
+	ctx := context.Background()
+	key := connection.Key{Workspace: secret.GlobalWorkspace, Name: "work-api"}
+	_, err := store.Update(ctx, key, func(c *connection.Connection) error {
+		c.AllowTokenExport = true
+		return nil
+	})
+	require.NoError(t, err)
+	stored, err := store.Get(ctx, key)
+	require.NoError(t, err)
+	fetched := liveToken(t, store)
+	_, err = store.UpdateTokenState(ctx, stored, func(st *connection.TokenState) error {
+		require.Empty(t, st.RefreshToken)
+		at := st.AccessTokens[""]
+		at.ExpiresAt = time.Now().Add(-time.Minute)
+		st.AccessTokens[""] = at
+		return nil
+	})
+	require.NoError(t, err)
+
+	result := dagu.RunWithEnv(env, "start", "oauth2_token_export.yaml")
+	result.ExpectExitCode(0)
+	renewed := liveToken(t, store)
+	require.NotEqual(t, fetched, renewed)
+	dagu.ExpectFileContent("token.hex", hex.EncodeToString([]byte(renewed)))
+	want := oauth2test.Request{GrantType: "client_credentials", Basic: true, Scope: "reports.read"}
+	require.Equal(t, []oauth2test.Request{want, want}, provider.Requests())
+}
+
+// serverHome is a dagu home with connections on, and its server.
+type serverHome struct {
+	dagu  *harness.Runner
+	env   []string
+	store connection.Store
+	api   restAPI
+}
+
+// startServer starts a server without authentication in a new home whose
+// environment turns connections on, with extra added to it.
+func startServer(t *testing.T, extra ...string) serverHome {
+	t.Helper()
+	_, home, store := newHome(t)
+	dagu := harness.NewRunner(t)
+	port := harness.FreePort(t)
+	env := append(home, "DAGU_AUTH_MODE=none", "DAGU_HOST=127.0.0.1", fmt.Sprintf("DAGU_PORT=%d", port))
+	env = append(env, extra...)
+	server := dagu.StartWithEnv(env, "server")
+	t.Cleanup(server.Stop)
+	waitForListener(t, server, fmt.Sprintf("127.0.0.1:%d", port))
+	return serverHome{dagu: dagu, env: env, store: store, api: restAPI(fmt.Sprintf("http://127.0.0.1:%d/api/v1", port))}
+}
+
+// liveToken returns the access token that work-api holds.
+func liveToken(t *testing.T, store connection.Store) string {
+	t.Helper()
+	conn, err := store.Get(context.Background(), connection.Key{Workspace: secret.GlobalWorkspace, Name: "work-api"})
+	require.NoError(t, err)
+	st, err := store.TokenState(context.Background(), conn)
+	require.NoError(t, err)
+	return st.AccessTokens[""].Token
+}
+
+// restAPI is the base URL of a server's REST API.
+type restAPI string
+
+// call sends body as JSON to path and decodes the answer into out, failing
+// the test on a status of 400 or above.
+func (a restAPI) call(t *testing.T, method, path string, body, out any) {
+	t.Helper()
+	var reader io.Reader
+	if body != nil {
+		data, err := json.Marshal(body)
+		require.NoError(t, err)
+		reader = bytes.NewReader(data)
+	}
+	req, err := http.NewRequestWithContext(t.Context(), method, string(a)+path, reader)
+	require.NoError(t, err)
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := http.DefaultClient.Do(req)
+	require.NoError(t, err)
+	defer func() { _ = resp.Body.Close() }()
+	data, err := io.ReadAll(resp.Body)
+	require.NoError(t, err)
+	require.Less(t, resp.StatusCode, http.StatusBadRequest, "%s %s: %s", method, path, data)
+	require.NotContains(t, string(data), oauth2ClientSecret)
+	if out != nil {
+		require.NoError(t, json.Unmarshal(data, out))
+	}
+}

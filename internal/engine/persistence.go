@@ -62,7 +62,8 @@ type RuntimeStores struct {
 	ConnectionLocks connection.Locks
 
 	// connectionChecker checks a run's connections against the store that
-	// OpenConnectionStore opens, or is nil without it.
+	// OpenConnectionStore opens, or is nil without it. It refuses every
+	// connection while connections are off.
 	connectionChecker rtagent.ConnectionChecker
 	// secretResolver and profileResolver resolve in the project alone while
 	// projects are on, and are nil while they are off.

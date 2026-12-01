@@ -798,6 +798,250 @@ paths:
               schema:
                 $ref: "#/components/schemas/Error"
 
+  /workers/invites:
+    get:
+      summary: "List worker invites"
+      description: "Lists the invites that let workers on other hosts join, without their secrets, as one coordinator reads them. The coordinators share the invite records. Admin only."
+      operationId: "listWorkerInvites"
+      tags:
+        - "system"
+      parameters:
+        - $ref: "#/components/parameters/RemoteNode"
+      responses:
+        "200":
+          description: "The invites, oldest first"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WorkerInvitesListResponse"
+        "403":
+          description: "Requires admin role"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "409":
+          description: "The coordinator cannot serve invites, such as one with its own certificates. `details.reason` holds a WorkerAccessReason."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "503":
+          description: "No coordinator is running or reachable, or the coordinator refused the server, such as for lack of the peer token. `details.reason` holds a WorkerAccessReason."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        default:
+          description: "Generic error response"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+
+    post:
+      summary: "Create a worker invite"
+      description: "Creates an invite that lets a worker on another host join. Only this response contains the invite. A coordinator that listens on loopback only still creates it. Admin only, and not forwarded to a remote node."
+      operationId: "createWorkerInvite"
+      tags:
+        - "system"
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateWorkerInviteRequest"
+      responses:
+        "201":
+          description: "The invite was created"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CreateWorkerInviteResponse"
+        "400":
+          description: "An invalid expiresIn or address"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "403":
+          description: "Requires admin role"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "409":
+          description: "The coordinator has no built-in TLS. `details.reason` holds a WorkerAccessReason."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "503":
+          description: "No coordinator is running or reachable, or the coordinator refused the server, such as for lack of the peer token. `details.reason` holds a WorkerAccessReason."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        default:
+          description: "Generic error response"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+
+  /workers/invites/{inviteId}:
+    delete:
+      summary: "Delete a worker invite"
+      description: "Deletes an invite, so it lets no further worker join. Workers that joined with it keep their certificates. When a coordinator deletes the invite and its answer is lost, the server confirms from the invites, within this same request, that the invite is gone, and answers 204. A later delete of the same ID answers 404. Admin only, and not forwarded to a remote node."
+      operationId: "deleteWorkerInvite"
+      tags:
+        - "system"
+      parameters:
+        - name: inviteId
+          in: path
+          description: "ID of the invite"
+          required: true
+          schema:
+            type: string
+            minLength: 1
+      responses:
+        "204":
+          description: "The invite was deleted"
+        "400":
+          description: "The ID is not an invite ID, a UUID as the invite list shows"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "403":
+          description: "Requires admin role"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "404":
+          description: "No invite has the ID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "409":
+          description: "The coordinator cannot serve invites. `details.reason` holds a WorkerAccessReason."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "503":
+          description: "No coordinator is running or reachable, or the coordinator refused the server, such as for lack of the peer token. `details.reason` holds a WorkerAccessReason."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        default:
+          description: "Generic error response"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+
+  /workers/removals:
+    post:
+      summary: "Remove a worker"
+      description: "Revokes the named certificate of a worker that joined with an invite, and no other certificate of that worker. A restart with that certificate is refused, but the invites stay as they are: a reusable invite that has not expired still lets the worker join again. Delete the invite to stop that. The request names the certificate the workers list shows, so a worker that joined again with a new certificate is not removed by mistake. A worker that is not connected is removed at once. A connected one gets no new runs and is removed once the runs it holds end. Admin only, and not forwarded to a remote node."
+      operationId: "removeWorker"
+      tags:
+        - "system"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RemoveWorkerRequest"
+      responses:
+        "200":
+          description: "The removal started or completed. A removal of a certificate already revoked answers removed."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WorkerRemovalResponse"
+        "400":
+          description: "An invalid runs value, or no workerId or certificateId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "403":
+          description: "Requires admin role"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "404":
+          description: "No worker has the ID"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "409":
+          description: "The worker connects with the peer token, it no longer connects with or holds the named certificate, or the coordinator has no built-in TLS. `details.reason` holds a WorkerAccessReason."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "503":
+          description: "No coordinator is running or reachable, or the coordinator refused the server, such as for lack of the peer token. `details.reason` holds a WorkerAccessReason."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        default:
+          description: "Generic error response"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+
+  /workers/join-readiness:
+    get:
+      summary: "Get worker join readiness"
+      description: "Reports, for each coordinator in the registry, whether a worker on another host can join it, and the address of the newest invite made for one. Admin only."
+      operationId: "getWorkerJoinReadiness"
+      tags:
+        - "system"
+      parameters:
+        - $ref: "#/components/parameters/RemoteNode"
+      responses:
+        "200":
+          description: "The report of each coordinator"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WorkerJoinReadinessResponse"
+        "403":
+          description: "Requires admin role"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "409":
+          description: "No coordinator reports join readiness, as one of an earlier release. `details.reason` holds a WorkerAccessReason."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "503":
+          description: "No coordinator is running or reachable, or the coordinator refused the server, such as for lack of the peer token. `details.reason` holds a WorkerAccessReason."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        default:
+          description: "Generic error response"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+
   /dags:
     get:
       summary: "List all available DAGs"
@@ -2901,12 +3145,14 @@ paths:
         Gives the activity over a window that ends now of each DAG that a
         `fileName` names, in the order of the request, each name once. A name
         that names no DAG of `GET /dags` that the caller can see is left out,
-        with no error. A plain DAG lists its runs that started in the window,
-        the last started first, and its runs still in progress. It finds them
-        among the runs created since one window before the window, at most the
-        1000 created last, so a run that waited in a queue for longer shows
-        only while it is the latest run. A service DAG gives the buckets of its
-        run history instead.
+        with no error. A plain DAG lists its runs that started in the window
+        and its runs still in progress, the last started first, at most 60:
+        the 60 that started last of the runs it reads. It reads the runs
+        created since one window before the window, the created last first,
+        until it holds more than 60 that show, and at most the 1000 created
+        last, so it can leave out a run created before 1000 newer runs. A run
+        created before one window before the window shows only while it is the
+        latest run. A service DAG gives the buckets of its run history instead.
       operationId: "getDAGListActivity"
       tags:
         - "dags"
@@ -3531,6 +3777,8 @@ paths:
                   spec:
                     type: string
                     description: "The DAG spec in YAML format"
+                  type:
+                    $ref: "#/components/schemas/DAGType"
                 required:
                   - spec
         "404":
@@ -6933,8 +7181,9 @@ paths:
       description: |
         Updates workspace-level notification settings. SMTP passwords are accepted
         in the request but are never returned. Omit password on updates to preserve
-        the existing password, or set clearPassword to remove it. Developer,
-        manager, or admin only.
+        the existing password, or set clearPassword to remove it. A new host or
+        port drops the stored password unless the same request sets it again.
+        Developer, manager, or admin only.
       operationId: "updateNotificationSettings"
       tags:
         - "notifications"
@@ -7276,7 +7525,9 @@ paths:
       summary: "Update notification channel"
       description: |
         Replaces a notification channel. Existing secret values
-        are preserved when omitted. Developer, manager, or admin only.
+        are preserved when omitted. A new webhook URL drops the stored
+        headers and HMAC secret unless the same request sets them again.
+        Developer, manager, or admin only.
       operationId: "updateNotificationChannel"
       tags:
         - "notifications"
@@ -8761,7 +9012,8 @@ paths:
         Creates or replaces server-side notification settings for a DAG.
         Secret values are accepted in the request but are never returned.
         Existing secret values are preserved when omitted for an existing target.
-        Developer, manager, or admin only.
+        A new webhook URL drops the stored headers and HMAC secret unless the
+        same request sets them again. Developer, manager, or admin only.
       operationId: "updateDAGNotifications"
       tags:
         - "notifications"
@@ -15421,13 +15673,15 @@ paths:
   /connections:
     get:
       summary: "List connections"
-      description: "Lists the connections of one workspace with their status, without secrets. Needs viewer or above in the workspace."
+      description: "Lists the connections of one workspace in name order with their status, without secrets. With page or perPage, it returns that page and its pagination, and reads the status of only that page's connections. Needs viewer or above in the workspace."
       operationId: "listConnections"
       tags:
         - "connections"
       parameters:
         - $ref: "#/components/parameters/ConnectionWorkspace"
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/Page"
+        - $ref: "#/components/parameters/PerPage"
       responses:
         "200":
           description: "Connections"
@@ -15439,7 +15693,7 @@ paths:
           $ref: "#/components/responses/ConnectionError"
     post:
       summary: "Create a connection"
-      description: "Creates a connection in pending status, without tokens, for the authorization code grant. The workspace must exist. Needs manager or above in the workspace, and admin to allow token export."
+      description: "Creates a connection in pending status, without tokens, for the authorization code grant. A client_credentials connection fetches its token at once: it is connected when the fetch succeeds, and otherwise pending with the provider's error as its reason. The workspace must exist. Needs manager or above in the workspace, and admin to allow token export or to use client_credentials."
       operationId: "createConnection"
       tags:
         - "connections"
@@ -15484,7 +15738,7 @@ paths:
           $ref: "#/components/responses/ConnectionError"
     patch:
       summary: "Change a connection's metadata"
-      description: "Changes the fields given and leaves the tokens as they are, so a service added later shows its missing scopes until a reconnect. The name, workspace, app, and resource never change. Needs manager or above in the workspace, and admin to change token export."
+      description: "Changes the fields given and leaves the tokens as they are, so a service added later shows its missing scopes until a reconnect. New scopes of a client_credentials connection instead replace its token with one fetched for them; when that fetch fails, the change still succeeds, no token is left, and the next token request fetches again. The name, workspace, app, and resource never change. Needs manager or above in the workspace, and admin to change token export or to set the scopes or bound hosts of a client_credentials connection."
       operationId: "updateConnection"
       tags:
         - "connections"
@@ -15515,6 +15769,310 @@ paths:
         default:
           $ref: "#/components/responses/ConnectionError"
 
+  /connection-attention:
+    get:
+      summary: "Count the connections that need attention"
+      description: "Counts the connections in the workspaces where the caller is viewer or above that need reconnecting, and those whose refresh token expires within two days, and names their workspaces. The navigation badge reads it, and the connectionattention SSE topic streams the same body."
+      operationId: "getConnectionAttention"
+      tags:
+        - "connections"
+      parameters:
+        - $ref: "#/components/parameters/RemoteNode"
+      responses:
+        "200":
+          description: "Connections that need attention"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ConnectionAttention"
+        default:
+          $ref: "#/components/responses/ConnectionError"
+
+  /connection-providers:
+    get:
+      summary: "List connection providers"
+      description: "Lists the providers this server connects, with their services, scopes, and setup pages, and the redirect modes the server offers with the redirect URI to register for each. Needs a signed-in user."
+      operationId: "listConnectionProviders"
+      tags:
+        - "connections"
+      parameters:
+        - $ref: "#/components/parameters/RemoteNode"
+      responses:
+        "200":
+          description: "Connection providers"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ConnectionProviderListResponse"
+        default:
+          $ref: "#/components/responses/ConnectionError"
+
+  /connection-templates:
+    get:
+      summary: "List starter DAGs"
+      description: "Lists the starter DAGs, which work with a connection of any provider, each naming the given connection. The DAGs carry no workspace label. A connection name that breaks the name rule is refused with 400. Needs a signed-in user."
+      operationId: "listConnectionTemplates"
+      tags:
+        - "connections"
+      parameters:
+        - $ref: "#/components/parameters/RemoteNode"
+        - name: connection
+          in: query
+          required: true
+          description: "The connection name each DAG names."
+          schema:
+            type: string
+      responses:
+        "200":
+          description: "Starter DAGs"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ConnectionTemplateListResponse"
+        default:
+          $ref: "#/components/responses/ConnectionError"
+
+  /connections/{name}/authorization:
+    parameters:
+      - $ref: "#/components/parameters/ConnectionName"
+      - $ref: "#/components/parameters/ConnectionWorkspace"
+      - $ref: "#/components/parameters/RemoteNode"
+    post:
+      summary: "Start a connect or reconnect"
+      description: "Starts a connect session, which replaces an earlier one. The live tokens stay until the starter confirms. A redirect mode that does not work for the server or the app's client type is refused with 400. Needs manager or above in the workspace."
+      operationId: "startConnectionAuthorization"
+      tags:
+        - "connections"
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/StartConnectionAuthorizationRequest"
+      responses:
+        "200":
+          description: "Session started"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ConnectionAuthorizationStart"
+        default:
+          $ref: "#/components/responses/ConnectionError"
+    get:
+      summary: "Read a connect session"
+      description: "Returns waiting, or confirm with the account, while the session is in progress. After it ends, connected when it is the connection's last confirmed session, and otherwise failed with a reason. An earlier confirmed session reads failed with reason replaced once a later one is confirmed, so the status is not a history of confirms. Needs viewer or above in the workspace."
+      operationId: "getConnectionAuthorization"
+      tags:
+        - "connections"
+      parameters:
+        - $ref: "#/components/parameters/ConnectionSession"
+      responses:
+        "200":
+          description: "Session status"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ConnectionAuthorization"
+        default:
+          $ref: "#/components/responses/ConnectionError"
+    delete:
+      summary: "Cancel a connect session"
+      description: "Fails a session that has not ended. The live tokens stay. Needs manager or above in the workspace."
+      operationId: "cancelConnectionAuthorization"
+      tags:
+        - "connections"
+      parameters:
+        - $ref: "#/components/parameters/ConnectionSession"
+      responses:
+        "204":
+          description: "Session cancelled"
+        default:
+          $ref: "#/components/responses/ConnectionError"
+
+  /connections/{name}/authorization/complete:
+    parameters:
+      - $ref: "#/components/parameters/ConnectionName"
+      - $ref: "#/components/parameters/ConnectionWorkspace"
+      - $ref: "#/components/parameters/RemoteNode"
+    post:
+      summary: "Complete a loopback or paste session"
+      description: "Completes a loopback or paste session from the provider's redirect: the URL the browser landed on, or its code and state. The session moves to confirm, or to connected when the expected account signed in with the account ID the connection already has, if any. Read the session afterwards to learn which. A consent that the provider refused fails the session and returns 400 with the provider's error. A redirect for a session that no longer waits is refused with 409. Needs manager or above in the workspace."
+      operationId: "completeConnectionAuthorization"
+      tags:
+        - "connections"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CompleteConnectionAuthorizationRequest"
+      responses:
+        "204":
+          description: "Session completed"
+        default:
+          $ref: "#/components/responses/ConnectionError"
+
+  /connections/{name}/authorization/confirm:
+    parameters:
+      - $ref: "#/components/parameters/ConnectionName"
+      - $ref: "#/components/parameters/ConnectionWorkspace"
+      - $ref: "#/components/parameters/RemoteNode"
+    post:
+      summary: "Confirm the account of a connect session"
+      description: "Makes the session's tokens live. Only the user who started the session may confirm it; another user gets 403 and the session stays in confirm. Needs manager or above in the workspace."
+      operationId: "confirmConnectionAuthorization"
+      tags:
+        - "connections"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ConfirmConnectionAuthorizationRequest"
+      responses:
+        "200":
+          description: "Connection connected"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Connection"
+        default:
+          $ref: "#/components/responses/ConnectionError"
+
+  /connections/{name}/token:
+    parameters:
+      - $ref: "#/components/parameters/ConnectionName"
+      - $ref: "#/components/parameters/ConnectionWorkspace"
+      - $ref: "#/components/parameters/RemoteNode"
+    post:
+      summary: "Fetch a token without a user"
+      description: "The reconnect of a client_credentials connection: fetches a new token with the client's credentials and makes it live, increasing the generation. A failed fetch returns 502 with the provider's error and changes no status. A connection of another grant is refused with 400. Needs manager or above in the workspace."
+      operationId: "fetchConnectionToken"
+      tags:
+        - "connections"
+      responses:
+        "200":
+          description: "Connection connected"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Connection"
+        default:
+          $ref: "#/components/responses/ConnectionError"
+
+  /connections/{name}/test:
+    parameters:
+      - $ref: "#/components/parameters/ConnectionName"
+      - $ref: "#/components/parameters/ConnectionWorkspace"
+      - $ref: "#/components/parameters/RemoteNode"
+    post:
+      summary: "Test a connection"
+      description: "Probes each service with the connection's live token. With an app that has the agent flag, a service with an MCP server runs tools/list, which refreshes its tool catalog. Any other service reads its REST profile, which checks neither MCP access nor the catalog. A connection that needs a reconnect is refused with 409, and a refresh that fails for a reason that may pass returns 502 with the provider's error. Needs developer or above in the workspace."
+      operationId: "testConnection"
+      tags:
+        - "connections"
+      responses:
+        "200":
+          description: "One result per service"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ConnectionTestResponse"
+        default:
+          $ref: "#/components/responses/ConnectionError"
+
+  /connections/{name}/tools:
+    parameters:
+      - $ref: "#/components/parameters/ConnectionName"
+      - $ref: "#/components/parameters/ConnectionWorkspace"
+      - $ref: "#/components/parameters/RemoteNode"
+    get:
+      summary: "List a connection's MCP tools"
+      description: "Reads the tool catalog of each MCP service, or of the one that server names. A catalog older than 10 minutes is listed again. At most one listing of a catalog runs at a time on a host, however many callers ask. A server that is not one of the connection's MCP services is refused with 400. Needs developer or above in the workspace."
+      operationId: "listConnectionTools"
+      tags:
+        - "connections"
+      parameters:
+        - name: server
+          in: query
+          description: "The service whose tools to list. Omitted, every MCP service of the connection."
+          required: false
+          schema:
+            type: string
+      responses:
+        "200":
+          description: "Tools per MCP service"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ConnectionToolsResponse"
+        default:
+          $ref: "#/components/responses/ConnectionError"
+
+  /connections/{name}/tools/{tool}/call:
+    parameters:
+      - $ref: "#/components/parameters/ConnectionName"
+      - name: tool
+        in: path
+        required: true
+        schema:
+          type: string
+      - $ref: "#/components/parameters/ConnectionWorkspace"
+      - $ref: "#/components/parameters/RemoteNode"
+    post:
+      summary: "Try an MCP tool of a connection"
+      description: "Calls the tool once, as an mcp.call step with the connection and server does, and returns the step's output. When the MCP server asks to confirm the action, returns its form and a call ID instead. The server holds the call in memory for up to 10 minutes from its start; only the user who started it may answer. Each request waits at most 50 seconds for the output or the next form; a call that takes longer fails with kind timeout. Responses over 192 KiB fail the call with kind too_large, and so does an output over 128 KiB. A form over 64 KiB, or one in url mode, which Dagu does not advertise, is cancelled without being shown. Each call is audited without its arguments. A server that is not one of the connection's MCP services is refused with 400, arguments over 64 KiB with 413, and a call beyond 8 in flight on this server, or 4 per user, with 429. Needs developer or above in the workspace."
+      operationId: "callConnectionTool"
+      tags:
+        - "connections"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ConnectionToolCallRequest"
+      responses:
+        "200":
+          description: "The tool's output, or a confirmation form"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ConnectionToolCallResponse"
+        default:
+          $ref: "#/components/responses/ConnectionError"
+
+  /connections/{name}/calls/{call}/confirmation:
+    parameters:
+      - $ref: "#/components/parameters/ConnectionName"
+      - name: call
+        in: path
+        required: true
+        schema:
+          type: string
+      - $ref: "#/components/parameters/ConnectionWorkspace"
+      - $ref: "#/components/parameters/RemoteNode"
+    post:
+      summary: "Answer a Try it confirmation"
+      description: "Sends the person's answer to the MCP server's confirmation request and returns the tool's output, or the server's next form with a new call ID. An answer names the ID of the form it answers. An ID of an earlier form, of a call that ended, or of a call that another server holds fails with 404 and code call_not_found; call the tool again. Another user gets 403 and the form keeps waiting. Content over 64 KiB is refused with 413. The request waits at most 50 seconds, as a call does. Needs developer or above in the workspace."
+      operationId: "answerConnectionToolCall"
+      tags:
+        - "connections"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ConnectionToolCallAnswer"
+      responses:
+        "200":
+          description: "The tool's output, or the next confirmation form"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ConnectionToolCallResponse"
+        default:
+          $ref: "#/components/responses/ConnectionError"
+
   /workspaces:
     get:
       summary: "List all workspaces"
@@ -15538,6 +16096,12 @@ paths:
                 $ref: "#/components/schemas/Error"
     post:
       summary: "Create a workspace"
+      description: |
+        Creates a workspace. An existing Wiki folder spelled exactly as the
+        workspace name becomes the workspace's Wiki: its pages leave the
+        default Wiki and only users with access to the workspace see them.
+        An existing Wiki page with the workspace name is a conflict, and so
+        is a Wiki folder that differs in letter case or is a symlink.
       operationId: "createWorkspace"
       tags:
         - "workspaces"
@@ -15563,7 +16127,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/Error"
         "409":
-          description: "Name already exists"
+          description: "Name exists, or conflicts with a Wiki page, a case-variant folder, or a symlink"
           content:
             application/json:
               schema:
@@ -15620,6 +16184,17 @@ paths:
                 $ref: "#/components/schemas/Error"
     patch:
       summary: "Update a workspace"
+      description: |
+        Updates a workspace. A rename moves the workspace's Wiki folder, the
+        real folder spelled exactly as the current name, to the new name. A
+        folder that differs in letter case or is a symlink stays. When the
+        workspace has no Wiki folder, an existing Wiki folder spelled
+        exactly as the new name becomes its Wiki, and only
+        users with access to the workspace see those pages. A rename
+        conflicts with a Wiki page named after either name, with a Wiki
+        folder under the new name when the workspace has its own, and with a
+        Wiki folder under the new name that differs in letter case or is a
+        symlink.
       operationId: "updateWorkspace"
       tags:
         - "workspaces"
@@ -15650,7 +16225,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/Error"
         "409":
-          description: "Name already exists"
+          description: "Name exists, or conflicts with a Wiki page, a second folder, a case variant, or a symlink"
           content:
             application/json:
               schema:
@@ -16036,6 +16611,14 @@ components:
     OAuthAppId:
       name: appId
       in: path
+      required: true
+      schema:
+        type: string
+
+    ConnectionSession:
+      name: session
+      in: query
+      description: "The session handle that starting the session returned."
       required: true
       schema:
         type: string
@@ -17774,6 +18357,7 @@ components:
         - "conflict"
         - "human_task_resume_failed"
         - "payload_too_large"
+        - "call_not_found"
 
     WebhookRequest:
       type: object
@@ -18239,6 +18823,19 @@ components:
         - dag.run.aborted
         - dag.run.rejected
 
+    NotificationRouteEventType:
+      type: string
+      description: "Event that a notification route can select: a DAG run event, or a connection event. connection.needs_attention is sent when a connection needs a reconnect or its OAuth app is refused. connection.restored is sent when a connection is reconnected, or when an admin changes the client ID or secret of a refused app, which returns the app to ok before the provider has accepted the new client. A route that lists no events receives the default run events only."
+      enum:
+        - dag.run.waiting
+        - dag.run.succeeded
+        - dag.run.partially_succeeded
+        - dag.run.failed
+        - dag.run.aborted
+        - dag.run.rejected
+        - connection.needs_attention
+        - connection.restored
+
     NotificationEmailTarget:
       type: object
       description: "Email notification target. SMTP transport is configured in workspace notification settings."
@@ -18348,7 +18945,7 @@ components:
           description: "SMTP username"
         password:
           type: string
-          description: "SMTP password. Omit on updates to preserve the existing password."
+          description: "SMTP password. Omit on updates to preserve the existing password while the host and port stay the same."
         clearPassword:
           type: boolean
           description: "Clear the stored SMTP password."
@@ -18435,7 +19032,7 @@ components:
         events:
           type: array
           items:
-            $ref: "#/components/schemas/NotificationEventType"
+            $ref: "#/components/schemas/NotificationRouteEventType"
           description: "Events delivered by this route. Omit only for backward compatibility; new clients should send an explicit event list."
 
     NotificationRoute:
@@ -18458,7 +19055,7 @@ components:
         events:
           type: array
           items:
-            $ref: "#/components/schemas/NotificationEventType"
+            $ref: "#/components/schemas/NotificationRouteEventType"
           description: "Events delivered by this route. Empty is treated as operational defaults for backward compatibility."
 
     NotificationRouteSetInput:
@@ -18540,13 +19137,13 @@ components:
           type: object
           additionalProperties:
             type: string
-          description: "Additional request headers. Values are encrypted at rest. When provided, this replaces the stored header set."
+          description: "Additional request headers. Values are encrypted at rest. When provided, this replaces the stored header set. Omit on updates to preserve the stored headers while the URL stays the same."
         clearHeaders:
           type: boolean
           description: "Clear all stored webhook headers."
         hmacSecret:
           type: string
-          description: "Optional HMAC secret for X-Dagu-Signature. Omit on updates to preserve the existing secret."
+          description: "Optional HMAC secret for X-Dagu-Signature. Omit on updates to preserve the existing secret while the URL stays the same."
         clearHmacSecret:
           type: boolean
           description: "Clear the stored HMAC secret."
@@ -20213,12 +20810,34 @@ components:
         port:
           type: integer
           description: "Port number the coordinator is listening on"
+        h2cCallers:
+          type: array
+          description: "Hosts that called this coordinator over h2c in the last 10 minutes, one entry per host and reason, the latest call first. Workers' calls and health checks are left out. The coordinator keeps at most 64 entries and drops the oldest first, so the list may omit a host. Absent when the coordinator does not report them, as one of an earlier release."
+          items:
+            $ref: "#/components/schemas/H2CCaller"
       required:
         - instanceId
         - host
         - status
         - startedAt
         - port
+
+    H2CCaller:
+      type: object
+      description: "A host that called a coordinator over h2c, with the reason the coordinator recorded for its calls"
+      properties:
+        host:
+          type: string
+          description: "Remote host of the calls, without the port"
+        reason:
+          $ref: "#/components/schemas/PlaintextReason"
+        lastCallAt:
+          type: string
+          description: "RFC3339 timestamp of the host's last call with this reason"
+      required:
+        - host
+        - reason
+        - lastCallAt
 
     TunnelStatusResponse:
       type: object
@@ -20302,14 +20921,17 @@ components:
         - "warning"
         - "unhealthy"
 
+    DAGType:
+      type: string
+      enum: [graph, chain, agent, build]
+      description: "Execution type. 'graph' resolves dependencies, 'chain' runs steps in order, 'agent' lets an LLM choose each step, and 'build' adds file-derived dependencies and materialization reuse. A spec without a type key takes it from the base config."
+
     DAGDetails:
       type: object
       description: "Detailed DAG configuration information"
       properties:
         type:
-          type: string
-          enum: [graph, chain, agent, build]
-          description: "Execution type. 'graph' resolves dependencies, 'chain' runs steps in order, 'agent' lets an LLM choose each step, and 'build' adds file-derived dependencies and materialization reuse."
+          $ref: "#/components/schemas/DAGType"
         tasks:
           type: array
           description: "Goals an agent DAG must satisfy. Present only for type agent."
@@ -21860,6 +22482,8 @@ components:
           $ref: "#/components/schemas/AgentSession"
         modelUsage:
           $ref: "#/components/schemas/StepModelUsage"
+        connection:
+          $ref: "#/components/schemas/NodeConnection"
       required:
         - step
         - stdout
@@ -21983,6 +22607,25 @@ components:
         - provider
         - model
         - calls
+
+    NodeConnection:
+      type: object
+      description: "The connection a step's latest attempt used"
+      properties:
+        name:
+          type: string
+          description: "Name of the connection"
+        account:
+          type: string
+          description: "Account the connection acts as, such as an email address; empty before its first connect"
+        failure:
+          type: string
+          description: "Why the connection handed the step no token. Both values need the connection reconnected; needs_attention also sent connection.needs_attention"
+          enum:
+            - reconnect_required
+            - needs_attention
+      required:
+        - name
 
     StepModelUsage:
       type: object
@@ -23586,6 +24229,21 @@ components:
           description: "Dagu version the worker runs. Absent when the worker reports none, as workers of earlier releases do."
         versionDrift:
           $ref: "#/components/schemas/WorkerVersionDrift"
+        connection:
+          $ref: "#/components/schemas/WorkerConnection"
+        plaintextReason:
+          $ref: "#/components/schemas/PlaintextReason"
+        certificateId:
+          type: string
+          description: "ID of the worker certificate the worker connects with. Present only for a certificate worker."
+        inviteId:
+          type: string
+          description: "ID of the invite the worker joined with. Present only for a certificate worker."
+        removing:
+          type: boolean
+          description: "True while the worker's certificate is removing: the worker gets no new runs, and its certificate is revoked once the runs it holds end. Absent otherwise."
+        environment:
+          $ref: "#/components/schemas/HostEnvironment"
       required:
         - id
         - labels
@@ -23595,6 +24253,303 @@ components:
         - lastHeartbeatAt
         - healthStatus
         - versionDrift
+
+    WorkerConnection:
+      type: string
+      description: |
+        How the worker's last heartbeat reached the coordinator. Absent when the coordinator does not report it, as one of an earlier release.
+        - certificate: TLS with a worker certificate.
+        - tls: TLS without a worker certificate.
+        - plaintext: h2c. plaintextReason says why.
+      enum: ["certificate", "tls", "plaintext"]
+
+    PlaintextReason:
+      type: string
+      description: |
+        Why a process uses h2c:
+        - peer.insecure: its config sets peer.insecure: true.
+        - no TLS source: it has nothing to verify the coordinator with.
+        - tls failed on the network path: TLS failed between it and the coordinator, so it fell back to h2c.
+        - older version: its calls carry no reason, as those of a Dagu release before reasons do, or one the coordinator does not know.
+      enum: ["peer.insecure", "no TLS source", "tls failed on the network path", "older version"]
+
+    CreateWorkerInviteRequest:
+      type: object
+      description: "Settings of a new worker invite. Every field is optional."
+      properties:
+        reusable:
+          type: boolean
+          description: "True for an invite that lets any number of workers join. Default false: one worker."
+        expiresIn:
+          type: string
+          description: "A positive Go duration, such as 24h, rounded up to whole seconds. Default: 24 hours for a single-use invite, none for a reusable one."
+        address:
+          type: string
+          description: "The host:port of the coordinator the invite is made for: a hostname, an IPv4 address, or an IPv6 address in brackets, then a port from 1 to 65535. Join readiness reports the newest one as lastInviteAddress."
+
+    CreateWorkerInviteResponse:
+      type: object
+      description: "A created invite. No other response contains the invite."
+      properties:
+        id:
+          type: string
+          description: "ID of the invite"
+        invite:
+          type: string
+          description: "The invite a worker joins with: dagu1.<pin>.<secret>"
+        expiresAt:
+          type: string
+          description: "RFC3339 timestamp when the invite ends. Absent for an invite without an expiry."
+      required:
+        - id
+        - invite
+
+    WorkerInvitesListResponse:
+      type: object
+      description: "The worker invites, without their secrets"
+      properties:
+        invites:
+          type: array
+          description: "The invites, oldest first"
+          items:
+            $ref: "#/components/schemas/WorkerInvite"
+      required:
+        - invites
+
+    WorkerInvite:
+      type: object
+      description: "A worker invite's record. It holds no secret."
+      properties:
+        id:
+          type: string
+          description: "ID of the invite"
+        kind:
+          $ref: "#/components/schemas/WorkerInviteKind"
+        createdBy:
+          type: string
+          description: "The user who created it, or \"peer token\" for a call that carried only the peer token"
+        createdAt:
+          type: string
+          description: "RFC3339 timestamp when it was created"
+        expiresAt:
+          type: string
+          description: "RFC3339 timestamp when it ends. Absent for an invite without an expiry."
+        useCount:
+          type: integer
+          description: "The number of workers that joined with it"
+        lastUsedAt:
+          type: string
+          description: "RFC3339 timestamp when a worker last joined with it. Absent before the first one."
+        address:
+          type: string
+          description: "The host:port it was made for. Absent when none was given."
+      required:
+        - id
+        - kind
+        - createdBy
+        - createdAt
+        - useCount
+
+    WorkerInviteKind:
+      type: string
+      description: |
+        How many workers an invite lets join:
+        - single_use: one worker. It ends at its first use.
+        - reusable: any number of workers.
+      enum: ["single_use", "reusable"]
+
+    WorkerAccessReason:
+      type: string
+      description: |
+        Why a worker invite, removal, or join readiness call failed, in `Error.details.reason` and in a coordinator's `errorReason`, for a caller that picks an explanation. The message stays human-readable and may change; these names do not.
+        - own_certificates: the coordinator uses peer.cert_file and peer.key_file, so it has no built-in CA.
+        - ca_unavailable: the coordinator could not create or read its generated CA.
+        - peer_token_missing: the server has no peer token. Set peer.token.
+        - peer_token_mismatch: the server's peer token is not the coordinator's.
+        - require_tls: the coordinator requires TLS and the server called over h2c, as with peer.insecure: true.
+        - coordinator_refused: the coordinator refused the server for another reason, given in the message.
+        - coordinator_conflict: the coordinator cannot do it in its present state, for a reason given in the message.
+        - retry_later: the coordinator answered that it cannot do it yet. Try again shortly.
+        - older_coordinator: the coordinator runs an earlier Dagu release without the call.
+        - no_coordinator: no coordinator is running or reachable.
+        - peer_token_worker: the worker connects with the peer token, so it cannot be removed.
+        - certificate_changed: the worker no longer uses or holds the certificate the removal names, as after joining again.
+      enum:
+        - own_certificates
+        - ca_unavailable
+        - peer_token_missing
+        - peer_token_mismatch
+        - require_tls
+        - coordinator_refused
+        - coordinator_conflict
+        - retry_later
+        - older_coordinator
+        - no_coordinator
+        - peer_token_worker
+        - certificate_changed
+
+    RemoveWorkerRequest:
+      type: object
+      description: "The worker to remove, and what happens to the runs it holds"
+      properties:
+        workerId:
+          type: string
+          minLength: 1
+          description: "ID of the worker"
+        certificateId:
+          type: string
+          minLength: 1
+          description: "The certificateId the workers list shows for the worker"
+        runs:
+          $ref: "#/components/schemas/WorkerRemovalRuns"
+      required:
+        - workerId
+        - certificateId
+
+    WorkerRemovalRuns:
+      type: string
+      description: |
+        What a removal does with the runs the worker holds:
+        - finish: lets them run to their end.
+        - stop: cancels each of them.
+      enum: ["finish", "stop"]
+      default: "finish"
+
+    WorkerRemovalResponse:
+      type: object
+      description: "The result of removing a worker"
+      properties:
+        state:
+          $ref: "#/components/schemas/WorkerRemovalState"
+      required:
+        - state
+
+    WorkerRemovalState:
+      type: string
+      description: |
+        Where the removal stands:
+        - removing: the worker gets no new runs, and its certificate is revoked once the runs it holds end.
+        - removed: its certificate is revoked.
+      enum: ["removing", "removed"]
+
+    WorkerJoinReadinessResponse:
+      type: object
+      description: "The join readiness of each coordinator in the registry"
+      properties:
+        coordinators:
+          type: array
+          description: "One entry per coordinator"
+          items:
+            $ref: "#/components/schemas/CoordinatorJoinReadiness"
+        lastInviteAddress:
+          type: string
+          description: "The address of the newest invite made for one. Absent when no invite has one, or the invites cannot be read."
+      required:
+        - coordinators
+
+    CoordinatorJoinReadiness:
+      type: object
+      description: "The join readiness one coordinator reports from its own host, or why it did not report"
+      properties:
+        instanceId:
+          type: string
+          description: "ID of the coordinator in the registry"
+        host:
+          type: string
+          description: "Host of the coordinator in the registry"
+        port:
+          type: integer
+          description: "Port of the coordinator in the registry"
+        report:
+          $ref: "#/components/schemas/JoinReadinessReport"
+        error:
+          type: string
+          description: "Why the coordinator did not report. Absent when report is present."
+        errorReason:
+          $ref: "#/components/schemas/WorkerAccessReason"
+      required:
+        - instanceId
+        - host
+        - port
+
+    JoinReadinessReport:
+      type: object
+      description: "Whether a worker on another host can join a coordinator, as the coordinator reports it from its own host"
+      properties:
+        listenHost:
+          type: string
+          description: "coordinator.host"
+        port:
+          type: integer
+          description: "coordinator.port"
+        configFile:
+          type: string
+          description: "The config file the coordinator read, or the default path it would read"
+        loopbackOnly:
+          type: boolean
+          description: "True when coordinator.host is localhost, an address in 127.0.0.0/8, or [::1]"
+        hostSource:
+          $ref: "#/components/schemas/ConfigSource"
+        advertise:
+          type: string
+          description: "coordinator.advertise when set explicitly. Absent otherwise."
+        environment:
+          $ref: "#/components/schemas/HostEnvironment"
+        addresses:
+          type: array
+          description: "Addresses a worker on another host may dial, when environment is host. Empty otherwise."
+          items:
+            type: string
+        builtinTLS:
+          type: boolean
+          description: "True only when the coordinator has a usable peer CA"
+        builtinTLSReason:
+          $ref: "#/components/schemas/BuiltinTLSReason"
+        ready:
+          type: boolean
+          description: "True when loopbackOnly is false and builtinTLS is true"
+      required:
+        - listenHost
+        - port
+        - configFile
+        - loopbackOnly
+        - addresses
+        - builtinTLS
+        - ready
+
+    ConfigSource:
+      type: object
+      description: "Where a configuration value came from"
+      properties:
+        kind:
+          $ref: "#/components/schemas/ConfigSourceKind"
+        name:
+          type: string
+          description: "The config file path, the environment variable, or the flag. Absent for a default."
+      required:
+        - kind
+
+    ConfigSourceKind:
+      type: string
+      description: "The kind of source a configuration value came from"
+      enum: ["default", "file", "env", "flag"]
+
+    HostEnvironment:
+      type: string
+      description: |
+        Where a Dagu process runs:
+        - host: neither of the below.
+        - container: a container.
+        - kubernetes: a pod of a cluster.
+      enum: ["host", "container", "kubernetes"]
+
+    BuiltinTLSReason:
+      type: string
+      description: |
+        Why a coordinator has no built-in TLS:
+        - ownCertificates: it uses peer.cert_file and peer.key_file.
+        - caUnavailable: it could not create or read its generated CA.
+      enum: ["ownCertificates", "caUnavailable"]
 
     WorkerVersionDrift:
       type: string
@@ -25454,6 +26409,7 @@ components:
         - clientId
         - clientType
         - agent
+        - pkce
         - status
         - clientSecretConfigured
         - createdAt
@@ -25467,6 +26423,7 @@ components:
           $ref: "#/components/schemas/ConnectionProviderName"
         kind:
           type: string
+          description: "byo for a client a user registered. cimd for this server's Client ID Metadata Document at one authorization server, whose client ID is the document's URL, without a secret. dcr for a client Dagu registered (RFC 7591) for the one connection that uses it. Removing that connection also deletes the app, as a best effort: a failed delete is logged and leaves the app for an admin to remove. The client stays registered at the authorization server."
           enum:
             - byo
             - cimd
@@ -25480,6 +26437,13 @@ components:
           description: "True when an admin attests that the client is set up for use by an AI-powered agent."
         tenant:
           type: string
+        endpoints:
+          $ref: "#/components/schemas/OAuthAppEndpoints"
+        pkce:
+          type: boolean
+          description: "False only for an oauth2 app whose admin turned PKCE off for a server that rejects it."
+        tokenAuth:
+          $ref: "#/components/schemas/OAuthTokenAuth"
         status:
           type: string
           enum:
@@ -25495,6 +26459,30 @@ components:
         updatedAt:
           type: string
           format: date-time
+
+    OAuthTokenAuth:
+      type: string
+      description: "oauth2 and mcp only: how a client with a secret sends it to the token and revoke endpoints, as RFC 7591 names it. client_secret_basic, the default, uses HTTP Basic; client_secret_post puts it in the form. The code exchange, refreshes, and revocations all use it."
+      enum:
+        - client_secret_basic
+        - client_secret_post
+
+    OAuthAppEndpoints:
+      type: object
+      additionalProperties: false
+      description: "The URLs of an oauth2 server, or of an mcp app's authorization server. An mcp app needs authorizeUrl and tokenUrl. Each is HTTPS, or plain HTTP to a loopback address, and holds no credential. In a change, each URL given replaces the stored one, an empty one clears it, and one left out stays."
+      properties:
+        authorizeUrl:
+          type: string
+          description: "Needed for the authorization code grant."
+        tokenUrl:
+          type: string
+          description: "Required."
+        revokeUrl:
+          type: string
+          description: "Where a removed connection's refresh token is revoked (RFC 7009). Without it, no token is revoked."
+        deviceUrl:
+          type: string
 
     OAuthAppListResponse:
       type: object
@@ -25517,10 +26505,12 @@ components:
           type: string
         provider:
           type: string
-          description: "oauth2 and mcp apps are refused until requests take their endpoints."
+          description: "An mcp app is a client that a user registered at an MCP server's authorization server. Its kind is byo. A connection that names it skips discovery, whatever kinds of client the authorization server takes."
           enum:
             - google
             - microsoft
+            - oauth2
+            - mcp
         clientFile:
           type: string
           writeOnly: true
@@ -25536,6 +26526,13 @@ components:
           type: boolean
         tenant:
           type: string
+        endpoints:
+          $ref: "#/components/schemas/OAuthAppEndpoints"
+        pkce:
+          type: boolean
+          description: "oauth2 only. Defaults to true. False turns PKCE off for a server that rejects it."
+        tokenAuth:
+          $ref: "#/components/schemas/OAuthTokenAuth"
 
     UpdateOAuthAppRequest:
       type: object
@@ -25555,6 +26552,12 @@ components:
           type: boolean
         tenant:
           type: string
+        endpoints:
+          $ref: "#/components/schemas/OAuthAppEndpoints"
+        pkce:
+          type: boolean
+        tokenAuth:
+          $ref: "#/components/schemas/OAuthTokenAuth"
 
     ConnectionAccess:
       type: string
@@ -25642,6 +26645,7 @@ components:
             type: string
         resource:
           type: string
+          description: "mcp only: the canonical URL of the MCP server, which mcp.call calls and which receives the token. It never changes, so no tool catalog outlives it."
         allowTokenExport:
           type: boolean
         status:
@@ -25675,6 +26679,42 @@ components:
           type: string
           format: date-time
 
+    ConnectionAttention:
+      type: object
+      required:
+        - needsReconnect
+        - refreshTokenExpiring
+        - workspaces
+      properties:
+        needsReconnect:
+          type: integer
+          description: "Connections in needs_reconnect status in the workspaces the caller can see."
+        refreshTokenExpiring:
+          type: integer
+          description: "Connected connections in those workspaces whose refresh token expires within two days, or has expired, by the expiry the provider reported."
+        workspaces:
+          type: array
+          description: "The workspaces of the connections that either count holds, with global for the connections of DAGs without a workspace label. Those with a connection in needs_reconnect come first, then the others, each part sorted."
+          items:
+            type: string
+        signedIn:
+          type: array
+          description: "Each workspace the caller can see that has a connection whose account signed in, any status but pending, with how many it has, sorted by workspace."
+          items:
+            $ref: "#/components/schemas/ConnectionWorkspaceCount"
+
+    ConnectionWorkspaceCount:
+      type: object
+      required:
+        - workspace
+        - count
+      properties:
+        workspace:
+          type: string
+          description: "The workspace, or global for the connections of DAGs without a workspace label."
+        count:
+          type: integer
+
     ConnectionListResponse:
       type: object
       required:
@@ -25684,13 +26724,14 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/Connection"
+        pagination:
+          $ref: "#/components/schemas/Pagination"
 
     CreateConnectionRequest:
       type: object
       additionalProperties: false
       required:
         - name
-        - app
         - services
       properties:
         name:
@@ -25698,9 +26739,25 @@ components:
           description: "Up to 63 lowercase letters, digits, and hyphens, starting with a letter or digit."
         app:
           type: string
-          description: "The ID of the OAuth app. The connection takes its provider."
+          description: "The ID of the OAuth app. The connection takes its provider. Required without resource. With resource, it names an mcp app that a user registered, which skips discovery; without it, the server discovers the MCP server's authorization server and uses its cimd app, or registers a dcr app for this connection alone."
+        resource:
+          type: string
+          description: "The URL of an MCP server, which makes an mcp connection. It must be HTTPS and is stored in canonical form. Discovery runs only here, and its fetches are HTTPS and bounded. Without app, the scopes default to those the server names; with app, which skips discovery, give the scopes the server needs."
+        client:
+          type: string
+          description: "With resource and without app: the kind of client to use. cimd uses this server's Client ID Metadata Document, which the authorization server must be able to fetch from this server's public URL. dcr registers a client for this connection alone (RFC 7591). Omitted, the server picks cimd when the authorization server takes it and this server has a public HTTPS URL, else dcr."
+          enum:
+            - cimd
+            - dcr
+        grant:
+          type: string
+          description: "Defaults to authorization_code. client_credentials, for an oauth2 app with a client secret, fetches the client's own token at once and needs admin."
+          enum:
+            - authorization_code
+            - client_credentials
         services:
           type: array
+          description: "Presets of the provider. An oauth2 connection has none, and names its scopes and bound hosts instead. An mcp connection has none."
           items:
             $ref: "#/components/schemas/ConnectionServiceRequest"
         scopes:
@@ -25733,6 +26790,404 @@ components:
             type: string
         allowTokenExport:
           type: boolean
+
+    ConnectionRedirectMode:
+      type: string
+      description: "server_callback redirects to this server's public callback, loopback to the CLI's listener on 127.0.0.1, and paste to a loopback URL that fails to load, which the user pastes. loopback needs loopbackRedirectUri, so a client without a listener, such as a browser, omits mode or skips loopback."
+      enum:
+        - server_callback
+        - loopback
+        - paste
+
+    ConnectionRedirect:
+      type: object
+      required:
+        - mode
+        - clientType
+      properties:
+        mode:
+          $ref: "#/components/schemas/ConnectionRedirectMode"
+        clientType:
+          $ref: "#/components/schemas/OAuthClientType"
+        redirectUri:
+          type: string
+          description: "The redirect URI to register in the client. Absent for loopback, whose URI is the CLI's listener on a port it picks."
+
+    ConnectionProviderSetupLinks:
+      type: object
+      properties:
+        clients:
+          type: string
+          description: "Lists the provider's clients, and creates one."
+        consentScreen:
+          type: string
+          description: "Sets who may consent, such as the test users of an app in Testing status."
+        adminTrust:
+          type: string
+          description: "Where an organization's admin trusts a client that its policy blocks."
+
+    ConnectionPreset:
+      type: object
+      required:
+        - name
+        - readScopes
+        - writeScopes
+        - apis
+        - preview
+      properties:
+        name:
+          type: string
+        mcpUrl:
+          type: string
+          description: "The service's MCP server. Absent for a service without one."
+        readScopes:
+          type: array
+          description: "Scopes asked for with read and write access."
+          items:
+            type: string
+        writeScopes:
+          type: array
+          description: "Scopes asked for with write access, beyond readScopes."
+          items:
+            type: string
+        apis:
+          type: array
+          description: "The provider's API IDs to enable in the client's project."
+          items:
+            type: string
+        enableApisUrl:
+          type: string
+          description: "The page that enables apis in the client's project."
+        preview:
+          type: boolean
+          description: "True for a service that works only for members of the provider's developer preview program."
+
+    ConnectionProvider:
+      type: object
+      required:
+        - name
+        - userScopes
+        - services
+      properties:
+        name:
+          $ref: "#/components/schemas/ConnectionProviderName"
+        userScopes:
+          type: array
+          description: "Scopes every connection that signs in a user asks for, whatever its services."
+          items:
+            type: string
+        setupLinks:
+          $ref: "#/components/schemas/ConnectionProviderSetupLinks"
+        services:
+          type: array
+          items:
+            $ref: "#/components/schemas/ConnectionPreset"
+
+    ConnectionProviderListResponse:
+      type: object
+      required:
+        - providers
+        - redirects
+      properties:
+        publicUrl:
+          type: string
+          description: "The server's usable public URL, with its base path: server.public_url, else the tunnel URL, else the origin of this request when it reached localhost or a loopback address such as 127.0.0.1 without a proxy: it has no Forwarded, X-Forwarded-*, or X-Real-IP header, and its Origin or Referer, when present, has the same origin. Absent when it has none. A server behind a proxy needs server.public_url."
+        redirects:
+          type: array
+          description: "The redirect modes the server offers, in the order the server picks the first that works for the app's client type when mode is omitted. loopback works only for a client that listens on 127.0.0.1, such as the CLI."
+          items:
+            $ref: "#/components/schemas/ConnectionRedirect"
+        providers:
+          type: array
+          items:
+            $ref: "#/components/schemas/ConnectionProvider"
+
+    ConnectionTemplate:
+      type: object
+      required:
+        - id
+        - description
+        - spec
+      properties:
+        id:
+          type: string
+          description: "Identifies the template, such as mcp-call."
+        description:
+          type: string
+        spec:
+          type: string
+          description: "The DAG's YAML, naming the requested connection."
+
+    ConnectionTemplateListResponse:
+      type: object
+      required:
+        - templates
+      properties:
+        templates:
+          type: array
+          items:
+            $ref: "#/components/schemas/ConnectionTemplate"
+
+    StartConnectionAuthorizationRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        mode:
+          $ref: "#/components/schemas/ConnectionRedirectMode"
+        loopbackRedirectUri:
+          type: string
+          description: "The http://127.0.0.1 URL with a port that the CLI listens on, for loopback mode."
+        expectedAccount:
+          type: string
+          description: "The email address expected to sign in. A session whose account the provider vouches for with this address, and whose account ID matches the connection's, if it has one, is confirmed without asking. Otherwise it waits in confirm."
+
+    ConnectionAuthorizationStart:
+      type: object
+      required:
+        - session
+        - authorizationUrl
+        - mode
+        - redirectUri
+        - clientId
+        - expiresAt
+      properties:
+        session:
+          type: string
+          description: "The session handle, which reads, confirms, and cancels the session. It is not the OAuth state: complete takes the provider's redirect."
+        authorizationUrl:
+          type: string
+          description: "Opens the provider's consent page. In server_callback mode it may be given to the account's owner, whose browser then reaches this server's callback. In loopback and paste modes the redirect lands on the browser's own machine, so the starter consents there."
+        mode:
+          $ref: "#/components/schemas/ConnectionRedirectMode"
+        redirectUri:
+          type: string
+          description: "The exact redirect URI the client must list."
+        clientId:
+          type: string
+          description: "The app's client ID, which an organization admin may have to trust before consent."
+        expiresAt:
+          type: string
+          format: date-time
+
+    ConnectionProbe:
+      type: object
+      required:
+        - service
+        - ok
+      properties:
+        service:
+          type: string
+        ok:
+          type: boolean
+        error:
+          type: string
+          description: "What failed and how to fix it. Absent when the service answered."
+
+    ConnectionAuthorization:
+      type: object
+      required:
+        - phase
+      properties:
+        phase:
+          type: string
+          enum:
+            - waiting
+            - confirm
+            - connected
+            - failed
+        account:
+          type: string
+          description: "The account that signed in, in confirm."
+        accountId:
+          type: string
+          description: "The provider's immutable ID of the account, in confirm."
+        grantedScopes:
+          type: array
+          items:
+            type: string
+        refreshTokenExpiresAt:
+          type: string
+          format: date-time
+        refreshTokenFix:
+          type: string
+          description: "What to do about the end of the refresh token, when the provider reports one."
+        probes:
+          type: array
+          description: "Each service's check after consent, in confirm."
+          items:
+            $ref: "#/components/schemas/ConnectionProbe"
+        duplicates:
+          type: array
+          description: "Other connections of the workspace that hold the same account through the same client."
+          items:
+            type: string
+        reason:
+          type: string
+          description: "Why the session failed: the provider's error, expired, cancelled, or replaced."
+        expiresAt:
+          type: string
+          format: date-time
+
+    CompleteConnectionAuthorizationRequest:
+      type: object
+      additionalProperties: false
+      description: "Either redirectUrl, or state with code or error."
+      properties:
+        redirectUrl:
+          type: string
+          writeOnly: true
+          description: "The URL the browser landed on after consent, with its query."
+        state:
+          type: string
+          writeOnly: true
+        code:
+          type: string
+          writeOnly: true
+        iss:
+          type: string
+          description: "The issuer the authorization server named in its redirect (RFC 9207). For an mcp app whose authorization server names one, a missing or different issuer fails the session."
+        error:
+          type: string
+        errorDescription:
+          type: string
+
+    ConfirmConnectionAuthorizationRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - session
+      properties:
+        session:
+          type: string
+
+    ConnectionTestResponse:
+      type: object
+      required:
+        - services
+      properties:
+        services:
+          type: array
+          items:
+            $ref: "#/components/schemas/ConnectionProbe"
+
+    ConnectionTool:
+      type: object
+      required:
+        - name
+        - inputSchema
+      properties:
+        name:
+          type: string
+        description:
+          type: string
+        inputSchema:
+          type: object
+          additionalProperties: true
+          description: "The tool's input as a JSON Schema."
+        annotations:
+          type: object
+          additionalProperties: true
+          description: "The tool's MCP annotations, such as readOnlyHint."
+
+    ConnectionToolServer:
+      type: object
+      required:
+        - server
+        - tools
+      properties:
+        server:
+          type: string
+          description: "The service, or empty for an mcp connection."
+        listedAt:
+          type: string
+          format: date-time
+        tools:
+          type: array
+          items:
+            $ref: "#/components/schemas/ConnectionTool"
+        error:
+          type: string
+          description: "Why the tools could not be listed. tools is then empty."
+
+    ConnectionToolsResponse:
+      type: object
+      required:
+        - servers
+      properties:
+        servers:
+          type: array
+          items:
+            $ref: "#/components/schemas/ConnectionToolServer"
+
+    ConnectionToolCallRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        server:
+          type: string
+          description: "The service whose MCP server to call. Omitted for an mcp connection."
+        arguments:
+          type: object
+          additionalProperties: true
+          x-go-type: json.RawMessage
+          description: "The tool's arguments, as mcp.call's with.arguments, at most 64 KiB as JSON. Numbers keep their literal."
+
+    ConnectionToolCallResponse:
+      type: object
+      required:
+        - status
+      properties:
+        status:
+          type: string
+          enum:
+            - done
+            - confirm
+          description: "done carries output; confirm carries call, confirmation, and expiresAt."
+        output:
+          type: object
+          additionalProperties: true
+          x-go-type: json.RawMessage
+          description: "What an mcp.call step writes to its output: content, structured_content, json, and is_error, or error with its kind and message, as the step writes it."
+        call:
+          type: string
+          description: "The ID that answers this form. Each form of a call gets its own."
+        confirmation:
+          $ref: "#/components/schemas/ConnectionToolConfirmation"
+        expiresAt:
+          type: string
+          format: date-time
+          description: "When the server stops holding the call."
+
+    ConnectionToolConfirmation:
+      type: object
+      required:
+        - message
+      properties:
+        message:
+          type: string
+          description: "The MCP server's question."
+        requestedSchema:
+          type: object
+          additionalProperties: true
+          description: "The form's fields as a flat JSON Schema object, as MCP form elicitation sends it."
+
+    ConnectionToolCallAnswer:
+      type: object
+      additionalProperties: false
+      required:
+        - action
+      properties:
+        action:
+          type: string
+          enum:
+            - accept
+            - decline
+            - cancel
+        content:
+          type: object
+          additionalProperties: true
+          x-go-type: json.RawMessage
+          description: "The form's values, with accept, at most 64 KiB as JSON. Numbers keep their literal."
 
     ViewColumn:
       type: string

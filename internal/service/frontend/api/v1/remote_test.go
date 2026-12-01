@@ -89,6 +89,7 @@ func serveRemoteNodeRequestTo(t *testing.T, remote http.Handler, server config.S
 // A remote node runs proxied requests with its stored credential, so the
 // caller needs the permission the matching local handler would require.
 func TestRemoteNodeAuthorization(t *testing.T) {
+	t.Parallel()
 	all := auth.AllWorkspaceAccess()
 	viewer := &auth.User{Role: auth.RoleViewer, WorkspaceAccess: all}
 	operator := &auth.User{Role: auth.RoleOperator, WorkspaceAccess: all}
@@ -160,8 +161,16 @@ func TestRemoteNodeAuthorization(t *testing.T) {
 		{name: "node tests are never forwarded", method: http.MethodPost, path: "/api/v1/node-connection-tests", user: admin, permissions: writeAndRun},
 		{name: "host key trusts are never forwarded", method: http.MethodPost, path: "/api/v1/node-host-keys", user: admin, permissions: writeAndRun},
 		{name: "connections are never forwarded", method: http.MethodGet, path: "/api/v1/connections", user: admin},
+		{name: "admin lists worker invites", method: http.MethodGet, path: "/api/v1/workers/invites", user: admin, wantCall: true},
+		{name: "manager cannot list worker invites", method: http.MethodGet, path: "/api/v1/workers/invites", user: manager},
+		{name: "worker invites are never created remotely", method: http.MethodPost, path: "/api/v1/workers/invites", user: admin},
+		{name: "worker invites are never deleted remotely", method: http.MethodDelete, path: "/api/v1/workers/invites/invite-1", user: admin},
+		{name: "workers are never removed remotely", method: http.MethodPost, path: "/api/v1/workers/removals", user: admin},
 		{name: "connection removals are never forwarded", method: http.MethodDelete, path: "/api/v1/connections/work", user: admin},
 		{name: "OAuth apps are never forwarded", method: http.MethodPost, path: "/api/v1/oauth-apps", user: admin},
+		{name: "connects are never forwarded", method: http.MethodPost, path: "/api/v1/connections/work/authorization", user: admin},
+		{name: "connection tools are never forwarded", method: http.MethodGet, path: "/api/v1/connections/work/tools", user: admin},
+		{name: "connection providers are never forwarded", method: http.MethodGet, path: "/api/v1/connection-providers", user: admin},
 		{name: "manager reads audit logs", method: http.MethodGet, path: "/api/v1/audit", user: manager, wantCall: true},
 		{name: "developer cannot create an API key", method: http.MethodPost, path: "/api/v1/api-keys", user: developer, permissions: writeAndRun},
 		{name: "admin creates an API key", method: http.MethodPost, path: "/api/v1/api-keys", user: admin, wantCall: true},
@@ -174,6 +183,7 @@ func TestRemoteNodeAuthorization(t *testing.T) {
 
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
 			status, called := serveRemoteNodeRequest(t, config.Server{Permissions: test.permissions}, test.user, test.method, test.path)
 
 			assert.Equal(t, test.wantCall, called)
@@ -188,6 +198,7 @@ func TestRemoteNodeAuthorization(t *testing.T) {
 // that names a profile is checked against the remote node before it is
 // forwarded, as the remote node would check it for the caller's own role.
 func TestRemoteNodeProfileAuthorization(t *testing.T) {
+	t.Parallel()
 	all := auth.AllWorkspaceAccess()
 	operator := &auth.User{Role: auth.RoleOperator, WorkspaceAccess: all}
 	admin := &auth.User{Role: auth.RoleAdmin, WorkspaceAccess: all}
@@ -249,6 +260,7 @@ func TestRemoteNodeProfileAuthorization(t *testing.T) {
 // caller sends, such as a cookie. The probe carries the same headers as the
 // run, so the proxy cannot reject the probe and then accept the run.
 func TestRemoteNodeProfileProbeSendsCallerHeaders(t *testing.T) {
+	t.Parallel()
 	operator := &auth.User{Role: auth.RoleOperator, WorkspaceAccess: auth.AllWorkspaceAccess()}
 	var forwarded atomic.Bool
 	remote := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -275,6 +287,7 @@ func TestRemoteNodeProfileProbeSendsCallerHeaders(t *testing.T) {
 }
 
 func TestRemoteNodeStreamAuthorization(t *testing.T) {
+	t.Parallel()
 	viewer := &auth.User{Role: auth.RoleViewer, WorkspaceAccess: auth.AllWorkspaceAccess()}
 	scoped := &auth.User{Role: auth.RoleViewer, WorkspaceAccess: &auth.WorkspaceAccess{
 		Grants: []auth.WorkspaceGrant{{Workspace: "ops", Role: auth.RoleAdmin}},
@@ -312,6 +325,7 @@ func TestRemoteNodeStreamAuthorization(t *testing.T) {
 }
 
 func TestRemoteSyncAuthorization(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name       string
 		method     string
@@ -389,6 +403,7 @@ func TestRemoteSyncAuthorization(t *testing.T) {
 }
 
 func TestRemoteLicenseAuthorization(t *testing.T) {
+	t.Parallel()
 	viewer := &auth.User{Role: auth.RoleViewer, WorkspaceAccess: auth.AllWorkspaceAccess()}
 	admin := &auth.User{Role: auth.RoleAdmin, WorkspaceAccess: auth.AllWorkspaceAccess()}
 	tests := []struct {
@@ -430,6 +445,7 @@ func TestRemoteLicenseAuthorization(t *testing.T) {
 }
 
 func TestIsCleanPath(t *testing.T) {
+	t.Parallel()
 	for p, want := range map[string]bool{
 		"/api/v1/license/status":  true,
 		"/api/v1/dags/":           true,
@@ -444,6 +460,7 @@ func TestIsCleanPath(t *testing.T) {
 }
 
 func TestRemoteNodeProxyPreservesHumanTaskCompletionRequest(t *testing.T) {
+	t.Parallel()
 	const rawBody = "{\n  \"count\": 9007199254740993\n}\n"
 	type receivedRequest struct {
 		path          string
@@ -511,6 +528,7 @@ func TestRemoteNodeProxyPreservesHumanTaskCompletionRequest(t *testing.T) {
 // so the remote node must receive that path rather than its decoded form, in
 // which an escaped slash would name a different operation.
 func TestRemoteNodeProxyKeepsEscapedPath(t *testing.T) {
+	t.Parallel()
 	received := make(chan string, 1)
 	remoteServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		received <- r.URL.EscapedPath()
@@ -533,6 +551,7 @@ func TestRemoteNodeProxyKeepsEscapedPath(t *testing.T) {
 }
 
 func TestRemoteNodeProxyPreservesStructuredError(t *testing.T) {
+	t.Parallel()
 	const responseBody = `{
 		"code":"human_task_resume_failed",
 		"message":"completion was saved but resume failed",
@@ -569,6 +588,7 @@ func TestRemoteNodeProxyPreservesStructuredError(t *testing.T) {
 // A skill file read through a remote node keeps the headers that name the
 // skill version and the file.
 func TestRemoteNodeProxyKeepsFileHeaders(t *testing.T) {
+	t.Parallel()
 	remoteServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/octet-stream")
 		w.Header().Set("Content-Disposition", `attachment; filename="a.bin"`)
@@ -594,6 +614,7 @@ func TestRemoteNodeProxyKeepsFileHeaders(t *testing.T) {
 }
 
 func TestLegacyWikiProxyPath(t *testing.T) {
+	t.Parallel()
 	tests := map[string]string{
 		"/api/v1/wiki":                        "/api/v1/docs",
 		"/api/v1/wiki/search":                 "/api/v1/docs/search",
@@ -613,6 +634,7 @@ func TestLegacyWikiProxyPath(t *testing.T) {
 }
 
 func TestRemoteLogDownloadStreams(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		suffix      string
 		contentType string
@@ -671,6 +693,7 @@ func TestRemoteLogDownloadStreams(t *testing.T) {
 // A skill ZIP streams through a remote node with its headers, also past the
 // write deadline of the server, so the proxy never holds the whole ZIP.
 func TestRemoteSkillDownloadStreams(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct{ method, path string }{
 		{method: http.MethodGet, path: "/skills/demo/download"},
 		{method: http.MethodPost, path: "/skills-download"},
@@ -722,7 +745,50 @@ func TestRemoteSkillDownloadStreams(t *testing.T) {
 	}
 }
 
+// A remote node may start a skill ZIP before it has read the request body.
+// The proxy keeps forwarding the body while the ZIP streams back, so a client
+// that sends the rest of its body after the headers arrive still gets the ZIP.
+func TestRemoteSkillDownloadBodyAfterHeaders(t *testing.T) {
+	t.Parallel()
+	const head, rest = `{"names":`, `["demo"]}`
+	remote := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		assert.NoError(t, http.NewResponseController(w).EnableFullDuplex())
+		w.Header().Set("Content-Type", "application/zip")
+		_, _ = w.Write([]byte("zip"))
+		_ = http.NewResponseController(w).Flush()
+		body, err := io.ReadAll(r.Body)
+		assert.NoError(t, err)
+		assert.Equal(t, head+rest, string(body))
+		_, _ = w.Write([]byte("tail"))
+	}))
+	defer remote.Close()
+	resolver := remotenode.NewResolver([]config.RemoteNode{{Name: "edge", APIBaseURL: remote.URL + "/api/v1"}}, nil)
+	proxy := httptest.NewServer(WithRemoteNode(resolver, "/api/v1")(http.NotFoundHandler()))
+	defer proxy.Close()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	bodyReader, bodyWriter := io.Pipe()
+	// The client waits for its body to end even after the deadline, so the
+	// deadline also ends the body.
+	context.AfterFunc(ctx, func() { _ = bodyWriter.CloseWithError(ctx.Err()) })
+	request, err := http.NewRequestWithContext(ctx, http.MethodPost, proxy.URL+"/api/v1/skills-download?remoteNode=edge", bodyReader)
+	require.NoError(t, err)
+	go func() { _, _ = bodyWriter.Write([]byte(head)) }()
+	resp, err := proxy.Client().Do(request)
+	require.NoError(t, err)
+	defer func() { _ = resp.Body.Close() }()
+	require.Equal(t, http.StatusOK, resp.StatusCode)
+	_, _ = bodyWriter.Write([]byte(rest))
+	require.NoError(t, bodyWriter.Close())
+
+	got, err := io.ReadAll(resp.Body)
+	require.NoError(t, err)
+	require.Equal(t, "ziptail", string(got))
+}
+
 func TestRemoteLogDownloadAbort(t *testing.T) {
+	t.Parallel()
 	for _, suffix := range []string{"/steps/log/download", "/steps/build/log/download"} {
 		t.Run(suffix, func(t *testing.T) {
 			remote := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -743,6 +809,7 @@ func TestRemoteLogDownloadAbort(t *testing.T) {
 // Log download bodies are forwarded unchanged, so the remote may only pick an
 // encoding the client accepts.
 func TestRemoteLogDownloadEncoding(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		name       string
 		accept     string
@@ -786,6 +853,7 @@ func TestRemoteLogDownloadEncoding(t *testing.T) {
 
 // Writers that cannot flush still receive the whole log download.
 func TestRemoteLogDownloadWithoutFlush(t *testing.T) {
+	t.Parallel()
 	remote := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "text/plain")
 		_, _ = w.Write([]byte("log body"))
@@ -803,6 +871,7 @@ func TestRemoteLogDownloadWithoutFlush(t *testing.T) {
 // A remote that stops sending mid-download fails the transfer instead of
 // holding the client connection open.
 func TestRemoteLogDownloadIdleTimeout(t *testing.T) {
+	t.Parallel()
 	remote := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/plain")
 		_, _ = w.Write([]byte("partial"))
@@ -825,6 +894,7 @@ func TestRemoteLogDownloadIdleTimeout(t *testing.T) {
 }
 
 func TestIsLogDownload(t *testing.T) {
+	t.Parallel()
 	for _, suffix := range []string{
 		"/log/download",
 		"/steps/build/log/download",
@@ -849,6 +919,7 @@ func TestIsLogDownload(t *testing.T) {
 }
 
 func TestRemoteStepLogForm(t *testing.T) {
+	t.Parallel()
 	for _, suffix := range []string{"/steps/log/download", "/sub-dag-runs/child/steps/log/download"} {
 		t.Run(suffix, func(t *testing.T) {
 			remote := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

@@ -14,6 +14,9 @@ import (
 type jsonTestReport struct {
 	Cases        []jsonTestCase    `json:"cases"`
 	InvalidFiles []jsonInvalidFile `json:"invalid_files,omitempty"`
+	// UntestedDAGs names the DAG files that load and that no selected test
+	// file tests.
+	UntestedDAGs []string `json:"untested_dags,omitempty"`
 }
 
 type jsonTestCase struct {

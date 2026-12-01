@@ -27,6 +27,10 @@ import (
 	"google.golang.org/grpc/status"
 )
 
+// testLogFlushInterval replaces the production flush interval where a test
+// waits for idle output to be sent.
+const testLogFlushInterval = 20 * time.Millisecond
+
 // logStreamerMockClient implements coordinator.Client for testing log streamer
 type logStreamerMockClient struct {
 	coordinator.Client // Embed to satisfy interface (unused methods will panic)
@@ -352,6 +356,8 @@ func TestFlushIfDue_SmallDataWhileOpen(t *testing.T) {
 		},
 	}
 	streamer := coordreport.NewLogStreamer(client, "w", "r", "d", "a", ir.DAGRunRef{})
+	// Long enough that the first check below runs before the data is due.
+	coordreport.SetLogFlushInterval(streamer, 500*time.Millisecond)
 	writer := streamer.NewStepWriter(context.Background(), "step", runctx.StreamTypeStdout).(*coordreport.StepLogWriter)
 	defer func() { require.NoError(t, writer.Close()) }()
 
@@ -391,6 +397,7 @@ func TestSparseLogsRecoverAfterServerRejection(t *testing.T) {
 				},
 			}
 			streamer := coordreport.NewLogStreamer(client, "w", "r", "d", "a", ir.DAGRunRef{})
+			coordreport.SetLogFlushInterval(streamer, testLogFlushInterval)
 			var writer io.WriteCloser
 			if scheduler {
 				file, err := os.CreateTemp(t.TempDir(), "scheduler-*.log")
@@ -1836,6 +1843,7 @@ func TestSchedulerLogWriterFlushesSparseDataWhileOpen(t *testing.T) {
 		},
 	}
 	streamer := coordreport.NewLogStreamer(client, "w", "r", "d", "a", ir.DAGRunRef{})
+	coordreport.SetLogFlushInterval(streamer, testLogFlushInterval)
 
 	localFile, err := os.CreateTemp(t.TempDir(), "scheduler-*.log")
 	require.NoError(t, err)
@@ -1871,6 +1879,7 @@ func TestSchedulerLogWriterRetriesSparseDataAfterStreamOpenFailure(t *testing.T)
 		},
 	}
 	streamer := coordreport.NewLogStreamer(client, "w", "r", "d", "a", ir.DAGRunRef{})
+	coordreport.SetLogFlushInterval(streamer, testLogFlushInterval)
 
 	localFile, err := os.CreateTemp(t.TempDir(), "scheduler-*.log")
 	require.NoError(t, err)

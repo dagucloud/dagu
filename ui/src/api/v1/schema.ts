@@ -268,6 +268,90 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/workers/invites": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List worker invites
+         * @description Lists the invites that let workers on other hosts join, without their secrets, as one coordinator reads them. The coordinators share the invite records. Admin only.
+         */
+        get: operations["listWorkerInvites"];
+        put?: never;
+        /**
+         * Create a worker invite
+         * @description Creates an invite that lets a worker on another host join. Only this response contains the invite. A coordinator that listens on loopback only still creates it. Admin only, and not forwarded to a remote node.
+         */
+        post: operations["createWorkerInvite"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/workers/invites/{inviteId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Delete a worker invite
+         * @description Deletes an invite, so it lets no further worker join. Workers that joined with it keep their certificates. When a coordinator deletes the invite and its answer is lost, the server confirms from the invites, within this same request, that the invite is gone, and answers 204. A later delete of the same ID answers 404. Admin only, and not forwarded to a remote node.
+         */
+        delete: operations["deleteWorkerInvite"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/workers/removals": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Remove a worker
+         * @description Revokes the named certificate of a worker that joined with an invite, and no other certificate of that worker. A restart with that certificate is refused, but the invites stay as they are: a reusable invite that has not expired still lets the worker join again. Delete the invite to stop that. The request names the certificate the workers list shows, so a worker that joined again with a new certificate is not removed by mistake. A worker that is not connected is removed at once. A connected one gets no new runs and is removed once the runs it holds end. Admin only, and not forwarded to a remote node.
+         */
+        post: operations["removeWorker"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/workers/join-readiness": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get worker join readiness
+         * @description Reports, for each coordinator in the registry, whether a worker on another host can join it, and the address of the newest invite made for one. Admin only.
+         */
+        get: operations["getWorkerJoinReadiness"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/dags": {
         parameters: {
             query?: never;
@@ -1030,12 +1114,14 @@ export interface paths {
          * @description Gives the activity over a window that ends now of each DAG that a
          *     `fileName` names, in the order of the request, each name once. A name
          *     that names no DAG of `GET /dags` that the caller can see is left out,
-         *     with no error. A plain DAG lists its runs that started in the window,
-         *     the last started first, and its runs still in progress. It finds them
-         *     among the runs created since one window before the window, at most the
-         *     1000 created last, so a run that waited in a queue for longer shows
-         *     only while it is the latest run. A service DAG gives the buckets of its
-         *     run history instead.
+         *     with no error. A plain DAG lists its runs that started in the window
+         *     and its runs still in progress, the last started first, at most 60:
+         *     the 60 that started last of the runs it reads. It reads the runs
+         *     created since one window before the window, the created last first,
+         *     until it holds more than 60 that show, and at most the 1000 created
+         *     last, so it can leave out a run created before 1000 newer runs. A run
+         *     created before one window before the window shows only while it is the
+         *     latest run. A service DAG gives the buckets of its run history instead.
          *
          */
         get: operations["getDAGListActivity"];
@@ -2728,8 +2814,9 @@ export interface paths {
          * Update notification settings
          * @description Updates workspace-level notification settings. SMTP passwords are accepted
          *     in the request but are never returned. Omit password on updates to preserve
-         *     the existing password, or set clearPassword to remove it. Developer,
-         *     manager, or admin only.
+         *     the existing password, or set clearPassword to remove it. A new host or
+         *     port drops the stored password unless the same request sets it again.
+         *     Developer, manager, or admin only.
          *
          */
         put: operations["updateNotificationSettings"];
@@ -2849,7 +2936,9 @@ export interface paths {
         /**
          * Update notification channel
          * @description Replaces a notification channel. Existing secret values
-         *     are preserved when omitted. Developer, manager, or admin only.
+         *     are preserved when omitted. A new webhook URL drops the stored
+         *     headers and HMAC secret unless the same request sets them again.
+         *     Developer, manager, or admin only.
          *
          */
         put: operations["updateNotificationChannel"];
@@ -3431,7 +3520,8 @@ export interface paths {
          * @description Creates or replaces server-side notification settings for a DAG.
          *     Secret values are accepted in the request but are never returned.
          *     Existing secret values are preserved when omitted for an existing target.
-         *     Developer, manager, or admin only.
+         *     A new webhook URL drops the stored headers and HMAC secret unless the
+         *     same request sets them again. Developer, manager, or admin only.
          *
          */
         put: operations["updateDAGNotifications"];
@@ -5500,13 +5590,13 @@ export interface paths {
         };
         /**
          * List connections
-         * @description Lists the connections of one workspace with their status, without secrets. Needs viewer or above in the workspace.
+         * @description Lists the connections of one workspace in name order with their status, without secrets. With page or perPage, it returns that page and its pagination, and reads the status of only that page's connections. Needs viewer or above in the workspace.
          */
         get: operations["listConnections"];
         put?: never;
         /**
          * Create a connection
-         * @description Creates a connection in pending status, without tokens, for the authorization code grant. The workspace must exist. Needs manager or above in the workspace, and admin to allow token export.
+         * @description Creates a connection in pending status, without tokens, for the authorization code grant. A client_credentials connection fetches its token at once: it is connected when the fetch succeeds, and otherwise pending with the provider's error as its reason. The workspace must exist. Needs manager or above in the workspace, and admin to allow token export or to use client_credentials.
          */
         post: operations["createConnection"];
         delete?: never;
@@ -5545,9 +5635,295 @@ export interface paths {
         head?: never;
         /**
          * Change a connection's metadata
-         * @description Changes the fields given and leaves the tokens as they are, so a service added later shows its missing scopes until a reconnect. The name, workspace, app, and resource never change. Needs manager or above in the workspace, and admin to change token export.
+         * @description Changes the fields given and leaves the tokens as they are, so a service added later shows its missing scopes until a reconnect. New scopes of a client_credentials connection instead replace its token with one fetched for them; when that fetch fails, the change still succeeds, no token is left, and the next token request fetches again. The name, workspace, app, and resource never change. Needs manager or above in the workspace, and admin to change token export or to set the scopes or bound hosts of a client_credentials connection.
          */
         patch: operations["updateConnection"];
+        trace?: never;
+    };
+    "/connection-attention": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Count the connections that need attention
+         * @description Counts the connections in the workspaces where the caller is viewer or above that need reconnecting, and those whose refresh token expires within two days, and names their workspaces. The navigation badge reads it, and the connectionattention SSE topic streams the same body.
+         */
+        get: operations["getConnectionAttention"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/connection-providers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List connection providers
+         * @description Lists the providers this server connects, with their services, scopes, and setup pages, and the redirect modes the server offers with the redirect URI to register for each. Needs a signed-in user.
+         */
+        get: operations["listConnectionProviders"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/connection-templates": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List starter DAGs
+         * @description Lists the starter DAGs, which work with a connection of any provider, each naming the given connection. The DAGs carry no workspace label. A connection name that breaks the name rule is refused with 400. Needs a signed-in user.
+         */
+        get: operations["listConnectionTemplates"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/connections/{name}/authorization": {
+        parameters: {
+            query?: {
+                /** @description The workspace that owns the connection: global, or omitted, for the connections of DAGs without a workspace label, or a lowercase workspace name. */
+                workspace?: components["parameters"]["ConnectionWorkspace"];
+                /** @description name of the remote node */
+                remoteNode?: components["parameters"]["RemoteNode"];
+            };
+            header?: never;
+            path: {
+                name: components["parameters"]["ConnectionName"];
+            };
+            cookie?: never;
+        };
+        /**
+         * Read a connect session
+         * @description Returns waiting, or confirm with the account, while the session is in progress. After it ends, connected when it is the connection's last confirmed session, and otherwise failed with a reason. An earlier confirmed session reads failed with reason replaced once a later one is confirmed, so the status is not a history of confirms. Needs viewer or above in the workspace.
+         */
+        get: operations["getConnectionAuthorization"];
+        put?: never;
+        /**
+         * Start a connect or reconnect
+         * @description Starts a connect session, which replaces an earlier one. The live tokens stay until the starter confirms. A redirect mode that does not work for the server or the app's client type is refused with 400. Needs manager or above in the workspace.
+         */
+        post: operations["startConnectionAuthorization"];
+        /**
+         * Cancel a connect session
+         * @description Fails a session that has not ended. The live tokens stay. Needs manager or above in the workspace.
+         */
+        delete: operations["cancelConnectionAuthorization"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/connections/{name}/authorization/complete": {
+        parameters: {
+            query?: {
+                /** @description The workspace that owns the connection: global, or omitted, for the connections of DAGs without a workspace label, or a lowercase workspace name. */
+                workspace?: components["parameters"]["ConnectionWorkspace"];
+                /** @description name of the remote node */
+                remoteNode?: components["parameters"]["RemoteNode"];
+            };
+            header?: never;
+            path: {
+                name: components["parameters"]["ConnectionName"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Complete a loopback or paste session
+         * @description Completes a loopback or paste session from the provider's redirect: the URL the browser landed on, or its code and state. The session moves to confirm, or to connected when the expected account signed in with the account ID the connection already has, if any. Read the session afterwards to learn which. A consent that the provider refused fails the session and returns 400 with the provider's error. A redirect for a session that no longer waits is refused with 409. Needs manager or above in the workspace.
+         */
+        post: operations["completeConnectionAuthorization"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/connections/{name}/authorization/confirm": {
+        parameters: {
+            query?: {
+                /** @description The workspace that owns the connection: global, or omitted, for the connections of DAGs without a workspace label, or a lowercase workspace name. */
+                workspace?: components["parameters"]["ConnectionWorkspace"];
+                /** @description name of the remote node */
+                remoteNode?: components["parameters"]["RemoteNode"];
+            };
+            header?: never;
+            path: {
+                name: components["parameters"]["ConnectionName"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Confirm the account of a connect session
+         * @description Makes the session's tokens live. Only the user who started the session may confirm it; another user gets 403 and the session stays in confirm. Needs manager or above in the workspace.
+         */
+        post: operations["confirmConnectionAuthorization"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/connections/{name}/token": {
+        parameters: {
+            query?: {
+                /** @description The workspace that owns the connection: global, or omitted, for the connections of DAGs without a workspace label, or a lowercase workspace name. */
+                workspace?: components["parameters"]["ConnectionWorkspace"];
+                /** @description name of the remote node */
+                remoteNode?: components["parameters"]["RemoteNode"];
+            };
+            header?: never;
+            path: {
+                name: components["parameters"]["ConnectionName"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Fetch a token without a user
+         * @description The reconnect of a client_credentials connection: fetches a new token with the client's credentials and makes it live, increasing the generation. A failed fetch returns 502 with the provider's error and changes no status. A connection of another grant is refused with 400. Needs manager or above in the workspace.
+         */
+        post: operations["fetchConnectionToken"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/connections/{name}/test": {
+        parameters: {
+            query?: {
+                /** @description The workspace that owns the connection: global, or omitted, for the connections of DAGs without a workspace label, or a lowercase workspace name. */
+                workspace?: components["parameters"]["ConnectionWorkspace"];
+                /** @description name of the remote node */
+                remoteNode?: components["parameters"]["RemoteNode"];
+            };
+            header?: never;
+            path: {
+                name: components["parameters"]["ConnectionName"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Test a connection
+         * @description Probes each service with the connection's live token. With an app that has the agent flag, a service with an MCP server runs tools/list, which refreshes its tool catalog. Any other service reads its REST profile, which checks neither MCP access nor the catalog. A connection that needs a reconnect is refused with 409, and a refresh that fails for a reason that may pass returns 502 with the provider's error. Needs developer or above in the workspace.
+         */
+        post: operations["testConnection"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/connections/{name}/tools": {
+        parameters: {
+            query?: {
+                /** @description The workspace that owns the connection: global, or omitted, for the connections of DAGs without a workspace label, or a lowercase workspace name. */
+                workspace?: components["parameters"]["ConnectionWorkspace"];
+                /** @description name of the remote node */
+                remoteNode?: components["parameters"]["RemoteNode"];
+            };
+            header?: never;
+            path: {
+                name: components["parameters"]["ConnectionName"];
+            };
+            cookie?: never;
+        };
+        /**
+         * List a connection's MCP tools
+         * @description Reads the tool catalog of each MCP service, or of the one that server names. A catalog older than 10 minutes is listed again. At most one listing of a catalog runs at a time on a host, however many callers ask. A server that is not one of the connection's MCP services is refused with 400. Needs developer or above in the workspace.
+         */
+        get: operations["listConnectionTools"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/connections/{name}/tools/{tool}/call": {
+        parameters: {
+            query?: {
+                /** @description The workspace that owns the connection: global, or omitted, for the connections of DAGs without a workspace label, or a lowercase workspace name. */
+                workspace?: components["parameters"]["ConnectionWorkspace"];
+                /** @description name of the remote node */
+                remoteNode?: components["parameters"]["RemoteNode"];
+            };
+            header?: never;
+            path: {
+                name: components["parameters"]["ConnectionName"];
+                tool: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Try an MCP tool of a connection
+         * @description Calls the tool once, as an mcp.call step with the connection and server does, and returns the step's output. When the MCP server asks to confirm the action, returns its form and a call ID instead. The server holds the call in memory for up to 10 minutes from its start; only the user who started it may answer. Each request waits at most 50 seconds for the output or the next form; a call that takes longer fails with kind timeout. Responses over 192 KiB fail the call with kind too_large, and so does an output over 128 KiB. A form over 64 KiB, or one in url mode, which Dagu does not advertise, is cancelled without being shown. Each call is audited without its arguments. A server that is not one of the connection's MCP services is refused with 400, arguments over 64 KiB with 413, and a call beyond 8 in flight on this server, or 4 per user, with 429. Needs developer or above in the workspace.
+         */
+        post: operations["callConnectionTool"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/connections/{name}/calls/{call}/confirmation": {
+        parameters: {
+            query?: {
+                /** @description The workspace that owns the connection: global, or omitted, for the connections of DAGs without a workspace label, or a lowercase workspace name. */
+                workspace?: components["parameters"]["ConnectionWorkspace"];
+                /** @description name of the remote node */
+                remoteNode?: components["parameters"]["RemoteNode"];
+            };
+            header?: never;
+            path: {
+                name: components["parameters"]["ConnectionName"];
+                call: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Answer a Try it confirmation
+         * @description Sends the person's answer to the MCP server's confirmation request and returns the tool's output, or the server's next form with a new call ID. An answer names the ID of the form it answers. An ID of an earlier form, of a call that ended, or of a call that another server holds fails with 404 and code call_not_found; call the tool again. Another user gets 403 and the form keeps waiting. Content over 64 KiB is refused with 413. The request waits at most 50 seconds, as a call does. Needs developer or above in the workspace.
+         */
+        post: operations["answerConnectionToolCall"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/workspaces": {
@@ -5560,7 +5936,15 @@ export interface paths {
         /** List all workspaces */
         get: operations["listWorkspaces"];
         put?: never;
-        /** Create a workspace */
+        /**
+         * Create a workspace
+         * @description Creates a workspace. An existing Wiki folder spelled exactly as the
+         *     workspace name becomes the workspace's Wiki: its pages leave the
+         *     default Wiki and only users with access to the workspace see them.
+         *     An existing Wiki page with the workspace name is a conflict, and so
+         *     is a Wiki folder that differs in letter case or is a symlink.
+         *
+         */
         post: operations["createWorkspace"];
         delete?: never;
         options?: never;
@@ -5603,7 +5987,20 @@ export interface paths {
         delete: operations["deleteWorkspace"];
         options?: never;
         head?: never;
-        /** Update a workspace */
+        /**
+         * Update a workspace
+         * @description Updates a workspace. A rename moves the workspace's Wiki folder, the
+         *     real folder spelled exactly as the current name, to the new name. A
+         *     folder that differs in letter case or is a symlink stays. When the
+         *     workspace has no Wiki folder, an existing Wiki folder spelled
+         *     exactly as the new name becomes its Wiki, and only
+         *     users with access to the workspace see those pages. A rename
+         *     conflicts with a Wiki page named after either name, with a Wiki
+         *     folder under the new name when the workspace has its own, and with a
+         *     Wiki folder under the new name that differs in letter case or is a
+         *     symlink.
+         *
+         */
         patch: operations["updateWorkspace"];
         trace?: never;
     };
@@ -6654,6 +7051,11 @@ export interface components {
          * @enum {string}
          */
         NotificationEventType: NotificationEventType;
+        /**
+         * @description Event that a notification route can select: a DAG run event, or a connection event. connection.needs_attention is sent when a connection needs a reconnect or its OAuth app is refused. connection.restored is sent when a connection is reconnected, or when an admin changes the client ID or secret of a refused app, which returns the app to ok before the provider has accepted the new client. A route that lists no events receives the default run events only.
+         * @enum {string}
+         */
+        NotificationRouteEventType: NotificationRouteEventType;
         /** @description Email notification target. SMTP transport is configured in workspace notification settings. */
         NotificationEmailTarget: {
             /** @description Sender address. Defaults to the workspace SMTP sender. */
@@ -6709,7 +7111,7 @@ export interface components {
             port?: string;
             /** @description SMTP username */
             username?: string;
-            /** @description SMTP password. Omit on updates to preserve the existing password. */
+            /** @description SMTP password. Omit on updates to preserve the existing password while the host and port stay the same. */
             password?: string;
             /** @description Clear the stored SMTP password. */
             clearPassword?: boolean;
@@ -6759,7 +7161,7 @@ export interface components {
             /** @description Whether this route receives notifications */
             enabled: boolean;
             /** @description Events delivered by this route. Omit only for backward compatibility; new clients should send an explicit event list. */
-            events?: components["schemas"]["NotificationEventType"][];
+            events?: components["schemas"]["NotificationRouteEventType"][];
         };
         /** @description Route from notification events to a notification channel */
         NotificationRoute: {
@@ -6770,7 +7172,7 @@ export interface components {
             /** @description Whether this route receives notifications */
             enabled: boolean;
             /** @description Events delivered by this route. Empty is treated as operational defaults for backward compatibility. */
-            events?: components["schemas"]["NotificationEventType"][];
+            events?: components["schemas"]["NotificationRouteEventType"][];
         };
         /** @description Replacement route set for a global or workspace notification scope */
         NotificationRouteSetInput: {
@@ -6810,13 +7212,13 @@ export interface components {
              * @description HTTP or HTTPS endpoint to POST notification payloads to. Omit on updates to preserve the existing URL.
              */
             url?: string;
-            /** @description Additional request headers. Values are encrypted at rest. When provided, this replaces the stored header set. */
+            /** @description Additional request headers. Values are encrypted at rest. When provided, this replaces the stored header set. Omit on updates to preserve the stored headers while the URL stays the same. */
             headers?: {
                 [key: string]: string;
             };
             /** @description Clear all stored webhook headers. */
             clearHeaders?: boolean;
-            /** @description Optional HMAC secret for X-Dagu-Signature. Omit on updates to preserve the existing secret. */
+            /** @description Optional HMAC secret for X-Dagu-Signature. Omit on updates to preserve the existing secret while the URL stays the same. */
             hmacSecret?: string;
             /** @description Clear the stored HMAC secret. */
             clearHmacSecret?: boolean;
@@ -7696,6 +8098,16 @@ export interface components {
             startedAt: string;
             /** @description Port number the coordinator is listening on */
             port: number;
+            /** @description Hosts that called this coordinator over h2c in the last 10 minutes, one entry per host and reason, the latest call first. Workers' calls and health checks are left out. The coordinator keeps at most 64 entries and drops the oldest first, so the list may omit a host. Absent when the coordinator does not report them, as one of an earlier release. */
+            h2cCallers?: components["schemas"]["H2CCaller"][];
+        };
+        /** @description A host that called a coordinator over h2c, with the reason the coordinator recorded for its calls */
+        H2CCaller: {
+            /** @description Remote host of the calls, without the port */
+            host: string;
+            reason: components["schemas"]["PlaintextReason"];
+            /** @description RFC3339 timestamp of the host's last call with this reason */
+            lastCallAt: string;
         };
         /** @description Response containing tunnel service status */
         TunnelStatusResponse: {
@@ -7764,13 +8176,14 @@ export interface components {
          * @enum {string}
          */
         WorkerHealthStatus: WorkerHealthStatus;
+        /**
+         * @description Execution type. 'graph' resolves dependencies, 'chain' runs steps in order, 'agent' lets an LLM choose each step, and 'build' adds file-derived dependencies and materialization reuse. A spec without a type key takes it from the base config.
+         * @enum {string}
+         */
+        DAGType: DAGType;
         /** @description Detailed DAG configuration information */
         DAGDetails: {
-            /**
-             * @description Execution type. 'graph' resolves dependencies, 'chain' runs steps in order, 'agent' lets an LLM choose each step, and 'build' adds file-derived dependencies and materialization reuse.
-             * @enum {string}
-             */
-            type?: DAGDetailsType;
+            type?: components["schemas"]["DAGType"];
             /** @description Goals an agent DAG must satisfy. Present only for type agent. */
             tasks?: components["schemas"]["AgentTask"][];
             /**
@@ -8594,6 +9007,7 @@ export interface components {
             pushBackHistory?: components["schemas"]["PushBackHistoryEntry"][];
             agentSession?: components["schemas"]["AgentSession"];
             modelUsage?: components["schemas"]["StepModelUsage"];
+            connection?: components["schemas"]["NodeConnection"];
         };
         /** @description Durable state for a managed coding-agent session */
         AgentSession: {
@@ -8670,6 +9084,18 @@ export interface components {
              * @description Number of calls whose cost the provider reported; cost is whole only when it equals calls
              */
             costReportedCalls?: number;
+        };
+        /** @description The connection a step's latest attempt used */
+        NodeConnection: {
+            /** @description Name of the connection */
+            name: string;
+            /** @description Account the connection acts as, such as an email address; empty before its first connect */
+            account?: string;
+            /**
+             * @description Why the connection handed the step no token. Both values need the connection reconnected; needs_attention also sent connection.needs_attention
+             * @enum {string}
+             */
+            failure?: NodeConnectionFailure;
         };
         /** @description What a step's calls to models used, over every attempt of the step in its run */
         StepModelUsage: {
@@ -9476,7 +9902,201 @@ export interface components {
             /** @description Dagu version the worker runs. Absent when the worker reports none, as workers of earlier releases do. */
             version?: string;
             versionDrift: components["schemas"]["WorkerVersionDrift"];
+            connection?: components["schemas"]["WorkerConnection"];
+            plaintextReason?: components["schemas"]["PlaintextReason"];
+            /** @description ID of the worker certificate the worker connects with. Present only for a certificate worker. */
+            certificateId?: string;
+            /** @description ID of the invite the worker joined with. Present only for a certificate worker. */
+            inviteId?: string;
+            /** @description True while the worker's certificate is removing: the worker gets no new runs, and its certificate is revoked once the runs it holds end. Absent otherwise. */
+            removing?: boolean;
+            environment?: components["schemas"]["HostEnvironment"];
         };
+        /**
+         * @description How the worker's last heartbeat reached the coordinator. Absent when the coordinator does not report it, as one of an earlier release.
+         *     - certificate: TLS with a worker certificate.
+         *     - tls: TLS without a worker certificate.
+         *     - plaintext: h2c. plaintextReason says why.
+         *
+         * @enum {string}
+         */
+        WorkerConnection: WorkerConnection;
+        /**
+         * @description Why a process uses h2c:
+         *     - peer.insecure: its config sets peer.insecure: true.
+         *     - no TLS source: it has nothing to verify the coordinator with.
+         *     - tls failed on the network path: TLS failed between it and the coordinator, so it fell back to h2c.
+         *     - older version: its calls carry no reason, as those of a Dagu release before reasons do, or one the coordinator does not know.
+         *
+         * @enum {string}
+         */
+        PlaintextReason: PlaintextReason;
+        /** @description Settings of a new worker invite. Every field is optional. */
+        CreateWorkerInviteRequest: {
+            /** @description True for an invite that lets any number of workers join. Default false: one worker. */
+            reusable?: boolean;
+            /** @description A positive Go duration, such as 24h, rounded up to whole seconds. Default: 24 hours for a single-use invite, none for a reusable one. */
+            expiresIn?: string;
+            /** @description The host:port of the coordinator the invite is made for: a hostname, an IPv4 address, or an IPv6 address in brackets, then a port from 1 to 65535. Join readiness reports the newest one as lastInviteAddress. */
+            address?: string;
+        };
+        /** @description A created invite. No other response contains the invite. */
+        CreateWorkerInviteResponse: {
+            /** @description ID of the invite */
+            id: string;
+            /** @description The invite a worker joins with: dagu1.<pin>.<secret> */
+            invite: string;
+            /** @description RFC3339 timestamp when the invite ends. Absent for an invite without an expiry. */
+            expiresAt?: string;
+        };
+        /** @description The worker invites, without their secrets */
+        WorkerInvitesListResponse: {
+            /** @description The invites, oldest first */
+            invites: components["schemas"]["WorkerInvite"][];
+        };
+        /** @description A worker invite's record. It holds no secret. */
+        WorkerInvite: {
+            /** @description ID of the invite */
+            id: string;
+            kind: components["schemas"]["WorkerInviteKind"];
+            /** @description The user who created it, or "peer token" for a call that carried only the peer token */
+            createdBy: string;
+            /** @description RFC3339 timestamp when it was created */
+            createdAt: string;
+            /** @description RFC3339 timestamp when it ends. Absent for an invite without an expiry. */
+            expiresAt?: string;
+            /** @description The number of workers that joined with it */
+            useCount: number;
+            /** @description RFC3339 timestamp when a worker last joined with it. Absent before the first one. */
+            lastUsedAt?: string;
+            /** @description The host:port it was made for. Absent when none was given. */
+            address?: string;
+        };
+        /**
+         * @description How many workers an invite lets join:
+         *     - single_use: one worker. It ends at its first use.
+         *     - reusable: any number of workers.
+         *
+         * @enum {string}
+         */
+        WorkerInviteKind: WorkerInviteKind;
+        /**
+         * @description Why a worker invite, removal, or join readiness call failed, in `Error.details.reason` and in a coordinator's `errorReason`, for a caller that picks an explanation. The message stays human-readable and may change; these names do not.
+         *     - own_certificates: the coordinator uses peer.cert_file and peer.key_file, so it has no built-in CA.
+         *     - ca_unavailable: the coordinator could not create or read its generated CA.
+         *     - peer_token_missing: the server has no peer token. Set peer.token.
+         *     - peer_token_mismatch: the server's peer token is not the coordinator's.
+         *     - require_tls: the coordinator requires TLS and the server called over h2c, as with peer.insecure: true.
+         *     - coordinator_refused: the coordinator refused the server for another reason, given in the message.
+         *     - coordinator_conflict: the coordinator cannot do it in its present state, for a reason given in the message.
+         *     - retry_later: the coordinator answered that it cannot do it yet. Try again shortly.
+         *     - older_coordinator: the coordinator runs an earlier Dagu release without the call.
+         *     - no_coordinator: no coordinator is running or reachable.
+         *     - peer_token_worker: the worker connects with the peer token, so it cannot be removed.
+         *     - certificate_changed: the worker no longer uses or holds the certificate the removal names, as after joining again.
+         *
+         * @enum {string}
+         */
+        WorkerAccessReason: WorkerAccessReason;
+        /** @description The worker to remove, and what happens to the runs it holds */
+        RemoveWorkerRequest: {
+            /** @description ID of the worker */
+            workerId: string;
+            /** @description The certificateId the workers list shows for the worker */
+            certificateId: string;
+            runs?: components["schemas"]["WorkerRemovalRuns"];
+        };
+        /**
+         * @description What a removal does with the runs the worker holds:
+         *     - finish: lets them run to their end.
+         *     - stop: cancels each of them.
+         *
+         * @default finish
+         * @enum {string}
+         */
+        WorkerRemovalRuns: WorkerRemovalRuns;
+        /** @description The result of removing a worker */
+        WorkerRemovalResponse: {
+            state: components["schemas"]["WorkerRemovalState"];
+        };
+        /**
+         * @description Where the removal stands:
+         *     - removing: the worker gets no new runs, and its certificate is revoked once the runs it holds end.
+         *     - removed: its certificate is revoked.
+         *
+         * @enum {string}
+         */
+        WorkerRemovalState: WorkerRemovalState;
+        /** @description The join readiness of each coordinator in the registry */
+        WorkerJoinReadinessResponse: {
+            /** @description One entry per coordinator */
+            coordinators: components["schemas"]["CoordinatorJoinReadiness"][];
+            /** @description The address of the newest invite made for one. Absent when no invite has one, or the invites cannot be read. */
+            lastInviteAddress?: string;
+        };
+        /** @description The join readiness one coordinator reports from its own host, or why it did not report */
+        CoordinatorJoinReadiness: {
+            /** @description ID of the coordinator in the registry */
+            instanceId: string;
+            /** @description Host of the coordinator in the registry */
+            host: string;
+            /** @description Port of the coordinator in the registry */
+            port: number;
+            report?: components["schemas"]["JoinReadinessReport"];
+            /** @description Why the coordinator did not report. Absent when report is present. */
+            error?: string;
+            errorReason?: components["schemas"]["WorkerAccessReason"];
+        };
+        /** @description Whether a worker on another host can join a coordinator, as the coordinator reports it from its own host */
+        JoinReadinessReport: {
+            /** @description coordinator.host */
+            listenHost: string;
+            /** @description coordinator.port */
+            port: number;
+            /** @description The config file the coordinator read, or the default path it would read */
+            configFile: string;
+            /** @description True when coordinator.host is localhost, an address in 127.0.0.0/8, or [::1] */
+            loopbackOnly: boolean;
+            hostSource?: components["schemas"]["ConfigSource"];
+            /** @description coordinator.advertise when set explicitly. Absent otherwise. */
+            advertise?: string;
+            environment?: components["schemas"]["HostEnvironment"];
+            /** @description Addresses a worker on another host may dial, when environment is host. Empty otherwise. */
+            addresses: string[];
+            /** @description True only when the coordinator has a usable peer CA */
+            builtinTLS: boolean;
+            builtinTLSReason?: components["schemas"]["BuiltinTLSReason"];
+            /** @description True when loopbackOnly is false and builtinTLS is true */
+            ready: boolean;
+        };
+        /** @description Where a configuration value came from */
+        ConfigSource: {
+            kind: components["schemas"]["ConfigSourceKind"];
+            /** @description The config file path, the environment variable, or the flag. Absent for a default. */
+            name?: string;
+        };
+        /**
+         * @description The kind of source a configuration value came from
+         * @enum {string}
+         */
+        ConfigSourceKind: ConfigSourceKind;
+        /**
+         * @description Where a Dagu process runs:
+         *     - host: neither of the below.
+         *     - container: a container.
+         *     - kubernetes: a pod of a cluster.
+         *
+         * @enum {string}
+         */
+        HostEnvironment: HostEnvironment;
+        /**
+         * @description Why a coordinator has no built-in TLS:
+         *     - ownCertificates: it uses peer.cert_file and peer.key_file.
+         *     - caUnavailable: it could not create or read its generated CA.
+         *
+         * @enum {string}
+         */
+        BuiltinTLSReason: BuiltinTLSReason;
         /**
          * @description How the worker's Dagu version compares with the version of the server that answers:
          *     - none: the same version.
@@ -10451,13 +11071,20 @@ export interface components {
             id: string;
             name: string;
             provider: components["schemas"]["ConnectionProviderName"];
-            /** @enum {string} */
+            /**
+             * @description byo for a client a user registered. cimd for this server's Client ID Metadata Document at one authorization server, whose client ID is the document's URL, without a secret. dcr for a client Dagu registered (RFC 7591) for the one connection that uses it. Removing that connection also deletes the app, as a best effort: a failed delete is logged and leaves the app for an admin to remove. The client stays registered at the authorization server.
+             * @enum {string}
+             */
             kind: OAuthAppKind;
             clientId: string;
             clientType: components["schemas"]["OAuthClientType"];
             /** @description True when an admin attests that the client is set up for use by an AI-powered agent. */
             agent: boolean;
             tenant?: string;
+            endpoints?: components["schemas"]["OAuthAppEndpoints"];
+            /** @description False only for an oauth2 app whose admin turned PKCE off for a server that rejects it. */
+            pkce: boolean;
+            tokenAuth?: components["schemas"]["OAuthTokenAuth"];
             /** @enum {string} */
             status: OAuthAppStatus;
             statusReason?: string;
@@ -10467,13 +11094,28 @@ export interface components {
             /** Format: date-time */
             updatedAt: string;
         };
+        /**
+         * @description oauth2 and mcp only: how a client with a secret sends it to the token and revoke endpoints, as RFC 7591 names it. client_secret_basic, the default, uses HTTP Basic; client_secret_post puts it in the form. The code exchange, refreshes, and revocations all use it.
+         * @enum {string}
+         */
+        OAuthTokenAuth: OAuthTokenAuth;
+        /** @description The URLs of an oauth2 server, or of an mcp app's authorization server. An mcp app needs authorizeUrl and tokenUrl. Each is HTTPS, or plain HTTP to a loopback address, and holds no credential. In a change, each URL given replaces the stored one, an empty one clears it, and one left out stays. */
+        OAuthAppEndpoints: {
+            /** @description Needed for the authorization code grant. */
+            authorizeUrl?: string;
+            /** @description Required. */
+            tokenUrl?: string;
+            /** @description Where a removed connection's refresh token is revoked (RFC 7009). Without it, no token is revoked. */
+            revokeUrl?: string;
+            deviceUrl?: string;
+        };
         OAuthAppListResponse: {
             apps: components["schemas"]["OAuthApp"][];
         };
         CreateOAuthAppRequest: {
             name: string;
             /**
-             * @description oauth2 and mcp apps are refused until requests take their endpoints.
+             * @description An mcp app is a client that a user registered at an MCP server's authorization server. Its kind is byo. A connection that names it skips discovery, whatever kinds of client the authorization server takes.
              * @enum {string}
              */
             provider: CreateOAuthAppRequestProvider;
@@ -10484,6 +11126,10 @@ export interface components {
             clientType?: components["schemas"]["OAuthClientType"];
             agent?: boolean;
             tenant?: string;
+            endpoints?: components["schemas"]["OAuthAppEndpoints"];
+            /** @description oauth2 only. Defaults to true. False turns PKCE off for a server that rejects it. */
+            pkce?: boolean;
+            tokenAuth?: components["schemas"]["OAuthTokenAuth"];
         };
         UpdateOAuthAppRequest: {
             name?: string;
@@ -10493,6 +11139,9 @@ export interface components {
             clientType?: components["schemas"]["OAuthClientType"];
             agent?: boolean;
             tenant?: string;
+            endpoints?: components["schemas"]["OAuthAppEndpoints"];
+            pkce?: boolean;
+            tokenAuth?: components["schemas"]["OAuthTokenAuth"];
         };
         /** @enum {string} */
         ConnectionAccess: ConnectionAccess;
@@ -10520,6 +11169,7 @@ export interface components {
             scopes: string[];
             /** @description Hosts that may receive the token beyond those of the services. */
             boundHosts: string[];
+            /** @description mcp only: the canonical URL of the MCP server, which mcp.call calls and which receives the token. It never changes, so no tool catalog outlives it. */
             resource?: string;
             allowTokenExport: boolean;
             /**
@@ -10540,14 +11190,43 @@ export interface components {
             /** Format: date-time */
             updatedAt: string;
         };
+        ConnectionAttention: {
+            /** @description Connections in needs_reconnect status in the workspaces the caller can see. */
+            needsReconnect: number;
+            /** @description Connected connections in those workspaces whose refresh token expires within two days, or has expired, by the expiry the provider reported. */
+            refreshTokenExpiring: number;
+            /** @description The workspaces of the connections that either count holds, with global for the connections of DAGs without a workspace label. Those with a connection in needs_reconnect come first, then the others, each part sorted. */
+            workspaces: string[];
+            /** @description Each workspace the caller can see that has a connection whose account signed in, any status but pending, with how many it has, sorted by workspace. */
+            signedIn?: components["schemas"]["ConnectionWorkspaceCount"][];
+        };
+        ConnectionWorkspaceCount: {
+            /** @description The workspace, or global for the connections of DAGs without a workspace label. */
+            workspace: string;
+            count: number;
+        };
         ConnectionListResponse: {
             connections: components["schemas"]["Connection"][];
+            pagination?: components["schemas"]["Pagination"];
         };
         CreateConnectionRequest: {
             /** @description Up to 63 lowercase letters, digits, and hyphens, starting with a letter or digit. */
             name: string;
-            /** @description The ID of the OAuth app. The connection takes its provider. */
-            app: string;
+            /** @description The ID of the OAuth app. The connection takes its provider. Required without resource. With resource, it names an mcp app that a user registered, which skips discovery; without it, the server discovers the MCP server's authorization server and uses its cimd app, or registers a dcr app for this connection alone. */
+            app?: string;
+            /** @description The URL of an MCP server, which makes an mcp connection. It must be HTTPS and is stored in canonical form. Discovery runs only here, and its fetches are HTTPS and bounded. Without app, the scopes default to those the server names; with app, which skips discovery, give the scopes the server needs. */
+            resource?: string;
+            /**
+             * @description With resource and without app: the kind of client to use. cimd uses this server's Client ID Metadata Document, which the authorization server must be able to fetch from this server's public URL. dcr registers a client for this connection alone (RFC 7591). Omitted, the server picks cimd when the authorization server takes it and this server has a public HTTPS URL, else dcr.
+             * @enum {string}
+             */
+            client?: CreateConnectionRequestClient;
+            /**
+             * @description Defaults to authorization_code. client_credentials, for an oauth2 app with a client secret, fetches the client's own token at once and needs admin.
+             * @enum {string}
+             */
+            grant?: CreateConnectionRequestGrant;
+            /** @description Presets of the provider. An oauth2 connection has none, and names its scopes and bound hosts instead. An mcp connection has none. */
             services: components["schemas"]["ConnectionServiceRequest"][];
             scopes?: string[];
             /** @description Hostnames or host:port entries, without a scheme, path, or wildcard. */
@@ -10559,6 +11238,195 @@ export interface components {
             scopes?: string[];
             boundHosts?: string[];
             allowTokenExport?: boolean;
+        };
+        /**
+         * @description server_callback redirects to this server's public callback, loopback to the CLI's listener on 127.0.0.1, and paste to a loopback URL that fails to load, which the user pastes. loopback needs loopbackRedirectUri, so a client without a listener, such as a browser, omits mode or skips loopback.
+         * @enum {string}
+         */
+        ConnectionRedirectMode: ConnectionRedirectMode;
+        ConnectionRedirect: {
+            mode: components["schemas"]["ConnectionRedirectMode"];
+            clientType: components["schemas"]["OAuthClientType"];
+            /** @description The redirect URI to register in the client. Absent for loopback, whose URI is the CLI's listener on a port it picks. */
+            redirectUri?: string;
+        };
+        ConnectionProviderSetupLinks: {
+            /** @description Lists the provider's clients, and creates one. */
+            clients?: string;
+            /** @description Sets who may consent, such as the test users of an app in Testing status. */
+            consentScreen?: string;
+            /** @description Where an organization's admin trusts a client that its policy blocks. */
+            adminTrust?: string;
+        };
+        ConnectionPreset: {
+            name: string;
+            /** @description The service's MCP server. Absent for a service without one. */
+            mcpUrl?: string;
+            /** @description Scopes asked for with read and write access. */
+            readScopes: string[];
+            /** @description Scopes asked for with write access, beyond readScopes. */
+            writeScopes: string[];
+            /** @description The provider's API IDs to enable in the client's project. */
+            apis: string[];
+            /** @description The page that enables apis in the client's project. */
+            enableApisUrl?: string;
+            /** @description True for a service that works only for members of the provider's developer preview program. */
+            preview: boolean;
+        };
+        ConnectionProvider: {
+            name: components["schemas"]["ConnectionProviderName"];
+            /** @description Scopes every connection that signs in a user asks for, whatever its services. */
+            userScopes: string[];
+            setupLinks?: components["schemas"]["ConnectionProviderSetupLinks"];
+            services: components["schemas"]["ConnectionPreset"][];
+        };
+        ConnectionProviderListResponse: {
+            /** @description The server's usable public URL, with its base path: server.public_url, else the tunnel URL, else the origin of this request when it reached localhost or a loopback address such as 127.0.0.1 without a proxy: it has no Forwarded, X-Forwarded-*, or X-Real-IP header, and its Origin or Referer, when present, has the same origin. Absent when it has none. A server behind a proxy needs server.public_url. */
+            publicUrl?: string;
+            /** @description The redirect modes the server offers, in the order the server picks the first that works for the app's client type when mode is omitted. loopback works only for a client that listens on 127.0.0.1, such as the CLI. */
+            redirects: components["schemas"]["ConnectionRedirect"][];
+            providers: components["schemas"]["ConnectionProvider"][];
+        };
+        ConnectionTemplate: {
+            /** @description Identifies the template, such as mcp-call. */
+            id: string;
+            description: string;
+            /** @description The DAG's YAML, naming the requested connection. */
+            spec: string;
+        };
+        ConnectionTemplateListResponse: {
+            templates: components["schemas"]["ConnectionTemplate"][];
+        };
+        StartConnectionAuthorizationRequest: {
+            mode?: components["schemas"]["ConnectionRedirectMode"];
+            /** @description The http://127.0.0.1 URL with a port that the CLI listens on, for loopback mode. */
+            loopbackRedirectUri?: string;
+            /** @description The email address expected to sign in. A session whose account the provider vouches for with this address, and whose account ID matches the connection's, if it has one, is confirmed without asking. Otherwise it waits in confirm. */
+            expectedAccount?: string;
+        };
+        ConnectionAuthorizationStart: {
+            /** @description The session handle, which reads, confirms, and cancels the session. It is not the OAuth state: complete takes the provider's redirect. */
+            session: string;
+            /** @description Opens the provider's consent page. In server_callback mode it may be given to the account's owner, whose browser then reaches this server's callback. In loopback and paste modes the redirect lands on the browser's own machine, so the starter consents there. */
+            authorizationUrl: string;
+            mode: components["schemas"]["ConnectionRedirectMode"];
+            /** @description The exact redirect URI the client must list. */
+            redirectUri: string;
+            /** @description The app's client ID, which an organization admin may have to trust before consent. */
+            clientId: string;
+            /** Format: date-time */
+            expiresAt: string;
+        };
+        ConnectionProbe: {
+            service: string;
+            ok: boolean;
+            /** @description What failed and how to fix it. Absent when the service answered. */
+            error?: string;
+        };
+        ConnectionAuthorization: {
+            /** @enum {string} */
+            phase: ConnectionAuthorizationPhase;
+            /** @description The account that signed in, in confirm. */
+            account?: string;
+            /** @description The provider's immutable ID of the account, in confirm. */
+            accountId?: string;
+            grantedScopes?: string[];
+            /** Format: date-time */
+            refreshTokenExpiresAt?: string;
+            /** @description What to do about the end of the refresh token, when the provider reports one. */
+            refreshTokenFix?: string;
+            /** @description Each service's check after consent, in confirm. */
+            probes?: components["schemas"]["ConnectionProbe"][];
+            /** @description Other connections of the workspace that hold the same account through the same client. */
+            duplicates?: string[];
+            /** @description Why the session failed: the provider's error, expired, cancelled, or replaced. */
+            reason?: string;
+            /** Format: date-time */
+            expiresAt?: string;
+        };
+        /** @description Either redirectUrl, or state with code or error. */
+        CompleteConnectionAuthorizationRequest: {
+            /** @description The URL the browser landed on after consent, with its query. */
+            redirectUrl?: string;
+            state?: string;
+            code?: string;
+            /** @description The issuer the authorization server named in its redirect (RFC 9207). For an mcp app whose authorization server names one, a missing or different issuer fails the session. */
+            iss?: string;
+            error?: string;
+            errorDescription?: string;
+        };
+        ConfirmConnectionAuthorizationRequest: {
+            session: string;
+        };
+        ConnectionTestResponse: {
+            services: components["schemas"]["ConnectionProbe"][];
+        };
+        ConnectionTool: {
+            name: string;
+            description?: string;
+            /** @description The tool's input as a JSON Schema. */
+            inputSchema: {
+                [key: string]: unknown;
+            };
+            /** @description The tool's MCP annotations, such as readOnlyHint. */
+            annotations?: {
+                [key: string]: unknown;
+            };
+        };
+        ConnectionToolServer: {
+            /** @description The service, or empty for an mcp connection. */
+            server: string;
+            /** Format: date-time */
+            listedAt?: string;
+            tools: components["schemas"]["ConnectionTool"][];
+            /** @description Why the tools could not be listed. tools is then empty. */
+            error?: string;
+        };
+        ConnectionToolsResponse: {
+            servers: components["schemas"]["ConnectionToolServer"][];
+        };
+        ConnectionToolCallRequest: {
+            /** @description The service whose MCP server to call. Omitted for an mcp connection. */
+            server?: string;
+            /** @description The tool's arguments, as mcp.call's with.arguments, at most 64 KiB as JSON. Numbers keep their literal. */
+            arguments?: {
+                [key: string]: unknown;
+            };
+        };
+        ConnectionToolCallResponse: {
+            /**
+             * @description done carries output; confirm carries call, confirmation, and expiresAt.
+             * @enum {string}
+             */
+            status: ConnectionToolCallResponseStatus;
+            /** @description What an mcp.call step writes to its output: content, structured_content, json, and is_error, or error with its kind and message, as the step writes it. */
+            output?: {
+                [key: string]: unknown;
+            };
+            /** @description The ID that answers this form. Each form of a call gets its own. */
+            call?: string;
+            confirmation?: components["schemas"]["ConnectionToolConfirmation"];
+            /**
+             * Format: date-time
+             * @description When the server stops holding the call.
+             */
+            expiresAt?: string;
+        };
+        ConnectionToolConfirmation: {
+            /** @description The MCP server's question. */
+            message: string;
+            /** @description The form's fields as a flat JSON Schema object, as MCP form elicitation sends it. */
+            requestedSchema?: {
+                [key: string]: unknown;
+            };
+        };
+        ConnectionToolCallAnswer: {
+            /** @enum {string} */
+            action: ConnectionToolCallAnswerAction;
+            /** @description The form's values, with accept, at most 64 KiB as JSON. Numbers keep their literal. */
+            content?: {
+                [key: string]: unknown;
+            };
         };
         /**
          * @description A status column available in a Kanban view.
@@ -11360,6 +12228,8 @@ export interface components {
         ConnectionWorkspace: string;
         ConnectionName: string;
         OAuthAppId: string;
+        /** @description The session handle that starting the session returned. */
+        ConnectionSession: string;
         /** @description Filter entries after this time (ISO 8601 format) */
         LogStartTime: string;
         /** @description Filter entries before this time (ISO 8601 format) */
@@ -12416,6 +13286,346 @@ export interface operations {
                 };
             };
             /** @description Coordinator service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Generic error response */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    listWorkerInvites: {
+        parameters: {
+            query?: {
+                /** @description name of the remote node */
+                remoteNode?: components["parameters"]["RemoteNode"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The invites, oldest first */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkerInvitesListResponse"];
+                };
+            };
+            /** @description Requires admin role */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The coordinator cannot serve invites, such as one with its own certificates. `details.reason` holds a WorkerAccessReason. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description No coordinator is running or reachable, or the coordinator refused the server, such as for lack of the peer token. `details.reason` holds a WorkerAccessReason. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Generic error response */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    createWorkerInvite: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["CreateWorkerInviteRequest"];
+            };
+        };
+        responses: {
+            /** @description The invite was created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CreateWorkerInviteResponse"];
+                };
+            };
+            /** @description An invalid expiresIn or address */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Requires admin role */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The coordinator has no built-in TLS. `details.reason` holds a WorkerAccessReason. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description No coordinator is running or reachable, or the coordinator refused the server, such as for lack of the peer token. `details.reason` holds a WorkerAccessReason. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Generic error response */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    deleteWorkerInvite: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description ID of the invite */
+                inviteId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The invite was deleted */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The ID is not an invite ID, a UUID as the invite list shows */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Requires admin role */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description No invite has the ID */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The coordinator cannot serve invites. `details.reason` holds a WorkerAccessReason. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description No coordinator is running or reachable, or the coordinator refused the server, such as for lack of the peer token. `details.reason` holds a WorkerAccessReason. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Generic error response */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    removeWorker: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RemoveWorkerRequest"];
+            };
+        };
+        responses: {
+            /** @description The removal started or completed. A removal of a certificate already revoked answers removed. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkerRemovalResponse"];
+                };
+            };
+            /** @description An invalid runs value, or no workerId or certificateId */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Requires admin role */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description No worker has the ID */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The worker connects with the peer token, it no longer connects with or holds the named certificate, or the coordinator has no built-in TLS. `details.reason` holds a WorkerAccessReason. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description No coordinator is running or reachable, or the coordinator refused the server, such as for lack of the peer token. `details.reason` holds a WorkerAccessReason. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Generic error response */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    getWorkerJoinReadiness: {
+        parameters: {
+            query?: {
+                /** @description name of the remote node */
+                remoteNode?: components["parameters"]["RemoteNode"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The report of each coordinator */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkerJoinReadinessResponse"];
+                };
+            };
+            /** @description Requires admin role */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description No coordinator reports join readiness, as one of an earlier release. `details.reason` holds a WorkerAccessReason. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description No coordinator is running or reachable, or the coordinator refused the server, such as for lack of the peer token. `details.reason` holds a WorkerAccessReason. */
             503: {
                 headers: {
                     [name: string]: unknown;
@@ -15249,6 +16459,7 @@ export interface operations {
                     "application/json": {
                         /** @description The DAG spec in YAML format */
                         spec: string;
+                        type?: components["schemas"]["DAGType"];
                     };
                 };
             };
@@ -30337,6 +31548,10 @@ export interface operations {
                 workspace?: components["parameters"]["ConnectionWorkspace"];
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description page number of items to fetch (default is 1) */
+                page?: components["parameters"]["Page"];
+                /** @description number of items per page (default is 30, max is 100) */
+                perPage?: components["parameters"]["PerPage"];
             };
             header?: never;
             path?: never;
@@ -30472,6 +31687,384 @@ export interface operations {
             default: components["responses"]["ConnectionError"];
         };
     };
+    getConnectionAttention: {
+        parameters: {
+            query?: {
+                /** @description name of the remote node */
+                remoteNode?: components["parameters"]["RemoteNode"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Connections that need attention */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConnectionAttention"];
+                };
+            };
+            default: components["responses"]["ConnectionError"];
+        };
+    };
+    listConnectionProviders: {
+        parameters: {
+            query?: {
+                /** @description name of the remote node */
+                remoteNode?: components["parameters"]["RemoteNode"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Connection providers */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConnectionProviderListResponse"];
+                };
+            };
+            default: components["responses"]["ConnectionError"];
+        };
+    };
+    listConnectionTemplates: {
+        parameters: {
+            query: {
+                /** @description name of the remote node */
+                remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description The connection name each DAG names. */
+                connection: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Starter DAGs */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConnectionTemplateListResponse"];
+                };
+            };
+            default: components["responses"]["ConnectionError"];
+        };
+    };
+    getConnectionAuthorization: {
+        parameters: {
+            query: {
+                /** @description The workspace that owns the connection: global, or omitted, for the connections of DAGs without a workspace label, or a lowercase workspace name. */
+                workspace?: components["parameters"]["ConnectionWorkspace"];
+                /** @description name of the remote node */
+                remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description The session handle that starting the session returned. */
+                session: components["parameters"]["ConnectionSession"];
+            };
+            header?: never;
+            path: {
+                name: components["parameters"]["ConnectionName"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Session status */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConnectionAuthorization"];
+                };
+            };
+            default: components["responses"]["ConnectionError"];
+        };
+    };
+    startConnectionAuthorization: {
+        parameters: {
+            query?: {
+                /** @description The workspace that owns the connection: global, or omitted, for the connections of DAGs without a workspace label, or a lowercase workspace name. */
+                workspace?: components["parameters"]["ConnectionWorkspace"];
+                /** @description name of the remote node */
+                remoteNode?: components["parameters"]["RemoteNode"];
+            };
+            header?: never;
+            path: {
+                name: components["parameters"]["ConnectionName"];
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["StartConnectionAuthorizationRequest"];
+            };
+        };
+        responses: {
+            /** @description Session started */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConnectionAuthorizationStart"];
+                };
+            };
+            default: components["responses"]["ConnectionError"];
+        };
+    };
+    cancelConnectionAuthorization: {
+        parameters: {
+            query: {
+                /** @description The workspace that owns the connection: global, or omitted, for the connections of DAGs without a workspace label, or a lowercase workspace name. */
+                workspace?: components["parameters"]["ConnectionWorkspace"];
+                /** @description name of the remote node */
+                remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description The session handle that starting the session returned. */
+                session: components["parameters"]["ConnectionSession"];
+            };
+            header?: never;
+            path: {
+                name: components["parameters"]["ConnectionName"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Session cancelled */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["ConnectionError"];
+        };
+    };
+    completeConnectionAuthorization: {
+        parameters: {
+            query?: {
+                /** @description The workspace that owns the connection: global, or omitted, for the connections of DAGs without a workspace label, or a lowercase workspace name. */
+                workspace?: components["parameters"]["ConnectionWorkspace"];
+                /** @description name of the remote node */
+                remoteNode?: components["parameters"]["RemoteNode"];
+            };
+            header?: never;
+            path: {
+                name: components["parameters"]["ConnectionName"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CompleteConnectionAuthorizationRequest"];
+            };
+        };
+        responses: {
+            /** @description Session completed */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["ConnectionError"];
+        };
+    };
+    confirmConnectionAuthorization: {
+        parameters: {
+            query?: {
+                /** @description The workspace that owns the connection: global, or omitted, for the connections of DAGs without a workspace label, or a lowercase workspace name. */
+                workspace?: components["parameters"]["ConnectionWorkspace"];
+                /** @description name of the remote node */
+                remoteNode?: components["parameters"]["RemoteNode"];
+            };
+            header?: never;
+            path: {
+                name: components["parameters"]["ConnectionName"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ConfirmConnectionAuthorizationRequest"];
+            };
+        };
+        responses: {
+            /** @description Connection connected */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Connection"];
+                };
+            };
+            default: components["responses"]["ConnectionError"];
+        };
+    };
+    fetchConnectionToken: {
+        parameters: {
+            query?: {
+                /** @description The workspace that owns the connection: global, or omitted, for the connections of DAGs without a workspace label, or a lowercase workspace name. */
+                workspace?: components["parameters"]["ConnectionWorkspace"];
+                /** @description name of the remote node */
+                remoteNode?: components["parameters"]["RemoteNode"];
+            };
+            header?: never;
+            path: {
+                name: components["parameters"]["ConnectionName"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Connection connected */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Connection"];
+                };
+            };
+            default: components["responses"]["ConnectionError"];
+        };
+    };
+    testConnection: {
+        parameters: {
+            query?: {
+                /** @description The workspace that owns the connection: global, or omitted, for the connections of DAGs without a workspace label, or a lowercase workspace name. */
+                workspace?: components["parameters"]["ConnectionWorkspace"];
+                /** @description name of the remote node */
+                remoteNode?: components["parameters"]["RemoteNode"];
+            };
+            header?: never;
+            path: {
+                name: components["parameters"]["ConnectionName"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description One result per service */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConnectionTestResponse"];
+                };
+            };
+            default: components["responses"]["ConnectionError"];
+        };
+    };
+    listConnectionTools: {
+        parameters: {
+            query?: {
+                /** @description The workspace that owns the connection: global, or omitted, for the connections of DAGs without a workspace label, or a lowercase workspace name. */
+                workspace?: components["parameters"]["ConnectionWorkspace"];
+                /** @description name of the remote node */
+                remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description The service whose tools to list. Omitted, every MCP service of the connection. */
+                server?: string;
+            };
+            header?: never;
+            path: {
+                name: components["parameters"]["ConnectionName"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Tools per MCP service */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConnectionToolsResponse"];
+                };
+            };
+            default: components["responses"]["ConnectionError"];
+        };
+    };
+    callConnectionTool: {
+        parameters: {
+            query?: {
+                /** @description The workspace that owns the connection: global, or omitted, for the connections of DAGs without a workspace label, or a lowercase workspace name. */
+                workspace?: components["parameters"]["ConnectionWorkspace"];
+                /** @description name of the remote node */
+                remoteNode?: components["parameters"]["RemoteNode"];
+            };
+            header?: never;
+            path: {
+                name: components["parameters"]["ConnectionName"];
+                tool: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ConnectionToolCallRequest"];
+            };
+        };
+        responses: {
+            /** @description The tool's output, or a confirmation form */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConnectionToolCallResponse"];
+                };
+            };
+            default: components["responses"]["ConnectionError"];
+        };
+    };
+    answerConnectionToolCall: {
+        parameters: {
+            query?: {
+                /** @description The workspace that owns the connection: global, or omitted, for the connections of DAGs without a workspace label, or a lowercase workspace name. */
+                workspace?: components["parameters"]["ConnectionWorkspace"];
+                /** @description name of the remote node */
+                remoteNode?: components["parameters"]["RemoteNode"];
+            };
+            header?: never;
+            path: {
+                name: components["parameters"]["ConnectionName"];
+                call: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ConnectionToolCallAnswer"];
+            };
+        };
+        responses: {
+            /** @description The tool's output, or the next confirmation form */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConnectionToolCallResponse"];
+                };
+            };
+            default: components["responses"]["ConnectionError"];
+        };
+    };
     listWorkspaces: {
         parameters: {
             query?: {
@@ -30538,7 +32131,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Name already exists */
+            /** @description Name exists, or conflicts with a Wiki page, a case-variant folder, or a symlink */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -30692,7 +32285,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Name already exists */
+            /** @description Name exists, or conflicts with a Wiki page, a second folder, a case variant, or a symlink */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -30814,7 +32407,8 @@ export enum ErrorCode {
     rate_limited = "rate_limited",
     conflict = "conflict",
     human_task_resume_failed = "human_task_resume_failed",
-    payload_too_large = "payload_too_large"
+    payload_too_large = "payload_too_large",
+    call_not_found = "call_not_found"
 }
 export enum WebhookAuthMode {
     token_only = "token_only",
@@ -30871,6 +32465,16 @@ export enum NotificationEventType {
     dag_run_failed = "dag.run.failed",
     dag_run_aborted = "dag.run.aborted",
     dag_run_rejected = "dag.run.rejected"
+}
+export enum NotificationRouteEventType {
+    dag_run_waiting = "dag.run.waiting",
+    dag_run_succeeded = "dag.run.succeeded",
+    dag_run_partially_succeeded = "dag.run.partially_succeeded",
+    dag_run_failed = "dag.run.failed",
+    dag_run_aborted = "dag.run.aborted",
+    dag_run_rejected = "dag.run.rejected",
+    connection_needs_attention = "connection.needs_attention",
+    connection_restored = "connection.restored"
 }
 export enum NotificationSMTPOAuthProvider {
     microsoft = "microsoft",
@@ -31027,7 +32631,7 @@ export enum WorkerHealthStatus {
     warning = "warning",
     unhealthy = "unhealthy"
 }
-export enum DAGDetailsType {
+export enum DAGType {
     graph = "graph",
     chain = "chain",
     agent = "agent",
@@ -31153,6 +32757,10 @@ export enum AgentSessionState {
     aborted = "aborted",
     unavailable = "unavailable"
 }
+export enum NodeConnectionFailure {
+    reconnect_required = "reconnect_required",
+    needs_attention = "needs_attention"
+}
 export enum AgentInteractionKind {
     permission = "permission",
     question = "question"
@@ -31209,6 +32817,58 @@ export enum AvailabilityWindowWindow {
 export enum RepeatMode {
     While = "while",
     Until = "until"
+}
+export enum WorkerConnection {
+    certificate = "certificate",
+    tls = "tls",
+    plaintext = "plaintext"
+}
+export enum PlaintextReason {
+    peer_insecure = "peer.insecure",
+    no_TLS_source = "no TLS source",
+    tls_failed_on_the_network_path = "tls failed on the network path",
+    older_version = "older version"
+}
+export enum WorkerInviteKind {
+    single_use = "single_use",
+    reusable = "reusable"
+}
+export enum WorkerAccessReason {
+    own_certificates = "own_certificates",
+    ca_unavailable = "ca_unavailable",
+    peer_token_missing = "peer_token_missing",
+    peer_token_mismatch = "peer_token_mismatch",
+    require_tls = "require_tls",
+    coordinator_refused = "coordinator_refused",
+    coordinator_conflict = "coordinator_conflict",
+    retry_later = "retry_later",
+    older_coordinator = "older_coordinator",
+    no_coordinator = "no_coordinator",
+    peer_token_worker = "peer_token_worker",
+    certificate_changed = "certificate_changed"
+}
+export enum WorkerRemovalRuns {
+    finish = "finish",
+    stop = "stop"
+}
+export enum WorkerRemovalState {
+    removing = "removing",
+    removed = "removed"
+}
+export enum ConfigSourceKind {
+    default = "default",
+    file = "file",
+    env = "env",
+    flag = "flag"
+}
+export enum HostEnvironment {
+    host = "host",
+    container = "container",
+    kubernetes = "kubernetes"
+}
+export enum BuiltinTLSReason {
+    ownCertificates = "ownCertificates",
+    caUnavailable = "caUnavailable"
 }
 export enum WorkerVersionDrift {
     none = "none",
@@ -31393,9 +33053,15 @@ export enum OAuthAppStatus {
     ok = "ok",
     invalid = "invalid"
 }
+export enum OAuthTokenAuth {
+    client_secret_basic = "client_secret_basic",
+    client_secret_post = "client_secret_post"
+}
 export enum CreateOAuthAppRequestProvider {
     google = "google",
-    microsoft = "microsoft"
+    microsoft = "microsoft",
+    oauth2 = "oauth2",
+    mcp = "mcp"
 }
 export enum ConnectionAccess {
     read = "read",
@@ -31412,6 +33078,34 @@ export enum ConnectionStatus {
     connected = "connected",
     needs_reconnect = "needs_reconnect",
     broken = "broken"
+}
+export enum CreateConnectionRequestClient {
+    cimd = "cimd",
+    dcr = "dcr"
+}
+export enum CreateConnectionRequestGrant {
+    authorization_code = "authorization_code",
+    client_credentials = "client_credentials"
+}
+export enum ConnectionRedirectMode {
+    server_callback = "server_callback",
+    loopback = "loopback",
+    paste = "paste"
+}
+export enum ConnectionAuthorizationPhase {
+    waiting = "waiting",
+    confirm = "confirm",
+    connected = "connected",
+    failed = "failed"
+}
+export enum ConnectionToolCallResponseStatus {
+    done = "done",
+    confirm = "confirm"
+}
+export enum ConnectionToolCallAnswerAction {
+    accept = "accept",
+    decline = "decline",
+    cancel = "cancel"
 }
 export enum ViewColumn {
     queued = "queued",

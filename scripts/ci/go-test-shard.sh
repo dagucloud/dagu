@@ -11,10 +11,14 @@
 #
 # Packages matched by --split are divided by top-level test name, so one slow
 # package spreads across every shard. The remaining packages are dealt out
-# whole. For a given TOTAL, every test belongs to exactly one shard.
+# whole, and with a TOTAL of 1 so are the split ones. For a given TOTAL, every
+# test belongs to exactly one shard.
 #
-# The regexp lists test names, and Windows caps a command line at 32767
-# characters, so --split suits packages with a few hundred tests at most.
+# The regexp lists test names. Windows caps a command line at 32767
+# characters, so there a shard's split tests are printed over as many lines as
+# it takes to keep each regexp under 24000 characters, which leaves room for
+# the packages and flags. Elsewhere one argument holds up to 128 KiB, and a
+# shard's split tests fit on one line.
 
 set -euo pipefail
 
@@ -35,6 +39,15 @@ total=$2
 shift 2
 [[ "${index}" =~ ^[1-9][0-9]*$ && "${total}" =~ ^[1-9][0-9]*$ ]] || usage
 ((index <= total)) || usage
+# A single shard runs every test, so naming them would only lengthen the call.
+if ((total == 1)); then
+  split_patterns=()
+fi
+
+limit=100000
+if [[ "$(go env GOOS)" == "windows" ]]; then
+  limit=24000
+fi
 
 module="$(go list -m)"
 packages="$(go list "$@" | LC_ALL=C sort -u)"
@@ -77,13 +90,20 @@ awk -v module="${module}" '
     print (dir == "." ? module : module "/" dir), name
   }
 ' "${split_files[@]}" | LC_ALL=C sort -u -k2,2 -k1,1 | awk \
-  -v shard="${index}" -v total="${total}" '
+  -v shard="${index}" -v total="${total}" -v limit="${limit}" '
+    function flush() {
+      if (list != "") printf "%s\t^(%s)$\n", list, regexp
+      regexp = ""; list = ""; split("", names); split("", pkgs)
+    }
     # A name shared by several packages is assigned once, so it runs in each
     # of those packages on the same shard.
     $2 != last { selected = (n++ % total + 1 == shard); last = $2 }
     selected {
-      if (!($2 in names)) { names[$2]; regexp = regexp (regexp == "" ? "" : "|") $2 }
+      if (!($2 in names)) {
+        if (regexp != "" && length(regexp) + length($2) + 1 > limit) flush()
+        names[$2]; regexp = regexp (regexp == "" ? "" : "|") $2
+      }
       if (!($1 in pkgs)) { pkgs[$1]; list = list (list == "" ? "" : " ") $1 }
     }
-    END { if (list != "") printf "%s\t^(%s)$\n", list, regexp }
+    END { flush() }
   '

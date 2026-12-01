@@ -6,6 +6,7 @@ package cmd
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -178,20 +179,22 @@ func TestProjectCommandsAddressNoProject(t *testing.T) {
 	assert.Contains(t, stdout, "Create and list projects")
 }
 
-// TestProjectEnqueue proves that a project other than the default one does
-// not queue a run that no scheduler would start.
+// TestProjectEnqueue proves that a run queued in a project other than the
+// default one waits in that project's queue and not in the default one's.
 func TestProjectEnqueue(t *testing.T) {
 	t.Parallel()
 	h := newProjectsHome(t, true)
 	h.file(t, "projects/weather/forecast.yaml")
 
 	_, _, err := h.runDagu(t, []*cobra.Command{Enqueue()}, "enqueue", "--project", "weather", "forecast")
-	require.ErrorContains(t, err, "project weather cannot queue runs; only the default project's queues are processed; run it with dagu start instead")
-	ctx, err := NewContext(h.command(t, "enqueue", "weather"), nil)
 	require.NoError(t, err)
-	items, err := ctx.Persistence.QueueStore.All(ctx)
-	require.NoError(t, err)
-	assert.Empty(t, items)
+	for project, want := range map[string]int{"weather": 1, "default": 0} {
+		ctx, err := NewContext(h.command(t, "enqueue", project), nil)
+		require.NoError(t, err)
+		items, err := ctx.Persistence.QueueStore.All(ctx)
+		require.NoError(t, err)
+		assert.Len(t, items, want, project)
+	}
 }
 
 func TestProjectFlagHidden(t *testing.T) {
@@ -270,9 +273,9 @@ func TestProjectTestFiles(t *testing.T) {
 	selected := func(projectName string) []string {
 		ctx, err := NewContext(h.command(t, "test", projectName), nil)
 		require.NoError(t, err)
-		files, err := selectTestFiles(ctx, ctx.projectPaths().DAGsDir, nil)
+		selection, err := selectTestFiles(ctx, ctx.projectPaths().DAGsDir, nil)
 		require.NoError(t, err)
-		files, err = ctx.ownTestFiles(files)
+		files, err := ctx.ownFiles(selection.files)
 		require.NoError(t, err)
 		var paths []string
 		for _, f := range files {
@@ -290,6 +293,35 @@ func TestProjectTestFiles(t *testing.T) {
 	assert.Equal(t, "weather", fileCtx.project.Name)
 	assert.Equal(t, "weather", fileCtx.DAGRunMgr.Project())
 	assert.Equal(t, "default", ctx.project.Name, "the addressed project stays as it was")
+}
+
+// A directory argument that reaches another project's DAG directory leaves
+// out that project's base.yaml, which is its base config and no DAG, as it
+// leaves out the base config of the addressed project. Each DAG there loads
+// with that base config, so a step type it defines resolves.
+func TestProjectBaseConfigNotSelected(t *testing.T) {
+	t.Parallel()
+	h := newProjectsHome(t, true)
+	intraday := filepath.Join(h.dags, "projects", "intraday")
+	forecast := filepath.Join(intraday, "forecast.yaml")
+	require.NoError(t, os.WriteFile(forecast, []byte("steps:\n  - type: greet\n"), 0o600))
+	baseConfig := "step_types:\n  greet:\n    type: command\n    input_schema:\n      type: object\n" +
+		"    template:\n      exec:\n        command: /bin/echo\n"
+	require.NoError(t, os.WriteFile(filepath.Join(intraday, "base.yaml"), []byte(baseConfig), 0o600))
+
+	// The one warning is the deprecated type: of the step, and no summary
+	// follows, since base.yaml is not selected.
+	_, stderr, err := h.runDagu(t, []*cobra.Command{Validate()}, "validate", "--project=weather", intraday)
+	require.NoError(t, err)
+	assert.Equal(t, "WARN   "+forecast+`: Step "1": type is deprecated. Use action.`+"\n", stderr)
+
+	stdout, _, err := h.runDagu(t, []*cobra.Command{Test()}, "test", "--project=weather", "--format=json", intraday)
+	require.NoError(t, err)
+	var report struct {
+		UntestedDAGs []string `json:"untested_dags"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(stdout), &report))
+	assert.Equal(t, []string{testReportPath(forecast)}, report.UntestedDAGs)
 }
 
 // runDagu runs args with the home's flags on a root that holds commands.
@@ -454,6 +486,7 @@ func TestProjectDispatch(t *testing.T) {
 // base config of the run's project: base.yaml in a project's DAG directory,
 // and paths.base_config only in the default project.
 func TestRestoreRunDAGUsesProjectBaseConfig(t *testing.T) {
+	t.Parallel()
 	h := newProjectsHome(t, true)
 	for path, host := range map[string]string{
 		filepath.Join(h.home, "base.yaml"):                        "server.example",

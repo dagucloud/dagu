@@ -14,7 +14,8 @@ import (
 
 // progressWriter is the output half shared by the progress displays: where
 // lines are written, whether the destination is an interactive terminal, and
-// the run header format.
+// the run header format. Writes are best-effort: a display that cannot be
+// written must not affect the run.
 type progressWriter struct {
 	out io.Writer
 	tty bool
@@ -40,6 +41,8 @@ func statusIcon(status ir.Status) string {
 		return "✗"
 	case ir.Waiting:
 		return "⏸"
+	case ir.NotStarted, ir.Running, ir.Queued, ir.Rejected:
+		return "●"
 	default:
 		return "●"
 	}
@@ -64,8 +67,8 @@ func (w *progressWriter) printHeader(dag *ir.DAG, dagRunID, params string) {
 		runID = "..."
 	}
 	if params != "" {
-		fmt.Fprintf(w.out, "▶ %s %s %s\n", dagName, w.gray("("+runID+")"), w.gray("["+params+"]"))
+		_, _ = fmt.Fprintf(w.out, "▶ %s %s %s\n", dagName, w.gray("("+runID+")"), w.gray("["+params+"]"))
 	} else {
-		fmt.Fprintf(w.out, "▶ %s %s\n", dagName, w.gray("("+runID+")"))
+		_, _ = fmt.Fprintf(w.out, "▶ %s %s\n", dagName, w.gray("("+runID+")"))
 	}
 }

@@ -5,16 +5,19 @@ package api_test
 
 import (
 	"context"
+	"fmt"
 	"io/fs"
 	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"golang.org/x/oauth2"
 
 	apigen "github.com/dagucloud/dagu/v2/api/v1"
 	"github.com/dagucloud/dagu/v2/internal/audit"
@@ -23,7 +26,9 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/connection"
 	"github.com/dagucloud/dagu/v2/internal/connection/broker"
 	"github.com/dagucloud/dagu/v2/internal/connection/connect"
+	"github.com/dagucloud/dagu/v2/internal/connection/connect/generic"
 	"github.com/dagucloud/dagu/v2/internal/connection/connect/google"
+	"github.com/dagucloud/dagu/v2/internal/connection/connect/mcpauth"
 	"github.com/dagucloud/dagu/v2/internal/connection/toolcatalog"
 	persisfile "github.com/dagucloud/dagu/v2/internal/persis/file"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
@@ -35,12 +40,14 @@ const (
 	testClientSecret = "client-secret-value"
 	testRefreshToken = "refresh-token-value"
 	testAccessToken  = "access-token-value"
+	testAccount      = "user@example.com"
 )
 
 // Every response and audit entry of the apps and connections API reports
 // whether a secret is configured and never holds one, also once the
 // connection holds tokens. A blank secret in a change keeps the stored one.
 func TestConnectionsHideSecrets(t *testing.T) {
+	t.Parallel()
 	f := newConnectionsFixture(t)
 	admin := f.admin()
 	app := f.createApp(t, admin)
@@ -100,6 +107,7 @@ func TestConnectionsHideSecrets(t *testing.T) {
 // connections, and nothing more. A user who cannot see a workspace finds
 // no connection in it.
 func TestConnectionsRoles(t *testing.T) {
+	t.Parallel()
 	f := newConnectionsFixture(t)
 	admin := f.admin()
 	app := f.createApp(t, admin)
@@ -115,7 +123,7 @@ func TestConnectionsRoles(t *testing.T) {
 		resp, err := f.api.CreateConnection(ctx, apigen.CreateConnectionRequestObject{
 			Params: apigen.CreateConnectionParams{Workspace: &ws},
 			Body: &apigen.CreateConnectionRequest{
-				Name: name, App: app.Id, AllowTokenExport: &export,
+				Name: name, App: &app.Id, AllowTokenExport: &export,
 				Services: []apigen.ConnectionServiceRequest{{Name: "gmail", Access: apigen.ConnectionAccessRead}},
 			},
 		})
@@ -171,6 +179,7 @@ func TestConnectionsRoles(t *testing.T) {
 // halfway leaves it, or cannot be decoded is shown as broken, not hidden, so
 // it can be removed and added again.
 func TestConnectionsShowBrokenTokenState(t *testing.T) {
+	t.Parallel()
 	for name, damage := range map[string]func(path string) error{
 		"Missing": os.Remove,
 		"Corrupt": func(path string) error { return os.WriteFile(path, []byte("{"), 0o600) },
@@ -200,6 +209,7 @@ func TestConnectionsShowBrokenTokenState(t *testing.T) {
 // Removing a connection revokes its refresh token, and the audit log
 // records the removal and the revocation without the token.
 func TestDeleteConnectionRevokes(t *testing.T) {
+	t.Parallel()
 	f := newConnectionsFixture(t)
 	admin := f.admin()
 	app := f.createApp(t, admin)
@@ -222,6 +232,7 @@ func TestDeleteConnectionRevokes(t *testing.T) {
 // type its connections were created for. The refusal names the connection
 // with its workspace.
 func TestOAuthAppInUse(t *testing.T) {
+	t.Parallel()
 	f := newConnectionsFixture(t)
 	admin := f.admin()
 	app := f.createApp(t, admin)
@@ -249,10 +260,45 @@ func TestOAuthAppInUse(t *testing.T) {
 	require.NoError(t, deleteApp())
 }
 
+// Only a new client ID or secret returns an invalid app to ok, and the
+// return is recorded once.
+func TestUpdateOAuthAppRestoresInvalidApp(t *testing.T) {
+	t.Parallel()
+	var changes []broker.StatusChange
+	f := newConnectionsFixture(t, apiv1.WithConnectionStatusRecorder(func(_ context.Context, change broker.StatusChange) {
+		changes = append(changes, change)
+	}))
+	admin := f.admin()
+	app := f.createApp(t, admin)
+	_, err := f.store.UpdateApp(admin, app.Id, func(a *connection.App) error {
+		a.Status, a.StatusReason = connection.AppStatusInvalid, "invalid_client"
+		return nil
+	})
+	require.NoError(t, err)
+	update := func(body apigen.UpdateOAuthAppRequest) apigen.OAuthApp {
+		resp, err := f.api.UpdateOAuthApp(admin, apigen.UpdateOAuthAppRequestObject{AppId: app.Id, Body: &body})
+		require.NoError(t, expectResponse[apigen.UpdateOAuthApp200JSONResponse](resp, err))
+		return apigen.OAuthApp(resp.(apigen.UpdateOAuthApp200JSONResponse))
+	}
+
+	renamed := update(apigen.UpdateOAuthAppRequest{Name: new("Renamed")})
+	assert.Equal(t, apigen.OAuthAppStatusInvalid, renamed.Status)
+	assert.Empty(t, changes)
+
+	fixed := update(apigen.UpdateOAuthAppRequest{ClientSecret: new("GOCSPX-new")})
+	assert.Equal(t, apigen.OAuthAppStatusOk, fixed.Status)
+	assert.Equal(t, []broker.StatusChange{{
+		App:     app.Id,
+		AppFrom: connection.AppStatusInvalid,
+		AppTo:   connection.AppStatusOK,
+	}}, changes)
+}
+
 // A Google client JSON registers an app as downloaded. A web client must
 // list the server callback that the server would register, and the file
 // takes the place of the client fields.
 func TestCreateOAuthAppFromClientFile(t *testing.T) {
+	t.Parallel()
 	f := newConnectionsFixture(t, apiv1.WithPublicURLResolver(func() string { return "https://dagu.example.com" }))
 	create := func(file string, clientID *string) (apigen.OAuthApp, error) {
 		resp, err := f.api.CreateOAuthApp(f.admin(), apigen.CreateOAuthAppRequestObject{Body: &apigen.CreateOAuthAppRequest{
@@ -288,10 +334,12 @@ func TestCreateOAuthAppFromClientFile(t *testing.T) {
 	requireStatus(t, http.StatusBadRequest, err)
 }
 
-// Apps of oauth2 and mcp are refused, since no request sets the endpoints
-// they need, nor the resource URL of an mcp connection. The schema leaves
-// them out, and the handler refuses them also without request validation.
+// An mcp app is refused, since no request sets what discovery finds nor the
+// resource URL of an mcp connection, and so is an oauth2 app without its
+// endpoints. The schema leaves mcp out, and the handler refuses it also
+// without request validation.
 func TestCreateOAuthAppProviders(t *testing.T) {
+	t.Parallel()
 	f := newConnectionsFixture(t)
 	for _, provider := range []apigen.ConnectionProviderName{apigen.ConnectionProviderNameOauth2, apigen.ConnectionProviderNameMcp} {
 		body := googleAppRequest()
@@ -304,6 +352,7 @@ func TestCreateOAuthAppProviders(t *testing.T) {
 // A workspace that owns connections cannot be deleted or renamed, since a
 // workspace created later under its name would inherit them.
 func TestWorkspaceWithConnections(t *testing.T) {
+	t.Parallel()
 	f := newConnectionsFixture(t)
 	admin := f.admin()
 	ws, err := f.workspaces.GetByName(t.Context(), "ops")
@@ -328,12 +377,54 @@ func TestWorkspaceWithConnections(t *testing.T) {
 	require.NoError(t, expectResponse[apigen.DeleteWorkspace204Response](delResp, err))
 }
 
+// While connections are off, the API has no connection store, yet a
+// workspace that owns connections an earlier run stored still cannot be
+// deleted or renamed. Without stored connections, deleting a workspace
+// creates no connection directory.
+func TestWorkspaceWithStoredConnections(t *testing.T) {
+	t.Parallel()
+	f := newConnectionsFixture(t)
+	admin := f.admin()
+	app := f.createApp(t, admin)
+	f.createConnection(t, admin, "ops", "work", app.Id)
+
+	off := func(dataDir string) (*apiv1.API, workspace.Store) {
+		cfg := &config.Config{Paths: config.PathsConfig{DataDir: dataDir, WorkspacesDir: filepath.Join(dataDir, "workspaces")}}
+		stores := persisfile.NewServerStores(cfg)
+		workspaces, err := stores.WorkspaceStore()
+		require.NoError(t, err)
+		return apiv1.New(nil, nil, nil, nil, runtime.Manager{}, cfg, nil, nil, prometheus.NewRegistry(), nil,
+			apiv1.WithWorkspaceStore(workspaces),
+			apiv1.WithStoredConnections(stores.StoredConnectionStore),
+		), workspaces
+	}
+
+	stored, _ := off(f.dataDir)
+	ws, err := f.workspaces.GetByName(t.Context(), "ops")
+	require.NoError(t, err)
+	rename := "ops2"
+	updResp, err := stored.UpdateWorkspace(admin, apigen.UpdateWorkspaceRequestObject{WorkspaceId: ws.ID, Body: &apigen.UpdateWorkspaceJSONRequestBody{Name: &rename}})
+	requireStatus(t, http.StatusConflict, expectResponse[apigen.UpdateWorkspace200JSONResponse](updResp, err))
+	delResp, err := stored.DeleteWorkspace(admin, apigen.DeleteWorkspaceRequestObject{WorkspaceId: ws.ID})
+	requireStatus(t, http.StatusConflict, expectResponse[apigen.DeleteWorkspace204Response](delResp, err))
+
+	dataDir := t.TempDir()
+	fresh, workspaces := off(dataDir)
+	require.NoError(t, workspaces.Create(t.Context(), workspace.NewWorkspace("dev", "")))
+	dev, err := workspaces.GetByName(t.Context(), "dev")
+	require.NoError(t, err)
+	delResp, err = fresh.DeleteWorkspace(admin, apigen.DeleteWorkspaceRequestObject{WorkspaceId: dev.ID})
+	require.NoError(t, expectResponse[apigen.DeleteWorkspace204Response](delResp, err))
+	assert.NoDirExists(t, filepath.Join(dataDir, "connections"))
+}
+
 // A connection request is refused when no run could use the connection or
 // the store would hold a host it must not: a workspace name with uppercase
 // letters, a workspace that does not exist and whose later namesake would
 // inherit it, a service the provider lacks, or a bound host with a scheme.
 // Omitting the workspace selects the connections of DAGs without a label.
 func TestCreateConnectionValidation(t *testing.T) {
+	t.Parallel()
 	f := newConnectionsFixture(t)
 	admin := f.admin()
 	app := f.createApp(t, admin)
@@ -341,7 +432,7 @@ func TestCreateConnectionValidation(t *testing.T) {
 		resp, err := f.api.CreateConnection(admin, apigen.CreateConnectionRequestObject{
 			Params: apigen.CreateConnectionParams{Workspace: ws},
 			Body: &apigen.CreateConnectionRequest{
-				Name: "work", App: app.Id, BoundHosts: &hosts,
+				Name: "work", App: &app.Id, BoundHosts: &hosts,
 				Services: []apigen.ConnectionServiceRequest{{Name: service, Access: apigen.ConnectionAccessRead}},
 			},
 		})
@@ -366,7 +457,8 @@ type connectionsFixture struct {
 	api        *apiv1.API
 	store      connection.Store
 	workspaces workspace.Store
-	provider   *revokingProvider
+	provider   *fakeGoogle
+	tokens     *failingTokens
 	audit      *recordingAuditStore
 	dataDir    string
 }
@@ -374,7 +466,11 @@ type connectionsFixture struct {
 func newConnectionsFixture(t *testing.T, opts ...apiv1.APIOption) *connectionsFixture {
 	t.Helper()
 	dataDir := t.TempDir()
-	cfg := &config.Config{Paths: config.PathsConfig{DataDir: dataDir, WorkspacesDir: filepath.Join(dataDir, "workspaces")}}
+	cfg := &config.Config{
+		Paths: config.PathsConfig{DataDir: dataDir, WorkspacesDir: filepath.Join(dataDir, "workspaces")},
+		// The handlers run as they do behind experimental_connections.
+		ConnectionsEnabled: true,
+	}
 	stores := persisfile.NewServerStores(cfg)
 	store, err := stores.ConnectionStore()
 	require.NoError(t, err)
@@ -390,17 +486,25 @@ func newConnectionsFixture(t *testing.T, opts ...apiv1.APIOption) *connectionsFi
 	googleProvider, err := google.New(google.Config{Catalog: catalog})
 	require.NoError(t, err)
 
-	f := &connectionsFixture{store: store, workspaces: workspaces, provider: &revokingProvider{Provider: googleProvider}, audit: &recordingAuditStore{}, dataDir: dataDir}
+	f := &connectionsFixture{
+		store: store, workspaces: workspaces, provider: &fakeGoogle{Provider: googleProvider},
+		tokens: &failingTokens{Source: tokens}, audit: &recordingAuditStore{}, dataDir: dataDir,
+	}
 	engine, err := connect.New(connect.Config{
 		Store:     store,
 		Locks:     stores.ConnectionLocks(),
 		Encryptor: enc,
-		Providers: map[connection.Provider]connect.Provider{connection.ProviderGoogle: f.provider},
-		OnRevoke:  func(ctx context.Context, r connect.Revocation) { f.api.AuditRevocation(ctx, r) },
+		Tokens:    f.tokens,
+		Providers: map[connection.Provider]connect.Provider{
+			connection.ProviderGoogle: f.provider,
+			connection.ProviderOAuth2: generic.New(),
+			connection.ProviderMCP:    mcpauth.New(),
+		},
+		OnRevoke: func(ctx context.Context, r connect.Revocation) { f.api.AuditRevocation(ctx, r) },
 	})
 	require.NoError(t, err)
 	opts = append([]apiv1.APIOption{
-		apiv1.WithConnections(store, engine),
+		apiv1.WithConnections(store, engine, catalog),
 		apiv1.WithWorkspaceStore(workspaces),
 		apiv1.WithAuditService(audit.New(f.audit)),
 	}, opts...)
@@ -425,7 +529,7 @@ func (f *connectionsFixture) createConnection(t *testing.T, ctx context.Context,
 	resp, err := f.api.CreateConnection(ctx, apigen.CreateConnectionRequestObject{
 		Params: apigen.CreateConnectionParams{Workspace: &ws},
 		Body: &apigen.CreateConnectionRequest{
-			Name: name, App: app,
+			Name: name, App: &app,
 			Services: []apigen.ConnectionServiceRequest{{Name: "gmail", Access: apigen.ConnectionAccessRead}},
 		},
 	})
@@ -494,18 +598,58 @@ func requireStatus(t *testing.T, status int, err error) {
 	assert.Equal(t, status, apiErr.HTTPStatus)
 }
 
-// revokingProvider is the Google provider with a revocation that records
-// each refresh token it is given instead of calling Google.
-type revokingProvider struct {
-	connect.Provider
-	revoked []string
+// failingTokens is the broker, whose Token fails with err once it is set.
+type failingTokens struct {
+	broker.Source
+	err error
 }
 
-func (p *revokingProvider) RevokeScope() connect.RevokeScope { return connect.RevokesToken }
+func (s *failingTokens) Token(ctx context.Context, conn *connection.Connection, resource string, minTTL time.Duration) (string, time.Duration, error) {
+	if s.err != nil {
+		return "", 0, s.err
+	}
+	return s.Source.Token(ctx, conn, resource, minTTL)
+}
 
-func (p *revokingProvider) Revoke(_ context.Context, _ *connection.App, refreshToken string) error {
+// fakeGoogle is the Google provider with a consent, an identity, probes,
+// and a revocation that never call Google. Each consent returns a new
+// refresh token, and each probe and revocation is recorded.
+type fakeGoogle struct {
+	*google.Provider
+	revoked  []string
+	consents int
+	// probed holds the access token of each probe.
+	probed []string
+}
+
+func (p *fakeGoogle) RevokeScope() connect.RevokeScope { return connect.RevokesToken }
+
+func (p *fakeGoogle) Revoke(_ context.Context, _ *connection.App, refreshToken string) error {
 	p.revoked = append(p.revoked, refreshToken)
 	return nil
+}
+
+func (p *fakeGoogle) Exchange(_ context.Context, cfg *oauth2.Config, _ *connection.Connection, _ string, _ ...oauth2.AuthCodeOption) (*oauth2.Token, error) {
+	p.consents++
+	token := &oauth2.Token{
+		AccessToken:  testAccessToken,
+		RefreshToken: fmt.Sprintf("%s-%d", testRefreshToken, p.consents),
+		Expiry:       time.Now().Add(time.Hour),
+	}
+	return token.WithExtra(map[string]any{"scope": strings.Join(cfg.Scopes, " ")}), nil
+}
+
+func (p *fakeGoogle) Identity(context.Context, *connection.App, *oauth2.Token) (connect.Identity, error) {
+	return connect.Identity{Account: testAccount, AccountID: "sub-1", VouchedEmail: testAccount}, nil
+}
+
+func (p *fakeGoogle) Probe(_ context.Context, _ *connection.App, conn *connection.Connection, token *oauth2.Token) []connection.Probe {
+	p.probed = append(p.probed, token.AccessToken)
+	probes := make([]connection.Probe, len(conn.Services))
+	for i, svc := range conn.Services {
+		probes[i] = connection.Probe{Service: svc.Name}
+	}
+	return probes
 }
 
 func auditActions(store *recordingAuditStore) []string {
@@ -514,4 +658,158 @@ func auditActions(store *recordingAuditStore) []string {
 		actions = append(actions, entry.Action)
 	}
 	return actions
+}
+
+// The attention count covers only the workspaces the caller can see, and
+// only the connections that need reconnecting; the signed-in counts leave
+// out a pending connection. A removal and a reported status change each
+// read the connections again.
+func TestConnectionAttention(t *testing.T) {
+	t.Parallel()
+	removed := 0
+	f := newConnectionsFixture(t, apiv1.WithConnectionChangedNotifier(func() { removed++ }))
+	admin := f.admin()
+	require.NoError(t, f.workspaces.Create(t.Context(), workspace.NewWorkspace("dev", "")))
+	app := f.createApp(t, admin)
+	for _, c := range []struct{ ws, name string }{{"ops", "work"}, {"ops", "fine"}, {"dev", "other"}} {
+		f.createConnection(t, admin, c.ws, c.name, app.Id)
+		f.connect(t, c.ws, c.name)
+	}
+	f.createConnection(t, admin, "dev", "pending", app.Id)
+	setStatus := func(ws, name string, status connection.TokenStatus) {
+		conn, err := f.store.Get(t.Context(), connection.Key{Workspace: ws, Name: name})
+		require.NoError(t, err)
+		_, err = f.store.UpdateTokenState(t.Context(), conn, func(st *connection.TokenState) error {
+			st.Status = status
+			return nil
+		})
+		require.NoError(t, err)
+	}
+	setStatus("ops", "work", connection.TokenStatusNeedsReconnect)
+	setStatus("dev", "other", connection.TokenStatusNeedsReconnect)
+	attention := func(ctx context.Context) apigen.ConnectionAttention {
+		resp, err := f.api.GetConnectionAttention(ctx, apigen.GetConnectionAttentionRequestObject{})
+		require.NoError(t, err)
+		return apigen.ConnectionAttention(resp.(apigen.GetConnectionAttention200JSONResponse))
+	}
+
+	signedIn := func(counts ...apigen.ConnectionWorkspaceCount) *[]apigen.ConnectionWorkspaceCount {
+		return &counts
+	}
+	assert.Equal(t, apigen.ConnectionAttention{
+		NeedsReconnect: 2, Workspaces: []string{"dev", "ops"},
+		SignedIn: signedIn(apigen.ConnectionWorkspaceCount{Workspace: "dev", Count: 1}, apigen.ConnectionWorkspaceCount{Workspace: "ops", Count: 2}),
+	}, attention(admin))
+	assert.Equal(t, apigen.ConnectionAttention{
+		NeedsReconnect: 1, Workspaces: []string{"ops"},
+		SignedIn: signedIn(apigen.ConnectionWorkspaceCount{Workspace: "ops", Count: 2}),
+	}, attention(viewerIn("ops")))
+
+	delResp, err := f.api.DeleteConnection(admin, apigen.DeleteConnectionRequestObject{Name: "work", Params: apigen.DeleteConnectionParams{Workspace: new("ops")}})
+	require.NoError(t, expectResponse[apigen.DeleteConnection204Response](delResp, err))
+	assert.Equal(t, 1, removed)
+	assert.Equal(t, apigen.ConnectionAttention{
+		NeedsReconnect: 1, Workspaces: []string{"dev"},
+		SignedIn: signedIn(apigen.ConnectionWorkspaceCount{Workspace: "dev", Count: 1}, apigen.ConnectionWorkspaceCount{Workspace: "ops", Count: 1}),
+	}, attention(admin))
+
+	setStatus("dev", "other", connection.TokenStatusConnected)
+	f.api.ConnectionsChanged()
+	assert.Equal(t, apigen.ConnectionAttention{
+		Workspaces: []string{},
+		SignedIn:   signedIn(apigen.ConnectionWorkspaceCount{Workspace: "dev", Count: 1}, apigen.ConnectionWorkspaceCount{Workspace: "ops", Count: 1}),
+	}, attention(admin))
+}
+
+// A list with page or perPage returns that page in name order and its
+// pagination; a list without either returns every connection.
+func TestListConnectionsPages(t *testing.T) {
+	f := newConnectionsFixture(t)
+	admin := f.admin()
+	app := f.createApp(t, admin)
+	for _, name := range []string{"c", "a", "b"} {
+		f.createConnection(t, admin, "ops", name, app.Id)
+	}
+	list := func(page, perPage *int) apigen.ListConnections200JSONResponse {
+		t.Helper()
+		resp, err := f.api.ListConnections(viewerIn("ops"), apigen.ListConnectionsRequestObject{
+			Params: apigen.ListConnectionsParams{Workspace: new("ops"), Page: page, PerPage: perPage},
+		})
+		require.NoError(t, err)
+		return resp.(apigen.ListConnections200JSONResponse)
+	}
+	names := func(resp apigen.ListConnections200JSONResponse) []string {
+		var out []string
+		for _, conn := range resp.Connections {
+			out = append(out, conn.Name)
+		}
+		return out
+	}
+
+	all := list(nil, nil)
+	assert.Equal(t, []string{"a", "b", "c"}, names(all))
+	assert.Nil(t, all.Pagination)
+
+	paged := list(new(2), new(2))
+	assert.Equal(t, []string{"c"}, names(paged))
+	require.NotNil(t, paged.Pagination)
+	assert.Equal(t, 3, paged.Pagination.TotalRecords)
+	assert.Equal(t, 2, paged.Pagination.CurrentPage)
+}
+
+// A connected connection counts from two days before its reported refresh
+// token expiry, the boundary included, and after the expiry too. A
+// connection in needs_reconnect counts once, as needing a reconnect. The
+// workspaces with such a connection come first. An expiry counts by the time
+// of each request, so a later request counts one that crossed the mark
+// without another read.
+func TestConnectionAttentionExpiry(t *testing.T) {
+	start := time.Date(2026, 11, 29, 12, 0, 0, 0, time.UTC)
+	now := start
+	f := newConnectionsFixture(t, apiv1.WithConnectionAttentionClockForTest(func() time.Time { return now }))
+	admin := f.admin()
+	require.NoError(t, f.workspaces.Create(t.Context(), workspace.NewWorkspace("dev", "")))
+	app := f.createApp(t, admin)
+	for _, c := range []struct {
+		ws, name string
+		status   connection.TokenStatus
+		expiry   time.Duration
+	}{
+		{"dev", "boundary", connection.TokenStatusConnected, 48 * time.Hour},
+		{"dev", "later", connection.TokenStatusConnected, 48*time.Hour + time.Second},
+		{"dev", "ended", connection.TokenStatusConnected, -time.Hour},
+		{"ops", "broken", connection.TokenStatusNeedsReconnect, time.Hour},
+	} {
+		f.createConnection(t, admin, c.ws, c.name, app.Id)
+		f.connect(t, c.ws, c.name)
+		conn, err := f.store.Get(t.Context(), connection.Key{Workspace: c.ws, Name: c.name})
+		require.NoError(t, err)
+		_, err = f.store.UpdateTokenState(t.Context(), conn, func(st *connection.TokenState) error {
+			st.Status = c.status
+			st.RefreshTokenExpiresAt = start.Add(c.expiry)
+			return nil
+		})
+		require.NoError(t, err)
+	}
+
+	attention := func() apigen.ConnectionAttention {
+		resp, err := f.api.GetConnectionAttention(admin, apigen.GetConnectionAttentionRequestObject{})
+		require.NoError(t, err)
+		return apigen.ConnectionAttention(resp.(apigen.GetConnectionAttention200JSONResponse))
+	}
+	signedIn := []apigen.ConnectionWorkspaceCount{{Workspace: "dev", Count: 3}, {Workspace: "ops", Count: 1}}
+	assert.Equal(t, apigen.ConnectionAttention{
+		NeedsReconnect:       1,
+		RefreshTokenExpiring: 2,
+		Workspaces:           []string{"ops", "dev"},
+		SignedIn:             &signedIn,
+	}, attention())
+
+	now = start.Add(time.Second)
+	assert.Equal(t, apigen.ConnectionAttention{
+		NeedsReconnect:       1,
+		RefreshTokenExpiring: 3,
+		Workspaces:           []string{"ops", "dev"},
+		SignedIn:             &signedIn,
+	}, attention())
 }

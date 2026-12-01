@@ -101,6 +101,14 @@ const (
 	// when no run changes: each read moves the readAt of the feed, so a list
 	// learns that its rows are still current.
 	dagRunChangesMaxInterval = time.Minute
+	// connectionAttentionMinInterval merges the wakes of a burst of
+	// connection status changes into one read of the connections.
+	connectionAttentionMinInterval = 5 * time.Second
+	// connectionAttentionMaxInterval bounds how long a badge goes stale
+	// after a change that no wake reported, such as a removal through
+	// another server on shared storage: this interval plus the age of the
+	// API's shared read, 15 minutes in all.
+	connectionAttentionMaxInterval = 10 * time.Minute
 	// dagRunsMaxInterval bounds how stale a live run list gets when no run
 	// event wakes it, such as when a DAG gains or loses a restart policy and
 	// its runs move in or out of the lists that leave service DAG runs out.
@@ -152,6 +160,7 @@ type Server struct {
 	builtinOIDCCfg       *auth.BuiltinOIDCConfig
 	trustedProxyCfg      *auth.TrustedProxyLoginConfig
 	connectEngine        *connect.Engine
+	publicURL            func() string // The configured or tunnel URL, or empty
 	authService          *authservice.Service
 	auditService         *audit.Service
 	auditStore           io.Closer
@@ -684,7 +693,13 @@ func NewServer(setup ServerConfig, opts ...ServerOption) (*Server, error) {
 		apiOpts = append(apiOpts, apiv1.WithSecretStore(stores.Secret))
 	}
 	if stores.Connections != nil && stores.Connect != nil {
-		apiOpts = append(apiOpts, apiv1.WithConnections(stores.Connections, stores.Connect))
+		apiOpts = append(apiOpts,
+			apiv1.WithConnections(stores.Connections, stores.Connect, stores.ToolCatalog),
+			apiv1.WithConnectionStatusRecorder(stores.RecordConnectionStatus),
+		)
+	}
+	if stores.StoredConnections != nil {
+		apiOpts = append(apiOpts, apiv1.WithStoredConnections(stores.StoredConnections))
 	}
 	if stores.Profile != nil {
 		apiOpts = append(apiOpts, apiv1.WithProfileStore(stores.Profile))
@@ -807,6 +822,7 @@ func NewServer(setup ServerConfig, opts ...ServerOption) (*Server, error) {
 			ProxyButtonLabel:      cfg.Server.Auth.Proxy.ButtonLabel,
 			TerminalEnabled:       cfg.Server.Terminal.Enabled && authSvc != nil,
 			GitSyncEnabled:        cfg.GitSync.Enabled,
+			ConnectionsEnabled:    cfg.ConnectionsEnabled,
 			WorkspaceStore:        wsStore,
 			SetupRequiredChecker:  &setupChecker{authSvc: authSvc, fallback: setupRequired},
 			UpdateChecker:         updateInfoChecker,
@@ -825,6 +841,7 @@ func NewServer(setup ServerConfig, opts ...ServerOption) (*Server, error) {
 		}
 		return ""
 	}
+	srv.publicURL = resolvePublicURL
 	if srv.notificationService != nil {
 		srv.notificationService.SetPublicURLResolver(resolvePublicURL)
 	}
@@ -875,6 +892,7 @@ func NewServer(setup ServerConfig, opts ...ServerOption) (*Server, error) {
 		}
 		srv.wakeWikiTopics()
 	}))
+	apiOpts = append(apiOpts, apiv1.WithConnectionChangedNotifier(srv.wakeConnectionAttention))
 	// Pass license manager to API
 	if srv.licenseManager != nil {
 		apiOpts = append(apiOpts, apiv1.WithLicenseManager(srv.licenseManager))
@@ -1026,18 +1044,41 @@ func sanitizedRequestLogger(httpLogger *httplog.Logger) func(next http.Handler) 
 var secretQueryParams = []string{"token", "code", "state"}
 
 // redactSecretsFromRequest returns a request with the secretQueryParams
-// redacted, and without the pairs a query parser drops, which may hide one.
-// If neither is present, the original request is returned unchanged.
+// redacted, every worker invite in its path, query names, or query values
+// redacted, and
+// without the query pairs a parser drops, which may hide one. If none of
+// these is present, the original request is returned unchanged.
 func redactSecretsFromRequest(r *http.Request) *http.Request {
-	if r.URL.RawQuery == "" {
-		return r
-	}
+	path := coordinator.RedactInvites(r.URL.Path)
+	rawPath := coordinator.RedactInvites(r.URL.RawPath)
+	found := path != r.URL.Path || rawPath != r.URL.RawPath
 
-	q, err := url.ParseQuery(r.URL.RawQuery)
-	found := err != nil
-	for _, name := range secretQueryParams {
-		if q.Has(name) {
-			q.Set(name, "[REDACTED]")
+	rawQuery := r.URL.RawQuery
+	if rawQuery != "" {
+		q, err := url.ParseQuery(rawQuery)
+		queryFound := err != nil
+		for _, name := range secretQueryParams {
+			if q.Has(name) {
+				q.Set(name, "[REDACTED]")
+				queryFound = true
+			}
+		}
+		for name, values := range q {
+			for i, value := range values {
+				if redacted := coordinator.RedactInvites(value); redacted != value {
+					values[i] = redacted
+					queryFound = true
+				}
+			}
+			// A bare query component, such as "?<invite>", parses as a name.
+			if redacted := coordinator.RedactInvites(name); redacted != name {
+				delete(q, name)
+				q[redacted] = append(q[redacted], values...)
+				queryFound = true
+			}
+		}
+		if queryFound {
+			rawQuery = q.Encode()
 			found = true
 		}
 	}
@@ -1046,7 +1087,9 @@ func redactSecretsFromRequest(r *http.Request) *http.Request {
 	}
 
 	redacted := r.Clone(r.Context())
-	redacted.URL.RawQuery = q.Encode()
+	redacted.URL.Path = path
+	redacted.URL.RawPath = rawPath
+	redacted.URL.RawQuery = rawQuery
 	redacted.RequestURI = redacted.URL.RequestURI()
 
 	return redacted
@@ -1433,6 +1476,16 @@ func HealthPath(ctx context.Context, cfg *config.Config) (string, error) {
 	return pathutil.BuildMountedAPIEndpointPath(basePath, cfg.Server.APIBasePath, "health"), nil
 }
 
+// APIPath returns the path under which a server with cfg serves its REST
+// API.
+func APIPath(ctx context.Context, cfg *config.Config) (string, error) {
+	basePath, err := evaluateConfiguredBasePath(ctx, cfg.Server.BasePath)
+	if err != nil {
+		return "", err
+	}
+	return pathutil.BuildMountedAPIPath(basePath, cfg.Server.APIBasePath), nil
+}
+
 func evaluateConfiguredBasePath(ctx context.Context, basePath string) (string, error) {
 	resolver := cmnvalue.NewResolver(cmnvalue.StaticScope{}, cmnvalue.RuntimeScope{})
 	evaluated, err := resolver.String(ctx, basePath, cmnvalue.ServerBasePathField("server.base_path"))
@@ -1558,13 +1611,20 @@ func (srv *Server) setupTrustedProxyRoute(r *chi.Mux, basePath string) {
 	)
 }
 
-// setupOAuthCallbackRoute serves the public callback of connect sessions,
-// which needs no Dagu login.
+// setupOAuthCallbackRoute serves the public callback of connect sessions
+// and the Client ID Metadata Document that authorization servers fetch,
+// which need no Dagu login.
 func (srv *Server) setupOAuthCallbackRoute(r *chi.Mux, basePath string) {
 	if srv.connectEngine == nil {
 		return
 	}
-	r.Get(pathutil.BuildPublicEndpointPath(basePath, connect.CallbackPath), oauthCallbackHandler(srv.connectEngine))
+	r.Get(pathutil.BuildPublicEndpointPath(basePath, connect.CallbackPath), oauthCallbackHandler(srv.connectEngine, func() {
+		srv.apiV1.ConnectionsChanged()
+		srv.wakeConnectionAttention()
+	}))
+	if srv.publicURL != nil {
+		r.Get(pathutil.BuildPublicEndpointPath(basePath, connect.ClientMetadataPath), clientMetadataHandler(srv.publicURL))
+	}
 }
 
 func (srv *Server) setupOIDCRoutes(r *chi.Mux, basePath string) {
@@ -1644,7 +1704,7 @@ func (srv *Server) setupSSERoute(ctx context.Context, r *chi.Mux, apiV1BasePath 
 		if srv.dagRepository != nil {
 			serviceDAGs = srv.dagRepository.SavedServiceDAGNames
 		}
-		sse.StartDAGRunEventInvalidation(srv.sseMultiplexer.Context(), srv.eventService, srv.sseMultiplexer, serviceDAGs, srv.apiV1.DAGRunsChanged, slog.Default(), time.Second)
+		sse.StartDAGRunEventInvalidation(srv.sseMultiplexer.Context(), srv.eventService, srv.sseMultiplexer, serviceDAGs, srv.apiV1.DAGRunsChanged, srv.apiV1.ConnectionsChanged, slog.Default(), time.Second)
 	}
 
 	multiplexHandler := sse.NewMultiplexHandler(srv.sseMultiplexer, srv.remoteNodeResolver)
@@ -1729,6 +1789,15 @@ func (srv *Server) wakeAllMultiplexedFileBackedTopics() {
 	srv.sseMultiplexer.WakeTopicType(sse.TopicTypeDAGsList)
 	srv.sseMultiplexer.WakeTopicType(sse.TopicTypeServiceDAGs)
 	srv.wakeWikiTopics()
+}
+
+// wakeConnectionAttention refreshes the attention topic after a change that
+// records no connection event.
+func (srv *Server) wakeConnectionAttention() {
+	if srv.sseMultiplexer == nil {
+		return
+	}
+	srv.sseMultiplexer.WakeTopicType(sse.TopicTypeConnectionAttention)
 }
 
 func (srv *Server) wakeWikiTopics() {
@@ -1841,6 +1910,15 @@ func (srv *Server) registerDedicatedSSEFetchers(registrar *sse.Multiplexer) {
 		registrar.SetRefreshMode(sse.TopicTypeDAGRunChanges, sse.TopicRefreshModeOnDemand)
 		registrar.SetMinInterval(sse.TopicTypeDAGRunChanges, dagRunChangesMinInterval)
 		registrar.SetMaxInterval(sse.TopicTypeDAGRunChanges, dagRunChangesMaxInterval)
+		// Connection events and removals wake the attention topic. Without
+		// the event store it is unsupported, and the badge polls instead.
+		// While connections are off, the topic does not exist.
+		if srv.config != nil && srv.config.ConnectionsEnabled {
+			registrar.RegisterFetcher(sse.TopicTypeConnectionAttention, srv.apiV1.GetConnectionAttentionData)
+			registrar.SetRefreshMode(sse.TopicTypeConnectionAttention, sse.TopicRefreshModeOnDemand)
+			registrar.SetMinInterval(sse.TopicTypeConnectionAttention, connectionAttentionMinInterval)
+			registrar.SetMaxInterval(sse.TopicTypeConnectionAttention, connectionAttentionMaxInterval)
+		}
 		if appStreamAvailable {
 			registrar.SetRefreshMode(sse.TopicTypeDAGsList, sse.TopicRefreshModeOnDemand)
 			registrar.SetPublishOnWake(sse.TopicTypeDAGsList, true)
@@ -2010,6 +2088,11 @@ func (srv *Server) shutdownActions(ctx context.Context) shutdownActions {
 	if srv.httpServer != nil {
 		actions.beforeHTTPShutdown = func() {
 			logger.Info(ctx, "Server is shutting down", tag.Addr(srv.httpServer.Addr))
+			// A held Try it call would keep its request open past the
+			// shutdown budget.
+			if srv.apiV1 != nil {
+				srv.apiV1.CancelToolCalls()
+			}
 		}
 		actions.disableHTTPKeepAlives = func() {
 			srv.httpServer.SetKeepAlivesEnabled(false)

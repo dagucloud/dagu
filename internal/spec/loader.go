@@ -580,7 +580,7 @@ func loadDAGsFromData(ctx buildContext, data []byte, filePath string, base *base
 		fileWorkspace = workspaceNameFromDocument(docs[0].data)
 		fileBase, err = loadEffectiveBaseDefinition(ctx.opts, docs[0].data, base)
 		if err != nil {
-			return nil, fmt.Errorf("failed to process document %d: %w", docs[0].index, err)
+			return nil, documentError(docs, docs[0].index, err)
 		}
 	}
 
@@ -593,13 +593,13 @@ func loadDAGsFromData(ctx buildContext, data []byte, filePath string, base *base
 			baseWorkspace = name
 			docBase, err = loadEffectiveBaseDefinition(ctx.opts, doc.data, base)
 			if err != nil {
-				return nil, fmt.Errorf("failed to process document %d: %w", doc.index, err)
+				return nil, documentError(docs, doc.index, err)
 			}
 		}
 
 		dag, err := processDAGDocument(buildDocumentContext(ctx, doc.index), doc.data, docBase, filePath, data)
 		if err != nil {
-			return nil, fmt.Errorf("failed to process document %d: %w", doc.index, err)
+			return nil, documentError(docs, doc.index, err)
 		}
 		dag.BaseConfigWorkspace = &baseWorkspace
 		dags = append(dags, dag)
@@ -616,6 +616,15 @@ func loadDAGsFromData(ctx buildContext, data []byte, filePath string, base *base
 		dag.BuildWarnings = append(dag.BuildWarnings, skillWarnings...)
 	}
 	return dags, nil
+}
+
+// documentError returns the error of the document at index. In a file of
+// several documents it names the document; in a file of one it is err.
+func documentError(docs []dagDocument, index int, err error) error {
+	if len(docs) == 1 {
+		return err
+	}
+	return fmt.Errorf("failed to process document %d: %w", index, err)
 }
 
 // decodeDocuments splits a YAML stream into non-empty manifest documents.

@@ -830,6 +830,72 @@ func TestHTTPExecutor_JSONOutputFields(t *testing.T) {
 	}
 }
 
+// A 204 or 205 has no message body. format: json succeeds and omits body.
+// An empty 200 is still not JSON.
+func TestHTTPExecutor_JSONNoContent(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name    string
+		status  int
+		silent  bool
+		wantErr bool
+		keys    []string
+	}{
+		{name: "Silent204", status: nethttp.StatusNoContent, silent: true},
+		{name: "204", status: nethttp.StatusNoContent, keys: []string{"headers", "status_code"}},
+		{name: "Silent205", status: nethttp.StatusResetContent, silent: true},
+		{name: "205", status: nethttp.StatusResetContent, keys: []string{"headers", "status_code"}},
+		{name: "Empty200", status: nethttp.StatusOK, silent: true, wantErr: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			server := httptest.NewServer(nethttp.HandlerFunc(func(w nethttp.ResponseWriter, _ *nethttp.Request) {
+				w.WriteHeader(tc.status)
+			}))
+			defer server.Close()
+
+			step := ir.Step{
+				Commands: []ir.CommandEntry{{Command: "GET", Args: []string{server.URL}}},
+				ExecutorConfig: ir.ExecutorConfig{
+					Type: "http",
+					Config: map[string]any{
+						"format": "json",
+						"silent": tc.silent,
+					},
+				},
+			}
+
+			executor, err := newHTTP(context.Background(), step)
+			require.NoError(t, err)
+
+			out := &testWriter{}
+			httpExec, ok := executor.(*http)
+			require.True(t, ok)
+			httpExec.SetStdout(out)
+			httpExec.SetStderr(&testWriter{})
+
+			err = httpExec.Run(context.Background())
+			if tc.wantErr {
+				require.Error(t, err)
+				assert.Contains(t, err.Error(), "unexpected end of JSON input")
+				return
+			}
+			require.NoError(t, err)
+
+			var result map[string]any
+			require.NoError(t, json.Unmarshal(out.data, &result))
+			assert.ElementsMatch(t, tc.keys, slices.Collect(maps.Keys(result)))
+			_, hasBody := result["body"]
+			assert.False(t, hasBody)
+			if _, ok := result["status_code"]; ok {
+				assert.InDelta(t, tc.status, result["status_code"], 0)
+			}
+		})
+	}
+}
+
 type testWriter struct {
 	data []byte
 }

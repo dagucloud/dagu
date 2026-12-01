@@ -70,11 +70,11 @@ func TestRemoteTaskHandlerGivesTheRunTheRelayClient(t *testing.T) {
 func TestWorkerAnnouncesTheRelayCapability(t *testing.T) {
 	t.Parallel()
 
-	w := NewWorker("w1", 1, nil, nil, nil)
+	w := NewWorker("w1", 1, nil, nil, nil, nil)
 	w.capabilities = detectCapabilities(context.Background())
 	assert.Equal(t, []string{ir.CapabilityAIRelay}, w.Capabilities())
 
-	old := NewWorker("w2", 1, nil, nil, nil)
+	old := NewWorker("w2", 1, nil, nil, nil, nil)
 	old.SetCapabilities(nil)
 	assert.Empty(t, old.Capabilities())
 	assert.True(t, old.capabilitiesSet)

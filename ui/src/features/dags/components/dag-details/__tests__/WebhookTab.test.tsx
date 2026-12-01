@@ -8,7 +8,7 @@ import {
   waitFor,
   within,
 } from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
+import userEvent from '@/test/userEvent';
 import type { Client } from 'openapi-fetch';
 import { SWRConfig } from 'swr';
 import { createQueryHook } from 'swr-openapi';

@@ -5,11 +5,13 @@ import { act, render, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
+  NodeConnectionFailure,
   NodeStatus,
   NodeStatusLabel,
   ReusedInputVia,
   Status,
 } from '@/api/v1/schema';
+import { ConfigContext, type Config } from '@/contexts/ConfigContext';
 import type { ApiDAGRunDetails, ApiNode } from '../../contracts';
 import { node, run } from '../../data/__tests__/fixtures';
 import { StepFacts } from '../StepFacts';
@@ -31,6 +33,7 @@ vi.mock('../../data/context', () => ({
   useWorkspaceData: () => ({ fileName: 'demo.yaml' }),
 }));
 const gates = vi.hoisted(() => ({ retry: false, setStatus: false }));
+const settings = { connectionsEnabled: true };
 vi.mock('../useStepRunActions', async (importOriginal) => ({
   ...(await importOriginal<object>()),
   useStepRunActions: () => ({
@@ -56,11 +59,15 @@ function renderFacts(
 ) {
   return render(
     <MemoryRouter>
-      <StepFacts
-        target={{ step: step.step.name }}
-        holder={run('run-1', [step], status, extra)}
-        node={step}
-      />
+      <ConfigContext.Provider
+        value={{ connectionsEnabled: settings.connectionsEnabled } as Config}
+      >
+        <StepFacts
+          target={{ step: step.step.name }}
+          holder={run('run-1', [step], status, extra)}
+          node={step}
+        />
+      </ConfigContext.Provider>
     </MemoryRouter>
   );
 }
@@ -69,6 +76,7 @@ afterEach(() => {
   vi.useRealTimers();
   gates.retry = false;
   gates.setStatus = false;
+  settings.connectionsEnabled = true;
 });
 
 describe('StepFacts colours and durations', () => {
@@ -316,5 +324,60 @@ describe('StepFacts of a step with nodes', () => {
       screen.getByRole('button', { name: 'Retry failed nodes (3)' })
     ).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Retry step' })).toBeNull();
+  });
+});
+
+describe('StepFacts connection', () => {
+  it('shows the connection and account a step used', () => {
+    renderFacts(
+      node('unread', NodeStatus.Success, {
+        connection: { name: 'work-google', account: 'ops@example.com' },
+      })
+    );
+
+    expect(screen.getByTestId('ww-step-connection')).toHaveTextContent(
+      'work-google (ops@example.com)'
+    );
+    expect(screen.queryByRole('link', { name: 'Reconnect' })).toBeNull();
+  });
+
+  it('links to the connection page of the run workspace to reconnect', () => {
+    renderFacts(
+      node('unread', NodeStatus.Failed, {
+        statusLabel: NodeStatusLabel.failed,
+        connection: {
+          name: 'work-google',
+          failure: NodeConnectionFailure.needs_attention,
+        },
+      }),
+      Status.Failed,
+      { workspace: 'ops' }
+    );
+
+    expect(screen.getByText('Reconnect required')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Reconnect' })).toHaveAttribute(
+      'href',
+      '/connections/work-google?workspace=ops'
+    );
+  });
+
+  it('offers no Reconnect link while connections are off', () => {
+    settings.connectionsEnabled = false;
+    renderFacts(
+      node('unread', NodeStatus.Failed, {
+        statusLabel: NodeStatusLabel.failed,
+        connection: {
+          name: 'work-google',
+          failure: NodeConnectionFailure.needs_attention,
+        },
+      }),
+      Status.Failed,
+      { workspace: 'ops' }
+    );
+
+    expect(screen.getByTestId('ww-step-connection')).toHaveTextContent(
+      'work-google'
+    );
+    expect(screen.queryByRole('link', { name: 'Reconnect' })).toBeNull();
   });
 });

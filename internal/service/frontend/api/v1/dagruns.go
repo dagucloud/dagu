@@ -2646,7 +2646,7 @@ func (a *API) GetDAGRunSpec(ctx context.Context, request api.GetDAGRunSpecReques
 		return nil, err
 	}
 
-	spec, err := a.getSpecFromAttempt(ctx, attempt)
+	dag, err := a.getSpecDAGFromAttempt(ctx, attempt)
 	if err != nil {
 		return &api.GetDAGRunSpec404JSONResponse{
 			Code:    api.ErrorCodeNotFound,
@@ -2654,9 +2654,13 @@ func (a *API) GetDAGRunSpec(ctx context.Context, request api.GetDAGRunSpecReques
 		}, nil
 	}
 
-	return &api.GetDAGRunSpec200JSONResponse{
-		Spec: spec,
-	}, nil
+	response := &api.GetDAGRunSpec200JSONResponse{
+		Spec: string(dag.YamlData),
+	}
+	if dag.Type != "" {
+		response.Type = ptrOf(api.DAGType(dag.Type))
+	}
+	return response, nil
 }
 
 // GetSubDAGRunDetails implements api.StrictServerInterface.
@@ -2714,7 +2718,7 @@ func (a *API) GetSubDAGRunSpec(ctx context.Context, request api.GetSubDAGRunSpec
 		return nil, err
 	}
 
-	spec, err := a.getSpecFromAttempt(ctx, attempt)
+	dag, err := a.getSpecDAGFromAttempt(ctx, attempt)
 	if err != nil {
 		return &api.GetSubDAGRunSpec404JSONResponse{
 			Code:    api.ErrorCodeNotFound,
@@ -2723,18 +2727,18 @@ func (a *API) GetSubDAGRunSpec(ctx context.Context, request api.GetSubDAGRunSpec
 	}
 
 	return &api.GetSubDAGRunSpec200JSONResponse{
-		Spec: spec,
+		Spec: string(dag.YamlData),
 	}, nil
 }
 
-// getSpecFromAttempt reads YAML spec from DAG run attempt.
-// Returns spec string and nil error on success, or empty string and error on failure.
-func (a *API) getSpecFromAttempt(ctx context.Context, attempt dagrun.Attempt) (string, error) {
+// getSpecDAGFromAttempt reads the DAG of a DAG run attempt that has a YAML
+// spec, or returns an error when the attempt has none.
+func (a *API) getSpecDAGFromAttempt(ctx context.Context, attempt dagrun.Attempt) (*ir.DAG, error) {
 	dag, err := attempt.ReadDAG(ctx)
 	if err != nil || dag == nil || len(dag.YamlData) == 0 {
-		return "", fmt.Errorf("DAG spec not found")
+		return nil, fmt.Errorf("DAG spec not found")
 	}
-	return string(dag.YamlData), nil
+	return dag, nil
 }
 
 func (a *API) GetSubDAGRunLog(ctx context.Context, request api.GetSubDAGRunLogRequestObject) (api.GetSubDAGRunLogResponseObject, error) {

@@ -343,17 +343,26 @@ function useKeptSpec(
   spec: RunSpec,
   modelUri: string
 ): RunSpec & { modelUri: string } {
-  const kept = useRef<{ text: string; modelUri: string } | null>(null);
+  const kept = useRef<{
+    text: string;
+    type: RunSpec['type'];
+    modelUri: string;
+  } | null>(null);
   if (spec.text !== null) {
-    if (kept.current?.text !== spec.text) {
-      kept.current = { text: spec.text, modelUri };
-    }
+    // Two runs can share a text and differ in the type from the base config.
+    kept.current = {
+      text: spec.text,
+      type: spec.type,
+      modelUri:
+        kept.current?.text === spec.text ? kept.current.modelUri : modelUri,
+    };
     return { ...spec, modelUri: kept.current.modelUri };
   }
   if (spec.isLoading && spec.error === null && kept.current !== null) {
     return {
       ...spec,
       text: kept.current.text,
+      type: kept.current.type,
       modelUri: kept.current.modelUri,
     };
   }
@@ -437,10 +446,18 @@ function RunSnapshot(props: RunSnapshotCanvasProps) {
     () => ({ runId, details }),
     [runId, details]
   );
+  // A type from the base config is not in the snapshot text: the type of
+  // the run decides how the canvas draws the steps.
+  const specType = spec.type;
   const validation = useMemo<VisualEditorValidation | null>(
     () =>
-      details ? { dag: runDagDetails(details, dagName), issues: [] } : null,
-    [details, dagName]
+      details
+        ? {
+            dag: { ...runDagDetails(details, dagName), type: specType },
+            issues: [],
+          }
+        : null,
+    [details, dagName, specType]
   );
 
   const back = useCallback(() => setUrl({ def: null }), [setUrl]);

@@ -9,12 +9,14 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"slices"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/genproto/googleapis/rpc/errdetails"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
@@ -83,6 +85,7 @@ func newConnectionRun(t *testing.T) connectionRun {
 		_, err = conns.UpdateTokenState(ctx, created, func(st *connection.TokenState) error {
 			st.Status = connection.TokenStatusConnected
 			st.RefreshToken = "rt-1"
+			st.Account = "ops@example.com"
 			st.AccessTokens = map[string]connection.AccessToken{
 				"": {Token: "at-1", ExpiresAt: time.Now().Add(time.Hour), IssuedAt: time.Now()},
 			}
@@ -126,6 +129,7 @@ func newConnectionRun(t *testing.T) connectionRun {
 	handler := coordinator.NewHandler(coordinator.HandlerConfig{
 		ConnectionStore:     conns,
 		ConnectionTokens:    tokens,
+		ConnectionsEnabled:  true,
 		DAGRunRepository:    repo,
 		DAGRunLeaseStore:    leases,
 		StaleLeaseThreshold: time.Minute,
@@ -140,7 +144,8 @@ func (r connectionRun) resolve(req *coordinatorv1.ResolveConnectionTokenRequest)
 }
 
 // A declared connection answers its stored token with the token's lifetime
-// and the binding; a check-only request answers the binding alone.
+// and the binding with the account; a check-only request answers the binding
+// alone.
 func TestResolveConnectionToken(t *testing.T) {
 	t.Parallel()
 	run := newConnectionRun(t)
@@ -149,6 +154,7 @@ func TestResolveConnectionToken(t *testing.T) {
 		Services:         []*coordinatorv1.ConnectionService{{Name: "mail", Access: "read"}},
 		BoundHosts:       []string{"api.example.com"},
 		AllowTokenExport: true,
+		Account:          "ops@example.com",
 	}
 
 	resp, err := run.resolve(&coordinatorv1.ResolveConnectionTokenRequest{Connection: "work", MinTtlSeconds: 300})
@@ -160,6 +166,8 @@ func TestResolveConnectionToken(t *testing.T) {
 	resp, err = run.resolve(&coordinatorv1.ResolveConnectionTokenRequest{Connection: "work", CheckOnly: true})
 	require.NoError(t, err)
 	assert.Empty(t, resp.GetAccessToken())
+	// Admission reads no token state, so a check-only answer has no account.
+	wantBinding.Account = ""
 	assert.True(t, proto.Equal(wantBinding, resp.GetBinding()), resp.GetBinding())
 	assert.Zero(t, run.refreshes.Load())
 }
@@ -191,6 +199,58 @@ func TestResolveConnectionTokenCheckFails(t *testing.T) {
 	assert.ErrorContains(t, err, `server "calendar" is not one of its services`)
 }
 
+// A connection that needs reconnecting fails with a detail that a pending
+// one lacks, so the worker records only the first as a run's cause.
+func TestResolveConnectionTokenNeedsAttention(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name           string
+		status         connection.TokenStatus
+		needsAttention bool
+	}{
+		{name: "Pending", status: connection.TokenStatusPending},
+		{name: "NeedsReconnect", status: connection.TokenStatusNeedsReconnect, needsAttention: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			run := newConnectionRun(t)
+			conn, err := run.conns.Get(context.Background(), connection.Key{Workspace: "ops", Name: "work"})
+			require.NoError(t, err)
+			_, err = run.conns.UpdateTokenState(context.Background(), conn, func(st *connection.TokenState) error {
+				st.Status = tt.status
+				return nil
+			})
+			require.NoError(t, err)
+
+			_, err = run.resolve(&coordinatorv1.ResolveConnectionTokenRequest{Connection: "work", MinTtlSeconds: 300})
+			st := status.Convert(err)
+			assert.Equal(t, codes.FailedPrecondition, st.Code())
+			needsAttention := slices.ContainsFunc(st.Details(), func(detail any) bool {
+				info, ok := detail.(*errdetails.ErrorInfo)
+				return ok && info.GetReason() == coordinator.ConnectionNeedsAttentionReason
+			})
+			assert.Equal(t, tt.needsAttention, needsAttention)
+		})
+	}
+}
+
+// While connections are off, the coordinator refuses every request, also
+// for a connection the run declares, with an error that says so.
+func TestResolveConnectionTokenDisabled(t *testing.T) {
+	t.Parallel()
+	run := newConnectionRun(t)
+	off := coordinator.NewHandler(coordinator.HandlerConfig{ConnectionStore: run.conns, ConnectionTokens: run.tokens})
+
+	for _, checkOnly := range []bool{true, false} {
+		_, err := off.ResolveConnectionToken(context.Background(), &coordinatorv1.ResolveConnectionTokenRequest{
+			WorkerId: "worker-1", AttemptKey: run.attemptKey, AttemptId: run.attemptID, Connection: "work", CheckOnly: checkOnly,
+		})
+		assert.Equal(t, codes.PermissionDenied, status.Code(err))
+		assert.ErrorContains(t, err, `connection "work": connections are not enabled on the coordinator; set experimental_connections: true on it`)
+	}
+}
+
 func TestResolveConnectionTokenDenied(t *testing.T) {
 	t.Parallel()
 	run := newConnectionRun(t)
@@ -214,12 +274,12 @@ func TestResolveConnectionTokenDenied(t *testing.T) {
 	assert.Equal(t, codes.PermissionDenied, status.Code(err))
 	assert.ErrorContains(t, err, "a child named by a reference cannot use connections on the worker that runs its parent")
 
-	_, err = coordinator.NewHandler(coordinator.HandlerConfig{}).ResolveConnectionToken(context.Background(),
+	_, err = coordinator.NewHandler(coordinator.HandlerConfig{ConnectionsEnabled: true}).ResolveConnectionToken(context.Background(),
 		&coordinatorv1.ResolveConnectionTokenRequest{Connection: "work"})
 	assert.Equal(t, codes.Unavailable, status.Code(err), "no connection store")
 
 	// FailedPrecondition is kept for a connection that needs reconnecting.
-	_, err = coordinator.NewHandler(coordinator.HandlerConfig{ConnectionStore: run.conns, ConnectionTokens: run.tokens}).ResolveConnectionToken(context.Background(),
+	_, err = coordinator.NewHandler(coordinator.HandlerConfig{ConnectionStore: run.conns, ConnectionTokens: run.tokens, ConnectionsEnabled: true}).ResolveConnectionToken(context.Background(),
 		&coordinatorv1.ResolveConnectionTokenRequest{WorkerId: "worker-1", AttemptKey: run.attemptKey, AttemptId: run.attemptID, Connection: "work"})
 	assert.Equal(t, codes.Internal, status.Code(err), "no lease store")
 }

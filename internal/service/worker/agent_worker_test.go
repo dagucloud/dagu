@@ -113,7 +113,7 @@ func (h *reportingHandler) ran() []string {
 
 func startAgentWorker(t *testing.T, coord *agentCoordinator, handler worker.TaskHandler) *worker.Worker {
 	t.Helper()
-	w := worker.NewWorker("agent-1", 1, coord, nil, nil)
+	w := worker.NewWorker("agent-1", 1, coord, nil, nil, nil)
 	require.NoError(t, w.EnableAgentMode("claude"))
 	w.SetHandler(handler)
 	go func() { _ = w.Start(context.Background()) }()
@@ -274,7 +274,7 @@ func TestGeneralWorkerRefusesAgentTask(t *testing.T) {
 
 	coord := newAgentCoordinator(agentTask("agent", claudeSelector), agentTask("plain", nil))
 	ran := make(chan string, 2)
-	w := worker.NewWorker("general-1", 1, coord, nil, nil)
+	w := worker.NewWorker("general-1", 1, coord, nil, nil, nil)
 	w.SetHandler(&mockHandler{ExecuteFunc: func(_ context.Context, task *coordinatorv1.Task) error {
 		ran <- task.DagRunId
 		return nil

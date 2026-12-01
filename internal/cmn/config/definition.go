@@ -29,6 +29,7 @@ type Definition struct {
 	TZ                     string       `mapstructure:"tz"`
 	EnvPassthrough         []string     `mapstructure:"env_passthrough"`
 	EnvPassthroughPrefixes []string     `mapstructure:"env_passthrough_prefixes"`
+	LoginShellPath         string       `mapstructure:"login_shell_path"`
 	OpenCode               *OpenCodeDef `mapstructure:"opencode"`
 	Browser                *BrowserDef  `mapstructure:"browser"`
 
@@ -392,13 +393,19 @@ type PeerDef struct {
 	KeyFile       string `mapstructure:"key_file"`
 	ClientCaFile  string `mapstructure:"client_ca_file"`
 	SkipTLSVerify bool   `mapstructure:"skip_tls_verify"`
-	Insecure      bool   `mapstructure:"insecure"`       // Use h2c instead of TLS
+	Insecure      bool   `mapstructure:"insecure"`       // Unset is not false; see Peer.InsecureUnset
 	MaxRetries    int    `mapstructure:"max_retries"`    // Default: 10
 	RetryInterval string `mapstructure:"retry_interval"` // Default: 1s
 	// Token is the shared token that peers send to the coordinator. When
 	// empty, peers use the token the coordinator generates in the data
 	// directory.
 	Token string `mapstructure:"token"`
+	// CACertFile is the peer CA certificate. On a coordinator it is the CA
+	// that signs peer certificates, with CAKeyFile. On other processes it is
+	// the CA that signs coordinator certificates.
+	CACertFile string `mapstructure:"ca_cert_file"`
+	// CAKeyFile is the private key of CACertFile. Only a coordinator reads it.
+	CAKeyFile string `mapstructure:"ca_key_file"`
 }
 
 // RemoteNodeDef configures a remote node connection.
@@ -433,6 +440,8 @@ type CoordinatorDef struct {
 	WorkerWaitTimeout string `mapstructure:"worker_wait_timeout"`
 	// RequireToken rejects calls that do not carry the peer token.
 	RequireToken bool `mapstructure:"require_token"`
+	// RequireTLS refuses calls over h2c on a coordinator with a peer CA.
+	RequireTLS bool `mapstructure:"require_tls"`
 }
 
 // WorkerDef configures the worker.
@@ -448,7 +457,9 @@ type WorkerDef struct {
 	Labels any `mapstructure:"labels"`
 	// Coordinators accepts either a single string URL or []string of URLs.
 	// When string, used as single coordinator address.
-	Coordinators any              `mapstructure:"coordinators"`
+	Coordinators any `mapstructure:"coordinators"`
+	// Invite lets the worker join over built-in TLS: dagu1.<pin>.<secret>.
+	Invite       string           `mapstructure:"invite"`
 	PostgresPool *PostgresPoolDef `mapstructure:"postgres_pool"`
 }
 
@@ -472,7 +483,7 @@ type SchedulerDef struct {
 	Port                    int    `mapstructure:"port"`
 	LockStaleThreshold      string `mapstructure:"lock_stale_threshold"`      // Default: 30s
 	LockRetryInterval       string `mapstructure:"lock_retry_interval"`       // Default: 5s
-	ZombieDetectionInterval string `mapstructure:"zombie_detection_interval"` // Default: 45s, 0 to disable
+	ZombieDetectionInterval string `mapstructure:"zombie_detection_interval"` // Default: 45s; 0 disables the scheduler's check, and the coordinator then uses 45s
 	RetryFailureWindow      string `mapstructure:"retry_failure_window"`      // Default: 24h, 0 to disable retry scanning. Current limitation: the window is evaluated from the original DAG-run timestamp/day bucket, not the latest failed attempt timestamp.
 	FailoverRecoveryWindow  string `mapstructure:"failover_recovery_window"`  // Default: 2m, 0 to disable
 	HeartbeatInterval       string `mapstructure:"heartbeat_interval"`        // Deprecated: use proc.heartbeat_interval

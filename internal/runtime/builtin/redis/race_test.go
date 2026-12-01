@@ -31,11 +31,8 @@ func TestRace_ConcurrentExecutors(t *testing.T) {
 	var wg sync.WaitGroup
 	errCh := make(chan error, numExecutors*2) // Buffer for potential errors
 
-	for i := range numExecutors {
-		wg.Add(1)
-		go func(idx int) {
-			defer wg.Done()
-
+	for range numExecutors {
+		wg.Go(func() {
 			step := ir.Step{
 				Name: "test-concurrent",
 				ExecutorConfig: ir.ExecutorConfig{
@@ -59,7 +56,7 @@ func TestRace_ConcurrentExecutors(t *testing.T) {
 			if err := exec.Run(ctx); err != nil {
 				errCh <- err
 			}
-		}(i)
+		})
 	}
 
 	wg.Wait()
@@ -72,7 +69,7 @@ func TestRace_ConcurrentExecutors(t *testing.T) {
 }
 
 // TestRace_ConfigParsing tests concurrent config parsing.
-func TestRace_ConfigParsing(t *testing.T) {
+func TestRace_ConfigParsing(_ *testing.T) {
 	ctx := context.Background()
 	numGoroutines := 20
 	var wg sync.WaitGroup
@@ -105,7 +102,7 @@ func TestRace_ConfigParsing(t *testing.T) {
 }
 
 // TestRace_ResultWriter tests concurrent result writer operations.
-func TestRace_ResultWriter(t *testing.T) {
+func TestRace_ResultWriter(_ *testing.T) {
 	numGoroutines := 10
 	var wg sync.WaitGroup
 

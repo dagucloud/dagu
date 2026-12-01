@@ -91,6 +91,13 @@ export const messages = {
     'navigation.notificationChannels': 'Notification Channels',
     'navigation.incidents': 'Incidents',
     'navigation.connections': 'Connections',
+    'navigation.connectionsNeedReconnect':
+      'Connections needing reconnect: {count}',
+    'navigation.needReconnectSuffix': ', needing reconnect: {count}',
+    'navigation.connectionsSignInEnding':
+      'Connections whose sign-in ends within two days or has ended: {count}',
+    'navigation.signInEndingSuffix':
+      ', sign-in ending within two days or ended: {count}',
     'navigation.routing': 'Routing',
     'navigation.incidentConnections': 'Incident Connections',
     'navigation.incidentRouting': 'Incident Routing',
@@ -148,6 +155,8 @@ export const messages = {
     'administration.apiKeysDescription': 'Issue access tokens for automation.',
     'administration.profilesDescription':
       'Manage environment profiles and DAG secret refs.',
+    'integrations.connectionsDescription':
+      'Sign in to Google and other accounts that DAGs use by name.',
     'integrations.webhooksDescription':
       'Trigger workflows from external systems.',
     'integrations.apiReferenceDescription':
@@ -273,6 +282,11 @@ export const messages = {
     'navigation.notificationChannels': '通知渠道',
     'navigation.incidents': '事件响应',
     'navigation.connections': '连接',
+    'navigation.connectionsNeedReconnect': '需要重新连接的连接：{count}',
+    'navigation.needReconnectSuffix': '，需要重新连接：{count}',
+    'navigation.connectionsSignInEnding':
+      '两天内登录到期或已到期的连接：{count}',
+    'navigation.signInEndingSuffix': '，两天内登录到期或已到期：{count}',
     'navigation.routing': '路由',
     'navigation.incidentConnections': '事件连接',
     'navigation.incidentRouting': '事件路由',
@@ -325,6 +339,8 @@ export const messages = {
     'administration.usersDescription': '管理账户和角色。',
     'administration.apiKeysDescription': '为自动化签发访问令牌。',
     'administration.profilesDescription': '管理环境配置和 DAG 密钥引用。',
+    'integrations.connectionsDescription':
+      '登录 Google 等账号，供 DAG 按名称使用。',
     'integrations.webhooksDescription': '从外部系统触发工作流。',
     'integrations.apiReferenceDescription':
       '浏览需要身份认证的 REST API 端点。',
@@ -451,6 +467,12 @@ export const messages = {
     'navigation.notificationChannels': '通知チャンネル',
     'navigation.incidents': 'インシデント',
     'navigation.connections': '接続',
+    'navigation.connectionsNeedReconnect': '再接続が必要な接続: {count}',
+    'navigation.needReconnectSuffix': '、再接続が必要: {count}',
+    'navigation.connectionsSignInEnding':
+      '2 日以内にサインインの期限が来る、または期限切れの接続: {count}',
+    'navigation.signInEndingSuffix':
+      '、2 日以内にサインインの期限または期限切れ: {count}',
     'navigation.routing': 'ルーティング',
     'navigation.incidentConnections': 'インシデント接続',
     'navigation.incidentRouting': 'インシデントルーティング',
@@ -506,6 +528,8 @@ export const messages = {
       '自動化用のアクセストークンを発行します。',
     'administration.profilesDescription':
       '環境プロファイルと DAG シークレット参照を管理します。',
+    'integrations.connectionsDescription':
+      'DAG が名前で使う Google などのアカウントにサインインします。',
     'integrations.webhooksDescription':
       '外部システムからワークフローを起動します。',
     'integrations.apiReferenceDescription':
@@ -633,6 +657,13 @@ export const messages = {
     'navigation.notificationChannels': 'Benachrichtigungskanäle',
     'navigation.incidents': 'Störungen',
     'navigation.connections': 'Verbindungen',
+    'navigation.connectionsNeedReconnect':
+      'Neu zu verbindende Verbindungen: {count}',
+    'navigation.needReconnectSuffix': ', neu zu verbinden: {count}',
+    'navigation.connectionsSignInEnding':
+      'Verbindungen, deren Anmeldung binnen zwei Tagen endet oder geendet hat: {count}',
+    'navigation.signInEndingSuffix':
+      ', Anmeldung endet binnen zwei Tagen oder hat geendet: {count}',
     'navigation.routing': 'Weiterleitung',
     'navigation.incidentConnections': 'Störungs-Verbindungen',
     'navigation.incidentRouting': 'Störungs-Weiterleitung',
@@ -692,6 +723,8 @@ export const messages = {
       'Zugriffstoken für Automatisierung ausstellen.',
     'administration.profilesDescription':
       'Umgebungsprofile und Geheimnis-Verweise der DAGs verwalten.',
+    'integrations.connectionsDescription':
+      'Bei Google und anderen Konten anmelden, die DAGs per Namen nutzen.',
     'integrations.webhooksDescription':
       'Abläufe von externen Systemen auslösen.',
     'integrations.apiReferenceDescription':
@@ -819,6 +852,13 @@ export const messages = {
     'navigation.notificationChannels': 'Canaux de notification',
     'navigation.incidents': 'Incidents',
     'navigation.connections': 'Connexions',
+    'navigation.connectionsNeedReconnect':
+      'Connexions à reconnecter\u00a0: {count}',
+    'navigation.needReconnectSuffix': ', à reconnecter\u00a0: {count}',
+    'navigation.connectionsSignInEnding':
+      'Connexions dont l’accès expire sous deux jours ou a expiré\u00a0: {count}',
+    'navigation.signInEndingSuffix':
+      ', accès expirant sous deux jours ou expiré\u00a0: {count}',
     'navigation.routing': 'Routage',
     'navigation.incidentConnections': 'Connexions d’incidents',
     'navigation.incidentRouting': 'Routage des incidents',
@@ -884,6 +924,8 @@ export const messages = {
       'Émettre des jetons d’accès pour l’automatisation.',
     'administration.profilesDescription':
       'Gérer les profils d’environnement et les références de secrets des DAG.',
+    'integrations.connectionsDescription':
+      'Se connecter à Google et aux autres comptes que les DAG utilisent par leur nom.',
     'integrations.webhooksDescription':
       'Déclencher des workflows depuis des systèmes externes.',
     'integrations.apiReferenceDescription':

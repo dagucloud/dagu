@@ -3,11 +3,11 @@
 
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { expect, test } from '@playwright/test';
+import { expect, test } from './helpers/test';
 import {
   loadStack,
   loginViaAPI,
-  loginViaUI,
+  signInAsAdmin,
   startDAG,
   uniqueName,
   waitForDAGAvailable,
@@ -43,7 +43,7 @@ steps:
   await waitForDAGAvailable(request, token, fileName);
   const runId = await startDAG(request, token, fileName);
   await waitForRunStatus(request, token, dagName, runId, ['succeeded']);
-  await loginViaUI(page, stack.auth.adminUsername, stack.auth.adminPassword);
+  await signInAsAdmin(page);
 
   const here = () => {
     const url = new URL(page.url());
@@ -117,7 +117,7 @@ steps:
   const runId = await startDAG(request, token, fileName);
   await waitForRunStatus(request, token, dagName, runId, ['succeeded']);
   await fs.rm(path.join(stack.local.dagsDir, fileName));
-  await loginViaUI(page, stack.auth.adminUsername, stack.auth.adminPassword);
+  await signInAsAdmin(page);
 
   await page.goto(`/dags/${dagName}?run=${runId}`);
   const definition = page.getByTestId('ww-run-definition');

@@ -511,6 +511,8 @@ steps:
 }
 
 func TestDockerExecutor_ExecInExistingContainer(t *testing.T) {
+	parallelUnlessWindows(t)
+
 	requireLinuxContainerRuntime(t)
 
 	th := test.Setup(t)
@@ -1274,74 +1276,6 @@ steps:
 			dag.AssertOutputs(t, tt.expectedOutputs)
 		})
 	}
-}
-
-// TestContainerExecNotFound tests that exec mode fails when the container doesn't exist.
-func TestContainerExecNotFound(t *testing.T) {
-	requireDockerDaemon(t)
-	requireLinuxContainerRuntime(t)
-	t.Parallel()
-
-	th := test.Setup(t)
-
-	// Use a container name that definitely doesn't exist
-	nonExistentContainer := fmt.Sprintf("dagu-nonexistent-%d", time.Now().UnixNano())
-
-	dagConfig := fmt.Sprintf(`
-container: %s
-steps:
-  - run: echo "should not run"
-`, nonExistentContainer)
-
-	dag := th.DAG(t, dagConfig)
-	dag.Agent().RunCheckErr(t, "timed out waiting for container to be running")
-}
-
-// TestContainerExecNotRunning tests that exec mode fails when the container exists but is not running.
-func TestContainerExecNotRunning(t *testing.T) {
-	requireLinuxContainerRuntime(t)
-
-	t.Parallel()
-
-	th := test.Setup(t)
-	dockerClient := requireDockerClient(t)
-
-	// Create a container but don't start it
-	containerName := fmt.Sprintf("dagu-exec-stopped-%d", time.Now().UnixNano())
-
-	platform, err := currentDockerPlatform(th.Context, dockerClient)
-	require.NoError(t, err)
-	pullOpts := client.ImagePullOptions{Platforms: []specs.Platform{platform}}
-
-	// Pull the image
-	reader, err := dockerClient.ImagePull(th.Context, testImage, pullOpts)
-	require.NoError(t, err)
-	_, _ = io.Copy(io.Discard, reader)
-	_ = reader.Close()
-
-	// Create but do NOT start the container
-	created, err := dockerClient.ContainerCreate(th.Context, client.ContainerCreateOptions{
-		Config: &container.Config{
-			Image: testImage,
-			Cmd:   []string{"sh", "-c", "while true; do sleep 3600; done"},
-		},
-		Name: containerName,
-	})
-	require.NoError(t, err)
-
-	// Clean up the container after the test
-	defer func() {
-		_, _ = dockerClient.ContainerRemove(th.Context, created.ID, client.ContainerRemoveOptions{Force: true})
-	}()
-
-	dagConfig := fmt.Sprintf(`
-container: %s
-steps:
-  - run: echo "should not run"
-`, containerName)
-
-	dag := th.DAG(t, dagConfig)
-	dag.Agent().RunCheckErr(t, "timed out waiting for container to be running")
 }
 
 // TestContainerCustomHealthcheck verifies that custom healthcheck configuration

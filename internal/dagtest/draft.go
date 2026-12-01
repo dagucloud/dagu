@@ -43,18 +43,19 @@ type Draft struct {
 	// dag names the tested DAG file when the DAG file that the draft's name
 	// points to is another one.
 	dag string
-	// fix holds the draft's params, its DAG-level precondition, and its
-	// mocks.
+	// fix holds the draft's params, its DAG-level precondition, and the
+	// mocks of the sources that its default mock leaves unhandled.
 	fix   caseFix
 	steps *stepIndex
 }
 
 // NewDraft returns the draft of the test file for the DAG file at dagPath,
-// which loads with opts as LoadFile loads a tested DAG. The draft handles
-// each source of the fail-closed rule as the fix of an invalid case does,
-// and gives each required param without a default its first enum value or
-// "". It fails when dagPath is not a DAG file that loads, or when a test
-// file for it already exists beside it.
+// which loads with opts as LoadFile loads a tested DAG. The draft sets the
+// default mock {}, handles each source of the fail-closed rule that the
+// default mock leaves unhandled as the fix of an invalid case does, and
+// gives each required param without a default its first enum value or "".
+// It fails when dagPath is not a DAG file that loads, or when a test file
+// for it already exists beside it.
 func NewDraft(ctx context.Context, dagPath string, opts ...spec.LoadOption) (*Draft, error) {
 	path, err := draftPath(dagPath)
 	if err != nil {
@@ -67,9 +68,13 @@ func NewDraft(ctx context.Context, dagPath string, opts ...spec.LoadOption) (*Dr
 
 	d := &Draft{steps: indexSteps(dag)}
 	b := &caseBuilder{dag: dag, steps: d.steps}
-	// The draft lists no step under real, so no secret needs a value and
-	// the fix holds no secrets.
-	d.fix = b.fix(&Case{}, checkFailClosed(dag, Handling{}).sources, nil)
+	// The fix is the one of a case with only the default mock {}, so a
+	// mock it writes keeps the outputs that the default mock publishes for
+	// its step. The draft lists no step under real, so no secret needs a
+	// value and the fix holds no secrets.
+	c := &Case{Steps: make(map[string]Script), Handlers: make(map[ir.HandlerType]Script)}
+	b.applyDefaultMock(c, mockSpec{}, caseSources{})
+	d.fix = b.fix(c, checkFailClosed(dag, Handling{DefaultMock: &MockFields{}}).sources, nil)
 	d.fix.params = b.draftParams(d.fix.params)
 	if beside, _ := testedDAGPath(path, ""); beside != dagPath {
 		d.dag = filepath.Base(dagPath)
@@ -151,6 +156,7 @@ func (d *Draft) render(expect Expect) []byte {
 		addEntry(root, "dag", valueNode(d.dag))
 	}
 	d.fix.addParams(root)
+	addEntry(root, "default_mock", flowIfEmpty(mappingNode()))
 	d.fix.addMocks(root)
 	c := mappingNode()
 	addEntry(c, "name", valueNode(draftCaseName))

@@ -28,7 +28,7 @@ func TestWorkerLabelsRejectAgentLabels(t *testing.T) {
 func TestEnableAgentMode(t *testing.T) {
 	t.Parallel()
 
-	w := NewWorker("agent-1", 100, nil, map[string]string{"zone": "eu"}, nil)
+	w := NewWorker("agent-1", 100, nil, map[string]string{"zone": "eu"}, nil, nil)
 	assert.Nil(t, w.Done(), "a general worker has no end of run")
 	require.NoError(t, w.EnableAgentMode("claude"))
 	assert.Equal(t, 1, w.maxActiveRuns)
@@ -36,7 +36,7 @@ func TestEnableAgentMode(t *testing.T) {
 	assert.Equal(t, "eu", w.labels["zone"])
 	assert.Equal(t, "claude", w.AgentProvider())
 	assert.NotNil(t, w.Done())
-	require.Error(t, NewWorker("x", 1, nil, nil, nil).EnableAgentMode("gemini"), "gemini is not a CLI provider")
+	require.Error(t, NewWorker("x", 1, nil, nil, nil, nil).EnableAgentMode("gemini"), "gemini is not a CLI provider")
 }
 
 // The final report records the last push of a final status of the run of the

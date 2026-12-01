@@ -210,24 +210,24 @@ func (e *extractExecutor) Run(ctx context.Context) error {
 	e.cancel = cancel
 	e.mu.Unlock()
 
-	outputs, line, warnings, err := e.run(ctx)
+	out, err := e.run(ctx)
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	if err != nil {
 		e.exitCode = 1
 		return err
 	}
-	e.outputs = outputs
-	for _, w := range warnings {
+	e.outputs = out.outputs
+	for _, w := range out.warnings {
 		_, _ = fmt.Fprintln(e.stderr, "warning: "+w)
 	}
-	_, _ = fmt.Fprintln(e.stdout, line)
+	_, _ = fmt.Fprintln(e.stdout, out.line)
 	return nil
 }
 
 // run lists the sheet, finds the cells from the cache or the model, reads
 // them, and returns the outputs, the stdout line, and the warnings.
-func (e *extractExecutor) run(ctx context.Context) (map[string]any, string, []string, error) {
+func (e *extractExecutor) run(ctx context.Context) (outcome, error) {
 	if e.cfg.Cache {
 		stepKey := e.step.ID
 		if stepKey == "" {
@@ -245,7 +245,7 @@ func (e *extractExecutor) run(ctx context.Context) (map[string]any, string, []st
 		Formulas:   workbook.FormulaMode(e.cfg.Formulas),
 	})
 	if err != nil {
-		return nil, "", nil, err
+		return outcome{}, err
 	}
 
 	result, source, err := e.locate(ctx, layout)
@@ -253,7 +253,7 @@ func (e *extractExecutor) run(ctx context.Context) (map[string]any, string, []st
 		if e.cache != nil {
 			e.cache.Discard()
 		}
-		return nil, "", nil, err
+		return outcome{}, err
 	}
 	warnings := append([]string{}, result.Warnings...)
 	if e.cache != nil {
@@ -273,7 +273,7 @@ func (e *extractExecutor) run(ctx context.Context) (map[string]any, string, []st
 
 	line := fmt.Sprintf("Extracted %d %s from %s %s (%s)", len(e.cfg.extractProperties), plural(len(e.cfg.extractProperties), "field"),
 		workbook.Base(e.path), result.Sheet, e.sourceNote(source))
-	return outputs, line, warnings, nil
+	return outcome{outputs: outputs, line: line, warnings: warnings}, nil
 }
 
 func (e *extractExecutor) sourceNote(source string) string {

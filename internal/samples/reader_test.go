@@ -5,10 +5,12 @@ package samples
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
 	"slices"
+	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -32,41 +34,85 @@ func failAt(ms int64) bool {
 
 func durAt(ms int64) time.Duration { return time.Duration(40+(ms/1000)%50) * time.Millisecond }
 
+// The fixture is built once per test binary, the first time a test asks for
+// it, and each test reads a copy of its own, which it may change. TestMain
+// removes it.
+var (
+	fixtureOnce sync.Once
+	fixtureBase *fixture
+	fixtureErr  error
+)
+
+func TestMain(m *testing.M) {
+	code := m.Run()
+	if fixtureBase != nil {
+		_ = os.RemoveAll(fixtureBase.dir)
+	}
+	os.Exit(code)
+}
+
 func newFixture(t *testing.T) *fixture {
 	t.Helper()
+	fixtureOnce.Do(func() { fixtureBase, fixtureErr = buildFixture() })
+	require.NoError(t, fixtureErr)
+	fx := *fixtureBase
+	fx.dir = t.TempDir()
+	require.NoError(t, os.CopyFS(fx.dir, os.DirFS(fixtureBase.dir)))
+	return &fx
+}
+
+// buildFixture writes the fixture to a new directory. The files are those of
+// a recorder that flushed and is still open: closing it would write the open
+// buckets, so the files are copied before it closes.
+func buildFixture() (_ *fixture, err error) {
 	ctx := context.Background()
-	dir := t.TempDir()
+	work, err := os.MkdirTemp("", "samples-fixture-")
+	if err != nil {
+		return nil, err
+	}
+	defer func() { err = errors.Join(err, os.RemoveAll(work)) }()
 	now := time.Date(2029, 3, 10, 12, 30, 0, 0, time.UTC)
 	end := now.Add(-26 * time.Hour).Truncate(time.Hour)
 	start := now.Add(-3 * 365 * 24 * time.Hour).Truncate(time.Hour)
-	fx := &fixture{dir: dir}
-	err := Backfill(ctx, dir, BackfillOptions{
-		Start: start, End: end, Interval: 15 * time.Minute, Now: now,
-		Next: func(ms int64) (time.Duration, int, string) {
-			fx.all = append(fx.all, ms)
-			if failAt(ms) {
-				return time.Second, 1, "refused"
-			}
-			return durAt(ms), 0, ""
-		},
-	})
-	require.NoError(t, err)
-
-	clk := &clock{t: end}
-	r := newRecorder(t, dir, clk)
-	n := int(now.Sub(end) / time.Second)
-	feed(t, r, clk, end, n, time.Second, func(i int) (time.Duration, int, string) {
-		ms := end.Add(time.Duration(i) * time.Second).UnixMilli()
+	fx := &fixture{}
+	sample := func(ms int64) (time.Duration, int, string) {
 		fx.all = append(fx.all, ms)
 		if failAt(ms) {
 			return time.Second, 1, "refused"
 		}
 		return durAt(ms), 0, ""
-	})
-	require.NoError(t, r.Flush(ctx))
+	}
+	if err := Backfill(ctx, work, BackfillOptions{
+		Start: start, End: end, Interval: 15 * time.Minute, Now: now, Next: sample,
+	}); err != nil {
+		return nil, err
+	}
+
+	clk := &clock{t: end}
+	r, err := OpenRecorder(ctx, work, Options{Now: clk.now})
+	if err != nil {
+		return nil, err
+	}
+	defer func() { err = errors.Join(err, r.Close(ctx)) }()
+	for ts := end; ts.Before(now); ts = ts.Add(time.Second) {
+		clk.t = ts
+		d, exit, msg := sample(ts.UnixMilli())
+		if err := r.Record(ctx, Sample{Time: ts, Duration: d, ExitCode: exit, Message: msg}); err != nil {
+			return nil, err
+		}
+	}
+	if err := r.Flush(ctx); err != nil {
+		return nil, err
+	}
+	if fx.dir, err = os.MkdirTemp("", "samples-fixture-"); err != nil {
+		return nil, err
+	}
+	if err := os.CopyFS(fx.dir, os.DirFS(work)); err != nil {
+		return nil, errors.Join(err, os.RemoveAll(fx.dir))
+	}
 	fx.last = fx.all[len(fx.all)-1]
 	fx.now = time.UnixMilli(fx.last).UTC().Add(time.Second)
-	return fx
+	return fx, nil
 }
 
 func (fx *fixture) reader() Reader {
@@ -86,6 +132,7 @@ func (fx *fixture) count(lo, hi int64) (n, f uint64) {
 	return n, f
 }
 
+// Each query is timed, so the test runs alone.
 func TestSamplesTiers(t *testing.T) {
 	fx := newFixture(t)
 	rd := fx.reader()
@@ -136,6 +183,8 @@ func TestSamplesTiers(t *testing.T) {
 }
 
 func TestAvailability(t *testing.T) {
+	t.Parallel()
+
 	fx := newFixture(t)
 	av, err := fx.reader().Availability(context.Background(), fx.now)
 	require.NoError(t, err)
@@ -174,6 +223,8 @@ func TestAvailability(t *testing.T) {
 // A changed aggregate file is read again, so a rewritten closed day counts at
 // once.
 func TestAvailabilityAfterAggregateChange(t *testing.T) {
+	t.Parallel()
+
 	fx := newFixture(t)
 	ctx := context.Background()
 	before, err := fx.reader().Availability(ctx, fx.now)
@@ -198,6 +249,8 @@ func TestAvailabilityAfterAggregateChange(t *testing.T) {
 // A rewrite by the store counts at once, even when the file keeps its size and
 // modification time.
 func TestAvailabilityAfterStoreRewrite(t *testing.T) {
+	t.Parallel()
+
 	fx := newFixture(t)
 	ctx := context.Background()
 	before, err := fx.reader().Availability(ctx, fx.now)
@@ -214,6 +267,8 @@ func TestAvailabilityAfterStoreRewrite(t *testing.T) {
 // A rewrite by another process that keeps the size and modification time of
 // the file counts once the cached counts expire.
 func TestAvailabilityAfterUnseenRewrite(t *testing.T) {
+	t.Parallel()
+
 	fx := newFixture(t)
 	synctest.Test(t, func(t *testing.T) {
 		ctx := context.Background()
@@ -266,6 +321,8 @@ func rewriteSameStat(t *testing.T, path string, rewrite func() error) {
 // The 24 hours window starts 24 hours before now, to the second, and the
 // longer windows count a sample once.
 func TestAvailability24hCutoff(t *testing.T) {
+	t.Parallel()
+
 	dir := t.TempDir()
 	at := t0.Add(12*time.Hour + 45*time.Second)
 	clk := &clock{t: at}
@@ -282,6 +339,8 @@ func TestAvailability24hCutoff(t *testing.T) {
 
 // With no failure in the raw tier, the streak goes on in the aggregates.
 func TestStreakOldFailure(t *testing.T) {
+	t.Parallel()
+
 	dir := t.TempDir()
 	clk := &clock{t: t0}
 	r := newRecorder(t, dir, clk)
@@ -300,7 +359,8 @@ func TestStreakOldFailure(t *testing.T) {
 	require.EqualValues(t, 100, av.TotalCount)
 }
 
-// The streak reads a raw hour without holding its samples in memory.
+// The streak reads a raw hour without holding its samples in memory. The
+// allocations are counted for the whole process, so the test runs alone.
 func TestStreakMemory(t *testing.T) {
 	dir := t.TempDir()
 	const n = 200_000

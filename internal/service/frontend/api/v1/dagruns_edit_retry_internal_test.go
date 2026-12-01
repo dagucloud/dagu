@@ -530,6 +530,7 @@ func TestEditRetryDAGRun_RejectsIneligibleRequestedSkipStep(t *testing.T) {
 }
 
 func TestLoadInlineDAGDoesNotFreezeProcessWorkingDir(t *testing.T) {
+	// Not parallel: this test changes the process working directory.
 	ctx := context.Background()
 	oldRunWorkDir, err := os.MkdirTemp("", "dagu-inline-old-workdir-*")
 	require.NoError(t, err)
@@ -598,6 +599,9 @@ steps:
 	require.True(t, rescheduledDAG.WorkingDirExplicit)
 }
 
+// setupEditRetryAPI returns an API that keeps runs under tmpDir. The edit
+// retry tests stay serial: an edit retry writes its spec under the system
+// temp directory at a path named by the run ID, and the tests share run IDs.
 func setupEditRetryAPI(t *testing.T, tmpDir string, yamlContent string) (*API, *ir.DAG) {
 	t.Helper()
 

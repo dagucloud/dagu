@@ -1,9 +1,15 @@
 // Copyright (C) 2026 Yota Hamada
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-import { expect, type Locator, type Page, test } from '@playwright/test';
+import type { Locator, Page } from '@playwright/test';
+import { expect, test } from './helpers/test';
 import { createServer } from 'node:http';
-import { loadStack, loginViaAPI, loginViaUI, uniqueName } from './helpers/e2e';
+import {
+  loadStack,
+  loginViaAPI,
+  signInAsAdmin,
+  uniqueName,
+} from './helpers/e2e';
 
 // Scrolls a long dialog form with the mouse wheel, as a user does. Locator
 // actions scroll their target into view on their own, even when the form body
@@ -49,7 +55,7 @@ test('manages and tests notification channels on desktop and mobile', async ({
     if (!address || typeof address === 'string') {
       throw new Error('Test destination did not start');
     }
-    await loginViaUI(page, stack.auth.adminUsername, stack.auth.adminPassword);
+    await signInAsAdmin(page);
     await page.goto('/notification-channels');
     await page
       .getByRole('button', { name: 'Add channel', exact: true })

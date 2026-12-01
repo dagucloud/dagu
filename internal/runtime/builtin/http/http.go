@@ -10,8 +10,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	nethttp "net/http"
+	neturl "net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -25,20 +28,30 @@ import (
 	"github.com/go-viper/mapstructure/v2"
 )
 
+const executorType = "http"
+
+// maxRedirects is the number of redirects a request follows.
+const maxRedirects = 10
+
 var (
-	_ executor.Executor  = (*http)(nil)
-	_ executor.ExitCoder = (*http)(nil)
+	_ executor.Executor          = (*http)(nil)
+	_ executor.ExitCoder         = (*http)(nil)
+	_ executor.SecretMaskerAware = (*http)(nil)
 )
 
 type http struct {
 	stdout    io.Writer
 	stderr    io.Writer
+	client    *resty.Client
 	req       *resty.Request
 	reqCancel context.CancelFunc
 	url       string
 	method    string
 	cfg       *httpConfig
 	exitCode  int
+	// maskSecrets masks a token in the step's logs from the moment the
+	// step takes it; nil outside a step.
+	maskSecrets func(...string)
 }
 
 type httpConfig struct {
@@ -60,6 +73,9 @@ type httpConfig struct {
 	// to the step exit code. An exact code wins over a class. A status mapped
 	// to 0 is a success; an unmapped one exits 1.
 	StatusExitCodes map[string]int `json:"status_exit_codes,omitzero" mapstructure:"status_exit_codes"`
+	// Connection names the connection whose token the request carries in
+	// place of an Authorization header.
+	Connection string `json:"connection" mapstructure:"connection"`
 }
 
 // httpJSONResult is the stdout of format: json. A silent success leaves
@@ -77,6 +93,10 @@ func newHTTP(ctx context.Context, step ir.Step) (executor.Executor, error) {
 		if err := decodeHTTPConfigFromString(ctx, step.Script, &reqCfg); err != nil {
 			return nil, err
 		}
+		// A run declares only the connections that with names.
+		if reqCfg.Connection != "" {
+			return nil, errors.New("http executor: connection must be set in with")
+		}
 	} else if step.ExecutorConfig.Config != nil {
 		if err := decodeHTTPConfig(
 			step.ExecutorConfig.Config, &reqCfg,
@@ -85,6 +105,12 @@ func newHTTP(ctx context.Context, step ir.Step) (executor.Executor, error) {
 		}
 	}
 	if err := validateStatusExitCodes(reqCfg.StatusExitCodes); err != nil {
+		return nil, err
+	}
+	if err := reqCfg.checkConnection(); err != nil {
+		return nil, err
+	}
+	if err := checkConnectionTarget(step); err != nil {
 		return nil, err
 	}
 
@@ -143,30 +169,12 @@ func newHTTP(ctx context.Context, step ir.Step) (executor.Executor, error) {
 			InsecureSkipVerify: true, // nolint:gosec
 		})
 	}
-	req := client.R().SetContext(ctx)
-	if len(reqCfg.Headers) > 0 {
-		req = req.SetHeaders(reqCfg.Headers)
-	}
-	if len(reqCfg.Query) > 0 {
-		req = req.SetQueryParams(reqCfg.Query)
-	}
-	if len(reqCfg.Form) > 0 {
-		req = req.SetMultipartFormData(reqCfg.Form)
-	}
-	if len(reqCfg.Files) > 0 {
-		req = req.SetFiles(reqCfg.Files)
-	}
-	if len(reqCfg.Form) == 0 && len(reqCfg.Files) == 0 {
-		req = req.SetBody([]byte(reqCfg.Body))
-	}
-	if reqCfg.Output != "" {
-		req = req.SetDoNotParseResponse(true)
-	}
 
 	return &http{
 		stdout:    os.Stdout,
 		stderr:    os.Stderr,
-		req:       req,
+		client:    client,
+		req:       newRequest(ctx, client, &reqCfg),
 		reqCancel: cancel,
 		method:    method,
 		url:       url,
@@ -176,12 +184,42 @@ func newHTTP(ctx context.Context, step ir.Step) (executor.Executor, error) {
 	}, nil
 }
 
+// newRequest builds the request that cfg describes on client. Multipart
+// fields are read as the request is sent, so a request sent again is built
+// anew.
+func newRequest(ctx context.Context, client *resty.Client, cfg *httpConfig) *resty.Request {
+	req := client.R().SetContext(ctx)
+	if len(cfg.Headers) > 0 {
+		req = req.SetHeaders(cfg.Headers)
+	}
+	if len(cfg.Query) > 0 {
+		req = req.SetQueryParams(cfg.Query)
+	}
+	if len(cfg.Form) > 0 {
+		req = req.SetMultipartFormData(cfg.Form)
+	}
+	if len(cfg.Files) > 0 {
+		req = req.SetFiles(cfg.Files)
+	}
+	if len(cfg.Form) == 0 && len(cfg.Files) == 0 {
+		req = req.SetBody([]byte(cfg.Body))
+	}
+	if cfg.Output != "" {
+		req = req.SetDoNotParseResponse(true)
+	}
+	return req
+}
+
 func (e *http) SetStdout(out io.Writer) {
 	e.stdout = out
 }
 
 func (e *http) SetStderr(out io.Writer) {
 	e.stderr = out
+}
+
+func (e *http) SetSecretMasker(mask func(...string)) {
+	e.maskSecrets = mask
 }
 
 func (e *http) Kill(_ os.Signal) error {
@@ -208,6 +246,8 @@ func (e *http) writeJSONResult(rsp *resty.Response, body []byte) error {
 
 	if e.cfg.Output != "" && e.succeeded(rsp) {
 		httpJSONResultData.Output = e.cfg.Output
+	} else if noContentStatus(rsp.StatusCode()) && len(body) == 0 {
+		// 204 and 205 have no message body, so there is no JSON value to parse.
 	} else {
 		if err = json.Unmarshal(body, &httpJSONResultData.Body); err != nil {
 			// Only a successful response must carry JSON; a failed one keeps
@@ -311,12 +351,17 @@ func (e *http) isJSONFormat() bool {
 	return e.cfg.Format == "json" || e.cfg.JSON
 }
 
+// noContentStatus reports 204 and 205, which must not include a message body.
+func noContentStatus(status int) bool {
+	return status == nethttp.StatusNoContent || status == nethttp.StatusResetContent
+}
+
 func (e *http) hasFileOutput() bool {
 	return e.cfg.Output != ""
 }
 
-func (e *http) Run(_ context.Context) error {
-	rsp, err := e.req.Execute(strings.ToUpper(e.method), e.url)
+func (e *http) Run(ctx context.Context) error {
+	rsp, err := e.send(ctx)
 	if err != nil {
 		return err
 	}
@@ -348,6 +393,67 @@ func (e *http) Run(_ context.Context) error {
 	}
 	return nil
 }
+
+// send sends the request. Through a connection, a request whose token the
+// server refused with HTTP 401 is sent once more with the token the source
+// returns (Spec 107 §Rejected Tokens).
+func (e *http) send(ctx context.Context) (*resty.Response, error) {
+	method := strings.ToUpper(e.method)
+	if e.cfg.Connection == "" {
+		return e.req.Execute(method, e.url)
+	}
+	auth, err := newConnectionAuth(ctx, e.cfg.Connection, e.url, e.client.GetClient().Transport, e.maskSecrets)
+	if err != nil {
+		return nil, fmt.Errorf("http.request: %w", err)
+	}
+	e.client.SetTransport(auth)
+	e.client.SetRedirectPolicy(resty.FlexibleRedirectPolicy(maxRedirects), resty.RedirectPolicyFunc(auth.checkRedirect))
+	rsp, err := e.req.Execute(method, e.url)
+	// A 401 after a redirect answers a request the server may have taken
+	// already, such as a POST that a 303 turned into a GET, so only a 401
+	// to the first request is resent.
+	if err != nil || rsp.StatusCode() != nethttp.StatusUnauthorized || auth.redirected() {
+		return rsp, originOnly(err)
+	}
+	if body := rsp.RawBody(); body != nil {
+		_ = body.Close()
+	}
+	if err := auth.renew(ctx); err != nil {
+		return nil, fmt.Errorf("http.request: %w", err)
+	}
+	rsp, err = newRequest(e.req.Context(), e.client, e.cfg).Execute(method, e.url)
+	return rsp, originOnly(err)
+}
+
+// absoluteURL matches an absolute URL in an error's text.
+var absoluteURL = regexp.MustCompile(`[A-Za-z][A-Za-z0-9+.-]*://[^\s"'<>]+`)
+
+// originOnly cuts each URL that err names to its scheme and host, since a
+// redirect's target, such as a pre-signed link, can grant access by
+// itself. A Location that does not parse is left out, as it may be
+// relative.
+func originOnly(err error) error {
+	uerr, ok := errors.AsType[*neturl.Error](err)
+	if !ok {
+		return err
+	}
+	uerr.URL = origin(uerr.URL)
+	msg := uerr.Err.Error()
+	if strings.Contains(msg, "failed to parse Location header") {
+		msg = "failed to parse the redirect's Location header"
+	}
+	uerr.Err = &redactedError{msg: absoluteURL.ReplaceAllStringFunc(msg, origin), err: uerr.Err}
+	return err
+}
+
+// redactedError is err with its text replaced by msg.
+type redactedError struct {
+	msg string
+	err error
+}
+
+func (e *redactedError) Error() string { return e.msg }
+func (e *redactedError) Unwrap() error { return e.err }
 
 // succeeded reports whether rsp has a 2xx status or one that status_exit_codes
 // maps to 0.
@@ -502,9 +608,10 @@ func splitMethodURL(cmdWithArgs string) (string, string) {
 }
 
 func init() {
-	executor.RegisterExecutor("http", newHTTP, nil, registry.ExecutorCapabilities{
+	executor.RegisterExecutor(executorType, newHTTP, validateStep, registry.ExecutorCapabilities{
 		Command:    true,
 		Script:     true,
 		PathInputs: []string{"output", "files"},
+		Connection: stepConnection,
 	})
 }

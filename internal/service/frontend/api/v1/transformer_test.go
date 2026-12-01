@@ -42,6 +42,7 @@ func TestToScheduleParamOverrides(t *testing.T) {
 }
 
 func TestToStepIncludesHarnessPrompt(t *testing.T) {
+	t.Parallel()
 	prompt := "Review the implementation.\nReport every finding.\n"
 	step := toStep(ir.Step{
 		Commands: []ir.CommandEntry{{CmdWithArgs: prompt}},
@@ -57,6 +58,7 @@ func TestToStepIncludesHarnessPrompt(t *testing.T) {
 }
 
 func TestToStepIncludesExpectedAny(t *testing.T) {
+	t.Parallel()
 	step := toStep(ir.Step{
 		Preconditions: []*ir.Condition{
 			{Condition: "${MODE}", ExpectedAny: []string{"full", "minimal"}},
@@ -72,6 +74,7 @@ func TestToStepIncludesExpectedAny(t *testing.T) {
 }
 
 func TestToDAGRunSummaryIncludesScheduleTime(t *testing.T) {
+	t.Parallel()
 	status := ir.DAGRunStatus{
 		Name:           "test-dag",
 		DAGRunID:       "run-1",
@@ -95,6 +98,7 @@ func TestToDAGRunSummaryIncludesScheduleTime(t *testing.T) {
 }
 
 func TestToDAGRunDetailsIncludesScheduleTime(t *testing.T) {
+	t.Parallel()
 	status := ir.DAGRunStatus{
 		Name:           "test-dag",
 		DAGRunID:       "run-1",
@@ -124,6 +128,7 @@ func TestToDAGRunDetailsIncludesScheduleTime(t *testing.T) {
 // handlers included, with zero counts left out; a run that used no model
 // shows none.
 func TestToDAGRunDetailsIncludesModelUsage(t *testing.T) {
+	t.Parallel()
 	step := &ir.StepModelUsage{Models: []ir.ModelUsage{{Provider: "openrouter", Model: "kitewell/included", Calls: 2, InputTokens: 300, OutputTokens: 40, Cost: 0.0012, CostReportedCalls: 2}}}
 	handler := &ir.StepModelUsage{Models: []ir.ModelUsage{{Provider: "openrouter", Model: "kitewell/included", Calls: 1, InputTokens: 100, OutputTokens: 10}}}
 	details := ToDAGRunDetails(ir.DAGRunStatus{
@@ -153,9 +158,30 @@ func TestToDAGRunDetailsIncludesModelUsage(t *testing.T) {
 	assert.Nil(t, none.Models)
 }
 
+// A run's detail shows the connection each step used, its account, and why
+// it handed the step no token.
+func TestToDAGRunDetailsIncludesConnection(t *testing.T) {
+	t.Parallel()
+	details := ToDAGRunDetails(ir.DAGRunStatus{
+		Name: "test-dag", DAGRunID: "run-1",
+		Nodes: []*ir.Node{
+			{Step: ir.Step{Name: "unread"}, Connection: &ir.NodeConnection{Name: "work-google", Account: "ops@example.com", Failure: ir.ConnectionNeedsAttention}},
+			{Step: ir.Step{Name: "copy"}},
+		},
+	})
+
+	assert.Equal(t, &openapi.NodeConnection{
+		Name:    "work-google",
+		Account: ptrOf("ops@example.com"),
+		Failure: ptrOf(openapi.NodeConnectionFailureNeedsAttention),
+	}, details.Nodes[0].Connection)
+	assert.Nil(t, details.Nodes[1].Connection)
+}
+
 // A step's usage counts what the tools it ran reported, and names a tool
 // whose usage could not be read.
 func TestToDAGRunDetailsStepModelUsageSources(t *testing.T) {
+	t.Parallel()
 	reported := &ir.StepModelUsage{
 		Models:   []ir.ModelUsage{{Provider: "openai", Model: "gpt-5", Calls: 1, InputTokens: 10}},
 		Reported: []ir.ReportedModelUsage{{Source: "opencode:s1:0", Models: []ir.ModelUsage{{Provider: "openai", Model: "gpt-5", Calls: 4, InputTokens: 40}}}},
@@ -176,6 +202,7 @@ func TestToDAGRunDetailsStepModelUsageSources(t *testing.T) {
 }
 
 func TestToDAGRunDetailsIncludesAttemptID(t *testing.T) {
+	t.Parallel()
 	details := ToDAGRunDetails(ir.DAGRunStatus{Name: "test-dag", DAGRunID: "run-1", AttemptID: "attempt-2"})
 	require.NotNil(t, details.AttemptId)
 	assert.Equal(t, "attempt-2", *details.AttemptId)
@@ -190,6 +217,7 @@ func TestTriggerActorFromContext(t *testing.T) {
 }
 
 func TestToDAGRunDetailsIncludesHumanTaskContract(t *testing.T) {
+	t.Parallel()
 	status := ir.DAGRunStatus{
 		Name:     "test-dag",
 		DAGRunID: "run-1",
@@ -225,6 +253,7 @@ func TestToDAGRunDetailsIncludesHumanTaskContract(t *testing.T) {
 }
 
 func TestToDAGRunDetailsIncludesHumanTaskPushBack(t *testing.T) {
+	t.Parallel()
 	status := ir.DAGRunStatus{
 		Name:     "test-dag",
 		DAGRunID: "run-1",
@@ -266,6 +295,7 @@ func TestToDAGRunDetailsIncludesHumanTaskPushBack(t *testing.T) {
 }
 
 func TestToDAGRunDetailsTreatsNullHumanTaskFormAsAbsent(t *testing.T) {
+	t.Parallel()
 	status := ir.DAGRunStatus{
 		Name:     "test-dag",
 		DAGRunID: "run-1",
@@ -282,6 +312,7 @@ func TestToDAGRunDetailsTreatsNullHumanTaskFormAsAbsent(t *testing.T) {
 }
 
 func TestToDAGRunDetailsTreatsHumanTaskFormWithTrailingDataAsAbsent(t *testing.T) {
+	t.Parallel()
 	status := ir.DAGRunStatus{
 		Name:     "test-dag",
 		DAGRunID: "run-1",
@@ -300,6 +331,7 @@ func TestToDAGRunDetailsTreatsHumanTaskFormWithTrailingDataAsAbsent(t *testing.T
 }
 
 func TestToDAGRunDetailsIncludesError(t *testing.T) {
+	t.Parallel()
 	status := ir.DAGRunStatus{
 		Name:     "test-dag",
 		DAGRunID: "run-1",
@@ -313,6 +345,7 @@ func TestToDAGRunDetailsIncludesError(t *testing.T) {
 }
 
 func TestToDAGRunDetailsOmitsErrorWhenEmpty(t *testing.T) {
+	t.Parallel()
 	status := ir.DAGRunStatus{
 		Name:     "test-dag",
 		DAGRunID: "run-1",
@@ -324,6 +357,7 @@ func TestToDAGRunDetailsOmitsErrorWhenEmpty(t *testing.T) {
 }
 
 func TestToDAGRunSummaryOmitsAutoRetryLimitWhenUnconfigured(t *testing.T) {
+	t.Parallel()
 	status := ir.DAGRunStatus{
 		Name:           "test-dag",
 		DAGRunID:       "run-1",
@@ -338,6 +372,7 @@ func TestToDAGRunSummaryOmitsAutoRetryLimitWhenUnconfigured(t *testing.T) {
 }
 
 func TestToDAGRunDetailsOmitsAutoRetryLimitWhenUnconfigured(t *testing.T) {
+	t.Parallel()
 	status := ir.DAGRunStatus{
 		Name:           "test-dag",
 		DAGRunID:       "run-1",
@@ -352,6 +387,7 @@ func TestToDAGRunDetailsOmitsAutoRetryLimitWhenUnconfigured(t *testing.T) {
 }
 
 func TestToDAGRunSummarySetsProfileNameWhenPresent(t *testing.T) {
+	t.Parallel()
 	status := ir.DAGRunStatus{
 		Name:        "test-dag",
 		DAGRunID:    "run-1",
@@ -365,6 +401,7 @@ func TestToDAGRunSummarySetsProfileNameWhenPresent(t *testing.T) {
 }
 
 func TestToDAGRunSummaryOmitsProfileNameWhenEmpty(t *testing.T) {
+	t.Parallel()
 	status := ir.DAGRunStatus{
 		Name:     "test-dag",
 		DAGRunID: "run-1",
@@ -376,6 +413,7 @@ func TestToDAGRunSummaryOmitsProfileNameWhenEmpty(t *testing.T) {
 }
 
 func TestToDAGRunDetailsSetsProfileNameWhenPresent(t *testing.T) {
+	t.Parallel()
 	status := ir.DAGRunStatus{
 		Name:        "test-dag",
 		DAGRunID:    "run-1",
@@ -389,6 +427,7 @@ func TestToDAGRunDetailsSetsProfileNameWhenPresent(t *testing.T) {
 }
 
 func TestToDAGRunDetailsOmitsProfileNameWhenEmpty(t *testing.T) {
+	t.Parallel()
 	status := ir.DAGRunStatus{
 		Name:     "test-dag",
 		DAGRunID: "run-1",
@@ -400,6 +439,7 @@ func TestToDAGRunDetailsOmitsProfileNameWhenEmpty(t *testing.T) {
 }
 
 func TestToDAGDetailsIncludesParamDefDescriptions(t *testing.T) {
+	t.Parallel()
 	details := toDAGDetails(&ir.DAG{
 		Name: "described-params",
 		ParamDefs: []ir.ParamDef{
@@ -419,6 +459,7 @@ func TestToDAGDetailsIncludesParamDefDescriptions(t *testing.T) {
 }
 
 func TestToDAGDetailsIncludesDateNames(t *testing.T) {
+	t.Parallel()
 	details := toDAGDetails(&ir.DAG{
 		Name:  "dated",
 		Dates: []ir.DateSpec{{Name: "run_date"}, {Name: "prev_day"}},
@@ -430,12 +471,14 @@ func TestToDAGDetailsIncludesDateNames(t *testing.T) {
 }
 
 func TestToDAGDetailsIncludesQueue(t *testing.T) {
+	t.Parallel()
 	details := toDAGDetails(&ir.DAG{Name: "test-dag", Queue: "normal"})
 	require.NotNil(t, details.Queue)
 	assert.Equal(t, "normal", *details.Queue)
 }
 
 func TestToDAGDetailsIncludesHistoryRetentionRuns(t *testing.T) {
+	t.Parallel()
 	details := toDAGDetails(&ir.DAG{
 		Name:              "retention-runs",
 		HistRetentionRuns: 3,
@@ -447,6 +490,7 @@ func TestToDAGDetailsIncludesHistoryRetentionRuns(t *testing.T) {
 }
 
 func TestToDAGIncludesResources(t *testing.T) {
+	t.Parallel()
 	limits, err := ir.NewResourceLimits("500m", "1Gi")
 	require.NoError(t, err)
 
@@ -464,6 +508,7 @@ func TestToDAGIncludesResources(t *testing.T) {
 }
 
 func TestToDAGDetailsIncludesResources(t *testing.T) {
+	t.Parallel()
 	limits, err := ir.NewResourceLimits("750m", "512Mi")
 	require.NoError(t, err)
 
@@ -482,6 +527,7 @@ func TestToDAGDetailsIncludesResources(t *testing.T) {
 }
 
 func TestToDAGDetailsIncludesParamSchema(t *testing.T) {
+	t.Parallel()
 	details := toDAGDetails(&ir.DAG{
 		Name:        "schema-params",
 		ParamSchema: json.RawMessage(`{"type":"object","properties":{"region":{"type":"string"}}}`),
@@ -499,6 +545,7 @@ func TestToDAGDetailsIncludesParamSchema(t *testing.T) {
 }
 
 func TestToDAGDetailsOmitsInvalidParamSchema(t *testing.T) {
+	t.Parallel()
 	t.Run("missing schema", func(t *testing.T) {
 		details := toDAGDetails(&ir.DAG{Name: "no-schema"})
 
@@ -518,6 +565,7 @@ func TestToDAGDetailsOmitsInvalidParamSchema(t *testing.T) {
 }
 
 func TestToDAGDetailsIncludesArtifactsDir(t *testing.T) {
+	t.Parallel()
 	details := toDAGDetails(&ir.DAG{
 		Name: "artifacts-dir",
 		Artifacts: &ir.ArtifactsConfig{
@@ -534,6 +582,7 @@ func TestToDAGDetailsIncludesArtifactsDir(t *testing.T) {
 }
 
 func TestToDAGRunDetailsIncludesLifecycleHandlers(t *testing.T) {
+	t.Parallel()
 	handler := func(name string) *ir.Node {
 		return &ir.Node{
 			Step:      ir.Step{Name: name},
@@ -569,6 +618,7 @@ func TestToDAGRunDetailsIncludesLifecycleHandlers(t *testing.T) {
 }
 
 func TestToNodeIncludesNormalizedPushBackHistory(t *testing.T) {
+	t.Parallel()
 	node := &ir.Node{
 		Step: ir.Step{
 			Name: "review",
@@ -625,6 +675,7 @@ func TestToNodeIncludesNormalizedPushBackHistory(t *testing.T) {
 }
 
 func TestToAgentSession(t *testing.T) {
+	t.Parallel()
 	session := toAgentSession(&ir.AgentSession{
 		Provider: "browser",
 		State:    ir.AgentSessionWaiting,
@@ -659,6 +710,7 @@ func TestToAgentSession(t *testing.T) {
 }
 
 func TestToDAGIncludesTypedSchedules(t *testing.T) {
+	t.Parallel()
 	cronSchedule, err := ir.NewCronSchedule("*/5 * * * *")
 	require.NoError(t, err)
 	cronSchedule.Profile = "prod"
@@ -694,6 +746,7 @@ func TestToDAGIncludesTypedSchedules(t *testing.T) {
 }
 
 func TestToDAGDetailsIncludesTypedSchedules(t *testing.T) {
+	t.Parallel()
 	oneOffSchedule, err := ir.NewOneOffSchedule("2026-03-29T02:10:00Z")
 	require.NoError(t, err)
 
@@ -826,6 +879,7 @@ func TestNodeStatusMappingIsExhaustive(t *testing.T) {
 // progress under controllerState; the agent detail view must still populate
 // from them.
 func TestToDAGRunDetailsReadsLegacyControllerRunState(t *testing.T) {
+	t.Parallel()
 	legacyStatus := `{
 		"name": "cleanup",
 		"dagRunId": "run-1",
@@ -856,6 +910,7 @@ func TestToDAGRunDetailsReadsLegacyControllerRunState(t *testing.T) {
 // a value than a missing field, so legacy progress recorded alongside it still
 // has to reach the detail view.
 func TestToDAGRunDetailsPrefersLegacyStateOverNullAgentState(t *testing.T) {
+	t.Parallel()
 	legacyStatus := `{
 		"name": "cleanup",
 		"dagRunId": "run-1",
@@ -944,6 +999,7 @@ func runningLocalStatus() ir.DAGRunStatus {
 }
 
 func TestToDAGRunSummaryIncludesProcessForLocalRunningRun(t *testing.T) {
+	t.Parallel()
 	for _, workerID := range []string{"", "local"} {
 		status := runningLocalStatus()
 		status.WorkerID = workerID
@@ -957,6 +1013,7 @@ func TestToDAGRunSummaryIncludesProcessForLocalRunningRun(t *testing.T) {
 }
 
 func TestToDAGRunSummaryOmitsProcessForRemoteRun(t *testing.T) {
+	t.Parallel()
 	status := runningLocalStatus()
 	status.WorkerID = "worker-a@1234"
 
@@ -966,6 +1023,7 @@ func TestToDAGRunSummaryOmitsProcessForRemoteRun(t *testing.T) {
 }
 
 func TestToDAGRunSummaryOmitsProcessUnlessRunning(t *testing.T) {
+	t.Parallel()
 	// A waiting run has already ended the process that recorded this identity:
 	// resuming it starts a new attempt with a new process.
 	for _, status := range []ir.Status{
@@ -982,6 +1040,7 @@ func TestToDAGRunSummaryOmitsProcessUnlessRunning(t *testing.T) {
 }
 
 func TestToDAGRunSummaryOmitsProcessWithoutRecordedIdentity(t *testing.T) {
+	t.Parallel()
 	for _, identity := range []struct {
 		pid       ir.PID
 		startedAt int64
@@ -996,6 +1055,7 @@ func TestToDAGRunSummaryOmitsProcessWithoutRecordedIdentity(t *testing.T) {
 }
 
 func TestToDAGRunDetailsIncludesProcessForLocalRunningRun(t *testing.T) {
+	t.Parallel()
 	details := ToDAGRunDetails(runningLocalStatus())
 
 	require.NotNil(t, details.Process)
@@ -1004,6 +1064,7 @@ func TestToDAGRunDetailsIncludesProcessForLocalRunningRun(t *testing.T) {
 }
 
 func TestToDAGRunDetailsOmitsProcessForRemoteRun(t *testing.T) {
+	t.Parallel()
 	status := runningLocalStatus()
 	status.WorkerID = "worker-a@1234"
 

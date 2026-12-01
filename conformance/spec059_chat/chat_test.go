@@ -132,16 +132,3 @@ func TestChatConfig(t *testing.T) {
 		})
 	}
 }
-
-// The old provider method stays valid and is deprecated: dagu validate exits 0 and
-// prints a warning that names the keys of the old method.
-func TestValidateWarnsAboutTheOldProviderMethod(t *testing.T) {
-	t.Parallel()
-
-	dagu := harness.NewRunner(t)
-	result := dagu.Run("validate", "basic_prompt.yaml")
-	result.ExpectExitCode(0)
-	out := result.Stdout() + result.Stderr()
-	require.Contains(t, out, "Deprecated DAG syntax: steps[0].with.provider, steps[0].with.base_url")
-	require.Contains(t, out, "use with.endpoint, an endpoint of the AI page")
-}

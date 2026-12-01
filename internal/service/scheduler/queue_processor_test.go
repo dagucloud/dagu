@@ -1073,6 +1073,8 @@ func (s *blockingQueueScanStore) ListCursor(
 }
 
 func TestQueueProcessor_SuspendedSchedulerManagedQueuedRunsAreAbortedAndDequeued(t *testing.T) {
+	t.Parallel()
+
 	triggers := []ir.TriggerType{
 		ir.TriggerTypeScheduler,
 		ir.TriggerTypeCatchUp,
@@ -1197,6 +1199,8 @@ func TestQueueProcessor_LeavesSchedulerManagedRunQueuedWhenSuspensionReadFails(t
 // still dispatches it, and a paused scheduler holds it queued, neither
 // starting nor aborting it.
 func TestQueueDispatcher_BackfillRetryOutlastsSuspensionAndWaitsOutPause(t *testing.T) {
+	t.Parallel()
+
 	for _, tc := range []struct {
 		name       string
 		paused     bool
@@ -1327,6 +1331,10 @@ func (m *mockDispatchTaskStore) DeleteClaim(context.Context, string) error {
 	return nil
 }
 
+func (m *mockDispatchTaskStore) MarkClaimLeasing(context.Context, string) error {
+	return nil
+}
+
 func (m *mockDispatchTaskStore) ListBundleDigests(context.Context) ([]string, error) {
 	return nil, nil
 }
@@ -1345,12 +1353,24 @@ func (m *mockDispatchTaskStore) HasOutstandingAttempt(ctx context.Context, attem
 	return false, nil
 }
 
+func (m *mockDispatchTaskStore) HasOutstandingAttemptUncached(ctx context.Context, attemptKey string) (bool, error) {
+	return m.HasOutstandingAttempt(ctx, attemptKey, 0)
+}
+
 func (m *mockDispatchTaskStore) ListExpiredHeld(context.Context, time.Time) ([]*dispatch.DispatchTask, error) {
 	return nil, nil
 }
 
 func (m *mockDispatchTaskStore) ListStalePending(context.Context, time.Time) ([]*dispatch.DispatchTask, error) {
 	return nil, nil
+}
+
+func (m *mockDispatchTaskStore) ListBoundPending(context.Context, time.Time) ([]*dispatch.DispatchTask, error) {
+	return nil, nil
+}
+
+func (m *mockDispatchTaskStore) ExpirePending(context.Context, string, string, time.Time, time.Time) (bool, error) {
+	return false, nil
 }
 
 func (m *mockDispatchTaskStore) DeletePending(context.Context, string) error {

@@ -149,7 +149,7 @@ func syncFile(path string) error {
 	if err != nil {
 		return err
 	}
-	if err := f.Sync(); err != nil {
+	if err := fileutil.Sync(f); err != nil {
 		_ = f.Close()
 		return err
 	}

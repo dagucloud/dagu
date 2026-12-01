@@ -10,6 +10,7 @@ import { UserPreferencesProvider } from '@/contexts/UserPreference';
 import { useQuery } from '@/hooks/api';
 import { I18nProvider } from '@/i18n/I18nProvider';
 import { WorkspaceKind } from '@/lib/workspace';
+import { loadLazy } from '@/test/loadLazy';
 import {
   CommandPaletteProvider,
   type PaletteCommand,
@@ -64,7 +65,8 @@ function renderPalette(commands: PaletteCommand[] | null) {
 
 async function openPalette() {
   fireEvent.keyDown(window, { key: 'k', ctrlKey: true });
-  return screen.findByRole('combobox', { name: 'Command palette' });
+  await loadLazy(() => import('../CommandPaletteDialog'));
+  return screen.getByRole('combobox', { name: 'Command palette' });
 }
 
 function command(

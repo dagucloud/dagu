@@ -188,10 +188,10 @@ func TestLocalEnqueueUsesStoresForDAG(t *testing.T) {
 	runID := uuid.Must(uuid.NewV7()).String()
 	require.NoError(t, enqueue(runID))
 	require.Equal(t, child.Location, picked)
-	items, err := th.QueueStore.List(th.Context, child.DAG.ProcGroup())
+	items, err := th.QueueStore.List(th.Context, child.ProcGroup())
 	require.NoError(t, err)
 	require.Len(t, items, 1)
-	attempt, err := th.DAGRunRepository.FindAttempt(th.Context, ir.NewDAGRunRef(child.DAG.Name, runID))
+	attempt, err := th.DAGRunRepository.FindAttempt(th.Context, ir.NewDAGRunRef(child.Name, runID))
 	require.NoError(t, err)
 	status, err := attempt.ReadStatus(th.Context)
 	require.NoError(t, err)
@@ -203,6 +203,8 @@ func TestLocalEnqueueUsesStoresForDAG(t *testing.T) {
 // A child agent keeps its DAG state in the store that its option picks for
 // the child DAG.
 func TestLocalRunUsesStateStoreForDAG(t *testing.T) {
+	t.Parallel()
+
 	th := test.Setup(t)
 	child := th.DAG(t, "name: state-child\nsteps:\n  - name: set\n    action: state.set\n    with:\n      key: owner\n      value: child\n")
 	picked := store.NewDAGStateStore(persisfile.NewCollection(t.TempDir()))
@@ -225,7 +227,7 @@ func TestLocalRunUsesStateStoreForDAG(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, ir.Succeeded, result.Status)
 
-	ref := dagrun.StateRef{Scope: dagrun.StateScopeDAG, Namespace: child.DAG.Name, Key: "owner"}
+	ref := dagrun.StateRef{Scope: dagrun.StateScopeDAG, Namespace: child.Name, Key: "owner"}
 	_, err = picked.Get(th.Context, ref)
 	require.NoError(t, err)
 	_, err = th.StateStore.Get(th.Context, ref)
@@ -279,6 +281,8 @@ func TestLocalRetryReadsStoredChildAttemptStatus(t *testing.T) {
 }
 
 func TestLocalRunWithoutStatusStoreStartsFresh(t *testing.T) {
+	t.Parallel()
+
 	th := test.Setup(t)
 	child := th.DAG(t, `name: local-no-store-child
 steps:
@@ -364,6 +368,8 @@ steps:
 }
 
 func TestLocalRunPreservesBuildPathBaseFromCopiedDefinition(t *testing.T) {
+	t.Parallel()
+
 	if goruntime.GOOS == "windows" {
 		t.Skip("uses a POSIX command")
 	}
@@ -417,6 +423,8 @@ steps:
 }
 
 func TestLocalRunChildParamsOverrideInheritedParentEnv(t *testing.T) {
+	t.Parallel()
+
 	th := test.Setup(t)
 	child := th.DAG(t, `name: precedence-child
 params:
@@ -454,6 +462,8 @@ steps:
 }
 
 func TestLocalRunPreparesDeclaredTools(t *testing.T) {
+	t.Parallel()
+
 	th := test.Setup(t)
 	binDir := t.TempDir()
 	toolPath := filepath.Join(binDir, "child-tool")
@@ -500,6 +510,8 @@ steps:
 }
 
 func TestLocalRunReusesSucceededChildForExternalStepRetry(t *testing.T) {
+	t.Parallel()
+
 	th := test.Setup(t)
 	rootDAG := th.DAG(t, `name: retry-parent
 steps:
@@ -555,6 +567,8 @@ steps:
 }
 
 func TestLocalRunRepairsStaleChildBeforeRetry(t *testing.T) {
+	t.Parallel()
+
 	th := test.Setup(t)
 	rootDAG := th.DAG(t, `name: stale-parent
 steps:

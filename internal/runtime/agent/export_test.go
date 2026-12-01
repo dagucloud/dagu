@@ -18,6 +18,12 @@ func SetRunningStatusSnapshotForTest(a *Agent, snapshot <-chan time.Time) {
 	a.runningStatusSnapshot = snapshot
 }
 
+// SetCancelRequestPollForTest makes the agent check for a durable cancel
+// request at interval instead of the default interval.
+func SetCancelRequestPollForTest(a *Agent, interval time.Duration) {
+	a.cancelRequestPoll = interval
+}
+
 // RetryNodesForTest returns runtime retry nodes for the supplied DAG and status.
 func RetryNodesForTest(dag *ir.DAG, status *ir.DAGRunStatus) ([]*runtime.Node, error) {
 	a := &Agent{

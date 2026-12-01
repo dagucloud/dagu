@@ -169,8 +169,11 @@ export interface StepNameMap {
   byName: Record<string, StepKey>;
 }
 export interface ApplyEditOptions {
+  /** Server names; used to name an unnamed step before a reference to it. */
   names?: StepNameMap;
-} // server names; used to name an unnamed step before a reference to it
+  /** Type of a DAG whose text has no `type` key: the type of the base config. */
+  inheritedType?: DagType;
+}
 
 export type EditErrorCode =
   | 'parseError'

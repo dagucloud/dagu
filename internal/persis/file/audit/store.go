@@ -145,7 +145,7 @@ func (s *Store) append(ctx context.Context, entry *audit.Entry, durable bool) er
 		return nil
 	}
 
-	if err := f.Sync(); err != nil {
+	if err := fileutil.Sync(f); err != nil {
 		return fmt.Errorf("fileaudit: failed to sync file %s: %w", filePath, err)
 	}
 	// The write may have created the file, so its directory entry is synced too.

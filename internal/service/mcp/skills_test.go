@@ -26,6 +26,8 @@ const daguSkillURI = "skill://dagu/SKILL.md"
 // readable with the advertised digest and size, and frontmatter equal to the
 // one SKILL.md carries.
 func TestSkillsList(t *testing.T) {
+	t.Parallel()
+
 	ctx := context.Background()
 	session := connectSkillsClient(t, ctx)
 
@@ -68,6 +70,8 @@ func TestSkillsList(t *testing.T) {
 }
 
 func TestSkillsGet(t *testing.T) {
+	t.Parallel()
+
 	ctx := context.Background()
 	session := connectSkillsClient(t, ctx)
 
@@ -86,6 +90,8 @@ func TestSkillsGet(t *testing.T) {
 // A Windows checkout embeds the skill with CRLF line endings. The catalog must
 // parse it and still describe the bytes it serves.
 func TestSkillCatalog(t *testing.T) {
+	t.Parallel()
+
 	const skillMD = "---\nname: demo\ndescription: Does demo work\nlicense: MIT\nmetadata:\n  team: core\n---\n\n# Demo\n"
 	crlf := strings.ReplaceAll(skillMD, "\n", "\r\n")
 	want := map[string]any{

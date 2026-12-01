@@ -56,7 +56,7 @@ func Generate(opts Options) ([]byte, error) {
 
 	for _, file := range sourceFiles {
 		path := filepath.Join(sourceDir, file)
-		data, err := os.ReadFile(path)
+		data, err := os.ReadFile(path) //nolint:gosec // sourceDir is the skill directory the developer passes in
 		if err != nil {
 			return nil, fmt.Errorf("read %s: %w", joinLabel(prefix, file), err)
 		}
@@ -81,7 +81,7 @@ func WriteFile(outputPath string, opts Options) error {
 
 	parent := filepath.Dir(outputPath)
 	if parent != "." {
-		if err := os.MkdirAll(parent, 0o755); err != nil {
+		if err := os.MkdirAll(parent, 0o755); err != nil { //nolint:gosec // A directory for a public, committed file keeps the usual mode.
 			return fmt.Errorf("create %s: %w", parent, err)
 		}
 	}

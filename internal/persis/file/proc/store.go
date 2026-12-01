@@ -373,7 +373,7 @@ func writeProcFileAtomicOnce(path string, data []byte, createTemp createProcTemp
 		cleanup()
 		return err
 	}
-	if err := tmpFile.Sync(); err != nil {
+	if err := fileutil.Sync(tmpFile); err != nil {
 		_ = tmpFile.Close()
 		cleanup()
 		return err

@@ -15,6 +15,7 @@ import {
   Layers,
   Network,
   Package,
+  Plug,
   ScrollText,
   Server,
   Settings,
@@ -150,6 +151,11 @@ export function useNavigationSections(): {
           to: '/profiles',
           text: t('navigation.profilesSecrets'),
           icon: <SlidersHorizontal size={16} />,
+        },
+        config.connectionsEnabled === true && {
+          to: '/connections',
+          text: t('navigation.connections'),
+          icon: <Plug size={16} />,
         },
         canWrite && {
           to: '/base-config',

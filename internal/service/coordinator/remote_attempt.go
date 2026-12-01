@@ -245,7 +245,7 @@ func (h *Handler) attemptLease(ctx context.Context, identity attemptIdentity) (*
 }
 
 func (h *Handler) validateAttemptLease(ctx context.Context, lease *dispatch.DAGRunLease, identity attemptIdentity) error {
-	if !lease.MatchesClaim(identity.claimKey, identity.workerID) {
+	if !lease.MatchesClaim(identity.claimKey, identity.workerID) || !h.heldByCaller(ctx, lease) {
 		return status.Error(codes.FailedPrecondition, remoteAttemptRejectedSuperseded)
 	}
 	// Each call of an attempt comes from the pool that claimed it (Spec 092).

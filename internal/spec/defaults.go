@@ -4,6 +4,7 @@
 package spec
 
 import (
+	"reflect"
 	"strings"
 
 	"github.com/dagucloud/dagu/v2/internal/ir"
@@ -52,7 +53,10 @@ func decodeDefaults(raw any) (*defaults, error) {
 		return nil, ir.NewValidationError("defaults", raw, err)
 	}
 	if err := decoder.Decode(raw); err != nil {
-		return nil, ir.NewValidationError("defaults", raw, withLegacyKeyHint(err))
+		if errs := unknownFields(err, reflect.TypeFor[defaults](), within("defaults")); errs != nil {
+			return nil, locatedErrors("defaults", raw, errs)
+		}
+		return nil, ir.NewValidationError("defaults", raw, err)
 	}
 	return d, nil
 }

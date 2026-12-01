@@ -20,6 +20,8 @@ import (
 )
 
 func TestActionOutputsFromDistributedWorker(t *testing.T) {
+	parallelUnlessWindows(t)
+
 	t.Run("childWorker", func(t *testing.T) {
 		actionDir := writeActionOutputBundle(t, `
 name: notify-action-child
@@ -100,6 +102,8 @@ func requireNodeByID(t *testing.T, status ir.DAGRunStatus, id string) *ir.Node {
 }
 
 func TestSubDAG_LocalCallsDistributed(t *testing.T) {
+	parallelUnlessWindows(t)
+
 	t.Run("localParentCallsDistributedChild", func(t *testing.T) {
 		f := newTestFixture(t, `
 steps:
@@ -126,6 +130,8 @@ steps:
 }
 
 func TestSubDAG_FileWorkerSelectorEnv(t *testing.T) {
+	parallelUnlessWindows(t)
+
 	f := newTestFixture(t, `
 steps:
   - name: run-child
@@ -167,6 +173,8 @@ steps:
 }
 
 func TestSubDAG_CallStepWorkerSelector(t *testing.T) {
+	parallelUnlessWindows(t)
+
 	t.Run("immediateParentDispatchesChildUsingCallStepSelector", func(t *testing.T) {
 		f := newTestFixture(t, `
 steps:
@@ -209,6 +217,8 @@ steps:
 }
 
 func TestSubDAG_FailurePropagation(t *testing.T) {
+	parallelUnlessWindows(t)
+
 	t.Run("childFailurePropagatesToParent", func(t *testing.T) {
 		f := newTestFixture(t, `
 steps:
@@ -249,6 +259,8 @@ steps:
 // A child that fails on a worker gives the parent step the exit code of its
 // failing step, as a child run in the parent's process does.
 func TestSubDAG_FailureExitCode(t *testing.T) {
+	parallelUnlessWindows(t)
+
 	f := newTestFixture(t, `
 steps:
   - id: call_child
@@ -287,6 +299,8 @@ steps:
 // dispatch reservation TTL and runs once a worker frees up, so its parent
 // finishes instead of waiting on a child that never starts.
 func TestSubDAG_WaitsForBusyWorker(t *testing.T) {
+	parallelUnlessWindows(t)
+
 	dir := t.TempDir()
 	startedFile := filepath.Join(dir, "blocker.started")
 	releaseFile := filepath.Join(dir, "blocker.release")
@@ -372,6 +386,8 @@ steps:
 }
 
 func TestSubDAG_UnmetChildPreconditionContinuesOnSkipped(t *testing.T) {
+	parallelUnlessWindows(t)
+
 	f := newTestFixture(t, `
 steps:
   - id: call_child
@@ -419,6 +435,8 @@ steps:
 }
 
 func TestSubDAG_NoMatchingWorker(t *testing.T) {
+	parallelUnlessWindows(t)
+
 	t.Run("failsWhenNoWorkerMatchesSelector", func(t *testing.T) {
 		f := newTestFixture(t, `
 steps:
@@ -452,6 +470,8 @@ steps:
 }
 
 func TestSubDAG_DifferentWorkers(t *testing.T) {
+	parallelUnlessWindows(t)
+
 	t.Run("parentAndChildOnDifferentWorkers", func(t *testing.T) {
 		childYAML := `
 name: child-remote
@@ -488,6 +508,8 @@ steps:
 }
 
 func TestSubDAG_SharedNothingNestedNamedFileDependencies(t *testing.T) {
+	parallelUnlessWindows(t)
+
 	const (
 		stageDependency = "stage-input.txt"
 		stageContent    = "dependency for stage worker"
@@ -575,6 +597,8 @@ steps:
 }
 
 func TestSubDAG_DispatchedParentRunsInlineNamedChild(t *testing.T) {
+	parallelUnlessWindows(t)
+
 	f := newTestFixture(t, `
 name: nested-inline-root
 worker_selector:
@@ -632,6 +656,8 @@ steps:
 }
 
 func TestSubDAG_DispatchedParentDefersSourceLessNamedChildDependencies(t *testing.T) {
+	parallelUnlessWindows(t)
+
 	const (
 		childDependency = "nested-inline-child.txt"
 		childContent    = "dependency packaged by the coordinator"
@@ -697,6 +723,8 @@ steps:
 }
 
 func TestSubDAG_InSameFile(t *testing.T) {
+	parallelUnlessWindows(t)
+
 	t.Run("parentAndChildInSameYAMLFile", func(t *testing.T) {
 		f := newTestFixture(t, `
 steps:
@@ -726,6 +754,8 @@ steps:
 }
 
 func TestSubDAG_ParentWithInlineChildOnWorker(t *testing.T) {
+	parallelUnlessWindows(t)
+
 	t.Run("parentDispatchedToWorkerWithInlineSubDAG", func(t *testing.T) {
 		// The parent DAG has a worker_selector so the entire multi-document
 		// YAML is sent to the worker. The worker loads it with
@@ -766,6 +796,8 @@ steps:
 }
 
 func TestSubDAG_PassEnvDistributed(t *testing.T) {
+	parallelUnlessWindows(t)
+
 	readChildResult := func(t *testing.T, f *testFixture) string {
 		t.Helper()
 		parentStatus, err := f.latestStatus()
@@ -790,6 +822,7 @@ func TestSubDAG_PassEnvDistributed(t *testing.T) {
 	}
 
 	t.Run("selective", func(t *testing.T) {
+		parallelUnlessWindows(t)
 		f := newTestFixture(t, `
 env:
   - TODAY: "2026-03-05"
@@ -819,6 +852,7 @@ steps:
 	})
 
 	t.Run("all", func(t *testing.T) {
+		parallelUnlessWindows(t)
 		f := newTestFixture(t, `
 env:
   - TODAY: "2026-03-05"
@@ -848,6 +882,7 @@ steps:
 	})
 
 	t.Run("defaultNoInheritance", func(t *testing.T) {
+		parallelUnlessWindows(t)
 		f := newTestFixture(t, `
 env:
   - TODAY: "2026-03-05"
@@ -875,6 +910,7 @@ steps:
 	})
 
 	t.Run("parallel", func(t *testing.T) {
+		parallelUnlessWindows(t)
 		f := newTestFixture(t, `
 env:
   - TODAY: "2026-03-05"

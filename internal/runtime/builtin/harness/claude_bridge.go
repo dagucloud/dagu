@@ -49,10 +49,9 @@ func buildBridgeRegistry(ctx context.Context, cli *ir.AgentCLIConfig) (*agenttoo
 	registry, err := agenttools.BuildToolRegistryWith(ctx, &ir.LLMConfig{
 		ToolEntries: cli.Tools,
 	}, agenttools.BuildOptions{
-		DAGsPath:                "with.dags",
-		ToolsPath:               "with.tools",
-		Skip:                    func(entry ir.ToolEntry) bool { return !isBridgeEntry(entry) },
-		RefuseSubstitutedInputs: true,
+		DAGsPath:  "with.dags",
+		ToolsPath: "with.tools",
+		Skip:      func(entry ir.ToolEntry) bool { return !isBridgeEntry(entry) },
 	})
 	if err != nil {
 		return nil, err

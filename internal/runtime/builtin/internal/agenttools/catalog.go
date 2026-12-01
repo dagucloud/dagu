@@ -40,11 +40,6 @@ type BuildOptions struct {
 	// MCP relay"). An entry with no url connects to the relay, and the coordinator
 	// adds the credentials. It is nil for a step with no such entry.
 	MCPRelay *MCPRelay
-	// RefuseSubstitutedInputs refuses a tool DAG that puts an input of the model in
-	// its command text with ${params.NAME} or ${env.NAME}. Dagu writes such a value
-	// into the command, so the model would write shell code. An agent.run step sets
-	// it: its child runs are trusted.
-	RefuseSubstitutedInputs bool
 }
 
 // MCPRelay is the address and the secret of the relay for the named MCP entries.
@@ -71,9 +66,8 @@ func BuildToolRegistryWith(ctx context.Context, cfg *ir.LLMConfig, opts BuildOpt
 		toolsPath = "llm.tools"
 	}
 	b := &catalogBuilder{
-		ctx:               ctx,
-		relay:             opts.MCPRelay,
-		refuseSubstituted: opts.RefuseSubstitutedInputs,
+		ctx:   ctx,
+		relay: opts.MCPRelay,
 		registry: &ToolRegistry{
 			tools:    make(map[string]*toolInfo),
 			dagNames: make(map[string]string),
@@ -118,10 +112,9 @@ func EntryPath(entry ir.ToolEntry, dagsPath, toolsPath string, index int) string
 }
 
 type catalogBuilder struct {
-	ctx               context.Context
-	relay             *MCPRelay
-	refuseSubstituted bool
-	registry          *ToolRegistry
+	ctx      context.Context
+	relay    *MCPRelay
+	registry *ToolRegistry
 }
 
 // add expands one entry.
@@ -158,10 +151,8 @@ func (b *catalogBuilder) addDAG(entry ir.ToolEntry, path string) error {
 	if err != nil {
 		return err
 	}
-	if b.refuseSubstituted {
-		if err := checkSubstitutedInputs(dag, visible); err != nil {
-			return fmt.Errorf("%s: %w", path, err)
-		}
+	if err := checkModelInputs(b.ctx, dag, visible); err != nil {
+		return err
 	}
 
 	description := strings.TrimSpace(dag.Description)

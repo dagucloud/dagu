@@ -35,6 +35,10 @@ var (
 	pdfData = []byte("%PDF fake document")
 )
 
+// largeData returns a file whose result exceeds the SDK's default cap on one
+// server-sent event once it is base64-encoded, which takes 4 bytes for each 3.
+func largeData() []byte { return bytes.Repeat([]byte{'x'}, sdk.DefaultMaxEventSize/4*3+1) }
+
 type fixture struct {
 	srv     *httptest.Server
 	mu      sync.Mutex
@@ -75,9 +79,21 @@ func newFixture(t *testing.T) *fixture {
 			&sdk.EmbeddedResource{Resource: &sdk.ResourceContents{URI: "file:///report.pdf", MIMEType: "application/pdf", Blob: pdfData}},
 		}}, nil
 	}))
+	server.AddTool(tool("large", func(context.Context, *sdk.CallToolRequest) (*sdk.CallToolResult, error) {
+		return &sdk.CallToolResult{Content: []sdk.Content{
+			&sdk.EmbeddedResource{Resource: &sdk.ResourceContents{URI: "file:///large.pdf", MIMEType: "application/pdf", Blob: largeData()}},
+		}}, nil
+	}))
+	// A call the client abandons does not always cancel its handler, and
+	// both the end of the session and the server's Close wait for the
+	// handler, so the slow tool also stops once a session ends.
+	var endOnce sync.Once
+	ended := make(chan struct{})
+	endSlow := func() { endOnce.Do(func() { close(ended) }) }
 	server.AddTool(tool("slow", func(ctx context.Context, _ *sdk.CallToolRequest) (*sdk.CallToolResult, error) {
 		select {
 		case <-ctx.Done():
+		case <-ended:
 		case <-time.After(10 * time.Second):
 		}
 		return &sdk.CallToolResult{Content: text("late")}, nil
@@ -92,9 +108,14 @@ func newFixture(t *testing.T) *fixture {
 			w.WriteHeader(http.StatusUnauthorized)
 			return
 		}
+		if r.Method == http.MethodDelete {
+			endSlow()
+		}
 		mcpHandler.ServeHTTP(w, r)
 	}))
 	t.Cleanup(f.srv.Close)
+	// Cleanups run last first, so a call left running ends before the Close.
+	t.Cleanup(endSlow)
 	return f
 }
 
@@ -179,10 +200,10 @@ func TestOutputJSON(t *testing.T) {
 	t.Parallel()
 	for name, tc := range map[string]struct {
 		res  *sdk.CallToolResult
-		want any
+		want json.RawMessage
 	}{
-		"object":         {&sdk.CallToolResult{Content: text(`{"title":"t"}`)}, map[string]any{"title": "t"}},
-		"array":          {&sdk.CallToolResult{Content: text(` [1] `)}, []any{json.Number("1")}},
+		"object":         {&sdk.CallToolResult{Content: text(`{"title":"t"}`)}, json.RawMessage(`{"title":"t"}`)},
+		"array":          {&sdk.CallToolResult{Content: text(` [1] `)}, json.RawMessage(`[1]`)},
 		"plain text":     {&sdk.CallToolResult{Content: text("hello")}, nil},
 		"scalar":         {&sdk.CallToolResult{Content: text("42")}, nil},
 		"trailing text":  {&sdk.CallToolResult{Content: text(`{"a":1} and more`)}, nil},
@@ -249,6 +270,19 @@ func TestCallSaveBinaryKeepsCallsApart(t *testing.T) {
 	for _, path := range paths {
 		assertArtifact(t, dir, path, pngData)
 	}
+}
+
+// The fixture answers in server-sent events, and a large file must arrive
+// whole there as it does in a JSON response.
+func TestCallReadsLargeResult(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	dir := t.TempDir()
+
+	out, err := run(withArtifacts(t, dir), t, f.cfg("large", map[string]any{"save_binary": true}))
+	require.NoError(t, err)
+	doc := decode(t, out)["content"].([]any)[0].(map[string]any)
+	assertArtifact(t, dir, doc["path"], largeData())
 }
 
 func TestCallSaveBinaryFailure(t *testing.T) {

@@ -1,7 +1,13 @@
 // Copyright (C) 2026 Yota Hamada
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from '@testing-library/react';
 import React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { components, NodeStatus, NodeStatusLabel } from '@/api/v1/schema';
@@ -387,6 +393,7 @@ describe('Graph zoom', () => {
   });
 
   afterEach(() => {
+    vi.useRealTimers();
     vi.restoreAllMocks();
   });
 
@@ -500,6 +507,8 @@ describe('Graph zoom', () => {
     }
     const pointer = { pointerType: 'mouse', pointerId: 1, button: 0 };
     viewport.scrollLeft = 200;
+    // Node clicks fire after a 250ms double-click window.
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
 
     fireEvent.pointerDown(graphNode, {
       ...pointer,
@@ -517,15 +526,15 @@ describe('Graph zoom', () => {
     fireEvent.click(graphNode);
 
     expect(viewport.scrollLeft).toBe(140);
-    // Node clicks fire after a 250ms double-click window.
-    await new Promise((resolve) => setTimeout(resolve, 300));
+    act(() => vi.advanceTimersByTime(300));
     expect(onClickNode).not.toHaveBeenCalled();
 
     fireEvent.pointerDown(graphNode, { ...pointer, clientX: 100, clientY: 50 });
     fireEvent.pointerUp(graphNode, { ...pointer, clientX: 100, clientY: 50 });
     fireEvent.click(graphNode);
 
-    await waitFor(() => expect(onClickNode).toHaveBeenCalledWith(nodeId));
+    act(() => vi.advanceTimersByTime(300));
+    expect(onClickNode).toHaveBeenCalledWith(nodeId);
   });
 
   // jsdom's 768px window caps a content-sized box at 60%, or 461px.

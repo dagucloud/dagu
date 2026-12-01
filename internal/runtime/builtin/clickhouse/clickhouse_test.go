@@ -93,7 +93,7 @@ func TestRequestKeepsEndpointPath(t *testing.T) {
 	t.Parallel()
 
 	var path string
-	fs := newFakeServer(t, func(w http.ResponseWriter, r *http.Request, _ request) { path = r.URL.Path })
+	fs := newFakeServer(t, func(_ http.ResponseWriter, r *http.Request, _ request) { path = r.URL.Path })
 	_, _, err := runStep(context.Background(), t, map[string]any{"url": fs.URL + "/clickhouse/"}, "SELECT 1")
 	require.NoError(t, err)
 	assert.Equal(t, "/clickhouse/", path)

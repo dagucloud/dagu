@@ -18,6 +18,9 @@ import { useAuth } from '@/contexts/AuthContext';
 import { UserPreferencesProvider } from '@/contexts/UserPreference';
 import { I18nProvider } from '@/i18n/I18nProvider';
 import SetupPage from '../setup';
+import { preloadStaticCatalogs } from '@/test/catalogs';
+
+preloadStaticCatalogs();
 
 const navigateMock = vi.fn();
 const setupMock = vi.fn();

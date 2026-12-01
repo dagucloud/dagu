@@ -5,9 +5,12 @@ import mcpMessages from '@/features/ai-endpoints/mcpMessages';
 import aiEndpointMessages from '@/features/ai-endpoints/messages';
 import { backfillMessages } from '@/features/backfills/messages';
 import skillMessages from '@/features/skills/messages';
+import { addWorkerMessages } from '@/features/workers/add-worker/messages';
 import { workspaceMessages } from '@/features/workflow-workspace/messages';
+import { connectionMessages } from '@/pages/connections/messages';
 import { inventoryMessages } from '@/pages/nodes/inventories/messages';
 import { nodeTestMessages, workerNodeMessages } from '@/pages/nodes/messages';
+import { workerAdminMessages } from '@/features/workers/messages';
 import type { BaseStaticMessage, StaticMessage } from './en';
 
 export const baseChinese = {
@@ -1170,6 +1173,18 @@ export const baseChinese = {
     '{count} 个 Worker 运行的 Dagu 版本比服务器旧。',
   '{count} workers run an older Dagu version than the server.':
     '{count} 个 Worker 运行的 Dagu 版本比服务器旧。',
+  Certificate: '证书',
+  'Connection not reported': '未报告连接方式',
+  Plaintext: '明文',
+  '{setting} in its config': '配置中设置了 {setting}',
+  'no TLS source': '无 TLS 来源',
+  'TLS failed on the network path': 'TLS 在网络路径上失败',
+  'older version': '旧版本',
+  'Remove {setting} to use TLS': '删除 {setting} 以使用 TLS',
+  'Set {setting} to use TLS': '设置 {setting} 以使用 TLS',
+  'Let its network path pass TLS': '让其网络路径放行 TLS',
+  'Upgrade it to use TLS': '升级后即可使用 TLS',
+  'Plaintext calls in the last 10 minutes': '最近 10 分钟的明文调用',
   '{count} on an older version': '{count} 个版本较旧',
   'No workspaces available': '无可用工作区',
   'Node.js': 'Node.js',
@@ -2248,6 +2263,8 @@ export const baseChinese = {
   'Page {page} of {total}': '第 {page} 页，共 {total} 页',
   'of {total}': '共 {total} 页',
   'Partially succeeded': '部分成功',
+  'Connection needs attention': '连接需要处理',
+  'Connection restored': '连接已恢复',
   'Processing {count} request using the existing DAG-run API.':
     '正在使用现有 DAG 运行 API 处理 {count} 个请求。',
   'Processing {count} requests using the existing DAG-run API.':
@@ -2500,6 +2517,10 @@ export const baseChinese = {
   saved: '已保存',
   'HMAC secret configured': 'HMAC 密钥已配置',
   'HMAC secret': 'HMAC 密钥',
+  'A new URL drops the saved headers and HMAC secret. Enter them again to keep them.':
+    '更改 URL 会丢弃已保存的请求头和 HMAC 密钥。如需保留，请重新输入。',
+  'A new host or port drops the saved password. Enter it again to keep it.':
+    '更改主机或端口会丢弃已保存的密码。如需保留，请重新输入。',
   'Webhook URL configured ({preview})': 'Webhook URL 已配置（{preview}）',
   'Slack webhook URL': 'Slack Webhook URL',
   'Bot token configured ({preview})': '机器人令牌已配置（{preview}）',
@@ -3006,6 +3027,10 @@ export const baseChinese = {
   'Open Workflows': '打开工作流',
   'Scheduling guide': '计划指南',
   'Add a notification channel': '添加通知频道',
+  'Connect an account': '连接账户',
+  'Sign in to an OAuth account once, and let workflows call its APIs and MCP tools by name.':
+    '只需登录一次 OAuth 账户，工作流即可按名称调用它的 API 和 MCP 工具。',
+  'Open Connections': '打开连接',
   'Connect an AI app': '连接 AI 应用',
   'Let Claude, ChatGPT, or a coding agent run and edit workflows here over MCP.':
     '让 Claude、ChatGPT 或编码智能体通过 MCP 在此运行和编辑工作流。',
@@ -3276,8 +3301,11 @@ export const chinese = {
   ...aiEndpointMessages['zh-CN'],
   ...mcpMessages['zh-CN'],
   ...skillMessages['zh-CN'],
+  ...addWorkerMessages['zh-CN'],
   ...nodeTestMessages['zh-CN'],
   ...workerNodeMessages['zh-CN'],
+  ...workerAdminMessages['zh-CN'],
   ...inventoryMessages['zh-CN'],
+  ...connectionMessages['zh-CN'],
   ...baseChinese,
 } as const satisfies Record<StaticMessage, string>;

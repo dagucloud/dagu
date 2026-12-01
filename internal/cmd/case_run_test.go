@@ -569,7 +569,7 @@ func TestCasePaths(t *testing.T) {
 	// paths it names are moved.
 	kept := []string{
 		"DAGsDir", "ProjectsDir", "AltDAGsDir", "BaseConfig", "CalendarsDir", "WikiDir", "WikiDirLegacy",
-		"Executable", "ToolsDir", "ConfigFileUsed", "ConfigFilesUsed", "Explicit",
+		"Executable", "ToolsDir", "ConfigFileUsed", "ConfigFilesUsed", "DefaultConfigFile", "Explicit",
 	}
 
 	configured := filepath.Join(t.TempDir(), "configured")
@@ -719,7 +719,7 @@ steps:
             type: string
         required: [window]
 `,
-			want: "step pick: approving its wait with no values failed; give it a review",
+			want: `step "pick" could not be approved with no values; give it a review`,
 		},
 		{
 			name: "Approval",
@@ -775,7 +775,7 @@ steps:
 		t.Parallel()
 
 		_, _, err := runCase(t, fmt.Sprintf(yaml, "    approval:\n      prompt: Ship it?\n"), opts)
-		require.ErrorContains(t, err, "step call waits for its child run")
+		require.ErrorContains(t, err, `step "call" waits for its child run`)
 	})
 
 	t.Run("Finished", func(t *testing.T) {
@@ -873,7 +873,7 @@ steps:
 `, caseOptions{mocks: map[string]stepmock.Step{
 			"pick": {Review: &stepmock.Review{Values: map[string]any{"replicas": "3"}}},
 		}})
-		require.ErrorContains(t, err, `step pick: invalid input for human task step "pick"`)
+		require.ErrorContains(t, err, `step "pick": invalid input for human task step "pick"`)
 	})
 }
 
@@ -912,7 +912,7 @@ steps:
     with:
       prompt: Acknowledge
 `, caseOptions{mocks: map[string]stepmock.Step{"ack": {Review: reject}}})
-		require.ErrorContains(t, err, "step ack: a human task cannot be rejected")
+		require.ErrorContains(t, err, `step "ack": a human task cannot be rejected`)
 	})
 }
 
@@ -1073,9 +1073,9 @@ steps:
 		}},
 	}}, status)
 	assert.Equal(t, []string{
-		`step flaky stdout: does not contain "first"`,
-		`step flaky stderr: does not contain "boom"`,
-		`step tick stdout: does not contain "tick 1"`,
+		`Step "flaky": stdout does not contain "first".`,
+		`Step "flaky": stderr does not contain "boom".`,
+		`Step "tick": stdout does not contain "tick 1".`,
 	}, failureLines(failures))
 }
 

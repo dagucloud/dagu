@@ -4,12 +4,19 @@
 package file
 
 import (
+	"bytes"
+	"encoding/json"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
+	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
+	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v2/internal/persis/file/projectregistry"
 	"github.com/dagucloud/dagu/v2/internal/project"
 	"github.com/dagucloud/dagu/v2/internal/wiki"
@@ -77,6 +84,8 @@ func flatIDs(t *testing.T, store wiki.PageStore) []string {
 }
 
 func TestDefaultWikiLeavesOutMigratedProjects(t *testing.T) {
+	t.Parallel()
+
 	f := newWikiFixture(t)
 	ctx := t.Context()
 	store := f.defaultWiki(t)
@@ -117,6 +126,8 @@ func (f *wikiFixture) teamProject(t *testing.T) project.Project {
 }
 
 func TestDefaultWikiLeavesOutMigratedRootInAnyCase(t *testing.T) {
+	t.Parallel()
+
 	f := newWikiFixture(t)
 	ctx := t.Context()
 	f.teamProject(t)
@@ -132,7 +143,12 @@ func TestDefaultWikiLeavesOutMigratedRootInAnyCase(t *testing.T) {
 }
 
 func TestMigratedProjectWikiFindsRootInAnyCase(t *testing.T) {
+	t.Parallel()
+
 	f := newWikiFixture(t)
+	if !fileutil.IsCaseInsensitiveFS(f.cfg.Paths.WikiDir) {
+		t.Skip("the file system tells team from Team")
+	}
 	ctx := t.Context()
 	store := f.wiki(t, f.teamProject(t))
 
@@ -145,7 +161,24 @@ func TestMigratedProjectWikiFindsRootInAnyCase(t *testing.T) {
 	require.NoError(t, err)
 }
 
+// TestMigratedProjectWikiRootMatchesCase: where the file system tells case
+// apart, team/ is another directory than Team/, so it is not Team's wiki,
+// as v2 matched workspace directories exactly.
+func TestMigratedProjectWikiRootMatchesCase(t *testing.T) {
+	f := newWikiFixture(t)
+	if fileutil.IsCaseInsensitiveFS(f.cfg.Paths.WikiDir) {
+		t.Skip("the file system does not tell team from Team")
+	}
+	store := f.wiki(t, f.teamProject(t))
+
+	assert.Empty(t, flatIDs(t, store))
+	_, err := store.Get(t.Context(), "plan")
+	require.ErrorIs(t, err, wiki.ErrPageNotFound)
+}
+
 func TestMigratedProjectWikiStaysInPlace(t *testing.T) {
+	t.Parallel()
+
 	f := newWikiFixture(t)
 	ctx := t.Context()
 	store := f.wiki(t, f.ops)
@@ -161,6 +194,8 @@ func TestMigratedProjectWikiStaysInPlace(t *testing.T) {
 }
 
 func TestMigratedProjectUsesItsOwnWikiOnceItExists(t *testing.T) {
+	t.Parallel()
+
 	f := newWikiFixture(t)
 	ownDir := filepath.Join(f.cfg.Paths.ProjectsDir, "ops", "wiki")
 	require.NoError(t, os.MkdirAll(ownDir, 0o750))
@@ -170,10 +205,184 @@ func TestMigratedProjectUsesItsOwnWikiOnceItExists(t *testing.T) {
 	assert.Equal(t, []string{"home"}, flatIDs(t, f.defaultWiki(t)))
 }
 
+// TestMovedWikiKeepsHistory moves the v2 directory of ops to its own wiki
+// directory, as an admin would. Its page keeps its revision and attachment,
+// which lived outside that directory.
+func TestMovedWikiKeepsHistory(t *testing.T) {
+	f := newWikiFixture(t)
+	ctx := t.Context()
+	inPlace := f.wiki(t, f.ops)
+	require.NoError(t, inPlace.Update(ctx, "runbook", "v2"))
+	_, err := inPlace.PutAttachment(ctx, "runbook", "diagram.png", strings.NewReader("png"))
+	require.NoError(t, err)
+
+	moveOpsWiki(t, f)
+	store := f.wiki(t, f.ops)
+
+	revisions, err := store.ListRevisions(ctx, "runbook")
+	require.NoError(t, err)
+	require.Len(t, revisions, 1)
+	revision, err := store.GetRevision(ctx, "runbook", revisions[0].Rev)
+	require.NoError(t, err)
+	assert.Equal(t, "needle [[home]]", revision.Content)
+	file, _, err := store.OpenAttachment(ctx, "runbook", "diagram.png")
+	require.NoError(t, err)
+	data, err := io.ReadAll(file)
+	require.NoError(t, file.Close())
+	require.NoError(t, err)
+	assert.Equal(t, "png", string(data))
+	assert.NoDirExists(t, filepath.Join(f.cfg.Paths.WikiDir, ".attachments"))
+}
+
+func moveOpsWiki(t *testing.T, f *wikiFixture) {
+	t.Helper()
+	moveWiki(t, f, "ops", "ops")
+}
+
+// moveWiki moves the v2 directory dir to the wiki directory of project
+// name, as an admin would.
+func moveWiki(t *testing.T, f *wikiFixture, dir, name string) {
+	t.Helper()
+	ownDir := filepath.Join(f.cfg.Paths.ProjectsDir, name, "wiki")
+	require.NoError(t, os.MkdirAll(filepath.Dir(ownDir), 0o750))
+	require.NoError(t, os.Rename(filepath.Join(f.cfg.Paths.WikiDir, dir), ownDir))
+}
+
+// TestMovedWikiKeepsHistoryInAnyCase moves the directory of project Team,
+// spelled team on disk, where the file system ignores case. The move finds
+// the history kept under team/ although that directory is gone by then.
+func TestMovedWikiKeepsHistoryInAnyCase(t *testing.T) {
+	f := newWikiFixture(t)
+	if !fileutil.IsCaseInsensitiveFS(f.cfg.Paths.WikiDir) {
+		t.Skip("the file system tells team from Team")
+	}
+	ctx := t.Context()
+	team := f.teamProject(t)
+	require.NoError(t, f.wiki(t, team).Update(ctx, "plan", "v2"))
+
+	moveWiki(t, f, "team", team.Name)
+	// The next open reads the wiki directory anew, as after a restart.
+	f.wikis.checkedAt = time.Time{}
+
+	revisions, err := f.wiki(t, team).ListRevisions(ctx, "plan")
+	require.NoError(t, err)
+	assert.Len(t, revisions, 1)
+}
+
+// TestWikiPagesLeftBehindAreLogged leaves a page in the v2 directory of ops
+// after its own wiki directory exists. That page shows in no wiki, so the
+// server names the directory in a warning.
+func TestWikiPagesLeftBehindAreLogged(t *testing.T) {
+	f := newWikiFixture(t)
+	moveOpsWiki(t, f)
+	left := filepath.Join(f.cfg.Paths.WikiDir, "ops")
+	require.NoError(t, os.MkdirAll(left, 0o750))
+	require.NoError(t, os.WriteFile(filepath.Join(left, "old.md"), []byte("x\n"), 0o600))
+
+	var logs bytes.Buffer
+	ctx := logger.WithLogger(t.Context(), logger.NewLogger(
+		logger.WithWriter(&logs), logger.WithQuiet(), logger.WithFormat("json")))
+	store, err := f.wikis.storeOf(ctx, f.ops)
+	require.NoError(t, err)
+
+	assert.Equal(t, []string{"runbook"}, flatIDs(t, store))
+	assert.Equal(t, []string{"home"}, flatIDs(t, f.defaultWiki(t)))
+	var entry struct {
+		Msg   string `json:"msg"`
+		Dir   string `json:"dir"`
+		Count int    `json:"count"`
+	}
+	require.NoError(t, json.Unmarshal(logs.Bytes(), &entry), logs.String())
+	assert.Contains(t, entry.Msg, "Wiki pages left in the v2 directory")
+	assert.Equal(t, left, entry.Dir)
+	assert.Equal(t, 1, entry.Count)
+}
+
+// TestMovedWikiLeavesOtherCase moves ops while a directory whose name
+// differs from ops only in case holds other pages: those of project Ops2,
+// migrated from workspace Ops, or those of a default-wiki folder OPS, which
+// v2 kept apart from workspace ops. On a file system that tells case apart,
+// neither directory is ops's, so its pages and history stay, and no warning
+// counts them as pages ops left behind.
+func TestMovedWikiLeavesOtherCase(t *testing.T) {
+	for name, otherWiki := range map[string]func(t *testing.T, f *wikiFixture) wiki.PageStore{
+		"project": func(t *testing.T, f *wikiFixture) wiki.PageStore {
+			other, err := f.registry.Create(t.Context(), project.CreateInput{Name: "Ops2", MigratedFrom: "Ops"})
+			require.NoError(t, err)
+			require.NoError(t, os.MkdirAll(filepath.Join(f.cfg.Paths.WikiDir, "Ops"), 0o750))
+			return f.wiki(t, other)
+		},
+		// Pages under OPS/ written through the shared store, as v2's
+		// default wiki wrote them.
+		"folder": func(_ *testing.T, f *wikiFixture) wiki.PageStore {
+			return &wikiView{store: f.wikis.shared, root: "OPS"}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newWikiFixture(t)
+			if fileutil.IsCaseInsensitiveFS(f.cfg.Paths.WikiDir) {
+				t.Skip("the file system does not tell ops from OPS")
+			}
+			ctx := t.Context()
+			other := otherWiki(t, f)
+			require.NoError(t, other.Create(ctx, "plan", "v1"))
+			require.NoError(t, other.Update(ctx, "plan", "v2"))
+			_, err := other.PutAttachment(ctx, "plan", "diagram.png", strings.NewReader("png"))
+			require.NoError(t, err)
+			require.NoError(t, f.wiki(t, f.ops).Update(ctx, "runbook", "v2"))
+
+			moveOpsWiki(t, f)
+			// The next open reads the wiki directory anew, as after a restart,
+			// and finds only the other directory left.
+			f.wikis.checkedAt = time.Time{}
+			var logs bytes.Buffer
+			logCtx := logger.WithLogger(ctx, logger.NewLogger(logger.WithWriter(&logs), logger.WithQuiet()))
+			store, err := f.wikis.storeOf(logCtx, f.ops)
+			require.NoError(t, err)
+
+			moved, err := store.ListRevisions(ctx, "runbook")
+			require.NoError(t, err)
+			assert.Len(t, moved, 1)
+			revisions, err := other.ListRevisions(ctx, "plan")
+			require.NoError(t, err)
+			assert.Len(t, revisions, 1)
+			file, _, err := other.OpenAttachment(ctx, "plan", "diagram.png")
+			require.NoError(t, err)
+			require.NoError(t, file.Close())
+			assert.Equal(t, []string{"plan"}, flatIDs(t, other))
+			assert.NotContains(t, logs.String(), "Wiki pages left")
+		})
+	}
+}
+
+// TestProjectOfOtherCaseWithoutFolderStartsEmpty registers project Ops2
+// from workspace Ops, which had no wiki directory, beside ops, which has
+// one. The in-place wiki of Ops2 must not adopt ops's directory: it starts
+// empty, and its pages land in a directory of its own.
+func TestProjectOfOtherCaseWithoutFolderStartsEmpty(t *testing.T) {
+	f := newWikiFixture(t)
+	if fileutil.IsCaseInsensitiveFS(f.cfg.Paths.WikiDir) {
+		t.Skip("the file system does not tell ops from Ops")
+	}
+	ctx := t.Context()
+	other, err := f.registry.Create(ctx, project.CreateInput{Name: "Ops2", MigratedFrom: "Ops"})
+	require.NoError(t, err)
+	otherWiki := f.wiki(t, other)
+
+	assert.Empty(t, flatIDs(t, otherWiki))
+	_, err = otherWiki.Get(ctx, "runbook")
+	require.ErrorIs(t, err, wiki.ErrPageNotFound)
+	require.NoError(t, otherWiki.Create(ctx, "plan", "x"))
+	assert.FileExists(t, filepath.Join(f.cfg.Paths.WikiDir, "Ops", "plan.md"))
+	assert.Equal(t, []string{"runbook"}, flatIDs(t, f.wiki(t, f.ops)))
+}
+
 // TestProjectWikiInDAGDirectory proves that a project's pages live in wiki/
 // of its DAG directory, and that its revisions and page metadata stay out of
 // the projects directory.
 func TestProjectWikiInDAGDirectory(t *testing.T) {
+	t.Parallel()
+
 	f := newWikiFixture(t)
 	ctx := t.Context()
 	weather, err := f.registry.Create(ctx, project.CreateInput{Name: "weather"})
@@ -201,6 +410,8 @@ func TestProjectWikiInDAGDirectory(t *testing.T) {
 }
 
 func TestProjectWikiNeedsDAGDirectory(t *testing.T) {
+	t.Parallel()
+
 	f := newWikiFixture(t)
 	weather, err := f.registry.Create(t.Context(), project.CreateInput{Name: "weather"})
 	require.NoError(t, err)
@@ -215,6 +426,8 @@ func TestProjectWikiNeedsDAGDirectory(t *testing.T) {
 // project, so ops gets a home that links back, and neither project's pages
 // link into the other.
 func TestWikiLinksResolveInPageProject(t *testing.T) {
+	t.Parallel()
+
 	f := newWikiFixture(t)
 	ctx := t.Context()
 	opsWiki := f.wiki(t, f.ops)

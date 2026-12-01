@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
+import userEvent from '@/test/userEvent';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   NodeStatus,
@@ -22,6 +22,9 @@ import {
   OUTPUTS_RETRY_MS,
   UpstreamDataPanel,
 } from '../UpstreamDataPanel';
+import { preloadStaticCatalogs } from '@/test/catalogs';
+
+preloadStaticCatalogs();
 
 type HookResult = {
   data?: StepOutputs;

@@ -8,11 +8,14 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/mailer/oauthconfig"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"golang.org/x/oauth2/clientcredentials"
 )
 
 func TestNewRefreshTokenFuncRejectsSMTPOnlyProvider(t *testing.T) {
@@ -51,6 +54,52 @@ func TestRefreshTokenGrant(t *testing.T) {
 	assert.Equal(t, "secret", form.Get("client_secret"))
 	assert.Equal(t, "configured", form.Get("refresh_token"))
 	assert.Equal(t, "https://outlook.office.com/.default offline_access", form.Get("scope"))
+}
+
+// Closing http.DefaultTransport's idle connections, as httptest.Server.Close
+// does, must not touch the token client's connections. Not parallel: it
+// resets the shared default transport.
+func TestTokenClientSurvivesDefaultTransportReset(t *testing.T) {
+	var mu sync.Mutex
+	var addrs []string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		addrs = append(addrs, r.RemoteAddr)
+		mu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"access_token":"access","token_type":"Bearer"}`))
+	}))
+	t.Cleanup(server.Close)
+	cfg := &clientcredentials.Config{ClientID: "client", ClientSecret: "secret", TokenURL: server.URL}
+
+	_, err := cfg.TokenSource(tokenHTTPContext(context.Background())).Token()
+	require.NoError(t, err)
+	http.DefaultTransport.(*http.Transport).CloseIdleConnections()
+	_, err = cfg.TokenSource(tokenHTTPContext(context.Background())).Token()
+	require.NoError(t, err)
+
+	mu.Lock()
+	defer mu.Unlock()
+	require.Len(t, addrs, 2)
+	assert.Equal(t, addrs[0], addrs[1])
+}
+
+// A token endpoint's redirect is not followed, so a 307 never resends the
+// form, with the client secret, to the redirect target.
+func TestTokenClientFollowsNoRedirect(t *testing.T) {
+	t.Parallel()
+	var reached atomic.Int32
+	target := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { reached.Add(1) }))
+	t.Cleanup(target.Close)
+	redirecting := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, target.URL, http.StatusTemporaryRedirect)
+	}))
+	t.Cleanup(redirecting.Close)
+	cfg := &clientcredentials.Config{ClientID: "client", ClientSecret: "secret", TokenURL: redirecting.URL}
+
+	_, err := cfg.TokenSource(tokenHTTPContext(context.Background())).Token()
+	require.ErrorContains(t, err, "307")
+	assert.Zero(t, reached.Load())
 }
 
 func TestMicrosoftMailScopes(t *testing.T) {

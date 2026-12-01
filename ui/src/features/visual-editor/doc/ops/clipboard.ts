@@ -27,7 +27,7 @@ import {
   parseAllDocumentsAsServer,
   parseDocumentAsServer,
 } from '../serverYaml';
-import { explicitNameOf, findStep, getDagType, indexSteps } from '../stepIndex';
+import { explicitNameOf, findStep, indexSteps } from '../stepIndex';
 import type { IndexedStep } from '../stepIndex';
 import { detectDependsStyle, readDepends, writeDepends } from './depends';
 import { rewriteStepReferences } from './references';
@@ -391,8 +391,7 @@ export function pasteStepsOp(
       (entry) => detach(entry, clipboard.doc, target) as YAMLMap
     );
     const { renamed, names, ids, pasted } = renameEntries(entries, taken);
-    const type = getDagType(target);
-    const keepsDepends = type !== 'chain' && type !== 'agent';
+    const keepsDepends = doc.dagType !== 'chain' && doc.dagType !== 'agent';
     const style = detectDependsStyle(target);
     const lookup = (value: string): string | undefined =>
       ids.get(value) ??

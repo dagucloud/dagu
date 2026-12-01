@@ -4,6 +4,16 @@
 
 Partly implemented.
 
+Until the generic `oauth2` provider ships, this spec's behavior sits behind
+the undocumented `experimental_connections` switch, off by default (decided
+2026-11-29; this overrides the "No switch" rule of #4217). With the switch
+off, no connection endpoint, SSE topic, UI page, CLI help, `dagu_read`
+connection target, starter DAG in `dagu example`, or getting started item
+exists; stored
+records stay untouched; DAGs that declare connections still load, and a run
+of one fails before its first step, saying connections are not enabled.
+Conformance tests for this spec turn the switch on.
+
 Behavior lands in parts, tracked in #4217. Each part that implements a
 section of this spec updates this status, adds conformance tests for what
 the binary shows, and updates the spec that owns the step or setting it
@@ -12,36 +22,99 @@ changes (Specs 044, 045, 069, 073, and 098).
 Implemented so far:
 
 - [Declared Connections](#declared-connections) for `mcp.call`'s
-  `connection` and `server`, and for `secrets` entries with
+  `connection` and `server`, `http.request`'s `connection` with the
+  origins of its literal URLs, and `secrets` entries with
   `provider: connection`.
 - The `connection` secret provider
   ([Rules per Consumer](#rules-per-consumer)), on a local run and on a run
   on a worker. Its `options.service` must name one of the connection's
   services. A Microsoft connection, whose service selects its resource,
   exports no token until the Microsoft presets land.
-- [Admission Checks](#admission-checks), except the literal `http.request`
-  URL check, on a local run from the CLI or the embedded engine, and on a
-  run on a worker, including the embedded engine's worker, through the
-  check-only request.
+- [Admission Checks](#admission-checks) on a local run from the CLI or
+  the embedded engine, and on a run on a worker, including the embedded
+  engine's worker, through the check-only request.
 - [Workers](#workers): the coordinator answers token, check-only, and
   rejected-token requests, and dispatches a DAG that declares connections
   only to workers that make them.
 - [Using a Connection](#using-a-connection),
   [Confirmation Requests](#confirmation-requests), and [Masking](#masking)
-  for `mcp.call`, in a local run and on a worker. Its
-  [Run Records](#run-records) are not written yet.
+  for `mcp.call`, in a local run and on a worker, with its
+  [Run Records](#run-records), shown on the run page. The
+  `confirmation_required` error names Try it on the connection's page,
+  `dagu connection call`, the Workspace admin's confirmation rules, and
+  `http.request` with a token from a `provider: connection` secret.
+- Try it in the [REST API](#rest-api) and the [CLI](#cli):
+  `POST .../tools/{tool}/call` and `POST .../calls/{id}/confirmation`,
+  with their [Permissions](#permissions) and [Audit](#audit), and
+  `dagu connection call`, with the bounds that REST API states. The
+  connection page's Tools panel builds a form from each tool's input
+  schema, offers Try it to a developer of the workspace, asks before a
+  tool that is not read-only, shows the server's confirmation form, offers
+  to call again after `call_not_found`, and copies the tool as an
+  `mcp.call` step.
+- `http.request` with `connection`
+  ([Rules per Consumer](#rules-per-consumer), [Binding](#binding)), in a
+  local run and on a worker, with its [Run Records](#run-records) and
+  [Masking](#masking). A step asks for the connection's only resource, so
+  a Microsoft connection sends no token until the Microsoft presets land.
 - The [Connect Flow](#connect-flow) for `google` inside the server: the
   authorization request, the server callback, confirmation, the
   [checks after consent](#checks-after-consent), and the
-  [consent errors](#consent-errors). No route starts a session until the
-  REST API lands.
-- [REST API](#rest-api): `/oauth-apps` and `/connections`, with their
+  [consent errors](#consent-errors), in server callback, loopback, and
+  paste modes.
+- [REST API](#rest-api): `/connection-providers`, `/oauth-apps`,
+  `/connections`, `/connections/{name}/authorization` with its complete,
+  confirm, and cancel, `POST /connections/{name}/test`, and
+  `GET /connections/{name}/tools`, with their
   [Permissions](#permissions) and [Audit](#audit), the audit of
   revocations, and [Deleting a Project](#deleting-a-project) for a
   workspace, which also cannot be renamed while it owns connections. The
-  API takes only `google` and `microsoft` apps, since no request sets an
-  app's `endpoints` or a connection's `resource` yet, and creates a
-  connection only for the `authorization_code` grant.
+  API takes apps of every provider, and creates a connection for the
+  `authorization_code` grant, or for `client_credentials` on an `oauth2`
+  app. A server callback connect confirmed at once is audited only at its
+  start, since the callback has no Dagu user.
+- [CLI](#cli): `dagu connection providers`, `add google`, `add oauth2`,
+  `add mcp`, `list`, `show`, `test`, `reconnect`, `remove`, `tools`,
+  `call`, and `apps list` and `apps remove`, without `--notifications`,
+  through a remote context or this host's server.
+- The `mcp` provider ([Any MCP Server](#any-mcp-server)) in the API and
+  the CLI: `POST /connections` with `resource` runs discovery and picks
+  or registers the client, or uses the kind that `client` names, the
+  connect flow sends `resource` and checks `iss` (RFC 9207), refreshes
+  send `resource` too, and admission refuses a `server` beside an `mcp`
+  connection. `GET /oauth/client-metadata.json` serves the Client ID
+  Metadata Document. The UI's Any MCP server tile creates the connection
+  from its URL, with the client kind, scopes, or an `mcp` app in advanced
+  settings, and offers DCR when the authorization server refuses a CIMD
+  client. The connection page shows the URL and client kind read-only.
+- The `oauth2` provider ([Providers](#providers)) in the API and the CLI:
+  apps with endpoints and `pkce`, connections with the authorization code
+  grant in every redirect mode, and `client_credentials` connections,
+  whose token the broker fetches again at expiry. The UI's Custom OAuth2
+  tile registers or picks an app and creates a connection of either
+  grant, signing in through server callback or paste mode; loopback needs
+  the CLI's listener. The connection page changes its scopes and bound
+  hosts. The device URL is stored but unused until device code lands.
+- [MCP Read Targets](#mcp-read-targets), and `GET /connection-templates`
+  with one `mcp.call` starter DAG for any connection, shown in the connect
+  dialog's last step and by `dagu example`. The getting started list
+  offers "Connect an account", done once the workspace has a connection
+  that signed in, read from the count the navigation badge uses.
+  `GET /connections` takes `page` and `perPage`.
+- [Events](#events), recorded by the server, a local run, or the
+  coordinator, whichever made the change, and written to the
+  [Audit](#audit) log. Notification routes offer both types, and new
+  routes in the UI select them. The Reconnect URL is
+  `<public URL>/connections/<name>?workspace=<project>`. A channel that
+  receives `connection.needs_attention` skips the failure message of a run
+  that a broken connection failed. The notification connection's events
+  have no rules of their own yet. An admin's change of an `invalid` app's
+  client ID or secret, which returns it to `ok`, records
+  `connection.restored`.
+- The Connections navigation badge, for connections that need
+  reconnecting and for connected ones whose reported refresh token expiry
+  is within two days. The Connections page and the connection page show
+  the time left until that expiry.
 
 The tests against Google also settle whether Docs, Sheets, and Slides
 answer `NOT_FOUND` rather than `PERMISSION_DENIED` for a resource ID that
@@ -200,7 +273,8 @@ A worker has neither.
   `connections/`, `connection-tokens/`, and `connection-catalogs/`.
 - Each collection directory is created with mode `0700`, readable only by
   the Dagu user.
-- Client secrets, service account keys, refresh tokens, access tokens, and
+- Client secrets, service account keys, the API keys and static
+  credentials of Specs 093 and 095, refresh tokens, access tokens, and
   a session's tokens are stored only encrypted, with the server's key:
   `DAGU_ENCRYPTION_KEY`, or `auth/encryption_key` in `<data_dir>`.
 - No record of this spec is stored in the secret store.
@@ -215,27 +289,32 @@ A worker has neither.
 | --- | --- |
 | `id` | Assigned on create. Never changes |
 | `name` | Shown in pickers |
-| `provider` | `google`, `microsoft`, `oauth2`, or `mcp` |
+| `provider` | `google`, `microsoft`, `oauth2`, `mcp`, or `model`. A `model` app is a shared key of [Spec 093](093-model-connections.md#shared-keys) |
 | `kind` | `byo`: a client the user registered. `cimd`: this server's Client ID Metadata Document. `dcr`: a client Dagu registered through RFC 7591. `hosted` is reserved and refused |
-| `client_id` | Required |
+| `client_id` | Required, except for a `model` app |
 | `client_secret` | Encrypted. Optional for a `public` client. For `service_account`, the service account's private key |
 | `client_type` | `web`, `desktop`, `public`, or `service_account`. Decides the grants and redirect modes that work |
 | `agent` | True when the user attests that the client has Google's "Use this client for an AI-powered agent" set |
 | `tenant` | `microsoft` only: `common`, `organizations`, or a tenant ID. Client credentials need a tenant ID |
 | `endpoints` | `oauth2` and `mcp` only: the authorize, token, revoke, and device URLs |
 | `pkce` | `oauth2` only. On by default. An admin may turn it off for a provider that rejects PKCE |
+| `token_auth` | `oauth2` and `mcp` only: how a client with a secret sends it to the token and revoke endpoints, `client_secret_basic` (the default) or `client_secret_post` (RFC 7591). The code exchange, refreshes, client credentials, and revocations all send it that way, with no retry the other way |
 | `status` | `ok` or `invalid` |
 | `status_reason` | The provider's error code and text when `invalid`, without secrets |
 
 - A new app has `status: ok`.
 - Only the broker sets `invalid`, as [Refresh Results](#refresh-results)
-  states. Only an admin's change to `client_id` or `client_secret` sets it
-  back to `ok`.
+  states. Only an admin's change to `client_id`, `client_secret`,
+  `token_auth`, or the token URL sets it back to `ok`. A `model` app
+  follows the 401 and rotation rules of
+  [Spec 093](093-model-connections.md#connection-status) instead.
 - An app that a connection uses cannot be deleted.
 - A `dcr` app belongs to the one connection that registered it. It is
   created and deleted with that connection, and no other connection may use
   it.
-- A server has at most one `cimd` app. It holds no secret.
+- A server has at most one `cimd` app per authorization server, since an
+  app holds its server's endpoints. Every `cimd` app has the same client
+  ID, the document's URL, and holds no secret.
 
 #### Connection Metadata
 
@@ -243,9 +322,9 @@ A worker has neither.
 | --- | --- |
 | `name` | See [Names](#names) |
 | `project` | The owning project. Empty for the notification connection |
-| `provider` | The app's provider |
-| `app` | The app's `id` |
-| `grant` | `authorization_code`, `device_code`, `client_credentials`, or `service_account` |
+| `provider` | The app's provider. A connection with no app names its own: `model` or `mcp` |
+| `app` | The app's `id`. Empty for an `api_key` connection with its own key, and for the grants `static` and `none` |
+| `grant` | `authorization_code`, `device_code`, `client_credentials`, or `service_account`. [Spec 093](093-model-connections.md#credentials) adds `api_key` and `none`, and [Spec 095](095-mcp-servers.md#static-credentials) adds `static` |
 | `services` | Presets, such as `gmail`, each with `read` or `write` |
 | `scopes` | Scopes added beyond the presets' scopes. The presets' own scopes are not stored |
 | `subject` | Service account: the impersonated user. Microsoft client credentials: the mailbox. Set only by an admin |
@@ -255,7 +334,10 @@ A worker has neither.
 | `holder` | `local`. `cloud` is reserved and refused |
 
 - A metadata change by a person never changes token state, except a
-  change of `subject`, as [Status Transitions](#status-transitions) states.
+  change of `subject`, as [Status Transitions](#status-transitions) states,
+  a change of a `client_credentials` connection's scopes, as
+  [Providers](#providers) states, and a URL change that Specs 093 and 095
+  pair with a new credential.
   A token refresh never changes metadata.
 
 #### Token State
@@ -270,7 +352,7 @@ A worker has neither.
 | `account_id` | The provider's immutable account ID: Google's `sub`, or Microsoft's tenant and object IDs |
 | `status` | `pending`, `connected`, or `needs_reconnect`. See [Status Transitions](#status-transitions) |
 | `status_reason` | The provider's error code and text, without secrets |
-| `generation` | Starts at 0. Increases by 1 on each confirm, on an import, and on each successful token fetch without a session: at a create, a reconnect, or a change of `subject` |
+| `generation` | Starts at 0. Increases by 1 on each confirm, on an import, and on each successful token fetch without a session: at a create, a reconnect, or a change of `subject`. Also on the discard that a change of a `client_credentials` connection's scopes makes, even when the fetch that follows fails |
 | `session` | The session in progress, if any. See [Sessions](#sessions) |
 | `confirmed_session` | The ID of the last confirmed session, so that its handle reads `connected` after the confirm clears the session |
 | `refreshed_at` | Time of the last successful refresh |
@@ -304,8 +386,9 @@ A worker has neither.
 | `pending` or `connected` | `connected` | An admin changes the `subject` of a `service_account` or `client_credentials` connection, and the new token fetch succeeds. `generation` increases |
 | `pending` or `connected` | `pending` | An admin changes the `subject`, and the new token fetch fails. `status_reason` holds the provider's error |
 
-- No other transition exists. Remove deletes the records and tool catalogs
-  in any status.
+- No other transition exists, except those that Spec 093 and Spec 095 add
+  for the grants `api_key`, `static`, and `none`. Remove deletes the
+  records and tool catalogs in any status.
 - A connection whose token state is missing or cannot be decoded or
   decrypted has no status of its own. The API shows it as `broken`, as
   [REST API](#rest-api) states.
@@ -323,7 +406,9 @@ A worker has neither.
   rejected, as runs do after a reconnect.
 - A `device_code` connect runs a session and needs the starter's confirm,
   as the other modes do.
-- A grant without a refresh token never becomes `needs_reconnect`.
+- A grant without a refresh token never becomes `needs_reconnect`, except
+  `api_key` and `static`, whose stored credential a provider can reject.
+  A rotation of the credential clears it, as Specs 093 and 095 state.
 - A step that uses a `pending` connection fails at once, without calling
   the provider, with `reconnect_required` and a reason saying the
   connection was never connected.
@@ -383,14 +468,19 @@ A worker has neither.
   needs an account another project connected connects it again, with its
   own consent and refresh token. A reconnect or removal in one project
   leaves the other working.
-- Service account and Microsoft client credentials connections are added
-  only by admins, in any project. Their key stays in the app, so connections
-  in several projects can share one key, and rotating it is one change to
-  the app.
-- A service account or client credentials connection acts as one mailbox,
-  its `subject`. A second mailbox needs a second connection on the same app.
+- Service account and client credentials connections are added only by
+  admins, in any project. Their key or secret stays in the app, so
+  connections in several projects can share one, and rotating it is one
+  change to the app.
+- A service account or Microsoft client credentials connection acts as one
+  mailbox, its `subject`. A second mailbox needs a second connection on the
+  same app. An `oauth2` client credentials connection has no `subject`: it
+  acts as the client itself, and only an admin changes its scopes or bound
+  hosts.
 - OAuth apps are server-wide. A connection in any project may use any app
-  of its provider, except a `dcr` app of another connection.
+  of its provider, except a `dcr` app of another connection, and a `model`
+  app, which only Share of [Spec 093](093-model-connections.md#shared-keys)
+  attaches to a project.
 
 #### The Notification Connection
 
@@ -421,8 +511,9 @@ A worker has neither.
 | --- | --- | --- |
 | `google` | `authorization_code`, `service_account` | A service account uses domain-wide delegation and needs no agent flag |
 | `microsoft` | `authorization_code`, `device_code`, `client_credentials` | `tenant` on the app. Refresh tokens rotate. Each access token serves one resource |
-| `oauth2` | `authorization_code`, `client_credentials` | Endpoints, scopes, and `bound_hosts` are required. PKCE is on unless the app's `pkce` turns it off |
-| `mcp` | `authorization_code` | Discovery and client registration as [Any MCP Server](#any-mcp-server) states |
+| `oauth2` | `authorization_code`, `client_credentials` | Endpoints, scopes, and `bound_hosts` are required. PKCE is on unless the app's `pkce` turns it off. Each scope is a scope token of RFC 6749, section 3.3. No endpoint URL holds a credential, in its userinfo or its query. A changed scope of a `client_credentials` connection discards its stored access token and granted scopes, increases `generation`, and fetches one for the new scopes, under the connection's lock; every fetch of that grant reads the stored scopes under the lock, so no token of the old scopes stays stored. A refused refresh token sets `needs_reconnect`; a refused `client_credentials` grant is a failure that may pass |
+| `mcp` | `authorization_code`, `static` | Discovery and client registration as [Any MCP Server](#any-mcp-server) states. A fixed token or headers as [Spec 095](095-mcp-servers.md#static-credentials) states |
+| `model` | `api_key`, `none` | A model API, as [Spec 093](093-model-connections.md) states |
 
 ### Service Presets
 
@@ -616,7 +707,13 @@ starter (UI or CLI)          Dagu server                       provider
 | Device code | Microsoft only, when the caller asks for it | None. The CLI shows a code to enter on another device | `public` |
 
 - The usable public URL is `server.public_url`, else the tunnel URL, else
-  the UI's origin when the browser reaches Dagu at `localhost`.
+  the UI's origin when the browser reaches Dagu at `localhost` or a
+  loopback address, which Google accepts over HTTP. The server reads that
+  origin from the request's host, so a CLI that reaches Dagu at
+  `localhost`, and a browser at a published container port, get the same
+  URL. A request with a forwarding header, or whose `Origin` or `Referer`
+  names another origin, does not count, so a server behind a proxy needs
+  `server.public_url`.
 - Unless the caller names a mode, the UI and the CLI pick the first of
   server callback, Cloud relay, loopback, and paste that works for the
   server's public URL, its license, and the app's client type.
@@ -659,7 +756,15 @@ starter (UI or CLI)          Dagu server                       provider
   shows each missing scope, with Reconnect. The connection is still
   created.
 - **Identity.** Dagu reads `account` and `account_id` and shows them for
-  confirmation.
+  confirmation. An `oauth2` server names the account only with an OpenID
+  Connect ID token, which the token response carries when the connection
+  asks for `openid`. The token must name the app's client in `aud`.
+  `account_id` is its `sub`, `account` its email, preferred username,
+  name, or `sub`, and the email is vouched for when `email_verified` is
+  true. Without an ID token the connection has no account, and the
+  starter confirms the session as it is: such a session is never confirmed
+  without asking, matches no duplicate, and, on Remove, counts as holding
+  the grant of every account-less connection of its client.
 - **Refresh token.** A consent whose access token expires needs a refresh
   token. Without one, the session fails. An access token without an expiry
   serves without one.
@@ -686,10 +791,15 @@ starter (UI or CLI)          Dagu server                       provider
   Dagu also says that publishing an app in Testing status to Production,
   or making it Internal, removes Google's seven-day limit.
 - **Duplicates.** A second connection in the same project for the same
-  `account_id` and client is created with a warning. Apps with the same
-  provider and `client_id` count as one client. A connection in another
-  project for the same account produces no warning. A connection whose
-  token state cannot be read is skipped, so this check never fails a
+  `account_id` and client is created with a warning. Apps of the same
+  provider with the same `client_id` and the same normalized token URL
+  count as one client: a client ID and an account's `sub` are unique only
+  per server. The token URL is compared with its scheme and host in lower
+  case, without the scheme's default port or a trailing slash on its path;
+  apps of a provider whose endpoints Dagu knows have none to compare. A
+  connection whose server names no account matches none. A connection in
+  another project for the same account produces no warning. A connection
+  whose token state cannot be read is skipped, so this check never fails a
   consent.
 
 #### Consent Errors
@@ -759,7 +869,11 @@ Each of these fails the session.
   provider supports revocation.
 - Remove does not revoke while another connection on this server, in any
   project or for notifications, holds the same `account_id` on the same
-  client: an app of the same provider with the same client ID. For
+  client: an app of the same provider with the same client ID and
+  normalized token URL, as [Duplicates](#checks-after-consent) compares
+  them. Without an account ID, only another connection that holds a refresh
+  token without one, live while `connected` or in a session in `confirm`,
+  counts. For
   `google`, whose revocation ends the account's tokens for every client of
   a Google Cloud project, the same client is any app in the same project,
   read from the project number that starts its client ID. Apps whose
@@ -775,9 +889,8 @@ Each of these fails the session.
 - Remove is exclusive with a refresh of the same connection. A refresh that
   races a remove drops its result, and the connection stays removed.
 - The confirmation says that connections on other servers that use the
-  same client may lose access, and lists where the connection is used.
-  For `google`, it says the same Google Cloud project instead of the same
-  client.
+  same client may lose access. For `google`, it says the same Google Cloud
+  project instead of the same client.
 - After a remove, a DAG that names the connection fails at run start, or,
   for mail and SMTP, when it uses the account. The error names the
   connection.
@@ -803,6 +916,59 @@ authorization spec:
    - otherwise an app the user registers.
 4. Dagu runs the connect flow with PKCE and `resource`. The connection's
    `resource` is the server's canonical URL.
+
+- Discovery runs once, when the connection is created, before it is
+  stored. A connection's `resource` never changes, so no tool catalog
+  outlives the URL it was listed from; a new URL is a new connection.
+- The URL is HTTPS without a credential, a fragment, or the default port.
+  Discovery fetches only HTTPS URLs and follows at most five redirects,
+  each to HTTPS. Registration and token requests follow none. Each request
+  takes at most 10 seconds and a discovery at most 30, and each response is
+  read up to 1 MiB.
+- The MCP server's host is resolved once. Unless every address it has is
+  loopback, private, shared (RFC 6598), or link-local, no fetch of
+  discovery or registration reaches such an address, checked as it dials,
+  and the token and revocation endpoints may not resolve to one. Every
+  dial to the MCP server's host during discovery goes to the addresses of
+  that first lookup. With a proxy configured, only the dial to the proxy
+  that a request goes through skips the check, and an internal MCP server
+  is reached directly, never through the proxy, which would resolve its
+  host on its own.
+- A server without protected resource metadata, or an authorization server
+  without metadata or without PKCE `S256`, is refused.
+- An `mcp` app made by discovery records the authorization server's
+  issuer, and whether its metadata sets
+  `authorization_response_iss_parameter_supported`. A callback or a
+  completed redirect whose `iss` differs from that issuer, or that lacks
+  `iss` when the metadata sets the flag, fails the session before the code
+  is exchanged (RFC 9207). An app that a user registered has no recorded
+  issuer, and its responses are not checked.
+- The scopes are those that the server's challenge names, else those of
+  its protected resource metadata, with `offline_access` when the
+  authorization server offers it, unless the request names its own. A
+  request that names an `mcp` app skips discovery, whatever kinds of
+  client the authorization server takes, so it names the scopes the server
+  needs.
+- The request may name the kind of client, `cimd` or `dcr`, in place of
+  the automatic choice. A `cimd` client works only when the authorization
+  server can fetch the document from this server's public URL; a server
+  whose public URL is not reachable from the internet uses `dcr`. An
+  authorization server that refuses a `cimd` client says so, and the
+  failed session names the `dcr` client as the way through.
+- A `dcr` client is public, using PKCE without a secret, unless the
+  authorization server takes no public client. Its redirect URI is the
+  server callback when the server has a usable public URL, else the paste
+  redirect, which an OAuth 2.1 server also matches for a loopback listener
+  on any port. Removing its connection deletes the app as a best effort: a
+  failed delete is logged and leaves the app for an admin to remove. The
+  client stays registered at the authorization server.
+- An `mcp` connection has no services and no bound hosts, so its token
+  goes only to its MCP server.
+- Each refresh of an `mcp` connection sends `resource`.
+- An authorization server that takes none of the clients that may be
+  picked fails the create, naming the redirect URI and endpoints of the
+  client to register. A manager may then name an `mcp` app that an admin
+  added.
 
 ### Token Broker
 
@@ -875,15 +1041,16 @@ Token(connection, resource, minTTL) -> (access token, expiresIn)
 | --- | --- |
 | Success | The access token is saved, with its expiry. A rotated refresh token replaces the old one. `refreshed_at` is set |
 | `invalid_grant` | Dagu reads the token state once more. When the refresh token or `generation` changed, it retries once with the new state. Otherwise the connection becomes `needs_reconnect` |
-| `invalid_client` or `unauthorized_client` | When the app's client ID and secret are the ones the refresh used, the app becomes `invalid`, and every connection of the app fails at once until an admin changes the app's client ID or secret. When an admin changed them during the refresh, the app keeps its status and the refresh is retried once with the current app |
+| `invalid_client` or `unauthorized_client` | When the app's client ID, secret, `token_auth`, and token URL are the ones the refresh used, the app becomes `invalid`, and every connection of the app fails at once until an admin changes one of them. When an admin changed them during the refresh, the app keeps its status and the refresh is retried once with the current app |
 | HTTP 5xx, a network error, or `temporarily_unavailable` | Transient. The status stays. The error is recorded for the refreshed resource. Processes waiting on this refresh for the same resource fail with it. Waiters for another resource start again, as [One Refresh per Host](#one-refresh-per-host) states. The step's retry policy applies |
 | Service account key unknown, disabled, or deleted | As for `invalid_client`, with the key in place of the secret |
 | Service account clock error | Transient. Reported on the connection. The status stays |
 
 - A connection becomes `needs_reconnect`, or an app `invalid`, once per
   failure. Later failures of the same kind change nothing.
-- Only a confirmed reconnect clears `needs_reconnect`. Only an admin's
-  change to the app clears `invalid`.
+- Only a confirmed reconnect clears `needs_reconnect`, or, for `api_key`
+  and `static`, a rotation. Only an admin's change to the app clears
+  `invalid`.
 - A grant without a refresh token, `service_account` or
   `client_credentials`, never becomes `needs_reconnect`. Its permanent
   failures make the app `invalid`.
@@ -959,9 +1126,11 @@ Token(connection, resource, minTTL) -> (access token, expiresIn)
 #### Declared Connections
 
 - Building a DAG collects every connection it names. The sources are step
-  `with.connection`, `mail_accounts.<address>.connection` and
+  `with.connection`, except on a custom harness of Spec 067, which takes
+  it as a CLI flag, `mail_accounts.<address>.connection` and
   `smtp.connection` in the DAG or its base config, and `secrets` entries
-  with `provider: connection`. RFC 026 adds sources.
+  with `provider: connection`. RFC 026 and
+  [Spec 093](093-model-connections.md#keys) add sources.
 - A connection name in these fields is a literal. A name taken from a
   parameter, variable, or other reference fails validation. So does a
   step's `server` beside it, which admission checks too.
@@ -979,7 +1148,8 @@ editor's server-side validation runs the same checks.
 
 - The name resolves in the run's project.
 - A step's `server` names one of the connection's services. For a provider
-  with presets, that service's preset has an MCP URL.
+  with presets, that service's preset has an MCP URL. An `mcp` connection
+  takes no `server`.
 - A literal `http.request` URL is HTTPS and on the bound hosts.
 - A Google MCP preset used by a user connection, not a service account,
   uses an app with `agent` set.
@@ -991,7 +1161,8 @@ connection. Mail accounts and `smtp` are not checked here; see
 - A run checks every declared connection and reports every failed check
   together.
 - Admission reads a connection's metadata, and its app only for the agent
-  check. It reads no token state, so a `pending` or `needs_reconnect`
+  check and for the protocols of a `model` connection on a shared key
+  (Spec 093). It reads no token state, so a `pending` or `needs_reconnect`
   connection passes, as [Checks at Use](#checks-at-use) states.
 - A DAG that declares no connection reads no connection record.
 - A DAG whose `workspace` labels are malformed or name two workspaces fails
@@ -1019,12 +1190,19 @@ the coordinator must be upgraded, and the run's other steps run.
 #### Run Records
 
 - A step that uses a connection records the connection's name and account
-  in its node status.
+  in its node status. On a worker, the account is known once the
+  coordinator has handed the run a token of the connection.
 - A failed run records a broken connection as its failure cause only when
   every failed step of the run failed on a connection in `needs_reconnect`
   or on an `invalid` app, the states that send
   `connection.needs_attention`. The cause names those steps' connections. A
   run with any other failed step records no connection as its cause.
+- A failed `call` or `parallel` step, or a step with nodes, counts as
+  failed on a broken connection when each of its failed sub-DAG runs
+  records a broken connection as its cause and has the parent run's
+  workspace, so the connections' messages go through the routes that the
+  parent's failure message would. Its node status records those
+  connections, and the parent run's cause names them.
 - A step that fails on a `pending` connection fails with
   `reconnect_required`, but its run records no connection as its cause, so
   every channel still sends the run's failure message.
@@ -1055,6 +1233,8 @@ The owning specs define each field. Every use follows these rules.
 - A 401 whose token is the stored one causes one refresh and one retry.
 - A 401 whose token is older than the stored one takes the stored token and
   retries once, without a refresh.
+- The grants `api_key` and `static` neither refresh nor retry. Specs 093
+  and 095 state what their 401 does.
 - An IMAP or SMTP server that refuses the token is handled as a 401.
 - A 403 with `insufficient_scope` fails with detail `insufficient_scope`
   and the missing scope, and does not refresh.
@@ -1064,7 +1244,7 @@ The owning specs define each field. Every use follows these rules.
 | Consumer | Rules |
 | --- | --- |
 | `mcp.call` | `connection` replaces `url` and `headers.Authorization`. With a `google` or `microsoft` connection, `server` names a preset. With an `mcp` connection, `server` is not allowed. A `url` must be on the bound hosts. `headers` may not set `Authorization`. An `auth` error carries the connection's name, and `reconnect_required` when it needs reconnecting |
-| `http.request` | The token is added only to an HTTPS request to a bound host. `connection` cannot be combined with `debug: true` or with `headers.Authorization` |
+| `http.request` | The token is added only to an HTTPS request to a bound host. `connection` cannot be combined with `debug: true`, `skip_tls_verify: true`, `headers.Authorization`, `headers.Host`, or a URL in `command` or `args`. A 401 after a redirect is not resent |
 | Mail accounts, a DAG's `smtp`, and the notification SMTP settings | `connection` replaces `oauth` and `password`, and takes a `google` or `microsoft` connection. A `provider` that differs from the connection's fails when the account is used. With `connection`, a mail account takes no `imap` or `smtp` block, and `smtp` takes no host or port. Gmail API actions need `gmail` with `write`. Google SMTP, Microsoft mail, and Microsoft SMTP need `mailbox` |
 | `connection` secret provider | Works only when `allow_token_export` is set. The token stays valid for at least 50 minutes, or half the provider's token lifetime when that is shorter. Its value is masked like any secret. `options.service`, when set, names one of the connection's services; for a Microsoft connection it selects the resource. No other option is allowed |
 
@@ -1088,9 +1268,12 @@ The owning specs define each field. Every use follows these rules.
   person accepts one.
 - `mcp.call` declines a confirmation request at once and fails with kind
   `confirmation_required` (G1). The error names the ways to let the action
-  through: approve it once in Try it and save the approval where the
-  provider's form offers that; ask the Workspace admin to change the
-  confirmation rules; or use `http.request` with a standard connection.
+  through: approve it once in Try it or with `dagu connection call` and
+  save the approval where the provider's form offers that; ask the
+  Workspace admin to change the confirmation rules; or use `http.request`
+  with a standard connection. Try it and `dagu connection call` call the
+  tool anew and do not resume the step, so the error says to check that
+  call's result before retrying the run.
 - Try it shows the form to the person, as [REST API](#rest-api) and
   [CLI](#cli) state.
 
@@ -1111,9 +1294,15 @@ an event, so a first connect from `pending` sends none.
 - A connection's event goes through its project's notification routes. An
   app's event goes through the routes of each project with a connection on
   the app.
-- A channel gets one message per event, also when several routes reach it.
-  A connection that stays broken while many runs fail sends one message per
-  channel.
+- A channel gets at most one message per event, also when several routes
+  reach it. A connection that stays broken while many runs fail sends one
+  message per channel.
+- An app's message to a channel names only the connections of the
+  projects whose routes reach that channel.
+- A channel gets the messages of one connection or app in the order of
+  its changes. A change replaces an earlier one that the channel has not
+  received yet, also when the earlier delivery failed, so the channel's
+  last message tells the current status.
 - Messages are plain text, also on channels that format run events.
 - Both types are in the default event set for new channels. Existing
   channels keep their event lists until changed.
@@ -1136,7 +1325,7 @@ an event, so a first connect from `pending` sends none.
 | `GET /connection-providers` | Providers, presets, scope sets, setup links, and this server's redirect URIs and modes |
 | `GET`, `POST /oauth-apps` | List apps, or create one. A Google client JSON file is accepted as downloaded. When the server has a public URL, a web client's file is refused unless its redirect URIs list the server callback, and the error names that URI. A desktop client's file is not checked, since Google accepts any loopback port |
 | `GET`, `PATCH`, `DELETE /oauth-apps/{id}` | Read, change, or delete an app that no connection uses |
-| `GET`, `POST /connections` | List connections with their status, or create one in `pending` |
+| `GET`, `POST /connections` | List connections with their status, or create one in `pending`. With `resource`, an MCP server's URL, it creates an `mcp` connection, discovering and picking its client as [Any MCP Server](#any-mcp-server) states, on the `mcp` app that `app` names when set |
 | `GET`, `PATCH`, `DELETE /connections/{name}` | Read, change metadata, or remove |
 | `POST /connections/{name}/authorization` | Start a connect or reconnect. Takes the redirect mode, the loopback redirect URI, and an optional expected account. Returns the authorization URL and a session handle |
 | `GET /connections/{name}/authorization` | The result of the session that a handle names. See below |
@@ -1145,10 +1334,11 @@ an event, so a first connect from `pending` sends none.
 | `DELETE /connections/{name}/authorization` | Cancel the session |
 | `POST /connections/{name}/import` | Create a connection from an existing refresh token. See [Import](#import) |
 | `POST /connections/{name}/test` | Probe each service |
+| `POST /connections/{name}/token` | Reconnect a `client_credentials` connection: fetch a new token with the client's credentials |
 | `GET /connections/{name}/tools?server=` | MCP tools with their input schemas, read from the tool catalog |
-| `POST /connections/{name}/tools/{tool}/call` | Try a tool. Returns the result, or a confirmation form and a call ID |
-| `POST /connections/{name}/calls/{id}/confirmation` | Answer a confirmation request. Returns the tool's result |
-| `GET /connection-templates?provider=` | Starter DAGs for a provider |
+| `POST /connections/{name}/tools/{tool}/call` | Try a tool. Returns the output an `mcp.call` step writes, or a confirmation form and its ID |
+| `POST /connections/{name}/calls/{id}/confirmation` | Answer the form that the ID names. Returns the output, or the server's next form and its ID |
+| `GET /connection-templates?connection=` | Starter DAGs that work with a connection of any provider, naming the given connection |
 
 - `GET /oauth/callback` and `GET /oauth/client-metadata.json` are public
   routes outside the generated API.
@@ -1167,16 +1357,34 @@ an event, so a first connect from `pending` sends none.
   status `broken` and a reason that says to remove it and add it again. It
   is still listed and can be removed. Any other failure to read the token
   state fails the request.
+- `POST .../authorization` also returns the redirect mode, the exact
+  redirect URI to register, and the app's client ID, which the UI and the
+  CLI show before consent. `GET /connection-providers` lists each redirect
+  mode the server offers with its client type and redirect URI.
+- `GET .../tools` without `server` reads the catalog of every MCP service
+  of the connection, and reports a listing that fails per service.
 - `GET .../authorization` with a session handle returns `waiting`, or
   `confirm` with the account, while that session is in progress. After it
   ends, it returns `connected` when the session was confirmed, and
   otherwise `failed` with a reason: the provider's error, `expired`,
   `cancelled`, or `replaced`.
 - A Try it call that waits for a confirmation answer is held for up to 10
-  minutes. Only the replica that received the call can answer it. An answer
-  that reaches another replica, or arrives later, fails with
-  `call_not_found`.
+  minutes from its start. Only the replica that received the call can
+  answer it. An answer that reaches another replica, arrives later, or
+  names an earlier form of the call, fails with `call_not_found`. Each
+  form gets a new ID, and a call shows one form at a time.
 - Only the user who started a Try it call may answer its confirmation.
+- Each Try it request waits at most 50 seconds for the output or the next
+  form, within the server's 60-second write deadline. A tool that takes
+  longer fails with kind `timeout`. A request that ends before then ends
+  the call.
+- A form over 64 KiB, or one in url mode, which Dagu does not advertise,
+  is cancelled without being shown, so the person sees only the tool's
+  result.
+- A server holds at most 8 Try it calls, 4 per user; another call gets
+  429. Arguments or answer content over 64 KiB get 413. A call that reads
+  more than 192 KiB of responses, or returns more than 128 KiB of output,
+  fails with kind `too_large`.
 
 ### CLI
 
@@ -1187,17 +1395,18 @@ dagu connection add google [NAME] --services gmail,calendar:write [--agent] \
 dagu connection add google NAME --service-account KEY --subject ADDRESS
 dagu connection add google NAME --app APP --subject ADDRESS
 dagu connection add microsoft NAME --services mail,calendar [--device-code]
-dagu connection add mcp NAME --url URL
-dagu connection add oauth2 NAME --authorize-url URL --token-url URL \
-    --scopes a,b --bound-host HOST
+dagu connection add mcp NAME --url URL [--app APP | --client cimd|dcr] [--scopes a,b] [--no-browser]
+dagu connection add oauth2 NAME --scopes a,b --bound-host HOST [--grant client_credentials] \
+    [--app APP | --token-url URL [--authorize-url URL] --client-id ID \
+    [--client-secret-stdin] [--no-pkce] [--token-auth basic|post]]
 dagu connection import NAME --provider P --client-file FILE --refresh-token-stdin
 dagu connection list
 dagu connection show NAME
 dagu connection test NAME
 dagu connection reconnect NAME
-dagu connection remove NAME
+dagu connection remove NAME [--yes]
 dagu connection tools NAME [--server S] [--json]
-dagu connection call NAME --server S --tool T --args JSON [--yes]
+dagu connection call NAME --tool T [--server S] [--args JSON] [--yes]
 dagu connection apps list
 dagu connection apps remove APP
 ```
@@ -1205,20 +1414,48 @@ dagu connection apps remove APP
 - `connections` is an alias of `connection`.
 - A command acts in the context's workspace, or in the one `--workspace`
   names. `--notifications` acts on the notification connection.
-- The group works against a remote server through a context.
+- The group works against a remote server through a context. With the
+  local context it calls the REST API of the server that the host's
+  configuration describes, at `localhost` when that server binds every
+  address, and sends the configured basic auth credentials. With builtin
+  or OIDC auth the local context has no credential, and the CLI says to
+  add a context with an API key.
 - `add` without enough flags runs an interactive wizard on a terminal, and
-  reads secrets without echo.
+  reads secrets without echo. Without a terminal it fails, naming what is
+  missing. The pasted redirect URL, which holds the authorization code, is
+  read without echo.
 - `add` and `reconnect` pick the redirect mode as the UI does. They open a
   browser when they can, and print the authorization URL. With
   `--no-browser` they only print it. In paste mode they ask for the pasted
   redirect URL. They wait for the session and ask the user to confirm the
-  account.
+  account. Before consent they print the redirect URI to register and the
+  client ID that a Workspace admin may have to trust.
+- `reconnect` names the connection's account as the expected account, so
+  a session of the same account is confirmed without asking, as
+  [Confirmation](#confirmation) states.
+- `add` and `reconnect` name the mode only for a desktop client, whose
+  loopback mode needs a browser on the CLI's host. Another client takes
+  the server's choice.
+- Until the account is confirmed, an interrupt, a declined account, or a
+  failure that ends the CLI's wait cancels the session, which discards
+  its tokens. A cancel that does not arrive leaves them until a request
+  reads or replaces the session, as [Token Cleanup](#token-cleanup)
+  states, and the CLI names `reconnect`, and `remove` for a pending
+  connection, as the ways to drop them. The CLI says that the previous
+  tokens stay only when the cancel shows the session was still open,
+  since a session that already ended may have been confirmed.
+- The CLI measures a session's 10 minutes on its own clock, from before
+  the start, since the server's clock may differ. While a request fails
+  for a reason that may pass, it says so once and keeps waiting.
+- `remove` asks before it removes, and without a terminal needs `--yes`.
 - `--client-file` registers an app and needs `admin`. A manager names an
   existing app with `--app`.
 - `call` shows a server's confirmation form on a terminal and sends the
-  person's answer. Without a terminal it fails with
+  person's answer. An interrupt or the end of the input cancels the form.
+  Without a terminal it declines each form and fails with
   `confirmation_required`. `--yes` skips only Dagu's own question before a
-  tool that is not read-only, never the server's.
+  tool that is not read-only, never the server's. `--server` is left out
+  for an `mcp` connection, and `--args` for a tool without arguments.
 - No command prints a client secret, key, refresh token, or access token.
 
 ### User Interface
@@ -1226,24 +1463,24 @@ dagu connection apps remove APP
 - A Connections page lists each connection the user can see in the current
   project, with its name, provider, account, and status.
 - A connection page shows the status and its reason, the account, services
-  and granted scopes, the project, and Reconnect, Test, and Remove. It lists
-  the DAGs that name the connection, or the notification SMTP settings for
-  the notification connection. A connection that a base config names is
-  listed once, as used by the base config.
-- Remove, and a reconnect with a different account, show where the
-  connection is used before they apply.
+  and granted scopes, the project, and Reconnect, Test, and Remove.
 - The consent popup opens before any request, so a browser does not block
   it. A blocked popup falls back to a link. Copy sign-in link gives the
   authorization URL to the account's owner.
 - Try it asks before calling a tool that is not marked read-only.
 - The Connections navigation item shows a badge while any connection the
-  user can see needs reconnecting, or has a refresh token that expires
-  within two days.
+  user can see needs reconnecting, or is connected with a refresh token
+  that expires within two days or has expired. Its dot is a warning when
+  no connection needs reconnecting.
+- For a connected connection whose refresh token expiry the provider
+  reported, of any provider, the Connections page and the connection page
+  show the time left, as a warning within the same two days.
 - On a server that runs DAGs locally, creating a connection says that DAG
   authors can read its tokens.
-- Choosing both agent and other use in the Google wizard creates two
-  connections, `<name>-agent` with an agent app and `<name>` with a
-  standard app. `<name>` then has at most 57 characters.
+- Future: choosing both agent and other use in the Google wizard would
+  create two connections, `<name>-agent` with an agent app and `<name>`
+  with a standard app, so `<name>` would have at most 57 characters. Until
+  then, a user adds the two connections one by one.
 - Add mailbox creates another connection on the same app with a new
   `subject`, and needs `admin`.
 - The notification settings page connects, reconnects, and removes the
@@ -1260,7 +1497,14 @@ dagu connection apps remove APP
 ### MCP Read Targets
 
 - `dagu_read` takes `target=connections` and `target=connection`. Both
-  return names, providers, services, status, and tools, and never a secret.
+  return names, providers, services, bound hosts, resource, and status,
+  and never a secret, with the roles of the Connections list.
+- `target=connections` returns one page, 50 connections unless `perPage`
+  says otherwise, and reads the status of only that page's connections. It
+  returns no tools.
+- `target=connection` also returns each MCP service's tools from its saved
+  catalog, never listing a server, for `developer` or above in the
+  connection's project.
 
 ### Permissions
 
@@ -1270,7 +1514,8 @@ dagu connection apps remove APP
 | List and read OAuth apps, without secrets | `manager` or above in any project, or whoever may change the notification settings |
 | Set `allow_token_export` | `admin` |
 | Create, connect, reconnect, change, or remove a connection | `manager` or above in its project |
-| Add a service account or Microsoft client credentials connection, or change its `subject` | `admin` |
+| Add a service account or client credentials connection, or change its `subject` | `admin` |
+| Change the scopes or bound hosts of a client credentials connection | `admin` |
 | Create, connect, reconnect, or remove the notification connection | Whoever may change the notification settings: `developer` or above before v3.0, `admin` from v3.0 |
 | Test a connection, list its tools | `developer` or above in its project |
 | Try a tool | `developer` or above in its project |
@@ -1384,8 +1629,9 @@ Token issuance is not audited. No audit entry holds a secret.
   `smtp` with `connection` and a host or port, fails validation, naming the
   field.
 - An `mcp.call` with `connection` and a `headers.Authorization`, or an
-  `http.request` with `connection` and `debug: true` or
-  `headers.Authorization`, fails validation.
+  `http.request` with `connection` and `debug: true`,
+  `skip_tls_verify: true`, `headers.Authorization`, `headers.Host`, or a
+  `command` or `args`, fails validation.
 - An `http.request` URL from a reference that is off the bound hosts or not
   HTTPS fails the step before any request.
 - A redirect that [Binding](#binding) does not allow fails the request.

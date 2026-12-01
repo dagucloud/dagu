@@ -144,8 +144,8 @@ var configSchema = &jsonschema.Schema{
 	Properties: map[string]*jsonschema.Schema{
 		"url":        {Type: "string", Description: "Streamable HTTP MCP endpoint (http or https). Must not contain credentials. Required without connection; with one, it must be on the connection's bound hosts."},
 		"tool":       {Type: "string", Description: "Name of the MCP tool to call."},
-		"connection": {Type: "string", Description: "Name of the connection whose token the call uses, in place of url and an Authorization header."},
-		"server":     {Type: "string", Description: "The connection's service to call, such as gmail, whose MCP server the call uses unless url is set. Requires connection."},
+		"connection": {Type: "string", Description: "Experimental: needs experimental_connections: true in the Dagu configuration. Name of the connection whose token the call uses, in place of url and an Authorization header."},
+		"server":     {Type: "string", Description: "Experimental: needs experimental_connections: true in the Dagu configuration. The connection's service to call, such as gmail, whose MCP server the call uses unless url is set. Requires connection."},
 		"arguments": {AnyOf: []*jsonschema.Schema{
 			{Type: "object", AdditionalProperties: &jsonschema.Schema{}},
 			{Type: "string", Description: "Whole-value reference resolving to a JSON object."},

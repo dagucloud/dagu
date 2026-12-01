@@ -162,6 +162,7 @@ type funcsConfig struct {
 	ProxyButtonLabel      string
 	TerminalEnabled       bool
 	GitSyncEnabled        bool
+	ConnectionsEnabled    bool
 	WorkspaceStore        workspacepkg.Store
 
 	SetupRequiredChecker SetupRequiredChecker
@@ -254,6 +255,9 @@ func defaultFunctions(cfg *funcsConfig) template.FuncMap {
 		},
 		"terminalEnabled": func() string { return boolStr(cfg.TerminalEnabled) },
 		"gitSyncEnabled":  func() string { return boolStr(cfg.GitSyncEnabled) },
+		"connectionsEnabled": func() string {
+			return boolStr(cfg.ConnectionsEnabled)
+		},
 
 		"setupRequired": func() string {
 			if cfg.SetupRequiredChecker == nil {

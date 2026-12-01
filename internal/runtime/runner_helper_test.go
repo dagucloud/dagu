@@ -5,7 +5,9 @@ package runtime_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path"
 	"syscall"
@@ -13,24 +15,63 @@ import (
 	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/cmdutil"
+	"github.com/dagucloud/dagu/v2/internal/executor/registry"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
 	"github.com/dagucloud/dagu/v2/internal/runtime/builtin/chat"
+	runtimeexec "github.com/dagucloud/dagu/v2/internal/runtime/executor"
 	"github.com/dagucloud/dagu/v2/internal/test"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 )
 
+// Executor types of the in-process actions that successStep, failStep, and
+// waitStep run.
+const (
+	succeedExecutorType = "test-succeed"
+	failExecutorType    = "test-fail"
+)
+
+// inProcessExecutor finishes at once without starting a process. Like a
+// process start, it fails with its context's error once that context ends.
+type inProcessExecutor struct {
+	err error
+}
+
+func (inProcessExecutor) SetStdout(io.Writer) {}
+
+func (inProcessExecutor) SetStderr(io.Writer) {}
+
+func (inProcessExecutor) Kill(os.Signal) error { return nil }
+
+func (e inProcessExecutor) Run(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return e.err
+}
+
+func registerInProcessExecutor(executorType string, err error) {
+	runtimeexec.RegisterExecutor(executorType, func(context.Context, ir.Step) (runtimeexec.Executor, error) {
+		return inProcessExecutor{err: err}, nil
+	}, nil, registry.ExecutorCapabilities{})
+}
+
+// successStep and failStep return steps whose actions succeed, or fail with
+// exit code 1, without starting a process. A test of what a process does
+// builds its step with withCommand or withScript.
 func successStep(name string, depends ...string) ir.Step {
-	return newStep(name, withDepends(depends...), withCommand("exit 0"))
+	return newStep(name, withDepends(depends...), withExecutorType(succeedExecutorType))
 }
 
 func failStep(name string, depends ...string) ir.Step {
-	return newStep(name, withDepends(depends...), withCommand("exit 1"))
+	return newStep(name, withDepends(depends...), withExecutorType(failExecutorType))
 }
 
+// waitStep returns a step that succeeds in process and then waits for
+// approval.
 func waitStep(name string, depends ...string) ir.Step {
-	return newStep(name, withDepends(depends...), withCommand("exit 0"), withApproval(&ir.ApprovalConfig{}))
+	return newStep(name, withDepends(depends...), withExecutorType(succeedExecutorType), withApproval(&ir.ApprovalConfig{}))
 }
 
 type stepOption func(*ir.Step)
@@ -640,4 +681,6 @@ func drainProgress(ch chan runtime.ProgressUpdate) <-chan []*runtime.Node {
 
 func init() {
 	chat.RegisterMockExecutors()
+	registerInProcessExecutor(succeedExecutorType, nil)
+	registerInProcessExecutor(failExecutorType, errors.New("exit status 1"))
 }

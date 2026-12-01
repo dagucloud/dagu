@@ -6,15 +6,21 @@ import {
   clearSession,
   createUser,
   hasRBACLicenseSourceConfigured,
-  loadStack,
-  loginViaAPI,
   loginViaUI,
   openStepForm,
   startRunNow,
   uniqueName,
   useDefaultWorkspaceScope,
 } from '../helpers/e2e';
-import { expect, signIn, test } from './fixtures';
+import {
+  adminToken,
+  canvasNode,
+  dagPath,
+  expect,
+  openWorkspace,
+  signIn,
+  test,
+} from './fixtures';
 
 // parity:test-e2e-dag-crud (workspace twin of e2e/dag-crud.spec.ts: edit and
 // save, external change, reader, Start, rename, delete and pin)
@@ -28,15 +34,6 @@ function apiHeaders(token: string): Record<string, string> {
 
 function dagURL(fileName: string, suffix = ''): string {
   return `/api/v1/dags/${encodeURIComponent(fileName)}${suffix}?remoteNode=local`;
-}
-
-async function adminToken(request: APIRequestContext): Promise<string> {
-  const stack = await loadStack();
-  return loginViaAPI(
-    request,
-    stack.auth.adminUsername,
-    stack.auth.adminPassword
-  );
 }
 
 async function readSpec(
@@ -65,25 +62,8 @@ async function writeSpec(
   expect(response.ok(), await response.text()).toBeTruthy();
 }
 
-function canvasNode(page: Page, key: string): Locator {
-  return page.getByTestId('ww-canvas').getByTestId(`ve-canvas-node-${key}`);
-}
-
 function saveButton(page: Page): Locator {
   return page.locator('#save-config');
-}
-
-/** Opens the workspace on the DAG and waits for the canvas to show steps. */
-async function openWorkspace(
-  page: Page,
-  gotoWorkspace: (page: Page, target: string) => Promise<void>,
-  fileName: string
-): Promise<void> {
-  await gotoWorkspace(page, `/dags/${encodeURIComponent(fileName)}`);
-  await expect(page.getByTestId('workflow-workspace')).toBeVisible({
-    timeout: 30_000,
-  });
-  await expect(canvasNode(page, 'steps[0]')).toBeVisible({ timeout: 30_000 });
 }
 
 /** Opens the NDV of the first step and sets its description. */
@@ -108,13 +88,8 @@ function barButton(page: Page, name: string): Locator {
   return page.getByTestId('ww-bar').getByRole('button', { name, exact: true });
 }
 
-test.describe('workspace shell', () => {
-  // The pin and the canvas NDV need the desktop layout.
-  test.skip(
-    ({ viewport }) => (viewport?.width ?? 0) < 768,
-    'desktop layout only'
-  );
-
+// The pin and the canvas NDV need the desktop layout.
+test.describe('workspace shell', { tag: '@desktop' }, () => {
   test.beforeEach(async ({ page }) => {
     await signIn(page);
   });
@@ -124,14 +99,13 @@ test.describe('workspace shell', () => {
     page,
     request,
     fixtureDAG,
-    gotoWorkspace,
   }) => {
     test.setTimeout(120_000);
     const token = await adminToken(request);
     const { fileName } = await fixtureDAG('visual-params.yaml');
     const description = 'Saved from the workspace canvas';
 
-    await openWorkspace(page, gotoWorkspace, fileName);
+    await openWorkspace(page, dagPath(fileName));
     await expect(saveButton(page)).toBeDisabled();
     await editFirstStepDescription(page, description);
 
@@ -161,12 +135,11 @@ test.describe('workspace shell', () => {
   test('colours the added lines of the Save diff in both views', async ({
     page,
     fixtureDAG,
-    gotoWorkspace,
   }) => {
     test.setTimeout(120_000);
     const { fileName } = await fixtureDAG('visual-params.yaml');
 
-    await openWorkspace(page, gotoWorkspace, fileName);
+    await openWorkspace(page, dagPath(fileName));
     await editFirstStepDescription(page, 'A line that the diff colours');
     await page.keyboard.press('ControlOrMeta+s');
     const review = page.getByRole('dialog', { name: 'Review changes' });
@@ -208,27 +181,30 @@ test.describe('workspace shell', () => {
     page,
     request,
     fixtureDAG,
-    gotoWorkspace,
   }) => {
     test.setTimeout(150_000);
     const token = await adminToken(request);
     const { fileName } = await fixtureDAG('visual-params.yaml');
     const original = await readSpec(request, token, fileName);
 
-    await openWorkspace(page, gotoWorkspace, fileName);
+    await openWorkspace(page, dagPath(fileName));
     await editFirstStepDescription(page, 'Edited in the browser');
 
     const external = `${original}# changed on disk by another writer\n`;
     await writeSpec(request, token, fileName, external);
 
     // The live spec stream shows the change; a save attempt that the server
-    // rejects (409) loads it too. Either way the dialog must come.
+    // rejects (409) loads it too. Either way the dialog must come. The save
+    // starts only once the stream had a first try: a Review dialog that
+    // opens after the external change dialog would cover it.
     const externalDialog = page.getByRole('dialog', {
       name: 'External Changes Detected',
     });
     const review = page.getByRole('dialog', { name: 'Review changes' });
+    let attempts = 0;
     await expect(async () => {
-      if (!(await externalDialog.isVisible())) {
+      attempts += 1;
+      if (attempts > 1 && !(await externalDialog.isVisible())) {
         if (await review.isVisible()) {
           await review
             .getByRole('button', { name: 'Save', exact: true })
@@ -272,7 +248,6 @@ test.describe('workspace shell', () => {
     page,
     request,
     fixtureDAG,
-    gotoWorkspace,
   }) => {
     test.skip(
       !hasRBACLicenseSourceConfigured(),
@@ -287,7 +262,7 @@ test.describe('workspace shell', () => {
     await clearSession(page);
     await loginViaUI(page, username, password);
     await useDefaultWorkspaceScope(page);
-    await openWorkspace(page, gotoWorkspace, fileName);
+    await openWorkspace(page, dagPath(fileName));
 
     const canvas = page.getByTestId('ww-canvas');
     await expect(canvas.getByText('Read-only', { exact: true })).toBeVisible();
@@ -308,12 +283,11 @@ test.describe('workspace shell', () => {
   test('Start changes the status of the nodes', async ({
     page,
     fixtureDAG,
-    gotoWorkspace,
   }) => {
     test.setTimeout(150_000);
     const { fileName } = await fixtureDAG('visual-params.yaml');
 
-    await openWorkspace(page, gotoWorkspace, fileName);
+    await openWorkspace(page, dagPath(fileName));
     // The workflow has no run yet: no run status on its nodes.
     await expect(
       canvasNode(page, 'steps[0]').getByTestId('ve-canvas-node-status')
@@ -354,14 +328,13 @@ test.describe('workspace shell', () => {
     page,
     request,
     fixtureDAG,
-    gotoWorkspace,
   }) => {
     const token = await adminToken(request);
     const { dagName, fileName } = await fixtureDAG('visual-params.yaml');
     const newName = uniqueName('e2e-ws-renamed');
 
     try {
-      await openWorkspace(page, gotoWorkspace, fileName);
+      await openWorkspace(page, dagPath(fileName));
       await expect(
         page
           .getByTestId('ww-bar')
@@ -397,12 +370,11 @@ test.describe('workspace shell', () => {
     page,
     request,
     fixtureDAG,
-    gotoWorkspace,
   }) => {
     const token = await adminToken(request);
     const { fileName } = await fixtureDAG('visual-params.yaml');
 
-    await openWorkspace(page, gotoWorkspace, fileName);
+    await openWorkspace(page, dagPath(fileName));
     await barButton(page, 'Delete').click();
 
     const dialog = page.getByRole('dialog');
@@ -424,7 +396,6 @@ test.describe('workspace shell', () => {
     page,
     request,
     fixtureDAG,
-    gotoWorkspace,
   }) => {
     const token = await adminToken(request);
     const { dagName, fileName } = await fixtureDAG('visual-params.yaml');
@@ -436,7 +407,7 @@ test.describe('workspace shell', () => {
     };
 
     try {
-      await openWorkspace(page, gotoWorkspace, fileName);
+      await openWorkspace(page, dagPath(fileName));
       const pin = page
         .getByTestId('ww-bar')
         .getByRole('button', { name: `Pin workflow ${dagName}` });

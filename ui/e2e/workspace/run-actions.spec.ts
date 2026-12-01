@@ -14,16 +14,21 @@ import {
   getStepStdout,
   listDAGRuns,
   loadStack,
-  loginViaAPI,
   startDAG,
   startRunNow,
   openStepForm,
   uniqueName,
-  waitForDAGAvailable,
   waitForRunStatus,
   writeLocalDAG,
 } from '../helpers/e2e';
-import { test as base, expect, signIn } from './fixtures';
+import {
+  canvasNode,
+  dagPath,
+  expect,
+  openWorkspace,
+  signIn,
+  test,
+} from './fixtures';
 
 // parity:test-e2e-run-actions - the start and run controls of the workspace
 // bar, the node toolbar and the run chip against the e2e stack.
@@ -32,42 +37,6 @@ import { test as base, expect, signIn } from './fixtures';
 const NODE_SUCCEEDED = 4;
 const NODE_SKIPPED = 5;
 
-type InlineDAG = { dagName: string; fileName: string; token: string };
-
-const test = base.extend<{
-  /**
-   * Writes a DAG with writeLocalDAG. The spec gets the DAG name. The file is
-   * deleted after the test.
-   */
-  inlineDAG: (
-    prefix: string,
-    spec: (dagName: string) => string
-  ) => Promise<InlineDAG>;
-}>({
-  inlineDAG: async ({ request }, use) => {
-    const stack = await loadStack();
-    const token = await loginViaAPI(
-      request,
-      stack.auth.adminUsername,
-      stack.auth.adminPassword
-    );
-    const created: string[] = [];
-    await use(async (prefix, spec) => {
-      const dagName = uniqueName(prefix);
-      const fileName = await writeLocalDAG(dagName, spec(dagName));
-      created.push(fileName);
-      await waitForDAGAvailable(request, token, fileName);
-      return { dagName, fileName, token };
-    });
-    for (const fileName of created) {
-      await request.delete(
-        `/api/v1/dags/${encodeURIComponent(fileName)}?remoteNode=local`,
-        { headers: { Authorization: `Bearer ${token}` } }
-      );
-    }
-  },
-});
-
 /** A step that waits for this file holds its run until the test writes it. */
 function releaseFile(stateDir: string, dagName: string): string {
   return path.join(stateDir, `${dagName}.release`);
@@ -75,10 +44,6 @@ function releaseFile(stateDir: string, dagName: string): string {
 
 function holdScript(release: string): string {
   return `while [ ! -f "${release}" ]; do sleep 0.2; done`;
-}
-
-function dagPath(fileName: string): string {
-  return `/dags/${encodeURIComponent(fileName)}`;
 }
 
 function runChip(page: Page): Locator {
@@ -104,18 +69,13 @@ function specDiffersDot(page: Page): Locator {
   return runChip(page).getByTestId('ww-run-stale-dot');
 }
 
-/** The one action of the shown run: Dequeue, Stop, Retry or Start. */
-function runSlot(page: Page): Locator {
-  return page.getByTestId('ww-run-start-slot');
+function runActions(page: Page): Locator {
+  return page.getByTestId('ww-run-actions');
 }
 
 /** 'Run…': the start-only DAGActions of the bar. */
 function runButton(page: Page): Locator {
   return page.getByTestId('ww-run-split').locator('[data-ww-action="start"]');
-}
-
-function canvasNode(page: Page, key: string): Locator {
-  return page.getByTestId('ww-canvas').getByTestId(`ve-canvas-node-${key}`);
 }
 
 async function openRunMenu(page: Page): Promise<Locator> {
@@ -126,18 +86,6 @@ async function openRunMenu(page: Page): Promise<Locator> {
   const menu = page.getByRole('menu');
   await expect(menu).toBeVisible();
   return menu;
-}
-
-async function openWorkspace(
-  page: Page,
-  gotoWorkspace: (page: Page, target: string) => Promise<void>,
-  target: string
-): Promise<void> {
-  await gotoWorkspace(page, target);
-  await expect(page.getByTestId('workflow-workspace')).toBeVisible({
-    timeout: 30_000,
-  });
-  await expect(canvasNode(page, 'steps[0]')).toBeVisible({ timeout: 30_000 });
 }
 
 /**
@@ -228,13 +176,8 @@ async function runIdOf(response: Response): Promise<string> {
   return body.dagRunId as string;
 }
 
-test.describe('workspace run actions', () => {
-  // The run chip and the run actions of the bar show from the md breakpoint.
-  test.skip(
-    ({ viewport }) => (viewport?.width ?? 0) < 768,
-    'desktop layout only'
-  );
-
+// The run chip and the run actions of the bar show from the md breakpoint.
+test.describe('workspace run actions', { tag: '@desktop' }, () => {
   test.beforeEach(async ({ page }) => {
     await signIn(page);
   });
@@ -244,12 +187,10 @@ test.describe('workspace run actions', () => {
     page,
     request,
     inlineDAG,
-    gotoWorkspace,
   }) => {
     test.setTimeout(150_000);
     const stack = await loadStack();
     const { dagName, fileName, token } = await inlineDAG(
-      'e2e-ws-start',
       (name) => `
 name: ${name}
 params:
@@ -259,13 +200,14 @@ steps:
     run: |
       ${holdScript(releaseFile(stack.stateDir, name))}
       echo "greeting=\${params.GREETING}"
-`
+`,
+      'e2e-ws-start'
     );
     const release = releaseFile(stack.stateDir, dagName);
     const runId = uniqueName('ws-start-run');
 
     try {
-      await openWorkspace(page, gotoWorkspace, dagPath(fileName));
+      await openWorkspace(page, dagPath(fileName));
       // A workflow that never ran: the bar has no run chip, and no run is
       // selected.
       await expect(runChip(page)).toHaveCount(0);
@@ -323,7 +265,6 @@ steps:
     test.setTimeout(180_000);
     const stack = await loadStack();
     const { dagName, fileName, token } = await inlineDAG(
-      'e2e-ws-queue',
       (name) => `
 name: ${name}
 queue: ${stack.queues.shared}
@@ -334,7 +275,8 @@ steps:
     run: |
       ${holdScript(releaseFile(stack.stateDir, name))}
       echo released
-`
+`,
+      'e2e-ws-queue'
     );
     const release = releaseFile(stack.stateDir, dagName);
     const queuedId = uniqueName('ws-queued-run');
@@ -352,10 +294,8 @@ steps:
         60_000
       );
 
-      await openWorkspace(page, gotoWorkspace, dagPath(fileName));
-      // The first run is active, so Stop has the slot of Start and Start is
-      // hidden. A script click opens its dialog, as the command palette does.
-      await runButton(page).dispatchEvent('click');
+      await openWorkspace(page, dagPath(fileName));
+      await runButton(page).click();
       const dialog = page.getByRole('dialog', { name: 'Start workflow' });
       await expect(dialog).toBeVisible();
       const enqueue = dialog.getByRole('checkbox', { name: 'Enqueue' });
@@ -382,13 +322,7 @@ steps:
       await openRun(page, gotoWorkspace, fileName, queuedId);
       await expect(chipRun(page, queuedId)).toBeAttached({ timeout: 30_000 });
       await expect(chipStatus(page, 'Queued')).toBeVisible();
-      // A queued run has Dequeue in the slot of Start, not in the cluster.
-      await expect(
-        page
-          .getByTestId('ww-run-actions')
-          .getByRole('button', { name: 'Dequeue', exact: true })
-      ).toHaveCount(0);
-      await runSlot(page)
+      await runActions(page)
         .getByRole('button', { name: 'Dequeue', exact: true })
         .click();
       const confirm = page.getByRole('dialog', {
@@ -432,160 +366,118 @@ steps:
     }
   });
 
-  // parity:run-dag-button parity:dup-13
-  test('Start starts the saved definition', async ({
+  // One file, three ways to start it: Start runs the saved file, the menu
+  // runs an unsaved draft, and Save & Run saves the draft, then starts it.
+  // The spec-differs dot of the chip tells which definition a run used.
+  // parity:run-dag-button parity:dup-13 parity:run-draft-button
+  test('starts the saved definition, an unsaved draft, and Save & Run', async ({
     page,
     request,
     inlineDAG,
-    gotoWorkspace,
   }) => {
-    test.setTimeout(120_000);
+    test.setTimeout(180_000);
     const { dagName, fileName, token } = await inlineDAG(
-      'e2e-ws-run-now',
       (name) => `
 name: ${name}
 steps:
   - name: say
     run: echo "saved definition"
-`
+`,
+      'e2e-ws-run-now'
     );
+    const description = 'Changed in the browser, then saved';
+    await openWorkspace(page, dagPath(fileName));
 
-    await openWorkspace(page, gotoWorkspace, dagPath(fileName));
-    // The DAG has no other run, so this is the spec of the new run.
-    const runSpecPath = new RegExp(
-      `/dag-runs/${encodeURIComponent(dagName)}/[^/]+/spec$`
-    );
-    const runSpec = page.waitForResponse(
-      (response) =>
-        response.request().method() === 'GET' &&
-        runSpecPath.test(new URL(response.url()).pathname)
-    );
-    await runButton(page).click();
-    const dialog = page.getByRole('dialog', { name: 'Start workflow' });
-    await expect(dialog).toBeVisible();
-    const started = waitForPost(page, `${dagPath(fileName)}/start`);
-    await startRunNow(dialog);
-    const runId = await runIdOf(await started);
+    await test.step('Start runs the saved definition', async () => {
+      // The DAG has no other run, so this is the spec of the new run.
+      const runSpecPath = new RegExp(
+        `/dag-runs/${encodeURIComponent(dagName)}/[^/]+/spec$`
+      );
+      const runSpec = page.waitForResponse(
+        (response) =>
+          response.request().method() === 'GET' &&
+          runSpecPath.test(new URL(response.url()).pathname)
+      );
+      await runButton(page).click();
+      const dialog = page.getByRole('dialog', { name: 'Start workflow' });
+      await expect(dialog).toBeVisible();
+      const started = waitForPost(page, `${dagPath(fileName)}/start`);
+      await startRunNow(dialog);
+      const runId = await runIdOf(await started);
 
-    await expectOnRun(page, fileName, runId);
-    await waitForRunStatus(request, token, dagName, runId, ['succeeded']);
-    await expect(chipRun(page, runId)).toBeAttached({ timeout: 30_000 });
-    await expect(chipStatus(page, 'Succeeded')).toBeVisible({
-      timeout: 30_000,
-    });
-    // The run used the saved file, so the chip shows no spec-differs dot.
-    // The dot needs the run spec; without it the check proves nothing.
-    expect((await runSpec).ok()).toBeTruthy();
-    await expect(specDiffersDot(page)).toHaveCount(0);
-    expect(
-      await getStepStdout(request, token, dagName, runId, 'say', {
-        retryNotFound: true,
-      })
-    ).toContain('saved definition');
-  });
-
-  // parity:run-draft-button
-  test('runs the unsaved draft after a canvas edit', async ({
-    page,
-    request,
-    inlineDAG,
-    gotoWorkspace,
-  }) => {
-    test.setTimeout(150_000);
-    const { dagName, fileName, token } = await inlineDAG(
-      'e2e-ws-draft',
-      (name) => `
-name: ${name}
-steps:
-  - name: say
-    run: echo "draft definition"
-`
-    );
-
-    await openWorkspace(page, gotoWorkspace, dagPath(fileName));
-    await canvasNode(page, 'steps[0]').dblclick();
-    await openStepForm(page);
-    const inspector = page.getByTestId('ve-inspector');
-    await expect(inspector).toBeVisible({ timeout: 30_000 });
-    const description = inspector.getByLabel('Description', { exact: true });
-    await description.fill('Changed in the browser, not saved');
-    // The field sends its draft on blur.
-    await description.blur();
-    await expect(page.locator('#save-config')).toBeEnabled({
-      timeout: 30_000,
+      await expectOnRun(page, fileName, runId);
+      await waitForRunStatus(request, token, dagName, runId, ['succeeded']);
+      await expect(chipRun(page, runId)).toBeAttached({ timeout: 30_000 });
+      await expect(chipStatus(page, 'Succeeded')).toBeVisible({
+        timeout: 30_000,
+      });
+      // The run used the saved file, so the chip shows no spec-differs dot.
+      // The dot needs the run spec; without it the check proves nothing.
+      expect((await runSpec).ok()).toBeTruthy();
+      await expect(specDiffersDot(page)).toHaveCount(0);
+      expect(
+        await getStepStdout(request, token, dagName, runId, 'say', {
+          retryNotFound: true,
+        })
+      ).toContain('saved definition');
     });
 
-    // The menu runs the draft without a save: Start runs the saved file.
-    const menu = await openRunMenu(page);
-    await expect(menu.getByRole('menuitem')).toHaveText([
-      'Save & Run',
-      'Run unsaved draft',
-    ]);
-    const started = waitForPost(page, '/api/v1/dag-runs');
-    await menu.getByRole('menuitem', { name: 'Run unsaved draft' }).click();
-    const runId = await runIdOf(await started);
+    await test.step('the menu runs the unsaved draft', async () => {
+      await canvasNode(page, 'steps[0]').dblclick();
+      await openStepForm(page);
+      const inspector = page.getByTestId('ve-inspector');
+      await expect(inspector).toBeVisible({ timeout: 30_000 });
+      const field = inspector.getByLabel('Description', { exact: true });
+      await field.fill(description);
+      // The field sends its draft on blur.
+      await field.blur();
+      await expect(page.locator('#save-config')).toBeEnabled({
+        timeout: 30_000,
+      });
 
-    await expectOnRun(page, fileName, runId);
-    await waitForRunStatus(request, token, dagName, runId, ['succeeded']);
-    await expect(chipRun(page, runId)).toBeAttached({ timeout: 30_000 });
-    await expect(specDiffersDot(page)).toBeVisible({ timeout: 30_000 });
-  });
+      // The menu runs the draft without a save: Start runs the saved file.
+      const menu = await openRunMenu(page);
+      await expect(menu.getByRole('menuitem')).toHaveText([
+        'Save & Run',
+        'Run unsaved draft',
+      ]);
+      const started = waitForPost(page, '/api/v1/dag-runs');
+      await menu.getByRole('menuitem', { name: 'Run unsaved draft' }).click();
+      const runId = await runIdOf(await started);
 
-  test('Save & Run saves the edit and starts the saved definition', async ({
-    page,
-    request,
-    inlineDAG,
-    gotoWorkspace,
-  }) => {
-    test.setTimeout(150_000);
-    const { dagName, fileName, token } = await inlineDAG(
-      'e2e-ws-save-run',
-      (name) => `
-name: ${name}
-steps:
-  - name: say
-    run: echo "saved definition"
-`
-    );
-
-    await openWorkspace(page, gotoWorkspace, dagPath(fileName));
-    await canvasNode(page, 'steps[0]').dblclick();
-    await openStepForm(page);
-    const inspector = page.getByTestId('ve-inspector');
-    await expect(inspector).toBeVisible({ timeout: 30_000 });
-    const description = inspector.getByLabel('Description', { exact: true });
-    await description.fill('Saved by Save & Run');
-    // The field sends its draft on blur.
-    await description.blur();
-    await expect(page.locator('#save-config')).toBeEnabled({
-      timeout: 30_000,
+      await expectOnRun(page, fileName, runId);
+      await waitForRunStatus(request, token, dagName, runId, ['succeeded']);
+      await expect(chipRun(page, runId)).toBeAttached({ timeout: 30_000 });
+      await expect(specDiffersDot(page)).toBeVisible({ timeout: 30_000 });
     });
 
-    // Start asks first: the saved file does not have the edit.
-    await runButton(page).click();
-    const guard = page.getByRole('dialog', { name: 'Unsaved Changes' });
-    await expect(guard).toBeVisible();
-    await guard.getByRole('button', { name: 'Save & Run' }).click();
+    await test.step('Save & Run saves the draft and starts it', async () => {
+      // Start asks first: the saved file does not have the draft.
+      await runButton(page).click();
+      const guard = page.getByRole('dialog', { name: 'Unsaved Changes' });
+      await expect(guard).toBeVisible();
+      await guard.getByRole('button', { name: 'Save & Run' }).click();
 
-    // The save has no diff review, and the Start dialog follows it.
-    const dialog = page.getByRole('dialog', { name: 'Start workflow' });
-    await expect(dialog).toBeVisible({ timeout: 30_000 });
-    await expect(page.locator('#save-config')).toBeDisabled();
-    const started = waitForPost(page, `${dagPath(fileName)}/start`);
-    await startRunNow(dialog);
-    const runId = await runIdOf(await started);
+      // The save has no diff review, and the Start dialog follows it.
+      const dialog = page.getByRole('dialog', { name: 'Start workflow' });
+      await expect(dialog).toBeVisible({ timeout: 30_000 });
+      await expect(page.locator('#save-config')).toBeDisabled();
+      const started = waitForPost(page, `${dagPath(fileName)}/start`);
+      await startRunNow(dialog);
+      const runId = await runIdOf(await started);
 
-    await expectOnRun(page, fileName, runId);
-    await waitForRunStatus(request, token, dagName, runId, ['succeeded']);
-    // The run used the file with the edit: no spec-differs dot.
-    await expect(chipRun(page, runId)).toBeAttached({ timeout: 30_000 });
-    await expect(specDiffersDot(page)).toHaveCount(0);
-    const spec = await request.get(
-      `/api/v1/dag-runs/${encodeURIComponent(dagName)}/${runId}/spec`,
-      { headers: { Authorization: `Bearer ${token}` } }
-    );
-    const body = (await spec.json()) as { spec: string };
-    expect(body.spec).toContain('Saved by Save & Run');
+      await expectOnRun(page, fileName, runId);
+      await waitForRunStatus(request, token, dagName, runId, ['succeeded']);
+      // The run used the file with the draft: no spec-differs dot.
+      await expect(chipRun(page, runId)).toBeAttached({ timeout: 30_000 });
+      await expect(specDiffersDot(page)).toHaveCount(0);
+      const spec = await request.get(
+        `/api/v1/dag-runs/${encodeURIComponent(dagName)}/${runId}/spec`,
+        { headers: { Authorization: `Bearer ${token}` } }
+      );
+      const body = (await spec.json()) as { spec: string };
+      expect(body.spec).toContain(description);
+    });
   });
 
   // parity:actions-stop
@@ -597,13 +489,13 @@ steps:
   }) => {
     test.setTimeout(120_000);
     const { dagName, fileName, token } = await inlineDAG(
-      'e2e-ws-stop',
       (name) => `
 name: ${name}
 steps:
   - name: hold
     run: sleep 120
-`
+`,
+      'e2e-ws-stop'
     );
     const runId = await startDAG(request, token, fileName);
     await waitForRunStatus(
@@ -619,14 +511,7 @@ steps:
     await openRun(page, gotoWorkspace, fileName);
     await expect(chipRun(page, runId)).toBeAttached({ timeout: 30_000 });
     await expect(chipStatus(page, 'Running')).toBeVisible();
-    // While the run is active, Stop is in the slot of Start. Start stays
-    // mounted but hidden, and Retry is for a failed run only.
-    await expect(runButton(page)).toBeHidden();
-    await expect(
-      page.getByRole('button', { name: 'Retry', exact: true })
-    ).toHaveCount(0);
-    await page
-      .getByTestId('ww-run-start-slot')
+    await runActions(page)
       .getByRole('button', { name: 'Stop', exact: true })
       .click();
     const confirm = page.getByRole('dialog', { name: 'Stop this run?' });
@@ -658,7 +543,6 @@ steps:
     const stack = await loadStack();
     const flagDir = path.join(stack.stateDir, 'retry-flags');
     const { dagName, fileName, token } = await inlineDAG(
-      'e2e-ws-retry',
       (name) => `
 name: ${name}
 steps:
@@ -672,7 +556,8 @@ steps:
       touch "${path.join(flagDir, `${name}.flag`)}"
       echo "retry failed"
       exit 1
-`
+`,
+      'e2e-ws-retry'
     );
     const runId = await startDAG(request, token, fileName);
     await waitForRunStatus(
@@ -688,10 +573,7 @@ steps:
     await openRun(page, gotoWorkspace, fileName);
     await expect(chipRun(page, runId)).toBeAttached({ timeout: 30_000 });
     await expect(chipStatus(page, 'Failed')).toBeVisible();
-    // Retry replaces Start in its slot, for a failed run only.
-    await expect(runButton(page)).toBeHidden();
-    await page
-      .getByTestId('ww-run-start-slot')
+    await runActions(page)
       .getByRole('button', { name: 'Retry', exact: true })
       .click();
     const confirm = page.getByRole('dialog', { name: 'Retry this run?' });
@@ -722,7 +604,7 @@ steps:
   });
 
   // parity:retry-modal-reschedule
-  test('Reschedule of a failed run makes a new run', async ({
+  test('Reschedule of a finished run makes a new run', async ({
     page,
     request,
     inlineDAG,
@@ -730,24 +612,21 @@ steps:
   }) => {
     test.setTimeout(120_000);
     const { dagName, fileName, token } = await inlineDAG(
-      'e2e-ws-reschedule',
       (name) => `
 name: ${name}
 steps:
   - name: say
-    run: |
-      echo "reschedule complete"
-      exit 1
-`
+    run: echo "reschedule complete"
+`,
+      'e2e-ws-reschedule'
     );
-    // Retry is offered for a failed run only, so the run fails.
     const firstId = await startDAG(request, token, fileName);
     await waitForRunStatus(
       request,
       token,
       dagName,
       firstId,
-      ['failed'],
+      ['succeeded'],
       'local',
       30_000
     );
@@ -755,8 +634,7 @@ steps:
     const newRunId = uniqueName('ws-rescheduled-run');
     await openRun(page, gotoWorkspace, fileName);
     await expect(chipRun(page, firstId)).toBeAttached({ timeout: 30_000 });
-    await page
-      .getByTestId('ww-run-start-slot')
+    await runActions(page)
       .getByRole('button', { name: 'Retry', exact: true })
       .click();
     await expect(
@@ -785,13 +663,13 @@ steps:
       token,
       dagName,
       newRunId,
-      ['failed'],
+      ['succeeded'],
       'local',
       30_000
     );
     await expect(chipRun(page, newRunId)).toBeAttached({ timeout: 30_000 });
     // The first run is unchanged.
-    await waitForRunStatus(request, token, dagName, firstId, ['failed']);
+    await waitForRunStatus(request, token, dagName, firstId, ['succeeded']);
   });
 
   // parity:canvas-node-toolbar
@@ -799,11 +677,9 @@ steps:
     page,
     request,
     inlineDAG,
-    gotoWorkspace,
   }) => {
     test.setTimeout(120_000);
     const { dagName, fileName, token } = await inlineDAG(
-      'e2e-ws-run-step',
       (name) => `
 name: ${name}
 steps:
@@ -811,10 +687,11 @@ steps:
     run: echo "first step"
   - name: second
     run: echo "second step"
-`
+`,
+      'e2e-ws-run-step'
     );
 
-    await openWorkspace(page, gotoWorkspace, dagPath(fileName));
+    await openWorkspace(page, dagPath(fileName));
     const node = canvasNode(page, 'steps[1]');
     // The toolbar shows while the pointer is over the node.
     await node.hover();
@@ -853,11 +730,9 @@ steps:
     page,
     request,
     inlineDAG,
-    gotoWorkspace,
   }) => {
     test.setTimeout(120_000);
     const { dagName, fileName, token } = await inlineDAG(
-      'e2e-ws-run-chain',
       (name) => `
 name: ${name}
 steps:
@@ -869,10 +744,11 @@ steps:
   - name: third
     depends: [second]
     run: echo "third step"
-`
+`,
+      'e2e-ws-run-chain'
     );
 
-    await openWorkspace(page, gotoWorkspace, dagPath(fileName));
+    await openWorkspace(page, dagPath(fileName));
     const node = canvasNode(page, 'steps[2]');
     await node.hover();
     await node.getByRole('button', { name: 'Run step', exact: true }).click();
@@ -917,11 +793,9 @@ steps:
     page,
     request,
     inlineDAG,
-    gotoWorkspace,
   }) => {
     test.setTimeout(150_000);
     const { dagName, fileName, token } = await inlineDAG(
-      'e2e-ws-run-view',
       (name) => `
 name: ${name}
 steps:
@@ -936,10 +810,11 @@ steps:
     depends: [second]
     run: echo "value-three"
     output: THREE
-`
+`,
+      'e2e-ws-run-view'
     );
 
-    await openWorkspace(page, gotoWorkspace, dagPath(fileName));
+    await openWorkspace(page, dagPath(fileName));
     await canvasNode(page, 'steps[2]').dblclick();
     const ndv = page.getByTestId('ndv');
     await expect(ndv).toBeVisible({ timeout: 30_000 });
@@ -1002,11 +877,9 @@ steps:
     page,
     request,
     inlineDAG,
-    gotoWorkspace,
   }) => {
     test.setTimeout(150_000);
     const { dagName, fileName, token } = await inlineDAG(
-      'e2e-ws-run-reads',
       (name) => `
 name: ${name}
 steps:
@@ -1018,10 +891,11 @@ steps:
     name: second
     depends: [first]
     run: echo "got \${ONE}"
-`
+`,
+      'e2e-ws-run-reads'
     );
 
-    await openWorkspace(page, gotoWorkspace, dagPath(fileName));
+    await openWorkspace(page, dagPath(fileName));
     await canvasNode(page, 'steps[1]').dblclick();
     const ndv = page.getByTestId('ndv');
     await expect(ndv).toBeVisible({ timeout: 30_000 });
@@ -1061,10 +935,11 @@ steps:
     });
     expect(first.body.steps).toEqual(['first', 'second']);
     expect(first.body.outputsFromRunId).toBeUndefined();
+    // The run has ended: the column shows it within seconds, or not at all.
     await expect(input.getByTestId('upstream-state-first')).toHaveAttribute(
       'data-state',
       'success',
-      { timeout: 60_000 }
+      { timeout: 15_000 }
     );
     await expect(input).toContainText('value-one');
     expect(new URL(page.url()).pathname).toBe(dagPath(fileName));
@@ -1097,11 +972,9 @@ steps:
     page,
     request,
     inlineDAG,
-    gotoWorkspace,
   }) => {
     test.setTimeout(180_000);
     const { dagName, fileName, token } = await inlineDAG(
-      'e2e-ws-reuse',
       (name) => `
 name: ${name}
 steps:
@@ -1118,7 +991,8 @@ steps:
     name: use
     depends: [middle]
     run: echo "use-$(date +%s%N) from \${MIDDLE}"
-`
+`,
+      'e2e-ws-reuse'
     );
     const runA = await startDAG(request, token, fileName);
     await waitForRunStatus(request, token, dagName, runA, ['succeeded']);
@@ -1131,7 +1005,7 @@ steps:
     );
     expect(middleA).toContain('middle-');
 
-    await openWorkspace(page, gotoWorkspace, dagPath(fileName));
+    await openWorkspace(page, dagPath(fileName));
     const ndv = page.getByTestId('ndv');
 
     // Edit the second step: a description in the form is a change that the
@@ -1309,8 +1183,8 @@ steps:
     run: echo "use \${MIDDLE} and \${SLOW}"
 `;
     const { dagName, fileName, token } = await inlineDAG(
-      'e2e-ws-cache',
-      spec('slow')
+      spec('slow'),
+      'e2e-ws-cache'
     );
     // Run A has the first definition. The first step is then changed and
     // saved: run B has the new definition, and run A is stale for it.
@@ -1339,7 +1213,7 @@ steps:
 
     // Reading the INPUT column of the last step fills the cache from the
     // source that the column shows. Each entry names its run.
-    await openWorkspace(page, gotoWorkspace, dagPath(fileName));
+    await openWorkspace(page, dagPath(fileName));
     const ndv = page.getByTestId('ndv');
     const input = ndv.getByRole('region', { name: 'Input', exact: true });
     await canvasNode(page, 'steps[2]').dblclick();
@@ -1525,7 +1399,7 @@ steps:
       { headers: { Authorization: `Bearer ${token}` } }
     );
     expect(deleted.status()).toBe(204);
-    await openWorkspace(page, gotoWorkspace, dagPath(fileName));
+    await openWorkspace(page, dagPath(fileName));
     await canvasNode(page, 'steps[2]').dblclick();
     await expect(ndv).toBeVisible({ timeout: 30_000 });
     await ndv.getByRole('button', { name: 'Run step' }).click();
@@ -1568,7 +1442,6 @@ steps:
   }) => {
     test.setTimeout(240_000);
     const { dagName, fileName, token } = await inlineDAG(
-      'e2e-ws-outline',
       (name) => `
 name: ${name}
 params:
@@ -1597,7 +1470,8 @@ steps:
     name: after
     depends: [third]
     run: echo after
-`
+`,
+      'e2e-ws-outline'
     );
     // Run A: the second step fails. The first and the side step succeed; the
     // third and the last step never start.

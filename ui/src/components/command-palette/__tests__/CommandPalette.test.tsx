@@ -12,6 +12,7 @@ import { useQuery } from '@/hooks/api';
 import { I18nProvider } from '@/i18n/I18nProvider';
 import { WorkspaceKind } from '@/lib/workspace';
 import { CommandPaletteProvider } from '../CommandPaletteProvider';
+import { loadLazy } from '@/test/loadLazy';
 
 vi.mock('@/hooks/api', () => ({ useQuery: vi.fn() }));
 
@@ -64,7 +65,8 @@ function renderPalette() {
 
 async function openPalette() {
   fireEvent.keyDown(window, { key: 'k', ctrlKey: true });
-  return screen.findByRole('combobox', { name: 'Command palette' });
+  await loadLazy(() => import('../CommandPaletteDialog'));
+  return screen.getByRole('combobox', { name: 'Command palette' });
 }
 
 beforeEach(() => {

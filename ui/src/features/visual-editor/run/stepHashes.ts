@@ -1,7 +1,7 @@
 // Copyright (C) 2026 Yota Hamada
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-import type { ApiDAGDetails } from '../contracts';
+import type { ApiDAGDetails, DagType } from '../contracts';
 import { parseDagDocLenient, resolveStepNames } from '../doc';
 import { canonical, headOf } from './runSpecDiff';
 
@@ -66,6 +66,7 @@ const RECENT_SIZE = 8;
 const recent: {
   text: string;
   details: ApiDAGDetails | undefined;
+  inheritedType: DagType | undefined;
   hashes: ReadonlyMap<string, string>;
 }[] = [];
 
@@ -79,28 +80,34 @@ const recent: {
  * a parallel group). A change of a step, or of a step upstream of it, gives it
  * another hash. A step that has no name stays out of the result. A text that
  * cannot be read gives an empty map, so nothing counts as fresh. Calls with
- * the same text and details share one result.
+ * the same arguments share one result. `inheritedType` is the type of a DAG
+ * whose text has no `type` key: the type of the base config.
  */
 export function stepHashes(
   text: string,
-  details?: ApiDAGDetails
+  details?: ApiDAGDetails,
+  inheritedType?: DagType
 ): ReadonlyMap<string, string> {
   const known = recent.find(
-    (entry) => entry.text === text && entry.details === details
+    (entry) =>
+      entry.text === text &&
+      entry.details === details &&
+      entry.inheritedType === inheritedType
   );
   if (known) return known.hashes;
-  const hashes = computeStepHashes(text, details);
-  recent.unshift({ text, details, hashes });
+  const hashes = computeStepHashes(text, details, inheritedType);
+  recent.unshift({ text, details, inheritedType, hashes });
   if (recent.length > RECENT_SIZE) recent.pop();
   return hashes;
 }
 
 function computeStepHashes(
   text: string,
-  details: ApiDAGDetails | undefined
+  details: ApiDAGDetails | undefined,
+  inheritedType: DagType | undefined
 ): Map<string, string> {
   const out = new Map<string, string>();
-  const model = parseDagDocLenient(text);
+  const model = parseDagDocLenient(text, inheritedType);
   if (!model.ok) return out;
   const head = headOf(model);
   if (head === null) return out;

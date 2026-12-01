@@ -111,6 +111,7 @@ func requireBadRequest(t *testing.T, err error) {
 }
 
 func TestSamplesNotContinuous(t *testing.T) {
+	t.Parallel()
 	limited := continuousNode("limited")
 	limited.Step.RepeatPolicy.Limit = 5
 	plain := &ir.Node{Step: ir.Step{Name: "plain"}}
@@ -144,6 +145,7 @@ func TestSamplesNotContinuous(t *testing.T) {
 }
 
 func TestSamplesDefaults(t *testing.T) {
+	t.Parallel()
 	fake := &fakeSamplesReader{}
 	a, attemptDir := newSamplesAPI(t, fake, nil, continuousNode("beat"))
 
@@ -161,6 +163,7 @@ func TestSamplesDefaults(t *testing.T) {
 }
 
 func TestSamplesParams(t *testing.T) {
+	t.Parallel()
 	from := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	to := from.Add(48 * time.Hour)
 	points := 2000
@@ -177,6 +180,7 @@ func TestSamplesParams(t *testing.T) {
 }
 
 func TestSamplesBadParams(t *testing.T) {
+	t.Parallel()
 	a, _ := newSamplesAPI(t, &fakeSamplesReader{}, nil, continuousNode("beat"))
 	from := time.Date(2026, 1, 2, 0, 0, 0, 0, time.UTC)
 	to := from.Add(-time.Hour)
@@ -200,6 +204,7 @@ func TestSamplesBadParams(t *testing.T) {
 }
 
 func TestSamplesMapping(t *testing.T) {
+	t.Parallel()
 	t0 := time.Date(2026, 3, 1, 12, 0, 0, 0, time.FixedZone("x", 3600))
 	fake := &fakeSamplesReader{series: samples.Series{
 		Tier: samples.TierHour,
@@ -230,6 +235,7 @@ func TestSamplesMapping(t *testing.T) {
 }
 
 func TestSamplesEmptyStore(t *testing.T) {
+	t.Parallel()
 	a, _ := newSamplesAPI(t, &fakeSamplesReader{}, nil, continuousNode("beat"))
 
 	got, ok := getSamples(t, a, "beat", openapiv1.GetDAGRunStepSamplesParams{}).(openapiv1.GetDAGRunStepSamples200JSONResponse)
@@ -260,6 +266,7 @@ func TestSamplesEmptyStore(t *testing.T) {
 }
 
 func TestEvents(t *testing.T) {
+	t.Parallel()
 	t0 := time.Date(2026, 3, 1, 12, 0, 0, 0, time.UTC)
 	fake := &fakeSamplesReader{page: samples.EventPage{
 		NextCursor: "c2",
@@ -314,6 +321,7 @@ func TestEvents(t *testing.T) {
 }
 
 func TestEventsDefaultsAndBadParams(t *testing.T) {
+	t.Parallel()
 	fake := &fakeSamplesReader{}
 	a, _ := newSamplesAPI(t, fake, nil, continuousNode("beat"))
 	ctx := t.Context()
@@ -343,6 +351,7 @@ func TestEventsDefaultsAndBadParams(t *testing.T) {
 }
 
 func TestAvailability(t *testing.T) {
+	t.Parallel()
 	last := time.Date(2026, 3, 1, 12, 0, 0, 0, time.FixedZone("x", 3600))
 	fake := &fakeSamplesReader{availability: samples.Availability{
 		// The reader may list the windows in any order, and omit some.
@@ -388,6 +397,7 @@ func TestAvailability(t *testing.T) {
 // The handlers follow the visibility rule of the other step handlers: a user
 // with no access to the workspace of the run gets 404.
 func TestSamplesWorkspaceVisibility(t *testing.T) {
+	t.Parallel()
 	a, _ := newSamplesAPI(t, &fakeSamplesReader{}, []string{"workspace=ops"}, continuousNode("beat"))
 	a.authService = struct{ AuthService }{}
 	user := func(workspace string) *auth.User {
@@ -412,6 +422,7 @@ func TestSamplesWorkspaceVisibility(t *testing.T) {
 }
 
 func TestSamplesStoreDir(t *testing.T) {
+	t.Parallel()
 	fake := &fakeSamplesReader{}
 	a, attemptDir := newSamplesAPI(t, fake, nil, continuousNode("my beat"))
 	getSamples(t, a, "my beat", openapiv1.GetDAGRunStepSamplesParams{})

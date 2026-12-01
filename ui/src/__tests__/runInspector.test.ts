@@ -116,6 +116,16 @@ function openInspector(
       Array.from(document.querySelectorAll('#steps .step-name')).map(
         (step) => step.textContent
       ),
+    /** The step counts by status in the run's header. */
+    tallies: () =>
+      Array.from(document.querySelectorAll('#step-tallies .tally')).map(
+        (tally) => tally.textContent
+      ),
+    /** The control that shows every step, or null when it is hidden. */
+    toggle: () => {
+      const toggle = document.getElementById('steps-toggle');
+      return toggle?.classList.contains('hidden') ? null : toggle?.textContent;
+    },
     status: () => document.getElementById('run-status')?.textContent,
     log: () => document.getElementById('log-output')?.textContent,
     message: () => document.getElementById('message')?.textContent,
@@ -151,6 +161,39 @@ function normalizedRun(statusLabel: string) {
     ],
   };
 }
+
+// A run of 13 steps, which is long enough to show as a summary. Each status
+// pair overrides the status of the step it names; the rest succeeded.
+function longRun(statusLabel: string, statuses: Record<string, string> = {}) {
+  const names = [
+    'checkout',
+    'install',
+    'lint',
+    'test',
+    'build',
+    'package',
+    'scan',
+    'sign',
+    'push',
+    'migrate',
+    'deploy',
+    'verify',
+    'notify',
+  ];
+  return {
+    name: 'release',
+    dagRunId: 'r2',
+    uri: longRunURI,
+    logsUri: `${longRunURI}/logs`,
+    statusLabel,
+    steps: names.map((name) => ({
+      name,
+      statusLabel: statuses[name] ?? 'succeeded',
+    })),
+  };
+}
+
+const longRunURI = 'dagu://runs/release/r2';
 
 // What Dagu Cloud's tools answer: the server's own result inside.
 function fromCloud(result: object) {
@@ -471,5 +514,197 @@ describe('run inspector', () => {
       expect(inspector.message()).toBe('The read did not return data.')
     );
     expect(inspector.steps()).toEqual(['extract', 'load']);
+  });
+
+  it('lists a short run with its step counts', async () => {
+    const inspector = openInspector({ serverTools: {} });
+    await waitForInit(inspector);
+    inspector.notify('ui/notifications/tool-result', {
+      structuredContent: {
+        target: 'run',
+        uri: runURI,
+        data: normalizedRun('failed'),
+      },
+    });
+
+    await vi.waitFor(() =>
+      expect(inspector.steps()).toEqual(['extract', 'load'])
+    );
+    expect(inspector.tallies()).toEqual(['1 succeeded', '1 failed']);
+    expect(inspector.toggle()).toBeNull();
+  });
+
+  it('shows a long run that succeeded as its step counts', async () => {
+    const inspector = openInspector({ serverTools: {} });
+    await waitForInit(inspector);
+    inspector.notify('ui/notifications/tool-result', {
+      structuredContent: {
+        target: 'run',
+        uri: longRunURI,
+        data: longRun('succeeded'),
+      },
+    });
+
+    await vi.waitFor(() =>
+      expect(inspector.tallies()).toEqual(['13 succeeded'])
+    );
+    expect(inspector.steps()).toEqual([]);
+    expect(inspector.toggle()).toBe('Show all 13 steps');
+
+    inspector.click('steps-toggle');
+    expect(inspector.steps()).toHaveLength(13);
+    expect(inspector.toggle()).toBe('Show fewer steps');
+    inspector.click('steps-toggle');
+    expect(inspector.steps()).toEqual([]);
+  });
+
+  // A long run lists the steps that need a person, in run order, and keeps
+  // their logs a click away.
+  it('lists the steps of a long run that need attention', async () => {
+    const inspector = openInspector({ serverTools: {} }, (_method, params) => {
+      const args = params?.arguments as Record<string, unknown>;
+      if (args?.target !== 'step_log') throw new Error('unexpected call');
+      return {
+        structuredContent: {
+          target: 'step_log',
+          stepName: 'test',
+          data: { stderrContent: '3 tests failed' },
+        },
+      };
+    });
+    await waitForInit(inspector);
+    inspector.notify('ui/notifications/tool-result', {
+      structuredContent: {
+        target: 'run',
+        uri: longRunURI,
+        data: longRun('running', {
+          test: 'failed',
+          scan: 'skipped',
+          migrate: 'waiting',
+          deploy: 'running',
+        }),
+      },
+    });
+
+    await vi.waitFor(() =>
+      expect(inspector.steps()).toEqual(['test', 'migrate', 'deploy'])
+    );
+    expect(inspector.tallies()).toEqual([
+      '9 succeeded',
+      '1 failed',
+      '1 running',
+      '1 waiting',
+      '1 skipped',
+    ]);
+    expect(inspector.toggle()).toBe('Show all 13 steps');
+
+    inspector.clickStepLog('test');
+    await vi.waitFor(() => expect(inspector.log()).toBe('3 tests failed'));
+    expect(inspector.calls().map((call) => call.params)).toEqual([
+      {
+        name: 'dagu_read',
+        arguments: {
+          target: 'step_log',
+          name: 'release',
+          dagRunId: 'r2',
+          stepName: 'test',
+        },
+      },
+    ]);
+  });
+
+  // A refresh shows the run's new state and keeps the list as the user left
+  // it; another run starts as a summary.
+  it('keeps the list expanded on refresh', async () => {
+    let deploy = 'running';
+    const inspector = openInspector({ serverTools: {} }, () => ({
+      structuredContent: {
+        target: 'run',
+        uri: longRunURI,
+        data: longRun(deploy === 'running' ? 'running' : 'succeeded', {
+          deploy,
+        }),
+      },
+    }));
+    await waitForInit(inspector);
+    inspector.notify('ui/notifications/tool-result', {
+      structuredContent: {
+        target: 'run',
+        uri: longRunURI,
+        data: longRun('running', { deploy }),
+      },
+    });
+    await vi.waitFor(() => expect(inspector.steps()).toEqual(['deploy']));
+
+    inspector.click('steps-toggle');
+    expect(inspector.steps()).toHaveLength(13);
+    deploy = 'succeeded';
+    inspector.click('refresh');
+    await vi.waitFor(() =>
+      expect(inspector.tallies()).toEqual(['13 succeeded'])
+    );
+    expect(inspector.steps()).toHaveLength(13);
+    expect(inspector.toggle()).toBe('Show fewer steps');
+
+    inspector.notify('ui/notifications/tool-result', {
+      structuredContent: {
+        target: 'run',
+        uri: 'dagu://runs/release/r3',
+        data: { ...longRun('succeeded'), dagRunId: 'r3' },
+      },
+    });
+    await vi.waitFor(() => expect(inspector.steps()).toEqual([]));
+    expect(inspector.toggle()).toBe('Show all 13 steps');
+
+    // Coming back to the first run starts it as a summary again.
+    inspector.notify('ui/notifications/tool-result', {
+      structuredContent: {
+        target: 'run',
+        uri: longRunURI,
+        data: longRun('succeeded'),
+      },
+    });
+    await vi.waitFor(() => expect(inspector.title()).toBe('release'));
+    expect(inspector.steps()).toEqual([]);
+    expect(inspector.toggle()).toBe('Show all 13 steps');
+  });
+
+  // Runs on two servers can share a DAG name and run ID.
+  it("starts another server's run of the same ID as a summary", async () => {
+    const inspector = openInspector({ serverTools: {}, serverResources: {} });
+    await waitForInit(inspector);
+    inspector.notify('ui/notifications/tool-input', {
+      arguments: {
+        target: 'run',
+        server: 'prod',
+        name: 'release',
+        dagRunId: 'r2',
+      },
+    });
+    inspector.notify('ui/notifications/tool-result', {
+      structuredContent: fromCloud({
+        target: 'run',
+        uri: longRunURI,
+        data: longRun('succeeded'),
+      }),
+    });
+    await vi.waitFor(() =>
+      expect(inspector.toggle()).toBe('Show all 13 steps')
+    );
+    inspector.click('steps-toggle');
+    expect(inspector.steps()).toHaveLength(13);
+
+    inspector.notify('ui/notifications/tool-input', {
+      arguments: { target: 'run', name: 'release', dagRunId: 'r2' },
+    });
+    inspector.notify('ui/notifications/tool-result', {
+      structuredContent: {
+        target: 'run',
+        uri: longRunURI,
+        data: longRun('succeeded'),
+      },
+    });
+    await vi.waitFor(() => expect(inspector.steps()).toEqual([]));
+    expect(inspector.toggle()).toBe('Show all 13 steps');
   });
 });

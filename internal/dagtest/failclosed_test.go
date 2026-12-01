@@ -36,12 +36,12 @@ func TestCheckFailClosed(t *testing.T) {
 			name: "UnhandledActions",
 			dag:  "actions.yaml",
 			want: []string{
-				"step build: command has side effects; mock it or list it under real",
-				"step deploy: action ssh.run has side effects; mock it or list it under real",
-				"step notify: action http.request has side effects; mock it or list it under real",
-				"step announce: action mail.send has side effects; mock it or list it under real",
-				"step summarize: action chat.completion has side effects; mock it or list it under real",
-				"handler_on.failure: action mail.send has side effects; mock it or list it under real",
+				"step build: Step \"build\" runs a command but has no mock.",
+				"step deploy: Step \"deploy\" runs ssh.run but has no mock.",
+				"step notify: Step \"notify\" runs http.request but has no mock.",
+				"step announce: Step \"announce\" runs mail.send but has no mock.",
+				"step summarize: Step \"summarize\" runs chat.completion but has no mock.",
+				"handler_on.failure: Step \"handler_on.failure\" runs mail.send but has no mock.",
 			},
 		},
 		{
@@ -88,11 +88,11 @@ func TestCheckFailClosed(t *testing.T) {
 				Mocks: map[string]dagtest.MockFields{"poll": {}, "watch": {}},
 			},
 			want: []string{
-				"param build_date: eval runs a command; give it a value under params",
-				"precondition: command check or substituting eval runs a command; set precondition in the case",
-				"step gate: precondition runs a command; set precondition in its mock or list it under real",
-				"step compare: precondition runs a command; set precondition in its mock or list it under real",
-				"step poll: repeat condition runs a command; set condition in every result of its mock or list it under real",
+				"param build_date: Param \"build_date\" is computed by a command.",
+				"precondition: The DAG has a precondition that runs a command.",
+				"step gate: Step \"gate\" has a precondition that runs a command.",
+				"step compare: Step \"compare\" has a precondition that runs a command.",
+				"step poll: Step \"poll\" repeats on a condition that runs a command.",
 			},
 		},
 		{
@@ -126,7 +126,7 @@ func TestCheckFailClosed(t *testing.T) {
 				Params:       []string{"build_date"},
 			},
 			want: []string{
-				"step poll: repeat condition runs a command; set condition in every result of its mock or list it under real",
+				"step poll: Step \"poll\" repeats on a condition that runs a command.",
 			},
 		},
 		{
@@ -144,8 +144,8 @@ func TestCheckFailClosed(t *testing.T) {
 			name: "EvalsWithoutSubstitution",
 			dag:  "evals.yaml",
 			want: []string{
-				"param stamp: eval runs a command; give it a value under params",
-				"step weekday: precondition runs a command; set precondition in its mock or list it under real",
+				"param stamp: Param \"stamp\" is computed by a command.",
+				"step weekday: Step \"weekday\" has a precondition that runs a command.",
 			},
 		},
 		{
@@ -160,16 +160,16 @@ func TestCheckFailClosed(t *testing.T) {
 			name: "DAGLevelEvalWithSubstitution",
 			dag:  "dag_eval.yaml",
 			want: []string{
-				"precondition: command check or substituting eval runs a command; set precondition in the case",
+				"precondition: The DAG has a precondition that runs a command.",
 			},
 		},
 		{
 			name: "UnhandledOutputFiles",
 			dag:  "outputs.yaml",
 			want: []string{
-				"step report: object-form output reads a file; mock it or list it under real",
-				"step build: command has side effects; mock it or list it under real",
-				"step build: object-form output reads a file; mock it or list it under real",
+				"step report: Step \"report\" reads its outputs from a file but has no mock.",
+				"step build: Step \"build\" runs a command but has no mock.",
+				"step build: Step \"build\" reads its outputs from a file but has no mock.",
 			},
 		},
 		{
@@ -184,7 +184,7 @@ func TestCheckFailClosed(t *testing.T) {
 				},
 			},
 			want: []string{
-				"step report: object-form output reads a file; mock it or list it under real",
+				"step report: Step \"report\" reads its outputs from a file but has no mock.",
 			},
 		},
 		{
@@ -203,10 +203,10 @@ func TestCheckFailClosed(t *testing.T) {
 			name: "UnmockedForeachBody",
 			dag:  "foreach.yaml",
 			want: []string{
-				"step upload_all, body step check: precondition runs a command; mock the whole foreach step",
-				"step upload_all, body step upload: action s3.upload has side effects; mock the whole foreach step",
-				"step upload_all: approval waits for required values; set review in its mock",
-				"step poll_all: repeat policy has no limit; mock it with a result or list it under real",
+				"step upload_all, body step check: Body step \"check\" of step \"upload_all\" has a precondition that runs a command, so step \"upload_all\" needs a mock.",
+				"step upload_all, body step upload: Body step \"upload\" of step \"upload_all\" runs s3.upload, so step \"upload_all\" needs a mock.",
+				"step upload_all: Step \"upload_all\" waits for values the test does not give.",
+				"step poll_all: Step \"poll_all\" repeats without a limit but has no mock.",
 			},
 		},
 		{
@@ -220,8 +220,8 @@ func TestCheckFailClosed(t *testing.T) {
 				Real: []string{"upload_all"},
 			},
 			want: []string{
-				"step upload_all, body step check: precondition runs a command; mock the whole foreach step",
-				"step upload_all, body step upload: action s3.upload has side effects; mock the whole foreach step",
+				"step upload_all, body step check: Body step \"check\" of step \"upload_all\" has a precondition that runs a command, so step \"upload_all\" needs a mock.",
+				"step upload_all, body step upload: Body step \"upload\" of step \"upload_all\" runs s3.upload, so step \"upload_all\" needs a mock.",
 			},
 		},
 		{
@@ -246,7 +246,7 @@ func TestCheckFailClosed(t *testing.T) {
 				},
 			},
 			want: []string{
-				"step poll_all: repeat policy has no limit; mock it with a result or list it under real",
+				"step poll_all: Step \"poll_all\" repeats without a limit but has no mock.",
 			},
 		},
 		{
@@ -255,9 +255,9 @@ func TestCheckFailClosed(t *testing.T) {
 			name: "UnhandledWaits",
 			dag:  "waits.yaml",
 			want: []string{
-				"step sign_off: human.task waits for required values; set review in its mock",
-				"step release: command has side effects; mock it or list it under real",
-				"step release: approval waits for required values; set review in its mock",
+				"step sign_off: Step \"sign_off\" waits for values the test does not give.",
+				"step release: Step \"release\" runs a command but has no mock.",
+				"step release: Step \"release\" waits for values the test does not give.",
 			},
 		},
 		{
@@ -268,7 +268,7 @@ func TestCheckFailClosed(t *testing.T) {
 				Real:  []string{"sign_off", "release"},
 			},
 			want: []string{
-				"step release: approval waits for required values; set review in its mock",
+				"step release: Step \"release\" waits for values the test does not give.",
 			},
 		},
 		{
@@ -288,8 +288,8 @@ func TestCheckFailClosed(t *testing.T) {
 			name: "UnmockedContinuousStep",
 			dag:  "continuous.yaml",
 			want: []string{
-				"step heartbeat: repeat policy has no limit; mock it with a result or list it under real",
-				"step probe: command has side effects; mock it or list it under real",
+				"step heartbeat: Step \"heartbeat\" repeats without a limit but has no mock.",
+				"step probe: Step \"probe\" runs a command but has no mock.",
 			},
 		},
 		{
@@ -301,7 +301,7 @@ func TestCheckFailClosed(t *testing.T) {
 				Mocks: map[string]dagtest.MockFields{"heartbeat": {}, "probe": {}},
 			},
 			want: []string{
-				"step heartbeat: repeat policy has no limit; mock it with a result or list it under real",
+				"step heartbeat: Step \"heartbeat\" repeats without a limit but has no mock.",
 			},
 		},
 		{
@@ -320,7 +320,7 @@ func TestCheckFailClosed(t *testing.T) {
 				Mocks: map[string]dagtest.MockFields{"handler_on.failure": {}},
 			},
 			want: []string{
-				"step handler_on.failure: command has side effects; mock it or list it under real",
+				"step handler_on.failure: Step \"handler_on.failure\" runs a command but has no mock.",
 			},
 		},
 		{
@@ -333,9 +333,9 @@ func TestCheckFailClosed(t *testing.T) {
 				Secrets: []string{"DB_PASSWORD"},
 			},
 			want: []string{
-				"secret API_TOKEN: a real step may read it; give it a value under secrets",
-				"secret ssh/deploy-key: a real step may read this SSH credential; give it a value under secrets",
-				"secret ssh/password: a real step may read this SSH credential; give it a value under secrets",
+				"secret API_TOKEN: Secret \"API_TOKEN\" needs a test value because a step runs for real.",
+				"secret ssh/deploy-key: SSH credential \"ssh/deploy-key\" needs a test value because a step runs for real.",
+				"secret ssh/password: SSH credential \"ssh/password\" needs a test value because a step runs for real.",
 			},
 		},
 		{
@@ -350,7 +350,7 @@ func TestCheckFailClosed(t *testing.T) {
 			dag:  "base_handler/dag.yaml",
 			base: "base_handler/base.yaml",
 			want: []string{
-				"handler_on.failure: action mail.send has side effects; mock it or list it under real",
+				"handler_on.failure: Step \"handler_on.failure\" runs mail.send but has no mock.",
 			},
 		},
 		{
@@ -385,9 +385,9 @@ func TestCheckFailClosed(t *testing.T) {
 				Params:       []string{"build_date"},
 			},
 			want: []string{
-				"step gate: precondition runs a command; set precondition in its mock or list it under real",
-				"step compare: precondition runs a command; set precondition in its mock or list it under real",
-				"step poll: repeat condition runs a command; set condition in every result of its mock or list it under real",
+				"step gate: Step \"gate\" has a precondition that runs a command.",
+				"step compare: Step \"compare\" has a precondition that runs a command.",
+				"step poll: Step \"poll\" repeats on a condition that runs a command.",
 			},
 		},
 		{
@@ -403,9 +403,9 @@ func TestCheckFailClosed(t *testing.T) {
 				},
 			},
 			want: []string{
-				"param build_date: eval runs a command; give it a value under params",
-				"precondition: command check or substituting eval runs a command; set precondition in the case",
-				"step gate: precondition runs a command; set precondition in its mock or list it under real",
+				"param build_date: Param \"build_date\" is computed by a command.",
+				"precondition: The DAG has a precondition that runs a command.",
+				"step gate: Step \"gate\" has a precondition that runs a command.",
 			},
 		},
 		{
@@ -415,7 +415,7 @@ func TestCheckFailClosed(t *testing.T) {
 			dag:      "continuous.yaml",
 			handling: dagtest.Handling{DefaultMock: &dagtest.MockFields{}},
 			want: []string{
-				"step heartbeat: repeat policy has no limit; mock it with a result or list it under real",
+				"step heartbeat: Step \"heartbeat\" repeats without a limit but has no mock.",
 			},
 		},
 		{
@@ -428,7 +428,7 @@ func TestCheckFailClosed(t *testing.T) {
 			dag:      "outputs.yaml",
 			handling: dagtest.Handling{DefaultMock: &dagtest.MockFields{}},
 			want: []string{
-				"step report: object-form output reads a file; mock it or list it under real",
+				"step report: Step \"report\" reads its outputs from a file but has no mock.",
 			},
 		},
 		{
@@ -443,7 +443,7 @@ func TestCheckFailClosed(t *testing.T) {
 			dag:      "foreach.yaml",
 			handling: dagtest.Handling{DefaultMock: &dagtest.MockFields{Review: true}},
 			want: []string{
-				"step poll_all: repeat policy has no limit; mock it with a result or list it under real",
+				"step poll_all: Step \"poll_all\" repeats without a limit but has no mock.",
 			},
 		},
 		{
@@ -456,7 +456,7 @@ func TestCheckFailClosed(t *testing.T) {
 				Real:        []string{"release"},
 			},
 			want: []string{
-				"step release: approval waits for required values; set review in its mock",
+				"step release: Step \"release\" waits for values the test does not give.",
 			},
 		},
 	}
@@ -468,7 +468,7 @@ func TestCheckFailClosed(t *testing.T) {
 			dag := loadDAG(t, tt.dag, tt.base)
 			var got []string
 			for _, finding := range dagtest.CheckFailClosed(dag, tt.handling) {
-				got = append(got, finding.String())
+				got = append(got, finding.Source+": "+finding.Message)
 			}
 			assert.Equal(t, tt.want, got)
 		})

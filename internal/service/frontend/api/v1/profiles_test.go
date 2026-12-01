@@ -29,6 +29,7 @@ import (
 )
 
 func TestRuntimeProfilesAPI_CreateSetEntriesDoesNotReturnPlaintext(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	api, profileStore, secretStore := newRuntimeProfilesTestAPI(t)
 
@@ -100,6 +101,7 @@ func TestRuntimeProfilesAPI_CreateSetEntriesDoesNotReturnPlaintext(t *testing.T)
 }
 
 func TestRuntimeProfilesAPI_RejectsReservedDaguKey(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	api, _, _ := newRuntimeProfilesTestAPI(t)
 
@@ -124,6 +126,7 @@ func TestRuntimeProfilesAPI_RejectsReservedDaguKey(t *testing.T) {
 }
 
 func TestRuntimeProfilesAPI_GlobalDefaultsUseProfileStoreAndMaskSecrets(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	api, profileStore, secretStore := newRuntimeProfilesTestAPI(t)
 
@@ -193,6 +196,7 @@ func TestRuntimeProfilesAPI_GlobalDefaultsUseProfileStoreAndMaskSecrets(t *testi
 }
 
 func TestRuntimeProfilesAPI_WorkspaceDefaultsUseProfileStore(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	backend := testutil.NewMemoryBackend()
 	profileStore, err := persiststore.NewProfileStore(backend.Collection("profiles"))
@@ -243,6 +247,7 @@ func TestRuntimeProfilesAPI_WorkspaceDefaultsUseProfileStore(t *testing.T) {
 }
 
 func TestRuntimeProfilesAPI_WorkspaceDefaultProfileSetGetClear(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	backend := testutil.NewMemoryBackend()
 	profileStore, err := persiststore.NewProfileStore(backend.Collection("profiles"))
@@ -350,6 +355,7 @@ func TestRuntimeProfilesAPI_WorkspaceDefaultProfileSetGetClear(t *testing.T) {
 }
 
 func TestRuntimeProfilesAPI_WorkspaceDefaultsAuthorizeBeforeWorkspaceLookup(t *testing.T) {
+	t.Parallel()
 	server := setupBuiltinAuthServer(t)
 	adminToken := getAdminToken(t, server)
 	viewerToken := createRuntimeProfileUserToken(
@@ -367,6 +373,7 @@ func TestRuntimeProfilesAPI_WorkspaceDefaultsAuthorizeBeforeWorkspaceLookup(t *t
 }
 
 func TestRuntimeProfilesAPI_ProtectedProfileUseRequiresAdmin(t *testing.T) {
+	t.Parallel()
 	server := setupBuiltinAuthServer(t)
 	adminToken := getAdminToken(t, server)
 	managerToken := createRuntimeProfileUserToken(
@@ -426,6 +433,7 @@ steps:
 // A backfill runs every slot with its profile, so a protected profile needs
 // an administrator, as it does for a single run.
 func TestRuntimeProfilesAPI_ProtectedProfileBackfillRequiresAdmin(t *testing.T) {
+	t.Parallel()
 	server := setupBuiltinAuthServer(t)
 	adminToken := getAdminToken(t, server)
 	operatorToken := createRuntimeProfileUserToken(
@@ -471,6 +479,7 @@ steps:
 }
 
 func TestRuntimeProfilesAPI_DAGDefaultProfile(t *testing.T) {
+	t.Parallel()
 	server := setupBuiltinAuthServer(t)
 	adminToken := getAdminToken(t, server)
 	managerToken := createRuntimeProfileUserToken(
@@ -580,6 +589,7 @@ func TestRuntimeProfilesAPI_WorkspaceDefaultProfileNeedsProjectsOff(t *testing.T
 // draft of, as a start of that file would, also a protected one without an
 // administrator. Without draftOf it runs without a profile.
 func TestRuntimeProfilesAPI_DraftUsesTheDefaultProfileOfItsFile(t *testing.T) {
+	t.Parallel()
 	server := setupBuiltinAuthServer(t)
 	adminToken := getAdminToken(t, server)
 	developerToken := createRuntimeProfileUserToken(
@@ -637,6 +647,7 @@ steps:
 }
 
 func TestRuntimeProfilesAPI_WorkspaceDefaultProfileRun(t *testing.T) {
+	t.Parallel()
 	server := setupBuiltinAuthServer(t)
 	adminToken := getAdminToken(t, server)
 	managerToken := createRuntimeProfileUserToken(
@@ -693,6 +704,7 @@ steps:
 }
 
 func TestRuntimeProfilesAPI_ProtectedProfileManagementRequiresAdmin(t *testing.T) {
+	t.Parallel()
 	server := setupBuiltinAuthServer(t)
 	adminToken := getAdminToken(t, server)
 	managerToken := createRuntimeProfileUserToken(
@@ -749,6 +761,7 @@ func TestRuntimeProfilesAPI_ProtectedProfileManagementRequiresAdmin(t *testing.T
 }
 
 func TestRuntimeProfilesAPI_RetryInheritsProtectedProfileWithoutAdmin(t *testing.T) {
+	t.Parallel()
 	server := setupBuiltinAuthServer(t, func(cfg *config.Config) {
 		cfg.Queues.Enabled = true
 		cfg.Queues.Config = []config.QueueConfig{
@@ -805,6 +818,7 @@ steps:
 }
 
 func TestRuntimeProfilesAPI_SetSecretDeletesCreatedSecretWhenProfileUpdateFails(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	_, profileStore, secretStore := newRuntimeProfilesTestAPI(t)
 
@@ -832,6 +846,7 @@ func TestRuntimeProfilesAPI_SetSecretDeletesCreatedSecretWhenProfileUpdateFails(
 }
 
 func TestRuntimeProfilesAPI_SetSecretDoesNotRotateExistingSecretWhenProfileUpdateFails(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	_, profileStore, secretStore := newRuntimeProfilesTestAPI(t)
 

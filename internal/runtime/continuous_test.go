@@ -314,6 +314,8 @@ func shellStep(name, script string, rp ir.RepeatPolicy) ir.Step {
 }
 
 func TestContinuousStepRecordsSamplesAndCoalescesStatus(t *testing.T) {
+	t.Parallel()
+
 	counter := filepath.Join(t.TempDir(), "n")
 	// The fifth execution fails with a message on the standard error.
 	script := fmt.Sprintf(`n=$(cat %[1]s 2>/dev/null || echo 0); n=$((n+1)); echo $n > %[1]s; `+
@@ -361,6 +363,8 @@ func TestContinuousStepRecordsSamplesAndCoalescesStatus(t *testing.T) {
 // A failed execution is recorded before the retry wait, so its duration does
 // not include the wait.
 func TestContinuousStepRecordsBeforeRetryWait(t *testing.T) {
+	t.Parallel()
+
 	const retryInterval = 1500 * time.Millisecond
 	step := shellStep("probe", "exit 3", ir.RepeatPolicy{
 		RepeatMode: ir.RepeatModeUntil,
@@ -380,6 +384,8 @@ func TestContinuousStepRecordsBeforeRetryWait(t *testing.T) {
 
 // A step with a limit keeps today's behavior.
 func TestRepeatWithLimitIsNotContinuous(t *testing.T) {
+	t.Parallel()
+
 	step := shellStep("limited", "exit 0", ir.RepeatPolicy{
 		RepeatMode: ir.RepeatModeWhile,
 		Limit:      3,
@@ -400,6 +406,8 @@ func TestRepeatWithLimitIsNotContinuous(t *testing.T) {
 }
 
 func TestContinuousStepContinuesWhenStoreIsNotImplemented(t *testing.T) {
+	t.Parallel()
+
 	step := shellStep("beat", "exit 0", ir.RepeatPolicy{
 		RepeatMode: ir.RepeatModeWhile,
 		Interval:   time.Millisecond,
@@ -431,22 +439,32 @@ func TestContinuousStepContinuesWhenStoreIsNotImplemented(t *testing.T) {
 	assert.Contains(t, logs.String(), "Continuous step stopped")
 }
 
-// The log of 100 000 executions stays within 4 segments of 2 MiB. It keeps
-// the last execution and the failed ones that are in the kept part.
+// The log of many executions stays within 4 segments. It keeps the last
+// execution and the failed ones that are in the kept part. The executions
+// write about two and a half times that much, so the oldest segment is
+// dropped several times. Segments of 16 KiB, and failures scaled with them,
+// stand for those of 2 MiB.
 func TestBoundedLogsStayWithinLimit(t *testing.T) {
+	t.Parallel()
+
 	path := filepath.Join(t.TempDir(), "step.out")
 	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
 	require.NoError(t, err)
 	defer func() { _ = f.Close() }()
 
-	var b boundedLogs
+	const scale = 128
+	b := boundedLogs{segment: logSegmentSize / scale}
+	maxSize := int64(logSegmentSize / scale * logSegments)
 	paths := []string{path}
-	failedBlock := strings.Repeat("F", 100<<10)
+	// A failure is longer than the search for a line start, so a cut can
+	// land inside one.
+	failedBlock := strings.Repeat("F", 100<<10/scale)
 	failed := false
-	const executions = 100_000
+	// Every second execution fails, so few executions fill the log.
+	const executions = 400
 	for i := 1; i <= executions; i++ {
 		b.begin(paths, i > 1 && !failed)
-		failed = i%100 == 0
+		failed = i%2 == 0
 		line := fmt.Sprintf("ok %d\n", i)
 		if failed {
 			line = fmt.Sprintf("FAILED %d\n%s\n", i, failedBlock)
@@ -454,20 +472,20 @@ func TestBoundedLogsStayWithinLimit(t *testing.T) {
 		_, err := f.WriteString(line)
 		require.NoError(t, err)
 		b.end(paths)
-		if i%1000 == 0 {
+		if i%20 == 0 {
 			info, err := os.Stat(path)
 			require.NoError(t, err)
-			require.LessOrEqual(t, info.Size(), int64(logMaxSize), "after %d executions", i)
+			require.LessOrEqual(t, info.Size(), maxSize, "after %d executions", i)
 		}
 	}
 
 	data, err := os.ReadFile(path)
 	require.NoError(t, err)
-	assert.LessOrEqual(t, len(data), logMaxSize)
+	assert.LessOrEqual(t, int64(len(data)), maxSize)
 	text := string(data)
 	assert.Contains(t, text, fmt.Sprintf("FAILED %d\n", executions), "the last execution stays")
-	assert.Contains(t, text, fmt.Sprintf("FAILED %d\n", executions-100), "a recent failure stays")
-	assert.NotContains(t, text, "FAILED 100\n", "the oldest segment is dropped")
+	assert.Contains(t, text, fmt.Sprintf("FAILED %d\n", executions-2), "a recent failure stays")
+	assert.NotContains(t, text, "FAILED 2\n", "the oldest segment is dropped")
 	assert.NotContains(t, text, "ok ", "the output of a success does not stay")
 	assert.True(t, strings.HasPrefix(text, "F") || strings.HasPrefix(text, "FAILED"),
 		"the kept data starts at a line")

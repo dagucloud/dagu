@@ -1275,6 +1275,8 @@ steps:
 // A local parent can dispatch a targeted child retry to a worker. Exercise
 // that boundary with real worker execution so dropping retry options is visible.
 func TestChildRetryBypassesPreconditions(t *testing.T) {
+	t.Parallel()
+
 	th := test.Setup(t)
 	dag := th.DAG(t, `name: retry-child-preconditions
 type: graph
@@ -2186,6 +2188,8 @@ steps:
 }
 
 func TestExecuteDAGRun_SuccessfulExecution(t *testing.T) {
+	t.Parallel()
+
 	// This test covers the success path (lines 310-313) by running a complete execution
 	// with full test infrastructure
 
@@ -2255,6 +2259,8 @@ steps:
 }
 
 func TestRemoteRunReporter_FinalizesSchedulerLogByClosingLiveWriterOnce(t *testing.T) {
+	t.Parallel()
+
 	const (
 		dagName   = "final-scheduler-log"
 		dagRunID  = "run-final-scheduler-log"
@@ -2344,6 +2350,8 @@ func TestRemoteRunReporter_FinalizesSchedulerLogByClosingLiveWriterOnce(t *testi
 }
 
 func TestRemoteRunReporter_RetainsClaimKeyWhenReusedWithPartialMetadata(t *testing.T) {
+	t.Parallel()
+
 	const (
 		dagName   = "claim-key-reuse"
 		dagRunID  = "run-claim-key-reuse"
@@ -2399,6 +2407,8 @@ func TestRemoteRunReporter_RetainsClaimKeyWhenReusedWithPartialMetadata(t *testi
 }
 
 func TestFinalSchedulerLogStatusPusher_BoundsSchedulerLogFinalization(t *testing.T) {
+	t.Parallel()
+
 	const (
 		dagName  = "bounded-scheduler-log"
 		dagRunID = "run-bounded-scheduler-log"
@@ -2468,6 +2478,8 @@ func TestFinalSchedulerLogStatusPusher_BoundsSchedulerLogFinalization(t *testing
 }
 
 func TestSchedulerLogFinalizerEntry_FinalizeBeforeWriterDoesNotConsumeOnce(t *testing.T) {
+	t.Parallel()
+
 	const (
 		dagName  = "late-scheduler-writer"
 		dagRunID = "run-late-scheduler-writer"
@@ -2503,6 +2515,8 @@ func TestSchedulerLogFinalizerEntry_FinalizeBeforeWriterDoesNotConsumeOnce(t *te
 }
 
 func TestRemoteRunReporter_SchedulerWriterCloseUsesLiveStream(t *testing.T) {
+	t.Parallel()
+
 	const (
 		dagName   = "local-scheduler-log"
 		dagRunID  = "run-local-scheduler-log"
@@ -2575,6 +2589,8 @@ func TestRemoteRunReporter_SchedulerWriterCloseUsesLiveStream(t *testing.T) {
 }
 
 func TestRemoteRunReporter_MirrorsStepOutputIntoFinalSchedulerLog(t *testing.T) {
+	t.Parallel()
+
 	const (
 		dagName   = "mirrored-scheduler-log"
 		dagRunID  = "run-mirrored-scheduler-log"
@@ -2644,6 +2660,8 @@ func TestRemoteRunReporter_MirrorsStepOutputIntoFinalSchedulerLog(t *testing.T) 
 }
 
 func TestRemoteRunReporter_UsesRuntimeContextForChildLogsAndArtifactsWithoutMutatingRoot(t *testing.T) {
+	t.Parallel()
+
 	const (
 		rootName     = "root-dag"
 		rootRunID    = "root-run-metadata"
@@ -2754,6 +2772,8 @@ func TestRemoteRunReporter_UsesRuntimeContextForChildLogsAndArtifactsWithoutMuta
 }
 
 func TestHandleStart_InitFailureFinalizesSchedulerLogBeforeTerminalStatus(t *testing.T) {
+	t.Parallel()
+
 	const dagRunID = "run-init-failure-final-scheduler-log"
 
 	dagContent := `name: init-failure-final-log
@@ -2840,6 +2860,8 @@ steps:
 }
 
 func TestExecuteDAGRun_FinalSchedulerLogStreamsBeforeTerminalStatus(t *testing.T) {
+	t.Parallel()
+
 	th := test.Setup(t)
 
 	dagContent := `name: remote-handler-final-scheduler-log
@@ -2939,6 +2961,8 @@ steps:
 // The terminal status releases the attempt lease, so the coordinator rejects
 // any scheduler log chunk a dispatched sub-DAG run sends after it.
 func TestExecuteDAGRun_SubDAGLogFinalization(t *testing.T) {
+	t.Parallel()
+
 	th := test.Setup(t)
 
 	dag := th.DAG(t, `name: worker-dispatched-child
@@ -3017,6 +3041,8 @@ steps:
 }
 
 func TestExecuteDAGRun_DispatchesRemoteSubDAGThroughCoordinatorClient(t *testing.T) {
+	t.Parallel()
+
 	th := test.Setup(t)
 
 	rootDAG := th.DAG(t, `name: worker-parent
@@ -3087,6 +3113,8 @@ steps:
 }
 
 func TestExecuteDAGRun_LocalSubDAGKeepsRemoteLoaderForNestedDispatch(t *testing.T) {
+	t.Parallel()
+
 	th := test.Setup(t)
 
 	rootDAG := th.DAG(t, `name: worker-root
@@ -3171,6 +3199,8 @@ steps:
 }
 
 func TestExecuteDAGRun_FinalSchedulerLogUsesChildMetadataForLocalSubDAG(t *testing.T) {
+	t.Parallel()
+
 	th := test.Setup(t)
 
 	childCommand := `printf "child stdout\n"

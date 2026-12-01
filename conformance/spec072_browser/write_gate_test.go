@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 	"testing"
 
@@ -61,62 +62,48 @@ type gateReport struct {
 	} `json:"would_send"`
 }
 
-// A rehearsing step blocks its save, stops there, and partially succeeds,
-// leaving what it would have sent in its artifacts; the step after it runs.
-func TestBrowserRehearsalStopsAtTheSave(t *testing.T) {
-	t.Parallel()
+// rehearse runs dag as runID and checks that its step blocked the save,
+// stopped there, and partially succeeded, leaving what it would have sent
+// in its artifacts, and that the step after it ran.
+func rehearse(t *testing.T, b *browserEnv, env []string, ledger string, writes func() int, runID, dag string) {
+	t.Helper()
+	acts := b.model.count(kindAct)
+	b.dagu.RunWithEnv(env, "start", "--run-id="+runID, dag).ExpectExitCode(0)
+	assert.Zero(t, writes(), "nothing reaches the ledger")
+	status := b.dagu.RunWithEnv(env, "status", "--run-id="+runID, dag)
+	status.ExpectExitCode(0)
+	assert.Contains(t, status.Stdout(), "Partially Succeeded")
 
-	for name, tc := range map[string]struct {
-		dag string
-		env []string
-	}{
-		"the step asks":            {dag: "write_gate.yaml"},
-		"the host floor beats off": {dag: "write_gate_off.yaml", env: []string{"DAGU_BROWSER_WRITE_GATE=rehearse"}},
-	} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-
-			b := newBrowserEnv(t)
-			ledger, writes := startLedger(t)
-			home := filepath.Join(t.TempDir(), "dagu")
-			runEnv := append(append([]string{}, b.env...), "LEDGER_URL="+ledger, "DAGU_HOME="+home)
-			runEnv = append(runEnv, tc.env...)
-			const runID = "rehearsal"
-			b.dagu.RunWithEnv(runEnv, "start", "--run-id="+runID, tc.dag).ExpectExitCode(0)
-
-			assert.Zero(t, writes(), "nothing reaches the ledger")
-			status := b.dagu.RunWithEnv(runEnv, "status", "--run-id="+runID, tc.dag)
-			status.ExpectExitCode(0)
-			assert.Contains(t, status.Stdout(), "Partially Succeeded")
-
-			data, err := os.ReadFile(b.dagu.ProjectPath("gate.out"))
-			require.NoError(t, err)
-			var report gateReport
-			require.NoError(t, json.Unmarshal(data, &report), string(data))
-			assert.Equal(t, "rehearse", report.Mode)
-			require.NotNil(t, report.StoppedAt)
-			assert.Equal(t, 1, *report.StoppedAt)
-			assert.Equal(t, []int{2, 3}, report.NotRun)
-			require.NotNil(t, report.WouldSend)
-			assert.Equal(t, "POST "+ledger+"/api/entries", report.WouldSend.Method+" "+report.WouldSend.URL)
-			assert.Equal(t, "POST "+ledger+"/api/entries? {amount}", report.WouldSend.Signature)
-			assert.Equal(t, 2, b.model.count(kindAct), "the postback after the save does not run")
-		})
-	}
+	data, err := os.ReadFile(b.dagu.ProjectPath("gate.out"))
+	require.NoError(t, err)
+	var report gateReport
+	require.NoError(t, json.Unmarshal(data, &report), string(data))
+	assert.Equal(t, "rehearse", report.Mode)
+	require.NotNil(t, report.StoppedAt)
+	assert.Equal(t, 1, *report.StoppedAt)
+	assert.Equal(t, []int{2, 3}, report.NotRun)
+	require.NotNil(t, report.WouldSend)
+	assert.Equal(t, "POST "+ledger+"/api/entries", report.WouldSend.Method+" "+report.WouldSend.URL)
+	assert.Equal(t, "POST "+ledger+"/api/entries? {amount}", report.WouldSend.Signature)
+	assert.Equal(t, acts+2, b.model.count(kindAct), "the postback after the save does not run")
 }
 
-// A step that records sends the save a rehearsal found and a person
-// approved, replaying the act that sends it without the model, and blocks
-// the postback nobody approved, failing with write_blocked and keeping it
-// as a commit point to approve.
-func TestBrowserRecordSendsOnlyApprovedWrites(t *testing.T) {
+// A rehearsing step blocks its save, stops there, and partially succeeds,
+// leaving what it would have sent in its artifacts; the step after it runs.
+// The host's floor makes a step that turns its write gate off rehearse the
+// same way. A step that records then sends the save the rehearsal found and
+// a person approved, replaying the act that sends it without the model, and
+// blocks the postback nobody approved, failing with write_blocked and
+// keeping it as a commit point to approve.
+func TestBrowserWriteGate(t *testing.T) {
 	t.Parallel()
 
 	b := newBrowserEnv(t)
 	ledger, writes := startLedger(t)
 	runEnv := append(append([]string{}, b.env...), "LEDGER_URL="+ledger, "DAGU_HOME="+filepath.Join(t.TempDir(), "dagu"))
-	b.dagu.RunWithEnv(runEnv, "start", "write_gate.yaml").ExpectExitCode(0)
-	require.Zero(t, writes())
+	rehearse(t, b, runEnv, ledger, writes, "rehearsal", "write_gate.yaml")
+	rehearse(t, b, append(slices.Clone(runEnv), "DAGU_BROWSER_WRITE_GATE=rehearse"), ledger, writes, "floor", "write_gate_off.yaml")
+
 	approved := b.dagu.RunWithEnv(runEnv, "browser", "writes", "approve", "write_gate_record", "--from-dag", "write_gate")
 	approved.ExpectExitCode(0)
 	assert.Contains(t, approved.Stdout(), "POST "+ledger+"/api/entries? {amount}")

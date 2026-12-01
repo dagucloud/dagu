@@ -50,7 +50,7 @@ func (l *ConfigLoader) readProjectAccess(cfg *Config) error {
 	}
 	l.warnings = append(l.warnings, warnings...)
 
-	mappingsAliased, defaultAliased, warnings, err := workspaceAliases(proxyRoleMappingKey, func(key string) bool {
+	aliases, err := workspaceAliases(proxyRoleMappingKey, func(key string) bool {
 		switch key {
 		case proxyRoleMappingKey + workspaceMappingsKey:
 			return l.trustedProxyWorkspaceMappingsSet || l.v.IsSet(key)
@@ -63,13 +63,13 @@ func (l *ConfigLoader) readProjectAccess(cfg *Config) error {
 	if err != nil {
 		return err
 	}
-	l.warnings = append(l.warnings, warnings...)
-	if mappingsAliased {
+	l.warnings = append(l.warnings, aliases.warnings...)
+	if aliases.mappings {
 		proxy.ProjectMappings = projectMappingsFrom(proxy.WorkspaceMappings, func(grant TrustedProxyWorkspaceGrant) (string, string) {
 			return grant.Workspace, grant.Role
 		})
 	}
-	if defaultAliased {
+	if aliases.defaultAccess {
 		proxy.DefaultProjectAccess = proxy.DefaultWorkspaceAccess
 	}
 	return nil
@@ -79,28 +79,37 @@ func (l *ConfigLoader) readProjectAccess(cfg *Config) error {
 // of OIDC authentication while projects are on, and returns a warning for
 // each workspace key read in place of its project key.
 func (l *ConfigLoader) readOIDCProjectAccess(mapping *OIDCRoleMapping) ([]string, error) {
-	mappingsAliased, defaultAliased, warnings, err := workspaceAliases(oidcRoleMappingKey, l.v.IsSet)
+	aliases, err := workspaceAliases(oidcRoleMappingKey, l.v.IsSet)
 	if err != nil {
 		return nil, err
 	}
-	if mappingsAliased {
+	if aliases.mappings {
 		mapping.ProjectMappings = projectMappingsFrom(mapping.WorkspaceMappings, func(grant OIDCWorkspaceGrant) (string, string) {
 			return grant.Workspace, grant.Role
 		})
 	}
-	if defaultAliased {
+	if aliases.defaultAccess {
 		mapping.DefaultProjectAccess = mapping.DefaultWorkspaceAccess
 	}
 	if mapping.DefaultProjectAccess == "" && len(mapping.ProjectMappings) == 0 {
 		mapping.DefaultProjectAccess = projectAccessAll
 	}
-	return warnings, nil
+	return aliases.warnings, nil
+}
+
+// workspaceAliasing reports which project keys of a role mapping are read
+// from their workspace keys, with a warning for each.
+type workspaceAliasing struct {
+	mappings      bool
+	defaultAccess bool
+	warnings      []string
 }
 
 // workspaceAliases reports whether the project mappings and the default
 // project access under prefix are read from their workspace keys. It returns
 // an error when a workspace key and its project key are both set.
-func workspaceAliases(prefix string, isSet func(key string) bool) (mappings, defaultAccess bool, warnings []string, err error) {
+func workspaceAliases(prefix string, isSet func(key string) bool) (workspaceAliasing, error) {
+	var aliases workspaceAliasing
 	read := func(workspaceKey, projectKey string) (bool, error) {
 		workspaceKey, projectKey = prefix+workspaceKey, prefix+projectKey
 		if !isSet(workspaceKey) {
@@ -109,16 +118,17 @@ func workspaceAliases(prefix string, isSet func(key string) bool) (mappings, def
 		if isSet(projectKey) {
 			return false, fmt.Errorf("%s and %s are both set; remove %s", workspaceKey, projectKey, workspaceKey)
 		}
-		warnings = append(warnings, fmt.Sprintf("%s is read as %s until v3.1; rename it", workspaceKey, projectKey))
+		aliases.warnings = append(aliases.warnings, fmt.Sprintf("%s is read as %s until v3.1; rename it", workspaceKey, projectKey))
 		return true, nil
 	}
-	if mappings, err = read(workspaceMappingsKey, projectMappingsKey); err != nil {
-		return false, false, nil, err
+	var err error
+	if aliases.mappings, err = read(workspaceMappingsKey, projectMappingsKey); err != nil {
+		return workspaceAliasing{}, err
 	}
-	if defaultAccess, err = read(defaultWorkspaceAccessKey, defaultProjectAccessKey); err != nil {
-		return false, false, nil, err
+	if aliases.defaultAccess, err = read(defaultWorkspaceAccessKey, defaultProjectAccessKey); err != nil {
+		return workspaceAliasing{}, err
 	}
-	return mappings, defaultAccess, warnings, nil
+	return aliases, nil
 }
 
 // projectMappingsFrom reads workspace mappings as project mappings, taking

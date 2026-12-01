@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"reflect"
 	"slices"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/yamlutil"
@@ -68,13 +69,25 @@ func (d *manifestDecoder) Decode(input map[string]any) (*dag, error) {
 		return nil, err
 	}
 
-	if err := withLegacyKeyHint(mapDecoder.Decode(input)); err != nil {
+	if err := mapDecoder.Decode(input); err != nil {
+		if errs := unknownFields(err, reflect.TypeFor[dag](), dagLocation); errs != nil {
+			return nil, errs
+		}
 		return nil, err
 	}
 
 	decoded.handlerOnRaw = extractRawHandlerOn(input)
 	decoded.defaultsRaw = extractRawDefaults(input)
 	return decoded, nil
+}
+
+// dagLocation names a field of the DAG in an error: the field path, or DAG
+// for the top level.
+func dagLocation(path string) string {
+	if path == "" {
+		return "DAG"
+	}
+	return path
 }
 
 // newMapDecoder creates a mapstructure decoder for the target manifest.

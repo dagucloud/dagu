@@ -184,46 +184,63 @@ func TestNotificationChannels_ProjectsAdminOnly(t *testing.T) {
 	}
 }
 
-// While projects are on, a developer's test send of a DAG's notifications
-// reports a failed delivery to a saved channel by the channel's name and
-// type, since the transport error names the channel's URL. An admin still
-// gets the error itself.
-func TestDAGNotifications_ProjectsHideChannelErrors(t *testing.T) {
+// A developer's test send to a saved channel, through a DAG or to the
+// channel itself, reports a failed delivery by the channel's name and type,
+// since the transport error names the channel's URL. With projects off, the
+// report keeps the cause with a URL preview. An admin still gets the error
+// itself. With projects on, only admins test a channel itself.
+func TestDAGNotifications_HideChannelErrors(t *testing.T) {
 	t.Parallel()
 
-	server := setupWebhookTestServer(t, func(cfg *config.Config) { cfg.ProjectsEnabled = true })
-	adminToken := getWebhookAdminToken(t, server)
-	developerToken := createRuntimeProfileUserToken(t, server, adminToken, "developer-user", "developer1", api.UserRoleDeveloper)
-	// Nothing listens on port 1, so the delivery fails in transport.
-	var channel api.NotificationChannel
-	server.Client().Post("/api/v1/notification-channels", api.NotificationChannelInput{
-		Name:    "Ops",
-		Type:    api.NotificationProviderTypeWebhook,
-		Enabled: true,
-		Webhook: &api.NotificationWebhookTargetInput{
-			Url:                 new("http://127.0.0.1:1/T000/secret-token"),
-			AllowInsecureHttp:   new(true),
-			AllowPrivateNetwork: new(true),
-		},
-	}).WithBearerToken(adminToken).ExpectStatus(http.StatusCreated).Send(t).Unmarshal(t, &channel)
-	server.Client().Put("/api/v1/notification-routes/global", api.NotificationRouteSetInput{
-		Enabled: true,
-		Routes:  []api.NotificationRouteInput{{ChannelId: channel.Id, Enabled: true}},
-	}).WithBearerToken(adminToken).ExpectStatus(http.StatusOK).Send(t)
-	createTestDAG(t, server, adminToken, "daily-report")
+	for _, projectsOn := range []bool{true, false} {
+		t.Run(fmt.Sprintf("ProjectsOn=%t", projectsOn), func(t *testing.T) {
+			t.Parallel()
 
-	for token, hidden := range map[string]bool{developerToken: true, adminToken: false} {
-		var resp api.TestDAGNotificationResponse
-		server.Client().Post("/api/v1/dags/daily-report/notifications/test", nil).
-			WithBearerToken(token).ExpectStatus(http.StatusOK).Send(t).Unmarshal(t, &resp)
-		require.Len(t, resp.Results, 1)
-		require.False(t, resp.Results[0].Delivered)
-		require.NotNil(t, resp.Results[0].Error)
-		message := *resp.Results[0].Error
-		assert.Equal(t, !hidden, strings.Contains(message, "secret-token"), message)
-		if hidden {
-			assert.Equal(t, `delivery to webhook channel "Ops" failed; see the server log`, message)
-		}
+			server := setupWebhookTestServer(t, func(cfg *config.Config) { cfg.ProjectsEnabled = projectsOn })
+			adminToken := getWebhookAdminToken(t, server)
+			developerToken := createRuntimeProfileUserToken(t, server, adminToken, "developer-user", "developer1", api.UserRoleDeveloper)
+			// Nothing listens on port 1, so the delivery fails in transport.
+			var channel api.NotificationChannel
+			server.Client().Post("/api/v1/notification-channels", api.NotificationChannelInput{
+				Name:    "Ops",
+				Type:    api.NotificationProviderTypeWebhook,
+				Enabled: true,
+				Webhook: &api.NotificationWebhookTargetInput{
+					Url:                 new("http://127.0.0.1:1/T000/secret-token"),
+					AllowInsecureHttp:   new(true),
+					AllowPrivateNetwork: new(true),
+				},
+			}).WithBearerToken(adminToken).ExpectStatus(http.StatusCreated).Send(t).Unmarshal(t, &channel)
+			server.Client().Put("/api/v1/notification-routes/global", api.NotificationRouteSetInput{
+				Enabled: true,
+				Routes:  []api.NotificationRouteInput{{ChannelId: channel.Id, Enabled: true}},
+			}).WithBearerToken(adminToken).ExpectStatus(http.StatusOK).Send(t)
+			createTestDAG(t, server, adminToken, "daily-report")
+
+			paths := []string{"/api/v1/dags/daily-report/notifications/test"}
+			if !projectsOn {
+				paths = append(paths, "/api/v1/notification-channels/"+channel.Id+"/test")
+			}
+			for _, path := range paths {
+				for token, hidden := range map[string]bool{developerToken: true, adminToken: false} {
+					var resp api.TestDAGNotificationResponse
+					server.Client().Post(path, nil).
+						WithBearerToken(token).ExpectStatus(http.StatusOK).Send(t).Unmarshal(t, &resp)
+					require.Len(t, resp.Results, 1, path)
+					require.False(t, resp.Results[0].Delivered, path)
+					require.NotNil(t, resp.Results[0].Error, path)
+					message := *resp.Results[0].Error
+					assert.Equal(t, !hidden, strings.Contains(message, "secret-token"), "%s: %s", path, message)
+					switch {
+					case hidden && projectsOn:
+						assert.Equal(t, `delivery to webhook channel "Ops" failed; see the server log`, message, path)
+					case hidden:
+						assert.True(t, strings.HasPrefix(message, `delivery to webhook channel "Ops" failed: Post "http...oken": dial tcp 127.0.0.1:1: `), "%s: %s", path, message)
+						assert.True(t, strings.HasSuffix(message, "; see the server log"), "%s: %s", path, message)
+					}
+				}
+			}
+		})
 	}
 }
 
@@ -321,6 +338,79 @@ func TestNotificationChannels_TestDelivery(t *testing.T) {
 	assert.EqualValues(t, 1, deliveries.Load())
 }
 
+// A webhook channel's stored headers and HMAC secret go only to the URL
+// they were entered for. A developer who may edit the channel but cannot
+// read its secrets must not be able to point it at another server and
+// receive them there.
+func TestNotificationChannels_RetargetDropsSecrets(t *testing.T) {
+	t.Parallel()
+
+	type delivery struct{ authorization, signature string }
+	deliveries := make(chan delivery, 4)
+	newDestination := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		deliveries <- delivery{r.Header.Get("Authorization"), r.Header.Get("X-Dagu-Signature")}
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	t.Cleanup(newDestination.Close)
+
+	server := setupWebhookTestServer(t)
+	adminToken := getWebhookAdminToken(t, server)
+	developerToken := createRuntimeProfileUserToken(t, server, adminToken, "developer-user", "developer1", api.UserRoleDeveloper)
+	webhook := func(url *string, headers *map[string]string, hmacSecret *string) *api.NotificationWebhookTargetInput {
+		return &api.NotificationWebhookTargetInput{
+			Url:                 url,
+			Headers:             headers,
+			HmacSecret:          hmacSecret,
+			AllowInsecureHttp:   new(true),
+			AllowPrivateNetwork: new(true),
+		}
+	}
+	channelInput := func(name string, target *api.NotificationWebhookTargetInput) api.NotificationChannelInput {
+		return api.NotificationChannelInput{Name: name, Type: api.NotificationProviderTypeWebhook, Enabled: true, Webhook: target}
+	}
+	var channel api.NotificationChannel
+	server.Client().Post("/api/v1/notification-channels", channelInput("Ops", webhook(
+		new("https://hooks.example.com/ops"),
+		&map[string]string{"Authorization": "Bearer stored-secret"},
+		new("stored-hmac"),
+	))).WithBearerToken(adminToken).ExpectStatus(http.StatusCreated).Send(t).Unmarshal(t, &channel)
+	update := func(input api.NotificationChannelInput) api.NotificationChannel {
+		var saved api.NotificationChannel
+		server.Client().Put("/api/v1/notification-channels/"+channel.Id, input).
+			WithBearerToken(developerToken).ExpectStatus(http.StatusOK).Send(t).Unmarshal(t, &saved)
+		require.NotNil(t, saved.Webhook)
+		return saved
+	}
+	testSend := func() delivery {
+		var result api.TestDAGNotificationResponse
+		server.Client().Post("/api/v1/notification-channels/"+channel.Id+"/test", nil).
+			WithBearerToken(developerToken).ExpectStatus(http.StatusOK).Send(t).Unmarshal(t, &result)
+		require.Len(t, result.Results, 1)
+		require.True(t, result.Results[0].Delivered, testValue(result.Results[0].Error))
+		return <-deliveries
+	}
+
+	// An update that keeps the URL keeps the stored secrets.
+	saved := update(channelInput("Ops renamed", webhook(nil, nil, nil)))
+	assert.Contains(t, testValue(saved.Webhook.Headers), "Authorization")
+	assert.True(t, saved.Webhook.HmacSecretConfigured)
+
+	saved = update(channelInput("Ops renamed", webhook(new(newDestination.URL), nil, nil)))
+	assert.Empty(t, testValue(saved.Webhook.Headers))
+	assert.False(t, saved.Webhook.HmacSecretConfigured)
+	assert.Equal(t, delivery{}, testSend())
+
+	// Secrets entered with the new URL are kept and sent.
+	update(channelInput("Ops renamed", webhook(
+		new(newDestination.URL),
+		&map[string]string{"Authorization": "Bearer new-secret"},
+		new("new-hmac"),
+	)))
+	got := testSend()
+	assert.Equal(t, "Bearer new-secret", got.authorization)
+	assert.NotEmpty(t, got.signature)
+}
+
 func TestNotificationChannels_TestMissing(t *testing.T) {
 	t.Parallel()
 	server := test.SetupServer(t)
@@ -413,9 +503,9 @@ func TestNotificationRoutes_GlobalAndWorkspaceRouteSets(t *testing.T) {
 			Id:        new("global-route"),
 			ChannelId: channel.Id,
 			Enabled:   true,
-			Events: &[]api.NotificationEventType{
-				api.NotificationEventTypeDagRunFailed,
-				api.NotificationEventTypeDagRunPartiallySucceeded,
+			Events: &[]api.NotificationRouteEventType{
+				api.NotificationRouteEventTypeDagRunFailed,
+				api.NotificationRouteEventTypeDagRunPartiallySucceeded,
 			},
 		}},
 	}).ExpectStatus(http.StatusOK).Send(t)
@@ -426,7 +516,7 @@ func TestNotificationRoutes_GlobalAndWorkspaceRouteSets(t *testing.T) {
 	require.Len(t, globalRoutes.Routes, 1)
 	assert.Equal(t, "global-route", globalRoutes.Routes[0].Id)
 	require.NotNil(t, globalRoutes.Routes[0].Events)
-	assert.Contains(t, *globalRoutes.Routes[0].Events, api.NotificationEventTypeDagRunPartiallySucceeded)
+	assert.Contains(t, *globalRoutes.Routes[0].Events, api.NotificationRouteEventTypeDagRunPartiallySucceeded)
 
 	server.Client().Post("/api/v1/workspaces", api.CreateWorkspaceRequest{
 		Name: "ops",
@@ -438,7 +528,7 @@ func TestNotificationRoutes_GlobalAndWorkspaceRouteSets(t *testing.T) {
 			Id:        new("ops-route"),
 			ChannelId: channel.Id,
 			Enabled:   true,
-			Events:    &[]api.NotificationEventType{api.NotificationEventTypeDagRunWaiting},
+			Events:    &[]api.NotificationRouteEventType{api.NotificationRouteEventTypeDagRunWaiting},
 		}},
 	}).ExpectStatus(http.StatusOK).Send(t)
 	var workspaceRoutes api.NotificationRouteSet
@@ -490,7 +580,23 @@ func TestNotificationSettings_SMTPTransportIsNotReusableChannelLicensed(t *testi
 	response.Unmarshal(t, &settings)
 	require.NotNil(t, settings.Smtp)
 	assert.Equal(t, "smtp2.example.com", testValue(settings.Smtp.Host))
-	assert.True(t, settings.Smtp.PasswordConfigured)
+	// The stored password goes only to the host it was entered for.
+	assert.False(t, settings.Smtp.PasswordConfigured)
+
+	for _, password := range []*string{new("smtp-secret"), nil} {
+		response = server.Client().Put("/api/v1/notification-settings", api.NotificationWorkspaceSettingsInput{
+			Smtp: &api.NotificationSMTPSettingsInput{
+				Host:     new("smtp2.example.com"),
+				Port:     new("2525"),
+				Username: new("smtp-user"),
+				Password: password,
+				From:     new("dagu@example.com"),
+			},
+		}).ExpectStatus(http.StatusOK).Send(t)
+		response.Unmarshal(t, &settings)
+		require.NotNil(t, settings.Smtp)
+		assert.True(t, settings.Smtp.PasswordConfigured)
+	}
 
 	response = server.Client().Put("/api/v1/notification-settings", api.NotificationWorkspaceSettingsInput{
 		Smtp: &api.NotificationSMTPSettingsInput{

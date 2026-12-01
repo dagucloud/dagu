@@ -63,7 +63,7 @@ var activityBlockedReasons = map[string]api.DAGRunActivityQueueBlockedReason{
 // activityQueueScan bounds the runs read to describe queues: a few queued
 // entries per queue, so the budget reaches many queues, and a fixed number of
 // running runs. Deeper backlogs and busier queues are reported as lower
-// bounds. Declared as a var so tests can lower it.
+// bounds.
 var activityQueueScan = queueScan{total: 200, perQueue: 5, running: 200}
 
 // GetDAGRunActivity returns one page of the DAG-runs of a time window.
@@ -239,12 +239,16 @@ func (a *API) readDAGRunActivity(ctx context.Context, query activityQuery) (api.
 	for _, name := range excluded {
 		query.excludedDAGs[name] = struct{}{}
 	}
+	pageLimit := a.activityPageLimit
+	if pageLimit <= 0 {
+		pageLimit = activityPageSize
+	}
 	page, err := a.dagRunRepository.ListStatusesPage(ctx, persis.DAGRunListOptions{
 		From:            persis.NewUTC(query.from),
 		To:              persis.NewUTC(query.to),
 		Labels:          query.labels,
 		WorkspaceFilter: query.workspaceFilter,
-		Limit:           activityPageSize,
+		Limit:           pageLimit,
 		Cursor:          query.cursor,
 		ExcludeDAGNames: excluded,
 	})
@@ -296,7 +300,10 @@ func (a *API) readDAGRunActivity(ctx context.Context, query activityQuery) (api.
 // list empty rather than failing the whole summary.
 func (a *API) activityQueues(ctx context.Context, query activityQuery) []api.DAGRunActivityQueue {
 	queues := []api.DAGRunActivityQueue{}
-	scan := activityQueueScan
+	scan := a.activityQueueBounds
+	if scan.total == 0 {
+		scan = activityQueueScan
+	}
 	labelFilters := query.labelFilters
 	scan.matches = func(summary api.DAGRunSummary) bool {
 		// A service DAG restarts all the time, so its queue would flip
@@ -484,6 +491,10 @@ func (a *API) activeRuns(ctx context.Context, query activityQuery, pageRuns, lat
 		alive, err := a.procRepository.ListAllAlive(ctx)
 		if err == nil {
 			labelFilters := query.labelFilters
+			readLimit := a.activityLiveReads
+			if readLimit <= 0 {
+				readLimit = activityLiveRunReads
+			}
 			reads := 0
 		groups:
 			for _, group := range slices.Sorted(maps.Keys(alive)) {
@@ -492,7 +503,7 @@ func (a *API) activeRuns(ctx context.Context, query activityQuery, pageRuns, lat
 					if _, ok := seen[ref]; ok || query.skips(ref.Name) {
 						continue
 					}
-					if reads == activityLiveRunReads {
+					if reads == readLimit {
 						break groups
 					}
 					reads++

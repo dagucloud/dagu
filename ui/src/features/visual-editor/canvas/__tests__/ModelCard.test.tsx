@@ -6,7 +6,7 @@ import {
   optionNames,
   pickOption,
 } from '@/features/ai-endpoints/__tests__/pickerHelpers';
-import userEvent from '@testing-library/user-event';
+import userEvent from '@/test/userEvent';
 import type { ReactElement } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { CanvasNode, DagEditOp } from '../../contracts';

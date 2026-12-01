@@ -32,11 +32,11 @@ func (b *caseBuilder) validate(c *Case, src caseSources) []Finding {
 		known := slices.ContainsFunc(b.dag.Secrets, func(s secretref.Ref) bool { return s.Name == e.name }) ||
 			slices.ContainsFunc(b.dag.CredentialRefs, func(s secretref.Ref) bool { return s.Ref == e.name })
 		if !known {
-			b.fail("secrets."+e.name, "names no DAG secret or SSH credential ref")
+			b.failField("secrets."+e.name, "names no DAG secret or SSH credential ref")
 		}
 	}
 	if c.Precondition != nil && !slices.ContainsFunc(b.dag.Preconditions, (*ir.Condition).RunsCommand) {
-		b.fail("precondition", "the DAG has no precondition that runs a command")
+		b.failField("precondition", "is set, but the DAG has no precondition that runs a command")
 	}
 
 	handling := Handling{
@@ -66,7 +66,7 @@ func (b *caseBuilder) validate(c *Case, src caseSources) []Finding {
 // checkReal reports a step that real cannot take.
 func (b *caseBuilder) checkReal(label, key string, t *stepTarget) {
 	if t.step.Foreach != nil {
-		b.fail(label, "%q is a foreach step, which cannot run for real; mock it", key)
+		b.failField(label, "names %q, a foreach step, which cannot run for real; mock it", key)
 	}
 }
 
@@ -74,10 +74,10 @@ func (b *caseBuilder) checkReal(label, key string, t *stepTarget) {
 // or sets an empty results.
 func (b *caseBuilder) checkShape(label string, m mockSpec) {
 	if m.inline != nil && m.results != nil {
-		b.fail(label, "sets results together with inline result fields")
+		b.failField(label, "sets results together with inline result fields")
 	}
 	if m.results != nil && len(m.results) == 0 {
-		b.fail(label+".results", "must hold at least one result")
+		b.failField(label+".results", "must hold at least one result")
 	}
 }
 
@@ -87,20 +87,20 @@ func (b *caseBuilder) checkMock(label string, step *ir.Step, m mockSpec, results
 	b.checkShape(label, m)
 	switch {
 	case len(results) > 0 && real:
-		b.fail(label, "sets a result field on a step that runs for real; set only precondition and review")
+		b.failField(label, "sets a result field on a step that runs for real; set only precondition and review")
 	case len(results) > 0 && step.HumanTask != nil:
-		b.fail(label, "sets a result field on a human.task step, which has no action to replace")
+		b.failField(label, "sets a result field on a human.task step, which has no action to replace")
 	}
 	if m.precondition != nil && !slices.ContainsFunc(step.Preconditions, (*ir.Condition).RunsCommand) {
-		b.fail(label+".precondition", "the step has no precondition that runs a command")
+		b.failField(label+".precondition", "is set, but the step has no precondition that runs a command")
 	}
 	for _, r := range results {
 		if r.spec.condition != nil && !step.RepeatPolicy.Condition.RunsCommand() {
-			b.fail(r.label+".condition", "the step has no repeat condition that runs a command")
+			b.failField(r.label+".condition", "is set, but the step has no repeat condition that runs a command")
 		}
 	}
 	if m.review != nil && step.HumanTask == nil && step.Approval == nil {
-		b.fail(label+".review", "the step does not wait for a person")
+		b.failField(label+".review", "is set, but the step does not wait for a person")
 	}
 	if !real && step.HumanTask == nil && mockReplaces(step, len(results) > 0, real) {
 		b.checkOutputs(label, *step, results)
@@ -112,15 +112,15 @@ func (b *caseBuilder) checkReview(label string, step *ir.Step, r *reviewSpec, re
 	values := label + ".values"
 	switch {
 	case step.HumanTask != nil && review.Reject:
-		b.fail(label+".decision", "a human.task cannot be rejected; approve it with values")
+		b.failField(label+".decision", "rejects a human.task, which cannot be rejected; approve it with values")
 	case step.HumanTask != nil:
 		if _, err := spec.ValidateHumanTaskInputs(step.HumanTask.Form, review.Values, false); err != nil {
-			b.fail(values, "the task's form rejects them: %v", err)
+			b.failField(values, "holds values the task's form rejects: %v", err)
 		}
 	case step.Approval != nil:
 		for _, v := range r.values {
 			if !v.scalar {
-				b.fail(values+"."+v.name, "must be a scalar")
+				b.failField(values+"."+v.name, "must be a scalar")
 			}
 		}
 		if review.Reject {
@@ -133,7 +133,7 @@ func (b *caseBuilder) checkReview(label string, step *ir.Step, r *reviewSpec, re
 			}
 		}
 		if len(missing) > 0 {
-			b.fail(values, "leaves out required inputs %s", strings.Join(missing, ", "))
+			b.failField(values, "leaves out required inputs %s", strings.Join(missing, ", "))
 		}
 	}
 }
@@ -146,7 +146,7 @@ func (b *caseBuilder) applyDefaultMock(c *Case, m mockSpec, src caseSources) {
 	results := b.results("default_mock", m)
 	for _, r := range results {
 		if r.spec.outputs != nil {
-			b.fail(r.label+".outputs", "the default mock sets no outputs; mock the step under mocks to set them")
+			b.failField(r.label+".outputs", "is set, but the default mock sets no outputs; mock the step under mocks to set them")
 		}
 	}
 	// Its values are checked once here, and its review again against each
@@ -190,7 +190,7 @@ func (b *caseBuilder) defaultScript(t *stepTarget, m mockSpec, results []labeled
 	if slices.ContainsFunc(step.Preconditions, (*ir.Condition).RunsCommand) {
 		s.Precondition = b.met("default_mock.precondition", m.precondition)
 	}
-	if waitNeedingValues(step) != "" {
+	if waitNeedingValues(step) {
 		s.Review = b.review("default_mock.review", &step, m.review)
 	}
 	return s, true
@@ -238,11 +238,11 @@ func (b *caseBuilder) checkOutputs(label string, step ir.Step, results []labeled
 		path, outputs := r.label+".outputs", r.spec.outputs
 		switch {
 		case outputs != nil && step.ID == "":
-			b.fail(path, "the step has no id, so no reference can read its outputs; give the step an id")
+			b.failField(path, "is set, but the step has no id, so no reference can read its outputs; give the step an id")
 		case runtime:
 			for name := range outputs {
 				if !outputNamePattern.MatchString(name) {
-					b.fail(path+"."+name, "is not a valid output name")
+					b.failField(path+"."+name, "is not a valid output name")
 				}
 			}
 		case step.ID != "":
@@ -265,16 +265,16 @@ func (b *caseBuilder) checkKnownOutputs(path string, known map[string]ir.StepOut
 	}
 	if len(missing) > 0 {
 		slices.Sort(missing)
-		b.fail(path, "leaves out declared outputs %s", strings.Join(missing, ", "))
+		b.failField(path, "leaves out declared outputs %s", strings.Join(missing, ", "))
 	}
 	for name, value := range outputs {
 		decl, ok := known[name]
 		_, isString := value.(string)
 		switch {
 		case !ok && succeeds:
-			b.fail(path+"."+name, "is not an output the step declares")
+			b.failField(path+"."+name, "is not an output the step declares")
 		case ok && decl.Source == "" && decl.Type != ir.StepDeclaredOutputTypeJSON && !isString:
-			b.fail(path+"."+name, "must be a string, as the step declares it with type string")
+			b.failField(path+"."+name, "must be a string, as the step declares it with type string")
 		}
 	}
 }
@@ -291,7 +291,7 @@ func (b *caseBuilder) outputExpects(label string, step ir.Step, outputs []Output
 		case ok:
 			outputs[i].JSON = decl.Type == ir.StepDeclaredOutputTypeJSON
 		case !runtime && len(known) > 0:
-			b.fail(label+".outputs."+o.Name, "is not an output the step declares")
+			b.failField(label+".outputs."+o.Name, "is not an output the step declares")
 		}
 	}
 	return outputs

@@ -14,6 +14,8 @@ import (
 // Viper lowercases all keys internally, so "basePath" becomes "basepath" while
 // our new key "base_path" stays as "base_path". We detect legacy keys by scanning
 // Viper's key list for these lowercased forms.
+//
+//nolint:gosec // Config key names, not credentials.
 var legacyToSnakeCaseKey = map[string]string{
 	// Top-level
 	"basepath":                         "base_path",
@@ -122,6 +124,8 @@ var legacyToSnakeCaseKey = map[string]string{
 	"peer.certfile":      "peer.cert_file",
 	"peer.keyfile":       "peer.key_file",
 	"peer.clientcafile":  "peer.client_ca_file",
+	"peer.cacertfile":    "peer.ca_cert_file",
+	"peer.cakeyfile":     "peer.ca_key_file",
 	"peer.skiptlsverify": "peer.skip_tls_verify",
 	"peer.maxretries":    "peer.max_retries",
 	"peer.retryinterval": "peer.retry_interval",

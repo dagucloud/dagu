@@ -383,24 +383,24 @@ func (c *testCase) settle(dag *ir.DAG, status *ir.DAGRunStatus) error {
 	name := node.Step.Name
 	waitsForChild, err := c.childWaits(status, node)
 	if err != nil {
-		return fmt.Errorf("step %s: %w", name, err)
+		return fmt.Errorf("step %q: %w", name, err)
 	}
 	review := c.opts.mocks[name].Review
 	switch {
 	case waitsForChild:
-		return fmt.Errorf("step %s waits for its child run, which a test cannot settle", name)
+		return fmt.Errorf("step %q waits for its child run, which a test cannot settle", name)
 	case node.Step.HumanTask != nil:
 		err = c.completeHumanTask(status, node, review)
 	case node.Step.Approval != nil:
 		err = c.settleApproval(dag, status, node, review)
 	default:
-		return fmt.Errorf("step %s waits for input that a test cannot give", name)
+		return fmt.Errorf("step %q waits for input that a test cannot give", name)
 	}
 	switch {
 	case err != nil && review == nil:
-		return fmt.Errorf("step %s: approving its wait with no values failed; give it a review: %w", name, err)
+		return fmt.Errorf("step %q could not be approved with no values; give it a review: %w", name, err)
 	case err != nil:
-		return fmt.Errorf("step %s: %w", name, err)
+		return fmt.Errorf("step %q: %w", name, err)
 	case review == nil && !slices.Contains(c.autoApproved, name):
 		c.autoApproved = append(c.autoApproved, name)
 	}

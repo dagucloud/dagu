@@ -232,6 +232,12 @@ var remoteNodeOperationAccess = map[string]remoteNodeAccess{
 	"ListAuditLogs": remoteNodeAccessManager,
 	"ListEventLogs": remoteNodeAccessManager,
 
+	// Worker invite and removal changes stay on the server the admin uses,
+	// so its audit entry names that admin.
+	"CreateWorkerInvite": remoteNodeAccessDenied,
+	"DeleteWorkerInvite": remoteNodeAccessDenied,
+	"RemoveWorker":       remoteNodeAccessDenied,
+
 	// Endpoints that act on the stored credential itself or authenticate by
 	// other means.
 	"ChangePassword":        remoteNodeAccessDenied,
@@ -272,6 +278,20 @@ var remoteNodeOperationAccess = map[string]remoteNodeAccess{
 	"GetConnection":    remoteNodeAccessDenied,
 	"UpdateConnection": remoteNodeAccessDenied,
 	"DeleteConnection": remoteNodeAccessDenied,
+
+	"ListConnectionProviders":         remoteNodeAccessDenied,
+	"ListConnectionTemplates":         remoteNodeAccessDenied,
+	"StartConnectionAuthorization":    remoteNodeAccessDenied,
+	"GetConnectionAuthorization":      remoteNodeAccessDenied,
+	"CancelConnectionAuthorization":   remoteNodeAccessDenied,
+	"CompleteConnectionAuthorization": remoteNodeAccessDenied,
+	"ConfirmConnectionAuthorization":  remoteNodeAccessDenied,
+	"TestConnection":                  remoteNodeAccessDenied,
+	"FetchConnectionToken":            remoteNodeAccessDenied,
+	"ListConnectionTools":             remoteNodeAccessDenied,
+	"GetConnectionAttention":          remoteNodeAccessDenied,
+	"CallConnectionTool":              remoteNodeAccessDenied,
+	"AnswerConnectionToolCall":        remoteNodeAccessDenied,
 }
 
 // remoteNodeProfileOperations take a runtime profile in the request body.

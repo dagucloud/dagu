@@ -139,6 +139,8 @@ func (*recordingFileWatcher) Remove(string) error { return nil }
 func (*recordingFileWatcher) Close() error        { return nil }
 
 func TestDirectoryWatcherStopIsIdempotent(t *testing.T) {
+	t.Parallel()
+
 	watcher := &directoryWatcher{
 		done: make(chan struct{}),
 	}
@@ -150,6 +152,8 @@ func TestDirectoryWatcherStopIsIdempotent(t *testing.T) {
 }
 
 func TestAppStreamServiceShutdownIsIdempotent(t *testing.T) {
+	t.Parallel()
+
 	service := &AppStreamService{
 		cancel: func() {},
 		watchers: []appWatcher{
@@ -164,6 +168,8 @@ func TestAppStreamServiceShutdownIsIdempotent(t *testing.T) {
 }
 
 func TestNewAppStreamServiceDoesNotCreateDAGRunsDir(t *testing.T) {
+	t.Parallel()
+
 	root := t.TempDir()
 	dagRunsDir := filepath.Join(root, "dag-runs")
 
@@ -182,6 +188,8 @@ func TestNewAppStreamServiceDoesNotCreateDAGRunsDir(t *testing.T) {
 }
 
 func TestRecursiveWatchPathsIncludesNestedDirs(t *testing.T) {
+	t.Parallel()
+
 	root := t.TempDir()
 	require.NoError(t, os.MkdirAll(filepath.Join(root, "a", "b"), 0750))
 	require.NoError(t, os.WriteFile(filepath.Join(root, "a", "b", "doc.md"), []byte("# doc\n"), 0600))
@@ -195,6 +203,8 @@ func TestRecursiveWatchPathsIncludesNestedDirs(t *testing.T) {
 }
 
 func TestRecursiveWatchPathsSkipsAttachmentSubtree(t *testing.T) {
+	t.Parallel()
+
 	root := t.TempDir()
 	require.NoError(t, os.MkdirAll(filepath.Join(root, "guides"), 0750))
 	require.NoError(t, os.MkdirAll(filepath.Join(root, wikiPageAttachmentsDirName, "guides", "doc"), 0750))
@@ -208,6 +218,8 @@ func TestRecursiveWatchPathsSkipsAttachmentSubtree(t *testing.T) {
 }
 
 func TestRecursiveWatcherSkipsCreatedAttachmentDirectory(t *testing.T) {
+	t.Parallel()
+
 	root := t.TempDir()
 	attachmentDir := filepath.Join(root, wikiPageAttachmentsDirName)
 	wikiDir := filepath.Join(root, "guides")
@@ -226,6 +238,8 @@ func TestRecursiveWatcherSkipsCreatedAttachmentDirectory(t *testing.T) {
 }
 
 func TestSnapshotMarkdownFilesIncludesOnlyMarkdown(t *testing.T) {
+	t.Parallel()
+
 	root := t.TempDir()
 	require.NoError(t, os.MkdirAll(filepath.Join(root, "nested"), 0750))
 	require.NoError(t, os.WriteFile(filepath.Join(root, "top.md"), []byte("# top\n"), 0600))
@@ -246,6 +260,8 @@ func TestSnapshotMarkdownFilesIncludesOnlyMarkdown(t *testing.T) {
 }
 
 func TestHandleWikiPageEventSkipsAttachmentPaths(t *testing.T) {
+	t.Parallel()
+
 	coalescer := newAppEventCoalescer(time.Hour, func(AppEvent) {})
 	t.Cleanup(func() {
 		coalescer.mu.Lock()
@@ -270,6 +286,8 @@ func TestHandleWikiPageEventSkipsAttachmentPaths(t *testing.T) {
 // The pause flag and the watermark share a directory, and both have to invalidate
 // DAG listings so next-run columns stay truthful.
 func TestHandleSchedulerStateEventCoversWatermarkAndPause(t *testing.T) {
+	t.Parallel()
+
 	newService := func(t *testing.T) *AppStreamService {
 		t.Helper()
 		coalescer := newAppEventCoalescer(time.Hour, func(AppEvent) {})
@@ -298,6 +316,8 @@ func TestHandleSchedulerStateEventCoversWatermarkAndPause(t *testing.T) {
 }
 
 func TestMarkdownPollingWatcherEmitsOnlyMarkdownEvents(t *testing.T) {
+	t.Parallel()
+
 	root := t.TempDir()
 	require.NoError(t, os.WriteFile(filepath.Join(root, "existing.md"), []byte("old\n"), 0600))
 

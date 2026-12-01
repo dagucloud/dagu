@@ -26,21 +26,23 @@ func CheckRealChildren(dag *ir.DAG, c Case, resolve func(name string) (*ir.DAG, 
 		if t.handler == "" {
 			label = "step " + label
 		}
-		fix := "a child of a real step takes no mock; mock " + t.label + " instead"
 		name := t.step.SubDAG.Name
 		if strings.Contains(name, "$") {
-			findings = append(findings, Finding{Source: label, Message: fmt.Sprintf("child DAG %s is known only during the run; mock it", name)})
+			findings = append(findings, Finding{Source: label, Message: fmt.Sprintf(
+				"Step %q runs child DAG %s, which is known only during the run, so the step needs a mock.", t.label, name)})
 			continue
 		}
 		child, err := resolve(name)
 		if err != nil {
-			findings = append(findings, Finding{Source: label, Message: fmt.Sprintf("child DAG %s cannot be resolved: %v; mock it", name, err)})
+			findings = append(findings, Finding{Source: label, Message: fmt.Sprintf(
+				"Step %q runs child DAG %q, which cannot be resolved, so the step needs a mock: %v.", t.label, name, err)})
 			continue
 		}
-		check := checker{fix: fix}
+		check := checker{child: fmt.Sprintf("In child DAG %q, which step %q runs for real, ", name, t.label)}
 		check.checkDAG(child, Handling{}, true)
 		for _, f := range check.findings {
-			findings = append(findings, Finding{Source: label + ", child " + name + ", " + f.Source, Message: f.Message})
+			message := strings.TrimSuffix(f.Message, ".") + fmt.Sprintf("; mock step %q instead.", t.label)
+			findings = append(findings, Finding{Source: label + ", child " + name + ", " + f.Source, Message: message})
 		}
 	}
 	return findings

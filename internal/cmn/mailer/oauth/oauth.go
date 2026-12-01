@@ -34,7 +34,26 @@ const (
 	tokenRequestTimeout = 15 * time.Second
 )
 
-var tokenHTTPClient = &http.Client{Timeout: tokenRequestTimeout}
+// tokenHTTPClient follows no redirect, so a client secret or signed assertion
+// never reaches a URL other than the one configured. It owns its transport,
+// so another caller's http.DefaultTransport.CloseIdleConnections cannot
+// break a token request on a reused connection.
+var tokenHTTPClient = &http.Client{
+	Transport: newTokenTransport(),
+	Timeout:   tokenRequestTimeout,
+	CheckRedirect: func(*http.Request, []*http.Request) error {
+		return http.ErrUseLastResponse
+	},
+}
+
+// newTokenTransport clones the default transport, or builds a fresh one when
+// the default has been replaced by another RoundTripper type.
+func newTokenTransport() http.RoundTripper {
+	if t, ok := http.DefaultTransport.(*http.Transport); ok {
+		return t.Clone()
+	}
+	return &http.Transport{Proxy: http.ProxyFromEnvironment}
+}
 
 // TokenFunc returns an access token using the supplied operation context.
 type TokenFunc func(context.Context) (*oauth2.Token, error)

@@ -96,7 +96,8 @@ func (p *AgentDAGProgressDisplay) UpdateNode(node *ir.Node) {
 	switch node.Status {
 	case ir.NodeRunning, ir.NodeRetrying, ir.NodeWaiting:
 		p.runningActions[node.Step.Name] = struct{}{}
-	default:
+	case ir.NodeNotStarted, ir.NodeFailed, ir.NodeAborted, ir.NodeSucceeded,
+		ir.NodeSkipped, ir.NodePartiallySucceeded, ir.NodeRejected:
 		delete(p.runningActions, node.Step.Name)
 	}
 }
@@ -178,10 +179,10 @@ func actionSettled(status string) bool {
 // the timeline stays intact above it.
 func (p *AgentDAGProgressDisplay) printLineLocked(line string) {
 	if p.liveLineShown {
-		fmt.Fprint(p.out, "\r\033[K")
+		_, _ = fmt.Fprint(p.out, "\r\033[K")
 		p.liveLineShown = false
 	}
-	fmt.Fprintln(p.out, line)
+	_, _ = fmt.Fprintln(p.out, line)
 }
 
 func (p *AgentDAGProgressDisplay) formatEvent(event agentloop.Event) string {
@@ -244,7 +245,7 @@ func (p *AgentDAGProgressDisplay) renderLiveLine() {
 
 	elapsed := stringutil.FormatDuration(time.Since(p.startTime))
 
-	fmt.Fprintf(p.out, "\r\033[K%s %s %s %s", spinner, activity, p.gray(p.openTasksText()), p.gray(elapsed))
+	_, _ = fmt.Fprintf(p.out, "\r\033[K%s %s %s %s", spinner, activity, p.gray(p.openTasksText()), p.gray(elapsed))
 	p.liveLineShown = true
 }
 
@@ -256,7 +257,7 @@ func (p *AgentDAGProgressDisplay) printFinal() {
 	// task settlement, and any action still unsettled at suspension.
 	p.flushEventsLocked(true)
 	if p.liveLineShown {
-		fmt.Fprint(p.out, "\r\033[K")
+		_, _ = fmt.Fprint(p.out, "\r\033[K")
 		p.liveLineShown = false
 	}
 
@@ -268,7 +269,7 @@ func (p *AgentDAGProgressDisplay) printFinal() {
 	}
 
 	elapsed := stringutil.FormatDuration(time.Since(p.startTime))
-	fmt.Fprintf(p.out, "%s %s\n", statusIcon(p.status),
+	_, _ = fmt.Fprintf(p.out, "%s %s\n", statusIcon(p.status),
 		p.gray(fmt.Sprintf("%d actions, %d turns, %s", actions, p.state.Turns, elapsed)))
 }
 

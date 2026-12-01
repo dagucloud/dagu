@@ -21,6 +21,7 @@ import (
 // A coordinator whose own key does not match its certificate exits with
 // code 1, naming both files (Spec 108 §Bring Your Own Certificates).
 func TestOwnCertificateKeyMismatch(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	certFile, _ := peercert.Write(t, dir, peercert.Options{Name: "server"})
 	_, otherKey := peercert.Write(t, dir, peercert.Options{Name: "other"})
@@ -40,6 +41,7 @@ func TestOwnCertificateKeyMismatch(t *testing.T) {
 // days, and lacks client authentication gets three warnings, and the
 // coordinator still serves (Spec 108 §Bring Your Own Certificates).
 func TestOwnCertificateWarnings(t *testing.T) {
+	t.Parallel()
 	certFile, keyFile := peercert.Write(t, t.TempDir(), peercert.Options{
 		Name:        "server",
 		DNSNames:    []string{"coordinator.test"},

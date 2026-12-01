@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { render, screen } from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
+import userEvent from '@/test/userEvent';
 import { describe, expect, it, vi } from 'vitest';
 import { Status } from '@/api/v1/schema';
 import { run } from '../../data/__tests__/fixtures';

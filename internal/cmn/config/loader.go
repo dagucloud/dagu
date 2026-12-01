@@ -77,6 +77,16 @@ type ConfigLoader struct {
 	// legacySettings holds, by setting key, what Settings reports for a
 	// setting that Load filled from a deprecated key or variable.
 	legacySettings map[string]Setting
+	// flags holds, by config key, the command-line flag that set the key.
+	flags map[string]string
+	// sources holds what Config.Sources reports.
+	sources map[string]ValueSource
+	// configFileUsed and adminConfig are the config files valueSource
+	// names. adminConfig is nil without a legacy admin.yaml.
+	configFileUsed string
+	adminConfig    *viper.Viper
+	// defaultConfigFile is what Config.Paths.DefaultConfigFile reports.
+	defaultConfigFile string
 }
 
 // ConfigLoaderOption defines a functional option for configuring a ConfigLoader.
@@ -94,6 +104,15 @@ func WithConfigFile(configFile string) ConfigLoaderOption {
 func WithAppHomeDir(dir string) ConfigLoaderOption {
 	return func(l *ConfigLoader) {
 		l.appHomeDir = dir
+	}
+}
+
+// WithFlags names, by config key, the command-line flags that set keys, so
+// Config.Sources reports them, such as "--coordinator.host" for
+// "coordinator.host".
+func WithFlags(flags map[string]string) ConfigLoaderOption {
+	return func(l *ConfigLoader) {
+		l.flags = flags
 	}
 }
 
@@ -405,17 +424,23 @@ func (l *ConfigLoader) Load() (*Config, error) {
 	}
 
 	// Merge legacy admin.yaml for backward compatibility
+	var adminFileUsed string
 	l.v.SetConfigName("admin")
 	if err := l.v.MergeInConfig(); err != nil {
 		if _, ok := err.(viper.ConfigFileNotFoundError); !ok {
 			return nil, fmt.Errorf("failed to read admin config: %w", err)
 		}
-	} else if l.requires(SectionServer) {
-		configFilesUsed = append(configFilesUsed, l.v.ConfigFileUsed())
-		if err := l.mergeTrustedProxyMappingsFile(l.v.ConfigFileUsed()); err != nil {
-			return nil, err
+	} else {
+		adminFileUsed = l.v.ConfigFileUsed()
+		if l.requires(SectionServer) {
+			configFilesUsed = append(configFilesUsed, adminFileUsed)
+			if err := l.mergeTrustedProxyMappingsFile(adminFileUsed); err != nil {
+				return nil, err
+			}
 		}
 	}
+	l.setSourceFiles(configFileUsed, fileutil.ResolvePathOrBlank(adminFileUsed))
+	l.sources = l.valueSources()
 	if err := l.loadOIDCWorkspaceMappingsEnv(); err != nil {
 		return nil, err
 	}
@@ -452,6 +477,7 @@ func (l *ConfigLoader) Load() (*Config, error) {
 	}
 
 	cfg.Paths.ConfigFileUsed = configFileUsed
+	cfg.Paths.DefaultConfigFile = l.defaultConfigFile
 	for _, filename := range configFilesUsed {
 		resolved, err := l.resolvePath("config file", filename)
 		if err != nil {
@@ -462,6 +488,7 @@ func (l *ConfigLoader) Load() (*Config, error) {
 	l.finalizeBaseEnv(cfg)
 	cfg.Notices = l.notices
 	cfg.Warnings = l.warnings
+	cfg.Sources = l.sources
 	cfg.WorkspaceAccessKeys = l.workspaceAccessKeys()
 
 	return cfg, nil
@@ -509,6 +536,7 @@ func (l *ConfigLoader) buildConfig(def Definition) (*Config, error) {
 		return nil, err
 	}
 	cfg.ProjectsEnabled = l.v.GetBool(projectsSwitchKey)
+	cfg.ConnectionsEnabled = l.v.GetBool(connectionsSwitchKey)
 	if err := l.loadSecretFiles(&def); err != nil {
 		return nil, err
 	}
@@ -595,8 +623,15 @@ func (l *ConfigLoader) loadCoreConfig(cfg *Config, def Definition) error {
 		SkipExamples:           l.v.GetBool("skip_examples"),
 		EnvPassthrough:         envPassthrough,
 		EnvPassthroughPrefixes: envPassthroughPrefixes,
+		LoginShellPath:         strings.TrimSpace(def.LoginShellPath),
 		BaseEnv:                baseEnv,
 		Peer:                   l.loadPeerConfig(def.Peer),
+	}
+	if cfg.Core.LoginShellPath == "" {
+		cfg.Core.LoginShellPath = LoginShellPathAuto
+	}
+	if !slices.Contains(LoginShellPathModes, cfg.Core.LoginShellPath) {
+		return fmt.Errorf("login_shell_path must be one of %s, got %q", strings.Join(LoginShellPathModes, ", "), cfg.Core.LoginShellPath)
 	}
 	cfg.OpenCode = OpenCodeConfig{
 		Executable:     strings.TrimSpace(l.v.GetString("opencode.executable")),
@@ -682,10 +717,15 @@ func (l *ConfigLoader) loadPeerConfig(def PeerDef) Peer {
 		KeyFile:       def.KeyFile,
 		ClientCaFile:  def.ClientCaFile,
 		SkipTLSVerify: def.SkipTLSVerify,
-		Insecure:      def.Insecure,
+		// Insecure is true while peer.insecure is unset; InsecureUnset lets a
+		// TLS source still select built-in TLS.
+		Insecure:      def.Insecure || !l.v.IsSet("peer.insecure"),
+		InsecureUnset: !l.v.IsSet("peer.insecure"),
 		MaxRetries:    def.MaxRetries,
 		RetryInterval: l.parseDuration("peer.retry_interval", def.RetryInterval),
 		Token:         strings.TrimSpace(def.Token),
+		CACertFile:    def.CACertFile,
+		CAKeyFile:     def.CAKeyFile,
 	}
 }
 
@@ -1192,7 +1232,7 @@ func (l *ConfigLoader) mergeTrustedProxyMappingsFile(filename string) error {
 		return nil
 	}
 
-	data, err := os.ReadFile(filename)
+	data, err := os.ReadFile(filename) //nolint:gosec // filename is a config file this loader already read
 	if err != nil {
 		return fmt.Errorf("failed to read proxy authentication mappings from %q: %w", filename, err)
 	}
@@ -1646,6 +1686,7 @@ func (l *ConfigLoader) loadCoordinatorConfig(cfg *Config, def Definition) {
 		cfg.Coordinator.Port = def.Coordinator.Port
 		cfg.Coordinator.HealthPort = def.Coordinator.HealthPort
 		cfg.Coordinator.RequireToken = def.Coordinator.RequireToken
+		cfg.Coordinator.RequireTLS = def.Coordinator.RequireTLS
 		if def.Coordinator.WorkerWaitTimeout != "" {
 			timeout, err := time.ParseDuration(def.Coordinator.WorkerWaitTimeout)
 			if err != nil {
@@ -1683,7 +1724,7 @@ func (l *ConfigLoader) loadWorkerConfig(cfg *Config, def Definition) {
 		cfg.Worker.HealthPort = def.Worker.HealthPort
 
 		if def.Worker.Labels != nil {
-			cfg.Worker.Labels = parseLabels(def.Worker.Labels)
+			cfg.Worker.Labels = ParseWorkerLabels(def.Worker.Labels)
 		}
 
 		if def.Worker.Coordinators != nil {
@@ -1691,6 +1732,7 @@ func (l *ConfigLoader) loadWorkerConfig(cfg *Config, def Definition) {
 			cfg.Worker.Coordinators = addresses
 			l.warnings = append(l.warnings, addrWarnings...)
 		}
+		cfg.Worker.Invite = strings.TrimSpace(def.Worker.Invite)
 
 		if def.Worker.PostgresPool != nil {
 			l.loadPostgresPoolConfig(&cfg.Worker.PostgresPool, def.Worker.PostgresPool)
@@ -2191,9 +2233,10 @@ func (l *ConfigLoader) explicitPaths(paths PathsConfig, def Definition) Explicit
 	}
 }
 
-// setBySource reports whether the config file or the environment sets key.
+// setBySource reports whether a flag, the environment, or a config file sets
+// key.
 func (l *ConfigLoader) setBySource(key string) bool {
-	return l.settingSource(key, envNames(key)) != SourceDefault
+	return l.valueSource(key).Kind != SourceKindDefault
 }
 
 func (l *ConfigLoader) finalizePaths(cfg *Config) error {
@@ -2226,6 +2269,9 @@ func (l *ConfigLoader) finalizePaths(cfg *Config) error {
 		cfg.Paths.ToolsDir = filepath.Join(cfg.Paths.DataDir, "tools")
 	}
 	cfg.Core.Peer.TokenFile = filepath.Join(cfg.Paths.DataDir, "coordinator", "peer-token")
+	cfg.Core.Peer.GeneratedCAFile = filepath.Join(cfg.Paths.DataDir, "coordinator", "peer-ca.pem")
+	cfg.Core.Peer.PublishedCAFile = filepath.Join(cfg.Paths.DataDir, "coordinator", "peer-ca.crt")
+	cfg.Core.Peer.FallbackFile = filepath.Join(cfg.Paths.DataDir, "coordinator", "peer-h2c.json")
 
 	// Suspend flags default under the shared data directory so every process
 	// observing the same data_dir sees identical suspension state. A legacy
@@ -2474,6 +2520,7 @@ func (l *ConfigLoader) setupViper(xdgConfig XDGConfig, homeDir, configFile, appH
 	}
 
 	l.legacySuspendFlagsDir = paths.LegacySuspendFlagsDir
+	l.defaultConfigFile = filepath.Join(paths.ConfigDir, "config.yaml")
 	l.configureViper(paths.ConfigDir, configFile)
 	l.bindEnvironmentVariables()
 	l.setViperDefaultValues(paths)
@@ -2544,9 +2591,6 @@ func (l *ConfigLoader) setViperDefaultValues(paths Paths) {
 	l.v.SetDefault("scheduler.lock_retry_interval", "5s")
 	l.v.SetDefault("scheduler.retry_failure_window", "24h")
 	l.v.SetDefault("scheduler.failover_recovery_window", defaultFailoverRecoveryWindow.String())
-
-	// Peer
-	l.v.SetDefault("peer.insecure", true)
 
 	// Audit
 	l.v.SetDefault("audit.retention_days", 7)
@@ -2630,6 +2674,7 @@ var envBindings = []envBinding{
 	{key: "dag_discovery.skip_directories", env: "DAG_DISCOVERY_SKIP_DIRECTORIES"},
 	{key: "env_passthrough", env: "ENV_PASSTHROUGH"},
 	{key: "env_passthrough_prefixes", env: "ENV_PASSTHROUGH_PREFIXES"},
+	{key: "login_shell_path", env: "LOGIN_SHELL_PATH"},
 	{key: "opencode.executable", env: "OPENCODE_EXECUTABLE"},
 	{key: "opencode.env_passthrough", env: "OPENCODE_ENV_PASSTHROUGH"},
 	{key: "browser.sandbox", env: "BROWSER_SANDBOX"},
@@ -2782,6 +2827,7 @@ var envBindings = []envBinding{
 	{key: "coordinator.health_port", env: "COORDINATOR_HEALTH_PORT"},
 	{key: "coordinator.worker_wait_timeout", env: "COORDINATOR_WORKER_WAIT_TIMEOUT"},
 	{key: "coordinator.require_token", env: "COORDINATOR_REQUIRE_TOKEN"},
+	{key: "coordinator.require_tls", env: "COORDINATOR_REQUIRE_TLS"},
 
 	// Worker
 	{key: "worker.id", env: "WORKER_ID"},
@@ -2790,11 +2836,14 @@ var envBindings = []envBinding{
 	{key: "worker.coordinators", env: "WORKER_COORDINATORS"},
 	{key: "worker.health_port", env: "WORKER_HEALTH_PORT"},
 	{key: "worker.shutdown_timeout", env: "WORKER_SHUTDOWN_TIMEOUT"},
+	{key: "worker.invite", env: "WORKER_INVITE", secret: true},
 
 	// Peer
 	{key: "peer.cert_file", env: "PEER_CERT_FILE"},
 	{key: "peer.key_file", env: "PEER_KEY_FILE"},
 	{key: "peer.client_ca_file", env: "PEER_CLIENT_CA_FILE"},
+	{key: "peer.ca_cert_file", env: "PEER_CA_CERT_FILE"},
+	{key: "peer.ca_key_file", env: "PEER_CA_KEY_FILE"},
 	{key: "peer.skip_tls_verify", env: "PEER_SKIP_TLS_VERIFY"},
 	{key: "peer.insecure", env: "PEER_INSECURE"},
 	{key: "peer.token", env: "PEER_TOKEN", secret: true},
@@ -2910,16 +2959,25 @@ func (l *ConfigLoader) configureViper(configDir, configFile string) {
 	l.v.AutomaticEnv()
 }
 
-// parseLabels parses worker labels from a comma-separated string or a list of
-// key or key=value entries, or from a map. A key with no value or a null value
-// is a label with no value. Entries are kept as written: the worker applies the
-// label rules, so a malformed entry stops it instead of being dropped.
-func parseLabels(input any) map[string]string {
+// ParseWorkerLabels parses worker labels from a string of comma-separated
+// entries, a []string or []any of entries, or a map[string]any or
+// map[any]any of keys to values. An entry is key or key=value. From a
+// string or a slice, it trims each entry, its key, and its value, skips
+// blank entries, and keeps the last value of a key given more than once.
+// A key with no value or a null value is a label with no value. Any other
+// type gives no labels. Entries are otherwise kept as written: the worker
+// applies the label rules, so a malformed entry stops it instead of being
+// dropped.
+func ParseWorkerLabels(input any) map[string]string {
 	labels := make(map[string]string)
 
 	switch v := input.(type) {
 	case string:
 		for entry := range strings.SplitSeq(v, ",") {
+			addLabelEntry(labels, entry)
+		}
+	case []string:
+		for _, entry := range v {
 			addLabelEntry(labels, entry)
 		}
 	case []any:

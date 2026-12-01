@@ -4,9 +4,7 @@ env:
 steps:
   - id: each
     foreach:
-      # The first item keeps its browser open while the second starts its
-      # own.
-      items: [8s, 1s]
+      items: [first, second]
       max_concurrent: 2
       steps:
         - id: turn
@@ -14,14 +12,16 @@ steps:
           with:
             url: ${SHOP_URL}/items/turn?item=${foreach.index}
             poll_interval: 200ms
+        # The first item's page is ready only once the second item's
+        # browser shows its page, so the first keeps its browser open while
+        # the second starts its own.
         - id: look
           depends: turn
           action: browser.run
           with:
             url: ${SHOP_URL}/items/page?item=${foreach.index}
             do:
-              - wait: {duration: "${foreach.item}"}
-              - expect: {text: "Item ${foreach.index}"}
+              - expect: {text: "Item ${foreach.index} ready", within: 1m}
     output: EACH
   - id: record
     depends: each

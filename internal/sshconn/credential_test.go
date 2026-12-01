@@ -5,9 +5,6 @@ package sshconn
 
 import (
 	"context"
-	"crypto/ed25519"
-	"crypto/rand"
-	"encoding/pem"
 	"os"
 	"path/filepath"
 	"testing"
@@ -19,8 +16,10 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/ir"
 )
 
-// testKey is a generated ed25519 key in plain and passphrase-protected
-// OpenSSH PEM form.
+// testKey is an ed25519 key in plain and passphrase-protected OpenSSH PEM
+// form. The protected form takes one bcrypt round (ssh-keygen -a 1), which
+// the parser reads from the key, so decrypting it stays cheap under the race
+// detector.
 type testKey struct {
 	public    gossh.PublicKey
 	plain     string
@@ -29,22 +28,31 @@ type testKey struct {
 
 const testPassphrase = "correct horse"
 
+const testKeyPlain = `-----BEGIN OPENSSH PRIVATE KEY-----
+b3BlbnNzaC1rZXktdjEAAAAABG5vbmUAAAAEbm9uZQAAAAAAAAABAAAAMwAAAAtzc2gtZW
+QyNTUxOQAAACD7OQFguatRwgvQpyihqU5WWjd9ouBqNzMLMp+FwkuaEAAAAIhCfLC3Qnyw
+twAAAAtzc2gtZWQyNTUxOQAAACD7OQFguatRwgvQpyihqU5WWjd9ouBqNzMLMp+FwkuaEA
+AAAEAjLXemuvPNRbjs0cEGvGknnfz774xIgPSUOXad03SGMfs5AWC5q1HCC9CnKKGpTlZa
+N32i4Go3Mwsyn4XCS5oQAAAAAAECAwQF
+-----END OPENSSH PRIVATE KEY-----
+`
+
+const testKeyEncrypted = `-----BEGIN OPENSSH PRIVATE KEY-----
+b3BlbnNzaC1rZXktdjEAAAAACmFlczI1Ni1jdHIAAAAGYmNyeXB0AAAAGAAAABAFRME2pQ
+5dS0ejUySYRCOqAAAAAQAAAAEAAAAzAAAAC3NzaC1lZDI1NTE5AAAAIPs5AWC5q1HCC9Cn
+KKGpTlZaN32i4Go3Mwsyn4XCS5oQAAAAkKx9oxYDyGG7IGKjjo6Yw3pABxtLcdZb4kNO9z
+qJJDuaRhiQVDuO+ohAUO6TuV9XNcwzJomd/dIYOFVS3eoge/qHPegNlPO/Z+sakMCaDFfk
+aFyPJ5XjyASt3TxU9FL3l5F1+nDJjiaQTWujSqGRsPLvLTAaIokGoQy1IyWXriJCiMqwO5
+ERWQms36fBGpLRkw==
+-----END OPENSSH PRIVATE KEY-----
+`
+
 func newTestKey(t *testing.T) testKey {
 	t.Helper()
 
-	pub, priv, err := ed25519.GenerateKey(rand.Reader)
+	signer, err := gossh.ParsePrivateKey([]byte(testKeyPlain))
 	require.NoError(t, err)
-	public, err := gossh.NewPublicKey(pub)
-	require.NoError(t, err)
-	plain, err := gossh.MarshalPrivateKey(priv, "")
-	require.NoError(t, err)
-	encrypted, err := gossh.MarshalPrivateKeyWithPassphrase(priv, "", []byte(testPassphrase))
-	require.NoError(t, err)
-	return testKey{
-		public:    public,
-		plain:     string(pem.EncodeToMemory(plain)),
-		encrypted: string(pem.EncodeToMemory(encrypted)),
-	}
+	return testKey{public: signer.PublicKey(), plain: testKeyPlain, encrypted: testKeyEncrypted}
 }
 
 func TestKeySigner(t *testing.T) {

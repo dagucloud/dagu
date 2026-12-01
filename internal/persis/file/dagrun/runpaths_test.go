@@ -21,6 +21,8 @@ import (
 // A rebuild of the retry candidates reads statuses through the shared status
 // cache, so every later reader of the cache still gets resolved paths.
 func TestRunPathsRetryCandidateRebuild(t *testing.T) {
+	t.Parallel()
+
 	ctx := context.Background()
 	root := t.TempDir()
 	dirs := runpath.Dirs{Log: filepath.Join(root, "logs"), Artifact: filepath.Join(root, "artifacts")}
@@ -55,18 +57,21 @@ func TestRunPathsRetryCandidateRebuild(t *testing.T) {
 // A write that compacts a status file grown past its limit keeps the record
 // in its stored form, so a long-running run keeps relative paths.
 func TestRunPathsSizeCompaction(t *testing.T) {
+	t.Parallel()
+
 	ctx := context.Background()
 	root := t.TempDir()
 	dirs := runpath.Dirs{Log: filepath.Join(root, "logs"), Artifact: filepath.Join(root, "artifacts")}
 	file := filepath.Join(createTempDir(t), "status.dat")
 	att, err := NewAttempt(file, nil, withRunPaths(runpath.New(dirs, dirs, true)))
 	require.NoError(t, err)
+	att.maxSize = testMaxSize
 	require.NoError(t, att.Open(ctx))
 	defer func() { _ = att.Close(ctx) }()
 
 	big := createTestStatus(ir.Running)
 	big.Log = filepath.Join(dirs.Log, "etl", "dag-run_run-1", "dag-run.log")
-	big.Nodes[0].Error = strings.Repeat("y", statusFileMaxSize+1)
+	big.Nodes[0].Error = strings.Repeat("y", testMaxSize+1)
 	require.NoError(t, att.Write(ctx, big))
 	require.NoError(t, att.Write(ctx, big))
 	require.Zero(t, att.appended, "the second write compacts")

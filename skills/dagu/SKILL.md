@@ -39,4 +39,149 @@ Dagu runs workflows that are YAML DAGs. This skill gives short defaults and rout
 - Files of the working directory in a step: `references/file-dependencies.md`.
 - External CLI agents with `harness.run`: `references/harnesses.md`.
 
-`references/INDEX.md` lists every reference file with its use. Load only the file that the task needs.
+## Example of Params, template step, and artifacts
+
+```yaml
+params:
+  type: object
+  properties:
+    name:
+      type: string
+      maxLength: 50
+    age:
+      type: integer
+      minimum: 0
+      maximum: 120
+    favorite_color:
+      type: string
+  required: [name, age]
+
+steps:
+  - id: render
+    action: template.render
+    with:
+      data:
+        name: ${params.name}
+        age: ${params.age}
+        favorite_color: ${params.favorite_color}
+      template: |
+        Hello, {{ .name }}!
+        You are {{ .age }} years old.
+        {{- if .favorite_color }}
+        Your favorite color is {{ .favorite_color }}.
+        {{- end }}
+    stdout:
+      artifact: greeting.txt
+```
+
+## Example of Large Command Output as Artifact
+
+```yaml
+steps:
+  - id: report
+    run: ./generate-report --format markdown
+    stdout:
+      artifact: reports/report.md
+```
+
+## Example of Reproducible External CLI
+
+```yaml
+tools:
+  - jqlang/jq@jq-1.7.1
+
+steps:
+  - id: inspect
+    run: jq --version
+```
+
+## Example of Object-Form Output
+
+```yaml
+steps:
+  - id: inspect_build
+    run: echo '{"version":"v1.2.3","artifact":{"url":"https://example.test/app.tgz"}}'
+    output:
+      # decode + select act as a lightweight contract check:
+      # malformed JSON or a missing selected field fails the step.
+      version:
+        from: stdout
+        decode: json
+        select: .version
+      artifact:
+        from: stdout
+        decode: json
+        select: .artifact
+
+  - id: publish
+    depends: [inspect_build]
+    output:
+      versionLabel: "ver - ${inspect_build.output.version}"
+      artifactUrl: "${inspect_build.output.artifact.url}"
+```
+
+## Example of Action Outputs
+
+```yaml
+steps:
+  - id: classify
+    run: ./classify.sh "${params.INPUT}"
+    stdout:
+      outputs:
+        fields:
+          label:
+            decode: json
+            select: .label
+          confidence:
+            decode: json
+            select: .confidence
+
+  - id: publish
+    depends: [classify]
+    action: outputs.write
+    with:
+      values:
+        label: ${classify.outputs.label}
+        reviewed: false
+```
+
+## Example of Human Input
+
+```yaml
+steps:
+  - id: review
+    action: human.task
+    with:
+      prompt: Choose the deployment target
+      form:
+        type: object
+        properties:
+          environment:
+            type: string
+            enum: [staging, production]
+          note:
+            type: string
+            default: ""
+        required: [environment]
+
+  - id: deploy
+    depends: [review]
+    run: ./deploy --environment '${steps.review.outputs.environment}' --note '${steps.review.outputs.note}'
+```
+
+Complete the task from a local CLI context with `dagu human-task complete --run-id=<run-id> --step=review --input environment=production <dag-name>`. A form is optional for acknowledgement-only tasks. Human tasks cannot be used in sub-DAGs; a distributed root run is re-queued through the scheduler after completion.
+
+## Reference Guide
+
+Load only the file you need:
+
+- `references/steptypes.md` when choosing an action or checking action-specific behavior such as `human.task`, `dag.run`, `parallel`, `git.worktree.*`, `jq.filter`, `js.run`, `file.*`, `xlsx.*`, `state.*`, `template.render`, `chat.completion`, `browser.*`, or `computer.*`
+- `references/dagu-action.md` when creating a reusable `dagu-action.yaml` package or checking action input/output schema behavior
+- `references/cli.md` when choosing or using Dagu CLI commands, including workflow inspection, execution, and cleanup operations, writing or running workflow tests (`*.test.yaml` files and `dagu test`), and browser sessions for building a browser step on a site you have not seen
+- `references/server-operations.md` when the task targets a running Dagu server: reading or changing DAGs, starting, stopping or retrying runs, or checking run status and logs through MCP, REST, or a remote context
+- `references/context.md` when using `${context.*}` metadata references or declared step `outputs:`
+- `references/build.md` when creating or troubleshooting a `type: build` file workflow, path references, reuse decisions, or `--no-reuse`
+- `references/file-dependencies.md` when a DAG needs scripts, configuration, or other files from its working directory
+- `references/harnesses.md` only when the DAG invokes external CLI harnesses through `harness.run`
+- `references/coming-from-rundeck.md` when moving Rundeck nodes, node filters, or jobs that dispatch to nodes to Dagu inventories and steps with `nodes`
+- `references/coming-from-ansible.md` when moving Ansible inventories, plays, `serial`, `forks`, or `--limit` to Dagu inventories and steps with `nodes`

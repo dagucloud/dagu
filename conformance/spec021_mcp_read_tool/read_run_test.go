@@ -16,6 +16,7 @@ import (
 )
 
 func TestReadRunTargets(t *testing.T) {
+	t.Parallel()
 	fixture := newReadFixture(t)
 
 	t.Run("runs target", func(t *testing.T) {
@@ -54,6 +55,7 @@ func TestReadRunTargets(t *testing.T) {
 // Spec 021: a run and its steps carry RFC 3339 times with millisecond
 // precision, and a very fast step never finishes before it starts.
 func TestReadRunTimesHaveMilliseconds(t *testing.T) {
+	t.Parallel()
 	fixture := newReadFixture(t)
 	result := callRead(t, fixture.session, map[string]any{
 		"target":   "run",
@@ -84,6 +86,7 @@ func TestReadRunTimesHaveMilliseconds(t *testing.T) {
 }
 
 func TestReadStepLogQueries(t *testing.T) {
+	t.Parallel()
 	fixture := newReadFixture(t)
 
 	callStepLog := func(t *testing.T, query string) map[string]any {
@@ -133,6 +136,7 @@ func TestReadStepLogQueries(t *testing.T) {
 }
 
 func TestReadSubRunDrillDown(t *testing.T) {
+	t.Parallel()
 	server := mcptest.NewServer(t)
 	server.CreateDAG(t, "mcp_sub_parent", `steps:
   - name: call-child
@@ -201,6 +205,7 @@ steps:
 }
 
 func TestReadRunURIMode(t *testing.T) {
+	t.Parallel()
 	fixture := newReadFixture(t)
 
 	tests := []struct {
@@ -252,6 +257,7 @@ func TestReadRunURIMode(t *testing.T) {
 }
 
 func TestReadRunURIUsesCanonicalNameSegment(t *testing.T) {
+	t.Parallel()
 	fixture := newDottedDAGReadFixture(t)
 
 	result := callRead(t, fixture.session, map[string]any{
@@ -288,6 +294,7 @@ func requireRunListItem(t *testing.T, item map[string]any, dagName, dagRunID str
 }
 
 func TestReadRunReportsWaitingSteps(t *testing.T) {
+	t.Parallel()
 	const dagName = "mcp_read_waiting_steps"
 
 	server := mcptest.NewServer(t)
@@ -377,6 +384,7 @@ func requireRunLogsData(t *testing.T, data map[string]any) {
 // Spec 021: a run's collected outputs come back with the run, for the root run
 // and a sub DAG run, through the read tool and the run resources.
 func TestReadRunOutputs(t *testing.T) {
+	t.Parallel()
 	server := mcptest.NewServer(t)
 	server.CreateDAG(t, "mcp_outputs_parent", `steps:
   - name: main
@@ -437,6 +445,7 @@ steps:
 
 // Spec 021: a run without outputs keeps the run detail shape it had before.
 func TestReadRunWithoutOutputs(t *testing.T) {
+	t.Parallel()
 	fixture := newReadFixture(t)
 	data := requireData(t, mcptest.StructuredMap(t, callRead(t, fixture.session, map[string]any{
 		"target":   "run",

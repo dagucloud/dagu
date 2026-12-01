@@ -235,20 +235,22 @@ describe('NodesPage', () => {
     });
     fireEvent.change(labels, { target: { value: 'role=web' } });
     fireEvent.keyDown(labels, { key: 'Enter' });
+    // The name is asked for once it rests for 300 ms.
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     fireEvent.change(
       screen.getByRole('textbox', { name: 'Search by name...' }),
       {
         target: { value: ' web ' },
       }
     );
+    act(() => vi.advanceTimersByTime(300));
+    vi.useRealTimers();
 
-    await waitFor(() =>
-      expect(lastNodesQuery()).toMatchObject({
-        labels: 'role=web',
-        name: 'web',
-        page: 1,
-      })
-    );
+    expect(lastNodesQuery()).toMatchObject({
+      labels: 'role=web',
+      name: 'web',
+      page: 1,
+    });
   });
 
   it('shows the error that names an invalid selector term', () => {

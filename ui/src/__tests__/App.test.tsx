@@ -10,8 +10,11 @@ import { AppBarContext } from '@/contexts/AppBarContext';
 import App from '../App';
 import { useLicense } from '@/hooks/useLicense';
 import { useWorkflowOverlay } from '@/features/peek/WorkflowOverlay';
-import userEvent from '@testing-library/user-event';
+import userEvent from '@/test/userEvent';
 import { useLocation } from 'react-router-dom';
+import { preloadStaticCatalogs } from '@/test/catalogs';
+
+preloadStaticCatalogs();
 
 const {
   clientMock,

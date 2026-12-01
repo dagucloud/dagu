@@ -16,10 +16,20 @@ const uiRoot = path.resolve(
 const workspaceFile = 'src/features/workflow-workspace/__virtual__/Probe.tsx';
 const outsideFile = 'src/features/dags/__virtual__/Probe.tsx';
 
+// The tests read only the messages of the guard rules, so no other rule
+// runs.
+function guardLinter(options: ESLint.Options = {}): ESLint {
+  return new ESLint({
+    cwd: uiRoot,
+    ruleFilter: ({ ruleId }) => ruleId.startsWith('no-restricted-'),
+    ...options,
+  });
+}
+
 let eslint: ESLint;
 
 beforeAll(() => {
-  eslint = new ESLint({ cwd: uiRoot });
+  eslint = guardLinter();
 });
 
 // Only the import rule matters: the probe text has unused imports.
@@ -199,10 +209,13 @@ describe('shared-module guards', { timeout: 60_000 }, () => {
 });
 
 // The probes lint planted text. CI runs no UI lint step, so this block
-// lints the real files of the guarded folders with the same rules.
+// lints the real files of the guarded folders with the same rules. The
+// guards keep the shipped code apart, so the test files, about half of the
+// text to parse, are left out.
 describe('guarded folders', { timeout: 120_000 }, () => {
   it('break no guard rule', async () => {
-    const results = await eslint.lintFiles([
+    const shipped = guardLinter({ ignorePatterns: ['**/__tests__/**'] });
+    const results = await shipped.lintFiles([
       'src/features/workflow-workspace',
       'src/features/visual-editor',
       'src/features/dags/components/dag-editor',

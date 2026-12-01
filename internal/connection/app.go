@@ -26,7 +26,14 @@ type App struct {
 	// or a tenant ID.
 	Tenant string
 	// Endpoints is set only for ProviderOAuth2 and ProviderMCP.
-	Endpoints    *Endpoints
+	Endpoints *Endpoints
+	// DisablePKCE turns PKCE off for a ProviderOAuth2 server that rejects
+	// it. PKCE is on for every other app.
+	DisablePKCE bool
+	// TokenAuth is how a ProviderOAuth2 or ProviderMCP client with a secret
+	// sends it to the token and revoke endpoints. Empty means
+	// TokenAuthBasic.
+	TokenAuth    TokenAuth
 	Status       AppStatus
 	StatusReason string
 	CreatedAt    time.Time
@@ -39,6 +46,14 @@ type Endpoints struct {
 	Token     string
 	Revoke    string
 	Device    string
+	// Issuer is the authorization server's issuer, which its metadata
+	// named, or empty when no metadata was read. An authorization response
+	// that names another issuer is refused (RFC 9207).
+	Issuer string
+	// IssuerInResponse reports that the authorization server names its
+	// issuer in every authorization response, so one without it is
+	// refused.
+	IssuerInResponse bool
 }
 
 // Provider is the identity provider a client and its connections belong to.
@@ -49,6 +64,19 @@ const (
 	ProviderMicrosoft Provider = "microsoft"
 	ProviderOAuth2    Provider = "oauth2"
 	ProviderMCP       Provider = "mcp"
+)
+
+// TokenAuth is how a client sends its secret to a token endpoint, named as
+// RFC 7591's token_endpoint_auth_method names it.
+type TokenAuth string
+
+const (
+	// TokenAuthBasic sends it with HTTP Basic, which RFC 6749 requires
+	// every server to take.
+	TokenAuthBasic TokenAuth = "client_secret_basic"
+	// TokenAuthPost sends it in the form, for a server that takes nothing
+	// else.
+	TokenAuthPost TokenAuth = "client_secret_post"
 )
 
 // AppKind says who owns a client.
@@ -121,12 +149,50 @@ func (a *App) Validate() error {
 	if a.Endpoints != nil && a.Provider != ProviderOAuth2 && a.Provider != ProviderMCP {
 		return invalidf("endpoints are set only for %s and %s", ProviderOAuth2, ProviderMCP)
 	}
+	if a.DisablePKCE && a.Provider != ProviderOAuth2 {
+		return invalidf("PKCE can be turned off only for %s", ProviderOAuth2)
+	}
+	switch {
+	case a.TokenAuth == "":
+	case a.Provider != ProviderOAuth2 && a.Provider != ProviderMCP:
+		return invalidf("the token endpoint auth method is set only for %s and %s", ProviderOAuth2, ProviderMCP)
+	case a.TokenAuth != TokenAuthBasic && a.TokenAuth != TokenAuthPost:
+		return invalidf("unknown token endpoint auth method %q", a.TokenAuth)
+	}
+	if a.Provider == ProviderOAuth2 || a.Provider == ProviderMCP {
+		if a.Endpoints == nil || a.Endpoints.Token == "" {
+			return invalidf("an %s app needs its token URL", a.Provider)
+		}
+		// An mcp connection signs in only with the authorization code grant.
+		if a.Provider == ProviderMCP && a.Endpoints.Authorize == "" {
+			return invalidf("an %s app needs its authorize URL", a.Provider)
+		}
+		if err := a.Endpoints.validate(); err != nil {
+			return err
+		}
+	}
 	switch a.Status {
 	case AppStatusOK, AppStatusInvalid:
 	default:
 		return invalidf("unknown app status %q", a.Status)
 	}
 	return nil
+}
+
+// UsesBasicAuth reports whether a's client sends its secret to an oauth2
+// or mcp server's token and revoke endpoints with HTTP Basic. A client without a
+// secret, or one set to TokenAuthPost, sends its credentials in the form.
+func (a *App) UsesBasicAuth() bool {
+	return a.ClientSecret != "" && a.TokenAuth != TokenAuthPost
+}
+
+// TokenURL returns the token URL that a names, or "" for a provider whose
+// endpoints Dagu knows.
+func (a *App) TokenURL() string {
+	if a.Endpoints == nil {
+		return ""
+	}
+	return a.Endpoints.Token
 }
 
 func validateProvider(p Provider) error {

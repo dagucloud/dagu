@@ -53,6 +53,7 @@ import type {
   CanvasViewHandle,
   DagDocModel,
   DagEditOp,
+  DagType,
   EditorCustomActionHint,
   EditorHostProps,
   EditResult,
@@ -154,6 +155,12 @@ export interface VisualEditorValidation {
   dag?: ApiDAGDetails;
   issues: ValidationIssue[];
   referenceScope?: ReferenceScope;
+  /**
+   * Type of a DAG whose text has no `type` key: the type of the base config.
+   * Defaults to the type of `dag`, which holds while the text stays the one
+   * that built `dag`.
+   */
+  inheritedType?: DagType;
 }
 
 export interface VisualEditorProps extends EditorHostProps {
@@ -481,9 +488,10 @@ export function VisualEditor(props: VisualEditorProps): ReactElement {
   } = props;
   const { ts } = useI18n();
   const { schema } = useSchema();
-  const { model, frozen, sync } = useDocModel(text);
-
   const details = validation?.dag;
+  const inheritedType = validation?.inheritedType ?? details?.type;
+  const { model, frozen, sync } = useDocModel(text, inheritedType);
+
   const names = useMemo(
     () => resolveStepNames(model, details),
     [model, details]
@@ -978,6 +986,7 @@ export function VisualEditor(props: VisualEditorProps): ReactElement {
     text,
     setText,
     names,
+    inheritedType,
     editorRef: yamlVisible ? yamlEditorRef : undefined,
   });
 
@@ -1249,13 +1258,15 @@ export function VisualEditor(props: VisualEditorProps): ReactElement {
     if (!canEdit) return NOTHING_TO_EDIT;
     const after = clipboardSteps()[0] ?? null;
     return applyResult((input) =>
-      pasteStepsOp(parseDagDoc(input), yaml, after)
+      pasteStepsOp(parseDagDoc(input, inheritedType), yaml, after)
     );
   };
   const duplicateSelection = (step?: StepKey): EditResult => {
     const steps = clipboardSteps(step);
     if (!canEdit || steps.length === 0) return NOTHING_TO_EDIT;
-    return applyResult((input) => duplicateStepsOp(parseDagDoc(input), steps));
+    return applyResult((input) =>
+      duplicateStepsOp(parseDagDoc(input, inheritedType), steps)
+    );
   };
 
   // The dock takes the place of the other panels of the drawer, for the step
@@ -1458,6 +1469,7 @@ export function VisualEditor(props: VisualEditorProps): ReactElement {
     {
       scope: validation?.referenceScope,
       model: canPublish ? model : undefined,
+      inheritedType,
     }
   );
   const candidatesAtPath = useCallback(

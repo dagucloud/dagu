@@ -9,6 +9,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/test"
 )
 
+// The tests mostly wait on step processes, schedulers, and timers.
 func TestMain(m *testing.M) {
-	test.Main(m)
+	test.Main(m, test.WithParallelPerCPU(2))
 }

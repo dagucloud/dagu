@@ -23,6 +23,8 @@ import (
 )
 
 func TestScheduler_StandbyHealthServerStartsBeforeLockAndStopsCleanly(t *testing.T) {
+	t.Parallel()
+
 	now := time.Date(2020, 1, 1, 0, 0, 0, 0, time.UTC)
 	clock := func() time.Time { return now }
 
@@ -60,6 +62,8 @@ func TestScheduler_StandbyHealthServerStartsBeforeLockAndStopsCleanly(t *testing
 }
 
 func TestHealthRole(t *testing.T) {
+	t.Parallel()
+
 	fixture := newHASchedulerFixture(t)
 	ctx := context.Background()
 

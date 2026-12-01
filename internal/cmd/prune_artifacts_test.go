@@ -32,6 +32,8 @@ func pruneArtifactRunDir(t *testing.T, root, dagName, dagRunID string) string {
 }
 
 func TestPruneArtifactsCommand(t *testing.T) {
+	t.Parallel()
+
 	t.Run("RemovesOrphanedArtifactDir", func(t *testing.T) {
 		t.Parallel()
 
@@ -81,31 +83,6 @@ func TestPruneArtifactsCommand(t *testing.T) {
 
 		th.RunCommand(t, cmd.PruneArtifacts(), test.CmdTest{
 			Args: []string{"prune-artifacts", "--dry-run"},
-		})
-
-		assert.DirExists(t, dir)
-	})
-
-	// Not parallel: the subtest replaces the process-global os.Stdin to answer
-	// the confirmation prompt.
-	t.Run("QuietStillRequiresConfirmation", func(t *testing.T) {
-		th := test.SetupCommand(t)
-		dir := pruneArtifactRunDir(t, th.Config.Paths.ArtifactDir, "gone-dag", "gone-run")
-
-		stdin, input, err := os.Pipe()
-		require.NoError(t, err)
-		originalStdin := os.Stdin
-		os.Stdin = stdin
-		t.Cleanup(func() {
-			os.Stdin = originalStdin
-			require.NoError(t, stdin.Close())
-		})
-		_, err = input.WriteString("n\n")
-		require.NoError(t, err)
-		require.NoError(t, input.Close())
-
-		th.RunCommand(t, cmd.PruneArtifacts(), test.CmdTest{
-			Args: []string{"prune-artifacts", "--quiet"},
 		})
 
 		assert.DirExists(t, dir)
@@ -161,4 +138,29 @@ func TestPruneArtifactsCommand(t *testing.T) {
 			assert.Contains(t, err.Error(), "invalid --older-than", value)
 		}
 	})
+}
+
+// --quiet still asks before it prunes. The test replaces the process-global
+// os.Stdin to answer the prompt, so it does not run in parallel.
+func TestPruneArtifactsQuietConfirmation(t *testing.T) {
+	th := test.SetupCommand(t)
+	dir := pruneArtifactRunDir(t, th.Config.Paths.ArtifactDir, "gone-dag", "gone-run")
+
+	stdin, input, err := os.Pipe()
+	require.NoError(t, err)
+	originalStdin := os.Stdin
+	os.Stdin = stdin
+	t.Cleanup(func() {
+		os.Stdin = originalStdin
+		require.NoError(t, stdin.Close())
+	})
+	_, err = input.WriteString("n\n")
+	require.NoError(t, err)
+	require.NoError(t, input.Close())
+
+	th.RunCommand(t, cmd.PruneArtifacts(), test.CmdTest{
+		Args: []string{"prune-artifacts", "--quiet"},
+	})
+
+	assert.DirExists(t, dir)
 }

@@ -28,13 +28,13 @@ func attachFiles(ctx context.Context, files []string, maxChars int, messages []i
 	if len(files) == 0 {
 		return 0, nil
 	}
-	prompt := -1
+	var prompt *ir.LLMMessage
 	for i := range messages {
 		if messages[i].Role == ir.LLMRoleUser {
-			prompt = i
+			prompt = &messages[i]
 		}
 	}
-	if prompt < 0 {
+	if prompt == nil {
 		return 0, fmt.Errorf("files needs a user prompt to go with")
 	}
 	entries := make([]string, 0, len(files))
@@ -69,8 +69,8 @@ func attachFiles(ctx context.Context, files []string, maxChars int, messages []i
 	if len(images) > document.MaxImages {
 		return 0, fmt.Errorf("the files hold %d images, image files and scanned pages together; a model step takes up to %d", len(images), document.MaxImages)
 	}
-	messages[prompt].Content = text.String() + messages[prompt].Content
-	messages[prompt].Images = images
+	prompt.Content = text.String() + prompt.Content
+	prompt.Images = images
 	return n, nil
 }
 

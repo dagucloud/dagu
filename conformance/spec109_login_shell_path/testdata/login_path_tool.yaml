@@ -1,0 +1,3 @@
+steps:
+  - name: tool
+    command: spec109-tool

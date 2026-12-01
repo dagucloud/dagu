@@ -8,6 +8,7 @@ import (
 	"slices"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/desktop"
@@ -49,7 +50,7 @@ func (w *fakeWindows) set(list ...desktop.WindowID) {
 // steadyOver wraps elements with a reader whose step sent its last input at
 // sent, within an operation that never ends.
 func steadyOver(els desktop.Elements, windows *fakeWindows, sent time.Time) *steadyElements {
-	return newSteadyElements(els, windows.get, func() time.Time { return sent }, context.Background)
+	return newSteadyElements(els, windows.get, func() time.Time { return sent }, context.Background, defaultSteady)
 }
 
 // A read right after input waits until the screen has been left alone for a
@@ -57,33 +58,37 @@ func steadyOver(els desktop.Elements, windows *fakeWindows, sent time.Time) *ste
 func TestSteadyReadWaitsAfterInput(t *testing.T) {
 	t.Parallel()
 
-	sent := time.Now()
-	els := steadyOver(newFakeElements(), &fakeWindows{}, sent)
-	_, err := els.FrontWindow()
-	require.NoError(t, err)
-	assert.GreaterOrEqual(t, time.Since(sent), quietAfterInput)
+	synctest.Test(t, func(t *testing.T) {
+		sent := time.Now()
+		els := steadyOver(newFakeElements(), &fakeWindows{}, sent)
+		_, err := els.FrontWindow()
+		require.NoError(t, err)
+		assert.GreaterOrEqual(t, time.Since(sent), quietAfterInput)
+	})
 }
 
 // A pattern or a focus counts as input: the read after it waits too.
 func TestSteadyReadWaitsAfterAPatternOrAFocus(t *testing.T) {
 	t.Parallel()
 
-	els := steadyOver(newFakeElements(), &fakeWindows{}, time.Time{})
-	save, err := els.Find(desktop.Selector{Role: desktop.RoleButton, ID: "saveButton"})
-	require.NoError(t, err)
-	require.Len(t, save, 1)
+	synctest.Test(t, func(t *testing.T) {
+		els := steadyOver(newFakeElements(), &fakeWindows{}, time.Time{})
+		save, err := els.Find(desktop.Selector{Role: desktop.RoleButton, ID: "saveButton"})
+		require.NoError(t, err)
+		require.Len(t, save, 1)
 
-	require.NoError(t, els.Apply(save[0], desktop.PatternInvoke, ""))
-	applied := time.Now()
-	_, err = els.FrontWindow()
-	require.NoError(t, err)
-	assert.GreaterOrEqual(t, time.Since(applied), quietAfterInput-windowSettlePoll, "after a pattern")
+		require.NoError(t, els.Apply(save[0], desktop.PatternInvoke, ""))
+		applied := time.Now()
+		_, err = els.FrontWindow()
+		require.NoError(t, err)
+		assert.GreaterOrEqual(t, time.Since(applied), quietAfterInput-windowSettlePoll, "after a pattern")
 
-	require.NoError(t, els.Focus(save[0]))
-	focused := time.Now()
-	_, err = els.FrontWindow()
-	require.NoError(t, err)
-	assert.GreaterOrEqual(t, time.Since(focused), quietAfterInput-windowSettlePoll, "after a focus")
+		require.NoError(t, els.Focus(save[0]))
+		focused := time.Now()
+		_, err = els.FrontWindow()
+		require.NoError(t, err)
+		assert.GreaterOrEqual(t, time.Since(focused), quietAfterInput-windowSettlePoll, "after a focus")
+	})
 }
 
 // A read after a window opened or closed waits until the windows have
@@ -91,21 +96,23 @@ func TestSteadyReadWaitsAfterAPatternOrAFocus(t *testing.T) {
 func TestSteadyReadWaitsForTheWindowsToSettle(t *testing.T) {
 	t.Parallel()
 
-	windows := &fakeWindows{list: []desktop.WindowID{{Handle: 1}, {Handle: 2}}}
-	els := steadyOver(newFakeElements(), windows, time.Time{})
-	_, err := els.FrontWindow()
-	require.NoError(t, err)
+	synctest.Test(t, func(t *testing.T) {
+		windows := &fakeWindows{list: []desktop.WindowID{{Handle: 1}, {Handle: 2}}}
+		els := steadyOver(newFakeElements(), windows, time.Time{})
+		_, err := els.FrontWindow()
+		require.NoError(t, err)
 
-	began := time.Now()
-	_, err = els.FrontWindow()
-	require.NoError(t, err)
-	assert.Less(t, time.Since(began), windowSettle, "the windows did not change")
+		began := time.Now()
+		_, err = els.FrontWindow()
+		require.NoError(t, err)
+		assert.Less(t, time.Since(began), windowSettle, "the windows did not change")
 
-	windows.set(desktop.WindowID{Handle: 1})
-	began = time.Now()
-	_, err = els.Find(desktop.Selector{Role: desktop.RoleButton, ID: "saveButton"})
-	require.NoError(t, err)
-	assert.GreaterOrEqual(t, time.Since(began), windowSettle, "a window closed")
+		windows.set(desktop.WindowID{Handle: 1})
+		began = time.Now()
+		_, err = els.Find(desktop.Selector{Role: desktop.RoleButton, ID: "saveButton"})
+		require.NoError(t, err)
+		assert.GreaterOrEqual(t, time.Since(began), windowSettle, "a window closed")
+	})
 }
 
 // Windows still changing when a wait reaches its limit leave the next read
@@ -113,24 +120,26 @@ func TestSteadyReadWaitsForTheWindowsToSettle(t *testing.T) {
 func TestSteadyReadWaitsAgainAfterUnsettledWindows(t *testing.T) {
 	t.Parallel()
 
-	windows := &fakeWindows{list: []desktop.WindowID{{Handle: 1}}}
-	els := steadyOver(newFakeElements(), windows, time.Time{})
-	els.settleFor, els.settleLimit = 100*time.Millisecond, 300*time.Millisecond
-	_, err := els.FrontWindow()
-	require.NoError(t, err)
+	synctest.Test(t, func(t *testing.T) {
+		windows := &fakeWindows{list: []desktop.WindowID{{Handle: 1}}}
+		els := steadyOver(newFakeElements(), windows, time.Time{})
+		els.timing.settle, els.timing.limit = 100*time.Millisecond, 300*time.Millisecond
+		_, err := els.FrontWindow()
+		require.NoError(t, err)
 
-	windows.set(desktop.WindowID{Handle: 2})
-	windows.keepChanging(true)
-	_, err = els.FrontWindow()
-	require.NoError(t, err)
-	windows.keepChanging(false)
-	require.True(t, els.unsettled, "the windows were still changing at the limit")
+		windows.set(desktop.WindowID{Handle: 2})
+		windows.keepChanging(true)
+		_, err = els.FrontWindow()
+		require.NoError(t, err)
+		windows.keepChanging(false)
+		require.True(t, els.unsettled, "the windows were still changing at the limit")
 
-	began := time.Now()
-	_, err = els.FrontWindow()
-	require.NoError(t, err)
-	assert.GreaterOrEqual(t, time.Since(began), els.settleFor, "the next read waits again")
-	assert.False(t, els.unsettled, "the windows settled")
+		began := time.Now()
+		_, err = els.FrontWindow()
+		require.NoError(t, err)
+		assert.GreaterOrEqual(t, time.Since(began), els.timing.settle, "the next read waits again")
+		assert.False(t, els.unsettled, "the windows settled")
+	})
 }
 
 // A read whose operation ends while it waits gives up with the operation's
@@ -138,13 +147,15 @@ func TestSteadyReadWaitsAgainAfterUnsettledWindows(t *testing.T) {
 func TestSteadyReadEndsWithItsOperation(t *testing.T) {
 	t.Parallel()
 
-	fake := newFakeElements()
-	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
-	defer cancel()
-	sent := time.Now()
-	els := newSteadyElements(fake, (&fakeWindows{}).get, func() time.Time { return sent }, func() context.Context { return ctx })
-	_, err := els.FrontWindow()
-	require.ErrorIs(t, err, context.DeadlineExceeded)
-	assert.Less(t, time.Since(sent), quietAfterInput, "the wait ended with the operation")
-	assert.Zero(t, fake.reads, "nothing was read")
+	synctest.Test(t, func(t *testing.T) {
+		fake := newFakeElements()
+		ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+		defer cancel()
+		sent := time.Now()
+		els := newSteadyElements(fake, (&fakeWindows{}).get, func() time.Time { return sent }, func() context.Context { return ctx }, defaultSteady)
+		_, err := els.FrontWindow()
+		require.ErrorIs(t, err, context.DeadlineExceeded)
+		assert.Less(t, time.Since(sent), quietAfterInput, "the wait ended with the operation")
+		assert.Zero(t, fake.reads, "nothing was read")
+	})
 }

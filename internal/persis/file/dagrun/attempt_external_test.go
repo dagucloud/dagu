@@ -21,6 +21,8 @@ import (
 )
 
 func TestAttemptCloseKeepsSingleStatusFile(t *testing.T) {
+	t.Parallel()
+
 	ctx := context.Background()
 	baseDir := t.TempDir()
 	repository := newFileRepository(baseDir, persis.DAGRunRepositoryOptions{})

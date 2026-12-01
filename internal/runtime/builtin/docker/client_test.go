@@ -5,11 +5,14 @@ package docker
 
 import (
 	"context"
+	"net/http"
+	"net/http/httptest"
 	"net/netip"
 	"os"
 	"path/filepath"
 	"runtime"
 	"sort"
+	"strings"
 	"syscall"
 	"testing"
 
@@ -1806,7 +1809,7 @@ func TestDockerClientRespectsDockerHostEnv(t *testing.T) {
 
 	cli, err := client.New(client.FromEnv)
 	require.NoError(t, err)
-	defer cli.Close()
+	defer func() { require.NoError(t, cli.Close()) }()
 
 	assert.Equal(t, "tcp://test-host:2375", cli.DaemonHost())
 }
@@ -1832,7 +1835,7 @@ func TestDaemonClientOpts_SelectedHostIsolatedFromDockerTLSEnv(t *testing.T) {
 	sockHost := "unix:///run/podman/podman.sock"
 	cli, err := client.New(daemonClientOpts(sockHost)...)
 	require.NoError(t, err, "selected host must not inherit Docker TLS env")
-	defer cli.Close()
+	defer func() { require.NoError(t, cli.Close()) }()
 	assert.Equal(t, sockHost, cli.DaemonHost(), "explicit selection wins over DOCKER_HOST")
 }
 
@@ -1865,4 +1868,52 @@ func TestClientStopAfterCloseIsNilSafe(t *testing.T) {
 		err := c.Stop(syscall.SIGTERM)
 		assert.NoError(t, err)
 	})
+}
+
+// A container that never runs ends the wait at its deadline, with an error
+// that names the state the daemon last reported for it.
+func TestWaitForContainerRunningTimesOut(t *testing.T) {
+	t.Parallel()
+
+	for name, tc := range map[string]struct {
+		inspect func(http.ResponseWriter)
+		status  string
+	}{
+		"missing": {
+			inspect: func(w http.ResponseWriter) {
+				w.WriteHeader(http.StatusNotFound)
+				_, _ = w.Write([]byte(`{"message":"No such container: app"}`))
+			},
+			status: "not found",
+		},
+		"created": {
+			inspect: func(w http.ResponseWriter) {
+				_, _ = w.Write([]byte(`{"Id":"abc","State":{"Status":"created","Running":false}}`))
+			},
+			status: "created",
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			daemon := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				if strings.HasSuffix(r.URL.Path, "/containers/app/json") {
+					tc.inspect(w)
+					return
+				}
+				w.Header().Set("Api-Version", client.MaxAPIVersion)
+				_, _ = w.Write([]byte("OK"))
+			}))
+			t.Cleanup(daemon.Close)
+			cli, err := client.New(client.WithHost("tcp://" + daemon.Listener.Addr().String()))
+			require.NoError(t, err)
+			t.Cleanup(func() { _ = cli.Close() })
+
+			ctx, cancel := context.WithTimeout(context.Background(), 2*defaultPollInterval)
+			defer cancel()
+			err = waitForContainerRunning(ctx, cli, "app")
+			require.EqualError(t, err, "timed out waiting for container to be running (current status: "+tc.status+")")
+		})
+	}
 }

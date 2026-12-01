@@ -97,15 +97,11 @@ async function expectPresent(locator: Locator, present: boolean) {
   }
 }
 
-test.describe('workspace roles', () => {
+// The run actions of the bar show from the md breakpoint.
+test.describe('workspace roles', { tag: '@desktop' }, () => {
   test.skip(
     !hasRBACLicenseSourceConfigured(),
     'requires a Dagu Pro license source for RBAC user management'
-  );
-  // The run actions of the bar show from the md breakpoint.
-  test.skip(
-    ({ viewport }) => (viewport?.width ?? 0) < 768,
-    'desktop layout only'
   );
 
   for (const { role, gates } of ROLES) {
@@ -196,19 +192,19 @@ steps:
           await expect(page.locator('#save-config')).toHaveCount(0);
         }
 
-        // Run controls. The run is active: Stop is in the slot of Start, and
-        // there is no Retry, which is for a failed run. Stop is gated by the
-        // server permission run_dags, which this stack gives to every role;
-        // the viewer has it too, so it is checked from operator up.
+        // Run controls. Start is on the bar. Stop is one of the flat run
+        // icons. Both are gated by the server permission run_dags, which
+        // this stack gives to every role; the viewer has them too, so they
+        // are checked from operator up.
         if (gates.canExecute) {
           await expect(
+            page.getByTestId('ww-run-split').locator('[data-ww-action="start"]')
+          ).toBeVisible();
+          await expect(
             page
-              .getByTestId('ww-run-start-slot')
+              .getByTestId('ww-run-actions')
               .getByRole('button', { name: 'Stop', exact: true })
           ).toBeVisible({ timeout: 30_000 });
-          await expect(
-            page.getByRole('button', { name: 'Retry', exact: true })
-          ).toHaveCount(0);
         }
         // Restoring the definition of a run writes the editor: it needs write access, and the
         // stale run gives it.
@@ -277,83 +273,83 @@ steps:
 // The server permission run_dags: the page reads it from the config that the
 // server writes in the page. The stack gives it to every role, so the test
 // turns it off in the served page.
-test.describe('workspace without the run permission', () => {
-  test.skip(
-    ({ viewport }) => (viewport?.width ?? 0) < 768,
-    'desktop layout only'
-  );
-
-  test('has no Run and no run action', async ({
-    page,
-    request,
-    gotoWorkspace,
-  }) => {
-    test.setTimeout(150_000);
-    const stack = await loadStack();
-    const adminToken = await loginViaAPI(
+test.describe(
+  'workspace without the run permission',
+  { tag: '@desktop' },
+  () => {
+    test('has no Run and no run action', async ({
+      page,
       request,
-      stack.auth.adminUsername,
-      stack.auth.adminPassword
-    );
-    const dagName = uniqueName('e2e-ws-norun');
-    const fileName = await writeLocalDAG(
-      dagName,
-      `
+      gotoWorkspace,
+    }) => {
+      test.setTimeout(150_000);
+      const stack = await loadStack();
+      const adminToken = await loginViaAPI(
+        request,
+        stack.auth.adminUsername,
+        stack.auth.adminPassword
+      );
+      const dagName = uniqueName('e2e-ws-norun');
+      const fileName = await writeLocalDAG(
+        dagName,
+        `
 name: ${dagName}
 steps:
   - name: hello
     run: echo hello
 `
-    );
-    try {
-      await waitForDAGAvailable(request, adminToken, fileName);
-      const runId = await startDAG(request, adminToken, fileName);
-      await waitForRunStatus(request, adminToken, dagName, runId, [
-        'succeeded',
-      ]);
+      );
+      try {
+        await waitForDAGAvailable(request, adminToken, fileName);
+        const runId = await startDAG(request, adminToken, fileName);
+        await waitForRunStatus(request, adminToken, dagName, runId, [
+          'succeeded',
+        ]);
 
-      await page.route('**/*', async (route) => {
-        if (route.request().resourceType() !== 'document') {
-          await route.fallback();
-          return;
-        }
-        const response = await route.fetch();
-        const body = (await response.text()).replace(
-          /runDags:\s*"true"\s*===\s*"true"/,
-          'runDags: false'
+        await page.route('**/*', async (route) => {
+          if (route.request().resourceType() !== 'document') {
+            await route.fallback();
+            return;
+          }
+          const response = await route.fetch();
+          const body = (await response.text()).replace(
+            /runDags:\s*"true"\s*===\s*"true"/,
+            'runDags: false'
+          );
+          await route.fulfill({ response, body });
+        });
+        await loginViaUI(
+          page,
+          stack.auth.adminUsername,
+          stack.auth.adminPassword
         );
-        await route.fulfill({ response, body });
-      });
-      await loginViaUI(
-        page,
-        stack.auth.adminUsername,
-        stack.auth.adminPassword
-      );
-      await useDefaultWorkspaceScope(page);
-      await gotoWorkspace(page, `/dags/${encodeURIComponent(fileName)}`);
-      await expect(
-        canvas(page).getByTestId('ve-canvas-node-steps[0]')
-      ).toBeVisible({ timeout: 30_000 });
-      // The run is still visible: the chip shows it.
-      await expect(page.getByTestId('ww-run-chip')).toBeVisible({
-        timeout: 30_000,
-      });
-
-      // No Run button, no run menu, and none of the run icons.
-      const bar = page.getByTestId('ww-bar');
-      await expect(page.getByTestId('ww-run-split')).toHaveCount(0);
-      await expect(bar.locator('[data-ww-action="start"]')).toHaveCount(0);
-      for (const name of ['Stop', 'Retry', 'Reschedule']) {
+        await useDefaultWorkspaceScope(page);
+        await gotoWorkspace(page, `/dags/${encodeURIComponent(fileName)}`);
         await expect(
-          bar.getByRole('button', { name, exact: true })
-        ).toHaveCount(0);
+          canvas(page).getByTestId('ve-canvas-node-steps[0]')
+        ).toBeVisible({ timeout: 30_000 });
+        // The run is still visible: the chip shows it.
+        await expect(page.getByTestId('ww-run-chip')).toBeVisible({
+          timeout: 30_000,
+        });
+
+        // No Run button, no run menu, and none of the run icons.
+        const bar = page.getByTestId('ww-bar');
+        await expect(page.getByTestId('ww-run-split')).toHaveCount(0);
+        await expect(bar.locator('[data-ww-action="start"]')).toHaveCount(0);
+        const actions = page.getByTestId('ww-run-actions');
+        for (const name of ['Stop', 'Retry', 'Reschedule']) {
+          await expect(
+            actions.getByRole('button', { name, exact: true })
+          ).toHaveCount(0);
+        }
+        await expect(bar.getByRole('button', { name: 'Start' })).toHaveCount(0);
+      } finally {
+        await request.delete(
+          `/api/v1/dags/${encodeURIComponent(fileName)}?remoteNode=local`,
+          { headers: { Authorization: `Bearer ${adminToken}` } }
+        );
       }
-      await expect(bar.getByRole('button', { name: 'Start' })).toHaveCount(0);
-    } finally {
-      await request.delete(
-        `/api/v1/dags/${encodeURIComponent(fileName)}?remoteNode=local`,
-        { headers: { Authorization: `Bearer ${adminToken}` } }
-      );
-    }
-  });
-});
+    });
+  }
+);

@@ -34,12 +34,12 @@ handler_on:
 `))
 
 	require.Equal(t, []string{
-		"Deprecated DAG syntax: step_types is deprecated; use actions",
-		"Deprecated DAG syntax: steps.first.command is deprecated; use run",
-		"Deprecated DAG syntax: steps.second.type is deprecated; use action",
-		"Deprecated DAG syntax: steps.second.with is deprecated with legacy execution syntax; use action with with",
-		"Deprecated DAG syntax: handler_on.failure.command is deprecated; use run",
-		"Deprecated DAG syntax: handler_on.success.script is deprecated; use run",
+		"DAG: step_types is deprecated. Use actions.",
+		"Step \"first\": command is deprecated. Use run.",
+		"Step \"second\": type is deprecated. Use action.",
+		"Step \"second\": with is deprecated in legacy execution syntax. Use action with with.",
+		"handler_on.failure: command is deprecated. Use run.",
+		"handler_on.success: script is deprecated. Use run.",
 	}, warnings)
 }
 
@@ -52,7 +52,7 @@ steps:
 `))
 
 	require.Equal(t, []string{
-		"Deprecated DAG syntax: steps[0] string shorthand is deprecated; use run",
+		"Step \"1\": the string shorthand is deprecated. Use run.",
 	}, warnings)
 }
 
@@ -82,52 +82,8 @@ steps:
 `))
 
 	require.Equal(t, []string{
-		"Deprecated DAG syntax: llm.tools: The list form of `tools` is deprecated. Use the key dags.",
-		"Deprecated DAG syntax: steps[0].with.tools: The list form of `tools` is deprecated. Use the key dags.",
-	}, warnings)
-}
-
-// The old provider method of chat.completion stays valid and gives one validate-only
-// warning for each step. It names each key of the old method that the step uses,
-// in the with and in the rows of the model list. The block endpoint gives none.
-func TestDeprecatedSyntaxWarningsChatProvider(t *testing.T) {
-	t.Parallel()
-
-	warnings := DeprecatedSyntaxWarnings([]byte(`
-steps:
-  - id: old
-    action: chat.completion
-    with:
-      provider: openai
-      model: gpt-4o
-      api_key_name: OPENAI_API_KEY
-      prompt: hi
-  - id: rows
-    action: chat.completion
-    with:
-      model:
-        - name: claude-sonnet-4-6
-          endpoint: cle1
-        - name: gpt-4o
-          provider: openai
-          api_key_name: OPENAI_API_KEY
-      prompt: hi
-  - id: new
-    action: chat.completion
-    with:
-      endpoint:
-        name: cle1
-        model: claude-sonnet-4-6
-      prompt: hi
-  - id: other
-    action: http.request
-    with:
-      provider: x
-`))
-
-	require.Equal(t, []string{
-		"Deprecated DAG syntax: steps[0].with.provider, steps[0].with.api_key_name: use with.endpoint, an endpoint of the AI page",
-		"Deprecated DAG syntax: steps[1].with.model[1].provider, steps[1].with.model[1].api_key_name: use with.endpoint, an endpoint of the AI page",
+		"DAG: The list form of `tools` is deprecated. Use the key dags.",
+		"Step \"ask\": The list form of `tools` is deprecated. Use the key dags.",
 	}, warnings)
 }
 

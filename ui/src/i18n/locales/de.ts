@@ -2,9 +2,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { backfillMessages } from '@/features/backfills/messages';
+import { addWorkerMessages } from '@/features/workers/add-worker/messages';
 import { workspaceMessages } from '@/features/workflow-workspace/messages';
+import { connectionMessages } from '@/pages/connections/messages';
 import { inventoryMessages } from '@/pages/nodes/inventories/messages';
 import { nodeTestMessages, workerNodeMessages } from '@/pages/nodes/messages';
+import { workerAdminMessages } from '@/features/workers/messages';
 import type { BaseStaticMessage, StaticMessage } from './en';
 
 // German translation by Wolfgang Weinbrecht, with the help of Claude (Anthropic's AI).
@@ -1231,6 +1234,19 @@ export const baseGerman = {
     '{count} Worker hat eine ältere Dagu-Version als der Server.',
   '{count} workers run an older Dagu version than the server.':
     '{count} Worker haben eine ältere Dagu-Version als der Server.',
+  Certificate: 'Zertifikat',
+  'Connection not reported': 'Verbindung nicht gemeldet',
+  Plaintext: 'Klartext',
+  '{setting} in its config': '{setting} in seiner Konfiguration',
+  'no TLS source': 'keine TLS-Quelle',
+  'TLS failed on the network path': 'TLS scheitert auf dem Netzwerkpfad',
+  'older version': 'ältere Version',
+  'Remove {setting} to use TLS': 'Für TLS {setting} entfernen',
+  'Set {setting} to use TLS': 'Für TLS {setting} setzen',
+  'Let its network path pass TLS': 'TLS auf seinem Netzwerkpfad durchlassen',
+  'Upgrade it to use TLS': 'Für TLS aktualisieren',
+  'Plaintext calls in the last 10 minutes':
+    'Klartext-Aufrufe der letzten 10 Minuten',
   '{count} on an older version': '{count} mit älterer Version',
   'No workspaces available': 'Keine Arbeitsbereiche vorhanden',
   'Node.js': 'Node.js',
@@ -2331,6 +2347,8 @@ export const baseGerman = {
   'Page {page} of {total}': 'Seite {page} von {total}',
   'of {total}': 'von {total}',
   'Partially succeeded': 'Teilweise erfolgreich',
+  'Connection needs attention': 'Verbindung benötigt Aufmerksamkeit',
+  'Connection restored': 'Verbindung wiederhergestellt',
   'Processing {count} request using the existing DAG-run API.':
     '{count} Anfrage wird über die vorhandene Lauf-API verarbeitet.',
   'Processing {count} requests using the existing DAG-run API.':
@@ -2593,6 +2611,10 @@ export const baseGerman = {
   saved: 'gespeichert',
   'HMAC secret configured': 'HMAC-Geheimnis eingerichtet',
   'HMAC secret': 'HMAC-Geheimnis',
+  'A new URL drops the saved headers and HMAC secret. Enter them again to keep them.':
+    'Eine neue URL verwirft die gespeicherten Header und das HMAC-Geheimnis. Geben Sie sie erneut ein, um sie zu behalten.',
+  'A new host or port drops the saved password. Enter it again to keep it.':
+    'Ein neuer Server oder Port verwirft das gespeicherte Passwort. Geben Sie es erneut ein, um es zu behalten.',
   'Webhook URL configured ({preview})': 'Webhook-URL eingerichtet ({preview})',
   'Slack webhook URL': 'Slack-Webhook-URL',
   'Bot token configured ({preview})': 'Bot-Token eingerichtet ({preview})',
@@ -3125,6 +3147,10 @@ export const baseGerman = {
   'Open Workflows': 'Abläufe öffnen',
   'Scheduling guide': 'Anleitung Zeitpläne',
   'Add a notification channel': 'Benachrichtigungskanal hinzufügen',
+  'Connect an account': 'Konto verbinden',
+  'Sign in to an OAuth account once, and let workflows call its APIs and MCP tools by name.':
+    'Melden Sie sich einmal bei einem OAuth-Konto an, damit Abläufe seine APIs und MCP-Tools über seinen Namen aufrufen.',
+  'Open Connections': 'Verbindungen öffnen',
   'Connect an AI app': 'KI-App verbinden',
   'Let Claude, ChatGPT, or a coding agent run and edit workflows here over MCP.':
     'Claude, ChatGPT oder einen Coding-Agenten hier per MCP Abläufe ausführen und bearbeiten lassen.',
@@ -3407,8 +3433,11 @@ export const baseGerman = {
 export const german = {
   ...workspaceMessages.de,
   ...backfillMessages.de,
+  ...addWorkerMessages.de,
   ...nodeTestMessages.de,
   ...workerNodeMessages.de,
+  ...workerAdminMessages.de,
   ...inventoryMessages.de,
+  ...connectionMessages.de,
   ...baseGerman,
 } as const satisfies Record<StaticMessage, string>;

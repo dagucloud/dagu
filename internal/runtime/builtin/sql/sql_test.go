@@ -1762,6 +1762,11 @@ func TestSQLiteExecutor_InsertReturnsAffected(t *testing.T) {
 
 // --- Connection Manager Tests ---
 
+func closeManager(t *testing.T, cm *sqlexec.ConnectionManager) {
+	t.Helper()
+	require.NoError(t, cm.Close())
+}
+
 func TestConnectionManager_NewAndClose(t *testing.T) {
 	t.Parallel()
 
@@ -1892,7 +1897,7 @@ func TestTransaction_BeginCommitRollback(t *testing.T) {
 	require.True(t, ok)
 	cm, err := sqlexec.NewConnectionManager(ctx, driver, cfg)
 	require.NoError(t, err)
-	defer cm.Close()
+	defer closeManager(t, cm)
 
 	db := cm.DB()
 
@@ -1953,7 +1958,7 @@ func TestTransaction_IsolationLevels(t *testing.T) {
 	require.True(t, ok)
 	cm, err := sqlexec.NewConnectionManager(ctx, driver, cfg)
 	require.NoError(t, err)
-	defer cm.Close()
+	defer closeManager(t, cm)
 
 	db := cm.DB()
 
@@ -2000,7 +2005,7 @@ func TestGetQueryExecutor(t *testing.T) {
 	require.True(t, ok)
 	cm, err := sqlexec.NewConnectionManager(ctx, driver, cfg)
 	require.NoError(t, err)
-	defer cm.Close()
+	defer closeManager(t, cm)
 
 	db := cm.DB()
 
@@ -2011,7 +2016,7 @@ func TestGetQueryExecutor(t *testing.T) {
 		// Should be able to execute queries
 		rows, err := qe.QueryContext(ctx, "SELECT 1")
 		require.NoError(t, err)
-		rows.Close()
+		require.NoError(t, rows.Close())
 	})
 
 	t.Run("with transaction", func(t *testing.T) {
@@ -2024,7 +2029,7 @@ func TestGetQueryExecutor(t *testing.T) {
 		// Should be able to execute queries
 		rows, err := qe.QueryContext(ctx, "SELECT 1")
 		require.NoError(t, err)
-		rows.Close()
+		require.NoError(t, rows.Close())
 
 		_ = tx.Rollback()
 	})
@@ -2047,7 +2052,7 @@ func TestConnectionManager_FixedConnectionPoolDefaults(t *testing.T) {
 	require.True(t, ok)
 	cm, err := sqlexec.NewConnectionManager(ctx, driver, cfg)
 	require.NoError(t, err)
-	defer cm.Close()
+	defer closeManager(t, cm)
 
 	// Verify db stats show fixed defaults are applied
 	stats := cm.DB().Stats()

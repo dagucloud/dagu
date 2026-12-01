@@ -5,6 +5,7 @@ package runtime
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -314,16 +315,24 @@ func (c *continuousStep) close(ctx context.Context) {
 const (
 	logSegmentSize = 2 << 20
 	logSegments    = 4
-	logMaxSize     = logSegmentSize * logSegments
 )
 
-// boundedLogs keeps the step log files of a continuous step within logMaxSize.
-// The files are the ones that the node writes to in append mode, so the
-// changes are in place: a cut at the end, and a move of the tail to the start.
-// The methods run between two executions, when nothing writes to the files.
+// boundedLogs keeps the step log files of a continuous step within
+// logSegments segments. The files are the ones that the node writes to in
+// append mode, so the changes are in place: a cut at the end, and a move of
+// the tail to the start. The methods run between two executions, when
+// nothing writes to the files.
 type boundedLogs struct {
 	// starts maps a file to its size when the last execution started.
 	starts map[string]int64
+	// segment, when set, replaces logSegmentSize, so a test drops segments
+	// without writing megabytes.
+	segment int64
+}
+
+// segmentSize returns the size of one log segment.
+func (b *boundedLogs) segmentSize() int64 {
+	return cmp.Or(b.segment, logSegmentSize)
 }
 
 // begin notes the start of an execution. When dropLast is true it first removes
@@ -347,14 +356,17 @@ func (b *boundedLogs) begin(paths []string, dropLast bool) {
 	}
 }
 
-// end drops the oldest segment of a file that is larger than logMaxSize.
+// end drops the oldest segment of a file that is larger than logSegments
+// segments.
 func (b *boundedLogs) end(paths []string) {
+	segment := b.segmentSize()
+	maxSize := segment * logSegments
 	for _, p := range paths {
 		info, err := os.Stat(p)
-		if err != nil || info.Size() <= logMaxSize {
+		if err != nil || info.Size() <= maxSize {
 			continue
 		}
-		cut, err := dropHead(p, info.Size()-(logMaxSize-logSegmentSize))
+		cut, err := dropHead(p, info.Size()-(maxSize-segment), segment)
 		if err != nil {
 			continue
 		}
@@ -390,8 +402,9 @@ func (b *boundedLogs) lastStderrLine(path string) string {
 }
 
 // dropHead removes the first bytes of a file, rounded up to the next line
-// start, and returns the count removed. The file is rewritten in place.
-func dropHead(path string, want int64) (int64, error) {
+// start within a 32nd of a segment, and returns the count removed. The file
+// is rewritten in place, half a segment at a time.
+func dropHead(path string, want, segment int64) (int64, error) {
 	f, err := os.OpenFile(path, os.O_RDWR, 0) //nolint:gosec
 	if err != nil {
 		return 0, err
@@ -403,14 +416,14 @@ func dropHead(path string, want int64) (int64, error) {
 	}
 	cut := min(want, info.Size())
 	// Start the kept data at a line start when a newline is close.
-	probe := make([]byte, 64<<10)
+	probe := make([]byte, segment/32)
 	if n, _ := f.ReadAt(probe, cut-1); n > 0 {
 		if i := bytes.IndexByte(probe[:n], '\n'); i >= 0 {
 			cut += int64(i)
 		}
 	}
 	cut = min(cut, info.Size())
-	buf := make([]byte, 1<<20)
+	buf := make([]byte, segment/2)
 	var in, out int64 = cut, 0
 	for in < info.Size() {
 		n, err := f.ReadAt(buf, in)

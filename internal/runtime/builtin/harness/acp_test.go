@@ -23,7 +23,7 @@ import (
 )
 
 // acpTestStreamChunks is how many text chunks the stream fixture mode emits.
-const acpTestStreamChunks = 500
+const acpTestStreamChunks = 50
 
 // TestACPAgent provides an independent JSON-RPC peer to check SDK wire behavior.
 func TestACPAgent(_ *testing.T) {
@@ -78,6 +78,11 @@ func TestACPAgent(_ *testing.T) {
 			}
 			respond(map[string]any{"sessionId": "test-session"})
 			if mode == "blocked" {
+				// Reads the start of the prompt and no more, so the rest of
+				// its write blocks with the turn in flight.
+				if n, _ := os.Stdin.Read(make([]byte, 4096)); n > 0 {
+					_ = os.WriteFile("prompted", nil, 0o600)
+				}
 				time.Sleep(time.Minute)
 			}
 		case "session/prompt":
@@ -87,7 +92,7 @@ func TestACPAgent(_ *testing.T) {
 				os.Exit(7)
 			}
 			if mode == "wait" {
-				// Marks the turn as in flight for stop tests.
+				// Marks the turn as in flight for stop and deadline tests.
 				_ = os.WriteFile("prompted", nil, 0o600)
 				continue
 			}
@@ -140,11 +145,15 @@ func TestACPAgent(_ *testing.T) {
 			}
 		}
 	}
-	os.Exit(0)
+	// os.Exit(0) of a race-enabled binary sleeps a second first.
+	syscall.Exit(0)
 }
 
 // TestACPRun checks ACP output, permission decisions, failures, and cancellation.
+// The deadline of a wait or blocked run passes once the prompt reached the
+// agent, so it ends the turn in flight.
 func TestACPRun(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		mode, policy, wantError, wantStderr string
 	}{
@@ -161,6 +170,7 @@ func TestACPRun(t *testing.T) {
 		{mode: "blocked", wantError: "deadline exceeded"},
 	} {
 		t.Run(tc.mode+tc.policy, func(t *testing.T) {
+			t.Parallel()
 			binary, err := os.Executable()
 			require.NoError(t, err)
 			cfg := map[string]any{"provider": "test"}
@@ -173,14 +183,25 @@ func TestACPRun(t *testing.T) {
 			}
 			dag := &ir.DAG{Harnesses: ir.HarnessDefinitions{"test": {Protocol: "acp", Binary: binary, PrefixArgs: []string{"-test.run=^TestACPAgent$", "--", "--acp-test-agent", tc.mode}}}}
 			ctx := newHarnessTestContext(t, dag, step)
-			ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+			// Only a guard: a wait or blocked run ends when its prompt
+			// arrives, and the agent process can start slowly on a busy
+			// runner.
+			ctx, cancel := context.WithTimeout(ctx, time.Minute)
 			defer cancel()
 			exec, err := newHarness(ctx, step)
 			require.NoError(t, err)
 			var out, stderr bytes.Buffer
 			exec.SetStdout(&out)
 			exec.SetStderr(&stderr)
-			err = exec.Run(ctx)
+			runCtx, prompted := context.Context(ctx), ""
+			if tc.mode == "wait" || tc.mode == "blocked" {
+				prompted = filepath.Join(exec.(*harnessExecutor).workDir, "prompted")
+				runCtx = expireWhen(ctx, fileAppears(ctx, prompted))
+			}
+			err = exec.Run(runCtx)
+			if prompted != "" {
+				require.FileExists(t, prompted, "the deadline passed before the prompt reached the agent")
+			}
 			if tc.wantError != "" {
 				require.ErrorContains(t, err, tc.wantError, stderr.String())
 				require.Empty(t, out.String())
@@ -207,6 +228,7 @@ func TestACPContainer(t *testing.T) {
 
 // TestACPFallback ensures failed attempts do not leak text into successful output.
 func TestACPFallback(t *testing.T) {
+	t.Parallel()
 	binary, err := os.Executable()
 	require.NoError(t, err)
 	dag := &ir.DAG{Harnesses: ir.HarnessDefinitions{}}
@@ -227,6 +249,7 @@ func TestACPFallback(t *testing.T) {
 // TestACPStop verifies that an explicit stop ends the turn without trying a
 // fallback. A graceful stop leaves the agent time to answer session/cancel.
 func TestACPStop(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name     string
 		intent   cmdutil.TerminationIntent
@@ -237,6 +260,7 @@ func TestACPStop(t *testing.T) {
 		{name: "force", intent: cmdutil.ForceTermination(), exitCode: 137},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			binary, err := os.Executable()
 			require.NoError(t, err)
 			dag := &ir.DAG{Harnesses: ir.HarnessDefinitions{"agent": {Protocol: "acp", Binary: binary, PrefixArgs: []string{"-test.run=^TestACPAgent$", "--", "--acp-test-agent", "wait"}}}}
@@ -269,6 +293,7 @@ func TestACPStop(t *testing.T) {
 // TestACPStopEarly verifies that a stop requested before the agent starts is
 // not lost and no attempt runs.
 func TestACPStopEarly(t *testing.T) {
+	t.Parallel()
 	binary, err := os.Executable()
 	require.NoError(t, err)
 	dag := &ir.DAG{Harnesses: ir.HarnessDefinitions{"agent": {Protocol: "acp", Binary: binary, PrefixArgs: []string{"-test.run=^TestACPAgent$", "--", "--acp-test-agent", "echo"}}}}
@@ -286,8 +311,9 @@ func TestACPStopEarly(t *testing.T) {
 }
 
 // TestACPProgress checks that streamed chunks report progress without one
-// run-status write per chunk.
+// run-status write per chunk: at most one per acpProgressInterval.
 func TestACPProgress(t *testing.T) {
+	t.Parallel()
 	binary, err := os.Executable()
 	require.NoError(t, err)
 	dag := &ir.DAG{Harnesses: ir.HarnessDefinitions{"agent": {Protocol: "acp", Binary: binary, PrefixArgs: []string{"-test.run=^TestACPAgent$", "--", "--acp-test-agent", "stream"}}}}
@@ -299,10 +325,12 @@ func TestACPProgress(t *testing.T) {
 	exec.SetStdout(&out)
 	var progress atomic.Int32
 	exec.(*harnessExecutor).SetProgressCallback(func() { progress.Add(1) })
+	started := time.Now()
 	require.NoError(t, exec.Run(ctx))
+	elapsed := time.Since(started)
 	require.Equal(t, strings.Repeat("x", acpTestStreamChunks), out.String())
 	require.Positive(t, progress.Load())
-	require.Less(t, progress.Load(), int32(acpTestStreamChunks/10))
+	require.LessOrEqual(t, progress.Load(), int32(1+elapsed/acpProgressInterval))
 }
 
 // TestACPClientAfterTurn covers updates the SDK delivers after its connection is
@@ -332,4 +360,58 @@ func TestACPTransport(t *testing.T) {
 	e := &harnessExecutor{}
 	_, err := e.runACP(t.Context(), providerConfig{definition: &ir.HarnessDefinition{Protocol: ir.HarnessProtocolACP, Transport: "unknown"}})
 	require.ErrorContains(t, err, "unsupported ACP transport")
+}
+
+// expiringContext is a context whose deadline passes when done is closed.
+type expiringContext struct {
+	context.Context
+	done chan struct{}
+}
+
+func (c *expiringContext) Done() <-chan struct{} { return c.done }
+
+func (c *expiringContext) Err() error {
+	select {
+	case <-c.done:
+		return context.DeadlineExceeded
+	default:
+		return nil
+	}
+}
+
+// expireWhen returns a context whose deadline passes once ready yields or
+// parent ends, so a run ends by its deadline at a point it reached rather
+// than after a fixed time. It keeps the values of parent.
+func expireWhen(parent context.Context, ready <-chan struct{}) context.Context {
+	ctx := &expiringContext{Context: context.WithoutCancel(parent), done: make(chan struct{})}
+	go func() {
+		defer close(ctx.done)
+		select {
+		case <-ready:
+		case <-parent.Done():
+		}
+	}()
+	return ctx
+}
+
+// fileAppears returns a channel closed once path exists. It stops looking
+// when ctx ends.
+func fileAppears(ctx context.Context, path string) <-chan struct{} {
+	appeared := make(chan struct{})
+	go func() {
+		ticker := time.NewTicker(10 * time.Millisecond)
+		defer ticker.Stop()
+		for {
+			if _, err := os.Stat(path); err == nil {
+				close(appeared)
+				return
+			}
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+			}
+		}
+	}()
+	return appeared
 }

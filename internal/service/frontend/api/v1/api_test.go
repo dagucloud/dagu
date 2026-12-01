@@ -21,6 +21,7 @@ import (
 // Strict validation stays off so the generated handler, not the OpenAPI
 // validator, decodes the body.
 func TestConfigureRoutesInvalidJSON(t *testing.T) {
+	t.Parallel()
 	a := &API{
 		config: &config.Config{
 			Server: config.Server{
@@ -44,4 +45,48 @@ func TestConfigureRoutesInvalidJSON(t *testing.T) {
 	var body apiv1.Error
 	require.NoError(t, json.NewDecoder(recorder.Body).Decode(&body))
 	assert.Equal(t, apiv1.ErrorCodeBadRequest, body.Code)
+}
+
+// While connections are off, every connection endpoint answers 404, as a
+// path the router does not serve does. Turned on, the endpoints are served.
+func TestConfigureRoutesHidesConnections(t *testing.T) {
+	t.Parallel()
+	serve := func(t *testing.T, connectionsOn bool, method, path string) int {
+		t.Helper()
+		a := &API{
+			config: &config.Config{
+				Server: config.Server{
+					APIBasePath: "/api/v1",
+					Auth:        config.Auth{Mode: config.AuthModeNone},
+				},
+				ConnectionsEnabled: connectionsOn,
+			},
+		}
+		router := chi.NewRouter()
+		router.Route("/api/v1", func(r chi.Router) {
+			require.NoError(t, a.ConfigureRoutes(t.Context(), r, time.Second))
+		})
+		recorder := httptest.NewRecorder()
+		router.ServeHTTP(recorder, httptest.NewRequest(method, path, nil))
+		return recorder.Code
+	}
+
+	for _, route := range []struct{ method, path string }{
+		{http.MethodGet, "/api/v1/oauth-apps"},
+		{http.MethodGet, "/api/v1/oauth-apps/app-1"},
+		{http.MethodGet, "/api/v1/connections"},
+		{http.MethodGet, "/api/v1/connections/work"},
+		{http.MethodGet, "/api/v1/connections/work/tools"},
+		{http.MethodPost, "/api/v1/connections/work/tools/search_threads/call"},
+		{http.MethodPost, "/api/v1/connections/work/calls/call-1/confirmation"},
+		{http.MethodPost, "/api/v1/connections/work/token"},
+		{http.MethodGet, "/api/v1/connection-attention"},
+		{http.MethodGet, "/api/v1/connection-providers"},
+		{http.MethodGet, "/api/v1/connection-templates?connection=work"},
+	} {
+		t.Run(route.method+route.path, func(t *testing.T) {
+			assert.Equal(t, http.StatusNotFound, serve(t, false, route.method, route.path))
+			assert.NotEqual(t, http.StatusNotFound, serve(t, true, route.method, route.path))
+		})
+	}
 }

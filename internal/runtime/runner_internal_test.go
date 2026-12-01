@@ -860,6 +860,8 @@ func TestBuildInputIsAvailableToStepPrecondition(t *testing.T) {
 }
 
 func TestBuildRunnerFingerprintsResolvedRecipe(t *testing.T) {
+	t.Parallel()
+
 	if gort.GOOS == "windows" {
 		t.Skip("uses a POSIX shell script")
 	}
@@ -985,6 +987,8 @@ func TestEvaluateBuildNodeReportsReusePublishFailure(t *testing.T) {
 }
 
 func TestBuildRepeatRemovesUncommittedStagingOutput(t *testing.T) {
+	t.Parallel()
+
 	if gort.GOOS == "windows" {
 		t.Skip("uses a POSIX shell script")
 	}

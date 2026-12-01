@@ -229,6 +229,46 @@ func TestCreateRejectsSymlinkedExistingAncestor(t *testing.T) {
 	assert.True(t, os.IsNotExist(statErr))
 }
 
+// The stored spelling decides, so a case variant is not the directory even
+// on a case-insensitive file system, where PathExists still reports one.
+func TestExactDirectoryExists(t *testing.T) {
+	store := newTestStore(t)
+	ctx := context.Background()
+	require.NoError(t, store.Create(ctx, "Team/guides/runbook", "content"))
+
+	for id, want := range map[string]bool{
+		"Team":                true,
+		"Team/guides":         true,
+		"team":                false,
+		"Team/Guides":         false,
+		"Team/guides/runbook": false,
+		"missing":             false,
+	} {
+		got, err := store.ExactDirectoryExists(ctx, id)
+		require.NoError(t, err, id)
+		assert.Equal(t, want, got, id)
+	}
+}
+
+func TestExactDirectoryExistsRejectsSymlink(t *testing.T) {
+	store := newTestStore(t)
+	ctx := context.Background()
+	outsideDir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(outsideDir, "runbook.md"), []byte("content"), 0600))
+
+	linkPath := filepath.Join(store.baseDir, "linked")
+	if err := os.Symlink(outsideDir, linkPath); err != nil {
+		t.Skipf("symlink creation is unavailable: %v", err)
+	}
+
+	_, directoryExists, err := store.PathExists(ctx, "linked")
+	require.NoError(t, err)
+	assert.True(t, directoryExists)
+	exact, err := store.ExactDirectoryExists(ctx, "linked")
+	require.NoError(t, err)
+	assert.False(t, exact)
+}
+
 func TestUpdate(t *testing.T) {
 	store := newTestStore(t)
 	ctx := context.Background()

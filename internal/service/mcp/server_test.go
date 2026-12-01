@@ -39,7 +39,12 @@ import (
 
 const testConnectTimeout = 5 * time.Second
 
+// sessionRevision is a protocol revision whose clients initialize a session.
+const sessionRevision = "2025-11-25"
+
 func TestServerExposesCompactToolSurface(t *testing.T) {
+	t.Parallel()
+
 	ctx := context.Background()
 	session := connectTestClient(t, ctx, NewServer(nil))
 
@@ -56,6 +61,8 @@ func TestServerExposesCompactToolSurface(t *testing.T) {
 }
 
 func TestChangeToolRenamesAndDeletesDAG(t *testing.T) {
+	t.Parallel()
+
 	ctx := context.Background()
 	store := testutil.NewFileDAGRepository(t.TempDir(), filedag.WithSkipExamples(true))
 	require.NoError(t, store.Create(ctx, "mcp-original", []byte(`
@@ -147,6 +154,8 @@ steps:
 }
 
 func TestDAGChangeInputValidation(t *testing.T) {
+	t.Parallel()
+
 	tests := []struct {
 		name      string
 		input     string
@@ -241,6 +250,8 @@ func TestDAGChangeInputValidation(t *testing.T) {
 }
 
 func TestDAGProfileChanges(t *testing.T) {
+	t.Parallel()
+
 	ctx := context.Background()
 	dagStore := testutil.NewFileDAGRepository(t.TempDir(), filedag.WithSkipExamples(true))
 	require.NoError(t, dagStore.Create(ctx, "profile-dag", []byte("name: profile-dag\nsteps: []\n")))
@@ -329,6 +340,8 @@ func TestDAGProfileChanges(t *testing.T) {
 }
 
 func TestReadDAGProfileUsesWorkspaceDefault(t *testing.T) {
+	t.Parallel()
+
 	ctx := context.Background()
 	dagStore := testutil.NewFileDAGRepository(t.TempDir(), filedag.WithSkipExamples(true))
 	require.NoError(t, dagStore.Create(ctx, "workspace-dag", []byte("name: workspace-dag\nlabels: [workspace=ops]\nsteps: []\n")))
@@ -374,6 +387,8 @@ func TestReadDAGProfileUsesWorkspaceDefault(t *testing.T) {
 }
 
 func TestProfileScopedScheduleWarning(t *testing.T) {
+	t.Parallel()
+
 	ctx := context.Background()
 	dagStore := testutil.NewFileDAGRepository(t.TempDir(), filedag.WithSkipExamples(true))
 	api := frontendapi.New(dagStore, nil, nil, nil, runtime.Manager{}, &config.Config{}, nil, nil, prometheus.NewRegistry(), nil)
@@ -526,6 +541,8 @@ func TestExecuteInputDefaultsAndParams(t *testing.T) {
 }
 
 func TestExecuteToolSupportsNoReuse(t *testing.T) {
+	t.Parallel()
+
 	ctx := context.Background()
 	session := connectTestClient(t, ctx, NewServer(nil))
 
@@ -547,6 +564,8 @@ func TestExecuteToolSupportsNoReuse(t *testing.T) {
 // A selected profile reaches both launch request bodies, and an omitted one
 // leaves the server's default profile resolution untouched.
 func TestExecuteToolSupportsProfile(t *testing.T) {
+	t.Parallel()
+
 	ctx := context.Background()
 	session := connectTestClient(t, ctx, NewServer(nil))
 
@@ -578,6 +597,8 @@ func TestExecuteToolSupportsProfile(t *testing.T) {
 // does not know is refused before the run is created, for stored DAGs and
 // inline specs alike.
 func TestExecuteLaunchHandlersForwardProfile(t *testing.T) {
+	t.Parallel()
+
 	ctx := context.Background()
 	dagStore := testutil.NewFileDAGRepository(t.TempDir(), filedag.WithSkipExamples(true))
 	require.NoError(t, dagStore.Create(ctx, "profile-run", []byte("name: profile-run\nsteps:\n  - run: echo hello\n")))
@@ -630,6 +651,8 @@ func TestExecuteBodiesUseRequestedDAGName(t *testing.T) {
 }
 
 func TestServerAdvertisesSupportedCapabilities(t *testing.T) {
+	t.Parallel()
+
 	ctx := context.Background()
 	session := connectTestClient(t, ctx, NewServer(nil))
 
@@ -647,6 +670,8 @@ func TestServerAdvertisesSupportedCapabilities(t *testing.T) {
 // Agents follow the reference topics the instructions name, so each one
 // must resolve to a readable resource.
 func TestInstructionsNameReadableReferences(t *testing.T) {
+	t.Parallel()
+
 	ctx := context.Background()
 	session := connectTestClient(t, ctx, NewServer(nil))
 
@@ -667,6 +692,8 @@ func TestInstructionsNameReadableReferences(t *testing.T) {
 }
 
 func TestServerExposesMCPAppRunInspector(t *testing.T) {
+	t.Parallel()
+
 	ctx := context.Background()
 	session := connectTestClient(t, ctx, NewServer(nil))
 
@@ -697,6 +724,8 @@ func TestServerExposesMCPAppRunInspector(t *testing.T) {
 }
 
 func TestServerExposesStepLogResource(t *testing.T) {
+	t.Parallel()
+
 	ctx := context.Background()
 	session := connectTestClient(t, ctx, NewServer(nil))
 
@@ -770,6 +799,8 @@ func TestStepLogQueryValidation(t *testing.T) {
 }
 
 func TestReadToolValidatesDAGQuery(t *testing.T) {
+	t.Parallel()
+
 	tests := []struct {
 		name      string
 		query     string
@@ -800,32 +831,102 @@ func TestReadToolValidatesDAGQuery(t *testing.T) {
 	}
 }
 
-func TestHTTPHandlerServesStreamableMCP(t *testing.T) {
-	ctx, cancel := context.WithTimeout(context.Background(), testConnectTimeout)
-	defer cancel()
-	httpServer := httptest.NewServer(NewHTTPHandler(nil))
-	t.Cleanup(httpServer.Close)
+// A client that speaks only 2026-07-28, such as ChatGPT, stops when
+// server/discover leaves that revision out, so the handler serves that
+// revision without a session. Clients on earlier revisions keep the session
+// they initialize. Both get the same tools, resources, and subscriptions.
+func TestHTTPHandlerServesEveryRevision(t *testing.T) {
+	t.Parallel()
 
-	client := mcpsdk.NewClient(&mcpsdk.Implementation{Name: "dagu-mcp-test", Version: "v0.0.0"}, nil)
-	session, err := client.Connect(ctx, &mcpsdk.StreamableClientTransport{
-		Endpoint:             httpServer.URL,
-		DisableStandaloneSSE: true,
-	}, nil)
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = session.Close() })
+	for _, tc := range []struct {
+		version     string
+		withSession bool
+	}{
+		{version: sessionRevision, withSession: true},
+		{version: sessionlessRevision, withSession: false},
+	} {
+		t.Run(tc.version, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(context.Background(), testConnectTimeout)
+			defer cancel()
+			httpServer := httptest.NewServer(NewHTTPHandler(nil))
+			t.Cleanup(httpServer.Close)
 
-	result, err := session.ListTools(ctx, nil)
-	require.NoError(t, err)
-	require.Len(t, result.Tools, 3)
+			session := connectHTTPTestClient(t, ctx, httpServer.URL, tc.version, nil, false)
+			require.Equal(t, tc.version, session.InitializeResult().ProtocolVersion)
+			require.Equal(t, tc.withSession, session.ID() != "")
+			require.True(t, session.InitializeResult().Capabilities.Resources.Subscribe)
 
-	resource, err := session.ReadResource(ctx, &mcpsdk.ReadResourceParams{URI: runInspectorURI})
+			result, err := session.ListTools(ctx, nil)
+			require.NoError(t, err)
+			require.Len(t, result.Tools, 3)
+			resource, err := session.ReadResource(ctx, &mcpsdk.ReadResourceParams{URI: runInspectorURI})
+			require.NoError(t, err)
+			require.Len(t, resource.Contents, 1)
+		})
+	}
+}
+
+// A sessionless client cannot cancel a call with a notification, which comes
+// in a request of its own, so the call ends when its request ends.
+func TestHTTPHandlerEndsASessionlessCallWithItsRequest(t *testing.T) {
+	t.Parallel()
+
+	server := mcpsdk.NewServer(&mcpsdk.Implementation{Name: "test", Version: "v0.0.0"}, nil)
+	started, ended := make(chan struct{}), make(chan struct{})
+	mcpsdk.AddTool(server, &mcpsdk.Tool{Name: "block"},
+		func(ctx context.Context, _ *mcpsdk.CallToolRequest, _ struct{}) (*mcpsdk.CallToolResult, any, error) {
+			close(started)
+			<-ctx.Done()
+			close(ended)
+			return &mcpsdk.CallToolResult{}, nil, nil
+		})
+	body, err := json.Marshal(map[string]any{
+		"jsonrpc": "2.0",
+		"id":      1,
+		"method":  "tools/call",
+		"params": map[string]any{
+			"name":      "block",
+			"arguments": map[string]any{},
+			"_meta": map[string]any{
+				mcpsdk.MetaKeyProtocolVersion:    sessionlessRevision,
+				mcpsdk.MetaKeyClientInfo:         map[string]any{"name": "dagu-mcp-test", "version": "v0.0.0"},
+				mcpsdk.MetaKeyClientCapabilities: map[string]any{},
+			},
+		},
+	})
 	require.NoError(t, err)
-	require.Len(t, resource.Contents, 1)
+	ctx, cancel := context.WithCancel(context.Background())
+	req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/mcp", strings.NewReader(string(body)))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept", "application/json, text/event-stream")
+	req.Header.Set("Mcp-Protocol-Version", sessionlessRevision)
+	req.Header.Set("Mcp-Method", "tools/call")
+	req.Header.Set("Mcp-Name", "block")
+	served := make(chan struct{})
+	go func() {
+		defer close(served)
+		newHTTPHandler(server, sseHeartbeatInterval).ServeHTTP(httptest.NewRecorder(), req)
+	}()
+
+	select {
+	case <-started:
+	case <-time.After(testConnectTimeout):
+		t.Fatal("the tool did not start")
+	}
+	cancel()
+	select {
+	case <-ended:
+	case <-time.After(testConnectTimeout):
+		t.Fatal("the tool kept running after its request ended")
+	}
+	<-served
 }
 
 // Each call from Dagu Cloud stands alone, so the handler keeps no sessions
 // and offers no subscriptions.
 func TestCloudHandlerIsStateless(t *testing.T) {
+	t.Parallel()
+
 	ctx, cancel := context.WithTimeout(context.Background(), testConnectTimeout)
 	defer cancel()
 	httpServer := httptest.NewServer(NewCloudHandler(nil, func(context.Context) bool { return false }))
@@ -854,6 +955,8 @@ func TestCloudHandlerIsStateless(t *testing.T) {
 // Turning remote access off ends the calls in flight, so a tool's work must
 // end with its request even in protocol versions where the SDK keeps it going.
 func TestCloudHandlerEndsAToolWithItsRequest(t *testing.T) {
+	t.Parallel()
+
 	server := mcpsdk.NewServer(&mcpsdk.Implementation{Name: "test", Version: "v0.0.0"}, nil)
 	started, ended := make(chan struct{}), make(chan struct{})
 	mcpsdk.AddTool(server, &mcpsdk.Tool{Name: "block"},
@@ -890,6 +993,8 @@ func TestCloudHandlerEndsAToolWithItsRequest(t *testing.T) {
 }
 
 func TestServerExposesReferenceResourcesAndPrompts(t *testing.T) {
+	t.Parallel()
+
 	ctx := context.Background()
 	session := connectTestClient(t, ctx, NewServer(nil))
 
@@ -941,6 +1046,8 @@ func TestServerExposesReferenceResourcesAndPrompts(t *testing.T) {
 }
 
 func TestReadToolListsAndReadsAltDAGsDir(t *testing.T) {
+	t.Parallel()
+
 	ctx := context.Background()
 	baseDir := t.TempDir()
 	altDir := t.TempDir()
@@ -983,6 +1090,8 @@ func TestReadToolListsAndReadsAltDAGsDir(t *testing.T) {
 }
 
 func TestReferenceCollectionResource(t *testing.T) {
+	t.Parallel()
+
 	ctx := context.Background()
 	session := connectTestClient(t, ctx, NewServer(nil))
 
@@ -1006,6 +1115,8 @@ func TestReferenceCollectionResource(t *testing.T) {
 }
 
 func TestRunsCollectionResource(t *testing.T) {
+	t.Parallel()
+
 	ctx := context.Background()
 	dagStore := testutil.NewFileDAGRepository(t.TempDir(), filedag.WithSkipExamples(true))
 	require.NoError(t, dagStore.Create(ctx, "run-dag", []byte("name: run-dag\nsteps: []\n")))
@@ -1057,6 +1168,8 @@ func TestRunsCollectionResource(t *testing.T) {
 }
 
 func TestDAGsCollectionResource(t *testing.T) {
+	t.Parallel()
+
 	ctx := context.Background()
 	baseDir := t.TempDir()
 	altDir := t.TempDir()
@@ -1136,6 +1249,8 @@ func assertCollectionQueryEncoding(t *testing.T, ctx context.Context, session *m
 }
 
 func TestReadToolCanReadReferenceResource(t *testing.T) {
+	t.Parallel()
+
 	ctx := context.Background()
 	session := connectTestClient(t, ctx, NewServer(nil))
 
@@ -1150,6 +1265,8 @@ func TestReadToolCanReadReferenceResource(t *testing.T) {
 }
 
 func TestPromptMentionsPreviewBeforeApply(t *testing.T) {
+	t.Parallel()
+
 	ctx := context.Background()
 	session := connectTestClient(t, ctx, NewServer(nil))
 
@@ -1168,6 +1285,8 @@ func TestPromptMentionsPreviewBeforeApply(t *testing.T) {
 }
 
 func TestWikiPagePromptsIncludeRequiredUpsertFields(t *testing.T) {
+	t.Parallel()
+
 	ctx := context.Background()
 	session := connectTestClient(t, ctx, NewServer(nil))
 
@@ -1238,6 +1357,8 @@ func TestRankNameSuggestions(t *testing.T) {
 }
 
 func TestReadToolNotFoundSuggestsCloseDAGNames(t *testing.T) {
+	t.Parallel()
+
 	ctx := context.Background()
 	store := testutil.NewFileDAGRepository(t.TempDir(), filedag.WithSkipExamples(true))
 	require.NoError(t, store.Create(ctx, "nightly-report", []byte("name: nightly-report\nsteps: []\n")))
@@ -1707,6 +1828,8 @@ func TestNormalizeDAGListIncludesSummaryFields(t *testing.T) {
 }
 
 func TestRunLogsURIWithQueryPreservesQuery(t *testing.T) {
+	t.Parallel()
+
 	require.Equal(t,
 		"dagu://runs/demo%20dag/run%2F1/logs?node=step%201&tail=true",
 		runLogsURIWithQuery("demo dag", "run/1", "node=step%201&tail=true"),
@@ -1786,6 +1909,8 @@ func TestWatchStateObserveStopsOnEveryTerminalStatus(t *testing.T) {
 }
 
 func TestRunWatcherStopsAfterPersistentErrors(t *testing.T) {
+	t.Parallel()
+
 	const uri = "dagu://runs/missing/run-1"
 	svc := &Service{
 		watchers:          map[string]*resourceWatcher{uri: {id: 1}},
@@ -1932,6 +2057,8 @@ func runOutputs(attemptID string, values map[string]string) *ir.DAGRunOutputs {
 }
 
 func TestBoundedRunOutputs(t *testing.T) {
+	t.Parallel()
+
 	require.Nil(t, boundedRunOutputs(nil, "a1", nil))
 	require.Nil(t, boundedRunOutputs(runOutputs("a1", map[string]string{}), "a1", nil))
 
@@ -1950,6 +2077,8 @@ func TestBoundedRunOutputs(t *testing.T) {
 // A value over a limit is left out whole and counted; the values kept are
 // never cut.
 func TestBoundedRunOutputsLimits(t *testing.T) {
+	t.Parallel()
+
 	big := strings.Repeat("x", runOutputValueMaxBytes+1)
 	fields := boundedRunOutputs(runOutputs("", map[string]string{"big": big, "small": "ok"}), "a1", nil)
 	require.Equal(t, map[string]any{"outputs": map[string]string{"small": "ok"}, "outputsOmitted": 1}, fields)
@@ -1986,6 +2115,8 @@ func TestBoundedRunOutputsLimits(t *testing.T) {
 // dagRunDetails. Without outputs, or for an unexpected response, the body is
 // returned as it is.
 func TestWithRunOutputs(t *testing.T) {
+	t.Parallel()
+
 	attemptID := "a1"
 	details := daguapi.GetDAGRunDetails200JSONResponse{DagRunDetails: daguapi.DAGRunDetails{AttemptId: &attemptID}}
 

@@ -539,6 +539,9 @@ func (f *fixture) addConnection(t *testing.T, workspace, clientID, accountID str
 		ClientID:     clientID,
 		ClientSecret: "secret",
 		ClientType:   connection.ClientTypeWeb,
+		// The fixture's server, so that an app with its client ID holds the
+		// same client.
+		Endpoints: &connection.Endpoints{Token: f.provider.server.URL},
 	})
 	require.NoError(t, err)
 	conn, err := f.store.Create(ctx, &connection.Connection{
@@ -654,4 +657,33 @@ func await(t *testing.T, signal, done <-chan struct{}) {
 	case <-time.After(barrierTimeout):
 		t.Fatal("the operation did not reach the barrier")
 	}
+}
+
+// One client ID at one token endpoint is one client however the URL is
+// written: the scheme and host in any case, with or without the scheme's
+// default port or a trailing slash. Another host, port, scheme, or path is
+// another server.
+func TestSameClientNormalizesTokenURL(t *testing.T) {
+	t.Parallel()
+	app := func(tokenURL string) *connection.App {
+		return &connection.App{ClientID: "dagu", Endpoints: &connection.Endpoints{Token: tokenURL}}
+	}
+	base := app("https://auth.example.com/oauth/token")
+	for _, tt := range []struct {
+		tokenURL string
+		want     bool
+	}{
+		{"https://auth.example.com/oauth/token", true},
+		{"HTTPS://Auth.Example.COM/oauth/token", true},
+		{"https://auth.example.com:443/oauth/token", true},
+		{"https://auth.example.com/oauth/token/", true},
+		{"https://auth.example.com:8443/oauth/token", false},
+		{"https://other.example.com/oauth/token", false},
+		{"https://auth.example.com/v2/oauth/token", false},
+		{"http://auth.example.com/oauth/token", false},
+	} {
+		assert.Equal(t, tt.want, connect.SameClient(base, app(tt.tokenURL)), tt.tokenURL)
+	}
+	assert.True(t, connect.SameClient(app("http://127.0.0.1:80/token"), app("http://127.0.0.1/token")))
+	assert.False(t, connect.SameClient(base, &connection.App{ClientID: "other", Endpoints: base.Endpoints}))
 }

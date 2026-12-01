@@ -55,8 +55,13 @@ func (m *mockLeaseStore) ListByQueue(ctx context.Context, queueName string) ([]d
 }
 
 func (m *mockLeaseStore) ListAll(context.Context) ([]dispatch.DAGRunLease, error) { return nil, nil }
+func (m *mockLeaseStore) RequestStop(context.Context, string, string) (bool, error) {
+	return false, nil
+}
 
 func TestQueueDispatcher_CheckStartupStatus_WithinGraceSkipsAttemptLookup(t *testing.T) {
+	t.Parallel()
+
 	dagRunRepository := &mockDAGRunStore{}
 	procRepository := &mockProcRepository{}
 	runRef := ir.NewDAGRunRef("test-dag", "run-1")
@@ -79,6 +84,8 @@ func TestQueueDispatcher_CheckStartupStatus_WithinGraceSkipsAttemptLookup(t *tes
 }
 
 func TestQueueDispatcher_CheckStartupStatus_HeartbeatSkipsAttemptLookup(t *testing.T) {
+	t.Parallel()
+
 	dagRunRepository := &mockDAGRunStore{}
 	procRepository := &mockProcRepository{}
 	runRef := ir.NewDAGRunRef("test-dag", "run-1")
@@ -101,6 +108,8 @@ func TestQueueDispatcher_CheckStartupStatus_HeartbeatSkipsAttemptLookup(t *testi
 }
 
 func TestQueueDispatcher_CheckStartupStatus_PreStartExecutionErrorIsPermanent(t *testing.T) {
+	t.Parallel()
+
 	dagRunRepository := &mockDAGRunStore{}
 	procRepository := &mockProcRepository{}
 	runRef := ir.NewDAGRunRef("test-dag", "run-1")
@@ -123,6 +132,8 @@ func TestQueueDispatcher_CheckStartupStatus_PreStartExecutionErrorIsPermanent(t 
 }
 
 func TestQueueDispatcher_WaitForStartupKeepsLocalLaunchInFlightUntilDone(t *testing.T) {
+	t.Parallel()
+
 	dagRunRepository := &mockDAGRunStore{}
 	procRepository := &mockProcRepository{}
 	runRef := ir.NewDAGRunRef("test-dag", "run-1")
@@ -160,6 +171,8 @@ func TestQueueDispatcher_WaitForStartupKeepsLocalLaunchInFlightUntilDone(t *test
 }
 
 func TestQueueDispatcher_WaitForStartupBoundsLocalObservationErrors(t *testing.T) {
+	t.Parallel()
+
 	dagRunRepository := &mockDAGRunStore{}
 	procRepository := &mockProcRepository{}
 	runRef := ir.NewDAGRunRef("test-dag", "run-1")
@@ -189,6 +202,8 @@ func TestQueueDispatcher_WaitForStartupBoundsLocalObservationErrors(t *testing.T
 }
 
 func TestQueueDispatcher_CheckStartupStatus_AfterGraceFallsBackToStatus(t *testing.T) {
+	t.Parallel()
+
 	testCases := []struct {
 		name      string
 		status    ir.Status
@@ -236,6 +251,8 @@ func TestQueueDispatcher_CheckStartupStatus_AfterGraceFallsBackToStatus(t *testi
 }
 
 func TestQueueDispatcher_CheckStartupStatus_AfterGracePropagatesLeaseLookupError(t *testing.T) {
+	t.Parallel()
+
 	dagRunRepository := &mockDAGRunStore{}
 	procRepository := &mockProcRepository{}
 	leaseStore := &mockLeaseStore{
@@ -328,6 +345,8 @@ func (m *mockDispatcher) RequestCancel(_ context.Context, _, _ string, _ *ir.DAG
 }
 
 func TestQueueDispatcher_DispatchFailureReturnsToQueueScan(t *testing.T) {
+	t.Parallel()
+
 	procRepository := &mockProcRepository{}
 	runRef := ir.NewDAGRunRef("test-dag", "run-1")
 
@@ -359,6 +378,8 @@ func TestQueueDispatcher_DispatchFailureReturnsToQueueScan(t *testing.T) {
 }
 
 func TestQueueDispatcher_DispatchAndWaitForStartup_StaleQueueDispatchIsDiscarded(t *testing.T) {
+	t.Parallel()
+
 	dagRunRepository := &mockDAGRunStore{}
 	procRepository := &mockProcRepository{}
 
@@ -394,6 +415,8 @@ func TestQueueDispatcher_DispatchAndWaitForStartup_StaleQueueDispatchIsDiscarded
 }
 
 func TestQueueDispatcher_DispatchAndWaitForStartup_RawStaleQueueDispatchIsDiscarded(t *testing.T) {
+	t.Parallel()
+
 	dagRunRepository := &mockDAGRunStore{}
 	procRepository := &mockProcRepository{}
 
@@ -427,6 +450,8 @@ func TestQueueDispatcher_DispatchAndWaitForStartup_RawStaleQueueDispatchIsDiscar
 }
 
 func TestQueueDispatcher_DispatchAndWaitForStartup_PermanentErrorLeavesRunQueued(t *testing.T) {
+	t.Parallel()
+
 	dagRunRepository := &mockDAGRunStore{}
 	procRepository := &mockProcRepository{}
 	attempt := &testutil.MockAttempt{}

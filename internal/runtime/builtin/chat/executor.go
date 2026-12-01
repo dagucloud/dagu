@@ -116,6 +116,18 @@ type Executor struct {
 	// answer is the output_schema the model answers through the respond
 	// tool, when the step declares one.
 	answer *answerSchema
+
+	// retry replaces llmpkg.DefaultLogicalRetryConfig when its MaxAttempts
+	// is set.
+	retry llmpkg.LogicalRetryConfig
+}
+
+// retryConfig returns how a failed model request is retried.
+func (e *Executor) retryConfig() llmpkg.LogicalRetryConfig {
+	if e.retry.MaxAttempts > 0 {
+		return e.retry
+	}
+	return llmpkg.DefaultLogicalRetryConfig()
 }
 
 // newToolExecutor makes the executor of the tool calls of an attempt.
@@ -618,7 +630,7 @@ func (e *Executor) runSimpleForModel(ctx context.Context, provider llmpkg.Provid
 			return err
 		}
 	} else {
-		resp, err := llmpkg.ChatWithRetry(ctx, retryingChatProvider{Provider: provider}, req, llmpkg.DefaultLogicalRetryConfig())
+		resp, err := llmpkg.ChatWithRetry(ctx, retryingChatProvider{Provider: provider}, req, e.retryConfig())
 		if err != nil {
 			return fmt.Errorf("chat request failed: %w", err)
 		}
@@ -731,7 +743,7 @@ func (e *Executor) executeToolStep(
 	}
 
 	// Execute request
-	resp, err := llmpkg.ChatWithRetry(ctx, retryingChatProvider{Provider: provider}, req, llmpkg.DefaultLogicalRetryConfig())
+	resp, err := llmpkg.ChatWithRetry(ctx, retryingChatProvider{Provider: provider}, req, e.retryConfig())
 	if err != nil {
 		return false, fmt.Errorf("chat request failed: %w", err)
 	}
@@ -752,7 +764,7 @@ func (e *Executor) executeToolStep(
 }
 
 func (e *Executor) runStreamForModel(ctx context.Context, provider llmpkg.Provider, req *llmpkg.ChatRequest) (string, *llmpkg.Usage, error) {
-	retryCfg := llmpkg.DefaultLogicalRetryConfig()
+	retryCfg := e.retryConfig()
 	req = llmpkg.NormalizeChatRequest(req)
 
 	for attempt := 1; attempt <= retryCfg.MaxAttempts; attempt++ {

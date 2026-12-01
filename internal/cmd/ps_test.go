@@ -18,6 +18,8 @@ import (
 )
 
 func TestPsCommand(t *testing.T) {
+	t.Parallel()
+
 	t.Run("EmptyWhenNothingRunning", func(t *testing.T) {
 		t.Parallel()
 
