@@ -372,7 +372,9 @@ jobs:
               if docker pull --quiet "$1"; then
                 return 0
               fi
-              sleep "$((attempt * 5))"
+              if [[ "${attempt}" -lt 3 ]]; then
+                sleep "$((attempt * 5))"
+              fi
             done
             return 1
           }
