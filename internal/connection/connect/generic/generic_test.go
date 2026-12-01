@@ -239,15 +239,10 @@ func TestClientCredentialsRefusedAtExpiry(t *testing.T) {
 // a bounded part of the provider's error, and still matches its cause.
 func TestFetchErrorBounded(t *testing.T) {
 	t.Parallel()
-	refusing := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusBadRequest)
-		_ = json.NewEncoder(w).Encode(map[string]string{"error": "invalid_scope", "error_description": strings.Repeat("x", 100_000)})
-	}))
-	t.Cleanup(refusing.Close)
+	refusing := refusingServer(t, "invalid_scope", strings.Repeat("x", 100_000))
 	f := newFixture(t, oauth2test.Options{})
 	conn := f.connection(t, connection.GrantClientCredentials, func(app *connection.App) {
-		app.Endpoints.Token = refusing.URL
+		app.Endpoints.Token = refusing
 	})
 
 	err := f.engine.Fetch(t.Context(), conn)
@@ -255,8 +250,11 @@ func TestFetchErrorBounded(t *testing.T) {
 	assert.Contains(t, err.Error(), "invalid_scope")
 	assert.Less(t, len(err.Error()), 1024)
 
+	// A fetch that never reached the provider is not its refusal.
 	require.NoError(t, f.store.DeleteApp(t.Context(), conn.App))
-	require.ErrorIs(t, f.engine.Fetch(t.Context(), conn), connection.ErrAppNotFound)
+	err = f.engine.Fetch(t.Context(), conn)
+	require.ErrorIs(t, err, connection.ErrAppNotFound)
+	assert.NotErrorIs(t, err, connect.ErrFetchFailed)
 }
 
 // How the client sends its secret is part of its credentials: a server
@@ -286,6 +284,46 @@ func TestTokenAuthChangeRestoresApp(t *testing.T) {
 	assert.Equal(t, connection.AppStatusOK, setTokenAuth(connection.TokenAuthPost))
 	_, _, err = f.tokens.Token(t.Context(), conn, "", broker.StepMinTTL)
 	require.NoError(t, err)
+}
+
+// The token URL is part of the client's credentials too: a server that
+// refuses the client makes the app invalid, and pointing the app back at
+// the right one makes it ok, with no change of secret.
+func TestTokenURLChangeRestoresApp(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, oauth2test.Options{ExpiresIn: 3600})
+	conn := f.connection(t, connection.GrantClientCredentials)
+	require.NoError(t, f.engine.Fetch(t.Context(), conn))
+	setTokenURL := func(tokenURL string) connection.AppStatus {
+		app, err := f.store.UpdateApp(t.Context(), conn.App, func(app *connection.App) error {
+			app.Endpoints = &connection.Endpoints{Token: tokenURL}
+			return nil
+		})
+		require.NoError(t, err)
+		return app.Status
+	}
+
+	setTokenURL(refusingServer(t, "invalid_client", "unknown client"))
+	f.expire(t, conn)
+	_, _, err := f.tokens.Token(t.Context(), conn, "", broker.StepMinTTL)
+	require.ErrorIs(t, err, broker.ErrNeedsAttention)
+
+	assert.Equal(t, connection.AppStatusOK, setTokenURL(f.server.TokenURL()))
+	_, _, err = f.tokens.Token(t.Context(), conn, "", broker.StepMinTTL)
+	require.NoError(t, err)
+}
+
+// refusingServer returns the URL of a token endpoint that refuses every
+// request with code and description.
+func refusingServer(t *testing.T, code, description string) string {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusBadRequest)
+		_ = json.NewEncoder(w).Encode(map[string]string{"error": code, "error_description": description})
+	}))
+	t.Cleanup(srv.Close)
+	return srv.URL
 }
 
 // Removing a connection whose server names no account revokes its refresh

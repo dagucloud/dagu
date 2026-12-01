@@ -52,7 +52,14 @@ func (e *Engine) fetchLocked(ctx context.Context, conn *connection.Connection, l
 	if err != nil {
 		return fmt.Errorf("connection %q: %w", conn.Name, err)
 	}
-	token, fetchedAt, err := e.fetchToken(ctx, current)
+	var token *oauth2.Token
+	var fetchedAt time.Time
+	_, app, err := e.client(ctx, current)
+	refused := false
+	if err == nil {
+		token, fetchedAt, err = e.fetchToken(ctx, current, app)
+		refused = err != nil
+	}
 	writeCtx, cancelWrite := writeContext(ctx)
 	defer cancelWrite()
 	if err != nil {
@@ -66,8 +73,13 @@ func (e *Engine) fetchLocked(ctx context.Context, conn *connection.Connection, l
 			st.StatusReason = cause.text
 			return nil
 		})
-		if werr != nil && !errors.Is(werr, errUnchanged) {
-			return fmt.Errorf("connection %q: %w: %w; record it: %w", conn.Name, ErrFetchFailed, cause, werr)
+		// Only the provider's refusal is ErrFetchFailed; a store error is not
+		// the provider's.
+		switch {
+		case werr != nil && !errors.Is(werr, errUnchanged):
+			return fmt.Errorf("connection %q: record the failed fetch (%v): %w", conn.Name, cause, werr)
+		case !refused:
+			return cause
 		}
 		return fmt.Errorf("connection %q: %w: %w", conn.Name, ErrFetchFailed, cause)
 	}
@@ -126,13 +138,9 @@ func (e *Engine) Rescope(ctx context.Context, conn *connection.Connection) error
 	return e.fetchLocked(ctx, conn, lock)
 }
 
-// fetchToken asks conn's app for a token of conn's scopes, and returns it
-// with the time of the fetch. Its error holds no secret.
-func (e *Engine) fetchToken(ctx context.Context, conn *connection.Connection) (*oauth2.Token, time.Time, error) {
-	_, app, err := e.client(ctx, conn)
-	if err != nil {
-		return nil, time.Time{}, err
-	}
+// fetchToken asks app for a token of conn's scopes, and returns it with the
+// time of the fetch. Its error holds no secret.
+func (e *Engine) fetchToken(ctx context.Context, conn *connection.Connection, app *connection.App) (*oauth2.Token, time.Time, error) {
 	callCtx, cancel := e.callContext(ctx)
 	defer cancel()
 	token, err := broker.ClientCredentials(callCtx, app, conn)

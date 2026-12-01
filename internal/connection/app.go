@@ -173,6 +173,15 @@ func (a *App) UsesBasicAuth() bool {
 	return a.ClientSecret != "" && a.TokenAuth != TokenAuthPost
 }
 
+// TokenURL returns the token URL that a names, or "" for a provider whose
+// endpoints Dagu knows.
+func (a *App) TokenURL() string {
+	if a.Endpoints == nil {
+		return ""
+	}
+	return a.Endpoints.Token
+}
+
 func validateProvider(p Provider) error {
 	switch p {
 	case ProviderGoogle, ProviderMicrosoft, ProviderOAuth2, ProviderMCP:
