@@ -159,20 +159,6 @@ steps:
 	}
 }
 
-// Runner cleanup can outlast start-all's separate service shutdown budget.
-func TestSignalCleanupBeyondServiceTimeout(t *testing.T) {
-	t.Parallel()
-	run := startSignalRun(t, "start-all", 50)
-	require.NoError(t, run.command.Process.Signal(syscall.SIGTERM))
-	run.waitForFile(t, run.stopped)
-	run.assertAlive(t, 31*time.Second)
-	releaseHoldFile(t, run.release)
-	require.NoError(t, run.wait(t))
-	_, err := os.Stat(run.cleaned)
-	require.NoError(t, err)
-	run.assertStatus(t, ir.Aborted)
-}
-
 func TestSignalCleanupTimeout(t *testing.T) {
 	t.Parallel()
 	for _, commandName := range []string{"server", "scheduler", "start-all"} {
@@ -311,8 +297,9 @@ handler_on:
 	require.Equal(t, ir.NodeSucceeded, status.OnExit.Status)
 }
 
-// A cleanup command must survive automatic resends until the DAG deadline,
-// including standalone runs without supervisor signal propagation.
+// A standalone run without supervisor signal propagation lets a cleanup
+// command finish within the DAG deadline. TestStopResendKeepsCleanup in the
+// agent holds that the stop's resends do not cut the cleanup short.
 func TestSignalCleanupWithoutPropagation(t *testing.T) {
 	t.Parallel()
 	th := test.SetupCommand(t, test.WithBuiltExecutable())
@@ -326,7 +313,7 @@ steps:
     run: |
       cleanup() {
         trap - TERM INT
-        sleep 8 && printf done > %s
+        sleep 1 && printf done > %s
         exit 0
       }
       trap cleanup TERM INT

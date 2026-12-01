@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -1922,6 +1923,51 @@ func TestAgent_HandleHTTP(t *testing.T) {
 		waitForCancel(t, done, 30*time.Second)
 		dag.AssertLatestStatus(t, ir.Aborted)
 	})
+}
+
+// A stop under way is sent again while the steps run, and a step that took
+// the first one runs its cleanup through the ones after it, within the DAG's
+// cleanup time.
+func TestStopResendKeepsCleanup(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS == "windows" {
+		t.Skip("the step traps a POSIX signal")
+	}
+	th := test.Setup(t)
+	dir := t.TempDir()
+	ready := filepath.Join(dir, "ready")
+	cleaned := filepath.Join(dir, "cleaned")
+	dag := th.DAG(t, fmt.Sprintf(`max_clean_up_time_sec: 20
+steps:
+  - id: probe
+    run: |
+      cleanup() {
+        trap - TERM INT
+        sleep 1 && printf done > %s
+        exit 0
+      }
+      trap cleanup TERM INT
+      printf ready > %s
+      while :; do sleep 0.05; done
+    with:
+      shell: /bin/sh
+`, test.PosixQuote(cleaned), test.PosixQuote(ready)))
+	dagAgent := dag.Agent()
+	// The cleanup spans about twenty resends.
+	agent.SetStopResendForTest(dagAgent.Agent, 50*time.Millisecond)
+	done := make(chan error, 1)
+	go func() { done <- dagAgent.Run(th.Context) }()
+	waitForTestFile(t, ready, agentRunStartTimeout())
+
+	dagAgent.Signal(th.Context, syscall.SIGTERM)
+	select {
+	case err := <-done:
+		require.NoError(t, err)
+	case <-time.After(30 * time.Second):
+		t.Fatal("the run did not end")
+	}
+	require.FileExists(t, cleaned, "a resend cut the cleanup short")
+	dag.AssertLatestStatus(t, ir.Aborted)
 }
 
 func TestAgent_SubDAGSocketUsesCurrentRunIdentity(t *testing.T) {
