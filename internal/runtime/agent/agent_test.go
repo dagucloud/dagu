@@ -149,6 +149,37 @@ func registerContextBoundExecutor(t *testing.T) (string, <-chan struct{}) {
 	return executorType, started
 }
 
+// earlyDeadlineContext ends with context.DeadlineExceeded when expire is
+// called, before the deadline it reports, as a deadline timer that fires
+// ahead of another one set for the same time does. The deadline it reports
+// is always shortly ahead, so a context derived from it ends soon after.
+type earlyDeadlineContext struct {
+	context.Context
+	done chan struct{}
+	once sync.Once
+}
+
+func newEarlyDeadlineContext(parent context.Context) *earlyDeadlineContext {
+	return &earlyDeadlineContext{Context: parent, done: make(chan struct{})}
+}
+
+func (c *earlyDeadlineContext) expire() { c.once.Do(func() { close(c.done) }) }
+
+func (*earlyDeadlineContext) Deadline() (time.Time, bool) {
+	return time.Now().Add(500 * time.Millisecond), true
+}
+
+func (c *earlyDeadlineContext) Done() <-chan struct{} { return c.done }
+
+func (c *earlyDeadlineContext) Err() error {
+	select {
+	case <-c.done:
+		return context.DeadlineExceeded
+	default:
+		return nil
+	}
+}
+
 func waitForTestFile(t *testing.T, path string, timeout time.Duration) {
 	t.Helper()
 	require.Eventually(t, func() bool {
@@ -1479,6 +1510,33 @@ steps:
 		require.NoError(t, err)
 		require.Equal(t, ir.Aborted, status.Status)
 		require.Equal(t, ir.NodeAborted, status.Nodes[0].Status)
+	})
+	// The context's deadline timer can fire before the steps' context, which
+	// carries the same deadline, ends. The run must still end on the
+	// deadline and report it.
+	t.Run("ContextDeadlineFails", func(t *testing.T) {
+		t.Parallel()
+		th := test.Setup(t)
+		executorType, started := registerContextBoundExecutor(t)
+		dag := th.DAG(t, `steps:
+  - name: wait
+    action: noop
+`)
+		dag.Steps[0].ExecutorConfig = ir.ExecutorConfig{Type: executorType}
+		dagAgent := dag.Agent()
+		ctx := newEarlyDeadlineContext(dagAgent.Context)
+		defer ctx.expire()
+		done := make(chan error, 1)
+		go func() { done <- dagAgent.Run(ctx) }()
+
+		waitForCancel(t, started, agentRunStartTimeout())
+		ctx.expire()
+		select {
+		case err := <-done:
+			require.ErrorIs(t, err, context.DeadlineExceeded)
+		case <-time.After(agentRunCompletionTimeout()):
+			require.FailNow(t, "timed out waiting for the run to end")
+		}
 	})
 	t.Run("ExitHandler", func(t *testing.T) {
 		t.Parallel()
