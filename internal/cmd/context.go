@@ -251,6 +251,9 @@ func NewContext(cmd *cobra.Command, flags []commandLineFlag) (*Context, error) {
 	if contextStoreWarning != nil {
 		logger.Warn(ctx, contextStoreWarning.Error())
 	}
+	if launchesRuns(commandName) {
+		applyLoginShellPath(ctx, cfg)
+	}
 
 	baseCtx := ctx
 	eventSourceInstance := eventstore.DefaultSourceInstance()
@@ -618,6 +621,17 @@ func isWorkerCommand(name string) bool {
 func servesProjects(cmdName string) bool {
 	switch cmdName {
 	case "server", "scheduler", "coordinator", "start-all":
+		return true
+	default:
+		return false
+	}
+}
+
+// launchesRuns reports whether cmdName names a long-running command that
+// launches runs.
+func launchesRuns(cmdName string) bool {
+	switch cmdName {
+	case "start-all", "scheduler", "server", "worker":
 		return true
 	default:
 		return false
