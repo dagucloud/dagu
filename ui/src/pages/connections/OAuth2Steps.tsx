@@ -35,6 +35,7 @@ import {
   fitsOAuth2,
   invalidBoundHosts,
   invalidScopes,
+  scopesWithComma,
   splitList,
   splitScopes,
 } from './oauth2';
@@ -583,6 +584,7 @@ export function OAuth2ConnectionStep({
   const isAdmin = useIsAdmin();
   const scopes = splitScopes(draft.scopes);
   const badScopes = invalidScopes(scopes);
+  const commaScopes = scopesWithComma(scopes);
   const badHosts = invalidBoundHosts(splitList(draft.hosts));
   const grants = [
     {
@@ -628,6 +630,14 @@ export function OAuth2ConnectionStep({
               )
             : undefined
         }
+        warning={
+          commaScopes.length > 0
+            ? ts(
+                'A comma does not separate scopes: {scopes}. Separate scopes with spaces.',
+                { scopes: commaScopes.join(' ') }
+              )
+            : undefined
+        }
         hint={ts(
           'Separate scopes with spaces. Add openid to show the account that signed in.'
         )}
@@ -642,9 +652,10 @@ export function OAuth2ConnectionStep({
           autoComplete="off"
           className="h-8"
           aria-invalid={badScopes.length > 0}
-          aria-describedby={
-            badScopes.length > 0 ? 'oauth2-scopes-error' : undefined
-          }
+          aria-describedby={describedBy('oauth2-scopes', {
+            error: badScopes.length > 0,
+            warning: commaScopes.length > 0,
+          })}
         />
       </Field>
       {scopes.length > 0 && badScopes.length === 0 && (
@@ -714,18 +725,38 @@ export function OAuth2ConnectionStep({
   );
 }
 
-/** A labeled field with its hint and error below. */
+/**
+ * The ids of the error and warning that Field shows below the control of
+ * id, for its aria-describedby, or undefined when it shows neither.
+ */
+export function describedBy(
+  id: string,
+  shown: { error?: boolean; warning?: boolean }
+): string | undefined {
+  const ids = [
+    shown.error && `${id}-error`,
+    shown.warning && `${id}-warning`,
+  ].filter(Boolean);
+  return ids.length > 0 ? ids.join(' ') : undefined;
+}
+
+/**
+ * A labeled field with its error, a warning that blocks nothing, and its
+ * hint below.
+ */
 export function Field({
   id,
   label,
   hint,
   error,
+  warning,
   children,
 }: {
   id: string;
   label: string;
   hint?: string;
   error?: string;
+  warning?: string;
   children: React.ReactNode;
 }): React.ReactElement {
   return (
@@ -735,6 +766,11 @@ export function Field({
       {error && (
         <p id={`${id}-error`} className="text-xs text-destructive">
           {error}
+        </p>
+      )}
+      {warning && (
+        <p id={`${id}-warning`} className="text-xs text-warning">
+          {warning}
         </p>
       )}
       {hint && <p className="text-xs text-muted-foreground">{hint}</p>}

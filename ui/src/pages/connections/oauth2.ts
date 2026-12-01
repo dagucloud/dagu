@@ -89,6 +89,14 @@ function isLoopback(hostname: string): boolean {
 }
 
 /**
+ * The items of scopes that hold a comma. Such a scope is valid, but more
+ * often a list typed as the CLI's --scopes takes it.
+ */
+export function scopesWithComma(scopes: string[]): string[] {
+  return scopes.filter((scope) => scope.includes(','));
+}
+
+/**
  * The items of scopes that are not scope tokens of RFC 6749, section 3.3:
  * printable ASCII without spaces, quotes, or backslashes.
  */

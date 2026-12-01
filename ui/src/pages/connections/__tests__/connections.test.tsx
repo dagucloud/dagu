@@ -818,6 +818,11 @@ describe('OAuth2 connection page', () => {
       await screen.findByRole('button', { name: 'Edit scopes and hosts' })
     );
     expect(screen.queryByText(/Not a scope/)).toBeNull();
+    expect(
+      screen.getByText(
+        /A comma does not separate scopes: urn:example:read,write/
+      )
+    ).toBeVisible();
     await user.type(screen.getByLabelText('Bound hosts'), ' files.example.com');
     await user.click(screen.getByRole('button', { name: 'Save' }));
 

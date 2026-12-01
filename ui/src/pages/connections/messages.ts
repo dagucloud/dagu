@@ -256,6 +256,8 @@ export const connectionMessages = defineMessages({
     'Could not fetch a token.': 'Could not fetch a token.',
     'An app needs an authorization URL this server can sign in through, or a client secret for client credentials.':
       'An app needs an authorization URL this server can sign in through, or a client secret for client credentials.',
+    'A comma does not separate scopes: {scopes}. Separate scopes with spaces.':
+      'A comma does not separate scopes: {scopes}. Separate scopes with spaces.',
   },
   'zh-CN': {
     'Accounts that DAGs in this workspace use by name. Dagu keeps and refreshes their tokens.':
@@ -499,6 +501,8 @@ export const connectionMessages = defineMessages({
     'Could not fetch a token.': '无法获取令牌。',
     'An app needs an authorization URL this server can sign in through, or a client secret for client credentials.':
       '应用需要此服务器可用于登录的授权 URL，或用于客户端凭据的客户端密钥。',
+    'A comma does not separate scopes: {scopes}. Separate scopes with spaces.':
+      '逗号不能分隔权限范围：{scopes}。请用空格分隔权限范围。',
   },
   ja: {
     'Accounts that DAGs in this workspace use by name. Dagu keeps and refreshes their tokens.':
@@ -754,6 +758,8 @@ export const connectionMessages = defineMessages({
     'Could not fetch a token.': 'トークンを取得できませんでした。',
     'An app needs an authorization URL this server can sign in through, or a client secret for client credentials.':
       'アプリには、このサーバーがサインインに使える認可 URL か、クライアント資格情報用のクライアント シークレットが必要です。',
+    'A comma does not separate scopes: {scopes}. Separate scopes with spaces.':
+      'カンマではスコープを区切れません: {scopes}。スコープはスペースで区切ってください。',
   },
   de: {
     'Accounts that DAGs in this workspace use by name. Dagu keeps and refreshes their tokens.':
@@ -1013,6 +1019,8 @@ export const connectionMessages = defineMessages({
     'Could not fetch a token.': 'Es konnte kein Token geholt werden.',
     'An app needs an authorization URL this server can sign in through, or a client secret for client credentials.':
       'Eine App braucht eine Autorisierungs-URL, über die dieser Server anmelden kann, oder ein Client-Secret für Client-Anmeldedaten.',
+    'A comma does not separate scopes: {scopes}. Separate scopes with spaces.':
+      'Ein Komma trennt keine Scopes: {scopes}. Trennen Sie Scopes durch Leerzeichen.',
   },
   fr: {
     'Accounts that DAGs in this workspace use by name. Dagu keeps and refreshes their tokens.':
@@ -1270,5 +1278,7 @@ export const connectionMessages = defineMessages({
     'Could not fetch a token.': 'Impossible de récupérer un jeton.',
     'An app needs an authorization URL this server can sign in through, or a client secret for client credentials.':
       'Une application a besoin d’une URL d’autorisation par laquelle ce serveur peut connecter un compte, ou d’un secret client pour les identifiants client.',
+    'A comma does not separate scopes: {scopes}. Separate scopes with spaces.':
+      'Une virgule ne sépare pas les portées\u00a0: {scopes}. Séparez les portées par des espaces.',
   },
 });

@@ -718,6 +718,39 @@ describe('OAuth2 wizard', () => {
     expect(within(dialog).getByRole('button', { name: 'Next' })).toBeDisabled();
   });
 
+  // A comma is valid in a scope, but a list typed as the CLI's --scopes
+  // takes it is more likely, so the step warns and still lets it through.
+  it('warns about a comma in a scope', async () => {
+    const user = userEvent.setup();
+    routes([oauth2App()]);
+
+    const dialog = await openOAuth2Wizard(user);
+    await user.click(
+      await within(dialog).findByRole('radio', { name: /Example/ })
+    );
+    await user.click(within(dialog).getByRole('button', { name: 'Next' }));
+    await fill(user, within(dialog).getByLabelText('Name'), 'work');
+    await fill(
+      user,
+      within(dialog).getByLabelText('Bound hosts'),
+      'api.example.com'
+    );
+    await fill(
+      user,
+      within(dialog).getByLabelText('Scopes'),
+      'openid,offline_access,read'
+    );
+
+    expect(
+      within(dialog).getByText(
+        'A comma does not separate scopes: openid,offline_access,read. Separate scopes with spaces.'
+      )
+    ).toBeVisible();
+    expect(
+      within(dialog).getByRole('button', { name: 'Create and sign in' })
+    ).toBeEnabled();
+  });
+
   // client_credentials needs admin, so a manager neither sees an app that
   // serves only it nor chooses the grant.
   it('signs in a manager’s connection', async () => {

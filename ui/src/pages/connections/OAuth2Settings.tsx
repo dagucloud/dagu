@@ -11,10 +11,11 @@ import { useI18n } from '@/i18n/I18nProvider';
 import { Loader2, Pencil } from 'lucide-react';
 import React, { useState } from 'react';
 import { ScopeList } from './ConnectDialog';
-import { Field } from './OAuth2Steps';
+import { Field, describedBy } from './OAuth2Steps';
 import {
   invalidBoundHosts,
   invalidScopes,
+  scopesWithComma,
   splitList,
   splitScopes,
 } from './oauth2';
@@ -64,6 +65,7 @@ export function OAuth2Settings({
   const scopeList = splitScopes(scopes);
   const hostList = splitList(hosts);
   const badScopes = invalidScopes(scopeList);
+  const commaScopes = scopesWithComma(scopeList);
   const badHosts = invalidBoundHosts(hostList);
   const ready =
     scopeList.length > 0 &&
@@ -174,6 +176,14 @@ export function OAuth2Settings({
                   )
                 : undefined
             }
+            warning={
+              commaScopes.length > 0
+                ? ts(
+                    'A comma does not separate scopes: {scopes}. Separate scopes with spaces.',
+                    { scopes: commaScopes.join(' ') }
+                  )
+                : undefined
+            }
             hint={
               clientCredentials
                 ? ts('Saving new scopes fetches a token for them at once.')
@@ -189,9 +199,10 @@ export function OAuth2Settings({
               autoComplete="off"
               className="h-8"
               aria-invalid={badScopes.length > 0}
-              aria-describedby={
-                badScopes.length > 0 ? 'oauth2-edit-scopes-error' : undefined
-              }
+              aria-describedby={describedBy('oauth2-edit-scopes', {
+                error: badScopes.length > 0,
+                warning: commaScopes.length > 0,
+              })}
             />
           </Field>
           <Field
