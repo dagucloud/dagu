@@ -106,15 +106,25 @@ function ConnectionDetails(): React.ReactElement {
     );
   }
   if (!data) return <PageLoading />;
-  return <ConnectionView connection={data} onChanged={() => void mutate()} />;
+  return (
+    <ConnectionView
+      connection={data}
+      onChanged={() => void mutate()}
+      // A failed read keeps the last data, so a removed connection is
+      // dropped from the cache rather than read again.
+      onGone={() => void mutate(undefined, { revalidate: false })}
+    />
+  );
 }
 
 function ConnectionView({
   connection,
   onChanged,
+  onGone,
 }: {
   connection: Connection;
   onChanged: () => void;
+  onGone: () => void;
 }): React.ReactElement {
   const client = useClient();
   const navigate = useNavigate();
@@ -380,6 +390,10 @@ function ConnectionView({
             onChanged();
           }}
           onReplaced={onChanged}
+          onRemoved={() => {
+            onGone();
+            navigate(connectionsPath(connection.workspace));
+          }}
         />
       )}
 
