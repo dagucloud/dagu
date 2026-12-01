@@ -182,13 +182,13 @@ func waitForServer(t *testing.T, url string) {
 			_ = resp.Body.Close()
 		}()
 		return resp.StatusCode == http.StatusOK
-	}, serverStartupTimeout(), 50*time.Millisecond, "server did not become healthy at %s", url)
+	}, serverStartupTimeout, 50*time.Millisecond, "server did not become healthy at %s", url)
 }
 
-func serverStartupTimeout() time.Duration {
-	// CI coverage builds can spend several seconds initializing the server before it binds.
-	return 10 * time.Second
-}
+// serverStartupTimeout only catches a server that hangs. The first server of
+// a test process parses the API specification, which a CI runner busy with
+// race-enabled test binaries has stretched past 30 seconds.
+const serverStartupTimeout = 2 * time.Minute
 
 func requireHealthy(t *testing.T, url string) {
 	t.Helper()
