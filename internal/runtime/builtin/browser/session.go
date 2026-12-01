@@ -1385,7 +1385,7 @@ func exitSessionBrowser(ctx context.Context, record browserhost.Record) error {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), sessionExitTimeout)
 	defer cancel()
 	return closeBrowser(ctx, record.BrowserPID, record.BrowserStartedAt, func(ctx context.Context) error {
-		return browserhost.CloseBrowser(ctx, record.CDPURL)
+		return askToExit(ctx, record.CDPURL)
 	})
 }
 
