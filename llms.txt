@@ -842,7 +842,23 @@ steps:
 
 Do not set the multipart `Content-Type` header manually. `body` cannot be combined with `form` or `files`.
 
-`with` fields: `method`, `url`, `timeout`, `headers`, `query`, `body`, `form`, `files`, `silent`, `debug`, `format`, `output`, `json`, `skip_tls_verify`.
+Call an API with a connection's token by naming the connection, a literal name, in place of an `Authorization` header. Connections are experimental and off by default: they need `experimental_connections: true` in the Dagu configuration. While they are off, a run that declares a connection fails before its first step.
+
+```yaml
+labels: [workspace=ops]
+steps:
+  - id: messages
+    action: http.request
+    with:
+      connection: ops-mail
+      method: GET
+      url: https://gmail.googleapis.com/gmail/v1/users/me/messages
+      format: json
+```
+
+The token goes only over HTTPS to the connection's bound hosts. A literal `url` off them fails the run before its first step; a `url` from a reference fails the step before any request. A redirect is followed only to HTTPS on the same host and port. A 401 refreshes the token once and resends the request, unless the request followed a redirect. `connection` cannot be combined with `debug: true`, `skip_tls_verify: true`, `headers.Authorization`, or `headers.Host`.
+
+`with` fields: `method`, `url`, `timeout`, `headers`, `query`, `body`, `form`, `files`, `silent`, `debug`, `format`, `output`, `json`, `skip_tls_verify`, `connection`.
 
 ## mcp.call
 

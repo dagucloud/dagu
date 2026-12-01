@@ -29,6 +29,7 @@ func TestAdmit(t *testing.T) {
 		workspace string
 		conn      string
 		servers   []string
+		urls      []string
 		// wantErr is empty when the run is admitted.
 		wantErr  string
 		notFound bool
@@ -66,11 +67,21 @@ func TestAdmit(t *testing.T) {
 			name: "AppLacksAgent", workspace: "ops", conn: "ops-mail", servers: []string{"gmail"},
 			wantErr: `connection "ops-mail": app "google-std" lacks the agent flag, which Google MCP server "gmail" needs`,
 		},
+		{name: "BoundURL", workspace: "ops", conn: "ops-mail", urls: []string{"https://gmail.googleapis.com/gmail/v1/users/me/messages"}},
+		{
+			name: "URLNotHTTPS", workspace: "ops", conn: "ops-mail", urls: []string{"http://gmail.googleapis.com/gmail/v1/users/me/messages"},
+			wantErr: `connection "ops-mail": http.request URL http://gmail.googleapis.com is not HTTPS`,
+		},
+		{
+			// A subdomain of a bound host is not bound.
+			name: "URLOffBoundHosts", workspace: "ops", conn: "ops-mail", urls: []string{"https://api.gmail.googleapis.com/v1"},
+			wantErr: `connection "ops-mail": http.request URL host api.gmail.googleapis.com is not one of its bound hosts (`,
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			err := connection.Admit(ctx, store, tt.workspace, tt.conn, tt.servers)
+			err := connection.Admit(ctx, store, tt.workspace, tt.conn, tt.servers, tt.urls)
 			if tt.wantErr == "" {
 				assert.NoError(t, err)
 				return

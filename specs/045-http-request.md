@@ -6,7 +6,8 @@ Partially implemented.
 
 Conformance covers one request/response exchange, silent JSON output, failed
 response file handling, TLS verification, status exit codes, and required fields. Multipart encoding, output variants, and
-transport internals belong in executor unit and integration tests.
+transport internals belong in executor unit and integration tests. Conformance
+for `with.connection` lives with Spec 107's.
 
 ## Scope
 
@@ -34,6 +35,17 @@ Workflow authors can make an HTTP request and consume its result.
   response. Any other mapped status fails the step with the mapped code, which
   `retry_policy.exit_code` and `continue_on.exit_code` match. A non-2xx status
   not in the map exits `1`. Keys must be in `300`–`599` or `3xx`–`5xx`.
+- `with.connection` is experimental: it needs `experimental_connections:
+  true` in the Dagu configuration, and while that is off a run that names a
+  connection fails before its first step. It names a connection (Spec 107)
+  whose access token the request carries as `Authorization: Bearer <token>`.
+  The name is a literal. The token is sent only over HTTPS to one of the
+  connection's bound hosts. A redirect is followed only to HTTPS on the same
+  host and port as the request. A 401 to the stored token refreshes it once
+  and sends the request again; a 401 to that request is the step's response.
+  A 401 after a redirect is the step's response, since the server may have
+  taken the first request already. The token is masked in the step's logs
+  and outputs, and the step records the connection in its node status.
 
 ## Errors
 
@@ -46,6 +58,14 @@ it, suggests that field. A non-success HTTP response fails the step unless
 existing file, a failed response preserves that file and writes the error body
 to stdout.
 
+`with.connection` beside `with.debug: true`, `with.skip_tls_verify: true`, an
+`Authorization` or `Host` key in `with.headers`, or a `command` or `args`
+fails validation. A literal
+`with.url` that is not HTTPS on the connection's bound hosts fails the run
+before its first step. A `with.url` from a reference that is not fails the
+step before any request. A redirect that the connection does not allow fails
+the request.
+
 ## Examples
 
 ```yaml
@@ -54,5 +74,16 @@ steps:
     with:
       method: GET
       url: https://example.com/status
+      format: json
+```
+
+```yaml
+labels: [workspace=ops]
+steps:
+  - action: http.request
+    with:
+      connection: ops-mail
+      method: GET
+      url: https://gmail.googleapis.com/gmail/v1/users/me/messages
       format: json
 ```

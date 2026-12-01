@@ -450,6 +450,30 @@ steps:
 `,
 		},
 		{
+			name: "ActionHTTPRequestConnection",
+			spec: `
+steps:
+  - action: http.request
+    with:
+      connection: ops-mail
+      method: GET
+      url: https://gmail.googleapis.com/gmail/v1/users/me/messages
+`,
+		},
+		{
+			name: "RejectActionHTTPRequestConnectionDebug",
+			spec: `
+steps:
+  - action: http.request
+    with:
+      connection: ops-mail
+      method: GET
+      url: https://gmail.googleapis.com/gmail/v1/users/me/messages
+      debug: true
+`,
+			wantErr: "did not validate",
+		},
+		{
 			name: "ActionMCPCallConnection",
 			spec: `
 steps:
