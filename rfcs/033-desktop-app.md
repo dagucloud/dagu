@@ -88,6 +88,9 @@ Dagu is easy to install on a server and hard to install on a workstation:
 - More than one Dagu Desktop per user.
 - Replacing the Windows service installer, Docker images or the Helm chart.
 - A UI built for the app. The window shows the existing web UI.
+- The web terminal on Windows. Dagu's terminal backend has no Windows
+  pseudo-console today (`internal/service/frontend/terminal`), and this RFC
+  does not add one; the desktop window hides the terminal there.
 
 ## User experience
 
@@ -128,6 +131,11 @@ Dagu is easy to install on a server and hard to install on a workstation:
   Browser reaches the same server through its normal sign-in page for any
   other account.
 - Links that leave Dagu open in the default browser.
+- Without a tray, such as GNOME without an indicator extension, the app
+  detects that no status notifier host exists and stays a normal window
+  whose Dagu Desktop menu holds the same controls. Closing it quits the app
+  while Dagu keeps running, and opening the app from the launcher brings
+  it back.
 
 ### Existing Dagu install
 
@@ -161,8 +169,12 @@ its own server, and it never starts, stops or updates that server.
 
 ### Updates
 
-- The app checks for updates daily and downloads them in the background.
-  The tray offers "Restart to Update".
+- Updates depend on who owns the install. Installs from the DMG, the
+  Windows installer and the AppImage update themselves: the app checks
+  daily, downloads in the background, and the tray offers "Restart to
+  Update". Installs from the apt or yum repository update with the system:
+  the app checks daily too, but only says "Update with apt" or "Update with
+  dnf" and offers no install action.
 - The updater replaces the app. The new app then hands the background
   service over to the new Dagu when Dagu was running: scheduling pauses for
   a few seconds and admitted runs keep running. Before the handoff starts,
@@ -228,7 +240,7 @@ OS service manager (per user, at login)
       |
       +-- dagu start-all                stdin = lifeline from the host
            |  holds the profile lock until it exits
-           |  TCP listener for browsers (builtin auth)
+           |  TCP listener for browsers (the profile's own auth)
            |  local socket for Dagu Desktop (peer-checked)
            |
            +-- dagu start ...           one per run, own process group,
@@ -289,10 +301,16 @@ always seen.
 
   An interrupted handoff resumes from its recorded phase at the next
   launch. Until the drain starts, the existing registration keeps running;
-  after it, scheduling is down until the handoff completes. Independently
-  of any handoff, whenever the app finds the desired state running, no host
-  running and no handoff in progress, it registers the agent again from the
-  current bundle.
+  after it, scheduling is down until the handoff completes.
+- Reconciliation, at every app launch: the app reads both
+  `SMAppService.status` and whether a host answers its IPC. When the
+  desired state is running and no host answers, it does not call
+  `register()` on a registered service, which fails with
+  `kSMErrorAlreadyRegistered`; it unregisters, waits for completion, and
+  registers again. Without the app, the agent's `RunAtLoad` starts the host
+  again at the next login, whatever bundle it then finds. Recovery from an
+  interrupted handoff otherwise waits for the next app launch, which is at
+  login only when the app's own start at login is on.
 - When the recorded bundle no longer exists, the app registers from the
   current bundle. `requiresApproval`, at any time, shows the Login Items
   prompt, and the agent runs once the user approves.
@@ -358,23 +376,38 @@ always seen.
   claim of the attempt it dispatched
   (`internal/service/scheduler/queue_dispatcher.go`), so such an item is
   removed by reconciliation at the next start.
-- Reconciliation, at every start, for each queue item and API reservation:
-  - a claim with a live process, or a final status: remove the item;
+- Before spawning, the dispatcher writes a launch record for the attempt:
+  the attempt ID, the host ID and the server's instance ID. The runner's
+  claim also carries the host ID. A process ID and start time say nothing
+  about another host, so reconciliation acts only on records of its own
+  host and leaves the rest to their hosts.
+- Reconciliation, at every start, for each queue item and API reservation
+  of this host:
+  - a final status, or a claim with a live process: remove the item;
+  - a launch record and no claim, while the launching instance is alive:
+    wait, since the runner may still claim;
+  - a launch record and no claim, with the launching instance gone, the
+    spawn timeout passed, and no process holding the attempt lock:
+    dispatch the same attempt again;
   - a claim whose process is gone and no final status: write a final
     `failed` status for that attempt with the reason "runner lost", remove
     the item, and let the DAG's retry policy decide;
-  - no claim and no live process: leave the item queued for the next
-    dispatch; the attempt lock keeps a second runner of the same attempt
-    out.
+  - neither record: leave the item queued for the next dispatch.
 
-  A distributed attempt moves when the coordinator accepts it.
-- Starts through the API (`internal/service/frontend/api/v1/dags.go`) use a
-  run ID that the client chooses. The API first reserves that run ID with a
-  create-if-absent run record under the run ID lock, then launches.
-  Concurrent or repeated starts with the same run ID return the reserved
-  run. A reservation without a claim is launched at the next start, as a
-  queued item is, so a reply lost to a stopping server loses no run and
-  starts none twice.
+  A distributed attempt moves when the coordinator accepts it, and is
+  dispatched again only when the coordinator has no durable acceptance
+  record for it.
+- Starts through the API (`internal/service/frontend/api/v1/dags.go`): a
+  request without a run ID still gets one from the server, as today. A
+  request with a run ID first reserves it, scoped to the project and the
+  DAG as run IDs are today, with a create-if-absent record under the run ID
+  lock that also stores the validated launch inputs; then it launches. A
+  repeated request returns the reserved run only when it comes from a
+  caller allowed to see that run and its inputs match; any other request
+  with that ID gets `409`. The desktop window always sends a run ID, so it
+  can look a start up after a reply lost to a stopping server. A
+  reservation without a claim is launched at the next start, as a queued
+  item is, so such a start is neither lost nor run twice.
 - Stop and Update must never end admitted runs. During shutdown `start-all`
   calls `launcher.StopRuns`, which signals runs when
   `signal_handling.enable_propagation` is set and waits for
@@ -407,13 +440,17 @@ always seen.
   the same folder and run the startup decision of Port, discovery and
   readiness, so starts, stops and discovery for one profile happen one at a
   time.
-- The profile lock covers managed servers only. A standalone, web-only
-  `dagu server` (`internal/cmd/server.go`) may coexist with the managed
-  server on another port: both serve the same data, and the scheduler lock
-  keeps one scheduler active. Every new-version web server publishes a
-  discovery record, so Dagu Desktop lists the others in the tray. An older
-  `dagu server` started by hand publishes nothing and is not listed. The
-  docs say so.
+- The profile lock covers every process that owns the profile's local
+  socket: the managed `start-all`, and a `start-all` or `dagu server`
+  (`internal/cmd/server.go`) that opted in with `server.local_socket`. Only
+  these two entry points can opt in. A second socket owner waits for the
+  lock, so two processes never contend for one socket.
+- A standalone `dagu server` without the socket takes no lock and may
+  coexist with the managed server on another port: both serve the same
+  data, and the scheduler lock keeps one scheduler active. Every
+  new-version web server publishes a discovery record, so Dagu Desktop
+  lists the others in the tray. An older `dagu server` started by hand
+  publishes nothing and is not listed. The docs say so.
 
 ### Local transport and the desktop user
 
@@ -465,14 +502,27 @@ password or token to a server it has not identified through the OS.
     the user only if that store is still empty; and if another user won
     setup in the meantime, it binds nothing and asks for an admin's
     sign-in. It never binds any other user.
-  - When users exist, the window asks for an admin's user name and password
-    once, checks them over the socket, and records that user's ID.
+  - When users exist, Dagu Desktop asks once for an admin's user name and
+    password, checks them over the socket, and records that user's ID.
   - Changing the desktop user needs the target admin's password. Settings
     refuses to switch away from the only admin that can still sign in.
-- Builtin auth is required. The desktop-managed server runs with builtin
-  auth whatever the shared config selects, and Settings notes the override.
-  Desktop mode also ignores `auth.builtin.initial_admin` from the
-  environment and the config before secret files are loaded
+- Passwords never pass through the web UI or the proxy. Every prompt above,
+  and "Set a browser sign-in password" below, is a native dialog of Dagu
+  Desktop, which sends the password straight over the verified socket.
+  The desktop window never shows the web sign-in page.
+- Dagu Desktop never changes a profile's authentication. The local
+  transport and the desktop user need builtin auth, the default when no
+  mode is configured, and an admin that can sign in with a password, or an
+  empty user store. Every other profile is browser-only and keeps its own
+  sign-in: one configured for OIDC, basic auth or no auth, or a builtin
+  store whose admins sign in only through an external provider, for whom
+  Dagu refuses password checks and resets
+  (`internal/service/auth/service.go`). With `auth.mode: none`, the tray
+  warns that any local user can use Dagu. When such a profile also offers
+  no working browser sign-in, the tray reports "No way to sign in to this
+  profile" instead of declaring it ready.
+- Desktop mode ignores `auth.builtin.initial_admin` from the environment
+  and the config before secret files are loaded
   (`internal/cmn/config/loader.go`).
 - Desktop mode turns off trusted-proxy login on the TCP listener. Builtin
   auth can take the user from proxy headers, and it trusts loopback peers
@@ -486,11 +536,12 @@ password or token to a server it has not identified through the OS.
   keychain for outside browsers; without a keychain it is discarded, and
   Settings offers "Set a browser sign-in password", which the desktop user
   is authorized to do.
-- An existing server outside Dagu Desktop opts in with
-  `server.local_socket: true` and `server.local_socket_user: <user name>` in
-  its own config. It then accepts socket peers of its own OS account as
-  that user. A server running under another OS account cannot be reached
-  through a socket the user owns and stays browser-only.
+- An existing `start-all` or `dagu server` outside Dagu Desktop opts in
+  with `server.local_socket: true` and `server.local_socket_user: <user
+  name>` in its own config. It then takes the profile lock, owns the
+  profile's socket, and accepts socket peers of its own OS account as that
+  user. A server running under another OS account cannot be reached through
+  a socket the user owns and stays browser-only.
 
 ### Desktop session in the web UI
 
@@ -506,8 +557,9 @@ its query (`internal/service/frontend/terminal/handler.go`).
 - The server derives the principal of every socket request, REST, SSE and
   WebSocket upgrade alike, from the desktop user. Roles apply as for any
   request.
-- The terminal is supported; its WebSocket upgrade over the socket needs no
-  token.
+- The terminal is supported on macOS and Linux; its WebSocket upgrade over
+  the socket needs no token. On Windows the window hides it (see
+  Non-goals).
 - Over TCP nothing changes: browsers use tokens as today.
 
 ### Desktop proxy
@@ -542,14 +594,19 @@ streaming responses and WebSocket upgrades included, to the socket.
   another instance, or a proxy restart, the proxy rejects the cookie, and
   the app closes the window's WebView, discards its data store, opens a new
   one, and only then issues a new cookie.
-- Script policy: the UI's runtime configuration is an inline script today
-  (`internal/service/frontend/templates/base.gohtml`). Phase 0 serves it to
-  desktop sessions as a script file from the same origin, so `script-src
-  'self'` holds without `'unsafe-inline'`.
+- Script and style policy: the template has two inline scripts today, the
+  runtime configuration and the early theme switch
+  (`internal/service/frontend/templates/base.gohtml`). Phase 0 serves both
+  to desktop sessions as script files from the same origin, so `script-src
+  'self'` holds without `'unsafe-inline'`. `style-src` is `'self'
+  'unsafe-inline'`, since the Monaco editor that edits workflows injects
+  styles. Inline styles load nothing by themselves; any `url()` in them is
+  governed by `img-src` and `font-src`, which stay on `'self'`, so every
+  network request still stays on the proxy origin.
 - Older WebViews: `Sec-Fetch-Site` needs WebKit 16.4, so Dagu Desktop
   requires macOS 13.3 or later and WebKitGTK 2.40 or later; WebView2 on
-  Windows updates itself. The release check runs a first launch on the
-  oldest supported WebView of each OS.
+  Windows updates itself. The release check runs a first launch, and edits
+  a workflow in the editor, on the oldest supported WebView of each OS.
 
 ### Profile resolution
 
@@ -601,6 +658,11 @@ streaming responses and WebSocket upgrades included, to the socket.
 - Other variables: `DAGU_HOST=127.0.0.1`, `DAGU_DESKTOP=1`, and
   `DAGU_COORDINATOR_ENABLED=false` unless Settings turns the coordinator
   on.
+- Loopback is enforced on the final listener configuration, not on the
+  variable: the loader applies legacy variables such as `DAGU__ADMIN_HOST`
+  after the normal ones (`internal/cmn/config/loader.go`), so desktop mode
+  checks the resolved host after loading and refuses to start on any
+  address other than loopback unless Settings explicitly allows exposure.
 
 ### Port, discovery and readiness
 
@@ -624,13 +686,22 @@ streaming responses and WebSocket upgrades included, to the socket.
   | --- | --- |
   | A live server of this profile that runs a scheduler, with the local transport | Open it in the window. |
   | A live server of this profile that runs a scheduler, without it | Offer Open in Browser; do not start. |
-  | Only web-only servers of this profile (standalone `dagu server`) | Start Dagu Desktop's service alongside them and list them in the tray. |
+  | A `dagu server` of this profile that owns the profile's socket | Open it in the window; do not start a second socket owner. The tray shows the scheduler state it reports. |
+  | Only web-only servers of this profile without the socket | Start Dagu Desktop's service alongside them and list them in the tray. |
   | A known legacy service (installer, Homebrew, Windows service) whose health reports no profile ID | Its folders cannot be confirmed: ask whether it serves this profile. If yes, offer Open in Browser; if no, start Dagu Desktop's service. |
   | The profile lock held, or a scheduler lock held, with no server answering | Do not start; name the holder and offer Retry. |
   | Nothing | Start Dagu Desktop's service. |
 
-  Entries from other hosts on a shared folder are reported, never opened
-  as this host's server.
+  Discovery records live in the shared data folder, and the health
+  endpoint is unauthenticated, so neither proves where a browser should
+  go. Open in Browser uses only a destination from a trusted source: the
+  URL a server reports over its verified socket, or the address in a
+  service definition the OS registered for this user or this machine (the
+  `installer.sh` plist or unit, Homebrew's service, the Windows service's
+  `dagu-service.xml`). Other records are shown as information only.
+  Records from other hosts are reported, never opened, and a reader removes
+  a record as stale only when it names this host and no process with its
+  process ID and start time exists.
 - Readiness: the web is ready when the health endpoint of the expected
   instance answers and, for a desktop server, its socket accepts the
   desktop user. The scheduler reports `starting` until its queue watcher
@@ -641,11 +712,11 @@ streaming responses and WebSocket upgrades included, to the socket.
   another. An update counts as started when the web is ready and the
   scheduler is `active` or a valid `standby`. A managed server without the
   local transport, because no socket path fit, is ready when its health
-  endpoint answers as the expected instance and its profile already has a
-  user; the window then offers Open in Browser, and that is not an update
-  failure. With no user, setup needs the socket, so the tray reports "Setup
-  blocked: local transport unavailable" with the reason, and Settings lets
-  the user pick a shorter runtime folder.
+  endpoint answers as the expected instance and the profile has a working
+  browser sign-in; the window then offers Open in Browser, and that is not
+  an update failure. With no user, setup needs the socket, so the tray
+  reports "Setup blocked: local transport unavailable" with the reason, and
+  Settings lets the user pick a shorter runtime folder.
 
 ### Run binaries
 
@@ -670,14 +741,19 @@ mode uses a separate, content-addressed store:
     which keeps it and passes it on to its own children. A lock on an
     inherited descriptor stays held while any process holds it, so neither
     a launcher that dies after spawning nor a suspended child drops it.
-  - On Windows the launcher holds the copy open without delete sharing
-    from before `CreateProcess` until it returns, and from then the running
-    image cannot be deleted while the child runs.
+  - On Windows a running image can still be renamed, so the image alone is
+    no lease. Every process entitled to launch a build, the launcher and
+    each run and sub-run, holds `<sha256>/lease` open without delete
+    sharing. The launcher opens it before `CreateProcess` and passes an
+    inheritable handle to the child, which keeps it for its lifetime and
+    passes it on, so the lease survives a launcher that dies after
+    spawning.
 - Cleanup, under the store lock, removes a copy only when it is not the
-  current build and the OS evidence is gone: it can take the exclusive lock
-  without waiting, or, on Windows, the file can be deleted. It renames the
-  copy aside first, so a launch that takes the store lock next finds either
-  the full copy or none, and makes a fresh one.
+  current build and the lease is gone: it can take the exclusive lock
+  without waiting on macOS and Linux, or delete the `lease` file on
+  Windows. Only then does it rename the copy aside, so a launch that takes
+  the store lock next finds either the full copy or none, and makes a
+  fresh one.
 - The old `run-binaries` folder is left to the code that owns it today.
 
 ### Install ownership and upgrades
@@ -709,19 +785,24 @@ the app.
   `%LOCALAPPDATA%\Dagu Desktop\versions\<version>`, never from the install
   folder, so the installer replaces files nothing holds open. After the
   installer, the new app copies its files into a new versions folder and
-  hands over in recorded phases: it disables the task, so no trigger can
+  hands over in recorded phases: it records the exact release it selected
+  as the target in `settings.json`; disables the task, so no trigger can
   start the old host; drains the host through IPC; points the task's action
-  at the new copy; enables the task and runs it. On an interrupted handoff,
-  the app, and the host at its own start, first make the task's action
-  match the newest installed copy and the desired state, and only then
-  enable the task. The previous copy is removed once the new Dagu is
-  ready.
+  at the target's copy; enables the task and runs it. On an interrupted
+  handoff, the app, and the host at its own start, first make the task's
+  action match the recorded target and the desired state, and only then
+  enable the task. The target is never inferred from which copies exist,
+  so reinstalling an earlier release keeps it selected. The previous copy
+  is removed once the new Dagu is ready.
 - AppImage: one installed image,
   `~/.local/share/dagu-desktop/Dagu-Desktop.AppImage`, runs the app, the
   updater and the service, through its AppImage runtime, so bundled
-  libraries keep working. Started from a download, the app copies itself to
-  that path and relaunches from there, so the updater targets the installed
-  image, and deleting the download breaks nothing. Dagu Desktop installs
+  libraries keep working. Started from a download when no image is
+  installed, the app copies itself to that path and relaunches from there,
+  so the updater targets the installed image, and deleting the download
+  breaks nothing. When an image is already installed, a download replaces
+  it only after the user confirms, with both versions shown; otherwise the
+  download hands over to the installed app and exits. Dagu Desktop installs
   updates itself instead of using the stock AppImage step, which moves the
   old image aside and writes the new one in place: it writes the verified
   image to a temporary file in the same folder, syncs it, and renames it
@@ -901,8 +982,9 @@ case-insensitive file systems.
 
 ## Security
 
-- The TCP listener stays on `127.0.0.1`, with builtin auth forced for the
-  managed server.
+- The managed server listens only on loopback, checked on its final
+  configuration, and keeps the profile's own authentication; Dagu Desktop
+  signs in only to builtin-auth profiles, and trusted-proxy login is off.
 - The window reaches the server only through the local socket. The OS
   limits the socket to the user, the app checks the folder and the socket
   before use, and the server checks the peer where the OS allows. A socket
@@ -933,10 +1015,11 @@ case-insensitive file systems.
    fields; the scheduler `starting` state; `--lifeline=stdin` and closing
    admission on it; attempt claims as the admission boundary, with
    reconciliation and API run reservations; the runtime configuration as a
-   script file for desktop sessions; the session generation;
-   desktop-mode overrides for auth, bootstrap and signal handling; the
-   Windows windowless, job-free launch path; the content-addressed run
-   binary store; and install ownership markers.
+   script file for desktop sessions; the session generation; loopback
+   enforcement and the bootstrap and signal-handling overrides of desktop
+   mode; the Windows windowless, job-free launch path; the
+   content-addressed run binary store with its leases; and install
+   ownership markers.
 2. Phase 1: macOS internal alpha, then a public preview on macOS, Windows
    (x64 and arm64) and Linux (AppImage, `.deb`, `.rpm`, repositories), with
    the updater on from the first public build.
@@ -953,7 +1036,8 @@ case-insensitive file systems.
     relative values;
   - the profile lock across a draining server and its replacement;
   - the socket transport rejects another account's peer, an unsafe folder
-    or socket, an overlong path, and a non-builtin auth mode; a stale
+    or socket, an overlong path, and a profile without builtin auth or a
+    password admin, which stays browser-only with its own sign-in; a stale
     socket is replaced only under the profile lock, a live one never;
   - setup over TCP is refused in desktop mode; setup over the socket
     records the desktop user and is idempotent after a crash; switching
@@ -982,6 +1066,14 @@ case-insensitive file systems.
   - a pending setup whose store another server initialized binds nothing;
   - the server refuses a socket request with an old session generation,
     including after the desktop user changes from A to B and back to A;
+  - reconciliation waits on a launch record of a live instance, dispatches
+    again only after the instance is gone and no process holds the attempt
+    lock, and never acts on another host's records;
+  - an API start with a run ID returns the reserved run for a matching,
+    authorized replay and `409` for different inputs; a start without a run
+    ID still gets a generated one;
+  - a conflicting legacy host setting such as `DAGU__ADMIN_HOST` cannot
+    move the managed listener off loopback;
   - install ownership for every marker and for linked and copied binaries;
   - the discovery record and health endpoint carry the bound port, instance
     ID, profile ID and scheduler state.
@@ -1021,7 +1113,12 @@ case-insensitive file systems.
     on Windows between disabling the task and enabling it again, each
     recovers when the app runs again. With the AppImage, an update killed
     mid-write leaves a bootable image.
-  - A first launch on the oldest supported WebView of each OS.
+  - A first launch, and a workflow edit in the editor, on the oldest
+    supported WebView of each OS.
+  - On Linux, the window-only controls on a GNOME session without an
+    indicator extension.
+  - On Windows, a sub-run started from a copy whose launcher died right
+    after spawning, while cleanup runs.
 - Interruption cases: a first start killed after setup, and an update
   killed before and after the new app moved the service, each ending with
   Dagu running on one version.
