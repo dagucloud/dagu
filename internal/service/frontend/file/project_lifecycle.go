@@ -12,12 +12,19 @@ import (
 	"github.com/dagucloud/dagu/v2/api/v1"
 	authmodel "github.com/dagucloud/dagu/v2/internal/auth"
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
+	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 	persisfile "github.com/dagucloud/dagu/v2/internal/persis/file"
+	filewiki "github.com/dagucloud/dagu/v2/internal/persis/file/wiki"
 	"github.com/dagucloud/dagu/v2/internal/persis/file/projectregistry"
 	"github.com/dagucloud/dagu/v2/internal/project"
 	apiv1 "github.com/dagucloud/dagu/v2/internal/service/frontend/api/v1"
 	"github.com/dagucloud/dagu/v2/internal/wiki"
 )
+
+// settledWikiDirName is the directory in a deleted project's state
+// directory that takes the wiki history of its in-place pages, so the
+// delete removes it with that directory.
+const settledWikiDirName = "deleted-wiki"
 
 // projectLifecycle creates and deletes the projects of a registry on the
 // server's stores.
@@ -121,8 +128,9 @@ func (w *projectWikis) InPlacePages(ctx context.Context, p project.Project) (boo
 }
 
 // SettleHistory moves the history that the default wiki's stores keep for
-// p's in-place pages into p's own wiki store, as opening that store would,
-// so that removing p's directories removes it.
+// p's in-place pages into an empty store in p's state directory, so that
+// removing p's directories removes it all. The store starts empty, so no
+// attachment stays behind for a name it already holds.
 func (w *projectWikis) SettleHistory(ctx context.Context, p project.Project) error {
 	if _, err := w.migratedRoots(ctx); err != nil {
 		return err
@@ -131,9 +139,15 @@ func (w *projectWikis) SettleHistory(ctx context.Context, p project.Project) err
 	if err != nil {
 		return err
 	}
-	store, err := openOwnStore(p, paths, filepath.Join(paths.DAGsDir, projectWikiDirName))
+	dir := filepath.Join(paths.StateDir, settledWikiDirName)
+	if err := fileutil.RemoveAll(dir); err != nil {
+		return fmt.Errorf("clear %s: %w", dir, err)
+	}
+	historyDir := filepath.Join(dir, "history")
+	store, err := filewiki.New(filepath.Join(dir, "pages"),
+		filewiki.WithDataDir(historyDir), filewiki.WithMetadataDir(historyDir))
 	if err != nil {
-		return err
+		return fmt.Errorf("wiki store in %s: %w", dir, err)
 	}
 	return w.shared.MoveHistory(ctx, w.inPlaceDirs(p.MigratedFrom), store)
 }

@@ -131,9 +131,10 @@ func (w *projectWikis) ownStore(ctx context.Context, p project.Project, paths co
 	if !exists {
 		return nil, fmt.Errorf("project %q has no DAG directory %s: %w", p.Name, paths.DAGsDir, os.ErrNotExist)
 	}
-	store, err := openOwnStore(p, paths, dir)
+	stateDir := filepath.Join(paths.OtherStateDir, projectWikiDirName)
+	store, err := filewiki.New(dir, filewiki.WithDataDir(stateDir), filewiki.WithMetadataDir(stateDir))
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("wiki store of project %q: %w", p.Name, err)
 	}
 	if p.MigratedFrom != "" {
 		// The pages' history follows them out of the default wiki directory.
@@ -148,17 +149,6 @@ func (w *projectWikis) ownStore(ctx context.Context, p project.Project, paths co
 	w.mu.Lock()
 	w.own[p.ID] = store
 	w.mu.Unlock()
-	return store, nil
-}
-
-// openOwnStore opens the wiki store of p whose pages are in dir, creating
-// its directories.
-func openOwnStore(p project.Project, paths config.ProjectPaths, dir string) (*filewiki.Store, error) {
-	stateDir := filepath.Join(paths.OtherStateDir, projectWikiDirName)
-	store, err := filewiki.New(dir, filewiki.WithDataDir(stateDir), filewiki.WithMetadataDir(stateDir))
-	if err != nil {
-		return nil, fmt.Errorf("wiki store of project %q: %w", p.Name, err)
-	}
 	return store, nil
 }
 

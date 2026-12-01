@@ -133,10 +133,14 @@ func TestDeleteProject(t *testing.T) {
 	require.NoError(t, err, "nothing of the deleted project refuses a new one of its name")
 }
 
-// fakeWiki reports in-place wiki pages for every migrated project.
-type fakeWiki struct{ settled []string }
+// fakeWiki reports in-place wiki pages for every migrated project while
+// pages is set, and records the projects whose history it settles.
+type fakeWiki struct {
+	pages   bool
+	settled []string
+}
 
-func (w *fakeWiki) InPlacePages(context.Context, project.Project) (bool, error) { return true, nil }
+func (w *fakeWiki) InPlacePages(context.Context, project.Project) (bool, error) { return w.pages, nil }
 
 func (w *fakeWiki) SettleHistory(_ context.Context, p project.Project) error {
 	w.settled = append(w.settled, p.Name)
@@ -233,7 +237,7 @@ func TestDeleteProjectRefusals(t *testing.T) {
 		f := newDeleteFixture(t)
 		migrated, err := persisfile.CreateProject(ctx, f.cfg, f.registry, project.CreateInput{Name: "ops", MigratedFrom: "ops"})
 		require.NoError(t, err)
-		wiki := &fakeWiki{}
+		wiki := &fakeWiki{pages: true}
 		_, err = f.delete("ops", persisfile.DeleteProjectOptions{Wiki: wiki})
 		require.ErrorIs(t, err, project.ErrDeleteRefused)
 		require.ErrorContains(t, err, "holds pages")
@@ -244,6 +248,11 @@ func TestDeleteProjectRefusals(t *testing.T) {
 
 		_, err = f.delete("weather", persisfile.DeleteProjectOptions{Wiki: wiki})
 		require.NoError(t, err, "only a migrated project reads a wiki folder in place")
+
+		wiki.pages = false
+		_, err = f.delete("ops", persisfile.DeleteProjectOptions{Wiki: wiki})
+		require.NoError(t, err)
+		assert.Equal(t, []string{"ops"}, wiki.settled, "the history of a deleted migrated project is settled")
 	})
 }
 

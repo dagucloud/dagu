@@ -494,31 +494,37 @@ func TestInPlaceFolderMatchesCase(t *testing.T) {
 	assert.Len(t, revisions, 1)
 }
 
-// TestSettleHistory removes the in-place pages of ops, as an admin does
-// before deleting it. Their history then leaves the default wiki's stores
-// for the wiki store in ops's directories, which the delete removes.
-func TestSettleHistory(t *testing.T) {
+// TestDeleteRemovesWikiHistory deletes ops after its in-place page goes.
+// The page kept a revision and an attachment in the default wiki's stores,
+// and its own wiki holds another attachment of the same name, which the
+// history move would leave in place. Neither reaches a default-wiki page
+// later created at the same path.
+func TestDeleteRemovesWikiHistory(t *testing.T) {
 	f := newWikiFixture(t)
 	ctx := t.Context()
-	inPlace := f.wiki(t, f.ops)
+	f.cfg.Paths.UsersDir = filepath.Join(f.cfg.Paths.DataDir, "users")
+	f.cfg.Paths.APIKeysDir = filepath.Join(f.cfg.Paths.DataDir, "apikeys")
+	inPlace := &wikiView{store: f.wikis.shared, root: "ops"}
 	require.NoError(t, inPlace.Update(ctx, "runbook", "v2"))
-	_, err := inPlace.PutAttachment(ctx, "runbook", "diagram.png", strings.NewReader("png"))
-	require.NoError(t, err)
+	require.NoError(t, os.MkdirAll(filepath.Join(f.cfg.Paths.ProjectsDir, "ops", "wiki"), 0o750))
+	own := f.wiki(t, f.ops)
+	require.NoError(t, own.Create(ctx, "runbook", "own"))
+	for store, content := range map[wiki.PageStore]string{own: "own", inPlace: "shared"} {
+		_, err := store.PutAttachment(ctx, "runbook", "diagram.png", strings.NewReader(content))
+		require.NoError(t, err)
+	}
 	require.NoError(t, os.Remove(filepath.Join(f.cfg.Paths.WikiDir, "ops", "runbook.md")))
 
-	require.NoError(t, f.wikis.SettleHistory(ctx, f.ops))
-
-	left, err := inPlace.ListRevisions(ctx, "runbook")
+	lifecycle := newProjectLifecycle(f.cfg, persisfile.NewServerStores(f.cfg), f.registry, f.wikis, nil, nil)
+	_, err := lifecycle.Delete(ctx, "ops", nil)
 	require.NoError(t, err)
-	assert.Empty(t, left)
-	_, _, err = inPlace.OpenAttachment(ctx, "runbook", "diagram.png")
+
+	f.wikis.checkedAt = time.Time{}
+	defaults := f.defaultWiki(t)
+	require.NoError(t, defaults.Create(ctx, "ops/runbook", "new"))
+	revisions, err := defaults.ListRevisions(ctx, "ops/runbook")
+	require.NoError(t, err)
+	assert.Empty(t, revisions)
+	_, _, err = defaults.OpenAttachment(ctx, "ops/runbook", "diagram.png")
 	require.ErrorIs(t, err, wiki.ErrPageAttachmentNotFound)
-
-	paths, err := persisfile.ProjectStorePaths(f.cfg, f.ops.Name)
-	require.NoError(t, err)
-	own, err := openOwnStore(f.ops, paths, filepath.Join(paths.DAGsDir, projectWikiDirName))
-	require.NoError(t, err)
-	moved, err := own.ListRevisions(ctx, "runbook")
-	require.NoError(t, err)
-	assert.Len(t, moved, 1)
 }

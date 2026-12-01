@@ -823,9 +823,9 @@ Rules:
   another project is kept.
 - Deleting a migrated project first moves the attachments, revisions, and
   page metadata kept with the default project's for pages under
-  `<wiki>/X/` into the project's wiki, as
-  [Wiki of Migrated Projects](#wiki-of-migrated-projects) describes, so
-  the delete removes them. `<wiki>/X/` follows the rule given there.
+  `<wiki>/X/` into its state directory, so the delete removes them all.
+  `<wiki>/X/` follows the rule in
+  [Wiki of Migrated Projects](#wiki-of-migrated-projects).
 - A refused delete changes nothing. A mark it set is removed. A delete that
   fails while removing keeps the mark, and a later delete of the project
   finishes it.
