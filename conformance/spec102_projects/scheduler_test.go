@@ -15,9 +15,9 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// TestSchedulerServesEveryProject proves Spec 102 "Scheduling" and
-// "Queues": one scheduler process runs the queued runs of every project,
-// each in its own project, and a project created while it runs is served
+// TestSchedulerServesEveryProject proves two Spec 102 "Scheduling"
+// bullets: the runs waiting in each project's queues start in that
+// project, and a project created while the scheduler runs is scheduled
 // without a restart.
 func TestSchedulerServesEveryProject(t *testing.T) {
 	t.Parallel()

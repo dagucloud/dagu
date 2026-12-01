@@ -11,6 +11,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/project"
+	"github.com/dagucloud/dagu/v2/internal/runctx"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
 	"github.com/dagucloud/dagu/v2/internal/runtime/executor"
 	"github.com/dagucloud/dagu/v2/internal/service/coordinator/subflow"
@@ -258,11 +259,12 @@ func TestRouterRefusesRoutesOfOtherProjects(t *testing.T) {
 	assert.Equal(t, ir.Succeeded, got.Status)
 
 	enqueue := executor.EnqueueRequest{DAG: &ir.DAG{Name: "child"}, RootDAGRun: ir.NewDAGRunRef("root", "root-run"), RunID: "child-run"}
-	for _, name := range []string{"weather", "default", ""} {
+	projects := []string{"weather", "default", ""}
+	for _, name := range projects {
 		_, err = subflow.NewRouter(local).Enqueue(inProject(name), enqueue)
 		require.NoError(t, err, name)
 	}
-	assert.Equal(t, 3, local.enqueueCount)
+	assert.Equal(t, projects, local.projects, "each child is queued in its parent's project")
 }
 
 // A router that refuses workers refuses a child that would go to one, in any
@@ -304,10 +306,14 @@ type stubRunner struct {
 type stubEnqueuer struct {
 	*stubRunner
 	enqueueCount int
+	// projects holds the project of the run each enqueue came from.
+	projects []string
 }
 
-func (r *stubEnqueuer) Enqueue(context.Context, executor.EnqueueRequest) (executor.EnqueueResult, error) {
+func (r *stubEnqueuer) Enqueue(ctx context.Context, _ executor.EnqueueRequest) (executor.EnqueueResult, error) {
 	r.enqueueCount++
+	rCtx, _ := runctx.LookupContext(ctx)
+	r.projects = append(r.projects, rCtx.Project)
 	return executor.EnqueueResult{Status: ir.Queued}, nil
 }
 

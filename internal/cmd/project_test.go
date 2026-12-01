@@ -180,8 +180,7 @@ func TestProjectCommandsAddressNoProject(t *testing.T) {
 }
 
 // TestProjectEnqueue proves that a run queued in a project other than the
-// default one waits in that project's queue, where its scheduler unit
-// finds it.
+// default one waits in that project's queue and not in the default one's.
 func TestProjectEnqueue(t *testing.T) {
 	t.Parallel()
 	h := newProjectsHome(t, true)

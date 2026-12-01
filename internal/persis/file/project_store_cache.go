@@ -157,8 +157,9 @@ func (c *ProjectStoreCache) retryFailed(ctx context.Context, wait time.Duration)
 }
 
 // OnChange calls fn with every registered project each time the cache has
-// followed a change of the registry, or opened stores that had failed to
-// open, once Get serves the stores of the projects it opened. Calls are
+// followed a change of the registry, or tried again to open stores that
+// had failed to open, once Get serves the stores of the projects it
+// opened. A try that opens nothing calls fn too. Calls are
 // made one at a time. The cache records a project marked deleting as
 // released only after fn returns, so fn returns once it has stopped using
 // the stores of the projects the registry drops or marks deleting.

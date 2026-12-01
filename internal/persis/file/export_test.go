@@ -5,7 +5,8 @@ package file
 
 import "time"
 
-// SetOpenRetryForTest makes c first open failed stores again after wait.
+// SetOpenRetryForTest sets the first wait before c opens failed stores
+// again; each later wait doubles. It must be called before Run.
 func (c *ProjectStoreCache) SetOpenRetryForTest(wait time.Duration) {
 	c.retryMin = wait
 }

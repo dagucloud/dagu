@@ -88,6 +88,10 @@ func TestRestartBackoffStoreSaveAfterFailedRead(t *testing.T) {
 
 	col.failGet = fmt.Errorf("decode: %w", persis.ErrCorrupt)
 	require.NoError(t, s.Save(ctx, nil))
+	col.failGet = nil
+	backoff, err = s.ForProject("weather-id").Load(ctx)
+	require.NoError(t, err)
+	assert.Empty(t, backoff, "a record that does not decode is replaced")
 }
 
 // flakyCollection fails Get with failGet while it is set.
