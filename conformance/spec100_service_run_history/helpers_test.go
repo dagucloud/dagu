@@ -167,7 +167,7 @@ func (p *project) get(path string, query url.Values) (int, []byte) {
 }
 
 // tryGet is get that returns the error of the request instead of failing the
-// test, so that it can run off the test goroutine.
+// test, so that the caller can log the state before it fails.
 func (p *project) tryGet(path string, query url.Values) (int, []byte, error) {
 	target := p.base + path
 	if len(query) > 0 {
