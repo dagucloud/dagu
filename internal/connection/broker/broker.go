@@ -379,9 +379,9 @@ func (b *Broker) refreshHeld(
 		if state.RefreshToken == "" && conn.Grant != connection.GrantClientCredentials {
 			return connection.AccessToken{}, nil, reconnectRequired(conn, "the connection has no refresh token")
 		}
-		token, err := b.refresh(ctx, conn, app, state)
+		token, granted, err := b.refresh(ctx, conn, app, state)
 		if err == nil {
-			at, err := b.save(ctx, conn, lock, state, req.resource, token)
+			at, err := b.save(ctx, conn, lock, state, req.resource, token, granted)
 			return at, nil, err
 		}
 		reason := redact(err.Error(), state.RefreshToken, app.ClientSecret)
@@ -429,11 +429,13 @@ func (b *Broker) refreshHeld(
 
 // refresh asks the provider for a new token of conn: with the refresh
 // token of state, or, for the client credentials grant, with the client's
-// credentials alone.
-func (b *Broker) refresh(ctx context.Context, conn *connection.Connection, app *connection.App, state *connection.TokenState) (*oauth2.Token, error) {
+// credentials alone. It also returns the scopes a client credentials token
+// grants, which replace the stored ones, and nil for a refresh, which
+// keeps them.
+func (b *Broker) refresh(ctx context.Context, conn *connection.Connection, app *connection.App, state *connection.TokenState) (*oauth2.Token, []string, error) {
 	grant, err := tokenGrant(app)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	// The call ends before three quarters of the stale threshold, after
 	// which a holder whose renewals failed may no longer write, and a
@@ -450,10 +452,14 @@ func (b *Broker) refresh(ctx context.Context, conn *connection.Connection, app *
 			err = connection.ErrNotFound
 		}
 		if err != nil {
-			return nil, fmt.Errorf("connection %q: %w", conn.Name, err)
+			return nil, nil, fmt.Errorf("connection %q: %w", conn.Name, err)
 		}
 		grant.Scopes = current.RequestedScopes()
-		return grant.ClientCredentials(ctx)
+		token, err := grant.ClientCredentials(ctx)
+		if err != nil {
+			return nil, nil, err
+		}
+		return token, GrantedScopes(token, grant.Scopes), nil
 	}
 	grant.RefreshToken = state.RefreshToken
 	// Microsoft requires scopes on a refresh. Other providers grant the
@@ -462,7 +468,18 @@ func (b *Broker) refresh(ctx context.Context, conn *connection.Connection, app *
 	if app.Provider == connection.ProviderMicrosoft {
 		grant.Scopes = oauthrefresh.MicrosoftScopes(state.GrantedScopes)
 	}
-	return grant.Refresh(ctx, nil)
+	token, err := grant.Refresh(ctx, nil)
+	return token, nil, err
+}
+
+// GrantedScopes returns the scopes that token, an answer to a request for
+// requested, grants. An answer without scope grants the requested ones
+// (RFC 6749, section 5.1).
+func GrantedScopes(token *oauth2.Token, requested []string) []string {
+	if scope, ok := token.Extra("scope").(string); ok && scope != "" {
+		return strings.Fields(scope)
+	}
+	return requested
 }
 
 // ClientCredentials asks app's token endpoint for a token of conn, a
@@ -517,8 +534,9 @@ func fetchesTokens(grant connection.Grant) bool {
 	return false
 }
 
-// save writes the refreshed token of resource. A concurrent write, such as
-// a connect session, is kept: only the token fields are reapplied.
+// save writes the refreshed token of resource, and granted, when not nil,
+// as the granted scopes. A concurrent write, such as a connect session, is
+// kept: only the token fields are reapplied.
 func (b *Broker) save(
 	ctx context.Context,
 	conn *connection.Connection,
@@ -526,6 +544,7 @@ func (b *Broker) save(
 	base *connection.TokenState,
 	resource string,
 	token *oauth2.Token,
+	granted []string,
 ) (connection.AccessToken, error) {
 	// An empty access token fails the refresh, but a refresh token that
 	// the provider rotated is kept all the same.
@@ -555,6 +574,9 @@ func (b *Broker) save(
 			st.AccessTokens = make(map[string]connection.AccessToken, 1)
 		}
 		st.AccessTokens[resource] = at
+		if granted != nil {
+			st.GrantedScopes = granted
+		}
 		if e, ok := st.RefreshErrors[resource]; ok {
 			e.Reason = ""
 			st.RefreshErrors[resource] = e

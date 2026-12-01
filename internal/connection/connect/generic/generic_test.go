@@ -192,7 +192,7 @@ func TestClientCredentials(t *testing.T) {
 
 // A run holds the connection record it read at its start. When the
 // scopes changed since, the broker fetches a token for the stored scopes,
-// not the run's.
+// not the run's, and records them as granted.
 func TestClientCredentialsUsesStoredScopes(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t, oauth2test.Options{ExpiresIn: 3600})
@@ -209,6 +209,7 @@ func TestClientCredentialsUsesStoredScopes(t *testing.T) {
 	require.NoError(t, err)
 	requests := f.server.Requests()
 	assert.Equal(t, "read", requests[len(requests)-1].Scope)
+	assert.Equal(t, []string{"read"}, f.state(t, conn).GrantedScopes)
 }
 
 // A client_credentials connection has no refresh token to reconnect, so a
