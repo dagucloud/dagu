@@ -6,10 +6,7 @@ Not implemented.
 
 This spec describes planned behavior. No version of Dagu accepts a
 connection of the provider `model`, or a model connection in the step key
-`connection`, yet. One rule is already
-enforced: Dagu reserves the secret ref prefix `ai/`, as Spec 069 and
-Spec 103 state. This spec stores no key in the secret store, and the
-prefix stays reserved.
+`connection`, yet.
 
 **Open items.** These points are not decided:
 

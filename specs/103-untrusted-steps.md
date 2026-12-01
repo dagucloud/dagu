@@ -4,11 +4,10 @@
 
 Partially implemented.
 
-One part is built: `dagu validate` rejects a secret `ref` that starts with `ai/`, as
-[Spec 069](069-secrets-providers.md) also states.
-
-No version of Dagu reads the other keys of this spec yet. `dagu validate` rejects the step keys
-`secrets` and `untrusted`, and a configuration that sets the block `untrusted` has no effect.
+Dagu has the runtime path of an untrusted step: its isolation as the restricted user on Linux and
+the handoff of the work directory to that user. No DAG can mark a step untrusted yet. `dagu
+validate` rejects the step keys `secrets` and `untrusted`, and a configuration that sets the block
+`untrusted` has no effect. So no run has an untrusted step.
 
 ## Scope
 
@@ -114,8 +113,6 @@ steps:
   the key on each step.
 - `secrets` on a step in the body of a `foreach` step. The error has the path
   `<step>.foreach.steps[<i>].secrets`.
-- a `ref` that starts with `ai/`. The AI feature of Spec 093 owns this prefix, and no DAG can read
-  it.
 - in a DAG with step scope, a reference `${NAME}` to a secret, in a field of a step that does not
   list `NAME`. The error names the step, the field and the name.
 
@@ -553,7 +550,6 @@ An untrusted step can leave files behind that a later trusted step reads. Dagu c
 - a name in a step `secrets` list that the DAG does not declare, or that appears twice
 - `secrets` on an untrusted step, including `untrusted: true` with `secrets`
 - `secrets` on a step that runs a process and has no key `untrusted`, in an agent DAG
-- a secret `ref` that starts with `ai/`
 - a reference `${NAME}` to a secret that the step does not get, in a DAG with step scope
 - `untrusted` on a step that does not run a process, on a step with `container`, or in `defaults`
 - `secrets` in `defaults`
@@ -597,12 +593,6 @@ Each item has a default. The default applies until the owner decides.
 ## Conformance
 
 Black-box tests go in `conformance/spec103_untrusted_steps/`. No test is there yet.
-
-The built part has this test:
-
-| Test | Proves |
-| --- | --- |
-| `TestSecretValidation` (`conformance/spec069_secrets/`) | `dagu validate` rejects a secret `ref` that starts with `ai/`. |
 
 A test that switches to the restricted user needs Linux, user ID 0 and the no-new-privileges flag.
 It skips on other hosts. Run these tests in a root container with the no-new-privileges flag.
