@@ -566,6 +566,9 @@ Rules:
 - A run that a webhook starts belongs to the project the URL reached. It
   waits in that project's queue, and the request gets `200` once it is
   queued, in the default project and in every other one.
+- A webhook request to a project marked deleting is refused and queues
+  nothing. A missing project has no DAG to start, so a request to it gets
+  `404`.
 
 #### Search
 
