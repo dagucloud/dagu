@@ -4,6 +4,7 @@ version: 2
 before:
   hooks:
     - go mod tidy
+    - bash scripts/ci/check-macos-notary.sh
 
 builds:
   - id: dagu
