@@ -4,17 +4,13 @@
 package writegate_test
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"maps"
 	"net"
 	"net/http"
-	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -150,36 +146,11 @@ func (s *site) written() map[string]int {
 
 // browser is a headless Chrome started for a test, as the browser runtime
 // starts one: unpacked extensions may be loaded over DevTools.
-type browser struct {
-	cmd     *exec.Cmd
-	cdpURL  string
-	profile string
-	// ended is closed once the browser process has exited.
-	ended <-chan struct{}
-}
+type browser = chrometest.Browser
 
 func startBrowser(t *testing.T) *browser {
 	t.Helper()
-	return startBrowserOn(t, profileDir(t))
-}
-
-// profileDir returns a new browser profile directory. The browser's helper
-// processes can write to it for a moment after the browser is ended, so it
-// is removed with retries; call it before starting the browser, so it is
-// removed after.
-func profileDir(t *testing.T) string {
-	t.Helper()
-	dir, err := os.MkdirTemp("", "writegate-profile-")
-	require.NoError(t, err)
-	t.Cleanup(func() {
-		for range 50 {
-			if os.RemoveAll(dir) == nil {
-				return
-			}
-			time.Sleep(200 * time.Millisecond)
-		}
-	})
-	return dir
+	return startBrowserOn(t, chrometest.ProfileDir(t))
 }
 
 // startupSlot lets one test browser start at a time: parallel Chrome
@@ -208,114 +179,21 @@ func holdBrowserSlot(t *testing.T) {
 	})
 }
 
-// startBrowserOn starts the browser on the profile directory. The browser
-// chooses its DevTools port and writes it to the profile, so no other
-// process can take the port between choosing and listening.
+// startBrowserOn starts the browser on the profile directory.
 func startBrowserOn(t *testing.T, profile string) *browser {
 	t.Helper()
 	path := chrometest.Require(t)
 	holdBrowserSlot(t)
 	startupSlot <- struct{}{}
 	defer func() { <-startupSlot }()
-	activePort := filepath.Join(profile, "DevToolsActivePort")
-	// A profile used before still names the port of the browser that used it.
-	if err := os.Remove(activePort); !errors.Is(err, os.ErrNotExist) {
-		require.NoError(t, err)
-	}
 	// The backgrounding flags match the browser runtime's launch. Without
 	// them, the hidden tab a gate probes its socket rule in runs at
 	// background priority, which a busy Windows host can starve past the
 	// gate's startup deadline.
-	cmd := exec.Command(path, "--headless", "--no-sandbox", "--no-first-run", "--no-default-browser-check",
+	return chrometest.Start(t, path, profile,
 		"--enable-unsafe-extension-debugging", "--remote-allow-origins=*", "--password-store=basic", "--use-mock-keychain",
 		"--disable-renderer-backgrounding", "--disable-background-timer-throttling", "--disable-backgrounding-occluded-windows",
-		"--remote-debugging-port=0", "--user-data-dir="+profile, "about:blank")
-	var out output
-	cmd.Stdout, cmd.Stderr = &out, &out
-	require.NoError(t, cmd.Start())
-	ended := make(chan struct{})
-	var endState *os.ProcessState
-	go func() {
-		endState, _ = cmd.Process.Wait()
-		close(ended)
-	}()
-	// Empty until the browser answers on DevTools.
-	var cdpURL string
-	t.Cleanup(func() { endBrowser(cmd, cdpURL, ended) })
-	cdpURL = waitForDevTools(t, activePort, &out, ended, func() *os.ProcessState { return endState })
-	return &browser{cmd: cmd, cdpURL: cdpURL, profile: profile, ended: ended}
-}
-
-// browserExitLimit is how long a browser asked to exit has before it is
-// killed.
-const browserExitLimit = 10 * time.Second
-
-// endBrowser asks the browser at cdpURL to exit and waits for it, killing it
-// only when it does not exit in time or never answered on DevTools. On
-// macOS a killed Chrome leaves behind the copy of itself it runs from.
-func endBrowser(cmd *exec.Cmd, cdpURL string, ended <-chan struct{}) {
-	if cdpURL != "" {
-		ctx, cancel := context.WithTimeout(context.Background(), browserExitLimit)
-		defer cancel()
-		_ = browserhost.CloseBrowser(ctx, cdpURL)
-		select {
-		case <-ended:
-			return
-		case <-ctx.Done():
-		}
-	}
-	_ = cmd.Process.Kill()
-	<-ended
-}
-
-// browserStartLimit only guards against a browser that hangs, as no test here
-// is about how fast a browser starts. The first browser on a loaded CI host
-// can take long, loading its files from a cold disk.
-const browserStartLimit = 2 * time.Minute
-
-// waitForDevTools returns the address where the browser answers on DevTools.
-// A browser that ended never will, so the wait stops at once. Chrome prints
-// nothing on Windows, so a failure says how far the browser came.
-func waitForDevTools(t *testing.T, activePort string, out *output, ended <-chan struct{}, endState func() *os.ProcessState) string {
-	t.Helper()
-	limit := time.After(browserStartLimit)
-	tick := time.NewTicker(50 * time.Millisecond)
-	defer tick.Stop()
-	for {
-		data, err := os.ReadFile(activePort) //nolint:gosec // the test's own profile
-		port, _, _ := strings.Cut(string(data), "\n")
-		if err == nil && port != "" {
-			address := "http://127.0.0.1:" + port
-			if err = browserhost.Probe(t.Context(), address); err == nil {
-				return address
-			}
-		}
-		select {
-		case <-ended:
-			t.Fatalf("the browser ended before it answered on DevTools (%v); last check: %v; it printed:\n%s", endState(), err, out.String())
-		case <-limit:
-			t.Fatalf("the browser did not answer on DevTools in %v; last check: %v; it printed:\n%s", browserStartLimit, err, out.String())
-		case <-tick.C:
-		}
-	}
-}
-
-// output keeps what a browser prints, to show when it does not start.
-type output struct {
-	mu  sync.Mutex
-	buf bytes.Buffer
-}
-
-func (o *output) Write(p []byte) (int, error) {
-	o.mu.Lock()
-	defer o.mu.Unlock()
-	return o.buf.Write(p)
-}
-
-func (o *output) String() string {
-	o.mu.Lock()
-	defer o.mu.Unlock()
-	return o.buf.String()
+		"about:blank")
 }
 
 // guardIn runs a gate in mode on the browser until the test ends, and
@@ -328,8 +206,8 @@ func guardIn(t *testing.T, b *browser, mode string, policy writegate.Policy, sec
 	token := "test-token"
 	go func() {
 		done <- writegate.Serve(ctx, writegate.Config{
-			Token: token, CDPURL: b.cdpURL, Mode: mode, Policy: policy, Secrets: secrets,
-			ExtensionDir: filepath.Join(b.profile, "DaguWriteGate"),
+			Token: token, CDPURL: b.URL, Mode: mode, Policy: policy, Secrets: secrets,
+			ExtensionDir: filepath.Join(b.Profile, "DaguWriteGate"),
 		}, func(r writegate.Ready) { readyCh <- r })
 	}()
 	t.Cleanup(cancel)
@@ -363,7 +241,7 @@ type page struct {
 
 func openPage(t *testing.T, b *browser) *page {
 	t.Helper()
-	wsURL, err := browserhost.BrowserID(t.Context(), b.cdpURL)
+	wsURL, err := browserhost.BrowserID(t.Context(), b.URL)
 	require.NoError(t, err)
 	conn, response, err := websocket.Dial(t.Context(), wsURL, nil)
 	if response != nil && response.Body != nil {
@@ -591,7 +469,7 @@ func (tn *turn) events(t *testing.T) []writegate.Event {
 
 // closeTarget closes a page of the browser.
 func closeTarget(ctx context.Context, b *browser, target string) error {
-	request, err := http.NewRequestWithContext(ctx, http.MethodGet, b.cdpURL+"/json/close/"+target, nil)
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, b.URL+"/json/close/"+target, nil)
 	if err != nil {
 		return err
 	}
@@ -846,7 +724,7 @@ func letsAStreamedAnswerThrough(t *testing.T, g *sharedGate) {
 func TestGateRecords(t *testing.T) {
 	t.Parallel()
 
-	profile := profileDir(t)
+	profile := chrometest.ProfileDir(t)
 	b := startBrowserOn(t, profile)
 	s := startSite(t)
 	p := openPage(t, b)
@@ -899,10 +777,10 @@ func closesTheBrowserItLoses(t *testing.T, b *browser, profile string, stop cont
 	case <-time.After(30 * time.Second):
 		t.Fatal("the gate did not end")
 	}
-	assert.ErrorIs(t, browserhost.Probe(context.Background(), b.cdpURL), browserhost.ErrUnreachable)
+	assert.ErrorIs(t, browserhost.Probe(context.Background(), b.URL), browserhost.ErrUnreachable)
 	select {
-	case <-b.ended:
-	case <-time.After(browserExitLimit):
+	case <-b.Ended:
+	case <-time.After(10 * time.Second):
 		t.Fatal("the browser did not exit")
 	}
 

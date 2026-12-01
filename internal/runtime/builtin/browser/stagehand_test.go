@@ -156,7 +156,7 @@ func launchBrowser(t *testing.T, opts launchOptions) engine {
 	t.Helper()
 	chrometest.Require(t)
 	if opts.UserDataDir == "" {
-		opts.UserDataDir = browserProfileDir(t)
+		opts.UserDataDir = chrometest.ProfileDir(t)
 	}
 	eng, err := startTestBrowser(t, opts)
 	require.NoError(t, err)
@@ -391,27 +391,6 @@ func withStartupSlot(start func() error) error {
 	startupSlot <- struct{}{}
 	defer func() { <-startupSlot }()
 	return start()
-}
-
-// browserProfileDir returns a new browser profile directory. Chrome keeps
-// profile files open for a moment after it exits, so the directory is
-// removed with retries instead of by t.TempDir. Call it before launching the
-// browser, so the removal runs after the browser is closed.
-func browserProfileDir(t *testing.T) string {
-	t.Helper()
-	dir, err := os.MkdirTemp("", "dagu-browser-test-")
-	require.NoError(t, err)
-	t.Cleanup(func() {
-		var removeErr error
-		removed := assert.Eventually(t, func() bool {
-			removeErr = os.RemoveAll(dir)
-			return removeErr == nil
-		}, 10*time.Second, 200*time.Millisecond, "remove the browser profile")
-		if !removed {
-			t.Logf("last removal error: %v\n%s", removeErr, profileHolders(dir))
-		}
-	})
-	return dir
 }
 
 // TestSleeperHelper runs in a child process and waits to be ended. As
@@ -1530,7 +1509,7 @@ func TestStagehandReattachAfterProcessExit(t *testing.T) {
 	t.Parallel()
 	chrometest.Require(t)
 
-	userDataDir := browserProfileDir(t)
+	userDataDir := chrometest.ProfileDir(t)
 	cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestStagehandDetachHelper$", "-test.v")
 	// A race-enabled helper otherwise sleeps a second before it exits.
 	cmd.Env = append(os.Environ(), detachHelperEnv+"="+userDataDir, detachHelperBrowserDirEnv+"="+testBrowserDir(t),
@@ -2043,7 +2022,7 @@ func TestStagehandLaunchedBrowsers(t *testing.T) {
 	}))
 	t.Cleanup(server.Close)
 	ctx := t.Context()
-	profile := browserProfileDir(t)
+	profile := chrometest.ProfileDir(t)
 
 	// A sign-in a browser makes stays in its profile when the browser
 	// closes, so the next browser on the profile is still signed in.
@@ -2088,7 +2067,7 @@ func TestStartedBrowserEndsByRequest(t *testing.T) {
 	chrometest.Require(t)
 
 	ctx := t.Context()
-	profile := browserProfileDir(t)
+	profile := chrometest.ProfileDir(t)
 	port, err := freeLoopbackPort()
 	require.NoError(t, err)
 	var launched *stagehand.Browser
@@ -2387,7 +2366,7 @@ func TestStagehandFailedLaunchEndsBrowser(t *testing.T) {
 		_, err := stagehandLauncher{}.Launch(ctx, launchOptions{
 			Executable:  wrapper,
 			Headless:    true,
-			UserDataDir: browserProfileDir(t),
+			UserDataDir: chrometest.ProfileDir(t),
 			NoSandbox:   true,
 			BrowserDir:  browserDir,
 			Generate:    (&shopModel{}).generate,
@@ -2934,7 +2913,7 @@ func TestStagehandWriteGateDecidesFromTheFirstPage(t *testing.T) {
 	var eng engine
 	err := withStartupSlot(func() (err error) {
 		eng, err = launcher.Launch(t.Context(), launchOptions{
-			Executable: chrometest.Path(), Headless: true, UserDataDir: browserProfileDir(t), NoSandbox: true, BrowserDir: testBrowserDir(t),
+			Executable: chrometest.Path(), Headless: true, UserDataDir: chrometest.ProfileDir(t), NoSandbox: true, BrowserDir: testBrowserDir(t),
 			Generate: model.generate, WriteGate: &writeGateOptions{Mode: writegate.ModeRehearse},
 		})
 		return err
@@ -3111,7 +3090,7 @@ func TestStagehandLaunchLeavesABrowserThatTookItsPort(t *testing.T) {
 	// The wrapper's first start on the test's profile writes its debugging
 	// port, waits until the test has started another browser there, and only
 	// then starts its own. Starts that learn the user agent run unraced.
-	profile := browserProfileDir(t)
+	profile := chrometest.ProfileDir(t)
 	wrapper := filepath.Join(t.TempDir(), "chrome")
 	quote := func(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }
 	script := "#!/bin/sh\n" +
