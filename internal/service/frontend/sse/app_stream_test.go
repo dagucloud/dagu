@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -16,6 +17,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
+	"github.com/dagucloud/dagu/v2/internal/cmn/filenotify"
 	"github.com/dagucloud/dagu/v2/internal/workspace"
 )
 
@@ -149,6 +151,74 @@ func TestDirectoryWatcherStopIsIdempotent(t *testing.T) {
 		watcher.Stop()
 		watcher.Stop()
 	})
+}
+
+// Stop closes the watcher only after the loop stops adding and removing
+// watches. On Windows, fsnotify's Add waits for the watcher's goroutine,
+// which Close ends, so an Add that races Close never returns and Stop
+// never returns either.
+func TestDirectoryWatcherClosesWatcherAfterLastUse(t *testing.T) {
+	t.Parallel()
+
+	root := t.TempDir()
+	fake := &addHoldingWatcher{
+		events: make(chan fsnotify.Event), adding: make(chan struct{}, 1), release: make(chan struct{}),
+	}
+	w := newRecursiveDirectoryWatcher(root, false, func(string, string, fsnotify.Op) {}, func(string) {})
+	w.newFileWatcher = func() (filenotify.FileWatcher, error) { return fake, nil }
+	require.NoError(t, w.Start(t.Context()))
+
+	// A directory created under the root gets a watch of its own.
+	created := filepath.Join(root, "created")
+	require.NoError(t, os.Mkdir(created, 0o750))
+	fake.hold.Store(true)
+	fake.events <- fsnotify.Event{Name: created, Op: fsnotify.Create}
+	<-fake.adding
+	stopped := make(chan struct{})
+	go func() { defer close(stopped); w.Stop() }()
+	<-w.done
+	close(fake.release)
+	<-stopped
+	assert.False(t, fake.closedInUse.Load(), "the watcher was closed during an Add")
+	assert.Equal(t, int32(1), fake.closes.Load(), "the watcher is closed once the loop stops")
+}
+
+// addHoldingWatcher holds each Add made while hold is set until release
+// closes, and records a Close made while such an Add is in progress.
+type addHoldingWatcher struct {
+	events      chan fsnotify.Event
+	adding      chan struct{}
+	release     chan struct{}
+	hold        atomic.Bool
+	inAdd       atomic.Bool
+	closedInUse atomic.Bool
+	closes      atomic.Int32
+}
+
+func (w *addHoldingWatcher) Events() <-chan fsnotify.Event { return w.events }
+func (*addHoldingWatcher) Errors() <-chan error            { return nil }
+func (*addHoldingWatcher) Remove(string) error             { return nil }
+
+func (w *addHoldingWatcher) Add(string) error {
+	if !w.hold.Load() {
+		return nil
+	}
+	w.inAdd.Store(true)
+	defer w.inAdd.Store(false)
+	select {
+	case w.adding <- struct{}{}:
+	default:
+	}
+	<-w.release
+	return nil
+}
+
+func (w *addHoldingWatcher) Close() error {
+	if w.inAdd.Load() {
+		w.closedInUse.Store(true)
+	}
+	w.closes.Add(1)
+	return nil
 }
 
 func TestAppStreamServiceShutdownIsIdempotent(t *testing.T) {
