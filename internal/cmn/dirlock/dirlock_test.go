@@ -1005,22 +1005,31 @@ func TestStaleTakeover_CleansAbandonedTempDirs(t *testing.T) {
 
 // A takeover sweeps directories left by earlier releases, which may take a
 // while. The sweep must not eat into the new lock's lease: right after TryLock
-// returns, the lock must not look stale to other contenders.
+// returns, the lock must not look stale to other contenders. Both locks read a
+// clock stopped when the test starts, so a busy runner cannot age the new
+// lock. A sweep that takes an hour ages whatever lock directory exists while
+// it runs.
 func TestStaleTakeover_SlowSweep(t *testing.T) {
-	// A sweep that ran inside the lease would age the lock by at least the
-	// sleep, which exceeds the threshold, so a short margin is enough to catch
-	// it. A long threshold leaves slow file operations on a busy runner the
-	// time they need to finish the takeover without the lock looking stale.
-	const threshold = time.Second
+	const threshold = 200 * time.Millisecond
 	dir := t.TempDir()
+	started := time.Now()
+	stopped := func() time.Time { return started }
 	require.NoError(t, New(dir, nil).TryLock())
 	backdateLock(t, dir)
 
 	first := New(dir, &LockOptions{StaleThreshold: threshold}).(*dirLock)
-	first.beforeSweep = func() { time.Sleep(threshold + 100*time.Millisecond) }
+	first.now = stopped
+	first.beforeSweep = func() {
+		lockPath := filepath.Join(dir, LockDirectoryName)
+		if info, err := os.Stat(lockPath); err == nil {
+			aged := info.ModTime().Add(-time.Hour)
+			require.NoError(t, os.Chtimes(lockPath, aged, aged))
+		}
+	}
 	require.NoError(t, first.TryLock())
 
-	second := New(dir, &LockOptions{StaleThreshold: threshold})
+	second := New(dir, &LockOptions{StaleThreshold: threshold}).(*dirLock)
+	second.now = stopped
 	require.ErrorIs(t, second.TryLock(), ErrLockConflict)
 	require.True(t, first.IsHeldByMe())
 	require.NoError(t, first.Unlock())
@@ -1406,19 +1415,40 @@ func TestFailedUnlockNotReused(t *testing.T) {
 
 const observerStale = 200 * time.Millisecond
 
-func newObserverLock(dir string) *dirLock {
-	return New(dir, &LockOptions{
+// observerStep is how far a test moves its clock between two looks at a lock.
+const observerStep = observerStale / 4
+
+func newObserverLock(dir string, now func() time.Time) *dirLock {
+	lock := New(dir, &LockOptions{
 		StaleThreshold:   observerStale,
 		RetryInterval:    10 * time.Millisecond,
 		ObserveHeartbeat: true,
 	}).(*dirLock)
+	lock.now = now
+	return lock
 }
 
-// requireConflictFor proves a contender cannot take the lock for the whole period.
-func requireConflictFor(t *testing.T, contender *dirLock, period time.Duration) {
+// testClock is a clock the test moves, so slow file operations on a busy
+// runner cannot make a lock lapse.
+type testClock struct{ nanos atomic.Int64 }
+
+func newTestClock() *testClock {
+	clock := &testClock{}
+	clock.nanos.Store(time.Now().UnixNano())
+	return clock
+}
+
+func (c *testClock) now() time.Time { return time.Unix(0, c.nanos.Load()) }
+
+func (c *testClock) advance(d time.Duration) { c.nanos.Add(int64(d)) }
+
+// requireConflictFor proves a contender cannot take the lock while the clock
+// moves through the whole period.
+func requireConflictFor(t *testing.T, contender *dirLock, clock *testClock, period time.Duration) {
 	t.Helper()
-	for deadline := time.Now().Add(period); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+	for elapsed := time.Duration(0); elapsed <= period; elapsed += observerStep {
 		require.ErrorIs(t, contender.TryLock(), ErrLockConflict)
+		clock.advance(observerStep)
 	}
 }
 
@@ -1428,15 +1458,17 @@ func TestObserverSkew(t *testing.T) {
 	t.Parallel()
 
 	dir := t.TempDir()
-	holder := newObserverLock(dir)
+	clock := newTestClock()
+	holder := newObserverLock(dir, clock.now)
 	require.NoError(t, holder.TryLock())
-	contender := newObserverLock(dir)
+	contender := newObserverLock(dir, clock.now)
 
 	old := time.Now().Add(-time.Hour)
-	for deadline := time.Now().Add(3 * observerStale); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
+	for elapsed := time.Duration(0); elapsed <= 3*observerStale; elapsed += observerStep {
 		require.NoError(t, holder.Heartbeat(context.Background()))
 		require.NoError(t, os.Chtimes(holder.lockPath, old, old))
 		require.ErrorIs(t, contender.TryLock(), ErrLockConflict)
+		clock.advance(observerStep)
 	}
 }
 
@@ -1444,10 +1476,10 @@ func TestObserverFrozen(t *testing.T) {
 	t.Parallel()
 
 	dir := t.TempDir()
-	holder := newObserverLock(dir)
+	holder := newObserverLock(dir, time.Now)
 	require.NoError(t, holder.TryLock())
 
-	contender := newObserverLock(dir)
+	contender := newObserverLock(dir, time.Now)
 	start := time.Now()
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
@@ -1463,17 +1495,17 @@ func TestObserverColdStart(t *testing.T) {
 	t.Parallel()
 
 	dir := t.TempDir()
-	holder := newObserverLock(dir)
+	clock := newTestClock()
+	holder := newObserverLock(dir, clock.now)
 	require.NoError(t, holder.TryLock())
 	old := time.Now().Add(-time.Hour)
 	require.NoError(t, os.Chtimes(holder.lockPath, old, old))
 
-	contender := newObserverLock(dir)
-	requireConflictFor(t, contender, observerStale/2)
+	contender := newObserverLock(dir, clock.now)
+	requireConflictFor(t, contender, clock, observerStale-observerStep)
 
-	require.Eventually(t, func() bool {
-		return contender.TryLock() == nil
-	}, 5*time.Second, 10*time.Millisecond)
+	clock.advance(observerStep)
+	require.NoError(t, contender.TryLock())
 }
 
 // A heartbeat that cannot be read may be a storage fault, so it cannot count
@@ -1482,14 +1514,15 @@ func TestObserverReadError(t *testing.T) {
 	t.Parallel()
 
 	dir := t.TempDir()
-	holder := newObserverLock(dir)
+	clock := newTestClock()
+	holder := newObserverLock(dir, clock.now)
 	require.NoError(t, holder.TryLock())
 
 	beatPath := filepath.Join(holder.lockPath, holder.heartbeatFile)
 	require.NoError(t, os.Remove(beatPath))
 	require.NoError(t, os.Mkdir(beatPath, 0700))
 
-	requireConflictFor(t, newObserverLock(dir), 3*observerStale)
+	requireConflictFor(t, newObserverLock(dir, clock.now), clock, 3*observerStale)
 }
 
 // A holder that lost the lock can still write its heartbeat into the new lock
@@ -1498,15 +1531,17 @@ func TestObserverFencedHeartbeat(t *testing.T) {
 	t.Parallel()
 
 	dir := t.TempDir()
-	holder := newObserverLock(dir)
+	clock := newTestClock()
+	holder := newObserverLock(dir, clock.now)
 	require.NoError(t, holder.TryLock())
 	// The empty suffix sorts this name before every real heartbeat file.
 	require.NoError(t, os.WriteFile(filepath.Join(holder.lockPath, heartbeatFilePrefix), []byte("former:1"), 0600))
 
-	contender := newObserverLock(dir)
-	for deadline := time.Now().Add(3 * observerStale); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+	contender := newObserverLock(dir, clock.now)
+	for elapsed := time.Duration(0); elapsed <= 3*observerStale; elapsed += observerStep {
 		require.NoError(t, holder.Heartbeat(context.Background()))
 		require.ErrorIs(t, contender.TryLock(), ErrLockConflict)
+		clock.advance(observerStep)
 	}
 }
 
@@ -1516,21 +1551,24 @@ func TestObserverLegacyHolder(t *testing.T) {
 	t.Parallel()
 
 	dir := t.TempDir()
+	clock := newTestClock()
 	holder := New(dir, &LockOptions{StaleThreshold: observerStale}).(*dirLock)
+	holder.now = clock.now
 	require.NoError(t, holder.TryLock())
 
-	contender := newObserverLock(dir)
-	var lastRenewal time.Time
-	for deadline := time.Now().Add(3 * observerStale); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
-		lastRenewal = time.Now()
+	contender := newObserverLock(dir, clock.now)
+	for elapsed := time.Duration(0); elapsed <= 3*observerStale; elapsed += observerStep {
+		// Each renewal stamps the directory with the test's clock.
 		require.NoError(t, holder.Heartbeat(context.Background()))
 		require.ErrorIs(t, contender.TryLock(), ErrLockConflict)
+		clock.advance(observerStep)
 	}
 
-	require.Eventually(t, func() bool {
-		return contender.TryLock() == nil
-	}, 5*time.Second, 10*time.Millisecond)
-	require.GreaterOrEqual(t, time.Since(lastRenewal), observerStale)
+	// Once the holder stops, the contender takes the lock only after it has
+	// watched the timestamp stay the same for the whole threshold.
+	requireConflictFor(t, contender, clock, observerStale-observerStep)
+	clock.advance(observerStep)
+	require.NoError(t, contender.TryLock())
 }
 
 // A dead holder's unreadable directory must not block a takeover forever.
@@ -1540,12 +1578,12 @@ func TestObserverRestrictedDir(t *testing.T) {
 	}
 
 	dir := t.TempDir()
-	holder := newObserverLock(dir)
+	holder := newObserverLock(dir, time.Now)
 	require.NoError(t, holder.TryLock())
 	require.NoError(t, os.Chmod(holder.lockPath, 0))
 	restoreAccessOnCleanup(t, dir)
 
-	contender := newObserverLock(dir)
+	contender := newObserverLock(dir, time.Now)
 	require.Eventually(t, func() bool {
 		return contender.TryLock() == nil
 	}, 5*time.Second, 10*time.Millisecond)
