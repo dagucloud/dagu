@@ -168,7 +168,7 @@ service, registers Dagu Desktop's, and keeps the data folder.
 | No health response in 30 s | The splash page shows the last log lines, Retry and Show Logs. |
 | Background items not allowed (macOS) | The tray shows "Allow Dagu Desktop in Login Items" with a button that opens System Settings. |
 | Data folder used by another Dagu | Dagu Desktop opens that server, or shows which process holds the scheduler lock when no server answers. |
-| Keychain unavailable | On the first start, Dagu Desktop creates no admin and the window shows the setup page, where the user picks a password. Later, the window shows the sign-in page. |
+| Keychain unavailable | The window still signs in through the desktop handoff. Signing in from an outside browser needs a password set in Settings. |
 | Update signature invalid | The update is discarded and the tray says so; the current version keeps running. |
 | Login shell PATH unreadable | Steps run with the fallback directories of Spec 109 (PR #4421); Show Logs has the warning. |
 
@@ -248,10 +248,13 @@ not.
 
 The server resolves its folders as the CLI does: `DAGU_HOME`, else a legacy
 `~/.dagu`, else the XDG layout (`internal/cmn/config/path.go`). So the
-service and a `dagu` typed in a terminal see the same DAGs and runs. A GUI
-app does not read `DAGU_HOME` from shell startup files, so the welcome
-panel shows the resolved folder, and Settings can pick another one, which
-rewrites the service definition.
+service and a `dagu` typed in a terminal see the same DAGs and runs.
+
+A GUI app does not see variables that shell startup files set. On the first
+start, Dagu Desktop reads `DAGU_HOME` from the login shell, the same way
+Spec 109 reads `PATH`, and writes it into the service definition when it
+is set. The welcome panel shows the folder in use, and Settings can pick
+another one, which rewrites the service definition.
 
 The Windows service installer keeps `%ProgramData%\Dagu`. Dagu Desktop
 finds that server by its service, not by its folder.
@@ -268,7 +271,8 @@ Before it registers its service, Dagu Desktop checks, in order:
 
 New in the server: the web server registers itself in the file service
 registry (`internal/serviceregistry`, next to `coordinator` and
-`scheduler`) with its URL. Dagu Desktop reads the URL from there instead of
+`scheduler`) with its URL and a per-start secret (see Sign-in), in a file
+readable only by the user. Dagu Desktop reads the URL from there instead of
 guessing a port, including after a restart picked a new port. The entry
 also helps `dagu status` and MCP clients find the UI.
 
@@ -277,20 +281,39 @@ also helps `dagu status` and MCP clients find the UI.
 Builtin auth stays on, so other users of the machine cannot use an open
 local API, and roles and the audit log keep working.
 
-- First start: Dagu Desktop generates a random password, stores it in the
-  OS keychain (Keychain, Credential Manager, Secret Service), and starts the
-  service once with `DAGU_AUTH_BUILTIN_INITIAL_ADMIN_USERNAME` set to the OS
-  user and `..._PASSWORD_FILE` pointing at a file readable only by the user.
-  The server creates the admin only while no user exists. Dagu Desktop then
-  removes both values from the service definition and deletes the file.
-- Every launch: Dagu Desktop calls the login API with the stored password
-  and hands the token to the window before the UI loads. When the UI later
-  navigates to `/login`, it signs in again silently.
-- When the keychain is unavailable on the first start, Dagu Desktop does
-  not create the admin. The window shows the setup page, where the user
-  picks the password, as in a browser today.
+Dagu Desktop never sends a password to the server, because a process of
+another local user could hold the port and answer health checks. Instead,
+the server and the app prove to each other that they can read the user's
+data folder:
+
+- Each start of the server writes a random 256-bit secret into its service
+  registry entry, a file readable only by the user. Another local user can
+  bind a port but cannot read that file.
+- New endpoint `POST /api/v1/auth/desktop`, served only when
+  `DAGU_DESKTOP=1` and only to loopback clients. Dagu Desktop sends a nonce;
+  the server answers with an HMAC of it under the secret and a nonce of its
+  own; the app checks that HMAC, then answers with an HMAC of the server's
+  nonce; the server returns a session token for the desktop user.
+- Dagu Desktop loads the UI only after the server's proof checks out, and
+  hands the token to the window before the UI loads. When the UI later
+  navigates to `/login`, it signs in again the same way.
+- First start: Dagu Desktop starts the service once with
+  `DAGU_AUTH_BUILTIN_INITIAL_ADMIN_USERNAME` set to the OS user and
+  `..._PASSWORD_FILE` pointing at a random password in a file readable only
+  by the user. The server creates that admin only while no user exists, and
+  it becomes the desktop user. Dagu Desktop keeps the password in the OS
+  keychain (Keychain, Credential Manager, Secret Service) for signing in
+  from an outside browser, then removes the bootstrap values from the
+  service definition and deletes the file.
+- When the keychain is unavailable, the password is discarded. The app
+  still signs in through the handoff, and Settings offers "Set a browser
+  sign-in password" when the user wants one.
 - When the data folder already has users, the window shows the normal
-  sign-in page once and offers to remember the password in the keychain.
+  sign-in page once. The user who signs in becomes the desktop user, and
+  the handoff signs in as that user from then on.
+
+The handoff grants nothing beyond what the data folder already gives: a
+process that can read it can run the `dagu` CLI against the same data.
 
 ### Run binaries
 
@@ -443,8 +466,12 @@ case-insensitive file systems.
 ## Security
 
 - The server listens on `127.0.0.1` only, with builtin auth on.
-- The admin password lives in the OS keychain; the initial password file
-  and the bootstrap values exist only for the first start.
+- Dagu Desktop sends no password to the server. It signs in through a
+  mutual proof of a per-start secret that only the user can read, and
+  trusts a server only after the server's proof checks out.
+- The admin password, kept in the OS keychain, is only for an outside
+  browser; the initial password file and the bootstrap values exist only
+  for the first start.
 - The web content has no access to Tauri APIs; navigation is pinned to the
   local origin.
 - Updates are verified with a pinned minisign key, and Linux repositories
@@ -457,8 +484,9 @@ case-insensitive file systems.
 ## Rollout
 
 1. Phase 0, core: `InstallMethodDesktop`, run-binary copies on all OSes
-   with safe Unix cleanup, `--lifeline=stdin`, the web server registry
-   entry, and PR #4421 (login shell PATH).
+   with cleanup that keeps copies in use, `--lifeline=stdin`, the web
+   server registry entry with its per-start secret, the desktop sign-in
+   handoff, and PR #4421 (login shell PATH).
 2. Phase 1: macOS internal alpha, then a public preview on macOS, Windows
    (x64 and arm64) and Linux (AppImage, `.deb`, `.rpm`, repositories), with
    the updater on from the first public build.
@@ -471,8 +499,10 @@ case-insensitive file systems.
 ## Verification and acceptance criteria
 
 - Go tests for install method detection (environment variable and CLI
-  link), the desktop run-binary copy, Unix cleanup that keeps a copy in
-  use, the lifeline, and the registry entry.
+  link), the desktop run-binary copy, cleanup that keeps a copy in use,
+  the lifeline, the registry entry and its file permissions, and the
+  handoff: a wrong proof is rejected, and the endpoint is absent without
+  `DAGU_DESKTOP=1` and refuses non-loopback clients.
 - A `desktop.yaml` workflow, filtered to `desktop/**` and gated by
   `full-ci`: `cargo fmt`, `clippy`, tests, unsigned bundles on every
   target, and a `--smoke` launch (under xvfb on Linux) that registers the
@@ -514,5 +544,3 @@ case-insensitive file systems.
 - Whether Linux offers "Keep Dagu running after logout" through
   `loginctl enable-linger`, since systemd user units allow it without root
   on most distributions.
-- A server-side sign-in handoff for the app, instead of handing the token
-  to the window.
