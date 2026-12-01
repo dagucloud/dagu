@@ -40,6 +40,25 @@ builds:
         goarch: arm
         goarm: "7"
 
+# Signs the macOS binaries with the Developer ID certificate and notarizes them
+# before they are archived, so Gatekeeper accepts a binary downloaded with a
+# browser. Disabled unless the release workflow passes the Apple credentials.
+notarize:
+  macos:
+    - enabled: '{{ isEnvSet "MACOS_SIGN_P12" }}'
+      ids:
+        - dagu
+      sign:
+        certificate: "{{ .Env.MACOS_SIGN_P12 }}"
+        password: "{{ .Env.MACOS_SIGN_PASSWORD }}"
+      notarize:
+        issuer_id: "{{ .Env.MACOS_NOTARY_ISSUER_ID }}"
+        key_id: "{{ .Env.MACOS_NOTARY_KEY_ID }}"
+        key: "{{ .Env.MACOS_NOTARY_KEY }}"
+        # A rejected binary fails the release before anything is published.
+        wait: true
+        timeout: 20m
+
 release:
   mode: keep-existing
   prerelease: auto
