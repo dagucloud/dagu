@@ -1321,6 +1321,8 @@ Delete is refused, and changes nothing, when:
   names the projects the caller can see that have a DAG of that name.
 - An API request that names a project on a path that takes no `project`
   parameter gets `400`.
+- An API request for a project the caller can see whose stores the server
+  cannot open gets `503`.
 
 ### Loading
 

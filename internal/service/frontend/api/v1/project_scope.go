@@ -163,7 +163,7 @@ func (a *API) dispatchProjects(
 		}
 		target, ok := a.projectAPIs(access.Project)
 		if !ok {
-			a.handleError(w, r, projectNotFound(name))
+			a.handleError(w, r, projectUnserved(access.Project, name))
 			return
 		}
 		target.projectRoutes(build).ServeHTTP(w, r.WithContext(withProjectScope(r.Context(), access)))
@@ -218,6 +218,21 @@ func (a *API) projectCaller(ctx context.Context) (*auth.User, error) {
 		return nil, errAuthRequired
 	}
 	return user, nil
+}
+
+// projectUnserved is the error for a request to p, named name, whose API
+// cannot be served. A project being deleted is not found. Any other project
+// is registered but its stores or API have not opened, so the request may
+// succeed later.
+func projectUnserved(p project.Project, name string) *Error {
+	if p.Deleting {
+		return projectNotFound(name)
+	}
+	return &Error{
+		HTTPStatus: http.StatusServiceUnavailable,
+		Code:       api.ErrorCodeInternalError,
+		Message:    fmt.Sprintf("project %q is unavailable: its stores are not open", name),
+	}
 }
 
 func projectNotFound(name string) *Error {
@@ -276,14 +291,19 @@ func hasDAG(ctx context.Context, dags *persis.DAGRepository, name string) bool {
 // refuseWorkerRun refuses to send a run outside the default project to a
 // worker, since the coordinator records it in the default project.
 func (a *API) refuseWorkerRun() error {
-	return a.refuseInProject(project.ErrWorkerRun)
+	if err := project.RefuseOtherProject(a.dagRunMgr.Project(), project.ErrWorkerRun); err != nil {
+		return &Error{HTTPStatus: http.StatusBadRequest, Code: api.ErrorCodeBadRequest, Message: err.Error()}
+	}
+	return nil
 }
 
 // refuseResume refuses a manual action on the run of attempt, whose status
 // is status, when resuming the run would send it to a worker outside the
 // default project. queues reports whether the resume goes through the queue
-// of a run's group, as a root run's does; a queued resume is not refused.
-// It runs before the action is saved, so a refused action changes nothing.
+// of a run's group, as a root run's does; a queued resume is not refused. A
+// sub-DAG run may resume through its root run, so the root run is checked
+// too. It runs before the action is saved, so a refused action changes
+// nothing.
 func (a *API) refuseResume(ctx context.Context, attempt dagrun.Attempt, status *ir.DAGRunStatus, queues bool) error {
 	if !a.inOtherProject() {
 		return nil
@@ -298,6 +318,37 @@ func (a *API) refuseResume(ctx context.Context, attempt dagrun.Attempt, status *
 	}
 	if queues && a.config.FindQueueConfig(group) != nil {
 		return nil
+	}
+	if err := a.refuseResumeOnWorker(ctx, dag, status); err != nil || status.Parent.Zero() {
+		return err
+	}
+	rootAttempt, err := a.dagRunRepository.FindAttempt(ctx, status.Root)
+	if err != nil {
+		return fmt.Errorf("find root attempt: %w", err)
+	}
+	rootStatus, err := rootAttempt.ReadStatus(ctx)
+	if err != nil {
+		return fmt.Errorf("read root status: %w", err)
+	}
+	rootDAG, err := rootAttempt.ReadDAG(ctx)
+	if err != nil {
+		return fmt.Errorf("read root DAG: %w", err)
+	}
+	return a.refuseResumeOnWorker(ctx, rootDAG, rootStatus)
+}
+
+// refuseResumeOnWorker refuses to resume the run of dag whose status is
+// status when the resume would run on a worker: a root run bound to a worker
+// node, or a DAG that dispatches to the coordinator.
+func (a *API) refuseResumeOnWorker(ctx context.Context, dag *ir.DAG, status *ir.DAGRunStatus) error {
+	if status.Parent.Zero() {
+		worker, err := a.boundWorker(ctx, dag, status.TargetNodes, status.BoundWorker, false)
+		if err != nil {
+			return err
+		}
+		if worker != "" {
+			return a.refuseWorkerRun()
+		}
 	}
 	if dispatch.ShouldDispatchToCoordinator(dag, a.coordinatorCli != nil, a.defaultExecMode) {
 		return a.refuseWorkerRun()
@@ -369,13 +420,6 @@ func (a *API) requireDeveloperInScope(ctx context.Context) error {
 	}
 	if !scope.Role.CanWrite() {
 		return errInsufficientPermissions
-	}
-	return nil
-}
-
-func (a *API) refuseInProject(reason error) error {
-	if err := project.RefuseOtherProject(a.dagRunMgr.Project(), reason); err != nil {
-		return &Error{HTTPStatus: http.StatusBadRequest, Code: api.ErrorCodeBadRequest, Message: err.Error()}
 	}
 	return nil
 }

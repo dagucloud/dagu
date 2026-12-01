@@ -19,7 +19,10 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/persis/file"
 	"github.com/dagucloud/dagu/v2/internal/persis/file/projectregistry"
 	"github.com/dagucloud/dagu/v2/internal/profile"
+	"github.com/dagucloud/dagu/v2/internal/project"
+	"github.com/dagucloud/dagu/v2/internal/schedulerstate"
 	authservice "github.com/dagucloud/dagu/v2/internal/service/auth"
+	"github.com/dagucloud/dagu/v2/internal/serviceregistry"
 	"github.com/dagucloud/dagu/v2/internal/test"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -432,4 +435,63 @@ func TestProjectParam_IgnoredWhileProjectsOff(t *testing.T) {
 	token := getAdminToken(t, server)
 
 	assert.ElementsMatch(t, []string{"cleanup"}, listedDAGNames(t, server, token, "/api/v1/dags?project=missing"))
+}
+
+// A project's service DAG list reads the project's own restart backoff.
+// The default project's backoff of a DAG of the same name counts three
+// failures, which would push the next restart out to 21 seconds; the
+// project keeps none, so the next restart comes after the first wait.
+func TestProjectParam_ServiceDAGsReadProjectBackoff(t *testing.T) {
+	t.Parallel()
+	server, token := setupProjectDAGsServer(t)
+	spec := "restart_policy: always\nrestart_wait_sec: 5\nhist_retention_runs: 1\nsteps:\n  - run: echo hi\n"
+	writeProjectSpec(t, server, "default", "svc", spec)
+	writeProjectSpec(t, server, "payments", "svc", spec)
+
+	payments, err := projectregistry.New(server.Config.Paths.DataDir).Get(server.Context, "payments")
+	require.NoError(t, err)
+	serverStores := file.NewServerStores(server.Config)
+	stores, err := file.NewProjectStores(server.Context, server.Config, serverStores, payments, file.ProjectStoreOptions{})
+	require.NoError(t, err)
+	end := time.Now().Add(-time.Minute).Truncate(time.Second).UTC()
+	inProject := server.Helper
+	inProject.DAGRunRepository = stores.DAGRunRepository
+	seedRunAt(t, inProject, "svc", "crash-3", ir.Failed, ir.TriggerTypeRestart, end)
+	require.NoError(t, serverStores.RestartBackoffStore.Save(server.Context, map[string]schedulerstate.RestartBackoff{
+		"svc": {RunID: "crash-3", Failures: 3},
+	}))
+	// The list gives a restart time only while a scheduler runs.
+	schedulers := file.NewServiceRegistry(server.Config)
+	require.NoError(t, schedulers.Register(server.Context, serviceregistry.ServiceNameScheduler, serviceregistry.HostInfo{
+		ID: "scheduler", Status: serviceregistry.ServiceStatusActive, StartedAt: time.Now(),
+	}))
+	t.Cleanup(func() { schedulers.Unregister(server.Context) })
+
+	resp := server.Client().Get("/api/v1/service-dags?project=payments").WithBearerToken(token).
+		ExpectStatus(http.StatusOK).Send(t)
+	var list api.ListServiceDAGs200JSONResponse
+	resp.Unmarshal(t, &list)
+	require.Len(t, list.Dags, 1)
+	require.NotNil(t, list.Dags[0].NextRestartAt)
+	assert.Equal(t, end.Add(6*time.Second), list.Dags[0].NextRestartAt.UTC())
+}
+
+// A registered project whose stores cannot be opened answers 503, not 404,
+// since it exists and a later request may succeed.
+func TestProjectParam_UnopenedProjectUnavailable(t *testing.T) {
+	t.Parallel()
+	server, token := setupProjectDAGsServer(t)
+	paths, err := server.Config.ProjectPaths("broken")
+	require.NoError(t, err)
+	// A file where the project's state directory belongs keeps its stores
+	// from opening.
+	require.NoError(t, os.MkdirAll(filepath.Dir(paths.StateDir), 0o750))
+	require.NoError(t, os.WriteFile(paths.StateDir, nil, 0o600))
+	_, err = projectregistry.New(server.Config.Paths.DataDir).Create(server.Context, project.CreateInput{Name: "broken"})
+	require.NoError(t, err)
+
+	require.Eventually(t, func() bool {
+		resp := projectGet(t, server, token, "/api/v1/dags?project=broken")
+		return resp.Response.StatusCode() == http.StatusServiceUnavailable
+	}, 15*time.Second, 100*time.Millisecond)
 }

@@ -38,7 +38,7 @@ type ProjectStoreCache struct {
 	mu     sync.RWMutex
 	stores map[string]*ProjectStores
 	// listed is the registry's content as last read, and read reports that
-	// it has been read.
+	// it has been read. mu guards them.
 	listed []project.Project
 	read   bool
 	// released is the last set of IDs recorded, and unrecorded reports that
