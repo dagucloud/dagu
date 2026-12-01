@@ -83,8 +83,10 @@ Implemented so far:
   apps with endpoints and `pkce`, connections with the authorization code
   grant in every redirect mode, and `client_credentials` connections,
   whose token the broker fetches again at expiry. The UI's Custom OAuth2
-  tile is not yet. The device URL is stored but unused until device code
-  lands.
+  tile registers or picks an app and creates a connection of either
+  grant, signing in through server callback or paste mode; loopback needs
+  the CLI's listener. The connection page changes its scopes and bound
+  hosts. The device URL is stored but unused until device code lands.
 - [MCP Read Targets](#mcp-read-targets), and `GET /connection-templates`
   with one `mcp.call` starter DAG for any connection, shown in the connect
   dialog's last step and by `dagu example`. The getting started list
