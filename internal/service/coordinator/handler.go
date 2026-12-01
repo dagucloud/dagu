@@ -748,8 +748,8 @@ func (h *Handler) Dispatch(ctx context.Context, req *coordinatorv1.DispatchReque
 		return nil, status.Error(codes.FailedPrecondition, "dispatch admission store is not configured")
 	}
 
-	admission := h.admissionLocks.lock(req.Task.DagRunId)
-	defer h.admissionLocks.unlock(req.Task.DagRunId, admission)
+	admission := h.admissionLocks.lock(h.runKey(ctx, req.Task.DagRunId))
+	defer h.admissionLocks.unlock(h.runKey(ctx, req.Task.DagRunId), admission)
 
 	healthyWorkers, err := h.listHealthyWorkers(ctx)
 	if err != nil {
@@ -2107,6 +2107,10 @@ func (h *Handler) dispatchOrphaned(ctx context.Context, task *dispatch.DispatchT
 // attempt or has finished the claimed one. A run that cannot be read does not
 // count as moved on.
 func (h *Handler) claimedAttemptMovedOn(ctx context.Context, task *coordinatorv1.Task) bool {
+	ctx, err := h.inProjectOf(ctx, task.GetProject())
+	if err != nil {
+		return false
+	}
 	rootRef := ir.DAGRunRef{Name: task.RootDagRunName, ID: task.RootDagRunId}
 	attempt, runStatus, err := h.resolveLatestAttempt(ctx, task.Target, task.DagRunId, rootRef)
 	if err != nil || runStatus == nil {
@@ -2667,10 +2671,10 @@ func (h *Handler) refreshRunningTaskLease(
 		return "", status.Error(codes.Internal, "failed to load distributed run lease: "+err.Error())
 	}
 	if err := h.validateAttemptLease(ctx, lease, identity); err != nil {
-		switch status.Code(err) {
-		case codes.FailedPrecondition:
+		if status.Code(err) == codes.FailedPrecondition {
 			return cancelReasonLeaseMismatch, nil
-		case codes.PermissionDenied:
+		}
+		if status.Code(err) == codes.PermissionDenied {
 			// None of the task's calls can reach its run, so the worker stops it.
 			return cancelReasonOtherProject, nil
 		}
