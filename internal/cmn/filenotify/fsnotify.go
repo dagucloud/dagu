@@ -2,21 +2,139 @@
 // Hopefully this can be replaced with an external package sometime in the future, see https://github.com/fsnotify/fsnotify/issues/9
 package filenotify
 
-import "github.com/fsnotify/fsnotify"
+import (
+	"sync"
 
-// fsNotifyWatcher wraps the fsnotify package to satisfy the FileNotifier interface
+	"github.com/fsnotify/fsnotify"
+)
+
+// fsNotifyWatcher wraps the fsnotify package to satisfy the FileNotifier
+// interface. It reads fsnotify's events and errors as they come and queues
+// them for the consumer, so Add, Remove, and Close never wait on a consumer.
+// On Windows, fsnotify serves Add and Remove only once it has delivered the
+// events it holds, so a consumer that adds or removes a watch while events
+// back up would otherwise wait forever.
 type fsNotifyWatcher struct {
-	*fsnotify.Watcher
+	watcher watchBackend
+	events  chan fsnotify.Event
+	errors  chan error
+	// closing ends delivery to the consumer; done closes once the backend
+	// has closed its channels and the queues are dropped.
+	closing   chan struct{}
+	closeOnce sync.Once
+	done      chan struct{}
+}
+
+// watchBackend is the part of an fsnotify watcher that the wrapper calls.
+type watchBackend interface {
+	Add(name string) error
+	Remove(name string) error
+	Close() error
 }
 
 var _ FileWatcher = (*fsNotifyWatcher)(nil)
 
-// Events returns the fsnotify event channel receiver
-func (w *fsNotifyWatcher) Events() <-chan fsnotify.Event {
-	return w.Watcher.Events
+// newFSNotifyWatcher wraps backend, whose events and errors arrive on
+// events and errs until Close closes both.
+func newFSNotifyWatcher(backend watchBackend, events <-chan fsnotify.Event, errs <-chan error) *fsNotifyWatcher {
+	w := &fsNotifyWatcher{
+		watcher: backend,
+		events:  make(chan fsnotify.Event),
+		errors:  make(chan error),
+		closing: make(chan struct{}),
+		done:    make(chan struct{}),
+	}
+	go w.pump(events, errs)
+	return w
 }
 
-// Errors returns the fsnotify error channel receiver
+// Events returns the channel of the watcher's events. It closes once the
+// watcher is closed.
+func (w *fsNotifyWatcher) Events() <-chan fsnotify.Event {
+	return w.events
+}
+
+// Errors returns the channel of the watcher's errors. It closes once the
+// watcher is closed.
 func (w *fsNotifyWatcher) Errors() <-chan error {
-	return w.Watcher.Errors
+	return w.errors
+}
+
+// Add starts watching name.
+func (w *fsNotifyWatcher) Add(name string) error {
+	return w.watcher.Add(name)
+}
+
+// Remove stops watching name.
+func (w *fsNotifyWatcher) Remove(name string) error {
+	return w.watcher.Remove(name)
+}
+
+// Close stops the watcher and drops the events and errors not yet read.
+func (w *fsNotifyWatcher) Close() error {
+	w.closeOnce.Do(func() { close(w.closing) })
+	err := w.watcher.Close()
+	<-w.done
+	return err
+}
+
+// pump moves events and errors from the backend to the consumer through
+// unbounded queues. After Close begins it only drains the backend, which
+// may still be sending, until the backend closes its channels.
+func (w *fsNotifyWatcher) pump(events <-chan fsnotify.Event, errs <-chan error) {
+	defer close(w.done)
+	defer close(w.errors)
+	defer close(w.events)
+	var (
+		eventQueue []fsnotify.Event
+		errorQueue []error
+		closing    = w.closing
+	)
+	for events != nil || errs != nil {
+		var (
+			sendEvent chan<- fsnotify.Event
+			nextEvent fsnotify.Event
+			sendError chan<- error
+			nextError error
+		)
+		if closing != nil && len(eventQueue) > 0 {
+			sendEvent, nextEvent = w.events, eventQueue[0]
+		}
+		if closing != nil && len(errorQueue) > 0 {
+			sendError, nextError = w.errors, errorQueue[0]
+		}
+		select {
+		case event, ok := <-events:
+			if !ok {
+				events = nil
+				continue
+			}
+			if closing != nil {
+				eventQueue = append(eventQueue, event)
+			}
+		case err, ok := <-errs:
+			if !ok {
+				errs = nil
+				continue
+			}
+			if closing != nil {
+				errorQueue = append(errorQueue, err)
+			}
+		case sendEvent <- nextEvent:
+			eventQueue = dequeue(eventQueue)
+		case sendError <- nextError:
+			errorQueue = dequeue(errorQueue)
+		case <-closing:
+			closing, eventQueue, errorQueue = nil, nil, nil
+		}
+	}
+}
+
+// dequeue drops the head of queue, and releases the backing array once
+// the queue is empty.
+func dequeue[T any](queue []T) []T {
+	if len(queue) == 1 {
+		return nil
+	}
+	return queue[1:]
 }
