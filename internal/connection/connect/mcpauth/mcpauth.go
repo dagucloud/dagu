@@ -24,6 +24,7 @@ import (
 	"net/url"
 	"slices"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -118,6 +119,20 @@ func (p *Provider) Exchange(ctx context.Context, cfg *oauth2.Config, conn *conne
 	return cfg.Exchange(context.WithValue(ctx, oauth2.HTTPClient, client), code, opts...)
 }
 
+// ConsentFix explains an authorization server's refusal of a cimd client,
+// which it gives when it cannot fetch the Client ID Metadata Document, and
+// otherwise gives the advice of an oauth2 app.
+func (p *Provider) ConsentFix(code string, app *connection.App, redirectURI string) string {
+	if app.Kind == connection.AppKindCIMD && slices.Contains(cimdRefusals, code) {
+		return fmt.Sprintf("The authorization server refused this server's Client ID Metadata Document at %s, which it must be able to fetch from this server's public URL. Remove the connection, and add it again with the dcr client.", app.ClientID)
+	}
+	return p.Provider.ConsentFix(code, app, redirectURI)
+}
+
+// cimdRefusals are the consent errors of an authorization server that
+// could not use a Client ID Metadata Document as a client ID.
+var cimdRefusals = []string{"invalid_client", "unauthorized_client", "invalid_request"}
+
 // Discover reads the authorization metadata of the MCP server at resource.
 // It calls the server without a token for the resource_metadata of its
 // challenge, falls back to the protected resource metadata's well-known
@@ -129,12 +144,12 @@ func (p *Provider) Exchange(ctx context.Context, cfg *oauth2.Config, conn *conne
 func (p *Provider) Discover(ctx context.Context, resource string) (*connect.Discovery, error) {
 	ctx, cancel := context.WithTimeout(ctx, discoveryTimeout)
 	defer cancel()
-	internal, err := p.internal(ctx, resource)
+	r, err := p.reach(ctx, resource)
 	if err != nil {
 		return nil, err
 	}
-	metadataURL, challenged := p.challenge(ctx, p.client(internal, false), resource)
-	client := p.client(internal, true)
+	metadataURL, challenged := p.challenge(ctx, p.client(r, false), resource)
+	client := p.client(r, true)
 	prm, err := protectedResource(ctx, client, resource, metadataURL)
 	if err != nil {
 		return nil, err
@@ -170,7 +185,7 @@ func (p *Provider) Discover(ctx context.Context, resource string) (*connect.Disc
 	}
 	// Discovery and registration dial through a guard; tokens are
 	// requested later, so their endpoints are checked now.
-	if !internal {
+	if !r.internal {
 		for _, endpoint := range []string{asm.TokenEndpoint, asm.RevocationEndpoint} {
 			if err := p.requirePublic(ctx, endpoint); err != nil {
 				return nil, err
@@ -186,11 +201,13 @@ func (p *Provider) Discover(ctx context.Context, resource string) (*connect.Disc
 	}
 	return &connect.Discovery{
 		Resource: resource,
-		Issuer:   asm.Issuer,
+		Internal: r.internal,
 		Endpoints: connection.Endpoints{
-			Authorize: asm.AuthorizationEndpoint,
-			Token:     asm.TokenEndpoint,
-			Revoke:    asm.RevocationEndpoint,
+			Authorize:        asm.AuthorizationEndpoint,
+			Token:            asm.TokenEndpoint,
+			Revoke:           asm.RevocationEndpoint,
+			Issuer:           asm.Issuer,
+			IssuerInResponse: asm.AuthorizationResponseIssParameterSupported,
 		},
 		RegistrationURL:         asm.RegistrationEndpoint,
 		ClientMetadataDocuments: asm.ClientIDMetadataDocumentSupported,
@@ -201,17 +218,14 @@ func (p *Provider) Discover(ctx context.Context, resource string) (*connect.Disc
 
 // Register registers a public client for redirect with d's authorization
 // server (RFC 7591), with a secret only when the server takes no public
-// client. The request follows no redirect.
+// client. The request follows no redirect, and reaches an internal
+// address only when discovery found the MCP server at one.
 func (p *Provider) Register(ctx context.Context, d *connect.Discovery, redirect connect.Redirect) (*connection.App, error) {
 	if d.RegistrationURL == "" {
-		return nil, failed("authorization server %s offers no client registration", d.Issuer)
+		return nil, failed("authorization server %s offers no client registration", d.Endpoints.Issuer)
 	}
 	ctx, cancel := context.WithTimeout(ctx, discoveryTimeout)
 	defer cancel()
-	internal, err := p.internal(ctx, d.Resource)
-	if err != nil {
-		return nil, err
-	}
 	clientType, appType := connection.ClientTypeWeb, "web"
 	if redirect.Mode != connect.RedirectServerCallback {
 		clientType, appType = connection.ClientTypeDesktop, "native"
@@ -224,9 +238,9 @@ func (p *Provider) Register(ctx context.Context, d *connect.Discovery, redirect 
 		ClientName:              clientName,
 		Scope:                   strings.Join(d.Scopes, " "),
 		ApplicationType:         appType,
-	}, p.client(internal, false))
+	}, p.client(reach{internal: d.Internal}, false))
 	if err != nil {
-		return nil, registrationError(d.Issuer, err)
+		return nil, registrationError(d.Endpoints.Issuer, err)
 	}
 	app := &connection.App{
 		Provider:     connection.ProviderMCP,
@@ -317,20 +331,41 @@ func protectedResource(ctx context.Context, client *http.Client, resource, metad
 	return nil, failed("read the protected resource metadata (RFC 9728) of %s: %v", resource, last)
 }
 
-// internal reports whether the host of resource has an internal address:
-// loopback, private, link-local, or otherwise not public. Discovery for
-// such a server may reach other internal addresses, since a person chose
-// to connect it.
-func (p *Provider) internal(ctx context.Context, resource string) (bool, error) {
+// reach is what the clients of one discovery or registration may dial.
+type reach struct {
+	// internal reports that every address of the MCP server's host is
+	// internal: loopback, private, link-local, or otherwise not public.
+	// Its discovery may reach other internal addresses, since a person
+	// chose to connect it.
+	internal bool
+	// host and addrs are the MCP server's hostname and the addresses it
+	// was classified by, the only ones a dial to the host reaches, so a
+	// later DNS answer cannot change the classification.
+	host  string
+	addrs []netip.Addr
+}
+
+// reach resolves the host of resource once and classifies it.
+func (p *Provider) reach(ctx context.Context, resource string) (reach, error) {
 	u, err := url.Parse(resource)
 	if err != nil {
-		return false, failed("parse the MCP server URL: %v", err)
+		return reach{}, failed("parse the MCP server URL: %v", err)
 	}
 	addrs, err := p.lookup(ctx, u.Hostname())
 	if err != nil {
-		return false, failed("resolve %s: %v", u.Hostname(), err)
+		return reach{}, failed("resolve %s: %v", u.Hostname(), err)
 	}
-	return slices.ContainsFunc(addrs, netutil.IsPrivateAddr), nil
+	if len(addrs) == 0 {
+		return reach{}, failed("%s has no address", u.Hostname())
+	}
+	// A host with one public address is public: its DNS, not the person
+	// who entered the URL, would otherwise decide that discovery may reach
+	// internal addresses.
+	return reach{
+		internal: !slices.ContainsFunc(addrs, func(a netip.Addr) bool { return !netutil.IsPrivateAddr(a) }),
+		host:     normalHost(u.Hostname()),
+		addrs:    addrs,
+	}, nil
 }
 
 // requirePublic fails when the host of raw, an endpoint of a public MCP
@@ -355,16 +390,48 @@ func (p *Provider) requirePublic(ctx context.Context, raw string) error {
 
 // client returns an HTTP client for discovery and registration. Each
 // request and the whole call are bounded. With follow, it follows up to
-// maxRedirects redirects, each to HTTPS; without, it follows none. Unless
-// internal, or a proxy dials for it, it dials no internal address, which
-// also guards a redirect and a name that resolves differently later.
-func (p *Provider) client(internal, follow bool) *http.Client {
+// maxRedirects redirects, each to HTTPS; without, it follows none. A dial
+// to the MCP server's host reaches only the addresses of r. Unless
+// r.internal, no other direct dial reaches an internal address, checked as
+// it dials, which also guards a redirect and a name that resolves
+// differently later. Only a dial to the proxy that the transport picked
+// for a request is exempt, since the proxy, not Dagu, reaches the server.
+func (p *Provider) client(r reach, follow bool) *http.Client {
 	transport := p.base.Clone()
-	dialer := &net.Dialer{Timeout: requestTimeout}
-	if !internal && !proxied(transport) {
-		dialer.Control = refuseInternal
+	var proxies sync.Map
+	if pick := transport.Proxy; pick != nil {
+		transport.Proxy = func(req *http.Request) (*url.URL, error) {
+			proxy, err := pick(req)
+			if proxy != nil {
+				proxies.Store(proxyAddr(proxy), true)
+			}
+			return proxy, err
+		}
 	}
-	transport.DialContext = dialer.DialContext
+	plain := &net.Dialer{Timeout: requestTimeout}
+	guarded := &net.Dialer{Timeout: requestTimeout, Control: refuseInternal}
+	transport.DialContext = func(ctx context.Context, network, address string) (net.Conn, error) {
+		if _, ok := proxies.Load(address); ok {
+			return plain.DialContext(ctx, network, address)
+		}
+		dialer := guarded
+		if r.internal {
+			dialer = plain
+		}
+		host, port, err := net.SplitHostPort(address)
+		if err != nil || r.host == "" || normalHost(host) != r.host {
+			return dialer.DialContext(ctx, network, address)
+		}
+		var last error
+		for _, addr := range r.addrs {
+			conn, err := dialer.DialContext(ctx, network, net.JoinHostPort(addr.String(), port))
+			if err == nil {
+				return conn, nil
+			}
+			last = err
+		}
+		return nil, last
+	}
 	return &http.Client{
 		Transport: transport,
 		Timeout:   requestTimeout,
@@ -395,14 +462,21 @@ func refuseInternal(_, address string, _ syscall.RawConn) error {
 	return nil
 }
 
-// proxied reports whether t sends HTTPS requests through a proxy, whose
-// own address the dialer then reaches instead of the server's.
-func proxied(t *http.Transport) bool {
-	if t.Proxy == nil {
-		return false
+// proxyPorts are the ports of proxy URLs that name none.
+var proxyPorts = map[string]string{"http": "80", "https": "443", "socks5": "1080", "socks5h": "1080"}
+
+// proxyAddr returns the host:port that a transport dials to reach proxy.
+func proxyAddr(proxy *url.URL) string {
+	port := proxy.Port()
+	if port == "" {
+		port = proxyPorts[proxy.Scheme]
 	}
-	proxy, err := t.Proxy(&http.Request{URL: &url.URL{Scheme: "https", Host: "example.com"}})
-	return err == nil && proxy != nil
+	return net.JoinHostPort(proxy.Hostname(), port)
+}
+
+// normalHost returns host in lower case without one trailing dot.
+func normalHost(host string) string {
+	return strings.ToLower(strings.TrimSuffix(host, "."))
 }
 
 // requireHTTPS fails unless raw is an absolute HTTPS URL without user

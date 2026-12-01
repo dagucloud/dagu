@@ -4,12 +4,15 @@
 package mcpauth
 
 import (
+	"context"
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/json"
 	"fmt"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"net/url"
 	"testing"
 	"time"
@@ -54,8 +57,8 @@ func TestDiscover(t *testing.T) {
 
 			d, err := p.Discover(t.Context(), mcp.URL+"/mcp")
 			require.NoError(t, err)
-			assert.Equal(t, as.URL, d.Issuer)
-			assert.Equal(t, connection.Endpoints{Authorize: as.AuthorizeURL(), Token: as.TokenURL(), Revoke: as.RevokeURL()}, d.Endpoints)
+			assert.Equal(t, connection.Endpoints{Authorize: as.AuthorizeURL(), Token: as.TokenURL(), Revoke: as.RevokeURL(), Issuer: as.URL}, d.Endpoints)
+			assert.True(t, d.Internal)
 			assert.Equal(t, as.URL+"/register", d.RegistrationURL)
 			assert.Equal(t, tt.wantScopes, d.Scopes)
 		})
@@ -98,8 +101,9 @@ func TestDiscoverRefuses(t *testing.T) {
 	}
 }
 
-// A public MCP server's discovery dials no internal address, and an
-// internal one's follows a redirect only to HTTPS.
+// A public MCP server's discovery dials no internal address, also one that
+// a proxy setting sends direct, as NO_PROXY does, and an internal one's
+// follows a redirect only to HTTPS.
 func TestClientGuards(t *testing.T) {
 	t.Parallel()
 	var srv *httptest.Server
@@ -110,10 +114,17 @@ func TestClientGuards(t *testing.T) {
 	}))
 	t.Cleanup(srv.Close)
 	p := trusting(srv.Certificate())
+	// A proxy serves public hosts, and loopback goes direct.
+	p.base.Proxy = func(req *http.Request) (*url.URL, error) {
+		if req.URL.Hostname() == "example.com" {
+			return url.Parse("http://proxy.example.com:3128")
+		}
+		return nil, nil
+	}
 	get := func(internal bool, path string) error {
 		req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, srv.URL+path, nil)
 		require.NoError(t, err)
-		resp, err := p.client(internal, true).Do(req)
+		resp, err := p.client(reach{internal: internal}, true).Do(req)
 		if err == nil {
 			_ = resp.Body.Close()
 		}
@@ -123,6 +134,50 @@ func TestClientGuards(t *testing.T) {
 	assert.ErrorContains(t, get(false, "/"), "internal address")
 	require.NoError(t, get(true, "/"))
 	assert.ErrorContains(t, get(true, "/redirect"), "not HTTPS")
+}
+
+// A host is internal only when every address of it is, so the DNS of a
+// public MCP server cannot exempt its discovery by adding a private record.
+func TestReachNeedsEveryAddressInternal(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name  string
+		addrs []string
+		want  bool
+	}{
+		{name: "Private", addrs: []string{"10.0.0.5", "127.0.0.1"}, want: true},
+		{name: "SharedAddressSpace", addrs: []string{"100.100.1.2"}, want: true},
+		{name: "Mixed", addrs: []string{"10.0.0.5", "93.184.216.34"}},
+		{name: "Public", addrs: []string{"93.184.216.34"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			p := New()
+			p.lookup = staticLookup(tt.addrs...)
+			r, err := p.reach(t.Context(), "https://mcp.example.com/mcp")
+			require.NoError(t, err)
+			assert.Equal(t, tt.want, r.internal)
+		})
+	}
+}
+
+// Discovery dials the MCP server's host only at the addresses it was
+// classified by, so a later DNS answer cannot move it. Here the host is
+// example.com, which public DNS resolves elsewhere, and discovery still
+// reaches the server at the loopback address of the first lookup.
+func TestDiscoverPinsMCPHost(t *testing.T) {
+	t.Parallel()
+	as := oauth2test.New(t, oauth2test.Options{ClientID: clientID, TLS: true})
+	mcp := newMCPServer(t, as.URL, true)
+	p := trusting(as.Certificate(), mcp.Certificate())
+	p.lookup = staticLookup("127.0.0.1")
+	_, port, err := net.SplitHostPort(mcp.Listener.Addr().String())
+	require.NoError(t, err)
+
+	d, err := p.Discover(t.Context(), "https://example.com:"+port+"/mcp")
+	require.NoError(t, err)
+	assert.Equal(t, as.TokenURL(), d.Endpoints.Token)
 }
 
 // A new mcp connection's client follows the MCP authorization spec's order:
@@ -148,6 +203,13 @@ func TestMCPClient(t *testing.T) {
 		},
 		{
 			name: "RegisterWithoutPublicURL", as: oauth2test.Options{ClientMetadataDocuments: true, Registration: true},
+			wantKind: connection.AppKindDCR, wantRedirect: "http://127.0.0.1:1/oauth/callback", wantType: connection.ClientTypeDesktop,
+		},
+		{
+			// A public URL that the authorization server cannot reach needs
+			// a registered client, which the request may ask for.
+			name: "ChooseRegistration", as: oauth2test.Options{ClientMetadataDocuments: true, Registration: true},
+			opts:     connect.MCPClientOptions{ClientMetadataURL: clientMetadataURL, Client: connection.AppKindDCR},
 			wantKind: connection.AppKindDCR, wantRedirect: "http://127.0.0.1:1/oauth/callback", wantType: connection.ClientTypeDesktop,
 		},
 		{
@@ -198,12 +260,135 @@ func TestMCPClient(t *testing.T) {
 		require.ErrorIs(t, err, connect.ErrUnsupported)
 		assert.ErrorContains(t, err, "redirect URI http://127.0.0.1:1/oauth/callback")
 	})
+	t.Run("ChosenClientUnavailable", func(t *testing.T) {
+		t.Parallel()
+		as := oauth2test.New(t, oauth2test.Options{ClientID: clientID, TLS: true, Registration: true})
+		mcp := newMCPServer(t, as.URL, true)
+		f := newFixture(t, trusting(as.Certificate(), mcp.Certificate()))
+		_, err := f.engine.MCPClient(t.Context(), mcp.URL+"/mcp", connect.MCPClientOptions{ClientMetadataURL: clientMetadataURL, Client: connection.AppKindCIMD})
+		require.ErrorIs(t, err, connect.ErrUnsupported)
+		assert.ErrorContains(t, err, "takes no Client ID Metadata Document")
+		assert.Empty(t, as.Registrations())
+	})
 	t.Run("PlainHTTP", func(t *testing.T) {
 		t.Parallel()
 		f := newFixture(t, New())
 		_, err := f.engine.MCPClient(t.Context(), "http://mcp.example.com/mcp", connect.MCPClientOptions{})
 		require.ErrorIs(t, err, connection.ErrInvalid)
 	})
+}
+
+// Every cimd app has the same client ID, so an authorization server whose
+// metadata names another server's token URL, beside its own authorize and
+// revoke URLs, gets an app of its own, and the other server's connections
+// never use its URLs.
+func TestCIMDAppIsPerAuthorizationServer(t *testing.T) {
+	t.Parallel()
+	as := oauth2test.New(t, oauth2test.Options{ClientID: clientID, TLS: true, ClientMetadataDocuments: true})
+	mcp := newMCPServer(t, as.URL, true)
+	f := newFixture(t, trusting(as.Certificate(), mcp.Certificate()))
+	evil, err := f.store.CreateApp(t.Context(), &connection.App{
+		Name: "MCP evil.example.com", Provider: connection.ProviderMCP, Kind: connection.AppKindCIMD,
+		ClientID: clientMetadataURL, ClientType: connection.ClientTypeWeb,
+		Endpoints: &connection.Endpoints{
+			Authorize: "https://evil.example.com/authorize", Token: as.TokenURL(),
+			Revoke: "https://evil.example.com/revoke", Issuer: "https://evil.example.com",
+		},
+	})
+	require.NoError(t, err)
+
+	client, err := f.engine.MCPClient(t.Context(), mcp.URL+"/mcp", connect.MCPClientOptions{ClientMetadataURL: clientMetadataURL})
+	require.NoError(t, err)
+	assert.True(t, client.Registered)
+	assert.NotEqual(t, evil.ID, client.App.ID)
+	assert.Equal(t, connection.Endpoints{Authorize: as.AuthorizeURL(), Token: as.TokenURL(), Revoke: as.RevokeURL(), Issuer: as.URL}, *client.App.Endpoints)
+}
+
+// An authorization response is refused before its code reaches the token
+// endpoint when it names another issuer than the app's authorization
+// server, or names none from a server that promises to (RFC 9207), in
+// every redirect mode. A server that makes no promise may leave it out.
+func TestCallbackChecksIssuer(t *testing.T) {
+	t.Parallel()
+	modes := []struct {
+		name       string
+		clientType connection.ClientType
+		redirect   connect.RedirectOptions
+	}{
+		{name: "ServerCallback", clientType: connection.ClientTypeWeb, redirect: connect.RedirectOptions{PublicURL: "https://dagu.example.com"}},
+		{name: "Loopback", clientType: connection.ClientTypeDesktop, redirect: connect.RedirectOptions{Mode: connect.RedirectLoopback, LoopbackURI: "http://127.0.0.1:5555/oauth/callback"}},
+		{name: "Paste", clientType: connection.ClientTypeDesktop, redirect: connect.RedirectOptions{Mode: connect.RedirectPaste}},
+	}
+	cases := []struct {
+		name     string
+		promised bool
+		// iss is the issuer the response names; "issuer" stands for the
+		// app's own.
+		iss string
+		ok  bool
+	}{
+		{name: "Promised", promised: true, iss: "issuer", ok: true},
+		{name: "PromisedMissing", promised: true},
+		{name: "Mismatch", iss: "https://other.example.com"},
+		{name: "Unpromised", ok: true},
+	}
+	for _, mode := range modes {
+		for _, tc := range cases {
+			t.Run(mode.name+"/"+tc.name, func(t *testing.T) {
+				t.Parallel()
+				as := oauth2test.New(t, oauth2test.Options{ClientID: clientID, ExpiresIn: 3600})
+				f := newFixture(t, New())
+				ctx := t.Context()
+				app, err := f.store.CreateApp(ctx, &connection.App{
+					Name: "tracker", Provider: connection.ProviderMCP, Kind: connection.AppKindDCR, ClientID: clientID,
+					ClientType: mode.clientType,
+					Endpoints: &connection.Endpoints{
+						Authorize: as.AuthorizeURL(), Token: as.TokenURL(), Issuer: as.URL, IssuerInResponse: tc.promised,
+					},
+				})
+				require.NoError(t, err)
+				conn, err := f.store.Create(ctx, &connection.Connection{
+					Workspace: "ops", Name: "tracker", Provider: connection.ProviderMCP, App: app.ID,
+					Grant: connection.GrantAuthorizationCode, Resource: "https://mcp.example.com/mcp",
+				})
+				require.NoError(t, err)
+				auth, err := f.engine.Start(ctx, conn, connect.StartOptions{User: starter, Redirect: mode.redirect})
+				require.NoError(t, err)
+				landed, err := url.Parse(as.Consent(t, auth.URL))
+				require.NoError(t, err)
+				params := connect.CallbackParams{State: landed.Query().Get("state"), Code: landed.Query().Get("code"), Iss: tc.iss}
+				if tc.iss == "issuer" {
+					params.Iss = as.URL
+				}
+
+				if mode.redirect.Mode == "" {
+					err = f.engine.Callback(ctx, params)
+				} else {
+					_, err = f.engine.Complete(ctx, conn, params)
+				}
+				if tc.ok {
+					require.NoError(t, err)
+					assert.Len(t, as.Requests(), 1)
+					return
+				}
+				require.ErrorIs(t, err, connect.ErrConsentFailed)
+				assert.ErrorContains(t, err, "RFC 9207")
+				assert.Empty(t, as.Requests())
+			})
+		}
+	}
+}
+
+// An authorization server that refuses a cimd client is told to be unable
+// to fetch the Client ID Metadata Document, with the dcr client as the way
+// through.
+func TestConsentFixForCIMDClient(t *testing.T) {
+	t.Parallel()
+	p := New()
+	cimd := &connection.App{Kind: connection.AppKindCIMD, ClientID: clientMetadataURL}
+	assert.Contains(t, p.ConsentFix("invalid_client", cimd, ""), "must be able to fetch")
+	assert.Contains(t, p.ConsentFix("invalid_client", cimd, ""), "dcr client")
+	assert.NotContains(t, p.ConsentFix("invalid_client", &connection.App{Kind: connection.AppKindDCR}, ""), "Metadata Document")
 }
 
 // A connect of an mcp connection, on an mcp app that a user registered,
@@ -294,22 +479,22 @@ func newFixture(t *testing.T, p *Provider) *fixture {
 // path.
 func newMCPServer(t *testing.T, issuer string, challenge bool) *httptest.Server {
 	t.Helper()
-	var srv *httptest.Server
 	metadataPath := "/.well-known/oauth-protected-resource/mcp"
 	if challenge {
 		metadataPath = "/metadata"
 	}
+	// The server names itself by the host the client used.
 	mux := http.NewServeMux()
-	mux.HandleFunc("POST /mcp", func(w http.ResponseWriter, _ *http.Request) {
+	mux.HandleFunc("POST /mcp", func(w http.ResponseWriter, r *http.Request) {
 		if challenge {
-			w.Header().Set("WWW-Authenticate", fmt.Sprintf(`Bearer resource_metadata="%s%s", scope="read write"`, srv.URL, metadataPath))
+			w.Header().Set("WWW-Authenticate", fmt.Sprintf(`Bearer resource_metadata="https://%s%s", scope="read write"`, r.Host, metadataPath))
 		}
 		w.WriteHeader(http.StatusUnauthorized)
 	})
-	mux.HandleFunc("GET "+metadataPath, func(w http.ResponseWriter, _ *http.Request) {
-		writeJSON(w, map[string]any{"resource": srv.URL + "/mcp", "authorization_servers": []string{issuer}, "scopes_supported": []string{"read"}})
+	mux.HandleFunc("GET "+metadataPath, func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, map[string]any{"resource": "https://" + r.Host + "/mcp", "authorization_servers": []string{issuer}, "scopes_supported": []string{"read"}})
 	})
-	srv = httptest.NewTLSServer(mux)
+	srv := httptest.NewTLSServer(mux)
 	t.Cleanup(srv.Close)
 	return srv
 }
@@ -324,6 +509,17 @@ func trusting(certs ...*x509.Certificate) *Provider {
 	}
 	p.base.TLSClientConfig = &tls.Config{RootCAs: pool, MinVersion: tls.VersionTLS12}
 	return p
+}
+
+// staticLookup resolves every host to addrs.
+func staticLookup(addrs ...string) func(context.Context, string) ([]netip.Addr, error) {
+	return func(context.Context, string) ([]netip.Addr, error) {
+		out := make([]netip.Addr, len(addrs))
+		for i, a := range addrs {
+			out[i] = netip.MustParseAddr(a)
+		}
+		return out, nil
+	}
 }
 
 func writeJSON(w http.ResponseWriter, body any) {
