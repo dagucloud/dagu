@@ -57,6 +57,21 @@ func registerInProcessExecutor(executorType string, err error) {
 	}, nil, registry.ExecutorCapabilities{})
 }
 
+// failAfterContextExecutor runs until its context ends and then fails with
+// an error of its own, as a process killed by its context reports its exit.
+type failAfterContextExecutor struct{}
+
+func (failAfterContextExecutor) SetStdout(io.Writer) {}
+
+func (failAfterContextExecutor) SetStderr(io.Writer) {}
+
+func (failAfterContextExecutor) Kill(os.Signal) error { return nil }
+
+func (failAfterContextExecutor) Run(ctx context.Context) error {
+	<-ctx.Done()
+	return errors.New("signal: killed")
+}
+
 // successStep and failStep return steps whose actions succeed, or fail with
 // exit code 1, without starting a process. A test of what a process does
 // builds its step with withCommand or withScript.

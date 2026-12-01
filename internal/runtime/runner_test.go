@@ -885,6 +885,33 @@ func TestRunner(t *testing.T) {
 		node := result.nodeByName(t, "1")
 		require.Equal(t, 2, node.State().RetryCount) // 2 retry
 	})
+	// A step that fails with an error of its own once the run's deadline
+	// passes, as a killed process does, is not retried: the deadline ends
+	// the run.
+	t.Run("RunDeadlineSkipsRetry", func(t *testing.T) {
+		t.Parallel()
+		executorType := "test-fail-after-context-" + t.Name()
+		runtimeexec.RegisterExecutor(executorType, func(context.Context, ir.Step) (runtimeexec.Executor, error) {
+			return failAfterContextExecutor{}, nil
+		}, nil, registry.ExecutorCapabilities{})
+		t.Cleanup(func() { runtimeexec.UnregisterExecutor(executorType) })
+
+		r := setupRunner(t)
+		plan := r.newPlan(t,
+			newStep("1",
+				withExecutorType(executorType),
+				withRetryPolicy(3, 0),
+			),
+		)
+		ctx, cancel := context.WithTimeout(plan.Context, 100*time.Millisecond)
+		defer cancel()
+		plan.Context = ctx
+
+		result := plan.assertRun(t, ir.Failed)
+
+		result.assertNodeStatus(t, "1", ir.NodeAborted)
+		require.Zero(t, result.nodeByName(t, "1").State().RetryCount)
+	})
 	t.Run("RetryPolicyFailMarkSuccess", func(t *testing.T) {
 		t.Parallel()
 		// An exit code outside retryPolicy.exitCodes ends the step without

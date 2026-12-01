@@ -2307,6 +2307,13 @@ func (r *Runner) handleNodeExecutionError(ctx context.Context, plan *Plan, node 
 		node.SetStatus(ir.NodeAborted)
 		r.setLastError(execErr)
 
+	case errors.Is(ctx.Err(), context.DeadlineExceeded):
+		// The run's deadline passed (non-context error case), so the step
+		// is not retried.
+		logger.Info(ctx, "Step deadline exceeded", tag.Error(execErr))
+		node.SetStatus(ir.NodeAborted)
+		r.setLastError(execErr)
+
 	case r.isCanceled():
 		node.SetStatus(ir.NodeAborted)
 

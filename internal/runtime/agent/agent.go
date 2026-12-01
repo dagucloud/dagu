@@ -1530,6 +1530,11 @@ func (a *Agent) Run(ctx context.Context) (runErr error) {
 
 	// Update the persisted terminal status.
 	finishedStatus := a.Status(ctx)
+	// The run's deadline stops the run, which can end before the steps'
+	// context, with a timer of its own for that deadline, sees it pass.
+	if lastErr == nil && finishedStatus.Status == ir.Aborted && errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		lastErr = ctx.Err()
+	}
 
 	if a.artifactFinalizer != nil && a.artifactDir != "" {
 		artifactFinalizeStartedAt := time.Now()
@@ -2329,10 +2334,7 @@ func (a *Agent) watchCancelRequested(ctx context.Context, attempt runstate.Attem
 			// Only signal if the agent hasn't finished yet.
 			// This handles cancellation from the worker via heartbeat CancelledRuns.
 			// If the agent already finished normally, sending an extra SIGTERM is unnecessary.
-			// A passed deadline reaches the steps through their own context,
-			// which ends them and records the deadline as the run's error; a
-			// stop here could end the run before the steps see it.
-			if !a.finished.Load() && !errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			if !a.finished.Load() {
 				// The run's logger stays, so the stop is logged where the run logs.
 				a.stopChildren(context.WithoutCancel(ctx), syscall.SIGTERM, true)
 			}

@@ -1512,9 +1512,9 @@ steps:
 		require.Equal(t, ir.NodeAborted, status.Nodes[0].Status)
 	})
 	// The context's deadline timer can fire before the steps' context, which
-	// carries the same deadline, ends. The run must still end on the
+	// carries the same deadline, ends. The run must still end aborted on the
 	// deadline and report it.
-	t.Run("ContextDeadlineFails", func(t *testing.T) {
+	t.Run("ContextDeadlineAborts", func(t *testing.T) {
 		t.Parallel()
 		th := test.Setup(t)
 		executorType, started := registerContextBoundExecutor(t)
@@ -1537,6 +1537,9 @@ steps:
 		case <-time.After(agentRunCompletionTimeout()):
 			require.FailNow(t, "timed out waiting for the run to end")
 		}
+		status, err := th.DAGRunMgr.GetLatestStatus(th.Context, dag.DAG)
+		require.NoError(t, err)
+		require.Equal(t, ir.Aborted, status.Status)
 	})
 	t.Run("ExitHandler", func(t *testing.T) {
 		t.Parallel()
@@ -2977,6 +2980,47 @@ steps:
 	result, ok := childStatus.Nodes[0].OutputVariables.Load("RESULT")
 	require.True(t, ok)
 	require.Equal(t, "RESULT=child=from-parent", result)
+}
+
+// The parent step's timeout ends its in-process child through the child
+// run's context deadline. The child ends aborted, as it does on a worker.
+func TestAgent_LocalSubDAGRunAbortsOnParentTimeout(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS == "windows" {
+		t.Skip("the child step is a POSIX sleep")
+	}
+
+	const parentRunID = "parent-run-timeout"
+	th := test.Setup(t)
+	th.CreateDAGFile(t, th.Config.Paths.DAGsDir, "child-timeout", []byte(`
+steps:
+  - name: wait
+    run: sleep 30
+`))
+	parent := th.DAG(t, `
+steps:
+  - name: run-child
+    action: dag.run
+    timeout_sec: 1
+    with:
+      dag: child-timeout
+`)
+
+	a := parent.Agent(test.WithDAGRunID(parentRunID))
+	require.Error(t, a.Run(parent.Context))
+
+	status := a.Status(parent.Context)
+	require.Len(t, status.Nodes, 1)
+	require.Len(t, status.Nodes[0].SubRuns, 1)
+	attempt, err := th.DAGRunRepository.FindSubAttempt(
+		th.Context,
+		ir.NewDAGRunRef(parent.Name, parentRunID),
+		status.Nodes[0].SubRuns[0].DAGRunID,
+	)
+	require.NoError(t, err)
+	childStatus, err := attempt.ReadStatus(th.Context)
+	require.NoError(t, err)
+	require.Equal(t, ir.Aborted, childStatus.Status)
 }
 
 func TestAgent_LocalSubDAGRunSetsArtifactDir(t *testing.T) {
