@@ -9,6 +9,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"io/fs"
 	"net"
@@ -1524,14 +1525,19 @@ func testStopsAnUnwatchedProcess(t *testing.T, script string) {
 		_ = staying.Release()
 	})
 
-	// The open fails once the process has started its child.
+	// The open fails once the process has started its child. The context of
+	// the command ends then, as on a stop of the step, so that os/exec reads
+	// the command from its own goroutine while the start fails.
 	forked := filepath.Join(workDir, "forked")
+	cmdCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
 	pidfdOpen = func(int, int) (int, error) {
 		assert.Eventually(t, func() bool { _, err := os.Stat(forked); return err == nil }, 10*time.Second, 10*time.Millisecond)
+		cancel()
 		return -1, unix.EMFILE
 	}
 	t.Cleanup(func() { pidfdOpen = unix.PidfdOpen })
-	unwatched := exec.Command("/bin/sh", "-c", script, "sh", forked) //nolint:gosec
+	unwatched := exec.CommandContext(cmdCtx, "/bin/sh", "-c", script, "sh", forked) //nolint:gosec
 	unwatched.Dir = workDir
 	unwatched.Env = []string{"PATH=/usr/bin:/bin"}
 	unwatched.Stdout = &bytes.Buffer{}
@@ -1546,13 +1552,16 @@ func testStopsAnUnwatchedProcess(t *testing.T, script string) {
 		t.Fatal("the failed start waits for the child that holds its stdout")
 	}
 	require.ErrorIs(t, err, unix.EMFILE)
-	require.NotNil(t, unwatched.ProcessState, "the process was not reaped")
-	assert.False(t, unwatched.ProcessState.Success())
+	// The wait can go on after the start returns, so the test does not read
+	// the state that it sets. A reaped process is gone from /proc.
+	pid := unwatched.Process.Pid
+	assert.Eventually(t, func() bool { return errors.Is(unix.Kill(pid, 0), unix.ESRCH) }, 10*time.Second, 10*time.Millisecond, "the process was not reaped")
 	assert.False(t, isZombie(staying.PID()), "the process that runs was stopped")
 }
 
 // A start that cannot confirm that the processes which the step left are
-// gone, here because the scan of /proc fails, does not start.
+// gone, here because the scan of /proc fails, does not start. The first start
+// of a step has nothing to check, so the second start fails.
 func TestIsolatedStepStartNeedsTheLeftoversGone(t *testing.T) {
 	requireIsolation(t)
 	ctx := context.Background()

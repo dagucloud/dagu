@@ -227,10 +227,20 @@ func StartManagedProcess(ctx context.Context, cmd *exec.Cmd) (*cmdutil.ManagedPr
 	if step.iso != nil {
 		if err := step.iso.started(process.PID()); err != nil {
 			// A process that left the process group can hold the pipes of cmd
-			// until End stops it, and End runs only after this returns.
-			cmd.WaitDelay = time.Second
-			_ = process.Wait()
-			_ = process.Release()
+			// until End stops it, and End runs only after this returns: the wait
+			// goes on alone after one second. cmd.WaitDelay cannot bound it:
+			// os/exec reads that field from its own goroutine once the context
+			// of cmd ends.
+			waited := make(chan struct{})
+			go func() {
+				defer close(waited)
+				_ = process.Wait()
+				_ = process.Release()
+			}()
+			select {
+			case <-waited:
+			case <-time.After(time.Second):
+			}
 			return nil, err
 		}
 	}
