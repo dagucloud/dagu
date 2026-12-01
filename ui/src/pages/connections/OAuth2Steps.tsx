@@ -311,10 +311,16 @@ function RegisterOAuth2App({
     ])
   ) as Record<EndpointKey, EndpointProblem | null>;
   const redirect = signInRedirect(clientType, providers.redirects);
+  // The step lists only apps a connection can use, so the form registers
+  // no app it would then hide.
+  const usable =
+    (endpoints.authorizeUrl.trim() !== '' && !!redirect) ||
+    secret.trim() !== '';
   const ready =
     appName.trim() !== '' &&
     endpoints.tokenUrl.trim() !== '' &&
     clientId.trim() !== '' &&
+    usable &&
     Object.values(problems).every((problem) => problem === null);
 
   const problemText: Record<EndpointProblem, string> = {
@@ -516,6 +522,13 @@ function RegisterOAuth2App({
           </Select>
         </Field>
       )}
+      {!usable && (
+        <p className="text-xs text-muted-foreground">
+          {ts(
+            'An app needs an authorization URL this server can sign in through, or a client secret for client credentials.'
+          )}
+        </p>
+      )}
       <div className="flex gap-2">
         <Button
           size="sm"
@@ -628,6 +641,9 @@ export function OAuth2ConnectionStep({
           autoComplete="off"
           className="h-8"
           aria-invalid={badScopes.length > 0}
+          aria-describedby={
+            badScopes.length > 0 ? 'oauth2-scopes-error' : undefined
+          }
         />
       </Field>
       {scopes.length > 0 && badScopes.length === 0 && (
@@ -656,6 +672,9 @@ export function OAuth2ConnectionStep({
           autoComplete="off"
           className="h-8"
           aria-invalid={badHosts.length > 0}
+          aria-describedby={
+            badHosts.length > 0 ? 'oauth2-bound-hosts-error' : undefined
+          }
         />
       </Field>
       {/* The client credentials grant needs admin, so a manager signs in. */}

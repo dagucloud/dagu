@@ -254,6 +254,8 @@ export const connectionMessages = defineMessages({
     'The token keeps its scopes until the next reconnect asks for the new ones.':
       'The token keeps its scopes until the next reconnect asks for the new ones.',
     'Could not fetch a token.': 'Could not fetch a token.',
+    'An app needs an authorization URL this server can sign in through, or a client secret for client credentials.':
+      'An app needs an authorization URL this server can sign in through, or a client secret for client credentials.',
   },
   'zh-CN': {
     'Accounts that DAGs in this workspace use by name. Dagu keeps and refreshes their tokens.':
@@ -495,6 +497,8 @@ export const connectionMessages = defineMessages({
     'The token keeps its scopes until the next reconnect asks for the new ones.':
       '令牌保持原有权限范围，直到下次重新连接时请求新的权限范围。',
     'Could not fetch a token.': '无法获取令牌。',
+    'An app needs an authorization URL this server can sign in through, or a client secret for client credentials.':
+      '应用需要此服务器可用于登录的授权 URL，或用于客户端凭据的客户端密钥。',
   },
   ja: {
     'Accounts that DAGs in this workspace use by name. Dagu keeps and refreshes their tokens.':
@@ -748,6 +752,8 @@ export const connectionMessages = defineMessages({
     'The token keeps its scopes until the next reconnect asks for the new ones.':
       'トークンのスコープは、次の再接続で新しいスコープを要求するまで変わりません。',
     'Could not fetch a token.': 'トークンを取得できませんでした。',
+    'An app needs an authorization URL this server can sign in through, or a client secret for client credentials.':
+      'アプリには、このサーバーがサインインに使える認可 URL か、クライアント資格情報用のクライアント シークレットが必要です。',
   },
   de: {
     'Accounts that DAGs in this workspace use by name. Dagu keeps and refreshes their tokens.':
@@ -1005,6 +1011,8 @@ export const connectionMessages = defineMessages({
     'The token keeps its scopes until the next reconnect asks for the new ones.':
       'Das Token behält seine Scopes, bis die nächste Neuverbindung die neuen anfordert.',
     'Could not fetch a token.': 'Es konnte kein Token geholt werden.',
+    'An app needs an authorization URL this server can sign in through, or a client secret for client credentials.':
+      'Eine App braucht eine Autorisierungs-URL, über die dieser Server anmelden kann, oder ein Client-Secret für Client-Anmeldedaten.',
   },
   fr: {
     'Accounts that DAGs in this workspace use by name. Dagu keeps and refreshes their tokens.':
@@ -1260,5 +1268,7 @@ export const connectionMessages = defineMessages({
     'The token keeps its scopes until the next reconnect asks for the new ones.':
       'Le jeton garde ses portées jusqu’à la prochaine reconnexion, qui demande les nouvelles.',
     'Could not fetch a token.': 'Impossible de récupérer un jeton.',
+    'An app needs an authorization URL this server can sign in through, or a client secret for client credentials.':
+      'Une application a besoin d’une URL d’autorisation par laquelle ce serveur peut connecter un compte, ou d’un secret client pour les identifiants client.',
   },
 });

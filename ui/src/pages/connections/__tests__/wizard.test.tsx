@@ -568,7 +568,7 @@ describe('OAuth2 wizard', () => {
     await fill(
       user,
       within(dialog).getByLabelText('Token URL'),
-      'http://127.0.0.1:9000/token'
+      'http://[::ffff:127.0.0.1]:9000/token'
     );
     await fill(user, within(dialog).getByLabelText('Client ID'), 'dagu');
     expect(within(dialog).queryByText(/Use HTTPS/)).toBeNull();
@@ -600,7 +600,7 @@ describe('OAuth2 wizard', () => {
       clientType: OAuthClientType.web,
       endpoints: {
         authorizeUrl: 'https://auth.example.com/authorize',
-        tokenUrl: 'http://127.0.0.1:9000/token',
+        tokenUrl: 'http://[::ffff:127.0.0.1]:9000/token',
       },
       pkce: true,
       tokenAuth: OAuthTokenAuth.client_secret_post,
@@ -629,9 +629,21 @@ describe('OAuth2 wizard', () => {
       'https://auth.example.com/token'
     );
     await fill(user, within(dialog).getByLabelText('Client ID'), 'dagu');
-    await user.click(
-      within(dialog).getByRole('button', { name: 'Register app' })
+    // An app with neither a sign-in nor a secret would be hidden once
+    // registered, so the form does not send it.
+    const register = within(dialog).getByRole('button', {
+      name: 'Register app',
+    });
+    expect(register).toBeDisabled();
+    expect(
+      within(dialog).getByText(/An app needs an authorization URL/)
+    ).toBeVisible();
+    await fill(
+      user,
+      within(dialog).getByLabelText('Authorization URL'),
+      'https://auth.example.com/authorize'
     );
+    await user.click(register);
 
     expect(await within(dialog).findByRole('alert')).toHaveTextContent(
       'token URL: it holds credentials'
@@ -681,6 +693,29 @@ describe('OAuth2 wizard', () => {
       scopes: ['read'],
       boundHosts: ['api.example.com'],
     });
+  });
+
+  // Each wizard lists only its own provider's apps, so an app picked in
+  // one does not carry into the other.
+  it('drops a Google app when Custom OAuth2 opens', async () => {
+    const user = userEvent.setup();
+    routes([app({}), oauth2App()]);
+
+    const dialog = await throughAgents(user);
+    await user.click(
+      within(dialog).getByRole('radio', { name: /Google agents/ })
+    );
+    for (let i = 0; i < 3; i++) {
+      await user.click(within(dialog).getByRole('button', { name: 'Back' }));
+    }
+    await user.click(
+      within(dialog).getByRole('button', { name: /Custom OAuth2/ })
+    );
+
+    expect(
+      await within(dialog).findByRole('radio', { name: /Example/ })
+    ).not.toBeChecked();
+    expect(within(dialog).getByRole('button', { name: 'Next' })).toBeDisabled();
   });
 
   // client_credentials needs admin, so a manager neither sees an app that

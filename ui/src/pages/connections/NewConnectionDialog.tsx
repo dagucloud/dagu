@@ -49,7 +49,7 @@ import {
   defaultGrant,
   oauth2DraftReady,
 } from './OAuth2Steps';
-import { splitList } from './oauth2';
+import { fitsOAuth2, splitList } from './oauth2';
 import {
   type ConnectionPageState,
   CopyableValue,
@@ -212,9 +212,15 @@ export function NewConnectionDialog({
     error: appsError,
     mutate: reloadApps,
   } = useQuery('/oauth-apps', whenEnabled(open && oauth2Wizard, QUERY));
-  const oauth2App = oauth2Wizard
-    ? appList?.apps.find((app) => app.id === appId)
-    : undefined;
+  const isAdmin = useIsAdmin();
+  // Only an app the OAuth app step offers can carry the wizard on.
+  const oauth2App =
+    oauth2Wizard && providers
+      ? appList?.apps.find(
+          (app) =>
+            app.id === appId && fitsOAuth2(app, isAdmin, providers.redirects)
+        )
+      : undefined;
   const google = providers?.providers.find(
     (provider) => provider.name === ConnectionProviderName.google
   );
@@ -361,7 +367,17 @@ export function NewConnectionDialog({
               <p className="text-muted-foreground">{ts('Loading...')}</p>
             )
           )}
-          {step === 'gallery' && <Gallery onPick={go} />}
+          {step === 'gallery' && (
+            <Gallery
+              onPick={(start) => {
+                // Each wizard lists its own provider's apps, so an app
+                // picked in one never carries into the other.
+                setAppId(null);
+                setOAuth2(EMPTY_OAUTH2_DRAFT);
+                go(start);
+              }}
+            />
+          )}
           {step === 'services' && google && (
             <ServicesStep
               provider={google}
