@@ -212,7 +212,7 @@ func (c *connectionCLI) addGoogle(ctx context.Context, req googleAddRequest) err
 	}
 	conn, err := c.client.createConnection(ctx, c.workspace, api.CreateConnectionRequest{
 		Name:     req.name,
-		App:      app.Id,
+		App:      &app.Id,
 		Services: req.services,
 	})
 	if err != nil && registered {

@@ -116,7 +116,7 @@ func TestOAuth2ClientCredentials(t *testing.T) {
 	app := f.createOAuth2App(t, &apigen.OAuthAppEndpoints{TokenUrl: new(server.TokenURL())}, testClientSecret)
 	create := func(ctx context.Context, name string, change func(*apigen.CreateConnectionRequest)) (apigen.Connection, error) {
 		body := &apigen.CreateConnectionRequest{
-			Name: name, App: app.Id, Grant: new(apigen.CreateConnectionRequestGrantClientCredentials),
+			Name: name, App: &app.Id, Grant: new(apigen.CreateConnectionRequestGrantClientCredentials),
 			Services: []apigen.ConnectionServiceRequest{}, Scopes: &[]string{"read"}, BoundHosts: &[]string{"api.example.com"},
 		}
 		if change != nil {
@@ -188,7 +188,7 @@ func TestOAuth2ClientCredentials(t *testing.T) {
 	requireStatus(t, http.StatusBadRequest, err)
 
 	refused := f.createOAuth2App(t, &apigen.OAuthAppEndpoints{TokenUrl: new(server.TokenURL())}, "wrong-secret")
-	pending, err := create(admin, "refused", func(b *apigen.CreateConnectionRequest) { b.App = refused.Id })
+	pending, err := create(admin, "refused", func(b *apigen.CreateConnectionRequest) { b.App = &refused.Id })
 	require.NoError(t, err)
 	assert.Equal(t, apigen.ConnectionStatusPending, pending.Status)
 	assert.Contains(t, valueOf(pending.StatusReason), "invalid_client")
@@ -198,7 +198,7 @@ func TestOAuth2ClientCredentials(t *testing.T) {
 	// A connection of another grant reconnects through /authorization, and
 	// its refused fetch writes no audit entry.
 	signIn := f.createOAuth2App(t, endpoints(server.URL), testClientSecret)
-	_, err = create(admin, "user", func(b *apigen.CreateConnectionRequest) { b.App, b.Grant = signIn.Id, nil })
+	_, err = create(admin, "user", func(b *apigen.CreateConnectionRequest) { b.App, b.Grant = &signIn.Id, nil })
 	require.NoError(t, err)
 	fetches := len(auditActionsOf(f.audit, "connection_token_fetch"))
 	wrong, err := f.api.FetchConnectionToken(admin, apigen.FetchConnectionTokenRequestObject{Name: "user", Params: apigen.FetchConnectionTokenParams{Workspace: new("ops")}})

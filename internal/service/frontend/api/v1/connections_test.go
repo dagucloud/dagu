@@ -28,6 +28,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/connection/connect"
 	"github.com/dagucloud/dagu/v2/internal/connection/connect/generic"
 	"github.com/dagucloud/dagu/v2/internal/connection/connect/google"
+	"github.com/dagucloud/dagu/v2/internal/connection/connect/mcpauth"
 	"github.com/dagucloud/dagu/v2/internal/connection/toolcatalog"
 	persisfile "github.com/dagucloud/dagu/v2/internal/persis/file"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
@@ -122,7 +123,7 @@ func TestConnectionsRoles(t *testing.T) {
 		resp, err := f.api.CreateConnection(ctx, apigen.CreateConnectionRequestObject{
 			Params: apigen.CreateConnectionParams{Workspace: &ws},
 			Body: &apigen.CreateConnectionRequest{
-				Name: name, App: app.Id, AllowTokenExport: &export,
+				Name: name, App: &app.Id, AllowTokenExport: &export,
 				Services: []apigen.ConnectionServiceRequest{{Name: "gmail", Access: apigen.ConnectionAccessRead}},
 			},
 		})
@@ -431,7 +432,7 @@ func TestCreateConnectionValidation(t *testing.T) {
 		resp, err := f.api.CreateConnection(admin, apigen.CreateConnectionRequestObject{
 			Params: apigen.CreateConnectionParams{Workspace: ws},
 			Body: &apigen.CreateConnectionRequest{
-				Name: "work", App: app.Id, BoundHosts: &hosts,
+				Name: "work", App: &app.Id, BoundHosts: &hosts,
 				Services: []apigen.ConnectionServiceRequest{{Name: service, Access: apigen.ConnectionAccessRead}},
 			},
 		})
@@ -497,6 +498,7 @@ func newConnectionsFixture(t *testing.T, opts ...apiv1.APIOption) *connectionsFi
 		Providers: map[connection.Provider]connect.Provider{
 			connection.ProviderGoogle: f.provider,
 			connection.ProviderOAuth2: generic.New(),
+			connection.ProviderMCP:    mcpauth.New(),
 		},
 		OnRevoke: func(ctx context.Context, r connect.Revocation) { f.api.AuditRevocation(ctx, r) },
 	})
@@ -527,7 +529,7 @@ func (f *connectionsFixture) createConnection(t *testing.T, ctx context.Context,
 	resp, err := f.api.CreateConnection(ctx, apigen.CreateConnectionRequestObject{
 		Params: apigen.CreateConnectionParams{Workspace: &ws},
 		Body: &apigen.CreateConnectionRequest{
-			Name: name, App: app,
+			Name: name, App: &app,
 			Services: []apigen.ConnectionServiceRequest{{Name: "gmail", Access: apigen.ConnectionAccessRead}},
 		},
 	})

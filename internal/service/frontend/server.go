@@ -159,6 +159,7 @@ type Server struct {
 	builtinOIDCCfg       *auth.BuiltinOIDCConfig
 	trustedProxyCfg      *auth.TrustedProxyLoginConfig
 	connectEngine        *connect.Engine
+	publicURL            func() string // The configured or tunnel URL, or empty
 	authService          *authservice.Service
 	auditService         *audit.Service
 	auditStore           io.Closer
@@ -831,6 +832,7 @@ func NewServer(setup ServerConfig, opts ...ServerOption) (*Server, error) {
 		}
 		return ""
 	}
+	srv.publicURL = resolvePublicURL
 	if srv.notificationService != nil {
 		srv.notificationService.SetPublicURLResolver(resolvePublicURL)
 	}
@@ -1583,8 +1585,9 @@ func (srv *Server) setupTrustedProxyRoute(r *chi.Mux, basePath string) {
 	)
 }
 
-// setupOAuthCallbackRoute serves the public callback of connect sessions,
-// which needs no Dagu login.
+// setupOAuthCallbackRoute serves the public callback of connect sessions
+// and the Client ID Metadata Document that authorization servers fetch,
+// which need no Dagu login.
 func (srv *Server) setupOAuthCallbackRoute(r *chi.Mux, basePath string) {
 	if srv.connectEngine == nil {
 		return
@@ -1593,6 +1596,9 @@ func (srv *Server) setupOAuthCallbackRoute(r *chi.Mux, basePath string) {
 		srv.apiV1.ConnectionsChanged()
 		srv.wakeConnectionAttention()
 	}))
+	if srv.publicURL != nil {
+		r.Get(pathutil.BuildPublicEndpointPath(basePath, connect.ClientMetadataPath), clientMetadataHandler(srv.publicURL))
+	}
 }
 
 func (srv *Server) setupOIDCRoutes(r *chi.Mux, basePath string) {

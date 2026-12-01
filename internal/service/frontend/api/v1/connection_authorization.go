@@ -325,7 +325,7 @@ func connectError(err error) error {
 	case errors.Is(err, connect.ErrSessionEnded), errors.Is(err, connect.ErrAwaitingConsent),
 		errors.Is(err, connect.ErrCallbackRefused), errors.Is(err, broker.ErrReconnectRequired):
 		status = http.StatusConflict
-	case errors.Is(err, broker.ErrRefreshFailed), errors.Is(err, connect.ErrFetchFailed):
+	case errors.Is(err, broker.ErrRefreshFailed), errors.Is(err, connect.ErrFetchFailed), errors.Is(err, connect.ErrDiscoveryFailed):
 		status, code = http.StatusBadGateway, api.ErrorCodeBadGateway
 	default:
 		return err
