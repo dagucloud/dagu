@@ -9,10 +9,10 @@ import (
 	"strings"
 )
 
-// ErrWorkerRun refuses a run of a project other than the default one that a
-// scheduler unit would send to a worker: the scheduler does not put its
-// project on the dispatch task yet.
-var ErrWorkerRun = errors.New("cannot run DAGs on workers; only the default project's runs are dispatched")
+// ErrWorkerRun refuses a scheduled or queued run of a project other than the
+// default one that would go to a worker: the scheduler units do not send
+// other projects' runs to workers yet.
+var ErrWorkerRun = errors.New("cannot send scheduled or queued runs to workers yet")
 
 // RefuseOtherProject returns an error wrapping err for the project called
 // name, unless name is empty, as while projects are off, or names the
