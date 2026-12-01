@@ -8,12 +8,14 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
 	"net/url"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -429,6 +431,38 @@ func TestCallbackChecksIssuer(t *testing.T) {
 	}
 }
 
+// The issuer check fails closed: when the app cannot be read as a
+// response arrives, the session fails and its code never reaches the token
+// endpoint, even when a later read would succeed.
+func TestIssuerCheckFailsClosed(t *testing.T) {
+	t.Parallel()
+	as := oauth2test.New(t, oauth2test.Options{ClientID: clientID, ExpiresIn: 3600})
+	f := newFixture(t, New())
+	ctx := t.Context()
+	app, err := f.store.CreateApp(ctx, &connection.App{
+		Name: "tracker", Provider: connection.ProviderMCP, Kind: connection.AppKindDCR, ClientID: clientID,
+		ClientType: connection.ClientTypeDesktop,
+		Endpoints:  &connection.Endpoints{Authorize: as.AuthorizeURL(), Token: as.TokenURL(), Issuer: as.URL},
+	})
+	require.NoError(t, err)
+	conn, err := f.store.Create(ctx, &connection.Connection{
+		Workspace: "ops", Name: "tracker", Provider: connection.ProviderMCP, App: app.ID,
+		Grant: connection.GrantAuthorizationCode, Resource: "https://mcp.example.com/mcp",
+	})
+	require.NoError(t, err)
+	auth, err := f.engine.Start(ctx, conn, connect.StartOptions{User: starter, Redirect: connect.RedirectOptions{Mode: connect.RedirectPaste}})
+	require.NoError(t, err)
+	landed, err := url.Parse(as.Consent(t, auth.URL))
+	require.NoError(t, err)
+
+	f.apps.failNext.Store(true)
+	_, err = f.engine.Complete(ctx, conn, connect.CallbackParams{
+		State: landed.Query().Get("state"), Code: landed.Query().Get("code"), Iss: "https://other.example.com",
+	})
+	require.ErrorIs(t, err, connect.ErrConsentFailed)
+	assert.Empty(t, as.Requests())
+}
+
 // An authorization server that refuses a cimd client is told to be unable
 // to fetch the Client ID Metadata Document, with the dcr client as the way
 // through.
@@ -500,6 +534,21 @@ type fixture struct {
 	engine *connect.Engine
 	store  connection.Store
 	tokens *broker.Broker
+	// apps is the store as the engine sees it.
+	apps *flakyApps
+}
+
+// flakyApps is a store whose next app read fails once failNext is set.
+type flakyApps struct {
+	connection.Store
+	failNext atomic.Bool
+}
+
+func (s *flakyApps) GetApp(ctx context.Context, id string) (*connection.App, error) {
+	if s.failNext.CompareAndSwap(true, false) {
+		return nil, errors.New("app record unreadable")
+	}
+	return s.Store.GetApp(ctx, id)
 }
 
 func newFixture(t *testing.T, p *Provider) *fixture {
@@ -511,15 +560,16 @@ func newFixture(t *testing.T, p *Provider) *fixture {
 	require.NoError(t, err)
 	tokens, err := broker.New(broker.Config{Store: store, Locks: stores.ConnectionLocks()})
 	require.NoError(t, err)
+	apps := &flakyApps{Store: store}
 	engine, err := connect.New(connect.Config{
-		Store:     store,
+		Store:     apps,
 		Locks:     stores.ConnectionLocks(),
 		Providers: map[connection.Provider]connect.Provider{connection.ProviderMCP: p},
 		Encryptor: enc,
 		Tokens:    tokens,
 	})
 	require.NoError(t, err)
-	return &fixture{engine: engine, store: store, tokens: tokens}
+	return &fixture{engine: engine, store: store, tokens: tokens, apps: apps}
 }
 
 // newMCPServer serves the discovery of an MCP server at /mcp over TLS,

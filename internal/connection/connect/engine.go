@@ -382,17 +382,10 @@ func (e *Engine) complete(ctx context.Context, p CallbackParams, want *connectio
 	if err != nil {
 		return false, err
 	}
-	// A response from another authorization server than the app's, as in a
-	// mix-up, fails before its code reaches the app's token endpoint.
-	if _, app, err := e.client(ctx, conn); err == nil {
-		if err := checkIssuer(app, p.Iss); err != nil {
-			return false, e.fail(ctx, conn, st.SessionID, claim, err.Error())
-		}
-	}
 	if p.Error != "" {
 		return false, e.fail(ctx, conn, st.SessionID, claim, e.consentFailure(ctx, conn, st.RedirectURI, p.Error, p.ErrorDescription))
 	}
-	tokens, checks, err := e.consent(callCtx, conn, st, p.Code)
+	tokens, checks, err := e.consent(callCtx, conn, st, p.Code, p.Iss)
 	if err != nil {
 		return false, e.fail(ctx, conn, st.SessionID, claim, err.Error())
 	}
@@ -597,11 +590,18 @@ type consentChecks struct {
 	duplicates []string
 }
 
-// consent exchanges code and checks the result. Its error is shown to
-// people, so it carries no secret.
-func (e *Engine) consent(ctx context.Context, conn *connection.Connection, st authState, code string) (consentTokens, consentChecks, error) {
+// consent exchanges code, which the authorization server iss issued, and
+// checks the result. A response from another authorization server than
+// the app's, as in a mix-up, fails before its code reaches the token
+// endpoint; the check and the exchange read one app record, and a failed
+// read fails the consent. Its error is shown to people, so it carries no
+// secret.
+func (e *Engine) consent(ctx context.Context, conn *connection.Connection, st authState, code, iss string) (consentTokens, consentChecks, error) {
 	provider, app, err := e.client(ctx, conn)
 	if err != nil {
+		return consentTokens{}, consentChecks{}, err
+	}
+	if err := checkIssuer(app, iss); err != nil {
 		return consentTokens{}, consentChecks{}, err
 	}
 	cfg, err := oauthConfig(provider, app, conn, st.RedirectURI)
