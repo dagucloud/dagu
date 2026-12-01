@@ -3077,6 +3077,7 @@ func (a *Agent) requestStop(ctx context.Context, sig os.Signal, allowOverride bo
 					runner.Stop(ctx, plan, forceIntent, nil, false)
 					return
 				case <-resendTicker.C:
+					logger.Debug(ctx, "Sending the stop to the steps again")
 					runner.Stop(ctx, plan, intent, nil, false)
 				}
 			}

@@ -14,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"sync"
 	"syscall"
 	"testing"
@@ -1933,17 +1934,20 @@ func TestStopResendKeepsCleanup(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("the step traps a POSIX signal")
 	}
-	th := test.Setup(t)
+	th := test.Setup(t, test.WithCaptureLoggingOutput())
 	dir := t.TempDir()
 	ready := filepath.Join(dir, "ready")
+	release := filepath.Join(dir, "release")
 	cleaned := filepath.Join(dir, "cleaned")
+	t.Cleanup(func() { _ = os.WriteFile(release, nil, 0o600) })
 	dag := th.DAG(t, fmt.Sprintf(`max_clean_up_time_sec: 20
 steps:
   - id: probe
     run: |
       cleanup() {
         trap - TERM INT
-        sleep 1 && printf done > %s
+        while [ ! -f %s ]; do sleep 0.05; done
+        printf done > %s
         exit 0
       }
       trap cleanup TERM INT
@@ -1951,15 +1955,21 @@ steps:
       while :; do sleep 0.05; done
     with:
       shell: /bin/sh
-`, test.PosixQuote(cleaned), test.PosixQuote(ready)))
+`, test.PosixQuote(release), test.PosixQuote(cleaned), test.PosixQuote(ready)))
 	dagAgent := dag.Agent()
-	// The cleanup spans about twenty resends.
 	agent.SetStopResendForTest(dagAgent.Agent, 50*time.Millisecond)
 	done := make(chan error, 1)
 	go func() { done <- dagAgent.Run(th.Context) }()
 	waitForTestFile(t, ready, agentRunStartTimeout())
 
-	dagAgent.Signal(th.Context, syscall.SIGTERM)
+	// Signal returns once the steps stop, which the cleanup holds off.
+	go dagAgent.Signal(th.Context, syscall.SIGTERM)
+	// The cleanup holds until the stop has been sent again twice, which the
+	// default interval would take ten seconds for.
+	require.Eventually(t, func() bool {
+		return strings.Count(th.LoggingOutput.String(), "Sending the stop to the steps again") >= 2
+	}, 5*time.Second, 10*time.Millisecond, "the stop was not sent again")
+	require.NoError(t, os.WriteFile(release, nil, 0o600))
 	select {
 	case err := <-done:
 		require.NoError(t, err)
