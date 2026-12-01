@@ -281,8 +281,8 @@ A worker has neither.
 
 - A new app has `status: ok`.
 - Only the broker sets `invalid`, as [Refresh Results](#refresh-results)
-  states. Only an admin's change to `client_id`, `client_secret`, or
-  `token_auth` sets it back to `ok`.
+  states. Only an admin's change to `client_id`, `client_secret`,
+  `token_auth`, or the token URL sets it back to `ok`.
 - An app that a connection uses cannot be deleted.
 - A `dcr` app belongs to the one connection that registered it. It is
   created and deleted with that connection, and no other connection may use
@@ -307,7 +307,9 @@ A worker has neither.
 | `holder` | `local`. `cloud` is reserved and refused |
 
 - A metadata change by a person never changes token state, except a
-  change of `subject`, as [Status Transitions](#status-transitions) states.
+  change of `subject`, as [Status Transitions](#status-transitions) states,
+  and a change of a `client_credentials` connection's scopes, as
+  [Providers](#providers) states.
   A token refresh never changes metadata.
 
 #### Token State
@@ -322,7 +324,7 @@ A worker has neither.
 | `account_id` | The provider's immutable account ID: Google's `sub`, or Microsoft's tenant and object IDs |
 | `status` | `pending`, `connected`, or `needs_reconnect`. See [Status Transitions](#status-transitions) |
 | `status_reason` | The provider's error code and text, without secrets |
-| `generation` | Starts at 0. Increases by 1 on each confirm, on an import, and on each successful token fetch without a session: at a create, a reconnect, or a change of `subject` |
+| `generation` | Starts at 0. Increases by 1 on each confirm, on an import, and on each successful token fetch without a session: at a create, a reconnect, or a change of `subject`. Also on the discard that a change of a `client_credentials` connection's scopes makes, even when the fetch that follows fails |
 | `session` | The session in progress, if any. See [Sessions](#sessions) |
 | `confirmed_session` | The ID of the last confirmed session, so that its handle reads `connected` after the confirm clears the session |
 | `refreshed_at` | Time of the last successful refresh |
@@ -476,7 +478,7 @@ A worker has neither.
 | --- | --- | --- |
 | `google` | `authorization_code`, `service_account` | A service account uses domain-wide delegation and needs no agent flag |
 | `microsoft` | `authorization_code`, `device_code`, `client_credentials` | `tenant` on the app. Refresh tokens rotate. Each access token serves one resource |
-| `oauth2` | `authorization_code`, `client_credentials` | Endpoints, scopes, and `bound_hosts` are required. PKCE is on unless the app's `pkce` turns it off. Each scope is a scope token of RFC 6749, section 3.3. No endpoint URL holds a credential, in its userinfo or its query. A changed scope of a `client_credentials` connection discards its stored access token, increases `generation`, and fetches one for the new scopes, under the connection's lock; every fetch of that grant reads the stored scopes under the lock, so no token of the old scopes stays stored. A refused refresh token sets `needs_reconnect`; a refused `client_credentials` grant is a failure that may pass |
+| `oauth2` | `authorization_code`, `client_credentials` | Endpoints, scopes, and `bound_hosts` are required. PKCE is on unless the app's `pkce` turns it off. Each scope is a scope token of RFC 6749, section 3.3. No endpoint URL holds a credential, in its userinfo or its query. A changed scope of a `client_credentials` connection discards its stored access token and granted scopes, increases `generation`, and fetches one for the new scopes, under the connection's lock; every fetch of that grant reads the stored scopes under the lock, so no token of the old scopes stays stored. A refused refresh token sets `needs_reconnect`; a refused `client_credentials` grant is a failure that may pass |
 | `mcp` | `authorization_code` | Discovery and client registration as [Any MCP Server](#any-mcp-server) states |
 
 ### Service Presets
@@ -952,7 +954,7 @@ Token(connection, resource, minTTL) -> (access token, expiresIn)
 | --- | --- |
 | Success | The access token is saved, with its expiry. A rotated refresh token replaces the old one. `refreshed_at` is set |
 | `invalid_grant` | Dagu reads the token state once more. When the refresh token or `generation` changed, it retries once with the new state. Otherwise the connection becomes `needs_reconnect` |
-| `invalid_client` or `unauthorized_client` | When the app's client ID, secret, and `token_auth` are the ones the refresh used, the app becomes `invalid`, and every connection of the app fails at once until an admin changes one of them. When an admin changed them during the refresh, the app keeps its status and the refresh is retried once with the current app |
+| `invalid_client` or `unauthorized_client` | When the app's client ID, secret, `token_auth`, and token URL are the ones the refresh used, the app becomes `invalid`, and every connection of the app fails at once until an admin changes one of them. When an admin changed them during the refresh, the app keeps its status and the refresh is retried once with the current app |
 | HTTP 5xx, a network error, or `temporarily_unavailable` | Transient. The status stays. The error is recorded for the refreshed resource. Processes waiting on this refresh for the same resource fail with it. Waiters for another resource start again, as [One Refresh per Host](#one-refresh-per-host) states. The step's retry policy applies |
 | Service account key unknown, disabled, or deleted | As for `invalid_client`, with the key in place of the secret |
 | Service account clock error | Transient. Reported on the connection. The status stays |
@@ -1297,9 +1299,9 @@ dagu connection add google NAME --service-account KEY --subject ADDRESS
 dagu connection add google NAME --app APP --subject ADDRESS
 dagu connection add microsoft NAME --services mail,calendar [--device-code]
 dagu connection add mcp NAME --url URL
-dagu connection add oauth2 NAME --authorize-url URL --token-url URL \
-    --client-id ID [--client-secret-stdin] --scopes a,b --bound-host HOST \
-    [--grant client_credentials] [--app APP] [--no-pkce] [--token-auth basic|post]
+dagu connection add oauth2 NAME --scopes a,b --bound-host HOST [--grant client_credentials] \
+    [--app APP | --token-url URL [--authorize-url URL] --client-id ID \
+    [--client-secret-stdin] [--no-pkce] [--token-auth basic|post]]
 dagu connection import NAME --provider P --client-file FILE --refresh-token-stdin
 dagu connection list
 dagu connection show NAME

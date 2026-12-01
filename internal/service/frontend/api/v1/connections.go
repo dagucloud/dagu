@@ -197,7 +197,8 @@ func (a *API) GetConnection(ctx context.Context, request api.GetConnectionReques
 
 // UpdateConnection changes a connection's metadata. It leaves the tokens
 // as they are, except that new scopes of a client_credentials connection
-// replace its token with one fetched for them.
+// replace its token with one fetched for them. A failed fetch leaves no
+// token and does not fail the update.
 func (a *API) UpdateConnection(ctx context.Context, request api.UpdateConnectionRequestObject) (api.UpdateConnectionResponseObject, error) {
 	conn, err := a.getConnection(ctx, request.Name, request.Params.Workspace, auth.Role.CanManageAudit)
 	if err != nil {
