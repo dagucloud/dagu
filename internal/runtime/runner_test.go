@@ -103,6 +103,57 @@ func registerStoppedStatusExecutor(t *testing.T) (string, <-chan *stoppedStatusE
 	return executorType, execCh
 }
 
+// closingExecutor runs until finish is closed and returns success. Closing
+// it signals closing and waits for release, which holds the step between the
+// return of its command and the end of its attempt.
+type closingExecutor struct {
+	running chan struct{}
+	finish  chan struct{}
+	closing chan struct{}
+	release chan struct{}
+}
+
+func (*closingExecutor) SetStdout(io.Writer) {}
+
+func (*closingExecutor) SetStderr(io.Writer) {}
+
+func (*closingExecutor) Kill(os.Signal) error { return nil }
+
+func (e *closingExecutor) Run(context.Context) error {
+	close(e.running)
+	<-e.finish
+	return nil
+}
+
+func (e *closingExecutor) Close() error {
+	close(e.closing)
+	<-e.release
+	return nil
+}
+
+func registerClosingExecutor(t *testing.T) (string, *closingExecutor) {
+	t.Helper()
+
+	executorType := "test-closing-" + uuid.Must(uuid.NewV7()).String()
+	exec := &closingExecutor{
+		running: make(chan struct{}),
+		finish:  make(chan struct{}),
+		closing: make(chan struct{}),
+		release: make(chan struct{}),
+	}
+	runtimeexec.RegisterExecutor(
+		executorType,
+		func(context.Context, ir.Step) (runtimeexec.Executor, error) { return exec, nil },
+		nil,
+		registry.ExecutorCapabilities{},
+	)
+	t.Cleanup(func() {
+		runtimeexec.UnregisterExecutor(executorType)
+	})
+
+	return executorType, exec
+}
+
 // reportedStatusExecutor finishes at once and reports its own node status,
 // as executors such as dag.run do.
 type reportedStatusExecutor struct {
@@ -3527,6 +3578,29 @@ func TestRunner_RepeatStopDuringCheck(t *testing.T) {
 			require.Equal(t, 1, result.nodeByName(t, "1").State().DoneCount)
 		})
 	}
+}
+
+// A graceful stop lets the running attempt of a repeating step end with its
+// own outcome. A forced stop that comes after the attempt's command returned,
+// as one at the end of the cleanup time does, has nothing left to stop and
+// keeps that outcome.
+func TestRunner_RepeatForcedStopAfterCommand(t *testing.T) {
+	t.Parallel()
+
+	executorType, exec := registerClosingExecutor(t)
+	r := setupRunner(t)
+	plan := r.newPlan(t, newStep("1", withExecutorType(executorType), withRepeatPolicy(true, 0)))
+	go func() {
+		<-exec.running
+		r.runner.Signal(r.Context, plan.Plan, os.Interrupt, nil, false)
+		close(exec.finish)
+		<-exec.closing
+		r.runner.Stop(r.Context, plan.Plan, cmdutil.ForceTermination(), nil, false)
+		close(exec.release)
+	}()
+
+	result := plan.assertRun(t, ir.Succeeded)
+	result.assertNodeStatus(t, "1", ir.NodeSucceeded)
 }
 
 // TestRunner_SkipWaits gives each skipped wait an hour, so a run that ends
