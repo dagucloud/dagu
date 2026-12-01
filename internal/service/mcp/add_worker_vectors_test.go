@@ -65,6 +65,11 @@ func vectorCases() []vectorCase {
 	byLabels := func(name, labels string) vectorCase {
 		return vectorCase{Name: name, Input: vectorInput{Address: address, Labels: labels, Version: version, InviteID: vectorInviteID}}
 	}
+	reusableLabels := func(name, labels string) vectorCase {
+		c := byLabels(name, labels)
+		c.Input.Reusable = true
+		return c
+	}
 	byVersion := func(v string) vectorCase {
 		return vectorCase{Name: "version " + v, Input: vectorInput{Address: address, Reusable: true, Version: v, InviteID: vectorInviteID}}
 	}
@@ -102,6 +107,22 @@ func vectorCases() []vectorCase {
 		byAddress("underscore name and NodePort", "worker_1.example:30055"),
 		byAddress("padded with spaces", "  192.168.1.20:50055 "),
 		byAddress("padded with a tab and a line break", "\t192.168.1.20:50055\n"),
+		byAddress("line break inside the port", "worker.example:50\n055"),
+		byAddress("single-label coordinator", "coordinator:50055"),
+		byAddress("underscore in a single label", "dagu_coordinator:50055"),
+		byAddress("path in the host", "host/path:50055"),
+		byAddress("user in the host", "user@host:50055"),
+		byAddress("query in the host", "host?x:50055"),
+		byAddress("fragment in the host", "host#x:50055"),
+		byAddress("space in the host", "host name:50055"),
+		byAddress("trailing dot", "host.:50055"),
+		byAddress("bracketed IPv4", "[192.168.1.20]:50055"),
+		byAddress("label starting with a hyphen", "-host.example:50055"),
+		byAddress("label ending with a hyphen", "host-.example:50055"),
+		byAddress("64-character label", strings.Repeat("a", 64)+".example:50055"),
+		byAddress("63-character label", strings.Repeat("a", 63)+".example:50055"),
+		byAddress("254-character name", strings.Repeat("a.", 126)+"bc:50055"),
+		byAddress("253-character name", strings.Repeat("a.", 126)+"b:50055"),
 		byLabels("empty label", " "),
 		byLabels("same key twice", "gpu=a,gpu=b"),
 		byLabels("same key in two cases", "GPU=true,gpu=false"),
@@ -121,10 +142,15 @@ func vectorCases() []vectorCase {
 		byLabels("spaces around =", "gpu = true,team=data/eng"),
 		byLabels("line break inside a value", "zone=a\nb"),
 		byLabels("line break after a label", "gpu=true\n,zone=a"),
+		reusableLabels("line break after =", "gpu=\ntrue"),
+		reusableLabels("line break before =", "gpu\n=true,zone=a"),
+		reusableLabels("CRLF after =", "gpu=\r\ntrue"),
 		byLabels("no-break space before =", "gpu =true"),
 		{Name: "IPv6 with a label, reusable", Input: vectorInput{Address: "[2001:db8::1]:50055", Labels: "team=data-eng", Reusable: true, Version: version, InviteID: vectorInviteID}},
 		{Name: "no-break space label, reusable", Input: vectorInput{Address: address, Labels: "gpu =true", Reusable: true, Version: version, InviteID: vectorInviteID}},
 		{Name: "invite ID with capitals and marks, reusable", Input: vectorInput{Address: address, Reusable: true, Version: version, InviteID: "INV_7C-2a.9F31Zq"}},
+		// Longer than a Kubernetes name allows, with hyphens at both ends.
+		{Name: "invite ID longer than a name allows, reusable", Input: vectorInput{Address: address, Reusable: true, Version: version, InviteID: "--Long-ID-" + strings.Repeat("x", 35) + "-yyyy--"}},
 	}
 	for _, v := range []string{
 		"2.28.0", "v2.28.0", "v2.28.0-", "v2.28.0-rc.1", "dev", "0.0.0", "v0.0.0", "v2.27.0-12-gabc",

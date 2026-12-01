@@ -77,6 +77,10 @@ func (s *workerAccessStub) ListInvites(context.Context) ([]*coordinatorv1.Invite
 
 func (s *workerAccessStub) DeleteInvite(context.Context, string) error { return nil }
 
+func (s *workerAccessStub) RemoveWorker(context.Context, *coordinatorv1.RemoveWorkerRequest) (*coordinatorv1.RemoveWorkerResponse, error) {
+	return &coordinatorv1.RemoveWorkerResponse{}, nil
+}
+
 // memoryAuditStore keeps the audit entries in memory.
 type memoryAuditStore struct{ entries []*audit.Entry }
 
@@ -677,13 +681,14 @@ func TestWorkerContainerCommands(t *testing.T) {
 func TestKubernetesManifestNamesPerInvite(t *testing.T) {
 	t.Parallel()
 
-	first := workerCommands("192.168.1.20:50055", nil, "3f2a9c1e-7b4d-4e8a-9c0f-1a2b3c4d5e6f", testWorkerInvite, "ghcr.io/dagucloud/dagu:2.28.0", true)["kubernetes"]
+	const id = "3f2a9c1e-7b4d-4e8a-9c0f-1a2b3c4d5e6f"
+	first := workerCommands("192.168.1.20:50055", nil, id, testWorkerInvite, "ghcr.io/dagucloud/dagu:2.28.0", true)["kubernetes"]
 	second := workerCommands("192.168.1.20:50055", nil, "8d0b6e42-1c3a-4f5e-8a7b-9c0d1e2f3a4b", testWorkerInvite, "ghcr.io/dagucloud/dagu:2.28.0", true)["kubernetes"]
 
-	for _, name := range []string{"name: dagu-worker-3f2a9c1e\n", "name: dagu-worker-invite-3f2a9c1e\n", "app: dagu-worker-3f2a9c1e\n"} {
+	for _, name := range []string{"name: dagu-worker-" + id + "\n", "name: dagu-worker-invite-" + id + "\n", "app: dagu-worker-" + id + "\n"} {
 		require.Contains(t, first, name)
 		require.NotContains(t, second, name)
 	}
-	require.Equal(t, 2, strings.Count(first, "name: dagu-worker-invite-3f2a9c1e\n"), "the Secret and its reference")
-	require.Equal(t, 2, strings.Count(first, "app: dagu-worker-3f2a9c1e\n"), "the selector and the pod label")
+	require.Equal(t, 2, strings.Count(first, "name: dagu-worker-invite-"+id+"\n"), "the Secret and its reference")
+	require.Equal(t, 2, strings.Count(first, "app: dagu-worker-"+id+"\n"), "the selector and the pod label")
 }

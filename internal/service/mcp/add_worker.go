@@ -47,9 +47,12 @@ const (
 	// maxExpiresIn is the longest expiresIn the invite API accepts: its whole
 	// seconds, rounded up, fit the coordinator's expiry.
 	maxExpiresIn = time.Duration(math.MaxInt64/int64(time.Second)) * time.Second
-	// manifestSuffixLength is how much of an invite ID names its manifest's
-	// objects: the first group of a UUID.
-	manifestSuffixLength = 8
+	// manifestSecretPrefix starts the name of a manifest's Secret, the
+	// longer of its two names.
+	manifestSecretPrefix = "dagu-worker-invite-"
+	// maxManifestSuffix is the longest invite ID part of a manifest's names,
+	// so that each fits a Kubernetes name's 63 characters. A UUID fits whole.
+	maxManifestSuffix = 63 - len(manifestSecretPrefix)
 	// maxImageTag is the longest tag an image registry accepts.
 	maxImageTag = 128
 	// publishedVersionPattern matches a version, without its leading v, of
@@ -90,9 +93,8 @@ var (
 	devBuild         = regexp.MustCompile(devBuildPattern)
 	// containerID matches a short or full container ID used as a host name.
 	containerID = regexp.MustCompile(`^[0-9a-f]{12}([0-9a-f]{52})?$`)
-	// dnsName matches one DNS name, so a list, a zone, or shell syntax is
-	// not taken for a host.
-	dnsName = regexp.MustCompile(`^([A-Za-z0-9_]([A-Za-z0-9_-]{0,61}[A-Za-z0-9])?\.)*[A-Za-z0-9_]([A-Za-z0-9_-]{0,61}[A-Za-z0-9])?\.?$`)
+	// portNumber matches a port written without a sign or leading zero.
+	portNumber = regexp.MustCompile(`^[1-9][0-9]*$`)
 )
 
 // addWorkerInput holds the fields of the add_worker action. The worker
@@ -186,14 +188,20 @@ func workerLabelsProblem(labels []string) *executeToolError {
 	return nil
 }
 
-// commandLabels returns labels as the commands carry them, without the
-// space and line breaks around each one, which the worker drops anyway.
+// commandLabels returns labels as the commands carry them: key or
+// key=value, without the space and line breaks around the key and the
+// value, which the worker drops anyway.
 func commandLabels(labels []string) []string {
-	trimmed := make([]string, 0, len(labels))
+	canonical := make([]string, 0, len(labels))
 	for _, label := range labels {
-		trimmed = append(trimmed, strings.TrimSpace(label))
+		key, value, hasValue := strings.Cut(strings.TrimSpace(label), "=")
+		key = strings.TrimSpace(key)
+		if hasValue {
+			key += "=" + strings.TrimSpace(value)
+		}
+		canonical = append(canonical, key)
 	}
-	return trimmed
+	return canonical
 }
 
 // holdsInvite reports whether s holds text shaped like an invite.
@@ -208,8 +216,11 @@ func dialAddressProblem(addr string) string {
 	if err != nil || host == "" {
 		return "must be host:port, such as 192.168.1.20:50055"
 	}
-	if n, err := strconv.Atoi(port); err != nil || n < 1 || n > 65535 {
-		return "must have a port from 1 to 65535"
+	if n, err := strconv.Atoi(port); err != nil || n > 65535 || !portNumber.MatchString(port) {
+		return "must have a port from 1 to 65535, without a sign or leading zero"
+	}
+	if !coordinator.ValidInviteAddress(addr) {
+		return "must name one host: an IP address without a zone, or a DNS name"
 	}
 	if ip := net.ParseIP(host); ip != nil {
 		switch {
@@ -225,9 +236,7 @@ func dialAddressProblem(addr string) string {
 		return ""
 	}
 	switch {
-	case !dnsName.MatchString(host):
-		return "must name one host: an IP address without a zone, or a DNS name"
-	case strings.EqualFold(strings.TrimSuffix(host, "."), "localhost"):
+	case strings.EqualFold(host, "localhost"):
 		return "must not be localhost, which reaches only the worker's own machine"
 	case containerID.MatchString(host):
 		return "must not be a container ID; give the address of the machine that runs the container"
@@ -491,20 +500,21 @@ func workerCommands(address string, labels []string, inviteID, invite, image str
 	return commands
 }
 
-// manifestSuffix returns the part of inviteID that names its manifest's
-// objects: its first 8 lowercase letters and digits, which a Kubernetes
-// name and label value may hold.
+// manifestSuffix returns inviteID as its manifest's objects name it, so two
+// invites never share them: in lowercase, with only the letters, digits,
+// and hyphens a Kubernetes name and label value may hold, no hyphen at
+// either end, and at most maxManifestSuffix characters.
 func manifestSuffix(inviteID string) string {
-	var b strings.Builder
-	for _, r := range strings.ToLower(inviteID) {
-		if b.Len() == manifestSuffixLength {
-			break
+	suffix := strings.Trim(strings.Map(func(r rune) rune {
+		if r >= 'a' && r <= 'z' || r >= '0' && r <= '9' || r == '-' {
+			return r
 		}
-		if r >= 'a' && r <= 'z' || r >= '0' && r <= '9' {
-			b.WriteRune(r)
-		}
+		return -1
+	}, strings.ToLower(inviteID)), "-")
+	if len(suffix) > maxManifestSuffix {
+		suffix = strings.TrimRight(suffix[:maxManifestSuffix], "-")
 	}
-	return b.String()
+	return suffix
 }
 
 // shellCommand joins args into a POSIX shell command, quoting each argument
@@ -528,7 +538,7 @@ func shellCommand(args ...string) string {
 // so a new pod enrolls again with the reusable invite.
 func kubernetesManifest(args []string, inviteID, invite, image string) string {
 	name := "dagu-worker-" + manifestSuffix(inviteID)
-	secret := "dagu-worker-invite-" + manifestSuffix(inviteID)
+	secret := manifestSecretPrefix + manifestSuffix(inviteID)
 	quoted := make([]string, 0, len(args))
 	for _, arg := range args {
 		// $$ keeps a $ from expanding a variable reference such as
