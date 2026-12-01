@@ -47,12 +47,12 @@ const (
 	// maxExpiresIn is the longest expiresIn the invite API accepts: its whole
 	// seconds, rounded up, fit the coordinator's expiry.
 	maxExpiresIn = time.Duration(math.MaxInt64/int64(time.Second)) * time.Second
-	// manifestSecretPrefix starts the name of a manifest's Secret, the
-	// longer of its two names.
-	manifestSecretPrefix = "dagu-worker-invite-"
+	// manifestInviteName starts the name of the manifest's object that holds
+	// the invite, the longer of its two names.
+	manifestInviteName = "dagu-worker-invite-"
 	// maxManifestSuffix is the longest invite ID part of a manifest's names,
 	// so that each fits a Kubernetes name's 63 characters. A UUID fits whole.
-	maxManifestSuffix = 63 - len(manifestSecretPrefix)
+	maxManifestSuffix = 63 - len(manifestInviteName)
 	// maxImageTag is the longest tag an image registry accepts.
 	maxImageTag = 128
 	// publishedVersionPattern matches a version, without its leading v, of
@@ -538,7 +538,7 @@ func shellCommand(args ...string) string {
 // so a new pod enrolls again with the reusable invite.
 func kubernetesManifest(args []string, inviteID, invite, image string) string {
 	name := "dagu-worker-" + manifestSuffix(inviteID)
-	secret := manifestSecretPrefix + manifestSuffix(inviteID)
+	secret := manifestInviteName + manifestSuffix(inviteID)
 	quoted := make([]string, 0, len(args))
 	for _, arg := range args {
 		// $$ keeps a $ from expanding a variable reference such as
