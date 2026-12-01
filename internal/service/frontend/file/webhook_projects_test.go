@@ -21,6 +21,8 @@ import (
 // whose stores the cache has not opened yet reports another error, so a
 // webhook request for it can be retried.
 func TestWebhookProjectsGet(t *testing.T) {
+	t.Parallel()
+
 	ctx := context.Background()
 	root := t.TempDir()
 	cfg := &config.Config{ProjectsEnabled: true}

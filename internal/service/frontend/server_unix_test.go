@@ -37,6 +37,8 @@ func (e shutdownSignalCause) As(target any) bool {
 // Force the cancellation path so a simultaneous signal subscription cannot
 // hide replacement of SIGTERM with the fallback SIGINT.
 func TestShutdownPreservesSignalCause(t *testing.T) {
+	t.Parallel()
+
 	reg := launcher.NewProcessRegistry()
 	ctx, cancel := context.WithCancelCause(signalctx.WithOSSignalsDisabled(launcher.ContextWithProcessRegistry(t.Context(), reg)))
 	defer cancel(nil)
@@ -79,6 +81,8 @@ func TestShutdownPreservesSignalCause(t *testing.T) {
 // The web server reports that it has stopped before it waits for DAG runs to
 // drain, so work that only needs requests to end can start then.
 func TestShutdownReportsStoppedBeforeRunsDrain(t *testing.T) {
+	t.Parallel()
+
 	reg := launcher.NewProcessRegistry()
 	ctx, cancel := context.WithCancelCause(signalctx.WithOSSignalsDisabled(launcher.ContextWithProcessRegistry(t.Context(), reg)))
 	defer cancel(nil)
@@ -119,6 +123,8 @@ func TestShutdownReportsStoppedBeforeRunsDrain(t *testing.T) {
 }
 
 func TestShutdownWithoutSignalKeepsRuns(t *testing.T) {
+	t.Parallel()
+
 	reg := launcher.NewProcessRegistry()
 	ctx, cancel := context.WithCancel(signalctx.WithOSSignalsDisabled(launcher.ContextWithProcessRegistry(t.Context(), reg)))
 	defer cancel()

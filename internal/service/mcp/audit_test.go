@@ -11,6 +11,8 @@ import (
 )
 
 func TestMergeToolOutputAuditDetailsHandlesStructOutput(t *testing.T) {
+	t.Parallel()
+
 	details := map[string]any{}
 	output := struct {
 		DAGRunID string `json:"dagRunId"`
@@ -35,6 +37,8 @@ func TestMergeToolOutputAuditDetailsHandlesStructOutput(t *testing.T) {
 // The store masks a secret only when it is whole, so no field is cut before
 // it: a URI with a secret across byte 256 stays whole.
 func TestResourceAuditDetailsKeepLongURIsWhole(t *testing.T) {
+	t.Parallel()
+
 	uri := "dagu://reference/" + strings.Repeat("a", 230) + "ghp_" + strings.Repeat("b", 49)
 	require.Len(t, uri, 300)
 
@@ -44,6 +48,8 @@ func TestResourceAuditDetailsKeepLongURIsWhole(t *testing.T) {
 }
 
 func TestResourceAuditDetailsIdentifiesStepLog(t *testing.T) {
+	t.Parallel()
+
 	details := resourceAuditDetails("dagu://runs/nightly/run-1/steps/build/logs")
 
 	require.Equal(t, "dag_run_step_log", details["resource_type"])
@@ -51,6 +57,8 @@ func TestResourceAuditDetailsIdentifiesStepLog(t *testing.T) {
 }
 
 func TestResourceAuditDetailsIdentifiesLegacyWikiURI(t *testing.T) {
+	t.Parallel()
+
 	details := resourceAuditDetails("dagu://docs/operations/runbooks%2Frestart")
 
 	require.Equal(t, "document", details["resource_type"])
@@ -58,6 +66,8 @@ func TestResourceAuditDetailsIdentifiesLegacyWikiURI(t *testing.T) {
 }
 
 func TestResourceAuditDetailsPreservesInvalidLegacyWikiURI(t *testing.T) {
+	t.Parallel()
+
 	const uri = "dagu://docs/operations/runbooks/restart"
 	details := resourceAuditDetails(uri)
 
@@ -66,6 +76,8 @@ func TestResourceAuditDetailsPreservesInvalidLegacyWikiURI(t *testing.T) {
 }
 
 func TestDocumentChangeAuditMetadataUsesWorkspaceAndContentSize(t *testing.T) {
+	t.Parallel()
+
 	metadata := changeAuditMetadata(changeInput{
 		Mode:      changeModeApply,
 		Type:      changeTypeUpsertWikiPage,
@@ -81,6 +93,8 @@ func TestDocumentChangeAuditMetadataUsesWorkspaceAndContentSize(t *testing.T) {
 }
 
 func TestDAGChangeAuditMetadata(t *testing.T) {
+	t.Parallel()
+
 	tests := []struct {
 		name    string
 		input   changeInput
