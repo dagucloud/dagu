@@ -135,6 +135,22 @@ func TestMoveHistory(t *testing.T) {
 	assert.Equal(t, []string{"home"}, keys(metadata.CreatedAt))
 }
 
+// TestMoveHistoryLeavesPageNamedAsRoot moves the root Team while the shared
+// store holds page Team itself. That page lies outside the root, so its
+// attachment stays with it, as its revisions do.
+func TestMoveHistoryLeavesPageNamedAsRoot(t *testing.T) {
+	f := newHistoryFixture(t)
+	ctx := context.Background()
+	require.NoError(t, f.shared.Create(ctx, "Team", "x"))
+	_, err := f.shared.PutAttachment(ctx, "Team", "logo.png", strings.NewReader("png"))
+	require.NoError(t, err)
+
+	require.NoError(t, f.shared.MoveHistory(ctx, ignoringCase("Team"), f.own))
+
+	assert.Equal(t, "png", readAttachment(t, f.shared, "Team", "logo.png"))
+	assert.NoDirExists(t, filepath.Join(f.own.baseDir, wikiPageAttachmentsDirName))
+}
+
 func keys(m map[string]string) []string {
 	out := make([]string, 0, len(m))
 	for k := range m {

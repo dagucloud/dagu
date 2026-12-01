@@ -199,8 +199,8 @@ func (s *Store) moveAttachments(ctx context.Context, inRoot func(dir string) boo
 	return nil
 }
 
-// moveAttachmentTree moves each attachment file under src to the same path
-// under dstBase, then removes the directories it emptied.
+// moveAttachmentTree moves each attachment file in a subdirectory of src to
+// the same path under dstBase, then removes the directories it emptied.
 func (s *Store) moveAttachmentTree(ctx context.Context, src, dstBase string, dst *Store) error {
 	var dirs []string
 	err := filepath.WalkDir(src, func(path string, d fs.DirEntry, err error) error {
@@ -217,6 +217,11 @@ func (s *Store) moveAttachmentTree(ctx context.Context, src, dstBase string, dst
 		rel, err := filepath.Rel(src, path)
 		if err != nil {
 			return err
+		}
+		// A file directly under src belongs to the page named as the root,
+		// which lies outside it.
+		if filepath.Dir(rel) == "." {
+			return nil
 		}
 		target, err := dst.safePath(filepath.Join(dstBase, rel), filepath.ToSlash(rel))
 		if err != nil {
