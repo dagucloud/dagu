@@ -104,7 +104,7 @@ wrong and what to do.
 
 | ID | State | Decision |
 | --- | --- | --- |
-| G1 | Open | RFC 029 open question 1: whether v3.0 defaults `coordinator.require_tls` to `true`, whether a TLS file selects TLS without `peer.insecure: false`, and whether the h2c fallback goes. Until G1 closes, every rule of this spec applies to v3.0 as written. |
+| G1 | Closed 2026-12-01 | RFC 029 open question 1: `coordinator.require_tls` stays `false` by default in v3.0. From v3.0, a TLS file selects TLS without `peer.insecure: false`, and no client falls back to h2c when TLS fails on the network path. Before v3.0, a client that sets `peer.ca_cert_file` falls back like other clients. Every rule of this spec applies as written until v3.0 changes those two. |
 
 ## Related Specs
 
