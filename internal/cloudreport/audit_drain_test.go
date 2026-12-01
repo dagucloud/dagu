@@ -123,10 +123,17 @@ func TestAuditDrainWaitsOutAShortHold(t *testing.T) {
 		return http.StatusOK, ""
 	}
 	writeCommands(t, d, 3)
-	s, _ := startSendingShipper(t, d, console)
+	s, clock := startSendingShipper(t, d, console)
 	require.Len(t, console.requests(), 1)
 
-	drainFor(s, 22*time.Second, 25*time.Second)
+	drained := make(chan struct{})
+	go func() {
+		defer close(drained)
+		drainFor(s, 22*time.Second, 25*time.Second)
+	}()
+	require.Equal(t, time.Second, clock.wait())
+	clock.elapse()
+	<-drained
 
 	ids, gaps := sentIDs(console.requests())
 	assert.Len(t, ids, 3)
@@ -199,8 +206,10 @@ func TestAuditDrainReportsWhatIsLeft(t *testing.T) {
 
 // A stopping server over Console's quota keeps its entries, sends no gap
 // against Console's wish, and the entries go after the next start (RFC 021
-// Verification 10). The drain is timed in real time, so the test runs alone.
+// Verification 10). The drain ends without waiting out the hold.
 func TestAuditDrainKeepsEntriesOverQuota(t *testing.T) {
+	t.Parallel()
+
 	d := newAuditDir(t)
 	console := newAuditFakeConsole(t)
 	overQuota := true
@@ -211,13 +220,12 @@ func TestAuditDrainKeepsEntriesOverQuota(t *testing.T) {
 		return http.StatusOK, ""
 	}
 	writeCommands(t, d, 3)
-	s, _ := startSendingShipper(t, d, console)
+	s, clock := startSendingShipper(t, d, console)
 	require.Len(t, console.requests(), 1)
 
-	started := time.Now()
 	drainFor(s, 22*time.Second, 25*time.Second)
 
-	assert.Less(t, time.Since(started), time.Second)
+	assert.Len(t, clock.waits, 0, "the drain waited out the hold")
 	assert.Empty(t, console.requests())
 	overQuota = false
 	startSendingShipper(t, d, console)
