@@ -22,8 +22,9 @@ import (
 const (
 	// maxRepeatCheckOutput bounds what a failed check leaves; a longer one keeps its end.
 	maxRepeatCheckOutput = 64 << 10
-	// maxRepeatCheckRead bounds how much output is read to mask it.
-	maxRepeatCheckRead = 1 << 20
+	// maxRepeatCheckCapture bounds the end of a check's output kept in memory
+	// while it runs, leaving room for masking before the cut.
+	maxRepeatCheckCapture = 1 << 20
 )
 
 // setRepeatCheck records the failed check the next execution follows, or none.
@@ -67,25 +68,17 @@ func (r *Runner) evalUntilCheck(ctx context.Context, shell []string, node *Node,
 		return r.evalRepeatCondition(ctx, shell, node, c)
 	}
 
-	if err := fileutil.MkdirAll(filepath.Dir(path), 0o750); err != nil {
-		logger.Warn(ctx, "Failed to create the repeat check output directory", tag.Error(err))
-		return r.evalRepeatCondition(ctx, shell, node, c)
-	}
-	out, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600) //nolint:gosec
-	if err != nil {
-		logger.Warn(ctx, "Failed to create the repeat check output file", tag.Error(err))
-		return r.evalRepeatCondition(ctx, shell, node, c)
-	}
-	checkErr := r.evalRepeatCondition(withConditionOutput(ctx, out), shell, node, c)
-	_ = out.Close()
-
+	// The output stays in memory until it is masked, so only masked text
+	// reaches the disk.
+	output := executor.NewTailWriter(io.Discard, maxRepeatCheckCapture)
+	checkErr := r.evalRepeatCondition(withConditionOutput(ctx, output), shell, node, c)
 	if !errors.Is(checkErr, ErrConditionNotMet) {
-		_ = os.Remove(path)
+		_ = fileutil.Remove(path)
 		return checkErr
 	}
-	if err := node.saveRepeatCheckOutput(path, checkErr); err != nil {
+	text := repeatCheckOutput([]byte(output.Tail()), checkErr, node.outputs.maskBytes)
+	if err := writeRepeatCheckFile(path, text); err != nil {
 		logger.Warn(ctx, "Failed to save the repeat check output", tag.Error(err))
-		_ = os.Remove(path)
 		return checkErr
 	}
 	// Exactly one of Condition and Eval is set.
@@ -98,23 +91,13 @@ func (r *Runner) evalUntilCheck(ctx context.Context, shell []string, node *Node,
 	return checkErr
 }
 
-// saveRepeatCheckOutput rewrites the file at path with the masked end of what
-// a not-met check wrote there, or with the reason when it wrote nothing.
-func (n *Node) saveRepeatCheckOutput(path string, reason error) error {
-	f, err := os.Open(path) //nolint:gosec
-	if err != nil {
+// writeRepeatCheckFile replaces the file at path with text, readable by the
+// owner only.
+func writeRepeatCheckFile(path string, text []byte) error {
+	if err := fileutil.MkdirAll(filepath.Dir(path), 0o750); err != nil {
 		return err
 	}
-	defer func() { _ = f.Close() }()
-	info, err := f.Stat()
-	if err != nil {
-		return err
-	}
-	data, err := io.ReadAll(io.NewSectionReader(f, max(0, info.Size()-maxRepeatCheckRead), maxRepeatCheckRead))
-	if err != nil {
-		return err
-	}
-	return os.WriteFile(path, repeatCheckOutput(data, reason, n.outputs.maskBytes), 0o600)
+	return os.WriteFile(path, text, 0o600)
 }
 
 // repeatCheckOutput returns the text the next execution reads about a failed

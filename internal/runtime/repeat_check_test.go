@@ -7,6 +7,7 @@ import (
 	"context"
 	"io"
 	"os"
+	goruntime "runtime"
 	"strconv"
 	"sync"
 	"testing"
@@ -115,4 +116,20 @@ func TestRepeatUntilExpectedCheckLeavesReason(t *testing.T) {
 	require.Len(t, runs, 2)
 	require.NotNil(t, runs[1].check)
 	assert.Contains(t, runs[1].output, `expected "integration", got "unit"`)
+}
+
+// A check that leaves a process holding its output still answers from its exit
+// status, and its output reaches the next execution.
+func TestRepeatUntilCheckLeavesProcessRunning(t *testing.T) {
+	if goruntime.GOOS == "windows" {
+		t.Skip("uses a POSIX background job")
+	}
+
+	runs := runRepeatUntil(t, &ir.Condition{Condition: "sleep 3 & exit 0"}, 3)
+	require.Len(t, runs, 1)
+
+	runs = runRepeatUntil(t, &ir.Condition{Condition: "sleep 3 & echo check-failed-output; exit 1"}, 2)
+	require.Len(t, runs, 2)
+	require.NotNil(t, runs[1].check)
+	assert.Contains(t, runs[1].output, "check-failed-output")
 }
