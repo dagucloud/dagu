@@ -109,6 +109,7 @@ type Multiplexer struct {
 	publishOnWake       map[TopicType]bool
 	minIntervals        map[TopicType]time.Duration
 	maxIntervals        map[TopicType]time.Duration
+	settledChecks       map[TopicType]func(payload []byte) bool
 	authorizers         map[TopicType]TopicAuthorizer
 	validators          map[TopicType]TopicValidator
 	maxClients          int
@@ -155,6 +156,7 @@ func NewMultiplexer(cfg StreamConfig, metrics *Metrics) *Multiplexer {
 		publishOnWake:       make(map[TopicType]bool),
 		minIntervals:        make(map[TopicType]time.Duration),
 		maxIntervals:        make(map[TopicType]time.Duration),
+		settledChecks:       make(map[TopicType]func(payload []byte) bool),
 		authorizers:         make(map[TopicType]TopicAuthorizer),
 		validators:          make(map[TopicType]TopicValidator),
 		maxClients:          cfg.MaxClients,
@@ -226,6 +228,19 @@ func (m *Multiplexer) SetMaxInterval(topicType TopicType, interval time.Duration
 		return
 	}
 	m.maxIntervals[topicType] = interval
+}
+
+// SetSettledCheck stops the maximum interval of a topic of this type once the
+// last payload it fetched shows state that only a wake can change, such as a
+// run that ended. The next fetch, after a wake, checks again.
+func (m *Multiplexer) SetSettledCheck(topicType TopicType, settled func(payload []byte) bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if settled == nil {
+		delete(m.settledChecks, topicType)
+		return
+	}
+	m.settledChecks[topicType] = settled
 }
 
 // RegisterAuthorizer registers an optional topic-specific authorizer.
@@ -302,6 +317,35 @@ func (m *Multiplexer) wakeDAGFileTopics(topicType TopicType, fileName string) {
 
 // topicDAGFile returns the DAG file a DAG or DAG history topic names,
 // without the query of a history topic.
+// WakeDAGRun requests an immediate refetch for the active topics of the run
+// runID. A client names the run's DAG by its name or by its file, with or
+// without the YAML extension, so a topic that uses any of those wakes.
+// fileName may be empty when the file is not known.
+func (m *Multiplexer) WakeDAGRun(name, fileName, runID string) {
+	if runID == "" || (name == "" && fileName == "") {
+		return
+	}
+	names := []string{fileutil.TrimYAMLFileExtension(name)}
+	if fileName != "" {
+		names = append(names, fileutil.TrimYAMLFileExtension(fileName))
+	}
+	m.mu.RLock()
+	var topics []*multiplexTopic
+	for _, topic := range m.topics {
+		if topic == nil || topic.topicType != TopicTypeDAGRun {
+			continue
+		}
+		topicName, topicRunID, ok := strings.Cut(topic.identifier, "/")
+		if ok && topicRunID == runID && slices.Contains(names, fileutil.TrimYAMLFileExtension(topicName)) {
+			topics = append(topics, topic)
+		}
+	}
+	m.mu.RUnlock()
+	for _, topic := range topics {
+		topic.requestPoll(nil)
+	}
+}
+
 func topicDAGFile(identifier string) string {
 	fileName, _, _ := strings.Cut(identifier, "?")
 	return fileName
@@ -703,6 +747,7 @@ func (m *Multiplexer) getOrCreateTopicForMutation(parsed ParsedTopic) (*multiple
 	)
 	topic.minInterval = m.minIntervals[parsed.Type]
 	topic.maxInterval = m.maxIntervals[parsed.Type]
+	topic.settledCheck = m.settledChecks[parsed.Type]
 	m.topics[parsed.Key] = topic
 	return topic, true, nil
 }
@@ -1294,6 +1339,11 @@ type multiplexTopic struct {
 	minInterval              time.Duration
 	maxInterval              time.Duration
 	lastPollAt               time.Time
+	// settledCheck reports from a fetched payload that the maximum interval
+	// has nothing left to catch; settled holds its answer for the last
+	// fetch. Only the topic's goroutine reads and writes settled.
+	settledCheck func(payload []byte) bool
+	settled      bool
 }
 
 func newMultiplexTopic(
@@ -1405,7 +1455,7 @@ func (t *multiplexTopic) start() {
 			switch {
 			case t.refreshMode == TopicRefreshModePolling:
 				t.resetTimer(timer, &timerCh, t.pollInterval())
-			case t.maxInterval > 0:
+			case t.maxInterval > 0 && !t.settled:
 				t.resetTimer(timer, &timerCh, t.maxInterval)
 				idle = true
 			default:
@@ -1541,6 +1591,10 @@ func (t *multiplexTopic) poll(forcePublish bool, batch *persis.DAGRunListReadBat
 	var totalSuccessFetchDuration time.Duration
 	var successCount int
 	var firstErr error
+	// The topic settles only when every session fetched a settled payload: a
+	// session whose fetch failed still holds an earlier payload.
+	settled := t.settledCheck != nil
+	defer func() { t.settled = settled && firstErr == nil && successCount > 0 }()
 
 	for _, session := range sessions {
 		start := time.Now()
@@ -1557,6 +1611,9 @@ func (t *multiplexTopic) poll(forcePublish bool, batch *persis.DAGRunListReadBat
 			continue
 		}
 		totalSuccessFetchDuration += fetchDuration
+		if settled && !t.settledCheck(payload) {
+			settled = false
+		}
 		successCount++
 		if t.mux.metrics != nil {
 			t.mux.metrics.RecordFetchDuration(string(t.topicType), fetchDuration)

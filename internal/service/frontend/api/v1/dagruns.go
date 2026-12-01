@@ -6,6 +6,7 @@ package api
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -4966,6 +4967,27 @@ type StepLogResponse struct {
 	LineCount     int    `json:"lineCount"`
 	TotalLines    int    `json:"totalLines"`
 	HasMore       bool   `json:"hasMore"`
+}
+
+// DAGRunDetailsEnded reports whether a payload of the DAG run details for SSE
+// shows a run that ended, so that only a run event, such as one of a retry,
+// can change it.
+func DAGRunDetailsEnded(payload []byte) bool {
+	var details struct {
+		DagRunDetails struct {
+			Status api.Status `json:"status"`
+		} `json:"dagRunDetails"`
+	}
+	if json.Unmarshal(payload, &details) != nil {
+		return false
+	}
+	switch details.DagRunDetails.Status {
+	case api.StatusFailed, api.StatusAborted, api.StatusSuccess, api.StatusPartialSuccess, api.StatusRejected:
+		return true
+	case api.StatusNotStarted, api.StatusRunning, api.StatusQueued, api.StatusWaiting:
+		return false
+	}
+	return false
 }
 
 // GetDAGRunDetailsData returns DAG run details for SSE.

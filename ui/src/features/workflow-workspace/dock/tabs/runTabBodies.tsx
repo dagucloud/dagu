@@ -3,6 +3,7 @@
 
 import {
   useCallback,
+  useEffect,
   useMemo,
   useRef,
   useState,
@@ -215,19 +216,29 @@ function stepHasNoOutput(run: RunTabProps['run'], step: string): boolean {
 function StepOutputsBody({
   details,
   step,
+  status,
   fileName,
 }: {
   details: RunTabProps['details'];
   step: string;
+  status: NodeStatus | undefined;
   fileName: string;
 }) {
   const { ts } = useI18n();
   const readable = !isSubDAGRun(details);
-  const { data, error } = useStepOutputs(
+  const { data, error, mutate } = useStepOutputs(
     details.name,
     readable ? details.dagRunId : null,
     readable ? step : null
   );
+  // A step writes its outputs as it ends, so a read while it ran found none:
+  // they are read again each time its status changes.
+  const readAtStatus = useRef(status);
+  useEffect(() => {
+    if (readAtStatus.current === status) return;
+    readAtStatus.current = status;
+    void mutate();
+  }, [status, mutate]);
   // The outputs that this tab shows go to the cache of the browser.
   useCaptureStepOutputs({
     fileName: readable ? fileName : undefined,
@@ -306,7 +317,12 @@ function OutputsBody({ run, details, step, fileName }: RunTabProps) {
   return (
     <div className={SCROLL}>
       {step ? (
-        <StepOutputsBody details={details} step={step} fileName={fileName} />
+        <StepOutputsBody
+          details={details}
+          step={step}
+          status={run.nodeByStep.get(step)?.status}
+          fileName={fileName}
+        />
       ) : (
         <RunOutputsList details={details} />
       )}
