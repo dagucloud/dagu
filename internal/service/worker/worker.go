@@ -32,6 +32,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/service/healthcheck"
 	"github.com/dagucloud/dagu/v2/internal/service/resource"
 	"github.com/dagucloud/dagu/v2/internal/serviceregistry"
+	"github.com/dagucloud/dagu/v2/internal/spec"
 	coordinatorv1 "github.com/dagucloud/dagu/v2/proto/coordinator/v1"
 )
 
@@ -1080,8 +1081,9 @@ func (w *Worker) sendHeartbeat(ctx context.Context) error {
 		Version: config.Version,
 		// The remote task handler asks the coordinator for connection
 		// tokens, so the worker may run a DAG that declares connections.
-		ConnectionTokens: true,
-		Environment:      coordinator.ProcessEnvironment(),
+		ConnectionTokens:    true,
+		ConnectionConsumers: spec.SupportedConnectionConsumers(),
+		Environment:         coordinator.ProcessEnvironment(),
 	}
 
 	resp, err := w.coordinatorCli.Heartbeat(ctx, req)

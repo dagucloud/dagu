@@ -234,6 +234,21 @@ func (h *Handler) authorizeSecretReference(ctx context.Context, req *coordinator
 // reaches it. The lease must be the worker's and fresh. Each refusal of
 // access carries deniedMessage.
 func (h *Handler) leaseDAG(ctx context.Context, workerID, attemptKey, attemptID, dagName, deniedMessage string) (*ir.DAG, error) {
+	lease, err := h.heldLease(ctx, workerID, attemptKey, attemptID, deniedMessage)
+	if err != nil {
+		return nil, err
+	}
+	attempt, err := h.authorizedAttempt(ctx, lease, deniedMessage)
+	if err != nil {
+		return nil, err
+	}
+	return h.authorizedDAG(ctx, attempt, dagName, deniedMessage)
+}
+
+// heldLease returns the lease of attemptKey when workerID holds it for
+// attemptID, the call may act for it, and it is fresh. Each refusal of
+// access carries deniedMessage.
+func (h *Handler) heldLease(ctx context.Context, workerID, attemptKey, attemptID, deniedMessage string) (*dispatch.DAGRunLease, error) {
 	if workerID == "" {
 		return nil, status.Error(codes.InvalidArgument, "worker_id is required")
 	}
@@ -263,12 +278,7 @@ func (h *Handler) leaseDAG(ctx context.Context, workerID, attemptKey, attemptID,
 	if !lease.IsFresh(time.Now().UTC(), h.staleLeaseThreshold) {
 		return nil, status.Error(codes.PermissionDenied, deniedMessage)
 	}
-
-	attempt, err := h.authorizedAttempt(ctx, lease, deniedMessage)
-	if err != nil {
-		return nil, err
-	}
-	return h.authorizedDAG(ctx, attempt, dagName, deniedMessage)
+	return lease, nil
 }
 
 func (h *Handler) authorizedAttempt(ctx context.Context, lease *dispatch.DAGRunLease, deniedMessage string) (dagrun.Attempt, error) {

@@ -5,6 +5,7 @@ package coordinator
 
 import (
 	"context"
+	"crypto/subtle"
 	"errors"
 	"fmt"
 	"strings"
@@ -14,6 +15,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
 	"github.com/dagucloud/dagu/v2/internal/connection"
 	"github.com/dagucloud/dagu/v2/internal/connection/broker"
+	"github.com/dagucloud/dagu/v2/internal/dispatch"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	secretpkg "github.com/dagucloud/dagu/v2/internal/secret"
 	"github.com/dagucloud/dagu/v2/internal/serviceregistry"
@@ -34,6 +36,10 @@ const (
 	// connection token answer carries.
 	connectionErrorDomain = "dagu.connection"
 )
+
+// legacyConnectionConsumers are the connection consumers that a worker ran
+// before workers reported them.
+var legacyConnectionConsumers = []string{spec.ConnectionConsumerMCP, spec.ConnectionConsumerSecret}
 
 // ConnectionNeedsAttentionReason is the error detail reason of a token
 // answer for a connection that needs reconnecting or whose app is invalid.
@@ -78,9 +84,10 @@ func (cli *clientImpl) ResolveConnectionToken(ctx context.Context, owner service
 	return resp, nil
 }
 
-// ResolveConnectionToken answers a connection that the DAG of an attempt the
-// worker holds declares, resolved in the DAG's workspace. The notification
-// connection, which belongs to no workspace, never resolves.
+// ResolveConnectionToken answers a connection that the DAG of an attempt
+// dispatched to the calling worker declares, resolved in the DAG's
+// workspace. The notification connection, which belongs to no workspace,
+// never resolves.
 func (h *Handler) ResolveConnectionToken(ctx context.Context, req *coordinatorv1.ResolveConnectionTokenRequest) (*coordinatorv1.ResolveConnectionTokenResponse, error) {
 	// Only the coordinator's switch counts for a run on a worker, so the
 	// refusal names the coordinator.
@@ -94,9 +101,9 @@ func (h *Handler) ResolveConnectionToken(ctx context.Context, req *coordinatorv1
 	if req.GetConnection() == "" {
 		return nil, status.Error(codes.InvalidArgument, "connection is required")
 	}
-	dag, err := h.leaseDAG(ctx, req.GetWorkerId(), req.GetAttemptKey(), req.GetAttemptId(), req.GetDagName(), connectionAccessDenied)
+	dag, err := h.connectionDAG(ctx, req)
 	if err != nil {
-		return nil, h.connectionLeaseError(ctx, req, err)
+		return nil, err
 	}
 	ref, ok := declaredConnection(dag, req.GetConnection())
 	if !ok {
@@ -151,40 +158,89 @@ func (h *Handler) connectionAccount(ctx context.Context, conn *connection.Connec
 	return state.Account
 }
 
-// connectionLeaseError returns the error of a request whose lease check
-// failed. A coordinator that cannot check leases fails as Internal, since
-// FailedPrecondition tells the worker that the connection needs
-// reconnecting. A child the run reaches only by a reference is denied with
-// the reason.
-func (h *Handler) connectionLeaseError(ctx context.Context, req *coordinatorv1.ResolveConnectionTokenRequest, err error) error {
-	switch status.Code(err) { //nolint:exhaustive // Only codes that would mislead the worker are rewritten.
-	case codes.FailedPrecondition:
-		return status.Error(codes.Internal, status.Convert(err).Message())
-	case codes.PermissionDenied:
-		if req.GetDagName() == "" {
-			return err
-		}
-		if _, rootErr := h.leaseDAG(ctx, req.GetWorkerId(), req.GetAttemptKey(), req.GetAttemptId(), "", connectionAccessDenied); rootErr != nil {
-			return err
-		}
-		return status.Errorf(codes.PermissionDenied,
+// connectionDAG returns the DAG that req acts for, of an attempt whose lease
+// the calling worker holds and that was dispatched to it. A coordinator
+// that cannot check leases fails as Internal, since FailedPrecondition
+// tells the worker that the connection needs reconnecting. A child the run
+// reaches only by a reference is denied with the reason.
+func (h *Handler) connectionDAG(ctx context.Context, req *coordinatorv1.ResolveConnectionTokenRequest) (*ir.DAG, error) {
+	// Such a call is refused whatever the lease holds, so it is refused
+	// before the lease is read and tells nothing about the attempt.
+	if req.GetClaimToken() == "" && h.callerCertificate(ctx) == nil {
+		return nil, status.Errorf(codes.PermissionDenied,
+			"connection %q: %s: a worker on the peer token must send the attempt's claim token; upgrade the worker", req.GetConnection(), connectionAccessDenied)
+	}
+	lease, err := h.heldLease(ctx, req.GetWorkerId(), req.GetAttemptKey(), req.GetAttemptId(), connectionAccessDenied)
+	if err != nil {
+		return nil, notReconnect(err)
+	}
+	if !h.dispatchedToCaller(ctx, lease, req.GetClaimToken()) {
+		return nil, status.Error(codes.PermissionDenied, connectionAccessDenied)
+	}
+	attempt, err := h.authorizedAttempt(ctx, lease, connectionAccessDenied)
+	if err != nil {
+		return nil, notReconnect(err)
+	}
+	dag, err := h.authorizedDAG(ctx, attempt, req.GetDagName(), connectionAccessDenied)
+	if status.Code(err) == codes.PermissionDenied {
+		return nil, status.Errorf(codes.PermissionDenied,
 			"connection %q: %s: DAG %q is not a child the run names as written, and a child named by a reference cannot use connections on the worker that runs its parent; name the child as written or give it a worker_selector",
 			req.GetConnection(), connectionAccessDenied, req.GetDagName())
+	}
+	if err != nil {
+		return nil, notReconnect(err)
+	}
+	return dag, nil
+}
+
+// notReconnect turns FailedPrecondition, which tells a worker that the
+// connection needs reconnecting, into Internal.
+func notReconnect(err error) error {
+	if status.Code(err) == codes.FailedPrecondition {
+		return status.Error(codes.Internal, status.Convert(err).Message())
 	}
 	return err
 }
 
-// declaresConnections reports whether the definition of task, or one of
-// its local DAGs, declares connections. The load runs no eval, so it has no
-// side effect. A definition that fails to load declares none here;
+// dispatchedToCaller reports whether the call comes from the worker that
+// lease's attempt was dispatched to: one that sends the claim token issued
+// with the attempt, or that carries the worker certificate that accepted
+// it. Every worker on the peer token shares that credential, so such a
+// worker proves the dispatch only by the claim token.
+func (h *Handler) dispatchedToCaller(ctx context.Context, lease *dispatch.DAGRunLease, claimToken string) bool {
+	if lease.ClaimToken != "" && subtle.ConstantTimeCompare([]byte(lease.ClaimToken), []byte(claimToken)) == 1 {
+		return true
+	}
+	cert := h.callerCertificate(ctx)
+	return cert != nil && lease.CertificateID != "" && lease.CertificateID == cert.Subject.CommonName
+}
+
+// workerConnectionConsumers returns the connection consumers a worker runs:
+// those it reports, or, for a worker that reports only that it asks for
+// tokens, those that workers ran before they reported them. Such a worker
+// sends no claim token, so it proves its attempts only with a worker
+// certificate, and on the peer token runs none.
+func (h *Handler) workerConnectionConsumers(ctx context.Context, reported []string, tokens bool) []string {
+	switch {
+	case len(reported) > 0:
+		return reported
+	case tokens && h.callerCertificate(ctx) != nil:
+		return legacyConnectionConsumers
+	}
+	return nil
+}
+
+// taskConnectionConsumers returns the connection consumers that the
+// definition of task and its local DAGs use. The load runs no eval, so it
+// has no side effect. A definition that fails to load uses none here;
 // preparing its attempt reports the failure.
-func declaresConnections(ctx context.Context, task *coordinatorv1.Task) bool {
+func taskConnectionConsumers(ctx context.Context, task *coordinatorv1.Task) []string {
 	// Every field that declares a connection is named connection, so a
 	// definition without the word declares none and is not loaded. A
 	// double-quoted YAML key can spell the word with escapes, which need a
 	// backslash.
 	if !mayDeclareConnections(task.Definition) && !mayDeclareConnections(task.BaseConfig) {
-		return false
+		return nil
 	}
 	loadOpts := []spec.LoadOption{spec.WithName(task.Target), spec.WithoutEval()}
 	if task.BaseConfig != "" {
@@ -192,9 +248,9 @@ func declaresConnections(ctx context.Context, task *coordinatorv1.Task) bool {
 	}
 	dag, err := spec.LoadYAML(ctx, []byte(task.Definition), loadOpts...)
 	if err != nil {
-		return false
+		return nil
 	}
-	return dag.DeclaresConnections()
+	return spec.ConnectionConsumers(dag)
 }
 
 func mayDeclareConnections(yaml string) bool {

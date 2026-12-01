@@ -540,13 +540,14 @@ func (x WorkerRemovalState) Number() protoreflect.EnumNumber {
 
 // Request message for polling a task.
 type PollRequest struct {
-	state                       protoimpl.MessageState `protogen:"opaque.v1"`
-	xxx_hidden_WorkerId         string                 `protobuf:"bytes,1,opt,name=worker_id,json=workerId,proto3"`
-	xxx_hidden_PollerId         string                 `protobuf:"bytes,2,opt,name=poller_id,json=pollerId,proto3"`
-	xxx_hidden_Labels           map[string]string      `protobuf:"bytes,3,rep,name=labels,proto3" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
-	xxx_hidden_ConnectionTokens bool                   `protobuf:"varint,4,opt,name=connection_tokens,json=connectionTokens,proto3"`
-	unknownFields               protoimpl.UnknownFields
-	sizeCache                   protoimpl.SizeCache
+	state                          protoimpl.MessageState `protogen:"opaque.v1"`
+	xxx_hidden_WorkerId            string                 `protobuf:"bytes,1,opt,name=worker_id,json=workerId,proto3"`
+	xxx_hidden_PollerId            string                 `protobuf:"bytes,2,opt,name=poller_id,json=pollerId,proto3"`
+	xxx_hidden_Labels              map[string]string      `protobuf:"bytes,3,rep,name=labels,proto3" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
+	xxx_hidden_ConnectionTokens    bool                   `protobuf:"varint,4,opt,name=connection_tokens,json=connectionTokens,proto3"`
+	xxx_hidden_ConnectionConsumers []string               `protobuf:"bytes,5,rep,name=connection_consumers,json=connectionConsumers,proto3"`
+	unknownFields                  protoimpl.UnknownFields
+	sizeCache                      protoimpl.SizeCache
 }
 
 func (x *PollRequest) Reset() {
@@ -602,6 +603,13 @@ func (x *PollRequest) GetConnectionTokens() bool {
 	return false
 }
 
+func (x *PollRequest) GetConnectionConsumers() []string {
+	if x != nil {
+		return x.xxx_hidden_ConnectionConsumers
+	}
+	return nil
+}
+
 func (x *PollRequest) SetWorkerId(v string) {
 	x.xxx_hidden_WorkerId = v
 }
@@ -618,6 +626,10 @@ func (x *PollRequest) SetConnectionTokens(v bool) {
 	x.xxx_hidden_ConnectionTokens = v
 }
 
+func (x *PollRequest) SetConnectionConsumers(v []string) {
+	x.xxx_hidden_ConnectionConsumers = v
+}
+
 type PollRequest_builder struct {
 	_ [0]func() // Prevents comparability and use of unkeyed literals for the builder.
 
@@ -625,8 +637,13 @@ type PollRequest_builder struct {
 	PollerId string
 	Labels   map[string]string
 	// The worker asks for connection tokens through ResolveConnectionToken,
-	// so it may run a DAG that declares connections.
+	// so it may run a DAG that declares connections. A coordinator that reads
+	// connection_consumers uses this only for a worker that sends none.
 	ConnectionTokens bool
+	// Connection consumers the worker runs, such as "mcp.call",
+	// "http.request", and "secret". The worker claims only a task whose
+	// connection_consumers it all runs.
+	ConnectionConsumers []string
 }
 
 func (b0 PollRequest_builder) Build() *PollRequest {
@@ -637,6 +654,7 @@ func (b0 PollRequest_builder) Build() *PollRequest {
 	x.xxx_hidden_PollerId = b.PollerId
 	x.xxx_hidden_Labels = b.Labels
 	x.xxx_hidden_ConnectionTokens = b.ConnectionTokens
+	x.xxx_hidden_ConnectionConsumers = b.ConnectionConsumers
 	return m0
 }
 
@@ -888,6 +906,7 @@ type Task struct {
 	xxx_hidden_BoundNode                  string                 `protobuf:"bytes,48,opt,name=bound_node,json=boundNode,proto3"`
 	xxx_hidden_NodeStep                   string                 `protobuf:"bytes,49,opt,name=node_step,json=nodeStep,proto3"`
 	xxx_hidden_NeedsConnectionTokens      bool                   `protobuf:"varint,50,opt,name=needs_connection_tokens,json=needsConnectionTokens,proto3"`
+	xxx_hidden_ConnectionConsumers        []string               `protobuf:"bytes,51,rep,name=connection_consumers,json=connectionConsumers,proto3"`
 	XXX_raceDetectHookData                protoimpl.RaceDetectHookData
 	XXX_presence                          [2]uint32
 	unknownFields                         protoimpl.UnknownFields
@@ -1265,6 +1284,13 @@ func (x *Task) GetNeedsConnectionTokens() bool {
 	return false
 }
 
+func (x *Task) GetConnectionConsumers() []string {
+	if x != nil {
+		return x.xxx_hidden_ConnectionConsumers
+	}
+	return nil
+}
+
 func (x *Task) SetOperation(v Operation) {
 	x.xxx_hidden_Operation = v
 }
@@ -1415,7 +1441,7 @@ func (x *Task) SetIncludeDownstream(v bool) {
 
 func (x *Task) SetBaseConfigWorkspace(v string) {
 	x.xxx_hidden_BaseConfigWorkspace = &v
-	protoimpl.X.SetPresent(&(x.XXX_presence[1]), 37, 49)
+	protoimpl.X.SetPresent(&(x.XXX_presence[1]), 37, 50)
 }
 
 func (x *Task) SetBypassPreconditions(v bool) {
@@ -1460,6 +1486,10 @@ func (x *Task) SetNodeStep(v string) {
 
 func (x *Task) SetNeedsConnectionTokens(v bool) {
 	x.xxx_hidden_NeedsConnectionTokens = v
+}
+
+func (x *Task) SetConnectionConsumers(v []string) {
+	x.xxx_hidden_ConnectionConsumers = v
 }
 
 func (x *Task) HasPreviousStatus() bool {
@@ -1573,6 +1603,9 @@ type Task_builder struct {
 	// Set by the coordinator when the definition declares connections, so
 	// only a worker that sets PollRequest.connection_tokens claims the task.
 	NeedsConnectionTokens bool
+	// Connection consumers the definition uses, set by the coordinator, so
+	// only a worker that runs each of them claims the task.
+	ConnectionConsumers []string
 }
 
 func (b0 Task_builder) Build() *Task {
@@ -1617,7 +1650,7 @@ func (b0 Task_builder) Build() *Task {
 	x.xxx_hidden_TargetWorkerId = b.TargetWorkerId
 	x.xxx_hidden_IncludeDownstream = b.IncludeDownstream
 	if b.BaseConfigWorkspace != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[1]), 37, 49)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[1]), 37, 50)
 		x.xxx_hidden_BaseConfigWorkspace = b.BaseConfigWorkspace
 	}
 	x.xxx_hidden_BypassPreconditions = b.BypassPreconditions
@@ -1631,6 +1664,7 @@ func (b0 Task_builder) Build() *Task {
 	x.xxx_hidden_BoundNode = b.BoundNode
 	x.xxx_hidden_NodeStep = b.NodeStep
 	x.xxx_hidden_NeedsConnectionTokens = b.NeedsConnectionTokens
+	x.xxx_hidden_ConnectionConsumers = b.ConnectionConsumers
 	return m0
 }
 
@@ -2206,17 +2240,18 @@ func (b0 H2CCaller_builder) Build() *H2CCaller {
 
 // Request message for heartbeat.
 type HeartbeatRequest struct {
-	state                       protoimpl.MessageState `protogen:"opaque.v1"`
-	xxx_hidden_WorkerId         string                 `protobuf:"bytes,1,opt,name=worker_id,json=workerId,proto3"`
-	xxx_hidden_Labels           map[string]string      `protobuf:"bytes,2,rep,name=labels,proto3" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
-	xxx_hidden_Stats            *WorkerStats           `protobuf:"bytes,3,opt,name=stats,proto3"`
-	xxx_hidden_Host             string                 `protobuf:"bytes,4,opt,name=host,proto3"`
-	xxx_hidden_Machine          *MachineSample         `protobuf:"bytes,5,opt,name=machine,proto3"`
-	xxx_hidden_Version          string                 `protobuf:"bytes,6,opt,name=version,proto3"`
-	xxx_hidden_ConnectionTokens bool                   `protobuf:"varint,7,opt,name=connection_tokens,json=connectionTokens,proto3"`
-	xxx_hidden_Environment      HostEnvironment        `protobuf:"varint,8,opt,name=environment,proto3,enum=coordinator.v1.HostEnvironment"`
-	unknownFields               protoimpl.UnknownFields
-	sizeCache                   protoimpl.SizeCache
+	state                          protoimpl.MessageState `protogen:"opaque.v1"`
+	xxx_hidden_WorkerId            string                 `protobuf:"bytes,1,opt,name=worker_id,json=workerId,proto3"`
+	xxx_hidden_Labels              map[string]string      `protobuf:"bytes,2,rep,name=labels,proto3" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
+	xxx_hidden_Stats               *WorkerStats           `protobuf:"bytes,3,opt,name=stats,proto3"`
+	xxx_hidden_Host                string                 `protobuf:"bytes,4,opt,name=host,proto3"`
+	xxx_hidden_Machine             *MachineSample         `protobuf:"bytes,5,opt,name=machine,proto3"`
+	xxx_hidden_Version             string                 `protobuf:"bytes,6,opt,name=version,proto3"`
+	xxx_hidden_ConnectionTokens    bool                   `protobuf:"varint,7,opt,name=connection_tokens,json=connectionTokens,proto3"`
+	xxx_hidden_Environment         HostEnvironment        `protobuf:"varint,8,opt,name=environment,proto3,enum=coordinator.v1.HostEnvironment"`
+	xxx_hidden_ConnectionConsumers []string               `protobuf:"bytes,9,rep,name=connection_consumers,json=connectionConsumers,proto3"`
+	unknownFields                  protoimpl.UnknownFields
+	sizeCache                      protoimpl.SizeCache
 }
 
 func (x *HeartbeatRequest) Reset() {
@@ -2300,6 +2335,13 @@ func (x *HeartbeatRequest) GetEnvironment() HostEnvironment {
 	return HostEnvironment_HOST_ENVIRONMENT_UNSPECIFIED
 }
 
+func (x *HeartbeatRequest) GetConnectionConsumers() []string {
+	if x != nil {
+		return x.xxx_hidden_ConnectionConsumers
+	}
+	return nil
+}
+
 func (x *HeartbeatRequest) SetWorkerId(v string) {
 	x.xxx_hidden_WorkerId = v
 }
@@ -2332,6 +2374,10 @@ func (x *HeartbeatRequest) SetEnvironment(v HostEnvironment) {
 	x.xxx_hidden_Environment = v
 }
 
+func (x *HeartbeatRequest) SetConnectionConsumers(v []string) {
+	x.xxx_hidden_ConnectionConsumers = v
+}
+
 func (x *HeartbeatRequest) HasStats() bool {
 	if x == nil {
 		return false
@@ -2357,14 +2403,15 @@ func (x *HeartbeatRequest) ClearMachine() {
 type HeartbeatRequest_builder struct {
 	_ [0]func() // Prevents comparability and use of unkeyed literals for the builder.
 
-	WorkerId         string
-	Labels           map[string]string
-	Stats            *WorkerStats
-	Host             string
-	Machine          *MachineSample
-	Version          string
-	ConnectionTokens bool
-	Environment      HostEnvironment
+	WorkerId            string
+	Labels              map[string]string
+	Stats               *WorkerStats
+	Host                string
+	Machine             *MachineSample
+	Version             string
+	ConnectionTokens    bool
+	Environment         HostEnvironment
+	ConnectionConsumers []string
 }
 
 func (b0 HeartbeatRequest_builder) Build() *HeartbeatRequest {
@@ -2379,6 +2426,7 @@ func (b0 HeartbeatRequest_builder) Build() *HeartbeatRequest {
 	x.xxx_hidden_Version = b.Version
 	x.xxx_hidden_ConnectionTokens = b.ConnectionTokens
 	x.xxx_hidden_Environment = b.Environment
+	x.xxx_hidden_ConnectionConsumers = b.ConnectionConsumers
 	return m0
 }
 
@@ -7384,6 +7432,7 @@ type ResolveConnectionTokenRequest struct {
 	xxx_hidden_Resource      string                 `protobuf:"bytes,7,opt,name=resource,proto3"`
 	xxx_hidden_MinTtlSeconds int64                  `protobuf:"varint,8,opt,name=min_ttl_seconds,json=minTtlSeconds,proto3"`
 	xxx_hidden_RejectedToken string                 `protobuf:"bytes,9,opt,name=rejected_token,json=rejectedToken,proto3"`
+	xxx_hidden_ClaimToken    string                 `protobuf:"bytes,10,opt,name=claim_token,json=claimToken,proto3"`
 	unknownFields            protoimpl.UnknownFields
 	sizeCache                protoimpl.SizeCache
 }
@@ -7476,6 +7525,13 @@ func (x *ResolveConnectionTokenRequest) GetRejectedToken() string {
 	return ""
 }
 
+func (x *ResolveConnectionTokenRequest) GetClaimToken() string {
+	if x != nil {
+		return x.xxx_hidden_ClaimToken
+	}
+	return ""
+}
+
 func (x *ResolveConnectionTokenRequest) SetWorkerId(v string) {
 	x.xxx_hidden_WorkerId = v
 }
@@ -7512,6 +7568,10 @@ func (x *ResolveConnectionTokenRequest) SetRejectedToken(v string) {
 	x.xxx_hidden_RejectedToken = v
 }
 
+func (x *ResolveConnectionTokenRequest) SetClaimToken(v string) {
+	x.xxx_hidden_ClaimToken = v
+}
+
 type ResolveConnectionTokenRequest_builder struct {
 	_ [0]func() // Prevents comparability and use of unkeyed literals for the builder.
 
@@ -7528,6 +7588,9 @@ type ResolveConnectionTokenRequest_builder struct {
 	// Token that the resource rejected. The coordinator refreshes only while
 	// it is still the stored token.
 	RejectedToken string
+	// Task.claim_token of the attempt, which only the worker the attempt was
+	// dispatched to received. A worker on the peer token must send it.
+	ClaimToken string
 }
 
 func (b0 ResolveConnectionTokenRequest_builder) Build() *ResolveConnectionTokenRequest {
@@ -7543,6 +7606,7 @@ func (b0 ResolveConnectionTokenRequest_builder) Build() *ResolveConnectionTokenR
 	x.xxx_hidden_Resource = b.Resource
 	x.xxx_hidden_MinTtlSeconds = b.MinTtlSeconds
 	x.xxx_hidden_RejectedToken = b.RejectedToken
+	x.xxx_hidden_ClaimToken = b.ClaimToken
 	return m0
 }
 
@@ -9826,12 +9890,13 @@ var File_proto_coordinator_v1_coordinator_proto protoreflect.FileDescriptor
 
 const file_proto_coordinator_v1_coordinator_proto_rawDesc = "" +
 	"\n" +
-	"&proto/coordinator/v1/coordinator.proto\x12\x0ecoordinator.v1\"\xf0\x01\n" +
+	"&proto/coordinator/v1/coordinator.proto\x12\x0ecoordinator.v1\"\xa3\x02\n" +
 	"\vPollRequest\x12\x1b\n" +
 	"\tworker_id\x18\x01 \x01(\tR\bworkerId\x12\x1b\n" +
 	"\tpoller_id\x18\x02 \x01(\tR\bpollerId\x12?\n" +
 	"\x06labels\x18\x03 \x03(\v2'.coordinator.v1.PollRequest.LabelsEntryR\x06labels\x12+\n" +
-	"\x11connection_tokens\x18\x04 \x01(\bR\x10connectionTokens\x1a9\n" +
+	"\x11connection_tokens\x18\x04 \x01(\bR\x10connectionTokens\x121\n" +
+	"\x14connection_consumers\x18\x05 \x03(\tR\x13connectionConsumers\x1a9\n" +
 	"\vLabelsEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"8\n" +
@@ -9840,7 +9905,7 @@ const file_proto_coordinator_v1_coordinator_proto_rawDesc = "" +
 	"\x0fDispatchRequest\x12(\n" +
 	"\x04task\x18\x01 \x01(\v2\x14.coordinator.v1.TaskR\x04task\x12>\n" +
 	"\x1badmission_reservation_token\x18\x02 \x01(\tR\x19admissionReservationToken\"\x12\n" +
-	"\x10DispatchResponse\"\xf0\x10\n" +
+	"\x10DispatchResponse\"\xa3\x11\n" +
 	"\x04Task\x127\n" +
 	"\toperation\x18\x06 \x01(\x0e2\x19.coordinator.v1.OperationR\toperation\x12)\n" +
 	"\x11root_dag_run_name\x18\x01 \x01(\tR\x0erootDagRunName\x12%\n" +
@@ -9904,7 +9969,8 @@ const file_proto_coordinator_v1_coordinator_proto_rawDesc = "" +
 	"\n" +
 	"bound_node\x180 \x01(\tR\tboundNode\x12\x1b\n" +
 	"\tnode_step\x181 \x01(\tR\bnodeStep\x126\n" +
-	"\x17needs_connection_tokens\x182 \x01(\bR\x15needsConnectionTokens\x1aA\n" +
+	"\x17needs_connection_tokens\x182 \x01(\bR\x15needsConnectionTokens\x121\n" +
+	"\x14connection_consumers\x183 \x03(\tR\x13connectionConsumers\x1aA\n" +
 	"\x13WorkerSelectorEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01B\x18\n" +
@@ -9943,7 +10009,7 @@ const file_proto_coordinator_v1_coordinator_proto_rawDesc = "" +
 	"\x04host\x18\x01 \x01(\tR\x04host\x12\x16\n" +
 	"\x06reason\x18\x02 \x01(\tR\x06reason\x12 \n" +
 	"\flast_call_at\x18\x03 \x01(\x03R\n" +
-	"lastCallAt\"\xba\x03\n" +
+	"lastCallAt\"\xed\x03\n" +
 	"\x10HeartbeatRequest\x12\x1b\n" +
 	"\tworker_id\x18\x01 \x01(\tR\bworkerId\x12D\n" +
 	"\x06labels\x18\x02 \x03(\v2,.coordinator.v1.HeartbeatRequest.LabelsEntryR\x06labels\x121\n" +
@@ -9952,7 +10018,8 @@ const file_proto_coordinator_v1_coordinator_proto_rawDesc = "" +
 	"\amachine\x18\x05 \x01(\v2\x1d.coordinator.v1.MachineSampleR\amachine\x12\x18\n" +
 	"\aversion\x18\x06 \x01(\tR\aversion\x12+\n" +
 	"\x11connection_tokens\x18\a \x01(\bR\x10connectionTokens\x12A\n" +
-	"\venvironment\x18\b \x01(\x0e2\x1f.coordinator.v1.HostEnvironmentR\venvironment\x1a9\n" +
+	"\venvironment\x18\b \x01(\x0e2\x1f.coordinator.v1.HostEnvironmentR\venvironment\x121\n" +
+	"\x14connection_consumers\x18\t \x03(\tR\x13connectionConsumers\x1a9\n" +
 	"\vLabelsEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\x8c\x03\n" +
@@ -10225,7 +10292,7 @@ const file_proto_coordinator_v1_coordinator_proto_rawDesc = "" +
 	"\aentries\x18\x02 \x03(\v2#.coordinator.v1.RuntimeProfileEntryR\aentries\"\xa1\x01\n" +
 	"\x1dResolveRuntimeProfileResponse\x12?\n" +
 	"\bdefaults\x18\x01 \x01(\v2#.coordinator.v1.RuntimeProfileLayerR\bdefaults\x12?\n" +
-	"\bselected\x18\x02 \x01(\v2#.coordinator.v1.RuntimeProfileLayerR\bselected\"\xc1\x02\n" +
+	"\bselected\x18\x02 \x01(\v2#.coordinator.v1.RuntimeProfileLayerR\bselected\"\xe2\x02\n" +
 	"\x1dResolveConnectionTokenRequest\x12\x1b\n" +
 	"\tworker_id\x18\x01 \x01(\tR\bworkerId\x12\x1f\n" +
 	"\vattempt_key\x18\x02 \x01(\tR\n" +
@@ -10240,7 +10307,10 @@ const file_proto_coordinator_v1_coordinator_proto_rawDesc = "" +
 	"check_only\x18\x06 \x01(\bR\tcheckOnly\x12\x1a\n" +
 	"\bresource\x18\a \x01(\tR\bresource\x12&\n" +
 	"\x0fmin_ttl_seconds\x18\b \x01(\x03R\rminTtlSeconds\x12%\n" +
-	"\x0erejected_token\x18\t \x01(\tR\rrejectedToken\"\xae\x01\n" +
+	"\x0erejected_token\x18\t \x01(\tR\rrejectedToken\x12\x1f\n" +
+	"\vclaim_token\x18\n" +
+	" \x01(\tR\n" +
+	"claimToken\"\xae\x01\n" +
 	"\x1eResolveConnectionTokenResponse\x12!\n" +
 	"\faccess_token\x18\x01 \x01(\tR\vaccessToken\x12,\n" +
 	"\x12expires_in_seconds\x18\x02 \x01(\x03R\x10expiresInSeconds\x12;\n" +

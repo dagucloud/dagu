@@ -34,8 +34,9 @@ Implemented so far:
   the embedded engine, and on a run on a worker, including the embedded
   engine's worker, through the check-only request.
 - [Workers](#workers): the coordinator answers token, check-only, and
-  rejected-token requests, and dispatches a DAG that declares connections
-  only to workers that make them.
+  rejected-token requests only from the worker an attempt was dispatched
+  to, and dispatches a DAG that declares connections only to workers that
+  run each connection consumer it uses.
 - [Using a Connection](#using-a-connection),
   [Confirmation Requests](#confirmation-requests), and [Masking](#masking)
   for `mcp.call`, in a local run and on a worker, with its
@@ -1063,7 +1064,11 @@ Token(connection, resource, minTTL) -> (access token, expiresIn)
 - A worker asks its coordinator for a token. The coordinator answers only
   when:
   - the request comes from an attempt the coordinator dispatched to that
-    worker, for that DAG;
+    worker, for that DAG. The worker proves the dispatch with the attempt's
+    claim token, which only the worker the attempt was dispatched to
+    received, or with the worker certificate that accepted the attempt. A
+    worker on the peer token must send the claim token, since every peer
+    holds that token;
   - the run's DAG snapshot declares the connection;
   - the name resolves in the run's project.
 - The notification connection never resolves for a worker.
@@ -1079,10 +1084,18 @@ Token(connection, resource, minTTL) -> (access token, expiresIn)
   admission checks, one token request per connection and resource each time
   its token falls below the `minTTL`, and one request per rejected token.
 - A worker enforces the binding it receives as a local run does.
-- The coordinator dispatches a DAG that declares connections only to a
-  worker that reports, with its polls and heartbeats, that it makes token
-  requests. A run that only older workers match waits or fails, saying the
-  matching workers must be upgraded.
+- A worker reports, with its polls and heartbeats, the connection consumers
+  it runs: `mcp.call`, `http.request`, and `secret`, a `secrets` entry with
+  `provider: connection`. The coordinator dispatches a DAG that declares
+  connections only to a worker that runs every consumer the DAG and its
+  local DAGs use. A run that only other workers match waits or fails,
+  saying the matching workers must be upgraded.
+- A worker that reports only that it makes token requests, as v2.28.0 and
+  v2.28.1 do, sends no claim token. With a worker certificate it runs
+  `mcp.call` and `secret`; on the peer token it runs none.
+- Upgrade workers before their coordinator. A worker under an older
+  coordinator runs as before. A run on a worker on the peer token that is
+  older than its coordinator gets no token from the upgraded coordinator.
 - The coordinator answers a run's DAG and the child DAGs the run names as
   written, in its steps, `foreach` bodies, and handlers. A child DAG file
   whose name holds a reference, such as `dag: mail-${params.team}`, that
@@ -1625,6 +1638,8 @@ Token issuance is not audited. No audit entry holds a secret.
 - A token request from a worker for a connection its DAG does not declare,
   for one of another project, or for the notification connection is
   refused, and the step fails.
+- A token request for an attempt that was not dispatched to the asking
+  worker is refused, even with the attempt's IDs.
 
 ### Admission and Use
 

@@ -28,6 +28,7 @@ import (
 	queuedomain "github.com/dagucloud/dagu/v2/internal/queue"
 	"github.com/dagucloud/dagu/v2/internal/service/coordinator"
 	"github.com/dagucloud/dagu/v2/internal/service/scheduler"
+	"github.com/dagucloud/dagu/v2/internal/spec"
 	coordinatorv1 "github.com/dagucloud/dagu/v2/proto/coordinator/v1"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc/codes"
@@ -398,6 +399,49 @@ func TestQueueProcessorMissingSelectedWorker(t *testing.T) {
 			}
 			f.processor.ProcessQueueItems(f.ctx, f.dag.Name)
 			requireQueuedConditions(t, f.readStatus("waiting-run"), noMatchingWorkerConditions()...)
+			require.Zero(t, dispatcher.callCount.Load())
+		})
+	}
+}
+
+// A run of a DAG whose http.request uses a connection waits while the only
+// matching worker runs mcp.call and secrets alone, and is dispatched to a
+// worker that runs http.request too.
+func TestQueueProcessorWaitsForConnectionConsumerWorker(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name       string
+		consumers  []string
+		dispatched bool
+	}{
+		{name: "Fewer", consumers: []string{spec.ConnectionConsumerMCP, spec.ConnectionConsumerSecret}},
+		{name: "Every", consumers: spec.SupportedConnectionConsumers(), dispatched: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			dispatcher := &queueConditionDispatcher{}
+			heartbeats := store.NewWorkerHeartbeatStore(file.NewCollection(filepath.Join(t.TempDir(), "heartbeats")))
+			f := newQueueConditionFixtureWithDispatcher(t, config.ExecutionModeDistributed, nil, dispatcher,
+				scheduler.WithWorkerHeartbeatStore(heartbeats))
+			f.dag.Steps[0].ExecutorConfig = ir.ExecutorConfig{Type: "http", Config: map[string]any{"connection": "work"}}
+			f.dag.Connections = []ir.ConnectionRef{{Name: "work"}}
+			f.enqueueRun("waiting-run", nil)
+			require.NoError(t, heartbeats.Upsert(f.ctx, dispatch.WorkerHeartbeatRecord{
+				WorkerID: "worker-1", LastHeartbeatAt: time.Now().UTC().UnixMilli(),
+				ConnectionTokens: true, ConnectionConsumers: tt.consumers,
+			}))
+
+			f.processor.ProcessQueueItems(f.ctx, f.dag.Name)
+			if tt.dispatched {
+				require.Equal(t, int32(1), dispatcher.callCount.Load())
+				return
+			}
+			requireQueuedConditions(t, f.readStatus("waiting-run"),
+				expectedQueuedCondition{conditionType: "Runnable", status: "False", reason: "NoMatchingWorker", message: ir.NoConnectionWorkerRunnableMessage},
+				expectedQueuedCondition{conditionType: "WorkerReady", status: "False", reason: "NoMatchingWorker", message: ir.NoConnectionWorkerReadyMessage},
+			)
 			require.Zero(t, dispatcher.callCount.Load())
 		})
 	}

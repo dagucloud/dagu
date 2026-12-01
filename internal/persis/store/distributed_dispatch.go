@@ -106,8 +106,10 @@ type dispatchTaskIndexEntry struct {
 	createdAt time.Time
 	updatedAt time.Time
 
-	// needsConnectionTokens is the task's NeedsConnectionTokens.
+	// needsConnectionTokens and connectionConsumers are the task's
+	// NeedsConnectionTokens and ConnectionConsumers.
 	needsConnectionTokens bool
+	connectionConsumers   []string
 }
 
 type dispatchTaskPayload struct {
@@ -304,7 +306,7 @@ func (idx *dispatchTaskIndex) candidatePendingIDs(claim dispatch.DispatchTaskCla
 		if entry.targetWorkerID != "" && entry.targetWorkerID != claim.WorkerID {
 			continue
 		}
-		if entry.needsConnectionTokens && !claim.ConnectionTokens {
+		if !claimRunsConnections(claim, entry.needsConnectionTokens, entry.connectionConsumers) {
 			continue
 		}
 		if !ir.MatchWorkerSelector(claim.Labels, entry.workerSelector) {
@@ -372,6 +374,7 @@ func dispatchTaskIndexEntryFromRecord(rec *persis.Record, payload dispatchTaskPa
 		entry.boundNode = payload.Task.BoundNode
 		entry.workerSelector = maps.Clone(payload.Task.WorkerSelector)
 		entry.needsConnectionTokens = payload.Task.NeedsConnectionTokens
+		entry.connectionConsumers = payload.Task.ConnectionConsumers
 		if !payload.Task.HoldUntil.IsZero() {
 			entry.holdUntil = payload.Task.HoldUntil.UnixMilli()
 		}
@@ -395,26 +398,42 @@ func taskExpired(task *dispatch.DispatchTask, now time.Time) bool {
 	return task.ExpiredReason != "" || holdExpired(task.HoldUntil, now)
 }
 
-// dispatchNoMatchKey identifies a claim's worker, label set, and whether
-// it takes connection tokens in the no-match cache. Every field is
+// claimRunsConnections reports whether claim's worker runs the connection
+// consumers a task needs. A task that an older coordinator wrote declares
+// connections without naming its consumers, and takes a worker that runs
+// any.
+func claimRunsConnections(claim dispatch.DispatchTaskClaim, declares bool, consumers []string) bool {
+	if declares && len(consumers) == 0 {
+		return len(claim.ConnectionConsumers) > 0
+	}
+	return dispatch.RunsConnectionConsumers(claim.ConnectionConsumers, consumers)
+}
+
+// dispatchNoMatchKey identifies a claim's worker, label set, and the
+// connection consumers it runs in the no-match cache. Every field is
 // length-prefixed so boundaries stay unambiguous regardless of the bytes
-// in the worker ID, keys, and values.
+// in the worker ID, consumers, keys, and values.
 func dispatchNoMatchKey(claim dispatch.DispatchTaskClaim) string {
 	workerID, labels := claim.WorkerID, claim.Labels
 	workerIDLength := strconv.Itoa(len(workerID))
 	keys := make([]string, 0, len(labels))
-	size := len(workerIDLength) + 1 + len(workerID)
+	size := len(workerIDLength) + 1 + len(workerID) + 4
 	for key, value := range labels {
 		keys = append(keys, key)
 		size += len(key) + len(value) + 8
 	}
+	for _, consumer := range claim.ConnectionConsumers {
+		size += len(consumer) + 4
+	}
 	sort.Strings(keys)
 	var b strings.Builder
-	b.Grow(size + 1)
-	if claim.ConnectionTokens {
-		b.WriteByte('t')
-	} else {
-		b.WriteByte('f')
+	b.Grow(size)
+	b.WriteString(strconv.Itoa(len(claim.ConnectionConsumers)))
+	b.WriteByte(':')
+	for _, consumer := range claim.ConnectionConsumers {
+		b.WriteString(strconv.Itoa(len(consumer)))
+		b.WriteByte(':')
+		b.WriteString(consumer)
 	}
 	b.WriteString(workerIDLength)
 	b.WriteByte(':')
@@ -713,7 +732,7 @@ func (s *DispatchTaskStore) claimNextPending(ctx context.Context, claim dispatch
 			s.index.addPending(rec, payload)
 			continue
 		}
-		if payload.Task.NeedsConnectionTokens && !claim.ConnectionTokens {
+		if !claimRunsConnections(claim, payload.Task.NeedsConnectionTokens, payload.Task.ConnectionConsumers) {
 			s.index.addPending(rec, payload)
 			continue
 		}

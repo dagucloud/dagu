@@ -14,6 +14,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
 	"github.com/dagucloud/dagu/v2/internal/service/coordinator"
+	"github.com/dagucloud/dagu/v2/internal/spec"
 	coordinatorv1 "github.com/dagucloud/dagu/v2/proto/coordinator/v1"
 	"github.com/google/uuid"
 	"google.golang.org/grpc/codes"
@@ -213,8 +214,10 @@ func (p *Poller) pollForTask(ctx context.Context, policy backoff.RetryPolicy) (*
 		WorkerId: p.workerID,
 		PollerId: pollerID,
 		Labels:   p.labels,
-		// The remote task handler asks the coordinator for connection tokens.
-		ConnectionTokens: true,
+		// The remote task handler asks the coordinator for connection
+		// tokens, for each consumer the DAG loader recognizes.
+		ConnectionTokens:    true,
+		ConnectionConsumers: spec.SupportedConnectionConsumers(),
 	}
 
 	// Use coordinator client's Poll method which handles retries and failover

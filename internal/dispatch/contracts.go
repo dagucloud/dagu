@@ -96,6 +96,9 @@ type DispatchTask struct {
 	// NeedsConnectionTokens is set when the run's DAG declares connections,
 	// so only a worker that asks for connection tokens may claim the task.
 	NeedsConnectionTokens bool `json:",omitempty"`
+	// ConnectionConsumers are the connection consumers the run's DAG uses,
+	// so only a worker that runs each of them may claim the task.
+	ConnectionConsumers []string `json:",omitempty"`
 
 	ExternalStepRetry   bool
 	IncludeDownstream   bool
