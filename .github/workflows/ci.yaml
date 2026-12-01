@@ -322,13 +322,14 @@ jobs:
     if: needs.changes.outputs.go == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    # Each job restores the Go caches and links every split test binary
+    # again, so the tests run on as few jobs as keep a run under 10 minutes.
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { shard: 1, shards: 3 }
-          - { shard: 2, shards: 3 }
-          - { shard: 3, shards: 3 }
+          - { shard: 1, shards: 2 }
+          - { shard: 2, shards: 2 }
     steps:
       - name: Check out code
         uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
