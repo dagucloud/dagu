@@ -2373,6 +2373,76 @@ func TestHandler_Heartbeat(t *testing.T) {
 		assert.Equal(t, ir.Running, record.Status)
 	})
 
+	// The default project holds a failed run of the same ID, as after a
+	// migration, so only a repair in the lease's project revives the run the
+	// worker still runs.
+	t.Run("RunHeartbeatRepairsStaleLeaseFailureInProject", func(t *testing.T) {
+		t.Parallel()
+
+		defaults, weatherRuns := newMockDAGRunStore(), newMockDAGRunStore()
+		weather := dispatch.ProjectScope{ID: "weather-id"}
+		leaseStore := newTestDAGRunLeaseStore(filepath.Join(t.TempDir(), "distributed"))
+		h := NewHandler(HandlerConfig{
+			DAGRunRepository:    defaults.repository,
+			DAGRunLeaseStore:    leaseStore,
+			StaleLeaseThreshold: time.Minute,
+			Projects:            stubProjects{scope: weather, stores: &ProjectStores{DAGRunRepository: weatherRuns.repository}},
+			Owner:               dispatch.CoordinatorEndpoint{ID: "coord-a", Host: "127.0.0.1", Port: 1234},
+		})
+		ctx := context.Background()
+
+		ref := ir.NewDAGRunRef("test-dag", "run-123")
+		reason := dispatch.DistributedLeaseExpiredReason("worker-1")
+		failed := func(runs *mockDAGRunStore) *mockAttempt {
+			return runs.addAttempt(ref, &ir.DAGRunStatus{
+				Name:       "test-dag",
+				DAGRunID:   "run-123",
+				Root:       ref,
+				AttemptID:  "attempt-1",
+				AttemptKey: "attempt-key-1",
+				Status:     ir.Failed,
+				WorkerID:   "worker-1",
+				FinishedAt: "2026-04-20T00:00:01Z",
+				Error:      reason,
+			})
+		}
+		defaultAttempt, weatherAttempt := failed(defaults), failed(weatherRuns)
+
+		fresh := time.Now().Add(-time.Second).UTC()
+		require.NoError(t, leaseStore.Upsert(ctx, dispatch.DAGRunLease{
+			AttemptKey:      "attempt-key-1",
+			DAGRun:          ref,
+			Root:            ref,
+			AttemptID:       "attempt-1",
+			QueueName:       "test-dag",
+			WorkerID:        "worker-1",
+			Owner:           dispatch.CoordinatorEndpoint{ID: "coord-a", Host: "127.0.0.1", Port: 1234},
+			ClaimedAt:       fresh.UnixMilli(),
+			LastHeartbeatAt: fresh.UnixMilli(),
+			Project:         weather,
+		}))
+
+		resp, err := h.RunHeartbeat(ctx, &coordinatorv1.RunHeartbeatRequest{
+			WorkerId:           "worker-1",
+			OwnerCoordinatorId: "coord-a",
+			RunningTasks: []*coordinatorv1.RunningTask{{
+				AttemptKey: "attempt-key-1", DagRunId: "run-123", DagName: "test-dag",
+				Project: convert.ProjectScopeToProto(weather),
+			}},
+		})
+		require.NoError(t, err)
+		require.Empty(t, resp.CancelledRuns)
+
+		status, err := weatherAttempt.ReadStatus(ctx)
+		require.NoError(t, err)
+		assert.Equal(t, ir.Running, status.Status)
+		assert.Empty(t, status.Error)
+		status, err = defaultAttempt.ReadStatus(ctx)
+		require.NoError(t, err)
+		assert.Equal(t, ir.Failed, status.Status)
+		assert.Equal(t, reason, status.Error)
+	})
+
 	// The zombie detector fails a run whose lease expired, then deletes the
 	// lease. A heartbeat from the stalled worker can land in between.
 	t.Run("RunHeartbeatKeepsFailureOfExpiredLease", func(t *testing.T) {
