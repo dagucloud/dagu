@@ -206,15 +206,6 @@ func managesProjects(commandName string) bool {
 	return commandName == projectCommandName || strings.HasPrefix(commandName, projectCommandName+" ")
 }
 
-// projectName returns the addressed project's name while projects are on,
-// and "" while they are off.
-func (c *Context) projectName() string {
-	if !c.Config.ProjectsEnabled {
-		return ""
-	}
-	return c.project.Name
-}
-
 // checkLibraryEnqueue refuses to queue a run of a library DAG: no
 // scheduler reads a project's library queues, so the run would never start.
 func (c *Context) checkLibraryEnqueue() error {
