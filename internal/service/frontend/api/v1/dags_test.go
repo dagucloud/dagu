@@ -3423,3 +3423,17 @@ func dagDefinitionUpdateConflict(t *testing.T, server test.Server) {
 		ExpectStatus(http.StatusOK).Send(t).Unmarshal(t, &got)
 	assert.Equal(t, spec, got.Spec)
 }
+
+// A run whose attempt exists before its first status is written reads as
+// not found yet, as a run whose status cannot be read does, instead of as a
+// server error. Clients poll a run they just started through this window.
+func TestDAGRunDetailsBeforeFirstStatus(t *testing.T) {
+	t.Parallel()
+	server := test.SetupServer(t)
+	dag := createActivityDAG(t, server, "first_status")
+	_, err := server.DAGRunRepository.CreateAttempt(server.Context, dag, time.Now(), "starting", persis.DAGRunCreateAttemptOptions{})
+	require.NoError(t, err)
+
+	server.Client().Get("/api/v1/dags/first_status/dag-runs/starting").
+		ExpectStatus(http.StatusNotFound).Send(t)
+}
