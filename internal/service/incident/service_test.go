@@ -695,22 +695,24 @@ type monitorEventStore struct {
 	startOnce sync.Once
 }
 
-// receive returns the next value of ch. It fails the test, naming what it
-// waited for, when the test binary's deadline comes first, so deferred
-// cleanup still runs.
+// receive returns the next value of ch. A stall fails the test, naming what
+// it waited for, after 30 seconds, or sooner to stay inside the test
+// deadline, so the report and deferred cleanup still run. The limit only
+// bounds a stall: the value normally arrives at once.
 func receive[T any](t *testing.T, ch <-chan T, what string) T {
 	t.Helper()
-	ctx := t.Context()
+	limit := 30 * time.Second
 	if deadline, ok := t.Deadline(); ok {
-		var cancel context.CancelFunc
-		// The margin leaves time for cleanup and the failure report.
-		ctx, cancel = context.WithDeadline(ctx, deadline.Add(-10*time.Second))
-		defer cancel()
+		if remaining := time.Until(deadline) - 15*time.Second; remaining > 0 && remaining < limit {
+			limit = remaining
+		}
 	}
+	timer := time.NewTimer(limit)
+	defer timer.Stop()
 	select {
 	case v := <-ch:
 		return v
-	case <-ctx.Done():
+	case <-timer.C:
 		t.Fatalf("timed out waiting for %s", what)
 		var zero T
 		return zero
