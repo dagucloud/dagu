@@ -114,9 +114,7 @@ func (e *Engine) MCPClient(ctx context.Context, resource string, opts MCPClientO
 	if err != nil {
 		return nil, err
 	}
-	switch opts.Client {
-	case "", connection.AppKindCIMD, connection.AppKindDCR:
-	default:
+	if opts.Client != "" && opts.Client != connection.AppKindCIMD && opts.Client != connection.AppKindDCR {
 		return nil, fmt.Errorf("%w: client %q must be %s or %s", connection.ErrInvalid, opts.Client, connection.AppKindCIMD, connection.AppKindDCR)
 	}
 	if opts.App != "" {
