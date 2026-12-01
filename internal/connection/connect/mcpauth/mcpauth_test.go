@@ -134,6 +134,28 @@ func TestClientGuards(t *testing.T) {
 	assert.ErrorContains(t, get(false, "/"), "internal address")
 	require.NoError(t, get(true, "/"))
 	assert.ErrorContains(t, get(true, "/redirect"), "not HTTPS")
+
+	// Once a request went through a proxy, a direct request to the proxy's
+	// address, which would skip the guard, is refused.
+	p.base.Proxy = func(req *http.Request) (*url.URL, error) {
+		if req.URL.Hostname() == "example.com" {
+			return url.Parse("http://" + srv.Listener.Addr().String())
+		}
+		return nil, nil
+	}
+	client := p.client(reach{}, true)
+	for _, target := range []string{"https://example.com/", srv.URL + "/"} {
+		req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, target, nil)
+		require.NoError(t, err)
+		resp, err := client.Do(req)
+		if err == nil {
+			_ = resp.Body.Close()
+		}
+		require.Error(t, err, target)
+		if target == srv.URL+"/" {
+			assert.ErrorContains(t, err, "direct request to the proxy")
+		}
+	}
 }
 
 // A host is internal only when every address of it is, so the DNS of a

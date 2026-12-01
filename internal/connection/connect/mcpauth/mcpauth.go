@@ -407,10 +407,20 @@ func (p *Provider) client(r reach, follow bool) *http.Client {
 				return nil, nil
 			}
 			proxy, err := pick(req)
-			if proxy != nil {
+			switch {
+			case err != nil:
+				return nil, err
+			case proxy != nil:
 				proxies.Store(proxyAddr(proxy), true)
+				return proxy, nil
 			}
-			return proxy, err
+			// A dial to a proxy's address skips the guard, so a request
+			// that would go there directly, as a redirect to a service on
+			// the proxy's port could, is refused.
+			if _, ok := proxies.Load(proxyAddr(req.URL)); ok {
+				return nil, errors.New("refused a direct request to the proxy's address")
+			}
+			return nil, nil
 		}
 	}
 	plain := &net.Dialer{Timeout: requestTimeout}
@@ -467,16 +477,17 @@ func refuseInternal(_, address string, _ syscall.RawConn) error {
 	return nil
 }
 
-// proxyPorts are the ports of proxy URLs that name none.
+// proxyPorts are the ports of proxy and server URLs that name none.
 var proxyPorts = map[string]string{"http": "80", "https": "443", "socks5": "1080", "socks5h": "1080"}
 
-// proxyAddr returns the host:port that a transport dials to reach proxy.
-func proxyAddr(proxy *url.URL) string {
-	port := proxy.Port()
+// proxyAddr returns the host:port that a transport dials to reach u, a
+// proxy or a server.
+func proxyAddr(u *url.URL) string {
+	port := u.Port()
 	if port == "" {
-		port = proxyPorts[proxy.Scheme]
+		port = proxyPorts[u.Scheme]
 	}
-	return net.JoinHostPort(proxy.Hostname(), port)
+	return net.JoinHostPort(u.Hostname(), port)
 }
 
 // normalHost returns host in lower case without one trailing dot.
