@@ -30,7 +30,8 @@ const (
 
 // confirmationWays names how a person lets an action through that the
 // server asks to confirm (Spec 107 §Confirmation Requests).
-const confirmationWays = "To let the action through, ask the Workspace admin to change the confirmation rules, " +
+const confirmationWays = "To let the action through, approve it once with 'dagu connection call' and save the approval " +
+	"where the provider's form offers that, ask the Workspace admin to change the confirmation rules, " +
 	"or call the provider's API with http.request and a token from a secret with provider: connection"
 
 // stepConnection returns the connection that an mcp.call step names, or "".
@@ -60,7 +61,10 @@ type connectionCall struct {
 func (c *caller) connect(ctx context.Context, base http.RoundTripper) (*connectionCall, *callError) {
 	name := c.cfg.Connection
 	cc := &connectionCall{name: name}
-	conns := runtime.GetDAGContext(ctx).Connections
+	conns := c.conns
+	if conns == nil {
+		conns = runtime.GetDAGContext(ctx).Connections
+	}
 	if conns == nil {
 		return cc, authError(name, errors.New("connections are not available to this run"))
 	}
@@ -125,12 +129,27 @@ func (cc *connectionCall) seen() []string {
 	return cc.tokens
 }
 
-func (cc *connectionCall) elicited(req *sdk.ElicitRequest) {
+// decline declines a confirmation request, recording the first one.
+func (cc *connectionCall) decline(_ context.Context, req *sdk.ElicitRequest) (*sdk.ElicitResult, error) {
 	cc.mu.Lock()
 	defer cc.mu.Unlock()
 	if !cc.asked {
 		cc.asked = true
 		cc.confirmation = req.Params.Message
+	}
+	return &sdk.ElicitResult{Action: "decline"}, nil
+}
+
+// redacted returns answer, given each confirmation request with the
+// call's secrets, and each token the call took, redacted from its text.
+func (cc *connectionCall) redacted(answer mcpclient.Answer, redact redactor) mcpclient.Answer {
+	return func(ctx context.Context, req *sdk.ElicitRequest) (*sdk.ElicitResult, error) {
+		r := redact.with(cc.seen()...)
+		params := *req.Params
+		params.Message = r.apply(params.Message)
+		params.URL = r.apply(params.URL)
+		params.RequestedSchema = r.walk(params.RequestedSchema)
+		return answer(ctx, &sdk.ElicitRequest{Session: req.Session, Params: &params})
 	}
 }
 

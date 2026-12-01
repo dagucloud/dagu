@@ -5375,7 +5375,7 @@ export interface paths {
         };
         /**
          * Count the connections that need attention
-         * @description Counts the connections in the workspaces where the caller is viewer or above that need reconnecting, and names their workspaces. The navigation badge reads it, and the connectionattention SSE topic streams the same body.
+         * @description Counts the connections in the workspaces where the caller is viewer or above that need reconnecting, and those whose refresh token expires within two days, and names their workspaces. The navigation badge reads it, and the connectionattention SSE topic streams the same body.
          */
         get: operations["getConnectionAttention"];
         put?: never;
@@ -5543,6 +5543,62 @@ export interface paths {
         get: operations["listConnectionTools"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/connections/{name}/tools/{tool}/call": {
+        parameters: {
+            query?: {
+                /** @description The workspace that owns the connection: global, or omitted, for the connections of DAGs without a workspace label, or a lowercase workspace name. */
+                workspace?: components["parameters"]["ConnectionWorkspace"];
+                /** @description name of the remote node */
+                remoteNode?: components["parameters"]["RemoteNode"];
+            };
+            header?: never;
+            path: {
+                name: components["parameters"]["ConnectionName"];
+                tool: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Try an MCP tool of a connection
+         * @description Calls the tool once, as an mcp.call step with the connection and server does, and returns the step's output. When the MCP server asks to confirm the action, returns its form and a call ID instead. The server holds the call in memory for up to 10 minutes from its start; only the user who started it may answer. Each request waits at most 50 seconds for the output or the next form; a call that takes longer fails with kind timeout. Responses over 192 KiB fail the call with kind too_large, and so does an output over 128 KiB. A form over 64 KiB, or one in url mode, which Dagu does not advertise, is cancelled without being shown. Each call is audited without its arguments. A server that is not one of the connection's MCP services is refused with 400, arguments over 64 KiB with 413, and a call beyond 8 in flight on this server, or 4 per user, with 429. Needs developer or above in the workspace.
+         */
+        post: operations["callConnectionTool"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/connections/{name}/calls/{call}/confirmation": {
+        parameters: {
+            query?: {
+                /** @description The workspace that owns the connection: global, or omitted, for the connections of DAGs without a workspace label, or a lowercase workspace name. */
+                workspace?: components["parameters"]["ConnectionWorkspace"];
+                /** @description name of the remote node */
+                remoteNode?: components["parameters"]["RemoteNode"];
+            };
+            header?: never;
+            path: {
+                name: components["parameters"]["ConnectionName"];
+                call: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Answer a Try it confirmation
+         * @description Sends the person's answer to the MCP server's confirmation request and returns the tool's output, or the server's next form with a new call ID. An answer names the ID of the form it answers. An ID of an earlier form, of a call that ended, or of a call that another server holds fails with 404 and code call_not_found; call the tool again. Another user gets 403 and the form keeps waiting. Content over 64 KiB is refused with 413. The request waits at most 50 seconds, as a call does. Needs developer or above in the workspace.
+         */
+        post: operations["answerConnectionToolCall"];
         delete?: never;
         options?: never;
         head?: never;
@@ -10771,7 +10827,9 @@ export interface components {
         ConnectionAttention: {
             /** @description Connections in needs_reconnect status in the workspaces the caller can see. */
             needsReconnect: number;
-            /** @description The workspaces of those connections, sorted, with global for the connections of DAGs without a workspace label. */
+            /** @description Connected connections in those workspaces whose refresh token expires within two days, or has expired, by the expiry the provider reported. */
+            refreshTokenExpiring: number;
+            /** @description The workspaces of the connections that either count holds, with global for the connections of DAGs without a workspace label. Those with a connection in needs_reconnect come first, then the others, each part sorted. */
             workspaces: string[];
         };
         ConnectionListResponse: {
@@ -10927,6 +10985,49 @@ export interface components {
         };
         ConnectionToolsResponse: {
             servers: components["schemas"]["ConnectionToolServer"][];
+        };
+        ConnectionToolCallRequest: {
+            /** @description The service whose MCP server to call. Omitted for an mcp connection. */
+            server?: string;
+            /** @description The tool's arguments, as mcp.call's with.arguments, at most 64 KiB as JSON. Numbers keep their literal. */
+            arguments?: {
+                [key: string]: unknown;
+            };
+        };
+        ConnectionToolCallResponse: {
+            /**
+             * @description done carries output; confirm carries call, confirmation, and expiresAt.
+             * @enum {string}
+             */
+            status: ConnectionToolCallResponseStatus;
+            /** @description What an mcp.call step writes to its output: content, structured_content, json, and is_error, or error with its kind and message, as the step writes it. */
+            output?: {
+                [key: string]: unknown;
+            };
+            /** @description The ID that answers this form. Each form of a call gets its own. */
+            call?: string;
+            confirmation?: components["schemas"]["ConnectionToolConfirmation"];
+            /**
+             * Format: date-time
+             * @description When the server stops holding the call.
+             */
+            expiresAt?: string;
+        };
+        ConnectionToolConfirmation: {
+            /** @description The MCP server's question. */
+            message: string;
+            /** @description The form's fields as a flat JSON Schema object, as MCP form elicitation sends it. */
+            requestedSchema?: {
+                [key: string]: unknown;
+            };
+        };
+        ConnectionToolCallAnswer: {
+            /** @enum {string} */
+            action: ConnectionToolCallAnswerAction;
+            /** @description The form's values, with accept, at most 64 KiB as JSON. Numbers keep their literal. */
+            content?: {
+                [key: string]: unknown;
+            };
         };
         /**
          * @description A status column available in a Kanban view.
@@ -30128,6 +30229,72 @@ export interface operations {
             default: components["responses"]["ConnectionError"];
         };
     };
+    callConnectionTool: {
+        parameters: {
+            query?: {
+                /** @description The workspace that owns the connection: global, or omitted, for the connections of DAGs without a workspace label, or a lowercase workspace name. */
+                workspace?: components["parameters"]["ConnectionWorkspace"];
+                /** @description name of the remote node */
+                remoteNode?: components["parameters"]["RemoteNode"];
+            };
+            header?: never;
+            path: {
+                name: components["parameters"]["ConnectionName"];
+                tool: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ConnectionToolCallRequest"];
+            };
+        };
+        responses: {
+            /** @description The tool's output, or a confirmation form */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConnectionToolCallResponse"];
+                };
+            };
+            default: components["responses"]["ConnectionError"];
+        };
+    };
+    answerConnectionToolCall: {
+        parameters: {
+            query?: {
+                /** @description The workspace that owns the connection: global, or omitted, for the connections of DAGs without a workspace label, or a lowercase workspace name. */
+                workspace?: components["parameters"]["ConnectionWorkspace"];
+                /** @description name of the remote node */
+                remoteNode?: components["parameters"]["RemoteNode"];
+            };
+            header?: never;
+            path: {
+                name: components["parameters"]["ConnectionName"];
+                call: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ConnectionToolCallAnswer"];
+            };
+        };
+        responses: {
+            /** @description The tool's output, or the next confirmation form */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConnectionToolCallResponse"];
+                };
+            };
+            default: components["responses"]["ConnectionError"];
+        };
+    };
     listWorkspaces: {
         parameters: {
             query?: {
@@ -30470,7 +30637,8 @@ export enum ErrorCode {
     rate_limited = "rate_limited",
     conflict = "conflict",
     human_task_resume_failed = "human_task_resume_failed",
-    payload_too_large = "payload_too_large"
+    payload_too_large = "payload_too_large",
+    call_not_found = "call_not_found"
 }
 export enum WebhookAuthMode {
     token_only = "token_only",
@@ -31145,6 +31313,15 @@ export enum ConnectionAuthorizationPhase {
     confirm = "confirm",
     connected = "connected",
     failed = "failed"
+}
+export enum ConnectionToolCallResponseStatus {
+    done = "done",
+    confirm = "confirm"
+}
+export enum ConnectionToolCallAnswerAction {
+    accept = "accept",
+    decline = "decline",
+    cancel = "cancel"
 }
 export enum ViewColumn {
     queued = "queued",

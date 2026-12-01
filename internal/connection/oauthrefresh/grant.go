@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/url"
 	"strings"
@@ -23,22 +24,34 @@ const (
 	maxTokenResponse    = 1 << 20
 )
 
-var tokenHTTPClient = &http.Client{Timeout: tokenRequestTimeout}
+// tokenHTTPClient follows no redirect, so a client secret or refresh token
+// never reaches a URL other than the one configured.
+var tokenHTTPClient = &http.Client{
+	Timeout: tokenRequestTimeout,
+	CheckRedirect: func(*http.Request, []*http.Request) error {
+		return http.ErrUseLastResponse
+	},
+}
 
 // RefreshFunc returns a new token. cached is the token held so far, or nil
 // when there is none.
 type RefreshFunc func(ctx context.Context, cached *oauth2.Token) (*oauth2.Token, error)
 
-// Grant is a refresh token grant against one token endpoint.
+// Grant is a client's requests to one provider's token endpoint.
 type Grant struct {
 	TokenURL string
 	ClientID string
-	// ClientSecret is empty for a public client.
+	// ClientSecret is empty for a public client, which sends only its
+	// client ID.
 	ClientSecret string
 	// RefreshToken is used until the endpoint returns a rotated one.
 	RefreshToken string
 	// Scopes are sent with the request when set. Microsoft requires them.
 	Scopes []string
+	// BasicAuth sends the client ID and secret with HTTP Basic (RFC 6749,
+	// section 2.3.1) instead of in the form. A client without a secret
+	// always sends its ID in the form.
+	BasicAuth bool
 }
 
 // TokenError is an OAuth error response from a token endpoint, such as
@@ -65,51 +78,79 @@ func (g Grant) Refresh(ctx context.Context, cached *oauth2.Token) (*oauth2.Token
 	if cached != nil && cached.RefreshToken != "" {
 		refreshToken = cached.RefreshToken
 	}
-	form := url.Values{
+	token, err := g.request(ctx, url.Values{
 		"grant_type":    {"refresh_token"},
 		"refresh_token": {refreshToken},
-		"client_id":     {g.ClientID},
-	}
-	if g.ClientSecret != "" {
-		form.Set("client_secret", g.ClientSecret)
-	}
-	if len(g.Scopes) > 0 {
-		form.Set("scope", strings.Join(g.Scopes, " "))
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, g.TokenURL, strings.NewReader(form.Encode()))
+	})
 	if err != nil {
 		return nil, err
 	}
-	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	req.Header.Set("Accept", "application/json")
+	if token.RefreshToken == "" {
+		token.RefreshToken = refreshToken
+	}
+	return token, nil
+}
 
-	resp, err := tokenHTTPClient.Do(req)
+// ClientCredentials asks for an access token of the client itself, with
+// the client credentials grant (RFC 6749, section 4.4). The token's scope
+// extra holds the scopes the endpoint reports. It carries no refresh
+// token, which the grant does not issue (section 4.4.3). Errors are as for
+// Refresh.
+func (g Grant) ClientCredentials(ctx context.Context) (*oauth2.Token, error) {
+	token, err := g.request(ctx, url.Values{"grant_type": {"client_credentials"}})
+	if err != nil {
+		return nil, err
+	}
+	token.RefreshToken = ""
+	return token, nil
+}
+
+// Revoke revokes token at revokeURL (RFC 7009), naming its kind with hint,
+// such as refresh_token. An endpoint's OAuth error is a *TokenError; any
+// other answer but HTTP 200 is a plain error.
+func (g Grant) Revoke(ctx context.Context, revokeURL, token, hint string) error {
+	form := url.Values{"token": {token}}
+	if hint != "" {
+		form.Set("token_type_hint", hint)
+	}
+	status, data, err := g.post(ctx, revokeURL, form)
+	if err != nil {
+		return fmt.Errorf("revocation request failed: %w", err)
+	}
+	if status == http.StatusOK {
+		return nil
+	}
+	if e := oauthError(data); e != nil {
+		return e
+	}
+	return fmt.Errorf("revocation endpoint returned status %d", status)
+}
+
+// request posts form, with the client's credentials and scopes, to the
+// token endpoint, and returns the token it grants.
+func (g Grant) request(ctx context.Context, form url.Values) (*oauth2.Token, error) {
+	if len(g.Scopes) > 0 {
+		form.Set("scope", strings.Join(g.Scopes, " "))
+	}
+	status, data, err := g.post(ctx, g.TokenURL, form)
 	if err != nil {
 		return nil, fmt.Errorf("token request failed: %w", err)
 	}
-	defer func() { _ = resp.Body.Close() }()
-	data, err := io.ReadAll(io.LimitReader(resp.Body, maxTokenResponse))
-	if err != nil {
-		return nil, fmt.Errorf("read token response: %w", err)
-	}
-
 	var body struct {
-		AccessToken      string `json:"access_token"`
-		RefreshToken     string `json:"refresh_token"`
-		TokenType        string `json:"token_type"`
-		ExpiresIn        int64  `json:"expires_in"`
-		Error            string `json:"error"`
-		ErrorDescription string `json:"error_description"`
+		AccessToken  string `json:"access_token"`
+		RefreshToken string `json:"refresh_token"`
+		TokenType    string `json:"token_type"`
+		ExpiresIn    int64  `json:"expires_in"`
+		Scope        string `json:"scope"`
 	}
 	if err := json.Unmarshal(data, &body); err != nil {
-		return nil, fmt.Errorf("token endpoint returned status %d", resp.StatusCode)
+		return nil, fmt.Errorf("token endpoint returned status %d", status)
 	}
-	if body.Error != "" {
-		description, _, _ := strings.Cut(strings.TrimSpace(body.ErrorDescription), "\n")
-		return nil, &TokenError{Code: body.Error, Description: strings.TrimSpace(description)}
+	if e := oauthError(data); e != nil {
+		return nil, e
 	}
-	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("token endpoint returned status %d", resp.StatusCode)
+	if status != http.StatusOK {
+		return nil, fmt.Errorf("token endpoint returned status %d", status)
 	}
 
 	token := &oauth2.Token{
@@ -117,11 +158,56 @@ func (g Grant) Refresh(ctx context.Context, cached *oauth2.Token) (*oauth2.Token
 		TokenType:    body.TokenType,
 		RefreshToken: body.RefreshToken,
 	}
-	if token.RefreshToken == "" {
-		token.RefreshToken = refreshToken
-	}
 	if body.ExpiresIn > 0 {
 		token.Expiry = time.Now().Add(time.Duration(body.ExpiresIn) * time.Second)
 	}
+	if body.Scope != "" {
+		token = token.WithExtra(map[string]any{"scope": body.Scope})
+	}
 	return token, nil
+}
+
+// post sends form to endpoint with the client's credentials, and returns
+// the status and at most maxTokenResponse bytes of the body.
+func (g Grant) post(ctx context.Context, endpoint string, form url.Values) (int, []byte, error) {
+	basic := g.BasicAuth && g.ClientSecret != ""
+	body := maps.Clone(form)
+	if !basic {
+		body.Set("client_id", g.ClientID)
+		if g.ClientSecret != "" {
+			body.Set("client_secret", g.ClientSecret)
+		}
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, strings.NewReader(body.Encode()))
+	if err != nil {
+		return 0, nil, err
+	}
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.Header.Set("Accept", "application/json")
+	if basic {
+		req.SetBasicAuth(url.QueryEscape(g.ClientID), url.QueryEscape(g.ClientSecret))
+	}
+	resp, err := tokenHTTPClient.Do(req)
+	if err != nil {
+		return 0, nil, err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	data, err := io.ReadAll(io.LimitReader(resp.Body, maxTokenResponse))
+	if err != nil {
+		return 0, nil, fmt.Errorf("read the response: %w", err)
+	}
+	return resp.StatusCode, data, nil
+}
+
+// oauthError returns the OAuth error that a JSON body holds, or nil.
+func oauthError(data []byte) *TokenError {
+	var body struct {
+		Error            string `json:"error"`
+		ErrorDescription string `json:"error_description"`
+	}
+	if json.Unmarshal(data, &body) != nil || body.Error == "" {
+		return nil
+	}
+	description, _, _ := strings.Cut(strings.TrimSpace(body.ErrorDescription), "\n")
+	return &TokenError{Code: body.Error, Description: strings.TrimSpace(description)}
 }

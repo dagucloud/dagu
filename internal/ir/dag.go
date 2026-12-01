@@ -326,6 +326,9 @@ type ConnectionRef struct {
 	// Servers are the services that steps call through the connection as
 	// MCP servers, each once.
 	Servers []string `json:"servers,omitempty"`
+	// Origins are the scheme and host of each literal URL that
+	// http.request steps send the connection's token to, each once.
+	Origins []string `json:"origins,omitempty"`
 }
 
 // EnvSpan is the half-open range [Start, End) of DAG.Env indexes.

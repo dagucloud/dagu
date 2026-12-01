@@ -881,12 +881,7 @@ func NewServer(setup ServerConfig, opts ...ServerOption) (*Server, error) {
 		}
 		srv.wakeWikiTopics()
 	}))
-	apiOpts = append(apiOpts, apiv1.WithConnectionRemovedNotifier(func() {
-		if srv.sseMultiplexer == nil {
-			return
-		}
-		srv.sseMultiplexer.WakeTopicType(sse.TopicTypeConnectionAttention)
-	}))
+	apiOpts = append(apiOpts, apiv1.WithConnectionChangedNotifier(srv.wakeConnectionAttention))
 	// Pass license manager to API
 	if srv.licenseManager != nil {
 		apiOpts = append(apiOpts, apiv1.WithLicenseManager(srv.licenseManager))
@@ -1594,7 +1589,10 @@ func (srv *Server) setupOAuthCallbackRoute(r *chi.Mux, basePath string) {
 	if srv.connectEngine == nil {
 		return
 	}
-	r.Get(pathutil.BuildPublicEndpointPath(basePath, connect.CallbackPath), oauthCallbackHandler(srv.connectEngine))
+	r.Get(pathutil.BuildPublicEndpointPath(basePath, connect.CallbackPath), oauthCallbackHandler(srv.connectEngine, func() {
+		srv.apiV1.ConnectionsChanged()
+		srv.wakeConnectionAttention()
+	}))
 }
 
 func (srv *Server) setupOIDCRoutes(r *chi.Mux, basePath string) {
@@ -1759,6 +1757,15 @@ func (srv *Server) wakeAllMultiplexedFileBackedTopics() {
 	srv.sseMultiplexer.WakeTopicType(sse.TopicTypeDAGsList)
 	srv.sseMultiplexer.WakeTopicType(sse.TopicTypeServiceDAGs)
 	srv.wakeWikiTopics()
+}
+
+// wakeConnectionAttention refreshes the attention topic after a change that
+// records no connection event.
+func (srv *Server) wakeConnectionAttention() {
+	if srv.sseMultiplexer == nil {
+		return
+	}
+	srv.sseMultiplexer.WakeTopicType(sse.TopicTypeConnectionAttention)
 }
 
 func (srv *Server) wakeWikiTopics() {
@@ -2049,6 +2056,11 @@ func (srv *Server) shutdownActions(ctx context.Context) shutdownActions {
 	if srv.httpServer != nil {
 		actions.beforeHTTPShutdown = func() {
 			logger.Info(ctx, "Server is shutting down", tag.Addr(srv.httpServer.Addr))
+			// A held Try it call would keep its request open past the
+			// shutdown budget.
+			if srv.apiV1 != nil {
+				srv.apiV1.CancelToolCalls()
+			}
 		}
 		actions.disableHTTPKeepAlives = func() {
 			srv.httpServer.SetKeepAlivesEnabled(false)

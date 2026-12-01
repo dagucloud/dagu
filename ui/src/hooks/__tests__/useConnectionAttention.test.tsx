@@ -60,7 +60,11 @@ describe('useConnectionAttention', () => {
       'local'
     );
     expect(useQueryMock.mock.calls[0]?.[1]).toBeNull();
-    expect(result.current).toEqual({ needsReconnect: 0, workspaces: [] });
+    expect(result.current).toEqual({
+      needsReconnect: 0,
+      refreshTokenExpiring: 0,
+      workspaces: [],
+    });
   });
 
   it('streams and reads this server while connections are on', () => {

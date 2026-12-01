@@ -613,7 +613,23 @@ steps:
 
 Do not set the multipart `Content-Type` header manually. `body` cannot be combined with `form` or `files`.
 
-`with` fields: `method`, `url`, `timeout`, `headers`, `query`, `body`, `form`, `files`, `silent`, `debug`, `format`, `output`, `json`, `skip_tls_verify`.
+Call an API with a connection's token by naming the connection, a literal name, in place of an `Authorization` header. Connections are experimental and off by default: they need `experimental_connections: true` in the Dagu configuration. While they are off, a run that declares a connection fails before its first step.
+
+```yaml
+labels: [workspace=ops]
+steps:
+  - id: messages
+    action: http.request
+    with:
+      connection: ops-mail
+      method: GET
+      url: https://gmail.googleapis.com/gmail/v1/users/me/messages
+      format: json
+```
+
+The token goes only over HTTPS to the connection's bound hosts. A literal `url` off them fails the run before its first step; a `url` from a reference fails the step before any request. A redirect is followed only to HTTPS on the same host and port. A 401 refreshes the token once and resends the request, unless the request followed a redirect. `connection` cannot be combined with `debug: true`, `skip_tls_verify: true`, `headers.Authorization`, or `headers.Host`.
+
+`with` fields: `method`, `url`, `timeout`, `headers`, `query`, `body`, `form`, `files`, `silent`, `debug`, `format`, `output`, `json`, `skip_tls_verify`, `connection`.
 
 ## mcp.call
 
@@ -664,7 +680,7 @@ steps:
       arguments: { query: "is:unread newer_than:1d" }
 ```
 
-Through a connection, an `auth` error carries `connection`, and `detail: reconnect_required` when the connection needs reconnecting or `detail: insufficient_scope` with the missing `scope`. A server that asks to confirm the action fails the call with `confirmation_required`; ask the Workspace admin to change the confirmation rules, or call the provider's API with `http.request` and a token from a `provider: connection` secret.
+Through a connection, an `auth` error carries `connection`, and `detail: reconnect_required` when the connection needs reconnecting or `detail: insufficient_scope` with the missing `scope`. A server that asks to confirm the action fails the call with `confirmation_required`; approve it once with `dagu connection call` (experimental, like connections: it needs `experimental_connections: true`) and save the approval where the provider's form offers that, ask the Workspace admin to change the confirmation rules, or call the provider's API with `http.request` and a token from a `provider: connection` secret.
 
 `with` fields: `url`, `tool`, `connection`, `server`, `arguments` (object, or a `${...}` reference to a JSON object), `headers`, `include_raw`, `save_binary`.
 

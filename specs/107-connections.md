@@ -20,27 +20,37 @@ changes (Specs 044, 045, 069, 073, and 098).
 Implemented so far:
 
 - [Declared Connections](#declared-connections) for `mcp.call`'s
-  `connection` and `server`, and for `secrets` entries with
+  `connection` and `server`, `http.request`'s `connection` with the
+  origins of its literal URLs, and `secrets` entries with
   `provider: connection`.
 - The `connection` secret provider
   ([Rules per Consumer](#rules-per-consumer)), on a local run and on a run
   on a worker. Its `options.service` must name one of the connection's
   services. A Microsoft connection, whose service selects its resource,
   exports no token until the Microsoft presets land.
-- [Admission Checks](#admission-checks), except the literal `http.request`
-  URL check, on a local run from the CLI or the embedded engine, and on a
-  run on a worker, including the embedded engine's worker, through the
-  check-only request.
+- [Admission Checks](#admission-checks) on a local run from the CLI or
+  the embedded engine, and on a run on a worker, including the embedded
+  engine's worker, through the check-only request.
 - [Workers](#workers): the coordinator answers token, check-only, and
   rejected-token requests, and dispatches a DAG that declares connections
   only to workers that make them.
 - [Using a Connection](#using-a-connection),
   [Confirmation Requests](#confirmation-requests), and [Masking](#masking)
   for `mcp.call`, in a local run and on a worker, with its
-  [Run Records](#run-records), shown on the run page. Until Try it and
-  `http.request` with `connection` land, the `confirmation_required` error
-  names only the Workspace admin's confirmation rules and `http.request`
-  with a token from a `provider: connection` secret.
+  [Run Records](#run-records), shown on the run page. Until Try it lands
+  in the UI, the `confirmation_required` error names
+  `dagu connection call`, the Workspace admin's confirmation rules, and
+  `http.request` with a token from a `provider: connection` secret.
+- Try it in the [REST API](#rest-api) and the [CLI](#cli):
+  `POST .../tools/{tool}/call` and `POST .../calls/{id}/confirmation`,
+  with their [Permissions](#permissions) and [Audit](#audit), and
+  `dagu connection call`, with the bounds that REST API states.
+- `http.request` with `connection`
+  ([Rules per Consumer](#rules-per-consumer), [Binding](#binding)), in a
+  local run and on a worker, with its [Run Records](#run-records) and
+  [Masking](#masking). A step asks for the connection's only resource, so
+  a Microsoft connection sends no token until the Microsoft presets land.
+  The `oauth2` provider's connect flow, API, and CLI are not built yet.
 - The [Connect Flow](#connect-flow) for `google` inside the server: the
   authorization request, the server callback, confirmation, the
   [checks after consent](#checks-after-consent), and the
@@ -59,7 +69,7 @@ Implemented so far:
   connect confirmed at once is audited only at its start, since the
   callback has no Dagu user.
 - [CLI](#cli): `dagu connection providers`, `add google`, `list`, `show`,
-  `test`, `reconnect`, `remove`, `tools`, and `apps list` and
+  `test`, `reconnect`, `remove`, `tools`, `call`, and `apps list` and
   `apps remove`, without `--notifications`, through a remote context or
   this host's server.
 - [Events](#events), recorded by the server, a local run, or the
@@ -72,8 +82,10 @@ Implemented so far:
   have no rules of their own yet. An admin's change of an `invalid` app's
   client ID or secret, which returns it to `ok`, records
   `connection.restored`.
-- The Connections navigation badge for connections that need
-  reconnecting. Refresh tokens that expire soon do not mark it yet.
+- The Connections navigation badge, for connections that need
+  reconnecting and for connected ones whose reported refresh token expiry
+  is within two days. The Connections page and the connection page show
+  the time left until that expiry.
 
 The tests against Google also settle whether Docs, Sheets, and Slides
 answer `NOT_FOUND` rather than `PERMISSION_DENIED` for a resource ID that
@@ -813,9 +825,8 @@ Each of these fails the session.
 - Remove is exclusive with a refresh of the same connection. A refresh that
   races a remove drops its result, and the connection stays removed.
 - The confirmation says that connections on other servers that use the
-  same client may lose access, and lists where the connection is used.
-  For `google`, it says the same Google Cloud project instead of the same
-  client.
+  same client may lose access. For `google`, it says the same Google Cloud
+  project instead of the same client.
 - After a remove, a DAG that names the connection fails at run start, or,
   for mail and SMTP, when it uses the account. The error names the
   connection.
@@ -1109,7 +1120,7 @@ The owning specs define each field. Every use follows these rules.
 | Consumer | Rules |
 | --- | --- |
 | `mcp.call` | `connection` replaces `url` and `headers.Authorization`. With a `google` or `microsoft` connection, `server` names a preset. With an `mcp` connection, `server` is not allowed. A `url` must be on the bound hosts. `headers` may not set `Authorization`. An `auth` error carries the connection's name, and `reconnect_required` when it needs reconnecting |
-| `http.request` | The token is added only to an HTTPS request to a bound host. `connection` cannot be combined with `debug: true` or with `headers.Authorization` |
+| `http.request` | The token is added only to an HTTPS request to a bound host. `connection` cannot be combined with `debug: true`, `skip_tls_verify: true`, `headers.Authorization`, `headers.Host`, or a URL in `command` or `args`. A 401 after a redirect is not resent |
 | Mail accounts, a DAG's `smtp`, and the notification SMTP settings | `connection` replaces `oauth` and `password`, and takes a `google` or `microsoft` connection. A `provider` that differs from the connection's fails when the account is used. With `connection`, a mail account takes no `imap` or `smtp` block, and `smtp` takes no host or port. Gmail API actions need `gmail` with `write`. Google SMTP, Microsoft mail, and Microsoft SMTP need `mailbox` |
 | `connection` secret provider | Works only when `allow_token_export` is set. The token stays valid for at least 50 minutes, or half the provider's token lifetime when that is shorter. Its value is masked like any secret. `options.service`, when set, names one of the connection's services; for a Microsoft connection it selects the resource. No other option is allowed |
 
@@ -1197,8 +1208,8 @@ an event, so a first connect from `pending` sends none.
 | `POST /connections/{name}/import` | Create a connection from an existing refresh token. See [Import](#import) |
 | `POST /connections/{name}/test` | Probe each service |
 | `GET /connections/{name}/tools?server=` | MCP tools with their input schemas, read from the tool catalog |
-| `POST /connections/{name}/tools/{tool}/call` | Try a tool. Returns the result, or a confirmation form and a call ID |
-| `POST /connections/{name}/calls/{id}/confirmation` | Answer a confirmation request. Returns the tool's result |
+| `POST /connections/{name}/tools/{tool}/call` | Try a tool. Returns the output an `mcp.call` step writes, or a confirmation form and its ID |
+| `POST /connections/{name}/calls/{id}/confirmation` | Answer the form that the ID names. Returns the output, or the server's next form and its ID |
 | `GET /connection-templates?provider=` | Starter DAGs for a provider |
 
 - `GET /oauth/callback` and `GET /oauth/client-metadata.json` are public
@@ -1230,10 +1241,22 @@ an event, so a first connect from `pending` sends none.
   otherwise `failed` with a reason: the provider's error, `expired`,
   `cancelled`, or `replaced`.
 - A Try it call that waits for a confirmation answer is held for up to 10
-  minutes. Only the replica that received the call can answer it. An answer
-  that reaches another replica, or arrives later, fails with
-  `call_not_found`.
+  minutes from its start. Only the replica that received the call can
+  answer it. An answer that reaches another replica, arrives later, or
+  names an earlier form of the call, fails with `call_not_found`. Each
+  form gets a new ID, and a call shows one form at a time.
 - Only the user who started a Try it call may answer its confirmation.
+- Each Try it request waits at most 50 seconds for the output or the next
+  form, within the server's 60-second write deadline. A tool that takes
+  longer fails with kind `timeout`. A request that ends before then ends
+  the call.
+- A form over 64 KiB, or one in url mode, which Dagu does not advertise,
+  is cancelled without being shown, so the person sees only the tool's
+  result.
+- A server holds at most 8 Try it calls, 4 per user; another call gets
+  429. Arguments or answer content over 64 KiB get 413. A call that reads
+  more than 192 KiB of responses, or returns more than 128 KiB of output,
+  fails with kind `too_large`.
 
 ### CLI
 
@@ -1254,7 +1277,7 @@ dagu connection test NAME
 dagu connection reconnect NAME
 dagu connection remove NAME [--yes]
 dagu connection tools NAME [--server S] [--json]
-dagu connection call NAME --server S --tool T --args JSON [--yes]
+dagu connection call NAME --tool T [--server S] [--args JSON] [--yes]
 dagu connection apps list
 dagu connection apps remove APP
 ```
@@ -1299,9 +1322,11 @@ dagu connection apps remove APP
 - `--client-file` registers an app and needs `admin`. A manager names an
   existing app with `--app`.
 - `call` shows a server's confirmation form on a terminal and sends the
-  person's answer. Without a terminal it fails with
+  person's answer. An interrupt or the end of the input cancels the form.
+  Without a terminal it declines each form and fails with
   `confirmation_required`. `--yes` skips only Dagu's own question before a
-  tool that is not read-only, never the server's.
+  tool that is not read-only, never the server's. `--server` is left out
+  for an `mcp` connection, and `--args` for a tool without arguments.
 - No command prints a client secret, key, refresh token, or access token.
 
 ### User Interface
@@ -1309,24 +1334,24 @@ dagu connection apps remove APP
 - A Connections page lists each connection the user can see in the current
   project, with its name, provider, account, and status.
 - A connection page shows the status and its reason, the account, services
-  and granted scopes, the project, and Reconnect, Test, and Remove. It lists
-  the DAGs that name the connection, or the notification SMTP settings for
-  the notification connection. A connection that a base config names is
-  listed once, as used by the base config.
-- Remove, and a reconnect with a different account, show where the
-  connection is used before they apply.
+  and granted scopes, the project, and Reconnect, Test, and Remove.
 - The consent popup opens before any request, so a browser does not block
   it. A blocked popup falls back to a link. Copy sign-in link gives the
   authorization URL to the account's owner.
 - Try it asks before calling a tool that is not marked read-only.
 - The Connections navigation item shows a badge while any connection the
-  user can see needs reconnecting, or has a refresh token that expires
-  within two days.
+  user can see needs reconnecting, or is connected with a refresh token
+  that expires within two days or has expired. Its dot is a warning when
+  no connection needs reconnecting.
+- For a connected connection whose refresh token expiry the provider
+  reported, of any provider, the Connections page and the connection page
+  show the time left, as a warning within the same two days.
 - On a server that runs DAGs locally, creating a connection says that DAG
   authors can read its tokens.
-- Choosing both agent and other use in the Google wizard creates two
-  connections, `<name>-agent` with an agent app and `<name>` with a
-  standard app. `<name>` then has at most 57 characters.
+- Future: choosing both agent and other use in the Google wizard would
+  create two connections, `<name>-agent` with an agent app and `<name>`
+  with a standard app, so `<name>` would have at most 57 characters. Until
+  then, a user adds the two connections one by one.
 - Add mailbox creates another connection on the same app with a new
   `subject`, and needs `admin`.
 - The notification settings page connects, reconnects, and removes the
@@ -1467,8 +1492,9 @@ Token issuance is not audited. No audit entry holds a secret.
   `smtp` with `connection` and a host or port, fails validation, naming the
   field.
 - An `mcp.call` with `connection` and a `headers.Authorization`, or an
-  `http.request` with `connection` and `debug: true` or
-  `headers.Authorization`, fails validation.
+  `http.request` with `connection` and `debug: true`,
+  `skip_tls_verify: true`, `headers.Authorization`, `headers.Host`, or a
+  `command` or `args`, fails validation.
 - An `http.request` URL from a reference that is off the bound hosts or not
   HTTPS fails the step before any request.
 - A redirect that [Binding](#binding) does not allow fails the request.

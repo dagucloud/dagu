@@ -463,7 +463,11 @@ type connectionsFixture struct {
 func newConnectionsFixture(t *testing.T, opts ...apiv1.APIOption) *connectionsFixture {
 	t.Helper()
 	dataDir := t.TempDir()
-	cfg := &config.Config{Paths: config.PathsConfig{DataDir: dataDir, WorkspacesDir: filepath.Join(dataDir, "workspaces")}}
+	cfg := &config.Config{
+		Paths: config.PathsConfig{DataDir: dataDir, WorkspacesDir: filepath.Join(dataDir, "workspaces")},
+		// The handlers run as they do behind experimental_connections.
+		ConnectionsEnabled: true,
+	}
 	stores := persisfile.NewServerStores(cfg)
 	store, err := stores.ConnectionStore()
 	require.NoError(t, err)
@@ -655,7 +659,7 @@ func auditActions(store *recordingAuditStore) []string {
 func TestConnectionAttention(t *testing.T) {
 	t.Parallel()
 	removed := 0
-	f := newConnectionsFixture(t, apiv1.WithConnectionRemovedNotifier(func() { removed++ }))
+	f := newConnectionsFixture(t, apiv1.WithConnectionChangedNotifier(func() { removed++ }))
 	admin := f.admin()
 	require.NoError(t, f.workspaces.Create(t.Context(), workspace.NewWorkspace("dev", "")))
 	app := f.createApp(t, admin)
@@ -691,4 +695,58 @@ func TestConnectionAttention(t *testing.T) {
 	setStatus("dev", "other", connection.TokenStatusConnected)
 	f.api.ConnectionsChanged()
 	assert.Equal(t, apigen.ConnectionAttention{Workspaces: []string{}}, attention(admin))
+}
+
+// A connected connection counts from two days before its reported refresh
+// token expiry, the boundary included, and after the expiry too. A
+// connection in needs_reconnect counts once, as needing a reconnect. The
+// workspaces with such a connection come first. An expiry counts by the time
+// of each request, so a later request counts one that crossed the mark
+// without another read.
+func TestConnectionAttentionExpiry(t *testing.T) {
+	start := time.Date(2026, 11, 29, 12, 0, 0, 0, time.UTC)
+	now := start
+	f := newConnectionsFixture(t, apiv1.WithConnectionAttentionClockForTest(func() time.Time { return now }))
+	admin := f.admin()
+	require.NoError(t, f.workspaces.Create(t.Context(), workspace.NewWorkspace("dev", "")))
+	app := f.createApp(t, admin)
+	for _, c := range []struct {
+		ws, name string
+		status   connection.TokenStatus
+		expiry   time.Duration
+	}{
+		{"dev", "boundary", connection.TokenStatusConnected, 48 * time.Hour},
+		{"dev", "later", connection.TokenStatusConnected, 48*time.Hour + time.Second},
+		{"dev", "ended", connection.TokenStatusConnected, -time.Hour},
+		{"ops", "broken", connection.TokenStatusNeedsReconnect, time.Hour},
+	} {
+		f.createConnection(t, admin, c.ws, c.name, app.Id)
+		f.connect(t, c.ws, c.name)
+		conn, err := f.store.Get(t.Context(), connection.Key{Workspace: c.ws, Name: c.name})
+		require.NoError(t, err)
+		_, err = f.store.UpdateTokenState(t.Context(), conn, func(st *connection.TokenState) error {
+			st.Status = c.status
+			st.RefreshTokenExpiresAt = start.Add(c.expiry)
+			return nil
+		})
+		require.NoError(t, err)
+	}
+
+	attention := func() apigen.ConnectionAttention {
+		resp, err := f.api.GetConnectionAttention(admin, apigen.GetConnectionAttentionRequestObject{})
+		require.NoError(t, err)
+		return apigen.ConnectionAttention(resp.(apigen.GetConnectionAttention200JSONResponse))
+	}
+	assert.Equal(t, apigen.ConnectionAttention{
+		NeedsReconnect:       1,
+		RefreshTokenExpiring: 2,
+		Workspaces:           []string{"ops", "dev"},
+	}, attention())
+
+	now = start.Add(time.Second)
+	assert.Equal(t, apigen.ConnectionAttention{
+		NeedsReconnect:       1,
+		RefreshTokenExpiring: 3,
+		Workspaces:           []string{"ops", "dev"},
+	}, attention())
 }

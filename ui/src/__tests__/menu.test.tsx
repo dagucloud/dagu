@@ -177,6 +177,7 @@ beforeEach(() => {
   useViewsMock.mockReturnValue({ views: [] });
   useConnectionAttentionMock.mockReturnValue({
     needsReconnect: 0,
+    refreshTokenExpiring: 0,
     workspaces: [],
   });
   useAuthMock.mockReturnValue({
@@ -343,6 +344,7 @@ describe('sidebar menu', () => {
   it('marks Connections while connections need reconnecting', () => {
     useConnectionAttentionMock.mockReturnValue({
       needsReconnect: 2,
+      refreshTokenExpiring: 0,
       workspaces: ['dev', 'ops'],
     });
     renderMenu('/cockpit', {}, {}, false);
@@ -364,6 +366,45 @@ describe('sidebar menu', () => {
         { name: /Connections/ }
       )
     ).not.toBeInTheDocument();
+  });
+
+  it('marks Connections while a sign-in ends within two days', () => {
+    useConnectionAttentionMock.mockReturnValue({
+      needsReconnect: 1,
+      refreshTokenExpiring: 3,
+      workspaces: ['ops'],
+    });
+    renderMenu('/cockpit', {}, {}, false);
+
+    const link = within(
+      screen.getByRole('group', { name: 'Configure' })
+    ).getByRole('link', {
+      name: 'Connections, needing reconnect: 1, sign-in ending within two days or ended: 3',
+    });
+    expect(link).toHaveAttribute('href', '/connections?workspace=ops');
+    expect(link).toHaveAttribute(
+      'title',
+      'Connections needing reconnect: 1\nConnections whose sign-in ends within two days or has ended: 3'
+    );
+  });
+
+  // A connection to reconnect marks the item as an error, an ending sign-in
+  // alone as a warning, as the Connections page colours it.
+  it('marks an ending sign-in alone as a warning', () => {
+    useConnectionAttentionMock.mockReturnValue({
+      needsReconnect: 0,
+      refreshTokenExpiring: 1,
+      workspaces: ['ops'],
+    });
+    renderMenu('/cockpit', {}, {}, false);
+
+    const link = within(
+      screen.getByRole('group', { name: 'Configure' })
+    ).getByRole('link', {
+      name: 'Connections, sign-in ending within two days or ended: 1',
+    });
+    expect(link.querySelector('.bg-warning')).not.toBeNull();
+    expect(link.querySelector('.bg-error')).toBeNull();
   });
 
   it('shows Git Sync to all-workspace viewers', () => {

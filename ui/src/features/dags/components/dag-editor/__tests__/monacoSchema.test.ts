@@ -202,9 +202,7 @@ describe('forMonacoYaml', () => {
       const converted = forMonacoYaml(realSchema!);
       const original = realSchema!.definitions!;
       const result = converted.definitions!;
-      expect(result.httpRequestActionConfig).toBe(
-        original.httpRequestActionConfig
-      );
+      expect(result.execActionConfig).toBe(original.execActionConfig);
     }
   );
 });

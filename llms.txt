@@ -842,7 +842,23 @@ steps:
 
 Do not set the multipart `Content-Type` header manually. `body` cannot be combined with `form` or `files`.
 
-`with` fields: `method`, `url`, `timeout`, `headers`, `query`, `body`, `form`, `files`, `silent`, `debug`, `format`, `output`, `json`, `skip_tls_verify`.
+Call an API with a connection's token by naming the connection, a literal name, in place of an `Authorization` header. Connections are experimental and off by default: they need `experimental_connections: true` in the Dagu configuration. While they are off, a run that declares a connection fails before its first step.
+
+```yaml
+labels: [workspace=ops]
+steps:
+  - id: messages
+    action: http.request
+    with:
+      connection: ops-mail
+      method: GET
+      url: https://gmail.googleapis.com/gmail/v1/users/me/messages
+      format: json
+```
+
+The token goes only over HTTPS to the connection's bound hosts. A literal `url` off them fails the run before its first step; a `url` from a reference fails the step before any request. A redirect is followed only to HTTPS on the same host and port. A 401 refreshes the token once and resends the request, unless the request followed a redirect. `connection` cannot be combined with `debug: true`, `skip_tls_verify: true`, `headers.Authorization`, or `headers.Host`.
+
+`with` fields: `method`, `url`, `timeout`, `headers`, `query`, `body`, `form`, `files`, `silent`, `debug`, `format`, `output`, `json`, `skip_tls_verify`, `connection`.
 
 ## mcp.call
 
@@ -893,7 +909,7 @@ steps:
       arguments: { query: "is:unread newer_than:1d" }
 ```
 
-Through a connection, an `auth` error carries `connection`, and `detail: reconnect_required` when the connection needs reconnecting or `detail: insufficient_scope` with the missing `scope`. A server that asks to confirm the action fails the call with `confirmation_required`; ask the Workspace admin to change the confirmation rules, or call the provider's API with `http.request` and a token from a `provider: connection` secret.
+Through a connection, an `auth` error carries `connection`, and `detail: reconnect_required` when the connection needs reconnecting or `detail: insufficient_scope` with the missing `scope`. A server that asks to confirm the action fails the call with `confirmation_required`; approve it once with `dagu connection call` (experimental, like connections: it needs `experimental_connections: true`) and save the approval where the provider's form offers that, ask the Workspace admin to change the confirmation rules, or call the provider's API with `http.request` and a token from a `provider: connection` secret.
 
 `with` fields: `url`, `tool`, `connection`, `server`, `arguments` (object, or a `${...}` reference to a JSON object), `headers`, `include_raw`, `save_binary`.
 
@@ -2548,6 +2564,7 @@ dagu connection reconnect <name> [--no-browser] [--workspace <name>]
 dagu connection test <name> [--workspace <name>]
 dagu connection remove <name> [--yes/-y] [--workspace <name>]
 dagu connection tools <name> [--server <service>] [--json] [--workspace <name>]
+dagu connection call <name> --tool <tool> [--server <service>] [--args <json>] [--yes/-y] [--workspace <name>]
 dagu connection apps list
 dagu connection apps remove <id|name>
 ```
@@ -2556,6 +2573,7 @@ dagu connection apps remove <id|name>
 - `list` — The workspace's connections: name, provider, account (`-` before a sign-in), status (`pending`, `connected`, `needs_reconnect`, or `broken`), and services as `--services` takes them
 - `show` — One connection: workspace, provider, app (its name when the caller may read apps, else its ID), status with its reason, account, services, extra scopes and bound hosts, granted scopes, last refresh, refresh token expiry, and token export. A service whose scopes were not granted names them and the `reconnect` command that grants them
 - `tools` — The MCP tools of each service, or of the one `--server` names, from the server's tool catalog, relisted when older than 10 minutes: name, `read-only` or `writes` from the tool's `readOnlyHint`, and the description's first line. Control characters in a tool's text are dropped, and tabs become spaces. A listing that takes longer than the server's 60-second answer goes on in the server, so running the command again shortly reads it. `--json` prints the server's response as sent, with each input schema. Fails when a service's tools could not be listed
+- `call` — Calls one MCP tool, as an `mcp.call` step with `connection` and `server` does, and prints the step's output as JSON with every control character escaped; `--server` is left out for an `mcp` connection, and `--args` takes a JSON object. A tool the catalog does not mark read-only is called only after a yes, or with `--yes`. When the MCP server asks to confirm the action, its form is shown on a terminal and the answer sent; a choice is picked by its number, several by comma-separated numbers, and a string may be typed as a JSON string, such as `""`. Ctrl-C or the end of the input cancels the form. Without a terminal each form is declined and the command fails with `confirmation_required`. `--yes` never answers the server's form. The server holds a waiting call for at most 10 minutes from its start, and only the server that took the call can answer it. A tool that sends no output or form within 50 seconds fails with `timeout`; an output over 128 KiB, or responses over 192 KiB, fail with `too_large`. A server takes 8 calls at once, 4 per user. Needs developer in the workspace. Fails when the call or the tool reports an error
 - `apps list` — The OAuth apps, without secrets: ID, name, provider, client type, agent flag, status, and client ID
 - `apps remove` — Removes an app by ID or by name, which must be unique; an app that a connection uses is refused. Needs admin
 
@@ -3502,7 +3520,7 @@ Setting `DAGU_HOME` or `DAGU_DAGS_DIR` only points a local CLI at the server's f
 | Run status, history, logs | `dagu_read` (`runs`, `run`, `run_logs`) | `GET /dag-runs`, `GET /dag-runs/{name}/{id}` | `history`, `status` |
 | List or read nodes and inventories | `dagu_read` (`nodes`, `node`, `inventories`) | `GET /nodes`, `GET /nodes/{name}`, `GET /inventories` | nodes: `dagu nodes list`, `show`; inventories: `dagu nodes export` prints them with their nodes |
 | Forget an offline worker node (admin; ask first) | not supported | `DELETE /nodes/{name}` | `dagu nodes forget` |
-| Add a worker on another host (admin) | not supported | `GET /workers/join-readiness`, then `POST /workers/invites` | not supported; `dagu worker invite` runs on a host with the coordinator's peer token |
+| Add a worker on another host (admin) | `dagu_execute` `add_worker`: first without `address` for readiness, then with `address` | `GET /workers/join-readiness`, then `POST /workers/invites` | not supported; `dagu worker invite` runs on a host with the coordinator's peer token |
 | List or delete worker invites (admin; ask before deleting) | not supported | `GET /workers/invites`, `DELETE /workers/invites/{id}` | no |
 | Remove a worker that joined with an invite (admin; ask first) | not supported | `POST /workers/removals` `{"workerId": "<worker ID>", "certificateId": "<certificate ID>", "runs": "finish"}` (`runs`: `finish` or `stop`) | no |
 | Approve, reject, push back a waiting step | `dagu_execute` | where supported | not supported |

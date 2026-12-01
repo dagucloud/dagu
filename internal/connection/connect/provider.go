@@ -31,7 +31,9 @@ type Provider interface {
 	// client, endpoint, redirect URI, and requested scopes; opts carry the
 	// PKCE verifier.
 	Exchange(ctx context.Context, cfg *oauth2.Config, conn *connection.Connection, code string, opts ...oauth2.AuthCodeOption) (*oauth2.Token, error)
-	// Identity returns the account that token was issued for.
+	// Identity returns the account that token was issued for. A provider
+	// that cannot tell the account returns an empty Identity, and the
+	// connection then records no account.
 	Identity(ctx context.Context, app *connection.App, token *oauth2.Token) (Identity, error)
 	// Probe checks each of conn's services with token, issued to app, and
 	// returns one result per service. It returns once ctx ends, reporting

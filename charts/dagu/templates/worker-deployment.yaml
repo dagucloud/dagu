@@ -132,9 +132,10 @@ spec:
               port: health
             initialDelaySeconds: 10
             periodSeconds: 10
+          # A rollout waits for pods that reached a coordinator.
           readinessProbe:
             httpGet:
-              path: /health
+              path: {{ include "dagu.workerReadyPath" $ }}
               port: health
             initialDelaySeconds: 5
             periodSeconds: 5

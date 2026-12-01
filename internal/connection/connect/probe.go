@@ -60,6 +60,12 @@ func (e *Engine) Providers() []connection.Provider {
 	return slices.Sorted(maps.Keys(e.providers))
 }
 
+// Tokens returns the source of live access tokens that the engine was
+// configured with.
+func (e *Engine) Tokens() broker.Source {
+	return e.tokens
+}
+
 // Guide returns the Guide of provider, or nil when it gives none.
 func (e *Engine) Guide(provider connection.Provider) Guide {
 	guide, _ := e.providers[provider].(Guide)

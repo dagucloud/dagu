@@ -87,6 +87,8 @@ func TestAdmissionFailures(t *testing.T) {
 		{"no_agent.yaml", `connection "ops-mail": app "google-std" lacks the agent flag`},
 		{"not_a_service.yaml", `connection "work-google": server "drive" is not one of its services`},
 		{"no_mcp_server.yaml", `connection "ops-mail": service "mailbox" has no MCP server`},
+		{"http_request_not_https.yaml", `connection "ops-mail": http.request URL http://gmail.googleapis.com is not HTTPS`},
+		{"http_request_unbound.yaml", `connection "ops-mail": http.request URL host api.example.com is not one of its bound hosts`},
 		// A .global connection is no fallback for a DAG in a workspace.
 		{"global_no_fallback.yaml", `connection not found: "shared-google" in workspace "ops"`},
 		// A workspace's connection never serves a DAG without a label.

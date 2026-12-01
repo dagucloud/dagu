@@ -118,6 +118,7 @@ type API struct {
 	storedConnections    func() (connection.Store, error)
 	connectEngine        *connect.Engine
 	toolCatalog          *toolcatalog.Reader
+	toolCalls            toolCalls // Try it calls in flight
 	connectionStatus     func(context.Context, broker.StatusChange)
 	attention            attentionCounts
 	publicURL            func() string // The server's usable public URL, or empty
@@ -149,7 +150,7 @@ type API struct {
 	selfUpgrader         SelfUpgrader
 	dagMutationNotifier  func(fileName string)
 	wikiMutationNotifier func()
-	connectionRemoved    func()
+	connectionChanged    func()
 	baseConfigProvider   dagsettings.BaseConfigProvider
 	oidcRoleMapping      func() config.OIDCRoleMapping
 	openCodeHost         *opencodehost.Host
@@ -578,12 +579,12 @@ func WithDAGMutationNotifier(fn func(fileName string)) APIOption {
 	}
 }
 
-// WithConnectionRemovedNotifier returns an APIOption that is called after a
-// connection is removed, which changes what needs reconnecting without a
-// connection event.
-func WithConnectionRemovedNotifier(fn func()) APIOption {
+// WithConnectionChangedNotifier returns an APIOption that is called after a
+// connection is removed or its new tokens go live, which change what needs
+// attention without a connection event.
+func WithConnectionChangedNotifier(fn func()) APIOption {
 	return func(a *API) {
-		a.connectionRemoved = fn
+		a.connectionChanged = fn
 	}
 }
 

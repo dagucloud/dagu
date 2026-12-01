@@ -93,6 +93,14 @@ func TestConnectionCLI(t *testing.T) {
 	inUse.ExpectNonZeroExitCode()
 	inUse.ExpectStderrContains("is used by connections global/work")
 
+	// Try it prints the output an mcp.call step writes, here the auth
+	// error of a connection that never signed in, and fails.
+	call := dagu.RunWithEnv(env, "connection", "call", "work", "--server", "gmail", "--tool", "search_threads", "--yes")
+	call.ExpectNonZeroExitCode()
+	require.Contains(t, call.Stdout(), `"detail": "reconnect_required"`)
+	call.ExpectStderrContains("auth: ")
+	call.ExpectStdoutNotContains(cliClientSecret)
+
 	remove := dagu.RunWithEnv(env, "connections", "remove", "work", "--yes")
 	remove.ExpectExitCode(0)
 	require.Contains(t, remove.Stdout(), "Connection work was removed.")
