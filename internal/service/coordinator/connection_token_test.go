@@ -55,6 +55,7 @@ type connectionRun struct {
 	refreshes *atomic.Int32
 	conns     connection.Store
 	tokens    broker.Source
+	leases    dispatch.DAGRunLeaseStore
 	// withCertificate returns the context of a call with the worker
 	// certificate id.
 	withCertificate func(id string) context.Context
@@ -160,7 +161,7 @@ func newConnectionRun(t *testing.T) connectionRun {
 	}
 	return connectionRun{
 		handler: handler, attemptKey: attemptKey, attemptID: attempt.ID(), refreshes: refreshes, conns: conns, tokens: tokens,
-		withCertificate: withCertificate,
+		leases: leases, withCertificate: withCertificate,
 	}
 }
 
@@ -313,7 +314,7 @@ func TestResolveConnectionTokenDenied(t *testing.T) {
 
 	// FailedPrecondition is kept for a connection that needs reconnecting.
 	_, err = coordinator.NewHandler(coordinator.HandlerConfig{ConnectionStore: run.conns, ConnectionTokens: run.tokens, ConnectionsEnabled: true}).ResolveConnectionToken(context.Background(),
-		&coordinatorv1.ResolveConnectionTokenRequest{WorkerId: "worker-1", AttemptKey: run.attemptKey, AttemptId: run.attemptID, Connection: "work"})
+		&coordinatorv1.ResolveConnectionTokenRequest{WorkerId: "worker-1", AttemptKey: run.attemptKey, AttemptId: run.attemptID, ClaimToken: "claim-1", Connection: "work"})
 	assert.Equal(t, codes.Internal, status.Code(err), "no lease store")
 }
 
@@ -353,6 +354,32 @@ func TestResolveConnectionTokenNeedsDispatchedWorker(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A lease rebuilt from run status holds no claim token, so a call on the
+// peer token is refused with any claim token or none, while the accepting
+// certificate still proves the dispatch.
+func TestResolveConnectionTokenLeaseWithoutClaimToken(t *testing.T) {
+	t.Parallel()
+	run := newConnectionRun(t)
+	lease, err := run.leases.Get(context.Background(), run.attemptKey)
+	require.NoError(t, err)
+	rebuilt := *lease
+	rebuilt.AttemptKey, rebuilt.ClaimToken = "rebuilt-key", ""
+	require.NoError(t, run.leases.Upsert(context.Background(), rebuilt))
+	request := func(claimToken string) *coordinatorv1.ResolveConnectionTokenRequest {
+		return &coordinatorv1.ResolveConnectionTokenRequest{
+			WorkerId: "worker-1", AttemptKey: "rebuilt-key", AttemptId: run.attemptID, ClaimToken: claimToken, Connection: "work",
+		}
+	}
+
+	for _, claimToken := range []string{"", "claim-1"} {
+		_, err := run.handler.ResolveConnectionToken(context.Background(), request(claimToken))
+		assert.Equal(t, codes.PermissionDenied, status.Code(err), "claim token %q", claimToken)
+	}
+	resp, err := run.handler.ResolveConnectionToken(run.withCertificate("cert-a"), request(""))
+	require.NoError(t, err)
+	assert.Equal(t, "at-1", resp.GetAccessToken())
 }
 
 // The client keeps the coordinator's status, so a worker tells a missing

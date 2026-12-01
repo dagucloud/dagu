@@ -164,15 +164,17 @@ func (h *Handler) connectionAccount(ctx context.Context, conn *connection.Connec
 // tells the worker that the connection needs reconnecting. A child the run
 // reaches only by a reference is denied with the reason.
 func (h *Handler) connectionDAG(ctx context.Context, req *coordinatorv1.ResolveConnectionTokenRequest) (*ir.DAG, error) {
+	// Such a call is refused whatever the lease holds, so it is refused
+	// before the lease is read and tells nothing about the attempt.
+	if req.GetClaimToken() == "" && h.callerCertificate(ctx) == nil {
+		return nil, status.Errorf(codes.PermissionDenied,
+			"connection %q: %s: a worker on the peer token must send the attempt's claim token; upgrade the worker", req.GetConnection(), connectionAccessDenied)
+	}
 	lease, err := h.heldLease(ctx, req.GetWorkerId(), req.GetAttemptKey(), req.GetAttemptId(), connectionAccessDenied)
 	if err != nil {
 		return nil, notReconnect(err)
 	}
 	if !h.dispatchedToCaller(ctx, lease, req.GetClaimToken()) {
-		if req.GetClaimToken() == "" {
-			return nil, status.Errorf(codes.PermissionDenied,
-				"connection %q: %s: a worker on the peer token must send the attempt's claim token; upgrade the worker", req.GetConnection(), connectionAccessDenied)
-		}
 		return nil, status.Error(codes.PermissionDenied, connectionAccessDenied)
 	}
 	attempt, err := h.authorizedAttempt(ctx, lease, connectionAccessDenied)
