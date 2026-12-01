@@ -930,14 +930,25 @@ describe('MCP wizard', () => {
   });
 
   // Naming an app skips discovery, so the request carries the app and no
-  // client kind. Only an mcp app that a user registered is offered.
+  // client kind. Only an mcp app that a user registered, and that this
+  // server can sign in through, is offered: on a server without a public
+  // URL, neither a web client nor a public one qualifies.
   it('names an mcp app an admin added', async () => {
     const user = userEvent.setup();
-    routes([
-      mcpApp(),
-      mcpApp({ id: 'cimd-1', name: 'MCP auth', kind: OAuthAppKind.cimd }),
-      oauth2App(),
-    ]);
+    routes(
+      [
+        mcpApp({ clientType: OAuthClientType.desktop }),
+        mcpApp({ id: 'web', name: 'Web MCP' }),
+        mcpApp({
+          id: 'public',
+          name: 'Public MCP',
+          clientType: OAuthClientType.public,
+        }),
+        mcpApp({ id: 'cimd-1', name: 'MCP auth', kind: OAuthAppKind.cimd }),
+        oauth2App(),
+      ],
+      DESKTOP_ONLY
+    );
     mocks.routes['POST /connections'] = () => ({});
     createdMCPRoute();
 
@@ -953,10 +964,9 @@ describe('MCP wizard', () => {
     await user.click(
       await within(dialog).findByRole('radio', { name: /Tracker/ })
     );
-    expect(
-      within(dialog).queryByRole('radio', { name: /MCP auth/ })
-    ).toBeNull();
-    expect(within(dialog).queryByRole('radio', { name: /Example/ })).toBeNull();
+    for (const hidden of [/Web MCP/, /Public MCP/, /MCP auth/, /Example/]) {
+      expect(within(dialog).queryByRole('radio', { name: hidden })).toBeNull();
+    }
     await user.click(create);
 
     expect(

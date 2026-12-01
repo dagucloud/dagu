@@ -24,6 +24,7 @@ import {
 import { NameField, TokenReadWarning } from './shared';
 
 type OAuthApp = components['schemas']['OAuthApp'];
+type ConnectionRedirect = components['schemas']['ConnectionRedirect'];
 type CreateConnectionRequest = components['schemas']['CreateConnectionRequest'];
 
 /** What the MCP wizard collects besides the connection's name. */
@@ -48,14 +49,15 @@ export const EMPTY_MCP_DRAFT: MCPDraft = {
  */
 export function mcpDraftReady(
   draft: MCPDraft,
-  apps: OAuthApp[] | undefined
+  apps: OAuthApp[] | undefined,
+  redirects: ConnectionRedirect[]
 ): boolean {
   return (
     draft.url.trim() !== '' &&
     resourceProblem(draft.url) === null &&
     invalidScopes(splitScopes(draft.scopes)).length === 0 &&
     (draft.client !== MCPClientChoice.app ||
-      !!apps?.some((app) => app.id === draft.app && fitsMCP(app)))
+      !!apps?.some((app) => app.id === draft.app && fitsMCP(app, redirects)))
   );
 }
 
@@ -97,6 +99,7 @@ export function MCPConnectionStep({
   apps,
   appsError,
   onRetryApps,
+  redirects,
 }: {
   workspace: string;
   name: string;
@@ -109,6 +112,7 @@ export function MCPConnectionStep({
   apps: OAuthApp[] | undefined;
   appsError: unknown;
   onRetryApps: () => void;
+  redirects: ConnectionRedirect[];
 }): React.ReactElement {
   const { ts } = useI18n();
   const [advanced, setAdvanced] = useState(
@@ -164,7 +168,7 @@ export function MCPConnectionStep({
       ),
     },
   ];
-  const fitting = (apps ?? []).filter(fitsMCP);
+  const fitting = (apps ?? []).filter((app) => fitsMCP(app, redirects));
 
   return (
     <div className="space-y-3">
@@ -249,7 +253,7 @@ export function MCPConnectionStep({
                 <legend className="mb-1 font-medium">{ts('OAuth app')}</legend>
                 {fitting.length === 0 && (
                   <p className="text-muted-foreground">
-                    {ts('No admin has added an MCP app yet.')}
+                    {ts('No MCP app fits this server yet.')}
                   </p>
                 )}
                 {fitting.map((app) => (

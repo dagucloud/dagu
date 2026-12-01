@@ -286,7 +286,7 @@ export const connectionMessages = defineMessages({
       'Dagu reads the server’s authorization metadata when the connection is created, and sends its token only to this URL.',
     'Advanced settings': 'Advanced settings',
     'OAuth client': 'OAuth client',
-    'No admin has added an MCP app yet.': 'No admin has added an MCP app yet.',
+    'No MCP app fits this server yet.': 'No MCP app fits this server yet.',
     'Separate scopes with spaces. The app skips discovery, so give the scopes the server needs.':
       'Separate scopes with spaces. The app skips discovery, so give the scopes the server needs.',
     'Optional. Separate scopes with spaces. Leave it empty to ask for the scopes the server names.':
@@ -572,7 +572,7 @@ export const connectionMessages = defineMessages({
       'Dagu 在创建连接时读取服务器的授权元数据，并且只将其令牌发送到此 URL。',
     'Advanced settings': '高级设置',
     'OAuth client': 'OAuth 客户端',
-    'No admin has added an MCP app yet.': '还没有管理员添加 MCP 应用。',
+    'No MCP app fits this server yet.': '还没有适合此服务器的 MCP 应用。',
     'Separate scopes with spaces. The app skips discovery, so give the scopes the server needs.':
       '请用空格分隔权限范围。该应用会跳过发现，因此请填写服务器所需的权限范围。',
     'Optional. Separate scopes with spaces. Leave it empty to ask for the scopes the server names.':
@@ -870,8 +870,8 @@ export const connectionMessages = defineMessages({
       'Dagu は接続の作成時にサーバーの認可メタデータを読み取り、トークンをこの URL にのみ送信します。',
     'Advanced settings': '詳細設定',
     'OAuth client': 'OAuth クライアント',
-    'No admin has added an MCP app yet.':
-      '管理者が追加した MCP アプリはまだありません。',
+    'No MCP app fits this server yet.':
+      'このサーバーに合う MCP アプリはまだありません。',
     'Separate scopes with spaces. The app skips discovery, so give the scopes the server needs.':
       'スコープはスペースで区切ってください。アプリは検出を行わないため、サーバーが必要とするスコープを指定してください。',
     'Optional. Separate scopes with spaces. Leave it empty to ask for the scopes the server names.':
@@ -1173,8 +1173,8 @@ export const connectionMessages = defineMessages({
       'Dagu liest die Autorisierungsmetadaten des Servers beim Erstellen der Verbindung und sendet sein Token nur an diese URL.',
     'Advanced settings': 'Erweiterte Einstellungen',
     'OAuth client': 'OAuth-Client',
-    'No admin has added an MCP app yet.':
-      'Noch hat kein Admin eine MCP-App hinzugefügt.',
+    'No MCP app fits this server yet.':
+      'Noch keine MCP-App passt zu diesem Server.',
     'Separate scopes with spaces. The app skips discovery, so give the scopes the server needs.':
       'Trennen Sie Scopes durch Leerzeichen. Die App überspringt die Erkennung, geben Sie also die Scopes an, die der Server braucht.',
     'Optional. Separate scopes with spaces. Leave it empty to ask for the scopes the server names.':
@@ -1477,8 +1477,8 @@ export const connectionMessages = defineMessages({
       'Dagu lit les métadonnées d’autorisation du serveur à la création de la connexion, et n’envoie son jeton qu’à cette URL.',
     'Advanced settings': 'Paramètres avancés',
     'OAuth client': 'Client OAuth',
-    'No admin has added an MCP app yet.':
-      'Aucun administrateur n’a encore ajouté d’application MCP.',
+    'No MCP app fits this server yet.':
+      'Aucune application MCP ne convient encore à ce serveur.',
     'Separate scopes with spaces. The app skips discovery, so give the scopes the server needs.':
       'Séparez les portées par des espaces. L’application saute la découverte, indiquez donc les portées dont le serveur a besoin.',
     'Optional. Separate scopes with spaces. Leave it empty to ask for the scopes the server names.':

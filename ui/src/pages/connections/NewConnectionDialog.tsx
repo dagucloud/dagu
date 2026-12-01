@@ -362,7 +362,11 @@ export function NewConnectionDialog({
         oauth2DraftReady(oauth2, oauth2App, providers),
     },
     mcp: {
-      ready: nameValid && !taken && mcpDraftReady(mcp, appList?.apps),
+      ready:
+        nameValid &&
+        !taken &&
+        !!providers &&
+        mcpDraftReady(mcp, appList?.apps, providers.redirects),
     },
   };
   const back: Partial<Record<Step, Step>> = {
@@ -407,7 +411,7 @@ export function NewConnectionDialog({
               {dcrOffered && (
                 <Button
                   size="sm"
-                  disabled={creating}
+                  disabled={creating || !next.mcp.ready}
                   onClick={() => {
                     const draft = { ...mcp, client: MCPClientChoice.dcr };
                     setMCP(draft);
@@ -498,7 +502,7 @@ export function NewConnectionDialog({
               onDraft={setOAuth2}
             />
           )}
-          {mcpWizard && (
+          {mcpWizard && providers && (
             <MCPConnectionStep
               workspace={workspace}
               name={name}
@@ -510,6 +514,7 @@ export function NewConnectionDialog({
               apps={appList?.apps}
               appsError={appsError}
               onRetryApps={() => void reloadApps()}
+              redirects={providers.redirects}
             />
           )}
         </div>

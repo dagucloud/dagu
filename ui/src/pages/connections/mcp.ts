@@ -7,9 +7,10 @@ import {
   OAuthAppStatus,
   type components,
 } from '@/api/v1/schema';
-import { EndpointProblem, endpointProblem } from './oauth2';
+import { EndpointProblem, canSignIn, endpointProblem } from './oauth2';
 
 type OAuthApp = components['schemas']['OAuthApp'];
+type ConnectionRedirect = components['schemas']['ConnectionRedirect'];
 
 /**
  * The client a new mcp connection asks for: the server's automatic choice,
@@ -47,12 +48,19 @@ export function resourceProblem(raw: string): EndpointProblem | null {
     : EndpointProblem.scheme;
 }
 
-/** Whether a new mcp connection can name app in place of discovery. */
-export function fitsMCP(app: OAuthApp): boolean {
+/**
+ * Whether a new mcp connection can name app in place of discovery and
+ * sign in through it on this server.
+ */
+export function fitsMCP(
+  app: OAuthApp,
+  redirects: ConnectionRedirect[]
+): boolean {
   return (
     app.provider === ConnectionProviderName.mcp &&
     app.kind === OAuthAppKind.byo &&
-    app.status === OAuthAppStatus.ok
+    app.status === OAuthAppStatus.ok &&
+    canSignIn(app, redirects)
   );
 }
 
