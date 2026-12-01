@@ -78,7 +78,10 @@ func newProjectWikis(cfg *config.Config, registry project.Registry, shared *file
 		cfg:      cfg,
 		registry: registry,
 		shared:   shared,
-		foldCase: fileutil.IsCaseInsensitiveFS(cfg.Paths.WikiDir),
+		// The probe names an entry inside the wiki directory, so it tests
+		// the file system that holds the wiki's top-level folders, not that of
+		// its parent.
+		foldCase: fileutil.IsCaseInsensitiveFS(filepath.Join(cfg.Paths.WikiDir, "x")),
 		own:      make(map[string]*filewiki.Store),
 		opening:  make(map[string]*sync.Mutex),
 	}
