@@ -240,9 +240,11 @@ the `start-all` shutdown budget, before it kills `dagu`.
 | `DAGU_LOGIN_SHELL_PATH` | `always` | launchd and systemd already trigger `auto` (Spec 109, PR #4421); the Windows supervisor and XDG autostart do not, so the value is set everywhere. |
 | `DAGU_AUTH_BUILTIN_INITIAL_ADMIN_USERNAME`, `..._PASSWORD_FILE` | first start only | Silent sign-in, below. |
 
-Dagu Desktop sets no `DAGU_HOME`. The values live in the service definition
-(plist, unit or task), so Dagu runs the same way whether the app is open or
-not.
+The service definition gets `DAGU_HOME` only when the login shell sets it
+or the user picks a folder in Settings (see Data folder); otherwise the
+server resolves its folders as the CLI does. The values live in the service
+definition (plist, unit or task), so Dagu runs the same way whether the app
+is open or not.
 
 ### Data folder
 
