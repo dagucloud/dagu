@@ -1255,7 +1255,7 @@ an event, so a first connect from `pending` sends none.
   result.
 - A server holds at most 8 Try it calls, 4 per user; another call gets
   429. Arguments or answer content over 64 KiB get 413. A call that reads
-  more than 256 KiB of responses, or returns more than 192 KiB of output,
+  more than 192 KiB of responses, or returns more than 128 KiB of output,
   fails with kind `too_large`.
 
 ### CLI

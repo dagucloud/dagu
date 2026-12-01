@@ -44,7 +44,7 @@ const (
 	// its answer, as JSON.
 	maxToolCallForm = 64 << 10
 	// maxToolCallOutput bounds the output that a call returns.
-	maxToolCallOutput = 192 << 10
+	maxToolCallOutput = 128 << 10
 	// maxToolCallResponses bounds the bytes a call reads from the MCP
 	// server: its output and a form.
 	maxToolCallResponses = maxToolCallOutput + maxToolCallForm

@@ -274,14 +274,6 @@ func (r redactor) occursIn(data []byte) bool {
 	return false
 }
 
-// encodedString returns s as writeJSON encodes it, without its quotes.
-func encodedString(s string) []byte {
-	var buf bytes.Buffer
-	_ = writeJSON(&buf, s)
-	encoded := bytes.TrimSpace(buf.Bytes())
-	return encoded[1 : len(encoded)-1]
-}
-
 // redactJSON writes the one JSON value of data to out with secrets masked
 // in its string values, keeping keys, numbers, and booleans as written.
 func (r redactor) redactJSON(out *bytes.Buffer, data []byte) error {
@@ -292,6 +284,16 @@ func (r redactor) redactJSON(out *bytes.Buffer, data []byte) error {
 	var stack []frame
 	dec := json.NewDecoder(bytes.NewReader(data))
 	dec.UseNumber()
+	// One encoder writes every scalar, as writeJSON would, into out.
+	enc := json.NewEncoder(out)
+	enc.SetEscapeHTML(false)
+	scalar := func(v any) error {
+		if err := enc.Encode(v); err != nil {
+			return err
+		}
+		out.Truncate(out.Len() - 1)
+		return nil
+	}
 	for {
 		tok, err := dec.Token()
 		if errors.Is(err, io.EOF) {
@@ -326,16 +328,15 @@ func (r redactor) redactJSON(out *bytes.Buffer, data []byte) error {
 			if !isKey {
 				t = r.apply(t)
 			}
-			out.WriteByte('"')
-			out.Write(encodedString(t))
-			out.WriteByte('"')
+			if err := scalar(t); err != nil {
+				return err
+			}
 		case json.Number:
 			out.WriteString(string(t))
 		default:
-			if err := writeJSON(out, t); err != nil {
+			if err := scalar(t); err != nil {
 				return err
 			}
-			out.Truncate(out.Len() - 1)
 		}
 	}
 }
