@@ -211,12 +211,12 @@ func TestParseParamTokens_Matrix(t *testing.T) {
 		{
 			name:     "EmptyInput",
 			input:    "",
-			expected: []paramToken{},
+			expected: nil,
 		},
 		{
 			name:     "WhitespaceInput",
 			input:    "   ",
-			expected: []paramToken{},
+			expected: nil,
 		},
 		{
 			name:  "UnterminatedDoubleQuoteFallback",
@@ -225,6 +225,46 @@ func TestParseParamTokens_Matrix(t *testing.T) {
 				{Name: "", Value: "A="},
 				{Name: "", Value: "unterminated"},
 				{Name: "B", Value: "2"},
+			},
+		},
+		{
+			name:  "UnterminatedQuoteEndsAtLastEscapedQuote",
+			input: `A="x \"y\" z`,
+			expected: []paramToken{
+				{Name: "A", Value: `"x \"y\"`},
+				{Name: "", Value: "z"},
+			},
+		},
+		{
+			name:  "BackslashBeforeEscapedQuote",
+			input: `A="a\\" B=1`,
+			expected: []paramToken{
+				{Name: "A", Value: `a\`},
+				{Name: "B", Value: "1"},
+			},
+		},
+		{
+			name:  "UnterminatedBacktickIsBareText",
+			input: "A=`x y",
+			expected: []paramToken{
+				{Name: "A", Value: "`x"},
+				{Name: "", Value: "y"},
+			},
+		},
+		{
+			name:  "NameWithoutValueIsPositional",
+			input: `A= B`,
+			expected: []paramToken{
+				{Name: "", Value: "A="},
+				{Name: "", Value: "B"},
+			},
+		},
+		{
+			name:  "EqualsAtStartAndInValue",
+			input: `=v k=v=w`,
+			expected: []paramToken{
+				{Name: "", Value: "=v"},
+				{Name: "k", Value: "v=w"},
 			},
 		},
 	}
