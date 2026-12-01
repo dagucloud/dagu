@@ -14,7 +14,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"runtime"
@@ -197,7 +196,16 @@ var (
 	rowPattern       = regexp.MustCompile(`Row (L-\d+)`)
 	headingPattern   = regexp.MustCompile(`heading: ([^\n]+)`)
 	pageMarkerPrefix = regexp.MustCompile(`(?s)^(.*?)(Accessibility Tree:|DOM:)(.*)$`)
+	// summaryWrap matches a line break of the start command's summary tree
+	// with the tree drawing that indents the next line.
+	summaryWrap = regexp.MustCompile(`\s*\n[│├└─ ]*`)
 )
+
+// summary returns the summary tree the start command printed with its lines
+// joined, so a step's wrapped error reads as one line.
+func summary(result *harness.Result) string {
+	return summaryWrap.ReplaceAllString(result.Stdout(), " ")
+}
 
 // scriptedModel answers like a model reading the page it is sent: it picks
 // the button named in an act instruction, judges quoted text against the
@@ -323,7 +331,7 @@ func (m *scriptedModel) serve(w http.ResponseWriter, r *http.Request) {
 
 func startShop(t *testing.T) string {
 	t.Helper()
-	items := &itemPages{}
+	items := newItemPages()
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/rows" {
 			w.Header().Set("Content-Type", "text/html")
@@ -423,31 +431,70 @@ func startShop(t *testing.T) string {
 	return server.URL
 }
 
-// itemPages serves a page per foreach item at /items/page?item=N, and at
-// /items/turn?item=N answers 200 once the page of item N-1 has been
-// served, so an item's turn comes while the item before it shows its page.
+// foreachItems is how many items foreach_items.yaml runs.
+const foreachItems = 2
+
+// itemPage shows "Item N ready" once /items/next answers for its item.
+const itemPage = `<!doctype html><title>Item %[1]d</title><p id="status">Item %[1]d</p>
+<script>
+fetch('/items/next?item=%[1]d').then((response) => {
+  if (response.ok) document.getElementById('status').textContent = 'Item %[1]d ready';
+});
+</script>`
+
+// itemPages serves a page per foreach item at /items/page?item=N. At
+// /items/turn?item=N it answers 200 once the page of item N-1 has been
+// served, so an item's turn comes while the item before it shows its page,
+// and at /items/next?item=N once the page of item N+1 has been served, so
+// an item's page is ready only after the next item's browser loaded its own.
 type itemPages struct {
-	mu     sync.Mutex
-	served map[string]bool
+	// served[N] is closed once the page of item N has been served.
+	served [foreachItems]chan struct{}
+	once   [foreachItems]sync.Once
+}
+
+func newItemPages() *itemPages {
+	p := &itemPages{}
+	for i := range p.served {
+		p.served[i] = make(chan struct{})
+	}
+	return p
 }
 
 func (p *itemPages) serve(w http.ResponseWriter, r *http.Request) {
-	item := r.URL.Query().Get("item")
-	p.mu.Lock()
-	defer p.mu.Unlock()
+	index, err := strconv.Atoi(r.URL.Query().Get("item"))
+	if err != nil || index < 0 || index >= foreachItems {
+		http.Error(w, "no such item", http.StatusBadRequest)
+		return
+	}
 	switch r.URL.Path {
 	case "/items/page":
-		if p.served == nil {
-			p.served = map[string]bool{}
-		}
-		p.served[item] = true
+		p.once[index].Do(func() { close(p.served[index]) })
 		w.Header().Set("Content-Type", "text/html")
-		_, _ = fmt.Fprintf(w, "<!doctype html><title>Item %s</title><p>Item %s</p>", html.EscapeString(item), html.EscapeString(item))
+		_, _ = fmt.Fprintf(w, itemPage, index)
 	case "/items/turn":
-		index, err := strconv.Atoi(item)
-		if err != nil || index > 0 && !p.served[strconv.Itoa(index-1)] {
+		if index > 0 && !isClosed(p.served[index-1]) {
 			w.WriteHeader(http.StatusServiceUnavailable)
 		}
+	case "/items/next":
+		if index+1 == foreachItems {
+			return
+		}
+		select {
+		case <-p.served[index+1]:
+		case <-r.Context().Done():
+		case <-time.After(browserCommandTimeout):
+			w.WriteHeader(http.StatusGatewayTimeout)
+		}
+	}
+}
+
+func isClosed(signal chan struct{}) bool {
+	select {
+	case <-signal:
+		return true
+	default:
+		return false
 	}
 }
 
@@ -490,41 +537,6 @@ func serveBids(w http.ResponseWriter, r *http.Request) {
 		time.Sleep(bidsAnswerDelay)
 		_, _ = fmt.Fprintf(w, bidsResultsPage, html.EscapeString(region))
 	}
-}
-
-// requireChrome skips when no Chrome is installed, except in CI, where the
-// runners provide one.
-func requireChrome(t *testing.T) {
-	t.Helper()
-	if os.Getenv("CHROME_PATH") != "" {
-		return
-	}
-	var candidates []string
-	switch runtime.GOOS {
-	case "darwin":
-		candidates = []string{"/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"}
-	case "windows":
-		for _, root := range []string{os.Getenv("PROGRAMFILES"), os.Getenv("PROGRAMFILES(X86)"), os.Getenv("LOCALAPPDATA")} {
-			if root != "" {
-				candidates = append(candidates, filepath.Join(root, "Google", "Chrome", "Application", "chrome.exe"))
-			}
-		}
-	default:
-		for _, name := range []string{"google-chrome-stable", "google-chrome", "chromium-browser", "chromium"} {
-			if path, err := exec.LookPath(name); err == nil {
-				candidates = append(candidates, path)
-			}
-		}
-	}
-	for _, candidate := range candidates {
-		if _, err := os.Stat(candidate); err == nil {
-			return
-		}
-	}
-	if os.Getenv("CI") != "" {
-		t.Fatal("Chrome is required in CI; set CHROME_PATH")
-	}
-	t.Skip("Chrome is not installed; set CHROME_PATH to run browser conformance tests")
 }
 
 // receivedFile is a file the receipts page sent.
@@ -587,11 +599,21 @@ type browserEnv struct {
 	env   []string
 }
 
+// newBrowserEnv sets up a test whose runs start browsers. It takes one of
+// the browser slots for the rest of the test.
 func newBrowserEnv(t *testing.T) *browserEnv {
 	t.Helper()
-	requireChrome(t)
+	b := newLaunchlessEnv(t)
 	browserSlot <- struct{}{}
 	t.Cleanup(func() { <-browserSlot })
+	return b
+}
+
+// newLaunchlessEnv sets up a test whose runs fail before a browser starts,
+// so it takes no browser slot.
+func newLaunchlessEnv(t *testing.T) *browserEnv {
+	t.Helper()
+	harness.RequireChrome(t)
 	model, modelURL := startModel(t)
 	// The harness sets CI, where the browser runtime turns off the sandbox,
 	// so the tests turn it off explicitly instead of being refused.
@@ -608,6 +630,12 @@ func newBrowserEnv(t *testing.T) *browserEnv {
 	}
 }
 
+// A multi-operation run acts under a model-judged when, checks fixed
+// conditions, extracts, and saves the screenshots its operations and its
+// screenshots setting ask for. A fixed text check folds full-width
+// characters and whitespace on both sides, so a check written in ASCII
+// finds an order number the page shows in full-width, in expect and in
+// when alike.
 func TestBrowserRunCheckout(t *testing.T) {
 	t.Parallel()
 
@@ -616,25 +644,15 @@ func TestBrowserRunCheckout(t *testing.T) {
 
 	b.dagu.ExpectTextFileContent("order.out", "A-100\n")
 	b.dagu.ExpectFileContains("shots.out", "confirmation.png", "final.png")
-	require.Equal(t, 1, b.model.count(kindAct))
-}
-
-// A fixed text check folds full-width characters and whitespace on both
-// sides, so a check written in ASCII finds an order number the page shows
-// in full-width, in expect and in when alike.
-func TestBrowserTextCheckFoldsWidth(t *testing.T) {
-	t.Parallel()
-
-	b := newBrowserEnv(t)
-	b.dagu.RunWithEnv(b.env, "start", "text_width.yaml").ExpectExitCode(0)
-
-	b.dagu.ExpectFileContains("shots.out", "receipt.png")
-	b.dagu.ExpectFileNotContains("shots.out", "never.png")
-	require.Equal(t, 0, b.model.count(kindAct))
+	b.dagu.ExpectFileContains("receipt_shots.out", "receipt.png")
+	b.dagu.ExpectFileNotContains("receipt_shots.out", "never.png")
+	require.Equal(t, 1, b.model.count(kindAct), "only the checkout acts")
 }
 
 // A file the page downloads is saved in the run artifacts before the step
 // ends, and its absolute path is published in the step's downloads output.
+// A goto to a file the site answers as a download ends as soon as the
+// download begins, rather than waiting for a page that never comes.
 func TestBrowserDownload(t *testing.T) {
 	t.Parallel()
 
@@ -642,115 +660,51 @@ func TestBrowserDownload(t *testing.T) {
 	b.dagu.RunWithEnv(b.env, "start", "download.yaml").ExpectExitCode(0)
 	b.dagu.ExpectTextFileContent("report.out", reportBody)
 	b.dagu.ExpectFileContains("downloads.out", `["`, string(filepath.Separator)+`report.csv"]`)
-}
-
-// A goto to a file the site answers as a download ends as soon as the
-// download begins, rather than waiting for a page that never comes, and
-// the file is saved in the run artifacts.
-func TestBrowserGotoDownload(t *testing.T) {
-	t.Parallel()
-
-	b := newBrowserEnv(t)
-	b.dagu.RunWithEnv(b.env, "start", "download_goto.yaml").ExpectExitCode(0)
-	b.dagu.ExpectTextFileContent("report.out", reportBody)
+	b.dagu.ExpectTextFileContent("report_goto.out", reportBody)
 }
 
 // A page that opens dialogs keeps working: the alert shown while it loads
-// and the confirm raised by an act are both accepted.
+// is accepted, and the confirm an act raises is answered as on_confirm
+// says. By default it is accepted. Under dismiss it is cancelled, so the
+// page keeps its row, and the step goes on. Under fail it is cancelled and
+// fails the act with the dialog's message.
 func TestBrowserDialogs(t *testing.T) {
 	t.Parallel()
 
 	b := newBrowserEnv(t)
-	b.dagu.RunWithEnv(b.env, "start", "dialogs.yaml").ExpectExitCode(0)
-	require.Equal(t, 1, b.model.count(kindAct))
-}
-
-// Under on_confirm: dismiss, the confirm an act raises is cancelled, so the
-// page keeps its row, and the step goes on.
-func TestBrowserDismissesConfirm(t *testing.T) {
-	t.Parallel()
-
-	b := newBrowserEnv(t)
-	b.dagu.RunWithEnv(b.env, "start", "dialogs_dismiss.yaml").ExpectExitCode(0)
-}
-
-// Under on_confirm: fail, the confirm an act raises is cancelled and fails
-// the act with the dialog's message.
-func TestBrowserFailsOnConfirm(t *testing.T) {
-	t.Parallel()
-
-	b := newBrowserEnv(t)
-	result := b.dagu.RunWithEnv(b.env, "start", "dialogs_fail.yaml")
+	result := b.dagu.RunWithEnv(b.env, "start", "dialogs.yaml")
 	result.ExpectNonZeroExitCode()
-	result.ExpectStderrContains(`do[0] act failed: confirm dialog "Delete the row?" was not expected`)
+	require.FileExists(t, b.dagu.ProjectPath("accepted.out"), "the accepted confirm deletes the row:\n%s", result.Stdout())
+	require.FileExists(t, b.dagu.ProjectPath("dismissed.out"), "the dismissed confirm keeps the row:\n%s", result.Stdout())
+	require.Contains(t, summary(result), `do[0] act failed: confirm dialog "Delete the row?" was not expected`)
+	require.Equal(t, 3, b.model.count(kindAct))
 }
 
-// A browser without a window sends the user agent the same browser sends
-// with one, learned on the first run and kept for the next, and reports a
-// screen that holds its window.
-func TestBrowserLooksHeaded(t *testing.T) {
-	t.Parallel()
-
-	b := newBrowserEnv(t)
-	for range 2 {
-		result := b.dagu.RunWithEnv(b.env, "start", "looks_headed.yaml")
-		result.ExpectExitCode(0)
-		result.ExpectStderrNotContains("warning:")
-	}
-}
-
-// A step that fails on a page the site answered with a bot check says so.
-func TestBrowserNamesBotCheck(t *testing.T) {
-	t.Parallel()
-
-	b := newBrowserEnv(t)
-	result := b.dagu.RunWithEnv(append(b.env, "BOT_CHECK=guarded"), "start", "bot_check.yaml")
-	result.ExpectNonZeroExitCode()
-	result.ExpectStderrContains("answered with a Cloudflare bot check (HTTP 403) in place of the page")
-}
-
-// A page the site answered with a bot check fails the extract that follows
-// before it runs, instead of reading the check as a page without data.
-func TestBrowserBotCheckFailsExtract(t *testing.T) {
-	t.Parallel()
-
-	b := newBrowserEnv(t)
-	result := b.dagu.RunWithEnv(b.env, "start", "bot_check_extract.yaml")
-	result.ExpectNonZeroExitCode()
-	result.ExpectStderrContains("do[0] extract failed: 127.0.0.1 answered with a Cloudflare bot check (HTTP 403) in place of the page")
-	b.dagu.ExpectNoFile("orders.out")
-	require.Zero(t, b.model.count(kindExtract))
-}
-
-// A step that fails on a page AWS WAF answered with its CAPTCHA, which it
-// marks with a header and HTTP 405, names the check.
-func TestBrowserNamesAWSWAFCaptcha(t *testing.T) {
-	t.Parallel()
-
-	b := newBrowserEnv(t)
-	result := b.dagu.RunWithEnv(append(b.env, "BOT_CHECK=captcha"), "start", "bot_check.yaml")
-	result.ExpectNonZeroExitCode()
-	result.ExpectStderrContains("answered with an AWS WAF CAPTCHA (HTTP 405) in place of the page")
-}
-
-// A step that fails on a page that shows a known challenge frame, as a
-// reCAPTCHA checkbox, names the check, though the site served the page.
-func TestBrowserNamesChallengeFrame(t *testing.T) {
-	t.Parallel()
-
-	b := newBrowserEnv(t)
-	result := b.dagu.RunWithEnv(append(b.env, "BOT_CHECK=recaptcha"), "start", "bot_check.yaml")
-	result.ExpectNonZeroExitCode()
-	result.ExpectStderrContains("shows a reCAPTCHA challenge (HTTP 200)")
-}
-
-// A bot check that passes on its own is waited out, so the step reads the
+// A step that fails on a page the site answered with a bot check names the
+// check: Cloudflare's, AWS WAF's CAPTCHA, which it marks with a header and
+// HTTP 405, and a known challenge frame, as a reCAPTCHA checkbox, though
+// the site served the page. Such a page fails the extract that follows
+// before it runs, instead of reading the check as a page without data. A
+// bot check that passes on its own is waited out, so the step reads the
 // page it stood in for.
-func TestBrowserWaitsForBotCheckToPass(t *testing.T) {
+func TestBrowserBotChecks(t *testing.T) {
 	t.Parallel()
 
 	b := newBrowserEnv(t)
-	b.dagu.RunWithEnv(b.env, "start", "bot_check_passes.yaml").ExpectExitCode(0)
+	result := b.dagu.RunWithEnv(b.env, "start", "bot_check.yaml")
+	result.ExpectNonZeroExitCode()
+	out := summary(result)
+	for _, refusal := range []string{
+		"do[0] expect failed: 127.0.0.1 answered with a Cloudflare bot check (HTTP 403) in place of the page",
+		"do[0] expect failed: 127.0.0.1 answered with an AWS WAF CAPTCHA (HTTP 405) in place of the page",
+		"do[0] expect failed: 127.0.0.1 shows a reCAPTCHA challenge (HTTP 200)",
+		"do[0] extract failed: 127.0.0.1 answered with a Cloudflare bot check (HTTP 403) in place of the page",
+	} {
+		require.Contains(t, out, refusal)
+	}
+	b.dagu.ExpectNoFile("orders.out")
+	require.Zero(t, b.model.count(kindExtract), "the extract never reads the check")
+	require.FileExists(t, b.dagu.ProjectPath("passed.out"), "the check that passes is waited out:\n%s", out)
 }
 
 // With the sandbox on, a browser step fails before starting a browser where
@@ -758,7 +712,7 @@ func TestBrowserWaitsForBotCheckToPass(t *testing.T) {
 func TestBrowserSandboxNotSilentlyOff(t *testing.T) {
 	t.Parallel()
 
-	b := newBrowserEnv(t)
+	b := newLaunchlessEnv(t)
 	env := slices.DeleteFunc(slices.Clone(b.env), func(entry string) bool {
 		return strings.HasPrefix(entry, "DAGU_BROWSER_SANDBOX=")
 	})
@@ -772,24 +726,19 @@ func TestBrowserSandboxNotSilentlyOff(t *testing.T) {
 // waited out even when the answer takes longer than a page gets to settle,
 // so the when, expect, extract, and act after it work on the results, not
 // on the window. A window that stays, as one to tick regions in and
-// register, is worked on as a page.
+// register, is worked on as a page. A step that fails on a searching window
+// the site left open over its error names the page behind the window and
+// captures it.
 func TestBrowserSearchingWindow(t *testing.T) {
 	t.Parallel()
 
 	b := newBrowserEnv(t)
-	b.dagu.RunWithEnv(b.env, "start", "searching_window.yaml").ExpectExitCode(0)
-	b.dagu.ExpectTextFileContent("heading.out", "Road repair\n")
-}
-
-// A step that fails on a searching window the site left open over its
-// error names the page behind the window and captures it.
-func TestBrowserNamesThePageBehindAWindowLeftOpen(t *testing.T) {
-	t.Parallel()
-
-	b := newBrowserEnv(t)
-	result := b.dagu.RunWithEnv(b.env, "start", "searching_window_error.yaml")
+	result := b.dagu.RunWithEnv(b.env, "start", "searching_window.yaml")
 	result.ExpectNonZeroExitCode()
-	result.ExpectStderrContains(`the page read is a window that the page "Bids" opened and that is still open in front of it`, "failure-opener.png shows that page")
+	b.dagu.ExpectTextFileContent("heading.out", "Road repair\n")
+	out := summary(result)
+	require.Contains(t, out, `the page read is a window that the page "Bids" opened and that is still open in front of it`)
+	require.Contains(t, out, "failure-opener.png shows that page")
 }
 
 // The items of a foreach each drive a browser of their own: an item whose
@@ -825,48 +774,41 @@ func TestBrowserShare(t *testing.T) {
 	b.dagu.RunWithEnv(b.env, "start", "share.yaml").ExpectExitCode(0)
 }
 
-// An extract with pages reads every page of a list that turns its pages in
-// place, and ends where the next button is gone. The model is asked to
-// turn a page only on the first run.
-func TestBrowserExtractPages(t *testing.T) {
-	t.Parallel()
-
-	b := newBrowserEnv(t)
-	env := append(b.env, "DAGU_HOME="+t.TempDir())
-	b.dagu.RunWithEnv(env, "start", "pages.yaml").ExpectExitCode(0)
-	b.dagu.ExpectTextFileContent("rows.out", `["L-1","L-2","L-3","L-4","L-5"]`+"\n")
-	require.Equal(t, 1, b.model.count(kindAct))
-
-	b.dagu.RunWithEnv(env, "start", "pages.yaml").ExpectExitCode(0)
-	b.dagu.ExpectTextFileContent("rows.out", `["L-1","L-2","L-3","L-4","L-5"]`+"\n")
-	require.Equal(t, 1, b.model.count(kindAct), "the second run replays the click")
-}
-
+// An extract reads the page into step outputs, from browser.extract and
+// from an extract with pages, which reads every page of a list that turns
+// its pages in place and ends where the next button is gone. The model is
+// asked to turn a page only on the first run. A browser without a window
+// sends the user agent the same browser sends with one, learned on the
+// first run and kept for the next, and reports a screen that holds its
+// window.
 func TestBrowserExtract(t *testing.T) {
 	t.Parallel()
 
 	b := newBrowserEnv(t)
-	b.dagu.RunWithEnv(b.env, "start", "extract.yaml").ExpectExitCode(0)
-	b.dagu.ExpectTextFileContent("heading.out", "Widget Checkout\n")
-}
-
-// A second run of the same step replays the recorded click without asking
-// the model.
-func TestBrowserReplayCache(t *testing.T) {
-	t.Parallel()
-
-	b := newBrowserEnv(t)
 	env := append(b.env, "DAGU_HOME="+t.TempDir())
-	b.dagu.RunWithEnv(env, "start", "click.yaml").ExpectExitCode(0)
+	first := b.dagu.RunWithEnv(env, "start", "pages.yaml")
+	first.ExpectExitCode(0)
+	first.ExpectStderrNotContains("warning:")
+	b.dagu.ExpectTextFileContent("heading.out", "Widget Checkout\n")
+	b.dagu.ExpectTextFileContent("rows.out", `["L-1","L-2","L-3","L-4","L-5"]`+"\n")
 	require.Equal(t, 1, b.model.count(kindAct))
 
-	b.dagu.RunWithEnv(env, "start", "click.yaml").ExpectExitCode(0)
-	require.Equal(t, 1, b.model.count(kindAct), "the replayed act makes no model request")
+	second := b.dagu.RunWithEnv(env, "start", "pages.yaml")
+	second.ExpectExitCode(0)
+	second.ExpectStderrNotContains("warning:")
+	b.dagu.ExpectTextFileContent("rows.out", `["L-1","L-2","L-3","L-4","L-5"]`+"\n")
+	require.Equal(t, 1, b.model.count(kindAct), "the second run replays the click")
 }
 
-// A step under ai: never runs without a model: it fails while nothing is
-// recorded, and replays what a run of the step under on_miss recorded.
-func TestBrowserNeverReplaysWithoutModel(t *testing.T) {
+// A run of a step replays the click an earlier run recorded without asking
+// the model. A step under ai: never runs without a model: it fails while
+// nothing is recorded, and replays what a run under on_miss recorded.
+// Clearing the step's cache, or removing all of the DAG's history, makes
+// the next run ask the model again. A replay acts only on the element it
+// recorded: when the layout puts another element at the recorded location,
+// the act asks the model again instead of clicking that element, and the
+// healed act replays.
+func TestBrowserReplayCache(t *testing.T) {
 	t.Parallel()
 
 	b := newBrowserEnv(t)
@@ -878,40 +820,14 @@ func TestBrowserNeverReplaysWithoutModel(t *testing.T) {
 	require.Zero(t, b.model.total())
 
 	b.dagu.RunWithEnv(env, "start", "click.yaml").ExpectExitCode(0)
-	requests := b.model.total()
 	require.Equal(t, 1, b.model.count(kindAct))
+	requests := b.model.total()
+
+	b.dagu.RunWithEnv(env, "start", "click.yaml").ExpectExitCode(0)
+	require.Equal(t, requests, b.model.total(), "the replayed act makes no model request")
 
 	b.dagu.RunWithEnv(env, "start", "--name", "click", "never.yaml").ExpectExitCode(0)
-	require.Equal(t, requests, b.model.total(), "the replay makes no model request")
-}
-
-// A replay acts only on the element it recorded. When the layout puts
-// another element at the recorded location, the act asks the model again
-// instead of clicking that element.
-func TestBrowserReplayHealsShiftedElement(t *testing.T) {
-	t.Parallel()
-
-	b := newBrowserEnv(t)
-	env := append(b.env, "DAGU_HOME="+t.TempDir())
-	b.dagu.RunWithEnv(env, "start", "layout.yaml").ExpectExitCode(0)
-	require.Equal(t, 1, b.model.count(kindAct))
-
-	b.dagu.RunWithEnv(env, "start", "layout.yaml", "--", "BANNER=1").ExpectExitCode(0)
-	require.Equal(t, 2, b.model.count(kindAct), "the act heals on the shifted page")
-
-	b.dagu.RunWithEnv(env, "start", "layout.yaml", "--", "BANNER=1").ExpectExitCode(0)
-	require.Equal(t, 2, b.model.count(kindAct), "the healed act replays")
-}
-
-// Clearing a step's cache, or removing all of the DAG's history, makes the
-// next run ask the model again.
-func TestBrowserReplayCacheClear(t *testing.T) {
-	t.Parallel()
-
-	b := newBrowserEnv(t)
-	env := append(b.env, "DAGU_HOME="+t.TempDir())
-	b.dagu.RunWithEnv(env, "start", "click.yaml").ExpectExitCode(0)
-	require.Equal(t, 1, b.model.count(kindAct))
+	require.Equal(t, requests, b.model.total(), "the replay under ai: never makes no model request")
 
 	cleared := b.dagu.RunWithEnv(env, "browser", "cache", "clear", "click", "--step", "checkout")
 	cleared.ExpectExitCode(0)
@@ -922,6 +838,13 @@ func TestBrowserReplayCacheClear(t *testing.T) {
 	b.dagu.RunWithEnv(env, "rm", "--history", "--force", "click").ExpectExitCode(0)
 	b.dagu.RunWithEnv(env, "start", "click.yaml").ExpectExitCode(0)
 	require.Equal(t, 3, b.model.count(kindAct), "removing all history clears the cache")
+
+	b.dagu.RunWithEnv(env, "start", "layout.yaml").ExpectExitCode(0)
+	require.Equal(t, 4, b.model.count(kindAct))
+	b.dagu.RunWithEnv(env, "start", "layout.yaml", "--", "BANNER=1").ExpectExitCode(0)
+	require.Equal(t, 5, b.model.count(kindAct), "the act heals on the shifted page")
+	b.dagu.RunWithEnv(env, "start", "layout.yaml", "--", "BANNER=1").ExpectExitCode(0)
+	require.Equal(t, 5, b.model.count(kindAct), "the healed act replays")
 }
 
 // Files an earlier step lists reach the site through the file picker the
@@ -951,7 +874,7 @@ func TestBrowserUpload(t *testing.T) {
 func TestBrowserSecretInInstruction(t *testing.T) {
 	t.Parallel()
 
-	b := newBrowserEnv(t)
+	b := newLaunchlessEnv(t)
 	result := b.dagu.RunWithEnv(append(b.env, "SHOP_TOKEN=tok-12345"), "start", "secret_instruction.yaml")
 	result.ExpectNonZeroExitCode()
 	result.ExpectStderrContains("contains the value of secret SHOP_TOKEN")
@@ -959,26 +882,22 @@ func TestBrowserSecretInInstruction(t *testing.T) {
 	require.Zero(t, b.model.total())
 }
 
+// A with.url outside allowed_domains fails before navigating. A page that
+// cannot load hosts outside allowed_domains fails a later operation, and
+// the failure names the blocked hosts.
 func TestBrowserAllowedDomains(t *testing.T) {
 	t.Parallel()
 
 	b := newBrowserEnv(t)
 	result := b.dagu.RunWithEnv(b.env, "start", "allowed_domains.yaml")
 	result.ExpectNonZeroExitCode()
-	result.ExpectStderrContains("outside browser.allowed_domains")
+	out := summary(result)
+	require.Contains(t, out, "is outside browser.allowed_domains")
+	require.Contains(t, out, "expectation not met")
+	require.Contains(t, out, "browser.allowed_domains blocked")
+	require.Contains(t, out, "cdn.blocked.test (")
+	require.Contains(t, out, "sso.blocked.test (")
 	require.Zero(t, b.model.total())
-}
-
-// A page that cannot load hosts outside allowed_domains fails a later
-// operation, and the failure names the blocked hosts.
-func TestBrowserBlockedRequests(t *testing.T) {
-	t.Parallel()
-
-	b := newBrowserEnv(t)
-	result := b.dagu.RunWithEnv(b.env, "start", "blocked_requests.yaml")
-	result.ExpectNonZeroExitCode()
-	result.ExpectStderrContains("expectation not met", "browser.allowed_domains blocked",
-		"cdn.blocked.test (", "sso.blocked.test (")
 }
 
 func TestBrowserValidation(t *testing.T) {

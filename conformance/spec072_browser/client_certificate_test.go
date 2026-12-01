@@ -4,15 +4,9 @@
 package spec072_browser_test
 
 import (
-	"crypto/ecdsa"
-	"crypto/elliptic"
-	"crypto/rand"
 	"crypto/tls"
 	"crypto/x509"
-	"crypto/x509/pkix"
-	"encoding/pem"
 	"io"
-	"math/big"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -22,6 +16,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/dagucloud/dagu/v2/conformance/harness"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"software.sslmate.com/src/go-pkcs12"
 )
@@ -33,61 +29,9 @@ const mtlsHost = "mtls.test"
 
 const certificatePassphrase = "conformance-passphrase"
 
-// testCA issues certificates for one test.
-type testCA struct {
-	cert *x509.Certificate
-	key  *ecdsa.PrivateKey
-}
-
-func newTestCA(t *testing.T, name string) *testCA {
-	t.Helper()
-	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-	require.NoError(t, err)
-	template := &x509.Certificate{
-		SerialNumber:          big.NewInt(1),
-		Subject:               pkix.Name{CommonName: name},
-		NotBefore:             time.Now().Add(-time.Hour),
-		NotAfter:              time.Now().Add(24 * time.Hour),
-		IsCA:                  true,
-		BasicConstraintsValid: true,
-		KeyUsage:              x509.KeyUsageCertSign,
-	}
-	der, err := x509.CreateCertificate(rand.Reader, template, template, &key.PublicKey, key)
-	require.NoError(t, err)
-	cert, err := x509.ParseCertificate(der)
-	require.NoError(t, err)
-	return &testCA{cert: cert, key: key}
-}
-
-func (ca *testCA) issue(t *testing.T, commonName string, usage x509.ExtKeyUsage, dnsNames ...string) (*x509.Certificate, *ecdsa.PrivateKey) {
-	t.Helper()
-	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-	require.NoError(t, err)
-	serial, err := rand.Int(rand.Reader, big.NewInt(1<<62))
-	require.NoError(t, err)
-	template := &x509.Certificate{
-		SerialNumber: serial,
-		Subject:      pkix.Name{CommonName: commonName},
-		DNSNames:     dnsNames,
-		NotBefore:    time.Now().Add(-time.Hour),
-		NotAfter:     time.Now().Add(24 * time.Hour),
-		KeyUsage:     x509.KeyUsageDigitalSignature,
-		ExtKeyUsage:  []x509.ExtKeyUsage{usage},
-	}
-	der, err := x509.CreateCertificate(rand.Reader, template, ca.cert, &key.PublicKey, ca.key)
-	require.NoError(t, err)
-	cert, err := x509.ParseCertificate(der)
-	require.NoError(t, err)
-	return cert, key
-}
-
-func (ca *testCA) pem() string {
-	return string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: ca.cert.Raw}))
-}
-
 // startMTLSSite serves a page greeting the client certificate's common name,
 // and refuses connections without a certificate clientCA issued.
-func startMTLSSite(t *testing.T, serverCA, clientCA *testCA) string {
+func startMTLSSite(t *testing.T, serverCA, clientCA *harness.TestCA) string {
 	t.Helper()
 	return startSite(t, serverCA, clientCA, mtlsHost, tls.RequireAndVerifyClientCert)
 }
@@ -95,11 +39,11 @@ func startMTLSSite(t *testing.T, serverCA, clientCA *testCA) string {
 // startSite serves host with a certificate serverCA issued, asking for a
 // client certificate clientCA issued as auth says. Its page greets the
 // certificate's common name, or "anonymous".
-func startSite(t *testing.T, serverCA, clientCA *testCA, host string, auth tls.ClientAuthType) string {
+func startSite(t *testing.T, serverCA, clientCA *harness.TestCA, host string, auth tls.ClientAuthType) string {
 	t.Helper()
-	cert, key := serverCA.issue(t, host, x509.ExtKeyUsageServerAuth, host)
+	cert, key := serverCA.Issue(t, host, x509.ExtKeyUsageServerAuth, host)
 	pool := x509.NewCertPool()
-	pool.AddCert(clientCA.cert)
+	pool.AddCert(clientCA.Cert)
 	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		name := "anonymous"
 		if len(r.TLS.PeerCertificates) > 0 {
@@ -176,70 +120,77 @@ func (p *upstreamProxy) connects() []string {
 	return append([]string(nil), p.targets...)
 }
 
-// clientCertificateEnv sets up a site that requires a certificate clientCA
-// issues, and writes the step's PKCS#12 file, issued by issuer, and the
-// site's CA into the project.
-func clientCertificateEnv(t *testing.T, b *browserEnv, clientCA, issuer *testCA) *upstreamProxy {
+// Hosts the upstream proxies map to local sites.
+const (
+	// requiredHost requires a client certificate no entry names.
+	requiredHost = "required.test"
+	// optionalHost asks for a client certificate and opens without one.
+	optionalHost = "optional.test"
+	// otherHost asks for none and is reached through the proxy that asks
+	// every client but a browser to sign in.
+	otherHost = "other.test"
+)
+
+// certificateEnv sets up, behind an upstream proxy, mtls.test, which
+// requires a certificate the client CA issued, and the two sites no
+// certificate names, and, behind a proxy that asks every client but a
+// browser to sign in, otherHost. It writes into the project client.p12,
+// which the client CA issued, other.p12, which another CA issued, and the
+// sites' CA.
+func certificateEnv(t *testing.T, b *browserEnv) (upstream, signIn *upstreamProxy) {
 	t.Helper()
-	return certificateSitesEnv(t, b, clientCA, issuer, certificateSites{})
+	serverCA, clientCA := harness.NewTestCA(t, "Conformance Server CA"), harness.NewTestCA(t, "Conformance Client CA")
+	upstream, upstreamURL := startUpstreamProxy(t, map[string]string{
+		mtlsHost:     startMTLSSite(t, serverCA, clientCA),
+		requiredHost: startSite(t, serverCA, clientCA, requiredHost, tls.RequireAndVerifyClientCert),
+		optionalHost: startSite(t, serverCA, clientCA, optionalHost, tls.VerifyClientCertIfGiven),
+	}, false)
+	signIn, signInURL := startUpstreamProxy(t, map[string]string{
+		otherHost: startSite(t, serverCA, clientCA, otherHost, tls.NoClientCert),
+	}, true)
+	writePKCS12(t, b, "client.p12", clientCA)
+	writePKCS12(t, b, "other.p12", harness.NewTestCA(t, "Other CA"))
+	b.dagu.WriteFile("ca.pem", serverCA.PEM())
+	b.env = append(b.env, "UPSTREAM_PROXY="+upstreamURL, "SIGN_IN_PROXY="+signInURL, "CERT_PASSPHRASE="+certificatePassphrase)
+	return upstream, signIn
 }
 
-// certificateSites describes, besides the certificate's own site, a site no
-// certificate names and how the upstream proxy treats requests.
-type certificateSites struct {
-	// otherAuth is how the other site asks for a client certificate; zero
-	// leaves it out.
-	otherAuth tls.ClientAuthType
-	other     bool
-	// signIn makes the upstream proxy ask a client other than the browser
-	// for credentials.
-	signIn bool
-}
-
-// otherHost names the site no certificate names.
-const otherHost = "other.test"
-
-func certificateSitesEnv(t *testing.T, b *browserEnv, clientCA, issuer *testCA, sites certificateSites) *upstreamProxy {
+// writePKCS12 writes into the project a PKCS#12 file of a client
+// certificate issuer issued.
+func writePKCS12(t *testing.T, b *browserEnv, name string, issuer *harness.TestCA) {
 	t.Helper()
-	serverCA := newTestCA(t, "Conformance Server CA")
-	addrs := map[string]string{mtlsHost: startMTLSSite(t, serverCA, clientCA)}
-	if sites.other {
-		addrs[otherHost] = startSite(t, serverCA, clientCA, otherHost, sites.otherAuth)
-	}
-	proxy, proxyURL := startUpstreamProxy(t, addrs, sites.signIn)
-	cert, key := issuer.issue(t, "client-1", x509.ExtKeyUsageClientAuth)
-	data, err := pkcs12.Modern.Encode(key, cert, []*x509.Certificate{issuer.cert}, certificatePassphrase)
+	cert, key := issuer.Issue(t, "client-1", x509.ExtKeyUsageClientAuth)
+	data, err := pkcs12.Modern.Encode(key, cert, []*x509.Certificate{issuer.Cert}, certificatePassphrase)
 	require.NoError(t, err)
-	require.NoError(t, os.WriteFile(b.dagu.ProjectPath("client.p12"), data, 0o600))
-	b.dagu.WriteFile("ca.pem", serverCA.pem())
-	b.env = append(b.env, "UPSTREAM_PROXY="+proxyURL, "CERT_PASSPHRASE="+certificatePassphrase, "OTHER_URL=https://"+otherHost+"/")
-	return proxy
+	require.NoError(t, os.WriteFile(b.dagu.ProjectPath(name), data, 0o600))
 }
 
-// A site that requires a client certificate opens with the one the step
-// names, reached through the proxy the step sets.
+// One run's steps open sites through the proxy each sets. A site that
+// requires a client certificate opens with the one the step names, and a
+// certificate the site does not accept fails the step with the site's
+// refusal. While the browser presents certificates it guards other sites:
+// one that requires a certificate no entry names fails at once, saying so,
+// instead of leaving the browser waiting on the system's certificate
+// prompt, and one that asks for a certificate but opens without one opens.
+// When the device's proxy asks the certificate proxy for credentials it
+// cannot give, the browser falls back to reaching other sites itself.
 func TestBrowserClientCertificate(t *testing.T) {
 	t.Parallel()
 
 	b := newBrowserEnv(t)
-	clientCA := newTestCA(t, "Conformance Client CA")
-	proxy := clientCertificateEnv(t, b, clientCA, clientCA)
-	result := b.dagu.RunWithEnv(b.env, "start", "client_certificate.yaml")
-	result.ExpectExitCode(0)
-	require.Contains(t, proxy.connects(), mtlsHost+":443")
-	require.Zero(t, b.model.total())
-}
-
-// A certificate the site does not accept fails the step with the site's
-// refusal.
-func TestBrowserClientCertificateRejected(t *testing.T) {
-	t.Parallel()
-
-	b := newBrowserEnv(t)
-	clientCertificateEnv(t, b, newTestCA(t, "Conformance Client CA"), newTestCA(t, "Other CA"))
+	upstream, signIn := certificateEnv(t, b)
+	began := time.Now()
 	result := b.dagu.RunWithEnv(b.env, "start", "client_certificate.yaml")
 	result.ExpectNonZeroExitCode()
-	result.ExpectStderrContains(mtlsHost + " rejected the client certificate")
+	out := summary(result)
+	require.FileExists(t, b.dagu.ProjectPath("opened.out"), "portal, optional, and fallback open their sites:\n%s", out)
+	assert.Contains(t, upstream.connects(), mtlsHost+":443")
+	assert.Contains(t, out, mtlsHost+" rejected the client certificate")
+	assert.Contains(t, out, requiredHost+" asks for a TLS client certificate, and none is configured for it")
+	// The goto to requiredHost would wait out its default two minutes.
+	assert.Less(t, time.Since(began), 2*time.Minute, "the required site fails without waiting out the goto")
+	assert.Contains(t, signIn.connects(), otherHost+":443", "the browser reached the site through the device's proxy")
+	assert.Zero(t, b.model.total())
 }
 
 // A wrong passphrase fails the step before a browser starts, without
@@ -247,53 +198,14 @@ func TestBrowserClientCertificateRejected(t *testing.T) {
 func TestBrowserClientCertificateWrongPassphrase(t *testing.T) {
 	t.Parallel()
 
-	b := newBrowserEnv(t)
-	clientCA := newTestCA(t, "Conformance Client CA")
-	proxy := clientCertificateEnv(t, b, clientCA, clientCA)
+	b := newLaunchlessEnv(t)
+	upstream, signIn := certificateEnv(t, b)
 	b.env = append(b.env, "CERT_PASSPHRASE=not-the-passphrase")
 	result := b.dagu.RunWithEnv(b.env, "start", "client_certificate.yaml")
 	result.ExpectNonZeroExitCode()
 	result.ExpectStderrContains("with.browser.client_certificates[0]")
 	result.ExpectStderrNotContains("not-the-passphrase")
-	require.Empty(t, proxy.connects())
-}
-
-// A site no certificate names that asks for one fails at once, saying so,
-// instead of leaving the browser waiting on the system's certificate
-// prompt.
-func TestBrowserGuardReportsMissingCertificate(t *testing.T) {
-	t.Parallel()
-
-	b := newBrowserEnv(t)
-	clientCA := newTestCA(t, "Conformance Client CA")
-	certificateSitesEnv(t, b, clientCA, clientCA, certificateSites{other: true, otherAuth: tls.RequireAndVerifyClientCert})
-	began := time.Now()
-	result := b.dagu.RunWithEnv(b.env, "start", "client_certificate_guard.yaml")
-	result.ExpectNonZeroExitCode()
-	result.ExpectStderrContains(otherHost + " asks for a TLS client certificate, and none is configured for it")
-	require.Less(t, time.Since(began), time.Minute, "the step fails without waiting out the goto")
-}
-
-// A site that asks for a certificate but opens without one opens.
-func TestBrowserGuardOpensOptionalCertificateSite(t *testing.T) {
-	t.Parallel()
-
-	b := newBrowserEnv(t)
-	clientCA := newTestCA(t, "Conformance Client CA")
-	certificateSitesEnv(t, b, clientCA, clientCA, certificateSites{other: true, otherAuth: tls.VerifyClientCertIfGiven})
-	b.dagu.RunWithEnv(b.env, "start", "client_certificate_guard.yaml").ExpectExitCode(0)
-}
-
-// When the device's proxy asks the certificate proxy for credentials it
-// cannot give, the browser falls back to reaching other sites itself.
-func TestBrowserGuardFallsBackForProxySignIn(t *testing.T) {
-	t.Parallel()
-
-	b := newBrowserEnv(t)
-	clientCA := newTestCA(t, "Conformance Client CA")
-	proxy := certificateSitesEnv(t, b, clientCA, clientCA, certificateSites{other: true, otherAuth: tls.NoClientCert, signIn: true})
-	// The browser does not trust the test site's CA, so the step only opens
-	// it; the upstream proxy records only the browser's requests.
-	b.dagu.RunWithEnv(b.env, "start", "client_certificate_fallback.yaml").ExpectExitCode(0)
-	require.Contains(t, proxy.connects(), otherHost+":443", "the browser reached the site through the device's proxy")
+	result.ExpectStdoutNotContains("not-the-passphrase")
+	require.Empty(t, upstream.connects())
+	require.Empty(t, signIn.connects())
 }
