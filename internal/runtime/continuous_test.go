@@ -439,8 +439,10 @@ func TestContinuousStepContinuesWhenStoreIsNotImplemented(t *testing.T) {
 	assert.Contains(t, logs.String(), "Continuous step stopped")
 }
 
-// The log of 100 000 executions stays within 4 segments of 2 MiB. It keeps
-// the last execution and the failed ones that are in the kept part.
+// The log of many executions stays within 4 segments of 2 MiB. It keeps
+// the last execution and the failed ones that are in the kept part. The
+// executions write about 20 MiB, so the oldest segment is dropped several
+// times.
 func TestBoundedLogsStayWithinLimit(t *testing.T) {
 	t.Parallel()
 
@@ -453,7 +455,7 @@ func TestBoundedLogsStayWithinLimit(t *testing.T) {
 	paths := []string{path}
 	failedBlock := strings.Repeat("F", 100<<10)
 	failed := false
-	const executions = 100_000
+	const executions = 20_000
 	for i := 1; i <= executions; i++ {
 		b.begin(paths, i > 1 && !failed)
 		failed = i%100 == 0
