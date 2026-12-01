@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { render, screen } from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
+import userEvent from '@/test/userEvent';
 import { describe, expect, it } from 'vitest';
 import { ErrorModalProvider, useErrorModal } from '../error-modal';
 

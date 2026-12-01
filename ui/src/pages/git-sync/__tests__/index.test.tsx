@@ -4,7 +4,7 @@
 import { SyncItemKind, SyncStatus, SyncSummary } from '@/api/v1/schema';
 import { AppBarContext } from '@/contexts/AppBarContext';
 import { render, screen, waitFor } from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
+import userEvent from '@/test/userEvent';
 import { MemoryRouter } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 

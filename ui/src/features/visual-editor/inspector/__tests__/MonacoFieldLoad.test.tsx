@@ -1,9 +1,10 @@
 // Copyright (C) 2026 Yota Hamada
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-import { render, screen } from '@testing-library/react';
+import { render } from '@testing-library/react';
 import { expect, it, vi } from 'vitest';
 import { MonacoField } from '../MonacoField';
+import { findFieldEditor } from './monacoMock';
 
 vi.mock(
   '@monaco-editor/react',
@@ -31,7 +32,7 @@ it('holds the place of the editor until Monaco loads, then gives it the focus', 
 
   // A host focuses the field before the editor exists.
   frame?.focus();
-  const editor = await screen.findByTestId('monaco');
+  const editor = await findFieldEditor();
   expect(document.querySelector('[data-monaco-pending]')).toBeNull();
   expect(document.activeElement).toBe(editor);
 });

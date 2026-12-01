@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
+import userEvent from '@/test/userEvent';
 import dayjs from 'dayjs';
 import React from 'react';
 import { MemoryRouter, useLocation } from 'react-router-dom';

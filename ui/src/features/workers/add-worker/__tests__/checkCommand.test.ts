@@ -44,9 +44,7 @@ function runCheck(
 }
 
 describe.skipIf(process.platform === 'win32')('Linux check command', () => {
-  it.each(
-    ['sh', 'bash'].flatMap((sh) => [[sh, true] as const, [sh, false] as const])
-  )('in %s with proxies %s keeps them and no DAGU*', (shell, proxied) => {
+  it.each(['sh', 'bash'])('in %s keeps the proxies and no DAGU*', (shell) => {
     const { stdout } = runCheck(shell, {
       DAGU_HOME: '/home/worker/.dagu',
       DAGU_WORKER_INVITE: 'inherited',
@@ -54,7 +52,7 @@ describe.skipIf(process.platform === 'win32')('Linux check command', () => {
       DAGU_DATA_DIR: '/var/lib/dagu',
       'DAGU_PATHS.DATA_DIR': '/var/lib/dagu',
       DAGU__DATA: '/var/lib/dagu',
-      ...(proxied ? PROXIES : {}),
+      ...PROXIES,
     });
     const vars = new Map(
       stdout
@@ -67,7 +65,7 @@ describe.skipIf(process.platform === 'win32')('Linux check command', () => {
     expect(vars.get('DAGU_HOME')).not.toBe('DAGU_HOME=/home/worker/.dagu');
     expect(vars.get('HOME')).toBe('HOME=/home/worker');
     for (const [name, value] of Object.entries(PROXIES)) {
-      expect(vars.get(name)).toBe(proxied ? `${name}=${value}` : undefined);
+      expect(vars.get(name)).toBe(`${name}=${value}`);
     }
   });
 

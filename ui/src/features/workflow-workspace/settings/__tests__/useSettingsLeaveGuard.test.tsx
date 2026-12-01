@@ -1,15 +1,9 @@
 // Copyright (C) 2026 Yota Hamada
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-import {
-  act,
-  render,
-  renderHook,
-  screen,
-  waitFor,
-  within,
-} from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
+import { renderHook } from '@/test/renderHook';
+import userEvent from '@/test/userEvent';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import {

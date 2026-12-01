@@ -5,7 +5,7 @@
 // replaced: the run history now lives in the timeline of the Run panel.
 
 import { render, screen, waitFor, within } from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
+import userEvent from '@/test/userEvent';
 import { MemoryRouter } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { Status, TriggerType } from '@/api/v1/schema';
