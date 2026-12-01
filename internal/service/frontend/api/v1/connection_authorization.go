@@ -141,9 +141,6 @@ func (a *API) ConfirmConnectionAuthorization(ctx context.Context, request api.Co
 	if err := a.connectEngine.Confirm(ctx, conn, request.Body.Session, connectUser(ctx)); err != nil {
 		return nil, connectError(err)
 	}
-	// A first sign-in records no connection event, but changes the
-	// signed-in counts.
-	a.attention.invalidate()
 	resp, err := a.auditConfirm(ctx, conn)
 	if err != nil {
 		return nil, err

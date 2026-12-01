@@ -165,7 +165,58 @@ func TestReconnectRefreshesAttention(t *testing.T) {
 	require.NoError(t, expectResponse[apigen.CompleteConnectionAuthorization204Response](resp, err))
 
 	assert.Equal(t, 1, changed)
-	assert.Equal(t, apigen.ConnectionAttention{Workspaces: []string{}}, attention())
+	signedIn := []apigen.ConnectionWorkspaceCount{{Workspace: "ops", Count: 1}}
+	assert.Equal(t, apigen.ConnectionAttention{Workspaces: []string{}, SignedIn: &signedIn}, attention())
+}
+
+// A first sign-in records no connection event, so tokens that go live
+// through a confirm, or a complete that confirms at once, read the
+// connections again and wake the attention topic, and the signed-in count
+// shows the connection at once.
+func TestSignInWakesAttention(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		expected *string
+	}{
+		{name: "Confirm"},
+		{name: "Complete", expected: new(testAccount)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			woken := 0
+			f := newConnectionsFixture(t, apiv1.WithConnectionChangedNotifier(func() { woken++ }))
+			admin := f.admin()
+			f.createConnection(t, admin, "ops", "work", f.createDesktopApp(t, admin).Id)
+			signedIn := func() []apigen.ConnectionWorkspaceCount {
+				resp, err := f.api.GetConnectionAttention(admin, apigen.GetConnectionAttentionRequestObject{})
+				require.NoError(t, err)
+				return valueOf(resp.(apigen.GetConnectionAttention200JSONResponse).SignedIn)
+			}
+			require.Empty(t, signedIn())
+
+			start := f.startAuthorization(t, admin, &apigen.StartConnectionAuthorizationRequest{ExpectedAccount: tc.expected})
+			authURL, err := url.Parse(start.AuthorizationUrl)
+			require.NoError(t, err)
+			state := authURL.Query().Get("state")
+			resp, err := f.api.CompleteConnectionAuthorization(admin, apigen.CompleteConnectionAuthorizationRequestObject{
+				Name:   "work",
+				Params: apigen.CompleteConnectionAuthorizationParams{Workspace: new("ops")},
+				Body:   &apigen.CompleteConnectionAuthorizationRequest{State: &state, Code: new(testCode)},
+			})
+			require.NoError(t, expectResponse[apigen.CompleteConnectionAuthorization204Response](resp, err))
+			if tc.expected == nil {
+				assert.Zero(t, woken, "a session waiting to be confirmed holds no live tokens")
+				_, err = f.api.ConfirmConnectionAuthorization(admin, apigen.ConfirmConnectionAuthorizationRequestObject{
+					Name:   "work",
+					Params: apigen.ConfirmConnectionAuthorizationParams{Workspace: new("ops")},
+					Body:   &apigen.ConfirmConnectionAuthorizationRequest{Session: start.Session},
+				})
+				require.NoError(t, err)
+			}
+
+			assert.Equal(t, 1, woken)
+			assert.Equal(t, []apigen.ConnectionWorkspaceCount{{Workspace: "ops", Count: 1}}, signedIn())
+		})
+	}
 }
 
 // Only a manager starts, completes, confirms, or cancels a connect. A

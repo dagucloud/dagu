@@ -795,10 +795,12 @@ func TestConnectionAttentionExpiry(t *testing.T) {
 		require.NoError(t, err)
 		return apigen.ConnectionAttention(resp.(apigen.GetConnectionAttention200JSONResponse))
 	}
+	signedIn := []apigen.ConnectionWorkspaceCount{{Workspace: "dev", Count: 3}, {Workspace: "ops", Count: 1}}
 	assert.Equal(t, apigen.ConnectionAttention{
 		NeedsReconnect:       1,
 		RefreshTokenExpiring: 2,
 		Workspaces:           []string{"ops", "dev"},
+		SignedIn:             &signedIn,
 	}, attention())
 
 	now = start.Add(time.Second)
@@ -806,5 +808,6 @@ func TestConnectionAttentionExpiry(t *testing.T) {
 		NeedsReconnect:       1,
 		RefreshTokenExpiring: 3,
 		Workspaces:           []string{"ops", "dev"},
+		SignedIn:             &signedIn,
 	}, attention())
 }

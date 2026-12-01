@@ -17,7 +17,8 @@ import (
 )
 
 // A refused callback shows a fixed message, never the code or the state
-// it was given, and the page may run only its own script.
+// it was given, and the page may run only its own script. It wakes no
+// attention reader, so a forged callback costs no read of the connections.
 func TestOAuthCallbackRefusesUnknownState(t *testing.T) {
 	t.Parallel()
 	stores := persisfile.NewServerStores(&config.Config{Paths: config.PathsConfig{DataDir: t.TempDir()}})
@@ -30,9 +31,11 @@ func TestOAuthCallbackRefusesUnknownState(t *testing.T) {
 
 	rec := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodGet, "/oauth/callback?code=secret-code&state=forged-state", nil)
-	oauthCallbackHandler(engine, nil).ServeHTTP(rec, req)
+	completed := 0
+	oauthCallbackHandler(engine, func() { completed++ }).ServeHTTP(rec, req)
 
 	assert.Equal(t, http.StatusBadRequest, rec.Code)
+	assert.Zero(t, completed)
 	assert.Equal(t, "no-store", rec.Header().Get("Cache-Control"))
 	assert.Contains(t, rec.Header().Get("Content-Security-Policy"), "default-src 'none'")
 	assert.Contains(t, rec.Body.String(), callbackRefusedMessage)
