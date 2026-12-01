@@ -1621,10 +1621,15 @@ func TestHeartbeatAfterLapse(t *testing.T) {
 			t.Run("claim pending", func(t *testing.T) {
 				t.Parallel()
 				holder, contender := lapsed(t)
+				var judged bool
 				var renewErr error
-				contender.beforeStaleClaim = func() { renewErr = holder.Heartbeat(context.Background()) }
+				contender.beforeStaleClaim = func() {
+					judged = true
+					renewErr = holder.Heartbeat(context.Background())
+				}
 
 				require.ErrorIs(t, contender.TryLock(), ErrLockConflict)
+				require.True(t, judged, "the contender never judged the lock stale")
 				require.NoError(t, renewErr)
 				require.True(t, holder.IsHeldByMe())
 				requireRelease(t, holder)
@@ -1643,7 +1648,11 @@ func TestHeartbeatAfterLapse(t *testing.T) {
 					defer close(claimed)
 					claimErr = contender.TryLock()
 				}()
-				<-judged
+				select {
+				case <-judged:
+				case <-claimed:
+					t.Fatalf("the contender never judged the lock stale: %v", claimErr)
+				}
 				// The claim lands after the holder's late renewal and before
 				// its reclaim.
 				letClaim := sync.OnceFunc(func() { close(proceed) })
