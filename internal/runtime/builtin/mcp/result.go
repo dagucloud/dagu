@@ -240,14 +240,16 @@ func (r redactor) walk(v any) any {
 
 // writeRedacted writes v as JSON with secrets masked in its string values
 // only, as walk masks them. It encodes v once, and passes over the encoding
-// token by token only when a secret occurs in it, so no decoded copy of v
-// is built.
+// token by token unless no string in it is escaped and no secret occurs in
+// it, so no decoded copy of v is built. The pass also writes each string
+// as writeJSON does, though v holds JSON that a tool or go-sdk encoded,
+// such as a tool's JSON text or go-sdk's & for &.
 func writeRedacted(w io.Writer, v any, r redactor) error {
 	var buf bytes.Buffer
 	if err := writeJSON(&buf, v); err != nil {
 		return err
 	}
-	if !r.occursIn(buf.Bytes()) {
+	if data := buf.Bytes(); !bytes.Contains(data, []byte{'\\'}) && !r.occursIn(data) {
 		_, err := buf.WriteTo(w)
 		return err
 	}
@@ -260,12 +262,12 @@ func writeRedacted(w io.Writer, v any, r redactor) error {
 	return err
 }
 
-// occursIn reports whether a secret may occur in data, which writeJSON
-// encoded. The encoder escapes each character on its own, so a string that
-// holds a secret holds the secret's encoding.
+// occursIn reports whether a secret occurs in data as written. In JSON with
+// no escape, every string is written as it is, so this finds a secret in
+// any string.
 func (r redactor) occursIn(data []byte) bool {
 	for _, secret := range r {
-		if bytes.Contains(data, encodedString(secret)) {
+		if bytes.Contains(data, []byte(secret)) {
 			return true
 		}
 	}

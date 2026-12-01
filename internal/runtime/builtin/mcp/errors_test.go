@@ -232,6 +232,41 @@ func TestRedactorPreservesJSONSyntax(t *testing.T) {
 	assert.Equal(t, []any{"***", nil, map[string]any{}, map[string]any{"k": []any{float64(2), "***"}}}, got["longsecret"], "keys stay as written")
 }
 
+// A secret that the output holds only in escaped form, as go-sdk writes
+// & and < in text, or as a tool's JSON text escapes / or any character, is
+// masked too. Text without a secret keeps &, <, and > as written.
+func TestRedactorEscapedSecrets(t *testing.T) {
+	t.Parallel()
+	r := newRedactor(map[string]string{"X-Key": "k&ey<1>"}, "").with("at-1", "a/b")
+	for name, tc := range map[string]struct {
+		content string
+		want    func(t *testing.T, out map[string]any)
+	}{
+		"header secret in text": {"key is k&ey<1>", func(t *testing.T, out map[string]any) {
+			assert.Equal(t, "key is ***", out["content"].([]any)[0].(map[string]any)["text"])
+		}},
+		"unicode escape in JSON text": {`{"token":"at-1"}`, func(t *testing.T, out map[string]any) {
+			assert.Equal(t, "***", out["json"].(map[string]any)["token"])
+		}},
+		"escaped slash in JSON text": {`{"t":"a\/b"}`, func(t *testing.T, out map[string]any) {
+			assert.Equal(t, "***", out["json"].(map[string]any)["t"])
+		}},
+	} {
+		res, err := newOutput(&sdk.CallToolResult{Content: text(tc.content)}, false, nil)
+		require.NoError(t, err, name)
+		var buf bytes.Buffer
+		require.NoError(t, writeRedacted(&buf, res, r), name)
+		assert.NotContains(t, buf.String(), "at-1", name)
+		tc.want(t, decode(t, buf.String()))
+	}
+
+	res, err := newOutput(&sdk.CallToolResult{Content: text("a & b <c>")}, false, nil)
+	require.NoError(t, err)
+	var buf bytes.Buffer
+	require.NoError(t, writeRedacted(&buf, res, nil))
+	assert.Contains(t, buf.String(), `"text":"a & b <c>"`)
+}
+
 func TestNoRetryWhenResponseDropped(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
