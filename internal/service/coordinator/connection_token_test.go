@@ -293,7 +293,7 @@ func TestResolveConnectionTokenDenied(t *testing.T) {
 	assert.Equal(t, codes.PermissionDenied, status.Code(err), "a connection the DAG does not declare")
 
 	_, err = run.handler.ResolveConnectionToken(context.Background(), &coordinatorv1.ResolveConnectionTokenRequest{
-		WorkerId: "worker-2", AttemptKey: run.attemptKey, AttemptId: run.attemptID, Connection: "work",
+		WorkerId: "worker-2", AttemptKey: run.attemptKey, AttemptId: run.attemptID, ClaimToken: "claim-1", Connection: "work",
 	})
 	assert.Equal(t, codes.PermissionDenied, status.Code(err), "another worker")
 
