@@ -212,7 +212,7 @@ func (c *Collection) RecordVersion(_ context.Context, id string) (string, error)
 	if err != nil {
 		return "", err
 	}
-	info, err := os.Stat(c.existingPath(id, path))
+	info, err := fileutil.Stat(c.existingPath(id, path))
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			return "", persis.ErrNotFound
