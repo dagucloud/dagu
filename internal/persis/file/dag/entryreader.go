@@ -274,6 +274,10 @@ func (er *entryReaderImpl) Start(ctx context.Context) {
 	er.lock.Lock()
 	select {
 	case <-er.quit:
+		// Init may have opened the watcher after Stop ran.
+		if er.watcher != nil {
+			_ = er.watcher.Close()
+		}
 		er.lock.Unlock()
 		return
 	default:
@@ -593,19 +597,25 @@ func definitionIDForFile(fileName string) string {
 }
 
 func (er *entryReaderImpl) initRecursive(ctx context.Context) error {
+	// Stop reads the watcher under lock, so it never closes the watcher
+	// while the watches are being added.
+	er.lock.Lock()
 	er.watcher = er.newWatcher()
 
 	scannedAt := time.Now()
 	scan, err := Discover(er.targetDir, DiscoveryOptions{Recursive: true, SkipDirs: er.skipDirs, SkipRoots: er.skipRoots})
 	if err != nil {
 		_ = er.watcher.Close()
+		er.lock.Unlock()
 		return fmt.Errorf("failed to initialize recursive DAGs: %w", err)
 	}
 	if err := er.addInitialWatches(scan.Dirs); err != nil {
 		_ = er.watcher.Close()
+		er.lock.Unlock()
 		return err
 	}
 	er.symlinkTargets = er.observeSymlinkTargets()
+	er.lock.Unlock()
 
 	state, err := er.loadRegistry(ctx, scan, scannedAt)
 	if err != nil {

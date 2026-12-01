@@ -1525,6 +1525,21 @@ func TestEntryReaderStopWithoutStartClosesWatcher(t *testing.T) {
 	assert.Equal(t, int32(1), watcher.closes.Load())
 }
 
+// A reader stopped before Init closes the watcher Init opens once Start
+// returns.
+func TestEntryReaderStopBeforeInitClosesWatcher(t *testing.T) {
+	for _, recursive := range []bool{false, true} {
+		dir := t.TempDir()
+		watcher := newRemoveHoldingWatcher()
+		er := NewFileEntryReader(dir, newRepository(dir, WithSkipExamples(true), WithRecursiveDiscovery(recursive)), recursive, "", "",
+			withWatcherFactory(func() filenotify.FileWatcher { return watcher }))
+		er.Stop()
+		require.NoError(t, er.Init(t.Context()))
+		er.Start(t.Context())
+		assert.Equal(t, int32(1), watcher.closes.Load(), "recursive=%v", recursive)
+	}
+}
+
 // removeHoldingWatcher holds each Remove until release closes, and records
 // a Close made while a Remove is in progress.
 type removeHoldingWatcher struct {
