@@ -349,27 +349,46 @@ jobs:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
 
+      # Docker Hub rate-limits pulls per account and per runner IP, and the
+      # shared account runs out under parallel jobs. The images come from
+      # Google's Docker Hub mirror, which has no pull limit, and are tagged
+      # with the Docker Hub names the tests use, so tests find them locally.
+      # Docker Hub stays as the fallback for a tag the mirror lacks.
       - name: Pre-pull integration test images
         shell: bash
         run: |
           images=(
             "alpine:3"
+            "alpine:3.20"
+            "alpine:latest"
             "busybox:latest"
+            "nginx:alpine"
             "redis:7-alpine"
             "bitnamilegacy/minio:2025.7.23-debian-12-r5"
           )
 
-          for image in "${images[@]}"; do
-            for attempt in 1 2 3 4; do
-              if docker pull "${image}"; then
-                break
+          pull() {
+            for attempt in 1 2 3; do
+              if docker pull --quiet "$1"; then
+                return 0
               fi
-              if [[ "${attempt}" -eq 4 ]]; then
-                echo "failed to pull ${image}" >&2
-                exit 1
+              if [[ "${attempt}" -lt 3 ]]; then
+                sleep "$((attempt * 5))"
               fi
-              sleep "$((attempt * 5))"
             done
+            return 1
+          }
+
+          for image in "${images[@]}"; do
+            repo="${image}"
+            [[ "${repo}" == */* ]] || repo="library/${repo}"
+            mirror="mirror.gcr.io/${repo}"
+            if pull "${mirror}"; then
+              docker tag "${mirror}" "${image}"
+            elif ! pull "${image}"; then
+              echo "failed to pull ${image}" >&2
+              exit 1
+            fi
           done
 
       - name: Plan test shard

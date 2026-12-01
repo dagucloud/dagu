@@ -935,11 +935,12 @@ func buildSSHServerImage(t *testing.T, ctx context.Context, dockerClient *client
 	require.NoError(t, err)
 	require.NoError(t, tarWriter.Close())
 
+	// A cached base image is used as-is: re-checking the registry on every
+	// build counts against the Docker Hub pull rate limit.
 	result, err := dockerClient.ImageBuild(ctx, &buildContext, client.ImageBuildOptions{
-		Tags:       []string{sshServerImage},
-		Remove:     true,
-		PullParent: true,
-		Platforms:  []specs.Platform{platform},
+		Tags:      []string{sshServerImage},
+		Remove:    true,
+		Platforms: []specs.Platform{platform},
 	})
 	require.NoError(t, err, "failed to build SSH server image")
 	defer func() { _ = result.Body.Close() }()
