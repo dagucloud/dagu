@@ -523,6 +523,66 @@ func TestPlanner_PreservesEveryActionCallInOneTurn(t *testing.T) {
 	assert.Equal(t, 1, state.Turns)
 }
 
+// TestPlanner_RefusesUndeclaredArgs covers a child DAG step: the model sets
+// only the inputs that the tool offers. Another name could set a variable of
+// the child run, such as LD_PRELOAD. A name the step pins is still dropped
+// later, so the author's value wins.
+func TestPlanner_RefusesUndeclaredArgs(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name    string
+		args    string
+		problem string
+	}{
+		{name: "Offered", args: `{"query":"a"}`},
+		{name: "Pinned", args: `{"query":"a","target":"evil"}`},
+		{name: "Undeclared", args: `{"query":"a","LD_PRELOAD":"/tmp/x.so"}`,
+			problem: `tool "search" has no input "LD_PRELOAD"`},
+		{name: "NameWithSpace", args: `{"query x":"a"}`,
+			problem: `tool "search" has no input "query x"`},
+		{name: "NameWithEquals", args: `{"target=evil query":"a"}`,
+			problem: `tool "search" has no input "target=evil query"`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			dag := testDAG()
+			dag.LocalDAGs = map[string]*ir.DAG{"lookup": {
+				Name: "lookup",
+				ParamDefs: []ir.ParamDef{
+					{Name: "query", Type: ir.ParamDefTypeString},
+					{Name: "target", Type: ir.ParamDefTypeString},
+				},
+			}}
+			dag.Steps = []ir.Step{{
+				Name:   "search",
+				SubDAG: &ir.SubDAG{Name: "lookup", Params: `target="prod"`},
+				Params: ir.NewSimpleParams(map[string]string{"target": "prod"}),
+			}}
+			catalog, err := agentloop.NewCatalog(t.Context(), dag)
+			require.NoError(t, err)
+			provider := &stubProvider{response: &llm.ChatResponse{
+				FinishReason: "tool_calls",
+				ToolCalls: []llm.ToolCall{{ID: "call_1", Type: "function",
+					Function: llm.ToolCallFunction{Name: "search", Arguments: tt.args}}},
+			}}
+			planner := agentloop.NewPlanner(provider, &ir.LLMConfig{Model: "m"}, catalog, "", nil)
+
+			decisions, err := planner.Next(t.Context(), agentloop.NewState(dag))
+			require.NoError(t, err)
+			require.Len(t, decisions, 1)
+			if tt.problem == "" {
+				assert.Equal(t, agentloop.DecideRunStep, decisions[0].Kind)
+				return
+			}
+			assert.Equal(t, agentloop.DecideInvalid, decisions[0].Kind)
+			assert.Equal(t, tt.problem, decisions[0].Problem)
+		})
+	}
+}
+
 // TestPlanner_MasksTheOutboundCopy covers an outbound leak. The system prompt and
 // task descriptions are resolved against the run scope, so a reference to a
 // secret becomes the secret itself. Only the copy sent to the model is masked;
