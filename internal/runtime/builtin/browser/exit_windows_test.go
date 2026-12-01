@@ -9,6 +9,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -18,6 +19,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/dagucloud/dagu/v2/internal/browserhost"
 	"github.com/dagucloud/dagu/v2/internal/cmn/procutil"
 )
 
@@ -79,6 +81,32 @@ func TestCloseBrowserLeavesReusedProcessIDAlone(t *testing.T) {
 	require.NoError(t, err)
 	assert.True(t, procutil.IsAlive(other.Process.Pid), "the process keeps running")
 	assert.True(t, procutil.IsAlive(helperPID), "its child keeps running")
+}
+
+// A session's browser that exited long before the session closes may have
+// passed its ID to another program. A child that program started looks like
+// a helper the browser left, as the helper of the ended browser here does,
+// so closing the session leaves it alone.
+func TestExitSessionBrowserLeavesChildrenOfExitedBrowser(t *testing.T) {
+	t.Parallel()
+
+	browser, childPID := startSleeperTree(t)
+	startedAt, ok := procutil.StartTime(browser.Process.Pid)
+	require.True(t, ok)
+	require.NoError(t, browser.Process.Kill())
+	_ = browser.Wait()
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	cdpURL := "http://" + listener.Addr().String()
+	require.NoError(t, listener.Close())
+
+	err = exitSessionBrowser(context.Background(), browserhost.Record{
+		CDPURL:           cdpURL,
+		BrowserPID:       browser.Process.Pid,
+		BrowserStartedAt: startedAt,
+	})
+	require.NoError(t, err)
+	assert.True(t, procutil.IsAlive(childPID), "the child keeps running")
 }
 
 // The browser runtime ends a launched browser with taskkill, whose exit

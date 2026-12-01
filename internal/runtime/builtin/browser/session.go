@@ -47,10 +47,11 @@ const (
 	// sessionDownloadGrace is how long a command waits, after an act, for
 	// a download the act started to begin.
 	sessionDownloadGrace = time.Second
-	// sessionExitTimeout bounds the wait for a session's browser to exit: the
-	// browser's own exit time, then time to end it and the helpers it
-	// leaves.
-	sessionExitTimeout = browserExitTimeout + 15*time.Second
+	// sessionExitTimeout bounds the wait for a session's browser to exit. It
+	// covers the request to exit, the up to 5 s spent waiting for DevTools to
+	// stop answering, the browser's own exit time, and the up to 10 s its
+	// helpers get once it has gone, with 3 s to spare.
+	sessionExitTimeout = exitRequestTimeout + browserExitTimeout + 18*time.Second
 	// maxSessionTreeChars bounds the raw accessibility tree describe returns.
 	maxSessionTreeChars = 200_000
 	sessionIDLength     = 10
@@ -1382,9 +1383,15 @@ func exitSessionBrowser(ctx context.Context, record browserhost.Record) error {
 	if record.CDPURL == "" {
 		return nil
 	}
+	// A browser that has exited may have passed its ID to another program,
+	// whose children the tree would adopt and end.
+	pid := record.BrowserPID
+	if matched, _, _ := procutil.MatchesStartTime(pid, record.BrowserStartedAt); !matched {
+		pid = 0
+	}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), sessionExitTimeout)
 	defer cancel()
-	return closeBrowser(ctx, record.BrowserPID, record.BrowserStartedAt, func(ctx context.Context) error {
+	return closeBrowser(ctx, pid, record.BrowserStartedAt, func(ctx context.Context) error {
 		return askToExit(ctx, record.CDPURL)
 	})
 }
