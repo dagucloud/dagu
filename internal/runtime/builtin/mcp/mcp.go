@@ -184,12 +184,7 @@ func (c *caller) call(ctx context.Context) (*sdk.CallToolResult, redactor, *call
 		client = mcpclient.NewClient(answer)
 	}
 
-	res, err := c.callTool(sessionCtx, client, transport)
-	if c.answer != nil && err == nil && ctx.Err() != nil {
-		// The session outlived the call only to dismiss a pending form, so
-		// the call still ended unanswered.
-		res, err = nil, ctx.Err()
-	}
+	res, err := c.callTool(ctx, sessionCtx, client, transport)
 	if cc != nil {
 		redact = redact.with(cc.seen()...)
 		if cerr := cc.confirmationError(redact); cerr != nil {
@@ -222,10 +217,16 @@ type pendingForms struct {
 
 // answer returns answer, given a context that also ends with ctx, since
 // go-sdk never cancels a client handler's context. Once ctx ends, the
-// server gets cancel, whatever answer returns.
+// server gets cancel, whatever answer returns. A form that comes after ctx
+// ended gets cancel without reaching answer.
 func (f *pendingForms) answer(ctx context.Context, answer mcpclient.Answer) mcpclient.Answer {
 	return func(hctx context.Context, req *sdk.ElicitRequest) (*sdk.ElicitResult, error) {
 		f.mu.Lock()
+		if ctx.Err() != nil {
+			f.dismissed = true
+			f.mu.Unlock()
+			return &sdk.ElicitResult{Action: "cancel"}, nil
+		}
 		f.pending++
 		f.mu.Unlock()
 		actx, cancel := context.WithCancel(hctx)
@@ -264,22 +265,30 @@ func (f *pendingForms) sessionContext(ctx context.Context) (context.Context, con
 			return
 		}
 		mu.Lock()
-		grace = time.AfterFunc(closeTimeout, cancel)
+		// A session already released arms no timer.
+		if session.Err() == nil {
+			grace = time.AfterFunc(closeTimeout, cancel)
+		}
 		mu.Unlock()
 	})
 	return session, func() {
 		stop()
+		cancel()
 		mu.Lock()
 		if grace != nil {
 			grace.Stop()
 		}
 		mu.Unlock()
-		cancel()
 	}
 }
 
-func (c *caller) callTool(ctx context.Context, client *sdk.Client, transport sdk.Transport) (*sdk.CallToolResult, error) {
-	session, err := client.Connect(ctx, transport, nil)
+// callTool makes the tools/call in a session on sessionCtx. With an answer
+// set, a result that comes after ctx ended fails with ctx's error: the
+// session outlived the call only to dismiss a pending form. The check runs
+// before the session closes, so a slow close cannot fail a call that the
+// server answered in time.
+func (c *caller) callTool(ctx, sessionCtx context.Context, client *sdk.Client, transport sdk.Transport) (*sdk.CallToolResult, error) {
+	session, err := client.Connect(sessionCtx, transport, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -292,7 +301,11 @@ func (c *caller) callTool(ctx context.Context, client *sdk.Client, transport sdk
 	case c.cfg.Arguments != nil:
 		params.Arguments = c.cfg.Arguments
 	}
-	return session.CallTool(ctx, params)
+	res, err := session.CallTool(sessionCtx, params)
+	if c.answer != nil && err == nil && ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
+	return res, err
 }
 
 func closeSession(s *sdk.ClientSession) {

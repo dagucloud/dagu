@@ -408,6 +408,59 @@ func TestPendingFormKeepsSession(t *testing.T) {
 	assert.Eventually(t, func() bool { return unused.Err() != nil }, time.Second, time.Millisecond)
 }
 
+// A form that comes after the call ended gets cancel without reaching the
+// person.
+func TestLateFormCanceled(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	var asked bool
+	answer := (&pendingForms{}).answer(ctx, func(context.Context, *sdk.ElicitRequest) (*sdk.ElicitResult, error) {
+		asked = true
+		return &sdk.ElicitResult{Action: "accept"}, nil
+	})
+
+	res, err := answer(context.Background(), &sdk.ElicitRequest{Params: &sdk.ElicitParams{Message: "Send?"}})
+	require.NoError(t, err)
+	assert.Equal(t, "cancel", res.Action)
+	assert.False(t, asked)
+}
+
+// A call that the server answered keeps its result when the call ends
+// while its session closes. The server ends the call as the DELETE
+// arrives, and holds the DELETE until the client gives up on it.
+//
+// The test does not run in parallel, since it shortens closeTimeout.
+func TestToolCallSlowCloseKeepsResult(t *testing.T) {
+	old := closeTimeout
+	closeTimeout = 300 * time.Millisecond
+	t.Cleanup(func() { closeTimeout = old })
+	srv := newConnServer(t, nil)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	inner := srv.srv.Config.Handler
+	srv.srv.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodDelete {
+			inner.ServeHTTP(w, r)
+			return
+		}
+		cancel()
+		<-r.Context().Done()
+	})
+	conn := &connection.Connection{Name: "work", Provider: connection.ProviderMCP, Resource: srv.srv.URL}
+
+	out := ToolCall{
+		Source: &tokenSource{conn: conn}, Connection: conn, Tool: "leak",
+		Answer: func(context.Context, *sdk.ElicitRequest) (*sdk.ElicitResult, error) {
+			return &sdk.ElicitResult{Action: "accept"}, nil
+		},
+	}.Run(ctx)
+
+	result := decode(t, string(out))
+	assert.Nil(t, result["error"], string(out))
+	assert.Contains(t, string(out), "token")
+}
+
 // A server that asks to confirm and then never replies to the POST that
 // carries the answer cannot keep the session's goroutines once the call
 // ends. The server answers by hand, so that only the client's goroutines
