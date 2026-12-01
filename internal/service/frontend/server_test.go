@@ -261,6 +261,18 @@ func (s *lockedStream) String() string {
 	return s.body.String()
 }
 
+func (s *lockedStream) count(text string) int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return strings.Count(s.body.String(), text)
+}
+
+// topicEvent is how a stream's data event for topic begins. A refusal of
+// the topic names it too, but carries no payload.
+func topicEvent(topic string) string {
+	return `{"topic":"` + topic + `","payload":`
+}
+
 // firstTopicEvent subscribes to topic on srv's stream and returns what the
 // stream wrote once it either sent the topic's first event or refused the
 // topic.
@@ -288,7 +300,7 @@ func firstTopicEvent(t *testing.T, srv *Server, topic string) string {
 	}()
 
 	require.Eventually(t, func() bool {
-		return stream.count(`"topic":"`+topic+`"`) > 0 || stream.count(`"code":"unsupported_topic"`) > 0
+		return stream.count(topicEvent(topic)) > 0 || stream.count(`"code":"unsupported_topic"`) > 0
 	}, streamWaitTimeout(t), 10*time.Millisecond, "the stream neither sent nor refused %s", topic)
 	return stream.String()
 }
@@ -305,12 +317,6 @@ func streamWaitTimeout(t *testing.T) time.Duration {
 		}
 	}
 	return timeout
-}
-
-func (s *lockedStream) count(text string) int {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return strings.Count(s.body.String(), text)
 }
 
 func TestRegisterDedicatedSSEFetchersKeepsDAGsListPollingWithoutAppStream(t *testing.T) {
@@ -1326,7 +1332,7 @@ func TestRunChangesTopicNeedsTheEventService(t *testing.T) {
 	assert.Contains(t, stream(&Server{apiV1: &apiv1.API{}}), `"code":"unsupported_topic"`)
 	body := stream(&Server{apiV1: &apiv1.API{}, eventService: eventstore.New(nil)})
 	assert.NotContains(t, body, "unsupported_topic")
-	assert.Contains(t, body, `"topic":"dagrunchanges:all"`)
+	assert.Contains(t, body, topicEvent("dagrunchanges:all"))
 }
 
 // While connections are off, the connection attention topic is refused as a
@@ -1345,7 +1351,7 @@ func TestConnectionAttentionTopicNeedsConnections(t *testing.T) {
 	assert.Contains(t, stream(false, "connectionattention:all"), `"code":"unsupported_topic"`)
 	body := stream(true, "connectionattention:all")
 	assert.NotContains(t, body, "unsupported_topic")
-	assert.Contains(t, body, `"topic":"connectionattention:all"`)
+	assert.Contains(t, body, topicEvent("connectionattention:all"))
 }
 
 // A reset of the stream of app events tells of files, not of runs: the change
