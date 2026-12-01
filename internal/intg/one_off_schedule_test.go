@@ -81,16 +81,8 @@ steps:
 	require.NoError(t, attempt.Write(th.Context, initialStatus))
 	require.NoError(t, attempt.Close(th.Context))
 
-	sc, err := scheduler.New(th.Config, scheduler.Dependencies{
-		EntryReader:         th.EntryReader,
-		DAGRunManager:       th.DAGRunMgr,
-		DAGRepository:       th.DAGRepository,
-		DAGRunRepository:    th.DAGRunRepository,
-		QueueStore:          th.QueueStore,
-		ProcRepository:      th.ProcRepository,
-		ServiceRegistry:     th.ServiceRegistry,
-		CoordinatorClient:   th.CoordinatorCli,
-		SchedulerStateStore: stateStore,
+	sc, err := th.NewSchedulerInstance(t, func(deps *scheduler.Dependencies) {
+		deps.SchedulerStateStore = stateStore
 	})
 	require.NoError(t, err)
 	sc.SetClock(func() time.Time { return scheduledAt })

@@ -154,7 +154,15 @@ func TestScheduleEditWhileSuspendedDoesNotSuppressNewSlot(t *testing.T) {
 	require.NoError(t, attempt.Write(th.Context, status))
 	require.NoError(t, attempt.Close(th.Context))
 
-	sc, err := th.NewSchedulerInstance(t)
+	// The planner applies a schedule edit from its own event queue, after
+	// the entry reader has it, and one write can send the edit more than
+	// once. The marker DAG written after the edit shows when the planner has
+	// applied all of it.
+	const markerName = "issue-2042-edit-applied"
+	events := newMarkedEntryReader(th.Context, th.EntryReader, markerName)
+	sc, err := th.NewSchedulerInstance(t, func(deps *scheduler.Dependencies) {
+		deps.EntryReader = events
+	})
 	require.NoError(t, err)
 
 	var (
@@ -197,6 +205,11 @@ func TestScheduleEditWhileSuspendedDoesNotSuppressNewSlot(t *testing.T) {
 	writeSpec("5 10 * * *")
 
 	probe.RequireLoadedSchedule(dagName, "5 10 * * *", 5*time.Second)
+	// An edit the planner has not applied when the slot comes misses it, so
+	// the clock is released only once the planner has every event of it.
+	require.NoError(t, fileutil.WriteFileAtomic(filepath.Join(dagsDir, markerName+".yaml"),
+		[]byte("steps:\n  - name: step\n    command: echo \"marker\"\n"), 0o644))
+	probe.RequireEventually("expected the planner to apply the edited schedule", 5*time.Second, events.markerTaken)
 
 	require.NoError(t, th.DAGRepository.SetSuspended(th.Context, dag.FileName(), false))
 	releasedAt.Store(time.Now().UnixNano())
@@ -337,4 +350,55 @@ func TestSchedulerPauseSuppressesDispatchUntilResumed(t *testing.T) {
 	})
 
 	probe.Stop(context.Background(), cancel, 5*time.Second)
+}
+
+// markedEntryReader hands the scheduler's planner the events of an entry
+// reader and reports when the planner has taken an event of the DAG named
+// marker. The planner applies each event before it takes the next, so by
+// then it has applied every event sent before the marker's.
+type markedEntryReader struct {
+	scheduler.EntryReader
+	marker string
+	ctx    context.Context
+	events chan scheduler.DAGChangeEvent
+	taken  atomic.Bool
+}
+
+func newMarkedEntryReader(ctx context.Context, reader scheduler.EntryReader, marker string) *markedEntryReader {
+	return &markedEntryReader{EntryReader: reader, marker: marker, ctx: ctx}
+}
+
+// Events forwards the reader's events one at a time, so each send ends only
+// when the planner takes the event. The scheduler calls it once.
+func (r *markedEntryReader) Events() <-chan scheduler.DAGChangeEvent {
+	r.events = make(chan scheduler.DAGChangeEvent)
+	source := r.EntryReader.Events()
+	go func() {
+		defer close(r.events)
+		for {
+			var event scheduler.DAGChangeEvent
+			select {
+			case received, ok := <-source:
+				if !ok {
+					return
+				}
+				event = received
+			case <-r.ctx.Done():
+				return
+			}
+			select {
+			case r.events <- event:
+			case <-r.ctx.Done():
+				return
+			}
+			if event.DAG != nil && event.DAG.Name == r.marker {
+				r.taken.Store(true)
+			}
+		}
+	}()
+	return r.events
+}
+
+func (r *markedEntryReader) markerTaken() bool {
+	return r.taken.Load()
 }
