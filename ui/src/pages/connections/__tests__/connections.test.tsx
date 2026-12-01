@@ -628,6 +628,68 @@ describe('ConnectionPage', () => {
     expect(cancelled()).toEqual([]);
   });
 
+  // Done offers the starter DAGs, which become DAGs of the connection's
+  // workspace.
+  it('creates a DAG from a starter once connected', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    stubPopup();
+    serverCallbackRoutes();
+    mocks.routes['GET /connections/{name}/authorization'] = () => ({
+      phase: ConnectionAuthorizationPhase.confirm,
+      account: 'ops@example.com',
+    });
+    mocks.routes['POST /connections/{name}/authorization/confirm'] = () =>
+      connection();
+    let templateQuery: unknown;
+    mocks.routes['GET /connection-templates'] = (init) => {
+      templateQuery = (init.params as { query: unknown }).query;
+      return {
+        templates: [
+          {
+            id: 'mcp-call',
+            description: 'Call one tool',
+            spec: 'steps:\n  - id: call\n    action: mcp.call\n    with:\n      connection: work\n      tool: t\n',
+          },
+        ],
+      };
+    };
+    // The first create fails without an answer, as on a dropped network.
+    mocks.routes['POST /dags'] = () => {
+      throw new Error('network down');
+    };
+
+    const dialog = await openDialog(user);
+    await user.click(
+      within(dialog).getByRole('button', { name: 'Open sign-in' })
+    );
+    await act(() => vi.advanceTimersByTimeAsync(2000));
+    await user.click(
+      within(dialog).getByRole('button', { name: 'Confirm account' })
+    );
+    await user.click(
+      await within(dialog).findByRole('button', { name: 'Create DAG' })
+    );
+    expect(templateQuery).toEqual({ connection: 'work', remoteNode: 'local' });
+    await user.type(
+      await screen.findByLabelText('Workflow name'),
+      'ops-call{Enter}'
+    );
+    expect(await screen.findByText('Could not create the DAG.')).toBeVisible();
+    expect(screen.getByLabelText('Workflow name')).toBeEnabled();
+
+    let created: { name: string; spec?: string } | undefined;
+    mocks.routes['POST /dags'] = (init) => {
+      created = init.body as typeof created;
+      return {};
+    };
+    await user.type(screen.getByLabelText('Workflow name'), '{Enter}');
+
+    await waitFor(() => expect(created?.name).toBe('ops-call'));
+    expect(created?.spec).toContain('connection: work');
+    expect(created?.spec).toContain('workspace=ops');
+  });
+
   it('links to sign-in when the popup is blocked', async () => {
     const user = userEvent.setup();
     vi.spyOn(window, 'open').mockReturnValue(null);

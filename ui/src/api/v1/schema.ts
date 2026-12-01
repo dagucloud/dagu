@@ -5316,7 +5316,7 @@ export interface paths {
         };
         /**
          * List connections
-         * @description Lists the connections of one workspace with their status, without secrets. Needs viewer or above in the workspace.
+         * @description Lists the connections of one workspace in name order with their status, without secrets. With page or perPage, it returns that page and its pagination, and reads the status of only that page's connections. Needs viewer or above in the workspace.
          */
         get: operations["listConnections"];
         put?: never;
@@ -5398,6 +5398,26 @@ export interface paths {
          * @description Lists the providers this server connects, with their services, scopes, and setup pages, and the redirect modes the server offers with the redirect URI to register for each. Needs a signed-in user.
          */
         get: operations["listConnectionProviders"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/connection-templates": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List starter DAGs
+         * @description Lists the starter DAGs, which work with a connection of any provider, each naming the given connection. The DAGs carry no workspace label. A connection name that breaks the name rule is refused with 400. Needs a signed-in user.
+         */
+        get: operations["listConnectionTemplates"];
         put?: never;
         post?: never;
         delete?: never;
@@ -10884,9 +10904,17 @@ export interface components {
             refreshTokenExpiring: number;
             /** @description The workspaces of the connections that either count holds, with global for the connections of DAGs without a workspace label. Those with a connection in needs_reconnect come first, then the others, each part sorted. */
             workspaces: string[];
+            /** @description Each workspace the caller can see that has a connection whose account signed in, any status but pending, with how many it has, sorted by workspace. */
+            signedIn?: components["schemas"]["ConnectionWorkspaceCount"][];
+        };
+        ConnectionWorkspaceCount: {
+            /** @description The workspace, or global for the connections of DAGs without a workspace label. */
+            workspace: string;
+            count: number;
         };
         ConnectionListResponse: {
             connections: components["schemas"]["Connection"][];
+            pagination?: components["schemas"]["Pagination"];
         };
         CreateConnectionRequest: {
             /** @description Up to 63 lowercase letters, digits, and hyphens, starting with a letter or digit. */
@@ -10958,6 +10986,16 @@ export interface components {
             /** @description The redirect modes the server offers, in the order the server picks the first that works for the app's client type when mode is omitted. loopback works only for a client that listens on 127.0.0.1, such as the CLI. */
             redirects: components["schemas"]["ConnectionRedirect"][];
             providers: components["schemas"]["ConnectionProvider"][];
+        };
+        ConnectionTemplate: {
+            /** @description Identifies the template, such as mcp-call. */
+            id: string;
+            description: string;
+            /** @description The DAG's YAML, naming the requested connection. */
+            spec: string;
+        };
+        ConnectionTemplateListResponse: {
+            templates: components["schemas"]["ConnectionTemplate"][];
         };
         StartConnectionAuthorizationRequest: {
             mode?: components["schemas"]["ConnectionRedirectMode"];
@@ -29895,6 +29933,10 @@ export interface operations {
                 workspace?: components["parameters"]["ConnectionWorkspace"];
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description page number of items to fetch (default is 1) */
+                page?: components["parameters"]["Page"];
+                /** @description number of items per page (default is 30, max is 100) */
+                perPage?: components["parameters"]["PerPage"];
             };
             header?: never;
             path?: never;
@@ -30073,6 +30115,32 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ConnectionProviderListResponse"];
+                };
+            };
+            default: components["responses"]["ConnectionError"];
+        };
+    };
+    listConnectionTemplates: {
+        parameters: {
+            query: {
+                /** @description name of the remote node */
+                remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description The connection name each DAG names. */
+                connection: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Starter DAGs */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConnectionTemplateListResponse"];
                 };
             };
             default: components["responses"]["ConnectionError"];

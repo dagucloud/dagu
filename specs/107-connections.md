@@ -7,7 +7,9 @@ Partly implemented.
 Until the generic `oauth2` provider ships, this spec's behavior sits behind
 the undocumented `experimental_connections` switch, off by default (decided
 2026-11-29; this overrides the "No switch" rule of #4217). With the switch
-off, no connection endpoint, SSE topic, UI page, or CLI help exists; stored
+off, no connection endpoint, SSE topic, UI page, CLI help, `dagu_read`
+connection target, starter DAG in `dagu example`, or getting started item
+exists; stored
 records stay untouched; DAGs that declare connections still load, and a run
 of one fails before its first step, saying connections are not enabled.
 Conformance tests for this spec turn the switch on.
@@ -83,6 +85,12 @@ Implemented so far:
   whose token the broker fetches again at expiry. The UI's Custom OAuth2
   tile is not yet. The device URL is stored but unused until device code
   lands.
+- [MCP Read Targets](#mcp-read-targets), and `GET /connection-templates`
+  with one `mcp.call` starter DAG for any connection, shown in the connect
+  dialog's last step and by `dagu example`. The getting started list
+  offers "Connect an account", done once the workspace has a connection
+  that signed in, read from the count the navigation badge uses.
+  `GET /connections` takes `page` and `perPage`.
 - [Events](#events), recorded by the server, a local run, or the
   coordinator, whichever made the change, and written to the
   [Audit](#audit) log. Notification routes offer both types, and new
@@ -1248,7 +1256,7 @@ an event, so a first connect from `pending` sends none.
 | `GET /connections/{name}/tools?server=` | MCP tools with their input schemas, read from the tool catalog |
 | `POST /connections/{name}/tools/{tool}/call` | Try a tool. Returns the output an `mcp.call` step writes, or a confirmation form and its ID |
 | `POST /connections/{name}/calls/{id}/confirmation` | Answer the form that the ID names. Returns the output, or the server's next form and its ID |
-| `GET /connection-templates?provider=` | Starter DAGs for a provider |
+| `GET /connection-templates?connection=` | Starter DAGs that work with a connection of any provider, naming the given connection |
 
 - `GET /oauth/callback` and `GET /oauth/client-metadata.json` are public
   routes outside the generated API.
@@ -1407,7 +1415,14 @@ dagu connection apps remove APP
 ### MCP Read Targets
 
 - `dagu_read` takes `target=connections` and `target=connection`. Both
-  return names, providers, services, status, and tools, and never a secret.
+  return names, providers, services, bound hosts, resource, and status,
+  and never a secret, with the roles of the Connections list.
+- `target=connections` returns one page, 50 connections unless `perPage`
+  says otherwise, and reads the status of only that page's connections. It
+  returns no tools.
+- `target=connection` also returns each MCP service's tools from its saved
+  catalog, never listing a server, for `developer` or above in the
+  connection's project.
 
 ### Permissions
 

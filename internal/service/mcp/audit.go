@@ -205,9 +205,12 @@ func readAuditMetadata(input readInput) toolAuditMetadata {
 		"target": target,
 	}
 	if input.Name != "" {
-		if target == readTargetNode {
+		switch target {
+		case readTargetNode:
 			attrs["node_name"] = input.Name
-		} else {
+		case readTargetConnection:
+			attrs["connection_name"] = input.Name
+		default:
 			attrs["dag_name"] = input.Name
 		}
 	}

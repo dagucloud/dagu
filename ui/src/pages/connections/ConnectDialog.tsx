@@ -32,6 +32,7 @@ import {
   LOCAL_NODE,
   signInRedirect,
 } from './shared';
+import { StarterDAGs } from './StarterDAGs';
 import { type ConnectState, useConnectSession } from './useConnectSession';
 
 type ConnectionProbe = components['schemas']['ConnectionProbe'];
@@ -136,10 +137,13 @@ export function ConnectDialog({
           {phase === ConnectionAuthorizationPhase.confirm && flow.state ? (
             <ConfirmAccount state={flow.state} connection={connection} />
           ) : phase === ConnectionAuthorizationPhase.connected ? (
-            <p className="flex items-center gap-2 text-success">
-              <CheckCircle2 className="h-4 w-4" />
-              {ts('{name} is connected.', { name: connection.name })}
-            </p>
+            <>
+              <p className="flex items-center gap-2 text-success">
+                <CheckCircle2 className="h-4 w-4" />
+                {ts('{name} is connected.', { name: connection.name })}
+              </p>
+              <StarterDAGs connection={connection} />
+            </>
           ) : (
             <>
               {phase === ConnectionAuthorizationPhase.failed && (

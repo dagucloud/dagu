@@ -17,6 +17,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/auth"
 	"github.com/dagucloud/dagu/v2/internal/connection"
 	"github.com/dagucloud/dagu/v2/internal/connection/connect"
+	"github.com/dagucloud/dagu/v2/internal/pagination"
 	secretpkg "github.com/dagucloud/dagu/v2/internal/secret"
 	"github.com/dagucloud/dagu/v2/internal/workspace"
 )
@@ -74,6 +75,12 @@ func isConnectionPath(path, mountedAPIPath string) bool {
 	return root == "oauth-apps" || root == "connections" || strings.HasPrefix(root, "connection-")
 }
 
+// ConnectionsEnabled reports whether the experimental_connections switch
+// is on, so callers outside the router can hide connections as it does.
+func (a *API) ConnectionsEnabled() bool {
+	return a.config != nil && a.config.ConnectionsEnabled
+}
+
 // ListConnections lists the connections of one workspace.
 func (a *API) ListConnections(ctx context.Context, request api.ListConnectionsRequestObject) (api.ListConnectionsResponseObject, error) {
 	ws, err := a.connectionWorkspace(ctx, request.Params.Workspace, auth.Role.IsSet)
@@ -84,7 +91,21 @@ func (a *API) ListConnections(ctx context.Context, request api.ListConnectionsRe
 	if err != nil {
 		return nil, fmt.Errorf("failed to list connections: %w", err)
 	}
+	var pg *pagination.Paginator
+	if request.Params.Page != nil || request.Params.PerPage != nil {
+		paginator := pagination.NewPaginator(valueOf(request.Params.Page), valueOf(request.Params.PerPage))
+		pg = &paginator
+	}
+	total := len(conns)
+	if pg != nil {
+		// Only the page's token states are read.
+		conns = pageOf(conns, *pg)
+	}
 	resp := api.ListConnections200JSONResponse{Connections: make([]api.Connection, 0, len(conns))}
+	if pg != nil {
+		page := toPagination(pagination.NewPaginatedResult(conns, total, *pg))
+		resp.Pagination = &page
+	}
 	for _, conn := range conns {
 		item, err := a.connectionResponse(ctx, conn)
 		if err != nil {

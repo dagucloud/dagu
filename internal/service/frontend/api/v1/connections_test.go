@@ -659,8 +659,9 @@ func auditActions(store *recordingAuditStore) []string {
 }
 
 // The attention count covers only the workspaces the caller can see, and
-// only the connections that need reconnecting. A removal and a reported
-// status change each read the connections again.
+// only the connections that need reconnecting; the signed-in counts leave
+// out a pending connection. A removal and a reported status change each
+// read the connections again.
 func TestConnectionAttention(t *testing.T) {
 	t.Parallel()
 	removed := 0
@@ -672,6 +673,7 @@ func TestConnectionAttention(t *testing.T) {
 		f.createConnection(t, admin, c.ws, c.name, app.Id)
 		f.connect(t, c.ws, c.name)
 	}
+	f.createConnection(t, admin, "dev", "pending", app.Id)
 	setStatus := func(ws, name string, status connection.TokenStatus) {
 		conn, err := f.store.Get(t.Context(), connection.Key{Workspace: ws, Name: name})
 		require.NoError(t, err)
@@ -689,17 +691,68 @@ func TestConnectionAttention(t *testing.T) {
 		return apigen.ConnectionAttention(resp.(apigen.GetConnectionAttention200JSONResponse))
 	}
 
-	assert.Equal(t, apigen.ConnectionAttention{NeedsReconnect: 2, Workspaces: []string{"dev", "ops"}}, attention(admin))
-	assert.Equal(t, apigen.ConnectionAttention{NeedsReconnect: 1, Workspaces: []string{"ops"}}, attention(viewerIn("ops")))
+	signedIn := func(counts ...apigen.ConnectionWorkspaceCount) *[]apigen.ConnectionWorkspaceCount {
+		return &counts
+	}
+	assert.Equal(t, apigen.ConnectionAttention{
+		NeedsReconnect: 2, Workspaces: []string{"dev", "ops"},
+		SignedIn: signedIn(apigen.ConnectionWorkspaceCount{Workspace: "dev", Count: 1}, apigen.ConnectionWorkspaceCount{Workspace: "ops", Count: 2}),
+	}, attention(admin))
+	assert.Equal(t, apigen.ConnectionAttention{
+		NeedsReconnect: 1, Workspaces: []string{"ops"},
+		SignedIn: signedIn(apigen.ConnectionWorkspaceCount{Workspace: "ops", Count: 2}),
+	}, attention(viewerIn("ops")))
 
 	delResp, err := f.api.DeleteConnection(admin, apigen.DeleteConnectionRequestObject{Name: "work", Params: apigen.DeleteConnectionParams{Workspace: new("ops")}})
 	require.NoError(t, expectResponse[apigen.DeleteConnection204Response](delResp, err))
 	assert.Equal(t, 1, removed)
-	assert.Equal(t, apigen.ConnectionAttention{NeedsReconnect: 1, Workspaces: []string{"dev"}}, attention(admin))
+	assert.Equal(t, apigen.ConnectionAttention{
+		NeedsReconnect: 1, Workspaces: []string{"dev"},
+		SignedIn: signedIn(apigen.ConnectionWorkspaceCount{Workspace: "dev", Count: 1}, apigen.ConnectionWorkspaceCount{Workspace: "ops", Count: 1}),
+	}, attention(admin))
 
 	setStatus("dev", "other", connection.TokenStatusConnected)
 	f.api.ConnectionsChanged()
-	assert.Equal(t, apigen.ConnectionAttention{Workspaces: []string{}}, attention(admin))
+	assert.Equal(t, apigen.ConnectionAttention{
+		Workspaces: []string{},
+		SignedIn:   signedIn(apigen.ConnectionWorkspaceCount{Workspace: "dev", Count: 1}, apigen.ConnectionWorkspaceCount{Workspace: "ops", Count: 1}),
+	}, attention(admin))
+}
+
+// A list with page or perPage returns that page in name order and its
+// pagination; a list without either returns every connection.
+func TestListConnectionsPages(t *testing.T) {
+	f := newConnectionsFixture(t)
+	admin := f.admin()
+	app := f.createApp(t, admin)
+	for _, name := range []string{"c", "a", "b"} {
+		f.createConnection(t, admin, "ops", name, app.Id)
+	}
+	list := func(page, perPage *int) apigen.ListConnections200JSONResponse {
+		t.Helper()
+		resp, err := f.api.ListConnections(viewerIn("ops"), apigen.ListConnectionsRequestObject{
+			Params: apigen.ListConnectionsParams{Workspace: new("ops"), Page: page, PerPage: perPage},
+		})
+		require.NoError(t, err)
+		return resp.(apigen.ListConnections200JSONResponse)
+	}
+	names := func(resp apigen.ListConnections200JSONResponse) []string {
+		var out []string
+		for _, conn := range resp.Connections {
+			out = append(out, conn.Name)
+		}
+		return out
+	}
+
+	all := list(nil, nil)
+	assert.Equal(t, []string{"a", "b", "c"}, names(all))
+	assert.Nil(t, all.Pagination)
+
+	paged := list(new(2), new(2))
+	assert.Equal(t, []string{"c"}, names(paged))
+	require.NotNil(t, paged.Pagination)
+	assert.Equal(t, 3, paged.Pagination.TotalRecords)
+	assert.Equal(t, 2, paged.Pagination.CurrentPage)
 }
 
 // A connected connection counts from two days before its reported refresh
@@ -742,10 +795,12 @@ func TestConnectionAttentionExpiry(t *testing.T) {
 		require.NoError(t, err)
 		return apigen.ConnectionAttention(resp.(apigen.GetConnectionAttention200JSONResponse))
 	}
+	signedIn := []apigen.ConnectionWorkspaceCount{{Workspace: "dev", Count: 3}, {Workspace: "ops", Count: 1}}
 	assert.Equal(t, apigen.ConnectionAttention{
 		NeedsReconnect:       1,
 		RefreshTokenExpiring: 2,
 		Workspaces:           []string{"ops", "dev"},
+		SignedIn:             &signedIn,
 	}, attention())
 
 	now = start.Add(time.Second)
@@ -753,5 +808,6 @@ func TestConnectionAttentionExpiry(t *testing.T) {
 		NeedsReconnect:       1,
 		RefreshTokenExpiring: 3,
 		Workspaces:           []string{"ops", "dev"},
+		SignedIn:             &signedIn,
 	}, attention())
 }

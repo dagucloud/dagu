@@ -42,6 +42,9 @@ const (
 	readTargetNode        = "node"
 	readTargetInventories = "inventories"
 
+	readTargetConnections = "connections"
+	readTargetConnection  = "connection"
+
 	legacyReadTargetDocs      = "docs"
 	legacyReadTargetDoc       = "doc"
 	legacyReadTargetDocSearch = "doc_search"
@@ -85,15 +88,15 @@ const (
 )
 
 type readInput struct {
-	Target       string `json:"target" jsonschema:"Read target: dags, dag, dag_spec, dag_profile, dag_search, wiki, wiki_page, wiki_search, workbook, runs, run, run_logs, step_log, foreach_items, foreach_item, nodes, node, inventories, or reference."`
-	Name         string `json:"name,omitempty" jsonschema:"DAG name for dag, dag_spec, dag_profile, run, run_logs, and step_log targets, or node name for the node target."`
+	Target       string `json:"target" jsonschema:"Read target: dags, dag, dag_spec, dag_profile, dag_search, wiki, wiki_page, wiki_search, workbook, runs, run, run_logs, step_log, foreach_items, foreach_item, nodes, node, inventories, connections, connection, or reference."`
+	Name         string `json:"name,omitempty" jsonschema:"DAG name for dag, dag_spec, dag_profile, run, run_logs, and step_log targets, node name for the node target, or connection name for the connection target."`
 	DAGRunID     string `json:"dagRunId,omitempty" jsonschema:"DAG-run ID for run, run_logs, and step_log targets. The value latest is accepted where Dagu accepts it."`
 	SubRunID     string `json:"subRunId,omitempty" jsonschema:"Child DAG-run ID for run and step_log targets, addressed under the root run identified by name and dagRunId."`
 	StepName     string `json:"stepName,omitempty" jsonschema:"Step name for the step_log, foreach_items, and foreach_item targets."`
 	Item         string `json:"item,omitempty" jsonschema:"Foreach item path for the foreach_item target, or with bodyStepName for step_log. A top-level item is its index; a nested item is the foreachParent a body step reports, a dot, and the index."`
 	BodyStepName string `json:"bodyStepName,omitempty" jsonschema:"Body step name inside a foreach item for the step_log target; requires item."`
 	Query        string `json:"query,omitempty" jsonschema:"URL query string for list targets, for example page=1&perPage=100 or status=running."`
-	Workspace    string `json:"workspace,omitempty" jsonschema:"Workspace: all, default, or a workspace name. Required for wiki_page and optional for wiki, wiki_search, and dag_search."`
+	Workspace    string `json:"workspace,omitempty" jsonschema:"Workspace: all, default, or a workspace name. Required for wiki_page and optional for wiki, wiki_search, and dag_search. For connections and connection: global (when omitted) or a workspace name; default is not accepted."`
 	Path         string `json:"path,omitempty" jsonschema:"Wiki page path without the .md extension (required for wiki_page), or a workbook file path the server can read (required for workbook)."`
 	Password     string `json:"password,omitempty" jsonschema:"Password of a protected workbook. Optional for workbook; not recorded in the audit log."`
 	Search       string `json:"search,omitempty" jsonschema:"Search text. Required for wiki_search and dag_search."`
@@ -103,18 +106,20 @@ type readInput struct {
 	URI          string `json:"uri,omitempty" jsonschema:"Resource URI to read directly, for example dagu://reference/authoring."`
 }
 
-func readToolInputSchema() json.RawMessage {
-	return json.RawMessage(`{
+// readToolInputSchema returns the read tool's input schema, which lists the
+// connection targets only while connections are on.
+func readToolInputSchema(connections bool) json.RawMessage {
+	schema := `{
 		"type": "object",
 		"properties": {
 			"target": {
 				"type": "string",
-				"enum": ["references", "reference", "dags", "dag", "dag_spec", "dag_profile", "dag_search", "wiki", "wiki_page", "wiki_search", "workbook", "runs", "run", "run_logs", "step_log", "foreach_items", "foreach_item", "nodes", "node", "inventories"],
+				"enum": ["references", "reference", "dags", "dag", "dag_spec", "dag_profile", "dag_search", "wiki", "wiki_page", "wiki_search", "workbook", "runs", "run", "run_logs", "step_log", "foreach_items", "foreach_item", "nodes", "node", "inventories", "connections", "connection"],
 				"description": "Read target."
 			},
 			"name": {
 				"type": "string",
-				"description": "DAG name, node name for the node target, or reference topic name."
+				"description": "DAG name, node name for the node target, connection name for the connection target, or reference topic name."
 			},
 			"dagRunId": {
 				"type": "string",
@@ -138,11 +143,11 @@ func readToolInputSchema() json.RawMessage {
 			},
 			"query": {
 				"type": "string",
-				"description": "URL query string without a leading question mark. Allowed for dags, wiki, runs, run_logs (tail), step_log (tail, head, offset, limit, stream), foreach_items (parent, status, page, perPage), and nodes (labels, inventory, name, page, perPage)."
+				"description": "URL query string without a leading question mark. Allowed for dags, wiki, runs, run_logs (tail), step_log (tail, head, offset, limit, stream), foreach_items (parent, status, page, perPage), nodes (labels, inventory, name, page, perPage), and connections (page, perPage)."
 			},
 			"workspace": {
 				"type": "string",
-				"description": "Workspace: all, default, or a workspace name. Required for wiki_page and optional for wiki, wiki_search, and dag_search."
+				"description": "Workspace: all, default, or a workspace name. Required for wiki_page and optional for wiki, wiki_search, and dag_search. For connections and connection: global (when omitted) or a workspace name; default is not accepted."
 			},
 			"path": {
 				"type": "string",
@@ -176,7 +181,11 @@ func readToolInputSchema() json.RawMessage {
 			}
 		},
 		"additionalProperties": false
-	}`)
+	}`
+	if !connections {
+		schema = replaceAll(schema, withoutConnectionSchema)
+	}
+	return json.RawMessage(schema)
 }
 
 type readToolError struct {
@@ -201,6 +210,15 @@ type readResourcePath struct {
 
 func (svc *Service) readTool(ctx context.Context, req *mcpsdk.CallToolRequest) (*mcpsdk.CallToolResult, error) {
 	input, readErr := parseReadToolInput(req.Params.Arguments)
+	// While connections are off, their targets read as unknown, before
+	// any check of their fields.
+	target := input.Target
+	if readErr != nil {
+		target = readErr.Target
+	}
+	if !svc.connectionsEnabled() && (target == readTargetConnections || target == readTargetConnection) {
+		readErr = unsupportedReadTargetError(target)
+	}
 	if readErr != nil {
 		return readErrorResult(readErr), nil
 	}
@@ -233,7 +251,7 @@ func (svc *Service) readToolImpl(ctx context.Context, input readInput) (*mcpsdk.
 		if !ok {
 			return nil, nil, resourceNotFoundReadError(input, "reference topic not found")
 		}
-		data = map[string]any{"text": ref.text, "mimeType": resourceMIMEText}
+		data = map[string]any{"text": svc.referenceText(ref), "mimeType": resourceMIMEText}
 	case readTargetDAGs:
 		if err = svc.requireAPI(); err == nil {
 			data, err = svc.listDAGs(ctx, input.Query)
@@ -372,6 +390,14 @@ func (svc *Service) readToolImpl(ctx context.Context, input readInput) (*mcpsdk.
 	case readTargetInventories:
 		if err = svc.requireAPI(); err == nil {
 			data, err = svc.listInventories(ctx)
+		}
+	case readTargetConnections:
+		if err = svc.requireAPI(); err == nil {
+			data, err = svc.listConnections(ctx, input.Workspace, input.Query)
+		}
+	case readTargetConnection:
+		if err = svc.requireAPI(); err == nil {
+			data, err = svc.getConnection(ctx, input.Name, input.Workspace)
 		}
 	default:
 		return nil, nil, unsupportedReadTargetError(input.Target)
@@ -819,7 +845,8 @@ func validateTargetReadInput(input *readInput) *readToolError {
 		return invalidTargetField(input.Target, readFieldBodyStepName)
 	}
 	workspaceTarget := input.Target == readTargetWiki || input.Target == readTargetWikiPage ||
-		input.Target == readTargetWikiSearch || input.Target == readTargetDAGSearch
+		input.Target == readTargetWikiSearch || input.Target == readTargetDAGSearch ||
+		input.Target == readTargetConnections || input.Target == readTargetConnection
 	searchTarget := input.Target == readTargetWikiSearch || input.Target == readTargetDAGSearch
 	if input.Workspace != "" && !workspaceTarget {
 		return invalidTargetField(input.Target, readFieldWorkspace)
@@ -1111,6 +1138,26 @@ func validateTargetReadInput(input *readInput) *readToolError {
 		if input.Query != "" {
 			return invalidTargetField(input.Target, readFieldQuery)
 		}
+	case readTargetConnections:
+		if input.Name != "" {
+			return invalidTargetField(input.Target, readFieldName)
+		}
+		if input.DAGRunID != "" {
+			return invalidTargetField(input.Target, readFieldDAGRunID)
+		}
+		if err := validateReadQuery(input.Target, input.Query, false, ""); err != nil {
+			return err
+		}
+	case readTargetConnection:
+		if input.Name == "" {
+			return missingTargetField(input.Target, readFieldName)
+		}
+		if input.DAGRunID != "" {
+			return invalidTargetField(input.Target, readFieldDAGRunID)
+		}
+		if input.Query != "" {
+			return invalidTargetField(input.Target, readFieldQuery)
+		}
 	default:
 		return unsupportedReadTargetError(input.Target)
 	}
@@ -1199,6 +1246,11 @@ func isAllowedReadQueryParam(target, key string) bool {
 		case "labels", "inventory", "name", "page", "perPage":
 			return true
 		}
+	case readTargetConnections:
+		switch key {
+		case "page", "perPage":
+			return true
+		}
 	}
 	return false
 }
@@ -1273,6 +1325,13 @@ func validReadQueryValue(target, key, value string) bool {
 		switch key {
 		case "labels", "inventory", "name":
 			return value != ""
+		case "page":
+			return validIntRange(value, 1, 0)
+		case "perPage":
+			return validIntRange(value, 1, 200)
+		}
+	case readTargetConnections:
+		switch key {
 		case "page":
 			return validIntRange(value, 1, 0)
 		case "perPage":

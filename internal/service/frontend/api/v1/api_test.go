@@ -82,6 +82,7 @@ func TestConfigureRoutesHidesConnections(t *testing.T) {
 		{http.MethodPost, "/api/v1/connections/work/token"},
 		{http.MethodGet, "/api/v1/connection-attention"},
 		{http.MethodGet, "/api/v1/connection-providers"},
+		{http.MethodGet, "/api/v1/connection-templates?connection=work"},
 	} {
 		t.Run(route.method+route.path, func(t *testing.T) {
 			assert.Equal(t, http.StatusNotFound, serve(t, false, route.method, route.path))

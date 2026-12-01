@@ -31,13 +31,18 @@ func NewServer(t *testing.T) *Server {
 	return &Server{server: test.SetupServer(t)}
 }
 
-func NewAuthServer(t *testing.T) *Server {
+// NewAuthServer returns a server with built-in auth and an admin account.
+// Each mutate changes its configuration first.
+func NewAuthServer(t *testing.T, mutate ...func(*config.Config)) *Server {
 	t.Helper()
 
 	server := test.SetupServer(t, test.WithConfigMutator(func(cfg *config.Config) {
 		cfg.Server.Auth.Mode = config.AuthModeBuiltin
 		cfg.Server.Auth.Builtin.Token.Secret = "jwt-secret-key"
 		cfg.Server.Auth.Builtin.Token.TTL = 24 * time.Hour
+		for _, m := range mutate {
+			m(cfg)
+		}
 	}))
 
 	server.Client().Post("/api/v1/auth/setup", api.SetupRequest{
@@ -156,6 +161,32 @@ func (s *Server) ImportInventories(t *testing.T, inventories []map[string]any) {
 
 	s.server.Client().Post("/api/v1/inventory-imports", inventories).
 		WithBearerToken(s.adminToken(t)).ExpectStatus(http.StatusOK).Send(t)
+}
+
+// CreateConnection registers an OAuth app with clientSecret and creates the
+// pending connection name on it, for DAGs without a workspace label, as
+// the administrator of a server from NewAuthServer.
+func (s *Server) CreateConnection(t *testing.T, name, clientSecret string) {
+	t.Helper()
+
+	token := s.adminToken(t)
+	clientID, clientType, agent := "client-id", api.OAuthClientTypeDesktop, true
+	resp := s.server.Client().Post("/api/v1/oauth-apps", api.CreateOAuthAppRequest{
+		Name:         "Mail",
+		Provider:     api.CreateOAuthAppRequestProviderGoogle,
+		ClientId:     &clientID,
+		ClientSecret: &clientSecret,
+		ClientType:   &clientType,
+		Agent:        &agent,
+	}).WithBearerToken(token).ExpectStatus(http.StatusCreated).Send(t)
+	var app api.OAuthApp
+	resp.Unmarshal(t, &app)
+
+	s.server.Client().Post("/api/v1/connections", api.CreateConnectionRequest{
+		Name:     name,
+		App:      app.Id,
+		Services: []api.ConnectionServiceRequest{{Name: "gmail", Access: api.ConnectionAccessRead}},
+	}).WithBearerToken(token).ExpectStatus(http.StatusCreated).Send(t)
 }
 
 func (s *Server) CreateDAG(t *testing.T, name, spec string) {

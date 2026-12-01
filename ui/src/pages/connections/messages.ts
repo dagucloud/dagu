@@ -42,6 +42,9 @@ export const connectionMessages = defineMessages({
     'Dagu also revokes its sign-in at the provider, so connections on other servers that use the same client may lose access.':
       'Dagu also revokes its sign-in at the provider, so connections on other servers that use the same client may lose access.',
     'Copy {name}': 'Copy {name}',
+    'Start from a template': 'Start from a template',
+    'Create DAG': 'Create DAG',
+    'Could not create the DAG.': 'Could not create the DAG.',
     'Connections are kept on each server':
       'Connections are kept on each server',
     'Remote nodes do not serve their connections. Select the local server to see its connections.':
@@ -216,6 +219,9 @@ export const connectionMessages = defineMessages({
     'Dagu also revokes its sign-in at the provider, so connections on other servers that use the same client may lose access.':
       'Dagu 还会在提供方撤销其登录，因此其他服务器上使用同一客户端的连接可能会失去访问权限。',
     'Copy {name}': '复制{name}',
+    'Start from a template': '从模板开始',
+    'Create DAG': '创建 DAG',
+    'Could not create the DAG.': '无法创建 DAG。',
     'Connections are kept on each server': '连接保存在各自的服务器上',
     'Remote nodes do not serve their connections. Select the local server to see its connections.':
       '远程节点不提供其连接。选择本地服务器以查看其连接。',
@@ -388,6 +394,9 @@ export const connectionMessages = defineMessages({
     'Dagu also revokes its sign-in at the provider, so connections on other servers that use the same client may lose access.':
       'Dagu はプロバイダーでのサインインも取り消すため、同じクライアントを使う他のサーバーの接続がアクセスを失うことがあります。',
     'Copy {name}': '{name}をコピー',
+    'Start from a template': 'テンプレートから始める',
+    'Create DAG': 'DAG を作成',
+    'Could not create the DAG.': 'DAG を作成できませんでした。',
     'Connections are kept on each server': '接続は各サーバーに保存されます',
     'Remote nodes do not serve their connections. Select the local server to see its connections.':
       'リモートノードは接続を提供しません。接続を見るにはローカルサーバーを選択してください。',
@@ -568,6 +577,9 @@ export const connectionMessages = defineMessages({
     'Dagu also revokes its sign-in at the provider, so connections on other servers that use the same client may lose access.':
       'Dagu widerruft auch die Anmeldung beim Anbieter. Verbindungen auf anderen Servern, die denselben Client nutzen, können den Zugriff verlieren.',
     'Copy {name}': '{name} kopieren',
+    'Start from a template': 'Mit einer Vorlage beginnen',
+    'Create DAG': 'DAG erstellen',
+    'Could not create the DAG.': 'Der DAG konnte nicht erstellt werden.',
     'Connections are kept on each server':
       'Verbindungen liegen auf jedem Server',
     'Remote nodes do not serve their connections. Select the local server to see its connections.':
@@ -747,6 +759,9 @@ export const connectionMessages = defineMessages({
     'Dagu also revokes its sign-in at the provider, so connections on other servers that use the same client may lose access.':
       'Dagu révoque aussi sa connexion chez le fournisseur\u00a0: les connexions d’autres serveurs qui utilisent le même client peuvent perdre l’accès.',
     'Copy {name}': 'Copier\u00a0: {name}',
+    'Start from a template': 'Partir d’un modèle',
+    'Create DAG': 'Créer le DAG',
+    'Could not create the DAG.': 'Impossible de créer le DAG.',
     'Connections are kept on each server':
       'Les connexions sont conservées sur chaque serveur',
     'Remote nodes do not serve their connections. Select the local server to see its connections.':
