@@ -157,18 +157,32 @@ func (p *project) startServer() {
 // get sends a GET request and returns the status code and the body.
 func (p *project) get(path string, query url.Values) (int, []byte) {
 	p.t.Helper()
+	code, body, err := p.tryGet(path, query)
+	require.NoError(p.t, err)
+	return code, body
+}
+
+// tryGet is get that returns the error of the request instead of failing the
+// test, so that it can run off the test goroutine.
+func (p *project) tryGet(path string, query url.Values) (int, []byte, error) {
 	target := p.base + path
 	if len(query) > 0 {
 		target += "?" + query.Encode()
 	}
 	req, err := http.NewRequestWithContext(p.t.Context(), http.MethodGet, target, nil)
-	require.NoError(p.t, err)
+	if err != nil {
+		return 0, nil, err
+	}
 	resp, err := (&http.Client{Timeout: 30 * time.Second}).Do(req)
-	require.NoError(p.t, err)
+	if err != nil {
+		return 0, nil, err
+	}
 	defer func() { _ = resp.Body.Close() }()
 	body, err := io.ReadAll(resp.Body)
-	require.NoError(p.t, err)
-	return resp.StatusCode, body
+	if err != nil {
+		return 0, nil, err
+	}
+	return resp.StatusCode, body, nil
 }
 
 // getJSON sends a GET request, expects the status code and decodes the body.
@@ -184,6 +198,24 @@ func getJSON[T any](p *project, status int, path string, query url.Values) T {
 func (p *project) samples(dag string, query url.Values) api.SampleSeries {
 	p.t.Helper()
 	return getJSON[api.SampleSeries](p, http.StatusOK, "/dags/"+dag+"/run-history/samples", query)
+}
+
+// trySamples is samples that returns an error instead of failing the test, so
+// that a poll can stop at the error and report it.
+func (p *project) trySamples(dag string, query url.Values) (api.SampleSeries, error) {
+	path := "/dags/" + dag + "/run-history/samples"
+	code, body, err := p.tryGet(path, query)
+	if err != nil {
+		return api.SampleSeries{}, err
+	}
+	if code != http.StatusOK {
+		return api.SampleSeries{}, fmt.Errorf("GET %s %s: status %d: %s", path, query.Encode(), code, body)
+	}
+	var series api.SampleSeries
+	if err := json.Unmarshal(body, &series); err != nil {
+		return api.SampleSeries{}, fmt.Errorf("GET %s: %w: %s", path, err, body)
+	}
+	return series, nil
 }
 
 func (p *project) events(dag string, query url.Values) api.RunHistoryEvents {

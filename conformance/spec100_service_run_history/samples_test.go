@@ -340,14 +340,35 @@ func TestRunsWhileNoScheduler(t *testing.T) {
 		"to":     {until.UTC().Format(time.RFC3339Nano)},
 		"points": {"2000"},
 	}
-	var sum int64
+	// The condition runs off the test goroutine, where a failed require would
+	// only end the goroutine and leave the poll waiting for its deadline. An
+	// error ends the poll at once instead.
+	var (
+		sum     int64
+		readErr error
+	)
 	ok := assert.Eventually(t, func() bool {
+		series, err := p.trySamples("service_ok", query)
+		if err != nil {
+			readErr = err
+			return true
+		}
 		sum = 0
-		for _, b := range p.samples("service_ok", query).Buckets {
+		for _, b := range series.Buckets {
 			sum += b.Count
 		}
 		return sum == byHand
 	}, wait, poll)
-	require.True(t, ok, "samples of the runs by hand: %d, want %d", sum, byHand)
+	if readErr != nil {
+		// logState fails the test when the server is gone, so the error of the
+		// poll comes first.
+		assert.NoError(t, readErr, "reading the samples of the runs by hand")
+		p.logState("service_ok")
+		t.FailNow()
+	}
+	if !ok {
+		p.logState("service_ok")
+		require.FailNow(t, "the samples do not match the runs by hand", "samples %d, want %d", sum, byHand)
+	}
 	assert.GreaterOrEqual(t, p.availability("service_ok").TotalCount, int64(byHand))
 }
