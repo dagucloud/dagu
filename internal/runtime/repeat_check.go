@@ -56,13 +56,14 @@ func (n *Node) repeatCheckFile() string {
 }
 
 // evalUntilCheck evaluates the condition of an until repeat policy. When the
-// check is not met, it keeps the check's output in a file and records the
-// failed check on the node for the next execution.
+// check is not met and the step's executor reads it, it keeps the check's
+// output in a file and records the failed check on the node for the next
+// execution.
 func (r *Runner) evalUntilCheck(ctx context.Context, shell []string, node *Node, rp ir.RepeatPolicy) error {
 	c := rp.Condition
 	path := node.repeatCheckFile()
 	node.setRepeatCheck(nil)
-	if path == "" {
+	if path == "" || !node.readsRepeatCheck.Load() {
 		return r.evalRepeatCondition(ctx, shell, node, c)
 	}
 

@@ -327,7 +327,9 @@ func (e *StepExecutor) setupExecutorSideChannels(cmd executor.Executor, node *No
 		aware.SetSecretMasker(node.outputs.addSecrets)
 	}
 
-	if aware, ok := cmd.(executor.RepeatCheckAware); ok {
+	aware, readsCheck := cmd.(executor.RepeatCheckAware)
+	node.readsRepeatCheck.Store(readsCheck)
+	if readsCheck {
 		if check, ok := node.repeatCheckResult(); ok {
 			aware.SetRepeatCheck(check)
 		}

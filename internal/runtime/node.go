@@ -74,6 +74,9 @@ type Node struct {
 	// repeatCheck is the failed check the next execution follows, set by an
 	// until repeat policy. Guarded by mu.
 	repeatCheck *executor.RepeatCheck
+	// readsRepeatCheck reports whether the executor of the latest execution
+	// reads a failed check, so that only such a step keeps the check's output.
+	readsRepeatCheck atomic.Bool
 }
 
 func NewNode(step ir.Step, state NodeState) *Node {
