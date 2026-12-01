@@ -246,6 +246,8 @@ func (e *http) writeJSONResult(rsp *resty.Response, body []byte) error {
 
 	if e.cfg.Output != "" && e.succeeded(rsp) {
 		httpJSONResultData.Output = e.cfg.Output
+	} else if noContentStatus(rsp.StatusCode()) && len(body) == 0 {
+		// 204 and 205 have no message body, so there is no JSON value to parse.
 	} else {
 		if err = json.Unmarshal(body, &httpJSONResultData.Body); err != nil {
 			// Only a successful response must carry JSON; a failed one keeps
@@ -347,6 +349,11 @@ func writeResponseBodyFile(output string, body io.Reader) error {
 
 func (e *http) isJSONFormat() bool {
 	return e.cfg.Format == "json" || e.cfg.JSON
+}
+
+// noContentStatus reports 204 and 205, which must not include a message body.
+func noContentStatus(status int) bool {
+	return status == nethttp.StatusNoContent || status == nethttp.StatusResetContent
 }
 
 func (e *http) hasFileOutput() bool {
