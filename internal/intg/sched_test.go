@@ -372,9 +372,20 @@ func newMarkedEntryReader(ctx context.Context, reader scheduler.EntryReader, mar
 // when the planner takes the event. The scheduler calls it once.
 func (r *markedEntryReader) Events() <-chan scheduler.DAGChangeEvent {
 	r.events = make(chan scheduler.DAGChangeEvent)
+	source := r.EntryReader.Events()
 	go func() {
 		defer close(r.events)
-		for event := range r.EntryReader.Events() {
+		for {
+			var event scheduler.DAGChangeEvent
+			select {
+			case received, ok := <-source:
+				if !ok {
+					return
+				}
+				event = received
+			case <-r.ctx.Done():
+				return
+			}
 			select {
 			case r.events <- event:
 			case <-r.ctx.Done():
