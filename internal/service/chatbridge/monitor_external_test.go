@@ -245,11 +245,10 @@ func TestNotificationMonitorDeliversOnlyFutureEventsAfterDestinationIsAdded(t *t
 	// old-run only if it still has no destination, and it starts the next
 	// head read after saving that move. A destination added before the save
 	// would make the monitor read old-run as well.
-	var headCalls int
 	waitUntil(t, func() bool {
-		headCalls, _ = store.stats()
 		return store.lastHead() >= 1
 	})
+	headCalls, _ := store.stats()
 	waitUntil(t, func() bool {
 		calls, _ := store.stats()
 		return calls > headCalls
