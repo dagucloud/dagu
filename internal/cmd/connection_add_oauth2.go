@@ -299,6 +299,11 @@ func (c *connectionCLI) oauth2App(ctx context.Context, req *oauth2AddRequest) (*
 	if err != nil {
 		return nil, false, err
 	}
+	// The grant authenticates with the secret alone, so a public client
+	// would be registered only to be refused.
+	if secret == "" && req.grant == api.CreateConnectionRequestGrantClientCredentials {
+		return nil, false, errors.New("a client_credentials connection needs a client secret; pass it with --client-secret-stdin")
+	}
 	clientType := req.clientType
 	if clientType == "" {
 		clientType = c.defaultClientType(ctx, req.grant)

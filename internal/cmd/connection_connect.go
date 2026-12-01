@@ -392,7 +392,7 @@ func (c *connectionCLI) settle(ctx context.Context, conn *api.Connection, sessio
 			return in, fmt.Errorf("connection %s is connected, but reading it failed: %w", conn.Name, err)
 		}
 		in.conn, in.refreshTokenExpiresAt = live, live.RefreshTokenExpiresAt
-		c.term.printf("Signed in as %s, the expected account.\n", derefString(live.Account))
+		c.term.printf("Signed in as %s, the expected account.\n", printable(derefString(live.Account)))
 		if in.probes, err = c.client.testConnection(ctx, c.workspace, conn.Name); err != nil {
 			return in, fmt.Errorf("connection %s is connected, but its test failed: %w", conn.Name, err)
 		}

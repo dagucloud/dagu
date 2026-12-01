@@ -119,6 +119,24 @@ func TestConnectionAddOAuth2FetchFailed(t *testing.T) {
 	assert.NotContains(t, err.Error(), "\x1b")
 }
 
+// A client_credentials connection without a secret fails before it
+// registers an app that the server would refuse.
+func TestConnectionAddOAuth2ClientCredentialsNeedsSecret(t *testing.T) {
+	t.Parallel()
+	fake, client := newFakeConnectionAPI(t, map[string]any{})
+	c, _ := testConnectionCLI(client, strings.NewReader("\n"), nil)
+
+	err := c.addOAuth2(context.Background(), oauth2AddRequest{
+		name: "reports", scopes: []string{"reports.read"}, boundHosts: []string{"reports.example.com"},
+		grant:     api.CreateConnectionRequestGrantClientCredentials,
+		endpoints: api.OAuthAppEndpoints{TokenUrl: new("https://auth.example.com/token")},
+		clientID:  "dagu", secretStdin: true,
+	})
+
+	require.ErrorContains(t, err, "needs a client secret")
+	assert.NotContains(t, fake.sent(), "POST /oauth-apps")
+}
+
 // Without a terminal, a request that lacks what the connection or its new
 // app needs fails, naming the flags to pass.
 func TestConnectionAddOAuth2NamesMissingFlags(t *testing.T) {
