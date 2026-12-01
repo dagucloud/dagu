@@ -46,6 +46,10 @@ import (
 
 const detachHelperEnv = "DAGU_BROWSER_DETACH_HELPER"
 
+// detachHelperBrowserDirEnv names the browser state the detach helper's
+// launch reads, so a user agent the test process learned spares its probe.
+const detachHelperBrowserDirEnv = "DAGU_BROWSER_DETACH_HELPER_BROWSER_DIR"
+
 // sleeperHelperEnv selects the role of TestSleeperHelper in a child process.
 const sleeperHelperEnv = "DAGU_BROWSER_SLEEPER_HELPER"
 
@@ -78,6 +82,9 @@ func testBrowserDir(t *testing.T) string {
 func TestMain(m *testing.M) {
 	code := m.Run()
 	testBrowsers.endAll()
+	if inlinePages != nil {
+		inlinePages.Close()
+	}
 	if browserDir != "" {
 		_ = os.RemoveAll(browserDir)
 	}
@@ -181,21 +188,48 @@ func startTestBrowser(t *testing.T, opts launchOptions) (engine, error) {
 // launches one of its own.
 func borrowBrowser(t *testing.T, opts borrowOptions) engine {
 	t.Helper()
+	return leaseBrowser(t).attach(t, opts)
+}
+
+// browserLease is a test browser one test drives through one engine at a
+// time, as the steps of a run reattach to a kept browser.
+type browserLease struct {
+	pooled pooledBrowser
+	// driver is the engine attached to the browser; nil while none is.
+	driver *stagehandEngine
+}
+
+// leaseBrowser takes a test browser for the test, with no engine attached.
+// Once the test ends, the browser goes back through the engine then
+// attached; one left without an engine is closed, as it cannot be reset.
+func leaseBrowser(t *testing.T) *browserLease {
+	t.Helper()
 	chrometest.Require(t)
-	ctx := t.Context()
-	pooled := testBrowsers.take(t)
+	lease := &browserLease{pooled: testBrowsers.take(t)}
+	t.Cleanup(func() { testBrowsers.giveBack(t, lease.driver, lease.pooled) })
+	return lease
+}
+
+// attach returns a new engine on the leased browser, which drives it until
+// it detaches.
+func (l *browserLease) attach(t *testing.T, opts borrowOptions) engine {
+	t.Helper()
 	// The reattach starts no browser, so it does not wait for a startup slot.
-	eng, err := stagehandLauncher{}.Reattach(ctx, pooled.launched.Handle(), launchOptions{
+	eng, err := stagehandLauncher{}.Reattach(t.Context(), l.pooled.launched.Handle(), launchOptions{
 		Generate:       opts.Generate,
 		DownloadsDir:   opts.DownloadsDir,
 		DismissConfirm: opts.DismissConfirm,
 	})
-	if err != nil {
-		testBrowsers.end(context.WithoutCancel(ctx), pooled)
-		require.NoError(t, err)
-	}
-	t.Cleanup(func() { testBrowsers.giveBack(t, eng.(*stagehandEngine), pooled) })
+	require.NoError(t, err)
+	l.driver = eng.(*stagehandEngine)
 	return eng
+}
+
+// detach detaches the engine driving the leased browser.
+func (l *browserLease) detach(ctx context.Context) error {
+	driver := l.driver
+	l.driver = nil
+	return driver.Detach(ctx)
 }
 
 // borrowOptions are the launch options a borrowed browser takes: those a
@@ -273,9 +307,13 @@ func (p *browserPool) take(t *testing.T) pooledBrowser {
 
 // giveBack resets the browser eng drives for the next test and detaches eng.
 // A browser the test failed with, or one that cannot be reset, is closed
-// instead, as it may be what failed.
+// instead, as it may be what failed; so is one no engine drives.
 func (p *browserPool) giveBack(t *testing.T, eng *stagehandEngine, pooled pooledBrowser) {
 	ctx := context.WithoutCancel(t.Context())
+	if eng == nil {
+		p.end(ctx, pooled)
+		return
+	}
 	reusable := !t.Failed()
 	if reusable {
 		if err := resetBrowser(ctx, eng); err != nil {
@@ -469,8 +507,8 @@ func TestStagehandActRecordsReplayableActions(t *testing.T) {
 func TestStagehandReplayHiddenElement(t *testing.T) {
 	t.Parallel()
 
-	eng := borrowBrowser(t, borrowOptions{Generate: (&shopModel{}).generate})
-	require.NoError(t, eng.Goto(t.Context(), `data:text/html,<dialog><input></dialog><input>`, time.Minute))
+	eng := skipSettling(borrowBrowser(t, borrowOptions{Generate: (&shopModel{}).generate}))
+	require.NoError(t, eng.Goto(t.Context(), inlinePage(`<dialog><input></dialog><input>`), time.Minute))
 	typeInto := func(selector string) recordedAction {
 		return recordedAction{Selector: selector, Method: "type", Arguments: []string{"10"}}
 	}
@@ -539,8 +577,36 @@ func selectOffering(option string) func(*outlineNode) bool {
 // statusPage is a page whose elements report what was done to them in its
 // status line, which starts as "idle".
 func statusPage(body string) string {
-	return "data:text/html;charset=utf-8," + url.PathEscape(`<p id="status">idle</p>`+body+
+	return inlinePage(`<p id="status">idle</p>` + body +
 		`<script>function report(s) { document.getElementById("status").textContent = s; }</script>`)
+}
+
+var (
+	inlinePagesOnce sync.Once
+	inlinePages     *httptest.Server
+)
+
+// inlinePage returns the address of a page whose document is html. The page
+// is served rather than given as a data: address: the browser runtime finds
+// no script world of its own in a data: page, and waits a second for one
+// before its first element lookup on each such document.
+func inlinePage(html string) string {
+	inlinePagesOnce.Do(func() {
+		inlinePages = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			_, _ = io.WriteString(w, r.URL.Query().Get("html"))
+		}))
+	})
+	return inlinePages.URL + "/?html=" + url.QueryEscape(html)
+}
+
+// skipSettling stops eng waiting for a page to settle after a load or an
+// action, for a test on inline pages that change only in the handler of
+// the element acted on: such a page is whole once its load returns, and an
+// action has taken effect once it returns.
+func skipSettling(eng engine) engine {
+	eng.(*stagehandEngine).settleWait = 0
+	return eng
 }
 
 func requireStatus(t *testing.T, eng engine, want string) {
@@ -566,7 +632,7 @@ func savePage(banner bool) string {
 func TestStagehandReplayMissesShiftedElement(t *testing.T) {
 	t.Parallel()
 
-	eng := borrowBrowser(t, borrowOptions{Generate: treeModel(where(buttonNamed("Save")), "click")})
+	eng := skipSettling(borrowBrowser(t, borrowOptions{Generate: treeModel(where(buttonNamed("Save")), "click")}))
 	require.NoError(t, eng.Goto(t.Context(), savePage(false), time.Minute))
 	outcome, err := eng.Act(t.Context(), "Click Save", nil, nil, time.Minute)
 	require.NoError(t, err)
@@ -605,7 +671,7 @@ func priceForm(banner bool) string {
 func TestStagehandReplayMissesShiftedSelect(t *testing.T) {
 	t.Parallel()
 
-	eng := borrowBrowser(t, borrowOptions{Generate: treeModel(where(selectOffering("7000万円未満")), "selectOptionFromDropdown", "7000万円未満")})
+	eng := skipSettling(borrowBrowser(t, borrowOptions{Generate: treeModel(where(selectOffering("7000万円未満")), "selectOptionFromDropdown", "7000万円未満")}))
 	require.NoError(t, eng.Goto(t.Context(), priceForm(false), time.Minute))
 	outcome, err := eng.Act(t.Context(), "Choose 7000万円未満 as the upper price", nil, nil, time.Minute)
 	require.NoError(t, err)
@@ -652,7 +718,7 @@ func TestStagehandReplayMissesShiftedRow(t *testing.T) {
 		}
 		return nodeWhere(row.children, buttonNamed("Delete"))
 	}
-	eng := borrowBrowser(t, borrowOptions{Generate: treeModel(betaDelete, "click")})
+	eng := skipSettling(borrowBrowser(t, borrowOptions{Generate: treeModel(betaDelete, "click")}))
 	require.NoError(t, eng.Goto(t.Context(), deleteList("Alpha", "Beta"), time.Minute))
 	outcome, err := eng.Act(t.Context(), "Delete Beta", nil, nil, time.Minute)
 	require.NoError(t, err)
@@ -691,7 +757,7 @@ func TestStagehandReplayMissesShiftedRow(t *testing.T) {
 func TestStagehandActMissingOption(t *testing.T) {
 	t.Parallel()
 
-	eng := borrowBrowser(t, borrowOptions{Generate: treeModel(where(selectOffering("7000万円未満")), "selectOptionFromDropdown", "%upper%")})
+	eng := skipSettling(borrowBrowser(t, borrowOptions{Generate: treeModel(where(selectOffering("7000万円未満")), "selectOptionFromDropdown", "%upper%")}))
 	require.NoError(t, eng.Goto(t.Context(), priceForm(false), time.Minute))
 	upper := map[string]string{"upper": "8000万円未満"}
 	outcome, err := eng.Act(t.Context(), "Choose %upper% as the upper price", upper, func(string) bool { return false }, time.Minute)
@@ -1350,7 +1416,7 @@ func TestStagehandActPerformsOneAction(t *testing.T) {
 		return generateResponse{JSON: json.RawMessage(answer)}, nil
 	}
 	eng := borrowBrowser(t, borrowOptions{Generate: model})
-	require.NoError(t, eng.Goto(t.Context(), "data:text/html,"+url.PathEscape(menuPage), 30*time.Second))
+	require.NoError(t, eng.Goto(t.Context(), inlinePage(menuPage), 30*time.Second))
 
 	outcome, err := eng.Act(t.Context(), "Open the menu", nil, nil, time.Minute)
 	require.NoError(t, err)
@@ -1447,6 +1513,7 @@ func TestStagehandDetachHelper(t *testing.T) {
 		Headless:    true,
 		UserDataDir: os.Getenv(detachHelperEnv),
 		NoSandbox:   true,
+		BrowserDir:  os.Getenv(detachHelperBrowserDirEnv),
 		Generate:    (&shopModel{}).generate,
 	})
 	require.NoError(t, err)
@@ -1465,7 +1532,9 @@ func TestStagehandReattachAfterProcessExit(t *testing.T) {
 
 	userDataDir := browserProfileDir(t)
 	cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestStagehandDetachHelper$", "-test.v")
-	cmd.Env = append(os.Environ(), detachHelperEnv+"="+userDataDir)
+	// A race-enabled helper otherwise sleeps a second before it exits.
+	cmd.Env = append(os.Environ(), detachHelperEnv+"="+userDataDir, detachHelperBrowserDirEnv+"="+testBrowserDir(t),
+		"GORACE="+strings.TrimSpace(os.Getenv("GORACE")+" atexit_sleep_ms=0"))
 	var output []byte
 	err := withStartupSlot(func() (err error) {
 		output, err = cmd.CombinedOutput()
@@ -1510,48 +1579,49 @@ func TestStagehandReattachAfterProcessExit(t *testing.T) {
 }
 
 // The runtime tries once to open its socket to the browser, and a host can
-// refuse that try, so one refusal must not fail the step.
-func TestStagehandStartsAfterItsSocketFailsToOpen(t *testing.T) {
+// refuse that try, so one refusal must not fail the step. A browser that
+// keeps refusing fails the start, within a bound. Both run on one browser,
+// which the failed start closes, so that one runs last.
+func TestStagehandRuntimeSocketRefusals(t *testing.T) {
 	t.Parallel()
 
-	model := &shopModel{}
-	var eng engine
-	handle, sockets := refusingRuntimeSockets(t, 1)
-	err := withStartupSlot(func() (err error) {
-		eng, err = stagehandLauncher{}.Reattach(t.Context(), handle, launchOptions{Generate: model.generate})
-		return err
-	})
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = eng.Close(context.WithoutCancel(t.Context())) })
-	assert.Greater(t, sockets.Load(), int32(1), "the runtime opened a socket after the refusal")
-
-	require.NoError(t, eng.Goto(t.Context(), serveShop(t), time.Minute))
-	outcome, err := eng.Act(t.Context(), "Click the Submit button", nil, nil, time.Minute)
-	require.NoError(t, err)
-	assert.True(t, outcome.Success, outcome.Message)
-}
-
-// A browser that keeps refusing fails the start, within a bound.
-func TestStagehandStartGivesUpOnARefusingBrowser(t *testing.T) {
-	t.Parallel()
-
-	handle, sockets := refusingRuntimeSockets(t, runtimeStartAttempts+1)
-	err := withStartupSlot(func() error {
-		_, err := stagehandLauncher{}.Reattach(t.Context(), handle, launchOptions{Generate: (&shopModel{}).generate})
-		return err
-	})
-	require.ErrorContains(t, err, runtimeSocketFailure)
-	assert.Equal(t, int32(runtimeStartAttempts), sockets.Load())
-}
-
-// refusingRuntimeSockets starts a browser and returns a handle to it through a
-// proxy that refuses the runtime's first sockets. The returned count covers
-// every socket the runtime tried to open.
-func refusingRuntimeSockets(t *testing.T, refused int32) (browserHandle, *atomic.Int32) {
-	t.Helper()
 	launched := launchBrowser(t, launchOptions{Generate: (&shopModel{}).generate})
 	handle := launched.Handle()
 	require.NoError(t, launched.Detach(t.Context()))
+
+	t.Run("starts after one refusal", func(t *testing.T) {
+		model := &shopModel{}
+		var eng engine
+		proxied, sockets := refusingRuntimeSockets(t, handle, 1)
+		err := withStartupSlot(func() (err error) {
+			eng, err = stagehandLauncher{}.Reattach(t.Context(), proxied, launchOptions{Generate: model.generate})
+			return err
+		})
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = eng.Detach(context.WithoutCancel(t.Context())) })
+		assert.Greater(t, sockets.Load(), int32(1), "the runtime opened a socket after the refusal")
+
+		require.NoError(t, eng.Goto(t.Context(), serveShop(t), time.Minute))
+		outcome, err := eng.Act(t.Context(), "Click the Submit button", nil, nil, time.Minute)
+		require.NoError(t, err)
+		assert.True(t, outcome.Success, outcome.Message)
+	})
+	t.Run("gives up on a refusing browser", func(t *testing.T) {
+		proxied, sockets := refusingRuntimeSockets(t, handle, runtimeStartAttempts+1)
+		err := withStartupSlot(func() error {
+			_, err := stagehandLauncher{}.Reattach(t.Context(), proxied, launchOptions{Generate: (&shopModel{}).generate})
+			return err
+		})
+		require.ErrorContains(t, err, runtimeSocketFailure)
+		assert.Equal(t, int32(runtimeStartAttempts), sockets.Load())
+	})
+}
+
+// refusingRuntimeSockets returns a handle to the detached browser of handle
+// through a proxy that refuses the runtime's first sockets. The returned
+// count covers every socket the runtime tried to open.
+func refusingRuntimeSockets(t *testing.T, handle browserHandle, refused int32) (browserHandle, *atomic.Int32) {
+	t.Helper()
 	// A running worker keeps the socket it has. A new one opens its own.
 	stopRuntimeWorker(t, handle)
 
@@ -1952,31 +2022,10 @@ func TestStagehandDocumentID(t *testing.T) {
 	assert.NotEqual(t, first, reloaded)
 }
 
-// The process ID a launched browser reports is the browser itself: ending it
-// closes the browser. Ending any other process would leave the browser
-// answering. A browser that was ended refuses connections, or, on Windows
-// while the process is still being torn down, accepts them without
-// answering, so a refusal or a timeout counts; any reply does not.
-func TestStagehandReportsBrowserProcess(t *testing.T) {
-	t.Parallel()
-
-	eng := launchBrowser(t, launchOptions{Generate: (&shopModel{}).generate})
-	handle := eng.Handle()
-	require.Positive(t, handle.BrowserPID)
-	process, err := os.FindProcess(handle.BrowserPID)
-	require.NoError(t, err)
-	require.NoError(t, process.Kill())
-	require.EventuallyWithT(t, func(c *assert.CollectT) {
-		err := browserhost.Probe(context.Background(), handle.CDPURL)
-		var netErr net.Error
-		stopped := errors.Is(err, browserhost.ErrUnreachable) || (errors.As(err, &netErr) && netErr.Timeout())
-		assert.True(c, stopped, "the browser stops answering; last probe: %v", err)
-	}, 10*time.Second, 200*time.Millisecond)
-}
-
-// A sign-in a browser makes stays in its profile when the browser closes,
-// so the next browser on the profile is still signed in.
-func TestStagehandCloseKeepsProfileCookies(t *testing.T) {
+// Two browsers launched one after another on one profile, the second with a
+// viewport larger than a common desktop's screen, which the checks below
+// share.
+func TestStagehandLaunchedBrowsers(t *testing.T) {
 	t.Parallel()
 
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -1996,15 +2045,39 @@ func TestStagehandCloseKeepsProfileCookies(t *testing.T) {
 	ctx := t.Context()
 	profile := browserProfileDir(t)
 
+	// A sign-in a browser makes stays in its profile when the browser
+	// closes, so the next browser on the profile is still signed in.
 	first := launchBrowser(t, launchOptions{UserDataDir: profile})
 	require.NoError(t, first.Goto(ctx, server.URL+"/login", time.Minute))
 	require.NoError(t, first.Close(context.WithoutCancel(ctx)))
 
-	second := launchBrowser(t, launchOptions{UserDataDir: profile})
+	second := launchBrowser(t, launchOptions{UserDataDir: profile, Viewport: &viewport{Width: 2400, Height: 1300}})
 	require.NoError(t, second.Goto(ctx, server.URL+"/", time.Minute))
 	text, err := second.PageText(ctx)
 	require.NoError(t, err)
-	require.Contains(t, text, "Welcome back", "the profile keeps the session cookie the first browser received")
+	assert.Contains(t, text, "Welcome back", "the profile keeps the session cookie the first browser received")
+
+	// A window larger than a common desktop's screen gets a screen that
+	// holds it, as TestStagehandScreenHoldsWindow tells.
+	requireScreenHoldsWindow(t, second)
+
+	// The process ID a launched browser reports is the browser itself:
+	// ending it closes the browser. Ending any other process would leave the
+	// browser answering. A browser that was ended refuses connections, or,
+	// on Windows while the process is still being torn down, accepts them
+	// without answering, so a refusal or a timeout counts; any reply does
+	// not.
+	handle := second.Handle()
+	require.Positive(t, handle.BrowserPID)
+	process, err := os.FindProcess(handle.BrowserPID)
+	require.NoError(t, err)
+	require.NoError(t, process.Kill())
+	require.EventuallyWithT(t, func(c *assert.CollectT) {
+		err := browserhost.Probe(context.Background(), handle.CDPURL)
+		var netErr net.Error
+		stopped := errors.Is(err, browserhost.ErrUnreachable) || (errors.As(err, &netErr) && netErr.Timeout())
+		assert.True(c, stopped, "the browser stops answering; last probe: %v", err)
+	}, 10*time.Second, 200*time.Millisecond)
 }
 
 // A browser ended before its runtime starts exits on request, as a closed
@@ -2127,33 +2200,6 @@ func TestStagehandDismissesConfirm(t *testing.T) {
 		{Type: "confirm", Message: "Continue?", Dismissed: true},
 		{Type: "prompt", Message: "Name?"},
 	}, eng.TakeDialogs())
-}
-
-// blockedPage loads images and a script from hosts outside the allowed
-// domains. As a data: page it has no host of its own to block.
-const blockedPage = `<img src="http://cdn.blocked.test/logo.png">
-<img src="http://cdn.blocked.test/banner.png">
-<script src="http://sso.blocked.test/login.js"></script>`
-
-// Requests allowed_domains blocks are counted by host.
-func TestStagehandReportsBlockedRequests(t *testing.T) {
-	t.Parallel()
-
-	eng := launchBrowser(t, launchOptions{AllowedDomains: []string{"example.com"}, Generate: (&shopModel{}).generate})
-	require.NoError(t, eng.Goto(t.Context(), "data:text/html,"+url.PathEscape(blockedPage), 30*time.Second))
-
-	// The preload scanner can request a resource again, so counts are only
-	// bounded below.
-	blocked := map[string]int{}
-	require.Eventually(t, func() bool {
-		taken, err := eng.TakeBlockedRequests()
-		assert.NoError(t, err)
-		for host, count := range taken {
-			blocked[host] += count
-		}
-		return blocked["cdn.blocked.test"] >= 2 && blocked["sso.blocked.test"] >= 1
-	}, 10*time.Second, 100*time.Millisecond, "blocked so far: %v", blocked)
-	assert.Len(t, blocked, 2, "only blocked hosts are counted")
 }
 
 // A page whose script never yields fails a screenshot after the page call
@@ -2403,28 +2449,27 @@ func TestStagehandLooksHeaded(t *testing.T) {
 
 // A browser without a window reports a desktop's screen, one that holds its
 // window, so a page that sizes itself by the screen lays out as it does for
-// a person.
+// a person. Browsers to borrow are launched at the default size;
+// TestStagehandLaunchedBrowsers checks one launched with a larger viewport.
 func TestStagehandScreenHoldsWindow(t *testing.T) {
 	t.Parallel()
 
-	for name, size := range map[string]*viewport{"default size": nil, "large viewport": {Width: 2400, Height: 1300}} {
-		// Browsers to borrow are launched at the default size.
-		var eng engine
-		if size == nil {
-			eng = borrowBrowser(t, borrowOptions{Generate: (&shopModel{}).generate})
-		} else {
-			eng = launchBrowser(t, launchOptions{Viewport: size, Generate: (&shopModel{}).generate})
-		}
-		require.NoError(t, eng.Goto(t.Context(), "data:text/html,<p>screen</p>", time.Minute))
-		raw, err := eng.(*stagehandEngine).evaluate(t.Context(), `[screen.width, screen.height, outerWidth, outerHeight]`)
-		require.NoError(t, err)
-		var sizes [4]int
-		require.NoError(t, json.Unmarshal(raw, &sizes), name)
-		screenWidth, screenHeight, windowWidth, windowHeight := sizes[0], sizes[1], sizes[2], sizes[3]
-		t.Logf("%s: screen %dx%d, window %dx%d", name, screenWidth, screenHeight, windowWidth, windowHeight)
-		assert.GreaterOrEqual(t, screenWidth, max(windowWidth, headlessScreenWidth), name)
-		assert.GreaterOrEqual(t, screenHeight, max(windowHeight, headlessScreenHeight), name)
-	}
+	requireScreenHoldsWindow(t, borrowBrowser(t, borrowOptions{Generate: (&shopModel{}).generate}))
+}
+
+// requireScreenHoldsWindow requires the screen eng's browser reports to hold
+// its window and to be no smaller than a common desktop's.
+func requireScreenHoldsWindow(t *testing.T, eng engine) {
+	t.Helper()
+	require.NoError(t, eng.Goto(t.Context(), "data:text/html,<p>screen</p>", time.Minute))
+	raw, err := eng.(*stagehandEngine).evaluate(t.Context(), `[screen.width, screen.height, outerWidth, outerHeight]`)
+	require.NoError(t, err)
+	var sizes [4]int
+	require.NoError(t, json.Unmarshal(raw, &sizes))
+	screenWidth, screenHeight, windowWidth, windowHeight := sizes[0], sizes[1], sizes[2], sizes[3]
+	t.Logf("screen %dx%d, window %dx%d", screenWidth, screenHeight, windowWidth, windowHeight)
+	assert.GreaterOrEqual(t, screenWidth, max(windowWidth, headlessScreenWidth))
+	assert.GreaterOrEqual(t, screenHeight, max(windowHeight, headlessScreenHeight))
 }
 
 // loggingWrapper returns an executable that runs Chrome and logs each start
@@ -2584,15 +2629,46 @@ func serveRefusals(t *testing.T) string {
 	return server.URL
 }
 
-// A page a site refused tells how: a bot check the site answered with or
-// the page shows in a frame, or a refusal the browser shows its own error
-// page for. A check frame that is not shown, as an invisible reCAPTCHA's
-// badge, is not a check.
-func TestStagehandTellsRefusedPages(t *testing.T) {
+// blockedPage loads images and a script from hosts outside the allowed
+// domains. As a data: page it has no host of its own to block.
+const blockedPage = `<img src="http://cdn.blocked.test/logo.png">
+<img src="http://cdn.blocked.test/banner.png">
+<script src="http://sso.blocked.test/login.js"></script>`
+
+// A browser that allowed_domains limits runs these parts in turn, as it
+// keeps its allowed domains for each engine that drives it.
+func TestStagehandAllowedDomains(t *testing.T) {
 	t.Parallel()
 
 	// The check frames' sites are not reached.
 	eng := launchBrowser(t, launchOptions{AllowedDomains: []string{"127.0.0.1"}, Generate: (&shopModel{}).generate})
+	t.Run("reports blocked requests", func(t *testing.T) { testReportsBlockedRequests(t, eng) })
+	t.Run("tells refused pages", func(t *testing.T) { testTellsRefusedPages(t, eng) })
+}
+
+// Requests allowed_domains blocks are counted by host.
+func testReportsBlockedRequests(t *testing.T, eng engine) {
+	require.NoError(t, eng.Goto(t.Context(), "data:text/html,"+url.PathEscape(blockedPage), 30*time.Second))
+
+	// The preload scanner can request a resource again, so counts are only
+	// bounded below.
+	blocked := map[string]int{}
+	require.Eventually(t, func() bool {
+		taken, err := eng.TakeBlockedRequests()
+		assert.NoError(t, err)
+		for host, count := range taken {
+			blocked[host] += count
+		}
+		return blocked["cdn.blocked.test"] >= 2 && blocked["sso.blocked.test"] >= 1
+	}, 10*time.Second, 100*time.Millisecond, "blocked so far: %v", blocked)
+	assert.Len(t, blocked, 2, "only blocked hosts are counted")
+}
+
+// A page a site refused tells how: a bot check the site answered with or
+// the page shows in a frame, or a refusal the browser shows its own error
+// page for. A check frame that is not shown, as an invisible reCAPTCHA's
+// badge, is not a check.
+func testTellsRefusedPages(t *testing.T, eng engine) {
 	// The checks here never pass, so each goto waits for them only briefly.
 	eng.(*stagehandEngine).botCheckWait = 200 * time.Millisecond
 	site := serveRefusals(t)
@@ -2674,7 +2750,7 @@ func TestStagehandWaitEndingMidReadKeepsBrowser(t *testing.T) {
 			require.Equal(t, tc.path == "/checked", e.showsBotCheck(t.Context()))
 			// Waits a few milliseconds apart end at every moment of a read.
 			for i := range 80 {
-				limit := time.Duration(i) * 3 * time.Millisecond
+				limit := time.Duration(i) * 1500 * time.Microsecond
 				tc.limit(e, limit)
 				tc.wait(e, t.Context())
 				_, err := e.DocumentID(t.Context())
@@ -2787,22 +2863,34 @@ func elementRef(t *testing.T, outline, what string) string {
 // kept browser's runtime closes and the next engine reattaches at once.
 func TestStagehandDetachEndsAModelCallItWaitsOn(t *testing.T) {
 	t.Parallel()
+	called := make(chan struct{})
+	calledOnce := sync.OnceFunc(func() { close(called) })
 	hanging := func(ctx context.Context, _ generateRequest) (generateResponse, error) {
+		calledOnce()
 		<-ctx.Done()
 		return generateResponse{}, ctx.Err()
 	}
-	eng := launchBrowser(t, launchOptions{Generate: hanging})
+	lease := leaseBrowser(t)
+	eng := lease.attach(t, borrowOptions{Generate: hanging})
 	require.NoError(t, eng.Goto(t.Context(), "data:text/html,"+strings.ReplaceAll(shopPage, "#", "%23"), time.Minute))
-	_, err := eng.Act(t.Context(), "Click Add to cart", nil, nil, 2*time.Second)
-	require.Error(t, err, "the act waits on a model that never answers")
-	require.NoError(t, eng.Detach(t.Context()), "the runtime closes once its model call ends")
+	// The act is abandoned once the model is called, which leaves the call
+	// running, as an act that timed out does.
+	actCtx, abandon := context.WithCancel(t.Context())
+	acted := make(chan error, 1)
+	go func() {
+		_, err := eng.Act(actCtx, "Click Add to cart", nil, nil, time.Minute)
+		acted <- err
+	}()
+	select {
+	case <-called:
+	case err := <-acted:
+		t.Fatalf("the act returned before calling the model: %v", err)
+	}
+	abandon()
+	require.Error(t, <-acted, "the act waits on a model that never answers")
+	require.NoError(t, lease.detach(t.Context()), "the runtime closes once its model call ends")
 
-	var reattached engine
-	err = withStartupSlot(func() (err error) {
-		reattached, err = stagehandLauncher{}.Reattach(t.Context(), eng.Handle(), launchOptions{Generate: (&shopModel{}).generate})
-		return err
-	})
-	require.NoError(t, err)
+	reattached := lease.attach(t, borrowOptions{Generate: (&shopModel{}).generate})
 	require.NoError(t, reattached.Goto(t.Context(), "data:text/html,"+strings.ReplaceAll(shopPage, "#", "%23"), time.Minute))
 }
 
@@ -3036,6 +3124,7 @@ func TestStagehandLaunchLeavesABrowserThatTookItsPort(t *testing.T) {
 		"fi\n" +
 		"exec " + quote(path) + " \"$@\"\n"
 	require.NoError(t, os.WriteFile(wrapper, []byte(script), 0o700)) //nolint:gosec // test browser wrapper must be executable
+	keepLearnedUserAgent(t, wrapper)
 
 	type other struct {
 		cdpURL string
@@ -3062,6 +3151,19 @@ func TestStagehandLaunchLeavesABrowserThatTookItsPort(t *testing.T) {
 	assert.True(t, owned, "the launch drives its own browser")
 	_, err = browserhost.BrowserVersion(t.Context(), raced.cdpURL)
 	assert.NoError(t, err, "the browser that took the port still runs")
+}
+
+// keepLearnedUserAgent keeps for executable, a wrapper of the test browser,
+// the user agent the test browsers learned, once they have, so a launch of
+// executable starts no browser to learn it.
+func keepLearnedUserAgent(t *testing.T, executable string) {
+	t.Helper()
+	agent, ok := loadUserAgent(testBrowserDir(t), userAgentKey(chrometest.Path()))
+	if !ok {
+		return
+	}
+	agent.Executable = executable
+	require.NoError(t, keepUserAgent(testBrowserDir(t), agent))
 }
 
 // racedBrowserStartLimit only guards against a browser that hangs. A loaded
