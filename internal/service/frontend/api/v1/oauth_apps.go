@@ -335,7 +335,7 @@ func oauthAppAuditDetails(app *connection.App, secretChanged bool) map[string]an
 		"client_secret_changed": secretChanged,
 	}
 	if e := app.Endpoints; e != nil {
-		details["endpoints"] = map[string]string{"authorize": e.Authorize, "token": e.Token, "revoke": e.Revoke, "device": e.Device}
+		details["endpoints"] = map[string]string{"authorize": e.Authorize, "token": e.Token, "revoke": e.Revoke, "device": e.Device, "issuer": e.Issuer}
 	}
 	return details
 }

@@ -10783,7 +10783,7 @@ export interface components {
             name: string;
             provider: components["schemas"]["ConnectionProviderName"];
             /**
-             * @description byo for a client a user registered. cimd for this server's Client ID Metadata Document at one authorization server, whose client ID is the document's URL, without a secret. dcr for a client Dagu registered (RFC 7591) for the one connection that uses it, deleted with that connection.
+             * @description byo for a client a user registered. cimd for this server's Client ID Metadata Document at one authorization server, whose client ID is the document's URL, without a secret. dcr for a client Dagu registered (RFC 7591) for the one connection that uses it. Removing that connection also deletes the app, as a best effort: a failed delete is logged and leaves the app for an admin to remove. The client stays registered at the authorization server.
              * @enum {string}
              */
             kind: OAuthAppKind;
@@ -10826,7 +10826,7 @@ export interface components {
         CreateOAuthAppRequest: {
             name: string;
             /**
-             * @description An mcp app is a client that a user registered at an MCP server's authorization server, for one that takes neither a Client ID Metadata Document nor dynamic client registration. Its kind is byo.
+             * @description An mcp app is a client that a user registered at an MCP server's authorization server. Its kind is byo. A connection that names it skips discovery, whatever kinds of client the authorization server takes.
              * @enum {string}
              */
             provider: CreateOAuthAppRequestProvider;
@@ -10923,10 +10923,15 @@ export interface components {
         CreateConnectionRequest: {
             /** @description Up to 63 lowercase letters, digits, and hyphens, starting with a letter or digit. */
             name: string;
-            /** @description The ID of the OAuth app. The connection takes its provider. Required without resource. With resource, it names an mcp app that a user registered; without it, the server discovers the MCP server's authorization server and uses its cimd app, or registers a dcr app for this connection alone. */
+            /** @description The ID of the OAuth app. The connection takes its provider. Required without resource. With resource, it names an mcp app that a user registered, which skips discovery; without it, the server discovers the MCP server's authorization server and uses its cimd app, or registers a dcr app for this connection alone. */
             app?: string;
-            /** @description The URL of an MCP server, which makes an mcp connection. It must be HTTPS and is stored in canonical form. Discovery runs only here, and its fetches are HTTPS and bounded. The scopes default to those the server names. */
+            /** @description The URL of an MCP server, which makes an mcp connection. It must be HTTPS and is stored in canonical form. Discovery runs only here, and its fetches are HTTPS and bounded. Without app, the scopes default to those the server names; with app, which skips discovery, give the scopes the server needs. */
             resource?: string;
+            /**
+             * @description With resource and without app: the kind of client to use. cimd uses this server's Client ID Metadata Document, which the authorization server must be able to fetch from this server's public URL. dcr registers a client for this connection alone (RFC 7591). Omitted, the server picks cimd when the authorization server takes it and this server has a public HTTPS URL, else dcr.
+             * @enum {string}
+             */
+            client?: CreateConnectionRequestClient;
             /**
              * @description Defaults to authorization_code. client_credentials, for an oauth2 app with a client secret, fetches the client's own token at once and needs admin.
              * @enum {string}
@@ -11056,6 +11061,8 @@ export interface components {
             redirectUrl?: string;
             state?: string;
             code?: string;
+            /** @description The issuer the authorization server named in its redirect (RFC 9207). For an mcp app whose authorization server names one, a missing or different issuer fails the session. */
+            iss?: string;
             error?: string;
             errorDescription?: string;
         };
@@ -31469,6 +31476,10 @@ export enum ConnectionStatus {
     connected = "connected",
     needs_reconnect = "needs_reconnect",
     broken = "broken"
+}
+export enum CreateConnectionRequestClient {
+    cimd = "cimd",
+    dcr = "dcr"
 }
 export enum CreateConnectionRequestGrant {
     authorization_code = "authorization_code",

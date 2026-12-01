@@ -18,8 +18,9 @@ import (
 
 // A manager creates an mcp connection from the MCP server's URL, on an mcp
 // app an admin added, and the connection keeps the URL in canonical form.
-// An mcp connection has no services, needs its URL, and takes no URL that
-// is not HTTPS. An MCP server whose discovery fails answers 502.
+// An mcp connection has no services or bound hosts, on create or change,
+// needs its URL, takes no URL that is not HTTPS, and takes no client kind
+// beside an app. An MCP server whose discovery fails answers 502.
 func TestCreateMCPConnection(t *testing.T) {
 	t.Parallel()
 	f := newConnectionsFixture(t)
@@ -47,10 +48,20 @@ func TestCreateMCPConnection(t *testing.T) {
 	assert.Equal(t, apigen.ConnectionProviderNameMcp, conn.Provider)
 	assert.Equal(t, "https://mcp.example.com/mcp", valueOf(conn.Resource))
 	assert.Equal(t, apigen.ConnectionStatusPending, conn.Status)
+	patched, err := f.api.UpdateConnection(manager, apigen.UpdateConnectionRequestObject{
+		Name: "tracker", Params: apigen.UpdateConnectionParams{Workspace: new("ops")},
+		Body: &apigen.UpdateConnectionRequest{BoundHosts: &[]string{"api.example.com"}},
+	})
+	requireStatus(t, http.StatusBadRequest, expectResponse[apigen.UpdateConnection200JSONResponse](patched, err))
 
 	_, err = create("services", func(b *apigen.CreateConnectionRequest) {
 		b.Services = []apigen.ConnectionServiceRequest{{Name: "gmail", Access: apigen.ConnectionAccessRead}}
 	})
+	requireStatus(t, http.StatusBadRequest, err)
+	// Its token is issued for the MCP server alone.
+	_, err = create("bound", func(b *apigen.CreateConnectionRequest) { b.BoundHosts = &[]string{"api.example.com"} })
+	requireStatus(t, http.StatusBadRequest, err)
+	_, err = create("client", func(b *apigen.CreateConnectionRequest) { b.Client = new(apigen.CreateConnectionRequestClientDcr) })
 	requireStatus(t, http.StatusBadRequest, err)
 	_, err = create("no-url", func(b *apigen.CreateConnectionRequest) { b.Resource = nil })
 	requireStatus(t, http.StatusBadRequest, err)

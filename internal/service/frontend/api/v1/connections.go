@@ -173,6 +173,9 @@ func (a *API) mcpClient(ctx context.Context, ws string, body *api.CreateConnecti
 	if grant != connection.GrantAuthorizationCode {
 		return nil, badConnectionRequest(fmt.Sprintf("An mcp connection uses the %s grant", connection.GrantAuthorizationCode))
 	}
+	if body.Client != nil && body.App != nil {
+		return nil, badConnectionRequest("client picks the client that discovery finds, so it is not taken with app")
+	}
 	// A taken or invalid name fails before a client is registered for it.
 	key := connection.Key{Workspace: ws, Name: body.Name}
 	if err := key.Validate(); err != nil {
@@ -190,6 +193,7 @@ func (a *API) mcpClient(ctx context.Context, ws string, body *api.CreateConnecti
 		Name:              body.Name,
 		PublicURL:         a.usablePublicURL(ctx),
 		ClientMetadataURL: connect.ClientMetadataURL(configured),
+		Client:            connection.AppKind(valueOf(body.Client)),
 	})
 	switch {
 	case errors.Is(err, connection.ErrAppNotFound):
@@ -286,6 +290,9 @@ func (a *API) connectionApp(ctx context.Context, body *api.CreateConnectionReque
 	}
 	if body.App == nil {
 		return nil, badConnectionRequest("app is required, unless resource names an MCP server")
+	}
+	if body.Client != nil {
+		return nil, badConnectionRequest("client is taken only with resource, for an mcp connection")
 	}
 	app, err := a.connectionStore.GetApp(ctx, *body.App)
 	if errors.Is(err, connection.ErrAppNotFound) {
@@ -691,8 +698,9 @@ func connectableApp(app *connection.App, grant connection.Grant) error {
 // connection, which no preset serves, names scopes and bound hosts, and an
 // mcp connection has no service.
 func validateConnectionFields(conn *connection.Connection) error {
-	if conn.Provider == connection.ProviderMCP && len(conn.Services) > 0 {
-		return badConnectionRequest("An mcp connection has no services: it calls its one MCP server")
+	// An mcp connection's token is issued for its MCP server alone.
+	if conn.Provider == connection.ProviderMCP && (len(conn.Services) > 0 || len(conn.BoundHosts) > 0) {
+		return badConnectionRequest("An mcp connection has no services or bound hosts: its token goes only to its MCP server")
 	}
 	if conn.Provider == connection.ProviderOAuth2 {
 		switch {

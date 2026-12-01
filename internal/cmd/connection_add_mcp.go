@@ -13,10 +13,16 @@ import (
 	api "github.com/dagucloud/dagu/v2/api/v1"
 )
 
-var connectionURLFlag = commandLineFlag{
-	name:  "url",
-	usage: "The MCP server's URL, such as https://mcp.example.com/mcp",
-}
+var (
+	connectionURLFlag = commandLineFlag{
+		name:  "url",
+		usage: "The MCP server's URL, such as https://mcp.example.com/mcp",
+	}
+	connectionClientFlag = commandLineFlag{
+		name:  "client",
+		usage: "cimd to use this server's Client ID Metadata Document, which the authorization server must reach at the public URL, or dcr to register a client (default: cimd when possible)",
+	}
+)
 
 func connectionAddMCPCommand() *cobra.Command {
 	return connectionCommand(&cobra.Command{
@@ -28,7 +34,9 @@ authorization spec, and sign in its account.
 The server finds the MCP server's authorization server and picks its
 client: this server's Client ID Metadata Document when the authorization
 server takes one and this server has a public HTTPS URL, else a client
-it registers for this connection alone. An authorization server that
+it registers for this connection alone. --client picks one: use dcr when
+the authorization server cannot reach the public URL. An authorization
+server that
 takes neither needs a client registered there: --app names the mcp app
 an admin added for it. The URL must be HTTPS. On a terminal, the command
 asks for what is missing.
@@ -38,7 +46,7 @@ mcp.call then calls the server with 'connection: <name>' and no server.`,
   dagu connection add mcp tracker --url https://mcp.example.com/mcp --app tracker-client --no-browser`,
 		Args: cobra.MaximumNArgs(1),
 	}, []commandLineFlag{
-		connectionURLFlag, connectionAppFlag, connectionScopesFlag, connectionNoBrowserFlag, connectionWorkspaceFlag,
+		connectionURLFlag, connectionAppFlag, connectionClientFlag, connectionScopesFlag, connectionNoBrowserFlag, connectionWorkspaceFlag,
 	}, func(ctx *Context, c *connectionCLI, args []string) error {
 		req := mcpAddRequest{}
 		if len(args) > 0 {
@@ -46,6 +54,7 @@ mcp.call then calls the server with 'connection: <name>' and no server.`,
 		}
 		for name, dst := range map[string]*string{
 			connectionURLFlag.name: &req.url, connectionAppFlag.name: &req.appRef, connectionScopesFlag.name: &req.scopes,
+			connectionClientFlag.name: &req.client,
 		} {
 			v, err := ctx.StringParam(name)
 			if err != nil {
@@ -67,6 +76,7 @@ type mcpAddRequest struct {
 	url       string
 	appRef    string
 	scopes    string
+	client    string
 	noBrowser bool
 }
 
@@ -77,6 +87,13 @@ func (c *connectionCLI) addMCP(ctx context.Context, req mcpAddRequest) error {
 		return err
 	}
 	body := api.CreateConnectionRequest{Name: req.name, Resource: &req.url, Services: []api.ConnectionServiceRequest{}}
+	if req.client != "" {
+		client := api.CreateConnectionRequestClient(req.client)
+		if !client.Valid() || req.appRef != "" {
+			return fmt.Errorf("--%s must be cimd or dcr, and is not taken with --app", connectionClientFlag.name)
+		}
+		body.Client = &client
+	}
 	if req.appRef != "" {
 		app, err := c.findApp(ctx, req.appRef)
 		if err != nil {
