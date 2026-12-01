@@ -134,8 +134,13 @@ message PollRequest {
   string poller_id = 2; // Unique ID for this poll request
   map<string, string> labels = 3; // Worker labels for task matching
   // The worker asks for connection tokens through ResolveConnectionToken,
-  // so it may run a DAG that declares connections.
+  // so it may run a DAG that declares connections. A coordinator that reads
+  // connection_consumers uses this only for a worker that sends none.
   bool connection_tokens = 4;
+  // Connection consumers the worker runs, such as "mcp.call",
+  // "http.request", and "secret". The worker claims only a task whose
+  // connection_consumers it all runs.
+  repeated string connection_consumers = 5;
 }
 
 // Response message for polling a task.
@@ -241,6 +246,9 @@ message Task {
   // Set by the coordinator when the definition declares connections, so
   // only a worker that sets PollRequest.connection_tokens claims the task.
   bool needs_connection_tokens = 50;
+  // Connection consumers the definition uses, set by the coordinator, so
+  // only a worker that runs each of them claims the task.
+  repeated string connection_consumers = 51;
 }
 
 enum Operation {
@@ -327,6 +335,7 @@ message HeartbeatRequest {
   string version = 6;         // Dagu version the worker runs
   bool connection_tokens = 7; // As PollRequest.connection_tokens
   HostEnvironment environment = 8;  // Where the worker runs; unset by an older worker
+  repeated string connection_consumers = 9; // As PollRequest.connection_consumers
 }
 
 // A reading of the resources of the machine a worker runs on, or of its
@@ -735,6 +744,9 @@ message ResolveConnectionTokenRequest {
   // Token that the resource rejected. The coordinator refreshes only while
   // it is still the stored token.
   string rejected_token = 9;
+  // Task.claim_token of the attempt, which only the worker the attempt was
+  // dispatched to received. A worker on the peer token must send it.
+  string claim_token = 10;
 }
 
 message ResolveConnectionTokenResponse {
