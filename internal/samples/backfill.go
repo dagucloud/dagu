@@ -10,6 +10,8 @@ import (
 	"os"
 	"path/filepath"
 	"time"
+
+	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 )
 
 // BackfillOptions describes a stretch of history for Backfill.
@@ -211,7 +213,7 @@ func (w *bulkWriter) close() error {
 	if w.f == nil {
 		return nil
 	}
-	err := errors.Join(w.w.Flush(), w.f.Sync(), w.f.Close())
+	err := errors.Join(w.w.Flush(), fileutil.Sync(w.f), w.f.Close())
 	w.f, w.w, w.path = nil, nil, ""
 	return err
 }
@@ -244,7 +246,7 @@ func (e *bulkEvents) close() error {
 	if e.f == nil {
 		return nil
 	}
-	err := errors.Join(e.w.Flush(), e.f.Sync(), e.f.Close())
+	err := errors.Join(e.w.Flush(), fileutil.Sync(e.f), e.f.Close())
 	e.f, e.w = nil, nil
 	return err
 }

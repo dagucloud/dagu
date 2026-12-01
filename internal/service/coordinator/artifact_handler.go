@@ -59,7 +59,7 @@ func (w *artifactWriter) write(data []byte) (int, error) {
 }
 
 func (w *artifactWriter) close() error {
-	return errors.Join(w.buffer.Flush(), w.file.Sync(), w.file.Close())
+	return errors.Join(w.buffer.Flush(), fileutil.Sync(w.file), w.file.Close())
 }
 
 func (h *artifactHandler) handleStream(stream coordinatorv1.CoordinatorService_StreamArtifactsServer) error {

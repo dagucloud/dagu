@@ -470,5 +470,5 @@ func copyFile(src, dst string, perm fs.FileMode) (err error) {
 	if _, err := io.Copy(out, in); err != nil {
 		return err
 	}
-	return out.Sync()
+	return fileutil.Sync(out)
 }

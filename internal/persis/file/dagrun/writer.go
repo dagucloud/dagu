@@ -256,7 +256,7 @@ func (w *Writer) flushAndSyncLocked() error {
 		errs = append(errs, fmt.Errorf("flush error: %w", err))
 	}
 
-	if err := w.file.Sync(); err != nil {
+	if err := fileutil.Sync(w.file); err != nil {
 		errs = append(errs, fmt.Errorf("sync error: %w", err))
 	}
 

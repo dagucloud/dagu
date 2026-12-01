@@ -20,11 +20,16 @@ linters:
     - misspell
     - exhaustive
     - revive
+    - forbidigo
   exclusions:
     rules:
       - path: _test\.go
         linters:
           - gosec
+          - forbidigo
+      - path: internal/cmn/fileutil/
+        linters:
+          - forbidigo
       - path: \.pb\.go
         linters:
           - gosec
@@ -40,6 +45,11 @@ linters:
       - gen
       - filenotify
   settings:
+    forbidigo:
+      analyze-types: true
+      forbid:
+        - pattern: ^os\.File\.Sync$
+          msg: use fileutil.Sync, which syncs regular files only and is skipped in test binaries
     revive:
       severity: error
       confidence: 0.8
