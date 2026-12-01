@@ -1127,7 +1127,7 @@ func (s *Sessions) List(ctx context.Context) ([]SessionSummary, error) {
 			CreatedAt:  state.CreatedAt,
 			LastUsedAt: state.LastUsedAt,
 		}
-		switch record.State {
+		switch record.State { //nolint:exhaustive // A session neither ended nor running waits for its next command.
 		case browserhost.StateEnded:
 			summary.State = SessionEnded
 		case browserhost.StateRunning:

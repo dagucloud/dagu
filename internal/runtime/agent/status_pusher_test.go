@@ -41,15 +41,15 @@ func TestPushStatusUsesBoundedContext(t *testing.T) {
 	pusher := &blockingStatusPusher{errCh: make(chan error, 1)}
 	a := &Agent{statusPusher: pusher}
 
-	done := make(chan struct{})
+	done := make(chan error, 1)
 	startedAt := time.Now()
 	go func() {
-		a.pushStatus(parentCtx, ir.DAGRunStatus{})
-		close(done)
+		done <- a.pushStatus(parentCtx, ir.DAGRunStatus{})
 	}()
 
 	select {
-	case <-done:
+	case err := <-done:
+		require.ErrorIs(t, err, context.DeadlineExceeded)
 	case <-time.After(time.Second):
 		t.Fatal("pushStatus did not return after its timeout")
 	}
@@ -110,26 +110,26 @@ func TestRecordCurrentStatusPreservesSnapshotOrder(t *testing.T) {
 		statusPusher: pusher,
 	}
 
-	firstDone := make(chan struct{})
+	firstDone := make(chan error, 1)
 	go func() {
-		a.recordCurrentStatus(t.Context(), nil)
-		close(firstDone)
+		_, err := a.recordCurrentStatus(t.Context(), nil)
+		firstDone <- err
 	}()
 	<-pusher.firstStarted
 
 	node.SetSubRuns([]runtime.SubDAGRun{{DAGRunID: "child-run", DAGName: "child"}})
 	secondStarted := make(chan struct{})
-	secondDone := make(chan struct{})
+	secondDone := make(chan error, 1)
 	go func() {
 		close(secondStarted)
-		a.recordCurrentStatus(t.Context(), nil)
-		close(secondDone)
+		_, err := a.recordCurrentStatus(t.Context(), nil)
+		secondDone <- err
 	}()
 
 	<-secondStarted
 	close(pusher.releaseFirst)
-	<-firstDone
-	<-secondDone
+	require.NoError(t, <-firstDone)
+	require.NoError(t, <-secondDone)
 
 	statuses := pusher.recordedStatuses()
 	require.Len(t, statuses, 2)

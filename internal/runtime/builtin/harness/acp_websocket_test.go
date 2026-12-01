@@ -150,7 +150,10 @@ func TestACPHeartbeat(t *testing.T) {
 	defer server.Close()
 	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
 	defer cancel()
-	conn, _, err := websocket.Dial(ctx, strings.Replace(server.URL, "http", "ws", 1), nil)
+	conn, response, err := websocket.Dial(ctx, strings.Replace(server.URL, "http", "ws", 1), nil)
+	if response != nil && response.Body != nil {
+		_ = response.Body.Close()
+	}
 	require.NoError(t, err)
 	defer func() { _ = conn.CloseNow() }()
 	readerDone := make(chan struct{})

@@ -482,7 +482,7 @@ func (e *harnessExecutor) invocationCommand(ctx context.Context, cfg providerCon
 		return nil, fmt.Errorf("harness: failed to resolve binary %q: %w", cfg.binaryName(), err)
 	}
 
-	cmd := exec.CommandContext(ctx, binaryPath, args...)
+	cmd := exec.CommandContext(ctx, binaryPath, args...) //nolint:gosec // Running the DAG's harness CLI is the step's purpose.
 	// The managed process owns cancellation so the entire process group stops
 	// before the cancellation result is reported.
 	cmd.Cancel = nil

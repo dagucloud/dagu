@@ -240,10 +240,11 @@ func TestStopHandlerBudgets(t *testing.T) {
 			require.Equal(t, "done", string(data))
 			status := dagAgent.Status(th.Context)
 			require.Equal(t, ir.NodeSucceeded, status.OnExit.Status)
-			if handler == "init" {
+			switch handler {
+			case "init":
 				require.Equal(t, ir.NodeSucceeded, status.OnInit.Status)
 				require.Equal(t, ir.NodeNotStarted, status.Nodes[0].Status)
-			} else if handler == "abort" {
+			case "abort":
 				require.Equal(t, ir.NodeSucceeded, status.OnAbort.Status)
 			}
 		})
@@ -365,11 +366,12 @@ func TestStopStartup(t *testing.T) {
 				// blocksInProvider is whether the phase blocks inside a provider
 				// that ignores cancellation.
 				blocksInProvider := false
-				if phase == "Secrets" {
+				switch phase {
+				case "Secrets":
 					blocksInProvider = true
 					yaml += "secrets:\n  - name: TOKEN\n    ref: prod/token\n"
 					opts.SecretReferenceResolver = startupSecretResolver{barrier: barrier}
-				} else if phase == "Profile" || phase == "LatePanic" {
+				case "Profile", "LatePanic":
 					blocksInProvider = true
 					opts.ProfileName = "initial-profile"
 					resolver := startupProfileResolver{barrier: barrier}
@@ -377,14 +379,14 @@ func TestStopStartup(t *testing.T) {
 						resolver.panicValue = "late startup panic"
 					}
 					opts.ProfileResolver = resolver
-				} else if phase == "Factory" {
+				case "Factory":
 					opts.SubWorkflowRunnerFactory = func(ctx context.Context) (runtimeexec.SubWorkflowRunner, error) {
 						close(barrier.started)
 						<-ctx.Done()
 						close(barrier.returned)
 						return nil, ctx.Err()
 					}
-				} else if phase == "Socket" {
+				case "Socket":
 					opts.SocketServerFactory = func(string, sock.HTTPHandlerFunc) (agent.SocketServer, error) {
 						return startupSocketServer{barrier: barrier}, nil
 					}

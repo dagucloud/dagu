@@ -173,7 +173,7 @@ func elementTurn(turn recordedTurn) bool {
 
 // describeRecorded summarizes a recorded action replayed on its element.
 func describeRecorded(rec recordedAction, at image.Point) string {
-	switch rec.Action.Kind {
+	switch rec.Action.Kind { //nolint:exhaustive // Every other recorded kind acts at a point on its element.
 	case computeruse.KindType:
 		return fmt.Sprintf("type %q into %s", rec.Action.Text, rec.Element.describe())
 	case computeruse.KindKey, computeruse.KindHoldKey:
@@ -889,7 +889,7 @@ func (r *run) replayByElement(ctx context.Context, index, position, total int, t
 				}
 			}
 			var at image.Point
-			switch action.Kind {
+			switch action.Kind { //nolint:exhaustive // Every other recorded kind acts at a point on its element.
 			case computeruse.KindType, computeruse.KindKey, computeruse.KindHoldKey:
 				if err := els.Focus(found); err != nil {
 					return fmt.Sprintf("%s could not take the focus at turn %d of %d: %v", rec.Element.describe(), position+1, total, err), nil

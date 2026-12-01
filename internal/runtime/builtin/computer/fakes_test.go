@@ -560,12 +560,14 @@ func (f *fakeElements) Apply(e desktop.Element, pattern desktop.Pattern, value s
 		if focusedID(f.elements[i]) != id {
 			continue
 		}
-		switch {
-		case pattern == desktop.PatternSetValue:
+		switch pattern {
+		case desktop.PatternSetValue:
 			f.elements[i].Value = value
-		case pattern == desktop.PatternToggle:
+		case desktop.PatternToggle:
 			// A toggle flips a checkbox's state, as a real one does.
 			f.elements[i].Value = map[string]string{"true": "false", "false": "true"}[f.elements[i].Value]
+		case desktop.PatternInvoke, desktop.PatternSelect, desktop.PatternExpand:
+			// The fake keeps no state these patterns change.
 		}
 	}
 	onApply := f.onApply

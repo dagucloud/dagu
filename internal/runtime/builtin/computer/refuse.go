@@ -83,6 +83,9 @@ func (r *run) refusedAction(action computeruse.Action, at *image.Point, toFull p
 			return "", false
 		}
 		return r.refusedDefault()
+	case computeruse.KindMove, computeruse.KindMouseUp, computeruse.KindScroll, computeruse.KindWait,
+		computeruse.KindScreenshot, computeruse.KindZoom, computeruse.KindCursorPosition, computeruse.KindChoose:
+		// None of these presses an element or sends Enter as a key.
 	}
 	return "", false
 }

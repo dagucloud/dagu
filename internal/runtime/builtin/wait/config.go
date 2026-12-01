@@ -113,7 +113,7 @@ func parseConfig(operation string, cfg config, deferReferences bool) (parsedConf
 
 	switch operation {
 	case opDuration:
-		if err := rejectUntilOnlyFields(cfg, operation); err != nil {
+		if err := rejectUntilOnlyFields(cfg); err != nil {
 			return parsed, err
 		}
 		if strings.TrimSpace(cfg.Duration) == "" {
@@ -134,7 +134,7 @@ func parseConfig(operation string, cfg config, deferReferences bool) (parsedConf
 			return parsed, err
 		}
 	case opFile:
-		if err := rejectUntilOnlyFields(cfg, operation); err != nil {
+		if err := rejectUntilOnlyFields(cfg); err != nil {
 			return parsed, err
 		}
 		if strings.TrimSpace(cfg.Path) == "" {
@@ -148,7 +148,7 @@ func parseConfig(operation string, cfg config, deferReferences bool) (parsedConf
 			}
 		}
 	case opHTTP:
-		if err := rejectUntilOnlyFields(cfg, operation); err != nil {
+		if err := rejectUntilOnlyFields(cfg); err != nil {
 			return parsed, err
 		}
 		if strings.TrimSpace(cfg.URL) == "" {
@@ -294,7 +294,7 @@ func parseClock(raw string) (clockTime, error) {
 	return clock, nil
 }
 
-func rejectUntilOnlyFields(cfg config, operation string) error {
+func rejectUntilOnlyFields(cfg config) error {
 	for _, field := range []struct {
 		name  string
 		value string
