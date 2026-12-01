@@ -346,21 +346,23 @@ func TestToolCallUnansweredEnds(t *testing.T) {
 	srv := newConnServer(t, nil)
 	conn := &connection.Connection{Name: "work", Provider: connection.ProviderMCP, Resource: srv.srv.URL}
 	answered := make(chan error, 1)
-	ctx, cancel := context.WithTimeout(t.Context(), 500*time.Millisecond)
+	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	before := len(clientGoroutines())
 	start := time.Now()
 
 	out := ToolCall{
 		Source: &tokenSource{conn: conn}, Connection: conn, Tool: "send",
-		Answer: func(ctx context.Context, _ *sdk.ElicitRequest) (*sdk.ElicitResult, error) {
-			<-ctx.Done()
-			answered <- ctx.Err()
-			return nil, ctx.Err()
+		Answer: func(actx context.Context, _ *sdk.ElicitRequest) (*sdk.ElicitResult, error) {
+			// The call ends while the form waits for the person.
+			cancel()
+			<-actx.Done()
+			answered <- actx.Err()
+			return nil, actx.Err()
 		},
 	}.Run(ctx)
 
-	assert.Equal(t, kindTimeout, decode(t, string(out))["error"].(map[string]any)["kind"])
+	assert.Equal(t, kindCanceled, decode(t, string(out))["error"].(map[string]any)["kind"])
 	assert.Less(t, time.Since(start), closeTimeout, "the session closes without waiting out its close timeout")
 	select {
 	case err := <-answered:
@@ -375,6 +377,35 @@ func TestToolCallUnansweredEnds(t *testing.T) {
 		t.Fatal("the server never learned that the form was dismissed")
 	}
 	requireGoroutinesSettle(t, before)
+}
+
+// A form that the call's end dismisses keeps the session open until its
+// cancel can reach the server, whether the session or the answer learns
+// first that the call ended. A call that ends with no form pending ends
+// its session at once.
+func TestPendingFormKeepsSession(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithCancel(t.Context())
+	forms := &pendingForms{}
+	session, stop := forms.sessionContext(ctx)
+	defer stop()
+	answer := forms.answer(ctx, func(actx context.Context, _ *sdk.ElicitRequest) (*sdk.ElicitResult, error) {
+		cancel()
+		<-actx.Done()
+		return nil, actx.Err()
+	})
+
+	res, err := answer(context.Background(), &sdk.ElicitRequest{Params: &sdk.ElicitParams{Message: "Send?"}})
+	require.NoError(t, err)
+	assert.Equal(t, "cancel", res.Action)
+	assert.Never(t, func() bool { return session.Err() != nil }, 100*time.Millisecond, time.Millisecond,
+		"the session ended before the form's cancel could reach the server")
+
+	idle, idleCancel := context.WithCancel(t.Context())
+	unused, stopUnused := (&pendingForms{}).sessionContext(idle)
+	defer stopUnused()
+	idleCancel()
+	assert.Eventually(t, func() bool { return unused.Err() != nil }, time.Second, time.Millisecond)
 }
 
 // A server that asks to confirm and then never replies to the POST that

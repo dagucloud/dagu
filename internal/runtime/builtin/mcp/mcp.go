@@ -214,6 +214,10 @@ func (c *caller) call(ctx context.Context) (*sdk.CallToolResult, redactor, *call
 type pendingForms struct {
 	mu      sync.Mutex
 	pending int
+	// dismissed records that a form was answered cancel because the call
+	// ended. It is set in the same step that stops counting the form, so a
+	// look at the forms after the call ended sees one or the other.
+	dismissed bool
 }
 
 // answer returns answer, given a context that also ends with ctx, since
@@ -221,23 +225,30 @@ type pendingForms struct {
 // server gets cancel, whatever answer returns.
 func (f *pendingForms) answer(ctx context.Context, answer mcpclient.Answer) mcpclient.Answer {
 	return func(hctx context.Context, req *sdk.ElicitRequest) (*sdk.ElicitResult, error) {
-		f.add(1)
-		defer f.add(-1)
+		f.mu.Lock()
+		f.pending++
+		f.mu.Unlock()
 		actx, cancel := context.WithCancel(hctx)
 		defer cancel()
 		defer context.AfterFunc(ctx, cancel)()
 		res, err := answer(actx, req)
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		f.pending--
 		if ctx.Err() != nil {
+			f.dismissed = true
 			return &sdk.ElicitResult{Action: "cancel"}, nil
 		}
 		return res, err
 	}
 }
 
-func (f *pendingForms) add(n int) {
+// waiting reports whether a form waits for its answer, or was dismissed
+// because the call ended, so that its cancel has yet to reach the server.
+func (f *pendingForms) waiting() bool {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.pending += n
+	return f.pending > 0 || f.dismissed
 }
 
 // sessionContext returns the context of the call's session, which ends
@@ -248,10 +259,7 @@ func (f *pendingForms) sessionContext(ctx context.Context) (context.Context, con
 	var mu sync.Mutex
 	var grace *time.Timer
 	stop := context.AfterFunc(ctx, func() {
-		f.mu.Lock()
-		pending := f.pending
-		f.mu.Unlock()
-		if pending == 0 {
+		if !f.waiting() {
 			cancel()
 			return
 		}
