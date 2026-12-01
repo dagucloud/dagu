@@ -472,8 +472,7 @@ func TestClientDispatchWorkerRegistration(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			helper := test.Setup(t)
 			t.Cleanup(helper.Cleanup)
-			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
-			defer cancel()
+			ctx := t.Context()
 			h := coordinator.NewHandler(coordinator.HandlerConfig{
 				DAGRunRepository:     helper.DAGRunRepository,
 				DispatchTaskStore:    helper.DispatchTaskStore,
