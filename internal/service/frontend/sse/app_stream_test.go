@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -16,6 +17,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
+	"github.com/dagucloud/dagu/v2/internal/cmn/filenotify"
 	"github.com/dagucloud/dagu/v2/internal/workspace"
 )
 
@@ -235,6 +237,59 @@ func TestRecursiveWatcherSkipsCreatedAttachmentDirectory(t *testing.T) {
 	assert.Empty(t, recorder.added)
 	require.NoError(t, watcher.addCreatedDirWatches(wikiDir))
 	assert.Equal(t, []string{wikiDir}, recorder.added)
+}
+
+// fsnotify on Windows serves Add and Remove on the goroutine that delivers its
+// events and errors, which can be busy handing over an error when a created
+// directory makes the watcher add a watch.
+func TestOneLevelWatcherAddsWatchWhileWatcherBusy(t *testing.T) {
+	t.Parallel()
+
+	root := t.TempDir()
+	fileWatcher := &busyFileWatcher{events: make(chan fsnotify.Event), errors: make(chan error), closed: make(chan struct{})}
+	created := make(chan string, 1)
+	watcher := newOneLevelDirectoryWatcher(root, false, func(_, relPath string, _ fsnotify.Op) {
+		created <- relPath
+	}, func(string) {})
+	watcher.newFileWatcher = func() (filenotify.FileWatcher, error) { return fileWatcher, nil }
+	require.NoError(t, watcher.Start(t.Context()))
+	t.Cleanup(watcher.Stop)
+
+	fileWatcher.busy.Store(true)
+	dir := filepath.Join(root, "jobs")
+	require.NoError(t, os.Mkdir(dir, 0750))
+	fileWatcher.events <- fsnotify.Event{Name: dir, Op: fsnotify.Create}
+	select {
+	case relPath := <-created:
+		assert.Equal(t, "jobs", relPath)
+	case <-time.After(5 * time.Second):
+		t.Fatal("the created directory was not reported")
+	}
+}
+
+// busyFileWatcher models fsnotify on Windows once its event goroutine is busy:
+// Add and Remove return only after that goroutine has handed over an error.
+type busyFileWatcher struct {
+	events chan fsnotify.Event
+	errors chan error
+	closed chan struct{}
+	busy   atomic.Bool
+}
+
+func (w *busyFileWatcher) Events() <-chan fsnotify.Event { return w.events }
+func (w *busyFileWatcher) Errors() <-chan error          { return w.errors }
+func (w *busyFileWatcher) Add(string) error              { w.handOver(); return nil }
+func (w *busyFileWatcher) Remove(string) error           { w.handOver(); return nil }
+func (w *busyFileWatcher) Close() error                  { close(w.closed); return nil }
+
+func (w *busyFileWatcher) handOver() {
+	if !w.busy.Load() {
+		return
+	}
+	select {
+	case w.errors <- fsnotify.ErrEventOverflow:
+	case <-w.closed:
+	}
 }
 
 func TestSnapshotMarkdownFilesIncludesOnlyMarkdown(t *testing.T) {

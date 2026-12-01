@@ -194,6 +194,9 @@ type directoryWatcher struct {
 	done     chan struct{}
 	stopOnce sync.Once
 	wg       sync.WaitGroup
+	// pending holds watcher events received while a watch was changed, for
+	// the loop to handle next.
+	pending []fsnotify.Event
 }
 
 type appWatcher interface {
@@ -293,7 +296,7 @@ func (w *directoryWatcher) addRootWatches() error {
 		paths = scoped
 	}
 	for _, path := range paths {
-		if err := w.watcher.Add(path); err != nil {
+		if err := w.callWatcher(func() error { return w.watcher.Add(path) }); err != nil {
 			return err
 		}
 	}
@@ -313,11 +316,11 @@ func (w *directoryWatcher) awaitRoot() error {
 		if dir == w.awaitDir {
 			return nil
 		}
-		if err := w.watcher.Add(dir); err != nil {
+		if err := w.callWatcher(func() error { return w.watcher.Add(dir) }); err != nil {
 			return err
 		}
-		if w.awaitDir != "" {
-			_ = w.watcher.Remove(w.awaitDir)
+		if awaitDir := w.awaitDir; awaitDir != "" {
+			_ = w.callWatcher(func() error { return w.watcher.Remove(awaitDir) })
 		}
 		w.awaitDir = dir
 	}
@@ -330,8 +333,8 @@ func (w *directoryWatcher) attachRoot() error {
 	if err := w.addRootWatches(); err != nil {
 		return err
 	}
-	if w.awaitDir != "" {
-		_ = w.watcher.Remove(w.awaitDir)
+	if awaitDir := w.awaitDir; awaitDir != "" {
+		_ = w.callWatcher(func() error { return w.watcher.Remove(awaitDir) })
 		w.awaitDir = ""
 	}
 	w.reportEntries(w.root)
@@ -406,6 +409,12 @@ func (w *directoryWatcher) Stop() {
 
 func (w *directoryWatcher) loop(ctx context.Context) {
 	for {
+		if len(w.pending) > 0 {
+			event := w.pending[0]
+			w.pending = w.pending[1:]
+			w.handleEvent(event)
+			continue
+		}
 		select {
 		case <-ctx.Done():
 			return
@@ -415,7 +424,7 @@ func (w *directoryWatcher) loop(ctx context.Context) {
 			if !ok {
 				return
 			}
-			w.onReset(fmt.Sprintf("watcher error for %s: %v", w.root, err))
+			w.resetOnWatcherError(err)
 		case event, ok := <-w.watcher.Events():
 			if !ok {
 				return
@@ -423,6 +432,41 @@ func (w *directoryWatcher) loop(ctx context.Context) {
 			w.handleEvent(event)
 		}
 	}
+}
+
+// callWatcher runs call, a watcher Add or Remove, while it keeps receiving
+// from the watcher: events are queued for the loop and errors reset the
+// stream. fsnotify on Windows serves Add and Remove on the goroutine that
+// delivers its events and errors, so waiting for one without receiving can
+// deadlock.
+func (w *directoryWatcher) callWatcher(call func() error) error {
+	result := make(chan error, 1)
+	go func() { result <- call() }()
+	events, errs := w.watcher.Events(), w.watcher.Errors()
+	for {
+		select {
+		case err := <-result:
+			return err
+		case event, ok := <-events:
+			if !ok {
+				events = nil
+				continue
+			}
+			w.pending = append(w.pending, event)
+		case err, ok := <-errs:
+			if !ok {
+				errs = nil
+				continue
+			}
+			w.resetOnWatcherError(err)
+		case <-w.done:
+			return fsnotify.ErrClosed
+		}
+	}
+}
+
+func (w *directoryWatcher) resetOnWatcherError(err error) {
+	w.onReset(fmt.Sprintf("watcher error for %s: %v", w.root, err))
 }
 
 func (w *directoryWatcher) handleEvent(event fsnotify.Event) {
@@ -474,7 +518,7 @@ func (w *directoryWatcher) addCreatedDirWatches(path string) error {
 
 func (w *directoryWatcher) addCreatedDirTree(path string) error {
 	if w.scope != watchScopeRecursive {
-		return w.watcher.Add(path)
+		return w.callWatcher(func() error { return w.watcher.Add(path) })
 	}
 	return filepath.WalkDir(path, func(childPath string, entry os.DirEntry, err error) error {
 		if err != nil {
@@ -499,7 +543,7 @@ func (w *directoryWatcher) addCreatedDirTree(path string) error {
 		if info.Mode()&os.ModeSymlink != 0 {
 			return nil
 		}
-		return w.watcher.Add(childPath)
+		return w.callWatcher(func() error { return w.watcher.Add(childPath) })
 	})
 }
 
