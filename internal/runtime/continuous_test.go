@@ -439,10 +439,11 @@ func TestContinuousStepContinuesWhenStoreIsNotImplemented(t *testing.T) {
 	assert.Contains(t, logs.String(), "Continuous step stopped")
 }
 
-// The log of many executions stays within 4 segments of 2 MiB. It keeps
-// the last execution and the failed ones that are in the kept part. The
-// executions write about 20 MiB, so the oldest segment is dropped several
-// times.
+// The log of many executions stays within 4 segments. It keeps the last
+// execution and the failed ones that are in the kept part. The executions
+// write about two and a half times that much, so the oldest segment is
+// dropped several times. Segments of 16 KiB, and failures scaled with them,
+// stand for those of 2 MiB.
 func TestBoundedLogsStayWithinLimit(t *testing.T) {
 	t.Parallel()
 
@@ -451,14 +452,19 @@ func TestBoundedLogsStayWithinLimit(t *testing.T) {
 	require.NoError(t, err)
 	defer func() { _ = f.Close() }()
 
-	var b boundedLogs
+	const scale = 128
+	b := boundedLogs{segment: logSegmentSize / scale}
+	maxSize := int64(logSegmentSize / scale * logSegments)
 	paths := []string{path}
-	failedBlock := strings.Repeat("F", 100<<10)
+	// A failure is longer than the search for a line start, so a cut can
+	// land inside one.
+	failedBlock := strings.Repeat("F", 100<<10/scale)
 	failed := false
-	const executions = 20_000
+	// Every second execution fails, so few executions fill the log.
+	const executions = 400
 	for i := 1; i <= executions; i++ {
 		b.begin(paths, i > 1 && !failed)
-		failed = i%100 == 0
+		failed = i%2 == 0
 		line := fmt.Sprintf("ok %d\n", i)
 		if failed {
 			line = fmt.Sprintf("FAILED %d\n%s\n", i, failedBlock)
@@ -466,20 +472,20 @@ func TestBoundedLogsStayWithinLimit(t *testing.T) {
 		_, err := f.WriteString(line)
 		require.NoError(t, err)
 		b.end(paths)
-		if i%1000 == 0 {
+		if i%20 == 0 {
 			info, err := os.Stat(path)
 			require.NoError(t, err)
-			require.LessOrEqual(t, info.Size(), int64(logMaxSize), "after %d executions", i)
+			require.LessOrEqual(t, info.Size(), maxSize, "after %d executions", i)
 		}
 	}
 
 	data, err := os.ReadFile(path)
 	require.NoError(t, err)
-	assert.LessOrEqual(t, len(data), logMaxSize)
+	assert.LessOrEqual(t, int64(len(data)), maxSize)
 	text := string(data)
 	assert.Contains(t, text, fmt.Sprintf("FAILED %d\n", executions), "the last execution stays")
-	assert.Contains(t, text, fmt.Sprintf("FAILED %d\n", executions-100), "a recent failure stays")
-	assert.NotContains(t, text, "FAILED 100\n", "the oldest segment is dropped")
+	assert.Contains(t, text, fmt.Sprintf("FAILED %d\n", executions-2), "a recent failure stays")
+	assert.NotContains(t, text, "FAILED 2\n", "the oldest segment is dropped")
 	assert.NotContains(t, text, "ok ", "the output of a success does not stay")
 	assert.True(t, strings.HasPrefix(text, "F") || strings.HasPrefix(text, "FAILED"),
 		"the kept data starts at a line")
