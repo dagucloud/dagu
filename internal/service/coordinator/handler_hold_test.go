@@ -396,6 +396,26 @@ func TestDispatchConnectionTaskWaitsForTokenWorker(t *testing.T) {
 	assert.ErrorContains(t, err, `worker node "worker-gpu": no workers match the required selector: the DAG declares connections`)
 }
 
+// A heartbeat record that a coordinator predating connection consumers
+// wrote for a worker with a certificate counts as a worker that runs
+// mcp.call, so a run that needs only mcp.call is not refused.
+func TestDispatchCountsLegacyCertificateWorkerRecord(t *testing.T) {
+	t.Parallel()
+
+	f := newHoldFixture(t, 0)
+	gpu := map[string]string{"type": "gpu"}
+	require.NoError(t, f.heartbeats.Upsert(t.Context(), dispatch.WorkerHeartbeatRecord{
+		WorkerID: "worker-cert", Labels: gpu, LastHeartbeatAt: time.Now().UnixMilli(),
+		ConnectionTokens: true, CertificateID: "cert-a",
+	}))
+	task := cpuTask("run-legacy")
+	task.WorkerSelector = gpu
+	task.Definition = "steps:\n  - name: read\n    action: mcp.call\n    with: {connection: work, tool: search}\n"
+
+	_, err := f.h.Dispatch(t.Context(), &coordinatorv1.DispatchRequest{Task: task})
+	require.NoError(t, err)
+}
+
 // The declaration load runs no eval: this one fails when it runs, which
 // would fail the load and hide the connection.
 func TestTaskConnectionConsumersRunsNoEval(t *testing.T) {

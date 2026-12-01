@@ -2833,6 +2833,11 @@ func (h *Handler) listHealthyWorkers(ctx context.Context) ([]dispatch.WorkerHear
 		if _, removed := h.removals.get(record.CertificateID); record.CertificateID != "" && removed {
 			continue
 		}
+		// A coordinator that predates connection consumers writes only the
+		// flag; such a worker runs what an older worker runs.
+		if len(record.ConnectionConsumers) == 0 && record.ConnectionTokens && record.CertificateID != "" {
+			record.ConnectionConsumers = legacyConnectionConsumers
+		}
 		healthy = append(healthy, record)
 	}
 	return healthy, nil
