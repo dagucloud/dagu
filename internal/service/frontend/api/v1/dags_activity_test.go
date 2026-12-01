@@ -13,6 +13,7 @@ import (
 
 	"github.com/dagucloud/dagu/v2/api/v1"
 	"github.com/dagucloud/dagu/v2/internal/auth"
+	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/persis"
 	localapi "github.com/dagucloud/dagu/v2/internal/service/frontend/api/v1"
@@ -337,13 +338,14 @@ func dagListActivityLeavesOutBackfillRuns(t *testing.T, server test.Server) {
 }
 
 // A list keeps the activity of a DAG, and the next list shows a new run of
-// the DAG at once.
-//
-// Not parallel, on a server of its own: the second list must come before the
-// server first reads the run events, a second after it starts. From then on
-// a list follows those events, and this test writes its runs without them.
+// the DAG at once. The server has no run events, which a list would follow
+// once it reads them; this test writes its runs without them.
 func TestDAGListActivityShowsANewRunAtOnce(t *testing.T) {
-	server := test.SetupServer(t)
+	t.Parallel()
+
+	server := test.SetupServer(t, test.WithConfigMutator(func(cfg *config.Config) {
+		cfg.EventStore.Enabled = false
+	}))
 	dag := createActivityDAG(t, server, "activity_new")
 	seedActivityRun(t, server, dag, activityRun{id: "first", status: ir.Succeeded, startAgo: time.Hour, took: time.Minute})
 	assert.Equal(t, []string{"first"}, activityRunIDs(listActivity(t, server, "activity_new")["activity_new"]))
