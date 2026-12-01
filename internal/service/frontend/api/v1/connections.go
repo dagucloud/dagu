@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 
 	"github.com/dagucloud/dagu/v2/api/v1"
@@ -104,13 +105,40 @@ func (a *API) CreateConnection(ctx context.Context, request api.CreateConnection
 	if body == nil {
 		return nil, badConnectionRequest("Request body is required")
 	}
-	if valueOf(body.AllowTokenExport) {
+	grant := connection.GrantAuthorizationCode
+	if body.Grant != nil {
+		grant = connection.Grant(*body.Grant)
+	}
+	// A client_credentials token acts as the app itself, which an admin
+	// registered, so only an admin decides where it goes.
+	if valueOf(body.AllowTokenExport) || grant == connection.GrantClientCredentials {
 		if err := a.requireAdmin(ctx); err != nil {
 			return nil, err
 		}
 	}
-	// Workspace deletes and renames hold the write lock while they check
-	// for connections, so none runs between this check and the create.
+	created, err := a.createConnection(ctx, ws, body, grant)
+	if err != nil {
+		return nil, err
+	}
+	a.logAudit(ctx, audit.CategoryConnection, "connection_create", connectionAuditDetails(created))
+	if created.Grant == connection.GrantClientCredentials {
+		// The fetch runs after the workspace lock is released, so a slow
+		// token endpoint holds up no other write. A failed fetch leaves the
+		// connection pending with its error, which the response shows.
+		a.auditTokenFetch(ctx, created, a.connectEngine.Fetch(ctx, created))
+	}
+	resp, err := a.connectionResponse(ctx, created)
+	if err != nil {
+		return nil, err
+	}
+	return api.CreateConnection201JSONResponse(resp), nil
+}
+
+// createConnection stores the connection that body describes in ws.
+// Workspace deletes and renames hold the write lock while they check for
+// connections, so none runs between the workspace check and the create;
+// once created, the connection is what they find.
+func (a *API) createConnection(ctx context.Context, ws string, body *api.CreateConnectionRequest, grant connection.Grant) (*connection.Connection, error) {
 	a.workspaceWikiMu.RLock()
 	defer a.workspaceWikiMu.RUnlock()
 	if err := a.requireWorkspaceExists(ctx, ws); err != nil {
@@ -123,7 +151,7 @@ func (a *API) CreateConnection(ctx context.Context, request api.CreateConnection
 	if err != nil {
 		return nil, fmt.Errorf("failed to read OAuth app: %w", err)
 	}
-	if err := connectableApp(app); err != nil {
+	if err := connectableApp(app, grant); err != nil {
 		return nil, err
 	}
 	conn := &connection.Connection{
@@ -131,7 +159,7 @@ func (a *API) CreateConnection(ctx context.Context, request api.CreateConnection
 		Name:             body.Name,
 		Provider:         app.Provider,
 		App:              app.ID,
-		Grant:            connection.GrantAuthorizationCode,
+		Grant:            grant,
 		Services:         connectionServices(body.Services),
 		Scopes:           valueOf(body.Scopes),
 		BoundHosts:       valueOf(body.BoundHosts),
@@ -151,12 +179,7 @@ func (a *API) CreateConnection(ctx context.Context, request api.CreateConnection
 	if err != nil {
 		return nil, connectionWriteError("create connection", err)
 	}
-	a.logAudit(ctx, audit.CategoryConnection, "connection_create", connectionAuditDetails(created))
-	resp, err := a.connectionResponse(ctx, created)
-	if err != nil {
-		return nil, err
-	}
-	return api.CreateConnection201JSONResponse(resp), nil
+	return created, nil
 }
 
 // GetConnection returns one connection.
@@ -172,7 +195,10 @@ func (a *API) GetConnection(ctx context.Context, request api.GetConnectionReques
 	return api.GetConnection200JSONResponse(resp), nil
 }
 
-// UpdateConnection changes a connection's metadata, never its tokens.
+// UpdateConnection changes a connection's metadata. It leaves the tokens
+// as they are, except that new scopes of a client_credentials connection
+// replace its token with one fetched for them. A failed fetch leaves no
+// token and does not fail the update.
 func (a *API) UpdateConnection(ctx context.Context, request api.UpdateConnectionRequestObject) (api.UpdateConnectionResponseObject, error) {
 	conn, err := a.getConnection(ctx, request.Name, request.Params.Workspace, auth.Role.CanManageAudit)
 	if err != nil {
@@ -185,10 +211,12 @@ func (a *API) UpdateConnection(ctx context.Context, request api.UpdateConnection
 	// Both checks run against the record the update replaces, so a change
 	// that lands first, or a connection created again under the name, is
 	// not judged by a stale copy.
+	var rescoped bool
 	updated, err := a.connectionStore.Update(ctx, conn.Key(), func(c *connection.Connection) error {
 		if c.ID != conn.ID {
 			return connection.ErrNotFound
 		}
+		rescoped = c.Grant == connection.GrantClientCredentials && body.Scopes != nil && !slices.Equal(c.Scopes, *body.Scopes)
 		if body.AllowTokenExport != nil && *body.AllowTokenExport != c.AllowTokenExport {
 			if err := a.requireAdmin(ctx); err != nil {
 				return err
@@ -196,6 +224,11 @@ func (a *API) UpdateConnection(ctx context.Context, request api.UpdateConnection
 		}
 		if body.Services != nil {
 			c.Services = connectionServices(*body.Services)
+		}
+		if c.Grant == connection.GrantClientCredentials && (body.Scopes != nil || body.BoundHosts != nil) {
+			if err := a.requireAdmin(ctx); err != nil {
+				return err
+			}
 		}
 		if body.Scopes != nil {
 			c.Scopes = *body.Scopes
@@ -215,11 +248,51 @@ func (a *API) UpdateConnection(ctx context.Context, request api.UpdateConnection
 		return nil, connectionWriteError("update connection", err)
 	}
 	a.logAudit(ctx, audit.CategoryConnection, "connection_update", connectionAuditDetails(updated))
+	if rescoped {
+		// The stored token was granted for the old scopes. A failed fetch
+		// leaves none, so the next token request fetches again. The new
+		// scopes are already stored, so the rescope outlives a client that
+		// goes away while it waits for the lock.
+		a.auditTokenFetch(ctx, updated, a.connectEngine.Rescope(context.WithoutCancel(ctx), updated))
+	}
 	resp, err := a.connectionResponse(ctx, updated)
 	if err != nil {
 		return nil, err
 	}
 	return api.UpdateConnection200JSONResponse(resp), nil
+}
+
+// FetchConnectionToken reconnects a client_credentials connection: it
+// fetches a new token with the client's credentials.
+func (a *API) FetchConnectionToken(ctx context.Context, request api.FetchConnectionTokenRequestObject) (api.FetchConnectionTokenResponseObject, error) {
+	conn, err := a.getConnection(ctx, request.Name, request.Params.Workspace, auth.Role.CanManageAudit)
+	if err != nil {
+		return nil, err
+	}
+	if conn.Grant != connection.GrantClientCredentials {
+		return nil, badConnectionRequest(fmt.Sprintf("Connection %q uses the %s grant, whose reconnect signs in through /authorization", conn.Name, conn.Grant))
+	}
+	err = a.connectEngine.Fetch(ctx, conn)
+	a.auditTokenFetch(ctx, conn, err)
+	if err != nil {
+		return nil, connectError(err)
+	}
+	resp, err := a.connectionResponse(ctx, conn)
+	if err != nil {
+		return nil, err
+	}
+	return api.FetchConnectionToken200JSONResponse(resp), nil
+}
+
+// auditTokenFetch records the outcome of a token fetch of conn, with the
+// provider's error when it failed. The entry holds no token.
+func (a *API) auditTokenFetch(ctx context.Context, conn *connection.Connection, fetchErr error) {
+	details := connectionAuditKey(conn)
+	details["fetched"] = fetchErr == nil
+	if fetchErr != nil {
+		details["reason"] = fetchErr.Error()
+	}
+	a.logAudit(ctx, audit.CategoryConnection, "connection_token_fetch", details)
 }
 
 // DeleteConnection removes a connection and revokes its refresh token as
@@ -459,35 +532,68 @@ func connectionWorkspaceToAPI(name string) string {
 	return name
 }
 
-// connectableApp refuses an app that a new authorization code connection
-// cannot use.
-func connectableApp(app *connection.App) error {
+// connectableApp refuses an app that a new connection of grant cannot use.
+func connectableApp(app *connection.App, grant connection.Grant) error {
 	switch {
 	case !providerAccepted(app.Provider):
 		return unacceptedProvider(app.Provider)
 	case app.Kind == connection.AppKindDCR:
 		return badConnectionRequest(fmt.Sprintf("OAuth app %q belongs to the connection that registered it", app.Name))
-	case app.ClientType != connection.ClientTypeWeb && app.ClientType != connection.ClientTypeDesktop:
-		return badConnectionRequest(fmt.Sprintf("OAuth app %q has a %s client, which the authorization code grant cannot use", app.Name, app.ClientType))
+	}
+	switch grant {
+	case connection.GrantAuthorizationCode:
+		if app.ClientType != connection.ClientTypeWeb && app.ClientType != connection.ClientTypeDesktop {
+			return badConnectionRequest(fmt.Sprintf("OAuth app %q has a %s client, which the authorization code grant cannot use", app.Name, app.ClientType))
+		}
+		if app.Provider == connection.ProviderOAuth2 && (app.Endpoints == nil || app.Endpoints.Authorize == "") {
+			return badConnectionRequest(fmt.Sprintf("OAuth app %q names no authorizeUrl, which the authorization code grant needs", app.Name))
+		}
+	case connection.GrantClientCredentials:
+		if app.Provider != connection.ProviderOAuth2 {
+			return badConnectionRequest(fmt.Sprintf("The %s grant is taken only for oauth2 apps", grant))
+		}
+		if app.ClientSecret == "" {
+			return badConnectionRequest(fmt.Sprintf("OAuth app %q has no client secret, which the %s grant needs", app.Name, grant))
+		}
+	case connection.GrantDeviceCode, connection.GrantServiceAccount:
+		return badConnectionRequest(fmt.Sprintf("The API does not take the %s grant yet", grant))
+	default:
+		return badConnectionRequest(fmt.Sprintf("Unknown grant %q", grant))
 	}
 	return nil
 }
 
 // providerAccepted reports whether the API takes apps and connections of
-// provider. An oauth2 or mcp app needs endpoints, and an mcp connection a
+// provider. An mcp app needs what discovery finds, and an mcp connection a
 // resource, which no request sets yet.
 func providerAccepted(provider connection.Provider) bool {
-	return provider == connection.ProviderGoogle || provider == connection.ProviderMicrosoft
+	return provider == connection.ProviderGoogle || provider == connection.ProviderMicrosoft || provider == connection.ProviderOAuth2
 }
 
 func unacceptedProvider(provider connection.Provider) *Error {
-	return badConnectionRequest(fmt.Sprintf("%s apps and connections need endpoints or a resource URL, which the API does not take yet", provider))
+	return badConnectionRequest(fmt.Sprintf("%s apps and connections need discovery and a resource URL, which the API does not take yet", provider))
 }
 
 // validateConnectionFields checks the fields a request sets beyond what the
-// store validates: each service is a preset of the provider, and each bound
-// host is a hostname or host:port.
+// store validates: each service is a preset of the provider, each scope is
+// one word, each bound host is a hostname or host:port, and an oauth2
+// connection, which no preset serves, names scopes and bound hosts.
 func validateConnectionFields(conn *connection.Connection) error {
+	if conn.Provider == connection.ProviderOAuth2 {
+		switch {
+		case len(conn.Services) > 0:
+			return badConnectionRequest("An oauth2 connection has no services; name its scopes and bound hosts")
+		case len(conn.Scopes) == 0:
+			return badConnectionRequest("An oauth2 connection needs scopes")
+		case len(conn.BoundHosts) == 0:
+			return badConnectionRequest("An oauth2 connection needs bound hosts, the hosts that may receive its token")
+		}
+	}
+	for _, scope := range conn.Scopes {
+		if !validScope(scope) {
+			return badConnectionRequest(fmt.Sprintf("scope %q must be one word of printable ASCII, without quotes or backslashes (RFC 6749, section 3.3)", scope))
+		}
+	}
 	for _, svc := range conn.Services {
 		if _, ok := connection.LookupPreset(conn.Provider, svc.Name); !ok {
 			return badConnectionRequest(fmt.Sprintf("service %q is not a %s service", svc.Name, conn.Provider))
@@ -499,6 +605,14 @@ func validateConnectionFields(conn *connection.Connection) error {
 		}
 	}
 	return nil
+}
+
+// validScope reports whether s is a scope token of RFC 6749, section 3.3:
+// one or more of %x21, %x23-5B, and %x5D-7E.
+func validScope(s string) bool {
+	return s != "" && !strings.ContainsFunc(s, func(r rune) bool {
+		return r < 0x21 || r > 0x7e || r == '"' || r == '\\'
+	})
 }
 
 // validBoundHost reports whether entry is a hostname or host:port, with no
@@ -541,6 +655,7 @@ func connectionAuditDetails(conn *connection.Connection) map[string]any {
 		"id":                 conn.ID,
 		"provider":           string(conn.Provider),
 		"app":                conn.App,
+		"grant":              string(conn.Grant),
 		"services":           services,
 		"scopes":             nonNil(conn.Scopes),
 		"bound_hosts":        nonNil(conn.BoundHosts),

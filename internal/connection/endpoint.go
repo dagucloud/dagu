@@ -7,11 +7,25 @@ import (
 	"errors"
 	"net/netip"
 	"net/url"
+	"slices"
 	"strings"
+	"unicode"
 )
 
 // localhostName is the one hostname that counts as a loopback address.
 const localhostName = "localhost"
+
+// An endpoint URL is shown to every manager and kept in clear, so its query
+// may carry no credential: the client secret has its own encrypted field.
+// Names are compared in paramKey's form.
+var (
+	// secretSuffixes end the names of parameters that hold a credential,
+	// such as client_secret, auth_token, or subscription-key.
+	secretSuffixes = []string{"secret", "token", "password", "key"}
+	// secretParams hold a credential without such an ending, such as the
+	// signature of an Azure shared access signature.
+	secretParams = []string{"sig"}
+)
 
 // validate reports whether each URL of e, which an admin entered, is
 // HTTPS, or plain HTTP to a loopback address.
@@ -29,7 +43,8 @@ func (e *Endpoints) validate() error {
 			continue
 		}
 		if err := validateEndpointURL(endpoint.url); err != nil {
-			return invalidf("%s URL %q: %v", endpoint.name, endpoint.url, err)
+			// The URL is left out, since it may hold a credential.
+			return invalidf("%s URL: %v", endpoint.name, err)
 		}
 	}
 	return nil
@@ -39,19 +54,49 @@ func validateEndpointURL(raw string) error {
 	u, err := url.Parse(raw)
 	switch {
 	case err != nil:
-		return err
+		return errors.New("it is not a URL")
 	case u.Host == "" || u.Hostname() == "":
 		return errors.New("it names no host")
 	case u.User != nil:
 		return errors.New("it holds credentials")
 	case u.Fragment != "":
 		return errors.New("it has a fragment")
+	}
+	// u.Query drops a malformed pair, which could then hide a credential.
+	query, err := url.ParseQuery(u.RawQuery)
+	switch {
+	case err != nil:
+		return errors.New("its query is malformed")
+	case holdsSecretParam(query):
+		return errors.New("it holds a credential in its query; remove it, and give a client secret in its own field")
 	case u.Scheme == "https":
 		return nil
 	case u.Scheme == "http" && isLoopback(u.Hostname()):
 		return nil
 	}
 	return errors.New("it must be HTTPS, or plain HTTP to a loopback address")
+}
+
+func holdsSecretParam(query url.Values) bool {
+	for name := range query {
+		key := paramKey(name)
+		if slices.Contains(secretParams, key) ||
+			slices.ContainsFunc(secretSuffixes, func(s string) bool { return strings.HasSuffix(key, s) }) {
+			return true
+		}
+	}
+	return false
+}
+
+// paramKey returns name lowercased and without separators, so spellings
+// such as client_secret, clientSecret, and client-secret compare equal.
+func paramKey(name string) string {
+	return strings.Map(func(r rune) rune {
+		if r == '_' || r == '-' || r == '.' {
+			return -1
+		}
+		return unicode.ToLower(r)
+	}, name)
 }
 
 // isLoopback reports whether host is localhost or a loopback IP literal.

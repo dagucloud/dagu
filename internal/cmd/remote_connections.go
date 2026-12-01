@@ -80,7 +80,7 @@ func (c *remoteClient) connection(ctx context.Context, workspace, name string) (
 
 func (c *remoteClient) createConnection(ctx context.Context, workspace string, body api.CreateConnectionRequest) (*api.Connection, error) {
 	var out api.Connection
-	if err := c.do(ctx, http.MethodPost, "/connections", body, &out, workspaceQuery(workspace)); err != nil {
+	if err := c.atLeast(completeTimeout).do(ctx, http.MethodPost, "/connections", body, &out, workspaceQuery(workspace)); err != nil {
 		return nil, err
 	}
 	return &out, nil
@@ -108,9 +108,9 @@ func (c *remoteClient) authorization(ctx context.Context, workspace, name, sessi
 }
 
 const (
-	// completeTimeout bounds a complete request, which the server may spend
-	// up to 45 seconds on with the provider, within its 60-second write
-	// deadline.
+	// completeTimeout bounds a request that waits for the provider, such as
+	// a complete or a client_credentials token fetch, which the server may
+	// spend up to 45 seconds on, within its 60-second write deadline.
 	completeTimeout = 60 * time.Second
 	// toolsTimeout bounds a tools request, which waits while the server
 	// lists a stale catalog again. The server's 60-second write deadline
@@ -156,6 +156,16 @@ func (c *remoteClient) testConnection(ctx context.Context, workspace, name strin
 		return nil, err
 	}
 	return out.Services, nil
+}
+
+// fetchConnectionToken fetches a new token for a client_credentials
+// connection, as its reconnect.
+func (c *remoteClient) fetchConnectionToken(ctx context.Context, workspace, name string) (*api.Connection, error) {
+	var out api.Connection
+	if err := c.atLeast(completeTimeout).do(ctx, http.MethodPost, connectionPath(name, "/token"), nil, &out, workspaceQuery(workspace)); err != nil {
+		return nil, err
+	}
+	return &out, nil
 }
 
 // connectionTools returns the tools response, and its body as the server

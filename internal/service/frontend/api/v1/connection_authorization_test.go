@@ -288,7 +288,11 @@ func TestListConnectionProviders(t *testing.T) {
 		loopback, paste,
 	}, public.Redirects)
 
-	require.Len(t, public.Providers, 1)
+	// Providers come sorted. The oauth2 provider has no presets: its apps
+	// name their endpoints, and its connections their scopes.
+	require.Len(t, public.Providers, 2)
+	assert.Equal(t, apigen.ConnectionProviderNameOauth2, public.Providers[1].Name)
+	assert.Empty(t, public.Providers[1].Services)
 	google := public.Providers[0]
 	assert.Equal(t, apigen.ConnectionProviderNameGoogle, google.Name)
 	assert.Equal(t, []string{"openid", "email"}, google.UserScopes)

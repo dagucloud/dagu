@@ -53,7 +53,7 @@ func TestOpenapiJSON_Connections(t *testing.T) {
 			Send(t)
 
 		doc := decodeOpenAPIDocument(t, resp.Body)
-		for _, path := range []string{"/oauth-apps", "/connections", "/connections/{name}", "/connection-attention", "/connection-providers"} {
+		for _, path := range []string{"/oauth-apps", "/connections", "/connections/{name}", "/connection-attention", "/connection-providers", "/connections/{name}/token"} {
 			_, listed := doc.Paths[path]
 			require.Equal(t, connectionsOn, listed, path)
 		}
@@ -75,7 +75,7 @@ func TestOpenapiJSON_Connections(t *testing.T) {
 			return tag.Name == "connections"
 		})
 		require.Equal(t, connectionsOn, tagged, "connections tag")
-		for _, schema := range []string{"Connection", "OAuthApp", "ConnectionAttention", "ConnectionProvider"} {
+		for _, schema := range []string{"Connection", "OAuthApp", "ConnectionAttention", "ConnectionProvider", "OAuthAppEndpoints", "OAuthTokenAuth"} {
 			_, listed := parts.Components.Schemas[schema]
 			require.Equal(t, connectionsOn, listed, schema)
 		}

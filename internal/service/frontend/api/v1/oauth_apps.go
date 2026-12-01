@@ -4,6 +4,7 @@
 package api
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -76,6 +77,9 @@ func (a *API) CreateOAuthApp(ctx context.Context, request api.CreateOAuthAppRequ
 	app.Name = body.Name
 	app.Agent = valueOf(body.Agent)
 	app.Tenant = valueOf(body.Tenant)
+	app.Endpoints = mergeEndpoints(nil, body.Endpoints)
+	app.DisablePKCE = body.Pkce != nil && !*body.Pkce
+	app.TokenAuth = connection.TokenAuth(valueOf(body.TokenAuth))
 	created, err := a.connectionStore.CreateApp(ctx, app)
 	if err != nil {
 		return nil, connectionWriteError("create OAuth app", err)
@@ -142,6 +146,13 @@ func (a *API) UpdateOAuthApp(ctx context.Context, request api.UpdateOAuthAppRequ
 		}
 		if body.Tenant != nil {
 			app.Tenant = *body.Tenant
+		}
+		app.Endpoints = mergeEndpoints(app.Endpoints, body.Endpoints)
+		if body.Pkce != nil {
+			app.DisablePKCE = !*body.Pkce
+		}
+		if body.TokenAuth != nil {
+			app.TokenAuth = connection.TokenAuth(*body.TokenAuth)
 		}
 		return nil
 	})
@@ -248,11 +259,60 @@ func toOAuthAppResponse(app *connection.App) api.OAuthApp {
 		ClientType:             api.OAuthClientType(app.ClientType),
 		Agent:                  app.Agent,
 		Tenant:                 ptrOf(app.Tenant),
+		Endpoints:              toAppEndpoints(app.Endpoints),
+		Pkce:                   !app.DisablePKCE,
+		TokenAuth:              toTokenAuth(app),
 		Status:                 api.OAuthAppStatus(app.Status),
 		StatusReason:           ptrOf(app.StatusReason),
 		ClientSecretConfigured: app.ClientSecret != "",
 		CreatedAt:              app.CreatedAt,
 		UpdatedAt:              app.UpdatedAt,
+	}
+}
+
+// mergeEndpoints returns stored with each URL that e gives in place of
+// its own, as every field of a change does: an empty URL clears it, and one
+// that e leaves out stays. A nil e keeps stored.
+func mergeEndpoints(stored *connection.Endpoints, e *api.OAuthAppEndpoints) *connection.Endpoints {
+	if e == nil {
+		return stored
+	}
+	var merged connection.Endpoints
+	if stored != nil {
+		merged = *stored
+	}
+	for _, field := range []struct{ dst, src *string }{
+		{&merged.Authorize, e.AuthorizeUrl},
+		{&merged.Token, e.TokenUrl},
+		{&merged.Revoke, e.RevokeUrl},
+		{&merged.Device, e.DeviceUrl},
+	} {
+		if field.src != nil {
+			*field.dst = strings.TrimSpace(*field.src)
+		}
+	}
+	return &merged
+}
+
+// toTokenAuth returns how an oauth2 app's client sends its secret, with
+// the default filled in, or nil for an app of another provider.
+func toTokenAuth(app *connection.App) *api.OAuthTokenAuth {
+	if app.Provider != connection.ProviderOAuth2 {
+		return nil
+	}
+	auth := api.OAuthTokenAuth(cmp.Or(app.TokenAuth, connection.TokenAuthBasic))
+	return &auth
+}
+
+func toAppEndpoints(e *connection.Endpoints) *api.OAuthAppEndpoints {
+	if e == nil {
+		return nil
+	}
+	return &api.OAuthAppEndpoints{
+		AuthorizeUrl: ptrOf(e.Authorize),
+		TokenUrl:     ptrOf(e.Token),
+		RevokeUrl:    ptrOf(e.Revoke),
+		DeviceUrl:    ptrOf(e.Device),
 	}
 }
 
@@ -266,13 +326,19 @@ func connectionLabel(conn *connection.Connection) string {
 }
 
 func oauthAppAuditDetails(app *connection.App, secretChanged bool) map[string]any {
-	return map[string]any{
+	details := map[string]any{
 		"id":                    app.ID,
 		"name":                  app.Name,
 		"provider":              string(app.Provider),
 		"client_id":             app.ClientID,
 		"client_type":           string(app.ClientType),
 		"agent":                 app.Agent,
+		"pkce":                  !app.DisablePKCE,
+		"token_auth":            string(app.TokenAuth),
 		"client_secret_changed": secretChanged,
 	}
+	if e := app.Endpoints; e != nil {
+		details["endpoints"] = map[string]string{"authorize": e.Authorize, "token": e.Token, "revoke": e.Revoke, "device": e.Device}
+	}
+	return details
 }

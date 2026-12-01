@@ -52,22 +52,36 @@ func (e *Engine) fetchLocked(ctx context.Context, conn *connection.Connection, l
 	if err != nil {
 		return fmt.Errorf("connection %q: %w", conn.Name, err)
 	}
-	token, fetchedAt, err := e.fetchToken(ctx, current)
+	var token *oauth2.Token
+	var fetchedAt time.Time
+	_, app, err := e.client(ctx, current)
+	refused := false
+	if err == nil {
+		token, fetchedAt, err = e.fetchToken(ctx, current, app)
+		refused = err != nil
+	}
 	writeCtx, cancelWrite := writeContext(ctx)
 	defer cancelWrite()
 	if err != nil {
-		reason := truncate(err.Error(), maxReasonBytes)
+		// The provider's error can be as long as its response, and callers
+		// show and record this one.
+		cause := boundedError{text: truncate(err.Error(), maxReasonBytes), err: err}
 		_, werr := e.store.UpdateTokenState(writeCtx, current, func(st *connection.TokenState) error {
 			if st.Status != connection.TokenStatusPending {
 				return errUnchanged
 			}
-			st.StatusReason = reason
+			st.StatusReason = cause.text
 			return nil
 		})
-		if werr != nil && !errors.Is(werr, errUnchanged) {
-			return fmt.Errorf("connection %q: %w: %w; record it: %w", conn.Name, ErrFetchFailed, err, werr)
+		// Only the provider's refusal is ErrFetchFailed; a store error is not
+		// the provider's.
+		switch {
+		case werr != nil && !errors.Is(werr, errUnchanged):
+			return fmt.Errorf("connection %q: record the failed fetch (%v): %w", conn.Name, cause, werr)
+		case !refused:
+			return cause
 		}
-		return fmt.Errorf("connection %q: %w: %w", conn.Name, ErrFetchFailed, err)
+		return fmt.Errorf("connection %q: %w: %w", conn.Name, ErrFetchFailed, cause)
 	}
 	// The connection's subject is its account, empty for a client that acts
 	// as itself.
@@ -91,13 +105,42 @@ func (e *Engine) fetchLocked(ctx context.Context, conn *connection.Connection, l
 	return nil
 }
 
-// fetchToken asks conn's app for a token of conn's scopes, and returns it
-// with the time of the fetch. Its error holds no secret.
-func (e *Engine) fetchToken(ctx context.Context, conn *connection.Connection) (*oauth2.Token, time.Time, error) {
-	_, app, err := e.client(ctx, conn)
-	if err != nil {
-		return nil, time.Time{}, err
+// Rescope discards the stored access tokens and granted scopes of conn, a
+// client_credentials connection whose scopes changed, since they were
+// granted for the old ones, and fetches a token for the new scopes as
+// Fetch does. It holds the connection's lock throughout, so a fetch or
+// refresh that read the old scopes ends before it, and it increases the
+// generation as it discards, so a refresh that lost the lock drops its
+// result. When the fetch fails, no token is left, and the next token
+// request fetches again.
+func (e *Engine) Rescope(ctx context.Context, conn *connection.Connection) error {
+	if conn.Grant != connection.GrantClientCredentials {
+		return fmt.Errorf("%w: a token fetch for the %s grant", ErrUnsupported, conn.Grant)
 	}
+	lock, err := e.lock(ctx, conn.Key())
+	if err != nil {
+		return fmt.Errorf("connection %q: %w", conn.Name, err)
+	}
+	defer lock.Unlock()
+	ctx = context.WithoutCancel(ctx)
+	_, err = e.store.UpdateTokenState(ctx, conn, func(st *connection.TokenState) error {
+		if err := lock.Held(); err != nil {
+			return err
+		}
+		st.AccessTokens = nil
+		st.GrantedScopes = nil
+		st.Generation++
+		return nil
+	})
+	if err != nil {
+		return fmt.Errorf("connection %q: discard the tokens of the old scopes: %w", conn.Name, err)
+	}
+	return e.fetchLocked(ctx, conn, lock)
+}
+
+// fetchToken asks app for a token of conn's scopes, and returns it with the
+// time of the fetch. Its error holds no secret.
+func (e *Engine) fetchToken(ctx context.Context, conn *connection.Connection, app *connection.App) (*oauth2.Token, time.Time, error) {
 	callCtx, cancel := e.callContext(ctx)
 	defer cancel()
 	token, err := broker.ClientCredentials(callCtx, app, conn)
@@ -106,3 +149,13 @@ func (e *Engine) fetchToken(ctx context.Context, conn *connection.Connection) (*
 	}
 	return token, e.now(), err
 }
+
+// boundedError has the text of err cut to a bounded length, and unwraps to
+// err.
+type boundedError struct {
+	text string
+	err  error
+}
+
+func (e boundedError) Error() string { return e.text }
+func (e boundedError) Unwrap() error { return e.err }

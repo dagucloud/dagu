@@ -686,12 +686,7 @@ func tokensOf(token *oauth2.Token, id Identity, requested []string, exchangedAt 
 		Account:       id.Account,
 		AccountID:     id.AccountID,
 		RefreshToken:  token.RefreshToken,
-		GrantedScopes: requested,
-	}
-	// A response without scope grants the requested scopes (RFC 6749,
-	// section 5.1).
-	if scope, ok := token.Extra("scope").(string); ok && scope != "" {
-		tokens.GrantedScopes = strings.Fields(scope)
+		GrantedScopes: broker.GrantedScopes(token, requested),
 	}
 	if token.AccessToken != "" {
 		tokens.AccessTokens = map[string]connection.AccessToken{

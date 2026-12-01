@@ -50,7 +50,6 @@ Implemented so far:
   local run and on a worker, with its [Run Records](#run-records) and
   [Masking](#masking). A step asks for the connection's only resource, so
   a Microsoft connection sends no token until the Microsoft presets land.
-  The `oauth2` provider's connect flow, API, and CLI are not built yet.
 - The [Connect Flow](#connect-flow) for `google` inside the server: the
   authorization request, the server callback, confirmation, the
   [checks after consent](#checks-after-consent), and the
@@ -63,15 +62,22 @@ Implemented so far:
   [Permissions](#permissions) and [Audit](#audit), the audit of
   revocations, and [Deleting a Project](#deleting-a-project) for a
   workspace, which also cannot be renamed while it owns connections. The
-  API takes only `google` and `microsoft` apps, since no request sets an
-  app's `endpoints` or a connection's `resource` yet, and creates a
-  connection only for the `authorization_code` grant. A server callback
+  API takes `google`, `microsoft`, and `oauth2` apps, but not `mcp` ones,
+  since no request sets a connection's `resource` yet, and creates a
+  connection for the `authorization_code` grant, or for
+  `client_credentials` on an `oauth2` app. A server callback
   connect confirmed at once is audited only at its start, since the
   callback has no Dagu user.
-- [CLI](#cli): `dagu connection providers`, `add google`, `list`, `show`,
-  `test`, `reconnect`, `remove`, `tools`, `call`, and `apps list` and
-  `apps remove`, without `--notifications`, through a remote context or
-  this host's server.
+- [CLI](#cli): `dagu connection providers`, `add google`, `add oauth2`,
+  `list`, `show`, `test`, `reconnect`, `remove`, `tools`, `call`, and
+  `apps list` and `apps remove`, without `--notifications`, through a
+  remote context or this host's server.
+- The `oauth2` provider ([Providers](#providers)) in the API and the CLI:
+  apps with endpoints and `pkce`, connections with the authorization code
+  grant in every redirect mode, and `client_credentials` connections,
+  whose token the broker fetches again at expiry. The UI's Custom OAuth2
+  tile is not yet. The device URL is stored but unused until device code
+  lands.
 - [Events](#events), recorded by the server, a local run, or the
   coordinator, whichever made the change, and written to the
   [Audit](#audit) log. Notification routes offer both types, and new
@@ -268,13 +274,14 @@ A worker has neither.
 | `tenant` | `microsoft` only: `common`, `organizations`, or a tenant ID. Client credentials need a tenant ID |
 | `endpoints` | `oauth2` and `mcp` only: the authorize, token, revoke, and device URLs |
 | `pkce` | `oauth2` only. On by default. An admin may turn it off for a provider that rejects PKCE |
+| `token_auth` | `oauth2` only: how a client with a secret sends it to the token and revoke endpoints, `client_secret_basic` (the default) or `client_secret_post` (RFC 7591). The code exchange, refreshes, client credentials, and revocations all send it that way, with no retry the other way |
 | `status` | `ok` or `invalid` |
 | `status_reason` | The provider's error code and text when `invalid`, without secrets |
 
 - A new app has `status: ok`.
 - Only the broker sets `invalid`, as [Refresh Results](#refresh-results)
-  states. Only an admin's change to `client_id` or `client_secret` sets it
-  back to `ok`.
+  states. Only an admin's change to `client_id`, `client_secret`,
+  `token_auth`, or the token URL sets it back to `ok`.
 - An app that a connection uses cannot be deleted.
 - A `dcr` app belongs to the one connection that registered it. It is
   created and deleted with that connection, and no other connection may use
@@ -299,7 +306,9 @@ A worker has neither.
 | `holder` | `local`. `cloud` is reserved and refused |
 
 - A metadata change by a person never changes token state, except a
-  change of `subject`, as [Status Transitions](#status-transitions) states.
+  change of `subject`, as [Status Transitions](#status-transitions) states,
+  and a change of a `client_credentials` connection's scopes, as
+  [Providers](#providers) states.
   A token refresh never changes metadata.
 
 #### Token State
@@ -314,7 +323,7 @@ A worker has neither.
 | `account_id` | The provider's immutable account ID: Google's `sub`, or Microsoft's tenant and object IDs |
 | `status` | `pending`, `connected`, or `needs_reconnect`. See [Status Transitions](#status-transitions) |
 | `status_reason` | The provider's error code and text, without secrets |
-| `generation` | Starts at 0. Increases by 1 on each confirm, on an import, and on each successful token fetch without a session: at a create, a reconnect, or a change of `subject` |
+| `generation` | Starts at 0. Increases by 1 on each confirm, on an import, and on each successful token fetch without a session: at a create, a reconnect, or a change of `subject`. Also on the discard that a change of a `client_credentials` connection's scopes makes, even when the fetch that follows fails |
 | `session` | The session in progress, if any. See [Sessions](#sessions) |
 | `confirmed_session` | The ID of the last confirmed session, so that its handle reads `connected` after the confirm clears the session |
 | `refreshed_at` | Time of the last successful refresh |
@@ -427,12 +436,15 @@ A worker has neither.
   needs an account another project connected connects it again, with its
   own consent and refresh token. A reconnect or removal in one project
   leaves the other working.
-- Service account and Microsoft client credentials connections are added
-  only by admins, in any project. Their key stays in the app, so connections
-  in several projects can share one key, and rotating it is one change to
-  the app.
-- A service account or client credentials connection acts as one mailbox,
-  its `subject`. A second mailbox needs a second connection on the same app.
+- Service account and client credentials connections are added only by
+  admins, in any project. Their key or secret stays in the app, so
+  connections in several projects can share one, and rotating it is one
+  change to the app.
+- A service account or Microsoft client credentials connection acts as one
+  mailbox, its `subject`. A second mailbox needs a second connection on the
+  same app. An `oauth2` client credentials connection has no `subject`: it
+  acts as the client itself, and only an admin changes its scopes or bound
+  hosts.
 - OAuth apps are server-wide. A connection in any project may use any app
   of its provider, except a `dcr` app of another connection.
 
@@ -465,7 +477,7 @@ A worker has neither.
 | --- | --- | --- |
 | `google` | `authorization_code`, `service_account` | A service account uses domain-wide delegation and needs no agent flag |
 | `microsoft` | `authorization_code`, `device_code`, `client_credentials` | `tenant` on the app. Refresh tokens rotate. Each access token serves one resource |
-| `oauth2` | `authorization_code`, `client_credentials` | Endpoints, scopes, and `bound_hosts` are required. PKCE is on unless the app's `pkce` turns it off |
+| `oauth2` | `authorization_code`, `client_credentials` | Endpoints, scopes, and `bound_hosts` are required. PKCE is on unless the app's `pkce` turns it off. Each scope is a scope token of RFC 6749, section 3.3. No endpoint URL holds a credential, in its userinfo or its query. A changed scope of a `client_credentials` connection discards its stored access token and granted scopes, increases `generation`, and fetches one for the new scopes, under the connection's lock; every fetch of that grant reads the stored scopes under the lock, so no token of the old scopes stays stored. A refused refresh token sets `needs_reconnect`; a refused `client_credentials` grant is a failure that may pass |
 | `mcp` | `authorization_code` | Discovery and client registration as [Any MCP Server](#any-mcp-server) states |
 
 ### Service Presets
@@ -709,7 +721,15 @@ starter (UI or CLI)          Dagu server                       provider
   shows each missing scope, with Reconnect. The connection is still
   created.
 - **Identity.** Dagu reads `account` and `account_id` and shows them for
-  confirmation.
+  confirmation. An `oauth2` server names the account only with an OpenID
+  Connect ID token, which the token response carries when the connection
+  asks for `openid`. The token must name the app's client in `aud`.
+  `account_id` is its `sub`, `account` its email, preferred username,
+  name, or `sub`, and the email is vouched for when `email_verified` is
+  true. Without an ID token the connection has no account, and the
+  starter confirms the session as it is: such a session is never confirmed
+  without asking, matches no duplicate, and, on Remove, counts as holding
+  the grant of every account-less connection of its client.
 - **Refresh token.** A consent whose access token expires needs a refresh
   token. Without one, the session fails. An access token without an expiry
   serves without one.
@@ -736,10 +756,15 @@ starter (UI or CLI)          Dagu server                       provider
   Dagu also says that publishing an app in Testing status to Production,
   or making it Internal, removes Google's seven-day limit.
 - **Duplicates.** A second connection in the same project for the same
-  `account_id` and client is created with a warning. Apps with the same
-  provider and `client_id` count as one client. A connection in another
-  project for the same account produces no warning. A connection whose
-  token state cannot be read is skipped, so this check never fails a
+  `account_id` and client is created with a warning. Apps of the same
+  provider with the same `client_id` and the same normalized token URL
+  count as one client: a client ID and an account's `sub` are unique only
+  per server. The token URL is compared with its scheme and host in lower
+  case, without the scheme's default port or a trailing slash on its path;
+  apps of a provider whose endpoints Dagu knows have none to compare. A
+  connection whose server names no account matches none. A connection in
+  another project for the same account produces no warning. A connection
+  whose token state cannot be read is skipped, so this check never fails a
   consent.
 
 #### Consent Errors
@@ -809,7 +834,11 @@ Each of these fails the session.
   provider supports revocation.
 - Remove does not revoke while another connection on this server, in any
   project or for notifications, holds the same `account_id` on the same
-  client: an app of the same provider with the same client ID. For
+  client: an app of the same provider with the same client ID and
+  normalized token URL, as [Duplicates](#checks-after-consent) compares
+  them. Without an account ID, only another connection that holds a refresh
+  token without one, live while `connected` or in a session in `confirm`,
+  counts. For
   `google`, whose revocation ends the account's tokens for every client of
   a Google Cloud project, the same client is any app in the same project,
   read from the project number that starts its client ID. Apps whose
@@ -924,7 +953,7 @@ Token(connection, resource, minTTL) -> (access token, expiresIn)
 | --- | --- |
 | Success | The access token is saved, with its expiry. A rotated refresh token replaces the old one. `refreshed_at` is set |
 | `invalid_grant` | Dagu reads the token state once more. When the refresh token or `generation` changed, it retries once with the new state. Otherwise the connection becomes `needs_reconnect` |
-| `invalid_client` or `unauthorized_client` | When the app's client ID and secret are the ones the refresh used, the app becomes `invalid`, and every connection of the app fails at once until an admin changes the app's client ID or secret. When an admin changed them during the refresh, the app keeps its status and the refresh is retried once with the current app |
+| `invalid_client` or `unauthorized_client` | When the app's client ID, secret, `token_auth`, and token URL are the ones the refresh used, the app becomes `invalid`, and every connection of the app fails at once until an admin changes one of them. When an admin changed them during the refresh, the app keeps its status and the refresh is retried once with the current app |
 | HTTP 5xx, a network error, or `temporarily_unavailable` | Transient. The status stays. The error is recorded for the refreshed resource. Processes waiting on this refresh for the same resource fail with it. Waiters for another resource start again, as [One Refresh per Host](#one-refresh-per-host) states. The step's retry policy applies |
 | Service account key unknown, disabled, or deleted | As for `invalid_client`, with the key in place of the secret |
 | Service account clock error | Transient. Reported on the connection. The status stays |
@@ -1207,6 +1236,7 @@ an event, so a first connect from `pending` sends none.
 | `DELETE /connections/{name}/authorization` | Cancel the session |
 | `POST /connections/{name}/import` | Create a connection from an existing refresh token. See [Import](#import) |
 | `POST /connections/{name}/test` | Probe each service |
+| `POST /connections/{name}/token` | Reconnect a `client_credentials` connection: fetch a new token with the client's credentials |
 | `GET /connections/{name}/tools?server=` | MCP tools with their input schemas, read from the tool catalog |
 | `POST /connections/{name}/tools/{tool}/call` | Try a tool. Returns the output an `mcp.call` step writes, or a confirmation form and its ID |
 | `POST /connections/{name}/calls/{id}/confirmation` | Answer the form that the ID names. Returns the output, or the server's next form and its ID |
@@ -1268,8 +1298,9 @@ dagu connection add google NAME --service-account KEY --subject ADDRESS
 dagu connection add google NAME --app APP --subject ADDRESS
 dagu connection add microsoft NAME --services mail,calendar [--device-code]
 dagu connection add mcp NAME --url URL
-dagu connection add oauth2 NAME --authorize-url URL --token-url URL \
-    --scopes a,b --bound-host HOST
+dagu connection add oauth2 NAME --scopes a,b --bound-host HOST [--grant client_credentials] \
+    [--app APP | --token-url URL [--authorize-url URL] --client-id ID \
+    [--client-secret-stdin] [--no-pkce] [--token-auth basic|post]]
 dagu connection import NAME --provider P --client-file FILE --refresh-token-stdin
 dagu connection list
 dagu connection show NAME
@@ -1378,7 +1409,8 @@ dagu connection apps remove APP
 | List and read OAuth apps, without secrets | `manager` or above in any project, or whoever may change the notification settings |
 | Set `allow_token_export` | `admin` |
 | Create, connect, reconnect, change, or remove a connection | `manager` or above in its project |
-| Add a service account or Microsoft client credentials connection, or change its `subject` | `admin` |
+| Add a service account or client credentials connection, or change its `subject` | `admin` |
+| Change the scopes or bound hosts of a client credentials connection | `admin` |
 | Create, connect, reconnect, or remove the notification connection | Whoever may change the notification settings: `developer` or above before v3.0, `admin` from v3.0 |
 | Test a connection, list its tools | `developer` or above in its project |
 | Try a tool | `developer` or above in its project |
