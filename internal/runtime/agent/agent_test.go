@@ -1958,6 +1958,68 @@ steps:
 	require.Equal(t, th.DAGRunMgr.SocketAddr(ir.NewDAGRunRef("child-dag", childRunID)), socketAddr)
 }
 
+// A stop sent over the control socket as soon as the run reads as running
+// ends the run before its step starts.
+func TestStopOnceRunning(t *testing.T) {
+	t.Parallel()
+
+	th := test.Setup(t)
+	marker := filepath.Join(t.TempDir(), "executed")
+	dag := th.DAG(t, fmt.Sprintf("steps:\n  - script: %q\n", writeFileCommand(marker, "started")))
+	const runID = "stop-once-running"
+	stopErr := make(chan error, 1)
+	store := runningHookStore{
+		Store: persis.NewRunStateStore(th.DAGRunRepository, nil),
+		// The hook holds the status write, so the run goes no further until
+		// the stop is sent. The address resolves once the run's data exists.
+		onRunning: sync.OnceFunc(func() {
+			addr := th.DAGRunMgr.SocketAddr(ir.NewDAGRunRef(dag.Name, runID))
+			_, err := sock.NewClient(addr).Request(http.MethodPost, "/stop")
+			stopErr <- err
+		}),
+	}
+	dagAgent := dag.Agent(test.WithDAGRunID(runID), test.WithAgentOptions(agent.Options{RunStateStore: store}))
+
+	require.NoError(t, dagAgent.Run(th.Context))
+	select {
+	case err := <-stopErr:
+		require.NoError(t, err, "the control socket takes a stop once the run reads as running")
+	default:
+		t.Fatal("the run never read as running")
+	}
+	dag.AssertLatestStatus(t, ir.Aborted)
+	require.NoFileExists(t, marker)
+}
+
+// runningHookStore calls onRunning after an attempt records a running status.
+type runningHookStore struct {
+	runstate.Store
+	onRunning func()
+}
+
+func (s runningHookStore) BeginAttempt(ctx context.Context, req runstate.BeginAttemptRequest) (runstate.Attempt, error) {
+	attempt, err := s.Store.BeginAttempt(ctx, req)
+	if err != nil {
+		return nil, err
+	}
+	return runningHookAttempt{Attempt: attempt, onRunning: s.onRunning}, nil
+}
+
+type runningHookAttempt struct {
+	runstate.Attempt
+	onRunning func()
+}
+
+func (a runningHookAttempt) RecordStatus(ctx context.Context, status ir.DAGRunStatus) error {
+	if err := a.Attempt.RecordStatus(ctx, status); err != nil {
+		return err
+	}
+	if status.Status == ir.Running {
+		a.onRunning()
+	}
+	return nil
+}
+
 func TestAgentUsesProvidedWorkDir(t *testing.T) {
 	t.Parallel()
 
