@@ -639,8 +639,13 @@ func TestEnrollRoundPrecedence(t *testing.T) {
 			cfg.Worker.Coordinators = []string{addrA, addrB}
 			m, err := open(t, cfg, nil)
 			require.NoError(t, err)
-			// A silent coordinator holds each call this long.
-			m.config.DialTimeout = time.Second
+			// A silent coordinator holds each call this long. Real replies
+			// get a bound that a loaded runner meets, so a slow reply is not
+			// taken for silence.
+			m.config.DialTimeout = 10 * time.Second
+			if tc.a == roundSilent || tc.b == roundSilent {
+				m.config.DialTimeout = time.Second
+			}
 			fake := &fakeEnroll{results: map[string][]any{addrA: {servers.ca}, addrB: {servers.ca}}}
 			m.opts.enroll = func(ctx context.Context, config *coordinator.Config, address string, req *coordinatorv1.EnrollRequest) (*coordinatorv1.EnrollResponse, error) {
 				if (address == addrA && tc.a == roundEnrolled) || (address == addrB && tc.b == roundEnrolled) {
