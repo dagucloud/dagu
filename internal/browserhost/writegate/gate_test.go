@@ -75,14 +75,21 @@ self.addEventListener('message', e => e.waitUntil((async () => {
 
 func startSite(t *testing.T) *site {
 	t.Helper()
+	s, stop := serveSite(t)
+	t.Cleanup(stop)
+	return s
+}
+
+// serveSite starts a site and returns it with the function that stops it.
+func serveSite(t *testing.T) (*site, func()) {
+	t.Helper()
 	s := &site{writes: map[string]int{}, reads: map[string]int{}}
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	require.NoError(t, err)
 	s.URL = "http://" + listener.Addr().String()
 	server := &http.Server{Handler: http.HandlerFunc(s.serve), ReadHeaderTimeout: 10 * time.Second}
 	go func() { _ = server.Serve(listener) }()
-	t.Cleanup(func() { _ = server.Close() })
-	return s
+	return s, func() { _ = server.Close() }
 }
 
 func (s *site) serve(w http.ResponseWriter, r *http.Request) {
@@ -147,6 +154,8 @@ type browser struct {
 	cmd     *exec.Cmd
 	cdpURL  string
 	profile string
+	// ended is closed once the browser process has exited.
+	ended <-chan struct{}
 }
 
 func startBrowser(t *testing.T) *browser {
@@ -234,7 +243,7 @@ func startBrowserOn(t *testing.T, profile string) *browser {
 	var cdpURL string
 	t.Cleanup(func() { endBrowser(cmd, cdpURL, ended) })
 	cdpURL = waitForDevTools(t, activePort, &out, ended, func() *os.ProcessState { return endState })
-	return &browser{cmd: cmd, cdpURL: cdpURL, profile: profile}
+	return &browser{cmd: cmd, cdpURL: cdpURL, profile: profile, ended: ended}
 }
 
 // browserExitLimit is how long a browser asked to exit has before it is
@@ -309,14 +318,8 @@ func (o *output) String() string {
 	return o.buf.String()
 }
 
-// guard runs a gate in mode rehearse on the browser until the test ends,
-// and returns where its controls are.
-func guard(t *testing.T, b *browser, policy writegate.Policy, secrets map[string]string) (string, context.CancelFunc, <-chan error) {
-	t.Helper()
-	return guardIn(t, b, writegate.ModeRehearse, policy, secrets)
-}
-
-// guardIn runs a gate in mode on the browser until the test ends.
+// guardIn runs a gate in mode on the browser until the test ends, and
+// returns where its controls are.
 func guardIn(t *testing.T, b *browser, mode string, policy writegate.Policy, secrets map[string]string) (string, context.CancelFunc, <-chan error) {
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
@@ -347,11 +350,12 @@ func guardIn(t *testing.T, b *browser, mode string, policy writegate.Policy, sec
 
 // page is a DevTools session on the browser's first page.
 type page struct {
-	t    *testing.T
-	conn *websocket.Conn
-	sid  string
-	next int64
-	mu   sync.Mutex
+	t      *testing.T
+	conn   *websocket.Conn
+	target string
+	sid    string
+	next   int64
+	mu     sync.Mutex
 	// seen are the methods of the page's events read while waiting for a
 	// reply, so a wait for an event that came first still sees it.
 	seen []string
@@ -379,7 +383,7 @@ func openPage(t *testing.T, b *browser) *page {
 		SessionID string `json:"sessionId"`
 	}
 	p.call("", "Target.attachToTarget", map[string]any{"targetId": created.TargetID, "flatten": true}, &attached)
-	p.sid = attached.SessionID
+	p.target, p.sid = created.TargetID, attached.SessionID
 	return p
 }
 
@@ -511,7 +515,13 @@ func quote(s string) string {
 
 func events(t *testing.T, controls string) []writegate.Event {
 	t.Helper()
-	list, err := writegate.Events(t.Context(), controls, 0)
+	return eventsAfter(t, controls, 0)
+}
+
+// eventsAfter returns the events the gate kept after the one numbered seq.
+func eventsAfter(t *testing.T, controls string, seq int64) []writegate.Event {
+	t.Helper()
+	list, err := writegate.Events(t.Context(), controls, seq)
 	require.NoError(t, err)
 	return list
 }
@@ -525,13 +535,109 @@ func find(list []writegate.Event, path string) (writegate.Event, bool) {
 	return writegate.Event{}, false
 }
 
-func TestGateBlocksWritesItRehearses(t *testing.T) {
+// sharedGate is a browser whose writes one gate decides, which the cases of
+// a test drive in turn, each on a site and a page of its own. Starting a
+// browser and its gate takes far longer than a case, so cases that need the
+// same gate share one.
+type sharedGate struct {
+	owner    *testing.T
+	browser  *browser
+	controls string
+}
+
+// shareGate starts a browser and a gate in mode on it until the test ends.
+func shareGate(t *testing.T, mode string, policy writegate.Policy, secrets map[string]string) *sharedGate {
+	t.Helper()
+	b := startBrowser(t)
+	controls, _, _ := guardIn(t, b, mode, policy, secrets)
+	return &sharedGate{owner: t, browser: b, controls: controls}
+}
+
+// turn is a case's share of a shared gate: the events the gate keeps from
+// the case's start on.
+type turn struct {
+	controls string
+	since    int64
+}
+
+// take starts a case: a site and a page of its own, and its turn. Once the
+// case ends, its page closes and the gate is left as the case found it,
+// with no person and no operation. The site runs until the test sharing the
+// gate ends, so a later case's site cannot take its address, and with it
+// the service workers the browser keeps for that address.
+func (g *sharedGate) take(t *testing.T) (*site, *page, *turn) {
+	t.Helper()
+	s, stop := serveSite(t)
+	g.owner.Cleanup(stop)
+	var since int64
+	if list := events(t, g.controls); len(list) > 0 {
+		since = list[len(list)-1].Seq
+	}
+	p := openPage(t, g.browser)
+	t.Cleanup(func() {
+		ctx := context.Background()
+		assert.NoError(t, closeTarget(ctx, g.browser, p.target))
+		assert.NoError(t, writegate.SetPerson(ctx, g.controls, false))
+		assert.NoError(t, writegate.End(ctx, g.controls))
+	})
+	return s, p, &turn{controls: g.controls, since: since}
+}
+
+// events returns the events the gate kept since the case started.
+func (tn *turn) events(t *testing.T) []writegate.Event {
+	t.Helper()
+	return eventsAfter(t, tn.controls, tn.since)
+}
+
+// closeTarget closes a page of the browser.
+func closeTarget(ctx context.Context, b *browser, target string) error {
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, b.cdpURL+"/json/close/"+target, nil)
+	if err != nil {
+		return err
+	}
+	response, err := http.DefaultClient.Do(request)
+	if err != nil {
+		return err
+	}
+	_ = response.Body.Close()
+	if response.StatusCode != http.StatusOK {
+		return fmt.Errorf("close page %s: %s", target, response.Status)
+	}
+	return nil
+}
+
+// rehearsalPolicy holds the rules of the rehearsal cases that need one. Each
+// rule names a path no other case uses.
+var rehearsalPolicy = writegate.Policy{
+	SignIn: []writegate.Rule{{Host: "127.0.0.1", Path: "/w/session", Secret: "PORTAL_PASSWORD"}},
+	Writes: []writegate.Rule{{Host: "127.0.0.1", Path: "/w/delete"}},
+}
+
+// Cases of a gate in mode rehearse, which share one browser and gate.
+func TestGateRehearses(t *testing.T) {
 	t.Parallel()
 
-	s := startSite(t)
-	b := startBrowser(t)
-	controls, _, _ := guard(t, b, writegate.Policy{}, nil)
-	p := openPage(t, b)
+	g := shareGate(t, writegate.ModeRehearse, rehearsalPolicy, map[string]string{"PORTAL_PASSWORD": "s3cret pw"})
+	for _, tc := range []struct {
+		name string
+		run  func(*testing.T, *sharedGate)
+	}{
+		{"BlocksWritesItRehearses", blocksWritesItRehearses},
+		{"HoldsAFormOnItsPage", holdsAFormOnItsPage},
+		{"LoadsAFormThatReads", loadsAFormThatReads},
+		{"HoldsALoadWhoeverStartsIt", holdsALoadWhoeverStartsIt},
+		{"SendsSignInAndWhatAPersonDoes", sendsSignInAndWhatAPersonDoes},
+		{"RefusesSockets", refusesSockets},
+		{"SeesASocketAWorkerOpensAtStart", seesASocketAWorkerOpensAtStart},
+		{"CutsLargeBodies", cutsLargeBodies},
+		{"LetsAStreamedAnswerThrough", letsAStreamedAnswerThrough},
+	} {
+		t.Run(tc.name, func(t *testing.T) { tc.run(t, g) })
+	}
+}
+
+func blocksWritesItRehearses(t *testing.T, g *sharedGate) {
+	s, p, tn := g.take(t)
 	p.goTo(s.URL + "/")
 
 	assert.Contains(t, p.eval(`post('/w/fetch', {headers: {'Content-Type': 'application/x-www-form-urlencoded'}, body: 'amount=1000&password=hunter2'})`), "error")
@@ -541,7 +647,7 @@ func TestGateBlocksWritesItRehearses(t *testing.T) {
 	p.submit("window", "form")
 
 	assert.Empty(t, s.written(), "no write reaches the site")
-	list := events(t, controls)
+	list := tn.events(t)
 	fetchWrite, ok := find(list, "/w/fetch")
 	require.True(t, ok, "%+v", list)
 	assert.Equal(t, writegate.ClassWrite, fetchWrite.Class)
@@ -568,9 +674,7 @@ func TestGateBlocksWritesItRehearses(t *testing.T) {
 // A form the gate holds leaves the page as the person filled it in,
 // whichever frame the form loads, so the page shows what waits to be sent
 // and the same form can send it once allowed.
-func TestGateHoldsAFormOnItsPage(t *testing.T) {
-	t.Parallel()
-
+func holdsAFormOnItsPage(t *testing.T, g *sharedGate) {
 	for _, tc := range []struct {
 		name, path string
 		// form is the frame the form is in, shown the frame it loads, and
@@ -582,12 +686,7 @@ func TestGateHoldsAFormOnItsPage(t *testing.T) {
 		{name: "iframe", path: "/iframe", form: "frames.inner", shown: "frames.inner", write: "/w/form"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-
-			s := startSite(t)
-			b := startBrowser(t)
-			controls, _, _ := guard(t, b, writegate.Policy{}, nil)
-			p := openPage(t, b)
+			s, p, tn := g.take(t)
 			p.goTo(s.URL + tc.path)
 			// The form and the frame it loads are both filled in, and both
 			// stay so.
@@ -603,7 +702,7 @@ func TestGateHoldsAFormOnItsPage(t *testing.T) {
 				assert.Equal(t, "filled in", p.eval(field(frame)), frame)
 			}
 			assert.Empty(t, s.written())
-			held, ok := find(events(t, controls), tc.write)
+			held, ok := find(tn.events(t), tc.write)
 			require.True(t, ok)
 			assert.Equal(t, writegate.OutcomeBlocked, held.Outcome)
 			assert.Equal(t, "Document", held.ResourceType)
@@ -612,18 +711,13 @@ func TestGateHoldsAFormOnItsPage(t *testing.T) {
 }
 
 // A form that reads loads its page in the frame it names, as any read does.
-func TestGateLoadsAFormThatReads(t *testing.T) {
-	t.Parallel()
-
-	s := startSite(t)
-	b := startBrowser(t)
-	controls, _, _ := guard(t, b, writegate.Policy{}, nil)
-	p := openPage(t, b)
+func loadsAFormThatReads(t *testing.T, g *sharedGate) {
+	s, p, tn := g.take(t)
 	p.goTo(s.URL + "/frames")
 	p.submit("frames.menu", "read")
 
 	assert.Equal(t, s.URL+"/w/menu?title=next", p.eval(`frames.body.location.href`))
-	_, ok := find(events(t, controls), "/w/menu")
+	_, ok := find(tn.events(t), "/w/menu")
 	assert.False(t, ok, "a read is not an event")
 }
 
@@ -631,14 +725,8 @@ func TestGateLoadsAFormThatReads(t *testing.T) {
 // form does, whoever starts it: a link the page follows, with or without
 // the page's address as its Referer, or the browser asked for the address,
 // as a goto does.
-func TestGateHoldsALoadWhoeverStartsIt(t *testing.T) {
-	t.Parallel()
-
-	s := startSite(t)
-	b := startBrowser(t)
-	policy := writegate.Policy{Writes: []writegate.Rule{{Host: "127.0.0.1", Path: "/w/delete"}}}
-	controls, _, _ := guard(t, b, policy, nil)
-	p := openPage(t, b)
+func holdsALoadWhoeverStartsIt(t *testing.T, g *sharedGate) {
+	s, p, tn := g.take(t)
 	p.goTo(s.URL + "/")
 
 	p.load(`location.href = '/w/delete'`)
@@ -650,64 +738,34 @@ func TestGateHoldsALoadWhoeverStartsIt(t *testing.T) {
 	assert.Equal(t, s.URL+"/", p.eval(`location.href`))
 
 	var outcomes []string
-	for _, e := range events(t, controls) {
+	for _, e := range tn.events(t) {
 		outcomes = append(outcomes, strings.TrimPrefix(e.URL, s.URL)+" "+e.Outcome)
 	}
 	assert.Equal(t, []string{"/w/delete blocked", "/w/delete blocked", "/w/delete blocked"}, outcomes)
 }
 
-// A page loaded before the gate started is paused at its own target, so
-// its writes are decided too.
-func TestGateCoversAPageLoadedBeforeIt(t *testing.T) {
-	t.Parallel()
-
-	s := startSite(t)
-	b := startBrowser(t)
-	p := openPage(t, b)
-	p.goTo(s.URL + "/")
-	controls, _, _ := guard(t, b, writegate.Policy{}, nil)
-
-	assert.Contains(t, p.eval(`post('/w/loaded-before')`), "error")
-	assert.Equal(t, "ok 200", p.eval(`fetch('/w/read').then(r => 'ok ' + r.status)`))
-	assert.Empty(t, s.written())
-	list := events(t, controls)
-	require.Len(t, list, 1, "%+v", list)
-	assert.True(t, list[0].Consequential())
-}
-
-func TestGateSendsSignInAndWhatAPersonDoes(t *testing.T) {
-	t.Parallel()
-
-	s := startSite(t)
-	b := startBrowser(t)
-	policy := writegate.Policy{SignIn: []writegate.Rule{{Host: "127.0.0.1", Path: "/w/session", Secret: "PORTAL_PASSWORD"}}}
-	controls, _, _ := guard(t, b, policy, map[string]string{"PORTAL_PASSWORD": "s3cret pw"})
-	p := openPage(t, b)
+func sendsSignInAndWhatAPersonDoes(t *testing.T, g *sharedGate) {
+	s, p, tn := g.take(t)
 	p.goTo(s.URL + "/")
 
 	assert.Equal(t, "ok 200", p.eval(`post('/w/session', {body: 'user=a&password=s3cret+pw'})`))
 	assert.Contains(t, p.eval(`post('/w/session', {body: 'user=a&password=guess'})`), "error", "a sign-in without the secret is a write")
-	require.NoError(t, writegate.SetPerson(t.Context(), controls, true))
+	require.NoError(t, writegate.SetPerson(t.Context(), tn.controls, true))
 	assert.Equal(t, "ok 200", p.eval(`post('/w/person')`))
-	require.NoError(t, writegate.SetPerson(t.Context(), controls, false))
+	require.NoError(t, writegate.SetPerson(t.Context(), tn.controls, false))
 	assert.Contains(t, p.eval(`post('/w/after')`), "error")
 
 	assert.Equal(t, map[string]int{"/w/session": 1, "/w/person": 1}, s.written())
 	var classes []string
-	for _, e := range events(t, controls) {
+	for _, e := range tn.events(t) {
 		classes = append(classes, e.Class+" "+e.Outcome)
 		assert.NotContains(t, e.Body, "s3cret")
 	}
 	assert.Equal(t, []string{"sign_in sent", "write blocked", "person sent", "write blocked"}, classes)
 }
 
-func TestGateRefusesSockets(t *testing.T) {
-	t.Parallel()
-
-	s := startSite(t)
-	b := startBrowser(t)
-	controls, _, _ := guard(t, b, writegate.Policy{}, nil)
-	p := openPage(t, b)
+func refusesSockets(t *testing.T, g *sharedGate) {
+	s, p, tn := g.take(t)
 	p.goTo(s.URL + "/")
 
 	assert.Equal(t, "error", p.eval(`socket()`))
@@ -724,58 +782,116 @@ func TestGateRefusesSockets(t *testing.T) {
 	assert.Contains(t, reply, "error", "the service worker's write is blocked: %s", reply)
 	assert.Empty(t, s.written())
 	require.Eventually(t, func() bool {
-		_, ok := find(events(t, controls), "/ws?from=sw")
+		_, ok := find(tn.events(t), "/ws?from=sw")
 		return ok
 	}, 5*time.Second, 50*time.Millisecond)
-	socket, _ := find(events(t, controls), "/ws?from=sw")
+	socket, _ := find(tn.events(t), "/ws?from=sw")
 	assert.Equal(t, writegate.KindSocket, socket.Kind)
 	assert.Equal(t, "service_worker", socket.Target)
 }
 
 // A service worker waits for the gate to watch it, so a socket it opens in
 // its first statement is reported.
-func TestGateSeesASocketAWorkerOpensAtStart(t *testing.T) {
-	t.Parallel()
-
-	s := startSite(t)
-	b := startBrowser(t)
-	controls, _, _ := guard(t, b, writegate.Policy{}, nil)
-	p := openPage(t, b)
+func seesASocketAWorkerOpensAtStart(t *testing.T, g *sharedGate) {
+	s, p, tn := g.take(t)
 	p.goTo(s.URL + "/")
 
 	p.eval(`navigator.serviceWorker.register('/sw-start.js').then(() => navigator.serviceWorker.ready).then(() => 'ready')`)
 	require.Eventually(t, func() bool {
-		_, ok := find(events(t, controls), "/ws?from=start")
+		_, ok := find(tn.events(t), "/ws?from=start")
 		return ok
 	}, 10*time.Second, 50*time.Millisecond)
-	socket, _ := find(events(t, controls), "/ws?from=start")
+	socket, _ := find(tn.events(t), "/ws?from=start")
 	assert.Equal(t, writegate.KindSocket, socket.Kind)
 }
 
-func TestGateCutsLargeBodies(t *testing.T) {
-	t.Parallel()
-
-	s := startSite(t)
-	b := startBrowser(t)
-	controls, _, _ := guard(t, b, writegate.Policy{}, nil)
-	p := openPage(t, b)
+func cutsLargeBodies(t *testing.T, g *sharedGate) {
+	s, p, tn := g.take(t)
 	p.goTo(s.URL + "/")
 
 	// Its message is several times the 16 MiB a capped connection reads.
 	assert.Contains(t, p.eval(`post('/w/large', {body: new Blob(['x'.repeat(20 << 20)])})`), "error")
 	assert.Contains(t, p.eval(`post('/w/next')`), "error", "the gate still decides after a large body")
 	assert.Empty(t, s.written())
-	large, ok := find(events(t, controls), "/w/large")
+	large, ok := find(tn.events(t), "/w/large")
 	require.True(t, ok)
 	assert.Equal(t, int64(20<<20), large.BodyBytes)
 	assert.LessOrEqual(t, len(large.Body), 3*writegate.DefaultBodyLimit)
 }
 
-func TestGateClosesTheBrowserItLoses(t *testing.T) {
+// A sent write answered with a stream reaches the page as the stream
+// begins, not when it ends.
+func letsAStreamedAnswerThrough(t *testing.T, g *sharedGate) {
+	s, p, tn := g.take(t)
+	p.goTo(s.URL + "/")
+	require.NoError(t, writegate.SetPerson(t.Context(), tn.controls, true))
+
+	read := `fetch('/w/stream', {method: 'POST', body: 'x'}).then(r => r.body.getReader().read()).then(c => new TextDecoder().decode(c.value))`
+	assert.Equal(t, "data: hi\n\n", p.eval(read))
+	var sent writegate.Event
+	require.Eventually(t, func() bool {
+		var ok bool
+		sent, ok = find(tn.events(t), "/w/stream")
+		return ok
+	}, 5*time.Second, 50*time.Millisecond)
+	assert.Equal(t, writegate.OutcomeSent, sent.Outcome)
+	assert.Equal(t, 200, sent.Status)
+	assert.Empty(t, sent.Response)
+}
+
+// A gate in mode record, started on a browser that already shows a page.
+// It covers that page, the cases take turns on it, and its end closes the
+// browser. Each of these needs a gate to start or end, so they share one
+// gate's life instead of starting a browser each.
+func TestGateRecords(t *testing.T) {
 	t.Parallel()
 
-	b := startBrowser(t)
-	_, stop, done := guard(t, b, writegate.Policy{}, nil)
+	profile := profileDir(t)
+	b := startBrowserOn(t, profile)
+	s := startSite(t)
+	p := openPage(t, b)
+	p.goTo(s.URL + "/")
+	policy := writegate.Policy{SignIn: []writegate.Rule{{Host: "127.0.0.1", Path: "/w/session"}}}
+	controls, stop, done := guardIn(t, b, writegate.ModeRecord, policy, nil)
+
+	// It checks the gate's first events, so it runs before the cases.
+	coversAPageLoadedBeforeIt(t, s, p, controls)
+	g := &sharedGate{owner: t, browser: b, controls: controls}
+	t.Run("SendsWhatTheOperationMay", func(t *testing.T) { recordSendsWhatTheOperationMay(t, g) })
+	t.Run("CountsAnotherSitesWriteAsNoise", func(t *testing.T) { countsAnotherSitesWriteAsNoise(t, g) })
+	closesTheBrowserItLoses(t, b, profile, stop, done)
+}
+
+// A page loaded before the gate started is paused at its own target, so
+// its writes are decided too. Once the page loads another document, which
+// the browser target sees as well, each write is still kept once.
+func coversAPageLoadedBeforeIt(t *testing.T, s *site, p *page, controls string) {
+	t.Helper()
+	assert.Contains(t, p.eval(`post('/w/loaded-before')`), "error")
+	assert.Equal(t, "ok 200", p.eval(`fetch('/w/read').then(r => 'ok ' + r.status)`))
+	assert.Empty(t, s.written())
+	list := events(t, controls)
+	require.Len(t, list, 1, "%+v", list)
+	assert.True(t, list[0].Consequential())
+
+	p.goTo(s.URL + "/?again")
+	assert.Equal(t, "ok 200", p.eval(`post('/w/session')`))
+	assert.Contains(t, p.eval(`post('/w/save')`), "error")
+	// A write is kept before the page learns its fate, so a second copy of
+	// either would be kept by now.
+	list = eventsAfter(t, controls, list[0].Seq)
+	require.Len(t, list, 2, "%+v", list)
+	assert.Equal(t, writegate.ClassSignIn, list[0].Class)
+	assert.Equal(t, 200, list[0].Status)
+	assert.True(t, list[1].Consequential())
+}
+
+// A gate that ends closes the browser it guards. The extension it loaded
+// was for that browser alone: a browser started later on the same profile
+// without a gate keeps its sockets.
+func closesTheBrowserItLoses(t *testing.T, b *browser, profile string, stop context.CancelFunc, done <-chan error) {
+	t.Helper()
+	require.Contains(t, extensionNames(t, b), "Dagu write gate")
 	stop()
 	select {
 	case err := <-done:
@@ -784,19 +900,11 @@ func TestGateClosesTheBrowserItLoses(t *testing.T) {
 		t.Fatal("the gate did not end")
 	}
 	assert.ErrorIs(t, browserhost.Probe(context.Background(), b.cdpURL), browserhost.ErrUnreachable)
-}
-
-// The extension is loaded for one browser; a browser started later on the
-// same profile without a gate keeps its sockets.
-func TestGateExtensionLeavesTheProfileAsItWas(t *testing.T) {
-	t.Parallel()
-
-	profile := profileDir(t)
-	b := startBrowserOn(t, profile)
-	_, _, _ = guard(t, b, writegate.Policy{}, nil)
-	require.Contains(t, extensionNames(t, b), "Dagu write gate")
-	require.NoError(t, browserhost.CloseBrowser(t.Context(), b.cdpURL))
-	_, _ = b.cmd.Process.Wait()
+	select {
+	case <-b.ended:
+	case <-time.After(browserExitLimit):
+		t.Fatal("the browser did not exit")
+	}
 
 	again := startBrowserOn(t, profile)
 	assert.NotContains(t, extensionNames(t, again), "Dagu write gate")
@@ -819,31 +927,27 @@ func extensionNames(t *testing.T, b *browser) []string {
 
 // In record mode the gate sends only the writes the operation running may
 // send, while it runs, and keeps each with its answer.
-func TestGateRecordSendsWhatTheOperationMay(t *testing.T) {
-	t.Parallel()
-
-	s := startSite(t)
-	b := startBrowser(t)
-	controls, _, _ := guardIn(t, b, writegate.ModeRecord, writegate.Policy{}, nil)
-	p := openPage(t, b)
+func recordSendsWhatTheOperationMay(t *testing.T, g *sharedGate) {
+	s, p, tn := g.take(t)
 	p.goTo(s.URL + "/")
 
 	assert.Contains(t, p.eval(`post('/w/save')`), "error", "no operation runs, so nothing is sent")
-	blocked, ok := find(events(t, controls), "/w/save")
+	blocked, ok := find(tn.events(t), "/w/save")
 	require.True(t, ok)
-	require.NoError(t, writegate.Begin(t.Context(), controls, []string{blocked.Signature}, time.Minute))
+	require.NoError(t, writegate.Begin(t.Context(), tn.controls, []string{blocked.Signature}, time.Minute))
 	assert.Equal(t, "ok 200", p.eval(`post('/w/save')`))
 	assert.Contains(t, p.eval(`post('/w/other')`), "error", "a write the operation may not send is blocked")
-	require.NoError(t, writegate.End(t.Context(), controls))
+	require.NoError(t, writegate.End(t.Context(), tn.controls))
 	assert.Contains(t, p.eval(`post('/w/save')`), "error", "the operation ended")
-	require.NoError(t, writegate.Begin(t.Context(), controls, []string{blocked.Signature}, time.Second))
-	time.Sleep(1500 * time.Millisecond)
+	require.NoError(t, writegate.Begin(t.Context(), tn.controls, []string{blocked.Signature}, time.Second))
+	// The lease began before Begin returned, so it has ended a second later.
+	time.Sleep(time.Second)
 	assert.Contains(t, p.eval(`post('/w/save')`), "error", "the lease ended")
 
 	assert.Equal(t, map[string]int{"/w/save": 1}, s.written())
 	var outcomes []string
 	var sent writegate.Event
-	for _, e := range events(t, controls) {
+	for _, e := range tn.events(t) {
 		outcomes = append(outcomes, strings.TrimPrefix(e.URL, s.URL)+" "+e.Class+" "+e.Outcome)
 		if e.Outcome == writegate.OutcomeSent {
 			sent = e
@@ -860,13 +964,8 @@ func TestGateRecordSendsWhatTheOperationMay(t *testing.T) {
 // script does, is blocked without counting as the work's. A write to the
 // page's own site, a page load that writes, and a write the operation may
 // send are decided as on any site.
-func TestGateCountsAnotherSitesWriteAsNoise(t *testing.T) {
-	t.Parallel()
-
-	s := startSite(t)
-	b := startBrowser(t)
-	controls, _, _ := guardIn(t, b, writegate.ModeRecord, writegate.Policy{}, nil)
-	p := openPage(t, b)
+func countsAnotherSitesWriteAsNoise(t *testing.T, g *sharedGate) {
+	s, p, tn := g.take(t)
 	p.goTo(s.URL + "/")
 	// The site answers on localhost too, which is another site than
 	// 127.0.0.1.
@@ -876,7 +975,7 @@ func TestGateCountsAnotherSitesWriteAsNoise(t *testing.T) {
 	assert.Contains(t, p.eval(`post('/w/save')`), "error")
 	p.load(`const f = document.createElement('form'); f.method = 'post'; f.action = ` + quote(other+"/w/form") + `; document.body.appendChild(f); f.submit()`)
 
-	list := events(t, controls)
+	list := tn.events(t)
 	beacon, ok := find(list, "/w/beacon")
 	require.True(t, ok, "%+v", list)
 	assert.Equal(t, writegate.ClassNoise, beacon.Class)
@@ -889,56 +988,7 @@ func TestGateCountsAnotherSitesWriteAsNoise(t *testing.T) {
 	assert.True(t, form.Consequential(), "a page load that writes")
 	assert.Empty(t, s.written())
 
-	require.NoError(t, writegate.Begin(t.Context(), controls, []string{beacon.Signature}, time.Minute))
+	require.NoError(t, writegate.Begin(t.Context(), tn.controls, []string{beacon.Signature}, time.Minute))
 	assert.Equal(t, "ok 0", p.eval(`post(`+quote(other+"/w/beacon")+`, {mode: 'no-cors'})`))
 	assert.Equal(t, map[string]int{"/w/beacon": 1}, s.written())
-}
-
-// A sent write answered with a stream reaches the page as the stream
-// begins, not when it ends.
-func TestGateLetsAStreamedAnswerThrough(t *testing.T) {
-	t.Parallel()
-
-	s := startSite(t)
-	b := startBrowser(t)
-	controls, _, _ := guard(t, b, writegate.Policy{}, nil)
-	p := openPage(t, b)
-	p.goTo(s.URL + "/")
-	require.NoError(t, writegate.SetPerson(t.Context(), controls, true))
-
-	read := `fetch('/w/stream', {method: 'POST', body: 'x'}).then(r => r.body.getReader().read()).then(c => new TextDecoder().decode(c.value))`
-	assert.Equal(t, "data: hi\n\n", p.eval(read))
-	var sent writegate.Event
-	require.Eventually(t, func() bool {
-		var ok bool
-		sent, ok = find(events(t, controls), "/w/stream")
-		return ok
-	}, 5*time.Second, 50*time.Millisecond)
-	assert.Equal(t, writegate.OutcomeSent, sent.Outcome)
-	assert.Equal(t, 200, sent.Status)
-	assert.Empty(t, sent.Response)
-}
-
-// A page armed on its own target, and then on the browser target once it
-// loads another document, has each write kept once.
-func TestGateKeepsEachWriteOnce(t *testing.T) {
-	t.Parallel()
-
-	s := startSite(t)
-	b := startBrowser(t)
-	p := openPage(t, b)
-	p.goTo(s.URL + "/")
-	policy := writegate.Policy{SignIn: []writegate.Rule{{Host: "127.0.0.1", Path: "/w/session"}}}
-	controls, _, _ := guard(t, b, policy, nil)
-	p.goTo(s.URL + "/?again")
-
-	assert.Equal(t, "ok 200", p.eval(`post('/w/session')`))
-	assert.Contains(t, p.eval(`post('/w/save')`), "error")
-	require.Eventually(t, func() bool { return len(events(t, controls)) >= 2 }, 5*time.Second, 50*time.Millisecond)
-	time.Sleep(300 * time.Millisecond)
-	list := events(t, controls)
-	require.Len(t, list, 2, "%+v", list)
-	assert.Equal(t, writegate.ClassSignIn, list[0].Class)
-	assert.Equal(t, 200, list[0].Status)
-	assert.True(t, list[1].Consequential())
 }
