@@ -75,7 +75,7 @@ func (e *writeExecutor) keepArtifact(saved string) (string, error) {
 		return "", nil
 	}
 	dir := e.artifacts.Dir()
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	if err := os.MkdirAll(dir, 0o755); err != nil { //nolint:gosec // a directory for the step's output keeps the usual mode
 		return "", fmt.Errorf("create artifact directory: %w", err)
 	}
 	name := filepath.Base(saved)
@@ -141,11 +141,14 @@ func (e *writeExecutor) Run(ctx context.Context) error {
 	return nil
 }
 
-// outcome is what one writer operation produced.
+// outcome is what one operation produced.
 type outcome struct {
 	outputs  map[string]any
 	line     string
 	warnings []string
+	// problems are the lines a validation lists on stderr, also when it
+	// then fails the step.
+	problems []string
 	// saved is the file to keep as an artifact; empty when nothing was
 	// written, as in a dry run or a skipped sheet operation.
 	saved string

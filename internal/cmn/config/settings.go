@@ -147,6 +147,8 @@ func (l *ConfigLoader) settingSource(key string) string {
 	switch source.Kind {
 	case SourceKindDefault, SourceKindFile:
 		return string(source.Kind)
+	case SourceKindEnv, SourceKindFlag:
+		fallthrough
 	default:
 		return string(source.Kind) + ":" + source.Name
 	}

@@ -540,7 +540,7 @@ func validateWriterConfig(operation string, cfg *config) error {
 		}
 		if cfg.provided("output") || cfg.provided("format") {
 			format, err := workbook.ParseConvertFormat(cfg.Format, cfg.Output)
-			if err != nil && !(cfg.Format == "" && cfg.deferred["output"]) {
+			if err != nil && (cfg.Format != "" || !cfg.deferred["output"]) {
 				return fmt.Errorf("%w: %v", errConfig, err)
 			}
 			cfg.convertFormat = format

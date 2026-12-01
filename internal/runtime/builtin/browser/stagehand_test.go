@@ -4,7 +4,6 @@
 package browser
 
 import (
-	"bufio"
 	"cmp"
 	"context"
 	"encoding/json"
@@ -423,30 +422,6 @@ func startSleeper(t *testing.T) *exec.Cmd {
 		_ = cmd.Wait()
 	})
 	return cmd
-}
-
-// startSleeperTree starts a process that stands in for a browser and a child
-// of it that stands in for a helper, and returns the child's process ID.
-func startSleeperTree(t *testing.T) (*exec.Cmd, int) {
-	t.Helper()
-	cmd := exec.Command(os.Args[0], "-test.run=^TestSleeperHelper$")
-	cmd.Env = append(os.Environ(), sleeperHelperEnv+"=tree")
-	stdout, err := cmd.StdoutPipe()
-	require.NoError(t, err)
-	require.NoError(t, cmd.Start())
-	t.Cleanup(func() {
-		_ = cmd.Process.Kill()
-		_ = cmd.Wait()
-	})
-	var helperPID int
-	_, err = fmt.Fscanf(bufio.NewReader(stdout), "SLEEPER %d\n", &helperPID)
-	require.NoError(t, err)
-	t.Cleanup(func() {
-		if helper, err := os.FindProcess(helperPID); err == nil {
-			_ = helper.Kill()
-		}
-	})
-	return cmd, helperPID
 }
 
 func TestStagehandExtractWithRuntimeSchema(t *testing.T) {

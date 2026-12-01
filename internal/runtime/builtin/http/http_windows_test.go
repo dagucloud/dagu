@@ -58,7 +58,7 @@ func TestHTTPExecutor_WindowsSpecific(t *testing.T) {
 	})
 
 	t.Run("POSTRequestWithJSONBodyOnWindows", func(t *testing.T) {
-		var receivedBody map[string]interface{}
+		var receivedBody map[string]any
 		server := httptest.NewServer(nethttp.HandlerFunc(func(w nethttp.ResponseWriter, r *nethttp.Request) {
 			assert.Equal(t, "POST", r.Method)
 			assert.Equal(t, "application/json", r.Header.Get("Content-Type"))
@@ -67,7 +67,7 @@ func TestHTTPExecutor_WindowsSpecific(t *testing.T) {
 			require.NoError(t, err)
 
 			w.WriteHeader(nethttp.StatusCreated)
-			response := map[string]interface{}{
+			response := map[string]any{
 				"received": receivedBody,
 				"status":   "created",
 			}
@@ -75,7 +75,7 @@ func TestHTTPExecutor_WindowsSpecific(t *testing.T) {
 		}))
 		defer server.Close()
 
-		requestBody := map[string]interface{}{
+		requestBody := map[string]any{
 			"name":    "test",
 			"value":   123,
 			"windows": true,
@@ -221,9 +221,9 @@ func TestHTTPExecutor_WindowsSpecific(t *testing.T) {
 
 		for _, tc := range testCases {
 			t.Run(fmt.Sprintf("Status_%d", tc.statusCode), func(t *testing.T) {
-				server := httptest.NewServer(nethttp.HandlerFunc(func(w nethttp.ResponseWriter, r *nethttp.Request) {
+				server := httptest.NewServer(nethttp.HandlerFunc(func(w nethttp.ResponseWriter, _ *nethttp.Request) {
 					w.WriteHeader(tc.statusCode)
-					_, _ = w.Write([]byte(fmt.Sprintf("Status: %d", tc.statusCode)))
+					_, _ = fmt.Fprintf(w, "Status: %d", tc.statusCode)
 				}))
 				defer server.Close()
 
@@ -264,7 +264,7 @@ func TestHTTPExecutor_WindowsSpecific(t *testing.T) {
 	})
 
 	t.Run("HTTPSWithSelfSignedCertificateOnWindows", func(t *testing.T) {
-		server := httptest.NewTLSServer(nethttp.HandlerFunc(func(w nethttp.ResponseWriter, r *nethttp.Request) {
+		server := httptest.NewTLSServer(nethttp.HandlerFunc(func(w nethttp.ResponseWriter, _ *nethttp.Request) {
 			w.WriteHeader(nethttp.StatusOK)
 			_, _ = w.Write([]byte("HTTPS on Windows works"))
 		}))
@@ -350,7 +350,7 @@ func TestHTTPExecutor_WindowsSpecific(t *testing.T) {
 func TestHTTPExecutor_WindowsPerformance(t *testing.T) {
 	require.Equal(t, "windows", runtime.GOOS, "This test should only run on Windows")
 
-	server := httptest.NewServer(nethttp.HandlerFunc(func(w nethttp.ResponseWriter, r *nethttp.Request) {
+	server := httptest.NewServer(nethttp.HandlerFunc(func(w nethttp.ResponseWriter, _ *nethttp.Request) {
 		w.WriteHeader(nethttp.StatusOK)
 		_, _ = w.Write([]byte("Performance test response"))
 	}))

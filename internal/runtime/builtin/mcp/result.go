@@ -319,7 +319,7 @@ func (r redactor) redactJSON(out *bytes.Buffer, data []byte) error {
 		}
 		switch t := tok.(type) {
 		case json.Delim:
-			out.WriteByte(byte(t))
+			out.WriteString(t.String())
 			if t == '{' || t == '[' {
 				stack = append(stack, frame{object: t == '{'})
 			} else {

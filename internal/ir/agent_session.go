@@ -340,6 +340,8 @@ func resumedByRunRetry(node *Node) bool {
 	switch node.Status {
 	case NodeFailed, NodeRetrying, NodeRunning, NodeAborted, NodeRejected, NodeNotStarted, NodeWaiting:
 		return true
+	case NodeSucceeded, NodeSkipped, NodePartiallySucceeded:
+		fallthrough
 	default:
 		return false
 	}

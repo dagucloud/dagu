@@ -2875,6 +2875,7 @@ func TestLoadServerRemoteNodesCopiesEveryField(t *testing.T) {
 	var def RemoteNodeDef
 	defValue := reflect.ValueOf(&def).Elem()
 	for i := range defValue.NumField() {
+		//nolint:exhaustive // The default fails the test for any kind it cannot fill.
 		switch field := defValue.Field(i); field.Kind() {
 		case reflect.String:
 			field.SetString("value-" + defValue.Type().Field(i).Name)

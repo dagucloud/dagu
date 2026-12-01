@@ -16,12 +16,12 @@ func TestArchiveRejectsUnknownWithKey(t *testing.T) {
 	t.Parallel()
 
 	err := registry.ValidateExecutorConfig("archive", map[string]any{
-		"source": "a.txt", "destinaton": "out.zip",
+		"source": "a.txt", "destinaton": "out.zip", //nolint:misspell // the typo is the input under test
 	})
 	if err == nil {
 		t.Fatal("unknown with key must be rejected")
 	}
-	if !strings.Contains(err.Error(), `did you mean "destination" instead of "destinaton"?`) {
+	if !strings.Contains(err.Error(), `did you mean "destination" instead of "destinaton"?`) { //nolint:misspell // the hint quotes the typo back
 		t.Fatalf("expected closest-key hint, got %q", err)
 	}
 

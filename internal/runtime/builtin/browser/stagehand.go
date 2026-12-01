@@ -1913,7 +1913,7 @@ func onFreePort[T any](launch func(port int) (T, error)) (T, error) {
 			return zero, err
 		}
 		result, err := launch(port)
-		if err == nil || attempt == portAttempts || !(errors.Is(err, errPortTaken) || netutil.IsAddrInUse(err)) {
+		if err == nil || attempt == portAttempts || (!errors.Is(err, errPortTaken) && !netutil.IsAddrInUse(err)) {
 			return result, err
 		}
 	}

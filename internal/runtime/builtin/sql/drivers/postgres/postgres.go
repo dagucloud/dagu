@@ -31,7 +31,7 @@ func (d *PostgresDriver) Name() string {
 }
 
 // Connect establishes a connection to PostgreSQL.
-func (d *PostgresDriver) Connect(ctx context.Context, cfg *sqlexec.Config) (*sql.DB, func() error, error) {
+func (d *PostgresDriver) Connect(_ context.Context, cfg *sqlexec.Config) (*sql.DB, func() error, error) {
 	db, err := sql.Open("pgx", cfg.DSN)
 	if err != nil {
 		return nil, nil, fmt.Errorf("failed to open postgres connection: %w", err)
@@ -49,8 +49,8 @@ func (d *PostgresDriver) SupportsAdvisoryLock() bool {
 func (d *PostgresDriver) AcquireAdvisoryLock(ctx context.Context, db *sql.DB, lockName string) (func() error, error) {
 	// Convert lock name to a 64-bit integer using FNV hash
 	h := fnv.New64a()
-	h.Write([]byte(lockName))
-	lockID := int64(h.Sum64())
+	_, _ = h.Write([]byte(lockName))
+	lockID := int64(h.Sum64()) //nolint:gosec // the lock key keeps all 64 hash bits, so wrapping negative is intended
 
 	// Acquire the advisory lock (blocks until acquired)
 	_, err := db.ExecContext(ctx, "SELECT pg_advisory_lock($1)", lockID)
@@ -114,7 +114,7 @@ func (d *PostgresDriver) BuildInsertQuery(table string, columns []string, rowCou
 			if j > 0 {
 				sb.WriteString(", ")
 			}
-			sb.WriteString(fmt.Sprintf("$%d", paramIdx))
+			fmt.Fprintf(&sb, "$%d", paramIdx)
 			paramIdx++
 		}
 		sb.WriteString(")")
@@ -149,7 +149,7 @@ func (d *PostgresDriver) BuildInsertQuery(table string, columns []string, rowCou
 					sb.WriteString(", ")
 				}
 				quotedCol := d.QuoteIdentifier(col)
-				sb.WriteString(fmt.Sprintf("%s = EXCLUDED.%s", quotedCol, quotedCol))
+				fmt.Fprintf(&sb, "%s = EXCLUDED.%s", quotedCol, quotedCol)
 			}
 		} else {
 			// No conflict target provided, fall back to DO NOTHING

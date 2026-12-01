@@ -84,6 +84,8 @@ func (a *API) RespondDAGRunStepAgentInteraction(ctx context.Context, request api
 			return &api.RespondDAGRunStepAgentInteraction404JSONResponse{Code: api.ErrorCodeNotFound, Message: err.Error()}, nil
 		case agentSessionActionConflict:
 			return &api.RespondDAGRunStepAgentInteraction409JSONResponse{Code: api.ErrorCodeConflict, Message: err.Error()}, nil
+		case agentSessionActionBadRequest:
+			fallthrough
 		default:
 			return &api.RespondDAGRunStepAgentInteraction400JSONResponse{Code: api.ErrorCodeBadRequest, Message: err.Error()}, nil
 		}
@@ -105,6 +107,8 @@ func (a *API) RespondSubDAGRunStepAgentInteraction(ctx context.Context, request 
 			return &api.RespondSubDAGRunStepAgentInteraction404JSONResponse{Code: api.ErrorCodeNotFound, Message: err.Error()}, nil
 		case agentSessionActionConflict:
 			return &api.RespondSubDAGRunStepAgentInteraction409JSONResponse{Code: api.ErrorCodeConflict, Message: err.Error()}, nil
+		case agentSessionActionBadRequest:
+			fallthrough
 		default:
 			return &api.RespondSubDAGRunStepAgentInteraction400JSONResponse{Code: api.ErrorCodeBadRequest, Message: err.Error()}, nil
 		}
@@ -126,6 +130,8 @@ func (a *API) RestartDAGRunStepAgentSession(ctx context.Context, request api.Res
 			return &api.RestartDAGRunStepAgentSession404JSONResponse{Code: api.ErrorCodeNotFound, Message: err.Error()}, nil
 		case agentSessionActionConflict:
 			return &api.RestartDAGRunStepAgentSession409JSONResponse{Code: api.ErrorCodeConflict, Message: err.Error()}, nil
+		case agentSessionActionBadRequest:
+			fallthrough
 		default:
 			return &api.RestartDAGRunStepAgentSession400JSONResponse{Code: api.ErrorCodeBadRequest, Message: err.Error()}, nil
 		}
@@ -147,6 +153,8 @@ func (a *API) RestartSubDAGRunStepAgentSession(ctx context.Context, request api.
 			return &api.RestartSubDAGRunStepAgentSession404JSONResponse{Code: api.ErrorCodeNotFound, Message: err.Error()}, nil
 		case agentSessionActionConflict:
 			return &api.RestartSubDAGRunStepAgentSession409JSONResponse{Code: api.ErrorCodeConflict, Message: err.Error()}, nil
+		case agentSessionActionBadRequest:
+			fallthrough
 		default:
 			return &api.RestartSubDAGRunStepAgentSession400JSONResponse{Code: api.ErrorCodeBadRequest, Message: err.Error()}, nil
 		}
@@ -154,7 +162,10 @@ func (a *API) RestartSubDAGRunStepAgentSession(ctx context.Context, request api.
 	return (*api.RestartSubDAGRunStepAgentSession200JSONResponse)(&response), nil
 }
 
-func (a *API) loadAgentStatus(ctx context.Context, root ir.DAGRunRef, subDAGRunID string) (ir.DAGRunRef, *ir.DAGRunStatus, dagrun.Attempt, error) {
+// loadAgentStatus returns the run that an agent session action writes, the
+// root run or the sub DAG-run, and its status once the run is ready for a
+// manual step mutation.
+func (a *API) loadAgentStatus(ctx context.Context, root ir.DAGRunRef, subDAGRunID string) (ir.DAGRunRef, *ir.DAGRunStatus, error) {
 	var (
 		mutationRef ir.DAGRunRef
 		status      *ir.DAGRunStatus
@@ -174,16 +185,20 @@ func (a *API) loadAgentStatus(ctx context.Context, root ir.DAGRunRef, subDAGRunI
 		}
 	}
 	if err != nil {
-		return ir.DAGRunRef{}, nil, nil, &agentSessionActionError{notFound: true, message: "DAG-run not found"}
+		return ir.DAGRunRef{}, nil, &agentSessionActionError{notFound: true, message: "DAG-run not found"}
 	}
 	workspaceName, err := workspaceNameForAttempt(ctx, attempt)
 	if err != nil {
-		return ir.DAGRunRef{}, nil, nil, err
+		return ir.DAGRunRef{}, nil, err
 	}
 	if err := a.requireExecuteForWorkspace(ctx, workspaceName); err != nil {
-		return ir.DAGRunRef{}, nil, nil, err
+		return ir.DAGRunRef{}, nil, err
 	}
-	return mutationRef, status, attempt, nil
+	status, err = a.waitForManualStepMutationReady(ctx, attempt, status)
+	if err != nil {
+		return ir.DAGRunRef{}, nil, err
+	}
+	return mutationRef, status, nil
 }
 
 // requireAgentRunStopped rejects agent actions on a run that is still
@@ -371,11 +386,7 @@ func isAgentOwnerDispatchUnavailable(err error) bool {
 }
 
 func (a *API) respondAgentInteraction(ctx context.Context, root ir.DAGRunRef, subDAGRunID, stepName, interactionID string, body *api.AgentInteractionResponseRequest) (api.AgentInteractionResponse, error) {
-	mutationRef, status, attempt, err := a.loadAgentStatus(ctx, root, subDAGRunID)
-	if err != nil {
-		return api.AgentInteractionResponse{}, err
-	}
-	status, err = a.waitForManualStepMutationReady(ctx, attempt, status)
+	mutationRef, status, err := a.loadAgentStatus(ctx, root, subDAGRunID)
 	if err != nil {
 		return api.AgentInteractionResponse{}, err
 	}
@@ -434,11 +445,7 @@ func (a *API) respondAgentInteraction(ctx context.Context, root ir.DAGRunRef, su
 }
 
 func (a *API) restartAgentSession(ctx context.Context, root ir.DAGRunRef, subDAGRunID, stepName string) (api.AgentSessionRestartResponse, error) {
-	mutationRef, status, attempt, err := a.loadAgentStatus(ctx, root, subDAGRunID)
-	if err != nil {
-		return api.AgentSessionRestartResponse{}, err
-	}
-	status, err = a.waitForManualStepMutationReady(ctx, attempt, status)
+	mutationRef, status, err := a.loadAgentStatus(ctx, root, subDAGRunID)
 	if err != nil {
 		return api.AgentSessionRestartResponse{}, err
 	}

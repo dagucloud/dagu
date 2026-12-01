@@ -158,7 +158,7 @@ func (c *openCodeClient) json(ctx context.Context, method, path string, body, ta
 	if err != nil {
 		return err
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return c.apiError(resp, method, path)
 	}
@@ -243,10 +243,6 @@ func (c *openCodeClient) forkSession(ctx context.Context, sessionID string) (ope
 	var session openCodeSession
 	err := c.json(ctx, http.MethodPost, "/session/"+url.PathEscape(sessionID)+"/fork", map[string]any{}, &session)
 	return session, err
-}
-
-func (c *openCodeClient) deleteSession(ctx context.Context, sessionID string) error {
-	return c.json(ctx, http.MethodDelete, "/session/"+url.PathEscape(sessionID), nil, nil)
 }
 
 func (c *openCodeClient) validateManagedConfig(ctx context.Context) error {
@@ -371,6 +367,8 @@ func (c *openCodeClient) family(ctx context.Context, rootID string, withJobs boo
 			family.descendants = append(family.descendants, id)
 		case memberUnknown:
 			family.unknown = append(family.unknown, id)
+		case memberNo:
+			// A session outside the family is not Dagu's to wait on.
 		}
 	}
 	if withJobs && family.idle() {
@@ -406,7 +404,7 @@ func (c *openCodeClient) runningJobs(ctx context.Context, sessionID string) ([]o
 		}
 		return unknown, nil
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	switch {
 	case resp.StatusCode == http.StatusNotFound || resp.StatusCode == http.StatusBadRequest:
 		return nil, nil
@@ -699,46 +697,60 @@ func abortManagedOpenCode(ctx context.Context, host opencodehost.Config, session
 	return client.abort(ctx, sessionID)
 }
 
-func (c *openCodeClient) subscribe(ctx context.Context) (<-chan openCodeEvent, <-chan error, func(), error) {
+// openCodeEventStream is a subscription to the OpenCode event stream.
+type openCodeEventStream struct {
+	// events carries decoded events and is closed when the stream ends.
+	events <-chan openCodeEvent
+	// errs carries the read error that ended the stream, if any.
+	errs <-chan error
+	// cancel ends the subscription.
+	cancel context.CancelFunc
+}
+
+func (c *openCodeClient) subscribe(ctx context.Context) (openCodeEventStream, error) {
 	streamCtx, cancel := context.WithCancel(ctx)
 	streamClient := &http.Client{Transport: c.http.Transport}
 	resp, err := c.requestWithClient(streamCtx, streamClient, http.MethodGet, "/event", nil)
 	if err != nil {
 		cancel()
-		return nil, nil, nil, err
+		return openCodeEventStream{}, err
 	}
 	if resp.StatusCode != http.StatusOK {
-		defer resp.Body.Close()
+		_ = resp.Body.Close()
 		cancel()
-		return nil, nil, nil, fmt.Errorf("OpenCode event stream returned %s", resp.Status)
+		return openCodeEventStream{}, fmt.Errorf("OpenCode event stream returned %s", resp.Status)
 	}
 	events := make(chan openCodeEvent)
 	errs := make(chan error, 1)
-	go func() {
-		defer close(events)
-		defer close(errs)
-		defer resp.Body.Close()
-		scanner := bufio.NewScanner(resp.Body)
-		scanner.Buffer(make([]byte, 64*1024), 4*1024*1024)
-		for scanner.Scan() {
-			line := scanner.Text()
-			data, ok := strings.CutPrefix(line, "data:")
-			if !ok {
-				continue
-			}
-			var event openCodeEvent
-			if json.Unmarshal([]byte(strings.TrimSpace(data)), &event) != nil {
-				continue
-			}
-			select {
-			case events <- event:
-			case <-streamCtx.Done():
-				return
-			}
+	go readOpenCodeEvents(streamCtx, resp, events, errs)
+	return openCodeEventStream{events: events, errs: errs, cancel: cancel}, nil
+}
+
+// readOpenCodeEvents decodes the event stream in resp until it ends or ctx is
+// done, then closes the response and both channels.
+func readOpenCodeEvents(ctx context.Context, resp *http.Response, events chan<- openCodeEvent, errs chan<- error) {
+	defer close(events)
+	defer close(errs)
+	defer func() { _ = resp.Body.Close() }()
+	scanner := bufio.NewScanner(resp.Body)
+	scanner.Buffer(make([]byte, 64*1024), 4*1024*1024)
+	for scanner.Scan() {
+		line := scanner.Text()
+		data, ok := strings.CutPrefix(line, "data:")
+		if !ok {
+			continue
 		}
-		if err := scanner.Err(); err != nil {
-			errs <- err
+		var event openCodeEvent
+		if json.Unmarshal([]byte(strings.TrimSpace(data)), &event) != nil {
+			continue
 		}
-	}()
-	return events, errs, cancel, nil
+		select {
+		case events <- event:
+		case <-ctx.Done():
+			return
+		}
+	}
+	if err := scanner.Err(); err != nil {
+		errs <- err
+	}
 }

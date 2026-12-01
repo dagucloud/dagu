@@ -28,17 +28,18 @@ linters:
       - path: \.pb\.go
         linters:
           - gosec
+    # Each path is a regular expression matched anywhere in a file's path,
+    # so they are anchored: "ui" alone also matched internal/runtime/builtin.
     paths:
-      - .github
-      - .vscode
-      - node_modules
-      - local
-      - config
-      - scripts
-      - ui
-      - docs
-      - gen
-      - filenotify
+      - ^\.github/
+      - ^\.vscode/
+      - (^|/)node_modules/
+      - ^\.local/
+      - ^config/
+      - ^scripts/
+      - ^ui/
+      - ^docs/
+      - ^internal/cmn/filenotify/
   settings:
     revive:
       severity: error

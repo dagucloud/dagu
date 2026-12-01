@@ -98,7 +98,7 @@ type scriptInput struct {
 	text *string
 }
 
-func newJS(ctx context.Context, step ir.Step) (executor.Executor, error) {
+func newJS(_ context.Context, step ir.Step) (executor.Executor, error) {
 	if strings.TrimSpace(step.Script) == "" {
 		return nil, errors.New("js: script is required")
 	}
@@ -354,9 +354,9 @@ func (e *js) settle(value goja.Value) (goja.Value, error) {
 		return e.settle(promise.Result())
 	case goja.PromiseStateRejected:
 		return nil, e.rejection(promise.Result())
-	default:
-		return nil, errors.New("js: script returned a promise that never settled; the sandbox has no event loop, so only promises that resolve synchronously are supported")
+	case goja.PromiseStatePending:
 	}
+	return nil, errors.New("js: script returned a promise that never settled; the sandbox has no event loop, so only promises that resolve synchronously are supported")
 }
 
 func (e *js) inputValue(vm *goja.Runtime, parse goja.Callable) (goja.Value, error) {

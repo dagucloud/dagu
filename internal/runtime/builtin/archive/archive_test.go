@@ -169,7 +169,7 @@ func TestRunCreateTarGzAndList(t *testing.T) {
 		if err != nil {
 			t.Fatalf("open %s: %v", path, err)
 		}
-		defer f.Close()
+		defer func() { _ = f.Close() }()
 		data, err := io.ReadAll(f)
 		if err != nil {
 			t.Fatalf("read %s: %v", path, err)
@@ -219,7 +219,11 @@ func makeZip(t *testing.T, path string, files map[string]string) {
 	if err != nil {
 		t.Fatalf("create zip: %v", err)
 	}
-	defer f.Close()
+	defer func() {
+		if err := f.Close(); err != nil {
+			t.Errorf("close zip: %v", err)
+		}
+	}()
 
 	zw := zip.NewWriter(f)
 	for name, contents := range files {

@@ -100,7 +100,7 @@ func (e *routedElements) reader() (desktop.Elements, error) {
 	if err != nil || !scoped {
 		return e.Elements, err
 	}
-	return e.Elements.InWindow(w), nil
+	return e.Elements.InWindow(w), nil //nolint:staticcheck // The wrapped reader, so an InWindow added to this type cannot recurse here.
 }
 
 func (e *routedElements) FrontWindow() (desktop.Element, error) {

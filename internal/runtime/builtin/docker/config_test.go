@@ -151,6 +151,6 @@ func TestApplyResourceLimits(t *testing.T) {
 	ApplyResourceLimits(cfg.Host, limits)
 
 	require.NotNil(t, cfg.Host)
-	require.Equal(t, int64(1_500_000_000), cfg.Host.Resources.NanoCPUs)
-	require.Equal(t, int64(512*1024*1024), cfg.Host.Resources.Memory)
+	require.Equal(t, int64(1_500_000_000), cfg.Host.NanoCPUs)
+	require.Equal(t, int64(512*1024*1024), cfg.Host.Memory)
 }

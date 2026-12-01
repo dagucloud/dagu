@@ -1215,7 +1215,7 @@ func (l *ConfigLoader) mergeTrustedProxyMappingsFile(filename string) error {
 		return nil
 	}
 
-	data, err := os.ReadFile(filename)
+	data, err := os.ReadFile(filename) //nolint:gosec // filename is a config file this loader already read
 	if err != nil {
 		return fmt.Errorf("failed to read proxy authentication mappings from %q: %w", filename, err)
 	}
