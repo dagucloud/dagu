@@ -101,6 +101,10 @@ steps:
 }
 
 func TestScheduleEditWhileSuspendedDoesNotSuppressNewSlot(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Parallel()
+	}
+
 	tmpDir := t.TempDir()
 	dagsDir := filepath.Join(tmpDir, "dags")
 	require.NoError(t, os.MkdirAll(dagsDir, 0o755))
@@ -171,10 +175,16 @@ func TestScheduleEditWhileSuspendedDoesNotSuppressNewSlot(t *testing.T) {
 		return nil
 	})
 
-	clockBase := time.Date(2026, 4, 27, 10, 4, 30, 0, time.UTC)
-	clockStart := time.Now()
+	// The scheduler clock holds a second before the new slot while the test
+	// edits the schedule and resumes the DAG, and runs from the slot once
+	// released. A held clock makes the scheduler check again every second.
+	var releasedAt atomic.Int64 // Unix nanoseconds; zero while the clock holds
 	sc.SetClock(func() time.Time {
-		return clockBase.Add(time.Since(clockStart))
+		released := releasedAt.Load()
+		if released == 0 {
+			return newSlot.Add(-time.Second)
+		}
+		return newSlot.Add(time.Since(time.Unix(0, released)))
 	})
 
 	ctx, cancel := context.WithCancel(th.Context)
@@ -189,6 +199,7 @@ func TestScheduleEditWhileSuspendedDoesNotSuppressNewSlot(t *testing.T) {
 	probe.RequireLoadedSchedule(dagName, "5 10 * * *", 5*time.Second)
 
 	require.NoError(t, th.DAGRepository.SetSuspended(th.Context, dag.FileName(), false))
+	releasedAt.Store(time.Now().UnixNano())
 
 	probe.RequireEventually("expected edited schedule to dispatch", 35*time.Second, func() bool {
 		return dispatchCount.Load() > 0
@@ -203,10 +214,12 @@ func TestScheduleEditWhileSuspendedDoesNotSuppressNewSlot(t *testing.T) {
 }
 
 // observedPauseStore records the scheduler clock at each pause check, so a test
-// can prove the planner evaluated a DAG at a given scheduled slot.
+// can prove the planner evaluated a DAG at a given scheduled slot. When set,
+// onCheck receives the clock of each check.
 type observedPauseStore struct {
 	schedulerstate.PauseStore
-	now func() time.Time
+	now     func() time.Time
+	onCheck func(time.Time)
 
 	mu        sync.Mutex
 	lastCheck time.Time
@@ -224,9 +237,13 @@ func (s *observedPauseStore) Get(ctx context.Context) (schedulerstate.Pause, err
 }
 
 func (s *observedPauseStore) observe() {
+	now := s.now()
 	s.mu.Lock()
-	s.lastCheck = s.now()
+	s.lastCheck = now
 	s.mu.Unlock()
+	if s.onCheck != nil {
+		s.onCheck(now)
+	}
 }
 
 func (s *observedPauseStore) checkedAtOrAfter(t time.Time) bool {
@@ -238,6 +255,10 @@ func (s *observedPauseStore) checkedAtOrAfter(t time.Time) bool {
 // A pause is written by the API process and must be observed by the running
 // scheduler without a restart, and reversed the same way.
 func TestSchedulerPauseSuppressesDispatchUntilResumed(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Parallel()
+	}
+
 	tmpDir := t.TempDir()
 	dagsDir := filepath.Join(tmpDir, "dags")
 	require.NoError(t, os.MkdirAll(dagsDir, 0o755))
@@ -253,13 +274,28 @@ func TestSchedulerPauseSuppressesDispatchUntilResumed(t *testing.T) {
 	th := test.SetupScheduler(t, test.WithDAGsDir(dagsDir))
 	require.NoError(t, th.PauseStore.Set(th.Context, true, "admin", "maintenance"))
 
-	// Start shortly before a slot so the paused slot and the slot after the
-	// resume both fit inside the test budget.
-	clockBase := time.Date(2026, 4, 27, 10, 0, 50, 0, time.UTC)
-	clockStart := time.Now()
-	schedulerNow := func() time.Time { return clockBase.Add(time.Since(clockStart)) }
+	// The scheduler clock holds a second before the paused slot until the DAG
+	// is registered, and runs from the slot once released. Nothing is due
+	// between the paused slot and the next one, so once the pause is checked
+	// at the paused slot, the clock skips to a few seconds before the next
+	// slot. The skip comes within the paused tick, before that tick sets the
+	// timer for the next slot.
+	pausedSlot := time.Date(2026, 4, 27, 10, 1, 0, 0, time.UTC)
+	resumeAt := pausedSlot.Add(time.Minute - 3*time.Second)
+	var releasedAt, skipped atomic.Int64 // releasedAt is in Unix nanoseconds; zero while held
+	schedulerNow := func() time.Time {
+		released := releasedAt.Load()
+		if released == 0 {
+			return pausedSlot.Add(-time.Second)
+		}
+		return pausedSlot.Add(time.Since(time.Unix(0, released)) + time.Duration(skipped.Load()))
+	}
 
-	observed := &observedPauseStore{PauseStore: th.PauseStore, now: schedulerNow}
+	observed := &observedPauseStore{PauseStore: th.PauseStore, now: schedulerNow, onCheck: func(now time.Time) {
+		if gap := resumeAt.Add(-3 * time.Second).Sub(now); !now.Before(pausedSlot) && gap > 0 {
+			skipped.CompareAndSwap(0, int64(gap))
+		}
+	}}
 	th.PauseStore = observed
 
 	sc, err := th.NewSchedulerInstance(t)
@@ -280,18 +316,15 @@ func TestSchedulerPauseSuppressesDispatchUntilResumed(t *testing.T) {
 	h := intgharness.New(t, th.Helper)
 	probe := h.StartScheduler(ctx, sc, th.EntryReader)
 	probe.RequireRunningWithSchedule(dagName, "* * * * *", 30*time.Second)
+	releasedAt.Store(time.Now().UnixNano())
 
-	// Derive the slot from when registration actually finished, not from the
-	// clock base. On a slow runner registration can outlast the first slot, and
-	// a slot fixed in advance would then have passed before the DAG was
-	// schedulable at all, making the assertion below vacuous.
-	pausedSlot := schedulerNow().Truncate(time.Minute).Add(time.Minute)
-
-	// Wait for that slot to elapse, plus enough grace for the tick to run. This
-	// gate is independent of the pause mechanism on purpose: a pause that stops
-	// working then shows up as a dispatch rather than as a missing signal.
+	// Wait until the resume time, which leaves the paused tick three seconds
+	// to run after the skip. The gate does not depend on the pause mechanism:
+	// a pause that is never checked does not skip the clock, so the gate waits
+	// in real time and the paused slot shows up as a dispatch rather than as a
+	// missing signal.
 	probe.RequireEventually("expected a scheduled slot to elapse while paused", 90*time.Second, func() bool {
-		return schedulerNow().After(pausedSlot.Add(3 * time.Second))
+		return !schedulerNow().Before(resumeAt)
 	})
 	require.Zero(t, dispatchCount.Load(), "paused scheduler must not dispatch scheduled runs")
 	require.True(t, observed.checkedAtOrAfter(pausedSlot),

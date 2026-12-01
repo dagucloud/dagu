@@ -171,6 +171,8 @@ steps:
 }
 
 func TestWebhookHMACOnlyTriggerExecutesSignedRequest(t *testing.T) {
+	parallelUnlessWindows(t)
+
 	server := setupWebhookBuiltinAuthServer(t)
 	adminToken := getWebhookBuiltinAdminToken(t, server)
 

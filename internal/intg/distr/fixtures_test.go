@@ -4,6 +4,7 @@
 package distr_test
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -14,11 +15,13 @@ import (
 	goruntime "runtime"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/artifactpath"
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
+	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v2/internal/cmn/runenv"
 	"github.com/dagucloud/dagu/v2/internal/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/inventory"
@@ -55,6 +58,7 @@ type fixtureConfig struct {
 	staleLeaseThreshold     time.Duration
 	zombieDetectionInterval time.Duration
 	workerWaitTimeout       time.Duration
+	schedulerLog            bool
 }
 
 type procConfig struct {
@@ -63,6 +67,17 @@ type procConfig struct {
 }
 
 type fixtureOption func(*fixtureConfig)
+
+// parallelUnlessWindows marks t parallel except on Windows, where the test
+// runs alone: its heartbeat and lease thresholds stay short there, and
+// Windows starts step processes slowly.
+func parallelUnlessWindows(t *testing.T) {
+	t.Helper()
+
+	if goruntime.GOOS != "windows" {
+		t.Parallel()
+	}
+}
 
 func distrTestTimeout(timeout time.Duration) time.Duration {
 	switch {
@@ -153,6 +168,30 @@ func withWorkerWaitTimeout(timeout time.Duration) fixtureOption {
 	}
 }
 
+// withSchedulerLog keeps what the fixture's schedulers log, for a test that
+// waits for a decision a scheduler only logs.
+func withSchedulerLog() fixtureOption {
+	return func(c *fixtureConfig) { c.schedulerLog = true }
+}
+
+// logBuffer collects log output written from several goroutines.
+type logBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *logBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *logBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
+}
+
 type testFixture struct {
 	t                   *testing.T
 	coord               *test.Coordinator
@@ -167,6 +206,8 @@ type testFixture struct {
 	schedulerErrCh      chan error
 	schedulerErr        error
 	schedulerErrSet     bool
+	// schedulerLog holds what the schedulers log, with withSchedulerLog.
+	schedulerLog *logBuffer
 }
 
 func newTestFixture(t *testing.T, yaml string, opts ...fixtureOption) *testFixture {
@@ -227,6 +268,10 @@ func newTestFixture(t *testing.T, yaml string, opts ...fixtureOption) *testFixtu
 		h:                   intgharness.New(t, coord.Helper),
 		coordinatorClient:   coord.GetCoordinatorClient(t),
 		workerMaxActiveRuns: cfg.workerMaxActiveRuns,
+	}
+
+	if cfg.schedulerLog {
+		f.schedulerLog = &logBuffer{}
 	}
 
 	for i := range cfg.workerCount {
@@ -410,7 +455,15 @@ func (f *testFixture) startSchedulerWithOptions(
 	schedulerCtx, schedulerCancel := f.schedulerCtx, f.schedulerCancel
 	ownsSchedulerCtx := false
 	if schedulerCtx == nil || schedulerCancel == nil {
-		schedulerCtx, schedulerCancel = context.WithCancel(f.coord.Context)
+		parent := f.coord.Context
+		if f.schedulerLog != nil {
+			parent = logger.WithLogger(parent, logger.NewLogger(
+				logger.WithDebug(),
+				logger.WithFormat("text"),
+				logger.WithWriter(f.schedulerLog),
+			))
+		}
+		schedulerCtx, schedulerCancel = context.WithCancel(parent)
 		ownsSchedulerCtx = true
 	}
 	schedulerErrCh := make(chan error, 1)

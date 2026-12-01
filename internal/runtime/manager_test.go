@@ -34,9 +34,15 @@ import (
 
 // TestManager exercises DAG run manager status and control behavior.
 func TestManager(t *testing.T) {
+	t.Parallel()
+
 	th := test.Setup(t, test.WithBuiltExecutable())
+	// A socket address names the data directory resolved once it exists, so
+	// it exists before the parallel subtests compute addresses.
+	require.NoError(t, os.MkdirAll(th.Config.Paths.DataDir, 0o750))
 
 	t.Run("Valid", func(t *testing.T) {
+		t.Parallel()
 		dag := th.DAG(t, `steps:
   - name: "1"
     run: "exit 0"
@@ -67,6 +73,7 @@ func TestManager(t *testing.T) {
 		dag.AssertCurrentStatus(t, ir.NotStarted)
 	})
 	t.Run("GetLatestStatusUsesCanonicalSocketForQueuedSnapshot", func(t *testing.T) {
+		t.Parallel()
 		dag := th.DAG(t, `steps:
   - name: "1"
     run: "exit 0"
@@ -97,6 +104,7 @@ func TestManager(t *testing.T) {
 	// address that names no data directory, and stays reachable after an
 	// upgrade: its stored Running status leads the lookup there.
 	t.Run("GetCurrentStatusFallsBackToLegacyRootSocket", func(t *testing.T) {
+		t.Parallel()
 		dag := th.DAG(t, `steps:
   - name: "1"
     run: "exit 0"
@@ -123,6 +131,7 @@ func TestManager(t *testing.T) {
 	// directory. Without a run of its own, this install does not take that
 	// run for its own.
 	t.Run("LegacySocketOfAnotherInstallIsIgnored", func(t *testing.T) {
+		t.Parallel()
 		dag := th.DAG(t, `steps:
   - name: "1"
     run: "exit 0"
@@ -141,6 +150,7 @@ func TestManager(t *testing.T) {
 	// Two installs on one host run a DAG of the same name under the same run ID,
 	// as a service DAG does on its first run: neither reaches the other's run.
 	t.Run("GetCurrentStatusReachesOnlyItsInstallSocket", func(t *testing.T) {
+		t.Parallel()
 		dag := th.DAG(t, `steps:
   - name: "1"
     run: "exit 0"
@@ -165,6 +175,7 @@ func TestManager(t *testing.T) {
 		require.False(t, th.DAGRunMgr.IsRunning(ctx, dag.DAG, dagRunID))
 	})
 	t.Run("GetCurrentStatusReachesOnlyItsProjectSocket", func(t *testing.T) {
+		t.Parallel()
 		// Runs of DAGs of one name in two projects, which share a slot seed
 		// and so a run ID, listen on two addresses.
 		dag := th.DAG(t, `steps:
@@ -197,6 +208,7 @@ func TestManager(t *testing.T) {
 		require.Error(t, err, "another project's Manager does not reach the default project's run")
 	})
 	t.Run("GetCurrentStatusSkipsStaleCanonicalSocket", func(t *testing.T) {
+		t.Parallel()
 		dag := th.DAG(t, `steps:
   - name: "1"
     run: "exit 0"
@@ -220,6 +232,7 @@ func TestManager(t *testing.T) {
 		require.Equal(t, "legacy", current.Error)
 	})
 	t.Run("GetCurrentStatusPrefersCanonicalSocket", func(t *testing.T) {
+		t.Parallel()
 		dag := th.DAG(t, `steps:
   - name: "1"
     run: "exit 0"
@@ -247,6 +260,7 @@ func TestManager(t *testing.T) {
 		require.Equal(t, "canonical", current.Error)
 	})
 	t.Run("IsRunningDoesNotMaskCanonicalSocketFailureWithLegacyStatus", func(t *testing.T) {
+		t.Parallel()
 		dag := th.DAG(t, `steps:
   - name: "1"
     run: "exit 0"
@@ -290,6 +304,7 @@ func TestManager(t *testing.T) {
 		}
 	})
 	t.Run("StopViaSocketRequestsCancel", func(t *testing.T) {
+		t.Parallel()
 		dag := th.DAG(t, `steps:
   - name: "1"
     run: "exit 0"
@@ -330,6 +345,7 @@ func TestManager(t *testing.T) {
 		require.True(t, aborting)
 	})
 	t.Run("StopEndsWaitingRunAsAborted", func(t *testing.T) {
+		t.Parallel()
 		dag := th.DAG(t, `steps:
   - name: "1"
     run: "exit 0"
@@ -352,6 +368,7 @@ func TestManager(t *testing.T) {
 	// The process that recorded the checkpoint may still be exiting; its last
 	// status write must land before the stop, or it would replace the stop.
 	t.Run("StopWaitsForWaitingCheckpointProcessToExit", func(t *testing.T) {
+		t.Parallel()
 		dag := th.DAG(t, `steps:
   - name: "1"
     run: "exit 0"
@@ -394,6 +411,7 @@ func TestManager(t *testing.T) {
 		require.Equal(t, ir.Aborted, status.Status)
 	})
 	t.Run("StopFallsBackToLegacyRootSocket", func(t *testing.T) {
+		t.Parallel()
 		dag := th.DAG(t, `steps:
   - name: "1"
     run: "exit 0"
@@ -427,6 +445,7 @@ func TestManager(t *testing.T) {
 	// install can listen there: a stop goes to it only when this install's
 	// own address is missing.
 	t.Run("StopSkipsLegacySocketWhileOwnSocketExists", func(t *testing.T) {
+		t.Parallel()
 		dag := th.DAG(t, `steps:
   - name: "1"
     run: "exit 0"
@@ -467,6 +486,7 @@ func TestManager(t *testing.T) {
 		}
 	})
 	t.Run("StopFallsBackToLegacySocketWithoutOwnSocket", func(t *testing.T) {
+		t.Parallel()
 		dag := th.DAG(t, `steps:
   - name: "1"
     run: "exit 0"
@@ -490,6 +510,7 @@ func TestManager(t *testing.T) {
 		}
 	})
 	t.Run("UpdateStatus", func(t *testing.T) {
+		t.Parallel()
 		dag := th.DAG(t, `steps:
   - name: "1"
     run: "exit 0"
@@ -534,6 +555,7 @@ func TestManager(t *testing.T) {
 		require.Equal(t, newStatus, statusByDAGRunID.Nodes[0].Status)
 	})
 	t.Run("UpdateSubDAGRunStatus", func(t *testing.T) {
+		t.Parallel()
 		dag := th.DAG(t, `
 steps:
   - name: "1"
@@ -561,7 +583,7 @@ steps:
 			status = latest
 			t.Logf("latest status=%s errors=%v", latest.Status.String(), latest.Errors())
 			return latest.Status == ir.Succeeded
-		}, platformTestDuration(30*time.Second, 4*time.Minute), time.Second)
+		}, platformTestDuration(30*time.Second, 4*time.Minute), 100*time.Millisecond)
 
 		// Get the sub dag-run status.
 		dagRunID := status.DAGRunID
@@ -583,6 +605,7 @@ steps:
 		require.Equal(t, ir.NodeFailed.String(), subDAGRunStatus.Nodes[0].Status.String())
 	})
 	t.Run("FindSubDAGRunStatusRepairsStaleLocalChildRun", func(t *testing.T) {
+		t.Parallel()
 		rootDAG := th.DAG(t, `name: stale-local-root
 steps:
   - name: child
@@ -617,6 +640,7 @@ steps:
 		require.Equal(t, ir.NodeFailed, persisted.Nodes[0].Status)
 	})
 	t.Run("FindSubDAGRunStatusKeepsFreshLocalChildRunDuringStartupGrace", func(t *testing.T) {
+		t.Parallel()
 		rootDAG := th.DAG(t, `name: fresh-local-root
 steps:
   - name: child
@@ -656,6 +680,7 @@ steps:
 		require.Equal(t, ir.NodeRunning, persisted.Nodes[0].Status)
 	})
 	t.Run("FindSubDAGRunStatusDoesNotRepairDistributedChildRun", func(t *testing.T) {
+		t.Parallel()
 		rootDAG := th.DAG(t, `name: distributed-child-root
 steps:
   - name: child
@@ -690,6 +715,7 @@ steps:
 		require.Equal(t, ir.NodeRunning, persisted.Nodes[0].Status)
 	})
 	t.Run("FindSubDAGRunStatusReturnsNoStatusDataForNilChildStatus", func(t *testing.T) {
+		t.Parallel()
 		ctx := th.Context
 		attempt := new(testutil.MockAttempt)
 		attempt.On("ReadStatus", ctx).Return(nil, nil).Once()
@@ -704,6 +730,7 @@ steps:
 		attempt.AssertExpectations(t)
 	})
 	t.Run("InvalidUpdateStatusWithInvalidDAGRunID", func(t *testing.T) {
+		t.Parallel()
 		dag := th.DAG(t, `steps:
   - name: "1"
     run: "exit 0"
@@ -720,6 +747,7 @@ steps:
 		require.Error(t, err)
 	})
 	t.Run("GetLatestStatusRepairsStaleRun", func(t *testing.T) {
+		t.Parallel()
 		dag := th.DAG(t, `steps:
   - name: "1"
     run: "exit 0"
@@ -752,6 +780,7 @@ steps:
 		require.Equal(t, ir.NodeFailed, persisted.Nodes[0].Status)
 	})
 	t.Run("GetCurrentStatusWithoutRunIDUsesLatestRunSocket", func(t *testing.T) {
+		t.Parallel()
 		dag := th.DAG(t, `steps:
   - name: "1"
     run: "exit 0"
@@ -780,6 +809,7 @@ steps:
 		require.Equal(t, ir.Running, current.Status)
 	})
 	t.Run("GetLatestStatusKeepsRunAliveWithFreshRunHeartbeat", func(t *testing.T) {
+		t.Parallel()
 		dag := th.DAG(t, `steps:
   - name: "1"
     run: "exit 0"
@@ -827,6 +857,7 @@ steps:
 		require.Equal(t, ir.NodeRunning, persisted.Nodes[0].Status)
 	})
 	t.Run("GetLatestStatusKeepsRunAliveWithStaleHeartbeatAndAlivePID", func(t *testing.T) {
+		t.Parallel()
 		dag := th.DAG(t, `steps:
   - name: "1"
     run: "exit 0"
@@ -866,6 +897,7 @@ steps:
 		require.Equal(t, ir.NodeRunning, persisted.Nodes[0].Status)
 	})
 	t.Run("GetSavedStatusRepairsStaleRun", func(t *testing.T) {
+		t.Parallel()
 		dag := th.DAG(t, `steps:
   - name: "1"
     run: "exit 0"
@@ -894,6 +926,7 @@ steps:
 		require.Equal(t, "process terminated unexpectedly - stale local process detected", saved.Nodes[0].Error)
 	})
 	t.Run("GetSavedStatusUsesPersistedProcGroupWhenDAGReadFails", func(t *testing.T) {
+		t.Parallel()
 		ctx := th.Context
 		ref := ir.NewDAGRunRef("unreadable-dag", uuid.Must(uuid.NewV7()).String())
 		status := testNewStatus(&ir.DAG{Name: ref.Name}, ref.ID, ir.Running, ir.NodeRunning)
@@ -919,6 +952,7 @@ steps:
 		attempt.AssertExpectations(t)
 	})
 	t.Run("GetSavedStatusUsesPersistedProcGroupAfterDAGQueueChange", func(t *testing.T) {
+		t.Parallel()
 		ctx := th.Context
 		ref := ir.NewDAGRunRef("changed-dag", uuid.Must(uuid.NewV7()).String())
 		status := testNewStatus(&ir.DAG{Name: ref.Name}, ref.ID, ir.Running, ir.NodeRunning)
@@ -944,6 +978,7 @@ steps:
 		attempt.AssertExpectations(t)
 	})
 	t.Run("GetSavedStatusKeepsRunThatStartsWaitingDuringTheRead", func(t *testing.T) {
+		t.Parallel()
 		// The run process writes Waiting and exits after its status is read as
 		// Running. A run parked for input has no process, so it is not stale.
 		ctx := th.Context
@@ -972,6 +1007,7 @@ steps:
 		attempt.AssertExpectations(t)
 	})
 	t.Run("GetLatestStatusKeepsFreshRunDuringStartupGrace", func(t *testing.T) {
+		t.Parallel()
 		dag := th.DAG(t, `steps:
   - name: "1"
     run: "exit 0"
@@ -1009,6 +1045,7 @@ steps:
 		require.Equal(t, ir.NodeRunning, persisted.Nodes[0].Status)
 	})
 	t.Run("GetSavedStatusKeepsFreshRunDuringStartupGrace", func(t *testing.T) {
+		t.Parallel()
 		dag := th.DAG(t, `steps:
   - name: "1"
     run: "exit 0"
@@ -1042,6 +1079,7 @@ steps:
 		require.Equal(t, ir.NodeRunning, saved.Nodes[0].Status)
 	})
 	t.Run("GetSavedStatusDoesNotRepairDistributedRunWhenLeaseMissing", func(t *testing.T) {
+		t.Parallel()
 		dag := th.DAG(t, `steps:
   - name: "1"
     run: "exit 0"
@@ -1071,6 +1109,7 @@ steps:
 		require.Equal(t, ir.NodeRunning, saved.Nodes[0].Status)
 	})
 	t.Run("GetLatestStatusDoesNotReadLocalSocketForDistributedRun", func(t *testing.T) {
+		t.Parallel()
 		dag := th.DAG(t, `steps:
   - name: "1"
     run: "exit 0"
@@ -1101,6 +1140,7 @@ steps:
 		require.Equal(t, "worker-1", latest.WorkerID)
 	})
 	t.Run("GetCurrentStatusDoesNotReadLocalSocketForDistributedRun", func(t *testing.T) {
+		t.Parallel()
 		dag := th.DAG(t, `steps:
   - name: "1"
     run: "exit 0"
@@ -1131,6 +1171,7 @@ steps:
 		require.Equal(t, "worker-1", current.WorkerID)
 	})
 	t.Run("GetLatestStatusDoesNotRepairDistributedRunWhenLeaseMissing", func(t *testing.T) {
+		t.Parallel()
 		dag := th.DAG(t, `steps:
   - name: "1"
     run: "exit 0"
@@ -1159,6 +1200,7 @@ steps:
 		require.Equal(t, ir.NodeRunning, latest.Nodes[0].Status)
 	})
 	t.Run("IsRunningFallsBackToFreshProcWithoutSocket", func(t *testing.T) {
+		t.Parallel()
 		dag := th.DAG(t, `steps:
   - name: "1"
     run: "exit 0"
@@ -1193,6 +1235,7 @@ steps:
 		require.True(t, th.DAGRunMgr.IsRunning(ctx, dag.DAG, dagRunID))
 	})
 	t.Run("IsRunningIgnoresProcWithoutReadableRunningStatus", func(t *testing.T) {
+		t.Parallel()
 		dag := th.DAG(t, `steps:
   - name: "1"
     run: "exit 0"
@@ -1216,6 +1259,7 @@ steps:
 		require.False(t, th.DAGRunMgr.IsRunning(ctx, dag.DAG, dagRunID))
 	})
 	t.Run("IsRunningWithoutProcRepositoryReturnsFalse", func(t *testing.T) {
+		t.Parallel()
 		dag := th.DAG(t, `steps:
   - name: "1"
     run: "exit 0"
@@ -1225,6 +1269,7 @@ steps:
 		require.False(t, mgr.IsRunning(th.Context, dag.DAG, uuid.Must(uuid.NewV7()).String()))
 	})
 	t.Run("GetCurrentStatusWithoutStoresReturnsInitial", func(t *testing.T) {
+		t.Parallel()
 		dag := th.DAG(t, `steps:
   - name: "1"
     run: "exit 0"
@@ -1236,6 +1281,7 @@ steps:
 		require.Equal(t, ir.NotStarted, status.Status)
 	})
 	t.Run("GetCurrentStatusWithoutRunIDSkipsRepairWithoutProcRepository", func(t *testing.T) {
+		t.Parallel()
 		dag := th.DAG(t, `steps:
   - name: "1"
     run: "exit 0"

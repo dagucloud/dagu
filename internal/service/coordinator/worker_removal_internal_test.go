@@ -190,6 +190,8 @@ func (f *removalFixture) poll(t *testing.T, h *Handler, w removalWorker) (*coord
 // certificate once it holds no run, by its heartbeat and by the leases, and
 // once 30 seconds passed (Spec 108 §Removal).
 func TestRemoveWorkerFinish(t *testing.T) {
+	t.Parallel()
+
 	f := newRemovalFixture(t)
 	w := f.enroll(t, "worker-a")
 	f.heartbeat(t, f.h, w, "run-1")
@@ -243,6 +245,8 @@ func TestRemoveWorkerFinish(t *testing.T) {
 // failed write left behind, is accepted while the certificate is removing,
 // so the run it holds is waited for, and refused once it is revoked.
 func TestAcceptanceRetryDuringRemoval(t *testing.T) {
+	t.Parallel()
+
 	for _, tc := range []struct {
 		name     string
 		revoke   bool
@@ -287,6 +291,8 @@ func testAcceptanceRetry(t *testing.T, revoke bool, wantCode codes.Code) {
 // Removing a connected worker whose certificate record was pruned, before
 // its heartbeat writes the record again, asks the caller to try again.
 func TestRemoveWorkerPrunedRecord(t *testing.T) {
+	t.Parallel()
+
 	f := newRemovalFixture(t)
 	w := f.enroll(t, "worker-a")
 	require.NoError(t, f.heartbeats.Upsert(t.Context(), dispatch.WorkerHeartbeatRecord{
@@ -324,6 +330,8 @@ func (failingLeaseRead) Get(context.Context, string) (*dispatch.DAGRunLease, err
 // Internal for the claim, and Unavailable, which the worker retries, for
 // the lease.
 func TestAcceptanceDuringRemovalStoreFailure(t *testing.T) {
+	t.Parallel()
+
 	for _, tc := range []struct {
 		name     string
 		fail     func(f *removalFixture)
@@ -380,6 +388,8 @@ func (s removeOnClaim) ClaimNext(ctx context.Context, claim dispatch.DispatchTas
 // A removal that this coordinator applies while Poll claims a task takes
 // the task back before the worker sees it, so another worker gets it.
 func TestPollRemovalDuringClaim(t *testing.T) {
+	t.Parallel()
+
 	f := newRemovalFixture(t)
 	w := f.enroll(t, "worker-a")
 	f.heartbeat(t, f.h, w)
@@ -425,6 +435,8 @@ func (s *failOnceUpsert) Upsert(ctx context.Context, record dispatch.WorkerHeart
 // hold back the next one: the next heartbeat passes the new ID to the
 // certificate record.
 func TestCertificateHeartbeatAfterFailedWrite(t *testing.T) {
+	t.Parallel()
+
 	f := newRemovalFixture(t)
 	w := f.enroll(t, "worker-a")
 	f.heartbeat(t, f.h, w)
@@ -447,6 +459,8 @@ func TestCertificateHeartbeatAfterFailedWrite(t *testing.T) {
 // A heartbeat that overlaps a failing one shares its pass to the record and
 // skips it. The failure still lets the next heartbeat make the pass.
 func TestCertificateHeartbeatOverlappingFailedWrite(t *testing.T) {
+	t.Parallel()
+
 	f := newRemovalFixture(t)
 	w := f.enroll(t, "worker-a")
 	f.heartbeat(t, f.h, w)
@@ -472,6 +486,8 @@ func TestCertificateHeartbeatOverlappingFailedWrite(t *testing.T) {
 // worker connects under a new ID, starts a removal for the new ID instead
 // of revoking a certificate in use (Spec 108 §Removal).
 func TestRemoveStaleIDOfConnectedCertificate(t *testing.T) {
+	t.Parallel()
+
 	f := newRemovalFixture(t)
 	first := f.enroll(t, "worker-a")
 	f.heartbeat(t, f.h, first)
@@ -518,6 +534,8 @@ func (failingConfirm) ConfirmAcceptance(context.Context, string) (persis.WorkerC
 // concurrent retry may own, so the worker's retry reads the certificate
 // again.
 func TestAcceptanceSecondReadFailure(t *testing.T) {
+	t.Parallel()
+
 	f := newRemovalFixture(t)
 	w := f.enroll(t, "worker-a")
 	f.heartbeat(t, f.h, w)
@@ -546,6 +564,8 @@ func TestAcceptanceSecondReadFailure(t *testing.T) {
 // one bound to an offline node does, and says that the worker is being
 // removed, since it is still connected.
 func TestDispatchToRemovingWorkerNode(t *testing.T) {
+	t.Parallel()
+
 	f := newHoldFixture(t, time.Hour)
 	require.NoError(t, f.heartbeats.Upsert(t.Context(), dispatch.WorkerHeartbeatRecord{
 		WorkerID: "tokyo-gw", LastHeartbeatAt: time.Now().UnixMilli(), CertificateID: "cert-1",
@@ -565,6 +585,8 @@ func TestDispatchToRemovingWorkerNode(t *testing.T) {
 // this coordinator has not reread the removals yet. The dispatch reads the
 // stored state and is refused (Spec 108 §Removal).
 func TestDispatchToNodeRemovedElsewhere(t *testing.T) {
+	t.Parallel()
+
 	f := newHoldFixture(t, time.Hour)
 	certs, err := store.NewWorkerCertificateStore(testutil.NewMemoryBackend().Collection(persis.CollectionWorkerCertificates))
 	require.NoError(t, err)
@@ -589,6 +611,8 @@ func TestDispatchToNodeRemovedElsewhere(t *testing.T) {
 
 // A worker in removal does not count as a worker a dispatch can go to.
 func TestRemovingWorkerTakesNoDispatch(t *testing.T) {
+	t.Parallel()
+
 	f := newRemovalFixture(t)
 	w := f.enroll(t, "worker-a")
 	f.heartbeat(t, f.h, w)
@@ -623,6 +647,8 @@ func (s *deleteClaimHook) DeleteClaim(ctx context.Context, token string) error {
 // The retry leaves the lease, which the first acceptance owns and returns
 // as accepted (Spec 108 §Removal).
 func TestOverlappingAcceptanceKeepsLease(t *testing.T) {
+	t.Parallel()
+
 	f := newRemovalFixture(t)
 	w := f.enroll(t, "worker-a")
 	f.heartbeat(t, f.h, w)
@@ -650,6 +676,8 @@ func TestOverlappingAcceptanceKeepsLease(t *testing.T) {
 // The lease that an acceptance with a worker certificate creates names
 // the certificate, so a stop removal finds the run by it.
 func TestAcceptanceLeaseNamesCertificate(t *testing.T) {
+	t.Parallel()
+
 	f := newRemovalFixture(t)
 	w := f.enroll(t, "worker-a")
 	f.heartbeat(t, f.h, w)
@@ -692,6 +720,8 @@ func (s *getHook) Get(ctx context.Context, id string) (persis.WorkerCertificate,
 // a retry of the same claim may own it. The claim goes, so its expiry
 // never queues the attempt again (Spec 108 §Removal).
 func TestRevocationDuringAcceptance(t *testing.T) {
+	t.Parallel()
+
 	f := newRemovalFixture(t)
 	w := f.enroll(t, "worker-a")
 	f.heartbeat(t, f.h, w)
@@ -721,6 +751,8 @@ func TestRevocationDuringAcceptance(t *testing.T) {
 // worker no task after its reread, and revokes the certificate once the
 // worker's heartbeat goes stale (Spec 108 §Removal).
 func TestRemovalOnAnotherCoordinator(t *testing.T) {
+	t.Parallel()
+
 	f := newRemovalFixture(t)
 	w := f.enroll(t, "worker-a")
 	f.heartbeat(t, f.h, w, "run-1")
@@ -751,6 +783,8 @@ func TestRemovalOnAnotherCoordinator(t *testing.T) {
 // the reread still applies a removal made elsewhere and keeps refusing the
 // revoked certificate.
 func TestRereadSkipsRevokedRemovals(t *testing.T) {
+	t.Parallel()
+
 	f := newRemovalFixture(t)
 	revoked := f.enroll(t, "worker-a")
 	f.remove(t, revoked)
@@ -775,6 +809,8 @@ func TestRereadSkipsRevokedRemovals(t *testing.T) {
 // finish. Its certificate stays removing while it holds the run, also when
 // its worker ID changes again during the removal.
 func TestRemoveRestartedWorker(t *testing.T) {
+	t.Parallel()
+
 	f := newRemovalFixture(t)
 	first := f.enroll(t, "worker-a")
 	f.heartbeat(t, f.h, first)
@@ -818,6 +854,8 @@ func (failingRemovals) ListRemovals(context.Context, func(string) bool) ([]persi
 // every worker certificate after it removes a worker itself, since the
 // removals it lacks may hold revoked certificates.
 func TestRemovalsUnreadAfterLocalRemoval(t *testing.T) {
+	t.Parallel()
+
 	f := newRemovalFixture(t)
 	revoked := f.enroll(t, "worker-a")
 	_, err := f.certs.SetState(t.Context(), revoked.certID, persis.WorkerCertificateRevoked)
@@ -847,6 +885,8 @@ func TestRemovalsUnreadAfterLocalRemoval(t *testing.T) {
 // no lease is created, and the claim stays until it expires, so no
 // acceptance still in flight can race a release (Spec 108 §Removal).
 func TestAcceptanceDuringRemoval(t *testing.T) {
+	t.Parallel()
+
 	for _, tc := range []struct {
 		name   string
 		revoke bool
@@ -914,6 +954,8 @@ func (s revokeOnCreate) Create(ctx context.Context, cert persis.WorkerCertificat
 // is refused, and the new certificate is revoked (Spec 108 §Coordinator
 // Side).
 func TestEnrollDuringRemoval(t *testing.T) {
+	t.Parallel()
+
 	f := newRemovalFixture(t)
 	invite, err := f.h.CreateInvite(t.Context(), &coordinatorv1.CreateInviteRequest{Reusable: true})
 	require.NoError(t, err)
@@ -942,6 +984,8 @@ func TestEnrollDuringRemoval(t *testing.T) {
 // Enroll issues the certificate and records it at the handler's time, so a
 // record that a heartbeat writes again after a prune keeps that time.
 func TestEnrollUsesHandlerClock(t *testing.T) {
+	t.Parallel()
+
 	f := newRemovalFixture(t)
 	invite, err := f.h.CreateInvite(t.Context(), &coordinatorv1.CreateInviteRequest{Reusable: true})
 	require.NoError(t, err)
@@ -978,6 +1022,8 @@ func (s *secondRemovalsFail) ListRemovals(ctx context.Context, skip func(string)
 // certificate, and does not mark the key removed, so a retry with the same
 // key enrolls.
 func TestEnrollRecheckFailure(t *testing.T) {
+	t.Parallel()
+
 	f := newRemovalFixture(t)
 	invite, err := f.h.CreateInvite(t.Context(), &coordinatorv1.CreateInviteRequest{Reusable: true})
 	require.NoError(t, err)
@@ -999,6 +1045,8 @@ func TestEnrollRecheckFailure(t *testing.T) {
 // and writes a pruned record again from the certificate it carries (Spec
 // 108 §Certificate Records).
 func TestCertificateHeartbeat(t *testing.T) {
+	t.Parallel()
+
 	f := newRemovalFixture(t)
 	w := f.enroll(t, "worker-a")
 	lastHeartbeat := func() time.Time {
@@ -1049,6 +1097,8 @@ func TestCertificateHeartbeat(t *testing.T) {
 // The daily prune deletes old certificate records and ended invites, and
 // keeps a reusable invite without an expiry (Spec 108 §Invite Records).
 func TestPruneRecords(t *testing.T) {
+	t.Parallel()
+
 	f := newRemovalFixture(t)
 	ctx := t.Context()
 	w := f.enroll(t, "worker-a")
@@ -1110,6 +1160,8 @@ func (s *beforeRevoke) SetState(ctx context.Context, id string, state persis.Wor
 // revoked them. The removal revokes that certificate too, so no
 // certificate of the key stays active (Spec 108 §Revocation).
 func TestRemovalDuringEnrollment(t *testing.T) {
+	t.Parallel()
+
 	f := newRemovalFixture(t)
 	req, tlsCtx := f.enrollCall(t, "worker-a")
 	_, err := f.h.Enroll(tlsCtx, req)
@@ -1135,6 +1187,8 @@ func TestRemovalDuringEnrollment(t *testing.T) {
 // enrollment started after the removal began, so both succeed and the new
 // certificate stays active (Spec 108 §Removal).
 func TestEnrollmentAfterRemovalBegan(t *testing.T) {
+	t.Parallel()
+
 	f := newRemovalFixture(t)
 	w := f.enroll(t, "worker-a")
 	other := f.coordinator(t)
@@ -1158,6 +1212,8 @@ func TestEnrollmentAfterRemovalBegan(t *testing.T) {
 // the same key is refused, so no certificate of the key outlasts the
 // removal, and an enrollment with a new key succeeds (Spec 108 §Removal).
 func TestEnrollRefusesKeyOfRemovingCertificate(t *testing.T) {
+	t.Parallel()
+
 	f := newRemovalFixture(t)
 	req, tlsCtx := f.enrollCall(t, "worker-a")
 	resp, err := f.h.Enroll(tlsCtx, req)
@@ -1180,6 +1236,8 @@ func TestEnrollRefusesKeyOfRemovingCertificate(t *testing.T) {
 // connected, under the removed worker's ID or under another ID on the
 // certificate's host, so the removal is refused (Spec 108 §Removal).
 func TestRemoveWorkerLegacyHeartbeat(t *testing.T) {
+	t.Parallel()
+
 	for _, tc := range []struct {
 		name     string
 		workerID string
@@ -1208,6 +1266,8 @@ func TestRemoveWorkerLegacyHeartbeat(t *testing.T) {
 // record goes, and a removal by the new ID still finds the certificate
 // (Spec 108 §Removal).
 func TestRemoveRenamedWorkerAfterRestart(t *testing.T) {
+	t.Parallel()
+
 	f := newRemovalFixture(t)
 	w := f.enroll(t, "worker-a")
 	f.heartbeat(t, f.h, w)
@@ -1228,6 +1288,8 @@ func TestRemoveRenamedWorkerAfterRestart(t *testing.T) {
 // certificate's precision, so a record written again from the certificate
 // keeps its creation time.
 func TestEnrollRecordsIssuanceTime(t *testing.T) {
+	t.Parallel()
+
 	f := newRemovalFixture(t)
 	req, tlsCtx := f.enrollCall(t, "worker-a")
 	tick := removalStart.Add(400 * time.Millisecond)
@@ -1263,6 +1325,8 @@ func (s blockedPrune) Prune(ctx context.Context, _ time.Time) (int, error) {
 // startup prune is still running, so a revocation made by another
 // coordinator applies here (Spec 108 §Revocation).
 func TestScheduledRereadDuringPrune(t *testing.T) {
+	t.Parallel()
+
 	f := newRemovalFixture(t)
 	w := f.enroll(t, "worker-a")
 	release := make(chan struct{})
@@ -1305,6 +1369,8 @@ func (s *beforeCreate) Create(ctx context.Context, cert persis.WorkerCertificate
 // certificate, and fails, so the removed worker keeps no active
 // certificate. A later enrollment succeeds (Spec 108 §Removal).
 func TestEnrollmentAcrossRemoval(t *testing.T) {
+	t.Parallel()
+
 	f := newRemovalFixture(t)
 	w := f.enroll(t, "worker-a")
 	other := f.coordinator(t)
@@ -1331,6 +1397,8 @@ func TestEnrollmentAcrossRemoval(t *testing.T) {
 // worker that is not connected leaves the certificate of the connected one
 // active (Spec 108 §Removal).
 func TestRemovalSparesSharedKey(t *testing.T) {
+	t.Parallel()
+
 	f := newRemovalFixture(t)
 	offline := f.enroll(t, "worker-a")
 	stored, err := f.certs.Get(t.Context(), offline.certID)
@@ -1355,6 +1423,8 @@ func TestRemovalSparesSharedKey(t *testing.T) {
 // worker then stops. The record names A, so a removal by A finds the
 // certificate after the heartbeats are cleaned up (Spec 108 §Removal).
 func TestRemoveWorkerBackToEarlierID(t *testing.T) {
+	t.Parallel()
+
 	f := newRemovalFixture(t)
 	w := f.enroll(t, "worker-a")
 	f.heartbeat(t, f.h, w)
@@ -1391,6 +1461,8 @@ func (s revokeOnClaim) ClaimNext(ctx context.Context, claim dispatch.DispatchTas
 // refused and the task goes back to the queue at once, so another worker
 // takes it (Spec 108 §Revocation).
 func TestPollRevokedDuringClaim(t *testing.T) {
+	t.Parallel()
+
 	f := newRemovalFixture(t)
 	w := f.enroll(t, "worker-a")
 	require.NoError(t, f.dispatches.Enqueue(t.Context(), &dispatch.DispatchTask{
@@ -1414,6 +1486,8 @@ func TestPollRevokedDuringClaim(t *testing.T) {
 // sees A among the revoked certificate's worker IDs and fails (Spec 108
 // §Removal).
 func TestEnrollmentAcrossRemovalOfEarlierID(t *testing.T) {
+	t.Parallel()
+
 	f := newRemovalFixture(t)
 	w := f.enroll(t, "worker-a")
 	f.heartbeat(t, f.h, w)
@@ -1441,6 +1515,8 @@ func TestEnrollmentAcrossRemovalOfEarlierID(t *testing.T) {
 // coordinator and B's on another, and the worker then stops. A removal by
 // A still finds the certificate after the heartbeats are cleaned up.
 func TestRemoveWorkerBackToEarlierIDAcrossCoordinators(t *testing.T) {
+	t.Parallel()
+
 	f := newRemovalFixture(t)
 	other := f.coordinator(t)
 	w := f.enroll(t, "worker-a")
@@ -1474,6 +1550,8 @@ func (s *countingRecords) RecordHeartbeat(ctx context.Context, cert persis.Worke
 // turn every second. Once the record names both, their heartbeats pass to
 // it no more than the hourly bound allows.
 func TestSharedCertificateHeartbeatsBounded(t *testing.T) {
+	t.Parallel()
+
 	f := newRemovalFixture(t)
 	first := f.enroll(t, "worker-a")
 	second := first
@@ -1497,6 +1575,8 @@ func TestSharedCertificateHeartbeatsBounded(t *testing.T) {
 // heartbeat passes to the certificate record at once, as a new worker's
 // does, so the entries stay bounded by the workers still reporting.
 func TestCleanupDropsStaleHeartbeatEntries(t *testing.T) {
+	t.Parallel()
+
 	f := newRemovalFixture(t)
 	w := f.enroll(t, "worker-a")
 	records := &countingRecords{WorkerCertificateStore: f.certs}
@@ -1532,6 +1612,8 @@ func (f *removalFixture) heartbeatOn(t *testing.T, h *Handler, w removalWorker, 
 // heartbeat while an enrollment of A runs on another coordinator, and the
 // enrollment fails (Spec 108 §Removal).
 func TestEnrollmentAcrossRemovalAfterIDEviction(t *testing.T) {
+	t.Parallel()
+
 	f := newRemovalFixture(t)
 	w := f.enroll(t, "worker-a")
 	f.heartbeat(t, f.h, w)
@@ -1562,6 +1644,8 @@ func TestEnrollmentAcrossRemovalAfterIDEviction(t *testing.T) {
 // and the first one fails and revokes its own certificate before the
 // second confirms. The second enrollment succeeds (Spec 108 §Removal).
 func TestEnrollmentAfterRemovalBesideRefusedOne(t *testing.T) {
+	t.Parallel()
+
 	f := newRemovalFixture(t)
 	w := f.enroll(t, "worker-a")
 	firstCoord, secondCoord := f.coordinator(t), f.coordinator(t)
@@ -1593,6 +1677,8 @@ func TestEnrollmentAfterRemovalBesideRefusedOne(t *testing.T) {
 // keeps A, the most recently seen but one, so a removal by A finds the
 // certificate after the heartbeats are cleaned up (Spec 108 §Removal).
 func TestRemoveWorkerReturnedAtCapacity(t *testing.T) {
+	t.Parallel()
+
 	for _, tc := range []struct {
 		name   string
 		others func(f *removalFixture, t *testing.T) *Handler
@@ -1625,6 +1711,8 @@ func TestRemoveWorkerReturnedAtCapacity(t *testing.T) {
 // host. A removal of A counts B as connected and is refused (Spec 108
 // §Removal).
 func TestRemoveWorkerLegacyHeartbeatOfKnownID(t *testing.T) {
+	t.Parallel()
+
 	f := newRemovalFixture(t)
 	w := f.enroll(t, "worker-a")
 	f.heartbeat(t, f.h, w)
@@ -1669,6 +1757,8 @@ func boundRepeatTask(runID string) *coordinatorv1.Task {
 // as on one that has; a new dispatch to that worker is refused (Spec 108
 // §Removal).
 func TestDispatchRepeatToNodeRemovedElsewhere(t *testing.T) {
+	t.Parallel()
+
 	f, certs := removalDispatchFixture(t)
 	_, err := f.h.Dispatch(t.Context(), &coordinatorv1.DispatchRequest{Task: boundRepeatTask("run-bound")})
 	require.NoError(t, err)
@@ -1690,6 +1780,8 @@ func TestDispatchRepeatToNodeRemovedElsewhere(t *testing.T) {
 // attempt before it was queued. The repeat still succeeds (Spec 108
 // §Removal).
 func TestQueuedRepeatToNodeRemovedElsewhere(t *testing.T) {
+	t.Parallel()
+
 	f, certs := removalDispatchFixture(t)
 	queued := &ir.DAGRunStatus{Name: "routed", DAGRunID: "run-queued", AttemptID: "queued01", Status: ir.Queued}
 	f.runs.addAttempt(ir.NewDAGRunRef("routed", "run-queued"), queued)
@@ -1737,6 +1829,8 @@ func (failingCertificateRead) Get(context.Context, string) (persis.WorkerCertifi
 // unavailable, so the caller tries again, rather than admitted to a worker
 // that may be in removal.
 func TestDispatchToNodeWithUnreadableCertificate(t *testing.T) {
+	t.Parallel()
+
 	f, certs := removalDispatchFixture(t)
 	f.h.workerCertificates = failingCertificateRead{certs}
 
@@ -1750,6 +1844,8 @@ func TestDispatchToNodeWithUnreadableCertificate(t *testing.T) {
 // refused, and the claim expires. Another worker's poll does not get the
 // task, since the lease owns the attempt now (Spec 108 §Removal).
 func TestClaimNotReissuedAfterLeasedRefusal(t *testing.T) {
+	t.Parallel()
+
 	f := newRemovalFixture(t)
 	baseDir := t.TempDir()
 	f.dispatches = store.NewDispatchTaskStore(file.NewCollection(baseDir),
@@ -1800,6 +1896,8 @@ func (s slowCommit) MarkRemoving(ctx context.Context, id, workerID string, now f
 // its time. The wait counts from when the write returned, so the worker's
 // next idle heartbeat does not revoke it (Spec 108 §Removal).
 func TestRemovingMinimumStartsAtCommit(t *testing.T) {
+	t.Parallel()
+
 	f := newRemovalFixture(t)
 	w := f.enroll(t, "worker-a")
 	f.heartbeat(t, f.h, w)
@@ -1816,6 +1914,8 @@ func TestRemovingMinimumStartsAtCommit(t *testing.T) {
 // cannot take them. The dispatch says the worker is being removed, as it
 // does for any run bound to it (Spec 108 §Removal).
 func TestDispatchToRemovingNodeWithoutConnections(t *testing.T) {
+	t.Parallel()
+
 	f, certs := removalDispatchFixture(t)
 	_, err := certs.MarkRemoving(t.Context(), "cert-1", "node-a", time.Now, false)
 	require.NoError(t, err)
@@ -1867,6 +1967,8 @@ func (s *afterIdleCheck) RevokeIfIdle(ctx context.Context, id string, idle func(
 // fails, and it lists again, finds the lease and waits; the acceptance
 // stands (Spec 108 §Removal).
 func TestFinishRevocationAfterAcceptance(t *testing.T) {
+	t.Parallel()
+
 	f := newRemovalFixture(t)
 	w := f.enroll(t, "worker-a")
 	f.heartbeat(t, f.h, w)
@@ -1915,6 +2017,8 @@ func (s *beforeClaimMark) MarkClaimLeasing(ctx context.Context, claimToken strin
 // lease and drops the claim before the retry marks it. The retry finds the
 // lease the first one wrote and is accepted too.
 func TestAckRetryAfterClaimFinalized(t *testing.T) {
+	t.Parallel()
+
 	f := newRemovalFixture(t)
 	w := f.enroll(t, "worker-a")
 	f.heartbeat(t, f.h, w)
@@ -1954,6 +2058,8 @@ func (s *onGetClaim) GetClaim(ctx context.Context, claimToken string) (*dispatch
 // certificate revoked, and drops the claim. The retry finds the lease but
 // is refused as well, as the worker is removed (Spec 108 §Removal).
 func TestAckRetryAfterRevokedAcceptance(t *testing.T) {
+	t.Parallel()
+
 	f := newRemovalFixture(t)
 	w := f.enroll(t, "worker-a")
 	f.heartbeat(t, f.h, w)
@@ -1995,6 +2101,8 @@ func (s *recordHook) RecordHeartbeat(ctx context.Context, cert persis.WorkerCert
 // removal reached its copy, not from the heartbeat's arrival, so the next
 // heartbeat a second after the removal does not revoke (Spec 108 §Removal).
 func TestRemovingMinimumAfterDelayedHeartbeat(t *testing.T) {
+	t.Parallel()
+
 	f := newRemovalFixture(t)
 	w := f.enroll(t, "worker-a")
 	f.heartbeat(t, f.h, w)
@@ -2048,6 +2156,8 @@ func (s *afterRemovalBegins) BeginWorkerRemoval(ctx context.Context, workerID st
 // confirmation comes after fails. One that starts after the removal began
 // is a new one and keeps its certificate (Spec 108 §Removal).
 func TestEnrollmentAroundConnectedRemoval(t *testing.T) {
+	t.Parallel()
+
 	t.Run("confirmed before", func(t *testing.T) {
 		f := newRemovalFixture(t)
 		w := f.enroll(t, "worker-a")
@@ -2109,6 +2219,8 @@ func TestEnrollmentAroundConnectedRemoval(t *testing.T) {
 // node-b. The removal names X only, so the enrollment of node-b succeeds
 // (Spec 108 §Removal).
 func TestEnrollmentDuringRemovalOfHeldCertificate(t *testing.T) {
+	t.Parallel()
+
 	f := newRemovalFixture(t)
 	moved := f.enroll(t, "node-a")
 	f.heartbeat(t, f.h, moved)
@@ -2133,6 +2245,8 @@ func TestEnrollmentDuringRemovalOfHeldCertificate(t *testing.T) {
 // node-b's heartbeat reaches a coordinator that predates the certificate ID
 // in heartbeats (Spec 108 §Removal).
 func TestRemoveConnectedIDOnceHeldElsewhere(t *testing.T) {
+	t.Parallel()
+
 	for _, legacy := range []bool{false, true} {
 		t.Run(fmt.Sprintf("legacy=%t", legacy), func(t *testing.T) {
 			f := newRemovalFixture(t)
@@ -2160,6 +2274,8 @@ func TestRemoveConnectedIDOnceHeldElsewhere(t *testing.T) {
 // busy with its own run. Its heartbeat and lease name Y, so X's removal
 // does not wait for them, and X is revoked (Spec 108 §Removal).
 func TestFinishRevokedBesideBusyReplacement(t *testing.T) {
+	t.Parallel()
+
 	f := newRemovalFixture(t)
 	w := f.enroll(t, "worker-a")
 	f.heartbeat(t, f.h, w, "run-1")
@@ -2180,6 +2296,8 @@ func TestFinishRevokedBesideBusyReplacement(t *testing.T) {
 // even when this coordinator cannot read the worker's certificate (Spec 108
 // §Removal).
 func TestDispatchRepeatWithUnreadableCertificate(t *testing.T) {
+	t.Parallel()
+
 	f, certs := removalDispatchFixture(t)
 	_, err := f.h.Dispatch(t.Context(), &coordinatorv1.DispatchRequest{Task: boundRepeatTask("run-bound")})
 	require.NoError(t, err)
@@ -2225,6 +2343,8 @@ func (f *removalFixture) removeStop(t *testing.T, w removalWorker) *coordinatorv
 // one still runs: at a heartbeat then, or, without one, when the loop wakes
 // at the deadline that stopDeadlines gives (Spec 108 §Removal).
 func TestRemoveWorkerStop(t *testing.T) {
+	t.Parallel()
+
 	for _, tc := range []struct {
 		name string
 		at   time.Duration
@@ -2278,6 +2398,8 @@ func TestRemoveWorkerStop(t *testing.T) {
 // worker reports only after the removal began, gets its cancel request at
 // the next reread.
 func TestStopRemovalCancelsAtReread(t *testing.T) {
+	t.Parallel()
+
 	f := newRemovalFixture(t)
 	w := f.enroll(t, "worker-a")
 	f.heartbeat(t, f.h, w)
@@ -2297,6 +2419,8 @@ func TestStopRemovalCancelsAtReread(t *testing.T) {
 // reread, also while the daily prune is still running. The clock runs from
 // just before the deadline.
 func TestStopDeadlineWake(t *testing.T) {
+	t.Parallel()
+
 	f := newRemovalFixture(t)
 	w := f.enroll(t, "worker-a")
 	f.heartbeat(t, f.h, w, "run-1")
@@ -2339,6 +2463,8 @@ func TestStopDeadlineWake(t *testing.T) {
 // A reread that began before a stop request reads the removal without its
 // stop time. The copy keeps the stop time, so the deadline stays armed.
 func TestRemovalsKeepStopTime(t *testing.T) {
+	t.Parallel()
+
 	var r workerRemovals
 	stop := persis.WorkerCertificateRemoval{
 		ID: "cert-1", State: persis.WorkerCertificateRemoving, RemovingAt: removalStart, StopRunsAt: removalStart.Add(time.Second),
@@ -2362,6 +2488,8 @@ func (failingPresenceList) List(context.Context) ([]dispatch.WorkerHeartbeatReco
 // A stop removal past its wait is revoked even while the worker heartbeats
 // cannot be listed, since the wait alone makes it due.
 func TestStopDeadlineWithoutLists(t *testing.T) {
+	t.Parallel()
+
 	f := newRemovalFixture(t)
 	w := f.enroll(t, "worker-a")
 	f.heartbeat(t, f.h, w, "run-1")
@@ -2391,6 +2519,8 @@ func (s revokeHook) SetState(ctx context.Context, id string, state persis.Worker
 // A coordinator whose reread of the removals fails still revokes a stop
 // removal it knows once the stop wait ends, with no heartbeat.
 func TestStopDeadlineWhenRereadFails(t *testing.T) {
+	t.Parallel()
+
 	f := newRemovalFixture(t)
 	w := f.enroll(t, "worker-a")
 	f.heartbeat(t, f.h, w, "run-1")
@@ -2410,6 +2540,8 @@ func TestStopDeadlineWhenRereadFails(t *testing.T) {
 // with. That worker's runs keep running, while the removal waits for them
 // as a precaution.
 func TestStopRemovalSparesOtherCertificate(t *testing.T) {
+	t.Parallel()
+
 	f := newRemovalFixture(t)
 	removed := f.enroll(t, "worker-a")
 	f.heartbeat(t, f.h, removed)
@@ -2430,6 +2562,8 @@ func TestStopRemovalSparesOtherCertificate(t *testing.T) {
 // to a run of a worker on the peer token that reuses the removed worker's
 // ID.
 func TestStopRemovalSparesOtherAttempts(t *testing.T) {
+	t.Parallel()
+
 	f := newRemovalFixture(t)
 	w := f.enroll(t, "worker-a")
 	newer := f.runs.addAttempt(ir.DAGRunRef{Name: "dag", ID: "run-1"},
@@ -2476,6 +2610,8 @@ func (s *failingRevoke) SetState(context.Context, string, persis.WorkerCertifica
 // per settle interval, by the deadline alone: heartbeats and rereads in
 // between write nothing.
 func TestStopDeadlineRetryBound(t *testing.T) {
+	t.Parallel()
+
 	f := newRemovalFixture(t)
 	w := f.enroll(t, "worker-a")
 	f.heartbeat(t, f.h, w, "run-1")
@@ -2517,6 +2653,8 @@ func (s *leaseOnList) ListAll(ctx context.Context) ([]dispatch.DAGRunLease, erro
 // under that ID, but the new lease names the other certificate, so its run
 // keeps running (Spec 108 §Removal).
 func TestStopRemovalSparesReplacementLease(t *testing.T) {
+	t.Parallel()
+
 	f := newRemovalFixture(t)
 	removed := f.enroll(t, "worker-a")
 	f.heartbeat(t, f.h, removed, "run-1")
@@ -2541,6 +2679,8 @@ func TestStopRemovalSparesReplacementLease(t *testing.T) {
 // no certificate, so a stop never cancels it, whatever its claim time on a
 // clock that may be skewed against the one that stored the stop.
 func TestStopRemovalSparesPeerTokenReplacement(t *testing.T) {
+	t.Parallel()
+
 	for _, tc := range []struct {
 		name    string
 		claimed time.Duration
@@ -2576,6 +2716,8 @@ func TestStopRemovalSparesPeerTokenReplacement(t *testing.T) {
 // worker acts on; the coordinator never ends the attempt itself, so it
 // cannot end one that a worker accepted (Spec 108 §Removal).
 func TestStopDuringAcceptanceRequestsCancel(t *testing.T) {
+	t.Parallel()
+
 	f := newRemovalFixture(t)
 	w := f.enroll(t, "worker-a")
 	f.heartbeat(t, f.h, w)
@@ -2605,6 +2747,8 @@ func TestStopDuringAcceptanceRequestsCancel(t *testing.T) {
 // active and before the lease exists, so the removal's own pass misses the
 // run. The run still gets its cancel request (Spec 108 §Removal).
 func TestStopRemovalDuringAcceptance(t *testing.T) {
+	t.Parallel()
+
 	f := newRemovalFixture(t)
 	w := f.enroll(t, "worker-a")
 	f.heartbeat(t, f.h, w)
@@ -2636,6 +2780,8 @@ func TestStopRemovalDuringAcceptance(t *testing.T) {
 // its first reread read the time. The loop wakes at once for the past
 // deadline and revokes the certificate, well before the next reread.
 func TestOverdueStopAtStart(t *testing.T) {
+	t.Parallel()
+
 	f := newRemovalFixture(t)
 	w := f.enroll(t, "worker-a")
 	f.heartbeat(t, f.h, w, "run-1")
@@ -2671,6 +2817,8 @@ func TestOverdueStopAtStart(t *testing.T) {
 // no certificate, as one an older coordinator wrote. The lease decides, so
 // the stop sends that run no cancel request (Spec 108 §Removal).
 func TestStopRemovalSparesUnnamedLeaseOfHeartbeatRun(t *testing.T) {
+	t.Parallel()
+
 	f := newRemovalFixture(t)
 	w := f.enroll(t, "worker-a")
 	f.runs.addAttempt(ir.DAGRunRef{Name: "dag", ID: "run-1"},
@@ -2710,6 +2858,8 @@ func (s rewriteOnList) ListAll(ctx context.Context) ([]dispatch.DAGRunLease, err
 // certificate between a stop pass's listing and its cancel requests. The
 // pass reads the lease again and sends that run none (Spec 108 §Removal).
 func TestStopRemovalSparesLeaseRewrittenUnnamed(t *testing.T) {
+	t.Parallel()
+
 	f := newRemovalFixture(t)
 	w := f.enroll(t, "worker-a")
 	f.heartbeat(t, f.h, w)
@@ -2739,6 +2889,8 @@ func (s failRevokeOf) SetState(ctx context.Context, id string, state persis.Work
 // revocation keeps failing, and its retries wait five seconds each; the
 // second is still revoked at its own deadline (Spec 108 §Removal).
 func TestStopDeadlineRetryPerCertificate(t *testing.T) {
+	t.Parallel()
+
 	f := newRemovalFixture(t)
 	first := f.enroll(t, "worker-a")
 	second := f.enroll(t, "worker-b")
@@ -2775,6 +2927,8 @@ func TestStopDeadlineRetryPerCertificate(t *testing.T) {
 // names no certificate, so the acceptance sends no cancel request (Spec
 // 108 §Removal).
 func TestStopAcceptanceRetrySparesUnnamedLease(t *testing.T) {
+	t.Parallel()
+
 	f := newRemovalFixture(t)
 	w := f.enroll(t, "worker-a")
 	f.heartbeat(t, f.h, w)
@@ -2802,6 +2956,8 @@ func TestStopAcceptanceRetrySparesUnnamedLease(t *testing.T) {
 // worker stopped reporting for a while. The stop still sends its run the
 // cancel request (Spec 108 §Removal).
 func TestStopRemovalCancelsStaleNamedLease(t *testing.T) {
+	t.Parallel()
+
 	f := newRemovalFixture(t)
 	w := f.enroll(t, "worker-a")
 	f.runs.addAttempt(ir.DAGRunRef{Name: "dag", ID: "run-1"},
@@ -2833,6 +2989,8 @@ func (s *blockingListAll) ListAll(ctx context.Context) ([]dispatch.DAGRunLease, 
 // listing hangs across it. The deadline revokes the certificate all the
 // same, since it waits on no reread (Spec 108 §Removal).
 func TestStopDeadlineDuringBlockedReread(t *testing.T) {
+	t.Parallel()
+
 	f := newRemovalFixture(t)
 	w := f.enroll(t, "worker-a")
 	f.heartbeat(t, f.h, w, "run-1")
@@ -2879,6 +3037,8 @@ func (s blockRevokeOf) SetState(ctx context.Context, id string, state persis.Wor
 // revocation hangs; the second is still revoked at its own deadline (Spec
 // 108 §Removal).
 func TestStopDeadlineBlockedRevocation(t *testing.T) {
+	t.Parallel()
+
 	f := newRemovalFixture(t)
 	first := f.enroll(t, "worker-a")
 	second := f.enroll(t, "worker-b")
@@ -2914,6 +3074,8 @@ func TestStopDeadlineBlockedRevocation(t *testing.T) {
 // status cannot be read, also on another coordinator once it reread the
 // removals after the stop (Spec 108 §Removal).
 func TestStopRequestReachesHeartbeat(t *testing.T) {
+	t.Parallel()
+
 	for _, tc := range []struct {
 		name  string
 		other bool
@@ -2970,6 +3132,8 @@ func (s *blockFirstListAll) ListAll(ctx context.Context) ([]dispatch.DAGRunLease
 // first lease listing hangs. The deadline, armed from the first read of the
 // removals, revokes the certificate all the same (Spec 108 §Removal).
 func TestStopDeadlineAtStartWithBlockedListing(t *testing.T) {
+	t.Parallel()
+
 	f := newRemovalFixture(t)
 	w := f.enroll(t, "worker-a")
 	f.heartbeat(t, f.h, w, "run-1")
@@ -3028,6 +3192,8 @@ func (s countingBlockedRevoke) SetState(ctx context.Context, id string, state pe
 // a reread that come meanwhile write no revocation of their own, so the
 // certificate has one write under way (Spec 108 §Removal).
 func TestStopDeadlineOneWriteAtATime(t *testing.T) {
+	t.Parallel()
+
 	f := newRemovalFixture(t)
 	w := f.enroll(t, "worker-a")
 	f.heartbeat(t, f.h, w, "run-1")
@@ -3060,6 +3226,8 @@ func TestStopDeadlineOneWriteAtATime(t *testing.T) {
 // reads the removals. Each counts the 2-minute wait from the time that the
 // first request's write recorded (Spec 108 §Removal).
 func TestStopDeadlineFromFirstRequest(t *testing.T) {
+	t.Parallel()
+
 	f := newRemovalFixture(t)
 	w := f.enroll(t, "worker-a")
 	f.heartbeat(t, f.h, w, "run-1")
@@ -3094,6 +3262,8 @@ func (s *onListAll) ListAll(ctx context.Context) ([]dispatch.DAGRunLease, error)
 // while the listing still hangs, and the idle revocation then writes
 // nothing (Spec 108 §Removal).
 func TestIdleRevocationAcrossStopDeadline(t *testing.T) {
+	t.Parallel()
+
 	f := newRemovalFixture(t)
 	w := f.enroll(t, "worker-a")
 	f.heartbeat(t, f.h, w)
@@ -3148,6 +3318,8 @@ func (c *stallRecordRead) Get(ctx context.Context, id string) (*persis.Record, e
 // just ended, and the read hangs. The deadline revokes the certificate
 // while the read still hangs (Spec 108 §Removal).
 func TestIdleRevocationReadAcrossStopDeadline(t *testing.T) {
+	t.Parallel()
+
 	f := newRemovalFixture(t)
 	w := f.enroll(t, "worker-a")
 	f.heartbeat(t, f.h, w)

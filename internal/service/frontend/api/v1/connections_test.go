@@ -45,6 +45,7 @@ const (
 // whether a secret is configured and never holds one, also once the
 // connection holds tokens. A blank secret in a change keeps the stored one.
 func TestConnectionsHideSecrets(t *testing.T) {
+	t.Parallel()
 	f := newConnectionsFixture(t)
 	admin := f.admin()
 	app := f.createApp(t, admin)
@@ -104,6 +105,7 @@ func TestConnectionsHideSecrets(t *testing.T) {
 // connections, and nothing more. A user who cannot see a workspace finds
 // no connection in it.
 func TestConnectionsRoles(t *testing.T) {
+	t.Parallel()
 	f := newConnectionsFixture(t)
 	admin := f.admin()
 	app := f.createApp(t, admin)
@@ -175,6 +177,7 @@ func TestConnectionsRoles(t *testing.T) {
 // halfway leaves it, or cannot be decoded is shown as broken, not hidden, so
 // it can be removed and added again.
 func TestConnectionsShowBrokenTokenState(t *testing.T) {
+	t.Parallel()
 	for name, damage := range map[string]func(path string) error{
 		"Missing": os.Remove,
 		"Corrupt": func(path string) error { return os.WriteFile(path, []byte("{"), 0o600) },
@@ -204,6 +207,7 @@ func TestConnectionsShowBrokenTokenState(t *testing.T) {
 // Removing a connection revokes its refresh token, and the audit log
 // records the removal and the revocation without the token.
 func TestDeleteConnectionRevokes(t *testing.T) {
+	t.Parallel()
 	f := newConnectionsFixture(t)
 	admin := f.admin()
 	app := f.createApp(t, admin)
@@ -226,6 +230,7 @@ func TestDeleteConnectionRevokes(t *testing.T) {
 // type its connections were created for. The refusal names the connection
 // with its workspace.
 func TestOAuthAppInUse(t *testing.T) {
+	t.Parallel()
 	f := newConnectionsFixture(t)
 	admin := f.admin()
 	app := f.createApp(t, admin)
@@ -256,6 +261,7 @@ func TestOAuthAppInUse(t *testing.T) {
 // Only a new client ID or secret returns an invalid app to ok, and the
 // return is recorded once.
 func TestUpdateOAuthAppRestoresInvalidApp(t *testing.T) {
+	t.Parallel()
 	var changes []broker.StatusChange
 	f := newConnectionsFixture(t, apiv1.WithConnectionStatusRecorder(func(_ context.Context, change broker.StatusChange) {
 		changes = append(changes, change)
@@ -290,6 +296,7 @@ func TestUpdateOAuthAppRestoresInvalidApp(t *testing.T) {
 // list the server callback that the server would register, and the file
 // takes the place of the client fields.
 func TestCreateOAuthAppFromClientFile(t *testing.T) {
+	t.Parallel()
 	f := newConnectionsFixture(t, apiv1.WithPublicURLResolver(func() string { return "https://dagu.example.com" }))
 	create := func(file string, clientID *string) (apigen.OAuthApp, error) {
 		resp, err := f.api.CreateOAuthApp(f.admin(), apigen.CreateOAuthAppRequestObject{Body: &apigen.CreateOAuthAppRequest{
@@ -329,6 +336,7 @@ func TestCreateOAuthAppFromClientFile(t *testing.T) {
 // they need, nor the resource URL of an mcp connection. The schema leaves
 // them out, and the handler refuses them also without request validation.
 func TestCreateOAuthAppProviders(t *testing.T) {
+	t.Parallel()
 	f := newConnectionsFixture(t)
 	for _, provider := range []apigen.ConnectionProviderName{apigen.ConnectionProviderNameOauth2, apigen.ConnectionProviderNameMcp} {
 		body := googleAppRequest()
@@ -341,6 +349,7 @@ func TestCreateOAuthAppProviders(t *testing.T) {
 // A workspace that owns connections cannot be deleted or renamed, since a
 // workspace created later under its name would inherit them.
 func TestWorkspaceWithConnections(t *testing.T) {
+	t.Parallel()
 	f := newConnectionsFixture(t)
 	admin := f.admin()
 	ws, err := f.workspaces.GetByName(t.Context(), "ops")
@@ -370,6 +379,7 @@ func TestWorkspaceWithConnections(t *testing.T) {
 // deleted or renamed. Without stored connections, deleting a workspace
 // creates no connection directory.
 func TestWorkspaceWithStoredConnections(t *testing.T) {
+	t.Parallel()
 	f := newConnectionsFixture(t)
 	admin := f.admin()
 	app := f.createApp(t, admin)
@@ -411,6 +421,7 @@ func TestWorkspaceWithStoredConnections(t *testing.T) {
 // inherit it, a service the provider lacks, or a bound host with a scheme.
 // Omitting the workspace selects the connections of DAGs without a label.
 func TestCreateConnectionValidation(t *testing.T) {
+	t.Parallel()
 	f := newConnectionsFixture(t)
 	admin := f.admin()
 	app := f.createApp(t, admin)
@@ -646,6 +657,7 @@ func auditActions(store *recordingAuditStore) []string {
 // only the connections that need reconnecting. A removal and a reported
 // status change each read the connections again.
 func TestConnectionAttention(t *testing.T) {
+	t.Parallel()
 	removed := 0
 	f := newConnectionsFixture(t, apiv1.WithConnectionChangedNotifier(func() { removed++ }))
 	admin := f.admin()

@@ -93,6 +93,7 @@ func nodeNamesOf(inv apigen.Inventory) []string {
 // An inventory is created, replaced, and deleted, each change naming the
 // version it is based on.
 func TestInventoryEditAPI_InventoryLifecycle(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	api, _ := newEditTestAPI(t)
 
@@ -124,6 +125,7 @@ func TestInventoryEditAPI_InventoryLifecycle(t *testing.T) {
 // A change based on an old version is refused, and the response carries the
 // inventory as it is now.
 func TestInventoryEditAPI_RefusesStaleVersions(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	api, _ := newEditTestAPI(t)
 	created := createTokyo(t, api, ctx)
@@ -158,6 +160,7 @@ func TestInventoryEditAPI_RefusesStaleVersions(t *testing.T) {
 // A node is added, changed, and removed one at a time. Removing a node, or
 // adding one, forgets the host key trusted for that name.
 func TestInventoryEditAPI_Nodes(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	api, hostKeys := newEditTestAPI(t)
 	created := createTokyo(t, api, ctx)
@@ -219,6 +222,7 @@ func TestInventoryEditAPI_Nodes(t *testing.T) {
 
 // A change breaks a rule against the other inventories, naming it.
 func TestInventoryEditAPI_RefusesBrokenRules(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	api, _ := newEditTestAPI(t)
 	createTokyo(t, api, ctx)
@@ -236,6 +240,7 @@ func TestInventoryEditAPI_RefusesBrokenRules(t *testing.T) {
 
 // Changes need the developer role, and each is audited.
 func TestInventoryEditAPI_PermissionsAndAudit(t *testing.T) {
+	t.Parallel()
 	auditStore := &recordingAuditStore{}
 	api, _ := newEditTestAPI(t, apiv1.WithAuthService(stubAuthService{}), apiv1.WithAuditService(audit.New(auditStore)))
 	operator := auth.WithUser(context.Background(), &auth.User{Username: "o", Role: auth.RoleOperator})
@@ -262,6 +267,7 @@ func TestInventoryEditAPI_PermissionsAndAudit(t *testing.T) {
 // Over HTTP, a change's body is decoded as sent, so a field the generated
 // types would drop is refused.
 func TestInventoryEditAPI_StrictBodyOverHTTP(t *testing.T) {
+	t.Parallel()
 	cfg := &config.Config{Server: config.Server{APIBasePath: "/api/v1", Auth: config.Auth{Mode: config.AuthModeNone}}}
 	api := apiv1.New(nil, nil, nil, nil, runtime.Manager{}, cfg, nil, nil, prometheus.NewRegistry(), nil,
 		apiv1.WithInventoryStore(newInventoryTestStore(t)))

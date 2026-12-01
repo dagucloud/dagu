@@ -2,19 +2,50 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import type { Locator, Page } from '@playwright/test';
+import { openColumnTab, openStepForm } from '../helpers/e2e';
 import {
-  loadStack,
-  loginViaAPI,
-  openColumnTab,
-  openStepForm,
-  startDAG,
-  waitForRunStatus,
-} from '../helpers/e2e';
-import { expect, signIn, test } from './fixtures';
+  createDAG,
+  dagPath,
+  deleteDAG,
+  expect,
+  type FixtureDAG,
+  fixtureSpec,
+  openWorkspace,
+  runToEnd,
+  signIn,
+  test as base,
+} from './fixtures';
 
 // parity:run-graph-expand (the canvas fills the zone between the bar and
 // the dock: 400px or more at 1280x800. The one tab always has the Run panel:
 // collapsed to its bar at load, open with a run in the URL)
+
+/** visual-params.yaml with two finished runs. */
+type RanDAG = FixtureDAG & { older: string; latest: string };
+
+const test = base.extend<
+  object,
+  {
+    /** The tests of a worker share it: they leave the file and runs as is. */
+    ranDAG: RanDAG;
+  }
+>({
+  ranDAG: [
+    async ({ workerAPI }, use) => {
+      const dag = await createDAG(
+        workerAPI,
+        fixtureSpec('visual-params.yaml'),
+        'e2e-ws-layout'
+      );
+      const finished = ['succeeded', 'partially_succeeded'] as const;
+      const older = await runToEnd(workerAPI, dag, [...finished]);
+      const latest = await runToEnd(workerAPI, dag, [...finished]);
+      await use({ ...dag, older, latest });
+      await deleteDAG(workerAPI, dag.fileName);
+    },
+    { scope: 'worker', timeout: 120_000 },
+  ],
+});
 
 const DOCK_KEYS = [
   'dagu.workspace.dockHeight',
@@ -32,21 +63,6 @@ async function box(locator: Locator) {
   return value!;
 }
 
-/** Opens the workspace editor on the DAG and waits for the first step. */
-async function openEditor(
-  page: Page,
-  gotoWorkspace: (page: Page, target: string) => Promise<void>,
-  fileName: string
-): Promise<void> {
-  await gotoWorkspace(page, `/dags/${encodeURIComponent(fileName)}`);
-  await expect(page.getByTestId('workflow-workspace')).toBeVisible({
-    timeout: 30_000,
-  });
-  await expect(
-    page.getByTestId('ww-canvas').getByTestId('ve-canvas-node-steps[0]')
-  ).toBeVisible({ timeout: 30_000 });
-}
-
 async function documentScrolls(page: Page) {
   return page.evaluate(() => ({
     vertical:
@@ -58,13 +74,8 @@ async function documentScrolls(page: Page) {
   }));
 }
 
-test.describe('workspace layout', () => {
-  // Each test sets its own viewport; one project is enough.
-  test.skip(
-    ({ viewport }) => (viewport?.width ?? 0) < 768,
-    'runs once, in the desktop project'
-  );
-
+// Each test sets its own viewport; one project is enough.
+test.describe('workspace layout', { tag: '@desktop' }, () => {
   test.beforeEach(async ({ page }) => {
     // The Run panel starts collapsed, at its default height when it opens.
     await page.addInitScript((keys) => {
@@ -77,28 +88,16 @@ test.describe('workspace layout', () => {
 
   test('keeps the page still and the canvas at 400px at 1280x800', async ({
     page,
-    request,
-    fixtureDAG,
+    ranDAG,
     gotoWorkspace,
   }) => {
     test.setTimeout(150_000);
     await page.setViewportSize({ width: 1280, height: 800 });
-    const stack = await loadStack();
-    const token = await loginViaAPI(
-      request,
-      stack.auth.adminUsername,
-      stack.auth.adminPassword
-    );
-    const { dagName, fileName } = await fixtureDAG('visual-params.yaml');
-    const runId = await startDAG(request, token, fileName);
-    await waitForRunStatus(request, token, dagName, runId, [
-      'succeeded',
-      'partially_succeeded',
-    ]);
+    const { fileName, latest: runId } = ranDAG;
 
     // One tab: the canvas with the run overlay, and the Run panel under it,
     // collapsed to its 32px bar.
-    await openEditor(page, gotoWorkspace, fileName);
+    await openWorkspace(page, dagPath(fileName));
     const dock = page.getByTestId('ww-dock');
     await expect(dock).toHaveAttribute('data-state', 'collapsed');
     expect((await box(dock)).height).toBeLessThanOrEqual(34);
@@ -164,29 +163,12 @@ test.describe('workspace layout', () => {
   // run identity of a narrow bar keeps the way back to the latest run.
   test('keeps Start in place when the draft is dirty and the way back in a narrow bar', async ({
     page,
-    request,
-    fixtureDAG,
+    ranDAG,
     gotoWorkspace,
   }) => {
     test.setTimeout(150_000);
     await page.setViewportSize({ width: 1280, height: 800 });
-    const stack = await loadStack();
-    const token = await loginViaAPI(
-      request,
-      stack.auth.adminUsername,
-      stack.auth.adminPassword
-    );
-    const { dagName, fileName } = await fixtureDAG('visual-params.yaml');
-    const olderId = await startDAG(request, token, fileName);
-    await waitForRunStatus(request, token, dagName, olderId, [
-      'succeeded',
-      'partially_succeeded',
-    ]);
-    const runId = await startDAG(request, token, fileName);
-    await waitForRunStatus(request, token, dagName, runId, [
-      'succeeded',
-      'partially_succeeded',
-    ]);
+    const { fileName, older: olderId, latest: runId } = ranDAG;
 
     // The bar is too narrow for the full chip: the compact identity has the
     // way back from an older run, and it needs no more than the 40px row.
@@ -211,7 +193,7 @@ test.describe('workspace layout', () => {
     ).toHaveCount(0);
 
     await page.setViewportSize({ width: 1440, height: 900 });
-    await openEditor(page, gotoWorkspace, fileName);
+    await openWorkspace(page, dagPath(fileName));
     const start = page
       .getByTestId('ww-run-split')
       .locator('[data-ww-action="start"]');
@@ -241,57 +223,19 @@ test.describe('workspace layout', () => {
     expect(dirty.width).toBeCloseTo(clean.width, 0);
   });
 
-  // The canvas toolbar is in a row at the top of the graph zone. A panel that
-  // opens starts under that row and never moves the toolbar. Save does not
-  // move when the draft turns dirty, with the panel in the same state: the box
-  // of the slot is the same in both states.
-  test('keeps the Save slot in place when the draft is dirty', async ({
-    page,
-    fixtureDAG,
-    gotoWorkspace,
-  }) => {
-    await page.setViewportSize({ width: 1280, height: 800 });
-    const { fileName } = await fixtureDAG('visual-params.yaml');
-    await openEditor(page, gotoWorkspace, fileName);
-    await page
-      .getByTestId('ww-canvas')
-      .getByTestId('ve-canvas-node-steps[0]')
-      .dblclick();
-    await openStepForm(page);
-    const slot = page.getByTestId('save-slot');
-    const save = page.locator('#save-config');
-    await expect(save).toBeDisabled();
-    const clean = { slot: await box(slot), save: await box(save) };
-
-    const field = page
-      .getByTestId('ve-inspector')
-      .getByLabel('Description', { exact: true });
-    await field.fill('Changed in the browser, not saved');
-    await field.blur();
-    await expect(save).toBeEnabled({ timeout: 30_000 });
-    const dirty = { slot: await box(slot), save: await box(save) };
-    for (const part of ['slot', 'save'] as const) {
-      for (const key of ['x', 'y', 'width', 'height'] as const) {
-        expect(dirty[part][key], `${part}.${key}`).toBeCloseTo(
-          clean[part][key],
-          0
-        );
-      }
-    }
-  });
-
   // The toolbar of the canvas is pinned to the top right of the zone: Save
   // stays at the same x and y with the YAML and the Workflow tabs of the
-  // right column and with the node view, clean and dirty.
+  // right column and with the node view, clean and dirty. The toolbar row
+  // stays where it is when a panel opens, and the Save slot keeps its box
+  // when the draft turns dirty.
   test('pins the canvas toolbar to the zone when a panel opens, at five widths', async ({
     page,
     fixtureDAG,
-    gotoWorkspace,
   }) => {
     test.setTimeout(240_000);
     await page.setViewportSize({ width: 1920, height: 900 });
     const { fileName } = await fixtureDAG('visual-params.yaml');
-    await openEditor(page, gotoWorkspace, fileName);
+    await openWorkspace(page, dagPath(fileName));
     const toolbar = page.getByTestId('ve-toolbar');
     const slot = page.getByTestId('save-slot');
     const save = page.locator('#save-config');
@@ -306,15 +250,19 @@ test.describe('workspace layout', () => {
     });
     // A box after the layout settled: two reads in a row are equal.
     const settled = async () => {
-      let last = JSON.stringify(await parts());
-      for (let i = 0; i < 20; i += 1) {
-        await page.waitForTimeout(150);
-        const next = JSON.stringify(await parts());
-        if (next === last)
-          return JSON.parse(next) as Awaited<ReturnType<typeof parts>>;
-        last = next;
-      }
-      throw new Error('the toolbar keeps moving');
+      let last = '';
+      let now = '';
+      await expect
+        .poll(
+          async () => {
+            last = now;
+            now = JSON.stringify(await parts());
+            return now === last;
+          },
+          { intervals: [100], message: 'the toolbar keeps moving' }
+        )
+        .toBe(true);
+      return JSON.parse(now) as Awaited<ReturnType<typeof parts>>;
     };
     const expectSame = async (
       reference: Awaited<ReturnType<typeof parts>>,
@@ -426,11 +374,10 @@ test.describe('workspace layout', () => {
   test('keeps the node view in the graph area and the YAML beside the canvas at 1280px and 900px', async ({
     page,
     fixtureDAG,
-    gotoWorkspace,
   }) => {
     await page.setViewportSize({ width: 1280, height: 800 });
     const { fileName } = await fixtureDAG('visual-params.yaml');
-    await openEditor(page, gotoWorkspace, fileName);
+    await openWorkspace(page, dagPath(fileName));
 
     await page
       .getByTestId('ww-canvas')
@@ -486,14 +433,13 @@ test.describe('workspace layout', () => {
   test('widens the right column past 960px for both of its tabs', async ({
     page,
     fixtureDAG,
-    gotoWorkspace,
   }) => {
     await page.addInitScript(() =>
       window.localStorage.removeItem('dagu.stepDetailsDrawer.width')
     );
     await page.setViewportSize({ width: 2560, height: 900 });
     const { fileName } = await fixtureDAG('visual-params.yaml');
-    await openEditor(page, gotoWorkspace, fileName);
+    await openWorkspace(page, dagPath(fileName));
     const ndv = page.getByTestId('ndv');
     const column = page.getByTestId('ww-right-column');
     const area = await box(page.getByTestId('ww-panel-layer'));
@@ -532,7 +478,6 @@ test.describe('workspace layout', () => {
   test('maximizes the right column over the graph and Activity', async ({
     page,
     fixtureDAG,
-    gotoWorkspace,
   }) => {
     await page.addInitScript(() => {
       window.localStorage.removeItem('dagu.stepDetailsDrawer.width');
@@ -540,7 +485,7 @@ test.describe('workspace layout', () => {
     });
     await page.setViewportSize({ width: 1440, height: 900 });
     const { fileName } = await fixtureDAG('visual-params.yaml');
-    await openEditor(page, gotoWorkspace, fileName);
+    await openWorkspace(page, dagPath(fileName));
     const column = page.getByTestId('ww-right-column');
     const ndv = page.getByTestId('ndv');
     const dock = page.getByTestId('ww-dock');
@@ -594,25 +539,11 @@ test.describe('workspace layout', () => {
 
   test('has no horizontal scroll at 375x812 and keeps the Tools button', async ({
     page,
-    request,
-    fixtureDAG,
-    gotoWorkspace,
+    ranDAG,
   }) => {
     test.setTimeout(150_000);
     await page.setViewportSize({ width: 375, height: 812 });
-    const stack = await loadStack();
-    const token = await loginViaAPI(
-      request,
-      stack.auth.adminUsername,
-      stack.auth.adminPassword
-    );
-    const { dagName, fileName } = await fixtureDAG('visual-params.yaml');
-    const runId = await startDAG(request, token, fileName);
-    await waitForRunStatus(request, token, dagName, runId, [
-      'succeeded',
-      'partially_succeeded',
-    ]);
-    await openEditor(page, gotoWorkspace, fileName);
+    await openWorkspace(page, dagPath(ranDAG.fileName));
 
     await expect(
       page
@@ -635,21 +566,16 @@ test.describe('workspace layout', () => {
 });
 
 // A laptop opens the YAML and the Run panel until the user closes them.
-test.describe('workspace defaults on a laptop', () => {
-  test.skip(
-    ({ viewport }) => (viewport?.width ?? 0) < 1024,
-    'laptop layout only'
-  );
+test.describe('workspace defaults on a laptop', { tag: '@desktop' }, () => {
   test.use({ storageState: { cookies: [], origins: [] } });
 
   test('opens the YAML and the Run panel, and remembers a close', async ({
     page,
     fixtureDAG,
-    gotoWorkspace,
   }) => {
     await signIn(page);
     const { fileName } = await fixtureDAG('visual-params.yaml');
-    await openEditor(page, gotoWorkspace, fileName);
+    await openWorkspace(page, dagPath(fileName));
     const ndv = page.getByTestId('ndv');
     const dock = page.getByTestId('ww-dock');
     await expect(ndv).toHaveAttribute('data-state', 'docked', {

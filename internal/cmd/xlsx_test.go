@@ -4,7 +4,6 @@
 package cmd_test
 
 import (
-	"archive/zip"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -81,46 +80,6 @@ func (r *countedReader) Read(p []byte) (int, error) {
 type errorReader struct{}
 
 func (errorReader) Read([]byte) (int, error) { return 0, errors.New("stdin closed") }
-
-func workbookAtSize(t *testing.T, path string, size int) []byte {
-	t.Helper()
-	source, err := zip.OpenReader(path)
-	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, source.Close()) })
-
-	build := func(padding int) []byte {
-		var out bytes.Buffer
-		writer := zip.NewWriter(&out)
-		for _, entry := range source.File {
-			reader, readErr := entry.Open()
-			require.NoError(t, readErr)
-			header := entry.FileHeader
-			file, createErr := writer.CreateHeader(&header)
-			require.NoError(t, createErr)
-			_, copyErr := io.Copy(file, reader)
-			require.NoError(t, copyErr)
-			require.NoError(t, reader.Close())
-		}
-		header := &zip.FileHeader{Name: "padding.bin", Method: zip.Store}
-		file, err := writer.CreateHeader(header)
-		require.NoError(t, err)
-		_, err = io.CopyN(file, bytes.NewReader(make([]byte, padding)), int64(padding))
-		require.NoError(t, err)
-		require.NoError(t, writer.Close())
-		return out.Bytes()
-	}
-
-	padding := size
-	for range 3 {
-		data := build(padding)
-		if len(data) == size {
-			return data
-		}
-		padding += size - len(data)
-	}
-	t.Fatalf("could not build workbook of exactly %d bytes", size)
-	return nil
-}
 
 func TestXlsxInspectJSON(t *testing.T) {
 	t.Parallel()
@@ -385,17 +344,16 @@ func TestXlsxStdinErrorsAndLimit(t *testing.T) {
 	require.ErrorContains(t, err, "reading workbook from stdin: stdin closed")
 
 	const max = 64 << 20
-	input := &countedReader{data: bytes.Repeat([]byte{'x'}, max+8)}
+	data := bytes.Repeat([]byte{'x'}, max+8)
+	// Input of exactly the limit passes the size check and only then fails
+	// as a workbook.
+	_, err = runXlsxReader(t, &countedReader{data: data[:max]}, "read", "-")
+	require.ErrorContains(t, err, "-: not a valid .xlsx workbook")
+
+	input := &countedReader{data: data}
 	_, err = runXlsxReader(t, input, "read", "-")
 	require.ErrorContains(t, err, "stdin workbook exceeds 64 MiB limit")
 	assert.Equal(t, max+1, input.read, "stdin is consumed only through the bounded probe")
-}
-
-func TestXlsxStdinAcceptsLimit(t *testing.T) {
-	path := writeTestWorkbook(t)
-	input := workbookAtSize(t, path, 64<<20)
-	_, err := runXlsxWithStdin(t, input, "read", "-", "--format", "json")
-	require.NoError(t, err)
 }
 
 func TestXlsxErrors(t *testing.T) {

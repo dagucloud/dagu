@@ -134,6 +134,8 @@ func startRemovable(t *testing.T, w *Worker) error {
 // and Start returns the membership's failure once the run has exited (Spec
 // 108 §Removed Worker).
 func TestWorkerRemoved(t *testing.T) {
+	t.Parallel()
+
 	r := new(refusal)
 	started := make(chan struct{})
 	client := &removalClient{
@@ -177,6 +179,8 @@ func ownedTask() *coordinatorv1.Task {
 // when the removal cancels the check, nor when the owner refuses the check
 // as revoked (Spec 108 §Removed Worker).
 func TestWorkerRemovedDuringPreflight(t *testing.T) {
+	t.Parallel()
+
 	for name, refuseCheck := range map[string]bool{"SignalDuringCheck": false, "CheckRefused": true} {
 		t.Run(name, func(t *testing.T) {
 			r := new(refusal)
@@ -207,6 +211,8 @@ func TestWorkerRemovedDuringPreflight(t *testing.T) {
 // A removal while a stop drains the runs ends the drain: the runs stop at
 // once, and Stop and Start end as removed (Spec 108 §Removed Worker).
 func TestWorkerRemovedDuringDrain(t *testing.T) {
+	t.Parallel()
+
 	client := &removalClient{task: &coordinatorv1.Task{DagRunId: "run-1", AttemptKey: "attempt-1"}}
 	r := new(refusal)
 	started := make(chan struct{})
@@ -253,6 +259,8 @@ func TestWorkerRemovedDuringDrain(t *testing.T) {
 
 // A worker without a membership ends as removed with errWorkerRemoved.
 func TestWorkerRemovedWithoutMembership(t *testing.T) {
+	t.Parallel()
+
 	w := NewWorker("test-worker", 1, &removalClient{}, map[string]string{}, &config.Config{}, nil)
 	w.SetHandler(runHandler(func(context.Context, *coordinatorv1.Task) error { return nil }))
 	w.publishRemoval()
@@ -265,6 +273,8 @@ func TestWorkerRemovedWithoutMembership(t *testing.T) {
 // execution stops the run: it never reaches the executor (Spec 108 §Removed
 // Worker).
 func TestWorkerRemovedBeforeExecution(t *testing.T) {
+	t.Parallel()
+
 	r := new(refusal)
 	client := &removalClient{task: &coordinatorv1.Task{DagRunId: "run-1", AttemptKey: "attempt-1"}}
 	var executed atomic.Bool
@@ -283,6 +293,8 @@ func TestWorkerRemovedBeforeExecution(t *testing.T) {
 // cause, so the executor starts stopped, before the worker's own stop runs
 // (Spec 108 §Removed Worker).
 func TestWorkerRemovedAfterAdmission(t *testing.T) {
+	t.Parallel()
+
 	r := new(refusal)
 	client := &removalClient{task: &coordinatorv1.Task{DagRunId: "run-1", AttemptKey: "attempt-1"}}
 	cause := make(chan error, 1)
@@ -302,6 +314,8 @@ func TestWorkerRemovedAfterAdmission(t *testing.T) {
 // no task: the claim expires and returns the task to the queue (Spec 108
 // §Removal).
 func TestWorkerRemovedBeforeAcknowledgment(t *testing.T) {
+	t.Parallel()
+
 	r := new(refusal)
 	task := ownedTask()
 	task.ClaimToken = "claim-1"
@@ -321,6 +335,8 @@ func TestWorkerRemovedBeforeAcknowledgment(t *testing.T) {
 // acknowledgment: no further attempt is made, and the task is left to return
 // to the queue (Spec 108 §Removal).
 func TestWorkerRemovedDuringAcknowledgment(t *testing.T) {
+	t.Parallel()
+
 	r := new(refusal)
 	task := ownedTask()
 	task.ClaimToken = "claim-1"
@@ -343,6 +359,8 @@ func TestWorkerRemovedDuringAcknowledgment(t *testing.T) {
 // A refusal that arrives during a claim acknowledgment ends it: no attempt
 // follows, whatever the worker's own stop does meanwhile (Spec 108 §Removal).
 func TestAcknowledgmentStopsOnRemoval(t *testing.T) {
+	t.Parallel()
+
 	removal, cancelRemoval := context.WithCancel(context.Background())
 	defer cancelRemoval()
 	task := ownedTask()

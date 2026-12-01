@@ -25,6 +25,7 @@ import (
 )
 
 func TestSecretsAPI_CreateWriteListDoesNotReturnPlaintext(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	api, store := newSecretsTestAPI(t)
 
@@ -76,6 +77,7 @@ func TestSecretsAPI_CreateWriteListDoesNotReturnPlaintext(t *testing.T) {
 }
 
 func TestSecretsAPI_CreateRejectsDuplicateWorkspaceRef(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	api, _ := newSecretsTestAPI(t)
 	value := "secret-value"
@@ -97,6 +99,7 @@ func TestSecretsAPI_CreateRejectsDuplicateWorkspaceRef(t *testing.T) {
 }
 
 func TestSecretsAPI_ListsSingleSecretScopeOnly(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	api, _ := newSecretsTestAPI(t)
 	value := "secret-value"
@@ -146,6 +149,7 @@ func TestSecretsAPI_ListsSingleSecretScopeOnly(t *testing.T) {
 }
 
 func TestSecretsAPI_CreatesGlobalAndWorkspaceScopesSeparately(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	api, _ := newSecretsTestAPI(t)
 	value := "secret-value"
@@ -195,6 +199,7 @@ func TestSecretsAPI_CreatesGlobalAndWorkspaceScopesSeparately(t *testing.T) {
 }
 
 func TestSecretsAPI_RejectsUnsupportedWorkspaceSelectors(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	api, _ := newSecretsTestAPI(t)
 	for _, workspaceName := range []string{"all", "default"} {
@@ -210,6 +215,7 @@ func TestSecretsAPI_RejectsUnsupportedWorkspaceSelectors(t *testing.T) {
 }
 
 func TestSecretsAPI_CreateRejectsDefaultWorkspaceSelector(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	api, _ := newSecretsTestAPI(t)
 	value := "secret-value"
@@ -232,6 +238,7 @@ func TestSecretsAPI_CreateRejectsDefaultWorkspaceSelector(t *testing.T) {
 // Only an administrator may create or change a secret under the reserved
 // prefix "ai/". A manager keeps full access to every other secret.
 func TestSecretsAPI_ReservedRefNeedsAdmin(t *testing.T) {
+	t.Parallel()
 	api, store := newSecretsTestAPI(t)
 	asRole := func(role auth.Role) context.Context {
 		return auth.WithUser(context.Background(), &auth.User{ID: "cloud:user-1", Role: role, AuthProvider: auth.AuthProviderCloud})

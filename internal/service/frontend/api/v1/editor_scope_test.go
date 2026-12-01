@@ -17,10 +17,12 @@ import (
 )
 
 func TestBuildReferenceScopeNil(t *testing.T) {
+	t.Parallel()
 	assert.Nil(t, buildReferenceScope(nil))
 }
 
 func TestBuildReferenceScopeEmpty(t *testing.T) {
+	t.Parallel()
 	scope := buildReferenceScope(&ir.DAG{})
 	require.NotNil(t, scope)
 	assert.NotNil(t, scope.Params)
@@ -31,6 +33,7 @@ func TestBuildReferenceScopeEmpty(t *testing.T) {
 }
 
 func TestBuildReferenceScope(t *testing.T) {
+	t.Parallel()
 	dag := &ir.DAG{
 		ParamDefs: []ir.ParamDef{
 			{Name: "region", Default: "eu", Description: "target"},
@@ -85,6 +88,7 @@ func TestBuildReferenceScope(t *testing.T) {
 }
 
 func TestScopeConsts(t *testing.T) {
+	t.Parallel()
 	ptr := func(s string) *string { return &s }
 	tests := []struct {
 		name   string
@@ -128,6 +132,7 @@ func TestScopeConsts(t *testing.T) {
 
 // Maps, lists and nil keep their name but give no default value.
 func TestScopeConstsNonScalar(t *testing.T) {
+	t.Parallel()
 	consts := scopeConsts(&ir.DAG{Consts: map[string]any{
 		"list": []any{"a", "b"},
 		"map":  map[string]any{"k": "v"},
@@ -142,6 +147,7 @@ func TestScopeConstsNonScalar(t *testing.T) {
 
 // Consts survive a load without evaluation and keep their load-time value.
 func TestScopeConstsFromYAML(t *testing.T) {
+	t.Parallel()
 	const doc = `
 consts:
   - service: api
@@ -171,6 +177,7 @@ steps:
 }
 
 func TestScopeEnv(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name string
 		env  []string
@@ -209,6 +216,7 @@ func TestScopeEnv(t *testing.T) {
 
 // An env value never reaches the scope, in any field.
 func TestScopeEnvHidesValues(t *testing.T) {
+	t.Parallel()
 	const secret = "s3cr3t-value-123"
 	got := scopeEnv(&ir.DAG{Env: []string{"API_TOKEN=" + secret, "OTHER=" + secret}})
 	require.Len(t, got, 2)
@@ -222,6 +230,7 @@ func TestScopeEnvHidesValues(t *testing.T) {
 }
 
 func TestScopeEnvFromYAML(t *testing.T) {
+	t.Parallel()
 	const doc = `
 env:
   - API_URL: http://x
@@ -244,6 +253,7 @@ steps:
 }
 
 func TestScopeSecrets(t *testing.T) {
+	t.Parallel()
 	desc := func(s string) *string { return &s }
 	tests := []struct {
 		name    string
@@ -285,6 +295,7 @@ func TestScopeSecrets(t *testing.T) {
 
 // Value, key, ref and options never reach the scope.
 func TestScopeSecretsHideValues(t *testing.T) {
+	t.Parallel()
 	got := scopeSecrets(&ir.DAG{Secrets: []secretref.Ref{
 		{
 			Name:     "API_TOKEN",
@@ -305,6 +316,7 @@ func TestScopeSecretsHideValues(t *testing.T) {
 }
 
 func TestScopeSecretsFromYAML(t *testing.T) {
+	t.Parallel()
 	const doc = `
 secrets:
   - name: DB_PASSWORD

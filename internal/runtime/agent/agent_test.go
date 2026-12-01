@@ -121,27 +121,36 @@ func agentRunStartTimeout() time.Duration {
 	return 5 * time.Second
 }
 
+// stopCleanupBudget is the cleanup time of a stop test whose steps run past
+// it. The steps never finish on their own, so the budget only has to pass
+// before the stop forces them to end.
+const stopCleanupBudget = 200 * time.Millisecond
+
 // The cleanup deadline includes steps and pauses between executions.
 func TestStopCleanupDeadline(t *testing.T) {
+	t.Parallel()
+
 	for _, scenario := range []string{"Repeat", "RepeatInterval", "RetryInterval", "Delay"} {
 		t.Run(scenario, func(t *testing.T) {
+			t.Parallel()
 			th := test.Setup(t)
 			dir := t.TempDir()
 			ready := filepath.Join(dir, "ready")
 			release := filepath.Join(dir, "release")
 			blocking := signalFileThenWaitScript(ready, release, 50*time.Millisecond)
-			yaml := fmt.Sprintf("max_clean_up_time_sec: 1\nsteps:\n  - name: probe\n    script: %q\n", blocking)
+			yaml := fmt.Sprintf("steps:\n  - name: probe\n    script: %q\n", blocking)
 			switch scenario {
 			case "Repeat":
 				yaml += "    repeat_policy:\n      repeat: while\n      condition: \"true\"\n      expected: \"true\"\n"
 			case "RepeatInterval":
-				yaml = fmt.Sprintf("max_clean_up_time_sec: 1\nsteps:\n  - name: probe\n    script: %q\n    repeat_policy:\n      repeat: while\n      condition: \"true\"\n      expected: \"true\"\n      interval_sec: 30\n", writeFileCommand(ready, "started"))
+				yaml = fmt.Sprintf("steps:\n  - name: probe\n    script: %q\n    repeat_policy:\n      repeat: while\n      condition: \"true\"\n      expected: \"true\"\n      interval_sec: 30\n", writeFileCommand(ready, "started"))
 			case "RetryInterval":
-				yaml = fmt.Sprintf("max_clean_up_time_sec: 1\nsteps:\n  - name: probe\n    script: %q\n    retry_policy:\n      limit: 1\n      interval_sec: 30\n", writeFileCommand(ready, "started")+"\nexit 1")
+				yaml = fmt.Sprintf("steps:\n  - name: probe\n    script: %q\n    retry_policy:\n      limit: 1\n      interval_sec: 30\n", writeFileCommand(ready, "started")+"\nexit 1")
 			case "Delay":
 				yaml = "delay_sec: 30\n" + yaml
 			}
 			dag := th.DAG(t, yaml)
+			dag.MaxCleanUpTime = stopCleanupBudget
 			dagAgent := dag.Agent()
 			done := make(chan struct{})
 			go func() {
@@ -175,10 +184,14 @@ func TestStopCleanupDeadline(t *testing.T) {
 	}
 }
 
-// Cleanup escalation cannot terminate an init or terminal handler.
+// Cleanup escalation cannot terminate an init or terminal handler. The
+// handler still runs a second after the cleanup budget has passed.
 func TestStopHandlerBudgets(t *testing.T) {
+	t.Parallel()
+
 	for _, handler := range []string{"init", "abort", "exit", "timeout-exit"} {
 		t.Run(handler, func(t *testing.T) {
+			t.Parallel()
 			th := test.Setup(t)
 			dir := t.TempDir()
 			ready := filepath.Join(dir, "ready")
@@ -188,14 +201,18 @@ func TestStopHandlerBudgets(t *testing.T) {
 			exited := filepath.Join(dir, "exited")
 			step := signalFileThenWaitScript(ready, release, 50*time.Millisecond)
 			blockedHandler := signalFileThenWaitScript(handlerReady, release, 50*time.Millisecond) + "\n" + writeFileCommand(finished, "done")
-			yaml := fmt.Sprintf("max_clean_up_time_sec: 1\nsteps:\n  - script: %q\nhandler_on:\n  %s:\n    script: %q\n", step, handler, blockedHandler)
+			yaml := fmt.Sprintf("steps:\n  - script: %q\nhandler_on:\n  %s:\n    script: %q\n", step, handler, blockedHandler)
 			if handler == "timeout-exit" {
-				yaml = fmt.Sprintf("timeout_sec: 1\nmax_clean_up_time_sec: 1\nsteps:\n  - script: %q\nhandler_on:\n  exit:\n    script: %q\n", test.Sleep(30*time.Second), blockedHandler)
+				yaml = fmt.Sprintf("steps:\n  - script: %q\nhandler_on:\n  exit:\n    script: %q\n", test.Sleep(30*time.Second), blockedHandler)
 			}
 			if handler != "exit" && handler != "timeout-exit" {
 				yaml += fmt.Sprintf("  exit:\n    script: %q\n", writeFileCommand(exited, "done"))
 			}
 			dag := th.DAG(t, yaml)
+			dag.MaxCleanUpTime = stopCleanupBudget
+			if handler == "timeout-exit" {
+				dag.Timeout = stopCleanupBudget
+			}
 			dagAgent := dag.Agent()
 			done := make(chan struct{})
 			go func() { defer close(done); _ = dagAgent.Run(th.Context) }()
@@ -214,7 +231,7 @@ func TestStopHandlerBudgets(t *testing.T) {
 			select {
 			case <-done:
 				t.Fatal("cleanup escalation terminated a lifecycle handler")
-			case <-time.After(2 * time.Second):
+			case <-time.After(stopCleanupBudget + time.Second):
 			}
 			require.NoError(t, os.WriteFile(release, nil, 0600))
 			waitForCancel(t, done, agentRunCompletionTimeout())
@@ -235,12 +252,14 @@ func TestStopHandlerBudgets(t *testing.T) {
 
 // A second stop shares the first stop's cleanup deadline. Both calls return
 // once that deadline forces termination; a restarted deadline would hold them
-// until about five seconds. Process teardown time is not part of the bound.
+// a second longer. Process teardown time is not part of the bound.
 func TestStopConcurrentDeadline(t *testing.T) {
+	t.Parallel()
+
+	const budget, secondStopAfter = 1500 * time.Millisecond, time.Second
 	th := test.Setup(t)
 	ready := filepath.Join(t.TempDir(), "ready")
 	dag := th.DAG(t, fmt.Sprintf(`
-max_clean_up_time_sec: 3
 steps:
   - script: %q
     repeat_policy:
@@ -248,6 +267,7 @@ steps:
       condition: "true"
       expected: "true"
 `, writeFileCommand(ready, "started")+"\n"+test.Sleep(30*time.Second)))
+	dag.MaxCleanUpTime = budget
 	dagAgent := dag.Agent()
 	done := make(chan struct{})
 	go func() { defer close(done); _ = dagAgent.Run(th.Context) }()
@@ -259,9 +279,9 @@ steps:
 	started := time.Now()
 	firstStop, secondStop := make(chan struct{}), make(chan struct{})
 	go func() { defer close(firstStop); dagAgent.Signal(th.Context, os.Interrupt) }()
-	time.Sleep(2 * time.Second)
+	time.Sleep(secondStopAfter)
 	go func() { defer close(secondStop); dagAgent.Signal(th.Context, os.Interrupt) }()
-	deadline := started.Add(4 * time.Second)
+	deadline := started.Add(secondStopAfter + budget)
 	waitForCancel(t, firstStop, time.Until(deadline))
 	waitForCancel(t, secondStop, time.Until(deadline))
 	waitForCancel(t, done, agentRunCompletionTimeout())
@@ -330,9 +350,12 @@ func (startupSocketServer) Shutdown(context.Context) error { return nil }
 
 // Startup termination cannot wait for a provider that ignores cancellation.
 func TestStopStartup(t *testing.T) {
+	t.Parallel()
+
 	for _, phase := range []string{"BeforeRun", "Dry", "Secrets", "Profile", "LatePanic", "Factory", "Socket"} {
 		for _, signal := range []os.Signal{os.Interrupt, os.Kill} {
 			t.Run(phase+"/"+signal.String(), func(t *testing.T) {
+				t.Parallel()
 				th := test.Setup(t)
 				marker := filepath.Join(t.TempDir(), "executed")
 				script := writeFileCommand(marker, "started")
@@ -421,6 +444,8 @@ func TestStopStartup(t *testing.T) {
 }
 
 func TestStartupPanic(t *testing.T) {
+	t.Parallel()
+
 	th := test.Setup(t, test.WithCaptureLoggingOutput())
 	barrier := &startupBarrier{started: make(chan struct{}), release: make(chan struct{}), returned: make(chan struct{})}
 	barrier.unblock()
@@ -431,8 +456,10 @@ func TestStartupPanic(t *testing.T) {
 }
 
 func TestStopStartupDuplicate(t *testing.T) {
+	t.Parallel()
+
 	th := test.Setup(t)
-	dag := th.DAG(t, "steps:\n  - run: echo done\n")
+	dag := th.DAG(t, "steps:\n  - action: noop\n")
 	first := dag.Agent()
 	first.RunSuccess(t)
 	second := dag.Agent(test.WithDAGRunID(first.Status(th.Context).DAGRunID))
@@ -466,8 +493,11 @@ func (p *rejectingStatusPusher) Push(_ context.Context, status ir.DAGRunStatus) 
 
 // Rejection must not block the consumer that drains runner progress and handlers.
 func TestRejectedStatus(t *testing.T) {
+	t.Parallel()
+
 	for _, nodeStatus := range []ir.NodeStatus{ir.NodeNotStarted, ir.NodeRunning, ir.NodeSucceeded} {
 		t.Run(nodeStatus.String(), func(t *testing.T) {
+			t.Parallel()
 			th := test.Setup(t)
 			marker := filepath.Join(t.TempDir(), "exit")
 			script := "echo done"
@@ -501,12 +531,14 @@ func TestRejectedStatus(t *testing.T) {
 }
 
 func TestStopSharedDeadline(t *testing.T) {
+	t.Parallel()
+
+	const budget = 1500 * time.Millisecond
 	th := test.Setup(t)
 	dir := t.TempDir()
 	ready, release := filepath.Join(dir, "ready"), filepath.Join(dir, "release")
 	handlerReady, handlerRelease := filepath.Join(dir, "handler-ready"), filepath.Join(dir, "handler-release")
 	dag := th.DAG(t, fmt.Sprintf(`
-max_clean_up_time_sec: 3
 steps:
   - name: probe
     script: %q
@@ -518,6 +550,7 @@ handler_on:
   exit:
     script: %q
 `, signalFileThenWaitScript(ready, release, 50*time.Millisecond), signalFileThenWaitScript(handlerReady, handlerRelease, 50*time.Millisecond)))
+	dag.MaxCleanUpTime = budget
 	dagAgent := dag.Agent()
 	done := make(chan struct{})
 	go func() { defer close(done); _ = dagAgent.Run(th.Context) }()
@@ -532,14 +565,16 @@ handler_on:
 	started := time.Now()
 	go func() { defer close(firstStop); dagAgent.Signal(th.Context, os.Interrupt) }()
 	// Finishing steps releases stop callers without limiting the exit handler.
-	time.Sleep(2 * time.Second)
+	// The steps are released a second before the deadline, and the handler
+	// is checked a second after it.
+	time.Sleep(budget - time.Second)
 	require.NoError(t, os.WriteFile(release, nil, 0600))
 	waitForTestFile(t, handlerReady, agentRunStartTimeout())
 	waitForCancel(t, firstStop, time.Second)
 	secondStop := make(chan struct{})
 	go func() { defer close(secondStop); dagAgent.Signal(th.Context, os.Interrupt) }()
 	waitForCancel(t, secondStop, time.Second)
-	time.Sleep(time.Until(started.Add(4 * time.Second)))
+	time.Sleep(time.Until(started.Add(budget + time.Second)))
 	dagAgent.Signal(th.Context, os.Kill)
 	select {
 	case <-done:
@@ -553,8 +588,11 @@ handler_on:
 }
 
 func TestStopCallerCancellation(t *testing.T) {
+	t.Parallel()
+
 	for _, alreadyCanceled := range []bool{false, true} {
 		t.Run(fmt.Sprintf("AlreadyCanceled=%t", alreadyCanceled), func(t *testing.T) {
+			t.Parallel()
 			th := test.Setup(t)
 			dir := t.TempDir()
 			ready, release := filepath.Join(dir, "ready"), filepath.Join(dir, "release")
@@ -721,11 +759,10 @@ func (a *blockedOutputRunStateAttempt) RecordOutputs(ctx context.Context, output
 }
 
 func TestAgent_Run(t *testing.T) {
-	if runtime.GOOS != "windows" {
-		t.Parallel()
-	}
+	t.Parallel()
 
 	t.Run("RunDAG", func(t *testing.T) {
+		t.Parallel()
 		th := test.Setup(t)
 		dag := th.DAG(t, `steps:
   - run: exit 0
@@ -749,6 +786,7 @@ func TestAgent_Run(t *testing.T) {
 		dag.AssertLatestStatus(t, ir.Succeeded)
 	})
 	t.Run("DelayedRunningStatusWriteRemainsActiveUntilTerminalStatus", func(t *testing.T) {
+		t.Parallel()
 		th := test.Setup(t)
 		releaseFile := filepath.Join(t.TempDir(), "release")
 		t.Cleanup(func() {
@@ -812,6 +850,7 @@ func TestAgent_Run(t *testing.T) {
 		{name: "Failure", runID: "outputs-before-completion-failure", command: `echo "result"; exit 1`, finalState: ir.Failed, wantErr: true},
 	} {
 		t.Run("PersistsOutputsBeforeTerminalStatus/"+tc.name, func(t *testing.T) {
+			t.Parallel()
 			th := test.Setup(t)
 			dag := th.DAG(t, fmt.Sprintf(`steps:
   - name: emit
@@ -891,9 +930,10 @@ func TestAgent_Run(t *testing.T) {
 		})
 	}
 	t.Run("RecordsTriggerActor", func(t *testing.T) {
+		t.Parallel()
 		th := test.Setup(t)
 		dag := th.DAG(t, `steps:
-  - run: exit 0
+  - action: noop
 `)
 		dagAgent := dag.Agent(test.WithAgentOptions(agent.Options{
 			TriggerActor: "alice",
@@ -905,6 +945,7 @@ func TestAgent_Run(t *testing.T) {
 		require.Equal(t, "alice", status.TriggerActor)
 	})
 	t.Run("HumanTaskAllowedOnRemoteWorker", func(t *testing.T) {
+		t.Parallel()
 		th := test.Setup(t)
 		dag := th.DAG(t, `steps:
   - id: review
@@ -919,6 +960,7 @@ func TestAgent_Run(t *testing.T) {
 		dag.AssertLatestStatus(t, ir.Waiting)
 	})
 	t.Run("HumanTaskRejectedInSubDAG", func(t *testing.T) {
+		t.Parallel()
 		th := test.Setup(t)
 		dag := th.DAG(t, `steps:
   - id: review
@@ -935,9 +977,10 @@ func TestAgent_Run(t *testing.T) {
 		require.ErrorContains(t, err, "cannot run as a sub-DAG")
 	})
 	t.Run("DeleteOldHistory", func(t *testing.T) {
+		t.Parallel()
 		th := test.Setup(t)
 		dag := th.DAG(t, `steps:
-  - run: exit 0
+  - action: noop
 `)
 		dagAgent := dag.Agent()
 
@@ -956,9 +999,10 @@ func TestAgent_Run(t *testing.T) {
 		dag.AssertDAGRunCount(t, 1)
 	})
 	t.Run("DeleteOldHistoryByRuns", func(t *testing.T) {
+		t.Parallel()
 		th := test.Setup(t)
 		dag := th.DAG(t, `steps:
-  - run: exit 0
+  - action: noop
 `)
 
 		dag.HistRetentionRuns = 2
@@ -972,6 +1016,7 @@ func TestAgent_Run(t *testing.T) {
 		dag.AssertDAGRunCount(t, 2)
 	})
 	t.Run("AlreadyRunning", func(t *testing.T) {
+		t.Parallel()
 		th := test.Setup(t)
 		runDir := t.TempDir()
 		startedFile := filepath.Join(runDir, "started")
@@ -1036,6 +1081,7 @@ func TestAgent_Run(t *testing.T) {
 		}
 	})
 	t.Run("RejectsAlreadyExecutedAttempt", func(t *testing.T) {
+		t.Parallel()
 		th := test.Setup(t)
 		dag := th.DAG(t, `steps:
   - run: exit 0
@@ -1065,12 +1111,13 @@ func TestAgent_Run(t *testing.T) {
 		dag.AssertLatestStatus(t, ir.Failed)
 	})
 	t.Run("ResumesQueuedAttempt", func(t *testing.T) {
+		t.Parallel()
 		// Queue dispatch and seeded step selections persist a queued status
 		// before the agent resumes the attempt, so reopening the attempt file
 		// must not be rejected as a duplicate.
 		th := test.Setup(t)
 		dag := th.DAG(t, `steps:
-  - run: exit 0
+  - action: noop
 `)
 		runID := "queued-attempt-run"
 		prepared, err := th.DAGRunRepository.CreateAttempt(
@@ -1094,6 +1141,7 @@ func TestAgent_Run(t *testing.T) {
 		dag.AssertLatestStatus(t, ir.Succeeded)
 	})
 	t.Run("PreConditionNotMet", func(t *testing.T) {
+		t.Parallel()
 		th := test.Setup(t)
 		dag := th.DAG(t, fmt.Sprintf(`steps:
   - %q
@@ -1115,6 +1163,7 @@ func TestAgent_Run(t *testing.T) {
 		require.Equal(t, ir.NodeNotStarted.String(), dagRunStatus.Nodes[1].Status.String())
 	})
 	t.Run("FinishWithError", func(t *testing.T) {
+		t.Parallel()
 		th := test.Setup(t)
 		errDAG := th.DAG(t, fmt.Sprintf(`steps:
   - run: %q
@@ -1126,9 +1175,10 @@ func TestAgent_Run(t *testing.T) {
 		require.Equal(t, ir.Failed, dagAgent.Status(th.Context).Status)
 	})
 	t.Run("WorkDirSnapshotFailureFailsSuccessfulRun", func(t *testing.T) {
+		t.Parallel()
 		th := test.Setup(t)
 		dag := th.DAG(t, `steps:
-  - run: exit 0
+  - action: noop
 `)
 		runID := "snapshot-failure"
 		snapshotErr := errors.New("snapshot unavailable")
@@ -1157,6 +1207,7 @@ func TestAgent_Run(t *testing.T) {
 		require.Equal(t, 1, workDirs.snapshotCalls)
 	})
 	t.Run("InitFailurePersistsFinishedAt", func(t *testing.T) {
+		t.Parallel()
 		th := test.Setup(t)
 		blockingFile := filepath.Join(t.TempDir(), "not-a-dir")
 		require.NoError(t, os.WriteFile(blockingFile, []byte("x"), 0600))
@@ -1176,9 +1227,10 @@ steps:
 		require.NotEmpty(t, latest.FinishedAt)
 	})
 	t.Run("UnsupportedSocketTransportContinuesRun", func(t *testing.T) {
+		t.Parallel()
 		th := test.Setup(t)
 		dag := th.DAG(t, `steps:
-  - run: exit 0
+  - action: noop
 `)
 		dagAgent := dag.Agent(test.WithAgentOptions(agent.Options{
 			SocketServerFactory: fakeSocketServerFactory(
@@ -1190,6 +1242,7 @@ steps:
 		dag.AssertLatestStatus(t, ir.Succeeded)
 	})
 	t.Run("UnsupportedSocketTransportCanStopWithAbortFlag", func(t *testing.T) {
+		t.Parallel()
 		th := test.Setup(t)
 		runDir := t.TempDir()
 		startedFile := filepath.Join(runDir, "started")
@@ -1209,6 +1262,7 @@ steps:
 				),
 			}),
 		)
+		agent.SetCancelRequestPollForTest(dagAgent.Agent, 50*time.Millisecond)
 		runErr := make(chan error, 1)
 		go func() {
 			runErr <- dagAgent.Run(th.Context)
@@ -1232,6 +1286,7 @@ steps:
 		dag.AssertLatestStatus(t, ir.Aborted)
 	})
 	t.Run("SocketStartupFailureRemainsFatal", func(t *testing.T) {
+		t.Parallel()
 		th := test.Setup(t)
 		dag := th.DAG(t, `steps:
   - run: exit 0
@@ -1245,6 +1300,7 @@ steps:
 		require.ErrorContains(t, err, "synthetic bind failure")
 	})
 	t.Run("FailureHandlerRunsInlineWithoutDAGAutoRetry", func(t *testing.T) {
+		t.Parallel()
 		th := test.Setup(t)
 		marker := filepath.Join(t.TempDir(), "failure-marker")
 		dag := th.DAG(t, fmt.Sprintf(`retry_policy:
@@ -1270,6 +1326,7 @@ steps:
 		require.Equal(t, "failed", string(data))
 	})
 	t.Run("FailureHandlerSkipsRootDAGPendingAutoRetry", func(t *testing.T) {
+		t.Parallel()
 		th := test.Setup(t)
 		marker := filepath.Join(t.TempDir(), "failure-marker")
 		dag := th.DAG(t, fmt.Sprintf(`retry_policy:
@@ -1292,12 +1349,13 @@ steps:
 		require.ErrorIs(t, err, os.ErrNotExist)
 	})
 	t.Run("FinishWithTimeout", func(t *testing.T) {
+		t.Parallel()
 		th := test.Setup(t)
-		timeoutDAG := th.DAG(t, fmt.Sprintf(`timeout_sec: 2
-steps:
+		timeoutDAG := th.DAG(t, fmt.Sprintf(`steps:
   - %q
   - %q
-`, test.Sleep(time.Second), test.Sleep(2*time.Second)))
+`, test.Sleep(100*time.Millisecond), test.Sleep(30*time.Second)))
+		timeoutDAG.Timeout = 500 * time.Millisecond
 		dagAgent := timeoutDAG.Agent()
 		dagAgent.RunError(t)
 
@@ -1305,6 +1363,7 @@ steps:
 		require.Equal(t, ir.Failed, dagAgent.Status(th.Context).Status)
 	})
 	t.Run("ReceiveSignal", func(t *testing.T) {
+		t.Parallel()
 		th := test.Setup(t)
 		releaseFile := filepath.Join(t.TempDir(), "release")
 		dagRunID := "test-dag-run-receive-signal"
@@ -1339,14 +1398,15 @@ steps:
 		dag.AssertLatestStatus(t, ir.Aborted)
 	})
 	t.Run("ExitHandler", func(t *testing.T) {
+		t.Parallel()
 		th := test.Setup(t)
-		dag := th.DAG(t, fmt.Sprintf(`handler_on:
+		dag := th.DAG(t, `handler_on:
   exit:
-    run: %q
+    action: noop
 steps:
-  - %q
-  - %q
-`, "exit 0", "exit 0", "exit 0"))
+  - action: noop
+  - action: noop
+`)
 		dagAgent := dag.Agent()
 		dagAgent.RunSuccess(t)
 
@@ -1362,6 +1422,8 @@ steps:
 	})
 }
 
+// Two subtests set the process environment or working directory, so the test
+// stays serial. They finish before the parallel subtests resume.
 func TestAgent_WorkingDirExpansion(t *testing.T) {
 	t.Run("WorkingDirWithEnvVar", func(t *testing.T) {
 		th := test.Setup(t)
@@ -1384,6 +1446,7 @@ steps:
 	})
 
 	t.Run("WorkingDirWithDAGEnvVar", func(t *testing.T) {
+		t.Parallel()
 		th := test.Setup(t)
 		tempDir := t.TempDir()
 		origWD, err := os.Getwd()
@@ -1409,6 +1472,7 @@ steps:
 	})
 
 	t.Run("WorkingDirWithTildeExpansion", func(t *testing.T) {
+		t.Parallel()
 		th := test.Setup(t)
 
 		// Create DAG with WorkingDir using tilde
@@ -1452,7 +1516,10 @@ steps:
 }
 
 func TestAgent_DryRun(t *testing.T) {
+	t.Parallel()
+
 	t.Run("DryRun", func(t *testing.T) {
+		t.Parallel()
 		th := test.Setup(t)
 
 		dag := th.DAG(t, fmt.Sprintf(`steps:
@@ -1474,6 +1541,7 @@ func TestAgent_Retry(t *testing.T) {
 	t.Parallel()
 
 	t.Run("RetryDAG", func(t *testing.T) {
+		t.Parallel()
 		th := test.Setup(t)
 		// retry DAG that fails
 		dag := th.DAG(t, fmt.Sprintf(`type: graph
@@ -1542,6 +1610,7 @@ steps:
 	})
 
 	t.Run("StepRetry", func(t *testing.T) {
+		t.Parallel()
 		th := test.Setup(t)
 		dag := th.DAG(t, fmt.Sprintf(`type: graph
 steps:
@@ -1654,14 +1723,10 @@ steps:
 }
 
 func TestAgent_HandleHTTP(t *testing.T) {
-	if runtime.GOOS != "windows" {
-		t.Parallel()
-	}
+	t.Parallel()
 
 	t.Run("HTTPValid", func(t *testing.T) {
-		if runtime.GOOS != "windows" {
-			t.Parallel()
-		}
+		t.Parallel()
 		th := test.Setup(t)
 
 		tmpDir := t.TempDir()
@@ -1704,9 +1769,7 @@ func TestAgent_HandleHTTP(t *testing.T) {
 		dag.AssertLatestStatus(t, ir.Aborted)
 	})
 	t.Run("HTTPInvalidRequest", func(t *testing.T) {
-		if runtime.GOOS != "windows" {
-			t.Parallel()
-		}
+		t.Parallel()
 		th := test.Setup(t)
 
 		tmpDir := t.TempDir()
@@ -1743,9 +1806,7 @@ func TestAgent_HandleHTTP(t *testing.T) {
 		dag.AssertLatestStatus(t, ir.Aborted)
 	})
 	t.Run("HTTPHandleCancel", func(t *testing.T) {
-		if runtime.GOOS != "windows" {
-			t.Parallel()
-		}
+		t.Parallel()
 		th := test.Setup(t)
 
 		tmpDir := t.TempDir()

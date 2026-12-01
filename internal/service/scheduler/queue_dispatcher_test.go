@@ -71,6 +71,8 @@ func TestQueueDispatcher_SelectRunnableQueueItemsSkipsOutstandingReservations(t 
 }
 
 func TestQueueDispatcher_SelectRunnableQueueItemsSkipsInvalidItems(t *testing.T) {
+	t.Parallel()
+
 	dispatcher := newQueueDispatcher(queueDispatchDeps{})
 	validRef := ir.NewDAGRunRef("dag", "run-ok")
 

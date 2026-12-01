@@ -98,6 +98,7 @@ func rowsOf(list api.NodeRunList) []string {
 }
 
 func TestNodeRuns(t *testing.T) {
+	t.Parallel()
 	server := seedNodeRuns(t, ir.NodeRunning)
 	for _, base := range []string{"/api/v1/dag-runs/node-runs-api/root", "/api/v1/dag-runs/node-runs-api/root/sub-dag-runs/child"} {
 		get := func(t *testing.T, query string) api.NodeRunList {
@@ -166,6 +167,7 @@ func TestNodeRuns(t *testing.T) {
 // running after the step ended ran when its run stopped without that write,
 // as when its process died, so it ended as the step did.
 func TestNodeRunsOfEndedStep(t *testing.T) {
+	t.Parallel()
 	for stepStatus, want := range map[ir.NodeStatus]api.NodeRunCounts{
 		ir.NodeFailed:  {Total: 4, Succeeded: 1, Failed: 2, Disabled: 1},
 		ir.NodeAborted: {Total: 4, Succeeded: 1, Failed: 1, Aborted: 1, Disabled: 1},

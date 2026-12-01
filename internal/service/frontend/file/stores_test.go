@@ -327,6 +327,8 @@ func TestNewWikiStoreReturnsDirectoryCreationError(t *testing.T) {
 }
 
 func TestNewWikiStoreDataLayoutCompatibility(t *testing.T) {
+	t.Parallel()
+
 	t.Run("fresh store uses Wiki data directory", func(t *testing.T) {
 		dataDir := t.TempDir()
 		wikiStore, err := newWikiStore(&config.Config{Paths: config.PathsConfig{

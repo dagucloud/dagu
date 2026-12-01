@@ -11,6 +11,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/dirlock"
@@ -76,64 +77,70 @@ func TestLeaseInterval(t *testing.T) {
 func TestLeaseTransient(t *testing.T) {
 	t.Parallel()
 
-	lock := &scriptedLock{heartbeat: func(beat int32) error {
-		if beat == 1 {
-			return errors.New("input/output error")
+	synctest.Test(t, func(t *testing.T) {
+		lock := &scriptedLock{heartbeat: func(beat int32) error {
+			if beat == 1 {
+				return errors.New("input/output error")
+			}
+			return nil
+		}}
+		lease := newLockLease(lock, testLeaseStale, time.Now())
+		result, stop := runLease(t, lease)
+
+		select {
+		case err := <-result:
+			t.Fatalf("lease ended on a transient error: %v", err)
+		case <-time.After(2 * testLeaseStale):
 		}
-		return nil
-	}}
-	lease := newLockLease(lock, testLeaseStale, time.Now())
-	result, stop := runLease(t, lease)
+		require.False(t, lease.expired())
 
-	select {
-	case err := <-result:
-		t.Fatalf("lease ended on a transient error: %v", err)
-	case <-time.After(2 * testLeaseStale):
-	}
-	require.False(t, lease.expired())
-
-	stop()
-	require.NoError(t, <-result)
+		stop()
+		require.NoError(t, <-result)
+	})
 }
 
 // A renewal stuck on storage must end the lease before a standby can take over.
 func TestLeaseHang(t *testing.T) {
 	t.Parallel()
 
-	release := make(chan struct{})
-	defer close(release)
-	lock := &scriptedLock{heartbeat: func(int32) error {
-		<-release
-		return nil
-	}}
-	lease := newLockLease(lock, testLeaseStale, time.Now())
-	started := time.Now()
-	result, _ := runLease(t, lease)
+	synctest.Test(t, func(t *testing.T) {
+		release := make(chan struct{})
+		defer close(release)
+		lock := &scriptedLock{heartbeat: func(int32) error {
+			<-release
+			return nil
+		}}
+		lease := newLockLease(lock, testLeaseStale, time.Now())
+		started := time.Now()
+		result, _ := runLease(t, lease)
 
-	select {
-	case err := <-result:
-		require.Error(t, err)
-		require.Less(t, time.Since(started), testLeaseStale, "the lease must end before the lock goes stale")
-	case <-time.After(5 * testLeaseStale):
-		t.Fatal("lease did not end while the renewal hung")
-	}
-	require.True(t, lease.expired())
-	require.EqualValues(t, 1, lock.beats.Load(), "a hung renewal must not start another")
+		select {
+		case err := <-result:
+			require.Error(t, err)
+			require.Less(t, time.Since(started), testLeaseStale, "the lease must end before the lock goes stale")
+		case <-time.After(5 * testLeaseStale):
+			t.Fatal("lease did not end while the renewal hung")
+		}
+		require.True(t, lease.expired())
+		require.EqualValues(t, 1, lock.beats.Load(), "a hung renewal must not start another")
+	})
 }
 
 func TestLeaseLost(t *testing.T) {
 	t.Parallel()
 
-	lock := &scriptedLock{heartbeat: func(int32) error {
-		return dirlock.ErrLockNotHeld
-	}}
-	lease := newLockLease(lock, testLeaseStale, time.Now())
-	started := time.Now()
-	result, _ := runLease(t, lease)
+	synctest.Test(t, func(t *testing.T) {
+		lock := &scriptedLock{heartbeat: func(int32) error {
+			return dirlock.ErrLockNotHeld
+		}}
+		lease := newLockLease(lock, testLeaseStale, time.Now())
+		started := time.Now()
+		result, _ := runLease(t, lease)
 
-	err := <-result
-	require.ErrorIs(t, err, dirlock.ErrLockNotHeld)
-	require.Less(t, time.Since(started), lease.budget, "losing the lock ends the lease at once")
+		err := <-result
+		require.ErrorIs(t, err, dirlock.ErrLockNotHeld)
+		require.Less(t, time.Since(started), lease.budget, "losing the lock ends the lease at once")
+	})
 }
 
 // The lease starts when the renewal that confirms the lock starts. A renewal
@@ -142,20 +149,21 @@ func TestLeaseLost(t *testing.T) {
 func TestLeaseStartHang(t *testing.T) {
 	t.Parallel()
 
-	release := make(chan struct{})
-	lock := &scriptedLock{heartbeat: func(int32) error {
-		<-release
-		return nil
-	}}
-	started := time.Now()
-	_, err := startLockLease(context.Background(), lock, testLeaseStale)
-	require.Error(t, err)
-	require.Less(t, time.Since(started), testLeaseStale, "startup must fail before the lock goes stale")
+	synctest.Test(t, func(t *testing.T) {
+		release := make(chan struct{})
+		lock := &scriptedLock{heartbeat: func(int32) error {
+			<-release
+			return nil
+		}}
+		started := time.Now()
+		_, err := startLockLease(context.Background(), lock, testLeaseStale)
+		require.Error(t, err)
+		require.Less(t, time.Since(started), testLeaseStale, "startup must fail before the lock goes stale")
 
-	close(release)
-	require.Eventually(t, func() bool {
-		return lock.unlocks.Load() == 1
-	}, 5*time.Second, 10*time.Millisecond, "the lock must be released once the renewal returns")
+		close(release)
+		synctest.Wait()
+		require.EqualValues(t, 1, lock.unlocks.Load(), "the lock must be released once the renewal returns")
+	})
 }
 
 // A startup renewal that fails for a moment must be retried rather than end
@@ -163,17 +171,19 @@ func TestLeaseStartHang(t *testing.T) {
 func TestLeaseStartRetry(t *testing.T) {
 	t.Parallel()
 
-	lock := &scriptedLock{heartbeat: func(beat int32) error {
-		if beat == 1 {
-			return errors.New("input/output error")
-		}
-		return nil
-	}}
-	lease, err := startLockLease(context.Background(), lock, testLeaseStale)
-	require.NoError(t, err)
-	require.False(t, lease.expired())
-	require.EqualValues(t, 2, lock.beats.Load())
-	require.Zero(t, lock.unlocks.Load())
+	synctest.Test(t, func(t *testing.T) {
+		lock := &scriptedLock{heartbeat: func(beat int32) error {
+			if beat == 1 {
+				return errors.New("input/output error")
+			}
+			return nil
+		}}
+		lease, err := startLockLease(context.Background(), lock, testLeaseStale)
+		require.NoError(t, err)
+		require.False(t, lease.expired())
+		require.EqualValues(t, 2, lock.beats.Load())
+		require.Zero(t, lock.unlocks.Load())
+	})
 }
 
 // A startup renewal that finds the lock taken over must fail at once.
@@ -252,6 +262,8 @@ func (r *statusRecorder) reported() []serviceregistry.ServiceStatus {
 // A standby can take the lock over while acquiring it stalls. The scheduler
 // that stalled must find that out before it reports itself active.
 func TestLeaseTakenOverDuringAcquire(t *testing.T) {
+	t.Parallel()
+
 	fixture := newHASchedulerFixture(t)
 	sc := newHASchedulerForTest(t, fixture, TestHooks{})
 	registry := &statusRecorder{}
@@ -284,6 +296,8 @@ func (r *stuckEntryReader) Stop() { <-r.release }
 
 // A stop that hangs on storage must not leave a process running with no lock.
 func TestFenceWatchdog(t *testing.T) {
+	t.Parallel()
+
 	fixture := newHASchedulerFixture(t)
 	sc := newHASchedulerForTest(t, fixture, TestHooks{})
 
@@ -307,6 +321,8 @@ func TestFenceWatchdog(t *testing.T) {
 // Stop can return while Start still waits on a loop blocked on the same
 // storage, so the watchdog must outlive Stop.
 func TestFenceWatchdogOutlivesStop(t *testing.T) {
+	t.Parallel()
+
 	fixture := newHASchedulerFixture(t)
 	sc := newHASchedulerForTest(t, fixture, TestHooks{})
 

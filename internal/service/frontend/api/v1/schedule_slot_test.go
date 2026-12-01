@@ -17,6 +17,7 @@ import (
 )
 
 func TestStartForScheduleSlot(t *testing.T) {
+	t.Parallel()
 	server := test.SetupServer(t)
 
 	spec := `
@@ -170,6 +171,7 @@ func valueOrEmpty(value *string) string {
 // The API shows a slot's dates before a run exists: for a slot named or the
 // default one, beside each upcoming run, and on the run once it records them.
 func TestSlotDates(t *testing.T) {
+	t.Parallel()
 	server := test.SetupServer(t)
 
 	dated := `

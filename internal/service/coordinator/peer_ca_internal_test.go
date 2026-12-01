@@ -27,6 +27,8 @@ import (
 )
 
 func TestLoadOrCreatePeerCA(t *testing.T) {
+	t.Parallel()
+
 	path := filepath.Join(t.TempDir(), "coordinator", "peer-ca.pem")
 
 	first, err := LoadOrCreatePeerCA(path)
@@ -42,6 +44,8 @@ func TestLoadOrCreatePeerCA(t *testing.T) {
 
 // Coordinators that start together on one data directory end with one CA.
 func TestLoadOrCreatePeerCAShared(t *testing.T) {
+	t.Parallel()
+
 	path := filepath.Join(t.TempDir(), "coordinator", "peer-ca.pem")
 	const coordinators = 8
 
@@ -64,6 +68,8 @@ func TestLoadOrCreatePeerCAShared(t *testing.T) {
 // A CA file that cannot be read fails and stays in place, so a passing
 // problem never replaces the CA that peers trust.
 func TestLoadOrCreatePeerCAUnreadable(t *testing.T) {
+	t.Parallel()
+
 	path := filepath.Join(t.TempDir(), "peer-ca.pem")
 	require.NoError(t, os.WriteFile(path, []byte("not a CA"), 0o600))
 
@@ -76,6 +82,8 @@ func TestLoadOrCreatePeerCAUnreadable(t *testing.T) {
 }
 
 func TestLoadPeerCA(t *testing.T) {
+	t.Parallel()
+
 	dir := t.TempDir()
 	paths, err := WritePeerInit(filepath.Join(dir, "a"))
 	require.NoError(t, err)
@@ -111,6 +119,8 @@ func TestLoadPeerCA(t *testing.T) {
 }
 
 func TestWritePeerInit(t *testing.T) {
+	t.Parallel()
+
 	dir := filepath.Join(t.TempDir(), "peer")
 
 	paths, err := WritePeerInit(dir)
@@ -136,6 +146,8 @@ func TestWritePeerInit(t *testing.T) {
 
 // peer init refuses to run when any of its files exists, and writes none.
 func TestWritePeerInitExisting(t *testing.T) {
+	t.Parallel()
+
 	for _, name := range []string{"ca.crt", "ca.key", "token"} {
 		t.Run(name, func(t *testing.T) {
 			dir := t.TempDir()

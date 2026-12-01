@@ -198,6 +198,8 @@ steps:
 
 // TestSQLExecutor_SQLite_OutputFormats tests different output formats.
 func TestSQLExecutor_SQLite_OutputFormats(t *testing.T) {
+	parallelUnlessWindows(t)
+
 	tests := []struct {
 		name     string
 		format   string

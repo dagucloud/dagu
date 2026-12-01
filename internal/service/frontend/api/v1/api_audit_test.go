@@ -30,6 +30,7 @@ func (s *restAuditStore) Query(_ context.Context, _ audit.QueryFilter) (*audit.Q
 }
 
 func TestLogRESTAuthDeniedLogsUnresolvedAPIKeyAttempts(t *testing.T) {
+	t.Parallel()
 	store := &restAuditStore{}
 	api := &API{auditService: audit.New(store)}
 	req := newRequestWithRESTAuditSource("Bearer dagu_invalid")
@@ -50,6 +51,7 @@ func TestLogRESTAuthDeniedLogsUnresolvedAPIKeyAttempts(t *testing.T) {
 }
 
 func TestLogRESTAuthDeniedLogsNonAPIKeyAuthFailures(t *testing.T) {
+	t.Parallel()
 	store := &restAuditStore{}
 	api := &API{auditService: audit.New(store)}
 	req := newRequestWithRESTAuditSource("Bearer jwt-invalid")
@@ -68,6 +70,7 @@ func TestLogRESTAuthDeniedLogsNonAPIKeyAuthFailures(t *testing.T) {
 
 // A denied request whose path holds a pasted invite is audited without it.
 func TestLogRESTAuthDeniedRedactsInvites(t *testing.T) {
+	t.Parallel()
 	store := &restAuditStore{}
 	api := &API{auditService: audit.New(store)}
 	req := newRequestWithRESTAuditSource("Bearer jwt-invalid")

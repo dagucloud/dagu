@@ -152,6 +152,8 @@ steps:
 }
 
 func TestCmdStart_BackwardCompatibility(t *testing.T) {
+	t.Parallel()
+
 	t.Run("ShouldRejectParametersAfterWithoutSeparator", func(t *testing.T) {
 		t.Parallel()
 
@@ -365,9 +367,11 @@ func TestRunClosedStdin(t *testing.T) {
 	}
 }
 
-// TestCmdStart_StdinParams replaces the process-global os.Stdin, so the test
-// and its subtests must stay sequential to avoid feeding other commands.
+// The cases run the dagu binary with the params on its own stdin, so they
+// leave the stdin of the test process alone and run in parallel.
 func TestCmdStart_StdinParams(t *testing.T) {
+	t.Parallel()
+
 	positionalDAG := `params: "p1 p2"
 steps:
   - name: "1"
@@ -380,14 +384,13 @@ steps:
 `
 
 	t.Run("PipedPositionalParams", func(t *testing.T) {
-		th := test.SetupCommand(t)
-		dag := th.DAG(t, positionalDAG)
-		pipeCommandStdin(t, "s1 s2\n")
+		t.Parallel()
 
-		th.RunCommand(t, cmd.Start(), test.CmdTest{
-			Args:        []string{"start", "--params-stdin", dag.Location},
-			ExpectedOut: []string{`params="[1=s1 2=s2]`},
-		})
+		th := test.SetupCommand(t, test.WithBuiltExecutable())
+		dag := th.DAG(t, positionalDAG)
+		output, err := runWithStdin(th, "s1 s2\n", "start", "--params-stdin", dag.Location)
+		require.NoError(t, err, "output: %s", output)
+		require.Contains(t, output, `params="[1=s1 2=s2]`)
 		assertLatestParams(t, th, dag.Location, "1=s1 2=s2")
 	})
 
@@ -401,97 +404,99 @@ steps:
 		{name: "QuotedSpaces", input: `" hello world "`, want: "1= hello world "},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			th := test.SetupCommand(t)
+			t.Parallel()
+
+			th := test.SetupCommand(t, test.WithBuiltExecutable())
 			dag := th.DAG(t, "params: default\nsteps:\n  - name: print\n    run: echo ok\n")
-			pipeCommandStdin(t, tt.input)
-			th.RunCommand(t, cmd.Start(), test.CmdTest{
-				Args: []string{"start", "--params-stdin", dag.Location},
-			})
+			output, err := runWithStdin(th, tt.input, "start", "--params-stdin", dag.Location)
+			require.NoError(t, err, "output: %s", output)
 			assertLatestParams(t, th, dag.Location, tt.want)
 		})
 	}
 
 	t.Run("PipedNamedParamsAcrossLines", func(t *testing.T) {
-		th := test.SetupCommand(t)
-		dag := th.DAG(t, namedDAG)
-		pipeCommandStdin(t, "KEY1=\"hello world\"\nKEY2=\"\"\n")
+		t.Parallel()
 
-		th.RunCommand(t, cmd.Start(), test.CmdTest{
-			Args: []string{"start", "--params-stdin", dag.Location},
-		})
+		th := test.SetupCommand(t, test.WithBuiltExecutable())
+		dag := th.DAG(t, namedDAG)
+		output, err := runWithStdin(th, "KEY1=\"hello world\"\nKEY2=\"\"\n", "start", "--params-stdin", dag.Location)
+		require.NoError(t, err, "output: %s", output)
 		assertLatestParams(t, th, dag.Location, "KEY1=hello world KEY2=")
 	})
 
 	t.Run("PipedJSONParams", func(t *testing.T) {
-		th := test.SetupCommand(t)
+		t.Parallel()
+
+		th := test.SetupCommand(t, test.WithBuiltExecutable())
 		dag := th.DAG(t, `params: KEY=default
 steps:
   - name: "1"
     run: "echo $KEY"
 `)
-		pipeCommandStdin(t, `{"KEY":"v1"}`)
-
-		th.RunCommand(t, cmd.Start(), test.CmdTest{
-			Args: []string{"start", "--params-stdin", dag.Location},
-		})
+		output, err := runWithStdin(th, `{"KEY":"v1"}`, "start", "--params-stdin", dag.Location)
+		require.NoError(t, err, "output: %s", output)
 		assertLatestParams(t, th, dag.Location, "KEY=v1")
 	})
 
 	t.Run("EmptyStdinBehavesLikeNoParams", func(t *testing.T) {
-		th := test.SetupCommand(t)
-		dag := th.DAG(t, namedDAG)
-		pipeCommandStdin(t, "")
+		t.Parallel()
 
-		th.RunCommand(t, cmd.Start(), test.CmdTest{
-			Args: []string{"start", "--params-stdin", dag.Location},
-		})
+		th := test.SetupCommand(t, test.WithBuiltExecutable())
+		dag := th.DAG(t, namedDAG)
+		output, err := runWithStdin(th, "", "start", "--params-stdin", dag.Location)
+		require.NoError(t, err, "output: %s", output)
 		assertLatestParams(t, th, dag.Location, "KEY1=default1 KEY2=default2")
 	})
 
 	t.Run("WhitespaceStdinBehavesLikeNoParams", func(t *testing.T) {
-		th := test.SetupCommand(t)
-		dag := th.DAG(t, namedDAG)
-		pipeCommandStdin(t, "  \n\t\n")
+		t.Parallel()
 
-		th.RunCommand(t, cmd.Start(), test.CmdTest{
-			Args: []string{"start", "--params-stdin", dag.Location},
-		})
+		th := test.SetupCommand(t, test.WithBuiltExecutable())
+		dag := th.DAG(t, namedDAG)
+		output, err := runWithStdin(th, "  \n\t\n", "start", "--params-stdin", dag.Location)
+		require.NoError(t, err, "output: %s", output)
 		assertLatestParams(t, th, dag.Location, "KEY1=default1 KEY2=default2")
 	})
 
 	t.Run("ParamsFlagTakesPrecedenceOverStdin", func(t *testing.T) {
-		th := test.SetupCommand(t)
-		dag := th.DAG(t, positionalDAG)
-		pipeCommandStdin(t, "s1 s2\n")
+		t.Parallel()
 
-		th.RunCommand(t, cmd.Start(), test.CmdTest{
-			Args: []string{"start", "--params-stdin", `--params="c1 c2"`, dag.Location},
-		})
+		th := test.SetupCommand(t, test.WithBuiltExecutable())
+		dag := th.DAG(t, positionalDAG)
+		output, err := runWithStdin(th, "s1 s2\n", "start", "--params-stdin", `--params="c1 c2"`, dag.Location)
+		require.NoError(t, err, "output: %s", output)
 		assertLatestParams(t, th, dag.Location, "1=c1 2=c2")
 	})
 
 	t.Run("DashArgsTakePrecedenceOverStdin", func(t *testing.T) {
-		th := test.SetupCommand(t)
-		dag := th.DAG(t, positionalDAG)
-		pipeCommandStdin(t, "s1 s2\n")
+		t.Parallel()
 
-		th.RunCommand(t, cmd.Start(), test.CmdTest{
-			Args: []string{"start", "--params-stdin", dag.Location, "--", "d1", "d2"},
-		})
+		th := test.SetupCommand(t, test.WithBuiltExecutable())
+		dag := th.DAG(t, positionalDAG)
+		output, err := runWithStdin(th, "s1 s2\n", "start", "--params-stdin", dag.Location, "--", "d1", "d2")
+		require.NoError(t, err, "output: %s", output)
 		assertLatestParams(t, th, dag.Location, "1=d1 2=d2")
 	})
 
 	t.Run("RejectsTooManyPositionalFromStdin", func(t *testing.T) {
-		th := test.SetupCommand(t)
-		dag := th.DAG(t, positionalDAG)
-		pipeCommandStdin(t, "one two three\n")
+		t.Parallel()
 
-		err := th.RunCommandWithError(t, cmd.Start(), test.CmdTest{
-			Args: []string{"start", "--params-stdin", dag.Location},
-		})
+		th := test.SetupCommand(t, test.WithBuiltExecutable())
+		dag := th.DAG(t, positionalDAG)
+		output, err := runWithStdin(th, "one two three\n", "start", "--params-stdin", dag.Location)
 		require.Error(t, err)
-		require.Contains(t, err.Error(), "too many positional params: expected at most 2, got 3")
+		require.Contains(t, output, "too many positional params: expected at most 2, got 3")
 	})
+}
+
+// runWithStdin runs the dagu binary with args and input on its stdin, and
+// returns its output.
+func runWithStdin(th test.Command, input string, args ...string) (string, error) {
+	command := exec.Command(th.Config.Paths.Executable, test.WithConfigFlag(args, th.Config)...) //nolint:gosec // Test executes the repository binary.
+	command.Env = th.ChildEnv
+	command.Stdin = strings.NewReader(input)
+	output, err := command.CombinedOutput()
+	return string(output), err
 }
 
 // pipeCommandStdin replaces process stdin with a pipe holding input until the
@@ -524,6 +529,8 @@ func assertLatestParams(t *testing.T, th test.Command, dagPath, want string) {
 }
 
 func TestCmdStart_FromRunID(t *testing.T) {
+	t.Parallel()
+
 	t.Run("RejectsStdinParams", func(t *testing.T) {
 		t.Parallel()
 		th := test.SetupCommand(t)
@@ -579,6 +586,8 @@ steps:
 }
 
 func TestCmdStart_Only(t *testing.T) {
+	t.Parallel()
+
 	const chainDAG = `steps:
   - id: first
     run: echo first
@@ -1095,6 +1104,8 @@ func outputVariable(t *testing.T, node *ir.Node, key string) string {
 }
 
 func TestCmdStart_DuplicateRunIDDoesNotOverwriteExistingAttempt(t *testing.T) {
+	t.Parallel()
+
 	th := test.SetupCommand(t)
 
 	dag := th.DAG(t, `name: duplicate-start-dag
@@ -1129,6 +1140,8 @@ steps:
 }
 
 func TestCmdStart_AcceptsLegacyProcArtifactsDuringContextInit(t *testing.T) {
+	t.Parallel()
+
 	th := test.SetupCommand(t)
 
 	dag := th.DAG(t, `name: start-after-legacy-proc
@@ -1248,6 +1261,8 @@ func TestStartCommand_ServiceDAGFollowsCurrentDefinition(t *testing.T) {
 // A run removes the build env file its launcher wrote for it, so the file
 // does not outlive a launcher that ends first.
 func TestStartRemovesItsBuildEnvFile(t *testing.T) {
+	t.Parallel()
+
 	th := test.SetupCommand(t, test.WithBuiltExecutable())
 	dag := th.DAG(t, "steps:\n  - command: echo ok\n")
 	env, cleanup, err := buildenv.Prepare(buildenv.NewSnapshot([]string{"KEY=value"}, false))

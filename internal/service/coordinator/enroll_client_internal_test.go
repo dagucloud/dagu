@@ -44,6 +44,8 @@ func (c replyingCoordinator) Enroll(_ context.Context, req *coordinatorv1.Enroll
 // even from a coordinator that passed the pin check (Spec 108 §Worker
 // Side).
 func TestEnrollChecksReply(t *testing.T) {
+	t.Parallel()
+
 	ca, other := newTestCA(t), newTestCA(t)
 	invite, _, err := newInvite(ca.cert)
 	require.NoError(t, err)
@@ -193,6 +195,8 @@ var notCoordinatorProfiles = map[string]func(*x509.Certificate){
 // certificate whose coordinator does not know Enroll is one that predates
 // it.
 func TestEnrollCoordinatorProfile(t *testing.T) {
+	t.Parallel()
+
 	ca := newTestCA(t)
 	invite, _, err := newInvite(ca.cert)
 	require.NoError(t, err)
@@ -249,6 +253,8 @@ func signedBy(t *testing.T, ca *PeerCA, key any, template *x509.Certificate) []b
 // earlier connection attempt failed, as when an address resolves to more
 // than one coordinator.
 func TestEnrollErrorOrder(t *testing.T) {
+	t.Parallel()
+
 	refused := status.Error(codes.PermissionDenied, invalidInviteMessage)
 	unavailable := status.Error(codes.Unavailable, "connection error")
 	for _, tc := range []struct {
@@ -277,6 +283,8 @@ func TestEnrollErrorOrder(t *testing.T) {
 // Own certificates from the invite's CA itself are no coordinator of
 // built-in TLS either: their profile tells them apart.
 func TestEnrollOwnChainWithBuiltinName(t *testing.T) {
+	t.Parallel()
+
 	inviteCA := newTestCA(t)
 	invite, _, err := newInvite(inviteCA.cert)
 	require.NoError(t, err)
@@ -306,6 +314,8 @@ func TestEnrollOwnChainWithBuiltinName(t *testing.T) {
 // A pin with its length that decodes to no SHA-256 digest names no CA, so
 // the invite is refused before any dial.
 func TestParseInviteMalformedPin(t *testing.T) {
+	t.Parallel()
+
 	invite, _, err := newInvite(newTestCA(t).cert)
 	require.NoError(t, err)
 	secret := invite[len(invite)-inviteFieldLength:]

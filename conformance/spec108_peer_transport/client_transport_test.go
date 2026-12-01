@@ -183,6 +183,7 @@ func (s startAll) h2cCallers(t *testing.T) []string {
 // System status still lists a refused caller (Spec 108 §start-all After the
 // Upgrade, §Require TLS, §h2c Callers).
 func TestStartAllBuiltinTLS(t *testing.T) {
+	t.Parallel()
 	dagu := harness.NewRunner(t)
 	services := startStartAll(t, dagu, "DAGU_COORDINATOR_REQUIRE_TLS=true")
 	output := waitForOutput(t, services.process,
@@ -203,52 +204,42 @@ func TestStartAllBuiltinTLS(t *testing.T) {
 	assert.Equal(t, []string{"127.0.0.1 older version"}, services.h2cCallers(t))
 }
 
-// A worker on h2c, as every worker before Spec 108 is, is still served,
-// and the Workers list says why it uses h2c (Spec 108 §Versions, §Workers
-// List).
-func TestH2CWorkerServed(t *testing.T) {
+// Peers on h2c are still served, and the Workers list says why each uses
+// it: a worker on peer.insecure, as every worker before Spec 108 is; a
+// worker whose path passes a proxy that expects plaintext gRPC, which falls
+// back to h2c; and a process that predates Spec 108 and sends no reason,
+// which reads as an older version. Workers' calls are on the Workers page
+// only, and the older process's other calls are listed as h2c callers
+// (Spec 108 §Versions, §Workers List, §Plaintext Proxy, §Two Transports on
+// One Port, §h2c Callers).
+func TestH2CPeers(t *testing.T) {
+	t.Parallel()
 	dagu := harness.NewRunner(t)
 	services := startStartAll(t, dagu)
-	worker := dagu.StartWithEnv(nil, "worker", "--worker.id=h2c-worker", "--worker.health-port=0",
+
+	insecureWorker := dagu.StartWithEnv(nil, "worker", "--worker.id=h2c-worker", "--worker.health-port=0",
 		"--worker.coordinators="+services.coordinator, "--peer.insecure")
-	waitForOutput(t, worker, h2cInsecure)
+	waitForOutput(t, insecureWorker, h2cInsecure)
 	assert.Equal(t, listedWorker{ID: "h2c-worker", Connection: "plaintext", PlaintextReason: "peer.insecure"},
 		services.waitForWorker(t, "h2c-worker"))
-	assert.Empty(t, services.h2cCallers(t), "workers' calls are on the Workers page only")
-}
 
-// A process that predates Spec 108 sends no h2c reason: its heartbeat reads
-// as an older version on the Workers list, and its other calls are listed
-// as h2c callers (Spec 108 §Two Transports on One Port, §h2c Callers).
-func TestOlderH2CProcess(t *testing.T) {
-	dagu := harness.NewRunner(t)
-	services := startStartAll(t, dagu)
-	client := coordinatorv1.NewCoordinatorServiceClient(dialCoordinator(t, services.coordinator, insecure.NewCredentials()))
-
-	_, err := client.Heartbeat(callContext(t), &coordinatorv1.HeartbeatRequest{WorkerId: "old-worker"}, grpc.WaitForReady(true))
-	require.NoError(t, err)
-	assert.Equal(t, listedWorker{ID: "old-worker", Connection: "plaintext", PlaintextReason: "older version"},
-		services.waitForWorker(t, "old-worker"))
-
-	_, err = client.GetWorkers(callContext(t), &coordinatorv1.GetWorkersRequest{})
-	require.NoError(t, err)
-	assert.Equal(t, []string{"127.0.0.1 older version"}, services.h2cCallers(t))
-}
-
-// A worker whose path to the coordinator passes a proxy that expects
-// plaintext gRPC falls back to h2c and keeps working (Spec 108 §Plaintext
-// Proxy).
-func TestPlaintextProxyFallback(t *testing.T) {
-	dagu := harness.NewRunner(t)
-	services := startStartAll(t, dagu)
 	proxy := plaintextProxy(t, services.coordinator)
-
-	worker := services.startSharedWorker(t, dagu, "proxied-worker", proxy)
-	waitForOutput(t, worker, builtinFromDataDir,
+	proxied := services.startSharedWorker(t, dagu, "proxied-worker", proxy)
+	waitForOutput(t, proxied, builtinFromDataDir,
 		"Built-in TLS failed on the network path; using h2c for 10 minutes",
 		"Peer transport to "+proxy+": h2c (from tls failed on the network path)")
 	assert.Equal(t, listedWorker{ID: "proxied-worker", Connection: "plaintext", PlaintextReason: "tls failed on the network path"},
 		services.waitForWorker(t, "proxied-worker"))
+	assert.Empty(t, services.h2cCallers(t), "workers' calls are on the Workers page only")
+
+	client := coordinatorv1.NewCoordinatorServiceClient(dialCoordinator(t, services.coordinator, insecure.NewCredentials()))
+	_, err := client.Heartbeat(callContext(t), &coordinatorv1.HeartbeatRequest{WorkerId: "old-worker"}, grpc.WaitForReady(true))
+	require.NoError(t, err)
+	assert.Equal(t, listedWorker{ID: "old-worker", Connection: "plaintext", PlaintextReason: "older version"},
+		services.waitForWorker(t, "old-worker"))
+	_, err = client.GetWorkers(callContext(t), &coordinatorv1.GetWorkersRequest{})
+	require.NoError(t, err)
+	assert.Equal(t, []string{"127.0.0.1 older version"}, services.h2cCallers(t))
 }
 
 // plaintextProxy forwards connections to target, and closes one that starts

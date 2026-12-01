@@ -94,6 +94,13 @@ func (p *project) settle() {
 	}
 }
 
+// on returns the project with the test t, for a subtest.
+func (p *project) on(t *testing.T) *project {
+	q := *p
+	q.t = t
+	return &q
+}
+
 func (p *project) env() []string {
 	return []string{"DAGU_HOME=" + p.home}
 }
@@ -187,6 +194,17 @@ func (p *project) events(dag string, query url.Values) api.RunHistoryEvents {
 func (p *project) availability(dag string) api.SampleAvailability {
 	p.t.Helper()
 	return getJSON[api.SampleAvailability](p, http.StatusOK, "/dags/"+dag+"/run-history/availability", nil)
+}
+
+// uptimeOf returns the uptime of the 24 hours window, when the API gives it.
+func (p *project) uptimeOf(dag string) (float64, bool) {
+	p.t.Helper()
+	for _, w := range p.availability(dag).Windows {
+		if w.Window == api.AvailabilityWindowWindowN24h && w.Uptime != nil {
+			return *w.Uptime, true
+		}
+	}
+	return 0, false
 }
 
 // logState logs the output of the server and of the schedulers, then the runs

@@ -17,6 +17,7 @@ import (
 	"strings"
 	"sync"
 	"syscall"
+	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/runenv"
 
@@ -92,6 +93,10 @@ type harnessExecutor struct {
 	promptSubmitted        bool
 	determinedStatus       ir.NodeStatus
 	hasDeterminedStatus    bool
+	// reconcileInterval and jobGracePeriod replace managedReconcileInterval
+	// and managedJobGracePeriod when set.
+	reconcileInterval time.Duration
+	jobGracePeriod    time.Duration
 
 	// container-run state (SDK path); set under mu while a containerized step runs
 	containerClient *dockerexec.Client

@@ -27,6 +27,8 @@ import (
 )
 
 func TestAttempt_Open(t *testing.T) {
+	t.Parallel()
+
 	dir := createTempDir(t)
 	file := filepath.Join(dir, "status.dat")
 
@@ -47,6 +49,8 @@ func TestAttempt_Open(t *testing.T) {
 }
 
 func TestAttempt_OpenRejectsCorruptDAGDefinition(t *testing.T) {
+	t.Parallel()
+
 	dir := createTempDir(t)
 	file := filepath.Join(dir, "status.dat")
 	ctx := context.Background()
@@ -65,6 +69,8 @@ func TestAttempt_OpenRejectsCorruptDAGDefinition(t *testing.T) {
 }
 
 func TestAttempt_Write(t *testing.T) {
+	t.Parallel()
+
 	dir := createTempDir(t)
 	file := filepath.Join(dir, "status.dat")
 
@@ -96,6 +102,8 @@ func TestAttempt_Write(t *testing.T) {
 }
 
 func TestAttempt_Read(t *testing.T) {
+	t.Parallel()
+
 	dir := createTempDir(t)
 	file := filepath.Join(dir, "status.dat")
 
@@ -140,6 +148,8 @@ func TestAttempt_Read(t *testing.T) {
 }
 
 func TestAttempt_ReadStatusHonorsCanceledContext(t *testing.T) {
+	t.Parallel()
+
 	dir := createTempDir(t)
 	file := filepath.Join(dir, "status.dat")
 
@@ -171,6 +181,8 @@ func TestAttempt_ReadStatusUncachedDoesNotPopulateCache(t *testing.T) {
 }
 
 func TestAttempt_Compact(t *testing.T) {
+	t.Parallel()
+
 	dir := createTempDir(t)
 	file := filepath.Join(dir, "status.dat")
 
@@ -228,6 +240,8 @@ func TestAttempt_Compact(t *testing.T) {
 }
 
 func TestAttempt_CompactReopensWriter(t *testing.T) {
+	t.Parallel()
+
 	dir := createTempDir(t)
 	file := filepath.Join(dir, "status.dat")
 
@@ -255,6 +269,8 @@ func TestAttempt_CompactReopensWriter(t *testing.T) {
 }
 
 func TestAttempt_Close(t *testing.T) {
+	t.Parallel()
+
 	dir := createTempDir(t)
 	file := filepath.Join(dir, "status.dat")
 
@@ -287,6 +303,8 @@ func TestAttempt_Close(t *testing.T) {
 // another host replaces the file. Closing the file under the writer stands
 // in for that.
 func TestAttempt_WriteReopensUnusableFile(t *testing.T) {
+	t.Parallel()
+
 	ctx := context.Background()
 
 	t.Run("WritePersists", func(t *testing.T) {
@@ -326,6 +344,8 @@ func blockStatusFile(t *testing.T, file string) {
 }
 
 func TestAttempt_HandleNonExistentFile(t *testing.T) {
+	t.Parallel()
+
 	dir := createTempDir(t)
 	file := filepath.Join(dir, "invalid.dat")
 
@@ -351,6 +371,8 @@ func TestAttempt_HandleNonExistentFile(t *testing.T) {
 }
 
 func TestAttempt_EmptyFile(t *testing.T) {
+	t.Parallel()
+
 	dir := createTempDir(t)
 	file := filepath.Join(dir, "empty.dat")
 
@@ -372,6 +394,8 @@ func TestAttempt_EmptyFile(t *testing.T) {
 }
 
 func TestAttempt_InvalidJSON(t *testing.T) {
+	t.Parallel()
+
 	dir := createTempDir(t)
 	file := filepath.Join(dir, "invalid.dat")
 
@@ -395,6 +419,8 @@ func TestAttempt_InvalidJSON(t *testing.T) {
 }
 
 func TestAttempt_CorruptedStatusFile(t *testing.T) {
+	t.Parallel()
+
 	t.Run("EmptyFile", func(t *testing.T) {
 		dir := createTempDir(t)
 		file := filepath.Join(dir, "empty.jsonl")
@@ -446,6 +472,8 @@ func TestAttempt_CorruptedStatusFile(t *testing.T) {
 }
 
 func TestAttempt_ReadStatusFromTheEnd(t *testing.T) {
+	t.Parallel()
+
 	// snapshots writes one status line per PID, the way the writer appends them.
 	snapshots := func(t *testing.T, pids ...int) []byte {
 		t.Helper()
@@ -505,6 +533,8 @@ func TestAttempt_ReadStatusFromTheEnd(t *testing.T) {
 // that ends in a partial line, as a write cut off by a crash or a full disk
 // leaves it, is read back, and that complete lines get no blank line.
 func TestAttempt_WriteAfterPartialLine(t *testing.T) {
+	t.Parallel()
+
 	ctx := context.Background()
 	line := func(t *testing.T, pid int) []byte {
 		t.Helper()
@@ -588,6 +618,8 @@ func TestAttempt_WriteAfterPartialLine(t *testing.T) {
 // A running attempt writes change records, and each status it writes reads
 // back as written. Close leaves one full record.
 func TestAttempt_WritesChangeRecords(t *testing.T) {
+	t.Parallel()
+
 	ctx := context.Background()
 	att := openAttemptForTest(t)
 	st := wideStatus(20)
@@ -617,6 +649,8 @@ func TestAttempt_WritesChangeRecords(t *testing.T) {
 // A record that another writer appends between two of the runner's, such as
 // an approval, does not break the runner's change records.
 func TestAttempt_ChangeRecordAfterOtherWriter(t *testing.T) {
+	t.Parallel()
+
 	ctx := context.Background()
 	att := openAttemptForTest(t)
 	st := wideStatus(20)
@@ -642,6 +676,8 @@ func TestAttempt_ChangeRecordAfterOtherWriter(t *testing.T) {
 // still starts a line of its own, so the run's later statuses and the status
 // that Close compacts are not lost.
 func TestAttempt_WriteAfterOtherWritersPartialLine(t *testing.T) {
+	t.Parallel()
+
 	ctx := context.Background()
 	att := openAttemptForTest(t)
 	st := wideStatus(20)
@@ -670,6 +706,8 @@ func TestAttempt_WriteAfterOtherWritersPartialLine(t *testing.T) {
 // Once another attempt replaces the file, as its compaction does, the line the
 // runner's next change record would build on is gone.
 func TestAttempt_WriteAfterReplacedFile(t *testing.T) {
+	t.Parallel()
+
 	if runtime.GOOS == "windows" {
 		t.Skip("Windows cannot replace a file that another handle holds open")
 	}
@@ -692,6 +730,8 @@ func TestAttempt_WriteAfterReplacedFile(t *testing.T) {
 }
 
 func TestSafeRename(t *testing.T) {
+	t.Parallel()
+
 	dir := createTempDir(t)
 	sourceFile := filepath.Join(dir, "source.txt")
 	targetFile := filepath.Join(dir, "target.txt")
@@ -723,6 +763,8 @@ func TestSafeRename(t *testing.T) {
 }
 
 func TestAttempt_HideAndIsHidden(t *testing.T) {
+	t.Parallel()
+
 	ctx := context.Background()
 
 	// Create attempt
@@ -1134,6 +1176,8 @@ func writeJSONToFile(t *testing.T, file string, obj any) {
 }
 
 func TestAttempt_WriteOutputs(t *testing.T) {
+	t.Parallel()
+
 	ctx := context.Background()
 
 	t.Run("WriteValidOutputs", func(t *testing.T) {
@@ -1241,6 +1285,8 @@ func TestAttempt_WriteOutputs(t *testing.T) {
 }
 
 func TestAttempt_ReadOutputs(t *testing.T) {
+	t.Parallel()
+
 	ctx := context.Background()
 
 	t.Run("ReadExistingOutputs", func(t *testing.T) {
@@ -1328,6 +1374,8 @@ func TestAttempt_ReadOutputs(t *testing.T) {
 }
 
 func TestAttempt_WriteStepMessages(t *testing.T) {
+	t.Parallel()
+
 	ctx := context.Background()
 
 	t.Run("WriteAndReadStepMessages", func(t *testing.T) {

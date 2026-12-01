@@ -134,6 +134,8 @@ func keepCredential(t *testing.T, dataDir string, ca testCA, invite string, notA
 // validity remain, 30 days after issuance for a 90-day certificate. One
 // with no expiry date never is (Spec 108 §Renewal).
 func TestRenewalDue(t *testing.T) {
+	t.Parallel()
+
 	now := time.Date(2026, time.December, 1, 0, 0, 0, 0, time.UTC)
 	day := 24 * time.Hour
 	for _, tc := range []struct {
@@ -158,6 +160,8 @@ func TestRenewalDue(t *testing.T) {
 // it from then on. A failure with every coordinator keeps the current
 // certificate (Spec 108 §Renewal).
 func TestMembershipRenews(t *testing.T) {
+	t.Parallel()
+
 	for _, tc := range []struct {
 		name      string
 		errs      map[string]error
@@ -203,6 +207,8 @@ func TestMembershipRenews(t *testing.T) {
 // current certificate in use, so a later attempt renews again (Spec 108
 // §Renewal).
 func TestMembershipRenewalNotKept(t *testing.T) {
+	t.Parallel()
+
 	if runtime.GOOS == "windows" {
 		t.Skip("needs a rename onto a directory to fail")
 	}
@@ -232,6 +238,8 @@ func TestMembershipRenewalNotKept(t *testing.T) {
 // worker keeps the refusal with its certificate, so a restart exits
 // (Spec 108 §Renewal, §Worker Start).
 func TestMembershipRenewalRefusedAsRevoked(t *testing.T) {
+	t.Parallel()
+
 	ca := newTestCA(t)
 	fake := enrolling(ca)
 	renew := newFakeRenew(ca, fake, map[string]error{coordinatorA: removedAnswer})
@@ -254,6 +262,8 @@ func TestMembershipRenewalRefusedAsRevoked(t *testing.T) {
 // A worker whose kept certificate expired enrolls again with worker.invite,
 // and without one exits at start (Spec 108 §Worker Start).
 func TestMembershipExpiredCertificate(t *testing.T) {
+	t.Parallel()
+
 	t.Run("WithInvite", func(t *testing.T) {
 		ca := newTestCA(t)
 		invite := ca.invite(t)

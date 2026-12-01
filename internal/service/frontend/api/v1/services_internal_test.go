@@ -31,6 +31,7 @@ func (r schedulerMembers) GetServiceMembers(context.Context, serviceregistry.Ser
 }
 
 func TestSchedulerPauseStateReportsWhetherASchedulerRuns(t *testing.T) {
+	t.Parallel()
 	pauseState := func(t *testing.T, registry serviceregistry.ServiceRegistry) openapiv1.SchedulerPauseState {
 		t.Helper()
 		a := &API{
@@ -87,6 +88,7 @@ func (c *h2cCallersClient) GetH2CCallers(_ context.Context, member serviceregist
 // GET /services/coordinator lists each active coordinator's h2c callers, and
 // leaves them out for one that cannot report them (Spec 108 §h2c Callers).
 func TestCoordinatorStatusListsH2CCallers(t *testing.T) {
+	t.Parallel()
 	client := &h2cCallersClient{callers: map[string][]*coordinatorv1.H2CCaller{
 		"current": {{Host: "10.0.0.5", Reason: "peer.insecure", LastCallAt: 1_800_000_000}},
 	}}

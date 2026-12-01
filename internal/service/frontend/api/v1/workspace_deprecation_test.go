@@ -21,6 +21,7 @@ import (
 )
 
 func TestGetWorkspaceDeprecation(t *testing.T) {
+	t.Parallel()
 	dagsDir := t.TempDir()
 	baseConfig := filepath.Join(dagsDir, "workspaces", "billing", "base.yaml")
 	require.NoError(t, os.MkdirAll(filepath.Dir(baseConfig), 0o750))

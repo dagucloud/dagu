@@ -6,6 +6,7 @@ package computer
 import (
 	"encoding/json"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/desktop"
@@ -42,36 +43,38 @@ func keyPress(keys ...string) computeruse.Action {
 func TestPinnedRecordingRunsOnAnotherDevice(t *testing.T) {
 	t.Parallel()
 
-	learned := elementRun(t)
-	learned.focusOn("amountBox")
-	learned.sessions = []*scriptedSession{{turns: []*computeruse.Turn{
-		actions(clickAt(290, 152)), actions(typing("12,000")), actions(keyPress("ctrl", "s")), actions(clickAt(235, 194)), done("Posted"),
-	}}}
-	before := time.Now().UTC()
-	require.NoError(t, learned.execute(`{"variables": {"amount": "12,000"}, "do": [{"act": "Post the invoice"}]}`, nil).err)
+	synctest.Test(t, func(t *testing.T) {
+		learned := elementRun(t)
+		learned.focusOn("amountBox")
+		learned.sessions = []*scriptedSession{{turns: []*computeruse.Turn{
+			actions(clickAt(290, 152)), actions(typing("12,000")), actions(keyPress("ctrl", "s")), actions(clickAt(235, 194)), done("Posted"),
+		}}}
+		before := time.Now().UTC()
+		require.NoError(t, learned.execute(`{"variables": {"amount": "12,000"}, "do": [{"act": "Post the invoice"}]}`, nil).err)
 
-	pinned := pinOf(t, lookupRecording(t, learned, "Post the invoice"))
-	assert.Equal(t, 1, pinned.Op, "the position counts from 1")
-	assert.Equal(t, opAct, pinned.Kind)
-	assert.Equal(t, systemWindows, pinned.System)
-	assert.False(t, pinned.SavedAt.Before(before), "saved when the run ran")
-	assert.Empty(t, pinned.Unpinnable)
-	steps := marshal(t, pinned.Recorded)
-	assert.JSONEq(t, `[
+		pinned := pinOf(t, lookupRecording(t, learned, "Post the invoice"))
+		assert.Equal(t, 1, pinned.Op, "the position counts from 1")
+		assert.Equal(t, opAct, pinned.Kind)
+		assert.Equal(t, systemWindows, pinned.System)
+		assert.False(t, pinned.SavedAt.Before(before), "saved when the run ran")
+		assert.Empty(t, pinned.Unpinnable)
+		steps := marshal(t, pinned.Recorded)
+		assert.JSONEq(t, `[
 		{"click": {"app": "expense", "role": "text_field", "id": "amountBox"}},
 		{"type": {"into": {"app": "expense", "role": "text_field", "id": "amountBox"}, "text": "%amount%"}},
 		{"key": "ctrl+s", "focus": {"app": "expense", "role": "text_field", "id": "amountBox"}},
 		{"click": {"app": "expense", "role": "button", "name": "保存", "id": "saveButton"}}
 	]`, steps, "typed values keep their placeholder, and keys the element they went to")
 
-	device := elementRun(t)
-	replayed := device.execute(`{"ai": "never", "variables": {"amount": "8,500"}, "do": [{"act": {"instruction": "Post the invoice", "recorded": {"windows": `+steps+`}}}]}`, nil)
-	require.NoError(t, replayed.err)
-	events := operationEvents(replayed.exec.GetAgentSession())
-	require.Len(t, events, 1)
-	assert.Equal(t, agentstep.StatusCacheHit, events[0].Status)
-	assert.Equal(t, agentstep.ViaElement, events[0].Via)
-	assert.Equal(t, []string{"move 290,152", "left down #1", "focus amountBox", "type 8,500", "focus amountBox", "key ctrl", "key s", "move 235,194", "left down #1"}, device.backend.inputs())
+		device := elementRun(t)
+		replayed := device.execute(`{"ai": "never", "variables": {"amount": "8,500"}, "do": [{"act": {"instruction": "Post the invoice", "recorded": {"windows": `+steps+`}}}]}`, nil)
+		require.NoError(t, replayed.err)
+		events := operationEvents(replayed.exec.GetAgentSession())
+		require.Len(t, events, 1)
+		assert.Equal(t, agentstep.StatusCacheHit, events[0].Status)
+		assert.Equal(t, agentstep.ViaElement, events[0].Via)
+		assert.Equal(t, []string{"move 290,152", "left down #1", "focus amountBox", "type 8,500", "focus amountBox", "key ctrl", "key s", "move 235,194", "left down #1"}, device.backend.inputs())
+	})
 }
 
 // When a pinned step misses and the model finishes the act, the recording
@@ -80,19 +83,21 @@ func TestPinnedRecordingRunsOnAnotherDevice(t *testing.T) {
 func TestHealedPinnedActRecordsTheStepsThatRan(t *testing.T) {
 	t.Parallel()
 
-	const pinned = `[{"type": {"into": {"role": "text_field", "id": "amountBox"}, "text": "%amount%"}}, {"wait": "10ms"}, {"click": {"role": "button", "name": "送信", "id": "submit"}}]`
-	run := elementRun(t)
-	run.sessions = []*scriptedSession{{turns: []*computeruse.Turn{actions(clickAt(235, 194)), done("Saved")}}}
-	healed := run.execute(`{"variables": {"amount": "12,000"}, "do": [{"act": {"instruction": "Save the invoice", "recorded": {"windows": `+pinned+`}}}]}`, nil)
-	require.NoError(t, healed.err)
-	assert.Equal(t, agentstep.StatusHealed, operationEvents(healed.exec.GetAgentSession())[0].Status)
+	synctest.Test(t, func(t *testing.T) {
+		const pinned = `[{"type": {"into": {"role": "text_field", "id": "amountBox"}, "text": "%amount%"}}, {"wait": "10ms"}, {"click": {"role": "button", "name": "送信", "id": "submit"}}]`
+		run := elementRun(t)
+		run.sessions = []*scriptedSession{{turns: []*computeruse.Turn{actions(clickAt(235, 194)), done("Saved")}}}
+		healed := run.execute(`{"variables": {"amount": "12,000"}, "do": [{"act": {"instruction": "Save the invoice", "recorded": {"windows": `+pinned+`}}}]}`, nil)
+		require.NoError(t, healed.err)
+		assert.Equal(t, agentstep.StatusHealed, operationEvents(healed.exec.GetAgentSession())[0].Status)
 
-	steps := marshal(t, pinOf(t, lookupRecording(t, run, "Save the invoice")).Recorded)
-	assert.JSONEq(t, `[
+		steps := marshal(t, pinOf(t, lookupRecording(t, run, "Save the invoice")).Recorded)
+		assert.JSONEq(t, `[
 		{"type": {"into": {"role": "text_field", "id": "amountBox"}, "text": "%amount%"}},
 		{"wait": "10ms"},
 		{"click": {"app": "expense", "role": "button", "name": "保存", "id": "saveButton"}}
 	]`, steps, "the pinned steps that ran, then what the model did in place of the one that missed")
+	})
 }
 
 // When a pinned step misses, the model that takes over is told every step
@@ -100,13 +105,15 @@ func TestHealedPinnedActRecordsTheStepsThatRan(t *testing.T) {
 func TestHealedPinnedActKnowsTheStepsThatActed(t *testing.T) {
 	t.Parallel()
 
-	const pinned = `[{"key": "ctrl+s"}, {"click": {"role": "button", "name": "送信", "id": "submit"}}]`
-	run := elementRun(t)
-	run.sessions = []*scriptedSession{{turns: []*computeruse.Turn{done("It was saved")}}}
-	healed := run.execute(`{"find_within": "50ms", "do": [{"act": {"instruction": "Save the invoice", "recorded": {"windows": `+pinned+`}}}]}`, nil)
-	require.NoError(t, healed.err)
-	require.Len(t, run.sessionOptions, 1)
-	assert.Contains(t, run.sessionOptions[0].System, "already carried out: key ctrl+s. The replay stopped because ")
+	synctest.Test(t, func(t *testing.T) {
+		const pinned = `[{"key": "ctrl+s"}, {"click": {"role": "button", "name": "送信", "id": "submit"}}]`
+		run := elementRun(t)
+		run.sessions = []*scriptedSession{{turns: []*computeruse.Turn{done("It was saved")}}}
+		healed := run.execute(`{"find_within": "50ms", "do": [{"act": {"instruction": "Save the invoice", "recorded": {"windows": `+pinned+`}}}]}`, nil)
+		require.NoError(t, healed.err)
+		require.Len(t, run.sessionOptions, 1)
+		assert.Contains(t, run.sessionOptions[0].System, "already carried out: key ctrl+s. The replay stopped because ")
+	})
 }
 
 // An element without an id is looked for in its closest named container, so
@@ -114,24 +121,26 @@ func TestHealedPinnedActKnowsTheStepsThatActed(t *testing.T) {
 func TestPinnedRecordingNamesTheContainer(t *testing.T) {
 	t.Parallel()
 
-	elements := expenseElements()
-	for i := range elements {
-		if elements[i].ID == "paymentSaveButton" {
-			elements[i].ID = ""
+	synctest.Test(t, func(t *testing.T) {
+		elements := expenseElements()
+		for i := range elements {
+			if elements[i].ID == "paymentSaveButton" {
+				elements[i].ID = ""
+			}
 		}
-	}
-	learned := elementRun(t)
-	learned.elements.elements = elements
-	learned.sessions = []*scriptedSession{{turns: []*computeruse.Turn{actions(clickAt(255, 384)), done("Saved")}}}
-	require.NoError(t, learned.execute(`{"do": [{"act": "Save the payment"}]}`, nil).err)
+		learned := elementRun(t)
+		learned.elements.elements = elements
+		learned.sessions = []*scriptedSession{{turns: []*computeruse.Turn{actions(clickAt(255, 384)), done("Saved")}}}
+		require.NoError(t, learned.execute(`{"do": [{"act": "Save the payment"}]}`, nil).err)
 
-	steps := marshal(t, pinOf(t, lookupRecording(t, learned, "Save the payment")).Recorded)
-	assert.JSONEq(t, `[{"click": {"app": "expense", "role": "button", "name": "保存", "in": {"role": "group", "name": "支払情報"}}}]`, steps)
+		steps := marshal(t, pinOf(t, lookupRecording(t, learned, "Save the payment")).Recorded)
+		assert.JSONEq(t, `[{"click": {"app": "expense", "role": "button", "name": "保存", "in": {"role": "group", "name": "支払情報"}}}]`, steps)
 
-	device := elementRun(t)
-	device.elements.elements = elements
-	require.NoError(t, device.execute(`{"ai": "never", "do": [{"act": {"instruction": "Save the payment", "recorded": {"windows": `+steps+`}}}]}`, nil).err)
-	assert.Equal(t, []string{"move 255,384", "left down #1"}, device.backend.inputs(), "the button in the group, not the other 保存")
+		device := elementRun(t)
+		device.elements.elements = elements
+		require.NoError(t, device.execute(`{"ai": "never", "do": [{"act": {"instruction": "Save the payment", "recorded": {"windows": `+steps+`}}}]}`, nil).err)
+		assert.Equal(t, []string{"move 255,384", "left down #1"}, device.backend.inputs(), "the button in the group, not the other 保存")
+	})
 }
 
 // Each recorded action becomes the pinned step that does the same, and an
@@ -234,29 +243,31 @@ func TestPinnedRecordingConvertsEachAction(t *testing.T) {
 func TestPinnedRecordingReadsExtractOnAnotherDevice(t *testing.T) {
 	t.Parallel()
 
-	const schema = `{"type": "object", "properties": {"amount": {"type": "number"}, "lines": {"type": "array", "items": {"type": "object", "properties": {"item": {"type": "string"}, "amount": {"type": "number"}}}}}}`
-	learned := elementRun(t)
-	withTable(learned)
-	learned.elements.tableRows = [][]string{{"りんご", "1,200"}}
-	learned.vision.extract = `{"amount": {"value": 12000, "element": "e3"}, "lines": {"container": {"role": "list", "name": "明細"}, "columns": {"item": "品目", "amount": "金額"}, "rows": [{"item": "りんご", "amount": 1200}]}}`
-	require.NoError(t, learned.execute(`{"do": [{"extract": {"instruction": "The invoice", "schema": `+schema+`}}]}`, nil).err)
+	synctest.Test(t, func(t *testing.T) {
+		const schema = `{"type": "object", "properties": {"amount": {"type": "number"}, "lines": {"type": "array", "items": {"type": "object", "properties": {"item": {"type": "string"}, "amount": {"type": "number"}}}}}}`
+		learned := elementRun(t)
+		withTable(learned)
+		learned.elements.tableRows = [][]string{{"りんご", "1,200"}}
+		learned.vision.extract = `{"amount": {"value": 12000, "element": "e3"}, "lines": {"container": {"role": "list", "name": "明細"}, "columns": {"item": "品目", "amount": "金額"}, "rows": [{"item": "りんご", "amount": 1200}]}}`
+		require.NoError(t, learned.execute(`{"do": [{"extract": {"instruction": "The invoice", "schema": `+schema+`}}]}`, nil).err)
 
-	pinned := pinOf(t, lookupRecording(t, learned, "The invoice"))
-	assert.Equal(t, opExtract, pinned.Kind)
-	fields := marshal(t, pinned.Fields)
-	assert.JSONEq(t, `{
+		pinned := pinOf(t, lookupRecording(t, learned, "The invoice"))
+		assert.Equal(t, opExtract, pinned.Kind)
+		fields := marshal(t, pinned.Fields)
+		assert.JSONEq(t, `{
 		"amount": {"app": "expense", "role": "text_field", "id": "amountBox"},
 		"lines": {"container": {"app": "expense", "role": "list", "name": "明細"}, "columns": {"item": "品目", "amount": "金額"}}
 	}`, fields)
 
-	device := elementRun(t)
-	withTable(device)
-	device.elements.tableRows = [][]string{{"みかん", "3,400"}}
-	replayed := device.execute(`{"ai": "never", "do": [{"extract": {"instruction": "The invoice", "schema": `+schema+`, "fields": {"windows": `+fields+`}}}]}`, nil)
-	require.NoError(t, replayed.err)
-	assert.EqualValues(t, 12000, replayed.exec.GetOutputs()["amount"])
-	assert.Equal(t, []any{map[string]any{"item": "みかん", "amount": int64(3400)}}, replayed.exec.GetOutputs()["lines"])
-	assert.Empty(t, device.vision.requests, "no model request")
+		device := elementRun(t)
+		withTable(device)
+		device.elements.tableRows = [][]string{{"みかん", "3,400"}}
+		replayed := device.execute(`{"ai": "never", "do": [{"extract": {"instruction": "The invoice", "schema": `+schema+`, "fields": {"windows": `+fields+`}}}]}`, nil)
+		require.NoError(t, replayed.err)
+		assert.EqualValues(t, 12000, replayed.exec.GetOutputs()["amount"])
+		assert.Equal(t, []any{map[string]any{"item": "みかん", "amount": int64(3400)}}, replayed.exec.GetOutputs()["lines"])
+		assert.Empty(t, device.vision.requests, "no model request")
+	})
 }
 
 // Only a recording of a format this engine replays that recorded something

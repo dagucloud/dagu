@@ -32,24 +32,20 @@ const (
 )
 
 // queueItemsScanCap bounds records scanned by one item-list request.
-var queueItemsScanCap = 500
+const queueItemsScanCap = 500
 
 // queuedCountScanCap bounds how many queued items a single count may scan.
 // Counting is O(items) with a status read per item, so an uncapped scan on a
 // deep queue can take tens of seconds and stall both GET /queues and the queues
 // SSE topic. Past the cap the count is reported as a lower bound via the
 // queuedCountCapped/totalQueuedCapped flags.
-//
-// Declared as a var so tests can lower it instead of enqueuing thousands of runs.
-var queuedCountScanCap = 500
+const queuedCountScanCap = 500
 
 // queuedCountRequestScanCap bounds how many queued entries a single request may
 // scan across all queues combined. The per-queue cap alone does not bound a
 // request: collectQueues counts every queue returned by QueueList, so the total
 // would still grow with the number of queues.
-//
-// Declared as a var for the same reason as queuedCountScanCap.
-var queuedCountRequestScanCap = 2000
+const queuedCountRequestScanCap = 2000
 
 // scanBudget bounds the queued entries one request may scan in total, shared
 // across every queue that request counts.
@@ -81,7 +77,7 @@ func (b *scanBudget) limit(n int) int {
 
 // ListQueues implements api.StrictServerInterface.
 func (a *API) ListQueues(ctx context.Context, _ api.ListQueuesRequestObject) (api.ListQueuesResponseObject, error) {
-	queueMap, err := a.collectQueues(ctx, "", queuesPageScan())
+	queueMap, err := a.collectQueues(ctx, "", a.queuesPageScan())
 	if err != nil {
 		return nil, err
 	}
@@ -135,7 +131,7 @@ func (a *API) ListQueues(ctx context.Context, _ api.ListQueuesRequestObject) (ap
 
 // GetQueue implements api.StrictServerInterface.
 func (a *API) GetQueue(ctx context.Context, req api.GetQueueRequestObject) (api.GetQueueResponseObject, error) {
-	queueMap, err := a.collectQueues(ctx, req.Name, queuesPageScan())
+	queueMap, err := a.collectQueues(ctx, req.Name, a.queuesPageScan())
 	if err != nil {
 		return nil, err
 	}
@@ -284,7 +280,10 @@ type queueScan struct {
 }
 
 // queuesPageScan reads queues the way the Queues page shows them.
-func queuesPageScan() queueScan {
+func (a *API) queuesPageScan() queueScan {
+	if a.queuesPageBounds.total > 0 {
+		return a.queuesPageBounds
+	}
 	return queueScan{total: queuedCountRequestScanCap, perQueue: queuedCountScanCap}
 }
 
@@ -467,9 +466,13 @@ func (a *API) listVisibleQueuedItems(ctx context.Context, queueName string, limi
 
 	items := make([]api.DAGRunSummary, 0, limit)
 	currentCursor := cursor
+	scanCap := a.queueItemsScanLimit
+	if scanCap <= 0 {
+		scanCap = queueItemsScanCap
+	}
 	scanned := 0
-	for len(items) < limit && scanned < queueItemsScanCap {
-		batchSize := min(max(limit-len(items), 1), queueCursorScanBatch, queueItemsScanCap-scanned)
+	for len(items) < limit && scanned < scanCap {
+		batchSize := min(max(limit-len(items), 1), queueCursorScanBatch, scanCap-scanned)
 		page, err := a.queueStore.ListCursor(ctx, queueName, currentCursor, batchSize)
 		if err != nil {
 			return nil, "", err

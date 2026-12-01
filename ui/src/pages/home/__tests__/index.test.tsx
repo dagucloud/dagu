@@ -14,6 +14,9 @@ import { I18nProvider } from '@/i18n/I18nProvider';
 import { defaultWorkspaceSelection } from '@/lib/workspace';
 
 import HomePage from '..';
+import { preloadStaticCatalogs } from '@/test/catalogs';
+
+preloadStaticCatalogs();
 
 const useAuthMock = vi.fn();
 const useIsAdminMock = vi.fn();

@@ -6,6 +6,7 @@ package runtime_test
 import (
 	"context"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
@@ -21,15 +22,21 @@ import (
 )
 
 // freshProcesses answers that its entries, newest first, are every DAG's
-// fresh ones.
+// fresh ones, and that the processes of those runs are alive. A run listed
+// as fresh but reported dead would be repaired to failed once the startup
+// grace of a stale run ends, which a slow runner reaches.
 type freshProcesses []procctrl.ProcEntry
 
 func (freshProcesses) ListAlive(context.Context, string) ([]ir.DAGRunRef, error) { return nil, nil }
-func (freshProcesses) IsRunAlive(context.Context, string, ir.DAGRunRef) (bool, error) {
-	return false, nil
+func (p freshProcesses) IsRunAlive(_ context.Context, _ string, run ir.DAGRunRef) (bool, error) {
+	return slices.ContainsFunc(p, func(entry procctrl.ProcEntry) bool {
+		return entry.Meta.DAGRunID == run.ID
+	}), nil
 }
-func (freshProcesses) IsAttemptAlive(context.Context, string, ir.DAGRunRef, string) (bool, error) {
-	return false, nil
+func (p freshProcesses) IsAttemptAlive(_ context.Context, _ string, run ir.DAGRunRef, attemptID string) (bool, error) {
+	return slices.ContainsFunc(p, func(entry procctrl.ProcEntry) bool {
+		return entry.Meta.DAGRunID == run.ID && entry.Meta.AttemptID == attemptID
+	}), nil
 }
 func (p freshProcesses) FreshEntriesByDAGName(context.Context, string, string) ([]procctrl.ProcEntry, error) {
 	return p, nil

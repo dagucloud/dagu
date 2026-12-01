@@ -5,8 +5,10 @@ package cloudreport
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -132,7 +134,13 @@ func newTestShipper(
 // runShipper is startShipper that also returns the shipper.
 func runShipper(t *testing.T, d *auditDir, level config.AuditLevel, console *auditConsole) (*AuditShipper, *fakeClock) {
 	t.Helper()
-	s := newTestShipper(fileaudit.NewFeed(d.dir), d.state, filemonitor.NewLease(d.stateFile, nil), level, console.send)
+	return runShipperOn(t, fileaudit.NewFeed(d.dir), d, level, console)
+}
+
+// runShipperOn is runShipper reading feed in place of d's audit files.
+func runShipperOn(t *testing.T, feed AuditFeed, d *auditDir, level config.AuditLevel, console *auditConsole) (*AuditShipper, *fakeClock) {
+	t.Helper()
+	s := newTestShipper(feed, d.state, filemonitor.NewLease(d.stateFile, nil), level, console.send)
 	clock := &fakeClock{t: t, waits: make(chan time.Duration, 16), fire: make(chan time.Time), at: testClockStart}
 	s.after, s.now = clock.after, clock.now
 	s.start(t.Context())
@@ -163,6 +171,8 @@ func sentEntries(batches []auditBatch) []*audit.Entry {
 // 100 MCP calls, 80 reads and 20 changes, write 300 local entries. Of each
 // call only the result goes, and at changes no successful read.
 func TestAuditShipperLevels(t *testing.T) {
+	t.Parallel()
+
 	for level, want := range map[config.AuditLevel]int{config.AuditChanges: 20, config.AuditAll: 100} {
 		t.Run(string(level), func(t *testing.T) {
 			d := newAuditDir(t)
@@ -187,6 +197,8 @@ func TestAuditShipperLevels(t *testing.T) {
 }
 
 func TestAuditShipperSendsWhatTheLevelSends(t *testing.T) {
+	t.Parallel()
+
 	entry := func(category audit.Category, action, result, tool string) *audit.Entry {
 		return &audit.Entry{Category: category, Action: action, Result: result, MCPTool: tool, Masked: true}
 	}
@@ -218,6 +230,8 @@ func TestAuditShipperSendsWhatTheLevelSends(t *testing.T) {
 // Entries written before masking at write, or while the secret values failed
 // to load, lack the marker and are never sent.
 func TestAuditShipperSendsOnlyMaskedEntries(t *testing.T) {
+	t.Parallel()
+
 	d := newAuditDir(t)
 	unmarked, err := fileaudit.New(d.dir, 0)
 	require.NoError(t, err)
@@ -237,6 +251,8 @@ func TestAuditShipperSendsOnlyMaskedEntries(t *testing.T) {
 // Entries the level skips move the saved position without a send, and a
 // server without new entries writes nothing.
 func TestAuditShipperIdleWritesNothing(t *testing.T) {
+	t.Parallel()
+
 	d := newAuditDir(t)
 	d.writeCall(t, testClockStart, "dagu_read")
 	state := &countingStore{StateStore: d.state}
@@ -257,10 +273,10 @@ func TestAuditShipperIdleWritesNothing(t *testing.T) {
 
 // After a full batch, the next one goes at once.
 func TestAuditShipperSendsFullBatchesAtOnce(t *testing.T) {
+	t.Parallel()
+
 	d := newAuditDir(t)
-	for range 1500 {
-		d.write(t, testClockStart, audit.NewEntry(audit.CategoryTerminal, "command", "u1", "ops"))
-	}
+	writeCommands(t, d, auditBatchEntries+1)
 	console := newAuditConsole()
 
 	startShipper(t, d, config.AuditAll, console)
@@ -268,7 +284,7 @@ func TestAuditShipperSendsFullBatchesAtOnce(t *testing.T) {
 	batches := console.sent()
 	require.Len(t, batches, 2)
 	assert.Len(t, batches[0].Entries, auditBatchEntries)
-	assert.Len(t, batches[1].Entries, 500)
+	assert.Len(t, batches[1].Entries, 1)
 }
 
 // countingFeed counts the reads of a feed.
@@ -285,6 +301,8 @@ func (f *countingFeed) Read(ctx context.Context, q audit.FeedQuery) (audit.FeedC
 // A batch Console did not store goes again as built: a line past the read
 // budget behind it is not read again while Console fails.
 func TestAuditShipperResendsWithoutReadingAgain(t *testing.T) {
+	t.Parallel()
+
 	d := newAuditDir(t)
 	entry := d.write(t, testClockStart, audit.NewEntry(audit.CategoryTerminal, "command", "u1", "ops"))
 	appendRaw(t, d, strings.Repeat("x", 10<<20))
@@ -316,6 +334,8 @@ func TestAuditShipperResendsWithoutReadingAgain(t *testing.T) {
 // A batch Console did not store moves nothing, and goes again on the next
 // pass.
 func TestAuditShipperResendsWhatConsoleDidNotStore(t *testing.T) {
+	t.Parallel()
+
 	d := newAuditDir(t)
 	entry := d.write(t, testClockStart, audit.NewEntry(audit.CategoryTerminal, "command", "u1", "ops"))
 	console := newAuditConsole()
@@ -336,6 +356,8 @@ func TestAuditShipperResendsWhatConsoleDidNotStore(t *testing.T) {
 // The start is saved before the first batch, so a file removed before that
 // batch is stored counts as lost, even after a restart.
 func TestAuditShipperKeepsItsStartWhenTheFirstSendFails(t *testing.T) {
+	t.Parallel()
+
 	d := newAuditDir(t)
 	yesterday := testClockStart.AddDate(0, 0, -1)
 	d.write(t, yesterday, audit.NewEntry(audit.CategoryTerminal, "command", "u1", "ops"))
@@ -358,6 +380,8 @@ func TestAuditShipperKeepsItsStartWhenTheFirstSendFails(t *testing.T) {
 // A check of every file whose batch Console did not store runs again on the
 // next pass, not a minute later.
 func TestAuditShipperRepeatsAFailedFullCheck(t *testing.T) {
+	t.Parallel()
+
 	d := newAuditDir(t)
 	console := newAuditConsole()
 	clock := startShipper(t, d, config.AuditAll, console)
@@ -374,34 +398,64 @@ func TestAuditShipperRepeatsAFailedFullCheck(t *testing.T) {
 	assert.Equal(t, late.ID, entries[0].ID)
 }
 
-// Large entries end a batch before 1,000, and the rest go in the next one at
-// once.
+// sizedFeed holds entries stored in size bytes each, as large entries are,
+// and returns one per read. Its entries are all ones the level sends.
+type sizedFeed struct {
+	entries []*audit.Entry
+	size    int64
+}
+
+func (*sizedFeed) Unsent(context.Context, []byte) (int64, error) { return 0, nil }
+
+func (f *sizedFeed) Read(_ context.Context, q audit.FeedQuery) (audit.FeedChunk, error) {
+	var next int
+	if len(q.Position) > 0 {
+		if err := json.Unmarshal(q.Position, &next); err != nil {
+			return audit.FeedChunk{}, err
+		}
+	}
+	var chunk audit.FeedChunk
+	if next < len(f.entries) && q.Limit > 0 {
+		chunk.Entries, chunk.Bytes = f.entries[next:next+1], f.size
+		next++
+	}
+	chunk.Position, _ = json.Marshal(next)
+	chunk.More = next < len(f.entries)
+	return chunk, nil
+}
+
+// Large entries end a batch before auditBatchEntries, and the rest go in the
+// next one at once.
 func TestAuditShipperBoundsBatchBytes(t *testing.T) {
-	d := newAuditDir(t)
-	for range 10 {
-		entry := audit.NewEntry(audit.CategoryTerminal, "command", "u1", "ops")
-		entry.Details = `{"command":"` + strings.Repeat("x", 600<<10) + `"}`
-		d.write(t, testClockStart, entry)
+	t.Parallel()
+
+	// A batch reads until its entries pass auditBatchBytes, here at the
+	// third; the fourth is left for the next.
+	feed := &sizedFeed{size: auditBatchBytes/3 + 1}
+	for i := range 4 {
+		feed.entries = append(feed.entries, maskedEntry(strconv.Itoa(i)))
 	}
 	console := newAuditConsole()
 
-	startShipper(t, d, config.AuditAll, console)
+	runShipperOn(t, feed, newAuditDir(t), config.AuditAll, console)
 
 	batches := console.sent()
-	require.Greater(t, len(batches), 1)
-	assert.Len(t, sentEntries(batches), 10)
+	require.Len(t, batches, 2)
+	assert.Len(t, batches[0].Entries, 3)
+	assert.Len(t, batches[1].Entries, 1)
 }
 
 // endlessFeed always has more to read and never an entry to send, as a long
-// backlog the level skips. reading closes once the shipper reads on from a
-// read that returned More.
+// backlog of unsent bytes that the level skips. reading closes once the
+// shipper reads on from a read that returned More.
 type endlessFeed struct {
+	unsent  int64
 	reads   atomic.Int32
 	once    sync.Once
 	reading chan struct{}
 }
 
-func (*endlessFeed) Unsent(context.Context, []byte) (int64, error) { return 0, nil }
+func (f *endlessFeed) Unsent(context.Context, []byte) (int64, error) { return f.unsent, nil }
 
 func (f *endlessFeed) Read(context.Context, audit.FeedQuery) (audit.FeedChunk, error) {
 	if f.reads.Add(1) > 2 {
@@ -412,6 +466,8 @@ func (f *endlessFeed) Read(context.Context, audit.FeedQuery) (audit.FeedChunk, e
 
 // Stopping does not wait for the shipper to read through a backlog.
 func TestAuditShipperStopsDuringALongRead(t *testing.T) {
+	t.Parallel()
+
 	d := newAuditDir(t)
 	feed := &endlessFeed{reading: make(chan struct{})}
 	s := newTestShipper(feed, d.state, filemonitor.NewLease(d.stateFile, nil), config.AuditChanges, newAuditConsole().send)
@@ -437,6 +493,8 @@ func TestAuditShipperStopsDuringALongRead(t *testing.T) {
 // An entry stamped just before midnight lands in yesterday's file after the
 // day changed; the check of every file, once a minute, finds it.
 func TestAuditShipperFindsLateEntriesWithinAMinute(t *testing.T) {
+	t.Parallel()
+
 	d := newAuditDir(t)
 	console := newAuditConsole()
 	clock := startShipper(t, d, config.AuditAll, console)
@@ -455,6 +513,8 @@ func TestAuditShipperFindsLateEntriesWithinAMinute(t *testing.T) {
 // A request carries one gap: losses of two reasons go in two batches, and
 // losses of one reason merge into one range.
 func TestAuditShipperSendsOneGapPerBatch(t *testing.T) {
+	t.Parallel()
+
 	d := newAuditDir(t)
 	yesterday := testClockStart.AddDate(0, 0, -1)
 	d.write(t, yesterday, audit.NewEntry(audit.CategoryTerminal, "command", "u1", "ops"))
@@ -487,7 +547,7 @@ func TestAuditShipperSendsOneGapPerBatch(t *testing.T) {
 
 func appendRaw(t *testing.T, d *auditDir, text string) {
 	t.Helper()
-	f, err := os.OpenFile(filepath.Join(d.dir, testClockStart.Format("2006-01-02")+".jsonl"), os.O_APPEND|os.O_WRONLY, 0o600)
+	f, err := os.OpenFile(filepath.Join(d.dir, testClockStart.Format("2006-01-02")+".jsonl"), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
 	require.NoError(t, err)
 	_, err = f.WriteString(text)
 	require.NoError(t, err)
@@ -497,6 +557,8 @@ func appendRaw(t *testing.T, d *auditDir, text string) {
 // A gap resent after an answer was lost keeps its ID, so Console stores it
 // once; widening its range gives it a new one.
 func TestAuditGapIDDerivesFromReasonAndRange(t *testing.T) {
+	t.Parallel()
+
 	from, to := testClockStart, testClockStart.Add(time.Hour)
 	gap := mergeLosses(nil, []audit.FeedLoss{{Reason: audit.LossRejected, From: from, To: to}})
 	again := mergeLosses(nil, []audit.FeedLoss{{Reason: audit.LossRejected, From: from, To: to}})
@@ -513,6 +575,8 @@ func TestAuditGapIDDerivesFromReasonAndRange(t *testing.T) {
 // One process per installation sends; another takes over when it stops, and
 // goes on from what Console stored.
 func TestAuditShipperLease(t *testing.T) {
+	t.Parallel()
+
 	d := newAuditDir(t)
 	first := d.write(t, testClockStart, audit.NewEntry(audit.CategoryTerminal, "command", "u1", "ops"))
 	holderConsole := newAuditConsole()

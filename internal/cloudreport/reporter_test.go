@@ -32,7 +32,10 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-const testTimeout = 5 * time.Second
+// testTimeout bounds each wait for something the reporter must do. Under
+// the race detector on a busy runner, encoding a large report alone can take
+// seconds, and a longer bound costs nothing once it is done.
+const testTimeout = 30 * time.Second
 
 var (
 	testStartedAt  = time.Date(2026, 10, 9, 12, 0, 0, 0, time.UTC)
@@ -96,6 +99,8 @@ func (b stubBacklog) Backlog(context.Context) (int64, time.Time, bool) {
 // Reports carry the audit level, and what waits to be sent while an audit
 // shipper runs in the process and knows it (RFC 021 Verification 22).
 func TestReportCarriesAudit(t *testing.T) {
+	t.Parallel()
+
 	oldest := time.Date(2026, 10, 10, 9, 14, 3, 0, time.UTC)
 	for name, tc := range map[string]struct {
 		audit Audit

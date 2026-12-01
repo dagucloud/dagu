@@ -7,9 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"os"
-	"path/filepath"
 	"testing"
-	"time"
 
 	api "github.com/dagucloud/dagu/v2/api/v1"
 	"github.com/stretchr/testify/assert"
@@ -53,8 +51,10 @@ func markerNames(t *testing.T, dir string) []string {
 
 // A selected-steps run calls the handlers of the DAG that run after the steps
 // only when the selection has a graph end step. A handler that is not called
-// leaves no node in the run status. The init handler runs as for any run.
-func TestSelectedStepsCallHandlersOnlyForEndStep(t *testing.T) {
+// leaves no node in the run status. The init handler runs as for any run, and
+// a run of the whole DAG calls the handlers as before.
+func TestHandlers(t *testing.T) {
+	t.Parallel()
 	server := newServer(t)
 
 	tests := []struct {
@@ -70,22 +70,24 @@ func TestSelectedStepsCallHandlersOnlyForEndStep(t *testing.T) {
 		{name: "interior_failure", steps: []string{"b"}, failAt: "exit 1", wantRun: api.StatusFailed, wantFiles: []string{"init"}},
 		{name: "end", steps: []string{"c"}, failAt: "true", wantRun: api.StatusSuccess, wantFiles: []string{"exit", "init", "success"}, wantNodes: true},
 		{name: "interior_and_end", steps: []string{"b", "c"}, failAt: "true", wantRun: api.StatusSuccess, wantFiles: []string{"exit", "init", "success"}, wantNodes: true},
+		{name: "full", failAt: "true", wantRun: api.StatusSuccess, wantFiles: []string{"exit", "init", "success"}, wantNodes: true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 			markers := t.TempDir()
 			dagName := "handlers_" + tt.name
 			createDAG(t, server, dagName, handlersDAG(markers, tt.failAt))
 
-			runID := startRun(t, server, "/api/v1/dags/"+dagName+"/start", map[string]any{"steps": tt.steps})
+			body := map[string]any{}
+			if tt.steps != nil {
+				body["steps"] = tt.steps
+			}
+			runID := startRun(t, server, "/api/v1/dags/"+dagName+"/start", body)
 			waitForStatus(t, server, dagName, runID, tt.wantRun)
 
 			// The final status is written after the handlers, so the markers
 			// are complete once the run has ended.
-			require.EventuallyWithT(t, func(c *assert.CollectT) {
-				assert.Equal(c, tt.wantFiles, markerNames(t, markers))
-			}, timeout, 200*time.Millisecond)
-			time.Sleep(500 * time.Millisecond)
 			assert.Equal(t, tt.wantFiles, markerNames(t, markers))
 
 			var details api.GetDAGRunDetails200JSONResponse
@@ -99,21 +101,6 @@ func TestSelectedStepsCallHandlersOnlyForEndStep(t *testing.T) {
 				assert.Nil(t, details.DagRunDetails.OnFailure)
 				assert.Nil(t, details.DagRunDetails.OnExit)
 			}
-			assert.FileExists(t, filepath.Join(markers, "init"))
 		})
 	}
-}
-
-// A run of the whole DAG calls the handlers as before.
-func TestFullRunCallsHandlers(t *testing.T) {
-	server := newServer(t)
-	markers := t.TempDir()
-	const dagName = "handlers_full"
-	createDAG(t, server, dagName, handlersDAG(markers, "true"))
-
-	runID := startRun(t, server, "/api/v1/dags/"+dagName+"/start", map[string]any{})
-	waitForStatus(t, server, dagName, runID, api.StatusSuccess)
-	require.EventuallyWithT(t, func(c *assert.CollectT) {
-		assert.Equal(c, []string{"exit", "init", "success"}, markerNames(t, markers))
-	}, timeout, 200*time.Millisecond)
 }

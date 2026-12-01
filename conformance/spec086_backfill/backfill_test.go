@@ -256,61 +256,10 @@ func TestSubmitWhileOpen(t *testing.T) {
 }
 
 // A running scheduler queues a backfill's runs, one slot after another, and
-// the backfill ends succeeded once every slot's run has.
+// the backfill ends succeeded once every slot's run has. A param whose eval
+// reads a date takes each slot's own date (criterion 45), and the plan warns
+// when the backfill's params give it one value instead.
 func TestSchedulerRunsBackfill(t *testing.T) {
-	t.Parallel()
-	p := newProject(t)
-	env := append(slices.Clone(p.env), fmt.Sprintf("DAGU_SCHEDULER_PORT=%d", harness.FreePort(t)))
-	scheduler := p.StartWithEnv(env, "scheduler", "--dags="+p.ProjectPath("."))
-	t.Cleanup(func() {
-		scheduler.Stop()
-		if t.Failed() {
-			t.Logf("scheduler output:\n%s", scheduler.FailureOutput())
-		}
-	})
-
-	submitted := p.run("backfill", "start", "etl.yaml", "--from", "2025-10-01", "--to", "2025-10-02", "--yes", "--format", "json")
-	submitted.ExpectExitCode(0)
-	var submit struct {
-		ID string `json:"id"`
-	}
-	if err := json.Unmarshal([]byte(submitted.Stdout()), &submit); err != nil || submit.ID == "" {
-		t.Fatalf("decoding submit: %v\n%s", err, submitted.Stdout())
-	}
-
-	// status --watch follows the backfill and exits 0 once it succeeds. Two
-	// slots run one after the other, so it gets the budget of two waits.
-	p.WithCommandTimeout(2 * harness.WaitTimeout(t))
-	watched := p.run("backfill", "status", submit.ID, "--watch", "--format", "json")
-	watched.ExpectExitCode(0)
-	var status struct {
-		Status string `json:"status"`
-		Slots  []struct {
-			Slot  string `json:"slot"`
-			State string `json:"state"`
-			RunID string `json:"runId"`
-		} `json:"slots"`
-	}
-	// Progress goes to stderr, so stdout is the final status alone.
-	if err := json.Unmarshal([]byte(watched.Stdout()), &status); err != nil || status.Status != "succeeded" {
-		t.Fatalf("decoding the final status: %v\n%s", err, watched.Stdout())
-	}
-	for i, want := range []string{"2025-10-01T02:00:00Z", "2025-10-02T02:00:00Z"} {
-		slot := status.Slots[i]
-		if slot.Slot != want || slot.State != "succeeded" || !strings.HasPrefix(slot.RunID, "backfill-"+submit.ID+"-") {
-			t.Fatalf("slot %d = %+v, want %s succeeded by a run of the backfill", i, slot, want)
-		}
-	}
-	listed := p.run("backfill", "ls", "etl")
-	listed.ExpectExitCode(0)
-	if !strings.Contains(listed.Stdout(), submit.ID) {
-		t.Fatalf("backfill ls does not list %s:\n%s", submit.ID, listed.Stdout())
-	}
-}
-
-// A param whose eval reads a date takes each slot's own date (criterion 45),
-// and the plan warns when the backfill's params give it one value instead.
-func TestBackfillParamFollowsEachSlot(t *testing.T) {
 	t.Parallel()
 	p := newProject(t)
 
@@ -328,7 +277,51 @@ func TestBackfillParamFollowsEachSlot(t *testing.T) {
 			t.Logf("scheduler output:\n%s", scheduler.FailureOutput())
 		}
 	})
-	submitted := p.run("backfill", "start", "slot_param.yaml", "--from", "2025-10-01", "--to", "2025-10-02", "--yes", "--format", "json")
+
+	// Both backfills are open at once, so the scheduler advances them
+	// together.
+	etl := p.submit(t, "etl.yaml", "--from", "2025-10-01", "--to", "2025-10-02")
+	slotParam := p.submit(t, "slot_param.yaml", "--from", "2025-10-01", "--to", "2025-10-02")
+
+	// status --watch follows the backfill and exits 0 once it succeeds. Two
+	// slots run one after the other, so it gets the budget of two waits.
+	p.WithCommandTimeout(2 * harness.WaitTimeout(t))
+	watched := p.run("backfill", "status", etl, "--watch", "--format", "json")
+	watched.ExpectExitCode(0)
+	var status struct {
+		Status string `json:"status"`
+		Slots  []struct {
+			Slot  string `json:"slot"`
+			State string `json:"state"`
+			RunID string `json:"runId"`
+		} `json:"slots"`
+	}
+	// Progress goes to stderr, so stdout is the final status alone.
+	if err := json.Unmarshal([]byte(watched.Stdout()), &status); err != nil || status.Status != "succeeded" {
+		t.Fatalf("decoding the final status: %v\n%s", err, watched.Stdout())
+	}
+	for i, want := range []string{"2025-10-01T02:00:00Z", "2025-10-02T02:00:00Z"} {
+		slot := status.Slots[i]
+		if slot.Slot != want || slot.State != "succeeded" || !strings.HasPrefix(slot.RunID, "backfill-"+etl+"-") {
+			t.Fatalf("slot %d = %+v, want %s succeeded by a run of the backfill", i, slot, want)
+		}
+	}
+	listed := p.run("backfill", "ls", "etl")
+	listed.ExpectExitCode(0)
+	if !strings.Contains(listed.Stdout(), etl) {
+		t.Fatalf("backfill ls does not list %s:\n%s", etl, listed.Stdout())
+	}
+
+	p.run("backfill", "status", slotParam, "--watch", "--format", "json").ExpectExitCode(0)
+	// The slots of Oct 1 and Oct 2 load the day before each.
+	p.ExpectFileContent("day-2025-09-30.txt", "2025-09-30\n")
+	p.ExpectFileContent("day-2025-10-01.txt", "2025-10-01\n")
+}
+
+// submit starts a backfill with args and returns its ID.
+func (p project) submit(t *testing.T, args ...string) string {
+	t.Helper()
+	submitted := p.run(append([]string{"backfill", "start", "--yes", "--format", "json"}, args...)...)
 	submitted.ExpectExitCode(0)
 	var submit struct {
 		ID string `json:"id"`
@@ -336,13 +329,7 @@ func TestBackfillParamFollowsEachSlot(t *testing.T) {
 	if err := json.Unmarshal([]byte(submitted.Stdout()), &submit); err != nil || submit.ID == "" {
 		t.Fatalf("decoding submit: %v\n%s", err, submitted.Stdout())
 	}
-	p.WithCommandTimeout(2 * harness.WaitTimeout(t))
-	watched := p.run("backfill", "status", submit.ID, "--watch", "--format", "json")
-	watched.ExpectExitCode(0)
-
-	// The slots of Oct 1 and Oct 2 load the day before each.
-	p.ExpectFileContent("day-2025-09-30.txt", "2025-09-30\n")
-	p.ExpectFileContent("day-2025-10-01.txt", "2025-10-01\n")
+	return submit.ID
 }
 
 // Cancelling an open backfill cancels its slots, and resuming it runs them

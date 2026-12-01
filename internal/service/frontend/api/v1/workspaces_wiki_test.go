@@ -14,6 +14,7 @@ import (
 )
 
 func TestUpdateWorkspaceMovesWikiPages(t *testing.T) {
+	t.Parallel()
 	wikiStore := &mockWikiStore{pages: map[string]*wiki.Page{
 		"ops/runbook": {ID: "ops/runbook", Title: "runbook", Content: "content"},
 	}}
@@ -36,6 +37,7 @@ func TestUpdateWorkspaceMovesWikiPages(t *testing.T) {
 }
 
 func TestUpdateWorkspaceRestoresWikiPagesWhenUpdateFails(t *testing.T) {
+	t.Parallel()
 	wikiStore := &mockWikiStore{pages: map[string]*wiki.Page{
 		"ops/runbook": {ID: "ops/runbook", Title: "runbook", Content: "content"},
 	}}
@@ -56,6 +58,7 @@ func TestUpdateWorkspaceRestoresWikiPagesWhenUpdateFails(t *testing.T) {
 }
 
 func TestUpdateWorkspaceRejectsOccupiedWikiPagePath(t *testing.T) {
+	t.Parallel()
 	wikiStore := &mockWikiStore{pages: map[string]*wiki.Page{
 		"ops/runbook":     {ID: "ops/runbook", Title: "runbook", Content: "source content"},
 		"platform/readme": {ID: "platform/readme", Title: "readme", Content: "target content"},
@@ -79,6 +82,7 @@ func TestUpdateWorkspaceRejectsOccupiedWikiPagePath(t *testing.T) {
 }
 
 func TestDeleteWorkspaceRequiresWikiPagesToBeRemoved(t *testing.T) {
+	t.Parallel()
 	wikiStore := &mockWikiStore{pages: map[string]*wiki.Page{
 		"ops/runbook": {ID: "ops/runbook", Title: "runbook", Content: "content"},
 	}}
@@ -99,6 +103,7 @@ func TestDeleteWorkspaceRequiresWikiPagesToBeRemoved(t *testing.T) {
 // A wiki folder deployed before its workspace exists, such as one kept in
 // git with the DAGs, becomes that workspace's wiki.
 func TestCreateWorkspaceAdoptsWikiFolder(t *testing.T) {
+	t.Parallel()
 	wikiStore := &mockWikiStore{pages: map[string]*wiki.Page{
 		"ops/etl/runbook": {ID: "ops/etl/runbook", Title: "runbook", Content: "content"},
 		"public":          {ID: "public", Title: "public", Content: "public"},
@@ -118,6 +123,7 @@ func TestCreateWorkspaceAdoptsWikiFolder(t *testing.T) {
 }
 
 func TestCreateWorkspaceRejectsWikiPage(t *testing.T) {
+	t.Parallel()
 	wikiStore := &mockWikiStore{pages: map[string]*wiki.Page{
 		"ops": {ID: "ops", Title: "ops", Content: "content"},
 	}}
@@ -135,6 +141,7 @@ func TestCreateWorkspaceRejectsWikiPage(t *testing.T) {
 // Visibility matches the stored folder name exactly, so a folder that only
 // matches by letter case, or a symlink, cannot become the workspace wiki.
 func TestCreateWorkspaceRejectsInexactWikiFolder(t *testing.T) {
+	t.Parallel()
 	wikiStore := &mockWikiStore{
 		pages: map[string]*wiki.Page{
 			"Ops/runbook": {ID: "Ops/runbook", Title: "runbook", Content: "content"},
@@ -153,6 +160,7 @@ func TestCreateWorkspaceRejectsInexactWikiFolder(t *testing.T) {
 }
 
 func TestUpdateWorkspaceRejectsInexactWikiFolder(t *testing.T) {
+	t.Parallel()
 	wikiStore := &mockWikiStore{
 		pages: map[string]*wiki.Page{
 			"Platform/readme": {ID: "Platform/readme", Title: "readme", Content: "content"},
@@ -177,6 +185,7 @@ func TestUpdateWorkspaceRejectsInexactWikiFolder(t *testing.T) {
 // A folder that only matches the workspace name by letter case, or a
 // symlink, is not the workspace's wiki, so a rename leaves it in place.
 func TestUpdateWorkspaceKeepsInexactWikiFolder(t *testing.T) {
+	t.Parallel()
 	wikiStore := &mockWikiStore{
 		pages: map[string]*wiki.Page{
 			"Ops/runbook": {ID: "Ops/runbook", Title: "runbook", Content: "content"},
@@ -203,6 +212,7 @@ func TestUpdateWorkspaceKeepsInexactWikiFolder(t *testing.T) {
 // Renaming a workspace that has no wiki folder onto an existing wiki folder
 // adopts that folder, as creating the workspace would.
 func TestUpdateWorkspaceAdoptsWikiFolder(t *testing.T) {
+	t.Parallel()
 	wikiStore := &mockWikiStore{pages: map[string]*wiki.Page{
 		"platform/readme": {ID: "platform/readme", Title: "readme", Content: "content"},
 	}}
@@ -223,6 +233,7 @@ func TestUpdateWorkspaceAdoptsWikiFolder(t *testing.T) {
 }
 
 func TestUpdateWorkspaceRejectsWikiPage(t *testing.T) {
+	t.Parallel()
 	wikiStore := &mockWikiStore{pages: map[string]*wiki.Page{
 		"platform": {ID: "platform", Title: "platform", Content: "content"},
 	}}

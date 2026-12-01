@@ -25,10 +25,14 @@ const StagehandExtensionName = "Stagehand Runtime"
 
 const (
 	probeTimeout      = 3 * time.Second
-	exitTimeout       = 5 * time.Second
 	exitPollInterval  = 100 * time.Millisecond
 	cdpReadLimitBytes = 16 << 20
 )
+
+// exitTimeout bounds the wait for a browser asked to close to stop
+// answering. It is a variable so tests of a browser that never stops can
+// shorten it.
+var exitTimeout = 5 * time.Second
 
 // ErrExtensionNotFound reports that the connected browser has no enabled
 // Stagehand runtime extension.

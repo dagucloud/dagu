@@ -59,6 +59,8 @@ func (s *pauseAfterGetUserStore) GetByID(ctx context.Context, id string) (*auth.
 }
 
 func TestService_CreateUser(t *testing.T) {
+	t.Parallel()
+
 	svc, cleanup := setupTestService(t)
 	defer cleanup()
 
@@ -88,6 +90,8 @@ func TestService_CreateUser(t *testing.T) {
 }
 
 func TestService_CreateUser_WeakPassword(t *testing.T) {
+	t.Parallel()
+
 	svc, cleanup := setupTestService(t)
 	defer cleanup()
 
@@ -104,6 +108,8 @@ func TestService_CreateUser_WeakPassword(t *testing.T) {
 }
 
 func TestService_Authenticate(t *testing.T) {
+	t.Parallel()
+
 	svc, cleanup := setupTestService(t)
 	defer cleanup()
 
@@ -142,6 +148,8 @@ func TestService_Authenticate(t *testing.T) {
 }
 
 func TestService_AuthenticateRejectsOIDCUserWithPasswordHash(t *testing.T) {
+	t.Parallel()
+
 	svc, cleanup := setupTestService(t)
 	defer cleanup()
 
@@ -158,6 +166,8 @@ func TestService_AuthenticateRejectsOIDCUserWithPasswordHash(t *testing.T) {
 }
 
 func TestService_AuthenticateRejectsEveryExternalProvider(t *testing.T) {
+	t.Parallel()
+
 	for _, provider := range []string{"oidc", "proxy", "future_provider"} {
 		t.Run(provider, func(t *testing.T) {
 			svc, cleanup := setupTestService(t)
@@ -181,6 +191,8 @@ func TestService_AuthenticateRejectsEveryExternalProvider(t *testing.T) {
 }
 
 func TestService_PasswordManagementRejectsEveryExternalProvider(t *testing.T) {
+	t.Parallel()
+
 	for _, provider := range []string{"oidc", "proxy", "future_provider"} {
 		t.Run(provider, func(t *testing.T) {
 			svc, cleanup := setupTestService(t)
@@ -210,6 +222,8 @@ func TestService_PasswordManagementRejectsEveryExternalProvider(t *testing.T) {
 }
 
 func TestService_GenerateAndValidateToken(t *testing.T) {
+	t.Parallel()
+
 	svc, cleanup := setupTestService(t)
 	defer cleanup()
 
@@ -254,6 +268,8 @@ func TestService_GenerateAndValidateToken(t *testing.T) {
 }
 
 func TestService_ValidateToken_Invalid(t *testing.T) {
+	t.Parallel()
+
 	svc, cleanup := setupTestService(t)
 	defer cleanup()
 
@@ -265,6 +281,8 @@ func TestService_ValidateToken_Invalid(t *testing.T) {
 }
 
 func TestService_GetUserFromToken(t *testing.T) {
+	t.Parallel()
+
 	svc, cleanup := setupTestService(t)
 	defer cleanup()
 
@@ -297,6 +315,8 @@ func TestService_GetUserFromToken(t *testing.T) {
 }
 
 func TestService_GetUserFromTokenReturnsCurrentAuthorization(t *testing.T) {
+	t.Parallel()
+
 	svc, cleanup := setupTestService(t)
 	defer cleanup()
 
@@ -329,6 +349,8 @@ func TestService_GetUserFromTokenReturnsCurrentAuthorization(t *testing.T) {
 }
 
 func TestService_ChangePassword(t *testing.T) {
+	t.Parallel()
+
 	svc, cleanup := setupTestService(t)
 	defer cleanup()
 
@@ -364,6 +386,8 @@ func TestService_ChangePassword(t *testing.T) {
 }
 
 func TestService_ChangePassword_WrongOldPassword(t *testing.T) {
+	t.Parallel()
+
 	svc, cleanup := setupTestService(t)
 	defer cleanup()
 
@@ -387,6 +411,8 @@ func TestService_ChangePassword_WrongOldPassword(t *testing.T) {
 }
 
 func TestService_ChangePasswordRejectsOIDCUser(t *testing.T) {
+	t.Parallel()
+
 	svc, cleanup := setupTestService(t)
 	defer cleanup()
 
@@ -405,6 +431,8 @@ func TestService_ChangePasswordRejectsOIDCUser(t *testing.T) {
 }
 
 func TestService_DeleteUser(t *testing.T) {
+	t.Parallel()
+
 	svc, cleanup := setupTestService(t)
 	defer cleanup()
 
@@ -434,6 +462,8 @@ func TestService_DeleteUser(t *testing.T) {
 }
 
 func TestService_DeleteUser_CannotDeleteSelf(t *testing.T) {
+	t.Parallel()
+
 	svc, cleanup := setupTestService(t)
 	defer cleanup()
 
@@ -457,6 +487,8 @@ func TestService_DeleteUser_CannotDeleteSelf(t *testing.T) {
 }
 
 func TestService_UpdateUser(t *testing.T) {
+	t.Parallel()
+
 	svc, cleanup := setupTestService(t)
 	defer cleanup()
 
@@ -498,6 +530,8 @@ func TestService_UpdateUser(t *testing.T) {
 }
 
 func TestService_UpdateUserPreservesOIDCManagedEmptyWorkspaceAccess(t *testing.T) {
+	t.Parallel()
+
 	svc, cleanup := setupTestService(t)
 	defer cleanup()
 
@@ -535,6 +569,8 @@ func TestService_UpdateUserPreservesOIDCManagedEmptyWorkspaceAccess(t *testing.T
 }
 
 func TestService_UpdateUserPreservesAuthorizationSynchronizedAfterRead(t *testing.T) {
+	t.Parallel()
+
 	ctx := context.Background()
 	baseStore, err := persiststore.NewUserStore(testutil.NewMemoryBackend().Collection("users"))
 	require.NoError(t, err)
@@ -589,6 +625,8 @@ func TestService_UpdateUserPreservesAuthorizationSynchronizedAfterRead(t *testin
 }
 
 func TestService_UpdateUserRejectsExplicitEmptyWorkspaceAccess(t *testing.T) {
+	t.Parallel()
+
 	svc, cleanup := setupTestService(t)
 	defer cleanup()
 
@@ -607,6 +645,8 @@ func TestService_UpdateUserRejectsExplicitEmptyWorkspaceAccess(t *testing.T) {
 }
 
 func TestService_ListUsers(t *testing.T) {
+	t.Parallel()
+
 	svc, cleanup := setupTestService(t)
 	defer cleanup()
 
@@ -635,6 +675,8 @@ func TestService_ListUsers(t *testing.T) {
 }
 
 func TestService_ResetPassword(t *testing.T) {
+	t.Parallel()
+
 	svc, cleanup := setupTestService(t)
 	defer cleanup()
 
@@ -670,6 +712,8 @@ func TestService_ResetPassword(t *testing.T) {
 }
 
 func TestService_ResetPassword_WeakPassword(t *testing.T) {
+	t.Parallel()
+
 	svc, cleanup := setupTestService(t)
 	defer cleanup()
 
@@ -693,6 +737,8 @@ func TestService_ResetPassword_WeakPassword(t *testing.T) {
 }
 
 func TestService_ResetPasswordRejectsOIDCUser(t *testing.T) {
+	t.Parallel()
+
 	svc, cleanup := setupTestService(t)
 	defer cleanup()
 
@@ -711,6 +757,8 @@ func TestService_ResetPasswordRejectsOIDCUser(t *testing.T) {
 }
 
 func TestService_UpdateUser_WithPassword(t *testing.T) {
+	t.Parallel()
+
 	svc, cleanup := setupTestService(t)
 	defer cleanup()
 
@@ -741,6 +789,8 @@ func TestService_UpdateUser_WithPassword(t *testing.T) {
 }
 
 func TestService_UpdateUserRejectsPasswordForOIDCUser(t *testing.T) {
+	t.Parallel()
+
 	svc, cleanup := setupTestService(t)
 	defer cleanup()
 
@@ -761,6 +811,8 @@ func TestService_UpdateUserRejectsPasswordForOIDCUser(t *testing.T) {
 }
 
 func TestService_UpdateUser_WeakPassword(t *testing.T) {
+	t.Parallel()
+
 	svc, cleanup := setupTestService(t)
 	defer cleanup()
 
@@ -783,6 +835,8 @@ func TestService_UpdateUser_WeakPassword(t *testing.T) {
 }
 
 func TestService_UpdateUser_InvalidRole(t *testing.T) {
+	t.Parallel()
+
 	svc, cleanup := setupTestService(t)
 	defer cleanup()
 
@@ -806,6 +860,8 @@ func TestService_UpdateUser_InvalidRole(t *testing.T) {
 }
 
 func TestService_GetUserFromToken_UserDeleted(t *testing.T) {
+	t.Parallel()
+
 	svc, cleanup := setupTestService(t)
 	defer cleanup()
 
@@ -833,6 +889,8 @@ func TestService_GetUserFromToken_UserDeleted(t *testing.T) {
 }
 
 func TestService_ValidateToken_MalformedToken(t *testing.T) {
+	t.Parallel()
+
 	svc, cleanup := setupTestService(t)
 	defer cleanup()
 
@@ -856,6 +914,8 @@ func TestService_ValidateToken_MalformedToken(t *testing.T) {
 }
 
 func TestService_ValidateToken_WrongSecret(t *testing.T) {
+	t.Parallel()
+
 	// Create service with one secret
 	store, err := persiststore.NewUserStore(testutil.NewMemoryBackend().Collection("users"))
 	require.NoError(t, err)
@@ -893,6 +953,8 @@ func TestService_ValidateToken_WrongSecret(t *testing.T) {
 }
 
 func TestService_ValidateToken_MissingSecret(t *testing.T) {
+	t.Parallel()
+
 	store, err := persiststore.NewUserStore(testutil.NewMemoryBackend().Collection("users"))
 	require.NoError(t, err)
 
@@ -909,6 +971,8 @@ func TestService_ValidateToken_MissingSecret(t *testing.T) {
 }
 
 func TestService_CreateUser_InvalidRole(t *testing.T) {
+	t.Parallel()
+
 	svc, cleanup := setupTestService(t)
 	defer cleanup()
 
@@ -924,6 +988,8 @@ func TestService_CreateUser_InvalidRole(t *testing.T) {
 }
 
 func TestService_GetUserFromToken_PasswordChangeInvalidatesToken(t *testing.T) {
+	t.Parallel()
+
 	svc, cleanup := setupTestService(t)
 	defer cleanup()
 
@@ -954,6 +1020,8 @@ func TestService_GetUserFromToken_PasswordChangeInvalidatesToken(t *testing.T) {
 }
 
 func TestService_GetUserFromToken_NewTokenValidAfterPasswordChange(t *testing.T) {
+	t.Parallel()
+
 	svc, cleanup := setupTestService(t)
 	defer cleanup()
 
@@ -982,6 +1050,8 @@ func TestService_GetUserFromToken_NewTokenValidAfterPasswordChange(t *testing.T)
 }
 
 func TestService_GetUserFromToken_ResetPasswordInvalidatesToken(t *testing.T) {
+	t.Parallel()
+
 	svc, cleanup := setupTestService(t)
 	defer cleanup()
 
@@ -1007,6 +1077,8 @@ func TestService_GetUserFromToken_ResetPasswordInvalidatesToken(t *testing.T) {
 }
 
 func TestService_GetUserFromToken_NoPasswordChangeTokenStillValid(t *testing.T) {
+	t.Parallel()
+
 	svc, cleanup := setupTestService(t)
 	defer cleanup()
 
@@ -1097,6 +1169,8 @@ func createLegacyAPIKey(tb testing.TB, store auth.APIKeyStore, name string) (*au
 }
 
 func TestService_CreateAPIKey(t *testing.T) {
+	t.Parallel()
+
 	svc, cleanup := setupTestServiceWithAPIKeys(t)
 	defer cleanup()
 
@@ -1124,6 +1198,8 @@ func TestService_CreateAPIKey(t *testing.T) {
 // A key with project grants may have no server-wide role: viewer limited to
 // no workspace. Without grants, that access stays invalid.
 func TestService_CreateAPIKey_ProjectGrants(t *testing.T) {
+	t.Parallel()
+
 	svc, cleanup := setupTestServiceWithAPIKeys(t)
 	defer cleanup()
 	ctx := context.Background()
@@ -1156,6 +1232,8 @@ func TestService_CreateAPIKey_ProjectGrants(t *testing.T) {
 }
 
 func TestService_CreateAPIKey_EmptyName(t *testing.T) {
+	t.Parallel()
+
 	svc, cleanup := setupTestServiceWithAPIKeys(t)
 	defer cleanup()
 
@@ -1169,6 +1247,8 @@ func TestService_CreateAPIKey_EmptyName(t *testing.T) {
 }
 
 func TestService_CreateAPIKey_InvalidRole(t *testing.T) {
+	t.Parallel()
+
 	svc, cleanup := setupTestServiceWithAPIKeys(t)
 	defer cleanup()
 
@@ -1182,6 +1262,8 @@ func TestService_CreateAPIKey_InvalidRole(t *testing.T) {
 }
 
 func TestService_CreateAPIKey_NotConfigured(t *testing.T) {
+	t.Parallel()
+
 	svc, cleanup := setupTestService(t)
 	defer cleanup()
 
@@ -1195,6 +1277,8 @@ func TestService_CreateAPIKey_NotConfigured(t *testing.T) {
 }
 
 func TestService_GetAPIKey(t *testing.T) {
+	t.Parallel()
+
 	svc, cleanup := setupTestServiceWithAPIKeys(t)
 	defer cleanup()
 
@@ -1217,6 +1301,8 @@ func TestService_GetAPIKey(t *testing.T) {
 }
 
 func TestService_GetAPIKey_NotFound(t *testing.T) {
+	t.Parallel()
+
 	svc, cleanup := setupTestServiceWithAPIKeys(t)
 	defer cleanup()
 
@@ -1227,6 +1313,8 @@ func TestService_GetAPIKey_NotFound(t *testing.T) {
 }
 
 func TestService_GetAPIKey_NotConfigured(t *testing.T) {
+	t.Parallel()
+
 	svc, cleanup := setupTestService(t)
 	defer cleanup()
 
@@ -1237,6 +1325,8 @@ func TestService_GetAPIKey_NotConfigured(t *testing.T) {
 }
 
 func TestService_ListAPIKeys(t *testing.T) {
+	t.Parallel()
+
 	svc, cleanup := setupTestServiceWithAPIKeys(t)
 	defer cleanup()
 
@@ -1258,6 +1348,8 @@ func TestService_ListAPIKeys(t *testing.T) {
 }
 
 func TestService_ListAPIKeys_Empty(t *testing.T) {
+	t.Parallel()
+
 	svc, cleanup := setupTestServiceWithAPIKeys(t)
 	defer cleanup()
 
@@ -1269,6 +1361,8 @@ func TestService_ListAPIKeys_Empty(t *testing.T) {
 }
 
 func TestService_ListAPIKeys_NotConfigured(t *testing.T) {
+	t.Parallel()
+
 	svc, cleanup := setupTestService(t)
 	defer cleanup()
 
@@ -1279,6 +1373,8 @@ func TestService_ListAPIKeys_NotConfigured(t *testing.T) {
 }
 
 func TestService_UpdateAPIKey(t *testing.T) {
+	t.Parallel()
+
 	svc, cleanup := setupTestServiceWithAPIKeys(t)
 	defer cleanup()
 
@@ -1309,6 +1405,8 @@ func TestService_UpdateAPIKey(t *testing.T) {
 }
 
 func TestService_UpdateAPIKey_PartialUpdate(t *testing.T) {
+	t.Parallel()
+
 	svc, cleanup := setupTestServiceWithAPIKeys(t)
 	defer cleanup()
 
@@ -1336,6 +1434,8 @@ func TestService_UpdateAPIKey_PartialUpdate(t *testing.T) {
 }
 
 func TestService_UpdateAPIKey_InvalidRole(t *testing.T) {
+	t.Parallel()
+
 	svc, cleanup := setupTestServiceWithAPIKeys(t)
 	defer cleanup()
 
@@ -1357,6 +1457,8 @@ func TestService_UpdateAPIKey_InvalidRole(t *testing.T) {
 }
 
 func TestService_UpdateAPIKey_NotFound(t *testing.T) {
+	t.Parallel()
+
 	svc, cleanup := setupTestServiceWithAPIKeys(t)
 	defer cleanup()
 
@@ -1370,6 +1472,8 @@ func TestService_UpdateAPIKey_NotFound(t *testing.T) {
 }
 
 func TestService_UpdateAPIKey_NotConfigured(t *testing.T) {
+	t.Parallel()
+
 	svc, cleanup := setupTestService(t)
 	defer cleanup()
 
@@ -1383,6 +1487,8 @@ func TestService_UpdateAPIKey_NotConfigured(t *testing.T) {
 }
 
 func TestService_DeleteAPIKey(t *testing.T) {
+	t.Parallel()
+
 	svc, cleanup := setupTestServiceWithAPIKeys(t)
 	defer cleanup()
 
@@ -1405,6 +1511,8 @@ func TestService_DeleteAPIKey(t *testing.T) {
 }
 
 func TestService_DeleteAPIKey_NotFound(t *testing.T) {
+	t.Parallel()
+
 	svc, cleanup := setupTestServiceWithAPIKeys(t)
 	defer cleanup()
 
@@ -1415,6 +1523,8 @@ func TestService_DeleteAPIKey_NotFound(t *testing.T) {
 }
 
 func TestService_DeleteAPIKey_NotConfigured(t *testing.T) {
+	t.Parallel()
+
 	svc, cleanup := setupTestService(t)
 	defer cleanup()
 
@@ -1425,6 +1535,8 @@ func TestService_DeleteAPIKey_NotConfigured(t *testing.T) {
 }
 
 func TestService_ValidateAPIKey(t *testing.T) {
+	t.Parallel()
+
 	svc, cleanup := setupTestServiceWithAPIKeys(t)
 	defer cleanup()
 
@@ -1447,6 +1559,8 @@ func TestService_ValidateAPIKey(t *testing.T) {
 }
 
 func TestService_ValidateAPIKey_LazilyPersistsLegacyDigest(t *testing.T) {
+	t.Parallel()
+
 	backend := testutil.NewMemoryBackend()
 	store, err := persiststore.NewAPIKeyStore(backend.Collection("apikeys"))
 	require.NoError(t, err)
@@ -1479,6 +1593,8 @@ func TestService_ValidateAPIKey_LazilyPersistsLegacyDigest(t *testing.T) {
 }
 
 func TestService_ValidateAPIKey_SerializesLegacyMigration(t *testing.T) {
+	t.Parallel()
+
 	backend := testutil.NewMemoryBackend()
 	store, err := persiststore.NewAPIKeyStore(backend.Collection("apikeys"))
 	require.NoError(t, err)
@@ -1512,6 +1628,8 @@ func TestService_ValidateAPIKey_SerializesLegacyMigration(t *testing.T) {
 }
 
 func TestService_ValidateAPIKey_PromotionFailureDoesNotRejectLegacyKey(t *testing.T) {
+	t.Parallel()
+
 	backend := testutil.NewMemoryBackend()
 	store, err := persiststore.NewAPIKeyStore(backend.Collection("apikeys"))
 	require.NoError(t, err)
@@ -1532,6 +1650,8 @@ func TestService_ValidateAPIKey_PromotionFailureDoesNotRejectLegacyKey(t *testin
 }
 
 func TestService_ValidateAPIKey_DoesNotPromoteLegacyKeyForWrongSecret(t *testing.T) {
+	t.Parallel()
+
 	backend := testutil.NewMemoryBackend()
 	store, err := persiststore.NewAPIKeyStore(backend.Collection("apikeys"))
 	require.NoError(t, err)
@@ -1551,6 +1671,8 @@ func TestService_ValidateAPIKey_DoesNotPromoteLegacyKeyForWrongSecret(t *testing
 }
 
 func TestService_ValidateAPIKey_PromotesLegacyKeyBeforeRejectingDisabledOwner(t *testing.T) {
+	t.Parallel()
+
 	backend := testutil.NewMemoryBackend()
 	store, err := persiststore.NewAPIKeyStore(backend.Collection("apikeys"))
 	require.NoError(t, err)
@@ -1572,6 +1694,8 @@ func TestService_ValidateAPIKey_PromotesLegacyKeyBeforeRejectingDisabledOwner(t 
 }
 
 func TestService_ValidateAPIKey_InvalidPrefix(t *testing.T) {
+	t.Parallel()
+
 	svc, cleanup := setupTestServiceWithAPIKeys(t)
 	defer cleanup()
 
@@ -1585,6 +1709,8 @@ func TestService_ValidateAPIKey_InvalidPrefix(t *testing.T) {
 }
 
 func TestService_ValidateAPIKey_WrongKey(t *testing.T) {
+	t.Parallel()
+
 	svc, cleanup := setupTestServiceWithAPIKeys(t)
 	defer cleanup()
 
@@ -1603,6 +1729,8 @@ func TestService_ValidateAPIKey_WrongKey(t *testing.T) {
 }
 
 func TestService_ValidateAPIKey_NotConfigured(t *testing.T) {
+	t.Parallel()
+
 	svc, cleanup := setupTestService(t)
 	defer cleanup()
 
@@ -1613,6 +1741,8 @@ func TestService_ValidateAPIKey_NotConfigured(t *testing.T) {
 }
 
 func TestService_HasAPIKeyStore(t *testing.T) {
+	t.Parallel()
+
 	// Test with API key store
 	svcWithStore, cleanup1 := setupTestServiceWithAPIKeys(t)
 	defer cleanup1()
@@ -1627,6 +1757,8 @@ func TestService_HasAPIKeyStore(t *testing.T) {
 }
 
 func TestService_CreateAPIKey_EmptyCreatorID(t *testing.T) {
+	t.Parallel()
+
 	svc, cleanup := setupTestServiceWithAPIKeys(t)
 	defer cleanup()
 
@@ -1640,6 +1772,8 @@ func TestService_CreateAPIKey_EmptyCreatorID(t *testing.T) {
 }
 
 func TestService_ValidateAPIKey_UpdatesLastUsed(t *testing.T) {
+	t.Parallel()
+
 	svc, cleanup := setupTestServiceWithAPIKeys(t)
 	defer cleanup()
 
@@ -1668,6 +1802,8 @@ func TestService_ValidateAPIKey_UpdatesLastUsed(t *testing.T) {
 }
 
 func TestService_ValidateAPIKey_ThrottlesLastUsedUpdates(t *testing.T) {
+	t.Parallel()
+
 	backend := testutil.NewMemoryBackend()
 	store, err := persiststore.NewAPIKeyStore(backend.Collection("apikeys"))
 	require.NoError(t, err)
@@ -1689,6 +1825,8 @@ func TestService_ValidateAPIKey_ThrottlesLastUsedUpdates(t *testing.T) {
 }
 
 func TestService_ValidateAPIKey_LastUsedFailureDoesNotRejectKey(t *testing.T) {
+	t.Parallel()
+
 	backend := testutil.NewMemoryBackend()
 	store, err := persiststore.NewAPIKeyStore(backend.Collection("apikeys"))
 	require.NoError(t, err)
@@ -1709,6 +1847,8 @@ func TestService_ValidateAPIKey_LastUsedFailureDoesNotRejectKey(t *testing.T) {
 }
 
 func TestGenerateAPIKey(t *testing.T) {
+	t.Parallel()
+
 	// Test API key generation
 	keyParts, err := generateAPIKey(4) // Low cost for fast tests
 	require.NoError(t, err)
@@ -1732,6 +1872,8 @@ func TestGenerateAPIKey(t *testing.T) {
 }
 
 func TestAPIKeyDigest(t *testing.T) {
+	t.Parallel()
+
 	assert.Equal(t,
 		"sha256:v1:dffc41464f28bdb8ce95d13ecf9acd5ee6bf07a4b56860688431d8e803200514",
 		apiKeyDigest("dagu_example"),
@@ -1739,6 +1881,8 @@ func TestAPIKeyDigest(t *testing.T) {
 }
 
 func TestGenerateAPIKey_UniqueKeys(t *testing.T) {
+	t.Parallel()
+
 	// Generate multiple keys and verify they are unique
 	keys := make(map[string]bool)
 	for range 100 {

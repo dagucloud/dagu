@@ -173,6 +173,8 @@ func withNodeSignalExecutorFactory(t *testing.T, factory func() *blockingSignalE
 }
 
 func TestNode(t *testing.T) {
+	t.Parallel()
+
 	t.Run("Execute", func(t *testing.T) {
 		t.Parallel()
 

@@ -138,45 +138,41 @@ func (c *cluster) startPair() (active, standby *scheduler) {
 	return active, standby
 }
 
-func TestOneActive(t *testing.T) {
+// One of two schedulers is active, and the standby keeps waiting while the
+// active scheduler is healthy. A clean stop of the active scheduler hands
+// over without waiting for staleness; a kill hands over once the lock is
+// stale.
+func TestFailover(t *testing.T) {
 	t.Parallel()
 
-	active, standby := newCluster(t).startPair()
+	c := newCluster(t)
+	active, standby := c.startPair()
 
-	// The standby must keep waiting while the active scheduler is healthy,
-	// through several lock heartbeats and past the stale threshold.
+	// The standby keeps waiting through several lock heartbeats and past the
+	// stale threshold.
 	deadline := time.Now().Add(staleThreshold + 2*time.Second)
 	for time.Now().Before(deadline) {
-		require.Equal(t, roleActive, active.role())
-		require.Equal(t, roleStandby, standby.role())
+		require.Equal(t, roleActive, active.role(), "the active scheduler stays active")
+		require.Equal(t, roleStandby, standby.role(), "the standby keeps waiting")
 		time.Sleep(200 * time.Millisecond)
 	}
-}
 
-func TestKillActive(t *testing.T) {
-	t.Parallel()
+	// Windows has no graceful stop for a background process, so only the
+	// kill below hands over there.
+	if runtime.GOOS != "windows" {
+		active.process.Stop()
+		// Exit code 0 shows the process shut down by itself rather than
+		// through the harness's force fallback, so it released the lock on
+		// the way out.
+		require.Zerof(t, active.process.ExitCode(), "%s", active.process.FailureOutput())
+		standby.waitRole(t, roleActive, retryInterval+startupAllowance)
 
-	active, standby := newCluster(t).startPair()
-
-	active.process.Kill()
-
-	standby.waitRole(t, roleActive, staleThreshold+2*retryInterval+startupAllowance)
-}
-
-func TestStopActive(t *testing.T) {
-	t.Parallel()
-	if runtime.GOOS == "windows" {
-		t.Skip("Windows has no graceful stop for a background process; TestKillActive covers the forced stop")
+		active, standby = standby, c.start()
+		standby.waitRole(t, roleStandby, harness.WaitTimeout(t))
 	}
 
-	active, standby := newCluster(t).startPair()
-
-	active.process.Stop()
-
-	// Exit code 0 shows the process shut down by itself rather than through
-	// the harness's force fallback, so it released the lock on the way out.
-	require.Zerof(t, active.process.ExitCode(), "%s", active.process.FailureOutput())
-	standby.waitRole(t, roleActive, retryInterval+startupAllowance)
+	active.process.Kill()
+	standby.waitRole(t, roleActive, staleThreshold+2*retryInterval+startupAllowance)
 }
 
 // Losing the lock must end the process visibly, so a supervisor restarts it.

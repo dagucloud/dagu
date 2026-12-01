@@ -161,6 +161,7 @@ func stream(t *testing.T, resp any) string {
 }
 
 func TestNodeConnectionAPI_RefusesBadRequests(t *testing.T) {
+	t.Parallel()
 	api := newNodeFleet(t, "web01").api()
 	ctx := context.Background()
 
@@ -221,6 +222,7 @@ func newNodeRecord(t *testing.T, name, port string) map[string]any {
 // with a malformed key is refused by both its test and its add, and nothing
 // is stored.
 func TestNewNodeAPI_RefusesBadRequests(t *testing.T) {
+	t.Parallel()
 	fleet := newNodeFleet(t, "web01")
 	api := fleet.api()
 	ctx := context.Background()
@@ -258,6 +260,7 @@ func TestNewNodeAPI_RefusesBadRequests(t *testing.T) {
 // A test of a node that breaks a rule lists each rule, as an add does, and
 // its message names them too for clients that show only the message.
 func TestNewNodeAPI_ListsBrokenRules(t *testing.T) {
+	t.Parallel()
 	fleet := newNodeFleet(t, "web01")
 	test, err := fleet.api().TestNewInventoryNode(context.Background(), apigen.TestNewInventoryNodeRequestObject{
 		InventoryId: fleet.inventory.ID,
@@ -277,6 +280,7 @@ func TestNewNodeAPI_ListsBrokenRules(t *testing.T) {
 // inventory's credentials, and only by a developer. A key the user accepts
 // lets it pass, and nothing is stored or trusted.
 func TestNewNodeAPI_Test(t *testing.T) {
+	t.Parallel()
 	fleet := newNodeFleet(t, "web01")
 	api := fleet.api(apiv1.WithAuthService(stubAuthService{}))
 	as := func(role auth.Role) context.Context {
@@ -336,6 +340,7 @@ func TestNewNodeAPI_Test(t *testing.T) {
 // the node does not present stores nothing. Once stored, the node passes a
 // plain test with the trusted key.
 func TestNewNodeAPI_Add(t *testing.T) {
+	t.Parallel()
 	fleet := newNodeFleet(t, "web01")
 	api := fleet.api()
 	ctx := context.Background()
@@ -394,6 +399,7 @@ func trustEntries(n int) []apigen.InventoryHostKeyTrustEntry {
 // A trust needs the developer role, and a test the operator role. Both are
 // audited, a trust once per key it stores.
 func TestNodeConnectionAPI_PermissionsAndAudit(t *testing.T) {
+	t.Parallel()
 	fleet := newNodeFleet(t, "web01")
 	auditStore := &recordingAuditStore{}
 	api := fleet.api(apiv1.WithAuthService(stubAuthService{}), apiv1.WithAuditService(audit.New(auditStore)))

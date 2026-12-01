@@ -101,7 +101,7 @@ func TestCollection_HeldLock(t *testing.T) {
 func TestDirLockOn_RenewsWhileHeld(t *testing.T) {
 	t.Parallel()
 
-	const staleThreshold = time.Second
+	const staleThreshold = 500 * time.Millisecond
 	dir := t.TempDir()
 	holder := dirLockOn{dir: dir, staleThreshold: staleThreshold}
 	contender := dirLockOn{dir: dir, staleThreshold: staleThreshold}
@@ -124,7 +124,7 @@ func TestDirLockOn_RenewsWhileHeld(t *testing.T) {
 func TestDirLockOn_HeldFailsWithoutRenewal(t *testing.T) {
 	t.Parallel()
 
-	const staleThreshold = 2 * time.Second
+	const staleThreshold = 400 * time.Millisecond
 	lock := dirLockOn{dir: t.TempDir(), staleThreshold: staleThreshold, renewEvery: time.Hour}
 	err := lock.Do(t.Context(), func(held func() error) error {
 		require.NoError(t, held())

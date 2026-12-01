@@ -172,13 +172,7 @@ func TestHTTPExecutor_WindowsSpecific(t *testing.T) {
 	})
 
 	t.Run("TimeoutHandlingOnWindows", func(t *testing.T) {
-		server := httptest.NewServer(nethttp.HandlerFunc(func(w nethttp.ResponseWriter, r *nethttp.Request) {
-			// Simulate slow response (longer than timeout)
-			time.Sleep(3 * time.Second)
-			w.WriteHeader(nethttp.StatusOK)
-			_, _ = w.Write([]byte("This should timeout"))
-		}))
-		defer server.Close()
+		server := newHangingServer(t, nil)
 
 		step := ir.Step{
 			Command: "GET",
@@ -207,7 +201,7 @@ func TestHTTPExecutor_WindowsSpecific(t *testing.T) {
 		// The client's deadline can surface as its own timeout error or as the
 		// request context's deadline error; both match DeadlineExceeded.
 		assert.ErrorIs(t, err, context.DeadlineExceeded)
-		// Should complete within reasonable time (not wait for full 3 seconds)
+		// The request ends at its timeout, not when the server answers.
 		assert.Less(t, duration, 2*time.Second)
 	})
 
@@ -304,13 +298,8 @@ func TestHTTPExecutor_WindowsSpecific(t *testing.T) {
 	})
 
 	t.Run("ProcessCancellationOnWindows", func(t *testing.T) {
-		server := httptest.NewServer(nethttp.HandlerFunc(func(w nethttp.ResponseWriter, r *nethttp.Request) {
-			// Simulate long-running request
-			time.Sleep(5 * time.Second)
-			w.WriteHeader(nethttp.StatusOK)
-			_, _ = w.Write([]byte("Should not reach here"))
-		}))
-		defer server.Close()
+		arrived := make(chan struct{}, 1)
+		server := newHangingServer(t, arrived)
 
 		step := ir.Step{
 			Command: "GET",
@@ -337,8 +326,12 @@ func TestHTTPExecutor_WindowsSpecific(t *testing.T) {
 			done <- httpExec.Run(context.Background())
 		}()
 
-		// Wait a bit, then kill the process
-		time.Sleep(100 * time.Millisecond)
+		// Kill once the request is in flight.
+		select {
+		case <-arrived:
+		case <-time.After(5 * time.Second):
+			t.Fatal("the request did not reach the server")
+		}
 		err = httpExec.Kill(nil) // Signal doesn't matter for HTTP executor
 		assert.NoError(t, err)
 
@@ -401,4 +394,29 @@ func TestHTTPExecutor_WindowsPerformance(t *testing.T) {
 	// Performance should be reasonable (less than 1 second for local requests)
 	assert.Less(t, avgDuration, 1*time.Second,
 		"HTTP executor performance on Windows seems slow: %v average", avgDuration)
+}
+
+// newHangingServer returns a server that never answers. Its handler returns
+// once the client drops the request or the test ends, since Close waits for
+// running handlers. Each request is reported on arrived when it is not nil.
+func newHangingServer(t *testing.T, arrived chan<- struct{}) *httptest.Server {
+	t.Helper()
+	release := make(chan struct{})
+	server := httptest.NewServer(nethttp.HandlerFunc(func(_ nethttp.ResponseWriter, r *nethttp.Request) {
+		if arrived != nil {
+			select {
+			case arrived <- struct{}{}:
+			default:
+			}
+		}
+		select {
+		case <-r.Context().Done():
+		case <-release:
+		}
+	}))
+	t.Cleanup(func() {
+		close(release)
+		server.Close()
+	})
+	return server
 }

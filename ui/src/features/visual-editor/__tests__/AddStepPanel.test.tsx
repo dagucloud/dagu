@@ -7,6 +7,9 @@ import { UserPreferencesProvider } from '@/contexts/UserPreference';
 import { I18nProvider } from '@/i18n/I18nProvider';
 import { AddStepPanel, buildSections } from '../AddStepPanel';
 import type { ActionCatalogEntry } from '../contracts';
+import { preloadStaticCatalogs } from '@/test/catalogs';
+
+preloadStaticCatalogs();
 
 const entry = (
   name: string,

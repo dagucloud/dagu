@@ -6,6 +6,7 @@ package computer
 import (
 	"image"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/desktop"
@@ -59,18 +60,20 @@ func TestARefusedWordIsNeverPressed(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			run := newTestRun(t)
-			run.elements = newFakeElements()
-			if tc.setup != nil {
-				tc.setup(run)
-			}
-			session := &scriptedSession{turns: []*computeruse.Turn{tc.turn, done("Left it")}}
-			run.sessions = []*scriptedSession{session}
-			execution := run.execute(`{"idle": "0", "refuse": ["保存"], "do": [{"act": "金額を確かめる"}]}`, nil)
-			require.NoError(t, execution.err)
-			assert.Empty(t, run.backend.inputs(), "nothing reached the application")
-			require.Len(t, session.observations, 2)
-			assert.Equal(t, tc.want, session.observations[1].Results[0].Error)
+			synctest.Test(t, func(t *testing.T) {
+				run := newTestRun(t)
+				run.elements = newFakeElements()
+				if tc.setup != nil {
+					tc.setup(run)
+				}
+				session := &scriptedSession{turns: []*computeruse.Turn{tc.turn, done("Left it")}}
+				run.sessions = []*scriptedSession{session}
+				execution := run.execute(`{"idle": "0", "refuse": ["保存"], "do": [{"act": "金額を確かめる"}]}`, nil)
+				require.NoError(t, execution.err)
+				assert.Empty(t, run.backend.inputs(), "nothing reached the application")
+				require.Len(t, session.observations, 2)
+				assert.Equal(t, tc.want, session.observations[1].Results[0].Error)
+			})
 		})
 	}
 }
@@ -80,11 +83,13 @@ func TestARefusedWordIsNeverPressed(t *testing.T) {
 func TestARefusedWordStopsAPinnedPress(t *testing.T) {
 	t.Parallel()
 
-	run := elementRun(t)
-	run.llm = nil
-	execution := run.execute(`{"ai": "never", "idle": "0", "refuse": ["保存"], "do": [{"act": {"instruction": "Save the form", "recorded": {"windows": [{"click": {"role": "button", "id": "saveButton"}}]}}}]}`, nil)
-	require.ErrorContains(t, execution.err, `which refuses "保存"`)
-	assert.Empty(t, run.backend.inputs(), "nothing reached the application")
+	synctest.Test(t, func(t *testing.T) {
+		run := elementRun(t)
+		run.llm = nil
+		execution := run.execute(`{"ai": "never", "idle": "0", "refuse": ["保存"], "do": [{"act": {"instruction": "Save the form", "recorded": {"windows": [{"click": {"role": "button", "id": "saveButton"}}]}}}]}`, nil)
+		require.ErrorContains(t, execution.err, `which refuses "保存"`)
+		assert.Empty(t, run.backend.inputs(), "nothing reached the application")
+	})
 }
 
 // A Latin word is refused as a whole word, ignoring case and the width of

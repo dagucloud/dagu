@@ -13,6 +13,7 @@ import {
 } from '@/api/v1/schema';
 import { SubRunOpenProvider } from '@/features/dags/components/common/SubRunStackModal';
 import { SubRunView } from '../SubRunView';
+import { loadLazy } from '@/test/loadLazy';
 
 type DAGRunDetails = components['schemas']['DAGRunDetails'];
 type Node = components['schemas']['Node'];
@@ -187,9 +188,11 @@ describe('SubRunView', () => {
   it('draws the steps of the run with their state', async () => {
     renderView();
 
-    expect(
-      await screen.findByRole('button', { name: 'extract' })
-    ).toHaveAttribute('data-status', String(NodeStatus.Success));
+    await loadLazy(() => import('@/features/visual-editor/DetailsCanvas'));
+    expect(screen.getByRole('button', { name: 'extract' })).toHaveAttribute(
+      'data-status',
+      String(NodeStatus.Success)
+    );
   });
 
   // The canvas draws the lifecycle handlers of the run, and a link can name
@@ -265,7 +268,10 @@ describe('SubRunView', () => {
     );
     // The definition of a sub-run is read through its root run.
     fireEvent.click(screen.getByRole('tab', { name: 'Definition' }));
-    expect(await screen.findByTestId('activity')).toHaveTextContent(
+    await loadLazy(
+      () => import('@/features/dags/components/dag-editor/DAGSpecReadOnly')
+    );
+    expect(screen.getByTestId('activity')).toHaveTextContent(
       'definition of c-1 under run-1'
     );
 

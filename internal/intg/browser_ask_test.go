@@ -5,6 +5,7 @@ package intg_test
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -130,8 +131,7 @@ func TestBrowserAskResumesSameBrowser(t *testing.T) {
 		t.Skip("ask operations are not supported on Windows")
 	}
 	requireBrowser(t)
-	// The browser sandbox cannot start on every CI host.
-	t.Setenv("DAGU_BROWSER_SANDBOX", "false")
+	t.Parallel()
 
 	page := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "text/html")
@@ -142,6 +142,7 @@ func TestBrowserAskResumesSameBrowser(t *testing.T) {
 	t.Cleanup(model.Close)
 
 	server := test.SetupServer(t)
+	disableBrowserSandbox(t, server)
 	const dagName = "intg_browser_ask"
 	spec := fmt.Sprintf(`llm:
   provider: local
@@ -207,6 +208,17 @@ steps:
 	require.NotNil(t, login.AgentSession)
 	require.Equal(t, ir.AgentSessionSucceeded, login.AgentSession.State)
 	require.True(t, login.AgentSession.Interactions[0].Applied)
+}
+
+// disableBrowserSandbox turns the browser sandbox off, as it cannot start on
+// every CI host. The setting goes into the configuration file that the runs
+// of server load, so the test leaves the process environment alone.
+func disableBrowserSandbox(t *testing.T, server test.Server) {
+	t.Helper()
+	f, err := os.OpenFile(server.Config.Paths.ConfigFileUsed, os.O_APPEND|os.O_WRONLY, 0)
+	require.NoError(t, err)
+	_, err = f.WriteString("browser:\n  sandbox: false\n")
+	require.NoError(t, errors.Join(err, f.Close()))
 }
 
 func waitForBrowserStep(t *testing.T, server test.Server, dagName, runID string, ready func(*ir.Node) bool) {

@@ -139,6 +139,11 @@ type API struct {
 	runArtifactDir       string // Artifacts of the runs that the API queues
 	leaseStaleThreshold  time.Duration
 	runSortDAGLimit      int
+	activityPageLimit    int       // Runs on an activity page; zero is activityPageSize
+	activityLiveReads    int       // Status reads for live runs; zero is activityLiveRunReads
+	activityQueueBounds  queueScan // Activity queue reads; zero is activityQueueScan
+	queueItemsScanLimit  int       // Records one queue item list scans; zero is queueItemsScanCap
+	queuesPageBounds     queueScan // Queues page reads; zero is queuesPageScan's caps
 	schedulerStateStore  schedulerstate.Store
 	backfillStore        backfill.Store
 	schedulerPauseStore  schedulerstate.PauseStore

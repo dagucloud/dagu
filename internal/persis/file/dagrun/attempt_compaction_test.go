@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -21,38 +22,45 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+// testMaxSize is the compaction limit the tests set, so that records of a
+// few KiB pass it as the records of a long run pass statusFileMaxSize.
+const testMaxSize = 64 << 10
+
 // A run that repeats a step without a limit appends a status for a long time.
-// The file stays small and keeps the last record. Each write syncs the file,
-// so the test appends records of 16 KiB: 1 500 of them are 24 MiB.
+// The file stays small and keeps the last record. Each status changes a field
+// of a quarter of the limit, so each is a full record and the writes pass
+// the limit again and again.
 func TestAttempt_WriteBoundsFileSize(t *testing.T) {
+	t.Parallel()
+
 	dir := createTempDir(t)
 	file := filepath.Join(dir, "status.dat")
 	ctx := context.Background()
 
 	att, err := NewAttempt(file, nil)
 	require.NoError(t, err)
+	att.maxSize = testMaxSize
 	require.NoError(t, att.Open(ctx))
 	defer func() { _ = att.Close(ctx) }()
 
-	const writes = 1_500
-	pad := strings.Repeat("x", 16<<10)
+	pad := strings.Repeat("x", testMaxSize/4)
+	writes := 4 * testMaxSize / len(pad)
 	var largest int64
+	compactions := 0
 	for i := 1; i <= writes; i++ {
 		st := createTestStatus(ir.Running)
 		st.PID = ir.PID(i)
-		st.Nodes[0].Error = pad
+		st.Nodes[0].Error = strconv.Itoa(i) + pad
 		require.NoError(t, att.Write(ctx, st))
-		if i%20 == 0 {
-			info, err := os.Stat(file)
-			require.NoError(t, err)
-			largest = max(largest, info.Size())
+		if att.appended == 0 {
+			compactions++
 		}
+		info, err := os.Stat(file)
+		require.NoError(t, err)
+		largest = max(largest, info.Size())
 	}
-
-	info, err := os.Stat(file)
-	require.NoError(t, err)
-	largest = max(largest, info.Size())
-	assert.Less(t, largest, int64(2<<20))
+	require.GreaterOrEqual(t, compactions, 3, "the writes pass the limit")
+	assert.Less(t, largest, int64(testMaxSize+2*len(pad)))
 
 	status, err := ParseStatusFile(file)
 	require.NoError(t, err)
@@ -73,18 +81,21 @@ func TestAttempt_WriteBoundsFileSize(t *testing.T) {
 // A reader that opens the file during the replacements sees whole records
 // and never goes back to an older one.
 func TestAttempt_CompactionKeepsReadersWhole(t *testing.T) {
+	t.Parallel()
+
 	dir := createTempDir(t)
 	file := filepath.Join(dir, "status.dat")
 	ctx := context.Background()
 
 	att, err := NewAttempt(file, nil)
 	require.NoError(t, err)
+	att.maxSize = testMaxSize
 	require.NoError(t, att.Open(ctx))
 	defer func() { _ = att.Close(ctx) }()
 
-	// Big records make the file cross the limit often.
-	pad := strings.Repeat("x", 64<<10)
-	const writes = 600
+	// Big records that each change make the file cross the limit often.
+	pad := strings.Repeat("x", testMaxSize/4)
+	writes := 10 * testMaxSize / len(pad)
 	first := createTestStatus(ir.Running)
 	first.PID = 0
 	require.NoError(t, att.Write(ctx, first))
@@ -113,11 +124,15 @@ func TestAttempt_CompactionKeepsReadersWhole(t *testing.T) {
 		}
 	})
 
+	compactions := 0
 	for i := 1; i <= writes; i++ {
 		st := createTestStatus(ir.Running)
 		st.PID = ir.PID(i)
-		st.Nodes[0].Error = pad
+		st.Nodes[0].Error = strconv.Itoa(i) + pad
 		require.NoError(t, att.Write(ctx, st))
+		if att.appended == 0 {
+			compactions++
+		}
 	}
 	close(stop)
 	wg.Wait()
@@ -127,24 +142,28 @@ func TestAttempt_CompactionKeepsReadersWhole(t *testing.T) {
 		t.Fatalf("reader failed: %v", err)
 	default:
 	}
+	assert.GreaterOrEqual(t, compactions, 5, "the writes pass the limit")
 	info, err := os.Stat(file)
 	require.NoError(t, err)
-	assert.Less(t, info.Size(), int64(statusFileMaxSize+4*(64<<10)))
+	assert.Less(t, info.Size(), int64(testMaxSize+4*len(pad)))
 }
 
 // A record larger than the limit is not compacted at each write.
 func TestAttempt_CompactionSkipsSingleBigRecord(t *testing.T) {
+	t.Parallel()
+
 	dir := createTempDir(t)
 	file := filepath.Join(dir, "status.dat")
 	ctx := context.Background()
 
 	att, err := NewAttempt(file, nil)
 	require.NoError(t, err)
+	att.maxSize = testMaxSize
 	require.NoError(t, att.Open(ctx))
 	defer func() { _ = att.Close(ctx) }()
 
 	big := createTestStatus(ir.Running)
-	big.Nodes[0].Error = strings.Repeat("y", statusFileMaxSize+1)
+	big.Nodes[0].Error = strings.Repeat("y", testMaxSize+1)
 	require.NoError(t, att.Write(ctx, big))
 	assert.Equal(t, 1, att.appended)
 	require.NoError(t, att.Write(ctx, big))
@@ -156,6 +175,8 @@ func TestAttempt_CompactionSkipsSingleBigRecord(t *testing.T) {
 // A writer that could not open again after a compaction opens on the next
 // write, so the later statuses of the run are still kept.
 func TestAttempt_WriteReopensClosedWriter(t *testing.T) {
+	t.Parallel()
+
 	dir := createTempDir(t)
 	file := filepath.Join(dir, "status.dat")
 	ctx := context.Background()
@@ -179,6 +200,8 @@ func TestAttempt_WriteReopensClosedWriter(t *testing.T) {
 // beside the runner. A write after the other attempt compacted the file goes
 // to the current file, so readers see it.
 func TestAttempt_WriteFollowsCompactionByOtherAttempt(t *testing.T) {
+	t.Parallel()
+
 	if runtime.GOOS == "windows" {
 		t.Skip("Windows cannot replace a file that another handle holds open, so no compaction happens")
 	}
@@ -188,10 +211,11 @@ func TestAttempt_WriteFollowsCompactionByOtherAttempt(t *testing.T) {
 
 	runner, err := NewAttempt(file, nil)
 	require.NoError(t, err)
+	runner.maxSize = testMaxSize
 	require.NoError(t, runner.Open(ctx))
 	defer func() { _ = runner.Close(ctx) }()
 	big := createTestStatus(ir.Running)
-	big.Nodes[0].Error = strings.Repeat("y", statusFileMaxSize+1)
+	big.Nodes[0].Error = strings.Repeat("y", testMaxSize+1)
 	require.NoError(t, runner.Write(ctx, big))
 
 	other, err := NewAttempt(file, nil)
@@ -211,6 +235,8 @@ func TestAttempt_WriteFollowsCompactionByOtherAttempt(t *testing.T) {
 // records. Reading rebuilds the newest status, and compaction leaves it as the
 // one full record, which a second compaction does not replace.
 func TestAttempt_CompactsChangeRecords(t *testing.T) {
+	t.Parallel()
+
 	file := filepath.Join(createTempDir(t), JSONLStatusFile)
 	ctx := context.Background()
 
@@ -256,6 +282,8 @@ func TestAttempt_CompactsChangeRecords(t *testing.T) {
 
 // Compaction drops a cut-off line that follows the only record.
 func TestAttempt_CompactDropsCutOffLine(t *testing.T) {
+	t.Parallel()
+
 	file := filepath.Join(createTempDir(t), JSONLStatusFile)
 	ctx := context.Background()
 

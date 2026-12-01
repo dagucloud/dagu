@@ -47,6 +47,8 @@ func (l *blockingLog) Write(p []byte) (int, error) {
 // not start, also while the removal's log line waits: the removal stops the
 // run before it logs (Spec 108 §Removed Worker).
 func TestWorkerRemovedRealStep(t *testing.T) {
+	t.Parallel()
+
 	th := test.Setup(t)
 	for name, removed := range map[string]bool{"Runs": false, "RemovedAsItStarts": true} {
 		t.Run(name, func(t *testing.T) {
@@ -133,6 +135,8 @@ func markerDefinition(t *testing.T, marker string) string {
 // The removal ends a claim acknowledgment under way the moment it is
 // published, apart from the worker's own stop (Spec 108 §Removal).
 func TestRemovalEndsHeldAcknowledgment(t *testing.T) {
+	t.Parallel()
+
 	w := NewWorker("test-worker", 1, &removalClient{}, map[string]string{}, &config.Config{}, nil)
 	pollCtx, cancelPoll := context.WithCancel(t.Context())
 	defer cancelPoll()

@@ -112,6 +112,8 @@ func repeatTask(runID string) *coordinatorv1.Task {
 // the retry reports success for the same attempt instead of admitting the
 // run a second time.
 func TestDispatchLostReplyAdmitsOnce(t *testing.T) {
+	t.Parallel()
+
 	f := newHoldFixture(t, 0)
 	var admitted *mockAttempt
 	server := &lossyDispatchServer{Handler: f.h}
@@ -141,6 +143,8 @@ func TestDispatchLostReplyAdmitsOnce(t *testing.T) {
 // Each caller sends its own task shape; a repeat of any of them succeeds for
 // the attempt the first call admitted.
 func TestDispatchRepeatIsIdempotent(t *testing.T) {
+	t.Parallel()
+
 	retried := &ir.DAGRunStatus{Name: "routed", DAGRunID: "run-retry", AttemptID: "prev01", Status: ir.Failed}
 	previous, err := convert.DAGRunStatusToProto(retried)
 	require.NoError(t, err)
@@ -206,6 +210,8 @@ func TestDispatchRepeatIsIdempotent(t *testing.T) {
 // The scheduler dispatches a queued run by its queued attempt; a repeat
 // queues it no second time.
 func TestDispatchRepeatOfQueuedRun(t *testing.T) {
+	t.Parallel()
+
 	f := newHoldFixture(t, 0)
 	queued := &ir.DAGRunStatus{Name: "routed", DAGRunID: "run-queued", AttemptID: "queued01", Status: ir.Queued}
 	f.runs.addAttempt(ir.NewDAGRunRef("routed", "run-queued"), queued)
@@ -228,6 +234,8 @@ func TestDispatchRepeatOfQueuedRun(t *testing.T) {
 
 // A repeat whose definition differs from the attempt it names is refused.
 func TestDispatchRepeatConflictIsRefused(t *testing.T) {
+	t.Parallel()
+
 	f := newHoldFixture(t, 0)
 	_, err := f.h.Dispatch(t.Context(), &coordinatorv1.DispatchRequest{Task: repeatTask("run-conflict")})
 	require.NoError(t, err)
@@ -247,6 +255,8 @@ func TestDispatchRepeatConflictIsRefused(t *testing.T) {
 // A coordinator that stopped after it created the attempt but before it
 // queued the task leaves the admission to the repeat.
 func TestDispatchRepeatFinishesInterruptedAdmission(t *testing.T) {
+	t.Parallel()
+
 	f := newHoldFixture(t, 0)
 	_, err := f.h.Dispatch(t.Context(), &coordinatorv1.DispatchRequest{Task: repeatTask("run-cut")})
 	require.NoError(t, err)
@@ -289,6 +299,8 @@ func newDispatchClient(t *testing.T, service coordinatorv1.CoordinatorServiceSer
 // The client's retry of a transient enqueue failure admits the attempt the
 // coordinator rolled back, instead of being refused for its ID.
 func TestDispatchRetryAfterRollbackAdmits(t *testing.T) {
+	t.Parallel()
+
 	registerCommandExecutorCapsForCoordinatorTest()
 	f := newHoldFixture(t, 0)
 	h := NewHandler(HandlerConfig{
@@ -334,6 +346,8 @@ func (s *recordingDispatchServer) Dispatch(ctx context.Context, req *coordinator
 // A repeat that arrives after another attempt replaced the one it names is
 // refused, and no second attempt takes its ID.
 func TestDispatchRepeatOfSupersededAttemptIsRefused(t *testing.T) {
+	t.Parallel()
+
 	registerCommandExecutorCapsForCoordinatorTest()
 	baseDir := t.TempDir()
 	heartbeats := newTestWorkerHeartbeatStore(baseDir)
@@ -372,6 +386,8 @@ func TestDispatchRepeatOfSupersededAttemptIsRefused(t *testing.T) {
 // A repeat that reaches another coordinator sees the task the first one
 // queued in the shared store, before either reconciles its index.
 func TestDispatchRepeatAcrossCoordinators(t *testing.T) {
+	t.Parallel()
+
 	f := newHoldFixture(t, 0)
 	other := newTestDispatchTaskStore(f.baseDir)
 	h := NewHandler(HandlerConfig{
@@ -397,6 +413,8 @@ func TestDispatchRepeatAcrossCoordinators(t *testing.T) {
 // A repeat of an admitted dispatch succeeds after its bound worker went
 // offline; a new dispatch to that worker is still refused.
 func TestDispatchRepeatSurvivesOfflineBoundWorker(t *testing.T) {
+	t.Parallel()
+
 	f := newHoldFixture(t, 0)
 	f.heartbeat(t, "node-a", nil)
 	bound := func(runID string) *coordinatorv1.Task {
@@ -424,6 +442,8 @@ func TestDispatchRepeatSurvivesOfflineBoundWorker(t *testing.T) {
 // A repeated queue dispatch to a bound worker that went offline succeeds for
 // the queued task instead of failing the run.
 func TestDispatchQueuedRepeatSurvivesOfflineBoundWorker(t *testing.T) {
+	t.Parallel()
+
 	f := newHoldFixture(t, 0)
 	f.heartbeat(t, "node-a", nil)
 	queued := &ir.DAGRunStatus{Name: "routed", DAGRunID: "run-qbound", AttemptID: "queued02", Status: ir.Queued}
@@ -465,6 +485,8 @@ func (s *racingOutstandingStore) HasOutstandingAttemptUncached(context.Context, 
 // A repeat that finds no task because another coordinator failed the held
 // run meanwhile reports the admission and queues nothing.
 func TestDispatchRepeatAfterConcurrentHoldExpiry(t *testing.T) {
+	t.Parallel()
+
 	f := newHoldFixture(t, holdWait)
 	held := cpuTask("run-expired")
 	held.AttemptId = repeatAttemptID
@@ -502,6 +524,8 @@ func TestDispatchRepeatAfterConcurrentHoldExpiry(t *testing.T) {
 // A repeat whose lookup races a newer attempt of the run is refused rather
 // than queuing the attempt it names.
 func TestDispatchRepeatAfterConcurrentNewAttempt(t *testing.T) {
+	t.Parallel()
+
 	f := newHoldFixture(t, 0)
 	_, err := f.h.Dispatch(t.Context(), &coordinatorv1.DispatchRequest{Task: repeatTask("run-raced")})
 	require.NoError(t, err)
@@ -530,6 +554,8 @@ func TestDispatchRepeatAfterConcurrentNewAttempt(t *testing.T) {
 // A repeat that a worker shortfall would refuse succeeds when the run it
 // repeats moved on during the lookup, for a root run and a sub-DAG run alike.
 func TestDispatchShortfallRepeatAfterConcurrentFailure(t *testing.T) {
+	t.Parallel()
+
 	tests := []struct {
 		name    string
 		task    func() *coordinatorv1.Task
@@ -599,6 +625,8 @@ func (s *blockingEnqueueStore) Enqueue(context.Context, *dispatch.DispatchTask) 
 // A coordinator whose enqueue fails after a repeat on another coordinator
 // admitted the attempt leaves the attempt to that admission.
 func TestDispatchRollbackSparesAnotherAdmission(t *testing.T) {
+	t.Parallel()
+
 	f := newHoldFixture(t, 0)
 	blocking := &blockingEnqueueStore{
 		DispatchTaskStore: f.dispatches,
@@ -645,6 +673,8 @@ func (f *holdFixture) claimAndAck(t *testing.T) (*dispatch.ClaimedDispatchTask, 
 // A duplicate task of an attempt that already finished is refused at ack and
 // dropped, so no lease lets it stream logs over the finished attempt's.
 func TestAckRefusesDuplicateOfFinishedAttempt(t *testing.T) {
+	t.Parallel()
+
 	f := newHoldFixture(t, 0)
 	_, err := f.h.Dispatch(t.Context(), &coordinatorv1.DispatchRequest{Task: repeatTask("run-done")})
 	require.NoError(t, err)
@@ -672,6 +702,8 @@ func TestAckRefusesDuplicateOfFinishedAttempt(t *testing.T) {
 // A rollback whose check for another admission fails marks the attempt
 // failed, so the run does not wait forever with no task.
 func TestDispatchRollbackWhenCheckFails(t *testing.T) {
+	t.Parallel()
+
 	registerCommandExecutorCapsForCoordinatorTest()
 	f := newHoldFixture(t, 0)
 	h := NewHandler(HandlerConfig{
@@ -695,6 +727,8 @@ func TestDispatchRollbackWhenCheckFails(t *testing.T) {
 // The rollback reset of a repeat changes nothing when the attempt moved on,
 // or another attempt replaced it, between the repeat's read and its swap.
 func TestDispatchRepeatResetMisses(t *testing.T) {
+	t.Parallel()
+
 	tests := []struct {
 		name    string
 		change  func(*holdFixture)
@@ -754,6 +788,8 @@ func TestDispatchRepeatResetMisses(t *testing.T) {
 // A dispatch that creates a newer attempt of a run closes the handle the
 // coordinator kept open for the attempt it replaced.
 func TestDispatchClosesReplacedAttempt(t *testing.T) {
+	t.Parallel()
+
 	f := newHoldFixture(t, 0)
 	_, err := f.h.Dispatch(t.Context(), &coordinatorv1.DispatchRequest{Task: repeatTask("run-replaced")})
 	require.NoError(t, err)

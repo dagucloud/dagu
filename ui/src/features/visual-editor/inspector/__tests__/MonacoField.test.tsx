@@ -1,10 +1,10 @@
 // Copyright (C) 2026 Yota Hamada
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { MonacoField } from '../MonacoField';
-import { completionProviders } from './monacoMock';
+import { completionProviders, findFieldEditor } from './monacoMock';
 import { candidatesSample } from './referenceHarness';
 
 vi.mock(
@@ -30,7 +30,7 @@ async function setup(readOnly = false) {
     ...view,
     onChange,
     onCommit,
-    editor: await screen.findByTestId('monaco'),
+    editor: await findFieldEditor(),
   };
 }
 
@@ -46,7 +46,7 @@ describe('MonacoField', () => {
         candidates={candidatesSample}
       />
     );
-    await screen.findByTestId('monaco');
+    await findFieldEditor();
     expect(completionProviders).toEqual([
       { language: 'shell', disposed: false },
     ]);

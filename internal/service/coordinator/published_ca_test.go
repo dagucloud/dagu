@@ -19,6 +19,8 @@ import (
 // a coordinator with own certificates removes it (Spec 108 §Published CA
 // Certificate).
 func TestPublishedCertificate(t *testing.T) {
+	t.Parallel()
+
 	path := filepath.Join(t.TempDir(), "coordinator", "peer-ca.crt")
 	first, second := newTestCA(t), newTestCA(t)
 
@@ -45,6 +47,8 @@ func TestPublishedCertificate(t *testing.T) {
 
 // A refresh with the certificate in place writes nothing in its directory.
 func TestRepublishWritesNothingInPlace(t *testing.T) {
+	t.Parallel()
+
 	dir := t.TempDir()
 	path := filepath.Join(dir, "peer-ca.crt")
 	ca := newTestCA(t)
@@ -68,6 +72,8 @@ func TestRepublishWritesNothingInPlace(t *testing.T) {
 // the running coordinator writes its own again on its next refresh. It
 // leaves a certificate that another coordinator wrote since.
 func TestUnpublishCertificate(t *testing.T) {
+	t.Parallel()
+
 	path := filepath.Join(t.TempDir(), "peer-ca.crt")
 	running, failed, later := newTestCA(t), newTestCA(t), newTestCA(t)
 	publish(t, running, path)
@@ -92,6 +98,8 @@ func TestUnpublishCertificate(t *testing.T) {
 // that another coordinator published after the failure. When it could not
 // read the file at the failure either, it replaces what it finds.
 func TestRepublishAfterFailedStart(t *testing.T) {
+	t.Parallel()
+
 	path := filepath.Join(t.TempDir(), "peer-ca.crt")
 	previous, current, newer := newTestCA(t), newTestCA(t), newTestCA(t)
 

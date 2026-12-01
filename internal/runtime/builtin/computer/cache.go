@@ -432,7 +432,7 @@ func (r *run) awaitScreen(ctx context.Context, index int, entry recording, turn 
 		if !time.Now().Before(deadline) {
 			return view{}, false, nil
 		}
-		if err := sleep(ctx, min(exactPollInterval, time.Until(deadline))); err != nil {
+		if err := sleep(ctx, min(r.exec.pacing.exactPoll, time.Until(deadline))); err != nil {
 			return view{}, false, err
 		}
 	}

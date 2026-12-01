@@ -21,6 +21,7 @@ import (
 // Strict validation stays off so the generated handler, not the OpenAPI
 // validator, decodes the body.
 func TestConfigureRoutesInvalidJSON(t *testing.T) {
+	t.Parallel()
 	a := &API{
 		config: &config.Config{
 			Server: config.Server{
@@ -49,6 +50,7 @@ func TestConfigureRoutesInvalidJSON(t *testing.T) {
 // While connections are off, every connection endpoint answers 404, as a
 // path the router does not serve does. Turned on, the endpoints are served.
 func TestConfigureRoutesHidesConnections(t *testing.T) {
+	t.Parallel()
 	serve := func(t *testing.T, connectionsOn bool, method, path string) int {
 		t.Helper()
 		a := &API{

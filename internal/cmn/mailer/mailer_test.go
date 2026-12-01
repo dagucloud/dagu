@@ -1221,10 +1221,11 @@ func TestMailerTimeout(t *testing.T) {
 		mailTimeout = originalTimeout
 	}()
 
-	// Set a shorter timeout for testing
-	mailTimeout = 2 * time.Second
+	// The servers that never answer hold a request past a timeout this short.
+	const shortTimeout = 200 * time.Millisecond
 
 	t.Run("SendWithNoAuthTimeoutOnConnection", func(t *testing.T) {
+		mailTimeout = shortTimeout
 		// Create a listener that accepts connections but never responds
 		listener, err := net.Listen("tcp", "127.0.0.1:0")
 		require.NoError(t, err)
@@ -1236,13 +1237,15 @@ func TestMailerTimeout(t *testing.T) {
 		host, port, err := net.SplitHostPort(listener.Addr().String())
 		require.NoError(t, err)
 
+		done := make(chan struct{})
+		defer close(done)
 		go func() {
 			conn, err := listener.Accept()
 			if err != nil {
 				return
 			}
 			// Accept connection but don't send SMTP greeting
-			time.Sleep(5 * time.Second)
+			<-done
 			_ = conn.Close()
 		}()
 
@@ -1264,8 +1267,9 @@ func TestMailerTimeout(t *testing.T) {
 	})
 
 	t.Run("SendWithNoAuthTimeoutDuringSMTPSession", func(t *testing.T) {
+		mailTimeout = shortTimeout
 		// Create a mock server that delays responses
-		server, err := newMockSMTPServer(0, 0, 3*time.Second)
+		server, err := newMockSMTPServer(0, 0, 5*shortTimeout)
 		require.NoError(t, err)
 		defer func() {
 			_ = server.Close()
@@ -1296,6 +1300,7 @@ func TestMailerTimeout(t *testing.T) {
 	})
 
 	t.Run("SendWithNoAuthSuccessfulWithinTimeout", func(t *testing.T) {
+		mailTimeout = 2 * time.Second
 		// Create a mock server that responds quickly
 		server, err := newMockSMTPServer(0, 0, 0)
 		require.NoError(t, err)

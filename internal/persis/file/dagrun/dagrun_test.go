@@ -22,6 +22,8 @@ import (
 )
 
 func TestDAGRun(t *testing.T) {
+	t.Parallel()
+
 	t.Run("Basic", func(t *testing.T) {
 		root := setupTestDataRoot(t)
 		run := root.CreateTestDAGRun(t, "test-id-1", persis.NewUTC(time.Now()))
@@ -92,6 +94,8 @@ func (dr DAGRunTest) WriteStatus(t *testing.T, ts persis.TimeInUTC, s ir.Status)
 }
 
 func TestAttemptByDir(t *testing.T) {
+	t.Parallel()
+
 	root := setupTestDataRoot(t)
 	run := root.CreateTestDAGRun(t, "attempt-test", persis.NewUTC(time.Now()))
 
@@ -117,6 +121,8 @@ func TestAttemptByDir(t *testing.T) {
 }
 
 func TestListSubDAGRuns(t *testing.T) {
+	t.Parallel()
+
 	t.Run("NoSubDAGRuns", func(t *testing.T) {
 		root := setupTestDataRoot(t)
 		run := root.CreateTestDAGRun(t, "test-dag-run", persis.NewUTC(time.Now()))
@@ -199,6 +205,8 @@ func TestListSubDAGRuns(t *testing.T) {
 }
 
 func TestListLogFiles(t *testing.T) {
+	t.Parallel()
+
 	t.Run("WithLogFiles", func(t *testing.T) {
 		root := setupTestDataRoot(t)
 		run := root.CreateTestDAGRun(t, "test-dag-run", persis.NewUTC(time.Now()))
@@ -294,12 +302,16 @@ func TestListLogFiles(t *testing.T) {
 }
 
 func TestUniquePaths(t *testing.T) {
+	t.Parallel()
+
 	paths := uniquePaths([]string{"", "first", "second", "first", "second"})
 
 	assert.Equal(t, map[string]struct{}{"first": {}, "second": {}}, paths)
 }
 
 func TestRemoveLogFiles(t *testing.T) {
+	t.Parallel()
+
 	t.Run("RemoveMainDAGRunLogFiles", func(t *testing.T) {
 		tmpDir := t.TempDir()
 
@@ -565,6 +577,8 @@ func TestRemoveLogFiles(t *testing.T) {
 }
 
 func TestDAGRunRemove(t *testing.T) {
+	t.Parallel()
+
 	t.Run("RemoveDAGRunWithLogFiles", func(t *testing.T) {
 		dagRunLogDir := filepath.Join(t.TempDir(), "dag-run")
 		attemptLogDir := filepath.Join(dagRunLogDir, "run-attempt")
@@ -817,6 +831,8 @@ func TestDAGRunRemove(t *testing.T) {
 }
 
 func TestDAGRun_listAttemptDirs(t *testing.T) {
+	t.Parallel()
+
 	ctx := context.Background()
 	root := setupTestDataRoot(t)
 

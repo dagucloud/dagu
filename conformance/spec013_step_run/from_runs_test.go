@@ -50,6 +50,7 @@ func builtTag(t *testing.T, server test.Server, name, runID string) string {
 // A step named in outputsFromRuns carries its outputs from that run, in place
 // of outputsFromRunId, and the run record says which run and when the step ran.
 func TestOutputsFromRunsSeedsTheStep(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS == "windows" {
 		t.Skip("fixtures assume a POSIX sh is available")
 	}
@@ -143,6 +144,7 @@ func TestOutputsFromRunsSeedsTheStep(t *testing.T) {
 // A run of a step that cannot give it is a bad request that names the step and
 // the run: the run is gone, belongs to another DAG, or the step failed there.
 func TestOutputsFromRunsRejects(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS == "windows" {
 		t.Skip("fixtures assume a POSIX sh is available")
 	}
@@ -222,6 +224,7 @@ func TestOutputsFromRunsRejects(t *testing.T) {
 // A step that got supplied outputs carried them, with no times: its run is a
 // source for outputsFromRuns, and for outputsFromRunId with a reused input.
 func TestOutputsFromRunsAcceptsSuppliedOutputs(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS == "windows" {
 		t.Skip("fixtures assume a POSIX sh is available")
 	}

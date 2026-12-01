@@ -30,12 +30,7 @@ steps:
 // The canvas key of the step 'check': the second step of the file.
 const CHECK_NODE = '[data-flow-node="steps[1]"]';
 
-test.describe('workspace step history', () => {
-  test.skip(
-    ({ viewport }) => (viewport?.width ?? 0) < 1024,
-    'the dock shows its tabs inline beside the canvas from 1024px'
-  );
-
+test.describe('workspace step history', { tag: '@desktop' }, () => {
   const created: string[] = [];
 
   test.beforeEach(async ({ page }) => {

@@ -1,7 +1,8 @@
 // Copyright (C) 2026 Yota Hamada
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-import { renderHook, waitFor } from '@testing-library/react';
+import { waitFor } from '@testing-library/react';
+import { renderHook } from '@/test/renderHook';
 import React from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { UserRole } from '@/api/v1/schema';

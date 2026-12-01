@@ -44,6 +44,7 @@ func editSpec(t *testing.T, server test.Server, name, spec string) {
 // run needs consent of its own. A changed step after the selection carries
 // nothing and does not count.
 func TestChangedCarriedStep(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS == "windows" {
 		t.Skip("fixtures assume a POSIX sh is available")
 	}
@@ -109,6 +110,7 @@ func TestChangedCarriedStep(t *testing.T) {
 // The previews plan a run of selected steps as the start would and report
 // each carried step, for the saved file and for a draft of it.
 func TestPreviewCarriedSteps(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS == "windows" {
 		t.Skip("fixtures assume a POSIX sh is available")
 	}

@@ -10,6 +10,7 @@ import (
 )
 
 func TestReadTargetQueryParameters(t *testing.T) {
+	t.Parallel()
 	fixture := newReadFixture(t)
 
 	tests := []struct {
@@ -104,6 +105,7 @@ func TestReadTargetQueryParameters(t *testing.T) {
 }
 
 func TestReadURIQueryParameters(t *testing.T) {
+	t.Parallel()
 	fixture := newReadFixture(t)
 
 	tests := []struct {
@@ -156,6 +158,7 @@ func TestReadURIQueryParameters(t *testing.T) {
 }
 
 func TestReadEmptyQueryStringIsAbsent(t *testing.T) {
+	t.Parallel()
 	fixture := newReadFixture(t)
 
 	t.Run("target collection", func(t *testing.T) {
@@ -180,6 +183,7 @@ func TestReadEmptyQueryStringIsAbsent(t *testing.T) {
 }
 
 func TestReadTargetQueryValidationErrors(t *testing.T) {
+	t.Parallel()
 	fixture := newReadFixture(t)
 
 	tests := []struct {
@@ -235,6 +239,7 @@ func TestReadTargetQueryValidationErrors(t *testing.T) {
 }
 
 func TestReadURIQueryValidationErrors(t *testing.T) {
+	t.Parallel()
 	fixture := newReadFixture(t)
 
 	tests := []struct {

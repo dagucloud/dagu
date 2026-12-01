@@ -7,6 +7,7 @@ import (
 	"errors"
 	"image"
 	"testing"
+	"testing/synctest"
 
 	"github.com/dagucloud/dagu/v2/internal/desktop"
 	"github.com/dagucloud/dagu/v2/internal/llm/computeruse"
@@ -47,16 +48,18 @@ func confinedRun(t *testing.T, under desktop.WindowID) *testRun {
 func TestAStepNeverOperatesAnotherAppOpenBeforeIt(t *testing.T) {
 	t.Parallel()
 
-	run := confinedRun(t, terminal)
-	session := &scriptedSession{turns: []*computeruse.Turn{actions(clickAt(350, 50)), done("Stopped")}}
-	run.sessions = []*scriptedSession{session}
-	execution := run.execute(`{"idle": "0", "maximize": false, "do": [{"expect": {"text": "保存しました"}}, {"act": "金額を確かめる"}]}`, nil)
-	require.NoError(t, execution.err)
-	assert.Empty(t, run.backend.inputs(), "nothing reached the terminal")
-	require.Len(t, session.observations, 2)
-	refusal := session.observations[1].Results[0].Error
-	assert.Contains(t, refusal, "that is a window of Terminal, which was open before this step and is not an app it works in; work in expense")
-	assert.NotContains(t, refusal, "zsh")
+	synctest.Test(t, func(t *testing.T) {
+		run := confinedRun(t, terminal)
+		session := &scriptedSession{turns: []*computeruse.Turn{actions(clickAt(350, 50)), done("Stopped")}}
+		run.sessions = []*scriptedSession{session}
+		execution := run.execute(`{"idle": "0", "maximize": false, "do": [{"expect": {"text": "保存しました"}}, {"act": "金額を確かめる"}]}`, nil)
+		require.NoError(t, execution.err)
+		assert.Empty(t, run.backend.inputs(), "nothing reached the terminal")
+		require.Len(t, session.observations, 2)
+		refusal := session.observations[1].Results[0].Error
+		assert.Contains(t, refusal, "that is a window of Terminal, which was open before this step and is not an app it works in; work in expense")
+		assert.NotContains(t, refusal, "zsh")
+	})
 }
 
 // A window that opens while the step runs, such as a save panel, is the
@@ -64,13 +67,15 @@ func TestAStepNeverOperatesAnotherAppOpenBeforeIt(t *testing.T) {
 func TestAStepWorksInAWindowThatOpensWhileItRuns(t *testing.T) {
 	t.Parallel()
 
-	panel := desktop.WindowID{Handle: 20, Title: "保存", App: "OpenAndSavePanelService", Bounds: image.Rect(300, 0, 400, 200)}
-	run := confinedRun(t, panel)
-	session := &scriptedSession{turns: []*computeruse.Turn{actions(clickAt(350, 50)), done("Saved")}}
-	run.sessions = []*scriptedSession{session}
-	execution := run.execute(`{"idle": "0", "maximize": false, "do": [{"expect": {"text": "保存しました"}}, {"act": "保存先を選ぶ"}]}`, nil)
-	require.NoError(t, execution.err)
-	assert.NotEmpty(t, run.backend.inputs(), "the click reached the panel")
+	synctest.Test(t, func(t *testing.T) {
+		panel := desktop.WindowID{Handle: 20, Title: "保存", App: "OpenAndSavePanelService", Bounds: image.Rect(300, 0, 400, 200)}
+		run := confinedRun(t, panel)
+		session := &scriptedSession{turns: []*computeruse.Turn{actions(clickAt(350, 50)), done("Saved")}}
+		run.sessions = []*scriptedSession{session}
+		execution := run.execute(`{"idle": "0", "maximize": false, "do": [{"expect": {"text": "保存しました"}}, {"act": "保存先を選ぶ"}]}`, nil)
+		require.NoError(t, execution.err)
+		assert.NotEmpty(t, run.backend.inputs(), "the click reached the panel")
+	})
 }
 
 // Until the step works in an app, as when it neither launched one nor saw
@@ -78,12 +83,14 @@ func TestAStepWorksInAWindowThatOpensWhileItRuns(t *testing.T) {
 func TestAStepThatWorksInNoAppYetKeepsNoneOut(t *testing.T) {
 	t.Parallel()
 
-	run := confinedRun(t, terminal)
-	session := &scriptedSession{turns: []*computeruse.Turn{actions(clickAt(350, 50)), done("Clicked")}}
-	run.sessions = []*scriptedSession{session}
-	execution := run.execute(`{"idle": "0", "maximize": false, "do": [{"act": "金額を確かめる"}]}`, nil)
-	require.NoError(t, execution.err)
-	assert.NotEmpty(t, run.backend.inputs())
+	synctest.Test(t, func(t *testing.T) {
+		run := confinedRun(t, terminal)
+		session := &scriptedSession{turns: []*computeruse.Turn{actions(clickAt(350, 50)), done("Clicked")}}
+		run.sessions = []*scriptedSession{session}
+		execution := run.execute(`{"idle": "0", "maximize": false, "do": [{"act": "金額を確かめる"}]}`, nil)
+		require.NoError(t, execution.err)
+		assert.NotEmpty(t, run.backend.inputs())
+	})
 }
 
 // When another app the person had open comes forward with nobody at the
@@ -92,14 +99,16 @@ func TestAStepThatWorksInNoAppYetKeepsNoneOut(t *testing.T) {
 func TestAStepBringsItsAppBackWhenAnotherComesForward(t *testing.T) {
 	t.Parallel()
 
-	run := confinedRun(t, terminal)
-	run.backend.focusOn(terminal)
-	session := &scriptedSession{turns: []*computeruse.Turn{done("Checked")}}
-	run.sessions = []*scriptedSession{session}
-	execution := run.execute(`{"idle": "0", "maximize": false, "do": [{"expect": {"text": "保存しました"}}, {"act": "金額を確かめる"}]}`, nil)
-	require.NoError(t, execution.err)
-	require.NotEmpty(t, run.backend.raised)
-	assert.Equal(t, expenseApp.Handle, run.backend.raised[0].Handle, "the expense window came back")
+	synctest.Test(t, func(t *testing.T) {
+		run := confinedRun(t, terminal)
+		run.backend.focusOn(terminal)
+		session := &scriptedSession{turns: []*computeruse.Turn{done("Checked")}}
+		run.sessions = []*scriptedSession{session}
+		execution := run.execute(`{"idle": "0", "maximize": false, "do": [{"expect": {"text": "保存しました"}}, {"act": "金額を確かめる"}]}`, nil)
+		require.NoError(t, execution.err)
+		require.NotEmpty(t, run.backend.raised)
+		assert.Equal(t, expenseApp.Handle, run.backend.raised[0].Handle, "the expense window came back")
+	})
 }
 
 // A window only a pointer reaches, such as another app's status item, that
@@ -107,14 +116,16 @@ func TestAStepBringsItsAppBackWhenAnotherComesForward(t *testing.T) {
 func TestAStepNeverOperatesAStatusItemOpenBeforeIt(t *testing.T) {
 	t.Parallel()
 
-	statusItem := desktop.WindowID{Handle: 30, App: "Dropbox", Bounds: image.Rect(300, 0, 330, 24)}
-	run := confinedRun(t, statusItem)
-	run.backend.reachable = []desktop.WindowID{statusItem}
-	session := &scriptedSession{turns: []*computeruse.Turn{actions(clickAt(310, 10)), done("Stopped")}}
-	run.sessions = []*scriptedSession{session}
-	require.NoError(t, run.execute(`{"idle": "0", "maximize": false, "do": [{"expect": {"text": "保存しました"}}, {"act": "金額を確かめる"}]}`, nil).err)
-	assert.Empty(t, run.backend.inputs(), "nothing reached the status item")
-	assert.Contains(t, session.observations[1].Results[0].Error, "that is a window of Dropbox")
+	synctest.Test(t, func(t *testing.T) {
+		statusItem := desktop.WindowID{Handle: 30, App: "Dropbox", Bounds: image.Rect(300, 0, 330, 24)}
+		run := confinedRun(t, statusItem)
+		run.backend.reachable = []desktop.WindowID{statusItem}
+		session := &scriptedSession{turns: []*computeruse.Turn{actions(clickAt(310, 10)), done("Stopped")}}
+		run.sessions = []*scriptedSession{session}
+		require.NoError(t, run.execute(`{"idle": "0", "maximize": false, "do": [{"expect": {"text": "保存しました"}}, {"act": "金額を確かめる"}]}`, nil).err)
+		assert.Empty(t, run.backend.inputs(), "nothing reached the status item")
+		assert.Contains(t, session.observations[1].Results[0].Error, "that is a window of Dropbox")
+	})
 }
 
 // A button the model pressed is released after the act where the pointer
@@ -122,20 +133,22 @@ func TestAStepNeverOperatesAStatusItemOpenBeforeIt(t *testing.T) {
 func TestAButtonPressedBeforeARefusalIsReleased(t *testing.T) {
 	t.Parallel()
 
-	run := confinedRun(t, terminal)
-	run.backend.pointer = image.Pt(100, 50)
-	session := &scriptedSession{turns: []*computeruse.Turn{
-		actions(
-			computeruse.Action{CallID: "d", Kind: computeruse.KindMouseDown, Button: "left"},
-			computeruse.Action{CallID: "m", Kind: computeruse.KindMove, Point: &computeruse.Point{X: 350, Y: 50}},
-			computeruse.Action{CallID: "u", Kind: computeruse.KindMouseUp, Button: "left"},
-		),
-		done("Stopped"),
-	}}
-	run.sessions = []*scriptedSession{session}
-	require.NoError(t, run.execute(`{"idle": "0", "maximize": false, "do": [{"expect": {"text": "保存しました"}}, {"act": "行を並べ替える"}]}`, nil).err)
-	require.Contains(t, session.observations[1].Results[1].Error, "that is a window of Terminal")
-	assert.Equal(t, []desktop.Button{desktop.ButtonLeft}, run.backend.released)
+	synctest.Test(t, func(t *testing.T) {
+		run := confinedRun(t, terminal)
+		run.backend.pointer = image.Pt(100, 50)
+		session := &scriptedSession{turns: []*computeruse.Turn{
+			actions(
+				computeruse.Action{CallID: "d", Kind: computeruse.KindMouseDown, Button: "left"},
+				computeruse.Action{CallID: "m", Kind: computeruse.KindMove, Point: &computeruse.Point{X: 350, Y: 50}},
+				computeruse.Action{CallID: "u", Kind: computeruse.KindMouseUp, Button: "left"},
+			),
+			done("Stopped"),
+		}}
+		run.sessions = []*scriptedSession{session}
+		require.NoError(t, run.execute(`{"idle": "0", "maximize": false, "do": [{"expect": {"text": "保存しました"}}, {"act": "行を並べ替える"}]}`, nil).err)
+		require.Contains(t, session.observations[1].Results[1].Error, "that is a window of Terminal")
+		assert.Equal(t, []desktop.Button{desktop.ButtonLeft}, run.backend.released)
+	})
 }
 
 // A launch naming no app that brings forward another app's window, open
@@ -143,11 +156,13 @@ func TestAButtonPressedBeforeARefusalIsReleased(t *testing.T) {
 func TestALaunchDoesNotTrustAnAppItDidNotOpen(t *testing.T) {
 	t.Parallel()
 
-	run := confinedRun(t, terminal)
-	run.backend.focusOn(expenseApp)
-	run.onLaunch = func() { run.backend.focusOn(terminal) }
-	session := &scriptedSession{turns: []*computeruse.Turn{actions(clickAt(350, 50)), done("Stopped")}}
-	run.sessions = []*scriptedSession{session}
-	require.NoError(t, run.execute(`{"idle": "0", "maximize": false, "do": [{"expect": {"text": "保存しました"}}, {"launch": "./export.sh"}, {"act": "金額を確かめる"}]}`, nil).err)
-	assert.Contains(t, session.observations[1].Results[0].Error, "that is a window of Terminal")
+	synctest.Test(t, func(t *testing.T) {
+		run := confinedRun(t, terminal)
+		run.backend.focusOn(expenseApp)
+		run.onLaunch = func() { run.backend.focusOn(terminal) }
+		session := &scriptedSession{turns: []*computeruse.Turn{actions(clickAt(350, 50)), done("Stopped")}}
+		run.sessions = []*scriptedSession{session}
+		require.NoError(t, run.execute(`{"idle": "0", "maximize": false, "do": [{"expect": {"text": "保存しました"}}, {"launch": "./export.sh"}, {"act": "金額を確かめる"}]}`, nil).err)
+		assert.Contains(t, session.observations[1].Results[0].Error, "that is a window of Terminal")
+	})
 }

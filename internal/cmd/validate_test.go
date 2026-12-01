@@ -19,6 +19,8 @@ import (
 )
 
 func TestValidateCommand(t *testing.T) {
+	t.Parallel()
+
 	th := test.SetupCommand(t)
 
 	t.Run("ValidSpec", func(t *testing.T) {
@@ -348,6 +350,8 @@ steps:
 // after one fails, and each invalid file writes its own error block to
 // stderr.
 func TestValidatePaths(t *testing.T) {
+	t.Parallel()
+
 	th := test.SetupCommand(t, recursiveDiscovery)
 
 	const (
@@ -450,6 +454,8 @@ func TestValidatePaths(t *testing.T) {
 // A directory argument under which no DAG file is selected is an invalid
 // argument, so a mistyped path does not pass, and nothing is validated.
 func TestValidateSelectsNothing(t *testing.T) {
+	t.Parallel()
+
 	th := test.SetupCommand(t)
 
 	dir := t.TempDir()
@@ -481,6 +487,8 @@ func TestValidateSelectsNothing(t *testing.T) {
 // The skills and workspaces directories at the top of a directory argument
 // are skipped without being read, so an unreadable one does not fail it.
 func TestValidateSkipsReservedDirectories(t *testing.T) {
+	t.Parallel()
+
 	th := test.SetupCommand(t, recursiveDiscovery)
 
 	dir := t.TempDir()
@@ -502,6 +510,8 @@ func TestValidateSkipsReservedDirectories(t *testing.T) {
 // file that the target, a link to it, and a link to the file all select is
 // validated once, under the path of the first argument.
 func TestValidateLinkedDirectory(t *testing.T) {
+	t.Parallel()
+
 	th := test.SetupCommand(t)
 
 	const namedDAG = "name: named\nsteps:\n  - run: echo ok\n"
@@ -539,6 +549,8 @@ func TestValidateLinkedDirectory(t *testing.T) {
 // the configured options, as dagu test does: only those at the top unless
 // dag_discovery.recursive is on, and none in a skipped directory.
 func TestValidateDiscoveredDAGs(t *testing.T) {
+	t.Parallel()
+
 	const manifest = "apiVersion: apps/v1\nkind: Deployment\n"
 	tests := []struct {
 		name   string
@@ -579,6 +591,8 @@ func TestValidateDiscoveredDAGs(t *testing.T) {
 // file that cannot be read is an error of its caller. A file argument
 // validates that file alone.
 func TestValidateCalledChildDAGs(t *testing.T) {
+	t.Parallel()
+
 	th := test.SetupCommand(t)
 
 	dir := t.TempDir()
@@ -617,6 +631,8 @@ func TestValidateCalledChildDAGs(t *testing.T) {
 // A child DAG file that a document of the selected file calls is validated
 // too, since the run of that document loads it.
 func TestValidateChildOfLocalDAG(t *testing.T) {
+	t.Parallel()
+
 	th := test.SetupCommand(t)
 
 	dir := t.TempDir()
@@ -637,6 +653,8 @@ func TestValidateChildOfLocalDAG(t *testing.T) {
 // it is not left unchecked. A file symbolic link out of the directory, which
 // the symlink setting leaves out, is no error.
 func TestValidateDiscoveryErrors(t *testing.T) {
+	t.Parallel()
+
 	th := test.SetupCommand(t, recursiveDiscovery)
 
 	dir := t.TempDir()
@@ -674,6 +692,8 @@ var recursiveDiscovery = test.WithConfigMutator(func(cfg *config.Config) { cfg.D
 // with --show-unresolved, and for an inferred dependency with -v. A
 // value-reference line ends with its reason. --quiet leaves them out.
 func TestValidateNotices(t *testing.T) {
+	t.Parallel()
+
 	th := test.SetupCommand(t)
 
 	dagFile := th.CreateDAGFile(t, "notices.yaml", `
@@ -745,6 +765,8 @@ steps:
 // Each unknown field of a file is an ERROR line of its own. --quiet leaves
 // out the warnings and the summary, and keeps the errors.
 func TestValidateUnknownFields(t *testing.T) {
+	t.Parallel()
+
 	th := test.SetupCommand(t)
 
 	legacy := th.CreateDAGFile(t, "legacy.yaml", "steps:\n  - command: echo legacy\n")

@@ -13,6 +13,7 @@ import (
 )
 
 func TestChangeToolIdentityAndInputSchema(t *testing.T) {
+	t.Parallel()
 	server := mcptest.NewServer(t)
 	session := server.Connect(t, "")
 	ctx := mcptest.Context(t)

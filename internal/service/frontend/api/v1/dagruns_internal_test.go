@@ -481,6 +481,7 @@ func TestRollbackPushBackIgnoresCancellationAndPreservesConcurrentUnrelatedNodeC
 // A manual resume must not replace state recorded after the approval, even
 // when the replacement is a new attempt that is also waiting.
 func TestResumeWaitingDAGRun(t *testing.T) {
+	t.Parallel()
 	const attemptID = "attempt-1"
 	for _, humanTask := range []bool{false, true} {
 		name := "ApprovalOnly"
@@ -569,6 +570,7 @@ func TestResumeWaitingDAGRun(t *testing.T) {
 
 // Failed queue admission must leave the approved checkpoint available to retry.
 func TestApprovalResumeFailure(t *testing.T) {
+	t.Parallel()
 	for _, humanTask := range []bool{false, true} {
 		t.Run(fmt.Sprintf("HumanTask=%t", humanTask), func(t *testing.T) {
 			status := &ir.DAGRunStatus{
@@ -636,6 +638,7 @@ func TestApprovalResumeFailure(t *testing.T) {
 }
 
 func TestResumeApprovalStates(t *testing.T) {
+	t.Parallel()
 	for _, tt := range []struct {
 		name            string
 		change          func(*ir.DAGRunStatus)
@@ -694,6 +697,7 @@ func TestResumeApprovalStates(t *testing.T) {
 }
 
 func TestManualResumeLaunchFailure(t *testing.T) {
+	t.Parallel()
 	goExecutable, err := exec.LookPath("go")
 	require.NoError(t, err)
 	for _, earlyExit := range []bool{false, true} {
@@ -738,6 +742,7 @@ func TestManualResumeLaunchFailure(t *testing.T) {
 }
 
 func TestManualResumeDispatch(t *testing.T) {
+	t.Parallel()
 	for _, fail := range []bool{false, true} {
 		t.Run(fmt.Sprintf("Failure=%t", fail), func(t *testing.T) {
 			status := &ir.DAGRunStatus{Name: "manual", DAGRunID: "run", AttemptID: "attempt", Status: ir.Waiting,
@@ -777,6 +782,7 @@ func TestManualResumeDispatch(t *testing.T) {
 }
 
 func TestResumeQueueFailure(t *testing.T) {
+	t.Parallel()
 	queueErr := errors.New("queue unavailable")
 	for _, missing := range []bool{false, true} {
 		name := "Unavailable"
@@ -915,6 +921,7 @@ func (s *manualCASStore) CompareAndSwapLatestAttemptStatus(
 }
 
 func TestWaitForManualStepMutationReadyFailsClosedOnLivenessError(t *testing.T) {
+	t.Parallel()
 	status := &ir.DAGRunStatus{
 		Name:      "manual-dag",
 		DAGRunID:  "run-1",
@@ -933,6 +940,7 @@ func TestWaitForManualStepMutationReadyFailsClosedOnLivenessError(t *testing.T) 
 }
 
 func TestWaitForManualStepMutationReadyHonorsCancellation(t *testing.T) {
+	t.Parallel()
 	status := &ir.DAGRunStatus{
 		Name:      "manual-dag",
 		DAGRunID:  "run-1",
@@ -952,6 +960,7 @@ func TestWaitForManualStepMutationReadyHonorsCancellation(t *testing.T) {
 }
 
 func TestWaitForManualStepMutationReadyWaitsForRemotePersistence(t *testing.T) {
+	t.Parallel()
 	status := &ir.DAGRunStatus{
 		Name:      "manual-dag",
 		DAGRunID:  "run-1",
@@ -971,6 +980,7 @@ func TestWaitForManualStepMutationReadyWaitsForRemotePersistence(t *testing.T) {
 }
 
 func TestWaitForManualStepMutationReadyWaitsForLocalPersistence(t *testing.T) {
+	t.Parallel()
 	status := &ir.DAGRunStatus{
 		Name:      "manual-dag",
 		DAGRunID:  "run-1",
@@ -994,6 +1004,7 @@ func TestWaitForManualStepMutationReadyWaitsForLocalPersistence(t *testing.T) {
 }
 
 func TestApproveDAGRunStepReturnsInternalErrorWhenStatusWriteFails(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	persistedRepository := testutil.NewFileDAGRunRepository(t.TempDir(), persis.DAGRunRepositoryOptions{LatestStatusToday: true})
 	dag := &ir.DAG{
@@ -1636,6 +1647,7 @@ func TestGetDAGRunDetailsReturnsClientClosedRequestWhenReadCanceled(t *testing.T
 }
 
 func TestSubDAGRunDataRequiresRootAndChildWorkspaceAccess(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	repository := testutil.NewFileDAGRunRepository(t.TempDir(), persis.DAGRunRepositoryOptions{})
 	rootDAG := &ir.DAG{Name: "root", Labels: ir.NewLabels([]string{"workspace=ops"})}
@@ -1700,6 +1712,7 @@ func TestSubDAGRunDataRequiresRootAndChildWorkspaceAccess(t *testing.T) {
 // The live step log stream feeds a stdout-only viewer, so reading stderr on
 // every refresh is wasted I/O.
 func TestStepLogStreamReadsOnlyStdout(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	dir := t.TempDir()
 	stdoutPath := filepath.Join(dir, "stdout.log")
@@ -1736,6 +1749,7 @@ func TestStepLogStreamReadsOnlyStdout(t *testing.T) {
 }
 
 func TestStepLogLimitWithoutOffsetReadsFromBeginning(t *testing.T) {
+	t.Parallel()
 	stdoutPath := filepath.Join(t.TempDir(), "stdout.log")
 	require.NoError(t, os.WriteFile(stdoutPath, []byte("one\ntwo\nthree\n"), 0o600))
 	status := &ir.DAGRunStatus{
@@ -1808,6 +1822,7 @@ func newAgentResumeFixture(t *testing.T, child, queued bool) *agentResumeFixture
 // Root interaction responses and restarts resume their saved session state;
 // child responses keep waiting while an independent approval is unresolved.
 func TestAgentResumeQueue(t *testing.T) {
+	t.Parallel()
 	for _, tt := range []struct {
 		name    string
 		child   bool
@@ -1866,6 +1881,7 @@ func TestAgentResumeQueue(t *testing.T) {
 // A failed agent step in a finished child run offers a clean restart, which
 // must start a new attempt rather than require the child to be waiting.
 func TestAgentRestartFinishedChild(t *testing.T) {
+	t.Parallel()
 	f := newAgentResumeFixture(t, true, false)
 	f.status.Status = ir.Failed
 	f.status.Nodes = f.status.Nodes[:1]
@@ -1884,6 +1900,7 @@ func TestAgentRestartFinishedChild(t *testing.T) {
 // Agent actions on a run that is still executing must leave it untouched: a
 // resume would start a second execution beside the running sibling step.
 func TestAgentActionWhileRunning(t *testing.T) {
+	t.Parallel()
 	for _, tt := range []struct {
 		name    string
 		child   bool
@@ -1920,6 +1937,7 @@ func TestAgentActionWhileRunning(t *testing.T) {
 // state and can queue execution, so a viewer who can read the run is refused
 // while an operator succeeds.
 func TestAgentActionRequiresExecute(t *testing.T) {
+	t.Parallel()
 	answers := [][]string{{"yes"}}
 	body := &openapiv1.AgentInteractionResponseRequest{Answers: &answers}
 	actions := []struct {

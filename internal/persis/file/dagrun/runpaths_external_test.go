@@ -120,6 +120,8 @@ func assertRunPaths(t *testing.T, want ir.DAGRunStatus, got *ir.DAGRunStatus) {
 }
 
 func TestRunPathsStoredRelative(t *testing.T) {
+	t.Parallel()
+
 	f := newRunPathsFixture(t)
 	repo := f.repository(runpath.New(f.project, f.project, true), f.project.Artifact)
 	status := f.status(f.project, "run-1")
@@ -145,6 +147,8 @@ func TestRunPathsStoredRelative(t *testing.T) {
 // With projects off, a record is the one an install without projects
 // writes, so an older binary reads it.
 func TestRunPathsStoredAsGivenWithProjectsOff(t *testing.T) {
+	t.Parallel()
+
 	v2 := newRunPathsFixture(t)
 	off := v2
 	off.runsDir = filepath.Join(t.TempDir(), "dag-runs")
@@ -163,6 +167,8 @@ func TestRunPathsStoredAsGivenWithProjectsOff(t *testing.T) {
 // A record written before projects maps its paths under the v2 directories
 // to the project's, and is not rewritten.
 func TestRunPathsReadV2Record(t *testing.T) {
+	t.Parallel()
+
 	f := newRunPathsFixture(t)
 	writeRun(t, f.repository(runpath.Mapper{}, f.legacy.Artifact), f.status(f.legacy, "run-1"))
 	statusFile := findOnlyStatusFile(t, f.runsDir)
@@ -178,6 +184,8 @@ func TestRunPathsReadV2Record(t *testing.T) {
 }
 
 func TestRunPathsRemoveRun(t *testing.T) {
+	t.Parallel()
+
 	f := newRunPathsFixture(t)
 	repo := f.repository(runpath.New(f.project, f.project, true), f.project.Artifact)
 	status := f.status(f.project, "run-1")
@@ -200,6 +208,8 @@ func TestRunPathsRemoveRun(t *testing.T) {
 // artifact directory, still names the directory, and a listing of whole
 // statuses names every path.
 func TestRunPathsListing(t *testing.T) {
+	t.Parallel()
+
 	f := newRunPathsFixture(t)
 	repo := f.repository(runpath.New(f.project, f.project, true), f.project.Artifact)
 	want := f.status(f.project, "run-0")
@@ -224,6 +234,8 @@ func TestRunPathsListing(t *testing.T) {
 }
 
 func TestRunPathsArtifactIndexRecord(t *testing.T) {
+	t.Parallel()
+
 	f := newRunPathsFixture(t)
 	repo := f.repository(runpath.New(f.project, f.project, true), f.project.Artifact)
 	status := f.status(f.project, "run-1")

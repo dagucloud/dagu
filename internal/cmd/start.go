@@ -1175,7 +1175,7 @@ func waitForDAGCompletionWithProgress(ctx *Context, d *ir.DAG, dagRunID string, 
 			}
 
 			dagStatus := resp.Status
-			if !dagStatus.Status.IsActive() {
+			if dagStatus.Status.IsTerminal() {
 				if dagStatus.Status.IsSuccess() {
 					logger.Info(ctx, "DAG completed successfully", tag.RunID(dagRunID))
 					return nil

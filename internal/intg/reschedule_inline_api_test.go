@@ -15,6 +15,8 @@ import (
 )
 
 func TestAPIRescheduleInlineStartUsesStoredSnapshot(t *testing.T) {
+	parallelUnlessWindows(t)
+
 	server := test.SetupServer(t, test.WithConfigMutator(func(cfg *config.Config) {
 		cfg.Queues.Enabled = true
 		cfg.Queues.Config = []config.QueueConfig{
@@ -30,6 +32,8 @@ func TestAPIRescheduleInlineStartUsesStoredSnapshot(t *testing.T) {
 }
 
 func TestAPIRescheduleInlineEnqueueUsesStoredSnapshot(t *testing.T) {
+	parallelUnlessWindows(t)
+
 	server := test.SetupServer(t, test.WithConfigMutator(func(cfg *config.Config) {
 		cfg.Queues.Enabled = true
 		cfg.Queues.Config = []config.QueueConfig{

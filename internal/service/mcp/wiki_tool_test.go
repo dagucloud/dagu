@@ -19,6 +19,8 @@ import (
 )
 
 func TestWikiPageResourceSupportsCanonicalAndLegacyURIs(t *testing.T) {
+	t.Parallel()
+
 	ctx := context.Background()
 	api, store := newWikiMCPTestAPI(t)
 	require.NoError(t, store.Create(ctx, "operations/guides/deploy", "# Deploy\n\nneedle"))
@@ -58,6 +60,8 @@ func TestWikiPageResourceSupportsCanonicalAndLegacyURIs(t *testing.T) {
 }
 
 func TestReadToolListsReadsAndSearchesWikiPages(t *testing.T) {
+	t.Parallel()
+
 	ctx := context.Background()
 	api, store := newWikiMCPTestAPI(t)
 	require.NoError(t, store.Create(ctx, "guides/debug", "# Debug\n\nneedle"))
@@ -122,6 +126,8 @@ func TestReadToolListsReadsAndSearchesWikiPages(t *testing.T) {
 }
 
 func TestReadToolRejectsInvalidWikiDiscoveryInput(t *testing.T) {
+	t.Parallel()
+
 	for _, target := range []string{readTargetWikiSearch, legacyReadTargetDocSearch} {
 		t.Run(target+" limit type", func(t *testing.T) {
 			_, readErr := parseReadToolInput(json.RawMessage(`{
@@ -158,6 +164,8 @@ func TestReadToolRejectsInvalidWikiDiscoveryInput(t *testing.T) {
 }
 
 func TestChangeToolPreviewsAndAppliesWikiPageUpsert(t *testing.T) {
+	t.Parallel()
+
 	ctx := context.Background()
 	api, store := newWikiMCPTestAPI(t)
 	session := connectTestClient(t, ctx, NewServer(api))
@@ -191,6 +199,8 @@ func TestChangeToolPreviewsAndAppliesWikiPageUpsert(t *testing.T) {
 }
 
 func TestChangeToolRenamesAndDeletesWikiPageDirectories(t *testing.T) {
+	t.Parallel()
+
 	ctx := context.Background()
 	api, store := newWikiMCPTestAPI(t)
 	require.NoError(t, store.Create(ctx, "guides/deploy", "# Deploy"))
@@ -229,6 +239,8 @@ func TestChangeToolRenamesAndDeletesWikiPageDirectories(t *testing.T) {
 }
 
 func TestWikiPageUpsertPreviewReportsFileAncestorConflict(t *testing.T) {
+	t.Parallel()
+
 	ctx := context.Background()
 	api, store := newWikiMCPTestAPI(t)
 	require.NoError(t, store.Create(ctx, "guides", "# Guides"))
@@ -247,6 +259,8 @@ func TestWikiPageUpsertPreviewReportsFileAncestorConflict(t *testing.T) {
 }
 
 func TestLegacyWikiPageChangeAliasRejectsAllWorkspace(t *testing.T) {
+	t.Parallel()
+
 	_, changeErr := parseChangeToolInput(json.RawMessage(`{
 		"type":"delete_doc",
 		"workspace":"all",
@@ -258,6 +272,8 @@ func TestLegacyWikiPageChangeAliasRejectsAllWorkspace(t *testing.T) {
 }
 
 func TestWikiPageChangeApplyUsesWikiAPIPermissions(t *testing.T) {
+	t.Parallel()
+
 	ctx := context.Background()
 	api, store := newWikiMCPTestAPIWithWritePermission(t, false)
 	session := connectTestClient(t, ctx, NewServer(api))

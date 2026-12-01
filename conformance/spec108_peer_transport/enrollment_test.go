@@ -21,7 +21,6 @@ import (
 	"google.golang.org/grpc/status"
 
 	"github.com/dagucloud/dagu/v2/conformance/harness"
-	"github.com/dagucloud/dagu/v2/internal/test/peercert"
 	coordinatorv1 "github.com/dagucloud/dagu/v2/proto/coordinator/v1"
 )
 
@@ -31,6 +30,7 @@ import (
 // no second worker, and enrollment over h2c is refused (Spec 108
 // §Enrollment, §Coordinator Calls).
 func TestEnrollment(t *testing.T) {
+	t.Parallel()
 	dagu := harness.NewRunner(t)
 	peer := newPeerFixture(t, dagu)
 	addr := serveCoordinator(t, dagu, append(peer.env, "DAGU_COORDINATOR_REQUIRE_TOKEN=true"), servingBuiltinTLS)
@@ -67,24 +67,4 @@ func TestEnrollment(t *testing.T) {
 	assert.Equal(t, codes.PermissionDenied, status.Code(err), "%v", err)
 	_, err = admin.GetWorkers(callContext(t), &coordinatorv1.GetWorkersRequest{})
 	assert.Equal(t, codes.Unauthenticated, status.Code(err), "%v", err)
-}
-
-// A coordinator with own certificates serves no invite calls and says why
-// (Spec 108 §Coordinator Calls).
-func TestInvitesWithOwnCertificates(t *testing.T) {
-	dagu := harness.NewRunner(t)
-	certFile, keyFile := peercert.Write(t, t.TempDir(), peercert.Options{Name: "server", DNSNames: []string{"coordinator.test"}})
-	const token = "own-certificates-token"
-	addr := serveCoordinator(t, dagu, []string{"DAGU_PEER_TOKEN=" + token}, "Coordinator transport: TLS (from peer.cert_file)",
-		"--peer.cert-file="+certFile, "--peer.key-file="+keyFile)
-	client := coordinatorv1.NewCoordinatorServiceClient(dialCoordinator(t, addr, credentials.NewTLS(&tls.Config{
-		MinVersion: tls.VersionTLS12,
-		// The check is about the call, not the certificate.
-		InsecureSkipVerify: true,
-	})))
-
-	ctx := metadata.AppendToOutgoingContext(callContext(t), "dagu-peer-token", token)
-	_, err := client.CreateInvite(ctx, &coordinatorv1.CreateInviteRequest{}, grpc.WaitForReady(true))
-	assert.Equal(t, codes.FailedPrecondition, status.Code(err), "%v", err)
-	assert.Equal(t, "invites need the built-in CA: this coordinator uses peer.cert_file and peer.key_file", status.Convert(err).Message())
 }

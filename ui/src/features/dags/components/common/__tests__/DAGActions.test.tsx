@@ -10,7 +10,7 @@ import {
 } from '@testing-library/react';
 import React from 'react';
 import { MemoryRouter, useLocation } from 'react-router-dom';
-import userEvent from '@testing-library/user-event';
+import userEvent from '@/test/userEvent';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   type components,

@@ -4,6 +4,7 @@
 package harness
 
 import (
+	"cmp"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -38,6 +39,9 @@ const (
 	// Dagu owns may keep running after its sessions are idle; they are then
 	// stopped so they do not outlive the step.
 	managedJobGracePeriod = 10 * time.Second
+	// managedReconcileInterval spaces the status polls of a running managed
+	// session, which catch what its event stream missed.
+	managedReconcileInterval = 2 * time.Second
 )
 
 func (e *harnessExecutor) runManagedOpenCode(
@@ -183,7 +187,7 @@ func (e *harnessExecutor) runManagedOpenCode(
 	}
 
 	e.setManagedState(ir.AgentSessionRunning, "running", "OpenCode is working")
-	ticker := time.NewTicker(2 * time.Second)
+	ticker := time.NewTicker(cmp.Or(e.reconcileInterval, managedReconcileInterval))
 	defer ticker.Stop()
 	startedAt := time.Now()
 	seenBusy, settling := false, false
@@ -274,7 +278,7 @@ func (e *harnessExecutor) runManagedOpenCode(
 				if jobsSince.IsZero() {
 					jobsSince = time.Now()
 				}
-				if time.Since(jobsSince) < managedJobGracePeriod {
+				if time.Since(jobsSince) < cmp.Or(e.jobGracePeriod, managedJobGracePeriod) {
 					status = "busy"
 				} else {
 					// Stopping is best effort; a job that keeps running does

@@ -212,6 +212,8 @@ func seedOracleRuns(t *testing.T) *oracleSeed {
 // Lists read lazily, whole, or switching midway must all return the runs a
 // whole-day read returns, in the same order, across every page.
 func TestQueryStatusesMatchesOracle(t *testing.T) {
+	t.Parallel()
+
 	seed := seedOracleRuns(t)
 	base := time.Date(2026, 3, 1, 0, 0, 0, 0, time.UTC)
 
@@ -240,25 +242,36 @@ func TestQueryStatusesMatchesOracle(t *testing.T) {
 		"SelectiveHit": {minDayRuns: 1, resolveShare: 1},
 	}
 
+	wants := make(map[string][]string, len(filters))
 	for filterName, filter := range filters {
-		want := seed.expected(t, filter)
-		require.NotEmpty(t, want, filterName)
-		for tuningName, tuning := range tunings {
-			for _, limit := range []int{0, 3, 100} {
-				t.Run(fmt.Sprintf("%s/%s/Limit%d", filterName, tuningName, limit), func(t *testing.T) {
-					seed.th.Backend.listTuning = tuning
-					query := filter
-					query.Limit = limit
-					require.Equal(t, want, listAll(t, seed.th.Backend, query))
-				})
+		wants[filterName] = seed.expected(t, filter)
+		require.NotEmpty(t, wants[filterName], filterName)
+	}
+	// Each tuning reads through a store of its own, so the tunings run in
+	// parallel over the same runs, as processes that list them at once do.
+	for tuningName, tuning := range tunings {
+		t.Run(tuningName, func(t *testing.T) {
+			t.Parallel()
+			store := NewStore(seed.th.TmpDir, WithArtifactDir(filepath.Join(seed.th.TmpDir, "artifacts")))
+			store.listTuning = tuning
+			for filterName, filter := range filters {
+				for _, limit := range []int{0, 3, 100} {
+					t.Run(fmt.Sprintf("%s/Limit%d", filterName, limit), func(t *testing.T) {
+						query := filter
+						query.Limit = limit
+						require.Equal(t, wants[filterName], listAll(t, store, query))
+					})
+				}
 			}
-		}
+		})
 	}
 }
 
 // A list that leaves DAGs out skips their directories, including one whose
 // name the directory spells differently, without reading anything there.
 func TestQueryStatusesSkipsExcludedDAGs(t *testing.T) {
+	t.Parallel()
+
 	seed := &oracleSeed{th: setupTestRepository(t)}
 	base := time.Date(2026, 3, 1, 0, 0, 0, 0, time.UTC)
 	for i := range 2 {
@@ -327,81 +340,86 @@ func seedIndexedDay(t *testing.T, th RepositoryTest, dag *ir.DAG) {
 	listAll(t, th.Backend, persis.DAGRunStatusQuery{})
 }
 
-// A lazy read lists finished runs from the day's index, so a page of them
-// reads no status from disk, including runs created in the same second.
-func TestQueryStatusesLazyReadUsesIndex(t *testing.T) {
-	th := setupTestRepository(t)
-	seedIndexedDay(t, th, &ir.DAG{Name: "indexed"})
+// Queries over a day of finished runs whose index is written read from disk
+// only what they must. The subtests share the runs, each through a store and
+// a status cache of its own.
+func TestQueryStatusesOverIndexedDay(t *testing.T) {
+	t.Parallel()
 
-	cache := fileutil.NewCache[*ir.DAGRunStatus]("test", 100, time.Hour)
-	store := NewStore(th.TmpDir, WithHistoryFileCache(cache))
-	store.listTuning = statusListTuning{minDayRuns: 1, resolveShare: 1, rejectFloor: math.MaxInt, rejectRatio: 1}
-	page, err := store.QueryStatuses(th.Context, persis.DAGRunStatusQuery{Limit: 10})
-	require.NoError(t, err)
-	require.Len(t, page.Items, 10)
-	require.Equal(t, "run-39", page.Items[0].DAGRunID)
-	require.Zero(t, cache.Size())
-}
-
-// A page of whole statuses reads from disk only the statuses that it lists.
-// The index of the day orders and filters the other runs, and tells whether
-// a next page exists.
-func TestQueryStatusesFullStatusReadsThePage(t *testing.T) {
 	th := setupTestRepository(t)
 	seedIndexedDay(t, th, &ir.DAG{Name: "indexed", Steps: []ir.Step{{Name: "s"}}})
+	newStore := func(t *testing.T) (*Store, *fileutil.Cache[*ir.DAGRunStatus]) {
+		t.Helper()
+		cache := fileutil.NewCache[*ir.DAGRunStatus]("test", 100, time.Hour)
+		return NewStore(th.TmpDir, WithHistoryFileCache(cache)), cache
+	}
 
-	cache := fileutil.NewCache[*ir.DAGRunStatus]("test", 100, time.Hour)
-	store := NewStore(th.TmpDir, WithHistoryFileCache(cache))
-	page, err := store.QueryStatuses(th.Context, persis.DAGRunStatusQuery{
-		Limit: 10, FullStatus: true, Statuses: []ir.Status{ir.Succeeded},
+	// A lazy read lists finished runs from the day's index, so a page of
+	// them reads no status from disk, including runs created in the same
+	// second.
+	t.Run("LazyReadUsesIndex", func(t *testing.T) {
+		store, cache := newStore(t)
+		store.listTuning = statusListTuning{minDayRuns: 1, resolveShare: 1, rejectFloor: math.MaxInt, rejectRatio: 1}
+		page, err := store.QueryStatuses(th.Context, persis.DAGRunStatusQuery{Limit: 10})
+		require.NoError(t, err)
+		require.Len(t, page.Items, 10)
+		require.Equal(t, "run-39", page.Items[0].DAGRunID)
+		require.Zero(t, cache.Size())
 	})
-	require.NoError(t, err)
-	require.Len(t, page.Items, 10)
-	require.NotEmpty(t, page.NextCursor)
-	require.Equal(t, "run-39", page.Items[0].DAGRunID)
-	for _, item := range page.Items {
-		require.Len(t, item.Nodes, 1, item.DAGRunID)
-	}
-	require.Equal(t, 10, cache.Size())
-}
 
-// A query that skips the status cache keeps none of the statuses that it
-// reads in the cache: neither the whole statuses of a page nor the runs that
-// no index covers.
-func TestQueryStatusesSkipStatusCache(t *testing.T) {
-	th := setupTestRepository(t)
-	seedIndexedDay(t, th, &ir.DAG{Name: "indexed", Steps: []ir.Step{{Name: "s"}}})
-	unindexed := &ir.DAG{Name: "unindexed", Steps: []ir.Step{{Name: "s"}}}
-	for i := range 2 {
-		attempt, err := th.Backend.CreateAttempt(th.Context, persis.DAGRunCreateAttemptRequest{
-			DAG:       unindexed,
-			Timestamp: time.Date(2026, 3, 1, 0, i, 0, 0, time.UTC),
-			DAGRunID:  fmt.Sprintf("small-%d", i),
-		})
-		require.NoError(t, err)
-		require.NoError(t, attempt.Open(th.Context))
-		status := ir.InitialStatus(unindexed)
-		status.DAGRunID = fmt.Sprintf("small-%d", i)
-		status.AttemptID = attempt.ID()
-		status.Status = ir.Succeeded
-		require.NoError(t, attempt.Write(th.Context, status))
-		require.NoError(t, attempt.Close(th.Context))
-	}
-
-	cache := fileutil.NewCache[*ir.DAGRunStatus]("test", 100, time.Hour)
-	store := NewStore(th.TmpDir, WithHistoryFileCache(cache))
-	for _, name := range []string{"indexed", "unindexed"} {
+	// A page of whole statuses reads from disk only the statuses that it
+	// lists. The index of the day orders and filters the other runs, and
+	// tells whether a next page exists.
+	t.Run("FullStatusReadsThePage", func(t *testing.T) {
+		store, cache := newStore(t)
 		page, err := store.QueryStatuses(th.Context, persis.DAGRunStatusQuery{
-			ExactName: name, Limit: 10, FullStatus: true, SkipStatusCache: true,
-			Statuses: []ir.Status{ir.Succeeded},
+			Limit: 10, FullStatus: true, Statuses: []ir.Status{ir.Succeeded},
 		})
 		require.NoError(t, err)
-		require.NotEmpty(t, page.Items, name)
+		require.Len(t, page.Items, 10)
+		require.NotEmpty(t, page.NextCursor)
+		require.Equal(t, "run-39", page.Items[0].DAGRunID)
 		for _, item := range page.Items {
 			require.Len(t, item.Nodes, 1, item.DAGRunID)
 		}
-	}
-	require.Zero(t, cache.Size())
+		require.Equal(t, 10, cache.Size())
+	})
+
+	// A query that skips the status cache keeps none of the statuses that it
+	// reads in the cache: neither the whole statuses of a page nor the runs
+	// that no index covers. It runs last, as it adds those runs.
+	t.Run("SkipStatusCache", func(t *testing.T) {
+		unindexed := &ir.DAG{Name: "unindexed", Steps: []ir.Step{{Name: "s"}}}
+		for i := range 2 {
+			attempt, err := th.Backend.CreateAttempt(th.Context, persis.DAGRunCreateAttemptRequest{
+				DAG:       unindexed,
+				Timestamp: time.Date(2026, 3, 1, 0, i, 0, 0, time.UTC),
+				DAGRunID:  fmt.Sprintf("small-%d", i),
+			})
+			require.NoError(t, err)
+			require.NoError(t, attempt.Open(th.Context))
+			status := ir.InitialStatus(unindexed)
+			status.DAGRunID = fmt.Sprintf("small-%d", i)
+			status.AttemptID = attempt.ID()
+			status.Status = ir.Succeeded
+			require.NoError(t, attempt.Write(th.Context, status))
+			require.NoError(t, attempt.Close(th.Context))
+		}
+
+		store, cache := newStore(t)
+		for _, name := range []string{"indexed", "unindexed"} {
+			page, err := store.QueryStatuses(th.Context, persis.DAGRunStatusQuery{
+				ExactName: name, Limit: 10, FullStatus: true, SkipStatusCache: true,
+				Statuses: []ir.Status{ir.Succeeded},
+			})
+			require.NoError(t, err)
+			require.NotEmpty(t, page.Items, name)
+			for _, item := range page.Items {
+				require.Len(t, item.Nodes, 1, item.DAGRunID)
+			}
+		}
+		require.Zero(t, cache.Size())
+	})
 }
 
 type fakeDirEntry struct {
@@ -420,6 +438,8 @@ func (e fakeDirEntry) Type() fs.FileMode {
 func (e fakeDirEntry) Info() (fs.FileInfo, error) { return nil, nil }
 
 func TestNextRunGroup(t *testing.T) {
+	t.Parallel()
+
 	entries := []os.DirEntry{
 		fakeDirEntry{name: ".dagrun.index"},
 		fakeDirEntry{name: "dag-run_20260301_000000Z_a", dir: true},

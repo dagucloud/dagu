@@ -553,6 +553,8 @@ func TestCacheControlForAssetCachesCurrentVersionedMainBundle(t *testing.T) {
 }
 
 func TestAssetRouteCachesCurrentVersionedMainBundle(t *testing.T) {
+	t.Parallel()
+
 	router := chi.NewMux()
 	srv := &Server{}
 	srv.setupAssetRoutesWithFS(router, "", fstest.MapFS{
@@ -568,6 +570,8 @@ func TestAssetRouteCachesCurrentVersionedMainBundle(t *testing.T) {
 }
 
 func TestAssetRouteServesSchemas(t *testing.T) {
+	t.Parallel()
+
 	router := chi.NewMux()
 	srv := &Server{}
 	srv.setupAssetRoutesWithFS(router, "", fstest.MapFS{})
@@ -696,6 +700,8 @@ func TestServerAuthRoutesUseEvaluatedBasePathAndKeepProxyHeadersScoped(t *testin
 }
 
 func TestServerIPAccessProtectsAllRoutes(t *testing.T) {
+	t.Parallel()
+
 	cfg := newServeConfig()
 	cfg.Server.IPAccess = config.IPAccessConfig{AllowedIPs: []string{"192.0.2.10"}}
 	baseURL, client := startServeTestServer(t, cfg, func(srv *Server) {
@@ -716,6 +722,8 @@ func TestServerIPAccessProtectsAllRoutes(t *testing.T) {
 // A DNS-rebinding page reaches the server under the attacker's domain. Without
 // authentication, the host check must reject it before any route runs.
 func TestServerRejectsRebindingHostWithoutAuth(t *testing.T) {
+	t.Parallel()
+
 	baseURL, client := startServeTestServer(t, newServeConfig(), nil)
 
 	req, err := http.NewRequest(http.MethodGet, baseURL+"/api/v1/health", nil)
@@ -820,6 +828,8 @@ func serveError(t *testing.T, cfg *config.Config, opts ...ServerOption) error {
 }
 
 func TestServeListenFailure(t *testing.T) {
+	t.Parallel()
+
 	t.Run("PortInUse", func(t *testing.T) {
 		held, err := net.Listen("tcp", "127.0.0.1:0")
 		require.NoError(t, err)
@@ -893,6 +903,8 @@ func newNotificationStores(t *testing.T, newLease func() chatbridge.Lease) Store
 // Start-all disables the server's monitors because its scheduler runs the
 // same ones; a monitor exists exactly when Serve requests its lease.
 func TestServeWithoutNotificationMonitors(t *testing.T) {
+	t.Parallel()
+
 	tests := []struct {
 		name       string
 		opts       []ServerOption
@@ -1039,6 +1051,8 @@ func TestEvaluateConfiguredBasePathKeepsRedirectsLocal(t *testing.T) {
 }
 
 func TestEvaluateConfiguredBasePathRejectsURLSyntax(t *testing.T) {
+	t.Parallel()
+
 	for _, basePath := range []string{"/dagu?next=//evil.example", "/dagu#fragment", `/\\evil.example`} {
 		t.Run(basePath, func(t *testing.T) {
 			_, err := evaluateConfiguredBasePath(testContext(t), basePath)

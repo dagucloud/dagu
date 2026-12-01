@@ -36,8 +36,8 @@ var (
 )
 
 // largeData returns a file whose result exceeds the SDK's default cap on one
-// server-sent event once it is base64-encoded.
-func largeData() []byte { return bytes.Repeat([]byte{'x'}, sdk.DefaultMaxEventSize) }
+// server-sent event once it is base64-encoded, which takes 4 bytes for each 3.
+func largeData() []byte { return bytes.Repeat([]byte{'x'}, sdk.DefaultMaxEventSize/4*3+1) }
 
 type fixture struct {
 	srv     *httptest.Server
@@ -84,9 +84,16 @@ func newFixture(t *testing.T) *fixture {
 			&sdk.EmbeddedResource{Resource: &sdk.ResourceContents{URI: "file:///large.pdf", MIMEType: "application/pdf", Blob: largeData()}},
 		}}, nil
 	}))
+	// A call the client abandons does not always cancel its handler, and
+	// both the end of the session and the server's Close wait for the
+	// handler, so the slow tool also stops once a session ends.
+	var endOnce sync.Once
+	ended := make(chan struct{})
+	endSlow := func() { endOnce.Do(func() { close(ended) }) }
 	server.AddTool(tool("slow", func(ctx context.Context, _ *sdk.CallToolRequest) (*sdk.CallToolResult, error) {
 		select {
 		case <-ctx.Done():
+		case <-ended:
 		case <-time.After(10 * time.Second):
 		}
 		return &sdk.CallToolResult{Content: text("late")}, nil
@@ -101,9 +108,14 @@ func newFixture(t *testing.T) *fixture {
 			w.WriteHeader(http.StatusUnauthorized)
 			return
 		}
+		if r.Method == http.MethodDelete {
+			endSlow()
+		}
 		mcpHandler.ServeHTTP(w, r)
 	}))
 	t.Cleanup(f.srv.Close)
+	// Cleanups run last first, so a call left running ends before the Close.
+	t.Cleanup(endSlow)
 	return f
 }
 

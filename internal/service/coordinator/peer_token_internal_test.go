@@ -25,6 +25,8 @@ import (
 )
 
 func TestLoadOrCreatePeerToken(t *testing.T) {
+	t.Parallel()
+
 	path := filepath.Join(t.TempDir(), "coordinator", "peer-token")
 
 	first, err := LoadOrCreatePeerToken(path)
@@ -51,6 +53,8 @@ func callContext(t *testing.T, creds *peerTokenCredentials) context.Context {
 }
 
 func TestPeerTokenAuth(t *testing.T) {
+	t.Parallel()
+
 	const (
 		method              = "/coordinator.v1.CoordinatorService/Poll"
 		joinReadinessMethod = "/coordinator.v1.CoordinatorService/GetJoinReadiness"
@@ -103,6 +107,8 @@ func TestPeerTokenAuth(t *testing.T) {
 // A coordinator that regenerates its token, after its token file is removed,
 // is followed by clients that read the file.
 func TestPeerTokenCredentialsRereadFile(t *testing.T) {
+	t.Parallel()
+
 	tokenFile := filepath.Join(t.TempDir(), "peer-token")
 	require.NoError(t, os.WriteFile(tokenFile, []byte("first\n"), 0o600))
 	creds := newPeerTokenCredentials("", tokenFile)
@@ -121,6 +127,8 @@ func TestPeerTokenCredentialsRereadFile(t *testing.T) {
 // A client that dialed before the coordinator wrote its token file picks the
 // token up within a second, not after the full re-read interval.
 func TestPeerTokenCredentialsRetryMissingFile(t *testing.T) {
+	t.Parallel()
+
 	tokenFile := filepath.Join(t.TempDir(), "peer-token")
 	creds := newPeerTokenCredentials("", tokenFile)
 	assert.Empty(t, creds.current())
@@ -131,6 +139,8 @@ func TestPeerTokenCredentialsRetryMissingFile(t *testing.T) {
 }
 
 func TestReadPeerTokenRejectsNonPrintable(t *testing.T) {
+	t.Parallel()
+
 	tokenFile := filepath.Join(t.TempDir(), "peer-token")
 	require.NoError(t, os.WriteFile(tokenFile, []byte("first\x00second\n"), 0o600))
 
@@ -142,6 +152,8 @@ func TestReadPeerTokenRejectsNonPrintable(t *testing.T) {
 // AcceptWorkerCertificates counts as the peer token, so a client certificate
 // from peer.client_ca_file on a coordinator with own certificates does not.
 func TestPeerTokenAuthWorkerCertificate(t *testing.T) {
+	t.Parallel()
+
 	const method = "/coordinator.v1.CoordinatorService/Poll"
 	dir := t.TempDir()
 	peerCA, err := LoadOrCreatePeerCA(filepath.Join(dir, "peer", "ca.pem"))
@@ -177,6 +189,8 @@ func TestPeerTokenAuthWorkerCertificate(t *testing.T) {
 // its invite admits. A certificate with no expiry date stays accepted
 // (Spec 108 §Renewal).
 func TestPeerTokenAuthExpiredWorkerCertificate(t *testing.T) {
+	t.Parallel()
+
 	const poll = "/coordinator.v1.CoordinatorService/Poll"
 	peerCA, err := LoadOrCreatePeerCA(filepath.Join(t.TempDir(), "peer", "ca.pem"))
 	require.NoError(t, err)

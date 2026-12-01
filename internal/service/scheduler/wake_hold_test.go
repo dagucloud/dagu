@@ -137,6 +137,8 @@ func noRun(t *testing.T, runs chan PlannedRun, within time.Duration) {
 }
 
 func TestWakeHoldKeepsTheTicksAfterAWakeUntilReleased(t *testing.T) {
+	t.Parallel()
+
 	pause := &memPauseStore{}
 	runs, setClock := wakeLoop(t, 10*time.Minute, pause, "2,4,5,6")
 	awaitHold(t, pause)
@@ -161,6 +163,8 @@ func TestWakeHoldKeepsTheTicksAfterAWakeUntilReleased(t *testing.T) {
 }
 
 func TestWakeHoldEndsAfterItsDuration(t *testing.T) {
+	t.Parallel()
+
 	pause := &memPauseStore{}
 	runs, setClock := wakeLoop(t, 2*time.Minute, pause, "2,4,5,6")
 	awaitHold(t, pause)
@@ -177,6 +181,8 @@ func TestWakeHoldEndsAfterItsDuration(t *testing.T) {
 }
 
 func TestWakeHoldDefersToAnOperatorsPause(t *testing.T) {
+	t.Parallel()
+
 	pause := &memPauseStore{}
 	require.NoError(t, pause.Set(t.Context(), true, "alice", "maintenance"))
 	runs, _ := wakeLoop(t, 10*time.Minute, pause, "2,4,5,6")
@@ -191,6 +197,8 @@ func TestWakeHoldDefersToAnOperatorsPause(t *testing.T) {
 }
 
 func TestWakeHoldIsOffByDefault(t *testing.T) {
+	t.Parallel()
+
 	pause := &memPauseStore{}
 	runs, _ := wakeLoop(t, 0, pause, "2,4,5,6")
 	run := nextRun(t, runs)
@@ -199,6 +207,8 @@ func TestWakeHoldIsOffByDefault(t *testing.T) {
 }
 
 func TestASuspensionCheckerLetsAWakeHoldThrough(t *testing.T) {
+	t.Parallel()
+
 	pause := &memPauseStore{}
 	perDAG := func(context.Context, string) (bool, error) { return false, nil }
 	check := newSuspensionChecker(pause, perDAG)
@@ -223,6 +233,8 @@ func TestASuspensionCheckerLetsAWakeHoldThrough(t *testing.T) {
 }
 
 func TestAStaleWakeHoldIsClearedAtStart(t *testing.T) {
+	t.Parallel()
+
 	pause := &memPauseStore{}
 	hold := newWakeHold(time.Minute, pause)
 	held, err := pause.SetHold(t.Context(), true, wakeHoldReason)

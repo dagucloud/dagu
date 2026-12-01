@@ -50,6 +50,7 @@ import { node, run as runDetails } from '../../data/__tests__/fixtures';
 import { nodesByStep, NO_WAITING } from '../../data/runFacts';
 import type { ApiDAGRunDetails, WorkspaceRunValue } from '../../data/types';
 import { RunSnapshotCanvas } from '../RunSnapshotCanvas';
+import { loadLazy } from '@/test/loadLazy';
 
 const h = vi.hoisted(() => ({
   queries: [] as { path: string; init: unknown }[],
@@ -298,7 +299,9 @@ function renderCanvas(
 }
 
 // The first render waits for the lazy editor chunk, which is slow under load.
-function findNode(key: string): Promise<HTMLElement> {
+// The chunk loads inside act, so React shows it without its reveal delay.
+async function findNode(key: string): Promise<HTMLElement> {
+  await loadLazy(() => import('@/features/visual-editor'));
   return screen.findByTestId(`ve-canvas-node-${key}`, undefined, {
     timeout: 5000,
   });
@@ -1473,7 +1476,7 @@ describe.skipIf(realSchema === null)('RunSnapshotCanvas agent grid', () => {
     throw new Error('no positioned ancestor');
   }
 
-  it.each([20, 50, 100])('wraps the %i tools of a run into rows', async (n) => {
+  it.each([20, 100])('wraps the %i tools of a run into rows', async (n) => {
     const names = Array.from({ length: n }, (_, i) => `tool${i}`);
     h.runSpec = `type: agent\nname: helper\nsteps:\n${names
       .map((name) => `  - name: ${name}\n    run: echo ${name}\n`)

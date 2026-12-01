@@ -96,98 +96,99 @@ func inviteWorkerArgs(id, addr string) []string {
 	return []string{"worker", "--worker.id=" + id, "--worker.health-port=0", "--worker.coordinators=" + addr}
 }
 
-// A worker on another host joins with a single-use invite and nothing else:
-// it enrolls and connects with its certificate. A restart keeps the
-// certificate without using the invite again, and a second host with the
-// same invite exits with the message of Spec 108 §Messages (Spec 108
-// §Single-Use Invite).
-func TestWorkerInviteEnrollment(t *testing.T) {
+// TestInvitedWorkers starts workers with invites of one coordinator. Each
+// subtest has its own invite and data directories.
+func TestInvitedWorkers(t *testing.T) {
 	t.Parallel()
-	dagu := harness.NewRunner(t)
-	coord := startInviteCoordinator(t, dagu)
-	created := coord.createInvite(t, false)
-	secret := created.Invite[strings.LastIndex(created.Invite, ".")+1:]
+	coord := startInviteCoordinator(t, harness.NewRunner(t))
 
-	worker := dagu.StartWithEnv(inviteWorkerEnv(dagu, "host-a", created.Invite), inviteWorkerArgs("worker-a", coord.addr)...)
-	waitForOutput(t, worker, builtinFromInvite, workerEnrolled)
-	coord.waitForWorker(t, "worker-a")
-	worker.Stop()
-	assert.NotContains(t, worker.Output(), secret, "the whole output, shutdown included")
+	// A worker on another host joins with a single-use invite and nothing
+	// else: it enrolls and connects with its certificate. A restart keeps
+	// the certificate without using the invite again, and a second host with
+	// the same invite exits with the message of Spec 108 §Messages (Spec 108
+	// §Single-Use Invite).
+	t.Run("Enrollment", func(t *testing.T) {
+		t.Parallel()
+		dagu := harness.NewRunner(t)
+		created := coord.createInvite(t, false)
+		secret := created.Invite[strings.LastIndex(created.Invite, ".")+1:]
 
-	// A worker killed without its shutdown frees the certificate at once:
-	// the restart takes it without waiting.
-	restarted := dagu.StartWithEnv(inviteWorkerEnv(dagu, "host-a", created.Invite), inviteWorkerArgs("worker-a-restarted", coord.addr)...)
-	waitForOutput(t, restarted, builtinFromWorkerCert)
-	coord.waitForWorker(t, "worker-a-restarted")
-	restarted.Kill()
-	assert.NotContains(t, restarted.Output(), workerEnrolled)
-	again := dagu.StartWithEnv(inviteWorkerEnv(dagu, "host-a", created.Invite), inviteWorkerArgs("worker-a-again", coord.addr)...)
-	waitForOutput(t, again, builtinFromWorkerCert)
-	coord.waitForWorker(t, "worker-a-again")
-	assert.NotContains(t, again.Output(), lockWaiting)
-	invites, err := coord.admin.ListInvites(coord.context(t), &coordinatorv1.ListInvitesRequest{})
-	require.NoError(t, err)
-	require.Len(t, invites.Invites, 1)
-	assert.Equal(t, int32(1), invites.Invites[0].UseCount)
+		worker := dagu.StartWithEnv(inviteWorkerEnv(dagu, "host-a", created.Invite), inviteWorkerArgs("worker-a", coord.addr)...)
+		waitForOutput(t, worker, builtinFromInvite, workerEnrolled)
+		coord.waitForWorker(t, "worker-a")
+		worker.Stop()
+		assert.NotContains(t, worker.Output(), secret, "the whole output, shutdown included")
 
-	other := dagu.RunWithEnv(inviteWorkerEnv(dagu, "host-b", created.Invite), inviteWorkerArgs("worker-b", coord.addr)...)
-	other.ExpectExitCode(1)
-	other.ExpectStderrContains("The invite is invalid, expired, or already used")
-	other.ExpectStderrContains(`Get a new command from "Add worker". For several hosts, use a reusable invite.`)
-	assert.NotContains(t, other.Stderr()+other.Stdout(), secret)
-}
+		// A worker killed without its shutdown frees the certificate at
+		// once: the restart takes it without waiting.
+		restarted := dagu.StartWithEnv(inviteWorkerEnv(dagu, "host-a", created.Invite), inviteWorkerArgs("worker-a-restarted", coord.addr)...)
+		waitForOutput(t, restarted, builtinFromWorkerCert)
+		coord.waitForWorker(t, "worker-a-restarted")
+		restarted.Kill()
+		assert.NotContains(t, restarted.Output(), workerEnrolled)
+		again := dagu.StartWithEnv(inviteWorkerEnv(dagu, "host-a", created.Invite), inviteWorkerArgs("worker-a-again", coord.addr)...)
+		waitForOutput(t, again, builtinFromWorkerCert)
+		coord.waitForWorker(t, "worker-a-again")
+		assert.NotContains(t, again.Output(), lockWaiting)
+		assert.Equal(t, int32(1), coord.inviteUses(t, created.Record.Id))
 
-// A worker whose settings fail at start does so before it enrolls, so its
-// single-use invite stays unused and enrolls a worker started right.
-func TestWorkerInviteBadLabel(t *testing.T) {
-	t.Parallel()
-	dagu := harness.NewRunner(t)
-	coord := startInviteCoordinator(t, dagu)
-	invite := coord.createInvite(t, false).Invite
+		other := dagu.RunWithEnv(inviteWorkerEnv(dagu, "host-b", created.Invite), inviteWorkerArgs("worker-b", coord.addr)...)
+		other.ExpectExitCode(1)
+		other.ExpectStderrContains("The invite is invalid, expired, or already used")
+		other.ExpectStderrContains(`Get a new command from "Add worker". For several hosts, use a reusable invite.`)
+		assert.NotContains(t, other.Stderr()+other.Stdout(), secret)
+	})
 
-	bad := dagu.RunWithEnv(inviteWorkerEnv(dagu, "host-a", invite), append(inviteWorkerArgs("worker-a", coord.addr), "--worker.labels=team=data eng")...)
-	bad.ExpectExitCode(1)
-	assert.NotContains(t, bad.Stdout()+bad.Stderr(), workerEnrolled)
+	// A worker whose settings fail at start does so before it enrolls, so
+	// its single-use invite stays unused and enrolls a worker started right.
+	t.Run("BadLabel", func(t *testing.T) {
+		t.Parallel()
+		dagu := harness.NewRunner(t)
+		invite := coord.createInvite(t, false).Invite
 
-	// A health check port that another process holds stops the worker
-	// before it enrolls too.
-	busy, err := net.Listen("tcp", ":0")
-	require.NoError(t, err)
-	busyPort := fmt.Sprintf("--worker.health-port=%d", busy.Addr().(*net.TCPAddr).Port)
-	held := dagu.RunWithEnv(inviteWorkerEnv(dagu, "host-a", invite), append(inviteWorkerArgs("worker-a", coord.addr), busyPort)...)
-	require.NoError(t, busy.Close())
-	held.ExpectExitCode(1)
-	held.ExpectStderrContains("failed to start worker health check server")
-	assert.NotContains(t, held.Stdout()+held.Stderr(), workerEnrolled)
+		bad := dagu.RunWithEnv(inviteWorkerEnv(dagu, "host-c", invite), append(inviteWorkerArgs("worker-c", coord.addr), "--worker.labels=team=data eng")...)
+		bad.ExpectExitCode(1)
+		assert.NotContains(t, bad.Stdout()+bad.Stderr(), workerEnrolled)
 
-	worker := dagu.StartWithEnv(inviteWorkerEnv(dagu, "host-a", invite), inviteWorkerArgs("worker-a", coord.addr)...)
-	waitForOutput(t, worker, workerEnrolled)
-	coord.waitForWorker(t, "worker-a")
-}
+		// A health check port that another process holds stops the worker
+		// before it enrolls too.
+		busy, err := net.Listen("tcp", ":0")
+		require.NoError(t, err)
+		busyPort := fmt.Sprintf("--worker.health-port=%d", busy.Addr().(*net.TCPAddr).Port)
+		held := dagu.RunWithEnv(inviteWorkerEnv(dagu, "host-c", invite), append(inviteWorkerArgs("worker-c", coord.addr), busyPort)...)
+		require.NoError(t, busy.Close())
+		held.ExpectExitCode(1)
+		held.ExpectStderrContains("failed to start worker health check server")
+		assert.NotContains(t, held.Stdout()+held.Stderr(), workerEnrolled)
 
-// Two workers on one data directory never share a certificate: the second
-// waits 30 seconds while the first keeps the lock, also while the first is
-// paused, then exits (Spec 108 §Two Workers on One Volume).
-func TestWorkerInviteSameDataDir(t *testing.T) {
-	t.Parallel()
-	dagu := harness.NewRunner(t)
-	coord := startInviteCoordinator(t, dagu)
-	invite := coord.createInvite(t, true).Invite
+		worker := dagu.StartWithEnv(inviteWorkerEnv(dagu, "host-c", invite), inviteWorkerArgs("worker-c", coord.addr)...)
+		waitForOutput(t, worker, workerEnrolled)
+		coord.waitForWorker(t, "worker-c")
+	})
 
-	first := dagu.StartWithEnv(inviteWorkerEnv(dagu, "volume", invite), inviteWorkerArgs("worker-1", coord.addr)...)
-	waitForOutput(t, first, workerEnrolled)
-	pauseProcess(t, first.PID())
+	// Two workers on one data directory never share a certificate: the
+	// second waits 30 seconds while the first keeps the lock, also while the
+	// first is paused, then exits (Spec 108 §Two Workers on One Volume).
+	t.Run("SameDataDir", func(t *testing.T) {
+		t.Parallel()
+		dagu := harness.NewRunner(t)
+		invite := coord.createInvite(t, true).Invite
 
-	started := time.Now()
-	second := dagu.WithCommandTimeout(lockWait+harness.WaitTimeout(t)).
-		RunWithEnv(inviteWorkerEnv(dagu, "volume", invite), inviteWorkerArgs("worker-2", coord.addr)...)
-	second.ExpectExitCode(1)
-	second.ExpectStderrContains("Another worker uses this data directory")
-	second.ExpectStderrContains("Give each worker its own data directory or volume.")
-	assert.GreaterOrEqual(t, time.Since(started), lockWait)
-	select {
-	case <-first.Done():
-		t.Fatalf("the first worker exited: %s", first.FailureOutput())
-	default:
-	}
+		first := dagu.StartWithEnv(inviteWorkerEnv(dagu, "volume", invite), inviteWorkerArgs("worker-1", coord.addr)...)
+		waitForOutput(t, first, workerEnrolled)
+		pauseProcess(t, first.PID())
+
+		started := time.Now()
+		second := dagu.WithCommandTimeout(lockWait+harness.WaitTimeout(t)).
+			RunWithEnv(inviteWorkerEnv(dagu, "volume", invite), inviteWorkerArgs("worker-2", coord.addr)...)
+		second.ExpectExitCode(1)
+		second.ExpectStderrContains("Another worker uses this data directory")
+		second.ExpectStderrContains("Give each worker its own data directory or volume.")
+		assert.GreaterOrEqual(t, time.Since(started), lockWait)
+		select {
+		case <-first.Done():
+			t.Fatalf("the first worker exited: %s", first.FailureOutput())
+		default:
+		}
+	})
 }

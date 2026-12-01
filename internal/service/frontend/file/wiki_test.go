@@ -77,6 +77,8 @@ func flatIDs(t *testing.T, store wiki.PageStore) []string {
 }
 
 func TestDefaultWikiLeavesOutMigratedProjects(t *testing.T) {
+	t.Parallel()
+
 	f := newWikiFixture(t)
 	ctx := t.Context()
 	store := f.defaultWiki(t)
@@ -117,6 +119,8 @@ func (f *wikiFixture) teamProject(t *testing.T) project.Project {
 }
 
 func TestDefaultWikiLeavesOutMigratedRootInAnyCase(t *testing.T) {
+	t.Parallel()
+
 	f := newWikiFixture(t)
 	ctx := t.Context()
 	f.teamProject(t)
@@ -132,6 +136,8 @@ func TestDefaultWikiLeavesOutMigratedRootInAnyCase(t *testing.T) {
 }
 
 func TestMigratedProjectWikiFindsRootInAnyCase(t *testing.T) {
+	t.Parallel()
+
 	f := newWikiFixture(t)
 	ctx := t.Context()
 	store := f.wiki(t, f.teamProject(t))
@@ -146,6 +152,8 @@ func TestMigratedProjectWikiFindsRootInAnyCase(t *testing.T) {
 }
 
 func TestMigratedProjectWikiStaysInPlace(t *testing.T) {
+	t.Parallel()
+
 	f := newWikiFixture(t)
 	ctx := t.Context()
 	store := f.wiki(t, f.ops)
@@ -161,6 +169,8 @@ func TestMigratedProjectWikiStaysInPlace(t *testing.T) {
 }
 
 func TestMigratedProjectUsesItsOwnWikiOnceItExists(t *testing.T) {
+	t.Parallel()
+
 	f := newWikiFixture(t)
 	ownDir := filepath.Join(f.cfg.Paths.ProjectsDir, "ops", "wiki")
 	require.NoError(t, os.MkdirAll(ownDir, 0o750))
@@ -174,6 +184,8 @@ func TestMigratedProjectUsesItsOwnWikiOnceItExists(t *testing.T) {
 // of its DAG directory, and that its revisions and page metadata stay out of
 // the projects directory.
 func TestProjectWikiInDAGDirectory(t *testing.T) {
+	t.Parallel()
+
 	f := newWikiFixture(t)
 	ctx := t.Context()
 	weather, err := f.registry.Create(ctx, project.CreateInput{Name: "weather"})
@@ -201,6 +213,8 @@ func TestProjectWikiInDAGDirectory(t *testing.T) {
 }
 
 func TestProjectWikiNeedsDAGDirectory(t *testing.T) {
+	t.Parallel()
+
 	f := newWikiFixture(t)
 	weather, err := f.registry.Create(t.Context(), project.CreateInput{Name: "weather"})
 	require.NoError(t, err)
@@ -215,6 +229,8 @@ func TestProjectWikiNeedsDAGDirectory(t *testing.T) {
 // project, so ops gets a home that links back, and neither project's pages
 // link into the other.
 func TestWikiLinksResolveInPageProject(t *testing.T) {
+	t.Parallel()
+
 	f := newWikiFixture(t)
 	ctx := t.Context()
 	opsWiki := f.wiki(t, f.ops)

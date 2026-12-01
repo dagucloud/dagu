@@ -19,6 +19,8 @@ import (
 )
 
 func TestRequestLoggerRedactsTrustedProxyHeaders(t *testing.T) {
+	t.Parallel()
+
 	var output bytes.Buffer
 	httpLogger := httplog.NewLogger("test", httplog.Options{
 		LogLevel:       slog.LevelDebug,
@@ -50,6 +52,8 @@ func TestRequestLoggerRedactsTrustedProxyHeaders(t *testing.T) {
 }
 
 func TestRequestLoggerRedactsCallbackParams(t *testing.T) {
+	t.Parallel()
+
 	var output bytes.Buffer
 	httpLogger := httplog.NewLogger("test", httplog.Options{JSON: true, Concise: true, Writer: &output})
 	handler := sanitizedRequestLogger(httpLogger)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -68,6 +72,8 @@ func TestRequestLoggerRedactsCallbackParams(t *testing.T) {
 // A pair that the query parser drops, here one joined by a semicolon, is
 // left out of the log, so it cannot carry a secret past the redaction.
 func TestRequestLoggerDropsMalformedQueryPairs(t *testing.T) {
+	t.Parallel()
+
 	var output bytes.Buffer
 	httpLogger := httplog.NewLogger("test", httplog.Options{JSON: true, Concise: true, Writer: &output})
 	handler := sanitizedRequestLogger(httpLogger)(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -83,6 +89,8 @@ func TestRequestLoggerDropsMalformedQueryPairs(t *testing.T) {
 }
 
 func TestDisabledTrustedProxyRoutePrecedesSPAFallback(t *testing.T) {
+	t.Parallel()
+
 	router := chi.NewRouter()
 	srv := &Server{trustedProxyCfg: &frontendauth.TrustedProxyLoginConfig{}}
 	srv.setupTrustedProxyRoute(router, "/base")
@@ -103,6 +111,8 @@ var testInvite = "dagu1." + strings.Repeat("A", 43) + "." + strings.Repeat("B", 
 // An invite pasted into a path or a query value reaches the handler as
 // sent and stays out of the access log.
 func TestRequestLoggerRedactsInvites(t *testing.T) {
+	t.Parallel()
+
 	var output bytes.Buffer
 	httpLogger := httplog.NewLogger("test", httplog.Options{JSON: true, Concise: true, Writer: &output})
 	handler := sanitizedRequestLogger(httpLogger)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -123,6 +133,8 @@ func TestRequestLoggerRedactsInvites(t *testing.T) {
 // An invite alone after the question mark parses as a query name, and stays
 // out of the access log too.
 func TestRequestLoggerRedactsInviteQueryNames(t *testing.T) {
+	t.Parallel()
+
 	var output bytes.Buffer
 	httpLogger := httplog.NewLogger("test", httplog.Options{JSON: true, Concise: true, Writer: &output})
 	handler := sanitizedRequestLogger(httpLogger)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

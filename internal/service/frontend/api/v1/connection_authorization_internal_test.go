@@ -19,6 +19,7 @@ import (
 // or its browser names a page of another origin, so neither counts. A
 // configured URL wins.
 func TestLocalhostPublicURL(t *testing.T) {
+	t.Parallel()
 	publicURL := func(a *API, host, peer string, headers map[string]string) string {
 		var got string
 		handler := localhostOrigin("/dagu/")(func(ctx context.Context, _ http.ResponseWriter, _ *http.Request, _ any) (any, error) {

@@ -17,6 +17,8 @@ import (
 )
 
 func TestStopCommand(t *testing.T) {
+	t.Parallel()
+
 	t.Run("StopDAGRun", func(t *testing.T) {
 		t.Parallel()
 		th := test.SetupCommand(t)

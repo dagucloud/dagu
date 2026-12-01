@@ -1073,6 +1073,8 @@ func (s *blockingQueueScanStore) ListCursor(
 }
 
 func TestQueueProcessor_SuspendedSchedulerManagedQueuedRunsAreAbortedAndDequeued(t *testing.T) {
+	t.Parallel()
+
 	triggers := []ir.TriggerType{
 		ir.TriggerTypeScheduler,
 		ir.TriggerTypeCatchUp,
@@ -1197,6 +1199,8 @@ func TestQueueProcessor_LeavesSchedulerManagedRunQueuedWhenSuspensionReadFails(t
 // still dispatches it, and a paused scheduler holds it queued, neither
 // starting nor aborting it.
 func TestQueueDispatcher_BackfillRetryOutlastsSuspensionAndWaitsOutPause(t *testing.T) {
+	t.Parallel()
+
 	for _, tc := range []struct {
 		name       string
 		paused     bool

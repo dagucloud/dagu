@@ -12,6 +12,9 @@ import {
 } from '../../testing/fixtures';
 import { registerReferenceCompletion } from '../monacoCompletion';
 import { computeReferenceHover, registerReferenceHover } from '../monacoHover';
+import { preloadStaticCatalogs } from '@/test/catalogs';
+
+preloadStaticCatalogs();
 
 const state = { scope: scopeHttpJq };
 const at = (text: string, marker: string, shift = 0) =>

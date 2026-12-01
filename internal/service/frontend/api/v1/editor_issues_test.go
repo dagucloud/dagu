@@ -20,12 +20,14 @@ import (
 )
 
 func TestBuildValidationIssuesEmpty(t *testing.T) {
+	t.Parallel()
 	issues := buildValidationIssues(nil, nil, nil)
 	assert.NotNil(t, issues)
 	assert.Empty(t, issues)
 }
 
 func TestBuildValidationIssuesPosition(t *testing.T) {
+	t.Parallel()
 	loadErr := ir.ErrorList{
 		errors.New("[3:5] bad key\n  1 | a"),
 		errors.New("no position"),
@@ -46,6 +48,7 @@ func TestBuildValidationIssuesPosition(t *testing.T) {
 }
 
 func TestBuildValidationIssuesStep(t *testing.T) {
+	t.Parallel()
 	dag := &ir.DAG{
 		Steps: []ir.Step{{Name: "a"}, {Name: "b"}},
 		BuildErrors: []error{
@@ -75,6 +78,7 @@ func TestBuildValidationIssuesStep(t *testing.T) {
 }
 
 func TestBuildValidationIssuesNotice(t *testing.T) {
+	t.Parallel()
 	issues := buildValidationIssues(nil, nil, []cmnvalue.ValueReferenceNotice{{
 		Message:   "unresolved",
 		FieldPath: "consts.image",
@@ -91,6 +95,7 @@ func TestBuildValidationIssuesNotice(t *testing.T) {
 }
 
 func TestErrorPaths(t *testing.T) {
+	t.Parallel()
 	leaf := errors.New("leaf")
 	tests := []struct {
 		name string
@@ -188,6 +193,7 @@ func assertIssue(t *testing.T, want wantIssue, got api.ValidationIssue) {
 
 // Each row loads a real spec and checks the location of its first issue.
 func TestIssueAttribution(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name   string
 		source string
@@ -351,6 +357,7 @@ func TestIssueAttribution(t *testing.T) {
 }
 
 func TestIssueHandlerPaths(t *testing.T) {
+	t.Parallel()
 	handler := func(name string) *ir.Step { return &ir.Step{Name: name, ID: "id_" + name} }
 	dag := &ir.DAG{
 		Steps: []ir.Step{{Name: "a"}},
@@ -388,6 +395,7 @@ func TestIssueHandlerPaths(t *testing.T) {
 }
 
 func TestFieldPathOf(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name     string
 		fields   []string
@@ -414,6 +422,7 @@ func TestFieldPathOf(t *testing.T) {
 }
 
 func TestRawDoc(t *testing.T) {
+	t.Parallel()
 	t.Run("array form with groups and shorthand", func(t *testing.T) {
 		raw := parseRawDoc([]byte("steps:\n  - echo hi\n  - - name: b\n      command: x\n    - name: c\n      command: y\n  - name: d\n    command: z\n"))
 		require.NotNil(t, raw)
@@ -451,6 +460,7 @@ func TestRawDoc(t *testing.T) {
 
 // A DAG without YAML data and without steps still gives the issue.
 func TestIssueWithoutYAMLData(t *testing.T) {
+	t.Parallel()
 	dag := &ir.DAG{BuildErrors: []error{
 		ir.NewValidationError("steps", nil, ir.NewValidationError("with", map[string]any{"a": 1}, errors.New("bad"))),
 		fmt.Errorf("step 'ghost': bad"),
@@ -463,6 +473,7 @@ func TestIssueWithoutYAMLData(t *testing.T) {
 
 // The token of a parser error gives the position even when the message has no prefix.
 func TestErrorPositionFromToken(t *testing.T) {
+	t.Parallel()
 	err := fmt.Errorf("document 0: %w", &yaml.SyntaxError{
 		Message: "bad",
 		Token:   &token.Token{Position: &token.Position{Line: 7, Column: 0}},
@@ -477,6 +488,7 @@ func TestErrorPositionFromToken(t *testing.T) {
 }
 
 func TestSchemaFieldSuffix(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name, detail, want string
 	}{
@@ -497,6 +509,7 @@ func TestSchemaFieldSuffix(t *testing.T) {
 
 // A notice of a step field gets the step path of its field path.
 func TestIssueNoticeStep(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name   string
 		source string
