@@ -30,6 +30,13 @@ var challengeFrames = []challengeFrame{
 	{Kind: browserhost.BotCheckTurnstile, Host: "challenges.cloudflare.com", Path: "/"},
 }
 
+// personBotChecks are the checks that pass only when a person answers them.
+var personBotChecks = map[string]bool{
+	browserhost.BotCheckAWSWAFCaptcha: true,
+	browserhost.BotCheckRecaptcha:     true,
+	browserhost.BotCheckHCaptcha:      true,
+}
+
 // botCheckPhrases says, by kind, how a page shows a bot check, with the
 // page's HTTP status.
 var botCheckPhrases = map[string]string{

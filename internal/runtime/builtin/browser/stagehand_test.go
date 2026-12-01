@@ -2637,10 +2637,19 @@ func testReportsBlockedRequests(t *testing.T, eng engine) {
 // page for. A check frame that is not shown, as an invisible reCAPTCHA's
 // badge, is not a check.
 func testTellsRefusedPages(t *testing.T, eng engine) {
-	// The checks here never pass, so each goto waits for them only briefly.
-	eng.(*stagehandEngine).botCheckWait = 200 * time.Millisecond
 	site := serveRefusals(t)
 	host := urlHost(site)
+	// A check that needs a person never passes on its own, so a goto onto
+	// it does not wait for it.
+	eng.(*stagehandEngine).botCheckWait = time.Minute
+	for _, path := range []string{"/captcha", "/recaptcha", "/hcaptcha"} {
+		began := time.Now()
+		_ = eng.Goto(t.Context(), site+path, time.Minute)
+		assert.Less(t, time.Since(began), 30*time.Second, "%s: waited for a check only a person passes", path)
+	}
+	// The other checks here never pass either, so each goto waits for them
+	// only briefly.
+	eng.(*stagehandEngine).botCheckWait = 200 * time.Millisecond
 	for path, want := range map[string]refusal{
 		"/checked":    {Host: host, Status: http.StatusForbidden, BotCheck: browserhost.BotCheckCloudflare},
 		"/captcha":    {Host: host, Status: http.StatusMethodNotAllowed, BotCheck: browserhost.BotCheckAWSWAFCaptcha},
@@ -2715,7 +2724,7 @@ func TestStagehandWaitEndingMidReadKeepsBrowser(t *testing.T) {
 			e := eng.(*stagehandEngine)
 			tc.limit(e, 0)
 			require.NoError(t, eng.Goto(t.Context(), server.URL+tc.path, time.Minute))
-			require.Equal(t, tc.path == "/checked", e.showsBotCheck(t.Context()))
+			require.Equal(t, tc.path == "/checked", e.showsBotCheckToWaitFor(t.Context()))
 			// Waits a few milliseconds apart end at every moment of a read.
 			for i := range 80 {
 				limit := time.Duration(i) * 1500 * time.Microsecond
