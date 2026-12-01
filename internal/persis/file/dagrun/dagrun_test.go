@@ -632,9 +632,10 @@ func TestDAGRunRemove(t *testing.T) {
 	})
 
 	// Body steps of a foreach step log under the attempt's foreach/ directory,
-	// and a step with nodes records its node runs under node-runs/, without
-	// appearing in the run status, so removal must drop those trees by their
-	// location rather than by recorded paths.
+	// a step with nodes records its node runs under node-runs/, and a
+	// repeating step keeps its failed check's output under repeat-check/,
+	// without appearing in the run status, so removal must drop those trees by
+	// their location rather than by recorded paths.
 	t.Run("RemovesForeachBodyLogsAndNodeRuns", func(t *testing.T) {
 		dagRunLogDir := filepath.Join(t.TempDir(), "dag-run")
 		attemptLogDir := filepath.Join(dagRunLogDir, "run-attempt")
@@ -644,6 +645,8 @@ func TestDAGRunRemove(t *testing.T) {
 		require.NoError(t, os.MkdirAll(nestedLogDir, 0750))
 		nodeRunsDir := logpath.NodeRunsDir(attemptLogDir, "each")
 		require.NoError(t, os.MkdirAll(nodeRunsDir, 0750))
+		repeatCheckDir := filepath.Join(attemptLogDir, logpath.RepeatCheckDirName)
+		require.NoError(t, os.MkdirAll(repeatCheckDir, 0750))
 
 		stepLog := filepath.Join(attemptLogDir, "each.out")
 		bodyLogs := []string{
@@ -651,6 +654,7 @@ func TestDAGRunRemove(t *testing.T) {
 			filepath.Join(itemDir, logpath.ForeachItemStatusFile),
 			filepath.Join(nestedLogDir, "inner.out"),
 			filepath.Join(nodeRunsDir, logpath.NodeRunsFile),
+			filepath.Join(repeatCheckDir, "each.check"),
 		}
 		for _, logFile := range append([]string{stepLog}, bodyLogs...) {
 			require.NoError(t, os.WriteFile(logFile, []byte("log"), 0600))
@@ -680,6 +684,7 @@ func TestDAGRunRemove(t *testing.T) {
 		}
 		assert.NoDirExists(t, foreachLogDir)
 		assert.NoDirExists(t, nodeRunsDir)
+		assert.NoDirExists(t, repeatCheckDir)
 		assert.NoDirExists(t, attemptLogDir)
 		assert.NoDirExists(t, dagRunLogDir)
 	})

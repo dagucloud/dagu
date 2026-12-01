@@ -8,10 +8,13 @@ import (
 	"errors"
 	"io"
 	"os"
+	"path/filepath"
 	"strings"
 
+	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
+	"github.com/dagucloud/dagu/v2/internal/cmn/logpath"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/runtime/executor"
 )
@@ -41,13 +44,15 @@ func (n *Node) repeatCheckResult() (check executor.RepeatCheck, ok bool) {
 }
 
 // repeatCheckFile returns the file for the output of the node's repeat check,
-// next to the node's logs, or "" when the node has no log.
+// in the repeat check directory beside the node's logs, or "" when the node
+// has no log.
 func (n *Node) repeatCheckFile() string {
 	stdout := n.GetStdout()
 	if stdout == "" {
 		return ""
 	}
-	return strings.TrimSuffix(stdout, ".out") + ".check"
+	name := strings.TrimSuffix(filepath.Base(stdout), filepath.Ext(stdout)) + ".check"
+	return filepath.Join(filepath.Dir(stdout), logpath.RepeatCheckDirName, name)
 }
 
 // evalUntilCheck evaluates the condition of an until repeat policy. When the
@@ -61,6 +66,10 @@ func (r *Runner) evalUntilCheck(ctx context.Context, shell []string, node *Node,
 		return r.evalRepeatCondition(ctx, shell, node, c)
 	}
 
+	if err := fileutil.MkdirAll(filepath.Dir(path), 0o750); err != nil {
+		logger.Warn(ctx, "Failed to create the repeat check output directory", tag.Error(err))
+		return r.evalRepeatCondition(ctx, shell, node, c)
+	}
 	out, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600) //nolint:gosec
 	if err != nil {
 		logger.Warn(ctx, "Failed to create the repeat check output file", tag.Error(err))
