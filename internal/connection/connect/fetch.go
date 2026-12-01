@@ -56,18 +56,20 @@ func (e *Engine) fetchLocked(ctx context.Context, conn *connection.Connection, l
 	writeCtx, cancelWrite := writeContext(ctx)
 	defer cancelWrite()
 	if err != nil {
-		reason := truncate(err.Error(), maxReasonBytes)
+		// The provider's error can be as long as its response, and callers
+		// show and record this one.
+		cause := boundedError{text: truncate(err.Error(), maxReasonBytes), err: err}
 		_, werr := e.store.UpdateTokenState(writeCtx, current, func(st *connection.TokenState) error {
 			if st.Status != connection.TokenStatusPending {
 				return errUnchanged
 			}
-			st.StatusReason = reason
+			st.StatusReason = cause.text
 			return nil
 		})
 		if werr != nil && !errors.Is(werr, errUnchanged) {
-			return fmt.Errorf("connection %q: %w: %w; record it: %w", conn.Name, ErrFetchFailed, err, werr)
+			return fmt.Errorf("connection %q: %w: %w; record it: %w", conn.Name, ErrFetchFailed, cause, werr)
 		}
-		return fmt.Errorf("connection %q: %w: %w", conn.Name, ErrFetchFailed, err)
+		return fmt.Errorf("connection %q: %w: %w", conn.Name, ErrFetchFailed, cause)
 	}
 	// The connection's subject is its account, empty for a client that acts
 	// as itself.
@@ -137,3 +139,13 @@ func (e *Engine) fetchToken(ctx context.Context, conn *connection.Connection) (*
 	}
 	return token, e.now(), err
 }
+
+// boundedError has the text of err cut to a bounded length, and unwraps to
+// err.
+type boundedError struct {
+	text string
+	err  error
+}
+
+func (e boundedError) Error() string { return e.text }
+func (e boundedError) Unwrap() error { return e.err }

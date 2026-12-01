@@ -6,7 +6,11 @@ package generic_test
 import (
 	"cmp"
 	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"net/url"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -228,6 +232,30 @@ func TestClientCredentialsRefusedAtExpiry(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, connection.AppStatusInvalid, app.Status)
 	assert.Equal(t, connection.TokenStatusConnected, f.state(t, conn).Status)
+}
+
+// A failed fetch's error, which the API returns and audits, holds at most
+// a bounded part of the provider's error, and still matches its cause.
+func TestFetchErrorBounded(t *testing.T) {
+	t.Parallel()
+	refusing := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusBadRequest)
+		_ = json.NewEncoder(w).Encode(map[string]string{"error": "invalid_scope", "error_description": strings.Repeat("x", 100_000)})
+	}))
+	t.Cleanup(refusing.Close)
+	f := newFixture(t, oauth2test.Options{})
+	conn := f.connection(t, connection.GrantClientCredentials, func(app *connection.App) {
+		app.Endpoints.Token = refusing.URL
+	})
+
+	err := f.engine.Fetch(t.Context(), conn)
+	require.ErrorIs(t, err, connect.ErrFetchFailed)
+	assert.Contains(t, err.Error(), "invalid_scope")
+	assert.Less(t, len(err.Error()), 1024)
+
+	require.NoError(t, f.store.DeleteApp(t.Context(), conn.App))
+	require.ErrorIs(t, f.engine.Fetch(t.Context(), conn), connection.ErrAppNotFound)
 }
 
 // How the client sends its secret is part of its credentials: a server
