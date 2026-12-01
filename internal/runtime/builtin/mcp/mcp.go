@@ -12,6 +12,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"slices"
 	"strconv"
 	"sync"
 	"time"
@@ -328,8 +329,8 @@ type teardown []func()
 func (t *teardown) add(f func()) { *t = append(*t, f) }
 
 func (t teardown) run() {
-	for i := len(t) - 1; i >= 0; i-- {
-		t[i]()
+	for _, cleanup := range slices.Backward(t) {
+		cleanup()
 	}
 }
 
