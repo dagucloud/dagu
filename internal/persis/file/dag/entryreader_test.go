@@ -1525,6 +1525,21 @@ func TestEntryReaderStopWithoutStartClosesWatcher(t *testing.T) {
 	assert.Equal(t, int32(1), watcher.closes.Load())
 }
 
+// Events the watcher dropped may have named DAG files, so an overflow
+// makes the reader read the directory again at once, without waiting for
+// the resync.
+func TestEntryReaderRefreshesAfterEventOverflow(t *testing.T) {
+	dir := t.TempDir()
+	watcher := &silentWatcher{events: make(chan fsnotify.Event), errors: make(chan error)}
+	_, events := startSilentEntryReader(t, dir, false,
+		withResyncInterval(0),
+		withWatcherFactory(func() filenotify.FileWatcher { return watcher }))
+
+	writeDAGFile(t, dir, "dropped.yaml", "dropped")
+	watcher.errors <- fsnotify.ErrEventOverflow
+	expectEvent(t, events, persis.DAGChangeAdded, "dropped")
+}
+
 // A reader stopped before Init closes the watcher Init opens once Start
 // returns.
 func TestEntryReaderStopBeforeInitClosesWatcher(t *testing.T) {

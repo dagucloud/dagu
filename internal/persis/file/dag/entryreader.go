@@ -423,6 +423,11 @@ func (er *entryReaderImpl) watch(ctx context.Context) {
 				return
 			}
 			logger.Error(ctx, "Watcher error", tag.Error(err))
+			// Dropped events may have named DAG files, so the directory is
+			// read again rather than at the next resync.
+			if errors.Is(err, fsnotify.ErrEventOverflow) {
+				scheduleRefresh()
+			}
 		}
 	}
 }
