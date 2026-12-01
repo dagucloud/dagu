@@ -172,6 +172,7 @@ func (srv *Server) newFrontendServer(t *testing.T, listener net.Listener) (*fron
 		DAGRunLeaseStore:     srv.DAGRunLeaseStore,
 		WorkerHeartbeatStore: srv.WorkerHeartbeatStore,
 		SchedulerPauseStore:  pauses,
+		RestartBackoffStore:  serverStores.RestartBackoffStore,
 		BackfillStore:        filebackfill.New(filebackfill.Dir(srv.Config.Paths.DataDir)),
 		PeriodStore:          periods,
 		Stores:               stores,

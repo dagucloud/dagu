@@ -21,6 +21,7 @@ import (
 	fileeventstore "github.com/dagucloud/dagu/v2/internal/persis/file/eventstore"
 	"github.com/dagucloud/dagu/v2/internal/project"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
+	"github.com/dagucloud/dagu/v2/internal/schedulerstate"
 	apiv1 "github.com/dagucloud/dagu/v2/internal/service/frontend/api/v1"
 )
 
@@ -208,6 +209,19 @@ func projectAPIOptions(
 		opts = append(opts, apiv1.WithEventService(eventstore.New(events)))
 	}
 	return opts, nil
+}
+
+// projectBackoff returns the part of backoff that holds the restart backoff
+// of p. It returns nil when backoff keeps no project apart, so a project's
+// API never reports the default project's backoff.
+func projectBackoff(backoff schedulerstate.RestartBackoffStore, p project.Project) schedulerstate.RestartBackoffStore {
+	perProject, ok := backoff.(interface {
+		ForProject(id string) schedulerstate.RestartBackoffStore
+	})
+	if !ok {
+		return nil
+	}
+	return perProject.ForProject(p.ID)
 }
 
 // projectRunManager returns the manager of the runs of p.
