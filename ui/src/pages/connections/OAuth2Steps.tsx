@@ -36,6 +36,7 @@ import {
   invalidBoundHosts,
   invalidScopes,
   splitList,
+  splitScopes,
 } from './oauth2';
 import {
   CopyableValue,
@@ -68,7 +69,7 @@ export function oauth2DraftReady(
   app: OAuthApp,
   providers: ProviderList
 ): boolean {
-  const scopes = splitList(draft.scopes);
+  const scopes = splitScopes(draft.scopes);
   const hosts = splitList(draft.hosts);
   return (
     scopes.length > 0 &&
@@ -580,7 +581,7 @@ export function OAuth2ConnectionStep({
 }): React.ReactElement {
   const { ts } = useI18n();
   const isAdmin = useIsAdmin();
-  const scopes = splitList(draft.scopes);
+  const scopes = splitScopes(draft.scopes);
   const badScopes = invalidScopes(scopes);
   const badHosts = invalidBoundHosts(splitList(draft.hosts));
   const grants = [
@@ -628,7 +629,7 @@ export function OAuth2ConnectionStep({
             : undefined
         }
         hint={ts(
-          'Separate scopes with spaces or commas. Add openid to show the account that signed in.'
+          'Separate scopes with spaces. Add openid to show the account that signed in.'
         )}
       >
         <Input

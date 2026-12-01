@@ -12,7 +12,12 @@ import { Loader2, Pencil } from 'lucide-react';
 import React, { useState } from 'react';
 import { ScopeList } from './ConnectDialog';
 import { Field } from './OAuth2Steps';
-import { invalidBoundHosts, invalidScopes, splitList } from './oauth2';
+import {
+  invalidBoundHosts,
+  invalidScopes,
+  splitList,
+  splitScopes,
+} from './oauth2';
 import {
   type Connection,
   LOCAL_NODE,
@@ -56,7 +61,7 @@ export function OAuth2Settings({
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [reconnectNeeded, setReconnectNeeded] = useState(false);
-  const scopeList = splitList(scopes);
+  const scopeList = splitScopes(scopes);
   const hostList = splitList(hosts);
   const badScopes = invalidScopes(scopeList);
   const badHosts = invalidBoundHosts(hostList);
@@ -85,7 +90,11 @@ export function OAuth2Settings({
           path: { name: connection.name },
           query: { workspace: connection.workspace, remoteNode: LOCAL_NODE },
         },
-        body: { scopes: scopeList, boundHosts: hostList },
+        // Scopes go only when they change, so a hosts-only edit never
+        // rewrites them, nor rescopes a client credentials token.
+        body: rescoped
+          ? { scopes: scopeList, boundHosts: hostList }
+          : { boundHosts: hostList },
       });
       if (apiError) throw new Error(apiError.message || failed);
       // A signed-in grant keeps its token until a reconnect asks for the

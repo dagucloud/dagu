@@ -717,12 +717,12 @@ describe('OAuth2 connection page', () => {
   // The body of the last PATCH of the connection.
   let patched: unknown;
 
-  function oauth2Routes(grant: ConnectionGrant) {
+  function oauth2Routes(grant: ConnectionGrant, scopes = ['read']) {
     let current = connection({
       provider: ConnectionProviderName.oauth2,
       grant,
       services: [],
-      scopes: ['read'],
+      scopes,
       boundHosts: ['api.example.com'],
       grantedScopes: ['read'],
     });
@@ -803,6 +803,30 @@ describe('OAuth2 connection page', () => {
 
     expect(await screen.findByText('app-1')).toBeVisible();
     expect(mocks.events).not.toContain('GET /oauth-apps/{appId}');
+  });
+
+  // A scope token may hold a comma, and a hosts-only edit sends no
+  // scopes, so it cannot split or rewrite one.
+  it('keeps scopes on a hosts-only edit', async () => {
+    const user = userEvent.setup();
+    oauth2Routes(ConnectionGrant.authorization_code, [
+      'urn:example:read,write',
+    ]);
+
+    renderAt('/connections/work?workspace=ops');
+    await user.click(
+      await screen.findByRole('button', { name: 'Edit scopes and hosts' })
+    );
+    expect(screen.queryByText(/Not a scope/)).toBeNull();
+    await user.type(screen.getByLabelText('Bound hosts'), ' files.example.com');
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+
+    await waitFor(() =>
+      expect(patched).toEqual({
+        boundHosts: ['api.example.com', 'files.example.com'],
+      })
+    );
+    expect(screen.getByText('urn:example:read,write')).toBeVisible();
   });
 
   it('lets an admin change client credentials scopes', async () => {

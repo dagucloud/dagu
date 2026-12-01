@@ -49,7 +49,7 @@ import {
   defaultGrant,
   oauth2DraftReady,
 } from './OAuth2Steps';
-import { fitsOAuth2, splitList } from './oauth2';
+import { fitsOAuth2, splitList, splitScopes } from './oauth2';
 import {
   type ConnectionPageState,
   CopyableValue,
@@ -270,7 +270,7 @@ export function NewConnectionDialog({
               app: appId,
               grant: oauth2.grant,
               services: [],
-              scopes: splitList(oauth2.scopes),
+              scopes: splitScopes(oauth2.scopes),
               boundHosts: splitList(oauth2.hosts),
             }
           : {

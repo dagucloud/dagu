@@ -237,8 +237,8 @@ export const connectionMessages = defineMessages({
     Scopes: 'Scopes',
     'Not a scope: {scopes}. A scope is one word of printable ASCII, without quotes or backslashes.':
       'Not a scope: {scopes}. A scope is one word of printable ASCII, without quotes or backslashes.',
-    'Separate scopes with spaces or commas. Add openid to show the account that signed in.':
-      'Separate scopes with spaces or commas. Add openid to show the account that signed in.',
+    'Separate scopes with spaces. Add openid to show the account that signed in.':
+      'Separate scopes with spaces. Add openid to show the account that signed in.',
     'Bound hosts': 'Bound hosts',
     'Not a host: {hosts}. Give a hostname or host:port, without a scheme, path, or wildcard.':
       'Not a host: {hosts}. Give a hostname or host:port, without a scheme, path, or wildcard.',
@@ -481,8 +481,8 @@ export const connectionMessages = defineMessages({
     Scopes: '权限范围',
     'Not a scope: {scopes}. A scope is one word of printable ASCII, without quotes or backslashes.':
       '无效的权限范围：{scopes}。权限范围是一个由可打印 ASCII 字符组成的单词，不含引号或反斜杠。',
-    'Separate scopes with spaces or commas. Add openid to show the account that signed in.':
-      '用空格或逗号分隔权限范围。添加 openid 可显示登录的账号。',
+    'Separate scopes with spaces. Add openid to show the account that signed in.':
+      '用空格分隔权限范围。添加 openid 可显示登录的账号。',
     'Bound hosts': '绑定主机',
     'Not a host: {hosts}. Give a hostname or host:port, without a scheme, path, or wildcard.':
       '无效的主机：{hosts}。请填写主机名或 host:port，不含协议、路径或通配符。',
@@ -735,8 +735,8 @@ export const connectionMessages = defineMessages({
     Scopes: 'スコープ',
     'Not a scope: {scopes}. A scope is one word of printable ASCII, without quotes or backslashes.':
       'スコープではありません: {scopes}。スコープは印字可能な ASCII からなる 1 語で、引用符とバックスラッシュは使えません。',
-    'Separate scopes with spaces or commas. Add openid to show the account that signed in.':
-      'スコープはスペースかカンマで区切ります。サインインしたアカウントを表示するには openid を追加します。',
+    'Separate scopes with spaces. Add openid to show the account that signed in.':
+      'スコープはスペースで区切ります。サインインしたアカウントを表示するには openid を追加します。',
     'Bound hosts': 'バインド ホスト',
     'Not a host: {hosts}. Give a hostname or host:port, without a scheme, path, or wildcard.':
       'ホストではありません: {hosts}。ホスト名か host:port を、スキーム、パス、ワイルドカードなしで指定してください。',
@@ -993,8 +993,8 @@ export const connectionMessages = defineMessages({
     Scopes: 'Scopes',
     'Not a scope: {scopes}. A scope is one word of printable ASCII, without quotes or backslashes.':
       'Kein Scope: {scopes}. Ein Scope ist ein Wort aus druckbarem ASCII, ohne Anführungszeichen oder Backslashes.',
-    'Separate scopes with spaces or commas. Add openid to show the account that signed in.':
-      'Trennen Sie Scopes durch Leerzeichen oder Kommas. Fügen Sie openid hinzu, um das angemeldete Konto anzuzeigen.',
+    'Separate scopes with spaces. Add openid to show the account that signed in.':
+      'Trennen Sie Scopes durch Leerzeichen. Fügen Sie openid hinzu, um das angemeldete Konto anzuzeigen.',
     'Bound hosts': 'Gebundene Hosts',
     'Not a host: {hosts}. Give a hostname or host:port, without a scheme, path, or wildcard.':
       'Kein Host: {hosts}. Geben Sie einen Hostnamen oder host:port an, ohne Schema, Pfad oder Platzhalter.',
@@ -1251,8 +1251,8 @@ export const connectionMessages = defineMessages({
     Scopes: 'Portées',
     'Not a scope: {scopes}. A scope is one word of printable ASCII, without quotes or backslashes.':
       'Portée invalide\u00a0: {scopes}. Une portée est un mot en ASCII imprimable, sans guillemets ni barres obliques inverses.',
-    'Separate scopes with spaces or commas. Add openid to show the account that signed in.':
-      'Séparez les portées par des espaces ou des virgules. Ajoutez openid pour afficher le compte connecté.',
+    'Separate scopes with spaces. Add openid to show the account that signed in.':
+      'Séparez les portées par des espaces. Ajoutez openid pour afficher le compte connecté.',
     'Bound hosts': 'Hôtes liés',
     'Not a host: {hosts}. Give a hostname or host:port, without a scheme, path, or wildcard.':
       'Hôte invalide\u00a0: {hosts}. Indiquez un nom d’hôte ou host:port, sans schéma, chemin ni caractère générique.',

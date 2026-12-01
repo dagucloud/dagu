@@ -37,6 +37,14 @@ export function splitList(raw: string): string[] {
 }
 
 /**
+ * Splits scopes typed with spaces. A scope token of RFC 6749 may hold a
+ * comma, so only whitespace separates them.
+ */
+export function splitScopes(raw: string): string[] {
+  return raw.split(/\s+/).filter((item) => item !== '');
+}
+
+/**
  * The problem with raw as an oauth2 endpoint URL, or null when the URL is
  * HTTPS, or plain HTTP to a loopback address, and holds no credential.
  */
