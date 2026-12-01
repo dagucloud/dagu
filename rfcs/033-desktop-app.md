@@ -393,7 +393,12 @@ always seen.
   UI lists them as "owned by <host>, which is not responding", with Mark
   as lost, which writes a final `failed` status and lets the retry policy
   decide, and, for attempts without a claim, Dispatch again. Both need an
-  operator's decision.
+  operator's decision, and both first ask the operator to confirm that the
+  other host's launcher and runners are stopped, or that the host is cut
+  off from the shared store, since either action would duplicate work if
+  that host came back. The scheduler's zombie repair
+  (`internal/service/scheduler/zombie_detector.go`) follows the same rule:
+  it acts only on attempts whose owner is this host.
 - Reconciliation, at every start, for each queue item and API reservation
   of this host:
   - a final status, or a claim with a live process: remove the item;
@@ -443,11 +448,14 @@ always seen.
 
 ### Profile lock
 
-- Both locks below are host-local: they live in `locks/` under the per-user
-  Desktop settings folder, named by the profile ID, never in the shared
-  data folder. A file system that enforced them across hosts would
-  otherwise stop a second host's server, which the scheduler's standby mode
-  allows. Scheduler leadership stays on the shared store, as today.
+- Both locks below live in the per-user runtime folder of Local transport
+  and the desktop user, named by the profile ID. That folder is local by
+  construction (`$XDG_RUNTIME_DIR`, `/tmp`, `/private/tmp`, or
+  `%LOCALAPPDATA%`, which does not roam), never the shared data folder or
+  a home folder that may be mounted from the network. A file system that
+  enforced the locks across hosts would otherwise stop a second host's
+  server, which the scheduler's standby mode allows. Scheduler leadership
+  stays on the shared store, as today.
 - New in `start-all`: in desktop mode, or with `server.local_socket`, it
   takes an exclusive profile lock, `<p>.lock`, before it binds anything,
   and holds it until the process exits, including any drain. A replacement
@@ -480,9 +488,11 @@ password or token to a server it has not identified through the OS.
   1803 and later support Unix domain sockets.
 - Socket path: one socket per profile, named by the first 16 hex digits of
   the profile ID, `<p>.s`, in `$XDG_RUNTIME_DIR/dagu-desktop/` on Linux
-  when that folder exists, else `/tmp/dagu-<uid>/` on Linux and macOS,
-  created with mode `0700`; and in `%LOCALAPPDATA%\Dagu Desktop\run\` on
-  Windows, with a protected DACL for the user. Binding and unlinking a
+  when that folder exists, else `/tmp/dagu-<uid>/` on Linux and
+  `/private/tmp/dagu-<uid>/` on macOS, where `/tmp` is a symbolic link to
+  `/private/tmp`; each is created with mode `0700`. On Windows it is
+  `%LOCALAPPDATA%\Dagu Desktop\run\`, with a protected DACL for the
+  user. Binding and unlinking a
   socket happen only under that profile's lock, so two profiles never touch
   each other's socket. Socket paths are limited to about 100 bytes on macOS
   and Linux and 108 on Windows. When no candidate fits, or a folder exists
@@ -495,7 +505,8 @@ password or token to a server it has not identified through the OS.
   folder belong to the OS user and grant no one else access (mode bits, or
   the effective DACL on Windows, where the socket is itself a reparse
   point), every ancestor belongs to the user or to the system and is not
-  writable by others, except a sticky `/tmp`, and nothing on the path is a
+  writable by others, except the sticky `/tmp` on Linux and
+  `/private/tmp` on macOS, and nothing on the path is a
   symbolic link or an unexpected reparse point. After connecting, it checks
   the server's peer credentials where the OS provides them, as the server
   checks the app's, and requires the server's process to run as the same
@@ -516,9 +527,12 @@ password or token to a server it has not identified through the OS.
   store's identity is its resolved folder, which `DAGU_USERS_DIR` can move
   (`internal/cmn/config/loader.go`), together with a random store ID file
   that Phase 0 creates in the store. When either differs from the binding,
-  for example after the store moved or was replaced by a copy, socket
-  requests are refused until an admin of the new store proves it again
-  through the native dialog. No field is added to user records, so older
+  for example after the store moved or a different store took its place,
+  socket requests are refused until an admin of the new store proves it
+  again
+  through the native dialog. A backup of the same store restored at the same
+  path keeps its store ID and is the same store by design, with the same
+  users. No field is added to user records, so older
   versions that rewrite a user cannot remove the binding.
 - Setting the desktop user always needs admin authority:
   - When no user exists, setup, served only over the socket in desktop
@@ -622,6 +636,13 @@ streaming responses and WebSocket upgrades included, to the socket.
   proxy origin. WebSocket upgrades need the exact `Origin`, `Host` and
   cookie; Chromium can omit `Sec-Fetch-Site` on them, so it is not
   required there.
+- The proxy consumes its cookie: it strips the cookie before forwarding and
+  adds the session metadata below only on the hop to the socket. The
+  server refuses remote-node forwarding for socket requests, since
+  remote-node forwarding copies request headers to another server
+  (`internal/service/frontend/api/v1/remote.go`), and the desktop window
+  hides remote-node selection; those features open in the external
+  browser.
 - Isolation from other loopback listeners: cookies are scoped to a host,
   not a port, so a cookie for `127.0.0.1` would reach any port the page
   requested. The proxy adds a Content Security Policy to every response
@@ -637,10 +658,16 @@ streaming responses and WebSocket upgrades included, to the socket.
   B and back to A is still a new generation. Each cookie belongs to one
   instance ID and generation. The proxy sends both with every forwarded
   request and upgrade, and the server authorizes a socket request only when
-  both match its current values; otherwise it answers `409`. On a `409`,
-  another instance, or a proxy restart, the proxy rejects the cookie, and
-  the app closes the window's WebView, discards its data store, opens a new
-  one, and only then issues a new cookie.
+  both match its current values. Otherwise it answers `401` with a
+  `Dagu-Desktop-Session: stale` header, a signal no other route uses;
+  ordinary errors such as a `409` from a workflow edit
+  (`internal/service/frontend/api/v1/dags.go`) pass through untouched.
+- On that signal, another instance, or a proxy restart, the proxy rejects
+  the old cookie, so no further request of the page succeeds. The window
+  keeps the page and shows "Dagu restarted. Reload to continue.", so the
+  user can copy unsaved work. On Reload, the app closes the WebView,
+  discards its data store, opens a new one, and only then issues a new
+  cookie.
 - Script and style policy: the template has two inline scripts today, the
   runtime configuration and the early theme switch
   (`internal/service/frontend/templates/base.gohtml`). Phase 0 serves both
@@ -717,7 +744,11 @@ streaming responses and WebSocket upgrades included, to the socket.
   config file paths, and a random instance ID per start.
 - The server binds the saved port, else 8080, else a port the OS picks, and
   only then writes its discovery record, so the published address is
-  always the one in use.
+  always the one in use. A profile whose sign-in needs a fixed address,
+  such as an OIDC callback set by `auth.oidc.client_url`
+  (`internal/service/frontend/auth/oidc.go`), binds only that address's
+  port. When it is taken, there is no fallback: the tray reports sign-in
+  as blocked and names the port.
 - New in the server: every new-version web server writes a discovery
   record, `<data>/web-servers/<instance-id>.json`, once after binding, with
   its URL, host ID, process ID, process start time, instance ID and
@@ -725,10 +756,11 @@ streaming responses and WebSocket upgrades included, to the socket.
   stable identifier (`/etc/machine-id`, the platform UUID on macOS, the
   `MachineGuid` on Windows), not its name. The record holds no
   credential and has no heartbeat, unlike the service registry's ten-second
-  one (`internal/persis/file/serviceregistry`): readers verify a record
+  one (`internal/persis/file/serviceregistry`). Readers check a record
   through the health endpoint, which returns the instance ID, the profile
-  ID and the scheduler state, and remove records whose server does not
-  answer with that instance.
+  ID and the scheduler state, and ignore a record whose server does not
+  answer with that instance. They delete records only by the rule at the
+  end of this section.
 - Under the start-serialization lock, Dagu Desktop decides:
 
   | Found | Decision |
@@ -738,7 +770,9 @@ streaming responses and WebSocket upgrades included, to the socket.
   | A `dagu server` of this profile that owns the profile's socket | Open it in the window; do not start a second socket owner. The tray shows the scheduler state it reports. |
   | Only web-only servers of this profile without the socket | Start Dagu Desktop's service alongside them and list them in the tray. |
   | A known legacy service (installer, Homebrew, Windows service) whose health reports no profile ID | Its folders cannot be confirmed: ask whether it serves this profile. If yes, offer Open in Browser; if no, start Dagu Desktop's service. |
-  | The profile lock held, or a scheduler lock held, with no server answering | Do not start; name the holder and offer Retry. |
+  | The profile lock held on this host, with no server answering | Do not start; name the holder and offer Retry. |
+  | The scheduler lock held by a live scheduler on another host, verified through its registry entry | Start Dagu Desktop's service; its scheduler runs as standby. |
+  | The scheduler lock held, with no live holder verified | Do not start; name the holder and offer Retry. |
   | Nothing | Start Dagu Desktop's service. |
 
   Discovery records live in the shared data folder, and the health
@@ -753,7 +787,9 @@ streaming responses and WebSocket upgrades included, to the socket.
     registered for this user or this machine (the `installer.sh` plist or
     unit, Homebrew's service, the Windows service's `dagu-service.xml`),
     used only after the OS confirms that the listening socket on that
-    address belongs to the service's running process.
+    address belongs to the service's running process. Where the OS does
+    not let the user inspect another account's sockets, the app shows the
+    address as text with a warning and offers no Open in Browser.
 
   Other records are shown as information only. Records from other hosts are
   reported, never opened, and a reader removes a record as stale only when
@@ -929,10 +965,14 @@ the app.
   checking `policy-rc.d` themselves on Debian and Ubuntu. A unit the user
   disabled with Stop stays disabled. Logged-out users get the new version
   at their next login.
-- Removal stops the unit in every running user manager the same way. Users
-  who were logged out keep an enablement link to a unit that no longer
-  exists; systemd skips it, and reinstalling the package restores it. All
-  data stays.
+- Removal stops the unit in every running user manager the same way, then
+  checks that each one reports it inactive before any file is removed.
+  When a unit is still active, because `policy-rc.d` denied the stop while
+  the helper still exited successfully or the drain did not finish, the
+  removal fails and names the users who must stop Dagu first. Users who
+  were logged out keep an enablement link to a unit that no longer exists;
+  systemd skips it, and reinstalling the package restores it. All data
+  stays.
 - The release publishes `dagu-desktop` to apt and yum repositories with
   `stable` and `preview` components, signed with a project GPG key, as
   static files on project hosting. Install docs show the one-time setup of
@@ -1010,6 +1050,12 @@ case-insensitive file systems.
 - The dispatcher removes a queue item after it reads the attempt's claim
   instead of after the process starts; runs see no difference. Older
   runners write no claim, so a queue item for one is removed as today.
+- Claim-based recovery needs every scheduler of the profile to know it. An
+  older scheduler that took over the queue would ignore launch records.
+  Schedulers record their version in their registry entry; while any
+  older scheduler of the profile is registered, every scheduler keeps the
+  old admission contract, and the tray shows "Mixed versions: recovery
+  limited".
 - New-version web servers write discovery records under
   `<data>/web-servers/`; older versions ignore the folder.
 - The API accepts a repeated start with the same client-chosen run ID and
@@ -1139,8 +1185,16 @@ case-insensitive file systems.
     move the managed listener off loopback;
   - attempts and reservations of a host that stopped responding are held
     until an operator marks them lost or dispatches them again;
-  - a binding is refused after the user store moves or is replaced by a
-    copy, until an admin of the new store proves it;
+  - a binding is refused after the user store moves or a different store
+    takes its place, until an admin of that store proves it, and survives a
+    restore of the same store at the same path;
+  - the proxy strips its cookie before forwarding, the server refuses
+    remote-node forwarding for socket requests, and an ordinary `409`
+    passes through while the stale-session signal keeps the page for a
+    reload;
+  - an OIDC profile with a fixed callback never falls back to another port;
+  - with an older scheduler registered for the profile, every scheduler
+    keeps the old admission contract;
   - the socket client refuses a path with a writable or linked ancestor and
     a server running as another account;
   - a trusted-proxy-only profile is not managed and says why;
