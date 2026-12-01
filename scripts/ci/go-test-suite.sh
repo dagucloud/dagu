@@ -47,7 +47,15 @@ case "${suite}" in
     ;;
   conformance)
     packages="$(go list ./conformance/...)"
-    split=(--split ./conformance/...)
+    # Each shard links only the test binaries of its packages, so packages
+    # run whole except these, which each run for minutes.
+    split=(
+      --split ./conformance/spec072_browser
+      --split ./conformance/spec079_browser_session
+      --split ./conformance/spec085_scheduler_ha
+      --split ./conformance/spec100_service_run_history
+      --split ./conformance/spec108_peer_transport
+    )
     ;;
   *)
     echo "unknown test suite: ${suite}" >&2
