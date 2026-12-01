@@ -318,7 +318,7 @@ func TestToolCallAnswer(t *testing.T) {
 		t.Run(action, func(t *testing.T) {
 			t.Parallel()
 			var asked string
-			out := ToolCall{
+			out, _ := ToolCall{
 				Source:     &tokenSource{conn: conn},
 				Connection: conn,
 				Tool:       "send",
@@ -351,7 +351,7 @@ func TestToolCallUnansweredEnds(t *testing.T) {
 	before := len(clientGoroutines())
 	start := time.Now()
 
-	out := ToolCall{
+	out, _ := ToolCall{
 		Source: &tokenSource{conn: conn}, Connection: conn, Tool: "send",
 		Answer: func(actx context.Context, _ *sdk.ElicitRequest) (*sdk.ElicitResult, error) {
 			// The call ends while the form waits for the person.
@@ -449,7 +449,7 @@ func TestToolCallSlowCloseKeepsResult(t *testing.T) {
 	})
 	conn := &connection.Connection{Name: "work", Provider: connection.ProviderMCP, Resource: srv.srv.URL}
 
-	out := ToolCall{
+	out, _ := ToolCall{
 		Source: &tokenSource{conn: conn}, Connection: conn, Tool: "leak",
 		Answer: func(context.Context, *sdk.ElicitRequest) (*sdk.ElicitResult, error) {
 			return &sdk.ElicitResult{Action: "accept"}, nil
@@ -462,13 +462,11 @@ func TestToolCallSlowCloseKeepsResult(t *testing.T) {
 }
 
 // Try it returns its output while the session's DELETE is still in flight,
-// so a slow close cannot push the output past the request's wait. The
-// server holds the DELETE until the output is back, so the session's close
-// must still be running after Run returns.
-//
-// The test does not run in parallel, so that the only close running is
-// this call's.
+// so a slow close cannot push the output past the request's wait, and
+// reports when the close ends. The server holds the DELETE until the
+// output is back.
 func TestToolCallOutputBeforeClose(t *testing.T) {
+	t.Parallel()
 	srv := newConnServer(t, nil)
 	release := make(chan struct{})
 	inner := srv.srv.Config.Handler
@@ -482,23 +480,23 @@ func TestToolCallOutputBeforeClose(t *testing.T) {
 		case <-r.Context().Done():
 		}
 	})
-	closing := func() bool {
-		buf := make([]byte, 1<<22)
-		return strings.Contains(string(buf[:goruntime.Stack(buf, true)]), "mcp.closeSession(")
-	}
 	conn := &connection.Connection{Name: "work", Provider: connection.ProviderMCP, Resource: srv.srv.URL}
 
-	out := ToolCall{
+	out, closed := ToolCall{
 		Source: &tokenSource{conn: conn}, Connection: conn, Tool: "leak",
 		Answer: func(context.Context, *sdk.ElicitRequest) (*sdk.ElicitResult, error) {
 			return &sdk.ElicitResult{Action: "accept"}, nil
 		},
 	}.Run(t.Context())
-	defer close(release)
 
 	assert.Nil(t, decode(t, string(out))["error"], string(out))
-	// Once Run returned, the close runs in the background or not at all.
-	assert.Eventually(t, closing, 5*time.Second, 10*time.Millisecond, "the output waited for the session to close")
+	select {
+	case <-closed:
+		t.Fatal("the output waited for the session to close")
+	default:
+	}
+	close(release)
+	<-closed
 }
 
 // A server that asks to confirm and then never replies to the POST that
@@ -541,7 +539,7 @@ func TestToolCallAnswerUnreplied(t *testing.T) {
 	defer cancel()
 	before := len(clientGoroutines())
 
-	out := ToolCall{
+	out, _ := ToolCall{
 		Source: &tokenSource{conn: conn}, Connection: conn, Tool: "send",
 		Answer: func(context.Context, *sdk.ElicitRequest) (*sdk.ElicitResult, error) {
 			return &sdk.ElicitResult{Action: "accept"}, nil
@@ -589,7 +587,7 @@ func TestToolCallResponseBound(t *testing.T) {
 	srv := newConnServer(t, nil)
 	conn := &connection.Connection{Name: "work", Provider: connection.ProviderMCP, Resource: srv.srv.URL}
 
-	out := ToolCall{Source: &tokenSource{conn: conn}, Connection: conn, Tool: "big", MaxResponseBytes: 16 << 10}.Run(t.Context())
+	out, _ := ToolCall{Source: &tokenSource{conn: conn}, Connection: conn, Tool: "big", MaxResponseBytes: 16 << 10}.Run(t.Context())
 
 	assert.Equal(t, kindTooLarge, decode(t, string(out))["error"].(map[string]any)["kind"])
 }

@@ -31,6 +31,10 @@ import (
 
 var closeTimeout = 5 * time.Second
 
+// idleConnTimeout closes a connection of a call's transport that stays
+// idle, such as one whose DELETE was abandoned. No later call reuses it.
+const idleConnTimeout = 5 * time.Second
+
 // newBaseTransport returns the transport that one call's requests go
 // through.
 var newBaseTransport = func() *http.Transport {
@@ -66,10 +70,11 @@ type caller struct {
 	// arguments, when set, is sent as the tool's arguments as written, in
 	// place of cfg.Arguments.
 	arguments json.RawMessage
-	// closeLater lets the call return before its session closes, and
-	// finishes the close in the background, so that the output does not
-	// wait up to closeTimeout for it. A step waits for the close.
-	closeLater bool
+	// closed, when set, lets the call return before its session closes: the
+	// close finishes in the background, so that the output does not wait
+	// up to closeTimeout for it, and closed is closed once it ends. A step
+	// waits for the close.
+	closed chan struct{}
 }
 
 func newCaller(ctx context.Context, step ir.Step) (executor.Executor, error) {
@@ -147,13 +152,17 @@ func (c *caller) call(ctx context.Context) (*sdk.CallToolResult, redactor, *call
 	redact := newRedactor(c.cfg.Headers, c.cfg.URL)
 	var end teardown
 	defer func() {
-		if c.closeLater {
-			go end.run()
-		} else {
+		if c.closed == nil {
 			end.run()
+			return
 		}
+		go func() {
+			end.run()
+			close(c.closed)
+		}()
 	}()
 	base := newBaseTransport()
+	base.IdleConnTimeout = idleConnTimeout
 	end.add(base.CloseIdleConnections)
 	// Every request of the session ends once the session closes, so that a
 	// request that go-sdk sends on a context that never ends, such as the
