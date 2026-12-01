@@ -396,11 +396,16 @@ func (p *Provider) requirePublic(ctx context.Context, raw string) error {
 // it dials, which also guards a redirect and a name that resolves
 // differently later. Only a dial to the proxy that the transport picked
 // for a request is exempt, since the proxy, not Dagu, reaches the server.
+// An internal MCP server is reached directly, never through a proxy, which
+// would resolve its host on its own and could reach another server.
 func (p *Provider) client(r reach, follow bool) *http.Client {
 	transport := p.base.Clone()
 	var proxies sync.Map
 	if pick := transport.Proxy; pick != nil {
 		transport.Proxy = func(req *http.Request) (*url.URL, error) {
+			if r.internal && r.host != "" && normalHost(req.URL.Hostname()) == r.host {
+				return nil, nil
+			}
 			proxy, err := pick(req)
 			if proxy != nil {
 				proxies.Store(proxyAddr(proxy), true)

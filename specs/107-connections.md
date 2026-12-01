@@ -928,7 +928,9 @@ authorization spec:
   and the token and revocation endpoints may not resolve to one. Every
   dial to the MCP server's host during discovery goes to the addresses of
   that first lookup. With a proxy configured, only the dial to the proxy
-  that a request goes through skips the check.
+  that a request goes through skips the check, and an internal MCP server
+  is reached directly, never through the proxy, which would resolve its
+  host on its own.
 - A server without protected resource metadata, or an authorization server
   without metadata or without PKCE `S256`, is refused.
 - An `mcp` app made by discovery records the authorization server's

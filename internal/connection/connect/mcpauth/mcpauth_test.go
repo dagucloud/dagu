@@ -163,21 +163,49 @@ func TestReachNeedsEveryAddressInternal(t *testing.T) {
 }
 
 // Discovery dials the MCP server's host only at the addresses it was
-// classified by, so a later DNS answer cannot move it. Here the host is
-// example.com, which public DNS resolves elsewhere, and discovery still
-// reaches the server at the loopback address of the first lookup.
+// classified by, so a later DNS answer cannot move it, and reaches an
+// internal one directly, never through a proxy, which resolves on its own.
+// Here the host is example.com, which public DNS resolves elsewhere, the
+// proxy for it does not answer, and discovery still reaches the server at
+// the loopback address of the first lookup.
 func TestDiscoverPinsMCPHost(t *testing.T) {
 	t.Parallel()
 	as := oauth2test.New(t, oauth2test.Options{ClientID: clientID, TLS: true})
 	mcp := newMCPServer(t, as.URL, true)
 	p := trusting(as.Certificate(), mcp.Certificate())
 	p.lookup = staticLookup("127.0.0.1")
+	p.base.Proxy = func(req *http.Request) (*url.URL, error) {
+		if req.URL.Hostname() == "example.com" {
+			return url.Parse("http://127.0.0.1:1")
+		}
+		return nil, nil
+	}
 	_, port, err := net.SplitHostPort(mcp.Listener.Addr().String())
 	require.NoError(t, err)
 
 	d, err := p.Discover(t.Context(), "https://example.com:"+port+"/mcp")
 	require.NoError(t, err)
 	assert.Equal(t, as.TokenURL(), d.Endpoints.Token)
+}
+
+// Registration keeps the classification that discovery made: for a public
+// MCP server it reaches no internal registration endpoint, even when the
+// MCP host now resolves to an internal address.
+func TestRegisterKeepsDiscoveryClassification(t *testing.T) {
+	t.Parallel()
+	as := oauth2test.New(t, oauth2test.Options{ClientID: clientID, TLS: true, Registration: true})
+	p := trusting(as.Certificate())
+	p.lookup = staticLookup("127.0.0.1")
+	d := &connect.Discovery{
+		Resource:        "https://mcp.example.com/mcp",
+		Endpoints:       connection.Endpoints{Authorize: as.AuthorizeURL(), Token: as.TokenURL(), Issuer: as.URL},
+		RegistrationURL: as.URL + "/register",
+	}
+
+	_, err := p.Register(t.Context(), d, connect.Redirect{Mode: connect.RedirectPaste, URI: "http://127.0.0.1:1/oauth/callback"})
+	require.ErrorIs(t, err, connect.ErrDiscoveryFailed)
+	assert.ErrorContains(t, err, "internal address")
+	assert.Empty(t, as.Registrations())
 }
 
 // A new mcp connection's client follows the MCP authorization spec's order:
