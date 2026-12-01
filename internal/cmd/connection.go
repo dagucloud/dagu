@@ -15,6 +15,7 @@ import (
 	"net/http"
 	"net/netip"
 	"os"
+	"runtime"
 	"strconv"
 	"strings"
 	"text/tabwriter"
@@ -104,6 +105,10 @@ type connectionTerm struct {
 	// openBrowser opens a URL in a browser on this host. It is nil when no
 	// browser can open here, such as over SSH.
 	openBrowser func(string) error
+	// openTerminal returns a term that reads its answers from the process's
+	// terminal, for the questions that follow data read from a redirected
+	// stdin, and what closes that terminal. It fails without a terminal.
+	openTerminal func() (*connectionTerm, io.Closer, error)
 }
 
 // connectionCommand builds a connection subcommand whose run gets the
@@ -147,7 +152,29 @@ func stdConnectionTerm() *connectionTerm {
 	if t.interactive {
 		t.readSecret = func(ctx context.Context) (string, error) { return t.readHidden(ctx, stdin) }
 	}
+	t.openTerminal = func() (*connectionTerm, io.Closer, error) { return openTerminalTerm(t.out, t.openBrowser) }
 	return t
+}
+
+// openTerminalTerm returns a term that answers on the process's terminal,
+// which stays reachable when stdin is redirected, and the open terminal.
+func openTerminalTerm(out io.Writer, browser func(string) error) (*connectionTerm, io.Closer, error) {
+	path := "/dev/tty"
+	if runtime.GOOS == "windows" {
+		path = "CONIN$"
+	}
+	f, err := os.OpenFile(path, os.O_RDWR, 0)
+	if err != nil {
+		return nil, nil, err
+	}
+	fd := int(f.Fd())
+	if !term.IsTerminal(fd) {
+		_ = f.Close()
+		return nil, nil, fmt.Errorf("%s is not a terminal", path)
+	}
+	t := &connectionTerm{in: bufio.NewReader(f), out: out, interactive: true, openBrowser: browser}
+	t.readSecret = func(ctx context.Context) (string, error) { return t.readHidden(ctx, fd) }
+	return t, f, nil
 }
 
 // Control bytes that a terminal in raw mode sends.

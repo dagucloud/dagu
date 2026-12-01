@@ -62,6 +62,13 @@ func TestExampleCommand(t *testing.T) {
 		assert.Contains(t, out, "type: graph")
 	})
 
+	t.Run("ShowByName", func(t *testing.T) {
+		out, err := runExampleCmd("example", "parallel-steps")
+		require.NoError(t, err)
+		assert.Contains(t, out, "# Example 1: Parallel Steps")
+		assert.Contains(t, out, "type: graph")
+	})
+
 	t.Run("InvalidID", func(t *testing.T) {
 		_, err := runExampleCmd("example", "99")
 		require.Error(t, err)
@@ -93,6 +100,10 @@ func TestExampleCommand(t *testing.T) {
 		require.NoError(t, err)
 		assert.Contains(t, out, `connection: "ops-mail"`)
 
+		out, err = runExampleCmd("example", "connection-mcp-call", "--connection", "tracker")
+		require.NoError(t, err)
+		assert.Contains(t, out, `connection: "tracker"`)
+
 		_, err = runExampleCmd("example", starter, "--connection", "Ops Mail")
 		require.Error(t, err)
 		_, err = runExampleCmd("example", "1", "--connection", "ops-mail")
@@ -109,6 +120,8 @@ func TestExampleCommand(t *testing.T) {
 
 		starter := fmt.Sprintf("%d", cmd.ExampleCount()+1)
 		_, err = runExampleCmd("example", starter)
+		require.Error(t, err)
+		_, err = runExampleCmd("example", "connection-mcp-call")
 		require.Error(t, err)
 		_, err = runExampleCmd("example", "1", "--connection", "ops-mail")
 		require.ErrorContains(t, err, "unknown flag: --connection")

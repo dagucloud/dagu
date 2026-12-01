@@ -222,10 +222,12 @@ func (c *connectionCLI) addGoogle(ctx context.Context, req googleAddRequest) err
 	if err != nil {
 		return err
 	}
+	opts := connectOptions{noBrowser: req.noBrowser}
 	if registered {
 		c.term.printf("Registered OAuth app %s (%s).\n", app.Name, app.Id)
+		opts.registered = app
 	}
-	return c.connect(ctx, conn, app, connectOptions{noBrowser: req.noBrowser})
+	return c.connect(ctx, conn, app, opts)
 }
 
 // completeGoogleRequest asks on a terminal for the name and the services
