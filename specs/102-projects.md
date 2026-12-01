@@ -821,6 +821,11 @@ Rules:
   the grants, each API key left with no role, and last the registry entry,
   which holds the Dagu Cloud binding. A state directory that records
   another project is kept.
+- Deleting a migrated project first moves the attachments, revisions, and
+  page metadata kept with the default project's for pages under
+  `<wiki>/X/` into the project's wiki, as
+  [Wiki of Migrated Projects](#wiki-of-migrated-projects) describes, so
+  the delete removes them. `<wiki>/X/` follows the rule given there.
 - A refused delete changes nothing. A mark it set is removed. A delete that
   fails while removing keeps the mark, and a later delete of the project
   finishes it.

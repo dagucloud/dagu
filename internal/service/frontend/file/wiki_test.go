@@ -17,6 +17,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
+	persisfile "github.com/dagucloud/dagu/v2/internal/persis/file"
 	"github.com/dagucloud/dagu/v2/internal/persis/file/projectregistry"
 	"github.com/dagucloud/dagu/v2/internal/project"
 	"github.com/dagucloud/dagu/v2/internal/wiki"
@@ -469,28 +470,55 @@ func TestInPlacePages(t *testing.T) {
 	assert.False(t, holds())
 }
 
-// TestInPlacePagesInAnyCase proves that pages in a folder spelled in
-// another case count, since the default wiki leaves that folder out too,
-// unless another migrated project's workspace has that spelling.
-func TestInPlacePagesInAnyCase(t *testing.T) {
+// TestInPlaceFolderMatchesCase: where the file system tells case apart,
+// OPS/ is not the in-place folder of ops, as for its wiki view. Its pages do
+// not refuse the delete of ops, and their history stays with them.
+func TestInPlaceFolderMatchesCase(t *testing.T) {
 	f := newWikiFixture(t)
-	ctx := t.Context()
-	probe := filepath.Join(t.TempDir(), "probe")
-	require.NoError(t, os.WriteFile(probe, nil, 0o600))
-	if _, err := os.Stat(filepath.Join(filepath.Dir(probe), "PROBE")); err == nil {
-		t.Skip("a file system that ignores case holds one folder for both spellings")
+	if fileutil.IsCaseInsensitiveFS(f.cfg.Paths.WikiDir) {
+		t.Skip("the file system does not tell ops from OPS")
 	}
-	require.NoError(t, (&wikiView{store: f.wikis.shared, root: "ops"}).Delete(ctx, "runbook"))
-	require.NoError(t, f.wikis.shared.Create(ctx, "OPS/page", "x"))
+	ctx := t.Context()
+	other := &wikiView{store: f.wikis.shared, root: "OPS"}
+	require.NoError(t, other.Create(ctx, "plan", "v1"))
+	require.NoError(t, other.Update(ctx, "plan", "v2"))
+	require.NoError(t, os.Remove(filepath.Join(f.cfg.Paths.WikiDir, "ops", "runbook.md")))
 
 	held, err := f.wikis.InPlacePages(ctx, f.ops)
 	require.NoError(t, err)
-	assert.True(t, held)
+	assert.False(t, held)
 
-	f.wikis.checkedAt = time.Time{}
-	_, err = f.registry.Create(ctx, project.CreateInput{Name: "OPS2", MigratedFrom: "OPS"})
+	require.NoError(t, f.wikis.SettleHistory(ctx, f.ops))
+	revisions, err := other.ListRevisions(ctx, "plan")
 	require.NoError(t, err)
-	held, err = f.wikis.InPlacePages(ctx, f.ops)
+	assert.Len(t, revisions, 1)
+}
+
+// TestSettleHistory removes the in-place pages of ops, as an admin does
+// before deleting it. Their history then leaves the default wiki's stores
+// for the wiki store in ops's directories, which the delete removes.
+func TestSettleHistory(t *testing.T) {
+	f := newWikiFixture(t)
+	ctx := t.Context()
+	inPlace := f.wiki(t, f.ops)
+	require.NoError(t, inPlace.Update(ctx, "runbook", "v2"))
+	_, err := inPlace.PutAttachment(ctx, "runbook", "diagram.png", strings.NewReader("png"))
 	require.NoError(t, err)
-	assert.False(t, held, "OPS/ belongs to the project from workspace OPS")
+	require.NoError(t, os.Remove(filepath.Join(f.cfg.Paths.WikiDir, "ops", "runbook.md")))
+
+	require.NoError(t, f.wikis.SettleHistory(ctx, f.ops))
+
+	left, err := inPlace.ListRevisions(ctx, "runbook")
+	require.NoError(t, err)
+	assert.Empty(t, left)
+	_, _, err = inPlace.OpenAttachment(ctx, "runbook", "diagram.png")
+	require.ErrorIs(t, err, wiki.ErrPageAttachmentNotFound)
+
+	paths, err := persisfile.ProjectStorePaths(f.cfg, f.ops.Name)
+	require.NoError(t, err)
+	own, err := openOwnStore(f.ops, paths, filepath.Join(paths.DAGsDir, projectWikiDirName))
+	require.NoError(t, err)
+	moved, err := own.ListRevisions(ctx, "runbook")
+	require.NoError(t, err)
+	assert.Len(t, moved, 1)
 }
