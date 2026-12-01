@@ -181,8 +181,10 @@ its own server, and it never starts, stops or updates that server.
   the running service process keeps the previous Dagu; on macOS and with
   the AppImage its executable is replaced in place, so a service restart in
   that window starts the new Dagu. If the app is interrupted during the
-  handoff, scheduling stays paused until the app runs again, which it does
-  at the next login at the latest, and it then completes the handoff.
+  handoff, scheduling stays paused until the app runs again, and it then
+  completes the handoff. On macOS the next app launch is the recovery
+  boundary, since an updated agent may need re-registration before launchd
+  starts it.
 - When the new Dagu does not become ready within 60 seconds, the tray says
   so, keeps Show Logs, and offers the previous release's installer.
 - A stopped Dagu stays stopped; it starts on the new version at the next
@@ -307,10 +309,11 @@ always seen.
   desired state is running and no host answers, it does not call
   `register()` on a registered service, which fails with
   `kSMErrorAlreadyRegistered`; it unregisters, waits for completion, and
-  registers again. Without the app, the agent's `RunAtLoad` starts the host
-  again at the next login, whatever bundle it then finds. Recovery from an
-  interrupted handoff otherwise waits for the next app launch, which is at
-  login only when the app's own start at login is on.
+  registers again. Outside an update, the agent's `RunAtLoad` starts the
+  host again at the next login. After an update whose re-registration is
+  still pending, launchd may refuse to start the replaced agent, so the
+  next app launch is the recovery boundary; it is at login when the app's
+  own start at login is on.
 - When the recorded bundle no longer exists, the app registers from the
   current bundle. `requiresApproval`, at any time, shows the Login Items
   prompt, and the agent runs once the user approves.
@@ -325,7 +328,11 @@ always seen.
 - Without systemd, an XDG autostart entry starts the host at desktop login,
   and Start Dagu starts it at once. Nothing restarts a crashed host there;
   the tray shows "Dagu is not running" and Start Dagu. That is the whole
-  guarantee on such systems.
+  guarantee on such systems. Only the AppImage uses this fallback: the
+  packages require a working systemd user manager, so package scripts can
+  always reach the service, and a packaged app without one shows "This
+  package needs a systemd user session; use the AppImage" instead of
+  starting Dagu.
 
 #### Windows
 
@@ -380,7 +387,13 @@ always seen.
   the attempt ID, the host ID and the server's instance ID. The runner's
   claim also carries the host ID. A process ID and start time say nothing
   about another host, so reconciliation acts only on records of its own
-  host and leaves the rest to their hosts.
+  host. Records of another host stay with that host. When that host never
+  returns, for example after a standby scheduler on this host took over,
+  its unfinished attempts and API reservations are held, not guessed: the
+  UI lists them as "owned by <host>, which is not responding", with Mark
+  as lost, which writes a final `failed` status and lets the retry policy
+  decide, and, for attempts without a claim, Dispatch again. Both need an
+  operator's decision.
 - Reconciliation, at every start, for each queue item and API reservation
   of this host:
   - a final status, or a claim with a live process: remove the item;
@@ -430,14 +443,19 @@ always seen.
 
 ### Profile lock
 
+- Both locks below are host-local: they live in `locks/` under the per-user
+  Desktop settings folder, named by the profile ID, never in the shared
+  data folder. A file system that enforced them across hosts would
+  otherwise stop a second host's server, which the scheduler's standby mode
+  allows. Scheduler leadership stays on the shared store, as today.
 - New in `start-all`: in desktop mode, or with `server.local_socket`, it
-  takes an exclusive lock on `<data>/desktop/profile.lock` before it binds
-  anything, and holds it until the process exits, including any drain. A
-  replacement server waits for the lock, so two servers never run one
-  profile on this host, even while an old one is shutting down.
+  takes an exclusive profile lock, `<p>.lock`, before it binds anything,
+  and holds it until the process exits, including any drain. A replacement
+  server waits for the lock, so two servers never own one profile's socket
+  on this host, even while an old one is shutting down.
 - Every start of the service host, including restarts by the service
-  manager, and the app's discovery take a short start-serialization lock in
-  the same folder and run the startup decision of Port, discovery and
+  manager, and the app's discovery take a short start-serialization lock,
+  `<p>.start`, and run the startup decision of Port, discovery and
   readiness, so starts, stops and discovery for one profile happen one at a
   time.
 - The profile lock covers every process that owns the profile's local
@@ -469,26 +487,39 @@ password or token to a server it has not identified through the OS.
   each other's socket. Socket paths are limited to about 100 bytes on macOS
   and Linux and 108 on Windows. When no candidate fits, or a folder exists
   but belongs to someone else, the local transport is unavailable: the
-  server runs without it and the window offers Open in Browser. The chosen
-  path goes into the discovery record.
-- Before connecting, the app checks both the folder and the socket: owner
-  is the OS user, no access for anyone else (mode bits, or the effective
-  DACL on Windows, where the socket is itself a reparse point), and neither
-  is a symbolic link or an unexpected reparse point.
+  server runs without it and the window offers Open in Browser.
+- The app never takes a socket path from a discovery record. It derives
+  the candidates itself from its local runtime folders and the profile ID,
+  by the rule above.
+- Before connecting, the app checks the whole path: the socket and its
+  folder belong to the OS user and grant no one else access (mode bits, or
+  the effective DACL on Windows, where the socket is itself a reparse
+  point), every ancestor belongs to the user or to the system and is not
+  writable by others, except a sticky `/tmp`, and nothing on the path is a
+  symbolic link or an unexpected reparse point. After connecting, it checks
+  the server's peer credentials where the OS provides them, as the server
+  checks the app's, and requires the server's process to run as the same
+  OS account.
 - The server checks the peer of each connection: `SO_PEERCRED` on Linux,
   `LOCAL_PEERCRED` on macOS. It accepts only the OS account its own process
   runs as. On Windows the folder and socket DACLs are the check.
 - Before sending any credential or forwarding any request, the app asks the
-  health endpoint over the checked socket and compares the profile ID and
-  instance ID with the discovery record.
+  health endpoint over the checked socket for the profile ID and instance
+  ID, and requires the profile ID it expects.
 - Stale sockets: a server unlinks an existing socket only when it holds the
   profile lock, the socket belongs to its OS account, and a connection
   attempt is refused. The profile lock proves no other server of the
   profile is alive.
-- The desktop user: socket requests act as one Dagu user, whose ID the
-  server takes from its local desktop settings, not from the shared user
-  store. No field is added to user records, so older versions that rewrite
-  a user cannot remove the binding.
+- The desktop user: socket requests act as one Dagu user. The server takes
+  the binding from its local desktop settings, not from the shared user
+  store, and the binding names both the user store and the user ID. The
+  store's identity is its resolved folder, which `DAGU_USERS_DIR` can move
+  (`internal/cmn/config/loader.go`), together with a random store ID file
+  that Phase 0 creates in the store. When either differs from the binding,
+  for example after the store moved or was replaced by a copy, socket
+  requests are refused until an admin of the new store proves it again
+  through the native dialog. No field is added to user records, so older
+  versions that rewrite a user cannot remove the binding.
 - Setting the desktop user always needs admin authority:
   - When no user exists, setup, served only over the socket in desktop
     mode, creates the admin in three recorded steps: it picks the new
@@ -510,17 +541,24 @@ password or token to a server it has not identified through the OS.
   and "Set a browser sign-in password" below, is a native dialog of Dagu
   Desktop, which sends the password straight over the verified socket.
   The desktop window never shows the web sign-in page.
-- Dagu Desktop never changes a profile's authentication. The local
-  transport and the desktop user need builtin auth, the default when no
-  mode is configured, and an admin that can sign in with a password, or an
-  empty user store. Every other profile is browser-only and keeps its own
-  sign-in: one configured for OIDC, basic auth or no auth, or a builtin
-  store whose admins sign in only through an external provider, for whom
-  Dagu refuses password checks and resets
-  (`internal/service/auth/service.go`). With `auth.mode: none`, the tray
-  warns that any local user can use Dagu. When such a profile also offers
-  no working browser sign-in, the tray reports "No way to sign in to this
-  profile" instead of declaring it ready.
+- Dagu Desktop never changes a profile's authentication, and decides what
+  it can do from the sign-in methods the profile offers
+  (`internal/cmn/config/config.go`):
+  - Builtin auth, the default when no mode is configured, with an admin
+    that can sign in with a password, or with an empty user store: the
+    desktop window and the desktop user. OIDC providers inside builtin auth
+    may exist alongside such admins.
+  - Builtin auth whose admins sign in only through an external provider,
+    for whom Dagu refuses password checks and resets
+    (`internal/service/auth/service.go`); basic auth; or no auth: managed
+    and browser-only, with its own sign-in. With `auth.mode: none`, the
+    tray warns that any local user can use Dagu.
+  - A profile whose only sign-in is trusted-proxy login: not managed.
+    Desktop mode turns that login off (below), which would leave no way in,
+    so Dagu Desktop says "This profile signs in through a trusted proxy;
+    keep running it with its existing service" and starts nothing.
+  - A profile with no working sign-in at all: the tray reports "No way to
+    sign in to this profile" instead of declaring it ready.
 - Desktop mode ignores `auth.builtin.initial_admin` from the environment
   and the config before secret files are loaded
   (`internal/cmn/config/loader.go`).
@@ -554,6 +592,15 @@ its query (`internal/service/frontend/terminal/handler.go`).
   template config. In that mode the UI loads the current user from the
   server without a token, opens server-sent events without one, and hides
   Sign out.
+- Account actions that submit a password or issue a browser token stay
+  out of the window: changing one's own password uses the native "Set a
+  browser sign-in password" dialog; resetting another user's password and
+  any other such action open in the external browser. In a desktop
+  session the UI hides those controls (`ChangePasswordModal`,
+  `ResetPasswordModal`), and the proxy refuses the routes that take a
+  password or return a token, login and setup among them
+  (`internal/service/frontend/api/v1/auth.go`), so they cannot be reached
+  through the window even by a crafted request.
 - The server derives the principal of every socket request, REST, SSE and
   WebSocket upgrade alike, from the desktop user. Roles apply as for any
   request.
@@ -673,8 +720,10 @@ streaming responses and WebSocket upgrades included, to the socket.
   always the one in use.
 - New in the server: every new-version web server writes a discovery
   record, `<data>/web-servers/<instance-id>.json`, once after binding, with
-  its URL, host name, process ID, instance ID, profile ID, and socket path
-  when it has one, and removes it on a clean exit. The record holds no
+  its URL, host ID, process ID, process start time, instance ID and
+  profile ID, and removes it on a clean exit. The host ID is the machine's
+  stable identifier (`/etc/machine-id`, the platform UUID on macOS, the
+  `MachineGuid` on Windows), not its name. The record holds no
   credential and has no heartbeat, unlike the service registry's ten-second
   one (`internal/persis/file/serviceregistry`): readers verify a record
   through the health endpoint, which returns the instance ID, the profile
@@ -694,14 +743,22 @@ streaming responses and WebSocket upgrades included, to the socket.
 
   Discovery records live in the shared data folder, and the health
   endpoint is unauthenticated, so neither proves where a browser should
-  go. Open in Browser uses only a destination from a trusted source: the
-  URL a server reports over its verified socket, or the address in a
-  service definition the OS registered for this user or this machine (the
-  `installer.sh` plist or unit, Homebrew's service, the Windows service's
-  `dagu-service.xml`). Other records are shown as information only.
-  Records from other hosts are reported, never opened, and a reader removes
-  a record as stale only when it names this host and no process with its
-  process ID and start time exists.
+  go. Open in Browser uses only a destination that is both from a trusted
+  source and verified live:
+  - for the managed server, the URL that `start-all` reports to the service
+    host over the lifeline pipe, which the app reads over the host's private
+    IPC, even when no socket path fit;
+  - for an opted-in server, the URL it reports over its verified socket;
+  - for a registered service, the address in the definition the OS
+    registered for this user or this machine (the `installer.sh` plist or
+    unit, Homebrew's service, the Windows service's `dagu-service.xml`),
+    used only after the OS confirms that the listening socket on that
+    address belongs to the service's running process.
+
+  Other records are shown as information only. Records from other hosts are
+  reported, never opened, and a reader removes a record as stale only when
+  its host ID is this machine's and no process with its process ID and
+  start time exists.
 - Readiness: the web is ready when the health endpoint of the expected
   instance answers and, for a desktop server, its socket accepts the
   desktop user. The scheduler reports `starting` until its queue watcher
@@ -861,13 +918,17 @@ the app.
   `install-owner` marker; `/usr/bin/dagu-desktop` starts the app; the user
   unit is `/usr/lib/systemd/user/dagu-desktop.service`. No `/usr/bin/dagu`.
 - Dagu Desktop enables the unit for each user who runs it. On upgrade the
-  package scripts visit each running user manager, lingering ones
-  included: for every active `user@<uid>.service` they run
-  `systemctl --user -M <user>@ daemon-reload`, so the manager reads the
-  changed unit, then `systemctl --user -M <user>@ try-restart
-  dagu-desktop.service`. Neither `deb-systemd-invoke` nor the stock RPM
-  macros dispatch to each user manager. A unit the user disabled with Stop
-  stays disabled. Logged-out users get the new version at their next login.
+  package scripts reload and restart the unit in each running user
+  manager, lingering ones included. They use the distribution's helper
+  where it handles user units: `deb-systemd-invoke --user`, which also
+  honors `policy-rc.d`, on Debian and Ubuntu releases whose
+  init-system-helpers support it, and systemd's user-unit RPM macros on
+  Fedora. On releases whose helper lacks that, they fall back to running,
+  for every active `user@<uid>.service`, `systemctl --user -M <user>@
+  daemon-reload` and then `try-restart dagu-desktop.service`, after
+  checking `policy-rc.d` themselves on Debian and Ubuntu. A unit the user
+  disabled with Stop stays disabled. Logged-out users get the new version
+  at their next login.
 - Removal stops the unit in every running user manager the same way. Users
   who were logged out keep an enablement link to a unit that no longer
   exists; systemd skips it, and reinstalling the package restores it. All
@@ -1018,8 +1079,10 @@ case-insensitive file systems.
    script file for desktop sessions; the session generation; loopback
    enforcement and the bootstrap and signal-handling overrides of desktop
    mode; the Windows windowless, job-free launch path; the
-   content-addressed run binary store with its leases; and install
-   ownership markers.
+   content-addressed run binary store with its leases; install ownership
+   markers; the user store ID file and store-scoped binding; the URL report
+   on the lifeline; and host IDs and process start times in discovery and
+   launch records.
 2. Phase 1: macOS internal alpha, then a public preview on macOS, Windows
    (x64 and arm64) and Linux (AppImage, `.deb`, `.rpm`, repositories), with
    the updater on from the first public build.
@@ -1074,6 +1137,15 @@ case-insensitive file systems.
     ID still gets a generated one;
   - a conflicting legacy host setting such as `DAGU__ADMIN_HOST` cannot
     move the managed listener off loopback;
+  - attempts and reservations of a host that stopped responding are held
+    until an operator marks them lost or dispatches them again;
+  - a binding is refused after the user store moves or is replaced by a
+    copy, until an admin of the new store proves it;
+  - the socket client refuses a path with a writable or linked ancestor and
+    a server running as another account;
+  - a trusted-proxy-only profile is not managed and says why;
+  - discovery records carry the host ID and process start time, and only
+    this host's dead records are removed;
   - install ownership for every marker and for linked and copied binaries;
   - the discovery record and health endpoint carry the bound port, instance
     ID, profile ID and scheduler state.
@@ -1115,6 +1187,12 @@ case-insensitive file systems.
     mid-write leaves a bootable image.
   - A first launch, and a workflow edit in the editor, on the oldest
     supported WebView of each OS.
+  - The proxy refuses login, setup and password routes even to a crafted
+    request from the window.
+  - Open in Browser for a registered service goes only to a listener the
+    OS attributes to that service's process.
+  - A package install on a system without a systemd user manager refuses
+    to start Dagu and points to the AppImage.
   - On Linux, the window-only controls on a GNOME session without an
     indicator extension.
   - On Windows, a sub-run started from a copy whose launcher died right
