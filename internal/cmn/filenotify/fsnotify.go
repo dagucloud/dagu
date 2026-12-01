@@ -8,6 +8,15 @@ import (
 	"github.com/fsnotify/fsnotify"
 )
 
+// Bounds of the queues between fsnotify and the consumer. Events beyond
+// maxQueuedEvents are dropped and reported as fsnotify.ErrEventOverflow, as
+// fsnotify reports its own overflow; errors beyond maxQueuedErrors are
+// dropped.
+const (
+	maxQueuedEvents = 4096
+	maxQueuedErrors = 64
+)
+
 // fsNotifyWatcher wraps the fsnotify package to satisfy the FileNotifier
 // interface. It reads fsnotify's events and errors as they come and queues
 // them for the consumer, so Add, Remove, and Close never wait on a consumer.
@@ -73,14 +82,16 @@ func (w *fsNotifyWatcher) Remove(name string) error {
 // Close stops the watcher and drops the events and errors not yet read.
 func (w *fsNotifyWatcher) Close() error {
 	w.closeOnce.Do(func() { close(w.closing) })
-	err := w.watcher.Close()
+	if err := w.watcher.Close(); err != nil {
+		return err
+	}
 	<-w.done
-	return err
+	return nil
 }
 
 // pump moves events and errors from the backend to the consumer through
-// unbounded queues. After Close begins it only drains the backend, which
-// may still be sending, until the backend closes its channels.
+// bounded queues. After Close begins it only drains the backend, which may
+// still be sending, until the backend closes its channels.
 func (w *fsNotifyWatcher) pump(events <-chan fsnotify.Event, errs <-chan error) {
 	defer close(w.done)
 	defer close(w.errors)
@@ -89,6 +100,9 @@ func (w *fsNotifyWatcher) pump(events <-chan fsnotify.Event, errs <-chan error) 
 		eventQueue []fsnotify.Event
 		errorQueue []error
 		closing    = w.closing
+		// overflowed reports that events were dropped since the event
+		// queue was last empty, so one overflow error covers them.
+		overflowed bool
 	)
 	for events != nil || errs != nil {
 		var (
@@ -109,8 +123,13 @@ func (w *fsNotifyWatcher) pump(events <-chan fsnotify.Event, errs <-chan error) 
 				events = nil
 				continue
 			}
-			if closing != nil {
+			switch {
+			case closing == nil:
+			case len(eventQueue) < maxQueuedEvents:
 				eventQueue = append(eventQueue, event)
+			case !overflowed:
+				overflowed = true
+				errorQueue = enqueueError(errorQueue, fsnotify.ErrEventOverflow)
 			}
 		case err, ok := <-errs:
 			if !ok {
@@ -118,10 +137,11 @@ func (w *fsNotifyWatcher) pump(events <-chan fsnotify.Event, errs <-chan error) 
 				continue
 			}
 			if closing != nil {
-				errorQueue = append(errorQueue, err)
+				errorQueue = enqueueError(errorQueue, err)
 			}
 		case sendEvent <- nextEvent:
 			eventQueue = dequeue(eventQueue)
+			overflowed = overflowed && len(eventQueue) > 0
 		case sendError <- nextError:
 			errorQueue = dequeue(errorQueue)
 		case <-closing:
@@ -130,9 +150,20 @@ func (w *fsNotifyWatcher) pump(events <-chan fsnotify.Event, errs <-chan error) 
 	}
 }
 
-// dequeue drops the head of queue, and releases the backing array once
-// the queue is empty.
+// enqueueError appends err to queue unless the queue is full.
+func enqueueError(queue []error, err error) []error {
+	if len(queue) >= maxQueuedErrors {
+		return queue
+	}
+	return append(queue, err)
+}
+
+// dequeue drops the head of queue, clearing its slot so the dropped value
+// is not kept reachable, and releases the backing array once the queue is
+// empty.
 func dequeue[T any](queue []T) []T {
+	var zero T
+	queue[0] = zero
 	if len(queue) == 1 {
 		return nil
 	}

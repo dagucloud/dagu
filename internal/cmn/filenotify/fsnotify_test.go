@@ -55,6 +55,27 @@ func TestEventWatcherServesWatchesWhileEventsBackUp(t *testing.T) {
 	assert.False(t, open, "Events closes with the watcher")
 }
 
+// A consumer that falls behind loses the events beyond the queue's bound,
+// and gets one fsnotify.ErrEventOverflow for them, ahead of later errors.
+func TestEventWatcherReportsDroppedEvents(t *testing.T) {
+	t.Parallel()
+
+	backend := newBatchBackend(maxQueuedEvents + 100)
+	w := newFSNotifyWatcher(backend, backend.events, backend.errors)
+	assert.ErrorIs(t, <-w.Errors(), fsnotify.ErrEventOverflow)
+	// The backend sends its own error after its last event.
+	assert.ErrorIs(t, <-w.Errors(), errBackend)
+	for i := range maxQueuedEvents {
+		require.Equal(t, fmt.Sprintf("dir-%d", i), (<-w.Events()).Name, "the queue keeps the earliest events")
+	}
+	require.NoError(t, w.Close())
+	_, open := <-w.Events()
+	assert.False(t, open, "the events beyond the bound are dropped")
+}
+
+// errBackend is the error the batch backend sends after its events.
+var errBackend = errors.New("backend error")
+
 // batchBackend sends a batch of events and an error from one goroutine, and
 // serves requests only after that.
 type batchBackend struct {
@@ -85,7 +106,7 @@ func (b *batchBackend) run(batch int) {
 	for i := range batch {
 		b.events <- fsnotify.Event{Name: fmt.Sprintf("dir-%d", i), Op: fsnotify.Create}
 	}
-	b.errors <- errors.New("event overflow")
+	b.errors <- errBackend
 	for req := range b.requests {
 		if req.close {
 			close(b.events)
