@@ -778,11 +778,10 @@ func closesTheBrowserItLoses(t *testing.T, b *browser, profile string, stop cont
 		t.Fatal("the gate did not end")
 	}
 	assert.ErrorIs(t, browserhost.Probe(context.Background(), b.URL), browserhost.ErrUnreachable)
-	select {
-	case <-b.Ended:
-	case <-time.After(10 * time.Second):
-		t.Fatal("the browser did not exit")
-	}
+	// The profile takes one browser at a time. Chrome on Windows can take a
+	// while to exit after it stops answering, so the wait has no bound of
+	// its own; the test timeout ends one that never exits.
+	<-b.Ended
 
 	again := startBrowserOn(t, profile)
 	assert.NotContains(t, extensionNames(t, again), "Dagu write gate")
