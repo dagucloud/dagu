@@ -14,6 +14,8 @@ import {
   ConnectionProviderName,
   ConnectionRedirectMode,
   ConnectionStatus,
+  ConnectionToolCallResponseStatus,
+  ErrorCode,
   OAuthClientType,
   UserRole,
   type components,
@@ -32,7 +34,19 @@ const mocks = vi.hoisted(() => ({
   routes: {} as Record<string, Handler>,
   events: [] as string[],
   role: 'manager',
+  // The user's workspace grants; undefined gives the role in every one.
+  workspaceAccess: undefined as
+    | { all: boolean; grants: { workspace: string; role: string }[] }
+    | undefined,
 }));
+
+/** A handler's answer that the client reports as an API error. */
+class ApiFailure {
+  constructor(
+    readonly status: number,
+    readonly error: { code: string; message: string }
+  ) {}
+}
 
 function call(method: string) {
   return async (path: string, init: { params?: unknown; body?: unknown }) => {
@@ -45,7 +59,11 @@ function call(method: string) {
         response: { status: 404 },
       };
     }
-    return { data: await handler(init ?? {}), response: { status: 200 } };
+    const data = await handler(init ?? {});
+    if (data instanceof ApiFailure) {
+      return { error: data.error, response: { status: data.status } };
+    }
+    return { data, response: { status: 200 } };
   };
 }
 
@@ -72,7 +90,9 @@ vi.mock('@/hooks/api', async () => {
   };
 });
 vi.mock('@/contexts/AuthContext', () => ({
-  useAuth: () => ({ user: { role: mocks.role } }),
+  useAuth: () => ({
+    user: { role: mocks.role, workspaceAccess: mocks.workspaceAccess },
+  }),
   useIsAdmin: () => mocks.role === 'admin',
 }));
 vi.mock('@/contexts/ConfigContext', () => ({
@@ -130,6 +150,7 @@ beforeEach(() => {
   mocks.routes = {};
   mocks.events = [];
   mocks.role = UserRole.manager;
+  mocks.workspaceAccess = undefined;
 });
 
 afterEach(() => {
@@ -626,5 +647,339 @@ describe('ConnectionPage', () => {
     expect(
       within(dialog).getByRole('link', { name: 'Open sign-in page' })
     ).toHaveAttribute('href', AUTHORIZATION_URL);
+  });
+});
+
+describe('Tools panel', () => {
+  type ConnectionTool = components['schemas']['ConnectionTool'];
+
+  // MCP's default dialect, which the schema form does not compile as is.
+  const SEARCH: ConnectionTool = {
+    name: 'search_threads',
+    inputSchema: {
+      $schema: 'https://json-schema.org/draft/2020-12/schema',
+      type: 'object',
+      properties: { query: { type: 'string' } },
+      required: ['query'],
+    },
+    annotations: { readOnlyHint: true },
+  };
+  const SEND: ConnectionTool = {
+    name: 'send_message',
+    inputSchema: {
+      type: 'object',
+      properties: { draft_id: { type: 'string' } },
+    },
+  };
+  const DONE = {
+    status: ConnectionToolCallResponseStatus.done,
+    output: { content: [{ type: 'text', text: 'Message sent.' }] },
+  };
+  const CONFIRM = {
+    status: ConnectionToolCallResponseStatus.confirm,
+    call: 'c1',
+    confirmation: {
+      message: 'Send the draft to ops@example.com?',
+      requestedSchema: {
+        type: 'object',
+        properties: { remember: { type: 'boolean', title: 'Remember' } },
+      },
+    },
+    expiresAt: '2026-11-01T00:10:00Z',
+  };
+
+  // The bodies that the call endpoint received, and the requests that the
+  // confirmation endpoint received.
+  let calls: unknown[] = [];
+  let answers: { params?: unknown; body?: unknown }[] = [];
+
+  beforeEach(() => {
+    calls = [];
+    answers = [];
+    mocks.role = UserRole.developer;
+    mocks.routes['GET /connections/{name}'] = () => connection();
+    mocks.routes['GET /connections/{name}/tools'] = () => ({
+      servers: [{ server: 'gmail', tools: [SEARCH, SEND] }],
+    });
+  });
+
+  function respondToCalls(...responses: unknown[]) {
+    mocks.routes['POST /connections/{name}/tools/{tool}/call'] = (init) => {
+      calls.push(init.body);
+      return responses.shift();
+    };
+  }
+
+  /** Answers each answer with the next response, and the last one after. */
+  function respondToAnswers(...responses: unknown[]) {
+    mocks.routes['POST /connections/{name}/calls/{call}/confirmation'] = (
+      init
+    ) => {
+      answers.push(init);
+      return responses.length > 1 ? responses.shift() : responses[0];
+    };
+  }
+
+  async function openTool(
+    user: ReturnType<typeof userEvent.setup>,
+    name: string
+  ) {
+    renderAt('/connections/work?workspace=ops');
+    await user.click(await screen.findByRole('button', { name }));
+  }
+
+  /** Opens search_threads and calls it until the server's form shows. */
+  async function openConfirmation(user: ReturnType<typeof userEvent.setup>) {
+    await openTool(user, 'search_threads');
+    await user.type(screen.getByRole('textbox', { name: /query/ }), 'x');
+    await user.click(screen.getByRole('button', { name: 'Try it' }));
+    return screen.findByRole('region', { name: 'Confirmation request' });
+  }
+
+  it('builds a form from the input schema and shows the result', async () => {
+    const user = userEvent.setup();
+    respondToCalls(DONE);
+    await openTool(user, 'search_threads');
+
+    // query is required, so the form does not call without it.
+    await user.click(screen.getByRole('button', { name: 'Try it' }));
+    expect(calls).toEqual([]);
+
+    await user.type(
+      screen.getByRole('textbox', { name: /query/ }),
+      'is:unread'
+    );
+    await user.click(screen.getByRole('button', { name: 'Try it' }));
+
+    const result = await screen.findByRole('region', { name: 'Result' });
+    expect(within(result).getByText(/Message sent\./)).toBeVisible();
+    expect(calls).toEqual([
+      { server: 'gmail', arguments: { query: 'is:unread' } },
+    ]);
+  });
+
+  it('asks before calling a tool that is not read-only', async () => {
+    const user = userEvent.setup();
+    respondToCalls(DONE);
+    await openTool(user, 'send_message');
+
+    await user.click(screen.getByRole('button', { name: 'Try it' }));
+    const question = await screen.findByRole('dialog');
+    expect(
+      within(question).getByText(/send_message is not marked read-only/)
+    ).toBeVisible();
+    expect(calls).toEqual([]);
+
+    await user.click(within(question).getByRole('button', { name: 'Call' }));
+    expect(await screen.findByRole('region', { name: 'Result' })).toBeVisible();
+    expect(calls).toHaveLength(1);
+  });
+
+  it('answers the server form through the confirmation endpoint', async () => {
+    const user = userEvent.setup();
+    respondToCalls(CONFIRM);
+    respondToAnswers(DONE);
+
+    const form = await openConfirmation(user);
+    expect(
+      within(form).getByText('Send the draft to ops@example.com?')
+    ).toBeVisible();
+    await user.click(within(form).getByRole('checkbox', { name: 'Remember' }));
+    await user.click(within(form).getByRole('button', { name: 'Accept' }));
+
+    expect(await screen.findByRole('region', { name: 'Result' })).toBeVisible();
+    expect(answers).toEqual([
+      expect.objectContaining({
+        params: {
+          path: { name: 'work', call: 'c1' },
+          query: { workspace: 'ops', remoteNode: 'local' },
+        },
+        body: { action: 'accept', content: { remember: true } },
+      }),
+    ]);
+  });
+
+  it('cancels an unanswered form when the panel closes', async () => {
+    const user = userEvent.setup();
+    respondToCalls(CONFIRM);
+    respondToAnswers(DONE);
+    await openConfirmation(user);
+
+    await user.click(screen.getByRole('button', { name: 'search_threads' }));
+
+    await waitFor(() =>
+      expect(answers.map((answer) => answer.body)).toEqual([
+        { action: 'cancel' },
+      ])
+    );
+  });
+
+  // The panel closes while the call is under way; the form that the call
+  // then returns is cancelled, so it holds no call slot.
+  it('cancels a form that arrives after the panel closes', async () => {
+    const user = userEvent.setup();
+    let respond: (value: unknown) => void = () => undefined;
+    respondToCalls(new Promise((resolve) => (respond = resolve)));
+    respondToAnswers(DONE);
+    await openTool(user, 'search_threads');
+    await user.type(screen.getByRole('textbox', { name: /query/ }), 'x');
+    await user.click(screen.getByRole('button', { name: 'Try it' }));
+    await screen.findByText('Calling search_threads…');
+
+    await user.click(screen.getByRole('button', { name: 'search_threads' }));
+    await act(async () => respond(CONFIRM));
+
+    await waitFor(() =>
+      expect(answers.map((answer) => answer.body)).toEqual([
+        { action: 'cancel' },
+      ])
+    );
+  });
+
+  // A refused answer, such as one over the size bound, leaves the server's
+  // form waiting, so the form stays to be answered again.
+  it('keeps the form when an answer is refused', async () => {
+    const user = userEvent.setup();
+    respondToCalls(CONFIRM);
+    respondToAnswers(
+      new ApiFailure(413, {
+        code: ErrorCode.payload_too_large,
+        message: 'content is over 64 KiB',
+      }),
+      DONE
+    );
+    const form = await openConfirmation(user);
+
+    await user.click(within(form).getByRole('button', { name: 'Accept' }));
+    expect(await within(form).findByRole('alert')).toHaveTextContent(
+      'content is over 64 KiB'
+    );
+
+    await user.click(within(form).getByRole('button', { name: 'Decline' }));
+    expect(await screen.findByRole('region', { name: 'Result' })).toBeVisible();
+    expect(answers.map((answer) => answer.body)).toEqual([
+      { action: 'accept', content: {} },
+      { action: 'decline' },
+    ]);
+  });
+
+  // Another replica, or the end of the call, answers call_not_found; the
+  // page offers to call the tool again with the same arguments.
+  it('offers to call again when the call is gone', async () => {
+    const user = userEvent.setup();
+    respondToCalls(CONFIRM, DONE);
+    respondToAnswers(
+      new ApiFailure(404, {
+        code: ErrorCode.call_not_found,
+        message: 'call not found',
+      })
+    );
+    const form = await openConfirmation(user);
+    await user.click(within(form).getByRole('button', { name: 'Accept' }));
+
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent('This server no longer holds the call.');
+    await user.click(within(alert).getByRole('button', { name: 'Call again' }));
+
+    expect(await screen.findByRole('region', { name: 'Result' })).toBeVisible();
+    expect(calls).toEqual([
+      { server: 'gmail', arguments: { query: 'x' } },
+      { server: 'gmail', arguments: { query: 'x' } },
+    ]);
+  });
+
+  // A declined call that is already gone ended as the person asked.
+  it('reports a declined call that is gone as ended', async () => {
+    const user = userEvent.setup();
+    respondToCalls(CONFIRM);
+    respondToAnswers(
+      new ApiFailure(404, {
+        code: ErrorCode.call_not_found,
+        message: 'call not found',
+      })
+    );
+    const form = await openConfirmation(user);
+    await user.click(within(form).getByRole('button', { name: 'Decline' }));
+
+    expect(await screen.findByText('The call has ended.')).toBeVisible();
+    expect(screen.queryByRole('button', { name: 'Call again' })).toBeNull();
+  });
+
+  it('cancels the form on show when the page is left', async () => {
+    const user = userEvent.setup();
+    respondToCalls(CONFIRM);
+    respondToAnswers(DONE);
+    await openConfirmation(user);
+
+    window.dispatchEvent(new Event('pagehide'));
+
+    await waitFor(() =>
+      expect(answers).toEqual([
+        expect.objectContaining({
+          body: { action: 'cancel' },
+          keepalive: true,
+        }),
+      ])
+    );
+    expect(await screen.findByText('The call has ended.')).toBeVisible();
+  });
+
+  // The role that counts is the one in the connection's workspace, ops.
+  it.each([
+    { role: UserRole.viewer, grant: undefined, tryIt: false },
+    { role: UserRole.admin, grant: UserRole.viewer, tryIt: false },
+    { role: UserRole.viewer, grant: UserRole.developer, tryIt: true },
+  ])(
+    'offers Try it only to a developer of the workspace: $role, ops $grant',
+    async ({ role, grant, tryIt }) => {
+      mocks.role = role;
+      if (grant) {
+        mocks.workspaceAccess = {
+          all: false,
+          grants: [{ workspace: 'ops', role: grant }],
+        };
+      }
+      renderAt('/connections/work?workspace=ops');
+      expect(await screen.findByText('Connected')).toBeVisible();
+
+      if (!tryIt) {
+        expect(
+          screen.queryByRole('button', { name: 'search_threads' })
+        ).toBeNull();
+        return;
+      }
+      const user = userEvent.setup();
+      await user.click(
+        await screen.findByRole('button', { name: 'search_threads' })
+      );
+      expect(screen.getByRole('button', { name: 'Try it' })).toBeEnabled();
+    }
+  );
+
+  it('copies the tool as an mcp.call step', async () => {
+    const user = userEvent.setup();
+    await openTool(user, 'search_threads');
+    // Dagu resolves $ in a step's strings, so the copy escapes it; a
+    // backslash before $ keeps its own escape.
+    await user.type(
+      screen.getByRole('textbox', { name: /query/ }),
+      'is:unread $USD a\\$b'
+    );
+
+    await user.click(screen.getByRole('button', { name: 'Copy as step' }));
+
+    expect(await navigator.clipboard.readText()).toBe(
+      [
+        '- id: call_gmail_search_threads',
+        '  action: mcp.call',
+        '  with:',
+        '    connection: work',
+        '    server: gmail',
+        '    tool: search_threads',
+        '    arguments:',
+        '      query: is:unread \\$USD a\\\\\\$b',
+        '',
+      ].join('\n')
+    );
   });
 });

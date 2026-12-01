@@ -37,14 +37,19 @@ Implemented so far:
 - [Using a Connection](#using-a-connection),
   [Confirmation Requests](#confirmation-requests), and [Masking](#masking)
   for `mcp.call`, in a local run and on a worker, with its
-  [Run Records](#run-records), shown on the run page. Until Try it lands
-  in the UI, the `confirmation_required` error names
+  [Run Records](#run-records), shown on the run page. The
+  `confirmation_required` error names Try it on the connection's page,
   `dagu connection call`, the Workspace admin's confirmation rules, and
   `http.request` with a token from a `provider: connection` secret.
 - Try it in the [REST API](#rest-api) and the [CLI](#cli):
   `POST .../tools/{tool}/call` and `POST .../calls/{id}/confirmation`,
   with their [Permissions](#permissions) and [Audit](#audit), and
-  `dagu connection call`, with the bounds that REST API states.
+  `dagu connection call`, with the bounds that REST API states. The
+  connection page's Tools panel builds a form from each tool's input
+  schema, offers Try it to a developer of the workspace, asks before a
+  tool that is not read-only, shows the server's confirmation form, offers
+  to call again after `call_not_found`, and copies the tool as an
+  `mcp.call` step.
 - `http.request` with `connection`
   ([Rules per Consumer](#rules-per-consumer), [Binding](#binding)), in a
   local run and on a worker, with its [Run Records](#run-records) and
@@ -1173,9 +1178,12 @@ The owning specs define each field. Every use follows these rules.
   person accepts one.
 - `mcp.call` declines a confirmation request at once and fails with kind
   `confirmation_required` (G1). The error names the ways to let the action
-  through: approve it once in Try it and save the approval where the
-  provider's form offers that; ask the Workspace admin to change the
-  confirmation rules; or use `http.request` with a standard connection.
+  through: approve it once in Try it or with `dagu connection call` and
+  save the approval where the provider's form offers that; ask the
+  Workspace admin to change the confirmation rules; or use `http.request`
+  with a standard connection. Try it and `dagu connection call` call the
+  tool anew and do not resume the step, so the error says to check that
+  call's result before retrying the run.
 - Try it shows the form to the person, as [REST API](#rest-api) and
   [CLI](#cli) state.
 
