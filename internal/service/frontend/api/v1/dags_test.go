@@ -244,11 +244,39 @@ func TestDAGWritesAllowedWhenGitSyncDisabled(t *testing.T) {
 	server.Client().Delete("/api/v1/dags/test_dag_gitsync_disabled").ExpectStatus(http.StatusNoContent).Send(t)
 }
 
-// Start forms label a titled param by its title and keep its name visible,
-// so the details response carries both.
-func TestDAGDetailsParamTitle(t *testing.T) {
+// The tests of DAG definitions share one server: each makes its own DAGs
+// and changes no setting that the others read.
+func TestDAGDefinitionAPI(t *testing.T) {
 	t.Parallel()
 	server := test.SetupServer(t)
+	for _, tt := range []struct {
+		name string
+		run  func(*testing.T, test.Server)
+	}{
+		{"DetailsParamTitle", dagDefinitionParamTitle},
+		{"DetailsComputedParam", dagDefinitionComputedParam},
+		{"SpecWarnings", dagDefinitionSpecWarnings},
+		{"SpecUpcomingRuns", dagDefinitionUpcomingRuns},
+		{"ScheduleCoincidences", dagDefinitionScheduleCoincidences},
+		{"CreateRefusesPathTraversal", dagDefinitionPathTraversal},
+		{"TestSuffixReserved", dagDefinitionTestSuffixReserved},
+		{"SuspensionRecordsPeriod", dagDefinitionSuspensionPeriod},
+		{"ValidateIssuesAndScope", dagDefinitionValidateScope},
+		{"ValidateInvalidSpec", dagDefinitionValidateInvalid},
+		{"SpecSha256", dagDefinitionSpecSha256},
+		{"UpdateSpecSha256", dagDefinitionUpdateSha256},
+		{"UpdateSpecConflict", dagDefinitionUpdateConflict},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			tt.run(t, server)
+		})
+	}
+}
+
+// Start forms label a titled param by its title and keep its name visible,
+// so the details response carries both.
+func dagDefinitionParamTitle(t *testing.T, server test.Server) {
 	definition := `params:
   - name: region
     title: AWS region
@@ -275,9 +303,7 @@ steps:
 
 // A param with an eval is marked computed, so start forms leave it unset
 // and its default stays the fallback for an eval that fails.
-func TestDAGDetailsComputedParam(t *testing.T) {
-	t.Parallel()
-	server := test.SetupServer(t)
+func dagDefinitionComputedParam(t *testing.T, server test.Server) {
 	definition := `params:
   - name: region
     default: us
@@ -302,9 +328,7 @@ steps:
 	assert.True(t, *stamp.Computed)
 }
 
-func TestDAGSpecWarnings(t *testing.T) {
-	t.Parallel()
-	server := test.SetupServer(t)
+func dagDefinitionSpecWarnings(t *testing.T, server test.Server) {
 	for _, tc := range []struct {
 		name     string
 		root     string
@@ -363,9 +387,7 @@ func TestDAGSpecWarnings(t *testing.T) {
 
 // The editor previews fire times from an unsaved spec, and the saved DAG's
 // spec and details pages show the same list.
-func TestDAGSpecUpcomingRuns(t *testing.T) {
-	t.Parallel()
-	server := test.SetupServer(t)
+func dagDefinitionUpcomingRuns(t *testing.T, server test.Server) {
 	name := "upcoming_runs"
 	definition := `schedule:
   - "0 18 * * *"
@@ -436,9 +458,7 @@ steps:
 // The DAG starts one run per time, so the daily schedule never starts while
 // the hourly one is listed first. The search reaches past the ten listed
 // runs, so the result does not depend on the time of day of the request.
-func TestDAGScheduleCoincidences(t *testing.T) {
-	t.Parallel()
-	server := test.SetupServer(t)
+func dagDefinitionScheduleCoincidences(t *testing.T, server test.Server) {
 	name := "coincidences"
 	validate := func(t *testing.T, definition string) *api.DAGDetails {
 		t.Helper()
@@ -638,9 +658,7 @@ steps:
 	})
 }
 
-func TestCreateNewDAGPathTraversal(t *testing.T) {
-	t.Parallel()
-	server := test.SetupServer(t)
+func dagDefinitionPathTraversal(t *testing.T, server test.Server) {
 
 	traversalNames := []string{
 		"../../tmp/traversal",
@@ -680,9 +698,7 @@ func TestCreateNewDAGPathTraversal(t *testing.T) {
 
 // The .test suffix is reserved for test files, so a DAG is neither created
 // nor renamed under it, while its name field may end in .test.
-func TestDAGNameTestSuffixReserved(t *testing.T) {
-	t.Parallel()
-	server := test.SetupServer(t)
+func dagDefinitionTestSuffixReserved(t *testing.T, server test.Server) {
 	spec := "name: smoke.test\nsteps:\n  - command: echo test"
 
 	var created api.Error
@@ -2212,9 +2228,7 @@ steps:
 
 // A suspension, from its start to its resume, is a period in which the DAG's
 // slots do not run.
-func TestUpdateDAGSuspensionState_RecordsPeriod(t *testing.T) {
-	t.Parallel()
-	server := test.SetupServer(t)
+func dagDefinitionSuspensionPeriod(t *testing.T, server test.Server) {
 	dag := server.DAG(t, `schedule: "0 * * * *"
 steps:
   - run: "true"
@@ -3278,9 +3292,7 @@ steps:
     depends: [fetch]
 `
 
-func TestValidateIssuesAndScope(t *testing.T) {
-	t.Parallel()
-	server := test.SetupServer(t)
+func dagDefinitionValidateScope(t *testing.T, server test.Server) {
 	name := "validate_scope"
 
 	var body api.ValidateDAGSpec200JSONResponse
@@ -3316,9 +3328,7 @@ func TestValidateIssuesAndScope(t *testing.T) {
 	assert.Equal(t, []string{"fetch"}, use.Upstream)
 }
 
-func TestValidateIssuesInvalidSpec(t *testing.T) {
-	t.Parallel()
-	server := test.SetupServer(t)
+func dagDefinitionValidateInvalid(t *testing.T, server test.Server) {
 	name := "validate_invalid"
 
 	var body api.ValidateDAGSpec200JSONResponse
@@ -3356,9 +3366,7 @@ func TestValidateIssuesBaseConfig(t *testing.T) {
 	assert.Equal(t, []string{"build"}, body.ReferenceScope.Steps[1].Upstream)
 }
 
-func TestDAGSpecSha256(t *testing.T) {
-	t.Parallel()
-	server := test.SetupServer(t)
+func dagDefinitionSpecSha256(t *testing.T, server test.Server) {
 	spec := "steps:\n  - run: echo hash\n"
 	server.Client().Post("/api/v1/dags", api.CreateNewDAGJSONRequestBody{
 		Name: "sha_get", Spec: &spec,
@@ -3373,9 +3381,7 @@ func TestDAGSpecSha256(t *testing.T) {
 	assert.Equal(t, spec, body.Spec)
 }
 
-func TestUpdateDAGSpecSha256(t *testing.T) {
-	t.Parallel()
-	server := test.SetupServer(t)
+func dagDefinitionUpdateSha256(t *testing.T, server test.Server) {
 	spec := "steps:\n  - run: echo one\n"
 	server.Client().Post("/api/v1/dags", api.CreateNewDAGJSONRequestBody{
 		Name: "sha_put", Spec: &spec,
@@ -3398,9 +3404,7 @@ func TestUpdateDAGSpecSha256(t *testing.T) {
 	}).ExpectStatus(http.StatusOK).Send(t)
 }
 
-func TestUpdateDAGSpecConflict(t *testing.T) {
-	t.Parallel()
-	server := test.SetupServer(t)
+func dagDefinitionUpdateConflict(t *testing.T, server test.Server) {
 	spec := "steps:\n  - run: echo one\n"
 	server.Client().Post("/api/v1/dags", api.CreateNewDAGJSONRequestBody{
 		Name: "sha_conflict", Spec: &spec,

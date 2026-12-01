@@ -1021,11 +1021,13 @@ func TestWebhooks_TriggerOversizedBodyRejectedBeforeAuth(t *testing.T) {
 		ExpectStatus(http.StatusRequestEntityTooLarge).Send(t)
 }
 
-// TestWebhooks_TriggerUsesConfiguredMaxPayloadSize covers payloads above the
-// default, exactly at the configured limit, and above the configured limit.
+// A configured limit above the default lets a payload over the default
+// through every layer, up to the limit and not one byte more.
 func TestWebhooks_TriggerUsesConfiguredMaxPayloadSize(t *testing.T) {
 	t.Parallel()
-	maxPayloadSize := 2 * config.DefaultWebhookMaxPayloadSize
+	// Just over the default: building the run params of a payload costs time
+	// in proportion to its size.
+	maxPayloadSize := config.DefaultWebhookMaxPayloadSize + 1024
 	server := setupWebhookTestServer(t, func(cfg *config.Config) {
 		cfg.Webhooks.MaxPayloadSize = maxPayloadSize
 	})
@@ -1042,27 +1044,12 @@ func TestWebhooks_TriggerUsesConfiguredMaxPayloadSize(t *testing.T) {
 	webhookToken := createResult.Token
 	require.NotEmpty(t, webhookToken)
 
-	bodyAboveDefault := api.WebhookRequest{
-		Payload: &map[string]any{
-			"blob": strings.Repeat("x", config.DefaultWebhookMaxPayloadSize+1024),
-		},
-	}
-
-	server.Client().Post("/api/v1/webhooks/"+dagName, bodyAboveDefault).
-		WithBearerToken(webhookToken).
-		ExpectStatus(http.StatusOK).Send(t)
-
 	bodyAtConfiguredLimit := webhookRequestWithMarshaledSize(t, maxPayloadSize)
 	server.Client().Post("/api/v1/webhooks/"+dagName, bodyAtConfiguredLimit).
 		WithBearerToken(webhookToken).
 		ExpectStatus(http.StatusOK).Send(t)
 
-	bodyAboveConfiguredLimit := api.WebhookRequest{
-		Payload: &map[string]any{
-			"blob": strings.Repeat("x", 3*config.DefaultWebhookMaxPayloadSize),
-		},
-	}
-
+	bodyAboveConfiguredLimit := webhookRequestWithMarshaledSize(t, maxPayloadSize+1)
 	server.Client().Post("/api/v1/webhooks/"+dagName, bodyAboveConfiguredLimit).
 		WithBearerToken(webhookToken).
 		ExpectStatus(http.StatusRequestEntityTooLarge).Send(t)

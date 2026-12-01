@@ -263,10 +263,7 @@ func TestListQueueItemsFiltersBackfillRuns(t *testing.T) {
 }
 
 func TestListQueueItemsCapsScannedEntries(t *testing.T) {
-	// Not parallel: this test temporarily lowers the package-level scan cap.
-	originalCap := queueItemsScanCap
-	queueItemsScanCap = 3
-	t.Cleanup(func() { queueItemsScanCap = originalCap })
+	t.Parallel()
 
 	ctx := context.Background()
 	tmpDir := t.TempDir()
@@ -285,10 +282,11 @@ func TestListQueueItemsCapsScannedEntries(t *testing.T) {
 	}
 
 	a := &API{
-		dagRunRepository: dagRunRepository,
-		queueStore:       queueStore,
-		procRepository:   procRepository,
-		config:           &config.Config{},
+		dagRunRepository:    dagRunRepository,
+		queueStore:          queueStore,
+		procRepository:      procRepository,
+		config:              &config.Config{},
+		queueItemsScanLimit: 3,
 	}
 
 	firstResp, err := a.ListQueueItems(ctx, openapiv1.ListQueueItemsRequestObject{
@@ -484,10 +482,7 @@ func queueListLimitPtr(v int) *openapiv1.QueueListLimit {
 }
 
 func TestGetQueueCapsQueuedCountAndFlagsItAsLowerBound(t *testing.T) {
-	// Not parallel: this test temporarily lowers the package-level scan cap.
-	originalCap := queuedCountScanCap
-	queuedCountScanCap = 3
-	t.Cleanup(func() { queuedCountScanCap = originalCap })
+	t.Parallel()
 
 	ctx := context.Background()
 	tmpDir := t.TempDir()
@@ -505,6 +500,7 @@ func TestGetQueueCapsQueuedCountAndFlagsItAsLowerBound(t *testing.T) {
 		procRepository:      procRepository,
 		config:              &config.Config{},
 		leaseStaleThreshold: time.Minute,
+		queuesPageBounds:    queueScan{total: queuedCountRequestScanCap, perQueue: 3},
 	}
 
 	resp, err := a.GetQueue(ctx, openapiv1.GetQueueRequestObject{Name: "deep-q"})
@@ -518,10 +514,7 @@ func TestGetQueueCapsQueuedCountAndFlagsItAsLowerBound(t *testing.T) {
 }
 
 func TestGetQueueReportsExactQueuedCountBelowCap(t *testing.T) {
-	// Not parallel: this test temporarily lowers the package-level scan cap.
-	originalCap := queuedCountScanCap
-	queuedCountScanCap = 10
-	t.Cleanup(func() { queuedCountScanCap = originalCap })
+	t.Parallel()
 
 	ctx := context.Background()
 	tmpDir := t.TempDir()
@@ -539,6 +532,7 @@ func TestGetQueueReportsExactQueuedCountBelowCap(t *testing.T) {
 		procRepository:      procRepository,
 		config:              &config.Config{},
 		leaseStaleThreshold: time.Minute,
+		queuesPageBounds:    queueScan{total: queuedCountRequestScanCap, perQueue: 10},
 	}
 
 	resp, err := a.GetQueue(ctx, openapiv1.GetQueueRequestObject{Name: "shallow-q"})
@@ -551,10 +545,7 @@ func TestGetQueueReportsExactQueuedCountBelowCap(t *testing.T) {
 }
 
 func TestGetQueueCapsScanWhenRunningEntriesPrecedeQueuedEntries(t *testing.T) {
-	// Not parallel: this test temporarily lowers the package-level scan cap.
-	originalCap := queuedCountScanCap
-	queuedCountScanCap = 3
-	t.Cleanup(func() { queuedCountScanCap = originalCap })
+	t.Parallel()
 
 	ctx := context.Background()
 	tmpDir := t.TempDir()
@@ -578,6 +569,7 @@ func TestGetQueueCapsScanWhenRunningEntriesPrecedeQueuedEntries(t *testing.T) {
 		procRepository:      procRepository,
 		config:              &config.Config{},
 		leaseStaleThreshold: time.Minute,
+		queuesPageBounds:    queueScan{total: queuedCountRequestScanCap, perQueue: 3},
 	}
 
 	resp, err := a.GetQueue(ctx, openapiv1.GetQueueRequestObject{Name: "running-heavy-q"})
@@ -591,14 +583,9 @@ func TestGetQueueCapsScanWhenRunningEntriesPrecedeQueuedEntries(t *testing.T) {
 }
 
 func TestListQueuesBoundsTotalScanAcrossQueues(t *testing.T) {
-	// Not parallel: this test temporarily lowers the package-level scan caps.
-	originalQueueCap, originalRequestCap := queuedCountScanCap, queuedCountRequestScanCap
-	queuedCountScanCap = 100      // effectively disabled, so only the request budget bites
-	queuedCountRequestScanCap = 5 // total across all queues
-	t.Cleanup(func() {
-		queuedCountScanCap = originalQueueCap
-		queuedCountRequestScanCap = originalRequestCap
-	})
+	t.Parallel()
+	// A per-queue cap above every queue, so only the request budget bites.
+	bounds := queueScan{total: 5, perQueue: 100}
 
 	ctx := context.Background()
 	tmpDir := t.TempDir()
@@ -621,6 +608,7 @@ func TestListQueuesBoundsTotalScanAcrossQueues(t *testing.T) {
 		procRepository:      procRepository,
 		config:              &config.Config{},
 		leaseStaleThreshold: time.Minute,
+		queuesPageBounds:    bounds,
 	}
 
 	resp, err := a.ListQueues(ctx, openapiv1.ListQueuesRequestObject{})
@@ -629,7 +617,7 @@ func TestListQueuesBoundsTotalScanAcrossQueues(t *testing.T) {
 	listResp, ok := resp.(openapiv1.ListQueues200JSONResponse)
 	require.True(t, ok)
 
-	assert.LessOrEqual(t, listResp.Summary.TotalQueued, queuedCountRequestScanCap,
+	assert.LessOrEqual(t, listResp.Summary.TotalQueued, bounds.total,
 		"the whole request must not count more entries than the shared budget allows")
 	require.NotNil(t, listResp.Summary.TotalQueuedCapped)
 	assert.True(t, *listResp.Summary.TotalQueuedCapped,

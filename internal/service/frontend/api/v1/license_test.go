@@ -30,13 +30,17 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestGetLicenseStatus(t *testing.T) {
+// Without a license manager, the status reports the community edition and
+// the license actions refuse with 400. The cases share one server, as none
+// changes it.
+func TestLicenseWithoutManager(t *testing.T) {
 	t.Parallel()
 
-	t.Run("community status is available without a license manager", func(t *testing.T) {
+	server := test.SetupServer(t)
+
+	t.Run("StatusIsCommunity", func(t *testing.T) {
 		t.Parallel()
 
-		server := test.SetupServer(t)
 		resp := server.Client().Get("/api/v1/license/status").ExpectStatus(http.StatusOK).Send(t)
 
 		var status api.LicenseStatusResponse
@@ -46,6 +50,40 @@ func TestGetLicenseStatus(t *testing.T) {
 		assert.Empty(t, status.Features)
 		assert.Empty(t, status.Error)
 	})
+
+	t.Run("MonitoringUnavailable", func(t *testing.T) {
+		t.Parallel()
+
+		server.Client().Get("/api/v1/license/monitoring").ExpectStatus(http.StatusBadRequest).Send(t)
+	})
+
+	// The missing manager is refused before the key is read, so an empty or
+	// absent key gets the same answer as a valid-looking one.
+	for _, tt := range []struct {
+		name string
+		path string
+		body any
+	}{
+		{name: "ActivateWithKey", path: "/api/v1/license/activate", body: map[string]string{"key": "DAGU-TEST-0000-0000-0000"}},
+		{name: "ActivateWithEmptyKey", path: "/api/v1/license/activate", body: map[string]string{"key": ""}},
+		{name: "ActivateWithoutKeyField", path: "/api/v1/license/activate", body: map[string]string{}},
+		{name: "Deactivate", path: "/api/v1/license/deactivate"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			resp := server.Client().Post(tt.path, tt.body).ExpectStatus(http.StatusBadRequest).Send(t)
+
+			var errResp api.Error
+			resp.Unmarshal(t, &errResp)
+			assert.Equal(t, api.ErrorCodeBadRequest, errResp.Code)
+			assert.Contains(t, errResp.Message, "License management is not available")
+		})
+	}
+}
+
+func TestGetLicenseStatus(t *testing.T) {
+	t.Parallel()
 
 	t.Run("active license exposes its public status", func(t *testing.T) {
 		t.Parallel()
@@ -550,62 +588,6 @@ func TestLicenseEndpoints_RequireAdmin(t *testing.T) {
 	}
 }
 
-// TestActivateLicense_NoLicenseManager verifies that when no license manager is
-// configured (the default in tests), the endpoint returns 400 with the "License
-// management is not available" message, even when a valid-looking key is supplied.
-func TestActivateLicense_NoLicenseManager(t *testing.T) {
-	t.Parallel()
-
-	server := test.SetupServer(t)
-
-	resp := server.Client().Post("/api/v1/license/activate", map[string]string{
-		"key": "DAGU-TEST-0000-0000-0000",
-	}).ExpectStatus(http.StatusBadRequest).Send(t)
-
-	var errResp api.Error
-	resp.Unmarshal(t, &errResp)
-	assert.Equal(t, api.ErrorCodeBadRequest, errResp.Code)
-	assert.Contains(t, errResp.Message, "License management is not available")
-}
-
-// TestActivateLicense_EmptyKey verifies that when no license manager is configured,
-// an empty key still returns 400 — the nil manager guard fires before the key check.
-func TestActivateLicense_EmptyKey(t *testing.T) {
-	t.Parallel()
-
-	server := test.SetupServer(t)
-
-	resp := server.Client().Post("/api/v1/license/activate", map[string]string{
-		"key": "",
-	}).ExpectStatus(http.StatusBadRequest).Send(t)
-
-	var errResp api.Error
-	resp.Unmarshal(t, &errResp)
-	assert.Equal(t, api.ErrorCodeBadRequest, errResp.Code)
-	// The nil manager check fires first, before the key-empty check.
-	assert.NotEmpty(t, errResp.Message)
-}
-
-// TestActivateLicense_MissingKeyField verifies that sending a JSON object without
-// the "key" field (an empty object) results in 400. Because the nil manager check
-// runs first, the response message is "License management is not available" rather
-// than "License key is required".
-func TestActivateLicense_MissingKeyField(t *testing.T) {
-	t.Parallel()
-
-	server := test.SetupServer(t)
-
-	// Send an empty JSON object — the "key" field will be decoded as an empty
-	// string, reaching the handler logic rather than triggering a decode error.
-	resp := server.Client().Post("/api/v1/license/activate", map[string]string{}).
-		ExpectStatus(http.StatusBadRequest).Send(t)
-
-	var errResp api.Error
-	resp.Unmarshal(t, &errResp)
-	assert.Equal(t, api.ErrorCodeBadRequest, errResp.Code)
-	assert.NotEmpty(t, errResp.Message)
-}
-
 // TestActivateLicense_RequiresAuth_BasicMode verifies that a server configured
 // with HTTP Basic auth rejects unauthenticated requests to the license endpoint
 // before any handler logic runs.
@@ -800,22 +782,6 @@ func TestDeactivateLicense_ReleasesConsoleSlot(t *testing.T) {
 	}
 }
 
-// TestDeactivateLicense_NoLicenseManager verifies that when no license manager
-// is configured, the deactivate endpoint returns 400.
-func TestDeactivateLicense_NoLicenseManager(t *testing.T) {
-	t.Parallel()
-
-	server := test.SetupServer(t)
-
-	resp := server.Client().Post("/api/v1/license/deactivate", nil).
-		ExpectStatus(http.StatusBadRequest).Send(t)
-
-	var errResp api.Error
-	resp.Unmarshal(t, &errResp)
-	assert.Equal(t, api.ErrorCodeBadRequest, errResp.Code)
-	assert.Contains(t, errResp.Message, "License management is not available")
-}
-
 // TestDeactivateLicense_RequiresAdmin_BuiltinMode verifies that a non-admin user
 // is forbidden from calling the license deactivation endpoint.
 func TestDeactivateLicense_RequiresAdmin_BuiltinMode(t *testing.T) {
@@ -955,14 +921,6 @@ func TestLicenseMonitoring_AuditLevel(t *testing.T) {
 	var monitoring api.LicenseMonitoring
 	server.Client().Get("/api/v1/license/monitoring").ExpectStatus(http.StatusOK).Send(t).Unmarshal(t, &monitoring)
 	assert.Equal(t, api.LicenseAuditLevelChanges, monitoring.AuditLevel)
-}
-
-func TestLicenseMonitoring_Unavailable(t *testing.T) {
-	t.Parallel()
-
-	server := test.SetupServer(t)
-
-	server.Client().Get("/api/v1/license/monitoring").ExpectStatus(http.StatusBadRequest).Send(t)
 }
 
 // stubCloudReport has sent one report, whose answer paused storing runs.

@@ -2002,7 +2002,9 @@ steps:
 		return err == nil && alive
 	}, dagRunEventuallyTimeout(5*time.Second), 50*time.Millisecond)
 
-	time.Sleep(procStaleThreshold + time.Second)
+	// Past the stale threshold, only heartbeats keep the new attempt's proc
+	// entry, written before the check above, fresh.
+	time.Sleep(procStaleThreshold)
 
 	resp := server.Client().Get(fmt.Sprintf("/api/v1/dag-runs/%s/%s", dagName, startBody.DagRunId)).
 		ExpectStatus(http.StatusOK).
