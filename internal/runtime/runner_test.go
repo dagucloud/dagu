@@ -103,9 +103,9 @@ func registerStoppedStatusExecutor(t *testing.T) (string, <-chan *stoppedStatusE
 	return executorType, execCh
 }
 
-// closingExecutor runs until finish is closed and returns success. Closing
-// it signals closing and waits for release, which holds the step between the
-// return of its command and the end of its attempt.
+// closingExecutor runs until finish is closed and returns success, or until
+// its context ends. Closing it signals closing and waits for release, which
+// holds the step between the return of its command and the end of its attempt.
 type closingExecutor struct {
 	running chan struct{}
 	finish  chan struct{}
@@ -119,10 +119,14 @@ func (*closingExecutor) SetStderr(io.Writer) {}
 
 func (*closingExecutor) Kill(os.Signal) error { return nil }
 
-func (e *closingExecutor) Run(context.Context) error {
+func (e *closingExecutor) Run(ctx context.Context) error {
 	close(e.running)
-	<-e.finish
-	return nil
+	select {
+	case <-e.finish:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
 }
 
 func (e *closingExecutor) Close() error {

@@ -266,10 +266,10 @@ func (n *Node) clearExecCancel() {
 	n.execCancel = nil
 }
 
-func (n *Node) setCmdReturned(returned bool) {
+func (n *Node) markCmdReturned() {
 	n.mu.Lock()
 	defer n.mu.Unlock()
-	n.cmdReturned = returned
+	n.cmdReturned = true
 }
 
 func (n *Node) isExecuting() bool {
@@ -318,10 +318,9 @@ func (n *Node) stopOutputFlusher(ctrl *flusherControl) {
 
 // runCommand executes the command and handles errors, timeouts, and exit codes.
 func (n *Node) runCommand(ctx context.Context, cmd executor.Executor, stepTimeout time.Duration) (int, error) {
-	n.setCmdReturned(false)
 	startTime := time.Now()
 	err := cmd.Run(ctx)
-	n.setCmdReturned(true)
+	n.markCmdReturned()
 
 	if err != nil {
 		elapsed := time.Since(startTime)
@@ -890,6 +889,8 @@ func (n *Node) setupExecutor(ctx context.Context, override ExecutorOverride) (co
 
 	// A new attempt decides again.
 	n.continueOnDecision = nil
+	// Its command has not run yet, so a forced stop stops it.
+	n.cmdReturned = false
 
 	// Reset the state
 	n.ResetError()
