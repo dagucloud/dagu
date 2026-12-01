@@ -1,7 +1,7 @@
 // Copyright (C) 2026 Yota Hamada
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-import { act, render, screen, within } from '@testing-library/react';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@/test/userEvent';
 import { MemoryRouter } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -330,7 +330,7 @@ describe('NotificationChannelsPage', () => {
       })
     );
     expect(
-      screen.getByRole('listitem', { name: 'Production alerts' })
+      await screen.findByRole('listitem', { name: 'Production alerts' })
     ).toBeVisible();
   });
 
@@ -528,7 +528,7 @@ describe('NotificationChannelsPage', () => {
     await user.type(screen.getByLabelText('Channel name'), '-new');
     await user.click(screen.getByRole('button', { name: 'Save changes' }));
     expect(
-      within(screen.getByRole('dialog')).getByRole('alert')
+      await within(screen.getByRole('dialog')).findByRole('alert')
     ).toHaveTextContent('Save failed');
     expect(screen.getByLabelText('Channel name')).toHaveValue('slack-test-new');
   });
@@ -541,10 +541,10 @@ describe('NotificationChannelsPage', () => {
     renderChannelsPage({}, [slackChannel]);
     const toggle = screen.getByRole('switch', { name: 'Toggle slack-test' });
     await user.click(toggle);
-    expect(toggle).not.toBeChecked();
+    await waitFor(() => expect(toggle).not.toBeChecked());
     await user.click(toggle);
+    expect(await screen.findByRole('alert')).toHaveTextContent('Toggle failed');
     expect(toggle).not.toBeChecked();
-    expect(screen.getByRole('alert')).toHaveTextContent('Toggle failed');
   });
 
   it('tests a disabled channel and shows delivery feedback', async () => {
@@ -558,7 +558,7 @@ describe('NotificationChannelsPage', () => {
     });
     renderChannelsPage({}, [{ ...slackChannel, enabled: false }]);
     await user.click(screen.getByRole('button', { name: 'Test' }));
-    expect(screen.getByText('Test delivered')).toBeVisible();
+    expect(await screen.findByText('Test delivered')).toBeVisible();
     expect(mocks.client.POST).toHaveBeenCalledWith(
       '/notification-channels/{channelId}/test',
       {
@@ -569,7 +569,7 @@ describe('NotificationChannelsPage', () => {
       }
     );
     await user.click(screen.getByRole('button', { name: 'Test' }));
-    expect(screen.getByRole('alert')).toHaveTextContent(
+    expect(await screen.findByRole('alert')).toHaveTextContent(
       'Destination unavailable'
     );
   });
@@ -596,7 +596,7 @@ describe('NotificationChannelsPage', () => {
         },
       }
     );
-    expect(screen.getByText('No channels configured.')).toBeVisible();
+    expect(await screen.findByText('No channels configured.')).toBeVisible();
   });
 
   it('cancels email delivery edits and saves only the configured sender', async () => {
@@ -629,7 +629,7 @@ describe('NotificationChannelsPage', () => {
         },
       })
     );
-    expect(screen.getByText('Email delivery saved')).toBeVisible();
+    expect(await screen.findByText('Email delivery saved')).toBeVisible();
   });
 
   it('blocks channel controls when delivery is unavailable', () => {
@@ -995,7 +995,7 @@ describe('NotificationRulesPage', () => {
     renderRulesPage();
     await user.click(screen.getByRole('checkbox', { name: 'Failed' }));
     await user.click(screen.getByRole('button', { name: 'Save changes' }));
-    expect(screen.getByText('Save failed')).toBeVisible();
+    expect(await screen.findByText('Save failed')).toBeVisible();
     expect(screen.getByText('Unsaved changes')).toBeVisible();
     expect(screen.getByRole('checkbox', { name: 'Failed' })).toBeChecked();
     expect(screen.getByRole('button', { name: 'Save changes' })).toBeEnabled();
@@ -1009,7 +1009,7 @@ describe('NotificationRulesPage', () => {
     renderRulesPage();
     await user.click(screen.getByRole('checkbox', { name: 'Failed' }));
     await user.click(screen.getByRole('button', { name: 'Test channel' }));
-    expect(screen.getByText('Test delivered')).toBeVisible();
+    expect(await screen.findByText('Test delivered')).toBeVisible();
     expect(mocks.client.POST).toHaveBeenCalledWith(
       '/notification-channels/{channelId}/test',
       {
@@ -1032,7 +1032,7 @@ describe('NotificationRulesPage', () => {
     });
     renderRulesPage();
     await user.click(screen.getByRole('button', { name: 'Test channel' }));
-    expect(screen.getByRole('alert')).toHaveTextContent(
+    expect(await screen.findByRole('alert')).toHaveTextContent(
       'Destination unavailable'
     );
   });
@@ -1066,7 +1066,7 @@ describe('NotificationRulesPage', () => {
         }),
       })
     );
-    expect(screen.getByText('All changes saved')).toBeVisible();
+    expect(await screen.findByText('All changes saved')).toBeVisible();
     await user.click(screen.getByRole('button', { name: 'Use Global rules' }));
     expect(
       screen.getByRole('checkbox', { name: 'Succeeded' })
