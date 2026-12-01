@@ -518,9 +518,6 @@ async function openOAuth2Wizard(user: ReturnType<typeof userEvent.setup>) {
     await screen.findByRole('button', { name: 'New connection' })
   );
   const dialog = await screen.findByRole('dialog');
-  expect(
-    within(dialog).getByRole('button', { name: /MCP server/ })
-  ).toBeDisabled();
   await user.click(
     within(dialog).getByRole('button', { name: /Custom OAuth2/ })
   );
@@ -788,5 +785,249 @@ describe('OAuth2 wizard', () => {
       scopes: ['read'],
       boundHosts: ['api.example.com'],
     });
+  });
+});
+
+const MCP_URL = 'https://mcp.example.com/mcp';
+
+function mcpApp(overrides: Partial<OAuthApp> = {}): OAuthApp {
+  return app({
+    id: 'tracker-client',
+    name: 'Tracker',
+    provider: ConnectionProviderName.mcp,
+    clientId: 'tracker',
+    agent: false,
+    endpoints: {
+      authorizeUrl: 'https://auth.example.com/authorize',
+      tokenUrl: 'https://auth.example.com/token',
+    },
+    ...overrides,
+  });
+}
+
+/** The page of the connection the MCP wizard creates. */
+function createdMCPRoute() {
+  mocks.routes['GET /connections/{name}'] = () => ({
+    name: 'linear',
+    workspace: 'ops',
+    provider: ConnectionProviderName.mcp,
+    app: 'cimd-1',
+    grant: ConnectionGrant.authorization_code,
+    services: [],
+    scopes: [],
+    boundHosts: [],
+    resource: MCP_URL,
+    allowTokenExport: false,
+    status: ConnectionStatus.pending,
+    grantedScopes: [],
+    refreshTokenConfigured: false,
+    createdAt: '2026-11-01T00:00:00Z',
+    updatedAt: '2026-11-01T00:00:00Z',
+  });
+  mocks.routes['GET /oauth-apps/{appId}'] = () =>
+    mcpApp({ id: 'cimd-1', kind: OAuthAppKind.cimd });
+}
+
+async function openMCPWizard(user: ReturnType<typeof userEvent.setup>) {
+  renderPage();
+  await user.click(
+    await screen.findByRole('button', { name: 'New connection' })
+  );
+  const dialog = await screen.findByRole('dialog');
+  await user.click(
+    within(dialog).getByRole('button', { name: /Any MCP server/ })
+  );
+  expect(
+    within(dialog).getByRole('heading', { name: 'Connect an MCP server' })
+  ).toBeVisible();
+  return dialog;
+}
+
+/** Fills the name and URL, and opens the advanced settings. */
+async function advanced(
+  user: ReturnType<typeof userEvent.setup>,
+  dialog: HTMLElement
+) {
+  await fill(user, within(dialog).getByLabelText('Name'), 'linear');
+  await fill(user, within(dialog).getByLabelText('MCP server URL'), MCP_URL);
+  await user.click(
+    within(dialog).getByRole('button', { name: 'Advanced settings' })
+  );
+}
+
+describe('MCP wizard', () => {
+  // The URL must be HTTPS, as the server requires, even to a loopback
+  // address. Without advanced settings, the server picks the client and
+  // the scopes, and the connect dialog opens on the new connection.
+  it('creates a connection from an HTTPS URL', async () => {
+    const user = userEvent.setup();
+    routes([]);
+    mocks.routes['POST /connections'] = () => ({});
+    createdMCPRoute();
+
+    const dialog = await openMCPWizard(user);
+    await fill(user, within(dialog).getByLabelText('Name'), 'linear');
+    const url = within(dialog).getByLabelText('MCP server URL');
+    const create = within(dialog).getByRole('button', {
+      name: 'Create and sign in',
+    });
+    for (const insecure of [
+      'http://mcp.example.com/mcp',
+      'http://127.0.0.1:8080/mcp',
+    ]) {
+      await fill(user, url, insecure);
+      expect(within(dialog).getByText(/Use HTTPS/)).toBeVisible();
+      expect(create).toBeDisabled();
+      await user.clear(url);
+    }
+    await fill(user, url, `${MCP_URL}#tools`);
+    expect(within(dialog).getByText(/has a fragment/)).toBeVisible();
+    await user.clear(url);
+    await fill(user, url, MCP_URL);
+    await user.click(create);
+
+    expect(
+      await screen.findByRole('dialog', { name: 'Connect linear' })
+    ).toBeVisible();
+    expect(mocks.bodies['POST /connections']).toEqual({
+      name: 'linear',
+      resource: MCP_URL,
+      services: [],
+    });
+  });
+
+  it('sends the chosen client kind and scopes', async () => {
+    const user = userEvent.setup();
+    routes([]);
+    mocks.routes['POST /connections'] = () => ({});
+    createdMCPRoute();
+
+    const dialog = await openMCPWizard(user);
+    await advanced(user, dialog);
+    expect(
+      within(dialog).getByRole('radio', { name: /Automatic/ })
+    ).toBeChecked();
+    await user.click(
+      within(dialog).getByRole('radio', {
+        name: /Dynamic client registration/,
+      })
+    );
+    await fill(user, within(dialog).getByLabelText('Scopes'), 'read write');
+    await user.click(
+      within(dialog).getByRole('button', { name: 'Create and sign in' })
+    );
+
+    expect(
+      await screen.findByRole('dialog', { name: 'Connect linear' })
+    ).toBeVisible();
+    expect(mocks.bodies['POST /connections']).toEqual({
+      name: 'linear',
+      resource: MCP_URL,
+      services: [],
+      scopes: ['read', 'write'],
+      client: 'dcr',
+    });
+  });
+
+  // Naming an app skips discovery, so the request carries the app and no
+  // client kind. Only an mcp app that a user registered is offered.
+  it('names an mcp app an admin added', async () => {
+    const user = userEvent.setup();
+    routes([
+      mcpApp(),
+      mcpApp({ id: 'cimd-1', name: 'MCP auth', kind: OAuthAppKind.cimd }),
+      oauth2App(),
+    ]);
+    mocks.routes['POST /connections'] = () => ({});
+    createdMCPRoute();
+
+    const dialog = await openMCPWizard(user);
+    await advanced(user, dialog);
+    await user.click(
+      within(dialog).getByRole('radio', { name: /An MCP app an admin added/ })
+    );
+    const create = within(dialog).getByRole('button', {
+      name: 'Create and sign in',
+    });
+    expect(create).toBeDisabled();
+    await user.click(
+      await within(dialog).findByRole('radio', { name: /Tracker/ })
+    );
+    expect(
+      within(dialog).queryByRole('radio', { name: /MCP auth/ })
+    ).toBeNull();
+    expect(within(dialog).queryByRole('radio', { name: /Example/ })).toBeNull();
+    await user.click(create);
+
+    expect(
+      await screen.findByRole('dialog', { name: 'Connect linear' })
+    ).toBeVisible();
+    expect(mocks.bodies['POST /connections']).toEqual({
+      name: 'linear',
+      resource: MCP_URL,
+      services: [],
+      app: 'tracker-client',
+    });
+  });
+
+  // An authorization server that takes no CIMD client fails the create
+  // with the server's reason, which a DCR client may get past.
+  it('offers DCR when a chosen CIMD client is refused', async () => {
+    const user = userEvent.setup();
+    routes([]);
+    const refusal =
+      'authorization server https://auth.example.com takes no Client ID Metadata Document.';
+    mocks.routes['POST /connections'] = ({ body }) =>
+      (body as { client?: string }).client === 'cimd'
+        ? new ApiFailure(400, { code: 'bad_request', message: refusal })
+        : {};
+    createdMCPRoute();
+
+    const dialog = await openMCPWizard(user);
+    await advanced(user, dialog);
+    await user.click(
+      within(dialog).getByRole('radio', {
+        name: /Client ID Metadata Document/,
+      })
+    );
+    await user.click(
+      within(dialog).getByRole('button', { name: 'Create and sign in' })
+    );
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent(refusal);
+    await user.click(
+      within(dialog).getByRole('button', { name: 'Try again with DCR' })
+    );
+
+    expect(
+      await screen.findByRole('dialog', { name: 'Connect linear' })
+    ).toBeVisible();
+    expect(mocks.bodies['POST /connections']).toMatchObject({
+      client: 'dcr',
+    });
+  });
+
+  it('drops the MCP draft when a tile is picked', async () => {
+    const user = userEvent.setup();
+    routes([]);
+
+    const dialog = await openMCPWizard(user);
+    await advanced(user, dialog);
+    await user.click(
+      within(dialog).getByRole('radio', {
+        name: /Dynamic client registration/,
+      })
+    );
+    await user.click(within(dialog).getByRole('button', { name: 'Back' }));
+    await user.click(
+      within(dialog).getByRole('button', { name: /Any MCP server/ })
+    );
+
+    expect(within(dialog).getByLabelText('MCP server URL')).toHaveValue('');
+    await user.click(
+      within(dialog).getByRole('button', { name: 'Advanced settings' })
+    );
+    expect(
+      within(dialog).getByRole('radio', { name: /Automatic/ })
+    ).toBeChecked();
   });
 });

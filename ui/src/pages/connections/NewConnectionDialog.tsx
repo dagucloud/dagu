@@ -4,6 +4,7 @@
 import {
   ConnectionAccess,
   ConnectionProviderName,
+  CreateConnectionRequestClient,
   CreateConnectionRequestGrant,
   CreateOAuthAppRequestProvider,
   OAuthAppKind,
@@ -42,6 +43,13 @@ import React, { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { ScopeList } from './ConnectDialog';
 import {
+  EMPTY_MCP_DRAFT,
+  MCPConnectionStep,
+  type MCPDraft,
+  mcpDraftReady,
+  mcpRequest,
+} from './MCPSteps';
+import {
   EMPTY_OAUTH2_DRAFT,
   OAuth2AppStep,
   OAuth2ConnectionStep,
@@ -49,6 +57,7 @@ import {
   defaultGrant,
   oauth2DraftReady,
 } from './OAuth2Steps';
+import { MCPClientChoice } from './mcp';
 import { fitsOAuth2, splitList, splitScopes } from './oauth2';
 import {
   type ConnectionPageState,
@@ -67,6 +76,7 @@ type Preset = components['schemas']['ConnectionPreset'];
 type Provider = components['schemas']['ConnectionProvider'];
 type ProviderList = components['schemas']['ConnectionProviderListResponse'];
 type OAuthApp = components['schemas']['OAuthApp'];
+type CreateConnectionRequest = components['schemas']['CreateConnectionRequest'];
 
 type Step =
   | 'gallery'
@@ -74,7 +84,8 @@ type Step =
   | 'agents'
   | 'app'
   | 'oauth2-app'
-  | 'oauth2-connection';
+  | 'oauth2-connection'
+  | 'mcp';
 
 // The rule of Spec 107, Names.
 const NAME_PATTERN = /^[a-z0-9][a-z0-9-]{0,62}$/;
@@ -94,12 +105,11 @@ const SERVICE_LABELS: Record<string, string> = {
   search: 'Search',
 };
 
-// Each enabled tile opens its wizard at start; C20 and C34 enable the
-// others.
+// Each enabled tile opens its wizard at start; C20 enables the other.
 const GALLERY: { provider: ConnectionProviderName; start?: Step }[] = [
   { provider: ConnectionProviderName.google, start: 'services' },
   { provider: ConnectionProviderName.microsoft },
-  { provider: ConnectionProviderName.mcp },
+  { provider: ConnectionProviderName.mcp, start: 'mcp' },
   { provider: ConnectionProviderName.oauth2, start: 'oauth2-app' },
 ];
 
@@ -171,10 +181,12 @@ function clientFileType(text: string): OAuthClientType | null {
 
 /**
  * Adds a connection to a workspace: the provider gallery, then the Google
- * wizard's Services, Agents, and OAuth app steps, or the OAuth2 wizard's
- * OAuth app and connection steps. Creating the connection opens its page,
- * where the Consent and Done steps run in the connect dialog. A client
- * credentials connection fetches its token as it is created instead.
+ * wizard's Services, Agents, and OAuth app steps, the OAuth2 wizard's
+ * OAuth app and connection steps, or the MCP wizard's one step, whose
+ * client the server discovers as it creates the connection. Creating the
+ * connection opens its page, where the Consent and Done steps run in the
+ * connect dialog. A client credentials connection fetches its token as it
+ * is created instead.
  */
 export function NewConnectionDialog({
   workspace,
@@ -197,21 +209,33 @@ export function NewConnectionDialog({
   const [agent, setAgent] = useState<boolean | null>(null);
   const [appId, setAppId] = useState<string | null>(null);
   const [oauth2, setOAuth2] = useState<OAuth2Draft>(EMPTY_OAUTH2_DRAFT);
+  const [mcp, setMCP] = useState<MCPDraft>(EMPTY_MCP_DRAFT);
   const [creating, setCreating] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // Set when the server refused a CIMD client the user chose, which a DCR
+  // client may get past.
+  const [dcrOffered, setDCROffered] = useState(false);
   const {
     data: providers,
     error: providersError,
     mutate: reloadProviders,
   } = useQuery('/connection-providers', whenEnabled(open, QUERY));
   const oauth2Wizard = step === 'oauth2-app' || step === 'oauth2-connection';
-  // Fetched once per opening of the OAuth2 wizard, and again only after an
-  // admin registers an app.
+  const mcpWizard = step === 'mcp';
+  // Fetched once per opening of the OAuth2 wizard, or once the MCP wizard
+  // asks for an app, and again only after an admin registers an app.
   const {
     data: appList,
     error: appsError,
     mutate: reloadApps,
-  } = useQuery('/oauth-apps', whenEnabled(open && oauth2Wizard, QUERY));
+  } = useQuery(
+    '/oauth-apps',
+    whenEnabled(
+      open &&
+        (oauth2Wizard || (mcpWizard && mcp.client === MCPClientChoice.app)),
+      QUERY
+    )
+  );
   const isAdmin = useIsAdmin();
   // Only an app the OAuth app step offers can carry the wizard on.
   const oauth2App =
@@ -237,6 +261,7 @@ export function NewConnectionDialog({
 
   function go(to: Step) {
     setError(null);
+    setDCROffered(false);
     setStep(to);
   }
 
@@ -247,7 +272,9 @@ export function NewConnectionDialog({
     setAgent(null);
     setAppId(null);
     setOAuth2(EMPTY_OAUTH2_DRAFT);
+    setMCP(EMPTY_MCP_DRAFT);
     setError(null);
+    setDCROffered(false);
     onClose();
   }
 
@@ -257,32 +284,48 @@ export function NewConnectionDialog({
     reset();
   }
 
-  async function create() {
-    if (!appId) return;
+  /** The wizard's create request, with draft as the MCP wizard's. */
+  function request(draft: MCPDraft): CreateConnectionRequest | null {
+    if (mcpWizard) return mcpRequest(name, draft);
+    if (!appId) return null;
+    return oauth2Wizard
+      ? {
+          name,
+          app: appId,
+          grant: oauth2.grant,
+          services: [],
+          scopes: splitScopes(oauth2.scopes),
+          boundHosts: splitList(oauth2.hosts),
+        }
+      : {
+          name,
+          app: appId,
+          services: presets.map((preset) => ({
+            name: preset.name,
+            access: chosen[preset.name]!,
+          })),
+        };
+  }
+
+  async function create(draft: MCPDraft = mcp) {
+    const body = request(draft);
+    if (!body) return;
     setCreating(true);
     setError(null);
+    setDCROffered(false);
     try {
-      const { error: apiError } = await client.POST('/connections', {
+      const { error: apiError, response } = await client.POST('/connections', {
         params: { query: { workspace, remoteNode: LOCAL_NODE } },
-        body: oauth2Wizard
-          ? {
-              name,
-              app: appId,
-              grant: oauth2.grant,
-              services: [],
-              scopes: splitScopes(oauth2.scopes),
-              boundHosts: splitList(oauth2.hosts),
-            }
-          : {
-              name,
-              app: appId,
-              services: presets.map((preset) => ({
-                name: preset.name,
-                access: chosen[preset.name]!,
-              })),
-            },
+        body,
       });
       if (apiError) {
+        // A CIMD client that the authorization server does not take, or
+        // that this server has no public HTTPS URL for, fails with 400;
+        // failed discovery answers 502.
+        setDCROffered(
+          body.client === CreateConnectionRequestClient.cimd &&
+            response.status === 400
+        );
         throw new Error(
           apiError.message || ts('Could not create the connection.')
         );
@@ -318,6 +361,9 @@ export function NewConnectionDialog({
         !!providers &&
         oauth2DraftReady(oauth2, oauth2App, providers),
     },
+    mcp: {
+      ready: nameValid && !taken && mcpDraftReady(mcp, appList?.apps),
+    },
   };
   const back: Partial<Record<Step, Step>> = {
     services: 'gallery',
@@ -325,8 +371,10 @@ export function NewConnectionDialog({
     app: 'agents',
     'oauth2-app': 'gallery',
     'oauth2-connection': 'oauth2-app',
+    mcp: 'gallery',
   };
-  const createStep = step === 'app' || step === 'oauth2-connection';
+  const createStep =
+    step === 'app' || step === 'oauth2-connection' || mcpWizard;
 
   return (
     <Dialog open={open} onOpenChange={(isOpen) => !isOpen && close()}>
@@ -337,7 +385,9 @@ export function NewConnectionDialog({
               ? ts('New connection')
               : oauth2Wizard
                 ? ts('Connect an OAuth2 server')
-                : ts('Connect Google Workspace')}
+                : mcpWizard
+                  ? ts('Connect an MCP server')
+                  : ts('Connect Google Workspace')}
           </DialogTitle>
           <DialogDescription>
             {ts('The connection belongs to workspace {workspace}.', {
@@ -351,9 +401,22 @@ export function NewConnectionDialog({
           {error && (
             <div
               role="alert"
-              className="rounded-md bg-destructive/10 p-2 text-destructive"
+              className="space-y-2 whitespace-normal break-words rounded-md bg-destructive/10 p-2 text-destructive"
             >
-              {error}
+              <p>{error}</p>
+              {dcrOffered && (
+                <Button
+                  size="sm"
+                  disabled={creating}
+                  onClick={() => {
+                    const draft = { ...mcp, client: MCPClientChoice.dcr };
+                    setMCP(draft);
+                    void create(draft);
+                  }}
+                >
+                  {ts('Try again with DCR')}
+                </Button>
+              )}
             </div>
           )}
           {!providers && providersError ? (
@@ -374,6 +437,7 @@ export function NewConnectionDialog({
                 // picked in one never carries into the other.
                 setAppId(null);
                 setOAuth2(EMPTY_OAUTH2_DRAFT);
+                setMCP(EMPTY_MCP_DRAFT);
                 go(start);
               }}
             />
@@ -434,6 +498,20 @@ export function NewConnectionDialog({
               onDraft={setOAuth2}
             />
           )}
+          {mcpWizard && (
+            <MCPConnectionStep
+              workspace={workspace}
+              name={name}
+              nameValid={nameValid}
+              taken={taken}
+              onName={setName}
+              draft={mcp}
+              onDraft={setMCP}
+              apps={appList?.apps}
+              appsError={appsError}
+              onRetryApps={() => void reloadApps()}
+            />
+          )}
         </div>
 
         <DialogFooter>
@@ -488,6 +566,9 @@ function Gallery({
     [ConnectionProviderName.oauth2]: ts(
       'Any OAuth 2.0 server, by its endpoints, scopes, and hosts.'
     ),
+    [ConnectionProviderName.mcp]: ts(
+      'Any remote MCP server that follows the MCP authorization spec, by its URL.'
+    ),
   };
   return (
     <div className="grid gap-2 sm:grid-cols-2">
@@ -502,7 +583,9 @@ function Gallery({
           <span className="block font-medium">
             {provider === ConnectionProviderName.oauth2
               ? ts('Custom OAuth2')
-              : PROVIDER_LABELS[provider]}
+              : provider === ConnectionProviderName.mcp
+                ? ts('Any MCP server')
+                : PROVIDER_LABELS[provider]}
           </span>
           <span className="block text-xs text-muted-foreground">
             {start ? descriptions[provider] : ts('Not available yet.')}

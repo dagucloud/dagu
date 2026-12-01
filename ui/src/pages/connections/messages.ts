@@ -258,6 +258,47 @@ export const connectionMessages = defineMessages({
       'An app needs an authorization URL this server can sign in through, or a client secret for client credentials.',
     'A comma does not separate scopes: {scopes}. Separate scopes with spaces.':
       'A comma does not separate scopes: {scopes}. Separate scopes with spaces.',
+    'Any MCP server': 'Any MCP server',
+    'Any remote MCP server that follows the MCP authorization spec, by its URL.':
+      'Any remote MCP server that follows the MCP authorization spec, by its URL.',
+    'Connect an MCP server': 'Connect an MCP server',
+    'Try again with DCR': 'Try again with DCR',
+    'Enter a full URL, such as https://mcp.example.com/mcp.':
+      'Enter a full URL, such as https://mcp.example.com/mcp.',
+    'The URL holds a credential in its query. Remove it.':
+      'The URL holds a credential in its query. Remove it.',
+    'Use HTTPS. Dagu sends the connection’s token only over HTTPS.':
+      'Use HTTPS. Dagu sends the connection’s token only over HTTPS.',
+    Automatic: 'Automatic',
+    'CIMD when the authorization server takes it and this server has a public HTTPS URL, else DCR.':
+      'CIMD when the authorization server takes it and this server has a public HTTPS URL, else DCR.',
+    'Client ID Metadata Document (CIMD)': 'Client ID Metadata Document (CIMD)',
+    'The authorization server fetches this server’s client metadata from its public URL, which must be reachable from the internet.':
+      'The authorization server fetches this server’s client metadata from its public URL, which must be reachable from the internet.',
+    'Dynamic client registration (DCR)': 'Dynamic client registration (DCR)',
+    'Dagu registers a client for this connection alone, and deletes it with the connection.':
+      'Dagu registers a client for this connection alone, and deletes it with the connection.',
+    'An MCP app an admin added': 'An MCP app an admin added',
+    'For an authorization server that takes neither. Dagu skips discovery and signs in through the app.':
+      'For an authorization server that takes neither. Dagu skips discovery and signs in through the app.',
+    'MCP server URL': 'MCP server URL',
+    'Dagu reads the server’s authorization metadata when the connection is created, and sends its token only to this URL.':
+      'Dagu reads the server’s authorization metadata when the connection is created, and sends its token only to this URL.',
+    'Advanced settings': 'Advanced settings',
+    'OAuth client': 'OAuth client',
+    'No admin has added an MCP app yet.': 'No admin has added an MCP app yet.',
+    'Separate scopes with spaces. The app skips discovery, so give the scopes the server needs.':
+      'Separate scopes with spaces. The app skips discovery, so give the scopes the server needs.',
+    'Optional. Separate scopes with spaces. Leave it empty to ask for the scopes the server names.':
+      'Optional. Separate scopes with spaces. Leave it empty to ask for the scopes the server names.',
+    'Could not add the connection again.':
+      'Could not add the connection again.',
+    'The authorization server refused this server’s Client ID Metadata Document. Add {name} again with a client that Dagu registers for it alone (DCR).':
+      'The authorization server refused this server’s Client ID Metadata Document. Add {name} again with a client that Dagu registers for it alone (DCR).',
+    '{name} was removed, but adding it again failed: {reason}':
+      '{name} was removed, but adding it again failed: {reason}',
+    'Add again with DCR': 'Add again with DCR',
+    'MCP server': 'MCP server',
   },
   'zh-CN': {
     'Accounts that DAGs in this workspace use by name. Dagu keeps and refreshes their tokens.':
@@ -503,6 +544,46 @@ export const connectionMessages = defineMessages({
       '应用需要此服务器可用于登录的授权 URL，或用于客户端凭据的客户端密钥。',
     'A comma does not separate scopes: {scopes}. Separate scopes with spaces.':
       '逗号不能分隔权限范围：{scopes}。请用空格分隔权限范围。',
+    'Any MCP server': '任意 MCP 服务器',
+    'Any remote MCP server that follows the MCP authorization spec, by its URL.':
+      '任意遵循 MCP 授权规范的远程 MCP 服务器，按其 URL 配置。',
+    'Connect an MCP server': '连接 MCP 服务器',
+    'Try again with DCR': '改用 DCR 重试',
+    'Enter a full URL, such as https://mcp.example.com/mcp.':
+      '请输入完整的 URL，例如 https://mcp.example.com/mcp。',
+    'The URL holds a credential in its query. Remove it.':
+      '该 URL 的查询参数中包含凭据。请将其删除。',
+    'Use HTTPS. Dagu sends the connection’s token only over HTTPS.':
+      '请使用 HTTPS。Dagu 只通过 HTTPS 发送连接的令牌。',
+    Automatic: '自动',
+    'CIMD when the authorization server takes it and this server has a public HTTPS URL, else DCR.':
+      '授权服务器接受 CIMD 且此服务器有公开的 HTTPS URL 时使用 CIMD，否则使用 DCR。',
+    'Client ID Metadata Document (CIMD)': '客户端 ID 元数据文档（CIMD）',
+    'The authorization server fetches this server’s client metadata from its public URL, which must be reachable from the internet.':
+      '授权服务器从此服务器的公开 URL 获取客户端元数据，因此该 URL 必须能从互联网访问。',
+    'Dynamic client registration (DCR)': '动态客户端注册（DCR）',
+    'Dagu registers a client for this connection alone, and deletes it with the connection.':
+      'Dagu 为此连接单独注册一个客户端，并在删除连接时一并删除。',
+    'An MCP app an admin added': '管理员添加的 MCP 应用',
+    'For an authorization server that takes neither. Dagu skips discovery and signs in through the app.':
+      '适用于两者都不接受的授权服务器。Dagu 跳过发现，通过该应用登录。',
+    'MCP server URL': 'MCP 服务器 URL',
+    'Dagu reads the server’s authorization metadata when the connection is created, and sends its token only to this URL.':
+      'Dagu 在创建连接时读取服务器的授权元数据，并且只将其令牌发送到此 URL。',
+    'Advanced settings': '高级设置',
+    'OAuth client': 'OAuth 客户端',
+    'No admin has added an MCP app yet.': '还没有管理员添加 MCP 应用。',
+    'Separate scopes with spaces. The app skips discovery, so give the scopes the server needs.':
+      '请用空格分隔权限范围。该应用会跳过发现，因此请填写服务器所需的权限范围。',
+    'Optional. Separate scopes with spaces. Leave it empty to ask for the scopes the server names.':
+      '可选。请用空格分隔权限范围。留空则请求服务器指定的权限范围。',
+    'Could not add the connection again.': '无法重新添加连接。',
+    'The authorization server refused this server’s Client ID Metadata Document. Add {name} again with a client that Dagu registers for it alone (DCR).':
+      '授权服务器拒绝了此服务器的客户端 ID 元数据文档。请使用 Dagu 为其单独注册的客户端（DCR）重新添加 {name}。',
+    '{name} was removed, but adding it again failed: {reason}':
+      '{name} 已删除，但重新添加失败：{reason}',
+    'Add again with DCR': '使用 DCR 重新添加',
+    'MCP server': 'MCP 服务器',
   },
   ja: {
     'Accounts that DAGs in this workspace use by name. Dagu keeps and refreshes their tokens.':
@@ -760,6 +841,48 @@ export const connectionMessages = defineMessages({
       'アプリには、このサーバーがサインインに使える認可 URL か、クライアント資格情報用のクライアント シークレットが必要です。',
     'A comma does not separate scopes: {scopes}. Separate scopes with spaces.':
       'カンマではスコープを区切れません: {scopes}。スコープはスペースで区切ってください。',
+    'Any MCP server': '任意の MCP サーバー',
+    'Any remote MCP server that follows the MCP authorization spec, by its URL.':
+      'MCP 認可仕様に従う任意のリモート MCP サーバー。URL で指定します。',
+    'Connect an MCP server': 'MCP サーバーに接続',
+    'Try again with DCR': 'DCR で再試行',
+    'Enter a full URL, such as https://mcp.example.com/mcp.':
+      'https://mcp.example.com/mcp のような完全な URL を入力してください。',
+    'The URL holds a credential in its query. Remove it.':
+      'URL のクエリに認証情報が含まれています。削除してください。',
+    'Use HTTPS. Dagu sends the connection’s token only over HTTPS.':
+      'HTTPS を使ってください。Dagu は接続のトークンを HTTPS でのみ送信します。',
+    Automatic: '自動',
+    'CIMD when the authorization server takes it and this server has a public HTTPS URL, else DCR.':
+      '認可サーバーが CIMD を受け付け、このサーバーに公開 HTTPS URL があれば CIMD、それ以外は DCR を使います。',
+    'Client ID Metadata Document (CIMD)':
+      'クライアント ID メタデータ ドキュメント (CIMD)',
+    'The authorization server fetches this server’s client metadata from its public URL, which must be reachable from the internet.':
+      '認可サーバーはこのサーバーの公開 URL からクライアント メタデータを取得するため、その URL にインターネットから到達できる必要があります。',
+    'Dynamic client registration (DCR)': '動的クライアント登録 (DCR)',
+    'Dagu registers a client for this connection alone, and deletes it with the connection.':
+      'Dagu はこの接続専用のクライアントを登録し、接続とともに削除します。',
+    'An MCP app an admin added': '管理者が追加した MCP アプリ',
+    'For an authorization server that takes neither. Dagu skips discovery and signs in through the app.':
+      'どちらも受け付けない認可サーバー向けです。Dagu は検出を行わず、アプリを通じてサインインします。',
+    'MCP server URL': 'MCP サーバー URL',
+    'Dagu reads the server’s authorization metadata when the connection is created, and sends its token only to this URL.':
+      'Dagu は接続の作成時にサーバーの認可メタデータを読み取り、トークンをこの URL にのみ送信します。',
+    'Advanced settings': '詳細設定',
+    'OAuth client': 'OAuth クライアント',
+    'No admin has added an MCP app yet.':
+      '管理者が追加した MCP アプリはまだありません。',
+    'Separate scopes with spaces. The app skips discovery, so give the scopes the server needs.':
+      'スコープはスペースで区切ってください。アプリは検出を行わないため、サーバーが必要とするスコープを指定してください。',
+    'Optional. Separate scopes with spaces. Leave it empty to ask for the scopes the server names.':
+      '任意。スコープはスペースで区切ってください。空欄の場合、サーバーが示すスコープを要求します。',
+    'Could not add the connection again.': '接続を再追加できませんでした。',
+    'The authorization server refused this server’s Client ID Metadata Document. Add {name} again with a client that Dagu registers for it alone (DCR).':
+      '認可サーバーがこのサーバーのクライアント ID メタデータ ドキュメントを拒否しました。Dagu が専用に登録するクライアント (DCR) で {name} を再追加してください。',
+    '{name} was removed, but adding it again failed: {reason}':
+      '{name} は削除されましたが、再追加に失敗しました: {reason}',
+    'Add again with DCR': 'DCR で再追加',
+    'MCP server': 'MCP サーバー',
   },
   de: {
     'Accounts that DAGs in this workspace use by name. Dagu keeps and refreshes their tokens.':
@@ -1021,6 +1144,49 @@ export const connectionMessages = defineMessages({
       'Eine App braucht eine Autorisierungs-URL, über die dieser Server anmelden kann, oder ein Client-Secret für Client-Anmeldedaten.',
     'A comma does not separate scopes: {scopes}. Separate scopes with spaces.':
       'Ein Komma trennt keine Scopes: {scopes}. Trennen Sie Scopes durch Leerzeichen.',
+    'Any MCP server': 'Beliebiger MCP-Server',
+    'Any remote MCP server that follows the MCP authorization spec, by its URL.':
+      'Jeder entfernte MCP-Server, der der MCP-Autorisierungsspezifikation folgt, über seine URL.',
+    'Connect an MCP server': 'MCP-Server verbinden',
+    'Try again with DCR': 'Mit DCR erneut versuchen',
+    'Enter a full URL, such as https://mcp.example.com/mcp.':
+      'Geben Sie eine vollständige URL ein, etwa https://mcp.example.com/mcp.',
+    'The URL holds a credential in its query. Remove it.':
+      'Die Abfrage der URL enthält Zugangsdaten. Entfernen Sie sie.',
+    'Use HTTPS. Dagu sends the connection’s token only over HTTPS.':
+      'Verwenden Sie HTTPS. Dagu sendet das Token der Verbindung nur über HTTPS.',
+    Automatic: 'Automatisch',
+    'CIMD when the authorization server takes it and this server has a public HTTPS URL, else DCR.':
+      'CIMD, wenn der Autorisierungsserver es akzeptiert und dieser Server eine öffentliche HTTPS-URL hat, sonst DCR.',
+    'Client ID Metadata Document (CIMD)': 'Client-ID-Metadatendokument (CIMD)',
+    'The authorization server fetches this server’s client metadata from its public URL, which must be reachable from the internet.':
+      'Der Autorisierungsserver ruft die Client-Metadaten dieses Servers von dessen öffentlicher URL ab, die aus dem Internet erreichbar sein muss.',
+    'Dynamic client registration (DCR)':
+      'Dynamische Client-Registrierung (DCR)',
+    'Dagu registers a client for this connection alone, and deletes it with the connection.':
+      'Dagu registriert einen Client nur für diese Verbindung und löscht ihn mit der Verbindung.',
+    'An MCP app an admin added': 'Eine MCP-App, die ein Admin hinzugefügt hat',
+    'For an authorization server that takes neither. Dagu skips discovery and signs in through the app.':
+      'Für einen Autorisierungsserver, der keines von beiden akzeptiert. Dagu überspringt die Erkennung und meldet sich über die App an.',
+    'MCP server URL': 'MCP-Server-URL',
+    'Dagu reads the server’s authorization metadata when the connection is created, and sends its token only to this URL.':
+      'Dagu liest die Autorisierungsmetadaten des Servers beim Erstellen der Verbindung und sendet sein Token nur an diese URL.',
+    'Advanced settings': 'Erweiterte Einstellungen',
+    'OAuth client': 'OAuth-Client',
+    'No admin has added an MCP app yet.':
+      'Noch hat kein Admin eine MCP-App hinzugefügt.',
+    'Separate scopes with spaces. The app skips discovery, so give the scopes the server needs.':
+      'Trennen Sie Scopes durch Leerzeichen. Die App überspringt die Erkennung, geben Sie also die Scopes an, die der Server braucht.',
+    'Optional. Separate scopes with spaces. Leave it empty to ask for the scopes the server names.':
+      'Optional. Trennen Sie Scopes durch Leerzeichen. Leer gelassen, werden die Scopes angefragt, die der Server nennt.',
+    'Could not add the connection again.':
+      'Die Verbindung konnte nicht erneut hinzugefügt werden.',
+    'The authorization server refused this server’s Client ID Metadata Document. Add {name} again with a client that Dagu registers for it alone (DCR).':
+      'Der Autorisierungsserver hat das Client-ID-Metadatendokument dieses Servers abgelehnt. Fügen Sie {name} erneut mit einem Client hinzu, den Dagu nur dafür registriert (DCR).',
+    '{name} was removed, but adding it again failed: {reason}':
+      '{name} wurde entfernt, aber das erneute Hinzufügen ist fehlgeschlagen: {reason}',
+    'Add again with DCR': 'Mit DCR erneut hinzufügen',
+    'MCP server': 'MCP-Server',
   },
   fr: {
     'Accounts that DAGs in this workspace use by name. Dagu keeps and refreshes their tokens.':
@@ -1280,5 +1446,50 @@ export const connectionMessages = defineMessages({
       'Une application a besoin d’une URL d’autorisation par laquelle ce serveur peut connecter un compte, ou d’un secret client pour les identifiants client.',
     'A comma does not separate scopes: {scopes}. Separate scopes with spaces.':
       'Une virgule ne sépare pas les portées\u00a0: {scopes}. Séparez les portées par des espaces.',
+    'Any MCP server': 'Tout serveur MCP',
+    'Any remote MCP server that follows the MCP authorization spec, by its URL.':
+      'Tout serveur MCP distant qui suit la spécification d’autorisation MCP, par son URL.',
+    'Connect an MCP server': 'Connecter un serveur MCP',
+    'Try again with DCR': 'Réessayer avec DCR',
+    'Enter a full URL, such as https://mcp.example.com/mcp.':
+      'Saisissez une URL complète, par exemple https://mcp.example.com/mcp.',
+    'The URL holds a credential in its query. Remove it.':
+      'La requête de l’URL contient un identifiant secret. Supprimez-le.',
+    'Use HTTPS. Dagu sends the connection’s token only over HTTPS.':
+      'Utilisez HTTPS. Dagu n’envoie le jeton de la connexion que par HTTPS.',
+    Automatic: 'Automatique',
+    'CIMD when the authorization server takes it and this server has a public HTTPS URL, else DCR.':
+      'CIMD si le serveur d’autorisation l’accepte et que ce serveur a une URL HTTPS publique, sinon DCR.',
+    'Client ID Metadata Document (CIMD)':
+      'Document de métadonnées d’ID client (CIMD)',
+    'The authorization server fetches this server’s client metadata from its public URL, which must be reachable from the internet.':
+      'Le serveur d’autorisation récupère les métadonnées client de ce serveur depuis son URL publique, qui doit être joignable depuis Internet.',
+    'Dynamic client registration (DCR)':
+      'Enregistrement dynamique du client (DCR)',
+    'Dagu registers a client for this connection alone, and deletes it with the connection.':
+      'Dagu enregistre un client pour cette seule connexion, et le supprime avec elle.',
+    'An MCP app an admin added':
+      'Une application MCP ajoutée par un administrateur',
+    'For an authorization server that takes neither. Dagu skips discovery and signs in through the app.':
+      'Pour un serveur d’autorisation qui n’accepte aucun des deux. Dagu saute la découverte et connecte le compte par l’application.',
+    'MCP server URL': 'URL du serveur MCP',
+    'Dagu reads the server’s authorization metadata when the connection is created, and sends its token only to this URL.':
+      'Dagu lit les métadonnées d’autorisation du serveur à la création de la connexion, et n’envoie son jeton qu’à cette URL.',
+    'Advanced settings': 'Paramètres avancés',
+    'OAuth client': 'Client OAuth',
+    'No admin has added an MCP app yet.':
+      'Aucun administrateur n’a encore ajouté d’application MCP.',
+    'Separate scopes with spaces. The app skips discovery, so give the scopes the server needs.':
+      'Séparez les portées par des espaces. L’application saute la découverte, indiquez donc les portées dont le serveur a besoin.',
+    'Optional. Separate scopes with spaces. Leave it empty to ask for the scopes the server names.':
+      'Facultatif. Séparez les portées par des espaces. Laissez vide pour demander les portées que le serveur indique.',
+    'Could not add the connection again.':
+      'Impossible d’ajouter la connexion à nouveau.',
+    'The authorization server refused this server’s Client ID Metadata Document. Add {name} again with a client that Dagu registers for it alone (DCR).':
+      'Le serveur d’autorisation a refusé le document de métadonnées d’ID client de ce serveur. Ajoutez {name} à nouveau avec un client que Dagu enregistre pour elle seule (DCR).',
+    '{name} was removed, but adding it again failed: {reason}':
+      '{name} a été supprimée, mais son nouvel ajout a échoué\u00a0: {reason}',
+    'Add again with DCR': 'Ajouter à nouveau avec DCR',
+    'MCP server': 'Serveur MCP',
   },
 });
