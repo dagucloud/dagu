@@ -461,6 +461,46 @@ func TestToolCallSlowCloseKeepsResult(t *testing.T) {
 	assert.Contains(t, string(out), "token")
 }
 
+// Try it returns its output while the session's DELETE is still in flight,
+// so a slow close cannot push the output past the request's wait. The
+// server holds the DELETE until the output is back, so the session's close
+// must still be running after Run returns.
+//
+// The test does not run in parallel, so that the only close running is
+// this call's.
+func TestToolCallOutputBeforeClose(t *testing.T) {
+	srv := newConnServer(t, nil)
+	release := make(chan struct{})
+	inner := srv.srv.Config.Handler
+	srv.srv.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodDelete {
+			inner.ServeHTTP(w, r)
+			return
+		}
+		select {
+		case <-release:
+		case <-r.Context().Done():
+		}
+	})
+	closing := func() bool {
+		buf := make([]byte, 1<<22)
+		return strings.Contains(string(buf[:goruntime.Stack(buf, true)]), "mcp.closeSession(")
+	}
+	conn := &connection.Connection{Name: "work", Provider: connection.ProviderMCP, Resource: srv.srv.URL}
+
+	out := ToolCall{
+		Source: &tokenSource{conn: conn}, Connection: conn, Tool: "leak",
+		Answer: func(context.Context, *sdk.ElicitRequest) (*sdk.ElicitResult, error) {
+			return &sdk.ElicitResult{Action: "accept"}, nil
+		},
+	}.Run(t.Context())
+	defer close(release)
+
+	assert.Nil(t, decode(t, string(out))["error"], string(out))
+	// Once Run returned, the close runs in the background or not at all.
+	assert.Eventually(t, closing, 5*time.Second, 10*time.Millisecond, "the output waited for the session to close")
+}
+
 // A server that asks to confirm and then never replies to the POST that
 // carries the answer cannot keep the session's goroutines once the call
 // ends. The server answers by hand, so that only the client's goroutines

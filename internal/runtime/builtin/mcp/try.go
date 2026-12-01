@@ -41,6 +41,8 @@ type ToolCall struct {
 // Run makes the call as an mcp.call step with connection and server makes
 // it, and returns what such a step writes to its output: the tool's result,
 // or an object whose error names its kind. Tokens are redacted from it.
+// Run returns once the output is ready, without waiting for the session to
+// close.
 func (t ToolCall) Run(ctx context.Context) json.RawMessage {
 	var out bytes.Buffer
 	c := &caller{
@@ -55,6 +57,7 @@ func (t ToolCall) Run(ctx context.Context) json.RawMessage {
 		conns:            oneConnection{Source: t.Source, conn: t.Connection},
 		answer:           t.Answer,
 		maxResponseBytes: t.MaxResponseBytes,
+		closeLater:       true,
 	}
 	_ = c.Run(ctx)
 	return out.Bytes()

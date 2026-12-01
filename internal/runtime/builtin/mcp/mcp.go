@@ -65,6 +65,10 @@ type caller struct {
 	// arguments, when set, is sent as the tool's arguments as written, in
 	// place of cfg.Arguments.
 	arguments json.RawMessage
+	// closeLater lets the call return before its session closes, and
+	// finishes the close in the background, so that the output does not
+	// wait up to closeTimeout for it. A step waits for the close.
+	closeLater bool
 }
 
 func newCaller(ctx context.Context, step ir.Step) (executor.Executor, error) {
@@ -140,14 +144,22 @@ func (c *caller) Run(ctx context.Context) error {
 // the call's secrets, which include each token the call took.
 func (c *caller) call(ctx context.Context) (*sdk.CallToolResult, redactor, *callError) {
 	redact := newRedactor(c.cfg.Headers, c.cfg.URL)
+	var end teardown
+	defer func() {
+		if c.closeLater {
+			go end.run()
+		} else {
+			end.run()
+		}
+	}()
 	base := newBaseTransport()
-	defer base.CloseIdleConnections()
-	// Every request of the session ends once the call returns, so that a
+	end.add(base.CloseIdleConnections)
+	// Every request of the session ends once the session closes, so that a
 	// request that go-sdk sends on a context that never ends, such as the
 	// POST of a reply to the server, cannot outlive the call.
 	session, endSession := context.WithCancel(context.WithoutCancel(ctx))
-	defer endSession()
-	obs := &observingTransport{base: base, headers: c.cfg.Headers, limit: c.maxResponseBytes, session: session}
+	end.add(endSession)
+	obs := &observingTransport{base: base, headers: c.cfg.Headers, limit: c.maxResponseBytes, session: session, closeWait: closeTimeout}
 
 	transport := &sdk.StreamableClientTransport{
 		Endpoint: c.cfg.URL,
@@ -179,12 +191,12 @@ func (c *caller) call(ctx context.Context) (*sdk.CallToolResult, redactor, *call
 			answer = forms.answer(ctx, cc.redacted(c.answer, redact))
 			var stop context.CancelFunc
 			sessionCtx, stop = forms.sessionContext(ctx)
-			defer stop()
+			end.add(stop)
 		}
 		client = mcpclient.NewClient(answer)
 	}
 
-	res, err := c.callTool(ctx, sessionCtx, client, transport)
+	res, err := c.callTool(ctx, sessionCtx, client, transport, &end)
 	if cc != nil {
 		redact = redact.with(cc.seen()...)
 		if cerr := cc.confirmationError(redact); cerr != nil {
@@ -257,6 +269,7 @@ func (f *pendingForms) waiting() bool {
 // ends, so that its cancel reaches the server.
 func (f *pendingForms) sessionContext(ctx context.Context) (context.Context, context.CancelFunc) {
 	session, cancel := context.WithCancel(context.WithoutCancel(ctx))
+	wait := closeTimeout
 	var mu sync.Mutex
 	var grace *time.Timer
 	stop := context.AfterFunc(ctx, func() {
@@ -267,7 +280,7 @@ func (f *pendingForms) sessionContext(ctx context.Context) (context.Context, con
 		mu.Lock()
 		// A session already released arms no timer.
 		if session.Err() == nil {
-			grace = time.AfterFunc(closeTimeout, cancel)
+			grace = time.AfterFunc(wait, cancel)
 		}
 		mu.Unlock()
 	})
@@ -286,13 +299,14 @@ func (f *pendingForms) sessionContext(ctx context.Context) (context.Context, con
 // set, a result that comes after ctx ended fails with ctx's error: the
 // session outlived the call only to dismiss a pending form. The check runs
 // before the session closes, so a slow close cannot fail a call that the
-// server answered in time.
-func (c *caller) callTool(ctx, sessionCtx context.Context, client *sdk.Client, transport sdk.Transport) (*sdk.CallToolResult, error) {
+// server answered in time. The session's close is added to end.
+func (c *caller) callTool(ctx, sessionCtx context.Context, client *sdk.Client, transport sdk.Transport, end *teardown) (*sdk.CallToolResult, error) {
 	session, err := client.Connect(sessionCtx, transport, nil)
 	if err != nil {
 		return nil, err
 	}
-	defer closeSession(session)
+	wait := closeTimeout
+	end.add(func() { closeSession(session, wait) })
 
 	params := &sdk.CallToolParams{Name: c.cfg.Tool}
 	switch {
@@ -308,7 +322,19 @@ func (c *caller) callTool(ctx, sessionCtx context.Context, client *sdk.Client, t
 	return res, err
 }
 
-func closeSession(s *sdk.ClientSession) {
+// teardown holds the cleanups of one call, which run last first.
+type teardown []func()
+
+func (t *teardown) add(f func()) { *t = append(*t, f) }
+
+func (t teardown) run() {
+	for i := len(t) - 1; i >= 0; i-- {
+		t[i]()
+	}
+}
+
+// closeSession closes s, waiting for it at most wait.
+func closeSession(s *sdk.ClientSession, wait time.Duration) {
 	done := make(chan struct{})
 	go func() {
 		_ = s.Close()
@@ -316,7 +342,7 @@ func closeSession(s *sdk.ClientSession) {
 	}()
 	select {
 	case <-done:
-	case <-time.After(closeTimeout):
+	case <-time.After(wait):
 	}
 }
 
