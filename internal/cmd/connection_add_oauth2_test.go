@@ -4,7 +4,10 @@
 package cmd
 
 import (
+	"bufio"
 	"context"
+	"errors"
+	"io"
 	"net/url"
 	"strings"
 	"testing"
@@ -147,4 +150,87 @@ func TestConnectionAddOAuth2NamesMissingFlags(t *testing.T) {
 	err := c.addOAuth2(context.Background(), oauth2AddRequest{name: "work", grant: api.CreateConnectionRequestGrantAuthorizationCode})
 
 	require.ErrorContains(t, err, "pass --scopes, --bound-host, --authorize-url or --app, --token-url or --app, --client-id or --app")
+}
+
+// registerReplies are the replies to a paste connect of a new oauth2
+// connection on the app that the command registers, whose session waits
+// in confirm.
+func registerReplies() map[string]any {
+	replies := pasteReplies()
+	delete(replies, "GET /oauth-apps")
+	replies["POST /oauth-apps"] = testOAuth2App()
+	replies["POST /connections"] = testOAuth2Connection("work", api.ConnectionGrantAuthorizationCode, api.ConnectionStatusPending)
+	return replies
+}
+
+// registerRequest signs in a new connection on an app that it registers
+// with the client secret from stdin.
+func registerRequest() oauth2AddRequest {
+	return oauth2AddRequest{
+		name: "work", scopes: []string{"reports.read"}, boundHosts: []string{"reports.example.com"},
+		grant: api.CreateConnectionRequestGrantAuthorizationCode,
+		endpoints: api.OAuthAppEndpoints{
+			AuthorizeUrl: new("https://auth.example.com/authorize"), TokenUrl: new("https://auth.example.com/token"),
+		},
+		clientID: "dagu", secretStdin: true, noBrowser: true,
+	}
+}
+
+// withTerminal gives c a process terminal on which the person types input.
+func withTerminal(c *connectionCLI, input string) {
+	tty := &connectionTerm{in: bufio.NewReader(strings.NewReader(input)), out: c.term.out, interactive: true}
+	tty.readSecret = tty.readAnswer
+	c.term.openTerminal = func() (*connectionTerm, io.Closer, error) { return tty, io.NopCloser(nil), nil }
+}
+
+// With the client secret on a redirected stdin, the pasted address and the
+// account question are read from the process's terminal.
+func TestConnectionAddOAuth2SecretStdinAsksTerminal(t *testing.T) {
+	t.Parallel()
+	fake, client := newFakeConnectionAPI(t, registerReplies())
+	c, out := testConnectionCLI(client, strings.NewReader(testClientSecret+"\n"), nil)
+	withTerminal(c, "http://127.0.0.1:1/oauth/callback?code=x&state=y\ny\n")
+
+	err := c.addOAuth2(context.Background(), registerRequest())
+
+	require.NoError(t, err, out.String())
+	var app api.CreateOAuthAppRequest
+	fake.body(t, "POST /oauth-apps", &app)
+	assert.Equal(t, testClientSecret, *app.ClientSecret)
+	assert.Contains(t, out.String(), "Signed in as ops@example.com. Is this the right account? [Y/n]")
+	assert.Contains(t, fake.sent(), "POST /connections/work/authorization/confirm?workspace=ops")
+	assert.NotContains(t, out.String(), testClientSecret)
+}
+
+// Without a terminal for the sign-in's questions, a client secret on stdin
+// fails before any app is registered.
+func TestConnectionAddOAuth2SecretStdinNoTerminal(t *testing.T) {
+	t.Parallel()
+	fake, client := newFakeConnectionAPI(t, registerReplies())
+	c, _ := testConnectionCLI(client, strings.NewReader(testClientSecret+"\n"), nil)
+	c.term.openTerminal = func() (*connectionTerm, io.Closer, error) {
+		return nil, nil, errors.New("open /dev/tty: device not configured")
+	}
+
+	err := c.addOAuth2(context.Background(), registerRequest())
+
+	require.ErrorContains(t, err, "--client-secret-stdin reads stdin, so the sign-in's questions need a terminal")
+	assert.NotContains(t, fake.sent(), "POST /oauth-apps?")
+	assert.NotContains(t, fake.sent(), "POST /connections?workspace=ops")
+}
+
+// A sign-in that fails after the command registered an app says how to
+// remove that app, which removing the pending connection leaves.
+func TestConnectionAddOAuth2FailureNamesApp(t *testing.T) {
+	t.Parallel()
+	_, client := newFakeConnectionAPI(t, registerReplies())
+	c, _ := testConnectionCLI(client, strings.NewReader(testClientSecret+"\n"), nil)
+	withTerminal(c, "http://127.0.0.1:1/oauth/callback?code=x&state=y\nn\n")
+
+	err := c.addOAuth2(context.Background(), registerRequest())
+
+	require.ErrorContains(t, err, "ops@example.com was not confirmed")
+	assert.ErrorContains(t, err, "Connection work stays pending.")
+	assert.ErrorContains(t, err, "OAuth app reports (app-2), which this command registered, stays for connection work. "+
+		"After 'dagu connection remove work --workspace ops', remove the app with 'dagu connection apps remove app-2'")
 }

@@ -1426,6 +1426,13 @@ dagu connection apps remove APP
   reads secrets without echo. Without a terminal it fails, naming what is
   missing. The pasted redirect URL, which holds the authorization code, is
   read without echo.
+- `--client-secret-stdin` with a redirected stdin makes the sign-in ask
+  the pasted redirect URL and the account question on the process's
+  terminal, `/dev/tty` or `CONIN$`, since stdin held the secret. Without a
+  terminal, `add` fails before it registers the app.
+- When the sign-in fails after `add` registered an app, the app stays
+  with the pending connection for `reconnect`, and the error names the
+  `apps remove` command that removes it once the connection is removed.
 - `add` and `reconnect` pick the redirect mode as the UI does. They open a
   browser when they can, and print the authorization URL. With
   `--no-browser` they only print it. In paste mode they ask for the pasted
