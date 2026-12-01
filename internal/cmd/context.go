@@ -251,7 +251,7 @@ func NewContext(cmd *cobra.Command, flags []commandLineFlag) (*Context, error) {
 	if contextStoreWarning != nil {
 		logger.Warn(ctx, contextStoreWarning.Error())
 	}
-	if launchesRuns(commandName) {
+	if launchesRuns(commandName) && !isWorkerCheck(cmd) {
 		applyLoginShellPath(ctx, cfg)
 	}
 
