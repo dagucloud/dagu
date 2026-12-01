@@ -29,11 +29,20 @@ const (
 // so another caller's http.DefaultTransport.CloseIdleConnections cannot
 // break a token request on a reused connection.
 var tokenHTTPClient = &http.Client{
-	Transport: http.DefaultTransport.(*http.Transport).Clone(),
+	Transport: newTokenTransport(),
 	Timeout:   tokenRequestTimeout,
 	CheckRedirect: func(*http.Request, []*http.Request) error {
 		return http.ErrUseLastResponse
 	},
+}
+
+// newTokenTransport clones the default transport, or builds a fresh one when
+// the default has been replaced by another RoundTripper type.
+func newTokenTransport() http.RoundTripper {
+	if t, ok := http.DefaultTransport.(*http.Transport); ok {
+		return t.Clone()
+	}
+	return &http.Transport{Proxy: http.ProxyFromEnvironment}
 }
 
 // RefreshFunc returns a new token. cached is the token held so far, or nil
