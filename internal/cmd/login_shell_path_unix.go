@@ -7,6 +7,7 @@ package cmd
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -19,8 +20,8 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/loginshell"
 )
 
-// launchdPID is the process ID of launchd, which starts macOS services.
-const launchdPID = 1
+// initPID is the process ID of launchd on macOS and of systemd on Linux.
+const initPID = 1
 
 // applyLoginShellPath gives the process, and the runs it launches, the PATH
 // of the user's login shell, as Spec 109 describes.
@@ -29,7 +30,7 @@ func applyLoginShellPath(ctx context.Context, cfg *config.Config) {
 	case config.LoginShellPathNever:
 		return
 	case config.LoginShellPathAuto:
-		if !startedByServiceManager(runtime.GOOS, os.Getppid(), os.Getenv) {
+		if !startedByServiceManager(runtime.GOOS, os.Getppid(), os.Getenv, processName) {
 			return
 		}
 	}
@@ -52,14 +53,16 @@ func applyLoginShellPath(ctx context.Context, cfg *config.Config) {
 }
 
 // startedByServiceManager reports whether launchd or systemd started the
-// process.
-func startedByServiceManager(goos string, ppid int, getenv func(string) string) bool {
+// process whose parent is ppid. name returns the command name of a process.
+func startedByServiceManager(goos string, ppid int, getenv func(string) string, name func(int) string) bool {
 	switch goos {
 	case "darwin":
-		return ppid == launchdPID
+		return ppid == initPID
 	case "linux":
-		// systemd sets INVOCATION_ID for the processes of each unit it starts.
-		return getenv("INVOCATION_ID") != ""
+		// systemd sets INVOCATION_ID for the processes of each unit it starts,
+		// but descendants such as shells in a terminal inherit it, so the
+		// parent must also be systemd: PID 1 or a user manager.
+		return getenv("INVOCATION_ID") != "" && (ppid == initPID || name(ppid) == "systemd")
 	default:
 		return false
 	}
@@ -98,6 +101,16 @@ func fallbackPathDirs() []string {
 		}
 	}
 	return dirs
+}
+
+// processName returns the command name of the process pid, or "" when it
+// is unknown.
+func processName(pid int) string {
+	comm, err := os.ReadFile(fmt.Sprintf("/proc/%d/comm", pid))
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(comm))
 }
 
 // existingDirs returns the entries of dirs that are directories.

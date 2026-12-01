@@ -69,7 +69,9 @@ Any other value is a configuration error.
 With `auto`, a service manager started the process when:
 
 - on macOS, the parent of the process is launchd, process ID 1
-- on Linux, the environment has `INVOCATION_ID`, which systemd sets for the processes of a unit
+- on Linux, the environment has `INVOCATION_ID`, which systemd sets for the processes of a unit,
+  and the parent of the process is systemd: process ID 1 or a user manager. A process that only
+  inherits `INVOCATION_ID`, such as a shell in a terminal that a unit started, does not qualify.
 
 On Windows, Dagu ignores the setting and keeps the `PATH` of the process.
 
