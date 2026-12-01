@@ -22,6 +22,7 @@ import (
 )
 
 func TestFirstLaunchExamplesLoadAndRun(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 
 	dagsDir := t.TempDir()
@@ -44,27 +45,31 @@ func TestFirstLaunchExamplesLoadAndRun(t *testing.T) {
 		require.NoError(t, eng.Close(context.Background()))
 	})
 
-	for _, file := range files {
-		t.Run(file, func(t *testing.T) {
-			runCtx, cancel := context.WithTimeout(ctx, 2*time.Minute)
-			defer cancel()
+	// The examples run side by side; the group ends once all of them have.
+	t.Run("Run", func(t *testing.T) {
+		for _, file := range files {
+			t.Run(file, func(t *testing.T) {
+				t.Parallel()
+				runCtx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+				defer cancel()
 
-			path := filepath.Join(dagsDir, file)
-			_, err := spec.Load(runCtx, path, spec.WithoutEval(), spec.WithDAGsDir(dagsDir))
-			require.NoError(t, err)
+				path := filepath.Join(dagsDir, file)
+				_, err := spec.Load(runCtx, path, spec.WithoutEval(), spec.WithDAGsDir(dagsDir))
+				require.NoError(t, err)
 
-			run, err := eng.RunFile(runCtx, path,
-				dagu.WithRunID(strings.TrimSuffix(file, filepath.Ext(file))),
-				dagu.WithDefaultWorkingDir(t.TempDir()),
-			)
-			require.NoError(t, err)
+				run, err := eng.RunFile(runCtx, path,
+					dagu.WithRunID(strings.TrimSuffix(file, filepath.Ext(file))),
+					dagu.WithDefaultWorkingDir(t.TempDir()),
+				)
+				require.NoError(t, err)
 
-			status, err := run.Wait(runCtx)
-			require.NoError(t, err)
-			require.NotNil(t, status)
-			require.Equal(t, ir.Succeeded.String(), status.Status)
-		})
-	}
+				status, err := run.Wait(runCtx)
+				require.NoError(t, err)
+				require.NotNil(t, status)
+				require.Equal(t, ir.Succeeded.String(), status.Status)
+			})
+		}
+	})
 
 	// The retry demo fails its first attempt on purpose, so the run history
 	// shows a step that succeeded on its retry.
