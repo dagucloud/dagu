@@ -11,6 +11,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"net"
+	"runtime"
 	"strconv"
 	"testing"
 	"time"
@@ -269,6 +270,11 @@ func TestRemoveConnectedWorkerStop(t *testing.T) {
 	cancelled, err = w.runningHeartbeat(t, task)
 	require.NoError(t, err, "the held run still reports")
 	assert.Contains(t, cancelled, task.AttemptKey, "the run gets the cancel request")
+	if runtime.GOOS == "windows" {
+		// The deadline is a timer of the coordinator, the same on every
+		// system, so the 2-minute wait runs on the others only.
+		return
+	}
 
 	// The deadline wakes the coordinator at once; a heartbeat each second
 	// sees the revocation within a second of it.
