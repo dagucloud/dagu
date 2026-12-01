@@ -82,7 +82,7 @@ func newTestConnections(client coordinator.ConnectionTokenClient) (*remoteConnec
 	clock := &testClock{now: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)}
 	c := newRemoteConnections(client, serviceregistry.HostInfo{}, coordinator.SecretReferenceRun{
 		WorkerID: "worker-1", AttemptKey: "key-1", AttemptID: "attempt-1", DAGName: "child",
-	})
+	}, "claim-1")
 	c.now = clock.Now
 	return c, clock
 }
@@ -90,7 +90,7 @@ func newTestConnections(client coordinator.ConnectionTokenClient) (*remoteConnec
 var workConnection = &connection.Connection{Workspace: "ops", Name: "work"}
 
 // A kept token serves requests until it falls below the asked lifetime, and
-// each request names the run's attempt and DAG.
+// each request names the run's attempt, its DAG, and its task's claim token.
 func TestRemoteConnectionsKeepToken(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -125,7 +125,7 @@ func TestRemoteConnectionsKeepToken(t *testing.T) {
 	got := proto.Clone(coord.requests[0]).(*coordinatorv1.ResolveConnectionTokenRequest)
 	got.MinTtlSeconds = 0
 	want := &coordinatorv1.ResolveConnectionTokenRequest{
-		WorkerId: "worker-1", AttemptKey: "key-1", AttemptId: "attempt-1", DagName: "child",
+		WorkerId: "worker-1", AttemptKey: "key-1", AttemptId: "attempt-1", DagName: "child", ClaimToken: "claim-1",
 		Connection: "work",
 	}
 	assert.True(t, proto.Equal(want, got), got)
