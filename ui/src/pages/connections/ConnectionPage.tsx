@@ -31,6 +31,7 @@ import {
 } from 'react-router-dom';
 import { ConnectDialog, ProbeResults, ScopeList } from './ConnectDialog';
 import { ConnectionTools } from './ConnectionTools';
+import { MCPSettings } from './MCPSettings';
 import { OAuth2Settings } from './OAuth2Settings';
 import {
   type Connection,
@@ -105,15 +106,25 @@ function ConnectionDetails(): React.ReactElement {
     );
   }
   if (!data) return <PageLoading />;
-  return <ConnectionView connection={data} onChanged={() => void mutate()} />;
+  return (
+    <ConnectionView
+      connection={data}
+      onChanged={() => void mutate()}
+      // A failed read keeps the last data, so a removed connection is
+      // dropped from the cache rather than read again.
+      onGone={() => void mutate(undefined, { revalidate: false })}
+    />
+  );
 }
 
 function ConnectionView({
   connection,
   onChanged,
+  onGone,
 }: {
   connection: Connection;
   onChanged: () => void;
+  onGone: () => void;
 }): React.ReactElement {
   const client = useClient();
   const navigate = useNavigate();
@@ -319,6 +330,8 @@ function ConnectionView({
           connection={connection}
           onChanged={onChanged}
         />
+      ) : connection.provider === ConnectionProviderName.mcp ? (
+        <MCPSettings connection={connection} />
       ) : (
         <section className="card-obsidian p-3 text-sm">
           <h2 className="mb-2 text-sm font-semibold">{ts('Services')}</h2>
@@ -375,6 +388,11 @@ function ConnectionView({
           onConnected={() => {
             setReconnects((count) => count + 1);
             onChanged();
+          }}
+          onReplaced={onChanged}
+          onRemoved={() => {
+            onGone();
+            navigate(connectionsPath(connection.workspace));
           }}
         />
       )}

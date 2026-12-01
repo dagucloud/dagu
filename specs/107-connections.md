@@ -83,7 +83,10 @@ Implemented so far:
   connect flow sends `resource` and checks `iss` (RFC 9207), refreshes
   send `resource` too, and admission refuses a `server` beside an `mcp`
   connection. `GET /oauth/client-metadata.json` serves the Client ID
-  Metadata Document. The UI's Any MCP server tile is not yet.
+  Metadata Document. The UI's Any MCP server tile creates the connection
+  from its URL, with the client kind, scopes, or an `mcp` app in advanced
+  settings, and offers DCR when the authorization server refuses a CIMD
+  client. The connection page shows the URL and client kind read-only.
 - The `oauth2` provider ([Providers](#providers)) in the API and the CLI:
   apps with endpoints and `pkce`, connections with the authorization code
   grant in every redirect mode, and `client_credentials` connections,

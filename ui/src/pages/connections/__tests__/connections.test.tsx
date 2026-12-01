@@ -16,6 +16,7 @@ import {
   ConnectionStatus,
   ConnectionToolCallResponseStatus,
   ErrorCode,
+  OAuthAppKind,
   OAuthClientType,
   UserRole,
   type components,
@@ -857,6 +858,211 @@ describe('OAuth2 connection page', () => {
     );
     expect(
       screen.queryByText('Reconnect to ask for the new scopes.')
+    ).toBeNull();
+  });
+});
+
+describe('MCP connection page', () => {
+  const MCP_URL = 'https://mcp.example.com/mcp';
+
+  function mcpConnection(overrides: Partial<Connection> = {}): Connection {
+    return connection({
+      provider: ConnectionProviderName.mcp,
+      app: 'cimd-1',
+      services: [],
+      resource: MCP_URL,
+      ...overrides,
+    });
+  }
+
+  function mcpRoutes(current: Connection) {
+    mocks.routes['GET /connections/{name}'] = () => current;
+    mocks.routes['GET /connections/{name}/tools'] = () => ({ servers: [] });
+    mocks.routes['GET /oauth-apps/{appId}'] = () => ({
+      id: 'cimd-1',
+      name: 'MCP auth.example.com',
+      kind: OAuthAppKind.cimd,
+      clientId: 'https://dagu.example.com/oauth/client-metadata.json',
+      clientType: OAuthClientType.desktop,
+    });
+  }
+
+  it('shows the server URL and client kind', async () => {
+    mcpRoutes(mcpConnection({ grantedScopes: ['read', 'offline_access'] }));
+
+    renderAt('/connections/work?workspace=ops');
+
+    expect(await screen.findByText(MCP_URL)).toBeVisible();
+    expect(
+      await screen.findByText('Client ID Metadata Document (CIMD)')
+    ).toBeVisible();
+    expect(screen.getByText('offline_access')).toBeVisible();
+  });
+
+  const REDIRECT_URI = 'http://127.0.0.1:1/oauth/callback';
+  const pending = { status: ConnectionStatus.pending, account: undefined };
+
+  /**
+   * Routes for a paste session of the connection that current returns,
+   * which the authorization server refuses as a CIMD client.
+   */
+  function refusedRoutes(current: () => Connection) {
+    stubPopup();
+    mcpRoutes(current());
+    mocks.routes['GET /connections/{name}'] = current;
+    mocks.routes['GET /connection-providers'] = () => ({
+      redirects: [
+        {
+          mode: ConnectionRedirectMode.paste,
+          clientType: OAuthClientType.desktop,
+          redirectUri: REDIRECT_URI,
+        },
+      ],
+      providers: [],
+    });
+    mocks.routes['POST /connections/{name}/authorization'] = () => ({
+      session: 's1',
+      authorizationUrl: 'https://auth.example.com/authorize?x=1',
+      mode: ConnectionRedirectMode.paste,
+      redirectUri: REDIRECT_URI,
+      clientId: 'https://dagu.example.com/oauth/client-metadata.json',
+      expiresAt: new Date(Date.now() + 10 * 60_000).toISOString(),
+    });
+    mocks.routes['POST /connections/{name}/authorization/complete'] = () =>
+      new ApiFailure(400, {
+        code: ErrorCode.bad_request,
+        message: 'consent failed',
+      });
+    mocks.routes['GET /connections/{name}/authorization'] = () => ({
+      phase: ConnectionAuthorizationPhase.failed,
+      reason:
+        'invalid_client: The authorization server refused this server’s Client ID Metadata Document.',
+    });
+    mocks.routes['DELETE /connections/{name}'] = () => undefined;
+  }
+
+  /** Signs in through the dialog until the session fails. */
+  async function failSignIn(
+    user: ReturnType<typeof userEvent.setup>,
+    button: string
+  ) {
+    renderAt('/connections/work?workspace=ops');
+    await user.click(await screen.findByRole('button', { name: button }));
+    const dialog = await screen.findByRole('dialog');
+    await user.click(
+      await within(dialog).findByRole('button', { name: 'Open sign-in' })
+    );
+    await user.type(
+      await within(dialog).findByLabelText('Address the popup ended on'),
+      `${REDIRECT_URI}?error=invalid_client&state=s`
+    );
+    await user.click(within(dialog).getByRole('button', { name: 'Continue' }));
+    await within(dialog).findByText(/Signing in failed: invalid_client/);
+    return dialog;
+  }
+
+  // The connection's client never changes, so after the authorization
+  // server refuses the CIMD client, the way through is to add the
+  // connection again with a DCR client, as the server's reason says.
+  it('adds a refused CIMD connection again with DCR', async () => {
+    const user = userEvent.setup();
+    let current = mcpConnection(pending);
+    let created: unknown;
+    refusedRoutes(() => current);
+    mocks.routes['POST /connections'] = ({ body }) => {
+      created = body;
+      current = mcpConnection({ ...pending, app: 'dcr-1' });
+      return current;
+    };
+
+    const dialog = await failSignIn(user, 'Connect');
+    mocks.events = [];
+    await user.click(
+      within(dialog).getByRole('button', { name: 'Add again with DCR' })
+    );
+
+    expect(
+      await within(dialog).findByRole('button', { name: 'Open sign-in' })
+    ).toBeEnabled();
+    expect(mocks.events.slice(0, 3)).toEqual([
+      'GET /connections/{name}',
+      'DELETE /connections/{name}',
+      'POST /connections',
+    ]);
+    expect(created).toEqual({
+      name: 'work',
+      resource: MCP_URL,
+      client: 'dcr',
+      services: [],
+    });
+  });
+
+  // Another manager may add the connection again and sign in while this
+  // dialog still shows the old failure, so the offer reads the connection
+  // first and removes nothing that signed in.
+  it('keeps a connection that signed in since', async () => {
+    const user = userEvent.setup();
+    let current = mcpConnection(pending);
+    refusedRoutes(() => current);
+
+    const dialog = await failSignIn(user, 'Connect');
+    current = mcpConnection({ app: 'dcr-1' });
+    await user.click(
+      within(dialog).getByRole('button', { name: 'Add again with DCR' })
+    );
+
+    expect(
+      await screen.findByRole('dialog', { name: 'Reconnect work' })
+    ).toBeVisible();
+    expect(mocks.events).not.toContain('DELETE /connections/{name}');
+  });
+
+  // Once the delete went through, the dialog holds the create-only retry
+  // until it succeeds, and closing it leaves the removed connection's page.
+  it('retries only the create after a partial failure', async () => {
+    const user = userEvent.setup();
+    refusedRoutes(() => mcpConnection(pending));
+    mocks.routes['POST /connections'] = () =>
+      new ApiFailure(400, {
+        code: ErrorCode.bad_request,
+        message: 'offers no dynamic client registration',
+      });
+    mocks.routes['GET /connections'] = () => ({ connections: [] });
+
+    const dialog = await failSignIn(user, 'Connect');
+    const offer = within(dialog).getByRole('button', {
+      name: 'Add again with DCR',
+    });
+    await user.click(offer);
+    expect(
+      await within(dialog).findByText(
+        'work was removed, but adding it again failed: offers no dynamic client registration'
+      )
+    ).toBeVisible();
+    expect(
+      within(dialog).queryByRole('button', { name: 'Try again' })
+    ).toBeNull();
+
+    mocks.events = [];
+    await user.click(offer);
+    await waitFor(() => expect(mocks.events).toContain('POST /connections'));
+    expect(mocks.events).not.toContain('DELETE /connections/{name}');
+
+    await user.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    expect(
+      await screen.findByText('No connections in this workspace.')
+    ).toBeVisible();
+  });
+
+  // Removing a connection that signed in would revoke a working token.
+  it('offers no DCR to a connection that signed in', async () => {
+    const user = userEvent.setup();
+    refusedRoutes(() => mcpConnection());
+
+    const dialog = await failSignIn(user, 'Reconnect');
+
+    expect(
+      within(dialog).queryByRole('button', { name: 'Add again with DCR' })
     ).toBeNull();
   });
 });
