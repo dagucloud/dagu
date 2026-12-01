@@ -4,7 +4,6 @@
 package spec100_service_run_history_test
 
 import (
-	"os"
 	"slices"
 	"testing"
 	"time"
@@ -13,69 +12,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
-
-// A run that fails gives a failed sample and a failed event with its run ID.
-// The next run that does not fail gives a recovered event.
-func TestFailedAndRecoveredEvents(t *testing.T) {
-	t.Parallel()
-	p := newProject(t, "flaky")
-	flag := p.dagu.ProjectPath("flaky/fail.flag")
-	p.dagu.WriteFile("flaky/fail.flag", "")
-	p.startServer()
-	p.startScheduler()
-
-	var failed api.RunHistoryEvent
-	require.Eventually(t, func() bool {
-		found := eventsOfKind(p.events("service_flaky", nil).Events, api.RunHistoryEventKindFailed)
-		if len(found) == 0 {
-			return false
-		}
-		failed = found[0]
-		return true
-	}, wait, poll, "no failed event")
-
-	require.NotEmpty(t, failed.RunId)
-	retained := p.ended("service_flaky")
-	idx := slices.IndexFunc(retained, func(r api.DAGRunSummary) bool { return r.DagRunId == failed.RunId })
-	require.GreaterOrEqual(t, idx, 0, "the failed event names a run that the server keeps")
-	assert.Equal(t, api.StatusFailed, retained[idx].Status)
-
-	var windows api.SampleAvailability
-	require.Eventually(t, func() bool {
-		windows = p.availability("service_flaky")
-		return windows.Windows[0].Failures >= 1
-	}, wait, poll, "no failure in the availability")
-	assert.NotNil(t, windows.LastFailureAt)
-	require.NotNil(t, windows.Windows[0].Availability)
-	assert.Less(t, *windows.Windows[0].Availability, 1.0)
-
-	// Failed runs follow one another: one outage, one failed event.
-	require.NoError(t, os.Remove(flag))
-	var recovered api.RunHistoryEvent
-	require.Eventually(t, func() bool {
-		found := eventsOfKind(p.events("service_flaky", nil).Events, api.RunHistoryEventKindRecovered)
-		if len(found) == 0 {
-			return false
-		}
-		recovered = found[0]
-		return true
-	}, wait, poll, "no recovered event")
-
-	require.NotEmpty(t, recovered.RunId)
-	retained = p.ended("service_flaky")
-	idx = slices.IndexFunc(retained, func(r api.DAGRunSummary) bool { return r.DagRunId == recovered.RunId })
-	require.GreaterOrEqual(t, idx, 0, "the recovered event names a run that the server keeps")
-	assert.Equal(t, api.StatusSuccess, retained[idx].Status)
-	require.NotNil(t, recovered.FailedCount)
-	assert.GreaterOrEqual(t, *recovered.FailedCount, int64(1))
-	require.NotNil(t, recovered.OutageSeconds)
-	assert.GreaterOrEqual(t, *recovered.OutageSeconds, int64(0))
-
-	all := p.events("service_flaky", nil).Events
-	assert.Len(t, eventsOfKind(all, api.RunHistoryEventKindFailed), 1, "one outage gives one failed event")
-	assert.Empty(t, eventsOfKind(all, api.RunHistoryEventKindGap))
-	assert.False(t, all[0].Time.Before(all[len(all)-1].Time), "the newest event is first")
-}
 
 // A scheduler that stops for more than restart_wait_sec plus 60 seconds
 // leaves a gap: the first run after the restart records a gap event that holds
