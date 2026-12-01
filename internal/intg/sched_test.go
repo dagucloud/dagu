@@ -214,14 +214,35 @@ func TestScheduleEditWhileSuspendedDoesNotSuppressNewSlot(t *testing.T) {
 	require.NoError(t, th.DAGRepository.SetSuspended(th.Context, dag.FileName(), false))
 	releasedAt.Store(time.Now().UnixNano())
 
+	// The probe sees the edit in the entry reader, and the planner applies it
+	// a moment later. When the planner applies it after the clock passed the
+	// new slot, the slot is a missed one and the queue runs it as a catch-up
+	// instead of the dispatch function. Either way the slot runs once.
+	catchUps := func() []*ir.DAGRunStatus {
+		statuses, err := th.DAGRunRepository.ListStatuses(th.Context, persis.DAGRunListOptions{ExactName: dagName, AllHistory: true})
+		require.NoError(t, err)
+		var runs []*ir.DAGRunStatus
+		for _, st := range statuses {
+			if at, err := stringutil.ParseTime(st.ScheduleTime); err == nil && at.Equal(newSlot) {
+				runs = append(runs, st)
+			}
+		}
+		return runs
+	}
 	probe.RequireEventually("expected edited schedule to dispatch", 35*time.Second, func() bool {
-		return dispatchCount.Load() > 0
+		return dispatchCount.Load() > 0 || len(catchUps()) > 0
 	})
-	require.Equal(t, int32(1), dispatchCount.Load(), "edited schedules should dispatch exactly once")
-	lastDispatchMu.Lock()
-	require.Equal(t, ir.TriggerTypeScheduler, lastDispatchType)
-	require.Equal(t, newSlot, lastDispatchTime)
-	lastDispatchMu.Unlock()
+	if runs := catchUps(); len(runs) > 0 {
+		require.Zero(t, dispatchCount.Load(), "the slot is dispatched once")
+		require.Len(t, runs, 1, "the slot is dispatched once")
+		require.Equal(t, ir.TriggerTypeCatchUp, runs[0].TriggerType)
+	} else {
+		require.Equal(t, int32(1), dispatchCount.Load(), "edited schedules should dispatch exactly once")
+		lastDispatchMu.Lock()
+		require.Equal(t, ir.TriggerTypeScheduler, lastDispatchType)
+		require.Equal(t, newSlot, lastDispatchTime)
+		lastDispatchMu.Unlock()
+	}
 
 	probe.Stop(context.Background(), cancel, 5*time.Second)
 }
