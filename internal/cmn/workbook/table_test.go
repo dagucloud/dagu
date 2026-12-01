@@ -48,10 +48,19 @@ func TestLoadTableJSONLKeepsOrderAndReportsLines(t *testing.T) {
 	require.NoError(t, os.WriteFile(bad, []byte("{\"a\": 1}\n\n\nnot json\n"), 0o600))
 	_, err = LoadTable(bad, LoadOptions{Format: "", Columns: nil})
 	require.ErrorContains(t, err, "line 4 is not valid JSON")
+}
 
-	long := filepath.Join(dir, "long.jsonl")
-	require.NoError(t, os.WriteFile(long, []byte("{\"a\": \""+strings.Repeat("x", 65<<20)+"\"}\n"), 0o600))
-	_, err = LoadTable(long, LoadOptions{Format: "", Columns: nil})
+// A JSONL line past the limit is an error. The limit is cut to a few MiB, so
+// the line is not 64 MiB; the test does not run in parallel, as it changes
+// the limit the other tests read.
+func TestLoadTableJSONLRefusesLongLines(t *testing.T) {
+	limit := jsonlMaxLine
+	jsonlMaxLine = 2 << 20
+	t.Cleanup(func() { jsonlMaxLine = limit })
+
+	long := filepath.Join(t.TempDir(), "long.jsonl")
+	require.NoError(t, os.WriteFile(long, []byte("{\"a\": \""+strings.Repeat("x", jsonlMaxLine)+"\"}\n"), 0o600))
+	_, err := LoadTable(long, LoadOptions{Format: "", Columns: nil})
 	require.ErrorContains(t, err, "token too long")
 }
 

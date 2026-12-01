@@ -210,6 +210,10 @@ type LoadOptions struct {
 	Delimiter rune
 }
 
+// jsonlMaxLine is the longest line a JSONL input may hold. Tests lower it; a
+// limit under the scanner's 1 MiB first buffer would not apply.
+var jsonlMaxLine = 64 << 20
+
 // LoadTable reads rows from a json, jsonl, or csv file. A CSV file's first
 // line is the header.
 func LoadTable(path string, opts LoadOptions) (Table, error) {
@@ -238,7 +242,7 @@ func LoadTable(path string, opts LoadOptions) (Table, error) {
 		// so DecodeRows keeps their key order the way it does for JSON text.
 		var objects []string
 		scanner := bufio.NewScanner(strings.NewReader(string(data)))
-		scanner.Buffer(make([]byte, 1<<20), 64<<20)
+		scanner.Buffer(make([]byte, 1<<20), jsonlMaxLine)
 		for lineNo := 1; scanner.Scan(); lineNo++ {
 			line := strings.TrimSpace(scanner.Text())
 			if line == "" {

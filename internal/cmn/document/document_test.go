@@ -91,7 +91,8 @@ func TestReadPDFTextAndScannedPages(t *testing.T) {
 func TestReadImageScalesDown(t *testing.T) {
 	t.Parallel()
 
-	large := image.NewRGBA(image.Rect(0, 0, 2000, 1500))
+	// A wide strip keeps the pixels to scale few under the race detector.
+	large := image.NewRGBA(image.Rect(0, 0, 2000, 250))
 	for x := range 2000 {
 		large.Set(x, 0, color.RGBA{R: 255, A: 255})
 	}
@@ -103,7 +104,7 @@ func TestReadImageScalesDown(t *testing.T) {
 	require.NotNil(t, file.Image)
 	config, err := png.DecodeConfig(bytes.NewReader(file.Image.Data))
 	require.NoError(t, err)
-	assert.Equal(t, [2]int{1568, 1176}, [2]int{config.Width, config.Height})
+	assert.Equal(t, [2]int{1568, 196}, [2]int{config.Width, config.Height})
 	assert.Empty(t, file.Text)
 }
 
