@@ -219,7 +219,9 @@ describe('NotificationsTab', () => {
           String(input) === settingsURL && init?.method === method
       );
 
-    await screen.findByText('Effective Inherited Routes');
+    // The inherited routes card renders before the load ends; its route
+    // shows once the load has ended, so a click after it is not overwritten.
+    await screen.findByText('Slack Ops');
     expect(onDirtyChange).toHaveBeenLastCalledWith(false);
     // parity:notif-subnav
     expect(screen.getByRole('link', { name: /^rules$/i })).toHaveAttribute(
@@ -368,7 +370,8 @@ describe('NotificationsTab', () => {
     const user = userEvent.setup();
     renderTab();
 
-    await screen.findByText('Effective Inherited Routes');
+    // Send test stays disabled until the inherited routes load.
+    await screen.findByText('Slack Ops');
     await user.click(screen.getByRole('button', { name: /send test/i }));
 
     await waitFor(() =>
