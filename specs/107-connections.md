@@ -41,8 +41,9 @@ Implemented so far:
   for `mcp.call`, in a local run and on a worker, with its
   [Run Records](#run-records), shown on the run page. The
   `confirmation_required` error names Try it on the connection's page,
-  `dagu connection call`, the Workspace admin's confirmation rules, and
-  `http.request` with a token from a `provider: connection` secret.
+  `dagu connection call`, asking the provider's admin to change the
+  confirmation rules, and `http.request` with a token from a
+  `provider: connection` secret.
 - Try it in the [REST API](#rest-api) and the [CLI](#cli):
   `POST .../tools/{tool}/call` and `POST .../calls/{id}/confirmation`,
   with their [Permissions](#permissions) and [Audit](#audit), and
@@ -706,14 +707,14 @@ starter (UI or CLI)          Dagu server                       provider
 | Paste | None of the above | A loopback URL that fails to load. The user pastes it into the UI or CLI | `desktop` |
 | Device code | Microsoft only, when the caller asks for it | None. The CLI shows a code to enter on another device | `public` |
 
-- The usable public URL is `server.public_url`, else the tunnel URL, else
+- The usable public URL is `public_url`, else the tunnel URL, else
   the UI's origin when the browser reaches Dagu at `localhost` or a
   loopback address, which Google accepts over HTTP. The server reads that
   origin from the request's host, so a CLI that reaches Dagu at
   `localhost`, and a browser at a published container port, get the same
   URL. A request with a forwarding header, or whose `Origin` or `Referer`
   names another origin, does not count, so a server behind a proxy needs
-  `server.public_url`.
+  `public_url`.
 - Unless the caller names a mode, the UI and the CLI pick the first of
   server callback, Cloud relay, loopback, and paste that works for the
   server's public URL, its license, and the app's client type.
@@ -1270,7 +1271,7 @@ The owning specs define each field. Every use follows these rules.
   `confirmation_required` (G1). The error names the ways to let the action
   through: approve it once in Try it or with `dagu connection call` and
   save the approval where the provider's form offers that; ask the
-  Workspace admin to change the confirmation rules; or use `http.request`
+  provider's admin to change the confirmation rules; or use `http.request`
   with a standard connection. Try it and `dagu connection call` call the
   tool anew and do not resume the step, so the error says to check that
   call's result before retrying the run.
@@ -1396,9 +1397,10 @@ dagu connection add google NAME --service-account KEY --subject ADDRESS
 dagu connection add google NAME --app APP --subject ADDRESS
 dagu connection add microsoft NAME --services mail,calendar [--device-code]
 dagu connection add mcp NAME --url URL [--app APP | --client cimd|dcr] [--scopes a,b] [--no-browser]
-dagu connection add oauth2 NAME --scopes a,b --bound-host HOST [--grant client_credentials] \
-    [--app APP | --token-url URL [--authorize-url URL] --client-id ID \
-    [--client-secret-stdin] [--no-pkce] [--token-auth basic|post]]
+dagu connection add oauth2 [NAME] --scopes a,b --bound-host HOST [--grant client_credentials] \
+    [--app APP | --token-url URL [--authorize-url URL] [--revoke-url URL] --client-id ID \
+    [--client-secret-stdin] [--client-type web|desktop] [--no-pkce] [--token-auth basic|post]] \
+    [--no-browser]
 dagu connection import NAME --provider P --client-file FILE --refresh-token-stdin
 dagu connection list
 dagu connection show NAME
@@ -1429,7 +1431,7 @@ dagu connection apps remove APP
   `--no-browser` they only print it. In paste mode they ask for the pasted
   redirect URL. They wait for the session and ask the user to confirm the
   account. Before consent they print the redirect URI to register and the
-  client ID that a Workspace admin may have to trust.
+  client ID, and for Google, where a Workspace admin trusts the client.
 - `reconnect` names the connection's account as the expected account, so
   a session of the same account is confirmed without asking, as
   [Confirmation](#confirmation) states.
@@ -1723,7 +1725,7 @@ scheduled runs then reach an expired token together.
 
 ### Connect From the CLI Over SSH
 
-On a server with `server.public_url: https://dagu.example.com`:
+On a server with `public_url: https://dagu.example.com`:
 
 ```text
 $ dagu connection add google team-google --workspace ops --services gmail \

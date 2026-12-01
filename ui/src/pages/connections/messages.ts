@@ -58,8 +58,8 @@ export const connectionMessages = defineMessages({
       'The live tokens stay in use until you confirm the account that signed in.',
     '{name} is connected.': '{name} is connected.',
     'Signing in failed: {reason}': 'Signing in failed: {reason}',
-    "This server has no public URL, so a web client can't receive the sign-in. Set server.public_url, or use an app with a desktop client.":
-      "This server has no public URL, so a web client can't receive the sign-in. Set server.public_url, or use an app with a desktop client.",
+    "This server has no public URL, so a web client can't receive the sign-in. Set public_url, or use an app with a desktop client.":
+      "This server has no public URL, so a web client can't receive the sign-in. Set public_url, or use an app with a desktop client.",
     'After you consent, the popup ends on a page that fails to load. Copy that page’s address from the popup and paste it here.':
       'After you consent, the popup ends on a page that fails to load. Copy that page’s address from the popup and paste it here.',
     'Redirect URI to register in the client':
@@ -351,8 +351,8 @@ export const connectionMessages = defineMessages({
       '在你确认登录的账号之前，当前令牌会继续使用。',
     '{name} is connected.': '{name} 已连接。',
     'Signing in failed: {reason}': '登录失败：{reason}',
-    "This server has no public URL, so a web client can't receive the sign-in. Set server.public_url, or use an app with a desktop client.":
-      '此服务器没有公开 URL，因此 Web 客户端无法接收登录结果。请设置 server.public_url，或使用桌面客户端的应用。',
+    "This server has no public URL, so a web client can't receive the sign-in. Set public_url, or use an app with a desktop client.":
+      '此服务器没有公开 URL，因此 Web 客户端无法接收登录结果。请设置 public_url，或使用桌面客户端的应用。',
     'After you consent, the popup ends on a page that fails to load. Copy that page’s address from the popup and paste it here.':
       '同意后，弹出窗口会停在一个无法加载的页面。从弹出窗口复制该页面的地址并粘贴到这里。',
     'Redirect URI to register in the client': '要在客户端中注册的重定向 URI',
@@ -638,8 +638,8 @@ export const connectionMessages = defineMessages({
       'サインインしたアカウントを確認するまで、現在のトークンが使われ続けます。',
     '{name} is connected.': '{name} を接続しました。',
     'Signing in failed: {reason}': 'サインインに失敗しました: {reason}',
-    "This server has no public URL, so a web client can't receive the sign-in. Set server.public_url, or use an app with a desktop client.":
-      'このサーバーには公開 URL がないため、ウェブクライアントはサインインを受け取れません。server.public_url を設定するか、デスクトップクライアントのアプリを使ってください。',
+    "This server has no public URL, so a web client can't receive the sign-in. Set public_url, or use an app with a desktop client.":
+      'このサーバーには公開 URL がないため、ウェブクライアントはサインインを受け取れません。public_url を設定するか、デスクトップクライアントのアプリを使ってください。',
     'After you consent, the popup ends on a page that fails to load. Copy that page’s address from the popup and paste it here.':
       '同意すると、ポップアップは読み込めないページで止まります。そのページのアドレスをポップアップからコピーして、ここに貼り付けてください。',
     'Redirect URI to register in the client':
@@ -940,8 +940,8 @@ export const connectionMessages = defineMessages({
       'Die aktuellen Tokens bleiben in Gebrauch, bis Sie das angemeldete Konto bestätigen.',
     '{name} is connected.': '{name} ist verbunden.',
     'Signing in failed: {reason}': 'Anmeldung fehlgeschlagen: {reason}',
-    "This server has no public URL, so a web client can't receive the sign-in. Set server.public_url, or use an app with a desktop client.":
-      'Dieser Server hat keine öffentliche URL, daher kann ein Web-Client die Anmeldung nicht empfangen. Setzen Sie server.public_url oder nutzen Sie eine App mit Desktop-Client.',
+    "This server has no public URL, so a web client can't receive the sign-in. Set public_url, or use an app with a desktop client.":
+      'Dieser Server hat keine öffentliche URL, daher kann ein Web-Client die Anmeldung nicht empfangen. Setzen Sie public_url oder nutzen Sie eine App mit Desktop-Client.',
     'After you consent, the popup ends on a page that fails to load. Copy that page’s address from the popup and paste it here.':
       'Nach der Zustimmung endet das Popup auf einer Seite, die nicht lädt. Kopieren Sie deren Adresse aus dem Popup und fügen Sie sie hier ein.',
     'Redirect URI to register in the client':
@@ -1242,8 +1242,8 @@ export const connectionMessages = defineMessages({
       'Les jetons actuels restent utilisés jusqu’à ce que vous confirmiez le compte connecté.',
     '{name} is connected.': '{name} est connectée.',
     'Signing in failed: {reason}': 'La connexion a échoué\u00a0: {reason}',
-    "This server has no public URL, so a web client can't receive the sign-in. Set server.public_url, or use an app with a desktop client.":
-      'Ce serveur n’a pas d’URL publique\u00a0: un client web ne peut pas recevoir la connexion. Définissez server.public_url ou utilisez une application avec un client de bureau.',
+    "This server has no public URL, so a web client can't receive the sign-in. Set public_url, or use an app with a desktop client.":
+      'Ce serveur n’a pas d’URL publique\u00a0: un client web ne peut pas recevoir la connexion. Définissez public_url ou utilisez une application avec un client de bureau.',
     'After you consent, the popup ends on a page that fails to load. Copy that page’s address from the popup and paste it here.':
       'Après votre consentement, la fenêtre s’arrête sur une page qui ne se charge pas. Copiez l’adresse de cette page depuis la fenêtre et collez-la ici.',
     'Redirect URI to register in the client':
