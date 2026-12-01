@@ -405,9 +405,9 @@ type eventBatch struct {
 }
 
 // fits reports whether a finished run encoded in size bytes can join the
-// batch.
-func (b *eventBatch) fits(size int) bool {
-	return len(b.finished) < maxFinishedRuns && b.size+size <= maxFinishedBytes
+// batch of at most maxRuns finished runs.
+func (b *eventBatch) fits(size, maxRuns int) bool {
+	return len(b.finished) < maxRuns && b.size+size <= maxFinishedBytes
 }
 
 func (b *eventBatch) add(event *eventstore.Event, reported reportedEvent, size int) {
@@ -439,6 +439,8 @@ type eventFeed struct {
 	now           func() time.Time
 	// spawn runs a rebuild in the background.
 	spawn func(func())
+	// maxRuns is the most finished runs a report carries.
+	maxRuns int
 
 	held bool
 	// loaded reports that state was read or written under the lease.
@@ -493,6 +495,7 @@ func newEventFeed(events Events) *eventFeed {
 		steps:         &stepReader{runs: events.Runs},
 		services:      events.Services,
 		runKeySet:     events.RunKeySet,
+		maxRuns:       maxFinishedRuns,
 		now:           time.Now,
 		spawn:         func(fn func()) { go fn() },
 	}
@@ -680,7 +683,7 @@ func (f *eventFeed) read(ctx context.Context) bool {
 		size := 0
 		if reported.finished != nil {
 			size = encodedSize(*reported.finished)
-			if !batch.fits(size) {
+			if !batch.fits(size, f.maxRuns) {
 				batch.capped = true
 				break
 			}
