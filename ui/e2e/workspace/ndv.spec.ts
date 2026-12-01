@@ -16,17 +16,18 @@ import {
   showStepOutput,
   startDAG,
   startRunNow,
-  uniqueName,
-  waitForDAGAvailable,
   waitForRunStatus,
   writeLocalDAG,
 } from '../helpers/e2e';
 import {
   adminToken,
+  canvasNode,
+  dagPath,
   expect,
+  openWorkspace,
+  query,
   signIn,
-  test as base,
-  type FixtureDAG,
+  test,
 } from './fixtures';
 
 // parity:test-e2e-gaps (the step view of the canvas: NDV, step YAML, Set
@@ -97,29 +98,6 @@ steps:
     run: echo third
 `;
 
-const test = base.extend<{
-  /** Writes the YAML under a unique name; the DAG is deleted after the test. */
-  inlineDAG: (spec: string, prefix?: string) => Promise<FixtureDAG>;
-}>({
-  inlineDAG: async ({ request }, use) => {
-    const token = await adminToken(request);
-    const created: string[] = [];
-    await use(async (spec, prefix = 'e2e-ws-ndv') => {
-      const dagName = uniqueName(prefix);
-      const fileName = await writeLocalDAG(dagName, spec);
-      created.push(fileName);
-      await waitForDAGAvailable(request, token, fileName);
-      return { dagName, fileName };
-    });
-    for (const fileName of created) {
-      await request.delete(
-        `/api/v1/dags/${encodeURIComponent(fileName)}?remoteNode=local`,
-        { headers: { Authorization: `Bearer ${token}` } }
-      );
-    }
-  },
-});
-
 /** The saved text of the DAG, as the server has it. */
 async function readSpecOf(
   request: APIRequestContext,
@@ -158,10 +136,6 @@ async function serverNodeStatus(
   };
   return body.dagRunDetails.nodes?.find((node) => node.step.name === step)
     ?.status;
-}
-
-function canvasNode(page: Page, key: string): Locator {
-  return page.getByTestId('ww-canvas').getByTestId(`ve-canvas-node-${key}`);
 }
 
 // Longer than the latest a click on a step moves the view: a step panel
@@ -209,31 +183,8 @@ function nodeStatus(page: Page, key: string): Locator {
   return canvasNode(page, key).getByTestId('ve-canvas-node-status');
 }
 
-/** The URL of the workflow, on one run when given. */
-function workflowPath(fileName: string, runId?: string): string {
-  const base = `/dags/${encodeURIComponent(fileName)}`;
-  return runId ? `${base}?run=${encodeURIComponent(runId)}` : base;
-}
-
 function saveButton(page: Page): Locator {
   return page.locator('#save-config');
-}
-
-function query(page: Page, key: string): string | null {
-  return new URL(page.url()).searchParams.get(key);
-}
-
-/** Opens the workspace editor and waits for the canvas to show the first step. */
-async function openWorkspace(
-  page: Page,
-  gotoWorkspace: (page: Page, target: string) => Promise<void>,
-  target: string
-): Promise<void> {
-  await gotoWorkspace(page, target);
-  await expect(page.getByTestId('workflow-workspace')).toBeVisible({
-    timeout: 30_000,
-  });
-  await expect(canvasNode(page, 'steps[0]')).toBeVisible({ timeout: 30_000 });
 }
 
 /** Opens the node menu of the canvas with a right-click and picks a row. */
@@ -264,89 +215,179 @@ test.describe('workspace node details view', { tag: '@desktop' }, () => {
     await signIn(page);
   });
 
+  // One step through its node view: the outputs it declares before any run,
+  // then the run of the step once it ran.
   // parity:drawer-url-sync parity:run-graph-click-inspect
-  test('opens the node view on a double-click with the outputs of the run', async ({
+  test('opens the node view of a step before and after its run', async ({
     page,
     request,
     fixtureDAG,
-    gotoWorkspace,
   }) => {
-    test.setTimeout(150_000);
+    test.setTimeout(180_000);
     const token = await adminToken(request);
     const { dagName, fileName } = await fixtureDAG('visual-params.yaml');
+    const ndv = page.getByTestId('ndv');
+    const dock = page.getByTestId('ww-dock');
+
+    await test.step('shows the declared outputs of a step that never ran', async () => {
+      await openWorkspace(page, dagPath(fileName));
+      // No run: the bar has no run chip.
+      await expect(page.getByTestId('ww-run-chip')).toHaveCount(0);
+      await canvasNode(page, 'steps[0]').dblclick();
+      await expect(ndv).toBeVisible({ timeout: 30_000 });
+      const output = ndv.getByRole('region', { name: 'Output', exact: true });
+      await expect(
+        output.getByRole('region', { name: 'Declared outputs' })
+      ).toContainText('token', { timeout: 30_000 });
+    });
+
     const runId = await startDAG(request, token, fileName);
     await waitForRunStatus(request, token, dagName, runId, [
       'succeeded',
       'partially_succeeded',
     ]);
 
-    await openWorkspace(page, gotoWorkspace, workflowPath(fileName));
-    // One tab: the editor shows the latest run on its canvas and in the bar,
-    // and the Runs panel is collapsed at load.
-    await expect(page.getByTestId('ww-run-chip')).toBeVisible();
-    await expect(page.getByTestId('ww-dock')).toHaveAttribute(
-      'data-state',
-      'collapsed'
-    );
-    await expect(nodeStatus(page, 'steps[0]')).toHaveAttribute(
-      'data-status',
-      NODE_SUCCEEDED,
-      { timeout: 60_000 }
-    );
+    await test.step('selects on a click and opens the view on a double-click', async () => {
+      // No ?run: the latest run. One tab: the editor shows it on its canvas
+      // and in the bar, and the Runs panel is collapsed at load.
+      await openWorkspace(page, dagPath(fileName));
+      await expect(page.getByTestId('ww-run-chip')).toBeVisible();
+      await expect(dock).toHaveAttribute('data-state', 'collapsed');
+      await expect(nodeStatus(page, 'steps[0]')).toHaveAttribute(
+        'data-status',
+        NODE_SUCCEEDED,
+        { timeout: 60_000 }
+      );
 
-    // A single click only selects the step. It does not open the Runs panel.
-    await canvasNode(page, 'steps[0]').click();
-    await expect.poll(() => query(page, 'step')).toBe('prepare');
-    await expect(page.getByTestId('ndv')).toBeHidden();
-    expect(query(page, 'ndv')).toBeNull();
-    await expect(page.getByTestId('ww-dock')).toHaveAttribute(
-      'data-state',
-      'collapsed'
-    );
+      // The run chip keeps its own place in the bar: none of its facts runs
+      // under the Start button.
+      const start = page.locator('[data-ww-action="start"]');
+      const latest = page
+        .getByTestId('ww-run-chip')
+        .getByTestId('ww-run-latest');
+      const startBox = await start.boundingBox();
+      const latestBox = await latest.boundingBox();
+      expect(latestBox!.x + latestBox!.width).toBeLessThanOrEqual(startBox!.x);
 
-    await canvasNode(page, 'steps[0]').dblclick();
-    const ndv = page.getByTestId('ndv');
-    await expect(ndv).toBeVisible({ timeout: 30_000 });
-    await expect(ndv).toHaveAttribute('data-state', 'expanded');
-    await expect.poll(() => query(page, 'step')).toBe('prepare');
-    await expect.poll(() => query(page, 'ndv')).toBe('expanded');
+      // A single click only selects the step: the canvas and the step list of
+      // the Runs panel follow. The panel stays collapsed and the node view
+      // stays closed.
+      await canvasNode(page, 'steps[0]').click();
+      await expect.poll(() => query(page, 'step')).toBe('prepare');
+      expect(query(page, 'ndv')).toBeNull();
+      await expect(ndv).toBeHidden();
+      await expect(dock).toHaveAttribute('data-state', 'collapsed');
 
-    // The view sits below the workflow bar, so that Start and the run menu
-    // stay clickable.
-    const bar = await page.getByTestId('ww-bar').boundingBox();
-    expect((await ndv.boundingBox())!.y).toBeGreaterThanOrEqual(
-      bar!.y + bar!.height - 0.5
-    );
+      await viewSettled(page);
+      await canvasNode(page, 'steps[0]').dblclick();
+      await expect(ndv).toBeVisible({ timeout: 30_000 });
+      await expect(ndv).toHaveAttribute('data-state', 'expanded');
+      await expect.poll(() => query(page, 'step')).toBe('prepare');
+      await expect.poll(() => query(page, 'ndv')).toBe('expanded');
+      await expect(page.getByTestId('step-side-drawer')).toHaveCount(0);
 
-    // INPUT | CENTER | OUTPUT. The output column is the right side of the
-    // Runs panel for this step: the facts line and the tabs of the latest run.
-    await expect(ndv.getByRole('button', { name: 'Run step' })).toBeVisible();
-    await expect(ndv.getByRole('region', { name: 'Input' })).toBeVisible();
-    const output = ndv.getByRole('region', { name: 'Output', exact: true });
-    await expect(output).toBeVisible();
-    await expect(output.getByTestId('ww-step-output')).toHaveAttribute(
-      'data-run-id',
-      runId
-    );
-    await expect(output.getByTestId('ww-step-facts-line')).toBeVisible();
-    await expect(
-      output.getByRole('tab', { name: 'Output', exact: true })
-    ).toBeVisible();
+      // The view sits below the workflow bar, so that Start and the run menu
+      // stay clickable.
+      const bar = await page.getByTestId('ww-bar').boundingBox();
+      expect((await ndv.boundingBox())!.y).toBeGreaterThanOrEqual(
+        bar!.y + bar!.height - 0.5
+      );
+    });
 
-    // Escape closes the view and keeps the selection. It comes before the
-    // trial clicks below: their hover opens a tooltip that takes one Escape.
-    await page.keyboard.press('Escape');
-    await expect(ndv).toBeHidden();
-    await expect.poll(() => query(page, 'ndv')).toBeNull();
-    expect(query(page, 'step')).toBe('prepare');
+    await test.step('shows the step YAML and the run of the step', async () => {
+      // INPUT | CENTER | OUTPUT.
+      await expect(ndv.getByRole('button', { name: 'Run step' })).toBeVisible();
+      await expect(ndv.getByRole('region', { name: 'Input' })).toBeVisible();
 
-    // Open again: the view leaves Start and the run menu clickable.
-    await canvasNode(page, 'steps[0]').dblclick();
-    await expect(ndv).toBeVisible({ timeout: 30_000 });
-    await expect(ndv).toHaveAttribute('data-state', 'expanded');
-    await page
-      .locator('[data-ww-action="start"]')
-      .click({ trial: true, timeout: 5_000 });
+      // The YAML of the view is the editor of the step alone: coloured, from
+      // line 1, no change bars while nothing changed.
+      const yaml = ndv.getByTestId('ndv-center').locator('.monaco-editor');
+      await expect(yaml).toBeVisible({ timeout: 30_000 });
+      const yamlLines = yaml.locator('.view-lines');
+      await expect(yamlLines).toContainText('DAGU_OUTPUT_FILE', {
+        timeout: 30_000,
+      });
+      await expect(yamlLines).not.toContainText('GREETING');
+      await expect(yamlLines).not.toContainText('flaky');
+      await expect(yaml.locator('.line-numbers').first()).toHaveText('1');
+      await expect(yamlLines.locator('[class*="mtk"]').first()).toBeVisible();
+      // Many colours: keys, strings and the rest are not one plain text.
+      await expect
+        .poll(async () =>
+          yamlLines
+            .locator('span[class*="mtk"]')
+            .evaluateAll(
+              (spans) =>
+                new Set(spans.map((span) => getComputedStyle(span).color)).size
+            )
+        )
+        .toBeGreaterThan(1);
+      await expect(yaml.locator('.dag-change-added')).toHaveCount(0);
+      await expect(yaml.locator('.dag-change-modified')).toHaveCount(0);
+      await expect(
+        ndv.getByRole('button', { name: 'Copy YAML' })
+      ).toBeVisible();
+
+      // The output column is the right side of the Runs panel for this step,
+      // a tab when the view is narrow: the facts line of the step, then the
+      // tabs of the latest run.
+      await showStepOutput(ndv);
+      const stepOutput = ndv
+        .locator('#ndv-output')
+        .getByTestId('ww-step-output');
+      await expect(stepOutput).toHaveAttribute('data-run-id', runId);
+      await expect(stepOutput.getByTestId('ww-step-facts-line')).toContainText(
+        'Succeeded'
+      );
+      // The Output tab shows the output that the step wrote (token=abc123).
+      await stepOutput
+        .getByRole('tab', { name: 'Output', exact: true })
+        .click();
+      await expect(stepOutput).toContainText('abc123', { timeout: 30_000 });
+    });
+
+    await test.step('Escape closes the view, then clears the step', async () => {
+      await page.keyboard.press('Escape');
+      await expect(ndv).toBeHidden();
+      await expect.poll(() => query(page, 'ndv')).toBeNull();
+      expect(query(page, 'step')).toBe('prepare');
+      await page.keyboard.press('Escape');
+      await expect.poll(() => query(page, 'step')).toBeNull();
+    });
+
+    await test.step('the Open step command opens the view over the Runs panel', async () => {
+      // A panel that the user opens before the view shows stays open when
+      // the view closes: the expanded view covers the tab of the panel.
+      await dock
+        .getByRole('button', { name: 'Activity', exact: true })
+        .first()
+        .click();
+      await expect(dock).toHaveAttribute('data-state', 'open');
+
+      await canvasNode(page, 'steps[0]').click();
+      await viewSettled(page);
+      await canvasNode(page, 'steps[0]')
+        .locator('..')
+        .getByRole('button', { name: 'Open step', exact: true })
+        .click();
+      await expect(ndv).toBeVisible({ timeout: 30_000 });
+      await expect.poll(() => query(page, 'step')).toBe('prepare');
+      await expect.poll(() => query(page, 'ndv')).toBe('expanded');
+
+      await page.keyboard.press('Escape');
+      await expect(ndv).toBeHidden();
+      await expect(dock).toHaveAttribute('data-state', 'open');
+    });
+
+    // Last: the hover of the trial click opens a tooltip that takes an Escape.
+    await test.step('leaves Start clickable over the open view', async () => {
+      await canvasNode(page, 'steps[0]').dblclick();
+      await expect(ndv).toBeVisible({ timeout: 30_000 });
+      await expect(ndv).toHaveAttribute('data-state', 'expanded');
+      await page
+        .locator('[data-ww-action="start"]')
+        .click({ trial: true, timeout: 5_000 });
+    });
   });
 
   // A single click opens the step panel over the canvas, on the step in the
@@ -356,7 +397,6 @@ test.describe('workspace node details view', { tag: '@desktop' }, () => {
     page,
     request,
     inlineDAG,
-    gotoWorkspace,
   }) => {
     test.setTimeout(150_000);
     const token = await adminToken(request);
@@ -364,7 +404,7 @@ test.describe('workspace node details view', { tag: '@desktop' }, () => {
     const runId = await startDAG(request, token, fileName);
     await waitForRunStatus(request, token, dagName, runId, ['failed']);
 
-    await openWorkspace(page, gotoWorkspace, workflowPath(fileName));
+    await openWorkspace(page, dagPath(fileName));
     await expect(nodeStatus(page, 'steps[1]')).toHaveAttribute(
       'data-status',
       NODE_FAILED,
@@ -430,151 +470,6 @@ test.describe('workspace node details view', { tag: '@desktop' }, () => {
     await expect(dock).toHaveAttribute('data-state', 'collapsed');
   });
 
-  // parity:drawer-url-sync
-  test('shows the declared outputs of a step that never ran', async ({
-    page,
-    fixtureDAG,
-    gotoWorkspace,
-  }) => {
-    test.setTimeout(120_000);
-    const { fileName } = await fixtureDAG('visual-params.yaml');
-
-    await openWorkspace(page, gotoWorkspace, workflowPath(fileName));
-    // No run: the bar has no run chip.
-    await expect(page.getByTestId('ww-run-chip')).toHaveCount(0);
-    await canvasNode(page, 'steps[0]').dblclick();
-    const ndv = page.getByTestId('ndv');
-    await expect(ndv).toBeVisible({ timeout: 30_000 });
-    const output = ndv.getByRole('region', { name: 'Output', exact: true });
-    await expect(
-      output.getByRole('region', { name: 'Declared outputs' })
-    ).toContainText('token', { timeout: 30_000 });
-  });
-
-  // parity:drawer-url-sync parity:run-graph-click-inspect
-  test('shows the run of the step in the node view and the Run panel', async ({
-    page,
-    request,
-    fixtureDAG,
-    gotoWorkspace,
-  }) => {
-    test.setTimeout(150_000);
-    const token = await adminToken(request);
-    const { dagName, fileName } = await fixtureDAG('visual-params.yaml');
-    const runId = await startDAG(request, token, fileName);
-    await waitForRunStatus(request, token, dagName, runId, [
-      'succeeded',
-      'partially_succeeded',
-    ]);
-
-    // No ?run: the latest run.
-    await openWorkspace(page, gotoWorkspace, workflowPath(fileName));
-    await expect(nodeStatus(page, 'steps[0]')).toHaveAttribute(
-      'data-status',
-      NODE_SUCCEEDED,
-      { timeout: 60_000 }
-    );
-
-    // The run chip keeps its own place in the bar: none of its facts runs
-    // under the Start button.
-    const start = page.locator('[data-ww-action="start"]');
-    const latest = page.getByTestId('ww-run-chip').getByTestId('ww-run-latest');
-    const startBox = await start.boundingBox();
-    const latestBox = await latest.boundingBox();
-    expect(latestBox!.x + latestBox!.width).toBeLessThanOrEqual(startBox!.x);
-
-    const ndv = page.getByTestId('ndv');
-    const dock = page.getByTestId('ww-dock');
-    // A click selects the step: the canvas and the step list of the Runs
-    // panel follow. The panel stays collapsed and the node view stays closed.
-    await canvasNode(page, 'steps[0]').click();
-    await expect.poll(() => query(page, 'step')).toBe('prepare');
-    expect(query(page, 'ndv')).toBeNull();
-    await expect(ndv).toBeHidden();
-    await expect(dock).toHaveAttribute('data-state', 'collapsed');
-
-    // A double click opens the node view, with the facts of the run in the
-    // OUTPUT column.
-    await viewSettled(page);
-    await canvasNode(page, 'steps[0]').dblclick();
-    await expect(ndv).toBeVisible({ timeout: 30_000 });
-    await expect(ndv).toHaveAttribute('data-state', 'expanded');
-    await expect.poll(() => query(page, 'step')).toBe('prepare');
-    await expect.poll(() => query(page, 'ndv')).toBe('expanded');
-    await expect(page.getByTestId('step-side-drawer')).toHaveCount(0);
-
-    // The YAML of the view is the editor of the step alone: coloured, from
-    // line 1, no change bars while nothing changed.
-    const yaml = ndv.getByTestId('ndv-center').locator('.monaco-editor');
-    await expect(yaml).toBeVisible({ timeout: 30_000 });
-    const yamlLines = yaml.locator('.view-lines');
-    await expect(yamlLines).toContainText('DAGU_OUTPUT_FILE', {
-      timeout: 30_000,
-    });
-    await expect(yamlLines).not.toContainText('GREETING');
-    await expect(yamlLines).not.toContainText('flaky');
-    await expect(yaml.locator('.line-numbers').first()).toHaveText('1');
-    await expect(yamlLines.locator('[class*="mtk"]').first()).toBeVisible();
-    // Many colours: keys, strings and the rest are not one plain text.
-    await expect
-      .poll(async () =>
-        yamlLines
-          .locator('span[class*="mtk"]')
-          .evaluateAll(
-            (spans) =>
-              new Set(spans.map((span) => getComputedStyle(span).color)).size
-          )
-      )
-      .toBeGreaterThan(1);
-    await expect(yaml.locator('.dag-change-added')).toHaveCount(0);
-    await expect(yaml.locator('.dag-change-modified')).toHaveCount(0);
-    await expect(ndv.getByRole('button', { name: 'Copy YAML' })).toBeVisible();
-
-    // The output column is a tab when the view is narrow: the facts line of
-    // the step, then the tabs of the latest run.
-    await showStepOutput(ndv);
-    const stepOutput = ndv.locator('#ndv-output').getByTestId('ww-step-output');
-    await expect(stepOutput).toHaveAttribute('data-run-id', runId);
-    await expect(stepOutput.getByTestId('ww-step-facts-line')).toContainText(
-      'Succeeded'
-    );
-    // The Output tab shows the output that the step wrote (token=abc123).
-    await stepOutput.getByRole('tab', { name: 'Output', exact: true }).click();
-    await expect(stepOutput).toContainText('abc123', { timeout: 30_000 });
-
-    // Escape closes the node view and keeps the step; a second Escape clears
-    // the step.
-    await page.keyboard.press('Escape');
-    await expect(ndv).toBeHidden();
-    await expect.poll(() => query(page, 'ndv')).toBeNull();
-    expect(query(page, 'step')).toBe('prepare');
-    await page.keyboard.press('Escape');
-    await expect.poll(() => query(page, 'step')).toBeNull();
-
-    // A panel that the user opens before the view shows stays open when the
-    // view closes: the expanded view covers the tab of the panel.
-    await dock
-      .getByRole('button', { name: 'Activity', exact: true })
-      .first()
-      .click();
-    await expect(dock).toHaveAttribute('data-state', 'open');
-
-    // The Open step command of the node toolbar opens the node view again.
-    await canvasNode(page, 'steps[0]').click();
-    await viewSettled(page);
-    await canvasNode(page, 'steps[0]')
-      .locator('..')
-      .getByRole('button', { name: 'Open step', exact: true })
-      .click();
-    await expect(ndv).toBeVisible({ timeout: 30_000 });
-    await expect.poll(() => query(page, 'step')).toBe('prepare');
-    await expect.poll(() => query(page, 'ndv')).toBe('expanded');
-
-    await page.keyboard.press('Escape');
-    await expect(ndv).toBeHidden();
-    await expect(dock).toHaveAttribute('data-state', 'open');
-  });
-
   // The YAML button of the toolbar opens the whole definition in the same
   // right panel on the editor and on the run definition (?def=run). The
   // run definition is read-only and takes no edit. The stale dot of the run
@@ -584,7 +479,6 @@ test.describe('workspace node details view', { tag: '@desktop' }, () => {
     page,
     request,
     fixtureDAG,
-    gotoWorkspace,
   }) => {
     test.setTimeout(180_000);
     const token = await adminToken(request);
@@ -641,7 +535,7 @@ test.describe('workspace node details view', { tag: '@desktop' }, () => {
     // The editor first: the reference of the geometry. On a wide window its
     // YAML is the YAML tab of the right column, and the run definition takes
     // the width of the column.
-    await openWorkspace(page, gotoWorkspace, workflowPath(fileName, runId));
+    await openWorkspace(page, dagPath(fileName, runId));
     const toolbar = page.getByTestId('ve-toolbar');
     const column = page.getByTestId('ww-right-column');
     const inColumn = await column.isVisible();
@@ -668,7 +562,7 @@ test.describe('workspace node details view', { tag: '@desktop' }, () => {
     const editorWidth = editorBox?.panel.width ?? (await rect(column)).width;
 
     // The stale dot opens the definition of the run in place of the editor.
-    await page.goto(workflowPath(fileName, runId));
+    await page.goto(dagPath(fileName, runId));
     const dot = page.getByTestId('ww-run-stale-dot');
     await expect(dot).toBeVisible({ timeout: 30_000 });
     await expect(dot).toHaveAttribute('aria-pressed', 'false');
@@ -805,19 +699,19 @@ test.describe('workspace node details view', { tag: '@desktop' }, () => {
     await expect(dot).toHaveAttribute('aria-pressed', 'false');
   });
 
-  // The YAML editor never unmounts when the frame changes its layout.
+  // The save state follows the document, not the characters: a blank line
+  // is no change. The numbers of the step view start at 1. The YAML editor
+  // never unmounts when the frame changes its layout.
   // parity:chg-step-yaml-live
-  test('keeps the typed step YAML across the form, and undoes it', async ({
+  test('keeps Save off for a blank line, and the typed step YAML across the form until undo', async ({
     page,
     fixtureDAG,
-    gotoWorkspace,
   }) => {
     test.setTimeout(120_000);
     const { fileName } = await fixtureDAG('visual-params.yaml');
 
     await openWorkspace(
       page,
-      gotoWorkspace,
       `/dags/${encodeURIComponent(fileName)}?step=prepare&ndv=expanded`
     );
     const ndv = page.getByTestId('ndv');
@@ -827,76 +721,52 @@ test.describe('workspace node details view', { tag: '@desktop' }, () => {
     const editor = page.getByTestId('ndv-center').locator('.monaco-editor');
     await expect(editor).toBeVisible({ timeout: 30_000 });
     const lines = editor.locator('.view-lines');
-    await expect(saveButton(page)).toBeDisabled();
-
-    // A YAML comment at the end of the run line of the step.
-    await editor
+    const runLine = editor
       .locator('.view-line')
-      .filter({ hasText: 'DAGU_OUTPUT_FILE' })
-      .click();
-    await page.keyboard.press('End');
-    await page.keyboard.type(' #ndvmarker');
-    await expect(lines).toContainText('ndvmarker');
-    await expect(saveButton(page)).toBeEnabled({ timeout: 30_000 });
-
-    // The node view has no dock button: the form and the YAML take turns.
-    await expect(
-      ndv.getByRole('button', { name: 'Dock to the side', exact: true })
-    ).toHaveCount(0);
-    await ndv.getByRole('button', { name: 'Form', exact: true }).click();
-    await ndv.getByRole('button', { name: 'YAML', exact: true }).click();
-    await expect(ndv).toHaveAttribute('data-state', 'expanded');
-    await expect(lines).toContainText('ndvmarker');
-
-    // The undo history survived too. Monaco may keep the typing as more
-    // than one undo step; an undo at the bottom of the stack does nothing.
-    await editor
-      .locator('.view-line')
-      .filter({ hasText: 'DAGU_OUTPUT_FILE' })
-      .click();
-    await expect(async () => {
-      await page.keyboard.press('ControlOrMeta+z');
-      await expect(lines).not.toContainText('ndvmarker', { timeout: 1_000 });
-    }).toPass({ timeout: 15_000 });
-    await expect(saveButton(page)).toBeDisabled({ timeout: 30_000 });
-  });
-
-  // The save state follows the document, not the characters: a blank line
-  // is no change. The numbers of the step view start at 1.
-  test('keeps Save off for a blank line and numbers the step lines from 1', async ({
-    page,
-    fixtureDAG,
-    gotoWorkspace,
-  }) => {
-    test.setTimeout(120_000);
-    const { fileName } = await fixtureDAG('visual-params.yaml');
-
-    await openWorkspace(
-      page,
-      gotoWorkspace,
-      `/dags/${encodeURIComponent(fileName)}?step=prepare&ndv=expanded`
-    );
-    const editor = page.getByTestId('ndv-center').locator('.monaco-editor');
-    await expect(editor).toBeVisible({ timeout: 30_000 });
+      .filter({ hasText: 'DAGU_OUTPUT_FILE' });
     await expect(saveButton(page)).toBeDisabled();
     await expect(editor.locator('.line-numbers').first()).toHaveText('1');
 
-    await editor
-      .locator('.view-line')
-      .filter({ hasText: 'DAGU_OUTPUT_FILE' })
-      .click();
-    await page.keyboard.press('End');
-    await page.keyboard.press('Enter');
-    await page.keyboard.press('Enter');
-    await expect(editor.locator('.line-numbers').first()).toHaveText('1');
-    // The two new lines are in reach of the cursor and change nothing.
-    await page.keyboard.type('  ');
-    await expect(saveButton(page)).toBeDisabled();
-    await expect(editor.locator('.dag-change-added')).toHaveCount(0);
+    await test.step('a blank line is no change', async () => {
+      await runLine.click();
+      await page.keyboard.press('End');
+      await page.keyboard.press('Enter');
+      await page.keyboard.press('Enter');
+      await expect(editor.locator('.line-numbers').first()).toHaveText('1');
+      // The two new lines are in reach of the cursor and change nothing.
+      await page.keyboard.type('  ');
+      await expect(saveButton(page)).toBeDisabled();
+      await expect(editor.locator('.dag-change-added')).toHaveCount(0);
+    });
 
-    // A real change turns Save on.
-    await page.keyboard.type('# real');
-    await expect(saveButton(page)).toBeEnabled({ timeout: 30_000 });
+    await test.step('a typed comment stays across the form', async () => {
+      // A YAML comment at the end of the run line of the step.
+      await runLine.click();
+      await page.keyboard.press('End');
+      await page.keyboard.type(' #ndvmarker');
+      await expect(lines).toContainText('ndvmarker');
+      await expect(saveButton(page)).toBeEnabled({ timeout: 30_000 });
+
+      // The node view has no dock button: the form and the YAML take turns.
+      await expect(
+        ndv.getByRole('button', { name: 'Dock to the side', exact: true })
+      ).toHaveCount(0);
+      await ndv.getByRole('button', { name: 'Form', exact: true }).click();
+      await ndv.getByRole('button', { name: 'YAML', exact: true }).click();
+      await expect(ndv).toHaveAttribute('data-state', 'expanded');
+      await expect(lines).toContainText('ndvmarker');
+    });
+
+    await test.step('the undo history survived too', async () => {
+      // Monaco may keep the typing as more than one undo step; an undo at the
+      // bottom of the stack does nothing.
+      await runLine.click();
+      await expect(async () => {
+        await page.keyboard.press('ControlOrMeta+z');
+        await expect(lines).not.toContainText('ndvmarker', { timeout: 1_000 });
+      }).toPass({ timeout: 15_000 });
+      await expect(saveButton(page)).toBeDisabled({ timeout: 30_000 });
+    });
   });
 
   for (const [label, pinned] of [
@@ -909,7 +779,6 @@ test.describe('workspace node details view', { tag: '@desktop' }, () => {
       page,
       request,
       inlineDAG,
-      gotoWorkspace,
     }) => {
       test.setTimeout(180_000);
       const token = await adminToken(request);
@@ -917,11 +786,7 @@ test.describe('workspace node details view', { tag: '@desktop' }, () => {
       const runId = await startDAG(request, token, fileName);
       await waitForRunStatus(request, token, dagName, runId, ['succeeded']);
 
-      await openWorkspace(
-        page,
-        gotoWorkspace,
-        workflowPath(fileName, pinned ? runId : undefined)
-      );
+      await openWorkspace(page, dagPath(fileName, pinned ? runId : undefined));
       const first = nodeStatus(page, 'steps[0]');
       await expect(first).toHaveAttribute('data-status', NODE_SUCCEEDED, {
         timeout: 60_000,
@@ -930,10 +795,10 @@ test.describe('workspace node details view', { tag: '@desktop' }, () => {
       // Optimistic: the server never sees this change, and the refresh of the
       // run waits until the ring has changed.
       // The latest run comes with the DAG; its own read is held too.
-      const dagPath = `/dags/${encodeURIComponent(fileName)}`;
+      const dagRoute = dagPath(fileName);
       const runPath = `/dag-runs/${encodeURIComponent(dagName)}/${encodeURIComponent(runId)}`;
       const isDetails = (url: URL) =>
-        url.pathname.endsWith(dagPath) || url.pathname.endsWith(runPath);
+        url.pathname.endsWith(dagRoute) || url.pathname.endsWith(runPath);
       const isStatusPatch = (url: URL) =>
         url.pathname.endsWith('/steps/first/status');
       let holding = false;
@@ -1018,7 +883,6 @@ test.describe('workspace node details view', { tag: '@desktop' }, () => {
     page,
     request,
     inlineDAG,
-    gotoWorkspace,
   }) => {
     test.setTimeout(180_000);
     const token = await adminToken(request);
@@ -1040,7 +904,7 @@ test.describe('workspace node details view', { tag: '@desktop' }, () => {
       'second'
     );
 
-    await openWorkspace(page, gotoWorkspace, workflowPath(fileName, runId));
+    await openWorkspace(page, dagPath(fileName, runId));
     await expect(nodeStatus(page, 'steps[0]')).toHaveAttribute(
       'data-status',
       NODE_SUCCEEDED,
@@ -1089,7 +953,6 @@ test.describe('workspace node details view', { tag: '@desktop' }, () => {
     page,
     request,
     inlineDAG,
-    gotoWorkspace,
   }) => {
     test.setTimeout(150_000);
     const token = await adminToken(request);
@@ -1097,7 +960,7 @@ test.describe('workspace node details view', { tag: '@desktop' }, () => {
     const runId = await startDAG(request, token, fileName);
     await waitForRunStatus(request, token, dagName, runId, ['failed']);
 
-    await openWorkspace(page, gotoWorkspace, workflowPath(fileName, runId));
+    await openWorkspace(page, dagPath(fileName, runId));
     const dock = page.getByTestId('ww-dock');
     await expect(dock).toHaveAttribute('data-state', 'open', {
       timeout: 30_000,
@@ -1131,12 +994,11 @@ test.describe('workspace node details view', { tag: '@desktop' }, () => {
   test('opens the Log tab on the failed step of a run started here', async ({
     page,
     inlineDAG,
-    gotoWorkspace,
   }) => {
     test.setTimeout(150_000);
     const { fileName } = await inlineDAG(FAILING);
 
-    await openWorkspace(page, gotoWorkspace, workflowPath(fileName));
+    await openWorkspace(page, dagPath(fileName));
     const dock = page.getByTestId('ww-dock');
     await expect(dock).toHaveAttribute('data-state', 'collapsed');
     await page.locator('[data-ww-action="start"]').click();
@@ -1171,7 +1033,6 @@ test.describe('workspace node details view', { tag: '@desktop' }, () => {
     page,
     request,
     inlineDAG,
-    gotoWorkspace,
   }) => {
     test.setTimeout(150_000);
     const token = await adminToken(request);
@@ -1180,7 +1041,6 @@ test.describe('workspace node details view', { tag: '@desktop' }, () => {
 
     await openWorkspace(
       page,
-      gotoWorkspace,
       `/dags/${encodeURIComponent(fileName)}?step=${encodeURIComponent('second step')}&ndv=expanded`
     );
     const ndv = page.getByTestId('ndv');
@@ -1290,7 +1150,7 @@ test.describe('workspace node details view', { tag: '@desktop' }, () => {
     }) => {
       test.setTimeout(150_000);
       const { fileName } = await inlineDAG(NO_ID);
-      await gotoWorkspace(page, `${workflowPath(fileName)}?${search}`);
+      await gotoWorkspace(page, `${dagPath(fileName)}?${search}`);
       const ndv = page.getByTestId('ndv');
       await expect(ndv).toBeVisible({ timeout: 30_000 });
       if (scope === 'ndv-center') {
@@ -1355,7 +1215,7 @@ test.describe('workspace node details view', { tag: '@desktop' }, () => {
 
       await gotoWorkspace(
         page,
-        `${workflowPath(fileName, runId)}${snapshot ? '&def=run' : ''}&step=second&ndv=expanded&dock=log`
+        `${dagPath(fileName, runId)}${snapshot ? '&def=run' : ''}&step=second&ndv=expanded&dock=log`
       );
       // Beside a phone layout (768px and up) the editor's view is in the
       // layer over the zone and the right column.
@@ -1423,7 +1283,21 @@ test.describe('workspace node details view', { tag: '@desktop' }, () => {
       await expect
         .poll(() => query(page, 'run'), { timeout: 60_000 })
         .not.toBe(runId);
-      await page.waitForTimeout(1500);
+      // The frames cover the load of the new run: it ends when the run
+      // definition and the OUTPUT column of the view show that run.
+      const started = query(page, 'run')!;
+      if (snapshot) {
+        await expect(page.getByTestId('ww-run-definition')).toHaveAttribute(
+          'data-run-id',
+          started,
+          { timeout: 30_000 }
+        );
+      }
+      await expect(ndv.getByTestId('ww-step-output')).toHaveAttribute(
+        'data-run-id',
+        started,
+        { timeout: 30_000 }
+      );
 
       const frames = await page.evaluate(() => {
         cancelAnimationFrame((window as unknown as { __raf: number }).__raf);

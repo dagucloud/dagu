@@ -2,17 +2,15 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import type { Page } from '@playwright/test';
+import { openColumnTab } from '../helpers/e2e';
 import {
-  loadStack,
-  loginViaAPI,
-  openColumnTab,
-  startDAG,
-  uniqueName,
-  waitForDAGAvailable,
-  waitForRunStatus,
-  writeLocalDAG,
-} from '../helpers/e2e';
-import { test as base, expect, signIn } from './fixtures';
+  createDAG,
+  deleteDAG,
+  expect,
+  runToEnd,
+  signIn,
+  test as base,
+} from './fixtures';
 
 // parity:crit-theme-awareness (the bar and the Rename and Delete buttons in
 // light and dark, in en and ja, at three widths). The bar is one: the run chip
@@ -282,29 +280,23 @@ async function checkEditButtons(
 
 type RanDAG = { fileName: string; runId: string };
 
-/** Writes the DAG, runs it to success, and deletes it after the test. */
-const test = base.extend<{ ranDAG: RanDAG }>({
-  ranDAG: async ({ request }, use) => {
-    const stack = await loadStack();
-    const token = await loginViaAPI(
-      request,
-      stack.auth.adminUsername,
-      stack.auth.adminPassword
-    );
-    const dagName = uniqueName('e2e-ws-theme');
-    const fileName = await writeLocalDAG(dagName, spec());
-    try {
-      await waitForDAGAvailable(request, token, fileName);
-      const runId = await startDAG(request, token, fileName);
-      await waitForRunStatus(request, token, dagName, runId, ['succeeded']);
-      await use({ fileName, runId });
-    } finally {
-      await request.delete(
-        `/api/v1/dags/${encodeURIComponent(fileName)}?remoteNode=local`,
-        { headers: { Authorization: `Bearer ${token}` } }
-      );
-    }
-  },
+/**
+ * Writes the DAG and runs it to success. The tests of a worker share it: they
+ * only look at it.
+ */
+const test = base.extend<object, { ranDAG: RanDAG }>({
+  ranDAG: [
+    async ({ workerAPI }, use) => {
+      const dag = await createDAG(workerAPI, spec(), 'e2e-ws-theme');
+      try {
+        const runId = await runToEnd(workerAPI, dag);
+        await use({ fileName: dag.fileName, runId });
+      } finally {
+        await deleteDAG(workerAPI, dag.fileName);
+      }
+    },
+    { scope: 'worker', timeout: 120_000 },
+  ],
 });
 
 type Route = 'latest' | 'pinned';

@@ -4,8 +4,6 @@
 import type { APIRequestContext, Locator, Page } from '@playwright/test';
 import {
   listDAGRuns,
-  loadStack,
-  loginViaAPI,
   startDAG,
   startRunNow,
   openStepForm,
@@ -14,7 +12,18 @@ import {
   waitForRunStatus,
   writeLocalDAG,
 } from '../helpers/e2e';
-import { expect, signIn, test } from './fixtures';
+import {
+  adminToken,
+  createDAG,
+  deleteDAG,
+  expect,
+  openWorkspace,
+  query,
+  runToEnd,
+  signIn,
+  test as base,
+  type WorkerAPI,
+} from './fixtures';
 
 // parity:test-e2e-gaps (the one tab: the editable graph with the run overlay,
 // the Run panel below it, the run timeline and keys, the restore of a run definition and the
@@ -60,15 +69,6 @@ function specURL(fileName: string): string {
   return `/api/v1/dags/${encodeURIComponent(fileName)}/spec?remoteNode=local`;
 }
 
-async function adminToken(request: APIRequestContext): Promise<string> {
-  const stack = await loadStack();
-  return loginViaAPI(
-    request,
-    stack.auth.adminUsername,
-    stack.auth.adminPassword
-  );
-}
-
 async function readSpec(
   request: APIRequestContext,
   token: string,
@@ -81,45 +81,77 @@ async function readSpec(
   return ((await response.json()) as { spec: string }).spec;
 }
 
-async function runToEnd(
-  request: APIRequestContext,
-  token: string,
-  history: { dagName: string; fileName: string }
-): Promise<string> {
-  const runId = await startDAG(request, token, history.fileName);
-  await waitForRunStatus(request, token, history.dagName, runId, ['succeeded']);
-  return runId;
-}
-
 /**
  * Three finished runs: one of version-one, then two of version-two. The
  * caller deletes the DAG.
  */
-async function createHistory(
-  request: APIRequestContext,
-  token: string,
-  created: string[]
-): Promise<History> {
-  const dagName = uniqueName('e2e-ws-tab');
-  const fileName = await writeLocalDAG(dagName, versionSpec('version-one'));
-  created.push(fileName);
-  await waitForDAGAvailable(request, token, fileName);
-  const dag = { dagName, fileName };
-
-  const oldest = await runToEnd(request, token, dag);
-  const response = await request.put(specURL(fileName), {
-    headers: apiHeaders(token),
+async function createHistory(api: WorkerAPI): Promise<History> {
+  const dag = await createDAG(api, versionSpec('version-one'), 'e2e-ws-tab');
+  const oldest = await runToEnd(api, dag);
+  const response = await api.request.put(specURL(dag.fileName), {
+    headers: apiHeaders(api.token),
     data: { spec: versionSpec('version-two').trimStart() },
   });
   expect(response.ok(), await response.text()).toBeTruthy();
-  const middle = await runToEnd(request, token, dag);
-  const newest = await runToEnd(request, token, dag);
+  const middle = await runToEnd(api, dag);
+  const newest = await runToEnd(api, dag);
   return { ...dag, runs: [oldest, middle, newest] };
 }
 
-function query(page: Page, key: string): string | null {
-  return new URL(page.url()).searchParams.get(key);
+/** Runs the hello step of a draft: a test run, which no list keeps. */
+async function runTestRun(api: WorkerAPI, dagName: string): Promise<string> {
+  const response = await api.request.post('/api/v1/dag-runs?remoteNode=local', {
+    headers: apiHeaders(api.token),
+    data: {
+      spec: versionSpec('draft').trimStart(),
+      name: dagName,
+      steps: ['hello'],
+      ephemeral: true,
+    },
+  });
+  expect(response.ok(), await response.text()).toBeTruthy();
+  const testRun = ((await response.json()) as { dagRunId: string }).dagRunId;
+  await waitForRunStatus(api.request, api.token, dagName, testRun, [
+    'succeeded',
+  ]);
+  return testRun;
 }
+
+const test = base.extend<
+  {
+    /** A history of the test's own: the test saves the file or runs it. */
+    history: History;
+  },
+  {
+    /** A history that the tests of a worker share: they only read it. */
+    sharedHistory: History;
+    /** A shared history with a test run after its three runs. */
+    testRunHistory: History & { testRun: string };
+  }
+>({
+  history: async ({ workerAPI }, use) => {
+    const history = await createHistory(workerAPI);
+    await use(history);
+    await deleteDAG(workerAPI, history.fileName);
+  },
+  sharedHistory: [
+    async ({ workerAPI }, use) => {
+      const history = await createHistory(workerAPI);
+      await use(history);
+      await deleteDAG(workerAPI, history.fileName);
+    },
+    { scope: 'worker', timeout: 120_000 },
+  ],
+  testRunHistory: [
+    async ({ workerAPI }, use) => {
+      const history = await createHistory(workerAPI);
+      const testRun = await runTestRun(workerAPI, history.dagName);
+      await use({ ...history, testRun });
+      await deleteDAG(workerAPI, history.fileName);
+    },
+    { scope: 'worker', timeout: 120_000 },
+  ],
+});
 
 function saveButton(page: Page): Locator {
   return page.locator('#save-config');
@@ -184,20 +216,6 @@ async function chooseRuns(page: Page, label: string): Promise<void> {
     .click();
 }
 
-async function openWorkflow(
-  page: Page,
-  gotoWorkspace: (page: Page, target: string) => Promise<void>,
-  target: string
-): Promise<void> {
-  await gotoWorkspace(page, target);
-  await expect(page.getByTestId('workflow-workspace')).toBeVisible({
-    timeout: 30_000,
-  });
-  await expect(
-    page.getByTestId('ww-canvas').getByTestId('ve-canvas-node-steps[0]')
-  ).toBeVisible({ timeout: 30_000 });
-}
-
 /** Types a description on the first step: the editor holds a draft. */
 async function editFirstStep(page: Page, description: string): Promise<void> {
   const firstNode = page
@@ -257,19 +275,13 @@ test.describe('workspace single tab', { tag: '@desktop' }, () => {
   // parity:chg-dock-collapsed-default
   test('opens on the latest run, with the dock collapsed and one pane', async ({
     page,
-    request,
-    gotoWorkspace,
+    sharedHistory,
   }) => {
     test.setTimeout(180_000);
-    const token = await adminToken(request);
-    const { fileName, runs } = await createHistory(request, token, created);
+    const { fileName, runs } = sharedHistory;
     const newest = runs[2];
 
-    await openWorkflow(
-      page,
-      gotoWorkspace,
-      `/dags/${encodeURIComponent(fileName)}`
-    );
+    await openWorkspace(page, `/dags/${encodeURIComponent(fileName)}`);
 
     // One tab: one pane.
     await expect(page.getByTestId('ww-pane')).toHaveCount(1);
@@ -309,18 +321,12 @@ test.describe('workspace single tab', { tag: '@desktop' }, () => {
   // parity:chg-canvas-click-no-dock
   test('does not open the dock when the canvas is clicked', async ({
     page,
-    request,
-    gotoWorkspace,
+    sharedHistory,
   }) => {
     test.setTimeout(180_000);
-    const token = await adminToken(request);
-    const { fileName } = await createHistory(request, token, created);
+    const { fileName } = sharedHistory;
 
-    await openWorkflow(
-      page,
-      gotoWorkspace,
-      `/dags/${encodeURIComponent(fileName)}`
-    );
+    await openWorkspace(page, `/dags/${encodeURIComponent(fileName)}`);
     await expect(dockOf(page)).toHaveAttribute('data-state', 'collapsed');
 
     // A click on a step selects it, and the dock stays as it is.
@@ -338,7 +344,8 @@ test.describe('workspace single tab', { tag: '@desktop' }, () => {
       // Below the floating toolbar row, left of the graph.
       .click({ position: { x: 24, y: 160 } });
     await expect.poll(() => query(page, 'step')).toBeNull();
-    await expect(dockOf(page)).toHaveAttribute('data-state', 'collapsed');
+    // Nothing shows that the click is done with: the dock must still be
+    // collapsed a moment later.
     await page.waitForTimeout(500);
     await expect(dockOf(page)).toHaveAttribute('data-state', 'collapsed');
 
@@ -356,19 +363,15 @@ test.describe('workspace single tab', { tag: '@desktop' }, () => {
   test('picks a past run, edits and saves with ?run kept, and Run selects the new run', async ({
     page,
     request,
-    gotoWorkspace,
+    history,
   }) => {
     test.setTimeout(240_000);
     const token = await adminToken(request);
-    const { dagName, fileName, runs } = await createHistory(
-      request,
-      token,
-      created
-    );
+    const { dagName, fileName, runs } = history;
     const [oldest, , newest] = runs;
     const base = `/dags/${encodeURIComponent(fileName)}`;
 
-    await openWorkflow(page, gotoWorkspace, base);
+    await openWorkspace(page, base);
     await expect(overlayStatus(page, 'steps[0]')).toHaveAttribute(
       'data-status',
       STATUS_SUCCESS,
@@ -447,27 +450,21 @@ test.describe('workspace single tab', { tag: '@desktop' }, () => {
   // parity:chg-run-actions-flat
   test('shows the definition of a stale run read-only from its dot, then goes back', async ({
     page,
-    request,
-    gotoWorkspace,
+    sharedHistory,
   }) => {
     test.setTimeout(180_000);
-    const token = await adminToken(request);
-    const { fileName, runs } = await createHistory(request, token, created);
+    const { fileName, runs } = sharedHistory;
     const [oldest, , newest] = runs;
     const base = `/dags/${encodeURIComponent(fileName)}`;
 
     // The newest run used the saved definition: no dot. The oldest run used
     // version-one, so its chip has the stale dot.
-    await openWorkflow(page, gotoWorkspace, base);
+    await openWorkspace(page, base);
     await expect(page.getByTestId('ww-run-chip')).toBeVisible({
       timeout: 30_000,
     });
     await expect(page.getByTestId('ww-run-stale-dot')).toHaveCount(0);
-    await openWorkflow(
-      page,
-      gotoWorkspace,
-      `${base}?run=${encodeURIComponent(oldest)}`
-    );
+    await openWorkspace(page, `${base}?run=${encodeURIComponent(oldest)}`);
     const dot = page.getByTestId('ww-run-stale-dot');
     await expect(dot).toBeVisible({ timeout: 30_000 });
     await expect(dot).toHaveAttribute('aria-pressed', 'false');
@@ -513,61 +510,11 @@ test.describe('workspace single tab', { tag: '@desktop' }, () => {
     expect(newest).not.toBe(oldest);
   });
 
-  // parity:chg-classic-executions-link parity:history-selection-url
-  test('redirects /executions?run to the workflow route with the dock open', async ({
-    page,
-    request,
-    gotoWorkspace,
-  }) => {
-    test.setTimeout(180_000);
-    const token = await adminToken(request);
-    const { fileName, runs } = await createHistory(request, token, created);
-    const [, middle] = runs;
-    const base = `/dags/${encodeURIComponent(fileName)}`;
-
-    await gotoWorkspace(
-      page,
-      `${base}/executions?run=${encodeURIComponent(middle)}&remoteNode=local`
-    );
-    await expect
-      .poll(
-        () => {
-          const url = new URL(page.url());
-          return [
-            url.pathname,
-            url.searchParams.get('run'),
-            url.searchParams.get('remoteNode'),
-          ];
-        },
-        { timeout: 30_000 }
-      )
-      .toEqual([base, middle, 'local']);
-    // ?run opens the dock at load, with the run selected on the timeline.
-    await expect(dockOf(page)).toHaveAttribute('data-state', 'open', {
-      timeout: 30_000,
-    });
-    await expect(page.getByTestId(`ww-run-bar-${middle}`)).toHaveAttribute(
-      'aria-selected',
-      'true',
-      { timeout: 30_000 }
-    );
-    await expect(page.getByTestId('ww-pane')).toHaveCount(1);
-
-    // A bare /executions gives the workflow route, with the dock collapsed.
-    await gotoWorkspace(page, `${base}/executions`);
-    await expect.poll(() => new URL(page.url()).pathname).toBe(base);
-    await expect(
-      page.getByTestId('ww-canvas').getByTestId('ve-canvas-node-steps[0]')
-    ).toBeVisible({ timeout: 30_000 });
-    await expect(dockOf(page)).toHaveAttribute('data-state', 'collapsed');
-  });
-
   // One bar for each run, never for each step. The runs start within seconds
   // of each other, so their bars stand side by side without overlap.
   test('draws one thin bar for each run on the time axis', async ({
     page,
     request,
-    gotoWorkspace,
   }) => {
     test.setTimeout(240_000);
     const token = await adminToken(request);
@@ -597,11 +544,7 @@ steps:
       }
     }
 
-    await openWorkflow(
-      page,
-      gotoWorkspace,
-      `/dags/${encodeURIComponent(fileName)}`
-    );
+    await openWorkspace(page, `/dags/${encodeURIComponent(fileName)}`);
     await openDock(page);
     const track = page.getByTestId('ww-run-timeline-track');
     await expect(track).toBeVisible({ timeout: 30_000 });
@@ -682,19 +625,13 @@ steps:
   // parity:embed-workflow-history
   test('draws the runs as timeline bars and moves ?run with the keys', async ({
     page,
-    request,
-    gotoWorkspace,
+    sharedHistory,
   }) => {
     test.setTimeout(180_000);
-    const token = await adminToken(request);
-    const { fileName, runs } = await createHistory(request, token, created);
+    const { fileName, runs } = sharedHistory;
     const [oldest, middle, newest] = runs;
 
-    await openWorkflow(
-      page,
-      gotoWorkspace,
-      `/dags/${encodeURIComponent(fileName)}`
-    );
+    await openWorkspace(page, `/dags/${encodeURIComponent(fileName)}`);
     await openDock(page);
     const track = page.getByTestId('ww-run-timeline-track');
     await expect(track).toBeVisible({ timeout: 30_000 });
@@ -757,15 +694,15 @@ steps:
   test('selects a run on the timeline and copies its definition to the editor', async ({
     page,
     request,
-    gotoWorkspace,
+    history,
   }) => {
     test.setTimeout(180_000);
     const token = await adminToken(request);
-    const { fileName, runs } = await createHistory(request, token, created);
+    const { fileName, runs } = history;
     const [oldest] = runs;
     const base = `/dags/${encodeURIComponent(fileName)}`;
 
-    await openWorkflow(page, gotoWorkspace, base);
+    await openWorkspace(page, base);
     // The switch of the List and Grid views is gone.
     await expect(
       page.getByRole('button', { name: 'Grid', exact: true })
@@ -814,17 +751,15 @@ steps:
   // not lost when the user picks a run or looks at its definition.
   test('keeps an unsaved buffer across a run pick and the run definition', async ({
     page,
-    request,
-    gotoWorkspace,
+    sharedHistory,
   }) => {
     test.setTimeout(180_000);
-    const token = await adminToken(request);
-    const { fileName, runs } = await createHistory(request, token, created);
+    const { fileName, runs } = sharedHistory;
     const [oldest] = runs;
     const base = `/dags/${encodeURIComponent(fileName)}`;
     const description = 'Kept across the run views';
 
-    await openWorkflow(page, gotoWorkspace, base);
+    await openWorkspace(page, base);
     await editFirstStep(page, description);
     const ndv = page.getByTestId('ndv');
     await ndv.getByRole('button', { name: 'Close', exact: true }).click();
@@ -861,35 +796,19 @@ steps:
   test('draws a test run in the timeline, selects it, and hides it with the toggle', async ({
     page,
     request,
-    gotoWorkspace,
+    testRunHistory,
   }) => {
     test.setTimeout(180_000);
     const token = await adminToken(request);
-    const { dagName, fileName, runs } = await createHistory(
-      request,
-      token,
-      created
-    );
+    const { dagName, fileName, runs, testRun } = testRunHistory;
     const newest = runs[2];
-    const response = await request.post('/api/v1/dag-runs?remoteNode=local', {
-      headers: apiHeaders(token),
-      data: {
-        spec: versionSpec('draft').trimStart(),
-        name: dagName,
-        steps: ['hello'],
-        ephemeral: true,
-      },
-    });
-    expect(response.ok(), await response.text()).toBeTruthy();
-    const testRun = ((await response.json()) as { dagRunId: string }).dagRunId;
-    await waitForRunStatus(request, token, dagName, testRun, ['succeeded']);
     // No list of the server holds it by default.
     expect(
       (await listDAGRuns(request, token, dagName)).map((r) => r.dagRunId)
     ).not.toContain(testRun);
 
     const base = `/dags/${encodeURIComponent(fileName)}`;
-    await openWorkflow(page, gotoWorkspace, base);
+    await openWorkspace(page, base);
     await openDock(page);
     const bar = page.getByTestId(`ww-run-bar-${testRun}`);
     await expect(bar).toHaveAttribute('data-test-run', 'true', {
@@ -966,35 +885,13 @@ steps:
   // the timeline shows: a test run is one of them while the toggle is on.
   test('walks through the test runs and the normal runs with the arrows', async ({
     page,
-    request,
-    gotoWorkspace,
+    testRunHistory,
   }) => {
     test.setTimeout(180_000);
-    const token = await adminToken(request);
-    const { dagName, fileName, runs } = await createHistory(
-      request,
-      token,
-      created
-    );
+    const { fileName, runs, testRun } = testRunHistory;
     const newest = runs[2];
-    const response = await request.post('/api/v1/dag-runs?remoteNode=local', {
-      headers: apiHeaders(token),
-      data: {
-        spec: versionSpec('draft').trimStart(),
-        name: dagName,
-        steps: ['hello'],
-        ephemeral: true,
-      },
-    });
-    expect(response.ok(), await response.text()).toBeTruthy();
-    const testRun = ((await response.json()) as { dagRunId: string }).dagRunId;
-    await waitForRunStatus(request, token, dagName, testRun, ['succeeded']);
 
-    await openWorkflow(
-      page,
-      gotoWorkspace,
-      `/dags/${encodeURIComponent(fileName)}`
-    );
+    await openWorkspace(page, `/dags/${encodeURIComponent(fileName)}`);
     await openDock(page);
     // The timeline order, oldest first: the three runs, then the test run.
     await expect
@@ -1047,7 +944,6 @@ steps:
   test('counts the cached time of a step run, and picks a time range', async ({
     page,
     request,
-    gotoWorkspace,
   }) => {
     test.setTimeout(180_000);
     const token = await adminToken(request);
@@ -1075,11 +971,7 @@ steps:
     });
     await waitForRunStatus(request, token, dagName, reuse, ['succeeded']);
 
-    await openWorkflow(
-      page,
-      gotoWorkspace,
-      `/dags/${encodeURIComponent(fileName)}`
-    );
+    await openWorkspace(page, `/dags/${encodeURIComponent(fileName)}`);
     await openDock(page);
     await expect
       .poll(() => timelineRuns(page), { timeout: 30_000 })

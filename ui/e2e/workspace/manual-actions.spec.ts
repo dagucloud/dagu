@@ -6,18 +6,9 @@ import {
   getStepStdout,
   showStepOutput,
   startDAG,
-  uniqueName,
-  waitForDAGAvailable,
   waitForRunStatus,
-  writeLocalDAG,
 } from '../helpers/e2e';
-import {
-  adminToken,
-  expect,
-  signIn,
-  test as base,
-  type FixtureDAG,
-} from './fixtures';
+import { adminToken, expect, signIn, test } from './fixtures';
 
 // parity:test-e2e-gaps (approve, push back and complete a human task from the
 // step view of the workspace)
@@ -65,29 +56,6 @@ steps:
     depends: review
     run: echo published
 `;
-
-const test = base.extend<{
-  /** Writes the YAML under a unique name; the DAG is deleted after the test. */
-  inlineDAG: (spec: string, prefix?: string) => Promise<FixtureDAG>;
-}>({
-  inlineDAG: async ({ request }, use) => {
-    const token = await adminToken(request);
-    const created: string[] = [];
-    await use(async (spec, prefix = 'e2e-ws-actions') => {
-      const dagName = uniqueName(prefix);
-      const fileName = await writeLocalDAG(dagName, spec);
-      created.push(fileName);
-      await waitForDAGAvailable(request, token, fileName);
-      return { dagName, fileName };
-    });
-    for (const fileName of created) {
-      await request.delete(
-        `/api/v1/dags/${encodeURIComponent(fileName)}?remoteNode=local`,
-        { headers: { Authorization: `Bearer ${token}` } }
-      );
-    }
-  },
-});
 
 /**
  * Opens the workflow on a run and opens the step view of a step with a double
