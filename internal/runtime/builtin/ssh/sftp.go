@@ -379,10 +379,10 @@ func (e *sftpExecutor) downloadDir(ctx context.Context, sftpClient *sftp.Client,
 		remotePath := walker.Path()
 		info := walker.Stat()
 
-		// Calculate relative path using POSIX path logic for remote paths
-		// (path package doesn't have Rel, so use string manipulation)
-		relPath := strings.TrimPrefix(strings.TrimPrefix(remotePath, remoteDir), "/")
-		localPath := filepath.Join(localDir, filepath.FromSlash(relPath))
+		localPath, err := downloadPath(remoteDir, remotePath, localDir)
+		if err != nil {
+			return err
+		}
 
 		if info.IsDir() {
 			// Create local directory
@@ -399,6 +399,29 @@ func (e *sftpExecutor) downloadDir(ctx context.Context, sftpClient *sftp.Client,
 	}
 
 	return nil
+}
+
+// downloadPath returns where the entry remotePath of a download of the remote
+// directory remoteDir goes under localDir. The server names the entries, so
+// an entry outside remoteDir is refused instead of written outside localDir.
+func downloadPath(remoteDir, remotePath, localDir string) (string, error) {
+	dir, entry := path.Clean(remoteDir), path.Clean(remotePath)
+	prefix := strings.TrimSuffix(dir, "/") + "/"
+	var rel string
+	switch {
+	case entry == dir:
+	case dir == ".":
+		rel = entry
+	case strings.HasPrefix(entry, prefix):
+		rel = strings.TrimPrefix(entry, prefix)
+	default:
+		return "", fmt.Errorf("remote entry %s is outside %s", remotePath, remoteDir)
+	}
+	local := filepath.FromSlash(rel)
+	if rel != "" && !filepath.IsLocal(local) {
+		return "", fmt.Errorf("remote entry %s is outside %s", remotePath, remoteDir)
+	}
+	return filepath.Join(localDir, local), nil
 }
 
 func init() {
