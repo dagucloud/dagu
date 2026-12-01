@@ -1396,9 +1396,10 @@ dagu connection add google NAME --service-account KEY --subject ADDRESS
 dagu connection add google NAME --app APP --subject ADDRESS
 dagu connection add microsoft NAME --services mail,calendar [--device-code]
 dagu connection add mcp NAME --url URL [--app APP | --client cimd|dcr] [--scopes a,b] [--no-browser]
-dagu connection add oauth2 NAME --scopes a,b --bound-host HOST [--grant client_credentials] \
-    [--app APP | --token-url URL [--authorize-url URL] --client-id ID \
-    [--client-secret-stdin] [--no-pkce] [--token-auth basic|post]]
+dagu connection add oauth2 [NAME] --scopes a,b --bound-host HOST [--grant client_credentials] \
+    [--app APP | --token-url URL [--authorize-url URL] [--revoke-url URL] --client-id ID \
+    [--client-secret-stdin] [--client-type web|desktop] [--no-pkce] [--token-auth basic|post]] \
+    [--no-browser]
 dagu connection import NAME --provider P --client-file FILE --refresh-token-stdin
 dagu connection list
 dagu connection show NAME
