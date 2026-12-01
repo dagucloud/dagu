@@ -3,13 +3,15 @@
 
 // Package oauth2test runs an OAuth 2.0 server on loopback for tests. It
 // serves the authorization code grant with PKCE, refresh with rotated
-// refresh tokens, client credentials, and revocation (RFC 7009), and can
-// return an OpenID Connect ID token.
+// refresh tokens, client credentials, revocation (RFC 7009), its metadata
+// (RFC 8414), and dynamic client registration (RFC 7591), and can return
+// an OpenID Connect ID token.
 package oauth2test
 
 import (
 	"context"
 	"crypto/sha256"
+	"crypto/x509"
 	"encoding/base64"
 	"encoding/json"
 	"maps"
@@ -51,6 +53,14 @@ type Options struct {
 	// OnToken, when set, runs for each token request the server takes,
 	// before it answers, so a test can hold the answer back.
 	OnToken func(Request)
+	// TLS serves HTTPS with a certificate that Certificate returns.
+	TLS bool
+	// Registration offers dynamic client registration at <URL>/register,
+	// which issues ClientID and ClientSecret to every request.
+	Registration bool
+	// ClientMetadataDocuments advertises that the server takes a Client ID
+	// Metadata Document's URL as a client ID.
+	ClientMetadataDocuments bool
 }
 
 // Request is a token request the server answered.
@@ -61,20 +71,26 @@ type Request struct {
 	// Verifier is the PKCE verifier the request sent.
 	Verifier string
 	Scope    string
+	// Resource is the resource the request named (RFC 8707).
+	Resource string
 }
 
-// Server is an OAuth 2.0 server on loopback HTTP. Its endpoints are
-// <URL>/authorize, <URL>/token, and <URL>/revoke.
+// Server is an OAuth 2.0 server on loopback. Its endpoints are
+// <URL>/authorize, <URL>/token, <URL>/revoke, and, with Registration,
+// <URL>/register, and its metadata is at
+// <URL>/.well-known/oauth-authorization-server.
 type Server struct {
 	URL string
 
-	opts     Options
-	mu       sync.Mutex
-	issued   int
-	codes    map[string]codeGrant
-	refresh  map[string]bool
-	requests []Request
-	revoked  []string
+	opts          Options
+	srv           *httptest.Server
+	mu            sync.Mutex
+	issued        int
+	codes         map[string]codeGrant
+	refresh       map[string]bool
+	requests      []Request
+	revoked       []string
+	registrations []map[string]any
 }
 
 // codeGrant is what an authorization request left for its code.
@@ -92,9 +108,17 @@ func New(t testing.TB, opts Options) *Server {
 	mux.HandleFunc("GET /authorize", s.authorize)
 	mux.HandleFunc("POST /token", s.token)
 	mux.HandleFunc("POST /revoke", s.revoke)
-	srv := httptest.NewServer(mux)
-	t.Cleanup(srv.Close)
-	s.URL = srv.URL
+	mux.HandleFunc("GET /.well-known/oauth-authorization-server", s.metadata)
+	if opts.Registration {
+		mux.HandleFunc("POST /register", s.register)
+	}
+	if opts.TLS {
+		s.srv = httptest.NewTLSServer(mux)
+	} else {
+		s.srv = httptest.NewServer(mux)
+	}
+	t.Cleanup(s.srv.Close)
+	s.URL = s.srv.URL
 	return s
 }
 
@@ -103,11 +127,25 @@ func (s *Server) AuthorizeURL() string { return s.URL + "/authorize" }
 func (s *Server) TokenURL() string     { return s.URL + "/token" }
 func (s *Server) RevokeURL() string    { return s.URL + "/revoke" }
 
+// Certificate returns the certificate of a TLS server, or nil.
+func (s *Server) Certificate() *x509.Certificate {
+	return s.srv.Certificate()
+}
+
+// Registrations returns the client metadata of each registration request,
+// in order.
+func (s *Server) Registrations() []map[string]any {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.Clone(s.registrations)
+}
+
 // Consent consents as a browser would at authorizationURL, and returns the
 // URL the browser lands on: the redirect URI with the code and the state.
 func (s *Server) Consent(t testing.TB, authorizationURL string) string {
 	t.Helper()
-	client := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	client := *s.srv.Client()
+	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, authorizationURL, nil)
 	if err != nil {
 		t.Fatalf("oauth2test: consent: %v", err)
@@ -172,7 +210,10 @@ func (s *Server) token(w http.ResponseWriter, r *http.Request) {
 		refuseClient(w, r)
 		return
 	}
-	req := Request{GrantType: r.PostForm.Get("grant_type"), Basic: basic, Verifier: r.PostForm.Get("code_verifier"), Scope: r.PostForm.Get("scope")}
+	req := Request{
+		GrantType: r.PostForm.Get("grant_type"), Basic: basic, Verifier: r.PostForm.Get("code_verifier"),
+		Scope: r.PostForm.Get("scope"), Resource: r.PostForm.Get("resource"),
+	}
 	if s.opts.OnToken != nil {
 		s.opts.OnToken(req)
 	}
@@ -223,6 +264,43 @@ func (s *Server) revoke(w http.ResponseWriter, r *http.Request) {
 	s.revoked = append(s.revoked, token)
 	delete(s.refresh, token)
 	w.WriteHeader(http.StatusOK)
+}
+
+// metadata answers the server's authorization server metadata (RFC 8414).
+func (s *Server) metadata(w http.ResponseWriter, _ *http.Request) {
+	body := map[string]any{
+		"issuer":                                s.URL,
+		"authorization_endpoint":                s.AuthorizeURL(),
+		"token_endpoint":                        s.TokenURL(),
+		"revocation_endpoint":                   s.RevokeURL(),
+		"response_types_supported":              []string{"code"},
+		"code_challenge_methods_supported":      []string{"S256"},
+		"scopes_supported":                      []string{"read", "offline_access"},
+		"client_id_metadata_document_supported": s.opts.ClientMetadataDocuments,
+	}
+	if s.opts.Registration {
+		body["registration_endpoint"] = s.URL + "/register"
+	}
+	reply(w, http.StatusOK, body)
+}
+
+// register registers a client (RFC 7591), recording its metadata, and
+// issues the server's one client.
+func (s *Server) register(w http.ResponseWriter, r *http.Request) {
+	var meta map[string]any
+	if err := json.NewDecoder(r.Body).Decode(&meta); err != nil {
+		reply(w, http.StatusBadRequest, map[string]any{"error": "invalid_client_metadata"})
+		return
+	}
+	s.mu.Lock()
+	s.registrations = append(s.registrations, meta)
+	s.mu.Unlock()
+	body := maps.Clone(meta)
+	body["client_id"] = s.opts.ClientID
+	if s.opts.ClientSecret != "" {
+		body["client_secret"] = s.opts.ClientSecret
+	}
+	reply(w, http.StatusCreated, body)
 }
 
 // refuseClient answers invalid_client, quoting the credentials r sent, as a

@@ -31,6 +31,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -148,6 +149,8 @@ type Engine struct {
 	now             func() time.Time
 	// callContext bounds the provider calls of one callback.
 	callContext func(context.Context) (context.Context, context.CancelFunc)
+	// mcpApps serializes the creation of cimd apps.
+	mcpApps sync.Mutex
 }
 
 // StartOptions are what a starter gives for a session.
