@@ -59,6 +59,9 @@ type entryReaderImpl struct {
 	markerRefreshGap       time.Duration
 	markerSeen             markerVersions
 	reportedIssues         map[string]struct{}
+	// pendingEvents holds watcher events received while a watch was changed,
+	// for the watch loop to handle next.
+	pendingEvents []fsnotify.Event
 }
 
 // EntryReaderOption customizes a filesystem DAG entry reader.
@@ -253,7 +256,7 @@ func (er *entryReaderImpl) Init(ctx context.Context) error {
 	er.lock.Lock()
 	defer er.lock.Unlock()
 	er.watcher = er.newWatcher()
-	if err := er.addInitialWatches([]string{er.targetDir}); err != nil {
+	if err := er.addInitialWatches(ctx, []string{er.targetDir}); err != nil {
 		_ = er.watcher.Close()
 		return err
 	}
@@ -337,6 +340,12 @@ func (er *entryReaderImpl) watch(ctx context.Context) {
 	}
 
 	for {
+		if len(er.pendingEvents) > 0 {
+			event := er.pendingEvents[0]
+			er.pendingEvents = er.pendingEvents[1:]
+			er.handleWatchEvent(ctx, event, scheduleRefresh)
+			continue
+		}
 		select {
 		case <-er.quit:
 			return
@@ -363,35 +372,7 @@ func (er *entryReaderImpl) watch(ctx context.Context) {
 			if !ok {
 				return
 			}
-			if event.Op&(fsnotify.Remove|fsnotify.Rename) != 0 {
-				// Native watches disappear with their directory, even if its name is reused.
-				for dir := range er.watchedDirs {
-					if pathWithin(dir, event.Name) {
-						_ = er.watcher.Remove(dir)
-						delete(er.watchedDirs, dir)
-					}
-				}
-			}
-			// A symlink target or its link directory can change without an event
-			// named after the configured base file.
-			baseState := er.describeInputState()
-			if baseState != er.baseConfigState {
-				er.baseConfigState = baseState
-				scheduleRefresh()
-				continue
-			}
-			switch {
-			case er.isBaseConfigEvent(event):
-				scheduleRefresh()
-			case !pathWithin(event.Name, er.targetDir), pathWithin(event.Name, er.workspaceBaseConfigDir):
-				continue
-			case er.recursive:
-				if needsRecursiveRefresh(event) {
-					scheduleRefresh()
-				}
-			case isDAGFile(event.Name):
-				er.handleFSEvent(ctx, event)
-			}
+			er.handleWatchEvent(ctx, event, scheduleRefresh)
 		case <-refresh:
 			refresh = nil
 			if err := er.refreshRegistry(ctx); err != nil {
@@ -403,6 +384,73 @@ func (er *entryReaderImpl) watch(ctx context.Context) {
 				return
 			}
 			logger.Error(ctx, "Watcher error", tag.Error(err))
+		}
+	}
+}
+
+// handleWatchEvent updates the registry, or schedules a refresh, for one
+// watcher event.
+func (er *entryReaderImpl) handleWatchEvent(ctx context.Context, event fsnotify.Event, scheduleRefresh func()) {
+	if event.Op&(fsnotify.Remove|fsnotify.Rename) != 0 {
+		// Native watches disappear with their directory, even if its name is reused.
+		for dir := range er.watchedDirs {
+			if pathWithin(dir, event.Name) {
+				_ = er.callWatcher(ctx, func() error { return er.watcher.Remove(dir) })
+				delete(er.watchedDirs, dir)
+			}
+		}
+	}
+	// A symlink target or its link directory can change without an event
+	// named after the configured base file.
+	baseState := er.describeInputState()
+	if baseState != er.baseConfigState {
+		er.baseConfigState = baseState
+		scheduleRefresh()
+		return
+	}
+	switch {
+	case er.isBaseConfigEvent(event):
+		scheduleRefresh()
+	case !pathWithin(event.Name, er.targetDir), pathWithin(event.Name, er.workspaceBaseConfigDir):
+		return
+	case er.recursive:
+		if needsRecursiveRefresh(event) {
+			scheduleRefresh()
+		}
+	case isDAGFile(event.Name):
+		er.handleFSEvent(ctx, event)
+	}
+}
+
+// callWatcher runs call, a watcher Add or Remove, while it keeps receiving
+// from the watcher: events are queued for the watch loop and errors are
+// logged. fsnotify on Windows serves Add and Remove on the goroutine that
+// delivers its events and errors, so waiting for one without receiving can
+// deadlock.
+func (er *entryReaderImpl) callWatcher(ctx context.Context, call func() error) error {
+	result := make(chan error, 1)
+	go func() { result <- call() }()
+	events, errs := er.watcher.Events(), er.watcher.Errors()
+	for {
+		select {
+		case err := <-result:
+			return err
+		case event, ok := <-events:
+			if !ok {
+				events = nil
+				continue
+			}
+			er.pendingEvents = append(er.pendingEvents, event)
+		case err, ok := <-errs:
+			if !ok {
+				errs = nil
+				continue
+			}
+			logger.Error(ctx, "Watcher error", tag.Error(err))
+		case <-er.quit:
+			return fsnotify.ErrClosed
+		case <-ctx.Done():
+			return ctx.Err()
 		}
 	}
 }
@@ -584,7 +632,7 @@ func (er *entryReaderImpl) initRecursive(ctx context.Context) error {
 		_ = er.watcher.Close()
 		return fmt.Errorf("failed to initialize recursive DAGs: %w", err)
 	}
-	if err := er.addInitialWatches(scan.Dirs); err != nil {
+	if err := er.addInitialWatches(ctx, scan.Dirs); err != nil {
 		_ = er.watcher.Close()
 		return err
 	}
@@ -660,7 +708,7 @@ func (er *entryReaderImpl) syncWatches(ctx context.Context, dirs []string) {
 		if _, exists := er.watchedDirs[dir]; exists {
 			continue
 		}
-		if err := er.watcher.Add(dir); err != nil {
+		if err := er.callWatcher(ctx, func() error { return er.watcher.Add(dir) }); err != nil {
 			logger.Error(ctx, "Failed to watch DAG directory", tag.Dir(dir), tag.Error(err))
 			continue
 		}
@@ -671,7 +719,7 @@ func (er *entryReaderImpl) syncWatches(ctx context.Context, dirs []string) {
 		if _, exists := next[dir]; exists {
 			continue
 		}
-		_ = er.watcher.Remove(dir)
+		_ = er.callWatcher(ctx, func() error { return er.watcher.Remove(dir) })
 		delete(er.watchedDirs, dir)
 	}
 }

@@ -4,6 +4,7 @@
 package dag
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -18,7 +19,7 @@ type baseWatchPath struct {
 	workspace bool
 }
 
-func (er *entryReaderImpl) addInitialWatches(dirs []string) error {
+func (er *entryReaderImpl) addInitialWatches(ctx context.Context, dirs []string) error {
 	dirs, err := er.withBaseWatchDirs(dirs)
 	if err != nil {
 		return err
@@ -27,7 +28,7 @@ func (er *entryReaderImpl) addInitialWatches(dirs []string) error {
 		if _, exists := er.watchedDirs[dir]; exists {
 			continue
 		}
-		if err := er.watcher.Add(dir); err != nil {
+		if err := er.callWatcher(ctx, func() error { return er.watcher.Add(dir) }); err != nil {
 			return fmt.Errorf("failed to watch directory %s: %w", dir, err)
 		}
 		er.watchedDirs[dir] = struct{}{}

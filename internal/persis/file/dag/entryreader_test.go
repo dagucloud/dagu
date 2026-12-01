@@ -587,6 +587,65 @@ func TestRecursiveEntryReaderRefreshesTestNamedDirectory(t *testing.T) {
 	expectEvent(t, events, persis.DAGChangeAdded, "daily")
 }
 
+// fsnotify on Windows serves Add and Remove on the goroutine that delivers its
+// events and errors, which can be busy handing over an error when the reader
+// changes a watch. A created directory makes the reader add a watch, and a
+// removed one makes it remove the watch.
+func TestRecursiveEntryReaderChangesWatchWhileWatcherBusy(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		// change edits dir and returns the event the watcher reports.
+		change func(t *testing.T, dir string) fsnotify.Event
+	}{
+		{
+			name: "add",
+			change: func(t *testing.T, dir string) fsnotify.Event {
+				jobs := filepath.Join(dir, "jobs")
+				require.NoError(t, os.MkdirAll(jobs, 0750))
+				writeDAGFile(t, jobs, "daily.yaml", "daily")
+				return fsnotify.Event{Name: jobs, Op: fsnotify.Create}
+			},
+		},
+		{
+			name: "remove",
+			change: func(t *testing.T, dir string) fsnotify.Event {
+				old := filepath.Join(dir, "old")
+				require.NoError(t, os.RemoveAll(old))
+				writeDAGFile(t, dir, "daily.yaml", "daily")
+				return fsnotify.Event{Name: old, Op: fsnotify.Remove}
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			require.NoError(t, os.MkdirAll(filepath.Join(dir, "old"), 0750))
+			watcher := &busyWatcher{silentWatcher: silentWatcher{events: make(chan fsnotify.Event), errors: make(chan error)}}
+			_, events := startSilentEntryReader(t, dir, true,
+				withWatcherFactory(func() filenotify.FileWatcher { return watcher }))
+
+			watcher.busy.Store(true)
+			watcher.events <- tc.change(t, dir)
+			expectEvent(t, events, persis.DAGChangeAdded, "daily")
+		})
+	}
+}
+
+// busyWatcher models fsnotify on Windows once its event goroutine is busy:
+// Add and Remove return only after that goroutine has handed over an error.
+type busyWatcher struct {
+	silentWatcher
+	busy atomic.Bool
+}
+
+func (w *busyWatcher) Add(string) error    { w.handOver(); return nil }
+func (w *busyWatcher) Remove(string) error { w.handOver(); return nil }
+
+func (w *busyWatcher) handOver() {
+	if w.busy.Load() {
+		w.errors <- fsnotify.ErrEventOverflow
+	}
+}
+
 func TestBaseWatchLifecycle(t *testing.T) {
 	for _, scope := range []string{"global", "workspace"} {
 		t.Run(scope, func(t *testing.T) {
