@@ -1149,9 +1149,12 @@ The owning specs define each field. Every use follows these rules.
   person accepts one.
 - `mcp.call` declines a confirmation request at once and fails with kind
   `confirmation_required` (G1). The error names the ways to let the action
-  through: approve it once in Try it and save the approval where the
-  provider's form offers that; ask the Workspace admin to change the
-  confirmation rules; or use `http.request` with a standard connection.
+  through: approve it once in Try it or with `dagu connection call` and
+  save the approval where the provider's form offers that; ask the
+  Workspace admin to change the confirmation rules; or use `http.request`
+  with a standard connection. Try it and `dagu connection call` call the
+  tool anew and do not resume the step, so the error says to check that
+  call's result before retrying the run.
 - Try it shows the form to the person, as [REST API](#rest-api) and
   [CLI](#cli) state.
 

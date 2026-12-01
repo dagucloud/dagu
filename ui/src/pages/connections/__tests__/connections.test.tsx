@@ -921,6 +921,7 @@ describe('Tools panel', () => {
         }),
       ])
     );
+    expect(await screen.findByText('The call has ended.')).toBeVisible();
   });
 
   // The role that counts is the one in the connection's workspace, ops.

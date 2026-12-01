@@ -251,8 +251,11 @@ function ToolPanel({
       const controller = new AbortController();
       requests.current = controller;
       // A reload or a closed tab cancels the form on show, as a close does.
+      // A page restored from the back/forward cache shows the call as ended.
       const onPageHide = () => {
-        if (pending.current) cancel(pending.current, true);
+        if (!pending.current) return;
+        cancel(pending.current, true);
+        setState({ kind: 'ended' });
       };
       window.addEventListener('pagehide', onPageHide);
       return () => {

@@ -32,7 +32,8 @@ const (
 // server asks to confirm (Spec 107 §Confirmation Requests). %q is the
 // connection's name.
 const confirmationWays = "To let the action through, approve it once with Try it on the page of connection %q " +
-	"or with 'dagu connection call', and save the approval where the provider's form offers that, " +
+	"or with 'dagu connection call', which call the tool anew and do not resume this step, so check " +
+	"that call's result before retrying the run, and save the approval where the provider's form offers that, " +
 	"ask the Workspace admin to change the confirmation rules, " +
 	"or call the provider's API with http.request and a token from a secret with provider: connection"
 
