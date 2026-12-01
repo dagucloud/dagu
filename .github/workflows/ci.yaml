@@ -376,7 +376,12 @@ jobs:
           scripts/ci/go-test-suite.sh go "${{ matrix.shard }}" "${{ matrix.shards }}" > "${RUNNER_TEMP}/go-test-plan.tsv"
           scripts/ci/go-test-suite.sh conformance "${{ matrix.shard }}" "${{ matrix.shards }}" > "${RUNNER_TEMP}/conformance-plan.tsv"
 
+      # The binary and the conformance suite build without cgo, as releases
+      # do. Their cache entries then do not depend on the runner's C
+      # compiler, so the E2E job on another runner image reuses them.
       - name: Build
+        env:
+          CGO_ENABLED: "0"
         run: |
           make bin LDFLAGS="${GO_LDFLAGS}"
 
@@ -394,6 +399,7 @@ jobs:
         if: ${{ !cancelled() && needs.changes.outputs.heavy == 'true' }}
         shell: bash
         env:
+          CGO_ENABLED: "0"
           DAGU_BIN: ${{ github.workspace }}/.local/bin/dagu
         run: |
           scripts/ci/run-go-test-plan.sh "${RUNNER_TEMP}/conformance-plan.tsv" \
@@ -406,7 +412,7 @@ jobs:
         if: ${{ github.ref == 'refs/heads/main' && matrix.shard == 1 }}
         run: |
           go list -export -race -test ./... > /dev/null
-          go list -export -test ./conformance/... > /dev/null
+          CGO_ENABLED=0 go list -export -test ./conformance/... > /dev/null
 
       - name: Trim Go caches
         if: ${{ github.ref == 'refs/heads/main' && matrix.shard == 1 }}
@@ -462,8 +468,11 @@ jobs:
         working-directory: ui
         run: pnpm exec playwright install chromium
 
+      # The binary builds without cgo, as in the Linux test jobs, whose cache
+      # holds it.
       - name: Run browser E2E tests
         env:
+          CGO_ENABLED: "0"
           CI: "true"
           DAGU_LICENSE_PRIVKEY_B64: ${{ secrets.DAGU_LICENSE_PRIVKEY_B64 }}
           # Each Playwright worker runs its tests on a Dagu stack of its own.
