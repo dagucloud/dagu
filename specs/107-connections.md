@@ -41,7 +41,7 @@ Implemented so far:
   for `mcp.call`, in a local run and on a worker, with its
   [Run Records](#run-records), shown on the run page. The
   `confirmation_required` error names Try it on the connection's page,
-  `dagu connection call`, the Workspace admin's confirmation rules, and
+  `dagu connection call`, the provider admin's confirmation rules, and
   `http.request` with a token from a `provider: connection` secret.
 - Try it in the [REST API](#rest-api) and the [CLI](#cli):
   `POST .../tools/{tool}/call` and `POST .../calls/{id}/confirmation`,
@@ -1270,7 +1270,7 @@ The owning specs define each field. Every use follows these rules.
   `confirmation_required` (G1). The error names the ways to let the action
   through: approve it once in Try it or with `dagu connection call` and
   save the approval where the provider's form offers that; ask the
-  Workspace admin to change the confirmation rules; or use `http.request`
+  provider's admin to change the confirmation rules; or use `http.request`
   with a standard connection. Try it and `dagu connection call` call the
   tool anew and do not resume the step, so the error says to check that
   call's result before retrying the run.

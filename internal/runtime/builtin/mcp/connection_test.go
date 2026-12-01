@@ -307,7 +307,7 @@ func TestConnectionConfirmationRequired(t *testing.T) {
 	assert.Contains(t, msg, `Try it on the page of connection "work"`)
 	assert.Contains(t, msg, "dagu connection call")
 	assert.Contains(t, msg, "do not resume this step")
-	assert.Contains(t, msg, "Workspace admin")
+	assert.Contains(t, msg, "admin to change the confirmation rules")
 	assert.Contains(t, msg, "provider: connection")
 }
 
