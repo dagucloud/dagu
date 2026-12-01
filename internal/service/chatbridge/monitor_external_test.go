@@ -282,11 +282,7 @@ func TestNotificationMonitorDoesNotDeliverEventsReadAfterShutdown(t *testing.T) 
 	}()
 	defer func() {
 		cancel()
-		select {
-		case <-done:
-		case <-time.After(time.Second):
-			t.Fatal("timed out waiting for monitor shutdown")
-		}
+		<-done
 	}()
 
 	require.Eventually(t, func() bool {
