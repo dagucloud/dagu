@@ -193,7 +193,9 @@ jobs:
     needs: changes
     if: needs.changes.outputs.go == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    # A cold Go cache compiles every package for three systems and the
+    # compatibility builds, which can take longer than 20 minutes.
+    timeout-minutes: 30
     steps:
       - name: Check out code
         uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
@@ -543,9 +545,12 @@ jobs:
           # Report port use right away: ports held in TIME_WAIT free up about
           # two minutes after a failure, before a later step runs.
           ON_FAILURE: pwsh -NoProfile -NonInteractive -File scripts/ci/windows-socket-report.ps1
+        # The Windows tests are bound by CPU, so two tests at a time in each
+        # package take about as long as four, and the processes the tests
+        # start wait less for a CPU.
         run: |
           scripts/ci/run-go-test-plan.sh "${RUNNER_TEMP}/go-test-plan.tsv" \
-            go test -timeout=20m -count=1 -ldflags="${GO_LDFLAGS}"
+            go test -timeout=20m -count=1 -parallel=2 -ldflags="${GO_LDFLAGS}"
 
       # Conformance fixtures spawn Windows PowerShell (powershell.exe) under a
       # bounded command-substitution timeout. The first spawn on a fresh runner
