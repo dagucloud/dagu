@@ -2534,7 +2534,7 @@ func (a *Agent) withSubDAGRunSchedulerLogWriter(ctx context.Context) (context.Co
 		return ctx, func() {}, false
 	}
 	if a.schedulerLogWriter != nil {
-		ctx = logger.WithLogger(ctx, logger.NewLogger(logger.WithRunWriter(a.schedulerLogWriter)))
+		ctx = logger.WithLogger(ctx, logger.NewLogger(logger.WithRunWriter(a.schedulerLogWriter), logger.WithConsoleFrom(ctx)))
 		return ctx, func() {}, true
 	}
 	streamer, ok := a.logWriterFactory.(runtime.SchedulerLogStreamer)
@@ -2549,7 +2549,7 @@ func (a *Agent) withSubDAGRunSchedulerLogWriter(ctx context.Context) (context.Co
 	}
 
 	writer := streamer.NewSchedulerLogWriter(ctx, file)
-	ctx = logger.WithLogger(ctx, logger.NewLogger(logger.WithRunWriter(writer)))
+	ctx = logger.WithLogger(ctx, logger.NewLogger(logger.WithRunWriter(writer), logger.WithConsoleFrom(ctx)))
 	return ctx, func() {
 		if err := writer.Close(); err != nil {
 			logger.Warn(ctx, "Failed to close sub DAG scheduler log streamer", tag.Error(err))

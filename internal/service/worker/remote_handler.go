@@ -769,7 +769,7 @@ func (h *remoteTaskHandler) executeDAGRun(
 	}
 
 	// Configure logger to use the streaming writer
-	ctx = logger.WithLogger(ctx, logger.NewLogger(logger.WithWriter(logWriter)))
+	ctx = logger.WithLogger(ctx, logger.NewLogger(logger.WithWriter(logWriter), logger.WithConsoleFrom(ctx)))
 
 	runtimeStores := h.runtimeStores
 	profileResolver := func(current *ir.DAG) profile.RuntimeResolver {

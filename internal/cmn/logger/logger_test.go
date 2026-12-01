@@ -396,3 +396,24 @@ func TestLogger_JSONFormatSourceLocation(t *testing.T) {
 		t.Errorf("Expected JSON log to contain logger_test.go, but got: %s", output)
 	}
 }
+
+// A logger built with WithConsoleFrom writes its console output to the
+// console a test set in the context, beside its run writer, and a context
+// without one leaves the console unset, so the logger writes to stderr.
+func TestLogger_ConsoleFrom(t *testing.T) {
+	var console, run bytes.Buffer
+	ctx := WithTestConsole(context.Background(), &console)
+	NewLogger(WithRunWriter(&run), WithConsoleFrom(ctx)).Info("run started")
+	if !strings.Contains(console.String(), "run started") {
+		t.Fatalf("console = %q, want the record", console.String())
+	}
+	if !strings.Contains(run.String(), "run started") {
+		t.Fatalf("run writer = %q, want the record", run.String())
+	}
+
+	var cfg Config
+	WithConsoleFrom(context.Background())(&cfg)
+	if cfg.console != nil {
+		t.Fatalf("console = %v, want stderr", cfg.console)
+	}
+}

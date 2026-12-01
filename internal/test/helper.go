@@ -1087,9 +1087,11 @@ func (b *SyncBuffer) Reset() {
 	b.buf.Reset()
 }
 
-// createDefaultContext creates a context whose logger writes to out.
+// createDefaultContext creates a context whose logger writes to out. The
+// loggers that code under test builds for a run, such as a sub-DAG's, write
+// their console output to out too.
 func createDefaultContext(out io.Writer) context.Context {
-	ctx := context.Background()
+	ctx := logger.WithTestConsole(context.Background(), out)
 	return logger.WithLogger(ctx, logger.NewLogger(
 		logger.WithDebug(),
 		logger.WithFormat("text"),
