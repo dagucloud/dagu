@@ -33,8 +33,12 @@ func TestAPIChoosesProject(t *testing.T) {
 	})
 	// The server opens each project's stores once it has read the registry.
 	require.Eventually(t, func() bool {
-		code, _ := get(t, base+"/dags?project=day-ahead")
-		return code == http.StatusOK
+		for _, name := range []string{"day-ahead", "intraday"} {
+			if code, _ := get(t, base+"/dags?project="+name); code != http.StatusOK {
+				return false
+			}
+		}
+		return true
 	}, harness.WaitTimeout(t), 50*time.Millisecond)
 
 	require.Equal(t, []string{"forecast"}, listedDAGs(t, base+"/dags?project=Intraday"))

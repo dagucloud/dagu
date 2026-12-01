@@ -199,7 +199,7 @@ func (a *API) loadAgentStatus(ctx context.Context, root ir.DAGRunRef, subDAGRunI
 	if err != nil {
 		return ir.DAGRunRef{}, nil, err
 	}
-	if err := a.refuseResume(ctx, attempt); err != nil {
+	if err := a.refuseResume(ctx, attempt, status, subDAGRunID == ""); err != nil {
 		return ir.DAGRunRef{}, nil, err
 	}
 	return mutationRef, status, nil
