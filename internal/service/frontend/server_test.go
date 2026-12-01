@@ -735,12 +735,14 @@ func TestServerRejectsRebindingHostWithoutAuth(t *testing.T) {
 	require.NoError(t, resp.Body.Close())
 }
 
-// serveStartTimeout is how long a test gives Serve to start: to bind its
-// address, report it ready, or fail. Serve builds its routes first, and the
-// first Serve of the test process also parses the OpenAPI spec, which every
-// concurrent Serve waits for. Under the race detector on a busy runner that
-// can take several seconds, so the timeout only catches a Serve that hangs.
-const serveStartTimeout = 30 * time.Second
+// parseSharedSpec has srv parse the OpenAPI spec that every Serve of the
+// test process shares, so a test that times Serve's start times only its
+// own. The first parse takes seconds under the race detector on a busy
+// runner, and every concurrent Serve waits for it.
+func parseSharedSpec(t *testing.T, srv *Server) {
+	t.Helper()
+	require.NoError(t, srv.apiV1.ConfigureRoutes(t.Context(), chi.NewRouter(), httpWriteTimeout))
+}
 
 // startServeTestServer serves cfg on an IPv4 loopback listener until the test
 // ends and returns its base URL with a client that closes every connection.
@@ -756,6 +758,7 @@ func startServeTestServer(t *testing.T, cfg *config.Config, configure func(*Serv
 	if configure != nil {
 		configure(srv)
 	}
+	parseSharedSpec(t, srv)
 	serveDone := make(chan error, 1)
 	go func() {
 		serveDone <- srv.Serve(ctx)
@@ -788,7 +791,7 @@ func startServeTestServer(t *testing.T, cfg *config.Config, configure func(*Serv
 			return false
 		}
 		return resp.Body.Close() == nil
-	}, serveStartTimeout, 20*time.Millisecond, "server never started serving")
+	}, 10*time.Second, 20*time.Millisecond, "server never started serving")
 	return baseURL, client
 }
 
@@ -821,6 +824,7 @@ func serveError(t *testing.T, cfg *config.Config, opts ...ServerOption) error {
 	ctx := testContext(t)
 	srv, err := NewServer(ServerConfig{Context: ctx, Config: cfg}, opts...)
 	require.NoError(t, err)
+	parseSharedSpec(t, srv)
 	done := make(chan error, 1)
 	go func() {
 		done <- srv.Serve(ctx)
@@ -828,7 +832,7 @@ func serveError(t *testing.T, cfg *config.Config, opts ...ServerOption) error {
 	select {
 	case err := <-done:
 		return err
-	case <-time.After(serveStartTimeout):
+	case <-time.After(5 * time.Second):
 		t.Fatal("Serve kept running without serving")
 		return nil
 	}
@@ -938,6 +942,7 @@ func TestServeWithoutNotificationMonitors(t *testing.T) {
 			ctx, cancel := context.WithCancel(context.Background())
 			srv, err := NewServer(ServerConfig{Context: ctx, Config: newServeConfig(), Stores: stores}, opts...)
 			require.NoError(t, err)
+			parseSharedSpec(t, srv)
 			serveDone := make(chan error, 1)
 			go func() {
 				serveDone <- srv.Serve(ctx)
@@ -951,7 +956,7 @@ func TestServeWithoutNotificationMonitors(t *testing.T) {
 			case <-ready:
 			case err := <-serveDone:
 				t.Fatalf("Serve returned before it was ready: %v", err)
-			case <-time.After(serveStartTimeout):
+			case <-time.After(5 * time.Second):
 				t.Fatal("server never became ready")
 			}
 			assert.Equal(t, tt.wantLeases, leases.Load())
