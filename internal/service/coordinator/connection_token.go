@@ -35,6 +35,10 @@ const (
 	connectionErrorDomain = "dagu.connection"
 )
 
+// legacyConnectionConsumers are the connection consumers that a worker ran
+// before workers reported them.
+var legacyConnectionConsumers = []string{spec.ConnectionConsumerMCP, spec.ConnectionConsumerSecret}
+
 // ConnectionNeedsAttentionReason is the error detail reason of a token
 // answer for a connection that needs reconnecting or whose app is invalid.
 const ConnectionNeedsAttentionReason = "CONNECTION_NEEDS_ATTENTION"
@@ -174,17 +178,32 @@ func (h *Handler) connectionLeaseError(ctx context.Context, req *coordinatorv1.R
 	return err
 }
 
-// declaresConnections reports whether the definition of task, or one of
-// its local DAGs, declares connections. The load runs no eval, so it has no
-// side effect. A definition that fails to load declares none here;
+// workerConnectionConsumers returns the connection consumers a worker runs:
+// those it reports, or, for a worker that reports only that it asks for
+// tokens, those that workers ran before they reported them. Such a worker
+// sends no claim token, so it proves its attempts only with a worker
+// certificate, and on the peer token runs none.
+func (h *Handler) workerConnectionConsumers(ctx context.Context, reported []string, tokens bool) []string {
+	switch {
+	case len(reported) > 0:
+		return reported
+	case tokens && h.callerCertificate(ctx) != nil:
+		return legacyConnectionConsumers
+	}
+	return nil
+}
+
+// taskConnectionConsumers returns the connection consumers that the
+// definition of task and its local DAGs use. The load runs no eval, so it
+// has no side effect. A definition that fails to load uses none here;
 // preparing its attempt reports the failure.
-func declaresConnections(ctx context.Context, task *coordinatorv1.Task) bool {
+func taskConnectionConsumers(ctx context.Context, task *coordinatorv1.Task) []string {
 	// Every field that declares a connection is named connection, so a
 	// definition without the word declares none and is not loaded. A
 	// double-quoted YAML key can spell the word with escapes, which need a
 	// backslash.
 	if !mayDeclareConnections(task.Definition) && !mayDeclareConnections(task.BaseConfig) {
-		return false
+		return nil
 	}
 	loadOpts := []spec.LoadOption{spec.WithName(task.Target), spec.WithoutEval()}
 	if task.BaseConfig != "" {
@@ -192,9 +211,9 @@ func declaresConnections(ctx context.Context, task *coordinatorv1.Task) bool {
 	}
 	dag, err := spec.LoadYAML(ctx, []byte(task.Definition), loadOpts...)
 	if err != nil {
-		return false
+		return nil
 	}
-	return dag.DeclaresConnections()
+	return spec.ConnectionConsumers(dag)
 }
 
 func mayDeclareConnections(yaml string) bool {

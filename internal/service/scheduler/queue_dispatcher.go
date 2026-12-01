@@ -23,6 +23,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/launcher"
 	"github.com/dagucloud/dagu/v2/internal/persis"
 	queuedomain "github.com/dagucloud/dagu/v2/internal/queue"
+	"github.com/dagucloud/dagu/v2/internal/spec"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 )
@@ -1583,6 +1584,10 @@ func workerAvailableInSnapshot(
 	status *ir.DAGRunStatus,
 ) (bool, []queuedConditionDef) {
 	targetWorkerID := ir.RetryAgentOwnerWorkerID(status, "", false)
+	var consumers []string
+	if dag.DeclaresConnections() {
+		consumers = spec.ConnectionConsumers(dag)
+	}
 	healthyWorkers := 0
 	tooOld := false
 	for _, record := range records {
@@ -1593,9 +1598,9 @@ func workerAvailableInSnapshot(
 		if !dispatch.WorkerHeartbeatMatches(record, dag.WorkerSelector, targetWorkerID) {
 			continue
 		}
-		// Only a worker that hands out connection tokens runs a DAG that
-		// declares connections.
-		if record.ConnectionTokens || !dag.DeclaresConnections() {
+		// Only a worker that runs each connection consumer of the DAG runs
+		// it.
+		if dispatch.RunsConnectionConsumers(record.ConnectionConsumers, consumers) {
 			return true, nil
 		}
 		tooOld = true

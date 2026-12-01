@@ -55,7 +55,7 @@ type workerInfo struct {
 	labels      map[string]string
 	connectedAt time.Time
 
-	connectionTokens bool
+	connectionConsumers []string
 }
 
 type heartbeatInfo struct {
@@ -65,9 +65,9 @@ type heartbeatInfo struct {
 	lastHeartbeatAt time.Time
 	version         string
 
-	connectionTokens bool
-	connection       peerConnection
-	environment      coordinatorv1.HostEnvironment
+	connectionConsumers []string
+	connection          peerConnection
+	environment         coordinatorv1.HostEnvironment
 
 	host string
 	// certificateID is the worker certificate the heartbeat arrived with,
@@ -580,7 +580,7 @@ func (h *Handler) Poll(ctx context.Context, req *coordinatorv1.PollRequest) (*co
 			labels:      req.Labels,
 			connectedAt: time.Now(),
 
-			connectionTokens: req.ConnectionTokens,
+			connectionConsumers: h.workerConnectionConsumers(ctx, req.ConnectionConsumers, req.ConnectionTokens),
 		}
 		h.mu.Unlock()
 
@@ -602,6 +602,7 @@ func (h *Handler) Poll(ctx context.Context, req *coordinatorv1.PollRequest) (*co
 	}
 
 	cert := h.callerCertificate(ctx)
+	consumers := h.workerConnectionConsumers(ctx, req.ConnectionConsumers, req.ConnectionTokens)
 	pollWait := h.dispatchPollInitialWait
 	for {
 		if err := ctx.Err(); err != nil {
@@ -630,7 +631,7 @@ func (h *Handler) Poll(ctx context.Context, req *coordinatorv1.PollRequest) (*co
 			Owner:        h.owner,
 			ClaimTimeout: h.staleLeaseThreshold,
 
-			ConnectionTokens: req.ConnectionTokens,
+			ConnectionConsumers: consumers,
 		})
 		if err != nil {
 			return nil, status.Error(codes.Internal, "failed to claim task: "+err.Error())
@@ -706,8 +707,9 @@ func (h *Handler) Dispatch(ctx context.Context, req *coordinatorv1.DispatchReque
 		// Without the shared queue a handoff leaves no record to recognize a
 		// repeat by, so each call prepares an attempt of its own.
 		req.Task.AttemptId = ""
-		req.Task.NeedsConnectionTokens = declaresConnections(ctx, req.Task)
-		if err := h.ensureWaitingWorkerAvailability(ctx, req.Task.WorkerSelector, req.Task.TargetWorkerId, req.Task.NeedsConnectionTokens); err != nil {
+		req.Task.ConnectionConsumers = taskConnectionConsumers(ctx, req.Task)
+		req.Task.NeedsConnectionTokens = len(req.Task.ConnectionConsumers) > 0
+		if err := h.ensureWaitingWorkerAvailability(ctx, req.Task.WorkerSelector, req.Task.TargetWorkerId, req.Task.ConnectionConsumers); err != nil {
 			return nil, status.Error(dispatchErrorCode(err), err.Error())
 		}
 		if err := h.prepareDispatchTaskWorkspace(ctx, req.Task); err != nil {
@@ -745,8 +747,8 @@ func (h *Handler) Dispatch(ctx context.Context, req *coordinatorv1.DispatchReque
 	if err != nil {
 		return nil, status.Error(codes.Internal, "failed to list workers: "+err.Error())
 	}
-	declares := sync.OnceValue(func() bool { return declaresConnections(ctx, req.Task) })
-	shortfall := workerShortfall(healthyWorkers, req.Task, declares)
+	consumers := sync.OnceValue(func() []string { return taskConnectionConsumers(ctx, req.Task) })
+	shortfall := workerShortfall(healthyWorkers, req.Task, consumers)
 	// A repeat of an admitted dispatch needs no worker now, so a shortfall
 	// does not refuse it.
 	if shortfall != nil && (req.Task.BoundNode != "" || !h.holdsDispatch(req.Task)) {
@@ -791,7 +793,8 @@ func (h *Handler) Dispatch(ctx context.Context, req *coordinatorv1.DispatchReque
 	if shortfall != nil && !h.holdsDispatch(req.Task) {
 		return nil, status.Error(dispatchErrorCode(shortfall), shortfall.Error())
 	}
-	req.Task.NeedsConnectionTokens = declares()
+	req.Task.ConnectionConsumers = consumers()
+	req.Task.NeedsConnectionTokens = len(req.Task.ConnectionConsumers) > 0
 	if err := h.prepareDispatchTaskWorkspace(ctx, req.Task); err != nil {
 		h.releaseAdmissionToken(ctx, admissionToken)
 		return nil, err
@@ -1731,7 +1734,7 @@ func (h *Handler) prepareAttemptForDispatch(ctx context.Context, task *coordinat
 	return nil, nil
 }
 
-func (h *Handler) ensureWaitingWorkerAvailability(ctx context.Context, selector map[string]string, targetWorkerID string, needsConnectionTokens bool) error {
+func (h *Handler) ensureWaitingWorkerAvailability(ctx context.Context, selector map[string]string, targetWorkerID string, connectionConsumers []string) error {
 	h.mu.Lock()
 	for _, worker := range h.waitingPollers {
 		if targetWorkerID != "" && worker.workerID != targetWorkerID {
@@ -1740,33 +1743,33 @@ func (h *Handler) ensureWaitingWorkerAvailability(ctx context.Context, selector 
 		if !ir.MatchWorkerSelector(worker.labels, selector) {
 			continue
 		}
-		if needsConnectionTokens && !worker.connectionTokens {
+		if !dispatch.RunsConnectionConsumers(worker.connectionConsumers, connectionConsumers) {
 			continue
 		}
 		h.mu.Unlock()
 		return nil
 	}
 	h.mu.Unlock()
-	return h.waitingWorkerUnavailable(ctx, selector, targetWorkerID, needsConnectionTokens)
+	return h.waitingWorkerUnavailable(ctx, selector, targetWorkerID, connectionConsumers)
 }
 
 // Waiting pollers describe immediate capacity, not worker presence. Consult
 // fresh heartbeats before diagnosing a selector or target mismatch.
-func (h *Handler) waitingWorkerUnavailable(ctx context.Context, selector map[string]string, targetWorkerID string, needsConnectionTokens bool) error {
-	if len(selector) == 0 && targetWorkerID == "" && !needsConnectionTokens {
+func (h *Handler) waitingWorkerUnavailable(ctx context.Context, selector map[string]string, targetWorkerID string, connectionConsumers []string) error {
+	if len(selector) == 0 && targetWorkerID == "" && len(connectionConsumers) == 0 {
 		return errNoAvailableWorkers
 	}
 	healthyWorkers, err := h.listHealthyWorkers(ctx)
 	if err != nil {
 		return fmt.Errorf("failed to list workers: %w", err)
 	}
-	if !anyWorkerMatches(healthyWorkers, selector, targetWorkerID, false) {
+	if !anyWorkerMatches(healthyWorkers, selector, targetWorkerID, nil) {
 		if len(selector) == 0 && targetWorkerID == "" {
 			return errNoAvailableWorkers
 		}
 		return errNoMatchingWorkers
 	}
-	if !anyWorkerMatches(healthyWorkers, selector, targetWorkerID, needsConnectionTokens) {
+	if !anyWorkerMatches(healthyWorkers, selector, targetWorkerID, connectionConsumers) {
 		return errNoConnectionWorkers
 	}
 	return errNoAvailableWorkers
@@ -1783,7 +1786,7 @@ func (h *Handler) dispatchToWaitingPoller(ctx context.Context, task *coordinator
 		if !ir.MatchWorkerSelector(worker.labels, task.WorkerSelector) {
 			continue
 		}
-		if task.NeedsConnectionTokens && !worker.connectionTokens {
+		if !dispatch.RunsConnectionConsumers(worker.connectionConsumers, task.ConnectionConsumers) {
 			continue
 		}
 		matched = true
@@ -1800,7 +1803,7 @@ func (h *Handler) dispatchToWaitingPoller(ctx context.Context, task *coordinator
 	if matched {
 		return errNoAvailableWorkers
 	}
-	return h.waitingWorkerUnavailable(ctx, task.WorkerSelector, task.TargetWorkerId, task.NeedsConnectionTokens)
+	return h.waitingWorkerUnavailable(ctx, task.WorkerSelector, task.TargetWorkerId, task.ConnectionConsumers)
 }
 
 func dispatchErrorCode(err error) codes.Code {
@@ -1889,17 +1892,17 @@ func (h *Handler) markPreparedAttemptDispatchFailed(ctx context.Context, task *c
 // workerShortfall reports why no healthy worker can take the task now:
 // errNoAvailableWorkers when there is none at all, errNoMatchingWorkers when
 // none carries the task's selector or target, errNoConnectionWorkers when
-// none of those asks for connection tokens and declares reports that the
-// task needs them, nil when one can take it. declares is called only in the
+// none of those runs every connection consumer that consumers reports the
+// task uses, nil when one can take it. consumers is called only in the
 // last case, so a dispatch that the other two refuse loads no definition.
-func workerShortfall(healthyWorkers []dispatch.WorkerHeartbeatRecord, task *coordinatorv1.Task, declares func() bool) error {
+func workerShortfall(healthyWorkers []dispatch.WorkerHeartbeatRecord, task *coordinatorv1.Task, consumers func() []string) error {
 	if len(healthyWorkers) == 0 {
 		return errNoAvailableWorkers
 	}
-	if !anyWorkerMatches(healthyWorkers, task.WorkerSelector, task.TargetWorkerId, false) {
+	if !anyWorkerMatches(healthyWorkers, task.WorkerSelector, task.TargetWorkerId, nil) {
 		return errNoMatchingWorkers
 	}
-	if !anyWorkerMatches(healthyWorkers, task.WorkerSelector, task.TargetWorkerId, true) && declares() {
+	if !anyWorkerMatches(healthyWorkers, task.WorkerSelector, task.TargetWorkerId, consumers()) {
 		return errNoConnectionWorkers
 	}
 	return nil
@@ -2292,9 +2295,9 @@ func (h *Handler) Heartbeat(ctx context.Context, req *coordinatorv1.HeartbeatReq
 		lastHeartbeatAt: receivedAt,
 		version:         req.Version,
 
-		connectionTokens: req.ConnectionTokens,
-		connection:       connection,
-		environment:      req.Environment,
+		connectionConsumers: h.workerConnectionConsumers(ctx, req.ConnectionConsumers, req.ConnectionTokens),
+		connection:          connection,
+		environment:         req.Environment,
 
 		host: req.Host,
 	}
@@ -2325,12 +2328,13 @@ func (h *Handler) Heartbeat(ctx context.Context, req *coordinatorv1.HeartbeatReq
 			Machine:         convert.ProtoToMachineSample(req.Machine),
 			Version:         req.Version,
 
-			ConnectionTokens: req.ConnectionTokens,
-			Connection:       connection.kind,
-			PlaintextReason:  connection.plaintextReason,
-			Environment:      convert.ProtoToHostEnvironment(req.Environment),
-			CertificateID:    info.certificateID,
-			InviteID:         info.inviteID,
+			ConnectionTokens:    len(info.connectionConsumers) > 0,
+			ConnectionConsumers: info.connectionConsumers,
+			Connection:          connection.kind,
+			PlaintextReason:     connection.plaintextReason,
+			Environment:         convert.ProtoToHostEnvironment(req.Environment),
+			CertificateID:       info.certificateID,
+			InviteID:            info.inviteID,
 		}); err != nil {
 			if pass != nil {
 				// The pass this heartbeat reserved did not happen, so the
@@ -2806,7 +2810,7 @@ func (h *Handler) listHealthyWorkers(ctx context.Context) ([]dispatch.WorkerHear
 				Labels:          hb.labels,
 				LastHeartbeatAt: hb.lastHeartbeatAt.UnixMilli(),
 
-				ConnectionTokens: hb.connectionTokens,
+				ConnectionConsumers: hb.connectionConsumers,
 			})
 		}
 		h.mu.Unlock()
@@ -2943,11 +2947,10 @@ func (h *Handler) leaseRefreshWriteInterval() time.Duration {
 }
 
 // anyWorkerMatches reports whether a worker matches selector and
-// targetWorkerID, and asks for connection tokens when
-// needsConnectionTokens is set.
-func anyWorkerMatches(workers []dispatch.WorkerHeartbeatRecord, selector map[string]string, targetWorkerID string, needsConnectionTokens bool) bool {
+// targetWorkerID, and runs each of connectionConsumers.
+func anyWorkerMatches(workers []dispatch.WorkerHeartbeatRecord, selector map[string]string, targetWorkerID string, connectionConsumers []string) bool {
 	for _, worker := range workers {
-		if needsConnectionTokens && !worker.ConnectionTokens {
+		if !dispatch.RunsConnectionConsumers(worker.ConnectionConsumers, connectionConsumers) {
 			continue
 		}
 		if dispatch.WorkerHeartbeatMatches(worker, selector, targetWorkerID) {

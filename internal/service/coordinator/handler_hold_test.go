@@ -22,7 +22,10 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/persis/store"
 	persistestutil "github.com/dagucloud/dagu/v2/internal/persis/testutil"
 	"github.com/dagucloud/dagu/v2/internal/proto/convert"
-	// The mcp.call steps of the definitions above declare connections.
+	"github.com/dagucloud/dagu/v2/internal/spec"
+	// The mcp.call and http.request steps of the definitions above declare
+	// connections.
+	_ "github.com/dagucloud/dagu/v2/internal/runtime/builtin/http"
 	_ "github.com/dagucloud/dagu/v2/internal/runtime/builtin/mcp"
 )
 
@@ -96,11 +99,17 @@ func (f *holdFixture) status(t *testing.T, runID string) *ir.DAGRunStatus {
 // long-polls until its context ends, so the wait is bounded here.
 func (f *holdFixture) pollNone(t *testing.T, workerID string, labels map[string]string) {
 	t.Helper()
+	f.pollNoneWith(t, &coordinatorv1.PollRequest{WorkerId: workerID, PollerId: "p-none", Labels: labels})
+}
+
+// pollNoneWith asserts that req is handed nothing.
+func (f *holdFixture) pollNoneWith(t *testing.T, req *coordinatorv1.PollRequest) {
+	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 300*time.Millisecond)
 	defer cancel()
-	polled, err := f.h.Poll(ctx, &coordinatorv1.PollRequest{WorkerId: workerID, PollerId: "p-none", Labels: labels})
+	polled, err := f.h.Poll(ctx, req)
 	if err == nil {
-		assert.Nil(t, polled.Task, "worker %s must not be handed a task", workerID)
+		assert.Nil(t, polled.Task, "worker %s must not be handed a task", req.WorkerId)
 	}
 }
 
@@ -333,9 +342,11 @@ func TestDispatchHoldDisabledRefuses(t *testing.T) {
 	assert.Nil(t, f.runs.attempts["run-refused"], "nothing is created when refused")
 }
 
-// A DAG that declares connections goes only to a worker that asks for
-// connection tokens. A matching worker without them neither takes it nor
-// counts as one that could, so the run waits for an upgraded worker.
+// A DAG that declares connections goes only to a worker that runs each of
+// its connection consumers. A matching worker that runs fewer neither takes
+// it nor counts as one that could, so the run waits for an upgraded worker.
+// A worker that reports only that it asks for tokens runs none on the peer
+// token, since it sends no claim token.
 func TestDispatchConnectionTaskWaitsForTokenWorker(t *testing.T) {
 	t.Parallel()
 
@@ -345,7 +356,8 @@ func TestDispatchConnectionTaskWaitsForTokenWorker(t *testing.T) {
 	connectionTask := func() *coordinatorv1.Task {
 		task := cpuTask("run-connection")
 		task.WorkerSelector = gpu
-		task.Definition = "steps:\n  - name: read\n    action: mcp.call\n    with: {connection: work, tool: search}\n"
+		task.Definition = "steps:\n  - name: read\n    action: mcp.call\n    with: {connection: work, tool: search}\n" +
+			"  - name: get\n    action: http.request\n    with: {connection: work, method: GET, url: \"https://api.example.com/v1\"}\n"
 		return task
 	}
 
@@ -357,9 +369,15 @@ func TestDispatchConnectionTaskWaitsForTokenWorker(t *testing.T) {
 	require.True(t, ok)
 	assert.Equal(t, ir.NoConnectionWorkerReadyMessage, workerReady.Message)
 	f.pollNone(t, "worker-gpu", gpu)
+	f.pollNoneWith(t, &coordinatorv1.PollRequest{WorkerId: "worker-old", PollerId: "p-old", Labels: gpu, ConnectionTokens: true})
+	f.pollNoneWith(t, &coordinatorv1.PollRequest{
+		WorkerId: "worker-mcp", PollerId: "p-mcp", Labels: gpu, ConnectionTokens: true,
+		ConnectionConsumers: []string{spec.ConnectionConsumerMCP, spec.ConnectionConsumerSecret},
+	})
 
 	polled, err := f.h.Poll(ctx, &coordinatorv1.PollRequest{
 		WorkerId: "worker-new", PollerId: "p1", Labels: gpu, ConnectionTokens: true,
+		ConnectionConsumers: spec.SupportedConnectionConsumers(),
 	})
 	require.NoError(t, err)
 	require.NotNil(t, polled.Task)
@@ -380,14 +398,14 @@ func TestDispatchConnectionTaskWaitsForTokenWorker(t *testing.T) {
 
 // The declaration load runs no eval: this one fails when it runs, which
 // would fail the load and hide the connection.
-func TestDeclaresConnectionsRunsNoEval(t *testing.T) {
+func TestTaskConnectionConsumersRunsNoEval(t *testing.T) {
 	t.Parallel()
 
 	task := &coordinatorv1.Task{
 		Target:     "mail",
 		Definition: "params:\n  - name: v\n    type: string\n    eval: \"`exit 3`\"\nsteps:\n  - name: read\n    action: mcp.call\n    with: {connection: work, tool: search}\n",
 	}
-	assert.True(t, declaresConnections(t.Context(), task))
+	assert.Equal(t, []string{spec.ConnectionConsumerMCP}, taskConnectionConsumers(t.Context(), task))
 }
 
 // A held run whose wait passes says that the matching workers must support

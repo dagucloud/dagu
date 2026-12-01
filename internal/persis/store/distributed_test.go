@@ -28,6 +28,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/persis/file"
 	"github.com/dagucloud/dagu/v2/internal/persis/store"
 	"github.com/dagucloud/dagu/v2/internal/persis/testutil"
+	"github.com/dagucloud/dagu/v2/internal/spec"
 )
 
 func TestDAGRunLeaseStore_UpsertTouchListAndDelete(t *testing.T) {
@@ -890,9 +891,42 @@ func TestDispatchTaskStore_ClaimsTaskOnlyOnTargetWorker(t *testing.T) {
 	assert.Equal(t, "run-a", claimed.Task.DAGRunID)
 }
 
-// A task that needs connection tokens waits for a worker that asks for
-// them, even after the same worker polled without them.
+// A task whose DAG uses connections waits for a worker that runs each of
+// its connection consumers, even after the same worker polled running
+// fewer.
 func TestDispatchTaskStore_ClaimsConnectionTaskOnlyWithTokens(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	s := store.NewDispatchTaskStore(testutil.NewMemoryBackend().Collection("dispatch_tasks"))
+	require.NoError(t, s.Enqueue(ctx, &dispatch.DispatchTask{
+		DAGRunID: "run-a", Target: "dag-a", AttemptID: "attempt-a", AttemptKey: "key-a",
+		NeedsConnectionTokens: true,
+		ConnectionConsumers:   []string{spec.ConnectionConsumerHTTP, spec.ConnectionConsumerMCP},
+	}))
+
+	claimed, err := s.ClaimNext(ctx, dispatch.DispatchTaskClaim{WorkerID: "worker-a", PollerID: "poller-a"})
+	require.NoError(t, err)
+	assert.Nil(t, claimed)
+
+	claimed, err = s.ClaimNext(ctx, dispatch.DispatchTaskClaim{
+		WorkerID: "worker-a", PollerID: "poller-b",
+		ConnectionConsumers: []string{spec.ConnectionConsumerMCP, spec.ConnectionConsumerSecret},
+	})
+	require.NoError(t, err)
+	assert.Nil(t, claimed)
+
+	claimed, err = s.ClaimNext(ctx, dispatch.DispatchTaskClaim{
+		WorkerID: "worker-a", PollerID: "poller-c", ConnectionConsumers: spec.SupportedConnectionConsumers(),
+	})
+	require.NoError(t, err)
+	require.NotNil(t, claimed)
+	assert.Equal(t, "run-a", claimed.Task.DAGRunID)
+}
+
+// A task that an older coordinator wrote declares connections without
+// naming its consumers, and goes to a worker that runs any.
+func TestDispatchTaskStore_ClaimsUnnamedConnectionTask(t *testing.T) {
 	t.Parallel()
 
 	ctx := context.Background()
@@ -906,7 +940,9 @@ func TestDispatchTaskStore_ClaimsConnectionTaskOnlyWithTokens(t *testing.T) {
 	require.NoError(t, err)
 	assert.Nil(t, claimed)
 
-	claimed, err = s.ClaimNext(ctx, dispatch.DispatchTaskClaim{WorkerID: "worker-a", PollerID: "poller-b", ConnectionTokens: true})
+	claimed, err = s.ClaimNext(ctx, dispatch.DispatchTaskClaim{
+		WorkerID: "worker-a", PollerID: "poller-b", ConnectionConsumers: []string{spec.ConnectionConsumerMCP},
+	})
 	require.NoError(t, err)
 	require.NotNil(t, claimed)
 	assert.Equal(t, "run-a", claimed.Task.DAGRunID)
