@@ -398,7 +398,7 @@ transport in this order:
   coordinator without certificates serves such a client over h2c now, and
   selecting TLS from the file would break that setup. The process logs at
   start which file it ignores and why, and `dagu worker --check` says the
-  same. Whether v3.0 lets a TLS file select TLS is open question 1.
+  same. From v3.0, a TLS file selects TLS (open question 1).
 - Each coordinator adds `tls: builtin` to the entry it registers, and
   writes the certificate of the CA it uses, generated or from
   `peer.ca_cert_file`, to its data directory, without touching a generated
@@ -428,7 +428,8 @@ transport in this order:
   address the registry does not list, as above. A worker on an
   invite never falls back either: it has no other credential, so it needs
   TLS end to end. `coordinator.require_tls` refuses the fallback's calls.
-  Whether v3.0 removes the fallback is open question 1.
+  v3.0 removes the fallback, so a path that cannot carry TLS needs
+  `peer.insecure: true` (open question 1).
 
 ### Configuration conflicts
 
@@ -728,17 +729,18 @@ single-use invite, and revocation of an open connection.
 | Fill the address from the hostname, container ID, or browser host | It shows a command that cannot work as if it would. In a container the hostname is the container ID, and the UI's Ingress does not carry gRPC |
 | Dial the entered address from the coordinator | Reaching itself from its own host says nothing about the worker's network |
 | Generate the CA in the chart with `genCA` and `lookup` | Under `helm template`, as Argo CD and Flux render, `lookup` finds nothing, so the CA would change on every sync and break every handshake and invite |
-| Fail instead of falling back to h2c when TLS cannot cross the network path | A service mesh that expects plaintext gRPC would break on upgrade. The fallback keeps h2c, which v2.x accepts anyway, and shows why |
+| Fail instead of falling back to h2c when TLS cannot cross the network path | A service mesh that expects plaintext gRPC would break on a v2.x upgrade. The fallback keeps h2c, which v2.x accepts anyway, and shows why. v3.0 fails instead (open question 1) |
 
 ## Open questions
 
-1. Should `coordinator.require_tls` default to `true` in v3.0, with
-   `coordinator.require_token`? And from v3.0, should a TLS file select TLS
-   without `peer.insecure: false`, and should the h2c fallback go?
-   Before v3.0, should a client that sets `peer.ca_cert_file` stop falling
-   back? No config sets it before this RFC, but a path that cannot carry
-   TLS would then fail for it. Until this is decided it falls back like
-   other clients, and `peer.insecure: false` turns the fallback off.
+1. Decided 2026-12-01. In v3.0, `coordinator.require_tls` stays `false`
+   by default, like `coordinator.require_token`, so workers without a TLS
+   source keep h2c after the upgrade. From v3.0, a TLS file selects TLS
+   without `peer.insecure: false`, and the h2c fallback goes: a path that
+   cannot carry TLS needs `peer.insecure: true`. Before v3.0, a client
+   that sets `peer.ca_cert_file` falls back like other clients, since no
+   v2.x change breaks a setup that works today; `peer.insecure: false`
+   turns the fallback off.
 2. Should a worker certificate be limited to the worker ID it enrolled with?
    The default ID (`hostname@PID`) changes at each start, so this needs a
    stable worker ID first.
