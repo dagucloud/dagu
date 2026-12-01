@@ -185,7 +185,7 @@ func (a *appender) write(b []byte) error {
 
 func (a *appender) sync() error {
 	if a.f != nil {
-		return a.f.Sync()
+		return fileutil.Sync(a.f)
 	}
 	if !a.unsynced {
 		return nil
@@ -206,7 +206,7 @@ func syncFile(path string) error {
 	if err != nil {
 		return err
 	}
-	return errors.Join(f.Sync(), f.Close())
+	return errors.Join(fileutil.Sync(f), f.Close())
 }
 
 func (a *appender) close() error {
@@ -391,7 +391,7 @@ func replaceFile(path string, buf []byte, sync bool) error {
 		return err
 	}
 	if sync {
-		if err := f.Sync(); err != nil {
+		if err := fileutil.Sync(f); err != nil {
 			_ = f.Close()
 			return err
 		}

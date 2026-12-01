@@ -90,7 +90,7 @@ func (w *streamLogWriter) close(finalSize *uint64) error {
 			}
 		}
 	}
-	return errors.Join(truncateErr, w.file.Sync(), w.file.Close())
+	return errors.Join(truncateErr, fileutil.Sync(w.file), w.file.Close())
 }
 
 // newLogHandler creates a new log handler

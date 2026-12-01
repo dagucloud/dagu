@@ -297,7 +297,7 @@ func copyFileAtomic(src, dst string) (err error) {
 		_ = tmp.Close()
 		return err
 	}
-	if err = tmp.Sync(); err != nil {
+	if err = fileutil.Sync(tmp); err != nil {
 		_ = tmp.Close()
 		return err
 	}

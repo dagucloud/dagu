@@ -1855,7 +1855,7 @@ func (a *Agent) PrintSummary(ctx context.Context) {
 	// Write to stdout and sync to ensure output is flushed before program exit
 	_, _ = os.Stdout.WriteString(summary)
 	_, _ = os.Stdout.WriteString("\n")
-	_ = os.Stdout.Sync()
+	_ = fileutil.Sync(os.Stdout)
 }
 
 // subRunResolver resolves sub-run status under this run's root so PrintSummary

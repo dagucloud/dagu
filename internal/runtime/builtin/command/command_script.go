@@ -51,7 +51,7 @@ func setupScriptForExecution(workDir, script, command string, shell []string, us
 		return "", fmt.Errorf("failed to write script to file: %w", err)
 	}
 
-	if err = file.Sync(); err != nil {
+	if err = fileutil.Sync(file); err != nil {
 		cleanup()
 		return "", fmt.Errorf("failed to sync script file: %w", err)
 	}

@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 	"github.com/dagucloud/dagu/v2/internal/cmn/stringutil"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/output"
@@ -215,7 +216,7 @@ func (p *RemoteProgressDisplay) PrintSummary() {
 
 	_, _ = os.Stdout.WriteString(summary)
 	_, _ = os.Stdout.WriteString("\n")
-	_ = os.Stdout.Sync()
+	_ = fileutil.Sync(os.Stdout)
 }
 
 func (p *RemoteProgressDisplay) printHeader() {
