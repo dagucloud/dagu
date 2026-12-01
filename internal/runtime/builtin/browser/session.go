@@ -47,6 +47,10 @@ const (
 	// sessionDownloadGrace is how long a command waits, after an act, for
 	// a download the act started to begin.
 	sessionDownloadGrace = time.Second
+	// sessionExitTimeout bounds the wait for a session's browser to exit: the
+	// browser's own exit time, then time to end it and the helpers it
+	// leaves.
+	sessionExitTimeout = browserExitTimeout + 15*time.Second
 	// maxSessionTreeChars bounds the raw accessibility tree describe returns.
 	maxSessionTreeChars = 200_000
 	sessionIDLength     = 10
@@ -1378,6 +1382,8 @@ func exitSessionBrowser(ctx context.Context, record browserhost.Record) error {
 	if record.CDPURL == "" {
 		return nil
 	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), sessionExitTimeout)
+	defer cancel()
 	return closeBrowser(ctx, record.BrowserPID, record.BrowserStartedAt, func(ctx context.Context) error {
 		return browserhost.CloseBrowser(ctx, record.CDPURL)
 	})
