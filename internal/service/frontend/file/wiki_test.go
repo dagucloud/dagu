@@ -505,9 +505,11 @@ func TestDeleteRemovesWikiHistory(t *testing.T) {
 	f.cfg.Paths.UsersDir = filepath.Join(f.cfg.Paths.DataDir, "users")
 	f.cfg.Paths.APIKeysDir = filepath.Join(f.cfg.Paths.DataDir, "apikeys")
 	inPlace := &wikiView{store: f.wikis.shared, root: "ops"}
-	require.NoError(t, inPlace.Update(ctx, "runbook", "v2"))
 	require.NoError(t, os.MkdirAll(filepath.Join(f.cfg.Paths.ProjectsDir, "ops", "wiki"), 0o750))
 	own := f.wiki(t, f.ops)
+	// Opening the project's wiki moved the history so far, so this revision
+	// stays in the default wiki's stores until the delete.
+	require.NoError(t, inPlace.Update(ctx, "runbook", "v2"))
 	require.NoError(t, own.Create(ctx, "runbook", "own"))
 	for store, content := range map[wiki.PageStore]string{own: "own", inPlace: "shared"} {
 		_, err := store.PutAttachment(ctx, "runbook", "diagram.png", strings.NewReader(content))

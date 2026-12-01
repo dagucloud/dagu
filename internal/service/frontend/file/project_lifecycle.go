@@ -139,7 +139,7 @@ func (w *projectWikis) SettleHistory(ctx context.Context, p project.Project) err
 	if err != nil {
 		return err
 	}
-	dir := filepath.Join(paths.StateDir, settledWikiDirName)
+	dir := filepath.Join(paths.OtherStateDir, settledWikiDirName)
 	if err := fileutil.RemoveAll(dir); err != nil {
 		return fmt.Errorf("clear %s: %w", dir, err)
 	}
