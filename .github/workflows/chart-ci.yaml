@@ -212,7 +212,7 @@ jobs:
             --show-only templates/worker-deployment.yaml \
             >/tmp/dagu-worker-old-image-render.yaml
 
-          if grep -Fq 'path: /ready' /tmp/dagu-worker-old-image-render.yaml; then
+          if ! grep -A3 'readinessProbe:' /tmp/dagu-worker-old-image-render.yaml | grep -Fq 'path: /health'; then
             echo "::error::A worker image before 2.28.0 must keep the /health readiness probe"
             exit 1
           fi
