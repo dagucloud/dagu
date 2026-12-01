@@ -5,6 +5,7 @@ package oauth
 
 import (
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"errors"
 	"sync"
@@ -26,7 +27,11 @@ func TestCachedTokenFuncCoalescesConcurrentRefresh(t *testing.T) {
 		time.Sleep(10 * time.Millisecond)
 		return &oauth2.Token{AccessToken: "token", Expiry: time.Now().Add(time.Hour)}, nil
 	}
-	token := cachedTokenFunc(sha256.Sum256([]byte(t.Name())), refresh)
+	// The cache lives for the process, so a fixed key would return the
+	// token cached by an earlier -count run.
+	var key [sha256.Size]byte
+	_, _ = rand.Read(key[:])
+	token := cachedTokenFunc(key, refresh)
 
 	const callers = 20
 	var wg sync.WaitGroup
