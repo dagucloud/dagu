@@ -71,7 +71,7 @@ func (i *Importer) doImport(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("failed to open input file: %w", err)
 	}
-	defer file.Close()
+	defer func() { _ = file.Close() }()
 
 	// Create input reader
 	opts := i.buildInputOptions()
@@ -79,7 +79,7 @@ func (i *Importer) doImport(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("failed to create input reader: %w", err)
 	}
-	defer reader.Close()
+	defer func() { _ = reader.Close() }()
 
 	// Read header to get columns
 	columns, err := i.resolveColumns(reader)

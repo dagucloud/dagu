@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { cleanup, render, screen } from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
+import userEvent from '@/test/userEvent';
 import React from 'react';
 import { MemoryRouter } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -38,10 +38,7 @@ class IntersectionObserverMock {
 beforeEach(() => {
   cleanup();
   vi.clearAllMocks();
-  Object.defineProperty(window, 'IntersectionObserver', {
-    writable: true,
-    value: IntersectionObserverMock,
-  });
+  vi.stubGlobal('IntersectionObserver', IntersectionObserverMock);
   window.sessionStorage.clear();
 });
 

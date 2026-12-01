@@ -1024,7 +1024,7 @@ The auth, remote node, Git sync and Vault secrets can also be read from files, s
 | Variable | Default | Description |
 |----------|---------|-------------|
 | `DAGU_SCHEDULER_PORT` | `8090` | Health check port |
-| `DAGU_SCHEDULER_ZOMBIE_DETECTION_INTERVAL` | `45s` | Zombie run detection interval (`0` to disable) |
+| `DAGU_SCHEDULER_ZOMBIE_DETECTION_INTERVAL` | `45s` | Zombie run detection interval (`0` disables the scheduler's check; the coordinator then uses `45s`) |
 | `DAGU_SCHEDULER_LOCK_STALE_THRESHOLD` | `30s` | HA lock stale threshold |
 | `DAGU_QUEUE_ENABLED` | `true` | Enable queue system |
 | `DAGU_SIGNAL_PROPAGATION` | `false` | Forward shutdown signals (`SIGINT`/`SIGTERM`) received by the server or scheduler to the process groups of running DAG-run subprocesses it launched |
@@ -1051,7 +1051,7 @@ The auth, remote node, Git sync and Vault secrets can also be read from files, s
 | `DAGU_PEER_CERT_FILE` | - | Peer TLS certificate |
 | `DAGU_PEER_KEY_FILE` | - | Peer TLS private key |
 | `DAGU_PEER_CLIENT_CA_FILE` | - | CA for client verification |
-| `DAGU_PEER_INSECURE` | `true` | Use h2c instead of TLS |
+| `DAGU_PEER_INSECURE` | Unset | Calls to a coordinator: `true` h2c; `false` TLS only; unset built-in TLS when its CA is known, else h2c |
 | `DAGU_PEER_SKIP_TLS_VERIFY` | - | Skip TLS certificate verification |
 
 ### Git Sync

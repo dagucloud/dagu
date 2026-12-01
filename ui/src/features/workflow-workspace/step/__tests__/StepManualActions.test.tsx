@@ -321,15 +321,15 @@ function renderFacts(target: StepRunTarget, d: Details = waitingRun()) {
 
 beforeAll(() => {
   // Running chips read the reduced-motion preference.
-  Object.defineProperty(window, 'matchMedia', {
-    writable: true,
-    value: vi.fn().mockImplementation((query: string) => ({
+  vi.stubGlobal(
+    'matchMedia',
+    vi.fn().mockImplementation((query: string) => ({
       matches: false,
       media: query,
       addEventListener: vi.fn(),
       removeEventListener: vi.fn(),
-    })),
-  });
+    }))
+  );
 });
 
 beforeEach(() => {

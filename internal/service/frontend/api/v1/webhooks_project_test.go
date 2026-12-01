@@ -34,10 +34,8 @@ const projectHookSpec = "steps:\n  - name: s\n    command: echo hi\n"
 // webhook requests reach every registered project.
 type projectWebhookServer struct {
 	test.Server
-	registry *projectregistry.Registry
-	cache    *persisfile.ProjectStoreCache
-	stores   *persisfile.ServerStores
-	late     *lateWebhookProjects
+	stores *persisfile.ServerStores
+	late   *lateWebhookProjects
 }
 
 // lateWebhookProjects passes calls to the projects set once the server's
@@ -58,7 +56,12 @@ func (l *lateWebhookProjects) Library(ctx context.Context, path string) (bool, e
 	return (*l.inner.Load()).Library(ctx, path)
 }
 
-func setupProjectWebhookServer(t *testing.T) *projectWebhookServer {
+// setupProjectWebhookServer starts a server with the given projects
+// registered, and waits until their stores are open. The projects are
+// registered before the store cache starts, so its first read of the
+// registry opens them; a project registered later would wait for the
+// cache's next poll, seconds away.
+func setupProjectWebhookServer(t *testing.T, projects ...project.CreateInput) *projectWebhookServer {
 	t.Helper()
 	late := &lateWebhookProjects{}
 	server := test.SetupServer(t,
@@ -78,6 +81,12 @@ func setupProjectWebhookServer(t *testing.T) *projectWebhookServer {
 	defaults, err := persisfile.NewProjectStores(server.Context, cfg, stores, project.Project{Name: project.DefaultName}, persisfile.ProjectStoreOptions{})
 	require.NoError(t, err)
 	registry := projectregistry.New(cfg.Paths.DataDir)
+	registered := make([]project.Project, 0, len(projects))
+	for _, in := range projects {
+		p, err := registry.Create(context.Background(), in)
+		require.NoError(t, err)
+		registered = append(registered, p)
+	}
 	cache := persisfile.NewProjectStoreCache(registry, defaults,
 		func(ctx context.Context, p project.Project) (*persisfile.ProjectStores, error) {
 			return persisfile.NewProjectStores(ctx, cfg, stores, p, persisfile.ProjectStoreOptions{})
@@ -85,27 +94,20 @@ func setupProjectWebhookServer(t *testing.T) *projectWebhookServer {
 		stores.ProjectReleases,
 	)
 	go cache.Run(server.Context)
-	projects := frontendfile.NewWebhookProjects(cfg, stores, registry, cache)
-	late.inner.Store(&projects)
+	for _, p := range registered {
+		require.Eventually(t, func() bool {
+			_, ok := cache.Get(p.ID)
+			return ok
+		}, 10*time.Second, 20*time.Millisecond)
+	}
+	webhookProjects := frontendfile.NewWebhookProjects(cfg, stores, registry, cache)
+	late.inner.Store(&webhookProjects)
 
 	server.Client().Post("/api/v1/auth/setup", api.SetupRequest{
 		Username: "admin",
 		Password: "adminpass",
 	}).ExpectStatus(http.StatusOK).Send(t)
-	return &projectWebhookServer{Server: server, registry: registry, cache: cache, stores: stores, late: late}
-}
-
-// addProject registers a project, waits until its stores are open, and
-// returns it.
-func (s *projectWebhookServer) addProject(t *testing.T, in project.CreateInput) project.Project {
-	t.Helper()
-	p, err := s.registry.Create(context.Background(), in)
-	require.NoError(t, err)
-	require.Eventually(t, func() bool {
-		_, ok := s.cache.Get(p.ID)
-		return ok
-	}, 10*time.Second, 20*time.Millisecond)
-	return p
+	return &projectWebhookServer{Server: server, stores: stores, late: late}
 }
 
 // writeDAG writes a DAG file of the project called name.
@@ -164,28 +166,24 @@ func (s *projectWebhookServer) requireRunIn(t *testing.T, owner string, run api.
 }
 
 // A per-project URL authenticates with that project's webhook, matching the
-// project's name in any case. A run of a project other than the default one
-// cannot be queued yet, so the request is refused with a status senders
-// retry and nothing is queued. A project that is not registered is not
-// found.
+// project's name in any case, and queues the run in that project. A project
+// that is not registered is not found.
 func TestProjectWebhookAuthenticatesWithProjectWebhook(t *testing.T) {
-	webhookParallel(t)
-	server := setupProjectWebhookServer(t)
-	server.addProject(t, project.CreateInput{Name: "weather"})
+	t.Parallel()
+	server := setupProjectWebhookServer(t, project.CreateInput{Name: "weather"})
 	server.writeDAG(t, "weather", "hook")
 	token := server.createWebhook(t, "weather", "hook")
 
 	for _, path := range []string{"weather/hook", "Weather/hook"} {
-		resp := server.Client().Post("/api/v1/webhooks/"+path, api.WebhookRequest{}).
-			WithBearerToken(token).ExpectStatus(http.StatusServiceUnavailable).Send(t)
-		assert.Contains(t, resp.Body, project.ErrQueuedRun.Error())
+		run := server.trigger(t, path, token, http.StatusOK)
+		server.requireRunIn(t, "weather", run, "weather", project.DefaultName)
 	}
 	stores, err := persisfile.NewProjectStores(context.Background(), server.Config, server.stores,
 		project.Project{Name: "weather"}, persisfile.ProjectStoreOptions{})
 	require.NoError(t, err)
 	queued, err := stores.QueueStore.Len(context.Background(), "hook")
 	require.NoError(t, err)
-	assert.Zero(t, queued)
+	assert.Equal(t, 2, queued)
 
 	server.trigger(t, "weather/hook", "dagu_wh_wrong", http.StatusUnauthorized)
 	// The URL without a project reaches the default project, which has no
@@ -197,7 +195,7 @@ func TestProjectWebhookAuthenticatesWithProjectWebhook(t *testing.T) {
 // The default project's webhooks answer both its per-project URL and the
 // URL without a project.
 func TestProjectWebhookDefaultProject(t *testing.T) {
-	webhookParallel(t)
+	t.Parallel()
 	server := setupProjectWebhookServer(t)
 	server.writeDAG(t, project.DefaultName, "plain")
 	token := server.createWebhook(t, project.DefaultName, "plain")
@@ -225,7 +223,7 @@ func (unopenedProjects) Library(context.Context, string) (bool, error) {
 // A registered project whose stores are not open yet answers 503, which
 // webhook senders retry, rather than 404, which they do not.
 func TestProjectWebhookNotOpenUnavailable(t *testing.T) {
-	webhookParallel(t)
+	t.Parallel()
 	server := setupProjectWebhookServer(t)
 	var projects apiimpl.WebhookProjects = unopenedProjects{}
 	server.late.inner.Store(&projects)
@@ -235,7 +233,7 @@ func TestProjectWebhookNotOpenUnavailable(t *testing.T) {
 
 // While projects are off, a per-project URL is not found.
 func TestProjectWebhookOffNotFound(t *testing.T) {
-	webhookParallel(t)
+	t.Parallel()
 	server := setupWebhookTestServer(t)
 	token := getWebhookAdminToken(t, server)
 	createTestDAG(t, server, token, "plain")

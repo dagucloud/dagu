@@ -4,21 +4,29 @@
 package connection
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
+	"net/url"
 	"slices"
 	"strings"
 
 	"github.com/dagucloud/dagu/v2/internal/secret"
 )
 
+// ErrDisabled refuses a connection that a run declares while the
+// experimental_connections switch is off.
+var ErrDisabled = errors.New("connections are not enabled; set experimental_connections: true to use them")
+
 // Admit checks that a run of a DAG in workspace may use the connection
-// named name, calling servers through it as MCP servers. It fails with an
+// named name, calling servers through it as MCP servers and sending its
+// token to origins, each a URL or its scheme and host. It fails with an
 // error that names the connection when the workspace has no such
 // connection, when a server is not one of its services or its preset has
-// no MCP server, or when a Google MCP server on a connection that signs in
-// a user needs an app with Agent set.
+// no MCP server, when a Google MCP server on a connection that signs in a
+// user needs an app with Agent set, or when an origin is not HTTPS on one
+// of its bound hosts.
 //
 // An empty workspace is that of DAGs without a workspace label, whose
 // connections are in secret.GlobalWorkspace. No other workspace falls back
@@ -26,7 +34,7 @@ import (
 //
 // Admit reads no token: a connection that is pending, needs reconnecting,
 // or uses an invalid app passes, and fails when a step asks for its token.
-func Admit(ctx context.Context, store Store, workspace, name string, servers []string) error {
+func Admit(ctx context.Context, store Store, workspace, name string, servers, origins []string) error {
 	key := Key{Workspace: secret.NormalizeWorkspace(workspace), Name: name}
 	conn, err := store.Get(ctx, key)
 	if errors.Is(err, ErrNotFound) {
@@ -34,6 +42,11 @@ func Admit(ctx context.Context, store Store, workspace, name string, servers []s
 	}
 	if err != nil {
 		return fmt.Errorf("connection %q: %w", name, err)
+	}
+	for _, raw := range origins {
+		if err := conn.admitURL(raw); err != nil {
+			return fmt.Errorf("connection %q: %w", name, err)
+		}
 	}
 	var agentServer string
 	for _, server := range servers {
@@ -58,6 +71,22 @@ func Admit(ctx context.Context, store Store, workspace, name string, servers []s
 	}
 	if !app.Agent {
 		return fmt.Errorf("connection %q: app %q lacks the agent flag, which Google MCP server %q needs on a connection that signs in a user", name, app.Name, agentServer)
+	}
+	return nil
+}
+
+// admitURL reports why c's token may not be sent to the URL raw. The error
+// names the URL's scheme and host only, since its path or query may carry
+// values the author did not mean to show.
+func (c *Connection) admitURL(raw string) error {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	switch {
+	case err != nil || u.Host == "":
+		return errors.New("an http.request URL is not an absolute URL")
+	case !strings.EqualFold(u.Scheme, "https"):
+		return fmt.Errorf("http.request URL %s://%s is not HTTPS", u.Scheme, u.Host)
+	case !c.BindsURL(u):
+		return fmt.Errorf("http.request URL host %s is not one of its bound hosts (%s)", u.Host, cmp.Or(strings.Join(c.AllBoundHosts(), ", "), "none"))
 	}
 	return nil
 }

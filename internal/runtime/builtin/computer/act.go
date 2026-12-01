@@ -1086,7 +1086,7 @@ func usesKeyboard(actions []computeruse.Action) bool {
 		if sendsKeys(action) {
 			return true
 		}
-		switch action.Kind {
+		switch action.Kind { //nolint:exhaustive // Only these pointer actions send the key-downs of the modifiers they hold.
 		case computeruse.KindClick, computeruse.KindMove, computeruse.KindDrag, computeruse.KindScroll:
 			if len(action.Modifiers) > 0 {
 				return true
@@ -1098,7 +1098,7 @@ func usesKeyboard(actions []computeruse.Action) bool {
 
 // sendsKeys reports an action that types or presses keys.
 func sendsKeys(action computeruse.Action) bool {
-	switch action.Kind {
+	switch action.Kind { //nolint:exhaustive // Every other kind sends no keys.
 	case computeruse.KindType, computeruse.KindKey, computeruse.KindHoldKey:
 		return true
 	}
@@ -1197,7 +1197,7 @@ func (l *actLoop) progress(actions []computeruse.Action, results []computeruse.R
 // onlyObserves reports an action that looks at the screen or waits, which
 // is not expected to change it.
 func onlyObserves(action computeruse.Action) bool {
-	switch action.Kind {
+	switch action.Kind { //nolint:exhaustive // Every other kind may change the screen.
 	case computeruse.KindWait, computeruse.KindScreenshot, computeruse.KindZoom, computeruse.KindCursorPosition:
 		return true
 	}

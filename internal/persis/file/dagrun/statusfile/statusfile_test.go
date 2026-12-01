@@ -16,6 +16,7 @@ import (
 	"math/rand/v2"
 	"slices"
 	"strconv"
+	"sync/atomic"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -28,23 +29,29 @@ import (
 // records mix with other writers' full records, cut-off writes, blank lines and
 // compactions, and then damages a line. After each step, ReadLatest must return
 // the status of the newest line that leads back to a full record, decoded as
-// that status's full record would be.
+// that status's full record would be. The histories are independent, so they
+// run in parallel.
 func TestReadLatestMatchesFullRecords(t *testing.T) {
-	var changes, chained int
-	for seed := range uint64(60) {
-		h := newHistory(t, seed)
-		for range 40 {
-			h.step()
-			h.check()
+	var changes, chained atomic.Int64
+	t.Run("Seeds", func(t *testing.T) {
+		for seed := range uint64(60) {
+			t.Run(strconv.FormatUint(seed, 10), func(t *testing.T) {
+				t.Parallel()
+				h := newHistory(t, seed)
+				for range 40 {
+					h.step()
+					h.check()
+				}
+				h.damage()
+				h.check()
+				changes.Add(int64(h.changes))
+				chained.Add(int64(h.chained))
+			})
 		}
-		h.damage()
-		h.check()
-		changes += h.changes
-		chained += h.chained
-	}
+	})
 	// Without change records, and chains of them, the test proves nothing.
-	require.Positive(t, changes)
-	require.Positive(t, chained)
+	require.Positive(t, changes.Load())
+	require.Positive(t, chained.Load())
 }
 
 func TestReadLatest(t *testing.T) {

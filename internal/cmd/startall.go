@@ -59,8 +59,10 @@ Flags:
   --peer.cert-file string           Path to TLS certificate file for peer connections
   --peer.key-file string            Path to TLS key file for peer connections
   --peer.client-ca-file string      Path to CA certificate file for client verification (mTLS)
-  --peer.insecure                   Use insecure connection (h2c) instead of TLS
+  --peer.insecure                   Calls to a coordinator: true h2c; false TLS only; unset built-in TLS when its CA is known, else h2c
   --peer.skip-tls-verify            Skip TLS certificate verification (insecure)
+  --peer.ca-cert-file string        Path to the peer CA certificate
+  --peer.ca-key-file string         Path to the private key of --peer.ca-cert-file
 
 Example:
   # Default mode (coordinator enabled)
@@ -95,6 +97,8 @@ var startAllFlags = []commandLineFlag{
 	peerKeyFileFlag,
 	peerClientCAFileFlag,
 	peerSkipTLSVerifyFlag,
+	peerCACertFileFlag,
+	peerCAKeyFileFlag,
 }
 
 // runStartAll starts the scheduler, web server, resource monitoring service, and optionally
@@ -176,8 +180,26 @@ func runStartAll(ctx *Context, _ []string) error {
 
 	warnTestNamedDAGs(serviceCtx)
 
+	// The coordinator publishes its CA certificate before the scheduler and
+	// the server build their clients, so their start transport is built-in
+	// TLS. They dial it only once it registers, which it does with built-in
+	// TLS.
+	var peerCA preparedPeerCA
+	if ctx.Config.Coordinator.Enabled {
+		if peerCA, err = prepareCoordinatorPeerCA(serviceCtx, ctx.Config); err != nil {
+			return fmt.Errorf("failed to initialize coordinator: %w", err)
+		}
+	}
+	servicesStarting := false
+	defer func() {
+		if !servicesStarting {
+			peerCA.unpublish()
+		}
+	}()
+
 	// Initialize all services using the signal-aware context
-	scheduler, err := newScheduler(serviceCtx, schedulerDeps)
+	projects := serviceCtx.newProjectStoreCache()
+	scheduler, err := newScheduler(serviceCtx, schedulerDeps, projects)
 	if err != nil {
 		return fmt.Errorf("failed to initialize scheduler: %w", err)
 	}
@@ -205,7 +227,8 @@ func runStartAll(ctx *Context, _ []string) error {
 	serverOpts = append(serverOpts, frontend.WithOnReady(printStartupBanner(serviceCtx, stores.AuthSetupRequired)))
 	webStopped, onWebStopped := closedOnce()
 	serverOpts = append(serverOpts, frontend.WithOnStopped(onWebStopped))
-	serverOpts = append(serverOpts, serviceCtx.followServedProjects(serviceCtx)...)
+	serverOpts = append(serverOpts, serviceCtx.servedProjects(projects)...)
+	runProjectStores(serviceCtx, projects)
 
 	// Use serviceCtx so auth initialization can respond to termination signals
 	server, err := newServer(serviceCtx, resourceService, stores, serverOpts...)
@@ -219,14 +242,18 @@ func runStartAll(ctx *Context, _ []string) error {
 		var err error
 		// The coordinator shares the server's inventory, so a change through
 		// the server reaches it at once.
-		coord, _, err = newCoordinator(serviceCtx, stores.Secret, stores.Profile, stores.Inventory, stores.HostKeys)
+		coord, _, err = newCoordinator(serviceCtx, peerCA, stores.Secret, stores.Profile, stores.Inventory, stores.HostKeys)
 		if err != nil {
 			return fmt.Errorf("failed to initialize coordinator: %w", withPortInUseHint(err, coordinatorPortInUseHint))
 		}
 		coord.DisableHealthServer()
+		// The server and the scheduler dial this coordinator with the same
+		// peer settings.
+		warnPeerClientAuth(serviceCtx, ctx.Config.Core.Peer)
 	} else {
 		logger.Info(serviceCtx, "Coordinator disabled via configuration")
 	}
+	logPeerTransport(serviceCtx, "start-all", ctx.Config)
 
 	// Persist monitor boundaries before any bundled service can emit DAG-run events.
 	if err := scheduler.BootstrapMonitors(serviceCtx); err != nil {
@@ -237,6 +264,7 @@ func runStartAll(ctx *Context, _ []string) error {
 	if err := resourceService.Start(serviceCtx); err != nil {
 		return fmt.Errorf("failed to start resource service: %w", err)
 	}
+	servicesStarting = true
 
 	auditShipper := startCloudAudit(serviceCtx, stores.Secret)
 	if cloudReporter := startCloudReport(serviceCtx, cloudMonitoring, cloudAccess, resourceService,
@@ -271,6 +299,7 @@ func runStartAll(ctx *Context, _ []string) error {
 	if coord != nil {
 		wg.Go(func() {
 			if err := coord.Start(serviceCtx.WithEventSource(eventstore.SourceServiceCoordinator)); err != nil {
+				peerCA.unpublish()
 				select {
 				case errCh <- fmt.Errorf("coordinator failed: %w", err):
 				default:

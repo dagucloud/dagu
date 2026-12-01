@@ -8,6 +8,9 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
+	"net/url"
+	"strings"
 	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
@@ -19,6 +22,11 @@ import (
 // dropped its token. A callback that revokes still answers within the
 // server's write timeout: consentTimeout, then writeTimeout, then this.
 const revokeTimeout = 5 * time.Second
+
+// ErrNotRevocable is what a Revoker returns for an app whose provider
+// offers no revocation endpoint. The token is then left unrevoked, and no
+// revocation is reported.
+var ErrNotRevocable = errors.New("the provider offers no token revocation")
 
 // RevokedToken names the refresh token that a revocation is of.
 type RevokedToken string
@@ -186,8 +194,46 @@ func (e *Engine) sameGrant(a, b *connection.App) bool {
 	if s, ok := e.providers[a.Provider].(GrantSharer); ok {
 		return s.SameGrant(a, b)
 	}
-	return a.ClientID == b.ClientID
+	return sameClient(a, b)
 }
+
+// sameClient reports whether apps a and b hold one client: one client ID
+// at one token endpoint. A client ID, like an account's sub, is unique only
+// per server.
+func sameClient(a, b *connection.App) bool {
+	return a.ClientID == b.ClientID && tokenEndpoint(a) == tokenEndpoint(b)
+}
+
+// tokenEndpoint returns the token URL that app names, normalized so that
+// one server entered two ways compares equal: the scheme and host in lower
+// case, without the scheme's default port or a trailing slash on the path.
+// It returns "" for a provider whose endpoints Dagu knows.
+func tokenEndpoint(app *connection.App) string {
+	if app.Endpoints == nil || app.Endpoints.Token == "" {
+		return ""
+	}
+	u, err := url.Parse(app.Endpoints.Token)
+	if err != nil {
+		return app.Endpoints.Token
+	}
+	u.Scheme = strings.ToLower(u.Scheme)
+	host, port := strings.ToLower(u.Hostname()), u.Port()
+	if port == defaultPorts[u.Scheme] {
+		port = ""
+	}
+	u.Host = host
+	if port != "" {
+		u.Host = net.JoinHostPort(host, port)
+	} else if strings.Contains(host, ":") {
+		u.Host = "[" + host + "]"
+	}
+	u.Path = strings.TrimRight(u.Path, "/")
+	u.RawPath = ""
+	return u.String()
+}
+
+// defaultPorts are the ports that a URL of each scheme names by default.
+var defaultPorts = map[string]string{"https": "443", "http": "80"}
 
 func (e *Engine) holdsGrant(ctx context.Context, conn *connection.Connection, accountID string) (bool, error) {
 	app, err := e.store.GetApp(ctx, conn.App)
@@ -224,11 +270,27 @@ func (e *Engine) holdsGrant(ctx context.Context, conn *connection.Connection, ac
 		if err != nil {
 			return false, fmt.Errorf("connection %q: %w", other.Name, err)
 		}
-		if st.AccountID == accountID || (st.Session != nil && st.Session.Tokens.AccountID == accountID) {
+		if holdsAccount(st, accountID) {
 			return true, nil
 		}
 	}
 	return false, nil
+}
+
+// holdsAccount reports whether st holds a refresh token of accountID, live
+// or in a session. Without an account ID, as from a server that names no
+// account, only a refresh token that also has none counts: one that a
+// connected connection holds, or that its session holds in confirm. A
+// pending connection, a waiting session, and a client_credentials
+// connection hold no grant of a consent.
+func holdsAccount(st *connection.TokenState, accountID string) bool {
+	if accountID != "" {
+		return st.AccountID == accountID || (st.Session != nil && st.Session.Tokens.AccountID == accountID)
+	}
+	live := st.Status == connection.TokenStatusConnected && st.RefreshToken != "" && st.AccountID == ""
+	s := st.Session
+	staged := s != nil && s.Phase == connection.SessionPhaseConfirm && s.Tokens.RefreshToken != "" && s.Tokens.AccountID == ""
+	return live || staged
 }
 
 // revoker returns conn's provider when it can revoke a token as which, or
@@ -260,6 +322,9 @@ func (e *Engine) revoke(ctx context.Context, conn *connection.Connection, token 
 	app, err := e.store.GetApp(revokeCtx, conn.App)
 	if err == nil {
 		err = r.Revoke(revokeCtx, app, token)
+		if errors.Is(err, ErrNotRevocable) {
+			return
+		}
 		if err != nil {
 			reason = redact(err.Error(), token, app.ClientSecret)
 		}

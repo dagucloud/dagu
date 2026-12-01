@@ -72,6 +72,8 @@ steps:
 }
 
 func TestRemoteRetryLoadDAGCleansTempFileWhenPreviousStatusInvalid(t *testing.T) {
+	t.Parallel()
+
 	target := "cleanup-retry-params"
 	pattern := filepath.Join(os.TempDir(), "dagu", "worker-dags", target+"-*.yaml")
 	before, err := filepath.Glob(pattern)

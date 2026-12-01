@@ -5,8 +5,10 @@ package spec107_connections_test
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -60,8 +62,8 @@ func connections(t *testing.T) ([]string, connection.Store) {
 	return env, store
 }
 
-// newHome returns a new dagu home, the environment that points dagu at it,
-// and its connection store.
+// newHome returns a new dagu home, the environment that points dagu at it
+// with connections on, and its connection store.
 func newHome(t *testing.T) (string, []string, connection.Store) {
 	t.Helper()
 
@@ -69,7 +71,7 @@ func newHome(t *testing.T) (string, []string, connection.Store) {
 	cfg := &config.Config{Paths: config.PathsConfig{DataDir: filepath.Join(home, "data")}}
 	store, err := file.NewServerStores(cfg).ConnectionStore()
 	require.NoError(t, err)
-	return home, []string{"DAGU_HOME=" + home, "DAGU_DATA_DIR=" + cfg.Paths.DataDir}, store
+	return home, []string{"DAGU_HOME=" + home, "DAGU_DATA_DIR=" + cfg.Paths.DataDir, "DAGU_EXPERIMENTAL_CONNECTIONS=true"}, store
 }
 
 // A run whose connection check fails stops before its first step, and the
@@ -85,6 +87,8 @@ func TestAdmissionFailures(t *testing.T) {
 		{"no_agent.yaml", `connection "ops-mail": app "google-std" lacks the agent flag`},
 		{"not_a_service.yaml", `connection "work-google": server "drive" is not one of its services`},
 		{"no_mcp_server.yaml", `connection "ops-mail": service "mailbox" has no MCP server`},
+		{"http_request_not_https.yaml", `connection "ops-mail": http.request URL http://gmail.googleapis.com is not HTTPS`},
+		{"http_request_unbound.yaml", `connection "ops-mail": http.request URL host api.example.com is not one of its bound hosts`},
 		// A .global connection is no fallback for a DAG in a workspace.
 		{"global_no_fallback.yaml", `connection not found: "shared-google" in workspace "ops"`},
 		// A workspace's connection never serves a DAG without a label.
@@ -100,8 +104,38 @@ func TestAdmissionFailures(t *testing.T) {
 			result.ExpectNonZeroExitCode()
 			result.ExpectStderrContains(tt.stderr)
 			dagu.ExpectNoFile("executed.txt")
+			// The run status holds the reason too, so the run page shows it.
+			quoted, err := json.Marshal(tt.stderr)
+			require.NoError(t, err)
+			expectRecorded(t, strings.Trim(string(quoted), `"`), dataDir(env))
 		})
 	}
+}
+
+// dataDir returns the data directory that env points dagu at.
+func dataDir(env []string) string {
+	for _, entry := range env {
+		if dir, ok := strings.CutPrefix(entry, "DAGU_DATA_DIR="); ok {
+			return dir
+		}
+	}
+	return ""
+}
+
+// While experimental_connections is off, a run that declares a connection
+// stops before its first step, also when the connection would pass the
+// checks, and the error says connections are not enabled.
+func TestAdmissionWhileOff(t *testing.T) {
+	t.Parallel()
+
+	env, _ := connections(t)
+	// The later entry overrides the switch that newHome turns on.
+	env = append(env, "DAGU_EXPERIMENTAL_CONNECTIONS=false")
+	dagu := harness.NewRunner(t)
+	result := dagu.RunWithEnv(env, "start", "admitted.yaml")
+	result.ExpectNonZeroExitCode()
+	result.ExpectStderrContains(`connection "work-google": connections are not enabled`)
+	dagu.ExpectNoFile("executed.txt")
 }
 
 // A run whose connections pass the checks reaches its first step.

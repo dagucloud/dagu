@@ -1,8 +1,13 @@
 // Copyright (C) 2026 Yota Hamada
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-import { expect, test } from '@playwright/test';
-import { loadStack, loginViaAPI, loginViaUI, uniqueName } from './helpers/e2e';
+import { expect, test } from './helpers/test';
+import {
+  loadStack,
+  loginViaAPI,
+  signInAsAdmin,
+  uniqueName,
+} from './helpers/e2e';
 
 test.describe('Nodes', () => {
   test('lists imported nodes, narrows them by name and label, and shows one', async ({
@@ -40,7 +45,7 @@ test.describe('Nodes', () => {
     });
     expect(imported.ok(), await imported.text()).toBeTruthy();
 
-    await loginViaUI(page, stack.auth.adminUsername, stack.auth.adminPassword);
+    await signInAsAdmin(page);
     await page.goto('/nodes');
     await expect(
       page.getByRole('heading', { level: 1, name: 'Nodes' })
@@ -88,7 +93,7 @@ test.describe('Nodes', () => {
     expect(imported.ok(), await imported.text()).toBeTruthy();
     const name = `${id} created`;
 
-    await loginViaUI(page, stack.auth.adminUsername, stack.auth.adminPassword);
+    await signInAsAdmin(page);
     await page.goto('/nodes');
     await page
       .getByRole('button', { name: 'Inventories', exact: true })
@@ -132,7 +137,7 @@ test.describe('Nodes', () => {
     expect(imported.ok(), await imported.text()).toBeTruthy();
     const name = `${id}-web`;
 
-    await loginViaUI(page, stack.auth.adminUsername, stack.auth.adminPassword);
+    await signInAsAdmin(page);
     await page.goto('/nodes');
     await page.getByRole('button', { name: 'Add node' }).click();
     const dialog = page.getByRole('dialog');
@@ -174,7 +179,7 @@ test.describe('Nodes', () => {
     });
     expect(seeded.ok(), await seeded.text()).toBeTruthy();
 
-    await loginViaUI(page, stack.auth.adminUsername, stack.auth.adminPassword);
+    await signInAsAdmin(page);
     await page.goto('/nodes');
     await page
       .getByRole('button', { name: 'Inventories', exact: true })
@@ -240,7 +245,7 @@ test.describe('Nodes', () => {
     });
     expect(imported.ok(), await imported.text()).toBeTruthy();
 
-    await loginViaUI(page, stack.auth.adminUsername, stack.auth.adminPassword);
+    await signInAsAdmin(page);
     await page.goto('/nodes');
     await page.getByRole('textbox', { name: 'Search by name...' }).fill(id);
     await page.getByRole('checkbox', { name: `Check ${web}` }).check();

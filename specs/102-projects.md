@@ -444,7 +444,9 @@ Rules:
 - Changing a project's settings needs the role in that project that
   [Roles](#roles) lists.
 - A credential that every project uses belongs in a secret provider
-  (Spec 069), which each project's DAGs reference.
+  (Spec 069), which each project's DAGs reference. A model API key that no
+  DAG reads is a shared key of
+  [Spec 093](093-model-connections.md#shared-keys) instead.
 
 #### Base Config
 
@@ -502,9 +504,12 @@ Rules:
   the server's, so the child reads the same `config.yaml`.
 - `dagu server`, `dagu scheduler`, `dagu coordinator`, `dagu start-all`,
   and `dagu worker` serve every project and refuse `--project`.
-- The control socket of a run is addressed by its project, its DAG name,
-  and its run ID, so runs of DAGs of the same name in two projects never
-  share one. A run of the default project keeps the address v2 uses.
+- The control socket of a run is addressed by `<data_dir>`, its project,
+  its DAG name, and its run ID, so runs of DAGs of the same name in two
+  projects, or in two installs on one host, never share one. A lookup for a
+  run that `<data_dir>` holds as running also tries the addresses that
+  earlier versions used, which name no `<data_dir>`, so a run that such a
+  version started stays reachable.
 - `dagu project create <name>` creates a project, `dagu project delete
   <name>` deletes one, and `dagu project list` lists the registered
   projects with each one's display name, DAG directory, and state:
@@ -560,7 +565,12 @@ Rules:
 - A project's webhooks, public ones included, belong to that project. Each
   is the webhook of one DAG name in that project, so two projects may each
   have a webhook for a DAG of the same name, each with its own token.
-- A run that a webhook starts belongs to the project the URL reached.
+- A run that a webhook starts belongs to the project the URL reached. It
+  waits in that project's queue, and the request gets `200` once it is
+  queued, in the default project and in every other one.
+- A webhook request to a project marked deleting is refused and queues
+  nothing. A missing project has no DAG to start, so a request to it gets
+  `404`.
 
 #### Search
 
@@ -794,6 +804,8 @@ Rules:
 ### Scheduling
 
 - One scheduler process schedules every project.
+- Each project's scheduled runs, and the runs waiting in its own queues,
+  start in that project.
 - A project created through any process starts scheduling without a
   restart. A project deleted, marked deleting, or missing is not
   scheduled.
@@ -1067,11 +1079,39 @@ Rules:
 
 - Project `X`'s wiki is `<wiki>/X/` until `<projects_dir>/X/wiki/` exists.
   Its pages keep their attachments, revisions, and page metadata.
+- `<wiki>/X/` is the directory spelled exactly as `X`'s workspace name, as
+  v2 matched it. On a file system that ignores case, it is the directory
+  whose name matches without regard to case, unless another migrated
+  project's workspace name differs from `X`'s only in case. `X`'s wiki is
+  empty until that directory exists. The move and the warning below follow
+  the same rule.
 - The default project's wiki leaves `<wiki>/X/` out, compared without regard
   to case. Its lists, search, and reads show no page there, and a write
   there, including a rename into or out of it, is refused as a conflict.
 - Once `<projects_dir>/X/wiki/` exists, `X` uses it alone. The default
   project's wiki still leaves `<wiki>/X/` out.
+- To move `X`'s wiki, an admin moves the pages in `<wiki>/X/` to
+  `<projects_dir>/X/wiki/` with any tool. No other step is needed.
+- While `X` reads `<wiki>/X/`, its pages' attachments, revisions, and page
+  metadata are kept with the default project's, under `X/`. The first time
+  the server opens `X`'s wiki after `<projects_dir>/X/wiki/` exists, it
+  moves them into `X`'s wiki: attachments to `.attachments/` in
+  `<projects_dir>/X/wiki/`, and revisions and page metadata to `wiki/` in
+  `X`'s `state/` directory. Each keeps its page's path under `<wiki>/X/`.
+  - It moves them for every page under `<wiki>/X/`, including pages still
+    there, so a page moved later keeps its history.
+  - An attachment is renamed, or copied when the rename crosses file
+    systems or mounts.
+  - The revisions `X`'s wiki already has for a page stay, and the newest
+    moved ones fill the rest of its 20; the others are dropped. A creation
+    time `X`'s wiki already has for a page stays. An attachment of the same
+    name with other content stays where it is, and the server logs a
+    warning that names it.
+  - When the move fails, `X`'s wiki request fails with the reason, and the
+    next one tries again. An interrupted move finishes then.
+- Pages left in `<wiki>/X/` once `<projects_dir>/X/wiki/` exists show in
+  neither wiki. When the server first opens `X`'s wiki after each start, it
+  logs a warning that names `<wiki>/X/` and the number of pages there.
 
 #### Access After Migration
 

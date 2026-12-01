@@ -103,7 +103,7 @@ func pageLog(t *testing.T, eng engine, want string) string {
 func TestStagehandUpload(t *testing.T) {
 	t.Parallel()
 
-	eng := launchBrowser(t, launchOptions{Generate: (&shopModel{}).generate})
+	eng := borrowBrowser(t, borrowOptions{Generate: (&shopModel{}).generate})
 	receipts, _ := serveReceipts(t)
 	require.NoError(t, eng.Goto(t.Context(), receipts, time.Minute))
 	invoice := receiptFiles(t, "invoice.pdf")
@@ -141,6 +141,12 @@ func TestStagehandUpload(t *testing.T) {
 			log: "quiet-input got invoice.pdf:application/pdf:19",
 		},
 	} {
+		// A click that opens no file picker is waited on only briefly.
+		pickerWait := filePickerWait
+		if tc.how == uploadNearby {
+			pickerWait = 500 * time.Millisecond
+		}
+		eng.(*stagehandEngine).filePickerWait = pickerWait
 		how, err := eng.Upload(t.Context(), tc.selector, tc.files, time.Minute)
 		require.NoError(t, err, tc.name)
 		assert.Equal(t, tc.how, how, tc.name)
@@ -151,7 +157,9 @@ func TestStagehandUpload(t *testing.T) {
 func TestStagehandUploadRefuses(t *testing.T) {
 	t.Parallel()
 
-	eng := launchBrowser(t, launchOptions{Generate: (&shopModel{}).generate})
+	eng := borrowBrowser(t, borrowOptions{Generate: (&shopModel{}).generate})
+	// No click here opens a file picker, so the wait for one is cut short.
+	eng.(*stagehandEngine).filePickerWait = 500 * time.Millisecond
 	receipts, _ := serveReceipts(t)
 	require.NoError(t, eng.Goto(t.Context(), receipts, time.Minute))
 	both := receiptFiles(t, "a.pdf", "b.pdf")
@@ -180,7 +188,7 @@ func TestStagehandUploadRefuses(t *testing.T) {
 func TestStagehandUploadInAFrame(t *testing.T) {
 	t.Parallel()
 
-	eng := launchBrowser(t, launchOptions{Generate: (&shopModel{}).generate})
+	eng := borrowBrowser(t, borrowOptions{Generate: (&shopModel{}).generate})
 	_, framed := serveReceipts(t)
 	require.NoError(t, eng.Goto(t.Context(), framed, time.Minute))
 	snap, err := eng.Snapshot(t.Context())
@@ -203,7 +211,7 @@ func TestStagehandUploadInAFrame(t *testing.T) {
 func TestStagehandOutlinesFileInputs(t *testing.T) {
 	t.Parallel()
 
-	eng := launchBrowser(t, launchOptions{Generate: (&shopModel{}).generate})
+	eng := borrowBrowser(t, borrowOptions{Generate: (&shopModel{}).generate})
 	receipts, _ := serveReceipts(t)
 	require.NoError(t, eng.Goto(t.Context(), receipts, time.Minute))
 	snap, err := eng.Snapshot(t.Context())
@@ -227,7 +235,7 @@ func TestStagehandUploadFindsTheFileInputInAFrame(t *testing.T) {
 		_, _ = io.WriteString(w, pages[r.URL.Path])
 	}))
 	t.Cleanup(server.Close)
-	eng := launchBrowser(t, launchOptions{Generate: (&shopModel{}).generate})
+	eng := borrowBrowser(t, borrowOptions{Generate: (&shopModel{}).generate})
 	require.NoError(t, eng.Goto(t.Context(), server.URL, time.Minute))
 
 	how, err := eng.Upload(t.Context(), "", receiptFiles(t, "bid.pdf"), time.Minute)

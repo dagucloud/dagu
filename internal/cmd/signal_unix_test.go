@@ -29,9 +29,11 @@ import (
 
 // Supervisors must remain alive until signaled runners persist terminal state.
 func TestSignalPropagation(t *testing.T) {
+	t.Parallel()
 	for _, commandName := range []string{"server", "scheduler", "start-all"} {
 		for _, shutdownSignal := range []os.Signal{syscall.SIGTERM, syscall.SIGINT} {
 			t.Run(commandName+"/"+shutdownSignal.String(), func(t *testing.T) {
+				t.Parallel()
 				run := startSignalRun(t, commandName, 10)
 				require.NoError(t, run.command.Process.Signal(shutdownSignal))
 				run.waitForFile(t, run.stopped)
@@ -56,8 +58,10 @@ func TestSignalPropagation(t *testing.T) {
 // A supervisor with a drain timeout waits for a run to end on its own, and
 // sends it no signal.
 func TestSignalDrain(t *testing.T) {
+	t.Parallel()
 	for _, commandName := range []string{"server", "scheduler", "start-all"} {
 		t.Run(commandName, func(t *testing.T) {
+			t.Parallel()
 			run := startSignalRunWithEnv(t, commandName, 10, []string{"DAGU_SIGNAL_DRAIN_TIMEOUT=60s"}, finishOnRelease)
 			require.NoError(t, run.command.Process.Signal(syscall.SIGTERM))
 			run.assertAlive(t, 500*time.Millisecond)
@@ -79,8 +83,10 @@ func finishOnRelease(yaml string) string {
 
 // A supervisor must finish shutdown while a runner's startup secret stays blocked.
 func TestSignalDuringStartup(t *testing.T) {
+	t.Parallel()
 	for _, shutdownSignal := range []os.Signal{syscall.SIGTERM, syscall.SIGINT} {
 		t.Run(shutdownSignal.String(), func(t *testing.T) {
+			t.Parallel()
 			th := test.SetupCommand(t, test.WithBuiltExecutable())
 			dir := t.TempDir()
 			fifo := filepath.Join(dir, "secret")
@@ -104,6 +110,10 @@ steps:
 			command.Env = append(th.ChildEnv, "DAGU_SIGNAL_PROPAGATION=true", "GOMAXPROCS=1")
 			command.Stdout = logFile
 			command.Stderr = logFile
+			// The scheduler's first queue scan dispatches the queued run.
+			enqueue := exec.Command(th.Config.Paths.Executable, test.WithConfigFlag([]string{"enqueue", dag.Location}, th.Config)...) //nolint:gosec // Test executes the repository binary.
+			enqueue.Env = command.Env
+			require.NoError(t, enqueue.Run())
 			require.NoError(t, command.Start())
 			done := make(chan error, 1)
 			go func() { done <- command.Wait() }()
@@ -123,9 +133,6 @@ steps:
 				data, _ := os.ReadFile(logFile.Name())
 				return strings.Contains(string(data), "Scheduler started")
 			}, commandLogWaitTimeout(), 20*time.Millisecond)
-			enqueue := exec.Command(th.Config.Paths.Executable, test.WithConfigFlag([]string{"enqueue", dag.Location}, th.Config)...) //nolint:gosec // Test executes the repository binary.
-			enqueue.Env = command.Env
-			require.NoError(t, enqueue.Run())
 			require.Eventually(t, func() bool {
 				found := false
 				_ = filepath.WalkDir(th.Config.Paths.LogDir, func(path string, entry fs.DirEntry, err error) error {
@@ -154,6 +161,7 @@ steps:
 
 // Runner cleanup can outlast start-all's separate service shutdown budget.
 func TestSignalCleanupBeyondServiceTimeout(t *testing.T) {
+	t.Parallel()
 	run := startSignalRun(t, "start-all", 50)
 	require.NoError(t, run.command.Process.Signal(syscall.SIGTERM))
 	run.waitForFile(t, run.stopped)
@@ -166,9 +174,11 @@ func TestSignalCleanupBeyondServiceTimeout(t *testing.T) {
 }
 
 func TestSignalCleanupTimeout(t *testing.T) {
+	t.Parallel()
 	for _, commandName := range []string{"server", "scheduler", "start-all"} {
 		for _, scenario := range []string{"Step", "Repeat"} {
 			t.Run(commandName+"/"+scenario, func(t *testing.T) {
+				t.Parallel()
 				run := startSignalRun(t, commandName, 1, func(yaml string) string {
 					switch scenario {
 					case "Repeat":
@@ -193,8 +203,10 @@ func TestSignalCleanupTimeout(t *testing.T) {
 }
 
 func TestSignalHandlerBudgets(t *testing.T) {
+	t.Parallel()
 	for _, commandName := range []string{"server", "scheduler", "start-all"} {
 		t.Run(commandName, func(t *testing.T) {
+			t.Parallel()
 			marker := filepath.Join(t.TempDir(), "exited")
 			run := startSignalRun(t, commandName, 1, func(yaml string) string {
 				return yaml + fmt.Sprintf("handler_on:\n  abort:\n    script: sleep 2\n  exit:\n    script: %q\n", "printf done > "+test.PosixQuote(marker))
@@ -218,6 +230,7 @@ func TestSignalHandlerBudgets(t *testing.T) {
 // The abort handler holds until the step cleanup budget has passed and the
 // run's cancel poll has redelivered the stop.
 func TestStopHandlers(t *testing.T) {
+	t.Parallel()
 	const cleanupBudget = time.Second
 	th := test.SetupCommand(t, test.WithBuiltExecutable())
 	dir := t.TempDir()
@@ -301,6 +314,7 @@ handler_on:
 // A cleanup command must survive automatic resends until the DAG deadline,
 // including standalone runs without supervisor signal propagation.
 func TestSignalCleanupWithoutPropagation(t *testing.T) {
+	t.Parallel()
 	th := test.SetupCommand(t, test.WithBuiltExecutable())
 	dir := t.TempDir()
 	ready := filepath.Join(dir, "ready")
@@ -347,8 +361,10 @@ steps:
 }
 
 func TestSecondSignalDuringRunCleanup(t *testing.T) {
+	t.Parallel()
 	for _, commandName := range []string{"server", "scheduler", "start-all"} {
 		t.Run(commandName, func(t *testing.T) {
+			t.Parallel()
 			run := startSignalRun(t, commandName, 10)
 			require.NoError(t, run.command.Process.Signal(syscall.SIGINT))
 			run.waitForFile(t, run.stopped)
@@ -368,8 +384,10 @@ func TestSecondSignalDuringRunCleanup(t *testing.T) {
 // sudo. Unlike a second SIGINT, a repeated SIGTERM must not cut runner
 // cleanup short.
 func TestRepeatedTerminateDuringRunCleanup(t *testing.T) {
+	t.Parallel()
 	for _, commandName := range []string{"server", "scheduler", "start-all"} {
 		t.Run(commandName, func(t *testing.T) {
+			t.Parallel()
 			run := startSignalRun(t, commandName, 10)
 			require.NoError(t, run.command.Process.Signal(syscall.SIGTERM))
 			run.waitForFile(t, run.stopped)
@@ -386,8 +404,10 @@ func TestRepeatedTerminateDuringRunCleanup(t *testing.T) {
 
 // A standalone coordinator must unregister before it exits on a signal.
 func TestCoordinatorSignalShutdown(t *testing.T) {
+	t.Parallel()
 	for _, shutdownSignal := range []os.Signal{syscall.SIGTERM, syscall.SIGINT} {
 		t.Run(shutdownSignal.String(), func(t *testing.T) {
+			t.Parallel()
 			th := test.SetupCommand(t, test.WithBuiltExecutable())
 			args := test.WithConfigFlag([]string{"coordinator", "--coordinator.port=" + findPort(t), "--coordinator.health-port=0"}, th.Config)
 			command := exec.Command(th.Config.Paths.Executable, args...) //nolint:gosec // Test executes the repository binary.
@@ -421,9 +441,11 @@ func TestCoordinatorSignalShutdown(t *testing.T) {
 // its runs. start-all must exit as a whole instead of serving on with a
 // stopped scheduler.
 func TestSchedulerUnsupportedSignal(t *testing.T) {
+	t.Parallel()
 	for _, commandName := range []string{"scheduler", "start-all"} {
 		for _, shutdownSignal := range []os.Signal{syscall.SIGHUP, syscall.SIGQUIT} {
 			t.Run(commandName+"/"+shutdownSignal.String(), func(t *testing.T) {
+				t.Parallel()
 				run := startSignalRun(t, commandName, 10)
 				require.NoError(t, run.command.Process.Signal(shutdownSignal))
 				require.NoError(t, run.wait(t))
@@ -442,8 +464,10 @@ func TestSchedulerUnsupportedSignal(t *testing.T) {
 // A standalone worker must stop its poll loop on SIGINT and SIGTERM and exit
 // cleanly instead of being killed by the default signal action.
 func TestWorkerSignalShutdown(t *testing.T) {
+	t.Parallel()
 	for _, shutdownSignal := range []os.Signal{syscall.SIGTERM, syscall.SIGINT} {
 		t.Run(shutdownSignal.String(), func(t *testing.T) {
+			t.Parallel()
 			th := test.SetupCommand(t, test.WithBuiltExecutable())
 			port := findPort(t)
 			coord := startServiceCommand(t, th, "coordinator", "--coordinator.port="+port, "--coordinator.health-port=0")
@@ -561,6 +585,15 @@ steps:
 	}
 	run.command = exec.Command(th.Config.Paths.Executable, test.WithConfigFlag(args, th.Config)...) //nolint:gosec // Test executes the repository binary.
 	run.command.Env = append(append(th.ChildEnv, "DAGU_SIGNAL_PROPAGATION=true", "GOMAXPROCS=1"), env...)
+	if commandName != "server" {
+		// The scheduler's first queue scan at startup dispatches a run queued
+		// beforehand. A run queued later waits out the scheduler's minimum
+		// interval between scans.
+		enqueue := exec.Command(th.Config.Paths.Executable, test.WithConfigFlag([]string{"enqueue", run.dag.Location}, th.Config)...) //nolint:gosec // Test executes the repository binary.
+		enqueue.Env = run.command.Env
+		output, err := enqueue.CombinedOutput()
+		require.NoError(t, err, "output: %s", output)
+	}
 	logFile, err := os.CreateTemp(dir, "supervisor-*.log")
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = logFile.Close() })
@@ -609,11 +642,6 @@ steps:
 		require.NoError(t, err)
 		_ = resp.Body.Close()
 		require.Equal(t, http.StatusOK, resp.StatusCode)
-	} else {
-		enqueue := exec.Command(th.Config.Paths.Executable, test.WithConfigFlag([]string{"enqueue", run.dag.Location}, th.Config)...) //nolint:gosec // Test executes the repository binary.
-		enqueue.Env = run.command.Env
-		output, err := enqueue.CombinedOutput()
-		require.NoError(t, err, "output: %s", output)
 	}
 	run.waitForFile(t, ready)
 	return run

@@ -10,6 +10,7 @@ import (
 	"reflect"
 	"runtime"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
@@ -606,13 +607,20 @@ func TestConfigSchemaRepoCopyMatchesEmbeddedSchema(t *testing.T) {
 	require.Equal(t, string(ConfigSchemaJSON), string(repoSchemaJSON))
 }
 
+// resolvedConfigSchema resolves the config schema once, as
+// resolvedDAGSchema does the DAG schema.
+var resolvedConfigSchema = sync.OnceValues(func() (*jsonschema.Resolved, error) {
+	var schema jsonschema.Schema
+	if err := json.Unmarshal(ConfigSchemaJSON, &schema); err != nil {
+		return nil, err
+	}
+	return schema.Resolve(&jsonschema.ResolveOptions{})
+})
+
 func mustResolveConfigSchema(t *testing.T) *jsonschema.Resolved {
 	t.Helper()
 
-	var schema jsonschema.Schema
-	require.NoError(t, json.Unmarshal(ConfigSchemaJSON, &schema))
-
-	resolved, err := schema.Resolve(&jsonschema.ResolveOptions{})
+	resolved, err := resolvedConfigSchema()
 	require.NoError(t, err)
 	return resolved
 }

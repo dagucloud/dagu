@@ -21,6 +21,7 @@ import (
 // A checkpoint resume must preserve a partial ancestor and completed manual
 // gates through the real API and a subprocess built from the current source.
 func TestChildResumePartial(t *testing.T) {
+	t.Parallel()
 	server := test.SetupServer(t)
 	markerDir := t.TempDir()
 	allowBPath := filepath.Join(markerDir, "allow-b.txt")
@@ -164,6 +165,7 @@ steps:
 // Approving the last gate of a sub-run must also finish the run that called
 // it, including the steps after the call step.
 func TestChildApprovalResumesRoot(t *testing.T) {
+	t.Parallel()
 	server := test.SetupServer(t)
 	root := startChildResumeDAG(t, server, "child_approval_root", `type: graph
 steps:
@@ -206,6 +208,7 @@ steps:
 
 // A gate two calls deep resumes every waiting ancestor once it is approved.
 func TestNestedApprovalResumesAncestors(t *testing.T) {
+	t.Parallel()
 	server := test.SetupServer(t)
 	root := startChildResumeDAG(t, server, "nested_approval_root", nestedApprovalSpec("nested_approval"))
 	midID := waitForRootCallWaiting(t, server, root, "call-report")
@@ -233,6 +236,7 @@ func TestNestedApprovalResumesAncestors(t *testing.T) {
 // Rejecting a gate two calls deep ends every waiting ancestor instead of
 // leaving it waiting on a sub-run that will not continue.
 func TestNestedRejectionFailsAncestors(t *testing.T) {
+	t.Parallel()
 	server := test.SetupServer(t)
 	root := startChildResumeDAG(t, server, "nested_rejection_root", nestedApprovalSpec("nested_rejection"))
 	midID := waitForRootCallWaiting(t, server, root, "call-report")
@@ -264,6 +268,7 @@ func TestNestedRejectionFailsAncestors(t *testing.T) {
 // A parallel call step keeps waiting while any of its sub-runs waits, and
 // finishes once the last one is approved.
 func TestParallelChildApprovalWaitsForSiblings(t *testing.T) {
+	t.Parallel()
 	server := test.SetupServer(t)
 	root := startChildResumeDAG(t, server, "parallel_approval_root", `type: graph
 steps:

@@ -190,7 +190,7 @@ func TestLoad(t *testing.T) {
 			name:        "UnknownField",
 			content:     "invalidKey: test\n",
 			useFile:     true,
-			errContains: "has invalid keys: invalidKey",
+			errContains: `DAG: unknown field "invalidKey".`,
 		},
 		{
 			name:        "InvalidYAML",
@@ -202,13 +202,13 @@ func TestLoad(t *testing.T) {
 			name:        "RemovedExecutorKeyHint",
 			content:     "steps:\n  - name: a\n    executor: docker\n",
 			useFile:     true,
-			errContains: `"executor" has been removed; use "action"`,
+			errContains: `Step "a": unknown field "executor". It has been removed; use "action"`,
 		},
 		{
 			name:        "LegacyCamelCaseKeyHint",
 			content:     "steps:\n  - name: a\n    run: \"true\"\n    retryPolicy:\n      limit: 2\n",
 			useFile:     true,
-			errContains: "use snake_case keys (retryPolicy -> retry_policy)",
+			errContains: `Step "a": unknown field "retryPolicy". Did you mean "retry_policy"?`,
 		},
 		{
 			name:        "RenamedPreconditionKeyHint",
@@ -3654,7 +3654,7 @@ steps:
   - run: echo ok
 `), spec.SkipSchemaValidation())
 		require.Error(t, err)
-		require.Equal(t, 1, strings.Count(err.Error(), "invalid keys: unknown_field"), err.Error())
+		require.Equal(t, 1, strings.Count(err.Error(), `defaults: unknown field "unknown_field".`), err.Error())
 		require.NotContains(t, err.Error(), "field 'handlers'")
 	})
 

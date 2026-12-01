@@ -46,6 +46,25 @@
 {{- default .Chart.AppVersion .Values.image.tag -}}
 {{- end }}
 
+{{- /*
+The path of a worker's readiness probe. /ready answers 503 until the worker
+reaches a coordinator; images before 2.28.0, its prereleases included, serve
+only /health. Only the X.Y.Z core of a version tag is compared, so any
+prerelease suffix is safe. A tag that is not a version, such as latest, is
+taken to serve /ready.
+*/ -}}
+{{- define "dagu.workerReadyPath" -}}
+{{- $tag := include "dagu.imageTag" . | trimPrefix "v" -}}
+{{- $core := regexFind "^[0-9]+\\.[0-9]+\\.[0-9]+" $tag -}}
+{{- $suffix := trimPrefix $core $tag -}}
+{{- $version := and $core (or (eq $suffix "") (hasPrefix "-" $suffix)) -}}
+{{- if and $version (or (semverCompare "<2.28.0" $core) (and (eq $core "2.28.0") (ne $suffix ""))) -}}
+/health
+{{- else -}}
+/ready
+{{- end -}}
+{{- end }}
+
 {{- define "dagu.versionLabel" -}}
 {{- $version := include "dagu.imageTag" . | replace "+" "_" | trunc 63 | trimAll "._-" -}}
 {{- default "unknown" $version -}}
@@ -83,5 +102,45 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 {{- define "dagu.extraEnv" -}}
 {{- with .Values.extraEnv }}
 {{ toYaml . }}
+{{- end }}
+{{- end }}
+
+{{- /*
+The CA Secret applies to distributed mode only: start-all runs no coordinator.
+dig keeps an upgrade that reuses an older chart's values working.
+*/}}
+{{- define "dagu.peerCASecret" -}}
+{{- if eq .Values.deploymentMode "distributed" -}}
+{{- dig "peer" "existingCASecret" "" .Values.AsMap -}}
+{{- end -}}
+{{- end }}
+
+{{- define "dagu.peerCADir" -}}
+/etc/dagu-peer-ca
+{{- end }}
+
+{{- define "dagu.peerCAVolumeMount" -}}
+{{- if include "dagu.peerCASecret" . -}}
+- name: peer-ca
+  mountPath: {{ include "dagu.peerCADir" . }}
+  readOnly: true
+{{- end }}
+{{- end }}
+
+{{- /* Only the coordinator, called with withKey, gets ca.key. */}}
+{{- define "dagu.peerCAVolume" -}}
+{{- with include "dagu.peerCASecret" .root -}}
+- name: peer-ca
+  secret:
+    secretName: {{ . | quote }}
+    # 0400
+    defaultMode: 256
+    items:
+      - key: ca.crt
+        path: ca.crt
+      {{- if $.withKey }}
+      - key: ca.key
+        path: ca.key
+      {{- end }}
 {{- end }}
 {{- end }}

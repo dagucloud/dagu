@@ -5,7 +5,10 @@ package file
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"io/fs"
+	"os"
 	"sync"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
@@ -40,7 +43,9 @@ type ServerStores struct {
 	DAGRunLeaseStore          dispatch.DAGRunLeaseStore
 	ActiveDistributedRunStore dispatch.ActiveDistributedRunStore
 	SchedulerPauseStore       schedulerstate.PauseStore
-	RestartBackoffStore       schedulerstate.RestartBackoffStore
+	// RestartBackoffStore holds the default project's restart backoff and
+	// gives every other project's.
+	RestartBackoffStore *store.RestartBackoffStore
 	// Calendars is the one source of business calendars for every
 	// project's DAGs.
 	Calendars *spec.CalendarSource
@@ -156,6 +161,16 @@ func (s *ServerStores) WorkerNodeStore() (*store.WorkerNodeStore, error) {
 	return store.NewWorkerNodeStore(s.backend.Collection(persis.CollectionWorkerNodes), s.WorkerHeartbeatStore)
 }
 
+// WorkerInviteStore opens the invites that admit worker enrollments.
+func (s *ServerStores) WorkerInviteStore() (*store.WorkerInviteStore, error) {
+	return store.NewWorkerInviteStore(s.backend.Collection(persis.CollectionWorkerInvites))
+}
+
+// WorkerCertificateStore opens the records of issued worker certificates.
+func (s *ServerStores) WorkerCertificateStore() (*store.WorkerCertificateStore, error) {
+	return store.NewWorkerCertificateStore(s.backend.Collection(persis.CollectionWorkerCertificates))
+}
+
 // UpgradeCheckStore opens the cache of upgrade checks, creating its
 // directory.
 func (s *ServerStores) UpgradeCheckStore() (upgrade.CacheStore, error) {
@@ -172,6 +187,17 @@ func (s *ServerStores) AuditStore(retentionDays int, opts ...fileaudit.Option) (
 // directory.
 func (s *ServerStores) CalendarStore(opts ...filecalendar.Option) (*filecalendar.Store, error) {
 	return filecalendar.New(s.cfg.Paths.CalendarsDir, opts...)
+}
+
+// StoredConnectionStore opens the connection store when its connections
+// directory exists, and returns nil, creating nothing, when it does not.
+func (s *ServerStores) StoredConnectionStore() (connection.Store, error) {
+	if col, ok := s.backend.Collection(persis.CollectionConnections).(*Collection); ok {
+		if _, err := os.Stat(col.dir); errors.Is(err, fs.ErrNotExist) {
+			return nil, nil
+		}
+	}
+	return s.ConnectionStore()
 }
 
 // ConnectionStore opens the store of OAuth apps, connections, their token

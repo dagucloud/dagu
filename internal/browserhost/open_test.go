@@ -19,6 +19,8 @@ import (
 const slotWait = 10 * time.Second
 
 func TestTakeSlotWithoutLimitNeverWaits(t *testing.T) {
+	t.Parallel()
+
 	dir := t.TempDir()
 	for range 3 {
 		slot, err := browserhost.TakeSlot(context.Background(), dir, 0, func() { t.Error("waited without a limit") }, nil)
@@ -28,6 +30,8 @@ func TestTakeSlotWithoutLimitNeverWaits(t *testing.T) {
 }
 
 func TestTakeSlotWaitsUntilAnOpenBrowserReleasesIt(t *testing.T) {
+	t.Parallel()
+
 	dir := t.TempDir()
 	ctx, cancel := context.WithTimeout(context.Background(), slotWait)
 	defer cancel()
@@ -53,6 +57,8 @@ func TestTakeSlotWaitsUntilAnOpenBrowserReleasesIt(t *testing.T) {
 // A wait for a slot ends with the error stop reports, however many times
 // it looked before.
 func TestTakeSlotEndsWaitWhenStopReports(t *testing.T) {
+	t.Parallel()
+
 	dir := t.TempDir()
 	ctx, cancel := context.WithTimeout(context.Background(), slotWait)
 	defer cancel()
@@ -75,6 +81,8 @@ func TestTakeSlotEndsWaitWhenStopReports(t *testing.T) {
 
 // A browser left open after its step keeps its slot until its process exits.
 func TestTakeSlotCountsABrowserUntilItsProcessExits(t *testing.T) {
+	t.Parallel()
+
 	dir := t.TempDir()
 	pid, _, exited := startHungBrowserProcess(t)
 	slot, err := browserhost.TakeSlot(context.Background(), dir, 1, nil, nil)
@@ -82,10 +90,11 @@ func TestTakeSlotCountsABrowserUntilItsProcessExits(t *testing.T) {
 	startedAt, _ := procutil.StartTime(pid)
 	require.NoError(t, slot.Hold(pid, startedAt))
 
-	busy, cancel := context.WithTimeout(context.Background(), 1500*time.Millisecond)
+	// The wait for a slot begins only once the slot was found taken.
+	busy, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	_, err = browserhost.TakeSlot(busy, dir, 1, nil, nil)
-	require.ErrorIs(t, err, context.DeadlineExceeded)
+	_, err = browserhost.TakeSlot(busy, dir, 1, cancel, nil)
+	require.ErrorIs(t, err, context.Canceled)
 
 	process, err := os.FindProcess(pid)
 	require.NoError(t, err)

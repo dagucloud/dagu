@@ -700,6 +700,13 @@ func toNode(node *ir.Node) api.Node {
 		result.AgentSession = toAgentSession(node.AgentSession)
 	}
 	result.ModelUsage = toStepModelUsage(node.ModelUsage)
+	if conn := node.Connection; conn != nil {
+		result.Connection = &api.NodeConnection{
+			Name:    conn.Name,
+			Account: ptrOf(conn.Account),
+			Failure: ptrOf(api.NodeConnectionFailure(conn.Failure)),
+		}
+	}
 	if node.Build != nil {
 		result.Build = &api.BuildExecution{
 			Decision:           api.BuildExecutionDecision(node.Build.Decision),
@@ -938,11 +945,11 @@ func toDAGDetails(dag *ir.DAG) *api.DAGDetails {
 
 // agentDAGType exposes the DAG execution type, which the UI uses to decide
 // whether agent-specific views apply.
-func agentDAGType(dagType string) *api.DAGDetailsType {
+func agentDAGType(dagType string) *api.DAGType {
 	if dagType == "" {
 		return nil
 	}
-	return ptrOf(api.DAGDetailsType(dagType))
+	return ptrOf(api.DAGType(dagType))
 }
 
 // declaredAgentTasks lists the goals an agent DAG declares, before any

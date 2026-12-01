@@ -19,6 +19,8 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
+	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
 	"github.com/dagucloud/dagu/v2/internal/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/dispatch"
 	"github.com/dagucloud/dagu/v2/internal/ir"
@@ -89,6 +91,8 @@ type dispatchTaskIndexEntry struct {
 	attemptKey     string
 	claimToken     string
 	targetWorkerID string
+	// boundNode is the task's BoundNode.
+	boundNode      string
 	workerSelector map[string]string
 	hasTask        bool
 	enqueuedAt     int64
@@ -96,6 +100,9 @@ type dispatchTaskIndexEntry struct {
 	// holdUntil is the task's HoldUntil in Unix milliseconds, 0 when the
 	// task was not held for a worker.
 	holdUntil int64
+	// expired is set when the coordinator ended the task's wait, so it
+	// is no longer claimable whatever HoldUntil says on another clock.
+	expired   bool
 	createdAt time.Time
 	updatedAt time.Time
 
@@ -114,6 +121,14 @@ type dispatchTaskPayload struct {
 	PollerID                  string                       `json:"pollerId,omitempty"`
 	Owner                     dispatch.CoordinatorEndpoint `json:"owner,omitzero"`
 	AdmissionReservationToken string                       `json:"admissionReservationToken,omitempty"`
+	// LeasingAt is when an acceptance of the claim began writing the
+	// attempt's lease, in Unix milliseconds, or zero.
+	LeasingAt int64 `json:"leasingAt,omitempty"`
+	// ExpiredAt is when the claim's expiry or release decided to return the
+	// task to the queue, in Unix milliseconds, or zero. A claim with it set
+	// is gone for every reader but the expiry, which finishes returning the
+	// task.
+	ExpiredAt int64 `json:"expiredAt,omitempty"`
 }
 
 type legacyDAGRunStatusProto struct {
@@ -354,11 +369,13 @@ func dispatchTaskIndexEntryFromRecord(rec *persis.Record, payload dispatchTaskPa
 		entry.queueName = payload.Task.QueueName
 		entry.attemptKey = payload.Task.AttemptKey
 		entry.targetWorkerID = payload.Task.TargetWorkerID
+		entry.boundNode = payload.Task.BoundNode
 		entry.workerSelector = maps.Clone(payload.Task.WorkerSelector)
 		entry.needsConnectionTokens = payload.Task.NeedsConnectionTokens
 		if !payload.Task.HoldUntil.IsZero() {
 			entry.holdUntil = payload.Task.HoldUntil.UnixMilli()
 		}
+		entry.expired = payload.Task.ExpiredReason != ""
 	}
 	return entry
 }
@@ -368,6 +385,14 @@ func dispatchTaskIndexEntryFromRecord(rec *persis.Record, payload dispatchTaskPa
 // drop it.
 func holdExpired(holdUntil time.Time, now time.Time) bool {
 	return !holdUntil.IsZero() && !now.Before(holdUntil)
+}
+
+// taskExpired reports whether a pending task is no longer claimable at now:
+// its hold has passed, or the coordinator ended its wait. The second does
+// not depend on clocks, so a claim that read its clock before the expiry
+// was written still refuses the task.
+func taskExpired(task *dispatch.DispatchTask, now time.Time) bool {
+	return task.ExpiredReason != "" || holdExpired(task.HoldUntil, now)
 }
 
 // dispatchNoMatchKey identifies a claim's worker, label set, and whether
@@ -416,7 +441,9 @@ func WithDispatchReservationTTL(ttl time.Duration) DispatchTaskStoreOption {
 }
 
 // WithDispatchAdmissionLiveness enables admission cleanup against shared
-// distributed liveness stores.
+// distributed liveness stores. An expired claim whose attempt has a lease
+// that the claim's acceptance wrote then goes without returning its task to
+// the queue.
 func WithDispatchAdmissionLiveness(
 	leaseStore dispatch.DAGRunLeaseStore,
 	activeRunStore dispatch.ActiveDistributedRunStore,
@@ -505,7 +532,12 @@ func (s *DispatchTaskStore) reconcileDispatchIndexIDsIfDue(ctx context.Context, 
 	if !s.index.reconcileDue(now) {
 		return false, nil
 	}
+	return s.reconcileDispatchIndexIDs(ctx, now)
+}
 
+// reconcileDispatchIndexIDs rebuilds the index when the stored record IDs
+// differ from the indexed ones, as after another coordinator's writes.
+func (s *DispatchTaskStore) reconcileDispatchIndexIDs(ctx context.Context, now time.Time) (bool, error) {
 	pendingIDs, err := s.listDispatchRecordIDs(ctx, dispatchPendingPrefix)
 	if err != nil {
 		return false, err
@@ -668,7 +700,7 @@ func (s *DispatchTaskStore) claimNextPending(ctx context.Context, claim dispatch
 			s.index.addPending(rec, payload)
 			continue
 		}
-		if holdExpired(payload.Task.HoldUntil, now) {
+		if taskExpired(payload.Task, now) {
 			// The coordinator fails the run and drops the task.
 			s.index.addPending(rec, payload)
 			continue
@@ -768,7 +800,7 @@ func (s *DispatchTaskStore) GetClaim(ctx context.Context, claimToken string) (*d
 	if err != nil {
 		return nil, err
 	}
-	if payload.Task == nil || payload.ClaimToken == "" || payload.ClaimToken != claimToken || payload.ClaimedAt == 0 {
+	if payload.Task == nil || payload.ClaimToken == "" || payload.ClaimToken != claimToken || payload.ClaimedAt == 0 || payload.ExpiredAt != 0 {
 		return nil, dispatch.ErrDispatchTaskNotFound
 	}
 	return &dispatch.ClaimedDispatchTask{
@@ -785,21 +817,31 @@ func (s *DispatchTaskStore) ReleaseClaim(ctx context.Context, claimToken string)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	rec, err := s.col.Get(ctx, claimDispatchRecordID(claimToken))
-	if err != nil {
-		if errors.Is(err, persis.ErrNotFound) {
+	err := retryConflict(ctx, func(ctx context.Context) error {
+		rec, err := s.col.Get(ctx, claimDispatchRecordID(claimToken))
+		if err != nil {
+			return err
+		}
+		payload, err := dispatchTaskPayloadFromRecord(rec)
+		if err != nil {
+			return err
+		}
+		// A claim that its expiry decided on, or that an acceptance marked,
+		// is no longer this release's.
+		if payload.Task == nil || payload.ClaimToken == "" || payload.ClaimToken != claimToken || payload.ClaimedAt == 0 ||
+			payload.ExpiredAt != 0 || payload.LeasingAt != 0 {
 			return dispatch.ErrDispatchTaskNotFound
 		}
-		return err
-	}
-	payload, err := dispatchTaskPayloadFromRecord(rec)
-	if err != nil {
-		return err
-	}
-	if payload.Task == nil || payload.ClaimToken == "" || payload.ClaimToken != claimToken || payload.ClaimedAt == 0 {
+		// The release decides on the claim as its expiry does, so the two
+		// never both queue the task and never both drop it.
+		return s.withClaimTransition(ctx, payload, func(ctx context.Context) error {
+			return s.expireClaim(ctx, rec, payload, time.Now().UTC())
+		})
+	})
+	if errors.Is(err, persis.ErrNotFound) {
 		return dispatch.ErrDispatchTaskNotFound
 	}
-	return s.releaseClaim(ctx, rec, payload, time.Now().UTC())
+	return err
 }
 
 func (s *DispatchTaskStore) DeleteClaim(ctx context.Context, claimToken string) error {
@@ -904,6 +946,38 @@ func (s *DispatchTaskStore) HasOutstandingAttempt(ctx context.Context, attemptKe
 	if _, err := s.reconcileDispatchIndexIDsIfDue(ctx, time.Now().UTC()); err != nil {
 		return false, err
 	}
+	return s.indexedOutstandingAttempt(ctx, attemptKey)
+}
+
+// HasOutstandingAttemptUncached reports whether any pending or claimed record
+// matches attemptKey, including records other coordinators wrote since the
+// last periodic reconcile.
+func (s *DispatchTaskStore) HasOutstandingAttemptUncached(ctx context.Context, attemptKey string) (bool, error) {
+	if attemptKey == "" {
+		return false, nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	if err := s.ensureDispatchIndex(ctx); err != nil {
+		return false, err
+	}
+	// A record moves between pending and claims by writing the new record
+	// before deleting the old one. One pass lists pending before claims, so
+	// a second pass sees any record the first missed mid-move.
+	for range 2 {
+		if _, err := s.reconcileDispatchIndexIDs(ctx, time.Now().UTC()); err != nil {
+			return false, err
+		}
+		outstanding, err := s.indexedOutstandingAttempt(ctx, attemptKey)
+		if err != nil || outstanding {
+			return outstanding, err
+		}
+	}
+	return false, nil
+}
+
+func (s *DispatchTaskStore) indexedOutstandingAttempt(ctx context.Context, attemptKey string) (bool, error) {
 	if err := s.recycleExpiredReservations(ctx); err != nil {
 		return false, err
 	}
@@ -920,13 +994,6 @@ func (s *DispatchTaskStore) HasOutstandingAttempt(ctx context.Context, attemptKe
 	return false, nil
 }
 
-func taskHoldUntil(payload dispatchTaskPayload) time.Time {
-	if payload.Task == nil {
-		return time.Time{}
-	}
-	return payload.Task.HoldUntil
-}
-
 // ListExpiredHeld returns the held pending tasks whose wait has passed at now.
 // They stay in the store, unclaimable, until DeletePending removes them, so a
 // coordinator that fails between failing the run and dropping the task finds
@@ -941,7 +1008,7 @@ func (s *DispatchTaskStore) ListExpiredHeld(ctx context.Context, now time.Time) 
 	var expired []*dispatch.DispatchTask
 	for _, id := range append([]string(nil), s.index.pendingIDs...) {
 		entry, ok := s.index.pending[id]
-		if !ok || entry.holdUntil == 0 || now.UnixMilli() < entry.holdUntil {
+		if !ok || entry.holdUntil == 0 || (!entry.expired && now.UnixMilli() < entry.holdUntil) {
 			continue
 		}
 		rec, err := s.col.Get(ctx, id)
@@ -956,7 +1023,7 @@ func (s *DispatchTaskStore) ListExpiredHeld(ctx context.Context, now time.Time) 
 		if err != nil {
 			return nil, err
 		}
-		if !holdExpired(taskHoldUntil(payload), now) {
+		if payload.Task == nil || !taskExpired(payload.Task, now) {
 			s.index.addPending(rec, payload)
 			continue
 		}
@@ -1002,6 +1069,139 @@ func (s *DispatchTaskStore) ListStalePending(ctx context.Context, cutoff time.Ti
 		stale = append(stale, cloneDispatchTask(payload.Task))
 	}
 	return stale, nil
+}
+
+// ListBoundPending returns the pending tasks bound to a worker node, held ones
+// aside, enqueued before cutoff. The index selects them, so a pass reads one
+// record per bound task and none while no run is bound.
+func (s *DispatchTaskStore) ListBoundPending(ctx context.Context, cutoff time.Time) ([]*dispatch.DispatchTask, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	if err := s.ensureDispatchIndex(ctx); err != nil {
+		return nil, err
+	}
+	var bound []*dispatch.DispatchTask
+	for _, id := range append([]string(nil), s.index.pendingIDs...) {
+		entry, ok := s.index.pending[id]
+		if !ok || !entry.hasTask || entry.boundNode == "" || entry.holdUntil != 0 ||
+			!dispatchRecordTimestamp(entry.enqueuedAt, entry.createdAt).Before(cutoff) {
+			continue
+		}
+		rec, err := s.col.Get(ctx, id)
+		if err != nil {
+			if errors.Is(err, persis.ErrNotFound) {
+				s.index.removePending(id)
+				continue
+			}
+			return nil, err
+		}
+		payload, err := dispatchTaskPayloadFromRecord(rec)
+		if err != nil {
+			return nil, err
+		}
+		if payload.Task == nil || payload.Task.BoundNode == "" || !payload.Task.HoldUntil.IsZero() ||
+			!dispatchRecordTimestamp(payload.EnqueuedAt, rec.CreatedAt).Before(cutoff) {
+			s.index.addPending(rec, payload)
+			continue
+		}
+		bound = append(bound, cloneDispatchTask(payload.Task))
+	}
+	return bound, nil
+}
+
+// ExpirePending ends the wait of the pending task of an attempt, enqueued
+// before cutoff: it rewrites the record with HoldUntil at now and the reason,
+// so the task is no longer claimable and ListExpiredHeld returns it. The
+// cutoff is checked against the record it rewrites, so a task requeued after
+// a lapsed claim, which has not waited again, is left alone. The rewrite replaces the record
+// only if it is unchanged, as a claim removes it only if it is unchanged, so
+// a worker's claim and the expiry cannot both succeed. The task stays in the
+// store until DeletePending, so a coordinator that fails between expiring it
+// and failing its run finds it again.
+func (s *DispatchTaskStore) ExpirePending(ctx context.Context, attemptKey, reason string, cutoff, now time.Time) (bool, error) {
+	if attemptKey == "" {
+		return false, nil
+	}
+	if reason == "" {
+		return false, errors.New("dispatch task store: an expiry needs a reason")
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	if err := s.ensureDispatchIndex(ctx); err != nil {
+		return false, err
+	}
+	for _, id := range append([]string(nil), s.index.pendingIDs...) {
+		entry, ok := s.index.pending[id]
+		if !ok || entry.attemptKey != attemptKey {
+			continue
+		}
+		expired, err := s.expirePendingRecord(ctx, id, reason, cutoff, now)
+		if err != nil {
+			return false, err
+		}
+		if expired {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+// expirePendingRecord expires the pending record id, reporting false when it
+// is gone, a claim took it, it is held for a worker, or it was enqueued at or
+// after cutoff.
+func (s *DispatchTaskStore) expirePendingRecord(ctx context.Context, id, reason string, cutoff, now time.Time) (bool, error) {
+	var expired bool
+	err := retryConflict(ctx, func(ctx context.Context) error {
+		expired = false
+		rec, err := s.col.Get(ctx, id)
+		if errors.Is(err, persis.ErrNotFound) {
+			s.index.removePending(id)
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		payload, err := dispatchTaskPayloadFromRecord(rec)
+		if err != nil {
+			return err
+		}
+		if payload.Task == nil {
+			s.index.addPending(rec, payload)
+			return nil
+		}
+		if payload.Task.ExpiredReason != "" {
+			// Another pass expired it already.
+			s.index.addPending(rec, payload)
+			expired = true
+			return nil
+		}
+		if !payload.Task.HoldUntil.IsZero() ||
+			!dispatchRecordTimestamp(payload.EnqueuedAt, rec.CreatedAt).Before(cutoff) {
+			s.index.addPending(rec, payload)
+			return nil
+		}
+		payload.Task = cloneDispatchTask(payload.Task)
+		payload.Task.HoldUntil = now.UTC()
+		payload.Task.ExpiredReason = reason
+		next, err := s.newDispatchRecord(id, payload, rec.CreatedAt, now.UTC())
+		if err != nil {
+			return err
+		}
+		err = s.col.CompareAndSwap(ctx, id, rec.Data, next.Data)
+		if errors.Is(err, persis.ErrNotFound) {
+			s.index.removePending(id)
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		s.index.addPending(next, payload)
+		expired = true
+		return nil
+	})
+	return expired, err
 }
 
 // DeletePending removes the pending tasks of an attempt. A task a worker has
@@ -1091,9 +1291,44 @@ func (s *DispatchTaskStore) recycleExpiredClaims(ctx context.Context) error {
 			continue
 		}
 
-		if err := s.releaseClaim(ctx, rec, payload, now); err != nil {
-			if errors.Is(err, persis.ErrNotFound) || errors.Is(err, persis.ErrConflict) {
+		// A claim that an acceptance marked before writing the attempt's
+		// lease never returns to the queue while the mark is fresh, and its
+		// lease, once written, is the stale-lease check's to end. A mark as
+		// old as the claim timeout is of an acceptance that died: the claim
+		// returns to the queue only when no lease came of it. The release
+		// below deletes the claim from the version read here, so a mark
+		// written meanwhile keeps it.
+		if payload.LeasingAt != 0 {
+			if now.Sub(time.UnixMilli(payload.LeasingAt)) < s.reservationTTL {
+				s.index.addClaim(rec, payload)
+				continue
+			}
+			leased, err := s.claimLeased(ctx, payload)
+			if err != nil {
+				// Only this claim waits for a lease that can be read.
+				logger.Warn(ctx, "Failed to read the lease of an expired claim", tag.AttemptKey(payload.Task.AttemptKey), tag.Error(err))
+				s.index.addClaim(rec, payload)
+				continue
+			}
+			if leased {
+				if err := s.col.CompareAndDelete(ctx, rec); err != nil && !errors.Is(err, persis.ErrNotFound) && !errors.Is(err, persis.ErrConflict) {
+					return err
+				}
 				s.index.removeClaim(id)
+				continue
+			}
+		}
+
+		if err := s.withClaimTransition(ctx, payload, func(ctx context.Context) error {
+			return s.expireClaim(ctx, rec, payload, now)
+		}); err != nil {
+			switch {
+			case errors.Is(err, persis.ErrNotFound):
+				s.index.removeClaim(id)
+				continue
+			case errors.Is(err, persis.ErrConflict):
+				// The claim changed since the read, as when an acceptance
+				// marked it; a later pass reads it again.
 				continue
 			}
 			return err
@@ -1102,22 +1337,123 @@ func (s *DispatchTaskStore) recycleExpiredClaims(ctx context.Context) error {
 	return nil
 }
 
-func (s *DispatchTaskStore) releaseClaim(
-	ctx context.Context,
-	rec *persis.Record,
-	payload dispatchTaskPayload,
-	now time.Time,
-) error {
-	transition := func(lockCtx context.Context) error {
-		return s.releaseClaimRecord(lockCtx, rec, payload, now)
+// expireClaim returns the task of the claim rec, expired or released, to
+// the queue. It
+// first records the decision on the claim, in one compare-and-swap from
+// the version read, so an acceptance that marks the claim either comes
+// first and keeps it, or finds it gone. Only then is the task claimable
+// again, and the claim is deleted. A claim that already holds the decision
+// is of an expiry that stopped after it, and this finishes that expiry.
+// The queued record and its enqueue time come from the decision, so a
+// repeat writes the same record. A repeat after another worker claimed
+// that record queues the task again behind that claim, which the pass that
+// removes pending records of live claims then drops.
+func (s *DispatchTaskStore) expireClaim(ctx context.Context, rec *persis.Record, payload dispatchTaskPayload, now time.Time) error {
+	if payload.ExpiredAt == 0 {
+		payload.ExpiredAt = now.UnixMilli()
+		expired, err := s.newDispatchRecord(rec.ID, payload, rec.CreatedAt, now)
+		if err != nil {
+			return err
+		}
+		if err := s.col.CompareAndSwap(ctx, rec.ID, rec.Data, expired.Data); err != nil {
+			return err
+		}
+		rec = expired
 	}
+	pendingRec, queued, err := s.requeuedRecord(payload, time.UnixMilli(payload.ExpiredAt).UTC())
+	if err != nil {
+		return err
+	}
+	// A pass that read the decision before another one finished it, and
+	// that a poll then took the queued task of, finds the claim gone here
+	// and queues nothing, so the task runs once.
+	if _, err := s.col.Get(ctx, rec.ID); errors.Is(err, persis.ErrNotFound) {
+		if s.index != nil {
+			s.index.removeClaim(rec.ID)
+		}
+		return nil
+	} else if err != nil {
+		return err
+	}
+	if err := s.col.Create(ctx, pendingRec); err != nil && !errors.Is(err, persis.ErrConflict) {
+		return err
+	}
+	if err := s.col.CompareAndDelete(ctx, rec); err != nil && !errors.Is(err, persis.ErrNotFound) {
+		return err
+	}
+	if s.index != nil {
+		s.index.replaceClaimWithPending(rec.ID, pendingRec, queued)
+	}
+	return nil
+}
+
+// withClaimTransition runs transition, under the transition lock when the
+// claim's task carries a workspace bundle.
+func (s *DispatchTaskStore) withClaimTransition(ctx context.Context, payload dispatchTaskPayload, transition func(context.Context) error) error {
 	if payload.Task == nil || payload.Task.WorkspaceBundleDigest == "" {
 		return transition(ctx)
 	}
 	return s.withTransitionLock(ctx, transition)
 }
 
-func (s *DispatchTaskStore) releaseClaimRecord(ctx context.Context, rec *persis.Record, payload dispatchTaskPayload, now time.Time) error {
+// MarkClaimLeasing marks the claim claimToken as having an acceptance that
+// writes the attempt's lease, in one compare-and-swap on the claim, so the
+// claim's expiry cannot return its task to the queue from a read taken
+// before. It returns [dispatch.ErrDispatchTaskNotFound] when the claim is
+// gone.
+func (s *DispatchTaskStore) MarkClaimLeasing(ctx context.Context, claimToken string) error {
+	id := claimDispatchRecordID(claimToken)
+	return retryConflict(ctx, func(ctx context.Context) error {
+		rec, err := s.col.Get(ctx, id)
+		if errors.Is(err, persis.ErrNotFound) {
+			return dispatch.ErrDispatchTaskNotFound
+		}
+		if err != nil {
+			return err
+		}
+		payload, err := dispatchTaskPayloadFromRecord(rec)
+		if err != nil {
+			return err
+		}
+		if payload.ExpiredAt != 0 {
+			return dispatch.ErrDispatchTaskNotFound
+		}
+		if payload.LeasingAt != 0 {
+			return nil
+		}
+		payload.LeasingAt = time.Now().UTC().UnixMilli()
+		next, err := s.newDispatchRecord(id, payload, rec.CreatedAt, time.Now().UTC())
+		if err != nil {
+			return err
+		}
+		err = s.col.CompareAndSwap(ctx, id, rec.Data, next.Data)
+		if errors.Is(err, persis.ErrNotFound) {
+			return dispatch.ErrDispatchTaskNotFound
+		}
+		return err
+	})
+}
+
+// claimLeased reports whether the attempt of the claim in payload has a
+// lease that the claim's acceptance wrote. Without a lease store it
+// reports false.
+func (s *DispatchTaskStore) claimLeased(ctx context.Context, payload dispatchTaskPayload) (bool, error) {
+	if s.admissionLeaseStore == nil || payload.Task == nil || payload.Task.AttemptKey == "" || payload.ClaimToken == "" {
+		return false, nil
+	}
+	lease, err := s.admissionLeaseStore.Get(ctx, payload.Task.AttemptKey)
+	if errors.Is(err, dispatch.ErrDAGRunLeaseNotFound) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return lease.ClaimToken == payload.ClaimToken, nil
+}
+
+// requeuedRecord returns the pending record that queues the task of the
+// claim in payload again at now, and its payload.
+func (s *DispatchTaskStore) requeuedRecord(payload dispatchTaskPayload, now time.Time) (*persis.Record, dispatchTaskPayload, error) {
 	releasedAt := now
 	enqueuedAt := now.UnixMilli()
 	if payload.ClaimedAt >= enqueuedAt {
@@ -1130,27 +1466,19 @@ func (s *DispatchTaskStore) releaseClaimRecord(ctx context.Context, rec *persis.
 	payload.WorkerID = ""
 	payload.PollerID = ""
 	payload.Owner = dispatch.CoordinatorEndpoint{}
+	payload.LeasingAt = 0
+	payload.ExpiredAt = 0
 	payload.Task = clearDispatchTaskClaim(payload.Task)
 
 	pendingID, err := pendingDispatchRecordID(payload.TaskFileName)
 	if err != nil {
-		return err
+		return nil, dispatchTaskPayload{}, err
 	}
 	pendingRec, err := s.newDispatchRecord(pendingID, payload, releasedAt, releasedAt)
 	if err != nil {
-		return err
+		return nil, dispatchTaskPayload{}, err
 	}
-	if err := s.col.Put(ctx, pendingRec); err != nil {
-		return err
-	}
-	if err := s.col.CompareAndDelete(ctx, rec); err != nil {
-		_ = s.col.CompareAndDelete(context.WithoutCancel(ctx), pendingRec)
-		return err
-	}
-	if s.index != nil {
-		s.index.replaceClaimWithPending(rec.ID, pendingRec, payload)
-	}
-	return nil
+	return pendingRec, payload, nil
 }
 
 // removePendingRecordsWithActiveClaims deletes pending records whose task is

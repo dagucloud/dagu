@@ -165,6 +165,8 @@ func maskedEntry(id string) *audit.Entry {
 }
 
 func TestAuditSenderWireFormat(t *testing.T) {
+	t.Parallel()
+
 	console := newAuditFakeConsole(t)
 	gap := newAuditGap(audit.LossDeleted, testClockStart.Add(-time.Hour), testClockStart)
 
@@ -187,6 +189,8 @@ func TestAuditSenderWireFormat(t *testing.T) {
 // secret added after an entry was written does not leave the server, and
 // masking comes before any cut (RFC 021 Verification 13 and 14).
 func TestAuditSenderMasksAgainBeforeCutting(t *testing.T) {
+	t.Parallel()
+
 	console := newAuditFakeConsole(t)
 	secret := "tok_" + strings.Repeat("Z", 30)
 	// A 300-byte URI whose secret runs across byte 256.
@@ -213,6 +217,8 @@ const masked = "*******"
 // A field past its limit is cut and named in truncated, and NUL, which
 // Console cannot store, is replaced (RFC 021 Verification 19).
 func TestAuditSenderCutsFieldsToTheirLimits(t *testing.T) {
+	t.Parallel()
+
 	console := newAuditFakeConsole(t)
 	long := maskedEntry("long")
 	long.Username = strings.Repeat("é", 150<<10)
@@ -233,6 +239,8 @@ func TestAuditSenderCutsFieldsToTheirLimits(t *testing.T) {
 // Escaping can nearly double an entry as JSON, so details is cut until the
 // encoded entry fits (RFC 021 Verification 20).
 func TestAuditSenderCutsDetailsToFitTheEntry(t *testing.T) {
+	t.Parallel()
+
 	console := newAuditFakeConsole(t)
 	entry := maskedEntry("a")
 	command, err := json.Marshal(map[string]string{"command": strings.Repeat(`\`, 8<<10)})
@@ -249,35 +257,46 @@ func TestAuditSenderCutsDetailsToFitTheEntry(t *testing.T) {
 	assert.Equal(t, []string{"details"}, sent.Truncated)
 }
 
-// A batch over Console's request limit goes as several requests, each
-// within it, the gap with the first.
+// A batch over the request limit goes as several requests, each within it
+// and the room auditRequestBytes leaves under Console's 4 MiB, the gap with
+// the first.
 func TestAuditSenderSplitsLargeBatches(t *testing.T) {
+	t.Parallel()
+
 	console := newAuditFakeConsole(t)
+	sender := newAuditSender(fixedSecrets{})
+	// A limit of kilobytes splits a batch as the real one splits megabytes.
+	sender.requestBytes = 32 << 10
+	details := `{"command":"` + strings.Repeat("x", 2<<10) + `"}`
 	var entries []*audit.Entry
-	for i := range 600 {
+	// More entries than one request carries.
+	for i := range sender.requestBytes/len(details) + 1 {
 		entry := maskedEntry(strconv.Itoa(i))
-		entry.Details = `{"command":"` + strings.Repeat("x", 10<<10) + `"}`
+		entry.Details = details
 		entries = append(entries, entry)
 	}
 	gap := newAuditGap(audit.LossRejected, testClockStart, testClockStart)
+	creds, _ := console.credentials()
 
-	require.NoError(t, console.sendNow(fixedSecrets{}, auditBatch{Entries: entries, Gap: &gap}))
+	require.NoError(t, sender.send(t.Context(), creds, auditBatch{Entries: entries, Gap: &gap}))
 
 	got := console.requests()
 	require.Greater(t, len(got), 1)
 	var ids []string
 	for i, request := range got {
-		assert.LessOrEqual(t, request.size, 4<<20)
+		assert.LessOrEqual(t, request.size, sender.requestBytes+(4<<20-auditRequestBytes))
 		assert.Equal(t, i == 0, request.body.Gap != nil)
 		ids = append(ids, request.ids()...)
 	}
-	assert.Len(t, ids, 600)
+	assert.Len(t, ids, len(entries))
 }
 
 // Console refusing a request as too large halves it, and a single entry it
 // still refuses goes as a rejected gap, so the entries after it are sent
 // (RFC 021 Verification 21).
 func TestAuditSenderHalvesWhatConsoleFindsTooLarge(t *testing.T) {
+	t.Parallel()
+
 	console := newAuditFakeConsole(t)
 	console.answer = func(r auditReceived) (int, string) {
 		if slices.Contains(r.ids(), "huge") {
@@ -311,6 +330,8 @@ func TestAuditSenderHalvesWhatConsoleFindsTooLarge(t *testing.T) {
 // Entries are not sent while the secret values to mask them with fail to
 // load.
 func TestAuditSenderHoldsWhileSecretsFailToLoad(t *testing.T) {
+	t.Parallel()
+
 	console := newAuditFakeConsole(t)
 
 	err := console.sendNow(brokenSecrets{}, auditBatch{Entries: []*audit.Entry{maskedEntry("a")}})
@@ -338,6 +359,8 @@ func startSendingShipper(t *testing.T, d *auditDir, console *auditFakeConsole) (
 // Each answer that holds sending holds it as long as it says, and the same
 // entries go once it is over (RFC 021 Verification 5).
 func TestAuditShipperHoldsAsConsoleAnswers(t *testing.T) {
+	t.Parallel()
+
 	for _, tc := range []struct {
 		name   string
 		status int
@@ -379,6 +402,8 @@ func TestAuditShipperHoldsAsConsoleAnswers(t *testing.T) {
 
 // A license Console refuses sends nothing until it changes.
 func TestAuditShipperWaitsForANewLicense(t *testing.T) {
+	t.Parallel()
+
 	for _, status := range []int{http.StatusUnauthorized, http.StatusGone} {
 		t.Run(strconv.Itoa(status), func(t *testing.T) {
 			d := newAuditDir(t)
@@ -409,10 +434,10 @@ func TestAuditShipperWaitsForANewLicense(t *testing.T) {
 // A pass with several batches sends each only while the server is still
 // connected.
 func TestAuditShipperChecksTheConnectionBeforeEachBatch(t *testing.T) {
+	t.Parallel()
+
 	d := newAuditDir(t)
-	for range 1500 {
-		d.write(t, testClockStart, audit.NewEntry(audit.CategoryTerminal, "command", "u1", "ops"))
-	}
+	writeCommands(t, d, auditBatchEntries+1)
 	var connected atomic.Bool
 	connected.Store(true)
 	var batches atomic.Int32
@@ -439,6 +464,8 @@ func TestAuditShipperChecksTheConnectionBeforeEachBatch(t *testing.T) {
 // A server that is no longer connected to Dagu Console, or whose license no
 // longer includes audit logs, reads no audit file and frees the lease.
 func TestAuditShipperIdlesWithoutConsole(t *testing.T) {
+	t.Parallel()
+
 	for name, off := range map[string]func(connected, licensed *atomic.Bool){
 		"not connected": func(connected, _ *atomic.Bool) { connected.Store(false) },
 		"no audit logs": func(_, licensed *atomic.Bool) { licensed.Store(false) },

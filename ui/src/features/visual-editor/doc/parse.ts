@@ -38,11 +38,16 @@ import { parseAllDocumentsAsServer } from './serverYaml';
 /**
  * Parses the text into the model of the DAG. Only document 0 is the DAG;
  * later documents are counted and never read. Never throws: a failure of the
- * parser gives a model with `ok: false`.
+ * parser gives a model with `ok: false`. `inheritedType` is the type of a DAG
+ * whose text has no `type` key: the type of the base config, which the
+ * server reports as the type of the built DAG.
  */
-export function parseDagDoc(text: string): DagDocModel {
+export function parseDagDoc(
+  text: string,
+  inheritedType: DagType = 'graph'
+): DagDocModel {
   try {
-    return buildModel(text);
+    return buildModel(text, inheritedType);
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     return modelWithoutSteps(
@@ -62,12 +67,17 @@ export function parseDagDoc(text: string): DagDocModel {
  * A text with another error, for example a tab in the top level keys, gives
  * the result of `parseDagDoc`: `ok` is false and the model has no steps.
  */
-export function parseDagDocLenient(text: string): DagDocModel {
-  const strict = parseDagDoc(text);
+export function parseDagDocLenient(
+  text: string,
+  inheritedType: DagType = 'graph'
+): DagDocModel {
+  const strict = parseDagDoc(text, inheritedType);
   if (strict.ok) return strict;
   try {
     const salvage = salvageText(text);
-    if (salvage) return buildModel(salvage.padded, { text, salvage });
+    if (salvage) {
+      return buildModel(salvage.padded, inheritedType, { text, salvage });
+    }
   } catch {
     // The strict result stands.
   }
@@ -79,7 +89,11 @@ interface Original {
   salvage: Salvage;
 }
 
-function buildModel(source: string, original?: Original): DagDocModel {
+function buildModel(
+  source: string,
+  inheritedType: DagType,
+  original?: Original
+): DagDocModel {
   const text = source;
   // The parser can read a copy of the text with other line starts, and does
   // not count all the blank lines that replace a broken entry: the line
@@ -95,7 +109,7 @@ function buildModel(source: string, original?: Original): DagDocModel {
     lineCounter.addNewLine(at + 1);
   }
   const doc = docs[0];
-  if (!doc) return modelWithoutSteps(text, true, 0, 'graph', []);
+  if (!doc) return modelWithoutSteps(text, true, 0, inheritedType, []);
   if (doc.errors.length > 0) {
     const errors = doc.errors.map((e) => ({
       message: plainMessage(e.message),
@@ -106,7 +120,7 @@ function buildModel(source: string, original?: Original): DagDocModel {
       text,
       false,
       docs.length,
-      safeDagType(doc),
+      safeDagType(doc, inheritedType),
       errors
     );
   }
@@ -129,7 +143,7 @@ function buildModel(source: string, original?: Original): DagDocModel {
       column: item.column,
     })),
     documentCount: docs.length,
-    dagType: getDagType(doc),
+    dagType: getDagType(doc, inheritedType),
     hasLLM: hasLLMBlock(doc),
     stepsForm: stepsFormOf(doc),
     steps: steps.map((s) => stepView(s, doc, ctx)),
@@ -160,9 +174,9 @@ function modelWithoutSteps(
 }
 
 /** The `type:` of a document that has errors, when it can still be read. */
-function safeDagType(doc: Document): DagType {
+function safeDagType(doc: Document, inheritedType: DagType): DagType {
   try {
-    return getDagType(doc);
+    return getDagType(doc, inheritedType);
   } catch {
     return 'graph';
   }

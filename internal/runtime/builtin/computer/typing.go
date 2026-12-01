@@ -47,14 +47,14 @@ func (r *run) typedField(action computeruse.Action) (desktop.Element, bool) {
 // after, as a password field always does, says nothing.
 func (r *run) reportTyped(ctx context.Context, result *computeruse.Result, before desktop.Element, text string) {
 	var after desktop.Element
-	for deadline := time.Now().Add(typedSettle); ; {
+	for deadline := time.Now().Add(r.exec.pacing.typed); ; {
 		e, err := r.focusedElement()
 		if err != nil || !slices.Equal(e.Path, before.Path) {
 			// The focus moved, so the field is no longer the one typed in.
 			return
 		}
 		after = e
-		if e.Value != before.Value || !time.Now().Before(deadline) || sleep(ctx, typedPoll) != nil {
+		if e.Value != before.Value || !time.Now().Before(deadline) || sleep(ctx, r.exec.pacing.typedPoll) != nil {
 			break
 		}
 	}
@@ -210,7 +210,7 @@ func (l *actLoop) reportEmptied(ctx context.Context, callID string, e desktop.El
 		return result
 	}
 	name := l.r.masker.MaskString(cmp.Or(e.Name, e.Label, "the field"))
-	for deadline := time.Now().Add(typedSettle); ; {
+	for deadline := time.Now().Add(l.r.exec.pacing.typed); ; {
 		field, err := l.r.focusedElement()
 		if err != nil || !slices.Equal(field.Path, e.Path) {
 			return result
@@ -219,7 +219,7 @@ func (l *actLoop) reportEmptied(ctx context.Context, callID string, e desktop.El
 			result.Output = name + " is now empty"
 			return result
 		}
-		if !time.Now().Before(deadline) || sleep(ctx, typedPoll) != nil {
+		if !time.Now().Before(deadline) || sleep(ctx, l.r.exec.pacing.typedPoll) != nil {
 			result.Error = fmt.Sprintf("the text of %s was not deleted; it still shows %q", name, l.r.modelValue(field, ""))
 			return result
 		}
@@ -254,12 +254,12 @@ func (r *run) notReplaced(ctx context.Context, e desktop.Element, text string) (
 	if strings.ContainsAny(text, "\r\n\t") {
 		return desktop.Element{}, false
 	}
-	for deadline := time.Now().Add(typedSettle); ; {
+	for deadline := time.Now().Add(r.exec.pacing.typed); ; {
 		field, err := r.focusedElement()
 		if err != nil || !slices.Equal(field.Path, e.Path) || field.Value == "" && e.Value == "" || showsReplaced(field.Value, text) {
 			return desktop.Element{}, false
 		}
-		if !time.Now().Before(deadline) || sleep(ctx, typedPoll) != nil {
+		if !time.Now().Before(deadline) || sleep(ctx, r.exec.pacing.typedPoll) != nil {
 			return field, true
 		}
 	}
@@ -289,7 +289,7 @@ func (l *actLoop) setField(ctx context.Context, els desktop.Elements, e desktop.
 // not, as a field that hides or reformats what it is given does.
 func (r *run) readBack(ctx context.Context, els desktop.Elements, field recordedElement, text string) (*desktop.Element, error) {
 	want := desktop.NormalizeText(text)
-	for deadline := time.Now().Add(typedSettle); ; {
+	for deadline := time.Now().Add(r.exec.pacing.typed); ; {
 		found, reason, err := r.lookRecorded(els, field)
 		if err != nil {
 			return nil, err
@@ -300,7 +300,7 @@ func (r *run) readBack(ctx context.Context, els desktop.Elements, field recorded
 		if !time.Now().Before(deadline) {
 			return nil, nil
 		}
-		if err := sleep(ctx, typedPoll); err != nil {
+		if err := sleep(ctx, r.exec.pacing.typedPoll); err != nil {
 			return nil, err
 		}
 	}

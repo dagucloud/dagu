@@ -243,11 +243,17 @@ func TestHTTPExporterInvalidScheme(t *testing.T) {
 
 func TestTracerStart(t *testing.T) {
 	t.Run("WithEnabledTracer", func(t *testing.T) {
+		// Shutdown exports the ended span, so the endpoint is a receiver that
+		// accepts it rather than one that keeps the export retrying.
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusOK)
+		}))
+		defer server.Close()
 		dag := &ir.DAG{
 			Name: "test-dag",
 			OTel: &ir.OTelConfig{
 				Enabled:  true,
-				Endpoint: "localhost:4317",
+				Endpoint: server.URL + "/v1/traces",
 			},
 		}
 

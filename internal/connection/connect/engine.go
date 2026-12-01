@@ -108,6 +108,9 @@ type Config struct {
 	Providers map[connection.Provider]Provider
 	// Encryptor holds the server's key, which seals the state parameter.
 	Encryptor *crypto.Encryptor
+	// Tokens hands out the live access tokens that Test probes with. Test
+	// fails with ErrUnsupported without it.
+	Tokens broker.Source
 	// AnyUserConfirms lets any caller confirm any session. It is set when
 	// authentication is off.
 	AnyUserConfirms bool
@@ -138,6 +141,7 @@ type Engine struct {
 	locks           connection.Locks
 	providers       map[connection.Provider]Provider
 	enc             *crypto.Encryptor
+	tokens          broker.Source
 	anyUserConfirms bool
 	onStatusChange  func(context.Context, broker.StatusChange)
 	onRevoke        func(context.Context, Revocation)
@@ -161,8 +165,11 @@ type Authorization struct {
 	// SessionID is the session handle.
 	SessionID string
 	// URL opens the provider's consent page.
-	URL       string
-	Redirect  Redirect
+	URL      string
+	Redirect Redirect
+	// ClientID is the app's client ID, which an organization admin may
+	// have to trust before consent.
+	ClientID  string
 	ExpiresAt time.Time
 }
 
@@ -227,6 +234,7 @@ func New(cfg Config) (*Engine, error) {
 		locks:           cfg.Locks,
 		providers:       cfg.Providers,
 		enc:             cfg.Encryptor,
+		tokens:          cfg.Tokens,
 		anyUserConfirms: cfg.AnyUserConfirms,
 		onStatusChange:  cfg.OnStatusChange,
 		onRevoke:        cfg.OnRevoke,
@@ -269,7 +277,14 @@ func (e *Engine) Start(ctx context.Context, conn *connection.Connection, opts St
 	if err != nil {
 		return nil, err
 	}
-	verifier := oauth2.GenerateVerifier()
+	// An oauth2 app may turn PKCE off for a server that rejects it. The
+	// state then holds no verifier.
+	var verifier string
+	var authOpts []oauth2.AuthCodeOption
+	if !app.DisablePKCE {
+		verifier = oauth2.GenerateVerifier()
+		authOpts = append(authOpts, oauth2.S256ChallengeOption(verifier))
+	}
 	expiresAt := e.now().Add(sessionTTL)
 	state, err := sealState(e.enc, authState{
 		Workspace:       conn.Workspace,
@@ -300,11 +315,12 @@ func (e *Engine) Start(ctx context.Context, conn *connection.Connection, opts St
 		return nil, fmt.Errorf("connection %q: start the session: %w", conn.Name, err)
 	}
 	e.revoke(ctx, conn, dropped, RevokedUnconfirmed)
-	authOpts := append([]oauth2.AuthCodeOption{oauth2.S256ChallengeOption(verifier)}, provider.AuthorizationParams(conn)...)
+	authOpts = append(authOpts, provider.AuthorizationParams(conn)...)
 	return &Authorization{
 		SessionID: sessionID,
 		URL:       cfg.AuthCodeURL(state, authOpts...),
 		Redirect:  redirect,
+		ClientID:  app.ClientID,
 		ExpiresAt: expiresAt,
 	}, nil
 }
@@ -312,7 +328,8 @@ func (e *Engine) Start(ctx context.Context, conn *connection.Connection, opts St
 // Callback completes a server callback session from the provider's
 // redirect to the public callback route. See Complete for the rules.
 func (e *Engine) Callback(ctx context.Context, p CallbackParams) error {
-	return e.complete(ctx, p, nil, RedirectServerCallback)
+	_, err := e.complete(ctx, p, nil, RedirectServerCallback)
+	return err
 }
 
 // Complete completes a loopback or paste session of conn from the redirect
@@ -320,33 +337,34 @@ func (e *Engine) Callback(ctx context.Context, p CallbackParams) error {
 // consent. Complete exchanges the code, reads the account, and probes the
 // services, then moves the session to confirm. An expected account that
 // the provider vouches for, with the account ID the connection already
-// has, if any, is confirmed at once.
-func (e *Engine) Complete(ctx context.Context, conn *connection.Connection, p CallbackParams) error {
+// has, if any, is confirmed at once, and Complete then reports true.
+func (e *Engine) Complete(ctx context.Context, conn *connection.Connection, p CallbackParams) (bool, error) {
 	return e.complete(ctx, p, conn, RedirectLoopback, RedirectPaste)
 }
 
 // complete completes the session that p.State names, when its redirect is
-// one of modes and, with want set, it is a session of want.
-func (e *Engine) complete(ctx context.Context, p CallbackParams, want *connection.Connection, modes ...RedirectMode) error {
+// one of modes and, with want set, it is a session of want. It reports
+// whether it confirmed the session at once.
+func (e *Engine) complete(ctx context.Context, p CallbackParams, want *connection.Connection, modes ...RedirectMode) (bool, error) {
 	st, err := openState(e.enc, p.State)
 	if err != nil {
-		return fmt.Errorf("%w: %w", ErrCallbackRefused, err)
+		return false, fmt.Errorf("%w: %w", ErrCallbackRefused, err)
 	}
 	if !slices.Contains(modes, st.Mode) {
-		return fmt.Errorf("%w: the session uses the %s redirect", ErrCallbackRefused, st.Mode)
+		return false, fmt.Errorf("%w: the session uses the %s redirect", ErrCallbackRefused, st.Mode)
 	}
 	if !e.now().Before(st.ExpiresAt) {
-		return fmt.Errorf("%w: the session has expired", ErrCallbackRefused)
+		return false, fmt.Errorf("%w: the session has expired", ErrCallbackRefused)
 	}
 	conn, err := e.store.Get(ctx, st.key())
 	if errors.Is(err, connection.ErrNotFound) || (err == nil && conn.ID != st.ConnectionID) {
-		return fmt.Errorf("%w: the connection was removed", ErrCallbackRefused)
+		return false, fmt.Errorf("%w: the connection was removed", ErrCallbackRefused)
 	}
 	if err != nil {
-		return err
+		return false, err
 	}
 	if want != nil && want.ID != conn.ID {
-		return fmt.Errorf("%w: the state names another connection", ErrCallbackRefused)
+		return false, fmt.Errorf("%w: the state names another connection", ErrCallbackRefused)
 	}
 
 	// A code that the provider accepted is spent, so the provider calls run
@@ -356,14 +374,14 @@ func (e *Engine) complete(ctx context.Context, p CallbackParams, want *connectio
 	defer cancel()
 	claim, err := e.claim(ctx, conn, st.SessionID)
 	if err != nil {
-		return err
+		return false, err
 	}
 	if p.Error != "" {
-		return e.fail(ctx, conn, st.SessionID, claim, e.consentFailure(ctx, conn, st.RedirectURI, p.Error, p.ErrorDescription))
+		return false, e.fail(ctx, conn, st.SessionID, claim, e.consentFailure(ctx, conn, st.RedirectURI, p.Error, p.ErrorDescription))
 	}
 	tokens, checks, err := e.consent(callCtx, conn, st, p.Code)
 	if err != nil {
-		return e.fail(ctx, conn, st.SessionID, claim, err.Error())
+		return false, e.fail(ctx, conn, st.SessionID, claim, err.Error())
 	}
 
 	writeCtx, cancelWrite := writeContext(ctx)
@@ -396,10 +414,10 @@ func (e *Engine) complete(ctx context.Context, p CallbackParams, want *connectio
 		if tokens.RefreshToken != live {
 			e.revoke(ctx, conn, tokens.RefreshToken, RevokedUnconfirmed)
 		}
-		return err
+		return false, err
 	}
 	if err != nil {
-		return err
+		return false, err
 	}
 	if confirmed {
 		e.reportConnected(ctx, conn, from)
@@ -407,7 +425,7 @@ func (e *Engine) complete(ctx context.Context, p CallbackParams, want *connectio
 			e.revoke(ctx, conn, live, RevokedReplaced)
 		}
 	}
-	return nil
+	return confirmed, nil
 }
 
 // Confirm makes the tokens of a session in confirm live, in one write that
@@ -578,7 +596,11 @@ func (e *Engine) consent(ctx context.Context, conn *connection.Connection, st au
 		return consentTokens{}, consentChecks{}, err
 	}
 	secrets := []string{code, st.Verifier, app.ClientSecret}
-	token, err := provider.Exchange(ctx, cfg, conn, code, oauth2.VerifierOption(st.Verifier))
+	var exchangeOpts []oauth2.AuthCodeOption
+	if st.Verifier != "" {
+		exchangeOpts = append(exchangeOpts, oauth2.VerifierOption(st.Verifier))
+	}
+	token, err := provider.Exchange(ctx, cfg, conn, code, exchangeOpts...)
 	if err != nil {
 		var re *oauth2.RetrieveError
 		if errors.As(err, &re) && re.ErrorCode != "" {
@@ -597,9 +619,6 @@ func (e *Engine) consent(ctx context.Context, conn *connection.Connection, st au
 	id, err := provider.Identity(ctx, app, token)
 	if err != nil {
 		return consentTokens{}, consentChecks{}, fmt.Errorf("read the account: %s", redact(err.Error(), secrets...))
-	}
-	if id.AccountID == "" {
-		return consentTokens{}, consentChecks{}, errors.New("the provider returned no account ID")
 	}
 	// The duplicate check reads only the store, so it runs before the
 	// probes, which may use up the calls' deadline.
@@ -620,26 +639,30 @@ func (e *Engine) consent(ctx context.Context, conn *connection.Connection, st au
 // workspaces never count, so the check reveals none of them. The check
 // only warns, so a record it cannot read is skipped and logged.
 func (e *Engine) duplicates(ctx context.Context, conn *connection.Connection, app *connection.App, accountID string) []string {
+	// A consent whose provider names no account matches none.
+	if accountID == "" {
+		return nil
+	}
 	conns, err := e.store.List(ctx, conn.Workspace)
 	if err != nil {
 		logger.Warn(ctx, "Duplicate connection check skipped", tag.Name(conn.Name), tag.Error(err))
 		return nil
 	}
-	sameClient := map[string]bool{app.ID: true}
+	onClient := map[string]bool{app.ID: true}
 	var names []string
 	for _, other := range conns {
 		if other.ID == conn.ID || other.Provider != app.Provider {
 			continue
 		}
-		same, seen := sameClient[other.App]
+		same, seen := onClient[other.App]
 		if !seen {
 			otherApp, err := e.store.GetApp(ctx, other.App)
 			if err != nil {
 				logger.Warn(ctx, "Duplicate connection check skipped a connection", tag.Name(other.Name), tag.Error(err))
 				continue
 			}
-			same = otherApp.ClientID == app.ClientID
-			sameClient[other.App] = same
+			same = sameClient(otherApp, app)
+			onClient[other.App] = same
 		}
 		if !same {
 			continue
@@ -663,12 +686,7 @@ func tokensOf(token *oauth2.Token, id Identity, requested []string, exchangedAt 
 		Account:       id.Account,
 		AccountID:     id.AccountID,
 		RefreshToken:  token.RefreshToken,
-		GrantedScopes: requested,
-	}
-	// A response without scope grants the requested scopes (RFC 6749,
-	// section 5.1).
-	if scope, ok := token.Extra("scope").(string); ok && scope != "" {
-		tokens.GrantedScopes = strings.Fields(scope)
+		GrantedScopes: broker.GrantedScopes(token, requested),
 	}
 	if token.AccessToken != "" {
 		tokens.AccessTokens = map[string]connection.AccessToken{

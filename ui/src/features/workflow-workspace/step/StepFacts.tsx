@@ -27,6 +27,7 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from '@/components/ui/tooltip';
+import { useConfig } from '@/contexts/ConfigContext';
 import { useRemoteNode } from '@/contexts/RemoteNodeContext';
 import { buildDAGRunPageURL } from '@/features/dag-runs/lib/dagRunUrls';
 import { ManualActionSubject } from '@/features/dags/components/common/ManualActionSubject';
@@ -53,6 +54,7 @@ import { isActiveNodeStatus, nodeStatusText } from '@/lib/status-utils';
 import { statusClasses, toneClasses } from '@/lib/statusPalette';
 import { nodesToRetry } from '@/lib/nodeRuns';
 import { cn } from '@/lib/utils';
+import { connectionPath, GLOBAL_WORKSPACE } from '@/pages/connections/shared';
 import type { ApiDAGRunDetails, ApiNode } from '../contracts';
 import { useWorkspaceData } from '../data/context';
 import { useDockCommands } from '../dock/DockContext';
@@ -257,6 +259,60 @@ function ManualAudit({ node }: { node: ApiNode }) {
         </AuditLine>
       )}
     </>
+  );
+}
+
+/**
+ * The connection the step used and its account, with Reconnect when the
+ * connection handed the step no token and connections are on.
+ */
+function ConnectionFacts({
+  node,
+  workspace,
+}: {
+  node: ApiNode;
+  workspace?: string;
+}) {
+  const conn = node.connection;
+  if (!conn) return null;
+  return <ConnectionLine conn={conn} workspace={workspace} />;
+}
+
+function ConnectionLine({
+  conn,
+  workspace,
+}: {
+  conn: NonNullable<ApiNode['connection']>;
+  workspace?: string;
+}) {
+  const { ts } = useI18n();
+  const connectionsEnabled = useConfig().connectionsEnabled === true;
+  return (
+    <AuditLine label={ts('Connection:')}>
+      <span
+        data-testid="ww-step-connection"
+        className="whitespace-normal break-words text-foreground/80"
+      >
+        {conn.name}
+        {conn.account && ` (${conn.account})`}
+      </span>
+      {conn.failure && (
+        <>
+          <span className={cn('ml-1.5', warning.text)}>
+            {ts('Reconnect required')}
+          </span>
+          {connectionsEnabled && (
+            <Button asChild variant="outline" size="xs" className="ml-1.5">
+              <Link
+                to={connectionPath(conn.name, workspace || GLOBAL_WORKSPACE)}
+              >
+                {ts('Reconnect')}
+              </Link>
+            </Button>
+          )}
+        </>
+      )}
+    </AuditLine>
   );
 }
 
@@ -618,6 +674,7 @@ export function StepFacts({
       )}
 
       <ErrorCards node={node} />
+      <ConnectionFacts node={node} workspace={holder.workspace} />
       <TimingFacts node={node} />
       {full && <RepeatPolicy node={node} />}
       <ManualAudit node={node} />

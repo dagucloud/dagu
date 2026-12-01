@@ -4,15 +4,18 @@
 package test
 
 import (
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"net"
 	"net/http"
+	"syscall"
 	"testing"
 	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
+	"github.com/dagucloud/dagu/v2/internal/launcher"
 	"github.com/dagucloud/dagu/v2/internal/persis"
 	"github.com/dagucloud/dagu/v2/internal/persis/file"
 	filebackfill "github.com/dagucloud/dagu/v2/internal/persis/file/backfill"
@@ -30,6 +33,23 @@ import (
 // Server represents a test HTTP server instance
 type Server struct {
 	Helper
+
+	// transport carries the requests of all clients of the server, so they
+	// reuse connections instead of opening one per request.
+	transport *http.Transport
+}
+
+// runStopTimeout bounds how long a test's cleanup waits for its runs to stop.
+const runStopTimeout = 30 * time.Second
+
+// stopRuns stops the run processes a test started and waits for them to exit.
+func stopRuns(t *testing.T, ctx context.Context, runs *launcher.ProcessRegistry) {
+	t.Helper()
+	select {
+	case <-runs.Propagate(ctx, syscall.SIGTERM):
+	case <-time.After(runStopTimeout):
+		t.Logf("run processes still running %v after SIGTERM", runStopTimeout)
+	}
 }
 
 // ReserveServerListener binds a loopback listener and closes it during test cleanup.
@@ -77,7 +97,15 @@ func SetupServer(t *testing.T, opts ...HelperOption) Server {
 
 	helper := Setup(t, opts...)
 
-	srv := Server{Helper: helper}
+	// Run processes outlive the server that starts them. A test's runs end
+	// before its home is removed, so none of them runs on into a later test.
+	runs := launcher.NewProcessRegistry()
+	helper.Context = launcher.ContextWithProcessRegistry(helper.Context, runs)
+	t.Cleanup(func() { stopRuns(t, helper.Context, runs) })
+
+	transport := &http.Transport{}
+	t.Cleanup(transport.CloseIdleConnections)
+	srv := Server{Helper: helper, transport: transport}
 
 	server, err := srv.newFrontendServer(listener)
 	if err != nil {
@@ -154,11 +182,16 @@ func (srv *Server) healthURL() string {
 	return fmt.Sprintf("http://%s:%d%s", srv.Config.Server.Host, srv.Config.Server.Port, healthPath)
 }
 
-// Client returns an HTTP client for the server
+// Client returns an HTTP client for the server. Each client keeps its own
+// cookies; all clients of a server share its connections.
 func (srv *Server) Client() *APIClient {
+	client := resty.New()
+	if srv.transport != nil {
+		client.SetTransport(srv.transport)
+	}
 	return &APIClient{
 		server: srv,
-		client: resty.New(),
+		client: client,
 	}
 }
 
@@ -345,13 +378,20 @@ func (r *Response) Unmarshal(t *testing.T, v any) {
 }
 
 // waitForServerStart polls the health endpoint until the server is ready.
+// serverStartTimeout bounds the wait for a test server to answer its health
+// check, which only catches a server that hangs: one that fails reports it
+// at once. The first server of a test process parses the API specification,
+// and a CI runner busy with race-enabled test binaries has stretched that
+// past 30 seconds.
+const serverStartTimeout = 2 * time.Minute
+
 func waitForServerStart(t *testing.T, url string, serveErr <-chan error) {
 	t.Helper()
 
 	const retryDelay = 100 * time.Millisecond
 
 	client := &http.Client{Timeout: 500 * time.Millisecond}
-	deadline := time.Now().Add(10 * time.Second)
+	deadline := time.Now().Add(serverStartTimeout)
 	var lastErr error
 
 	for time.Now().Before(deadline) {
@@ -379,5 +419,5 @@ func waitForServerStart(t *testing.T, url string, serveErr <-chan error) {
 		time.Sleep(retryDelay)
 	}
 
-	t.Fatalf("server health endpoint did not become ready within 10s: %v", lastErr)
+	t.Fatalf("server health endpoint did not become ready within %s: %v", serverStartTimeout, lastErr)
 }

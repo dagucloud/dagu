@@ -1,0 +1,685 @@
+// Copyright (C) 2026 Yota Hamada
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+package api
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/url"
+	"slices"
+	"strings"
+
+	"github.com/dagucloud/dagu/v2/api/v1"
+	"github.com/dagucloud/dagu/v2/internal/audit"
+	"github.com/dagucloud/dagu/v2/internal/auth"
+	"github.com/dagucloud/dagu/v2/internal/connection"
+	"github.com/dagucloud/dagu/v2/internal/connection/connect"
+	"github.com/dagucloud/dagu/v2/internal/pagination"
+	secretpkg "github.com/dagucloud/dagu/v2/internal/secret"
+	"github.com/dagucloud/dagu/v2/internal/workspace"
+)
+
+const (
+	// globalConnectionWorkspace is how the API names
+	// secretpkg.GlobalWorkspace, which holds the connections of DAGs
+	// without a workspace label.
+	globalConnectionWorkspace = "global"
+	brokenConnectionReason    = "The connection's token state is missing or cannot be decoded or decrypted. Remove the connection and add it again."
+)
+
+var (
+	errConnectionsUnavailable = &Error{
+		HTTPStatus: http.StatusServiceUnavailable,
+		Code:       api.ErrorCodeInternalError,
+		Message:    "Connections need encrypted storage, which is not available",
+	}
+	errConnectionNotFound = &Error{
+		HTTPStatus: http.StatusNotFound,
+		Code:       api.ErrorCodeNotFound,
+		Message:    "Connection not found",
+	}
+	// errTokenStateRead ends the read of storedTokenState without a write.
+	errTokenStateRead = errors.New("token state read")
+)
+
+func badConnectionRequest(message string) *Error {
+	return &Error{HTTPStatus: http.StatusBadRequest, Code: api.ErrorCodeBadRequest, Message: message}
+}
+
+// hideConnectionRoutes answers every connection endpoint as the router
+// answers a path it does not serve, for use while connections are off.
+func hideConnectionRoutes(mountedAPIPath string) func(http.Handler) http.Handler {
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if isConnectionPath(r.URL.Path, mountedAPIPath) {
+				http.NotFound(w, r)
+				return
+			}
+			next.ServeHTTP(w, r)
+		})
+	}
+}
+
+// isConnectionPath reports whether path, under mountedAPIPath, is that of
+// a connection endpoint: its first segment is oauth-apps or connections,
+// or starts with connection-.
+func isConnectionPath(path, mountedAPIPath string) bool {
+	relative, ok := strings.CutPrefix(path, strings.TrimSuffix(mountedAPIPath, "/"))
+	if !ok {
+		return false
+	}
+	root, _, _ := strings.Cut(strings.TrimPrefix(relative, "/"), "/")
+	return root == "oauth-apps" || root == "connections" || strings.HasPrefix(root, "connection-")
+}
+
+// ConnectionsEnabled reports whether the experimental_connections switch
+// is on, so callers outside the router can hide connections as it does.
+func (a *API) ConnectionsEnabled() bool {
+	return a.config != nil && a.config.ConnectionsEnabled
+}
+
+// ListConnections lists the connections of one workspace.
+func (a *API) ListConnections(ctx context.Context, request api.ListConnectionsRequestObject) (api.ListConnectionsResponseObject, error) {
+	ws, err := a.connectionWorkspace(ctx, request.Params.Workspace, auth.Role.IsSet)
+	if err != nil {
+		return nil, err
+	}
+	conns, err := a.connectionStore.List(ctx, ws)
+	if err != nil {
+		return nil, fmt.Errorf("failed to list connections: %w", err)
+	}
+	var pg *pagination.Paginator
+	if request.Params.Page != nil || request.Params.PerPage != nil {
+		paginator := pagination.NewPaginator(valueOf(request.Params.Page), valueOf(request.Params.PerPage))
+		pg = &paginator
+	}
+	total := len(conns)
+	if pg != nil {
+		// Only the page's token states are read.
+		conns = pageOf(conns, *pg)
+	}
+	resp := api.ListConnections200JSONResponse{Connections: make([]api.Connection, 0, len(conns))}
+	if pg != nil {
+		page := toPagination(pagination.NewPaginatedResult(conns, total, *pg))
+		resp.Pagination = &page
+	}
+	for _, conn := range conns {
+		item, err := a.connectionResponse(ctx, conn)
+		if err != nil {
+			return nil, err
+		}
+		resp.Connections = append(resp.Connections, item)
+	}
+	return resp, nil
+}
+
+// CreateConnection creates a pending connection on an existing app.
+func (a *API) CreateConnection(ctx context.Context, request api.CreateConnectionRequestObject) (api.CreateConnectionResponseObject, error) {
+	ws, err := a.connectionWorkspace(ctx, request.Params.Workspace, auth.Role.CanManageAudit)
+	if err != nil {
+		return nil, err
+	}
+	body := request.Body
+	if body == nil {
+		return nil, badConnectionRequest("Request body is required")
+	}
+	grant := connection.GrantAuthorizationCode
+	if body.Grant != nil {
+		grant = connection.Grant(*body.Grant)
+	}
+	// A client_credentials token acts as the app itself, which an admin
+	// registered, so only an admin decides where it goes.
+	if valueOf(body.AllowTokenExport) || grant == connection.GrantClientCredentials {
+		if err := a.requireAdmin(ctx); err != nil {
+			return nil, err
+		}
+	}
+	created, err := a.createConnection(ctx, ws, body, grant)
+	if err != nil {
+		return nil, err
+	}
+	a.logAudit(ctx, audit.CategoryConnection, "connection_create", connectionAuditDetails(created))
+	if created.Grant == connection.GrantClientCredentials {
+		// The fetch runs after the workspace lock is released, so a slow
+		// token endpoint holds up no other write. A failed fetch leaves the
+		// connection pending with its error, which the response shows.
+		a.auditTokenFetch(ctx, created, a.connectEngine.Fetch(ctx, created))
+	}
+	resp, err := a.connectionResponse(ctx, created)
+	if err != nil {
+		return nil, err
+	}
+	return api.CreateConnection201JSONResponse(resp), nil
+}
+
+// createConnection stores the connection that body describes in ws.
+// Workspace deletes and renames hold the write lock while they check for
+// connections, so none runs between the workspace check and the create;
+// once created, the connection is what they find.
+func (a *API) createConnection(ctx context.Context, ws string, body *api.CreateConnectionRequest, grant connection.Grant) (*connection.Connection, error) {
+	a.workspaceWikiMu.RLock()
+	defer a.workspaceWikiMu.RUnlock()
+	if err := a.requireWorkspaceExists(ctx, ws); err != nil {
+		return nil, err
+	}
+	app, err := a.connectionStore.GetApp(ctx, body.App)
+	if errors.Is(err, connection.ErrAppNotFound) {
+		return nil, badConnectionRequest(fmt.Sprintf("OAuth app %q not found", body.App))
+	}
+	if err != nil {
+		return nil, fmt.Errorf("failed to read OAuth app: %w", err)
+	}
+	if err := connectableApp(app, grant); err != nil {
+		return nil, err
+	}
+	conn := &connection.Connection{
+		Workspace:        ws,
+		Name:             body.Name,
+		Provider:         app.Provider,
+		App:              app.ID,
+		Grant:            grant,
+		Services:         connectionServices(body.Services),
+		Scopes:           valueOf(body.Scopes),
+		BoundHosts:       valueOf(body.BoundHosts),
+		AllowTokenExport: valueOf(body.AllowTokenExport),
+	}
+	if err := validateConnectionFields(conn); err != nil {
+		return nil, err
+	}
+	created, err := a.connectionStore.Create(ctx, conn)
+	if errors.Is(err, connection.ErrAlreadyExists) {
+		return nil, &Error{
+			HTTPStatus: http.StatusConflict,
+			Code:       api.ErrorCodeAlreadyExists,
+			Message:    fmt.Sprintf("Connection %q already exists in this workspace", body.Name),
+		}
+	}
+	if err != nil {
+		return nil, connectionWriteError("create connection", err)
+	}
+	return created, nil
+}
+
+// GetConnection returns one connection.
+func (a *API) GetConnection(ctx context.Context, request api.GetConnectionRequestObject) (api.GetConnectionResponseObject, error) {
+	conn, err := a.getConnection(ctx, request.Name, request.Params.Workspace, auth.Role.IsSet)
+	if err != nil {
+		return nil, err
+	}
+	resp, err := a.connectionResponse(ctx, conn)
+	if err != nil {
+		return nil, err
+	}
+	return api.GetConnection200JSONResponse(resp), nil
+}
+
+// UpdateConnection changes a connection's metadata. It leaves the tokens
+// as they are, except that new scopes of a client_credentials connection
+// replace its token with one fetched for them. A failed fetch leaves no
+// token and does not fail the update.
+func (a *API) UpdateConnection(ctx context.Context, request api.UpdateConnectionRequestObject) (api.UpdateConnectionResponseObject, error) {
+	conn, err := a.getConnection(ctx, request.Name, request.Params.Workspace, auth.Role.CanManageAudit)
+	if err != nil {
+		return nil, err
+	}
+	body := request.Body
+	if body == nil {
+		return nil, badConnectionRequest("Request body is required")
+	}
+	// Both checks run against the record the update replaces, so a change
+	// that lands first, or a connection created again under the name, is
+	// not judged by a stale copy.
+	var rescoped bool
+	updated, err := a.connectionStore.Update(ctx, conn.Key(), func(c *connection.Connection) error {
+		if c.ID != conn.ID {
+			return connection.ErrNotFound
+		}
+		rescoped = c.Grant == connection.GrantClientCredentials && body.Scopes != nil && !slices.Equal(c.Scopes, *body.Scopes)
+		if body.AllowTokenExport != nil && *body.AllowTokenExport != c.AllowTokenExport {
+			if err := a.requireAdmin(ctx); err != nil {
+				return err
+			}
+		}
+		if body.Services != nil {
+			c.Services = connectionServices(*body.Services)
+		}
+		if c.Grant == connection.GrantClientCredentials && (body.Scopes != nil || body.BoundHosts != nil) {
+			if err := a.requireAdmin(ctx); err != nil {
+				return err
+			}
+		}
+		if body.Scopes != nil {
+			c.Scopes = *body.Scopes
+		}
+		if body.BoundHosts != nil {
+			c.BoundHosts = *body.BoundHosts
+		}
+		if body.AllowTokenExport != nil {
+			c.AllowTokenExport = *body.AllowTokenExport
+		}
+		return validateConnectionFields(c)
+	})
+	if errors.Is(err, connection.ErrNotFound) {
+		return nil, errConnectionNotFound
+	}
+	if err != nil {
+		return nil, connectionWriteError("update connection", err)
+	}
+	a.logAudit(ctx, audit.CategoryConnection, "connection_update", connectionAuditDetails(updated))
+	if rescoped {
+		// The stored token was granted for the old scopes. A failed fetch
+		// leaves none, so the next token request fetches again. The new
+		// scopes are already stored, so the rescope outlives a client that
+		// goes away while it waits for the lock.
+		a.auditTokenFetch(ctx, updated, a.connectEngine.Rescope(context.WithoutCancel(ctx), updated))
+	}
+	resp, err := a.connectionResponse(ctx, updated)
+	if err != nil {
+		return nil, err
+	}
+	return api.UpdateConnection200JSONResponse(resp), nil
+}
+
+// FetchConnectionToken reconnects a client_credentials connection: it
+// fetches a new token with the client's credentials.
+func (a *API) FetchConnectionToken(ctx context.Context, request api.FetchConnectionTokenRequestObject) (api.FetchConnectionTokenResponseObject, error) {
+	conn, err := a.getConnection(ctx, request.Name, request.Params.Workspace, auth.Role.CanManageAudit)
+	if err != nil {
+		return nil, err
+	}
+	if conn.Grant != connection.GrantClientCredentials {
+		return nil, badConnectionRequest(fmt.Sprintf("Connection %q uses the %s grant, whose reconnect signs in through /authorization", conn.Name, conn.Grant))
+	}
+	err = a.connectEngine.Fetch(ctx, conn)
+	a.auditTokenFetch(ctx, conn, err)
+	if err != nil {
+		return nil, connectError(err)
+	}
+	resp, err := a.connectionResponse(ctx, conn)
+	if err != nil {
+		return nil, err
+	}
+	return api.FetchConnectionToken200JSONResponse(resp), nil
+}
+
+// auditTokenFetch records the outcome of a token fetch of conn, with the
+// provider's error when it failed. The entry holds no token.
+func (a *API) auditTokenFetch(ctx context.Context, conn *connection.Connection, fetchErr error) {
+	details := connectionAuditKey(conn)
+	details["fetched"] = fetchErr == nil
+	if fetchErr != nil {
+		details["reason"] = fetchErr.Error()
+	}
+	a.logAudit(ctx, audit.CategoryConnection, "connection_token_fetch", details)
+}
+
+// DeleteConnection removes a connection and revokes its refresh token as
+// the connect engine decides.
+func (a *API) DeleteConnection(ctx context.Context, request api.DeleteConnectionRequestObject) (api.DeleteConnectionResponseObject, error) {
+	conn, err := a.getConnection(ctx, request.Name, request.Params.Workspace, auth.Role.CanManageAudit)
+	if err != nil {
+		return nil, err
+	}
+	err = a.connectEngine.Remove(ctx, conn)
+	if errors.Is(err, connection.ErrNotFound) {
+		return nil, errConnectionNotFound
+	}
+	if err != nil {
+		return nil, fmt.Errorf("failed to remove connection: %w", err)
+	}
+	a.logAudit(ctx, audit.CategoryConnection, "connection_delete", connectionAuditDetails(conn))
+	a.attentionChanged()
+	return api.DeleteConnection204Response{}, nil
+}
+
+// attentionChanged reads the connections again at the next count, and
+// wakes the attention topic, after a change that records no connection
+// event: a removal, or new tokens of a connection that was already
+// connected, which may move its refresh token expiry.
+func (a *API) attentionChanged() {
+	a.attention.invalidate()
+	if a.connectionChanged != nil {
+		a.connectionChanged()
+	}
+}
+
+// AuditRevocation writes the outcome of a refresh token revocation, which
+// the connect engine reports, to the audit log. The entry holds no token.
+func (a *API) AuditRevocation(ctx context.Context, r connect.Revocation) {
+	details := map[string]any{
+		"workspace": connectionWorkspaceToAPI(r.Connection.Workspace),
+		"name":      r.Connection.Name,
+		"id":        r.ConnectionID,
+		"app":       r.App,
+		"token":     string(r.Token),
+		"revoked":   r.Reason == "",
+	}
+	if r.Reason != "" {
+		details["reason"] = r.Reason
+	}
+	a.logAudit(ctx, audit.CategoryConnection, "connection_token_revoke", details)
+}
+
+// requireNoConnections refuses to delete or rename workspaceName while it
+// owns connections. Either would orphan them, and a workspace created later
+// under the old name would inherit them.
+func (a *API) requireNoConnections(ctx context.Context, workspaceName string) error {
+	store := a.connectionStore
+	if store == nil && a.storedConnections != nil {
+		var err error
+		if store, err = a.storedConnections(); err != nil {
+			return fmt.Errorf("failed to open the stored connections: %w", err)
+		}
+	}
+	if store == nil {
+		return nil
+	}
+	conns, err := store.List(ctx, workspaceName)
+	if err != nil {
+		return fmt.Errorf("failed to list the workspace's connections: %w", err)
+	}
+	if len(conns) == 0 {
+		return nil
+	}
+	names := make([]string, len(conns))
+	for i, conn := range conns {
+		names[i] = conn.Name
+	}
+	return &Error{
+		HTTPStatus: http.StatusConflict,
+		Code:       api.ErrorCodeConflict,
+		Message:    fmt.Sprintf("Workspace %q owns connections %s. Remove them first", workspaceName, strings.Join(names, ", ")),
+	}
+}
+
+// requireWorkspaceExists refuses a connection in a workspace that does not
+// exist, which a workspace created later under that name would inherit.
+func (a *API) requireWorkspaceExists(ctx context.Context, workspaceName string) error {
+	if workspaceName == secretpkg.GlobalWorkspace || a.workspaceStore == nil {
+		return nil
+	}
+	_, err := a.workspaceStore.GetByName(ctx, workspaceName)
+	if errors.Is(err, workspace.ErrWorkspaceNotFound) {
+		return &Error{
+			HTTPStatus: http.StatusNotFound,
+			Code:       api.ErrorCodeNotFound,
+			Message:    fmt.Sprintf("Workspace %q not found", workspaceName),
+		}
+	}
+	if err != nil {
+		return fmt.Errorf("failed to read workspace: %w", err)
+	}
+	return nil
+}
+
+// connectionWorkspace returns the workspace that raw names, once the caller
+// is found to have a role there that allowed accepts. A caller without
+// access to the workspace finds no connection.
+func (a *API) connectionWorkspace(ctx context.Context, raw *string, allowed func(auth.Role) bool) (string, error) {
+	if a.connectionStore == nil || a.connectEngine == nil {
+		return "", errConnectionsUnavailable
+	}
+	ws, err := parseConnectionWorkspace(raw)
+	if err != nil {
+		return "", err
+	}
+	role, ok, err := a.effectiveRoleForWorkspace(ctx, ws)
+	if err != nil {
+		return "", err
+	}
+	if !ok {
+		return "", errConnectionNotFound
+	}
+	if !allowed(role) {
+		return "", errInsufficientPermissions
+	}
+	return ws, nil
+}
+
+func (a *API) getConnection(ctx context.Context, name string, rawWorkspace *string, allowed func(auth.Role) bool) (*connection.Connection, error) {
+	ws, err := a.connectionWorkspace(ctx, rawWorkspace, allowed)
+	if err != nil {
+		return nil, err
+	}
+	conn, err := a.connectionStore.Get(ctx, connection.Key{Workspace: ws, Name: name})
+	if errors.Is(err, connection.ErrNotFound) {
+		return nil, errConnectionNotFound
+	}
+	if err != nil {
+		return nil, fmt.Errorf("failed to read connection: %w", err)
+	}
+	return conn, nil
+}
+
+// connectionResponse reads conn's token state and returns what the API
+// shows of conn, which holds no secret.
+func (a *API) connectionResponse(ctx context.Context, conn *connection.Connection) (api.Connection, error) {
+	state, err := storedTokenState(ctx, a.connectionStore, conn)
+	if err != nil {
+		return api.Connection{}, fmt.Errorf("connection %q: failed to read token state: %w", conn.Name, err)
+	}
+	return toConnectionResponse(conn, state), nil
+}
+
+// storedTokenState returns conn's own token state, or nil when it has none:
+// the state is missing, cannot be decoded or decrypted, or belongs to an
+// earlier connection with the same key, as after a create that stopped
+// halfway. Any other read failure is returned. The store's TokenState reads
+// such a state as pending, so this reads it through UpdateTokenState, whose
+// function copies it and writes nothing.
+func storedTokenState(ctx context.Context, store connection.Store, conn *connection.Connection) (*connection.TokenState, error) {
+	var state connection.TokenState
+	_, err := store.UpdateTokenState(ctx, conn, func(st *connection.TokenState) error {
+		state = *st
+		return errTokenStateRead
+	})
+	switch {
+	case errors.Is(err, errTokenStateRead):
+		return &state, nil
+	case errors.Is(err, connection.ErrNotFound), errors.Is(err, connection.ErrCorrupt):
+		return nil, nil
+	default:
+		return nil, err
+	}
+}
+
+// toConnectionResponse returns conn as the API shows it, with its status
+// from state. A nil state shows the connection as broken.
+func toConnectionResponse(conn *connection.Connection, state *connection.TokenState) api.Connection {
+	resp := api.Connection{
+		Name:             conn.Name,
+		Workspace:        connectionWorkspaceToAPI(conn.Workspace),
+		Provider:         api.ConnectionProviderName(conn.Provider),
+		App:              conn.App,
+		Grant:            api.ConnectionGrant(conn.Grant),
+		Services:         make([]api.ConnectionService, len(conn.Services)),
+		Scopes:           nonNil(conn.Scopes),
+		BoundHosts:       nonNil(conn.BoundHosts),
+		Resource:         ptrOf(conn.Resource),
+		AllowTokenExport: conn.AllowTokenExport,
+		Status:           api.ConnectionStatusBroken,
+		StatusReason:     ptrOf(brokenConnectionReason),
+		GrantedScopes:    []string{},
+		CreatedAt:        conn.CreatedAt,
+		UpdatedAt:        conn.UpdatedAt,
+	}
+	for i, svc := range conn.Services {
+		resp.Services[i] = api.ConnectionService{Name: svc.Name, Access: api.ConnectionAccess(svc.Access), MissingScopes: []string{}}
+	}
+	if state == nil {
+		return resp
+	}
+	resp.Status = api.ConnectionStatus(state.Status)
+	resp.StatusReason = ptrOf(state.StatusReason)
+	resp.Account = ptrOf(state.Account)
+	resp.GrantedScopes = nonNil(state.GrantedScopes)
+	resp.RefreshTokenConfigured = state.RefreshToken != ""
+	resp.RefreshTokenExpiresAt = ptrOf(state.RefreshTokenExpiresAt)
+	resp.RefreshedAt = ptrOf(state.RefreshedAt)
+	// A connection that never connected has no grant to lack scopes in.
+	if state.Status != connection.TokenStatusPending {
+		for i, svc := range conn.Services {
+			resp.Services[i].MissingScopes = nonNil(conn.MissingScopes(svc, state.GrantedScopes))
+		}
+	}
+	return resp
+}
+
+// parseConnectionWorkspace returns the workspace that raw names. Runs find
+// a connection by their DAG's workspace label, which is lowercased, so a
+// workspace name with an uppercase letter is refused: no run could use its
+// connections.
+func parseConnectionWorkspace(raw *string) (string, error) {
+	name := strings.TrimSpace(valueOf(raw))
+	if name == "" || name == globalConnectionWorkspace {
+		return secretpkg.GlobalWorkspace, nil
+	}
+	if err := workspace.ValidateName(name); err != nil {
+		return "", badConnectionRequest(err.Error())
+	}
+	if name != strings.ToLower(name) {
+		return "", badConnectionRequest(fmt.Sprintf("workspace %q has uppercase letters: DAG workspace labels are lowercased, so no run could use its connections", name))
+	}
+	return name, nil
+}
+
+func connectionWorkspaceToAPI(name string) string {
+	if name == secretpkg.GlobalWorkspace {
+		return globalConnectionWorkspace
+	}
+	return name
+}
+
+// connectableApp refuses an app that a new connection of grant cannot use.
+func connectableApp(app *connection.App, grant connection.Grant) error {
+	switch {
+	case !providerAccepted(app.Provider):
+		return unacceptedProvider(app.Provider)
+	case app.Kind == connection.AppKindDCR:
+		return badConnectionRequest(fmt.Sprintf("OAuth app %q belongs to the connection that registered it", app.Name))
+	}
+	switch grant {
+	case connection.GrantAuthorizationCode:
+		if app.ClientType != connection.ClientTypeWeb && app.ClientType != connection.ClientTypeDesktop {
+			return badConnectionRequest(fmt.Sprintf("OAuth app %q has a %s client, which the authorization code grant cannot use", app.Name, app.ClientType))
+		}
+		if app.Provider == connection.ProviderOAuth2 && (app.Endpoints == nil || app.Endpoints.Authorize == "") {
+			return badConnectionRequest(fmt.Sprintf("OAuth app %q names no authorizeUrl, which the authorization code grant needs", app.Name))
+		}
+	case connection.GrantClientCredentials:
+		if app.Provider != connection.ProviderOAuth2 {
+			return badConnectionRequest(fmt.Sprintf("The %s grant is taken only for oauth2 apps", grant))
+		}
+		if app.ClientSecret == "" {
+			return badConnectionRequest(fmt.Sprintf("OAuth app %q has no client secret, which the %s grant needs", app.Name, grant))
+		}
+	case connection.GrantDeviceCode, connection.GrantServiceAccount:
+		return badConnectionRequest(fmt.Sprintf("The API does not take the %s grant yet", grant))
+	default:
+		return badConnectionRequest(fmt.Sprintf("Unknown grant %q", grant))
+	}
+	return nil
+}
+
+// providerAccepted reports whether the API takes apps and connections of
+// provider. An mcp app needs what discovery finds, and an mcp connection a
+// resource, which no request sets yet.
+func providerAccepted(provider connection.Provider) bool {
+	return provider == connection.ProviderGoogle || provider == connection.ProviderMicrosoft || provider == connection.ProviderOAuth2
+}
+
+func unacceptedProvider(provider connection.Provider) *Error {
+	return badConnectionRequest(fmt.Sprintf("%s apps and connections need discovery and a resource URL, which the API does not take yet", provider))
+}
+
+// validateConnectionFields checks the fields a request sets beyond what the
+// store validates: each service is a preset of the provider, each scope is
+// one word, each bound host is a hostname or host:port, and an oauth2
+// connection, which no preset serves, names scopes and bound hosts.
+func validateConnectionFields(conn *connection.Connection) error {
+	if conn.Provider == connection.ProviderOAuth2 {
+		switch {
+		case len(conn.Services) > 0:
+			return badConnectionRequest("An oauth2 connection has no services; name its scopes and bound hosts")
+		case len(conn.Scopes) == 0:
+			return badConnectionRequest("An oauth2 connection needs scopes")
+		case len(conn.BoundHosts) == 0:
+			return badConnectionRequest("An oauth2 connection needs bound hosts, the hosts that may receive its token")
+		}
+	}
+	for _, scope := range conn.Scopes {
+		if !validScope(scope) {
+			return badConnectionRequest(fmt.Sprintf("scope %q must be one word of printable ASCII, without quotes or backslashes (RFC 6749, section 3.3)", scope))
+		}
+	}
+	for _, svc := range conn.Services {
+		if _, ok := connection.LookupPreset(conn.Provider, svc.Name); !ok {
+			return badConnectionRequest(fmt.Sprintf("service %q is not a %s service", svc.Name, conn.Provider))
+		}
+	}
+	for _, host := range conn.BoundHosts {
+		if !validBoundHost(host) {
+			return badConnectionRequest(fmt.Sprintf("bound host %q must be a hostname or host:port, without a scheme, path, or wildcard", host))
+		}
+	}
+	return nil
+}
+
+// validScope reports whether s is a scope token of RFC 6749, section 3.3:
+// one or more of %x21, %x23-5B, and %x5D-7E.
+func validScope(s string) bool {
+	return s != "" && !strings.ContainsFunc(s, func(r rune) bool {
+		return r < 0x21 || r > 0x7e || r == '"' || r == '\\'
+	})
+}
+
+// validBoundHost reports whether entry is a hostname or host:port, with no
+// scheme, user, path, or wildcard.
+func validBoundHost(entry string) bool {
+	u, err := url.Parse("https://" + entry)
+	return err == nil && u.Host == entry && u.Hostname() != "" &&
+		!strings.HasSuffix(entry, ":") && !strings.Contains(entry, "*")
+}
+
+func connectionServices(services []api.ConnectionServiceRequest) []connection.Service {
+	out := make([]connection.Service, len(services))
+	for i, svc := range services {
+		out[i] = connection.Service{Name: svc.Name, Access: connection.Access(svc.Access)}
+	}
+	return out
+}
+
+// connectionWriteError maps a store error of a write to a bad request when
+// the record is invalid or reserved, and passes on an API error that the
+// update function returned.
+func connectionWriteError(action string, err error) error {
+	if apiErr, ok := errors.AsType[*Error](err); ok {
+		return apiErr
+	}
+	if errors.Is(err, connection.ErrInvalid) || errors.Is(err, connection.ErrReserved) {
+		return badConnectionRequest(err.Error())
+	}
+	return fmt.Errorf("failed to %s: %w", action, err)
+}
+
+func connectionAuditDetails(conn *connection.Connection) map[string]any {
+	services := make([]string, len(conn.Services))
+	for i, svc := range conn.Services {
+		services[i] = svc.Name + ":" + string(svc.Access)
+	}
+	return map[string]any{
+		"workspace":          connectionWorkspaceToAPI(conn.Workspace),
+		"name":               conn.Name,
+		"id":                 conn.ID,
+		"provider":           string(conn.Provider),
+		"app":                conn.App,
+		"grant":              string(conn.Grant),
+		"services":           services,
+		"scopes":             nonNil(conn.Scopes),
+		"bound_hosts":        nonNil(conn.BoundHosts),
+		"allow_token_export": conn.AllowTokenExport,
+	}
+}

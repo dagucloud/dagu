@@ -34,6 +34,8 @@ const (
 // line still being written waits for a later read.
 type Feed struct {
 	dir string
+	// maxReadBytes caps the bytes one read consumes.
+	maxReadBytes int64
 }
 
 // feedPosition is a Feed's position: a byte offset in each day file it has
@@ -78,11 +80,13 @@ type feedRead struct {
 	kept  int
 	bytes int64
 	chunk audit.FeedChunk
+	// maxBytes is the Feed's maxReadBytes.
+	maxBytes int64
 }
 
 // NewFeed returns a feed over the audit files in dir.
 func NewFeed(dir string) *Feed {
-	return &Feed{dir: dir}
+	return &Feed{dir: dir, maxReadBytes: feedMaxReadBytes}
 }
 
 // Read returns the entries after q.Position. A read without Full checks only
@@ -94,7 +98,7 @@ func (f *Feed) Read(_ context.Context, q audit.FeedQuery) (audit.FeedChunk, erro
 	pos, fresh := decodeFeedPosition(q.Position, q.Now)
 	today := q.Now.UTC().Format(dateFormat) + auditFileExtension
 	todayStart, _ := fileDay(today)
-	r := &feedRead{dir: f.dir, pos: pos, keep: q.Keep, limit: q.Limit, today: todayStart}
+	r := &feedRead{dir: f.dir, pos: pos, keep: q.Keep, limit: q.Limit, today: todayStart, maxBytes: f.maxReadBytes}
 	full := q.Full || fresh || pos.Listing
 
 	var sizes map[string]int64
@@ -256,11 +260,11 @@ func (r *feedRead) readFile(name string, size int64) (bool, error) {
 	reader := bufio.NewReaderSize(io.LimitReader(fh, size-file.Offset), feedBufferBytes)
 
 	for {
-		if r.kept >= r.limit || r.bytes >= feedMaxReadBytes {
+		if r.kept >= r.limit || r.bytes >= r.maxBytes {
 			return true, nil
 		}
 		if file.Oversized {
-			n, done, err := skipLine(reader, feedMaxReadBytes-r.bytes)
+			n, done, err := skipLine(reader, r.maxBytes-r.bytes)
 			file.Offset += n
 			r.bytes += n
 			if done {

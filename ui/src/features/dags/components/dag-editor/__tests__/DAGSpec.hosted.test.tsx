@@ -276,7 +276,9 @@ async function settle() {
     if (vi.isFakeTimers()) {
       await vi.advanceTimersByTimeAsync(40);
     } else {
-      await new Promise((resolve) => setTimeout(resolve, 40));
+      await new Promise((resolve) =>
+        requestAnimationFrame(() => requestAnimationFrame(resolve))
+      );
     }
   });
 }
@@ -299,6 +301,12 @@ async function renderWithHandle(props: Extra = {}) {
 }
 
 beforeEach(() => {
+  // jsdom runs animation frames every 16 ms, and a Save click waits for
+  // two of them. Here a frame runs on the next task.
+  vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) =>
+    setTimeout(() => cb(performance.now()), 0)
+  );
+  vi.stubGlobal('cancelAnimationFrame', clearTimeout);
   localStorage.clear();
   auth.canWrite = true;
   visual.props = null;

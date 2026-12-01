@@ -17,6 +17,9 @@ service CoordinatorService {
   rpc Dispatch (DispatchRequest) returns (DispatchResponse);
   // GetWorkers returns the list of connected workers and their pollers.
   rpc GetWorkers (GetWorkersRequest) returns (GetWorkersResponse);
+  // GetH2CCallers lists the hosts, other than workers, that called the
+  // coordinator over h2c in the last 10 minutes.
+  rpc GetH2CCallers (GetH2CCallersRequest) returns (GetH2CCallersResponse);
   // Heartbeat is called by workers to report their status.
   rpc Heartbeat (HeartbeatRequest) returns (HeartbeatResponse);
   // AckTaskClaim is called by workers after accepting a claimed task.
@@ -92,6 +95,37 @@ service CoordinatorService {
   // check_only the binding alone. Used by workers that cannot read the
   // coordinator's connection store.
   rpc ResolveConnectionToken (ResolveConnectionTokenRequest) returns (ResolveConnectionTokenResponse);
+
+  // GetJoinReadiness reports, from the coordinator's own host, whether a
+  // worker on another host can join it. It takes the peer token.
+  rpc GetJoinReadiness (GetJoinReadinessRequest) returns (GetJoinReadinessResponse);
+
+  // CreateInvite creates an invite that lets workers enroll for a worker
+  // certificate. Only its response contains the invite. It takes the peer
+  // token.
+  rpc CreateInvite (CreateInviteRequest) returns (CreateInviteResponse);
+
+  // ListInvites lists the invites without their secrets. It takes the peer
+  // token.
+  rpc ListInvites (ListInvitesRequest) returns (ListInvitesResponse);
+
+  // DeleteInvite deletes an invite, so it enrolls no further worker. It
+  // takes the peer token.
+  rpc DeleteInvite (DeleteInviteRequest) returns (DeleteInviteResponse);
+
+  // Enroll issues a worker certificate for the key of a certificate signing
+  // request, admitted by an invite. It needs built-in TLS and no peer token.
+  rpc Enroll (EnrollRequest) returns (EnrollResponse);
+
+  // RenewCertificate issues the calling worker certificate again, with the
+  // same certificate ID, invite, and key and a later expiry. It takes the
+  // worker certificate and no peer token, and refuses one in removal.
+  rpc RenewCertificate (RenewCertificateRequest) returns (RenewCertificateResponse);
+
+  // RemoveWorker revokes the certificates of a worker that joined with an
+  // invite: at once when the worker is not connected, and once the runs it
+  // holds end when it is. It takes the peer token.
+  rpc RemoveWorker (RemoveWorkerRequest) returns (RemoveWorkerResponse);
 }
 
 // Request message for polling a task.
@@ -246,6 +280,41 @@ message WorkerInfo {
   int64 last_heartbeat_at = 8; // Unix timestamp of last heartbeat
   WorkerHealthStatus health_status = 9; // Health status based on heartbeat recency
   string version = 10; // Dagu version the worker runs; empty when it reports none
+  // How the worker's last heartbeat reached the coordinator.
+  WorkerConnection connection = 11;
+  // Why a plaintext worker uses h2c: peer.insecure, no TLS source, tls
+  // failed on the network path, or older version. Empty otherwise.
+  string plaintext_reason = 12;
+  // Where the worker runs, from its heartbeat; unset when it reports none.
+  HostEnvironment environment = 13;
+  // The worker certificate the worker's last heartbeat arrived with, and
+  // the invite it names. Empty for a worker on the peer token.
+  string certificate_id = 14;
+  string invite_id = 15;
+  // True while the worker's certificate is removing.
+  bool removing = 16;
+}
+
+// How a worker's heartbeat reaches the coordinator.
+enum WorkerConnection {
+  WORKER_CONNECTION_UNSPECIFIED = 0;  // Not recorded, as by an older coordinator
+  WORKER_CONNECTION_CERTIFICATE = 1;  // TLS with a worker certificate
+  WORKER_CONNECTION_TLS = 2;          // TLS without a worker certificate
+  WORKER_CONNECTION_PLAINTEXT = 3;    // h2c
+}
+
+message GetH2CCallersRequest {
+}
+
+message GetH2CCallersResponse {
+  repeated H2CCaller callers = 1;
+}
+
+// A host that called the coordinator over h2c, with one reason.
+message H2CCaller {
+  string host = 1;          // Remote host, without the port
+  string reason = 2;        // As WorkerInfo.plaintext_reason
+  int64 last_call_at = 3;   // Unix timestamp in seconds of its last call
 }
 
 // Request message for heartbeat.
@@ -257,6 +326,7 @@ message HeartbeatRequest {
   MachineSample machine = 5;  // Unset until the worker samples its machine
   string version = 6;         // Dagu version the worker runs
   bool connection_tokens = 7; // As PollRequest.connection_tokens
+  HostEnvironment environment = 8;  // Where the worker runs; unset by an older worker
 }
 
 // A reading of the resources of the machine a worker runs on, or of its
@@ -682,6 +752,7 @@ message ConnectionBinding {
   repeated string bound_hosts = 3; // Every host that may receive the token
   string resource = 4;             // Canonical server URL of an MCP connection
   bool allow_token_export = 5;     // A connection secret may export the token
+  string account = 6;              // Account the connection acts as; empty before its first connect and in a check-only answer
 }
 
 message ConnectionService {
@@ -747,4 +818,170 @@ message TrustedHostKey {
   string node = 1;
   string key = 2;         // Public key in authorized_keys form
   string fingerprint = 3; // SHA256 fingerprint
+}
+
+message GetJoinReadinessRequest {
+}
+
+// The join readiness of one coordinator, as Spec 108 defines it.
+message GetJoinReadinessResponse {
+  string listen_host = 1;  // coordinator.host
+  int32 port = 2;          // coordinator.port
+  // The config file the coordinator read, or the default path it would read.
+  string config_file = 3;
+  // True when coordinator.host is localhost, an address in 127.0.0.0/8, or [::1].
+  bool loopback_only = 4;
+  ConfigSource host_source = 5;  // Where coordinator.host came from
+  string advertise = 6;          // coordinator.advertise when set explicitly
+  HostEnvironment environment = 7;
+  // Addresses a worker on another host may dial, when environment is
+  // HOST_ENVIRONMENT_HOST: the interface addresses other than loopback and
+  // link-local ones for a listener on all interfaces, or listen_host when it
+  // is another IP address that is not loopback. Empty otherwise.
+  repeated string addresses = 8;
+  bool builtin_tls = 9;  // True only when the coordinator has a usable peer CA
+  bool ready = 10;       // True when loopback_only is false and builtin_tls is true
+  // Why builtin_tls is false; unspecified when it is true.
+  BuiltinTLSReason builtin_tls_reason = 11;
+}
+
+// Why a coordinator has no built-in TLS.
+enum BuiltinTLSReason {
+  BUILTIN_TLS_REASON_UNSPECIFIED = 0;
+  BUILTIN_TLS_REASON_OWN_CERTIFICATES = 1;  // peer.cert_file and peer.key_file are set
+  BUILTIN_TLS_REASON_CA_UNAVAILABLE = 2;    // The generated CA could not be created or read
+}
+
+// Where a configuration value came from.
+message ConfigSource {
+  ConfigSourceKind kind = 1;
+  // The config file path, the environment variable, or the flag, such as
+  // "--coordinator.host". Empty for a default.
+  string name = 2;
+}
+
+enum ConfigSourceKind {
+  CONFIG_SOURCE_KIND_UNSPECIFIED = 0;
+  CONFIG_SOURCE_KIND_DEFAULT = 1;
+  CONFIG_SOURCE_KIND_FILE = 2;
+  CONFIG_SOURCE_KIND_ENV = 3;
+  CONFIG_SOURCE_KIND_FLAG = 4;
+}
+
+// Where a Dagu process runs.
+enum HostEnvironment {
+  HOST_ENVIRONMENT_UNSPECIFIED = 0;
+  HOST_ENVIRONMENT_HOST = 1;        // Neither of the below
+  HOST_ENVIRONMENT_CONTAINER = 2;   // /.dockerenv or /run/.containerenv exists
+  HOST_ENVIRONMENT_KUBERNETES = 3;  // KUBERNETES_SERVICE_HOST is set
+}
+
+message CreateInviteRequest {
+  bool reusable = 1;  // True for an invite that enrolls any number of workers
+  // Seconds until the invite ends, or 0 for the default: 24 hours for a
+  // single-use invite, none for a reusable one.
+  int64 expires_in_seconds = 2;
+  string address = 3;     // The host:port the invite is made for, or empty
+  string created_by = 4;  // The user who asked for it, or empty for the peer token
+}
+
+message CreateInviteResponse {
+  string invite = 1;  // dagu1.<pin>.<secret>
+  InviteRecord record = 2;
+}
+
+message ListInvitesRequest {
+}
+
+message ListInvitesResponse {
+  repeated InviteRecord invites = 1;  // Oldest first
+}
+
+message DeleteInviteRequest {
+  string id = 1;
+}
+
+message DeleteInviteResponse {
+}
+
+// An invite's record. It never holds the invite or its secret.
+message InviteRecord {
+  string id = 1;
+  InviteKind kind = 2;
+  int64 expires_at = 3;  // Unix timestamp in seconds, or 0 for none
+  string address = 4;    // The host:port the invite was made for, or empty
+  string created_by = 5; // The user, or "peer token"
+  int64 created_at = 6;  // Unix timestamp in seconds
+  int32 use_count = 7;   // The number of enrollments it admitted
+  int64 last_used_at = 8; // Unix timestamp in seconds, or 0 before the first use
+}
+
+enum InviteKind {
+  INVITE_KIND_UNSPECIFIED = 0;
+  INVITE_KIND_SINGLE_USE = 1;  // Enrolls one worker
+  INVITE_KIND_REUSABLE = 2;    // Enrolls any number of workers
+}
+
+message EnrollRequest {
+  string invite = 1;  // dagu1.<pin>.<secret>
+  bytes csr = 2;      // DER certificate signing request for the worker's key
+  string worker_id = 3;
+  string host = 4;    // The worker's host name
+  // True when the worker keeps its certificate across restarts. A
+  // single-use invite enrolls only such a worker.
+  bool keeps_certificate = 5;
+}
+
+message EnrollResponse {
+  bytes certificate = 1;     // DER worker certificate
+  bytes ca_certificate = 2;  // DER peer CA certificate
+}
+
+// The calling worker certificate identifies what is renewed.
+message RenewCertificateRequest {
+}
+
+message RenewCertificateResponse {
+  bytes certificate = 1;  // DER worker certificate
+}
+
+message RemoveWorkerRequest {
+  string worker_id = 1;
+  RemoveWorkerRuns runs = 2;
+  // The certificate the worker was listed with. When set, only that
+  // certificate is removed. A removal of a revoked one answers REMOVED;
+  // one the worker neither connects with nor holds fails with
+  // FailedPrecondition. When empty, every certificate of the worker is.
+  string certificate_id = 3;
+}
+
+// What a removal does with the runs the worker holds.
+enum RemoveWorkerRuns {
+  REMOVE_WORKER_RUNS_UNSPECIFIED = 0;  // As REMOVE_WORKER_RUNS_FINISH
+  REMOVE_WORKER_RUNS_FINISH = 1;       // Lets them finish
+  // Tries the cancel request for each of them; the certificate is revoked
+  // 2 minutes later at the latest, also with runs still held.
+  REMOVE_WORKER_RUNS_STOP = 2;
+}
+
+message RemoveWorkerResponse {
+  WorkerRemovalState state = 1;
+  // The certificates the removal removes or revokes: the one the connected
+  // worker holds, or, for a worker that is not connected, each one whose
+  // record names the worker ID, as enrolled or among the IDs its heartbeats
+  // reported, or that the worker's last heartbeat carried. Either way, they
+  // include each certificate that an enrollment of the worker ID recorded
+  // while the removal ran.
+  repeated string certificate_ids = 2;
+  // The worker the removed certificate's record names, for a removal that
+  // names a certificate.
+  string worker_id = 3;
+}
+
+enum WorkerRemovalState {
+  WORKER_REMOVAL_STATE_UNSPECIFIED = 0;
+  // The worker gets no new task, and its certificate is revoked once the
+  // runs it holds end.
+  WORKER_REMOVAL_STATE_REMOVING = 1;
+  WORKER_REMOVAL_STATE_REMOVED = 2;  // The certificate is revoked
 }

@@ -18,10 +18,11 @@ import (
 // draftDAG is a DAG whose one step has side effects.
 const draftDAG = "steps:\n  - id: build\n    run: ./build.sh\n"
 
-// A draft handles each source of the fail-closed rule as the fix does,
-// gives each required param without a default a value, and writes the
-// expect in the shape of one written from a run. The written file passes
-// the schema and loads with a valid case.
+// A draft sets default_mock: {}, handles each source of the fail-closed
+// rule that it leaves unhandled as the fix does, gives each required param
+// without a default a value, and writes the expect in the shape of one
+// written from a run. The written file passes the schema and loads with a
+// valid case.
 func TestNewDraft(t *testing.T) {
 	t.Parallel()
 
@@ -39,6 +40,8 @@ preconditions:
 steps:
   - name: build image
     id: build
+    preconditions:
+      - condition: test -f src
     run: ./build.sh
     outputs:
       - name: tag
@@ -73,11 +76,12 @@ handler_on:
 	assert.Equal(t, `params:
   region: eu
   stamp: ""
+default_mock: {}
 mocks:
   build:
     outputs:
       tag: ""
-  handler_on.failure: {}
+    precondition: met
 cases:
   - name: initial
     precondition: met
@@ -139,7 +143,7 @@ func TestNewDraftRefuses(t *testing.T) {
 		{"TestFile", map[string]string{"release.yaml": draftDAG, "release.test.yaml": ""}, "release.test.yaml", "is a test file; give the DAG file it tests"},
 		{"NotYAML", map[string]string{"release.json": draftDAG}, "release.json", "is not a DAG file; its name must end in .yaml or .yml"},
 		{"Directory", map[string]string{"release.yaml/x.yaml": draftDAG}, "release.yaml", "is a directory, not a DAG file"},
-		{"LoadFails", map[string]string{"release.yaml": "steps:\n  - retries: 1\n"}, "release.yaml", "the DAG fails to load"},
+		{"LoadFails", map[string]string{"release.yaml": "steps:\n  - retries: 1\n"}, "release.yaml", "The tested DAG does not load"},
 		{"BuildDAG", map[string]string{"compile.yaml": `
 type: build
 steps:

@@ -15,6 +15,8 @@ import (
 )
 
 func TestCustomStepTypes_WorkerWithoutLocalBaseConfig(t *testing.T) {
+	parallelUnlessWindows(t)
+
 	if runtime.GOOS == "windows" {
 		t.Skip("direct exec integration uses /bin/echo")
 	}
@@ -62,6 +64,8 @@ steps:
 }
 
 func TestCustomStepTypes_SubDAGBaseConfigPropagation(t *testing.T) {
+	parallelUnlessWindows(t)
+
 	if runtime.GOOS == "windows" {
 		t.Skip("direct exec integration uses /bin/echo")
 	}
@@ -112,6 +116,8 @@ steps:
 }
 
 func TestCustomStepTypes_WorkerWithoutLocalBaseConfig_DefaultPrecedence(t *testing.T) {
+	parallelUnlessWindows(t)
+
 	if runtime.GOOS == "windows" {
 		t.Skip("integration uses /bin/sh")
 	}

@@ -1,12 +1,13 @@
 // Copyright (C) 2026 Yota Hamada
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-import { act, render, screen, within } from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@/test/userEvent';
 import { MemoryRouter } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { AppBarContext } from '@/contexts/AppBarContext';
+import { ConfigContext, type Config } from '@/contexts/ConfigContext';
 import { NotificationEventType } from '@/api/v1/schema';
 
 vi.hoisted(() => {
@@ -19,6 +20,7 @@ vi.hoisted(() => {
 const mocks = vi.hoisted(() => ({
   canManageCommandChannels: true,
   commandChannelsEnabled: true,
+  connectionsEnabled: false,
   useQuery: vi.fn(),
   client: {
     PUT: vi.fn(),
@@ -148,19 +150,23 @@ function renderRulesPage(
 
   const page = (workspaceName?: string, remoteNode = 'local') => (
     <MemoryRouter>
-      <AppBarContext.Provider
-        value={
-          {
-            setTitle: vi.fn(),
-            selectedRemoteNode: remoteNode,
-            workspaceSelection: workspaceName
-              ? { kind: 'workspace', workspace: workspaceName }
-              : { kind: 'all' },
-          } as never
-        }
+      <ConfigContext.Provider
+        value={{ connectionsEnabled: mocks.connectionsEnabled } as Config}
       >
-        <NotificationRulesPage />
-      </AppBarContext.Provider>
+        <AppBarContext.Provider
+          value={
+            {
+              setTitle: vi.fn(),
+              selectedRemoteNode: remoteNode,
+              workspaceSelection: workspaceName
+                ? { kind: 'workspace', workspace: workspaceName }
+                : { kind: 'all' },
+            } as never
+          }
+        >
+          <NotificationRulesPage />
+        </AppBarContext.Provider>
+      </ConfigContext.Provider>
     </MemoryRouter>
   );
   const view = render(page(workspaceName));
@@ -174,6 +180,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   mocks.canManageCommandChannels = true;
   mocks.commandChannelsEnabled = true;
+  mocks.connectionsEnabled = false;
   mocks.client.PUT.mockImplementation(
     async (_path: string, { body }: { body: object }) => ({ data: body })
   );
@@ -323,7 +330,7 @@ describe('NotificationChannelsPage', () => {
       })
     );
     expect(
-      screen.getByRole('listitem', { name: 'Production alerts' })
+      await screen.findByRole('listitem', { name: 'Production alerts' })
     ).toBeVisible();
   });
 
@@ -521,7 +528,7 @@ describe('NotificationChannelsPage', () => {
     await user.type(screen.getByLabelText('Channel name'), '-new');
     await user.click(screen.getByRole('button', { name: 'Save changes' }));
     expect(
-      within(screen.getByRole('dialog')).getByRole('alert')
+      await within(screen.getByRole('dialog')).findByRole('alert')
     ).toHaveTextContent('Save failed');
     expect(screen.getByLabelText('Channel name')).toHaveValue('slack-test-new');
   });
@@ -534,10 +541,10 @@ describe('NotificationChannelsPage', () => {
     renderChannelsPage({}, [slackChannel]);
     const toggle = screen.getByRole('switch', { name: 'Toggle slack-test' });
     await user.click(toggle);
-    expect(toggle).not.toBeChecked();
+    await waitFor(() => expect(toggle).not.toBeChecked());
     await user.click(toggle);
+    expect(await screen.findByRole('alert')).toHaveTextContent('Toggle failed');
     expect(toggle).not.toBeChecked();
-    expect(screen.getByRole('alert')).toHaveTextContent('Toggle failed');
   });
 
   it('tests a disabled channel and shows delivery feedback', async () => {
@@ -551,7 +558,7 @@ describe('NotificationChannelsPage', () => {
     });
     renderChannelsPage({}, [{ ...slackChannel, enabled: false }]);
     await user.click(screen.getByRole('button', { name: 'Test' }));
-    expect(screen.getByText('Test delivered')).toBeVisible();
+    expect(await screen.findByText('Test delivered')).toBeVisible();
     expect(mocks.client.POST).toHaveBeenCalledWith(
       '/notification-channels/{channelId}/test',
       {
@@ -562,7 +569,7 @@ describe('NotificationChannelsPage', () => {
       }
     );
     await user.click(screen.getByRole('button', { name: 'Test' }));
-    expect(screen.getByRole('alert')).toHaveTextContent(
+    expect(await screen.findByRole('alert')).toHaveTextContent(
       'Destination unavailable'
     );
   });
@@ -589,7 +596,7 @@ describe('NotificationChannelsPage', () => {
         },
       }
     );
-    expect(screen.getByText('No channels configured.')).toBeVisible();
+    expect(await screen.findByText('No channels configured.')).toBeVisible();
   });
 
   it('cancels email delivery edits and saves only the configured sender', async () => {
@@ -622,7 +629,7 @@ describe('NotificationChannelsPage', () => {
         },
       })
     );
-    expect(screen.getByText('Email delivery saved')).toBeVisible();
+    expect(await screen.findByText('Email delivery saved')).toBeVisible();
   });
 
   it('blocks channel controls when delivery is unavailable', () => {
@@ -845,6 +852,39 @@ describe('NotificationRulesPage', () => {
     ).toBeChecked();
   });
 
+  // A new route selects the connection events only while connections are
+  // on, and only then are they offered.
+  it.each([
+    { connectionsEnabled: true, offered: true },
+    { connectionsEnabled: false, offered: false },
+  ])(
+    'offers connection events when connectionsEnabled is $connectionsEnabled',
+    async ({ connectionsEnabled, offered }) => {
+      const user = userEvent.setup();
+      mocks.connectionsEnabled = connectionsEnabled;
+      renderRulesPage([
+        { id: 'email', name: 'email-test', type: 'email', enabled: true },
+      ]);
+
+      await user.click(screen.getByRole('button', { name: 'Add rule' }));
+      await user.click(
+        within(screen.getByRole('dialog')).getByRole('button', {
+          name: /email-test/,
+        })
+      );
+
+      const options = screen.queryAllByRole('checkbox', {
+        name: 'Connection needs attention',
+      });
+      if (offered) {
+        expect(options).toHaveLength(2);
+        expect(options[1]).toBeChecked();
+      } else {
+        expect(options).toHaveLength(0);
+      }
+    }
+  );
+
   it('locks rule tests to a local command channel without access', async () => {
     const user = userEvent.setup();
     mocks.canManageCommandChannels = false;
@@ -955,7 +995,7 @@ describe('NotificationRulesPage', () => {
     renderRulesPage();
     await user.click(screen.getByRole('checkbox', { name: 'Failed' }));
     await user.click(screen.getByRole('button', { name: 'Save changes' }));
-    expect(screen.getByText('Save failed')).toBeVisible();
+    expect(await screen.findByText('Save failed')).toBeVisible();
     expect(screen.getByText('Unsaved changes')).toBeVisible();
     expect(screen.getByRole('checkbox', { name: 'Failed' })).toBeChecked();
     expect(screen.getByRole('button', { name: 'Save changes' })).toBeEnabled();
@@ -969,7 +1009,7 @@ describe('NotificationRulesPage', () => {
     renderRulesPage();
     await user.click(screen.getByRole('checkbox', { name: 'Failed' }));
     await user.click(screen.getByRole('button', { name: 'Test channel' }));
-    expect(screen.getByText('Test delivered')).toBeVisible();
+    expect(await screen.findByText('Test delivered')).toBeVisible();
     expect(mocks.client.POST).toHaveBeenCalledWith(
       '/notification-channels/{channelId}/test',
       {
@@ -992,7 +1032,7 @@ describe('NotificationRulesPage', () => {
     });
     renderRulesPage();
     await user.click(screen.getByRole('button', { name: 'Test channel' }));
-    expect(screen.getByRole('alert')).toHaveTextContent(
+    expect(await screen.findByRole('alert')).toHaveTextContent(
       'Destination unavailable'
     );
   });
@@ -1026,7 +1066,7 @@ describe('NotificationRulesPage', () => {
         }),
       })
     );
-    expect(screen.getByText('All changes saved')).toBeVisible();
+    expect(await screen.findByText('All changes saved')).toBeVisible();
     await user.click(screen.getByRole('button', { name: 'Use Global rules' }));
     expect(
       screen.getByRole('checkbox', { name: 'Succeeded' })

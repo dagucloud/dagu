@@ -155,6 +155,7 @@ func recordOf(t *testing.T, inv apigen.Inventory) map[string]any {
 }
 
 func TestInventoryAPI_ImportAndRead(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	api := newInventoryTestAPI(t)
 
@@ -193,6 +194,7 @@ func TestInventoryAPI_ImportAndRead(t *testing.T) {
 }
 
 func TestInventoryAPI_Nodes(t *testing.T) {
+	t.Parallel()
 	api := newInventoryTestAPI(t)
 	mustImportInventories(t, api, context.Background(), testInventories, apigen.ImportInventoriesParams{})
 	tokyoID := listInventorySummaries(t, api)[1].Id
@@ -223,6 +225,7 @@ func TestInventoryAPI_Nodes(t *testing.T) {
 }
 
 func TestInventoryAPI_NodesRefusesBadFilters(t *testing.T) {
+	t.Parallel()
 	api := newInventoryTestAPI(t)
 	mustImportInventories(t, api, context.Background(), testInventories, apigen.ImportInventoriesParams{})
 
@@ -238,6 +241,7 @@ func TestInventoryAPI_NodesRefusesBadFilters(t *testing.T) {
 }
 
 func TestInventoryAPI_Node(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	api := newInventoryTestAPI(t)
 	mustImportInventories(t, api, ctx, testInventories, apigen.ImportInventoriesParams{})
@@ -276,6 +280,7 @@ func TestInventoryAPI_Node(t *testing.T) {
 }
 
 func TestInventoryAPI_NodeLabels(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	api := newInventoryTestAPI(t)
 	mustImportInventories(t, api, ctx, testInventories, apigen.ImportInventoriesParams{})
@@ -289,6 +294,7 @@ func TestInventoryAPI_NodeLabels(t *testing.T) {
 }
 
 func TestInventoryAPI_ImportReplace(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	api := newInventoryTestAPI(t)
 	mustImportInventories(t, api, ctx, testInventories, apigen.ImportInventoriesParams{})
@@ -313,6 +319,7 @@ func TestInventoryAPI_ImportReplace(t *testing.T) {
 // A refused import lists every broken rule and stores nothing, so the literal
 // password it holds reaches no response.
 func TestInventoryAPI_ImportRefusesBrokenRules(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	api := newInventoryTestAPI(t)
 
@@ -355,6 +362,7 @@ func TestInventoryAPI_ImportRefusesBrokenRules(t *testing.T) {
 // Reads take any role. An import takes the role that edits base config, and
 // is audited when it stores something.
 func TestInventoryAPI_ImportPermissionsAndAudit(t *testing.T) {
+	t.Parallel()
 	auditStore := &recordingAuditStore{}
 	api := newInventoryTestAPI(t,
 		apiv1.WithAuthService(stubAuthService{}),
@@ -389,6 +397,7 @@ func TestInventoryAPI_ImportPermissionsAndAudit(t *testing.T) {
 // Strict validation stays off, so no OpenAPI validator stands in front of the
 // handler.
 func TestInventoryAPI_ImportOverHTTP(t *testing.T) {
+	t.Parallel()
 	cfg := &config.Config{Server: config.Server{
 		APIBasePath: "/api/v1",
 		Auth:        config.Auth{Mode: config.AuthModeNone},
@@ -433,6 +442,7 @@ func (failingImportStore) Import(context.Context, []inventory.Inventory, invento
 }
 
 func TestInventoryAPI_ImportStoppedPartwayIsAudited(t *testing.T) {
+	t.Parallel()
 	auditStore := &recordingAuditStore{}
 	api := apiv1.New(nil, nil, nil, nil, runtime.Manager{}, &config.Config{}, nil, nil, prometheus.NewRegistry(), nil,
 		apiv1.WithInventoryStore(failingImportStore{newInventoryTestStore(t)}),
@@ -447,6 +457,7 @@ func TestInventoryAPI_ImportStoppedPartwayIsAudited(t *testing.T) {
 }
 
 func TestInventoryAPI_StoreUnavailable(t *testing.T) {
+	t.Parallel()
 	api := apiv1.New(nil, nil, nil, nil, runtime.Manager{}, &config.Config{}, nil, nil, prometheus.NewRegistry(), nil)
 	_, err := api.ListInventories(context.Background(), apigen.ListInventoriesRequestObject{})
 	require.Error(t, err)

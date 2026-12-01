@@ -153,13 +153,14 @@ func TestOutputLimit(t *testing.T) {
 func TestOutputLimitCapsBody(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
-	big := strings.Repeat("x", 2<<20+10)
+	big := strings.Repeat("x", 2*smallOutputLimit+10)
 	f.task = func(id string) (obj, bool) {
 		return taskJSON(id, "COMPLETED", obj{"artifacts": []obj{{"artifactId": "a", "parts": []obj{textPart(big)}}}}), true
 	}
 	with := obj{"task_id": "t", "headers": authHeaders()}
+	ctx := outputLimitContext()
 
-	out, err := run(context.Background(), t, f, opGetTask, with, func(s *ir.Step) { s.Output = "TASK" })
+	out, err := run(ctx, t, f, opGetTask, with, func(s *ir.Step) { s.Output = "TASK" })
 
 	require.Error(t, err)
 	body := decodeOut(t, out)["error"].(obj)
@@ -167,7 +168,7 @@ func TestOutputLimitCapsBody(t *testing.T) {
 	assert.Contains(t, body["message"], "response is over")
 	assert.Contains(t, body["message"], "history_length")
 
-	out, err = run(context.Background(), t, f, opGetTask, with)
+	out, err = run(ctx, t, f, opGetTask, with)
 	require.NoError(t, err)
 	assert.Contains(t, out, big)
 }
@@ -194,12 +195,12 @@ func TestLargeIntegersSurvive(t *testing.T) {
 func TestSendOutputLimitKeepsMessageID(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
-	big := strings.Repeat("x", 1<<20+10)
+	big := strings.Repeat("x", smallOutputLimit+10)
 	f.send = func(obj) any {
 		return obj{"task": taskJSON("task-9", "WORKING", obj{"artifacts": []obj{{"artifactId": "a", "parts": []obj{textPart(big)}}}})}
 	}
 
-	out, err := run(context.Background(), t, f, opSend, sendWith(nil), func(s *ir.Step) { s.Output = "SEND" })
+	out, err := run(outputLimitContext(), t, f, opSend, sendWith(nil), func(s *ir.Step) { s.Output = "SEND" })
 
 	require.Error(t, err)
 	body := errBody(t, out)
@@ -213,12 +214,12 @@ func TestSendOutputLimitKeepsMessageID(t *testing.T) {
 func TestSendOutputLimitMasksTaskID(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
-	big := strings.Repeat("x", 1<<20+10)
+	big := strings.Repeat("x", smallOutputLimit+10)
 	f.send = func(obj) any {
 		return obj{"task": taskJSON(token, "WORKING", obj{"artifacts": []obj{{"artifactId": "a", "parts": []obj{textPart(big)}}}})}
 	}
 
-	_, err := run(context.Background(), t, f, opSend, sendWith(nil), func(s *ir.Step) { s.Output = "SEND" })
+	_, err := run(outputLimitContext(), t, f, opSend, sendWith(nil), func(s *ir.Step) { s.Output = "SEND" })
 
 	require.Error(t, err)
 	assert.NotContains(t, err.Error(), token)
@@ -228,12 +229,12 @@ func TestSendOutputLimitMasksTaskID(t *testing.T) {
 func TestSendOutputLimitDirectMessage(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
-	big := strings.Repeat("x", 1<<20+10)
+	big := strings.Repeat("x", smallOutputLimit+10)
 	f.send = func(obj) any {
 		return obj{"message": obj{"messageId": "m1", "role": "ROLE_AGENT", "parts": []obj{textPart(big)}}}
 	}
 
-	out, err := run(context.Background(), t, f, opSend, sendWith(nil), func(s *ir.Step) { s.Output = "SEND" })
+	out, err := run(outputLimitContext(), t, f, opSend, sendWith(nil), func(s *ir.Step) { s.Output = "SEND" })
 
 	require.Error(t, err)
 	body := errBody(t, out)

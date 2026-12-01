@@ -871,6 +871,9 @@ func remoteSubRunResolver(ctx *Context, cli coordinator.Client, dagName, dagRunI
 func dispatchToCoordinatorAndWait(ctx *Context, d *ir.DAG, dagRunID string, opts runOptions, coordinatorCli coordinator.Client) error {
 	signalCtx, stop := signal.NotifyContext(ctx.Context, syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
+	// The first interrupt releases the handler, so a second one exits at once
+	// for the rest of the command.
+	context.AfterFunc(signalCtx, stop)
 	signalAwareCtx := ctx.WithContext(signalCtx)
 
 	showProgress := shouldEnableProgress(ctx)
@@ -958,15 +961,8 @@ func dispatchToCoordinatorAndWait(ctx *Context, d *ir.DAG, dagRunID string, opts
 
 	err := ctx.checkProjectDispatch()
 	if err == nil {
-		// The coordinator can take a task after the caller gives up on the
-		// call, so an interrupt does not cut the call short: once it returns,
-		// a run the coordinator took exists there, and the cancellation below
-		// reaches it. A second interrupt exits at once.
-		go func() {
-			<-signalCtx.Done()
-			stop()
-		}()
-		err = coordinatorCli.Dispatch(context.WithoutCancel(signalAwareCtx), dispatch.DispatchRequest{Task: task})
+		err = dispatchThroughInterrupt(signalCtx, coordinatorCli, dispatch.DispatchRequest{Task: task},
+			coordinator.DefaultConfig().RequestTimeout, func() { noticeInterrupted(ctx, progress) })
 	}
 	if err != nil {
 		if opts.seed != nil {
@@ -976,7 +972,7 @@ func dispatchToCoordinatorAndWait(ctx *Context, d *ir.DAG, dagRunID string, opts
 	}
 
 	logger.Info(ctx, "DAG dispatched to coordinator; awaiting completion")
-	err = waitForDAGCompletionWithProgress(signalAwareCtx, d, dagRunID, coordinatorCli, progress)
+	err = waitForDAGCompletionWithProgress(signalAwareCtx, d, dagRunID, coordinatorCli, progress, time.After)
 
 	// If context was cancelled (e.g., Ctrl+C), request cancellation on coordinator
 	if signalCtx.Err() != nil {
@@ -984,6 +980,64 @@ func dispatchToCoordinatorAndWait(ctx *Context, d *ir.DAG, dagRunID string, opts
 	}
 
 	return err
+}
+
+// dispatchThroughInterrupt sends req to the coordinator. The coordinator can
+// take a task after its caller gives up on the call, so an interrupt
+// (signalCtx done) does not cut the call short: it stops further retries and
+// fallbacks, gives the attempt in flight timeout to end, and calls notice. The
+// call returns only after notice does. Once the call returns, a run the
+// coordinator took exists there, so a cancellation reaches it. An interrupt
+// before the call sends nothing.
+func dispatchThroughInterrupt(
+	signalCtx context.Context,
+	cli coordinator.Client,
+	req dispatch.DispatchRequest,
+	timeout time.Duration,
+	notice func(),
+) error {
+	if err := signalCtx.Err(); err != nil {
+		return fmt.Errorf("interrupted before the task was sent: %w", err)
+	}
+	attemptsStop := make(chan struct{})
+	callCtx, cancelCall := context.WithCancel(coordinator.WithAttemptStop(context.WithoutCancel(signalCtx), attemptsStop))
+	defer cancelCall()
+	returned := make(chan struct{})
+	watched := make(chan struct{})
+	go func() {
+		defer close(watched)
+		select {
+		case <-returned:
+			return
+		case <-signalCtx.Done():
+		}
+		// The cutoff comes first, since the notice writes to the terminal and
+		// can block.
+		close(attemptsStop)
+		deadline := time.AfterFunc(timeout, cancelCall)
+		defer deadline.Stop()
+		notice()
+		<-returned
+	}()
+	err := cli.Dispatch(callCtx, req)
+	close(returned)
+	// The notice comes before the caller reports how the call ended.
+	<-watched
+	return err
+}
+
+// interruptedNotice tells the user what an interrupted dispatch waits for.
+const interruptedNotice = "Interrupted: waiting for the coordinator to admit the run so it can be cancelled (Ctrl+C again to exit now)"
+
+// noticeInterrupted shows interruptedNotice. On a terminal the progress
+// display owns stderr and the logger is quiet, so the notice goes through the
+// display there.
+func noticeInterrupted(ctx context.Context, progress *RemoteProgressDisplay) {
+	if progress != nil {
+		progress.notice(interruptedNotice)
+		return
+	}
+	logger.Info(ctx, interruptedNotice)
 }
 
 // handleDistributedCancellation handles the cancellation of a distributed DAG run when a signal is received.
@@ -1023,11 +1077,52 @@ func handleDistributedCancellation(ctx context.Context, dag *ir.DAG, dagRunID st
 	}
 }
 
+// Status polls of a dispatched run start at statusPollMinInterval and slow
+// down to statusPollMaxInterval while the run shows no change.
+const (
+	statusPollMinInterval = time.Second
+	statusPollMaxInterval = 5 * time.Second
+)
+
+// statusPollBackoff spaces status polls. The interval doubles after each
+// poll that shows no change, up to statusPollMaxInterval, and returns to
+// statusPollMinInterval after a change.
+type statusPollBackoff struct {
+	interval time.Duration
+}
+
+func (b *statusPollBackoff) next(changed bool) time.Duration {
+	if changed || b.interval == 0 {
+		b.interval = statusPollMinInterval
+	} else {
+		b.interval = min(2*b.interval, statusPollMaxInterval)
+	}
+	return b.interval
+}
+
+// sameRunProgress reports whether two polled statuses show the same run
+// status, worker, and step states, which is all the progress display shows.
+func sameRunProgress(a, b *ir.DAGRunStatus) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	if a.Status != b.Status || a.WorkerID != b.WorkerID || len(a.Nodes) != len(b.Nodes) {
+		return false
+	}
+	for i := range a.Nodes {
+		if a.Nodes[i].Status != b.Nodes[i].Status {
+			return false
+		}
+	}
+	return true
+}
+
 // waitForDAGCompletionWithProgress polls the coordinator until the DAG run completes.
-// Progress display is managed by the caller.
-func waitForDAGCompletionWithProgress(ctx *Context, d *ir.DAG, dagRunID string, coordinatorCli coordinator.Client, progress *RemoteProgressDisplay) error {
-	ticker := time.NewTicker(1 * time.Second)
-	defer ticker.Stop()
+// Progress display is managed by the caller. after paces the polls.
+func waitForDAGCompletionWithProgress(ctx *Context, d *ir.DAG, dagRunID string, coordinatorCli coordinator.Client, progress *RemoteProgressDisplay, after func(time.Duration) <-chan time.Time) error {
+	var backoff statusPollBackoff
+	var last *ir.DAGRunStatus
+	wait := after(backoff.next(true))
 
 	logTicker := time.NewTicker(15 * time.Second)
 	defer logTicker.Stop()
@@ -1046,7 +1141,7 @@ func waitForDAGCompletionWithProgress(ctx *Context, d *ir.DAG, dagRunID string, 
 				logger.Info(ctx, "Waiting for DAG completion...", tag.RunID(dagRunID))
 			}
 
-		case <-ticker.C:
+		case <-wait:
 			resp, err := coordinatorCli.GetDAGRunStatus(ctx, d.Name, dagRunID, nil)
 			if err != nil {
 				consecutiveErrors++
@@ -1056,11 +1151,21 @@ func waitForDAGCompletionWithProgress(ctx *Context, d *ir.DAG, dagRunID string, 
 				if consecutiveErrors >= maxConsecutiveErrors {
 					return fmt.Errorf("lost connection to coordinator after %d attempts: %w", consecutiveErrors, err)
 				}
+				// Errors keep the minimum interval so the limit above still
+				// spans about ten seconds.
+				wait = after(backoff.next(true))
 				continue
 			}
 			consecutiveErrors = 0 // Reset on success
 
-			if resp == nil || resp.Status == nil {
+			var current *ir.DAGRunStatus
+			if resp != nil {
+				current = resp.Status
+			}
+			changed := !sameRunProgress(last, current)
+			last = current
+			if current == nil {
+				wait = after(backoff.next(changed))
 				continue
 			}
 
@@ -1070,7 +1175,7 @@ func waitForDAGCompletionWithProgress(ctx *Context, d *ir.DAG, dagRunID string, 
 			}
 
 			dagStatus := resp.Status
-			if !dagStatus.Status.IsActive() {
+			if dagStatus.Status.IsTerminal() {
 				if dagStatus.Status.IsSuccess() {
 					logger.Info(ctx, "DAG completed successfully", tag.RunID(dagRunID))
 					return nil
@@ -1080,6 +1185,7 @@ func waitForDAGCompletionWithProgress(ctx *Context, d *ir.DAG, dagRunID string, 
 				}
 				return fmt.Errorf("DAG run failed with status: %s", dagStatus.Status)
 			}
+			wait = after(backoff.next(changed))
 		}
 	}
 }

@@ -2,9 +2,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { backfillMessages } from '@/features/backfills/messages';
+import { addWorkerMessages } from '@/features/workers/add-worker/messages';
 import { workspaceMessages } from '@/features/workflow-workspace/messages';
+import { connectionMessages } from '@/pages/connections/messages';
 import { inventoryMessages } from '@/pages/nodes/inventories/messages';
 import { nodeTestMessages, workerNodeMessages } from '@/pages/nodes/messages';
+import { workerAdminMessages } from '@/features/workers/messages';
 
 export const baseEnglish = {
   'Plan & features': 'Plan & features',
@@ -1200,6 +1203,19 @@ export const baseEnglish = {
     '{count} worker runs an older Dagu version than the server.',
   '{count} workers run an older Dagu version than the server.':
     '{count} workers run an older Dagu version than the server.',
+  Certificate: 'Certificate',
+  'Connection not reported': 'Connection not reported',
+  Plaintext: 'Plaintext',
+  '{setting} in its config': '{setting} in its config',
+  'no TLS source': 'no TLS source',
+  'TLS failed on the network path': 'TLS failed on the network path',
+  'older version': 'older version',
+  'Remove {setting} to use TLS': 'Remove {setting} to use TLS',
+  'Set {setting} to use TLS': 'Set {setting} to use TLS',
+  'Let its network path pass TLS': 'Let its network path pass TLS',
+  'Upgrade it to use TLS': 'Upgrade it to use TLS',
+  'Plaintext calls in the last 10 minutes':
+    'Plaintext calls in the last 10 minutes',
   '{count} on an older version': '{count} on an older version',
   'No workspaces available': 'No workspaces available',
   'Node.js': 'Node.js',
@@ -2303,6 +2319,8 @@ export const baseEnglish = {
   'Page {page} of {total}': 'Page {page} of {total}',
   'of {total}': 'of {total}',
   'Partially succeeded': 'Partially succeeded',
+  'Connection needs attention': 'Connection needs attention',
+  'Connection restored': 'Connection restored',
   'Processing {count} request using the existing DAG-run API.':
     'Processing {count} request using the existing DAG-run API.',
   'Processing {count} requests using the existing DAG-run API.':
@@ -2562,6 +2580,10 @@ export const baseEnglish = {
   saved: 'saved',
   'HMAC secret configured': 'HMAC secret configured',
   'HMAC secret': 'HMAC secret',
+  'A new URL drops the saved headers and HMAC secret. Enter them again to keep them.':
+    'A new URL drops the saved headers and HMAC secret. Enter them again to keep them.',
+  'A new host or port drops the saved password. Enter it again to keep it.':
+    'A new host or port drops the saved password. Enter it again to keep it.',
   'Webhook URL configured ({preview})': 'Webhook URL configured ({preview})',
   'Slack webhook URL': 'Slack webhook URL',
   'Bot token configured ({preview})': 'Bot token configured ({preview})',
@@ -3076,6 +3098,10 @@ export const baseEnglish = {
   'Open Workflows': 'Open Workflows',
   'Scheduling guide': 'Scheduling guide',
   'Add a notification channel': 'Add a notification channel',
+  'Connect an account': 'Connect an account',
+  'Sign in to an OAuth account once, and let workflows call its APIs and MCP tools by name.':
+    'Sign in to an OAuth account once, and let workflows call its APIs and MCP tools by name.',
+  'Open Connections': 'Open Connections',
   'Connect an AI app': 'Connect an AI app',
   'Let Claude, ChatGPT, or a coding agent run and edit workflows here over MCP.':
     'Let Claude, ChatGPT, or a coding agent run and edit workflows here over MCP.',
@@ -3355,9 +3381,12 @@ export type BaseStaticMessage = keyof typeof baseEnglish;
 export const english = {
   ...workspaceMessages.en,
   ...backfillMessages.en,
+  ...addWorkerMessages.en,
   ...nodeTestMessages.en,
   ...workerNodeMessages.en,
+  ...workerAdminMessages.en,
   ...inventoryMessages.en,
+  ...connectionMessages.en,
   ...baseEnglish,
 } as const;
 

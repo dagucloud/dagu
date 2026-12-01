@@ -112,7 +112,7 @@ func (r *run) elementOf(display computeruse.Action) (*recordedElement, *bool) {
 		}
 		return nil, nil
 	}
-	switch display.Kind {
+	switch display.Kind { //nolint:exhaustive // Only keyboard actions land on the focused element.
 	case computeruse.KindType, computeruse.KindKey, computeruse.KindHoldKey:
 		if e, err := r.focusedElement(); err == nil {
 			return r.recordElement(e, nil, r.driver.FocusedWindow().App), nil
@@ -171,7 +171,7 @@ func (r *run) runAction(ctx context.Context, action computeruse.Action, toFull p
 		result.Error = why
 		return result
 	}
-	switch action.Kind {
+	switch action.Kind { //nolint:exhaustive // A choice acts through its element, never here, so it is unsupported like an unknown kind.
 	case computeruse.KindClick:
 		err = r.click(ctx, action, at)
 	case computeruse.KindMove:
@@ -301,7 +301,12 @@ func (r *run) offLimitsWindow(action computeruse.Action, at *image.Point, toFull
 		for _, p := range action.Path {
 			windows = append(windows, r.driver.WindowAt(toFull(p)))
 		}
+	case computeruse.KindWait, computeruse.KindScreenshot, computeruse.KindZoom, computeruse.KindCursorPosition, computeruse.KindChoose:
+		// None of these reaches a window through the pointer or keyboard; a
+		// choice acts through its element.
+		return desktop.WindowID{}, false, nil
 	default:
+		// An unknown kind fails as unsupported when it runs.
 		return desktop.WindowID{}, false, nil
 	}
 	// A pointer action that holds modifiers sends key-downs to the focused
@@ -348,7 +353,7 @@ func (r *run) substitute(text string) string {
 // actions that only read the screen and need no replay. Typed text equal
 // to a variable's value is kept as its placeholder.
 func (r *run) toDisplay(action computeruse.Action, seen screen) (computeruse.Action, bool) {
-	switch action.Kind {
+	switch action.Kind { //nolint:exhaustive // Every other kind acts on the screen and is replayed.
 	case computeruse.KindScreenshot, computeruse.KindZoom, computeruse.KindCursorPosition:
 		return computeruse.Action{}, false
 	}
@@ -392,7 +397,7 @@ func identity(p computeruse.Point) image.Point {
 func describeAction(action computeruse.Action) string {
 	var b strings.Builder
 	b.WriteString(string(action.Kind))
-	switch action.Kind {
+	switch action.Kind { //nolint:exhaustive // Other kinds are described by their position and modifiers alone.
 	case computeruse.KindClick:
 		if action.Button != "" && action.Button != computeruse.ButtonLeft {
 			b.WriteString(" " + action.Button)

@@ -38,20 +38,43 @@ type ConnectionChecker interface {
 // against the store open returns. Its runs take tokens from one broker
 // over that store and locks, which keeps the tokens it hands out, so a
 // run and its in-process sub-DAGs share them. It calls open once, on
-// first use.
-func NewStoreConnectionChecker(open func() (connection.Store, error), locks connection.Locks) ConnectionChecker {
-	return &storeConnectionChecker{open: open, locks: locks}
+// first use. onStatusChange, when set, receives the status changes that
+// the broker's writes make.
+func NewStoreConnectionChecker(
+	open func() (connection.Store, error),
+	locks connection.Locks,
+	onStatusChange func(context.Context, broker.StatusChange),
+) ConnectionChecker {
+	return &storeConnectionChecker{open: open, locks: locks, onStatusChange: onStatusChange}
+}
+
+// NewDisabledConnectionChecker returns a checker that refuses every
+// connection a run declares, with connection.ErrDisabled.
+func NewDisabledConnectionChecker() ConnectionChecker {
+	return disabledConnectionChecker{}
+}
+
+type disabledConnectionChecker struct{}
+
+func (disabledConnectionChecker) CheckConnection(_ context.Context, _ string, ref ir.ConnectionRef) error {
+	return fmt.Errorf("connection %q: %w", ref.Name, connection.ErrDisabled)
+}
+
+// Connections returns nil: a run whose check fails starts no step.
+func (disabledConnectionChecker) Connections(string) runtime.Connections {
+	return nil
 }
 
 // storeConnectionChecker opens its store on first use, so a run whose DAG
 // declares no connection reads no connection file.
 type storeConnectionChecker struct {
-	open   func() (connection.Store, error)
-	locks  connection.Locks
-	once   sync.Once
-	store  connection.Store
-	tokens *broker.Broker
-	err    error
+	open           func() (connection.Store, error)
+	locks          connection.Locks
+	onStatusChange func(context.Context, broker.StatusChange)
+	once           sync.Once
+	store          connection.Store
+	tokens         *broker.Broker
+	err            error
 }
 
 func (c *storeConnectionChecker) load() error {
@@ -59,7 +82,12 @@ func (c *storeConnectionChecker) load() error {
 		if c.store, c.err = c.open(); c.err != nil || c.locks == nil {
 			return
 		}
-		c.tokens, c.err = broker.New(broker.Config{Store: c.store, Locks: c.locks, CacheTokens: true})
+		c.tokens, c.err = broker.New(broker.Config{
+			Store:          c.store,
+			Locks:          c.locks,
+			CacheTokens:    true,
+			OnStatusChange: c.onStatusChange,
+		})
 	})
 	return c.err
 }
@@ -68,7 +96,7 @@ func (c *storeConnectionChecker) CheckConnection(ctx context.Context, workspace 
 	if err := c.load(); err != nil {
 		return fmt.Errorf("connection %q: %w", ref.Name, err)
 	}
-	return connection.Admit(ctx, c.store, workspace, ref.Name, ref.Servers)
+	return connection.Admit(ctx, c.store, workspace, ref.Name, ref.Servers, ref.Origins)
 }
 
 func (c *storeConnectionChecker) Connections(workspace string) runtime.Connections {
@@ -76,6 +104,7 @@ func (c *storeConnectionChecker) Connections(workspace string) runtime.Connectio
 		checker:   c,
 		workspace: secret.NormalizeWorkspace(workspace),
 		conns:     make(map[string]*connection.Connection),
+		accounts:  make(map[string]string),
 	}
 }
 
@@ -86,8 +115,9 @@ type storeConnections struct {
 	checker   *storeConnectionChecker
 	workspace string
 
-	mu    sync.Mutex
-	conns map[string]*connection.Connection
+	mu       sync.Mutex
+	conns    map[string]*connection.Connection
+	accounts map[string]string
 }
 
 var _ runtime.Connections = (*storeConnections)(nil)
@@ -123,6 +153,32 @@ func (s *storeConnections) Rejected(ctx context.Context, conn *connection.Connec
 		return "", 0, err
 	}
 	return tokens.Rejected(ctx, conn, resource, token, minTTL)
+}
+
+// Account reads the account from conn's token state. It keeps an account
+// it read, so a step that repeats reads it once per run.
+func (s *storeConnections) Account(ctx context.Context, conn *connection.Connection) (string, error) {
+	s.mu.Lock()
+	account, ok := s.accounts[conn.Name]
+	s.mu.Unlock()
+	if ok {
+		return account, nil
+	}
+	if err := s.checker.load(); err != nil {
+		return "", err
+	}
+	state, err := s.checker.store.TokenState(ctx, conn)
+	if err != nil {
+		return "", fmt.Errorf("connection %q: %w", conn.Name, err)
+	}
+	// A connection without an account yet may be connected later in the
+	// run, so only a known account is kept.
+	if state.Account != "" {
+		s.mu.Lock()
+		s.accounts[conn.Name] = state.Account
+		s.mu.Unlock()
+	}
+	return state.Account, nil
 }
 
 func (s *storeConnections) tokens() (*broker.Broker, error) {

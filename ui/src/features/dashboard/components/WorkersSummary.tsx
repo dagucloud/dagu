@@ -5,6 +5,13 @@ import RelativeTime from '@/components/ui/relative-time';
 import { cn } from '../../../lib/utils';
 import WorkerHealth from '../../workers/components/WorkerHealth';
 import { countWorkersBehind } from '../../workers/components/WorkerVersion';
+import { WorkerConnection } from '../../workers/components/WorkerConnection';
+import {
+  WorkerActionsNote,
+  WorkerRemovalProgress,
+  WorkerRemoveAction,
+} from '../../workers/components/WorkerRemoval';
+import { AddWorker } from '../../workers/add-worker/AddWorker';
 import { useRemoteNode } from '../../../contexts/RemoteNodeContext';
 import { buildRunningTaskURL } from '../../dag-runs/lib/dagRunUrls';
 import { useOpenPage } from '../../dag-runs/lib/useOpenPage';
@@ -76,10 +83,11 @@ function WorkersSummary({ workers, isLoading, errors }: WorkersSummaryProps) {
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      {/* Header with metrics */}
-      <div className="flex flex-shrink-0 items-center gap-2 border-b px-3 py-2">
+      {/* Header with metrics. They keep a 16rem basis, so a narrow row puts
+          the action below them. */}
+      <div className="flex flex-shrink-0 flex-wrap items-center gap-2 border-b px-3 py-2">
         <Activity className="h-4 w-4 shrink-0 text-muted-foreground" />
-        <div className="flex flex-wrap items-center gap-x-5 gap-y-1 text-xs text-muted-foreground">
+        <div className="flex min-w-0 flex-1 basis-64 flex-wrap items-center gap-x-5 gap-y-1 text-xs text-muted-foreground">
           <div className="flex items-baseline gap-1">
             <span className="text-sm font-light tabular-nums text-foreground">
               {metrics.totalWorkers}
@@ -117,6 +125,9 @@ function WorkersSummary({ workers, isLoading, errors }: WorkersSummaryProps) {
             </span>
           )}
         </div>
+        <div className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-2">
+          <AddWorker workers={workers} refreshFailed={!!errors?.length} />
+        </div>
       </div>
 
       {/* Worker list */}
@@ -136,7 +147,10 @@ function WorkersSummary({ workers, isLoading, errors }: WorkersSummaryProps) {
             <I18nText text={'No workers connected'} />
           </div>
         ) : (
-          <div className="divide-y">
+          // The list is a container: the Connection column shows only where
+          // the list is wide enough, and a narrower list shows the connection
+          // under the worker ID.
+          <div className="@container divide-y">
             {workers.map((worker) => {
               const isExpanded = expandedWorkers.has(worker.id);
               const hasRunningTasks =
@@ -169,8 +183,17 @@ function WorkersSummary({ workers, isLoading, errors }: WorkersSummaryProps) {
 
                     {/* Labels take at most half of this column so the ID stays visible. */}
                     <div className="flex min-w-0 flex-1 flex-col gap-1 sm:flex-row sm:items-center sm:gap-2">
-                      <div className="min-w-0 font-mono text-sm truncate sm:flex-1">
-                        {worker.id}
+                      <div className="min-w-0 sm:flex-1">
+                        {/* A long ID wraps instead of being cut, also with
+                            Remove under it. */}
+                        <div className="font-mono text-sm break-all">
+                          {worker.id}
+                        </div>
+                        <div className="@5xl:hidden">
+                          <WorkerConnection worker={worker} />
+                        </div>
+                        <WorkerRemovalProgress worker={worker} />
+                        <WorkerRemoveAction worker={worker} layout="inline" />
                       </div>
 
                       <div className="flex min-w-0 flex-wrap gap-1 sm:max-w-[50%] sm:justify-end">
@@ -191,6 +214,10 @@ function WorkersSummary({ workers, isLoading, errors }: WorkersSummaryProps) {
                               </span>
                             ))}
                       </div>
+                    </div>
+
+                    <div className="hidden w-56 min-w-0 @5xl:block">
+                      <WorkerConnection worker={worker} />
                     </div>
 
                     <div className="w-20 flex items-center gap-1">
@@ -215,6 +242,8 @@ function WorkersSummary({ workers, isLoading, errors }: WorkersSummaryProps) {
                       fallback="Never"
                       compact
                     />
+
+                    <WorkerRemoveAction worker={worker} layout="column" />
                   </div>
 
                   {isExpanded && hasRunningTasks && (
@@ -227,6 +256,7 @@ function WorkersSummary({ workers, isLoading, errors }: WorkersSummaryProps) {
                 </div>
               );
             })}
+            <WorkerActionsNote workers={workers} />
           </div>
         )}
       </div>

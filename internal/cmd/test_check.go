@@ -73,7 +73,7 @@ func unfinishedRun(status *ir.DAGRunStatus) *caseFailure {
 		}
 	}
 	if !status.Status.IsTerminal() {
-		return &caseFailure{field: failureError, actual: fmt.Sprintf("the run ended %s, which is not a terminal status", status.Status)}
+		return &caseFailure{field: failureError, actual: fmt.Sprintf("The run ended %s, which is not a terminal status", status.Status)}
 	}
 	return nil
 }
@@ -493,7 +493,7 @@ func (c *testCase) checkStream(key, stream string, expect *dagtest.StreamExpect,
 	if path != "" {
 		var err error
 		if text, err = c.lastExecution(path); err != nil {
-			return []caseFailure{{field: failureError, actual: fmt.Sprintf("step %s %s: %v", key, stream, err)}}
+			return []caseFailure{{field: failureError, actual: fmt.Sprintf("Step %q: its %s could not be read: %v", key, stream, err)}}
 		}
 	}
 	ran := path != ""

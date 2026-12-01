@@ -179,3 +179,91 @@ func TestWorkerVersionDrift(t *testing.T) {
 		assert.Equal(t, tt.want, workerVersionDrift(tt.worker, tt.server), "worker %q, server %q", tt.worker, tt.server)
 	}
 }
+
+// GET /workers reports how each worker connects, and leaves the fields out
+// for a coordinator of an earlier release (Spec 108 §Workers List).
+func TestAPIGetWorkers_ReturnsConnection(t *testing.T) {
+	t.Parallel()
+
+	api := &API{
+		coordinatorCli: &stubCoordinatorClient{
+			workers: []*coordinatorv1.WorkerInfo{
+				{WorkerId: "certificate", Connection: coordinatorv1.WorkerConnection_WORKER_CONNECTION_CERTIFICATE},
+				{WorkerId: "tls", Connection: coordinatorv1.WorkerConnection_WORKER_CONNECTION_TLS},
+				{WorkerId: "insecure", Connection: coordinatorv1.WorkerConnection_WORKER_CONNECTION_PLAINTEXT, PlaintextReason: "peer.insecure"},
+				{WorkerId: "older", Connection: coordinatorv1.WorkerConnection_WORKER_CONNECTION_PLAINTEXT, PlaintextReason: "older version"},
+				{WorkerId: "unknown-reason", Connection: coordinatorv1.WorkerConnection_WORKER_CONNECTION_PLAINTEXT, PlaintextReason: "something else"},
+				{WorkerId: "earlier-coordinator"},
+			},
+		},
+	}
+
+	resp, err := api.GetWorkers(context.Background(), openapiv1.GetWorkersRequestObject{})
+	require.NoError(t, err)
+	okResp, ok := resp.(openapiv1.GetWorkers200JSONResponse)
+	require.True(t, ok)
+
+	got := map[string]string{}
+	for _, worker := range okResp.Workers {
+		var connection, reason string
+		if worker.Connection != nil {
+			connection = string(*worker.Connection)
+		}
+		if worker.PlaintextReason != nil {
+			reason = string(*worker.PlaintextReason)
+		}
+		got[worker.Id] = connection + "|" + reason
+	}
+	assert.Equal(t, map[string]string{
+		"certificate":         "certificate|",
+		"tls":                 "tls|",
+		"insecure":            "plaintext|peer.insecure",
+		"older":               "plaintext|older version",
+		"unknown-reason":      "plaintext|",
+		"earlier-coordinator": "|",
+	}, got)
+}
+
+// GET /workers lists a certificate worker's certificate, invite, and
+// removal, and the environment a heartbeat reports. A worker on the peer
+// token, or one a coordinator of an earlier release lists, has none
+// (Spec 108 §Workers List).
+func TestAPIGetWorkers_ReturnsCertificate(t *testing.T) {
+	t.Parallel()
+
+	api := &API{
+		coordinatorCli: &stubCoordinatorClient{
+			workers: []*coordinatorv1.WorkerInfo{
+				{
+					WorkerId: "removing", CertificateId: "cert-1", InviteId: "invite-1", Removing: true,
+					Environment: coordinatorv1.HostEnvironment_HOST_ENVIRONMENT_KUBERNETES,
+				},
+				{WorkerId: "certificate", CertificateId: "cert-2", InviteId: "invite-1"},
+				{WorkerId: "earlier-coordinator"},
+			},
+		},
+	}
+
+	resp, err := api.GetWorkers(context.Background(), openapiv1.GetWorkersRequestObject{})
+	require.NoError(t, err)
+	okResp, ok := resp.(openapiv1.GetWorkers200JSONResponse)
+	require.True(t, ok)
+	require.Len(t, okResp.Workers, 3)
+
+	removing := okResp.Workers[0]
+	assert.Equal(t, new("cert-1"), removing.CertificateId)
+	assert.Equal(t, new("invite-1"), removing.InviteId)
+	assert.Equal(t, new(true), removing.Removing)
+	assert.Equal(t, new(openapiv1.HostEnvironmentKubernetes), removing.Environment)
+
+	certificate := okResp.Workers[1]
+	assert.Equal(t, new("cert-2"), certificate.CertificateId)
+	assert.Nil(t, certificate.Removing)
+	assert.Nil(t, certificate.Environment)
+
+	earlier := okResp.Workers[2]
+	assert.Nil(t, earlier.CertificateId)
+	assert.Nil(t, earlier.InviteId)
+	assert.Nil(t, earlier.Removing)
+	assert.Nil(t, earlier.Environment)
+}

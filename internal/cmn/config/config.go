@@ -47,12 +47,18 @@ type Config struct {
 	Cloud           CloudConfig
 	Notices         []string
 	Warnings        []string
+	// Sources holds, by config key such as "coordinator.host", where Load
+	// found the value of each peer.* key and of coordinator.host.
+	Sources map[string]ValueSource
 	// WorkspaceAccessKeys lists the workspace access keys the configuration
 	// sets. v3.0 reads them as their project equivalents until v3.1.
 	WorkspaceAccessKeys []string
 	// ProjectsEnabled turns projects on. It comes from the undocumented
 	// experimental_projects key and is off by default.
 	ProjectsEnabled bool
+	// ConnectionsEnabled turns connections on. It comes from the
+	// undocumented experimental_connections key and is off by default.
+	ConnectionsEnabled bool
 }
 
 // OpenCodeConfig configures the process-local managed OpenCode service.
@@ -360,9 +366,26 @@ type Core struct {
 	SkipExamples           bool   // Skip auto-creation of example DAGs and default base config
 	EnvPassthrough         []string
 	EnvPassthroughPrefixes []string
-	Peer                   Peer
-	BaseEnv                BaseEnv
+	// LoginShellPath is when the commands that launch runs take the PATH of
+	// the user's login shell, one of LoginShellPathModes.
+	LoginShellPath string
+	Peer           Peer
+	BaseEnv        BaseEnv
 }
+
+// Values of login_shell_path.
+const (
+	// LoginShellPathAuto takes the login shell PATH when a service manager
+	// started the process.
+	LoginShellPathAuto = "auto"
+	// LoginShellPathAlways always takes the login shell PATH.
+	LoginShellPathAlways = "always"
+	// LoginShellPathNever keeps the PATH of the process.
+	LoginShellPathNever = "never"
+)
+
+// LoginShellPathModes are the values login_shell_path takes.
+var LoginShellPathModes = []string{LoginShellPathAuto, LoginShellPathAlways, LoginShellPathNever}
 
 // Server contains the API server configuration.
 type Server struct {
@@ -674,6 +697,9 @@ type PathsConfig struct {
 	ViewsDir              string
 	ConfigFileUsed        string
 	ConfigFilesUsed       []string
+	// DefaultConfigFile is the config.yaml in the config directory, which
+	// Load reads when no config file is given.
+	DefaultConfigFile string
 	// Explicit reports which paths the configuration sets rather than
 	// leaving to their defaults.
 	Explicit ExplicitPaths
@@ -826,6 +852,8 @@ type Coordinator struct {
 	// RequireToken rejects calls that do not carry the peer token. When
 	// false, such calls are accepted with a warning.
 	RequireToken bool
+	// RequireTLS refuses calls over h2c on a coordinator with a peer CA.
+	RequireTLS bool
 }
 
 // Worker represents the worker configuration.
@@ -838,7 +866,10 @@ type Worker struct {
 	// ShutdownTimeout bounds how long a stopping worker drains running DAG
 	// runs before it cancels them. Default: 60s; 0 waits without a bound.
 	ShutdownTimeout time.Duration
-	PostgresPool    PostgresPoolConfig
+	// Invite is worker.invite, which lets the worker enroll for a worker
+	// certificate. It is a secret.
+	Invite       string
+	PostgresPool PostgresPoolConfig
 }
 
 // Proc represents local proc-file heartbeat configuration.
@@ -864,7 +895,7 @@ type Scheduler struct {
 	Port                    int           // Health check port (default: 8090)
 	LockStaleThreshold      time.Duration // Default: 30s
 	LockRetryInterval       time.Duration // Default: 5s
-	ZombieDetectionInterval time.Duration // Default: 45s; 0 disables
+	ZombieDetectionInterval time.Duration // Default: 45s; 0 disables the scheduler's check, and the coordinator then uses 45s
 	RetryFailureWindow      time.Duration // Default: 24h; 0 disables DAG-level retry scanning. Current limitation: the window is evaluated from the original DAG-run timestamp/day bucket, not the latest failed attempt timestamp.
 	FailureThreshold        int           // Default: 3
 	// FailoverRecoveryWindow is how far back a scheduler that takes over from
@@ -893,7 +924,12 @@ type Peer struct {
 	KeyFile       string
 	ClientCaFile  string
 	SkipTLSVerify bool
-	Insecure      bool          // Use h2c instead of TLS
+	// Insecure selects h2c instead of TLS. It is true while peer.insecure is
+	// unset; InsecureUnset tells an unset key from one set to true.
+	Insecure bool
+	// InsecureUnset reports that peer.insecure is unset. Insecure is then
+	// true, but a client with a TLS source still uses built-in TLS.
+	InsecureUnset bool
 	MaxRetries    int           // Default: 10 (exponential backoff, capped at 30s)
 	RetryInterval time.Duration // Default: 1s
 	// Token is the shared token peers send to the coordinator. Empty means
@@ -902,6 +938,22 @@ type Peer struct {
 	// TokenFile is where the coordinator keeps the token it generates, under
 	// the data directory. Processes that share the data directory read it.
 	TokenFile string
+	// CACertFile is the peer CA certificate. On a coordinator it is the CA
+	// that signs peer certificates, with CAKeyFile. On other processes it is
+	// the CA that signs coordinator certificates.
+	CACertFile string
+	// CAKeyFile is the private key of CACertFile. Only a coordinator reads it.
+	CAKeyFile string
+	// GeneratedCAFile is where the coordinator keeps the CA it generates,
+	// under the data directory, when neither a CA nor own certificates are set.
+	GeneratedCAFile string
+	// PublishedCAFile is the certificate of the CA a coordinator uses, which
+	// it keeps under the data directory for the clients that share it.
+	PublishedCAFile string
+	// FallbackFile is where clients keep, under the data directory, the
+	// coordinator addresses on which built-in TLS failed, so later processes
+	// on the host use h2c there without another failed handshake.
+	FallbackFile string
 }
 
 // Validate performs basic validation on the configuration to ensure required fields are set
@@ -969,6 +1021,49 @@ func (c *Config) Validate() error {
 	}
 	if err := ValidatePeerToken(c.Core.Peer.Token); err != nil {
 		return fmt.Errorf("peer.token %w", err)
+	}
+	if err := c.validatePeerCA(); err != nil {
+		return err
+	}
+	return c.validateWorkerInvite()
+}
+
+// validatePeerCA rejects peer CA settings that contradict other peer
+// settings. Each check involves a CA key, so no setup without one fails.
+func (c *Config) validatePeerCA() error {
+	peer := c.Core.Peer
+	if (peer.CACertFile != "" || peer.CAKeyFile != "") &&
+		(peer.CertFile != "" || peer.KeyFile != "" || peer.ClientCaFile != "") {
+		return errors.New("use the built-in CA (peer.ca_cert_file, peer.ca_key_file) or your own certificates (peer.cert_file, peer.key_file, peer.client_ca_file), not both")
+	}
+	if peer.CACertFile != "" && peer.SkipTLSVerify {
+		return errors.New("peer.skip_tls_verify turns off the check that peer.ca_cert_file makes: remove one")
+	}
+	return nil
+}
+
+// validateWorkerInvite rejects peer settings that contradict worker.invite,
+// which needs built-in TLS.
+func (c *Config) validateWorkerInvite() error {
+	peer := c.Core.Peer
+	if c.Worker.Invite == "" {
+		return nil
+	}
+	if peer.Insecure && !peer.InsecureUnset {
+		return errors.New("worker.invite needs TLS: remove peer.insecure: true")
+	}
+	for _, setting := range []struct {
+		key string
+		set bool
+	}{
+		{"peer.cert_file", peer.CertFile != ""},
+		{"peer.key_file", peer.KeyFile != ""},
+		{"peer.client_ca_file", peer.ClientCaFile != ""},
+		{"peer.skip_tls_verify: true", peer.SkipTLSVerify},
+	} {
+		if setting.set {
+			return fmt.Errorf("worker.invite needs the built-in CA: remove %s or the invite", setting.key)
+		}
 	}
 	return nil
 }

@@ -130,6 +130,9 @@ func dialACPWebSocket(ctx context.Context, def *ir.HarnessDefinition, client *ht
 	socket, response, err := websocket.Dial(dialCtx, def.URL, &websocket.DialOptions{
 		HTTPClient: client, HTTPHeader: headers, Subprotocols: protocols,
 	})
+	if response != nil && response.Body != nil {
+		_ = response.Body.Close()
+	}
 	if err != nil {
 		if ctx.Err() != nil {
 			return nil, ctx.Err()

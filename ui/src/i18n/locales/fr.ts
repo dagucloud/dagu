@@ -2,9 +2,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { backfillMessages } from '@/features/backfills/messages';
+import { addWorkerMessages } from '@/features/workers/add-worker/messages';
 import { workspaceMessages } from '@/features/workflow-workspace/messages';
+import { connectionMessages } from '@/pages/connections/messages';
 import { inventoryMessages } from '@/pages/nodes/inventories/messages';
 import { nodeTestMessages, workerNodeMessages } from '@/pages/nodes/messages';
+import { workerAdminMessages } from '@/features/workers/messages';
 import type { BaseStaticMessage, StaticMessage } from './en';
 
 export const baseFrench = {
@@ -1246,6 +1249,19 @@ export const baseFrench = {
     '{count} worker exécute une version de Dagu plus ancienne que celle du serveur.',
   '{count} workers run an older Dagu version than the server.':
     '{count} workers exécutent une version de Dagu plus ancienne que celle du serveur.',
+  Certificate: 'Certificat',
+  'Connection not reported': 'Connexion non communiquée',
+  Plaintext: 'En clair',
+  '{setting} in its config': '{setting} dans sa configuration',
+  'no TLS source': 'aucune source TLS',
+  'TLS failed on the network path': 'échec de TLS sur le chemin réseau',
+  'older version': 'version antérieure',
+  'Remove {setting} to use TLS': 'Supprimez {setting} pour utiliser TLS',
+  'Set {setting} to use TLS': 'Définissez {setting} pour utiliser TLS',
+  'Let its network path pass TLS': 'Laissez passer TLS sur son chemin réseau',
+  'Upgrade it to use TLS': 'Mettez-le à jour pour utiliser TLS',
+  'Plaintext calls in the last 10 minutes':
+    'Appels en clair des 10 dernières minutes',
   '{count} on an older version': '{count} avec une version antérieure',
   'No workspaces available': 'Aucun espace de travail disponible',
   'Node.js': 'Node.js',
@@ -2365,6 +2381,8 @@ export const baseFrench = {
   'Page {page} of {total}': 'Page {page} sur {total}',
   'of {total}': 'sur {total}',
   'Partially succeeded': 'Partiellement réussi',
+  'Connection needs attention': 'Connexion à vérifier',
+  'Connection restored': 'Connexion rétablie',
   'Processing {count} request using the existing DAG-run API.':
     'Traitement de {count} demande via l’API existante des exécutions.',
   'Processing {count} requests using the existing DAG-run API.':
@@ -2633,6 +2651,10 @@ export const baseFrench = {
   saved: 'valeur enregistrée',
   'HMAC secret configured': 'Secret HMAC configuré',
   'HMAC secret': 'Secret HMAC',
+  'A new URL drops the saved headers and HMAC secret. Enter them again to keep them.':
+    'Une nouvelle URL supprime les en-têtes et le secret HMAC enregistrés. Saisissez-les à nouveau pour les conserver.',
+  'A new host or port drops the saved password. Enter it again to keep it.':
+    'Un nouvel hôte ou port supprime le mot de passe enregistré. Saisissez-le à nouveau pour le conserver.',
   'Webhook URL configured ({preview})': 'URL du webhook configurée ({preview})',
   'Slack webhook URL': 'URL du webhook Slack',
   'Bot token configured ({preview})': 'Jeton du bot configuré ({preview})',
@@ -3167,6 +3189,10 @@ export const baseFrench = {
   'Open Workflows': 'Ouvrir les workflows',
   'Scheduling guide': 'Guide de planification',
   'Add a notification channel': 'Ajouter un canal de notification',
+  'Connect an account': 'Connecter un compte',
+  'Sign in to an OAuth account once, and let workflows call its APIs and MCP tools by name.':
+    'Connectez-vous une fois à un compte OAuth pour que les workflows appellent ses API et ses outils MCP par son nom.',
+  'Open Connections': 'Ouvrir les connexions',
   'Connect an AI app': 'Connecter une application d’IA',
   'Let Claude, ChatGPT, or a coding agent run and edit workflows here over MCP.':
     'Laissez Claude, ChatGPT ou un agent de codage exécuter et modifier les workflows de ce serveur via MCP.',
@@ -3454,8 +3480,11 @@ export const baseFrench = {
 export const french = {
   ...workspaceMessages.fr,
   ...backfillMessages.fr,
+  ...addWorkerMessages.fr,
   ...nodeTestMessages.fr,
   ...workerNodeMessages.fr,
+  ...workerAdminMessages.fr,
   ...inventoryMessages.fr,
+  ...connectionMessages.fr,
   ...baseFrench,
 } as const satisfies Record<StaticMessage, string>;

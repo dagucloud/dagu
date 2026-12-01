@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { render, screen, waitFor } from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
+import userEvent from '@/test/userEvent';
 import { useState } from 'react';
 import { describe, expect, it } from 'vitest';
 import { Dialog, DialogContent, DialogTitle } from '../dialog';

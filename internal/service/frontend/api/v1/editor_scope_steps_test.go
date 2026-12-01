@@ -39,6 +39,7 @@ func scopeStepsByName(t *testing.T, dag *ir.DAG) map[string]api.ReferenceScopeSt
 }
 
 func TestScopeUpstreamTransitive(t *testing.T) {
+	t.Parallel()
 	dag := loadScopeDAG(t, `
 type: graph
 steps:
@@ -67,6 +68,7 @@ steps:
 
 // A cycle must give a finite answer: every step of the cycle lists the others.
 func TestScopeUpstreamCycle(t *testing.T) {
+	t.Parallel()
 	dag := &ir.DAG{Steps: []ir.Step{
 		{Name: "a", Depends: []string{"c"}},
 		{Name: "b", Depends: []string{"a"}},
@@ -82,6 +84,7 @@ func TestScopeUpstreamCycle(t *testing.T) {
 
 // An output reference orders its step after the producer without depends.
 func TestScopeUpstreamInferred(t *testing.T) {
+	t.Parallel()
 	dag := loadScopeDAG(t, `
 type: graph
 steps:
@@ -104,6 +107,7 @@ steps:
 // The builder writes the router into the depends of every target, so the
 // closure needs no router-specific rule.
 func TestScopeUpstreamRouter(t *testing.T) {
+	t.Parallel()
 	dag := loadScopeDAG(t, `
 type: graph
 steps:
@@ -138,6 +142,7 @@ steps:
 // A chain DAG has no depends in the YAML: the builder links each step to the
 // previous one, and an id does not change the resulting names.
 func TestScopeUpstreamChain(t *testing.T) {
+	t.Parallel()
 	dag := loadScopeDAG(t, `
 type: chain
 steps:
@@ -158,6 +163,7 @@ steps:
 // A nested array of a chain DAG is a group of steps that share the previous
 // entry; the next entry depends on the whole group.
 func TestScopeUpstreamChainGroup(t *testing.T) {
+	t.Parallel()
 	dag := loadScopeDAG(t, `
 type: chain
 steps:
@@ -180,6 +186,7 @@ steps:
 // Handler steps follow the top-level steps in a fixed event order and have no
 // upstream steps or referenceable outputs.
 func TestScopeHandlers(t *testing.T) {
+	t.Parallel()
 	dag := loadScopeDAG(t, `
 type: graph
 handler_on:
@@ -221,6 +228,7 @@ steps:
 // A handler step with an id still lists nothing: no field can resolve it, so
 // the empty list is final even when only a run would give its names.
 func TestScopeHandlerWithID(t *testing.T) {
+	t.Parallel()
 	dag := loadScopeDAG(t, `
 type: graph
 handler_on:
@@ -260,6 +268,7 @@ func outputRefs(outputs []api.ReferenceScopeOutput) []string {
 }
 
 func TestScopeOutputsStdoutFields(t *testing.T) {
+	t.Parallel()
 	dag := loadScopeDAG(t, `
 type: graph
 steps:
@@ -309,6 +318,7 @@ steps:
 
 // The output variable ${VAR} needs no id, so it is listed for every step.
 func TestScopeOutputsVariable(t *testing.T) {
+	t.Parallel()
 	dag := loadScopeDAG(t, `
 type: graph
 steps:
@@ -341,6 +351,7 @@ steps:
 }
 
 func TestScopeOutputsCustomAction(t *testing.T) {
+	t.Parallel()
 	dag := loadScopeDAG(t, `
 type: graph
 actions:
@@ -388,6 +399,7 @@ steps:
 // Steps whose output names only a run reveals are marked runtime. A static
 // step has a closed list of names.
 func TestScopeOutputsKnown(t *testing.T) {
+	t.Parallel()
 	dag := loadScopeDAG(t, `
 type: graph
 actions:
@@ -457,6 +469,7 @@ steps:
 // resolver without a notice. A reference to a missing output still gets one,
 // which shows that the check can fail.
 func TestScopeReferencesResolve(t *testing.T) {
+	t.Parallel()
 	const producers = `
 type: graph
 actions:
@@ -548,6 +561,7 @@ steps:
 // The closure is computed once per DAG, so 300 steps with a long chain and a
 // wide fan-in stay far below the generous bound of the test.
 func TestScopeUpstreamLarge(t *testing.T) {
+	t.Parallel()
 	const n = 300
 	tests := []struct {
 		name    string
@@ -599,6 +613,7 @@ func variableReferences(vars *[]api.ReferenceScopeVariable) []string {
 }
 
 func TestScopeStepEnv(t *testing.T) {
+	t.Parallel()
 	const secret = "s3cret-value"
 	dag := loadScopeDAG(t, `
 env:
@@ -631,6 +646,7 @@ steps:
 }
 
 func TestScopeStepRepeats(t *testing.T) {
+	t.Parallel()
 	dag := loadScopeDAG(t, `
 steps:
   - name: poll
@@ -649,6 +665,7 @@ steps:
 }
 
 func TestScopeStepRepeatsFromDefaults(t *testing.T) {
+	t.Parallel()
 	dag := loadScopeDAG(t, `
 defaults:
   repeat_policy:
@@ -663,6 +680,7 @@ steps:
 }
 
 func TestScopeStepBuildPaths(t *testing.T) {
+	t.Parallel()
 	dag := loadScopeDAG(t, `
 type: build
 working_dir: /workspace
@@ -692,6 +710,7 @@ steps:
 
 // A document with build errors can hold a name that no reference can use.
 func TestScopeStepBuildPathsSkipInvalidNames(t *testing.T) {
+	t.Parallel()
 	step := &ir.Step{
 		Inputs: []ir.StepInputDeclaration{{Name: ""}, {Name: "two words"}, {Name: "source"}},
 		Outputs: []ir.StepOutputDeclaration{
@@ -705,6 +724,7 @@ func TestScopeStepBuildPathsSkipInvalidNames(t *testing.T) {
 }
 
 func TestScopeForeachItem(t *testing.T) {
+	t.Parallel()
 	const (
 		value = "${foreach.item}"
 		index = "${foreach.index}"
@@ -768,6 +788,7 @@ steps:
 }
 
 func TestScopeForeachBodySteps(t *testing.T) {
+	t.Parallel()
 	dag := loadScopeDAG(t, `
 type: graph
 steps:
@@ -823,6 +844,7 @@ steps:
 
 // The steps of a nested body use the path of their own body.
 func TestScopeForeachNested(t *testing.T) {
+	t.Parallel()
 	dag := loadScopeDAG(t, `
 type: graph
 steps:
@@ -855,6 +877,7 @@ steps:
 
 // A step without foreach, env or build paths gives none of the optional fields.
 func TestScopeStepOptionalFieldsAbsent(t *testing.T) {
+	t.Parallel()
 	dag := loadScopeDAG(t, `
 steps:
   - name: plain
@@ -871,6 +894,7 @@ steps:
 // TestScopeModelOutputMatchesValidator keeps the picker and `dagu validate` in
 // step: an output is flagged exactly when writing it into a shell command warns.
 func TestScopeModelOutputMatchesValidator(t *testing.T) {
+	t.Parallel()
 	const (
 		chat = "action: chat.completion\n    with:\n      messages: [{role: user, content: hi}]\n"
 		// The fields of an output_schema are what a reference can name.
@@ -920,6 +944,7 @@ steps:
 
 // ${VAR} is not what the validator reads, so an output variable stays unflagged.
 func TestScopeModelOutputVariable(t *testing.T) {
+	t.Parallel()
 	step := &ir.Step{
 		ID:             "producer",
 		Output:         "REPLY",

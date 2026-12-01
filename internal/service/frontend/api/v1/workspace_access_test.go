@@ -17,6 +17,7 @@ import (
 )
 
 func TestParseWorkspaceSelection(t *testing.T) {
+	t.Parallel()
 	t.Run("defaults to all", func(t *testing.T) {
 		selection, err := parseWorkspaceSelection(nil)
 		require.NoError(t, err)
@@ -54,6 +55,7 @@ func TestParseWorkspaceSelection(t *testing.T) {
 }
 
 func TestWorkspaceParamFromValuesRejectsExplicitEmptyWorkspace(t *testing.T) {
+	t.Parallel()
 	params := url.Values{"workspace": []string{""}}
 
 	workspace := workspaceParamFromValues(params)
@@ -65,6 +67,7 @@ func TestWorkspaceParamFromValuesRejectsExplicitEmptyWorkspace(t *testing.T) {
 }
 
 func TestWorkspaceParamFromValuesPreservesExplicitEmptyWorkspace(t *testing.T) {
+	t.Parallel()
 	params := url.Values{"workspace": []string{""}}
 
 	workspace := workspaceParamFromValues(params)
@@ -73,6 +76,7 @@ func TestWorkspaceParamFromValuesPreservesExplicitEmptyWorkspace(t *testing.T) {
 }
 
 func TestWorkspaceFilterForContextMCPDefaultGrantKeepsDefaultWorkspace(t *testing.T) {
+	t.Parallel()
 	var authSvc *authservice.Service
 	api := &API{authService: authSvc}
 	ctx := auth.WithUser(context.Background(), &auth.User{
@@ -98,6 +102,7 @@ func TestWorkspaceFilterForContextMCPDefaultGrantKeepsDefaultWorkspace(t *testin
 // A server without users of its own lets every caller do anything, except a
 // user Dagu Cloud vouches for, whom its role still limits.
 func TestCloudUserRoleAppliesWithoutLocalUsers(t *testing.T) {
+	t.Parallel()
 	a := &API{config: &config.Config{Server: config.Server{Permissions: map[config.Permission]bool{config.PermissionWriteDAGs: true}}}}
 	cloud := func(role auth.Role) context.Context {
 		return auth.WithUser(context.Background(), &auth.User{ID: "cloud:user-1", Role: role, AuthProvider: auth.AuthProviderCloud})

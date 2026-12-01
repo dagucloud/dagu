@@ -5,6 +5,7 @@ package dagtest
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -276,17 +277,31 @@ func LoadFile(ctx context.Context, path string, opts ...spec.LoadOption) (*File,
 	return file, nil
 }
 
+// LoadDAG loads the DAG file at path with opts as LoadFile loads the DAG
+// that a test file tests, and returns the findings that make it fail to
+// load, one for each load error. A type: build DAG loads.
+func LoadDAG(ctx context.Context, path string, opts ...spec.LoadOption) (*ir.DAG, []Finding) {
+	dag, err := spec.Load(ctx, path, append(slices.Clip(opts), spec.DeferAllParamEvals(), spec.KeepActionWith())...)
+	if err != nil {
+		return nil, loadFindings(err)
+	}
+	return dag, nil
+}
+
 // loadTestedDAG loads the DAG a test file tests with opts, with every
 // params[].eval deferred to the run, and with each action step's with kept
 // as written. A DAG that fails to load, and a
 // type: build DAG, return the findings that make the test file invalid.
 func loadTestedDAG(ctx context.Context, dagPath string, opts []spec.LoadOption) (*ir.DAG, []Finding) {
-	dag, err := spec.Load(ctx, dagPath, append(slices.Clip(opts), spec.DeferAllParamEvals(), spec.KeepActionWith())...)
-	if err != nil {
-		return nil, loadFindings(err)
+	dag, findings := LoadDAG(ctx, dagPath, opts...)
+	if len(findings) > 0 {
+		for i := range findings {
+			findings[i].Message = "The tested DAG does not load: " + findings[i].Message
+		}
+		return nil, findings
 	}
 	if dag.Type == ir.TypeBuild {
-		return nil, []Finding{{Message: "the DAG is a type: build DAG, whose path outputs a test cannot mock (Spec 033)"}}
+		return nil, []Finding{{Message: "The tested DAG is a type: build DAG, whose path outputs a test cannot mock (Spec 033)."}}
 	}
 	return dag, nil
 }
@@ -315,34 +330,36 @@ func testedDAGPath(testFile, dag string) (string, *Finding) {
 			dag = filepath.Join(filepath.Dir(testFile), dag)
 		}
 		if spec.IsTestFile(dag) {
-			return "", &Finding{Source: "dag", Message: "names a test file, not a DAG"}
+			return "", &Finding{Source: "dag", Message: "Field dag names a test file, not a DAG."}
 		}
 		if _, err := os.Stat(dag); err != nil {
-			return "", &Finding{Source: "dag", Message: fmt.Sprintf("DAG file %s does not exist", dag)}
+			return "", &Finding{Source: "dag", Message: fmt.Sprintf("Field dag names DAG file %s, which does not exist.", dag)}
 		}
 		return dag, nil
 	}
 	base, ok := spec.CutTestFileSuffix(testFile)
 	if !ok {
-		return "", &Finding{Message: "the file name does not end in .test.yaml or .test.yml; set dag"}
+		return "", &Finding{Message: "The file name does not end in .test.yaml or .test.yml; set dag."}
 	}
 	for _, ext := range dagFileExtensions {
 		if _, err := os.Stat(base + ext); err == nil {
 			return base + ext, nil
 		}
 	}
-	return "", &Finding{Message: fmt.Sprintf("no DAG file %s.yaml or %[1]s.yml beside the test file; set dag", base)}
+	return "", &Finding{Message: fmt.Sprintf("No DAG file %s.yaml or %[1]s.yml is beside the test file; set dag.", base)}
 }
 
 // loadFindings returns one finding for each error a DAG load joined.
 func loadFindings(err error) []Finding {
 	errs := []error{err}
-	if joined, ok := err.(interface{ Unwrap() []error }); ok {
+	if list, ok := errors.AsType[ir.ErrorList](err); ok {
+		errs = list
+	} else if joined, ok := err.(interface{ Unwrap() []error }); ok {
 		errs = joined.Unwrap()
 	}
 	findings := make([]Finding, 0, len(errs))
 	for _, err := range errs {
-		findings = append(findings, Finding{Message: "the DAG fails to load: " + err.Error()})
+		findings = append(findings, Finding{Message: err.Error()})
 	}
 	return findings
 }

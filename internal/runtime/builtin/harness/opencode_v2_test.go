@@ -155,14 +155,14 @@ func TestRealV2Run(t *testing.T) {
 	defer cancel()
 	stdout, err := executor.runManagedOpenCode(ctx, providerConfig{flags: map[string]any{"model": "dagutest/test"}}, hostConfig)
 	require.NoError(t, err)
-	defer cleanupStdoutSpool(stdout)
+	t.Cleanup(func() { require.NoError(t, cleanupStdoutSpool(stdout)) })
 	output, err := io.ReadAll(stdout)
 	require.NoError(t, err)
 	require.Contains(t, string(output), "DAGU_V2_OK")
 	commandExecutor := &harnessExecutor{prompt: "command marker", workDir: root}
 	commandOutput, commandErr := commandExecutor.runManagedOpenCode(ctx, providerConfig{flags: map[string]any{"model": "dagutest/test", "command": "smoke"}}, hostConfig)
 	require.NoError(t, commandErr)
-	defer cleanupStdoutSpool(commandOutput)
+	t.Cleanup(func() { require.NoError(t, cleanupStdoutSpool(commandOutput)) })
 	commandText, err := io.ReadAll(commandOutput)
 	require.NoError(t, err)
 	require.Contains(t, string(commandText), "DAGU_V2_OK")
@@ -211,7 +211,7 @@ func TestRealV2Run(t *testing.T) {
 	questionExecutor.agentSession.Interactions[1].Answers = [][]string{{"Stable"}}
 	resumedOutput, err := questionExecutor.runManagedOpenCode(ctx, providerConfig{flags: map[string]any{"model": "dagutest/test"}}, hostConfig)
 	require.NoError(t, err)
-	defer cleanupStdoutSpool(resumedOutput)
+	t.Cleanup(func() { require.NoError(t, cleanupStdoutSpool(resumedOutput)) })
 	resumedText, err := io.ReadAll(resumedOutput)
 	require.NoError(t, err)
 	require.Contains(t, string(resumedText), "DAGU_V2_OK")
@@ -387,6 +387,7 @@ func TestV2DepthAndCycleUnknown(t *testing.T) {
 // Settlement waits while an active session is unreadable and finishes once
 // it can be read.
 func TestV2SettleUnreadable(t *testing.T) {
+	t.Parallel()
 	var gets atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -532,7 +533,7 @@ func TestV2RunningJobBlocksIdle(t *testing.T) {
 // A host without the job endpoint has no jobs; a failing one may have some.
 func TestV2JobListingErrors(t *testing.T) {
 	for status, busy := range map[int]bool{http.StatusNotFound: false, http.StatusBadRequest: false, http.StatusInternalServerError: true} {
-		client, requests := jobHost(t, "2.3.2", func(w http.ResponseWriter, r *http.Request) {
+		client, requests := jobHost(t, "2.3.2", func(w http.ResponseWriter, _ *http.Request) {
 			http.Error(w, "no", status)
 		})
 
@@ -592,6 +593,7 @@ func TestV2InterruptStopsJobs(t *testing.T) {
 // An owned root's shell jobs are stopped even while another active session's
 // ancestry is unresolved, which still blocks settlement.
 func TestV2InterruptStopsJobsUnresolved(t *testing.T) {
+	t.Parallel()
 	for _, owned := range []bool{true, false} {
 		var stopped atomic.Bool
 		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -632,7 +634,7 @@ func TestV2InterruptStopsJobsUnresolved(t *testing.T) {
 // v1 has no background jobs, so none are requested.
 func TestV1NoJobRequest(t *testing.T) {
 	var requests atomic.Int32
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		requests.Add(1)
 		_, _ = w.Write([]byte(`{}`))
 	}))
@@ -861,9 +863,9 @@ func TestV2Messages(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, completed)
 	require.Equal(t, "answer", output)
-	_, _, usage, models := normalizeOpenCodeMessages(normalized)
-	require.EqualValues(t, 15, usage.TotalTokens)
-	require.Len(t, models, 1)
+	transcript := normalizeOpenCodeMessages(normalized)
+	require.EqualValues(t, 15, transcript.usage.TotalTokens)
+	require.Len(t, transcript.models, 1)
 	messages[len(messages)-1].Outcome = "failed"
 	messages[len(messages)-1].Error = &struct {
 		Type    string `json:"type"`
@@ -1168,10 +1170,10 @@ func TestV2Snapshot(t *testing.T) {
  {"id":"msg_prompt","type":"user","text":"edit"},
  {"id":"msg_answer","type":"assistant","finish":"stop","time":{"completed":1},"content":[{"type":"text","text":"edited"}],"snapshot":{"files":["image.png","main.go"]}}
  ]`), &messages))
-	chat, events, _, _ := normalizeOpenCodeMessages(normalizeV2Messages(messages))
-	require.Len(t, chat, 2)
-	require.Len(t, events, 3)
-	patch := events[2]
+	transcript := normalizeOpenCodeMessages(normalizeV2Messages(messages))
+	require.Len(t, transcript.chat, 2)
+	require.Len(t, transcript.events, 3)
+	patch := transcript.events[2]
 	require.Equal(t, "patch", patch.Type)
 	require.Equal(t, "assistant", patch.Role)
 	require.Equal(t, []string{"image.png", "main.go"}, patch.Files)
@@ -1180,18 +1182,19 @@ func TestV2Snapshot(t *testing.T) {
 
 	// New content must not change the patch identity during history refreshes.
 	messages[1].Content = nil
-	_, repeated, _, _ := normalizeOpenCodeMessages(normalizeV2Messages(messages))
+	repeated := normalizeOpenCodeMessages(normalizeV2Messages(messages)).events
 	require.Len(t, repeated, 2)
 	require.Equal(t, patch.ID, repeated[1].ID)
 	require.Equal(t, patch.Files, repeated[1].Files)
 	require.NoError(t, json.Unmarshal([]byte(`[{"id":"msg_prompt","type":"user","text":"edit"},{"id":"msg_answer","type":"assistant","content":[],"snapshot":{"files":[]}}]`), &messages))
-	_, empty, _, _ := normalizeOpenCodeMessages(normalizeV2Messages(messages))
+	empty := normalizeOpenCodeMessages(normalizeV2Messages(messages)).events
 	require.Len(t, empty, 1)
 }
 
 // OpenCode v2 accepts an interrupt before cleanup settles; the session stays
 // active until its execution finishes.
 func TestV2InterruptAwaitsIdle(t *testing.T) {
+	t.Parallel()
 	var interrupted atomic.Bool
 	var activePolls atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -1345,7 +1348,7 @@ func TestV2ChildReply(t *testing.T) {
 		{ID: "form_c", SessionID: "ses_child", Kind: ir.AgentInteractionQuestion, Status: ir.AgentInteractionAnswered, Answers: [][]string{{"v"}}},
 		{ID: "form_r", SessionID: "ses_child", Kind: ir.AgentInteractionQuestion, Status: ir.AgentInteractionRejected},
 	}}}
-	_, err := executor.applyManagedInteractionResponses(runtime.WithEnv(t.Context(), runtime.Env{}), client, "ses_root")
+	_, err := executor.applyManagedInteractionResponses(runtime.WithEnv(t.Context(), runtime.Env{}), client)
 	require.NoError(t, err)
 	require.Equal(t, []string{
 		"POST /api/session/ses_child/permission/per_c/reply",

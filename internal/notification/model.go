@@ -52,6 +52,15 @@ var supportedEvents = []eventstore.EventType{
 	eventstore.TypeDAGRunRejected,
 }
 
+// routeEvents are the events a route may select: the run events and the
+// connection events, which only routes deliver. A route that selects none
+// receives defaultEvents, so routes saved before connection events existed
+// keep receiving only run events.
+var routeEvents = append(slices.Clone(supportedEvents),
+	eventstore.TypeConnectionNeedsAttention,
+	eventstore.TypeConnectionRestored,
+)
+
 var (
 	ErrSettingsNotFound   = errors.New("notification settings not found")
 	ErrInvalidSettings    = errors.New("invalid notification settings")
@@ -529,7 +538,7 @@ func normalizeRoute(route *Route) error {
 	if route.ChannelID == "" {
 		return fmt.Errorf("%w: notification route channel id is required", ErrInvalidSettings)
 	}
-	events, err := normalizeEventList(route.Events, false)
+	events, err := normalizeEventList(route.Events, routeEvents, false)
 	if err != nil {
 		return err
 	}
@@ -591,7 +600,7 @@ func normalizeSubscription(subscription *Subscription) error {
 	if subscription.ChannelID == "" {
 		return fmt.Errorf("%w: notification channel id is required", ErrInvalidSettings)
 	}
-	events, err := normalizeEventList(subscription.Events, false)
+	events, err := normalizeEventList(subscription.Events, supportedEvents, false)
 	if err != nil {
 		return err
 	}
@@ -605,7 +614,7 @@ func normalizeTarget(target *Target) error {
 		target.ID = uuid.New().String()
 	}
 	target.Name = strings.TrimSpace(target.Name)
-	events, err := normalizeEventList(target.Events, false)
+	events, err := normalizeEventList(target.Events, supportedEvents, false)
 	if err != nil {
 		return err
 	}
@@ -721,13 +730,13 @@ func validateEmails(values []string) error {
 	return nil
 }
 
-func normalizeEventList(values []eventstore.EventType, requireNonEmpty bool) ([]eventstore.EventType, error) {
+func normalizeEventList(values, supported []eventstore.EventType, requireNonEmpty bool) ([]eventstore.EventType, error) {
 	events := make([]eventstore.EventType, 0, len(values))
 	for _, event := range values {
 		if event == "" {
 			continue
 		}
-		if !slices.Contains(supportedEvents, event) {
+		if !slices.Contains(supported, event) {
 			return nil, fmt.Errorf("%w: %s", ErrUnsupportedEvent, event)
 		}
 		if !slices.Contains(events, event) {
@@ -1155,7 +1164,12 @@ func PreserveWorkspaceSecrets(next, existing *WorkspaceSettings) {
 	if next == nil || existing == nil || next.SMTP == nil || existing.SMTP == nil {
 		return
 	}
-	if next.SMTP.OAuth == nil && existing.SMTP.OAuth == nil && next.SMTP.Password == "" && !next.SMTP.ClearPassword {
+	// The stored password goes only to the host and port it was entered for.
+	// An OAuth provider fixes its own host and port, so its secrets follow the
+	// OAuth identity.
+	sameServer := strings.EqualFold(strings.TrimSpace(next.SMTP.Host), strings.TrimSpace(existing.SMTP.Host)) &&
+		strings.TrimSpace(next.SMTP.Port) == strings.TrimSpace(existing.SMTP.Port)
+	if sameServer && next.SMTP.OAuth == nil && existing.SMTP.OAuth == nil && next.SMTP.Password == "" && !next.SMTP.ClearPassword {
 		next.SMTP.Password = existing.SMTP.Password
 	}
 	if !sameSMTPOAuthIdentity(next.SMTP, existing.SMTP) {
@@ -1187,10 +1201,13 @@ func preserveTargetSecrets(next *Target, prev Target) {
 		if next.Webhook.URL == "" {
 			next.Webhook.URL = prev.Webhook.URL
 		}
-		if next.Webhook.HMACSecret == "" && !next.Webhook.ClearHMACSecret {
+		// Stored headers and the HMAC secret go only to the URL they were
+		// entered for; a new URL needs them entered again.
+		sameURL := strings.TrimSpace(next.Webhook.URL) == strings.TrimSpace(prev.Webhook.URL)
+		if sameURL && next.Webhook.HMACSecret == "" && !next.Webhook.ClearHMACSecret {
 			next.Webhook.HMACSecret = prev.Webhook.HMACSecret
 		}
-		if next.Webhook.Headers == nil && !next.Webhook.ClearHeaders {
+		if sameURL && next.Webhook.Headers == nil && !next.Webhook.ClearHeaders {
 			next.Webhook.Headers = prev.Webhook.Headers
 		}
 	}

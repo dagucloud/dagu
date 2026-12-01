@@ -121,7 +121,7 @@ func openProcess(pid int) (windows.Handle, bool) {
 func parentProcessID(handle windows.Handle) int {
 	var info windows.PROCESS_BASIC_INFORMATION
 	var size uint32
-	if err := windows.NtQueryInformationProcess(handle, windows.ProcessBasicInformation, unsafe.Pointer(&info), uint32(unsafe.Sizeof(info)), &size); err != nil {
+	if err := windows.NtQueryInformationProcess(handle, windows.ProcessBasicInformation, unsafe.Pointer(&info), uint32(unsafe.Sizeof(info)), &size); err != nil { //nolint:gosec // the buffer is the structure the call fills
 		return 0
 	}
 	return int(info.InheritedFromUniqueProcessId)
@@ -195,7 +195,7 @@ var helperType = regexp.MustCompile(`--type=(\S+)`)
 func processKind(handle windows.Handle) string {
 	program := "unknown program"
 	path := make([]uint16, windows.MAX_LONG_PATH)
-	size := uint32(len(path))
+	size := uint32(windows.MAX_LONG_PATH)
 	if windows.QueryFullProcessImageName(handle, 0, &path[0], &size) == nil {
 		program = filepath.Base(windows.UTF16ToString(path[:size]))
 	}
@@ -212,10 +212,10 @@ func commandLine(handle windows.Handle) string {
 	// is at most 32767 UTF-16 units; a []uint64 keeps it aligned.
 	buf := make([]uint64, (1<<16+64)/8)
 	var size uint32
-	if err := windows.NtQueryInformationProcess(handle, windows.ProcessCommandLineInformation, unsafe.Pointer(&buf[0]), uint32(len(buf)*8), &size); err != nil {
+	if err := windows.NtQueryInformationProcess(handle, windows.ProcessCommandLineInformation, unsafe.Pointer(&buf[0]), uint32(len(buf)*8), &size); err != nil { //nolint:gosec // the buffer is the structure the call fills
 		return ""
 	}
-	text := (*windows.NTUnicodeString)(unsafe.Pointer(&buf[0])).String()
+	text := (*windows.NTUnicodeString)(unsafe.Pointer(&buf[0])).String() //nolint:gosec // the call wrote a UNICODE_STRING at the buffer's start
 	runtime.KeepAlive(buf)
 	return text
 }

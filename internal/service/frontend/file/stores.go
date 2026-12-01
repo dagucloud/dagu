@@ -23,7 +23,9 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/connection"
 	"github.com/dagucloud/dagu/v2/internal/connection/broker"
 	"github.com/dagucloud/dagu/v2/internal/connection/connect"
+	"github.com/dagucloud/dagu/v2/internal/connection/connect/generic"
 	"github.com/dagucloud/dagu/v2/internal/connection/connect/google"
+	"github.com/dagucloud/dagu/v2/internal/connection/statusevent"
 	"github.com/dagucloud/dagu/v2/internal/connection/toolcatalog"
 	"github.com/dagucloud/dagu/v2/internal/dagsettings"
 	"github.com/dagucloud/dagu/v2/internal/eventstore"
@@ -271,11 +273,18 @@ func initEncryptedStores(
 		return
 	}
 
-	connectEngine, err := newConnectEngine(cfg, server, encryptor)
-	if err != nil {
-		logger.Warn(ctx, "Failed to create connect engine", tag.Error(err))
+	if cfg.ConnectionsEnabled {
+		connectEvents := &frontend.ConnectEvents{}
+		connections, connectEngine, err := newConnectEngine(cfg, server, encryptor, connectEvents, stores)
+		if err != nil {
+			logger.Warn(ctx, "Failed to create connect engine", tag.Error(err))
+		} else {
+			stores.Connections = connections
+			stores.Connect = connectEngine
+			stores.ConnectEvents = connectEvents
+		}
 	} else {
-		stores.Connect = connectEngine
+		stores.StoredConnections = server.StoredConnectionStore
 	}
 
 	remoteNodeStore, err := newRemoteNodeStore(cfg, server, encryptor)
@@ -306,22 +315,39 @@ func initEncryptedStores(
 	}
 }
 
-// newConnectEngine runs connect sessions over the server's connection
-// store. Providers register as they are added.
+// newConnectEngine returns the server's connection store and an engine
+// that runs connect sessions over it and reports to events. Providers
+// register as they are added. It sets the process's one tool catalog
+// reader, which the engine's probes save through, in stores. The status
+// changes that the server's broker, engine, and API make are recorded in
+// the event store and audit log of stores.
 func newConnectEngine(
 	cfg *config.Config,
 	server *persisfile.ServerStores,
 	encryptor *crypto.Encryptor,
-) (*connect.Engine, error) {
+	events *frontend.ConnectEvents,
+	stores *frontend.Stores,
+) (connection.Store, *connect.Engine, error) {
 	connections, err := server.ConnectionStore()
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
+	recorder := statusevent.New(statusevent.Config{
+		Store:  func() (connection.Store, error) { return connections, nil },
+		Events: stores.Event,
+		Audit:  auditOpener(stores.Audit),
+		Source: eventstore.Source{Service: eventstore.SourceServiceServer},
+	})
+	stores.RecordConnectionStatus = recorder.Record
 	// The server runs long, so its broker caches no token: a reconnect or
 	// a status change reaches the next request.
-	tokens, err := broker.New(broker.Config{Store: connections, Locks: server.ConnectionLocks()})
+	tokens, err := broker.New(broker.Config{
+		Store:          connections,
+		Locks:          server.ConnectionLocks(),
+		OnStatusChange: recorder.Record,
+	})
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	catalog, err := toolcatalog.New(toolcatalog.Config{
 		Store:  connections,
@@ -329,21 +355,39 @@ func newConnectEngine(
 		Lister: toolcatalog.NewMCPLister(tokens, nil),
 	})
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	googleProvider, err := google.New(google.Config{Catalog: catalog})
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	return connect.New(connect.Config{
+	engine, err := connect.New(connect.Config{
 		Store: connections,
 		Locks: server.ConnectionLocks(),
 		Providers: map[connection.Provider]connect.Provider{
 			connection.ProviderGoogle: googleProvider,
+			connection.ProviderOAuth2: generic.New(),
 		},
 		Encryptor:       encryptor,
+		Tokens:          tokens,
 		AnyUserConfirms: cfg.Server.Auth.Mode == config.AuthModeNone,
+		OnStatusChange:  recorder.Record,
+		OnRevoke:        events.Revoked,
 	})
+	if err != nil {
+		return nil, nil, err
+	}
+	stores.ToolCatalog = catalog
+	return connections, engine, nil
+}
+
+// auditOpener returns a Config.Audit over store, or nil while audit
+// logging is off.
+func auditOpener(store audit.Store) func() (audit.Store, error) {
+	if store == nil {
+		return nil
+	}
+	return func() (audit.Store, error) { return store, nil }
 }
 
 func newRemoteNodeStore(

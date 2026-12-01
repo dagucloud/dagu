@@ -234,6 +234,36 @@ func TestNewStoresProvidesWorkspaceBaseConfig(t *testing.T) {
 	assert.Equal(t, "max_active_runs: 2\n", spec)
 }
 
+// While connections are off, the server builds no connection store and
+// creates none of its directories. Turned on, it builds the store.
+func TestNewStoresConnections(t *testing.T) {
+	t.Parallel()
+
+	for _, connectionsOn := range []bool{false, true} {
+		root := t.TempDir()
+		cfg := &config.Config{
+			Paths: config.PathsConfig{
+				DAGsDir:        filepath.Join(root, "dags"),
+				WikiDir:        filepath.Join(root, "wiki"),
+				DataDir:        filepath.Join(root, "data"),
+				RemoteNodesDir: filepath.Join(root, "remote-nodes"),
+				WorkspacesDir:  filepath.Join(root, "workspaces"),
+				ViewsDir:       filepath.Join(root, "views"),
+			},
+			Server:             config.Server{Auth: config.Auth{Mode: config.AuthModeNone}},
+			ConnectionsEnabled: connectionsOn,
+		}
+
+		stores, err := newStores(t, cfg)
+		require.NoError(t, err)
+		assert.Equal(t, connectionsOn, stores.Connections != nil)
+		for _, dir := range []string{"oauth-apps", "connections", "connection-tokens", "connection-catalogs"} {
+			_, err := os.Stat(filepath.Join(cfg.Paths.DataDir, dir))
+			assert.Equal(t, connectionsOn, err == nil, dir)
+		}
+	}
+}
+
 // A server whose secret store failed to start cannot mask the stored secret
 // values, so its audit entries must not carry the masked marker.
 func TestNewStoresMarksNoAuditEntryWithoutSecretStore(t *testing.T) {
@@ -297,6 +327,8 @@ func TestNewWikiStoreReturnsDirectoryCreationError(t *testing.T) {
 }
 
 func TestNewWikiStoreDataLayoutCompatibility(t *testing.T) {
+	t.Parallel()
+
 	t.Run("fresh store uses Wiki data directory", func(t *testing.T) {
 		dataDir := t.TempDir()
 		wikiStore, err := newWikiStore(&config.Config{Paths: config.PathsConfig{

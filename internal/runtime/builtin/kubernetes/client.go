@@ -264,7 +264,7 @@ func (c *Client) StreamLogs(ctx context.Context, podName string, stdout io.Write
 	if err != nil {
 		return fmt.Errorf("failed to open log stream: %w", err)
 	}
-	defer stream.Close()
+	defer func() { _ = stream.Close() }()
 
 	if _, err := io.Copy(stdout, stream); err != nil {
 		// Context cancellation during streaming is expected during Kill
@@ -318,6 +318,8 @@ func (c *Client) currentPodName(ctx context.Context) (string, error) {
 		if reason := getPodFailureReason(&pod); reason != "" {
 			return "", fmt.Errorf("pod scheduling failed: %s", reason)
 		}
+	case corev1.PodUnknown:
+		// The pod's node is unreachable; poll again until its phase is known.
 	}
 
 	return "", nil
@@ -376,6 +378,8 @@ func podPriority(pod corev1.Pod) int {
 		return 3
 	case corev1.PodFailed:
 		return 2
+	case corev1.PodUnknown:
+		fallthrough
 	default:
 		return 1
 	}

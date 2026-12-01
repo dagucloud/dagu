@@ -30,6 +30,7 @@ func (s *restAuditStore) Query(_ context.Context, _ audit.QueryFilter) (*audit.Q
 }
 
 func TestLogRESTAuthDeniedLogsUnresolvedAPIKeyAttempts(t *testing.T) {
+	t.Parallel()
 	store := &restAuditStore{}
 	api := &API{auditService: audit.New(store)}
 	req := newRequestWithRESTAuditSource("Bearer dagu_invalid")
@@ -50,6 +51,7 @@ func TestLogRESTAuthDeniedLogsUnresolvedAPIKeyAttempts(t *testing.T) {
 }
 
 func TestLogRESTAuthDeniedLogsNonAPIKeyAuthFailures(t *testing.T) {
+	t.Parallel()
 	store := &restAuditStore{}
 	api := &API{auditService: audit.New(store)}
 	req := newRequestWithRESTAuditSource("Bearer jwt-invalid")
@@ -64,6 +66,21 @@ func TestLogRESTAuthDeniedLogsNonAPIKeyAuthFailures(t *testing.T) {
 	assert.Equal(t, "denied", entry.Result)
 	assert.Equal(t, "rest_request", entry.ResourceType)
 	assert.Equal(t, "/api/v1/dags", entry.ResourceID)
+}
+
+// A denied request whose path holds a pasted invite is audited without it.
+func TestLogRESTAuthDeniedRedactsInvites(t *testing.T) {
+	t.Parallel()
+	store := &restAuditStore{}
+	api := &API{auditService: audit.New(store)}
+	req := newRequestWithRESTAuditSource("Bearer jwt-invalid")
+	req.URL.Path = "/api/v1/workers/invites/" + testInvite
+
+	api.logRESTAuthDenied(req, frontendauth.DenialReasonAuthFailed, nil)
+
+	require.Len(t, store.entries, 1)
+	assert.Equal(t, "/api/v1/workers/invites/[REDACTED]", store.entries[0].ResourceID)
+	assert.NotContains(t, store.entries[0].Details, testInvite)
 }
 
 func newRequestWithRESTAuditSource(authHeader string) *http.Request {

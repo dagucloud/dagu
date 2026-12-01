@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"sync"
 	"testing"
 
 	"github.com/dagucloud/dagu/v2/internal/ir"
@@ -448,6 +449,30 @@ steps:
       tool: scrape
       arguments: ${params.args}
 `,
+		},
+		{
+			name: "ActionHTTPRequestConnection",
+			spec: `
+steps:
+  - action: http.request
+    with:
+      connection: ops-mail
+      method: GET
+      url: https://gmail.googleapis.com/gmail/v1/users/me/messages
+`,
+		},
+		{
+			name: "RejectActionHTTPRequestConnectionDebug",
+			spec: `
+steps:
+  - action: http.request
+    with:
+      connection: ops-mail
+      method: GET
+      url: https://gmail.googleapis.com/gmail/v1/users/me/messages
+      debug: true
+`,
+			wantErr: "did not validate",
 		},
 		{
 			name: "ActionMCPCallConnection",
@@ -986,6 +1011,7 @@ steps:
       url: https://example.com/health
       status: 204
       request_timeout: 10s
+      skip_tls_verify: true
 `,
 		},
 		{
@@ -2938,13 +2964,21 @@ steps:
 	}
 }
 
+// resolvedDAGSchema resolves the DAG schema once: resolving takes seconds
+// under the race detector, and a resolved schema only reads its state as it
+// validates, so the tests share it.
+var resolvedDAGSchema = sync.OnceValues(func() (*jsonschema.Resolved, error) {
+	var schema jsonschema.Schema
+	if err := json.Unmarshal(DAGSchemaJSON, &schema); err != nil {
+		return nil, err
+	}
+	return schema.Resolve(&jsonschema.ResolveOptions{})
+})
+
 func mustResolveDAGSchema(t *testing.T) *jsonschema.Resolved {
 	t.Helper()
 
-	var schema jsonschema.Schema
-	require.NoError(t, json.Unmarshal(DAGSchemaJSON, &schema))
-
-	resolved, err := schema.Resolve(&jsonschema.ResolveOptions{})
+	resolved, err := resolvedDAGSchema()
 	require.NoError(t, err)
 	return resolved
 }

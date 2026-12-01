@@ -117,6 +117,8 @@ func sameAs(t *testing.T, path string) string {
 // A name resolves in the caller's project, then in the library, so a
 // project DAG shadows a library DAG of the same name for that project only.
 func TestProjectLookupProjectThenLibrary(t *testing.T) {
+	t.Parallel()
+
 	l := newProjectLayout(t)
 	own := writeDAG(t, filepath.Join(l.dir("weather"), "ABC.yaml"))
 	shared := writeDAG(t, filepath.Join(l.library, "ABC.yaml"))
@@ -136,6 +138,8 @@ func TestProjectLookupProjectThenLibrary(t *testing.T) {
 // A target in neither the caller's project nor the library is a load error
 // that names both; one in another project names that project instead.
 func TestProjectLookupRefusesOtherProjects(t *testing.T) {
+	t.Parallel()
+
 	l := newProjectLayout(t)
 	forecast := writeDAG(t, filepath.Join(l.dir("weather"), "forecast.yaml"))
 	dayAhead := l.store("day-ahead")
@@ -160,6 +164,8 @@ func TestProjectLookupRefusesOtherProjects(t *testing.T) {
 // by path a project's DAG, or a file in paths.projects_dir that no project
 // owns.
 func TestProjectLookupNestedRoots(t *testing.T) {
+	t.Parallel()
+
 	root := t.TempDir()
 	dags := filepath.Join(root, "dags")
 	l := &projectLayout{
@@ -193,6 +199,8 @@ func TestProjectLookupNestedRoots(t *testing.T) {
 // DAG directory, whatever dag_discovery.symlinks says. A path target is
 // checked once its links resolve.
 func TestProjectLookupSymlinks(t *testing.T) {
+	t.Parallel()
+
 	l := newProjectLayout(t)
 	forecast := writeDAG(t, filepath.Join(l.dir("weather"), "forecast.yaml"))
 	shared := writeDAG(t, filepath.Join(l.library, "ABC.yaml"))
@@ -225,6 +233,8 @@ func TestProjectLookupSymlinks(t *testing.T) {
 // and the project's own file of that name wins. No other project reaches it,
 // although it lies in the default project's DAG directory.
 func TestProjectLookupInPlaceFiles(t *testing.T) {
+	t.Parallel()
+
 	l := newProjectLayout(t)
 	invoices := writeDAG(t, filepath.Join(l.dags, "invoices.yaml"))
 	reports := writeDAG(t, filepath.Join(l.dags, "reports.yaml"))
@@ -248,6 +258,8 @@ func TestProjectLookupInPlaceFiles(t *testing.T) {
 }
 
 func TestOwnersOf(t *testing.T) {
+	t.Parallel()
+
 	l := newProjectLayout(t)
 	unregistered := filepath.Join(l.projects, "scripts", "x.yaml")
 	for path, want := range map[string]Owner{
@@ -269,6 +281,8 @@ func TestOwnersOf(t *testing.T) {
 // The default project's DAG directory is paths.dags_dir only, so it does
 // not reach a directory named default in paths.projects_dir.
 func TestProjectLookupProjectsDirDefault(t *testing.T) {
+	t.Parallel()
+
 	l := newProjectLayout(t)
 	stray := writeDAG(t, filepath.Join(l.projects, "default", "stray.yaml"))
 	store := l.store(project.DefaultName)
@@ -283,6 +297,8 @@ func TestProjectLookupProjectsDirDefault(t *testing.T) {
 // its own DAGs once the link resolves. Other projects still cannot reach
 // them.
 func TestProjectLookupLinkedProjectDir(t *testing.T) {
+	t.Parallel()
+
 	l := newProjectLayout(t)
 	checkout := t.TempDir()
 	forecast := writeDAG(t, filepath.Join(checkout, "forecast.yaml"))
@@ -304,6 +320,8 @@ func TestProjectLookupLinkedProjectDir(t *testing.T) {
 // A root that links to a directory not yet made counts once the directory
 // exists, without a restart.
 func TestOwnersOfRootMadeLater(t *testing.T) {
+	t.Parallel()
+
 	root := t.TempDir()
 	target := filepath.Join(root, "shared")
 	library := filepath.Join(root, "library")

@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -57,6 +58,31 @@ func (f *testFixture) waitForServiceRuns(label string, timeout time.Duration, co
 	return runs
 }
 
+// restartDeclines counts the checks in which the restart scanner of the
+// fixture's schedulers declined, for reason, to restart the fixture DAG. The
+// scanner logs each of them; the fixture needs withSchedulerLog.
+func (f *testFixture) restartDeclines(reason string) int {
+	decline := fmt.Sprintf(" dag=%s reason=%s", f.dagWrapper.Name, reason)
+	n := 0
+	for line := range strings.Lines(f.schedulerLog.String()) {
+		if strings.Contains(line, `msg="Not restarting DAG"`) && strings.Contains(line, decline) {
+			n++
+		}
+	}
+	return n
+}
+
+// waitForRestartDecline waits until the restart scanner has declined, for
+// reason, to restart the fixture DAG in more than after checks. A test that
+// expects no restart waits for that check instead of the time a restart takes.
+func (f *testFixture) waitForRestartDecline(reason string, after int, timeout time.Duration) {
+	f.t.Helper()
+	require.NotNil(f.t, f.schedulerLog, "the fixture keeps no scheduler log")
+	f.requireEventuallyNoSchedulerError("the restart scanner declining a restart: "+reason, timeout, 100*time.Millisecond, func() bool {
+		return f.restartDeclines(reason) > after
+	})
+}
+
 func serviceWorkerDAGYAML(name, releaseFile string) string {
 	return fmt.Sprintf(`name: %s
 restart_policy: always
@@ -85,6 +111,8 @@ func activeRunCount(runs []ir.DAGRunStatus) int {
 // when the lease expires, and the scheduler restarts the DAG on another worker.
 // At no point do two runs of the DAG overlap.
 func TestDistributedRun_ServiceDAGRestartsOnAnotherWorkerAfterCrash(t *testing.T) {
+	parallelUnlessWindows(t)
+
 	heartbeatThreshold := testStaleHeartbeatThreshold
 	leaseThreshold := testStaleLeaseThreshold
 	runningTimeout := 20 * time.Second
@@ -148,17 +176,19 @@ func TestDistributedRun_ServiceDAGRestartsOnAnotherWorkerAfterCrash(t *testing.T
 	require.Equal(t, first.DAGRunID, crashed.DAGRunID)
 	assert.Equal(t, ir.Failed, crashed.Status)
 	assert.Equal(t, dispatch.DistributedLeaseExpiredReason(first.WorkerID), crashed.Error)
-
-	time.Sleep(restartQuiet)
-	assert.Len(t, f.serviceRuns(), 2, "one restart follows the crashed run")
+	// The restart's ID follows from the run it replaces, and the scanner checks
+	// the DAG again only when the restart ends.
+	assert.Len(t, runs, 2, "one restart follows the crashed run")
 }
 
 // The scheduler that keeps a service DAG alive is replaced while a run is
 // active. The new scheduler takes over without starting a second run, and
 // restarts the DAG once the run has ended.
 func TestDistributedRun_ServiceDAGKeepsOneRunAcrossSchedulerFailover(t *testing.T) {
+	parallelUnlessWindows(t)
+
 	releaseFile := filepath.Join(t.TempDir(), "service.release")
-	f := newTestFixture(t, serviceWorkerDAGYAML("service-failover", releaseFile))
+	f := newTestFixture(t, serviceWorkerDAGYAML("service-failover", releaseFile), withSchedulerLog())
 	defer func() {
 		_ = os.WriteFile(releaseFile, []byte("ok"), 0o600)
 		f.cleanup()
@@ -171,9 +201,11 @@ func TestDistributedRun_ServiceDAGKeepsOneRunAcrossSchedulerFailover(t *testing.
 	first := runs[0]
 
 	f.stopScheduler()
+	declines := f.restartDeclines("run_active")
 	f.startScheduler(90 * time.Second)
 
-	time.Sleep(restartQuiet)
+	// The first scan of the new scheduler checks the DAG.
+	f.waitForRestartDecline("run_active", declines, 20*time.Second)
 	runs = f.serviceRuns()
 	require.Len(t, runs, 1, "the new scheduler starts no run while one is active")
 	require.Equal(t, first.DAGRunID, runs[0].DAGRunID)
@@ -188,7 +220,3 @@ func TestDistributedRun_ServiceDAGKeepsOneRunAcrossSchedulerFailover(t *testing.
 	assert.Equal(t, ir.Succeeded, oldest.Status)
 	assert.Equal(t, ir.TriggerTypeRestart, runs[len(runs)-2].TriggerType)
 }
-
-// restartQuiet is long enough for a restart to be enqueued and dispatched once
-// the one second restart wait of the fixtures has elapsed.
-const restartQuiet = 5 * time.Second

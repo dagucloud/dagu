@@ -5,7 +5,9 @@ package spec020_mcp_server_test
 
 import (
 	"bufio"
+	"bytes"
 	"context"
+	"encoding/json"
 	"net/http"
 	"slices"
 	"strings"
@@ -18,7 +20,17 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+const (
+	// sessionRevision is an MCP protocol revision whose clients initialize a
+	// session.
+	sessionRevision = "2025-11-25"
+	// sessionlessRevision is the first MCP protocol revision served without
+	// a session.
+	sessionlessRevision = "2026-07-28"
+)
+
 func TestStreamableHTTPExposesExpectedTools(t *testing.T) {
+	t.Parallel()
 	server := mcptest.NewServer(t)
 	session := server.Connect(t, "")
 	ctx := mcptest.Context(t)
@@ -36,6 +48,7 @@ func TestStreamableHTTPExposesExpectedTools(t *testing.T) {
 }
 
 func TestStreamableHTTPReadsReferenceResource(t *testing.T) {
+	t.Parallel()
 	server := mcptest.NewServer(t)
 	session := server.Connect(t, "")
 	ctx := mcptest.Context(t)
@@ -66,6 +79,7 @@ func TestStreamableHTTPReadsReferenceResource(t *testing.T) {
 }
 
 func TestAPIKeySurfaceControlsMCPConnection(t *testing.T) {
+	t.Parallel()
 	server := mcptest.NewAuthServer(t)
 	ctx := mcptest.Context(t)
 
@@ -82,11 +96,27 @@ func TestAPIKeySurfaceControlsMCPConnection(t *testing.T) {
 	require.Error(t, err)
 }
 
+// A client that speaks only 2026-07-28 stops when server/discover leaves that
+// revision out, so the endpoint serves it without a session.
+func TestSessionlessRevisionNeedsNoSession(t *testing.T) {
+	t.Parallel()
+	server := mcptest.NewServer(t)
+	session := server.ConnectWithProtocol(t, "", sessionlessRevision)
+	ctx := mcptest.Context(t)
+
+	require.Equal(t, sessionlessRevision, session.InitializeResult().ProtocolVersion)
+	require.Empty(t, session.ID())
+	result, err := session.ListTools(ctx, nil)
+	require.NoError(t, err)
+	require.Len(t, result.Tools, 3)
+}
+
 // Proxies such as Cloudflare hold the response headers until the first body
 // byte, so an idle standalone stream must still send a byte right away.
 func TestStandaloneStreamStartsWithComment(t *testing.T) {
+	t.Parallel()
 	server := mcptest.NewServer(t)
-	session := server.Connect(t, "")
+	session := server.ConnectWithProtocol(t, "", sessionRevision)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
@@ -94,6 +124,46 @@ func TestStandaloneStreamStartsWithComment(t *testing.T) {
 	require.NoError(t, err)
 	req.Header.Set("Accept", "text/event-stream")
 	req.Header.Set("Mcp-Session-Id", session.ID())
+
+	resp, err := http.DefaultClient.Do(req)
+	require.NoError(t, err)
+	defer func() { _ = resp.Body.Close() }()
+	require.Equal(t, http.StatusOK, resp.StatusCode)
+	require.True(t, strings.HasPrefix(resp.Header.Get("Content-Type"), "text/event-stream"))
+
+	line, err := bufio.NewReader(resp.Body).ReadString('\n')
+	require.NoError(t, err)
+	require.True(t, strings.HasPrefix(line, ":"), "first line %q is not an SSE comment", line)
+}
+
+// A sessionless client receives resource updates on a subscriptions/listen
+// stream, which must send a byte right away for the same reason.
+func TestListenStreamStartsWithComment(t *testing.T) {
+	t.Parallel()
+	server := mcptest.NewServer(t)
+
+	body, err := json.Marshal(map[string]any{
+		"jsonrpc": "2.0",
+		"id":      1,
+		"method":  "subscriptions/listen",
+		"params": map[string]any{
+			"notifications": map[string]any{"resourceSubscriptions": []string{"dagu://reference/tools"}},
+			"_meta": map[string]any{
+				mcpsdk.MetaKeyProtocolVersion:    sessionlessRevision,
+				mcpsdk.MetaKeyClientInfo:         map[string]any{"name": "dagu-conformance", "version": "v0.0.0"},
+				mcpsdk.MetaKeyClientCapabilities: map[string]any{},
+			},
+		},
+	})
+	require.NoError(t, err)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, server.Endpoint(), bytes.NewReader(body))
+	require.NoError(t, err)
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept", "application/json, text/event-stream")
+	req.Header.Set("Mcp-Protocol-Version", sessionlessRevision)
+	req.Header.Set("Mcp-Method", "subscriptions/listen")
 
 	resp, err := http.DefaultClient.Do(req)
 	require.NoError(t, err)

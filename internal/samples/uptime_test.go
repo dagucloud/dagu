@@ -70,6 +70,8 @@ func uptimeOf(t *testing.T, dir string, now, from, to time.Time) Uptime {
 // A run of three hours is split over the buckets that it covers, in every tier,
 // and not put in the bucket of its start.
 func TestUptimeApportion(t *testing.T) {
+	t.Parallel()
+
 	dir := t.TempDir()
 	clk := &clock{t: t0}
 	r := openWith(t, dir, runOpts(clk))
@@ -92,6 +94,8 @@ func TestUptimeApportion(t *testing.T) {
 
 // A run across midnight gives each day its own part.
 func TestUptimeAcrossMidnight(t *testing.T) {
+	t.Parallel()
+
 	dir := t.TempDir()
 	clk := &clock{t: t0}
 	r := openWith(t, dir, runOpts(clk))
@@ -107,6 +111,8 @@ func TestUptimeAcrossMidnight(t *testing.T) {
 
 // Two runs and a gap: the gap is not up time.
 func TestUptimeGap(t *testing.T) {
+	t.Parallel()
+
 	dir := t.TempDir()
 	clk := &clock{t: t0}
 	r := openWith(t, dir, runOpts(clk))
@@ -131,6 +137,8 @@ func recordTolerant(t *testing.T, r Recorder, clk *clock, start time.Time, d, to
 // A gap that is not longer than the tolerance is active time, in every tier. A
 // gap that is longer stays absent.
 func TestUptimeTolerance(t *testing.T) {
+	t.Parallel()
+
 	const tol = 11 * time.Second
 	tests := []struct {
 		name string
@@ -160,6 +168,8 @@ func TestUptimeTolerance(t *testing.T) {
 // The first run of a history has no gap before it, also when the history has
 // samples but no up store: the up time starts at the start of the run.
 func TestUptimeToleranceFirstRun(t *testing.T) {
+	t.Parallel()
+
 	dir := t.TempDir()
 	clk := &clock{t: t0}
 	r := openWith(t, dir, runOpts(clk))
@@ -179,6 +189,8 @@ func TestUptimeToleranceFirstRun(t *testing.T) {
 // A run that overlaps the previous one adds only the part that is not counted,
 // also with a tolerance.
 func TestUptimeToleranceOverlap(t *testing.T) {
+	t.Parallel()
+
 	dir := t.TempDir()
 	clk := &clock{t: t0}
 	r := openWith(t, dir, runOpts(clk))
@@ -192,6 +204,8 @@ func TestUptimeToleranceOverlap(t *testing.T) {
 // A fast service that restarts as designed reads near 100 %, and a stop that
 // is longer than the tolerance is absent.
 func TestUptimeToleranceRatio(t *testing.T) {
+	t.Parallel()
+
 	dir := t.TempDir()
 	clk := &clock{t: t0}
 	r := openWith(t, dir, runOpts(clk))
@@ -213,6 +227,8 @@ func TestUptimeToleranceRatio(t *testing.T) {
 // A tier is the sum of its parts: the minute, hour and day tiers give the same
 // total for a history that the minute tier still holds.
 func TestUptimeSumAcrossTiers(t *testing.T) {
+	t.Parallel()
+
 	dir := t.TempDir()
 	clk := &clock{t: t0}
 	r := openWith(t, dir, runOpts(clk))
@@ -233,6 +249,8 @@ func TestUptimeSumAcrossTiers(t *testing.T) {
 
 // A run that overlaps the previous one adds only the time that is not counted.
 func TestUptimeOverlap(t *testing.T) {
+	t.Parallel()
+
 	dir := t.TempDir()
 	clk := &clock{t: t0}
 	r := openWith(t, dir, runOpts(clk))
@@ -247,6 +265,8 @@ func TestUptimeOverlap(t *testing.T) {
 // second. Its raw line takes the time of the shorter run, but its uptime and
 // the newest end keep its real end: no up time lands after it.
 func TestUptimeNestedRun(t *testing.T) {
+	t.Parallel()
+
 	dir := t.TempDir()
 	clk := &clock{t: t0}
 	r := openWith(t, dir, runOpts(clk))
@@ -266,6 +286,8 @@ func TestUptimeNestedRun(t *testing.T) {
 // A run recorded after a longer one that it overlaps does not move the newest
 // end back, so a reopened recorder does not count the longer run again.
 func TestUptimeOverlapReopen(t *testing.T) {
+	t.Parallel()
+
 	dir := t.TempDir()
 	clk := &clock{t: t0}
 	r := openWith(t, dir, runOpts(clk))
@@ -286,6 +308,8 @@ func TestUptimeOverlapReopen(t *testing.T) {
 // A reopened recorder continues the open buckets: no line is written twice and
 // the part that the file holds is kept.
 func TestUptimeReopen(t *testing.T) {
+	t.Parallel()
+
 	dir := t.TempDir()
 	clk := &clock{t: t0}
 	r := openWith(t, dir, runOpts(clk))
@@ -305,6 +329,8 @@ func TestUptimeReopen(t *testing.T) {
 // and day are not written yet: a reader takes them from the minute tier, and
 // the next recorder writes them.
 func TestUptimeCrash(t *testing.T) {
+	t.Parallel()
+
 	dir := t.TempDir()
 	clk := &clock{t: t0}
 	r := openWith(t, dir, runOpts(clk))
@@ -334,6 +360,8 @@ func TestUptimeCrash(t *testing.T) {
 // hour and day from the minute tier, with the same up time that the minute
 // tier holds.
 func TestUptimeOpenBuckets(t *testing.T) {
+	t.Parallel()
+
 	dir := t.TempDir()
 	clk := &clock{t: t0}
 	r := openWith(t, dir, runOpts(clk))
@@ -361,6 +389,8 @@ func TestUptimeOpenBuckets(t *testing.T) {
 // A close and an open of a recorder write the open hour and day. A reader
 // still sees the runs that the minute tier holds after that write.
 func TestUptimeReadAfterReopen(t *testing.T) {
+	t.Parallel()
+
 	dir := t.TempDir()
 	clk := &clock{t: t0}
 	r := openWith(t, dir, runOpts(clk))
@@ -378,6 +408,8 @@ func TestUptimeReadAfterReopen(t *testing.T) {
 // A run that lasts longer than a tier keeps leaves no bucket older than the
 // retention of the tier.
 func TestUptimeRetention(t *testing.T) {
+	t.Parallel()
+
 	dir := t.TempDir()
 	now := t0.Add(40 * 24 * time.Hour)
 	clk := &clock{t: now}
@@ -405,6 +437,8 @@ func TestUptimeRetention(t *testing.T) {
 // A run that ended before the retention of the minute tier takes no up time
 // from that tier; the hour and the day tiers count it.
 func TestUptimeOldRun(t *testing.T) {
+	t.Parallel()
+
 	ctx := context.Background()
 	dir := t.TempDir()
 	clk := &clock{t: t0}
@@ -425,6 +459,8 @@ func TestUptimeOldRun(t *testing.T) {
 // A history that has no up store gives no uptime, not 0 %. A history whose up
 // store starts later counts from its first interval.
 func TestUptimeUnknown(t *testing.T) {
+	t.Parallel()
+
 	dir := t.TempDir()
 	clk := &clock{t: t0}
 	r := openWith(t, dir, runOpts(clk))
@@ -458,6 +494,8 @@ func TestUptimeUnknown(t *testing.T) {
 // The run in progress is added at the time of the query, from its start, clipped
 // to the window, and never over the part that the history recorded.
 func TestUptimeActiveRun(t *testing.T) {
+	t.Parallel()
+
 	dir := t.TempDir()
 	clk := &clock{t: t0}
 	r := openWith(t, dir, runOpts(clk))
@@ -506,6 +544,8 @@ func TestUptimeActiveRun(t *testing.T) {
 
 // The availability gives the uptime of the four windows.
 func TestAvailabilityUptime(t *testing.T) {
+	t.Parallel()
+
 	dir := t.TempDir()
 	clk := &clock{t: t0}
 	r := openWith(t, dir, runOpts(clk))
@@ -523,15 +563,19 @@ func TestAvailabilityUptime(t *testing.T) {
 }
 
 // Each window of the availability has the uptime that Uptime gives for the
-// same span, over a history that spans the three tiers.
+// same span, over a history that spans the three tiers. The start of each
+// window but the yearly one falls inside a run. Short runs keep the minute
+// buckets to write few.
 func TestAvailabilityMatchesUptime(t *testing.T) {
+	t.Parallel()
+
 	dir := t.TempDir()
 	clk := &clock{t: t0}
 	r := openWith(t, dir, runOpts(clk))
 	const day = 24 * time.Hour
 	at := t0
 	for _, run := range []struct{ up, gap time.Duration }{
-		{20 * day, 2 * day}, {10 * day, 30 * time.Hour}, {5 * day, 7 * time.Hour}, {20 * time.Hour, 0},
+		{3 * day, 9 * day}, {day, 11 * day}, {day, 5 * day}, {36 * time.Hour, 0},
 	} {
 		recordRun(t, r, clk, at, run.up)
 		at = at.Add(run.up + run.gap)
@@ -550,6 +594,8 @@ func TestAvailabilityMatchesUptime(t *testing.T) {
 // A reader sees the new up time of a bucket that a later run rewrites, after
 // it read the file once. The rewrite keeps the size of the file.
 func TestUptimeSeesRewrite(t *testing.T) {
+	t.Parallel()
+
 	ctx := context.Background()
 	dir := t.TempDir()
 	clk := &clock{t: t0}
@@ -568,6 +614,8 @@ func TestUptimeSeesRewrite(t *testing.T) {
 // A window in the past counts the up time between its two ends, on the
 // buckets of the tier. The reader does not count beyond its own time.
 func TestUptimePastWindow(t *testing.T) {
+	t.Parallel()
+
 	dir := t.TempDir()
 	clk := &clock{t: t0}
 	r := openWith(t, dir, runOpts(clk))
@@ -597,6 +645,8 @@ func TestUptimePastWindow(t *testing.T) {
 // The last minute of a run that covers more than one minute is written at once:
 // the next run can last hours, and no write follows it.
 func TestUptimeLongRunWritesItsLastMinute(t *testing.T) {
+	t.Parallel()
+
 	dir := t.TempDir()
 	clk := &clock{t: t0}
 	r := openWith(t, dir, runOpts(clk))
@@ -614,6 +664,8 @@ func TestUptimeLongRunWritesItsLastMinute(t *testing.T) {
 
 // A bucket that a run covers has its up time, also when no run started in it.
 func TestSeriesUp(t *testing.T) {
+	t.Parallel()
+
 	dir := t.TempDir()
 	clk := &clock{t: t0}
 	r := openWith(t, dir, runOpts(clk))
@@ -693,6 +745,8 @@ func TestSeriesUp(t *testing.T) {
 
 // A history with no up store has no up time, and a step never has it.
 func TestSeriesNoUp(t *testing.T) {
+	t.Parallel()
+
 	dir := t.TempDir()
 	clk := &clock{t: t0}
 	r := newRecorder(t, dir, clk)

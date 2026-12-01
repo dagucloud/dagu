@@ -59,6 +59,16 @@ const StepMinTTL = 5 * time.Minute
 // reconnect, or its app is invalid.
 var ErrReconnectRequired = errors.New("reconnect required")
 
+// ErrNeedsAttention reports an ErrReconnectRequired connection that needs
+// reconnecting or whose app is invalid: the states that send
+// connection.needs_attention. A pending connection's error is not one.
+var ErrNeedsAttention = errors.New("connection needs attention")
+
+// ErrRefreshFailed reports a refresh that failed for a reason that may
+// pass, such as a provider error or a network failure. The error's text
+// holds the provider's error, without secrets, and the status stays.
+var ErrRefreshFailed = errors.New("token refresh failed")
+
 var (
 	// errStartOver drops a refresh result that a concurrent change made
 	// stale, so the call reads the token state again.
@@ -295,7 +305,7 @@ func (b *Broker) fetch(ctx context.Context, conn *connection.Connection, req req
 		if at, done, err := req.settle(conn, app, state); done || err != nil {
 			return at, change, err
 		}
-		if conn.Grant != connection.GrantAuthorizationCode && conn.Grant != connection.GrantDeviceCode {
+		if !fetchesTokens(conn.Grant) {
 			return connection.AccessToken{}, change, fmt.Errorf("connection %q: the %s grant cannot fetch tokens", conn.Name, conn.Grant)
 		}
 
@@ -366,12 +376,12 @@ func (b *Broker) refreshHeld(
 		if at, done, err := req.settle(conn, app, state); done || err != nil {
 			return at, nil, err
 		}
-		if state.RefreshToken == "" {
+		if state.RefreshToken == "" && conn.Grant != connection.GrantClientCredentials {
 			return connection.AccessToken{}, nil, reconnectRequired(conn, "the connection has no refresh token")
 		}
-		token, err := b.refresh(ctx, app, state)
+		token, granted, err := b.refresh(ctx, conn, app, state)
 		if err == nil {
-			at, err := b.save(ctx, conn, lock, state, req.resource, token)
+			at, err := b.save(ctx, conn, lock, state, req.resource, token, granted)
 			return at, nil, err
 		}
 		reason := redact(err.Error(), state.RefreshToken, app.ClientSecret)
@@ -380,8 +390,13 @@ func (b *Broker) refreshHeld(
 		if !errors.As(err, &tokenErr) {
 			return connection.AccessToken{}, nil, b.recordFailure(ctx, conn, lock, state, req.resource, reason)
 		}
-		switch tokenErr.Code {
-		case codeInvalidGrant:
+		switch code := tokenErr.Code; {
+		case code == codeInvalidGrant && conn.Grant == connection.GrantClientCredentials:
+			// The grant has no refresh token to reconnect, and the error is
+			// about this connection's request, such as its scopes, not the
+			// app, so it is recorded as a failure that may pass.
+			return connection.AccessToken{}, nil, b.recordFailure(ctx, conn, lock, state, req.resource, reason)
+		case code == codeInvalidGrant:
 			// Another process may have rotated the refresh token, or a
 			// reconnect replaced it, since this one read it.
 			current, err := b.store.TokenState(ctx, conn)
@@ -394,7 +409,7 @@ func (b *Broker) refreshHeld(
 			}
 			change, err := b.markNeedsReconnect(ctx, conn, lock, state, reason)
 			return connection.AccessToken{}, change, err
-		case codeInvalidClient, codeUnauthorizedClient:
+		case code == codeInvalidClient, code == codeUnauthorizedClient:
 			// An admin may have fixed the client during the refresh.
 			current, err := b.store.GetApp(ctx, app.ID)
 			if err != nil {
@@ -412,39 +427,116 @@ func (b *Broker) refreshHeld(
 	}
 }
 
-func (b *Broker) refresh(ctx context.Context, app *connection.App, state *connection.TokenState) (*oauth2.Token, error) {
-	grant := oauthrefresh.Grant{
-		ClientID:     app.ClientID,
-		ClientSecret: app.ClientSecret,
-		RefreshToken: state.RefreshToken,
-	}
-	// Microsoft requires scopes on a refresh. Other providers grant the
-	// scopes of the original grant when none are sent (RFC 6749, section
-	// 6).
-	switch app.Provider {
-	case connection.ProviderGoogle:
-		grant.TokenURL = googleTokenURL
-	case connection.ProviderMicrosoft:
-		grant.TokenURL = oauthrefresh.MicrosoftTokenURL(app.Tenant)
-		grant.Scopes = oauthrefresh.MicrosoftScopes(state.GrantedScopes)
-	case connection.ProviderOAuth2, connection.ProviderMCP:
-		if app.Endpoints == nil || app.Endpoints.Token == "" {
-			return nil, fmt.Errorf("OAuth app %q has no token endpoint", app.Name)
-		}
-		grant.TokenURL = app.Endpoints.Token
-	default:
-		return nil, fmt.Errorf("OAuth app %q has unknown provider %q", app.Name, app.Provider)
+// refresh asks the provider for a new token of conn: with the refresh
+// token of state, or, for the client credentials grant, with the client's
+// credentials alone. It also returns the scopes a client credentials token
+// grants, which replace the stored ones, and nil for a refresh, which
+// keeps them.
+func (b *Broker) refresh(ctx context.Context, conn *connection.Connection, app *connection.App, state *connection.TokenState) (*oauth2.Token, []string, error) {
+	grant, err := tokenGrant(app)
+	if err != nil {
+		return nil, nil, err
 	}
 	// The call ends before three quarters of the stale threshold, after
 	// which a holder whose renewals failed may no longer write, and a
 	// hanging endpoint delays only this connection's callers.
 	ctx, cancel := context.WithTimeout(ctx, b.locks.StaleThreshold()/2)
 	defer cancel()
-	return grant.Refresh(ctx, nil)
+	if conn.Grant == connection.GrantClientCredentials {
+		// The caller's record may predate a change of scopes, so the token
+		// is fetched for the stored ones, read under the lock. A change of
+		// scopes after this read increases the generation, which save
+		// checks.
+		current, err := b.store.Get(ctx, conn.Key())
+		if err == nil && current.ID != conn.ID {
+			err = connection.ErrNotFound
+		}
+		if err != nil {
+			return nil, nil, fmt.Errorf("connection %q: %w", conn.Name, err)
+		}
+		grant.Scopes = current.RequestedScopes()
+		token, err := grant.ClientCredentials(ctx)
+		if err != nil {
+			return nil, nil, err
+		}
+		return token, GrantedScopes(token, grant.Scopes), nil
+	}
+	grant.RefreshToken = state.RefreshToken
+	// Microsoft requires scopes on a refresh. Other providers grant the
+	// scopes of the original grant when none are sent (RFC 6749, section
+	// 6).
+	if app.Provider == connection.ProviderMicrosoft {
+		grant.Scopes = oauthrefresh.MicrosoftScopes(state.GrantedScopes)
+	}
+	token, err := grant.Refresh(ctx, nil)
+	return token, nil, err
 }
 
-// save writes the refreshed token of resource. A concurrent write, such as
-// a connect session, is kept: only the token fields are reapplied.
+// GrantedScopes returns the scopes that token, an answer to a request for
+// requested, grants. An answer without scope grants the requested ones
+// (RFC 6749, section 5.1).
+func GrantedScopes(token *oauth2.Token, requested []string) []string {
+	if scope, ok := token.Extra("scope").(string); ok && scope != "" {
+		return strings.Fields(scope)
+	}
+	return requested
+}
+
+// ClientCredentials asks app's token endpoint for a token of conn, a
+// connection with the client credentials grant, for conn's scopes. Its
+// error holds no secret.
+func ClientCredentials(ctx context.Context, app *connection.App, conn *connection.Connection) (*oauth2.Token, error) {
+	grant, err := tokenGrant(app)
+	if err != nil {
+		return nil, err
+	}
+	grant.Scopes = conn.RequestedScopes()
+	token, err := grant.ClientCredentials(ctx)
+	if err != nil {
+		return nil, errors.New(redact(err.Error(), app.ClientSecret))
+	}
+	return token, nil
+}
+
+// tokenGrant returns the requests of app's client to its provider's token
+// endpoint.
+func tokenGrant(app *connection.App) (oauthrefresh.Grant, error) {
+	grant := oauthrefresh.Grant{ClientID: app.ClientID, ClientSecret: app.ClientSecret}
+	switch app.Provider {
+	case connection.ProviderGoogle:
+		grant.TokenURL = googleTokenURL
+	case connection.ProviderMicrosoft:
+		grant.TokenURL = oauthrefresh.MicrosoftTokenURL(app.Tenant)
+	case connection.ProviderOAuth2, connection.ProviderMCP:
+		if app.Endpoints == nil || app.Endpoints.Token == "" {
+			return oauthrefresh.Grant{}, fmt.Errorf("OAuth app %q has no token endpoint", app.Name)
+		}
+		grant.TokenURL = app.Endpoints.Token
+		// The exchange sends the secret the same way (generic.Provider).
+		grant.BasicAuth = app.Provider == connection.ProviderOAuth2 && app.UsesBasicAuth()
+	default:
+		return oauthrefresh.Grant{}, fmt.Errorf("OAuth app %q has unknown provider %q", app.Name, app.Provider)
+	}
+	return grant, nil
+}
+
+// fetchesTokens reports whether the broker obtains new tokens for a
+// connection of grant.
+func fetchesTokens(grant connection.Grant) bool {
+	switch grant {
+	case connection.GrantAuthorizationCode, connection.GrantDeviceCode, connection.GrantClientCredentials:
+		return true
+	case connection.GrantServiceAccount:
+		// A service account's token comes from a signed assertion, which
+		// the broker does not make yet.
+		return false
+	}
+	return false
+}
+
+// save writes the refreshed token of resource, and granted, when not nil,
+// as the granted scopes. A concurrent write, such as a connect session, is
+// kept: only the token fields are reapplied.
 func (b *Broker) save(
 	ctx context.Context,
 	conn *connection.Connection,
@@ -452,6 +544,7 @@ func (b *Broker) save(
 	base *connection.TokenState,
 	resource string,
 	token *oauth2.Token,
+	granted []string,
 ) (connection.AccessToken, error) {
 	// An empty access token fails the refresh, but a refresh token that
 	// the provider rotated is kept all the same.
@@ -481,6 +574,9 @@ func (b *Broker) save(
 			st.AccessTokens = make(map[string]connection.AccessToken, 1)
 		}
 		st.AccessTokens[resource] = at
+		if granted != nil {
+			st.GrantedScopes = granted
+		}
 		if e, ok := st.RefreshErrors[resource]; ok {
 			e.Reason = ""
 			st.RefreshErrors[resource] = e
@@ -571,7 +667,7 @@ func (b *Broker) markNeedsReconnect(
 	case !errors.Is(err, errNoChange):
 		return nil, err
 	}
-	return change, reconnectRequired(conn, reason)
+	return change, needsReconnect(conn, reason)
 }
 
 // markAppInvalid sets the app invalid once, unless an admin changed its
@@ -622,7 +718,7 @@ func (r request) settle(conn *connection.Connection, app *connection.App, state 
 	case connection.TokenStatusPending:
 		return connection.AccessToken{}, false, reconnectRequired(conn, "the connection was never connected")
 	case connection.TokenStatusNeedsReconnect:
-		return connection.AccessToken{}, false, reconnectRequired(conn, state.StatusReason)
+		return connection.AccessToken{}, false, needsReconnect(conn, state.StatusReason)
 	}
 	if at, ok := state.AccessTokens[r.resource]; ok && r.usable(at) {
 		return at, true, nil
@@ -695,8 +791,11 @@ func result(token *oauth2.Token) (string, time.Duration, error) {
 	return token.AccessToken, expiresIn, nil
 }
 
+// sameCredentials reports whether apps a and b authenticate their client
+// alike: the same ID and secret, sent the same way to the same token URL.
 func sameCredentials(a, b *connection.App) bool {
-	return a.ClientID == b.ClientID && a.ClientSecret == b.ClientSecret
+	return a.ClientID == b.ClientID && a.ClientSecret == b.ClientSecret && a.TokenAuth == b.TokenAuth &&
+		a.TokenURL() == b.TokenURL()
 }
 
 // redact removes the secrets a refresh sent from a provider's error text,
@@ -715,13 +814,38 @@ func redact(text string, secrets ...string) string {
 }
 
 func reconnectRequired(conn *connection.Connection, reason string) error {
-	return fmt.Errorf("%w: connection %q: %s", ErrReconnectRequired, conn.Name, reason)
+	return &reconnectError{text: fmt.Sprintf("%v: connection %q: %s", ErrReconnectRequired, conn.Name, reason)}
+}
+
+func needsReconnect(conn *connection.Connection, reason string) error {
+	return &reconnectError{text: fmt.Sprintf("%v: connection %q: %s", ErrReconnectRequired, conn.Name, reason), needsAttention: true}
 }
 
 func appInvalid(conn *connection.Connection, app, reason string) error {
-	return reconnectRequired(conn, fmt.Sprintf("OAuth app %q is invalid: %s", app, reason))
+	return needsReconnect(conn, fmt.Sprintf("OAuth app %q is invalid: %s", app, reason))
+}
+
+// reconnectError is an ErrReconnectRequired, and an ErrNeedsAttention when
+// needsAttention is set.
+type reconnectError struct {
+	text           string
+	needsAttention bool
+}
+
+func (e *reconnectError) Error() string { return e.text }
+
+func (e *reconnectError) Is(target error) bool {
+	return target == ErrReconnectRequired || e.needsAttention && target == ErrNeedsAttention
 }
 
 func refreshFailed(conn *connection.Connection, reason string) error {
-	return fmt.Errorf("refresh connection %q: %s", conn.Name, reason)
+	return &refreshError{text: fmt.Sprintf("refresh connection %q: %s", conn.Name, reason)}
 }
+
+// refreshError is an ErrRefreshFailed whose text names the connection and
+// the provider's error alone.
+type refreshError struct{ text string }
+
+func (e *refreshError) Error() string { return e.text }
+
+func (e *refreshError) Is(target error) bool { return target == ErrRefreshFailed }

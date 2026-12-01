@@ -15,6 +15,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"testing"
 	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/auth"
@@ -139,6 +140,11 @@ func New(store auth.UserStore, config Config, opts ...Option) *Service {
 	}
 	if config.BcryptCost <= 0 {
 		config.BcryptCost = defaultBcryptCost
+		// Under the race detector one hash at the default cost takes
+		// seconds, so a test binary hashes at the lowest cost.
+		if testing.Testing() {
+			config.BcryptCost = bcrypt.MinCost
+		}
 	}
 	svc := &Service{
 		store:  store,
@@ -156,13 +162,25 @@ func New(store auth.UserStore, config Config, opts ...Option) *Service {
 // IMPORTANT: This hash uses cost 12, which must match defaultBcryptCost.
 var dummyHash = []byte("$2a$12$K8gHXqrFdFvMwJBG0VlJGuAGz3FwBmTm8xnNQblN2tCxrQgPLmwHa")
 
+// minCostDummyHash stands in for dummyHash at bcrypt.MinCost, the cost of a
+// test binary.
+var minCostDummyHash = []byte("$2a$04$ql6cK0DGzv//.RB2zfIOFeIjbA3CIg.GwyZPDbHPbRmaKbqzcPaL.")
+
+// timingHash returns the dummy hash of the service's cost.
+func (s *Service) timingHash() []byte {
+	if s.config.BcryptCost == bcrypt.MinCost {
+		return minCostDummyHash
+	}
+	return dummyHash
+}
+
 // Authenticate verifies credentials and returns the user if valid.
 func (s *Service) Authenticate(ctx context.Context, username, password string) (*auth.User, error) {
 	user, err := s.store.GetByUsername(ctx, username)
 	if err != nil {
 		// Always perform a bcrypt comparison to prevent timing attacks.
 		// This ensures consistent response times regardless of error type.
-		_ = bcrypt.CompareHashAndPassword(dummyHash, []byte(password))
+		_ = bcrypt.CompareHashAndPassword(s.timingHash(), []byte(password))
 
 		if errors.Is(err, auth.ErrUserNotFound) || errors.Is(err, auth.ErrInvalidUsername) {
 			return nil, ErrInvalidCredentials
@@ -174,7 +192,7 @@ func (s *Service) Authenticate(ctx context.Context, username, password string) (
 		// Externally authenticated users must use their identity provider. Use the
 		// dummy hash so this path has the same shape as an unknown username and
 		// never accepts a legacy password hash that may still be persisted.
-		_ = bcrypt.CompareHashAndPassword(dummyHash, []byte(password))
+		_ = bcrypt.CompareHashAndPassword(s.timingHash(), []byte(password))
 		return nil, ErrInvalidCredentials
 	}
 

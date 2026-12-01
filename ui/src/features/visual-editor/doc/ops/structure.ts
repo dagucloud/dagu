@@ -62,10 +62,11 @@ const CONVERT_HINT = 'Use convertStepsToExplicitForm first.';
  */
 function checkDagType(
   doc: Document,
+  options: ApplyEditOptions,
   chainToo: boolean,
   agentOk = false
 ): Failure | null {
-  const type = getDagType(doc);
+  const type = getDagType(doc, options.inheritedType);
   if (type === 'agent' && !agentOk) {
     return fail(
       'agentType',
@@ -325,6 +326,7 @@ export function opAddStep(
     const dependsOn = op.dependsOn ?? [];
     const typeError = checkDagType(
       doc,
+      options,
       dependsOn.length > 0,
       dependsOn.length === 0 && !op.insertBetween
     );
@@ -379,7 +381,7 @@ export function opAddStep(
     }
 
     // A chain DAG has no depends: the order of the entries is the graph.
-    const writesDepends = getDagType(doc) !== 'chain';
+    const writesDepends = getDagType(doc, options.inheritedType) !== 'chain';
     if (between && writesDepends) upstream.unshift(between.from);
     if (between && writesDepends) {
       // The new step becomes a parent of `to`.
@@ -598,7 +600,7 @@ export function opDeleteStep(
   options: ApplyEditOptions
 ): EditResult {
   return editDocument(text, (doc): MutateOutcome => {
-    const typeError = checkDagType(doc, false, true);
+    const typeError = checkDagType(doc, options, false, true);
     if (typeError) return typeError;
     const target = findStep(doc, op.step);
     if (!target) return fail('unknownStep', `No step has the key ${op.step}.`);
@@ -620,7 +622,7 @@ export function opDeleteStep(
         ? readDepends(target.node.get('depends', true))
         : [];
       const style = detectDependsStyle(doc);
-      const chain = getDagType(doc) === 'chain';
+      const chain = getDagType(doc, options.inheritedType) === 'chain';
       for (const step of indexSteps(doc).steps) {
         if (step === target || !isMap(step.node)) continue;
         const routes = routesOf(step);
@@ -654,7 +656,7 @@ export function opAddDependency(
   options: ApplyEditOptions
 ): EditResult {
   return editDocument(text, (doc): MutateOutcome => {
-    const typeError = checkDagType(doc, true);
+    const typeError = checkDagType(doc, options, true);
     if (typeError) return typeError;
     const step = structuralStep(doc, op.step);
     if (!step.ok) return step;
@@ -690,7 +692,7 @@ export function opRemoveDependency(
   options: ApplyEditOptions
 ): EditResult {
   return editDocument(text, (doc): MutateOutcome => {
-    const typeError = checkDagType(doc, true);
+    const typeError = checkDagType(doc, options, true);
     if (typeError) return typeError;
     const step = structuralStep(doc, op.step);
     if (!step.ok) return step;
@@ -753,7 +755,7 @@ export function opSetRouteTargets(
   options: ApplyEditOptions
 ): EditResult {
   return editDocument(text, (doc): MutateOutcome => {
-    const typeError = checkDagType(doc, false);
+    const typeError = checkDagType(doc, options, false);
     if (typeError) return typeError;
     const found = structuralStep(doc, op.step);
     if (!found.ok) return found;

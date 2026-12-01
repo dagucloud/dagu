@@ -4276,12 +4276,27 @@
           "then": {
             "not": { "required": ["body"] }
           }
+        },
+        {
+          "$comment": "Debug output and a skipped certificate check would expose the connection's token; the executor also rejects an Authorization header beside connection.",
+          "if": { "required": ["connection"] },
+          "then": {
+            "properties": {
+              "debug": { "not": { "const": true } },
+              "skip_tls_verify": { "not": { "const": true } }
+            }
+          }
         }
       ],
       "properties": {
         "method": {
           "type": "string",
           "description": "HTTP method for action: http.request."
+        },
+        "connection": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Experimental: needs experimental_connections: true in the Dagu configuration; otherwise the run fails before its first step. Name of the connection whose token the request carries, only over HTTPS to the connection's bound hosts. A literal name. Cannot be combined with debug: true, skip_tls_verify: true, an Authorization or Host header, or a command URL."
         },
         "url": {
           "type": "string",
@@ -7936,12 +7951,12 @@
         "connection": {
           "type": "string",
           "minLength": 1,
-          "description": "Name of the connection whose token the call sends, in place of url and an Authorization header. A literal name."
+          "description": "Experimental: needs experimental_connections: true in the Dagu configuration; otherwise the run fails before its first step. Name of the connection whose token the call sends, in place of url and an Authorization header. A literal name."
         },
         "server": {
           "type": "string",
           "minLength": 1,
-          "description": "The connection's service to call, such as gmail, whose MCP server the call uses unless url is set. A literal name. Requires connection."
+          "description": "Experimental: needs experimental_connections: true in the Dagu configuration. The connection's service to call, such as gmail, whose MCP server the call uses unless url is set. A literal name. Requires connection."
         },
         "arguments": {
           "oneOf": [
@@ -9951,6 +9966,10 @@
         "request_timeout": {
           "type": "string",
           "description": "Per-request timeout for wait.http. Defaults to 10s."
+        },
+        "skip_tls_verify": {
+          "type": "boolean",
+          "description": "Accept any server certificate for wait.http, such as a self-signed one. Defaults to false."
         }
       },
       "description": "Configuration for wait actions."

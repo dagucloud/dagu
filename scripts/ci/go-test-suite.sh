@@ -6,8 +6,8 @@
 #
 #   scripts/ci/go-test-suite.sh SUITE INDEX TOTAL
 #
-#   unit         every package except the integration and conformance suites
-#   intg         the integration suite under internal/intg
+#   go           every package except the conformance suite, and on Windows
+#                the distributed integration tests
 #   conformance  the binary-level specification tests under conformance
 #
 # Prints the plan described in go-test-shard.sh and a summary on stderr.
@@ -24,26 +24,38 @@ total=$3
 
 module="$(go list -m)"
 case "${suite}" in
-  unit)
+  go)
+    # The distributed integration tests check coordination that does not
+    # depend on the system. On Windows they run one at a time for over ten
+    # minutes, while the conformance suite runs distributed workers there.
+    skip_windows="${module}/internal/intg/distr"
+    [[ "$(go env GOOS)" == "windows" ]] || skip_windows=""
     packages="$(
-      go list ./... | awk -v intg="${module}/internal/intg" -v conformance="${module}/conformance" '
-        $0 != intg && index($0, intg "/") != 1 && $0 != conformance && index($0, conformance "/") != 1
+      go list ./... | awk -v conformance="${module}/conformance" -v skip="${skip_windows}" '
+        $0 != conformance && index($0, conformance "/") != 1 && $0 != skip
       '
     )"
     # Each of these runs for minutes on its own, longer than a whole shard.
     split=(
       --split ./internal/cmd
+      --split ./internal/intg/...
       --split ./internal/runtime
+      --split ./internal/runtime/builtin/browser
+      --split ./internal/runtime/builtin/computer
       --split ./internal/service/frontend/api/v1
     )
     ;;
-  intg)
-    packages="$(go list ./internal/intg/...)"
-    split=(--split ./internal/intg/...)
-    ;;
   conformance)
     packages="$(go list ./conformance/...)"
-    split=(--split ./conformance/...)
+    # Each shard links only the test binaries of its packages, so packages
+    # run whole except these, which each run for minutes.
+    split=(
+      --split ./conformance/spec072_browser
+      --split ./conformance/spec079_browser_session
+      --split ./conformance/spec085_scheduler_ha
+      --split ./conformance/spec100_service_run_history
+      --split ./conformance/spec108_peer_transport
+    )
     ;;
   *)
     echo "unknown test suite: ${suite}" >&2

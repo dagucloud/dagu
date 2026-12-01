@@ -9,6 +9,7 @@ import (
 	"time"
 
 	openapiv1 "github.com/dagucloud/dagu/v2/api/v1"
+	"github.com/dagucloud/dagu/v2/internal/cmn/stringutil"
 	"github.com/dagucloud/dagu/v2/internal/eventstore"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/testutil"
@@ -146,10 +147,10 @@ func TestRunChangesRoundTimes(t *testing.T) {
 	assert.True(t, changes.ReadAt.Equal(feedStart))
 }
 
-// A change drops the kept activity of its DAG before the feed records it, so a
-// read that lands between the two cannot serve, and keep, the old activity,
-// and a read that began before the change has an earlier time than the change.
-func TestDAGRunsChangedDropsActivityFirst(t *testing.T) {
+// A change applies to the kept activity of its DAG before the feed records it,
+// so a read that lands between the two serves the new activity, and a read that
+// began before the change has an earlier time than the change.
+func TestDAGRunsChangedAppliesActivityFirst(t *testing.T) {
 	t.Parallel()
 	var a API
 	key := activityKey{dag: "d", window: 24 * time.Hour}
@@ -157,17 +158,21 @@ func TestDAGRunsChangedDropsActivityFirst(t *testing.T) {
 	a.DAGRunsChanged(nil)
 	testutil.WaitForClockTick(t)
 	readAt := time.Now()
-	a.activities.put(key, latest, readAt, &openapiv1.DAGListActivity{})
+	a.activities.put(key, latest, readAt, &openapiv1.DAGListActivity{Runs: []openapiv1.DAGListActivityRun{}})
 	// The feed reads its clock under its lock, as it records the change.
-	keptAtRecord := true
+	var keptAtRecord *openapiv1.DAGListActivity
 	a.runChanges.now = func() time.Time {
-		_, keptAtRecord = a.activities.get(key, latest, time.Now())
+		keptAtRecord, _ = a.activities.getFollowed(key, time.Now())
 		return time.Now()
 	}
+	change := changeOf("d", "d.yaml")
+	change.DAGRunID, change.Status, change.StartedAt = "r2", ir.Running, stringutil.FormatTime(readAt)
 
-	a.DAGRunsChanged([]*eventstore.DAGRunStatusSnapshot{changeOf("d", "d.yaml")})
+	a.DAGRunsChanged([]*eventstore.DAGRunStatusSnapshot{change})
 
-	assert.False(t, keptAtRecord, "the activity was still kept when the feed recorded the change")
+	require.NotNil(t, keptAtRecord, "the activity was not kept when the feed recorded the change")
+	require.Len(t, keptAtRecord.Runs, 1, "the change was not applied when the feed recorded it")
+	assert.Equal(t, "r2", keptAtRecord.Runs[0].DagRunId)
 	changes := a.runChanges.read(nil)
 	require.Equal(t, []string{"d"}, changedFiles(changes))
 	assert.False(t, changes.Changes[0].ChangedAt.Before(readAt.Truncate(time.Millisecond)))

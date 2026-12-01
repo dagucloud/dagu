@@ -47,10 +47,16 @@ const DAG_TYPES: readonly DagType[] = ['graph', 'chain', 'agent', 'build'];
 /**
  * Returns the DAG type. Follows `canonicalDAGType` in `internal/spec/dag.go`:
  * the value is trimmed and the legacy name "controller" means "agent".
- * An absent or unknown value gives "graph".
+ * Without a `type` key the DAG has `inherited`, the type of the base config
+ * (`shouldInheritType` in `internal/spec/loader.go`). An unknown value gives
+ * "graph".
  */
-export function getDagType(doc: Document): DagType {
-  if (!isMap(doc.contents)) return 'graph';
+export function getDagType(
+  doc: Document,
+  inherited: DagType = 'graph'
+): DagType {
+  if (!isMap(doc.contents)) return inherited;
+  if (!doc.contents.has('type')) return inherited;
   const raw = doc.contents.get('type');
   if (typeof raw !== 'string') return 'graph';
   const type = raw.trim() === 'controller' ? 'agent' : raw.trim();

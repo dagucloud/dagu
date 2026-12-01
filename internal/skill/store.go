@@ -410,7 +410,7 @@ func writeInRoot(root *os.Root, rel string, data []byte, held func() error) erro
 	if err := file.Chmod(filePerm); err != nil {
 		return fail(err)
 	}
-	if err := file.Sync(); err != nil {
+	if err := fileutil.Sync(file); err != nil {
 		return fail(err)
 	}
 	if err := file.Close(); err != nil {

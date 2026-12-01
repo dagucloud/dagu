@@ -51,7 +51,7 @@ export function opConvertStepsToExplicitForm(
 }
 
 function convert(doc: Document, options: ApplyEditOptions): MutateOutcome {
-  const type = getDagType(doc);
+  const type = getDagType(doc, options.inheritedType);
   if (type === 'agent') {
     return {
       ok: false,
@@ -143,12 +143,23 @@ function addChainDepends(
   return undefined;
 }
 
-/** Changes the value of `type:` in place, so that quotes and comments stay. */
+/**
+ * Changes the value of `type:` in place, so that quotes and comments stay. A
+ * text that inherits its type gets the key before `steps`.
+ */
 function setGraphType(doc: Document): void {
   if (!isMap(doc.contents)) return;
   const node = doc.contents.get('type', true);
-  if (isScalar(node)) node.value = 'graph';
-  else doc.contents.set('type', 'graph');
+  if (isScalar(node)) {
+    node.value = 'graph';
+    return;
+  }
+  const { items } = doc.contents;
+  const steps = items.findIndex(
+    (pair) => isScalar(pair.key) && pair.key.value === 'steps'
+  );
+  const pair = new Pair(new Scalar('type'), new Scalar('graph'));
+  items.splice(steps < 0 ? items.length : steps, 0, pair);
 }
 
 /**

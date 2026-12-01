@@ -2,9 +2,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { backfillMessages } from '@/features/backfills/messages';
+import { addWorkerMessages } from '@/features/workers/add-worker/messages';
 import { workspaceMessages } from '@/features/workflow-workspace/messages';
+import { connectionMessages } from '@/pages/connections/messages';
 import { inventoryMessages } from '@/pages/nodes/inventories/messages';
 import { nodeTestMessages, workerNodeMessages } from '@/pages/nodes/messages';
+import { workerAdminMessages } from '@/features/workers/messages';
 import type { BaseStaticMessage, StaticMessage } from './en';
 
 export const baseJapanese = {
@@ -1217,6 +1220,18 @@ export const baseJapanese = {
     '{count} 台のワーカーがサーバーより古い Dagu を実行しています。',
   '{count} workers run an older Dagu version than the server.':
     '{count} 台のワーカーがサーバーより古い Dagu を実行しています。',
+  Certificate: '証明書',
+  'Connection not reported': '接続方式未報告',
+  Plaintext: '平文',
+  '{setting} in its config': '設定に {setting}',
+  'no TLS source': 'TLS の検証元なし',
+  'TLS failed on the network path': 'ネットワーク経路で TLS が失敗',
+  'older version': '古いバージョン',
+  'Remove {setting} to use TLS': 'TLS を使うには {setting} を削除',
+  'Set {setting} to use TLS': 'TLS を使うには {setting} を設定',
+  'Let its network path pass TLS': 'ネットワーク経路で TLS を通す',
+  'Upgrade it to use TLS': 'TLS を使うにはアップグレード',
+  'Plaintext calls in the last 10 minutes': '直近 10 分間の平文の呼び出し',
   '{count} on an older version': '{count} 台が旧バージョン',
   'No workspaces available': '利用可能なワークスペースがありません',
   'Node.js': 'Node.js',
@@ -2330,6 +2345,8 @@ export const baseJapanese = {
   'Page {page} of {total}': '{total} ページ中 {page} ページ',
   'of {total}': '/ {total}',
   'Partially succeeded': '一部成功',
+  'Connection needs attention': '接続の確認が必要',
+  'Connection restored': '接続が復旧',
   'Processing {count} request using the existing DAG-run API.':
     '既存の DAG 実行 API で {count} 件のリクエストを処理中です。',
   'Processing {count} requests using the existing DAG-run API.':
@@ -2591,6 +2608,10 @@ export const baseJapanese = {
   saved: '保存済み',
   'HMAC secret configured': 'HMAC シークレット設定済み',
   'HMAC secret': 'HMAC シークレット',
+  'A new URL drops the saved headers and HMAC secret. Enter them again to keep them.':
+    '新しい URL では保存済みのヘッダーと HMAC シークレットが破棄されます。残すには再入力してください。',
+  'A new host or port drops the saved password. Enter it again to keep it.':
+    'ホストまたはポートを変えると保存済みのパスワードが破棄されます。残すには再入力してください。',
   'Webhook URL configured ({preview})': 'Webhook URL 設定済み（{preview}）',
   'Slack webhook URL': 'Slack Webhook URL',
   'Bot token configured ({preview})': 'Bot トークン設定済み（{preview}）',
@@ -3109,6 +3130,10 @@ export const baseJapanese = {
   'Open Workflows': 'ワークフローを開く',
   'Scheduling guide': 'スケジュールのガイド',
   'Add a notification channel': '通知チャネルを追加',
+  'Connect an account': 'アカウントを接続',
+  'Sign in to an OAuth account once, and let workflows call its APIs and MCP tools by name.':
+    'OAuth アカウントに一度サインインすれば、ワークフローが名前でその API と MCP ツールを呼び出せます。',
+  'Open Connections': '接続を開く',
   'Connect an AI app': 'AI アプリを接続',
   'Let Claude, ChatGPT, or a coding agent run and edit workflows here over MCP.':
     'Claude、ChatGPT、コーディングエージェントが MCP 経由でここのワークフローを実行・編集できるようにします。',
@@ -3386,8 +3411,11 @@ export const baseJapanese = {
 export const japanese = {
   ...workspaceMessages.ja,
   ...backfillMessages.ja,
+  ...addWorkerMessages.ja,
   ...nodeTestMessages.ja,
   ...workerNodeMessages.ja,
+  ...workerAdminMessages.ja,
   ...inventoryMessages.ja,
+  ...connectionMessages.ja,
   ...baseJapanese,
 } as const satisfies Record<StaticMessage, string>;

@@ -46,6 +46,8 @@ func sessionErrorCode(t *testing.T, out string) string {
 }
 
 func TestBrowserSessionCommands(t *testing.T) {
+	t.Parallel()
+
 	t.Run("ListsNoSessions", func(t *testing.T) {
 		t.Parallel()
 

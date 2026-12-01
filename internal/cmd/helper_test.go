@@ -4,16 +4,19 @@
 package cmd
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
+	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v2/internal/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/dispatch"
 	"github.com/dagucloud/dagu/v2/internal/ir"
@@ -239,6 +242,108 @@ func TestDispatchInterruptedCancelsRun(t *testing.T) {
 	err := dispatchToCoordinatorAndWait(ctx, &ir.DAG{Name: "deploy"}, "run", runOptions{}, client)
 	require.ErrorIs(t, err, context.Canceled)
 	assert.Equal(t, []string{"dispatched run", "cancel deploy:run"}, client.calls)
+}
+
+// stalledDispatchClient is a coordinator that takes a call while the command
+// is interrupted and never answers it.
+type stalledDispatchClient struct {
+	coordinator.Client
+	interrupt context.CancelFunc
+	calls     int
+	// cutOff, when set, is closed once the call is cut off.
+	cutOff chan struct{}
+}
+
+func (c *stalledDispatchClient) Dispatch(ctx context.Context, _ dispatch.DispatchRequest) error {
+	c.calls++
+	c.interrupt()
+	select {
+	case <-ctx.Done():
+		if c.cutOff != nil {
+			close(c.cutOff)
+		}
+		return ctx.Err()
+	case <-time.After(time.Minute):
+		// Fails the test instead of hanging it when the deadline is lost.
+		return errors.New("the interrupted dispatch was not cut off")
+	}
+}
+
+// An interrupted dispatch to a coordinator that stalls ends one timeout after
+// the interrupt, instead of waiting out the call's own timeout and retries.
+func TestDispatchThroughInterruptDeadline(t *testing.T) {
+	t.Parallel()
+
+	signalCtx, interrupt := context.WithCancel(context.Background())
+	defer interrupt()
+	client := &stalledDispatchClient{interrupt: interrupt}
+
+	noticed := 0
+	err := dispatchThroughInterrupt(signalCtx, client, dispatch.DispatchRequest{Task: &dispatch.DispatchTask{}},
+		time.Millisecond, func() { noticed++ })
+	require.ErrorIs(t, err, context.Canceled)
+	assert.Equal(t, 1, client.calls)
+	assert.Equal(t, 1, noticed, "the interrupt is shown once")
+}
+
+// The cutoff does not wait on the notice, whose write to a stalled terminal
+// can block. Here the notice blocks until the call is cut off.
+func TestDispatchThroughInterruptBlockedNotice(t *testing.T) {
+	t.Parallel()
+
+	signalCtx, interrupt := context.WithCancel(context.Background())
+	defer interrupt()
+	client := &stalledDispatchClient{interrupt: interrupt, cutOff: make(chan struct{})}
+
+	err := dispatchThroughInterrupt(signalCtx, client, dispatch.DispatchRequest{Task: &dispatch.DispatchTask{}},
+		time.Millisecond, func() { <-client.cutOff })
+	require.ErrorIs(t, err, context.Canceled)
+}
+
+// An interrupt that arrives before the dispatch sends nothing, so no run
+// exists to wait for or cancel.
+func TestDispatchThroughInterruptBeforeCall(t *testing.T) {
+	t.Parallel()
+
+	signalCtx, interrupt := context.WithCancel(context.Background())
+	interrupt()
+	client := &stalledDispatchClient{interrupt: interrupt}
+
+	noticed := 0
+	err := dispatchThroughInterrupt(signalCtx, client, dispatch.DispatchRequest{Task: &dispatch.DispatchTask{}},
+		time.Millisecond, func() { noticed++ })
+	require.ErrorIs(t, err, context.Canceled)
+	assert.Zero(t, client.calls, "nothing is sent")
+	assert.Zero(t, noticed, "nothing waits on the coordinator")
+}
+
+// On a terminal the logger is quiet while the progress display owns stderr,
+// so the interrupt notice goes through the display.
+func TestNoticeInterruptedOnTerminal(t *testing.T) {
+	t.Parallel()
+
+	var out bytes.Buffer
+	progress := NewRemoteProgressDisplay(&ir.DAG{Name: "deploy"}, "run")
+	progress.out, progress.isTTY = &out, true
+	quiet := logger.WithLogger(context.Background(), logger.NewLogger(logger.WithQuiet()))
+
+	noticeInterrupted(quiet, progress)
+	assert.Contains(t, out.String(), interruptedNotice)
+}
+
+// On a terminal a worker update rewrites the line above the progress line,
+// so the header follows the notice and the update leaves the notice in place.
+func TestRemoteProgressNoticeKeepsHeaderBelow(t *testing.T) {
+	t.Parallel()
+
+	var out bytes.Buffer
+	progress := NewRemoteProgressDisplay(&ir.DAG{Name: "deploy"}, "run")
+	progress.out, progress.isTTY = &out, true
+
+	progress.notice(interruptedNotice)
+	_, after, found := strings.Cut(out.String(), interruptedNotice)
+	require.True(t, found)
+	assert.Contains(t, after, "▶ deploy", "the header follows the notice")
 }
 
 func TestRestoreDAGFromStatus_SMTP(t *testing.T) {
@@ -591,4 +696,150 @@ harness:
 	require.NotNil(t, result.Harnesses)
 	require.Contains(t, result.Harnesses, "passthrough")
 	assert.Equal(t, "cat", result.Harnesses["passthrough"].Binary)
+}
+
+// statusSequenceClient answers status polls from a script, one entry per
+// poll. A nil status with a non-nil err fails that poll.
+type statusSequenceClient struct {
+	coordinator.Client
+	polls []statusPoll
+	calls int
+}
+
+type statusPoll struct {
+	status *ir.DAGRunStatus
+	err    error
+}
+
+func (c *statusSequenceClient) GetDAGRunStatus(context.Context, string, string, *ir.DAGRunRef) (*dispatch.DAGRunStatusResult, error) {
+	poll := c.polls[c.calls]
+	c.calls++
+	if poll.err != nil {
+		return nil, poll.err
+	}
+	return &dispatch.DAGRunStatusResult{Found: true, Status: poll.status}, nil
+}
+
+// readyAfter records each requested poll interval and fires at once, so
+// the wait loop runs without real sleeps.
+type readyAfter struct {
+	waits []time.Duration
+}
+
+func (a *readyAfter) after(d time.Duration) <-chan time.Time {
+	a.waits = append(a.waits, d)
+	ch := make(chan time.Time, 1)
+	ch <- time.Time{}
+	return ch
+}
+
+func polledStatus(status ir.Status, steps ...ir.NodeStatus) *ir.DAGRunStatus {
+	s := &ir.DAGRunStatus{Status: status}
+	for _, step := range steps {
+		s.Nodes = append(s.Nodes, &ir.Node{Status: step})
+	}
+	return s
+}
+
+// Polls slow down while the run shows no change, stay at the cap, and
+// return to the minimum after a change or a failed poll. A change of run
+// status, worker, or step state each counts. A terminal status ends the
+// wait without scheduling another poll.
+func TestWaitStatusPollBackoff(t *testing.T) {
+	t.Parallel()
+
+	queued := polledStatus(ir.Queued, ir.NodeNotStarted)
+	started := polledStatus(ir.Running, ir.NodeNotStarted)
+	assigned := func() *ir.DAGRunStatus {
+		s := polledStatus(ir.Running, ir.NodeNotStarted)
+		s.WorkerID = "worker-1"
+		return s
+	}
+	running := polledStatus(ir.Running, ir.NodeRunning)
+	running.WorkerID = "worker-1"
+	done := polledStatus(ir.Succeeded, ir.NodeSucceeded)
+	done.WorkerID = "worker-1"
+	client := &statusSequenceClient{polls: []statusPoll{
+		{status: queued},
+		{status: queued},
+		{status: started},
+		{status: assigned()},
+		{status: assigned()},
+		{status: assigned()},
+		{status: assigned()},
+		{status: assigned()},
+		{err: errors.New("unavailable")},
+		{status: assigned()},
+		{status: running},
+		{status: done},
+	}}
+	clock := &readyAfter{}
+	ctx := &Context{Context: context.Background(), Config: &config.Config{}, Quiet: true}
+
+	err := waitForDAGCompletionWithProgress(ctx, &ir.DAG{Name: "deploy"}, "run", client, nil, clock.after)
+	require.NoError(t, err)
+	assert.Equal(t, len(client.polls), client.calls)
+	s := time.Second
+	assert.Equal(t, []time.Duration{
+		1 * s,               // first poll
+		1 * s,               // first status seen
+		2 * s,               // unchanged
+		1 * s,               // run status changed
+		1 * s,               // worker assigned
+		2 * s, 4 * s, 5 * s, // unchanged, doubling up to the cap
+		5 * s, // cap holds
+		1 * s, // failed poll
+		2 * s, // unchanged since the last status
+		1 * s, // step started
+	}, clock.waits)
+}
+
+func TestWaitStatusPollFailedRun(t *testing.T) {
+	t.Parallel()
+
+	client := &statusSequenceClient{polls: []statusPoll{
+		{status: polledStatus(ir.Running, ir.NodeRunning)},
+		{status: polledStatus(ir.Failed, ir.NodeFailed)},
+	}}
+	clock := &readyAfter{}
+	ctx := &Context{Context: context.Background(), Config: &config.Config{}, Quiet: true}
+
+	err := waitForDAGCompletionWithProgress(ctx, &ir.DAG{Name: "deploy"}, "run", client, nil, clock.after)
+	require.ErrorContains(t, err, "DAG run failed with status: failed")
+	assert.Equal(t, 2, client.calls)
+}
+
+// A dispatched run reads not_started until its worker starts it, so the
+// wait goes on, as for a child run on a worker.
+func TestWaitStatusPollNotStartedRun(t *testing.T) {
+	t.Parallel()
+
+	client := &statusSequenceClient{polls: []statusPoll{
+		{status: polledStatus(ir.NotStarted, ir.NodeNotStarted)},
+		{status: polledStatus(ir.Running, ir.NodeRunning)},
+		{status: polledStatus(ir.Succeeded, ir.NodeSucceeded)},
+	}}
+	clock := &readyAfter{}
+	ctx := &Context{Context: context.Background(), Config: &config.Config{}, Quiet: true}
+
+	err := waitForDAGCompletionWithProgress(ctx, &ir.DAG{Name: "deploy"}, "run", client, nil, clock.after)
+	require.NoError(t, err)
+	assert.Equal(t, 3, client.calls)
+}
+
+func TestWaitStatusPollCancel(t *testing.T) {
+	t.Parallel()
+
+	parent, cancel := context.WithCancel(context.Background())
+	ctx := &Context{Context: parent, Config: &config.Config{}, Quiet: true}
+	client := &statusSequenceClient{}
+	never := func(time.Duration) <-chan time.Time { return nil }
+
+	done := make(chan error, 1)
+	go func() {
+		done <- waitForDAGCompletionWithProgress(ctx, &ir.DAG{Name: "deploy"}, "run", client, nil, never)
+	}()
+	cancel()
+	require.ErrorIs(t, <-done, context.Canceled)
+	assert.Zero(t, client.calls)
 }

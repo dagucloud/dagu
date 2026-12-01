@@ -6,7 +6,7 @@ import {
   waitFor,
   within,
 } from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
+import userEvent from '@/test/userEvent';
 import * as React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import LicensePage from '@/pages/license';
@@ -663,7 +663,19 @@ describe('LicensePage', () => {
 
     afterEach(() => {
       vi.restoreAllMocks();
+      vi.useRealTimers();
     });
+
+    // The page polls a pending request every 2 s, and polls the monitoring
+    // status every 3 s until the first report shows. A test that waits for
+    // a poll moves a clock that otherwise runs with real time.
+    function startMovableClock() {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+    }
+
+    async function passTime(ms: number) {
+      await act(() => vi.advanceTimersByTimeAsync(ms));
+    }
 
     function offer() {
       return screen.getByRole('region', { name: 'Connect to Dagu Cloud' });
@@ -674,6 +686,7 @@ describe('LicensePage', () => {
     }
 
     it('opens the approval page and installs the license once approved', async () => {
+      startMovableClock();
       const tab = { opener: {}, location: { href: '' }, close: vi.fn() };
       vi.spyOn(window, 'open').mockReturnValue(tab as unknown as Window);
       let approved = false;
@@ -708,10 +721,9 @@ describe('LicensePage', () => {
       ).toHaveAttribute('href', pending.connectUrl);
 
       approved = true;
+      await passTime(2000);
       expect(
-        await screen.findByText('Connected to Dagu Console.', undefined, {
-          timeout: 5000,
-        })
+        await screen.findByText('Connected to Dagu Console.')
       ).toBeVisible();
       expect(row('Plan')).toHaveTextContent('Team plan');
       expect(row('Status')).toHaveTextContent('Active');
@@ -871,14 +883,12 @@ describe('LicensePage', () => {
     }
 
     it('connects a free server reporting at the level chosen', async () => {
+      startMovableClock();
       const { approve } = approveAndConnect(unchosen, freeOnline);
       await approve();
+      await passTime(2000);
 
-      expect(
-        await screen.findByText('Connected to acme.', undefined, {
-          timeout: 5000,
-        })
-      ).toBeVisible();
+      expect(await screen.findByText('Connected to acme.')).toBeVisible();
       expect(row('Plan')).toHaveTextContent('Free plan');
       expect(row('Status')).toHaveTextContent('Monitoring only');
       expect(
@@ -892,23 +902,18 @@ describe('LicensePage', () => {
     // The first report shows within seconds of connecting, not at the next
     // regular refresh half a minute later.
     it('shows the first report soon after connecting', async () => {
+      startMovableClock();
       const { approve, report } = approveAndConnect(unchosen);
       await approve();
-      const card = await screen.findByRole(
-        'region',
-        { name: 'Monitoring' },
-        { timeout: 5000 }
-      );
+      await passTime(2000);
+      const card = await screen.findByRole('region', { name: 'Monitoring' });
       report();
+      await passTime(3000);
 
       expect(
-        await within(card).findByRole(
-          'button',
-          { name: 'View last report' },
-          { timeout: 5000 }
-        )
+        await within(card).findByRole('button', { name: 'View last report' })
       ).toBeVisible();
-    }, 15_000);
+    });
 
     // The trial starts in the same approval: the approval page offers it
     // first, as it does when another page asked for the trial.
@@ -1021,6 +1026,7 @@ describe('LicensePage', () => {
     });
 
     it('reports the level chosen in the offer without asking again', async () => {
+      startMovableClock();
       const { post, approve } = approveAndConnect(unchosen);
       await userEvent.click(
         within(offer()).getByRole('radio', { name: 'Health only' })
@@ -1033,10 +1039,9 @@ describe('LicensePage', () => {
         params: { query: { remoteNode: 'local' } },
         body: { report: 'health' },
       });
+      await passTime(2000);
       expect(
-        await screen.findByText('Connected to Dagu Console.', undefined, {
-          timeout: 5000,
-        })
+        await screen.findByText('Connected to Dagu Console.')
       ).toBeVisible();
       expect(
         await within(await findMonitoringCard()).findByText('Health only')
@@ -1116,6 +1121,7 @@ describe('LicensePage', () => {
     });
 
     it('does not ask after connecting when the configuration sets reporting', async () => {
+      startMovableClock();
       const { approve } = approveAndConnect({
         ...unchosen,
         level: LicenseMonitoringLevel.health,
@@ -1123,11 +1129,10 @@ describe('LicensePage', () => {
         configured: true,
       });
       await approve();
+      await passTime(2000);
 
       expect(
-        await screen.findByText('Connected to Dagu Console.', undefined, {
-          timeout: 5000,
-        })
+        await screen.findByText('Connected to Dagu Console.')
       ).toBeVisible();
       expect(await screen.findByText('Set in configuration')).toBeVisible();
       expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
@@ -1206,6 +1211,7 @@ describe('LicensePage', () => {
     });
 
     it('shows the countdown and why a request expired', async () => {
+      startMovableClock();
       vi.spyOn(window, 'open').mockReturnValue(null);
       let expired = false;
       const get = vi.fn((path: string) =>
@@ -1230,9 +1236,8 @@ describe('LicensePage', () => {
       expect(within(request).getByText(/^Expires in \d+:\d{2}$/)).toBeVisible();
 
       expired = true;
-      const callout = await screen.findByRole('alert', undefined, {
-        timeout: 5000,
-      });
+      await passTime(2000);
+      const callout = await screen.findByRole('alert');
       expect(callout).toHaveTextContent(
         'Could not connect to Dagu Console' + 'The request expired.'
       );

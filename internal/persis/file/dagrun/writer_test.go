@@ -23,6 +23,8 @@ import (
 
 // TestWriter verifies writer persistence to new and existing status files.
 func TestWriter(t *testing.T) {
+	t.Parallel()
+
 	th := setupTestRepository(t)
 
 	t.Run("WriteStatusToNewFile", func(t *testing.T) {
@@ -75,6 +77,8 @@ func TestWriter(t *testing.T) {
 
 // TestWriterErrorHandling verifies writer lifecycle and error paths.
 func TestWriterErrorHandling(t *testing.T) {
+	t.Parallel()
+
 	th := setupTestRepository(t)
 
 	t.Run("OpenNonExistentDirectory", func(t *testing.T) {

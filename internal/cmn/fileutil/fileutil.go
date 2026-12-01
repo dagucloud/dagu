@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"testing"
 )
 
 // Common errors for file operations
@@ -63,7 +64,17 @@ func IsFile(path string) bool {
 // OpenOrCreateFile opens or creates the named file for appending with synchronous I/O and sets permissions to 0600.
 // It returns the opened *os.File or a non-nil error if the operation fails.
 func OpenOrCreateFile(filepath string) (*os.File, error) {
-	return openOrCreateFile(filepath, os.O_SYNC)
+	return openOrCreateFile(filepath, SyncWritesFlag())
+}
+
+// SyncWritesFlag returns the open flag that makes each write reach stable
+// storage before it returns: os.O_SYNC, or none in test binaries, as Sync
+// does nothing there.
+func SyncWritesFlag() int {
+	if skipSync {
+		return 0
+	}
+	return os.O_SYNC
 }
 
 // OpenOrCreateFileWithoutSync opens or creates the named file for appending using OS buffering and sets permissions to 0600.
@@ -324,7 +335,7 @@ func WriteFileAtomic(filePath string, data []byte, perm os.FileMode) error {
 		_ = os.Remove(tempPath)
 		return fmt.Errorf("failed to rename %s to %s: %w", tempPath, filePath, err)
 	}
-	if err := syncDir(dir); err != nil {
+	if err := SyncDir(dir); err != nil {
 		return fmt.Errorf("failed to sync directory %s: %w", dir, err)
 	}
 	return nil
@@ -335,13 +346,34 @@ func ReplaceFileDurable(source, target string) error {
 	if err := ReplaceFile(source, target); err != nil {
 		return err
 	}
-	return syncDir(filepath.Dir(target))
+	return SyncDir(filepath.Dir(target))
 }
 
 // SyncDir persists directory entry changes where the platform requires it.
 func SyncDir(path string) error {
+	if skipSync {
+		return nil
+	}
 	return syncDir(path)
 }
+
+// Sync commits the contents of f to stable storage. A pipe, terminal or
+// device such as /dev/null has nothing to persist, and syncing one fails, so
+// Sync syncs regular files only.
+func Sync(f *os.File) error {
+	if skipSync {
+		return nil
+	}
+	if info, err := f.Stat(); err == nil && !info.Mode().IsRegular() {
+		return nil
+	}
+	return f.Sync()
+}
+
+// skipSync turns syncs off in test binaries: a test cannot observe whether
+// data survived a crash, and the syncs took most of the time of the tests
+// that write state, the more so on Windows and macOS.
+var skipSync = testing.Testing()
 
 // WriteFileAtomicExclusive durably creates filePath without replacing an
 // existing file. It returns an error satisfying fs.ErrExist when the
@@ -358,7 +390,7 @@ func WriteFileAtomicExclusive(filePath string, data []byte, perm os.FileMode) er
 		_ = os.Remove(tempPath)
 		return fmt.Errorf("failed to install %s as %s: %w", tempPath, filePath, err)
 	}
-	if err := syncDir(dir); err != nil {
+	if err := SyncDir(dir); err != nil {
 		return fmt.Errorf("failed to sync directory %s: %w", dir, err)
 	}
 	return nil
@@ -369,7 +401,7 @@ func RemoveFileDurable(path string) error {
 	if err := Remove(path); err != nil {
 		return err
 	}
-	return syncDir(filepath.Dir(path))
+	return SyncDir(filepath.Dir(path))
 }
 
 func writeSyncedTempFile(dir, base string, data []byte, perm os.FileMode) (string, error) {
@@ -391,7 +423,7 @@ func writeSyncedTempFile(dir, base string, data []byte, perm os.FileMode) (strin
 		cleanup()
 		return "", fmt.Errorf("failed to set permissions on temp file %s: %w", tempPath, err)
 	}
-	if err := tempFile.Sync(); err != nil {
+	if err := Sync(tempFile); err != nil {
 		cleanup()
 		return "", fmt.Errorf("failed to sync temp file %s: %w", tempPath, err)
 	}

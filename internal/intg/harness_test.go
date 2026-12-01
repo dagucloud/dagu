@@ -68,6 +68,8 @@ steps:
 }
 
 func TestHarnessMultilineCommandPrompt(t *testing.T) {
+	parallelUnlessWindows(t)
+
 	if runtime.GOOS == "windows" {
 		t.Skip("uses cat as a fake harness provider")
 	}
@@ -111,6 +113,8 @@ steps:
 }
 
 func TestRetryRestoresHarnessConfigFromBaseConfig(t *testing.T) {
+	parallelUnlessWindows(t)
+
 	if runtime.GOOS == "windows" {
 		t.Skip("uses cat as a fake harness provider")
 	}

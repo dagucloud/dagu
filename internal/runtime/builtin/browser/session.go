@@ -47,6 +47,11 @@ const (
 	// sessionDownloadGrace is how long a command waits, after an act, for
 	// a download the act started to begin.
 	sessionDownloadGrace = time.Second
+	// sessionExitTimeout bounds the wait for a session's browser to exit. It
+	// covers the request to exit, the up to 5 s spent waiting for DevTools to
+	// stop answering, the browser's own exit time, and the up to 10 s its
+	// helpers get once it has gone, with 3 s to spare.
+	sessionExitTimeout = exitRequestTimeout + browserExitTimeout + 18*time.Second
 	// maxSessionTreeChars bounds the raw accessibility tree describe returns.
 	maxSessionTreeChars = 200_000
 	sessionIDLength     = 10
@@ -1084,11 +1089,11 @@ func (s *Sessions) Close(ctx context.Context, req CloseRequest) error {
 		if record.State == browserhost.StateEnded {
 			return nil
 		}
-		_, err := browserhost.Retire(ctx, store, record, s.now().Add(browserhost.SessionRetention))
+		_, err := retireSession(ctx, store, record, s.now().Add(browserhost.SessionRetention))
 		return err
 	}
 	if record.State != browserhost.StateEnded {
-		if err := browserhost.Release(ctx, store, record); err != nil {
+		if err := releaseSession(ctx, store, record); err != nil {
 			_ = lock.Unlock()
 			return err
 		}
@@ -1127,7 +1132,7 @@ func (s *Sessions) List(ctx context.Context) ([]SessionSummary, error) {
 			CreatedAt:  state.CreatedAt,
 			LastUsedAt: state.LastUsedAt,
 		}
-		switch record.State {
+		switch record.State { //nolint:exhaustive // A session neither ended nor running waits for its next command.
 		case browserhost.StateEnded:
 			summary.State = SessionEnded
 		case browserhost.StateRunning:
@@ -1189,7 +1194,7 @@ func (s *Sessions) use(ctx context.Context, id string) (*sessionUse, error) {
 		return nil, sessionEnded(id, "its browser closed")
 	case browserhost.StateInteractive:
 		if !record.Deadline.IsZero() && now.After(record.Deadline) {
-			_, retireErr := browserhost.Retire(ctx, store, record, now.Add(browserhost.SessionRetention))
+			_, retireErr := retireSession(ctx, store, record, now.Add(browserhost.SessionRetention))
 			use.release()
 			return nil, errors.Join(sessionEnded(id, "it was idle past its timeout"), retireErr)
 		}
@@ -1218,7 +1223,7 @@ func (u *sessionUse) attach(ctx context.Context, generate generateFunc) (engine,
 	})
 	if err != nil {
 		if probeErr := browserhost.Probe(ctx, record.CDPURL); errors.Is(probeErr, browserhost.ErrUnreachable) {
-			_, retireErr := browserhost.Retire(ctx, u.store, record, u.sessions.now().Add(browserhost.SessionRetention))
+			_, retireErr := retireSession(ctx, u.store, record, u.sessions.now().Add(browserhost.SessionRetention))
 			return nil, errors.Join(sessionEnded(record.ID, "its browser is no longer running"), retireErr)
 		}
 		return nil, fmt.Errorf("reattach the session's browser: %w", err)
@@ -1254,7 +1259,7 @@ func (u *sessionUse) retire(ctx context.Context, cause error) error {
 		_ = u.eng.Detach(context.WithoutCancel(ctx))
 		u.eng = nil
 	}
-	_, err := browserhost.Retire(ctx, u.store, u.record, u.sessions.now().Add(browserhost.SessionRetention))
+	_, err := retireSession(ctx, u.store, u.record, u.sessions.now().Add(browserhost.SessionRetention))
 	return errors.Join(cause, err)
 }
 
@@ -1345,6 +1350,50 @@ func closeSession(ctx context.Context, eng engine, store *browserhost.Store, rec
 	closeErr := eng.Close(context.WithoutCancel(ctx))
 	record.CDPURL = ""
 	return errors.Join(closeErr, browserhost.Release(ctx, store, record), store.Purge(record.ID))
+}
+
+// releaseSession closes a session's browser, deletes the files it owns, and
+// removes its record.
+func releaseSession(ctx context.Context, store *browserhost.Store, record browserhost.Record) error {
+	exitErr := exitSessionBrowser(ctx, record)
+	// Once the files are gone, the close has done what it promised.
+	if err := browserhost.Release(ctx, store, record); err != nil {
+		return errors.Join(err, exitErr)
+	}
+	return nil
+}
+
+// retireSession closes a session's browser and deletes the files it owns,
+// keeping its record, as ended, until keepUntil.
+func retireSession(ctx context.Context, store *browserhost.Store, record browserhost.Record, keepUntil time.Time) (browserhost.Record, error) {
+	exitErr := exitSessionBrowser(ctx, record)
+	// Once the files are gone, the close has done what it promised.
+	ended, err := browserhost.Retire(ctx, store, record, keepUntil)
+	if err != nil {
+		return ended, errors.Join(err, exitErr)
+	}
+	return ended, nil
+}
+
+// exitSessionBrowser asks a session's browser to exit and waits for it and
+// its helpers to exit, ending those that do not, before the session's
+// profile is deleted. Chrome stops answering DevTools before its processes
+// release the profile, and Windows deletes no file a process holds open.
+func exitSessionBrowser(ctx context.Context, record browserhost.Record) error {
+	if record.CDPURL == "" {
+		return nil
+	}
+	// A browser that has exited may have passed its ID to another program,
+	// whose children the tree would adopt and end.
+	pid := record.BrowserPID
+	if matched, _, _ := procutil.MatchesStartTime(pid, record.BrowserStartedAt); !matched {
+		pid = 0
+	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), sessionExitTimeout)
+	defer cancel()
+	return closeBrowser(ctx, pid, record.BrowserStartedAt, func(ctx context.Context) error {
+		return askToExit(ctx, record.CDPURL)
+	})
 }
 
 // reserveSession picks an unused session ID and creates its work directory.

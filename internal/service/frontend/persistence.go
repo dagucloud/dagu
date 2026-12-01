@@ -4,9 +4,15 @@
 package frontend
 
 import (
+	"context"
+	"sync/atomic"
+
 	"github.com/dagucloud/dagu/v2/internal/audit"
 	authmodel "github.com/dagucloud/dagu/v2/internal/auth"
+	"github.com/dagucloud/dagu/v2/internal/connection"
+	"github.com/dagucloud/dagu/v2/internal/connection/broker"
 	"github.com/dagucloud/dagu/v2/internal/connection/connect"
+	"github.com/dagucloud/dagu/v2/internal/connection/toolcatalog"
 	"github.com/dagucloud/dagu/v2/internal/dagpin"
 	"github.com/dagucloud/dagu/v2/internal/dagsettings"
 	"github.com/dagucloud/dagu/v2/internal/eventstore"
@@ -58,6 +64,41 @@ type Stores struct {
 	PublicWebhooks       publicwebhook.Store
 	// Projects is the project registry. It is nil while projects are off.
 	Projects project.Registry
-	// Connect runs connect sessions. It is nil without encrypted storage.
+	// Connections keeps OAuth apps and connections. It is nil without
+	// encrypted storage or while connections are off, as Connect,
+	// ToolCatalog, and ConnectEvents are.
+	Connections connection.Store
+	// StoredConnections opens the connections that an earlier run stored,
+	// or returns nil when there are none. It is set while connections are
+	// off, so workspace deletes and renames still check them.
+	StoredConnections func() (connection.Store, error)
+	// Connect runs connect sessions.
 	Connect *connect.Engine
+	// ToolCatalog reads the tool catalogs of connections. It is the
+	// process's one reader, which Connect's probes also save through.
+	ToolCatalog *toolcatalog.Reader
+	// ConnectEvents receives what Connect reports.
+	ConnectEvents *ConnectEvents
+	// RecordConnectionStatus records a status change that this process
+	// made to a connection or an OAuth app.
+	RecordConnectionStatus func(context.Context, broker.StatusChange)
+}
+
+// ConnectEvents passes the reports of a connect engine, which the stores
+// build before the API exists, to the handler that the server sets. A
+// report that comes before the handler is set is dropped.
+type ConnectEvents struct {
+	revoked atomic.Pointer[func(context.Context, connect.Revocation)]
+}
+
+// Revoked passes r to the handler that HandleRevoked set.
+func (e *ConnectEvents) Revoked(ctx context.Context, r connect.Revocation) {
+	if fn := e.revoked.Load(); fn != nil {
+		(*fn)(ctx, r)
+	}
+}
+
+// HandleRevoked sets the handler of Revoked.
+func (e *ConnectEvents) HandleRevoked(fn func(context.Context, connect.Revocation)) {
+	e.revoked.Store(&fn)
 }

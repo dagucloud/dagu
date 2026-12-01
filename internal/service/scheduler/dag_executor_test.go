@@ -23,6 +23,8 @@ import (
 )
 
 func TestDAGExecutor(t *testing.T) {
+	t.Parallel()
+
 	th := test.Setup(t, test.WithBuiltExecutable())
 
 	testDAG := th.DAG(t, `
@@ -228,6 +230,8 @@ func TestDAGExecutorBaseConfig(t *testing.T) {
 }
 
 func TestDAGExecutor_DistributedRetryUsesPreviousStatusParamsList(t *testing.T) {
+	t.Parallel()
+
 	dispatcher := &capturingDispatcher{}
 	dagExecutor := scheduler.NewDAGExecutor(dispatcher, nil, config.ExecutionModeDistributed, "")
 
@@ -259,6 +263,8 @@ func TestDAGExecutor_DistributedRetryUsesPreviousStatusParamsList(t *testing.T) 
 }
 
 func TestDAGExecutor_DistributedRetryTargetsManagedAgentOwner(t *testing.T) {
+	t.Parallel()
+
 	dispatcher := &capturingDispatcher{}
 	dagExecutor := scheduler.NewDAGExecutor(dispatcher, nil, config.ExecutionModeDistributed, "")
 	dag := &ir.DAG{Name: "agent-dag", YamlData: []byte("name: agent-dag\n")}
@@ -283,6 +289,8 @@ func TestDAGExecutor_DistributedRetryTargetsManagedAgentOwner(t *testing.T) {
 }
 
 func TestDAGExecutor_DistributedRetryPassesLegacyQueuedParams(t *testing.T) {
+	t.Parallel()
+
 	dispatcher := &capturingDispatcher{}
 	dagExecutor := scheduler.NewDAGExecutor(dispatcher, nil, config.ExecutionModeDistributed, "")
 
@@ -312,6 +320,8 @@ func TestDAGExecutor_DistributedRetryPassesLegacyQueuedParams(t *testing.T) {
 }
 
 func TestDAGExecutor_DistributedRetryCarriesAdmissionReservationToken(t *testing.T) {
+	t.Parallel()
+
 	dispatcher := &capturingDispatcher{}
 	dagExecutor := scheduler.NewDAGExecutor(dispatcher, nil, config.ExecutionModeDistributed, "")
 

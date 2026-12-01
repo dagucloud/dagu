@@ -13,6 +13,8 @@ import (
 )
 
 func TestMCPAuditSeedMiddlewareDefaultsWorkspace(t *testing.T) {
+	t.Parallel()
+
 	srv := &Server{}
 	handler := srv.mcpAuditSeedMiddleware()(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
 		source, ok := audit.SourceContextFromContext(r.Context())
@@ -25,6 +27,8 @@ func TestMCPAuditSeedMiddlewareDefaultsWorkspace(t *testing.T) {
 }
 
 func TestCredentialTypeFromRequestUsesDocumentedValues(t *testing.T) {
+	t.Parallel()
+
 	basicReq := httptest.NewRequest(http.MethodGet, "/mcp", nil)
 	basicReq.SetBasicAuth("admin", "secret")
 	require.Equal(t, "basic", credentialTypeFromRequest(basicReq))

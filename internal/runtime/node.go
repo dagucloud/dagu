@@ -63,6 +63,9 @@ type Node struct {
 	bypassPreconditions bool
 	// preconditionCancel interrupts the running precondition check.
 	preconditionCancel context.CancelFunc
+	// cmdReturned reports that the command of the latest attempt returned.
+	// Guarded by mu.
+	cmdReturned bool
 
 	outputSchemaOnce sync.Once
 	outputSchema     *jsonschema.Resolved
@@ -263,6 +266,12 @@ func (n *Node) clearExecCancel() {
 	n.execCancel = nil
 }
 
+func (n *Node) markCmdReturned() {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	n.cmdReturned = true
+}
+
 func (n *Node) isExecuting() bool {
 	n.mu.RLock()
 	defer n.mu.RUnlock()
@@ -311,6 +320,7 @@ func (n *Node) stopOutputFlusher(ctrl *flusherControl) {
 func (n *Node) runCommand(ctx context.Context, cmd executor.Executor, stepTimeout time.Duration) (int, error) {
 	startTime := time.Now()
 	err := cmd.Run(ctx)
+	n.markCmdReturned()
 
 	if err != nil {
 		elapsed := time.Since(startTime)
@@ -879,6 +889,8 @@ func (n *Node) setupExecutor(ctx context.Context, override ExecutorOverride) (co
 
 	// A new attempt decides again.
 	n.continueOnDecision = nil
+	// Its command has not run yet, so a forced stop stops it.
+	n.cmdReturned = false
 
 	// Reset the state
 	n.ResetError()
@@ -1290,6 +1302,13 @@ func (n *Node) Stop(ctx context.Context, intent cmdutil.TerminationIntent, allow
 	status := n.Status()
 	// Cleanup receives forced termination only after its graceful stop.
 	if status != ir.NodeRunning && (status != ir.NodeAborted || n.execCancel == nil || !intent.IsForce()) {
+		n.mu.Unlock()
+		return
+	}
+	// A forced stop after the command returned has nothing left to stop, so
+	// the runner gives the node the outcome of the attempt. The forced stop
+	// also ends the context that a next attempt would start under.
+	if intent.IsForce() && n.cmd != nil && n.cmdReturned {
 		n.mu.Unlock()
 		return
 	}

@@ -5,6 +5,7 @@ package spec101_workflow_tests_test
 
 import (
 	"encoding/json"
+	"encoding/xml"
 	"io"
 	"io/fs"
 	"os"
@@ -38,6 +39,7 @@ type jsonReport struct {
 		File   string           `json:"file"`
 		Errors []map[string]any `json:"errors"`
 	} `json:"invalid_files"`
+	UntestedDAGs []string `json:"untested_dags"`
 }
 
 // jsonKept is a kept object of the JSON report.
@@ -87,6 +89,59 @@ func TestWorkflowTestJSON(t *testing.T) {
 	require.Len(t, report.InvalidFiles, 1)
 	require.Equal(t, "workflows/smoke.test.yaml", report.InvalidFiles[0].File)
 	require.Contains(t, report.InvalidFiles[0].Errors[0]["message"], "rename")
+}
+
+// The JUnit report has one suite per test file: a failed case is a failure,
+// and an invalid case or test file an error.
+func TestWorkflowTestJUnit(t *testing.T) {
+	t.Parallel()
+
+	type problem struct {
+		Message string `xml:"message,attr"`
+		Text    string `xml:",chardata"`
+	}
+	var report struct {
+		Tests    int `xml:"tests,attr"`
+		Failures int `xml:"failures,attr"`
+		Errors   int `xml:"errors,attr"`
+		Suites   []struct {
+			Name  string `xml:"name,attr"`
+			Cases []struct {
+				Name    string   `xml:"name,attr"`
+				Time    string   `xml:"time,attr"`
+				Failure *problem `xml:"failure"`
+				Error   *problem `xml:"error"`
+			} `xml:"testcase"`
+		} `xml:"testsuite"`
+	}
+
+	dagu := harness.NewRunner(t)
+	result := dagu.Run("test", "--format", "junit", "workflows/failing.test.yaml", "workflows/ship.test.yaml", "workflows/smoke.test.yaml")
+	result.ExpectExitCode(2)
+	require.True(t, strings.HasPrefix(result.Stdout(), xml.Header), result.Stdout())
+	require.NoError(t, xml.Unmarshal([]byte(result.Stdout()), &report), result.Stdout())
+
+	require.Equal(t, 4, report.Tests)
+	require.Equal(t, 1, report.Failures)
+	require.Equal(t, 2, report.Errors)
+	require.Len(t, report.Suites, 3)
+
+	failing := report.Suites[0]
+	require.Equal(t, "workflows/failing.test.yaml", failing.Name)
+	require.Equal(t, "Run: expected status succeeded, got failed.", failing.Cases[0].Failure.Message)
+	require.Contains(t, failing.Cases[0].Failure.Text, "       Step \"deploy\": expected status skipped, got aborted.")
+
+	ship := report.Suites[1]
+	require.Len(t, ship.Cases, 2)
+	require.Contains(t, ship.Cases[0].Error.Message, `Param "build_date"`)
+	require.Equal(t, "0.000", ship.Cases[0].Time)
+	require.Nil(t, ship.Cases[1].Failure)
+	require.Nil(t, ship.Cases[1].Error)
+
+	smoke := report.Suites[2]
+	require.Equal(t, "workflows/smoke.test.yaml", smoke.Name)
+	require.Equal(t, "workflows/smoke.test.yaml", smoke.Cases[0].Name)
+	require.Contains(t, smoke.Cases[0].Error.Message, "rename")
 }
 
 // Each failed assertion and each list of a case that ran is in the JSON
@@ -143,9 +198,9 @@ func TestWorkflowTestRun(t *testing.T) {
 		stdout          string
 	}{
 		{"selects", "stops", "release.test.yaml", 0,
-			"PASS workflows/release.test.yaml: a failed build stops the deploy ("},
-		{"selects none", "^none$", "release.test.yaml", 0, "0 cases: 0 passed, 0 failed\n"},
-		{"file error", "none", "smoke.test.yaml", 2, "INVALID workflows/smoke.test.yaml\n"},
+			"PASS   workflows/release.test.yaml: a failed build stops the deploy  "},
+		{"selects none", "^none$", "release.test.yaml", 0, "Cases: 0 passed\n"},
+		{"file error", "none", "smoke.test.yaml", 2, "ERROR  workflows/smoke.test.yaml: test file is invalid\n"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -179,9 +234,9 @@ func TestWorkflowTestKeep(t *testing.T) {
 			if format == "json" {
 				dir = decodeReport(t, result.Stdout()).Cases[0].CaseDir
 			} else {
-				_, after, ok := strings.Cut(result.Stdout(), "  case directory ")
+				_, after, ok := strings.Cut(result.Stdout(), `Kept the case directory "`)
 				require.True(t, ok, result.Stdout())
-				dir, _, _ = strings.Cut(after, "\n")
+				dir, _, _ = strings.Cut(after, "\".\n")
 			}
 			require.True(t, filepath.IsAbs(dir), dir)
 			var redirect string

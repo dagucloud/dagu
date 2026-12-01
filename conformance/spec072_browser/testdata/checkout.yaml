@@ -6,12 +6,15 @@ llm:
   provider: local
   model: test-model
   base_url: ${LLM_BASE_URL}
+# The steps take turns in one browser; each keeps its own screenshots.
+max_active_steps: 1
 steps:
   - id: checkout
     action: browser.run
     with:
       url: ${SHOP_URL}
       browser:
+        share: shop
         screenshots: final
       do:
         - act: Click the Place order button
@@ -30,3 +33,19 @@ steps:
     run: |
       echo "${steps.checkout.outputs.order_number}" > order.out
       ls "$DAG_RUN_ARTIFACTS_DIR/browser/checkout" > shots.out
+  # The order page shows its number in full-width characters.
+  - id: order
+    action: browser.run
+    with:
+      url: ${SHOP_URL}/order
+      browser:
+        share: shop
+      do:
+        - expect: {text: "ABC123"}
+        - screenshot: receipt
+          when: {text: "注文番号: ABC123"}
+        - screenshot: never
+          when: {text: "XYZ"}
+  - id: record_order
+    depends: order
+    run: ls "$DAG_RUN_ARTIFACTS_DIR/browser/order" > receipt_shots.out

@@ -64,6 +64,12 @@ steps:
 	require.ErrorContains(t, err, `connection "ops-mail" not found`)
 	require.Equal(t, ir.Failed, dagAgent.Status(th.Context).Status)
 
+	// The stored status names the connections, so the run page shows them.
+	stored, err := th.DAGRunMgr.GetLatestStatus(th.Context, dag.DAG)
+	require.NoError(t, err)
+	require.Contains(t, stored.Error, `connection "work-google" not found`)
+	require.Contains(t, stored.Error, `connection "ops-mail" not found`)
+
 	require.Equal(t, []string{"ops/work-google[gmail]", "ops/ops-mail[]"}, checker.checks)
 	for _, node := range dagAgent.Status(th.Context).Nodes {
 		require.Equal(t, ir.NodeNotStarted, node.Status, "step %q ran", node.Step.Name)
@@ -115,6 +121,7 @@ func TestStoreConnections(t *testing.T) {
 	setToken := func(token string) {
 		_, err := store.UpdateTokenState(ctx, stored, func(st *connection.TokenState) error {
 			st.Status = connection.TokenStatusConnected
+			st.Account = "ops@example.com"
 			st.AccessTokens = map[string]connection.AccessToken{"": {Token: token, ExpiresAt: time.Now().Add(time.Hour)}}
 			return nil
 		})
@@ -122,7 +129,7 @@ func TestStoreConnections(t *testing.T) {
 	}
 	setToken("at-1")
 
-	checker := agent.NewStoreConnectionChecker(stores.ConnectionStore, stores.ConnectionLocks())
+	checker := agent.NewStoreConnectionChecker(stores.ConnectionStore, stores.ConnectionLocks(), nil)
 	conns := checker.Connections("ops")
 	conn, err := conns.Connection(ctx, "work")
 	require.NoError(t, err)
@@ -134,6 +141,9 @@ func TestStoreConnections(t *testing.T) {
 		require.Equal(t, "at-1", token)
 		setToken("at-2")
 	}
+	account, err := conns.Account(ctx, conn)
+	require.NoError(t, err)
+	require.Equal(t, "ops@example.com", account)
 
 	_, err = checker.Connections("sales").Connection(ctx, "work")
 	require.ErrorIs(t, err, connection.ErrNotFound)

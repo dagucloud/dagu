@@ -395,7 +395,7 @@ func runShellCommand(ctx context.Context, shell []string, commandToRun string, w
 	args := make([]string, len(shell)-1)
 	copy(args, shell[1:])
 	args = appendShellCommandFlag(shell[0], args)
-	args = append(args, commandToRun)
+	args = append(args, withPowerShellCoreModules(shell[0], commandToRun))
 	cmd := exec.CommandContext(ctx, shell[0], args...) // nolint:gosec
 	prepareConditionCommand(cmd)
 	cmd.Env = append(cmd.Env, AllEnvs(ctx)...)
@@ -406,6 +406,20 @@ func runShellCommand(ctx context.Context, shell []string, commandToRun string, w
 		return commandCheckError(ctx, err)
 	}
 	return nil
+}
+
+// withPowerShellCoreModules imports the core modules before a PowerShell
+// command, as a step script does, so its first cmdlet does not make Windows
+// PowerShell analyze every installed module. A using directive must be the
+// first statement, so such a command runs unchanged.
+func withPowerShellCoreModules(shell, command string) string {
+	if !cmdutil.IsPowerShell(shell) {
+		return command
+	}
+	if fields := strings.Fields(command); len(fields) > 0 && strings.EqualFold(fields[0], "using") {
+		return command
+	}
+	return cmdutil.PowerShellImportCoreModules + "; " + command
 }
 
 func appendShellCommandFlag(shell string, args []string) []string {

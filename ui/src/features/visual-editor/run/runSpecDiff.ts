@@ -1,7 +1,7 @@
 // Copyright (C) 2026 Yota Hamada
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-import type { ApiDAGDetails, DagDocModel } from '../contracts';
+import type { ApiDAGDetails, DagDocModel, DagType } from '../contracts';
 import {
   parseAllDocumentsAsServer,
   parseDagDocLenient,
@@ -112,6 +112,19 @@ function headValue(js: unknown): unknown {
 }
 
 /**
+ * The head with the type that a text without a `type` key inherits from the
+ * base config, which the server compares too. "graph" is the type of a
+ * missing key, so it adds nothing.
+ */
+function withInheritedType(head: unknown, type: DagType): unknown {
+  if (type === 'graph' || head === null || typeof head !== 'object') {
+    return head;
+  }
+  if (Array.isArray(head) || 'type' in head) return head;
+  return { ...head, type };
+}
+
+/**
  * The parsed top-level keys without the steps, the keys that only describe
  * or schedule runs, and the handlers other than init, with the later
  * documents: they define the local sub-DAGs that steps can call. The server
@@ -123,7 +136,7 @@ export function headOf(model: DagDocModel): string | null {
       model.sanitizedText ?? model.text
     );
     if (!doc || doc.errors.length > 0) return null;
-    const head = headValue(doc.toJS());
+    const head = withInheritedType(headValue(doc.toJS()), model.dagType);
     if (later.length === 0) return canonical(head);
     if (later.some((d) => d.errors.length > 0)) return null;
     return canonical([head, ...later.map((d) => d.toJS())]);
@@ -176,7 +189,8 @@ function stepsByName(
 export function diffRunSpec(
   snapshotText: string,
   liveText: string,
-  names: RunSpecNames = {}
+  names: RunSpecNames = {},
+  types: { snapshot?: DagType; live?: DagType } = {}
 ): RunSpecDiff {
   const result: RunSpecDiff = {
     headChanged: false,
@@ -184,8 +198,8 @@ export function diffRunSpec(
     removedFromLive: new Set(),
     addedInLive: new Set(),
   };
-  const snapshot = parseDagDocLenient(snapshotText);
-  const live = parseDagDocLenient(liveText);
+  const snapshot = parseDagDocLenient(snapshotText, types.snapshot);
+  const live = parseDagDocLenient(liveText, types.live);
   if (!snapshot.ok || !live.ok) {
     result.headChanged = true;
     return result;

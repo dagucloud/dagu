@@ -44,6 +44,11 @@ func extractExampleYAML(out string) string {
 }
 
 func TestExampleCommand(t *testing.T) {
+	// The command reads the configuration for experimental_connections, so
+	// every subtest reads an empty home and none of the developer's.
+	t.Setenv("DAGU_HOME", t.TempDir())
+	t.Setenv("DAGU_EXPERIMENTAL_CONNECTIONS", "false")
+
 	t.Run("ListAll", func(t *testing.T) {
 		out, err := runExampleCmd("example")
 		require.NoError(t, err)
@@ -70,5 +75,42 @@ func TestExampleCommand(t *testing.T) {
 			_, err = spec.LoadYAML(context.Background(), []byte(extractExampleYAML(out)), spec.WithoutEval())
 			require.NoError(t, err, "example %d failed to load", i)
 		}
+	})
+
+	// While experimental_connections is on, the connection starter DAGs
+	// follow the built-in examples and name the --connection.
+	t.Run("StarterNamesConnection", func(t *testing.T) {
+		t.Setenv("DAGU_EXPERIMENTAL_CONNECTIONS", "true")
+		out, err := runExampleCmd("example")
+		require.NoError(t, err)
+		assert.Contains(t, out, "connection-mcp-call")
+
+		starter := fmt.Sprintf("%d", cmd.ExampleCount()+1)
+		out, err = runExampleCmd("example", starter)
+		require.NoError(t, err)
+		assert.Contains(t, out, `connection: "work"`)
+		out, err = runExampleCmd("example", starter, "--connection", "ops-mail")
+		require.NoError(t, err)
+		assert.Contains(t, out, `connection: "ops-mail"`)
+
+		_, err = runExampleCmd("example", starter, "--connection", "Ops Mail")
+		require.Error(t, err)
+		_, err = runExampleCmd("example", "1", "--connection", "ops-mail")
+		require.ErrorContains(t, err, "connection-* examples")
+		_, err = runExampleCmd("example", "--connection", "ops-mail")
+		require.ErrorContains(t, err, "connection-* example")
+	})
+
+	// While it is off, neither the starter DAGs nor the flag exist.
+	t.Run("StarterHiddenWhileOff", func(t *testing.T) {
+		out, err := runExampleCmd("example")
+		require.NoError(t, err)
+		assert.NotContains(t, out, "connection-mcp-call")
+
+		starter := fmt.Sprintf("%d", cmd.ExampleCount()+1)
+		_, err = runExampleCmd("example", starter)
+		require.Error(t, err)
+		_, err = runExampleCmd("example", "1", "--connection", "ops-mail")
+		require.ErrorContains(t, err, "unknown flag: --connection")
 	})
 }

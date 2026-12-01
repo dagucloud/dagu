@@ -31,7 +31,9 @@ type Provider interface {
 	// client, endpoint, redirect URI, and requested scopes; opts carry the
 	// PKCE verifier.
 	Exchange(ctx context.Context, cfg *oauth2.Config, conn *connection.Connection, code string, opts ...oauth2.AuthCodeOption) (*oauth2.Token, error)
-	// Identity returns the account that token was issued for.
+	// Identity returns the account that token was issued for. A provider
+	// that cannot tell the account returns an empty Identity, and the
+	// connection then records no account.
 	Identity(ctx context.Context, app *connection.App, token *oauth2.Token) (Identity, error)
 	// Probe checks each of conn's services with token, issued to app, and
 	// returns one result per service. It returns once ctx ends, reporting
@@ -50,6 +52,29 @@ type Advisor interface {
 	// the provider reports with refresh_token_expires_in, given how long it
 	// stays valid, or "".
 	RefreshTokenFix(remaining time.Duration) string
+}
+
+// Guide is a Provider that links to the pages where an admin sets up its
+// clients. Its links hold no secret.
+type Guide interface {
+	// SetupLinks returns the provider's setup pages.
+	SetupLinks() SetupLinks
+	// EnableAPIsLink returns the page that enables apis, which are API IDs
+	// of the provider, in a client's project, or "" when it has none.
+	EnableAPIsLink(apis []string) string
+}
+
+// SetupLinks are the pages where an admin sets up a client of a provider.
+// A page that the provider does not have is empty.
+type SetupLinks struct {
+	// Clients lists the clients, and creates one.
+	Clients string
+	// ConsentScreen sets who may consent, such as the test users of an
+	// app in Testing status.
+	ConsentScreen string
+	// AdminTrust is where an organization's admin trusts a client that
+	// its policy blocks.
+	AdminTrust string
 }
 
 // Revoker is a Provider that can revoke refresh tokens. No token of a

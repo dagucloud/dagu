@@ -10,6 +10,7 @@ import {
 } from 'react';
 import type {
   DagEditOp,
+  DagType,
   EditResult,
   StepNameMap,
   TextEdit,
@@ -51,6 +52,8 @@ export interface EditSessionArgs {
   /** Receives every new text: from an edit, an undo or a redo. */
   setText(text: string): void;
   names: StepNameMap;
+  /** Type of a DAG whose text has no `type` key: the type of the base config. */
+  inheritedType?: DagType;
   /**
    * The visible YAML editor. When there is one, edits go through it, so the
    * editor keeps one undo stack for typed and visual edits.
@@ -103,6 +106,7 @@ export function useEditSession({
   text,
   setText,
   names,
+  inheritedType,
   editorRef,
 }: EditSessionArgs): EditSession {
   const [history] = useState<TextHistory>(() => createTextHistory(text));
@@ -173,8 +177,8 @@ export function useEditSession({
   );
   const apply = useCallback(
     (op: DagEditOp): EditResult =>
-      applyWith((input) => applyEdit(input, op, { names })),
-    [applyWith, names]
+      applyWith((input) => applyEdit(input, op, { names, inheritedType })),
+    [applyWith, names, inheritedType]
   );
 
   const move = useCallback(

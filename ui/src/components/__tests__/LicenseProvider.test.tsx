@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { act, render, screen, waitFor } from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
+import userEvent from '@/test/userEvent';
 import { useContext, useState } from 'react';
 import { SWRConfig, useSWRConfig } from 'swr';
 import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest';

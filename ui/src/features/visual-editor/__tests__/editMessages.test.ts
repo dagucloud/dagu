@@ -5,6 +5,9 @@ import { describe, expect, it } from 'vitest';
 import type { EditErrorCode } from '../contracts';
 import { translateStatic } from '@/i18n/translateStatic';
 import { canConvertForEdit, editErrorMessage } from '../editMessages';
+import { preloadStaticCatalogs } from '@/test/catalogs';
+
+preloadStaticCatalogs();
 
 const codes: EditErrorCode[] = [
   'parseError',

@@ -1230,7 +1230,9 @@ func (s *dagBuildState) buildHandlersAndSteps(defs *defaults) {
 	}
 
 	if steps, err := buildSteps(s.ctx, s.spec, s.result, defs); err != nil {
-		s.errs = append(s.errs, ir.NewValidationError("steps", nil, err))
+		for _, e := range splitLocated(err) {
+			s.errs = append(s.errs, ir.NewValidationError("steps", nil, e))
+		}
 	} else {
 		s.result.Steps = composeSteps(s.result.Steps, steps)
 	}
@@ -2811,8 +2813,11 @@ func buildContainerField(ctx buildContext, raw any) (*ir.Container, error) {
 				fmt.Errorf("failed to create decoder: %w", err))
 		}
 		if err := decoder.Decode(v); err != nil {
+			if errs := unknownFields(err, reflect.TypeFor[container](), within("container")); errs != nil {
+				return nil, locatedErrors("container", nil, errs)
+			}
 			return nil, ir.NewValidationError("container", nil,
-				fmt.Errorf("failed to decode container: %w", withLegacyKeyHint(err)))
+				fmt.Errorf("failed to decode container: %w", err))
 		}
 		return buildContainerFromSpec(ctx, &c)
 
@@ -4219,6 +4224,9 @@ func buildStepsFromMap(
 		DecodeHook:  typedUnionDecodeHook(),
 	})
 	if err := md.Decode(entries); err != nil {
+		if errs := unknownFields(err, reflect.TypeFor[map[string]step](), mapStepLocation); errs != nil {
+			return nil, locatedErrors("steps", entries, errs)
+		}
 		return nil, ir.NewValidationError("steps", entries, err)
 	}
 

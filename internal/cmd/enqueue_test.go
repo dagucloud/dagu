@@ -13,6 +13,8 @@ import (
 )
 
 func TestEnqueueCommand(t *testing.T) {
+	t.Parallel()
+
 	th := test.SetupCommand(t)
 
 	dagEnqueue := th.DAG(t, `steps:
@@ -61,9 +63,11 @@ steps:
 	}
 }
 
-// TestEnqueueCommand_StdinParams replaces the process-global os.Stdin, so it
-// must stay sequential to avoid feeding other commands.
+// The cases run the dagu binary with the params on its own stdin, so they
+// leave the stdin of the test process alone and run in parallel.
 func TestEnqueueCommand_StdinParams(t *testing.T) {
+	t.Parallel()
+
 	for _, tt := range []struct {
 		name  string
 		input string
@@ -75,18 +79,17 @@ func TestEnqueueCommand_StdinParams(t *testing.T) {
 		{name: "QuotedSpaces", input: `" hello world "`, want: "1= hello world  2=p2"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			th := test.SetupCommand(t)
+			t.Parallel()
+
+			th := test.SetupCommand(t, test.WithBuiltExecutable())
 			dag := th.DAG(t, `params: "p1 p2"
 steps:
   - name: "1"
     run: "echo \"params is $1 and $2\""
 `)
 
-			pipeCommandStdin(t, tt.input)
-
-			th.RunCommand(t, cmd.Enqueue(), test.CmdTest{
-				Args: []string{"enqueue", "--params-stdin", dag.Location},
-			})
+			output, err := runWithStdin(th, tt.input, "enqueue", "--params-stdin", dag.Location)
+			require.NoError(t, err, "output: %s", output)
 			status, err := th.DAGRunMgr.GetLatestStatus(th.Context, dag.DAG)
 			require.NoError(t, err)
 			require.Equal(t, ir.Queued, status.Status)

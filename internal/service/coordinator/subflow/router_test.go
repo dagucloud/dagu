@@ -11,6 +11,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/project"
+	"github.com/dagucloud/dagu/v2/internal/runctx"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
 	"github.com/dagucloud/dagu/v2/internal/runtime/executor"
 	"github.com/dagucloud/dagu/v2/internal/service/coordinator/subflow"
@@ -238,8 +239,9 @@ func TestLocalRejectsTargetWorker(t *testing.T) {
 }
 
 // A child of a run of a project other than the default one runs in
-// process, and is refused where the coordinator or a queue would take it,
-// since those serve only the default project.
+// process or waits in its project's queues, and is refused where the
+// coordinator would take it, since the coordinator serves only the default
+// project.
 func TestRouterRefusesRoutesOfOtherProjects(t *testing.T) {
 	t.Parallel()
 
@@ -257,13 +259,12 @@ func TestRouterRefusesRoutesOfOtherProjects(t *testing.T) {
 	assert.Equal(t, ir.Succeeded, got.Status)
 
 	enqueue := executor.EnqueueRequest{DAG: &ir.DAG{Name: "child"}, RootDAGRun: ir.NewDAGRunRef("root", "root-run"), RunID: "child-run"}
-	_, err = subflow.NewRouter(local).Enqueue(inProject("weather"), enqueue)
-	require.ErrorIs(t, err, project.ErrQueuedRun)
-	for _, name := range []string{"default", ""} {
+	projects := []string{"weather", "default", ""}
+	for _, name := range projects {
 		_, err = subflow.NewRouter(local).Enqueue(inProject(name), enqueue)
 		require.NoError(t, err, name)
 	}
-	assert.Equal(t, 2, local.enqueueCount)
+	assert.Equal(t, projects, local.projects, "each child is queued in its parent's project")
 }
 
 // A router that refuses workers refuses a child that would go to one, in any
@@ -305,10 +306,14 @@ type stubRunner struct {
 type stubEnqueuer struct {
 	*stubRunner
 	enqueueCount int
+	// projects holds the project of the run each enqueue came from.
+	projects []string
 }
 
-func (r *stubEnqueuer) Enqueue(context.Context, executor.EnqueueRequest) (executor.EnqueueResult, error) {
+func (r *stubEnqueuer) Enqueue(ctx context.Context, _ executor.EnqueueRequest) (executor.EnqueueResult, error) {
 	r.enqueueCount++
+	rCtx, _ := runctx.LookupContext(ctx)
+	r.projects = append(r.projects, rCtx.Project)
 	return executor.EnqueueResult{Status: ir.Queued}, nil
 }
 

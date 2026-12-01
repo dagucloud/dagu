@@ -14,6 +14,9 @@ import { I18nProps } from '../I18nProps';
 import { I18nProvider } from '../I18nProvider';
 import { I18nTemplate } from '../I18nTemplate';
 import { I18nText } from '../I18nText';
+import { preloadStaticCatalogs } from '@/test/catalogs';
+
+preloadStaticCatalogs();
 
 function ButtonLabel({ buttonText }: { buttonText: string }) {
   return <span>{buttonText}</span>;

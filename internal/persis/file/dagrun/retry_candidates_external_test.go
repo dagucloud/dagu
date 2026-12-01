@@ -156,6 +156,7 @@ func TestStoreListRetryCandidatesRemovesCandidateWhenRunIsGone(t *testing.T) {
 	assert.Empty(t, candidates)
 }
 
+// Allocations are counted for the whole process, so the test runs alone.
 func TestStoreListRetryCandidatesCachesUnchangedFiles(t *testing.T) {
 	ctx := context.Background()
 	baseDir := t.TempDir()
@@ -201,6 +202,8 @@ func TestStoreListRetryCandidatesCachesUnchangedFiles(t *testing.T) {
 }
 
 func TestStoreListRetryCandidatesBoundsCache(t *testing.T) {
+	t.Parallel()
+
 	tests := []struct {
 		name           string
 		limit          int

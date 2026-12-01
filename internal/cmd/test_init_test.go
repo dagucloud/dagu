@@ -19,7 +19,9 @@ import (
 // --init writes a test file whose case expects the facts of a run with its
 // mocks: a param for each required param without a default and each eval
 // that runs a command, the DAG-level precondition, step attempts above one,
-// handlers, and notifications. dagu test then passes the case.
+// handlers, and notifications. default_mock: {} covers the steps and
+// handlers with side effects, so mocks holds only the step precondition
+// that it leaves unhandled. dagu test then passes the case.
 func TestTestInit(t *testing.T) {
 	t.Parallel()
 
@@ -47,6 +49,10 @@ steps:
       repeat: while
       limit: 3
       interval_sec: 60
+  - id: gate
+    preconditions:
+      - condition: test -f /nonexistent
+    run: ./gate.sh
   - name: note
     action: log.write
     with:
@@ -64,9 +70,10 @@ handler_on:
 	assertFileContent(t, testPath, `params:
   region: eu
   stamp: ""
+default_mock: {}
 mocks:
-  poll: {}
-  handler_on.exit: {}
+  gate:
+    precondition: met
 cases:
   - name: initial
     precondition: met
@@ -76,6 +83,7 @@ cases:
         poll:
           status: succeeded
           attempts: 3
+        gate: succeeded
         note: succeeded
         handler_on.exit: succeeded
       notifications:
@@ -86,7 +94,7 @@ cases:
 
 	stdout, err = runTestCommand(t, home, testPath)
 	require.NoError(t, err)
-	assert.Contains(t, stdout, "PASS "+testReportPath(testPath)+": initial (")
+	assert.Contains(t, stdout, "PASS   "+testReportPath(testPath)+": initial  ")
 }
 
 // A written case that does not pass expects status: succeeded, and its
@@ -96,7 +104,7 @@ cases:
 func TestTestInitNotPassing(t *testing.T) {
 	t.Parallel()
 
-	const unfinished = "  the run did not finish, so the written expect is status: succeeded, not the run's result\n"
+	const unfinished = "       The run did not finish, so the written expect is status: succeeded, not the run's result.\n"
 	tests := []struct {
 		name   string
 		dag    string
@@ -123,9 +131,10 @@ steps:
             pattern: "^[A-Z]{3}$"
 `,
 			code:   testExitInvalid,
-			result: "INVALID",
-			report: "  mocks.ask.review.values: the task's form rejects them",
-			file: `mocks:
+			result: "ERROR ",
+			report: "       Field mocks.ask.review.values holds values the task's form rejects",
+			file: `default_mock: {}
+mocks:
   ask:
     review:
       decision: approve
@@ -153,9 +162,10 @@ steps:
       limit: ${params.n}
 `,
 			code:   testExitFailed,
-			result: "FAIL",
-			report: "  step tick: repeat limit 0 leaves the step continuous; mock it with results\n" + unfinished,
-			file: `cases:
+			result: "FAIL  ",
+			report: "       Step \"tick\": repeat limit 0 leaves the step continuous; mock it with results.\n" + unfinished,
+			file: `default_mock: {}
+cases:
   - name: initial
     expect:
       status: succeeded

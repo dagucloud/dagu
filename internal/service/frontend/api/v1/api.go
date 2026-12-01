@@ -26,6 +26,10 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
 	cmnvalue "github.com/dagucloud/dagu/v2/internal/cmn/value"
+	"github.com/dagucloud/dagu/v2/internal/connection"
+	"github.com/dagucloud/dagu/v2/internal/connection/broker"
+	"github.com/dagucloud/dagu/v2/internal/connection/connect"
+	"github.com/dagucloud/dagu/v2/internal/connection/toolcatalog"
 	"github.com/dagucloud/dagu/v2/internal/dagpin"
 	"github.com/dagucloud/dagu/v2/internal/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/dagsettings"
@@ -110,6 +114,14 @@ type API struct {
 	wikiStore            wiki.PageStore
 	workspaceWikiMu      sync.RWMutex
 	secretStore          secretpkg.Store
+	connectionStore      connection.Store
+	storedConnections    func() (connection.Store, error)
+	connectEngine        *connect.Engine
+	toolCatalog          *toolcatalog.Reader
+	toolCalls            toolCalls // Try it calls in flight
+	connectionStatus     func(context.Context, broker.StatusChange)
+	attention            attentionCounts
+	publicURL            func() string // The server's usable public URL, or empty
 	profileStore         profilepkg.Store
 	viewStore            view.Store
 	inventoryStore       inventory.Store
@@ -127,17 +139,24 @@ type API struct {
 	runArtifactDir       string // Artifacts of the runs that the API queues
 	leaseStaleThreshold  time.Duration
 	runSortDAGLimit      int
+	activityPageLimit    int       // Runs on an activity page; zero is activityPageSize
+	activityLiveReads    int       // Status reads for live runs; zero is activityLiveRunReads
+	activityQueueBounds  queueScan // Activity queue reads; zero is activityQueueScan
+	queueItemsScanLimit  int       // Records one queue item list scans; zero is queueItemsScanCap
+	queuesPageBounds     queueScan // Queues page reads; zero is queuesPageScan's caps
 	schedulerStateStore  schedulerstate.Store
 	backfillStore        backfill.Store
 	schedulerPauseStore  schedulerstate.PauseStore
 	selfUpgrader         SelfUpgrader
 	dagMutationNotifier  func(fileName string)
 	wikiMutationNotifier func()
+	connectionChanged    func()
 	baseConfigProvider   dagsettings.BaseConfigProvider
 	oidcRoleMapping      func() config.OIDCRoleMapping
 	openCodeHost         *opencodehost.Host
 	workspaceDeprecation deprecation.Sources
 	serviceDAGFailures   failureStreaks
+	serviceDAGReads      serviceDAGDirectoryReads
 	activities           activityCache
 	activityReads        singleflight.Group
 	runChanges           runChanges
@@ -171,7 +190,7 @@ type NotificationService interface {
 	GetChannel(ctx context.Context, channelID string) (*notificationmodel.Channel, error)
 	SaveChannel(ctx context.Context, channel *notificationmodel.Channel, updatedBy string) (*notificationmodel.Channel, error)
 	DeleteChannel(ctx context.Context, channelID string) error
-	SendChannelTest(ctx context.Context, channelID string) ([]notificationservice.TestResult, error)
+	SendChannelTest(ctx context.Context, channelID string, opts ...notificationservice.TestOption) ([]notificationservice.TestResult, error)
 	SendTest(ctx context.Context, dagName, targetID string, eventType eventstore.EventType, opts ...notificationservice.TestOption) ([]notificationservice.TestResult, error)
 	CommandChannelsEnabled() bool
 }
@@ -185,7 +204,7 @@ type IncidentService interface {
 	ListPolicySets(ctx context.Context) ([]*incidentmodel.PolicySet, error)
 	SavePolicySet(ctx context.Context, policySet *incidentmodel.PolicySet, updatedBy string) (*incidentmodel.PolicySet, error)
 	DeletePolicySet(ctx context.Context, scope incidentmodel.PolicyScope, workspaceName, dagName string) error
-	SendProviderTest(ctx context.Context, providerID string) (*incidentservice.TestResult, error)
+	SendProviderTest(ctx context.Context, providerID string, opts ...incidentservice.TestOption) (*incidentservice.TestResult, error)
 }
 
 // CloudReportService lets administrators see and choose what the server
@@ -328,6 +347,43 @@ func WithWorkspaceBaseConfigProvider(provider dagsettings.BaseConfigProvider) AP
 func WithSecretStore(store secretpkg.Store) APIOption {
 	return func(a *API) {
 		a.secretStore = store
+	}
+}
+
+// WithConnections returns an APIOption that sets the store of OAuth apps
+// and connections, the engine that connects and removes them, and the
+// reader of their tool catalogs.
+func WithConnections(store connection.Store, engine *connect.Engine, catalog *toolcatalog.Reader) APIOption {
+	return func(a *API) {
+		a.connectionStore = store
+		a.connectEngine = engine
+		a.toolCatalog = catalog
+	}
+}
+
+// WithStoredConnections returns an APIOption that sets what opens the
+// connections stored by an earlier run while the API has no connection
+// store. Workspace deletes and renames check them. open returns nil when
+// none are stored.
+func WithStoredConnections(open func() (connection.Store, error)) APIOption {
+	return func(a *API) {
+		a.storedConnections = open
+	}
+}
+
+// WithConnectionStatusRecorder returns an APIOption that sets where the
+// API records the status changes it makes to OAuth apps.
+func WithConnectionStatusRecorder(record func(context.Context, broker.StatusChange)) APIOption {
+	return func(a *API) {
+		a.connectionStatus = record
+	}
+}
+
+// WithPublicURLResolver returns an APIOption that sets how the API finds
+// the server's usable public URL, which is empty when it has none.
+func WithPublicURLResolver(resolve func() string) APIOption {
+	return func(a *API) {
+		a.publicURL = resolve
 	}
 }
 
@@ -523,6 +579,15 @@ func WithDAGMutationNotifier(fn func(fileName string)) APIOption {
 	}
 }
 
+// WithConnectionChangedNotifier returns an APIOption that is called after a
+// connection is removed or its new tokens go live, which change what needs
+// attention without a connection event.
+func WithConnectionChangedNotifier(fn func()) APIOption {
+	return func(a *API) {
+		a.connectionChanged = fn
+	}
+}
+
 // WithWikiMutationNotifier returns an APIOption that is called after successful
 // Wiki page mutations that should invalidate live Wiki views.
 func WithWikiMutationNotifier(fn func()) APIOption {
@@ -663,6 +728,10 @@ func (a *API) ConfigureRoutes(ctx context.Context, r chi.Router, writeTimeout ti
 	if err != nil {
 		return err
 	}
+	workerAccessAuthorization, err := a.workerAccessAuthorization(swagger)
+	if err != nil {
+		return err
+	}
 
 	r.Group(func(r chi.Router) {
 		r.Use(a.restAuditSeedMiddleware())
@@ -672,6 +741,10 @@ func (a *API) ConfigureRoutes(ctx context.Context, r chi.Router, writeTimeout ti
 		r.Use(frontendauth.Middleware(authOptions))
 		r.Use(a.restAuditSubjectMiddleware())
 		r.Use(remoteNodeAuthorization)
+		r.Use(workerAccessAuthorization)
+		if !a.config.ConnectionsEnabled {
+			r.Use(hideConnectionRoutes(mountedAPIPath))
+		}
 		r.Use(humanTaskInputMiddleware(mountedAPIPath))
 		r.Use(inventoryBodyMiddleware(mountedAPIPath))
 		if a.config.Server.StrictValidation {
@@ -688,6 +761,7 @@ func (a *API) ConfigureRoutes(ctx context.Context, r chi.Router, writeTimeout ti
 		middlewares := []api.StrictMiddlewareFunc{
 			validateDAGFileNameMiddleware,
 			resetSyncWriteDeadline(writeTimeout),
+			localhostOrigin(a.evaluateBasePath(ctx)),
 		}
 		options := api.StrictHTTPServerOptions{
 			RequestErrorHandlerFunc: func(w http.ResponseWriter, r *http.Request, _ error) {
@@ -796,7 +870,7 @@ func (a *API) logRESTAuthDenied(r *http.Request, reason string, apiKey *auth.API
 		"result":        "denied",
 		"denial_reason": reason,
 		"resource_type": "rest_request",
-		"resource_id":   r.URL.Path,
+		"resource_id":   coordinator.RedactInvites(r.URL.Path),
 		"http_method":   r.Method,
 	})
 }

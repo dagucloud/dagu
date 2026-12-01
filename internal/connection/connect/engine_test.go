@@ -149,14 +149,14 @@ func TestRefreshTokenExpiryFromExchange(t *testing.T) {
 
 // A consent names the other connections of its workspace that hold the
 // same account through the same client, whichever app record holds it.
-// One in another workspace, of another client, or of another account is
-// not named. A connection whose token state cannot be read is skipped,
-// since the check only warns.
+// One in another workspace, of another client, of the same client ID on
+// another server, or of another account is not named. A connection whose
+// token state cannot be read is skipped, since the check only warns.
 func TestConsentNamesDuplicates(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
 	ctx := context.Background()
-	appWith := func(clientID string) string {
+	appWith := func(clientID, tokenURL string) string {
 		app, err := f.store.CreateApp(ctx, &connection.App{
 			Name:         clientID,
 			Provider:     f.conn.Provider,
@@ -164,11 +164,16 @@ func TestConsentNamesDuplicates(t *testing.T) {
 			ClientID:     clientID,
 			ClientSecret: "secret",
 			ClientType:   connection.ClientTypeWeb,
+			Endpoints:    &connection.Endpoints{Token: tokenURL},
 		})
 		require.NoError(t, err)
 		return app.ID
 	}
-	sameClient, otherClient := appWith("client"), appWith("other-client")
+	sameClient, otherClient := appWith("client", f.provider.server.URL), appWith("other-client", f.provider.server.URL)
+	// A client ID, like an account's sub, is unique only per server.
+	otherServer := appWith("client", "https://other.example/token")
+	// The same server entered another way is still the same client.
+	respelled := appWith("client", strings.Replace(f.provider.server.URL, "http://", "HTTP://", 1)+"/")
 	var broken *connection.Connection
 	for _, other := range []struct {
 		workspace, name, app, accountID string
@@ -178,6 +183,8 @@ func TestConsentNamesDuplicates(t *testing.T) {
 		{"ops", "broken", f.conn.App, "sub-1"},
 		{"ops", "colleague", f.conn.App, "sub-2"},
 		{"ops", "stranger", otherClient, "sub-1"},
+		{"ops", "namesake", otherServer, "sub-1"},
+		{"ops", "respelled", respelled, "sub-1"},
 		{"dev", "elsewhere", f.conn.App, "sub-1"},
 	} {
 		conn, err := f.store.Create(ctx, &connection.Connection{
@@ -204,7 +211,7 @@ func TestConsentNamesDuplicates(t *testing.T) {
 	status, err := f.engine.Session(ctx, f.conn, auth.SessionID)
 	require.NoError(t, err)
 	assert.Equal(t, connect.PhaseConfirm, status.Phase)
-	assert.ElementsMatch(t, []string{"twin", "copy"}, status.Duplicates)
+	assert.ElementsMatch(t, []string{"twin", "copy", "respelled"}, status.Duplicates)
 }
 
 // A refresh token is required only for an access token that expires.
@@ -247,13 +254,17 @@ func TestCompleteServesItsModes(t *testing.T) {
 	assert.ErrorIs(t, f.engine.Callback(context.Background(), params), connect.ErrCallbackRefused)
 	other := *f.conn
 	other.ID = "other"
-	assert.ErrorIs(t, f.engine.Complete(context.Background(), &other, params), connect.ErrCallbackRefused)
-	require.NoError(t, f.engine.Complete(context.Background(), f.conn, params))
+	_, err := f.engine.Complete(context.Background(), &other, params)
+	assert.ErrorIs(t, err, connect.ErrCallbackRefused)
+	confirmed, err := f.engine.Complete(context.Background(), f.conn, params)
+	require.NoError(t, err)
+	assert.False(t, confirmed)
 	assert.Equal(t, connection.SessionPhaseConfirm, f.state(t).Session.Phase)
 
 	f.useClientType(t, connection.ClientTypeWeb)
 	auth = f.start(t, connect.StartOptions{User: starter, Redirect: serverCallback})
-	assert.ErrorIs(t, f.engine.Complete(context.Background(), f.conn, f.provider.consent(t, auth)), connect.ErrCallbackRefused)
+	_, err = f.engine.Complete(context.Background(), f.conn, f.provider.consent(t, auth))
+	assert.ErrorIs(t, err, connect.ErrCallbackRefused)
 	assert.Equal(t, 1, f.provider.exchanges())
 }
 

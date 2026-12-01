@@ -402,7 +402,9 @@ async function settle() {
     if (vi.isFakeTimers()) {
       await vi.advanceTimersByTimeAsync(40);
     } else {
-      await new Promise((resolve) => setTimeout(resolve, 40));
+      await new Promise((resolve) =>
+        requestAnimationFrame(() => requestAnimationFrame(resolve))
+      );
     }
   });
 }
@@ -421,6 +423,12 @@ async function clickSave(
 }
 
 beforeEach(() => {
+  // jsdom runs animation frames every 16 ms, and a Save click waits for
+  // two of them. Here a frame runs on the next task.
+  vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) =>
+    setTimeout(() => cb(performance.now()), 0)
+  );
+  vi.stubGlobal('cancelAnimationFrame', clearTimeout);
   localStorage.clear();
   mocks.editorMounts = 0;
   mocks.canWrite = true;
@@ -1129,6 +1137,31 @@ describe('DAGSpec visual view', () => {
       dag: { name: 'example', steps: [{ name: 'extract' }] },
       issues: [issue],
       referenceScope,
+      inheritedType: 'graph',
+    });
+  });
+
+  // The type of a built DAG is the type of the base config only when its
+  // text has no `type` key. Right after a user removes the key, the last
+  // result still has the type that the key set.
+  it.each([
+    ['a text without a type key', savedSpec, 'chain'],
+    ['a text that sets the type', `type: chain\n${savedSpec}`, 'graph'],
+  ])('gives the inherited type of %s', async (_name, spec, inherited) => {
+    const dag = {
+      name: 'example',
+      type: 'chain',
+      steps: [{ name: 'extract' }],
+    };
+    mocks.useQuery.mockReturnValue(specData({ spec, dag }));
+    mocks.post.mockResolvedValue({
+      data: { valid: true, errors: [], issues: [], dag },
+    });
+    await renderSpec();
+    await settle();
+
+    expect(visual.props?.validation).toMatchObject({
+      inheritedType: inherited,
     });
   });
 

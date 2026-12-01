@@ -122,6 +122,8 @@ type QueueProcessor struct {
 	lock                   sync.Mutex
 	backoffConfig          BackoffConfig
 	leaseStaleThreshold    time.Duration
+	scanItemLimit          int
+	fallbackInterval       time.Duration
 }
 
 type queue struct {
@@ -336,6 +338,8 @@ func NewQueueProcessor(
 		leaseStaleThreshold: dagrun.DefaultStaleLeaseThreshold,
 		workerStaleAfter:    dispatch.DefaultStaleWorkerHeartbeatThreshold,
 		isSuspended:         func(context.Context, string) (bool, error) { return false, nil },
+		scanItemLimit:       queueScanItemLimit,
+		fallbackInterval:    queueProcessFallbackInterval,
 	}
 
 	for _, opt := range opts {
@@ -398,7 +402,7 @@ func (p *QueueProcessor) loop(ctx context.Context) {
 		case <-p.quit:
 			return
 		case <-p.wakeUpCh:
-		case <-time.After(queueProcessFallbackInterval):
+		case <-time.After(p.fallbackInterval):
 			// wake up the queue processor on interval in case event is missed
 		}
 
@@ -628,7 +632,7 @@ func (p *QueueProcessor) processQueueItems(
 		}(item)
 	}
 	wg.Wait()
-	q.deferScan(generation, time.Now().Add(queueProcessFallbackInterval))
+	q.deferScan(generation, time.Now().Add(p.fallbackInterval))
 	p.wakeUp()
 }
 
@@ -638,7 +642,7 @@ func (p *QueueProcessor) parkQueueScan(q *queue, generation queueScanGeneration)
 }
 
 func (p *QueueProcessor) finishQueueScan(q *queue, generation queueScanGeneration, retryNeeded bool) {
-	q.finishScan(generation, retryNeeded, time.Now().Add(queueProcessFallbackInterval))
+	q.finishScan(generation, retryNeeded, time.Now().Add(p.fallbackInterval))
 	p.wakeUp()
 }
 
@@ -661,7 +665,7 @@ func (p *QueueProcessor) listQueueScanPage(
 			ctx,
 			queueName,
 			rotatingCursor,
-			queueScanItemLimit-queueHeadItemLimit,
+			p.scanItemLimit-queueHeadItemLimit,
 		)
 		if errors.Is(err, pagination.ErrInvalidCursor) && attempt == 0 {
 			logger.Debug(ctx, "Queue scan cursor invalidated; restarting from head")
@@ -672,7 +676,7 @@ func (p *QueueProcessor) listQueueScanPage(
 			return pagination.CursorResult[queuedomain.QueuedItemData]{}, err
 		}
 
-		items := make([]queuedomain.QueuedItemData, 0, queueScanItemLimit)
+		items := make([]queuedomain.QueuedItemData, 0, p.scanItemLimit)
 		items = append(items, head.Items...)
 		seen := map[string]struct{}{head.Items[0].ID(): {}}
 		for _, item := range rotating.Items {

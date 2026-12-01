@@ -1,13 +1,12 @@
 // Copyright (C) 2026 Yota Hamada
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-import { expect, test } from '@playwright/test';
+import { expect, test } from './helpers/test';
 import {
   loadStack,
   loginViaAPI,
-  loginViaUI,
+  signInAsAdmin,
   uniqueName,
-  useDefaultWorkspaceScope,
   waitForDAGAvailable,
   writeLocalDAG,
 } from './helpers/e2e';
@@ -36,8 +35,7 @@ steps:
 `
   );
   await waitForDAGAvailable(request, token, fileName);
-  await loginViaUI(page, stack.auth.adminUsername, stack.auth.adminPassword);
-  await useDefaultWorkspaceScope(page);
+  await signInAsAdmin(page, { defaultScope: true });
 
   await page.goto('/dags/');
   await page.getByPlaceholder('Filter by workflow name...').fill(dagName);
@@ -72,6 +70,9 @@ steps:
   expect(path()).toBe('/dags');
   await rowBody.click();
   await expect(overlay).toBeVisible();
+  // Back closes the overlay once the workflow page in it has rendered.
+  await expect.poll(path).toBe(`/dags/${dagName}`);
+  await expect(overlay.getByTestId('ww-pane')).toBeVisible();
   await page.goBack();
   await expect(overlay).toHaveCount(0);
   expect(path()).toBe('/dags');

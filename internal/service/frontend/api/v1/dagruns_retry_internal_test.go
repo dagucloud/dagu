@@ -42,6 +42,7 @@ func (c *retryCoordinatorRecorder) Dispatch(_ context.Context, req dispatch.Disp
 }
 
 func TestResumeManagedAttemptTargetsOwningWorker(t *testing.T) {
+	t.Parallel()
 	dag := &ir.DAG{
 		Name: "managed_resume", YamlData: []byte("name: managed_resume"),
 		WorkerSelector: map[string]string{"region": "apac"},
@@ -70,6 +71,7 @@ func TestResumeManagedAttemptTargetsOwningWorker(t *testing.T) {
 }
 
 func TestResumeSubDAGRunDispatchesCheckpointWithRoot(t *testing.T) {
+	t.Parallel()
 	fixture := newStoredChildResumeFixture(t)
 	recorder := &retryCoordinatorRecorder{}
 	a := &API{
@@ -96,6 +98,7 @@ func TestResumeSubDAGRunDispatchesCheckpointWithRoot(t *testing.T) {
 }
 
 func TestResumeSubDAGRunDispatchFailureRollsBackChild(t *testing.T) {
+	t.Parallel()
 	fixture := newStoredChildResumeFixture(t)
 	dispatchErr := errors.New("coordinator unavailable")
 	recorder := &retryCoordinatorRecorder{dispatchErr: dispatchErr}
@@ -115,6 +118,7 @@ func TestResumeSubDAGRunDispatchFailureRollsBackChild(t *testing.T) {
 }
 
 func TestResumeSubDAGRunLaunchFailureRollsBackChild(t *testing.T) {
+	t.Parallel()
 	fixture := newStoredChildResumeFixture(t)
 	cfg := &config.Config{Paths: config.PathsConfig{Executable: filepath.Join(t.TempDir(), "missing-dagu")}}
 	a := &API{
@@ -131,6 +135,7 @@ func TestResumeSubDAGRunLaunchFailureRollsBackChild(t *testing.T) {
 }
 
 func TestResumeSubDAGRunActiveChild(t *testing.T) {
+	t.Parallel()
 	for _, statusCode := range []ir.Status{ir.Running, ir.Queued} {
 		t.Run(statusCode.String(), func(t *testing.T) {
 			root := ir.NewDAGRunRef("root", "root-run")
@@ -154,6 +159,7 @@ func TestResumeSubDAGRunActiveChild(t *testing.T) {
 }
 
 func TestReferencedAttemptReturnsDetachedStorageRoot(t *testing.T) {
+	t.Parallel()
 	root := ir.NewDAGRunRef("root", "root-run")
 	child := ir.NewDAGRunRef("child", "child-run")
 	attempt := &manualStepAttempt{dag: &ir.DAG{Name: child.Name}}
@@ -204,6 +210,7 @@ func newStoredChildResumeFixture(t *testing.T) storedChildResumeFixture {
 // A resolved child of a waiting root resumes through a step retry of the
 // root's call step, so a worker continues the child inside the root run.
 func TestResumeResolvedSubDAGRunDispatchesRootPath(t *testing.T) {
+	t.Parallel()
 	fixture := newStoredWaitingCallFixture(t)
 	recorder := &retryCoordinatorRecorder{}
 	a := &API{
@@ -239,6 +246,7 @@ func TestResumeResolvedSubDAGRunDispatchesRootPath(t *testing.T) {
 // dispatched on its own has its own claim, even on the root's worker, so its
 // session does not pin the root.
 func TestResumeResolvedSubDAGRunTargetsSessionOwner(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name       string
 		childClaim string
@@ -288,6 +296,7 @@ func rewriteStatus(t *testing.T, attempt dagrun.Attempt, edit func(*ir.DAGRunSta
 }
 
 func TestResumeResolvedSubDAGRunDispatchFailureRollsBackPath(t *testing.T) {
+	t.Parallel()
 	fixture := newStoredWaitingCallFixture(t)
 	dispatchErr := errors.New("coordinator unavailable")
 	a := &API{
@@ -370,6 +379,7 @@ func (s *detachedAttemptStore) FindAttempt(context.Context, ir.DAGRunRef) (dagru
 }
 
 func TestRetryDAGRun_DispatchesRetryToCoordinator(t *testing.T) {
+	t.Parallel()
 	ctx := auth.WithUser(context.Background(), &auth.User{Username: "alice"})
 	tmpDir := t.TempDir()
 
@@ -450,6 +460,7 @@ steps:
 }
 
 func TestRetryDAGRun_RejectsDistributedBuildWorkflow(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	tmpDir := t.TempDir()
 	dagFile := filepath.Join(tmpDir, "build-retry.yaml")
@@ -515,6 +526,7 @@ steps:
 }
 
 func TestRetryDAGRun_RejectsMismatchedBodyDagRunID(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 
 	api := &API{
@@ -544,6 +556,7 @@ func TestRetryDAGRun_RejectsMismatchedBodyDagRunID(t *testing.T) {
 }
 
 func TestRetryDAGRun_RejectsWaitingDAGAndStepRetry(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	dag := &ir.DAG{
 		Name:  "waiting_retry_dag",
@@ -608,6 +621,7 @@ func TestRetryDAGRun_RejectsWaitingDAGAndStepRetry(t *testing.T) {
 }
 
 func TestRetryDAGRun_ResolvesLatestPathDagRunID(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	tmpDir := t.TempDir()
 
@@ -674,6 +688,7 @@ steps:
 }
 
 func TestRetryDAGRun_TargetsPersistedChildStepFromRoot(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	rootRef := ir.NewDAGRunRef("root_retry_dag", "root-run")
 	rootStep := ir.Step{
@@ -767,6 +782,7 @@ func TestRetryDAGRun_TargetsPersistedChildStepFromRoot(t *testing.T) {
 }
 
 func TestRetryDAGRun_RejectsIncludeDownstreamWithoutStep(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	includeDownstream := true
 	apiServer := &API{
@@ -791,6 +807,7 @@ func TestRetryDAGRun_RejectsIncludeDownstreamWithoutStep(t *testing.T) {
 }
 
 func TestRetryDAGRun_RejectsBypassPreconditionsWithoutStep(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	bypassPreconditions := true
 	apiServer := &API{
@@ -851,6 +868,7 @@ func TestRetryDAGRunSchema_StepScopedOptionsRequireStepName(t *testing.T) {
 }
 
 func TestRetryDAGRun_DispatchesIncludeDownstream(t *testing.T) {
+	t.Parallel()
 	ctx := auth.WithUser(context.Background(), &auth.User{Username: "alice"})
 	tmpDir := t.TempDir()
 
@@ -928,6 +946,7 @@ steps:
 }
 
 func TestRetryDAGRun_DispatchesBypassPreconditions(t *testing.T) {
+	t.Parallel()
 	ctx := auth.WithUser(context.Background(), &auth.User{Username: "alice"})
 	tmpDir := t.TempDir()
 
