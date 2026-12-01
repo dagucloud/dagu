@@ -22,7 +22,7 @@ const (
 // files that may be momentarily held by another process.
 func ReadFile(path string) ([]byte, error) {
 	var data []byte
-	err := retryWindowsFileOp(func() error {
+	err := retryWindowsConcurrentOp(func() error {
 		readData, err := os.ReadFile(path) //nolint:gosec // caller controls internal path
 		if err != nil {
 			return err
@@ -37,7 +37,7 @@ func ReadFile(path string) ([]byte, error) {
 // violations while another process releases it.
 func Open(path string) (*os.File, error) {
 	var file *os.File
-	err := retryWindowsFileOp(func() error {
+	err := retryWindowsConcurrentOp(func() error {
 		opened, err := os.Open(path) //nolint:gosec // caller controls internal path
 		file = opened
 		return err
@@ -56,7 +56,7 @@ func ReadFileWithRetry(path string) ([]byte, error) {
 // MkdirAll creates a directory tree, retrying transient Windows sharing
 // violations while another process releases a path.
 func MkdirAll(path string, perm os.FileMode) error {
-	return retryWindowsFileOp(func() error {
+	return retryWindowsConcurrentOp(func() error {
 		return os.MkdirAll(path, perm)
 	})
 }
@@ -64,7 +64,7 @@ func MkdirAll(path string, perm os.FileMode) error {
 // ReadDir reads a directory, retrying transient Windows sharing violations.
 func ReadDir(path string) ([]os.DirEntry, error) {
 	var entries []os.DirEntry
-	err := retryWindowsFileOp(func() error {
+	err := retryWindowsConcurrentOp(func() error {
 		readEntries, err := os.ReadDir(path)
 		entries = readEntries
 		return err
@@ -75,7 +75,7 @@ func ReadDir(path string) ([]os.DirEntry, error) {
 // Stat returns file information, retrying transient Windows sharing violations.
 func Stat(path string) (os.FileInfo, error) {
 	var info os.FileInfo
-	err := retryWindowsFileOp(func() error {
+	err := retryWindowsConcurrentOp(func() error {
 		fileInfo, err := os.Stat(path)
 		info = fileInfo
 		return err
@@ -173,7 +173,7 @@ func removeAllWithRetry(path string, info os.FileInfo) error {
 
 // Rename retries transient Windows sharing violations while renaming a file.
 func Rename(oldPath, newPath string) error {
-	return retryWindowsFileOp(func() error {
+	return retryWindowsConcurrentOp(func() error {
 		return os.Rename(oldPath, newPath)
 	})
 }
@@ -189,7 +189,7 @@ func RenameWithRetry(oldPath, newPath string) error {
 // sharing violations that can happen while another process is still releasing
 // the target file handle.
 func ReplaceFile(source, target string) error {
-	return retryWindowsFileOp(func() error {
+	return retryWindowsConcurrentOp(func() error {
 		return replaceFile(source, target)
 	})
 }
@@ -205,14 +205,35 @@ func ReplaceFileWithRetry(source, target string) error {
 
 // retryWindowsFileOp retries transient Windows file operation failures.
 func retryWindowsFileOp(op func() error) error {
-	return retryWindowsFileOpContext(context.Background(), op)
+	return retryWindowsFileOpWithFilter(context.Background(), op, false)
+}
+
+// retryWindowsConcurrentOp retries Windows sharing violations and concurrent
+// access-denied errors (for example during concurrent delete-pending reads or
+// atomic file replacements).
+func retryWindowsConcurrentOp(op func() error) error {
+	return retryWindowsFileOpWithFilter(context.Background(), op, true)
 }
 
 // retryWindowsFileOpContext is retryWindowsFileOp that stops retrying when
 // ctx ends, and then returns the last error of op.
 func retryWindowsFileOpContext(ctx context.Context, op func() error) error {
+	return retryWindowsFileOpWithFilter(ctx, op, false)
+}
+
+func shouldRetryWindowsOp(err error, allowAccessDenied bool) bool {
+	if IsTransientFileError(err) {
+		return true
+	}
+	return allowAccessDenied &&
+		runtime.GOOS == "windows" &&
+		!errors.Is(err, os.ErrNotExist) &&
+		isWindowsAccessDeniedError(err)
+}
+
+func retryWindowsFileOpWithFilter(ctx context.Context, op func() error, allowAccessDenied bool) error {
 	err := op()
-	if err == nil || !IsTransientFileError(err) {
+	if err == nil || !shouldRetryWindowsOp(err, allowAccessDenied) {
 		return err
 	}
 
@@ -226,7 +247,7 @@ func retryWindowsFileOpContext(ctx context.Context, op func() error) error {
 		case <-timer.C:
 		}
 		err = op()
-		if err == nil || !IsTransientFileError(err) {
+		if err == nil || !shouldRetryWindowsOp(err, allowAccessDenied) {
 			return err
 		}
 		wait *= 2

@@ -22,6 +22,11 @@ func TestIsTransientFileError_ClassifiesSharingViolationsOnly(t *testing.T) {
 	require.False(t, IsTransientFileError(windows.ERROR_ACCESS_DENIED))
 	require.False(t, IsTransientFileError(os.ErrPermission))
 	require.False(t, IsTransientFileError(errors.New("remove test: Access is denied.")))
+	require.False(t, IsTransientFileError(&os.PathError{
+		Op:   "open",
+		Path: "sharing violation.txt",
+		Err:  windows.ERROR_ACCESS_DENIED,
+	}))
 
 	require.True(t, IsTransientFileError(windows.ERROR_SHARING_VIOLATION))
 	require.True(t, IsTransientFileError(windows.ERROR_LOCK_VIOLATION))
@@ -73,5 +78,20 @@ func TestRemove_ReadOnlyEntryClearsAttributeWithoutBackoff(t *testing.T) {
 		})
 		require.ErrorIs(t, err, windows.ERROR_ACCESS_DENIED)
 		require.Equal(t, 1, attempts)
+	})
+
+	t.Run("retryWindowsConcurrentOp retries concurrent access denied", func(t *testing.T) {
+		t.Parallel()
+
+		attempts := 0
+		err := retryWindowsConcurrentOp(func() error {
+			attempts++
+			if attempts < 3 {
+				return windows.ERROR_ACCESS_DENIED
+			}
+			return nil
+		})
+		require.NoError(t, err)
+		require.Equal(t, 3, attempts)
 	})
 }

@@ -9,13 +9,15 @@ import (
 	"errors"
 	"os"
 	"strings"
+	"syscall"
 
 	"golang.org/x/sys/windows"
 )
 
 func isWindowsTransientError(err error) bool {
-	if errors.Is(err, windows.ERROR_SHARING_VIOLATION) || errors.Is(err, windows.ERROR_LOCK_VIOLATION) {
-		return true
+	var errno syscall.Errno
+	if errors.As(err, &errno) {
+		return errno == windows.ERROR_SHARING_VIOLATION || errno == windows.ERROR_LOCK_VIOLATION
 	}
 
 	msg := strings.ToLower(err.Error())
@@ -25,7 +27,11 @@ func isWindowsTransientError(err error) bool {
 }
 
 func isWindowsAccessDeniedError(err error) bool {
-	if errors.Is(err, os.ErrPermission) || errors.Is(err, windows.ERROR_ACCESS_DENIED) {
+	var errno syscall.Errno
+	if errors.As(err, &errno) {
+		return errno == windows.ERROR_ACCESS_DENIED
+	}
+	if errors.Is(err, os.ErrPermission) {
 		return true
 	}
 	return strings.Contains(strings.ToLower(err.Error()), "access is denied")
