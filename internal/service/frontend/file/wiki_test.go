@@ -236,9 +236,37 @@ func TestMovedWikiKeepsHistory(t *testing.T) {
 
 func moveOpsWiki(t *testing.T, f *wikiFixture) {
 	t.Helper()
-	ownDir := filepath.Join(f.cfg.Paths.ProjectsDir, "ops", "wiki")
+	moveWiki(t, f, "ops", "ops")
+}
+
+// moveWiki moves the v2 directory dir to the wiki directory of project
+// name, as an admin would.
+func moveWiki(t *testing.T, f *wikiFixture, dir, name string) {
+	t.Helper()
+	ownDir := filepath.Join(f.cfg.Paths.ProjectsDir, name, "wiki")
 	require.NoError(t, os.MkdirAll(filepath.Dir(ownDir), 0o750))
-	require.NoError(t, os.Rename(filepath.Join(f.cfg.Paths.WikiDir, "ops"), ownDir))
+	require.NoError(t, os.Rename(filepath.Join(f.cfg.Paths.WikiDir, dir), ownDir))
+}
+
+// TestMovedWikiKeepsHistoryInAnyCase moves the directory of project Team,
+// spelled team on disk, where the file system ignores case. The move finds
+// the history kept under team/ although that directory is gone by then.
+func TestMovedWikiKeepsHistoryInAnyCase(t *testing.T) {
+	f := newWikiFixture(t)
+	if !fileutil.IsCaseInsensitiveFS(f.cfg.Paths.WikiDir) {
+		t.Skip("the file system tells team from Team")
+	}
+	ctx := t.Context()
+	team := f.teamProject(t)
+	require.NoError(t, f.wiki(t, team).Update(ctx, "plan", "v2"))
+
+	moveWiki(t, f, "team", team.Name)
+	// The next open reads the wiki directory anew, as after a restart.
+	f.wikis.checkedAt = time.Time{}
+
+	revisions, err := f.wiki(t, team).ListRevisions(ctx, "plan")
+	require.NoError(t, err)
+	assert.Len(t, revisions, 1)
 }
 
 // TestWikiPagesLeftBehindAreLogged leaves a page in the v2 directory of ops
