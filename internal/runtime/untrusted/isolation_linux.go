@@ -485,7 +485,11 @@ func (iso *isolation) passDir(dir string, managed bool) error {
 	mode := st.Mode & 0o7777
 	acl, aclErr := readAccessACL(fdPath)
 	noACL := errors.Is(aclErr, unix.ENODATA) || errors.Is(aclErr, unix.EOPNOTSUPP)
-	if (aclErr == nil || noACL) && canPass(&st, acl, iso.uid, iso.gid) {
+	if aclErr != nil && !noACL {
+		_ = unix.Close(fd)
+		return &fs.PathError{Op: "getxattr", Path: dir, Err: aclErr}
+	}
+	if canPass(&st, acl, iso.uid, iso.gid) {
 		_ = unix.Close(fd)
 		return nil
 	}
