@@ -87,8 +87,8 @@ Rules:
 - Dagu ignores the other output and the exit status of the shell.
 - When the shell exits, Dagu ends the processes that its startup files left in its process group. A
   process that a startup file moves to another process group or session keeps running.
-- The shell must print the `PATH` within 10 seconds. Dagu then ends the shell and the processes of
-  its session.
+- The shell must print the `PATH` within 10 seconds. Dagu then ends the shell and the processes in
+  its process group.
 
 ### Combining
 
