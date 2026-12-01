@@ -249,6 +249,8 @@ func TestAddWorkerVectors(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// A Windows checkout ends the lines of text files with CRLF.
+	got = bytes.ReplaceAll(got, []byte("\r\n"), []byte("\n"))
 	if !bytes.Equal(got, want) {
 		t.Fatalf("%s differs from add_worker.go; regenerate it with %s=<path>", addWorkerVectorsPath, addWorkerVectorsOutEnv)
 	}
