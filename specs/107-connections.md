@@ -38,10 +38,9 @@ Implemented so far:
   [Confirmation Requests](#confirmation-requests), and [Masking](#masking)
   for `mcp.call`, in a local run and on a worker, with its
   [Run Records](#run-records), shown on the run page. The
-  `confirmation_required` error names `dagu connection call`, the
-  Workspace admin's confirmation rules, and `http.request` with a token
-  from a `provider: connection` secret; it does not name the connection
-  page yet.
+  `confirmation_required` error names Try it on the connection's page,
+  `dagu connection call`, the Workspace admin's confirmation rules, and
+  `http.request` with a token from a `provider: connection` secret.
 - Try it in the [REST API](#rest-api) and the [CLI](#cli):
   `POST .../tools/{tool}/call` and `POST .../calls/{id}/confirmation`,
   with their [Permissions](#permissions) and [Audit](#audit), and

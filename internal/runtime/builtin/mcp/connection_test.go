@@ -304,6 +304,8 @@ func TestConnectionConfirmationRequired(t *testing.T) {
 	assert.Equal(t, kindConfirmationRequired, errKind(t, err))
 	msg := decode(t, out)["error"].(map[string]any)["message"]
 	assert.Contains(t, msg, "Send the draft to ops@example.com?")
+	assert.Contains(t, msg, `Try it on the page of connection "work"`)
+	assert.Contains(t, msg, "dagu connection call")
 	assert.Contains(t, msg, "Workspace admin")
 	assert.Contains(t, msg, "provider: connection")
 }

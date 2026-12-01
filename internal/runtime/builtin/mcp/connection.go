@@ -29,9 +29,11 @@ const (
 )
 
 // confirmationWays names how a person lets an action through that the
-// server asks to confirm (Spec 107 §Confirmation Requests).
-const confirmationWays = "To let the action through, approve it once with 'dagu connection call' and save the approval " +
-	"where the provider's form offers that, ask the Workspace admin to change the confirmation rules, " +
+// server asks to confirm (Spec 107 §Confirmation Requests). %q is the
+// connection's name.
+const confirmationWays = "To let the action through, approve it once with Try it on the page of connection %q " +
+	"or with 'dagu connection call', and save the approval where the provider's form offers that, " +
+	"ask the Workspace admin to change the confirmation rules, " +
 	"or call the provider's API with http.request and a token from a secret with provider: connection"
 
 // stepConnection returns the connection that an mcp.call step names, or "".
@@ -165,7 +167,7 @@ func (cc *connectionCall) confirmationError(redact redactor) *callError {
 	if cc.confirmation != "" {
 		msg = fmt.Sprintf("the server asked to confirm the action (%s), which mcp.call declines", redact.apply(cc.confirmation))
 	}
-	return &callError{kind: kindConfirmationRequired, message: msg + ". " + confirmationWays, connection: cc.name}
+	return &callError{kind: kindConfirmationRequired, message: msg + ". " + fmt.Sprintf(confirmationWays, cc.name), connection: cc.name}
 }
 
 // refusal returns the auth error of a call whose token the server refused,
