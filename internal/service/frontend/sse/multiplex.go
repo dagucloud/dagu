@@ -1591,6 +1591,10 @@ func (t *multiplexTopic) poll(forcePublish bool, batch *persis.DAGRunListReadBat
 	var totalSuccessFetchDuration time.Duration
 	var successCount int
 	var firstErr error
+	// The topic settles only when every session fetched a settled payload: a
+	// session whose fetch failed still holds an earlier payload.
+	settled := t.settledCheck != nil
+	defer func() { t.settled = settled && firstErr == nil && successCount > 0 }()
 
 	for _, session := range sessions {
 		start := time.Now()
@@ -1607,8 +1611,8 @@ func (t *multiplexTopic) poll(forcePublish bool, batch *persis.DAGRunListReadBat
 			continue
 		}
 		totalSuccessFetchDuration += fetchDuration
-		if successCount == 0 && t.settledCheck != nil {
-			t.settled = t.settledCheck(payload)
+		if settled && !t.settledCheck(payload) {
+			settled = false
 		}
 		successCount++
 		if t.mux.metrics != nil {

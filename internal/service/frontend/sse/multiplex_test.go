@@ -1482,6 +1482,61 @@ func TestMultiplexTopicMaxIntervalStopsWhenSettled(t *testing.T) {
 	})
 }
 
+// A topic whose fetch failed for one session stays unsettled, even when the
+// other session's payload is settled, so the failed session still gets the
+// final state at the next interval.
+func TestMultiplexTopicStaysUnsettledAfterAFailedFetch(t *testing.T) {
+	t.Parallel()
+
+	synctest.Test(t, func(t *testing.T) {
+		type ctxKey string
+		const userKey ctxKey = "user"
+		const maxInterval = 3 * time.Second
+
+		mux := NewMultiplexer(StreamConfig{}, nil)
+		t.Cleanup(mux.Shutdown)
+
+		var fetches atomic.Int32
+		var bobFails atomic.Bool
+		mux.RegisterFetcher(TopicTypeDAGRun, func(ctx context.Context, _ string) (any, error) {
+			fetches.Add(1)
+			if ctx.Value(userKey) == "bob" && bobFails.Load() {
+				return nil, errors.New("read failed")
+			}
+			return map[string]bool{"ended": true}, nil
+		})
+		mux.SetRefreshMode(TopicTypeDAGRun, TopicRefreshModeOnDemand)
+		mux.SetMaxInterval(TopicTypeDAGRun, maxInterval)
+		mux.SetSettledCheck(TopicTypeDAGRun, func(payload []byte) bool {
+			var p struct {
+				Ended bool `json:"ended"`
+			}
+			return json.Unmarshal(payload, &p) == nil && p.Ended
+		})
+
+		for _, user := range []string{"alice", "bob"} {
+			ctx := context.WithValue(context.Background(), userKey, user)
+			result, err := mux.createSession(ctx, httptest.NewRecorder(), []string{"dagrun:test/run-1"}, 0)
+			require.NoError(t, err)
+			t.Cleanup(func() { mux.removeSession(result.session) })
+		}
+
+		bobFails.Store(true)
+		time.Sleep(maxInterval)
+		synctest.Wait()
+		require.Equal(t, int32(2), fetches.Load(), "one fetch for each session")
+
+		bobFails.Store(false)
+		time.Sleep(maxInterval)
+		synctest.Wait()
+		require.Equal(t, int32(4), fetches.Load(), "the failed fetch keeps the topic unsettled")
+
+		time.Sleep(3 * maxInterval)
+		synctest.Wait()
+		require.Equal(t, int32(4), fetches.Load(), "settled once every session's fetch shows the end")
+	})
+}
+
 // A run event wakes the topics of its run whether a client named the DAG by
 // its name or by its file, with or without the YAML extension, and leaves
 // the topics of other runs alone.
