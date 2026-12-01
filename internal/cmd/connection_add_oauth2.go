@@ -302,7 +302,7 @@ func (c *connectionCLI) oauth2App(ctx context.Context, req *oauth2AddRequest) (*
 	// The grant authenticates with the secret alone, so a public client
 	// would be registered only to be refused.
 	if secret == "" && req.grant == api.CreateConnectionRequestGrantClientCredentials {
-		return nil, false, errors.New("a client_credentials connection needs a client secret; pass it with --client-secret-stdin")
+		return nil, false, errors.New("a client_credentials connection needs a client secret")
 	}
 	clientType := req.clientType
 	if clientType == "" {
@@ -341,7 +341,11 @@ func (c *connectionCLI) oauth2App(ctx context.Context, req *oauth2AddRequest) (*
 func (c *connectionCLI) clientSecret(ctx context.Context, req *oauth2AddRequest) (string, error) {
 	switch {
 	case c.term.interactive:
-		c.term.printf("Client secret, not shown (leave empty for a public client): ")
+		if req.grant == api.CreateConnectionRequestGrantClientCredentials {
+			c.term.printf("Client secret, not shown: ")
+		} else {
+			c.term.printf("Client secret, not shown (leave empty for a public client): ")
+		}
 	case !req.secretStdin:
 		return "", nil
 	}
