@@ -219,12 +219,19 @@ func (a *automation) createCacheRequest() (*cacheRequest, error) {
 	return c, nil
 }
 
+// intArg passes a COM INT argument, which takes a whole register. The values
+// passed are UI Automation property IDs and enum values, which are never
+// negative.
+func intArg(v int32) uintptr {
+	return uintptr(v) //nolint:gosec // UI Automation IDs and enums are non-negative
+}
+
 func (c *cacheRequest) addProperty(id int32) error {
-	return check("AddProperty", c.com().call(uiaCacheAddProperty, uintptr(id)))
+	return check("AddProperty", c.com().call(uiaCacheAddProperty, intArg(id)))
 }
 
 func (c *cacheRequest) setTreeScope(scope int32) error {
-	return check("put_TreeScope", c.com().call(uiaCachePutTreeScope, uintptr(scope)))
+	return check("put_TreeScope", c.com().call(uiaCachePutTreeScope, intArg(scope)))
 }
 
 func (c *cacheRequest) setTreeFilter(filter *condition) error {
@@ -232,7 +239,7 @@ func (c *cacheRequest) setTreeFilter(filter *condition) error {
 }
 
 func (c *cacheRequest) setElementMode(mode int32) error {
-	return check("put_AutomationElementMode", c.com().call(uiaCachePutElementMode, uintptr(mode)))
+	return check("put_AutomationElementMode", c.com().call(uiaCachePutElementMode, intArg(mode)))
 }
 
 func (w *treeWalker) parent(el *element, cache *cacheRequest) (*element, error) {
@@ -259,7 +266,7 @@ func (e *element) buildUpdatedCache(cache *cacheRequest) (*element, error) {
 // value variant, so a property the element lacks reads as "".
 func (e *element) cachedText(id int32) (string, error) {
 	var v variant
-	if err := check(fmt.Sprintf("GetCachedPropertyValue(%d)", id), e.com().call(uiaGetCachedPropertyValue, uintptr(id), out(&v))); err != nil {
+	if err := check(fmt.Sprintf("GetCachedPropertyValue(%d)", id), e.com().call(uiaGetCachedPropertyValue, intArg(id), out(&v))); err != nil {
 		return "", err
 	}
 	defer v.clear()
@@ -270,7 +277,7 @@ func (e *element) cachedText(id int32) (string, error) {
 // handle, or 0 when the element lacks it.
 func (e *element) cachedInt(id int32) (int32, error) {
 	var v variant
-	if err := check(fmt.Sprintf("GetCachedPropertyValue(%d)", id), e.com().call(uiaGetCachedPropertyValue, uintptr(id), out(&v))); err != nil {
+	if err := check(fmt.Sprintf("GetCachedPropertyValue(%d)", id), e.com().call(uiaGetCachedPropertyValue, intArg(id), out(&v))); err != nil {
 		return 0, err
 	}
 	defer v.clear()
