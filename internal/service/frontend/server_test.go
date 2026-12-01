@@ -255,6 +255,58 @@ func (s *lockedStream) Write(data []byte) (int, error) {
 	return s.body.Write(data)
 }
 
+func (s *lockedStream) String() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.body.String()
+}
+
+// firstTopicEvent subscribes to topic on srv's stream and returns what the
+// stream wrote once it either sent the topic's first event or refused the
+// topic.
+func firstTopicEvent(t *testing.T, srv *Server, topic string) string {
+	t.Helper()
+	mux := sse.NewMultiplexer(sse.StreamConfig{HeartbeatInterval: time.Hour}, nil)
+	t.Cleanup(mux.Shutdown)
+	srv.registerDedicatedSSEFetchers(mux)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	stream := &lockedStream{header: http.Header{}}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		req := httptest.NewRequest(
+			http.MethodGet,
+			"/api/v1/events/stream?topic="+url.QueryEscape(topic),
+			nil,
+		).WithContext(ctx)
+		sse.NewMultiplexHandler(mux, nil).HandleStream(stream, req)
+	}()
+	defer func() {
+		cancel()
+		<-done
+	}()
+
+	require.Eventually(t, func() bool {
+		return stream.count(`"topic":"`+topic+`"`) > 0 || stream.count(`"code":"unsupported_topic"`) > 0
+	}, streamWaitTimeout(t), 10*time.Millisecond, "the stream neither sent nor refused %s", topic)
+	return stream.String()
+}
+
+// streamWaitTimeout bounds a wait for a stream's first event: 30 seconds,
+// shortened when needed to stay inside the test deadline. It only bounds a
+// stall; the event normally arrives at once.
+func streamWaitTimeout(t *testing.T) time.Duration {
+	t.Helper()
+	timeout := 30 * time.Second
+	if deadline, ok := t.Deadline(); ok {
+		if remaining := time.Until(deadline) - 15*time.Second; remaining > 0 && remaining < timeout {
+			return remaining
+		}
+	}
+	return timeout
+}
+
 func (s *lockedStream) count(text string) int {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -1268,19 +1320,7 @@ func TestRunShutdownSequence_WithoutHTTPStillShutsDownTerminalAndAudit(t *testin
 func TestRunChangesTopicNeedsTheEventService(t *testing.T) {
 	t.Parallel()
 	stream := func(srv *Server) string {
-		mux := sse.NewMultiplexer(sse.StreamConfig{HeartbeatInterval: time.Hour}, nil)
-		t.Cleanup(mux.Shutdown)
-		srv.registerDedicatedSSEFetchers(mux)
-		ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
-		defer cancel()
-		req := httptest.NewRequest(
-			http.MethodGet,
-			"/api/v1/events/stream?topic="+url.QueryEscape("dagrunchanges:all"),
-			nil,
-		).WithContext(ctx)
-		recorder := httptest.NewRecorder()
-		sse.NewMultiplexHandler(mux, nil).HandleStream(recorder, req)
-		return recorder.Body.String()
+		return firstTopicEvent(t, srv, "dagrunchanges:all")
 	}
 
 	assert.Contains(t, stream(&Server{apiV1: &apiv1.API{}}), `"code":"unsupported_topic"`)
@@ -1294,24 +1334,11 @@ func TestRunChangesTopicNeedsTheEventService(t *testing.T) {
 func TestConnectionAttentionTopicNeedsConnections(t *testing.T) {
 	t.Parallel()
 	stream := func(connectionsOn bool, topic string) string {
-		mux := sse.NewMultiplexer(sse.StreamConfig{HeartbeatInterval: time.Hour}, nil)
-		t.Cleanup(mux.Shutdown)
-		srv := &Server{
+		return firstTopicEvent(t, &Server{
 			config:       &config.Config{ConnectionsEnabled: connectionsOn},
 			apiV1:        &apiv1.API{},
 			eventService: eventstore.New(nil),
-		}
-		srv.registerDedicatedSSEFetchers(mux)
-		ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
-		defer cancel()
-		req := httptest.NewRequest(
-			http.MethodGet,
-			"/api/v1/events/stream?topic="+url.QueryEscape(topic),
-			nil,
-		).WithContext(ctx)
-		recorder := httptest.NewRecorder()
-		sse.NewMultiplexHandler(mux, nil).HandleStream(recorder, req)
-		return recorder.Body.String()
+		}, topic)
 	}
 
 	assert.Contains(t, stream(false, "nosuchtopic:all"), `"code":"unsupported_topic"`)
