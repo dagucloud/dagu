@@ -25,12 +25,24 @@ const (
 )
 
 // tokenHTTPClient follows no redirect, so a client secret or refresh token
-// never reaches a URL other than the one configured.
+// never reaches a URL other than the one configured. It owns its transport,
+// so another caller's http.DefaultTransport.CloseIdleConnections cannot
+// break a token request on a reused connection.
 var tokenHTTPClient = &http.Client{
-	Timeout: tokenRequestTimeout,
+	Transport: newTokenTransport(),
+	Timeout:   tokenRequestTimeout,
 	CheckRedirect: func(*http.Request, []*http.Request) error {
 		return http.ErrUseLastResponse
 	},
+}
+
+// newTokenTransport clones the default transport, or builds a fresh one when
+// the default has been replaced by another RoundTripper type.
+func newTokenTransport() http.RoundTripper {
+	if t, ok := http.DefaultTransport.(*http.Transport); ok {
+		return t.Clone()
+	}
+	return &http.Transport{Proxy: http.ProxyFromEnvironment}
 }
 
 // RefreshFunc returns a new token. cached is the token held so far, or nil

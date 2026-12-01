@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -120,6 +121,33 @@ func TestGrantFollowsNoRedirect(t *testing.T) {
 	require.ErrorContains(t, err, "status 307")
 	require.ErrorContains(t, grant.Revoke(context.Background(), redirecting.URL, "rt", "refresh_token"), "status 307")
 	assert.Zero(t, reached.Load())
+}
+
+// Closing http.DefaultTransport's idle connections, as httptest.Server.Close
+// does, must not touch the token client's connections. Not parallel: it
+// resets the shared default transport.
+func TestGrantSurvivesDefaultTransportReset(t *testing.T) {
+	var mu sync.Mutex
+	var addrs []string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		addrs = append(addrs, r.RemoteAddr)
+		mu.Unlock()
+		_, _ = io.WriteString(w, `{"access_token":"a","token_type":"Bearer"}`)
+	}))
+	t.Cleanup(server.Close)
+	grant := Grant{TokenURL: server.URL, ClientID: "client", RefreshToken: "rt"}
+
+	_, err := grant.Refresh(context.Background(), nil)
+	require.NoError(t, err)
+	http.DefaultTransport.(*http.Transport).CloseIdleConnections()
+	_, err = grant.Refresh(context.Background(), nil)
+	require.NoError(t, err)
+
+	mu.Lock()
+	defer mu.Unlock()
+	require.Len(t, addrs, 2)
+	assert.Equal(t, addrs[0], addrs[1])
 }
 
 // The client sends its credentials one way only, with no second request
