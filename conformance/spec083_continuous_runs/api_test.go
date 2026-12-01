@@ -188,8 +188,9 @@ func TestThreeYearsOfSamples(t *testing.T) {
 	rec, err := samples.OpenRecorder(ctx, samples.Dir(dirOf.Dir(), "beat"), samples.Options{Now: func() time.Time { return clock }})
 	require.NoError(t, err)
 
-	// One sample each hour for three years, then one each 30 seconds for the
-	// last two days. Every 1000th sample fails.
+	// One sample a day for three years, one each hour for the last 30 days,
+	// and one each 2 minutes for the last two days, so every tier holds the
+	// buckets of its whole retention. Every 1000th sample fails.
 	var total, failures uint64
 	record := func(at time.Time) {
 		clock = at
@@ -202,15 +203,16 @@ func TestThreeYearsOfSamples(t *testing.T) {
 		}))
 		total++
 	}
+	first := now.AddDate(-3, 0, 0)
+	hourlyFrom := now.AddDate(0, 0, -30)
 	denseFrom := now.Add(-48 * time.Hour)
-	var first time.Time
-	for at := now.AddDate(-3, 0, 0); at.Before(denseFrom); at = at.Add(time.Hour) {
-		if first.IsZero() {
-			first = at
-		}
+	for at := first; at.Before(hourlyFrom); at = at.Add(24 * time.Hour) {
 		record(at)
 	}
-	for at := denseFrom; at.Before(now); at = at.Add(30 * time.Second) {
+	for at := hourlyFrom; at.Before(denseFrom); at = at.Add(time.Hour) {
+		record(at)
+	}
+	for at := denseFrom; at.Before(now); at = at.Add(2 * time.Minute) {
 		record(at)
 	}
 	clock = now
