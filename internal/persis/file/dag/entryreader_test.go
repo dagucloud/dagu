@@ -1490,3 +1490,75 @@ func TestCalendarWatchUnusableDir(t *testing.T) {
 	require.NoError(t, reader.Init(t.Context()))
 	assert.Len(t, reader.Entries(), 1)
 }
+
+// The watcher is closed only after the reader stops adding and removing
+// watches. On Windows, fsnotify's Remove waits for the watcher's goroutine,
+// which Close ends, so a Remove that races Close never returns and the
+// reader never stops.
+func TestEntryReaderClosesWatcherAfterLastUse(t *testing.T) {
+	dir := t.TempDir()
+	watcher := newRemoveHoldingWatcher()
+	er := NewFileEntryReader(dir, newRepository(dir, WithSkipExamples(true)), false, "", "",
+		withWatcherFactory(func() filenotify.FileWatcher { return watcher }))
+	require.NoError(t, er.Init(t.Context()))
+	done := make(chan struct{})
+	go func() { defer close(done); er.Start(t.Context()) }()
+
+	// The reader removes the watch of a directory that is removed.
+	watcher.events <- fsnotify.Event{Name: er.targetDir, Op: fsnotify.Remove}
+	<-watcher.removing
+	er.Stop()
+	assert.False(t, watcher.closedInUse.Load(), "the watcher was closed during a Remove")
+	close(watcher.release)
+	<-done
+	assert.Equal(t, int32(1), watcher.closes.Load(), "the watcher is closed once the reader stops")
+}
+
+// A reader stopped without being started closes its watcher at once.
+func TestEntryReaderStopWithoutStartClosesWatcher(t *testing.T) {
+	dir := t.TempDir()
+	watcher := newRemoveHoldingWatcher()
+	er := NewFileEntryReader(dir, newRepository(dir, WithSkipExamples(true)), false, "", "",
+		withWatcherFactory(func() filenotify.FileWatcher { return watcher }))
+	require.NoError(t, er.Init(t.Context()))
+	er.Stop()
+	assert.Equal(t, int32(1), watcher.closes.Load())
+}
+
+// removeHoldingWatcher holds each Remove until release closes, and records
+// a Close made while a Remove is in progress.
+type removeHoldingWatcher struct {
+	silentWatcher
+	removing    chan struct{}
+	release     chan struct{}
+	inRemove    atomic.Bool
+	closedInUse atomic.Bool
+	closes      atomic.Int32
+}
+
+func newRemoveHoldingWatcher() *removeHoldingWatcher {
+	return &removeHoldingWatcher{
+		silentWatcher: silentWatcher{events: make(chan fsnotify.Event), errors: make(chan error)},
+		removing:      make(chan struct{}, 1),
+		release:       make(chan struct{}),
+	}
+}
+
+func (w *removeHoldingWatcher) Remove(string) error {
+	w.inRemove.Store(true)
+	defer w.inRemove.Store(false)
+	select {
+	case w.removing <- struct{}{}:
+	default:
+	}
+	<-w.release
+	return nil
+}
+
+func (w *removeHoldingWatcher) Close() error {
+	if w.inRemove.Load() {
+		w.closedInUse.Store(true)
+	}
+	w.closes.Add(1)
+	return nil
+}

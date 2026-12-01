@@ -59,6 +59,10 @@ type entryReaderImpl struct {
 	markerRefreshGap       time.Duration
 	markerSeen             markerVersions
 	reportedIssues         map[string]struct{}
+
+	// watching reports that Start uses the watcher, so Start closes it
+	// rather than Stop. Guarded by lock.
+	watching bool
 }
 
 // EntryReaderOption customizes a filesystem DAG entry reader.
@@ -267,6 +271,18 @@ func (er *entryReaderImpl) Init(ctx context.Context) error {
 
 // Start forwards watcher events into registry updates until the reader stops.
 func (er *entryReaderImpl) Start(ctx context.Context) {
+	er.lock.Lock()
+	select {
+	case <-er.quit:
+		er.lock.Unlock()
+		return
+	default:
+	}
+	er.watching = true
+	er.lock.Unlock()
+	// The watcher is closed only once nothing adds or removes a watch: on
+	// Windows, a Remove that races Close waits forever.
+	defer func() { _ = er.watcher.Close() }()
 	defer func() {
 		if r := recover(); r != nil {
 			logger.Error(ctx, "Entry reader watcher panicked", tag.Error(fmt.Errorf("%v", r)))
@@ -541,14 +557,15 @@ func (er *entryReaderImpl) sendEvent(ctx context.Context, event persis.DAGChange
 	}
 }
 
-// Stop closes the watcher and prevents future event sends.
+// Stop ends Start and prevents future event sends. The watcher is closed
+// once Start no longer uses it, or at once when Start is not running.
 func (er *entryReaderImpl) Stop() {
 	er.lock.Lock()
 	defer er.lock.Unlock()
 
 	er.closeOnce.Do(func() {
 		close(er.quit)
-		if er.watcher != nil {
+		if er.watcher != nil && !er.watching {
 			_ = er.watcher.Close()
 		}
 	})
