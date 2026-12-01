@@ -17,6 +17,8 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/stringutil"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/persis"
+	"github.com/dagucloud/dagu/v2/internal/persis/file"
+	"github.com/dagucloud/dagu/v2/internal/persis/store"
 	"github.com/dagucloud/dagu/v2/internal/schedulerstate"
 	"github.com/dagucloud/dagu/v2/internal/service/scheduler"
 	"github.com/dagucloud/dagu/v2/internal/spec"
@@ -154,7 +156,23 @@ func TestScheduleEditWhileSuspendedDoesNotSuppressNewSlot(t *testing.T) {
 	require.NoError(t, attempt.Write(th.Context, status))
 	require.NoError(t, attempt.Close(th.Context))
 
-	sc, err := th.NewSchedulerInstance(t)
+	// The planner applies a schedule edit from its own event queue, after
+	// the entry reader has it. The saved watermark shows when it did.
+	stateStore := store.NewSchedulerStateStore(
+		file.NewCollection(filepath.Join(th.Config.Paths.DataDir, "scheduler")),
+	)
+	sc, err := scheduler.New(th.Config, scheduler.Dependencies{
+		EntryReader:         th.EntryReader,
+		DAGRunManager:       th.DAGRunMgr,
+		DAGRepository:       th.DAGRepository,
+		DAGRunRepository:    th.DAGRunRepository,
+		QueueStore:          th.QueueStore,
+		ProcRepository:      th.ProcRepository,
+		ServiceRegistry:     th.ServiceRegistry,
+		CoordinatorClient:   th.CoordinatorCli,
+		SchedulerPauseStore: th.PauseStore,
+		SchedulerStateStore: stateStore,
+	})
 	require.NoError(t, err)
 
 	var (
@@ -197,6 +215,12 @@ func TestScheduleEditWhileSuspendedDoesNotSuppressNewSlot(t *testing.T) {
 	writeSpec("5 10 * * *")
 
 	probe.RequireLoadedSchedule(dagName, "5 10 * * *", 5*time.Second)
+	// An edit the planner has not applied when the slot comes misses it, so
+	// the clock is released only once the planner has the new schedule.
+	probe.RequireEventually("expected the planner to apply the edited schedule", 5*time.Second, func() bool {
+		watermark, err := stateStore.LoadDAG(th.Context, dagName)
+		return err == nil && !watermark.SkipSuccessResetAt.IsZero()
+	})
 
 	require.NoError(t, th.DAGRepository.SetSuspended(th.Context, dag.FileName(), false))
 	releasedAt.Store(time.Now().UnixNano())
