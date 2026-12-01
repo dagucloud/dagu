@@ -56,7 +56,7 @@ func (c *connectionCLI) providers(ctx context.Context) error {
 	out := c.term.out
 	publicURL := derefString(resp.PublicUrl)
 	if publicURL == "" {
-		publicURL = "none; set server.public_url for the server callback"
+		publicURL = "none; set public_url for the server callback"
 	}
 	_, _ = fmt.Fprintf(out, "Public URL: %s\n\nRedirect modes, in the order they are picked:\n", publicURL)
 	w := tabwriter.NewWriter(out, 0, 2, 2, ' ', 0)

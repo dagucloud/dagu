@@ -192,7 +192,7 @@ export function ConnectDialog({
               {unavailable && (
                 <p className="rounded-md bg-warning/10 p-2">
                   {ts(
-                    "This server has no public URL, so a web client can't receive the sign-in. Set server.public_url, or use an app with a desktop client."
+                    "This server has no public URL, so a web client can't receive the sign-in. Set public_url, or use an app with a desktop client."
                   )}
                 </p>
               )}

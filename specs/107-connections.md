@@ -706,14 +706,14 @@ starter (UI or CLI)          Dagu server                       provider
 | Paste | None of the above | A loopback URL that fails to load. The user pastes it into the UI or CLI | `desktop` |
 | Device code | Microsoft only, when the caller asks for it | None. The CLI shows a code to enter on another device | `public` |
 
-- The usable public URL is `server.public_url`, else the tunnel URL, else
+- The usable public URL is `public_url`, else the tunnel URL, else
   the UI's origin when the browser reaches Dagu at `localhost` or a
   loopback address, which Google accepts over HTTP. The server reads that
   origin from the request's host, so a CLI that reaches Dagu at
   `localhost`, and a browser at a published container port, get the same
   URL. A request with a forwarding header, or whose `Origin` or `Referer`
   names another origin, does not count, so a server behind a proxy needs
-  `server.public_url`.
+  `public_url`.
 - Unless the caller names a mode, the UI and the CLI pick the first of
   server callback, Cloud relay, loopback, and paste that works for the
   server's public URL, its license, and the app's client type.
@@ -1723,7 +1723,7 @@ scheduled runs then reach an expired token together.
 
 ### Connect From the CLI Over SSH
 
-On a server with `server.public_url: https://dagu.example.com`:
+On a server with `public_url: https://dagu.example.com`:
 
 ```text
 $ dagu connection add google team-google --workspace ops --services gmail \
