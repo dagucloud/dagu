@@ -43,7 +43,7 @@ func TestServiceHistory(t *testing.T) {
 	t.Run("OneSampleForEachRun", func(t *testing.T) {
 		p := p.on(t)
 		var ended, total, sum int64
-		ok := assert.Eventually(t, func() bool {
+		ok := p.eventually(func() bool {
 			ended = int64(len(p.ended("service_ok")))
 			total = p.availability("service_ok").TotalCount
 			sum = p.countOf("service_ok")
@@ -77,7 +77,7 @@ func TestServiceHistory(t *testing.T) {
 	t.Run("ActivityInDAGList", func(t *testing.T) {
 		p := p.on(t)
 		var activities map[string]*api.DAGListActivity
-		ok := assert.Eventually(t, func() bool {
+		ok := p.eventually(func() bool {
 			activities = p.listActivity(86400, "service_ok", "plain")
 			activity := activities["service_ok"]
 			if activity == nil || activity.Buckets == nil {
@@ -127,9 +127,9 @@ func TestServiceHistory(t *testing.T) {
 				"points": {"2000"},
 			}
 		}
-		require.Eventually(t, func() bool {
+		require.True(t, p.eventually(func() bool {
 			return len(recorded(p.samples("service_retention", query()))) >= 4
-		}, wait, poll, "fewer than 4 samples")
+		}, wait, poll), "fewer than 4 samples")
 
 		series := p.samples("service_retention", query())
 		assert.Equal(t, 1, series.ResolutionSeconds)
@@ -146,14 +146,14 @@ func TestServiceHistory(t *testing.T) {
 	t.Run("FailedAndRecoveredEvents", func(t *testing.T) {
 		p := p.on(t)
 		var failed api.RunHistoryEvent
-		require.Eventually(t, func() bool {
+		require.True(t, p.eventually(func() bool {
 			found := eventsOfKind(p.events("service_flaky", nil).Events, api.RunHistoryEventKindFailed)
 			if len(found) == 0 {
 				return false
 			}
 			failed = found[0]
 			return true
-		}, wait, poll, "no failed event")
+		}, wait, poll), "no failed event")
 
 		require.NotEmpty(t, failed.RunId)
 		retained := p.ended("service_flaky")
@@ -162,10 +162,10 @@ func TestServiceHistory(t *testing.T) {
 		assert.Equal(t, api.StatusFailed, retained[idx].Status)
 
 		var windows api.SampleAvailability
-		require.Eventually(t, func() bool {
+		require.True(t, p.eventually(func() bool {
 			windows = p.availability("service_flaky")
 			return windows.Windows[0].Failures >= 1
-		}, wait, poll, "no failure in the availability")
+		}, wait, poll), "no failure in the availability")
 		assert.NotNil(t, windows.LastFailureAt)
 		require.NotNil(t, windows.Windows[0].Availability)
 		assert.Less(t, *windows.Windows[0].Availability, 1.0)
@@ -173,14 +173,14 @@ func TestServiceHistory(t *testing.T) {
 		// Failed runs follow one another: one outage, one failed event.
 		require.NoError(t, os.Remove(failFlag))
 		var recovered api.RunHistoryEvent
-		require.Eventually(t, func() bool {
+		require.True(t, p.eventually(func() bool {
 			found := eventsOfKind(p.events("service_flaky", nil).Events, api.RunHistoryEventKindRecovered)
 			if len(found) == 0 {
 				return false
 			}
 			recovered = found[0]
 			return true
-		}, wait, poll, "no recovered event")
+		}, wait, poll), "no recovered event")
 
 		require.NotEmpty(t, recovered.RunId)
 		retained = p.ended("service_flaky")
@@ -210,7 +210,7 @@ func TestServiceHistory(t *testing.T) {
 		}
 		p := p.on(t)
 		var uptime float64
-		ok := assert.Eventually(t, func() bool {
+		ok := p.eventually(func() bool {
 			known := false
 			uptime, known = p.uptimeOf("service_ok")
 			return known && p.availability("service_ok").TotalCount >= 10 && uptime >= 0.9
@@ -238,7 +238,7 @@ func TestServiceHistory(t *testing.T) {
 	t.Run("UptimeOfRunInProgress", func(t *testing.T) {
 		p := p.on(t)
 		var uptime float64
-		ok := assert.Eventually(t, func() bool {
+		ok := p.eventually(func() bool {
 			var known bool
 			uptime, known = p.uptimeOf("service_long")
 			return known
@@ -340,28 +340,17 @@ func TestRunsWhileNoScheduler(t *testing.T) {
 		"to":     {until.UTC().Format(time.RFC3339Nano)},
 		"points": {"2000"},
 	}
-	// The poll runs on the test goroutine, so the first read error ends it at
-	// once and fails the test with that error.
-	for deadline := time.Now().Add(wait); ; time.Sleep(poll) {
-		series, err := p.trySamples("service_ok", query)
-		if err != nil {
-			// logState fails the test when the server is gone, so the error of
-			// the poll comes first.
-			assert.NoError(t, err, "reading the samples of the runs by hand")
-			p.logState("service_ok")
-			t.FailNow()
-		}
-		var sum int64
-		for _, b := range series.Buckets {
+	var sum int64
+	ok := p.eventually(func() bool {
+		sum = 0
+		for _, b := range p.samples("service_ok", query).Buckets {
 			sum += b.Count
 		}
-		if sum == byHand {
-			break
-		}
-		if time.Now().After(deadline) {
-			p.logState("service_ok")
-			require.FailNow(t, "the samples do not match the runs by hand", "samples %d, want %d", sum, byHand)
-		}
+		return sum == byHand
+	}, wait, poll)
+	if !ok {
+		p.logState("service_ok")
 	}
+	require.True(t, ok, "samples of the runs by hand: %d, want %d", sum, byHand)
 	assert.GreaterOrEqual(t, p.availability("service_ok").TotalCount, int64(byHand))
 }

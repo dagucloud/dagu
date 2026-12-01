@@ -161,32 +161,18 @@ func (p *project) startServer() {
 // get sends a GET request and returns the status code and the body.
 func (p *project) get(path string, query url.Values) (int, []byte) {
 	p.t.Helper()
-	code, body, err := p.tryGet(path, query)
-	require.NoError(p.t, err)
-	return code, body
-}
-
-// tryGet is get that returns the error of the request instead of failing the
-// test, so that the caller can log the state before it fails.
-func (p *project) tryGet(path string, query url.Values) (int, []byte, error) {
 	target := p.base + path
 	if len(query) > 0 {
 		target += "?" + query.Encode()
 	}
 	req, err := http.NewRequestWithContext(p.t.Context(), http.MethodGet, target, nil)
-	if err != nil {
-		return 0, nil, err
-	}
+	require.NoError(p.t, err)
 	resp, err := (&http.Client{Timeout: 30 * time.Second}).Do(req)
-	if err != nil {
-		return 0, nil, err
-	}
+	require.NoError(p.t, err)
 	defer func() { _ = resp.Body.Close() }()
 	body, err := io.ReadAll(resp.Body)
-	if err != nil {
-		return 0, nil, err
-	}
-	return resp.StatusCode, body, nil
+	require.NoError(p.t, err)
+	return resp.StatusCode, body
 }
 
 // getJSON sends a GET request, expects the status code and decodes the body.
@@ -202,24 +188,6 @@ func getJSON[T any](p *project, status int, path string, query url.Values) T {
 func (p *project) samples(dag string, query url.Values) api.SampleSeries {
 	p.t.Helper()
 	return getJSON[api.SampleSeries](p, http.StatusOK, "/dags/"+dag+"/run-history/samples", query)
-}
-
-// trySamples is samples that returns an error instead of failing the test, so
-// that a poll can stop at the error and report it.
-func (p *project) trySamples(dag string, query url.Values) (api.SampleSeries, error) {
-	path := "/dags/" + dag + "/run-history/samples"
-	code, body, err := p.tryGet(path, query)
-	if err != nil {
-		return api.SampleSeries{}, err
-	}
-	if code != http.StatusOK {
-		return api.SampleSeries{}, fmt.Errorf("GET %s %s: status %d: %s", path, query.Encode(), code, body)
-	}
-	var series api.SampleSeries
-	if err := json.Unmarshal(body, &series); err != nil {
-		return api.SampleSeries{}, fmt.Errorf("GET %s: %w: %s", path, err, body)
-	}
-	return series, nil
 }
 
 func (p *project) events(dag string, query url.Values) api.RunHistoryEvents {
@@ -243,10 +211,43 @@ func (p *project) uptimeOf(dag string) (float64, bool) {
 	return 0, false
 }
 
+// eventually polls done on the test goroutine every tick, and reports whether
+// done reported true within the budget. A read in done that fails ends the
+// test at once with its error, and the output of the processes is logged.
+func (p *project) eventually(done func() bool, within, tick time.Duration) bool {
+	p.t.Helper()
+	returned := false
+	defer func() {
+		if !returned {
+			p.logProcesses()
+		}
+	}()
+	for deadline := time.Now().Add(within); ; time.Sleep(tick) {
+		if done() {
+			returned = true
+			return true
+		}
+		if time.Now().After(deadline) {
+			returned = true
+			return false
+		}
+	}
+}
+
 // logState logs the output of the server and of the schedulers, then the runs
 // and the samples of a DAG, so that a poll that times out shows why. The
 // output comes first: the reads fail the test when the server is gone.
 func (p *project) logState(dag string) {
+	p.t.Helper()
+	p.logProcesses()
+	_, body := p.get("/dag-runs", url.Values{"name": {dag}, "limit": {"100"}})
+	p.t.Logf("runs of %s: %s", dag, body)
+	_, body = p.get("/dags/"+dag+"/run-history/samples", url.Values{"points": {"2000"}})
+	p.t.Logf("samples of %s: %s", dag, body)
+}
+
+// logProcesses logs the output of the server and of the schedulers.
+func (p *project) logProcesses() {
 	p.t.Helper()
 	if p.server != nil {
 		p.t.Logf("server:\n%s", processState(p.server))
@@ -254,10 +255,6 @@ func (p *project) logState(dag string) {
 	for i, scheduler := range p.schedulers {
 		p.t.Logf("scheduler %d:\n%s", i+1, processState(scheduler))
 	}
-	_, body := p.get("/dag-runs", url.Values{"name": {dag}, "limit": {"100"}})
-	p.t.Logf("runs of %s: %s", dag, body)
-	_, body = p.get("/dags/"+dag+"/run-history/samples", url.Values{"points": {"2000"}})
-	p.t.Logf("samples of %s: %s", dag, body)
 }
 
 // processState tells whether a process exited, and gives its output.

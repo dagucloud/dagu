@@ -29,16 +29,16 @@ func TestStoppedSchedulerLeavesAGap(t *testing.T) {
 	p.startServer()
 	scheduler := p.startScheduler()
 
-	require.Eventually(t, func() bool {
+	require.True(t, p.eventually(func() bool {
 		return p.availability("service_ok").TotalCount >= 3
-	}, wait, poll, "fewer than 3 samples")
+	}, wait, poll), "fewer than 3 samples")
 	require.Empty(t, eventsOfKind(p.events("service_ok", nil).Events, api.RunHistoryEventKindGap), "no gap while the scheduler runs")
 
 	// A gap follows a run that succeeded. Stop between two runs, so that the
 	// stop does not abort a run.
-	require.Eventually(t, func() bool {
+	require.True(t, p.eventually(func() bool {
 		return p.betweenRuns("service_ok")
-	}, wait, 100*time.Millisecond, "no moment between two runs")
+	}, wait, 100*time.Millisecond), "no moment between two runs")
 	scheduler.Stop()
 	known := runIDs(p.runs("service_ok"))
 	// restart_wait_sec is 1: a gap is more than 61 seconds.
@@ -46,7 +46,7 @@ func TestStoppedSchedulerLeavesAGap(t *testing.T) {
 	restarted := p.startScheduler()
 
 	var gap api.RunHistoryEvent
-	found := assert.Eventually(t, func() bool {
+	found := p.eventually(func() bool {
 		found := eventsOfKind(p.events("service_ok", nil).Events, api.RunHistoryEventKindGap)
 		if len(found) == 0 {
 			return false
@@ -60,7 +60,7 @@ func TestStoppedSchedulerLeavesAGap(t *testing.T) {
 		}
 		t.Logf("events: %+v", p.events("service_ok", nil).Events)
 		t.Logf("restarted scheduler output:\n%s", restarted.Output())
-		t.FailNow()
+		require.FailNow(t, "no gap event")
 	}
 
 	require.NotNil(t, gap.GapSeconds)
@@ -85,7 +85,7 @@ func TestStoppedSchedulerLeavesAGap(t *testing.T) {
 	// The uptime is on whole minutes, so it shows the stop once a minute
 	// that the stop takes part of is closed.
 	var uptime float64
-	ok := assert.Eventually(t, func() bool {
+	ok := p.eventually(func() bool {
 		known := false
 		uptime, known = p.uptimeOf("service_ok")
 		return known && uptime < 0.97
