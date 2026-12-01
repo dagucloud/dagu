@@ -387,6 +387,7 @@ func TestV2DepthAndCycleUnknown(t *testing.T) {
 // Settlement waits while an active session is unreadable and finishes once
 // it can be read.
 func TestV2SettleUnreadable(t *testing.T) {
+	t.Parallel()
 	var gets atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -592,6 +593,7 @@ func TestV2InterruptStopsJobs(t *testing.T) {
 // An owned root's shell jobs are stopped even while another active session's
 // ancestry is unresolved, which still blocks settlement.
 func TestV2InterruptStopsJobsUnresolved(t *testing.T) {
+	t.Parallel()
 	for _, owned := range []bool{true, false} {
 		var stopped atomic.Bool
 		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -1192,6 +1194,7 @@ func TestV2Snapshot(t *testing.T) {
 // OpenCode v2 accepts an interrupt before cleanup settles; the session stays
 // active until its execution finishes.
 func TestV2InterruptAwaitsIdle(t *testing.T) {
+	t.Parallel()
 	var interrupted atomic.Bool
 	var activePolls atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

@@ -2814,17 +2814,21 @@ func TestOpenCodeFamilySelectsByParent(t *testing.T) {
 	assert.True(t, other.idle(), "an unrelated session's family ignores the other active sessions")
 }
 
+// The subagent stays busy for status polls past the second in which an idle
+// root still counts as starting, so a step that overlooked the subagent would
+// succeed while it runs.
 func TestManagedOpenCodeSuccessWaitsForSubagent(t *testing.T) {
 	t.Parallel()
 
 	host := subagentHost(t, func(h *managedTestHost) { h.busy["session-child"] = true })
 	exec := resumedSubagentExecutor(t)
+	exec.reconcileInterval = 20 * time.Millisecond
+	busyPolls := int(time.Second/exec.reconcileInterval) + 5
 	var childDone atomic.Bool
 	go func() {
-		for host.count("GET /session/status") < 1 {
-			time.Sleep(20 * time.Millisecond)
+		for host.count("GET /session/status") < busyPolls {
+			time.Sleep(10 * time.Millisecond)
 		}
-		time.Sleep(300 * time.Millisecond)
 		childDone.Store(true)
 		host.setBusy("session-child", false)
 	}()
@@ -2916,6 +2920,8 @@ func TestManagedOpenCodeLeftoverJob(t *testing.T) {
 			host := subagentHost(t, func(h *managedTestHost) { h.shellJob = "sh_1" })
 			exec := resumedSubagentExecutor(t)
 			exec.agentSession.SessionOwned = owned
+			exec.reconcileInterval = 20 * time.Millisecond
+			exec.jobGracePeriod = 100 * time.Millisecond
 
 			stdout, err := exec.runManagedOpenCode(runtime.WithEnv(t.Context(), runtime.Env{}), providerConfig{flags: map[string]any{}}, host.config)
 
