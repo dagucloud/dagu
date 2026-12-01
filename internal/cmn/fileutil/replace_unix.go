@@ -26,3 +26,9 @@ func syncDir(path string) error {
 	defer func() { _ = dir.Close() }()
 	return dir.Sync()
 }
+
+// clearReadOnlyDir clears nothing here: a directory's permission bits are
+// not changed to remove it.
+func clearReadOnlyDir(string) bool {
+	return false
+}

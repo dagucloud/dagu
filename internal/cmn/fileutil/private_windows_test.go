@@ -6,6 +6,9 @@
 package fileutil
 
 import (
+	"os"
+	"path/filepath"
+	"syscall"
 	"testing"
 	"unsafe"
 
@@ -31,4 +34,23 @@ func requireOwnerOnly(t *testing.T, path string) {
 		sid := (*windows.SID)(unsafe.Pointer(&ace.SidStart))
 		require.True(t, sid.Equals(user.User.Sid), "%s grants access to %s", path, sid)
 	}
+}
+
+// A read-only directory is removed at once, as os.Remove removes a read-only
+// file, instead of failing with "Access is denied" after the retries for a
+// sharing violation.
+func TestRemoveReadOnlyDirectory(t *testing.T) {
+	t.Parallel()
+
+	dir := filepath.Join(t.TempDir(), "read-only")
+	require.NoError(t, os.Mkdir(dir, 0o700))
+	p, err := syscall.UTF16PtrFromString(dir)
+	require.NoError(t, err)
+	attrs, err := syscall.GetFileAttributes(p)
+	require.NoError(t, err)
+	require.NoError(t, syscall.SetFileAttributes(p, attrs|syscall.FILE_ATTRIBUTE_READONLY))
+
+	require.NoError(t, Remove(dir))
+	_, err = os.Stat(dir)
+	require.ErrorIs(t, err, os.ErrNotExist)
 }
