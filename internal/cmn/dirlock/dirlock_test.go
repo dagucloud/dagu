@@ -1105,7 +1105,7 @@ func TestCreateLock_Contested(t *testing.T) {
 // share locks between an in-place upgrade and the next restart.
 func TestTryLock_LegacyContenders(t *testing.T) {
 	const contenders = 6 // per version
-	const increments = 60
+	const increments = 20
 	const retryInterval = 100 * time.Microsecond
 
 	dir := t.TempDir()
@@ -1162,6 +1162,9 @@ func (l legacyLock) tryLock() bool {
 	if err := os.Mkdir(l.lockPath, 0o700); err != nil {
 		return false
 	}
+	// A process can stop between the two steps; the pause widens the window
+	// in which the lock directory is empty.
+	time.Sleep(time.Duration(rand.IntN(200)) * time.Microsecond)
 	if err := os.WriteFile(filepath.Join(l.lockPath, lockOwnerFileName), []byte(l.token), 0o600); err != nil {
 		_ = removeLockDir(l.lockPath)
 		return false
