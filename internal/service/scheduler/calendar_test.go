@@ -35,6 +35,8 @@ func everyDayCalendar(holidays ...ir.CivilDate) *ir.Calendar {
 // A Saturday schedule on the weekdays calendar never fires. Its search
 // returns the zero time, which must not count as due or as a missed slot.
 func TestCalendarScheduleThatNeverFires(t *testing.T) {
+	t.Parallel()
+
 	weekdays, _ := ir.BuiltinCalendar(ir.CalendarWeekdays)
 	schedule := calendarSchedule(t, "0 9 * * 6", weekdays)
 	now := time.Date(2026, 1, 3, 9, 30, 0, 0, time.UTC)
@@ -55,6 +57,8 @@ func TestCalendarScheduleThatNeverFires(t *testing.T) {
 // Catch-up slots queued before a holiday was added to the calendar must not
 // run on that holiday.
 func TestCalendarUpdateDropsPendingHolidaySlots(t *testing.T) {
+	t.Parallel()
+
 	base := time.Date(2026, 1, 2, 12, 0, 0, 0, time.UTC)
 	now := base
 	planner, _ := newTestTickPlanner(&mockStateStore{state: newMockState(base.Add(-2 * time.Minute))})
