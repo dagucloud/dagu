@@ -11,6 +11,7 @@ import (
 	"slices"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/dirlock"
@@ -101,18 +102,20 @@ func await(t *testing.T, ch <-chan struct{}, what string) {
 func TestElementStepRunsBesideAPerson(t *testing.T) {
 	t.Parallel()
 
-	run, form := inBackground(t, "expense")
-	run.backend.personKeepsUsing(1000)
-	execution := run.execute(savesIn("expense"), nil)
-	require.NoError(t, execution.err)
-	session := execution.exec.GetAgentSession()
-	assert.Equal(t, []string{"act:cache-hit", "expect:completed", "expect:completed", "extract:cache-hit", "wait:completed"}, eventNames(session))
-	assert.Empty(t, waitReasons(session), "the step waits for no person and no other step")
-	assert.Equal(t, []string{"invoke saveButton"}, run.backend.inputs())
-	assert.Equal(t, map[string]any{"amount": "12,000"}, execution.exec.GetOutputs())
-	assert.Empty(t, run.backend.raised, "no window is brought forward")
-	assert.Zero(t, run.elements.reads, "the window in front is never read")
-	assert.Positive(t, form.reads)
+	synctest.Test(t, func(t *testing.T) {
+		run, form := inBackground(t, "expense")
+		run.backend.personKeepsUsing(1000)
+		execution := run.execute(savesIn("expense"), nil)
+		require.NoError(t, execution.err)
+		session := execution.exec.GetAgentSession()
+		assert.Equal(t, []string{"act:cache-hit", "expect:completed", "expect:completed", "extract:cache-hit", "wait:completed"}, eventNames(session))
+		assert.Empty(t, waitReasons(session), "the step waits for no person and no other step")
+		assert.Equal(t, []string{"invoke saveButton"}, run.backend.inputs())
+		assert.Equal(t, map[string]any{"amount": "12,000"}, execution.exec.GetOutputs())
+		assert.Empty(t, run.backend.raised, "no window is brought forward")
+		assert.Zero(t, run.elements.reads, "the window in front is never read")
+		assert.Positive(t, form.reads)
+	})
 }
 
 // Two steps that work in two apps by their elements alone run at once:
@@ -121,36 +124,38 @@ func TestElementStepRunsBesideAPerson(t *testing.T) {
 func TestElementStepsOfTwoAppsRunAtOnce(t *testing.T) {
 	t.Parallel()
 
-	expense, expenseForm := inBackground(t, "expense")
-	ledger, ledgerForm := inBackground(t, "ledger")
-	ledger.desktopLock = expense.desktopLock
-	var mu sync.Mutex
-	met := 0
-	meet := func(mine chan struct{}, theirs <-chan struct{}) func(desktop.Element, desktop.Pattern, string) {
-		var once sync.Once
-		return func(desktop.Element, desktop.Pattern, string) {
-			once.Do(func() {
-				close(mine)
-				select {
-				case <-theirs:
-					mu.Lock()
-					met++
-					mu.Unlock()
-				case <-time.After(meetWait):
-				}
-			})
+	synctest.Test(t, func(t *testing.T) {
+		expense, expenseForm := inBackground(t, "expense")
+		ledger, ledgerForm := inBackground(t, "ledger")
+		ledger.desktopLock = expense.desktopLock
+		var mu sync.Mutex
+		met := 0
+		meet := func(mine chan struct{}, theirs <-chan struct{}) func(desktop.Element, desktop.Pattern, string) {
+			var once sync.Once
+			return func(desktop.Element, desktop.Pattern, string) {
+				once.Do(func() {
+					close(mine)
+					select {
+					case <-theirs:
+						mu.Lock()
+						met++
+						mu.Unlock()
+					case <-time.After(meetWait):
+					}
+				})
+			}
 		}
-	}
-	expenseSaved, ledgerSaved := make(chan struct{}), make(chan struct{})
-	expenseForm.onApply = meet(expenseSaved, ledgerSaved)
-	ledgerForm.onApply = meet(ledgerSaved, expenseSaved)
+		expenseSaved, ledgerSaved := make(chan struct{}), make(chan struct{})
+		expenseForm.onApply = meet(expenseSaved, ledgerSaved)
+		ledgerForm.onApply = meet(ledgerSaved, expenseSaved)
 
-	results := make(chan error, 2)
-	go func() { results <- expense.execute(savesIn("expense"), nil).err }()
-	go func() { results <- ledger.execute(savesIn("ledger"), nil).err }()
-	require.NoError(t, <-results)
-	require.NoError(t, <-results)
-	assert.Equal(t, 2, met, "each step saved while the other one ran")
+		results := make(chan error, 2)
+		go func() { results <- expense.execute(savesIn("expense"), nil).err }()
+		go func() { results <- ledger.execute(savesIn("ledger"), nil).err }()
+		require.NoError(t, <-results)
+		require.NoError(t, <-results)
+		assert.Equal(t, 2, met, "each step saved while the other one ran")
+	})
 }
 
 // A step that clicks with the pointer waits while another step holds the
@@ -159,22 +164,24 @@ func TestElementStepsOfTwoAppsRunAtOnce(t *testing.T) {
 func TestPointerStepWaitsForTheDesktopAndThePerson(t *testing.T) {
 	t.Parallel()
 
-	run := elementRun(t)
-	run.backend.windows = []desktop.WindowID{{Handle: 2, Title: expenseWindow().Name, PID: 20, App: "expense"}}
-	holder := holdDesktop(t, run.desktopLock)
-	progress, waiting := waitsFor(waitReasonDesktop)
-	run.onProgress = progress
-	run.backend.personKeepsUsing(2)
-	done := make(chan *stepExecution, 1)
-	go func() { done <- run.execute(pointerSave, nil) }()
+	synctest.Test(t, func(t *testing.T) {
+		run := elementRun(t)
+		run.backend.windows = []desktop.WindowID{{Handle: 2, Title: expenseWindow().Name, PID: 20, App: "expense"}}
+		holder := holdDesktop(t, run.desktopLock)
+		progress, waiting := waitsFor(waitReasonDesktop)
+		run.onProgress = progress
+		run.backend.personKeepsUsing(2)
+		done := make(chan *stepExecution, 1)
+		go func() { done <- run.execute(pointerSave, nil) }()
 
-	await(t, waiting, "the wait for the desktop")
-	assert.Empty(t, run.backend.inputs(), "nothing is sent while another step holds the desktop")
-	holder.release()
-	execution := <-done
-	require.NoError(t, execution.err)
-	assert.Equal(t, []string{"move 235,194", "left down #1"}, run.backend.inputs())
-	assert.Equal(t, []string{waitReasonDesktop, waitReasonPerson}, waitReasons(execution.exec.GetAgentSession()))
+		await(t, waiting, "the wait for the desktop")
+		assert.Empty(t, run.backend.inputs(), "nothing is sent while another step holds the desktop")
+		holder.release()
+		execution := <-done
+		require.NoError(t, execution.err)
+		assert.Equal(t, []string{"move 235,194", "left down #1"}, run.backend.inputs())
+		assert.Equal(t, []string{waitReasonDesktop, waitReasonPerson}, waitReasons(execution.exec.GetAgentSession()))
+	})
 }
 
 // While a step holds the desktop, a step that clicks waits and sends
@@ -183,68 +190,70 @@ func TestPointerStepWaitsForTheDesktopAndThePerson(t *testing.T) {
 func TestNoStepSendsInputWhileAnotherHoldsTheDesktop(t *testing.T) {
 	t.Parallel()
 
-	var mu sync.Mutex
-	var pressed []string
-	press := func(name string) func() {
-		return func() {
-			mu.Lock()
-			pressed = append(pressed, name)
-			mu.Unlock()
+	synctest.Test(t, func(t *testing.T) {
+		var mu sync.Mutex
+		var pressed []string
+		press := func(name string) func() {
+			return func() {
+				mu.Lock()
+				pressed = append(pressed, name)
+				mu.Unlock()
+			}
 		}
-	}
 
-	model := newTestRun(t)
-	model.backend.onPress = press("model")
-	clicker := elementRun(t)
-	clicker.desktopLock = model.desktopLock
-	clicker.backend.windows = []desktop.WindowID{{Handle: 2, Title: expenseWindow().Name, PID: 20, App: "expense"}}
-	clicker.backend.onPress = press("clicker")
-	elements, _ := inBackground(t, "ledger")
-	elements.desktopLock = model.desktopLock
+		model := newTestRun(t)
+		model.backend.onPress = press("model")
+		clicker := elementRun(t)
+		clicker.desktopLock = model.desktopLock
+		clicker.backend.windows = []desktop.WindowID{{Handle: 2, Title: expenseWindow().Name, PID: 20, App: "expense"}}
+		clicker.backend.onPress = press("clicker")
+		elements, _ := inBackground(t, "ledger")
+		elements.desktopLock = model.desktopLock
 
-	var heldInput []string
-	waiting := make(chan struct{})
-	var once sync.Once
-	clicker.onProgress = func(s *ir.AgentSession) {
-		if slices.Contains(waitReasons(s), waitReasonDesktop) {
-			once.Do(func() {
-				heldInput = clicker.backend.inputs()
-				close(waiting)
-			})
+		var heldInput []string
+		waiting := make(chan struct{})
+		var once sync.Once
+		clicker.onProgress = func(s *ir.AgentSession) {
+			if slices.Contains(waitReasons(s), waitReasonDesktop) {
+				once.Do(func() {
+					heldInput = clicker.backend.inputs()
+					close(waiting)
+				})
+			}
 		}
-	}
-	holding, elementsDone := make(chan struct{}), make(chan struct{})
-	var first sync.Once
-	model.sessions = []*scriptedSession{{
-		turns: []*computeruse.Turn{actions(clickAt(1, 1)), done("Clicked")},
-		// The model's first turn holds the desktop until the other two steps
-		// have waited for it and run beside it.
-		onNext: func() {
-			first.Do(func() {
-				close(holding)
-				for _, ch := range []<-chan struct{}{waiting, elementsDone} {
-					select {
-					case <-ch:
-					case <-time.After(meetWait):
+		holding, elementsDone := make(chan struct{}), make(chan struct{})
+		var first sync.Once
+		model.sessions = []*scriptedSession{{
+			turns: []*computeruse.Turn{actions(clickAt(1, 1)), done("Clicked")},
+			// The model's first turn holds the desktop until the other two steps
+			// have waited for it and run beside it.
+			onNext: func() {
+				first.Do(func() {
+					close(holding)
+					for _, ch := range []<-chan struct{}{waiting, elementsDone} {
+						select {
+						case <-ch:
+						case <-time.After(meetWait):
+						}
 					}
-				}
-			})
-		},
-	}}
+				})
+			},
+		}}
 
-	modelDone, clickerDone := make(chan error, 1), make(chan error, 1)
-	go func() { modelDone <- model.execute(`{"idle": "0", "do": [{"act": "Click"}]}`, nil).err }()
-	await(t, holding, "the model's first turn")
-	go func() { clickerDone <- clicker.execute(pointerSave, nil).err }()
-	elementsResult := elements.execute(savesIn("ledger"), nil)
-	close(elementsDone)
+		modelDone, clickerDone := make(chan error, 1), make(chan error, 1)
+		go func() { modelDone <- model.execute(`{"idle": "0", "do": [{"act": "Click"}]}`, nil).err }()
+		await(t, holding, "the model's first turn")
+		go func() { clickerDone <- clicker.execute(pointerSave, nil).err }()
+		elementsResult := elements.execute(savesIn("ledger"), nil)
+		close(elementsDone)
 
-	require.NoError(t, elementsResult.err, "a step working by elements runs while another holds the desktop")
-	assert.Equal(t, []string{"invoke saveButton"}, elements.backend.inputs())
-	require.NoError(t, <-modelDone)
-	require.NoError(t, <-clickerDone)
-	assert.Empty(t, heldInput, "the clicking step sent nothing while the model's step held the desktop")
-	assert.Equal(t, []string{"model", "clicker"}, pressed)
+		require.NoError(t, elementsResult.err, "a step working by elements runs while another holds the desktop")
+		assert.Equal(t, []string{"invoke saveButton"}, elements.backend.inputs())
+		require.NoError(t, <-modelDone)
+		require.NoError(t, <-clickerDone)
+		assert.Empty(t, heldInput, "the clicking step sent nothing while the model's step held the desktop")
+		assert.Equal(t, []string{"model", "clicker"}, pressed)
+	})
 }
 
 // Anything that moves the foreground takes the desktop: focusing a field,
@@ -301,24 +310,26 @@ func TestMovingTheForegroundTakesTheDesktop(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			run := elementRun(t)
-			run.backend.windows = []desktop.WindowID{tc.window}
-			if tc.prepare != nil {
-				tc.prepare(run)
-			}
-			holder := holdDesktop(t, run.desktopLock)
-			progress, waiting := waitsFor(waitReasonDesktop)
-			run.onProgress = progress
-			done := make(chan *stepExecution, 1)
-			go func() { done <- run.execute(tc.steps, nil) }()
+			synctest.Test(t, func(t *testing.T) {
+				run := elementRun(t)
+				run.backend.windows = []desktop.WindowID{tc.window}
+				if tc.prepare != nil {
+					tc.prepare(run)
+				}
+				holder := holdDesktop(t, run.desktopLock)
+				progress, waiting := waitsFor(waitReasonDesktop)
+				run.onProgress = progress
+				done := make(chan *stepExecution, 1)
+				go func() { done <- run.execute(tc.steps, nil) }()
 
-			await(t, waiting, "the wait for the desktop")
-			assert.Empty(t, run.backend.inputs())
-			assert.Empty(t, run.backend.raisedWindows())
-			holder.release()
-			execution := <-done
-			require.NoError(t, execution.err)
-			assert.Equal(t, tc.want, tc.effect(run))
+				await(t, waiting, "the wait for the desktop")
+				assert.Empty(t, run.backend.inputs())
+				assert.Empty(t, run.backend.raisedWindows())
+				holder.release()
+				execution := <-done
+				require.NoError(t, execution.err)
+				assert.Equal(t, tc.want, tc.effect(run))
+			})
 		})
 	}
 }
@@ -329,46 +340,48 @@ func TestMovingTheForegroundTakesTheDesktop(t *testing.T) {
 func TestStepsOfOneAppTakeTurns(t *testing.T) {
 	t.Parallel()
 
-	var mu sync.Mutex
-	var applied []string
-	first, firstForm := inBackground(t, "expense")
-	second, secondForm := inBackground(t, "expense")
-	second.desktopLock = first.desktopLock
-	progress, secondWaits := waitsFor(waitReasonApp)
-	second.onProgress = progress
-	// The first step's first save holds it until the second step waits
-	// for the app.
-	firstSaving := make(chan struct{})
-	var once sync.Once
-	firstForm.onApply = func(e desktop.Element, _ desktop.Pattern, _ string) {
-		once.Do(func() {
-			close(firstSaving)
-			select {
-			case <-secondWaits:
-			case <-time.After(meetWait):
-			}
-		})
-		mu.Lock()
-		applied = append(applied, "first "+e.ID)
-		mu.Unlock()
-	}
-	secondForm.onApply = func(e desktop.Element, _ desktop.Pattern, _ string) {
-		mu.Lock()
-		applied = append(applied, "second "+e.ID)
-		mu.Unlock()
-	}
-	const saveBoth = `{"ai": "never", "input": "direct", "do": [{"act": {"instruction": "Save the invoice and the payment", "recorded": {"windows": [
+	synctest.Test(t, func(t *testing.T) {
+		var mu sync.Mutex
+		var applied []string
+		first, firstForm := inBackground(t, "expense")
+		second, secondForm := inBackground(t, "expense")
+		second.desktopLock = first.desktopLock
+		progress, secondWaits := waitsFor(waitReasonApp)
+		second.onProgress = progress
+		// The first step's first save holds it until the second step waits
+		// for the app.
+		firstSaving := make(chan struct{})
+		var once sync.Once
+		firstForm.onApply = func(e desktop.Element, _ desktop.Pattern, _ string) {
+			once.Do(func() {
+				close(firstSaving)
+				select {
+				case <-secondWaits:
+				case <-time.After(meetWait):
+				}
+			})
+			mu.Lock()
+			applied = append(applied, "first "+e.ID)
+			mu.Unlock()
+		}
+		secondForm.onApply = func(e desktop.Element, _ desktop.Pattern, _ string) {
+			mu.Lock()
+			applied = append(applied, "second "+e.ID)
+			mu.Unlock()
+		}
+		const saveBoth = `{"ai": "never", "input": "direct", "do": [{"act": {"instruction": "Save the invoice and the payment", "recorded": {"windows": [
 		{"click": {"app": "expense", "role": "button", "id": "saveButton"}},
 		{"click": {"app": "expense", "role": "button", "id": "paymentSaveButton"}}]}}}]}`
 
-	firstDone := make(chan error, 1)
-	go func() { firstDone <- first.execute(saveBoth, nil).err }()
-	await(t, firstSaving, "the first step's save")
-	execution := second.execute(saveBoth, nil)
-	require.NoError(t, <-firstDone)
-	require.NoError(t, execution.err)
-	assert.Equal(t, []string{"first saveButton", "first paymentSaveButton", "second saveButton", "second paymentSaveButton"}, applied)
-	assert.Equal(t, []string{waitReasonApp}, waitReasons(execution.exec.GetAgentSession()))
+		firstDone := make(chan error, 1)
+		go func() { firstDone <- first.execute(saveBoth, nil).err }()
+		await(t, firstSaving, "the first step's save")
+		execution := second.execute(saveBoth, nil)
+		require.NoError(t, <-firstDone)
+		require.NoError(t, execution.err)
+		assert.Equal(t, []string{"first saveButton", "first paymentSaveButton", "second saveButton", "second paymentSaveButton"}, applied)
+		assert.Equal(t, []string{waitReasonApp}, waitReasons(execution.exec.GetAgentSession()))
+	})
 }
 
 // A pattern a step performs without the desktop hides nothing of a person's
@@ -376,15 +389,17 @@ func TestStepsOfOneAppTakeTurns(t *testing.T) {
 func TestPersonInputBeforeAPatternHoldsTheNextClick(t *testing.T) {
 	t.Parallel()
 
-	run := elementRun(t)
-	run.backend.windows = []desktop.WindowID{{Handle: 2, Title: expenseWindow().Name, PID: 20, App: "expense"}}
-	run.backend.personKeepsUsing(3)
-	execution := run.execute(`{"ai": "never", "idle": "100ms", "do": [
+	synctest.Test(t, func(t *testing.T) {
+		run := elementRun(t)
+		run.backend.windows = []desktop.WindowID{{Handle: 2, Title: expenseWindow().Name, PID: 20, App: "expense"}}
+		run.backend.personKeepsUsing(3)
+		execution := run.execute(`{"ai": "never", "idle": "100ms", "do": [
 		{"act": {"instruction": "Save the invoice", "input": "direct", "recorded": {"windows": [{"click": {"app": "expense", "role": "button", "id": "saveButton"}}]}}},
 		{"act": {"instruction": "Save the payment", "recorded": {"windows": [{"click": {"app": "expense", "role": "button", "id": "paymentSaveButton"}}]}}}]}`, nil)
-	require.NoError(t, execution.err)
-	assert.Equal(t, []string{waitReasonPerson}, waitReasons(execution.exec.GetAgentSession()))
-	assert.Equal(t, []string{"invoke saveButton", "move 255,384", "left down #1"}, run.backend.inputs())
+		require.NoError(t, execution.err)
+		assert.Equal(t, []string{waitReasonPerson}, waitReasons(execution.exec.GetAgentSession()))
+		assert.Equal(t, []string{"invoke saveButton", "move 255,384", "left down #1"}, run.backend.inputs())
+	})
 }
 
 // A handler's check that names no app reads the window the step works in
@@ -393,17 +408,19 @@ func TestPersonInputBeforeAPatternHoldsTheNextClick(t *testing.T) {
 func TestHandlerCheckReadsTheStepsWindowInTheBackground(t *testing.T) {
 	t.Parallel()
 
-	run, form := inBackground(t, "expense")
-	run.backend.personKeepsUsing(1000)
-	execution := run.execute(`{"ai": "never", "input": "direct", "idle": "100ms",
+	synctest.Test(t, func(t *testing.T) {
+		run, form := inBackground(t, "expense")
+		run.backend.personKeepsUsing(1000)
+		execution := run.execute(`{"ai": "never", "input": "direct", "idle": "100ms",
 		"handle": [{"when": {"text": "すでに入力中"}, "recorded": {"windows": [{"click": {"role": "button", "name": "はい"}}]}}],
 		"do": [{"act": {"instruction": "Save the invoice", "recorded": {"windows": [{"click": {"app": "expense", "role": "button", "id": "saveButton"}}]}}}]}`, nil)
-	require.NoError(t, execution.err)
-	assert.Empty(t, waitReasons(execution.exec.GetAgentSession()))
-	assert.Equal(t, []string{"invoke saveButton"}, run.backend.inputs())
-	assert.Empty(t, run.backend.raisedWindows())
-	assert.Zero(t, run.elements.reads, "the window in front is never read")
-	assert.Positive(t, form.reads)
+		require.NoError(t, execution.err)
+		assert.Empty(t, waitReasons(execution.exec.GetAgentSession()))
+		assert.Equal(t, []string{"invoke saveButton"}, run.backend.inputs())
+		assert.Empty(t, run.backend.raisedWindows())
+		assert.Zero(t, run.elements.reads, "the window in front is never read")
+		assert.Positive(t, form.reads)
+	})
 }
 
 // A handler's check of another app takes that app for a moment; the step
@@ -411,20 +428,22 @@ func TestHandlerCheckReadsTheStepsWindowInTheBackground(t *testing.T) {
 func TestStepHoldsItsAppAfterAHandlerChecksAnother(t *testing.T) {
 	t.Parallel()
 
-	run, form := inBackground(t, "expense")
-	appLock := filepath.Join(run.desktopLock, appLocksDir, appLockName("expense"))
-	var heldByAnother error
-	form.onApply = func(desktop.Element, desktop.Pattern, string) {
-		lock := dirlock.New(appLock, nil)
-		if heldByAnother = lock.TryLock(); heldByAnother == nil {
-			_ = lock.Unlock()
+	synctest.Test(t, func(t *testing.T) {
+		run, form := inBackground(t, "expense")
+		appLock := filepath.Join(run.desktopLock, appLocksDir, appLockName("expense"))
+		var heldByAnother error
+		form.onApply = func(desktop.Element, desktop.Pattern, string) {
+			lock := dirlock.New(appLock, nil)
+			if heldByAnother = lock.TryLock(); heldByAnother == nil {
+				_ = lock.Unlock()
+			}
 		}
-	}
-	execution := run.execute(`{"ai": "never", "input": "direct",
+		execution := run.execute(`{"ai": "never", "input": "direct",
 		"handle": [{"when": {"element": {"app": "notes", "role": "button", "name": "閉じる"}}, "recorded": {"windows": [{"click": {"app": "notes", "role": "button", "name": "閉じる"}}]}}],
 		"do": [{"act": {"instruction": "Save the invoice", "recorded": {"windows": [{"click": {"app": "expense", "role": "button", "id": "saveButton"}}]}}}]}`, nil)
-	require.NoError(t, execution.err)
-	assert.ErrorIs(t, heldByAnother, dirlock.ErrLockConflict, "the step held expense while its button performed the pattern")
+		require.NoError(t, execution.err)
+		assert.ErrorIs(t, heldByAnother, dirlock.ErrLockConflict, "the step held expense while its button performed the pattern")
+	})
 }
 
 // A step holding the desktop that needs an app another step holds lets the
@@ -433,32 +452,34 @@ func TestStepHoldsItsAppAfterAHandlerChecksAnother(t *testing.T) {
 func TestStepLetsTheDesktopGoWhileItWaitsForAnApp(t *testing.T) {
 	t.Parallel()
 
-	lockDir := filepath.Join(t.TempDir(), desktopLockName)
-	quiet := &agentstep.Timeline{Log: io.Discard, Masker: agentstep.NewMasker(nil, nil), Update: func(func(*ir.AgentSession)) {}}
-	other, err := acquireApp(t.Context(), lockDir, "ledger", quiet)
-	require.NoError(t, err)
-	waiting := make(chan struct{})
-	var once sync.Once
-	timeline := &agentstep.Timeline{Log: io.Discard, Masker: agentstep.NewMasker(nil, nil), Update: func(update func(*ir.AgentSession)) {
-		session := &ir.AgentSession{}
-		update(session)
-		if slices.Contains(waitReasons(session), waitReasonApp) {
-			once.Do(func() { close(waiting) })
-		}
-	}}
-	r := &run{driver: desktop.New(newFakeBackend(800, 600)), lockDir: lockDir, timeline: timeline}
-	require.NoError(t, r.takeDesktop(t.Context(), "expense"))
-	done := make(chan error, 1)
-	go func() { done <- r.takeDesktop(t.Context(), "ledger") }()
+	synctest.Test(t, func(t *testing.T) {
+		lockDir := filepath.Join(t.TempDir(), desktopLockName)
+		quiet := &agentstep.Timeline{Log: io.Discard, Masker: agentstep.NewMasker(nil, nil), Update: func(func(*ir.AgentSession)) {}}
+		other, err := acquireApp(t.Context(), lockDir, "ledger", quiet)
+		require.NoError(t, err)
+		waiting := make(chan struct{})
+		var once sync.Once
+		timeline := &agentstep.Timeline{Log: io.Discard, Masker: agentstep.NewMasker(nil, nil), Update: func(update func(*ir.AgentSession)) {
+			session := &ir.AgentSession{}
+			update(session)
+			if slices.Contains(waitReasons(session), waitReasonApp) {
+				once.Do(func() { close(waiting) })
+			}
+		}}
+		r := &run{driver: desktop.New(newFakeBackend(800, 600)), lockDir: lockDir, timeline: timeline}
+		require.NoError(t, r.takeDesktop(t.Context(), "expense"))
+		done := make(chan error, 1)
+		go func() { done <- r.takeDesktop(t.Context(), "ledger") }()
 
-	await(t, waiting, "the wait for ledger")
-	free, ok := tryLock(t.Context(), lockDir)
-	require.True(t, ok, "the step let the desktop go while it waited")
-	free.release()
-	other.release()
-	require.NoError(t, <-done)
-	assert.True(t, r.holdsApp("ledger"))
-	assert.NotNil(t, r.lease)
-	r.releaseDesktop()
-	r.app.release()
+		await(t, waiting, "the wait for ledger")
+		free, ok := tryLock(t.Context(), lockDir)
+		require.True(t, ok, "the step let the desktop go while it waited")
+		free.release()
+		other.release()
+		require.NoError(t, <-done)
+		assert.True(t, r.holdsApp("ledger"))
+		assert.NotNil(t, r.lease)
+		r.releaseDesktop()
+		r.app.release()
+	})
 }

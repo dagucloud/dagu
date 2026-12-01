@@ -1084,7 +1084,9 @@ type testRun struct {
 
 // testSteady and testPacing are the production waits in a tenth of the
 // time: the step waits for the desktop where it would, and looks as often
-// meanwhile, without the seconds a desktop needs.
+// meanwhile, without the seconds a desktop needs. Tests that run the step do
+// so in a synctest bubble, where these waits, and the ones a test scripts,
+// pass as soon as every goroutine of the test waits.
 var (
 	testSteady = steadyTiming{
 		quiet: defaultSteady.quiet / 10, settle: defaultSteady.settle / 10,

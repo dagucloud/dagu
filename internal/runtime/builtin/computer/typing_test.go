@@ -6,6 +6,7 @@ package computer
 import (
 	"fmt"
 	"testing"
+	"testing/synctest"
 
 	"github.com/dagucloud/dagu/v2/internal/desktop"
 	"github.com/dagucloud/dagu/v2/internal/llm/computeruse"
@@ -43,24 +44,26 @@ func TestTheModelIsToldWhatTypingDid(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			run := elementRun(t)
-			run.focusOn("amountBox")
-			if tc.lands {
-				run.backend.onType = func(text string) {
-					run.elements.mu.Lock()
-					run.elements.focused.Value = text
-					run.elements.mu.Unlock()
+			synctest.Test(t, func(t *testing.T) {
+				run := elementRun(t)
+				run.focusOn("amountBox")
+				if tc.lands {
+					run.backend.onType = func(text string) {
+						run.elements.mu.Lock()
+						run.elements.focused.Value = text
+						run.elements.mu.Unlock()
+					}
 				}
-			}
-			session := &scriptedSession{turns: []*computeruse.Turn{
-				actions(typing(tc.typed), computeruse.Action{CallID: "s", Kind: computeruse.KindClick, ElementID: "e1"}),
-				done("Entered"),
-			}}
-			run.sessions = []*scriptedSession{session}
-			execution := run.execute(`{"idle": "0", "do": [{"act": "金額に 1200 を入れて保存する"}]}`, nil)
-			require.NoError(t, execution.err)
-			require.Len(t, session.observations, 2)
-			tc.check(t, session.observations[1].Results, run.backend.inputs())
+				session := &scriptedSession{turns: []*computeruse.Turn{
+					actions(typing(tc.typed), computeruse.Action{CallID: "s", Kind: computeruse.KindClick, ElementID: "e1"}),
+					done("Entered"),
+				}}
+				run.sessions = []*scriptedSession{session}
+				execution := run.execute(`{"idle": "0", "do": [{"act": "金額に 1200 を入れて保存する"}]}`, nil)
+				require.NoError(t, execution.err)
+				require.Len(t, session.observations, 2)
+				tc.check(t, session.observations[1].Results, run.backend.inputs())
+			})
 		})
 	}
 }
@@ -70,17 +73,19 @@ func TestTheModelIsToldWhatTypingDid(t *testing.T) {
 func TestTypingIntoAFieldThatShowsNothingSaysNothing(t *testing.T) {
 	t.Parallel()
 
-	run := elementRun(t)
-	run.elements.elements = append(run.elements.elements, desktop.Element{Role: desktop.RoleTextField, ID: "pinBox",
-		Path: []desktop.PathStep{{Role: desktop.RoleTextField, Index: 1}}})
-	run.focusOn("pinBox")
-	session := &scriptedSession{turns: []*computeruse.Turn{actions(typing("4321")), done("Entered")}}
-	run.sessions = []*scriptedSession{session}
-	require.NoError(t, run.execute(`{"idle": "0", "do": [{"act": "暗証番号を入れる"}]}`, nil).err)
-	require.Len(t, session.observations, 2)
-	result := session.observations[1].Results[0]
-	assert.False(t, result.Failed())
-	assert.Empty(t, result.Output)
+	synctest.Test(t, func(t *testing.T) {
+		run := elementRun(t)
+		run.elements.elements = append(run.elements.elements, desktop.Element{Role: desktop.RoleTextField, ID: "pinBox",
+			Path: []desktop.PathStep{{Role: desktop.RoleTextField, Index: 1}}})
+		run.focusOn("pinBox")
+		session := &scriptedSession{turns: []*computeruse.Turn{actions(typing("4321")), done("Entered")}}
+		run.sessions = []*scriptedSession{session}
+		require.NoError(t, run.execute(`{"idle": "0", "do": [{"act": "暗証番号を入れる"}]}`, nil).err)
+		require.Len(t, session.observations, 2)
+		result := session.observations[1].Results[0]
+		assert.False(t, result.Failed())
+		assert.Empty(t, result.Output)
+	})
 }
 
 // Typing into a field the model names by id sets the field's value through
@@ -89,28 +94,30 @@ func TestTypingIntoAFieldThatShowsNothingSaysNothing(t *testing.T) {
 func TestTypingIntoAFieldByIdSetsItsValue(t *testing.T) {
 	t.Parallel()
 
-	const instruction = "金額に %amount% を入れて保存する"
-	run, session := elementTurnRun(t,
-		actions(computeruse.Action{CallID: "t", Kind: computeruse.KindType, ElementID: "e1", Text: "%amount%"},
-			computeruse.Action{CallID: "s", Kind: computeruse.KindClick, ElementID: "e2"}),
-		done("Saved"))
-	run.elements.elements[2].Name = "金額"
-	steps := `{"idle": "0", "variables": {"amount": "1200"}, "do": [{"act": "` + instruction + `"}]}`
-	require.NoError(t, run.execute(steps, nil).err)
-	assert.Equal(t, []string{"set amountBox=1200", "invoke saveButton"}, run.backend.inputs(), "no key reaches the window")
-	require.Len(t, session.observations, 2)
-	assert.Equal(t, `金額 now shows "%amount%"`, session.observations[1].Results[0].Output)
+	synctest.Test(t, func(t *testing.T) {
+		const instruction = "金額に %amount% を入れて保存する"
+		run, session := elementTurnRun(t,
+			actions(computeruse.Action{CallID: "t", Kind: computeruse.KindType, ElementID: "e1", Text: "%amount%"},
+				computeruse.Action{CallID: "s", Kind: computeruse.KindClick, ElementID: "e2"}),
+			done("Saved"))
+		run.elements.elements[2].Name = "金額"
+		steps := `{"idle": "0", "variables": {"amount": "1200"}, "do": [{"act": "` + instruction + `"}]}`
+		require.NoError(t, run.execute(steps, nil).err)
+		assert.Equal(t, []string{"set amountBox=1200", "invoke saveButton"}, run.backend.inputs(), "no key reaches the window")
+		require.Len(t, session.observations, 2)
+		assert.Equal(t, `金額 now shows "%amount%"`, session.observations[1].Results[0].Output)
 
-	pinned := pinOf(t, lookupRecording(t, run, instruction))
-	assert.JSONEq(t, `[
+		pinned := pinOf(t, lookupRecording(t, run, instruction))
+		assert.JSONEq(t, `[
 		{"type": {"into": {"app": "expense", "role": "text_field", "name": "金額", "id": "amountBox"}, "text": "%amount%"}},
 		{"click": {"app": "expense", "role": "button", "name": "保存", "id": "saveButton"}}
 	]`, marshal(t, pinned.Recorded))
 
-	run.backend.events = nil
-	run.elements.setValue("amountBox", "12,000")
-	require.NoError(t, run.execute(`{"ai": "never", "idle": "0", "variables": {"amount": "1200"}, "do": [{"act": "`+instruction+`"}]}`, nil).err)
-	assert.Equal(t, []string{"set amountBox=1200", "invoke saveButton"}, run.backend.inputs(), "the replay sets the value as the act did")
+		run.backend.events = nil
+		run.elements.setValue("amountBox", "12,000")
+		require.NoError(t, run.execute(`{"ai": "never", "idle": "0", "variables": {"amount": "1200"}, "do": [{"act": "`+instruction+`"}]}`, nil).err)
+		assert.Equal(t, []string{"set amountBox=1200", "invoke saveButton"}, run.backend.inputs(), "the replay sets the value as the act did")
+	})
 }
 
 // Typing into a field by id types keys over the field's text, which the
@@ -142,25 +149,27 @@ func TestTypingIntoAFieldByIdFallsBackToKeys(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			run, session := elementTurnRun(t, actions(computeruse.Action{CallID: "t", Kind: computeruse.KindType, ElementID: "e1", Text: tc.text}), done("Entered"))
-			run.backend.onType = func(text string) {
-				run.elements.mu.Lock()
-				run.elements.focused.Value = text
-				run.elements.mu.Unlock()
-			}
-			if tc.setup != nil {
-				tc.setup(run)
-			}
-			require.NoError(t, run.execute(`{"idle": "0", "do": [{"act": "金額を入れる"}]}`, nil).err)
-			assert.Equal(t, tc.inputs, run.backend.inputs())
-			require.Len(t, session.observations, 2)
-			assert.False(t, session.observations[1].Results[0].Failed(), session.observations[1].Results[0].Error)
-			pinned := pinOf(t, lookupRecording(t, run, "金額を入れる"))
-			require.GreaterOrEqual(t, len(pinned.Recorded), 2)
-			assert.JSONEq(t, `{"click": {"app": "expense", "role": "text_field", "id": "amountBox"}}`, marshal(t, pinned.Recorded[0]),
-				"the replay puts the caret in the field")
-			assert.JSONEq(t, `{"key": "ctrl+a", "focus": {"app": "expense", "role": "text_field", "id": "amountBox"}}`, marshal(t, pinned.Recorded[1]),
-				"the replay selects the field's text before it types")
+			synctest.Test(t, func(t *testing.T) {
+				run, session := elementTurnRun(t, actions(computeruse.Action{CallID: "t", Kind: computeruse.KindType, ElementID: "e1", Text: tc.text}), done("Entered"))
+				run.backend.onType = func(text string) {
+					run.elements.mu.Lock()
+					run.elements.focused.Value = text
+					run.elements.mu.Unlock()
+				}
+				if tc.setup != nil {
+					tc.setup(run)
+				}
+				require.NoError(t, run.execute(`{"idle": "0", "do": [{"act": "金額を入れる"}]}`, nil).err)
+				assert.Equal(t, tc.inputs, run.backend.inputs())
+				require.Len(t, session.observations, 2)
+				assert.False(t, session.observations[1].Results[0].Failed(), session.observations[1].Results[0].Error)
+				pinned := pinOf(t, lookupRecording(t, run, "金額を入れる"))
+				require.GreaterOrEqual(t, len(pinned.Recorded), 2)
+				assert.JSONEq(t, `{"click": {"app": "expense", "role": "text_field", "id": "amountBox"}}`, marshal(t, pinned.Recorded[0]),
+					"the replay puts the caret in the field")
+				assert.JSONEq(t, `{"key": "ctrl+a", "focus": {"app": "expense", "role": "text_field", "id": "amountBox"}}`, marshal(t, pinned.Recorded[1]),
+					"the replay selects the field's text before it types")
+			})
 		})
 	}
 }
@@ -185,26 +194,28 @@ func TestTypingNothingIntoAFieldByIdDeletesItsText(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			run, session := elementTurnRun(t, actions(computeruse.Action{CallID: "t", Kind: computeruse.KindType, ElementID: "e1"}), done("Cleared"))
-			run.elements.withoutPattern("amountBox")
-			if tc.hidden {
-				run.elements.setValue("amountBox", "")
-			}
-			if tc.deletes {
-				run.backend.onKey = func(key desktop.Key) {
-					if key == desktop.KeyBackspace {
-						run.elements.mu.Lock()
-						run.elements.focused.Value = ""
-						run.elements.mu.Unlock()
+			synctest.Test(t, func(t *testing.T) {
+				run, session := elementTurnRun(t, actions(computeruse.Action{CallID: "t", Kind: computeruse.KindType, ElementID: "e1"}), done("Cleared"))
+				run.elements.withoutPattern("amountBox")
+				if tc.hidden {
+					run.elements.setValue("amountBox", "")
+				}
+				if tc.deletes {
+					run.backend.onKey = func(key desktop.Key) {
+						if key == desktop.KeyBackspace {
+							run.elements.mu.Lock()
+							run.elements.focused.Value = ""
+							run.elements.mu.Unlock()
+						}
 					}
 				}
-			}
-			require.NoError(t, run.execute(`{"idle": "0", "do": [{"act": "金額を消す"}]}`, nil).err)
-			assert.Equal(t, []string{"focus amountBox", "key ctrl", "key a", "key backspace"}, run.backend.inputs())
-			require.Len(t, session.observations, 2)
-			result := session.observations[1].Results[0]
-			assert.Equal(t, tc.output, result.Output)
-			assert.Equal(t, tc.err, result.Error)
+				require.NoError(t, run.execute(`{"idle": "0", "do": [{"act": "金額を消す"}]}`, nil).err)
+				assert.Equal(t, []string{"focus amountBox", "key ctrl", "key a", "key backspace"}, run.backend.inputs())
+				require.Len(t, session.observations, 2)
+				result := session.observations[1].Results[0]
+				assert.Equal(t, tc.output, result.Output)
+				assert.Equal(t, tc.err, result.Error)
+			})
 		})
 	}
 }
@@ -238,26 +249,28 @@ func TestTypingIntoAFieldByIdChecksTheValue(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			run, session := elementTurnRun(t, actions(
-				computeruse.Action{CallID: "t", Kind: computeruse.KindType, ElementID: "e1", Text: tc.typed},
-				computeruse.Action{CallID: "s", Kind: computeruse.KindClick, ElementID: "e2"},
-			), done("Entered"))
-			run.elements.withoutPattern("amountBox")
-			run.backend.onType = func(string) {
-				run.elements.mu.Lock()
-				run.elements.focused.Value = tc.shows
-				run.elements.mu.Unlock()
-			}
-			require.NoError(t, run.execute(`{"idle": "0", "do": [{"act": "金額を入れて保存する"}]}`, nil).err)
-			require.Len(t, session.observations, 2)
-			results := session.observations[1].Results
-			assert.Equal(t, tc.err, results[0].Error)
-			if tc.err == "" {
-				assert.Contains(t, run.backend.inputs(), "invoke saveButton", "the save after it runs")
-				return
-			}
-			assert.True(t, results[1].Skipped, "the save after it does not run")
-			assert.NotContains(t, run.backend.inputs(), "invoke saveButton")
+			synctest.Test(t, func(t *testing.T) {
+				run, session := elementTurnRun(t, actions(
+					computeruse.Action{CallID: "t", Kind: computeruse.KindType, ElementID: "e1", Text: tc.typed},
+					computeruse.Action{CallID: "s", Kind: computeruse.KindClick, ElementID: "e2"},
+				), done("Entered"))
+				run.elements.withoutPattern("amountBox")
+				run.backend.onType = func(string) {
+					run.elements.mu.Lock()
+					run.elements.focused.Value = tc.shows
+					run.elements.mu.Unlock()
+				}
+				require.NoError(t, run.execute(`{"idle": "0", "do": [{"act": "金額を入れて保存する"}]}`, nil).err)
+				require.Len(t, session.observations, 2)
+				results := session.observations[1].Results
+				assert.Equal(t, tc.err, results[0].Error)
+				if tc.err == "" {
+					assert.Contains(t, run.backend.inputs(), "invoke saveButton", "the save after it runs")
+					return
+				}
+				assert.True(t, results[1].Skipped, "the save after it does not run")
+				assert.NotContains(t, run.backend.inputs(), "invoke saveButton")
+			})
 		})
 	}
 }
@@ -267,22 +280,24 @@ func TestTypingIntoAFieldByIdChecksTheValue(t *testing.T) {
 func TestTypingIntoAFieldByIdStopsWhenTheFocusMoves(t *testing.T) {
 	t.Parallel()
 
-	run, session := elementTurnRun(t, actions(computeruse.Action{CallID: "t", Kind: computeruse.KindType, ElementID: "e1", Text: "1200"}), done("Entered"))
-	run.elements.withoutPattern("amountBox")
-	run.elements.onFocus = func(e desktop.Element) {
-		run.backend.recordAccessibility("focus " + focusedID(e))
-		run.elements.mu.Lock()
-		for _, other := range run.elements.elements {
-			if other.ID == "saveButton" {
-				run.elements.focused = other
+	synctest.Test(t, func(t *testing.T) {
+		run, session := elementTurnRun(t, actions(computeruse.Action{CallID: "t", Kind: computeruse.KindType, ElementID: "e1", Text: "1200"}), done("Entered"))
+		run.elements.withoutPattern("amountBox")
+		run.elements.onFocus = func(e desktop.Element) {
+			run.backend.recordAccessibility("focus " + focusedID(e))
+			run.elements.mu.Lock()
+			for _, other := range run.elements.elements {
+				if other.ID == "saveButton" {
+					run.elements.focused = other
+				}
 			}
+			run.elements.mu.Unlock()
 		}
-		run.elements.mu.Unlock()
-	}
-	require.NoError(t, run.execute(`{"idle": "0", "do": [{"act": "金額を入れる"}]}`, nil).err)
-	assert.Equal(t, []string{"focus amountBox"}, run.backend.inputs())
-	require.Len(t, session.observations, 2)
-	assert.Equal(t, "the field lost the focus before its text was replaced", session.observations[1].Results[0].Error)
+		require.NoError(t, run.execute(`{"idle": "0", "do": [{"act": "金額を入れる"}]}`, nil).err)
+		assert.Equal(t, []string{"focus amountBox"}, run.backend.inputs())
+		require.Len(t, session.observations, 2)
+		assert.Equal(t, "the field lost the focus before its text was replaced", session.observations[1].Results[0].Error)
+	})
 }
 
 // A replay by pixels, which reads no elements, clicks the field the act
@@ -291,28 +306,30 @@ func TestTypingIntoAFieldByIdStopsWhenTheFocusMoves(t *testing.T) {
 func TestAPixelReplayClicksTheFieldTypedIntoById(t *testing.T) {
 	t.Parallel()
 
-	const instruction = "金額を入れる"
-	run := elementRun(t)
-	run.elements.withoutPattern("amountBox")
-	run.elements.elements[2].Name = "金額"
-	// The field takes the typing whether or not the host reads it.
-	elements := run.elements
-	run.backend.onType = func(text string) {
-		elements.mu.Lock()
-		elements.focused.Value = text
-		elements.mu.Unlock()
-	}
-	run.sessions = []*scriptedSession{{turns: []*computeruse.Turn{
-		actions(computeruse.Action{CallID: "t", Kind: computeruse.KindType, ElementID: "e1", Text: "1200"}),
-		done("Entered"),
-	}}}
-	require.NoError(t, run.execute(`{"idle": "0", "do": [{"act": "`+instruction+`"}]}`, nil).err)
-	require.Equal(t, []string{"focus amountBox", "key ctrl", "key a", "type 1200"}, run.backend.inputs())
+	synctest.Test(t, func(t *testing.T) {
+		const instruction = "金額を入れる"
+		run := elementRun(t)
+		run.elements.withoutPattern("amountBox")
+		run.elements.elements[2].Name = "金額"
+		// The field takes the typing whether or not the host reads it.
+		elements := run.elements
+		run.backend.onType = func(text string) {
+			elements.mu.Lock()
+			elements.focused.Value = text
+			elements.mu.Unlock()
+		}
+		run.sessions = []*scriptedSession{{turns: []*computeruse.Turn{
+			actions(computeruse.Action{CallID: "t", Kind: computeruse.KindType, ElementID: "e1", Text: "1200"}),
+			done("Entered"),
+		}}}
+		require.NoError(t, run.execute(`{"idle": "0", "do": [{"act": "`+instruction+`"}]}`, nil).err)
+		require.Equal(t, []string{"focus amountBox", "key ctrl", "key a", "type 1200"}, run.backend.inputs())
 
-	run.backend.events = nil
-	run.elements = nil
-	require.NoError(t, run.execute(`{"ai": "never", "idle": "0", "do": [{"act": "`+instruction+`"}]}`, nil).err)
-	assert.Equal(t, []string{"move 290,152", "left down #1", "key ctrl", "key a", "type 1200"}, run.backend.inputs())
+		run.backend.events = nil
+		run.elements = nil
+		require.NoError(t, run.execute(`{"ai": "never", "idle": "0", "do": [{"act": "`+instruction+`"}]}`, nil).err)
+		assert.Equal(t, []string{"move 290,152", "left down #1", "key ctrl", "key a", "type 1200"}, run.backend.inputs())
+	})
 }
 
 // A replay of a value the act set through a field selects the field's text
@@ -387,25 +404,29 @@ func TestAReplayOfAValueSetThroughAFieldReplacesItsText(t *testing.T) {
 	} {
 		t.Run("by element: "+tc.name, func(t *testing.T) {
 			t.Parallel()
-			run := recorded(t)
-			tc.setup(run)
-			err := run.execute(replay, nil).err
-			if tc.err == "" {
-				require.NoError(t, err)
-			} else {
-				require.Error(t, err)
-				assert.Contains(t, err.Error(), tc.err)
-			}
-			assert.Equal(t, tc.inputs, run.backend.inputs())
+			synctest.Test(t, func(t *testing.T) {
+				run := recorded(t)
+				tc.setup(run)
+				err := run.execute(replay, nil).err
+				if tc.err == "" {
+					require.NoError(t, err)
+				} else {
+					require.Error(t, err)
+					assert.Contains(t, err.Error(), tc.err)
+				}
+				assert.Equal(t, tc.inputs, run.backend.inputs())
+			})
 		})
 	}
 	t.Run("by pixels", func(t *testing.T) {
 		t.Parallel()
-		run := recorded(t)
-		run.elements = nil
-		err := run.execute(replay, nil).err
-		require.Error(t, err)
-		assert.Contains(t, err.Error(), "set a field's value through its element, which a replay by pixels cannot do")
-		assert.Empty(t, run.backend.inputs())
+		synctest.Test(t, func(t *testing.T) {
+			run := recorded(t)
+			run.elements = nil
+			err := run.execute(replay, nil).err
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), "set a field's value through its element, which a replay by pixels cannot do")
+			assert.Empty(t, run.backend.inputs())
+		})
 	})
 }
