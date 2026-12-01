@@ -286,6 +286,33 @@ func TestMovedWikiLeavesProjectOfOtherCase(t *testing.T) {
 	assert.NotContains(t, logs.String(), "Wiki pages left")
 }
 
+// TestMovedWikiLeavesFolderOfOtherCase keeps an Ops directory beside ops
+// that no migrated project owns. The in-place wiki of ops reads only ops, so
+// moving it takes only that directory's history.
+func TestMovedWikiLeavesFolderOfOtherCase(t *testing.T) {
+	f := newWikiFixture(t)
+	if fileutil.IsCaseInsensitiveFS(f.cfg.Paths.WikiDir) {
+		t.Skip("the file system does not tell ops from Ops")
+	}
+	ctx := t.Context()
+	require.NoError(t, f.wikis.shared.Create(ctx, "Ops/runbook", "other v1"))
+	require.NoError(t, f.wikis.shared.Update(ctx, "Ops/runbook", "other v2"))
+	require.NoError(t, f.wiki(t, f.ops).Update(ctx, "runbook", "v2"))
+
+	moveOpsWiki(t, f)
+	store := f.wiki(t, f.ops)
+
+	revisions, err := store.ListRevisions(ctx, "runbook")
+	require.NoError(t, err)
+	require.Len(t, revisions, 1)
+	revision, err := store.GetRevision(ctx, "runbook", revisions[0].Rev)
+	require.NoError(t, err)
+	assert.Equal(t, "needle [[home]]", revision.Content)
+	left, err := f.wikis.shared.ListRevisions(ctx, "Ops/runbook")
+	require.NoError(t, err)
+	assert.Len(t, left, 1)
+}
+
 // TestProjectOfOtherCaseWithoutFolderStartsEmpty registers project Ops2
 // from workspace Ops, which had no wiki directory, beside ops, which has
 // one. The in-place wiki of Ops2 must not adopt ops's directory: it starts

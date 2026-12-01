@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
-	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -161,16 +160,12 @@ func (w *projectWikis) cachedStore(id string) *filewiki.Store {
 }
 
 // inPlaceDirs returns a function that reports whether a top-level directory
-// of the default wiki directory holds the pages of the migrated project from
-// workspace name, by the rule inPlaceRoot follows. Call it after
-// migratedRoots.
+// of the default wiki directory is the one inPlaceRoot gives for the
+// migrated project from workspace name, so the move takes the history of the
+// pages its in-place wiki showed and no other. Call it after migratedRoots.
 func (w *projectWikis) inPlaceDirs(name string) func(dir string) bool {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	if sharesFold(name, slices.Collect(maps.Keys(w.onDisk))) {
-		return func(dir string) bool { return dir == name }
-	}
-	return func(dir string) bool { return strings.EqualFold(dir, name) }
+	root := w.inPlaceRoot(name)
+	return func(dir string) bool { return dir == root }
 }
 
 // sharesFold reports whether another of names differs from name only in
