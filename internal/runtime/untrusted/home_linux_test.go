@@ -16,21 +16,21 @@ import (
 
 // trustedHome calls TrustedHome and removes the private HOME at the end of
 // the test.
-func trustedHome(t *testing.T, uid uint32, home string, lookup func(string) (string, bool)) map[string]string {
+func trustedHome(t *testing.T, uid uint32, home string, lookup func(string) (string, bool)) *PrivateHome {
 	t.Helper()
 	return trustedHomeIn(t, uid, "", "", home, lookup)
 }
 
 // trustedHomeIn is trustedHome for a process in the working directory dir of
 // a run with the work directory work.
-func trustedHomeIn(t *testing.T, uid uint32, work, dir, home string, lookup func(string) (string, bool)) map[string]string {
+func trustedHomeIn(t *testing.T, uid uint32, work, dir, home string, lookup func(string) (string, bool)) *PrivateHome {
 	t.Helper()
-	entries, remove, err := TrustedHome(uid, testGID, work, dir, home, lookup)
+	private, err := TrustedHome(uid, testGID, work, dir, home, lookup)
 	require.NoError(t, err)
-	if remove != nil {
-		t.Cleanup(func() { _ = remove() })
+	if private != nil {
+		t.Cleanup(func() { _ = private.Remove() })
 	}
-	return entries
+	return private
 }
 
 // A HOME that the restricted user can write, such as /tmp, would give a trusted
@@ -43,18 +43,19 @@ func TestTrustedHome(t *testing.T) {
 
 	shared := t.TempDir()
 	require.NoError(t, os.Chmod(shared, os.ModeSticky|0o777)) //nolint:gosec // a folder that any user can write, as /tmp
-	entries, remove, err := TrustedHome(testUID, testGID, "", "", shared, none)
+	created, err := TrustedHome(testUID, testGID, "", "", shared, none)
 	require.NoError(t, err)
-	require.NotNil(t, entries)
-	private := entries["HOME"]
+	require.NotNil(t, created)
+	assert.Contains(t, created.Reason, "the restricted user can write or replace "+shared)
+	private := created.Env["HOME"]
 	assert.NotEqual(t, shared, private)
 	info, err := os.Stat(private)
 	require.NoError(t, err)
 	assert.Equal(t, os.FileMode(0o700), info.Mode().Perm())
 	assert.False(t, writableBy(private, testUID, testGID))
-	assert.Equal(t, filepath.Join(private, ".config"), entries["XDG_CONFIG_HOME"])
-	assert.NotEqual(t, private, trustedHome(t, testUID, shared, none)["HOME"], "each step gets its own HOME")
-	require.NoError(t, remove())
+	assert.Equal(t, filepath.Join(private, ".config"), created.Env["XDG_CONFIG_HOME"])
+	assert.NotEqual(t, private, trustedHome(t, testUID, shared, none).Env["HOME"], "each step gets its own HOME")
+	require.NoError(t, created.Remove())
 	assert.NoDirExists(t, private)
 
 	safe := t.TempDir()
@@ -134,7 +135,9 @@ func TestTrustedHomeInTheWorkDir(t *testing.T) {
 	require.NoError(t, os.Symlink(home, link))
 	assert.Nil(t, trustedHomeIn(t, testUID, work, "", safe, none), "a HOME outside the work directory stays")
 
-	assert.NotNil(t, trustedHomeIn(t, testUID, work, "", home, none), "a HOME in the work directory is replaced")
+	inWork := trustedHomeIn(t, testUID, work, "", home, none)
+	require.NotNil(t, inWork, "a HOME in the work directory is replaced")
+	assert.Equal(t, home+" is in the work directory of the run", inWork.Reason)
 	assert.NotNil(t, trustedHomeIn(t, testUID, work, "", link, none), "a link into the work directory is replaced")
 	assert.NotNil(t, trustedHomeIn(t, testUID, work, work, "home", none), "a relative HOME counts from the working directory")
 	xdg := func(name string) (string, bool) { return home, name == "XDG_CACHE_HOME" }
@@ -147,9 +150,9 @@ func TestTrustedHomeNeedsASafeTempFolder(t *testing.T) {
 	open := t.TempDir()
 	require.NoError(t, os.Chmod(open, 0o777)) //nolint:gosec // a folder that any user can write, without the sticky bit
 	t.Setenv("TMPDIR", open)
-	entries, _, err := TrustedHome(testUID, testGID, "", "", "", func(string) (string, bool) { return "", false })
+	private, err := TrustedHome(testUID, testGID, "", "", "", func(string) (string, bool) { return "", false })
 	require.ErrorContains(t, err, "the restricted user can replace the private HOME")
-	assert.Nil(t, entries)
+	assert.Nil(t, private)
 	names, err := os.ReadDir(open)
 	require.NoError(t, err)
 	assert.Empty(t, names, "the private HOME is removed")
@@ -171,12 +174,12 @@ func TestTrustedHomeResolvesTheTempFolder(t *testing.T) {
 
 	for _, tmp := range []string{filepath.Join(base, "link") + "/../tmp", filepath.Join("other", "tmp")} {
 		t.Setenv("TMPDIR", tmp)
-		entries, remove, err := TrustedHome(testUID, testGID, "", "", shared, none)
+		private, err := TrustedHome(testUID, testGID, "", "", shared, none)
 		require.NoError(t, err, tmp)
-		assert.True(t, filepath.IsAbs(entries["HOME"]), tmp)
-		require.NoError(t, os.MkdirAll(entries["XDG_CONFIG_HOME"], 0o700))
-		require.NoError(t, remove())
-		assert.NoDirExists(t, entries["XDG_CONFIG_HOME"], tmp)
+		assert.True(t, filepath.IsAbs(private.Env["HOME"]), tmp)
+		require.NoError(t, os.MkdirAll(private.Env["XDG_CONFIG_HOME"], 0o700))
+		require.NoError(t, private.Remove())
+		assert.NoDirExists(t, private.Env["XDG_CONFIG_HOME"], tmp)
 	}
 }
 

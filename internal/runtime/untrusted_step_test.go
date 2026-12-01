@@ -153,7 +153,8 @@ func TestTrustedStepOfUntrustedRunGetsGitSafety(t *testing.T) {
 
 // In a run with isolation, a trusted step whose HOME the restricted user can
 // write gets a new private HOME and XDG folders, which Dagu removes when the
-// step ends (Spec 103, "Protections for later trusted steps").
+// step ends, and its log names the folder that caused it (Spec 103,
+// "Protections for later trusted steps").
 func TestTrustedStepGetsAPrivateHome(t *testing.T) {
 	t.Parallel()
 	if goruntime.GOOS != "linux" {
@@ -164,13 +165,15 @@ func TestTrustedStepGetsAPrivateHome(t *testing.T) {
 	require.NoError(t, os.Chmod(shared, os.ModeSticky|0o777)) //nolint:gosec // a folder that any user can write, as /tmp
 	cfg := config.UntrustedConfig{Enabled: true, UID: 64011, GID: 64011}
 	result := untrustedPlan(t, cfg, t.TempDir(),
-		newStep("check", withEnvVars("HOME="+shared), withScript(`touch "$HOME/planted"; echo "$HOME $XDG_CONFIG_HOME"`), withOutput("HOMES")),
+		newStep("check", withEnvVars("HOME="+shared), withScript(`touch "$HOME/planted"; printf '%s\n%s' "$HOME" "$XDG_CONFIG_HOME"`), withOutput("HOMES")),
 		// The untrusted step makes the run isolated and does not run.
 		newStep("verify", withDepends("check"), withUntrusted(), withPrecondition(&ir.Condition{Condition: "false"}), withCommand("true")),
 	).assertRun(t, ir.Succeeded)
 
 	result.assertNodeStatus(t, "check", ir.NodeSucceeded)
-	homes := strings.Fields(result.nodeByName(t, "check").OutputVariablesMap()["HOMES"])
+	check := result.nodeByName(t, "check")
+	// One path per line: a path can hold a space.
+	homes := strings.Split(check.OutputVariablesMap()["HOMES"], "\n")
 	require.Len(t, homes, 2)
 	// The private HOME is below the resolved temp folder.
 	tmp, err := filepath.EvalSymlinks(os.TempDir())
@@ -181,6 +184,10 @@ func TestTrustedStepGetsAPrivateHome(t *testing.T) {
 	assert.Equal(t, filepath.Join(homes[0], ".config"), homes[1])
 	assert.NoFileExists(t, filepath.Join(shared, "planted"))
 	assert.NoDirExists(t, homes[0], "the private HOME is removed after the step")
+	stderr, err := os.ReadFile(check.NodeData().State.Stderr)
+	require.NoError(t, err)
+	assert.Contains(t, string(stderr), "untrusted: this trusted step runs with the private HOME "+homes[0])
+	assert.Contains(t, string(stderr), "the restricted user can write or replace "+shared)
 }
 
 // In a run with an untrusted step, a redirect into the work directory does not

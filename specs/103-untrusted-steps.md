@@ -521,11 +521,25 @@ An untrusted step can leave files behind that a later trusted step reads. Dagu c
   counts from the working directory of the step. For a relative `XDG_` value, Dagu checks that
   path and also the default below `HOME`, which a program that follows the XDG Base Directory
   Specification reads instead. Then each trusted step of the run gets a new private `HOME`, with
-  the mode `0700`, owned by the worker user, and `XDG_` variables that name folders below it. Dagu does not make these folders; a command makes them as it needs them.
-  Dagu removes the private `HOME` when the step ends. A temp folder of the worker that would let
-  the restricted user replace the private `HOME` fails the step. The steps of a child run that an
-  untrusted step started get them too, and the git setting below. The agent cannot plant a file
-  that a later trusted step reads, such as `.gitconfig`.
+  the mode `0700`, owned by the worker user, and `XDG_` variables that name folders below it. Dagu
+  does not make these folders; a command makes them as it needs them. Dagu removes the private
+  `HOME` when the step ends. A temp folder of the worker that would let the restricted user replace
+  the private `HOME` fails the step. The steps of a child run that an untrusted step started get
+  them too, and the git setting below. The agent cannot plant a file that a later trusted step
+  reads, such as `.gitconfig`.
+
+  A step with a private `HOME` does not see the files of the `HOME` of the worker, so a trusted
+  step with no model connection does not find the CLI's own sign-in there ([Spec
+  093](093-model-connections.md#policy)). The check stays: such a sign-in is a file that the
+  restricted user could have changed. The step log names the private `HOME`, the folder and the
+  reason:
+
+  ```text
+  untrusted: this trusted step runs with the private HOME /tmp/dagu-home-1234, without the files of the HOME of the worker, such as the CLI's own sign-in: the restricted user can write or replace /tmp, or a folder or a link on the way to it. To keep the HOME of the worker, put it and its XDG_ folders outside the work directory of the run, where only the worker user can write.
+  ```
+
+  A `HOME` and `XDG_` folders that pass the check stay, with the sign-in in them. A run without
+  isolation, or without an untrusted step, keeps the `HOME` of every step.
 - **Bare repositories.** In a run with an untrusted step, every process gets the git setting
   `safe.bareRepository=explicit`. Dagu adds it through `GIT_CONFIG_COUNT`, `GIT_CONFIG_KEY_<n>` and
   `GIT_CONFIG_VALUE_<n>`, after the entries these variables already have. Git reads
