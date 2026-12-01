@@ -245,7 +245,9 @@ func TestRedactorEscapedSecrets(t *testing.T) {
 		"header secret in text": {"key is k&ey<1>", func(t *testing.T, out map[string]any) {
 			assert.Equal(t, "key is ***", out["content"].([]any)[0].(map[string]any)["text"])
 		}},
-		"unicode escape in JSON text": {`{"token":"at-1"}`, func(t *testing.T, out map[string]any) {
+		// The token's first letter, a, is written as the JSON escape u0061
+		// after a backslash.
+		"unicode escape in JSON text": {`{"token":"` + string('\\') + `u0061t-1"}`, func(t *testing.T, out map[string]any) {
 			assert.Equal(t, "***", out["json"].(map[string]any)["token"])
 		}},
 		"escaped slash in JSON text": {`{"t":"a\/b"}`, func(t *testing.T, out map[string]any) {

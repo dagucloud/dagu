@@ -243,7 +243,8 @@ func (r redactor) walk(v any) any {
 // token by token unless no string in it is escaped and no secret occurs in
 // it, so no decoded copy of v is built. The pass also writes each string
 // as writeJSON does, though v holds JSON that a tool or go-sdk encoded,
-// such as a tool's JSON text or go-sdk's & for &.
+// such as a tool's JSON text, or go-sdk's text items, which escape & and <
+// as six-character unicode escapes.
 func writeRedacted(w io.Writer, v any, r redactor) error {
 	var buf bytes.Buffer
 	if err := writeJSON(&buf, v); err != nil {
