@@ -163,6 +163,7 @@ func TestDirectoryWatcherClosesWatcherAfterLastUse(t *testing.T) {
 	root := t.TempDir()
 	fake := &addHoldingWatcher{
 		events: make(chan fsnotify.Event), adding: make(chan struct{}, 1), release: make(chan struct{}),
+		closedInUse: make(chan struct{}, 1),
 	}
 	w := newRecursiveDirectoryWatcher(root, false, func(string, string, fsnotify.Op) {}, func(string) {})
 	w.newFileWatcher = func() (filenotify.FileWatcher, error) { return fake, nil }
@@ -177,21 +178,27 @@ func TestDirectoryWatcherClosesWatcherAfterLastUse(t *testing.T) {
 	stopped := make(chan struct{})
 	go func() { defer close(stopped); w.Stop() }()
 	<-w.done
+	// The Add stays blocked while the check runs, so a Close that Stop
+	// makes before the loop returns is seen.
+	select {
+	case <-fake.closedInUse:
+		t.Error("the watcher was closed during an Add")
+	case <-time.After(200 * time.Millisecond):
+	}
 	close(fake.release)
 	<-stopped
-	assert.False(t, fake.closedInUse.Load(), "the watcher was closed during an Add")
 	assert.Equal(t, int32(1), fake.closes.Load(), "the watcher is closed once the loop stops")
 }
 
 // addHoldingWatcher holds each Add made while hold is set until release
-// closes, and records a Close made while such an Add is in progress.
+// closes, and reports on closedInUse a Close made during such an Add.
 type addHoldingWatcher struct {
 	events      chan fsnotify.Event
 	adding      chan struct{}
 	release     chan struct{}
 	hold        atomic.Bool
 	inAdd       atomic.Bool
-	closedInUse atomic.Bool
+	closedInUse chan struct{}
 	closes      atomic.Int32
 }
 
@@ -215,7 +222,7 @@ func (w *addHoldingWatcher) Add(string) error {
 
 func (w *addHoldingWatcher) Close() error {
 	if w.inAdd.Load() {
-		w.closedInUse.Store(true)
+		w.closedInUse <- struct{}{}
 	}
 	w.closes.Add(1)
 	return nil
