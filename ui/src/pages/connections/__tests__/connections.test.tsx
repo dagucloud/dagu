@@ -868,7 +868,7 @@ describe('Tools panel', () => {
       })
     );
     const form = await openConfirmation(user);
-    await user.click(within(form).getByRole('button', { name: 'Decline' }));
+    await user.click(within(form).getByRole('button', { name: 'Accept' }));
 
     const alert = await screen.findByRole('alert');
     expect(alert).toHaveTextContent('This server no longer holds the call.');
@@ -879,6 +879,41 @@ describe('Tools panel', () => {
       { server: 'gmail', arguments: { query: 'x' } },
       { server: 'gmail', arguments: { query: 'x' } },
     ]);
+  });
+
+  // A declined call that is already gone ended as the person asked.
+  it('reports a declined call that is gone as ended', async () => {
+    const user = userEvent.setup();
+    respondToCalls(CONFIRM);
+    respondToAnswers(
+      new ApiFailure(404, {
+        code: ErrorCode.call_not_found,
+        message: 'call not found',
+      })
+    );
+    const form = await openConfirmation(user);
+    await user.click(within(form).getByRole('button', { name: 'Decline' }));
+
+    expect(await screen.findByText('The call has ended.')).toBeVisible();
+    expect(screen.queryByRole('button', { name: 'Call again' })).toBeNull();
+  });
+
+  it('cancels the form on show when the page is left', async () => {
+    const user = userEvent.setup();
+    respondToCalls(CONFIRM);
+    respondToAnswers(DONE);
+    await openConfirmation(user);
+
+    window.dispatchEvent(new Event('pagehide'));
+
+    await waitFor(() =>
+      expect(answers).toEqual([
+        expect.objectContaining({
+          body: { action: 'cancel' },
+          keepalive: true,
+        }),
+      ])
+    );
   });
 
   it('offers Try it only to a developer of the workspace', async () => {
@@ -897,9 +932,11 @@ describe('Tools panel', () => {
   it('copies the tool as an mcp.call step', async () => {
     const user = userEvent.setup();
     await openTool(user, 'search_threads');
+    // Dagu resolves $ in a step's strings, so the copy escapes it; a
+    // backslash before $ keeps its own escape.
     await user.type(
       screen.getByRole('textbox', { name: /query/ }),
-      'is:unread'
+      'is:unread $USD a\\$b'
     );
 
     await user.click(screen.getByRole('button', { name: 'Copy as step' }));
@@ -913,7 +950,7 @@ describe('Tools panel', () => {
         '    server: gmail',
         '    tool: search_threads',
         '    arguments:',
-        '      query: is:unread',
+        '      query: is:unread \\$USD a\\\\\\$b',
         '',
       ].join('\n')
     );

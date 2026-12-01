@@ -18,7 +18,7 @@ import { useClient, useQuery } from '@/hooks/api';
 import { useCopyFeedback } from '@/hooks/useCopyFeedback';
 import { useI18n } from '@/i18n/I18nProvider';
 import dayjs from '@/lib/dayjs';
-import { fetchWithTimeout } from '@/lib/requestTimeout';
+import { RequestTimeoutError, fetchWithTimeout } from '@/lib/requestTimeout';
 import type { JSONSchema } from '@/lib/schema-utils';
 import type { IChangeEvent } from '@rjsf/core';
 import Form from '@rjsf/shadcn';
@@ -62,6 +62,8 @@ type CallState =
   | { kind: 'busy' }
   | ConfirmState
   | { kind: 'done'; output: Record<string, unknown> }
+  // The call ended after a decline or cancel, before its answer arrived.
+  | { kind: 'ended' }
   // again holds the arguments to call with once more, when the call is gone.
   | { kind: 'failed'; message: string; again?: FormData };
 
@@ -70,9 +72,12 @@ type CallState =
 const STEP_ID_PREFIX = 'call_';
 const MAX_STEP_ID_LENGTH = 40;
 
-// The server waits up to 50 seconds for a tool's output or next form, longer
-// than the client's default write timeout.
-const TOOL_CALL_TIMEOUT_MS = 60_000;
+// How long the server waits for a tool's output or next form (toolCallWait
+// in internal/service/frontend/api/v1/connection_tool_calls.go), longer than
+// the client's default write timeout. A call or an answer waits a little
+// more, so the server's own timeout reaches the page.
+const SERVER_CALL_WAIT_MS = 50_000;
+const TOOL_CALL_TIMEOUT_MS = SERVER_CALL_WAIT_MS + 5_000;
 
 /**
  * Lists the tools of each MCP service of a connection from its tool
@@ -245,7 +250,13 @@ function ToolPanel({
       closed.current = false;
       const controller = new AbortController();
       requests.current = controller;
+      // A reload or a closed tab cancels the form on show, as a close does.
+      const onPageHide = () => {
+        if (pending.current) cancel(pending.current, true);
+      };
+      window.addEventListener('pagehide', onPageHide);
       return () => {
+        window.removeEventListener('pagehide', onPageHide);
         closed.current = true;
         controller.abort();
         if (pending.current) cancel(pending.current);
@@ -256,12 +267,14 @@ function ToolPanel({
     []
   );
 
-  function cancel(id: string) {
+  /** Cancels a form; keepalive lets the request outlive the page. */
+  function cancel(id: string, keepalive = false) {
     pending.current = null;
     void client
       .POST('/connections/{name}/calls/{call}/confirmation', {
         params: { path: { name: connection, call: id }, query },
         body: { action: ConnectionToolCallAnswerAction.cancel },
+        keepalive,
       })
       .catch(() => undefined);
   }
@@ -285,6 +298,9 @@ function ToolPanel({
   }
 
   function errorText(err: unknown): string {
+    if (err instanceof RequestTimeoutError) {
+      return ts('The server did not answer in time.');
+    }
     return err instanceof Error && err.message
       ? err.message
       : ts('The call failed.');
@@ -372,6 +388,11 @@ function ToolPanel({
         refused(error.message || ts('The call failed.'));
         return;
       }
+      // A declined or cancelled call that is already gone ended as asked.
+      if (error && action !== ConnectionToolCallAnswerAction.accept) {
+        setState({ kind: 'ended' });
+        return;
+      }
       settle(data, error);
     } catch (err) {
       refused(errorText(err));
@@ -455,12 +476,17 @@ function ToolPanel({
         >
           <p className="whitespace-normal break-words">{state.message}</p>
           {state.again && (
-            <Button size="sm" onClick={() => void call(state.again ?? {})}>
+            <Button size="sm" onClick={() => tryIt(state.again ?? {})}>
               <RotateCcw className="h-4 w-4" />
               {ts('Call again')}
             </Button>
           )}
         </div>
+      )}
+      {state.kind === 'ended' && (
+        <p role="status" className="text-sm text-muted-foreground">
+          {ts('The call has ended.')}
+        </p>
       )}
       {state.kind === 'done' && <ToolOutput output={state.output} />}
 
@@ -617,6 +643,9 @@ function isReadOnly(tool: ConnectionTool): boolean {
  * A tool's or a form's JSON Schema as the schema form takes it. The form
  * validates with draft-07 and fails to compile a schema that names another
  * dialect, such as MCP's default draft 2020-12, so the dialect is dropped.
+ * The form then ignores 2020-12 keywords such as prefixItems,
+ * dependentRequired, and unevaluatedProperties; the MCP server still
+ * validates the arguments.
  */
 function formSchema(schema?: Record<string, unknown>): RJSFSchema {
   const copy: Record<string, unknown> = { type: 'object', ...schema };
@@ -653,8 +682,31 @@ function stepYaml(
         connection,
         ...(server ? { server } : {}),
         tool,
-        ...(values.length > 0 ? { arguments: Object.fromEntries(values) } : {}),
+        ...(values.length > 0
+          ? { arguments: escapeDollars(Object.fromEntries(values)) }
+          : {}),
       },
     },
   ]);
+}
+
+/**
+ * The value with each `$` in its strings escaped for Dagu (Spec 003,
+ * Escaped Dagu References), so a step sends the strings that Try it sent:
+ * a run of backslashes before `$` is made odd, and Dagu drops its last one.
+ * A run that is already odd has no exact form and keeps one more backslash.
+ */
+function escapeDollars(value: unknown): unknown {
+  if (typeof value === 'string') {
+    return value.replace(/(\\*)\$/g, (_, run: string) =>
+      run.length % 2 === 0 ? `${run}\\$` : `${run}\\\\$`
+    );
+  }
+  if (Array.isArray(value)) return value.map(escapeDollars);
+  if (value !== null && typeof value === 'object') {
+    return Object.fromEntries(
+      Object.entries(value).map(([key, item]) => [key, escapeDollars(item)])
+    );
+  }
+  return value;
 }

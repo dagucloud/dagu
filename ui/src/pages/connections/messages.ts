@@ -177,6 +177,8 @@ export const connectionMessages = defineMessages({
     Decline: 'Decline',
     Accept: 'Accept',
     'The tool reported an error.': 'The tool reported an error.',
+    'The server did not answer in time.': 'The server did not answer in time.',
+    'The call has ended.': 'The call has ended.',
   },
   'zh-CN': {
     'Accounts that DAGs in this workspace use by name. Dagu keeps and refreshes their tokens.':
@@ -345,6 +347,8 @@ export const connectionMessages = defineMessages({
     Decline: '拒绝',
     Accept: '接受',
     'The tool reported an error.': '工具报告了错误。',
+    'The server did not answer in time.': '服务器未及时响应。',
+    'The call has ended.': '调用已结束。',
   },
   ja: {
     'Accounts that DAGs in this workspace use by name. Dagu keeps and refreshes their tokens.':
@@ -520,6 +524,9 @@ export const connectionMessages = defineMessages({
     Decline: '拒否',
     Accept: '承認',
     'The tool reported an error.': 'ツールがエラーを報告しました。',
+    'The server did not answer in time.':
+      'サーバーが時間内に応答しませんでした。',
+    'The call has ended.': '呼び出しは終了しました。',
   },
   de: {
     'Accounts that DAGs in this workspace use by name. Dagu keeps and refreshes their tokens.':
@@ -698,6 +705,9 @@ export const connectionMessages = defineMessages({
     Decline: 'Ablehnen',
     Accept: 'Annehmen',
     'The tool reported an error.': 'Das Tool hat einen Fehler gemeldet.',
+    'The server did not answer in time.':
+      'Der Server hat nicht rechtzeitig geantwortet.',
+    'The call has ended.': 'Der Aufruf ist beendet.',
   },
   fr: {
     'Accounts that DAGs in this workspace use by name. Dagu keeps and refreshes their tokens.':
@@ -874,5 +884,7 @@ export const connectionMessages = defineMessages({
     Decline: 'Refuser',
     Accept: 'Accepter',
     'The tool reported an error.': 'L’outil a signalé une erreur.',
+    'The server did not answer in time.': 'Le serveur n’a pas répondu à temps.',
+    'The call has ended.': 'L’appel est terminé.',
   },
 });
