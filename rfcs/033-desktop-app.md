@@ -4,7 +4,7 @@
 - **Date:** 2026-12-01
 - **Affected areas:** `desktop` (new Tauri project), `cmd` (`start-all`),
   `launcher` (run binaries), `upgrade` (install ownership),
-  `serviceregistry`, `service/scheduler` and `service/frontend` (admission,
+  `service/scheduler` and `service/frontend` (admission, discovery record,
   local transport, desktop session, setup, terminal, update banner), `ui`
   (desktop session), `cmn/config` (profile resolution), `.github/workflows`
   (release, CI, package repositories), and `docs`
@@ -148,11 +148,11 @@ its own server, and it never starts, stops or updates that server.
 
 ### Command line tool
 
-- macOS: "Install Command Line Tool..." creates `/usr/local/bin/dagu` as a
-  link to the desktop CLI, after the system admin prompt.
+- macOS and Linux: "Install Command Line Tool" creates a per-user link,
+  `~/.local/bin/dagu`, and offers to add `~/.local/bin` to the shell's
+  `PATH` with consent. No system-wide link points into a bundle or image
+  that the user can rewrite. The packages never write `/usr/bin/dagu`.
 - Windows: the installer offers "Add dagu to PATH" for the current user.
-- Linux: the AppImage and the packages offer a link in `~/.local/bin`; the
-  packages never write `/usr/bin/dagu`.
 - The desktop CLI follows the desktop profile (see Profile resolution), so
   a terminal and the app agree after a folder change.
 - The app never replaces a `dagu` installed by Homebrew, `installer.sh`,
@@ -166,7 +166,10 @@ its own server, and it never starts, stops or updates that server.
 - The updater replaces the app. The new app then moves the background
   service to the new Dagu when Dagu was running: scheduling pauses for a
   few seconds and admitted runs keep running. Until the new app has done
-  so, the previous Dagu keeps running.
+  so, the running service process keeps the previous Dagu. On Windows that
+  holds across restarts too; on macOS and with the AppImage the service's
+  executable is replaced in place, so a service restart in between starts
+  the new Dagu.
 - When the new Dagu does not become ready within 60 seconds, the tray says
   so, keeps Show Logs, and offers the previous release's installer.
 - A stopped Dagu stays stopped; it starts on the new version at the next
@@ -275,10 +278,16 @@ always seen.
   registration and a phase (`registering`, `registered`, `unregistering`).
 - On every launch, and after every update, the app compares the current
   bundle path and executable version with the recorded ones. When either
-  differs, it calls the asynchronous `unregister(completionHandler:)`,
-  waits for completion, and registers again from the current bundle. An
-  interrupted phase is retried at the next launch. Until then the existing
-  registration keeps running whatever executable it started.
+  differs, it hands the service over in this order, recording each phase:
+  1. asks the running host over IPC to drain: close the lifeline, wait for
+     `start-all` to exit, and exit 0, which `KeepAlive` does not restart;
+  2. calls the asynchronous `unregister(completionHandler:)` and waits for
+     completion;
+  3. registers again from the current bundle, and launchd starts the new
+     host when the desired state is running.
+
+  An interrupted handoff resumes from its recorded phase at the next
+  launch. Until it completes, the existing registration keeps running.
 - When the recorded bundle no longer exists, the app registers from the
   current bundle. `requiresApproval`, at any time, shows the Login Items
   prompt, and the agent runs once the user approves.
@@ -308,10 +317,12 @@ always seen.
 - The host is a GUI-subsystem executable and has no console. It starts
   `start-all` with `CREATE_NO_WINDOW` and `CREATE_BREAKAWAY_FROM_JOB`, and
   `start-all` starts runs the same way, so neither lives in the task's job.
-  Before admitting work, `start-all` checks that it is not in a job that
-  ends its processes when the job closes; if it is, it exits and reports
-  "Run isolation unavailable". Dagu never admits runs that ending the task
-  would kill.
+  Jobs can nest, and breaking away from the immediate job can leave a
+  process in an ancestor. Before admitting work, `start-all` therefore
+  calls `IsProcessInJob` with no job handle, which asks about every job,
+  and requires the answer to be no; otherwise it exits and reports "Run
+  isolation unavailable". Dagu never admits runs that ending the task would
+  kill.
 - This launch path is new work. The Windows service path today uses a
   chosen parent process instead (`internal/launcher/service_windows.go`).
 
@@ -330,15 +341,26 @@ always seen.
     server keeps answering reads until it exits.
   - The queue dispatcher stops handing items to the local launcher and to
     the coordinator (`internal/service/scheduler/queue_dispatcher.go`).
-- Ownership of a queued run moves when the run itself records its first
-  status, not when its process is created. Phase 0 makes the dispatcher
-  remove a queue item only after that record exists. If the process dies
-  before writing it, the item stays queued; the next dispatch starts it,
-  and the run ID lock keeps a second start of the same attempt out. A
-  distributed run moves when the coordinator accepts it.
-- Starts through the API (`internal/service/frontend/api/v1/dags.go`)
-  either return a run ID, after which the run is admitted, or fail; none is
-  left half-started.
+  - When the bundled coordinator is on, it stops accepting dispatches.
+- Ownership of a run attempt moves through an attempt claim, a durable
+  record that the runner process itself writes for that attempt ID, with
+  its process ID and start time, before it runs any step. Neither the
+  `Queued` status that enqueue writes (`internal/intake/queue.go`) nor a
+  heartbeat counts. Phase 0 makes the dispatcher remove a queue item only
+  after it reads the claim of the attempt it dispatched
+  (`internal/service/scheduler/queue_dispatcher.go`).
+- After a restart, the dispatcher reconciles each queue item: a claim with
+  a live process, or a final status, removes the item; no claim and no live
+  process leaves the item queued for the next dispatch, and the attempt
+  lock keeps a second runner of the same attempt out. A distributed attempt
+  moves when the coordinator accepts it.
+- On Stop, a launch whose runner has written its claim runs on; one that has
+  not leaves its item queued for the next Start.
+- Starts through the API (`internal/service/frontend/api/v1/dags.go`) use a
+  run ID that the client chooses. A start that returns an error may still
+  have been admitted if the server stopped before replying, so the UI looks
+  the run ID up before it retries, and a repeated start with the same run
+  ID returns the existing run instead of starting another.
 - Stop and Update must never end admitted runs. During shutdown `start-all`
   calls `launcher.StopRuns`, which signals runs when
   `signal_handling.enable_propagation` is set and waits for
@@ -354,6 +376,10 @@ always seen.
     and follow their retry policy.
   - Runs started from an executable set with `DAGU_EXECUTABLE` keep running,
     but a sub-run they start after an update uses whatever is at that path.
+  - Runs that the bundled coordinator dispatched to workers, when the user
+    turned it on: Stop takes the coordinator down, and a worker cancels
+    such runs when their owner stays unreachable
+    (`internal/service/worker/worker.go`). Stop warns when any are active.
 
 ### Profile lock
 
@@ -362,9 +388,18 @@ always seen.
   anything, and holds it until the process exits, including any drain. A
   replacement server waits for the lock, so two servers never run one
   profile on this host, even while an old one is shutting down.
-- Every start of the service host, and the app's discovery, take a short
-  start-serialization lock in the same folder, so starts, stops and
-  discovery for one profile happen one at a time.
+- Every start of the service host, including restarts by the service
+  manager, and the app's discovery take a short start-serialization lock in
+  the same folder and run the startup decision of Port, discovery and
+  readiness, so starts, stops and discovery for one profile happen one at a
+  time.
+- Every new-version web server, whether `start-all` or a standalone
+  `dagu server` (`internal/cmd/server.go`), publishes a discovery record
+  for the profile (see Port, discovery and readiness), so Dagu Desktop
+  sees it. An older `dagu server` started by hand publishes nothing and
+  cannot be detected; Dagu Desktop may then start a second web server for
+  the profile on another port. Both serve the same data, and the scheduler
+  lock still keeps one scheduler active. The docs say so.
 
 ### Local transport and the desktop user
 
@@ -374,14 +409,17 @@ password or token to a server it has not identified through the OS.
 - The server serves its HTTP API, including server-sent events and the
   terminal WebSocket, on a Unix domain socket as well as on TCP. Windows 10
   1803 and later support Unix domain sockets.
-- Socket path: `$XDG_RUNTIME_DIR/dagu-desktop/s` on Linux when that folder
-  exists, else `/tmp/dagu-<uid>/s` on Linux and macOS, created with mode
-  `0700`; `%LOCALAPPDATA%\Dagu Desktop\run\s` on Windows, with a protected
-  DACL for the user. Socket paths are limited to about 100 bytes on macOS
+- Socket path: one socket per profile, named by the first 16 hex digits of
+  the profile ID, `<p>.s`, in `$XDG_RUNTIME_DIR/dagu-desktop/` on Linux
+  when that folder exists, else `/tmp/dagu-<uid>/` on Linux and macOS,
+  created with mode `0700`; and in `%LOCALAPPDATA%\Dagu Desktop\run\` on
+  Windows, with a protected DACL for the user. Binding and unlinking a
+  socket happen only under that profile's lock, so two profiles never touch
+  each other's socket. Socket paths are limited to about 100 bytes on macOS
   and Linux and 108 on Windows. When no candidate fits, or a folder exists
   but belongs to someone else, the local transport is unavailable: the
   server runs without it and the window offers Open in Browser. The chosen
-  path goes into the registry entry.
+  path goes into the discovery record.
 - Before connecting, the app checks both the folder and the socket: owner
   is the OS user, no access for anyone else (mode bits, or the effective
   DACL on Windows, where the socket is itself a reparse point), and neither
@@ -389,6 +427,9 @@ password or token to a server it has not identified through the OS.
 - The server checks the peer of each connection: `SO_PEERCRED` on Linux,
   `LOCAL_PEERCRED` on macOS. It accepts only the OS account its own process
   runs as. On Windows the folder and socket DACLs are the check.
+- Before sending any credential or forwarding any request, the app asks the
+  health endpoint over the checked socket and compares the profile ID and
+  instance ID with the discovery record.
 - Stale sockets: a server unlinks an existing socket only when it holds the
   profile lock, the socket belongs to its OS account, and a connection
   attempt is refused. The profile lock proves no other server of the
@@ -399,9 +440,14 @@ password or token to a server it has not identified through the OS.
   a user cannot remove the binding.
 - Setting the desktop user always needs admin authority:
   - When no user exists, setup, served only over the socket in desktop
-    mode, creates the admin; the server records the new user's ID as the
-    desktop user in the same step. A crash after that leaves a recorded
-    desktop user, so no client state is needed to recover.
+    mode, creates the admin in three recorded steps: it picks the new
+    user's ID and records a pending setup with that ID in the local desktop
+    settings; it creates the user with that ID
+    (`internal/service/frontend/api/v1/auth.go`); it records the ID as the
+    desktop user and clears the pending setup. After a crash, a pending
+    setup finishes on the next start: it binds the user with the recorded
+    ID if that user exists, or creates it if not. It never binds any other
+    user, and setup stays refused for other callers once a user exists.
   - When users exist, the window asks for an admin's user name and password
     once, checks them over the socket, and records that user's ID.
   - Changing the desktop user needs the target admin's password. Settings
@@ -411,6 +457,11 @@ password or token to a server it has not identified through the OS.
   Desktop mode also ignores `auth.builtin.initial_admin` from the
   environment and the config before secret files are loaded
   (`internal/cmn/config/loader.go`).
+- Desktop mode turns off trusted-proxy login on the TCP listener. Builtin
+  auth can take the user from proxy headers, and it trusts loopback peers
+  when no proxy list is set (`internal/service/frontend/server.go`,
+  `ipaccess.go`), so another local account could otherwise sign in as
+  anyone. The desktop proxy uses the socket, not those headers.
 - When the desktop user is disabled or deleted, or the desktop user
   changes, the server closes every open socket stream and terminal for the
   previous user at once.
@@ -448,10 +499,13 @@ The WebView loads `http://127.0.0.1:<p>/` from a reverse proxy that Dagu
 Desktop binds for its own lifetime. The proxy forwards each request,
 streaming responses and WebSocket upgrades included, to the socket.
 
-- Access: the proxy accepts a request only with its own `Host`, an
+- Access: the proxy accepts a request only with its own `Host` and an
   `HttpOnly`, `SameSite=Strict` cookie it sets when the window opens a
-  one-time URL, and a `Sec-Fetch-Site` of `same-origin` or `none`. Unsafe
-  methods and upgrades also need an `Origin` equal to the proxy origin.
+  one-time URL. Ordinary requests also need a `Sec-Fetch-Site` of
+  `same-origin` or `none`, and unsafe methods an `Origin` equal to the
+  proxy origin. WebSocket upgrades need the exact `Origin`, `Host` and
+  cookie; Chromium can omit `Sec-Fetch-Site` on them, so it is not
+  required there.
 - Isolation from other loopback listeners: cookies are scoped to a host,
   not a port, so a cookie for `127.0.0.1` would reach any port the page
   requested. The proxy adds a Content Security Policy to every response
@@ -462,21 +516,31 @@ streaming responses and WebSocket upgrades included, to the socket.
   never another host or port). With navigation pinned to the proxy origin,
   no request from the window can reach another port, so the cookie cannot
   either.
-- Identity change: the proxy records the server's instance ID. When the
-  socket answers with another instance, or the proxy restarts, the app
-  closes the window's WebView, discards its data store, opens a new one,
-  and only then issues a new cookie.
+- Identity change: each cookie belongs to one session generation: the
+  server's instance ID together with the desktop user's ID. When the socket
+  answers with another instance, the desktop user changes, or the proxy
+  restarts, the proxy rejects every cookie of the old generation, and the
+  app closes the window's WebView, discards its data store, opens a new
+  one, and only then issues a new cookie.
 
 ### Profile resolution
 
 - Phase 0 adds one Go resolver in `internal/cmn/config` that both the
-  server and the CLI use. Its precedence, highest first: command-line flags
-  (`--dagu-home`, `--config`); `DAGU_*` environment variables; the desktop
-  profile, for binaries that carry the `desktop` ownership marker; then
-  today's defaults (legacy `~/.dagu`, else the XDG data folder and
-  `~/.config/dagu`, which ignores `XDG_CONFIG_HOME` as `loader.go` does
-  today). Path settings inside the selected config file apply after it is
-  selected, as today.
+  server and the CLI use. Its precedence, highest first:
+  1. command-line flags (`--dagu-home`, `--config`);
+  2. `DAGU_*` environment variables;
+  3. the desktop profile's explicit folder overrides, which also win over
+     path settings in the selected config file (`loader.go`);
+  4. path settings in the selected config file, as today;
+  5. today's defaults: legacy `~/.dagu`, else the XDG data folder and
+     `~/.config/dagu`, which ignores `XDG_CONFIG_HOME` as the loader does
+     today.
+- A binary uses the desktop profile when its folder holds a
+  `desktop-profile` file that names the settings folder. Dagu Desktop
+  writes it next to the bundled `dagu`, the per-user copies, the desktop
+  CLI and the package's `/usr/lib/dagu-desktop`. It is separate from the
+  `install-owner` marker, so a package-managed CLI follows the desktop
+  profile while `apt` or `dnf` owns its updates.
 - The desktop profile stores absolute values only: `DAGU_HOME`, the config
   file, and any explicit folder overrides. On the first start Dagu Desktop
   reads them from the login shell, the same way Spec 109 reads `PATH`. A
@@ -507,13 +571,17 @@ streaming responses and WebSocket upgrades included, to the socket.
 - Each server has a profile ID, the SHA-256 of its resolved data folder and
   config file paths, and a random instance ID per start.
 - The server binds the saved port, else 8080, else a port the OS picks, and
-  only then writes its registry entry, so the published address is always
-  the one in use.
-- New in the server: the web server registers itself in the service
-  registry (`internal/serviceregistry`) with its URL, host name, process
-  ID, instance ID, profile ID, and socket path when it has one. The entry
-  is discovery data only. The health endpoint returns the instance ID, the
-  profile ID and the scheduler state, so a candidate is verified live.
+  only then writes its discovery record, so the published address is
+  always the one in use.
+- New in the server: every new-version web server writes a discovery
+  record, `<data>/web-servers/<instance-id>.json`, once after binding, with
+  its URL, host name, process ID, instance ID, profile ID, and socket path
+  when it has one, and removes it on a clean exit. The record holds no
+  credential and has no heartbeat, unlike the service registry's ten-second
+  one (`internal/persis/file/serviceregistry`): readers verify a record
+  through the health endpoint, which returns the instance ID, the profile
+  ID and the scheduler state, and remove records whose server does not
+  answer with that instance.
 - Under the start-serialization lock, Dagu Desktop decides:
 
   | Found | Decision |
@@ -534,7 +602,10 @@ streaming responses and WebSocket upgrades included, to the socket.
   today; Phase 0 adds `starting`). `standby` is valid when the scheduler
   lock's holder is a live scheduler of the same profile, on this host or
   another. An update counts as started when the web is ready and the
-  scheduler is `active` or a valid `standby`.
+  scheduler is `active` or a valid `standby`. A managed server without the
+  local transport, because no socket path fit, is ready when its health
+  endpoint answers as the expected instance; the window then offers Open
+  in Browser, and that is not an update failure.
 
 ### Run binaries
 
@@ -550,14 +621,19 @@ mode uses a separate, content-addressed store:
 
 - `<data>/desktop-run-binaries/<sha256>/dagu`, written once and verified by
   hash.
-- Before spawning a run, the launcher writes a claim,
-  `<sha256>/claims/<run-id>`, under the store lock. A sub-run gets its own
-  claim from its parent the same way. A claim lasts until its run reaches
-  a final status.
+- Each launch gets its own claim, `<sha256>/claims/<launch-id>`, with a
+  new launch ID for every attempt, retries and sub-runs included
+  (`internal/cmd/retry.go` reuses the run ID for a new attempt). The
+  launcher writes the claim as `launching` under the store lock before it
+  spawns. The child, as its first act, rewrites it as `running` with its
+  process ID and process start time, and removes it when it exits.
+- A claim is abandoned when it is `launching` and older than the spawn
+  timeout with no process that took it, or `running` and no process with
+  that ID and start time exists. Only abandoned claims are reclaimed.
 - Cleanup, under the store lock, removes a copy only when it is not the
-  current build and every claim in it belongs to a run in a final status.
-  It renames the copy aside first, so a launch that takes the store lock
-  next finds either the full copy or none, and makes a fresh one.
+  current build and holds no claim other than abandoned ones. It renames
+  the copy aside first, so a launch that takes the store lock next finds
+  either the full copy or none, and makes a fresh one.
 - The old `run-binaries` folder is left to the code that owns it today.
 
 ### Install ownership and upgrades
@@ -583,9 +659,8 @@ app cannot start, the previous Dagu keeps running and the user reinstalls
 the app.
 
 - macOS: the Tauri updater replaces the bundle. Running processes keep the
-  old files. The new app re-registers the agent (see macOS) and asks the
-  running host over IPC to exit with a restart code, so launchd starts the
-  new host, which starts the new `dagu`.
+  old files. The new app hands the service over to the new bundle (see
+  macOS), which starts the new `dagu`.
 - Windows: the service host and `dagu.exe` run from per-user copies in
   `%LOCALAPPDATA%\Dagu Desktop\versions\<version>`, never from the install
   folder, so the installer replaces files nothing holds open. After the
@@ -597,8 +672,12 @@ the app.
   runtime, so bundled libraries keep working. `dagu` is a static binary and
   is copied next to it for the CLI link. The new app replaces both by
   rename and restarts the service. Deleting the download breaks nothing.
-- Linux packages: the package replaces `/usr/lib/dagu-desktop`; see Linux
-  packages and repositories.
+- On macOS and the AppImage the replacement is in place, so the promise
+  covers the running service process only: a host that restarts before the
+  new app runs starts the new version.
+- Linux packages: the package manager replaces `/usr/lib/dagu-desktop`, and
+  the package scripts restart the units explicitly; see Linux packages and
+  repositories.
 - When the new Dagu does not become ready within 60 seconds, the tray says
   so and offers the previous release's installer. Data written by the new
   version stays readable by the previous one unless the new release's notes
@@ -643,12 +722,13 @@ the app.
   `install-owner` marker; `/usr/bin/dagu-desktop` starts the app; the user
   unit is `/usr/lib/systemd/user/dagu-desktop.service`. No `/usr/bin/dagu`.
 - Dagu Desktop enables the unit for each user who runs it. On upgrade the
-  package scripts restart the unit in each running user manager, lingering
-  ones included, with `systemctl --user -M <user>@ try-restart
-  dagu-desktop.service` for every active `user@<uid>.service`; neither
-  `deb-systemd-invoke` nor the stock RPM macros dispatch to each user
-  manager. A unit the user disabled with Stop stays disabled. Logged-out
-  users get the new version at their next login.
+  package scripts visit each running user manager, lingering ones
+  included: for every active `user@<uid>.service` they run
+  `systemctl --user -M <user>@ daemon-reload`, so the manager reads the
+  changed unit, then `systemctl --user -M <user>@ try-restart
+  dagu-desktop.service`. Neither `deb-systemd-invoke` nor the stock RPM
+  macros dispatch to each user manager. A unit the user disabled with Stop
+  stays disabled. Logged-out users get the new version at their next login.
 - Removal stops the unit in every running user manager the same way. Users
   who were logged out keep an enablement link to a unit that no longer
   exists; systemd skips it, and reinstalling the package restores it. All
@@ -727,8 +807,13 @@ case-insensitive file systems.
 - User records do not change.
 - The desktop run-binary store is new; the old `run-binaries` folder keeps
   its behavior.
-- The dispatcher removes a queue item after the run's first status record
-  instead of after the process starts; runs see no difference.
+- The dispatcher removes a queue item after it reads the attempt's claim
+  instead of after the process starts; runs see no difference. Older
+  runners write no claim, so a queue item for one is removed as today.
+- New-version web servers write discovery records under
+  `<data>/web-servers/`; older versions ignore the folder.
+- The API accepts a repeated start with the same client-chosen run ID and
+  returns the existing run.
 - Install detection reads ownership markers first; binaries without a
   marker are detected as today. The UI and API see new install method
   values: `desktop`, `apt`, `dnf`, `managed-copy`.
@@ -749,7 +834,10 @@ case-insensitive file systems.
   the window is open.
 - The proxy adds one local hop per request.
 - Run-binary copies cost one hash and copy per new build, and one small
-  claim file per run.
+  claim file per launch. Each run attempt writes one claim record.
+- Each web server writes one discovery record at start and removes it at
+  exit; there is no heartbeat. Readers check a record with one health
+  request.
 - Sizes: the universal macOS binary is about twice a single-arch one; the
   AppImage adds WebKitGTK. Both are downloads, not runtime cost.
 
@@ -783,7 +871,7 @@ case-insensitive file systems.
 1. Phase 0, core: the profile resolver; the profile lock; the local socket
    transport with peer checks, the desktop user and `server.local_socket`;
    the desktop session in the UI and the terminal; setup over the socket
-   only in desktop mode; the web server registry entry and the health
+   only in desktop mode; the web server discovery record and the health
    fields; the scheduler `starting` state; `--lifeline=stdin` and closing
    admission on it; queue removal after the first status record;
    desktop-mode overrides for auth, bootstrap and signal handling; the
@@ -813,14 +901,23 @@ case-insensitive file systems.
     closes the previous user's streams and terminals;
   - the desktop session loads the user, SSE and the terminal without a
     token, with roles enforced;
-  - closing the lifeline refuses API starts, stops dequeuing and dispatch,
-    and does not signal runs, also with propagation enabled in the config;
-  - a queue item survives a run process that dies before its first status
-    record, and is not started twice;
-  - a run-binary claim keeps a copy through cleanup, for a sub-run started
-    after a newer build arrived;
+  - closing the lifeline refuses API starts, stops dequeuing, dispatch and
+    coordinator acceptance, and does not signal runs, also with propagation
+    enabled in the config;
+  - a queue item survives a runner that dies before writing its attempt
+    claim, is reconciled after a restart, and is not started twice; a
+    repeated API start with the same run ID returns the existing run;
+  - setup interrupted after recording the pending ID, and after creating
+    the user, finishes on the next start and binds only that user;
+  - desktop mode turns off trusted-proxy login on TCP;
+  - two profiles under one account never unlink each other's socket, and
+    the app refuses a socket whose profile or instance ID does not match;
+  - a proxy cookie from an earlier instance or desktop user is rejected;
+  - a run-binary claim keeps a copy through cleanup, for a retry and for a
+    sub-run started after a newer build arrived; an abandoned `launching`
+    or `running` claim is reclaimed only when no process holds it;
   - install ownership for every marker and for linked and copied binaries;
-  - the registry entry and health endpoint carry the bound port, instance
+  - the discovery record and health endpoint carry the bound port, instance
     ID, profile ID and scheduler state.
 - A `desktop.yaml` workflow on pull requests with `full-ci` and on every
   push to `main` that touches its paths, as `AGENTS.md` requires for heavy
@@ -830,7 +927,7 @@ case-insensitive file systems.
   `internal/service/scheduler/**`, `internal/cmd/startall*`,
   `internal/cmd/login_shell_path*`, `internal/cmn/config/**`,
   `internal/cmn/loginshell/**`, `internal/cmn/cmdutil/**`,
-  `internal/serviceregistry/**` and `ui/**`. It runs `cargo fmt`, `clippy`,
+  `internal/persis/file/**` and `ui/**`. It runs `cargo fmt`, `clippy`,
   tests, unsigned bundles on every target, and the Linux service tests
   below. These gate merges.
 - Service tests that gate releases, in the release workflow before any
@@ -852,6 +949,8 @@ case-insensitive file systems.
     that it comes back (except on the fallback), and restarts the server
     and checks that the window reconnects with a new instance and no
     reused session.
+  - On Windows, the test also runs the host inside a nested job and checks
+    that `start-all` refuses to admit work.
 - Interruption cases: a first start killed after setup, and an update
   killed before and after the new app moved the service, each ending with
   Dagu running on one version.
