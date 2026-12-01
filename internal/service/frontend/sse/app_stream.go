@@ -405,7 +405,6 @@ func (w *directoryWatcher) Stop() {
 			_ = w.watcher.Close()
 		}
 	})
-	w.wg.Wait()
 }
 
 func (w *directoryWatcher) loop(ctx context.Context) {
