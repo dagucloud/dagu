@@ -31,6 +31,7 @@ import {
 } from 'react-router-dom';
 import { ConnectDialog, ProbeResults, ScopeList } from './ConnectDialog';
 import { ConnectionTools } from './ConnectionTools';
+import { MCPSettings } from './MCPSettings';
 import { OAuth2Settings } from './OAuth2Settings';
 import {
   type Connection,
@@ -319,6 +320,8 @@ function ConnectionView({
           connection={connection}
           onChanged={onChanged}
         />
+      ) : connection.provider === ConnectionProviderName.mcp ? (
+        <MCPSettings connection={connection} />
       ) : (
         <section className="card-obsidian p-3 text-sm">
           <h2 className="mb-2 text-sm font-semibold">{ts('Services')}</h2>
@@ -376,6 +379,7 @@ function ConnectionView({
             setReconnects((count) => count + 1);
             onChanged();
           }}
+          onReplaced={onChanged}
         />
       )}
 

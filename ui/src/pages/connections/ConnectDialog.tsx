@@ -6,6 +6,8 @@ import {
   ConnectionProviderName,
   ConnectionRedirectMode,
   ConnectionStatus,
+  CreateConnectionRequestClient,
+  OAuthAppKind,
   type components,
 } from '@/api/v1/schema';
 import { Badge } from '@/components/ui/badge';
@@ -21,7 +23,7 @@ import {
 } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { useQuery } from '@/hooks/api';
+import { useClient, useQuery } from '@/hooks/api';
 import { whenEnabled } from '@/hooks/queryUtils';
 import { useI18n } from '@/i18n/I18nProvider';
 import dayjs from '@/lib/dayjs';
@@ -34,6 +36,7 @@ import {
   signInRedirect,
 } from './shared';
 import { StarterDAGs } from './StarterDAGs';
+import { cimdRefused } from './mcp';
 import { type ConnectState, useConnectSession } from './useConnectSession';
 
 type ConnectionProbe = components['schemas']['ConnectionProbe'];
@@ -75,11 +78,14 @@ export function ConnectDialog({
   open,
   onClose,
   onConnected,
+  onReplaced,
 }: {
   connection: Connection;
   open: boolean;
   onClose: () => void;
   onConnected: () => void;
+  /** Called once the connection is added again with another client. */
+  onReplaced: () => void;
 }): React.ReactElement {
   const { ts } = useI18n();
   const flow = useConnectSession(connection.name, connection.workspace);
@@ -87,8 +93,20 @@ export function ConnectDialog({
   const [pasted, setPasted] = useState('');
   const phase = flow.state?.phase;
   const mode = flow.session?.mode ?? predicted.redirect?.mode;
-  const redirectUri =
-    flow.session?.redirectUri ?? predicted.redirect?.redirectUri;
+  // A client that discovery obtained has its redirect URI already, so
+  // nobody registers it.
+  const discovered =
+    predicted.app?.kind === OAuthAppKind.cimd ||
+    predicted.app?.kind === OAuthAppKind.dcr;
+  const redirectUri = discovered
+    ? undefined
+    : (flow.session?.redirectUri ?? predicted.redirect?.redirectUri);
+  // Only a connection that never signed in is added again, so no live
+  // token is lost.
+  const cimdFailed =
+    connection.status === ConnectionStatus.pending &&
+    phase === ConnectionAuthorizationPhase.failed &&
+    cimdRefused(predicted.app, flow.state?.reason);
   const clientId = flow.session?.clientId ?? predicted.app?.clientId;
   const isPaste = mode === ConnectionRedirectMode.paste;
   const unavailable = !flow.session && predicted.known && !predicted.redirect;
@@ -156,6 +174,15 @@ export function ConnectDialog({
                     reason: flow.state?.reason ?? '',
                   })}
                 </div>
+              )}
+              {cimdFailed && (
+                <AddAgainWithDCR
+                  connection={connection}
+                  onReplaced={() => {
+                    flow.reset();
+                    onReplaced();
+                  }}
+                />
               )}
               {unavailable && (
                 <p className="rounded-md bg-warning/10 p-2">
@@ -265,6 +292,87 @@ export function ConnectDialog({
         </DialogFooter>
       </DialogContent>
     </Dialog>
+  );
+}
+
+/**
+ * Offers, after the authorization server refused this server's Client ID
+ * Metadata Document, to remove the connection and add it again with a DCR
+ * client, as the server's reason advises. A connection's client never
+ * changes, so this is the way through.
+ */
+function AddAgainWithDCR({
+  connection,
+  onReplaced,
+}: {
+  connection: Connection;
+  onReplaced: () => void;
+}): React.ReactElement {
+  const { ts } = useI18n();
+  const client = useClient();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  // Set once the delete went through, so another try only creates.
+  const [removed, setRemoved] = useState(false);
+
+  async function replace() {
+    setBusy(true);
+    setError(null);
+    const failed = ts('Could not add the connection again.');
+    const query = { workspace: connection.workspace, remoteNode: LOCAL_NODE };
+    try {
+      if (!removed) {
+        const { error: apiError } = await client.DELETE('/connections/{name}', {
+          params: { path: { name: connection.name }, query },
+        });
+        if (apiError) throw new Error(apiError.message || failed);
+        setRemoved(true);
+      }
+      const { error: apiError } = await client.POST('/connections', {
+        params: { query },
+        body: {
+          name: connection.name,
+          resource: connection.resource,
+          client: CreateConnectionRequestClient.dcr,
+          services: [],
+          scopes: connection.scopes.length > 0 ? connection.scopes : undefined,
+        },
+      });
+      if (apiError) throw new Error(apiError.message || failed);
+      onReplaced();
+    } catch (err) {
+      setError(err instanceof Error && err.message ? err.message : failed);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="space-y-2 rounded-md border border-border p-2">
+      <p>
+        {ts(
+          'The authorization server refused this server’s Client ID Metadata Document. Add {name} again with a client that Dagu registers for it alone (DCR).',
+          { name: connection.name }
+        )}
+      </p>
+      {error && (
+        <p
+          role="alert"
+          className="whitespace-normal break-words rounded-md bg-destructive/10 p-2 text-destructive"
+        >
+          {removed
+            ? ts('{name} was removed, but adding it again failed: {reason}', {
+                name: connection.name,
+                reason: error,
+              })
+            : error}
+        </p>
+      )}
+      <Button size="sm" disabled={busy} onClick={() => void replace()}>
+        {busy && <Loader2 className="h-4 w-4 animate-spin" />}
+        {ts('Add again with DCR')}
+      </Button>
+    </div>
   );
 }
 

@@ -16,6 +16,7 @@ import {
   ConnectionStatus,
   ConnectionToolCallResponseStatus,
   ErrorCode,
+  OAuthAppKind,
   OAuthClientType,
   UserRole,
   type components,
@@ -858,6 +859,130 @@ describe('OAuth2 connection page', () => {
     expect(
       screen.queryByText('Reconnect to ask for the new scopes.')
     ).toBeNull();
+  });
+});
+
+describe('MCP connection page', () => {
+  const MCP_URL = 'https://mcp.example.com/mcp';
+
+  function mcpConnection(overrides: Partial<Connection> = {}): Connection {
+    return connection({
+      provider: ConnectionProviderName.mcp,
+      app: 'cimd-1',
+      services: [],
+      resource: MCP_URL,
+      ...overrides,
+    });
+  }
+
+  function mcpRoutes(current: Connection) {
+    mocks.routes['GET /connections/{name}'] = () => current;
+    mocks.routes['GET /connections/{name}/tools'] = () => ({ servers: [] });
+    mocks.routes['GET /oauth-apps/{appId}'] = () => ({
+      id: 'cimd-1',
+      name: 'MCP auth.example.com',
+      kind: OAuthAppKind.cimd,
+      clientId: 'https://dagu.example.com/oauth/client-metadata.json',
+      clientType: OAuthClientType.desktop,
+    });
+  }
+
+  it('shows the server URL and client kind', async () => {
+    mcpRoutes(mcpConnection({ grantedScopes: ['read', 'offline_access'] }));
+
+    renderAt('/connections/work?workspace=ops');
+
+    expect(await screen.findByText(MCP_URL)).toBeVisible();
+    expect(
+      await screen.findByText('Client ID Metadata Document (CIMD)')
+    ).toBeVisible();
+    expect(screen.getByText('offline_access')).toBeVisible();
+  });
+
+  // The connection's client never changes, so after the authorization
+  // server refuses the CIMD client, the way through is to add the
+  // connection again with a DCR client, as the server's reason says.
+  it('adds a refused CIMD connection again with DCR', async () => {
+    const user = userEvent.setup();
+    stubPopup();
+    const redirectUri = 'http://127.0.0.1:1/oauth/callback';
+    let current = mcpConnection({
+      status: ConnectionStatus.pending,
+      account: undefined,
+      grantedScopes: [],
+    });
+    let created: unknown;
+    mcpRoutes(current);
+    mocks.routes['GET /connections/{name}'] = () => current;
+    mocks.routes['GET /connection-providers'] = () => ({
+      redirects: [
+        {
+          mode: ConnectionRedirectMode.paste,
+          clientType: OAuthClientType.desktop,
+          redirectUri,
+        },
+      ],
+      providers: [],
+    });
+    mocks.routes['POST /connections/{name}/authorization'] = () => ({
+      session: 's1',
+      authorizationUrl: 'https://auth.example.com/authorize?x=1',
+      mode: ConnectionRedirectMode.paste,
+      redirectUri,
+      clientId: 'https://dagu.example.com/oauth/client-metadata.json',
+      expiresAt: new Date(Date.now() + 10 * 60_000).toISOString(),
+    });
+    mocks.routes['POST /connections/{name}/authorization/complete'] = () =>
+      new ApiFailure(400, {
+        code: ErrorCode.bad_request,
+        message: 'consent failed',
+      });
+    mocks.routes['GET /connections/{name}/authorization'] = () => ({
+      phase: ConnectionAuthorizationPhase.failed,
+      reason:
+        'invalid_client: The authorization server refused this server’s Client ID Metadata Document.',
+    });
+    mocks.routes['DELETE /connections/{name}'] = () => undefined;
+    mocks.routes['POST /connections'] = ({ body }) => {
+      created = body;
+      current = mcpConnection({
+        app: 'dcr-1',
+        status: ConnectionStatus.pending,
+        account: undefined,
+        grantedScopes: [],
+      });
+      return current;
+    };
+
+    renderAt('/connections/work?workspace=ops');
+    await user.click(await screen.findByRole('button', { name: 'Connect' }));
+    const dialog = await screen.findByRole('dialog');
+    await user.click(
+      await within(dialog).findByRole('button', { name: 'Open sign-in' })
+    );
+    await user.type(
+      await within(dialog).findByLabelText('Address the popup ended on'),
+      `${redirectUri}?error=invalid_client&state=s`
+    );
+    await user.click(within(dialog).getByRole('button', { name: 'Continue' }));
+    mocks.events = [];
+    await user.click(
+      await within(dialog).findByRole('button', { name: 'Add again with DCR' })
+    );
+
+    expect(
+      await within(dialog).findByRole('button', { name: 'Open sign-in' })
+    ).toBeEnabled();
+    expect(mocks.events.slice(0, 2)).toEqual([
+      'DELETE /connections/{name}',
+      'POST /connections',
+    ]);
+    expect(created).toEqual({
+      name: 'work',
+      resource: MCP_URL,
+      client: 'dcr',
+      services: [],
+    });
   });
 });
 
