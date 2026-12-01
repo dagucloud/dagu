@@ -34,6 +34,10 @@ const mocks = vi.hoisted(() => ({
   routes: {} as Record<string, Handler>,
   events: [] as string[],
   role: 'manager',
+  // The user's workspace grants; undefined gives the role in every one.
+  workspaceAccess: undefined as
+    | { all: boolean; grants: { workspace: string; role: string }[] }
+    | undefined,
 }));
 
 /** A handler's answer that the client reports as an API error. */
@@ -86,7 +90,9 @@ vi.mock('@/hooks/api', async () => {
   };
 });
 vi.mock('@/contexts/AuthContext', () => ({
-  useAuth: () => ({ user: { role: mocks.role } }),
+  useAuth: () => ({
+    user: { role: mocks.role, workspaceAccess: mocks.workspaceAccess },
+  }),
   useIsAdmin: () => mocks.role === 'admin',
 }));
 vi.mock('@/contexts/ConfigContext', () => ({
@@ -144,6 +150,7 @@ beforeEach(() => {
   mocks.routes = {};
   mocks.events = [];
   mocks.role = UserRole.manager;
+  mocks.workspaceAccess = undefined;
 });
 
 afterEach(() => {
@@ -916,18 +923,37 @@ describe('Tools panel', () => {
     );
   });
 
-  it('offers Try it only to a developer of the workspace', async () => {
-    mocks.role = UserRole.viewer;
-    const { unmount } = renderAt('/connections/work?workspace=ops');
-    expect(await screen.findByText('Connected')).toBeVisible();
-    expect(screen.queryByRole('button', { name: 'search_threads' })).toBeNull();
-    unmount();
+  // The role that counts is the one in the connection's workspace, ops.
+  it.each([
+    { role: UserRole.viewer, grant: undefined, tryIt: false },
+    { role: UserRole.admin, grant: UserRole.viewer, tryIt: false },
+    { role: UserRole.viewer, grant: UserRole.developer, tryIt: true },
+  ])(
+    'offers Try it only to a developer of the workspace: $role, ops $grant',
+    async ({ role, grant, tryIt }) => {
+      mocks.role = role;
+      if (grant) {
+        mocks.workspaceAccess = {
+          all: false,
+          grants: [{ workspace: 'ops', role: grant }],
+        };
+      }
+      renderAt('/connections/work?workspace=ops');
+      expect(await screen.findByText('Connected')).toBeVisible();
 
-    const user = userEvent.setup();
-    mocks.role = UserRole.developer;
-    await openTool(user, 'search_threads');
-    expect(screen.getByRole('button', { name: 'Try it' })).toBeEnabled();
-  });
+      if (!tryIt) {
+        expect(
+          screen.queryByRole('button', { name: 'search_threads' })
+        ).toBeNull();
+        return;
+      }
+      const user = userEvent.setup();
+      await user.click(
+        await screen.findByRole('button', { name: 'search_threads' })
+      );
+      expect(screen.getByRole('button', { name: 'Try it' })).toBeEnabled();
+    }
+  );
 
   it('copies the tool as an mcp.call step', async () => {
     const user = userEvent.setup();
