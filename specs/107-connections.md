@@ -79,8 +79,9 @@ Implemented so far:
   through a remote context or this host's server.
 - The `mcp` provider ([Any MCP Server](#any-mcp-server)) in the API and
   the CLI: `POST /connections` with `resource` runs discovery and picks
-  or registers the client, the connect flow sends `resource`, refreshes
-  send it too, and admission refuses a `server` beside an `mcp`
+  or registers the client, or uses the kind that `client` names, the
+  connect flow sends `resource` and checks `iss` (RFC 9207), refreshes
+  send `resource` too, and admission refuses a `server` beside an `mcp`
   connection. `GET /oauth/client-metadata.json` serves the Client ID
   Metadata Document. The UI's Any MCP server tile is not yet.
 - The `oauth2` provider ([Providers](#providers)) in the API and the CLI:
@@ -921,25 +922,48 @@ authorization spec:
   each to HTTPS. Registration and token requests follow none. Each request
   takes at most 10 seconds and a discovery at most 30, and each response is
   read up to 1 MiB.
-- Unless the MCP server's host has a loopback, private, or link-local
-  address, no fetch of discovery or registration reaches such an address,
-  checked as it dials, and the token and revocation endpoints may not
-  resolve to one.
+- The MCP server's host is resolved once. Unless every address it has is
+  loopback, private, shared (RFC 6598), or link-local, no fetch of
+  discovery or registration reaches such an address, checked as it dials,
+  and the token and revocation endpoints may not resolve to one. Every
+  dial to the MCP server's host during discovery goes to the addresses of
+  that first lookup. With a proxy configured, only the dial to the proxy
+  that a request goes through skips the check.
 - A server without protected resource metadata, or an authorization server
   without metadata or without PKCE `S256`, is refused.
+- An `mcp` app made by discovery records the authorization server's
+  issuer, and whether its metadata sets
+  `authorization_response_iss_parameter_supported`. A callback or a
+  completed redirect whose `iss` differs from that issuer, or that lacks
+  `iss` when the metadata sets the flag, fails the session before the code
+  is exchanged (RFC 9207). An app that a user registered has no recorded
+  issuer, and its responses are not checked.
 - The scopes are those that the server's challenge names, else those of
   its protected resource metadata, with `offline_access` when the
-  authorization server offers it, unless the request names its own.
+  authorization server offers it, unless the request names its own. A
+  request that names an `mcp` app skips discovery, whatever kinds of
+  client the authorization server takes, so it names the scopes the server
+  needs.
+- The request may name the kind of client, `cimd` or `dcr`, in place of
+  the automatic choice. A `cimd` client works only when the authorization
+  server can fetch the document from this server's public URL; a server
+  whose public URL is not reachable from the internet uses `dcr`. An
+  authorization server that refuses a `cimd` client says so, and the
+  failed session names the `dcr` client as the way through.
 - A `dcr` client is public, using PKCE without a secret, unless the
   authorization server takes no public client. Its redirect URI is the
   server callback when the server has a usable public URL, else the paste
   redirect, which an OAuth 2.1 server also matches for a loopback listener
-  on any port.
+  on any port. Removing its connection deletes the app as a best effort: a
+  failed delete is logged and leaves the app for an admin to remove. The
+  client stays registered at the authorization server.
+- An `mcp` connection has no services and no bound hosts, so its token
+  goes only to its MCP server.
 - Each refresh of an `mcp` connection sends `resource`.
-- An authorization server that takes neither a Client ID Metadata Document
-  nor registration fails the create, naming the redirect URI and endpoints
-  of the client to register. A manager may then name an `mcp` app that an
-  admin added.
+- An authorization server that takes none of the clients that may be
+  picked fails the create, naming the redirect URI and endpoints of the
+  client to register. A manager may then name an `mcp` app that an admin
+  added.
 
 ### Token Broker
 
@@ -1366,7 +1390,7 @@ dagu connection add google [NAME] --services gmail,calendar:write [--agent] \
 dagu connection add google NAME --service-account KEY --subject ADDRESS
 dagu connection add google NAME --app APP --subject ADDRESS
 dagu connection add microsoft NAME --services mail,calendar [--device-code]
-dagu connection add mcp NAME --url URL [--app APP] [--scopes a,b] [--no-browser]
+dagu connection add mcp NAME --url URL [--app APP | --client cimd|dcr] [--scopes a,b] [--no-browser]
 dagu connection add oauth2 NAME --scopes a,b --bound-host HOST [--grant client_credentials] \
     [--app APP | --token-url URL [--authorize-url URL] --client-id ID \
     [--client-secret-stdin] [--no-pkce] [--token-auth basic|post]]
