@@ -335,7 +335,8 @@ function ConfirmAccount({
         <div className="text-xs font-medium text-muted-foreground">
           {ts('Signed in as')}
         </div>
-        <div className="font-medium">{state.account}</div>
+        {/* An oauth2 server names the account only for the openid scope. */}
+        <div className="font-medium">{state.account || ts('None')}</div>
       </div>
       {otherAccount && (
         <p className="rounded-md bg-warning/10 p-2">

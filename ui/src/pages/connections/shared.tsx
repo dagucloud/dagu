@@ -12,6 +12,8 @@ import {
 import { EmptyState } from '@/components/PageStates';
 import { Badge } from '@/components/ui/badge';
 import { CopyButton } from '@/components/ui/copy-button';
+import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
 import { useAuth } from '@/contexts/AuthContext';
 import { useConfig } from '@/contexts/ConfigContext';
 import { useI18n } from '@/i18n/I18nProvider';
@@ -22,6 +24,7 @@ import type { WorkspaceSelection } from '@/lib/workspace';
 import { effectiveWorkspaceRole, roleAtLeast } from '@/lib/workspaceAccess';
 import { Plug } from 'lucide-react';
 import React from 'react';
+import { Link } from 'react-router-dom';
 
 export type Connection = components['schemas']['Connection'];
 type ConnectionRedirect = components['schemas']['ConnectionRedirect'];
@@ -90,6 +93,21 @@ export function signInRedirect(
       offer.clientType === clientType &&
       offer.mode !== ConnectionRedirectMode.loopback
   );
+}
+
+/**
+ * The client an admin registers for this server: a web client when the
+ * server receives the callback itself, else a desktop client for paste.
+ */
+export function clientToRegister(providers: {
+  redirects: ConnectionRedirect[];
+}): { clientType: OAuthClientType; redirectUri?: string } {
+  const callback = providers.redirects.find(
+    (offer) => offer.mode === ConnectionRedirectMode.server_callback
+  );
+  return callback
+    ? { clientType: OAuthClientType.web, redirectUri: callback.redirectUri }
+    : { clientType: OAuthClientType.desktop, redirectUri: undefined };
 }
 
 /** The page of one connection, as connection events link to it. */
@@ -213,5 +231,81 @@ export function SignInEnds({
     >
       {text}
     </span>
+  );
+}
+
+/** The name of a new connection, with why the workspace cannot take it. */
+export function NameField({
+  workspace,
+  name,
+  nameValid,
+  taken,
+  onName,
+  placeholder,
+}: {
+  workspace: string;
+  name: string;
+  nameValid: boolean;
+  taken: boolean;
+  onName: (name: string) => void;
+  placeholder: string;
+}): React.ReactElement {
+  const { ts } = useI18n();
+  const invalid = name !== '' && !nameValid;
+  return (
+    <div className="space-y-1.5">
+      <Label htmlFor="connection-name">{ts('Name')}</Label>
+      <Input
+        id="connection-name"
+        value={name}
+        onChange={(event) => onName(event.target.value)}
+        placeholder={placeholder}
+        autoComplete="off"
+        className="h-8"
+        aria-invalid={invalid || taken}
+        aria-describedby={
+          invalid || taken
+            ? 'connection-name-error connection-name-hint'
+            : 'connection-name-hint'
+        }
+      />
+      {invalid && (
+        <p id="connection-name-error" className="text-xs text-destructive">
+          {ts(
+            'Use only lowercase letters, digits, and hyphens, and start with a letter or digit.'
+          )}
+        </p>
+      )}
+      {taken && (
+        <p id="connection-name-error" className="text-xs text-destructive">
+          {ts('This workspace already has a connection named {name}.', {
+            name,
+          })}{' '}
+          <Link
+            to={connectionPath(name, workspace)}
+            className="font-medium underline"
+          >
+            {ts('Open it')}
+          </Link>
+        </p>
+      )}
+      <p id="connection-name-hint" className="text-xs text-muted-foreground">
+        {ts(
+          'DAGs name the connection with this. Up to 63 lowercase letters, digits, and hyphens, starting with a letter or digit.'
+        )}
+      </p>
+    </div>
+  );
+}
+
+/** Says, as a connection is created, who can read its tokens. */
+export function TokenReadWarning(): React.ReactElement {
+  const { ts } = useI18n();
+  return (
+    <p className="rounded-md bg-warning/10 p-2 text-xs">
+      {ts(
+        'DAGs that run on this server, rather than on a worker, run as Dagu’s user, so their authors can read this connection’s tokens.'
+      )}
+    </p>
   );
 }
