@@ -81,6 +81,7 @@ consent, it asks to confirm the account and checks each service.`,
 		return c.addGoogle(ctx, req)
 	}))
 	cmd.AddCommand(connectionAddOAuth2Command())
+	cmd.AddCommand(connectionAddMCPCommand())
 	return cmd
 }
 
