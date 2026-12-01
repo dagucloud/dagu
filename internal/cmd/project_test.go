@@ -518,3 +518,42 @@ func TestRestoreRunDAGUsesProjectBaseConfig(t *testing.T) {
 		assert.Equal(t, want, restored.SMTP.Host, "project %q", projectName)
 	}
 }
+
+// A definition is not deleted while a distributed run of it is active. A
+// project's own DAG counts the runs its project records, also those of its
+// library as children of a library run. A library file is shared, so its
+// DAG counts the runs of every project.
+func TestRmDefinitionWithActiveDistributedRun(t *testing.T) {
+	t.Parallel()
+	h := newProjectsHome(t, true)
+	h.file(t, "projects/weather/forecast.yaml")
+	shared := h.file(t, "library/shared.yaml")
+	projectID := func(name string) string {
+		ctx, err := NewContext(h.command(t, "rm", name), nil)
+		require.NoError(t, err)
+		require.NotEmpty(t, ctx.project.ID)
+		return ctx.project.ID
+	}
+	ctx, err := NewContext(h.command(t, "rm", "weather"), nil)
+	require.NoError(t, err)
+	for dagName, scope := range map[string]dispatch.ProjectScope{
+		"forecast": {ID: projectID("weather"), Library: true},
+		"shared":   {ID: projectID("intraday"), Library: true},
+	} {
+		require.NoError(t, ctx.Persistence.ActiveDistributedRunStore.Upsert(ctx, dispatch.ActiveDistributedRun{
+			AttemptKey: dagName + "-attempt",
+			DAGRun:     ir.NewDAGRunRef(dagName, dagName+"-run"),
+			AttemptID:  "attempt-1",
+			WorkerID:   "worker-1",
+			Status:     ir.Running,
+			Project:    scope,
+		}))
+	}
+
+	for _, arg := range []string{"forecast", shared} {
+		_, _, err := h.runDagu(t, []*cobra.Command{Rm()}, "rm", "-d", "-f", "--project", "weather", arg)
+		assert.ErrorContains(t, err, "active distributed run", arg)
+	}
+	assert.FileExists(t, shared)
+	assert.FileExists(t, filepath.Join(h.dags, "projects", "weather", "forecast.yaml"))
+}

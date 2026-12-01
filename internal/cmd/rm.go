@@ -300,11 +300,13 @@ func ensureNoActiveRuns(ctx *Context, dagName string) error {
 	if err != nil {
 		return fmt.Errorf("failed to check active distributed runs for %q: %w", dagName, err)
 	}
-	// Another project may have a DAG of the same name, whose runs do not
-	// block this one.
-	scope := ctx.dispatchProject()
+	// A project's own DAG runs in its project, also as a child that its
+	// library runs record, and another project's DAG of the same name does
+	// not block it. Every project runs the shared library files.
+	library := ctx.inLibrary()
+	projectID := ctx.dispatchProject().ID
 	for _, run := range runs {
-		if run.Status.IsActive() && run.Project == scope && (run.DAGRun.Name == dagName || run.Root.Name == dagName) {
+		if run.Status.IsActive() && (library || run.Project.ID == projectID) && (run.DAGRun.Name == dagName || run.Root.Name == dagName) {
 			return fmt.Errorf("cannot delete definition for %q: DAG has active distributed run (run-id=%s)", dagName, run.DAGRun.ID)
 		}
 	}
