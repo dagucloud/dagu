@@ -240,40 +240,59 @@ func TestRecursiveWatcherSkipsCreatedAttachmentDirectory(t *testing.T) {
 }
 
 // fsnotify on Windows serves Add and Remove on the goroutine that delivers its
-// events and errors, which can be busy handing over an error when a created
-// directory makes the watcher add a watch.
+// events and errors, which can be busy handing over an error and a later event
+// when a created directory makes the watcher add a watch. The later event is
+// reported after the directory.
 func TestOneLevelWatcherAddsWatchWhileWatcherBusy(t *testing.T) {
 	t.Parallel()
 
 	root := t.TempDir()
-	fileWatcher := &busyFileWatcher{events: make(chan fsnotify.Event), errors: make(chan error), closed: make(chan struct{})}
-	created := make(chan string, 1)
+	notes := filepath.Join(root, "notes.md")
+	require.NoError(t, os.WriteFile(notes, []byte("# notes\n"), 0600))
+	fileWatcher := newBusyFileWatcher()
+	reported := make(chan string, 2)
 	watcher := newOneLevelDirectoryWatcher(root, false, func(_, relPath string, _ fsnotify.Op) {
-		created <- relPath
+		reported <- relPath
 	}, func(string) {})
 	watcher.newFileWatcher = func() (filenotify.FileWatcher, error) { return fileWatcher, nil }
 	require.NoError(t, watcher.Start(t.Context()))
 	t.Cleanup(watcher.Stop)
 
+	fileWatcher.queued <- fsnotify.Event{Name: notes, Op: fsnotify.Write}
 	fileWatcher.busy.Store(true)
 	dir := filepath.Join(root, "jobs")
 	require.NoError(t, os.Mkdir(dir, 0750))
 	fileWatcher.events <- fsnotify.Event{Name: dir, Op: fsnotify.Create}
-	select {
-	case relPath := <-created:
-		assert.Equal(t, "jobs", relPath)
-	case <-time.After(5 * time.Second):
-		t.Fatal("the created directory was not reported")
+	var got []string
+	for len(got) < 2 {
+		select {
+		case relPath := <-reported:
+			got = append(got, relPath)
+		case <-time.After(5 * time.Second):
+			t.Fatalf("reported %v, want the directory and the queued event", got)
+		}
 	}
+	assert.Equal(t, []string{"jobs", "notes.md"}, got)
 }
 
 // busyFileWatcher models fsnotify on Windows once its event goroutine is busy:
-// Add and Remove return only after that goroutine has handed over an error.
+// Add and Remove return only after that goroutine has handed over an error and
+// the event queued behind it, if any.
 type busyFileWatcher struct {
 	events chan fsnotify.Event
 	errors chan error
+	queued chan fsnotify.Event
 	closed chan struct{}
 	busy   atomic.Bool
+}
+
+func newBusyFileWatcher() *busyFileWatcher {
+	return &busyFileWatcher{
+		events: make(chan fsnotify.Event),
+		errors: make(chan error),
+		queued: make(chan fsnotify.Event, 1),
+		closed: make(chan struct{}),
+	}
 }
 
 func (w *busyFileWatcher) Events() <-chan fsnotify.Event { return w.events }
@@ -289,6 +308,15 @@ func (w *busyFileWatcher) handOver() {
 	select {
 	case w.errors <- fsnotify.ErrEventOverflow:
 	case <-w.closed:
+		return
+	}
+	select {
+	case event := <-w.queued:
+		select {
+		case w.events <- event:
+		case <-w.closed:
+		}
+	default:
 	}
 }
 

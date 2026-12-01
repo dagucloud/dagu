@@ -588,8 +588,8 @@ func TestRecursiveEntryReaderRefreshesTestNamedDirectory(t *testing.T) {
 }
 
 // fsnotify on Windows serves Add and Remove on the goroutine that delivers its
-// events and errors, which can be busy handing over an error when the reader
-// changes a watch. A created directory makes the reader add a watch, and a
+// events and errors, which can be busy handing over an error and a later event
+// when the reader changes a watch. A created directory makes the reader add a watch, and a
 // removed one makes it remove the watch.
 func TestRecursiveEntryReaderChangesWatchWhileWatcherBusy(t *testing.T) {
 	for _, tc := range []struct {
@@ -619,10 +619,14 @@ func TestRecursiveEntryReaderChangesWatchWhileWatcherBusy(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
 			require.NoError(t, os.MkdirAll(filepath.Join(dir, "old"), 0750))
-			watcher := &busyWatcher{silentWatcher: silentWatcher{events: make(chan fsnotify.Event), errors: make(chan error)}}
+			watcher := &busyWatcher{
+				silentWatcher: silentWatcher{events: make(chan fsnotify.Event), errors: make(chan error)},
+				queued:        make(chan fsnotify.Event, 1),
+			}
 			_, events := startSilentEntryReader(t, dir, true,
 				withWatcherFactory(func() filenotify.FileWatcher { return watcher }))
 
+			watcher.queued <- fsnotify.Event{Name: filepath.Join(dir, "later.yaml"), Op: fsnotify.Write}
 			watcher.busy.Store(true)
 			watcher.events <- tc.change(t, dir)
 			expectEvent(t, events, persis.DAGChangeAdded, "daily")
@@ -631,18 +635,26 @@ func TestRecursiveEntryReaderChangesWatchWhileWatcherBusy(t *testing.T) {
 }
 
 // busyWatcher models fsnotify on Windows once its event goroutine is busy:
-// Add and Remove return only after that goroutine has handed over an error.
+// Add and Remove return only after that goroutine has handed over an error and
+// the event queued behind it, if any.
 type busyWatcher struct {
 	silentWatcher
-	busy atomic.Bool
+	queued chan fsnotify.Event
+	busy   atomic.Bool
 }
 
 func (w *busyWatcher) Add(string) error    { w.handOver(); return nil }
 func (w *busyWatcher) Remove(string) error { w.handOver(); return nil }
 
 func (w *busyWatcher) handOver() {
-	if w.busy.Load() {
-		w.errors <- fsnotify.ErrEventOverflow
+	if !w.busy.Load() {
+		return
+	}
+	w.errors <- fsnotify.ErrEventOverflow
+	select {
+	case event := <-w.queued:
+		w.events <- event
+	default:
 	}
 }
 
