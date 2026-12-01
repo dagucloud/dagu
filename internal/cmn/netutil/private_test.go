@@ -19,6 +19,11 @@ func TestIsPrivateAddr(t *testing.T) {
 		{addr: "127.0.0.1", want: true},
 		{addr: "169.254.169.254", want: true},
 		{addr: "8.8.8.8", want: false},
+		// Shared address space (RFC 6598), as Tailscale assigns.
+		{addr: "100.64.0.1", want: true},
+		{addr: "100.127.255.254", want: true},
+		{addr: "100.128.0.1", want: false},
+		{addr: "64:ff9b::6440:1", want: true},
 		{addr: "::1", want: true},
 		{addr: "fd00::1", want: true},
 		{addr: "2001:4860:4860::8888", want: false},
