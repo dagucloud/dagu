@@ -408,7 +408,9 @@ func TestMonitorKeepsIncidentRecoveryWithinWorkspace(t *testing.T) {
 	success.DAGFile = "daily-file"
 	require.Equal(t, []string{stateDestinationID(provider.ID, engineeringDedupKey)}, svc.NotificationDestinationsForEvent(success))
 
-	eventStore := &monitorEventStore{}
+	eventStore := newMonitorEventStore()
+	saved := make(chan incidentmodel.IncidentState, 8)
+	store.watchSaves(saved)
 	eventService := eventstore.New(eventStore)
 	cfg := chatbridge.DefaultNotificationMonitorConfig()
 	cfg.PollInterval = 5 * time.Millisecond
@@ -425,7 +427,9 @@ func TestMonitorKeepsIncidentRecoveryWithinWorkspace(t *testing.T) {
 	)
 	stopMonitor := testutil.StartContextRunner(t, monitor)
 	defer stopMonitor()
-	require.Eventually(t, eventStore.bootstrapped, time.Second, 10*time.Millisecond)
+	// Events emitted before the monitor captures its starting cursor are
+	// skipped, so the event waits for that.
+	<-eventStore.started
 
 	require.NoError(t, eventService.Emit(context.Background(), eventstore.NewDAGRunEvent(
 		eventstore.Source{Service: eventstore.SourceServiceServer, Instance: "test"},
@@ -434,12 +438,11 @@ func TestMonitorKeepsIncidentRecoveryWithinWorkspace(t *testing.T) {
 		map[string]any{eventstore.DAGFileNameDataKey: "daily-file"},
 	)))
 
-	var engineeringState *incidentmodel.IncidentState
-	require.Eventually(t, func() bool {
-		var err error
-		engineeringState, err = store.GetState(context.Background(), provider.ID, engineeringDedupKey)
-		return err == nil && engineeringState.Status == incidentmodel.IncidentStatusResolved
-	}, time.Second, 10*time.Millisecond)
+	var engineeringState incidentmodel.IncidentState
+	for engineeringState.DedupKey != engineeringDedupKey || engineeringState.Status != incidentmodel.IncidentStatusResolved {
+		engineeringState = <-saved
+	}
+	store.watchSaves(nil)
 	assert.Equal(t, "engineering-policy", engineeringState.PolicyID)
 	opsState, err := store.GetState(context.Background(), provider.ID, opsDedupKey)
 	require.NoError(t, err)
@@ -684,9 +687,16 @@ func (fn roundTripFunc) RoundTrip(req *http.Request) (*http.Response, error) {
 }
 
 type monitorEventStore struct {
-	mu        sync.Mutex
-	events    []*eventstore.Event
-	headCalls int
+	mu     sync.Mutex
+	events []*eventstore.Event
+	// started is closed when the monitor first reads the head cursor, which
+	// it does once it starts.
+	started   chan struct{}
+	startOnce sync.Once
+}
+
+func newMonitorEventStore() *monitorEventStore {
+	return &monitorEventStore{started: make(chan struct{})}
 }
 
 var _ eventstore.Store = (*monitorEventStore)(nil)
@@ -706,7 +716,7 @@ func (s *monitorEventStore) Query(context.Context, eventstore.QueryFilter) (*eve
 func (s *monitorEventStore) NotificationHeadCursor(context.Context) (eventstore.DAGRunCursor, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.headCalls++
+	s.startOnce.Do(func() { close(s.started) })
 	return s.cursor(), nil
 }
 
@@ -715,12 +725,6 @@ func (s *monitorEventStore) ReadNotificationEvents(_ context.Context, cursor eve
 	defer s.mu.Unlock()
 	index := int(cursor.Normalize().CommittedOffsets["events"])
 	return append([]*eventstore.Event(nil), s.events[index:]...), s.cursor(), nil
-}
-
-func (s *monitorEventStore) bootstrapped() bool {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.headCalls > 0
 }
 
 func (s *monitorEventStore) cursor() eventstore.DAGRunCursor {
