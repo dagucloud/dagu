@@ -1182,7 +1182,7 @@ func (s *Scheduler) runTickSafely(ctx context.Context, tickTime time.Time) time.
 		return tickTime
 	}
 	processed := s.tickUnit(ctx, tickTime)
-	s.units.tick(tickTime, func(ctx context.Context, unit *Scheduler) time.Time {
+	s.units.tick(tickTime, func(ctx context.Context, unit *Scheduler, _ time.Time) time.Time {
 		return unit.tickUnit(ctx, tickTime)
 	})
 	return processed
@@ -1220,14 +1220,19 @@ func (s *Scheduler) runTick(ctx context.Context, tickTime time.Time) {
 // runHeldTicks runs the ticks a wake hold kept back, from the minute the
 // host woke in through the minute under way, each run dispatched before the
 // next tick so that tick sees it. What the host slept through is recovered
-// first, as a late tick recovers it. It returns the last tick run.
+// first, as a late tick recovers it. A unit that started during the hold
+// runs them from the minute it started in. It returns the last tick run.
 func (s *Scheduler) runHeldTicks(ctx context.Context, since time.Time) time.Time {
 	if s.leaseExpired(ctx) {
 		return since.Truncate(time.Minute)
 	}
 	processed := s.heldTicksUnit(ctx, since)
-	s.units.tick(since, func(ctx context.Context, unit *Scheduler) time.Time {
-		return unit.heldTicksUnit(ctx, since)
+	s.units.tick(since, func(ctx context.Context, unit *Scheduler, started time.Time) time.Time {
+		from := since
+		if started.After(from) {
+			from = started
+		}
+		return unit.heldTicksUnit(ctx, from)
 	})
 	return processed
 }

@@ -166,6 +166,9 @@ type unit struct {
 	loops     sync.WaitGroup
 	// ticked is the last tick the unit ran, so no minute runs twice.
 	ticked time.Time
+	// started is the minute the unit started in; its project was not
+	// scheduled before it.
+	started time.Time
 }
 
 func newProjectUnits(
@@ -254,9 +257,9 @@ func (u *projectUnits) stop() {
 }
 
 // tick calls fn with each running unit that has not run the tick at
-// tickTime, and records the tick fn returns as the unit's last. It does
-// nothing on a nil u.
-func (u *projectUnits) tick(tickTime time.Time, fn func(context.Context, *Scheduler) time.Time) {
+// tickTime, and the minute the unit started in, and records the tick fn
+// returns as the unit's last. It does nothing on a nil u.
+func (u *projectUnits) tick(tickTime time.Time, fn func(ctx context.Context, unit *Scheduler, started time.Time) time.Time) {
 	if u == nil {
 		return
 	}
@@ -264,7 +267,7 @@ func (u *projectUnits) tick(tickTime time.Time, fn func(context.Context, *Schedu
 	defer u.tickMu.Unlock()
 	for _, r := range u.running {
 		if tickTime.After(r.ticked) {
-			r.ticked = fn(r.ctx, r.scheduler)
+			r.ticked = fn(r.ctx, r.scheduler, r.started)
 		}
 	}
 }
@@ -387,7 +390,7 @@ func (u *projectUnits) startUnit(ctx context.Context, p project.Project, stores 
 		}
 		ctx = eventstore.WithContext(ctx, scheduler.events, source)
 	}
-	r := &unit{scheduler: scheduler, stores: stores}
+	r := &unit{scheduler: scheduler, stores: stores, started: scheduler.clock().Truncate(time.Minute)}
 	r.ctx, r.cancel = context.WithCancel(ctx)
 	if err := scheduler.startAsUnit(r.ctx, &r.loops); err != nil {
 		r.cancel()
@@ -471,8 +474,13 @@ func (u *projectUnits) stopStarted(r *unit) {
 	logger.Info(stopCtx, "Stopped the scheduler unit of a project")
 }
 
+// stopAll stops every unit, those a registry change is stopping included,
+// and waits until they have stopped.
 func (u *projectUnits) stopAll() {
-	u.stopUnits(slices.Collect(maps.Keys(u.snapshot())))
+	u.mu.Lock()
+	ids := slices.Concat(slices.Collect(maps.Keys(u.snapshot())), slices.Collect(maps.Keys(u.busy)))
+	u.mu.Unlock()
+	u.stopUnits(ids)
 }
 
 func (u *projectUnits) snapshot() map[string]*unit {

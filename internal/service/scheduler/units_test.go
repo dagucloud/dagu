@@ -226,6 +226,71 @@ func TestProjectUnitsSkipProjectDroppedMidPass(t *testing.T) {
 	assert.False(t, openedAfterRelease.Load(), "the unit of %s was opened after its release", other.Name)
 }
 
+// The units stop before the scheduler releases its lock, a unit a registry
+// change is already stopping included: its state is flushed by then.
+func TestProjectUnitsStopWaitsForStoppingUnit(t *testing.T) {
+	t.Parallel()
+	f := newUnitsFixture(t, 0)
+	weather := f.create(t, "weather")
+	release := make(chan struct{})
+	var releaseOnce sync.Once
+	// A failed assertion must not leave the stopping unit blocked.
+	t.Cleanup(func() { releaseOnce.Do(func() { close(release) }) })
+	var flushed atomic.Bool
+	f.onStop = func(p project.Project) {
+		if p.ID == weather.ID {
+			<-release
+			flushed.Store(true)
+		}
+	}
+	f.registry.show(f.defaults, weather)
+	f.requireRunning(t, weather.ID)
+
+	deleting := weather
+	deleting.Deleting = true
+	go f.registry.show(f.defaults, deleting)
+	require.Eventually(t, func() bool { return f.units.isBusy(weather.ID) },
+		5*time.Second, 10*time.Millisecond)
+
+	stopped := make(chan bool)
+	go func() {
+		f.units.stop()
+		stopped <- flushed.Load()
+	}()
+	select {
+	case <-stopped:
+		require.FailNow(t, "the units stopped while a unit was still stopping")
+	case <-time.After(200 * time.Millisecond):
+	}
+	releaseOnce.Do(func() { close(release) })
+	assert.True(t, <-stopped, "the stopping unit flushed before the units stopped")
+}
+
+// A unit that starts while the scheduler holds its ticks after a wake runs
+// the held ticks from the minute it started in, not from the minute the
+// host woke in: before it started, its project was not scheduled.
+func TestProjectUnitsHeldTicksStartAtUnitStart(t *testing.T) {
+	t.Parallel()
+	f := newUnitsFixture(t, 0)
+	pause := &memPauseStore{}
+	_, err := pause.SetHold(t.Context(), true, wakeHoldReason)
+	require.NoError(t, err)
+	f.process.pauseStore = pause
+	weather := f.create(t, "weather")
+	f.writeDAG(t, weather, "forecast")
+
+	started := time.Now().Truncate(time.Minute)
+	f.registry.show(f.defaults, weather)
+	f.requireRunning(t, weather.ID)
+	assert.Empty(t, f.queuedRuns(), "a run while the scheduler held its ticks")
+
+	f.process.runHeldTicks(context.Background(), started.Add(-5*time.Minute))
+	ticks := int(time.Now().Truncate(time.Minute).Sub(started)/time.Minute) + 1
+	runs := f.queuedRuns()
+	assert.NotEmpty(t, runs, "the held tick of the minute the unit started in")
+	assert.LessOrEqual(t, len(runs), ticks, "runs of slots before the unit started: %v", runs)
+}
+
 // holdFor returns a hook that holds a step of the unit of p until released
 // fires, or a second passes: long enough for an early release to show.
 func holdFor(p project.Project, released <-chan struct{}) func(project.Project) {
