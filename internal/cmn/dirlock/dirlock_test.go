@@ -1580,20 +1580,31 @@ func TestHeartbeatAfterLapse(t *testing.T) {
 			t.Parallel()
 			// lapsed returns a holder that has not renewed its lock for twice
 			// the stale threshold, and a contender that watched it meanwhile.
+			// Both read a clock the test moves, so slow file operations on a
+			// busy runner cannot make the lock lapse early. The clock runs an
+			// hour behind the file system's, so a directory time that a file
+			// operation sets never looks stale; only the times the locks
+			// stamp with the test's clock can lapse.
 			lapsed := func(t *testing.T) (holder, contender *dirLock) {
 				dir := t.TempDir()
+				var clock atomic.Int64
+				clock.Store(time.Now().Add(-time.Hour).UnixNano())
 				newLock := func() *dirLock {
-					return New(dir, &LockOptions{
+					lock := New(dir, &LockOptions{
 						StaleThreshold:   observerStale,
 						RetryInterval:    10 * time.Millisecond,
 						ObserveHeartbeat: observe,
 					}).(*dirLock)
+					lock.now = func() time.Time { return time.Unix(0, clock.Load()) }
+					return lock
 				}
 				holder = newLock()
 				require.NoError(t, holder.TryLock())
+				// The renewal stamps the lock directory with the test's clock.
+				require.NoError(t, holder.Heartbeat(context.Background()))
 				contender = newLock()
 				require.ErrorIs(t, contender.TryLock(), ErrLockConflict)
-				time.Sleep(2 * observerStale)
+				clock.Add(int64(2 * observerStale))
 				return holder, contender
 			}
 
@@ -1610,10 +1621,15 @@ func TestHeartbeatAfterLapse(t *testing.T) {
 			t.Run("claim pending", func(t *testing.T) {
 				t.Parallel()
 				holder, contender := lapsed(t)
+				var judged bool
 				var renewErr error
-				contender.beforeStaleClaim = func() { renewErr = holder.Heartbeat(context.Background()) }
+				contender.beforeStaleClaim = func() {
+					judged = true
+					renewErr = holder.Heartbeat(context.Background())
+				}
 
 				require.ErrorIs(t, contender.TryLock(), ErrLockConflict)
+				require.True(t, judged, "the contender never judged the lock stale")
 				require.NoError(t, renewErr)
 				require.True(t, holder.IsHeldByMe())
 				requireRelease(t, holder)
@@ -1632,7 +1648,11 @@ func TestHeartbeatAfterLapse(t *testing.T) {
 					defer close(claimed)
 					claimErr = contender.TryLock()
 				}()
-				<-judged
+				select {
+				case <-judged:
+				case <-claimed:
+					t.Fatalf("the contender never judged the lock stale: %v", claimErr)
+				}
 				// The claim lands after the holder's late renewal and before
 				// its reclaim.
 				letClaim := sync.OnceFunc(func() { close(proceed) })

@@ -119,6 +119,10 @@ type dirLock struct {
 	observedBeat string    // last heartbeat value seen as a contender
 	observedAt   time.Time // when observedBeat was first seen
 
+	// now is the clock that times renewals and judges staleness; tests
+	// replace it to control time.
+	now func() time.Time
+
 	// beforeStaleClaim, when set by tests, runs after a stale lock has been
 	// observed and before it is claimed.
 	beforeStaleClaim func()
@@ -181,6 +185,7 @@ func New(directory string, opts *LockOptions) DirLock {
 		targetDir: directory,
 		lockPath:  filepath.Join(directory, LockDirectoryName),
 		opts:      opts,
+		now:       time.Now,
 	}
 }
 
@@ -196,11 +201,11 @@ func (l *dirLock) Heartbeat(_ context.Context) error {
 	if !l.isHeld {
 		return ErrNotLocked
 	}
-	start := time.Now()
+	start := l.now()
 	if err := l.renew(); err != nil {
 		return err
 	}
-	if time.Since(l.renewedAt) > l.opts.StaleThreshold {
+	if l.now().Sub(l.renewedAt) > l.opts.StaleThreshold {
 		if err := l.reclaim(); err != nil {
 			return err
 		}
@@ -255,7 +260,7 @@ func (l *dirLock) renew() error {
 	}
 
 	// Touch the lock directory to update its modification time
-	now := time.Now()
+	now := l.now()
 	if err := os.Chtimes(l.lockPath, now, now); err != nil {
 		if os.IsNotExist(err) {
 			l.isHeld = false
@@ -308,7 +313,7 @@ func (l *dirLock) holderIsStale(info os.FileInfo) bool {
 		return l.isStaleInfo(info)
 	}
 	beat, err := l.readHolderBeat(info)
-	now := time.Now()
+	now := l.now()
 	if err != nil || beat != l.observedBeat || l.observedAt.IsZero() {
 		l.observedBeat = beat
 		l.observedAt = now
@@ -356,7 +361,7 @@ func (l *dirLock) TryLock() error {
 	if l.isHeld {
 		return nil // Already held by us
 	}
-	start := time.Now()
+	start := l.now()
 
 	// Check if lock exists
 	info, err := os.Stat(l.lockPath)
@@ -878,7 +883,7 @@ func releasedLockPath(lockPath string) string {
 
 // isStaleInfo checks if a lock is stale based on file info
 func (l *dirLock) isStaleInfo(info os.FileInfo) bool {
-	age := time.Since(info.ModTime())
+	age := l.now().Sub(info.ModTime())
 	return age > l.opts.StaleThreshold
 }
 
