@@ -589,8 +589,10 @@ func TestRecursiveEntryReaderRefreshesTestNamedDirectory(t *testing.T) {
 
 // fsnotify on Windows serves Add and Remove on the goroutine that delivers its
 // events and errors, which can be busy handing over an error and a later event
-// when the reader changes a watch. A created directory makes the reader add a watch, and a
-// removed one makes it remove the watch.
+// when the reader changes a watch. A created directory makes the reader add a
+// watch, and a removed one makes it remove the watch. The later event reports
+// a directory created after the refresh listed the DAG directory, so the reader
+// watches it only if it handles that event.
 func TestRecursiveEntryReaderChangesWatchWhileWatcherBusy(t *testing.T) {
 	for _, tc := range []struct {
 		name string
@@ -621,29 +623,55 @@ func TestRecursiveEntryReaderChangesWatchWhileWatcherBusy(t *testing.T) {
 			require.NoError(t, os.MkdirAll(filepath.Join(dir, "old"), 0750))
 			watcher := &busyWatcher{
 				silentWatcher: silentWatcher{events: make(chan fsnotify.Event), errors: make(chan error)},
-				queued:        make(chan fsnotify.Event, 1),
+				queued:        make(chan func() fsnotify.Event, 1),
+				added:         make(chan string, 16),
 			}
 			_, events := startSilentEntryReader(t, dir, true,
 				withWatcherFactory(func() filenotify.FileWatcher { return watcher }))
 
-			watcher.queued <- fsnotify.Event{Name: filepath.Join(dir, "later.yaml"), Op: fsnotify.Write}
+			late := filepath.Join(dir, "late")
+			watcher.queued <- func() fsnotify.Event {
+				assert.NoError(t, os.MkdirAll(late, 0750))
+				return fsnotify.Event{Name: late, Op: fsnotify.Create}
+			}
 			watcher.busy.Store(true)
 			watcher.events <- tc.change(t, dir)
 			expectEvent(t, events, persis.DAGChangeAdded, "daily")
+			timeout := time.After(5 * time.Second)
+			for {
+				select {
+				case path := <-watcher.added:
+					if path == late {
+						return
+					}
+				case <-timeout:
+					t.Fatal("the directory created during the watch change is not watched")
+				}
+			}
 		})
 	}
 }
 
 // busyWatcher models fsnotify on Windows once its event goroutine is busy:
 // Add and Remove return only after that goroutine has handed over an error and
-// the event queued behind it, if any.
+// the event of the change queued behind it, if any. It reports each added path
+// on added while there is room.
 type busyWatcher struct {
 	silentWatcher
-	queued chan fsnotify.Event
+	queued chan func() fsnotify.Event
+	added  chan string
 	busy   atomic.Bool
 }
 
-func (w *busyWatcher) Add(string) error    { w.handOver(); return nil }
+func (w *busyWatcher) Add(path string) error {
+	w.handOver()
+	select {
+	case w.added <- path:
+	default:
+	}
+	return nil
+}
+
 func (w *busyWatcher) Remove(string) error { w.handOver(); return nil }
 
 func (w *busyWatcher) handOver() {
@@ -652,8 +680,8 @@ func (w *busyWatcher) handOver() {
 	}
 	w.errors <- fsnotify.ErrEventOverflow
 	select {
-	case event := <-w.queued:
-		w.events <- event
+	case change := <-w.queued:
+		w.events <- change()
 	default:
 	}
 }
