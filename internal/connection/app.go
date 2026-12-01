@@ -30,8 +30,9 @@ type App struct {
 	// DisablePKCE turns PKCE off for a ProviderOAuth2 server that rejects
 	// it. PKCE is on for every other app.
 	DisablePKCE bool
-	// TokenAuth is how a ProviderOAuth2 client with a secret sends it to
-	// the token and revoke endpoints. Empty means TokenAuthBasic.
+	// TokenAuth is how a ProviderOAuth2 or ProviderMCP client with a secret
+	// sends it to the token and revoke endpoints. Empty means
+	// TokenAuthBasic.
 	TokenAuth    TokenAuth
 	Status       AppStatus
 	StatusReason string
@@ -145,14 +146,18 @@ func (a *App) Validate() error {
 	}
 	switch {
 	case a.TokenAuth == "":
-	case a.Provider != ProviderOAuth2:
-		return invalidf("the token endpoint auth method is set only for %s", ProviderOAuth2)
+	case a.Provider != ProviderOAuth2 && a.Provider != ProviderMCP:
+		return invalidf("the token endpoint auth method is set only for %s and %s", ProviderOAuth2, ProviderMCP)
 	case a.TokenAuth != TokenAuthBasic && a.TokenAuth != TokenAuthPost:
 		return invalidf("unknown token endpoint auth method %q", a.TokenAuth)
 	}
-	if a.Provider == ProviderOAuth2 {
+	if a.Provider == ProviderOAuth2 || a.Provider == ProviderMCP {
 		if a.Endpoints == nil || a.Endpoints.Token == "" {
-			return invalidf("an %s app needs its token URL", ProviderOAuth2)
+			return invalidf("an %s app needs its token URL", a.Provider)
+		}
+		// An mcp connection signs in only with the authorization code grant.
+		if a.Provider == ProviderMCP && a.Endpoints.Authorize == "" {
+			return invalidf("an %s app needs its authorize URL", a.Provider)
 		}
 		if err := a.Endpoints.validate(); err != nil {
 			return err
@@ -167,7 +172,7 @@ func (a *App) Validate() error {
 }
 
 // UsesBasicAuth reports whether a's client sends its secret to an oauth2
-// server's token and revoke endpoints with HTTP Basic. A client without a
+// or mcp server's token and revoke endpoints with HTTP Basic. A client without a
 // secret, or one set to TokenAuthPost, sends its credentials in the form.
 func (a *App) UsesBasicAuth() bool {
 	return a.ClientSecret != "" && a.TokenAuth != TokenAuthPost

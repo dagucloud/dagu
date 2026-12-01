@@ -99,6 +99,35 @@ func paramKey(name string) string {
 	}, name)
 }
 
+// CanonicalResource returns the canonical URL of the MCP server at raw, as
+// RFC 8707 and the MCP authorization spec name a resource: HTTPS, with its
+// scheme and host in lower case, without the default port, a fragment, or
+// a path of only "/". It fails with ErrInvalid for a URL that is not
+// HTTPS or that holds a credential, since the URL is kept in clear.
+func CanonicalResource(raw string) (string, error) {
+	raw = strings.TrimSpace(raw)
+	if err := validateEndpointURL(raw); err != nil {
+		return "", invalidf("MCP server URL: %v", err)
+	}
+	u, _ := url.Parse(raw)
+	if !strings.EqualFold(u.Scheme, "https") {
+		return "", invalidf("MCP server URL: it must be HTTPS, since a token is sent only over HTTPS")
+	}
+	u.Scheme = "https"
+	host := strings.ToLower(u.Hostname())
+	if strings.Contains(host, ":") {
+		host = "[" + host + "]"
+	}
+	if port := u.Port(); port != "" && port != httpsPort {
+		host += ":" + port
+	}
+	u.Host = host
+	if u.Path == "/" {
+		u.Path, u.RawPath = "", ""
+	}
+	return u.String(), nil
+}
+
 // isLoopback reports whether host is localhost or a loopback IP literal.
 func isLoopback(host string) bool {
 	if strings.EqualFold(host, localhostName) {

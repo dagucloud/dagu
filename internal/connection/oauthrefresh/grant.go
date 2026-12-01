@@ -60,6 +60,9 @@ type Grant struct {
 	RefreshToken string
 	// Scopes are sent with the request when set. Microsoft requires them.
 	Scopes []string
+	// Resource, when set, names the server that the token is for in each
+	// token request (RFC 8707), as an MCP server requires.
+	Resource string
 	// BasicAuth sends the client ID and secret with HTTP Basic (RFC 6749,
 	// section 2.3.1) instead of in the form. A client without a secret
 	// always sends its ID in the form.
@@ -143,6 +146,9 @@ func (g Grant) Revoke(ctx context.Context, revokeURL, token, hint string) error 
 func (g Grant) request(ctx context.Context, form url.Values) (*oauth2.Token, error) {
 	if len(g.Scopes) > 0 {
 		form.Set("scope", strings.Join(g.Scopes, " "))
+	}
+	if g.Resource != "" {
+		form.Set("resource", g.Resource)
 	}
 	status, data, err := g.post(ctx, g.TokenURL, form)
 	if err != nil {
