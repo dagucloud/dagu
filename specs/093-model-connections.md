@@ -177,8 +177,8 @@ A model connection has the Spec 107 metadata fields `name`, `project`,
   fragment. A local-model preset and `custom` also accept `http`, and the
   UI warns that the key crosses the network unencrypted.
 - `auth` is `x-api-key` or `bearer`, forms of
-  [Key injection](105-egress-proxy.md#key-injection). A model connection
-  has no `anthropic-oauth`, since it holds no subscription token.
+  [Key injection](105-egress-proxy.md#key-injection). Both send an API
+  key: a model connection holds no subscription token.
 - `grant` is `api_key` or `none`. `app` names a shared key, and is empty
   otherwise. See [Credentials](#credentials). Spec 107 lists the provider
   `model` and these grants.
