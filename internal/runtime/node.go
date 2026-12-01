@@ -1407,10 +1407,12 @@ func (n *Node) Prepare(ctx context.Context, logDir string, dagRunID string) erro
 // ResetForRerun returns the node to its declared definition so it can execute
 // again. It clears the command-evaluation cache along with the run state, since
 // arguments holding runtime references must be resolved against current values
-// rather than those captured on the first attempt.
+// rather than those captured on the first attempt. A failed repeat check of the
+// previous run is dropped too.
 func (n *Node) ResetForRerun(step ir.Step) {
 	n.ClearState(step)
 	n.cmdEvaluated.Store(false)
+	n.setRepeatCheck(nil)
 }
 
 // resetForAttempt restores the declared step so that the next execution
