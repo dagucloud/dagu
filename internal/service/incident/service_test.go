@@ -429,7 +429,7 @@ func TestMonitorKeepsIncidentRecoveryWithinWorkspace(t *testing.T) {
 	defer stopMonitor()
 	// Events emitted before the monitor captures its starting cursor are
 	// skipped, so the event waits for that.
-	<-eventStore.started
+	receive(t, eventStore.started, "the monitor to start")
 
 	require.NoError(t, eventService.Emit(context.Background(), eventstore.NewDAGRunEvent(
 		eventstore.Source{Service: eventstore.SourceServiceServer, Instance: "test"},
@@ -440,7 +440,7 @@ func TestMonitorKeepsIncidentRecoveryWithinWorkspace(t *testing.T) {
 
 	var engineeringState incidentmodel.IncidentState
 	for engineeringState.DedupKey != engineeringDedupKey || engineeringState.Status != incidentmodel.IncidentStatusResolved {
-		engineeringState = <-saved
+		engineeringState = receive(t, saved, "the resolved engineering incident")
 	}
 	store.watchSaves(nil)
 	assert.Equal(t, "engineering-policy", engineeringState.PolicyID)
@@ -693,6 +693,28 @@ type monitorEventStore struct {
 	// it does once it starts.
 	started   chan struct{}
 	startOnce sync.Once
+}
+
+// receive returns the next value of ch. It fails the test, naming what it
+// waited for, when the test binary's deadline comes first, so deferred
+// cleanup still runs.
+func receive[T any](t *testing.T, ch <-chan T, what string) T {
+	t.Helper()
+	ctx := t.Context()
+	if deadline, ok := t.Deadline(); ok {
+		var cancel context.CancelFunc
+		// The margin leaves time for cleanup and the failure report.
+		ctx, cancel = context.WithDeadline(ctx, deadline.Add(-10*time.Second))
+		defer cancel()
+	}
+	select {
+	case v := <-ch:
+		return v
+	case <-ctx.Done():
+		t.Fatalf("timed out waiting for %s", what)
+		var zero T
+		return zero
+	}
 }
 
 func newMonitorEventStore() *monitorEventStore {
