@@ -111,23 +111,32 @@ func (f *partialProgressTransport) flushedBatches() [][]string {
 	return slices.Clone(f.batches)
 }
 
-// notifyTwoFailedRuns queues failures for run-1 and run-2, which land in one
-// urgent batch.
+// notifyTwoFailedRuns queues failures for run-1 and run-2 and releases them
+// as one urgent batch.
 func notifyTwoFailedRuns(t *testing.T, monitor *NotificationMonitor) (*ir.DAGRunStatus, *ir.DAGRunStatus) {
 	t.Helper()
 	first := &ir.DAGRunStatus{Name: "briefing", Status: ir.Failed, DAGRunID: "run-1", AttemptID: "attempt-1"}
 	second := &ir.DAGRunStatus{Name: "briefing", Status: ir.Failed, DAGRunID: "run-2", AttemptID: "attempt-2"}
 	require.True(t, monitor.NotifyCompletion(first))
 	require.True(t, monitor.NotifyCompletion(second))
+	releaseUrgentBatches(monitor)
 	return first, second
+}
+
+// releaseUrgentBatches makes the monitor's buffered urgent events ready for
+// delivery, ending their batch window.
+func releaseUrgentBatches(monitor *NotificationMonitor) {
+	monitor.currentBatcher().flushBucketsLocked(NotificationClassUrgent)
 }
 
 // startPartialProgressMonitor runs a monitor over transport and waits until it
 // has loaded its state, which would otherwise replace events queued earlier.
+// Its urgent window never ends on its own, so a batch holds every event queued
+// before releaseUrgentBatches however slowly the test runs.
 func startPartialProgressMonitor(t *testing.T, transport *partialProgressTransport) (*NotificationMonitor, func()) {
 	t.Helper()
 	cfg := DefaultNotificationMonitorConfig()
-	cfg.UrgentWindow = 50 * time.Millisecond
+	cfg.UrgentWindow = time.Hour
 	cfg.PollInterval = 20 * time.Millisecond
 	cfg.SeenEvictInterval = time.Hour
 	monitor := NewNotificationMonitor(nil, nil, nil, transport, slog.New(slog.NewTextHandler(io.Discard, nil)), cfg)
@@ -846,9 +855,13 @@ func TestNotificationMonitor_RequeuePendingDropsFailedRunWithAutoRetryRemaining(
 	monitor.stateMu.Lock()
 	assert.Empty(t, monitor.state.Destinations["dest-1"].Pending)
 	monitor.stateMu.Unlock()
-	require.Never(t, func() bool {
-		return len(monitor.currentBatcher().TakeReady()) > 0
-	}, 50*time.Millisecond, 5*time.Millisecond)
+	// requeuePending enqueues synchronously, so a requeued event would already
+	// be buffered or ready.
+	batcher := monitor.currentBatcher()
+	batcher.mu.Lock()
+	assert.Empty(t, batcher.buckets)
+	assert.Empty(t, batcher.ready)
+	batcher.mu.Unlock()
 
 	status.AutoRetryCount = status.AutoRetryLimit
 	require.True(t, monitor.NotifyCompletion(status))
@@ -1079,7 +1092,9 @@ func TestNotificationMonitor_RetrySkipsAcknowledgedEvents(t *testing.T) {
 	defer stopMonitor()
 	first, second := notifyTwoFailedRuns(t, monitor)
 
+	// Polling requeues run-2 after the failed flush; each release sends it.
 	require.Eventually(t, func() bool {
+		releaseUrgentBatches(monitor)
 		return monitor.IsDelivered("dest-1", first) && monitor.IsDelivered("dest-1", second)
 	}, 2*time.Second, 10*time.Millisecond)
 
