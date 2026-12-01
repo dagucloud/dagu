@@ -18,6 +18,7 @@ import { useClient, useQuery } from '@/hooks/api';
 import { useCopyFeedback } from '@/hooks/useCopyFeedback';
 import { useI18n } from '@/i18n/I18nProvider';
 import dayjs from '@/lib/dayjs';
+import { fetchWithTimeout } from '@/lib/requestTimeout';
 import type { JSONSchema } from '@/lib/schema-utils';
 import type { IChangeEvent } from '@rjsf/core';
 import Form from '@rjsf/shadcn';
@@ -42,16 +43,24 @@ type ToolConfirmation = components['schemas']['ConnectionToolConfirmation'];
 type ApiError = components['schemas']['Error'];
 type FormData = Record<string, unknown>;
 
+/**
+ * A server form on show. answering is set while its answer is under way;
+ * error tells why the last answer was refused.
+ */
+type ConfirmState = {
+  kind: 'confirm';
+  call: string;
+  confirmation: ToolConfirmation;
+  expiresAt?: string;
+  answering?: boolean;
+  error?: string;
+};
+
 /** Where a tool's call stands, as its panel shows it. */
 type CallState =
   | { kind: 'idle' }
   | { kind: 'busy' }
-  | {
-      kind: 'confirm';
-      call: string;
-      confirmation: ToolConfirmation;
-      expiresAt?: string;
-    }
+  | ConfirmState
   | { kind: 'done'; output: Record<string, unknown> }
   // again holds the arguments to call with once more, when the call is gone.
   | { kind: 'failed'; message: string; again?: FormData };
@@ -60,6 +69,10 @@ type CallState =
 // is not a reserved word (internal/spec/validator.go).
 const STEP_ID_PREFIX = 'call_';
 const MAX_STEP_ID_LENGTH = 40;
+
+// The server waits up to 50 seconds for a tool's output or next form, longer
+// than the client's default write timeout.
+const TOOL_CALL_TIMEOUT_MS = 60_000;
 
 /**
  * Lists the tools of each MCP service of a connection from its tool
@@ -223,26 +236,64 @@ function ToolPanel({
   const pending = useRef<string | null>(null);
   // The arguments of the latest call, to call with again once it is gone.
   const sentArgs = useRef<FormData>({});
+  // Set once the panel closes; a form that arrives later is cancelled.
+  const closed = useRef(false);
+  // Ends the panel's requests when it closes, and with them their calls.
+  const requests = useRef<AbortController | null>(null);
   useEffect(
-    () => () => {
-      const call = pending.current;
-      if (!call) return;
-      void client
-        .POST('/connections/{name}/calls/{call}/confirmation', {
-          params: { path: { name: connection, call }, query },
-          body: { action: ConnectionToolCallAnswerAction.cancel },
-        })
-        .catch(() => undefined);
+    () => {
+      closed.current = false;
+      const controller = new AbortController();
+      requests.current = controller;
+      return () => {
+        closed.current = true;
+        controller.abort();
+        if (pending.current) cancel(pending.current);
+      };
     },
-    // Only the panel's close cancels; its props do not change while open.
+    // Only the panel's close ends its calls; its props do not change while
+    // it is open.
     []
   );
+
+  function cancel(id: string) {
+    pending.current = null;
+    void client
+      .POST('/connections/{name}/calls/{call}/confirmation', {
+        params: { path: { name: connection, call: id }, query },
+        body: { action: ConnectionToolCallAnswerAction.cancel },
+      })
+      .catch(() => undefined);
+  }
+
+  /** Keeps a form's call ID until it is answered, or cancels it after close. */
+  function hold(id: string) {
+    if (closed.current) {
+      cancel(id);
+    } else {
+      pending.current = id;
+    }
+  }
+
+  /** What a call or an answer request adds to the client's defaults. */
+  function requestOptions() {
+    return {
+      signal: requests.current?.signal,
+      fetch: (request: Request) =>
+        fetchWithTimeout(request, undefined, TOOL_CALL_TIMEOUT_MS),
+    };
+  }
+
+  function errorText(err: unknown): string {
+    return err instanceof Error && err.message
+      ? err.message
+      : ts('The call failed.');
+  }
 
   function settle(
     data: ToolCallResponse | undefined,
     error: ApiError | undefined
   ) {
-    pending.current = null;
     if (error || !data) {
       setState(
         error?.code === ErrorCode.call_not_found
@@ -265,7 +316,7 @@ function ToolPanel({
       data.call &&
       data.confirmation
     ) {
-      pending.current = data.call;
+      hold(data.call);
       setState({
         kind: 'confirm',
         call: data.call,
@@ -277,17 +328,6 @@ function ToolPanel({
     setState({ kind: 'done', output: data.output ?? {} });
   }
 
-  function failed(err: unknown) {
-    pending.current = null;
-    setState({
-      kind: 'failed',
-      message:
-        err instanceof Error && err.message
-          ? err.message
-          : ts('The call failed.'),
-    });
-  }
-
   async function call(sent: FormData) {
     sentArgs.current = sent;
     setState({ kind: 'busy' });
@@ -297,33 +337,44 @@ function ToolPanel({
         {
           params: { path: { name: connection, tool: tool.name }, query },
           body: { ...(server ? { server } : {}), arguments: sent },
+          ...requestOptions(),
         }
       );
       settle(data, error);
     } catch (err) {
-      failed(err);
+      setState({ kind: 'failed', message: errorText(err) });
     }
   }
 
   async function answer(
-    callId: string,
+    form: ConfirmState,
     action: ConnectionToolCallAnswerAction,
     content?: FormData
   ) {
-    // The answer retires the ID, whatever its outcome.
+    // The server retires the form's ID once it takes the answer.
     pending.current = null;
-    setState({ kind: 'busy' });
+    setState({ ...form, answering: true, error: undefined });
+    // A refused answer leaves the form waiting, so it can be answered again.
+    const refused = (message: string) => {
+      hold(form.call);
+      setState({ ...form, answering: false, error: message });
+    };
     try {
       const { data, error } = await client.POST(
         '/connections/{name}/calls/{call}/confirmation',
         {
-          params: { path: { name: connection, call: callId }, query },
+          params: { path: { name: connection, call: form.call }, query },
           body: { action, ...(content ? { content } : {}) },
+          ...requestOptions(),
         }
       );
+      if (error && error.code !== ErrorCode.call_not_found) {
+        refused(error.message || ts('The call failed.'));
+        return;
+      }
       settle(data, error);
     } catch (err) {
-      failed(err);
+      refused(errorText(err));
     }
   }
 
@@ -335,7 +386,8 @@ function ToolPanel({
     }
   }
 
-  const busy = state.kind === 'busy';
+  const busy =
+    state.kind === 'busy' || (state.kind === 'confirm' && !!state.answering);
   const waiting = busy || state.kind === 'confirm';
   return (
     <div className="mt-2 space-y-3 rounded-md bg-muted/40 p-2">
@@ -392,11 +444,8 @@ function ToolPanel({
       {state.kind === 'confirm' && (
         <ConfirmationForm
           key={state.call}
-          confirmation={state.confirmation}
-          expiresAt={state.expiresAt}
-          onAnswer={(action, content) =>
-            void answer(state.call, action, content)
-          }
+          form={state}
+          onAnswer={(action, content) => void answer(state, action, content)}
         />
       )}
       {state.kind === 'failed' && (
@@ -440,12 +489,10 @@ function ToolPanel({
 
 /** The MCP server's confirmation request, answered once. */
 function ConfirmationForm({
-  confirmation,
-  expiresAt,
+  form: { confirmation, expiresAt, answering = false, error },
   onAnswer,
 }: {
-  confirmation: ToolConfirmation;
-  expiresAt?: string;
+  form: ConfirmState;
   onAnswer: (
     action: ConnectionToolCallAnswerAction,
     content?: FormData
@@ -477,6 +524,7 @@ function ConfirmationForm({
         uiSchema={uiSchema}
         templates={schemaFormTemplates}
         widgets={schemaFormWidgets}
+        disabled={answering}
         noHtml5Validate
         showErrorList={false}
         onChange={(event: IChangeEvent<FormData>) =>
@@ -489,6 +537,14 @@ function ConfirmationForm({
           )
         }
       >
+        {error && (
+          <p
+            role="alert"
+            className="mb-1 whitespace-normal break-words text-destructive"
+          >
+            {error}
+          </p>
+        )}
         <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
           {expiresAt && (
             <span className="mr-auto text-xs text-muted-foreground">
@@ -501,6 +557,7 @@ function ConfirmationForm({
             type="button"
             size="sm"
             variant="ghost"
+            disabled={answering}
             onClick={() => onAnswer(ConnectionToolCallAnswerAction.cancel)}
           >
             {ts('Cancel')}
@@ -508,11 +565,17 @@ function ConfirmationForm({
           <Button
             type="button"
             size="sm"
+            disabled={answering}
             onClick={() => onAnswer(ConnectionToolCallAnswerAction.decline)}
           >
             {ts('Decline')}
           </Button>
-          <Button type="submit" size="sm" variant="primary">
+          <Button
+            type="submit"
+            size="sm"
+            variant="primary"
+            disabled={answering}
+          >
             {ts('Accept')}
           </Button>
         </div>
@@ -576,7 +639,9 @@ function stepYaml(
   args: FormData
 ): string {
   const values = Object.entries(args).filter(([, v]) => v !== undefined);
-  const id = `${STEP_ID_PREFIX}${tool.replace(/[^A-Za-z0-9_]/g, '_')}`.slice(
+  // The service keeps apart the steps of same-named tools of two services.
+  const name = server ? `${server}_${tool}` : tool;
+  const id = `${STEP_ID_PREFIX}${name.replace(/[^A-Za-z0-9_]/g, '_')}`.slice(
     0,
     MAX_STEP_ID_LENGTH
   );

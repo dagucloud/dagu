@@ -703,12 +703,13 @@ describe('Tools panel', () => {
     };
   }
 
-  function respondToAnswers(response: unknown) {
+  /** Answers each answer with the next response, and the last one after. */
+  function respondToAnswers(...responses: unknown[]) {
     mocks.routes['POST /connections/{name}/calls/{call}/confirmation'] = (
       init
     ) => {
       answers.push(init);
-      return response;
+      return responses.length > 1 ? responses.shift() : responses[0];
     };
   }
 
@@ -781,13 +782,13 @@ describe('Tools panel', () => {
 
     expect(await screen.findByRole('region', { name: 'Result' })).toBeVisible();
     expect(answers).toEqual([
-      {
+      expect.objectContaining({
         params: {
           path: { name: 'work', call: 'c1' },
           query: { workspace: 'ops', remoteNode: 'local' },
         },
         body: { action: 'accept', content: { remember: true } },
-      },
+      }),
     ]);
   });
 
@@ -804,6 +805,55 @@ describe('Tools panel', () => {
         { action: 'cancel' },
       ])
     );
+  });
+
+  // The panel closes while the call is under way; the form that the call
+  // then returns is cancelled, so it holds no call slot.
+  it('cancels a form that arrives after the panel closes', async () => {
+    const user = userEvent.setup();
+    let respond: (value: unknown) => void = () => undefined;
+    respondToCalls(new Promise((resolve) => (respond = resolve)));
+    respondToAnswers(DONE);
+    await openTool(user, 'search_threads');
+    await user.type(screen.getByRole('textbox', { name: /query/ }), 'x');
+    await user.click(screen.getByRole('button', { name: 'Try it' }));
+    await screen.findByText('Calling search_threads…');
+
+    await user.click(screen.getByRole('button', { name: 'search_threads' }));
+    await act(async () => respond(CONFIRM));
+
+    await waitFor(() =>
+      expect(answers.map((answer) => answer.body)).toEqual([
+        { action: 'cancel' },
+      ])
+    );
+  });
+
+  // A refused answer, such as one over the size bound, leaves the server's
+  // form waiting, so the form stays to be answered again.
+  it('keeps the form when an answer is refused', async () => {
+    const user = userEvent.setup();
+    respondToCalls(CONFIRM);
+    respondToAnswers(
+      new ApiFailure(413, {
+        code: ErrorCode.payload_too_large,
+        message: 'content is over 64 KiB',
+      }),
+      DONE
+    );
+    const form = await openConfirmation(user);
+
+    await user.click(within(form).getByRole('button', { name: 'Accept' }));
+    expect(await within(form).findByRole('alert')).toHaveTextContent(
+      'content is over 64 KiB'
+    );
+
+    await user.click(within(form).getByRole('button', { name: 'Decline' }));
+    expect(await screen.findByRole('region', { name: 'Result' })).toBeVisible();
+    expect(answers.map((answer) => answer.body)).toEqual([
+      { action: 'accept', content: {} },
+      { action: 'decline' },
+    ]);
   });
 
   // Another replica, or the end of the call, answers call_not_found; the
@@ -856,7 +906,7 @@ describe('Tools panel', () => {
 
     expect(await navigator.clipboard.readText()).toBe(
       [
-        '- id: call_search_threads',
+        '- id: call_gmail_search_threads',
         '  action: mcp.call',
         '  with:',
         '    connection: work',
