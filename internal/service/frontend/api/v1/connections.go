@@ -195,7 +195,9 @@ func (a *API) GetConnection(ctx context.Context, request api.GetConnectionReques
 	return api.GetConnection200JSONResponse(resp), nil
 }
 
-// UpdateConnection changes a connection's metadata, never its tokens.
+// UpdateConnection changes a connection's metadata. It leaves the tokens
+// as they are, except that new scopes of a client_credentials connection
+// replace its token with one fetched for them.
 func (a *API) UpdateConnection(ctx context.Context, request api.UpdateConnectionRequestObject) (api.UpdateConnectionResponseObject, error) {
 	conn, err := a.getConnection(ctx, request.Name, request.Params.Workspace, auth.Role.CanManageAudit)
 	if err != nil {
@@ -247,8 +249,10 @@ func (a *API) UpdateConnection(ctx context.Context, request api.UpdateConnection
 	a.logAudit(ctx, audit.CategoryConnection, "connection_update", connectionAuditDetails(updated))
 	if rescoped {
 		// The stored token was granted for the old scopes. A failed fetch
-		// leaves none, so the next token request fetches again.
-		a.auditTokenFetch(ctx, updated, a.connectEngine.Rescope(ctx, updated))
+		// leaves none, so the next token request fetches again. The new
+		// scopes are already stored, so the rescope outlives a client that
+		// goes away while it waits for the lock.
+		a.auditTokenFetch(ctx, updated, a.connectEngine.Rescope(context.WithoutCancel(ctx), updated))
 	}
 	resp, err := a.connectionResponse(ctx, updated)
 	if err != nil {
