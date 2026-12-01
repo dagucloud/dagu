@@ -486,6 +486,10 @@ func writeHelperConfigFile(t *testing.T, cfg *config.Config, configPath string) 
 		"debug":         cfg.Core.Debug,
 		"log_format":    cfg.Core.LogFormat,
 		"default_shell": cfg.Core.DefaultShell,
+		// A run process adds no example DAGs to the test's DAG directory, as
+		// the test's own stores do not; on Windows one written as the test
+		// ends would keep its directory from being removed.
+		"skip_examples": true,
 	}
 	if cfg.Core.TZ != "" {
 		configData["tz"] = cfg.Core.TZ
