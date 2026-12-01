@@ -200,22 +200,24 @@ jobs:
           grep -Fq 'value: "general-01"' /tmp/dagu-worker-id-render.yaml
           grep -Fq 'type: Recreate' /tmp/dagu-worker-id-render.yaml
 
-          # An image before 2.28.0 serves no /ready, so its workers keep the
-          # /health readiness probe.
-          helm template dagu ./charts/dagu \
-            --namespace dagu \
-            --kube-version 1.35.0 \
-            --set deploymentMode=distributed \
-            --set persistence.accessMode=ReadWriteMany \
-            --set persistence.storageClass=nfs-client \
-            --set-string image.tag=2.27.0 \
-            --show-only templates/worker-deployment.yaml \
-            >/tmp/dagu-worker-old-image-render.yaml
+          # An image before 2.28.0, or a prerelease of it, may serve no
+          # /ready, so its workers keep the /health readiness probe.
+          for tag in 2.27.0 2.28.0-rc.1; do
+            helm template dagu ./charts/dagu \
+              --namespace dagu \
+              --kube-version 1.35.0 \
+              --set deploymentMode=distributed \
+              --set persistence.accessMode=ReadWriteMany \
+              --set persistence.storageClass=nfs-client \
+              --set-string image.tag="${tag}" \
+              --show-only templates/worker-deployment.yaml \
+              >/tmp/dagu-worker-old-image-render.yaml
 
-          if ! grep -A3 'readinessProbe:' /tmp/dagu-worker-old-image-render.yaml | grep -Fq 'path: /health'; then
-            echo "::error::A worker image before 2.28.0 must keep the /health readiness probe"
-            exit 1
-          fi
+            if ! grep -A3 'readinessProbe:' /tmp/dagu-worker-old-image-render.yaml | grep -Fq 'path: /health'; then
+              echo "::error::A worker image tagged ${tag} must keep the /health readiness probe"
+              exit 1
+            fi
+          done
 
           # One ID names one worker, so a pool with more replicas is refused.
           if output="$(helm template dagu ./charts/dagu \
