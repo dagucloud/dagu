@@ -61,6 +61,9 @@ This spec does not define:
   ([Spec 032: Agent DAGs](032-agent-dag.md))
 - prompt engineering, model behavior, or the semantics of any particular
   agent CLI's own flags
+- the failed check output that a harness step repeating `until` its condition
+  is met gets, which [Spec 075: Repeat Policy](075-repeat-policy.md#failed-check-output)
+  defines
 
 ## Goal
 
