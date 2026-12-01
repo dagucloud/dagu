@@ -132,9 +132,11 @@ spec:
               port: health
             initialDelaySeconds: 10
             periodSeconds: 10
+          # /ready answers 503 until the worker reaches a coordinator, so a
+          # rollout waits for pods that joined.
           readinessProbe:
             httpGet:
-              path: /health
+              path: /ready
               port: health
             initialDelaySeconds: 5
             periodSeconds: 5
