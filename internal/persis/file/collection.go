@@ -484,7 +484,7 @@ func (c *Collection) readFile(path, id string) (*persis.Record, error) {
 	}
 
 	// On Windows, a stat fails with "Access is denied" while another
-	// writer is deleting the file; fileutil.Stat waits until it is gone.
+	// writer is deleting the file; fileutil.Stat retries that error.
 	info, err := fileutil.Stat(path)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
