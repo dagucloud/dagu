@@ -382,11 +382,13 @@ func TestAddWorkerKeepsPastedInvitesOut(t *testing.T) {
 	t.Parallel()
 
 	for field, value := range map[string]any{
-		executeFieldAddress:   testWorkerInvite + ":50055",
-		executeFieldLabels:    []string{"note=" + testWorkerInvite},
-		executeFieldExpiresIn: testWorkerInvite,
-		executeFieldName:      testWorkerInvite,
-		testWorkerInvite:      "x",
+		executeFieldAddress:    testWorkerInvite + ":50055",
+		executeFieldLabels:     []string{"note=" + testWorkerInvite},
+		executeFieldExpiresIn:  testWorkerInvite,
+		executeFieldName:       testWorkerInvite,
+		executeFieldTargetType: testWorkerInvite,
+		executeFieldDAGRunID:   testWorkerInvite,
+		testWorkerInvite:       "x",
 	} {
 		stub := &workerAccessStub{readiness: []coordinator.JoinReadiness{{Report: readyReport()}}}
 		svc, store := newAddWorkerService(stub)

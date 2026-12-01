@@ -781,8 +781,9 @@ func classifyExecuteToolError(input executeInput, err error) *executeToolError {
 		DAGRunID:   input.DAGRunID,
 	}
 	if input.Action == executeActionAddWorker {
-		// add_worker takes no DAG, so a name it refuses is not repeated.
-		out.DAGName = ""
+		// add_worker takes no target, DAG, or run, so a value it refuses in
+		// one of those fields is not repeated.
+		out.TargetType, out.DAGName, out.DAGRunID = "", "", ""
 	}
 
 	if executeErr, ok := errors.AsType[*executeToolError](err); ok {
