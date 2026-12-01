@@ -50,6 +50,14 @@ func TestDistributedProjectRuns(t *testing.T) {
 	in.run(true, nil, "status", "--project", "weather", "caller").ExpectExitCode(0)
 	in.run(true, nil, "status", "gpu").ExpectNonZeroExitCode()
 
+	// A top-level run of the project's DAG goes to the worker in the project
+	// too, and its status is the project's.
+	require.NoError(t, os.Remove(filepath.Join(markers, "weather")))
+	in.run(true, nil, "start", "--project", "weather", "gpu").ExpectExitCode(0)
+	ranOn(t, filepath.Join(markers, "weather"), "@project-"+weatherID)
+	in.run(true, nil, "status", "--project", "weather", "gpu").ExpectExitCode(0)
+	in.run(true, nil, "status", "gpu").ExpectNonZeroExitCode()
+
 	in.run(true, nil, "start", "--project", "weather", library).ExpectExitCode(0)
 	ranOn(t, filepath.Join(markers, "library"), filepath.Join("@project-"+weatherID, "@library"))
 
