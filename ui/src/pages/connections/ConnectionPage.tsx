@@ -3,6 +3,7 @@
 
 import {
   ConnectionAccess,
+  ConnectionGrant,
   ConnectionProviderName,
   ConnectionStatus,
   type components,
@@ -30,6 +31,7 @@ import {
 } from 'react-router-dom';
 import { ConnectDialog, ProbeResults, ScopeList } from './ConnectDialog';
 import { ConnectionTools } from './ConnectionTools';
+import { OAuth2Settings } from './OAuth2Settings';
 import {
   type Connection,
   type ConnectionPageState,
@@ -133,6 +135,7 @@ function ConnectionView({
   }, [location, navigate]);
   const [removing, setRemoving] = useState(false);
   const [testing, setTesting] = useState(false);
+  const [fetching, setFetching] = useState(false);
   const [probes, setProbes] = useState<ConnectionProbe[] | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   // Advances on each confirmed reconnect, which may sign in another account,
@@ -144,6 +147,29 @@ function ConnectionView({
   };
   const connected = connection.status === ConnectionStatus.connected;
   const broken = connection.status === ConnectionStatus.broken;
+  // A client credentials connection reconnects by fetching the client's
+  // token again; it has no account to sign in.
+  const clientCredentials =
+    connection.grant === ConnectionGrant.client_credentials;
+
+  async function fetchToken() {
+    setFetching(true);
+    setActionError(null);
+    const failed = ts('Could not fetch a token.');
+    try {
+      const { error } = await client.POST('/connections/{name}/token', {
+        params,
+      });
+      if (error) throw new Error(error.message || failed);
+      onChanged();
+    } catch (err) {
+      setActionError(
+        err instanceof Error && err.message ? err.message : failed
+      );
+    } finally {
+      setFetching(false);
+    }
+  }
 
   async function test() {
     setTesting(true);
@@ -194,9 +220,16 @@ function ConnectionView({
             <Button
               size="sm"
               variant="primary"
-              onClick={() => setConnecting(true)}
+              disabled={fetching}
+              onClick={() =>
+                clientCredentials ? void fetchToken() : setConnecting(true)
+              }
             >
-              <PlugZap className="h-4 w-4" />
+              {fetching ? (
+                <Loader2 className="h-4 w-4 animate-spin" />
+              ) : (
+                <PlugZap className="h-4 w-4" />
+              )}
               {connection.status === ConnectionStatus.pending
                 ? ts('Connect')
                 : ts('Reconnect')}
@@ -278,40 +311,44 @@ function ConnectionView({
         </dl>
       </section>
 
-      <section className="card-obsidian p-3 text-sm">
-        <h2 className="mb-2 text-sm font-semibold">{ts('Services')}</h2>
-        <ul className="space-y-1.5">
-          {connection.services.map((service) => (
-            <li key={service.name}>
-              <span className="font-medium">{service.name}</span>
-              <span className="text-muted-foreground">
-                {' · '}
-                {service.access === ConnectionAccess.write
-                  ? ts('Read and write')
-                  : ts('Read')}
-              </span>
-              {service.missingScopes.length > 0 && (
-                <div className="mt-1 space-y-1 rounded-md bg-warning/10 p-2">
-                  <p>
-                    {ts(
-                      'Not granted. Reconnect to ask for the missing scopes:'
-                    )}
-                  </p>
-                  <ScopeList scopes={service.missingScopes} />
-                </div>
-              )}
-            </li>
-          ))}
-        </ul>
-        {connection.grantedScopes.length > 0 && (
-          <div className="mt-3 space-y-1">
-            <h3 className="text-xs font-medium text-muted-foreground">
-              {ts('Granted scopes')}
-            </h3>
-            <ScopeList scopes={connection.grantedScopes} />
-          </div>
-        )}
-      </section>
+      {connection.provider === ConnectionProviderName.oauth2 ? (
+        <OAuth2Settings connection={connection} onChanged={onChanged} />
+      ) : (
+        <section className="card-obsidian p-3 text-sm">
+          <h2 className="mb-2 text-sm font-semibold">{ts('Services')}</h2>
+          <ul className="space-y-1.5">
+            {connection.services.map((service) => (
+              <li key={service.name}>
+                <span className="font-medium">{service.name}</span>
+                <span className="text-muted-foreground">
+                  {' · '}
+                  {service.access === ConnectionAccess.write
+                    ? ts('Read and write')
+                    : ts('Read')}
+                </span>
+                {service.missingScopes.length > 0 && (
+                  <div className="mt-1 space-y-1 rounded-md bg-warning/10 p-2">
+                    <p>
+                      {ts(
+                        'Not granted. Reconnect to ask for the missing scopes:'
+                      )}
+                    </p>
+                    <ScopeList scopes={service.missingScopes} />
+                  </div>
+                )}
+              </li>
+            ))}
+          </ul>
+          {connection.grantedScopes.length > 0 && (
+            <div className="mt-3 space-y-1">
+              <h3 className="text-xs font-medium text-muted-foreground">
+                {ts('Granted scopes')}
+              </h3>
+              <ScopeList scopes={connection.grantedScopes} />
+            </div>
+          )}
+        </section>
+      )}
 
       {canTest && connected && (
         <section className="card-obsidian p-3">
@@ -324,7 +361,7 @@ function ConnectionView({
         </section>
       )}
 
-      {canManage && !broken && (
+      {canManage && !broken && !clientCredentials && (
         <ConnectDialog
           connection={connection}
           open={connecting}
