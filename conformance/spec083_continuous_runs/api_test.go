@@ -88,50 +88,73 @@ func stepURL(name, runID, step, endpoint string, query url.Values) string {
 	return u
 }
 
-func TestNonContinuousStepIsNotFound(t *testing.T) {
+// The three routes of a step's history answer for the runs of one server: a
+// step that is not continuous gets 404, a query out of its range gets 400,
+// and a continuous step that never executed has an empty history.
+func TestStepHistoryQueries(t *testing.T) {
 	t.Parallel()
 	server := test.SetupServer(t)
-	runID := finishedRun(t, server, "plain", plainDAG)
+	plainRunID := finishedRun(t, server, "plain", plainDAG)
+	beatRunID := finishedRun(t, server, "beat", beatDAG)
 
-	for _, step := range []string{"once", "limited"} {
-		for _, endpoint := range []string{"samples", "events", "availability"} {
-			resp := server.Client().Get(stepURL("plain", runID, step, endpoint, nil)).
-				ExpectStatus(http.StatusNotFound).Send(t)
-			var e api.Error
-			resp.Unmarshal(t, &e)
-			assert.Equal(t, api.ErrorCodeNotFound, e.Code)
-			assert.Equal(t, "step "+step+" is not a continuous step", e.Message, "%s %s", step, endpoint)
+	t.Run("NonContinuousStepIsNotFound", func(t *testing.T) {
+		for _, step := range []string{"once", "limited"} {
+			for _, endpoint := range []string{"samples", "events", "availability"} {
+				resp := server.Client().Get(stepURL("plain", plainRunID, step, endpoint, nil)).
+					ExpectStatus(http.StatusNotFound).Send(t)
+				var e api.Error
+				resp.Unmarshal(t, &e)
+				assert.Equal(t, api.ErrorCodeNotFound, e.Code)
+				assert.Equal(t, "step "+step+" is not a continuous step", e.Message, "%s %s", step, endpoint)
+			}
 		}
-	}
-}
+	})
 
-func TestParamsAreValidated(t *testing.T) {
-	t.Parallel()
-	server := test.SetupServer(t)
-	runID := finishedRun(t, server, "beat", beatDAG)
+	t.Run("ParamsAreValidated", func(t *testing.T) {
+		bad := []struct {
+			endpoint string
+			query    url.Values
+		}{
+			{"samples", url.Values{"points": {"9"}}},
+			{"samples", url.Values{"points": {"2001"}}},
+			{"samples", url.Values{"points": {"many"}}},
+			{"samples", url.Values{"from": {"yesterday"}}},
+			{"samples", url.Values{"from": {"2026-02-01T00:00:00Z"}, "to": {"2026-01-01T00:00:00Z"}}},
+			{"events", url.Values{"limit": {"0"}}},
+			{"events", url.Values{"limit": {"501"}}},
+			{"events", url.Values{"from": {"2026-02-01T00:00:00Z"}, "to": {"2026-01-01T00:00:00Z"}}},
+			{"events", url.Values{"before": {"bad"}}},
+			{"events", url.Values{"before": {"e0"}}},
+			{"events", url.Values{"before": {"e1"}}},
+		}
+		for _, tt := range bad {
+			t.Run(tt.endpoint+"?"+tt.query.Encode(), func(t *testing.T) {
+				server.Client().Get(stepURL("beat", beatRunID, "beat", tt.endpoint, tt.query)).
+					ExpectStatus(http.StatusBadRequest).Send(t)
+			})
+		}
+	})
 
-	bad := []struct {
-		endpoint string
-		query    url.Values
-	}{
-		{"samples", url.Values{"points": {"9"}}},
-		{"samples", url.Values{"points": {"2001"}}},
-		{"samples", url.Values{"points": {"many"}}},
-		{"samples", url.Values{"from": {"yesterday"}}},
-		{"samples", url.Values{"from": {"2026-02-01T00:00:00Z"}, "to": {"2026-01-01T00:00:00Z"}}},
-		{"events", url.Values{"limit": {"0"}}},
-		{"events", url.Values{"limit": {"501"}}},
-		{"events", url.Values{"from": {"2026-02-01T00:00:00Z"}, "to": {"2026-01-01T00:00:00Z"}}},
-		{"events", url.Values{"before": {"bad"}}},
-		{"events", url.Values{"before": {"e0"}}},
-		{"events", url.Values{"before": {"e1"}}},
-	}
-	for _, tt := range bad {
-		t.Run(tt.endpoint+"?"+tt.query.Encode(), func(t *testing.T) {
-			server.Client().Get(stepURL("beat", runID, "beat", tt.endpoint, tt.query)).
-				ExpectStatus(http.StatusBadRequest).Send(t)
-		})
-	}
+	t.Run("EmptyStore", func(t *testing.T) {
+		skipUntilStore(t)
+		var s api.StepSamples
+		server.Client().Get(stepURL("beat", beatRunID, "beat", "samples", nil)).ExpectStatus(http.StatusOK).Send(t).Unmarshal(t, &s)
+		assert.Empty(t, s.Buckets)
+
+		var e api.StepEvents
+		server.Client().Get(stepURL("beat", beatRunID, "beat", "events", nil)).ExpectStatus(http.StatusOK).Send(t).Unmarshal(t, &e)
+		assert.Empty(t, e.Events)
+
+		var a api.StepAvailability
+		server.Client().Get(stepURL("beat", beatRunID, "beat", "availability", nil)).ExpectStatus(http.StatusOK).Send(t).Unmarshal(t, &a)
+		require.Len(t, a.Windows, 4)
+		assert.Equal(t, api.AvailabilityWindowWindowN24h, a.Windows[0].Window)
+		assert.Equal(t, api.AvailabilityWindowWindowN365d, a.Windows[3].Window)
+		for _, w := range a.Windows {
+			assert.Zero(t, w.Count)
+			assert.Nil(t, w.Availability)
+		}
+	})
 }
 
 // skipUntilStore skips a test that reads the store while the store is not
@@ -141,31 +164,6 @@ func skipUntilStore(t *testing.T) {
 	_, err := samples.OpenRecorder(t.Context(), t.TempDir(), samples.Options{})
 	if errors.Is(err, samples.ErrNotImplemented) {
 		t.Skip("the samples store is not merged yet")
-	}
-}
-
-func TestEmptyStore(t *testing.T) {
-	t.Parallel()
-	skipUntilStore(t)
-	server := test.SetupServer(t)
-	runID := finishedRun(t, server, "beat", beatDAG)
-
-	var s api.StepSamples
-	server.Client().Get(stepURL("beat", runID, "beat", "samples", nil)).ExpectStatus(http.StatusOK).Send(t).Unmarshal(t, &s)
-	assert.Empty(t, s.Buckets)
-
-	var e api.StepEvents
-	server.Client().Get(stepURL("beat", runID, "beat", "events", nil)).ExpectStatus(http.StatusOK).Send(t).Unmarshal(t, &e)
-	assert.Empty(t, e.Events)
-
-	var a api.StepAvailability
-	server.Client().Get(stepURL("beat", runID, "beat", "availability", nil)).ExpectStatus(http.StatusOK).Send(t).Unmarshal(t, &a)
-	require.Len(t, a.Windows, 4)
-	assert.Equal(t, api.AvailabilityWindowWindowN24h, a.Windows[0].Window)
-	assert.Equal(t, api.AvailabilityWindowWindowN365d, a.Windows[3].Window)
-	for _, w := range a.Windows {
-		assert.Zero(t, w.Count)
-		assert.Nil(t, w.Availability)
 	}
 }
 
