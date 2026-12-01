@@ -592,7 +592,7 @@ func (oc *OutputCoordinator) setupFile(ctx context.Context, stepName, filePath s
 		open = fileutil.OpenOrCreateFileForRandomWrite
 	} else if untrustedRun(ctx) {
 		open = func(path string) (*os.File, error) {
-			return OpenStepFile(ctx, path, os.O_CREATE|os.O_WRONLY|os.O_APPEND|os.O_SYNC, 0o600)
+			return OpenStepFile(ctx, path, os.O_CREATE|os.O_WRONLY|os.O_APPEND|fileutil.SyncWritesFlag(), 0o600)
 		}
 	}
 	file, err := open(absFilePath)

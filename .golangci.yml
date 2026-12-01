@@ -50,6 +50,8 @@ linters:
       forbid:
         - pattern: ^os\.File\.Sync$
           msg: use fileutil.Sync, which syncs regular files only and is skipped in test binaries
+        - pattern: ^os\.O_SYNC$
+          msg: use fileutil.SyncWritesFlag, which test binaries leave out
     revive:
       severity: error
       confidence: 0.8

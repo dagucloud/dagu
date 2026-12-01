@@ -64,7 +64,17 @@ func IsFile(path string) bool {
 // OpenOrCreateFile opens or creates the named file for appending with synchronous I/O and sets permissions to 0600.
 // It returns the opened *os.File or a non-nil error if the operation fails.
 func OpenOrCreateFile(filepath string) (*os.File, error) {
-	return openOrCreateFile(filepath, os.O_SYNC)
+	return openOrCreateFile(filepath, SyncWritesFlag())
+}
+
+// SyncWritesFlag returns the open flag that makes each write reach stable
+// storage before it returns: os.O_SYNC, or none in test binaries, as Sync
+// does nothing there.
+func SyncWritesFlag() int {
+	if skipSync {
+		return 0
+	}
+	return os.O_SYNC
 }
 
 // OpenOrCreateFileWithoutSync opens or creates the named file for appending using OS buffering and sets permissions to 0600.

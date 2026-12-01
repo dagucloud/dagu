@@ -12,11 +12,14 @@ import (
 )
 
 // Sync syncs a regular file and skips a pipe, which has nothing to persist
-// and fails to sync. Test binaries skip syncs, so the test turns them on;
-// it runs alone, before the parallel tests that read the switch.
+// and fails to sync, and files opened for synchronous writes get O_SYNC.
+// Test binaries skip syncs, so the test turns them on; it runs alone, before
+// the parallel tests that read the switch.
 func TestSyncRegularFilesOnly(t *testing.T) {
 	skipSync = false
 	t.Cleanup(func() { skipSync = true })
+
+	require.Equal(t, os.O_SYNC, SyncWritesFlag())
 
 	f, err := os.Create(filepath.Join(t.TempDir(), "data"))
 	require.NoError(t, err)
