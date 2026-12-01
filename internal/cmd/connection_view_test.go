@@ -170,6 +170,20 @@ func TestConnectionProviders(t *testing.T) {
 	assert.Contains(t, printed, "Admin trust:  https://admin.google.com/ac/owl")
 }
 
+// providers names the public_url config key when the server has no
+// public URL.
+func TestConnectionProvidersNoPublicURL(t *testing.T) {
+	t.Parallel()
+	_, client := newFakeConnectionAPI(t, map[string]any{"GET /connection-providers": api.ConnectionProviderListResponse{
+		Redirects: []api.ConnectionRedirect{{Mode: api.ConnectionRedirectModeLoopback, ClientType: api.OAuthClientTypeDesktop}},
+	}})
+	c, out := testConnectionCLI(client, strings.NewReader(""), nil)
+
+	require.NoError(t, c.providers(context.Background()))
+
+	assert.Contains(t, out.String(), "Public URL: none; set public_url for the server callback")
+}
+
 // apps list prints each app, apps remove names one by ID or a unique
 // name, and an unknown name points at apps list on the same server.
 func TestConnectionApps(t *testing.T) {
