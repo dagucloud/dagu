@@ -12,7 +12,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -473,26 +472,24 @@ func pathUnderRoot(root, rel, id, kind string) (string, error) {
 
 // readFile reads the record id from path.
 func (c *Collection) readFile(path, id string) (*persis.Record, error) {
-	// Stat the open handle, not the path: on Windows, a path stat after
-	// the read fails with "Access is denied" once a concurrent delete starts.
-	f, err := fileutil.Open(path)
+	raw, err := fileutil.ReadFile(path)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			return nil, persis.ErrNotFound
 		}
 		return nil, err
 	}
-	defer func() { _ = f.Close() }()
-	raw, err := io.ReadAll(f)
-	if err != nil {
-		return nil, err
-	}
 	if !json.Valid(raw) {
 		return nil, fmt.Errorf("file backend: %w at %q: invalid JSON", persis.ErrCorrupt, path)
 	}
 
-	info, err := f.Stat()
+	// On Windows, a stat fails with "Access is denied" while another
+	// writer is deleting the file; fileutil.Stat waits until it is gone.
+	info, err := fileutil.Stat(path)
 	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil, persis.ErrNotFound
+		}
 		return nil, err
 	}
 	mtime := info.ModTime().UTC()
