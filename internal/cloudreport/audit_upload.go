@@ -55,6 +55,8 @@ func (r *auditRefusal) Error() string { return r.msg }
 type auditSender struct {
 	client *http.Client
 	masker *audit.Masker
+	// requestBytes bounds the entries of one request.
+	requestBytes int
 }
 
 // auditRequest is the body of POST /api/v1/servers/audit.
@@ -85,7 +87,11 @@ type auditAnswer struct {
 }
 
 func newAuditSender(secrets audit.SecretSource) *auditSender {
-	return &auditSender{client: &http.Client{Timeout: requestTimeout}, masker: audit.NewMasker(secrets)}
+	return &auditSender{
+		client:       &http.Client{Timeout: requestTimeout},
+		masker:       audit.NewMasker(secrets),
+		requestBytes: auditRequestBytes,
+	}
 }
 
 // send posts batch and returns nil once Console has stored all of it. A
@@ -104,7 +110,7 @@ func (u *auditSender) send(ctx context.Context, creds license.CloudCredentials, 
 	gap := batch.Gap
 	for len(uploads) > 0 || gap != nil {
 		n, size := 0, 0
-		for n < len(uploads) && (n == 0 || size+len(uploads[n].data) <= auditRequestBytes) {
+		for n < len(uploads) && (n == 0 || size+len(uploads[n].data) <= u.requestBytes) {
 			size += len(uploads[n].data) + 1
 			n++
 		}

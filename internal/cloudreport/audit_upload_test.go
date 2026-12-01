@@ -257,29 +257,34 @@ func TestAuditSenderCutsDetailsToFitTheEntry(t *testing.T) {
 	assert.Equal(t, []string{"details"}, sent.Truncated)
 }
 
-// A batch over Console's request limit goes as several requests, each
-// within it, the gap with the first.
+// A batch over the request limit goes as several requests, each within it
+// and the room auditRequestBytes leaves under Console's 4 MiB, the gap with
+// the first.
 func TestAuditSenderSplitsLargeBatches(t *testing.T) {
 	t.Parallel()
 
 	console := newAuditFakeConsole(t)
-	details := `{"command":"` + strings.Repeat("x", 10<<10) + `"}`
+	sender := newAuditSender(fixedSecrets{})
+	// A limit of kilobytes splits a batch as the real one splits megabytes.
+	sender.requestBytes = 32 << 10
+	details := `{"command":"` + strings.Repeat("x", 2<<10) + `"}`
 	var entries []*audit.Entry
 	// More entries than one request carries.
-	for i := range auditRequestBytes/len(details) + 1 {
+	for i := range sender.requestBytes/len(details) + 1 {
 		entry := maskedEntry(strconv.Itoa(i))
 		entry.Details = details
 		entries = append(entries, entry)
 	}
 	gap := newAuditGap(audit.LossRejected, testClockStart, testClockStart)
+	creds, _ := console.credentials()
 
-	require.NoError(t, console.sendNow(fixedSecrets{}, auditBatch{Entries: entries, Gap: &gap}))
+	require.NoError(t, sender.send(t.Context(), creds, auditBatch{Entries: entries, Gap: &gap}))
 
 	got := console.requests()
 	require.Greater(t, len(got), 1)
 	var ids []string
 	for i, request := range got {
-		assert.LessOrEqual(t, request.size, 4<<20)
+		assert.LessOrEqual(t, request.size, sender.requestBytes+(4<<20-auditRequestBytes))
 		assert.Equal(t, i == 0, request.body.Gap != nil)
 		ids = append(ids, request.ids()...)
 	}

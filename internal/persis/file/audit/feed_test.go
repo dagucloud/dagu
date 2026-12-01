@@ -244,6 +244,35 @@ func TestFeed_KeepSelectsEntries(t *testing.T) {
 	assert.Equal(t, []string{"c"}, entryIDs(readFeed(t, dir, chunk.Position, feedNow, false)))
 }
 
+// Entries Keep passes over count toward a read's byte budget, so a read
+// behind a long run of them stops with More rather than reading to its end.
+func TestFeed_SkippedEntriesSpendTheByteBudget(t *testing.T) {
+	dir := t.TempDir()
+	var skipped string
+	for i := range 10 {
+		skipped += feedLine(t, fmt.Sprintf("skip%d", i), feedNow)
+	}
+	appendText(t, dir, feedNow, skipped+feedLine(t, "kept", feedNow))
+	feed := NewFeed(dir)
+	feed.maxReadBytes = int64(len(skipped)) / 2
+	query := audit.FeedQuery{Now: feedNow, Full: true, Keep: func(entry *audit.Entry) bool { return entry.ID == "kept" }, Limit: 1}
+
+	first, err := feed.Read(context.Background(), query)
+	require.NoError(t, err)
+	assert.Empty(t, first.Entries)
+	require.True(t, first.More)
+
+	query.Position = first.Position
+	var kept []string
+	for range 2 {
+		chunk, err := feed.Read(context.Background(), query)
+		require.NoError(t, err)
+		kept = append(kept, entryIDs(chunk)...)
+		query.Position = chunk.Position
+	}
+	assert.Equal(t, []string{"kept"}, kept)
+}
+
 // A first read checks every file, and the read after it goes on with every
 // file while the first stopped at its limit, whatever the caller asks.
 func TestFeed_ContinuesAFullReadThatStopped(t *testing.T) {

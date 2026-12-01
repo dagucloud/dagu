@@ -4,8 +4,8 @@
 package cloudreport
 
 import (
+	"encoding/json"
 	"net/http"
-	"strings"
 	"testing"
 	"time"
 
@@ -17,12 +17,20 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// writeCommands appends n terminal command entries.
+// writeCommands appends n terminal command entries, masked as the store
+// writes them, in one write: a store append per entry opens the file each
+// time, which makes a backlog of thousands slow to write.
 func writeCommands(t *testing.T, d *auditDir, n int) {
 	t.Helper()
+	var lines []byte
 	for range n {
-		d.write(t, testClockStart, audit.NewEntry(audit.CategoryTerminal, "command", "u1", "ops"))
+		entry := audit.NewEntry(audit.CategoryTerminal, "command", "u1", "ops")
+		entry.Timestamp, entry.Masked = testClockStart, true
+		line, err := json.Marshal(entry)
+		require.NoError(t, err)
+		lines = append(append(lines, line...), '\n')
 	}
+	appendRaw(t, d, string(lines))
 }
 
 // sentIDs returns the distinct entry IDs the requests carried, and the gaps.
@@ -46,6 +54,16 @@ func drainFor(s *AuditShipper, send, end time.Duration) time.Time {
 	now := time.Now()
 	s.Drain(now.Add(send), now.Add(end))
 	return now.Add(end)
+}
+
+// requireEndedAt checks that a drain whose stopped gap waits on an unreachable
+// Console ended at end: not before, as the gap waits until then, and not long
+// after.
+func requireEndedAt(t *testing.T, end time.Time) {
+	t.Helper()
+	now := time.Now()
+	require.False(t, now.Before(end), "the drain ended %v early", end.Sub(now))
+	require.WithinDuration(t, end, now, time.Second)
 }
 
 // A stopping server with a backlog and a reachable Console sends all of it
@@ -126,9 +144,9 @@ func TestAuditDrainEndsInTime(t *testing.T) {
 	writeCommands(t, d, 1)
 	console.unreachable.Store(true)
 
-	end := drainFor(s, time.Second, 4*time.Second)
+	end := drainFor(s, 250*time.Millisecond, time.Second)
 
-	assert.WithinDuration(t, end, time.Now(), time.Second)
+	requireEndedAt(t, end)
 }
 
 // A batch already in flight when the drain starts ends with the drain's send
@@ -149,9 +167,9 @@ func TestAuditDrainEndsABatchInFlight(t *testing.T) {
 	t.Cleanup(s.Stop)
 	require.Eventually(t, func() bool { return console.hanging.Load() > 0 }, testTimeout, 10*time.Millisecond)
 
-	end := drainFor(s, time.Second, 4*time.Second)
+	end := drainFor(s, 250*time.Millisecond, time.Second)
 
-	assert.WithinDuration(t, end, time.Now(), time.Second)
+	requireEndedAt(t, end)
 }
 
 // What a stopping server could not send goes as one stopped gap, which is not
@@ -256,21 +274,13 @@ func TestAuditShipperBacklogReadsBounded(t *testing.T) {
 	t.Parallel()
 
 	d := newAuditDir(t)
-	unmarked, err := fileaudit.New(d.dir, 0)
-	require.NoError(t, err)
-	details := `{"command":"` + strings.Repeat("x", 100<<10) + `"}`
-	// The skipped entries take more than one read of 4 MiB.
-	for range 4<<20/len(details) + 2 {
-		entry := audit.NewEntry(audit.CategoryTerminal, "command", "u1", "ops")
-		entry.Timestamp, entry.Details = testClockStart, details
-		require.NoError(t, unmarked.Append(t.Context(), entry))
-	}
-	d.write(t, testClockStart, audit.NewEntry(audit.CategoryTerminal, "command", "u1", "ops"))
-	s := newTestShipper(fileaudit.NewFeed(d.dir), d.state, filemonitor.NewLease(d.stateFile, nil), config.AuditAll, nil)
+	feed := &endlessFeed{unsent: 10 << 20}
+	s := newTestShipper(feed, d.state, filemonitor.NewLease(d.stateFile, nil), config.AuditAll, nil)
 
 	unsent, oldest, ok := s.Backlog(t.Context())
 
 	require.True(t, ok)
-	assert.Greater(t, unsent, int64(4<<20), "more than one read waits")
+	assert.Equal(t, feed.unsent, unsent)
 	assert.True(t, oldest.IsZero())
+	assert.Equal(t, int32(auditBacklogReads), feed.reads.Load())
 }

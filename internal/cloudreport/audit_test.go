@@ -5,8 +5,10 @@ package cloudreport
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -132,7 +134,13 @@ func newTestShipper(
 // runShipper is startShipper that also returns the shipper.
 func runShipper(t *testing.T, d *auditDir, level config.AuditLevel, console *auditConsole) (*AuditShipper, *fakeClock) {
 	t.Helper()
-	s := newTestShipper(fileaudit.NewFeed(d.dir), d.state, filemonitor.NewLease(d.stateFile, nil), level, console.send)
+	return runShipperOn(t, fileaudit.NewFeed(d.dir), d, level, console)
+}
+
+// runShipperOn is runShipper reading feed in place of d's audit files.
+func runShipperOn(t *testing.T, feed AuditFeed, d *auditDir, level config.AuditLevel, console *auditConsole) (*AuditShipper, *fakeClock) {
+	t.Helper()
+	s := newTestShipper(feed, d.state, filemonitor.NewLease(d.stateFile, nil), level, console.send)
 	clock := &fakeClock{t: t, waits: make(chan time.Duration, 16), fire: make(chan time.Time), at: testClockStart}
 	s.after, s.now = clock.after, clock.now
 	s.start(t.Context())
@@ -390,40 +398,64 @@ func TestAuditShipperRepeatsAFailedFullCheck(t *testing.T) {
 	assert.Equal(t, late.ID, entries[0].ID)
 }
 
-// Large entries end a batch before 1,000, and the rest go in the next one at
-// once.
+// sizedFeed holds entries stored in size bytes each, as large entries are,
+// and returns one per read. Its entries are all ones the level sends.
+type sizedFeed struct {
+	entries []*audit.Entry
+	size    int64
+}
+
+func (*sizedFeed) Unsent(context.Context, []byte) (int64, error) { return 0, nil }
+
+func (f *sizedFeed) Read(_ context.Context, q audit.FeedQuery) (audit.FeedChunk, error) {
+	var next int
+	if len(q.Position) > 0 {
+		if err := json.Unmarshal(q.Position, &next); err != nil {
+			return audit.FeedChunk{}, err
+		}
+	}
+	var chunk audit.FeedChunk
+	if next < len(f.entries) && q.Limit > 0 {
+		chunk.Entries, chunk.Bytes = f.entries[next:next+1], f.size
+		next++
+	}
+	chunk.Position, _ = json.Marshal(next)
+	chunk.More = next < len(f.entries)
+	return chunk, nil
+}
+
+// Large entries end a batch before auditBatchEntries, and the rest go in the
+// next one at once.
 func TestAuditShipperBoundsBatchBytes(t *testing.T) {
 	t.Parallel()
 
-	d := newAuditDir(t)
-	details := `{"command":"` + strings.Repeat("x", 600<<10) + `"}`
-	// A batch reads until its entries pass auditBatchBytes; one entry more
-	// than that is left for the next.
-	n := auditBatchBytes/len(details) + 2
-	for range n {
-		entry := audit.NewEntry(audit.CategoryTerminal, "command", "u1", "ops")
-		entry.Details = details
-		d.write(t, testClockStart, entry)
+	// A batch reads until its entries pass auditBatchBytes, here at the
+	// third; the fourth is left for the next.
+	feed := &sizedFeed{size: auditBatchBytes/3 + 1}
+	for i := range 4 {
+		feed.entries = append(feed.entries, maskedEntry(strconv.Itoa(i)))
 	}
 	console := newAuditConsole()
 
-	startShipper(t, d, config.AuditAll, console)
+	runShipperOn(t, feed, newAuditDir(t), config.AuditAll, console)
 
 	batches := console.sent()
-	require.Greater(t, len(batches), 1)
-	assert.Len(t, sentEntries(batches), n)
+	require.Len(t, batches, 2)
+	assert.Len(t, batches[0].Entries, 3)
+	assert.Len(t, batches[1].Entries, 1)
 }
 
 // endlessFeed always has more to read and never an entry to send, as a long
-// backlog the level skips. reading closes once the shipper reads on from a
-// read that returned More.
+// backlog of unsent bytes that the level skips. reading closes once the
+// shipper reads on from a read that returned More.
 type endlessFeed struct {
+	unsent  int64
 	reads   atomic.Int32
 	once    sync.Once
 	reading chan struct{}
 }
 
-func (*endlessFeed) Unsent(context.Context, []byte) (int64, error) { return 0, nil }
+func (f *endlessFeed) Unsent(context.Context, []byte) (int64, error) { return f.unsent, nil }
 
 func (f *endlessFeed) Read(context.Context, audit.FeedQuery) (audit.FeedChunk, error) {
 	if f.reads.Add(1) > 2 {
@@ -515,7 +547,7 @@ func TestAuditShipperSendsOneGapPerBatch(t *testing.T) {
 
 func appendRaw(t *testing.T, d *auditDir, text string) {
 	t.Helper()
-	f, err := os.OpenFile(filepath.Join(d.dir, testClockStart.Format("2006-01-02")+".jsonl"), os.O_APPEND|os.O_WRONLY, 0o600)
+	f, err := os.OpenFile(filepath.Join(d.dir, testClockStart.Format("2006-01-02")+".jsonl"), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
 	require.NoError(t, err)
 	_, err = f.WriteString(text)
 	require.NoError(t, err)
