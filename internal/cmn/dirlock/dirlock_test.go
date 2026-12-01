@@ -1502,9 +1502,7 @@ func TestObserverColdStart(t *testing.T) {
 	require.NoError(t, os.Chtimes(holder.lockPath, old, old))
 
 	contender := newObserverLock(dir, clock.now)
-	requireConflictFor(t, contender, clock, observerStale-observerStep)
-
-	clock.advance(observerStep)
+	requireConflictFor(t, contender, clock, observerStale)
 	require.NoError(t, contender.TryLock())
 }
 
@@ -1567,7 +1565,6 @@ func TestObserverLegacyHolder(t *testing.T) {
 	// Once the holder stops, the contender takes the lock only after it has
 	// watched the timestamp stay the same for the whole threshold.
 	requireConflictFor(t, contender, clock, observerStale-observerStep)
-	clock.advance(observerStep)
 	require.NoError(t, contender.TryLock())
 }
 
@@ -1635,15 +1632,15 @@ func TestHeartbeatAfterLapse(t *testing.T) {
 			// stamp with the test's clock can lapse.
 			lapsed := func(t *testing.T) (holder, contender *dirLock) {
 				dir := t.TempDir()
-				var clock atomic.Int64
-				clock.Store(time.Now().Add(-time.Hour).UnixNano())
+				clock := newTestClock()
+				clock.advance(-time.Hour)
 				newLock := func() *dirLock {
 					lock := New(dir, &LockOptions{
 						StaleThreshold:   observerStale,
 						RetryInterval:    10 * time.Millisecond,
 						ObserveHeartbeat: observe,
 					}).(*dirLock)
-					lock.now = func() time.Time { return time.Unix(0, clock.Load()) }
+					lock.now = clock.now
 					return lock
 				}
 				holder = newLock()
@@ -1652,7 +1649,7 @@ func TestHeartbeatAfterLapse(t *testing.T) {
 				require.NoError(t, holder.Heartbeat(context.Background()))
 				contender = newLock()
 				require.ErrorIs(t, contender.TryLock(), ErrLockConflict)
-				clock.Add(int64(2 * observerStale))
+				clock.advance(2 * observerStale)
 				return holder, contender
 			}
 
