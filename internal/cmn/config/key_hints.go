@@ -26,7 +26,6 @@ var legacyToSnakeCaseKey = map[string]string{
 	"logformat":                        "log_format",
 	"envpassthrough":                   "env_passthrough",
 	"envpassthroughprefixes":           "env_passthrough_prefixes",
-	"loginshellpath":                   "login_shell_path",
 	"permissionwritedags":              "permission_write_dags",
 	"permissionrundags":                "permission_run_dags",
 	"dagsdir":                          "dags_dir",
