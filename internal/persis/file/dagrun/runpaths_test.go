@@ -65,12 +65,13 @@ func TestRunPathsSizeCompaction(t *testing.T) {
 	file := filepath.Join(createTempDir(t), "status.dat")
 	att, err := NewAttempt(file, nil, withRunPaths(runpath.New(dirs, dirs, true)))
 	require.NoError(t, err)
+	att.maxSize = testMaxSize
 	require.NoError(t, att.Open(ctx))
 	defer func() { _ = att.Close(ctx) }()
 
 	big := createTestStatus(ir.Running)
 	big.Log = filepath.Join(dirs.Log, "etl", "dag-run_run-1", "dag-run.log")
-	big.Nodes[0].Error = strings.Repeat("y", statusFileMaxSize+1)
+	big.Nodes[0].Error = strings.Repeat("y", testMaxSize+1)
 	require.NoError(t, att.Write(ctx, big))
 	require.NoError(t, att.Write(ctx, big))
 	require.Zero(t, att.appended, "the second write compacts")

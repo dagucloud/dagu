@@ -91,6 +91,8 @@ type Attempt struct {
 	// paths converts the paths of the record between the forms that callers
 	// and the file hold.
 	paths runpath.Mapper
+	// maxSize is the file size above which compactIfLargeLocked compacts.
+	maxSize int64
 }
 
 // AttemptOption configures an Attempt.
@@ -120,7 +122,7 @@ func NewAttempt(file string, cache *fileutil.Cache[*ir.DAGRunStatus], opts ...At
 	if !ok {
 		return nil, fmt.Errorf("invalid file path for run data: %s", file)
 	}
-	att := &Attempt{id: attemptID, file: file, cache: cache}
+	att := &Attempt{id: attemptID, file: file, cache: cache, maxSize: statusFileMaxSize}
 	for _, opt := range opts {
 		if opt != nil {
 			opt(att)
@@ -340,7 +342,7 @@ func (att *Attempt) compactIfLargeLocked(ctx context.Context, last *ir.DAGRunSta
 		return
 	}
 	info, err := os.Stat(att.file)
-	if err != nil || info.Size() <= statusFileMaxSize {
+	if err != nil || info.Size() <= att.maxSize {
 		return
 	}
 	if err := att.compactStatusLocked(ctx, last); err != nil {
