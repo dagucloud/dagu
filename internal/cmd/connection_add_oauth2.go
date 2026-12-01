@@ -232,15 +232,16 @@ func (c *connectionCLI) addOAuth2(ctx context.Context, req oauth2AddRequest) err
 	if err != nil {
 		return err
 	}
-	if registered {
-		c.term.printf("Registered OAuth app %s (%s).\n", app.Name, app.Id)
-	}
-	if req.grant == api.CreateConnectionRequestGrantClientCredentials {
-		return c.reportFetched(conn)
-	}
 	opts := connectOptions{noBrowser: req.noBrowser}
 	if registered {
+		c.term.printf("Registered OAuth app %s (%s).\n", app.Name, app.Id)
 		opts.registered = app
+	}
+	if req.grant == api.CreateConnectionRequestGrantClientCredentials {
+		if err := c.reportFetched(conn); err != nil {
+			return c.withRegistered(opts, conn, err)
+		}
+		return nil
 	}
 	return c.connect(ctx, conn, app, opts)
 }

@@ -1430,8 +1430,9 @@ dagu connection apps remove APP
   the pasted redirect URL and the account question on the process's
   terminal, `/dev/tty` or `CONIN$`, since stdin held the secret. Without a
   terminal, `add` fails before it registers the app.
-- When the sign-in fails after `add` registered an app, the app stays
-  with the pending connection for `reconnect`, and the error names the
+- When the sign-in or token fetch fails after `add` registered an app,
+  the app stays with the pending connection for `reconnect`, and the
+  error names the
   `apps remove` command that removes it once the connection is removed.
 - `add` and `reconnect` pick the redirect mode as the UI does. They open a
   browser when they can, and print the authorization URL. With

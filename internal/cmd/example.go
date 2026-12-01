@@ -572,7 +572,7 @@ func exampleConnectionsEnabled(cmd *cobra.Command) bool {
 // Example creates the 'example' CLI command that displays example DAG definitions.
 func Example() *cobra.Command {
 	cmd := &cobra.Command{
-		Use:   "example [id]",
+		Use:   "example [number|name]",
 		Short: "Show example DAG definitions",
 		Long: `Display example DAG definitions to help you get started.
 
@@ -618,7 +618,7 @@ func runExample(cmd *cobra.Command, args []string) error {
 
 	if len(args) == 0 {
 		if cmd.Flags().Changed(exampleConnectionFlag) {
-			return errors.New("--connection needs the ID of a connection-* example")
+			return errors.New("--connection needs the number or name of a connection-* example")
 		}
 		return listExamples(cmd, connections)
 	}

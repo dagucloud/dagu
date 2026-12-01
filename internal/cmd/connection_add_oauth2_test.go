@@ -122,6 +122,29 @@ func TestConnectionAddOAuth2FetchFailed(t *testing.T) {
 	assert.NotContains(t, err.Error(), "\x1b")
 }
 
+// A failed fetch on an app that the command registered names that app,
+// whose client secret removing the pending connection leaves.
+func TestConnectionAddOAuth2FetchFailedNamesApp(t *testing.T) {
+	t.Parallel()
+	pending := testOAuth2Connection("reports", api.ConnectionGrantClientCredentials, api.ConnectionStatusPending)
+	pending.StatusReason = new("invalid_client")
+	_, client := newFakeConnectionAPI(t, map[string]any{
+		"POST /oauth-apps":  testOAuth2App(),
+		"POST /connections": pending,
+	})
+	c, _ := testConnectionCLI(client, strings.NewReader(testClientSecret+"\n"), nil)
+
+	err := c.addOAuth2(context.Background(), oauth2AddRequest{
+		name: "reports", scopes: []string{"reports.read"}, boundHosts: []string{"reports.example.com"},
+		grant:     api.CreateConnectionRequestGrantClientCredentials,
+		endpoints: api.OAuthAppEndpoints{TokenUrl: new("https://auth.example.com/token")},
+		clientID:  "dagu", secretStdin: true,
+	})
+
+	require.ErrorContains(t, err, "the token fetch failed: invalid_client")
+	assert.ErrorContains(t, err, "OAuth app reports (app-2), which this command registered, stays for connection reports.")
+}
+
 // An empty line from --client-secret-stdin fails before any app is
 // registered, rather than registering a public client.
 func TestConnectionAddOAuth2EmptySecretStdin(t *testing.T) {
