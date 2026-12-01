@@ -132,11 +132,10 @@ spec:
               port: health
             initialDelaySeconds: 10
             periodSeconds: 10
-          # /ready answers 503 until the worker reaches a coordinator, so a
-          # rollout waits for pods that joined.
+          # A rollout waits for pods that reached a coordinator.
           readinessProbe:
             httpGet:
-              path: /ready
+              path: {{ include "dagu.workerReadyPath" $ }}
               port: health
             initialDelaySeconds: 5
             periodSeconds: 5
