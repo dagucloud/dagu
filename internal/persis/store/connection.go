@@ -140,7 +140,10 @@ func (s *ConnectionStore) UpdateApp(ctx context.Context, id string, fn func(*con
 			return nil, err
 		}
 		app.ID, app.CreatedAt, app.UpdatedAt = before.ID, before.CreatedAt, time.Now().UTC()
-		if app.ClientID != before.ClientID || app.ClientSecret != before.ClientSecret {
+		// How the client sends its secret is part of its credentials: a server
+		// refuses a client that sends it the wrong way as it refuses a wrong
+		// secret.
+		if app.ClientID != before.ClientID || app.ClientSecret != before.ClientSecret || app.TokenAuth != before.TokenAuth {
 			app.Status, app.StatusReason = connection.AppStatusOK, ""
 		}
 		if err := app.Validate(); err != nil {

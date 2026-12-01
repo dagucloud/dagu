@@ -756,6 +756,8 @@ func newFixture(t *testing.T, respond func(http.ResponseWriter, tokenRequest)) *
 		ClientSecret: "secret",
 		ClientType:   connection.ClientTypeWeb,
 		Endpoints:    &connection.Endpoints{Token: f.endpoint.url},
+		// The endpoint reads the secret from the form.
+		TokenAuth: connection.TokenAuthPost,
 	})
 	require.NoError(t, err)
 	f.conn, err = f.store.Create(ctx, &connection.Connection{
