@@ -161,6 +161,7 @@ func (c *caller) call(ctx context.Context) (*sdk.CallToolResult, redactor, *call
 	}
 	client := sdk.NewClient(&sdk.Implementation{Name: "dagu", Version: cmnconfig.Version}, nil)
 	var cc *connectionCall
+	sessionCtx := ctx
 	if c.cfg.Connection != "" {
 		var cerr *callError
 		cc, cerr = c.connect(ctx, base)
@@ -174,12 +175,21 @@ func (c *caller) call(ctx context.Context) (*sdk.CallToolResult, redactor, *call
 		transport.OAuthHandler = cc.bearer
 		answer := mcpclient.Answer(cc.decline)
 		if c.answer != nil {
-			answer = withCallContext(ctx, cc.redacted(c.answer, redact))
+			forms := &pendingForms{}
+			answer = forms.answer(ctx, cc.redacted(c.answer, redact))
+			var stop context.CancelFunc
+			sessionCtx, stop = forms.sessionContext(ctx)
+			defer stop()
 		}
 		client = mcpclient.NewClient(answer)
 	}
 
-	res, err := c.callTool(ctx, client, transport)
+	res, err := c.callTool(sessionCtx, client, transport)
+	if c.answer != nil && err == nil && ctx.Err() != nil {
+		// The session outlived the call only to dismiss a pending form, so
+		// the call still ended unanswered.
+		res, err = nil, ctx.Err()
+	}
 	if cc != nil {
 		redact = redact.with(cc.seen()...)
 		if cerr := cc.confirmationError(redact); cerr != nil {
@@ -192,15 +202,79 @@ func (c *caller) call(ctx context.Context) (*sdk.CallToolResult, redactor, *call
 	return res, redact, nil
 }
 
-// withCallContext returns answer, given a context that also ends with ctx.
-// go-sdk never cancels a client handler's context, so an answer that waits
-// for a person would otherwise outlive the call, and keep its session open.
-func withCallContext(ctx context.Context, answer mcpclient.Answer) mcpclient.Answer {
+// pendingForms counts the confirmation requests that wait for a person's
+// answer, so that a call that ends with one pending tells the server that
+// the form was dismissed before its session closes. go-sdk refuses to send
+// a reply once the session is closing, which would leave the server's tool
+// waiting for an answer that never comes:
+//
+//	call ends -- no form pending --> session ends now
+//	     \------- form pending ----> answer cancel, session ends when the
+//	                                 server returns or closeTimeout passes
+type pendingForms struct {
+	mu      sync.Mutex
+	pending int
+	// dismissed records that a form was answered cancel because the call
+	// ended. It is set in the same step that stops counting the form, so a
+	// look at the forms after the call ended sees one or the other.
+	dismissed bool
+}
+
+// answer returns answer, given a context that also ends with ctx, since
+// go-sdk never cancels a client handler's context. Once ctx ends, the
+// server gets cancel, whatever answer returns.
+func (f *pendingForms) answer(ctx context.Context, answer mcpclient.Answer) mcpclient.Answer {
 	return func(hctx context.Context, req *sdk.ElicitRequest) (*sdk.ElicitResult, error) {
+		f.mu.Lock()
+		f.pending++
+		f.mu.Unlock()
 		actx, cancel := context.WithCancel(hctx)
 		defer cancel()
 		defer context.AfterFunc(ctx, cancel)()
-		return answer(actx, req)
+		res, err := answer(actx, req)
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		f.pending--
+		if ctx.Err() != nil {
+			f.dismissed = true
+			return &sdk.ElicitResult{Action: "cancel"}, nil
+		}
+		return res, err
+	}
+}
+
+// waiting reports whether a form waits for its answer, or was dismissed
+// because the call ended, so that its cancel has yet to reach the server.
+func (f *pendingForms) waiting() bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.pending > 0 || f.dismissed
+}
+
+// sessionContext returns the context of the call's session, which ends
+// with ctx, or up to closeTimeout later when a form is pending as ctx
+// ends, so that its cancel reaches the server.
+func (f *pendingForms) sessionContext(ctx context.Context) (context.Context, context.CancelFunc) {
+	session, cancel := context.WithCancel(context.WithoutCancel(ctx))
+	var mu sync.Mutex
+	var grace *time.Timer
+	stop := context.AfterFunc(ctx, func() {
+		if !f.waiting() {
+			cancel()
+			return
+		}
+		mu.Lock()
+		grace = time.AfterFunc(closeTimeout, cancel)
+		mu.Unlock()
+	})
+	return session, func() {
+		stop()
+		mu.Lock()
+		if grace != nil {
+			grace.Stop()
+		}
+		mu.Unlock()
+		cancel()
 	}
 }
 
