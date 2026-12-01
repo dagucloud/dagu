@@ -145,6 +145,8 @@ type isolation struct {
 	// count of the next start, so that the next process of a step never sees
 	// a process that the one before it left.
 	endMu sync.Mutex
+	// prepared reports whether prepare accepted a process. endMu guards it.
+	prepared bool
 	// outputMu guards nodeOutput.
 	outputMu sync.Mutex
 }
@@ -775,12 +777,15 @@ func (iso *isolation) prepare(cmd *exec.Cmd, env []string) (release func(), err 
 	// is one that an ended root process left, and it must be gone before the
 	// next start.
 	iso.settleEnded()
-	if running, starting := iso.otherProcesses(); !running && !starting {
+	// Before the first start, no process of the step has run since Begin
+	// stopped every process of the restricted user while it held the slot.
+	if running, starting := iso.otherProcesses(); iso.prepared && !running && !starting {
 		if err := iso.killLeftovers(); err != nil {
 			release()
 			return nil, stepError(iso.step, "stop the processes that the step left", "", err)
 		}
 	}
+	iso.prepared = true
 	iso.startMu.Lock()
 	iso.starting++
 	iso.startMu.Unlock()

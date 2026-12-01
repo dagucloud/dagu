@@ -1568,13 +1568,18 @@ func TestIsolatedStepStartNeedsTheLeftoversGone(t *testing.T) {
 	workDir := testWorkDir(t)
 	step, err := beginStep(t, ctx, testRequest(t, workDir, workDir))
 	require.NoError(t, err)
+	stepCtx := WithStep(ctx, step)
+	runAs(t, stepCtx, workDir, `true`)
+	// The hook is set once the watcher of the first process, which reads it,
+	// has returned.
+	step.iso.watchers.Wait()
 	listProcesses = func(uint32) ([]int, error) { return nil, unix.EACCES }
 	t.Cleanup(func() { listProcesses = userProcesses })
 
 	cmd := exec.Command("/bin/true")
 	cmd.Dir = workDir
 	cmd.Env = []string{"PATH=/usr/bin:/bin"}
-	_, err = StartManagedProcess(WithStep(ctx, step), cmd)
+	_, err = StartManagedProcess(stepCtx, cmd)
 	require.ErrorIs(t, err, unix.EACCES)
 	assert.ErrorContains(t, err, "stop the processes that the step left")
 	assert.Nil(t, cmd.Process, "the process started")
