@@ -91,7 +91,7 @@ func between(s, begin, end string) string {
 // output of env.
 func pathEntry(env string) (string, bool) {
 	for line := range strings.Lines(env) {
-		if value, found := strings.CutPrefix(strings.TrimSpace(line), "PATH="); found && value != "" {
+		if value, found := strings.CutPrefix(strings.TrimSuffix(line, "\n"), "PATH="); found && value != "" {
 			return value, true
 		}
 	}

@@ -63,6 +63,17 @@ eval "$4"`)
 	require.Equal(t, "/opt/custom-tools", path)
 }
 
+// Whitespace is part of a directory name, so the PATH comes back exactly as
+// the shell set it.
+func TestPATHKeepsWhitespace(t *testing.T) {
+	shell := writeShell(t, `PATH="/opt/my tools :/usr/bin:/bin "
+eval "$4"`)
+
+	path, err := PATH(context.Background(), shell)
+	require.NoError(t, err)
+	require.Equal(t, "/opt/my tools :/usr/bin:/bin ", path)
+}
+
 func TestPATHMarksResolution(t *testing.T) {
 	shell := writeShell(t, `PATH="/resolving-$DAGU_RESOLVING_ENVIRONMENT:/usr/bin:/bin"
 eval "$4"`)
