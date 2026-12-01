@@ -657,8 +657,8 @@ const commandExitWait = 10 * time.Second
 
 // launch starts the dagu command spec without waiting for it. The command
 // follows its run, so the test's cleanup, which runs before the coordinator
-// and workers stop, waits for it to exit and ends it if it outlives the
-// wait. No command then outlives the services it talks to.
+// and workers stop, waits for it to exit. A command that outlives the wait
+// fails the test and is ended, so none outlives the services it talks to.
 func (f *testFixture) launch(spec launcher.CmdSpec) error {
 	f.t.Helper()
 	proc, err := launcher.StartProcess(f.coord.Context, spec)
@@ -666,11 +666,13 @@ func (f *testFixture) launch(spec launcher.CmdSpec) error {
 		return err
 	}
 	f.t.Cleanup(func() {
+		wait := distrTestTimeout(commandExitWait)
 		select {
 		case <-proc.Done:
 			return
-		case <-time.After(distrTestTimeout(commandExitWait)):
+		case <-time.After(wait):
 		}
+		f.t.Errorf("dagu %s (pid %d) still running %s after the test; ending it", strings.Join(spec.Args, " "), proc.PID, wait)
 		if p, err := os.FindProcess(proc.PID); err == nil {
 			_ = p.Kill()
 		}
