@@ -30,7 +30,7 @@ func TestOAuthCallbackRefusesUnknownState(t *testing.T) {
 
 	rec := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodGet, "/oauth/callback?code=secret-code&state=forged-state", nil)
-	oauthCallbackHandler(engine).ServeHTTP(rec, req)
+	oauthCallbackHandler(engine, nil).ServeHTTP(rec, req)
 
 	assert.Equal(t, http.StatusBadRequest, rec.Code)
 	assert.Equal(t, "no-store", rec.Header().Get("Cache-Control"))

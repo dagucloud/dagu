@@ -18,11 +18,16 @@ const LOCAL_NODE = 'local';
 // is read again at this interval while the tab is visible.
 const FALLBACK_INTERVAL_MS = 60_000;
 
-const NO_ATTENTION: ConnectionAttention = { needsReconnect: 0, workspaces: [] };
+const NO_ATTENTION: ConnectionAttention = {
+  needsReconnect: 0,
+  refreshTokenExpiring: 0,
+  workspaces: [],
+};
 
 /**
- * Returns how many connections the user can see need reconnecting, and
- * their workspaces. The live stream sends it again only when it changes.
+ * Returns how many connections the user can see need reconnecting, and how
+ * many have a refresh token that expires within two days, with their
+ * workspaces. The live stream sends it again only when it changes.
  * While another node is selected, the tab's stream is that node's, so the
  * count is polled rather than held on a second stream. While connections
  * are off, it neither streams nor reads.

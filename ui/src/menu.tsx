@@ -44,7 +44,8 @@ import {
   useCommandPalette,
 } from './components/command-palette/CommandPaletteProvider';
 
-// The Connections item shows a badge while a connection needs reconnecting.
+// The Connections item shows a badge while a connection needs reconnecting
+// or its sign-in ends within two days.
 const CONNECTIONS_PATH = '/connections';
 
 type NavItemProps = {
@@ -58,10 +59,11 @@ type NavItemProps = {
   reorderable?: boolean;
   suppressActive?: boolean;
   /**
-   * When set, a dot marks the item. The title tells why, and a screen
-   * reader hears the label after the item's text.
+   * When set, a dot marks the item, in the warning colour for a warning.
+   * The title tells why, and a screen reader hears the label after the
+   * item's text.
    */
-  badge?: { title: string; label: string };
+  badge?: { title: string; label: string; warning?: boolean };
 };
 
 type MainListItemsProps = {
@@ -184,7 +186,10 @@ function NavItem({
             {badge && (
               <span
                 aria-hidden="true"
-                className="absolute -right-1 -top-1 size-2 rounded-full bg-error"
+                className={cn(
+                  'absolute -right-1 -top-1 size-2 rounded-full',
+                  badge.warning ? 'bg-warning' : 'bg-error'
+                )}
               />
             )}
           </div>
@@ -487,19 +492,36 @@ export const mainListItems = React.forwardRef<
     suppressActive: pinnedViewActive[item.to] ?? false,
   }));
   const attention = useConnectionAttention();
-  // The link opens a workspace that holds a connection to reconnect.
+  // The badge names each reason with its count. The link opens the first
+  // workspace, which holds a connection to reconnect when there is one.
+  const attentionReasons = (
+    [
+      {
+        count: attention.needsReconnect,
+        title: 'navigation.connectionsNeedReconnect',
+        label: 'navigation.needReconnectSuffix',
+      },
+      {
+        count: attention.refreshTokenExpiring,
+        title: 'navigation.connectionsSignInEnding',
+        label: 'navigation.signInEndingSuffix',
+      },
+    ] as const
+  ).filter((reason) => reason.count > 0);
   const connectionsItem =
-    attention.needsReconnect > 0
+    attentionReasons.length > 0
       ? {
           to: `${CONNECTIONS_PATH}?${new URLSearchParams({ workspace: attention.workspaces[0] ?? '' })}`,
           activePaths: [CONNECTIONS_PATH],
           badge: {
-            title: t('navigation.connectionsNeedReconnect', {
-              count: attention.needsReconnect,
-            }),
-            label: t('navigation.needReconnectSuffix', {
-              count: attention.needsReconnect,
-            }),
+            title: attentionReasons
+              .map((reason) => t(reason.title, { count: reason.count }))
+              .join('\n'),
+            label: attentionReasons
+              .map((reason) => t(reason.label, { count: reason.count }))
+              .join(''),
+            // An ending sign-in alone is a warning, as on the page.
+            warning: attention.needsReconnect === 0,
           },
         }
       : {};

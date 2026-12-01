@@ -237,11 +237,19 @@ func (a *API) DeleteConnection(ctx context.Context, request api.DeleteConnection
 		return nil, fmt.Errorf("failed to remove connection: %w", err)
 	}
 	a.logAudit(ctx, audit.CategoryConnection, "connection_delete", connectionAuditDetails(conn))
-	a.attention.invalidate()
-	if a.connectionRemoved != nil {
-		a.connectionRemoved()
-	}
+	a.attentionChanged()
 	return api.DeleteConnection204Response{}, nil
+}
+
+// attentionChanged reads the connections again at the next count, and
+// wakes the attention topic, after a change that records no connection
+// event: a removal, or new tokens of a connection that was already
+// connected, which may move its refresh token expiry.
+func (a *API) attentionChanged() {
+	a.attention.invalidate()
+	if a.connectionChanged != nil {
+		a.connectionChanged()
+	}
 }
 
 // AuditRevocation writes the outcome of a refresh token revocation, which

@@ -229,6 +229,46 @@ describe('ConnectionsPage', () => {
     const other = screen.getByRole('link', { name: 'mail' }).closest('tr')!;
     expect(within(other).getByText('Needs reconnect')).toBeVisible();
   });
+
+  // The time left is computed at render from the expiry the list carries,
+  // with the boundary of the badge: a warning from two days before. Only a
+  // connected connection counts down.
+  it('shows the time left on a reported refresh token expiry', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    const now = new Date('2026-11-29T12:00:00Z').getTime();
+    vi.setSystemTime(now);
+    const hour = 60 * 60_000;
+    const at = (hours: number) => new Date(now + hours * hour).toISOString();
+    mocks.routes['GET /connections'] = () => ({
+      connections: [
+        connection({ name: 'soon', refreshTokenExpiresAt: at(47) }),
+        connection({ name: 'later', refreshTokenExpiresAt: at(49) }),
+        connection({ name: 'ended', refreshTokenExpiresAt: at(-24) }),
+        connection({
+          name: 'broken',
+          status: ConnectionStatus.needs_reconnect,
+          refreshTokenExpiresAt: at(1),
+        }),
+        connection({ name: 'lasting' }),
+      ],
+    });
+
+    renderAt('/connections?workspace=ops');
+
+    const row = async (name: string) =>
+      (await screen.findByRole('link', { name })).closest('tr')!;
+    expect(
+      within(await row('soon')).getByText('Sign-in ends in 2 days')
+    ).toHaveClass('text-warning');
+    expect(
+      within(await row('later')).getByText('Sign-in ends in 2 days')
+    ).not.toHaveClass('text-warning');
+    expect(
+      within(await row('ended')).getByText('Sign-in ended a day ago')
+    ).toHaveClass('text-warning');
+    expect(within(await row('broken')).queryByText(/Sign-in/)).toBeNull();
+    expect(within(await row('lasting')).queryByText(/Sign-in/)).toBeNull();
+  });
 });
 
 describe('ConnectionPage', () => {

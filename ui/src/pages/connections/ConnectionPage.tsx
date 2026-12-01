@@ -38,6 +38,7 @@ import {
   LOCAL_NODE,
   PROVIDER_LABELS,
   RemoteNodeNotice,
+  SignInEnds,
   connectionsPath,
   useConnectionAccess,
 } from './shared';
@@ -267,6 +268,10 @@ function ConnectionView({
             <Detail label={ts('Sign-in ends')}>
               {dayjs(connection.refreshTokenExpiresAt).format(
                 'MMM D, YYYY HH:mm'
+              )}{' '}
+              {/* As on the list, only a connected sign-in counts down. */}
+              {connected && (
+                <SignInEnds expiresAt={connection.refreshTokenExpiresAt} bare />
               )}
             </Detail>
           )}

@@ -1,6 +1,7 @@
 // Copyright (C) 2026 Yota Hamada
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+import { ConnectionStatus } from '@/api/v1/schema';
 import { InlineLoadError } from '@/components/PageStates';
 import { Button } from '@/components/ui/button';
 import {
@@ -31,6 +32,7 @@ import {
   LOCAL_NODE,
   PROVIDER_LABELS,
   RemoteNodeNotice,
+  SignInEnds,
   connectionPath,
   useConnectionAccess,
   workspaceForSelection,
@@ -176,6 +178,15 @@ function ConnectionList(): React.ReactElement {
                   </TableCell>
                   <TableCell>
                     <ConnectionStatusBadge status={connection.status} />
+                    {/* As on the badge, only a connected sign-in counts
+                        down; another status already says what to do. */}
+                    {connection.status === ConnectionStatus.connected &&
+                      connection.refreshTokenExpiresAt && (
+                        <SignInEnds
+                          expiresAt={connection.refreshTokenExpiresAt}
+                          className="mt-1 block whitespace-normal"
+                        />
+                      )}
                   </TableCell>
                 </TableRow>
               ))
