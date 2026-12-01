@@ -468,6 +468,11 @@ func (b *Broker) refresh(ctx context.Context, conn *connection.Connection, app *
 	if app.Provider == connection.ProviderMicrosoft {
 		grant.Scopes = oauthrefresh.MicrosoftScopes(state.GrantedScopes)
 	}
+	// The MCP authorization spec asks for the resource in every token
+	// request, so the server keeps issuing tokens for the MCP server alone.
+	if app.Provider == connection.ProviderMCP {
+		grant.Resource = conn.Resource
+	}
 	token, err := grant.Refresh(ctx, nil)
 	return token, nil, err
 }
@@ -513,7 +518,7 @@ func tokenGrant(app *connection.App) (oauthrefresh.Grant, error) {
 		}
 		grant.TokenURL = app.Endpoints.Token
 		// The exchange sends the secret the same way (generic.Provider).
-		grant.BasicAuth = app.Provider == connection.ProviderOAuth2 && app.UsesBasicAuth()
+		grant.BasicAuth = app.UsesBasicAuth()
 	default:
 		return oauthrefresh.Grant{}, fmt.Errorf("OAuth app %q has unknown provider %q", app.Name, app.Provider)
 	}

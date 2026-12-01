@@ -25,6 +25,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/connection/connect"
 	"github.com/dagucloud/dagu/v2/internal/connection/connect/generic"
 	"github.com/dagucloud/dagu/v2/internal/connection/connect/google"
+	"github.com/dagucloud/dagu/v2/internal/connection/connect/mcpauth"
 	"github.com/dagucloud/dagu/v2/internal/connection/statusevent"
 	"github.com/dagucloud/dagu/v2/internal/connection/toolcatalog"
 	"github.com/dagucloud/dagu/v2/internal/dagsettings"
@@ -367,6 +368,7 @@ func newConnectEngine(
 		Providers: map[connection.Provider]connect.Provider{
 			connection.ProviderGoogle: googleProvider,
 			connection.ProviderOAuth2: generic.New(),
+			connection.ProviderMCP:    mcpauth.New(),
 		},
 		Encryptor:       encryptor,
 		Tokens:          tokens,

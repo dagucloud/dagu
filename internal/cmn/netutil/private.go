@@ -14,12 +14,16 @@ var (
 	nat64LocalPrefix     = netip.MustParsePrefix("64:ff9b:1::/48")
 	sixToFourPrefix      = netip.MustParsePrefix("2002::/16")
 	teredoPrefix         = netip.MustParsePrefix("2001::/32")
+	// cgnatPrefix is RFC 6598's shared address space, which carrier-grade
+	// NAT and overlay networks such as Tailscale use, and which is not
+	// reachable from the internet.
+	cgnatPrefix = netip.MustParsePrefix("100.64.0.0/10")
 )
 
-// IsPrivateAddr reports whether addr is a loopback, private, link-local,
-// multicast, or unspecified address, or an IPv6 transition address that
-// carries such an IPv4 address and so can reach it through a translator. An
-// IPv6 zone does not change the result.
+// IsPrivateAddr reports whether addr is a loopback, private, shared
+// (RFC 6598), link-local, multicast, or unspecified address, or an IPv6
+// transition address that carries such an IPv4 address and so can reach it
+// through a translator. An IPv6 zone does not change the result.
 func IsPrivateAddr(addr netip.Addr) bool {
 	// Prefix.Contains never matches a zoned address.
 	addr = addr.WithZone("").Unmap()
@@ -32,6 +36,7 @@ func IsPrivateAddr(addr netip.Addr) bool {
 func isLocalAddr(addr netip.Addr) bool {
 	return addr.IsLoopback() ||
 		addr.IsPrivate() ||
+		cgnatPrefix.Contains(addr) ||
 		addr.IsLinkLocalUnicast() ||
 		addr.IsLinkLocalMulticast() ||
 		addr.IsMulticast() ||

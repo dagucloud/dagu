@@ -31,6 +31,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -148,6 +149,8 @@ type Engine struct {
 	now             func() time.Time
 	// callContext bounds the provider calls of one callback.
 	callContext func(context.Context) (context.Context, context.CancelFunc)
+	// mcpApps serializes the creation of cimd apps.
+	mcpApps sync.Mutex
 }
 
 // StartOptions are what a starter gives for a session.
@@ -178,6 +181,9 @@ type Authorization struct {
 type CallbackParams struct {
 	State string
 	Code  string
+	// Iss is the issuer that the authorization server named (RFC 9207), or
+	// empty.
+	Iss string
 	// Error and ErrorDescription are set when consent failed.
 	Error            string
 	ErrorDescription string
@@ -379,7 +385,7 @@ func (e *Engine) complete(ctx context.Context, p CallbackParams, want *connectio
 	if p.Error != "" {
 		return false, e.fail(ctx, conn, st.SessionID, claim, e.consentFailure(ctx, conn, st.RedirectURI, p.Error, p.ErrorDescription))
 	}
-	tokens, checks, err := e.consent(callCtx, conn, st, p.Code)
+	tokens, checks, err := e.consent(callCtx, conn, st, p.Code, p.Iss)
 	if err != nil {
 		return false, e.fail(ctx, conn, st.SessionID, claim, err.Error())
 	}
@@ -584,11 +590,18 @@ type consentChecks struct {
 	duplicates []string
 }
 
-// consent exchanges code and checks the result. Its error is shown to
-// people, so it carries no secret.
-func (e *Engine) consent(ctx context.Context, conn *connection.Connection, st authState, code string) (consentTokens, consentChecks, error) {
+// consent exchanges code, which the authorization server iss issued, and
+// checks the result. A response from another authorization server than
+// the app's, as in a mix-up, fails before its code reaches the token
+// endpoint; the check and the exchange read one app record, and a failed
+// read fails the consent. Its error is shown to people, so it carries no
+// secret.
+func (e *Engine) consent(ctx context.Context, conn *connection.Connection, st authState, code, iss string) (consentTokens, consentChecks, error) {
 	provider, app, err := e.client(ctx, conn)
 	if err != nil {
+		return consentTokens{}, consentChecks{}, err
+	}
+	if err := checkIssuer(app, iss); err != nil {
 		return consentTokens{}, consentChecks{}, err
 	}
 	cfg, err := oauthConfig(provider, app, conn, st.RedirectURI)
@@ -760,6 +773,23 @@ func (e *Engine) fail(ctx context.Context, conn *connection.Connection, sessionI
 		return err
 	}
 	return fmt.Errorf("%w: %s", ErrConsentFailed, reason)
+}
+
+// checkIssuer refuses an authorization response whose issuer, iss, is not
+// that of app's authorization server, or that names none when the server
+// promises to name it (RFC 9207). An app whose issuer Dagu does not know
+// takes any response.
+func checkIssuer(app *connection.App, iss string) error {
+	e := app.Endpoints
+	switch {
+	case e == nil || e.Issuer == "":
+		return nil
+	case iss == "" && e.IssuerInResponse:
+		return fmt.Errorf("the authorization response names no issuer, which authorization server %s names in every response (RFC 9207)", e.Issuer)
+	case iss != "" && iss != e.Issuer:
+		return fmt.Errorf("the authorization response came from issuer %q, not the app's authorization server %s (RFC 9207)", iss, e.Issuer)
+	}
+	return nil
 }
 
 // writeContext returns the context of a write after the provider calls,

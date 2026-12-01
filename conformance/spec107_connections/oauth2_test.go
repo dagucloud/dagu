@@ -143,13 +143,14 @@ type serverHome struct {
 }
 
 // startServer starts a server without authentication in a new home whose
-// environment turns connections on.
-func startServer(t *testing.T) serverHome {
+// environment turns connections on, with extra added to it.
+func startServer(t *testing.T, extra ...string) serverHome {
 	t.Helper()
 	_, home, store := newHome(t)
 	dagu := harness.NewRunner(t)
 	port := harness.FreePort(t)
 	env := append(home, "DAGU_AUTH_MODE=none", "DAGU_HOST=127.0.0.1", fmt.Sprintf("DAGU_PORT=%d", port))
+	env = append(env, extra...)
 	server := dagu.StartWithEnv(env, "server")
 	t.Cleanup(server.Stop)
 	waitForListener(t, server, fmt.Sprintf("127.0.0.1:%d", port))

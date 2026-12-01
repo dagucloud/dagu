@@ -149,3 +149,26 @@ func admissionStore(t *testing.T) connection.Store {
 	}
 	return store
 }
+
+// An mcp connection calls its one MCP server, so a step that names a
+// server beside it is not admitted.
+func TestAdmitMCPConnection(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	store := admissionStore(t)
+	app, err := store.CreateApp(ctx, &connection.App{
+		Name: "tracker", Provider: connection.ProviderMCP, Kind: connection.AppKindBYO, ClientID: "client",
+		ClientType: connection.ClientTypeWeb,
+		Endpoints:  &connection.Endpoints{Authorize: "https://auth.example.com/authorize", Token: "https://auth.example.com/token"},
+	})
+	require.NoError(t, err)
+	_, err = store.Create(ctx, &connection.Connection{
+		Workspace: "ops", Name: "tracker", Provider: connection.ProviderMCP, App: app.ID,
+		Grant: connection.GrantAuthorizationCode, Resource: "https://mcp.example.com/mcp",
+	})
+	require.NoError(t, err)
+
+	require.NoError(t, connection.Admit(ctx, store, "ops", "tracker", nil, nil))
+	err = connection.Admit(ctx, store, "ops", "tracker", []string{"gmail"}, nil)
+	assert.ErrorContains(t, err, `connection "tracker": an mcp connection calls its one MCP server and takes no server (gmail)`)
+}

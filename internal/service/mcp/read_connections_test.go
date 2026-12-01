@@ -216,7 +216,7 @@ func newConnectionReadFixture(t *testing.T) (*Service, connection.Store) {
 	_, err = api.CreateConnection(admin, daguapi.CreateConnectionRequestObject{
 		Params: daguapi.CreateConnectionParams{Workspace: &ws},
 		Body: &daguapi.CreateConnectionRequest{
-			Name: "work", App: created.(daguapi.CreateOAuthApp201JSONResponse).Id,
+			Name: "work", App: new(created.(daguapi.CreateOAuthApp201JSONResponse).Id),
 			Services: []daguapi.ConnectionServiceRequest{{Name: "gmail", Access: daguapi.ConnectionAccessRead}},
 		},
 	})

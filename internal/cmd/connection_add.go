@@ -81,6 +81,7 @@ consent, it asks to confirm the account and checks each service.`,
 		return c.addGoogle(ctx, req)
 	}))
 	cmd.AddCommand(connectionAddOAuth2Command())
+	cmd.AddCommand(connectionAddMCPCommand())
 	return cmd
 }
 
@@ -212,7 +213,7 @@ func (c *connectionCLI) addGoogle(ctx context.Context, req googleAddRequest) err
 	}
 	conn, err := c.client.createConnection(ctx, c.workspace, api.CreateConnectionRequest{
 		Name:     req.name,
-		App:      app.Id,
+		App:      &app.Id,
 		Services: req.services,
 	})
 	if err != nil && registered {

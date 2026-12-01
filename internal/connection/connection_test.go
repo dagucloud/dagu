@@ -111,3 +111,31 @@ func TestAppValidate(t *testing.T) {
 		})
 	}
 }
+
+// An MCP server's URL is kept in the canonical form of RFC 8707, which
+// names the resource in every token request, and must be HTTPS without a
+// credential.
+func TestCanonicalResource(t *testing.T) {
+	t.Parallel()
+	for raw, want := range map[string]string{
+		"https://MCP.Example.com/mcp":     "https://mcp.example.com/mcp",
+		"https://mcp.example.com:443/mcp": "https://mcp.example.com/mcp",
+		"https://mcp.example.com:8443/":   "https://mcp.example.com:8443",
+		"https://[::1]:8443/mcp":          "https://[::1]:8443/mcp",
+	} {
+		got, err := connection.CanonicalResource(raw)
+		if assert.NoError(t, err, raw) {
+			assert.Equal(t, want, got, raw)
+		}
+	}
+	for _, raw := range []string{
+		"http://127.0.0.1:8080/mcp",
+		"mcp.example.com/mcp",
+		"https://mcp.example.com/mcp#tools",
+		"https://user:pass@mcp.example.com/mcp",
+		"https://mcp.example.com/mcp?api_key=secret",
+	} {
+		_, err := connection.CanonicalResource(raw)
+		assert.ErrorIs(t, err, connection.ErrInvalid, raw)
+	}
+}

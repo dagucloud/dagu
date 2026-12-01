@@ -254,12 +254,13 @@ func callbackParams(body *api.CompleteConnectionAuthorizationRequest) (connect.C
 	params := connect.CallbackParams{
 		State:            valueOf(body.State),
 		Code:             valueOf(body.Code),
+		Iss:              valueOf(body.Iss),
 		Error:            valueOf(body.Error),
 		ErrorDescription: valueOf(body.ErrorDescription),
 	}
 	if raw := strings.TrimSpace(valueOf(body.RedirectUrl)); raw != "" {
 		if params != (connect.CallbackParams{}) {
-			return connect.CallbackParams{}, badConnectionRequest("redirectUrl replaces state, code, error, and errorDescription")
+			return connect.CallbackParams{}, badConnectionRequest("redirectUrl replaces state, code, iss, error, and errorDescription")
 		}
 		// The URL carries a code, so the error does not quote it.
 		u, err := url.Parse(raw)
@@ -270,6 +271,7 @@ func callbackParams(body *api.CompleteConnectionAuthorizationRequest) (connect.C
 		params = connect.CallbackParams{
 			State:            q.Get("state"),
 			Code:             q.Get("code"),
+			Iss:              q.Get("iss"),
 			Error:            q.Get("error"),
 			ErrorDescription: q.Get("error_description"),
 		}
@@ -325,7 +327,7 @@ func connectError(err error) error {
 	case errors.Is(err, connect.ErrSessionEnded), errors.Is(err, connect.ErrAwaitingConsent),
 		errors.Is(err, connect.ErrCallbackRefused), errors.Is(err, broker.ErrReconnectRequired):
 		status = http.StatusConflict
-	case errors.Is(err, broker.ErrRefreshFailed), errors.Is(err, connect.ErrFetchFailed):
+	case errors.Is(err, broker.ErrRefreshFailed), errors.Is(err, connect.ErrFetchFailed), errors.Is(err, connect.ErrDiscoveryFailed):
 		status, code = http.StatusBadGateway, api.ErrorCodeBadGateway
 	default:
 		return err

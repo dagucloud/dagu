@@ -59,6 +59,17 @@ func connections(t *testing.T) ([]string, connection.Store) {
 		_, err := store.Create(ctx, &conn)
 		require.NoError(t, err)
 	}
+	mcpApp, err := store.CreateApp(ctx, &connection.App{
+		Name: "tracker", Provider: connection.ProviderMCP, Kind: connection.AppKindBYO, ClientID: "tracker-client",
+		ClientType: connection.ClientTypeWeb,
+		Endpoints:  &connection.Endpoints{Authorize: "https://auth.example.com/authorize", Token: "https://auth.example.com/token"},
+	})
+	require.NoError(t, err)
+	_, err = store.Create(ctx, &connection.Connection{
+		Workspace: "ops", Name: "tracker", Provider: connection.ProviderMCP, App: mcpApp.ID,
+		Grant: connection.GrantAuthorizationCode, Resource: "https://mcp.example.com/mcp",
+	})
+	require.NoError(t, err)
 	return env, store
 }
 
@@ -87,6 +98,8 @@ func TestAdmissionFailures(t *testing.T) {
 		{"no_agent.yaml", `connection "ops-mail": app "google-std" lacks the agent flag`},
 		{"not_a_service.yaml", `connection "work-google": server "drive" is not one of its services`},
 		{"no_mcp_server.yaml", `connection "ops-mail": service "mailbox" has no MCP server`},
+		// An mcp connection calls its one MCP server.
+		{"mcp_server.yaml", `connection "tracker": an mcp connection calls its one MCP server and takes no server (gmail)`},
 		{"http_request_not_https.yaml", `connection "ops-mail": http.request URL http://gmail.googleapis.com is not HTTPS`},
 		{"http_request_unbound.yaml", `connection "ops-mail": http.request URL host api.example.com is not one of its bound hosts`},
 		// A .global connection is no fallback for a DAG in a workspace.

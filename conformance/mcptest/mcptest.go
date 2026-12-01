@@ -184,7 +184,7 @@ func (s *Server) CreateConnection(t *testing.T, name, clientSecret string) {
 
 	s.server.Client().Post("/api/v1/connections", api.CreateConnectionRequest{
 		Name:     name,
-		App:      app.Id,
+		App:      &app.Id,
 		Services: []api.ConnectionServiceRequest{{Name: "gmail", Access: api.ConnectionAccessRead}},
 	}).WithBearerToken(token).ExpectStatus(http.StatusCreated).Send(t)
 }

@@ -113,6 +113,9 @@ func (c *Connection) Validate() error {
 	if c.Provider == ProviderOAuth2 && c.Grant != GrantAuthorizationCode && c.Grant != GrantClientCredentials {
 		return invalidf("an %s connection uses the %s or %s grant, not %s", ProviderOAuth2, GrantAuthorizationCode, GrantClientCredentials, c.Grant)
 	}
+	if err := c.validateResource(); err != nil {
+		return err
+	}
 	for _, svc := range c.Services {
 		if err := ValidateName(svc.Name); err != nil {
 			return fmt.Errorf("service: %w", err)
@@ -127,6 +130,29 @@ func (c *Connection) Validate() error {
 		return fmt.Errorf("%w: holder %q", ErrReserved, c.Holder)
 	default:
 		return invalidf("unknown holder %q", c.Holder)
+	}
+	return nil
+}
+
+// validateResource reports whether c's Resource fits its provider: an mcp
+// connection signs in with the authorization code grant to the canonical
+// URL of its MCP server, and no other connection has a resource.
+func (c *Connection) validateResource() error {
+	if c.Provider != ProviderMCP {
+		if c.Resource != "" {
+			return invalidf("a resource is set only for %s", ProviderMCP)
+		}
+		return nil
+	}
+	if c.Grant != GrantAuthorizationCode {
+		return invalidf("an %s connection uses the %s grant, not %s", ProviderMCP, GrantAuthorizationCode, c.Grant)
+	}
+	canonical, err := CanonicalResource(c.Resource)
+	if err != nil {
+		return err
+	}
+	if canonical != c.Resource {
+		return invalidf("MCP server URL %q is not in its canonical form %q", c.Resource, canonical)
 	}
 	return nil
 }

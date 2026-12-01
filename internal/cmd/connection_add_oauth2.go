@@ -200,7 +200,7 @@ func (c *connectionCLI) addOAuth2(ctx context.Context, req oauth2AddRequest) err
 	}
 	conn, err := c.client.createConnection(ctx, c.workspace, api.CreateConnectionRequest{
 		Name:       req.name,
-		App:        app.Id,
+		App:        &app.Id,
 		Grant:      &req.grant,
 		Services:   []api.ConnectionServiceRequest{},
 		Scopes:     &req.scopes,

@@ -52,9 +52,6 @@ func (a *API) CreateOAuthApp(ctx context.Context, request api.CreateOAuthAppRequ
 		return nil, badConnectionRequest("Request body is required")
 	}
 	provider := connection.Provider(body.Provider)
-	if !providerAccepted(provider) {
-		return nil, unacceptedProvider(provider)
-	}
 	app := &connection.App{
 		Provider:     provider,
 		Kind:         connection.AppKindBYO,
@@ -294,10 +291,10 @@ func mergeEndpoints(stored *connection.Endpoints, e *api.OAuthAppEndpoints) *con
 	return &merged
 }
 
-// toTokenAuth returns how an oauth2 app's client sends its secret, with
-// the default filled in, or nil for an app of another provider.
+// toTokenAuth returns how an oauth2 or mcp app's client sends its secret,
+// with the default filled in, or nil for an app of another provider.
 func toTokenAuth(app *connection.App) *api.OAuthTokenAuth {
-	if app.Provider != connection.ProviderOAuth2 {
+	if app.Provider != connection.ProviderOAuth2 && app.Provider != connection.ProviderMCP {
 		return nil
 	}
 	auth := api.OAuthTokenAuth(cmp.Or(app.TokenAuth, connection.TokenAuthBasic))
@@ -338,7 +335,7 @@ func oauthAppAuditDetails(app *connection.App, secretChanged bool) map[string]an
 		"client_secret_changed": secretChanged,
 	}
 	if e := app.Endpoints; e != nil {
-		details["endpoints"] = map[string]string{"authorize": e.Authorize, "token": e.Token, "revoke": e.Revoke, "device": e.Device}
+		details["endpoints"] = map[string]string{"authorize": e.Authorize, "token": e.Token, "revoke": e.Revoke, "device": e.Device, "issuer": e.Issuer}
 	}
 	return details
 }

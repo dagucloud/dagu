@@ -10782,7 +10782,10 @@ export interface components {
             id: string;
             name: string;
             provider: components["schemas"]["ConnectionProviderName"];
-            /** @enum {string} */
+            /**
+             * @description byo for a client a user registered. cimd for this server's Client ID Metadata Document at one authorization server, whose client ID is the document's URL, without a secret. dcr for a client Dagu registered (RFC 7591) for the one connection that uses it. Removing that connection also deletes the app, as a best effort: a failed delete is logged and leaves the app for an admin to remove. The client stays registered at the authorization server.
+             * @enum {string}
+             */
             kind: OAuthAppKind;
             clientId: string;
             clientType: components["schemas"]["OAuthClientType"];
@@ -10803,11 +10806,11 @@ export interface components {
             updatedAt: string;
         };
         /**
-         * @description oauth2 only: how a client with a secret sends it to the token and revoke endpoints, as RFC 7591 names it. client_secret_basic, the default, uses HTTP Basic; client_secret_post puts it in the form. The code exchange, refreshes, and revocations all use it.
+         * @description oauth2 and mcp only: how a client with a secret sends it to the token and revoke endpoints, as RFC 7591 names it. client_secret_basic, the default, uses HTTP Basic; client_secret_post puts it in the form. The code exchange, refreshes, and revocations all use it.
          * @enum {string}
          */
         OAuthTokenAuth: OAuthTokenAuth;
-        /** @description The URLs of an oauth2 server. Each is HTTPS, or plain HTTP to a loopback address, and holds no credential. In a change, each URL given replaces the stored one, an empty one clears it, and one left out stays. */
+        /** @description The URLs of an oauth2 server, or of an mcp app's authorization server. An mcp app needs authorizeUrl and tokenUrl. Each is HTTPS, or plain HTTP to a loopback address, and holds no credential. In a change, each URL given replaces the stored one, an empty one clears it, and one left out stays. */
         OAuthAppEndpoints: {
             /** @description Needed for the authorization code grant. */
             authorizeUrl?: string;
@@ -10823,7 +10826,7 @@ export interface components {
         CreateOAuthAppRequest: {
             name: string;
             /**
-             * @description mcp apps are refused until requests take what discovery finds.
+             * @description An mcp app is a client that a user registered at an MCP server's authorization server. Its kind is byo. A connection that names it skips discovery, whatever kinds of client the authorization server takes.
              * @enum {string}
              */
             provider: CreateOAuthAppRequestProvider;
@@ -10877,6 +10880,7 @@ export interface components {
             scopes: string[];
             /** @description Hosts that may receive the token beyond those of the services. */
             boundHosts: string[];
+            /** @description mcp only: the canonical URL of the MCP server, which mcp.call calls and which receives the token. It never changes, so no tool catalog outlives it. */
             resource?: string;
             allowTokenExport: boolean;
             /**
@@ -10919,14 +10923,21 @@ export interface components {
         CreateConnectionRequest: {
             /** @description Up to 63 lowercase letters, digits, and hyphens, starting with a letter or digit. */
             name: string;
-            /** @description The ID of the OAuth app. The connection takes its provider. */
-            app: string;
+            /** @description The ID of the OAuth app. The connection takes its provider. Required without resource. With resource, it names an mcp app that a user registered, which skips discovery; without it, the server discovers the MCP server's authorization server and uses its cimd app, or registers a dcr app for this connection alone. */
+            app?: string;
+            /** @description The URL of an MCP server, which makes an mcp connection. It must be HTTPS and is stored in canonical form. Discovery runs only here, and its fetches are HTTPS and bounded. Without app, the scopes default to those the server names; with app, which skips discovery, give the scopes the server needs. */
+            resource?: string;
+            /**
+             * @description With resource and without app: the kind of client to use. cimd uses this server's Client ID Metadata Document, which the authorization server must be able to fetch from this server's public URL. dcr registers a client for this connection alone (RFC 7591). Omitted, the server picks cimd when the authorization server takes it and this server has a public HTTPS URL, else dcr.
+             * @enum {string}
+             */
+            client?: CreateConnectionRequestClient;
             /**
              * @description Defaults to authorization_code. client_credentials, for an oauth2 app with a client secret, fetches the client's own token at once and needs admin.
              * @enum {string}
              */
             grant?: CreateConnectionRequestGrant;
-            /** @description Presets of the provider. An oauth2 connection has none, and names its scopes and bound hosts instead. */
+            /** @description Presets of the provider. An oauth2 connection has none, and names its scopes and bound hosts instead. An mcp connection has none. */
             services: components["schemas"]["ConnectionServiceRequest"][];
             scopes?: string[];
             /** @description Hostnames or host:port entries, without a scheme, path, or wildcard. */
@@ -11050,6 +11061,8 @@ export interface components {
             redirectUrl?: string;
             state?: string;
             code?: string;
+            /** @description The issuer the authorization server named in its redirect (RFC 9207). For an mcp app whose authorization server names one, a missing or different issuer fails the session. */
+            iss?: string;
             error?: string;
             errorDescription?: string;
         };
@@ -31445,7 +31458,8 @@ export enum OAuthTokenAuth {
 export enum CreateOAuthAppRequestProvider {
     google = "google",
     microsoft = "microsoft",
-    oauth2 = "oauth2"
+    oauth2 = "oauth2",
+    mcp = "mcp"
 }
 export enum ConnectionAccess {
     read = "read",
@@ -31462,6 +31476,10 @@ export enum ConnectionStatus {
     connected = "connected",
     needs_reconnect = "needs_reconnect",
     broken = "broken"
+}
+export enum CreateConnectionRequestClient {
+    cimd = "cimd",
+    dcr = "dcr"
 }
 export enum CreateConnectionRequestGrant {
     authorization_code = "authorization_code",
