@@ -1493,10 +1493,12 @@ func (a *Agent) Run(ctx context.Context) (runErr error) {
 		return context.Canceled
 	}
 	executionStarted = true
+	stepsCtx, releaseSteps := a.stepsContext(ctx)
+	defer releaseSteps()
 	// Browser steps that give the same browser.share name use one browser,
 	// which stays open until the run ends. Goroutines started above read
 	// ctx, so the steps get a context of their own.
-	stepsCtx, closeBrowsers := browser.WithSharedBrowsers(ctx)
+	stepsCtx, closeBrowsers := browser.WithSharedBrowsers(stepsCtx)
 	defer func() {
 		if err := closeBrowsers(); err != nil {
 			logger.Warn(ctx, "Failed to close shared browsers", tag.Error(err))
@@ -2324,6 +2326,32 @@ func (a *Agent) watchCancelRequested(ctx context.Context, attempt runstate.Attem
 				a.stopChildren(ctx, syscall.SIGTERM, true)
 			}
 		}
+	}
+}
+
+// stepsContext returns the context the steps run on. Cancelling ctx stops
+// the run, as a worker does: the steps see the cancellation only after the
+// runner records a forced stop, so a step that returns as soon as its
+// context ends is aborted, not failed. A deadline of ctx reaches the steps
+// unchanged. The returned func releases the context.
+func (a *Agent) stepsContext(ctx context.Context) (context.Context, func()) {
+	parent, cancelDeadline := context.WithoutCancel(ctx), context.CancelFunc(func() {})
+	if deadline, ok := ctx.Deadline(); ok {
+		parent, cancelDeadline = context.WithDeadline(parent, deadline)
+	}
+	stepsCtx, cancel := context.WithCancel(parent)
+	runner, plan := a.runner, a.plan
+	stop := context.AfterFunc(ctx, func() {
+		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			return
+		}
+		runner.Stop(context.WithoutCancel(ctx), plan, cmdutil.ForceTermination(), nil, false)
+		cancel()
+	})
+	return stepsCtx, func() {
+		stop()
+		cancel()
+		cancelDeadline()
 	}
 }
 
