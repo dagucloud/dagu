@@ -502,6 +502,15 @@ jobs:
           - { shard: 1, shards: 2 }
           - { shard: 2, shards: 2 }
     steps:
+      # Defender scans each file the job writes and each program it starts,
+      # which slows the cache restore, the builds, and the processes that the
+      # tests start. The runner is discarded after the job.
+      - name: Turn off real-time scanning
+        shell: pwsh
+        run: |
+          Set-MpPreference -DisableRealtimeMonitoring $true
+          (Get-MpComputerStatus).RealTimeProtectionEnabled
+
       - name: Check out code
         uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
 
