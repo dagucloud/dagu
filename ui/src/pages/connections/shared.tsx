@@ -21,7 +21,11 @@ import dayjs from '@/lib/dayjs';
 import { cn } from '@/lib/utils';
 import { WorkspaceKind, sanitizeWorkspaceSelection } from '@/lib/workspace';
 import type { WorkspaceSelection } from '@/lib/workspace';
-import { effectiveWorkspaceRole, roleAtLeast } from '@/lib/workspaceAccess';
+import {
+  effectiveWorkspaceRole,
+  normalizeAccess,
+  roleAtLeast,
+} from '@/lib/workspaceAccess';
 import { Plug } from 'lucide-react';
 import React from 'react';
 import { Link } from 'react-router-dom';
@@ -137,6 +141,20 @@ export function useConnectionAccess(workspace: string): {
     canTest: roleAtLeast(role, UserRole.developer),
     canManage: roleAtLeast(role, UserRole.manager),
   };
+}
+
+/**
+ * Whether the current user may read OAuth apps: developer or above, or
+ * manager in some workspace (Spec 107, Permissions).
+ */
+export function useCanReadOAuthApps(): boolean {
+  const { user } = useAuth();
+  const config = useConfig();
+  if (config.authMode !== 'builtin') return true;
+  if (roleAtLeast(user?.role ?? null, UserRole.developer)) return true;
+  return normalizeAccess(user?.workspaceAccess).grants.some((grant) =>
+    roleAtLeast(grant.role, UserRole.manager)
+  );
 }
 
 export function ConnectionStatusBadge({

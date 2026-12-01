@@ -3,6 +3,7 @@
 
 import {
   ConnectionAuthorizationPhase,
+  ConnectionProviderName,
   ConnectionRedirectMode,
   ConnectionStatus,
   type components,
@@ -177,14 +178,16 @@ export function ConnectDialog({
                     value={redirectUri}
                   />
                 )}
-                {clientId && (
-                  <CopyableValue
-                    label={ts(
-                      'Client ID, which a Workspace admin may have to trust'
-                    )}
-                    value={clientId}
-                  />
-                )}
+                {/* Only Google asks a Workspace admin to trust the client. */}
+                {clientId &&
+                  connection.provider === ConnectionProviderName.google && (
+                    <CopyableValue
+                      label={ts(
+                        'Client ID, which a Workspace admin may have to trust'
+                      )}
+                      value={clientId}
+                    />
+                  )}
               </div>
               {phase === ConnectionAuthorizationPhase.waiting &&
                 flow.session && (

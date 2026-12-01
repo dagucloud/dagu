@@ -312,7 +312,13 @@ function ConnectionView({
       </section>
 
       {connection.provider === ConnectionProviderName.oauth2 ? (
-        <OAuth2Settings connection={connection} onChanged={onChanged} />
+        // Remounted on each confirmed reconnect, which asks for the stored
+        // scopes, so no earlier reconnect notice stays.
+        <OAuth2Settings
+          key={reconnects}
+          connection={connection}
+          onChanged={onChanged}
+        />
       ) : (
         <section className="card-obsidian p-3 text-sm">
           <h2 className="mb-2 text-sm font-semibold">{ts('Services')}</h2>

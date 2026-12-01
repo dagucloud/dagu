@@ -793,6 +793,18 @@ describe('OAuth2 connection page', () => {
     ).toBeNull();
   });
 
+  // Reading apps needs developer or above, or manager in some workspace,
+  // so a viewer sees the app's ID without asking for it.
+  it('shows a viewer the app ID', async () => {
+    mocks.role = UserRole.viewer;
+    oauth2Routes(ConnectionGrant.authorization_code);
+
+    renderAt('/connections/work?workspace=ops');
+
+    expect(await screen.findByText('app-1')).toBeVisible();
+    expect(mocks.events).not.toContain('GET /oauth-apps/{appId}');
+  });
+
   it('lets an admin change client credentials scopes', async () => {
     const user = userEvent.setup();
     mocks.role = UserRole.admin;

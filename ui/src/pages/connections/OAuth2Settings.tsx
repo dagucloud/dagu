@@ -13,7 +13,12 @@ import React, { useState } from 'react';
 import { ScopeList } from './ConnectDialog';
 import { Field } from './OAuth2Steps';
 import { invalidBoundHosts, invalidScopes, splitList } from './oauth2';
-import { type Connection, LOCAL_NODE, useConnectionAccess } from './shared';
+import {
+  type Connection,
+  LOCAL_NODE,
+  useCanReadOAuthApps,
+  useConnectionAccess,
+} from './shared';
 
 /**
  * The OAuth app, grant, scopes, and bound hosts of an oauth2 connection.
@@ -30,14 +35,15 @@ export function OAuth2Settings({
   const { ts } = useI18n();
   const client = useClient();
   const isAdmin = useIsAdmin();
-  const { canTest, canManage } = useConnectionAccess(connection.workspace);
+  const { canManage } = useConnectionAccess(connection.workspace);
+  const canReadApps = useCanReadOAuthApps();
   const clientCredentials =
     connection.grant === ConnectionGrant.client_credentials;
   const canEdit = canManage && (!clientCredentials || isAdmin);
-  // Reading apps needs developer or above; others see the app's ID.
+  // Those who may not read apps see the app's ID.
   const { data: app } = useQuery(
     '/oauth-apps/{appId}',
-    whenEnabled(canTest, {
+    whenEnabled(canReadApps, {
       params: {
         path: { appId: connection.app },
         query: { remoteNode: LOCAL_NODE },
@@ -174,6 +180,9 @@ export function OAuth2Settings({
               autoComplete="off"
               className="h-8"
               aria-invalid={badScopes.length > 0}
+              aria-describedby={
+                badScopes.length > 0 ? 'oauth2-edit-scopes-error' : undefined
+              }
             />
           </Field>
           <Field
@@ -195,6 +204,9 @@ export function OAuth2Settings({
               autoComplete="off"
               className="h-8"
               aria-invalid={badHosts.length > 0}
+              aria-describedby={
+                badHosts.length > 0 ? 'oauth2-edit-hosts-error' : undefined
+              }
             />
           </Field>
           <div className="flex gap-2">
