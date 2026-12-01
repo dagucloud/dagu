@@ -34,7 +34,7 @@ type DownloadResult struct {
 func (e *executorImpl) runDownload(ctx context.Context) error {
 	start := time.Now()
 
-	if err := os.MkdirAll(filepath.Dir(e.cfg.Destination), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(e.cfg.Destination), 0o755); err != nil { //nolint:gosec // a directory for the step's output keeps the usual mode
 		return fmt.Errorf("%w: failed to create destination directory: %v", ErrDownloadFailed, err)
 	}
 

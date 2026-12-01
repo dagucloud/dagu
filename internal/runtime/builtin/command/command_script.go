@@ -139,19 +139,6 @@ func powerShellInlineCommand(command string) string {
 	return strings.Join(parts, "; ")
 }
 
-// scriptLineOffset returns the number of lines prepended by preprocessScript
-// for the given shell. This is needed to map error line numbers back to the
-// user's original script content.
-func scriptLineOffset(scriptFile string) int {
-	if scriptFile == "" {
-		return 0
-	}
-	if cmdutil.GetScriptExtension(scriptFile) == ".ps1" {
-		return len(powerShellPreambleStatements)
-	}
-	return 0
-}
-
 // preprocessScript returns the script content adjusted for the shell indicated by ext.
 // For ".ps1" it prefixes a UTF-8 byte order mark so Windows PowerShell reads the
 // file as UTF-8 regardless of the console code page, then prepends PowerShell
@@ -160,8 +147,7 @@ func scriptLineOffset(scriptFile string) int {
 func preprocessScript(script, ext string) string {
 	switch ext {
 	case ".ps1":
-		// The BOM precedes the preamble so scriptLineOffset still counts only
-		// the prepended statements. pwsh accepts the BOM as well.
+		// pwsh accepts the BOM as well.
 		return utf8BOM + powerShellPreamble() + "\n" + script
 	default:
 		return script

@@ -389,18 +389,3 @@ func TestBuildJobAppliesExtendedKubernetesConfig(t *testing.T) {
 	require.Len(t, job.Spec.PodFailurePolicy.Rules[1].OnPodConditions, 1)
 	assert.Equal(t, corev1.ConditionTrue, job.Spec.PodFailurePolicy.Rules[1].OnPodConditions[0].Status)
 }
-
-//go:fix inline
-func boolPtr(v bool) *bool {
-	return new(v)
-}
-
-//go:fix inline
-func int64Ptr(v int64) *int64 {
-	return new(v)
-}
-
-//go:fix inline
-func int32Ptr(v int32) *int32 {
-	return new(v)
-}

@@ -73,6 +73,13 @@ type nodeResult struct {
 	Status       string            `json:"status"`
 }
 
+// nodeSummary counts a step's matched nodes by outcome.
+type nodeSummary struct {
+	Total     int `json:"total"`
+	Succeeded int `json:"succeeded"`
+	Failed    int `json:"failed"`
+}
+
 func newNodesExecutor(ctx context.Context, step ir.Step) (executor.Executor, error) {
 	if step.Nodes == nil {
 		return nil, fmt.Errorf("step %q sets no nodes", step.Name)
@@ -267,12 +274,13 @@ func (e *parallelExecutor) noteNodeResult(res attemptResult) {
 	}
 }
 
-// nodeEntries returns the step's aggregate entries in name order, a summary
-// of them, and the outputs of the nodes that succeeded. Callers hold e.lock.
-func (e *parallelExecutor) nodeEntries() ([]nodeResult, []map[string]string, int, int) {
+// nodeEntries returns the step's aggregate entries in name order, the
+// outputs of the nodes that succeeded, and a summary of the entries. Callers
+// hold e.lock.
+func (e *parallelExecutor) nodeEntries() ([]nodeResult, []map[string]string, nodeSummary) {
 	entries := make([]nodeResult, 0, len(e.nodes.matched))
 	outputs := make([]map[string]string, 0, len(e.results))
-	var succeeded, failed int
+	var summary nodeSummary
 	for _, node := range e.nodes.matched {
 		status := e.nodeRunStatus(node, true)
 		entry := nodeResult{Node: node.Node, Status: string(status)}
@@ -289,13 +297,16 @@ func (e *parallelExecutor) nodeEntries() ([]nodeResult, []map[string]string, int
 		switch status {
 		case ir.NodeRunNotStarted, ir.NodeRunRemoved, ir.NodeRunDisabled:
 		case ir.NodeRunSucceeded, ir.NodeRunPartiallySucceeded:
-			succeeded++
+			summary.Succeeded++
+		case ir.NodeRunRunning, ir.NodeRunWaiting, ir.NodeRunFailed, ir.NodeRunAborted, ir.NodeRunRejected:
+			fallthrough
 		default:
-			failed++
+			summary.Failed++
 		}
 		entries = append(entries, entry)
 	}
-	return entries, outputs, succeeded, failed
+	summary.Total = len(entries)
+	return entries, outputs, summary
 }
 
 // outputNodeResults writes the aggregate of a step with nodes. When it would
@@ -303,21 +314,16 @@ func (e *parallelExecutor) nodeEntries() ([]nodeResult, []map[string]string, int
 // keeps.
 func (e *parallelExecutor) outputNodeResults() error {
 	e.lock.Lock()
-	entries, outputs, succeeded, failed := e.nodeEntries()
+	entries, outputs, summary := e.nodeEntries()
 	limit := e.nodes.maxOutputSize
 	stdout := e.stdout
 	e.lock.Unlock()
 
-	type summary struct {
-		Total     int `json:"total"`
-		Succeeded int `json:"succeeded"`
-		Failed    int `json:"failed"`
-	}
 	aggregate := struct {
-		Summary summary             `json:"summary"`
+		Summary nodeSummary         `json:"summary"`
 		Results []nodeResult        `json:"results"`
 		Outputs []map[string]string `json:"outputs"`
-	}{summary{len(entries), succeeded, failed}, entries, outputs}
+	}{summary, entries, outputs}
 
 	data, err := json.MarshalIndent(aggregate, "", "  ")
 	if err != nil {

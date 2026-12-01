@@ -73,36 +73,36 @@ func (e *readExecutor) Run(ctx context.Context) error {
 	e.cancel = cancel
 	e.mu.Unlock()
 
-	outputs, line, warnings, problems, err := e.run(ctx)
+	out, err := e.run(ctx)
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	// Problems are listed before the error that may follow them, so a
 	// failed validation still shows what was wrong.
-	for _, p := range problems {
+	for _, p := range out.problems {
 		_, _ = fmt.Fprintln(e.stderr, "problem: "+p)
 	}
 	if err != nil {
 		e.exitCode = 1
 		return err
 	}
-	e.outputs = outputs
-	for _, w := range warnings {
+	e.outputs = out.outputs
+	for _, w := range out.warnings {
 		_, _ = fmt.Fprintln(e.stderr, "warning: "+w)
 	}
-	_, _ = fmt.Fprintln(e.stdout, line)
+	_, _ = fmt.Fprintln(e.stdout, out.line)
 	return nil
 }
 
 // run performs the operation and returns its outputs, the stdout line, its
 // warnings, and for a validation the problem lines for stderr.
-func (e *readExecutor) run(ctx context.Context) (outputs map[string]any, line string, warnings, problems []string, err error) {
+func (e *readExecutor) run(ctx context.Context) (outcome, error) {
 	switch e.op {
 	case opValidate:
 		return e.validate(ctx)
 	case opRead:
 		result, err := workbook.Read(ctx, e.path, e.cfg.readOptions())
 		if err != nil {
-			return nil, "", nil, nil, err
+			return outcome{}, err
 		}
 		rows, truncated := workbook.FitRows(result.Rows, e.budget)
 		if truncated {
@@ -119,11 +119,11 @@ func (e *readExecutor) run(ctx context.Context) (outputs map[string]any, line st
 			"truncated": result.Truncated,
 		}
 		line := fmt.Sprintf("Read %d rows from %s %s", len(rows), workbook.Base(e.path), result.Range)
-		return outputs, line, result.Warnings, nil, nil
+		return outcome{outputs: outputs, line: line, warnings: result.Warnings}, nil
 	case opInfo:
 		info, err := workbook.Inspect(ctx, e.path, workbook.InspectOptions{Password: e.cfg.Password})
 		if err != nil {
-			return nil, "", nil, nil, err
+			return outcome{}, err
 		}
 		outputs := map[string]any{
 			"path":         e.path,
@@ -133,17 +133,17 @@ func (e *readExecutor) run(ctx context.Context) (outputs map[string]any, line st
 			"warnings":     info.Warnings,
 		}
 		line := fmt.Sprintf("%s: %d sheets", workbook.Base(e.path), len(info.Sheets))
-		return outputs, line, info.Warnings, nil, nil
+		return outcome{outputs: outputs, line: line, warnings: info.Warnings}, nil
 	case opListSheets:
 		sheets, err := workbook.ListSheets(e.path, e.cfg.Password)
 		if err != nil {
-			return nil, "", nil, nil, err
+			return outcome{}, err
 		}
 		outputs := map[string]any{"sheets": sheets, "count": len(sheets)}
 		line := fmt.Sprintf("%s: %d sheets", workbook.Base(e.path), len(sheets))
-		return outputs, line, nil, nil, nil
+		return outcome{outputs: outputs, line: line}, nil
 	default:
-		return nil, "", nil, nil, fmt.Errorf("%w: unsupported operation %q", errConfig, e.op)
+		return outcome{}, fmt.Errorf("%w: unsupported operation %q", errConfig, e.op)
 	}
 }
 
@@ -160,32 +160,34 @@ func (e *readExecutor) PublishesDeclaredOutputs() bool { return true }
 // validate runs xlsx.validate: every problem is published and listed on
 // stderr; with on_problem: fail and any problem the step fails after the
 // list, publishing nothing.
-func (e *readExecutor) validate(ctx context.Context) (outputs map[string]any, line string, warnings, problems []string, err error) {
+func (e *readExecutor) validate(ctx context.Context) (outcome, error) {
 	result, err := workbook.Validate(ctx, e.path, e.cfg.validateOptions())
 	if err != nil {
-		return nil, "", nil, nil, err
+		return outcome{}, err
 	}
 	kept, cut := workbook.FitJSON(result.Problems, e.budget)
 	if cut {
 		result.Warnings = append(result.Warnings, fmt.Sprintf("problems truncated to %d of %d; narrow the range or set max_problems", len(kept), result.Count))
 		result.Truncated = true
 	}
+	var problems []string
 	for _, p := range result.Problems {
 		problems = append(problems, p.String())
 	}
 	where := workbook.Base(e.path) + " " + result.Range
-	switch {
-	case result.Count == 0:
+	var line string
+	switch result.Count {
+	case 0:
 		line = fmt.Sprintf("Validated %d rows in %s: no problems", result.Rows, where)
-	case result.Count == 1:
+	case 1:
 		line = fmt.Sprintf("Validated %d rows in %s: 1 problem", result.Rows, where)
 	default:
 		line = fmt.Sprintf("Validated %d rows in %s: %d problems", result.Rows, where, result.Count)
 	}
 	if e.cfg.OnProblem == "fail" && result.Count > 0 {
-		return nil, "", nil, problems, fmt.Errorf("%d %s found in %s %s", result.Count, plural(result.Count, "problem"), workbook.Base(e.path), result.Sheet)
+		return outcome{problems: problems}, fmt.Errorf("%d %s found in %s %s", result.Count, plural(result.Count, "problem"), workbook.Base(e.path), result.Sheet)
 	}
-	outputs = map[string]any{
+	outputs := map[string]any{
 		"ok":        result.OK,
 		"problems":  kept,
 		"count":     result.Count,
@@ -196,5 +198,5 @@ func (e *readExecutor) validate(ctx context.Context) (outputs map[string]any, li
 		"warnings":  result.Warnings,
 		"truncated": result.Truncated,
 	}
-	return outputs, line, result.Warnings, problems, nil
+	return outcome{outputs: outputs, line: line, warnings: result.Warnings, problems: problems}, nil
 }

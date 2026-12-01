@@ -56,9 +56,6 @@ func quoteBook(t *testing.T, dir string, cells map[string]any) string {
 	return path
 }
 
-//go:fix inline
-func strPtr(s string) *string { return new(s) }
-
 // scriptedProvider answers every request through answer and records the
 // requests it saw.
 type scriptedProvider struct {

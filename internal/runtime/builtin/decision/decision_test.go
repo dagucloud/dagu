@@ -23,6 +23,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/llm"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
+	"github.com/dagucloud/dagu/v2/internal/runtime/executor"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -49,6 +50,11 @@ func testConfig(t *testing.T) map[string]any {
   }
 }`), &raw))
 	return raw
+}
+
+func closeExecutor(t *testing.T, exec executor.Executor) {
+	t.Helper()
+	require.NoError(t, exec.(*decisionExecutor).Close())
 }
 
 func TestEvaluate(t *testing.T) {
@@ -79,7 +85,7 @@ func TestEvaluate(t *testing.T) {
 			ctx := runtime.WithEnv(t.Context(), runtime.Env{Scope: scope})
 			exec, err := newExecutor(ctx, ir.Step{ExecutorConfig: ir.ExecutorConfig{Config: raw}})
 			require.NoError(t, err)
-			defer exec.(*decisionExecutor).Close()
+			defer closeExecutor(t, exec)
 			var stdout bytes.Buffer
 			exec.SetStdout(&stdout)
 			require.NoError(t, exec.Run(ctx))
@@ -120,7 +126,7 @@ func TestDecisionRecordsUsage(t *testing.T) {
 	ctx := llm.WithUsageSink(runtime.WithEnv(t.Context(), runtime.Env{Scope: scope}), records)
 	exec, err := newExecutor(ctx, ir.Step{ExecutorConfig: ir.ExecutorConfig{Config: raw}})
 	require.NoError(t, err)
-	defer exec.(*decisionExecutor).Close()
+	defer closeExecutor(t, exec)
 	exec.SetStdout(io.Discard)
 
 	require.ErrorContains(t, exec.Run(ctx), "missing answers")
@@ -323,7 +329,7 @@ func TestHTTPFailureMasked(t *testing.T) {
 			ctx := runtime.WithEnv(t.Context(), runtime.Env{Scope: scope})
 			exec, err := newExecutor(ctx, ir.Step{ExecutorConfig: ir.ExecutorConfig{Config: raw}})
 			require.NoError(t, err)
-			defer exec.(*decisionExecutor).Close()
+			defer closeExecutor(t, exec)
 			exec.SetStdout(io.Discard)
 			err = exec.Run(ctx)
 			require.ErrorContains(t, err, tc.wantErr)
@@ -357,7 +363,7 @@ func TestCancellation(t *testing.T) {
 			ctx := runtime.WithEnv(t.Context(), runtime.Env{Scope: scope})
 			exec, err := newExecutor(ctx, ir.Step{ExecutorConfig: ir.ExecutorConfig{Config: raw}})
 			require.NoError(t, err)
-			defer exec.(*decisionExecutor).Close()
+			defer closeExecutor(t, exec)
 			runCtx, cancel := context.WithCancel(ctx)
 			defer cancel()
 			done := make(chan error, 1)
@@ -396,7 +402,7 @@ func TestRunCancellation(t *testing.T) {
 	ctx := runtime.WithEnv(t.Context(), runtime.Env{Scope: scope})
 	exec, err := newExecutor(ctx, ir.Step{ExecutorConfig: ir.ExecutorConfig{Config: raw}})
 	require.NoError(t, err)
-	defer exec.(*decisionExecutor).Close()
+	defer closeExecutor(t, exec)
 	exec.SetStdout(io.Discard)
 	runCtx, cancel := context.WithCancel(ctx)
 	cancel()
@@ -426,7 +432,7 @@ func TestCredentials(t *testing.T) {
 	ctx = runtime.WithEnv(t.Context(), runtime.Env{Scope: value.NewEnvScope(nil, false).WithEntry("CUSTOM_KEY", secret, value.EnvSourceSecret)})
 	exec, err := newExecutor(ctx, ir.Step{ExecutorConfig: ir.ExecutorConfig{Config: raw}})
 	require.NoError(t, err)
-	defer exec.(*decisionExecutor).Close()
+	defer closeExecutor(t, exec)
 	var stdout bytes.Buffer
 	exec.SetStdout(&stdout)
 	require.NoError(t, exec.Run(ctx))
@@ -454,7 +460,7 @@ func TestRequestNumbers(t *testing.T) {
 	ctx := runtime.WithEnv(t.Context(), runtime.Env{Scope: scope})
 	exec, err := newExecutor(ctx, ir.Step{ExecutorConfig: ir.ExecutorConfig{Config: raw}})
 	require.NoError(t, err)
-	defer exec.(*decisionExecutor).Close()
+	defer closeExecutor(t, exec)
 	exec.SetStdout(io.Discard)
 	require.NoError(t, exec.Run(ctx))
 	assert.Contains(t, string(body), `"order":9007199254740993`)
@@ -481,7 +487,7 @@ func TestRequestNotMasked(t *testing.T) {
 	ctx := runtime.WithEnv(t.Context(), runtime.Env{Scope: scope})
 	exec, err := newExecutor(ctx, ir.Step{ExecutorConfig: ir.ExecutorConfig{Config: raw}})
 	require.NoError(t, err)
-	defer exec.(*decisionExecutor).Close()
+	defer closeExecutor(t, exec)
 	exec.SetStdout(io.Discard)
 	require.NoError(t, exec.Run(ctx))
 }
@@ -499,7 +505,7 @@ func TestResponseLimit(t *testing.T) {
 		ctx := runtime.WithEnv(t.Context(), runtime.Env{Context: runtime.Context{DAG: &ir.DAG{MaxOutputSize: limit}}, Scope: scope})
 		exec, err := newExecutor(ctx, ir.Step{ExecutorConfig: ir.ExecutorConfig{Config: raw}})
 		require.NoError(t, err)
-		defer exec.(*decisionExecutor).Close()
+		defer closeExecutor(t, exec)
 		var stdout bytes.Buffer
 		exec.SetStdout(&stdout)
 		err = exec.Run(ctx)

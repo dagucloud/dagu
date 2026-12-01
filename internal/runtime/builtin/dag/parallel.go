@@ -544,6 +544,8 @@ func (e *parallelExecutor) DetermineNodeStatus() (ir.NodeStatus, error) {
 		case ir.Waiting:
 			// Sub-DAG is waiting for human approval
 			hasWaiting = true
+		case ir.NotStarted, ir.Running, ir.Failed, ir.Aborted, ir.Queued, ir.Rejected:
+			fallthrough
 		default:
 			return ir.NodeFailed, fmt.Errorf("sub DAG run %s is still in progress with status: %s", result.DAGRunID, result.Status)
 		}
@@ -653,7 +655,7 @@ func nextPendingDelay(
 		if _, busy := busyRuns[attempt.runParams.RunID]; busy {
 			continue
 		}
-		delay := time.Until(attempt.readyAt)
+		delay := attempt.readyAt.Sub(now)
 		if attempt.readyAt.IsZero() || delay <= 0 {
 			return 0, true
 		}

@@ -561,7 +561,13 @@ func (e *sqlExecutor) executeSelectQuery(ctx context.Context, qe QueryExecutor, 
 	if err != nil {
 		return 0, err
 	}
-	defer rows.Close()
+	defer func() {
+		// Read failures surface through rows.Err. Close does work only after an
+		// early stop, such as max_rows, so its error is logged, not returned.
+		if closeErr := rows.Close(); closeErr != nil {
+			logger.Warn(ctx, "failed to close query rows", tag.Error(closeErr))
+		}
+	}()
 
 	columns, err := rows.Columns()
 	if err != nil {
@@ -569,7 +575,7 @@ func (e *sqlExecutor) executeSelectQuery(ctx context.Context, qe QueryExecutor, 
 	}
 
 	// Determine output destination
-	var output io.Writer = e.stdout
+	output := e.stdout
 	var outputFile *os.File
 
 	if e.cfg.Streaming && e.cfg.OutputFile != "" {
@@ -580,7 +586,7 @@ func (e *sqlExecutor) executeSelectQuery(ctx context.Context, qe QueryExecutor, 
 
 		// Write to temp file first for atomic operation
 		tmpFile := e.cfg.OutputFile + ".tmp"
-		outputFile, err = os.Create(tmpFile)
+		outputFile, err = os.Create(tmpFile) //nolint:gosec // tmpFile sits beside the step's configured output_file
 		if err != nil {
 			return 0, fmt.Errorf("failed to create output file: %w", err)
 		}
@@ -846,7 +852,7 @@ func hashQuery(query string) string {
 	// Simple hash for identification, not security
 	var h uint64
 	for _, c := range query {
-		h = h*31 + uint64(c)
+		h = h*31 + uint64(c) //nolint:gosec // ranging over a string yields non-negative runes
 	}
 	return fmt.Sprintf("%016x", h)
 }
