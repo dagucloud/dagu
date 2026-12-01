@@ -38,6 +38,7 @@ func (e *Endpoints) validate() error {
 		{"token", e.Token},
 		{"revoke", e.Revoke},
 		{"device", e.Device},
+		{"issuer", e.Issuer},
 	} {
 		if endpoint.url == "" {
 			continue

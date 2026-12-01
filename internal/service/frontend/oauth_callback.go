@@ -52,6 +52,7 @@ func oauthCallbackHandler(engine *connect.Engine, completed func()) http.Handler
 		err := engine.Callback(r.Context(), connect.CallbackParams{
 			State:            q.Get("state"),
 			Code:             q.Get("code"),
+			Iss:              q.Get("iss"),
 			Error:            q.Get("error"),
 			ErrorDescription: q.Get("error_description"),
 		})

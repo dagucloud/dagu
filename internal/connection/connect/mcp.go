@@ -32,11 +32,12 @@ var ErrDiscoveryFailed = errors.New("MCP server authorization discovery failed")
 type Discovery struct {
 	// Resource is the canonical URL of the MCP server.
 	Resource string
-	// Issuer is the authorization server's issuer, which its metadata
-	// matched.
-	Issuer string
+	// Internal reports that every address of the MCP server's host was
+	// internal when discovery resolved it, so registration may reach
+	// internal addresses too.
+	Internal bool
 	// Endpoints are the authorization server's authorize, token, and
-	// revoke URLs.
+	// revoke URLs, and its issuer, which its metadata matched.
 	Endpoints connection.Endpoints
 	// RegistrationURL is the dynamic client registration endpoint (RFC
 	// 7591), or empty when the authorization server has none.
@@ -78,6 +79,11 @@ type MCPClientOptions struct {
 	// ClientMetadataURL is the URL of the server's Client ID Metadata
 	// Document, or empty when the server has no public HTTPS URL.
 	ClientMetadataURL string
+	// Client is the kind of client to use, AppKindCIMD or AppKindDCR, or
+	// empty to pick one in the MCP authorization spec's order. A dcr client
+	// serves a server whose public URL the authorization server cannot
+	// reach.
+	Client connection.AppKind
 }
 
 // MCPClient is the client and resource of a new mcp connection.
@@ -99,14 +105,19 @@ type MCPClient struct {
 // that opts names; else, after discovery, the cimd app of the server's
 // authorization server, created on first use, when the authorization
 // server takes Client ID Metadata Documents and opts has the document's
-// URL; else a dcr app registered for the connection alone. An
-// authorization server that takes neither fails with ErrUnsupported, whose
-// text says what client to register. An invalid resource fails with
-// connection.ErrInvalid.
+// URL; else a dcr app registered for the connection alone. opts.Client
+// picks one of the two instead. An authorization server that takes none
+// that may be picked fails with ErrUnsupported, whose text says what client
+// to register. An invalid resource fails with connection.ErrInvalid.
 func (e *Engine) MCPClient(ctx context.Context, resource string, opts MCPClientOptions) (*MCPClient, error) {
 	canonical, err := connection.CanonicalResource(resource)
 	if err != nil {
 		return nil, err
+	}
+	switch opts.Client {
+	case "", connection.AppKindCIMD, connection.AppKindDCR:
+	default:
+		return nil, fmt.Errorf("%w: client %q must be %s or %s", connection.ErrInvalid, opts.Client, connection.AppKindCIMD, connection.AppKindDCR)
 	}
 	if opts.App != "" {
 		app, err := e.store.GetApp(ctx, opts.App)
@@ -115,6 +126,9 @@ func (e *Engine) MCPClient(ctx context.Context, resource string, opts MCPClientO
 		}
 		if app.Provider != connection.ProviderMCP || app.Kind != connection.AppKindBYO {
 			return nil, fmt.Errorf("%w: OAuth app %q is not an %s app that a user registered", connection.ErrInvalid, app.Name, connection.ProviderMCP)
+		}
+		if app.ClientType != connection.ClientTypeWeb && app.ClientType != connection.ClientTypeDesktop {
+			return nil, fmt.Errorf("%w: OAuth app %q has a %s client, which the authorization code grant cannot use", connection.ErrInvalid, app.Name, app.ClientType)
 		}
 		return &MCPClient{App: app, Resource: canonical}, nil
 	}
@@ -127,10 +141,12 @@ func (e *Engine) MCPClient(ctx context.Context, resource string, opts MCPClientO
 		return nil, err
 	}
 	client := &MCPClient{Resource: canonical, Scopes: d.Scopes}
+	cimd := d.ClientMetadataDocuments && opts.ClientMetadataURL != "" && opts.Client != connection.AppKindDCR
+	dcr := d.RegistrationURL != "" && opts.Client != connection.AppKindCIMD
 	switch {
-	case d.ClientMetadataDocuments && opts.ClientMetadataURL != "":
+	case cimd:
 		client.App, client.Registered, err = e.cimdApp(ctx, d, opts.ClientMetadataURL)
-	case d.RegistrationURL != "":
+	case dcr:
 		client.App, err = e.dcrApp(ctx, registrar, d, opts)
 		client.Registered = err == nil
 	default:
@@ -155,14 +171,17 @@ func (e *Engine) cimdApp(ctx context.Context, d *Discovery, clientID string) (*c
 	if err != nil {
 		return nil, false, err
 	}
-	want := &connection.App{ClientID: clientID, Endpoints: &d.Endpoints}
+	// Every cimd app has one client ID, and a discovered authorization
+	// server names any endpoints it likes, so only an app with all of its
+	// endpoints is its own; another server's token URL alone is not.
 	for _, app := range apps {
-		if app.Provider == connection.ProviderMCP && app.Kind == connection.AppKindCIMD && sameClient(app, want) {
+		if app.Provider == connection.ProviderMCP && app.Kind == connection.AppKindCIMD &&
+			app.ClientID == clientID && app.Endpoints != nil && *app.Endpoints == d.Endpoints {
 			return app, false, nil
 		}
 	}
 	created, err := e.store.CreateApp(ctx, &connection.App{
-		Name:       issuerName(d.Issuer),
+		Name:       issuerName(d.Endpoints.Issuer),
 		Provider:   connection.ProviderMCP,
 		Kind:       connection.AppKindCIMD,
 		ClientID:   clientID,
@@ -194,20 +213,28 @@ func (e *Engine) dcrApp(ctx context.Context, registrar Registrar, d *Discovery, 
 }
 
 // noMCPClient is the failure for an authorization server that takes no
-// client Dagu can obtain, saying what to register instead.
+// client Dagu can obtain, or none of the kind opts names, saying what to
+// register instead.
 func noMCPClient(d *Discovery, opts MCPClientOptions) error {
 	redirect := pasteRedirectURI
 	if opts.PublicURL != "" {
 		redirect = strings.TrimRight(opts.PublicURL, "/") + CallbackPath
 	}
-	why := "dynamic client registration"
-	if d.ClientMetadataDocuments {
-		why += ", and this server has no public HTTPS URL for a Client ID Metadata Document"
-	} else {
-		why += " or Client ID Metadata Documents"
+	var why string
+	switch {
+	case opts.Client == connection.AppKindCIMD && !d.ClientMetadataDocuments:
+		why = "takes no Client ID Metadata Document"
+	case opts.Client == connection.AppKindCIMD:
+		why = "takes a Client ID Metadata Document, but this server has no public HTTPS URL to serve it at"
+	case opts.Client == connection.AppKindDCR:
+		why = "offers no dynamic client registration"
+	case d.ClientMetadataDocuments:
+		why = "offers no dynamic client registration, and this server has no public HTTPS URL for a Client ID Metadata Document"
+	default:
+		why = "offers neither dynamic client registration nor Client ID Metadata Documents"
 	}
-	return fmt.Errorf("%w: authorization server %s offers no %s. Register a client there with the redirect URI %s, have an admin add it as an %s app with the authorize URL %s and the token URL %s, and name that app",
-		ErrUnsupported, d.Issuer, why, redirect, connection.ProviderMCP, d.Endpoints.Authorize, d.Endpoints.Token)
+	return fmt.Errorf("%w: authorization server %s %s. Register a client there with the redirect URI %s, have an admin add it as an %s app with the authorize URL %s and the token URL %s, and name that app",
+		ErrUnsupported, d.Endpoints.Issuer, why, redirect, connection.ProviderMCP, d.Endpoints.Authorize, d.Endpoints.Token)
 }
 
 // issuerName names the cimd app of the authorization server issuer.

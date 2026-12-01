@@ -46,6 +46,14 @@ type Endpoints struct {
 	Token     string
 	Revoke    string
 	Device    string
+	// Issuer is the authorization server's issuer, which its metadata
+	// named, or empty when no metadata was read. An authorization response
+	// that names another issuer is refused (RFC 9207).
+	Issuer string
+	// IssuerInResponse reports that the authorization server names its
+	// issuer in every authorization response, so one without it is
+	// refused.
+	IssuerInResponse bool
 }
 
 // Provider is the identity provider a client and its connections belong to.
