@@ -62,12 +62,8 @@ func (a *API) launchSeededDAGRun(ctx context.Context, run seededRun) (queued boo
 	if shouldDispatch && run.dag.Type == ir.TypeBuild {
 		return false, buildRequiresLocalAPIError()
 	}
-	refuse := a.refuseWorkerRun
-	if queueConfigured {
-		refuse = a.refuseQueuedRun
-	}
-	if queueConfigured || shouldDispatch {
-		if err := refuse(); err != nil {
+	if shouldDispatch {
+		if err := a.refuseWorkerRun(); err != nil {
 			return false, err
 		}
 	}

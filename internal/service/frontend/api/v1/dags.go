@@ -2222,9 +2222,6 @@ type enqueueRequest struct {
 }
 
 func (a *API) enqueueDAGRun(ctx context.Context, dag *ir.DAG, req enqueueRequest) error {
-	if err := a.refuseQueuedRun(); err != nil {
-		return err
-	}
 	params, dagRunID := req.params, req.dagRunID
 	if err := launchParamsError(params); err != nil {
 		return err

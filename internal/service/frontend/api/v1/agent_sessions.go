@@ -164,7 +164,8 @@ func (a *API) RestartSubDAGRunStepAgentSession(ctx context.Context, request api.
 
 // loadAgentStatus returns the run that an agent session action writes, the
 // root run or the sub DAG-run, and its status once the run is ready for a
-// manual step mutation.
+// manual step mutation. It refuses the action when resuming the run would
+// send it to a worker outside the default project.
 func (a *API) loadAgentStatus(ctx context.Context, root ir.DAGRunRef, subDAGRunID string) (ir.DAGRunRef, *ir.DAGRunStatus, error) {
 	var (
 		mutationRef ir.DAGRunRef
@@ -196,6 +197,9 @@ func (a *API) loadAgentStatus(ctx context.Context, root ir.DAGRunRef, subDAGRunI
 	}
 	status, err = a.waitForManualStepMutationReady(ctx, attempt, status)
 	if err != nil {
+		return ir.DAGRunRef{}, nil, err
+	}
+	if err := a.refuseResume(ctx, attempt); err != nil {
 		return ir.DAGRunRef{}, nil, err
 	}
 	return mutationRef, status, nil
@@ -393,9 +397,6 @@ func (a *API) respondAgentInteraction(ctx context.Context, root ir.DAGRunRef, su
 	if err := requireAgentRunStopped(status); err != nil {
 		return api.AgentInteractionResponse{}, err
 	}
-	if err := a.refuseResume(ctx, attempt, status, subDAGRunID == ""); err != nil {
-		return api.AgentInteractionResponse{}, err
-	}
 	if err := a.requireAgentOwnerAvailable(ctx, mutationRef, status, stepName); err != nil {
 		return api.AgentInteractionResponse{}, err
 	}
@@ -453,9 +454,6 @@ func (a *API) restartAgentSession(ctx context.Context, root ir.DAGRunRef, subDAG
 		return api.AgentSessionRestartResponse{}, err
 	}
 	if err := requireAgentRunStopped(status); err != nil {
-		return api.AgentSessionRestartResponse{}, err
-	}
-	if err := a.refuseResume(ctx, attempt, status, subDAGRunID == ""); err != nil {
 		return api.AgentSessionRestartResponse{}, err
 	}
 	original, err := cloneManualStatus(status)

@@ -540,6 +540,9 @@ Rules:
 - A request that names a project on a path that takes no `project`
   parameter gets `400`, so it never reads or writes another project's
   data.
+- A run that a request starts, queues, retries, or resumes belongs to the
+  project the request names. A queued run waits in that project's queue,
+  in the default project and in every other one.
 - Every path that reads or writes base config, secrets, profiles,
   notification routes, or incident policies addresses one project. No path
   addresses them outside a project, so a client that writes v2's global

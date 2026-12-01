@@ -16,7 +16,6 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/auth"
 	"github.com/dagucloud/dagu/v2/internal/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/dispatch"
-	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/persis"
 	"github.com/dagucloud/dagu/v2/internal/project"
 	"github.com/dagucloud/dagu/v2/internal/service/projectaccess"
@@ -273,37 +272,22 @@ func hasDAG(ctx context.Context, dags *persis.DAGRepository, name string) bool {
 	return !errors.Is(err, os.ErrNotExist) && !errors.Is(err, persis.ErrDAGNotFound)
 }
 
-// refuseQueuedRun refuses to queue a run outside the default project, whose
-// queues are the only ones the scheduler reads.
-func (a *API) refuseQueuedRun() error {
-	return a.refuseInProject(project.ErrQueuedRun)
-}
-
 // refuseWorkerRun refuses to send a run outside the default project to a
 // worker, since the coordinator records it in the default project.
 func (a *API) refuseWorkerRun() error {
 	return a.refuseInProject(project.ErrWorkerRun)
 }
 
-// refuseResume refuses a manual action on the run of attempt, whose status
-// is status, when resuming the run would queue it or send it to a worker
-// outside the default project. queues reports whether the resume goes
-// through the queue of a run's group, as a root run's does. It runs before
-// the action is saved, so a refused action changes nothing.
-func (a *API) refuseResume(ctx context.Context, attempt dagrun.Attempt, status *ir.DAGRunStatus, queues bool) error {
+// refuseResume refuses a manual action on the run of attempt when resuming
+// the run would send it to a worker outside the default project. It runs
+// before the action is saved, so a refused action changes nothing.
+func (a *API) refuseResume(ctx context.Context, attempt dagrun.Attempt) error {
 	if !a.inOtherProject() {
 		return nil
 	}
 	dag, err := attempt.ReadDAG(ctx)
 	if err != nil {
 		return fmt.Errorf("read DAG: %w", err)
-	}
-	group := status.ProcGroup
-	if group == "" {
-		group = dag.ProcGroup()
-	}
-	if queues && a.config.FindQueueConfig(group) != nil {
-		return a.refuseQueuedRun()
 	}
 	if dispatch.ShouldDispatchToCoordinator(dag, a.coordinatorCli != nil, a.defaultExecMode) {
 		return a.refuseWorkerRun()

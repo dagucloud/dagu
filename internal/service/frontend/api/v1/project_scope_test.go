@@ -19,7 +19,6 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/persis/file"
 	"github.com/dagucloud/dagu/v2/internal/persis/file/projectregistry"
 	"github.com/dagucloud/dagu/v2/internal/profile"
-	"github.com/dagucloud/dagu/v2/internal/project"
 	authservice "github.com/dagucloud/dagu/v2/internal/service/auth"
 	"github.com/dagucloud/dagu/v2/internal/test"
 	"github.com/stretchr/testify/assert"
@@ -146,8 +145,8 @@ func TestProjectParam_HidesProjectsWithoutRole(t *testing.T) {
 		WithBearerToken(viewer.Key).ExpectStatus(http.StatusForbidden).Send(t)
 }
 
-// A run started in a project runs there and is read only through that
-// project. Its project's queues are not read, so it cannot be queued.
+// A run started or queued in a project belongs there and is read only
+// through that project.
 func TestProjectParam_RunsInProject(t *testing.T) {
 	t.Parallel()
 	server, token := setupProjectDAGsServer(t)
@@ -186,14 +185,12 @@ func TestProjectParam_RunsInProject(t *testing.T) {
 		"log %s is outside %s", seeded.Log, paths.LogDir)
 
 	resp = server.Client().Post("/api/v1/dags/etl/enqueue?project=payments", api.EnqueueDAGDAGRunJSONRequestBody{}).
-		WithBearerToken(token).ExpectStatus(http.StatusBadRequest).Send(t)
-	assert.Equal(t, queuedRunRefusal("payments"), errorMessage(t, resp))
-}
-
-// queuedRunRefusal is the error a request gets for queueing a run in the
-// project called name.
-func queuedRunRefusal(name string) string {
-	return project.RefuseOtherProject(name, project.ErrQueuedRun).Error()
+		WithBearerToken(token).ExpectStatus(http.StatusOK).Send(t)
+	var queued api.EnqueueDAGDAGRun200JSONResponse
+	resp.Unmarshal(t, &queued)
+	waitProjectRun(t, server, token, "payments", "etl", queued.DagRunId, queuedRun)
+	queuedPath := "/api/v1/dag-runs/etl/" + queued.DagRunId
+	assert.Equal(t, http.StatusNotFound, projectGet(t, server, token, queuedPath).Response.StatusCode())
 }
 
 // writeProjectSpec writes a DAG file of the given spec to the project's DAG
@@ -232,6 +229,10 @@ func waitProjectRun(t *testing.T, server test.Server, token, projectName, dagNam
 
 func waitingRun(details api.DAGRunDetails) bool {
 	return details.Status == api.Status(ir.Waiting)
+}
+
+func queuedRun(details api.DAGRunDetails) bool {
+	return details.Status == api.Status(ir.Queued)
 }
 
 // Deleting or renaming a project's DAG moves or removes the project's own
@@ -360,9 +361,8 @@ func createProfile(t *testing.T, server test.Server, projectName string, in prof
 }
 
 // A human task or an approval in a project other than the default one
-// would resume its run through a queue that no scheduler reads, so it is
-// refused before anything is saved.
-func TestProjectParam_RefusesQueuedResume(t *testing.T) {
+// resumes its run through the project's own queue.
+func TestProjectParam_QueuedResume(t *testing.T) {
 	t.Parallel()
 	server, token := setupProjectDAGsServerWith(t, func(cfg *config.Config) {
 		cfg.Queues.Enabled = true
@@ -393,19 +393,16 @@ func TestProjectParam_RefusesQueuedResume(t *testing.T) {
 `)
 
 	review := startProjectRun(t, server, token, "payments", "review", waitingRun)
-	resp := server.Client().Post("/api/v1/dag-runs/review/"+review.DagRunId+"/human-tasks/review/complete?project=payments",
-		map[string]any{"count": 3}).WithBearerToken(token).ExpectStatus(http.StatusBadRequest).Send(t)
-	assert.Equal(t, queuedRunRefusal("payments"), errorMessage(t, resp))
-	task := waitProjectRun(t, server, token, "payments", "review", review.DagRunId, waitingRun).Nodes[0]
-	assert.Equal(t, api.NodeStatus(ir.NodeWaiting), task.Status)
-	assert.Nil(t, task.HumanTaskCompletedBy, "the completion is saved")
+	server.Client().Post("/api/v1/dag-runs/review/"+review.DagRunId+"/human-tasks/review/complete?project=payments",
+		map[string]any{"count": 3}).WithBearerToken(token).ExpectStatus(http.StatusOK).Send(t)
+	task := waitProjectRun(t, server, token, "payments", "review", review.DagRunId, queuedRun).Nodes[0]
+	assert.NotNil(t, task.HumanTaskCompletedBy, "the completion is not saved")
 
 	gated := startProjectRun(t, server, token, "payments", "gated", waitingRun)
-	resp = server.Client().Post("/api/v1/dag-runs/gated/"+gated.DagRunId+"/steps/gate/approve?project=payments",
-		api.ApproveStepRequest{}).WithBearerToken(token).ExpectStatus(http.StatusBadRequest).Send(t)
-	assert.Equal(t, queuedRunRefusal("payments"), errorMessage(t, resp))
-	after := waitProjectRun(t, server, token, "payments", "gated", gated.DagRunId, waitingRun)
-	assert.Nil(t, after.Nodes[0].ApprovedAt, "the approval is saved")
+	server.Client().Post("/api/v1/dag-runs/gated/"+gated.DagRunId+"/steps/gate/approve?project=payments",
+		api.ApproveStepRequest{}).WithBearerToken(token).ExpectStatus(http.StatusOK).Send(t)
+	after := waitProjectRun(t, server, token, "payments", "gated", gated.DagRunId, queuedRun)
+	assert.NotNil(t, after.Nodes[0].ApprovedAt, "the approval is not saved")
 }
 
 // A path that takes no project refuses one, rather than answer for

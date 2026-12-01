@@ -1524,7 +1524,7 @@ func (a *API) ApproveDAGRunStep(ctx context.Context, request api.ApproveDAGRunSt
 	if err != nil {
 		return nil, fmt.Errorf("error waiting for dag-run to settle: %w", err)
 	}
-	if err := a.refuseResume(ctx, attempt, dagStatus, true); err != nil {
+	if err := a.refuseResume(ctx, attempt); err != nil {
 		return nil, err
 	}
 	if dagStatus.Status != ir.Waiting {
@@ -1650,7 +1650,7 @@ func (a *API) ApproveSubDAGRunStep(ctx context.Context, request api.ApproveSubDA
 	if err != nil {
 		return nil, fmt.Errorf("error waiting for sub DAG-run to settle: %w", err)
 	}
-	if err := a.refuseResume(ctx, attempt, dagStatus, false); err != nil {
+	if err := a.refuseResume(ctx, attempt); err != nil {
 		return nil, err
 	}
 	if dagStatus.Status != ir.Waiting {
@@ -2095,7 +2095,7 @@ func (a *API) PushBackDAGRunStep(ctx context.Context, request api.PushBackDAGRun
 	if err != nil {
 		return nil, fmt.Errorf("error waiting for dag-run to settle: %w", err)
 	}
-	if err := a.refuseResume(ctx, attempt, dagStatus, true); err != nil {
+	if err := a.refuseResume(ctx, attempt); err != nil {
 		return nil, err
 	}
 	if dagStatus.Status != ir.Waiting {
@@ -2234,7 +2234,7 @@ func (a *API) PushBackSubDAGRunStep(ctx context.Context, request api.PushBackSub
 	if err != nil {
 		return nil, fmt.Errorf("error waiting for sub DAG-run to settle: %w", err)
 	}
-	if err := a.refuseResume(ctx, attempt, dagStatus, false); err != nil {
+	if err := a.refuseResume(ctx, attempt); err != nil {
 		return nil, err
 	}
 	if dagStatus.Status != ir.Waiting {
@@ -3521,9 +3521,6 @@ func retryPathRequestError(err error) error {
 // Retries respect global queue capacity because the queue processor picks them up
 // when capacity is available.
 func (a *API) enqueueRetry(ctx context.Context, status *ir.DAGRunStatus, dag *ir.DAG) error {
-	if err := a.refuseQueuedRun(); err != nil {
-		return err
-	}
 	eventCtx := a.withEventContext(ctx)
 	opts := queue.EnqueueRetryOptions{Processes: a.procRepository}
 	if actor := triggerActorFromContext(ctx); actor != "" {
@@ -4060,9 +4057,6 @@ func (a *API) enqueuePreparedDAGRun(
 	targetNodes []string,
 	slot *requestedSlot,
 ) error {
-	if err := a.refuseQueuedRun(); err != nil {
-		return err
-	}
 	return a.enqueuePreparedDAGRunIn(ctx, a.defaultRunQueue(), dag, params, dagRunID, triggerType,
 		profileName, noReuse, workerSelector, targetNodes, slot)
 }
@@ -4449,9 +4443,6 @@ func (a *API) resumeWaitingDAGRun(ctx context.Context, ref ir.DAGRunRef, status 
 		opts.TriggerActor = &actor
 	}
 	if a.config.FindQueueConfig(group) != nil {
-		if err := a.refuseQueuedRun(); err != nil {
-			return err
-		}
 		_, err := queue.EnqueueRetry(ctx, a.dagRunRepository, a.queueStore, dag, status, opts)
 		return err
 	}
