@@ -80,9 +80,6 @@ type Context struct {
 	// SecretValues, when non-nil, holds the secret values the run resolved
 	// its secrets from in place of their providers.
 	SecretValues map[string]string
-	// RunSecrets holds the values of every secret of the run, for masking. The
-	// scope of a step can hold fewer secrets (Spec 103).
-	RunSecrets *RunSecrets
 	// RunWorkDir is the work directory of the run (DAG_RUN_WORK_DIR). Unlike
 	// the variable, a step cannot change it.
 	RunWorkDir string
@@ -718,8 +715,6 @@ func NewContext(
 	if hasUntrustedStep {
 		options.StepGate = NewStepGate()
 	}
-	options.RunSecrets = NewRunSecrets(nil)
-	options.RunSecrets.AddMap(scope.AllSecrets())
 
 	return context.WithValue(ctx, dagCtxKey{}, options.Context)
 }

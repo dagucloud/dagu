@@ -5,6 +5,8 @@ package runctx_test
 
 import (
 	"context"
+	"maps"
+	"slices"
 	"testing"
 
 	cmnvalue "github.com/dagucloud/dagu/v2/internal/cmn/value"
@@ -60,8 +62,8 @@ func TestStepContextFiltersSecrets(t *testing.T) {
 			assert.NotContains(t, entry, "git-value", step.Name)
 			assert.NotContains(t, entry, "api-value", step.Name)
 		}
-		assert.Contains(t, scoped.SecretsForMasking(), "GIT_TOKEN=git-value", "masking keeps every secret")
-		assert.Contains(t, scoped.SecretsForMasking(), "API_KEY=api-value")
+		masked := slices.Collect(maps.Values(scoped.EnvScope.AllSecrets()))
+		assert.ElementsMatch(t, []string{"git-value", "api-value"}, masked, "masking keeps every secret")
 	}
 
 	// The run context itself keeps each secret.
