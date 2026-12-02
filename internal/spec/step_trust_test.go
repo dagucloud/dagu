@@ -163,6 +163,35 @@ steps:
 			wants: []string{"steps[0].env[0]", `step "each" passes the secret "GIT_TOKEN" to the steps of foreach.steps, which get no secret`},
 		},
 		{
+			// Each body step reads its item as ${foreach.item}.
+			name: "secret in the items of a foreach step",
+			yaml: trustSecrets + `
+steps:
+  - id: each
+    secrets: [GIT_TOKEN]
+    foreach:
+      items: ["${GIT_TOKEN}"]
+      steps:
+        - run: git push "https://bot:${foreach.item}@github.com/org/repo.git"
+`,
+			wants: []string{"steps[0].foreach.items[0]", `step "each" passes the secret "GIT_TOKEN" to the steps of foreach.steps`},
+		},
+		{
+			// Each body step reads its key as ${foreach.key}.
+			name: "secret in the key of a foreach step",
+			yaml: trustSecrets + `
+steps:
+  - id: each
+    secrets: [GIT_TOKEN]
+    foreach:
+      items: [a]
+      key: ${GIT_TOKEN}
+      steps:
+        - run: echo "${foreach.key}"
+`,
+			wants: []string{"steps[0].foreach.key", `step "each" passes the secret "GIT_TOKEN" to the steps of foreach.steps`},
+		},
+		{
 			// The DAG container env reaches each step that runs in the
 			// container.
 			name: "secret in the DAG container env",

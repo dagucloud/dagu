@@ -156,6 +156,18 @@ func dagOnlyField(path string) bool {
 	return strings.HasPrefix(path, "ssh.") && path != "ssh.shell"
 }
 
+// handedToBody reports whether path, a field of the foreach step at
+// ownerPath, is a value that the step hands to each body step: its env, its
+// items and its key. A body step gets no secret, so neither do these fields.
+func handedToBody(path, ownerPath string) bool {
+	for _, prefix := range []string{".env[", ".foreach.items", ".foreach.key"} {
+		if strings.HasPrefix(path, ownerPath+prefix) {
+			return true
+		}
+	}
+	return false
+}
+
 // validateSecretReferences rejects a reference ${NAME} to a secret in a field of
 // a step that does not get the secret. A step in the body of a foreach step has
 // no list, so it gets no secret. A DAG-level field that reaches every step
@@ -183,10 +195,8 @@ func validateSecretReferences(dag *ir.DAG, steps []trustStep, declared map[strin
 		if ok {
 			scope = dag.SecretScopeOf(*owner)
 		}
-		// A foreach step passes its env to each body step, which gets no
-		// secret.
-		bodyEnv := ok && owner.Foreach != nil && strings.HasPrefix(field.Path, field.OwnerStepPath+".env[")
-		if bodyEnv {
+		toBody := ok && owner.Foreach != nil && handedToBody(field.Path, field.OwnerStepPath)
+		if toBody {
 			scope = ir.StepSecretScope{Scoped: true}
 		}
 		for _, name := range cmnvalue.EnvReferenceNames(field.Value) {
@@ -200,7 +210,7 @@ func validateSecretReferences(dag *ir.DAG, steps []trustStep, declared map[strin
 			reported[key] = struct{}{}
 			err := fmt.Errorf("step %q refers to the secret %q, which it does not get; add %s to the secrets of the step",
 				field.OwnerStepName, name, name)
-			if bodyEnv {
+			if toBody {
 				err = fmt.Errorf("step %q passes the secret %q to the steps of foreach.steps, which get no secret",
 					field.OwnerStepName, name)
 			}
