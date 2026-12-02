@@ -143,8 +143,9 @@ Implemented so far:
   reconnecting and for connected ones whose reported refresh token expiry
   is within two days. The Connections page and the connection page show
   the time left until that expiry.
-- The DAG editor ([User Interface](#user-interface)): `connection`
-  completes the names of the workspace's connections that fit the field,
+- The DAG editor ([User Interface](#user-interface)): for a DAG of this
+  server, not of a remote node, `connection` completes the names of the
+  connections of the workspace the draft names that fit the field,
   every one in `mcp.call` and all but `mcp` ones in `http.request` and
   mail accounts, and an `mcp.call`'s `server`, `tool`, and `arguments`
   keys complete from its connection's tools. Each list is read once per
