@@ -33,9 +33,12 @@ type ConnectionChange struct {
 // ConnectionName names a connection.
 type ConnectionName struct {
 	// Workspace is empty for a connection of DAGs without a workspace
-	// label.
+	// label, and for the notification connection.
 	Workspace string `json:"workspace,omitempty"`
 	Name      string `json:"name"`
+	// Notification marks the notification connection, which belongs to no
+	// workspace.
+	Notification bool `json:"notification,omitempty"`
 }
 
 // NotificationReader reads the events that notifications report: DAG-run
