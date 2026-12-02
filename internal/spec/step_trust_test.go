@@ -59,7 +59,7 @@ steps:
     secrets: [GIT_TOKEN]
     run: echo ${GIT_TOKEN} ${API_KEY}
 `,
-			wants: []string{`step "push"`, `the field steps[0].run refers to the secret "API_KEY"`, "does not get"},
+			wants: []string{`field 'steps[0].run': step "push" refers to the secret "API_KEY", which it does not get`},
 		},
 		{
 			name: "reference in a step with no list",

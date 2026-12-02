@@ -158,9 +158,9 @@ func validateSecretReferences(dag *ir.DAG, steps []trustStep, declared map[strin
 				continue
 			}
 			reported[key] = struct{}{}
-			errs = append(errs, ir.NewValidationError(field.noticeFieldPath(), field.Value,
-				fmt.Errorf("step %q: the field %s refers to the secret %q, which the step does not get; add it to the list secrets of the step",
-					field.OwnerStepName, field.noticeFieldPath(), name)))
+			errs = append(errs, ir.NewValidationError(field.noticeFieldPath(), nil,
+				fmt.Errorf("step %q refers to the secret %q, which it does not get; add %s to the secrets of the step",
+					field.OwnerStepName, name, name)))
 		}
 	}
 	return errs
