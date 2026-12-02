@@ -395,7 +395,8 @@ The schema is as follows.
 A tool step must not evaluate text that the model sets: an input of this
 schema. The target step fails when it starts if the template of the custom
 action puts such an input into a command, a script, a precondition or an
-`eval`. The child DAG of a `dag.run` tool step gets the check of a tool DAG in
+`eval`. An env entry of the template whose value holds such an input counts
+as an input, as in [Spec 059](059-chat-completion.md#tool-calling). The child DAG of a `dag.run` tool step gets the check of a tool DAG in
 [Spec 059](059-chat-completion.md#tool-calling).
 
 A call resets the step and runs it. One tool step runs at most 5 times in one
