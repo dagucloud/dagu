@@ -81,6 +81,17 @@ func TestBuildToolRegistryDefaultDescription(t *testing.T) {
 	assert.Equal(t, "Run the DAG quiet.", registry.ToLLMTools()[0].Function.Description)
 }
 
+// A description is sent as the DAG writes it, so the prompt of a step stays
+// the same.
+func TestBuildToolRegistryKeepsTheDescriptionAsWritten(t *testing.T) {
+	t.Parallel()
+
+	ctx := catalogContext(t, map[string]*ir.DAG{"lookup": toolDAG("lookup", "Look up an order.\n")})
+	registry, err := BuildToolRegistry(ctx, &ir.LLMConfig{ToolEntries: []ir.ToolEntry{listedEntry("lookup")}})
+	require.NoError(t, err)
+	assert.Equal(t, "Look up an order.\n", registry.ToLLMTools()[0].Function.Description)
+}
+
 func TestBuildToolRegistryNoToolsGivesNil(t *testing.T) {
 	t.Parallel()
 

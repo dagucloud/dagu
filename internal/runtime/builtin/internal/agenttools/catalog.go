@@ -68,8 +68,8 @@ func (b *catalogBuilder) addDAG(entry ir.ToolEntry, path string) error {
 		return err
 	}
 
-	description := strings.TrimSpace(dag.Description)
-	if description == "" {
+	description := dag.Description
+	if strings.TrimSpace(description) == "" {
 		description = "Run the DAG " + firstNonEmpty(entry.Name, entry.DAG) + "."
 	}
 	info := &toolInfo{
