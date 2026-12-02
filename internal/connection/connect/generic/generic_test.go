@@ -616,11 +616,7 @@ func TestImport(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t, oauth2test.Options{ExpiresIn: 3600, IDClaims: map[string]any{"sub": "sub-1", "email": "user@example.com"}})
 	source := f.connection(t, connection.GrantAuthorizationCode)
-	f.signIn(t, source)
-	given := f.state(t, source).RefreshToken
-	// The source leaves without revoking, as a mail account's oauth block
-	// would still hold the token.
-	require.NoError(t, f.store.Delete(t.Context(), source.Key()))
+	given := f.server.Grant()
 	imported := func(name, refreshToken string) (*connect.ImportResult, error) {
 		conn := &connection.Connection{
 			Workspace: "ops", Name: name, Provider: connection.ProviderOAuth2, App: source.App,

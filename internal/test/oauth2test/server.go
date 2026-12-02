@@ -202,6 +202,17 @@ func (s *Server) Consent(t testing.TB, authorizationURL string) string {
 	return resp.Header.Get("Location")
 }
 
+// Grant returns a new refresh token that the server accepts, as a consent
+// made outside Dagu leaves one.
+func (s *Server) Grant() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.issued++
+	rt := "rt-" + strconv.Itoa(s.issued)
+	s.refresh[rt] = true
+	return rt
+}
+
 // Requests returns the token requests the server answered, in order.
 func (s *Server) Requests() []Request {
 	s.mu.Lock()
