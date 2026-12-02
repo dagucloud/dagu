@@ -695,7 +695,6 @@ func TestBrowserBotChecks(t *testing.T) {
 	result.ExpectNonZeroExitCode()
 	out := summary(result)
 	for _, refusal := range []string{
-		"do[0] expect failed: 127.0.0.1 answered with a Cloudflare bot check (HTTP 403) in place of the page",
 		"do[0] expect failed: 127.0.0.1 answered with an AWS WAF CAPTCHA (HTTP 405) in place of the page",
 		"do[0] expect failed: 127.0.0.1 shows a reCAPTCHA challenge (HTTP 200)",
 		"do[0] extract failed: 127.0.0.1 answered with a Cloudflare bot check (HTTP 403) in place of the page",

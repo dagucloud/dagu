@@ -166,7 +166,7 @@ func checkRunnable(path string, uid, gid uint32) error {
 	if !info.Mode().IsRegular() {
 		return fmt.Errorf("binary %s is not a regular file", path)
 	}
-	if err := checkTraversable(path); err != nil {
+	if err := (&isolation{uid: uid, gid: gid}).checkTraversable(path); err != nil {
 		return fmt.Errorf("binary %s: %w", path, err)
 	}
 	owner, group := ownerOf(info)

@@ -986,7 +986,7 @@ func TestLogHandler_AgentStream(t *testing.T) {
 			Name: "test-dag", DAGRunID: "run-123", AttemptID: "attempt-1",
 			Nodes: []*ir.Node{{Step: ir.Step{Name: "review"}}},
 		}
-		NewHandler(HandlerConfig{LogDir: logDir}).transformLogPaths(runStatus)
+		NewHandler(HandlerConfig{LogDir: logDir}).transformLogPaths(context.Background(), runStatus)
 		stdoutPath := runStatus.Nodes[0].Stdout
 
 		stdout, err := os.ReadFile(stdoutPath)

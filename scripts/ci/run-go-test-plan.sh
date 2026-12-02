@@ -9,7 +9,9 @@
 # Each line of PLAN runs as COMMAND ARG... [-run REGEXP] PACKAGES. The line of
 # packages that run whole and the lines of tests split by name run in two
 # lanes side by side, so the few long split packages overlap the many short
-# ones. When ON_FAILURE is set, bash runs it after each line that fails.
+# ones. When ON_FAILURE is set, bash runs it after each line that fails. When
+# TIMING_DIR is set, each line has gotestsum write its timing events to a file
+# of its own there.
 #
 # Exits 1 when any line fails.
 
@@ -23,8 +25,13 @@ plan=$1
 shift
 
 run_lane() {
-  local status=0 packages run args
+  local lane=$1 line=0 status=0 packages run args
+  shift
   while IFS=$'\t' read -r packages run; do
+    line=$((line + 1))
+    if [[ -n "${TIMING_DIR:-}" ]]; then
+      export GOTESTSUM_JSONFILE_TIMING_EVENTS="${TIMING_DIR}/${lane}-${line}.json"
+    fi
     args=()
     if [[ -n "${run}" ]]; then
       args=(-run "${run}")
@@ -40,9 +47,9 @@ run_lane() {
   return "${status}"
 }
 
-awk -F'\t' '$2 == ""' "${plan}" | run_lane "$@" &
+awk -F'\t' '$2 == ""' "${plan}" | run_lane whole "$@" &
 whole=$!
-awk -F'\t' '$2 != ""' "${plan}" | run_lane "$@" &
+awk -F'\t' '$2 != ""' "${plan}" | run_lane split "$@" &
 split=$!
 
 status=0

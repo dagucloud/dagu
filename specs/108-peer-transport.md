@@ -693,7 +693,9 @@ retry as a new certificate.
   profile. A call with another worker certificate that names the run's
   worker is refused: a request with `PermissionDenied`, the others as for a
   superseded attempt. A call on the peer token acts for any run, as before
-  this spec, since every worker on it shares one credential.
+  this spec, since every worker on it shares one credential. A connection
+  token request is the exception: on the peer token it acts only for the
+  attempt whose claim token it carries (Spec 107 §Workers).
 - A lease written again names the certificate that accepted the run: the
   one that reported the status it is written from, or else the one the
   run's status records. A lease that the stale-run check writes again for

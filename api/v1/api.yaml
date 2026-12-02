@@ -1053,6 +1053,7 @@ paths:
         - $ref: "#/components/parameters/Page"
         - $ref: "#/components/parameters/PerPage"
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
         - $ref: "#/components/parameters/Workspace"
         - name: "name"
           in: "query"
@@ -1144,6 +1145,7 @@ paths:
         - "dags"
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
       requestBody:
         required: true
         content:
@@ -1197,6 +1199,7 @@ paths:
         - "dags"
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
       requestBody:
         required: true
         content:
@@ -1270,6 +1273,7 @@ paths:
         - "dags"
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
         - $ref: "#/components/parameters/DAGFileName"
       responses:
         "200":
@@ -1334,6 +1338,7 @@ paths:
         - "dags"
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
         - $ref: "#/components/parameters/DAGFileName"
       responses:
         "204":
@@ -1360,6 +1365,7 @@ paths:
         - "dags"
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
         - $ref: "#/components/parameters/DAGFileName"
       requestBody:
         required: true
@@ -1534,6 +1540,7 @@ paths:
         - "dags"
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
         - $ref: "#/components/parameters/DAGFileName"
       requestBody:
         required: true
@@ -1610,6 +1617,7 @@ paths:
         - "dags"
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
         - $ref: "#/components/parameters/DAGFileName"
       requestBody:
         required: true
@@ -1707,6 +1715,7 @@ paths:
         - "dags"
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
         - $ref: "#/components/parameters/DAGFileName"
       requestBody:
         required: true
@@ -1805,6 +1814,7 @@ paths:
         - "backfills"
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
         - $ref: "#/components/parameters/DAGFileName"
       requestBody:
         required: true
@@ -1853,6 +1863,7 @@ paths:
         - "backfills"
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
         - $ref: "#/components/parameters/DAGFileName"
       responses:
         "200":
@@ -1886,6 +1897,7 @@ paths:
         - "backfills"
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
         - $ref: "#/components/parameters/DAGFileName"
       responses:
         "204":
@@ -1918,6 +1930,7 @@ paths:
         - "backfills"
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
         - $ref: "#/components/parameters/DAGFileName"
         - name: from
           in: query
@@ -1973,6 +1986,7 @@ paths:
         - "dags"
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
         - $ref: "#/components/parameters/DAGFileName"
         - name: scheduledAt
           in: query
@@ -2021,6 +2035,7 @@ paths:
         - "backfills"
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
         - name: dag
           in: query
           required: false
@@ -2056,6 +2071,7 @@ paths:
         - "backfills"
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
         - $ref: "#/components/parameters/BackfillId"
       responses:
         "200":
@@ -2086,6 +2102,7 @@ paths:
         - "backfills"
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
         - $ref: "#/components/parameters/BackfillId"
         - name: state
           in: query
@@ -2148,6 +2165,7 @@ paths:
         - "backfills"
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
         - $ref: "#/components/parameters/BackfillId"
       requestBody:
         required: false
@@ -2195,6 +2213,7 @@ paths:
         - "backfills"
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
         - $ref: "#/components/parameters/BackfillId"
       requestBody:
         required: false
@@ -2251,6 +2270,7 @@ paths:
         - "dags"
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
         - $ref: "#/components/parameters/DAGFileName"
         - name: includeEphemeral
           in: query
@@ -2316,6 +2336,7 @@ paths:
       operationId: "getDAGDAGRunDetails"
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
         - $ref: "#/components/parameters/DAGFileName"
         - $ref: "#/components/parameters/DAGRunId"
       responses:
@@ -2346,6 +2367,7 @@ paths:
         - "dags"
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
         - $ref: "#/components/parameters/DAGFileName"
         - name: from
           in: query
@@ -2402,6 +2424,7 @@ paths:
         - "dags"
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
         - $ref: "#/components/parameters/DAGFileName"
         - name: from
           in: query
@@ -2463,6 +2486,7 @@ paths:
         - "dags"
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
         - $ref: "#/components/parameters/DAGFileName"
       responses:
         "200":
@@ -2493,6 +2517,7 @@ paths:
         - "dags"
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
         - $ref: "#/components/parameters/DAGFileName"
       responses:
         "200":
@@ -2545,6 +2570,7 @@ paths:
         - "dags"
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
         - $ref: "#/components/parameters/DAGFileName"
       requestBody:
         required: true
@@ -2604,6 +2630,7 @@ paths:
         - "dags"
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
         - $ref: "#/components/parameters/DAGFileName"
       requestBody:
         required: true
@@ -2642,6 +2669,7 @@ paths:
         - "dags"
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
         - $ref: "#/components/parameters/DAGFileName"
       requestBody:
         required: true
@@ -2686,6 +2714,7 @@ paths:
         - "dags"
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
         - $ref: "#/components/parameters/DAGFileName"
       responses:
         "200":
@@ -2724,6 +2753,7 @@ paths:
         - "dags"
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
         - $ref: "#/components/parameters/DAGFileName"
         - name: step
           in: query
@@ -3006,6 +3036,7 @@ paths:
         - "dag-runs"
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
         - $ref: "#/components/parameters/Workspace"
         - $ref: "#/components/parameters/DateTimeFrom"
         - $ref: "#/components/parameters/DateTimeTo"
@@ -3042,6 +3073,7 @@ paths:
         - "dags"
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
         - $ref: "#/components/parameters/Workspace"
       responses:
         "200":
@@ -3067,6 +3099,7 @@ paths:
         - "dags"
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
         - $ref: "#/components/parameters/Workspace"
       responses:
         "200":
@@ -3098,6 +3131,7 @@ paths:
         - "dag-runs"
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
         - $ref: "#/components/parameters/Workspace"
         - $ref: "#/components/parameters/ExcludeServiceDAGRuns"
         - $ref: "#/components/parameters/DateTimeFrom"
@@ -3158,6 +3192,7 @@ paths:
         - "dags"
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
         - name: "fileName"
           in: "query"
           required: true
@@ -3247,6 +3282,7 @@ paths:
         - $ref: "#/components/parameters/DAGRunListLimit"
         - $ref: "#/components/parameters/DAGRunListCursor"
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
         - $ref: "#/components/parameters/Workspace"
         - $ref: "#/components/parameters/ExcludeServiceDAGRuns"
         - name: "name"
@@ -3315,6 +3351,7 @@ paths:
         - "dag-runs"
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
       requestBody:
         required: true
         content:
@@ -3486,6 +3523,7 @@ paths:
         - "dag-runs"
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
       requestBody:
         required: true
         content:
@@ -3568,6 +3606,7 @@ paths:
         - "dag-runs"
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
       requestBody:
         required: true
         content:
@@ -3666,6 +3705,7 @@ paths:
         - $ref: "#/components/parameters/DAGRunListLimit"
         - $ref: "#/components/parameters/DAGRunListCursor"
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
         - $ref: "#/components/parameters/Workspace"
       responses:
         "200":
@@ -3696,6 +3736,7 @@ paths:
         - "dag-runs"
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
         - $ref: "#/components/parameters/DAGName"
         - $ref: "#/components/parameters/DAGRunId"
       responses:
@@ -3731,6 +3772,7 @@ paths:
         - "dag-runs"
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
         - $ref: "#/components/parameters/DAGName"
         - $ref: "#/components/parameters/DAGRunConcreteId"
       responses:
@@ -3764,6 +3806,7 @@ paths:
         - "dag-runs"
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
         - $ref: "#/components/parameters/DAGName"
         - $ref: "#/components/parameters/DAGRunId"
       responses:
@@ -3803,6 +3846,7 @@ paths:
         - "dag-runs"
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
         - $ref: "#/components/parameters/DAGName"
         - $ref: "#/components/parameters/DAGRunId"
       requestBody:
@@ -3884,6 +3928,7 @@ paths:
         - "dag-runs"
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
         - $ref: "#/components/parameters/DAGName"
         - $ref: "#/components/parameters/DAGRunId"
       requestBody:
@@ -3980,6 +4025,7 @@ paths:
         - "dag-runs"
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
         - $ref: "#/components/parameters/DAGName"
         - $ref: "#/components/parameters/DAGRunId"
       requestBody:
@@ -4054,6 +4100,7 @@ paths:
         - "dag-runs"
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
         - $ref: "#/components/parameters/DAGName"
         - $ref: "#/components/parameters/DAGRunId"
         - name: "parentSubDAGRunId"
@@ -4098,6 +4145,7 @@ paths:
         - "dag-runs"
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
         - $ref: "#/components/parameters/DAGName"
         - $ref: "#/components/parameters/DAGRunId"
       responses:
@@ -4125,6 +4173,7 @@ paths:
         - "dag-runs"
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
         - $ref: "#/components/parameters/DAGName"
         - $ref: "#/components/parameters/DAGRunId"
         - $ref: "#/components/parameters/Tail"
@@ -4160,6 +4209,7 @@ paths:
         - "dag-runs"
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
         - $ref: "#/components/parameters/DAGName"
         - $ref: "#/components/parameters/DAGRunId"
       responses:
@@ -4196,6 +4246,7 @@ paths:
         - "dag-runs"
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
         - $ref: "#/components/parameters/DAGName"
         - $ref: "#/components/parameters/DAGRunId"
         - $ref: "#/components/parameters/ArtifactRecursive"
@@ -4228,6 +4279,7 @@ paths:
         - "dag-runs"
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
         - $ref: "#/components/parameters/DAGName"
         - $ref: "#/components/parameters/DAGRunId"
         - $ref: "#/components/parameters/ArtifactPath"
@@ -4260,6 +4312,7 @@ paths:
         - "dag-runs"
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
         - $ref: "#/components/parameters/DAGName"
         - $ref: "#/components/parameters/DAGRunId"
         - $ref: "#/components/parameters/ArtifactPath"
@@ -4298,6 +4351,7 @@ paths:
         - "dag-runs"
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
         - $ref: "#/components/parameters/DAGName"
         - $ref: "#/components/parameters/DAGRunId"
       responses:
@@ -4329,6 +4383,7 @@ paths:
         - "dag-runs"
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
         - $ref: "#/components/parameters/DAGName"
         - $ref: "#/components/parameters/DAGRunId"
       requestBody:
@@ -4405,6 +4460,7 @@ paths:
         - "dag-runs"
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
         - $ref: "#/components/parameters/DAGName"
         - $ref: "#/components/parameters/DAGRunConcreteId"
         - $ref: "#/components/parameters/HumanTaskStepId"
@@ -4468,6 +4524,7 @@ paths:
         - "dag-runs"
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
         - $ref: "#/components/parameters/DAGName"
         - $ref: "#/components/parameters/DAGRunConcreteId"
         - $ref: "#/components/parameters/HumanTaskStepId"
@@ -4538,6 +4595,7 @@ paths:
         - "dag-runs"
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
         - $ref: "#/components/parameters/DAGName"
         - $ref: "#/components/parameters/DAGRunConcreteId"
       responses:
@@ -4581,6 +4639,7 @@ paths:
         - "dag-runs"
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
         - $ref: "#/components/parameters/DAGName"
         - $ref: "#/components/parameters/DAGRunId"
       responses:
@@ -4602,6 +4661,7 @@ paths:
         - "dag-runs"
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
         - $ref: "#/components/parameters/DAGName"
         - $ref: "#/components/parameters/DAGRunId"
         - $ref: "#/components/parameters/StepName"
@@ -4639,6 +4699,7 @@ paths:
         - "dag-runs"
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
         - $ref: "#/components/parameters/DAGName"
         - $ref: "#/components/parameters/DAGRunId"
         - $ref: "#/components/parameters/StepName"
@@ -4697,6 +4758,7 @@ paths:
         - "dag-runs"
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
         - $ref: "#/components/parameters/DAGName"
         - $ref: "#/components/parameters/DAGRunId"
         - $ref: "#/components/parameters/StepName"
@@ -4760,6 +4822,7 @@ paths:
         - "dag-runs"
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
         - $ref: "#/components/parameters/DAGName"
         - $ref: "#/components/parameters/DAGRunId"
         - $ref: "#/components/parameters/StepName"
@@ -4792,6 +4855,7 @@ paths:
         - "dag-runs"
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
         - $ref: "#/components/parameters/DAGName"
         - $ref: "#/components/parameters/DAGRunId"
         - $ref: "#/components/parameters/StepName"
@@ -4824,6 +4888,7 @@ paths:
         - "dag-runs"
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
         - $ref: "#/components/parameters/DAGName"
         - $ref: "#/components/parameters/DAGRunId"
         - $ref: "#/components/parameters/StepName"
@@ -4866,6 +4931,7 @@ paths:
         - "dag-runs"
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
         - $ref: "#/components/parameters/DAGName"
         - $ref: "#/components/parameters/DAGRunId"
         - $ref: "#/components/parameters/StepName"
@@ -4902,6 +4968,7 @@ paths:
         - "dag-runs"
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
         - $ref: "#/components/parameters/DAGName"
         - $ref: "#/components/parameters/DAGRunId"
         - $ref: "#/components/parameters/StepName"
@@ -4935,6 +5002,7 @@ paths:
         - "dag-runs"
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
         - $ref: "#/components/parameters/DAGName"
         - $ref: "#/components/parameters/DAGRunId"
         - $ref: "#/components/parameters/StepName"
@@ -4974,6 +5042,7 @@ paths:
         - "dag-runs"
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
         - $ref: "#/components/parameters/DAGName"
         - $ref: "#/components/parameters/DAGRunId"
         - $ref: "#/components/parameters/StepName"
@@ -5022,6 +5091,7 @@ paths:
         - "dag-runs"
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
         - $ref: "#/components/parameters/DAGName"
         - $ref: "#/components/parameters/DAGRunId"
       responses:
@@ -5062,6 +5132,7 @@ paths:
         - "dag-runs"
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
         - $ref: "#/components/parameters/DAGName"
         - $ref: "#/components/parameters/DAGRunId"
       requestBody:
@@ -5109,6 +5180,7 @@ paths:
         - "dag-runs"
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
         - $ref: "#/components/parameters/DAGName"
         - $ref: "#/components/parameters/DAGRunId"
         - $ref: "#/components/parameters/StepName"
@@ -5141,6 +5213,7 @@ paths:
         - "dag-runs"
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
         - $ref: "#/components/parameters/DAGName"
         - $ref: "#/components/parameters/DAGRunId"
         - $ref: "#/components/parameters/StepName"
@@ -5186,6 +5259,7 @@ paths:
         - "dag-runs"
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
         - $ref: "#/components/parameters/DAGName"
         - $ref: "#/components/parameters/DAGRunId"
       responses:
@@ -5236,6 +5310,7 @@ paths:
         - "dag-runs"
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
         - $ref: "#/components/parameters/DAGName"
         - $ref: "#/components/parameters/DAGRunId"
         - $ref: "#/components/parameters/StepName"
@@ -5292,6 +5367,7 @@ paths:
         - "dag-runs"
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
         - $ref: "#/components/parameters/DAGName"
         - $ref: "#/components/parameters/DAGRunId"
         - $ref: "#/components/parameters/StepName"
@@ -5336,6 +5412,7 @@ paths:
         - "dag-runs"
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
         - $ref: "#/components/parameters/DAGName"
         - $ref: "#/components/parameters/DAGRunId"
         - $ref: "#/components/parameters/StepName"
@@ -5379,6 +5456,7 @@ paths:
         - "dag-runs"
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
         - $ref: "#/components/parameters/DAGName"
         - $ref: "#/components/parameters/DAGRunId"
         - $ref: "#/components/parameters/StepName"
@@ -5433,6 +5511,7 @@ paths:
         - "dag-runs"
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
         - $ref: "#/components/parameters/DAGName"
         - $ref: "#/components/parameters/DAGRunId"
         - $ref: "#/components/parameters/StepName"
@@ -5477,6 +5556,7 @@ paths:
         - "dag-runs"
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
         - $ref: "#/components/parameters/DAGName"
         - $ref: "#/components/parameters/DAGRunId"
         - name: "subDAGRunId"
@@ -5519,6 +5599,7 @@ paths:
         - "dag-runs"
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
         - $ref: "#/components/parameters/DAGName"
         - $ref: "#/components/parameters/DAGRunId"
         - name: "subDAGRunId"
@@ -5562,6 +5643,7 @@ paths:
         - "dag-runs"
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
         - $ref: "#/components/parameters/DAGName"
         - $ref: "#/components/parameters/DAGRunId"
         - $ref: "#/components/parameters/Tail"
@@ -5603,6 +5685,7 @@ paths:
         - "dag-runs"
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
         - $ref: "#/components/parameters/DAGName"
         - $ref: "#/components/parameters/DAGRunId"
         - name: "subDAGRunId"
@@ -5645,6 +5728,7 @@ paths:
         - "dag-runs"
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
         - $ref: "#/components/parameters/DAGName"
         - $ref: "#/components/parameters/DAGRunId"
         - name: "subDAGRunId"
@@ -5683,6 +5767,7 @@ paths:
         - "dag-runs"
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
         - $ref: "#/components/parameters/DAGName"
         - $ref: "#/components/parameters/DAGRunId"
         - name: "subDAGRunId"
@@ -5721,6 +5806,7 @@ paths:
         - "dag-runs"
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
         - $ref: "#/components/parameters/DAGName"
         - $ref: "#/components/parameters/DAGRunId"
         - name: "subDAGRunId"
@@ -5765,6 +5851,7 @@ paths:
         - "dag-runs"
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
         - $ref: "#/components/parameters/DAGName"
         - $ref: "#/components/parameters/DAGRunId"
         - $ref: "#/components/parameters/Tail"
@@ -5808,6 +5895,7 @@ paths:
         - "dag-runs"
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
         - $ref: "#/components/parameters/DAGName"
         - $ref: "#/components/parameters/DAGRunId"
         - name: "subDAGRunId"
@@ -5856,6 +5944,7 @@ paths:
         - "dag-runs"
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
         - $ref: "#/components/parameters/DAGName"
         - $ref: "#/components/parameters/DAGRunId"
         - name: "subDAGRunId"
@@ -5903,6 +5992,7 @@ paths:
         - "dag-runs"
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
         - $ref: "#/components/parameters/DAGName"
         - $ref: "#/components/parameters/DAGRunId"
         - $ref: "#/components/parameters/NodeRunsFailedOnly"
@@ -5939,6 +6029,7 @@ paths:
         - "dag-runs"
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
         - $ref: "#/components/parameters/DAGName"
         - $ref: "#/components/parameters/DAGRunId"
         - name: "subDAGRunId"
@@ -5979,6 +6070,7 @@ paths:
         - "dag-runs"
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
         - $ref: "#/components/parameters/DAGName"
         - $ref: "#/components/parameters/DAGRunId"
         - name: "subDAGRunId"
@@ -6018,6 +6110,7 @@ paths:
         - "dag-runs"
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
         - $ref: "#/components/parameters/DAGName"
         - $ref: "#/components/parameters/DAGRunId"
         - name: "subDAGRunId"
@@ -6063,6 +6156,7 @@ paths:
         - "dag-runs"
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
         - $ref: "#/components/parameters/DAGName"
         - $ref: "#/components/parameters/DAGRunId"
         - name: "subDAGRunId"
@@ -6117,6 +6211,7 @@ paths:
         - "dag-runs"
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
         - $ref: "#/components/parameters/DAGName"
         - $ref: "#/components/parameters/DAGRunId"
         - name: "subDAGRunId"
@@ -6163,6 +6258,7 @@ paths:
         - "dag-runs"
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
         - $ref: "#/components/parameters/DAGName"
         - $ref: "#/components/parameters/DAGRunId"
         - name: "subDAGRunId"
@@ -6216,6 +6312,7 @@ paths:
         - "dag-runs"
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
         - $ref: "#/components/parameters/DAGName"
         - $ref: "#/components/parameters/DAGRunId"
         - name: "subDAGRunId"
@@ -6254,6 +6351,7 @@ paths:
         - "dag-runs"
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
         - $ref: "#/components/parameters/DAGName"
         - $ref: "#/components/parameters/DAGRunId"
         - name: "subDAGRunId"
@@ -6305,6 +6403,7 @@ paths:
         - "dag-runs"
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
         - $ref: "#/components/parameters/DAGName"
         - $ref: "#/components/parameters/DAGRunId"
         - name: "subDAGRunId"
@@ -6355,6 +6454,7 @@ paths:
         - "dag-runs"
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
         - $ref: "#/components/parameters/DAGName"
         - $ref: "#/components/parameters/DAGRunId"
         - name: "subDAGRunId"
@@ -6405,6 +6505,7 @@ paths:
         - "dag-runs"
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
         - $ref: "#/components/parameters/DAGName"
         - $ref: "#/components/parameters/DAGRunId"
         - name: "subDAGRunId"
@@ -6454,6 +6555,7 @@ paths:
         - "dag-runs"
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
         - $ref: "#/components/parameters/DAGName"
         - $ref: "#/components/parameters/DAGRunId"
         - name: "subDAGRunId"
@@ -6513,6 +6615,7 @@ paths:
         - "dag-runs"
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
         - $ref: "#/components/parameters/DAGName"
         - $ref: "#/components/parameters/DAGRunId"
         - name: "subDAGRunId"
@@ -6562,6 +6665,7 @@ paths:
         - "dags"
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
         - $ref: "#/components/parameters/Workspace"
       responses:
         "200":
@@ -16346,6 +16450,14 @@ components:
         minLength: 1
         maxLength: 64
         pattern: "^[A-Za-z0-9_-]+$"
+
+    ProjectSelector:
+      name: project
+      in: query
+      description: "Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does."
+      required: false
+      schema:
+        type: string
 
     ExcludeServiceDAGRuns:
       name: excludeServiceDAGRuns
@@ -26891,7 +27003,7 @@ components:
       properties:
         publicUrl:
           type: string
-          description: "The server's usable public URL, with its base path: server.public_url, else the tunnel URL, else the origin of this request when it reached localhost or a loopback address such as 127.0.0.1 without a proxy: it has no Forwarded, X-Forwarded-*, or X-Real-IP header, and its Origin or Referer, when present, has the same origin. Absent when it has none. A server behind a proxy needs server.public_url."
+          description: "The server's usable public URL, with its base path: public_url, else the tunnel URL, else the origin of this request when it reached localhost or a loopback address such as 127.0.0.1 without a proxy: it has no Forwarded, X-Forwarded-*, or X-Real-IP header, and its Origin or Referer, when present, has the same origin. Absent when it has none. A server behind a proxy needs public_url."
         redirects:
           type: array
           description: "The redirect modes the server offers, in the order the server picks the first that works for the app's client type when mode is omitted. loopback works only for a client that listens on 127.0.0.1, such as the CLI."

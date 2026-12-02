@@ -349,27 +349,46 @@ jobs:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
 
+      # Docker Hub rate-limits pulls per account and per runner IP, and the
+      # shared account runs out under parallel jobs. The images come from
+      # Google's Docker Hub mirror, which has no pull limit, and are tagged
+      # with the Docker Hub names the tests use, so tests find them locally.
+      # Docker Hub stays as the fallback for a tag the mirror lacks.
       - name: Pre-pull integration test images
         shell: bash
         run: |
           images=(
             "alpine:3"
+            "alpine:3.20"
+            "alpine:latest"
             "busybox:latest"
+            "nginx:alpine"
             "redis:7-alpine"
             "bitnamilegacy/minio:2025.7.23-debian-12-r5"
           )
 
-          for image in "${images[@]}"; do
-            for attempt in 1 2 3 4; do
-              if docker pull "${image}"; then
-                break
+          pull() {
+            for attempt in 1 2 3; do
+              if docker pull --quiet "$1"; then
+                return 0
               fi
-              if [[ "${attempt}" -eq 4 ]]; then
-                echo "failed to pull ${image}" >&2
-                exit 1
+              if [[ "${attempt}" -lt 3 ]]; then
+                sleep "$((attempt * 5))"
               fi
-              sleep "$((attempt * 5))"
             done
+            return 1
+          }
+
+          for image in "${images[@]}"; do
+            repo="${image}"
+            [[ "${repo}" == */* ]] || repo="library/${repo}"
+            mirror="mirror.gcr.io/${repo}"
+            if pull "${mirror}"; then
+              docker tag "${mirror}" "${image}"
+            elif ! pull "${image}"; then
+              echo "failed to pull ${image}" >&2
+              exit 1
+            fi
           done
 
       - name: Plan test shard
@@ -394,10 +413,16 @@ jobs:
         shell: bash
         env:
           GORACE: atexit_sleep_ms=0
+          TIMING_DIR: .local/go-test-timing
         run: |
           go install gotest.tools/gotestsum
           scripts/ci/run-go-test-plan.sh "${RUNNER_TEMP}/go-test-plan.tsv" \
             gotestsum --format=standard-quiet -- -v -race -count=1 -ldflags="${GO_LDFLAGS}"
+
+      - name: Report the slowest tests
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: cat .local/go-test-timing/*.json | gotestsum tool slowest --num 40
 
       # The conformance suite drives the dagu binary built above, which has
       # no race detector, so the detector would only slow the harness. It is
@@ -545,12 +570,19 @@ jobs:
           # Report port use right away: ports held in TIME_WAIT free up about
           # two minutes after a failure, before a later step runs.
           ON_FAILURE: pwsh -NoProfile -NonInteractive -File scripts/ci/windows-socket-report.ps1
+          TIMING_DIR: .local/go-test-timing
         # The Windows tests are bound by CPU, so two tests at a time in each
         # package take about as long as four, and the processes the tests
         # start wait less for a CPU.
         run: |
+          go install gotest.tools/gotestsum
           scripts/ci/run-go-test-plan.sh "${RUNNER_TEMP}/go-test-plan.tsv" \
-            go test -timeout=20m -count=1 -parallel=2 -ldflags="${GO_LDFLAGS}"
+            gotestsum --format=standard-quiet -- -timeout=20m -count=1 -parallel=2 -ldflags="${GO_LDFLAGS}"
+
+      - name: Report the slowest tests
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: cat .local/go-test-timing/*.json | gotestsum tool slowest --num 40
 
       # Conformance fixtures spawn Windows PowerShell (powershell.exe) under a
       # bounded command-substitution timeout. The first spawn on a fresh runner
@@ -593,3 +625,37 @@ jobs:
         with:
           path: ${{ steps.go.outputs.cache-paths }}
           key: ${{ steps.go.outputs.cache-key }}
+
+  # Each commit on main saves its Go caches under keys of its own, and a
+  # restore takes the newest, so the older ones only fill the 10 GB the
+  # repository may keep, and GitHub then evicts caches still in use, such as
+  # the Windows one. This job keeps the newest Go cache of each kind and
+  # deletes the rest. It checks out no code, since its token may delete caches.
+  prune-go-caches:
+    name: Prune Go caches
+    needs: [golint, test-ubuntu, test-windows]
+    if: ${{ !cancelled() && github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - name: Delete all but the newest Go cache of each kind
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          # A key ends in the hash of go.sum and the commit; the rest names
+          # the kind, such as go-test-Windows.
+          seen=" "
+          gh cache list --ref refs/heads/main --key go- --sort created_at --order desc \
+            --limit 100 --json id,key --jq '.[] | "\(.id) \(.key)"' |
+            while read -r id key; do
+              kind="${key%-*-*}"
+              if [[ "${seen}" == *" ${kind} "* ]]; then
+                gh cache delete "${id}"
+                echo "Deleted ${key}"
+              else
+                seen+="${kind} "
+              fi
+            done

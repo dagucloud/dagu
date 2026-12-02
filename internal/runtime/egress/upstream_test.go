@@ -104,22 +104,20 @@ func TestNewUpstreamErrorHidesTheRestOfTheURL(t *testing.T) {
 	}
 }
 
-// The forms are x-api-key, bearer and anthropic-oauth. Another name is an error
-// that names each of them.
+// The forms are x-api-key and bearer. Another name, anthropic-oauth included, is
+// an error that names each of them.
 func TestUpstreamAuthForms(t *testing.T) {
 	t.Parallel()
 
-	for _, form := range []string{"x-api-key", "bearer", "anthropic-oauth"} {
+	for _, form := range []string{"x-api-key", "bearer"} {
 		auth, err := egress.ParseUpstreamAuth(form)
 		require.NoError(t, err)
 		assert.Equal(t, form, string(auth))
 	}
-	for _, form := range []string{"", "Bearer", "basic"} {
+	for _, form := range []string{"", "Bearer", "basic", "anthropic-oauth"} {
 		_, err := egress.ParseUpstreamAuth(form)
 		require.Error(t, err, form)
-		assert.Contains(t, err.Error(), `"x-api-key"`)
-		assert.Contains(t, err.Error(), `"bearer"`)
-		assert.Contains(t, err.Error(), `"anthropic-oauth"`)
+		assert.Contains(t, err.Error(), `expected "x-api-key" or "bearer"`)
 		assert.Contains(t, err.Error(), fmt.Sprintf("%q", form))
 	}
 	_, err := egress.NewUpstream("https://api.example.com", egress.UpstreamAuth("basic"), "k")

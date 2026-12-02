@@ -173,22 +173,6 @@ func TestCreateRejectsInvalidInput(t *testing.T) {
 	assert.Empty(t, secrets)
 }
 
-func TestCreateOAuthNeedsTheAnthropicProtocol(t *testing.T) {
-	ctx := context.Background()
-	f := newFixture(t)
-
-	in := globalInput("cle1", keyOne, []string{"*"}, []string{"*"})
-	in.Auth = aiendpoint.AuthAnthropicOAuth
-	ep, err := f.svc.Create(ctx, in)
-	require.NoError(t, err)
-	assert.Equal(t, aiendpoint.AuthAnthropicOAuth, ep.Auth)
-
-	bad := globalInput("cle2", keyOne, []string{"*"}, []string{"*"})
-	bad.Preset, bad.Protocol, bad.Auth = "openai", aiendpoint.ProtocolOpenAI, aiendpoint.AuthAnthropicOAuth
-	_, err = f.svc.Create(ctx, bad)
-	require.ErrorIs(t, err, aiendpoint.ErrInvalid)
-}
-
 func TestCustomPresetNeedsAddressAndAuth(t *testing.T) {
 	ctx := context.Background()
 	f := newFixture(t)

@@ -97,12 +97,12 @@ steps:
 	}
 	require.NoError(t, handler.Handle(ctx, task))
 
-	base := coordinator.SecretReferenceRun{
+	base := coordinator.WorkerAttempt{
 		WorkerID: "step-secret-worker", AttemptKey: "attempt-key-1", AttemptID: "attempt-1", DAGName: "step-secret-dag",
 	}
 	withStep := base
 	withStep.StepName = "main"
-	assert.Equal(t, []coordinator.SecretReferenceRun{base, withStep}, client.resolvedRuns())
+	assert.Equal(t, []coordinator.WorkerAttempt{base, withStep}, client.resolvedRuns())
 	assert.Equal(t, []bool{true, false}, client.resolvedChecks(), "a check with no value, then the value for the step")
 
 	reported := client.reportedStatuses()

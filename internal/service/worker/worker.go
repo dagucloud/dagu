@@ -34,6 +34,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/service/healthcheck"
 	"github.com/dagucloud/dagu/v2/internal/service/resource"
 	"github.com/dagucloud/dagu/v2/internal/serviceregistry"
+	"github.com/dagucloud/dagu/v2/internal/spec"
 	coordinatorv1 "github.com/dagucloud/dagu/v2/proto/coordinator/v1"
 )
 
@@ -476,7 +477,7 @@ func (w *Worker) cleanupAgentSessions(ctx context.Context) {
 		}
 		completeCtx, completeCancel := context.WithTimeout(ctx, 15*time.Second)
 		_, completeErr := client.CompleteAgentSessionCleanupTo(completeCtx, owner, &coordinatorv1.CompleteAgentSessionCleanupRequest{
-			WorkerId: w.id, JobId: resp.JobId, ClaimToken: resp.ClaimToken, Error: message,
+			WorkerId: w.id, JobId: resp.JobId, ClaimToken: resp.ClaimToken, Error: message, Project: resp.Project,
 		})
 		completeCancel()
 		if completeErr != nil {
@@ -905,6 +906,7 @@ func (t *trackingHandler) Handle(ctx context.Context, task *coordinatorv1.Task) 
 		ParentDagRunName: task.ParentDagRunName,
 		ParentDagRunId:   task.ParentDagRunId,
 		AttemptKey:       attemptKey,
+		Project:          task.GetProject(),
 	}
 
 	if task.AttemptKey != "" && owner.Host != "" {
@@ -1201,8 +1203,9 @@ func (w *Worker) sendHeartbeat(ctx context.Context) error {
 		Version: config.Version,
 		// The remote task handler asks the coordinator for connection
 		// tokens, so the worker may run a DAG that declares connections.
-		ConnectionTokens: true,
-		Environment:      coordinator.ProcessEnvironment(),
+		ConnectionTokens:    true,
+		ConnectionConsumers: spec.SupportedConnectionConsumers(),
+		Environment:         coordinator.ProcessEnvironment(),
 	}
 
 	resp, err := w.coordinatorCli.Heartbeat(ctx, req)

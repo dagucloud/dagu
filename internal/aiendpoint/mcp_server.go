@@ -12,8 +12,6 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
-
-	secretref "github.com/dagucloud/dagu/v2/internal/secret/ref"
 )
 
 // This file has the MCP server entries of Spec 095, "MCP servers with
@@ -23,7 +21,7 @@ import (
 
 const (
 	// MCPSecretRefPrefix starts the ref of the managed secret of a credential.
-	MCPSecretRefPrefix = secretref.ReservedPrefix + "mcp/"
+	MCPSecretRefPrefix = refPrefix + "mcp/"
 	// MCPTokenHeader is the header that a token gives. The ref of the secret of a
 	// token ends with it. An entry has a token or a header with this name, never
 	// both, so the ref is unique.

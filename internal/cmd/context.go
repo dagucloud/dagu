@@ -648,6 +648,7 @@ func isProgressOutputCommand(cmdName string) bool {
 }
 
 // NewCoordinatorClient creates a new coordinator client using the global peer configuration.
+// Its calls for runs address the runs the command records.
 // Returns a nil client when the coordinator is disabled via configuration.
 func (c *Context) NewCoordinatorClient() (coordinator.Client, error) {
 	if !c.Config.Coordinator.Enabled {
@@ -674,7 +675,7 @@ func (c *Context) coordinatorClient() (coordinator.Client, error) {
 	if err := clientConfig.Validate(); err != nil {
 		return nil, fmt.Errorf("invalid coordinator client configuration: %w", err)
 	}
-	return coordinator.New(c.Persistence.ServiceRegistry, clientConfig), nil
+	return coordinator.InProject(coordinator.New(c.Persistence.ServiceRegistry, clientConfig), c.dispatchProject()), nil
 }
 
 // SubWorkflowRunnerFactory returns the runners of the sub-DAGs of a run that
@@ -701,9 +702,9 @@ func (c *Context) SubWorkflowRunnerFactory(stores executionStores, workerID stri
 		DAGRunArtifactDir:  c.projectPaths().ArtifactDir,
 		StateStoreFor:      c.subDAGStateStore(),
 		EnqueueStoresFor:   c.enqueueStores(),
-		WorkerRefusal:      c.subDAGWorkerRefusal(),
 		// Without a coordinator, a child that needs a CLI provider runs here.
 		LocalAgentRuns: !c.Config.Coordinator.Enabled,
+		Project:        c.dispatchProject(),
 	})
 }
 

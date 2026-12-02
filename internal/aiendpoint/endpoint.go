@@ -21,7 +21,6 @@ import (
 
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/secret"
-	secretref "github.com/dagucloud/dagu/v2/internal/secret/ref"
 	"github.com/dagucloud/dagu/v2/internal/workspace"
 )
 
@@ -39,9 +38,8 @@ type Auth string
 
 // The authentication forms of Spec 093, "Fields".
 const (
-	AuthXAPIKey        Auth = "x-api-key"
-	AuthBearer         Auth = "bearer"
-	AuthAnthropicOAuth Auth = "anthropic-oauth"
+	AuthXAPIKey Auth = "x-api-key"
+	AuthBearer  Auth = "bearer"
 )
 
 const (
@@ -53,8 +51,11 @@ const (
 	// MaxKeyBytes is the longest key, in bytes.
 	MaxKeyBytes = 8192
 
+	// refPrefix starts each ref that this package manages.
+	refPrefix = "ai/"
+
 	// KeyRefPrefix starts the ref of the managed secret of an endpoint.
-	KeyRefPrefix = secretref.ReservedPrefix + "endpoint/"
+	KeyRefPrefix = refPrefix + "endpoint/"
 
 	maxPrefixChars   = 6
 	fingerprintChars = 12

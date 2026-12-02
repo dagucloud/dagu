@@ -717,7 +717,7 @@ steps:
       arguments: { query: "is:unread newer_than:1d" }
 ```
 
-Through a connection, an `auth` error carries `connection`, and `detail: reconnect_required` when the connection needs reconnecting or `detail: insufficient_scope` with the missing `scope`. A server that asks to confirm the action fails the call with `confirmation_required`; approve it once with Try it on the connection's page or with `dagu connection call` (experimental, like connections: they need `experimental_connections: true`), which call the tool anew and do not resume the step, so check that call's result before retrying the run, and save the approval where the provider's form offers that, ask the Workspace admin to change the confirmation rules, or call the provider's API with `http.request` and a token from a `provider: connection` secret.
+Through a connection, an `auth` error carries `connection`, and `detail: reconnect_required` when the connection needs reconnecting or `detail: insufficient_scope` with the missing `scope`. A server that asks to confirm the action fails the call with `confirmation_required`; approve it once with Try it on the connection's page or with `dagu connection call` (experimental, like connections: they need `experimental_connections: true`), which call the tool anew and do not resume the step, so check that call's result before retrying the run, and save the approval where the provider's form offers that, ask the provider's admin to change the confirmation rules, or call the provider's API with `http.request` and a token from a `provider: connection` secret.
 
 `with` fields: `url`, `tool`, `connection`, `server`, `arguments` (object, or a `${...}` reference to a JSON object), `headers`, `include_raw`, `save_binary`.
 

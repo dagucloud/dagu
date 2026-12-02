@@ -150,11 +150,11 @@ steps:
 `, test.ShellQuote(test.Sleep(60*time.Second))), withCoordinatorEnabled())
 	builder := launcher.NewSubCmdBuilder(f.coord.Config)
 
-	require.NoError(t, launcher.Start(f.coord.Context, asUser(builder.Start(f.dagWrapper.DAG, launcher.StartOptions{Quiet: true}))))
+	require.NoError(t, f.launch(asUser(builder.Start(f.dagWrapper.DAG, launcher.StartOptions{Quiet: true}))))
 	first := f.waitForStatus(ir.Running, executionStatusTimeout())
 	require.Equal(t, "worker-1", first.WorkerID)
 
-	require.NoError(t, launcher.Start(f.coord.Context, builder.Restart(f.dagWrapper.DAG, launcher.RestartOptions{Quiet: true})))
+	require.NoError(t, f.launch(builder.Restart(f.dagWrapper.DAG, launcher.RestartOptions{Quiet: true})))
 	var restarted ir.DAGRunStatus
 	f.h.Wait.EventuallyEveryWithin("the new run runs", executionStatusTimeout(), 100*time.Millisecond, func() bool {
 		var err error

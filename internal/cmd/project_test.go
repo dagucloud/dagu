@@ -15,10 +15,12 @@ import (
 	"testing"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/runenv"
+	"github.com/dagucloud/dagu/v2/internal/dispatch"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/persis"
 	"github.com/dagucloud/dagu/v2/internal/persis/file/projectregistry"
 	"github.com/dagucloud/dagu/v2/internal/project"
+	"github.com/dagucloud/dagu/v2/internal/service/coordinator"
 	"github.com/dagucloud/dagu/v2/internal/test"
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
@@ -459,26 +461,33 @@ func TestStartGivesStepsTheProject(t *testing.T) {
 	assert.Empty(t, readOut(t, cleanup))
 }
 
-// A dispatch task does not carry its project yet, so only the default
-// project's runs go to workers.
+// A run sent to a worker carries the project the command addresses, so the
+// coordinator records it there, and that project's base config alone. The
+// default project's runs carry no project, as they did before projects.
 func TestProjectDispatch(t *testing.T) {
 	t.Parallel()
 	h := newProjectsHome(t, true)
 	stop := errors.New("stop after dispatch")
+	defaultBase := "env:\n  - FROM_DEFAULT_BASE: \"1\"\n"
+	require.NoError(t, os.WriteFile(filepath.Join(h.home, "base.yaml"), []byte(defaultBase), 0o600))
 
-	for projectName, dispatched := range map[string]bool{"weather": false, "default": true} {
+	for _, projectName := range []string{"weather", "default"} {
 		ctx, err := NewContext(h.command(t, "start", projectName), nil)
 		require.NoError(t, err)
 		ctx.Quiet = true
 		client := &smtpDispatchClient{err: stop}
-		err = dispatchToCoordinatorAndWait(ctx, &ir.DAG{Name: "gpu"}, "run", runOptions{}, client)
-		if dispatched {
-			require.ErrorIs(t, err, stop)
-			require.NotNil(t, client.task)
-			continue
+		err = dispatchToCoordinatorAndWait(ctx, &ir.DAG{Name: "gpu"}, "run", runOptions{},
+			coordinator.InProject(client, ctx.dispatchProject()))
+		require.ErrorIs(t, err, stop)
+		require.NotNil(t, client.task)
+		want := dispatch.ProjectScope{}
+		if projectName != "default" {
+			want.ID = ctx.project.ID
+			require.NotEmpty(t, want.ID)
 		}
-		require.ErrorContains(t, err, "project weather cannot run DAGs on workers")
-		require.Nil(t, client.task)
+		assert.Equal(t, want, client.task.Project, projectName)
+		// weather has no base.yaml of its own.
+		assert.Equal(t, projectName == "default", client.task.BaseConfig == defaultBase, projectName)
 	}
 }
 
@@ -508,4 +517,45 @@ func TestRestoreRunDAGUsesProjectBaseConfig(t *testing.T) {
 		require.NotNil(t, restored.SMTP)
 		assert.Equal(t, want, restored.SMTP.Host, "project %q", projectName)
 	}
+}
+
+// A definition is not deleted while a distributed run of it is active. A
+// project's own DAG counts the runs its project records, also those of its
+// library as children of a library run. A library file is shared, so its
+// DAG counts the runs of every project.
+func TestRmDefinitionWithActiveDistributedRun(t *testing.T) {
+	t.Parallel()
+	h := newProjectsHome(t, true)
+	h.file(t, "projects/weather/forecast.yaml")
+	shared := h.file(t, "library/shared.yaml")
+	projectID := func(name string) string {
+		ctx, err := NewContext(h.command(t, "rm", name), nil)
+		require.NoError(t, err)
+		require.NotEmpty(t, ctx.project.ID)
+		return ctx.project.ID
+	}
+	ctx, err := NewContext(h.command(t, "rm", "weather"), nil)
+	require.NoError(t, err)
+	for dagName, scope := range map[string]dispatch.ProjectScope{
+		"forecast": {ID: projectID("weather"), Library: true},
+		"shared":   {ID: projectID("intraday"), Library: true},
+	} {
+		require.NoError(t, ctx.Persistence.ActiveDistributedRunStore.Upsert(ctx, dispatch.ActiveDistributedRun{
+			AttemptKey: dagName + "-attempt",
+			DAGRun:     ir.NewDAGRunRef(dagName, dagName+"-run"),
+			AttemptID:  "attempt-1",
+			WorkerID:   "worker-1",
+			Status:     ir.Running,
+			Project:    scope,
+		}))
+	}
+
+	// A bare name finds the library file too, through the repository's
+	// library fallback.
+	for _, arg := range []string{"forecast", shared, "shared"} {
+		_, _, err := h.runDagu(t, []*cobra.Command{Rm()}, "rm", "-d", "-f", "--project", "weather", arg)
+		assert.ErrorContains(t, err, "active distributed run", arg)
+	}
+	assert.FileExists(t, shared)
+	assert.FileExists(t, filepath.Join(h.dags, "projects", "weather", "forecast.yaml"))
 }

@@ -18,7 +18,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/llm/anthropicbeta"
 	"github.com/dagucloud/dagu/v2/internal/runtime/egress"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -186,7 +185,8 @@ func originFormRequest(t *testing.T, proxyAddr, method, target, body string, hea
 // A request in origin form goes to the upstream with the real key. The proxy
 // joins the paths, keeps the query, sets the host of the upstream and drops the
 // credentials of the client, also when the client hides them in the header
-// Connection.
+// Connection. The log line has the digests of the client credential and of the
+// key, and the form, never the key.
 func TestUpstreamInjectsTheKey(t *testing.T) {
 	t.Parallel()
 
@@ -204,7 +204,7 @@ func TestUpstreamInjectsTheKey(t *testing.T) {
 
 			rec, host, port := startRecorder(t, false, nil)
 			upstream := mustUpstream(t, "http://allowed.example.test:"+port+"/base", tc.auth)
-			proxyAddr, _ := upstreamProxy(t, []string{"allowed.example.test:" + port}, upstream, resolverFor("allowed.example.test", host), nil, nil)
+			proxyAddr, logs := upstreamProxy(t, []string{"allowed.example.test:" + port}, upstream, resolverFor("allowed.example.test", host), nil, nil)
 
 			reply := originFormRequest(t, proxyAddr, http.MethodPost, "/v1/messages?beta=true&x=1", `{"model":"m"}`, http.Header{
 				"X-Api-Key":           {"placeholder", "second"},
@@ -230,62 +230,18 @@ func TestUpstreamInjectsTheKey(t *testing.T) {
 			assert.Equal(t, "application/json", got.Header.Get("Content-Type"), "the other headers pass")
 			assert.Equal(t, "2023-06-01", got.Header.Get("Anthropic-Version"), "the other headers pass")
 			assert.Empty(t, got.Header.Values("X-Forwarded-For"), "the proxy adds no header that names the client")
-		})
-	}
-}
-
-// The form anthropic-oauth sends the key as a Bearer token and adds the OAuth beta
-// to the betas of the client, once. The log line has the digests of the client
-// credential and of the key, never the values.
-func TestUpstreamAnthropicOAuth(t *testing.T) {
-	t.Parallel()
-
-	for _, tc := range []struct {
-		name   string
-		betas  []string
-		want   string
-		client http.Header
-		digest string
-	}{
-		{"no beta", nil, anthropicbeta.OAuth, http.Header{"X-Api-Key": {"placeholder"}}, "x-api-key sha256:" + egress.Digest("placeholder")},
-		{"other betas", []string{"a-1, b-2", "c-3"}, "a-1,b-2,c-3," + anthropicbeta.OAuth,
-			http.Header{"Authorization": {"Bearer placeholder"}}, "authorization Bearer sha256:" + egress.Digest("placeholder")},
-		{"beta present", []string{"a-1," + anthropicbeta.OAuth}, "a-1," + anthropicbeta.OAuth, nil, "client credential none"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-
-			rec, host, port := startRecorder(t, false, nil)
-			upstream := mustUpstream(t, "http://allowed.example.test:"+port, egress.AuthAnthropicOAuth)
-			proxyAddr, logs := upstreamProxy(t, []string{"allowed.example.test:" + port}, upstream, resolverFor("allowed.example.test", host), nil, nil)
-
-			header := tc.client.Clone()
-			if header == nil {
-				header = http.Header{}
-			}
-			for _, beta := range tc.betas {
-				header.Add("Anthropic-Beta", beta)
-			}
-			reply := originFormRequest(t, proxyAddr, http.MethodPost, "/v1/messages", "{}", header)
-			assert.Equal(t, http.StatusOK, reply.StatusCode)
-
-			got := rec.only(t)
-			assert.Equal(t, []string{"Bearer " + testUpstreamKey}, got.Header.Values("Authorization"))
-			assert.Empty(t, got.Header.Values("X-Api-Key"))
-			assert.Equal(t, []string{tc.want}, got.Header.Values("Anthropic-Beta"))
 
 			text := logs.text()
-			assert.Contains(t, text, tc.digest)
-			assert.Contains(t, text, "replaced by the key sha256:"+egress.Digest(testUpstreamKey)+" (anthropic-oauth)")
+			assert.Contains(t, text, "client credential x-api-key sha256:"+egress.Digest("placeholder")+
+				" replaced by the key sha256:"+egress.Digest(testUpstreamKey)+" ("+string(tc.auth)+")")
 			assert.NotContains(t, text, testUpstreamKey)
-			assert.NotContains(t, text, "placeholder")
 		})
 	}
 }
 
 // The log line names the scheme of a client authorization only when it is Bearer
 // or Basic. Another first word can be the credential itself, so the line then has
-// only the digest of the whole value.
+// only the digest of the whole value. A request with no credential logs none.
 func TestUpstreamLogHidesTheClientCredential(t *testing.T) {
 	t.Parallel()
 
@@ -297,6 +253,7 @@ func TestUpstreamLogHidesTheClientCredential(t *testing.T) {
 		{"bearer", "Bearer client-secret", "authorization Bearer sha256:" + egress.Digest("client-secret")},
 		{"basic", "basic client-secret", "authorization basic sha256:" + egress.Digest("client-secret")},
 		{"other first word", "client-secret extra", "authorization sha256:" + egress.Digest("client-secret extra")},
+		{"no credential", "", "none"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -305,7 +262,11 @@ func TestUpstreamLogHidesTheClientCredential(t *testing.T) {
 			upstream := mustUpstream(t, "http://allowed.example.test:"+port, egress.AuthBearer)
 			proxyAddr, logs := upstreamProxy(t, []string{"allowed.example.test:" + port}, upstream, resolverFor("allowed.example.test", host), nil, nil)
 
-			reply := originFormRequest(t, proxyAddr, http.MethodPost, "/v1/messages", "{}", http.Header{"Authorization": {tc.value}})
+			header := http.Header{}
+			if tc.value != "" {
+				header.Set("Authorization", tc.value)
+			}
+			reply := originFormRequest(t, proxyAddr, http.MethodPost, "/v1/messages", "{}", header)
 			assert.Equal(t, http.StatusOK, reply.StatusCode)
 			text := logs.text()
 			assert.Contains(t, text, "client credential "+tc.want+" replaced")

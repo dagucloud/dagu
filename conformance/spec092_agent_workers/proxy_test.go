@@ -247,38 +247,6 @@ func TestProxyInjectsTheKeyOverTLS(t *testing.T) {
 	assert.NotContains(t, process.Output(), "sk-conformance", "the proxy never writes the key")
 }
 
-// The form anthropic-oauth puts the key in the header authorization and adds the
-// OAuth beta to the betas of the client. The log line of the request has the
-// digests of the placeholder and of the key, and no value.
-func TestProxyAnthropicOAuthAddsTheBeta(t *testing.T) {
-	t.Parallel()
-
-	origin := newProxyOrigin(t, false)
-	runner := harness.NewRunner(t)
-	proxyAddr, process := proxyStart(t, runner, nil,
-		"--allow", origin.addr,
-		"--upstream", "http://"+origin.addr,
-		"--upstream-auth", "anthropic-oauth",
-		"--upstream-key-file", "proxy_key_lf.txt")
-
-	status, _ := proxyOriginForm(t, proxyAddr, http.MethodPost, "/v1/messages", http.Header{
-		"X-Api-Key":      {"placeholder"},
-		"Anthropic-Beta": {"claude-code-20250219"},
-	})
-	assert.Equal(t, http.StatusOK, status)
-	requests := origin.requests()
-	require.Len(t, requests, 1)
-	assert.Equal(t, []string{"Bearer sk-conformance-file-key"}, requests[0].header.Values("Authorization"))
-	assert.Empty(t, requests[0].header.Values("X-Api-Key"))
-	assert.Equal(t, []string{"claude-code-20250219,oauth-2025-04-20"}, requests[0].header.Values("Anthropic-Beta"))
-	output := process.Output()
-	// 4097889236a2 is the start of the SHA-256 of "placeholder".
-	assert.Contains(t, output, "client credential x-api-key sha256:4097889236a2 replaced by the key sha256:")
-	assert.Contains(t, output, "(anthropic-oauth)")
-	assert.NotContains(t, output, "sk-conformance", "the proxy never writes the key")
-	assert.NotContains(t, output, "placeholder")
-}
-
 // A destination of --allow-with-credential needs the proxy credential in the header
 // Proxy-Authorization (Basic). Without it, the proxy answers 407. With it, CONNECT
 // opens the tunnel, and a request in absolute form reaches the destination without

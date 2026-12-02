@@ -6,7 +6,6 @@ package spec
 import (
 	"encoding/json"
 	"fmt"
-	"regexp"
 	"strings"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/stringutil"
@@ -24,11 +23,6 @@ type StartParamInput struct {
 	DashArgs  []string
 	RawParams string
 }
-
-// paramTokenRegex matches positional and named params similarly to spec.parseStringParams.
-var paramTokenRegex = regexp.MustCompile(
-	`(?:([^\s="]+)=)?("(?:\\"|[^"])*"|` + "`[^`]*`" + `|[^"\s]+)`,
-)
 
 func ValidateStartArgs(hasDash bool, args []string) error {
 	if hasDash || len(args) <= 1 {
@@ -135,18 +129,11 @@ func parseParamsFromArgs(args []string) []paramToken {
 }
 
 func parseParamTokens(input string) []paramToken {
-	matches := paramTokenRegex.FindAllStringSubmatch(strings.TrimSpace(input), -1)
-	tokens := make([]paramToken, 0, len(matches))
-	for _, match := range matches {
-		if len(match) < 3 {
-			continue
+	tokens := scanParamTokens(strings.TrimSpace(input))
+	for i, token := range tokens {
+		if strings.HasPrefix(token.Value, `"`) && strings.HasSuffix(token.Value, `"`) {
+			tokens[i].Value = stringutil.RemoveQuotes(token.Value)
 		}
-		name := match[1]
-		value := match[2]
-		if strings.HasPrefix(value, `"`) && strings.HasSuffix(value, `"`) {
-			value = stringutil.RemoveQuotes(value)
-		}
-		tokens = append(tokens, paramToken{Name: name, Value: value})
 	}
 	return tokens
 }

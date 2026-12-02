@@ -12,6 +12,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
+	"github.com/dagucloud/dagu/v2/internal/dispatch"
 	"github.com/dagucloud/dagu/v2/internal/eventstore"
 	"github.com/dagucloud/dagu/v2/internal/inventory"
 	"github.com/dagucloud/dagu/v2/internal/license"
@@ -84,7 +85,7 @@ func newScheduler(ctx *Context, deps scheduler.Dependencies, projects *persisfil
 	deps.PeriodStore = ctx.Persistence.PeriodStore
 	deps.BackfillStore = ctx.Persistence.BackfillStore
 	deps.WatchStore = ctx.Persistence.WatchStateStore
-	deps.DAGRunLeaseStore = ctx.Persistence.DAGRunLeaseStore
+	deps.DAGRunLeaseStore = ownLeases(ctx.Persistence.DAGRunLeaseStore, dispatch.ProjectScope{})
 	deps.DispatchTaskStore = ctx.Persistence.DispatchTaskStore
 	deps.WorkerHeartbeatStore = ctx.Persistence.WorkerHeartbeatStore
 	deps.LicenseManager = ctx.LicenseManager
@@ -104,10 +105,10 @@ func newScheduler(ctx *Context, deps scheduler.Dependencies, projects *persisfil
 
 // unitDependencies returns the dependencies of the scheduler unit of
 // project p, from its stores and the stores every project shares. A unit
-// holds no public webhook URL: the webhooks are the default project's. It
-// gets no store of distributed runs either: a unit sends no run to a
-// worker, and those stores do not record a run's project, so a run of the
-// default project would count against the unit's queue of the same name.
+// holds no public webhook URL: the webhooks are the default project's. Its
+// restart scanner sees the leases of its project's runs on workers, and
+// whether the coordinator still holds one of its runs for a worker; the unit
+// sends no run to a worker, so its queues read neither.
 func unitDependencies(ctx *Context, p project.Project, stores *persisfile.ProjectStores) (scheduler.Dependencies, error) {
 	deps, err := schedulerfile.NewDependencies(ctx, ctx.Config, ctx.serverStores, stores.ProjectSettings,
 		unitEventDedupeBytes(ctx))
@@ -138,7 +139,48 @@ func unitDependencies(ctx *Context, p project.Project, stores *persisfile.Projec
 	deps.WatchStore = stores.WatchStateStore
 	deps.LicenseManager = ctx.LicenseManager
 	deps.LibraryDAGRunRepository, deps.LibraryProcRepository = stores.LibraryRuns()
+	deps.DAGRunLeaseStore = ownLeases(server.DAGRunLeaseStore, dispatch.ProjectScope{ID: p.ID})
+	deps.DispatchTaskStore = server.DispatchTaskStore
 	return deps, nil
+}
+
+// projectLeases shows a scheduler the leases of its own project's runs
+// alone. Every project's runs on workers share the lease store, and a DAG
+// of one project may share its name and queue with another project's, so a
+// live run of another project must not hold back a restart or fill a queue.
+type projectLeases struct {
+	dispatch.DAGRunLeaseStore
+	scope dispatch.ProjectScope
+}
+
+// ownLeases returns leases showing only the leases of scope's runs, or nil
+// when there is no lease store.
+func ownLeases(leases dispatch.DAGRunLeaseStore, scope dispatch.ProjectScope) dispatch.DAGRunLeaseStore {
+	if leases == nil {
+		return nil
+	}
+	return projectLeases{DAGRunLeaseStore: leases, scope: scope}
+}
+
+func (l projectLeases) ListAll(ctx context.Context) ([]dispatch.DAGRunLease, error) {
+	return l.own(l.DAGRunLeaseStore.ListAll(ctx))
+}
+
+func (l projectLeases) ListByQueue(ctx context.Context, queueName string) ([]dispatch.DAGRunLease, error) {
+	return l.own(l.DAGRunLeaseStore.ListByQueue(ctx, queueName))
+}
+
+func (l projectLeases) own(leases []dispatch.DAGRunLease, err error) ([]dispatch.DAGRunLease, error) {
+	if err != nil {
+		return nil, err
+	}
+	own := make([]dispatch.DAGRunLease, 0, len(leases))
+	for _, lease := range leases {
+		if lease.Project == l.scope {
+			own = append(own, lease)
+		}
+	}
+	return own, nil
 }
 
 // unitEventDedupeShare is the part of a project's event dedupe budget that

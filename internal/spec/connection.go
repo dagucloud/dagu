@@ -25,9 +25,62 @@ const (
 // checks against the connection's bound hosts.
 const httpStepType = "http"
 
-// connectionStepTypes are the executors whose with block takes a
-// connection.
-var connectionStepTypes = []string{"mcp", httpStepType}
+// Connection consumers name the ways a DAG uses a connection. A worker
+// reports the ones it runs, and a DAG is dispatched only to a worker that
+// runs each one the DAG uses.
+const (
+	ConnectionConsumerMCP    = "mcp.call"
+	ConnectionConsumerHTTP   = "http.request"
+	ConnectionConsumerSecret = "secret"
+)
+
+// connectionStepConsumers maps each executor whose with block takes a
+// connection to its consumer.
+var connectionStepConsumers = map[string]string{
+	"mcp":        ConnectionConsumerMCP,
+	httpStepType: ConnectionConsumerHTTP,
+}
+
+// SupportedConnectionConsumers returns every connection consumer this build
+// runs.
+func SupportedConnectionConsumers() []string {
+	return []string{ConnectionConsumerHTTP, ConnectionConsumerMCP, ConnectionConsumerSecret}
+}
+
+// ConnectionConsumers returns the connection consumers that dag and its
+// local DAGs use, sorted and each once. A DAG that declares no connection
+// uses none.
+func ConnectionConsumers(dag *ir.DAG) []string {
+	var consumers []string
+	add := func(consumer string) {
+		if !slices.Contains(consumers, consumer) {
+			consumers = append(consumers, consumer)
+		}
+	}
+	var visit func(*ir.DAG)
+	visit = func(dag *ir.DAG) {
+		walkSteps(dag, func(step ir.Step, _ string) {
+			consumer, ok := connectionStepConsumers[step.ExecutorConfig.Type]
+			if !ok {
+				return
+			}
+			if _, named := step.ExecutorConfig.Config[stepFieldConnection].(string); named {
+				add(consumer)
+			}
+		})
+		if slices.ContainsFunc(dag.Secrets, func(sec secretref.Ref) bool { return sec.Provider == secretref.ProviderConnection }) {
+			add(ConnectionConsumerSecret)
+		}
+		for _, child := range dag.LocalDAGs {
+			if child != nil {
+				visit(child)
+			}
+		}
+	}
+	visit(dag)
+	slices.Sort(consumers)
+	return consumers
+}
 
 // collectConnections records the connections that steps name in
 // with.connection, including foreach bodies and handlers, and that secrets
@@ -48,7 +101,7 @@ func (s *dagBuildState) collectConnections() {
 		return i
 	}
 	walkSteps(s.result, func(step ir.Step, path string) {
-		if !slices.Contains(connectionStepTypes, step.ExecutorConfig.Type) {
+		if _, ok := connectionStepConsumers[step.ExecutorConfig.Type]; !ok {
 			return
 		}
 		cfg := step.ExecutorConfig.Config

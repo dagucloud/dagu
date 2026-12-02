@@ -51,11 +51,6 @@ func placeRun(ctx *Context, dag *ir.DAG, targetNodes []string, admitted string) 
 	if dag.Type == ir.TypeBuild {
 		return runPlacement{}, dispatch.ErrBuildRequiresLocal
 	}
-	// A run that cannot be dispatched is refused before the command changes
-	// anything, such as the run a restart stops.
-	if err := ctx.checkProjectDispatch(); err != nil {
-		return runPlacement{}, err
-	}
 	return runPlacement{client: client, worker: worker}, nil
 }
 

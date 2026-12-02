@@ -34,15 +34,17 @@ Implemented so far:
   the embedded engine, and on a run on a worker, including the embedded
   engine's worker, through the check-only request.
 - [Workers](#workers): the coordinator answers token, check-only, and
-  rejected-token requests, and dispatches a DAG that declares connections
-  only to workers that make them.
+  rejected-token requests only from the worker an attempt was dispatched
+  to, and dispatches a DAG that declares connections only to workers that
+  run each connection consumer it uses.
 - [Using a Connection](#using-a-connection),
   [Confirmation Requests](#confirmation-requests), and [Masking](#masking)
   for `mcp.call`, in a local run and on a worker, with its
   [Run Records](#run-records), shown on the run page. The
   `confirmation_required` error names Try it on the connection's page,
-  `dagu connection call`, the Workspace admin's confirmation rules, and
-  `http.request` with a token from a `provider: connection` secret.
+  `dagu connection call`, asking the provider's admin to change the
+  confirmation rules, and `http.request` with a token from a
+  `provider: connection` secret.
 - Try it in the [REST API](#rest-api) and the [CLI](#cli):
   `POST .../tools/{tool}/call` and `POST .../calls/{id}/confirmation`,
   with their [Permissions](#permissions) and [Audit](#audit), and
@@ -706,14 +708,14 @@ starter (UI or CLI)          Dagu server                       provider
 | Paste | None of the above | A loopback URL that fails to load. The user pastes it into the UI or CLI | `desktop` |
 | Device code | Microsoft only, when the caller asks for it | None. The CLI shows a code to enter on another device | `public` |
 
-- The usable public URL is `server.public_url`, else the tunnel URL, else
+- The usable public URL is `public_url`, else the tunnel URL, else
   the UI's origin when the browser reaches Dagu at `localhost` or a
   loopback address, which Google accepts over HTTP. The server reads that
   origin from the request's host, so a CLI that reaches Dagu at
   `localhost`, and a browser at a published container port, get the same
   URL. A request with a forwarding header, or whose `Origin` or `Referer`
   names another origin, does not count, so a server behind a proxy needs
-  `server.public_url`.
+  `public_url`.
 - Unless the caller names a mode, the UI and the CLI pick the first of
   server callback, Cloud relay, loopback, and paste that works for the
   server's public URL, its license, and the app's client type.
@@ -1062,7 +1064,11 @@ Token(connection, resource, minTTL) -> (access token, expiresIn)
 - A worker asks its coordinator for a token. The coordinator answers only
   when:
   - the request comes from an attempt the coordinator dispatched to that
-    worker, for that DAG;
+    worker, for that DAG. The worker proves the dispatch with the attempt's
+    claim token, which only the worker the attempt was dispatched to
+    received, or with the worker certificate that accepted the attempt. A
+    worker on the peer token must send the claim token, since every peer
+    holds that token;
   - the run's DAG snapshot declares the connection;
   - the name resolves in the run's project.
 - The notification connection never resolves for a worker.
@@ -1078,10 +1084,18 @@ Token(connection, resource, minTTL) -> (access token, expiresIn)
   admission checks, one token request per connection and resource each time
   its token falls below the `minTTL`, and one request per rejected token.
 - A worker enforces the binding it receives as a local run does.
-- The coordinator dispatches a DAG that declares connections only to a
-  worker that reports, with its polls and heartbeats, that it makes token
-  requests. A run that only older workers match waits or fails, saying the
-  matching workers must be upgraded.
+- A worker reports, with its polls and heartbeats, the connection consumers
+  it runs: `mcp.call`, `http.request`, and `secret`, a `secrets` entry with
+  `provider: connection`. The coordinator dispatches a DAG that declares
+  connections only to a worker that runs every consumer the DAG and its
+  local DAGs use. A run that only other workers match waits or fails,
+  saying the matching workers must be upgraded.
+- A worker that reports only that it makes token requests, as v2.28.0 and
+  v2.28.1 do, sends no claim token. With a worker certificate it runs
+  `mcp.call` and `secret`; on the peer token it runs none.
+- Upgrade workers before their coordinator. A worker under an older
+  coordinator runs as before. A run on a worker on the peer token that is
+  older than its coordinator gets no token from the upgraded coordinator.
 - The coordinator answers a run's DAG and the child DAGs the run names as
   written, in its steps, `foreach` bodies, and handlers. A child DAG file
   whose name holds a reference, such as `dag: mail-${params.team}`, that
@@ -1270,7 +1284,7 @@ The owning specs define each field. Every use follows these rules.
   `confirmation_required` (G1). The error names the ways to let the action
   through: approve it once in Try it or with `dagu connection call` and
   save the approval where the provider's form offers that; ask the
-  Workspace admin to change the confirmation rules; or use `http.request`
+  provider's admin to change the confirmation rules; or use `http.request`
   with a standard connection. Try it and `dagu connection call` call the
   tool anew and do not resume the step, so the error says to check that
   call's result before retrying the run.
@@ -1396,9 +1410,10 @@ dagu connection add google NAME --service-account KEY --subject ADDRESS
 dagu connection add google NAME --app APP --subject ADDRESS
 dagu connection add microsoft NAME --services mail,calendar [--device-code]
 dagu connection add mcp NAME --url URL [--app APP | --client cimd|dcr] [--scopes a,b] [--no-browser]
-dagu connection add oauth2 NAME --scopes a,b --bound-host HOST [--grant client_credentials] \
-    [--app APP | --token-url URL [--authorize-url URL] --client-id ID \
-    [--client-secret-stdin] [--no-pkce] [--token-auth basic|post]]
+dagu connection add oauth2 [NAME] --scopes a,b --bound-host HOST [--grant client_credentials] \
+    [--app APP | --token-url URL [--authorize-url URL] [--revoke-url URL] --client-id ID \
+    [--client-secret-stdin] [--client-type web|desktop] [--no-pkce] [--token-auth basic|post]] \
+    [--no-browser]
 dagu connection import NAME --provider P --client-file FILE --refresh-token-stdin
 dagu connection list
 dagu connection show NAME
@@ -1424,12 +1439,20 @@ dagu connection apps remove APP
   reads secrets without echo. Without a terminal it fails, naming what is
   missing. The pasted redirect URL, which holds the authorization code, is
   read without echo.
+- `--client-secret-stdin` with a redirected stdin makes the sign-in ask
+  the pasted redirect URL and the account question on the process's
+  terminal, `/dev/tty` or `CONIN$`, since stdin held the secret. Without a
+  terminal, `add` fails before it registers the app.
+- When the sign-in or token fetch fails after `add` registered an app,
+  the app stays with the pending connection for `reconnect`, and the
+  error names the
+  `apps remove` command that removes it once the connection is removed.
 - `add` and `reconnect` pick the redirect mode as the UI does. They open a
   browser when they can, and print the authorization URL. With
   `--no-browser` they only print it. In paste mode they ask for the pasted
   redirect URL. They wait for the session and ask the user to confirm the
   account. Before consent they print the redirect URI to register and the
-  client ID that a Workspace admin may have to trust.
+  client ID, and for Google, where a Workspace admin trusts the client.
 - `reconnect` names the connection's account as the expected account, so
   a session of the same account is confirmed without asking, as
   [Confirmation](#confirmation) states.
@@ -1615,6 +1638,8 @@ Token issuance is not audited. No audit entry holds a secret.
 - A token request from a worker for a connection its DAG does not declare,
   for one of another project, or for the notification connection is
   refused, and the step fails.
+- A token request for an attempt that was not dispatched to the asking
+  worker is refused, even with the attempt's IDs.
 
 ### Admission and Use
 
@@ -1723,7 +1748,7 @@ scheduled runs then reach an expired token together.
 
 ### Connect From the CLI Over SSH
 
-On a server with `server.public_url: https://dagu.example.com`:
+On a server with `public_url: https://dagu.example.com`:
 
 ```text
 $ dagu connection add google team-google --workspace ops --services gmail \

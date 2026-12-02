@@ -34,6 +34,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/persis/store"
 	"github.com/dagucloud/dagu/v2/internal/persis/testutil"
 	"github.com/dagucloud/dagu/v2/internal/proto/convert"
+	"github.com/dagucloud/dagu/v2/internal/spec"
 	coordinatorv1 "github.com/dagucloud/dagu/v2/proto/coordinator/v1"
 )
 
@@ -1092,6 +1093,40 @@ func TestCertificateHeartbeat(t *testing.T) {
 		ExpiresAt: w.cert.NotAfter,
 	}, got)
 	assert.True(t, got.CreatedAt.Equal(removalStart), "the enrollment time, from the certificate: %v", got.CreatedAt)
+}
+
+// A worker that reports only that it asks for connection tokens, as one
+// that predates connection consumers does, runs mcp.call and secrets with a
+// worker certificate, and none on the peer token, where it cannot prove an
+// attempt was dispatched to it. A worker that reports its consumers runs
+// those.
+func TestHeartbeatConnectionConsumers(t *testing.T) {
+	t.Parallel()
+
+	f := newRemovalFixture(t)
+	certified := f.enroll(t, "worker-cert")
+	peerToken := removalWorker{id: "worker-peer", ctx: t.Context()}
+	tests := []struct {
+		name     string
+		worker   removalWorker
+		reported []string
+		want     []string
+	}{
+		{name: "OlderOnCertificate", worker: certified, want: []string{spec.ConnectionConsumerMCP, spec.ConnectionConsumerSecret}},
+		{name: "OlderOnPeerToken", worker: peerToken},
+		{name: "Reported", worker: peerToken, reported: spec.SupportedConnectionConsumers(), want: spec.SupportedConnectionConsumers()},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, err := f.h.Heartbeat(tt.worker.ctx, &coordinatorv1.HeartbeatRequest{
+				WorkerId: tt.worker.id, Host: "host-" + tt.worker.id, ConnectionTokens: true, ConnectionConsumers: tt.reported,
+			})
+			require.NoError(t, err)
+			record, err := f.heartbeats.Get(t.Context(), tt.worker.id)
+			require.NoError(t, err)
+			assert.Equal(t, tt.want, record.ConnectionConsumers)
+		})
+	}
 }
 
 // The daily prune deletes old certificate records and ended invites, and

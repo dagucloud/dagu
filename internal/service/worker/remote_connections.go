@@ -49,8 +49,11 @@ var errCoordinatorUpgrade = errors.New("the coordinator must be upgraded to hand
 type remoteConnections struct {
 	client coordinator.ConnectionTokenClient
 	owner  serviceregistry.HostInfo
-	run    coordinator.SecretReferenceRun
-	now    func() time.Time
+	run    coordinator.WorkerAttempt
+	// claimToken is the claim token of the run's task, which proves to the
+	// coordinator that the attempt was dispatched to this worker.
+	claimToken string
+	now        func() time.Time
 
 	mu    sync.Mutex
 	gates map[tokenKey]*oauthrefresh.Gate
@@ -78,15 +81,16 @@ var (
 	_ rtagent.ConnectionChecker = (*remoteConnections)(nil)
 )
 
-func newRemoteConnections(client coordinator.ConnectionTokenClient, owner serviceregistry.HostInfo, run coordinator.SecretReferenceRun) *remoteConnections {
+func newRemoteConnections(client coordinator.ConnectionTokenClient, owner serviceregistry.HostInfo, run coordinator.WorkerAttempt, claimToken string) *remoteConnections {
 	return &remoteConnections{
-		client:   client,
-		owner:    owner,
-		run:      run,
-		now:      time.Now,
-		gates:    make(map[tokenKey]*oauthrefresh.Gate),
-		bindings: make(map[string]*connection.Connection),
-		accounts: make(map[string]string),
+		client:     client,
+		owner:      owner,
+		run:        run,
+		claimToken: claimToken,
+		now:        time.Now,
+		gates:      make(map[tokenKey]*oauthrefresh.Gate),
+		bindings:   make(map[string]*connection.Connection),
+		accounts:   make(map[string]string),
 	}
 }
 
@@ -209,6 +213,7 @@ func (c *remoteConnections) gate(key tokenKey) *oauthrefresh.Gate {
 
 func (c *remoteConnections) call(ctx context.Context, req *coordinatorv1.ResolveConnectionTokenRequest) (*coordinatorv1.ResolveConnectionTokenResponse, error) {
 	req.WorkerId, req.AttemptKey, req.AttemptId, req.DagName = c.run.WorkerID, c.run.AttemptKey, c.run.AttemptID, c.run.DAGName
+	req.ClaimToken = c.claimToken
 	resp, err := c.client.ResolveConnectionToken(ctx, c.owner, req)
 	if err != nil {
 		return nil, connectionTokenError(req.GetConnection(), err)

@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/ir"
@@ -48,9 +49,9 @@ type DispatchTaskClaim struct {
 	WorkerPool   string
 	Owner        CoordinatorEndpoint
 	ClaimTimeout time.Duration
-	// ConnectionTokens is set when the worker asks for connection tokens,
-	// so it may claim a task that needs them.
-	ConnectionTokens bool
+	// ConnectionConsumers are the connection consumers the worker runs. It
+	// claims only a task whose consumers it all runs.
+	ConnectionConsumers []string
 }
 
 // ClaimedDispatchTask is a shared pending task that has been claimed by a
@@ -167,8 +168,11 @@ type WorkerHeartbeatRecord struct {
 	Machine *MachineSample `json:"machine,omitempty"`
 	// Version is the Dagu version the worker runs; empty when it reports none.
 	Version string `json:"version,omitempty"`
-	// ConnectionTokens is set when the worker asks for connection tokens.
+	// ConnectionTokens is set when the worker runs any connection consumer,
+	// for a reader that predates ConnectionConsumers.
 	ConnectionTokens bool `json:"connectionTokens,omitempty"`
+	// ConnectionConsumers are the connection consumers the worker runs.
+	ConnectionConsumers []string `json:"connectionConsumers,omitempty"`
 	// Connection is how the heartbeat reached the coordinator; empty when
 	// a coordinator that predates it wrote the record.
 	Connection WorkerConnection `json:"connection,omitempty"`
@@ -287,6 +291,17 @@ func WorkerHeartbeatMatchesTask(record WorkerHeartbeatRecord, selector map[strin
 		ir.WorkerHasCapabilities(record.Capabilities, required)
 }
 
+// RunsConnectionConsumers reports whether a worker that runs the connection
+// consumers have runs each of need.
+func RunsConnectionConsumers(have, need []string) bool {
+	for _, consumer := range need {
+		if !slices.Contains(have, consumer) {
+			return false
+		}
+	}
+	return true
+}
+
 // WorkerHeartbeatStore persists shared worker presence across coordinators.
 type WorkerHeartbeatStore interface {
 	Upsert(ctx context.Context, record WorkerHeartbeatRecord) error
@@ -322,6 +337,8 @@ type DAGRunLease struct {
 	StopRequested   bool  `json:"stopRequested,omitempty"`
 	ClaimedAt       int64 `json:"claimedAt"`
 	LastHeartbeatAt int64 `json:"lastHeartbeatAt"`
+	// Project is the project whose run the claim runs.
+	Project ProjectScope `json:"project,omitzero"`
 }
 
 // MatchesClaim reports whether the lease identifies the worker claim.
@@ -370,6 +387,8 @@ type ActiveDistributedRun struct {
 	WorkerID   string       `json:"workerId"`
 	Status     ir.Status    `json:"status"`
 	UpdatedAt  int64        `json:"updatedAt"`
+	// Project is the project whose run the attempt runs.
+	Project ProjectScope `json:"project,omitzero"`
 }
 
 // ActiveDistributedRunStore persists the coordinator-owned active distributed

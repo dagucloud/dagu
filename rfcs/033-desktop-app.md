@@ -52,7 +52,8 @@ Dagu is easy to install on a server and hard to install on a workstation:
   installer and the AppImage need no admin rights; the Linux packages use
   the system package manager.
 - Dagu runs in the background from login to logout, whether the app is open
-  or not, and comes back when it exits unexpectedly.
+  or not, and comes back when it exits unexpectedly. On Linux this needs a
+  systemd user manager.
 - The tray shows whether the web UI is ready and what the scheduler is
   doing, and lets the user open, stop and start Dagu.
 - Steps see the same commands as the user's terminal, within what each
@@ -93,7 +94,9 @@ Dagu is easy to install on a server and hard to install on a workstation:
    without admin rights), the Windows installer, the AppImage, or the
    `dagu-desktop` package from the apt or yum repository.
 2. Dagu Desktop reads the Dagu profile of the login shell, registers the
-   background service and starts it.
+   background service and starts it. If that profile already holds
+   workflows, it first asks whether to run them in the background or to
+   start with a separate, empty profile.
 3. A splash page shows while Dagu starts. Within about three seconds the
    window shows the workflows page, signed in.
 4. A welcome panel says that Dagu keeps running after the window closes,
@@ -147,7 +150,8 @@ never replaces a `dagu` installed by another method.
   service keeps running the previous Dagu, also across restarts, since it
   runs from a per-version copy the updater does not touch.
 - When the new Dagu is not ready within 60 seconds, the tray says so and
-  offers the previous release's installer.
+  offers the previous release's installer if that release can still read
+  the data.
 - The web UI's update banner and `dagu upgrade` point to the install's
   owner ("Update from Dagu Desktop", "Update with apt").
 
@@ -185,7 +189,7 @@ All methods keep the data folder.
 
 ```
 OS service manager (per user, at login)
- |  launchd agent | systemd user unit | Task Scheduler task | XDG autostart
+ |  launchd agent | systemd user unit | Task Scheduler task
  |
  +-- service host (dagu-desktop --service)   one long-lived process
       |  reads settings.json; private IPC; restarts start-all
@@ -217,7 +221,7 @@ or `%LOCALAPPDATA%\Dagu Desktop`.
 | macOS 13+ | `SMAppService.agent` of a separate signed service bundle (below), `RunAtLoad`, `KeepAlive` on failure | launchd |
 | Linux with systemd | user unit (`dagu-desktop.service` for packages, `dagu-desktop-appimage.service` for the AppImage), `KillMode=process`, `Restart=on-failure` | systemd |
 | Windows | Task Scheduler task for the current user: logon trigger plus a five-minute repetition, `IgnoreNew`, no time limit | the repetition trigger |
-| Linux without systemd (AppImage only) | XDG autostart entry | none; the tray offers Start Dagu |
+| Linux without systemd (AppImage only) | none: Dagu runs only while the app is open, and the tray says so | not applicable |
 
 - **macOS:** the service is `Dagu Desktop Service.app`, a signed bundle
   shipped inside the app with the host and `dagu`. The app copies it, as
@@ -246,9 +250,10 @@ or `%LOCALAPPDATA%\Dagu Desktop`.
   its standard input closes, which works where no signal can be sent and
   when the host dies abruptly. It reports its bound URL to the host on a
   second pipe.
-- Closing the lifeline closes every admission path first: schedules and
-  dequeuing stop, the API answers new starts with `503`, and the queue
-  dispatcher and the coordinator stop handing out work.
+- Closing the lifeline closes every admission path of the service first:
+  schedules and dequeuing stop, the API answers new starts with `503`, and
+  the queue dispatcher and the coordinator stop handing out work. A
+  `dagu start` typed in a terminal still runs, as it does today.
 - Stop and updates never end admitted runs. The host starts `start-all`
   with signal propagation off and no drain, whatever the shared config
   says (`launcher.StopRuns`, `internal/cmd/startall.go`).
@@ -284,11 +289,13 @@ The window never talks to the TCP port, and the app sends no password or
 token to a server it has not identified through the OS.
 
 - The server also serves its HTTP API, server-sent events and the terminal
-  on a Unix domain socket in the runtime folder (Windows 10 1803+). Both
-  ends check the peer: the folder and socket must be private, and the peer
-  must run as the same OS account (`SO_PEERCRED`, `LOCAL_PEERCRED`, DACLs
-  on Windows). The app derives the socket path itself and checks the
-  server's profile ID before forwarding anything.
+  on a Unix domain socket in the runtime folder (Windows 10 1803+). The
+  folder and socket must be private to the user. On macOS and Linux both
+  ends also check that the peer runs as the same OS account
+  (`SO_PEERCRED`, `LOCAL_PEERCRED`); on Windows the private DACL is the
+  check, since only that account can create or connect to the socket. The
+  app derives the socket path itself and checks the server's profile ID
+  before forwarding anything.
 - The IP allowlist, host-name and CORS checks apply to TCP only; a socket
   connection is accepted on its verified peer. TCP behavior is unchanged.
 - **Desktop user:** socket requests from the window act as one Dagu user.
@@ -306,9 +313,10 @@ token to a server it has not identified through the OS.
 - Setup also generates a browser password kept in the OS keychain; Settings
   offers "Set a browser sign-in password".
 - **Eligible profiles:** builtin auth with a password admin or an empty
-  user store gets the window. Basic auth and no auth are managed but
-  browser-only. These are left with their existing service, with the
-  reason shown before startup: OIDC or a fixed public address
+  user store gets the window. Basic auth is managed but browser-only.
+  These are left with their existing service, with the reason shown
+  before startup: no auth, distributed execution
+  (`default_execution_mode: distributed`), OIDC or a fixed public address
   (`public_url`, `auth.oidc.client_url`), trusted-proxy login only,
   `ip_access.trusted_proxies`, and `headless: true`.
 - Desktop mode turns off trusted-proxy login on TCP, ignores
@@ -385,9 +393,11 @@ token to a server it has not identified through the OS.
   starts use only the saved port, so the browser address and the MCP
   endpoint stay stable. When it is taken, the server runs on the socket
   alone.
-- **MCP:** in a desktop session the MCP setup page generates a stdio
-  bridge, new in the desktop CLI, that relays MCP over the socket with the
-  client's API key, so the key never goes to whatever holds the port.
+- **MCP:** in a desktop session, MCP setup is a native app action: the app
+  creates the client's API key and writes the configuration for a stdio
+  bridge, new in the desktop CLI, that relays MCP over the socket with
+  that key, so the key never enters the WebView or goes to whatever holds
+  the port.
 - **OAuth callbacks:** web-client OAuth apps on a server without
   `public_url` register a localhost callback. The server records the full
   callback URI and serves it on the main listener when it owns that
@@ -423,9 +433,6 @@ token to a server it has not identified through the OS.
   loopback address, not through the shared service registry, and it does
   not register there. Same-machine workers are configured with the
   address, the published CA and the token, which Settings shows.
-- With the coordinator off, a run that requires a worker (`worker_selector`
-  or `default_execution_mode: distributed`) waits with "Needs a worker"
-  instead of running locally (`internal/dispatch/dispatch.go`).
 - A coordinator reachable from the network stays with the existing service.
 
 ### Run binaries
@@ -468,11 +475,12 @@ instruction.
 - **Packages:** the package manager replaces the files, and the package
   scripts restart the unit in each running user manager.
 - **State compatibility:** the live handoff, with old runs still writing,
-  is allowed only between releases that share on-disk state. A release
-  whose state needs a migration, which today may cancel active runs
-  (`internal/persis/file/migration/migration.go`), says so in its
-  manifest; its handoff pauses admission, waits until active runs finish
-  ("Update waiting for 3 runs"), and only then migrates and starts.
+  is allowed only between releases that share on-disk state. A new
+  service that finds older state keeps admission closed and migrates only
+  when no run is active ("Update waiting for 3 runs"), since migration
+  today may cancel active runs
+  (`internal/persis/file/migration/migration.go`). The desktop CLI never
+  migrates.
 - **Verification:** each release publishes a manifest signed with the
   pinned updater key that names the version, the channels and each
   target's payload hash. The app installs only a payload whose manifest
@@ -590,14 +598,14 @@ instruction.
 - **`desktop.yaml`** on pull requests with `full-ci` and on pushes to
   `main` that touch its paths: `cargo fmt`, `clippy`, tests, unsigned
   bundles on every target, and the Linux service tests.
-- **Release service tests** on Linux (with and without systemd), Windows
-  x64 and arm64 (interactive logon), and macOS: quit the app and check that
-  a scheduled DAG still runs; stop Dagu and check that a running run
-  finishes; kill the host and check that it returns; interrupt each OS's
-  update handoff and check that it recovers on one version; check that
-  nothing listens on the network for the window; and, for the packages,
-  check that removal waits for the service and an upgrade leaves no
-  marker; an update that needs a state migration waits for active runs.
+- **Release service tests** on Linux with systemd, Windows x64 and arm64
+  (interactive logon), and macOS: quit the app and check that a scheduled
+  DAG still runs; stop Dagu and check that a running run finishes; kill the
+  host and check that it returns; interrupt each OS's update handoff and
+  check that it recovers on one version; check that nothing listens on the
+  network for the window; and, for the packages, check that removal waits
+  for the service and an upgrade leaves no marker; an update that needs a
+  state migration waits for active runs.
 - **Manual check** before each public release: install, first sign-in,
   `spctl` on the DMG, `apt` and `dnf` install, upgrade and remove, and the
   macOS privacy grant check.

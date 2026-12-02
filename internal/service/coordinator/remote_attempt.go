@@ -155,7 +155,7 @@ func (h *Handler) validateSubDAGRootLease(
 	workerID string,
 	rootRef ir.DAGRunRef,
 ) (string, *dispatch.DAGRunLease, error) {
-	rootAttempt, err := h.dagRunRepository.FindAttempt(ctx, rootRef)
+	rootAttempt, err := h.stores(ctx).DAGRunRepository.FindAttempt(ctx, rootRef)
 	if err != nil {
 		if errors.Is(err, dagrun.ErrDAGRunIDNotFound) {
 			return "", nil, status.Error(codes.FailedPrecondition, remoteAttemptRejectedLeaseInactive)
@@ -245,6 +245,9 @@ func (h *Handler) attemptLease(ctx context.Context, identity attemptIdentity) (*
 }
 
 func (h *Handler) validateAttemptLease(ctx context.Context, lease *dispatch.DAGRunLease, identity attemptIdentity) error {
+	if err := h.checkLeaseProject(ctx, lease); err != nil {
+		return err
+	}
 	if !lease.MatchesClaim(identity.claimKey, identity.workerID) || !h.heldByCaller(ctx, lease) {
 		return status.Error(codes.FailedPrecondition, remoteAttemptRejectedSuperseded)
 	}
@@ -286,10 +289,10 @@ func (h *Handler) checkInlineDescendant(ctx context.Context, identity attemptIde
 			return status.Error(codes.Internal, "failed to load distributed run lease: "+err.Error())
 		}
 	}
-	if h.dagRunRepository == nil || identity.root == identity.dagRun {
+	if h.stores(ctx).DAGRunRepository == nil || identity.root == identity.dagRun {
 		return nil
 	}
-	attempt, err := h.dagRunRepository.FindSubAttempt(ctx, identity.root, identity.dagRun.ID)
+	attempt, err := h.stores(ctx).DAGRunRepository.FindSubAttempt(ctx, identity.root, identity.dagRun.ID)
 	if errors.Is(err, dagrun.ErrDAGRunIDNotFound) {
 		return nil // The first status of an inline descendant creates its record.
 	}

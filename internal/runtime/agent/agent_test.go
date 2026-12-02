@@ -14,7 +14,9 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -1924,6 +1926,60 @@ func TestAgent_HandleHTTP(t *testing.T) {
 	})
 }
 
+// A stop under way is sent again while the steps run, and a step that took
+// the first one runs its cleanup through the ones after it, within the DAG's
+// cleanup time.
+func TestStopResendKeepsCleanup(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS == "windows" {
+		t.Skip("the step traps a POSIX signal")
+	}
+	th := test.Setup(t, test.WithCaptureLoggingOutput())
+	dir := t.TempDir()
+	ready := filepath.Join(dir, "ready")
+	release := filepath.Join(dir, "release")
+	cleaned := filepath.Join(dir, "cleaned")
+	t.Cleanup(func() { _ = os.WriteFile(release, nil, 0o600) })
+	dag := th.DAG(t, fmt.Sprintf(`max_clean_up_time_sec: 20
+steps:
+  - id: probe
+    run: |
+      cleanup() {
+        trap - TERM INT
+        while [ ! -f %s ]; do sleep 0.05; done
+        printf done > %s
+        exit 0
+      }
+      trap cleanup TERM INT
+      printf ready > %s
+      while :; do sleep 0.05; done
+    with:
+      shell: /bin/sh
+`, test.PosixQuote(release), test.PosixQuote(cleaned), test.PosixQuote(ready)))
+	dagAgent := dag.Agent()
+	agent.SetStopResendForTest(dagAgent.Agent, 50*time.Millisecond)
+	done := make(chan error, 1)
+	go func() { done <- dagAgent.Run(th.Context) }()
+	waitForTestFile(t, ready, agentRunStartTimeout())
+
+	// Signal returns once the steps stop, which the cleanup holds off.
+	go dagAgent.Signal(th.Context, syscall.SIGTERM)
+	// The cleanup holds until the stop has been sent again twice, which the
+	// default interval would take ten seconds for.
+	require.Eventually(t, func() bool {
+		return strings.Count(th.LoggingOutput.String(), "Sending the stop to the steps again") >= 2
+	}, 5*time.Second, 10*time.Millisecond, "the stop was not sent again")
+	require.NoError(t, os.WriteFile(release, nil, 0o600))
+	select {
+	case err := <-done:
+		require.NoError(t, err)
+	case <-time.After(30 * time.Second):
+		t.Fatal("the run did not end")
+	}
+	require.FileExists(t, cleaned, "a resend cut the cleanup short")
+	dag.AssertLatestStatus(t, ir.Aborted)
+}
+
 func TestAgent_SubDAGSocketUsesCurrentRunIdentity(t *testing.T) {
 	t.Parallel()
 
@@ -1956,6 +2012,68 @@ steps:
 
 	require.ErrorIs(t, err, bindErr)
 	require.Equal(t, th.DAGRunMgr.SocketAddr(ir.NewDAGRunRef("child-dag", childRunID)), socketAddr)
+}
+
+// A stop sent over the control socket as soon as the run reads as running
+// ends the run before its step starts.
+func TestStopOnceRunning(t *testing.T) {
+	t.Parallel()
+
+	th := test.Setup(t)
+	marker := filepath.Join(t.TempDir(), "executed")
+	dag := th.DAG(t, fmt.Sprintf("steps:\n  - script: %q\n", writeFileCommand(marker, "started")))
+	const runID = "stop-once-running"
+	stopErr := make(chan error, 1)
+	store := runningHookStore{
+		Store: persis.NewRunStateStore(th.DAGRunRepository, nil),
+		// The hook holds the status write, so the run goes no further until
+		// the stop is sent. The address resolves once the run's data exists.
+		onRunning: sync.OnceFunc(func() {
+			addr := th.DAGRunMgr.SocketAddr(ir.NewDAGRunRef(dag.Name, runID))
+			_, err := sock.NewClient(addr).Request(http.MethodPost, "/stop")
+			stopErr <- err
+		}),
+	}
+	dagAgent := dag.Agent(test.WithDAGRunID(runID), test.WithAgentOptions(agent.Options{RunStateStore: store}))
+
+	require.NoError(t, dagAgent.Run(th.Context))
+	select {
+	case err := <-stopErr:
+		require.NoError(t, err, "the control socket takes a stop once the run reads as running")
+	default:
+		t.Fatal("the run never read as running")
+	}
+	dag.AssertLatestStatus(t, ir.Aborted)
+	require.NoFileExists(t, marker)
+}
+
+// runningHookStore calls onRunning after an attempt records a running status.
+type runningHookStore struct {
+	runstate.Store
+	onRunning func()
+}
+
+func (s runningHookStore) BeginAttempt(ctx context.Context, req runstate.BeginAttemptRequest) (runstate.Attempt, error) {
+	attempt, err := s.Store.BeginAttempt(ctx, req)
+	if err != nil {
+		return nil, err
+	}
+	return runningHookAttempt{Attempt: attempt, onRunning: s.onRunning}, nil
+}
+
+type runningHookAttempt struct {
+	runstate.Attempt
+	onRunning func()
+}
+
+func (a runningHookAttempt) RecordStatus(ctx context.Context, status ir.DAGRunStatus) error {
+	if err := a.Attempt.RecordStatus(ctx, status); err != nil {
+		return err
+	}
+	if status.Status == ir.Running {
+		a.onRunning()
+	}
+	return nil
 }
 
 func TestAgentUsesProvidedWorkDir(t *testing.T) {

@@ -314,10 +314,6 @@ func parseSecretRefs(_ buildContext, d *dag) ([]secretref.Ref, error) {
 			return nil, ir.NewValidationError("secrets", def, fmt.Errorf("secret %q: registry ref must be a slash-separated lowercase slug path", def.Name))
 		}
 
-		if hasRef && secretref.IsReserved(def.Ref) {
-			return nil, ir.NewValidationError("secrets", def, fmt.Errorf("secret %q: %w", def.Name, reservedRefError(def.Ref)))
-		}
-
 		secrets = append(secrets, secretref.Ref{
 			Name:     def.Name,
 			Ref:      def.Ref,
@@ -328,12 +324,6 @@ func parseSecretRefs(_ buildContext, d *dag) ([]secretref.Ref, error) {
 	}
 
 	return secrets, nil
-}
-
-// reservedRefError reports a registry ref under the reserved prefix, which no
-// DAG may name.
-func reservedRefError(ref string) error {
-	return fmt.Errorf("registry ref %q is reserved for the AI feature: no registry ref may start with %q", ref, secretref.ReservedPrefix)
 }
 
 func reservedSecretNameConflicts() map[string]string {

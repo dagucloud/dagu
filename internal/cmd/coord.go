@@ -26,6 +26,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/eventstore"
 	"github.com/dagucloud/dagu/v2/internal/inventory"
 	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v2/internal/persis/file"
 	"github.com/dagucloud/dagu/v2/internal/profile"
 	"github.com/dagucloud/dagu/v2/internal/runtime/workspacebundle"
 	"github.com/dagucloud/dagu/v2/internal/secret"
@@ -124,7 +125,8 @@ func runCoordinator(ctx *Context, _ []string) error {
 	if err != nil {
 		return fmt.Errorf("failed to initialize coordinator: %w", err)
 	}
-	svc, _, err := newCoordinator(coordCtx, peerCA, stores.SecretStore, stores.ProfileStore, coordCtx.serviceInventoryStore(), stores.HostKeys)
+	projects := coordCtx.followProjects(coordCtx)
+	svc, _, err := newCoordinator(coordCtx, peerCA, stores.SecretStore, stores.ProfileStore, coordCtx.serviceInventoryStore(), stores.HostKeys, projects)
 	if err != nil {
 		peerCA.unpublish()
 		return fmt.Errorf("failed to initialize coordinator: %w", err)
@@ -134,7 +136,6 @@ func runCoordinator(ctx *Context, _ []string) error {
 		peerCA.unpublish()
 		return fmt.Errorf("failed to start coordinator: %w", err)
 	}
-	coordCtx.followProjects(coordCtx)
 
 	// Wait for context cancellation
 	<-coordCtx.Done()
@@ -151,7 +152,8 @@ func runCoordinator(ctx *Context, _ []string) error {
 }
 
 // newCoordinator constructs the coordinator service and handler with peerCA,
-// from prepareCoordinatorPeerCA.
+// from prepareCoordinatorPeerCA. The given stores are the default project's;
+// projects, nil while projects are off, holds the others'.
 func newCoordinator(
 	ctx *Context,
 	peerCA preparedPeerCA,
@@ -159,6 +161,7 @@ func newCoordinator(
 	profileStore profile.Store,
 	nodeInventory inventory.Store,
 	hostKeys inventory.HostKeyStore,
+	projects *file.ProjectStoreCache,
 ) (*coordinator.Service, *coordinator.Handler, error) {
 	cfg := ctx.Config
 	persistence := ctx.Persistence
@@ -316,6 +319,7 @@ func newCoordinator(
 		ConnectionStore:           connections,
 		ConnectionTokens:          tokens,
 		ConnectionsEnabled:        cfg.ConnectionsEnabled,
+		Projects:                  coordinatorProjectSource(cfg, projects),
 		ProjectsEnabled:           cfg.ProjectsEnabled,
 		NodeInventory:             nodeInventory,
 		TrustedHostKeys:           hostKeys,

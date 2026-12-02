@@ -204,7 +204,7 @@ func (h *Handler) verifyRelayLease(ctx context.Context, id relayIdentity) (*disp
 	if h.dagRunLeaseStore == nil {
 		return nil, nil, status.Error(codes.FailedPrecondition, "dag-run lease store is not configured")
 	}
-	if h.dagRunRepository == nil {
+	if h.stores(ctx).DAGRunRepository == nil {
 		return nil, nil, status.Error(codes.FailedPrecondition, "DAG-run repository is not configured")
 	}
 	lease, err := h.dagRunLeaseStore.Get(ctx, id.attemptKey)

@@ -60,6 +60,9 @@ type connectOptions struct {
 	// expectedAccount is the email address expected to sign in. A session
 	// that the provider vouches for with it is confirmed without asking.
 	expectedAccount string
+	// registered is the app that the command registered for the new
+	// connection, which stays when the sign-in fails.
+	registered *api.OAuthApp
 }
 
 // signedIn is a session whose tokens went live, with what to report.
@@ -103,7 +106,7 @@ func (c *connectionCLI) connect(ctx context.Context, conn *api.Connection, app *
 		if !opts.noBrowser && c.term.openBrowser != nil {
 			l, err := listenLoopback()
 			if err != nil {
-				return c.notConnected(conn, err)
+				return c.withRegistered(opts, conn, c.notConnected(conn, err))
 			}
 			defer l.close()
 			listener, mode = l, api.ConnectionRedirectModeLoopback
@@ -114,7 +117,7 @@ func (c *connectionCLI) connect(ctx context.Context, conn *api.Connection, app *
 	begun := time.Now()
 	started, err := c.client.startAuthorization(ctx, c.workspace, conn.Name, body)
 	if err != nil {
-		return c.notConnected(conn, err)
+		return c.withRegistered(opts, conn, c.notConnected(conn, err))
 	}
 	start := &signIn{ConnectionAuthorizationStart: started, expires: begun.Add(c.sessionLifetime)}
 
@@ -137,10 +140,21 @@ func (c *connectionCLI) connect(ctx context.Context, conn *api.Connection, app *
 		}
 		// A second interrupt during the cancel ends the process.
 		stop()
-		return c.unsettled(conn, start, err)
+		return c.withRegistered(opts, conn, c.unsettled(conn, start, err))
 	}
 	stop()
 	return c.report(ctx, in, app)
+}
+
+// withRegistered adds to err, from a sign-in whose tokens did not go live,
+// how to remove the app that the command registered for conn, which
+// removing conn leaves.
+func (c *connectionCLI) withRegistered(opts connectOptions, conn *api.Connection, err error) error {
+	if opts.registered == nil {
+		return err
+	}
+	return fmt.Errorf("%w\nOAuth app %s (%s), which this command registered, stays for connection %s. After '%s', remove the app with 'dagu connection apps remove %s%s'",
+		err, opts.registered.Name, opts.registered.Id, conn.Name, c.command("remove", conn.Name), opts.registered.Id, c.contextFlag())
 }
 
 // unsettled cancels the session of a sign-in that ended with err before

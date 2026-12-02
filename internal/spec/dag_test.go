@@ -2659,6 +2659,15 @@ func TestBuildSecrets(t *testing.T) {
 					{Name: "DB_PASSWORD", Ref: "prod/db-password"},
 				},
 			},
+			{
+				name: "AIRegistryRef",
+				input: []secretRef{
+					{Name: "API_KEY", Ref: "ai/endpoint/anthropic"},
+				},
+				expected: []secretref.Ref{
+					{Name: "API_KEY", Ref: "ai/endpoint/anthropic"},
+				},
+			},
 		}
 
 		for _, tt := range tests {
@@ -2727,20 +2736,6 @@ func TestBuildSecrets(t *testing.T) {
 					{Name: "MY_SECRET", Ref: "../db-password"},
 				},
 				errContains: "registry ref must be a slash-separated lowercase slug path",
-			},
-			{
-				name: "ReservedEndpointKeyRef",
-				input: []secretRef{
-					{Name: "MY_SECRET", Ref: "ai/endpoint/anthropic"},
-				},
-				errContains: `registry ref "ai/endpoint/anthropic" is reserved for the AI feature`,
-			},
-			{
-				name: "ReservedMCPCredentialRef",
-				input: []secretRef{
-					{Name: "MY_SECRET", Ref: "ai/mcp/search/authorization"},
-				},
-				errContains: `registry ref "ai/mcp/search/authorization" is reserved for the AI feature`,
 			},
 			{
 				name: "DuplicateNames",

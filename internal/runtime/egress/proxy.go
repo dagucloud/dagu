@@ -21,8 +21,6 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
-
-	"github.com/dagucloud/dagu/v2/internal/llm/anthropicbeta"
 )
 
 // Resolver looks up the addresses of a host name. *net.Resolver implements it.
@@ -264,9 +262,6 @@ func (p *Proxy) rewriteOrigin(r *httputil.ProxyRequest) {
 		header.Set("X-Api-Key", p.upstream.key)
 	case AuthBearer:
 		header.Set("Authorization", "Bearer "+p.upstream.key)
-	case AuthAnthropicOAuth:
-		header.Set("Authorization", "Bearer "+p.upstream.key)
-		header.Set("Anthropic-Beta", anthropicbeta.Join(header.Values("Anthropic-Beta"), anthropicbeta.OAuth))
 	}
 }
 

@@ -5,8 +5,6 @@ package aiendpoint
 
 import (
 	"net/http"
-
-	"github.com/dagucloud/dagu/v2/internal/llm/anthropicbeta"
 )
 
 // SetCredential removes each credential header of the client from h and sets the
@@ -24,8 +22,5 @@ func SetCredential(h http.Header, auth Auth, key string) {
 		h.Set("X-Api-Key", key)
 	case AuthBearer:
 		h.Set("Authorization", "Bearer "+key)
-	case AuthAnthropicOAuth:
-		h.Set("Authorization", "Bearer "+key)
-		h.Set("Anthropic-Beta", anthropicbeta.Join(h.Values("Anthropic-Beta"), anthropicbeta.OAuth))
 	}
 }

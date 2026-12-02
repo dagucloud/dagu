@@ -141,11 +141,16 @@ message PollRequest {
   string poller_id = 2; // Unique ID for this poll request
   map<string, string> labels = 3; // Worker labels for task matching
   // The worker asks for connection tokens through ResolveConnectionToken,
-  // so it may run a DAG that declares connections.
+  // so it may run a DAG that declares connections. A coordinator that reads
+  // connection_consumers uses this only for a worker that sends none.
   bool connection_tokens = 4;
+  // Connection consumers the worker runs, such as "mcp.call",
+  // "http.request", and "secret". The worker claims only a task whose
+  // connection_consumers it all runs.
+  repeated string connection_consumers = 5;
   // Capabilities of the worker, such as "ai_relay.v1" (Spec 094). A task that
   // lists a required capability goes only to a worker that announces it.
-  repeated string capabilities = 5;
+  repeated string capabilities = 6;
 }
 
 // Response message for polling a task.
@@ -251,9 +256,31 @@ message Task {
   // Set by the coordinator when the definition declares connections, so
   // only a worker that sets PollRequest.connection_tokens claims the task.
   bool needs_connection_tokens = 50;
+  // Connection consumers the definition uses, set by the coordinator, so
+  // only a worker that runs each of them claims the task.
+  repeated string connection_consumers = 51;
+  // Project whose run this is. Unset for the default project's own DAGs.
+  ProjectScope project = 52;
   // Capabilities that the worker must announce, such as "ai_relay.v1" (Spec 094).
   // A worker before this field ignores it.
-  repeated string required_capabilities = 51;
+  repeated string required_capabilities = 53;
+}
+
+// ProjectScope addresses the runs of one project: those of its own DAGs, or
+// those of the library DAGs that run in it. A call that carries none
+// addresses the runs of the default project's own DAGs.
+message ProjectScope {
+  string project_id = 1; // Empty for the default project
+  bool library = 2;      // The runs of the library DAGs that run in the project
+}
+
+// CallerAttempt names the distributed attempt a worker's call acts for. A
+// call for another project than the default one must name it, and the
+// worker must hold the attempt's lease in that project.
+message CallerAttempt {
+  string worker_id = 1;
+  string attempt_key = 2;
+  string attempt_id = 3;
 }
 
 enum Operation {
@@ -340,12 +367,13 @@ message HeartbeatRequest {
   string version = 6;         // Dagu version the worker runs
   bool connection_tokens = 7; // As PollRequest.connection_tokens
   HostEnvironment environment = 8;  // Where the worker runs; unset by an older worker
+  repeated string connection_consumers = 9; // As PollRequest.connection_consumers
   // Capabilities of the worker, as in PollRequest.
-  repeated string capabilities = 9;
+  repeated string capabilities = 10;
   // offline is the last heartbeat of a worker that stops. The coordinator
   // removes the worker at once, so no dispatch counts on it. The checks of a
   // heartbeat apply: only the pool of the worker ID can remove the worker.
-  bool offline = 10;
+  bool offline = 11;
 }
 
 // A reading of the resources of the machine a worker runs on, or of its
@@ -411,6 +439,7 @@ message ClaimAgentSessionCleanupResponse {
   string owner_coordinator_id = 7;
   string owner_coordinator_host = 8;
   int32 owner_coordinator_port = 9;
+  ProjectScope project = 10; // Project whose removed run the cleanup follows
 }
 
 message CompleteAgentSessionCleanupRequest {
@@ -418,6 +447,7 @@ message CompleteAgentSessionCleanupRequest {
   string job_id = 2;
   string claim_token = 3;
   string error = 4;
+  ProjectScope project = 5; // The project the claim named
 }
 
 message CompleteAgentSessionCleanupResponse {
@@ -456,6 +486,7 @@ message RunningTask {
   string parent_dag_run_name = 6;
   string parent_dag_run_id = 7;
   string attempt_key = 8;       // Globally unique attempt identifier
+  ProjectScope project = 9;     // Unset for the default project's own DAGs
 }
 
 // Request message for reporting DAG run status.
@@ -465,6 +496,7 @@ message ReportStatusRequest {
   string owner_coordinator_id = 3;
   string source_file = 4;
   string labels = 5;
+  ProjectScope project = 6;
 }
 
 // Response message for reporting DAG run status.
@@ -501,6 +533,7 @@ message LogChunk {
   string attempt_key = 13;
   // When present, data is written at this absolute byte position; otherwise it is appended.
   optional uint64 byte_offset = 14;
+  ProjectScope project = 15;
 }
 
 // Type of log stream.
@@ -539,6 +572,7 @@ message ArtifactChunk {
   string owner_coordinator_id = 11;
   // Durable attempt identity used to fence artifact writes.
   string attempt_key = 12;
+  ProjectScope project = 13;
 }
 
 // Response message for artifact streaming.
@@ -594,6 +628,7 @@ message GetDAGRunStatusRequest {
   // When set, the coordinator looks up the status as a sub-DAG.
   string root_dag_run_name = 3;
   string root_dag_run_id = 4;
+  ProjectScope project = 5;
 }
 
 // Response message for getting DAG run status.
@@ -610,6 +645,7 @@ message RequestCancelRequest {
   // Root DAG run info for sub-DAG cancellation
   string root_dag_run_name = 3;
   string root_dag_run_id = 4;
+  ProjectScope project = 5;
 }
 
 // Response message for cancelling a DAG run.
@@ -643,6 +679,8 @@ message StateEntry {
 
 message GetStateRequest {
   StateRef ref = 1;
+  ProjectScope project = 2;
+  CallerAttempt caller = 3;
 }
 
 message GetStateResponse {
@@ -657,6 +695,8 @@ message PutStateRequest {
   int64 expected_version = 4;
   bool create_only = 5;
   StateUpdateSource updated_by = 6;
+  ProjectScope project = 7;
+  CallerAttempt caller = 8;
 }
 
 message PutStateResponse {
@@ -665,6 +705,8 @@ message PutStateResponse {
 
 message DeleteStateRequest {
   StateRef ref = 1;
+  ProjectScope project = 2;
+  CallerAttempt caller = 3;
 }
 
 message DeleteStateResponse {
@@ -676,6 +718,8 @@ message ListStateRequest {
   string namespace = 2;
   string key_prefix = 3;
   int32 limit = 4;
+  ProjectScope project = 5;
+  CallerAttempt caller = 6;
 }
 
 message ListStateResponse {
@@ -688,6 +732,8 @@ message ListStateResponse {
 // a new DAG YAML may not yet be present on the worker.
 message GetDAGRequest {
   string name = 1;  // DAG name to look up
+  ProjectScope project = 2;
+  CallerAttempt caller = 3;
 }
 
 message GetDAGResponse {
@@ -708,7 +754,8 @@ message ResolveSecretReferenceRequest {
   // Node whose connection uses ref, set in place of name. The ref is served
   // only to an attempt that targets nodes.
   string node = 9;
-  string step_name = 10;  // Step that lists the secret; required for a value in a DAG with step scope
+  ProjectScope project = 10;
+  string step_name = 11;  // Step that lists the secret; required for a value in a DAG with step scope
 }
 
 message ResolveSecretReferenceResponse {
@@ -722,6 +769,7 @@ message ResolveRuntimeProfileRequest {
   string profile_name = 4;
   string workspace = 5;
   string dag_name = 6;
+  ProjectScope project = 7;
 }
 
 message RuntimeProfileEntry {
@@ -844,6 +892,9 @@ message ResolveConnectionTokenRequest {
   // Token that the resource rejected. The coordinator refreshes only while
   // it is still the stored token.
   string rejected_token = 9;
+  // Task.claim_token of the attempt, which only the worker the attempt was
+  // dispatched to received. A worker on the peer token must send it.
+  string claim_token = 10;
 }
 
 message ResolveConnectionTokenResponse {
@@ -878,6 +929,7 @@ message ResolveNodesRequest {
   string dag_name = 4;    // Current DAG definition; empty selects the attempt's DAG
   string selector = 5;    // Label selector, such as "role=web,!canary"
   repeated string names = 6; // Exact node names, compared without case
+  ProjectScope project = 7;
 }
 
 message ResolveNodesResponse {

@@ -234,21 +234,6 @@ func TestModelsReadAnthropicHasMoreWithoutCursorFails(t *testing.T) {
 	assert.Contains(t, err.Error(), "last_id")
 }
 
-func TestModelsReadOAuthSendsTheBetaHeader(t *testing.T) {
-	var got http.Header
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		got = r.Header.Clone()
-		serveFixture(t, "empty.json")(w, r)
-	}))
-	defer server.Close()
-
-	_, err := readNames(newReader(t, time.Second), customEndpoint(server, aiendpoint.ProtocolAnthropic, aiendpoint.AuthAnthropicOAuth), modelsKey)
-	require.NoError(t, err)
-	assert.Equal(t, "Bearer "+modelsKey, got.Get("Authorization"))
-	assert.Contains(t, got.Get("Anthropic-Beta"), "oauth-2025-04-20")
-	assert.Empty(t, got.Get("X-Api-Key"))
-}
-
 func TestModelsReadEmptyListIsValid(t *testing.T) {
 	server := httptest.NewServer(serveFixture(t, "empty.json"))
 	defer server.Close()

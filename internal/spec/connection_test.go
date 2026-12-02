@@ -146,3 +146,62 @@ steps:
 	require.ErrorContains(t, err, "secrets[0].key")
 	require.ErrorContains(t, err, "must be a literal name, not a reference")
 }
+
+// A DAG uses each connection consumer once, also in a foreach body, a
+// handler, or a local DAG. An mcp.call without a connection uses none.
+func TestConnectionConsumers(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name string
+		yaml string
+		want []string
+	}{
+		{name: "None", yaml: `
+steps:
+  - action: mcp.call
+    with: {url: "https://mcp.example.com/mcp", tool: t}
+`},
+		{name: "MCPInForeach", yaml: `
+steps:
+  - id: each
+    foreach:
+      items: [a, b]
+      steps:
+        - action: mcp.call
+          with: {connection: work, tool: t}
+`, want: []string{spec.ConnectionConsumerMCP}},
+		{name: "HTTPInHandlerAndSecret", yaml: `
+secrets:
+  - name: TOKEN
+    provider: connection
+    key: work
+steps:
+  - run: "true"
+handler_on:
+  failure:
+    action: http.request
+    with: {connection: work, method: GET, url: "https://api.example.com/v1"}
+`, want: []string{spec.ConnectionConsumerHTTP, spec.ConnectionConsumerSecret}},
+		{name: "LocalDAG", yaml: `
+steps:
+  - action: dag.run
+    with: {dag: child}
+---
+name: child
+steps:
+  - action: mcp.call
+    with: {connection: work, tool: t}
+  - action: http.request
+    with: {connection: work, method: GET, url: "https://api.example.com/v1"}
+`, want: []string{spec.ConnectionConsumerHTTP, spec.ConnectionConsumerMCP}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			dag, err := spec.LoadYAML(context.Background(), []byte(tt.yaml))
+			require.NoError(t, err)
+			assert.Equal(t, tt.want, spec.ConnectionConsumers(dag))
+		})
+	}
+}

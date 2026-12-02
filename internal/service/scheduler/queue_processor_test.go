@@ -10,10 +10,12 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
@@ -765,6 +767,64 @@ func TestQueueProcessorParksQueueStateErrorsUntilGenerationChanges(t *testing.T)
 	procRepository.setState(1, nil)
 	processor.ProcessQueueItems(t.Context(), "main")
 	assert.Equal(t, int32(2), queueStore.scanCalls.Load(), "queue state recovery should restart the scan")
+}
+
+// A run's end wakes a pass at once, whether the loop is idle or holding a
+// wake to keep passes the minimum interval apart.
+func TestQueueProcessorPassesAtOnceWhenRunEnds(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		queueStore := &countingQueueListStore{}
+		processor := NewQueueProcessor(queueStore, nil, nil, nil, config.Queues{})
+		processor.Start(t.Context(), nil)
+		defer processor.Stop()
+		synctest.Wait()
+		require.Equal(t, int32(1), queueStore.lists.Load(), "the first pass runs at start")
+
+		processor.runEnded()
+		synctest.Wait()
+		require.Equal(t, int32(2), queueStore.lists.Load(), "an idle loop passes at once")
+
+		processor.wakeUp()
+		synctest.Wait()
+		require.Equal(t, int32(2), queueStore.lists.Load(), "another wake waits out the interval")
+
+		processor.runEnded()
+		synctest.Wait()
+		require.Equal(t, int32(3), queueStore.lists.Load(), "a held wake passes at once")
+	})
+}
+
+// The end of a run the processor launched wakes a pass at once.
+func TestQueueProcessorWakesAtOnceOnLaunchedRunEnd(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("launches a shell script as the executable")
+	}
+	executable := filepath.Join(t.TempDir(), "dagu")
+	require.NoError(t, os.WriteFile(executable, []byte("#!/bin/sh\nexit 1\n"), 0o700))
+	f := newQueueFixture(t).
+		withDAG("run-end-dag", 1).
+		withProcessor(config.Queues{}).
+		simulateQueue(1, false).
+		withExecutable(executable)
+	f.enqueueRunWithTrigger("run-1", ir.TriggerTypeManual)
+
+	f.processor.ProcessQueueItems(f.ctx, "run-end-dag")
+	select {
+	case <-f.processor.runEndCh:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the run's end woke no pass at once")
+	}
+}
+
+// countingQueueListStore has no queues and counts the passes that list them.
+type countingQueueListStore struct {
+	queuedomain.QueueStore
+	lists atomic.Int32
+}
+
+func (s *countingQueueListStore) QueueList(context.Context) ([]string, error) {
+	s.lists.Add(1)
+	return nil, nil
 }
 
 func TestWorkerEligibilityGenerationTracksRoutingChanges(t *testing.T) {

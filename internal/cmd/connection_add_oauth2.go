@@ -83,7 +83,9 @@ The connection uses an oauth2 app: one an admin registered, named with
 --app, or a new one that the endpoint and client flags register, which
 needs admin. Every URL is HTTPS, or plain HTTP to a loopback address.
 On a terminal, the command asks for what is missing, and reads the client
-secret without echo.
+secret without echo. When --client-secret-stdin reads a redirected stdin,
+the sign-in's questions are asked on the terminal, and without one the
+command fails before it registers the app.
 
 With the authorization_code grant, the command signs in an account as
 'dagu connection add google' does. The server's ID token names the
@@ -194,9 +196,24 @@ func (c *connectionCLI) addOAuth2(ctx context.Context, req oauth2AddRequest) err
 	if err := c.completeOAuth2Request(ctx, &req); err != nil {
 		return err
 	}
+	// The secret takes a redirected stdin, so the sign-in's questions are
+	// asked on the process's terminal, which must open before an app is
+	// registered.
+	var prompts *connectionTerm
+	if req.secretStdin && !c.term.interactive && req.grant == api.CreateConnectionRequestGrantAuthorizationCode {
+		tty, closer, err := c.term.openTerminal()
+		if err != nil {
+			return fmt.Errorf("--client-secret-stdin reads stdin, so the sign-in's questions need a terminal, and none opened (%w). Run the command on a terminal, which asks for the client secret without echo", err)
+		}
+		defer func() { _ = closer.Close() }()
+		prompts = tty
+	}
 	app, registered, err := c.oauth2App(ctx, &req)
 	if err != nil {
 		return err
+	}
+	if prompts != nil {
+		c.term = prompts
 	}
 	conn, err := c.client.createConnection(ctx, c.workspace, api.CreateConnectionRequest{
 		Name:       req.name,
@@ -215,13 +232,18 @@ func (c *connectionCLI) addOAuth2(ctx context.Context, req oauth2AddRequest) err
 	if err != nil {
 		return err
 	}
+	opts := connectOptions{noBrowser: req.noBrowser}
 	if registered {
 		c.term.printf("Registered OAuth app %s (%s).\n", app.Name, app.Id)
+		opts.registered = app
 	}
 	if req.grant == api.CreateConnectionRequestGrantClientCredentials {
-		return c.reportFetched(conn)
+		if err := c.reportFetched(conn); err != nil {
+			return c.withRegistered(opts, conn, err)
+		}
+		return nil
 	}
-	return c.connect(ctx, conn, app, connectOptions{noBrowser: req.noBrowser})
+	return c.connect(ctx, conn, app, opts)
 }
 
 // reportFetched reports the token fetch of a client_credentials

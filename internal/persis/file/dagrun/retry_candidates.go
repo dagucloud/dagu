@@ -310,6 +310,9 @@ func (cache *retryCandidateCache) finish(scan *retryCandidateScan) {
 
 func (scan *retryCandidateScan) read(dir string, entry os.DirEntry) (*retryCandidateFile, error) {
 	path := filepath.Join(dir, entry.Name())
+	// Later scans compare the listing's view of the file, so the cache keeps
+	// that view, taken before the read: a file that changes during the read
+	// is read again by the next scan.
 	info, err := entry.Info()
 	if err != nil {
 		return nil, err
@@ -320,7 +323,7 @@ func (scan *retryCandidateScan) read(dir string, entry os.DirEntry) (*retryCandi
 		return &candidate, nil
 	}
 
-	candidate, info, err := readRetryCandidateFile(dir, entry.Name())
+	candidate, err := readRetryCandidateFile(dir, entry.Name())
 	if err != nil {
 		return nil, err
 	}
@@ -348,13 +351,13 @@ func sameRetryCandidateFile(cached, current os.FileInfo) bool {
 		cached.ModTime().Equal(current.ModTime())
 }
 
-func readRetryCandidateFile(dir, name string) (*retryCandidateFile, os.FileInfo, error) {
+func readRetryCandidateFile(dir, name string) (*retryCandidateFile, error) {
 	if filepath.Base(name) != name || !strings.HasSuffix(name, retryCandidateExt) {
-		return nil, nil, fmt.Errorf("invalid retry candidate file name %q", name)
+		return nil, fmt.Errorf("invalid retry candidate file name %q", name)
 	}
 	file, err := os.OpenInRoot(dir, name)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	defer func() {
 		_ = file.Close()
@@ -362,17 +365,13 @@ func readRetryCandidateFile(dir, name string) (*retryCandidateFile, os.FileInfo,
 
 	data, err := io.ReadAll(file)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	var candidate retryCandidateFile
 	if err := json.Unmarshal(data, &candidate); err != nil {
-		return nil, nil, err
+		return nil, err
 	}
-	info, err := file.Stat()
-	if err != nil {
-		return nil, nil, err
-	}
-	return &candidate, info, nil
+	return &candidate, nil
 }
 
 func retryCandidatePath(dayDir string, status ir.DAGRunStatus) string {

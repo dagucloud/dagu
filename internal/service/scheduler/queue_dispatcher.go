@@ -23,6 +23,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/launcher"
 	"github.com/dagucloud/dagu/v2/internal/persis"
 	queuedomain "github.com/dagucloud/dagu/v2/internal/queue"
+	"github.com/dagucloud/dagu/v2/internal/spec"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 )
@@ -43,6 +44,7 @@ type queueDispatchDeps struct {
 	leaseStaleThreshold    time.Duration
 	isClosed               func() bool
 	wakeUp                 func()
+	runEnded               func()
 	acquireDispatchHandoff func(context.Context) (func(), bool)
 }
 
@@ -63,6 +65,8 @@ type queueDispatcher struct {
 	leaseStaleThreshold    time.Duration
 	isClosed               func() bool
 	wakeUp                 func()
+	// runEnded is called when a run the dispatcher launched ends.
+	runEnded               func()
 	acquireDispatchHandoff func(context.Context) (func(), bool)
 }
 
@@ -381,6 +385,9 @@ func newQueueDispatcher(deps queueDispatchDeps) *queueDispatcher {
 	if deps.wakeUp == nil {
 		deps.wakeUp = func() {}
 	}
+	if deps.runEnded == nil {
+		deps.runEnded = func() {}
+	}
 	if deps.acquireDispatchHandoff == nil {
 		deps.acquireDispatchHandoff = func(context.Context) (func(), bool) {
 			return func() {}, true
@@ -402,6 +409,7 @@ func newQueueDispatcher(deps queueDispatchDeps) *queueDispatcher {
 		leaseStaleThreshold:    deps.leaseStaleThreshold,
 		isClosed:               deps.isClosed,
 		wakeUp:                 deps.wakeUp,
+		runEnded:               deps.runEnded,
 		acquireDispatchHandoff: deps.acquireDispatchHandoff,
 	}
 }
@@ -850,12 +858,15 @@ func (d *queueDispatcher) dispatchQueuedItem(
 	execDoneCh := make(chan struct{})
 	var execDoneErr error
 	go func() {
-		defer d.wakeUp()
+		// A run that never started wakes the usual pass, not one at once.
+		wake := d.runEnded
+		defer func() { wake() }()
 		err := d.dagExecutor.ExecuteDAG(ctx, dag, dispatch.DispatchOperationRetry, runID, status, status.TriggerType, status.ScheduleTime)
 		execDoneErr = err
 		close(execDoneCh)
 		if err != nil {
 			if isPreStartExecutionFailure(err) {
+				wake = d.wakeUp
 				select {
 				case execErrCh <- err:
 				default:
@@ -1587,6 +1598,10 @@ func workerAvailableInSnapshot(
 	// check of the available workers uses the same selector.
 	selector := dag.DispatchWorkerSelector()
 	required := dag.RequiredCapabilities()
+	var consumers []string
+	if dag.DeclaresConnections() {
+		consumers = spec.ConnectionConsumers(dag)
+	}
 	healthyWorkers := 0
 	tooOld := false
 	for _, record := range records {
@@ -1597,9 +1612,9 @@ func workerAvailableInSnapshot(
 		if !dispatch.WorkerHeartbeatMatchesTask(record, selector, required, targetWorkerID) {
 			continue
 		}
-		// Only a worker that hands out connection tokens runs a DAG that
-		// declares connections.
-		if record.ConnectionTokens || !dag.DeclaresConnections() {
+		// Only a worker that runs each connection consumer of the DAG runs
+		// it.
+		if dispatch.RunsConnectionConsumers(record.ConnectionConsumers, consumers) {
 			return true, nil
 		}
 		tooOld = true

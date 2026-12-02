@@ -521,14 +521,10 @@ func validate(ep *Endpoint, row Preset) error {
 	}
 	switch ep.Auth {
 	case AuthXAPIKey, AuthBearer:
-	case AuthAnthropicOAuth:
-		if ep.Protocol != ProtocolAnthropic {
-			return fmt.Errorf("%w: auth %q is valid with the protocol anthropic only", ErrInvalid, ep.Auth)
-		}
 	case "":
 		return fmt.Errorf("%w: auth is required for the preset %q", ErrInvalid, ep.Preset)
 	default:
-		return fmt.Errorf("%w: auth %q: expected x-api-key, bearer or anthropic-oauth", ErrInvalid, ep.Auth)
+		return fmt.Errorf("%w: auth %q: expected x-api-key or bearer", ErrInvalid, ep.Auth)
 	}
 	if ep.ModelsURL != "" {
 		if ep.Preset != PresetCustom {

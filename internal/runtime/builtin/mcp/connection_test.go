@@ -307,7 +307,7 @@ func TestConnectionConfirmationRequired(t *testing.T) {
 	assert.Contains(t, msg, `Try it on the page of connection "work"`)
 	assert.Contains(t, msg, "dagu connection call")
 	assert.Contains(t, msg, "do not resume this step")
-	assert.Contains(t, msg, "Workspace admin")
+	assert.Contains(t, msg, "provider's admin to change the confirmation rules")
 	assert.Contains(t, msg, "provider: connection")
 }
 
@@ -344,14 +344,15 @@ func TestToolCallAnswer(t *testing.T) {
 // refuse that reply once the session started closing, leaving the server's
 // tool waiting and its session's DELETE unanswered.
 //
-// The test does not run in parallel, so that it can count goroutines.
+// The test does not run in parallel, so that it can tell the goroutines the
+// call starts.
 func TestToolCallUnansweredEnds(t *testing.T) {
 	srv := newConnServer(t, nil)
 	conn := &connection.Connection{Name: "work", Provider: connection.ProviderMCP, Resource: srv.srv.URL}
 	answered := make(chan error, 1)
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	before := len(clientGoroutines())
+	before := clientGoroutines()
 	start := time.Now()
 
 	out, _ := ToolCall{
@@ -507,8 +508,12 @@ func TestToolCallOutputBeforeClose(t *testing.T) {
 // ends. The server answers by hand, so that only the client's goroutines
 // can outlive the call.
 //
-// The test does not run in parallel, so that it can count goroutines.
+// The test does not run in parallel, so that it can tell the goroutines the
+// call starts, and since it shortens closeTimeout.
 func TestToolCallAnswerUnreplied(t *testing.T) {
+	old := closeTimeout
+	closeTimeout = 300 * time.Millisecond
+	t.Cleanup(func() { closeTimeout = old })
 	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
 			ID     json.RawMessage `json:"id"`
@@ -540,7 +545,7 @@ func TestToolCallAnswerUnreplied(t *testing.T) {
 	conn := &connection.Connection{Name: "work", Provider: connection.ProviderMCP, Resource: srv.URL}
 	ctx, cancel := context.WithTimeout(t.Context(), 500*time.Millisecond)
 	defer cancel()
-	before := len(clientGoroutines())
+	before := clientGoroutines()
 
 	out, _ := ToolCall{
 		Source: &tokenSource{conn: conn}, Connection: conn, Tool: "send",
@@ -558,29 +563,42 @@ func TestToolCallAnswerUnreplied(t *testing.T) {
 // in the same process and do not count.
 var clientFrames = []string{"streamableClientConn", "(*ClientSession)", "net/http.(*persistConn)", "builtin/mcp.(*caller)", "mcpclient."}
 
-// clientGoroutines returns the stacks of the MCP client's goroutines.
-func clientGoroutines() []string {
+// clientGoroutines returns the stacks of the MCP client's goroutines by
+// goroutine ID.
+func clientGoroutines() map[string]string {
 	buf := make([]byte, 1<<22)
-	var client []string
+	client := map[string]string{}
 	for stack := range strings.SplitSeq(string(buf[:goruntime.Stack(buf, true)]), "\n\n") {
 		if slices.ContainsFunc(clientFrames, func(frame string) bool { return strings.Contains(stack, frame) }) {
-			client = append(client, stack)
+			id, _, _ := strings.Cut(strings.TrimPrefix(stack, "goroutine "), " ")
+			client[id] = stack
 		}
 	}
 	return client
 }
 
-// requireGoroutinesSettle waits for the client's goroutines to fall back
-// to before, the count before the call, and prints their stacks when they
-// do not.
-func requireGoroutinesSettle(t *testing.T, before int) {
+// requireGoroutinesSettle waits for the client's goroutines that are not in
+// before, those the call started, to end, and prints their stacks when they
+// do not. Goroutines of earlier tests may end meanwhile, so a count would
+// not tell.
+func requireGoroutinesSettle(t *testing.T, before map[string]string) {
 	t.Helper()
-	deadline := time.Now().Add(2 * closeTimeout)
-	for len(clientGoroutines()) > before && time.Now().Before(deadline) {
+	// The bound only ends a wait for goroutines that never end.
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		var left []string
+		for id, stack := range clientGoroutines() {
+			if _, ok := before[id]; !ok {
+				left = append(left, stack)
+			}
+		}
+		if len(left) == 0 {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("%d client goroutines outlive the call:\n%s", len(left), strings.Join(left, "\n\n"))
+		}
 		time.Sleep(20 * time.Millisecond)
-	}
-	if left := clientGoroutines(); len(left) > before {
-		t.Fatalf("%d client goroutines outlive the call:\n%s", len(left)-before, strings.Join(left, "\n\n"))
 	}
 }
 

@@ -16,7 +16,6 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/auth"
 	"github.com/dagucloud/dagu/v2/internal/cmn/crypto"
 	secretpkg "github.com/dagucloud/dagu/v2/internal/secret"
-	secretref "github.com/dagucloud/dagu/v2/internal/secret/ref"
 	"github.com/dagucloud/dagu/v2/internal/workspace"
 )
 
@@ -124,12 +123,6 @@ func (a *API) CreateSecret(ctx context.Context, request api.CreateSecretRequestO
 		return nil, err
 	}
 
-	if secretref.IsReserved(body.Ref) {
-		if err := a.requireAdmin(ctx); err != nil {
-			return nil, err
-		}
-	}
-
 	providerType := secretpkg.ProviderType(body.ProviderType)
 	providerConnectionID := ""
 	providerRef := ""
@@ -208,9 +201,6 @@ func (a *API) UpdateSecret(ctx context.Context, request api.UpdateSecretRequestO
 		}
 		return nil, err
 	}
-	if err := a.requireSecretWritable(ctx, sec); err != nil {
-		return nil, err
-	}
 	if request.Body == nil {
 		return api.UpdateSecret400JSONResponse(secretBadRequestError("Request body is required")), nil
 	}
@@ -270,9 +260,6 @@ func (a *API) DeleteSecret(ctx context.Context, request api.DeleteSecretRequestO
 		}
 		return nil, err
 	}
-	if err := a.requireSecretWritable(ctx, sec); err != nil {
-		return nil, err
-	}
 
 	if err := a.secretStore.Delete(ctx, request.SecretId); err != nil {
 		if errors.Is(err, secretpkg.ErrNotFound) {
@@ -291,9 +278,6 @@ func (a *API) DisableSecret(ctx context.Context, request api.DisableSecretReques
 		if errors.Is(err, secretpkg.ErrNotFound) {
 			return api.DisableSecret404JSONResponse(secretNotFoundError()), nil
 		}
-		return nil, err
-	}
-	if err := a.requireSecretWritable(ctx, sec); err != nil {
 		return nil, err
 	}
 
@@ -324,9 +308,6 @@ func (a *API) EnableSecret(ctx context.Context, request api.EnableSecretRequestO
 		}
 		return nil, err
 	}
-	if err := a.requireSecretWritable(ctx, sec); err != nil {
-		return nil, err
-	}
 
 	if err := sec.SetStatus(secretpkg.StatusActive, currentActorID(ctx), time.Now().UTC()); err != nil {
 		return nil, err
@@ -355,9 +336,6 @@ func (a *API) WriteSecretVersion(ctx context.Context, request api.WriteSecretVer
 		}
 		return nil, err
 	}
-	if err := a.requireSecretWritable(ctx, sec); err != nil {
-		return nil, err
-	}
 	if sec.ProviderType != secretpkg.ProviderDaguManaged {
 		return api.WriteSecretVersion400JSONResponse(secretBadRequestError("only Dagu-managed secrets can store values")), nil
 	}
@@ -383,15 +361,6 @@ func (a *API) WriteSecretVersion(ctx context.Context, request api.WriteSecretVer
 	a.logAudit(ctx, audit.CategorySecret, "secret_value_write", secretAuditDetails(updated))
 
 	return api.WriteSecretVersion200JSONResponse(toSecretResponse(updated)), nil
-}
-
-// requireSecretWritable lets only an administrator change a secret whose ref
-// is under the reserved prefix.
-func (a *API) requireSecretWritable(ctx context.Context, sec *secretpkg.Secret) error {
-	if secretref.IsReserved(sec.Ref) {
-		return a.requireAdmin(ctx)
-	}
-	return nil
 }
 
 func (a *API) getManagedSecret(ctx context.Context, id string) (*secretpkg.Secret, error) {
