@@ -4,6 +4,7 @@
 package runctx
 
 import (
+	"slices"
 	"strings"
 
 	cmnvalue "github.com/dagucloud/dagu/v2/internal/cmn/value"
@@ -18,7 +19,9 @@ const withheldSecretPrefix = "withheld-secret:" //nolint:gosec // A mask label p
 // StepContext returns the context of the run for one step. Its scope keeps
 // only the secrets that the step gets (Spec 103): an untrusted step gets no
 // secret, and a step of a DAG with step scope gets the secrets of its list. A
-// step with no name stands for the DAG itself and keeps the scope. AllSecrets
+// DAG env entry or param that holds the value of a secret the step does not
+// get is left out too. A step with no name stands for the DAG itself and
+// keeps the scope. AllSecrets
 // of the scope still returns every secret of the run, so that each masker
 // masks them all.
 func (e Context) StepContext(step ir.Step) Context {
@@ -55,7 +58,37 @@ func (e Context) withSecretScope(policy ir.StepSecretScope) Context {
 		}
 	}
 	e.EnvScope = scope.WithMaskedSecrets(withheld)
+	if values := withheldValues(e.EnvScope); len(values) > 0 {
+		e.EnvScope = e.EnvScope.Without(func(entry cmnvalue.EnvEntry) bool {
+			return carriesSecret(entry, values)
+		})
+	}
 	return e
+}
+
+// withheldValues returns the non-empty values that a step scope withheld from
+// scope.
+func withheldValues(scope *cmnvalue.EnvScope) []string {
+	var values []string
+	for label, value := range scope.AllSecrets() {
+		if value != "" && strings.HasPrefix(label, withheldSecretPrefix) {
+			values = append(values, value)
+		}
+	}
+	return values
+}
+
+// carriesSecret reports whether entry, a value of the DAG such as an env entry
+// or a param, holds one of values under a name of its own. Such an entry can
+// get the value without a secret reference, for example when loading resolves
+// the DAG env from the process environment that an env secret reads.
+func carriesSecret(entry cmnvalue.EnvEntry, values []string) bool {
+	switch entry.Source {
+	case cmnvalue.EnvSourceDAGEnv, cmnvalue.EnvSourceDotEnv, cmnvalue.EnvSourceParam, cmnvalue.EnvSourcePresolved:
+		return slices.ContainsFunc(values, func(value string) bool { return strings.Contains(entry.Value, value) })
+	default:
+		return false
+	}
 }
 
 // WithWithheldSecrets returns scope with each secret that a step scope

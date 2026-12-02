@@ -126,6 +126,38 @@ func TestStepContextDAGEnvAlias(t *testing.T) {
 	assert.Equal(t, "profile-value", alias)
 }
 
+// A DAG env entry can hold the value of a secret without a reference: loading
+// resolves `X: ${API_KEY}` from the process environment, which an env secret
+// reads. A step gets such an entry only if it gets the secret.
+func TestStepContextDropsSecretValues(t *testing.T) {
+	t.Parallel()
+	newValueContext := func(dag *ir.DAG) runctx.Context {
+		dag.Env = []string{"GIT_ALIAS=git-value", "API_URL=https://example.com/?key=api-value", "PLAIN=plain"}
+		return newScopeContext(t, dag)
+	}
+
+	dag := stepScopeDAG()
+	rCtx := newValueContext(dag)
+	push := rCtx.StepContext(dag.Steps[0])
+	alias, _ := push.EnvScope.Get("GIT_ALIAS")
+	assert.Equal(t, "git-value", alias, "push gets GIT_TOKEN")
+	_, ok := push.EnvScope.Get("API_URL")
+	assert.False(t, ok, "push does not get API_KEY")
+
+	for _, scoped := range []runctx.Context{rCtx.StepContext(dag.Steps[1]), rCtx.SharedContext()} {
+		for _, entry := range scoped.EnvScope.ToSlice() {
+			assert.NotContains(t, entry, "git-value")
+			assert.NotContains(t, entry, "api-value")
+		}
+		plain, _ := scoped.EnvScope.Get("PLAIN")
+		assert.Equal(t, "plain", plain)
+	}
+
+	without := &ir.DAG{Name: "plain", Steps: []ir.Step{{Name: "a"}}}
+	url, _ := newValueContext(without).StepContext(without.Steps[0]).EnvScope.Get("API_URL")
+	assert.Equal(t, "https://example.com/?key=api-value", url)
+}
+
 // Spec 103, "Step scope": a DAG-level value that reaches every step resolves
 // with no secret in a DAG with step scope, and with every secret otherwise.
 func TestSharedContext(t *testing.T) {
