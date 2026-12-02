@@ -166,8 +166,8 @@ validation error. The check covers each form that Dagu or a shell expands: `${NA
 
 A CLI provider other than `claude` supports only `prompt`, the keys `connection`, `model` and
 `effort` of [Spec 093](093-model-connections.md#keys), `mcp_servers` when [Spec
-095](095-mcp-servers.md#clis) gives the CLI an MCP adapter, and `timeout_sec`. This spec defines the flags
-and the tool bridge of `claude` only. A step with another key of the table of [The
+095](095-mcp-servers.md#clis) gives the CLI an MCP adapter, and `timeout_sec`. This spec defines the
+flags and the tool bridge of `claude` only. A step with another key of the table of [The
 action](#the-action) and such a provider is a validation error, such as `system`, `dags` or `tools`.
 The error has this form:
 
@@ -236,8 +236,9 @@ read them ([Spec 103](103-untrusted-steps.md#limits)). They must hold no secret.
 template](#prompt-template) refuses a secret reference in the prompt and the system text.
 
 The MCP config has the server `dagu` of the tool bridge, one server for each `mcp` entry, and the
-MCP gateway of the step when the step has `mcp_servers`. The servers are in the order of their names. The `type` of each server is `http`. Dagu resolves the `url` and the `headers` of an `mcp` entry
-when the step starts. The file has the mode 0400. Dagu deletes it at the end of the attempt.
+MCP gateway of the step when the step has `mcp_servers`. The servers are in the order of their
+names. The `type` of each server is `http`. Dagu resolves the `url` and the `headers` of an `mcp`
+entry when the step starts. The file has the mode 0400. Dagu deletes it at the end of the attempt.
 
 An `mcp` entry holds no secret: the agent can read its `url` and its `headers` in the MCP config
 ([Spec 095](095-mcp-servers.md#one-key)). A server that needs a credential is an entry of
@@ -259,8 +260,9 @@ it with `--add-dir` and adds the tool `Skill` to the tool lists. Dagu deletes th
 of the attempt.
 
 The CLI can read the agent directory and cannot write it. Each file has the mode 0400 and each
-directory the mode 0700. When the step runs as the restricted user ([Spec 103](103-untrusted-steps.md#isolation)),
-Dagu gives the user read access to the directory and no write access. Dagu never runs a script of a
+directory the mode 0700. When the step runs as the restricted user ([Spec
+103](103-untrusted-steps.md#isolation)), Dagu gives the user read access to the directory and no
+write access. Dagu never runs a script of a
 skill and gives no file the execute permission. A skill holds no secret: Dagu does not evaluate value
 references in the body of a skill.
 
@@ -289,8 +291,8 @@ that is open at that time gets the status 401.
 
 A step with no entry of `dags` starts no bridge. The bridge runs in the process that
 executes the step. A tool call starts a child run in the normal way. The child run is trusted: it
-does not run as the restricted user of [Spec 103](103-untrusted-steps.md#isolation). A stop request of the step also stops the child
-runs.
+does not run as the restricted user of [Spec 103](103-untrusted-steps.md#isolation). A stop request
+of the step also stops the child runs.
 
 **Address.** The bridge uses the MCP streamable HTTP transport at the path `/mcp`, on the address
 `127.0.0.1` and a random free port. The MCP config has one server named `dagu` with the URL and the
@@ -419,7 +421,7 @@ A failure of the kind `error` has a reason:
 | `bridge_unavailable` | See [Tool bridge](#tool-bridge). |
 | `mcp_config`, `json_schema`, `stdout` | Dagu could not write the MCP config, the schema flag or the result. |
 | `skills_mount` | Dagu could not mount a skill, or a binary file of a skill changed. See [Spec 096](096-skills.md#the-record-of-a-run). |
-| A reason of Spec 093 | The gateway of the attempt refused a model request, or the provider rejected the key. See [Spec 093](093-model-connections.md#errors). |
+| A reason of Spec 093 | The gateway of the attempt failed a model request. See [Spec 093](093-model-connections.md#errors). |
 | A reason of Spec 095 | A connection of `mcp_servers` failed at use, or its MCP gateway failed. See [Spec 095](095-mcp-servers.md#errors). |
 
 The reason of an attempt of the kind `auth_required` or `rate_limited` is the name of the kind.
@@ -459,9 +461,9 @@ in the same way.
 
 The editor form of an agent node has these sections: Model, System message, Prompt, Tools, Skills,
 Limits and Output. The provider is required, and the list of providers has the CLI providers only.
-The section Model is the Model section of [Spec 093](093-model-connections.md#step-forms). The Limits
-section has the keys `max_tool_iterations` and `max_tool_calls`. The Tools section
-shows the DAG tools of `dags`, the categories `mcp` and `builtin` of the tool map, and the servers of
+The section Model is the Model section of [Spec 093](093-model-connections.md#step-forms). The
+Limits section has the keys `max_tool_iterations` and `max_tool_calls`. The Tools section shows the
+DAG tools of `dags`, the categories `mcp` and `builtin` of the tool map, and the servers of
 `mcp_servers` ([Spec 095](095-mcp-servers.md#step-forms)).
 
 The editor shows `untrusted` for an agent node. The run view shows the same sections, read-only.
