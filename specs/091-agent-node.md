@@ -428,7 +428,11 @@ The reason of an attempt of the kind `auth_required` or `rate_limited` is the na
 With a model connection, a 401 of the provider to the stored key is the kind `auth_required` with
 the reason `key_rejected` of [Spec 093](093-model-connections.md#errors).
 
-A text test is a fallback when the structured fields are absent.
+A text test is a fallback when the structured fields are absent: the result has `is_error: true`,
+the last assistant message has no error and the result has no `api_error_status`. Dagu then reads
+the field `result` of the result message, with case ignored. A text with `/login` is
+`auth_required`. A text with both `hit your` and `limit` is `rate_limited`. Any other text is
+`error`.
 
 **Authentication.** An attempt of the kind `auth_required` fails the step with the code 77. Dagu
 does not wait and `retry_policy` does not retry it. A new attempt with the same credential cannot
