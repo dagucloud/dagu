@@ -140,7 +140,7 @@ adds no controller.
 | Need | Dagu feature |
 | --- | --- |
 | Stages and order | `depends` |
-| A gate on a typed field | `preconditions` on `${steps.<id>.outputs.<name>}`, or a `run` step |
+| A check of a typed field | A `run` step that reads the field in a form of [Spec 104](104-agent-output.md#the-two-allowed-forms) |
 | Parallel judges | `parallel` or `foreach` with an `agent.run` child |
 | An attempt loop | `retry_policy`, or `repeat_policy` on the agent step |
 | A new round after a failed verify | A chain of `code_<n>` and `verify_<n>` steps. See [Spec 092](092-agent-workers.md#how-the-verify-loop-works). |
@@ -562,15 +562,20 @@ tools of such a server count as write tools, so the step lists them in `unattend
           unattended: [search_issues, get_issue]
 ```
 
-A gate on the typed result and on `tool_calls`:
+A check of the typed result and of `tool_calls`. The step reads them in the forms of [Spec
+104](104-agent-output.md#the-two-allowed-forms):
 
 ```yaml
-  - id: gate
-    depends: review
-    run: echo '${steps.review.outputs.tool_calls}' | jq -e 'index("search") != null'
-    preconditions:
-      - condition: ${steps.review.outputs.verdict}
-        expected: accept
+  - id: check
+    depends: [review]
+    untrusted: false
+    env:
+      - VERDICT: ${steps.review.outputs.verdict}
+      - TOOL_CALLS: ${steps.review.outputs.tool_calls}
+    with: { shell: bash }
+    run: |
+      test "$VERDICT" = accept &&
+        printf '%s' "$TOOL_CALLS" | jq -e 'index("search") != null'
 ```
 
 Wait up to one hour for a rate limit of the provider: set `retry_policy` on the step. Twelve retries
