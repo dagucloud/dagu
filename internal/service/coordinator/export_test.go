@@ -10,7 +10,10 @@ import (
 	"testing"
 	"time"
 
+	"google.golang.org/grpc/connectivity"
+
 	"github.com/dagucloud/dagu/v2/internal/dispatch"
+	"github.com/dagucloud/dagu/v2/internal/serviceregistry"
 )
 
 // RuntimeDispatcherConfigForTest exposes the coordinator client config for external tests.
@@ -20,6 +23,22 @@ func RuntimeDispatcherConfigForTest(dispatcher dispatch.Dispatcher) (*Config, bo
 		return nil, false
 	}
 	return client.config, true
+}
+
+// ConnectForTest opens the connection of client to member and waits until it
+// is ready, or until ctx ends.
+func ConnectForTest(ctx context.Context, client Client, member serviceregistry.HostInfo) error {
+	c, err := client.(*clientImpl).getOrCreateDiscoveredClient(member)
+	if err != nil {
+		return err
+	}
+	for state := c.conn.GetState(); state != connectivity.Ready; state = c.conn.GetState() {
+		c.conn.Connect()
+		if !c.conn.WaitForStateChange(ctx, state) {
+			return ctx.Err()
+		}
+	}
+	return nil
 }
 
 // SetDispatchPollWaitForTest overrides distributed poll wait timing.
