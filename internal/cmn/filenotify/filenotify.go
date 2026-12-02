@@ -47,5 +47,5 @@ func NewEventWatcher() (FileWatcher, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &fsNotifyWatcher{watcher}, nil
+	return newFSNotifyWatcher(watcher, watcher.Events, watcher.Errors), nil
 }
