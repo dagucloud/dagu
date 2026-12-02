@@ -99,3 +99,29 @@ func TestStepContextWithoutStepScope(t *testing.T) {
 	dagLevel := rCtx.StepContext(ir.Step{})
 	assert.Len(t, dagLevel.EnvScope.AllSecrets(), 2)
 }
+
+// The DAG env reaches every step, so in a DAG with step scope it does not
+// read a secret of a runtime profile, which no step can list. Without step
+// scope it still does, as in Spec 069.
+func TestStepContextDAGEnvAlias(t *testing.T) {
+	t.Parallel()
+	newAliasContext := func(dag *ir.DAG) runctx.Context {
+		dag.Env = []string{"ALIAS=${PROFILE_TOKEN}"}
+		ctx := runctx.NewContext(context.Background(), dag, "run-1", "",
+			runctx.WithRuntimeProfileValues(nil, []string{"PROFILE_TOKEN=profile-value"}, nil, nil),
+		)
+		return runctx.GetContext(ctx)
+	}
+
+	dag := stepScopeDAG()
+	rCtx := newAliasContext(dag)
+	for _, step := range dag.Steps {
+		for _, entry := range rCtx.StepContext(step).EnvScope.ToSlice() {
+			assert.NotContains(t, entry, "profile-value", step.Name)
+		}
+	}
+
+	plain := &ir.DAG{Name: "plain", Steps: []ir.Step{{Name: "a"}}}
+	alias, _ := newAliasContext(plain).StepContext(plain.Steps[0]).EnvScope.Get("ALIAS")
+	assert.Equal(t, "profile-value", alias)
+}
