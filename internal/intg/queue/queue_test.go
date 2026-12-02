@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -24,18 +23,12 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+// Each run marks its start and then waits for the release file, so all three
+// runs mark their start before the release only when the global queue runs
+// them at once.
 func TestGlobalConcurrency(t *testing.T) {
 	startedDir := t.TempDir()
 	releaseFile := filepath.Join(t.TempDir(), "release")
-	maxDiff := 2 * time.Second
-	switch {
-	case runtime.GOOS == "windows" && raceEnabled():
-		maxDiff = 10 * time.Second
-	case runtime.GOOS == "windows":
-		// StartedAt is second-granularity in persisted queue statuses, so give
-		// Windows enough overlap budget to avoid false negatives from rounding.
-		maxDiff = 5 * time.Second
-	}
 
 	f := newFixture(t, fmt.Sprintf(`
 name: sleep-dag
@@ -59,7 +52,6 @@ steps:
 
 	f.WaitDrain(35 * time.Second)
 	f.WaitForStartedFiles(startedDir, 3, 20*time.Second)
-	f.AssertConcurrent(maxDiff)
 
 	require.NoError(t, os.WriteFile(releaseFile, []byte("release"), 0600))
 	released = true
