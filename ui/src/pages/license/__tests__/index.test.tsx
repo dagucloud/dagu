@@ -278,7 +278,8 @@ describe('LicensePage', () => {
     const status: LicenseStatus = {
       valid: true,
       plan: 'enterprise',
-      expiry: '2027-01-01T00:00:00Z',
+      // Far enough ahead that no expiry warning applies.
+      expiry: '2099-04-30T00:00:00Z',
       features: ['audit', 'rbac'],
       gracePeriod: false,
       graceEndsAt: '',
