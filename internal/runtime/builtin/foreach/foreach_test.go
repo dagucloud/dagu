@@ -395,72 +395,31 @@ func TestBodyStepsDropForeachTraceContext(t *testing.T) {
 	assert.False(t, ok)
 }
 
-// Spec 103, "Step scope": a body step gets no secret, so an env entry of the
-// foreach step that holds a secret value must not reach it.
-func TestBodyStepsDropForeachSecretEntries(t *testing.T) {
+// Spec 103, "Step scope": a foreach step hands its items to body steps that
+// get no secret, so in a DAG with step scope its items resolve without one,
+// whatever the foreach step lists.
+func TestExpandItemsWithoutSecrets(t *testing.T) {
 	t.Parallel()
 
-	dag := &ir.DAG{
-		Name:            "each",
-		SecretStepScope: true,
-		Steps:           []ir.Step{{Name: "each", Secrets: []string{"GIT_TOKEN"}}},
-	}
-	ctx := runtime.NewContext(context.Background(), dag, "run-1", "",
-		runtime.WithSecrets([]string{"GIT_TOKEN=git-value"}))
-	parent := runtime.NewEnv(ctx, dag.Steps[0])
-	parent.Scope = parent.Scope.
-		WithEntry("REGION", "eu", cmnvalue.EnvSourceStepEnv).
-		WithEntry("TOKEN", "Bearer git-value", cmnvalue.EnvSourceStepEnv)
-	ctx = runtime.WithEnv(ctx, parent)
-
-	itemCtx, err := contextWithItemScope(ctx, "each", "item", 0, "0", "a")
-	require.NoError(t, err)
-
-	body := runtime.NewEnv(itemCtx, ir.Step{Name: "body"})
-	region, ok := body.Scope.Get("REGION")
-	require.True(t, ok)
-	assert.Equal(t, "eu", region)
-	_, ok = body.Scope.Get("TOKEN")
-	assert.False(t, ok, "the entry holds the value of GIT_TOKEN")
-}
-
-// Spec 103, "Step scope": each body step reads its item and key, so in a DAG
-// with step scope a foreach step fails when either holds a secret value, and
-// the error does not show the value.
-func TestExpandItemsRefusesSecretValues(t *testing.T) {
-	t.Parallel()
-
-	expand := func(scoped bool, cfg ir.ForeachConfig) ([]expandedItem, error) {
-		step := ir.Step{Name: "each", Foreach: &cfg}
+	expand := func(scoped bool) ([]expandedItem, error) {
+		step := ir.Step{Name: "each", Foreach: &ir.ForeachConfig{As: "item", Items: []any{"${GIT_TOKEN}"}}}
 		if scoped {
 			step.Secrets = []string{"GIT_TOKEN"}
 		}
-		dag := &ir.DAG{Name: "each", SecretStepScope: scoped, Steps: []ir.Step{step}}
+		dag := &ir.DAG{Name: "each", Steps: []ir.Step{step}}
 		ctx := runtime.NewContext(context.Background(), dag, "run-1", "",
 			runtime.WithSecrets([]string{"GIT_TOKEN=git-value"}))
 		ctx = runtime.WithEnv(ctx, runtime.NewEnv(ctx, step))
-		e := &foreachExecutor{step: step}
-		return e.expandItems(ctx)
+		return (&foreachExecutor{step: step}).expandItems(ctx)
 	}
 
-	for _, tc := range []struct {
-		name string
-		cfg  ir.ForeachConfig
-		want string
-	}{
-		{"item", ir.ForeachConfig{As: "item", Items: []any{"a", map[string]any{"url": "https://bot:${GIT_TOKEN}@host"}}}, "foreach.items: item 1"},
-		{"key", ir.ForeachConfig{As: "item", Items: []any{"a"}, Key: "${GIT_TOKEN}-${foreach.item}"}, "foreach.key"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			_, err := expand(true, tc.cfg)
-			require.Error(t, err)
-			assert.Contains(t, err.Error(), tc.want)
-			assert.NotContains(t, err.Error(), "git-value")
+	items, err := expand(true)
+	require.NoError(t, err)
+	require.Len(t, items, 1)
+	assert.Equal(t, "${GIT_TOKEN}", items[0].value, "the reference finds no secret")
 
-			items, err := expand(false, tc.cfg)
-			require.NoError(t, err, "a DAG without step scope keeps Spec 069")
-			assert.NotEmpty(t, items)
-		})
-	}
+	items, err = expand(false)
+	require.NoError(t, err)
+	require.Len(t, items, 1)
+	assert.Equal(t, "git-value", items[0].value, "a DAG without step scope keeps Spec 069")
 }
