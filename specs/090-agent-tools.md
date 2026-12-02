@@ -196,6 +196,8 @@ The error gives the path of the key. An empty list is valid.
 
 To offer an action to a model, write a DAG with one step that runs the action.
 Then list the DAG in `dags`. The inputs of the action are the params of the DAG.
+On an `agent.run` step, the DAG reads an input that the model sets only in the
+forms of [Spec 104](104-agent-output.md#the-two-allowed-forms).
 
 The DAG is a DAG of the DAGs directory, or a DAG of the same file. A DAG that
 Dagu cannot find fails the step when it starts. The error names the DAG. The
