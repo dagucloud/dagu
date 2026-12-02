@@ -8,6 +8,7 @@ package oauthrefresh
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"maps"
@@ -84,11 +85,22 @@ func (e *TokenError) Error() string {
 	return fmt.Sprintf("token endpoint returned %s: %s", e.Code, e.Description)
 }
 
+// StatusError is a token endpoint's answer whose body holds no token and
+// no OAuth error, such as a server error page.
+type StatusError struct {
+	StatusCode int
+}
+
+func (e *StatusError) Error() string {
+	return fmt.Sprintf("token endpoint returned status %d", e.StatusCode)
+}
+
 // Refresh exchanges the cached token's refresh token, or g.RefreshToken when
 // cached has none, for a new access token. The returned token keeps the
 // refresh token it was exchanged with unless the endpoint rotated it. A JSON
 // response body with an error field is a *TokenError. Any other non-200
-// response, or a transport failure, is a plain error.
+// response is a *StatusError, and a transport failure, or a response
+// without an access token, is a plain error.
 func (g Grant) Refresh(ctx context.Context, cached *oauth2.Token) (*oauth2.Token, error) {
 	refreshToken := g.RefreshToken
 	if cached != nil && cached.RefreshToken != "" {
@@ -173,15 +185,21 @@ func (g Grant) request(ctx context.Context, form url.Values) (*oauth2.Token, err
 		ExpiresIn    int64  `json:"expires_in"`
 		Scope        string `json:"scope"`
 		IDToken      string `json:"id_token"`
+		// RefreshTokenExpiresIn is a number of seconds, as a JSON number
+		// or a string.
+		RefreshTokenExpiresIn any `json:"refresh_token_expires_in"`
 	}
 	if err := json.Unmarshal(data, &body); err != nil {
-		return nil, fmt.Errorf("token endpoint returned status %d", status)
+		return nil, &StatusError{StatusCode: status}
 	}
 	if e := oauthError(data); e != nil {
 		return nil, e
 	}
 	if status != http.StatusOK {
-		return nil, fmt.Errorf("token endpoint returned status %d", status)
+		return nil, &StatusError{StatusCode: status}
+	}
+	if body.AccessToken == "" {
+		return nil, errors.New("token endpoint returned no access token")
 	}
 
 	token := &oauth2.Token{
@@ -199,6 +217,9 @@ func (g Grant) request(ctx context.Context, form url.Values) (*oauth2.Token, err
 	// An OpenID Connect server's ID token names the account that signed in.
 	if body.IDToken != "" {
 		extra["id_token"] = body.IDToken
+	}
+	if body.RefreshTokenExpiresIn != nil {
+		extra["refresh_token_expires_in"] = body.RefreshTokenExpiresIn
 	}
 	if len(extra) > 0 {
 		token = token.WithExtra(extra)
