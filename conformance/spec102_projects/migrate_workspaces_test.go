@@ -4,6 +4,7 @@
 package spec102_projects_test
 
 import (
+	"encoding/json"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -44,14 +45,19 @@ func TestFirstStartMakesWorkspacesProjects(t *testing.T) {
 	})
 	in.run(false, nil, "start", invoices).ExpectExitCode(0)
 
+	var queued []string
 	in.serve(t, true, auth, func(base string) {
-		// Only the default project's queues are processed yet, so billing
-		// refuses the run that the webhook would queue, and names itself:
-		// the request reached billing with the token v2 gave the webhook.
+		// Both URLs reach billing with the token v2 gave the webhook, and
+		// queue the run there.
 		for _, path := range []string{"invoices", "billing/invoices"} {
 			code, body := post(t, base+"/webhooks/"+path, tokens["invoices"], `{}`)
-			require.Equal(t, http.StatusServiceUnavailable, code, "POST /webhooks/%s: %s", path, body)
-			require.Contains(t, body, "project billing cannot queue runs")
+			require.Equal(t, http.StatusOK, code, "POST /webhooks/%s: %s", path, body)
+			var answer struct {
+				DAGRunID string `json:"dagRunId"`
+			}
+			require.NoError(t, json.Unmarshal([]byte(body), &answer))
+			require.NotEmpty(t, answer.DAGRunID)
+			queued = append(queued, answer.DAGRunID)
 		}
 		// The webhook moved with the DAG, so the default project has none.
 		requireTrigger(t, base, "default/invoices", tokens["invoices"], http.StatusUnauthorized)
@@ -61,6 +67,9 @@ func TestFirstStartMakesWorkspacesProjects(t *testing.T) {
 	history := in.run(true, nil, "history", "--project", "billing", "invoices")
 	history.ExpectExitCode(0)
 	require.Contains(t, history.Stdout(), "Succeeded")
+	for _, runID := range queued {
+		require.Contains(t, history.Stdout(), runID)
+	}
 	require.DirExists(t, filepath.Join(in.home, "data", "projects", "billing", "runs", "invoices"))
 	require.NoDirExists(t, filepath.Join(in.home, "data", "projects", "default", "runs", "invoices"))
 	data, err := os.ReadFile(invoices)
