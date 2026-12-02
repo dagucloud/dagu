@@ -1696,5 +1696,5 @@ steps:
     run: echo "alerting on-call"
 ```
 
-Routes are evaluated in priority order: exact matches first, then regex, then catch-all.
+Every pattern is matched on its own, not first-match-wins: the targets of each matching pattern run, and a value that matches nothing skips every target while the run still succeeds.
 A step listed under several routes runs once when any of their patterns matches.
