@@ -122,4 +122,12 @@ func TestBuildToolRegistryNameAbove64CharactersFails(t *testing.T) {
 	_, err := BuildToolRegistry(ctx, &ir.LLMConfig{ToolEntries: []ir.ToolEntry{listedEntry(name)}})
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "above the limit of 64")
+
+	// The list form takes the tool name from the loaded DAG, which the loader
+	// does not see.
+	ctx = catalogContext(t, map[string]*ir.DAG{"short": toolDAG(name, "Long")})
+	_, err = BuildToolRegistry(ctx, &ir.LLMConfig{ToolEntries: []ir.ToolEntry{listedEntry("short")}})
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "llm.tools[0]: the tool name")
+	assert.Contains(t, err.Error(), "above the limit of 64")
 }
