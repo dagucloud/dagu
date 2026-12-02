@@ -9,9 +9,9 @@ import (
 	"github.com/dagucloud/dagu/v2/conformance/harness"
 )
 
-// The connection of a mail account or of smtp is checked when a step sends
-// mail through it: the run's other steps run, and the step fails before it
-// connects, naming the connection and why.
+// The connection of a mail account or of smtp is checked when a step or a
+// notification sends mail through it: the run's other steps run, and the
+// send fails before it connects, naming the connection and why.
 func TestMailAccountCheckedAtUse(t *testing.T) {
 	t.Parallel()
 
@@ -23,6 +23,8 @@ func TestMailAccountCheckedAtUse(t *testing.T) {
 	}{
 		{name: "mail_account.yaml", unbound: "IMAP server imap.example.com:993 is not one"},
 		{name: "smtp_connection.yaml", unbound: "SMTP server smtp.example.com:587 is not one"},
+		// Only the run's failure notification sends through smtp.
+		{name: "smtp_notification.yaml", unbound: "SMTP server smtp.example.com:587 is not one"},
 	}
 	tests := []struct {
 		name string
