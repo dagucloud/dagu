@@ -423,3 +423,44 @@ func TestBodyStepsDropForeachSecretEntries(t *testing.T) {
 	_, ok = body.Scope.Get("TOKEN")
 	assert.False(t, ok, "the entry holds the value of GIT_TOKEN")
 }
+
+// Spec 103, "Step scope": each body step reads its item and key, so in a DAG
+// with step scope a foreach step fails when either holds a secret value, and
+// the error does not show the value.
+func TestExpandItemsRefusesSecretValues(t *testing.T) {
+	t.Parallel()
+
+	expand := func(scoped bool, cfg ir.ForeachConfig) ([]expandedItem, error) {
+		step := ir.Step{Name: "each", Foreach: &cfg}
+		if scoped {
+			step.Secrets = []string{"GIT_TOKEN"}
+		}
+		dag := &ir.DAG{Name: "each", SecretStepScope: scoped, Steps: []ir.Step{step}}
+		ctx := runtime.NewContext(context.Background(), dag, "run-1", "",
+			runtime.WithSecrets([]string{"GIT_TOKEN=git-value"}))
+		ctx = runtime.WithEnv(ctx, runtime.NewEnv(ctx, step))
+		e := &foreachExecutor{step: step}
+		return e.expandItems(ctx)
+	}
+
+	for _, tc := range []struct {
+		name string
+		cfg  ir.ForeachConfig
+		want string
+	}{
+		{"item", ir.ForeachConfig{As: "item", Items: []any{"a", map[string]any{"url": "https://bot:${GIT_TOKEN}@host"}}}, "foreach.items: item 1"},
+		{"key", ir.ForeachConfig{As: "item", Items: []any{"a"}, Key: "${GIT_TOKEN}-${foreach.item}"}, "foreach.key"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			_, err := expand(true, tc.cfg)
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), tc.want)
+			assert.NotContains(t, err.Error(), "git-value")
+
+			items, err := expand(false, tc.cfg)
+			require.NoError(t, err, "a DAG without step scope keeps Spec 069")
+			assert.NotEmpty(t, items)
+		})
+	}
+}

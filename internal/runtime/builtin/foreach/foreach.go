@@ -273,9 +273,14 @@ func (e *foreachExecutor) expandItems(ctx context.Context) ([]expandedItem, erro
 		return nil, fmt.Errorf("foreach expansion produced %d items; maximum is %d", len(values), ir.MaxExpansionConcurrency)
 	}
 
+	// Each body step reads its item and key, and gets no secret.
+	secrets := bodySecretValues(ctx)
 	items := make([]expandedItem, len(values))
 	seen := make(map[string]int, len(values))
 	for idx, value := range values {
+		if holdsSecret(value, secrets) {
+			return nil, fmt.Errorf("foreach.items: item %d holds the value of a secret, which the steps of foreach.steps do not get", idx)
+		}
 		key := strconv.Itoa(idx)
 		if cfg.Key != "" {
 			itemCtx, err := contextWithItemScope(ctx, e.step.Name, cfg.As, idx, "", value)
@@ -288,6 +293,9 @@ func (e *foreachExecutor) expandItems(ctx context.Context) ([]expandedItem, erro
 			}
 			if key == "" {
 				return nil, fmt.Errorf("foreach.key resolved to an empty string for item %d", idx)
+			}
+			if holdsSecret(key, secrets) {
+				return nil, fmt.Errorf("foreach.key: the key of item %d holds the value of a secret, which the steps of foreach.steps do not get", idx)
 			}
 			if containsUnresolvedSupportedReference(key) {
 				return nil, fmt.Errorf("foreach.key resolved with unresolved reference for item %d: %s", idx, key)
@@ -542,7 +550,7 @@ func contextWithItemScope(ctx context.Context, stepName, alias string, index int
 	if err != nil {
 		return ctx, fmt.Errorf("failed to serialize foreach item scope: %w", err)
 	}
-	env.ForeachParentEntries = stepLocalEntries(scope, runtime.GetDAGContext(ctx).DAG.HasSecretStepScope())
+	env.ForeachParentEntries = stepLocalEntries(scope, bodySecretValues(ctx))
 	env.Scope = scope.WithEntry("foreach", string(data), cmnvalue.EnvSourceStepEnv)
 	env.Foreach = cmnvalue.Values(payload)
 	// An item nested in another extends that item's identity. The quoted
@@ -552,23 +560,57 @@ func contextWithItemScope(ctx context.Context, stepName, alias string, index int
 	return runtime.WithEnv(ctx, env), nil
 }
 
-// stepLocalEntries returns the entries of scope that a foreach step holds on
-// its own account: its env and the output variables visible to it. Values Dagu
-// sets for each step, such as the step name and the trace context, are left
-// out so that a body step keeps its own. With withholdSecrets, an entry whose
-// value holds a secret value is left out too: in a DAG with step scope a body
-// step gets no secret (Spec 103).
-func stepLocalEntries(scope *cmnvalue.EnvScope, withholdSecrets bool) []cmnvalue.EnvEntry {
-	names := scope.AllBySource(cmnvalue.EnvSourceStepEnv)
-	maps.Copy(names, scope.AllBySource(cmnvalue.EnvSourceOutput))
+// bodySecretValues returns the secret values that a foreach step must not
+// hand to its body steps: in a DAG with step scope a body step gets no secret
+// (Spec 103), so every secret of the run; otherwise none.
+func bodySecretValues(ctx context.Context) []string {
+	if !runtime.GetDAGContext(ctx).DAG.HasSecretStepScope() {
+		return nil
+	}
+	scope := runtime.GetEnv(ctx).Scope
+	if scope == nil {
+		return nil
+	}
 	var secrets []string
-	if withholdSecrets {
-		for _, value := range scope.AllSecrets() {
-			if value != "" {
-				secrets = append(secrets, value)
+	for _, value := range scope.AllSecrets() {
+		if value != "" {
+			secrets = append(secrets, value)
+		}
+	}
+	return secrets
+}
+
+// holdsSecret reports whether a string in value, an item of foreach.items or
+// a key, holds one of secrets.
+func holdsSecret(value any, secrets []string) bool {
+	if len(secrets) == 0 {
+		return false
+	}
+	switch v := value.(type) {
+	case string:
+		return slices.ContainsFunc(secrets, func(secret string) bool { return strings.Contains(v, secret) })
+	case float64:
+		return holdsSecret(strconv.FormatFloat(v, 'f', -1, 64), secrets)
+	case []any:
+		return slices.ContainsFunc(v, func(item any) bool { return holdsSecret(item, secrets) })
+	case map[string]any:
+		for key, item := range v {
+			if holdsSecret(key, secrets) || holdsSecret(item, secrets) {
+				return true
 			}
 		}
 	}
+	return false
+}
+
+// stepLocalEntries returns the entries of scope that a foreach step holds on
+// its own account: its env and the output variables visible to it. Values Dagu
+// sets for each step, such as the step name and the trace context, are left
+// out so that a body step keeps its own. An entry whose value holds one of
+// secrets is left out too.
+func stepLocalEntries(scope *cmnvalue.EnvScope, secrets []string) []cmnvalue.EnvEntry {
+	names := scope.AllBySource(cmnvalue.EnvSourceStepEnv)
+	maps.Copy(names, scope.AllBySource(cmnvalue.EnvSourceOutput))
 
 	entries := make([]cmnvalue.EnvEntry, 0, len(names))
 	for name := range names {
@@ -581,7 +623,7 @@ func stepLocalEntries(scope *cmnvalue.EnvScope, withholdSecrets bool) []cmnvalue
 		if !ok || !isStepLocalSource(entry.Source) {
 			continue
 		}
-		if slices.ContainsFunc(secrets, func(secret string) bool { return strings.Contains(entry.Value, secret) }) {
+		if holdsSecret(entry.Value, secrets) {
 			continue
 		}
 		entries = append(entries, entry)
