@@ -17,12 +17,13 @@ import (
 
 // mailAccountConfig is one entry of the DAG-level mail_accounts map.
 type mailAccountConfig struct {
-	Provider string              `yaml:"provider"`
-	IMAP     *mailServerConfig   `yaml:"imap"`
-	SMTP     *mailServerConfig   `yaml:"smtp"`
-	Username string              `yaml:"username"`
-	Password string              `yaml:"password"`
-	OAuth    *oauthconfig.Config `yaml:"oauth"`
+	Provider   string              `yaml:"provider"`
+	IMAP       *mailServerConfig   `yaml:"imap"`
+	SMTP       *mailServerConfig   `yaml:"smtp"`
+	Username   string              `yaml:"username"`
+	Password   string              `yaml:"password"`
+	OAuth      *oauthconfig.Config `yaml:"oauth"`
+	Connection string              `yaml:"connection"`
 }
 
 type mailServerConfig struct {
@@ -34,7 +35,7 @@ type mailServerConfig struct {
 }
 
 var (
-	mailAccountKeys = []string{"provider", "imap", "smtp", "username", "password", "oauth"}
+	mailAccountKeys = []string{"provider", "imap", "smtp", "username", "password", "oauth", "connection"}
 	mailServerKeys  = []string{"host", "port", "security", "skip_tls_verify", "tls_cert_sha256"}
 	mailOAuthKeys   = []string{"provider", "tenant_id", "client_id", "client_secret", "service_account_json", "refresh_token", "scopes"}
 	// gmailUnusedKeys configure IMAP and SMTP, which a Gmail API account never uses.
@@ -131,7 +132,15 @@ func parseMailAccount(value any) (*ir.MailAccount, error) {
 	}
 
 	hasPassword := strings.TrimSpace(cfg.Password) != ""
-	if hasPassword == (cfg.OAuth != nil) {
+	switch {
+	case cfg.Connection != "":
+		if hasPassword || cfg.OAuth != nil {
+			return nil, fmt.Errorf("connection cannot be combined with password or oauth")
+		}
+		if err := validateLiteralName(cfg.Connection); err != nil {
+			return nil, fmt.Errorf("connection %w", err)
+		}
+	case hasPassword == (cfg.OAuth != nil):
 		return nil, fmt.Errorf("set exactly one of password or oauth")
 	}
 	if err := oauthconfig.ValidateMailAccount(cfg.OAuth); err != nil {
@@ -139,10 +148,11 @@ func parseMailAccount(value any) (*ir.MailAccount, error) {
 	}
 
 	account := &ir.MailAccount{
-		Provider: provider,
-		Username: strings.TrimSpace(cfg.Username),
-		Password: cfg.Password,
-		OAuth:    cfg.OAuth,
+		Provider:   provider,
+		Username:   strings.TrimSpace(cfg.Username),
+		Password:   cfg.Password,
+		OAuth:      cfg.OAuth,
+		Connection: cfg.Connection,
 	}
 	if account.GmailAPI() {
 		for _, key := range gmailUnusedKeys {
@@ -167,6 +177,14 @@ func parseMailAccount(value any) (*ir.MailAccount, error) {
 	}
 	if smtpServer != nil && smtpServer.Host == "" {
 		smtpServer = nil
+	}
+	if account.Connection != "" {
+		if err := checkVerifiedServer("imap", imapServer); err != nil {
+			return nil, err
+		}
+		if err := checkVerifiedServer("smtp", smtpServer); err != nil {
+			return nil, err
+		}
 	}
 	account.IMAP = imapServer
 	account.SMTP = smtpServer
@@ -220,6 +238,21 @@ func buildMailServer(protocol string, preset ir.MailServer, block *mailServerCon
 		server.TLSCertSHA256 = normalized
 	}
 	return &server, nil
+}
+
+// checkVerifiedServer rejects a relaxed certificate check on a server that
+// receives a connection's token, since it would let another server take
+// the token.
+func checkVerifiedServer(protocol string, server *ir.MailServer) error {
+	switch {
+	case server == nil:
+		return nil
+	case server.SkipTLSVerify:
+		return fmt.Errorf("%s.skip_tls_verify cannot be combined with connection", protocol)
+	case server.TLSCertSHA256 != "":
+		return fmt.Errorf("%s.tls_cert_sha256 cannot be combined with connection", protocol)
+	}
+	return nil
 }
 
 func checkMailKeys(raw map[string]any, prefix string, allowed []string) error {

@@ -5,6 +5,7 @@ package spec
 
 import (
 	"fmt"
+	"maps"
 	"net/url"
 	"slices"
 	"strings"
@@ -32,6 +33,7 @@ const (
 	ConnectionConsumerMCP    = "mcp.call"
 	ConnectionConsumerHTTP   = "http.request"
 	ConnectionConsumerSecret = "secret"
+	ConnectionConsumerMail   = "mail"
 )
 
 // connectionStepConsumers maps each executor whose with block takes a
@@ -44,7 +46,7 @@ var connectionStepConsumers = map[string]string{
 // SupportedConnectionConsumers returns every connection consumer this build
 // runs.
 func SupportedConnectionConsumers() []string {
-	return []string{ConnectionConsumerHTTP, ConnectionConsumerMCP, ConnectionConsumerSecret}
+	return []string{ConnectionConsumerHTTP, ConnectionConsumerMail, ConnectionConsumerMCP, ConnectionConsumerSecret}
 }
 
 // ConnectionConsumers returns the connection consumers that dag and its
@@ -71,6 +73,12 @@ func ConnectionConsumers(dag *ir.DAG) []string {
 		if slices.ContainsFunc(dag.Secrets, func(sec secretref.Ref) bool { return sec.Provider == secretref.ProviderConnection }) {
 			add(ConnectionConsumerSecret)
 		}
+		for _, account := range dag.MailAccounts {
+			if account != nil && account.Connection != "" {
+				add(ConnectionConsumerMail)
+				break
+			}
+		}
 		for _, child := range dag.LocalDAGs {
 			if child != nil {
 				visit(child)
@@ -83,13 +91,14 @@ func ConnectionConsumers(dag *ir.DAG) []string {
 }
 
 // collectConnections records the connections that steps name in
-// with.connection, including foreach bodies and handlers, and that secrets
-// of the connection provider name in key. Each connection is listed once,
-// with the servers that steps name beside it and the origins of the
-// literal http.request URLs that receive its token. Names and servers must
-// be literals, so that a run checks them before any value is evaluated
-// and building a DAG reads no connection record. A value that is not a string
-// is left to the executor's config schema, which rejects it.
+// with.connection, including foreach bodies and handlers, that secrets of
+// the connection provider name in key, and that mail accounts name. Each
+// connection is listed once, with the servers that steps name beside it
+// and the origins of the literal http.request URLs that receive its token.
+// Names and servers must be literals, so that a run checks them before any
+// value is evaluated and building a DAG reads no connection record. A
+// value that is not a string is left to the executor's config schema,
+// which rejects it.
 func (s *dagBuildState) collectConnections() {
 	var refs []ir.ConnectionRef
 	indexOf := func(name string) int {
@@ -142,6 +151,18 @@ func (s *dagBuildState) collectConnections() {
 			continue
 		}
 		indexOf(sec.Key)
+	}
+	// A mail account's connection is checked when a step uses the account,
+	// so a DAG that never does runs without it. The account parser has
+	// checked the name.
+	for _, address := range slices.Sorted(maps.Keys(s.result.MailAccounts)) {
+		account := s.result.MailAccounts[address]
+		if account == nil || account.Connection == "" {
+			continue
+		}
+		if !slices.ContainsFunc(refs, func(ref ir.ConnectionRef) bool { return ref.Name == account.Connection }) {
+			refs = append(refs, ir.ConnectionRef{Name: account.Connection, CheckAtUse: true})
+		}
 	}
 	s.result.Connections = refs
 }
