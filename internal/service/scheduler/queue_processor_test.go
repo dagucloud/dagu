@@ -18,6 +18,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/dagucloud/dagu/v2/internal/cmn/backoff"
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v2/internal/dagrun"
@@ -34,6 +35,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 )
 
 const freshDistributedTestThreshold = time.Hour
@@ -434,6 +437,39 @@ func TestQueueProcessor_DefersUnchangedDistributedDispatchFailure(t *testing.T) 
 	items, err := f.queueStore.List(f.ctx, f.dag.Name)
 	require.NoError(t, err)
 	require.Len(t, items, 1)
+}
+
+// A coordinator that finds a queue admission expired deletes it and refuses
+// the handoff. Nothing about the queue's state changes after that, so the next
+// pass must dispatch the run again under a new admission.
+func TestQueueProcessor_RedispatchesAfterAdmissionExpires(t *testing.T) {
+	f := newQueueFixture(t).withDAG("expired-admission-dag", 1)
+	activeStore := store.NewActiveDistributedRunStore(file.NewCollection(filepath.Join(f.distributedDir, "active-runs")))
+	admissionStore := store.NewDispatchTaskStore(
+		file.NewCollection(f.distributedDir),
+		store.WithDispatchAdmissionLiveness(f.leaseStore, activeStore),
+	)
+	f.withProcessor(config.Queues{}, WithDispatchAdmissionStore(admissionStore)).simulateQueue(1, false)
+	dispatcher := &mockDispatcher{}
+	dispatcher.errFunc = func(call int32) error {
+		if call > 1 {
+			return nil
+		}
+		token := dispatcher.LastRequest().AdmissionReservationToken
+		assert.NoError(t, admissionStore.ReleaseAdmissionToken(f.ctx, token))
+		return backoff.PermanentError(fmt.Errorf("failed to dispatch task to coordinator test-coordinator: %w",
+			status.Error(codes.FailedPrecondition, "failed to enqueue task: "+dispatch.ErrDispatchAdmissionNotFound.Error())))
+	}
+	f.processor.dagExecutor = NewDAGExecutor(dispatcher, nil, config.ExecutionModeDistributed, "")
+	f.enqueueRuns(1)
+
+	f.processor.ProcessQueueItems(f.ctx, f.dag.Name)
+	f.processor.ProcessQueueItems(f.ctx, f.dag.Name)
+
+	assert.Equal(t, int32(2), dispatcher.callCount.Load())
+	items, err := f.queueStore.List(f.ctx, f.dag.Name)
+	require.NoError(t, err)
+	assert.Empty(t, items)
 }
 
 func TestQueueProcessor_DistributedDispatchFailsRunOnDefinitionError(t *testing.T) {
