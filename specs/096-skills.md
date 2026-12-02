@@ -28,7 +28,7 @@ This spec does not define:
 
 - the use of a skill by a step: the `skills` key, `chat.completion` and `agent.run`
 - the record of the version of a skill that a run uses, and its transfer to a worker. See
-  [Spec 090](090-agent-tools.md#skill-list).
+  [Spec 090](090-agent-tools.md#skill-list) and [Spec 091](091-agent-node.md#skills).
 - the UI for skills, and `dagu validate` for skills
 - the upload of a ZIP file, a command that checks a skill, and the other items of [Open items](#open-items)
 
