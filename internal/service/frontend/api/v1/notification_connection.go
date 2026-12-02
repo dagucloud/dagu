@@ -70,6 +70,11 @@ func (a *API) CreateNotificationConnection(ctx context.Context, request api.Crea
 	if body.Grant != nil {
 		grant = connection.Grant(*body.Grant)
 	}
+	// The settings page signs in through a redirect, which a device code
+	// grant has none of.
+	if grant != connection.GrantAuthorizationCode && grant != connection.GrantClientCredentials {
+		return nil, badConnectionRequest(fmt.Sprintf("The notification connection takes the %s or %s grant", connection.GrantAuthorizationCode, connection.GrantClientCredentials))
+	}
 	// A client_credentials token acts as the app itself, so only an admin
 	// decides where it goes (Spec 107 §Permissions).
 	if grant == connection.GrantClientCredentials {
@@ -95,7 +100,7 @@ func (a *API) CreateNotificationConnection(ctx context.Context, request api.Crea
 		Provider:   app.Provider,
 		App:        app.ID,
 		Grant:      grant,
-		Scopes:     valueOf(body.Scopes),
+		Scopes:     body.Scopes,
 		BoundHosts: body.BoundHosts,
 	}
 	if err := validateConnectionFields(conn); err != nil {

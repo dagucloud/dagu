@@ -26190,6 +26190,7 @@ components:
       additionalProperties: false
       required:
         - app
+        - scopes
         - boundHosts
       properties:
         app:
@@ -26203,10 +26204,12 @@ components:
             - client_credentials
         scopes:
           type: array
+          minItems: 1
           items:
             type: string
         boundHosts:
           type: array
+          minItems: 1
           description: "Hostnames or host:port entries, without a scheme, path, or wildcard. The SMTP host of the notification settings must be one of them."
           items:
             type: string

@@ -34,7 +34,7 @@ func TestNotificationConnectionClientCredentials(t *testing.T) {
 		resp, err := f.api.CreateNotificationConnection(ctx, apigen.CreateNotificationConnectionRequestObject{
 			Body: &apigen.CreateNotificationConnectionRequest{
 				App: app.Id, Grant: new(apigen.CreateNotificationConnectionRequestGrantClientCredentials),
-				Scopes: &[]string{"mail"}, BoundHosts: []string{"smtp.example.com"},
+				Scopes: []string{"mail"}, BoundHosts: []string{"smtp.example.com"},
 			},
 		})
 		return expectResponse[apigen.CreateNotificationConnection201JSONResponse](resp, err)
@@ -70,7 +70,7 @@ func TestNotificationConnection(t *testing.T) {
 
 	create := func(ctx context.Context, app string) (apigen.Connection, error) {
 		resp, err := f.api.CreateNotificationConnection(ctx, apigen.CreateNotificationConnectionRequestObject{
-			Body: &apigen.CreateNotificationConnectionRequest{App: app, Scopes: &[]string{"mail"}, BoundHosts: []string{"smtp.example.com"}},
+			Body: &apigen.CreateNotificationConnectionRequest{App: app, Scopes: []string{"mail"}, BoundHosts: []string{"smtp.example.com"}},
 		})
 		if err := expectResponse[apigen.CreateNotificationConnection201JSONResponse](resp, err); err != nil {
 			return apigen.Connection{}, err
@@ -94,6 +94,14 @@ func TestNotificationConnection(t *testing.T) {
 	requireStatus(t, http.StatusForbidden, err)
 	_, err = create(developer, googleApp.Id)
 	requireStatus(t, http.StatusBadRequest, err)
+	// The contract leaves device_code out, also without request validation.
+	deviceCode, err := f.api.CreateNotificationConnection(developer, apigen.CreateNotificationConnectionRequestObject{
+		Body: &apigen.CreateNotificationConnectionRequest{
+			App: oauth2App.Id, Grant: new(apigen.CreateNotificationConnectionRequestGrant("device_code")),
+			Scopes: []string{"mail"}, BoundHosts: []string{"smtp.example.com"},
+		},
+	})
+	requireStatus(t, http.StatusBadRequest, expectResponse[apigen.CreateNotificationConnection201JSONResponse](deviceCode, err))
 	created, err := create(developer, oauth2App.Id)
 	require.NoError(t, err)
 	assert.Equal(t, connection.NotificationName, created.Name)

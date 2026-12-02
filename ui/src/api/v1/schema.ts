@@ -11096,7 +11096,7 @@ export interface components {
              * @enum {string}
              */
             grant?: CreateNotificationConnectionRequestGrant;
-            scopes?: string[];
+            scopes: string[];
             /** @description Hostnames or host:port entries, without a scheme, path, or wildcard. The SMTP host of the notification settings must be one of them. */
             boundHosts: string[];
         };
