@@ -517,7 +517,8 @@ gives the path of the key.
 - an unknown category, an unknown key or a duplicate key in the tool map or in
   an entry. The error names the key and the valid keys.
 - a value of `tools` that is neither a map nor a list of DAG names
-- a value of `dags`, or of a category, that is not a list
+- a value of `dags` or of `mcp` that is not a list, or a value of `builtin`
+  that is not an object
 - an item of the deprecated list form of `tools` that is not the name of a DAG
 - an entry with no `name`, or an `mcp` entry with no `allow`
 - an `mcp` entry with no `url`, or with a `url` that is empty
@@ -530,8 +531,9 @@ gives the path of the key.
 - the list form of `tools` and the key `dags` in the same step
 - a `shell` entry of `builtin` with no `allow`, or a pattern that matches all
   commands
-- a `builtin` category that selects no tool, or a key of `builtin` with a value
-  other than `true`
+- a `builtin` category that selects no tool, a value of `read`, `write`,
+  `edit` or `search` other than `true`, or a value of `shell` that is not an
+  object
 - a `max_tools` below 1, or a negative `tool_result_max_bytes`
 - `tool_for` outside a graph DAG, or with a target that is not `chat.completion`
 - a step that depends on a tool step
