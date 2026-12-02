@@ -325,20 +325,14 @@ jobs:
           path: ${{ steps.go.outputs.cache-paths }}
           key: ${{ steps.go.outputs.cache-key }}
 
+  # The tests run in one job: each further job would restore the Go caches
+  # and link the test binaries again.
   test-ubuntu:
-    name: Test on ubuntu-latest (${{ matrix.shard }}/${{ matrix.shards }})
+    name: Test on ubuntu-latest
     needs: changes
     if: needs.changes.outputs.go == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    # Each job restores the Go caches and links every split test binary
-    # again, so the tests run on as few jobs as keep a run under 10 minutes.
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - { shard: 1, shards: 2 }
-          - { shard: 2, shards: 2 }
     steps:
       - name: Check out code
         uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
@@ -360,11 +354,11 @@ jobs:
         with:
           go-version: ${{ env.GO_VERSION }}
 
-      - name: Plan test shard
+      - name: Plan tests
         shell: bash
         run: |
-          scripts/ci/go-test-suite.sh go "${{ matrix.shard }}" "${{ matrix.shards }}" > "${RUNNER_TEMP}/go-test-plan.tsv"
-          scripts/ci/go-test-suite.sh conformance "${{ matrix.shard }}" "${{ matrix.shards }}" > "${RUNNER_TEMP}/conformance-plan.tsv"
+          scripts/ci/go-test-suite.sh go 1 1 > "${RUNNER_TEMP}/go-test-plan.tsv"
+          scripts/ci/go-test-suite.sh conformance 1 1 > "${RUNNER_TEMP}/conformance-plan.tsv"
 
       # The binary and the conformance suite build without cgo, as releases
       # do. Their cache entries then do not depend on the runner's C
@@ -409,22 +403,22 @@ jobs:
           scripts/ci/run-go-test-plan.sh "${RUNNER_TEMP}/conformance-plan.tsv" \
             gotestsum --format=testname --format-hide-empty-pkg -- -v -count=1 -parallel=4 -ldflags=-w
 
-      # One shard saves the cache that the other test jobs restore, so it
-      # also compiles, without linking, the test packages of every other
-      # shard and of the conformance suite.
+      # The saved cache also serves the jobs that test other packages, so
+      # the job compiles, without linking, every test package and the
+      # conformance suite.
       - name: Compile every test package
-        if: ${{ github.ref == 'refs/heads/main' && matrix.shard == 1 }}
+        if: ${{ github.ref == 'refs/heads/main' }}
         run: |
           go list -export -race -test ./... > /dev/null
           CGO_ENABLED=0 go list -export -test ./conformance/... > /dev/null
 
       - name: Trim Go caches
-        if: ${{ github.ref == 'refs/heads/main' && matrix.shard == 1 }}
+        if: ${{ github.ref == 'refs/heads/main' }}
         shell: bash
         run: scripts/ci/trim-go-cache.sh
 
       - name: Save Go caches
-        if: ${{ github.ref == 'refs/heads/main' && matrix.shard == 1 }}
+        if: ${{ github.ref == 'refs/heads/main' }}
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ steps.go.outputs.cache-paths }}
@@ -487,7 +481,7 @@ jobs:
           make test-e2e-run
 
   test-windows:
-    name: Test on windows-latest (${{ matrix.shard }}/${{ matrix.shards }})
+    name: Test on windows-latest
     needs: changes
     # A pull request runs this job when it changes Go code that builds only
     # for Windows, or with the full-ci or windows-ci label.
@@ -499,12 +493,6 @@ jobs:
       contains(github.event.pull_request.labels.*.name, 'windows-ci'))
     runs-on: windows-latest
     timeout-minutes: 30
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - { shard: 1, shards: 2 }
-          - { shard: 2, shards: 2 }
     steps:
       # Defender scans each file the job writes and each program it starts,
       # which slows the cache restore, the builds, and the processes that the
@@ -524,11 +512,11 @@ jobs:
         with:
           go-version: ${{ env.GO_VERSION }}
 
-      - name: Plan test shard
+      - name: Plan tests
         shell: bash
         run: |
-          scripts/ci/go-test-suite.sh go "${{ matrix.shard }}" "${{ matrix.shards }}" > "${RUNNER_TEMP}/go-test-plan.tsv"
-          scripts/ci/go-test-suite.sh conformance "${{ matrix.shard }}" "${{ matrix.shards }}" > "${RUNNER_TEMP}/conformance-plan.tsv"
+          scripts/ci/go-test-suite.sh go 1 1 > "${RUNNER_TEMP}/go-test-plan.tsv"
+          scripts/ci/go-test-suite.sh conformance 1 1 > "${RUNNER_TEMP}/conformance-plan.tsv"
 
       - name: Build (Windows)
         shell: bash
@@ -579,20 +567,19 @@ jobs:
           scripts/ci/run-go-test-plan.sh "${RUNNER_TEMP}/conformance-plan.tsv" \
             gotestsum --format=testname --format-hide-empty-pkg -- -v -count=1 -p=2 -parallel=4 -ldflags=-w
 
-      # As on Linux, the shard that saves the cache compiles the test packages
-      # of the others.
+      # As on Linux, the job compiles every test package for the saved cache.
       - name: Compile every test package
-        if: ${{ github.ref == 'refs/heads/main' && matrix.shard == 1 }}
+        if: ${{ github.ref == 'refs/heads/main' }}
         shell: bash
         run: go list -export -test ./... > /dev/null
 
       - name: Trim Go caches
-        if: ${{ github.ref == 'refs/heads/main' && matrix.shard == 1 }}
+        if: ${{ github.ref == 'refs/heads/main' }}
         shell: bash
         run: scripts/ci/trim-go-cache.sh
 
       - name: Save Go caches
-        if: ${{ github.ref == 'refs/heads/main' && matrix.shard == 1 }}
+        if: ${{ github.ref == 'refs/heads/main' }}
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ steps.go.outputs.cache-paths }}
