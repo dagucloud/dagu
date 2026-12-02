@@ -147,14 +147,19 @@ func validateStepTrust(dag *ir.DAG) ir.ErrorList {
 }
 
 // dagOnlyField reports whether path, a DAG-level field, is one that only Dagu
-// reads and never hands to a step: the DAG preconditions, which Dagu checks
-// before the first step, and the SSH login. Every other DAG-level field
-// reaches every step (Spec 103, "Step scope").
+// reads and never hands to a process: the SSH login. Every other DAG-level
+// field reaches a process (Spec 103, "Step scope").
 func dagOnlyField(path string) bool {
-	if strings.HasPrefix(path, "preconditions[") {
-		return true
-	}
 	return strings.HasPrefix(path, "ssh.") && path != "ssh.shell"
+}
+
+// sharedFieldReason states why the DAG-level field at path gets no secret in a
+// DAG with step scope.
+func sharedFieldReason(path string) string {
+	if strings.HasPrefix(path, "preconditions[") {
+		return "a DAG precondition runs in no step"
+	}
+	return "the field reaches every step"
 }
 
 // handedToBody reports whether path, a field of the foreach step at
@@ -171,8 +176,8 @@ func handedToBody(path, ownerPath string) bool {
 
 // validateSecretReferences rejects a reference ${NAME} to a secret in a field of
 // a step that does not get the secret. A step in the body of a foreach step has
-// no list, so it gets no secret. A DAG-level field that reaches every step
-// gets no secret either.
+// no list, so it gets no secret. A DAG-level field that reaches every step or
+// a DAG precondition gets no secret either.
 func validateSecretReferences(dag *ir.DAG, steps []trustStep, declared map[string]struct{}) ir.ErrorList {
 	var errs ir.ErrorList
 	byPath := stepsByPath(steps)
@@ -187,7 +192,8 @@ func validateSecretReferences(dag *ir.DAG, steps []trustStep, declared map[strin
 					continue
 				}
 				errs = append(errs, ir.NewValidationError(field.noticeFieldPath(), nil,
-					fmt.Errorf("the field reaches every step, so in a DAG with step scope it cannot refer to the secret %q; refer to it in a step that lists it", name)))
+					fmt.Errorf("%s, so in a DAG with step scope it cannot refer to the secret %q; refer to it in a step that lists it",
+						sharedFieldReason(field.Path), name)))
 			}
 			continue
 		}

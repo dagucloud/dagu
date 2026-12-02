@@ -262,6 +262,32 @@ steps:
 			wants: []string{`field 'ssh.shell'`, `cannot refer to the secret "GIT_TOKEN"`},
 		},
 		{
+			// A DAG precondition runs outside any step, so it gets no secret.
+			name: "secret in a DAG precondition command",
+			yaml: trustSecrets + `
+preconditions:
+  - condition: test -n "${API_KEY}"
+steps:
+  - id: push
+    secrets: [API_KEY]
+    run: echo hi
+`,
+			wants: []string{`field 'preconditions[0].condition': a DAG precondition runs in no step, so in a DAG with step scope it cannot refer to the secret "API_KEY"`},
+		},
+		{
+			name: "secret in a value a DAG precondition evaluates",
+			yaml: trustSecrets + `
+preconditions:
+  - condition: "${API_KEY}"
+    expected: "re:.+"
+steps:
+  - id: push
+    secrets: [API_KEY]
+    run: echo hi
+`,
+			wants: []string{`field 'preconditions[0].condition'`, `cannot refer to the secret "API_KEY"`},
+		},
+		{
 			name: "secrets is a list",
 			yaml: trustSecrets + `
 steps:
@@ -319,6 +345,8 @@ func TestStepTrustNoStepScope(t *testing.T) {
 	t.Parallel()
 
 	dag, err := spec.LoadYAML(t.Context(), []byte(trustSecrets+`
+preconditions:
+  - condition: test -n "${API_KEY}"
 steps:
   - id: a
     run: echo ${GIT_TOKEN} ${API_KEY} > /dev/null
@@ -344,8 +372,7 @@ steps:
 }
 
 // Spec 103, "Step scope": a DAG-level value that only Dagu reads, such as the
-// SMTP login, the SSH login or a DAG precondition, may refer to a secret that
-// no step lists.
+// SMTP login or the SSH login, may refer to a secret that no step lists.
 func TestStepTrustDAGOnlyFields(t *testing.T) {
 	t.Parallel()
 
@@ -359,9 +386,6 @@ ssh:
   user: deploy
   host: example.com
   password: ${API_KEY}
-preconditions:
-  - condition: "${API_KEY}"
-    expected: "re:.+"
 steps:
   - id: push
     secrets: [GIT_TOKEN]
