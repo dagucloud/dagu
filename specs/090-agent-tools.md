@@ -52,7 +52,8 @@ This spec does not define:
   [Spec 095](095-mcp-servers.md#one-key).
 - the model of a step. See [Spec 093](093-model-connections.md#steps).
 - remote action packages as tools
-- REST, Web UI, MCP server, authentication or authorization behavior
+- REST, MCP server, authentication or authorization behavior, and Web UI
+  behavior other than the [UI contract](#ui-contract)
 
 ## Goal
 
@@ -279,8 +280,6 @@ is a validation error that names the key `dags`.
   warning on its output: "Deprecated DAG syntax: <path>.tools: The list form of
   `tools` is deprecated. Use the key dags." The text `<path>` is the path of the
   block, such as `steps[0].with`.
-- The UI shows a note on a step with the list form. The editor writes the key
-  `dags` when the author edits the step for the first time.
 
 ### mcp
 
@@ -488,77 +487,18 @@ Dagu evaluates its tools in the same way as for a direct step.
 ## UI contract
 
 The editor shows three kinds of tool: a DAG tool, an MCP server and a built-in
-tool. Each kind has one icon, one short label and one color. The label is `DAG`,
-`MCP` or `Built-in`. Each place of the editor uses the same icon, label and color
-for a kind. The places are the canvas, the Tools section of the step form, the
-list of choices and the tool panel. The
-tooltip of a tool names its kind and its source: the DAG name or the host of the
-MCP URL.
+tool. Each kind has one label: `DAG`, `MCP` or `Built-in`. Each place of the
+editor that shows a tool uses the same label for its kind. A chat step takes
+DAG tools and MCP servers. An agent step takes DAG tools, MCP servers and
+built-in tools. The run view shows the tools of a step read-only.
 
-The Tools card of a step on the canvas lists the tools in groups, in the order
-DAG, MCP and built-in. A group has a heading when the step has more than
-one kind of tool. A built-in row shows the number of shell patterns that it
-allows.
+The editor shows a note on a step with the list form of `tools`. It writes the
+key `dags` when the author edits the step for the first time.
 
-- A click on a tool row selects the tool entry. The panel of the tool opens at
-  the right. The selection of a tool is the selection of its step.
-- The add row of the card, and the add button of the Tools section, open the
-  list of choices at the right. The list has one group for each kind that the
-  step takes. A chat step takes DAG tools and MCP servers. An agent step takes
-  DAG tools, MCP servers and built-in tools.
-- When the user picks a choice, the editor writes the new entry in the YAML. The
-  panel of the new tool then replaces the list of choices. The focus is on the
-  first field of the panel.
-- The Tools section of the step form is a compact list. A row has the icon and
-  the label of the kind, the name and a delete button. A click on a row opens
-  the panel of the tool.
-- The panel of a tool has the same parts as the step form. It has a title bar
-  with the icon, the name and a way back to the step. It has sections with their
-  issue counts, the same fields and a YAML section for the entry. A DAG tool has the sections
-  General and Parameters. An MCP server has the sections
-  General, Connection and Allowed tools. The built-in tools of a step are one
-  entry with one section.
-- The delete button of the panel removes the entry and closes the panel. Escape,
-  the close button and the selection of another step close the panel.
-- The run view shows the same panel, read-only. The calls of each tool in the
-  run stay on the rows of the card.
-
-### Skills in the editor
-
-The Skills slot of a step on the canvas follows the same rules as the Tools
-slot. It has one of two forms. A step with no skill shows a small round "+"
-node. A step with one skill or more shows a Skills card with one row for each
-skill and an add row.
-
-- The "+" node and the add row open the list of skills at the right. The list
-  shows the skills of the `skills/` directory. A pick writes the name in
-  `with.skills`.
-- A click on a skill row opens the Skills panel of the step at the right. The
-  panel lists the names of `with.skills`, with the description of each skill
-  and a link to its page. A skill with an error shows the reason of the server.
-- A page of the server lists its skills. It creates, changes, downloads and
-  deletes a skill with its files, through the API of
-  [Spec 096](096-skills.md#the-api).
-- A skill with an error is shown as not usable, with the reason.
-
-The Tools slot has the same two forms. It is a small round "+" node when the
-step has no tool, and a card when it has one tool or more. The Model slot always
-shows its own node.
-
-Top to bottom, the slots sit beside the step: the Model and the Skills on its
-left, the Tools on its right. Left to right, the slots sit under the step. The
-link of a slot leaves the side of the step that faces its node. The box of
-the step grows with its nodes. It is wider top to bottom and taller left to
-right. No node touches the previous step, the next step or their links.
-
-The user can drag each node of a slot (Model, Prompt, Skills, Tools or a "+"
-node) alone. The step and the other nodes stay in place. The link follows the
-node. When the node goes to the other side of the step, the link leaves the side
-that faces it. When the user drags the step, its nodes move with it and keep
-their offsets. A new layout drops the moves: a change of direction, a change of
-the shape of the graph or the align button. The editor does not save the moves
-in the YAML or in the browser. A frozen canvas moves no node. A click that ends
-a drag does not open a node.
+The editor offers the skills that the API of
+[Spec 096](096-skills.md#the-api) lists. A pick writes the name in
+`with.skills`. A skill with an error is shown as not usable, with the reason
+of the server.
 
 ## Errors
 
