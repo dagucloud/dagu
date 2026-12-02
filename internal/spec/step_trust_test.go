@@ -301,29 +301,19 @@ steps:
 			wants: []string{`field 'env[0]': the field reaches every step, so in a DAG with step scope it cannot refer to the variable "SRC_API_KEY", the source of the secret "API_KEY"`},
 		},
 		{
-			name: "secret in a DAG param",
+			name: "secret in a DAG param and in the eval of one",
 			yaml: trustSecrets + `
 params:
   - TOKEN: ${GIT_TOKEN}
+  - name: DIR
+    eval: "/tmp/${API_KEY}"
 steps:
   - id: push
-    secrets: [GIT_TOKEN]
+    secrets: [GIT_TOKEN, API_KEY]
     run: echo hi
 `,
-			wants: []string{`field 'params[0]'`, `cannot refer to the secret "GIT_TOKEN"`},
-		},
-		{
-			name: "secret in the eval of a DAG param",
-			yaml: trustSecrets + `
-params:
-  - name: TOKEN
-    eval: "/tmp/${GIT_TOKEN}"
-steps:
-  - id: push
-    secrets: [GIT_TOKEN]
-    run: echo hi
-`,
-			wants: []string{`field 'params[0].eval'`, `cannot refer to the secret "GIT_TOKEN"`},
+			wants: []string{`field 'params[0]': the field reaches every step, so in a DAG with step scope it cannot refer to the secret "GIT_TOKEN"`,
+				`field 'params[1].eval'`, `cannot refer to the secret "API_KEY"`},
 		},
 		{
 			name: "secrets is a list",

@@ -177,26 +177,26 @@ func withWrittenEnv(fields []ReferenceField, dag *ir.DAG, writtenEnv types.EnvVa
 func paramFields(dag *ir.DAG) []ReferenceField {
 	var fields []ReferenceField
 	for i, def := range dag.ParamDefs {
-		if value, ok := def.Default.(string); ok && value != "" {
-			fields = append(fields, ReferenceField{Path: fmt.Sprintf("params[%d]", i), Value: value, topLevelStepIndex: -1})
-		}
-		if def.Eval != "" {
-			fields = append(fields, ReferenceField{Path: fmt.Sprintf("params[%d].eval", i), Value: def.Eval, topLevelStepIndex: -1})
-		}
+		value, _ := def.Default.(string)
+		fields = append(fields,
+			ReferenceField{Path: fmt.Sprintf("params[%d]", i), Value: value, topLevelStepIndex: -1},
+			ReferenceField{Path: fmt.Sprintf("params[%d].eval", i), Value: def.Eval, topLevelStepIndex: -1})
 	}
 	return fields
 }
 
-// secretSources maps the process variable that each env secret reads, when
-// its name differs from the secret's, to the name of the secret.
-func secretSources(dag *ir.DAG) map[string]string {
-	sources := make(map[string]string)
+// sharedSecretNames maps each name that a DAG-level field must not refer to
+// in a DAG with step scope to its secret: the name of each secret, and the
+// process variable that an env secret reads.
+func sharedSecretNames(dag *ir.DAG) map[string]string {
+	names := make(map[string]string)
 	for _, secret := range dag.Secrets {
-		if secret.Provider == "env" && secret.Key != "" && secret.Key != secret.Name {
-			sources[secret.Key] = secret.Name
+		names[secret.Name] = secret.Name
+		if secret.Provider == "env" && secret.Key != "" {
+			names[secret.Key] = secret.Name
 		}
 	}
-	return sources
+	return names
 }
 
 // dagOnlyField reports whether path, a DAG-level field, is one that only Dagu
@@ -235,7 +235,7 @@ func handedToBody(path, ownerPath string) bool {
 func validateSecretReferences(dag *ir.DAG, fields []ReferenceField, steps []trustStep, declared map[string]struct{}) ir.ErrorList {
 	var errs ir.ErrorList
 	byPath := stepsByPath(steps)
-	sources := secretSources(dag)
+	shared := sharedSecretNames(dag)
 	reported := make(map[string]struct{})
 	for _, field := range fields {
 		if field.OwnerStepPath == "" {
@@ -244,20 +244,16 @@ func validateSecretReferences(dag *ir.DAG, fields []ReferenceField, steps []trus
 			}
 			reason := sharedFieldReason(field.Path)
 			for _, name := range cmnvalue.EnvReferenceNames(field.Value) {
-				_, isSecret := declared[name]
-				secret, isSource := sources[name]
-				var err error
-				switch {
-				case isSecret:
-					err = fmt.Errorf("%s, so in a DAG with step scope it cannot refer to the secret %q; refer to it in a step that lists it",
-						reason, name)
-				case isSource:
-					err = fmt.Errorf("%s, so in a DAG with step scope it cannot refer to the variable %q, the source of the secret %q; refer to the secret in a step that lists it",
-						reason, name, secret)
-				default:
+				secret, ok := shared[name]
+				if !ok {
 					continue
 				}
-				errs = append(errs, ir.NewValidationError(field.noticeFieldPath(), nil, err))
+				what := fmt.Sprintf("the secret %q", secret)
+				if name != secret {
+					what = fmt.Sprintf("the variable %q, the source of the secret %q", name, secret)
+				}
+				errs = append(errs, ir.NewValidationError(field.noticeFieldPath(), nil,
+					fmt.Errorf("%s, so in a DAG with step scope it cannot refer to %s; refer to the secret in a step that lists it", reason, what)))
 			}
 			continue
 		}
