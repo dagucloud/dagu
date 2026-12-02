@@ -8033,7 +8033,7 @@ export interface components {
             stepName?: string;
             /** @description Step key such as steps[3] or handler_on.failure, when known. */
             stepPath?: string;
-            /** @description DAG field path such as steps[3].with.url or consts.image, when known. */
+            /** @description DAG field path such as steps[3].with.url or consts.image, when known. A key that holds a dot is a quoted string in brackets, such as mail_accounts["ops@example.com"].connection. */
             fieldPath?: string;
             /** @description 1-based line in the spec, when known. */
             line?: number;
