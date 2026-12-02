@@ -378,8 +378,9 @@ Dagu does not offer a tool step that has an unmet precondition.
 A tool step is a tool of the catalog of each target. It takes part in the
 check of [Tool names](#tool-names) and counts against `max_tools`.
 
-The tool name follows the rules of [Spec 032](032-agent-dag.md): it comes from
-the `id`, or the `name` when there is no `id`. The tool description is the
+The tool name comes from the `id` of the step, or its `name` when there is no
+`id`. The character rule and the length rule of [Tool names](#tool-names)
+apply. Dagu does not truncate the name or add a suffix. The tool description is the
 `description` of the step. When the step has none, it is the description of
 its custom action. Otherwise it is a generated sentence that names the step.
 
