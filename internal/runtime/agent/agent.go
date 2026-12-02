@@ -2325,7 +2325,9 @@ func (a *Agent) watchCancelRequested(ctx context.Context, attempt runstate.Attem
 			// Only signal if the agent hasn't finished yet.
 			// This handles cancellation from the worker via heartbeat CancelledRuns.
 			// If the agent already finished normally, sending an extra SIGTERM is unnecessary.
-			if !a.finished.Load() {
+			// A deadline reaches the steps as it is (see stepsContext); a stop
+			// here would race it and abort the steps it fails.
+			if !a.finished.Load() && !errors.Is(ctx.Err(), context.DeadlineExceeded) {
 				// The run's logger stays, so the stop is logged where the run logs.
 				a.stopChildren(context.WithoutCancel(ctx), syscall.SIGTERM, true)
 			}
