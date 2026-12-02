@@ -6,6 +6,7 @@ package spec
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 
@@ -215,6 +216,44 @@ func validateSecretReferences(dag *ir.DAG, steps []trustStep, declared map[strin
 					field.OwnerStepName, name)
 			}
 			errs = append(errs, ir.NewValidationError(field.noticeFieldPath(), nil, err))
+		}
+	}
+	errs = append(errs, validateHarnessSecretReferences(dag, byPath, declared)...)
+	return errs
+}
+
+// validateHarnessSecretReferences rejects a reference to a secret in the
+// connection settings of a remote harness definition, when a harness step that
+// uses the definition does not get the secret: the step resolves them with its
+// own secrets.
+func validateHarnessSecretReferences(dag *ir.DAG, byPath map[string]*ir.Step, declared map[string]struct{}) ir.ErrorList {
+	var errs ir.ErrorList
+	for _, path := range slices.Sorted(maps.Keys(byPath)) {
+		step := byPath[path]
+		if step.ExecutorConfig.Type != "harness" {
+			continue
+		}
+		scope := dag.SecretScopeOf(*step)
+		for _, attempt := range harnessAttempts(step.ExecutorConfig.Config) {
+			provider := harnessProviderName(attempt)
+			def := dag.Harnesses[provider]
+			if def == nil || !def.IsRemote() {
+				continue
+			}
+			fields := map[string]string{"url": def.URL, "ca_file": def.CAFile, "cwd": def.Cwd}
+			for key, value := range def.Headers {
+				fields["headers."+key] = value
+			}
+			for _, key := range slices.Sorted(maps.Keys(fields)) {
+				for _, name := range cmnvalue.EnvReferenceNames(fields[key]) {
+					if _, isSecret := declared[name]; !isSecret || scope.Allows(name) {
+						continue
+					}
+					errs = append(errs, ir.NewValidationError(fmt.Sprintf("harnesses.%s.%s", provider, key), nil,
+						fmt.Errorf("step %q uses the harness %q, which refers to the secret %q; add %s to the secrets of the step",
+							step.Name, provider, name, name)))
+				}
+			}
 		}
 	}
 	return errs

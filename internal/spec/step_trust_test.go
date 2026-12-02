@@ -192,6 +192,31 @@ steps:
 			wants: []string{"steps[0].foreach.key", `step "each" passes the secret "GIT_TOKEN" to the steps of foreach.steps`},
 		},
 		{
+			// A harness step resolves the connection settings of a remote
+			// definition with its own secrets.
+			name: "secret in a remote harness that the step does not get",
+			yaml: trustSecrets + `
+harnesses:
+  adapter:
+    protocol: acp
+    transport: websocket
+    url: wss://agent.example/acp
+    cwd: /remote/workspace
+    headers:
+      Authorization: Bearer ${API_KEY}
+steps:
+  - id: push
+    secrets: [GIT_TOKEN]
+    run: echo hi
+  - id: ask
+    action: harness.run
+    with:
+      provider: adapter
+      prompt: hello
+`,
+			wants: []string{"harnesses.adapter.headers.Authorization", `step "ask" uses the harness "adapter", which refers to the secret "API_KEY"`},
+		},
+		{
 			// The DAG container env reaches each step that runs in the
 			// container.
 			name: "secret in the DAG container env",
@@ -341,6 +366,30 @@ steps:
   - id: push
     secrets: [GIT_TOKEN]
     run: echo hi
+`))
+	require.NoError(t, err)
+}
+
+// A harness step that lists the secret of its remote definition may use it.
+func TestStepTrustHarnessListsSecret(t *testing.T) {
+	t.Parallel()
+
+	_, err := spec.LoadYAML(t.Context(), []byte(trustSecrets+`
+harnesses:
+  adapter:
+    protocol: acp
+    transport: websocket
+    url: wss://agent.example/acp
+    cwd: /remote/workspace
+    headers:
+      Authorization: Bearer ${API_KEY}
+steps:
+  - id: ask
+    secrets: [API_KEY]
+    action: harness.run
+    with:
+      provider: adapter
+      prompt: hello
 `))
 	require.NoError(t, err)
 }
