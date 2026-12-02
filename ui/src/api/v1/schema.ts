@@ -8023,7 +8023,7 @@ export interface components {
              */
             severity: ValidationIssueSeverity;
             /**
-             * @description Stage that produced the issue. A host issue depends on the server host, not only on the spec.
+             * @description Stage that produced the issue. A host issue depends on the server host, not only on the spec. A connection issue depends on the connections of the DAG's workspace.
              * @enum {string}
              */
             source: ValidationIssueSource;
@@ -31356,7 +31356,8 @@ export enum ValidationIssueSource {
     build = "build",
     warning = "warning",
     valueReference = "valueReference",
-    host = "host"
+    host = "host",
+    connection = "connection"
 }
 export enum ReferenceScopeStepOutputsKnown {
     static = "static",

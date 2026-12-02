@@ -49,6 +49,21 @@ func SupportedConnectionConsumers() []string {
 	return []string{ConnectionConsumerHTTP, ConnectionConsumerMail, ConnectionConsumerMCP, ConnectionConsumerSecret}
 }
 
+// StepConnection returns the consumer of the connection that step names in
+// with.connection and the connection's name, or two empty strings when step
+// names none.
+func StepConnection(step ir.Step) (consumer, name string) {
+	consumer, ok := connectionStepConsumers[step.ExecutorConfig.Type]
+	if !ok {
+		return "", ""
+	}
+	name, ok = step.ExecutorConfig.Config[stepFieldConnection].(string)
+	if !ok || name == "" {
+		return "", ""
+	}
+	return consumer, name
+}
+
 // ConnectionConsumers returns the connection consumers that dag and its
 // local DAGs use, sorted and each once. A DAG that declares no connection
 // uses none.
