@@ -56,6 +56,7 @@ type fixtureConfig struct {
 	procConfig              *procConfig
 	staleHeartbeatThreshold time.Duration
 	staleLeaseThreshold     time.Duration
+	dispatchReservationTTL  time.Duration
 	zombieDetectionInterval time.Duration
 	workerWaitTimeout       time.Duration
 	schedulerLog            bool
@@ -156,6 +157,13 @@ func withStaleThresholds(heartbeat, lease time.Duration) fixtureOption {
 	}
 }
 
+// withDispatchReservationTTL sets how long a task claim or queue admission
+// may go without its worker's acceptance before the dispatch store releases
+// it.
+func withDispatchReservationTTL(ttl time.Duration) fixtureOption {
+	return func(c *fixtureConfig) { c.dispatchReservationTTL = ttl }
+}
+
 func withZombieDetectionInterval(interval time.Duration) fixtureOption {
 	return func(c *fixtureConfig) {
 		c.zombieDetectionInterval = interval
@@ -249,8 +257,10 @@ func newTestFixture(t *testing.T, yaml string, opts ...fixtureOption) *testFixtu
 			c.Paths.BaseConfig = cfg.baseConfigPath
 		}))
 	}
-	if cfg.staleHeartbeatThreshold > 0 || cfg.staleLeaseThreshold > 0 {
-		coordOpts = append(coordOpts, test.WithStaleThresholds(cfg.staleHeartbeatThreshold, cfg.staleLeaseThreshold))
+	if cfg.staleHeartbeatThreshold > 0 || cfg.staleLeaseThreshold > 0 || cfg.dispatchReservationTTL > 0 {
+		coordOpts = append(coordOpts, test.WithStaleThresholds(
+			cfg.staleHeartbeatThreshold, cfg.staleLeaseThreshold, cfg.dispatchReservationTTL,
+		))
 	}
 	if cfg.workerWaitTimeout > 0 {
 		coordOpts = append(coordOpts, test.WithWorkerWaitTimeout(cfg.workerWaitTimeout))

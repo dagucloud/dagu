@@ -111,6 +111,7 @@ type Options struct {
 	WithArtifactPersistence bool          // Enable artifact persistence to filesystem
 	StaleHeartbeatThreshold time.Duration // Override for handler's stale heartbeat threshold
 	StaleLeaseThreshold     time.Duration // Override for handler's stale lease threshold
+	dispatchReservationTTL  time.Duration
 	WorkerWaitTimeout       time.Duration // How long the coordinator holds a dispatch for a matching worker; 0 refuses at once
 
 	// BeforeServe runs in SetupServer before it starts the server.
@@ -190,13 +191,14 @@ func WithServerOptions(serverOpts ...frontend.ServerOption) HelperOption {
 	}
 }
 
-// WithStaleThresholds overrides the shared heartbeat and lease staleness
-// thresholds used by distributed test helpers. Useful for tests that need
-// faster zombie detection or dispatch reservation expiry.
-func WithStaleThresholds(heartbeat, lease time.Duration) HelperOption {
+// WithStaleThresholds overrides the worker heartbeat, run lease, and dispatch
+// reservation staleness thresholds used by distributed test helpers. A zero
+// value keeps the default.
+func WithStaleThresholds(heartbeat, lease, reservation time.Duration) HelperOption {
 	return func(opts *Options) {
 		opts.StaleHeartbeatThreshold = heartbeat
 		opts.StaleLeaseThreshold = lease
+		opts.dispatchReservationTTL = reservation
 	}
 }
 
@@ -446,8 +448,8 @@ func Setup(t *testing.T, opts ...HelperOption) Helper {
 	dispatchStoreOpts := []store.DispatchTaskStoreOption{
 		store.WithDispatchAdmissionLiveness(dagRunLeaseStore, activeDistributedRunStore),
 	}
-	if options.StaleLeaseThreshold > 0 {
-		dispatchStoreOpts = append(dispatchStoreOpts, store.WithDispatchReservationTTL(options.StaleLeaseThreshold))
+	if options.dispatchReservationTTL > 0 {
+		dispatchStoreOpts = append(dispatchStoreOpts, store.WithDispatchReservationTTL(options.dispatchReservationTTL))
 	}
 	dispatchTaskStore := store.NewDispatchTaskStore(
 		backend.Collection(persis.CollectionDispatchTasks),
