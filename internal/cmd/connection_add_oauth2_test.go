@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -75,6 +76,51 @@ func TestConnectionAddOAuth2ClientCredentials(t *testing.T) {
 	require.NoError(t, c.reconnect(context.Background(), "reports", true))
 	assert.Contains(t, fake.sent(), "POST /connections/reports/token?workspace=ops")
 	assert.NotContains(t, out.String(), testClientSecret)
+}
+
+// With --device-code, the command registers a public client with the
+// device URL and no secret, starts the sign-in in device_code mode, prints
+// where to enter the code and the code itself, and confirms the account
+// once the server's poll receives it. No redirect URI is shown.
+func TestConnectionAddOAuth2DeviceCode(t *testing.T) {
+	t.Parallel()
+	app := testOAuth2App()
+	app.ClientType = api.OAuthClientTypePublic
+	fake, client := newFakeConnectionAPI(t, map[string]any{
+		"POST /oauth-apps":  app,
+		"POST /connections": testOAuth2Connection("lab", api.ConnectionGrantDeviceCode, api.ConnectionStatusPending),
+		"POST /connections/lab/authorization": api.ConnectionAuthorizationStart{
+			Session: "session-1", Mode: api.ConnectionRedirectModeDeviceCode, ClientId: "dagu",
+			AuthorizationUrl: "https://auth.example.com/device?user_code=WDJB-MJHT",
+			VerificationUri:  new("https://auth.example.com/device"), UserCode: new("WDJB-MJHT"),
+			ExpiresAt: time.Now().Add(sessionLifetime),
+		},
+		"GET /connections/lab/authorization":          api.ConnectionAuthorization{Phase: api.ConnectionAuthorizationPhaseConfirm, Account: new("ops@example.com")},
+		"POST /connections/lab/authorization/confirm": testOAuth2Connection("lab", api.ConnectionGrantDeviceCode, api.ConnectionStatusConnected),
+	})
+	c, out := testConnectionCLI(client, strings.NewReader("y\n"), nil)
+
+	err := c.addOAuth2(context.Background(), oauth2AddRequest{
+		name: "lab", scopes: []string{"read"}, boundHosts: []string{"api.example.com"},
+		grant: api.CreateConnectionRequestGrantDeviceCode, clientID: "dagu",
+		endpoints: api.OAuthAppEndpoints{TokenUrl: new("https://auth.example.com/token"), DeviceUrl: new("https://auth.example.com/device_authorization")},
+	})
+	require.NoError(t, err, out.String())
+	var registered api.CreateOAuthAppRequest
+	fake.body(t, "POST /oauth-apps", &registered)
+	assert.Equal(t, api.OAuthClientTypePublic, *registered.ClientType)
+	assert.Nil(t, registered.ClientSecret)
+	assert.Equal(t, "https://auth.example.com/device_authorization", *registered.Endpoints.DeviceUrl)
+	var conn api.CreateConnectionRequest
+	fake.body(t, "POST /connections", &conn)
+	assert.Equal(t, api.CreateConnectionRequestGrantDeviceCode, *conn.Grant)
+	var start api.StartConnectionAuthorizationRequest
+	fake.body(t, "POST /connections/lab/authorization", &start)
+	assert.Equal(t, api.ConnectionRedirectModeDeviceCode, *start.Mode)
+	assert.Contains(t, out.String(), "On any device, open https://auth.example.com/device and enter the code WDJB-MJHT")
+	assert.Contains(t, out.String(), "https://auth.example.com/device?user_code=WDJB-MJHT")
+	assert.Contains(t, fake.sent(), "POST /connections/lab/authorization/confirm?workspace=ops")
+	assert.NotContains(t, out.String(), "redirect URI")
 }
 
 // A server without OpenID Connect names no account, so the sign-in is
