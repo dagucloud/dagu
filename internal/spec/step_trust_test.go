@@ -125,6 +125,27 @@ steps:
 			wants: []string{"foreach.steps[0].Secrets", `the key "Secrets" is not valid in a step of foreach.steps`},
 		},
 		{
+			// The list comes from the template of a custom action, so the body
+			// step has no key of its own.
+			name: "secrets from an action template on a foreach body step",
+			yaml: trustSecrets + `
+actions:
+  myorg.push:
+    input_schema: {type: object}
+    template:
+      secrets: [GIT_TOKEN]
+      run: git push origin HEAD
+steps:
+  - id: each
+    secrets: [GIT_TOKEN]
+    foreach:
+      items: [a]
+      steps:
+        - action: myorg.push
+`,
+			wants: []string{"steps[0].foreach.steps[0].secrets", `the key "secrets" is not valid in a step of foreach.steps`},
+		},
+		{
 			name: "secrets is a list",
 			yaml: trustSecrets + `
 steps:

@@ -118,6 +118,17 @@ func validateStepTrust(dag *ir.DAG) ir.ErrorList {
 					fmt.Errorf("step %q: the list secrets names %q, which the secrets block of the DAG does not declare", step.Name, name)))
 			}
 		}
+		// A body step can get a list from a custom action template, which the
+		// raw key check of the body does not see.
+		if step.Foreach == nil {
+			continue
+		}
+		for i, body := range step.Foreach.Steps {
+			if body.Secrets != nil {
+				errs = append(errs, ir.NewValidationError(fmt.Sprintf("%s.foreach.steps[%d].secrets", ts.path, i), body.Secrets,
+					errors.New(`the key "secrets" is not valid in a step of foreach.steps`)))
+			}
+		}
 	}
 
 	// An empty list also makes the step scope; JSON keeps only this flag of it.
