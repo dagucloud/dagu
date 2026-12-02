@@ -71,6 +71,13 @@ func TestEditorConnectionIssues(t *testing.T) {
 			message:   `step "fetch": connection "api": http.request URL host other.example.com is not one of its bound hosts (api.example.com)`,
 		},
 		{
+			// Steps that share a connection are checked one by one.
+			name:      "AdmissionNamesItsStep",
+			spec:      "steps:\n  - name: list\n    action: http.request\n    with:\n      connection: api\n      method: GET\n      url: https://api.example.com/items\n  - name: fetch\n    action: http.request\n    with:\n      connection: api\n      method: GET\n      url: https://other.example.com/items\n",
+			fieldPath: "steps[1].with.connection",
+			message:   `step "fetch": connection "api": http.request URL host other.example.com is not one of its bound hosts (api.example.com)`,
+		},
+		{
 			name:      "ProviderInHTTPRequest",
 			spec:      "steps:\n  - name: fetch\n    action: http.request\n    with:\n      connection: tracker\n      method: GET\n      url: https://mcp.example.com/items\n",
 			fieldPath: "steps[0].with.connection",
@@ -79,7 +86,7 @@ func TestEditorConnectionIssues(t *testing.T) {
 		{
 			name:      "ProviderInMailAccount",
 			spec:      "mail_accounts:\n  ops@example.com:\n    imap: {host: mcp.example.com}\n    connection: tracker\nsteps:\n  - run: echo ok\n",
-			fieldPath: "mail_accounts.ops@example.com.connection",
+			fieldPath: `mail_accounts["ops@example.com"].connection`,
 			message:   `mail account "ops@example.com": connection "tracker" is an mcp connection, whose token is only for its MCP server; use an oauth2 connection`,
 		},
 	} {

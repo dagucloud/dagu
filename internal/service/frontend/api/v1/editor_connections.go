@@ -5,6 +5,7 @@ package api
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"maps"
 	"slices"
@@ -22,7 +23,8 @@ import (
 
 // connectionField is one field of a DAG that names a connection.
 type connectionField struct {
-	name     string
+	// ref is the connection as this field alone declares it.
+	ref      ir.ConnectionRef
 	consumer string
 	// label names the field's owner in messages, such as step "fetch".
 	label     string
@@ -34,9 +36,9 @@ type connectionField struct {
 // connectionIssues returns one warning for each connection that dag
 // declares and its workspace lacks, for each that fails the admission
 // checks, and for each field that names a connection of a provider the
-// field cannot use. It reads the workspace's connection list once and no
-// token state. It reports nothing while connections are off, when dag
-// declares none, or when the caller has no role in the workspace.
+// field cannot use. It reads the record of each connection dag declares
+// once, and no token state. It reports nothing while connections are off,
+// when dag declares none, or when the caller has no role in the workspace.
 func (a *API) connectionIssues(ctx context.Context, dag *ir.DAG) []api.ValidationIssue {
 	if dag == nil || len(dag.Connections) == 0 || !a.ConnectionsEnabled() || a.connectionStore == nil {
 		return nil
@@ -56,37 +58,38 @@ func (a *API) connectionIssues(ctx context.Context, dag *ir.DAG) []api.Validatio
 	if role, ok, err := a.effectiveRoleForWorkspace(ctx, ws); err != nil || !ok || !role.IsSet() {
 		return nil
 	}
-	conns, err := a.connectionStore.List(ctx, ws)
-	if err != nil {
-		logger.Warn(ctx, "Failed to list the connections of a validated DAG", tag.Error(err))
-		return nil
-	}
-	byName := make(map[string]*connection.Connection, len(conns))
-	for _, conn := range conns {
-		byName[conn.Name] = conn
-	}
-
 	var issues []api.ValidationIssue
+	byName := make(map[string]*connection.Connection, len(dag.Connections))
 	for _, ref := range dag.Connections {
-		field := firstField(fields, ref.Name)
-		conn := byName[ref.Name]
+		conn, err := a.connectionStore.Get(ctx, connection.Key{Workspace: ws, Name: ref.Name})
 		switch {
-		case conn == nil:
-			issues = append(issues, connectionIssue(field, missingConnectionMessage(ref, ws)))
-		case !ref.CheckAtUse:
-			if err := conn.Admit(ctx, a.connectionStore, ref.Servers, ref.Origins); err != nil {
-				issues = append(issues, connectionIssue(field, err.Error()))
-			}
+		case err == nil:
+			byName[ref.Name] = conn
+		case errors.Is(err, connection.ErrNotFound):
+			issues = append(issues, connectionIssue(firstField(fields, ref.Name), missingConnectionMessage(ref, ws)))
+		default:
+			logger.Warn(ctx, "Failed to read a connection of a validated DAG", tag.Name(ref.Name), tag.Error(err))
+			return nil
 		}
 	}
 	for _, field := range fields {
-		conn := byName[field.name]
-		if conn == nil || connectionFits(field.consumer, conn.Provider) {
+		conn := byName[field.ref.Name]
+		if conn == nil {
 			continue
 		}
-		issues = append(issues, connectionIssue(&field, fmt.Sprintf(
-			"connection %q is an %s connection, whose token is only for its MCP server; use an %s connection",
-			field.name, connection.ProviderMCP, connection.ProviderOAuth2)))
+		if !connectionFits(field.consumer, conn.Provider) {
+			issues = append(issues, connectionIssue(&field, fmt.Sprintf(
+				"connection %q is an %s connection, whose token is only for its MCP server; use an %s connection",
+				field.ref.Name, connection.ProviderMCP, connection.ProviderOAuth2)))
+		}
+		// Each step is checked with its own server and URL, so a failure
+		// names the step that caused it. Mail accounts are checked at use.
+		if field.consumer == spec.ConnectionConsumerMail {
+			continue
+		}
+		if err := conn.Admit(ctx, a.connectionStore, field.ref.Servers, field.ref.Origins); err != nil {
+			issues = append(issues, connectionIssue(&field, err.Error()))
+		}
 	}
 	return issues
 }
@@ -140,7 +143,7 @@ func connectionIssue(field *connectionField, message string) api.ValidationIssue
 // firstField returns the first of fields that names the connection name, or
 // nil.
 func firstField(fields []connectionField, name string) *connectionField {
-	i := slices.IndexFunc(fields, func(f connectionField) bool { return f.name == name })
+	i := slices.IndexFunc(fields, func(f connectionField) bool { return f.ref.Name == name })
 	if i < 0 {
 		return nil
 	}
@@ -154,9 +157,9 @@ func connectionFields(dag *ir.DAG) []connectionField {
 	var fields []connectionField
 	var visit func(step *ir.Step, stepPath, path string)
 	visit = func(step *ir.Step, stepPath, path string) {
-		if consumer, name := spec.StepConnection(*step); name != "" {
+		if consumer, ref, ok := spec.StepConnection(*step); ok {
 			fields = append(fields, connectionField{
-				name: name, consumer: consumer, label: fmt.Sprintf("step %q", step.Name),
+				ref: ref, consumer: consumer, label: fmt.Sprintf("step %q", step.Name),
 				stepName: step.Name, stepPath: stepPath, fieldPath: path + ".with.connection",
 			})
 		}
@@ -178,7 +181,7 @@ func connectionFields(dag *ir.DAG) []connectionField {
 	for i, sec := range dag.Secrets {
 		if sec.Provider == secretref.ProviderConnection {
 			fields = append(fields, connectionField{
-				name: sec.Key, consumer: spec.ConnectionConsumerSecret,
+				ref: ir.ConnectionRef{Name: sec.Key}, consumer: spec.ConnectionConsumerSecret,
 				label: fmt.Sprintf("secret %q", sec.Name), fieldPath: fmt.Sprintf("secrets[%d].key", i),
 			})
 		}
@@ -186,9 +189,9 @@ func connectionFields(dag *ir.DAG) []connectionField {
 	for _, address := range slices.Sorted(maps.Keys(dag.MailAccounts)) {
 		if account := dag.MailAccounts[address]; account != nil && account.Connection != "" {
 			fields = append(fields, connectionField{
-				name: account.Connection, consumer: spec.ConnectionConsumerMail,
+				ref: ir.ConnectionRef{Name: account.Connection}, consumer: spec.ConnectionConsumerMail,
 				label:     fmt.Sprintf("mail account %q", address),
-				fieldPath: fmt.Sprintf("mail_accounts.%s.connection", address),
+				fieldPath: fmt.Sprintf("mail_accounts[%q].connection", address),
 			})
 		}
 	}
