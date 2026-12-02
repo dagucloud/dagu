@@ -222,9 +222,11 @@ Add these only when they apply, and omit the heading otherwise:
   image browser test. Pushes to `main` run every check their changes cover.
 - The Windows tests also run on a pull request that changes Go code built
   only for Windows, a `*_windows.go` file or one whose build constraint names
-  windows, and on one with the `windows-ci` label, which runs them without
-  the conformance and E2E checks. The Windows installer test runs on every
-  pull request that changes the installer.
+  windows. On a pull request they test only the packages whose files differ
+  on Windows, as `scripts/ci/goos-packages.sh windows` lists them; `main`
+  tests every package. The `windows-ci` label runs every Windows test,
+  conformance included, without the other heavy checks. The Windows
+  installer test runs on every pull request that changes the installer.
 - Draft pull requests run no checks. Marking one ready for review runs them,
   and turning one back into a draft cancels the run in progress.
 - Add `full-ci` to a pull request that changes what the heavy checks test:

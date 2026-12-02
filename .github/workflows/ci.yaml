@@ -484,7 +484,9 @@ jobs:
     name: Test on windows-latest
     needs: changes
     # A pull request runs this job when it changes Go code that builds only
-    # for Windows, or with the full-ci or windows-ci label.
+    # for Windows, or with the full-ci or windows-ci label. It tests only the
+    # packages whose files differ on Windows, the code most likely to break
+    # there, unless it has the windows-ci label; main tests every package.
     if: >-
       needs.changes.outputs.windows == 'true' && (
       github.event_name != 'pull_request' ||
@@ -514,9 +516,15 @@ jobs:
 
       - name: Plan tests
         shell: bash
+        env:
+          ALL_PACKAGES: ${{ github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'windows-ci') }}
         run: |
-          scripts/ci/go-test-suite.sh go 1 1 > "${RUNNER_TEMP}/go-test-plan.tsv"
-          scripts/ci/go-test-suite.sh conformance 1 1 > "${RUNNER_TEMP}/conformance-plan.tsv"
+          packages=(./...)
+          if [[ "${ALL_PACKAGES}" != "true" ]]; then
+            mapfile -t packages < <(scripts/ci/goos-packages.sh windows)
+          fi
+          scripts/ci/go-test-suite.sh go 1 1 "${packages[@]}" > "${RUNNER_TEMP}/go-test-plan.tsv"
+          scripts/ci/go-test-suite.sh conformance 1 1 "${packages[@]}" > "${RUNNER_TEMP}/conformance-plan.tsv"
 
       - name: Build (Windows)
         shell: bash
@@ -549,15 +557,14 @@ jobs:
       # pays a JIT/antivirus penalty that can exceed the timeout, so pay it here
       # instead of inside a test.
       - name: Warm up Windows PowerShell
-        if: ${{ !cancelled() && needs.changes.outputs.heavy == 'true' }}
+        if: ${{ !cancelled() && (needs.changes.outputs.heavy == 'true' || contains(github.event.pull_request.labels.*.name, 'windows-ci')) }}
         shell: powershell
         run: Write-Output warmup
 
-      # The windows-ci label runs the Windows tests without the conformance
-      # suite. Windows runs two conformance packages at a time, as more of
-      # them at once starve the slow process starts there.
+      # Windows runs two conformance packages at a time, as more of them at
+      # once starve the slow process starts there.
       - name: Conformance (Windows)
-        if: ${{ !cancelled() && needs.changes.outputs.heavy == 'true' }}
+        if: ${{ !cancelled() && (needs.changes.outputs.heavy == 'true' || contains(github.event.pull_request.labels.*.name, 'windows-ci')) }}
         shell: bash
         env:
           DAGU_BIN: ${{ github.workspace }}/.local/bin/dagu.exe

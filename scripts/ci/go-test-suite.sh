@@ -4,23 +4,28 @@
 #
 # Plans one shard of a named Go test suite for CI.
 #
-#   scripts/ci/go-test-suite.sh SUITE INDEX TOTAL
+#   scripts/ci/go-test-suite.sh SUITE INDEX TOTAL [PATTERN]...
 #
 #   go           every package except the conformance suite, and on Windows
 #                the distributed integration tests
 #   conformance  the binary-level specification tests under conformance
 #
+# PATTERNs limit the suite to the packages they match; the default is ./...
+#
 # Prints the plan described in go-test-shard.sh and a summary on stderr.
 
 set -euo pipefail
 
-[[ $# -eq 3 ]] || {
-  echo "usage: $0 SUITE INDEX TOTAL" >&2
+[[ $# -ge 3 ]] || {
+  echo "usage: $0 SUITE INDEX TOTAL [PATTERN]..." >&2
   exit 2
 }
 suite=$1
 index=$2
 total=$3
+shift 3
+patterns=("$@")
+[[ ${#patterns[@]} -gt 0 ]] || patterns=(./...)
 
 module="$(go list -m)"
 case "${suite}" in
@@ -31,7 +36,7 @@ case "${suite}" in
     skip_windows="${module}/internal/intg/distr"
     [[ "$(go env GOOS)" == "windows" ]] || skip_windows=""
     packages="$(
-      go list ./... | awk -v conformance="${module}/conformance" -v skip="${skip_windows}" '
+      go list "${patterns[@]}" | awk -v conformance="${module}/conformance" -v skip="${skip_windows}" '
         $0 != conformance && index($0, conformance "/") != 1 && $0 != skip
       '
     )"
@@ -46,7 +51,9 @@ case "${suite}" in
     )
     ;;
   conformance)
-    packages="$(go list ./conformance/...)"
+    packages="$(go list "${patterns[@]}" | awk -v conformance="${module}/conformance" '
+      $0 == conformance || index($0, conformance "/") == 1
+    ')"
     # Each shard links only the test binaries of its packages, so packages
     # run whole except these, which each run for minutes.
     split=(
