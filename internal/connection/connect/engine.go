@@ -165,6 +165,9 @@ type Engine struct {
 	pollStops sync.Map
 	// mcpApps serializes the creation of cimd apps.
 	mcpApps sync.Mutex
+	// imports serializes imports, from their check of held tokens to
+	// their write.
+	imports sync.Mutex
 }
 
 // StartOptions are what a starter gives for a session.

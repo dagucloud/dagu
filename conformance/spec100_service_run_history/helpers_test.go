@@ -247,15 +247,6 @@ func (p *project) ended(dag string) []api.DAGRunSummary {
 	return endedOf(p.runs(dag))
 }
 
-// betweenRuns reports whether every retained run of a DAG has ended and the
-// newest one succeeded. It reads the runs once, so a run that starts during the
-// check is not missed.
-func (p *project) betweenRuns(dag string) bool {
-	p.t.Helper()
-	runs := p.runs(dag)
-	return len(runs) > 0 && len(endedOf(runs)) == len(runs) && runs[0].Status == api.StatusSuccess
-}
-
 // endedOf returns the runs that have ended.
 func endedOf(runs []api.DAGRunSummary) []api.DAGRunSummary {
 	var ended []api.DAGRunSummary
@@ -266,15 +257,6 @@ func endedOf(runs []api.DAGRunSummary) []api.DAGRunSummary {
 		}
 	}
 	return ended
-}
-
-// runIDs returns the IDs of the runs.
-func runIDs(runs []api.DAGRunSummary) []string {
-	ids := make([]string, 0, len(runs))
-	for _, r := range runs {
-		ids = append(ids, r.DagRunId)
-	}
-	return ids
 }
 
 // countOf returns the sum of the counts of the buckets of the last 24 hours.

@@ -97,6 +97,12 @@ Implemented so far:
   `add mcp`, `list`, `show`, `test`, `reconnect`, `remove`, `tools`,
   `call`, and `apps list` and `apps remove`, without `--notifications`,
   through a remote context or this host's server.
+- [Import](#import) of a refresh token into an `oauth2` connection, in
+  `POST /connections/{name}/import` and `dagu connection import --app`,
+  on an existing `oauth2` app; no client file registers an app yet.
+  Imports are serialized per process, so two replicas that import one
+  token at the same moment can both succeed. The editor's warning on mail
+  `oauth` blocks is not implemented yet.
 - The `mcp` provider ([Any MCP Server](#any-mcp-server)) in the API and
   the CLI: `POST /connections` with `resource` runs discovery and picks
   or registers the client, or uses the kind that `client` names, the
@@ -1478,6 +1484,7 @@ dagu connection add oauth2 [NAME] --scopes a,b --bound-host HOST [--grant client
     [--client-secret-stdin] [--client-type web|desktop] [--no-pkce] [--token-auth basic|post]] \
     [--no-browser]
 dagu connection import NAME --provider P --client-file FILE --refresh-token-stdin
+dagu connection import NAME --app APP --scopes a,b --bound-host HOST [--device-code] [--refresh-token-stdin]
 dagu connection list
 dagu connection show NAME
 dagu connection test NAME
