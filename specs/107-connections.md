@@ -79,9 +79,10 @@ Implemented so far:
   connection when it is sent and records nothing in node status.
 - [The Notification Connection](#the-notification-connection) in the
   [REST API](#rest-api): `/notification-settings/connection` creates on an
-  `oauth2` app, reads, and removes it, and its `authorization` paths
-  connect and reconnect it, for whoever may change the notification
-  settings. The settings' SMTP block takes `connection: true`, which
+  `oauth2` app, reads, and removes it, its `authorization` paths connect
+  and reconnect it, and its `token` path fetches a `client_credentials`
+  token again, for whoever may change the notification settings (`admin`
+  for `client_credentials`). The settings' SMTP block takes `connection: true`, which
   takes no password or `oauth`, keeps `host` and `port`, the host a
   bound host, and needs `username`. Notifications sign in through it as
   a DAG's `smtp.connection` does, from a broker that keeps its tokens.
