@@ -400,7 +400,8 @@ action puts such an input into a command, a script, a precondition or an
 as an input, as in [Spec 059](059-chat-completion.md#tool-calling). The child DAG of a `dag.run` tool step gets the check of a tool DAG in
 [Spec 059](059-chat-completion.md#tool-calling).
 
-A call resets the step and runs it. Calls to one tool step run one at a time,
+A call resets the step and runs it. One call is one run, the retries and
+repeats of the step included. Calls to one tool step run one at a time,
 from one target or from several: a call made while the step runs waits for
 that run to end. One tool step runs at most 5 times in one DAG run, across all
 its targets. A later call is refused as a tool error.
