@@ -420,7 +420,7 @@ A failure of the kind `error` has a reason:
 | `interrupted` | A stop or a timeout of the step ended the CLI. |
 | `bridge_unavailable` | See [Tool bridge](#tool-bridge). |
 | `mcp_config`, `json_schema`, `stdout` | Dagu could not write the MCP config, the schema flag or the result. |
-| `skills_mount` | Dagu could not mount a skill, or a binary file of a skill changed. See [Spec 096](096-skills.md#the-record-of-a-run). |
+| `skills_mount` | Dagu could not mount a skill, or a binary file of a skill changed. See [Spec 096](096-skills.md). |
 | A reason of Spec 093 | The gateway of the attempt failed a model request. See [Spec 093](093-model-connections.md#errors). |
 | A reason of Spec 095 | A connection of `mcp_servers` failed at use, or its MCP gateway failed. See [Spec 095](095-mcp-servers.md#errors). |
 
