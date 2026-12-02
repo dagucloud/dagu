@@ -41,6 +41,19 @@ type ConnectionName struct {
 	Notification bool `json:"notification,omitempty"`
 }
 
+// notificationKeyScope keys the notification connection. It is no
+// workspace name, so no other connection shares its keys.
+const notificationKeyScope = ".notification"
+
+// Key identifies the connection among every connection: workspace/name, or
+// .notification/name for the notification connection.
+func (n ConnectionName) Key() string {
+	if n.Notification {
+		return notificationKeyScope + "/" + n.Name
+	}
+	return n.Workspace + "/" + n.Name
+}
+
 // NotificationReader reads the events that notifications report: DAG-run
 // events and connection events, in one pass over the store.
 type NotificationReader interface {
@@ -68,7 +81,7 @@ func NewConnectionEvent(source Source, eventType EventType, change ConnectionCha
 	recordedAt := time.Now().UTC()
 	subject := change.AppID
 	if subject == "" && len(change.Connections) > 0 {
-		subject = change.Connections[0].Workspace + "/" + change.Connections[0].Name
+		subject = change.Connections[0].Key()
 	}
 	event := &Event{
 		ID:             "connection_" + stableID(string(eventType), subject, strconv.FormatInt(recordedAt.UnixNano(), 10), source.Instance),
