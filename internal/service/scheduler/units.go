@@ -21,6 +21,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/eventstore"
 	persisfile "github.com/dagucloud/dagu/v2/internal/persis/file"
 	"github.com/dagucloud/dagu/v2/internal/project"
+	"github.com/dagucloud/dagu/v2/internal/schedulerstate"
 )
 
 // One scheduler process schedules every project. The scheduler holds what
@@ -86,11 +87,13 @@ func projectScope(p project.Project, stores *persisfile.ProjectStores) scope {
 // lock, health server, and service registration to s, and keeps s's clock
 // and OpenCode host. It replays no missed slot unless projectUnits gives
 // it the recovery window of a takeover. A project with no DAG directory,
-// whose files only run in place, gets a unit that reads no DAG.
+// whose files only run in place, gets a unit that reads no DAG and leaves
+// the project's saved schedule state for a unit that does.
 func (s *Scheduler) newUnit(cfg *config.Config, p project.Project, stores *persisfile.ProjectStores, deps Dependencies) (*Scheduler, error) {
 	dirless := notExist(stores.Paths.DAGsDir)
 	if dirless {
 		deps.EntryReader = newNoEntries()
+		deps.SchedulerStateStore = untouchedState{}
 	}
 	unit, err := newWithScope(cfg, deps, projectScope(p, stores))
 	if err != nil {
@@ -406,6 +409,26 @@ func (r *noEntries) Entries() []DAGEntry { return nil }
 
 // Events returns a channel that never delivers.
 func (r *noEntries) Events() <-chan DAGChangeEvent { return nil }
+
+// untouchedState is the scheduler state store of a unit whose project has
+// no DAG directory. It reads no state and saves nothing, since a planner
+// with no DAG would prune the watermarks and catch-up slots of the DAGs it
+// cannot read and advance the last tick past the slots they missed.
+type untouchedState struct{}
+
+func (untouchedState) Load(context.Context) (*schedulerstate.State, error) {
+	return &schedulerstate.State{DAGs: make(map[string]schedulerstate.DAGWatermark)}, nil
+}
+
+func (untouchedState) LoadDAG(context.Context, string) (schedulerstate.DAGWatermark, error) {
+	return schedulerstate.DAGWatermark{}, nil
+}
+
+func (untouchedState) Save(context.Context, *schedulerstate.State) error { return nil }
+
+func (untouchedState) LoadCatchup(context.Context) (map[string][]time.Time, error) { return nil, nil }
+
+func (untouchedState) SaveCatchup(context.Context, map[string][]time.Time) error { return nil }
 
 // notExist reports whether path is known not to exist.
 func notExist(path string) bool {

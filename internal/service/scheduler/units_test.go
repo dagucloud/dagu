@@ -67,13 +67,7 @@ func TestProjectUnitsFollowRegistry(t *testing.T) {
 func TestProjectUnitsRunInPlaceProject(t *testing.T) {
 	t.Parallel()
 	f := newUnitsFixture(t, 0)
-	dir, err := filepath.EvalSymlinks(t.TempDir())
-	require.NoError(t, err)
-	file := filepath.Join(dir, "invoices.yaml")
-	require.NoError(t, os.WriteFile(file, []byte("steps:\n  - run: echo ok\n"), 0o600))
-	billing, err := projectregistry.New(f.cfg.Paths.DataDir).RegisterMigrated(context.Background(),
-		project.CreateInput{Name: "billing", MigratedFrom: "billing", InPlaceFiles: []string{file}})
-	require.NoError(t, err)
+	billing, file := f.migrate(t, "billing", "invoices")
 	require.NoDirExists(t, filepath.Join(f.cfg.Paths.ProjectsDir, billing.Name))
 
 	f.registry.show(f.defaults, billing)
@@ -86,6 +80,28 @@ func TestProjectUnitsRunInPlaceProject(t *testing.T) {
 	require.NoError(t, os.Remove(file))
 	require.Eventually(t, func() bool { return !f.units.isRunning(billing.ID) },
 		5*time.Second, 10*time.Millisecond, "a project whose file that runs in place is gone")
+}
+
+// The unit of a project with no DAG directory leaves the project's saved
+// schedule state as it is, so the slots its DAGs missed are still replayed
+// once the directory returns.
+func TestProjectUnitsKeepStateWithoutDAGDirectory(t *testing.T) {
+	t.Parallel()
+	f := newUnitsFixture(t, 0)
+	billing, _ := f.migrate(t, "billing", "invoices")
+	lastTick := time.Now().Truncate(time.Minute).Add(-5 * time.Minute)
+	f.saveLastTick(t, billing, "invoices", lastTick)
+
+	f.registry.show(f.defaults, billing)
+	f.requireRunning(t, billing.ID)
+	f.process.runTickSafely(context.Background(), time.Now().Truncate(time.Minute).Add(time.Minute))
+
+	stores, err := persisfile.NewProjectStores(context.Background(), f.cfg, f.server, billing, persisfile.ProjectStoreOptions{})
+	require.NoError(t, err)
+	state, err := stores.SchedulerStateStore.Load(context.Background())
+	require.NoError(t, err)
+	assert.True(t, state.LastTick.Equal(lastTick), "last tick %v", state.LastTick)
+	assert.Contains(t, state.DAGs, "invoices")
 }
 
 // After a takeover, a unit replays the slots its project missed within the
@@ -504,6 +520,21 @@ func (f *unitsFixture) create(t *testing.T, name string) project.Project {
 		project.CreateInput{Name: name})
 	require.NoError(t, err)
 	return p
+}
+
+// migrate registers a project as migration does for a v2 workspace: with no
+// DAG directory, and a DAG file called dagName that runs in place as its.
+// It returns the project and the file.
+func (f *unitsFixture) migrate(t *testing.T, name, dagName string) (project.Project, string) {
+	t.Helper()
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	require.NoError(t, err)
+	file := filepath.Join(dir, dagName+".yaml")
+	require.NoError(t, os.WriteFile(file, []byte("steps:\n  - run: echo ok\n"), 0o600))
+	p, err := projectregistry.New(f.cfg.Paths.DataDir).RegisterMigrated(context.Background(),
+		project.CreateInput{Name: name, MigratedFrom: name, InPlaceFiles: []string{file}})
+	require.NoError(t, err)
+	return p, file
 }
 
 // writeDAG writes a DAG that runs every minute into the DAG directory of p.
