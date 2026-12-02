@@ -118,6 +118,7 @@ steps:
   the key on each step.
 - `secrets` on a step in the body of a `foreach` step. The error has the path
   `<step>.foreach.steps[<i>].secrets`.
+- `secrets` on a `foreach` step. The error names the step.
 - in a DAG with step scope, a reference `${NAME}` to a secret, in a field of a step that does not
   list `NAME`. The error names the step, the field and the name.
 - in a DAG with step scope, a reference `${NAME}` to a secret in `env`, `foreach.items` or
@@ -136,9 +137,9 @@ steps:
 An agent DAG always has step scope, because its agent step is untrusted.
 
 A secret that a step gets is a variable of the step process and a value for `${NAME}` in the fields
-of the step. A secret that the step does not get is absent from both. A `foreach` step hands its
-`env`, its items and its key to each step of its body, so in a DAG with step scope none of them
-carries a secret value to a body step. Dagu masks the values of all secrets of the run in every log
+of the step. A secret that the step does not get is absent from both. In a DAG with step scope, a
+`foreach` step gets no secret, so what it hands to the steps of its body, its `env`, its items and
+its key, is resolved without secrets. Dagu masks the values of all secrets of the run in every log
 and every record, as in Spec 069.
 
 A DAG-level field reaches every step, unless only Dagu reads it and never hands its value to a
@@ -595,7 +596,8 @@ An untrusted step can leave files behind that a later trusted step reads. Dagu c
 - a reference `${NAME}` to a secret that the step does not get, in a DAG with step scope
 - `untrusted` on a step that does not run a process, on a step with `container`, or in `defaults`
 - `secrets` in `defaults`
-- `untrusted` or `secrets` on a step in the body of a `foreach` step
+- `untrusted` or `secrets` on a step in the body of a `foreach` step, and `secrets` on a `foreach`
+  step
 - `untrusted: false` on an `agent.run` step with a CLI provider
 
 These cases stop a process at start with exit code 1:
