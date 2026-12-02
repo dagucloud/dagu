@@ -5,8 +5,8 @@
 Not implemented.
 
 This spec describes planned behavior. No version of Dagu reads the keys
-`dags`, `skills`, `max_tools` and `tool_result_max_bytes`, or the tool map,
-yet. `chat.completion` takes the list form of `tools`, as
+`dags`, `skills`, `max_tools`, `tool_result_max_bytes` and `tool_for`, the
+tool map, or the configuration block `agent_tools`, yet. `chat.completion` takes the list form of `tools`, as
 [Spec 059](059-chat-completion.md#tool-calling) states. Each change that
 implements a part of this spec updates this status.
 
