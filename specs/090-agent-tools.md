@@ -446,7 +446,8 @@ Dagu builds the effective catalog when the step starts. It does these actions
 in order:
 
 1. Take the entries of `dags`, then the tool steps that serve the step, then
-   the entries of `mcp`, each in the order that the author wrote them.
+   the entries of `mcp`, each in the order that the author wrote them. Then
+   take `load_skill` and `read_skill_file`, when the step has them.
 2. Resolve `params`, `url` and `headers`. Drop each tool step that has an
    unmet precondition.
 3. Read the tools of each `mcp` entry that stays.
