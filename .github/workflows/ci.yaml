@@ -336,12 +336,6 @@ jobs:
       - name: Check out code
         uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
 
-      - name: Set up Go
-        id: go
-        uses: ./.github/actions/setup-go-cache
-        with:
-          go-version: ${{ env.GO_VERSION }}
-
       - name: Login to Docker Hub
         if: ${{ github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login != 'dependabot[bot]') }}
         uses: docker/login-action@4907a6ddec9925e35a0a9e82d7399ccc52663121 # v4.1.0
@@ -349,47 +343,15 @@ jobs:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
 
-      # Docker Hub rate-limits pulls per account and per runner IP, and the
-      # shared account runs out under parallel jobs. The images come from
-      # Google's Docker Hub mirror, which has no pull limit, and are tagged
-      # with the Docker Hub names the tests use, so tests find them locally.
-      # Docker Hub stays as the fallback for a tag the mirror lacks.
-      - name: Pre-pull integration test images
-        shell: bash
-        run: |
-          images=(
-            "alpine:3"
-            "alpine:3.20"
-            "alpine:latest"
-            "busybox:latest"
-            "nginx:alpine"
-            "redis:7-alpine"
-            "bitnamilegacy/minio:2025.7.23-debian-12-r5"
-          )
+      # The pulls run while Go is set up and the binary builds.
+      - name: Start pulling integration test images
+        run: scripts/ci/pull-test-images.sh start
 
-          pull() {
-            for attempt in 1 2 3; do
-              if docker pull --quiet "$1"; then
-                return 0
-              fi
-              if [[ "${attempt}" -lt 3 ]]; then
-                sleep "$((attempt * 5))"
-              fi
-            done
-            return 1
-          }
-
-          for image in "${images[@]}"; do
-            repo="${image}"
-            [[ "${repo}" == */* ]] || repo="library/${repo}"
-            mirror="mirror.gcr.io/${repo}"
-            if pull "${mirror}"; then
-              docker tag "${mirror}" "${image}"
-            elif ! pull "${image}"; then
-              echo "failed to pull ${image}" >&2
-              exit 1
-            fi
-          done
+      - name: Set up Go
+        id: go
+        uses: ./.github/actions/setup-go-cache
+        with:
+          go-version: ${{ env.GO_VERSION }}
 
       - name: Plan test shard
         shell: bash
@@ -405,6 +367,9 @@ jobs:
           CGO_ENABLED: "0"
         run: |
           make bin LDFLAGS="${GO_LDFLAGS}"
+
+      - name: Wait for integration test images
+        run: scripts/ci/pull-test-images.sh wait
 
       # A race-built program sleeps a second as it exits, so that other
       # goroutines can report a race; each test binary and each helper

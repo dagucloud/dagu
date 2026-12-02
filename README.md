@@ -516,6 +516,35 @@ graph LR
 
 See the [Control Flow](https://docs.dagu.sh/writing-workflows/control-flow) documentation for dependencies, conditions, and repetition.
 
+### Branching
+
+`router.route` runs the steps listed for the value and skips the others.
+
+```yaml
+params:
+  - name: file
+    default: data.csv
+
+steps:
+  - id: route
+    action: router.route
+    with:
+      value: ${params.file}
+      routes:
+        "re:\\.csv$": [load_csv]
+        "re:\\.json$": [load_json]
+
+  - id: load_csv
+    action: log.write
+    with:
+      message: Loading ${params.file} as CSV.
+
+  - id: load_json
+    action: log.write
+    with:
+      message: Loading ${params.file} as JSON.
+```
+
 ### Reuse unchanged results
 
 Save this as `workflow.yaml`:

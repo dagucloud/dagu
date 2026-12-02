@@ -1084,6 +1084,14 @@ its grant needs `https://www.googleapis.com/auth/gmail.modify` or
 `https://mail.google.com/`, and the Google Cloud project of `client_id` must have
 the Gmail API enabled.
 
+Instead of `password` or `oauth`, `connection` names a connection (experimental:
+it needs `experimental_connections: true`, otherwise a step that uses the account
+fails) in the DAG's workspace, a literal name. Its token signs in with `XOAUTH2`
+over IMAP and SMTP, also for `provider: google`, and goes only to servers on the
+connection's bound hosts with a verified certificate, so the server blocks take no
+`skip_tls_verify` or `tls_cert_sha256`. The connection is checked when a step uses
+the account, and a server that refuses the token gets one refreshed token.
+
 ```yaml
 mail_accounts:
   support@example.com:
@@ -1696,5 +1704,5 @@ steps:
     run: echo "alerting on-call"
 ```
 
-Routes are evaluated in priority order: exact matches first, then regex, then catch-all.
+Every pattern is matched on its own, not first-match-wins: the targets of each matching pattern run, and a value that matches nothing skips every target while the run still succeeds.
 A step listed under several routes runs once when any of their patterns matches.

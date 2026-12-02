@@ -220,7 +220,7 @@ func TestAuthenticateOAuthPreservesServerChallenge(t *testing.T) {
 		},
 	}
 	err = mailer.authenticateOAuth(context.Background(), client)
-	require.Error(t, err)
+	require.ErrorIs(t, err, ErrTokenRejected)
 	assert.ErrorContains(t, err, "535")
 	assert.ErrorContains(t, err, challenge)
 	assert.Equal(t, 1, tokenCalls)

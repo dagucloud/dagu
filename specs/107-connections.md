@@ -59,6 +59,18 @@ Implemented so far:
   local run and on a worker, with its [Run Records](#run-records) and
   [Masking](#masking). A step asks for the connection's only resource, so
   a Microsoft connection sends no token until the Microsoft presets land.
+- `mail_accounts.<address>.connection`
+  ([Declared Connections](#declared-connections),
+  [Checks at Use](#checks-at-use), [Binding](#binding),
+  [Rejected Tokens](#rejected-tokens)), in a local run and on a worker.
+  Until the mail presets land, it takes a connection of any provider but
+  `microsoft`, keeps the account's `imap` and `smtp` blocks, whose hosts
+  must be bound hosts, and checks no address against the account. With the
+  switch off, a step that uses the account fails, not the run. A step
+  whose `with.mailbox` is a reference records no connection in its node
+  status, and its logs mask the token and the Google token patterns only
+  when the run has a secret. No mail step prints the token, and its errors
+  show none. A DAG's `smtp.connection` is not implemented yet.
 - The [Connect Flow](#connect-flow) for `google` inside the server: the
   authorization request, the server callback, confirmation, the
   [checks after consent](#checks-after-consent), and the

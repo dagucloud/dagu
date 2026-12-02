@@ -147,6 +147,45 @@ steps:
 	require.ErrorContains(t, err, "must be a literal name, not a reference")
 }
 
+// A connection that only mail accounts name, its own or its base config's,
+// is checked when a step uses the account. One that a step also names is
+// checked before the run's first step.
+func TestCollectMailAccountConnections(t *testing.T) {
+	t.Parallel()
+
+	base := createTempYAMLFile(t, `
+mail_accounts:
+  alerts@example.com:
+    imap: {host: imap.example.com}
+    connection: alerts-mail
+`)
+	dagPath := createTempYAMLFile(t, `
+mail_accounts:
+  ops@example.com:
+    imap: {host: imap.example.com}
+    connection: ops-mail
+  sales@example.com:
+    imap: {host: imap.example.com}
+    connection: work-api
+steps:
+  - action: http.request
+    with: {connection: work-api, method: GET, url: "https://api.example.com/v1"}
+`)
+	dag, err := spec.Load(context.Background(), dagPath, spec.WithBaseConfig(base))
+	require.NoError(t, err)
+	assert.Equal(t, []ir.ConnectionRef{
+		{Name: "work-api", Origins: []string{"https://api.example.com"}},
+		{Name: "alerts-mail", CheckAtUse: true},
+		{Name: "ops-mail", CheckAtUse: true},
+	}, dag.Connections)
+	assert.Equal(t, "ops-mail", dag.MailAccounts["ops@example.com"].Connection)
+	assert.Equal(t, []string{spec.ConnectionConsumerHTTP, spec.ConnectionConsumerMail}, spec.ConnectionConsumers(dag))
+
+	// A run's DAG snapshot drops mail accounts and keeps the connections.
+	snapshot := &ir.DAG{Connections: dag.Connections}
+	assert.Equal(t, []string{spec.ConnectionConsumerMail}, spec.ConnectionConsumers(snapshot))
+}
+
 // A DAG uses each connection consumer once, also in a foreach body, a
 // handler, or a local DAG. An mcp.call without a connection uses none.
 func TestConnectionConsumers(t *testing.T) {

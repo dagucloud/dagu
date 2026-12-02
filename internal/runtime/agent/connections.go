@@ -22,6 +22,10 @@ import (
 // connection store but no locks to refresh under.
 var errNoConnectionTokens = errors.New("connection tokens are not available in this process")
 
+// errNoWorkspace refuses the connections of a DAG whose malformed or
+// ambiguous workspace labels name no workspace.
+var errNoWorkspace = errors.New("the DAG's workspace labels name no single valid workspace")
+
 // ConnectionChecker checks a connection that a run's DAG declares, before
 // the run's first step, and hands the declared connections to the run.
 type ConnectionChecker interface {
@@ -60,9 +64,31 @@ func (disabledConnectionChecker) CheckConnection(_ context.Context, _ string, re
 	return fmt.Errorf("connection %q: %w", ref.Name, connection.ErrDisabled)
 }
 
-// Connections returns nil: a run whose check fails starts no step.
+// Connections refuses every connection, which reaches a step only when
+// the connection is checked at use.
 func (disabledConnectionChecker) Connections(string) runtime.Connections {
-	return nil
+	return refusedConnections{err: connection.ErrDisabled}
+}
+
+// refusedConnections fails every request with err.
+type refusedConnections struct{ err error }
+
+var _ runtime.Connections = refusedConnections{}
+
+func (r refusedConnections) Connection(_ context.Context, name string) (*connection.Connection, error) {
+	return nil, fmt.Errorf("connection %q: %w", name, r.err)
+}
+
+func (r refusedConnections) Token(context.Context, *connection.Connection, string, time.Duration) (string, time.Duration, error) {
+	return "", 0, r.err
+}
+
+func (r refusedConnections) Rejected(context.Context, *connection.Connection, string, string, time.Duration) (string, time.Duration, error) {
+	return "", 0, r.err
+}
+
+func (r refusedConnections) Account(context.Context, *connection.Connection) (string, error) {
+	return "", r.err
 }
 
 // storeConnectionChecker opens its store on first use, so a run whose DAG
@@ -193,21 +219,22 @@ func (s *storeConnections) tokens() (*broker.Broker, error) {
 
 // runConnections returns where the run gets its connections, or nil when
 // the run checks none or is a workflow test case, which reads no
-// connection record.
+// connection record. A DAG whose labels name no workspace gets none of
+// them.
 func (a *Agent) runConnections() runtime.Connections {
 	if a.connectionChecker == nil || a.testSideEffects != nil || len(a.dag.Connections) == 0 {
 		return nil
 	}
 	name, state := workspace.WorkspaceLabelFromLabels(a.dag.Labels)
 	if state == workspace.WorkspaceLabelInvalid {
-		return nil
+		return refusedConnections{err: errNoWorkspace}
 	}
 	return a.connectionChecker.Connections(name)
 }
 
-// checkConnections checks every connection the DAG declares and returns
-// the failures together. A workflow test case reads no connection record,
-// as it reads no secret through a provider.
+// checkConnections checks every connection the DAG declares, except those
+// checked at use, and returns the failures together. A workflow test case
+// reads no connection record, as it reads no secret through a provider.
 func (a *Agent) checkConnections(ctx context.Context) error {
 	if a.connectionChecker == nil || a.testSideEffects != nil {
 		return nil
@@ -215,10 +242,13 @@ func (a *Agent) checkConnections(ctx context.Context) error {
 	name, state := workspace.WorkspaceLabelFromLabels(a.dag.Labels)
 	var errs []error
 	for _, ref := range a.dag.Connections {
+		if ref.CheckAtUse {
+			continue
+		}
 		// A malformed or ambiguous label names no workspace, and only a DAG
 		// without the label may use the .global connections.
 		if state == workspace.WorkspaceLabelInvalid {
-			errs = append(errs, fmt.Errorf("connection %q: the DAG's workspace labels name no single valid workspace", ref.Name))
+			errs = append(errs, fmt.Errorf("connection %q: %w", ref.Name, errNoWorkspace))
 			continue
 		}
 		if err := a.connectionChecker.CheckConnection(ctx, name, ref); err != nil {

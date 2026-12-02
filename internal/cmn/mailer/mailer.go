@@ -372,6 +372,7 @@ func (m *Client) authenticateOAuth(ctx context.Context, c *smtp.Client) error {
 	}
 	auth := &xoauth2Auth{username: m.username, token: token.AccessToken}
 	if err := c.Auth(auth); err != nil {
+		err = markRejected(err)
 		if auth.challenge != "" {
 			return fmt.Errorf("XOAUTH2 auth failed: %w (server: %s)", err, auth.challenge)
 		}

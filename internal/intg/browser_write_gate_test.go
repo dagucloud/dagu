@@ -88,7 +88,7 @@ steps:
 	// The rehearsal finds the act that writes, and its point is copied to
 	// the DAG that asks, as approving from a rehearsal does.
 	start("intg_wg_trial", "trial")
-	waitForDAGRunStatus(t, server, "intg_wg_trial", "trial", ir.PartiallySucceeded)
+	waitForBrowserRun(t, server, "intg_wg_trial", "trial", ir.PartiallySucceeded)
 	require.Zero(t, saves.Load())
 	store := writegate.NewCommitStore(filepath.Join(server.Config.Paths.DataDir, browserhost.DataDirName))
 	points, err := store.Load("intg_wg_trial", "login")
@@ -120,14 +120,14 @@ steps:
 	start("intg_wg_ask", "once")
 	before := asked.Load()
 	respond("once", "once", 0)
-	status := waitForDAGRunStatus(t, server, "intg_wg_ask", "once", ir.Succeeded)
+	status := waitForBrowserRun(t, server, "intg_wg_ask", "once", ir.Succeeded)
 	require.Equal(t, int64(1), saves.Load(), "the answered act sends its write")
 	require.Equal(t, before, asked.Load(), "the answered act replays what the rehearsal did, asking no model")
 	require.Equal(t, ir.NodeSucceeded, nodeByName(t, status, "after").Status)
 
 	start("intg_wg_ask", "skip")
 	respond("skip", ir.AgentDecisionSkip, 1)
-	status = waitForDAGRunStatus(t, server, "intg_wg_ask", "skip", ir.Succeeded)
+	status = waitForBrowserRun(t, server, "intg_wg_ask", "skip", ir.Succeeded)
 	require.Equal(t, int64(1), saves.Load(), "a skipped act sends nothing")
 	require.Equal(t, ir.NodeSkipped, nodeByName(t, status, "login").Status)
 	require.Equal(t, ir.NodeSkipped, nodeByName(t, status, "after").Status)

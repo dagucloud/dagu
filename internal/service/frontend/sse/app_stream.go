@@ -397,11 +397,14 @@ func isWithin(path, dir string) bool {
 func (w *directoryWatcher) Stop() {
 	w.stopOnce.Do(func() {
 		close(w.done)
+		// The loop adds and removes watches, so the watcher is closed only
+		// once it returns: on Windows, an Add or Remove that races Close
+		// waits forever.
+		w.wg.Wait()
 		if w.watcher != nil {
 			_ = w.watcher.Close()
 		}
 	})
-	w.wg.Wait()
 }
 
 func (w *directoryWatcher) loop(ctx context.Context) {
