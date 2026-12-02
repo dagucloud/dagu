@@ -278,10 +278,11 @@ is a validation error that names the key `dags`.
 - `tools` has one form. Do not put a map in a list.
 - The list form and the key `dags` in the same step are a validation error. Use
   one of them.
-- `dagu validate` accepts the list form and exits with code 0. It prints a
-  warning on its output: "Deprecated DAG syntax: <path>.tools: The list form of
-  `tools` is deprecated. Use the key dags." The text `<path>` is the path of the
-  block, such as `steps[0].with`.
+- `dagu validate` accepts the list form and exits with code 0. It prints the
+  warning of a deprecated construct of
+  [Spec 002](002-yaml-schema.md#command):
+  `Step "<step>": the list form of tools is deprecated. Use dags.` In the `llm`
+  block, the construct is named `DAG` in place of `Step "<step>"`.
 
 ### mcp
 
