@@ -606,6 +606,58 @@ func TestRescopeRacesFetch(t *testing.T) {
 	assert.Equal(t, "read", requests[len(requests)-1].Scope)
 }
 
+// An import makes a connection from a refresh token with no consent: the
+// one fetch reads the account from the server's ID token, and the rotated
+// token goes live. The imported token stays held after the rotation, so a
+// second import of it is refused, as is one of the rotated token. A token
+// the server refuses fails the import. A refused import stores nothing,
+// and no error shows the token.
+func TestImport(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, oauth2test.Options{ExpiresIn: 3600, IDClaims: map[string]any{"sub": "sub-1", "email": "user@example.com"}})
+	source := f.connection(t, connection.GrantAuthorizationCode)
+	f.signIn(t, source)
+	given := f.state(t, source).RefreshToken
+	// The source leaves without revoking, as a mail account's oauth block
+	// would still hold the token.
+	require.NoError(t, f.store.Delete(t.Context(), source.Key()))
+	imported := func(name, refreshToken string) (*connect.ImportResult, error) {
+		conn := &connection.Connection{
+			Workspace: "ops", Name: name, Provider: connection.ProviderOAuth2, App: source.App,
+			Grant: connection.GrantAuthorizationCode, Scopes: []string{"read", "write"}, BoundHosts: []string{"api.example.com"},
+		}
+		return f.engine.Import(t.Context(), conn, refreshToken, func(ctx context.Context) (*connection.Connection, error) {
+			return f.store.Create(ctx, conn)
+		})
+	}
+
+	result, err := imported("mail", given)
+	require.NoError(t, err)
+	st := f.state(t, result.Connection)
+	assert.Equal(t, connection.TokenStatusConnected, st.Status)
+	assert.Equal(t, int64(1), st.Generation)
+	assert.Equal(t, "user@example.com", st.Account)
+	assert.Equal(t, "sub-1", st.AccountID)
+	assert.Equal(t, []string{"read", "write"}, st.GrantedScopes)
+	assert.NotEmpty(t, st.RefreshToken)
+	assert.NotEqual(t, given, st.RefreshToken)
+	requests := f.server.Requests()
+	assert.Equal(t, "refresh_token", requests[len(requests)-1].GrantType)
+
+	for name, refreshToken := range map[string]string{"again": given, "rotated": st.RefreshToken, "refused": "rt-unknown"} {
+		_, err := imported(name, refreshToken)
+		if name == "refused" {
+			require.ErrorIs(t, err, connect.ErrFetchFailed)
+			assert.Contains(t, err.Error(), "invalid_grant")
+		} else {
+			require.ErrorIs(t, err, connect.ErrTokenHeld, name)
+		}
+		assert.NotContains(t, err.Error(), refreshToken)
+		_, err = f.store.Get(t.Context(), connection.Key{Workspace: "ops", Name: name})
+		require.ErrorIs(t, err, connection.ErrNotFound, name)
+	}
+}
+
 type fixture struct {
 	server      *oauth2test.Server
 	store       connection.Store

@@ -46,7 +46,8 @@ type Options struct {
 	ClientSecret string
 	Auth         AuthStyle
 	// IDClaims, when set, are the claims of an ID token that the code
-	// exchange returns, beside aud, which names the client.
+	// exchange and each refresh return, beside aud, which names the
+	// client, as an OpenID Connect server may on a refresh.
 	IDClaims map[string]any
 	// ExpiresIn is each access token's lifetime in seconds. Zero issues
 	// tokens without an expiry.
@@ -281,7 +282,11 @@ func (s *Server) token(w http.ResponseWriter, r *http.Request) {
 		}
 		// The server rotates refresh tokens: the one used ends.
 		delete(s.refresh, rt)
-		reply(w, http.StatusOK, s.issue(req.Scope, true))
+		body := s.issue(req.Scope, true)
+		if s.opts.IDClaims != nil {
+			body["id_token"] = s.idToken()
+		}
+		reply(w, http.StatusOK, body)
 	case "client_credentials":
 		reply(w, http.StatusOK, s.issue(req.Scope, false))
 	case deviceGrantType:
