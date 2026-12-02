@@ -1,8 +1,9 @@
 // Copyright (C) 2026 Yota Hamada
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// Package chat provides an executor for LLM-based session steps.
-package chat
+// Package agenttools builds the effective tool catalog of a chat.completion
+// step and runs the calls of its tools.
+package agenttools
 
 import (
 	"cmp"

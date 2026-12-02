@@ -14,6 +14,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	llmpkg "github.com/dagucloud/dagu/v2/internal/llm"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
+	"github.com/dagucloud/dagu/v2/internal/runtime/builtin/internal/agenttools"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -347,11 +348,8 @@ func TestStructuredOutputFallback(t *testing.T) {
 }
 
 // toolRegistry offers one tool that the tests never run.
-func toolRegistry() *ToolRegistry {
-	return &ToolRegistry{
-		tools:    map[string]*toolInfo{"lookup": {Name: "lookup", Description: "Look up a note"}},
-		dagNames: map[string]string{"lookup": "lookup"},
-	}
+func toolRegistry() *agenttools.ToolRegistry {
+	return agenttools.NewRegistryOfNames(map[string]string{"lookup": "Look up a note"})
 }
 
 // Tools are offered next to respond. A turn that calls respond ends the

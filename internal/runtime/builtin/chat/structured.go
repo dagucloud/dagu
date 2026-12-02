@@ -18,6 +18,7 @@ import (
 	llmpkg "github.com/dagucloud/dagu/v2/internal/llm"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
 	"github.com/dagucloud/dagu/v2/internal/runtime/builtin/internal/agentstep"
+	"github.com/dagucloud/dagu/v2/internal/runtime/builtin/internal/agenttools"
 	"github.com/google/jsonschema-go/jsonschema"
 )
 
@@ -182,7 +183,7 @@ func (a *answerSchema) accept(resp *llmpkg.ChatResponse) ([]byte, error) {
 func (e *Executor) runStructuredForModel(ctx context.Context, provider llmpkg.Provider, allMessages []ir.LLMMessage, cfg *ir.LLMConfig) error {
 	tools := []llmpkg.Tool{e.answer.tool}
 	if e.toolRegistry.HasTools() {
-		e.toolExecutor = NewToolExecutor(e.toolRegistry, runtime.GetEnv(ctx).WorkingDir)
+		e.toolExecutor = agenttools.NewToolExecutor(e.toolRegistry, runtime.GetEnv(ctx).WorkingDir)
 		tools = append(e.toolRegistry.ToLLMTools(), tools...)
 	}
 	e.savedToolDefinitions = toolDefinitions(tools)
