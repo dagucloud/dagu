@@ -75,7 +75,8 @@ func ConnectionConsumers(dag *ir.DAG) []string {
 		}
 		// A run's DAG snapshot has no mail accounts, but keeps the
 		// connections that only mail accounts name.
-		usesMail := slices.ContainsFunc(dag.Connections, func(ref ir.ConnectionRef) bool { return ref.CheckAtUse })
+		usesMail := slices.ContainsFunc(dag.Connections, func(ref ir.ConnectionRef) bool { return ref.CheckAtUse }) ||
+			(dag.SMTP != nil && dag.SMTP.Connection != "")
 		for _, account := range dag.MailAccounts {
 			usesMail = usesMail || (account != nil && account.Connection != "")
 		}
@@ -95,9 +96,10 @@ func ConnectionConsumers(dag *ir.DAG) []string {
 
 // collectConnections records the connections that steps name in
 // with.connection, including foreach bodies and handlers, that secrets of
-// the connection provider name in key, and that mail accounts name. Each
-// connection is listed once, with the servers that steps name beside it
-// and the origins of the literal http.request URLs that receive its token.
+// the connection provider name in key, and that mail accounts and smtp
+// name. Each connection is listed once, with the servers that steps name
+// beside it and the origins of the literal http.request URLs that receive
+// its token.
 // Names and servers must be literals, so that a run checks them before any
 // value is evaluated and building a DAG reads no connection record. A
 // value that is not a string is left to the executor's config schema,
@@ -155,17 +157,21 @@ func (s *dagBuildState) collectConnections() {
 		}
 		indexOf(sec.Key)
 	}
-	// A mail account's connection is checked when a step uses the account,
-	// so a DAG that never does runs without it. The account parser has
-	// checked the name.
+	// The connection of a mail account or of smtp is checked when mail is
+	// sent through it, so a DAG that never does runs without it. The
+	// account and smtp parsers have checked the name.
+	addAtUse := func(name string) {
+		if name != "" && !slices.ContainsFunc(refs, func(ref ir.ConnectionRef) bool { return ref.Name == name }) {
+			refs = append(refs, ir.ConnectionRef{Name: name, CheckAtUse: true})
+		}
+	}
 	for _, address := range slices.Sorted(maps.Keys(s.result.MailAccounts)) {
-		account := s.result.MailAccounts[address]
-		if account == nil || account.Connection == "" {
-			continue
+		if account := s.result.MailAccounts[address]; account != nil {
+			addAtUse(account.Connection)
 		}
-		if !slices.ContainsFunc(refs, func(ref ir.ConnectionRef) bool { return ref.Name == account.Connection }) {
-			refs = append(refs, ir.ConnectionRef{Name: account.Connection, CheckAtUse: true})
-		}
+	}
+	if s.result.SMTP != nil {
+		addAtUse(s.result.SMTP.Connection)
 	}
 	s.result.Connections = refs
 }
