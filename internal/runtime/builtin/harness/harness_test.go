@@ -447,21 +447,26 @@ func TestOpenCodeInterruptAwaitsIdle(t *testing.T) {
 		{name: "settles after interrupt", busy: true, wantPolls: 2},
 		{name: "rejected interrupt of idle session", interruptStatus: http.StatusInternalServerError, wantPolls: 1},
 		{name: "missing session", interruptStatus: http.StatusNotFound, busy: true},
-		{name: "still busy at deadline", interruptStatus: http.StatusInternalServerError, busy: true, wantErr: context.DeadlineExceeded},
+		{name: "still busy when canceled", interruptStatus: http.StatusInternalServerError, busy: true, wantErr: context.Canceled},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
 			host := newManagedTestHost(t, func(h *managedTestHost) {
 				h.interruptStatus = tc.interruptStatus
 				h.busy["session-1"] = tc.busy
+				if tc.wantErr != nil {
+					// Polls are sequential, so the second one shows that the
+					// client has read the busy status of the first.
+					h.onStatusPoll = func() {
+						if h.count(statusPoll) == 2 {
+							cancel()
+						}
+					}
+				}
 			})
 			client := &openCodeClient{host: host.config, http: newOpenCodeHTTPClient(time.Second)}
-			ctx := t.Context()
-			if tc.wantErr != nil {
-				var cancel context.CancelFunc
-				ctx, cancel = context.WithTimeout(ctx, 300*time.Millisecond)
-				defer cancel()
-			}
 
 			err := client.interruptAndAwaitIdle(ctx, "session-1")
 
@@ -982,12 +987,14 @@ func onManagedRunning(exec *harnessExecutor, fn func()) func() {
 // that many status polls. A non-zero interruptStatus rejects interrupts with
 // that status. With dropAfterInterrupt, status requests lose their connection
 // once any session is interrupted, and with setStatusDown until it is lifted.
+// onStatusPoll runs as each status poll arrives, before it is answered.
 type managedTestHost struct {
 	config             opencodehost.Config
 	interruptStatus    int
 	startAfterPolls    int
 	dropAfterInterrupt bool
 	onPrompt           func(r *http.Request)
+	onStatusPoll       func()
 
 	// history is session-1's message list; empty means no messages.
 	history string
@@ -1108,6 +1115,9 @@ func (h *managedTestHost) serve(w http.ResponseWriter, r *http.Request) {
 		}
 		_, _ = io.WriteString(w, history)
 	case r.Method == http.MethodGet && r.URL.Path == "/session/status":
+		if h.onStatusPoll != nil {
+			h.onStatusPoll()
+		}
 		h.mu.Lock()
 		if h.statusDown {
 			h.mu.Unlock()
