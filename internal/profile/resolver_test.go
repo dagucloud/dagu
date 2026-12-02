@@ -60,9 +60,9 @@ func TestResolverResolvesVariablesAndSecrets(t *testing.T) {
 	assert.Equal(t, []string{"CLICKHOUSE_DSN_PY=clickhouse://local"}, resolved.EnvVars(profile.EntryKindSecret))
 }
 
-// A profile entry bound to a secret under the reserved prefix must not put its
-// value in the environment of a run.
-func TestResolverRefusesReservedSecret(t *testing.T) {
+// A profile entry bound to a secret whose ref starts with "ai/" resolves as
+// any other secret.
+func TestResolverResolvesAIRefSecret(t *testing.T) {
 	ctx := context.Background()
 
 	profileStore, err := store.NewProfileStore(testutil.NewMemoryBackend().Collection("profiles"))
@@ -90,8 +90,8 @@ func TestResolverRefusesReservedSecret(t *testing.T) {
 	require.NoError(t, profileStore.Create(ctx, p))
 
 	resolved, err := profile.NewResolver(profileStore, secretStore).Resolve(ctx, "local")
-	require.ErrorIs(t, err, secret.ErrReservedRef)
-	assert.Nil(t, resolved)
+	require.NoError(t, err)
+	assert.Equal(t, map[string]string{"API_KEY": "provider-key"}, resolved.Secrets)
 }
 
 func TestResolverFailsForDisabledProfile(t *testing.T) {

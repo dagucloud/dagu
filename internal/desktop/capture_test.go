@@ -10,6 +10,7 @@ import (
 	"image/draw"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -112,26 +113,30 @@ func TestComposeLeavesOutFailedWindows(t *testing.T) {
 }
 
 // A window whose picture does not come in time is left out, and the
-// capture does not wait for it.
+// capture does not wait for it. The bubble's clock reaches the deadline
+// only once every capture is blocked, so the window that draws at once
+// is always in time, however loaded the machine is.
 func TestComposeLeavesOutAWindowThatDoesNotDraw(t *testing.T) {
 	t.Parallel()
 
-	stuck := WindowID{Handle: 1, Bounds: image.Rect(0, 0, 100, 100)}
-	window := WindowID{Handle: 2, Bounds: image.Rect(200, 200, 400, 400)}
-	release := make(chan struct{})
-	defer close(release)
-	capture := func(w WindowID) (*image.RGBA, error) {
-		if w.Handle == stuck.Handle {
-			<-release
+	synctest.Test(t, func(t *testing.T) {
+		stuck := WindowID{Handle: 1, Bounds: image.Rect(0, 0, 100, 100)}
+		window := WindowID{Handle: 2, Bounds: image.Rect(200, 200, 400, 400)}
+		release := make(chan struct{})
+		defer close(release)
+		capture := func(w WindowID) (*image.RGBA, error) {
+			if w.Handle == stuck.Handle {
+				<-release
+			}
+			return filled(w.Bounds, blue), nil
 		}
-		return filled(w.Bounds, blue), nil
-	}
 
-	began := time.Now()
-	got, err := compose(image.Rect(0, 0, 1000, 800), []WindowID{stuck, window}, 50*time.Millisecond, capture)
-	require.NoError(t, err)
-	assert.Less(t, time.Since(began), time.Second)
-	assert.Equal(t, []WindowID{window}, got.Windows)
+		began := time.Now()
+		got, err := compose(image.Rect(0, 0, 1000, 800), []WindowID{stuck, window}, 50*time.Millisecond, capture)
+		require.NoError(t, err)
+		assert.Less(t, time.Since(began), time.Second)
+		assert.Equal(t, []WindowID{window}, got.Windows)
+	})
 }
 
 // A window drawn at another scale, as on a display of another density, is
