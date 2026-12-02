@@ -33,17 +33,25 @@ func getAdminToken(t *testing.T, server test.Server) string {
 
 func setupBuiltinAuthServer(t *testing.T, configMutators ...func(*config.Config)) test.Server {
 	t.Helper()
-	server := test.SetupServer(t,
+	return setupBuiltinAuthServerWith(t, test.WithConfigMutator(func(cfg *config.Config) {
+		for _, mutate := range configMutators {
+			mutate(cfg)
+		}
+	}))
+}
+
+// setupBuiltinAuthServerWith is setupBuiltinAuthServer with opts also applied
+// to the test server.
+func setupBuiltinAuthServerWith(t *testing.T, opts ...test.HelperOption) test.Server {
+	t.Helper()
+	server := test.SetupServer(t, append([]test.HelperOption{
 		test.WithConfigMutator(func(cfg *config.Config) {
 			cfg.Server.Auth.Mode = config.AuthModeBuiltin
 			cfg.Server.Auth.Builtin.Token.Secret = "jwt-secret-key"
 			cfg.Server.Auth.Builtin.Token.TTL = 24 * time.Hour
-			for _, mutate := range configMutators {
-				mutate(cfg)
-			}
 		}),
 		test.WithServerOptions(frontend.WithLicenseManager(defaultTestLicenseManager())),
-	)
+	}, opts...)...)
 
 	// Create admin via setup endpoint
 	server.Client().Post("/api/v1/auth/setup", api.SetupRequest{

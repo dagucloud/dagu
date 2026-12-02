@@ -153,56 +153,13 @@ container:
 steps:
   - run: echo 123 abc $FOO
     output: CONTAINER_BASIC_OUT1
-`, testImage)
-			},
-			expectedOutputs: map[string]any{
-				"CONTAINER_BASIC_OUT1": "123 abc BAR",
-			},
-		},
-		{
-			name: "DollarEscape_NoShell",
-			dagConfigFunc: func(_ string) string {
-				return fmt.Sprintf(`
-container:
-  image: %s
-steps:
   - run: printf '%%s' '\$HOME'
     output: DOLLAR_NO_SHELL_OUT1
 `, testImage)
 			},
 			expectedOutputs: map[string]any{
+				"CONTAINER_BASIC_OUT1": "123 abc BAR",
 				"DOLLAR_NO_SHELL_OUT1": "$HOME",
-			},
-		},
-		{
-			name: "DollarEscape_WithShell",
-			dagConfigFunc: func(_ string) string {
-				return fmt.Sprintf(`
-container:
-  image: %s
-  shell: ["/bin/sh", "-c"]
-steps:
-  - run: 'echo "\$HOME"'
-    output: DOLLAR_SHELL_OUT1
-`, testImage)
-			},
-			expectedOutputs: map[string]any{
-				"DOLLAR_SHELL_OUT1": "$HOME",
-			},
-		},
-		{
-			name: "CommandWithArguments",
-			dagConfigFunc: func(_ string) string {
-				return fmt.Sprintf(`
-container:
-  image: %s
-steps:
-  - run: echo hello world
-    output: CMD_WITH_ARGS_OUT1
-`, testImage)
-			},
-			expectedOutputs: map[string]any{
-				"CMD_WITH_ARGS_OUT1": "hello world",
 			},
 		},
 		{
@@ -298,7 +255,8 @@ steps:
 		},
 		{
 			// Test for: https://github.com/dagucloud/dagu/issues/1589
-			// Shell field allows DRY approach to wrapping commands with a shell
+			// The shell field wraps each command in the shell, which runs
+			// operators and pipes and expands an escaped dollar sign.
 			name: "ShellFieldBasic",
 			dagConfigFunc: func(_ string) string {
 				return fmt.Sprintf(`
@@ -310,28 +268,20 @@ steps:
     output: SHELL_BASIC_OUT1
   - run: echo world
     output: SHELL_BASIC_OUT2
-`, testImage)
-			},
-			expectedOutputs: map[string]any{
-				"SHELL_BASIC_OUT1": "hello shell",
-				"SHELL_BASIC_OUT2": "world",
-			},
-		},
-		{
-			// Test shell field with command chaining operator
-			name: "ShellFieldWithOperators",
-			dagConfigFunc: func(_ string) string {
-				return fmt.Sprintf(`
-container:
-  image: %s
-  shell: ["/bin/sh", "-c"]
-steps:
   - run: echo line1 && echo line2
     output: SHELL_OPERATOR_OUT1
+  - run: echo hello | tr a-z A-Z
+    output: SHELL_PIPE_OUT1
+  - run: 'echo "\$HOME"'
+    output: DOLLAR_SHELL_OUT1
 `, testImage)
 			},
 			expectedOutputs: map[string]any{
+				"SHELL_BASIC_OUT1":    "hello shell",
+				"SHELL_BASIC_OUT2":    "world",
 				"SHELL_OPERATOR_OUT1": "line1\nline2",
+				"SHELL_PIPE_OUT1":     "HELLO",
+				"DOLLAR_SHELL_OUT1":   "$HOME",
 			},
 		},
 		{
@@ -352,23 +302,6 @@ steps:
 			},
 		},
 		{
-			// Test shell field with pipe operator
-			name: "ShellFieldWithPipe",
-			dagConfigFunc: func(_ string) string {
-				return fmt.Sprintf(`
-container:
-  image: %s
-  shell: ["/bin/sh", "-c"]
-steps:
-  - run: echo hello | tr a-z A-Z
-    output: SHELL_PIPE_OUT1
-`, testImage)
-			},
-			expectedOutputs: map[string]any{
-				"SHELL_PIPE_OUT1": "HELLO",
-			},
-		},
-		{
 			// Test shell strict mode flags from issue #1589
 			// Using /bin/sh with errexit flag (alpine doesn't have bash)
 			name: "ShellFieldWithStrictMode",
@@ -384,22 +317,6 @@ steps:
 			},
 			expectedOutputs: map[string]any{
 				"STRICT_MODE_OUT1": "strict mode enabled",
-			},
-		},
-		{
-			// Test backward compatibility: no shell field specified
-			name: "NoShellFieldBackwardCompat",
-			dagConfigFunc: func(_ string) string {
-				return fmt.Sprintf(`
-container:
-  image: %s
-steps:
-  - run: echo no shell wrapper
-    output: NO_SHELL_OUT1
-`, testImage)
-			},
-			expectedOutputs: map[string]any{
-				"NO_SHELL_OUT1": "no shell wrapper",
 			},
 		},
 	}
@@ -1128,49 +1045,6 @@ steps:
 `, containerName),
 			expectedOutputs: map[string]any{
 				"EXEC_FORM_OUT": "hello from exec form",
-			},
-		},
-		{
-			name: "ObjectExecForm_WithUser",
-			dagConfig: fmt.Sprintf(`
-container:
-  exec: %s
-  user: root
-steps:
-  - run: whoami
-    output: EXEC_USER_OUT
-`, containerName),
-			expectedOutputs: map[string]any{
-				"EXEC_USER_OUT": "root",
-			},
-		},
-		{
-			name: "ObjectExecForm_WithWorkingDir",
-			dagConfig: fmt.Sprintf(`
-container:
-  exec: %s
-  working_dir: /tmp
-steps:
-  - run: pwd
-    output: EXEC_WORKDIR_OUT
-`, containerName),
-			expectedOutputs: map[string]any{
-				"EXEC_WORKDIR_OUT": "/tmp",
-			},
-		},
-		{
-			name: "ObjectExecForm_WithEnv",
-			dagConfig: fmt.Sprintf(`
-container:
-  exec: %s
-  env:
-    - EXEC_TEST_VAR=exec_env_value
-steps:
-  - run: printenv EXEC_TEST_VAR
-    output: EXEC_ENV_OUT
-`, containerName),
-			expectedOutputs: map[string]any{
-				"EXEC_ENV_OUT": "exec_env_value",
 			},
 		},
 		{

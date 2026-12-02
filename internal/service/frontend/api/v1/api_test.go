@@ -94,3 +94,33 @@ func TestConfigureRoutesHidesConnections(t *testing.T) {
 		})
 	}
 }
+
+// A human-task completion or push-back over the input limit is refused with
+// payload_too_large before a handler reads it.
+func TestHumanTaskCompletionBodyLimit(t *testing.T) {
+	t.Parallel()
+	a := &API{
+		config: &config.Config{
+			Server: config.Server{
+				APIBasePath: "/api/v1",
+				Auth:        config.Auth{Mode: config.AuthModeNone},
+			},
+		},
+	}
+	router := chi.NewRouter()
+	router.Route("/api/v1", func(r chi.Router) {
+		require.NoError(t, a.ConfigureRoutes(t.Context(), r, time.Second))
+	})
+
+	body := strings.Repeat("x", int(maxHumanTaskRequestBodyBytes)+1)
+	for _, operation := range []string{"complete", "push-back"} {
+		recorder := httptest.NewRecorder()
+		router.ServeHTTP(recorder, httptest.NewRequest(http.MethodPost,
+			"/api/v1/dag-runs/test/run-1/human-tasks/review/"+operation, strings.NewReader(body)))
+
+		assert.Equal(t, http.StatusRequestEntityTooLarge, recorder.Code, operation)
+		var apiError apiv1.Error
+		require.NoError(t, json.NewDecoder(recorder.Body).Decode(&apiError), operation)
+		assert.Equal(t, apiv1.ErrorCodePayloadTooLarge, apiError.Code, operation)
+	}
+}

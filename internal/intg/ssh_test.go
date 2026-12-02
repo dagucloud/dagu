@@ -696,10 +696,12 @@ func TestSSHCredentialsFromSecrets(t *testing.T) {
 	keyPEM, err := os.ReadFile(sshServer.keyPath)
 	require.NoError(t, err)
 	const passphrase = "open sesame"
+	// Encrypting the key takes about a second under the race detector.
+	encryptedKey := encryptSSHKey(t, keyPEM, passphrase)
 	newResolver := func() *countingSecretResolver {
 		return &countingSecretResolver{values: map[string]string{
 			"ssh/key":           string(keyPEM),
-			"ssh/encrypted-key": encryptSSHKey(t, keyPEM, passphrase),
+			"ssh/encrypted-key": encryptedKey,
 			"ssh/passphrase":    passphrase,
 			"ssh/password":      sshTestPass,
 		}}
