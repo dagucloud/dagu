@@ -4,9 +4,7 @@
 package spec107_connections_test
 
 import (
-	"bytes"
-	"encoding/json"
-	"io"
+	"maps"
 	"net/http"
 	"testing"
 
@@ -58,9 +56,7 @@ func TestNotificationConnection(t *testing.T) {
 
 	smtp := map[string]any{"host": "smtp.example.com", "port": "587", "username": "ops@example.com", "from": "ops@example.com", "connection": true}
 	withPassword := map[string]any{"password": "secret"}
-	for k, v := range smtp {
-		withPassword[k] = v
-	}
+	maps.Copy(withPassword, smtp)
 	status, body := api.send(t, http.MethodPut, "/notification-settings", map[string]any{"smtp": withPassword})
 	require.Equal(t, http.StatusBadRequest, status)
 	require.Contains(t, body, "smtp connection cannot be combined with password or oauth")
@@ -78,25 +74,4 @@ func TestNotificationConnection(t *testing.T) {
 	api.call(t, http.MethodDelete, "/notification-settings/connection", nil, nil)
 	status, _ = api.send(t, http.MethodGet, "/notification-settings/connection", nil)
 	require.Equal(t, http.StatusNotFound, status)
-}
-
-// send sends body as JSON to path and returns the status and the body of
-// the answer.
-func (a restAPI) send(t *testing.T, method, path string, body any) (int, string) {
-	t.Helper()
-	var reader io.Reader
-	if body != nil {
-		data, err := json.Marshal(body)
-		require.NoError(t, err)
-		reader = bytes.NewReader(data)
-	}
-	req, err := http.NewRequestWithContext(t.Context(), method, string(a)+path, reader)
-	require.NoError(t, err)
-	req.Header.Set("Content-Type", "application/json")
-	resp, err := http.DefaultClient.Do(req)
-	require.NoError(t, err)
-	defer func() { _ = resp.Body.Close() }()
-	data, err := io.ReadAll(resp.Body)
-	require.NoError(t, err)
-	return resp.StatusCode, string(data)
 }
