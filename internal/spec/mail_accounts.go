@@ -180,9 +180,8 @@ func parseMailAccount(value any) (*ir.MailAccount, error) {
 	if err != nil {
 		return nil, err
 	}
-	if smtpServer != nil && smtpServer.Host == "" {
-		smtpServer = nil
-	}
+	// A hostless SMTP block is dropped below, but its relaxed check is
+	// still refused beside a connection.
 	if account.Connection != "" {
 		if err := checkVerifiedServer("imap", imapServer); err != nil {
 			return nil, err
@@ -190,6 +189,9 @@ func parseMailAccount(value any) (*ir.MailAccount, error) {
 		if err := checkVerifiedServer("smtp", smtpServer); err != nil {
 			return nil, err
 		}
+	}
+	if smtpServer != nil && smtpServer.Host == "" {
+		smtpServer = nil
 	}
 	account.IMAP = imapServer
 	account.SMTP = smtpServer

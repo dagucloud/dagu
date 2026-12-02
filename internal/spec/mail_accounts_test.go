@@ -188,6 +188,16 @@ func TestMailAccountsErrors(t *testing.T) {
 			wantErr: `mail account "ops@example.com": smtp.skip_tls_verify cannot be combined with connection`,
 		},
 		{
+			name:    "ConnectionHostlessSMTPSkipsTLSVerify",
+			account: "{imap: {host: h}, smtp: {skip_tls_verify: true}, connection: ops-mail}",
+			wantErr: `mail account "ops@example.com": smtp.skip_tls_verify cannot be combined with connection`,
+		},
+		{
+			name:    "ConnectionHostlessSMTPPinsCertificate",
+			account: "{imap: {host: h}, smtp: {tls_cert_sha256: '" + strings.Repeat("ab", 32) + "'}, connection: ops-mail}",
+			wantErr: `mail account "ops@example.com": smtp.tls_cert_sha256 cannot be combined with connection`,
+		},
+		{
 			name:    "ConnectionPinsCertificate",
 			account: "{imap: {host: h, tls_cert_sha256: '" + strings.Repeat("ab", 32) + "'}, connection: ops-mail}",
 			wantErr: `mail account "ops@example.com": imap.tls_cert_sha256 cannot be combined with connection`,
