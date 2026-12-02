@@ -25,7 +25,8 @@ time.
 
 This is the third layer that [RFC 025](025-connections.md#dagu-cloud)
 reserved. It amends RFC 002: a step that uses a cloud-held connection needs
-Dagu Cloud once its cached access token runs out. Nothing else does.
+Dagu Cloud when its cached access token is about to expire. Nothing else
+does.
 
 ## Problem statement
 
@@ -62,7 +63,7 @@ account. A connection Dagu Cloud keeps is consented and reconnected once.
    connection by name, with RFC 025's binding, admission, masking, and
    failure handling.
 6. **Bounded dependency.** Only steps that use a cloud connection depend on
-   Dagu Cloud, and only when their cached token runs out.
+   Dagu Cloud, and only when their cached token is about to expire.
 
 ## Non-goals
 
@@ -191,19 +192,19 @@ endpoint with a refresh token, it calls Dagu Cloud.
 POST /api/v1/servers/connections/token
 Authorization: Bearer <heartbeat_secret>
 {"license_id", "server_id", "account_id": "<sub>",
- "scopes": ["https://www.googleapis.com/auth/calendar.events"]}
+ "scopes": ["https://www.googleapis.com/auth/calendar.events"],
+ "min_ttl": 300}
 
 200 {"access_token", "expires_in", "scopes", "account", "account_id"}
 ```
 
 - `scopes` are those granted for the services the connection uses. Dagu
   Cloud refreshes with no more than that.
-- Dagu Cloud keeps each access token until five minutes before it expires,
-  so busy servers do not refresh once per request. A broker asks with a
-  `minTTL` as RFC 025 describes; Dagu Cloud returns a token that stays valid
-  for at least 5 minutes, and the broker refreshes again only when the
-  remaining life is shorter than the `minTTL` asked for, cut to half the
-  token's life.
+- `min_ttl` is the broker's effective `minTTL` in seconds, as RFC 025
+  describes: 300 for steps that use the token in process, and up to half
+  the token's lifetime for token export. Dagu Cloud returns the access
+  token it keeps while that token stays valid for longer than `min_ttl`,
+  and refreshes otherwise, so busy servers do not refresh once per request.
 - Run processes cache tokens in memory, coordinators answer workers, and
   100 runs that reach an expired token together cause one request to Dagu
   Cloud, all as in RFC 025.
@@ -217,14 +218,23 @@ Dagu Cloud's answers and their effect:
 | --- | --- |
 | `200` | The access token, `account`, and granted scopes are saved |
 | `reconnect` | Google refused the refresh token, for example after the person revoked access. `needs_reconnect`, with Reconnect linking to Dagu Console's Google accounts page. `connection.needs_attention` is sent once, as RFC 025 describes |
-| `not_connected` | The account was disconnected in Dagu Console. `needs_reconnect`, with the reason "Disconnected in Dagu Console". Dagu Cloud keys an account by its `sub`, so connecting the same Google account there again makes the server's connection work again |
+| `not_connected` | The account was disconnected in Dagu Console. `needs_reconnect`, with the reason "Disconnected in Dagu Console". Dagu Cloud keys an account by its `sub`, so connecting the same Google account there restores the server's connection |
 | `scope_not_granted` | The step fails with `insufficient_scope`. The status stays |
 | `needs_plan` | The workspace has no plan or trial. The step fails with that reason. The status stays |
 | `401` on the license credentials | The server is disconnected from Dagu Cloud. The step fails, naming the license settings page. The status stays |
 | `5xx`, network error | Transient, as a provider's 5xx is in RFC 025. The step's retry policy applies |
 
-When a later request succeeds, the status returns to `connected` and
-`connection.restored` is sent.
+A cloud connection in `needs_reconnect` does not fail at once, as RFC
+025's connections do. The person reconnects in Dagu Console, which the
+server cannot see, so each step still asks Dagu Cloud. Dagu Cloud answers
+from its own record without calling Google: it marks an account whose
+refresh token Google refused, and answers `reconnect` until the person
+connects it again. A `200` is the confirmed reconnect: the status returns
+to `connected`, and `connection.restored` is sent once.
+
+The Connections page confirms a reconnect without waiting for a step. When
+the listing shows an account connected while a connection to it is in
+`needs_reconnect`, the server makes one token request for that connection.
 
 ### Listing and status
 
@@ -271,12 +281,13 @@ to Dagu Cloud for tokens and needs no license.
 > **No execution dependency.** An unreachable Dagu Cloud changes nothing
 > about how workflows run, except for steps that use a cloud-held connection
 > ([RFC 034](034-cloud-held-connections.md)). Such a step needs Dagu Cloud
-> when its cached access token runs out, within about an hour for Google.
+> when its cached access token has less than the step's `minTTL` left
+> (five minutes for most steps), within about an hour for Google.
 
 The summary's "Workflows never depend on Dagu Cloud" gains the same
 exception, and the failure table's "Dagu Cloud unreachable" row adds that
-steps using a cloud-held connection fail once their cached token runs out,
-and recover with the step's retry policy.
+steps using a cloud-held connection fail once their cached token has less
+than the step's `minTTL` left, and recover with the step's retry policy.
 
 **RFC 025.** The Dagu Cloud section's table marks the cloud-held layer as
 specified by RFC 034, and `holder` in the metadata table points here.
@@ -314,7 +325,7 @@ asked for:
 
 | Situation | Behavior |
 | --- | --- |
-| Dagu Cloud unreachable | Steps that use a cloud connection keep working while their cached token lasts, then fail as transient and retry by policy. Everything else is unaffected |
+| Dagu Cloud unreachable | Steps that use a cloud connection keep working until less than their `minTTL` (five minutes in process) is left on the cached token, then fail as transient and retry by policy, as RFC 025's broker does when a refresh fails. Everything else is unaffected |
 | Account disconnected or revoked | `needs_reconnect` on each server that uses it, one `connection.needs_attention` per server, and Reconnect links to Dagu Console |
 | Server's license released or revoked | Token requests fail with the license reason. Existing connections stay, with their status unchanged |
 | Workspace loses its plan | Token requests fail with `needs_plan` |
@@ -346,15 +357,17 @@ A server older than step 2 ignores cloud connections, and a record with
    Dagu Cloud.
 4. Revoking the grant in the Google account makes the next step fail with
    `reconnect_required`, sends `connection.needs_attention` once, and
-   reconnecting in Dagu Console makes the next step succeed and sends
-   `connection.restored`.
-5. With Dagu Cloud unreachable, a step succeeds while its cached token
-   lasts, then fails as transient.
-6. A `drive` step that needs `drive.readonly` fails with
+   reconnecting in Dagu Console makes the next step, or opening the
+   Connections page, restore it and send `connection.restored` once.
+5. With Dagu Cloud unreachable, a step succeeds while its cached token has
+   more than five minutes left, then fails as transient.
+6. Token export of a cloud connection gets a token that stays valid for at
+   least 30 minutes, even while Dagu Cloud keeps an older one.
+7. A `drive` step that needs `drive.readonly` fails with
    `insufficient_scope`, naming the scope.
-7. A non-admin cannot add a cloud connection, and a project's DAG cannot use
+8. A non-admin cannot add a cloud connection, and a project's DAG cannot use
    another project's cloud connection.
-8. No refresh token appears on the server, in its records, logs, or API
+9. No refresh token appears on the server, in its records, logs, or API
    responses.
 
 ## Alternatives considered
