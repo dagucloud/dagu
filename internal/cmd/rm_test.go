@@ -173,6 +173,34 @@ steps:
 		require.NoError(t, err)
 	})
 
+	// A distributed run of another project's DAG of the same name does not
+	// block the delete.
+	t.Run("IgnoresDistributedRunOfAnotherProject", func(t *testing.T) {
+		t.Parallel()
+
+		th := test.SetupCommand(t)
+		dag := th.DAG(t, `name: shared-definition
+steps:
+  - name: "1"
+    run: echo "hello"
+`)
+		require.NoError(t, th.ActiveDistributedRunStore.Upsert(th.Context, dispatch.ActiveDistributedRun{
+			AttemptKey: "weather-attempt",
+			DAGRun:     ir.NewDAGRunRef(dag.Name, "weather-run"),
+			AttemptID:  "attempt-1",
+			WorkerID:   "worker-1",
+			Status:     ir.Running,
+			Project:    dispatch.ProjectScope{ID: "weather-id"},
+		}))
+
+		th.RunCommand(t, cmd.Rm(), test.CmdTest{
+			Args: []string{"rm", "-d", "-f", dag.Location},
+		})
+
+		_, err := th.DAGRepository.GetMetadata(th.Context, dag.Location)
+		require.Error(t, err)
+	})
+
 	t.Run("InvalidOlderThan", func(t *testing.T) {
 		t.Parallel()
 

@@ -382,6 +382,37 @@ func TestResolveConnectionTokenLeaseWithoutClaimToken(t *testing.T) {
 	assert.Equal(t, "at-1", resp.GetAccessToken())
 }
 
+// A request names no project, so the run of a lease that names one, also a
+// library run of the default project, is refused with the reason. Only the
+// worker the attempt was dispatched to learns the reason.
+func TestResolveConnectionTokenProjectRun(t *testing.T) {
+	t.Parallel()
+	run := newConnectionRun(t)
+	now := time.Now().UTC()
+	require.NoError(t, run.leases.Upsert(context.Background(), dispatch.DAGRunLease{
+		AttemptKey: "library-key", AttemptID: run.attemptID, WorkerID: "worker-1",
+		DAGRun:     ir.DAGRunRef{Name: "mail-dag", ID: "run-1"},
+		Root:       ir.DAGRunRef{Name: "mail-dag", ID: "run-1"},
+		ClaimToken: "claim-1", ClaimedAt: now.UnixMilli(), LastHeartbeatAt: now.UnixMilli(),
+		Project: dispatch.ProjectScope{Library: true},
+	}))
+
+	resolve := func(claimToken string) error {
+		_, err := run.handler.ResolveConnectionToken(context.Background(), &coordinatorv1.ResolveConnectionTokenRequest{
+			WorkerId: "worker-1", AttemptKey: "library-key", AttemptId: run.attemptID, ClaimToken: claimToken, Connection: "work",
+		})
+		return err
+	}
+
+	err := resolve("claim-1")
+	assert.Equal(t, codes.PermissionDenied, status.Code(err))
+	assert.ErrorContains(t, err, "connections are not supported yet on workers for runs of a project other than the default one or of library DAGs")
+
+	err = resolve("claim-2")
+	assert.Equal(t, codes.PermissionDenied, status.Code(err))
+	assert.Equal(t, "connection access denied", status.Convert(err).Message())
+}
+
 // The client keeps the coordinator's status, so a worker tells a missing
 // connection from other failures.
 func TestClientResolveConnectionToken(t *testing.T) {
