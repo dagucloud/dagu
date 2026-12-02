@@ -2,16 +2,13 @@
 
 ## Status
 
-Partially implemented.
+Not implemented.
 
-Implemented: skills, the key `dags` and the tool map of `chat.completion` and
-of `agent.run`. The tool map has the category `mcp`, and `agent.run` has the
-category `builtin` too. The key `params`, the limits of the catalog and the
-record of the catalog are implemented too. The named form of an `mcp` entry is implemented. It
-names a MCP server entry of the AI page. See [Spec 095](095-mcp-servers.md).
-
-Not implemented: tool steps (`tool_for`) and the approval of a tool call by a
-person. The sections that define these stay as target behavior.
+This spec describes planned behavior. No version of Dagu reads the keys
+`dags`, `skills`, `max_tools` and `tool_result_max_bytes`, or the tool map,
+yet. `chat.completion` takes the list form of `tools`, as
+[Spec 059](059-chat-completion.md#tool-calling) states. Each change that
+implements a part of this spec updates this status.
 
 ## Scope
 
