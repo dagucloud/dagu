@@ -120,8 +120,8 @@ steps:
   `<step>.foreach.steps[<i>].secrets`.
 - in a DAG with step scope, a reference `${NAME}` to a secret, in a field of a step that does not
   list `NAME`. The error names the step, the field and the name.
-- in a DAG with step scope, a reference `${NAME}` to a secret in `env` of a `foreach` step. The
-  error names the step, the field and the name.
+- in a DAG with step scope, a reference `${NAME}` to a secret in `env`, `foreach.items` or
+  `foreach.key` of a `foreach` step. The error names the step, the field and the name.
 - in a DAG with step scope, a reference `${NAME}` to a secret in a DAG-level field that reaches
   every step. See [Step scope](#step-scope). The error names the field and the name.
 
@@ -135,9 +135,10 @@ steps:
 An agent DAG always has step scope, because its agent step is untrusted.
 
 A secret that a step gets is a variable of the step process and a value for `${NAME}` in the fields
-of the step. A secret that the step does not get is absent from both. The `env` of a `foreach` step
-reaches each step of its body, so in a DAG with step scope it carries no secret value to them. Dagu
-masks the values of all secrets of the run in every log and every record, as in Spec 069.
+of the step. A secret that the step does not get is absent from both. A `foreach` step hands its
+`env`, its items and its key to each step of its body, so in a DAG with step scope none of them
+carries a secret value to a body step. Dagu masks the values of all secrets of the run in every log
+and every record, as in Spec 069.
 
 A DAG-level field reaches every step, unless only Dagu reads it and never hands its value to a step.
 In a DAG with step scope, a reference to a secret in a DAG-level field that reaches every step is a
@@ -157,8 +158,9 @@ Only Dagu reads these DAG-level fields, and they resolve with every secret of th
 - `registry_auths` and `s3`
 - `preconditions`, which Dagu checks before the first step and outside any step
 
-A DAG-level default that becomes part of a step, such as `defaults` or the `redis`, `harness` and
-`kubernetes` defaults of a step of that type, is a field of that step.
+A DAG-level default that becomes part of a step, such as `defaults`, the `redis`, `harness` and
+`kubernetes` defaults of a step of that type, or the definition in `harnesses` that a harness step
+uses, is a field of that step.
 
 ### Resolution
 
