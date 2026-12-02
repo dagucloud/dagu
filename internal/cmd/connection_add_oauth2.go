@@ -64,6 +64,15 @@ var (
 		name:  "token-auth",
 		usage: "For a new OAuth app: how the client sends its secret to the token endpoint, basic (HTTP Basic, the default) or post (in the form)",
 	}
+	connectionDeviceCodeFlag = commandLineFlag{
+		name:   "device-code",
+		usage:  "Sign in with a code entered on another device (RFC 8628), such as over SSH; needs a public client and a device authorization URL",
+		isBool: true,
+	}
+	connectionDeviceURLFlag = commandLineFlag{
+		name:  "device-url",
+		usage: "For a new OAuth app: the server's device authorization endpoint, which --device-code needs",
+	}
 )
 
 // tokenAuthNames are the values --token-auth takes.
@@ -90,17 +99,22 @@ command fails before it registers the app.
 With the authorization_code grant, the command signs in an account as
 'dagu connection add google' does. The server's ID token names the
 account when the connection asks for the openid scope; otherwise the
-connection has no account. With client_credentials, which needs admin,
-the server returns the client's own token at once.`,
+connection has no account. With --device-code, a public client signs in
+with a code that the person enters on any device, and the server waits
+for that sign-in. With client_credentials, which needs admin, the server
+returns the client's own token at once.`,
 		Example: `  dagu connection add oauth2 work-api --scopes read,offline_access \
       --bound-host api.example.com --authorize-url https://auth.example.com/authorize \
       --token-url https://auth.example.com/token --client-id dagu --client-secret-stdin
+  dagu connection add oauth2 lab-api --device-code --scopes read,offline_access \
+      --bound-host api.example.com --device-url https://auth.example.com/device \
+      --token-url https://auth.example.com/token --client-id dagu-cli
   dagu connection add oauth2 reports --grant client_credentials --app example \
       --scopes reports.read --bound-host reports.example.com`,
 		Args: cobra.MaximumNArgs(1),
 	}, []commandLineFlag{
-		connectionScopesFlag, connectionBoundHostFlag, connectionGrantFlag, connectionAppFlag,
-		connectionAuthorizeURLFlag, connectionTokenURLFlag, connectionRevokeURLFlag, connectionClientIDFlag,
+		connectionScopesFlag, connectionBoundHostFlag, connectionGrantFlag, connectionDeviceCodeFlag, connectionAppFlag,
+		connectionAuthorizeURLFlag, connectionTokenURLFlag, connectionRevokeURLFlag, connectionDeviceURLFlag, connectionClientIDFlag,
 		connectionClientSecretStdinFlag, connectionClientTypeFlag, connectionNoPKCEFlag, connectionTokenAuthFlag,
 		connectionNoBrowserFlag, connectionWorkspaceFlag,
 	}, func(ctx *Context, c *connectionCLI, args []string) error {
@@ -137,11 +151,12 @@ func oauth2AddRequestOf(ctx *Context, args []string) (oauth2AddRequest, error) {
 		req.name = args[0]
 	}
 	flags := ctx.Command.Flags()
-	var scopes, grant, authorizeURL, tokenURL, revokeURL, clientType, tokenAuth string
+	var scopes, grant, authorizeURL, tokenURL, revokeURL, deviceURL, clientType, tokenAuth string
 	for name, dst := range map[string]*string{
 		connectionScopesFlag.name: &scopes, connectionGrantFlag.name: &grant, connectionAppFlag.name: &req.appRef,
 		connectionAuthorizeURLFlag.name: &authorizeURL, connectionTokenURLFlag.name: &tokenURL,
-		connectionRevokeURLFlag.name: &revokeURL, connectionClientIDFlag.name: &req.clientID,
+		connectionRevokeURLFlag.name: &revokeURL, connectionDeviceURLFlag.name: &deviceURL,
+		connectionClientIDFlag.name:   &req.clientID,
 		connectionClientTypeFlag.name: &clientType, connectionTokenAuthFlag.name: &tokenAuth,
 	} {
 		v, err := ctx.StringParam(name)
@@ -151,10 +166,12 @@ func oauth2AddRequestOf(ctx *Context, args []string) (oauth2AddRequest, error) {
 		*dst = strings.TrimSpace(v)
 	}
 	var err error
+	var deviceCode bool
 	for name, dst := range map[string]*bool{
 		connectionClientSecretStdinFlag.name: &req.secretStdin,
 		connectionNoPKCEFlag.name:            &req.noPKCE,
 		connectionNoBrowserFlag.name:         &req.noBrowser,
+		connectionDeviceCodeFlag.name:        &deviceCode,
 	} {
 		if *dst, err = flags.GetBool(name); err != nil {
 			return req, err
@@ -170,8 +187,17 @@ func oauth2AddRequestOf(ctx *Context, args []string) (oauth2AddRequest, error) {
 	if !req.grant.Valid() {
 		return req, fmt.Errorf("--grant must be %s or %s", api.CreateConnectionRequestGrantAuthorizationCode, api.CreateConnectionRequestGrantClientCredentials)
 	}
+	if deviceCode {
+		if flags.Changed(connectionGrantFlag.name) {
+			return req, errors.New("pass --device-code or --grant, not both")
+		}
+		req.grant = api.CreateConnectionRequestGrantDeviceCode
+	}
 	req.clientType = api.OAuthClientType(clientType)
-	if clientType != "" && req.clientType != api.OAuthClientTypeWeb && req.clientType != api.OAuthClientTypeDesktop {
+	switch {
+	case req.grant == api.CreateConnectionRequestGrantDeviceCode && (clientType != "" || req.secretStdin):
+		return req, errors.New("--device-code uses a public client, which takes no --client-type or client secret")
+	case clientType != "" && req.clientType != api.OAuthClientTypeWeb && req.clientType != api.OAuthClientTypeDesktop:
 		return req, errors.New("--client-type must be web or desktop")
 	}
 	if tokenAuth != "" {
@@ -181,12 +207,15 @@ func oauth2AddRequestOf(ctx *Context, args []string) (oauth2AddRequest, error) {
 		}
 		req.tokenAuth = auth
 	}
-	registers := authorizeURL != "" || tokenURL != "" || revokeURL != "" || req.clientID != "" ||
+	registers := authorizeURL != "" || tokenURL != "" || revokeURL != "" || deviceURL != "" || req.clientID != "" ||
 		req.secretStdin || clientType != "" || req.noPKCE || tokenAuth != ""
 	if req.appRef != "" && registers {
 		return req, errors.New("pass --app, or the flags that register a new app, not both")
 	}
-	req.endpoints = api.OAuthAppEndpoints{AuthorizeUrl: nonEmpty(authorizeURL), TokenUrl: nonEmpty(tokenURL), RevokeUrl: nonEmpty(revokeURL)}
+	req.endpoints = api.OAuthAppEndpoints{
+		AuthorizeUrl: nonEmpty(authorizeURL), TokenUrl: nonEmpty(tokenURL),
+		RevokeUrl: nonEmpty(revokeURL), DeviceUrl: nonEmpty(deviceURL),
+	}
 	return req, nil
 }
 
@@ -264,6 +293,7 @@ func (c *connectionCLI) reportFetched(conn *api.Connection) error {
 // without a terminal.
 func (c *connectionCLI) completeOAuth2Request(ctx context.Context, req *oauth2AddRequest) error {
 	codeGrant := req.grant == api.CreateConnectionRequestGrantAuthorizationCode
+	deviceGrant := req.grant == api.CreateConnectionRequestGrantDeviceCode
 	questions := []struct {
 		missing  bool
 		flag     string
@@ -274,6 +304,7 @@ func (c *connectionCLI) completeOAuth2Request(ctx context.Context, req *oauth2Ad
 		{len(req.scopes) == 0, "--scopes", "Scopes to ask for, comma-separated", func(v string) { req.scopes = splitList(v) }},
 		{len(req.boundHosts) == 0, "--bound-host", "Hosts that may receive the token, comma-separated", func(v string) { req.boundHosts = splitList(v) }},
 		{req.appRef == "" && codeGrant && req.endpoints.AuthorizeUrl == nil, "--authorize-url or --app", "Authorization endpoint URL", func(v string) { req.endpoints.AuthorizeUrl = nonEmpty(v) }},
+		{req.appRef == "" && deviceGrant && req.endpoints.DeviceUrl == nil, "--device-url or --app", "Device authorization endpoint URL", func(v string) { req.endpoints.DeviceUrl = nonEmpty(v) }},
 		{req.appRef == "" && req.endpoints.TokenUrl == nil, "--token-url or --app", "Token endpoint URL", func(v string) { req.endpoints.TokenUrl = nonEmpty(v) }},
 		{req.appRef == "" && req.clientID == "", "--client-id or --app", "Client ID", func(v string) { req.clientID = v }},
 	}
@@ -359,9 +390,12 @@ func (c *connectionCLI) oauth2App(ctx context.Context, req *oauth2AddRequest) (*
 
 // clientSecret reads the new app's client secret: from stdin with
 // --client-secret-stdin, or without echo on a terminal, which asks for it
-// either way. Without either, the client is public and has none.
+// either way. Without either, or for device code, the client is public and
+// has none.
 func (c *connectionCLI) clientSecret(ctx context.Context, req *oauth2AddRequest) (string, error) {
 	switch {
+	case req.grant == api.CreateConnectionRequestGrantDeviceCode:
+		return "", nil
 	case c.term.interactive:
 		if req.grant == api.CreateConnectionRequestGrantClientCredentials {
 			c.term.printf("Client secret, not shown: ")
@@ -384,11 +418,14 @@ func (c *connectionCLI) clientSecret(ctx context.Context, req *oauth2AddRequest)
 	return secret, nil
 }
 
-// defaultClientType returns web when the server has a callback that a web
-// client redirects to, or for client_credentials, which redirects nowhere,
-// and desktop otherwise.
+// defaultClientType returns public for device code, web when the server
+// has a callback that a web client redirects to, or for
+// client_credentials, which redirects nowhere, and desktop otherwise.
 func (c *connectionCLI) defaultClientType(ctx context.Context, grant api.CreateConnectionRequestGrant) api.OAuthClientType {
-	if grant == api.CreateConnectionRequestGrantClientCredentials {
+	switch grant {
+	case api.CreateConnectionRequestGrantDeviceCode:
+		return api.OAuthClientTypePublic
+	case api.CreateConnectionRequestGrantClientCredentials:
 		return api.OAuthClientTypeWeb
 	}
 	if resp, err := c.client.connectionProviders(ctx); err == nil {
