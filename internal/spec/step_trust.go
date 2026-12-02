@@ -1,0 +1,163 @@
+// Copyright (C) 2026 Yota Hamada
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+package spec
+
+import (
+	"errors"
+	"fmt"
+	"slices"
+
+	cmnvalue "github.com/dagucloud/dagu/v2/internal/cmn/value"
+	"github.com/dagucloud/dagu/v2/internal/ir"
+)
+
+// Spec 103, "Step secrets". The step key secrets. buildStepTrust sets the key
+// on the built step; validateStepTrust checks the rules that need the whole
+// DAG.
+
+// stepTrustKeys are the keys that a foreach body step and the block defaults
+// cannot have.
+var stepTrustKeys = []string{"secrets"}
+
+// buildStepTrust sets the key secrets of the built step.
+func buildStepTrust(s *step, result *ir.Step) {
+	if s.Secrets != nil {
+		result.Secrets = slices.Clone(s.Secrets)
+	}
+}
+
+// rejectStepTrustKeys returns an error when raw, the block at field, has a key
+// of stepTrustKeys. where names the place for the error, and hint ends it when
+// it is not empty.
+func rejectStepTrustKeys(field string, raw map[string]any, where, hint string) error {
+	for _, key := range stepTrustKeys {
+		if value, ok := raw[key]; ok {
+			message := fmt.Sprintf("the key %q is not valid in %s", key, where)
+			if hint != "" {
+				message += "; " + hint
+			}
+			return ir.NewValidationError(field+"."+key, value, errors.New(message))
+		}
+	}
+	return nil
+}
+
+// trustStep is a step of the DAG with the path of its spec field.
+type trustStep struct {
+	path string
+	step *ir.Step
+}
+
+// trustSteps returns the steps and the handlers of the DAG.
+func trustSteps(dag *ir.DAG) []trustStep {
+	steps := make([]trustStep, 0, len(dag.Steps)+6)
+	for i := range dag.Steps {
+		steps = append(steps, trustStep{path: fmt.Sprintf("steps[%d]", i), step: &dag.Steps[i]})
+	}
+	for _, handler := range []struct {
+		name string
+		step *ir.Step
+	}{
+		{"init", dag.HandlerOn.Init},
+		{"success", dag.HandlerOn.Success},
+		{"failure", dag.HandlerOn.Failure},
+		{"abort", dag.HandlerOn.Abort},
+		{"exit", dag.HandlerOn.Exit},
+		{"wait", dag.HandlerOn.Wait},
+	} {
+		if handler.step != nil {
+			steps = append(steps, trustStep{path: "handler_on." + handler.name, step: handler.step})
+		}
+	}
+	return steps
+}
+
+// stepsByPath maps the spec path of each step, and of each step in the body of a
+// foreach step, to the step. The paths are the owner paths of ReferenceFields.
+func stepsByPath(steps []trustStep) map[string]*ir.Step {
+	byPath := make(map[string]*ir.Step, len(steps))
+	for _, ts := range steps {
+		byPath[ts.path] = ts.step
+		if ts.step.Foreach == nil {
+			continue
+		}
+		for i := range ts.step.Foreach.Steps {
+			byPath[fmt.Sprintf("%s.foreach.steps[%d]", ts.path, i)] = &ts.step.Foreach.Steps[i]
+		}
+	}
+	return byPath
+}
+
+// validateStepTrust checks the rules of Spec 103 that need the whole DAG and
+// sets dag.SecretStepScope.
+func validateStepTrust(dag *ir.DAG) ir.ErrorList {
+	var errs ir.ErrorList
+	declared := make(map[string]struct{}, len(dag.Secrets))
+	for _, secret := range dag.Secrets {
+		declared[secret.Name] = struct{}{}
+	}
+
+	steps := trustSteps(dag)
+	for _, ts := range steps {
+		step := ts.step
+		seen := make(map[string]struct{}, len(step.Secrets))
+		for _, name := range step.Secrets {
+			if _, dup := seen[name]; dup {
+				errs = append(errs, ir.NewValidationError(ts.path+".secrets", name,
+					fmt.Errorf("step %q: the secret %q occurs two times in the list secrets", step.Name, name)))
+				continue
+			}
+			seen[name] = struct{}{}
+			if _, ok := declared[name]; !ok {
+				errs = append(errs, ir.NewValidationError(ts.path+".secrets", name,
+					fmt.Errorf("step %q: the list secrets names %q, which the secrets block of the DAG does not declare", step.Name, name)))
+			}
+		}
+	}
+
+	// An empty list also makes the step scope; JSON keeps only this flag of it.
+	dag.SecretStepScope = dag.HasSecretStepScope()
+	for _, ts := range steps {
+		if ts.step.Secrets != nil {
+			dag.SecretStepScope = true
+		}
+	}
+	if !dag.SecretStepScope || len(declared) == 0 {
+		return errs
+	}
+	errs = append(errs, validateSecretReferences(dag, steps, declared)...)
+	return errs
+}
+
+// validateSecretReferences rejects a reference ${NAME} to a secret in a field of
+// a step that does not get the secret. A step in the body of a foreach step has
+// no list, so it gets no secret.
+func validateSecretReferences(dag *ir.DAG, steps []trustStep, declared map[string]struct{}) ir.ErrorList {
+	var errs ir.ErrorList
+	byPath := stepsByPath(steps)
+	reported := make(map[string]struct{})
+	for _, field := range ReferenceFields(dag) {
+		if field.OwnerStepPath == "" {
+			continue
+		}
+		scope := ir.StepSecretScope{Scoped: true}
+		if owner, ok := byPath[field.OwnerStepPath]; ok {
+			scope = dag.SecretScopeOf(*owner)
+		}
+		for _, name := range cmnvalue.EnvReferenceNames(field.Value) {
+			if _, isSecret := declared[name]; !isSecret || scope.Allows(name) {
+				continue
+			}
+			key := field.OwnerStepPath + "\x00" + name
+			if _, done := reported[key]; done {
+				continue
+			}
+			reported[key] = struct{}{}
+			errs = append(errs, ir.NewValidationError(field.Path, field.Value,
+				fmt.Errorf("step %q: the field %s refers to the secret %q, which the step does not get; add it to the list secrets of the step",
+					field.OwnerStepName, field.Path, name)))
+		}
+	}
+	return errs
+}

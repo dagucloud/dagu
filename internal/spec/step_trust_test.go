@@ -1,0 +1,192 @@
+// Copyright (C) 2026 Yota Hamada
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+package spec_test
+
+import (
+	"testing"
+
+	"github.com/dagucloud/dagu/v2/internal/spec"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+const trustSecrets = `
+secrets:
+  - name: GIT_TOKEN
+    provider: env
+    key: SRC_GIT_TOKEN
+  - name: API_KEY
+    provider: env
+    key: SRC_API_KEY
+`
+
+// Spec 103, "Errors": each case that dagu validate rejects for the key
+// secrets.
+func TestStepTrustValidation(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name  string
+		yaml  string
+		wants []string
+	}{
+		{
+			name: "undeclared secret",
+			yaml: trustSecrets + `
+steps:
+  - id: push
+    secrets: [NOPE]
+    run: echo hi
+`,
+			wants: []string{`step "push"`, `"NOPE"`, "does not declare"},
+		},
+		{
+			name: "duplicate secret",
+			yaml: trustSecrets + `
+steps:
+  - id: push
+    secrets: [GIT_TOKEN, GIT_TOKEN]
+    run: echo hi
+`,
+			wants: []string{`step "push"`, `"GIT_TOKEN"`, "occurs two times"},
+		},
+		{
+			name: "reference to a secret that the step does not get",
+			yaml: trustSecrets + `
+steps:
+  - id: push
+    secrets: [GIT_TOKEN]
+    run: echo ${GIT_TOKEN} ${API_KEY}
+`,
+			wants: []string{`step "push"`, `"API_KEY"`, "does not get"},
+		},
+		{
+			name: "reference in a step with no list",
+			yaml: trustSecrets + `
+steps:
+  - id: push
+    secrets: [GIT_TOKEN]
+    run: echo ok
+  - id: other
+    env:
+      - TOKEN: ${env.GIT_TOKEN}
+    run: echo $TOKEN
+`,
+			wants: []string{`step "other"`, `"GIT_TOKEN"`},
+		},
+		{
+			name: "secret name with spaces",
+			yaml: trustSecrets + `
+steps:
+  - id: push
+    secrets: [" GIT_TOKEN"]
+    run: echo hi
+`,
+			wants: []string{`the list secrets names " GIT_TOKEN", which the secrets block of the DAG does not declare`},
+		},
+		{
+			name: "secrets in defaults",
+			yaml: trustSecrets + `
+defaults:
+  secrets: [GIT_TOKEN]
+steps:
+  - run: echo hi
+`,
+			wants: []string{"defaults.secrets", `the key "secrets" is not valid in defaults; set it on each step`},
+		},
+		{
+			name: "secrets on a foreach body step",
+			yaml: trustSecrets + `
+steps:
+  - id: each
+    foreach:
+      items: [a, b]
+      steps:
+        - id: body
+          secrets: [GIT_TOKEN]
+          run: echo ${foreach.item}
+`,
+			wants: []string{"foreach.steps[0].secrets", `the key "secrets" is not valid in a step of foreach.steps`},
+		},
+		{
+			name: "secrets is a list",
+			yaml: trustSecrets + `
+steps:
+  - id: push
+    secrets: GIT_TOKEN
+    run: echo hi
+`,
+			wants: []string{"secrets"},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			_, err := spec.LoadYAML(t.Context(), []byte(tc.yaml))
+			require.Error(t, err)
+			for _, want := range tc.wants {
+				assert.Contains(t, err.Error(), want)
+			}
+		})
+	}
+}
+
+// The loader keeps the list and computes the step scope once.
+func TestStepTrustBuild(t *testing.T) {
+	t.Parallel()
+
+	dag, err := spec.LoadYAML(t.Context(), []byte(trustSecrets+`
+steps:
+  - id: clone
+    secrets: [GIT_TOKEN]
+    run: echo "$GIT_TOKEN" > /dev/null
+  - id: plain
+    depends: [clone]
+    run: echo plain
+handler_on:
+  exit:
+    secrets: [API_KEY]
+    run: echo "${API_KEY}" > /dev/null
+`))
+	require.NoError(t, err)
+	assert.True(t, dag.SecretStepScope)
+	require.Len(t, dag.Steps, 2)
+	assert.Equal(t, []string{"GIT_TOKEN"}, dag.Steps[0].Secrets)
+	assert.Nil(t, dag.Steps[1].Secrets)
+	require.NotNil(t, dag.HandlerOn.Exit)
+	assert.Equal(t, []string{"API_KEY"}, dag.HandlerOn.Exit.Secrets)
+
+	assert.False(t, dag.SecretScopeOf(dag.Steps[1]).Allows("GIT_TOKEN"), "a step with no list gets no secret")
+	assert.True(t, dag.SecretScopeOf(dag.Steps[0]).Allows("GIT_TOKEN"))
+	assert.False(t, dag.SecretScopeOf(dag.Steps[0]).Allows("API_KEY"))
+}
+
+// A DAG with no list keeps Spec 069: each step gets each secret, and a
+// reference to a secret is valid in each step.
+func TestStepTrustNoStepScope(t *testing.T) {
+	t.Parallel()
+
+	dag, err := spec.LoadYAML(t.Context(), []byte(trustSecrets+`
+steps:
+  - id: a
+    run: echo ${GIT_TOKEN} ${API_KEY} > /dev/null
+`))
+	require.NoError(t, err)
+	assert.False(t, dag.SecretStepScope)
+	assert.True(t, dag.SecretScopeOf(dag.Steps[0]).Allows("GIT_TOKEN"))
+}
+
+// An empty list makes the step scope: the step gets no secret.
+func TestStepTrustEmptyList(t *testing.T) {
+	t.Parallel()
+
+	dag, err := spec.LoadYAML(t.Context(), []byte(trustSecrets+`
+steps:
+  - id: a
+    secrets: []
+    run: echo hi
+`))
+	require.NoError(t, err)
+	assert.True(t, dag.SecretStepScope)
+	assert.False(t, dag.SecretScopeOf(dag.Steps[0]).Allows("GIT_TOKEN"))
+}

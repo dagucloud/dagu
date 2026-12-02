@@ -2454,6 +2454,14 @@
           },
           "description": "Worker labels for a sub-DAG step. Values can be strings, numbers, or booleans (non-string values are coerced to strings). For example: {\"gpu\": true, \"memory\": \"64G\"} requires a worker with gpu=true and memory=64G labels. Use a map of label key-value pairs to target specific workers. Map keys and values support variable substitution (e.g. ${VAR}) resolved from the runtime environment; parallel sub-DAG children can reference the item via ${ITEM}."
         },
+        "secrets": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
+          },
+          "description": "Names of the secrets block of the DAG that this step gets. When a step of the DAG has this key, each step gets only the secrets that its list names, and a step with no list gets none. A reference ${NAME} to a secret that the step does not get is a validation error. Not valid in defaults or on a step of foreach.steps."
+        },
         "env": {
           "oneOf": [
             {

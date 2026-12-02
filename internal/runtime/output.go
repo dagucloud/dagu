@@ -90,17 +90,8 @@ func (oc *OutputCoordinator) setupMasker(ctx context.Context, data NodeData) err
 	oc.mu.Lock()
 	defer oc.mu.Unlock()
 
-	// Get secrets from DAGContext via EnvScope
-	rCtx := GetDAGContext(ctx)
-
-	// Use EnvScope.AllSecrets() for unified source tracking
-	secrets := rCtx.EnvScope.AllSecrets()
-
-	// Convert secret envs map to []string format for masker
-	var secretEnvs []string
-	for k, v := range secrets {
-		secretEnvs = append(secretEnvs, k+"="+v)
-	}
+	// Every secret of the run, also one that this step does not get (Spec 103).
+	secretEnvs := GetDAGContext(ctx).SecretsForMasking()
 
 	// Create masker if there are secrets to mask. A step that uses a
 	// connection gets one in any case, so that it can mask tokens minted
