@@ -41,6 +41,21 @@ type Provider interface {
 	Probe(ctx context.Context, app *connection.App, conn *connection.Connection, token *oauth2.Token) []connection.Probe
 }
 
+// DeviceAuthorizer is a Provider that signs in with the device
+// authorization grant (RFC 8628). No connection of a provider that does
+// not implement it uses device code. Neither method may log or return the
+// device code or a token in an error.
+type DeviceAuthorizer interface {
+	// DeviceAuth asks the provider for a device code and the user code
+	// that the user enters at its verification URI, for cfg's client and
+	// scopes.
+	DeviceAuth(ctx context.Context, cfg *oauth2.Config) (*oauth2.DeviceAuthResponse, error)
+	// DeviceToken asks the token endpoint once for the tokens of
+	// deviceCode. An OAuth error is an *oauth2.RetrieveError with its code,
+	// such as authorization_pending while the user has not finished.
+	DeviceToken(ctx context.Context, cfg *oauth2.Config, deviceCode string) (*oauth2.Token, error)
+}
+
 // Advisor is a Provider that tells people how to fix what a consent runs
 // into. Its texts hold no secret.
 type Advisor interface {

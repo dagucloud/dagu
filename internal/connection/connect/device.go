@@ -1,0 +1,219 @@
+// Copyright (C) 2026 Yota Hamada
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+package connect
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"time"
+
+	"golang.org/x/oauth2"
+
+	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
+	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
+	"github.com/dagucloud/dagu/v2/internal/connection"
+)
+
+const (
+	// maxDeviceSessions bounds the device code sessions whose polls run in
+	// one process at once.
+	maxDeviceSessions = 16
+	// defaultDeviceInterval is the wait between polls when the provider
+	// names none (RFC 8628, section 3.2).
+	defaultDeviceInterval = 5 * time.Second
+	// slowDownStep is what each slow_down answer adds to the wait between
+	// polls (RFC 8628, section 3.5).
+	slowDownStep = 5 * time.Second
+)
+
+// The token endpoint's answers to a poll whose authorization the user has
+// not finished (RFC 8628, section 3.5).
+const (
+	errAuthorizationPending = "authorization_pending"
+	errSlowDown             = "slow_down"
+)
+
+// deviceSession is what the poll of one device code session needs.
+type deviceSession struct {
+	id string
+	// expected is the email the starter expects to sign in.
+	expected   string
+	deviceCode string
+	interval   time.Duration
+}
+
+// startDevice starts a device code session of conn. It asks the provider
+// for a device code and stores the waiting session, as Start does, then
+// polls the token endpoint in this process until the session ends. The
+// device code stays in the poll's memory and is never stored or returned.
+func (e *Engine) startDevice(ctx context.Context, conn *connection.Connection, opts StartOptions) (*Authorization, error) {
+	if opts.Redirect.Mode != RedirectDeviceCode {
+		return nil, fmt.Errorf("%w: a %s connection signs in only in %s mode", ErrRedirectUnavailable, connection.GrantDeviceCode, RedirectDeviceCode)
+	}
+	provider, app, err := e.client(ctx, conn)
+	if err != nil {
+		return nil, err
+	}
+	device, ok := provider.(DeviceAuthorizer)
+	if !ok {
+		return nil, fmt.Errorf("%w: device code for provider %q", ErrUnsupported, conn.Provider)
+	}
+	redirect, err := ChooseRedirect(app, opts.Redirect)
+	if err != nil {
+		return nil, err
+	}
+	cfg, err := oauthConfig(provider, app, conn, "")
+	if err != nil {
+		return nil, err
+	}
+	select {
+	case e.devicePolls <- struct{}{}:
+	default:
+		return nil, fmt.Errorf("%w: at most %d wait at once on this server", ErrTooManySessions, maxDeviceSessions)
+	}
+	polling := false
+	defer func() {
+		if !polling {
+			<-e.devicePolls
+		}
+	}()
+	sessionID, err := newSessionID()
+	if err != nil {
+		return nil, err
+	}
+	callCtx, cancel := e.callContext(ctx)
+	auth, err := device.DeviceAuth(callCtx, cfg)
+	cancel()
+	if err != nil {
+		return nil, fmt.Errorf("%w: ask for a device code: %s", ErrConsentFailed, deviceError(provider, app, err))
+	}
+	if auth.DeviceCode == "" || auth.UserCode == "" || auth.VerificationURI == "" {
+		return nil, fmt.Errorf("%w: the device authorization response lacks a device code, user code, or verification URI", ErrConsentFailed)
+	}
+	lifetime := sessionTTL
+	if !auth.Expiry.IsZero() {
+		lifetime = min(lifetime, time.Until(auth.Expiry))
+	}
+	expiresAt := e.now().Add(lifetime)
+	if err := e.replaceSession(ctx, conn, sessionID, opts.User, expiresAt); err != nil {
+		return nil, err
+	}
+	session := deviceSession{id: sessionID, expected: opts.ExpectedAccount, deviceCode: auth.DeviceCode, interval: defaultDeviceInterval}
+	if auth.Interval > 0 {
+		session.interval = time.Duration(auth.Interval) * time.Second
+	}
+	// The poll outlives the request that started it, and ends with the
+	// session at the latest.
+	pollCtx, cancelPoll := context.WithTimeout(context.WithoutCancel(ctx), lifetime)
+	polling = true
+	go func() {
+		defer func() { <-e.devicePolls }()
+		defer cancelPoll()
+		e.pollDevice(pollCtx, conn, provider, device, app, cfg, session)
+	}()
+	uri := auth.VerificationURIComplete
+	if uri == "" {
+		uri = auth.VerificationURI
+	}
+	return &Authorization{
+		SessionID:       sessionID,
+		URL:             uri,
+		Redirect:        redirect,
+		ClientID:        app.ClientID,
+		ExpiresAt:       expiresAt,
+		UserCode:        auth.UserCode,
+		VerificationURI: auth.VerificationURI,
+	}, nil
+}
+
+// pollDevice asks the token endpoint for the tokens of session s of conn
+// once per interval, which each slow_down lengthens. Before each poll it
+// reads the token state, and stops once the session no longer waits, as
+// after a cancel or a new start on any replica. It also stops when ctx
+// ends with the session's lifetime, and on the endpoint's answer: tokens,
+// which go to confirm as a callback's do, or an error other than
+// authorization_pending and slow_down, such as access_denied or
+// expired_token, which fails the session. Only those two answers write the
+// token state.
+func (e *Engine) pollDevice(ctx context.Context, conn *connection.Connection, provider Provider, device DeviceAuthorizer, app *connection.App, cfg *oauth2.Config, s deviceSession) {
+	interval := s.interval
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-e.after(interval):
+		}
+		// A failed read skips only the check: the write after the tokens
+		// checks the session again.
+		if state, err := e.store.TokenState(ctx, conn); err == nil && e.waiting(state.Session, s.id) != nil {
+			return
+		}
+		token, err := device.DeviceToken(ctx, cfg, s.deviceCode)
+		var re *oauth2.RetrieveError
+		switch {
+		case err == nil:
+			e.finishDevice(ctx, conn, provider, app, cfg, s, token)
+			return
+		case errors.As(err, &re) && re.ErrorCode == errAuthorizationPending:
+		case errors.As(err, &re) && re.ErrorCode == errSlowDown:
+			interval += slowDownStep
+		case ctx.Err() != nil:
+			return
+		default:
+			e.failDevice(ctx, conn, s.id, deviceError(provider, app, err, s.deviceCode))
+			return
+		}
+	}
+}
+
+// finishDevice checks the tokens that the poll of session s received, and
+// moves the session to confirm, or makes them live at once for the
+// expected account, as a callback does.
+func (e *Engine) finishDevice(ctx context.Context, conn *connection.Connection, provider Provider, app *connection.App, cfg *oauth2.Config, s deviceSession, token *oauth2.Token) {
+	receivedAt := e.now()
+	callCtx, cancel := e.callContext(context.WithoutCancel(ctx))
+	defer cancel()
+	tokens, checks, err := e.check(callCtx, provider, app, conn, token, cfg.Scopes, receivedAt, []string{s.deviceCode, app.ClientSecret})
+	if err != nil {
+		e.failDevice(ctx, conn, s.id, err.Error())
+		return
+	}
+	_, err = e.stage(ctx, conn, s.expected, tokens, checks, func(st *connection.Session) error {
+		return e.waiting(st, s.id)
+	})
+	if err != nil && !errors.Is(err, ErrCallbackRefused) && !errors.Is(err, connection.ErrNotFound) {
+		logger.Warn(ctx, "Failed to store the tokens of a device code sign-in", tag.Name(conn.Name), tag.Error(err))
+	}
+}
+
+// failDevice fails the session sessionID of conn with reason while it
+// still waits.
+func (e *Engine) failDevice(ctx context.Context, conn *connection.Connection, sessionID, reason string) {
+	reason = truncate(reason, maxReasonBytes)
+	writeCtx, cancel := writeContext(ctx)
+	defer cancel()
+	_, err := e.store.UpdateTokenState(writeCtx, conn, func(st *connection.TokenState) error {
+		if err := e.waiting(st.Session, sessionID); err != nil {
+			return err
+		}
+		failSession(st.Session, reason)
+		return nil
+	})
+	if err != nil && !errors.Is(err, ErrCallbackRefused) && !errors.Is(err, connection.ErrNotFound) {
+		logger.Warn(ctx, "Failed to record a failed device code sign-in", tag.Name(conn.Name), tag.Error(err))
+	}
+}
+
+// deviceError is the reason of a device code request that failed with
+// err, without secrets: the provider's error code, with its fix and
+// description, or the error's text.
+func deviceError(provider Provider, app *connection.App, err error, secrets ...string) string {
+	secrets = append(secrets, app.ClientSecret)
+	var re *oauth2.RetrieveError
+	if errors.As(err, &re) && re.ErrorCode != "" {
+		return redact(fixedConsentError(provider, app, "", re.ErrorCode, re.ErrorDescription), secrets...)
+	}
+	return redact(err.Error(), secrets...)
+}

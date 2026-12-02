@@ -22,6 +22,7 @@ import (
 const (
 	tokenRequestTimeout = 15 * time.Second
 	maxTokenResponse    = 1 << 20
+	deviceCodeGrantType = "urn:ietf:params:oauth:grant-type:device_code"
 )
 
 // tokenHTTPClient follows no redirect, so a client secret or refresh token
@@ -120,6 +121,17 @@ func (g Grant) ClientCredentials(ctx context.Context) (*oauth2.Token, error) {
 	return token, nil
 }
 
+// DeviceCode asks once for the tokens of deviceCode, with the device
+// authorization grant (RFC 8628, section 3.4). An authorization that the
+// user has not finished fails with a *TokenError whose code is
+// authorization_pending or slow_down. Errors are as for Refresh.
+func (g Grant) DeviceCode(ctx context.Context, deviceCode string) (*oauth2.Token, error) {
+	return g.request(ctx, url.Values{
+		"grant_type":  {deviceCodeGrantType},
+		"device_code": {deviceCode},
+	})
+}
+
 // Revoke revokes token at revokeURL (RFC 7009), naming its kind with hint,
 // such as refresh_token. An endpoint's OAuth error is a *TokenError; any
 // other answer but HTTP 200 is a plain error.
@@ -160,6 +172,7 @@ func (g Grant) request(ctx context.Context, form url.Values) (*oauth2.Token, err
 		TokenType    string `json:"token_type"`
 		ExpiresIn    int64  `json:"expires_in"`
 		Scope        string `json:"scope"`
+		IDToken      string `json:"id_token"`
 	}
 	if err := json.Unmarshal(data, &body); err != nil {
 		return nil, fmt.Errorf("token endpoint returned status %d", status)
@@ -179,8 +192,16 @@ func (g Grant) request(ctx context.Context, form url.Values) (*oauth2.Token, err
 	if body.ExpiresIn > 0 {
 		token.Expiry = time.Now().Add(time.Duration(body.ExpiresIn) * time.Second)
 	}
+	extra := map[string]any{}
 	if body.Scope != "" {
-		token = token.WithExtra(map[string]any{"scope": body.Scope})
+		extra["scope"] = body.Scope
+	}
+	// An OpenID Connect server's ID token names the account that signed in.
+	if body.IDToken != "" {
+		extra["id_token"] = body.IDToken
+	}
+	if len(extra) > 0 {
+		token = token.WithExtra(extra)
 	}
 	return token, nil
 }

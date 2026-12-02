@@ -2,9 +2,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 // Package generic connects any OAuth 2.0 server that an admin registers as
-// an oauth2 app, with the authorization code grant. The app names the
-// server's endpoints, and the connection its scopes and bound hosts, so no
-// preset is involved and no service is probed after consent.
+// an oauth2 app, with the authorization code or device code grant. The
+// app names the server's endpoints, and the connection its scopes and
+// bound hosts, so no preset is involved and no service is probed after
+// consent.
 package generic
 
 import (
@@ -41,6 +42,8 @@ var (
 	_ connect.Provider = (*Provider)(nil)
 	_ connect.Revoker  = (*Provider)(nil)
 	_ connect.Advisor  = (*Provider)(nil)
+
+	_ connect.DeviceAuthorizer = (*Provider)(nil)
 )
 
 // Provider connects the servers of oauth2 apps.
@@ -67,19 +70,50 @@ func (p *Provider) ParseClientFile([]byte, connect.RedirectOptions) (*connection
 	return nil, fmt.Errorf("%w: an %s app is registered from its endpoints, client ID, and secret, not a client file", connection.ErrInvalid, connection.ProviderOAuth2)
 }
 
-// Endpoint returns the authorization and token URLs that app names. The
-// client sends its secret as the app's TokenAuth says, the same way as the
+// Endpoint returns the authorization, token, and device authorization URLs
+// that app names, of which only the token URL is required. The client
+// sends its secret as the app's TokenAuth says, the same way as the
 // broker's refreshes do, so a server that takes the exchange takes them
 // too. A public client sends only its client ID.
 func (p *Provider) Endpoint(app *connection.App) (oauth2.Endpoint, error) {
-	if app.Endpoints == nil || app.Endpoints.Authorize == "" || app.Endpoints.Token == "" {
-		return oauth2.Endpoint{}, errors.New("the app names no authorize and token URLs")
+	if app.Endpoints == nil || app.Endpoints.Token == "" {
+		return oauth2.Endpoint{}, errors.New("the app names no token URL")
 	}
 	style := oauth2.AuthStyleInParams
 	if app.UsesBasicAuth() {
 		style = oauth2.AuthStyleInHeader
 	}
-	return oauth2.Endpoint{AuthURL: app.Endpoints.Authorize, TokenURL: app.Endpoints.Token, AuthStyle: style}, nil
+	return oauth2.Endpoint{
+		AuthURL:       app.Endpoints.Authorize,
+		TokenURL:      app.Endpoints.Token,
+		DeviceAuthURL: app.Endpoints.Device,
+		AuthStyle:     style,
+	}, nil
+}
+
+// DeviceAuth asks the app's device authorization URL for a device code
+// (RFC 8628, section 3.1). An app without one fails.
+func (p *Provider) DeviceAuth(ctx context.Context, cfg *oauth2.Config) (*oauth2.DeviceAuthResponse, error) {
+	if cfg.Endpoint.DeviceAuthURL == "" {
+		return nil, errors.New("the app names no device authorization URL")
+	}
+	return cfg.DeviceAuth(context.WithValue(ctx, oauth2.HTTPClient, p.client))
+}
+
+// DeviceToken asks the token URL once for the tokens of deviceCode, sending
+// the client's credentials as the code exchange does.
+func (p *Provider) DeviceToken(ctx context.Context, cfg *oauth2.Config, deviceCode string) (*oauth2.Token, error) {
+	grant := oauthrefresh.Grant{
+		TokenURL:     cfg.Endpoint.TokenURL,
+		ClientID:     cfg.ClientID,
+		ClientSecret: cfg.ClientSecret,
+		BasicAuth:    cfg.Endpoint.AuthStyle == oauth2.AuthStyleInHeader,
+	}
+	token, err := grant.DeviceCode(ctx, deviceCode)
+	if te, ok := errors.AsType[*oauthrefresh.TokenError](err); ok {
+		return nil, &oauth2.RetrieveError{ErrorCode: te.Code, ErrorDescription: te.Description}
+	}
+	return token, err
 }
 
 // AuthorizationParams adds nothing: what a server needs beyond RFC 6749,

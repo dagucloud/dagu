@@ -7,6 +7,7 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -100,6 +101,66 @@ func TestConnect(t *testing.T) {
 			exchange := f.server.Requests()[0]
 			assert.Equal(t, "authorization_code", exchange.GrantType)
 			assert.Equal(t, !tt.disablePKCE, exchange.Verifier != "")
+		})
+	}
+}
+
+// A device code connection of a public client gets its user code at the
+// start, and the server's poll receives the tokens once the user approves
+// on another device. The account comes from the ID token, and the tokens
+// go live on the starter's confirm. A user who denies fails the session
+// with access_denied. Neither the start nor the session shows the device
+// code.
+func TestDeviceCode(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name    string
+		approve bool
+	}{
+		{name: "Approved", approve: true},
+		{name: "Denied"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			f := newFixture(t, oauth2test.Options{})
+			server := oauth2test.New(t, oauth2test.Options{
+				ClientID: clientID, ExpiresIn: 3600,
+				IDClaims: map[string]any{"sub": "sub-1", "email": "user@example.com", "email_verified": true},
+			})
+			conn := f.connection(t, connection.GrantDeviceCode, func(app *connection.App) {
+				app.ClientSecret, app.ClientType = "", connection.ClientTypePublic
+				app.Endpoints = &connection.Endpoints{Token: server.TokenURL(), Device: server.DeviceURL()}
+			})
+
+			auth, err := f.engine.Start(t.Context(), conn, connect.StartOptions{
+				User: starter, Redirect: connect.RedirectOptions{Mode: connect.RedirectDeviceCode},
+			})
+			require.NoError(t, err)
+			assert.Equal(t, server.URL+"/activate", auth.VerificationURI)
+			assert.Equal(t, server.URL+"/activate?user_code="+auth.UserCode, auth.URL)
+			assert.NotContains(t, fmt.Sprintf("%+v", *auth), "dc-")
+			server.AnswerDevice(t, auth.UserCode, tt.approve)
+
+			var status connect.SessionStatus
+			require.Eventually(t, func() bool {
+				status, err = f.engine.Session(t.Context(), conn, auth.SessionID)
+				return err == nil && status.Phase != connect.PhaseWaiting
+			}, 10*time.Second, 20*time.Millisecond)
+			if !tt.approve {
+				assert.Equal(t, connect.PhaseFailed, status.Phase)
+				assert.Contains(t, status.Reason, "access_denied")
+				return
+			}
+			require.Equal(t, connect.PhaseConfirm, status.Phase, status.Reason)
+			assert.Equal(t, "user@example.com", status.Account)
+			require.NoError(t, f.engine.Confirm(t.Context(), conn, auth.SessionID, starter))
+			st := f.state(t, conn)
+			assert.Equal(t, connection.TokenStatusConnected, st.Status)
+			assert.Equal(t, "sub-1", st.AccountID)
+			assert.NotEmpty(t, st.RefreshToken)
+			requests := server.Requests()
+			assert.Equal(t, "urn:ietf:params:oauth:grant-type:device_code", requests[len(requests)-1].GrantType)
 		})
 	}
 }
