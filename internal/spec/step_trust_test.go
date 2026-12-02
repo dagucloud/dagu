@@ -76,6 +76,23 @@ steps:
 			wants: []string{`step "other"`, `"GIT_TOKEN"`},
 		},
 		{
+			// Dagu expands the source variable of an env secret from its own
+			// process environment, so the step would get the secret.
+			name: "source variable of a secret in a step that does not list it",
+			yaml: trustSecrets + `
+steps:
+  - id: deploy
+    secrets: [API_KEY]
+    run: ./deploy.sh
+  - id: test
+    action: exec
+    with:
+      command: ./run-tests
+      args: ["--token", "${SRC_API_KEY}"]
+`,
+			wants: []string{`step "test" refers to the variable "SRC_API_KEY", the source of the secret "API_KEY", which it does not get; add API_KEY to the secrets of the step`},
+		},
+		{
 			name: "secret name with spaces",
 			yaml: trustSecrets + `
 steps:

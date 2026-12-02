@@ -150,7 +150,7 @@ func validateStepTrust(dag *ir.DAG, writtenEnv types.EnvValue) ir.ErrorList {
 	}
 	fields := withWrittenEnv(ReferenceFields(dag), dag, writtenEnv)
 	fields = append(fields, paramFields(dag)...)
-	errs = append(errs, validateSecretReferences(dag, fields, steps, declared)...)
+	errs = append(errs, validateSecretReferences(dag, fields, steps)...)
 	return errs
 }
 
@@ -189,9 +189,8 @@ func paramFields(dag *ir.DAG) []ReferenceField {
 	return fields
 }
 
-// sharedSecretNames maps each name that a DAG-level field must not refer to
-// in a DAG with step scope to its secret: the name of each secret, and the
-// process variable that an env secret reads.
+// sharedSecretNames maps each name that refers to a secret to the secret: the
+// name of each secret, and the process variable that an env secret reads.
 func sharedSecretNames(dag *ir.DAG) map[string]string {
 	names := make(map[string]string)
 	for _, secret := range dag.Secrets {
@@ -201,6 +200,15 @@ func sharedSecretNames(dag *ir.DAG) map[string]string {
 		}
 	}
 	return names
+}
+
+// secretReference names what the reference name reaches: the secret itself,
+// or the process variable that the env secret reads.
+func secretReference(name, secret string) string {
+	if name == secret {
+		return fmt.Sprintf("the secret %q", secret)
+	}
+	return fmt.Sprintf("the variable %q, the source of the secret %q", name, secret)
 }
 
 // dagOnlyField reports whether path, a DAG-level field, is one that only Dagu
@@ -231,12 +239,12 @@ func handedToBody(path, ownerPath string) bool {
 	return false
 }
 
-// validateSecretReferences rejects a reference ${NAME} to a secret in a field of
-// a step that does not get the secret. A foreach step and a step in its body
-// get no secret. A DAG-level field that reaches every step or a DAG
-// precondition gets no secret either, nor the process variable that an env
-// secret reads.
-func validateSecretReferences(dag *ir.DAG, fields []ReferenceField, steps []trustStep, declared map[string]struct{}) ir.ErrorList {
+// validateSecretReferences rejects a reference ${NAME} to a secret, by its name
+// or by the process variable that an env secret reads, in a field of a step
+// that does not get the secret. A foreach step and a step in its body get no
+// secret. A DAG-level field that reaches every step or a DAG precondition gets
+// no secret either.
+func validateSecretReferences(dag *ir.DAG, fields []ReferenceField, steps []trustStep) ir.ErrorList {
 	var errs ir.ErrorList
 	byPath := stepsByPath(steps)
 	shared := sharedSecretNames(dag)
@@ -252,12 +260,9 @@ func validateSecretReferences(dag *ir.DAG, fields []ReferenceField, steps []trus
 				if !ok {
 					continue
 				}
-				what := fmt.Sprintf("the secret %q", secret)
-				if name != secret {
-					what = fmt.Sprintf("the variable %q, the source of the secret %q", name, secret)
-				}
 				errs = append(errs, ir.NewValidationError(field.noticeFieldPath(), nil,
-					fmt.Errorf("%s, so in a DAG with step scope it cannot refer to %s; refer to the secret in a step that lists it", reason, what)))
+					fmt.Errorf("%s, so in a DAG with step scope it cannot refer to %s; refer to the secret in a step that lists it",
+						reason, secretReference(name, secret))))
 			}
 			continue
 		}
@@ -268,7 +273,8 @@ func validateSecretReferences(dag *ir.DAG, fields []ReferenceField, steps []trus
 		}
 		isForeach := ok && owner.Foreach != nil
 		for _, name := range cmnvalue.EnvReferenceNames(field.Value) {
-			if _, isSecret := declared[name]; !isSecret || scope.Allows(name) {
+			secret, isSecret := shared[name]
+			if !isSecret || scope.Allows(secret) {
 				continue
 			}
 			key := field.OwnerStepPath + "\x00" + name
@@ -276,19 +282,20 @@ func validateSecretReferences(dag *ir.DAG, fields []ReferenceField, steps []trus
 				continue
 			}
 			reported[key] = struct{}{}
-			err := fmt.Errorf("step %q refers to the secret %q, which it does not get; add %s to the secrets of the step",
-				field.OwnerStepName, name, name)
+			what := secretReference(name, secret)
+			err := fmt.Errorf("step %q refers to %s, which it does not get; %s",
+				field.OwnerStepName, what, fmt.Sprintf("add %s to the secrets of the step", secret))
 			switch {
 			case isForeach && handedToBody(field.Path, field.OwnerStepPath):
-				err = fmt.Errorf("step %q passes the secret %q to the steps of foreach.steps, which get no secret",
-					field.OwnerStepName, name)
+				err = fmt.Errorf("step %q passes %s to the steps of foreach.steps, which get no secret",
+					field.OwnerStepName, what)
 			case isForeach:
-				err = fmt.Errorf("step %q refers to the secret %q, but a foreach step gets no secret", field.OwnerStepName, name)
+				err = fmt.Errorf("step %q refers to %s, but a foreach step gets no secret", field.OwnerStepName, what)
 			}
 			errs = append(errs, ir.NewValidationError(field.noticeFieldPath(), nil, err))
 		}
 	}
-	errs = append(errs, validateHarnessSecretReferences(dag, byPath, declared)...)
+	errs = append(errs, validateHarnessSecretReferences(dag, byPath, shared)...)
 	return errs
 }
 
@@ -296,7 +303,7 @@ func validateSecretReferences(dag *ir.DAG, fields []ReferenceField, steps []trus
 // connection settings of a remote harness definition, when a harness step that
 // uses the definition does not get the secret: the step resolves them with its
 // own secrets.
-func validateHarnessSecretReferences(dag *ir.DAG, byPath map[string]*ir.Step, declared map[string]struct{}) ir.ErrorList {
+func validateHarnessSecretReferences(dag *ir.DAG, byPath map[string]*ir.Step, shared map[string]string) ir.ErrorList {
 	var errs ir.ErrorList
 	for _, path := range slices.Sorted(maps.Keys(byPath)) {
 		step := byPath[path]
@@ -316,12 +323,13 @@ func validateHarnessSecretReferences(dag *ir.DAG, byPath map[string]*ir.Step, de
 			}
 			for _, key := range slices.Sorted(maps.Keys(fields)) {
 				for _, name := range cmnvalue.EnvReferenceNames(fields[key]) {
-					if _, isSecret := declared[name]; !isSecret || scope.Allows(name) {
+					secret, isSecret := shared[name]
+					if !isSecret || scope.Allows(secret) {
 						continue
 					}
 					errs = append(errs, ir.NewValidationError(fmt.Sprintf("harnesses.%s.%s", provider, key), nil,
-						fmt.Errorf("step %q uses the harness %q, which refers to the secret %q; add %s to the secrets of the step",
-							step.Name, provider, name, name)))
+						fmt.Errorf("step %q uses the harness %q, which refers to %s; %s",
+							step.Name, provider, secretReference(name, secret), fmt.Sprintf("add %s to the secrets of the step", secret))))
 				}
 			}
 		}
