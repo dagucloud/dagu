@@ -425,6 +425,8 @@ A failure of the kind `error` has a reason:
 | A reason of Spec 095 | A connection of `mcp_servers` failed at use, or its MCP gateway failed. See [Spec 095](095-mcp-servers.md#errors). |
 
 The reason of an attempt of the kind `auth_required` or `rate_limited` is the name of the kind.
+With a model connection, a 401 of the provider to the stored key is the kind `auth_required` with
+the reason `key_rejected` of [Spec 093](093-model-connections.md#errors).
 
 A text test is a fallback when the structured fields are absent.
 
