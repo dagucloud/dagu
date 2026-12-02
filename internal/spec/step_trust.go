@@ -145,6 +145,7 @@ func validateStepTrust(dag *ir.DAG, writtenEnv types.EnvValue) ir.ErrorList {
 		return errs
 	}
 	fields := withWrittenEnv(ReferenceFields(dag), dag, writtenEnv)
+	fields = append(fields, paramFields(dag)...)
 	errs = append(errs, validateSecretReferences(dag, fields, steps, declared)...)
 	return errs
 }
@@ -169,6 +170,33 @@ func withWrittenEnv(fields []ReferenceField, dag *ir.DAG, writtenEnv types.EnvVa
 		}
 	}
 	return fields
+}
+
+// paramFields returns the default and the eval of each DAG param as DAG-level
+// fields: a param joins the env of every step.
+func paramFields(dag *ir.DAG) []ReferenceField {
+	var fields []ReferenceField
+	for i, def := range dag.ParamDefs {
+		if value, ok := def.Default.(string); ok && value != "" {
+			fields = append(fields, ReferenceField{Path: fmt.Sprintf("params[%d]", i), Value: value, topLevelStepIndex: -1})
+		}
+		if def.Eval != "" {
+			fields = append(fields, ReferenceField{Path: fmt.Sprintf("params[%d].eval", i), Value: def.Eval, topLevelStepIndex: -1})
+		}
+	}
+	return fields
+}
+
+// secretSources maps the process variable that each env secret reads, when
+// its name differs from the secret's, to the name of the secret.
+func secretSources(dag *ir.DAG) map[string]string {
+	sources := make(map[string]string)
+	for _, secret := range dag.Secrets {
+		if secret.Provider == "env" && secret.Key != "" && secret.Key != secret.Name {
+			sources[secret.Key] = secret.Name
+		}
+	}
+	return sources
 }
 
 // dagOnlyField reports whether path, a DAG-level field, is one that only Dagu
@@ -202,23 +230,34 @@ func handedToBody(path, ownerPath string) bool {
 // validateSecretReferences rejects a reference ${NAME} to a secret in a field of
 // a step that does not get the secret. A step in the body of a foreach step has
 // no list, so it gets no secret. A DAG-level field that reaches every step or
-// a DAG precondition gets no secret either.
+// a DAG precondition gets no secret either, nor the process variable that an
+// env secret reads.
 func validateSecretReferences(dag *ir.DAG, fields []ReferenceField, steps []trustStep, declared map[string]struct{}) ir.ErrorList {
 	var errs ir.ErrorList
 	byPath := stepsByPath(steps)
+	sources := secretSources(dag)
 	reported := make(map[string]struct{})
 	for _, field := range fields {
 		if field.OwnerStepPath == "" {
 			if dagOnlyField(field.Path) {
 				continue
 			}
+			reason := sharedFieldReason(field.Path)
 			for _, name := range cmnvalue.EnvReferenceNames(field.Value) {
-				if _, isSecret := declared[name]; !isSecret {
+				_, isSecret := declared[name]
+				secret, isSource := sources[name]
+				var err error
+				switch {
+				case isSecret:
+					err = fmt.Errorf("%s, so in a DAG with step scope it cannot refer to the secret %q; refer to it in a step that lists it",
+						reason, name)
+				case isSource:
+					err = fmt.Errorf("%s, so in a DAG with step scope it cannot refer to the variable %q, the source of the secret %q; refer to the secret in a step that lists it",
+						reason, name, secret)
+				default:
 					continue
 				}
-				errs = append(errs, ir.NewValidationError(field.noticeFieldPath(), nil,
-					fmt.Errorf("%s, so in a DAG with step scope it cannot refer to the secret %q; refer to it in a step that lists it",
-						sharedFieldReason(field.Path), name)))
+				errs = append(errs, ir.NewValidationError(field.noticeFieldPath(), nil, err))
 			}
 			continue
 		}

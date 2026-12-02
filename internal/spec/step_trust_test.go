@@ -288,6 +288,44 @@ steps:
 			wants: []string{`field 'preconditions[0].condition'`, `cannot refer to the secret "API_KEY"`},
 		},
 		{
+			// Loading reads the source variable from the process environment.
+			name: "source variable of a secret in the DAG env",
+			yaml: trustSecrets + `
+env:
+  - TOKEN: ${SRC_API_KEY}
+steps:
+  - id: push
+    secrets: [API_KEY]
+    run: echo hi
+`,
+			wants: []string{`field 'env[0]': the field reaches every step, so in a DAG with step scope it cannot refer to the variable "SRC_API_KEY", the source of the secret "API_KEY"`},
+		},
+		{
+			name: "secret in a DAG param",
+			yaml: trustSecrets + `
+params:
+  - TOKEN: ${GIT_TOKEN}
+steps:
+  - id: push
+    secrets: [GIT_TOKEN]
+    run: echo hi
+`,
+			wants: []string{`field 'params[0]'`, `cannot refer to the secret "GIT_TOKEN"`},
+		},
+		{
+			name: "secret in the eval of a DAG param",
+			yaml: trustSecrets + `
+params:
+  - name: TOKEN
+    eval: "/tmp/${GIT_TOKEN}"
+steps:
+  - id: push
+    secrets: [GIT_TOKEN]
+    run: echo hi
+`,
+			wants: []string{`field 'params[0].eval'`, `cannot refer to the secret "GIT_TOKEN"`},
+		},
+		{
 			name: "secrets is a list",
 			yaml: trustSecrets + `
 steps:
