@@ -100,8 +100,9 @@ func (w *fsNotifyWatcher) pump(events <-chan fsnotify.Event, errs <-chan error) 
 		eventQueue []fsnotify.Event
 		errorQueue []error
 		closing    = w.closing
-		// overflowed reports that events were dropped since the event
-		// queue was last empty, so one overflow error covers them.
+		// overflowed reports events dropped since the consumer last
+		// received fsnotify.ErrEventOverflow. The overflow goes out ahead of
+		// queued errors and needs no room in the error queue.
 		overflowed bool
 	)
 	for events != nil || errs != nil {
@@ -114,8 +115,13 @@ func (w *fsNotifyWatcher) pump(events <-chan fsnotify.Event, errs <-chan error) 
 		if closing != nil && len(eventQueue) > 0 {
 			sendEvent, nextEvent = w.events, eventQueue[0]
 		}
-		if closing != nil && len(errorQueue) > 0 {
-			sendError, nextError = w.errors, errorQueue[0]
+		if closing != nil {
+			switch {
+			case overflowed:
+				sendError, nextError = w.errors, fsnotify.ErrEventOverflow
+			case len(errorQueue) > 0:
+				sendError, nextError = w.errors, errorQueue[0]
+			}
 		}
 		select {
 		case event, ok := <-events:
@@ -127,9 +133,8 @@ func (w *fsNotifyWatcher) pump(events <-chan fsnotify.Event, errs <-chan error) 
 			case closing == nil:
 			case len(eventQueue) < maxQueuedEvents:
 				eventQueue = append(eventQueue, event)
-			case !overflowed && len(errorQueue) < maxQueuedErrors:
+			default:
 				overflowed = true
-				errorQueue = append(errorQueue, fsnotify.ErrEventOverflow)
 			}
 		case err, ok := <-errs:
 			if !ok {
@@ -141,9 +146,12 @@ func (w *fsNotifyWatcher) pump(events <-chan fsnotify.Event, errs <-chan error) 
 			}
 		case sendEvent <- nextEvent:
 			eventQueue = dequeue(eventQueue)
-			overflowed = overflowed && len(eventQueue) > 0
 		case sendError <- nextError:
-			errorQueue = dequeue(errorQueue)
+			if overflowed {
+				overflowed = false
+			} else {
+				errorQueue = dequeue(errorQueue)
+			}
 		case <-closing:
 			closing, eventQueue, errorQueue = nil, nil, nil
 		}

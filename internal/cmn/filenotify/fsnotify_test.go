@@ -56,15 +56,21 @@ func TestEventWatcherServesWatchesWhileEventsBackUp(t *testing.T) {
 }
 
 // A consumer that falls behind loses the events beyond the queue's bound,
-// and gets one fsnotify.ErrEventOverflow for them, ahead of later errors.
+// and gets fsnotify.ErrEventOverflow for them, ahead of later errors.
 func TestEventWatcherReportsDroppedEvents(t *testing.T) {
 	t.Parallel()
 
 	backend := newBatchBackend(maxQueuedEvents + 100)
 	w := newFSNotifyWatcher(backend, backend.events, backend.errors)
-	assert.ErrorIs(t, <-w.Errors(), fsnotify.ErrEventOverflow)
-	// The backend sends its own error after its last event.
-	assert.ErrorIs(t, <-w.Errors(), errBackend)
+	require.ErrorIs(t, <-w.Errors(), fsnotify.ErrEventOverflow)
+	// Drops after the first overflow was read raise another, so how many
+	// arrive depends on timing. The backend sends its own error after its
+	// last event.
+	err := <-w.Errors()
+	for errors.Is(err, fsnotify.ErrEventOverflow) {
+		err = <-w.Errors()
+	}
+	assert.ErrorIs(t, err, errBackend)
 	for i := range maxQueuedEvents {
 		require.Equal(t, fmt.Sprintf("dir-%d", i), (<-w.Events()).Name, "the queue keeps the earliest events")
 	}
@@ -129,32 +135,46 @@ func (b *batchBackend) Add(string) error    { return b.call(false) }
 func (b *batchBackend) Remove(string) error { return b.call(false) }
 func (b *batchBackend) Close() error        { return b.call(true) }
 
-// Events dropped while the error queue is full are reported by the next
-// overflow once the error queue has room, so no loss goes unreported.
-func TestEventWatcherReportsOverflowAfterFullErrorQueue(t *testing.T) {
+// Events dropped while the error queue is full are still reported, ahead of
+// the queued errors.
+func TestEventWatcherReportsOverflowWithFullErrorQueue(t *testing.T) {
 	t.Parallel()
 
 	backend := &chanBackend{events: make(chan fsnotify.Event), errors: make(chan error)}
 	w := newFSNotifyWatcher(backend, backend.events, backend.errors)
 	t.Cleanup(func() { _ = w.Close() })
-	// Each send returns once the wrapper has taken the value, so the
-	// wrapper queues them in this order.
 	for range maxQueuedErrors {
 		backend.errors <- errBackend
 	}
-	for i := range maxQueuedEvents + 1 {
-		backend.events <- fsnotify.Event{Name: fmt.Sprintf("dir-%d", i)}
-	}
+	backend.overflow()
+
+	require.ErrorIs(t, <-w.Errors(), fsnotify.ErrEventOverflow)
 	for range maxQueuedErrors {
 		require.ErrorIs(t, <-w.Errors(), errBackend)
 	}
+}
 
-	backend.events <- fsnotify.Event{Name: "late"}
+// Events dropped after the consumer received an overflow raise another one,
+// even while events from before it are still queued: the consumer may have
+// refreshed before those drops.
+func TestEventWatcherReportsEachOverflow(t *testing.T) {
+	t.Parallel()
+
+	backend := &chanBackend{events: make(chan fsnotify.Event), errors: make(chan error)}
+	w := newFSNotifyWatcher(backend, backend.events, backend.errors)
+	t.Cleanup(func() { _ = w.Close() })
+	backend.overflow()
+	require.ErrorIs(t, <-w.Errors(), fsnotify.ErrEventOverflow)
+
+	// Reading one event frees one slot, so the second late event is dropped.
+	<-w.Events()
+	backend.events <- fsnotify.Event{Name: "late-1"}
+	backend.events <- fsnotify.Event{Name: "late-2"}
 	select {
 	case err := <-w.Errors():
 		assert.ErrorIs(t, err, fsnotify.ErrEventOverflow)
 	case <-time.After(5 * time.Second):
-		require.FailNow(t, "the dropped events were not reported")
+		require.FailNow(t, "the events dropped after the first overflow were not reported")
 	}
 }
 
@@ -162,6 +182,14 @@ func TestEventWatcherReportsOverflowAfterFullErrorQueue(t *testing.T) {
 type chanBackend struct {
 	events chan fsnotify.Event
 	errors chan error
+}
+
+// overflow sends one event more than the wrapper queues. Each send returns
+// once the wrapper has taken the event, so the wrapper sees them in order.
+func (b *chanBackend) overflow() {
+	for i := range maxQueuedEvents + 1 {
+		b.events <- fsnotify.Event{Name: fmt.Sprintf("dir-%d", i)}
+	}
 }
 
 func (*chanBackend) Add(string) error    { return nil }
