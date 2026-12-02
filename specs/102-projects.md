@@ -271,6 +271,7 @@ $DAGU_HOME/
       base.yaml          its base config
       *.yaml             its DAG files
       wiki/              its wiki
+      skills/            its skills
 ```
 
 #### DAG Directory
@@ -283,6 +284,9 @@ $DAGU_HOME/
   `base.yaml` there is not a DAG, and DAG discovery skips it. The default
   project's wiki and base config are described in
   [The Default Project](#the-default-project).
+- Every project, the default project included, keeps its skills in
+  `skills/` at the top of its DAG directory. DAG discovery skips it. See
+  [Spec 096](096-skills.md#terms).
 - `paths.projects_dir` defaults to `projects` in the Dagu home that holds
   the default `dags` directory: the directory given by `--dagu-home`, else
   `$DAGU_HOME`, else `~/.dagu` when it exists. Without a Dagu home, it
@@ -394,7 +398,7 @@ when it is recreated.
 | Scope | Contents |
 | --- | --- |
 | Server | `config.yaml`, library DAG files, business calendars, the registry, the v2 webhook URLs that migration kept, users and their grants, API keys, OIDC and proxy authentication, the encryption key, license, upgrade check, the Dagu Cloud connection with its report and remote access state, remote nodes, coordinator and worker state (dispatch tasks, leases, active distributed runs, worker heartbeats), service registry, the scheduler lock, pause flag, and restart backoff, audit log, admin logs, notification channels and notification settings, incident providers, queues defined in `config.yaml` and the runs admitted to them |
-| Project | DAG files, base config, runs, logs, artifacts, run work directories, git sync settings and clone, process heartbeats, run events, DAG state, suspend flags, DAG settings, pins, views, scheduler state and checkpoints, watch state, slot index, backfills, materializations, agent session cleanups, secrets, profiles, notification routes, incident policies and incidents, wiki, per-DAG webhooks and their public URLs, node inventories, other queues |
+| Project | DAG files, base config, runs, logs, artifacts, run work directories, git sync settings and clone, process heartbeats, run events, DAG state, suspend flags, DAG settings, pins, views, scheduler state and checkpoints, watch state, slot index, backfills, materializations, agent session cleanups, secrets, profiles, notification routes, incident policies and incidents, wiki, skills, per-DAG webhooks and their public URLs, node inventories, other queues |
 
 Rules:
 
@@ -530,8 +534,8 @@ Rules:
 #### API
 
 - API paths that address DAGs, runs, secrets, profiles, notification routes,
-  incident policies, base config, wiki pages, or git sync take a `project`
-  parameter. It takes a name and resolves it without regard to case.
+  incident policies, base config, wiki pages, skills, or git sync take a
+  `project` parameter. It takes a name and resolves it without regard to case.
 - Without `project`, a request addresses the default project.
 - A request that names a project the caller cannot see gets `404`, as for a
   project that does not exist.
@@ -663,7 +667,8 @@ projects/day-ahead   day-ahead DAG ──dag.run──┘
 
 - A library DAG runs in the project that starts it: the caller's project for
   `dag.run`, or the project given to an explicit start. Its run is recorded
-  there, and it uses that project's base config, secrets, and profiles.
+  there, and it uses that project's base config, secrets, profiles, and
+  skills.
 - A project keeps a library DAG's runs and DAG state apart from its own
   DAGs', in its [library directories](#terms). A project DAG added later
   under the same name starts with no runs and no DAG state, and the library
@@ -991,6 +996,7 @@ the default project's state moves too.
 | DAG under `paths.alt_dags_dir` | A library DAG, in place |
 | Global base config (`paths.base_config`) | The default project's base config, at the same path |
 | `<dags_dir>/workspaces/X/base.yaml` | Stays where it is. See [Base Config of Migrated Projects](#base-config-of-migrated-projects) |
+| `<dags_dir>/skills/` | The default project's skills, in place |
 | Secrets and profile entries of `X` | Project `X`'s secrets and profiles, still encrypted with the server's key |
 | Notification routes and incident policies of `X` | Project `X`'s routes and policies |
 | Global secrets, profiles, profile defaults, notification routes, and incident policies | The default project's. See [Settings of Migrated Projects](#settings-of-migrated-projects) |
@@ -1005,8 +1011,8 @@ the default project's state moves too.
 
 Rules:
 
-- Migration moves no DAG file, base config file, or wiki page, and edits
-  none. It writes the registry and moves state.
+- Migration moves no DAG file, base config file, wiki page, or skill, and
+  edits none. It writes the registry and moves state.
 - A DAG outside the library that ran on v2 runs on v3.0 from the same file,
   in the same working directory, under the same name, with the same base
   config, secrets, profile, notification routes, and incident policies.
@@ -1025,6 +1031,10 @@ Rules:
   `alt_dags_dir` lay inside `dags_dir` is a library DAG and is not
   scheduled. Moving its file into a project schedules it again. The preview
   and the report list it.
+- A DAG of a project other than the default project that names a skill
+  fails validation until its project has that skill, since the skills of
+  `<dags_dir>/skills/` stay the default project's. The preview and the
+  report list such a DAG.
 - The default project's runs, DAG state, queues, suspend flags, DAG
   settings, and the rest of its state move from v2's directories in
   `<data_dir>`, and its logs from the default log directory, into its state
