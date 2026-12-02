@@ -67,13 +67,17 @@ func hideConnectionRoutes(mountedAPIPath string) func(http.Handler) http.Handler
 
 // isConnectionPath reports whether path, under mountedAPIPath, is that of
 // a connection endpoint: its first segment is oauth-apps or connections,
-// or starts with connection-.
+// or starts with connection-, or it is the notification connection's.
 func isConnectionPath(path, mountedAPIPath string) bool {
 	relative, ok := strings.CutPrefix(path, strings.TrimSuffix(mountedAPIPath, "/"))
 	if !ok {
 		return false
 	}
-	root, _, _ := strings.Cut(strings.TrimPrefix(relative, "/"), "/")
+	relative = strings.TrimPrefix(relative, "/")
+	if relative == notificationConnectionPath || strings.HasPrefix(relative, notificationConnectionPath+"/") {
+		return true
+	}
+	root, _, _ := strings.Cut(relative, "/")
 	return root == "oauth-apps" || root == "connections" || strings.HasPrefix(root, "connection-")
 }
 
@@ -430,20 +434,27 @@ func (a *API) DeleteConnection(ctx context.Context, request api.DeleteConnection
 	if err != nil {
 		return nil, err
 	}
-	err = a.connectEngine.Remove(ctx, conn)
+	if err := a.removeConnection(ctx, conn); err != nil {
+		return nil, err
+	}
+	return api.DeleteConnection204Response{}, nil
+}
+
+// removeConnection removes conn, with a dcr app that belongs to it alone.
+func (a *API) removeConnection(ctx context.Context, conn *connection.Connection) error {
+	err := a.connectEngine.Remove(ctx, conn)
 	if errors.Is(err, connection.ErrNotFound) {
-		return nil, errConnectionNotFound
+		return errConnectionNotFound
 	}
 	if err != nil {
-		return nil, fmt.Errorf("failed to remove connection: %w", err)
+		return fmt.Errorf("failed to remove connection: %w", err)
 	}
 	a.logAudit(ctx, audit.CategoryConnection, "connection_delete", connectionAuditDetails(conn))
-	// A dcr app belongs to its connection alone, and goes with it.
 	if app, err := a.connectionStore.GetApp(ctx, conn.App); err == nil && app.Kind == connection.AppKindDCR {
 		a.deleteDCRApp(ctx, app)
 	}
 	a.attentionChanged()
-	return api.DeleteConnection204Response{}, nil
+	return nil
 }
 
 // attentionChanged reads the connections again at the next count, and

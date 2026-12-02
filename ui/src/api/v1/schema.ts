@@ -5307,6 +5307,114 @@ export interface paths {
         patch: operations["updateOAuthApp"];
         trace?: never;
     };
+    "/notification-settings/connection": {
+        parameters: {
+            query?: {
+                /** @description name of the remote node */
+                remoteNode?: components["parameters"]["RemoteNode"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get the notification connection
+         * @description Experimental: needs experimental_connections. Returns the connection that the notification SMTP settings sign in with, which belongs to no workspace and that no DAG can name. Needs the role that changes the notification settings.
+         */
+        get: operations["getNotificationConnection"];
+        put?: never;
+        /**
+         * Create the notification connection
+         * @description Creates the notification connection in pending status on an oauth2 app, as POST /connections does. A client_credentials connection fetches its token at once and needs admin. Needs the role that changes the notification settings.
+         */
+        post: operations["createNotificationConnection"];
+        /**
+         * Remove the notification connection
+         * @description Removes the notification connection as DELETE /connections/{name} removes a connection. Email notifications that sign in through it then fail until it is created and connected again. Needs the role that changes the notification settings.
+         */
+        delete: operations["deleteNotificationConnection"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/notification-settings/connection/authorization": {
+        parameters: {
+            query?: {
+                /** @description name of the remote node */
+                remoteNode?: components["parameters"]["RemoteNode"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read a connect session of the notification connection
+         * @description As GET /connections/{name}/authorization. Needs the role that changes the notification settings.
+         */
+        get: operations["getNotificationConnectionAuthorization"];
+        put?: never;
+        /**
+         * Start a connect or reconnect of the notification connection
+         * @description As POST /connections/{name}/authorization. Needs the role that changes the notification settings.
+         */
+        post: operations["startNotificationConnectionAuthorization"];
+        /**
+         * Cancel a connect session of the notification connection
+         * @description As DELETE /connections/{name}/authorization. Needs the role that changes the notification settings.
+         */
+        delete: operations["cancelNotificationConnectionAuthorization"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/notification-settings/connection/authorization/complete": {
+        parameters: {
+            query?: {
+                /** @description name of the remote node */
+                remoteNode?: components["parameters"]["RemoteNode"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Complete a loopback or paste session of the notification connection
+         * @description As POST /connections/{name}/authorization/complete. Needs the role that changes the notification settings.
+         */
+        post: operations["completeNotificationConnectionAuthorization"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/notification-settings/connection/authorization/confirm": {
+        parameters: {
+            query?: {
+                /** @description name of the remote node */
+                remoteNode?: components["parameters"]["RemoteNode"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Confirm the account of a notification connection session
+         * @description As POST /connections/{name}/authorization/confirm. Needs the role that changes the notification settings.
+         */
+        post: operations["confirmNotificationConnectionAuthorization"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/connections": {
         parameters: {
             query?: never;
@@ -6854,6 +6962,8 @@ export interface components {
             /** @description Clear the stored SMTP password. */
             clearPassword?: boolean;
             oauth?: components["schemas"]["NotificationSMTPOAuthSettingsInput"] | null;
+            /** @description Experimental: needs experimental_connections. Sign in with XOAUTH2 through the notification connection, in place of password or oauth. Needs host, port, and username; the host must be one of the connection's bound hosts. */
+            connection?: boolean;
             /** @description Default sender address for notification email channels */
             from?: string;
         };
@@ -6866,6 +6976,8 @@ export interface components {
             /** @description SMTP username */
             username?: string;
             oauth?: components["schemas"]["NotificationSMTPOAuthSettings"];
+            /** @description Whether email signs in through the notification connection */
+            connection?: boolean;
             /** @description Default sender address for notification email channels */
             from?: string;
             /** @description Whether an SMTP password is configured */
@@ -10938,6 +11050,11 @@ export interface components {
             workspaces: string[];
             /** @description Each workspace the caller can see that has a connection whose account signed in, any status but pending, with how many it has, sorted by workspace. */
             signedIn?: components["schemas"]["ConnectionWorkspaceCount"][];
+            /**
+             * @description For a caller who may change the notification settings: needs_reconnect when the notification connection needs reconnecting, or refresh_token_expiring when its refresh token expires within two days. Omitted otherwise. Neither count includes it.
+             * @enum {string}
+             */
+            notificationConnection?: ConnectionAttentionNotificationConnection;
         };
         ConnectionWorkspaceCount: {
             /** @description The workspace, or global for the connections of DAGs without a workspace label. */
@@ -10947,6 +11064,18 @@ export interface components {
         ConnectionListResponse: {
             connections: components["schemas"]["Connection"][];
             pagination?: components["schemas"]["Pagination"];
+        };
+        CreateNotificationConnectionRequest: {
+            /** @description The ID of an oauth2 OAuth app. */
+            app: string;
+            /**
+             * @description Defaults to authorization_code. client_credentials, for an app with a client secret, fetches the client's own token at once and needs admin.
+             * @enum {string}
+             */
+            grant?: CreateNotificationConnectionRequestGrant;
+            scopes?: string[];
+            /** @description Hostnames or host:port entries, without a scheme, path, or wildcard. The SMTP host of the notification settings must be one of them. */
+            boundHosts: string[];
         };
         CreateConnectionRequest: {
             /** @description Up to 63 lowercase letters, digits, and hyphens, starting with a letter or digit. */
@@ -30204,6 +30333,212 @@ export interface operations {
             default: components["responses"]["ConnectionError"];
         };
     };
+    getNotificationConnection: {
+        parameters: {
+            query?: {
+                /** @description name of the remote node */
+                remoteNode?: components["parameters"]["RemoteNode"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Notification connection */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Connection"];
+                };
+            };
+            default: components["responses"]["ConnectionError"];
+        };
+    };
+    createNotificationConnection: {
+        parameters: {
+            query?: {
+                /** @description name of the remote node */
+                remoteNode?: components["parameters"]["RemoteNode"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateNotificationConnectionRequest"];
+            };
+        };
+        responses: {
+            /** @description Notification connection created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Connection"];
+                };
+            };
+            default: components["responses"]["ConnectionError"];
+        };
+    };
+    deleteNotificationConnection: {
+        parameters: {
+            query?: {
+                /** @description name of the remote node */
+                remoteNode?: components["parameters"]["RemoteNode"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Notification connection removed */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["ConnectionError"];
+        };
+    };
+    getNotificationConnectionAuthorization: {
+        parameters: {
+            query: {
+                /** @description name of the remote node */
+                remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description The session handle that starting the session returned. */
+                session: components["parameters"]["ConnectionSession"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Session status */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConnectionAuthorization"];
+                };
+            };
+            default: components["responses"]["ConnectionError"];
+        };
+    };
+    startNotificationConnectionAuthorization: {
+        parameters: {
+            query?: {
+                /** @description name of the remote node */
+                remoteNode?: components["parameters"]["RemoteNode"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["StartConnectionAuthorizationRequest"];
+            };
+        };
+        responses: {
+            /** @description Session started */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConnectionAuthorizationStart"];
+                };
+            };
+            default: components["responses"]["ConnectionError"];
+        };
+    };
+    cancelNotificationConnectionAuthorization: {
+        parameters: {
+            query: {
+                /** @description name of the remote node */
+                remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description The session handle that starting the session returned. */
+                session: components["parameters"]["ConnectionSession"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Session cancelled */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["ConnectionError"];
+        };
+    };
+    completeNotificationConnectionAuthorization: {
+        parameters: {
+            query?: {
+                /** @description name of the remote node */
+                remoteNode?: components["parameters"]["RemoteNode"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CompleteConnectionAuthorizationRequest"];
+            };
+        };
+        responses: {
+            /** @description Session completed */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["ConnectionError"];
+        };
+    };
+    confirmNotificationConnectionAuthorization: {
+        parameters: {
+            query?: {
+                /** @description name of the remote node */
+                remoteNode?: components["parameters"]["RemoteNode"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ConfirmConnectionAuthorizationRequest"];
+            };
+        };
+        responses: {
+            /** @description Connection connected */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Connection"];
+                };
+            };
+            default: components["responses"]["ConnectionError"];
+        };
+    };
     listConnections: {
         parameters: {
             query?: {
@@ -31774,6 +32109,14 @@ export enum ConnectionStatus {
     connected = "connected",
     needs_reconnect = "needs_reconnect",
     broken = "broken"
+}
+export enum ConnectionAttentionNotificationConnection {
+    needs_reconnect = "needs_reconnect",
+    refresh_token_expiring = "refresh_token_expiring"
+}
+export enum CreateNotificationConnectionRequestGrant {
+    authorization_code = "authorization_code",
+    client_credentials = "client_credentials"
 }
 export enum CreateConnectionRequestClient {
     cimd = "cimd",
