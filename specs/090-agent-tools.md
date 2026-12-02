@@ -12,8 +12,6 @@ implements a part of this spec updates this status.
 
 **Open items.** These points are not decided:
 
-- Whether the snapshot of the skills that a run saves has a size limit. A
-  step may name 20 skills, and each skill folder may hold 16 MiB.
 - Whether a step also reads a `skills` directory next to its DAG file or in a
   parent directory. [Spec 096](096-skills.md#open-items) leaves extra skill
   directories open.
@@ -127,8 +125,12 @@ estimate is at most 2000 tokens: the size in bytes divided by 3.7, as for the
 body in [Spec 096](096-skills.md#the-rules).
 
 Dagu reads the skill folders when it loads the DAG. The DAG that Dagu saves for
-the run holds a snapshot of each skill: the body, the hash and the files. A DAG
-with no `skills` key does not read the skills directory.
+the run names each skill by its name and its hash, the version of
+[Spec 096](096-skills.md#the-hash), and holds no file of a skill. Each attempt
+of the run, on any host, uses that version. Dagu stores the files of a version
+once, however many runs name it, and keeps them at least as long as a stored
+run names the version. A DAG with no `skills` key does not read the skills
+directory.
 
 ### Use at run time
 
@@ -144,8 +146,9 @@ an error result to the model.
 
 When a skill has a text file in `references/` or `scripts/`, Dagu adds the
 tool `read_skill_file` too. It has two inputs, `name` and `path`. It returns
-the text of one such file of the snapshot. Any other path, and a file that
-Spec 096 marks `file-too-large-to-read`, give an error result to the model.
+the text of one such file of the version that the run names. Any other path,
+and a file that Spec 096 marks `file-too-large-to-read`, give an error result
+to the model.
 
 Dagu adds the section `Skills` to the first system message of each request. It
 puts a system message first when the request has none. The section lists each
