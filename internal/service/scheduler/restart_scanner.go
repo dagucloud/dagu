@@ -262,6 +262,9 @@ func (s *RestartScanner) Start(ctx context.Context) {
 
 func (s *RestartScanner) scan(ctx context.Context) {
 	now := s.cfg.Clock()
+	// The events are read on every scan, with or without a DAG that has a
+	// restart policy: the backfill dispatcher follows run ends through
+	// onRunEnd.
 	s.readEvents(ctx, now)
 	services := make(map[string]struct{})
 	for _, entry := range s.cfg.Entries() {

@@ -362,6 +362,25 @@ func TestDispatchReportsDAGsWithOpenBackfill(t *testing.T) {
 	assert.False(t, f.dispatcher.HasOpen("etl"), "the backfill ended")
 }
 
+// TickDAGs advances the backfills of the DAGs it names, and a backfill no
+// tick has read yet, which was submitted since the last one.
+func TestDispatchTicksNamedDAGs(t *testing.T) {
+	t.Parallel()
+	f := newDispatchFixture(t)
+	f.submit(backfill.Options{})
+
+	require.NoError(t, f.dispatcher.TickDAGs(f.ctx, []string{"other"}))
+	require.Len(t, f.queued, 1, "a backfill submitted since the last tick starts at once")
+	assert.True(t, f.dispatcher.HasOpen("etl"))
+	f.finish(f.queued[0], ir.Succeeded)
+
+	require.NoError(t, f.dispatcher.TickDAGs(f.ctx, []string{"other"}))
+	assert.Len(t, f.queued, 1, "a backfill already read waits for its own DAG or the next tick")
+
+	require.NoError(t, f.dispatcher.TickDAGs(f.ctx, []string{"etl"}))
+	assert.Len(t, f.queued, 2)
+}
+
 func TestDispatchHonorsConcurrency(t *testing.T) {
 	t.Parallel()
 	f := newDispatchFixture(t)

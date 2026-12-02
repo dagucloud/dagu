@@ -7,8 +7,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
+	"sync"
 	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/backfill"
@@ -254,33 +257,91 @@ func (s *Scheduler) startBackfillDispatcher(ctx context.Context) {
 	}
 	ticker := time.NewTicker(backfillDispatchInterval)
 	defer ticker.Stop()
+	var ended time.Time
+	var took time.Duration
+	advance := func(dagNames []string) {
+		start := time.Now()
+		s.advanceBackfills(ctx, dagNames)
+		ended = time.Now()
+		took = ended.Sub(start)
+	}
+	advance(nil)
 	for {
-		s.advanceBackfills(ctx)
 		select {
 		case <-ctx.Done():
 			return
 		case <-s.quit:
 			return
 		case <-ticker.C:
-		case <-s.backfillWake:
+			// A full advance covers the DAGs a run end woke.
+			s.backfillWakes.take()
+			advance(nil)
+		case <-s.backfillWakes.ch:
+			// Run ends can keep coming, so an advance they wake waits at
+			// least as long as the last advance took, and a second at least.
+			// Wakes then hold the loop at most half of the time.
+			select {
+			case <-ctx.Done():
+				return
+			case <-s.quit:
+				return
+			case <-time.After(time.Until(ended.Add(max(took, backfillWakeGap)))):
+			}
+			if dagNames := s.backfillWakes.take(); len(dagNames) > 0 {
+				advance(dagNames)
+			}
 		}
 	}
 }
 
-// wakeBackfills advances the open backfills at once when a run of a DAG with
-// an open backfill ends, so the backfill's next slot does not wait for the
-// dispatch interval. A run of any other DAG wakes nothing.
-func (s *Scheduler) wakeBackfills(dagName string) {
-	if !s.backfills.HasOpen(dagName) {
-		return
-	}
+// backfillWakeGap is the least time between an advance and the next one that
+// a run end wakes.
+const backfillWakeGap = time.Second
+
+// backfillWakes collects the DAGs whose backfills a run end should advance
+// before the next dispatch interval.
+type backfillWakes struct {
+	ch   chan struct{}
+	mu   sync.Mutex
+	dags map[string]struct{}
+}
+
+func newBackfillWakes() *backfillWakes {
+	return &backfillWakes{ch: make(chan struct{}, 1), dags: make(map[string]struct{})}
+}
+
+// add notes a DAG to advance and wakes the dispatch loop without waiting.
+func (w *backfillWakes) add(dagName string) {
+	w.mu.Lock()
+	w.dags[dagName] = struct{}{}
+	w.mu.Unlock()
 	select {
-	case s.backfillWake <- struct{}{}:
+	case w.ch <- struct{}{}:
 	default:
 	}
 }
 
-func (s *Scheduler) advanceBackfills(ctx context.Context) {
+// take returns the DAGs noted since the last take and forgets them.
+func (w *backfillWakes) take() []string {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	dagNames := slices.Sorted(maps.Keys(w.dags))
+	clear(w.dags)
+	return dagNames
+}
+
+// wakeBackfills advances the open backfills of a DAG soon after one of its
+// runs ends, so the backfill's next slot does not wait for the dispatch
+// interval. A run of a DAG without an open backfill wakes nothing.
+func (s *Scheduler) wakeBackfills(dagName string) {
+	if s.backfills.HasOpen(dagName) {
+		s.backfillWakes.add(dagName)
+	}
+}
+
+// advanceBackfills advances the open backfills of dagNames, or of every DAG
+// when dagNames is nil.
+func (s *Scheduler) advanceBackfills(ctx context.Context, dagNames []string) {
 	if s.leaseExpired(ctx) {
 		return
 	}
@@ -292,7 +353,12 @@ func (s *Scheduler) advanceBackfills(ctx context.Context) {
 	if paused {
 		return
 	}
-	if err := s.backfills.Tick(ctx); err != nil {
+	if dagNames == nil {
+		err = s.backfills.Tick(ctx)
+	} else {
+		err = s.backfills.TickDAGs(ctx, dagNames)
+	}
+	if err != nil {
 		logger.Error(ctx, "Failed to advance backfills", tag.Error(err))
 	}
 }

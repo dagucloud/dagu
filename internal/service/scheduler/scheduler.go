@@ -108,8 +108,8 @@ type Scheduler struct {
 	restartScanner      *RestartScanner
 	pauseStore          schedulerstate.PauseStore
 	backfills           *backfill.Dispatcher
-	// backfillWake advances the backfills before the next dispatch interval.
-	backfillWake        chan struct{}
+	// backfillWakes advances backfills before the next dispatch interval.
+	backfillWakes       *backfillWakes
 	stopOnce            sync.Once
 	lock                sync.Mutex
 	lifecycleMu         sync.Mutex
@@ -532,7 +532,7 @@ func newScheduler(
 		queueProcessor:   processor,
 		retryScanner:     retryScanner,
 		restartScanner:   restartScanner,
-		backfillWake:     make(chan struct{}, 1),
+		backfillWakes:    newBackfillWakes(),
 		planner:          planner,
 		clock:            defaultClock,
 		wakeHold:         newWakeHold(cfg.Scheduler.WakeHold, pauseStore),

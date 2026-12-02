@@ -224,18 +224,46 @@ func TestBackfillDAGExists(t *testing.T) {
 	assert.False(t, exists, "the file is gone")
 }
 
-// The end of a run of a DAG with an open backfill advances the backfills at
-// once, not at the next dispatch interval. A run end of another DAG does not.
+// The end of a run of a DAG with an open backfill advances that DAG's
+// backfills at once, not at the next dispatch interval. A run end of another
+// DAG advances nothing, and the backfills of other DAGs wait for the interval.
 func TestBackfillAdvancesWhenItsRunEnds(t *testing.T) {
 	t.Parallel()
-	store := &tickCountingStore{
-		records: []*backfill.Record{{ID: "bf1", DAGName: "etl"}},
-		ticks:   make(chan struct{}, 8),
-	}
+	store := newCallRecordingStore("etl", "report")
+	s := startTestBackfillDispatcher(t, store)
+	store.expect(t, time.Second, "open", "lock etl", "lock report", "summaries")
+
+	time.Sleep(backfillWakeGap)
+	s.wakeBackfills("other")
+	store.expectNone(t, 200*time.Millisecond)
+
+	s.wakeBackfills("etl")
+	s.wakeBackfills("etl")
+	store.expect(t, time.Second, "open", "lock etl")
+	store.expectNone(t, 200*time.Millisecond)
+}
+
+// Run ends that keep coming do not keep the dispatcher busy: an advance they
+// wake waits at least backfillWakeGap after the one before.
+func TestBackfillWakesKeepAGap(t *testing.T) {
+	t.Parallel()
+	store := newCallRecordingStore("etl")
+	s := startTestBackfillDispatcher(t, store)
+	store.expect(t, time.Second, "open", "lock etl", "summaries")
+
+	s.wakeBackfills("etl")
+	store.expectNone(t, backfillWakeGap/2)
+	store.expect(t, 2*backfillWakeGap, "open", "lock etl")
+}
+
+// startTestBackfillDispatcher runs the backfill dispatch loop of a scheduler
+// whose backfills are kept in store, until the test ends.
+func startTestBackfillDispatcher(t *testing.T, store *callRecordingStore) *Scheduler {
+	t.Helper()
 	s := &Scheduler{
-		backfills:    &backfill.Dispatcher{Store: store},
-		backfillWake: make(chan struct{}, 1),
-		quit:         make(chan any),
+		backfills:     &backfill.Dispatcher{Store: store},
+		backfillWakes: newBackfillWakes(),
+		quit:          make(chan any),
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
@@ -247,41 +275,61 @@ func TestBackfillAdvancesWhenItsRunEnds(t *testing.T) {
 		cancel()
 		<-done
 	})
-	tickWithin := func(d time.Duration) bool {
-		select {
-		case <-store.ticks:
-			return true
-		case <-time.After(d):
-			return false
-		}
-	}
-	require.True(t, tickWithin(time.Second), "the dispatcher advances the backfills when it starts")
-
-	s.wakeBackfills("other")
-	assert.False(t, tickWithin(200*time.Millisecond), "a run of a DAG without a backfill wakes nothing")
-
-	s.wakeBackfills("etl")
-	s.wakeBackfills("etl")
-	assert.True(t, tickWithin(time.Second), "the backfill's run end advances it before the interval")
+	return s
 }
 
-// tickCountingStore reports each read of the open backfills, which starts a
-// tick, and fails the rest of the tick.
-type tickCountingStore struct {
+// callRecordingStore holds one open backfill for each of its DAGs and records
+// the calls a tick makes: the read of the open backfills, the lock of each
+// DAG it advances, and the read of the summaries that ends a full tick. Every
+// lock fails, so a tick advances nothing.
+type callRecordingStore struct {
 	backfill.Store
 	records []*backfill.Record
-	ticks   chan struct{}
+	calls   chan string
 }
 
-func (s *tickCountingStore) Open(context.Context) ([]*backfill.Record, error) {
-	s.ticks <- struct{}{}
+func newCallRecordingStore(dagNames ...string) *callRecordingStore {
+	store := &callRecordingStore{calls: make(chan string, 32)}
+	for _, name := range dagNames {
+		store.records = append(store.records, &backfill.Record{ID: "bf-" + name, DAGName: name})
+	}
+	return store
+}
+
+func (s *callRecordingStore) Open(context.Context) ([]*backfill.Record, error) {
+	s.calls <- "open"
 	return s.records, nil
 }
 
-func (s *tickCountingStore) LockDAG(context.Context, string) (func(), error) {
+func (s *callRecordingStore) LockDAG(_ context.Context, dagName string) (func(), error) {
+	s.calls <- "lock " + dagName
 	return nil, errors.New("locked")
 }
 
-func (s *tickCountingStore) Summaries(context.Context) ([]backfill.Summary, error) {
+func (s *callRecordingStore) Summaries(context.Context) ([]backfill.Summary, error) {
+	s.calls <- "summaries"
 	return nil, nil
+}
+
+// expect requires the next calls to be want, each within the given time.
+func (s *callRecordingStore) expect(t *testing.T, within time.Duration, want ...string) {
+	t.Helper()
+	for _, call := range want {
+		select {
+		case got := <-s.calls:
+			require.Equal(t, call, got)
+		case <-time.After(within):
+			require.Failf(t, "missing call", "no %q within %v", call, within)
+		}
+	}
+}
+
+// expectNone requires no call within the given time.
+func (s *callRecordingStore) expectNone(t *testing.T, within time.Duration) {
+	t.Helper()
+	select {
+	case got := <-s.calls:
+		require.Failf(t, "unexpected call", "%q", got)
+	case <-time.After(within):
+	}
 }
