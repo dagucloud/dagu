@@ -231,12 +231,14 @@ func runStartAll(ctx *Context, _ []string) error {
 	webStopped, onWebStopped := closedOnce()
 	serverOpts = append(serverOpts, frontend.WithOnStopped(onWebStopped))
 	serverOpts = append(serverOpts, serviceCtx.servedProjects(projects)...)
-	runProjectStores(serviceCtx, projects)
+	// The server is listed before its cache opens any store, so a delete
+	// never misses it.
 	unregister, err := serviceCtx.registerServer(serviceCtx, projects)
 	if err != nil {
 		return err
 	}
 	defer unregister()
+	runProjectStores(serviceCtx, projects)
 
 	// Use serviceCtx so auth initialization can respond to termination signals
 	server, err := newServer(serviceCtx, resourceService, stores, projects, serverOpts...)

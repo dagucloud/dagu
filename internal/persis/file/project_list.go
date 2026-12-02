@@ -51,14 +51,12 @@ func (s *ServerStores) ProjectState(ctx context.Context, p project.Project) (Pro
 	if fileutil.FileExists(paths.DAGsDir) {
 		return ProjectStateActive, nil
 	}
-	if s.inPlace != nil {
-		files, err := s.inPlace.InPlaceFiles(ctx, p.Name)
-		if err != nil {
-			return "", err
-		}
-		if slices.ContainsFunc(files, fileutil.FileExists) {
-			return ProjectStateActive, nil
-		}
+	files, err := s.inPlace.InPlaceFiles(ctx, p.Name)
+	if err != nil {
+		return "", err
+	}
+	if slices.ContainsFunc(files, fileutil.FileExists) {
+		return ProjectStateActive, nil
 	}
 	return ProjectStateMissing, nil
 }

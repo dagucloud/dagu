@@ -236,13 +236,16 @@ func runServer(ctx *Context, _ []string, serverOpts ...frontend.ServerOption) er
 	serverOpts = append(serverOpts, frontend.WithOnReady(printStartupBanner(serviceCtx, stores.AuthSetupRequired)))
 	webStopped, onWebStopped := closedOnce()
 	serverOpts = append(serverOpts, frontend.WithOnStopped(onWebStopped))
-	projects := serviceCtx.followProjects(serviceCtx)
+	// The server is listed before its cache opens any store, so a delete
+	// never misses it.
+	projects := serviceCtx.newProjectStoreCache()
 	serverOpts = append(serverOpts, serviceCtx.servedProjects(projects)...)
 	unregister, err := serviceCtx.registerServer(serviceCtx, projects)
 	if err != nil {
 		return err
 	}
 	defer unregister()
+	runProjectStores(serviceCtx, projects)
 
 	// Initialize server (includes auth setup). Use serviceCtx so auth providers can
 	// respond to termination signals during potentially slow network operations.

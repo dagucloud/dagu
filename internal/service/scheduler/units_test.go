@@ -308,7 +308,7 @@ func TestProjectUnitsSkipProjectDroppedMidPass(t *testing.T) {
 	var openedAfterRelease atomic.Bool
 	first := make(chan project.Project, 1)
 	f.onRelease = func(ids []string) {
-		if dropped.Load() != nil && slices.Contains(ids, deleteMark) {
+		if slices.Contains(ids, deleteMark) {
 			once.Do(func() { close(released) })
 		}
 	}

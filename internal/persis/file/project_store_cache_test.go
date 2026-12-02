@@ -226,15 +226,10 @@ func TestProjectStoreCacheRecordsReleaseInServiceRegistry(t *testing.T) {
 	}, 5*time.Second, 20*time.Millisecond)
 	registered, err := registry.Get(ctx, project.DefaultName)
 	require.NoError(t, err)
-	// The release is recorded before the default project's stores open.
-	var got *persisfile.ProjectStores
-	require.Eventually(t, func() bool {
-		var ok bool
-		got, ok = cache.Get(registered.ID)
-		return ok
-	}, 5*time.Second, 20*time.Millisecond)
+	got, ok := cache.Get(registered.ID)
+	require.True(t, ok)
 	assert.Same(t, defaults, got)
-	_, ok := cache.Get(weather.ID)
+	_, ok = cache.Get(weather.ID)
 	assert.False(t, ok)
 }
 

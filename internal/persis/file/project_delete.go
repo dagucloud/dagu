@@ -180,15 +180,15 @@ func checkDeletable(
 		return fmt.Errorf("%w: the git repository %s tracks files in its DAG directory; remove them there first",
 			project.ErrDeleteRefused, checkout)
 	}
-	if server.inPlace != nil {
-		files, err := server.inPlace.InPlaceFiles(ctx, p.Name)
-		if err != nil {
-			return err
-		}
-		if len(files) > 0 {
-			return fmt.Errorf("%w: %s runs in place as its file; move or remove it first",
-				project.ErrDeleteRefused, files[0])
-		}
+	files, err := server.inPlace.InPlaceFiles(ctx, p.Name)
+	if err != nil {
+		return err
+	}
+	if len(files) > 0 {
+		// The record ends only once the DAG directory has a DAG of the
+		// same name; removing the file leaves it.
+		return fmt.Errorf("%w: the registry records %s as a file that runs in place as its own; move it into %s first",
+			project.ErrDeleteRefused, files[0], paths.DAGsDir)
 	}
 	if p.MigratedFrom != "" && opts.Wiki != nil {
 		holds, err := opts.Wiki.InPlacePages(ctx, p)
