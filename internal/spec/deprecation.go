@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/goccy/go-yaml"
 )
 
@@ -163,10 +164,14 @@ func deprecatedSyntaxWarningsForStepMap(location string, step map[string]any) []
 	if _, ok := step["with"]; ok && !hasRun && !hasAction {
 		warnings = append(warnings, location+": with is deprecated in legacy execution syntax. Use action with with.")
 	}
-	if step["action"] != "agent.run" {
+	// Only a chat step reads tools as DAG tools: a custom action can have a
+	// key tools of its own.
+	switch {
+	case step["action"] == "chat.completion":
 		warnings = append(warnings, deprecatedToolsListWarning(location, step["with"])...)
+	case step["type"] == ir.ExecutorTypeChat:
+		warnings = append(warnings, deprecatedToolsListWarning(location, step["llm"])...)
 	}
-	warnings = append(warnings, deprecatedToolsListWarning(location, step["llm"])...)
 	return warnings
 }
 

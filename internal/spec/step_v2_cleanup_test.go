@@ -87,6 +87,36 @@ steps:
 	}, warnings)
 }
 
+// The warning is for the chat steps only: chat.completion and the legacy
+// type chat. A custom action or another step type can have its own key tools.
+func TestDeprecatedSyntaxWarningsToolsListFormOnChatStepsOnly(t *testing.T) {
+	t.Parallel()
+
+	warnings := DeprecatedSyntaxWarnings([]byte(`
+steps:
+  - id: custom
+    action: notify
+    with:
+      tools: [a]
+  - id: legacy
+    type: chat
+    llm:
+      provider: local
+      model: m
+      tools: [lookup]
+    messages:
+      - role: user
+        content: hi
+`))
+
+	require.Equal(t, []string{
+		"Step \"legacy\": llm is deprecated. Use action: chat.completion with with.",
+		"Step \"legacy\": messages is deprecated. Use action: chat.completion.",
+		"Step \"legacy\": type is deprecated. Use action.",
+		"Step \"legacy\": The list form of `tools` is deprecated. Use the key dags.",
+	}, warnings)
+}
+
 func TestBuiltinActionNamesMatchDAGSchema(t *testing.T) {
 	t.Parallel()
 
