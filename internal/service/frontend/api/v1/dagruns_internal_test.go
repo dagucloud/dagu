@@ -718,12 +718,18 @@ func TestManualResumeLaunchFailure(t *testing.T) {
 				cfg.Paths.Executable = goExecutable
 			}
 			a := &API{config: cfg, dagRunRepository: repository, subCmdBuilder: launcher.NewSubCmdBuilder(cfg)}
-			err = a.resumeWaitingDAGRun(t.Context(), status.DAGRun(), &status)
+			// The registry reports when the launched process exits. Process start
+			// and exit can take several seconds on Windows, so only the rollback
+			// that follows the exit is bounded below.
+			processes := launcher.NewProcessRegistry()
+			ctx := launcher.ContextWithProcessRegistry(t.Context(), processes)
+			err = a.resumeWaitingDAGRun(ctx, status.DAGRun(), &status)
 			if earlyExit {
 				require.NoError(t, err)
 			} else {
 				require.Error(t, err)
 			}
+			<-processes.Idle()
 			require.Eventually(t, func() bool {
 				latest, readErr := attempt.ReadStatusUncached(t.Context())
 				return readErr == nil && latest.Status == ir.Waiting && approvalResumePending(latest)
