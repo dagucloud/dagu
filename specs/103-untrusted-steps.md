@@ -122,8 +122,9 @@ steps:
   list `NAME`. The error names the step, the field and the name.
 - in a DAG with step scope, a reference `${NAME}` to a secret in `env`, `foreach.items` or
   `foreach.key` of a `foreach` step. The error names the step, the field and the name.
-- in a DAG with step scope, a reference `${NAME}` to a secret in a DAG-level field that reaches
-  every step. See [Step scope](#step-scope). The error names the field and the name.
+- in a DAG with step scope, a reference `${NAME}` to a secret, or to the process variable that a
+  secret with provider `env` reads, in a DAG-level field that reaches every step. See [Step
+  scope](#step-scope). The error names the field and the secret.
 
 ### Step scope
 
@@ -141,11 +142,11 @@ carries a secret value to a body step. Dagu masks the values of all secrets of t
 and every record, as in Spec 069.
 
 A DAG-level field reaches every step, unless only Dagu reads it and never hands its value to a
-process. In a DAG with step scope, a reference to a secret in a DAG-level field that reaches every
-step is a validation error, and at run time such a field never gives a process a secret that its
-step does not list. These DAG-level fields reach every step:
+process. In a DAG with step scope, a reference in such a field to a secret, or to the process
+variable that a secret with provider `env` reads, is a validation error, and the field gives no
+step a secret through such a reference. These DAG-level fields reach every step:
 
-- `env`, `dotenv`, `shell`, `shell_args` and `working_dir`
+- `env`, `dotenv`, `params` with their defaults and evals, `shell`, `shell_args` and `working_dir`
 - `container`, the container in which steps run
 - `ssh.shell`, the remote shell that runs the command of each step
 - `preconditions`, which gate every step and run outside any step, so they get no secret
@@ -161,6 +162,14 @@ Only Dagu reads these DAG-level fields, and they resolve with every secret of th
 A DAG-level default that becomes part of a step, such as `defaults`, the `redis`, `harness` and
 `kubernetes` defaults of a step of that type, or the definition in `harnesses` that a harness step
 uses, is a field of that step.
+
+Step scope follows the name of a secret and where a value comes from. These stay outside it:
+
+- A secret with provider `env` is a variable of the Dagu process. Step scope does not hide it from a
+  step that reads the environment of that process by other means.
+- Dagu does not check a dotenv file for secret values.
+- Dagu does not check a value computed at run time, such as a command substitution or an eval that
+  reads a file.
 
 ### Resolution
 
