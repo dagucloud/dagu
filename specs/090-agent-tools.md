@@ -733,24 +733,7 @@ steps:
 
 ## Conformance
 
-Black-box tests are in `conformance/spec090_agent_tools/`. They use a local
-OpenAI-compatible endpoint and a local MCP server. They need no external
-service. The tests of [Spec 091](091-agent-node.md) cover the keys `dags` and
-`tools` of `agent.run` and its tool bridge.
-
-| Section | Tests |
-| --- | --- |
-| Skill files, Skill list | `TestSkillsSectionAndLoadSkillTool`, `TestSkillFoldersAreNotWorkflows` and the skill rows of `TestValidateRejectsBadSkills` in `skills_test.go`. |
-| Use at run time | `TestSkillsSectionAndLoadSkillTool`, `TestLoadSkillReturnsTheBody`, and Spec 096, `TestChatCompletionUsesLoadSkillAndReadSkillFile`. |
-| Skill errors | `TestValidateRejectsBadSkills`: a missing skill, a key of the front matter, a name that differs from the folder, an object item. The limits of 20 skills and 2000 tokens: Spec 096, `TestCatalogCaps`. |
-| The key dags, The tool map | `TestValidateRejectsBadToolMaps`: an unknown category, the key `dags` inside `tools`, the key `dags` with the list form of `tools`, an unknown key on an entry, an entry with no name, a `builtin` category on `chat.completion`, an `mcp` entry with no `allow`, named `dagu`, or twice. |
-| The list form of tools | `TestValidateAcceptsTheDeprecatedToolsList`, and Spec 059, `TestToolIterationLimit` with the list form. |
-| The key dags, at run time | `TestDAGWithoutDescriptionGetsADefault`, `TestFixedInputIsHiddenAndApplied`, `TestHiddenInputArgumentIsAnErrorResult`. The refusal of a tool DAG of `agent.run` that puts an input of the model in its command: Go tests of `agenttools`. |
-| mcp | `TestMCPToolsAreOfferedAndCalled`, `TestMCPToolNameClashFailsTheStep`. The named form: Spec 095, `TestChatNamedMCPLocalMode`. |
-| params | `TestFixedInputIsHiddenAndApplied`, `TestHiddenInputArgumentIsAnErrorResult`. A `params` key that the schema does not declare: not covered. |
-| Tool names | `TestValidateRejectsADuplicateToolName`, the long name and the name `load_skill` of `TestValidateRejectsBadToolMaps`, `TestMCPToolNameClashFailsTheStep`. |
-| Limits | `TestMaxToolsFailsTheStep`, `TestToolResultLimit`, and `limits_test.go` for the block `agent_tools`. The fixed limit of 30 seconds: not covered, because a test would wait 30 seconds. |
-| The effective catalog, Record | `TestFixedInputIsHiddenAndApplied` and the record checks of Spec 091, `TestBridgeOffersTheCatalogAndRunsTheCalls`. |
-| The builtin category | Spec 091, `TestClaudeFlags` and the `builtin` rows of its `TestValidateRejectsWhatTheProviderCannotRun`. |
-| Tool steps | Not covered: not implemented. |
-| UI contract | Not covered here. The tests of the UI cover it. |
+Black-box tests go in `conformance/spec090_agent_tools/`. No test is there
+yet. The tests use a local OpenAI-compatible endpoint and a local MCP server.
+They need no external service. The tests of [Spec 091](091-agent-node.md)
+cover the keys `dags` and `tools` of `agent.run` and its tool bridge.
