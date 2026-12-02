@@ -73,8 +73,9 @@ func ConnectionConsumers(dag *ir.DAG) []string {
 		if slices.ContainsFunc(dag.Secrets, func(sec secretref.Ref) bool { return sec.Provider == secretref.ProviderConnection }) {
 			add(ConnectionConsumerSecret)
 		}
-		// A run's DAG snapshot has no mail accounts, but keeps the
-		// connections that only mail accounts name.
+		// A run's DAG snapshot has neither mail accounts nor smtp, so the
+		// fields count only when the YAML is loaded; the snapshot keeps
+		// the connections that only they name, marked CheckAtUse.
 		usesMail := slices.ContainsFunc(dag.Connections, func(ref ir.ConnectionRef) bool { return ref.CheckAtUse }) ||
 			(dag.SMTP != nil && dag.SMTP.Connection != "")
 		for _, account := range dag.MailAccounts {

@@ -111,8 +111,8 @@ func (t *Token) SetMask(mask func(...string)) {
 	t.mask = mask
 }
 
-// Fetch returns the connection's current token. The run's connections keep
-// it, so each sign-in reads no token state.
+// Fetch returns the connection's current token, and passes each token it
+// has not returned before to the mask set with SetMask.
 func (t *Token) Fetch(ctx context.Context) (*oauth2.Token, error) {
 	// A mail sign-in's token is for the connection's only resource.
 	token, _, err := t.source.Token(ctx, t.conn, "", broker.StepMinTTL)
