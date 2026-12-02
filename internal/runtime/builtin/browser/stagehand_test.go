@@ -2056,16 +2056,18 @@ func TestStartedBrowserEndsByRequest(t *testing.T) {
 
 	ctx := t.Context()
 	profile := chrometest.ProfileDir(t)
-	port, err := freeLoopbackPort()
-	require.NoError(t, err)
+	var port int
 	var launched *stagehand.Browser
 	require.NoError(t, withStartupSlot(func() (err error) {
-		launched, err = stagehand.LaunchLocalBrowser(ctx, &stagehand.LocalBrowserLaunchOptions{
-			ExecutablePath:  chrometest.Path(),
-			Headless:        true,
-			Port:            port,
-			UserDataDir:     profile,
-			ChromiumSandbox: new(false),
+		launched, err = onFreePort(func(free int) (*stagehand.Browser, error) {
+			port = free
+			return stagehand.LaunchLocalBrowser(ctx, &stagehand.LocalBrowserLaunchOptions{
+				ExecutablePath:  chrometest.Path(),
+				Headless:        true,
+				Port:            free,
+				UserDataDir:     profile,
+				ChromiumSandbox: new(false),
+			})
 		})
 		return err
 	}))
