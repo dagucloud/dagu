@@ -231,6 +231,10 @@ absent.
 Dagu does not pass `--bare`: the mount of [Skills](#skills) is measured with the bare mode off. A
 `with` key of an `agent.run` step never becomes a free CLI flag.
 
+The prompt, the system text and the schema are arguments of the CLI process, and any local user can
+read them ([Spec 103](103-untrusted-steps.md#limits)). They must hold no secret. [Prompt
+template](#prompt-template) refuses a secret reference in the prompt and the system text.
+
 The MCP config has the server `dagu` of the tool bridge, one server for each `mcp` entry, and the
 MCP gateway of the step when the step has `mcp_servers`. The servers are in the order of their names. The `type` of each server is `http`. Dagu resolves the `url` and the `headers` of an `mcp` entry
 when the step starts. The file has the mode 0400. Dagu deletes it at the end of the attempt.
@@ -333,7 +337,9 @@ A step with `output_schema` has a closed schema. Dagu checks these rules at load
 - Each object schema in it has `additionalProperties: false`.
 - Each name in `required` is in `properties`.
 - No property is named `tool_calls`.
-- The schema uses the keywords of draft 07. `format` is a note and is not enforced.
+- The schema uses the keywords of JSON Schema draft 07 or draft 2020-12, such as `definitions` or
+  `$defs`. Each object schema under any of them follows these rules. `format` is a note and is not
+  enforced.
 - The schema text is at most 100000 bytes.
 
 **Extraction.** Dagu takes `structured_output` of the last message with `type: "result"` in the
@@ -646,4 +652,5 @@ Each item has a default. The default applies until the owner decides.
 | A human checkpoint after `auth_required`. A step needs a way to enter `waiting` before it ends. | The step fails. The idea is a new executor result `waiting`. |
 | The place of the stream file. | Next to the stdout log. |
 | The match of a command pattern with no final ` *`, and of a command with a group or a control character. | The CLI decides. |
+| A property schema with no `type` and no `properties`, such as `{}`, accepts any value, an object with any keys included. | Accepted. The rules of [Typed result](#typed-result) apply to a schema with `type: object` or `properties`. |
 | Whether the inline form of `tools.mcp` folds into `mcp_servers`. Open in [Spec 095](095-mcp-servers.md#status). | Both keys apply as this spec states. |
