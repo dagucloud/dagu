@@ -77,7 +77,13 @@ const localAgentSessionShutdownTimeout = 10 * time.Second
 // webPortInUseHint explains a web UI listen failure caused by a taken port.
 const webPortInUseHint = "another Dagu may be running; stop it, or choose a free port with --port or DAGU_PORT"
 
-func newServer(ctx *Context, rs *resource.Service, stores frontend.Stores, opts ...frontend.ServerOption) (*frontend.Server, error) {
+func newServer(
+	ctx *Context,
+	rs *resource.Service,
+	stores frontend.Stores,
+	projects *persisfile.ProjectStoreCache,
+	opts ...frontend.ServerOption,
+) (*frontend.Server, error) {
 	coordinatorClient, err := ctx.NewCoordinatorClient()
 	if err != nil {
 		return nil, err
@@ -104,14 +110,8 @@ func newServer(ctx *Context, rs *resource.Service, stores frontend.Stores, opts 
 		LicenseManager:       ctx.LicenseManager,
 		ResourceService:      rs,
 		Stores:               stores,
+		ProjectStores:        projects,
 	}, opts...)
-}
-
-// followServedProjects follows the registered projects, as followProjects
-// does, and returns the server options that let webhook requests reach
-// them. It returns none while projects are off.
-func (c *Context) followServedProjects(ctx context.Context) []frontend.ServerOption {
-	return c.servedProjects(c.followProjects(ctx))
 }
 
 // servedProjects returns the server options that let webhook requests
@@ -211,11 +211,12 @@ func runServer(ctx *Context, _ []string, serverOpts ...frontend.ServerOption) er
 	serverOpts = append(serverOpts, frontend.WithOnReady(printStartupBanner(serviceCtx, stores.AuthSetupRequired)))
 	webStopped, onWebStopped := closedOnce()
 	serverOpts = append(serverOpts, frontend.WithOnStopped(onWebStopped))
-	serverOpts = append(serverOpts, serviceCtx.followServedProjects(serviceCtx)...)
+	projects := serviceCtx.followProjects(serviceCtx)
+	serverOpts = append(serverOpts, serviceCtx.servedProjects(projects)...)
 
 	// Initialize server (includes auth setup). Use serviceCtx so auth providers can
 	// respond to termination signals during potentially slow network operations.
-	server, err := newServer(serviceCtx, resourceService, stores, serverOpts...)
+	server, err := newServer(serviceCtx, resourceService, stores, projects, serverOpts...)
 	if err != nil {
 		return fmt.Errorf("failed to initialize server: %w", err)
 	}

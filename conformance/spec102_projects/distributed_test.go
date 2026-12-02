@@ -4,8 +4,10 @@
 package spec102_projects_test
 
 import (
+	"encoding/json"
 	"fmt"
 	"net"
+	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
@@ -64,6 +66,45 @@ func TestDistributedProjectRuns(t *testing.T) {
 	in.run(true, nil, "start", library).ExpectExitCode(0)
 	got := ranOn(t, filepath.Join(markers, "library"), "@library")
 	require.NotContains(t, got, "@project-")
+}
+
+// TestAPIProjectRunOnWorker proves Spec 102 "Distributed Execution" for a
+// run the API starts: a project's DAG started through the API, with the
+// project named, goes to a worker, and the coordinator records the run
+// among the project's runs, which the API reads only through the project.
+func TestAPIProjectRunOnWorker(t *testing.T) {
+	t.Parallel()
+
+	in := newLibraryInstall(t)
+	marker := filepath.Join(t.TempDir(), "weather")
+	// The default project has a DAG of the same name, which never runs.
+	in.write(t, "dags/gpu.yaml", "steps:\n  - id: noop\n    run: \"true\"\n")
+	in.write(t, "projects/weather/gpu.yaml", workerDAG(marker))
+	stop := startCluster(t, in)
+	defer stop()
+
+	in.serve(t, true, nil, func(base string) {
+		// The server opens the project's stores once it has read the registry.
+		require.Eventually(t, func() bool {
+			code, _ := get(t, base+"/dags?project=weather")
+			return code == http.StatusOK
+		}, harness.WaitTimeout(t), 50*time.Millisecond)
+
+		code, body := post(t, base+"/dags/gpu/start?project=weather", "", "{}")
+		require.Equal(t, http.StatusOK, code, body)
+		var started struct {
+			DagRunID string `json:"dagRunId"`
+		}
+		require.NoError(t, json.Unmarshal([]byte(body), &started))
+		run := base + "/dag-runs/gpu/" + started.DagRunID
+		require.Eventually(t, func() bool {
+			code, body := get(t, run+"?project=weather")
+			return code == http.StatusOK && strings.Contains(body, `"statusLabel":"succeeded"`)
+		}, harness.WaitTimeout(t), 100*time.Millisecond)
+		ranOn(t, marker, "@project-"+weatherID)
+		code, body = get(t, run)
+		require.Equal(t, http.StatusNotFound, code, body)
+	})
 }
 
 // ranOn reads the log path a step wrote to marker, requires that the step
