@@ -394,3 +394,32 @@ func TestBodyStepsDropForeachTraceContext(t *testing.T) {
 	_, ok = body.Scope.Get(runenv.EnvKeyTraceState)
 	assert.False(t, ok)
 }
+
+// Spec 103, "Step scope": a body step gets no secret, so an env entry of the
+// foreach step that holds a secret value must not reach it.
+func TestBodyStepsDropForeachSecretEntries(t *testing.T) {
+	t.Parallel()
+
+	dag := &ir.DAG{
+		Name:            "each",
+		SecretStepScope: true,
+		Steps:           []ir.Step{{Name: "each", Secrets: []string{"GIT_TOKEN"}}},
+	}
+	ctx := runtime.NewContext(context.Background(), dag, "run-1", "",
+		runtime.WithSecrets([]string{"GIT_TOKEN=git-value"}))
+	parent := runtime.NewEnv(ctx, dag.Steps[0])
+	parent.Scope = parent.Scope.
+		WithEntry("REGION", "eu", cmnvalue.EnvSourceStepEnv).
+		WithEntry("TOKEN", "Bearer git-value", cmnvalue.EnvSourceStepEnv)
+	ctx = runtime.WithEnv(ctx, parent)
+
+	itemCtx, err := contextWithItemScope(ctx, "each", "item", 0, "0", "a")
+	require.NoError(t, err)
+
+	body := runtime.NewEnv(itemCtx, ir.Step{Name: "body"})
+	region, ok := body.Scope.Get("REGION")
+	require.True(t, ok)
+	assert.Equal(t, "eu", region)
+	_, ok = body.Scope.Get("TOKEN")
+	assert.False(t, ok, "the entry holds the value of GIT_TOKEN")
+}

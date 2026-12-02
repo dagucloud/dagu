@@ -12,6 +12,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -541,7 +542,7 @@ func contextWithItemScope(ctx context.Context, stepName, alias string, index int
 	if err != nil {
 		return ctx, fmt.Errorf("failed to serialize foreach item scope: %w", err)
 	}
-	env.ForeachParentEntries = stepLocalEntries(scope)
+	env.ForeachParentEntries = stepLocalEntries(scope, runtime.GetDAGContext(ctx).DAG.HasSecretStepScope())
 	env.Scope = scope.WithEntry("foreach", string(data), cmnvalue.EnvSourceStepEnv)
 	env.Foreach = cmnvalue.Values(payload)
 	// An item nested in another extends that item's identity. The quoted
@@ -554,10 +555,20 @@ func contextWithItemScope(ctx context.Context, stepName, alias string, index int
 // stepLocalEntries returns the entries of scope that a foreach step holds on
 // its own account: its env and the output variables visible to it. Values Dagu
 // sets for each step, such as the step name and the trace context, are left
-// out so that a body step keeps its own.
-func stepLocalEntries(scope *cmnvalue.EnvScope) []cmnvalue.EnvEntry {
+// out so that a body step keeps its own. With withholdSecrets, an entry whose
+// value holds a secret value is left out too: in a DAG with step scope a body
+// step gets no secret (Spec 103).
+func stepLocalEntries(scope *cmnvalue.EnvScope, withholdSecrets bool) []cmnvalue.EnvEntry {
 	names := scope.AllBySource(cmnvalue.EnvSourceStepEnv)
 	maps.Copy(names, scope.AllBySource(cmnvalue.EnvSourceOutput))
+	var secrets []string
+	if withholdSecrets {
+		for _, value := range scope.AllSecrets() {
+			if value != "" {
+				secrets = append(secrets, value)
+			}
+		}
+	}
 
 	entries := make([]cmnvalue.EnvEntry, 0, len(names))
 	for name := range names {
@@ -568,6 +579,9 @@ func stepLocalEntries(scope *cmnvalue.EnvScope) []cmnvalue.EnvEntry {
 		// shadowed by another source is not what the foreach step reads.
 		entry, ok := scope.GetEntry(name)
 		if !ok || !isStepLocalSource(entry.Source) {
+			continue
+		}
+		if slices.ContainsFunc(secrets, func(secret string) bool { return strings.Contains(entry.Value, secret) }) {
 			continue
 		}
 		entries = append(entries, entry)
