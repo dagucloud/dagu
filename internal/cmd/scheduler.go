@@ -99,8 +99,13 @@ func newScheduler(ctx *Context, deps scheduler.Dependencies, projects *persisfil
 	addPublicWebhooks(ctx, &deps)
 	if projects != nil {
 		deps.Projects = projects
+		// Every unit shares the process's notification broker, so the
+		// process keeps one cache of the notification connection's tokens.
+		notificationConnections := deps.NotificationConnections
 		deps.OpenProject = func(c context.Context, p project.Project, stores *persisfile.ProjectStores) (scheduler.Dependencies, error) {
-			return unitDependencies(ctx.WithContext(c), p, stores)
+			unit, err := unitDependencies(ctx.WithContext(c), p, stores)
+			unit.NotificationConnections = notificationConnections
+			return unit, err
 		}
 	}
 	return scheduler.New(ctx.Config, deps)
@@ -144,7 +149,6 @@ func unitDependencies(ctx *Context, p project.Project, stores *persisfile.Projec
 	deps.LibraryDAGRunRepository, deps.LibraryProcRepository = stores.LibraryRuns()
 	deps.DAGRunLeaseStore = ownLeases(server.DAGRunLeaseStore, dispatch.ProjectScope{ID: p.ID})
 	deps.DispatchTaskStore = server.DispatchTaskStore
-	deps.NotificationConnections = ctx.notificationConnections()
 	return deps, nil
 }
 

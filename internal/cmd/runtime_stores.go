@@ -97,23 +97,18 @@ func (c *Context) connectionStatusRecorder(service string) *statusevent.Recorder
 
 // notificationConnections returns where the scheduler's notifications get
 // the notification connection and its tokens, or nil while connections are
-// off or their store cannot be opened. Its broker caches tokens, so a burst
-// of notifications reads the token state once.
+// off or their store cannot be opened.
 func (c *Context) notificationConnections() broker.Connections {
 	if !c.Config.ConnectionsEnabled || c.serverStores == nil {
 		return nil
 	}
 	store, err := c.serverStores.ConnectionStore()
 	if err == nil {
-		var tokens *broker.Broker
-		tokens, err = broker.New(broker.Config{
-			Store:          store,
-			Locks:          c.serverStores.ConnectionLocks(),
-			CacheTokens:    true,
-			OnStatusChange: c.connectionStatusRecorder(eventstore.SourceServiceScheduler).Record,
-		})
+		var conns broker.Connections
+		conns, err = mailauth.NewNotificationConnections(store, c.serverStores.ConnectionLocks(),
+			c.connectionStatusRecorder(eventstore.SourceServiceScheduler).Record)
 		if err == nil {
-			return mailauth.NotificationConnections(store, tokens)
+			return conns
 		}
 	}
 	logger.Warn(c, "The notification connection is unavailable to the scheduler", tag.Error(err))

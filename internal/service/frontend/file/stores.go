@@ -351,18 +351,10 @@ func newConnectEngine(
 	if err != nil {
 		return nil, nil, err
 	}
-	// Notifications come in bursts, so their broker keeps each token; a
-	// token rejected after a reconnect is swapped for the stored one.
-	notificationTokens, err := broker.New(broker.Config{
-		Store:          connections,
-		Locks:          server.ConnectionLocks(),
-		CacheTokens:    true,
-		OnStatusChange: recorder.Record,
-	})
+	stores.NotificationConnections, err = mailauth.NewNotificationConnections(connections, server.ConnectionLocks(), recorder.Record)
 	if err != nil {
 		return nil, nil, err
 	}
-	stores.NotificationConnections = mailauth.NotificationConnections(connections, notificationTokens)
 	catalog, err := toolcatalog.New(toolcatalog.Config{
 		Store:  connections,
 		Locks:  server.ConnectionCatalogLocks(),
