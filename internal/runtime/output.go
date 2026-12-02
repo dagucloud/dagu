@@ -105,7 +105,7 @@ func (oc *OutputCoordinator) setupMasker(ctx context.Context, data NodeData) err
 	// Create masker if there are secrets to mask. A step that uses a
 	// connection gets one in any case, so that it can mask tokens minted
 	// while it runs and Google token formats in its logs.
-	if len(secretEnvs) > 0 || stepConnection(data.Step) != "" {
+	if len(secretEnvs) > 0 || stepConnection(ctx, data.Step) != "" {
 		oc.masker = masking.NewMasker(masking.SourcedEnvVars{
 			Secrets: secretEnvs,
 		})

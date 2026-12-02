@@ -7,11 +7,19 @@ import (
 	"net"
 	"net/netip"
 	"net/url"
+	"slices"
 	"strings"
 )
 
-// httpsPort is the port that a bound host without a port matches.
-const httpsPort = "443"
+// Default ports, which a bound host without a port matches.
+const (
+	httpsPort = "443"
+	imapsPort = "993"
+)
+
+// smtpPorts are the submission ports, implicit TLS and STARTTLS, that a
+// bound host without a port matches for SMTP.
+var smtpPorts = []string{"465", "587"}
 
 // BindsURL reports whether c's access tokens may be sent to u over HTTP: u
 // is HTTPS and its host matches one of c's bound hosts. A hostname matches
@@ -22,16 +30,38 @@ func (c *Connection) BindsURL(u *url.URL) bool {
 	if u == nil || !strings.EqualFold(u.Scheme, "https") || u.Hostname() == "" {
 		return false
 	}
-	host, port := normalizeHost(u.Hostname()), u.Port()
+	port := u.Port()
 	if port == "" {
 		port = httpsPort
 	}
+	return c.bindsHost(u.Hostname(), port, []string{httpsPort})
+}
+
+// BindsIMAP reports whether c's access tokens may be sent to the IMAP
+// server at host and port. Hosts match as BindsURL states; a bound host
+// without a port matches only port 993.
+func (c *Connection) BindsIMAP(host, port string) bool {
+	return c.bindsHost(host, port, []string{imapsPort})
+}
+
+// BindsSMTP reports whether c's access tokens may be sent to the SMTP
+// server at host and port. Hosts match as BindsURL states; a bound host
+// without a port matches only port 465 or 587.
+func (c *Connection) BindsSMTP(host, port string) bool {
+	return c.bindsHost(host, port, smtpPorts)
+}
+
+// bindsHost reports whether host and port match one of c's bound hosts,
+// where an entry without a port matches any of defaultPorts.
+func (c *Connection) bindsHost(host, port string, defaultPorts []string) bool {
+	if host == "" || port == "" {
+		return false
+	}
+	host = normalizeHost(host)
 	for _, entry := range c.AllBoundHosts() {
 		entryHost, entryPort := splitBoundHost(entry)
-		if entryPort == "" {
-			entryPort = httpsPort
-		}
-		if entryPort == port && sameHost(normalizeHost(entryHost), host) {
+		portMatches := entryPort == port || (entryPort == "" && slices.Contains(defaultPorts, port))
+		if portMatches && sameHost(normalizeHost(entryHost), host) {
 			return true
 		}
 	}

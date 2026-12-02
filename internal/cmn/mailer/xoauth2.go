@@ -7,7 +7,25 @@ import (
 	"errors"
 	"fmt"
 	"net/smtp"
+	"net/textproto"
 )
+
+// ErrTokenRejected marks an authentication failure in which the server
+// answered and refused the OAuth access token, which a fresh token may
+// fix.
+var ErrTokenRejected = errors.New("the server rejected the OAuth token")
+
+// smtpAuthInvalid is the SMTP reply code for invalid credentials (RFC 4954).
+const smtpAuthInvalid = 535
+
+// markRejected marks err with ErrTokenRejected when the SMTP server refused
+// the credentials.
+func markRejected(err error) error {
+	if reply, ok := errors.AsType[*textproto.Error](err); ok && reply.Code == smtpAuthInvalid {
+		return fmt.Errorf("%w: %w", ErrTokenRejected, err)
+	}
+	return err
+}
 
 type xoauth2Auth struct {
 	username  string

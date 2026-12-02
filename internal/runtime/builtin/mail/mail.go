@@ -20,7 +20,10 @@ import (
 	"github.com/go-viper/mapstructure/v2"
 )
 
-var _ executor.Executor = (*mail)(nil)
+var (
+	_ executor.Executor          = (*mail)(nil)
+	_ executor.SecretMaskerAware = (*mail)(nil)
+)
 
 // Operations of the mail executor. A step without an operation sends.
 const (
@@ -112,13 +115,13 @@ func newSend(ctx context.Context, step ir.Step) (executor.Executor, error) {
 		if err != nil {
 			return nil, err
 		}
-		if exec.account, err = newMailboxAccount(exec.address, account); err != nil {
+		if exec.account, err = newMailboxAccount(ctx, exec.address, account); err != nil {
 			return nil, err
 		}
 		// A Gmail API account sends through the API, so the mailer only composes.
 		var mailerConfig mailer.Config
 		if !exec.account.gmail {
-			if mailerConfig, err = smtpConfig(exec.address, account); err != nil {
+			if mailerConfig, err = exec.account.smtpConfig(exec.address, account); err != nil {
 				return nil, err
 			}
 		}
@@ -149,6 +152,10 @@ func (e *mail) SetStdout(out io.Writer) {
 
 func (e *mail) SetStderr(out io.Writer) {
 	e.stderr = out
+}
+
+func (e *mail) SetSecretMasker(mask func(...string)) {
+	e.account.auth.setMask(mask)
 }
 
 func (*mail) Kill(_ os.Signal) error {
@@ -217,7 +224,7 @@ func (e *mail) Run(ctx context.Context) error {
 	if e.account.gmail {
 		err = e.sendThroughGmail(ctx, msg, threadID)
 	} else {
-		err = e.mailer.SendMessage(ctx, msg)
+		err = e.account.auth.do(ctx, func() error { return e.mailer.SendMessage(ctx, msg) })
 	}
 	if err != nil {
 		_, _ = e.stderr.Write([]byte("error occurred."))
@@ -281,6 +288,7 @@ func init() {
 		Command:                true,
 		PathInputs:             []string{"attachments"},
 		ActionPublishesOutputs: publishesOutputs,
+		Connection:             stepConnection,
 	})
 }
 
