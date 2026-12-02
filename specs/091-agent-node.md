@@ -2,28 +2,13 @@
 
 ## Status
 
-Partially implemented.
+Not implemented.
 
-[Spec 090](090-agent-tools.md) and [Spec 092](092-agent-workers.md) are its companions.
+This spec describes planned behavior. No version of Dagu accepts the action `agent.run` yet:
+`dagu validate` rejects it as an unknown action.
 
-Implemented:
-
-- the action `agent.run` with the keys of [The action](#the-action). It runs a CLI provider. The
-  loader compiles it to `harness.run`. The saved DAG holds the `agent.run` step and the compiled
-  configuration.
-- the prompt template
-- the flags of the provider `claude`: the key `dags` and the tool map of [Spec 090](090-agent-tools.md),
-  the skills and the system text
-- the tool bridge, which gives the Dagu tools of the step to the CLI, and the key `max_tool_calls`
-- the mount of the skills of the step as folders of the attempt
-- the block `endpoint` and the relay of [Spec 094](094-ai-gateway.md), and the named form of an `mcp`
-  entry of [Spec 095](095-mcp-servers.md)
-- the typed result, the output `tool_calls` and the failure kinds
-
-Dagu follows the default of each open item. See [Open items](#open-items).
-
-Not implemented: a human checkpoint after a failure of the kind `auth_required`. See
-[Open items](#open-items).
+[Spec 090](090-agent-tools.md) and [Spec 092](092-agent-workers.md) are its companions. Each open
+item has a default. See [Open items](#open-items).
 
 ## Scope
 
@@ -696,27 +681,14 @@ The outputs are `verdict` equal to `accept` and `tool_calls` equal to `["search"
 
 ## Conformance
 
-Black-box tests are in `conformance/spec091_agent_node/`. They run a fake `claude` executable that
-prints canned `stream-json` lines and records its arguments. For the tool bridge, the fake runs a
+Black-box tests go in `conformance/spec091_agent_node/`. No test is there yet. The tests run a fake
+`claude` executable that prints canned `stream-json` lines and records its arguments. For the tool bridge, the fake runs a
 small MCP client (`testdata/bin/mcp_client.py`) that reads the MCP config and calls the bridge. The
 tests of the bridge skip when no `python3` is in `PATH`. A local OpenAI-compatible endpoint serves the
 test of `chat.completion`. A helper adds the endpoint `test-endpoint`, which the fixtures name, to the
 data directory of each project. Its model API is a stub that the fake `claude` never calls. The
 fixtures name the model `claude-test`. No test needs an external service or the user ID 0.
 
-| Section | Tests |
-| --- | --- |
-| The action, Provider, Endpoint, Model, Effort | `TestValidateRejectsWhatTheProviderCannotRun`, `TestValidateAcceptsAgentRun`, `TestSavedFormOfAnAgentRun`. The start checks of the endpoint and the model: Spec 094, `TestRelayLocalMode`, and Spec 093, `TestModelCheckLocalMode`. |
-| Effort at run time | `TestClaudeEffortFlag`, `TestClaudeEffortReferenceOutOfSet`. |
-| Prompt template | `TestClaudeFlags`, and the secret row of `TestValidateRejectsWhatTheProviderCannotRun`. |
-| Keys of the other providers | `TestOtherCLIProviderGetsTheModelAndThePromptOnly`, and the `codex` rows of `TestValidateRejectsWhatTheProviderCannotRun`. |
-| Flags of the claude provider | `TestClaudeFlags`, `TestClaudeFlagsMinimal`. |
-| Skills | `TestClaudeSkills`, and Spec 096, `TestAgentRunMountsTheFolderVerbatim`. |
-| Tool bridge | `TestBridgeOffersTheCatalogAndRunsTheCalls`, `TestBridgeMaxToolCalls`, `TestBridgeFailedChildRunIsAnErrorResult`, `TestBridgeUnavailableFailsTheAttempt`, `TestBridgeSecretStaysOutOfTheLogs`, `TestBridgeWithTheThreeCategories`. The order of the calls and the limit of a result: not covered here. |
-| Typed result | `TestClaudeTypedResultAndToolCalls`, `TestClaudeTextResult`, `TestClaudeStreamFile`, `TestClaudeTypedResultFailures`, and the schema rows of `TestValidateRejectsWhatTheProviderCannotRun`. |
-| Failure kinds | `TestClaudeFailureKindsAndExitCodes`, `TestRetryPolicyDoesNotRetryAuthRequired`, `TestRetryPolicyRetriesRateLimited`, `TestRetryPolicyWaitsForARateLimit`. The reasons `interrupted`, `mcp_config`, `json_schema` and `stdout`: not covered. |
-| `max_tool_iterations` of `chat.completion` | `TestMaxToolIterationsOfChatCompletion`, and Spec 059, `TestToolIterationLimit`. |
-| UI contract | Not covered here. The tests of the UI cover it. |
 ## Not covered by this spec
 
 - Untrusted values: Dagu would need a taint model for the whole DAG.
