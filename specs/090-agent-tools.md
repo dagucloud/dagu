@@ -310,7 +310,9 @@ write a header value in a log or in a record.
 Dagu connects with the MCP streamable HTTP transport and calls `tools/list`.
 Each name in `allow` MUST be in the list of the server. A name that the server
 does not list fails the step. The error names the tool and the URL. A failed
-connection at this point fails the step.
+connection at this point fails the step. A listing of more than 1,000 tools or
+1,000 pages fails the step, as for a tool catalog of
+[Spec 107](107-connections.md#tool-catalog).
 
 Only the tools in `allow` join the catalog. Each one keeps the description and
 the input schema that the server gives. Its tool name is
@@ -588,6 +590,7 @@ These cases fail the step at run time.
 - a DAG of an entry of `dags` that Dagu cannot find
 - a `params` key that the schema does not declare
 - an `mcp` tool in `allow` that the server does not list
+- an MCP server that lists more than 1,000 tools or 1,000 pages
 - a failed connection to an MCP server during the build of the catalog
 - an MCP tool name that another tool has, or that is above 64 characters
 - a catalog of more than `max_tools` tools
