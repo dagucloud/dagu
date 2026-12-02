@@ -89,6 +89,7 @@ func deprecatedSyntaxWarningsForDocument(of string, doc map[string]any) []string
 	if t, ok := doc["type"].(string); ok && strings.TrimSpace(t) == legacyAgentDAGType {
 		warnings = append(warnings, deprecationWarning(location, "type: controller", "use type: agent"))
 	}
+	warnings = append(warnings, deprecatedToolsListWarning(location, doc["llm"])...)
 	warnings = append(warnings, deprecatedSyntaxWarningsForSteps(of, doc["steps"])...)
 	if handlerRaw, ok := doc["handler_on"].(map[string]any); ok {
 		names := sortedKeys(handlerRaw)
@@ -162,7 +163,24 @@ func deprecatedSyntaxWarningsForStepMap(location string, step map[string]any) []
 	if _, ok := step["with"]; ok && !hasRun && !hasAction {
 		warnings = append(warnings, location+": with is deprecated in legacy execution syntax. Use action with with.")
 	}
+	if step["action"] != "agent.run" {
+		warnings = append(warnings, deprecatedToolsListWarning(location, step["with"])...)
+	}
+	warnings = append(warnings, deprecatedToolsListWarning(location, step["llm"])...)
 	return warnings
+}
+
+// deprecatedToolsListWarning reports the list form of tools, a list of DAG
+// names, in a with block or in an llm block. The key dags replaces it.
+func deprecatedToolsListWarning(location string, raw any) []string {
+	block, ok := raw.(map[string]any)
+	if !ok {
+		return nil
+	}
+	if _, isList := block["tools"].([]any); !isList {
+		return nil
+	}
+	return []string{deprecationWarning(location, "The list form of `tools`", "use the key dags")}
 }
 
 func sortedKeys[V any](m map[string]V) []string {

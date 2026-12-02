@@ -56,6 +56,37 @@ steps:
 	}, warnings)
 }
 
+// The list form of tools is deprecated: the warning says so for a with block
+// and for an llm block. The key dags gives no warning.
+func TestDeprecatedSyntaxWarningsToolsListForm(t *testing.T) {
+	t.Parallel()
+
+	warnings := DeprecatedSyntaxWarnings([]byte(`
+llm:
+  provider: local
+  model: m
+  tools: [lookup]
+steps:
+  - id: ask
+    action: chat.completion
+    with:
+      prompt: hi
+      tools:
+        - lookup
+  - id: mapped
+    action: chat.completion
+    with:
+      prompt: hi
+      dags:
+        - name: lookup
+`))
+
+	require.Equal(t, []string{
+		"DAG: The list form of `tools` is deprecated. Use the key dags.",
+		"Step \"ask\": The list form of `tools` is deprecated. Use the key dags.",
+	}, warnings)
+}
+
 func TestBuiltinActionNamesMatchDAGSchema(t *testing.T) {
 	t.Parallel()
 
