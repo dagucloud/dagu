@@ -238,8 +238,8 @@ template](#prompt-template) refuses a secret reference in the prompt and the sys
 The MCP config has the server `dagu` of the tool bridge, one server for each `mcp` entry, and the
 server `dagu_gateway` of the MCP gateway when the step has `mcp_servers`. The gateway names each
 tool `<connection>__<server>__<tool>`, or `<connection>__<tool>` for an `mcp` connection, so two
-connections never give one name. The servers are in the order of their names. The `type` of each server is `http`. Dagu resolves the `url` and the `headers` of an `mcp`
-entry when the step starts. The file has the mode 0400. Dagu deletes it at the end of the attempt.
+connections never give one name. The servers are in the order of their names. The `type` of each
+server is `http`. Dagu resolves the `url` and the `headers` of an `mcp` entry when the step starts. The file has the mode 0400. Dagu deletes it at the end of the attempt.
 
 An `mcp` entry holds no secret: the agent can read its `url` and its `headers` in the MCP config
 ([Spec 095](095-mcp-servers.md#one-key)). A server that needs a credential is an entry of
