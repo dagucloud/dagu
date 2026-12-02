@@ -85,6 +85,7 @@ jobs:
       go: ${{ steps.filter.outputs.go }}
       windows: ${{ steps.filter.outputs.windows }}
       windows_specific: ${{ steps.filter.outputs.windows_specific }}
+      windows_packages: ${{ steps.filter.outputs.windows_packages }}
       e2e: ${{ steps.filter.outputs.e2e }}
       # The heavy checks run on main and on a pull request with the full-ci
       # label.
@@ -107,6 +108,7 @@ jobs:
             echo "windows=true" >> "${GITHUB_OUTPUT}"
             echo "windows_specific=true" >> "${GITHUB_OUTPUT}"
             echo "e2e=true" >> "${GITHUB_OUTPUT}"
+            echo "windows_packages=./..." >> "${GITHUB_OUTPUT}"
             exit 0
           fi
 
@@ -125,6 +127,7 @@ jobs:
             echo "windows=true" >> "${GITHUB_OUTPUT}"
             echo "windows_specific=true" >> "${GITHUB_OUTPUT}"
             echo "e2e=true" >> "${GITHUB_OUTPUT}"
+            echo "windows_packages=./..." >> "${GITHUB_OUTPUT}"
             exit 0
           fi
 
@@ -138,11 +141,19 @@ jobs:
             echo "windows=true" >> "${GITHUB_OUTPUT}"
             echo "windows_specific=true" >> "${GITHUB_OUTPUT}"
             echo "e2e=true" >> "${GITHUB_OUTPUT}"
+            echo "windows_packages=./..." >> "${GITHUB_OUTPUT}"
             exit 0
           fi
 
           changed_files="$(git diff --name-only "${base_sha}" "${GITHUB_SHA}")"
           printf '%s\n' "${changed_files}"
+
+          # The Go packages the change touches: a file's directory, or the
+          # directory above testdata for a fixture.
+          changed_dirs="$(awk '
+            /\/testdata\// { sub(/\/testdata\/.*/, ""); print; next }
+            /\.go$/ { if (!sub(/\/[^\/]*$/, "")) $0 = "."; print }
+          ' <<< "${changed_files}" | sort -u)"
 
           go_changed=false
           windows_changed=false
@@ -192,6 +203,20 @@ jobs:
           echo "windows=${windows_changed}" >> "${GITHUB_OUTPUT}"
           echo "windows_specific=${windows_specific}" >> "${GITHUB_OUTPUT}"
           echo "e2e=${e2e_changed}" >> "${GITHUB_OUTPUT}"
+
+          # A pull request tests on Windows only the changed packages that
+          # have files for some systems alone: a file named for Windows or
+          # Linux, or one whose build constraint names a system.
+          windows_packages=""
+          while IFS= read -r dir; do
+            [[ -n "${dir}" && -d "${dir}" ]] || continue
+            if compgen -G "${dir}/*_windows.go" > /dev/null ||
+              compgen -G "${dir}/*_linux.go" > /dev/null ||
+              grep -qE '^//go:build .*(windows|linux|unix)' "${dir}"/*.go 2> /dev/null; then
+              windows_packages+="./${dir} "
+            fi
+          done <<< "${changed_dirs}"
+          echo "windows_packages=${windows_packages% }" >> "${GITHUB_OUTPUT}"
 
   # Lint Go code, and run the tests that build without the race detector or
   # for another architecture or JSON backend.
@@ -483,14 +508,18 @@ jobs:
   test-windows:
     name: Test on windows-latest
     needs: changes
-    # A pull request runs this job when it changes Go code that builds only
-    # for Windows, or with the full-ci or windows-ci label.
+    # Main tests every package, and so does a pull request with the
+    # windows-ci label. Another pull request that changes Go code built only
+    # for Windows, or that has the full-ci label, tests only the changed
+    # packages with files for some systems alone, the code most likely to
+    # break on Windows, and skips the job when it changes none.
     if: >-
       needs.changes.outputs.windows == 'true' && (
       github.event_name != 'pull_request' ||
+      contains(github.event.pull_request.labels.*.name, 'windows-ci') ||
+      (needs.changes.outputs.windows_packages != '' && (
       needs.changes.outputs.windows_specific == 'true' ||
-      contains(github.event.pull_request.labels.*.name, 'full-ci') ||
-      contains(github.event.pull_request.labels.*.name, 'windows-ci'))
+      contains(github.event.pull_request.labels.*.name, 'full-ci'))))
     runs-on: windows-latest
     timeout-minutes: 30
     steps:
@@ -514,9 +543,16 @@ jobs:
 
       - name: Plan tests
         shell: bash
+        env:
+          ALL_PACKAGES: ${{ github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'windows-ci') }}
+          WINDOWS_PACKAGES: ${{ needs.changes.outputs.windows_packages }}
         run: |
-          scripts/ci/go-test-suite.sh go 1 1 > "${RUNNER_TEMP}/go-test-plan.tsv"
-          scripts/ci/go-test-suite.sh conformance 1 1 > "${RUNNER_TEMP}/conformance-plan.tsv"
+          packages=(./...)
+          if [[ "${ALL_PACKAGES}" != "true" ]]; then
+            read -ra packages <<< "${WINDOWS_PACKAGES}"
+          fi
+          scripts/ci/go-test-suite.sh go 1 1 "${packages[@]}" > "${RUNNER_TEMP}/go-test-plan.tsv"
+          scripts/ci/go-test-suite.sh conformance 1 1 "${packages[@]}" > "${RUNNER_TEMP}/conformance-plan.tsv"
 
       - name: Build (Windows)
         shell: bash
@@ -542,22 +578,26 @@ jobs:
       - name: Report the slowest tests
         if: ${{ !cancelled() }}
         shell: bash
-        run: cat .local/go-test-timing/*.json | gotestsum tool slowest --num 40
+        # A pull request's Windows packages may hold no Go tests outside the
+        # conformance suite.
+        run: |
+          shopt -s nullglob
+          timings=(.local/go-test-timing/*.json)
+          [[ ${#timings[@]} -eq 0 ]] || cat "${timings[@]}" | gotestsum tool slowest --num 40
 
       # Conformance fixtures spawn Windows PowerShell (powershell.exe) under a
       # bounded command-substitution timeout. The first spawn on a fresh runner
       # pays a JIT/antivirus penalty that can exceed the timeout, so pay it here
       # instead of inside a test.
       - name: Warm up Windows PowerShell
-        if: ${{ !cancelled() && needs.changes.outputs.heavy == 'true' }}
+        if: ${{ !cancelled() && (needs.changes.outputs.heavy == 'true' || contains(github.event.pull_request.labels.*.name, 'windows-ci')) }}
         shell: powershell
         run: Write-Output warmup
 
-      # The windows-ci label runs the Windows tests without the conformance
-      # suite. Windows runs two conformance packages at a time, as more of
-      # them at once starve the slow process starts there.
+      # Windows runs two conformance packages at a time, as more of them at
+      # once starve the slow process starts there.
       - name: Conformance (Windows)
-        if: ${{ !cancelled() && needs.changes.outputs.heavy == 'true' }}
+        if: ${{ !cancelled() && (needs.changes.outputs.heavy == 'true' || contains(github.event.pull_request.labels.*.name, 'windows-ci')) }}
         shell: bash
         env:
           DAGU_BIN: ${{ github.workspace }}/.local/bin/dagu.exe
