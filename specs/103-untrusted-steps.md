@@ -119,10 +119,11 @@ steps:
 - `secrets` on a step in the body of a `foreach` step. The error has the path
   `<step>.foreach.steps[<i>].secrets`.
 - `secrets` on a `foreach` step. The error names the step.
-- in a DAG with step scope, a reference `${NAME}` to a secret, in a field of a step that does not
-  list `NAME`. The error names the step, the field and the name.
-- in a DAG with step scope, a reference `${NAME}` to a secret in `env`, `foreach.items` or
-  `foreach.key` of a `foreach` step. The error names the step, the field and the name.
+- in a DAG with step scope, a reference `${NAME}` to a secret, or to the process variable that a
+  secret with provider `env` reads, in a field of a step that does not list the secret. The error
+  names the step, the field and the secret.
+- in a DAG with step scope, such a reference in `env`, `foreach.items` or `foreach.key` of a
+  `foreach` step. The error names the step, the field and the secret.
 - in a DAG with step scope, a reference `${NAME}` to a secret, or to the process variable that a
   secret with provider `env` reads, in a DAG-level field that reaches every step. See [Step
   scope](#step-scope). The error names the field and the secret.
