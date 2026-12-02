@@ -74,6 +74,10 @@ func TestDAGSchemaRejectsBadToolLists(t *testing.T) {
 			require.Error(t, resolved.Validate(doc))
 		})
 	}
+
+	// The list form and dags in one with contradict each other.
+	doc := mustParseYAMLDocument(t, toolsDAGHead+"      tools: [a]\n      dags: [{name: b}]\n")
+	require.Error(t, resolved.Validate(doc))
 }
 
 // The key dags of the with holds the DAG tools. Its entries have the key name
@@ -86,6 +90,7 @@ func TestDAGSchemaRejectsBadDAGEntries(t *testing.T) {
 		"map in place of list":    "{ name: lookup }",
 		"plain string entry":      "- lookup",
 		"no name":                 "- {}",
+		"blank name":              "- name: ' '",
 		"unknown key":             "- name: a\n          bogus: 1",
 		"params":                  "- name: a\n          params: {A: b}",
 		"description on an entry": "- name: a\n          description: d",

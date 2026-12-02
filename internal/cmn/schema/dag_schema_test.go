@@ -3258,6 +3258,26 @@ steps: [{run: "true"}]
 llm: {provider: openai, model: gpt-4o, tools: [calculator], max_tool_iterations: 5}
 steps: [{run: "true"}]
 `, true},
+		{"DAG LLM dags", `
+llm: {provider: openai, model: gpt-4o, dags: [{name: calculator}]}
+steps: [{run: "true"}]
+`, true},
+		{"DAG LLM dags with params", `
+llm: {provider: openai, model: gpt-4o, dags: [{name: calculator, params: {a: 1}}]}
+steps: [{run: "true"}]
+`, false},
+		{"DAG LLM dags and the list form", `
+llm: {provider: openai, model: gpt-4o, dags: [{name: calculator}], tools: [other]}
+steps: [{run: "true"}]
+`, false},
+		{"DAG LLM tool map", `
+llm: {provider: openai, model: gpt-4o, tools: {dags: [{name: calculator}]}}
+steps: [{run: "true"}]
+`, false},
+		{"DAG LLM blank tool name", `
+llm: {provider: openai, model: gpt-4o, dags: [{name: " "}]}
+steps: [{run: "true"}]
+`, false},
 		{"DAG-level Redis TLS", `
 redis: {host: localhost, tls: true}
 steps: [{action: redis.ping}]
