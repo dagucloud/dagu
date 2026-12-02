@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"slices"
 	"strings"
 	"sync"
 
@@ -51,7 +52,13 @@ type connectionToken struct {
 	mask func(...string)
 	// sent is the token of the latest sign-in.
 	sent string
+	// seen holds each token the step received, which its errors never
+	// show.
+	seen []string
 }
+
+// redacted takes the place of a token in an error.
+const redacted = "***"
 
 // newConnectionToken resolves the connection named name in the run's
 // connections.
@@ -113,19 +120,27 @@ func (t *connectionToken) token(ctx context.Context) (*oauth2.Token, error) {
 func (t *connectionToken) keep(token string) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	if t.mask != nil && token != t.sent {
-		t.mask(token)
+	if token != "" && !slices.Contains(t.seen, token) {
+		t.seen = append(t.seen, token)
+		if t.mask != nil {
+			t.mask(token)
+		}
 	}
 	t.sent = token
 }
 
 // do runs signIn, and once more when the server rejected the token it
 // sent (Spec 107 §Rejected Tokens). The source refreshes only while the
-// rejected token is still the stored one. A nil t runs signIn once.
+// rejected token is still the stored one. A server may echo the token in
+// its refusal, so the error shows none of the step's tokens. A nil t runs
+// signIn once.
 func (t *connectionToken) do(ctx context.Context, signIn func() error) error {
 	err := signIn()
-	if t == nil || !errors.Is(err, mailer.ErrTokenRejected) {
+	if t == nil {
 		return err
+	}
+	if !errors.Is(err, mailer.ErrTokenRejected) {
+		return t.redact(err)
 	}
 	t.mu.Lock()
 	rejected := t.sent
@@ -135,8 +150,37 @@ func (t *connectionToken) do(ctx context.Context, signIn func() error) error {
 		return connectionError(t.conn.Name, err)
 	}
 	t.keep(token)
-	return signIn()
+	return t.redact(signIn())
 }
+
+// redact returns err with each token the step received replaced, keeping
+// what err wraps.
+func (t *connectionToken) redact(err error) error {
+	if err == nil {
+		return nil
+	}
+	t.mu.Lock()
+	tokens := slices.Clone(t.seen)
+	t.mu.Unlock()
+	message := err.Error()
+	for _, token := range tokens {
+		message = strings.ReplaceAll(message, token, redacted)
+	}
+	if message == err.Error() {
+		return err
+	}
+	return &redactedError{message: message, err: err}
+}
+
+// redactedError shows message in place of err's text.
+type redactedError struct {
+	message string
+	err     error
+}
+
+func (e *redactedError) Error() string { return e.message }
+
+func (e *redactedError) Unwrap() error { return e.err }
 
 // connectionError names the connection in err, unless it does already.
 func connectionError(name string, err error) error {

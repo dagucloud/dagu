@@ -77,12 +77,27 @@ steps:
 }
 
 // A mail account's connection is checked when a step uses the account, so
-// the run's other steps run, and the step that uses it fails, naming it.
+// the run's other steps run, and the step that uses it fails, naming it
+// and the reason.
 func TestAgent_MailConnectionCheckedAtUse(t *testing.T) {
 	t.Parallel()
 
-	th := test.Setup(t)
-	dag := th.DAG(t, `
+	tests := []struct {
+		name    string
+		labels  string
+		checker agent.ConnectionChecker
+		wantErr string
+	}{
+		{name: "SwitchOff", labels: "[workspace=ops]", checker: agent.NewDisabledConnectionChecker(), wantErr: "connections are not enabled"},
+		{name: "NoWorkspace", labels: "[workspace=ops, workspace=sales]", checker: &missingConnections{}, wantErr: "the DAG's workspace labels name no single valid workspace"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			th := test.Setup(t)
+			dag := th.DAG(t, `
+labels: `+tt.labels+`
 mail_accounts:
   ops@example.com:
     imap: {host: imap.example.com}
@@ -95,14 +110,16 @@ steps:
     action: mail.search
     with: {mailbox: ops@example.com}
 `)
-	dagAgent := dag.Agent(test.WithAgentOptions(agent.Options{ConnectionChecker: agent.NewDisabledConnectionChecker()}))
-	dagAgent.RunError(t)
+			dagAgent := dag.Agent(test.WithAgentOptions(agent.Options{ConnectionChecker: tt.checker}))
+			dagAgent.RunError(t)
 
-	nodes := dagAgent.Status(th.Context).Nodes
-	require.Len(t, nodes, 2)
-	require.Equal(t, ir.NodeSucceeded, nodes[0].Status)
-	require.Equal(t, ir.NodeFailed, nodes[1].Status)
-	require.Contains(t, nodes[1].Error, `connection "ops-mail": connections are not enabled`)
+			nodes := dagAgent.Status(th.Context).Nodes
+			require.Len(t, nodes, 2)
+			require.Equal(t, ir.NodeSucceeded, nodes[0].Status)
+			require.Equal(t, ir.NodeFailed, nodes[1].Status)
+			require.Contains(t, nodes[1].Error, `connection "ops-mail": `+tt.wantErr)
+		})
+	}
 }
 
 // Two workspace labels name no workspace, so the run is not checked against

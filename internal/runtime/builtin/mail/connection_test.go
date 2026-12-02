@@ -77,7 +77,8 @@ func connectionContext(source *fakeSource) context.Context {
 
 // A sign-in whose token the server rejects reports that token once and
 // signs in again with the token the source returns; a second rejection, or
-// any other failure, is the step's error.
+// any other failure, is the step's error, which shows no token even when
+// the server echoes it.
 func TestConnectionSignIn(t *testing.T) {
 	t.Parallel()
 	errDown := errors.New("connection refused")
@@ -120,12 +121,13 @@ func TestConnectionSignIn(t *testing.T) {
 				require.NoError(t, err)
 				sent = append(sent, token.AccessToken)
 				if failure := tt.failures[token.AccessToken]; failure != nil {
-					return fmt.Errorf("authentication failed: %w", failure)
+					return fmt.Errorf("authentication failed for %s: %w", token.AccessToken, failure)
 				}
 				return nil
 			})
 			if tt.wantErr != nil {
 				require.ErrorIs(t, err, tt.wantErr)
+				assert.Equal(t, "authentication failed for ***: "+tt.wantErr.Error(), err.Error())
 			} else {
 				require.NoError(t, err)
 			}
