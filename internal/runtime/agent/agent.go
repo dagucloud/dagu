@@ -318,6 +318,9 @@ type Agent struct {
 	// secretReferenceResolver resolves registry refs without requiring local store access.
 	secretReferenceResolver providers.ReferenceResolver
 	connectionChecker       ConnectionChecker
+	// runConns is where the run gets its connections, made on first use.
+	runConnsOnce sync.Once
+	runConns     runtime.Connections
 	// secretMasker redacts resolved secret values from status/history snapshots.
 	secretMasker *masking.Masker
 	// secretValues, when non-nil, replaces the providers of DAG secrets.
