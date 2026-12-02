@@ -156,7 +156,8 @@ puts a system message first when the request has none. The section lists each
 skill as `- <name>: <description>`. It tells the model to call `load_skill`
 with a name. The session record of the step does not hold this section.
 
-A step with no skill gets no section and no `load_skill` tool.
+A step with no skill gets no section, and no tool `load_skill` or
+`read_skill_file`.
 
 The tools `load_skill` and `read_skill_file` take places in the catalog. They
 count against `max_tools`. On a `chat.completion` step with a skill, a DAG tool
@@ -166,7 +167,8 @@ Dagu does not evaluate value references in the body of a skill.
 
 ### Skill record
 
-The record of the catalog shows `load_skill` as a tool with the source `skills`.
+The record of the catalog shows `load_skill` and `read_skill_file`, when the
+step has them, as tools with the source `skills`.
 
 Dagu also saves the skills of the step with the session record. For each skill,
 the record has the name, the description and the hash. The record has no body.
@@ -350,7 +352,8 @@ The tool names of an `mcp` entry are known when the step starts. A name that
 another tool of the catalog has, or a name longer than 64 characters, fails
 the step. The error names the two sources.
 
-The name `load_skill` is a validation error when the step has a skill.
+On a `chat.completion` step with a skill, the names `load_skill` and
+`read_skill_file` are a validation error.
 
 The name `respond` is a validation error when the step has `output_schema`.
 
