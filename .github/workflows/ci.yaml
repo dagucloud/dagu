@@ -625,3 +625,37 @@ jobs:
         with:
           path: ${{ steps.go.outputs.cache-paths }}
           key: ${{ steps.go.outputs.cache-key }}
+
+  # Each commit on main saves its Go caches under keys of its own, and a
+  # restore takes the newest, so the older ones only fill the 10 GB the
+  # repository may keep, and GitHub then evicts caches still in use, such as
+  # the Windows one. This job keeps the newest Go cache of each kind and
+  # deletes the rest. It checks out no code, since its token may delete caches.
+  prune-go-caches:
+    name: Prune Go caches
+    needs: [golint, test-ubuntu, test-windows]
+    if: ${{ !cancelled() && github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - name: Delete all but the newest Go cache of each kind
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          # A key ends in the hash of go.sum and the commit; the rest names
+          # the kind, such as go-test-Windows.
+          seen=" "
+          gh cache list --ref refs/heads/main --key go- --sort created_at --order desc \
+            --limit 100 --json id,key --jq '.[] | "\(.id) \(.key)"' |
+            while read -r id key; do
+              kind="${key%-*-*}"
+              if [[ "${seen}" == *" ${kind} "* ]]; then
+                gh cache delete "${id}"
+                echo "Deleted ${key}"
+              else
+                seen+="${kind} "
+              fi
+            done
