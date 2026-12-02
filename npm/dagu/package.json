@@ -31,7 +31,7 @@
     "postinstall": "node ./install.js"
   },
   "dependencies": {
-    "tar": "^7.4.3"
+    "tar": "^8.0.2"
   },
   "optionalDependencies": {
     "@dagucloud/dagu-darwin-arm64": "0.0.0-development",
