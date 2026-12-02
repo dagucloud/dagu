@@ -105,7 +105,8 @@ func TestEphemeralRunAttemptsFollowTheRoot(t *testing.T) {
 	dag, err := spec.LoadYAML(ctx, []byte("name: eph\nsteps:\n  - run: echo hi\n"))
 	require.NoError(t, err)
 	repo := newEphemeralTestRepository(t, nil)
-	writeTestRun(t, repo, dag, "root", ir.Failed, time.Now(), true)
+	// Attempts sort by their millisecond, so the retry below must come later.
+	writeTestRun(t, repo, dag, "root", ir.Failed, time.Now().Add(-time.Second), true)
 	root := ir.NewDAGRunRef(dag.Name, "root")
 
 	retry, err := repo.CreateAttempt(ctx, dag, time.Now(), "root", persis.DAGRunCreateAttemptOptions{Retry: true})
@@ -141,7 +142,8 @@ func TestEphemeralOptionFollowsHistoryRoot(t *testing.T) {
 	dag, err := spec.LoadYAML(ctx, []byte("name: eph\nsteps:\n  - run: echo hi\n"))
 	require.NoError(t, err)
 	repo := newEphemeralTestRepository(t, nil)
-	writeTestRun(t, repo, dag, "root", ir.Failed, time.Now(), false)
+	// Attempts sort by their millisecond, so the retry below must come later.
+	writeTestRun(t, repo, dag, "root", ir.Failed, time.Now().Add(-time.Second), false)
 	root := ir.NewDAGRunRef(dag.Name, "root")
 
 	retry, err := repo.CreateAttempt(ctx, dag, time.Now(), "root", persis.DAGRunCreateAttemptOptions{Retry: true, Ephemeral: true})
