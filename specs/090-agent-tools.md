@@ -10,6 +10,13 @@ yet. `chat.completion` takes the list form of `tools`, as
 [Spec 059](059-chat-completion.md#tool-calling) states. Each change that
 implements a part of this spec updates this status.
 
+**Open items.** These points are not decided:
+
+- Whether the inline form of `tools.mcp` folds into `mcp_servers`, as
+  [Spec 095](095-mcp-servers.md#status) leaves open. Until then, this spec
+  does not define how the tools of `mcp_servers` share the catalog of a step:
+  their order, the check of their names and `max_tools`.
+
 ## Scope
 
 This spec defines:
@@ -36,8 +43,9 @@ This spec does not define:
 - the action catalog of an agent DAG. See [Spec 032: Agent DAGs](032-agent-dag.md).
 - the approval of a tool call by a person
 - MCP servers that Dagu starts as a local process
-- the MCP server entries of the AI page, their credentials and the MCP relay. See
-  [Spec 095](095-mcp-servers.md).
+- MCP servers with a credential, which a step names in `mcp_servers`. See
+  [Spec 095](095-mcp-servers.md#one-key).
+- the model of a step. See [Spec 093](093-model-connections.md#steps).
 - remote action packages as tools
 - REST, Web UI, MCP server, authentication or authorization behavior
 
@@ -57,6 +65,8 @@ author gives instructions to the model in skills.
 - [Spec 032: Agent DAGs](032-agent-dag.md)
 - [Spec 059: Chat Completion Action](059-chat-completion.md)
 - [Spec 091: Agent Node](091-agent-node.md)
+- [Spec 093: Model Connections](093-model-connections.md)
+- [Spec 095: MCP Servers](095-mcp-servers.md)
 - [Spec 096: Skills](096-skills.md)
 - [Spec 104: References to Agent Output](104-agent-output.md)
 
@@ -272,27 +282,19 @@ An entry of `mcp` has these keys.
 
 | Key | Type | Rule |
 | --- | --- | --- |
-| `name` | string | Required. Matches `^[a-z][a-z0-9-]*$`. The label of the server, or the name of a MCP server entry. The name of a named entry matches `^[a-z][a-z0-9-]{0,63}$`, the rule of a MCP server entry. |
-| `url` | string | Required for an inline entry. The scheme MUST be `http` or `https`. A named entry has no `url`. |
-| `headers` | map | Optional. Strings only. Valid with `url` only. |
+| `name` | string | Required. Matches `^[a-z][a-z0-9-]*$`. The label of the server. |
+| `url` | string | Required. The scheme MUST be `http` or `https`. |
+| `headers` | map | Optional. Strings only. |
 | `allow` | list | Required. Not empty. Names of server tools. |
 
 Two entries with the same `name` are a validation error. The name `dagu`
 belongs to the tool bridge of Spec 091 and is a validation error.
 
-An entry with no `url` is a named entry. It names a MCP server entry of the MCP
-tab of the AI page. The URL and the credentials of the server stay in the
-coordinator. The MCP traffic of the step goes through the relay of the gateway.
-The key `allow` stays required. The coordinator refuses a `tools/call` for a tool
-outside `allow`. A named entry with `headers` is a validation error.
-
-An entry with `url` is an inline entry. It needs no gateway. A header value of an inline entry is visible to the agent in the MCP
-config of the attempt. Use a named entry for a credential. See [Spec
-095](095-mcp-servers.md#mcp-servers-with-credentials).
-
-Only a `chat.completion` step and an `agent.run` step can have a named entry. The
-`llm` block of a DAG cannot have one. A named entry also needs a worker that
-announces the capability `ai_relay.v1`.
+An entry of `mcp` is the inline form. It is for a server that needs no
+credential. A header value of an entry reaches the agent of an `agent.run`
+step. A server with a credential is an `mcp` connection that the step names in
+`mcp_servers`. See [Spec 095](095-mcp-servers.md#one-key). Whether the inline
+form folds into `mcp_servers` is open. See [Status](#status).
 
 On an `agent.run` step, the CLI agent connects to the server, lists its tools
 and calls them. Dagu writes the server in the MCP config of the attempt. The
@@ -306,10 +308,6 @@ Dagu connects with the MCP streamable HTTP transport and calls `tools/list`.
 Each name in `allow` MUST be in the list of the server. A name that the server
 does not list fails the step. The error names the tool and the URL. A failed
 connection at this point fails the step.
-
-For a named entry, Dagu connects to the relay of the step on `127.0.0.1`, with the
-secret of the relay. The coordinator connects to the server with the credentials
-of the entry. Dagu reads `tools/list` through the relay when the step starts.
 
 Only the tools in `allow` join the catalog. Each one keeps the description and
 the input schema that the server gives. Its tool name is
@@ -565,8 +563,7 @@ gives the path of the key.
 - a value of `dags`, or of a category, that is not a list
 - an item of the deprecated list form of `tools` that is not the name of a DAG
 - an entry with no `name`, or an `mcp` entry with no `allow`
-- an `mcp` entry with `headers` and no `url`, or with a `url` that is empty
-- an `mcp` entry with no `url` in the `llm` block of a DAG
+- an `mcp` entry with no `url`, or with a `url` that is empty
 - two entries that give the same tool name, a tool name above 64 characters,
   or two `mcp` entries with the same `name`
 - a `builtin` category on a `chat.completion` step
@@ -590,8 +587,6 @@ These cases fail the step at run time.
 - an `mcp` tool in `allow` that the server does not list
 - a failed connection to an MCP server during the build of the catalog
 - an MCP tool name that another tool has, or that is above 64 characters
-- a named `mcp` entry whose server entry does not exist, or that the DAG may not
-  use. The reasons are `mcp_server_unknown` and `mcp_server_forbidden`.
 - a catalog of more than `max_tools` tools
 
 ## Examples
