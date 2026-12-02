@@ -73,6 +73,7 @@ import { issueRows } from './issueRows';
 import { IssuesPopover } from './IssuesPopover';
 import { DraftRecoveryCard } from './DraftRecoveryCard';
 import { NoticeLine, type NoticeLineItem } from './NoticeLine';
+import { useEditorConnections } from './useEditorConnections';
 import { YamlTools } from './YamlTools';
 import { attributeIssues } from '@/features/visual-editor/doc/issues';
 import { applyTextEdits } from '@/features/visual-editor/doc/patch';
@@ -456,6 +457,13 @@ function DAGSpec({
     isSame: isSameYaml,
   });
 
+  // The workspace is known once the DAG is read.
+  const editorConnections = useEditorConnections(
+    data ? dagWorkspaceName : null,
+    remoteNode,
+    currentValue
+  );
+
   const { copy: copySpec } = useCopyFeedback();
 
   // Unsaved text stays in browser storage and is offered back after a reload.
@@ -832,12 +840,14 @@ function DAGSpec({
       ),
       mergeCustomActionHints(inheritedCustomActions, effectiveLocalActions),
       effectiveLocalHarnesses,
-      calendarNames
+      calendarNames,
+      editorConnections
     );
   }, [
     baseSchema,
     calendarsSettled,
     calendarNames,
+    editorConnections,
     effectiveLocalActions,
     effectiveLocalHarnesses,
     effectiveLegacyDefinitions,

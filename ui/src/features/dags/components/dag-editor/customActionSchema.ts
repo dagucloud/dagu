@@ -5,6 +5,10 @@ import { applyCalendarNameExamples } from '@/lib/calendarNameExamples';
 import { dereferenceSchema, type JSONSchema } from '@/lib/schema-utils';
 import { parseAllDocuments } from 'yaml';
 import type { components } from '../../../../api/v1/schema';
+import {
+  applyConnectionCompletion,
+  type EditorConnectionHint,
+} from './connectionSchema';
 
 export interface EditorLegacyDefinitionHint {
   name: string;
@@ -724,21 +728,24 @@ const BUILT_SCHEMAS_KEPT = 8;
 
 /**
  * The schema of the editor: the base schema with the legacy definitions, the
- * custom actions, the harnesses and the calendar names of the document. The
- * same inputs give the same schema object, which the caller must not change.
+ * custom actions, the harnesses and the calendar names of the document, and
+ * the connections of its workspace. The same inputs give the same schema
+ * object, which the caller must not change.
  */
 export function buildAugmentedDAGSchema(
   baseSchema: JSONSchema,
   legacyDefinitions: EditorLegacyDefinitionHint[],
   actions: EditorCustomActionHint[] = [],
   harnesses: string[] = [],
-  calendarNames: string[] = []
+  calendarNames: string[] = [],
+  connections: EditorConnectionHint[] = []
 ): JSONSchema {
   const key = JSON.stringify([
     legacyDefinitions,
     actions,
     harnesses,
     calendarNames,
+    connections,
   ]);
   let built = builtSchemas.get(baseSchema);
   if (!built) {
@@ -756,7 +763,8 @@ export function buildAugmentedDAGSchema(
     legacyDefinitions,
     actions,
     harnesses,
-    calendarNames
+    calendarNames,
+    connections
   );
   built.set(key, schema);
   if (built.size > BUILT_SCHEMAS_KEPT) {
@@ -770,7 +778,8 @@ function buildSchema(
   legacyDefinitions: EditorLegacyDefinitionHint[],
   actions: EditorCustomActionHint[],
   harnesses: string[],
-  calendarNames: string[]
+  calendarNames: string[],
+  connections: EditorConnectionHint[]
 ): JSONSchema {
   // A structured copy keeps the objects that the base shares: a JSON copy
   // would expand each use of a definition into its own copy.
@@ -783,6 +792,7 @@ function buildSchema(
       ...new Set([...calendarNames, 'none']),
     ]);
   }
+  applyConnectionCompletion(augmented, connections);
 
   if (legacyDefinitions.length === 0 && actions.length === 0) {
     for (const schema of collectStepSchemas(augmented)) {
