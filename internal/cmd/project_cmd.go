@@ -4,6 +4,7 @@
 package cmd
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"slices"
@@ -110,10 +111,12 @@ func projectListCommand() *cobra.Command {
 		Use:   "list",
 		Short: "List the registered projects",
 	}, cobra.NoArgs, func(ctx *Context, _ []string) error {
-		projects, err := projectregistry.New(ctx.Config.Paths.DataDir).List(ctx)
+		registry := projectregistry.New(ctx.Config.Paths.DataDir)
+		projects, err := registry.List(ctx)
 		if err != nil {
 			return err
 		}
+		inPlace := registry.InPlace(ctx.Config.Paths.ProjectsDir)
 		// The first server start registers the default project.
 		if !slices.ContainsFunc(projects, func(p project.Project) bool { return p.Name == project.DefaultName }) {
 			projects = append(projects, project.Project{Name: project.DefaultName, DisplayName: project.DefaultName})
@@ -131,7 +134,11 @@ func projectListCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if _, err := fmt.Fprintf(w, "%s\t%s\t%s\t%s\n", p.Name, p.DisplayName, projectState(p, paths.DAGsDir), paths.DAGsDir); err != nil {
+			state, err := projectState(ctx, p, paths.DAGsDir, inPlace)
+			if err != nil {
+				return err
+			}
+			if _, err := fmt.Fprintf(w, "%s\t%s\t%s\t%s\n", p.Name, p.DisplayName, state, paths.DAGsDir); err != nil {
 				return err
 			}
 		}
@@ -152,15 +159,21 @@ func compareProjects(a, b string) int {
 	return strings.Compare(a, b)
 }
 
-// projectState tells whether p is being deleted, or is missing its DAG
-// directory.
-func projectState(p project.Project, dagsDir string) string {
+// projectState tells whether p is being deleted, or is missing: neither its
+// DAG directory nor any file that runs in place as its exists.
+func projectState(ctx context.Context, p project.Project, dagsDir string, inPlace project.InPlaceRecords) (string, error) {
 	switch {
 	case p.Deleting:
-		return projectStateDeleting
-	case !fileutil.FileExists(dagsDir):
-		return projectStateMissing
-	default:
-		return projectStateActive
+		return projectStateDeleting, nil
+	case fileutil.FileExists(dagsDir):
+		return projectStateActive, nil
 	}
+	files, err := inPlace.InPlaceFiles(ctx, p.Name)
+	if err != nil {
+		return "", fmt.Errorf("read the files that run in place as project %s: %w", p.Name, err)
+	}
+	if slices.ContainsFunc(files, fileutil.FileExists) {
+		return projectStateActive, nil
+	}
+	return projectStateMissing, nil
 }

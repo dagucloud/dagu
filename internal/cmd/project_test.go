@@ -401,6 +401,34 @@ func TestProjectCommands(t *testing.T) {
 	assert.Equal(t, []string{"weather", "weather", "active"}, row(lines[4], filepath.Join(h.dags, "projects", "weather")))
 }
 
+// A migrated project with no DAG directory is active while a file that runs
+// in place as its exists, and missing once that file is gone.
+func TestProjectListInPlaceProject(t *testing.T) {
+	t.Parallel()
+	h := newProjectsHome(t, true)
+	file := h.file(t, "invoices.yaml")
+	real, err := filepath.EvalSymlinks(file)
+	require.NoError(t, err)
+	_, err = projectregistry.New(filepath.Join(h.home, "data")).RegisterMigrated(context.Background(),
+		project.CreateInput{Name: "billing", MigratedFrom: "billing", InPlaceFiles: []string{real}})
+	require.NoError(t, err)
+
+	state := func() string {
+		stdout, _, err := h.runDagu(t, []*cobra.Command{Project()}, "project", "list")
+		require.NoError(t, err)
+		for line := range strings.SplitSeq(stdout, "\n") {
+			if fields := strings.Fields(line); len(fields) > 2 && fields[0] == "billing" {
+				return fields[2]
+			}
+		}
+		require.FailNow(t, "billing is not listed", stdout)
+		return ""
+	}
+	assert.Equal(t, projectStateActive, state())
+	require.NoError(t, os.Remove(file))
+	assert.Equal(t, projectStateMissing, state())
+}
+
 // TestStartGivesStepsTheProject proves Spec 102 "Steps": each step of a run
 // gets DAGU_PROJECT set to the run's project while projects are on, and
 // none while they are off. It sets the environment, so it does not run in
