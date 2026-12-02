@@ -62,11 +62,6 @@ func (a *API) launchSeededDAGRun(ctx context.Context, run seededRun) (queued boo
 	if shouldDispatch && run.dag.Type == ir.TypeBuild {
 		return false, buildRequiresLocalAPIError()
 	}
-	if shouldDispatch {
-		if err := a.refuseWorkerRun(); err != nil {
-			return false, err
-		}
-	}
 
 	logDir, artifactDir := a.runDirs()
 	_, seedStatus, err := intake.SeedRun(ctx, intake.SeedRequest{

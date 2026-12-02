@@ -14,9 +14,6 @@ import (
 
 	"github.com/dagucloud/dagu/v2/api/v1"
 	"github.com/dagucloud/dagu/v2/internal/auth"
-	"github.com/dagucloud/dagu/v2/internal/dagrun"
-	"github.com/dagucloud/dagu/v2/internal/dispatch"
-	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/persis"
 	"github.com/dagucloud/dagu/v2/internal/project"
 	"github.com/dagucloud/dagu/v2/internal/service/projectaccess"
@@ -286,74 +283,6 @@ func (a *API) dagNotFoundInProject(ctx context.Context, name string, err error) 
 func hasDAG(ctx context.Context, dags *persis.DAGRepository, name string) bool {
 	_, err := dags.GetMetadata(ctx, name)
 	return !errors.Is(err, os.ErrNotExist) && !errors.Is(err, persis.ErrDAGNotFound)
-}
-
-// refuseWorkerRun refuses to send a run outside the default project to a
-// worker, since the coordinator records it in the default project.
-func (a *API) refuseWorkerRun() error {
-	if err := project.RefuseOtherProject(a.dagRunMgr.Project(), project.ErrWorkerRun); err != nil {
-		return &Error{HTTPStatus: http.StatusBadRequest, Code: api.ErrorCodeBadRequest, Message: err.Error()}
-	}
-	return nil
-}
-
-// refuseResume refuses a manual action on the run of attempt, whose status
-// is status, when resuming the run would send it to a worker outside the
-// default project. queues reports whether the resume goes through the queue
-// of a run's group, as a root run's does; a queued resume is not refused. A
-// sub-DAG run may resume through its root run, so the root run is checked
-// too. It runs before the action is saved, so a refused action changes
-// nothing.
-func (a *API) refuseResume(ctx context.Context, attempt dagrun.Attempt, status *ir.DAGRunStatus, queues bool) error {
-	if !a.inOtherProject() {
-		return nil
-	}
-	dag, err := attempt.ReadDAG(ctx)
-	if err != nil {
-		return fmt.Errorf("read DAG: %w", err)
-	}
-	group := status.ProcGroup
-	if group == "" {
-		group = dag.ProcGroup()
-	}
-	if queues && a.config.FindQueueConfig(group) != nil {
-		return nil
-	}
-	if err := a.refuseResumeOnWorker(ctx, dag, status); err != nil || status.Parent.Zero() {
-		return err
-	}
-	rootAttempt, err := a.dagRunRepository.FindAttempt(ctx, status.Root)
-	if err != nil {
-		return fmt.Errorf("find root attempt: %w", err)
-	}
-	rootStatus, err := rootAttempt.ReadStatus(ctx)
-	if err != nil {
-		return fmt.Errorf("read root status: %w", err)
-	}
-	rootDAG, err := rootAttempt.ReadDAG(ctx)
-	if err != nil {
-		return fmt.Errorf("read root DAG: %w", err)
-	}
-	return a.refuseResumeOnWorker(ctx, rootDAG, rootStatus)
-}
-
-// refuseResumeOnWorker refuses to resume the run of dag whose status is
-// status when the resume would run on a worker: a root run bound to a worker
-// node, or a DAG that dispatches to the coordinator.
-func (a *API) refuseResumeOnWorker(ctx context.Context, dag *ir.DAG, status *ir.DAGRunStatus) error {
-	if status.Parent.Zero() {
-		worker, err := a.boundWorker(ctx, dag, status.TargetNodes, status.BoundWorker, false)
-		if err != nil {
-			return err
-		}
-		if worker != "" {
-			return a.refuseWorkerRun()
-		}
-	}
-	if dispatch.ShouldDispatchToCoordinator(dag, a.coordinatorCli != nil, a.defaultExecMode) {
-		return a.refuseWorkerRun()
-	}
-	return nil
 }
 
 // inOtherProject reports whether the API serves a project other than the

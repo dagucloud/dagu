@@ -919,7 +919,7 @@ func NewServer(setup ServerConfig, opts ...ServerOption) (*Server, error) {
 			}
 			opts = append(opts, apiv1.WithRestartBackoffStore(projectBackoff(setup.RestartBackoffStore, p)))
 			return apiv1.New(stores.DAGRepository, stores.DAGRunRepository, stores.QueueStore, stores.ProcRepository,
-				projectRunManager(pcfg, p, stores), pcfg, cc, sr, mr, rs, opts...), nil
+				projectRunManager(pcfg, p, stores), pcfg, projectCoordinator(cc, p), sr, mr, rs, opts...), nil
 		}
 	}
 

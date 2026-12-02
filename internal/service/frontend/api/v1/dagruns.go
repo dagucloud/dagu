@@ -1524,9 +1524,6 @@ func (a *API) ApproveDAGRunStep(ctx context.Context, request api.ApproveDAGRunSt
 	if err != nil {
 		return nil, fmt.Errorf("error waiting for dag-run to settle: %w", err)
 	}
-	if err := a.refuseResume(ctx, attempt, dagStatus, true); err != nil {
-		return nil, err
-	}
 	if dagStatus.Status != ir.Waiting {
 		return &api.ApproveDAGRunStep400JSONResponse{
 			Code:    api.ErrorCodeBadRequest,
@@ -1649,9 +1646,6 @@ func (a *API) ApproveSubDAGRunStep(ctx context.Context, request api.ApproveSubDA
 	dagStatus, err = a.waitForManualStepMutationReady(ctx, attempt, dagStatus)
 	if err != nil {
 		return nil, fmt.Errorf("error waiting for sub DAG-run to settle: %w", err)
-	}
-	if err := a.refuseResume(ctx, attempt, dagStatus, false); err != nil {
-		return nil, err
 	}
 	if dagStatus.Status != ir.Waiting {
 		return &api.ApproveSubDAGRunStep400JSONResponse{
@@ -2095,9 +2089,6 @@ func (a *API) PushBackDAGRunStep(ctx context.Context, request api.PushBackDAGRun
 	if err != nil {
 		return nil, fmt.Errorf("error waiting for dag-run to settle: %w", err)
 	}
-	if err := a.refuseResume(ctx, attempt, dagStatus, true); err != nil {
-		return nil, err
-	}
 	if dagStatus.Status != ir.Waiting {
 		return &api.PushBackDAGRunStep400JSONResponse{
 			Code:    api.ErrorCodeBadRequest,
@@ -2233,9 +2224,6 @@ func (a *API) PushBackSubDAGRunStep(ctx context.Context, request api.PushBackSub
 	dagStatus, err = a.waitForManualStepMutationReady(ctx, attempt, dagStatus)
 	if err != nil {
 		return nil, fmt.Errorf("error waiting for sub DAG-run to settle: %w", err)
-	}
-	if err := a.refuseResume(ctx, attempt, dagStatus, false); err != nil {
-		return nil, err
 	}
 	if dagStatus.Status != ir.Waiting {
 		return &api.PushBackSubDAGRunStep400JSONResponse{
@@ -3405,9 +3393,6 @@ func (a *API) retryDAGRun(ctx context.Context, dagName, dagRunID, retryDagRunID,
 	if worker != "" || dispatch.ShouldDispatchToCoordinator(dag, a.coordinatorCli != nil, a.defaultExecMode) {
 		if dag.Type == ir.TypeBuild {
 			return retryDAGRunResult{}, buildRequiresLocalAPIError()
-		}
-		if err := a.refuseWorkerRun(); err != nil {
-			return retryDAGRunResult{}, err
 		}
 		dag, err = a.refreshBaseSMTP(ctx, dag, prevStatus)
 		if err != nil {
@@ -4683,9 +4668,6 @@ func (a *API) resumeManagedAttempt(ctx context.Context, dag *ir.DAG, status *ir.
 		}
 	}
 	if worker != "" || dispatch.ShouldDispatchToCoordinator(dag, a.coordinatorCli != nil, a.defaultExecMode) {
-		if err := a.refuseWorkerRun(); err != nil {
-			return err
-		}
 		dag, err = a.refreshBaseSMTP(ctx, dag, status)
 		if err != nil {
 			return err

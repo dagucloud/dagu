@@ -15,6 +15,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
+	"github.com/dagucloud/dagu/v2/internal/dispatch"
 	"github.com/dagucloud/dagu/v2/internal/eventstore"
 	"github.com/dagucloud/dagu/v2/internal/persis"
 	persisfile "github.com/dagucloud/dagu/v2/internal/persis/file"
@@ -22,6 +23,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/project"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
 	"github.com/dagucloud/dagu/v2/internal/schedulerstate"
+	"github.com/dagucloud/dagu/v2/internal/service/coordinator"
 	apiv1 "github.com/dagucloud/dagu/v2/internal/service/frontend/api/v1"
 )
 
@@ -227,4 +229,10 @@ func projectBackoff(backoff schedulerstate.RestartBackoffStore, p project.Projec
 // projectRunManager returns the manager of the runs of p.
 func projectRunManager(cfg *config.Config, p project.Project, stores *persisfile.ProjectStores) runtime.Manager {
 	return runtime.NewManager(stores.DAGRunRepository, stores.ProcRepository, cfg, runtime.WithManagerProject(p.Name))
+}
+
+// projectCoordinator returns cc addressing the runs of p's own DAGs, so the
+// runs that p's API sends to workers, cancels, or reads are p's.
+func projectCoordinator(cc coordinator.Client, p project.Project) coordinator.Client {
+	return coordinator.InProject(cc, dispatch.ProjectScope{ID: p.ID})
 }

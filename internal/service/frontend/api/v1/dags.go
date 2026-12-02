@@ -1960,9 +1960,6 @@ func (a *API) startPreparedDAGRunWithOptions(
 		if dag.Type == ir.TypeBuild {
 			return nil, buildRequiresLocalAPIError()
 		}
-		if err := a.refuseWorkerRun(); err != nil {
-			return nil, err
-		}
 		timeout := 10 * time.Second
 		if osrt.GOOS == "windows" {
 			timeout = 20 * time.Second
