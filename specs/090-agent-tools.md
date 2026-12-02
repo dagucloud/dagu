@@ -392,6 +392,12 @@ The schema is as follows.
   [Spec 032](032-agent-dag.md).
 - For any other step, the tool has no arguments.
 
+A tool step must not evaluate text that the model sets: an input of this
+schema. The target step fails when it starts if the template of the custom
+action puts such an input into a command, a script, a precondition or an
+`eval`. The child DAG of a `dag.run` tool step gets the check of a tool DAG in
+[Spec 059](059-chat-completion.md#tool-calling).
+
 A call resets the step and runs it. One tool step runs at most 5 times in one
 DAG run. A later call is refused as a tool error.
 
@@ -546,6 +552,7 @@ These cases fail the step at run time.
 
 - a DAG of an entry of `dags` that Dagu cannot find
 - a `params` key that the schema does not declare
+- a tool DAG or a tool step that evaluates text that the model sets
 - an `mcp` tool in `allow` that the server does not list
 - an MCP server that lists more than 1,000 tools or 1,000 pages
 - a failed connection to an MCP server during the build of the catalog
