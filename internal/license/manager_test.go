@@ -13,6 +13,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -104,7 +105,9 @@ func stopWithTimeout(t *testing.T, m *Manager, timeout time.Duration) {
 	case <-done:
 		// OK
 	case <-time.After(timeout):
-		t.Fatal("Stop() did not return within timeout — possible goroutine leak")
+		// The stacks show what Stop is still waiting for.
+		buf := make([]byte, 1<<20)
+		t.Fatalf("Stop() did not return within timeout — possible goroutine leak\n%s", buf[:runtime.Stack(buf, true)])
 	}
 }
 
