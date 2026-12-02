@@ -285,17 +285,7 @@ func (s *Service) sendSummaryEmail(ctx context.Context, target notificationmodel
 	if from == "" {
 		return errors.New("email sender is not configured")
 	}
-	mailerConfig, err := mailer.BuildConfig(
-		workspaceSettings.SMTP.Host,
-		workspaceSettings.SMTP.Port,
-		workspaceSettings.SMTP.Username,
-		workspaceSettings.SMTP.Password,
-		workspaceSettings.SMTP.OAuth,
-	)
-	if err != nil {
-		return fmt.Errorf("invalid SMTP configuration: %w", err)
-	}
-	return mailer.New(mailerConfig).SendWithRecipients(
-		ctx, from, target.Email.To, target.Email.Cc, target.Email.Bcc, title, html.EscapeString(text), nil,
-	)
+	return s.sendSMTP(ctx, workspaceSettings.SMTP, func(client *mailer.Client) error {
+		return client.SendWithRecipients(ctx, from, target.Email.To, target.Email.Cc, target.Email.Bcc, title, html.EscapeString(text), nil)
+	})
 }

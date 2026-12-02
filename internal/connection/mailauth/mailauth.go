@@ -194,3 +194,22 @@ func connectionError(name string, err error) error {
 	}
 	return fmt.Errorf("connection %q: %w", name, err)
 }
+
+// NotificationConnections returns the notification connection from store,
+// read again on each call so that a change reaches the next notification,
+// with its tokens from tokens. It resolves no other name.
+func NotificationConnections(store connection.Store, tokens broker.Source) broker.Connections {
+	return notificationConnections{Source: tokens, store: store}
+}
+
+type notificationConnections struct {
+	broker.Source
+	store connection.Store
+}
+
+func (n notificationConnections) Connection(ctx context.Context, name string) (*connection.Connection, error) {
+	if name != connection.NotificationName {
+		return nil, connection.ErrNotFound
+	}
+	return n.store.Get(ctx, connection.NotificationKey())
+}

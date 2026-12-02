@@ -58,6 +58,9 @@ func newScheduler(ctx *Context, deps scheduler.Dependencies, projects *persisfil
 	if deps.DAGSettingsStore == nil {
 		return nil, errors.New("DAG settings store is not configured")
 	}
+	if deps.NotificationConnections == nil {
+		deps.NotificationConnections = ctx.notificationConnections()
+	}
 	coordinatorClient, err := ctx.NewCoordinatorClient()
 	if err != nil {
 		return nil, err
@@ -141,6 +144,7 @@ func unitDependencies(ctx *Context, p project.Project, stores *persisfile.Projec
 	deps.LibraryDAGRunRepository, deps.LibraryProcRepository = stores.LibraryRuns()
 	deps.DAGRunLeaseStore = ownLeases(server.DAGRunLeaseStore, dispatch.ProjectScope{ID: p.ID})
 	deps.DispatchTaskStore = server.DispatchTaskStore
+	deps.NotificationConnections = ctx.notificationConnections()
 	return deps, nil
 }
 

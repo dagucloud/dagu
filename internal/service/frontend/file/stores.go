@@ -26,6 +26,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/connection/connect/generic"
 	"github.com/dagucloud/dagu/v2/internal/connection/connect/google"
 	"github.com/dagucloud/dagu/v2/internal/connection/connect/mcpauth"
+	"github.com/dagucloud/dagu/v2/internal/connection/mailauth"
 	"github.com/dagucloud/dagu/v2/internal/connection/statusevent"
 	"github.com/dagucloud/dagu/v2/internal/connection/toolcatalog"
 	"github.com/dagucloud/dagu/v2/internal/dagsettings"
@@ -350,6 +351,18 @@ func newConnectEngine(
 	if err != nil {
 		return nil, nil, err
 	}
+	// Notifications come in bursts, so their broker keeps each token; a
+	// token rejected after a reconnect is swapped for the stored one.
+	notificationTokens, err := broker.New(broker.Config{
+		Store:          connections,
+		Locks:          server.ConnectionLocks(),
+		CacheTokens:    true,
+		OnStatusChange: recorder.Record,
+	})
+	if err != nil {
+		return nil, nil, err
+	}
+	stores.NotificationConnections = mailauth.NotificationConnections(connections, notificationTokens)
 	catalog, err := toolcatalog.New(toolcatalog.Config{
 		Store:  connections,
 		Locks:  server.ConnectionCatalogLocks(),
