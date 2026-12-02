@@ -143,6 +143,15 @@ Implemented so far:
   reconnecting and for connected ones whose reported refresh token expiry
   is within two days. The Connections page and the connection page show
   the time left until that expiry.
+- The DAG editor ([User Interface](#user-interface)): `connection`
+  completes the names of the workspace's connections that fit the field,
+  every one in `mcp.call` and all but `mcp` ones in `http.request` and
+  mail accounts, and an `mcp.call`'s `server`, `tool`, and `arguments`
+  keys complete from its connection's tools. Each list is read once per
+  editor session. Validation reports the admission checks, connections
+  the workspace lacks, and an `mcp` connection in `http.request` or a mail
+  account, as warnings that block no save. It does not yet warn on an app
+  with `agent` set or on a mail `oauth` block.
 
 The tests against Google also settle whether Docs, Sheets, and Slides
 answer `NOT_FOUND` rather than `PERMISSION_DENIED` for a resource ID that
@@ -1587,8 +1596,9 @@ dagu connection apps remove APP
 - The DAG editor reports the [admission checks](#admission-checks) and
   connections that the DAG's project lacks. It warns on an `http.request`,
   mail account, or `smtp` that uses a connection whose app has `agent`
-  set, and on each mail `oauth` block, which is deprecated and keeps
-  working.
+  set, or that uses an `mcp` connection, whose token is issued for its MCP
+  server alone, and on each mail `oauth` block, which is deprecated and
+  keeps working.
 - The run page shows the connection and account of each step that used
   one, and Reconnect next to a step that failed with
   `reconnect_required`.
