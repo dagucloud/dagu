@@ -10,12 +10,6 @@ tool map, or the configuration block `agent_tools`, yet. `chat.completion` takes
 [Spec 059](059-chat-completion.md#tool-calling) states. Each change that
 implements a part of this spec updates this status.
 
-**Open items.** These points are not decided:
-
-- Whether a step also reads a `skills` directory next to its DAG file or in a
-  parent directory. [Spec 096](096-skills.md#open-items) leaves extra skill
-  directories open.
-
 ## Scope
 
 This spec defines:
@@ -68,6 +62,7 @@ to the model in skills.
 - [Spec 093: Model Connections](093-model-connections.md)
 - [Spec 095: MCP Servers](095-mcp-servers.md)
 - [Spec 096: Skills](096-skills.md)
+- [Spec 102: Projects](102-projects.md)
 - [Spec 104: References to Agent Output](104-agent-output.md)
 
 ## Terms
@@ -102,9 +97,11 @@ This section defines the `skills` key of a step and the use of a skill by a
 
 ### Skill files
 
-A step reads its skills from the skills directory of
-[Spec 096](096-skills.md#terms): the directory `skills` at the root of the DAGs
-directory. Dagu reads no other directory for skills.
+A step reads its skills from the skills directory of its project, as
+[Spec 096](096-skills.md#terms) states: the directory `skills` at the top of
+the DAG directory of the project. A library DAG reads the skills of the project
+that runs it. Dagu reads no other directory for skills: not a `skills`
+directory next to the DAG file or in a parent directory.
 
 The folder `skills/<name>/` defines the skill `<name>`. A skill that does not
 follow the format of Spec 096 is refused: Dagu never loads it.
