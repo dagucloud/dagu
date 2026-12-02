@@ -5,6 +5,7 @@ package api
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
@@ -68,8 +69,9 @@ func (a *API) connectionIssues(ctx context.Context, dag *ir.DAG) []api.Validatio
 		case errors.Is(err, connection.ErrNotFound):
 			issues = append(issues, connectionIssue(firstField(fields, ref.Name), missingConnectionMessage(ref, ws)))
 		default:
+			// A record that cannot be read is skipped; the others are still
+			// checked.
 			logger.Warn(ctx, "Failed to read a connection of a validated DAG", tag.Name(ref.Name), tag.Error(err))
-			return nil
 		}
 	}
 	for _, field := range fields {
@@ -191,9 +193,17 @@ func connectionFields(dag *ir.DAG) []connectionField {
 			fields = append(fields, connectionField{
 				ref: ir.ConnectionRef{Name: account.Connection}, consumer: spec.ConnectionConsumerMail,
 				label:     fmt.Sprintf("mail account %q", address),
-				fieldPath: fmt.Sprintf("mail_accounts[%q].connection", address),
+				fieldPath: "mail_accounts[" + jsonQuote(address) + "].connection",
 			})
 		}
 	}
 	return fields
+}
+
+// jsonQuote returns s as a JSON string, the form a field path gives a key
+// that holds a dot.
+func jsonQuote(s string) string {
+	// Marshaling a string never fails.
+	b, _ := json.Marshal(s)
+	return string(b)
 }
