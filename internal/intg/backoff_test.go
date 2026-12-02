@@ -24,7 +24,7 @@ func TestRetryPolicy_WithExponentialBackoff(t *testing.T) {
   - name: failing-step
     %s
     retry_policy:
-      limit: 3
+      limit: 2
       interval_sec: 1
       backoff: 2.0
       exit_code: [1]
@@ -51,13 +51,11 @@ func TestRetryPolicy_WithExponentialBackoff(t *testing.T) {
 	assert.Equal(t, ir.NodeFailed, dagRunStatus.Nodes[0].Status)
 	assert.Equal(t, "failing-step", dagRunStatus.Nodes[0].Step.Name)
 
-	// Verify it retried exactly 3 times
-	assert.Equal(t, 3, dagRunStatus.Nodes[0].RetryCount, "Step should have retried exactly 3 times")
+	assert.Equal(t, 2, dagRunStatus.Nodes[0].RetryCount, "Step should have retried exactly 2 times")
 
-	// Verify total time is approximately correct
-	// Expected intervals: initial, then 1s, 2s, 4s = 7s minimum
-	totalTime := time.Since(startTime)
-	assert.GreaterOrEqual(t, totalTime, 6*time.Second, "Total time should be at least 6 seconds")
+	// Two waits that grow take at least 1 s + 2 s; a fixed interval would
+	// take 2 s.
+	assert.GreaterOrEqual(t, time.Since(startTime), 2500*time.Millisecond, "the retry interval should grow")
 }
 
 func TestRepeatPolicy_WithExponentialBackoff(t *testing.T) {
@@ -70,7 +68,7 @@ func TestRepeatPolicy_WithExponentialBackoff(t *testing.T) {
     %s
     repeat_policy:
       repeat: while
-      limit: 4
+      limit: 3
       interval_sec: 1
       backoff: 2.0
       exit_code: [0]  # Repeat while exit code is 0
@@ -95,13 +93,11 @@ func TestRepeatPolicy_WithExponentialBackoff(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, dagRunStatus)
 
-	// Verify it repeated exactly 4 times
 	require.Len(t, dagRunStatus.Nodes, 1)
 	assert.Equal(t, ir.NodeSucceeded, dagRunStatus.Nodes[0].Status)
-	assert.Equal(t, 4, dagRunStatus.Nodes[0].DoneCount, "Step should have executed exactly 4 times")
+	assert.Equal(t, 3, dagRunStatus.Nodes[0].DoneCount, "Step should have executed exactly 3 times")
 
-	// Verify timing
-	// Expected intervals: initial, then 1s, 2s, 4s = 7s minimum
-	totalTime := time.Since(startTime)
-	assert.GreaterOrEqual(t, totalTime, 6*time.Second, "Total time should be at least 6 seconds")
+	// Two waits that grow take at least 1 s + 2 s; a fixed interval would
+	// take 2 s.
+	assert.GreaterOrEqual(t, time.Since(startTime), 2500*time.Millisecond, "the repeat interval should grow")
 }

@@ -13,7 +13,6 @@ import (
 
 	"github.com/moby/moby/api/types/container"
 	"github.com/moby/moby/client"
-	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/dagucloud/dagu/v2/internal/ir"
@@ -617,25 +616,11 @@ func createLongRunningContainer(t *testing.T, th test.Helper, dockerClient *clie
 	return created.ID
 }
 
+// removeContainer kills and removes a container. A forced removal kills at
+// once, where a stop would wait out its grace period: the containers here
+// run a shell loop as PID 1, which ignores the stop signal.
 func removeContainer(t *testing.T, th test.Helper, dockerClient *client.Client, containerID string) {
 	t.Helper()
-
-	const (
-		stopTimeout  = 5 * time.Second
-		pollInterval = 100 * time.Millisecond
-	)
-
-	// Stop the container gracefully
-	if _, err := dockerClient.ContainerStop(th.Context, containerID, client.ContainerStopOptions{}); err != nil {
-		t.Logf("failed to stop container %s: %v", containerID, err)
-	}
-
-	// Wait for container to stop with timeout
-	if !waitForContainerStop(t, th, dockerClient, containerID, stopTimeout, pollInterval) {
-		t.Logf("timeout waiting for container %s to stop, forcing removal", containerID)
-	}
-
-	// Remove the container
 	if _, err := dockerClient.ContainerRemove(th.Context, containerID, client.ContainerRemoveOptions{Force: true}); err != nil {
 		t.Logf("failed to remove container %s: %v", containerID, err)
 	}
@@ -663,20 +648,6 @@ func waitForContainerRunning(ctx context.Context, dockerClient *client.Client, c
 		}
 	}
 	return fmt.Errorf("timeout waiting for container %s to be running", containerID)
-}
-
-func waitForContainerStop(t *testing.T, th test.Helper, dockerClient *client.Client, containerID string, timeout, pollInterval time.Duration) bool {
-	t.Helper()
-
-	var stopped = assert.Eventually(t, func() bool {
-		inspect, err := inspectContainer(th.Context, dockerClient, containerID)
-		if err != nil {
-			return true
-		}
-		return !inspect.State.Running
-	}, timeout, pollInterval)
-
-	return stopped
 }
 
 // TestStepLevelContainer tests the new step-level container syntax
