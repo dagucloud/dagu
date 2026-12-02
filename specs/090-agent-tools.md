@@ -22,8 +22,8 @@ implements a part of this spec updates this status.
 This spec defines:
 
 - the `skills` key of a step and the search of the `skills/` directory
-- the use of skills by a step: the system message and the tool `load_skill`
-  (the skill folders and the format are in [Spec 096](096-skills.md))
+- the use of skills by a step: the system message and the tools `load_skill`
+  and `read_skill_file`
 - the key `dags` of `chat.completion` and `agent.run`, and the keys `name` and
   `params` of an entry
 - the tool map in `with.tools` of `chat.completion` and `agent.run`, and its
@@ -36,8 +36,8 @@ This spec defines:
 This spec does not define:
 
 - the loop of tool calls. See [Spec 059: Chat Completion Action](059-chat-completion.md).
-- the format of a skill, the skill folder, the API of the skills and the tool
-  `read_skill_file`. See [Spec 096: Skills](096-skills.md).
+- the format of a skill, the skill folder and the API of the skills. See
+  [Spec 096: Skills](096-skills.md).
 - the tool bridge of a CLI agent, the mount of the skills of a CLI agent and
   the other keys of `agent.run`. See [Spec 091: Agent Node](091-agent-node.md).
 - the action catalog of an agent DAG. See [Spec 032: Agent DAGs](032-agent-dag.md).
@@ -95,11 +95,10 @@ A skill gives instructions to the model. The model reads the instructions only
 when it needs them. This keeps the system message short.
 
 [Spec 096: Skills](096-skills.md) defines the skill folders, the format of
-`SKILL.md`, the rules that refuse a skill, the hash and the API. It also defines
-the tools `load_skill` and `read_skill_file`, and the mount of a skill for a CLI
-agent.
-This section defines the `skills` key of a step and the part of the use that
-belongs to the tool map.
+`SKILL.md`, the rules that refuse a skill, the hash and the API.
+[Spec 091](091-agent-node.md) defines the mount of a skill for a CLI agent.
+This section defines the `skills` key of a step and the use of a skill by a
+`chat.completion` step.
 
 ### Skill files
 
@@ -125,8 +124,9 @@ both actions: `skills must be a list of skill names`. An empty list is valid.
 The key is valid in the `with` of a `chat.completion` step, in the `with` of an
 `agent.run` step, and in the `llm` block. A step names at most 20 skills. Dagu
 counts the names before it reads a folder. A name that occurs twice counts
-once. The estimated catalog of the skills is at most 2000 tokens. See
-[Spec 096](096-skills.md).
+once. The catalog of the skills is the lines `- <name>: <description>`. Its
+estimate is at most 2000 tokens: the size in bytes divided by 3.7, as for the
+body in [Spec 096](096-skills.md#the-rules).
 
 Dagu reads the skill folders when it loads the DAG. The DAG that Dagu saves for
 the run holds a snapshot of each skill: the body, the hash and the files. A DAG
@@ -142,9 +142,12 @@ them as folders, and the step has no tool `load_skill`.
 The tool `load_skill` has one input, `name`. The schema of `name` lists the
 names of the skills. The tool returns the body of the skill. Dagu limits the
 result with the limit `tool_result_max_bytes`. A name outside the schema gives
-an error result to the model. When a skill has a text file in `references/` or
-`scripts/`, Dagu adds the tool `read_skill_file` too. See
-[Spec 096](096-skills.md).
+an error result to the model.
+
+When a skill has a text file in `references/` or `scripts/`, Dagu adds the
+tool `read_skill_file` too. It has two inputs, `name` and `path`. It returns
+the text of one such file of the snapshot. Any other path, and a file that
+Spec 096 marks `file-too-large-to-read`, give an error result to the model.
 
 Dagu adds the section `Skills` to the first system message of each request. It
 puts a system message first when the request has none. The section lists each
@@ -528,9 +531,9 @@ skill and an add row.
 - A click on a skill row opens the Skills panel of the step at the right. The
   panel lists the names of `with.skills`, with the description of each skill
   and a link to its page. A skill with an error shows the reason of the server.
-- The tab Skills of the AI page lists the skills of the server. It creates,
-  changes, downloads and deletes a skill with its files. [Spec 096](096-skills.md)
-  defines the contract. [Spec 093](093-ai-endpoints.md) defines the AI page.
+- A page of the server lists its skills. It creates, changes, downloads and
+  deletes a skill with its files, through the API of
+  [Spec 096](096-skills.md#the-api).
 - A skill with an error is shown as not usable, with the reason.
 
 The Tools slot has the same two forms. It is a small round "+" node when the
