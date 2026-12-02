@@ -97,6 +97,89 @@ steps:
 	assert.Equal(t, []ir.ToolEntry{{Kind: ir.ToolEntryDAG, Name: "lookup", DAG: "lookup"}}, dag.LLM.ToolEntries)
 }
 
+// with.dags of a step parses to DAG entries in the order written. The tool name
+// comes from the name of the entry.
+func TestToolDAGsAreTheEntries(t *testing.T) {
+	t.Parallel()
+
+	cfg, err := loadToolDAG(t, `
+      dags:
+        - name: refund
+        - name: ops.lookup
+`)
+	require.NoError(t, err)
+	assert.Equal(t, []ir.ToolEntry{
+		{Kind: ir.ToolEntryDAG, Name: "refund", DAG: "refund"},
+		{Kind: ir.ToolEntryDAG, Name: "ops.lookup", DAG: "ops.lookup"},
+	}, cfg.ToolEntries)
+}
+
+// Each place that takes dags gives the same error for the same mistake: the
+// with of a step, the llm block, a step of foreach and the template of a custom
+// action.
+func TestToolDAGsErrorInEveryPlace(t *testing.T) {
+	t.Parallel()
+
+	const chatWith = `
+      provider: local
+      model: m
+      prompt: hi
+      dags: [{name: lookup, retries: 3}]
+`
+	for name, text := range map[string]string{
+		"step": `
+steps:
+  - id: ask
+    action: chat.completion
+    with:` + chatWith,
+		"llm block": `
+llm:
+  provider: local
+  model: m
+  dags: [{name: lookup, retries: 3}]
+steps:
+  - id: ask
+    action: chat.completion
+    with:
+      prompt: hi
+`,
+		"foreach": `
+steps:
+  - id: each
+    foreach:
+      items: [1]
+      steps:
+        - id: ask
+          action: chat.completion
+          with:
+            provider: local
+            model: m
+            prompt: hi
+            dags: [{name: lookup, retries: 3}]
+`,
+		"custom action": `
+actions:
+  ask:
+    input_schema: {type: object}
+    template:
+      action: chat.completion
+      with:` + strings.ReplaceAll(chatWith, "\n      ", "\n        ") + `
+steps:
+  - id: ask
+    action: ask
+`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			_, err := spec.LoadYAML(t.Context(), []byte(text))
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), `llm.dags[0]: unknown field "retries".`)
+		})
+	}
+}
+
+// An error names the path as the author wrote it, and never prints a value
+// other than a name.
 func TestToolMapErrors(t *testing.T) {
 	t.Parallel()
 
@@ -105,17 +188,19 @@ func TestToolMapErrors(t *testing.T) {
 		tools   string
 		message string
 	}{
-		{"list of objects in place of names", "tools:\n        - {name: lookup}\n", "must be the name of a DAG"},
-		{"string in place of the list", "tools: lookup\n", "tools must be a list of DAG names"},
-		{"map in tools", "tools:\n        dags:\n          - name: lookup\n", "tools must be a list of DAG names, got a map"},
-		{"dags with the list form", "tools: [lookup]\n      dags:\n        - name: other\n", `key "dags" and key "tools" contradict each other`},
-		{"dags not a list", "dags: lookup\n", "dags must be a list of entries"},
+		{"list of objects in place of names", "tools:\n        - {name: lookup}\n", "field 'llm.tools[0]': an item of the list form of tools must be the name of a DAG, got a map"},
+		{"string in place of the list", "tools: lookup\n", "field 'llm.tools': tools of a chat step must be a list of DAG names, got a string"},
+		{"map in tools", "tools:\n        dags:\n          - name: lookup\n", "tools of a chat step must be a list of DAG names, got a map; list the DAG tools in the key dags"},
+		{"dags with the list form", "tools: [lookup]\n      dags:\n        - name: other\n", "field 'llm.dags': the list form of tools and the key dags cannot be used together"},
+		{"dags not a list", "dags: lookup\n", "field 'llm.dags': dags must be a list of entries, got a string"},
 		{"dags a map", "dags:\n        name: lookup\n", "dags must be a list of entries, got a map"},
-		{"plain string entry", "dags:\n        - lookup\n", "an entry of dags must be an object"},
-		{"no name", "dags:\n        - {}\n", "name is required"},
+		{"plain string entry", "dags:\n        - lookup\n", "field 'llm.dags[0]': an entry of dags must be an object with the key name, got a string"},
+		{"no name", "dags:\n        - {}\n", "field 'llm.dags[0].name': name is required"},
 		{"empty name", "dags:\n        - name: \"\"\n", "name is required"},
-		{"unknown key", "dags:\n        - name: a\n          bogus: 1\n", `unknown key "bogus" in an entry of dags; valid keys are name`},
-		{"params", "dags:\n        - name: a\n          params: {x: 1}\n", `unknown key "params" in an entry of dags`},
+		{"name not a string", "dags:\n        - name: {a: 1}\n", "name is required"},
+		{"unknown key", "dags:\n        - name: a\n          retries: 3\n", `llm.dags[0]: unknown field "retries".`},
+		{"misspelled key", "dags:\n        - nmae: a\n", `llm.dags[0]: unknown field "nmae". Did you mean "name"?`},
+		{"params", "dags:\n        - name: a\n          params: {x: 1}\n", "field 'llm.dags[0].params': fixed inputs of a DAG tool are not supported by this version of Dagu"},
 		{"duplicate dags key", "dags: [{name: a}]\n      dags: [{name: b}]\n", `mapping key "dags" already defined`},
 		{"duplicate entry key", "dags:\n        - name: a\n          name: b\n", `mapping key "name" already defined`},
 	}
@@ -125,6 +210,7 @@ func TestToolMapErrors(t *testing.T) {
 			_, err := loadToolDAG(t, "      "+tt.tools)
 			require.Error(t, err)
 			assert.Contains(t, err.Error(), tt.message)
+			assert.NotContains(t, err.Error(), "value:")
 		})
 	}
 }

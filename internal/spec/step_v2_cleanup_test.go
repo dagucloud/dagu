@@ -82,8 +82,8 @@ steps:
 `))
 
 	require.Equal(t, []string{
-		"DAG: The list form of `tools` is deprecated. Use the key dags.",
-		"Step \"ask\": The list form of `tools` is deprecated. Use the key dags.",
+		"DAG: the list form of tools is deprecated. Use dags.",
+		"Step \"ask\": the list form of tools is deprecated. Use dags.",
 	}, warnings)
 }
 
@@ -113,7 +113,7 @@ steps:
 		"Step \"legacy\": llm is deprecated. Use action: chat.completion with with.",
 		"Step \"legacy\": messages is deprecated. Use action: chat.completion.",
 		"Step \"legacy\": type is deprecated. Use action.",
-		"Step \"legacy\": The list form of `tools` is deprecated. Use the key dags.",
+		"Step \"legacy\": the list form of tools is deprecated. Use dags.",
 	}, warnings)
 }
 

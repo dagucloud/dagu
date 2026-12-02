@@ -4,20 +4,12 @@
 package spec
 
 import (
+	"errors"
 	"fmt"
-	"slices"
 	"strings"
 
 	"github.com/dagucloud/dagu/v2/internal/ir"
 )
-
-// toolCategoryDAGs is the key that lists the DAG tools.
-const toolCategoryDAGs = "dags"
-
-// toolEntryKeys lists the keys of an entry for each category.
-var toolEntryKeys = map[string][]string{
-	toolCategoryDAGs: {"name"},
-}
 
 // toolMapEntry is one tool entry with the path of the key as the author wrote
 // it. An error names this path.
@@ -38,33 +30,30 @@ func (tm *toolMap) isEmpty() bool {
 
 // parseToolMapValue parses the keys dags and tools of a chat.completion step or
 // of an llm block. prefix is the path of the block. It returns nil when no key
-// is set. The key tools holds the deprecated list form.
+// is set. The key tools takes only the deprecated list form.
 func parseToolMapValue(rawDAGs, rawTools any, prefix string) (*toolMap, error) {
 	if rawDAGs == nil && rawTools == nil {
 		return nil, nil
 	}
-	dagsPath, toolsPath := prefix+"."+toolCategoryDAGs, prefix+".tools"
-	if list, isList := rawTools.([]any); isList {
-		if rawDAGs != nil {
-			return nil, ir.NewValidationError(dagsPath, nil,
-				fmt.Errorf("key %q and key %q contradict each other; the list form of tools already lists the DAG tools", "dags", "tools"))
-		}
-		return parseToolList(list, toolsPath)
+	dagsPath, toolsPath := prefix+".dags", prefix+".tools"
+	if rawTools == nil {
+		return parseDAGEntries(rawDAGs, dagsPath)
 	}
-	if rawTools != nil {
-		return nil, ir.NewValidationError(toolsPath, rawTools,
-			fmt.Errorf("tools must be a list of DAG names, got %s; list the DAG tools in the key dags", describeYAMLKind(rawTools)))
+	list, isList := rawTools.([]any)
+	if !isList {
+		return nil, ir.NewValidationError(toolsPath, nil,
+			fmt.Errorf("tools of a chat step must be a list of DAG names, got %s; list the DAG tools in the key dags", describeYAMLKind(rawTools)))
 	}
-	tm := &toolMap{}
-	if err := tm.addDAGs(rawDAGs, dagsPath); err != nil {
-		return nil, err
+	if rawDAGs != nil {
+		return nil, ir.NewValidationError(dagsPath, nil,
+			errors.New("the list form of tools and the key dags cannot be used together; use dags"))
 	}
-	return tm, nil
+	return parseToolList(list, toolsPath)
 }
 
 // parseToolList parses the list form of tools: a list of DAG names. The list
-// form is DEPRECATED: use the key dags. Each name is an entry of dags with no
-// params, and the tool name is the name of the loaded DAG.
+// form is DEPRECATED: use the key dags. Each name is an entry of dags, and the
+// tool name is the name of the loaded DAG.
 func parseToolList(list []any, path string) (*toolMap, error) {
 	tm := &toolMap{}
 	for i, item := range list {
@@ -72,8 +61,8 @@ func parseToolList(list []any, path string) (*toolMap, error) {
 		name, ok := item.(string)
 		name = strings.TrimSpace(name)
 		if !ok || name == "" {
-			return nil, ir.NewValidationError(entryPath, item,
-				fmt.Errorf("an entry of the list form of tools must be the name of a DAG, got %s; the list form is deprecated, use the key dags", describeYAMLKind(item)))
+			return nil, ir.NewValidationError(entryPath, nil,
+				fmt.Errorf("an item of the list form of tools must be the name of a DAG, got %s; the list form is deprecated, use the key dags", describeYAMLKind(item)))
 		}
 		tm.entries = append(tm.entries, toolMapEntry{
 			entry: ir.ToolEntry{Kind: ir.ToolEntryDAG, Name: name, DAG: name, NameFromDAG: true},
@@ -83,46 +72,61 @@ func parseToolList(list []any, path string) (*toolMap, error) {
 	return tm, nil
 }
 
-// addDAGs adds the entries of the key dags. The duplicate names are checked by
-// check, once the map is complete.
-func (tm *toolMap) addDAGs(raw any, path string) error {
-	entries, err := parseEntryList(toolCategoryDAGs, raw, path)
-	if err != nil {
-		return err
-	}
-	tm.entries = append(tm.entries, entries...)
-	return nil
-}
-
-// parseEntryList parses the list of entries of a category at path.
-func parseEntryList(category string, raw any, path string) ([]toolMapEntry, error) {
+// parseDAGEntries parses the key dags at path. The duplicate names are checked
+// by check.
+func parseDAGEntries(raw any, path string) (*toolMap, error) {
 	list, ok := raw.([]any)
 	if !ok {
-		return nil, ir.NewValidationError(path, raw,
-			fmt.Errorf("%s must be a list of entries, got %s", category, describeYAMLKind(raw)))
+		return nil, ir.NewValidationError(path, nil,
+			fmt.Errorf("dags must be a list of entries, got %s", describeYAMLKind(raw)))
 	}
-	entries := make([]toolMapEntry, 0, len(list))
+	tm := &toolMap{entries: make([]toolMapEntry, 0, len(list))}
 	for i, item := range list {
 		entryPath := fmt.Sprintf("%s[%d]", path, i)
-		entry, err := parseToolMapEntry(category, item, entryPath)
+		entry, err := parseDAGEntry(item, entryPath)
 		if err != nil {
 			return nil, err
 		}
-		entries = append(entries, toolMapEntry{entry: *entry, path: entryPath})
+		tm.entries = append(tm.entries, toolMapEntry{entry: entry, path: entryPath})
 	}
-	return entries, nil
+	return tm, nil
 }
 
-// checkClosedKeys checks the keys of a closed block at path. The error names the
-// first unknown key in sorted order, the block and the valid keys.
-func checkClosedKeys(path string, raw map[string]any, block string, valid []string) error {
+// parseDAGEntry reads one entry of the key dags. The key params of Spec 090 is
+// refused: this version offers each input of the DAG to the model.
+func parseDAGEntry(item any, path string) (ir.ToolEntry, error) {
+	raw, ok := item.(map[string]any)
+	if !ok {
+		return ir.ToolEntry{}, ir.NewValidationError(path, nil,
+			fmt.Errorf("an entry of dags must be an object with the key name, got %s", describeYAMLKind(item)))
+	}
+	if _, present := raw["params"]; present {
+		return ir.ToolEntry{}, ir.NewValidationError(path+".params", nil,
+			errors.New("fixed inputs of a DAG tool are not supported by this version of Dagu; remove params"))
+	}
 	for _, key := range sortedKeys(raw) {
-		if !slices.Contains(valid, key) {
-			return ir.NewValidationError(path+"."+key, raw[key],
-				fmt.Errorf("unknown key %q in %s; valid keys are %s", key, block, strings.Join(valid, ", ")))
+		if key != "name" {
+			return ir.ToolEntry{}, unknownEntryKey(path, key, []string{"name"})
 		}
 	}
-	return nil
+	name, _ := raw["name"].(string)
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return ir.ToolEntry{}, ir.NewValidationError(path+".name", nil,
+			errors.New("name is required and must be the name of a DAG"))
+	}
+	return ir.ToolEntry{Kind: ir.ToolEntryDAG, Name: name, DAG: name}, nil
+}
+
+// unknownEntryKey reports a key that a tool entry does not define, in the form
+// of an unknown field of Spec 002: the error names the field and the key, and
+// never the value.
+func unknownEntryKey(path, key string, known []string) error {
+	message := fmt.Sprintf("%s: unknown field %q.", path, key)
+	if field := closestKey(key, known); field != "" {
+		message += fmt.Sprintf(" Did you mean %q?", field)
+	}
+	return &ir.ValidationError{Field: path, Err: errors.New(message), Located: true}
 }
 
 // describeYAMLKind names the kind of a YAML value for an error.
@@ -138,29 +142,11 @@ func describeYAMLKind(value any) string {
 		return "a map"
 	case bool:
 		return "a boolean"
+	case int, int64, uint64, float64:
+		return "a number"
 	default:
 		return fmt.Sprintf("%T", value)
 	}
-}
-
-// parseToolMapEntry reads one entry of the key dags.
-func parseToolMapEntry(category string, item any, path string) (*ir.ToolEntry, error) {
-	raw, ok := item.(map[string]any)
-	if !ok {
-		return nil, ir.NewValidationError(path, item,
-			fmt.Errorf("an entry of %s must be an object with the key name, got %s", category, describeYAMLKind(item)))
-	}
-	if err := checkClosedKeys(path, raw, "an entry of "+category, toolEntryKeys[category]); err != nil {
-		return nil, err
-	}
-
-	rawName, present := raw["name"]
-	name, isString := rawName.(string)
-	name = strings.TrimSpace(name)
-	if !present || !isString || name == "" {
-		return nil, ir.NewValidationError(path+".name", rawName, fmt.Errorf("name is required and must be a non-empty string"))
-	}
-	return &ir.ToolEntry{Kind: ir.ToolEntryDAG, Name: name, DAG: name}, nil
 }
 
 // check applies the rules of the tool names to the map: a tool name above 64

@@ -185,7 +185,7 @@ func deprecatedToolsListWarning(location string, raw any) []string {
 	if _, isList := block["tools"].([]any); !isList {
 		return nil
 	}
-	return []string{deprecationWarning(location, "The list form of `tools`", "use the key dags")}
+	return []string{deprecationWarning(location, "the list form of tools", "use dags")}
 }
 
 func sortedKeys[V any](m map[string]V) []string {
