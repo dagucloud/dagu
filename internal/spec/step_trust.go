@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 
 	cmnvalue "github.com/dagucloud/dagu/v2/internal/cmn/value"
 	"github.com/dagucloud/dagu/v2/internal/ir"
@@ -28,16 +29,19 @@ func buildStepTrust(s *step, result *ir.Step) {
 }
 
 // rejectStepTrustKeys returns an error when raw, the block at field, has a key
-// of stepTrustKeys. where names the place for the error, and hint ends it when
-// it is not empty.
+// of stepTrustKeys in any letter case, as the step decoder matches keys. where
+// names the place for the error, and hint ends it when it is not empty.
 func rejectStepTrustKeys(field string, raw map[string]any, where, hint string) error {
 	for _, key := range stepTrustKeys {
-		if value, ok := raw[key]; ok {
-			message := fmt.Sprintf("the key %q is not valid in %s", key, where)
+		for rawKey, value := range raw {
+			if !strings.EqualFold(rawKey, key) {
+				continue
+			}
+			message := fmt.Sprintf("the key %q is not valid in %s", rawKey, where)
 			if hint != "" {
 				message += "; " + hint
 			}
-			return ir.NewValidationError(field+"."+key, value, errors.New(message))
+			return ir.NewValidationError(field+"."+rawKey, value, errors.New(message))
 		}
 	}
 	return nil

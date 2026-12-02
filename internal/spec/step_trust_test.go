@@ -110,6 +110,21 @@ steps:
 			wants: []string{"foreach.steps[0].secrets", `the key "secrets" is not valid in a step of foreach.steps`},
 		},
 		{
+			// The step decoder matches keys in any letter case.
+			name: "secrets in another case on a foreach body step",
+			yaml: trustSecrets + `
+steps:
+  - id: each
+    secrets: [GIT_TOKEN]
+    foreach:
+      items: [a]
+      steps:
+        - Secrets: [GIT_TOKEN]
+          run: echo "$GIT_TOKEN"
+`,
+			wants: []string{"foreach.steps[0].Secrets", `the key "Secrets" is not valid in a step of foreach.steps`},
+		},
+		{
 			name: "secrets is a list",
 			yaml: trustSecrets + `
 steps:
