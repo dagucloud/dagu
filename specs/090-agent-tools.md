@@ -343,7 +343,8 @@ validation error.
 
 Two entries of `dags` that give the same tool name are a validation error. The
 error names the two entries by their paths, such as `llm.dags[0]` and
-`llm.dags[1]`. Two entries with the same `name` are the same error.
+`llm.dags[1]`. Two entries with the same `name` are the same error. For this
+check, a tool step counts as an entry of `dags` of each of its targets.
 
 The tool names of an `mcp` entry are known when the step starts. A name that
 another tool of the catalog has, or a name longer than 64 characters, fails
@@ -369,6 +370,9 @@ A step MUST NOT depend on a tool step. A tool step MUST NOT have `router`.
 
 Dagu evaluates the `preconditions` of a tool step when it builds the catalog.
 Dagu does not offer a tool step that has an unmet precondition.
+
+A tool step is a tool of the catalog of each target. It takes part in the
+check of [Tool names](#tool-names) and counts against `max_tools`.
 
 The tool name follows the rules of [Spec 032](032-agent-dag.md): it comes from
 the `id`, or the `name` when there is no `id`. The tool description is the
@@ -427,9 +431,10 @@ is fixed.
 Dagu builds the effective catalog when the step starts. It does these actions
 in order:
 
-1. Take the entries of `dags`, then the entries of `mcp`, each in the order that
-   the author wrote them.
-2. Resolve `params`, `url` and `headers`.
+1. Take the entries of `dags`, then the tool steps that serve the step, then
+   the entries of `mcp`, each in the order that the author wrote them.
+2. Resolve `params`, `url` and `headers`. Drop each tool step that has an
+   unmet precondition.
 3. Read the tools of each `mcp` entry that stays.
 4. Compute the tool names and check them.
 5. Check the number of tools.
@@ -447,7 +452,8 @@ The loop continues, as in [Spec 059](059-chat-completion.md).
 
 Dagu saves the effective catalog with the session record of the step. For
 each tool, the record has the name, the description, the schema and the
-source. The source is one of `dag:<name>`, `mcp:<name>` or `skills`.
+source. The source is one of `dag:<name>`, `step:<tool name>`, `mcp:<name>` or
+`skills`.
 
 The record of an `agent.run` step holds the tools of its tool bridge: the
 entries of `dags`. The CLI lists the tools of an `mcp` entry, so
@@ -512,8 +518,8 @@ gives the path of the key.
 - an item of the deprecated list form of `tools` that is not the name of a DAG
 - an entry with no `name`, or an `mcp` entry with no `allow`
 - an `mcp` entry with no `url`, or with a `url` that is empty
-- two entries that give the same tool name, a tool name above 64 characters,
-  or two `mcp` entries with the same `name`
+- two entries or tool steps that give the same tool name, a tool name above
+  64 characters, or two `mcp` entries with the same `name`
 - a `builtin` category on a `chat.completion` step
 - an `mcp` entry named `dagu`
 - a skill that does not exist, or a skill that breaks the format. See [Skill errors](#skill-errors).
