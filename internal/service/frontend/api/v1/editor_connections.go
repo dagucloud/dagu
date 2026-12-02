@@ -117,7 +117,7 @@ func missingConnectionMessage(ref ir.ConnectionRef, ws string) string {
 	}
 	effect := "a run fails before its first step"
 	if ref.CheckAtUse {
-		effect = "a step that uses the mail account fails"
+		effect = "mail sent through it fails"
 	}
 	return fmt.Sprintf("connection %q is not in %s; %s", ref.Name, where, effect)
 }
@@ -154,7 +154,7 @@ func firstField(fields []connectionField, name string) *connectionField {
 
 // connectionFields returns the fields of dag that name a connection: those
 // of its steps, foreach bodies, and handlers in editor order, then its
-// secrets, then its mail accounts by address.
+// secrets, then its mail accounts by address, then its smtp.
 func connectionFields(dag *ir.DAG) []connectionField {
 	var fields []connectionField
 	var visit func(step *ir.Step, stepPath, path string)
@@ -196,6 +196,12 @@ func connectionFields(dag *ir.DAG) []connectionField {
 				fieldPath: "mail_accounts[" + jsonQuote(address) + "].connection",
 			})
 		}
+	}
+	if dag.SMTP != nil && dag.SMTP.Connection != "" {
+		fields = append(fields, connectionField{
+			ref: ir.ConnectionRef{Name: dag.SMTP.Connection}, consumer: spec.ConnectionConsumerMail,
+			label: "smtp", fieldPath: "smtp.connection",
+		})
 	}
 	return fields
 }

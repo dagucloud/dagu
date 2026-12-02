@@ -146,13 +146,14 @@ Implemented so far:
 - The DAG editor ([User Interface](#user-interface)): for a DAG of this
   server, not of a remote node, `connection` completes the names of the
   connections of the workspace the draft names that fit the field,
-  every one in `mcp.call` and all but `mcp` ones in `http.request` and
-  mail accounts, and an `mcp.call`'s `server`, `tool`, and `arguments`
-  keys complete from its connection's tools. Each list is read once per
-  editor session. Validation reports the admission checks, connections
-  the workspace lacks, and an `mcp` connection in `http.request` or a mail
-  account, as warnings that block no save. It does not yet warn on an app
-  with `agent` set or on a mail `oauth` block.
+  every one in `mcp.call` and all but `mcp` ones in `http.request`, mail
+  accounts, and `smtp`, and an `mcp.call`'s `server`, `tool`, and
+  `arguments` keys complete from its connection's tools. Each list is
+  read once per editor session. Validation reports the admission checks,
+  connections the workspace lacks, and an `mcp` connection in
+  `http.request`, a mail account, or `smtp`, as warnings that block no
+  save. It does not yet warn on an app with `agent` set or on a mail
+  `oauth` block.
 
 The tests against Google also settle whether Docs, Sheets, and Slides
 answer `NOT_FOUND` rather than `PERMISSION_DENIED` for a resource ID that

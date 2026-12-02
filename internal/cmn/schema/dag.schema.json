@@ -610,8 +610,7 @@
           "$ref": "#/definitions/smtpOAuth"
         },
         "connection": {
-          "type": "string",
-          "minLength": 1,
+          "$ref": "#/definitions/connectionName",
           "description": "Experimental: needs experimental_connections: true in the Dagu configuration; otherwise sending mail through this smtp fails. Name of the connection whose token signs in with XOAUTH2, in place of password or oauth. Needs host and username; port defaults to 587. The token goes only to a host on the connection's bound hosts, over TLS with a verified certificate: TLS on port 465, STARTTLS on any other. A literal name."
         }
       },

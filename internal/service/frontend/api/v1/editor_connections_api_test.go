@@ -89,6 +89,12 @@ func TestEditorConnectionIssues(t *testing.T) {
 			fieldPath: `mail_accounts["ops@example.com"].connection`,
 			message:   `mail account "ops@example.com": connection "tracker" is an mcp connection, whose token is only for its MCP server; use an oauth2 connection`,
 		},
+		{
+			name:      "ProviderInSMTP",
+			spec:      "smtp:\n  host: mcp.example.com\n  username: ops@example.com\n  connection: tracker\nsteps:\n  - run: echo ok\n",
+			fieldPath: "smtp.connection",
+			message:   `smtp: connection "tracker" is an mcp connection, whose token is only for its MCP server; use an oauth2 connection`,
+		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()

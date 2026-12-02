@@ -50,14 +50,15 @@ const notes: EditorConnectionHint = {
 const trackerCall = 'connection: tracker\ntool: create_issue\n';
 
 describe.skipIf(!realSchema)('connection completion', () => {
-  const definitions = buildAugmentedDAGSchema(
+  const schema = buildAugmentedDAGSchema(
     realSchema!,
     [],
     [],
     [],
     [],
     [tracker, github, notes]
-  ).definitions!;
+  );
+  const definitions = schema.definitions!;
   // The schema of a field of the config named definition, for its YAML.
   const at = (definition: string, field: string, yaml = '') =>
     getSchemaAtPath(definitions[definition] as JSONSchema, [field], yaml);
@@ -75,6 +76,10 @@ describe.skipIf(!realSchema)('connection completion', () => {
       'notes',
     ]);
     expect(at('mailAccount', 'connection')?.examples).toEqual([
+      'github',
+      'notes',
+    ]);
+    expect(getSchemaAtPath(schema, ['smtp', 'connection'])?.examples).toEqual([
       'github',
       'notes',
     ]);
