@@ -2,7 +2,7 @@
 
 - **Status:** Proposed
 - **Date:** 2026-12-02
-- **Affected areas:** `spec` and `ir` (`with.tools` on `harness.run`,
+- **Affected areas:** `spec` and `ir` (`with.dag_tools` on `harness.run`,
   precondition `message`, step `otherwise`, `run_id` and `if_exists` on
   `dag.run` and `dag.enqueue`), `runtime` (precondition outcome, `otherwise`
   scheduling), `runtime/builtin` (`harness`, `dag`), the RFC 026 MCP
@@ -19,7 +19,8 @@ offers a part of each, and authors write the rest as shell scripts that the
 run page cannot show. This RFC adds the missing parts:
 
 1. A harness step offers DAGs to its agent as tools, as `chat.completion`
-   does with `with.tools`. Each call is a child run under the step.
+   does with `with.tools`, under the key `with.dag_tools`. Each call is a
+   child run under the step.
 2. A harness step's `output_schema` is passed to the provider as its
    structured-output schema, so the author writes it once.
 3. A precondition entry carries a message, and a step names the steps that
@@ -32,7 +33,7 @@ run page cannot show. This RFC adds the missing parts:
  -----                                 -------------
  dispatcher + review in one DAG        dispatcher --dag.enqueue run_id=pr-N-sha-->
    file.write: 395-line helper           review DAG
-   harness.run + deny patterns            harness.run tools: [wait-ci, file-issue]
+   harness.run + deny patterns            harness.run dag_tools: [wait-ci, issue]
      agent runs `bash helper wait ci`       each call: a child run on the page
    decide: 7 checks in shell              merge: 7 preconditions with messages
      hold: labels + reasons in shell        otherwise: [hold] reads the unmet list
@@ -122,7 +123,7 @@ helper exists because of these gaps:
   with:
     provider: claude
     prompt: Review pull request ${params.pr} and fix what must be fixed.
-    tools:
+    dag_tools:
       - pr-wait-ci
       - pr-wait-bots
       - dag: pr-file-issue
@@ -131,6 +132,10 @@ helper exists because of these gaps:
           pr: ${params.pr}
 ```
 
+- The key is `dag_tools`, not `tools`. A harness step passes every `with`
+  key it does not reserve to the CLI as a flag (`configToFlags`,
+  `internal/runtime/builtin/harness/harness.go`), so `with.tools` already
+  reaches Claude Code as `--tools`, its choice of built-in tools.
 - The contract is Spec 059's `with.tools`. A DAG's declared parameters
   become the tool's JSON Schema, the DAG's name becomes the tool name, the
   arguments reach the child run as one JSON object of strings, and the
@@ -149,14 +154,15 @@ helper exists because of these gaps:
   arguments, status, and logs.
 - A call returns when its child run ends. The harness step's timeout bounds
   every call, and when the step ends its active child runs are aborted.
-- `with.max_tool_calls` limits the calls in one step. It defaults to 100.
+- `with.max_dag_tool_calls` limits the calls in one step. It defaults to
+  100.
   A call past the limit returns an error result that names the limit.
 - RFC 026's approval rule for write tools does not apply. A DAG tool is the
   author's own code, and listing it is the decision to let the agent run
   it. A check belongs inside the tool DAG, as `pr-file-issue` checks that
   each code excerpt exists on `main` before it files anything.
 - Providers and placements that RFC 026 refuses for `mcp_servers`, such as
-  a harness step in a container, refuse `with.tools` for the same reason.
+  a harness step in a container, refuse `with.dag_tools` for the same reason.
 
 ### Output schema for harness steps
 
@@ -273,7 +279,10 @@ steps:
     with:
       provider: claude
       prompt: ...
-      tools: [pr-wait-ci, pr-wait-bots, {dag: pr-file-issue, params: {pr: ${params.pr}}}]
+      dag_tools:
+        - pr-wait-ci
+        - pr-wait-bots
+        - {dag: pr-file-issue, params: {pr: "${params.pr}"}}
     output_schema: {...}
   - id: merge
     preconditions: [...]   # seven entries, each with a message
@@ -320,7 +329,7 @@ What remains in shell is the GitHub calls each step makes, a few lines each.
   tick, and stops when the step ends. In the example a review makes about
   20 wait calls, so the 10 reviews of a busy day add about 200 small runs.
   An agent that loops on a tool multiplies stored runs by its calls, which
-  `max_tool_calls` bounds at 100 per step. Child runs follow the parent's
+  `max_dag_tool_calls` bounds at 100 per step. Child runs follow the parent's
   history retention, so the count does not grow without bound.
 - **Output schema.** No cost. The schema is passed once per step.
 - **Precondition messages and `otherwise`.** No I/O. `unmet` adds one short
@@ -333,26 +342,30 @@ What remains in shell is the GitHub calls each step makes, a few lines each.
 ## Compatibility and rollout
 
 - Every field is new and optional. A DAG that uses none behaves as before.
+- `dag_tools` and `max_dag_tool_calls` become reserved harness keys. Today
+  they would reach the CLI as `--dag-tools` and `--max-dag-tool-calls`;
+  no built-in provider has either flag. `with.tools` keeps reaching Claude
+  Code as `--tools`.
 - An older binary refuses a DAG that uses the new fields, as for any new
   field.
 - `unmet` is a new field in node status. An older binary ignores it, so a
   downgrade keeps the run readable.
 - A harness step on a worker reaches its tool DAGs through the coordinator,
   as `chat.completion` tool calls do. A worker older than its coordinator
-  refuses `with.tools`, naming the field.
+  refuses `with.dag_tools`, naming the field.
 - Rollout order, smallest first: the output schema, precondition messages
   and `otherwise`, run IDs, then DAG tools, which follow RFC 026's harness
   milestone.
 
 ## Verification and acceptance criteria
 
-- A harness step with `with.tools` offers each listed DAG with a schema
+- A harness step with `with.dag_tools` offers each listed DAG with a schema
   derived from its parameters, minus the fixed ones. A call runs a child
   run whose outputs return to the agent. An argument for a fixed parameter
   is discarded.
 - The run page lists each tool call under the harness step with its
   status and logs.
-- A call past `max_tool_calls` returns an error result.
+- A call past `max_dag_tool_calls` returns an error result.
 - A Claude harness step with `output_schema` receives `--json-schema`, and
   its outputs are published. Setting both `output_schema` and
   `with.json-schema` is refused at validation.
