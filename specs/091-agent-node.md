@@ -189,7 +189,7 @@ field '<path>': key "<key>" is not supported by the provider "<provider>": <reas
 | `tools.builtin` | `--tools`, `--allowedTools` and `--disallowedTools`. See [Spec 090](090-agent-tools.md). |
 | `dags` | The tool bridge, in `--mcp-config`. Each tool is the allow rule `mcp__dagu__<name>`. |
 | `tools.mcp` | One server for each entry in `--mcp-config`. Each name of `allow` is the allow rule `mcp__<name>__<tool>`. |
-| `mcp_servers` | The MCP gateway of the step, as one server in `--mcp-config` ([Spec 095](095-mcp-servers.md#clis)). Each tool that the gateway offers is an allow rule. |
+| `mcp_servers` | The MCP gateway of the step, as one server named `dagu_gateway` in `--mcp-config` ([Spec 095](095-mcp-servers.md#clis)). Each tool that the gateway offers is the allow rule `mcp__dagu_gateway__<tool>`. |
 | `skills` | Files in the agent directory, which `--add-dir` passes. The tool `Skill` is in `--tools` and `--allowedTools`. See [Skills](#skills). |
 | `max_tool_calls` | The tool bridge refuses a call over the limit. |
 | `timeout_sec` | Dagu stops the step. |
@@ -236,8 +236,9 @@ read them ([Spec 103](103-untrusted-steps.md#limits)). They must hold no secret.
 template](#prompt-template) refuses a secret reference in the prompt and the system text.
 
 The MCP config has the server `dagu` of the tool bridge, one server for each `mcp` entry, and the
-MCP gateway of the step when the step has `mcp_servers`. The servers are in the order of their
-names. The `type` of each server is `http`. Dagu resolves the `url` and the `headers` of an `mcp`
+server `dagu_gateway` of the MCP gateway when the step has `mcp_servers`. The gateway names each
+tool `<connection>__<server>__<tool>`, or `<connection>__<tool>` for an `mcp` connection, so two
+connections never give one name. The servers are in the order of their names. The `type` of each server is `http`. Dagu resolves the `url` and the `headers` of an `mcp`
 entry when the step starts. The file has the mode 0400. Dagu deletes it at the end of the attempt.
 
 An `mcp` entry holds no secret: the agent can read its `url` and its `headers` in the MCP config
@@ -296,7 +297,8 @@ of the step also stops the child runs.
 
 **Address.** The bridge uses the MCP streamable HTTP transport at the path `/mcp`, on the address
 `127.0.0.1` and a random free port. The MCP config has one server named `dagu` with the URL and the
-header `Authorization: Bearer <secret>`. The name `dagu` of an `mcp` entry is a validation error.
+header `Authorization: Bearer <secret>`. The name `dagu` or `dagu_gateway` of an `mcp` entry is a
+validation error.
 A proxy of the environment must not get the requests of the CLI to the bridge: put `127.0.0.1` and
 `localhost` in `NO_PROXY` ([Spec 092](092-agent-workers.md#environment-of-the-worker)).
 
@@ -377,6 +379,7 @@ the CLI denied is in the list. Dagu normalizes the names:
 | Call | Name |
 | --- | --- |
 | `mcp__dagu__<name>` | `<name>` |
+| `mcp__dagu_gateway__<tool>` | `<tool>`, the name that the MCP gateway gives the tool |
 | `mcp__<name>__<tool>` | `<name>_<tool>` |
 | `Read`, `Write`, `Edit` | `read`, `write`, `edit` |
 | `Grep`, `Glob` | `search` |
@@ -484,8 +487,8 @@ The editor shows `untrusted` for an agent node. The run view shows the same sect
   093](093-model-connections.md#errors)
 - a key that the provider cannot run
 - the list form of `tools`. It is valid on `chat.completion` only.
-- an error of the tool map of Spec 090, such as the key `if` on an entry or an `mcp` entry named
-  `dagu`
+- an error of the tool map of Spec 090, such as the key `if` on an entry, or an `mcp` entry named
+  `dagu` or `dagu_gateway`
 - an error of `mcp_servers` of [Spec 095](095-mcp-servers.md#errors)
 - a `max_tool_calls` below 1
 - a skill that does not exist, a skill that breaks the format of Spec 096, or an item of `skills` that is not a name.
@@ -662,3 +665,4 @@ Each item has a default. The default applies until the owner decides.
 | The match of a command pattern with no final ` *`, and of a command with a group or a control character. | The CLI decides. |
 | A property schema with no `type` and no `properties`, such as `{}`, accepts any value, an object with any keys included. | Accepted. The rules of [Typed result](#typed-result) apply to a schema with `type: object` or `properties`. |
 | Whether the inline form of `tools.mcp` folds into `mcp_servers`. Open in [Spec 095](095-mcp-servers.md#status). | Both keys apply as this spec states. |
+| The server name of the MCP gateway and the names of its tools. Spec 095 does not state them. | `dagu_gateway`, with the tool names of [Flags of the claude provider](#flags-of-the-claude-provider). |
