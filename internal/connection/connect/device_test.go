@@ -4,7 +4,10 @@
 package connect_test
 
 import (
+	"cmp"
 	"context"
+	"errors"
+	"fmt"
 	"strconv"
 	"sync"
 	"testing"
@@ -28,15 +31,17 @@ const (
 
 var deviceMode = connect.StartOptions{User: starter, Redirect: connect.RedirectOptions{Mode: connect.RedirectDeviceCode}}
 
-// The poll waits the provider's interval before each request and five
-// seconds more after each slow_down. Tokens move the session to confirm,
-// as a callback does, and the starter's confirm makes them live. An
-// access_denied or expired_token answer fails the session with the
-// provider's error, without the device code.
+// The poll waits the provider's interval before each request, at least
+// five seconds, five seconds more after each slow_down, and twice as long
+// after a failure that may pass. Tokens move the session to confirm, as a
+// callback does, and the starter's confirm makes them live. An
+// access_denied or expired_token answer, or a failure that cannot pass,
+// fails the session with the provider's error, without the device code.
 func TestDeviceCodePoll(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
 		name       string
+		interval   int64
 		answers    []string
 		wantPhase  connect.Phase
 		wantWaits  []time.Duration
@@ -44,18 +49,27 @@ func TestDeviceCodePoll(t *testing.T) {
 	}{
 		{
 			name:      "Approved",
-			answers:   []string{"authorization_pending", "slow_down", ""},
+			interval:  2,
+			answers:   []string{"authorization_pending", "slow_down", answerTransient, ""},
 			wantPhase: connect.PhaseConfirm,
-			wantWaits: []time.Duration{2 * time.Second, 2 * time.Second, 7 * time.Second},
+			wantWaits: []time.Duration{5 * time.Second, 5 * time.Second, 10 * time.Second, 20 * time.Second},
+		},
+		{
+			name:      "LongInterval",
+			interval:  8,
+			answers:   []string{"authorization_pending", ""},
+			wantPhase: connect.PhaseConfirm,
+			wantWaits: []time.Duration{8 * time.Second, 8 * time.Second},
 		},
 		{name: "Denied", answers: []string{"access_denied"}, wantPhase: connect.PhaseFailed, wantReason: "access_denied"},
 		{name: "Expired", answers: []string{"expired_token"}, wantPhase: connect.PhaseFailed, wantReason: "expired_token"},
+		{name: "Permanent", answers: []string{answerPermanent}, wantPhase: connect.PhaseFailed, wantReason: "no access token"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			waits := &pollWaits{}
-			p := &deviceProvider{answers: tt.answers}
+			p := &deviceProvider{answers: tt.answers, interval: tt.interval}
 			f, conn := newDeviceFixture(t, p, waits.after)
 
 			auth, err := f.engine.Start(t.Context(), conn, deviceMode)
@@ -145,6 +159,19 @@ func TestDeviceCodeMode(t *testing.T) {
 	assert.ErrorIs(t, err, connect.ErrRedirectUnavailable)
 }
 
+// A verification URI that is not a web page, which a client would open,
+// is refused, and no session starts.
+func TestDeviceCodeRefusesVerificationURI(t *testing.T) {
+	t.Parallel()
+	p := &deviceProvider{verificationURI: "javascript:alert(document.cookie)"}
+	f, conn := newDeviceFixture(t, p, (&pollWaits{}).after)
+	_, err := f.engine.Start(t.Context(), conn, deviceMode)
+	assert.ErrorIs(t, err, connect.ErrConsentFailed)
+	st, err := f.store.TokenState(t.Context(), conn)
+	require.NoError(t, err)
+	assert.Nil(t, st.Session)
+}
+
 // newDeviceFixture returns a fixture whose engine signs in through p and
 // waits between polls on what wait returns, with a device_code connection
 // on a public client. Its cleanup waits for the polls to end.
@@ -187,12 +214,24 @@ func awaitPhase(t *testing.T, f *fixture, conn *connection.Connection, sessionID
 	return status
 }
 
+// Answers of deviceProvider's token endpoint that are not OAuth errors.
+const (
+	answerTransient = "transient"
+	answerPermanent = "permanent"
+)
+
 // deviceProvider is fakeProvider with the device authorization grant. Each
-// poll gets the next of answers, an OAuth error code or "" for tokens, and
-// fallback once they run out. An error names the device code, as a
-// careless server's might.
+// poll gets the next of answers: an OAuth error code, "" for tokens, or
+// answerTransient or answerPermanent for a failure that may or cannot
+// pass. It gets fallback once they run out. An error names the device
+// code, as a careless server's might.
 type deviceProvider struct {
 	*fakeProvider
+	// interval is the wait between polls the provider asks for.
+	interval int64
+	// verificationURI replaces the provider's HTTPS verification URI when
+	// set.
+	verificationURI string
 
 	mu       sync.Mutex
 	answers  []string
@@ -206,7 +245,8 @@ func (p *deviceProvider) DeviceAuth(context.Context, *oauth2.Config) (*oauth2.De
 	defer p.mu.Unlock()
 	p.auths++
 	return &oauth2.DeviceAuthResponse{
-		DeviceCode: deviceCode, UserCode: userCode, VerificationURI: "https://provider.example/device", Interval: 2,
+		DeviceCode: deviceCode, UserCode: userCode, Interval: p.interval,
+		VerificationURI: cmp.Or(p.verificationURI, "https://provider.example/device"),
 	}, nil
 }
 
@@ -218,8 +258,13 @@ func (p *deviceProvider) DeviceToken(_ context.Context, _ *oauth2.Config, code s
 	if len(p.answers) > 0 {
 		answer, p.answers = p.answers[0], p.answers[1:]
 	}
-	if answer == "" {
+	switch answer {
+	case "":
 		return &oauth2.Token{AccessToken: "at-1", RefreshToken: "rt-1", Expiry: time.Now().Add(time.Hour)}, nil
+	case answerTransient:
+		return nil, fmt.Errorf("%w: connection reset", connect.ErrTransient)
+	case answerPermanent:
+		return nil, errors.New("token endpoint returned no access token")
 	}
 	return nil, &oauth2.RetrieveError{ErrorCode: answer, ErrorDescription: "for " + code}
 }

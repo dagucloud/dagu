@@ -28,7 +28,7 @@ var (
 	connectionGrantFlag = commandLineFlag{
 		name:         "grant",
 		defaultValue: string(api.CreateConnectionRequestGrantAuthorizationCode),
-		usage:        "authorization_code, which signs in an account, or client_credentials, the client's own token (needs admin)",
+		usage:        "authorization_code, which signs in an account; device_code, which signs in with a code entered on another device, as --device-code does; or client_credentials, the client's own token (needs admin)",
 	}
 	connectionAuthorizeURLFlag = commandLineFlag{
 		name:  "authorize-url",
@@ -185,7 +185,8 @@ func oauth2AddRequestOf(ctx *Context, args []string) (oauth2AddRequest, error) {
 
 	req.grant = api.CreateConnectionRequestGrant(grant)
 	if !req.grant.Valid() {
-		return req, fmt.Errorf("--grant must be %s or %s", api.CreateConnectionRequestGrantAuthorizationCode, api.CreateConnectionRequestGrantClientCredentials)
+		return req, fmt.Errorf("--grant must be %s, %s, or %s", api.CreateConnectionRequestGrantAuthorizationCode,
+			api.CreateConnectionRequestGrantDeviceCode, api.CreateConnectionRequestGrantClientCredentials)
 	}
 	if deviceCode {
 		if flags.Changed(connectionGrantFlag.name) {

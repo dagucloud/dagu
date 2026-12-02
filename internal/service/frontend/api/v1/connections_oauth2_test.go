@@ -245,6 +245,7 @@ func TestOAuth2DeviceCode(t *testing.T) {
 		Name: "work", Params: apigen.StartConnectionAuthorizationParams{Workspace: new("ops")},
 	})
 	requireStatus(t, http.StatusBadRequest, err)
+	assert.ErrorContains(t, err, "dagu connection reconnect work --workspace ops")
 	started := f.startAuthorization(t, manager, &apigen.StartConnectionAuthorizationRequest{Mode: new(apigen.ConnectionRedirectModeDeviceCode)})
 	assert.Equal(t, apigen.ConnectionRedirectModeDeviceCode, started.Mode)
 	assert.Empty(t, started.RedirectUri)
@@ -257,7 +258,7 @@ func TestOAuth2DeviceCode(t *testing.T) {
 	require.Eventually(t, func() bool {
 		status = f.session(t, manager, started.Session)
 		return status.Phase != apigen.ConnectionAuthorizationPhaseWaiting
-	}, 10*time.Second, 20*time.Millisecond)
+	}, 20*time.Second, 20*time.Millisecond)
 	assert.Equal(t, apigen.ConnectionAuthorizationPhaseFailed, status.Phase)
 	assert.Contains(t, valueOf(status.Reason), "access_denied")
 }

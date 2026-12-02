@@ -7,6 +7,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/netip"
+	"net/url"
+	"strings"
 	"time"
 
 	"golang.org/x/oauth2"
@@ -20,9 +23,10 @@ const (
 	// maxDeviceSessions bounds the device code sessions whose polls run in
 	// one process at once.
 	maxDeviceSessions = 16
-	// defaultDeviceInterval is the wait between polls when the provider
-	// names none (RFC 8628, section 3.2).
-	defaultDeviceInterval = 5 * time.Second
+	// minDeviceInterval is the wait between polls when the provider names
+	// none (RFC 8628, section 3.2), and the least wait whatever it names,
+	// which bounds the polls of a session.
+	minDeviceInterval = 5 * time.Second
 	// slowDownStep is what each slow_down answer adds to the wait between
 	// polls (RFC 8628, section 3.5).
 	slowDownStep = 5 * time.Second
@@ -92,6 +96,10 @@ func (e *Engine) startDevice(ctx context.Context, conn *connection.Connection, o
 	if auth.DeviceCode == "" || auth.UserCode == "" || auth.VerificationURI == "" {
 		return nil, fmt.Errorf("%w: the device authorization response lacks a device code, user code, or verification URI", ErrConsentFailed)
 	}
+	// A client opens the URI, so it must be a web page.
+	if !webURI(auth.VerificationURI) || (auth.VerificationURIComplete != "" && !webURI(auth.VerificationURIComplete)) {
+		return nil, fmt.Errorf("%w: the verification URI must be HTTPS, or plain HTTP to a loopback address", ErrConsentFailed)
+	}
 	lifetime := sessionTTL
 	if !auth.Expiry.IsZero() {
 		lifetime = min(lifetime, time.Until(auth.Expiry))
@@ -100,9 +108,9 @@ func (e *Engine) startDevice(ctx context.Context, conn *connection.Connection, o
 	if err := e.replaceSession(ctx, conn, sessionID, opts.User, expiresAt); err != nil {
 		return nil, err
 	}
-	session := deviceSession{id: sessionID, expected: opts.ExpectedAccount, deviceCode: auth.DeviceCode, interval: defaultDeviceInterval}
-	if auth.Interval > 0 {
-		session.interval = time.Duration(auth.Interval) * time.Second
+	session := deviceSession{
+		id: sessionID, expected: opts.ExpectedAccount, deviceCode: auth.DeviceCode,
+		interval: max(minDeviceInterval, time.Duration(auth.Interval)*time.Second),
 	}
 	// The poll outlives the request that started it, and ends with the
 	// session at the latest.
@@ -129,14 +137,15 @@ func (e *Engine) startDevice(ctx context.Context, conn *connection.Connection, o
 }
 
 // pollDevice asks the token endpoint for the tokens of session s of conn
-// once per interval, which each slow_down lengthens. Before each poll it
-// reads the token state, and stops once the session no longer waits, as
-// after a cancel or a new start on any replica. It also stops when ctx
-// ends with the session's lifetime, and on the endpoint's answer: tokens,
-// which go to confirm as a callback's do, or an error other than
+// once per interval, which each slow_down lengthens by five seconds and
+// each failure that may pass doubles. Before each poll it reads the token
+// state, and stops once the session no longer waits, as after a cancel or
+// a new start on any replica. It also stops when ctx ends with the
+// session's lifetime, and on the endpoint's answer: tokens, which go to
+// confirm as a callback's do, or an OAuth error other than
 // authorization_pending and slow_down, such as access_denied or
-// expired_token, which fails the session. Only those two answers write the
-// token state.
+// expired_token, or a failure that cannot pass, which fails the session.
+// Only those answers write the token state.
 func (e *Engine) pollDevice(ctx context.Context, conn *connection.Connection, provider Provider, device DeviceAuthorizer, app *connection.App, cfg *oauth2.Config, s deviceSession) {
 	interval := s.interval
 	for {
@@ -161,6 +170,9 @@ func (e *Engine) pollDevice(ctx context.Context, conn *connection.Connection, pr
 			interval += slowDownStep
 		case ctx.Err() != nil:
 			return
+		case errors.Is(err, ErrTransient):
+			// RFC 8628, section 3.5: back off, doubling the interval.
+			interval *= 2
 		default:
 			e.failDevice(ctx, conn, s.id, deviceError(provider, app, err, s.deviceCode))
 			return
@@ -204,6 +216,28 @@ func (e *Engine) failDevice(ctx context.Context, conn *connection.Connection, se
 	if err != nil && !errors.Is(err, ErrCallbackRefused) && !errors.Is(err, connection.ErrNotFound) {
 		logger.Warn(ctx, "Failed to record a failed device code sign-in", tag.Name(conn.Name), tag.Error(err))
 	}
+}
+
+// webURI reports whether raw is HTTPS, or plain HTTP to a loopback
+// address, so that a provider never makes a client open another kind of
+// link.
+func webURI(raw string) bool {
+	u, err := url.Parse(raw)
+	if err != nil || u.Hostname() == "" || u.User != nil {
+		return false
+	}
+	switch u.Scheme {
+	case "https":
+		return true
+	case "http":
+		host := u.Hostname()
+		if strings.EqualFold(host, "localhost") {
+			return true
+		}
+		addr, err := netip.ParseAddr(host)
+		return err == nil && addr.IsLoopback()
+	}
+	return false
 }
 
 // deviceError is the reason of a device code request that failed with

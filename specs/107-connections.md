@@ -745,22 +745,31 @@ starter (UI or CLI)          Dagu server                       provider
 - A start asks the device URL for a device code (RFC 8628, section 3.1),
   and returns the user code, the verification URI, and, when the provider
   gives one, the URI that holds the user code. The device code is never
-  stored, returned, or logged.
+  stored, returned, or logged. A verification URI that is not HTTPS, or
+  plain HTTP to a loopback address, is refused, and no session starts.
+  The request to the device URL gives up after 45 seconds.
 - The session expires 10 minutes after it starts, or when the device code
   expires, whichever comes first.
 - The process that started the session polls the token URL. It waits the
-  provider's interval before each poll, 5 seconds when the provider names
-  none, and 5 seconds more after each `slow_down`. Before each poll it
-  reads the token state, and stops once the session no longer waits, as
-  after a cancel or a new start on any replica.
+  provider's interval before each poll, at least 5 seconds, which is also
+  the wait when the provider names none, 5 seconds more after each
+  `slow_down`, and twice as long after a transport error or a server
+  error without an OAuth error, which do not end the session. Before
+  each poll it reads the token state, and stops once the session no
+  longer waits, as after a cancel or a new start on any replica.
 - Tokens move the session to `confirm` after the
   [checks after consent](#checks-after-consent), as a callback does, and
   an expected account is confirmed without asking as
-  [Confirmation](#confirmation) states. `access_denied`, `expired_token`,
-  and any other error fail the session with the provider's error. The
-  session's expiry stops the poll and writes nothing.
+  [Confirmation](#confirmation) states. A response without an access
+  token, `access_denied`, `expired_token`, and any other OAuth error fail
+  the session with the provider's error. The session's expiry stops the
+  poll and writes nothing.
 - Only the start, the tokens, and a failure write the token state. A poll
-  answered with `authorization_pending` or `slow_down` writes nothing.
+  answered with `authorization_pending` or `slow_down`, or one that may
+  pass, writes nothing.
+- A `POST .../authorization` for a `device_code` connection that names no
+  device code mode, as the UI's does, is refused with a message that
+  names `dagu connection reconnect`.
 - A process polls at most 16 device code sessions at once. A start beyond
   them is refused with `rate_limited`, and no session starts.
 - A session whose process stops is no longer polled, and expires.
