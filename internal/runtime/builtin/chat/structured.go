@@ -63,8 +63,10 @@ func validateOutputSchema(step ir.Step) error {
 			return ir.NewValidationError(fieldWebSearch, nil,
 				errors.New("web search cannot be combined with output_schema"))
 		}
-		if slices.Contains(cfg.Tools, agentstep.RespondToolName) {
-			return ir.NewValidationError(fieldTools, agentstep.RespondToolName, reservedToolError())
+		for i, entry := range cfg.ToolEntries {
+			if entry.ToolName() == agentstep.RespondToolName {
+				return ir.NewValidationError(fmt.Sprintf("%s[%d]", fieldTools, i), entry.Name, reservedToolError())
+			}
 		}
 	}
 	return nil
