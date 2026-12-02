@@ -44,6 +44,7 @@ type queueDispatchDeps struct {
 	leaseStaleThreshold    time.Duration
 	isClosed               func() bool
 	wakeUp                 func()
+	runEnded               func()
 	acquireDispatchHandoff func(context.Context) (func(), bool)
 }
 
@@ -64,6 +65,8 @@ type queueDispatcher struct {
 	leaseStaleThreshold    time.Duration
 	isClosed               func() bool
 	wakeUp                 func()
+	// runEnded is called when a run the dispatcher launched ends.
+	runEnded               func()
 	acquireDispatchHandoff func(context.Context) (func(), bool)
 }
 
@@ -382,6 +385,9 @@ func newQueueDispatcher(deps queueDispatchDeps) *queueDispatcher {
 	if deps.wakeUp == nil {
 		deps.wakeUp = func() {}
 	}
+	if deps.runEnded == nil {
+		deps.runEnded = func() {}
+	}
 	if deps.acquireDispatchHandoff == nil {
 		deps.acquireDispatchHandoff = func(context.Context) (func(), bool) {
 			return func() {}, true
@@ -403,6 +409,7 @@ func newQueueDispatcher(deps queueDispatchDeps) *queueDispatcher {
 		leaseStaleThreshold:    deps.leaseStaleThreshold,
 		isClosed:               deps.isClosed,
 		wakeUp:                 deps.wakeUp,
+		runEnded:               deps.runEnded,
 		acquireDispatchHandoff: deps.acquireDispatchHandoff,
 	}
 }
@@ -851,12 +858,15 @@ func (d *queueDispatcher) dispatchQueuedItem(
 	execDoneCh := make(chan struct{})
 	var execDoneErr error
 	go func() {
-		defer d.wakeUp()
+		// A run that never started wakes the usual pass, not one at once.
+		wake := d.runEnded
+		defer func() { wake() }()
 		err := d.dagExecutor.ExecuteDAG(ctx, dag, dispatch.DispatchOperationRetry, runID, status, status.TriggerType, status.ScheduleTime)
 		execDoneErr = err
 		close(execDoneCh)
 		if err != nil {
 			if isPreStartExecutionFailure(err) {
+				wake = d.wakeUp
 				select {
 				case execErrCh <- err:
 				default:
