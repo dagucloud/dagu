@@ -85,12 +85,18 @@ func projectScope(p project.Project, stores *persisfile.ProjectStores) scope {
 // newUnit builds the unit of project p from deps. The unit leaves the
 // lock, health server, and service registration to s, and keeps s's clock
 // and OpenCode host. It replays no missed slot unless projectUnits gives
-// it the recovery window of a takeover.
+// it the recovery window of a takeover. A project with no DAG directory,
+// whose files only run in place, gets a unit that reads no DAG.
 func (s *Scheduler) newUnit(cfg *config.Config, p project.Project, stores *persisfile.ProjectStores, deps Dependencies) (*Scheduler, error) {
+	dirless := notExist(stores.Paths.DAGsDir)
+	if dirless {
+		deps.EntryReader = newNoEntries()
+	}
 	unit, err := newWithScope(cfg, deps, projectScope(p, stores))
 	if err != nil {
 		return nil, err
 	}
+	unit.dirless = dirless
 	unit.disableHealthServer = true
 	unit.serviceRegistry = nil
 	unit.SetClock(s.clock)
@@ -114,13 +120,16 @@ func (s *Scheduler) startAsUnit(ctx context.Context, wg *sync.WaitGroup) error {
 }
 
 // projectUnits runs a unit for each registered project other than the
-// default one, while the project is not marked deleting and its DAG
-// directory exists. It opens no store: the cache does.
+// default one, while the project is not marked deleting and is not missing:
+// its DAG directory exists, or a file that runs in place as its does. It
+// opens no store: the cache does.
 type projectUnits struct {
 	// parent is the scheduler the units run in.
 	parent *Scheduler
 	stores *persisfile.ProjectStoreCache
-	open   func(context.Context, project.Project, *persisfile.ProjectStores) (*Scheduler, error)
+	// inPlace records the files that run in place as each project's.
+	inPlace project.InPlaceRecords
+	open    func(context.Context, project.Project, *persisfile.ProjectStores) (*Scheduler, error)
 	// recheck is how often the DAG directories are checked.
 	recheck time.Duration
 	// followed, when set, is called after each pass of follow.
@@ -152,8 +161,8 @@ type projectUnits struct {
 	// running and each unit's ticked.
 	tickMu  sync.Mutex
 	running map[string]*unit
-	// missing holds the projects whose DAG directory was last found gone,
-	// so each change is logged once. Only run touches it.
+	// missing holds the projects last found missing, so each change is
+	// logged once. Only run touches it.
 	missing map[string]bool
 }
 
@@ -174,11 +183,13 @@ type unit struct {
 func newProjectUnits(
 	parent *Scheduler,
 	stores *persisfile.ProjectStoreCache,
+	inPlace project.InPlaceRecords,
 	open func(context.Context, project.Project, *persisfile.ProjectStores) (*Scheduler, error),
 ) *projectUnits {
 	u := &projectUnits{
 		parent:  parent,
 		stores:  stores,
+		inPlace: inPlace,
 		open:    open,
 		recheck: missingCheckInterval,
 		changed: make(chan struct{}, 1),
@@ -316,9 +327,12 @@ func (u *projectUnits) follow(ctx context.Context) {
 		want[p.ID], stores[p.ID] = p, opened
 	}
 
+	// A unit built without its project's DAG directory restarts once the
+	// directory exists, and the other way round, so it reads the right DAGs.
 	var gone []string
 	for id, r := range u.snapshot() {
-		if _, ok := want[id]; !ok || stores[id] != r.stores {
+		if _, ok := want[id]; !ok || stores[id] != r.stores ||
+			r.scheduler.dirless != notExist(r.stores.Paths.DAGsDir) {
 			gone = append(gone, id)
 		}
 	}
@@ -334,22 +348,69 @@ func (u *projectUnits) follow(ctx context.Context) {
 	}
 }
 
-// isMissing reports whether the DAG directory of p is gone, and logs when
-// that changes.
+// isMissing reports whether p is missing, and logs when that changes: no
+// DAG directory and no file that runs in place as its exists. A failed read
+// of the records counts as present.
 func (u *projectUnits) isMissing(ctx context.Context, p project.Project, stores *persisfile.ProjectStores) bool {
-	_, err := os.Stat(stores.Paths.DAGsDir)
-	missing := errors.Is(err, fs.ErrNotExist)
+	missing := notExist(stores.Paths.DAGsDir) && !u.runsInPlace(ctx, p)
 	switch was := u.missing[p.ID]; {
 	case missing && !was:
 		u.missing[p.ID] = true
-		logger.Warn(ctx, "Not scheduling a project whose DAG directory is missing",
+		logger.Warn(ctx, "Not scheduling a project with no DAG directory or file that runs in place",
 			slog.String("project", p.Name), tag.Dir(stores.Paths.DAGsDir))
 	case !missing && was:
 		delete(u.missing, p.ID)
-		logger.Info(ctx, "Scheduling a project whose DAG directory is back",
+		logger.Info(ctx, "Scheduling a project that is no longer missing",
 			slog.String("project", p.Name), tag.Dir(stores.Paths.DAGsDir))
 	}
 	return missing
+}
+
+// runsInPlace reports whether a file that runs in place as p's exists.
+func (u *projectUnits) runsInPlace(ctx context.Context, p project.Project) bool {
+	if u.inPlace == nil {
+		return false
+	}
+	files, err := u.inPlace.InPlaceFiles(ctx, p.Name)
+	if err != nil {
+		logger.Warn(ctx, "Failed to read the files that run in place",
+			slog.String("project", p.Name), tag.Error(err))
+		return true
+	}
+	return slices.ContainsFunc(files, func(file string) bool { return !notExist(file) })
+}
+
+// noEntries is the entry reader of a unit whose project has no DAG
+// directory. It lists no DAG and reports no change.
+type noEntries struct {
+	stopped  chan struct{}
+	stopOnce sync.Once
+}
+
+func newNoEntries() *noEntries {
+	return &noEntries{stopped: make(chan struct{})}
+}
+
+func (r *noEntries) Init(context.Context) error { return nil }
+
+func (r *noEntries) Start(ctx context.Context) {
+	select {
+	case <-ctx.Done():
+	case <-r.stopped:
+	}
+}
+
+func (r *noEntries) Stop() { r.stopOnce.Do(func() { close(r.stopped) }) }
+
+func (r *noEntries) Entries() []DAGEntry { return nil }
+
+// Events returns a channel that never delivers.
+func (r *noEntries) Events() <-chan DAGChangeEvent { return nil }
+
+// notExist reports whether path is known not to exist.
+func notExist(path string) bool {
+	_, err := os.Stat(path)
+	return errors.Is(err, fs.ErrNotExist)
 }
 
 func (u *projectUnits) startUnit(ctx context.Context, p project.Project, stores *persisfile.ProjectStores) {

@@ -36,6 +36,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/opencodehost"
 	"github.com/dagucloud/dagu/v2/internal/persis"
 	persisfile "github.com/dagucloud/dagu/v2/internal/persis/file"
+	"github.com/dagucloud/dagu/v2/internal/persis/file/projectregistry"
 	"github.com/dagucloud/dagu/v2/internal/proc"
 	"github.com/dagucloud/dagu/v2/internal/profile"
 	"github.com/dagucloud/dagu/v2/internal/project"
@@ -133,6 +134,9 @@ type Scheduler struct {
 	events *eventstore.Service
 	// units runs the other projects' units; nil while projects are off.
 	units *projectUnits
+	// dirless reports a unit built while its project had no DAG directory,
+	// which therefore reads no DAG.
+	dirless bool
 }
 
 type schedulerHooks struct {
@@ -218,7 +222,8 @@ func New(cfg *config.Config, deps Dependencies) (*Scheduler, error) {
 		return nil, err
 	}
 	if deps.Projects != nil && deps.OpenProject != nil {
-		scheduler.units = newProjectUnits(scheduler, deps.Projects,
+		inPlace := projectregistry.New(cfg.Paths.DataDir).InPlace(cfg.Paths.ProjectsDir)
+		scheduler.units = newProjectUnits(scheduler, deps.Projects, inPlace,
 			func(ctx context.Context, p project.Project, stores *persisfile.ProjectStores) (*Scheduler, error) {
 				unitDeps, err := deps.OpenProject(ctx, p, stores)
 				if err != nil {

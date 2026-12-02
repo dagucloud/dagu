@@ -60,6 +60,34 @@ func TestProjectUnitsFollowRegistry(t *testing.T) {
 		5*time.Second, 10*time.Millisecond, "a project whose DAG directory is gone")
 }
 
+// A project whose DAG directory does not exist is not missing while a file
+// that runs in place as its exists, as for a v2 workspace that migration
+// made a project. Its unit restarts to read the directory once it exists,
+// and stops once the directory and the file are both gone.
+func TestProjectUnitsRunInPlaceProject(t *testing.T) {
+	t.Parallel()
+	f := newUnitsFixture(t, 0)
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	require.NoError(t, err)
+	file := filepath.Join(dir, "invoices.yaml")
+	require.NoError(t, os.WriteFile(file, []byte("steps:\n  - run: echo ok\n"), 0o600))
+	billing, err := projectregistry.New(f.cfg.Paths.DataDir).RegisterMigrated(context.Background(),
+		project.CreateInput{Name: "billing", MigratedFrom: "billing", InPlaceFiles: []string{file}})
+	require.NoError(t, err)
+	require.NoDirExists(t, filepath.Join(f.cfg.Paths.ProjectsDir, billing.Name))
+
+	f.registry.show(f.defaults, billing)
+	f.requireRunning(t, billing.ID)
+
+	f.writeDAG(t, billing, "ledger")
+	assert.Equal(t, "billing/ledger", f.nextRun(t), "the slot of the minute the restarted unit starts in")
+
+	require.NoError(t, os.RemoveAll(filepath.Join(f.cfg.Paths.ProjectsDir, billing.Name)))
+	require.NoError(t, os.Remove(file))
+	require.Eventually(t, func() bool { return !f.units.isRunning(billing.ID) },
+		5*time.Second, 10*time.Millisecond, "a project whose file that runs in place is gone")
+}
+
 // After a takeover, a unit replays the slots its project missed within the
 // scheduler's recovery window, as the default project does (Spec 085).
 func TestProjectUnitsReplayAfterTakeover(t *testing.T) {
@@ -374,7 +402,7 @@ func newUnitsFixture(t *testing.T, recovery time.Duration) *unitsFixture {
 		func(ctx context.Context, p project.Project) (*persisfile.ProjectStores, error) {
 			return persisfile.NewProjectStores(ctx, cfg, server, p, persisfile.ProjectStoreOptions{})
 		}, fixtureReleases{f})
-	f.units = newProjectUnits(f.process, cache, f.openUnit)
+	f.units = newProjectUnits(f.process, cache, projectregistry.New(data).InPlace(cfg.Paths.ProjectsDir), f.openUnit)
 	f.units.recheck = 10 * time.Millisecond
 	f.units.followed = func() {
 		select {
