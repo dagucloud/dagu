@@ -168,6 +168,15 @@ func (c *remoteClient) fetchConnectionToken(ctx context.Context, workspace, name
 	return &out, nil
 }
 
+// importConnection creates a connection from an existing refresh token.
+func (c *remoteClient) importConnection(ctx context.Context, workspace, name string, body api.ImportConnectionRequest) (*api.ImportConnectionResponse, error) {
+	var out api.ImportConnectionResponse
+	if err := c.atLeast(completeTimeout).do(ctx, http.MethodPost, connectionPath(name, "/import"), body, &out, workspaceQuery(workspace)); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
 // connectionTools returns the tools response, and its body as the server
 // sent it, whose input schemas keep their numbers exact.
 func (c *remoteClient) connectionTools(ctx context.Context, workspace, name, server string) (*api.ConnectionToolsResponse, json.RawMessage, error) {
