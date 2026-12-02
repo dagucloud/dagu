@@ -48,14 +48,20 @@ func TestNew(t *testing.T) {
 	})
 }
 
-func TestRetryableLockStateError_WindowsAccessDenied(t *testing.T) {
+// On Windows a lock directory that another process holds open, or is
+// deleting, fails with one of these errors, which means the lock is taken.
+func TestWindowsBusyFileErrorIsLockConflict(t *testing.T) {
 	if runtime.GOOS != "windows" {
 		t.Skip("Windows-specific lock error")
 	}
 
-	err := errors.New(`CreateFile C:\locks\.dagu_lock: Access is denied.`)
-
-	require.True(t, isRetryableLockStateError(err))
+	for _, message := range []string{
+		`CreateFile C:\locks\.dagu_lock: Access is denied.`,
+		`open C:\locks\.dagu_lock\owner: The process cannot access the file because it is being used by another process.`,
+		`remove C:\locks\.dagu_lock: A sharing violation occurred.`,
+	} {
+		require.ErrorIs(t, staleLockError(errors.New(message)), ErrLockConflict, message)
+	}
 }
 
 func TestTryLock(t *testing.T) {

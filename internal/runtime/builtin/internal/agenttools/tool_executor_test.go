@@ -1,7 +1,7 @@
 // Copyright (C) 2026 Yota Hamada
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-package chat
+package agenttools
 
 import (
 	"context"
@@ -210,7 +210,7 @@ func TestToolArgsRoundTrip(t *testing.T) {
 			tool, err := spec.LoadYAML(context.Background(), yaml)
 			require.NoError(t, err)
 			parent := &ir.DAG{Name: "parent", LocalDAGs: map[string]*ir.DAG{"tool": tool}}
-			registry, err := NewToolRegistry(runctx.NewContext(context.Background(), parent, "run-1", "/tmp/log"), []string{"tool"})
+			registry, err := newRegistryOfDAGs(runctx.NewContext(context.Background(), parent, "run-1", "/tmp/log"), []string{"tool"})
 			require.NoError(t, err)
 			schema := registry.ToLLMTools()[0].Function.Parameters["properties"].(map[string]any)
 

@@ -20,6 +20,8 @@ import (
 const (
 	workerRemoved     = "This worker was removed from the coordinator"
 	workerRemovedNext = `Get a new command from "Add worker" to add it again.`
+	// removingMinimum is how long a certificate stays removing at least.
+	removingMinimum = 30 * time.Second
 )
 
 // A connected worker that is removed exits with the message once its

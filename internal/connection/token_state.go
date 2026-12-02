@@ -24,6 +24,10 @@ type TokenState struct {
 	// RefreshErrors are keyed by resource and hold the outcome of failed
 	// refreshes of each.
 	RefreshErrors map[string]RefreshError
+	// ImportHash is set only for an imported connection: a hash of the
+	// refresh token the import was given, which stays held after the
+	// provider rotates it.
+	ImportHash string
 }
 
 // RefreshError tells the processes that waited on a refresh that it

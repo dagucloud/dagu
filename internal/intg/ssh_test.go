@@ -696,10 +696,12 @@ func TestSSHCredentialsFromSecrets(t *testing.T) {
 	keyPEM, err := os.ReadFile(sshServer.keyPath)
 	require.NoError(t, err)
 	const passphrase = "open sesame"
+	// Encrypting the key takes about a second under the race detector.
+	encryptedKey := encryptSSHKey(t, keyPEM, passphrase)
 	newResolver := func() *countingSecretResolver {
 		return &countingSecretResolver{values: map[string]string{
 			"ssh/key":           string(keyPEM),
-			"ssh/encrypted-key": encryptSSHKey(t, keyPEM, passphrase),
+			"ssh/encrypted-key": encryptedKey,
 			"ssh/passphrase":    passphrase,
 			"ssh/password":      sshTestPass,
 		}}
@@ -1028,7 +1030,7 @@ func waitForSSHReady(t *testing.T, server *sshServerContainer) {
 
 	require.Eventually(t, func() bool {
 		return trySSHConnection(t, addr, config)
-	}, 30*time.Second, time.Second, "SSH server failed to become ready on port %s", server.hostPort)
+	}, 30*time.Second, 100*time.Millisecond, "SSH server failed to become ready on port %s", server.hostPort)
 
 	t.Logf("SSH server ready on port %s", server.hostPort)
 }

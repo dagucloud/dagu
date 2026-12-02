@@ -878,7 +878,7 @@ func mergeDefinitionMaps(base, override map[string]any) (map[string]any, error) 
 		baseMap, baseIsMap := baseValue.(map[string]any)
 		overrideMap, overrideIsMap := overrideValue.(map[string]any)
 		if key == "smtp" && ok && baseIsMap && overrideIsMap &&
-			(smtpMapUsesOAuth(baseMap) || smtpMapUsesOAuth(overrideMap)) {
+			(smtpMapUsesToken(baseMap) || smtpMapUsesToken(overrideMap)) {
 			merged[key] = cloneAny(overrideValue)
 			continue
 		}
@@ -922,9 +922,12 @@ func mailAccountKey(address string) string {
 	return strings.ToLower(strings.TrimSpace(address))
 }
 
-func smtpMapUsesOAuth(value map[string]any) bool {
+// smtpMapUsesToken reports whether an smtp map signs in with an OAuth
+// token, from an oauth block or a connection.
+func smtpMapUsesToken(value map[string]any) bool {
 	oauth, ok := value["oauth"]
-	return ok && oauth != nil
+	connection, named := value["connection"]
+	return (ok && oauth != nil) || (named && connection != nil)
 }
 
 func mergeBaseEnvRaw(base, override any) (any, error) {

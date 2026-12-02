@@ -1,7 +1,7 @@
 // Copyright (C) 2026 Yota Hamada
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-package chat
+package agenttools
 
 import (
 	"context"
@@ -166,60 +166,6 @@ func TestToolRegistry_HasTools(t *testing.T) {
 	})
 }
 
-func TestNewToolRegistry_LocalDAGs(t *testing.T) {
-	t.Parallel()
-
-	t.Run("LoadsFromLocalDAGs", func(t *testing.T) {
-		t.Parallel()
-
-		// Create a parent DAG with LocalDAGs
-		localDAG := &ir.DAG{
-			Name:          "search_tool",
-			Description:   "Search the web",
-			DefaultParams: "query",
-		}
-
-		parentDAG := &ir.DAG{
-			Name: "parent",
-			LocalDAGs: map[string]*ir.DAG{
-				"search_tool": localDAG,
-			},
-		}
-
-		// Create context with parent DAG
-		ctx := runctx.NewContext(context.Background(), parentDAG, "run-1", "/tmp/log")
-
-		registry, err := NewToolRegistry(ctx, []string{"search_tool"})
-		require.NoError(t, err)
-		require.NotNil(t, registry)
-
-		// Verify the tool was loaded from LocalDAGs
-		assert.True(t, registry.HasTools())
-		dag, ok := registry.GetDAGByToolName("search_tool")
-		assert.True(t, ok)
-		assert.Equal(t, "search_tool", dag.Name)
-		assert.Equal(t, "Search the web", dag.Description)
-	})
-
-	t.Run("EmptyDagNames", func(t *testing.T) {
-		t.Parallel()
-
-		ctx := context.Background()
-		registry, err := NewToolRegistry(ctx, []string{})
-		assert.NoError(t, err)
-		assert.Nil(t, registry)
-	})
-
-	t.Run("NilDagNames", func(t *testing.T) {
-		t.Parallel()
-
-		ctx := context.Background()
-		registry, err := NewToolRegistry(ctx, nil)
-		assert.NoError(t, err)
-		assert.Nil(t, registry)
-	})
-}
-
 // A tool DAG that would run text of the model as code is refused when the
 // step starts: a command that Dagu fills with an input, or an eval that reads
 // one. Reading the input as a variable of a POSIX shell is accepted.
@@ -286,7 +232,7 @@ func TestNewToolRegistryRefusesEvaluatedInput(t *testing.T) {
 			}{{"Loaded", tool}, {"Snapshot", snapshotOf(t, tool)}} {
 				parent := &ir.DAG{Name: "parent", LocalDAGs: map[string]*ir.DAG{"tool": form.dag}}
 				ctx := runctx.NewContext(context.Background(), parent, "run-1", "/tmp/log")
-				_, err := NewToolRegistry(ctx, []string{"tool"})
+				_, err := newRegistryOfDAGs(ctx, []string{"tool"})
 				if tc.want == "" {
 					assert.NoError(t, err, form.name)
 					continue
@@ -334,7 +280,7 @@ func TestNewToolRegistryRefusesShellVariableOfRemoteStep(t *testing.T) {
 				require.NoError(t, err)
 				parent := &ir.DAG{Name: "parent", LocalDAGs: map[string]*ir.DAG{"logs": tool}}
 				ctx := runctx.NewContext(context.Background(), parent, "run-1", "/tmp/log")
-				_, err = NewToolRegistry(ctx, []string{"logs"})
+				_, err = newRegistryOfDAGs(ctx, []string{"logs"})
 				if assert.Error(t, err, command) {
 					assert.Equal(t, `tool DAG "logs": the command of step "s" refers to `+ref+`, which holds text that the model sets, and that text would run as code`, err.Error())
 				}
@@ -357,7 +303,17 @@ func TestNewToolRegistryRelativeSchema(t *testing.T) {
 	parent := &ir.DAG{Name: "parent", LocalDAGs: map[string]*ir.DAG{"lookup": tool}}
 	ctx := runctx.NewContext(context.Background(), parent, "run-1", "/tmp/log")
 
-	registry, err := NewToolRegistry(ctx, []string{"lookup"})
+	registry, err := newRegistryOfDAGs(ctx, []string{"lookup"})
 	require.NoError(t, err)
 	assert.True(t, registry.HasTools())
+}
+
+// newRegistryOfDAGs builds the registry of a chat step that names the tool DAGs
+// in the list form of tools.
+func newRegistryOfDAGs(ctx context.Context, dagNames []string) (*ToolRegistry, error) {
+	entries := make([]ir.ToolEntry, len(dagNames))
+	for i, name := range dagNames {
+		entries[i] = ir.ToolEntry{Kind: ir.ToolEntryDAG, Name: name, DAG: name, NameFromDAG: true}
+	}
+	return BuildToolRegistry(ctx, &ir.LLMConfig{ToolEntries: entries})
 }

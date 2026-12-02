@@ -2,10 +2,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 // Package oauth2test runs an OAuth 2.0 server on loopback for tests. It
-// serves the authorization code grant with PKCE, refresh with rotated
-// refresh tokens, client credentials, revocation (RFC 7009), its metadata
-// (RFC 8414), and dynamic client registration (RFC 7591), and can return
-// an OpenID Connect ID token.
+// serves the authorization code grant with PKCE, the device authorization
+// grant (RFC 8628), refresh with rotated refresh tokens, client
+// credentials, revocation (RFC 7009), its metadata (RFC 8414), and dynamic
+// client registration (RFC 7591), and can return an OpenID Connect ID
+// token.
 package oauth2test
 
 import (
@@ -45,7 +46,8 @@ type Options struct {
 	ClientSecret string
 	Auth         AuthStyle
 	// IDClaims, when set, are the claims of an ID token that the code
-	// exchange returns, beside aud, which names the client.
+	// exchange and each refresh return, beside aud, which names the
+	// client, as an OpenID Connect server may on a refresh.
 	IDClaims map[string]any
 	// ExpiresIn is each access token's lifetime in seconds. Zero issues
 	// tokens without an expiry.
@@ -76,18 +78,20 @@ type Request struct {
 }
 
 // Server is an OAuth 2.0 server on loopback. Its endpoints are
-// <URL>/authorize, <URL>/token, <URL>/revoke, and, with Registration,
-// <URL>/register, and its metadata is at
+// <URL>/authorize, <URL>/token, <URL>/revoke, <URL>/device, and, with
+// Registration, <URL>/register, and its metadata is at
 // <URL>/.well-known/oauth-authorization-server.
 type Server struct {
 	URL string
 
-	opts          Options
-	srv           *httptest.Server
-	mu            sync.Mutex
-	issued        int
-	codes         map[string]codeGrant
-	refresh       map[string]bool
+	opts    Options
+	srv     *httptest.Server
+	mu      sync.Mutex
+	issued  int
+	codes   map[string]codeGrant
+	refresh map[string]bool
+	// devices are keyed by device code.
+	devices       map[string]*deviceGrant
 	requests      []Request
 	revoked       []string
 	registrations []map[string]any
@@ -100,12 +104,28 @@ type codeGrant struct {
 	scope       string
 }
 
+// deviceGrant is a device authorization that waits for the user, who
+// enters userCode, and what the user answered.
+type deviceGrant struct {
+	userCode string
+	scope    string
+	// answer is empty while the user has not answered, and then approved
+	// or access_denied.
+	answer string
+}
+
+const (
+	deviceApproved  = "approved"
+	deviceGrantType = "urn:ietf:params:oauth:grant-type:device_code"
+)
+
 // New starts a server that the test's cleanup stops.
 func New(t testing.TB, opts Options) *Server {
 	t.Helper()
-	s := &Server{opts: opts, codes: map[string]codeGrant{}, refresh: map[string]bool{}}
+	s := &Server{opts: opts, codes: map[string]codeGrant{}, refresh: map[string]bool{}, devices: map[string]*deviceGrant{}}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /authorize", s.authorize)
+	mux.HandleFunc("POST /device", s.device)
 	mux.HandleFunc("POST /token", s.token)
 	mux.HandleFunc("POST /revoke", s.revoke)
 	mux.HandleFunc("GET /.well-known/oauth-authorization-server", s.metadata)
@@ -126,6 +146,27 @@ func New(t testing.TB, opts Options) *Server {
 func (s *Server) AuthorizeURL() string { return s.URL + "/authorize" }
 func (s *Server) TokenURL() string     { return s.URL + "/token" }
 func (s *Server) RevokeURL() string    { return s.URL + "/revoke" }
+
+// DeviceURL is the server's device authorization endpoint.
+func (s *Server) DeviceURL() string { return s.URL + "/device" }
+
+// AnswerDevice answers the device authorization whose user code is
+// userCode as its user would: approved, or denied with access_denied.
+func (s *Server) AnswerDevice(t testing.TB, userCode string, approve bool) {
+	t.Helper()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, g := range s.devices {
+		if g.userCode == userCode {
+			g.answer = "access_denied"
+			if approve {
+				g.answer = deviceApproved
+			}
+			return
+		}
+	}
+	t.Fatalf("oauth2test: no device authorization has user code %q", userCode)
+}
 
 // Certificate returns the certificate of a TLS server, or nil.
 func (s *Server) Certificate() *x509.Certificate {
@@ -159,6 +200,17 @@ func (s *Server) Consent(t testing.TB, authorizationURL string) string {
 		t.Fatalf("oauth2test: consent answered HTTP %d", resp.StatusCode)
 	}
 	return resp.Header.Get("Location")
+}
+
+// Grant returns a new refresh token that the server accepts, as a consent
+// made outside Dagu leaves one.
+func (s *Server) Grant() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.issued++
+	rt := "rt-" + strconv.Itoa(s.issued)
+	s.refresh[rt] = true
+	return rt
 }
 
 // Requests returns the token requests the server answered, in order.
@@ -241,12 +293,62 @@ func (s *Server) token(w http.ResponseWriter, r *http.Request) {
 		}
 		// The server rotates refresh tokens: the one used ends.
 		delete(s.refresh, rt)
-		reply(w, http.StatusOK, s.issue(req.Scope, true))
+		body := s.issue(req.Scope, true)
+		if s.opts.IDClaims != nil {
+			body["id_token"] = s.idToken()
+		}
+		reply(w, http.StatusOK, body)
 	case "client_credentials":
 		reply(w, http.StatusOK, s.issue(req.Scope, false))
+	case deviceGrantType:
+		code := r.PostForm.Get("device_code")
+		g, ok := s.devices[code]
+		switch {
+		case !ok:
+			reply(w, http.StatusBadRequest, map[string]any{"error": "invalid_grant"})
+		case g.answer == "":
+			reply(w, http.StatusBadRequest, map[string]any{"error": "authorization_pending"})
+		case g.answer != deviceApproved:
+			delete(s.devices, code)
+			reply(w, http.StatusBadRequest, map[string]any{"error": g.answer})
+		default:
+			delete(s.devices, code)
+			body := s.issue(g.scope, true)
+			if s.opts.IDClaims != nil {
+				body["id_token"] = s.idToken()
+			}
+			reply(w, http.StatusOK, body)
+		}
 	default:
 		reply(w, http.StatusBadRequest, map[string]any{"error": "unsupported_grant_type"})
 	}
+}
+
+// device answers a device authorization request (RFC 8628, section 3.2),
+// asking the client to poll once a second.
+func (s *Server) device(w http.ResponseWriter, r *http.Request) {
+	if err := r.ParseForm(); err != nil {
+		reply(w, http.StatusBadRequest, map[string]any{"error": "invalid_request"})
+		return
+	}
+	if _, ok := s.authenticate(r); !ok {
+		refuseClient(w, r)
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.issued++
+	n := strconv.Itoa(s.issued)
+	userCode := "USER-" + n
+	s.devices["dc-"+n] = &deviceGrant{userCode: userCode, scope: r.PostForm.Get("scope")}
+	reply(w, http.StatusOK, map[string]any{
+		"device_code":               "dc-" + n,
+		"user_code":                 userCode,
+		"verification_uri":          s.URL + "/activate",
+		"verification_uri_complete": s.URL + "/activate?user_code=" + userCode,
+		"expires_in":                600,
+		"interval":                  1,
+	})
 }
 
 func (s *Server) revoke(w http.ResponseWriter, r *http.Request) {

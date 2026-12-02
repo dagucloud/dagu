@@ -186,6 +186,55 @@ steps:
 	assert.Equal(t, []string{spec.ConnectionConsumerMail}, spec.ConnectionConsumers(snapshot))
 }
 
+// A base config's smtp connection is inherited whole and checked when mail
+// is sent through it. A DAG's own smtp replaces it, so credentials never
+// mix.
+func TestCollectSMTPConnection(t *testing.T) {
+	t.Parallel()
+
+	base := createTempYAMLFile(t, `
+smtp:
+  host: smtp.example.com
+  username: ops@example.com
+  connection: ops-mail
+`)
+	dagPath := createTempYAMLFile(t, "steps:\n  - run: \"true\"\n")
+	dag, err := spec.Load(context.Background(), dagPath, spec.WithBaseConfig(base))
+	require.NoError(t, err)
+	assert.Equal(t, &ir.SMTPConfig{Host: "smtp.example.com", Port: "587", Username: "ops@example.com", Connection: "ops-mail"}, dag.SMTP)
+	assert.Equal(t, []ir.ConnectionRef{{Name: "ops-mail", CheckAtUse: true}}, dag.Connections)
+	assert.Equal(t, []string{spec.ConnectionConsumerMail}, spec.ConnectionConsumers(dag))
+
+	dagPath = createTempYAMLFile(t, "smtp:\n  username: me\n  password: p\nsteps:\n  - run: \"true\"\n")
+	dag, err = spec.Load(context.Background(), dagPath, spec.WithBaseConfig(base))
+	require.NoError(t, err)
+	assert.Equal(t, &ir.SMTPConfig{Username: "me", Password: "p"}, dag.SMTP)
+	assert.Empty(t, dag.Connections)
+}
+
+func TestSMTPConnectionErrors(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name    string
+		smtp    string
+		wantErr string
+	}{
+		{name: "Password", smtp: "{host: h, username: u, password: p, connection: ops-mail}", wantErr: "smtp connection cannot be combined with password or oauth"},
+		{name: "OAuth", smtp: "{host: h, username: u, connection: ops-mail, oauth: {provider: google_refresh, client_id: c, client_secret: s, refresh_token: r}}", wantErr: "smtp connection cannot be combined with password or oauth"},
+		{name: "NoHost", smtp: "{username: u, connection: ops-mail}", wantErr: "smtp host is required with connection"},
+		{name: "NoUsername", smtp: "{host: h, connection: ops-mail}", wantErr: "smtp username is required with connection"},
+		{name: "Reference", smtp: "{host: h, username: u, connection: '${CONN}'}", wantErr: `smtp connection "${CONN}" must be a literal name, not a reference`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			_, err := spec.LoadYAML(context.Background(), []byte("smtp: "+tt.smtp+"\nsteps:\n  - run: \"true\"\n"))
+			require.ErrorContains(t, err, tt.wantErr)
+		})
+	}
+}
+
 // A DAG uses each connection consumer once, also in a foreach body, a
 // handler, or a local DAG. An mcp.call without a connection uses none.
 func TestConnectionConsumers(t *testing.T) {

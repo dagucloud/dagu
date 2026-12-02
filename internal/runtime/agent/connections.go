@@ -220,8 +220,14 @@ func (s *storeConnections) tokens() (*broker.Broker, error) {
 // runConnections returns where the run gets its connections, or nil when
 // the run checks none or is a workflow test case, which reads no
 // connection record. A DAG whose labels name no workspace gets none of
-// them.
+// them. Every call returns the same value, so the run's steps and its
+// notifications read each connection record once.
 func (a *Agent) runConnections() runtime.Connections {
+	a.runConnsOnce.Do(func() { a.runConns = a.newRunConnections() })
+	return a.runConns
+}
+
+func (a *Agent) newRunConnections() runtime.Connections {
 	if a.connectionChecker == nil || a.testSideEffects != nil || len(a.dag.Connections) == 0 {
 		return nil
 	}

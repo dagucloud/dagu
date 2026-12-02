@@ -110,8 +110,8 @@ func (c *Connection) Validate() error {
 	default:
 		return invalidf("unknown grant %q", c.Grant)
 	}
-	if c.Provider == ProviderOAuth2 && c.Grant != GrantAuthorizationCode && c.Grant != GrantClientCredentials {
-		return invalidf("an %s connection uses the %s or %s grant, not %s", ProviderOAuth2, GrantAuthorizationCode, GrantClientCredentials, c.Grant)
+	if c.Provider == ProviderOAuth2 && c.Grant == GrantServiceAccount {
+		return invalidf("an %s connection uses the %s, %s, or %s grant, not %s", ProviderOAuth2, GrantAuthorizationCode, GrantDeviceCode, GrantClientCredentials, c.Grant)
 	}
 	if err := c.validateResource(); err != nil {
 		return err

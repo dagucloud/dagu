@@ -6,6 +6,7 @@ package logger
 import (
 	"context"
 	"fmt"
+	"io"
 	"log/slog"
 	"runtime"
 	"time"
@@ -20,6 +21,17 @@ func WithLogger(ctx context.Context, logger Logger) context.Context {
 // This is only used for testing.
 func WithFixedLogger(ctx context.Context, logger Logger) context.Context {
 	return context.WithValue(ctx, fixedKey{}, logger)
+}
+
+// consoleKey carries the console that loggers built with WithConsoleFrom
+// write to.
+type consoleKey struct{}
+
+// WithTestConsole returns ctx in which loggers built with WithConsoleFrom
+// write their console output to w instead of stderr. This is only used for
+// testing.
+func WithTestConsole(ctx context.Context, w io.Writer) context.Context {
+	return context.WithValue(ctx, consoleKey{}, w)
 }
 
 // FromContext returns a logger from the given context.

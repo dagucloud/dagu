@@ -3,7 +3,10 @@
 
 package ir
 
-import "fmt"
+import (
+	"encoding/json"
+	"fmt"
+)
 
 // LLMRole represents the role of a message sender in a session.
 type LLMRole string
@@ -129,10 +132,8 @@ type LLMConfig struct {
 	// Provider-specific: Anthropic uses budget_tokens, OpenAI uses reasoning.effort,
 	// Gemini uses thinkingLevel/thinkingBudget, OpenRouter normalizes across providers.
 	Thinking *ThinkingConfig `json:"thinking,omitempty"`
-	// Tools is a list of DAG names to use as callable tools.
-	// Tool names, descriptions, and parameters are auto-discovered from DAG definitions.
-	// Example: ["search-tool", "analyzer-tool"]
-	Tools []string `json:"tools,omitempty"`
+	// ToolEntries lists the tool entries in the order written.
+	ToolEntries []ToolEntry `json:"toolEntries,omitempty"`
 	// MaxToolIterations limits the number of tool calling rounds.
 	// Default is 10 if not specified.
 	MaxToolIterations *int `json:"maxToolIterations,omitempty"`
@@ -205,9 +206,31 @@ func (c *LLMConfig) GetMaxFileChars() int {
 	return *c.MaxFileChars
 }
 
+// UnmarshalJSON reads the tool DAGs of a dag.json written before tool
+// entries, a list of names in the field tools, as entries of the list form.
+func (c *LLMConfig) UnmarshalJSON(data []byte) error {
+	type alias LLMConfig
+	aux := struct {
+		*alias
+		DeprecatedTools []string `json:"tools,omitempty"`
+	}{
+		alias: (*alias)(c),
+	}
+	if err := json.Unmarshal(data, &aux); err != nil {
+		return err
+	}
+	if len(c.ToolEntries) > 0 {
+		return nil
+	}
+	for _, name := range aux.DeprecatedTools {
+		c.ToolEntries = append(c.ToolEntries, ToolEntry{Kind: ToolEntryDAG, Name: name, DAG: name, NameFromDAG: true})
+	}
+	return nil
+}
+
 // HasTools returns true if tools are configured.
 func (c *LLMConfig) HasTools() bool {
-	return len(c.Tools) > 0
+	return len(c.ToolEntries) > 0
 }
 
 // GetModels returns the ordered list of models to try.

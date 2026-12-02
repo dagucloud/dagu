@@ -115,7 +115,7 @@ func EffectiveLLMConfig(cfg *ir.LLMConfig, model ir.ModelEntry) *ir.LLMConfig {
 		System:                cfg.System,
 		Stream:                cfg.Stream,
 		Thinking:              cfg.Thinking,
-		Tools:                 cfg.Tools,
+		ToolEntries:           cfg.ToolEntries,
 		MaxToolIterations:     cfg.MaxToolIterations,
 		MaxContextTokens:      cfg.MaxContextTokens,
 		ObservationMaxBytes:   cfg.ObservationMaxBytes,

@@ -272,6 +272,8 @@ type smtpConfig struct {
 	Username string              `yaml:"username,omitempty"` // SMTP username
 	Password string              `yaml:"password,omitempty"` // SMTP password
 	OAuth    *oauthconfig.Config `yaml:"oauth,omitempty"`    // SMTP OAuth credentials
+	// Connection names the connection whose token signs in.
+	Connection string `yaml:"connection,omitempty"`
 }
 
 // IsZero returns true if all fields are empty/default.
@@ -1344,8 +1346,7 @@ func composeBuildDAGContext(base, current *ir.DAG, currentSpec *dag) (*ir.DAG, e
 	}
 
 	effective := base.Clone()
-	if !currentSpec.SMTP.IsZero() && ((base.SMTP != nil && base.SMTP.OAuth != nil) ||
-		(current.SMTP != nil && current.SMTP.OAuth != nil)) {
+	if !currentSpec.SMTP.IsZero() && (smtpSignsInWithToken(base.SMTP) || smtpSignsInWithToken(current.SMTP)) {
 		effective.SMTP = nil
 	}
 	if err := merge(effective, current); err != nil {
@@ -1386,6 +1387,12 @@ func composeBuildDAGContext(base, current *ir.DAG, currentSpec *dag) (*ir.DAG, e
 	}
 
 	return effective, nil
+}
+
+// smtpSignsInWithToken reports whether cfg signs in with an OAuth token, so
+// a DAG's smtp replaces it whole instead of mixing credentials with it.
+func smtpSignsInWithToken(cfg *ir.SMTPConfig) bool {
+	return cfg != nil && (cfg.OAuth != nil || cfg.Connection != "")
 }
 
 // mergeInheritedParams lists the inherited params before the DAG's own. A DAG
@@ -3281,6 +3288,15 @@ func buildLLM(_ buildContext, d *dag) (*ir.LLMConfig, error) {
 		return nil, err
 	}
 
+	tools, err := parseToolList(cfg.Tools, "llm.tools")
+	if err != nil {
+		return nil, err
+	}
+	toolEntries, err := buildToolEntries(tools)
+	if err != nil {
+		return nil, err
+	}
+
 	return &ir.LLMConfig{
 		Provider:    cfg.Provider,
 		Model:       modelString,
@@ -3293,7 +3309,7 @@ func buildLLM(_ buildContext, d *dag) (*ir.LLMConfig, error) {
 		APIKeyName:  cfg.APIKeyName,
 		Stream:      cfg.Stream,
 		Thinking:    thinking,
-		Tools:       cfg.Tools,
+		ToolEntries: toolEntries,
 		WebSearch:   buildWebSearchConfig(cfg.WebSearch),
 
 		ProviderOrder:         cfg.ProviderOrder,
@@ -4021,6 +4037,9 @@ func buildSMTPConfig(_ buildContext, d *dag) (*ir.SMTPConfig, error) {
 		return nil, nil
 	}
 
+	if d.SMTP.Connection != "" {
+		return buildSMTPConnection(d.SMTP)
+	}
 	if d.SMTP.OAuth != nil {
 		if strings.TrimSpace(d.SMTP.Password) != "" {
 			return nil, errors.New("smtp password and oauth are mutually exclusive")
@@ -4040,6 +4059,28 @@ func buildSMTPConfig(_ buildContext, d *dag) (*ir.SMTPConfig, error) {
 		Password: d.SMTP.Password,
 		OAuth:    d.SMTP.OAuth,
 	}, nil
+}
+
+// buildSMTPConnection builds an smtp that signs in with a connection's
+// token. Its host must be one of the connection's bound hosts, and a port
+// left out is the submission port.
+func buildSMTPConnection(cfg smtpConfig) (*ir.SMTPConfig, error) {
+	switch {
+	case cfg.Password != "" || cfg.OAuth != nil:
+		return nil, errors.New("smtp connection cannot be combined with password or oauth")
+	case strings.TrimSpace(cfg.Host) == "":
+		return nil, errors.New("smtp host is required with connection")
+	case strings.TrimSpace(cfg.Username) == "":
+		return nil, errors.New("smtp username is required with connection")
+	}
+	if err := validateLiteralName(cfg.Connection); err != nil {
+		return nil, fmt.Errorf("smtp connection %w", err)
+	}
+	port := cfg.Port.String()
+	if port == "" {
+		port = mailDefaultPorts["smtp"][ir.MailSecurityStartTLS]
+	}
+	return &ir.SMTPConfig{Host: cfg.Host, Port: port, Username: cfg.Username, Connection: cfg.Connection}, nil
 }
 
 func buildErrMailConfig(_ buildContext, d *dag) (*ir.MailConfig, error) {

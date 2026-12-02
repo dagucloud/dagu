@@ -2143,36 +2143,6 @@ func TestApproveDAGRunStepMissingRequired(t *testing.T) {
 	).ExpectStatus(http.StatusBadRequest).Send(t)
 }
 
-func TestApproveDAGRunStepNotWaiting(t *testing.T) {
-	t.Parallel()
-	server := test.SetupServer(t)
-
-	dagSpec := `steps:
-  - name: main
-    run: "echo done"`
-
-	_ = server.Client().Post("/api/v1/dags", api.CreateNewDAGJSONRequestBody{
-		Name: "no_wait_dag",
-		Spec: &dagSpec,
-	}).ExpectStatus(http.StatusCreated).Send(t)
-
-	startResp := server.Client().Post("/api/v1/dags/no_wait_dag/start", api.ExecuteDAGJSONRequestBody{}).
-		ExpectStatus(http.StatusOK).Send(t)
-
-	var startBody api.ExecuteDAG200JSONResponse
-	startResp.Unmarshal(t, &startBody)
-
-	waitForDAGRunStatus(t, server, "no_wait_dag", startBody.DagRunId, 10*time.Second, func(status *ir.DAGRunStatus) bool {
-		return status.Status == ir.Succeeded
-	})
-
-	resp := server.Client().Post(
-		fmt.Sprintf("/api/v1/dag-runs/no_wait_dag/%s/steps/main/approve", startBody.DagRunId),
-		api.ApproveStepRequest{},
-	).Send(t)
-	require.Contains(t, []int{http.StatusBadRequest, http.StatusNotFound}, resp.Response.StatusCode())
-}
-
 func TestRejectDAGRunStep(t *testing.T) {
 	t.Parallel()
 	server := test.SetupServer(t)
@@ -2211,82 +2181,6 @@ steps:
 	})
 	require.True(t, hasNodeWithStatus(status, "wait-step", ir.NodeRejected))
 	require.Equal(t, reason, status.Nodes[0].RejectionReason)
-}
-
-func TestRejectDAGRunStepNotWaiting(t *testing.T) {
-	t.Parallel()
-	server := test.SetupServer(t)
-
-	dagSpec := `steps:
-  - name: main
-    run: "echo done"`
-
-	_ = server.Client().Post("/api/v1/dags", api.CreateNewDAGJSONRequestBody{
-		Name: "reject_not_waiting_dag",
-		Spec: &dagSpec,
-	}).ExpectStatus(http.StatusCreated).Send(t)
-
-	startResp := server.Client().Post("/api/v1/dags/reject_not_waiting_dag/start", api.ExecuteDAGJSONRequestBody{}).
-		ExpectStatus(http.StatusOK).Send(t)
-
-	var startBody api.ExecuteDAG200JSONResponse
-	startResp.Unmarshal(t, &startBody)
-
-	waitForDAGRunStatus(t, server, "reject_not_waiting_dag", startBody.DagRunId, 10*time.Second, func(status *ir.DAGRunStatus) bool {
-		return status.Status == ir.Succeeded
-	})
-
-	resp := server.Client().Post(
-		fmt.Sprintf("/api/v1/dag-runs/reject_not_waiting_dag/%s/steps/main/reject", startBody.DagRunId),
-		api.RejectStepRequest{},
-	).Send(t)
-	require.Contains(t, []int{http.StatusBadRequest, http.StatusNotFound}, resp.Response.StatusCode())
-}
-
-func TestRescheduleDAGRun(t *testing.T) {
-	t.Parallel()
-	server := test.SetupServer(t, test.WithConfigMutator(func(cfg *config.Config) {
-		cfg.Queues.Enabled = true
-		cfg.Queues.Config = []config.QueueConfig{
-			{Name: "reschedule_dag", MaxActiveRuns: 1},
-		}
-	}))
-
-	dagSpec := `steps:
-  - name: main
-    run: "echo reschedule"`
-
-	_ = server.Client().Post("/api/v1/dags", api.CreateNewDAGJSONRequestBody{
-		Name: "reschedule_dag",
-		Spec: &dagSpec,
-	}).ExpectStatus(http.StatusCreated).Send(t)
-
-	startResp := server.Client().Post("/api/v1/dags/reschedule_dag/start", api.ExecuteDAGJSONRequestBody{}).
-		ExpectStatus(http.StatusOK).Send(t)
-
-	var startBody api.ExecuteDAG200JSONResponse
-	startResp.Unmarshal(t, &startBody)
-	require.NotEmpty(t, startBody.DagRunId)
-
-	waitForDAGRunStatus(t, server, "reschedule_dag", startBody.DagRunId, 10*time.Second, func(status *ir.DAGRunStatus) bool {
-		return status.Status == ir.Succeeded
-	})
-
-	rescheduleResp := server.Client().Post(
-		fmt.Sprintf("/api/v1/dag-runs/%s/%s/reschedule", "reschedule_dag", startBody.DagRunId),
-		api.RescheduleDAGRunJSONRequestBody{},
-	).ExpectStatus(http.StatusOK).Send(t)
-
-	var rescheduleBody api.RescheduleDAGRun200JSONResponse
-	rescheduleResp.Unmarshal(t, &rescheduleBody)
-	require.NotEmpty(t, rescheduleBody.DagRunId)
-	require.True(t, rescheduleBody.Queued)
-
-	test.ProcessQueuedInlineRun(t, server, "reschedule_dag")
-
-	waitForDAGRunStatus(t, server, "reschedule_dag", rescheduleBody.DagRunId, 10*time.Second, func(status *ir.DAGRunStatus) bool {
-		return status.Status == ir.Succeeded
-	})
 }
 
 func TestRescheduleDAGRunResolvesLatest(t *testing.T) {

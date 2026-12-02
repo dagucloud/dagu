@@ -1,8 +1,9 @@
 // Copyright (C) 2026 Yota Hamada
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// Package chat provides an executor for LLM-based session steps.
-package chat
+// Package agenttools builds the effective tool catalog of a chat.completion
+// step and runs the calls of its tools.
+package agenttools
 
 import (
 	"cmp"
@@ -29,10 +30,13 @@ type toolParam = toolschema.Param
 
 // ToolRegistry manages tool DAGs and converts them to LLM tool format.
 type ToolRegistry struct {
-	// tools maps tool name (from DAG.Name) to tool info
+	// tools maps the tool name to its tool info
 	tools map[string]*toolInfo
-	// dagNames maps tool name to original DAG name (for lookup)
+	// dagNames maps the tool name to the DAG that the tool runs (for lookup)
 	dagNames map[string]string
+	// order lists the tool names in the order they joined the catalog. A
+	// registry built without it lists the tools sorted by name.
+	order []string
 }
 
 // toolInfo contains the parsed tool information from a DAG.
@@ -41,74 +45,55 @@ type toolInfo struct {
 	Description string
 	DAG         *ir.DAG
 	Params      []toolParam
+	// Source tells where the tool comes from: dag:<name>.
+	Source string
 }
 
-// NewToolRegistry creates a registry for the named tool DAGs.
-func NewToolRegistry(ctx context.Context, dagNames []string) (*ToolRegistry, error) {
-	if len(dagNames) == 0 {
-		return nil, nil
-	}
-
+// loadToolDAG returns the DAG that a tool runs: a local DAG of the same file
+// first, then a DAG that the loader finds by name.
+func loadToolDAG(ctx context.Context, dagName string) (*ir.DAG, error) {
 	rCtx := runctx.GetContext(ctx)
 
-	registry := &ToolRegistry{
-		tools:    make(map[string]*toolInfo),
-		dagNames: make(map[string]string),
+	// A local DAG defined in the same file (using --- separator) wins. This
+	// follows the same pattern as SubDAGExecutor.NewSubDAGExecutor().
+	if rCtx.DAG != nil && rCtx.DAG.LocalDAGs != nil {
+		if localDAG, ok := rCtx.DAG.LocalDAGs[dagName]; ok {
+			return localDAG, nil
+		}
 	}
 
-	for _, dagName := range dagNames {
-		var dag *ir.DAG
-
-		// First, check if it's a local DAG defined in the same file (using --- separator)
-		// This follows the same pattern as SubDAGExecutor.NewSubDAGExecutor()
-		if rCtx.DAG != nil && rCtx.DAG.LocalDAGs != nil {
-			if localDAG, ok := rCtx.DAG.LocalDAGs[dagName]; ok {
-				dag = localDAG
-			}
-		}
-
-		// Load the named DAG when no inline definition matched.
-		if dag == nil {
-			if rCtx.DAGLoader == nil {
-				return nil, fmt.Errorf("loading non-local tool DAG %q requires DAGLoader", dagName)
-			}
-			var err error
-			dag, err = rCtx.DAGLoader.GetDAG(ctx, dagName)
-			if err != nil {
-				return nil, fmt.Errorf("failed to load tool DAG %q: %w", dagName, err)
-			}
-		}
-
-		// Use DAG.Name as the tool name (this is what the LLM will use)
-		toolName := dag.Name
-		if toolName == "" {
-			toolName = dagName // Fallback to filename-based name
-		}
-
-		params := toolschema.ParamsFromDefs(dag.ParamDefs)
-		if len(params) == 0 {
-			var err error
-			params, err = toolschema.ParseParams(dag.DefaultParams)
-			if err != nil {
-				return nil, fmt.Errorf("failed to parse params for tool DAG %q: %w", dagName, err)
-			}
-		}
-		if err := checkModelInputs(ctx, dag, params); err != nil {
-			return nil, err
-		}
-
-		info := &toolInfo{
-			Name:        toolName,
-			Description: dag.Description,
-			DAG:         dag,
-			Params:      params,
-		}
-
-		registry.tools[toolName] = info
-		registry.dagNames[toolName] = dagName
+	if rCtx.DAGLoader == nil {
+		return nil, fmt.Errorf("loading non-local tool DAG %q requires DAGLoader", dagName)
 	}
+	dag, err := rCtx.DAGLoader.GetDAG(ctx, dagName)
+	if err != nil {
+		return nil, fmt.Errorf("failed to load tool DAG %q: %w", dagName, err)
+	}
+	return dag, nil
+}
 
-	return registry, nil
+// toolParamsForDAG reads the input definitions of a tool DAG.
+func toolParamsForDAG(dag *ir.DAG, dagName string) ([]toolParam, error) {
+	params := toolschema.ParamsFromDefs(dag.ParamDefs)
+	if len(params) == 0 {
+		var err error
+		params, err = toolschema.ParseParams(dag.DefaultParams)
+		if err != nil {
+			return nil, fmt.Errorf("failed to parse params for tool DAG %q: %w", dagName, err)
+		}
+	}
+	return params, nil
+}
+
+// names lists the tool names in catalog order.
+func (r *ToolRegistry) names() []string {
+	if r == nil {
+		return nil
+	}
+	if len(r.order) == len(r.tools) {
+		return r.order
+	}
+	return slices.Sorted(maps.Keys(r.tools))
 }
 
 // ToLLMTools converts the registry to LLM tool format.
@@ -118,7 +103,8 @@ func (r *ToolRegistry) ToLLMTools() []llmpkg.Tool {
 	}
 
 	tools := make([]llmpkg.Tool, 0, len(r.tools))
-	for _, info := range r.tools {
+	for _, name := range r.names() {
+		info := r.tools[name]
 		tools = append(tools, llmpkg.Tool{
 			Type: "function",
 			Function: llmpkg.ToolFunction{
