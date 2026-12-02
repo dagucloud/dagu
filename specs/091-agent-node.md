@@ -255,11 +255,12 @@ skill folders, the format, the rules that refuse a skill and the limits. [Spec 0
 defines the key. The key is valid with the provider `claude`. A CLI provider other than `claude`
 does not support it.
 
-Dagu mounts the whole folder of each skill in `<agent directory>/.claude/skills/<name>/`. The mount
-holds the original bytes of `SKILL.md` and every file of `references/`, `assets/` and `scripts/`.
-Dagu does not rewrite `SKILL.md`. The agent directory is a new directory of the attempt. Dagu passes
-it with `--add-dir` and adds the tool `Skill` to the tool lists. Dagu deletes the directory at the end
-of the attempt.
+Dagu mounts the whole folder of each skill, in the version that the run names
+([Spec 090](090-agent-tools.md#skill-list)), in `<agent directory>/.claude/skills/<name>/`. The
+mount holds the original bytes of `SKILL.md` and every file of `references/`, `assets/` and
+`scripts/`. Dagu does not rewrite `SKILL.md`. The agent directory is a new directory of the attempt.
+Dagu passes it with `--add-dir` and adds the tool `Skill` to the tool lists. Dagu deletes the
+directory at the end of the attempt.
 
 The worker user owns the agent directory and every file in it. With isolation ([Spec
 103](103-untrusted-steps.md#isolation)), the CLI runs as the restricted user. Each directory and
@@ -427,7 +428,7 @@ A failure of the kind `error` has a reason:
 | `bridge_unavailable` | See [Tool bridge](#tool-bridge). |
 | `gateway_unavailable` | The CLI did not reach the MCP gateway of the step. See [Tool bridge](#tool-bridge). |
 | `mcp_config`, `json_schema`, `stdout` | Dagu could not write the MCP config, the schema flag or the result. |
-| `skills_mount` | Dagu could not mount a skill, or a binary file of a skill changed. See [Spec 096](096-skills.md). |
+| `skills_mount` | Dagu could not mount a skill. See [Skills](#skills). |
 | A reason of Spec 093 | The gateway of the attempt failed a model request. See [Spec 093](093-model-connections.md#errors). |
 | A reason of Spec 095 | A server of `mcp_servers` failed at use, or its MCP gateway failed. See [Spec 095](095-mcp-servers.md#errors). |
 
