@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"sync"
 	"testing"
 
@@ -3276,6 +3277,24 @@ steps: [{run: "true"}]
 `, false},
 		{"DAG LLM blank tool name", `
 llm: {provider: openai, model: gpt-4o, dags: [{name: " "}]}
+steps: [{run: "true"}]
+`, false},
+		// The loader trims a name before it applies the limit of 64
+		// characters, in both forms.
+		{"DAG LLM padded name of 64 characters", `
+llm: {provider: openai, model: gpt-4o, dags: [{name: " ` + strings.Repeat("a", 64) + ` "}]}
+steps: [{run: "true"}]
+`, true},
+		{"DAG LLM name above 64 characters", `
+llm: {provider: openai, model: gpt-4o, dags: [{name: ` + strings.Repeat("a", 65) + `}]}
+steps: [{run: "true"}]
+`, false},
+		{"DAG LLM padded list item of 64 characters", `
+llm: {provider: openai, model: gpt-4o, tools: [" ` + strings.Repeat("a", 64) + ` "]}
+steps: [{run: "true"}]
+`, true},
+		{"DAG LLM list item above 64 characters", `
+llm: {provider: openai, model: gpt-4o, tools: [` + strings.Repeat("a", 65) + `]}
 steps: [{run: "true"}]
 `, false},
 		{"DAG-level Redis TLS", `

@@ -7203,13 +7203,13 @@
       "additionalProperties": false,
       "required": ["name"],
       "properties": {
-        "name": { "type": "string", "pattern": "\\S", "maxLength": 64, "description": "Name of a DAG of the DAGs directory or of the same file. The tool name is this name, with each character outside [A-Za-z0-9_-] replaced by an underscore. It has 64 characters at most." }
+        "name": { "type": "string", "pattern": "^\\s*\\S([\\s\\S]{0,62}\\S)?\\s*$", "description": "Name of a DAG of the DAGs directory or of the same file. The tool name is this name, with each character outside [A-Za-z0-9_-] replaced by an underscore. It has 64 characters at most, not counting spaces around it." }
       },
       "description": "A DAG offered as a tool. The tool description is the description of the DAG."
     },
     "toolList": {
       "type": "array",
-      "items": { "type": "string", "pattern": "\\S" },
+      "items": { "type": "string", "pattern": "^\\s*\\S([\\s\\S]{0,62}\\S)?\\s*$" },
       "deprecated": true,
       "description": "The list form of tools: a list of DAG names. It is deprecated. Use the key dags. Each name is an entry of dags."
     },
