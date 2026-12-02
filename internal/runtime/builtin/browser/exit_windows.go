@@ -34,6 +34,8 @@ const (
 	// treeProcessAccess is the access the tree needs to a process: to read
 	// its parent and start time, to wait for its exit, and to end it.
 	treeProcessAccess = windows.PROCESS_QUERY_LIMITED_INFORMATION | windows.PROCESS_TERMINATE | windows.SYNCHRONIZE
+	// stillActive is the exit code of a process that has not begun to exit.
+	stillActive = 259
 )
 
 // browserProcessTree is the browser and the helpers that were running under
@@ -236,7 +238,9 @@ func (t *browserProcessTree) browserRunning() bool {
 // would end before its helpers could follow it. The runtime ends the tree it
 // finds when it closes, so a helper whose parent exited first can be left
 // behind; helpers still running helperExitGrace after the browser has gone
-// are ended here.
+// are ended here. It fails once helperExitTimeout has passed while a process
+// still runs without an exit code; processes that are only being torn down
+// are waited for until ctx ends.
 func (t *browserProcessTree) awaitExit(ctx context.Context) error {
 	ticker := time.NewTicker(exitPollInterval)
 	defer ticker.Stop()
@@ -247,11 +251,13 @@ func (t *browserProcessTree) awaitExit(ctx context.Context) error {
 	browserDeadline := time.After(wait)
 	// The helpers' grace and bound start once the browser has gone.
 	var grace, timeout <-chan time.Time
+	helpersTimed := false
 	for {
 		if t.exited() {
 			return nil
 		}
-		if timeout == nil && !t.browserRunning() {
+		if !helpersTimed && !t.browserRunning() {
+			helpersTimed = true
 			grace, timeout = time.After(helperExitGrace), time.After(helperExitTimeout)
 		}
 		select {
@@ -264,10 +270,33 @@ func (t *browserProcessTree) awaitExit(ctx context.Context) error {
 			t.end(false)
 			grace = nil
 		case <-timeout:
-			return fmt.Errorf("browser processes still running: %s", t.describeRunning())
+			if !t.tearingDown() {
+				return fmt.Errorf("browser processes still running: %s", t.describeRunning())
+			}
+			timeout = nil
 		case <-ticker.C:
 		}
 	}
+}
+
+// tearingDown reports whether every recorded process still running has an
+// exit code. Such a process runs no more code and will exit, but until
+// Windows signals it, it may still hold the profile's files, which on a
+// loaded host can take longer than the helpers' bound.
+func (t *browserProcessTree) tearingDown() bool {
+	for _, member := range t.members {
+		if procutil.HandleIsAlive(member.handle) && !hasExitCode(member.handle) {
+			return false
+		}
+	}
+	return true
+}
+
+// hasExitCode reports whether the process behind handle has begun to exit.
+// A process that exits with the still-active code reads as running.
+func hasExitCode(handle windows.Handle) bool {
+	var code uint32
+	return windows.GetExitCodeProcess(handle, &code) == nil && code != stillActive
 }
 
 // end ends the recorded browser, or else every recorded helper, that is
