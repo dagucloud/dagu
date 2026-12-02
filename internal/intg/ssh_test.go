@@ -48,6 +48,14 @@ const sshServerDockerfile = `FROM alpine:3
 RUN apk add --no-cache openssh bash
 `
 
+// The SSH server image is built once per test process. A build moves the
+// image tag, and the daemon can briefly have no image under the tag, so a
+// parallel test creating a container from it would fail.
+var (
+	sshServerImageOnce sync.Once
+	errSSHServerImage  error
+)
+
 // sshServerContainer holds info about a running SSH server container
 type sshServerContainer struct {
 	containerID string
@@ -836,7 +844,10 @@ func startSSHServer(t *testing.T, th test.Helper, dockerClient *client.Client) *
 	platform, err := currentDockerPlatform(ctx, dockerClient)
 	require.NoError(t, err, "failed to get docker info")
 
-	buildSSHServerImage(t, ctx, dockerClient, platform)
+	sshServerImageOnce.Do(func() {
+		errSSHServerImage = buildSSHServerImage(ctx, dockerClient, platform)
+	})
+	require.NoError(t, errSSHServerImage, "failed to build SSH server image")
 
 	// Create temp directory for SSH keys
 	keyDir := t.TempDir()
@@ -851,7 +862,9 @@ func startSSHServer(t *testing.T, th test.Helper, dockerClient *client.Client) *
 	require.NoError(t, err, "failed to read public key")
 
 	// Create container config
-	containerName := fmt.Sprintf("dagu-ssh-test-%d", time.Now().UnixNano())
+	// Parallel tests reach this point together once the image is built, and
+	// a clock with microsecond resolution gives them the same timestamp.
+	containerName := "dagu-ssh-test-" + rand.Text()
 
 	// Setup script to configure SSH server
 	// Uses shell variables to reduce repetition
@@ -921,19 +934,22 @@ exec /usr/sbin/sshd -D -e
 	}
 }
 
-func buildSSHServerImage(t *testing.T, ctx context.Context, dockerClient *client.Client, platform specs.Platform) {
-	t.Helper()
-
+func buildSSHServerImage(ctx context.Context, dockerClient *client.Client, platform specs.Platform) error {
 	var buildContext bytes.Buffer
 	tarWriter := tar.NewWriter(&buildContext)
-	require.NoError(t, tarWriter.WriteHeader(&tar.Header{
+	if err := tarWriter.WriteHeader(&tar.Header{
 		Name: "Dockerfile",
 		Mode: 0600,
 		Size: int64(len(sshServerDockerfile)),
-	}))
-	_, err := tarWriter.Write([]byte(sshServerDockerfile))
-	require.NoError(t, err)
-	require.NoError(t, tarWriter.Close())
+	}); err != nil {
+		return err
+	}
+	if _, err := tarWriter.Write([]byte(sshServerDockerfile)); err != nil {
+		return err
+	}
+	if err := tarWriter.Close(); err != nil {
+		return err
+	}
 
 	// A cached base image is used as-is: re-checking the registry on every
 	// build counts against the Docker Hub pull rate limit.
@@ -942,7 +958,9 @@ func buildSSHServerImage(t *testing.T, ctx context.Context, dockerClient *client
 		Remove:    true,
 		Platforms: []specs.Platform{platform},
 	})
-	require.NoError(t, err, "failed to build SSH server image")
+	if err != nil {
+		return err
+	}
 	defer func() { _ = result.Body.Close() }()
 
 	var output strings.Builder
@@ -951,11 +969,13 @@ func buildSSHServerImage(t *testing.T, ctx context.Context, dockerClient *client
 		var message jsonstream.Message
 		err = decoder.Decode(&message)
 		if errors.Is(err, io.EOF) {
-			break
+			return nil
 		}
-		require.NoError(t, err, "failed to read SSH server image build output")
+		if err != nil {
+			return fmt.Errorf("read build output: %w", err)
+		}
 		if message.Error != nil {
-			require.NoError(t, message.Error, "failed to build SSH server image:\n%s", output.String())
+			return fmt.Errorf("%w\n%s", message.Error, output.String())
 		}
 		output.WriteString(message.Stream)
 		output.WriteString(message.Status)
