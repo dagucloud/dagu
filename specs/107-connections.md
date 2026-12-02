@@ -747,14 +747,16 @@ starter (UI or CLI)          Dagu server                       provider
   gives one, the URI that holds the user code. The device code is never
   stored, returned, or logged. A verification URI that is not HTTPS, or
   plain HTTP to a loopback address, is refused, and no session starts.
-  The request to the device URL gives up after 45 seconds.
+  The request to the device URL gives up after 15 seconds, as a token
+  request does.
 - The session expires 10 minutes after it starts, or when the device code
   expires, whichever comes first.
 - The process that started the session polls the token URL. It waits the
   provider's interval before each poll, at least 5 seconds, which is also
   the wait when the provider names none, 5 seconds more after each
-  `slow_down`, and twice as long after a transport error or a server
-  error without an OAuth error, which do not end the session. A host
+  `slow_down`, and twice as long, up to one minute, after a transport
+  error or a server error without an OAuth error, which do not end the
+  session. A host
   that does not exist or a certificate that fails verification ends the
   session at once with that reason. Before
   each poll it reads the token state, and stops once the session no
@@ -1416,8 +1418,8 @@ an event, so a first connect from `pending` sends none.
   redirect URI to register, and the app's client ID, which the UI and the
   CLI show before consent. `GET /connection-providers` lists each redirect
   mode the server offers with its client type and redirect URI. In device
-  code mode it returns no redirect URI, and returns the user code and the
-  verification URI instead.
+  code mode, `POST .../authorization` returns no redirect URI, and returns
+  the user code and the verification URI instead.
 - `GET .../tools` without `server` reads the catalog of every MCP service
   of the connection, and reports a listing that fails per service.
 - `GET .../authorization` with a session handle returns `waiting`, or

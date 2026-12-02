@@ -48,11 +48,18 @@ func TestDeviceCodePoll(t *testing.T) {
 		wantReason string
 	}{
 		{
-			name:      "Approved",
-			interval:  2,
-			answers:   []string{"authorization_pending", "slow_down", answerTransient, ""},
+			name:     "Approved",
+			interval: 2,
+			answers: []string{
+				"authorization_pending", "slow_down",
+				answerTransient, answerTransient, answerTransient, answerTransient, "",
+			},
 			wantPhase: connect.PhaseConfirm,
-			wantWaits: []time.Duration{5 * time.Second, 5 * time.Second, 10 * time.Second, 20 * time.Second},
+			// The doubling stops at one minute.
+			wantWaits: []time.Duration{
+				5 * time.Second, 5 * time.Second, 10 * time.Second, 20 * time.Second,
+				40 * time.Second, time.Minute, time.Minute,
+			},
 		},
 		{
 			name:      "LongInterval",
@@ -97,26 +104,43 @@ func TestDeviceCodePoll(t *testing.T) {
 	}
 }
 
-// A cancel ends the poll before its next request.
+// A cancel or a new start in the process ends the poll at once, without
+// another request, so its slot frees while it would still wait. No tick
+// arrives after the first, so a poll that kept waiting would hold
+// AwaitPolls.
 func TestDeviceCodeStopsOnCancel(t *testing.T) {
 	t.Parallel()
-	ticks := make(chan time.Time)
-	p := &deviceProvider{fallback: "authorization_pending"}
-	f, conn := newDeviceFixture(t, p, func(time.Duration) <-chan time.Time { return ticks })
-	auth, err := f.engine.Start(t.Context(), conn, deviceMode)
-	require.NoError(t, err)
-	ticks <- time.Time{}
-	require.Eventually(t, func() bool { return p.pollCount() == 1 }, 5*time.Second, 5*time.Millisecond)
+	for _, tt := range []struct {
+		name       string
+		wantReason string
+	}{
+		{name: "Cancel", wantReason: connect.ReasonCancelled},
+		{name: "NewStart", wantReason: connect.ReasonReplaced},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			ticks := make(chan time.Time)
+			p := &deviceProvider{fallback: "authorization_pending"}
+			f, conn := newDeviceFixture(t, p, func(time.Duration) <-chan time.Time { return ticks })
+			auth, err := f.engine.Start(t.Context(), conn, deviceMode)
+			require.NoError(t, err)
+			ticks <- time.Time{}
+			require.Eventually(t, func() bool { return p.pollCount() == 1 }, 5*time.Second, 5*time.Millisecond)
 
-	require.NoError(t, f.engine.Cancel(t.Context(), conn, auth.SessionID))
-	// The poll takes this tick, finds the session cancelled, and returns.
-	ticks <- time.Time{}
-	connect.AwaitPolls(f.engine)
-
-	assert.Equal(t, 1, p.pollCount())
-	status, err := f.engine.Session(t.Context(), conn, auth.SessionID)
-	require.NoError(t, err)
-	assert.Equal(t, connect.ReasonCancelled, status.Reason)
+			if tt.name == "NewStart" {
+				next, err := f.engine.Start(t.Context(), conn, deviceMode)
+				require.NoError(t, err)
+				// The new session's own poll ends with its cancel.
+				defer func() { require.NoError(t, f.engine.Cancel(t.Context(), conn, next.SessionID)) }()
+			} else {
+				require.NoError(t, f.engine.Cancel(t.Context(), conn, auth.SessionID))
+			}
+			status, err := f.engine.Session(t.Context(), conn, auth.SessionID)
+			require.NoError(t, err)
+			assert.Equal(t, tt.wantReason, status.Reason)
+			assert.Equal(t, 1, p.pollCount())
+		})
+	}
 }
 
 // A server runs at most 16 device code polls at once. Another start is

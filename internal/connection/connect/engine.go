@@ -160,6 +160,9 @@ type Engine struct {
 	// devicePolls holds one slot for each device code session whose poll
 	// runs in this process.
 	devicePolls chan struct{}
+	// pollStops end the device code polls of this process, keyed by
+	// session ID.
+	pollStops sync.Map
 	// mcpApps serializes the creation of cimd apps.
 	mcpApps sync.Mutex
 }
@@ -354,11 +357,14 @@ func (e *Engine) Start(ctx context.Context, conn *connection.Connection, opts St
 
 // replaceSession stores a waiting session of conn, which replaces and fails
 // an earlier one. The earlier session's tokens are dropped, and revoked as
-// Engine states.
+// Engine states, and its device code poll in this process ends.
 func (e *Engine) replaceSession(ctx context.Context, conn *connection.Connection, sessionID, user string, expiresAt time.Time) error {
-	var dropped string
+	var dropped, replaced string
 	_, err := e.store.UpdateTokenState(ctx, conn, func(st *connection.TokenState) error {
-		dropped = stagedToken(st)
+		dropped, replaced = stagedToken(st), ""
+		if st.Session != nil {
+			replaced = st.Session.ID
+		}
 		st.Session = &connection.Session{
 			ID:        sessionID,
 			User:      user,
@@ -370,6 +376,7 @@ func (e *Engine) replaceSession(ctx context.Context, conn *connection.Connection
 	if err != nil {
 		return fmt.Errorf("connection %q: start the session: %w", conn.Name, err)
 	}
+	e.stopPoll(replaced)
 	e.revoke(ctx, conn, dropped, RevokedUnconfirmed)
 	return nil
 }
@@ -520,7 +527,8 @@ func (e *Engine) Confirm(ctx context.Context, conn *connection.Connection, sessi
 }
 
 // Cancel fails a session that has not ended. The live tokens stay. The
-// session's tokens are dropped, and revoked as Engine states.
+// session's tokens are dropped, and revoked as Engine states, and its
+// device code poll in this process ends.
 func (e *Engine) Cancel(ctx context.Context, conn *connection.Connection, sessionID string) error {
 	var dropped string
 	err := e.updateSession(ctx, conn, sessionID, func(st *connection.TokenState) error {
@@ -531,6 +539,7 @@ func (e *Engine) Cancel(ctx context.Context, conn *connection.Connection, sessio
 	if err != nil {
 		return fmt.Errorf("connection %q: cancel: %w", conn.Name, err)
 	}
+	e.stopPoll(sessionID)
 	e.revoke(ctx, conn, dropped, RevokedUnconfirmed)
 	return nil
 }

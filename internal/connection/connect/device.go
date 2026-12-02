@@ -30,6 +30,9 @@ const (
 	// slowDownStep is what each slow_down answer adds to the wait between
 	// polls (RFC 8628, section 3.5).
 	slowDownStep = 5 * time.Second
+	// maxBackoffInterval bounds the wait that failures that may pass
+	// double.
+	maxBackoffInterval = time.Minute
 )
 
 // The token endpoint's answers to a poll whose authorization the user has
@@ -104,7 +107,9 @@ func (e *Engine) startDevice(ctx context.Context, conn *connection.Connection, o
 	if !auth.Expiry.IsZero() {
 		lifetime = min(lifetime, time.Until(auth.Expiry))
 	}
-	expiresAt := e.now().Add(lifetime)
+	// The poll ends with the stored session at the latest. Its deadline is
+	// on this host's clock, which tests may replace for the session's.
+	expiresAt, pollDeadline := e.now().Add(lifetime), time.Now().Add(lifetime)
 	if err := e.replaceSession(ctx, conn, sessionID, opts.User, expiresAt); err != nil {
 		return nil, err
 	}
@@ -112,13 +117,14 @@ func (e *Engine) startDevice(ctx context.Context, conn *connection.Connection, o
 		id: sessionID, expected: opts.ExpectedAccount, deviceCode: auth.DeviceCode,
 		interval: max(minDeviceInterval, time.Duration(auth.Interval)*time.Second),
 	}
-	// The poll outlives the request that started it, and ends with the
-	// session at the latest.
-	pollCtx, cancelPoll := context.WithTimeout(context.WithoutCancel(ctx), lifetime)
+	// The poll outlives the request that started it. A cancel or a new
+	// start in this process ends it at once, so its slot frees.
+	pollCtx, cancelPoll := context.WithDeadline(context.WithoutCancel(ctx), pollDeadline)
+	e.pollStops.Store(sessionID, cancelPoll)
 	polling = true
 	go func() {
 		defer func() { <-e.devicePolls }()
-		defer cancelPoll()
+		defer e.stopPoll(sessionID)
 		e.pollDevice(pollCtx, conn, provider, device, app, cfg, session)
 	}()
 	uri := auth.VerificationURIComplete
@@ -171,12 +177,21 @@ func (e *Engine) pollDevice(ctx context.Context, conn *connection.Connection, pr
 		case ctx.Err() != nil:
 			return
 		case errors.Is(err, ErrTransient):
-			// RFC 8628, section 3.5: back off, doubling the interval.
-			interval *= 2
+			// RFC 8628, section 3.5: back off, doubling the interval, up to
+			// a bound that leaves the session more polls before it ends.
+			interval = max(interval, min(2*interval, maxBackoffInterval))
 		default:
 			e.failDevice(ctx, conn, s.id, deviceError(provider, app, err, s.deviceCode))
 			return
 		}
+	}
+}
+
+// stopPoll ends the poll of session sessionID, if one runs in this
+// process.
+func (e *Engine) stopPoll(sessionID string) {
+	if stop, ok := e.pollStops.LoadAndDelete(sessionID); ok {
+		stop.(context.CancelFunc)()
 	}
 }
 
