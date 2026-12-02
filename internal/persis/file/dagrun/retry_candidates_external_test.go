@@ -158,8 +158,9 @@ func TestStoreListRetryCandidatesRemovesCandidateWhenRunIsGone(t *testing.T) {
 }
 
 // A scan reads a candidate file again only once its size or time changes. The
-// test edits the files in place and keeps both, so a scan that reads them
-// returns the edited run IDs.
+// test edits each file in place to name a run that does not exist, keeping its
+// size and time: a scan returns the cached runs until the times change, and
+// none after.
 func TestStoreListRetryCandidatesCachesUnchangedFiles(t *testing.T) {
 	t.Parallel()
 
@@ -213,7 +214,7 @@ func TestStoreListRetryCandidatesCachesUnchangedFiles(t *testing.T) {
 		later := mtimes[i].Add(time.Second)
 		require.NoError(t, os.Chtimes(path, later, later))
 	}
-	assert.NotEqual(t, want, runIDs())
+	assert.Empty(t, runIDs())
 }
 
 func TestStoreListRetryCandidatesBoundsCache(t *testing.T) {
