@@ -544,7 +544,7 @@ steps:
 
 A step with two DAG tools, an MCP server and built-in tools. The DAG `ops_notify` is in the same
 file as the step. Claude Code gets the tools `mcp__dagu__lookup-ticket`,
-`mcp__dagu__ops_notify` and `mcp__docs__search`, and `Read` and `Grep`:
+`mcp__dagu__ops_notify` and `mcp__docs__search`, and `Read`, `Grep` and `Glob`:
 
 ```yaml
   - id: support
