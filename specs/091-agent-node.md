@@ -260,11 +260,13 @@ Dagu does not rewrite `SKILL.md`. The agent directory is a new directory of the 
 it with `--add-dir` and adds the tool `Skill` to the tool lists. Dagu deletes the directory at the end
 of the attempt.
 
-The CLI can read the agent directory and cannot write it. Each file has the mode 0400 and each
-directory the mode 0700. When the step runs as the restricted user ([Spec
-103](103-untrusted-steps.md#isolation)), Dagu gives the user read access to the directory and no
-write access. Dagu never runs a script of a
-skill and gives no file the execute permission. A skill holds no secret: Dagu does not evaluate value
+The worker user owns the agent directory. Each file has the mode 0400 and each directory the mode
+0700. With isolation ([Spec 103](103-untrusted-steps.md#isolation)), the CLI runs as the restricted
+user, and Dagu gives that user read access to the directory and no write access, so the CLI cannot
+change a skill. With `untrusted.isolation: off`, the CLI runs as the owner and can change the
+directory, as it can change any file of the worker user ([Spec
+103](103-untrusted-steps.md#without-isolation)). Dagu never runs a script of a skill and gives no
+file the execute permission. A skill holds no secret: Dagu does not evaluate value
 references in the body of a skill.
 
 The real CLI finds the mounted skills. Claude Code 2.1.311 lists each one in the field `skills` of the
