@@ -4,6 +4,8 @@
 package runctx
 
 import (
+	"strings"
+
 	cmnvalue "github.com/dagucloud/dagu/v2/internal/cmn/value"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 )
@@ -54,4 +56,22 @@ func (e Context) withSecretScope(policy ir.StepSecretScope) Context {
 	}
 	e.EnvScope = scope.WithMaskedSecrets(withheld)
 	return e
+}
+
+// WithWithheldSecrets returns scope with each secret that a step scope
+// withheld from it. It is for a DAG-level value that only Dagu reads and never
+// hands to the step, such as the SMTP login of a mail step (Spec 103). A name
+// that scope holds keeps its value.
+func WithWithheldSecrets(scope *cmnvalue.EnvScope) *cmnvalue.EnvScope {
+	restored := make(map[string]string)
+	for label, value := range scope.AllSecrets() {
+		name, ok := strings.CutPrefix(label, withheldSecretPrefix)
+		if !ok {
+			continue
+		}
+		if _, held := scope.Get(name); !held {
+			restored[name] = value
+		}
+	}
+	return scope.WithEntries(restored, cmnvalue.EnvSourceSecret)
 }

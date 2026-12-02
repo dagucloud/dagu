@@ -143,3 +143,18 @@ func TestSharedContext(t *testing.T) {
 	assert.True(t, ok)
 	assert.Equal(t, "git-value", value)
 }
+
+// A value that only Dagu reads gets back each secret that the step scope
+// withheld, while a variable of the step keeps its value.
+func TestWithWithheldSecrets(t *testing.T) {
+	t.Parallel()
+	dag := stepScopeDAG()
+	push := newScopeContext(t, dag).StepContext(dag.Steps[0])
+	scope := push.EnvScope.WithEntry("GIT_TOKEN", "step-value", cmnvalue.EnvSourceStepEnv)
+
+	restored := runctx.WithWithheldSecrets(scope)
+	api, _ := restored.Get("API_KEY")
+	assert.Equal(t, "api-value", api)
+	git, _ := restored.Get("GIT_TOKEN")
+	assert.Equal(t, "step-value", git)
+}

@@ -593,7 +593,7 @@ func (e Env) MailerConfig(ctx context.Context) (mailer.Config, error) {
 	if e.DAG.SMTP == nil {
 		return mailer.Config{}, nil
 	}
-	resolver := resolverFromEnv(ctx, e)
+	resolver := resolverFromEnv(ctx, e.dagOnlyEnv())
 	got, err := resolver.Object(ctx, *e.DAG.SMTP, cmnvalue.HostConfigObjectField("smtp"))
 	if err != nil {
 		return mailer.Config{}, err
@@ -613,7 +613,7 @@ func (e Env) MailAccount(ctx context.Context, address string) (*ir.MailAccount, 
 	if account == nil {
 		return nil, fmt.Errorf("mail account %q is not configured", address)
 	}
-	resolver := resolverFromEnv(ctx, e)
+	resolver := resolverFromEnv(ctx, e.dagOnlyEnv())
 	got, err := resolver.Object(ctx, *account, cmnvalue.HostConfigObjectField("mail_accounts."+key))
 	if err != nil {
 		return nil, fmt.Errorf("mail account %q: %w", key, err)

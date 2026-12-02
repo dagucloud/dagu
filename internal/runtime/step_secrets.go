@@ -7,6 +7,7 @@ import (
 	"context"
 
 	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v2/internal/runctx"
 )
 
 // Spec 103, "Step secrets". The run context keeps the secrets of the run.
@@ -24,4 +25,12 @@ func stepDAGContext(ctx context.Context, step ir.Step) Context {
 // scope keeps only the secrets that the step gets.
 func withStepSecretContext(ctx context.Context, step ir.Step) context.Context {
 	return WithDAGContext(ctx, stepDAGContext(ctx, step))
+}
+
+// dagOnlyEnv returns e with every secret of the run, for a DAG-level value
+// that only Dagu reads and never hands to the step, such as the SMTP login
+// (Spec 103).
+func (e Env) dagOnlyEnv() Env {
+	e.Scope = runctx.WithWithheldSecrets(e.Scope)
+	return e
 }
