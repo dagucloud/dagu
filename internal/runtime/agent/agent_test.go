@@ -2341,7 +2341,7 @@ steps:
 // Spec 103, "Step scope": in a DAG with step scope, each step and each handler
 // gets only the secrets that its list names, a step with no list gets none, as
 // does a step in the body of a foreach step, and a retry of a step keeps its
-// scope.
+// scope. A DAG precondition runs in no step, so it gets no secret.
 func TestAgent_StepSecretScope(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("fixture uses POSIX shell commands")
@@ -2360,6 +2360,8 @@ secrets:
   - name: API_KEY
     provider: file
     key: `+apiFile+`
+preconditions:
+  - condition: "! env | grep -q -e '^GIT_TOKEN=' -e '^API_KEY='"
 steps:
   - id: push
     secrets: [GIT_TOKEN]

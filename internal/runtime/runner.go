@@ -267,14 +267,14 @@ func (r *Runner) Run(ctx context.Context, plan *Plan, progressCh chan ProgressUp
 		r.abortRun(ctx, plan, err)
 	} else if len(rCtx.DAG.Preconditions) > 0 {
 		r.setPreconditionResults(conditionResults(rCtx.DAG.Preconditions))
-		shell, err := ResolveDAGShell(ctx)
+		shell, err := ResolveDAGShell(withSharedSecretContext(ctx))
 		if err != nil {
 			logger.Info(ctx, "Preconditions are not met", tag.Error(err))
 			r.setLastError(err)
 			r.setFailed()
 			r.Cancel(plan)
 		} else {
-			checkCtx, stopCheck := r.watchPreconditionStop(executionCtx)
+			checkCtx, stopCheck := r.watchPreconditionStop(withSharedSecretContext(executionCtx))
 			results, conditionErr := evaluateConditions(checkCtx, shell, rCtx.DAG.Preconditions, r.scriptedDAGPrecondition())
 			stopCheck()
 			r.setPreconditionResults(results)

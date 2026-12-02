@@ -140,14 +140,15 @@ of the step. A secret that the step does not get is absent from both. A `foreach
 carries a secret value to a body step. Dagu masks the values of all secrets of the run in every log
 and every record, as in Spec 069.
 
-A DAG-level field reaches every step, unless only Dagu reads it and never hands its value to a step.
-In a DAG with step scope, a reference to a secret in a DAG-level field that reaches every step is a
-validation error, and at run time such a field never gives a step a secret that the step does not
-list. These DAG-level fields reach every step:
+A DAG-level field reaches every step, unless only Dagu reads it and never hands its value to a
+process. In a DAG with step scope, a reference to a secret in a DAG-level field that reaches every
+step is a validation error, and at run time such a field never gives a process a secret that its
+step does not list. These DAG-level fields reach every step:
 
 - `env`, `dotenv`, `shell`, `shell_args` and `working_dir`
 - `container`, the container in which steps run
 - `ssh.shell`, the remote shell that runs the command of each step
+- `preconditions`, which gate every step and run outside any step, so they get no secret
 
 Only Dagu reads these DAG-level fields, and they resolve with every secret of the DAG, as in Spec
 069, also in a DAG with step scope:
@@ -156,7 +157,6 @@ Only Dagu reads these DAG-level fields, and they resolve with every secret of th
 - `smtp`, `mail_accounts`, `error_mail`, `info_mail` and `wait_mail`, also when a mail step signs
   in with them
 - `registry_auths` and `s3`
-- `preconditions`, which Dagu checks before the first step and outside any step
 
 A DAG-level default that becomes part of a step, such as `defaults`, the `redis`, `harness` and
 `kubernetes` defaults of a step of that type, or the definition in `harnesses` that a harness step

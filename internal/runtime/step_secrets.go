@@ -27,6 +27,18 @@ func withStepSecretContext(ctx context.Context, step ir.Step) context.Context {
 	return WithDAGContext(ctx, stepDAGContext(ctx, step))
 }
 
+// withSharedSecretContext returns ctx with the run context for a DAG-level
+// value that reaches a process outside any step, such as a DAG precondition:
+// in a DAG with step scope its scope holds no secret (Spec 103).
+func withSharedSecretContext(ctx context.Context) context.Context {
+	rCtx := GetDAGContext(ctx)
+	if !rCtx.DAG.HasSecretStepScope() {
+		return ctx
+	}
+	ctx = WithDAGContext(ctx, rCtx.SharedContext())
+	return WithEnv(ctx, NewEnv(ctx, ir.Step{}))
+}
+
 // dagOnlyEnv returns e with every secret of the run, for a DAG-level value
 // that only Dagu reads and never hands to the step, such as the SMTP login
 // (Spec 103).
