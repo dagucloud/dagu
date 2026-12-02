@@ -73,6 +73,7 @@ with ` (value: <value>)`. `dagu validate` prints it after the name of the block 
 | `connection`, `model`, `effort` | string | The model of the step, as [Spec 093](093-model-connections.md#keys) defines these keys. See [Model](#model). |
 | `dags` | list | Optional. The DAG tools of [Spec 090](090-agent-tools.md). Each entry has a `name` and optional `params`. |
 | `tools` | map | Optional. The tool map of [Spec 090](090-agent-tools.md): the categories `mcp` and `builtin`. |
+| `mcp_servers` | list | Optional. The MCP servers with a credential: `mcp` connections, as [Spec 095](095-mcp-servers.md#one-key) states. |
 | `skills` | list | Optional. A list of skill names. See [Skills](#skills). |
 | `max_tool_iterations` | integer | Optional. At least 1. The limit of turns of the CLI. It has the name that `chat.completion` has. |
 | `max_tool_calls` | integer | Optional. At least 1. Default 100. The limit of the calls of the tool bridge in one attempt. See [Tool bridge](#tool-bridge). |
@@ -164,7 +165,8 @@ validation error. The check covers each form that Dagu or a shell expands: `${NA
 ## Keys of the other providers
 
 A CLI provider other than `claude` supports only `prompt`, the keys `connection`, `model` and
-`effort` of [Spec 093](093-model-connections.md#keys), and `timeout_sec`. This spec defines the flags
+`effort` of [Spec 093](093-model-connections.md#keys), `mcp_servers` when [Spec
+095](095-mcp-servers.md#clis) gives the CLI an MCP adapter, and `timeout_sec`. This spec defines the flags
 and the tool bridge of `claude` only. A step with another key of the table of [The
 action](#the-action) and such a provider is a validation error, such as `system`, `dags` or `tools`.
 The error has this form:
@@ -186,7 +188,8 @@ field '<path>': key "<key>" is not supported by the provider "<provider>": <reas
 | `max_tool_iterations` | `--max-turns`. A step with no key passes no `--max-turns` flag. |
 | `tools.builtin` | `--tools`, `--allowedTools` and `--disallowedTools`. See [Spec 090](090-agent-tools.md). |
 | `dags` | The tool bridge, in `--mcp-config`. Each tool is the allow rule `mcp__dagu__<name>`. |
-| `tools.mcp` | One server for each entry in `--mcp-config`. A named entry is the relay of the attempt. Each name of `allow` is the allow rule `mcp__<name>__<tool>`. |
+| `tools.mcp` | One server for each entry in `--mcp-config`. Each name of `allow` is the allow rule `mcp__<name>__<tool>`. |
+| `mcp_servers` | The MCP gateway of the step, as one server in `--mcp-config` ([Spec 095](095-mcp-servers.md#clis)). Each tool that the gateway offers is an allow rule. |
 | `skills` | Files in the agent directory, which `--add-dir` passes. The tool `Skill` is in `--tools` and `--allowedTools`. See [Skills](#skills). |
 | `max_tool_calls` | The tool bridge refuses a call over the limit. |
 | `timeout_sec` | Dagu stops the step. |
@@ -211,9 +214,9 @@ absent.
 | 6 | `--effort <level>` | `effort`. It comes right after `--model`. |
 | 7 | `--append-system-prompt <text>` | The merged `system`. |
 | 8 | `--tools <names>` | The built-in tools. `""` when there is none. |
-| 9 | `--allowedTools <rule>...` | The allow rules: the built-in tools, then the tools of the bridge, then the tools of each `mcp` entry. One flag. Each rule is one argument. |
+| 9 | `--allowedTools <rule>...` | The allow rules: the built-in tools, then the tools of the bridge, then the tools of each `mcp` entry, then the tools of the MCP gateway. One flag. Each rule is one argument. |
 | 10 | `--disallowedTools <rule>...` | The deny rules. |
-| 11 | `--strict-mcp-config --mcp-config <path>` | Always. The path is the MCP config that Dagu writes for the attempt. With no bridge and no `mcp` entry, the config has no server. |
+| 11 | `--strict-mcp-config --mcp-config <path>` | Always. The path is the MCP config that Dagu writes for the attempt. With no bridge, no `mcp` entry and no `mcp_servers`, the config has no server. |
 | 12 | `--add-dir <dir>` | The agent directory, when a skill is mounted. |
 | 13 | `--max-turns <n>` | `max_tool_iterations`. |
 | 14 | `--json-schema <json>` | `output_schema`, as one line. |
@@ -228,17 +231,15 @@ absent.
 Dagu does not pass `--bare`: the mount of [Skills](#skills) is measured with the bare mode off. A
 `with` key of an `agent.run` step never becomes a free CLI flag.
 
-The MCP config has the server `dagu` of the tool bridge and one server for each `mcp` entry. The
-servers are in the order of their names. The `type` of each server is `http`. Dagu resolves the `url` and the `headers` of an `mcp` entry
+The MCP config has the server `dagu` of the tool bridge, one server for each `mcp` entry, and the
+MCP gateway of the step when the step has `mcp_servers`. The servers are in the order of their names. The `type` of each server is `http`. Dagu resolves the `url` and the `headers` of an `mcp` entry
 when the step starts. The file has the mode 0400. Dagu deletes it at the end of the attempt.
 
-A named `mcp` entry has no `url`. Its server in the file has the address of the relay of the attempt
-(`http://127.0.0.1:<port>/mcp/<name>`) and the header `Authorization: Bearer <relay secret>`. The
-file has no credential of the MCP server entry. A step with a named entry starts the relay of the
-attempt, and Dagu adds `127.0.0.1` and `localhost` to `NO_PROXY`. A step of a provider that has no
-endpoint keeps its model variables. Before the CLI starts, Dagu checks each named entry with the
-coordinator. A failed check fails the step with the reason `mcp_server_unknown` or
-`mcp_server_forbidden`.
+An `mcp` entry holds no secret: the agent can read its `url` and its `headers` in the MCP config
+([Spec 095](095-mcp-servers.md#one-key)). A server that needs a credential is an entry of
+`mcp_servers`. The MCP gateway of the step holds the credential, and the agent holds only the
+gateway token of the step. Whether the inline form of `tools.mcp` folds into `mcp_servers` is open
+in [Spec 095](095-mcp-servers.md#status).
 
 ## Skills
 
@@ -273,9 +274,9 @@ step lists the skills in `skillDefinitions`: the name, the description and the h
 
 The tool bridge gives a Dagu tool (an entry of `dags`) to a CLI agent. It is an MCP
 server of Dagu. It is not the endpoint of [Spec 020](020-mcp-server.md). An entry of `mcp` does
-not go through the bridge: the CLI connects to the server of the entry. An entry with no `url`
-names a MCP server entry with credentials. The CLI then connects to the relay of [Spec
-095](095-mcp-servers.md#the-mcp-relay), and not to the server.
+not go through the bridge: the CLI connects to the server of the entry. A server of `mcp_servers`
+does not go through the bridge either: the CLI connects to the MCP gateway of the step ([Spec
+095](095-mcp-servers.md#one-key)).
 
 **Lifetime.** Dagu builds the effective catalog of the Dagu tools as in Spec 090 when the step
 starts. Then it starts the bridge. The bridge exists for one attempt. Dagu stops it when the attempt
@@ -312,7 +313,8 @@ name of more than 53 characters fails the step when it starts. Dagu does not cut
 **Limits.** The bridge runs one call at a time, in order of arrival. Dagu cuts a result at
 `agent_tools.tool_result_max_bytes` of the configuration and keeps valid UTF-8.
 `agent_tools.max_tools` limits the catalog. A call over `max_tool_calls` gets an error result, and
-the attempt continues. The built-in tools and the tools of an `mcp` entry do not count.
+the attempt continues. The built-in tools, the tools of an `mcp` entry and the tools of
+`mcp_servers` do not count.
 
 **Check at start.** The CLI reports each MCP server in the event `system/init` (`mcp_servers`, with
 `name` and `status`). When the server `dagu` does not have the status `connected`, the attempt
@@ -412,6 +414,7 @@ A failure of the kind `error` has a reason:
 | `mcp_config`, `json_schema`, `stdout` | Dagu could not write the MCP config, the schema flag or the result. |
 | `skills_mount` | Dagu could not mount a skill, or a binary file of a skill changed. See [Spec 096](096-skills.md#the-record-of-a-run). |
 | A reason of Spec 093 | The gateway of the attempt refused a model request, or the provider rejected the key. See [Spec 093](093-model-connections.md#errors). |
+| A reason of Spec 095 | A connection of `mcp_servers` failed at use, or its MCP gateway failed. See [Spec 095](095-mcp-servers.md#errors). |
 
 The reason of an attempt of the kind `auth_required` or `rate_limited` is the name of the kind.
 
@@ -452,7 +455,8 @@ The editor form of an agent node has these sections: Model, System message, Prom
 Limits and Output. The provider is required, and the list of providers has the CLI providers only.
 The section Model is the Model section of [Spec 093](093-model-connections.md#step-forms). The Limits
 section has the keys `max_tool_iterations` and `max_tool_calls`. The Tools section
-shows the three kinds of tool: the DAG tools of `dags`, and the categories `mcp` and `builtin` of the tool map.
+shows the DAG tools of `dags`, the categories `mcp` and `builtin` of the tool map, and the servers of
+`mcp_servers` ([Spec 095](095-mcp-servers.md#step-forms)).
 
 The editor shows `untrusted` for an agent node. The run view shows the same sections, read-only.
 
@@ -468,6 +472,7 @@ The editor shows `untrusted` for an agent node. The run view shows the same sect
 - the list form of `tools`. It is valid on `chat.completion` only.
 - an error of the tool map of Spec 090, such as the key `if` on an entry or an `mcp` entry named
   `dagu`
+- an error of `mcp_servers` of [Spec 095](095-mcp-servers.md#errors)
 - a `max_tool_calls` below 1
 - a skill that does not exist, a skill that breaks the format of Spec 096, or an item of `skills` that is not a name.
   See [Spec 090](090-agent-tools.md).
@@ -536,6 +541,25 @@ file as the step. Claude Code gets the tools `mcp__dagu__lookup-ticket`,
             url: ${MCP_URL}
             allow: [search]
         builtin: { read: true, search: true }
+```
+
+A step with an MCP server that needs a token. `tracker` is an `mcp` connection of the project. The
+agent sees only the two tools of `tools`, and the token stays in the MCP gateway of the step. The
+tools of such a server count as write tools, so the step lists them in `unattended` ([Spec
+095](095-mcp-servers.md#one-key)):
+
+```yaml
+  - id: triage
+    action: agent.run
+    with:
+      provider: claude
+      connection: cle1
+      model: sonnet
+      prompt: "Triage the issue ${ISSUE_ID}."
+      mcp_servers:
+        - connection: tracker
+          tools: [search_issues, get_issue]
+          unattended: [search_issues, get_issue]
 ```
 
 A gate on the typed result and on `tool_calls`:
@@ -617,3 +641,4 @@ Each item has a default. The default applies until the owner decides.
 | A human checkpoint after `auth_required`. A step needs a way to enter `waiting` before it ends. | The step fails. The idea is a new executor result `waiting`. |
 | The place of the stream file. | Next to the stdout log. |
 | The match of a command pattern with no final ` *`, and of a command with a group or a control character. | The CLI decides. |
+| Whether the inline form of `tools.mcp` folds into `mcp_servers`. Open in [Spec 095](095-mcp-servers.md#status). | Both keys apply as this spec states. |
