@@ -413,10 +413,16 @@ jobs:
         shell: bash
         env:
           GORACE: atexit_sleep_ms=0
+          TIMING_DIR: .local/go-test-timing
         run: |
           go install gotest.tools/gotestsum
           scripts/ci/run-go-test-plan.sh "${RUNNER_TEMP}/go-test-plan.tsv" \
             gotestsum --format=standard-quiet -- -v -race -count=1 -ldflags="${GO_LDFLAGS}"
+
+      - name: Report the slowest tests
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: cat .local/go-test-timing/*.json | gotestsum tool slowest --num 40
 
       # The conformance suite drives the dagu binary built above, which has
       # no race detector, so the detector would only slow the harness. It is
@@ -564,12 +570,19 @@ jobs:
           # Report port use right away: ports held in TIME_WAIT free up about
           # two minutes after a failure, before a later step runs.
           ON_FAILURE: pwsh -NoProfile -NonInteractive -File scripts/ci/windows-socket-report.ps1
+          TIMING_DIR: .local/go-test-timing
         # The Windows tests are bound by CPU, so two tests at a time in each
         # package take about as long as four, and the processes the tests
         # start wait less for a CPU.
         run: |
+          go install gotest.tools/gotestsum
           scripts/ci/run-go-test-plan.sh "${RUNNER_TEMP}/go-test-plan.tsv" \
-            go test -timeout=20m -count=1 -parallel=2 -ldflags="${GO_LDFLAGS}"
+            gotestsum --format=standard-quiet -- -timeout=20m -count=1 -parallel=2 -ldflags="${GO_LDFLAGS}"
+
+      - name: Report the slowest tests
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: cat .local/go-test-timing/*.json | gotestsum tool slowest --num 40
 
       # Conformance fixtures spawn Windows PowerShell (powershell.exe) under a
       # bounded command-substitution timeout. The first spawn on a fresh runner
