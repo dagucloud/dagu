@@ -2794,6 +2794,15 @@ func llmConfigOf(cfg *llmConfig) (*ir.LLMConfig, error) {
 		return nil, err
 	}
 
+	tools, err := parseToolList(cfg.Tools, "llm.tools")
+	if err != nil {
+		return nil, err
+	}
+	toolEntries, err := buildToolEntries(tools)
+	if err != nil {
+		return nil, err
+	}
+
 	return &ir.LLMConfig{
 		Provider:          cfg.Provider,
 		Model:             modelString,
@@ -2807,7 +2816,7 @@ func llmConfigOf(cfg *llmConfig) (*ir.LLMConfig, error) {
 		ProviderOrder:     cfg.ProviderOrder,
 		Stream:            cfg.Stream,
 		Thinking:          thinking,
-		Tools:             cfg.Tools,
+		ToolEntries:       toolEntries,
 		MaxToolIterations: cfg.MaxToolIterations,
 		WebSearch:         buildWebSearchConfig(cfg.WebSearch),
 		Files:             cfg.Files.Values(),

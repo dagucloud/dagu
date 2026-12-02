@@ -189,7 +189,7 @@ func newChatExecutor(ctx context.Context, step ir.Step) (executor.Executor, erro
 
 	// Initialize tool registry if tools are configured
 	if cfg.HasTools() {
-		registry, err := agenttools.NewToolRegistry(ctx, cfg.Tools)
+		registry, err := agenttools.BuildToolRegistry(ctx, cfg)
 		if err != nil {
 			return nil, fmt.Errorf("failed to initialize tool registry: %w", err)
 		}

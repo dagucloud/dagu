@@ -45,8 +45,8 @@ func TestValidateStep(t *testing.T) {
 		llm     *ir.LLMConfig
 		wantErr string
 	}{
-		{name: "NoSchema", llm: &ir.LLMConfig{Tools: []string{"respond"}}},
-		{name: "Valid", schema: classifySchema(), llm: &ir.LLMConfig{Tools: []string{"lookup"}}},
+		{name: "NoSchema", llm: &ir.LLMConfig{ToolEntries: listedTools("respond")}},
+		{name: "Valid", schema: classifySchema(), llm: &ir.LLMConfig{ToolEntries: listedTools("lookup")}},
 		{
 			name:    "MissingType",
 			schema:  withSchema(func(s map[string]any) { delete(s, "type") }),
@@ -76,7 +76,7 @@ func TestValidateStep(t *testing.T) {
 		{
 			name:    "RespondTool",
 			schema:  classifySchema(),
-			llm:     &ir.LLMConfig{Tools: []string{"lookup", "respond"}},
+			llm:     &ir.LLMConfig{ToolEntries: listedTools("lookup", "respond")},
 			wantErr: "reserved",
 		},
 	}
@@ -116,7 +116,7 @@ func TestNewChatExecutorRejectsRespondToolDAG(t *testing.T) {
 	rCtx.DAG.LocalDAGs = map[string]*ir.DAG{"answer-tool": {Name: "respond"}}
 
 	step := ir.Step{
-		LLM: &ir.LLMConfig{Provider: "openai", Model: "gpt-4o", Tools: []string{"answer-tool"}},
+		LLM: &ir.LLMConfig{Provider: "openai", Model: "gpt-4o", ToolEntries: listedTools("answer-tool")},
 	}
 	_, err := newChatExecutor(ctx, step)
 	require.NoError(t, err, "the name is free without output_schema")
@@ -125,6 +125,16 @@ func TestNewChatExecutorRejectsRespondToolDAG(t *testing.T) {
 	_, err = newChatExecutor(ctx, step)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "reserved")
+}
+
+// listedTools returns the entries that the loader builds for the list form of
+// tools.
+func listedTools(names ...string) []ir.ToolEntry {
+	entries := make([]ir.ToolEntry, len(names))
+	for i, name := range names {
+		entries[i] = ir.ToolEntry{Kind: ir.ToolEntryDAG, Name: name, DAG: name, NameFromDAG: true}
+	}
+	return entries
 }
 
 // scriptedProvider answers chat requests with scripted responses in order and

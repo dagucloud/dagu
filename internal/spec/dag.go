@@ -3281,6 +3281,15 @@ func buildLLM(_ buildContext, d *dag) (*ir.LLMConfig, error) {
 		return nil, err
 	}
 
+	tools, err := parseToolList(cfg.Tools, "llm.tools")
+	if err != nil {
+		return nil, err
+	}
+	toolEntries, err := buildToolEntries(tools)
+	if err != nil {
+		return nil, err
+	}
+
 	return &ir.LLMConfig{
 		Provider:    cfg.Provider,
 		Model:       modelString,
@@ -3293,7 +3302,7 @@ func buildLLM(_ buildContext, d *dag) (*ir.LLMConfig, error) {
 		APIKeyName:  cfg.APIKeyName,
 		Stream:      cfg.Stream,
 		Thinking:    thinking,
-		Tools:       cfg.Tools,
+		ToolEntries: toolEntries,
 		WebSearch:   buildWebSearchConfig(cfg.WebSearch),
 
 		ProviderOrder:         cfg.ProviderOrder,
