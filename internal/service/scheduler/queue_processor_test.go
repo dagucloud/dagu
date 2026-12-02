@@ -716,6 +716,13 @@ func TestQueueProcessorRunsPassAtOnceWhenRunEnds(t *testing.T) {
 	// The wake-up of a run's end does not.
 	processor.wakeUpAfterRunEnd()
 	require.True(t, waitForPass(queueProcessMinInterval/3), "run end waited for the minimum interval")
+
+	// Every pass over a real queue ends with a plain wake-up, so the loop is
+	// usually already waiting out the interval when a run ends.
+	processor.wakeUp()
+	time.Sleep(queueProcessMinInterval / 10)
+	processor.wakeUpAfterRunEnd()
+	require.True(t, waitForPass(queueProcessMinInterval/3), "run end did not cut the interval wait short")
 }
 
 // countingQueueListStore reports each queue pass by its QueueList call.

@@ -114,12 +114,12 @@ type QueueProcessor struct {
 	isPaused               IsPausedFunc
 	queues                 sync.Map // map[string]*queue
 	wakeUpCh               chan struct{}
+	runEndCh               chan struct{}
 	dispatchHandoffs       chan struct{}
 	quit                   chan struct{}
 	wg                     sync.WaitGroup
 	stopOnce               sync.Once
 	prevTime               time.Time
-	skipMinInterval        atomic.Bool
 	lock                   sync.Mutex
 	backoffConfig          BackoffConfig
 	leaseStaleThreshold    time.Duration
@@ -330,6 +330,7 @@ func NewQueueProcessor(
 		procRepository:   procRepository,
 		dagExecutor:      dagExecutor,
 		wakeUpCh:         make(chan struct{}, 1),
+		runEndCh:         make(chan struct{}, 1),
 		dispatchHandoffs: make(chan struct{}, maxConcurrentDispatchHandoffs),
 		quit:             make(chan struct{}),
 		// Seed prevTime in the past so Start()'s initial wake-up is not
@@ -397,24 +398,29 @@ func (p *QueueProcessor) Stop() {
 
 func (p *QueueProcessor) loop(ctx context.Context) {
 	for {
+		runEnded := false
 		select {
 		case <-ctx.Done():
 			return
 		case <-p.quit:
 			return
+		case <-p.runEndCh:
+			runEnded = true
 		case <-p.wakeUpCh:
 		case <-time.After(p.fallbackInterval):
 			// wake up the queue processor on interval in case event is missed
 		}
 
-		// Prevent too frequent execution, except for the pass that the end
-		// of a run wakes, which may free a slot for a queued run.
-		if !p.skipMinInterval.Swap(false) {
+		// Prevent too frequent execution. The end of a run may free a slot
+		// for a queued run, so it starts the pass at once, also when the
+		// loop is already waiting here.
+		if !runEnded {
 			select {
 			case <-ctx.Done():
 				return
 			case <-p.quit:
 				return
+			case <-p.runEndCh:
 			case <-time.After(time.Until(p.prevTime.Add(queueProcessMinInterval))):
 			}
 		}
@@ -760,8 +766,10 @@ func (p *QueueProcessor) wakeUp() {
 // wakeUpAfterRunEnd wakes the processor for a pass that is not held back by
 // the minimum interval between passes.
 func (p *QueueProcessor) wakeUpAfterRunEnd() {
-	p.skipMinInterval.Store(true)
-	p.wakeUp()
+	select {
+	case p.runEndCh <- struct{}{}:
+	default:
+	}
 }
 
 // removeInactiveQueues removes queues that are no longer active, preserving global queues from config.
