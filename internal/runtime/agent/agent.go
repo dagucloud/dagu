@@ -1164,6 +1164,47 @@ func (a *Agent) Run(ctx context.Context) (runErr error) {
 		return initErr
 	}
 
+	// The control socket listens before the run reads as running, so a stop
+	// sent from then on reaches the run at once.
+	if err := a.setupSocketServer(ctx); err != nil {
+		initErr = fmt.Errorf("failed to setup unix socket server: %w", err)
+		return initErr
+	}
+	listenerErrCh := make(chan error, 1)
+	defer func() {
+		if err := a.socketServer.Shutdown(context.WithoutCancel(ctx)); err != nil {
+			logger.Error(ctx, "Failed to shutdown socket frontend", tag.Error(err))
+		}
+	}()
+	go execWithRecovery(initializationCtx, func() {
+		err := a.socketServer.Serve(initializationCtx, listenerErrCh)
+		if err != nil && !errors.Is(err, sock.ErrServerRequestedShutdown) {
+			if errors.Is(err, sock.ErrUnsupported) {
+				return
+			}
+			logger.Error(ctx, "Failed to start socket frontend", tag.Error(err))
+		}
+	})
+
+	// It returns error if it failed to start the unix socket server.
+	var listenerErr error
+	select {
+	case listenerErr = <-listenerErrCh:
+	case <-startupCtx.Done():
+		return startupCtx.Err()
+	}
+	if err := listenerErr; err != nil {
+		if errors.Is(err, sock.ErrUnsupported) {
+			logger.Warn(ctx,
+				"Unix socket transport unavailable; continuing without live status/control socket",
+				tag.Error(err),
+			)
+		} else {
+			initErr = fmt.Errorf("failed to start the unix socket server: %w", err)
+			return initErr
+		}
+	}
+
 	// Update the initial persisted status. A failed write is logged, and
 	// later status writes record the run again.
 	st := a.Status(ctx)
@@ -1193,13 +1234,6 @@ func (a *Agent) Run(ctx context.Context) (runErr error) {
 	}
 
 	_ = a.writeStatus(ctx, attempt, a.Status(ctx))
-
-	// Start the unix socket server for receiving HTTP requests from
-	// the local client (e.g., the frontend server, etc).
-	if err := a.setupSocketServer(ctx); err != nil {
-		initErr = fmt.Errorf("failed to setup unix socket server: %w", err)
-		return initErr
-	}
 
 	// Ensure working directory exists
 	if a.preparesForRealSteps() {
@@ -1321,41 +1355,6 @@ func (a *Agent) Run(ctx context.Context) (runErr error) {
 		}
 		if err != nil {
 			initErr = fmt.Errorf("failed to set up the connection to node %q: %w", a.binding.node.Name, err)
-			return initErr
-		}
-	}
-
-	listenerErrCh := make(chan error, 1)
-	defer func() {
-		if err := a.socketServer.Shutdown(context.WithoutCancel(ctx)); err != nil {
-			logger.Error(ctx, "Failed to shutdown socket frontend", tag.Error(err))
-		}
-	}()
-	go execWithRecovery(initializationCtx, func() {
-		err := a.socketServer.Serve(initializationCtx, listenerErrCh)
-		if err != nil && !errors.Is(err, sock.ErrServerRequestedShutdown) {
-			if errors.Is(err, sock.ErrUnsupported) {
-				return
-			}
-			logger.Error(ctx, "Failed to start socket frontend", tag.Error(err))
-		}
-	})
-
-	// It returns error if it failed to start the unix socket server.
-	var listenerErr error
-	select {
-	case listenerErr = <-listenerErrCh:
-	case <-startupCtx.Done():
-		return startupCtx.Err()
-	}
-	if err := listenerErr; err != nil {
-		if errors.Is(err, sock.ErrUnsupported) {
-			logger.Warn(ctx,
-				"Unix socket transport unavailable; continuing without live status/control socket",
-				tag.Error(err),
-			)
-		} else {
-			initErr = fmt.Errorf("failed to start the unix socket server: %w", err)
 			return initErr
 		}
 	}
