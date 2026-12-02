@@ -271,7 +271,7 @@ func TestProjectUnitsReleaseAfterUnitStops(t *testing.T) {
 			var once sync.Once
 			var early atomic.Bool
 			f.onRelease = func(ids []string) {
-				if slices.Contains(ids, weather.ID) {
+				if slices.Contains(ids, deleteMark) {
 					early.Store(!f.units.idle(weather.ID))
 					once.Do(func() { close(released) })
 				}
@@ -282,7 +282,7 @@ func TestProjectUnitsReleaseAfterUnitStops(t *testing.T) {
 				5*time.Second, 10*time.Millisecond)
 
 			deleting := weather
-			deleting.Deleting = true
+			deleting.Deleting, deleting.DeleteMark = true, deleteMark
 			f.registry.show(f.defaults, deleting)
 			select {
 			case <-released:
@@ -308,7 +308,7 @@ func TestProjectUnitsSkipProjectDroppedMidPass(t *testing.T) {
 	var openedAfterRelease atomic.Bool
 	first := make(chan project.Project, 1)
 	f.onRelease = func(ids []string) {
-		if id, _ := dropped.Load().(string); id != "" && slices.Contains(ids, id) {
+		if dropped.Load() != nil && slices.Contains(ids, deleteMark) {
 			once.Do(func() { close(released) })
 		}
 	}
@@ -340,7 +340,7 @@ func TestProjectUnitsSkipProjectDroppedMidPass(t *testing.T) {
 	}
 	dropped.Store(other.ID)
 	deleting := other
-	deleting.Deleting = true
+	deleting.Deleting, deleting.DeleteMark = true, deleteMark
 	f.registry.show(f.defaults, starting, deleting)
 	select {
 	case <-released:
@@ -738,6 +738,9 @@ func (r *fixtureInPlace) read() error {
 
 // fixtureReleases hands each record of released projects to onRelease.
 type fixtureReleases struct{ f *unitsFixture }
+
+// deleteMark is the delete mark of the project that a test marks deleting.
+const deleteMark = "mark-1"
 
 func (r fixtureReleases) SetReleasedProjects(_ context.Context, ids []string) error {
 	if r.f.onRelease != nil {

@@ -164,11 +164,11 @@ func TestProjectStoreCacheRecordsReleaseAfterSubscribers(t *testing.T) {
 	runCache(t, cache)
 
 	deleting := weatherProject
-	deleting.Deleting = true
+	deleting.Deleting, deleting.DeleteMark = true, "mark-1"
 	registry.show(defaultProject, weatherProject)
 	registry.show(defaultProject, deleting)
 	assert.Equal(t, [][][]string{nil, nil}, recordedWhenHeard)
-	assert.Equal(t, [][]string{{weatherProject.ID}}, releases.recorded())
+	assert.Equal(t, [][]string{{"mark-1"}}, releases.recorded())
 }
 
 // Stores that fail to open are opened again without a registry change, and
