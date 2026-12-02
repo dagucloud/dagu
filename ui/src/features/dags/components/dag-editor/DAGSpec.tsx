@@ -457,13 +457,6 @@ function DAGSpec({
     isSame: isSameYaml,
   });
 
-  // The workspace is known once the DAG is read.
-  const editorConnections = useEditorConnections(
-    data ? dagWorkspaceName : null,
-    remoteNode,
-    currentValue
-  );
-
   const { copy: copySpec } = useCopyFeedback();
 
   // Unsaved text stays in browser storage and is offered back after a reload.
@@ -673,6 +666,25 @@ function DAGSpec({
     savedResult,
     serverSpec,
   ]);
+
+  // Completion reads the connections of the workspace that the draft names,
+  // as its validation does; a draft that does not build keeps the last
+  // built one. The workspace is known once the DAG is read.
+  const draftDag = visualValidation.dag;
+  const draftWorkspaceName = React.useMemo(
+    () =>
+      workspaceNameFromLabels([
+        ...(draftDag?.labels ?? []),
+        ...(draftDag?.tags ?? []),
+      ]),
+    [draftDag?.labels, draftDag?.tags]
+  );
+  const editorConnections = useEditorConnections(
+    draftDag ? draftWorkspaceName : null,
+    remoteNode,
+    currentValue
+  );
+
   // The validation trails the text: after a `type` key is removed, the type
   // of the last built DAG is still the one that the key set.
   const inheritedType = React.useMemo(

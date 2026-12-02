@@ -14,9 +14,16 @@ type ConnectionToolServer = components['schemas']['ConnectionToolServer'];
 /** How the API names the workspace of DAGs without a workspace label. */
 const GLOBAL_WORKSPACE = 'global';
 
-/** A literal connection name after a `connection:` key, one per line. */
+/** Each server keeps its own connections, so the editor reads this one's. */
+const LOCAL_NODE = 'local';
+
+/**
+ * A literal connection name after a `connection:` key, in a block or a flow
+ * mapping, before the end of its line, a comment, or the next entry. A scan
+ * reads a draft that does not parse yet.
+ */
 const CONNECTION_FIELD =
-  /^[ \t-]*connection:[ \t]*["']?([a-z0-9][a-z0-9-]{0,62})["']?[ \t]*$/gm;
+  /(?:^|[\s{,])connection:[ \t]*(["']?)([a-z0-9][a-z0-9-]{0,62})\1(?=[ \t]*(?:[,}#\r\n]|$))/gm;
 
 /** Whether the connection has MCP tools to list. */
 function hasTools(connection: Connection): boolean {
@@ -30,9 +37,10 @@ function hasTools(connection: Connection): boolean {
  * Returns the connections of the DAG's workspace for the editor's
  * completion, with the tools of each one that spec names. The list is read
  * once, and the tools of each connection once, for the editor's session: a
- * keystroke reads nothing. While connections are off, or while workspace
- * is null because the DAG is not read yet, it reads nothing and returns no
- * connection.
+ * keystroke reads nothing. It reads nothing and returns no connection
+ * while connections are off, while workspace is null because the DAG is not
+ * read yet, or for a DAG of a remote node, whose connections this server
+ * does not serve.
  */
 export function useEditorConnections(
   workspace: string | null,
@@ -40,15 +48,18 @@ export function useEditorConnections(
   spec: string | null
 ): EditorConnectionHint[] {
   const enabled =
-    useConfig()?.connectionsEnabled === true && workspace !== null;
+    useConfig()?.connectionsEnabled === true &&
+    workspace !== null &&
+    remoteNode === LOCAL_NODE;
   const client = useClient();
   const scope = workspace || GLOBAL_WORKSPACE;
   const { data } = useQuery(
     '/connections',
     whenEnabled(enabled, {
-      params: { query: { workspace: scope, remoteNode } },
+      params: { query: { workspace: scope, remoteNode: LOCAL_NODE } },
     }),
-    PREFETCH_OPTIONS
+    // A failed list completes nothing, as a failed tools listing does.
+    { ...PREFETCH_OPTIONS, shouldRetryOnError: false }
   );
   const connections = enabled ? data?.connections : undefined;
 
@@ -62,7 +73,7 @@ export function useEditorConnections(
     );
     const names = new Set<string>();
     for (const match of spec.matchAll(CONNECTION_FIELD)) {
-      const name = match[1] ?? '';
+      const name = match[2] ?? '';
       if (withTools.has(name)) {
         names.add(name);
       }
@@ -70,15 +81,15 @@ export function useEditorConnections(
     return [...names].sort().join('\n');
   }, [connections, spec]);
 
-  // Tools by remote node, workspace, and name: another DAG's workspace has
-  // its own connections.
+  // Tools by workspace and name: another DAG's workspace has its own
+  // connections.
   const [tools, setTools] = React.useState<
     Record<string, ConnectionToolServer[]>
   >({});
   const requested = React.useRef(new Set<string>());
   const toolsKey = React.useCallback(
-    (name: string) => JSON.stringify([remoteNode, scope, name]),
-    [remoteNode, scope]
+    (name: string) => JSON.stringify([scope, name]),
+    [scope]
   );
 
   React.useEffect(() => {
@@ -94,7 +105,10 @@ export function useEditorConnections(
       // A failed listing completes no tool, and is not asked again.
       void client
         .GET('/connections/{name}/tools', {
-          params: { path: { name }, query: { workspace: scope, remoteNode } },
+          params: {
+            path: { name },
+            query: { workspace: scope, remoteNode: LOCAL_NODE },
+          },
         })
         .then(({ data: listed }) => {
           if (listed) {
@@ -103,7 +117,7 @@ export function useEditorConnections(
         })
         .catch(() => undefined);
     }
-  }, [client, namedKey, remoteNode, scope, toolsKey]);
+  }, [client, namedKey, scope, toolsKey]);
 
   return React.useMemo(
     () =>
