@@ -73,11 +73,14 @@ func ConnectionConsumers(dag *ir.DAG) []string {
 		if slices.ContainsFunc(dag.Secrets, func(sec secretref.Ref) bool { return sec.Provider == secretref.ProviderConnection }) {
 			add(ConnectionConsumerSecret)
 		}
+		// A run's DAG snapshot has no mail accounts, but keeps the
+		// connections that only mail accounts name.
+		usesMail := slices.ContainsFunc(dag.Connections, func(ref ir.ConnectionRef) bool { return ref.CheckAtUse })
 		for _, account := range dag.MailAccounts {
-			if account != nil && account.Connection != "" {
-				add(ConnectionConsumerMail)
-				break
-			}
+			usesMail = usesMail || (account != nil && account.Connection != "")
+		}
+		if usesMail {
+			add(ConnectionConsumerMail)
 		}
 		for _, child := range dag.LocalDAGs {
 			if child != nil {

@@ -180,6 +180,10 @@ steps:
 	}, dag.Connections)
 	assert.Equal(t, "ops-mail", dag.MailAccounts["ops@example.com"].Connection)
 	assert.Equal(t, []string{spec.ConnectionConsumerHTTP, spec.ConnectionConsumerMail}, spec.ConnectionConsumers(dag))
+
+	// A run's DAG snapshot drops mail accounts and keeps the connections.
+	snapshot := &ir.DAG{Connections: dag.Connections}
+	assert.Equal(t, []string{spec.ConnectionConsumerMail}, spec.ConnectionConsumers(snapshot))
 }
 
 // A DAG uses each connection consumer once, also in a foreach body, a

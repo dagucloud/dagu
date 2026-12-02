@@ -132,9 +132,14 @@ func parseMailAccount(value any) (*ir.MailAccount, error) {
 	}
 
 	hasPassword := strings.TrimSpace(cfg.Password) != ""
+	_, namesConnection := raw["connection"]
 	switch {
-	case cfg.Connection != "":
-		if hasPassword || cfg.OAuth != nil {
+	case namesConnection:
+		// An empty password or oauth beside connection is still a second
+		// credential.
+		_, passwordSet := raw["password"]
+		_, oauthSet := raw["oauth"]
+		if passwordSet || oauthSet {
 			return nil, fmt.Errorf("connection cannot be combined with password or oauth")
 		}
 		if err := validateLiteralName(cfg.Connection); err != nil {

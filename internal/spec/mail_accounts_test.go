@@ -168,6 +168,16 @@ func TestMailAccountsErrors(t *testing.T) {
 			wantErr: `mail account "ops@example.com": connection cannot be combined with password or oauth`,
 		},
 		{
+			name:    "ConnectionAndEmptyPassword",
+			account: "{imap: {host: h}, connection: ops-mail, password: ''}",
+			wantErr: `mail account "ops@example.com": connection cannot be combined with password or oauth`,
+		},
+		{
+			name:    "EmptyConnection",
+			account: "{imap: {host: h}, connection: '', password: p}",
+			wantErr: `mail account "ops@example.com": connection cannot be combined with password or oauth`,
+		},
+		{
 			name:    "ConnectionReference",
 			account: "{imap: {host: h}, connection: '${CONN}'}",
 			wantErr: `mail account "ops@example.com": connection "${CONN}" must be a literal name, not a reference`,
