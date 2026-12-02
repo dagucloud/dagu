@@ -163,6 +163,51 @@ steps:
 			wants: []string{"steps[0].env[0]", `step "each" passes the secret "GIT_TOKEN" to the steps of foreach.steps, which get no secret`},
 		},
 		{
+			// The DAG container env reaches each step that runs in the
+			// container.
+			name: "secret in the DAG container env",
+			yaml: trustSecrets + `
+container:
+  image: alpine/git
+  env:
+    - TOKEN: ${GIT_TOKEN}
+steps:
+  - id: push
+    secrets: [GIT_TOKEN]
+    run: git push origin HEAD
+  - id: test
+    run: env
+`,
+			wants: []string{`field 'container.env[0]': the field reaches every step, so in a DAG with step scope it cannot refer to the secret "GIT_TOKEN"`},
+		},
+		{
+			name: "secret in the DAG env",
+			yaml: trustSecrets + `
+env:
+  - TOKEN: ${API_KEY}
+steps:
+  - id: push
+    secrets: [API_KEY]
+    run: echo hi
+`,
+			wants: []string{`field 'env[0]'`, `cannot refer to the secret "API_KEY"`},
+		},
+		{
+			// The remote shell runs the command of each step.
+			name: "secret in the shell of the DAG ssh",
+			yaml: trustSecrets + `
+ssh:
+  user: deploy
+  host: example.com
+  shell: bash --rcfile /etc/${GIT_TOKEN}
+steps:
+  - id: push
+    secrets: [GIT_TOKEN]
+    run: echo hi
+`,
+			wants: []string{`field 'ssh.shell'`, `cannot refer to the secret "GIT_TOKEN"`},
+		},
+		{
 			name: "secrets is a list",
 			yaml: trustSecrets + `
 steps:
@@ -242,4 +287,31 @@ steps:
 	require.NoError(t, err)
 	assert.True(t, dag.SecretStepScope)
 	assert.False(t, dag.SecretScopeOf(dag.Steps[0]).Allows("GIT_TOKEN"))
+}
+
+// Spec 103, "Step scope": a DAG-level value that only Dagu reads, such as the
+// SMTP login, the SSH login or a DAG precondition, may refer to a secret that
+// no step lists.
+func TestStepTrustDAGOnlyFields(t *testing.T) {
+	t.Parallel()
+
+	_, err := spec.LoadYAML(t.Context(), []byte(trustSecrets+`
+smtp:
+  host: smtp.example.com
+  port: "587"
+  username: bot
+  password: ${API_KEY}
+ssh:
+  user: deploy
+  host: example.com
+  password: ${API_KEY}
+preconditions:
+  - condition: "${API_KEY}"
+    expected: "re:.+"
+steps:
+  - id: push
+    secrets: [GIT_TOKEN]
+    run: echo hi
+`))
+	require.NoError(t, err)
 }

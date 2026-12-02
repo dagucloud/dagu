@@ -145,15 +145,37 @@ func validateStepTrust(dag *ir.DAG) ir.ErrorList {
 	return errs
 }
 
+// dagOnlyField reports whether path, a DAG-level field, is one that only Dagu
+// reads and never hands to a step: the DAG preconditions, which Dagu checks
+// before the first step, and the SSH login. Every other DAG-level field
+// reaches every step (Spec 103, "Step scope").
+func dagOnlyField(path string) bool {
+	if strings.HasPrefix(path, "preconditions[") {
+		return true
+	}
+	return strings.HasPrefix(path, "ssh.") && path != "ssh.shell"
+}
+
 // validateSecretReferences rejects a reference ${NAME} to a secret in a field of
 // a step that does not get the secret. A step in the body of a foreach step has
-// no list, so it gets no secret.
+// no list, so it gets no secret. A DAG-level field that reaches every step
+// gets no secret either.
 func validateSecretReferences(dag *ir.DAG, steps []trustStep, declared map[string]struct{}) ir.ErrorList {
 	var errs ir.ErrorList
 	byPath := stepsByPath(steps)
 	reported := make(map[string]struct{})
 	for _, field := range ReferenceFields(dag) {
 		if field.OwnerStepPath == "" {
+			if dagOnlyField(field.Path) {
+				continue
+			}
+			for _, name := range cmnvalue.EnvReferenceNames(field.Value) {
+				if _, isSecret := declared[name]; !isSecret {
+					continue
+				}
+				errs = append(errs, ir.NewValidationError(field.noticeFieldPath(), nil,
+					fmt.Errorf("the field reaches every step, so in a DAG with step scope it cannot refer to the secret %q; refer to it in a step that lists it", name)))
+			}
 			continue
 		}
 		scope := ir.StepSecretScope{Scoped: true}
