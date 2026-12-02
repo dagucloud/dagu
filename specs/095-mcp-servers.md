@@ -9,9 +9,6 @@ credential for an `mcp` connection yet.
 
 **Open items.** These points are not decided:
 
-- Whether the inline form of `tools.mcp` of
-  [Spec 090](090-agent-tools.md) folds into `mcp_servers`, so that a step
-  names every MCP server with one key.
 - The route by which the MCP gateway of a step on an agent worker reaches
   a server: through the egress proxy with the proxy credential, as
   [On an Agent Worker](#on-an-agent-worker) states, or through the
@@ -30,8 +27,9 @@ through `mcp_servers` and the MCP gateway of
 
 This spec defines:
 
-- the grant `static` of an `mcp` connection: a bearer token or headers
-- the one key that names an MCP server with a credential in a step
+- the grant `static` of an `mcp` connection: a bearer token, headers, or
+  neither
+- the one key that names an MCP server in a step
 - which CLIs can use MCP servers, and the error for one that cannot
 - the UI that adds an MCP server with a static credential
 
@@ -40,8 +38,6 @@ This spec does not define:
 - the MCP gateway, the tool allow-list, approvals, confirmations, and
   tool catalogs. See RFC 026 and Spec 107.
 - the connect flow of an `mcp` connection with OAuth. See Spec 107.
-- the inline form of `tools.mcp`, for a server that needs no credential.
-  See Spec 090.
 - the model of a step. See Spec 093.
 
 ## Goal
@@ -84,12 +80,12 @@ sequenceDiagram
 ## Static Credentials
 
 Spec 107 gives the provider `mcp` the grant `authorization_code`. This
-spec adds the grant `static`, for a server that takes a fixed token or
-fixed headers.
+spec adds the grant `static`, for a server that takes a fixed token, fixed
+headers, or no credential.
 
 | Field | Values and rules |
 | --- | --- |
-| `resource` | The server's URL, as in Spec 107. `https` only. A query is valid. No user information and no fragment |
+| `resource` | The server's URL, as in Spec 107. `https` only, or `http` to a loopback address on a connection with neither `token` nor `headers`. A query is valid. No user information and no fragment |
 | `token` | Optional. Sent as `authorization: Bearer <token>` |
 | `headers` | Optional. A map from a header name to a write-only value. At most 16 entries |
 
@@ -98,7 +94,8 @@ fixed headers.
   other consumer, such as `mcp.call` of [Spec 098](098-mcp-call.md) or
   `http.request`, fails admission.
 - A connection has `token`, `headers`, or neither. It does not have both
-  `token` and a header `authorization`.
+  `token` and a header `authorization`. A connection with neither names a
+  server that needs no credential.
 - A header name matches `^[A-Za-z][A-Za-z0-9-]{0,63}$`, and Dagu keeps it
   in lower case. Two names that differ by case are an error. A name is not
   `host`, `content-length`, `content-type`, `accept`, `accept-encoding`,
@@ -161,9 +158,9 @@ fixed headers.
 
 ### One Key
 
-`mcp_servers` of RFC 026 is the one key that names an MCP server with a
-credential, in `chat.completion`, `agent.run`, `harness.run`, and agent
-DAGs. A static connection is named as an OAuth one is:
+`mcp_servers` of RFC 026 is the one key that names an MCP server, in
+`chat.completion`, `agent.run`, `harness.run`, and agent DAGs. A static
+connection is named as an OAuth one is:
 
 ```yaml
 mcp_servers:
@@ -182,10 +179,9 @@ mcp_servers:
   that `unattended` does not name, as RFC 026 states, and so does
   `agent.run`, whose agent worker cannot wait for a person (Spec 092). The
   editor warns about such a tool.
-- A step never names an MCP credential in `tools.mcp`. The inline form of
-  `tools.mcp`, with `url`, stays for a server that needs no credential, as
-  Spec 090 states. A header value of an inline entry is visible to the
-  agent.
+- A step names a server that needs no credential through a static
+  connection with neither `token` nor `headers`. A step has no other way
+  to name an MCP server ([Spec 090](090-agent-tools.md#mcp-servers)).
 
 ### CLIs
 
