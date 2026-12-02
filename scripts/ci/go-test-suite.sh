@@ -70,6 +70,13 @@ case "${suite}" in
     ;;
 esac
 
+# The patterns can leave a suite without packages, as a pull request's
+# Windows packages often leave out the conformance suite.
+if [[ -z "${packages}" ]]; then
+  echo "no ${suite} packages match ${patterns[*]}" >&2
+  exit 0
+fi
+
 # shellcheck disable=SC2086 # packages is a newline-separated list.
 plan="$("$(dirname "$0")/go-test-shard.sh" "${split[@]}" "${index}" "${total}" ${packages})"
 if [[ -z "${plan}" ]]; then
