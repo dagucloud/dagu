@@ -684,7 +684,17 @@ func connectableApp(app *connection.App, grant connection.Grant) error {
 		if app.ClientSecret == "" {
 			return badConnectionRequest(fmt.Sprintf("OAuth app %q has no client secret, which the %s grant needs", app.Name, grant))
 		}
-	case connection.GrantDeviceCode, connection.GrantServiceAccount:
+	case connection.GrantDeviceCode:
+		if app.Provider != connection.ProviderOAuth2 {
+			return badConnectionRequest(fmt.Sprintf("The %s grant is taken only for oauth2 apps", grant))
+		}
+		if app.ClientType != connection.ClientTypePublic {
+			return badConnectionRequest(fmt.Sprintf("OAuth app %q has a %s client, but the %s grant needs a public client", app.Name, app.ClientType, grant))
+		}
+		if app.Endpoints == nil || app.Endpoints.Device == "" {
+			return badConnectionRequest(fmt.Sprintf("OAuth app %q names no deviceUrl, which the %s grant needs", app.Name, grant))
+		}
+	case connection.GrantServiceAccount:
 		return badConnectionRequest(fmt.Sprintf("The API does not take the %s grant yet", grant))
 	default:
 		return badConnectionRequest(fmt.Sprintf("Unknown grant %q", grant))

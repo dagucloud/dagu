@@ -88,6 +88,8 @@ func (a *API) StartConnectionAuthorization(ctx context.Context, request api.Star
 		RedirectUri:      authz.Redirect.URI,
 		ClientId:         authz.ClientID,
 		ExpiresAt:        authz.ExpiresAt,
+		UserCode:         ptrOf(authz.UserCode),
+		VerificationUri:  ptrOf(authz.VerificationURI),
 	}, nil
 }
 
@@ -321,6 +323,8 @@ func connectError(err error) error {
 		status, code = http.StatusNotFound, api.ErrorCodeNotFound
 	case errors.Is(err, connect.ErrNotStarter):
 		status, code = http.StatusForbidden, api.ErrorCodeForbidden
+	case errors.Is(err, connect.ErrTooManySessions):
+		status, code = http.StatusTooManyRequests, api.ErrorCodeRateLimited
 	case errors.Is(err, connect.ErrRedirectUnavailable), errors.Is(err, connect.ErrUnsupported),
 		errors.Is(err, connect.ErrConsentFailed):
 		status, code = http.StatusBadRequest, api.ErrorCodeBadRequest

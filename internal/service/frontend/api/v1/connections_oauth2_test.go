@@ -8,6 +8,7 @@ import (
 	"context"
 	"net/http"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -211,6 +212,54 @@ func TestOAuth2ClientCredentials(t *testing.T) {
 			assert.NotContains(t, payload, secret)
 		}
 	}
+}
+
+// A device_code connection needs an oauth2 app with a public client and a
+// device URL, and a manager adds it. Its sign-in starts only in
+// device_code mode, and returns the user code and where to enter it, never
+// the device code. The server's poll fails the session with the
+// provider's error when the user denies.
+func TestOAuth2DeviceCode(t *testing.T) {
+	f := newConnectionsFixture(t)
+	server := oauth2test.New(t, oauth2test.Options{ClientID: "client-id"})
+	manager := managerIn("ops", "bob")
+	create := func(e *apigen.OAuthAppEndpoints) error {
+		body := oauth2AppRequest(e)
+		body.ClientSecret, body.ClientType = nil, new(apigen.OAuthClientTypePublic)
+		created, err := f.api.CreateOAuthApp(f.admin(), apigen.CreateOAuthAppRequestObject{Body: body})
+		require.NoError(t, expectResponse[apigen.CreateOAuthApp201JSONResponse](created, err))
+		app := created.(apigen.CreateOAuthApp201JSONResponse)
+		resp, err := f.api.CreateConnection(manager, apigen.CreateConnectionRequestObject{
+			Params: apigen.CreateConnectionParams{Workspace: new("ops")},
+			Body: &apigen.CreateConnectionRequest{
+				Name: "work", App: &app.Id, Grant: new(apigen.CreateConnectionRequestGrantDeviceCode),
+				Services: []apigen.ConnectionServiceRequest{}, Scopes: &[]string{"read"}, BoundHosts: &[]string{"api.example.com"},
+			},
+		})
+		return expectResponse[apigen.CreateConnection201JSONResponse](resp, err)
+	}
+	requireStatus(t, http.StatusBadRequest, create(&apigen.OAuthAppEndpoints{TokenUrl: new(server.TokenURL())}))
+	require.NoError(t, create(&apigen.OAuthAppEndpoints{TokenUrl: new(server.TokenURL()), DeviceUrl: new(server.DeviceURL())}))
+
+	_, err := f.api.StartConnectionAuthorization(manager, apigen.StartConnectionAuthorizationRequestObject{
+		Name: "work", Params: apigen.StartConnectionAuthorizationParams{Workspace: new("ops")},
+	})
+	requireStatus(t, http.StatusBadRequest, err)
+	started := f.startAuthorization(t, manager, &apigen.StartConnectionAuthorizationRequest{Mode: new(apigen.ConnectionRedirectModeDeviceCode)})
+	assert.Equal(t, apigen.ConnectionRedirectModeDeviceCode, started.Mode)
+	assert.Empty(t, started.RedirectUri)
+	assert.Equal(t, server.URL+"/activate", valueOf(started.VerificationUri))
+	require.NotEmpty(t, valueOf(started.UserCode))
+	assert.NotContains(t, mustJSON(t, started), "dc-")
+
+	server.AnswerDevice(t, *started.UserCode, false)
+	var status apigen.GetConnectionAuthorization200JSONResponse
+	require.Eventually(t, func() bool {
+		status = f.session(t, manager, started.Session)
+		return status.Phase != apigen.ConnectionAuthorizationPhaseWaiting
+	}, 10*time.Second, 20*time.Millisecond)
+	assert.Equal(t, apigen.ConnectionAuthorizationPhaseFailed, status.Phase)
+	assert.Contains(t, valueOf(status.Reason), "access_denied")
 }
 
 // auditActionsOf returns the entries of store whose action is action.
