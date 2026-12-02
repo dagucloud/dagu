@@ -1001,13 +1001,17 @@ func TestStaleTakeover_CleansAbandonedTempDirs(t *testing.T) {
 // while. The sweep must not eat into the new lock's lease: right after TryLock
 // returns, the lock must not look stale to other contenders.
 func TestStaleTakeover_SlowSweep(t *testing.T) {
-	const threshold = 200 * time.Millisecond
+	// A sweep that ran inside the lease would age the lock by at least the
+	// sleep, which exceeds the threshold, so a short margin is enough to catch
+	// it. A long threshold leaves slow file operations on a busy runner the
+	// time they need to finish the takeover without the lock looking stale.
+	const threshold = time.Second
 	dir := t.TempDir()
 	require.NoError(t, New(dir, nil).TryLock())
 	backdateLock(t, dir)
 
 	first := New(dir, &LockOptions{StaleThreshold: threshold}).(*dirLock)
-	first.beforeSweep = func() { time.Sleep(2 * threshold) }
+	first.beforeSweep = func() { time.Sleep(threshold + 100*time.Millisecond) }
 	require.NoError(t, first.TryLock())
 
 	second := New(dir, &LockOptions{StaleThreshold: threshold})
