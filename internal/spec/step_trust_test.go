@@ -409,6 +409,25 @@ steps:
 				`field 'params[1].eval'`, `cannot refer to the secret "API_KEY"`},
 		},
 		{
+			// The agent loop does not apply step scope yet, so the key is
+			// refused rather than leaving the step without its secret.
+			name: "secrets on a step of an agent DAG",
+			yaml: trustSecrets + `
+type: agent
+llm:
+  provider: anthropic
+  model: claude-opus-5
+steps:
+  - id: push
+    secrets: [GIT_TOKEN]
+    run: git push origin HEAD
+tasks:
+  - name: pushed
+    description: The branch is pushed.
+`,
+			wants: []string{`field 'steps[0].secrets': step "push": step secrets are not supported in an agent DAG yet`},
+		},
+		{
 			name: "secrets is a list",
 			yaml: trustSecrets + `
 steps:
