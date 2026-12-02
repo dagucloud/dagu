@@ -411,7 +411,7 @@ A failure of the kind `error` has a reason:
 | Reason | Case |
 | --- | --- |
 | `exit` | The CLI exited with a code other than 0 and wrote no result message. Or it reported success and exited with a code other than 0. |
-| `no_result` | The CLI exited with the code 0 and wrote no result message. Or the result has no `structured_output`. |
+| `no_result` | The CLI exited with the code 0 and wrote no result message. Or the step has `output_schema` and the result has no `structured_output`. |
 | `max_tool_iterations` | The result has the subtype `error_max_turns`. |
 | `schema_mismatch` | The result has the subtype `error_max_structured_output_retries`, or the value does not match the schema. |
 | `invalid_json` | See [Typed result](#typed-result). |
@@ -493,7 +493,7 @@ The editor shows `untrusted` for an agent node. The run view shows the same sect
 These cases fail the attempt at run time:
 
 - an unknown field, a duplicate field or a schema mismatch in the result
-- no `structured_output`
+- no `structured_output` in the result of a step with `output_schema`
 - the limit `max_tool_iterations` reached before an answer
 - a tool bridge that the CLI did not reach (`bridge_unavailable`)
 
