@@ -40,9 +40,9 @@ This spec does not define:
 An author builds one agent node. A CLI agent runs behind it. The node gives a typed result and a
 failure kind that a workflow can use.
 
-Dagu keeps no usage record of an agent node. The raw stream of the CLI has the token counts and the
-cost that the CLI reports. The events `llm.usage.recorded` of Dagu are for the model calls that
-Dagu makes itself.
+The step records its model and its token counts as [Spec 093](093-model-connections.md#runs) states.
+The raw stream of the CLI also has the cost that the CLI reports. The events `llm.usage.recorded` of
+Dagu are for the model calls that Dagu makes itself.
 
 ## Terms
 
@@ -63,15 +63,14 @@ the wrong type is a validation error. The error names the key, the expected type
 
 A validation error has the form `field '<path>': <message>`. When the key has a value, the error ends
 with ` (value: <value>)`. `dagu validate` prints it after the name of the block of the step, as in
-`field 'steps': field 'with.endpoint': <message>`. The examples of this spec show the inner part.
+`field 'steps': field 'with.provider': <message>`. The examples of this spec show the inner part.
 
 | Key | Type | Rule |
 | --- | --- | --- |
 | `prompt` | string | A template. The step MUST give it. |
 | `system` | string | Optional. Text that the CLI adds to its instructions. |
 | `provider` | string | The step MUST give it. It MUST be a CLI provider. See [Provider](#provider). |
-| `endpoint` | map | The step MUST give it with the provider `claude`. A block with the keys `name`, `model` and `effort`. See [Endpoint](#endpoint). |
-| `model` | string | Optional. Only a CLI provider other than `claude` takes it. With the provider `claude`, it is an unknown key: the model is in the block `endpoint`. See [Model](#model). |
+| `connection`, `model`, `effort` | string | The model of the step, as [Spec 093](093-model-connections.md#keys) defines these keys. See [Model](#model). |
 | `dags` | list | Optional. The DAG tools of [Spec 090](090-agent-tools.md). Each entry has a `name` and optional `params`. |
 | `tools` | map | Optional. The tool map of [Spec 090](090-agent-tools.md): the categories `mcp` and `builtin`. |
 | `skills` | list | Optional. A list of skill names. See [Skills](#skills). |
@@ -112,92 +111,25 @@ such as `${PROVIDER}` is a validation error.
 
 Model names do not translate between providers.
 
-### Endpoint
-
-Implemented. [Spec 094](094-ai-gateway.md) defines this section.
-
-The key `endpoint` is a block. It names an endpoint of the AI page. It also gives the model and the
-effort of the step. The block is closed: it has these keys.
-
-| Key | Type | Rule |
-| --- | --- | --- |
-| `name` | string | The step MUST give it. The name of an endpoint of the AI page. It MUST be a literal name: a value reference is a validation error. |
-| `model` | string | The step MUST give it. A model name that the endpoint lists. See [Model](#model). |
-| `effort` | string | Optional. No key means the default of the CLI. See [Effort](#effort). |
-
-An unknown key in the block is a validation error. The error lists the keys `name`, `model` and `effort`.
-
-The endpoint holds the address and the key of the model API. The protocol of the endpoint MUST match
-the provider of the step. The provider `claude` needs the protocol `anthropic`. A mismatch fails the
-step at start with the reason `endpoint_protocol_mismatch`.
-
-With `endpoint`, Dagu starts a relay for the attempt. The CLI gets `ANTHROPIC_BASE_URL`, with the
-address of the relay, and the relay secret in the place of `ANTHROPIC_API_KEY`. The CLI gets no other
-variable that starts with `ANTHROPIC_` or `CLAUDE_CODE_USE_`, and no `CLAUDE_CODE_OAUTH_TOKEN`. The CLI never
-sees the key. The deployment needs no model key for this step.
-
-A step with the provider `claude` MUST give the block `endpoint`. The model key stays in the server, and
-the agent worker never holds it. These cases are validation errors when Dagu loads the DAG, so the run
-never starts:
-
-```text
-field 'with.endpoint': agent.run needs an endpoint; add one on the AI page and name it here
-field 'with.endpoint': endpoint must be a block with name and model
-field 'with.endpoint.name': agent.run needs the name of an endpoint
-```
-
-The first error is for a step with no `endpoint`. The second error is for a value that is not a block,
-for example a string. The third error is for a block with no `name`. A `name` that is not a literal
-endpoint name is also a validation error, on the path `with.endpoint.name`:
-
-```text
-name must be a non-empty string
-name must match ^[a-z][a-z0-9-]{0,63}$
-name must be a literal name, not a reference: Dagu checks the use rule of the endpoint with this name
-```
-
-A CLI provider other than `claude` has no endpoint. Its key comes from the environment of the worker,
-or from the key injection of the egress proxy ([Spec 105](105-egress-proxy.md#key-injection)).
-
 ### Model
 
-A step with the provider `claude` MUST give `endpoint.model`. The model must be one that the endpoint
-lists. A step with no `endpoint.model` is a validation error when Dagu loads the DAG, so the run never
-starts. A model that is empty, blank or not a string is also a validation error. The error has this form:
+[Spec 093](093-model-connections.md) gives an agent node its model. The step names a model
+connection, a model and an effort level with the keys `connection`, `model` and `effort`. The
+connection and the model can also come from the `llm` block of the DAG.
+[Keys](093-model-connections.md#keys) defines these keys and the order in which a step takes them.
+This spec adds only their flags. See [Flags of the claude provider](#flags-of-the-claude-provider).
 
-```text
-field 'with.endpoint.model': agent.run needs a model; choose one that the endpoint lists
-```
+An agent node with a CLI provider is untrusted ([Spec 103](103-untrusted-steps.md#the-key-1)), so it
+never uses the CLI's own sign-in. [Policy](093-model-connections.md#policy) states what it uses
+instead:
 
-A load that lacks both the name and the model reports both errors. A value reference such as `${MODEL}`
-is valid. The start check looks for a literal model in the models list of the endpoint. A model that the
-list lacks fails the step before the CLI starts, with the reason `model_unknown`. The aliases of the CLI,
-such as `sonnet`, `opus` and `opusplan`, pass the check. The check passes when the endpoint has no models
-list. See [Spec 093](093-ai-endpoints.md#use-in-a-step).
-
-With the provider `claude`, `model` is not a key of `with`. It is an unknown key.
-
-A CLI provider other than `claude` takes the key `model` of `with` as an option. A step with no `model`
-uses the default model of the CLI.
-
-### Effort
-
-The key `endpoint.effort` sets the effort level of the model. The value is `low`, `medium`, `high`,
-`xhigh` or `max`. These are the levels of the flag `--effort` of the CLI `claude`. Any other value is a
-validation error on the path `with.endpoint.effort`. The error names the key and the allowed values. Dagu
-does not change a value to make it fit.
-
-A value reference such as `${EFFORT}` is valid, as it is for the model. Dagu then checks the resolved
-value when the step starts. A resolved value outside the five levels fails the attempt before the CLI
-starts. The failure kind is `error` and the reason is `effort_invalid`.
-
-Dagu does not check that the model supports the level. The CLI reports an unsupported level when it
-runs. The UI offers the levels of the model only, and a hand-written YAML can still name any of the five
-levels.
-
-The key `effort` of `with` is an unknown key with each provider. With the provider `claude`, the
-effort is a key of the block `endpoint`. A CLI provider other than `claude` has no effort. See [Keys of
-the other providers](#keys-of-the-other-providers).
+- With the provider `claude`, the step uses a model connection. The adapter of `claude` points the
+  CLI at the gateway of the attempt, so the CLI never holds the key. See
+  [Adapters](093-model-connections.md#adapters) and [Model
+  Traffic](093-model-connections.md#model-traffic).
+- A CLI provider other than `claude` follows the same policy. With an adapter, it uses a model
+  connection. With no adapter, it gets its key from the key injection of the egress proxy ([Spec
+  105](105-egress-proxy.md#key-injection)).
 
 ## Orchestration stays in Dagu
 
@@ -231,10 +163,11 @@ validation error. The check covers each form that Dagu or a shell expands: `${NA
 
 ## Keys of the other providers
 
-A CLI provider other than `claude` supports only `model`, `prompt` and `timeout_sec`. This spec
-defines the flags and the tool bridge of `claude` only. A step with another key of the table of [The
-action](#the-action) and such a provider is a validation error, such as `endpoint`, `system`,
-`dags` or `tools`. The error has this form:
+A CLI provider other than `claude` supports only `prompt`, the keys `connection`, `model` and
+`effort` of [Spec 093](093-model-connections.md#keys), and `timeout_sec`. This spec defines the flags
+and the tool bridge of `claude` only. A step with another key of the table of [The
+action](#the-action) and such a provider is a validation error, such as `system`, `dags` or `tools`.
+The error has this form:
 
 ```text
 field '<path>': key "<key>" is not supported by the provider "<provider>": <reason>
@@ -246,8 +179,9 @@ field '<path>': key "<key>" is not supported by the provider "<provider>": <reas
 | --- | --- |
 | `system` | `--append-system-prompt`. The CLI keeps its own prompt. |
 | `prompt` | The prompt of `-p`. |
-| `endpoint.model` | `--model`. A model alias or a full name. The step MUST give it. |
-| `endpoint.effort` | `--effort`. One of the five levels. |
+| `connection` | No flag. The adapter of `claude` points the CLI at the gateway of the attempt ([Spec 093](093-model-connections.md#adapters)). |
+| `model` | `--model`. A model alias or a full name. |
+| `effort` | `--effort`. |
 | `output_schema` | `--json-schema`. |
 | `max_tool_iterations` | `--max-turns`. A step with no key passes no `--max-turns` flag. |
 | `tools.builtin` | `--tools`, `--allowedTools` and `--disallowedTools`. See [Spec 090](090-agent-tools.md). |
@@ -273,8 +207,8 @@ absent.
 | 2 | `--output-format stream-json --verbose` | Always. |
 | 3 | `--no-session-persistence` | Always. |
 | 4 | `--permission-mode dontAsk` | Always. |
-| 5 | `--model <value>` | `endpoint.model`. |
-| 6 | `--effort <level>` | `endpoint.effort`. It comes right after `--model`. |
+| 5 | `--model <value>` | `model`. |
+| 6 | `--effort <level>` | `effort`. It comes right after `--model`. |
 | 7 | `--append-system-prompt <text>` | The merged `system`. |
 | 8 | `--tools <names>` | The built-in tools. `""` when there is none. |
 | 9 | `--allowedTools <rule>...` | The allow rules: the built-in tools, then the tools of the bridge, then the tools of each `mcp` entry. One flag. Each rule is one argument. |
@@ -291,7 +225,7 @@ absent.
 | `shell` | `Bash`. Each pattern gives the rule `Bash(<pattern>)`, an allow or a deny rule. |
 | A mounted skill | `Skill`, in `--tools` and in `--allowedTools`. |
 
-Dagu does not pass `--bare`, because the bare mode does not read the credentials of a login. A
+Dagu does not pass `--bare`: the mount of [Skills](#skills) is measured with the bare mode off. A
 `with` key of an `agent.run` step never becomes a free CLI flag.
 
 The MCP config has the server `dagu` of the tool bridge and one server for each `mcp` entry. The
@@ -475,10 +409,9 @@ A failure of the kind `error` has a reason:
 | The subtype of the result, or `error` | The result is an error with another subtype. |
 | `interrupted` | A stop or a timeout of the step ended the CLI. |
 | `bridge_unavailable` | See [Tool bridge](#tool-bridge). |
-| `effort_invalid` | See [Effort](#effort). |
 | `mcp_config`, `json_schema`, `stdout` | Dagu could not write the MCP config, the schema flag or the result. |
 | `skills_mount` | Dagu could not mount a skill, or a binary file of a skill changed. See [Spec 096](096-skills.md#the-record-of-a-run). |
-| A reason of Spec 094 | A start check or the relay refused the request. See [Spec 094](094-ai-gateway.md#failure-kinds). |
+| A reason of Spec 093 | The gateway of the attempt refused a model request, or the provider rejected the key. See [Spec 093](093-model-connections.md#errors). |
 
 The reason of an attempt of the kind `auth_required` or `rate_limited` is the name of the kind.
 
@@ -504,7 +437,7 @@ The agent card of the canvas has the same slots as a `chat.completion` card.
 
 | Slot | Shows |
 | --- | --- |
-| Model | The endpoint and the model, when the step has an endpoint, and else the provider and the model. In the edit view, the node has an Endpoint select, a Model select and an Effort select. See [Spec 093](093-ai-endpoints.md#the-model-node). |
+| Model | The connection and the model, when the step has a connection, and else the provider and the model. In the edit view, the node has the model controls of [Spec 093](093-model-connections.md#step-forms). |
 | Tools | The tools of the step: the Dagu tools, the MCP servers and the built-in tools. |
 | Skills | The skills of the step. |
 
@@ -517,13 +450,8 @@ in the same way.
 
 The editor form of an agent node has these sections: Model, System message, Prompt, Tools, Skills,
 Limits and Output. The provider is required, and the list of providers has the CLI providers only.
-The section Model also has an Endpoint select, a Model field and an Effort field. The Endpoint select
-lists the endpoints of the protocol `anthropic` that the DAG may use. It has no "(none)" item: a step
-with no endpoint shows an error. The Model field shows the models of the endpoint as suggestions. A step
-with an endpoint and no model shows an error. The form and the Model node write the three keys of the
-block `endpoint`: `endpoint.name`, `endpoint.model` and `endpoint.effort`. The key `effort` stays optional.
-[Spec 093](093-ai-endpoints.md#edits-of-the-endpoint-and-the-model) defines the edits when the endpoint
-changes. The Limits section has the keys `max_tool_iterations` and `max_tool_calls`. The Tools section
+The section Model is the Model section of [Spec 093](093-model-connections.md#step-forms). The Limits
+section has the keys `max_tool_iterations` and `max_tool_calls`. The Tools section
 shows the three kinds of tool: the DAG tools of `dags`, and the categories `mcp` and `builtin` of the tool map.
 
 The editor shows `untrusted` for an agent node. The run view shows the same sections, read-only.
@@ -532,25 +460,15 @@ The editor shows `untrusted` for an agent node. The run view shows the same sect
 
 `dagu validate` rejects these cases with a nonzero exit code.
 
-- an unknown key, a duplicate key or a value of the wrong type in the `with` of `agent.run`. With the
-  provider `claude`, `model` is an unknown key. `effort` is an unknown key with each provider.
+- an unknown key, a duplicate key or a value of the wrong type in the `with` of `agent.run`
 - no provider, a chat provider, an unknown provider or an ACP provider
-- no `endpoint`, with the provider `claude`: the error is `agent.run needs an endpoint; add one on the
-  AI page and name it here`
-- an `endpoint` that is not a block, with the provider `claude`: the error is `endpoint must be a block
-  with name and model`
-- no `endpoint.name`, with the provider `claude`: the error is `agent.run needs the name of an endpoint`.
-  An empty, blank or non-literal name is also an error.
-- no `endpoint.model`, with the provider `claude`: the error is `agent.run needs a model; choose one that
-  the endpoint lists`. An empty, blank or non-string model is also an error.
-- a key in the block `endpoint` other than `name`, `model` and `effort`
+- an error of the keys `connection`, `model` and `effort` of [Spec
+  093](093-model-connections.md#errors)
 - a key that the provider cannot run
 - the list form of `tools`. It is valid on `chat.completion` only.
 - an error of the tool map of Spec 090, such as the key `if` on an entry or an `mcp` entry named
   `dagu`
 - a `max_tool_calls` below 1
-- an `endpoint.effort` that is not one of `low`, `medium`, `high`, `xhigh` and `max`, and the key
-  `endpoint` with a CLI provider other than `claude`
 - a skill that does not exist, a skill that breaks the format of Spec 096, or an item of `skills` that is not a name.
   See [Spec 090](090-agent-tools.md).
 - the key `skills` with a CLI provider other than `claude`
@@ -582,9 +500,8 @@ steps:
       required: [verdict]
     with:
       provider: claude
-      endpoint:
-        name: cle1
-        model: sonnet
+      connection: cle1
+      model: sonnet
       prompt: "Review the patch ${PATCH_ID}."
       system: Report only real defects.
       max_tool_iterations: 20
@@ -601,9 +518,8 @@ file as the step. Claude Code gets the tools `mcp__dagu__lookup-ticket`,
     action: agent.run
     with:
       provider: claude
-      endpoint:
-        name: cle1
-        model: sonnet
+      connection: cle1
+      model: sonnet
       prompt: "Answer the ticket of the customer ${CUSTOMER_ID}."
       max_tool_calls: 10
       dags:
@@ -633,7 +549,7 @@ A gate on the typed result and on `tool_calls`:
         expected: accept
 ```
 
-Wait up to one hour for a limit of the subscription: set `retry_policy` on the step. Twelve retries
+Wait up to one hour for a rate limit of the provider: set `retry_policy` on the step. Twelve retries
 at intervals of 300 seconds wait up to one hour, and only the code 75 starts a retry.
 
 ```yaml
@@ -642,22 +558,8 @@ at intervals of 300 seconds wait up to one hour, and only the code 75 starts a r
     retry_policy: { limit: 12, interval_sec: 300, exit_code: [75] }
     with:
       provider: claude
-      endpoint:
-        name: cle1
-        model: sonnet
-      prompt: "Review the patch ${PATCH_ID}."
-```
-
-A step with an endpoint of the AI page. The step needs no model key in the worker:
-
-```yaml
-  - id: review
-    action: agent.run
-    with:
-      endpoint:
-        name: cle1
-        model: claude-sonnet-4-6
-      provider: claude
+      connection: cle1
+      model: sonnet
       prompt: "Review the patch ${PATCH_ID}."
 ```
 
@@ -686,12 +588,11 @@ The outputs are `verdict` equal to `accept` and `tool_calls` equal to `["search"
 ## Conformance
 
 Black-box tests go in `conformance/spec091_agent_node/`. No test is there yet. The tests run a fake
-`claude` executable that prints canned `stream-json` lines and records its arguments. For the tool bridge, the fake runs a
-small MCP client (`testdata/bin/mcp_client.py`) that reads the MCP config and calls the bridge. The
-tests of the bridge skip when no `python3` is in `PATH`. A local OpenAI-compatible endpoint serves the
-test of `chat.completion`. A helper adds the endpoint `test-endpoint`, which the fixtures name, to the
-data directory of each project. Its model API is a stub that the fake `claude` never calls. The
-fixtures name the model `claude-test`. No test needs an external service or the user ID 0.
+`claude` executable that prints canned `stream-json` lines and records its arguments. For the tool
+bridge, the fake runs a small MCP client that reads the MCP config and calls the bridge. A local
+OpenAI-compatible model API serves the test of `chat.completion`. Each project has a model
+connection that the fixtures name. Its model API is a stub that the fake `claude` never calls. No
+test needs an external service or the user ID 0.
 
 ## Not covered by this spec
 
@@ -711,8 +612,8 @@ Each item has a default. The default applies until the owner decides.
 | The `type` of a server of the MCP config, and the status of a reached server in `system/init`. | `http` and `connected`. Measured with Claude Code 2.1.311: the event lists each server with the status `connected`. |
 | Commands that `dontAsk` runs with no rule (the read-only command set). | Accepted. |
 | The way that the CLI matches a `shell` pattern with a shell operator. | Write patterns with no operator. |
-| The result texts of a subscription limit and of an expired login, and the exit codes of the CLI. | As in [Failure kinds](#failure-kinds). |
-| The key `endpoint` and its relay. | Spec 094 defines them. The real CLI works through the relay: see [Measured with Claude Code](094-ai-gateway.md#measured-with-claude-code). |
+| The result texts of a rate limit and of a rejected key, and the exit codes of the CLI. | As in [Failure kinds](#failure-kinds). |
+| Whether `agent.run` and `harness.run` become one action. Open in [Spec 093](093-model-connections.md#status). | `agent.run` stays an action of its own, with the keys of this spec. |
 | A human checkpoint after `auth_required`. A step needs a way to enter `waiting` before it ends. | The step fails. The idea is a new executor result `waiting`. |
 | The place of the stream file. | Next to the stdout log. |
 | The match of a command pattern with no final ` *`, and of a command with a group or a control character. | The CLI decides. |
