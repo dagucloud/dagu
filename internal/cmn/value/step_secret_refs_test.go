@@ -25,6 +25,7 @@ func TestEnvReferenceNames(t *testing.T) {
 		{"echo $TOKEN and $TOKEN", []string{"TOKEN"}},
 		{"echo ${env.TOKEN}", []string{"TOKEN"}},
 		{"echo ${TOKEN:-default}", []string{"TOKEN"}},
+		{"echo ${#TOKEN} ${A:-${#B}}", []string{"TOKEN", "A", "B"}},
 		{"echo '${TOKEN}'", []string{"TOKEN"}},
 		{`echo \${TOKEN} \$OTHER`, nil},
 		{"echo ${steps.build.outputs.x} ${params.p}", nil},

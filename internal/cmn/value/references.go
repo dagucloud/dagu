@@ -122,9 +122,10 @@ func HasAnyReference(raw string) bool {
 }
 
 // EnvReferenceNames returns the environment names that raw refers to with
-// ${NAME}, $NAME, ${NAME:-word} or ${env.NAME}, including those in the word, in
-// order and without duplicates. An escaped dollar is not a reference. A quoted
-// reference counts, because the text can reach a shell that expands it.
+// ${NAME}, $NAME, ${NAME:-word}, ${#NAME} or ${env.NAME}, including those in
+// the word, in order and without duplicates. An escaped dollar is not a
+// reference. A quoted reference counts, because the text can reach a shell
+// that expands it.
 func EnvReferenceNames(raw string) []string {
 	var names []string
 	seen := make(map[string]struct{})
@@ -158,6 +159,8 @@ func EnvReferenceNames(raw string) []string {
 // braced reference in it, such as ${B in ${A:-${B}}, has no closing brace.
 func addBracedEnvNames(expr string, add func(string)) {
 	expr = strings.TrimSpace(expr)
+	// ${#NAME} is the length of NAME, so it refers to NAME.
+	expr = strings.TrimPrefix(expr, "#")
 	if after, ok := strings.CutPrefix(expr, "env."); ok {
 		expr = after
 	}
