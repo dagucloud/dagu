@@ -40,6 +40,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/sock"
 	"github.com/dagucloud/dagu/v2/internal/cmn/stringutil"
 	cmnvalue "github.com/dagucloud/dagu/v2/internal/cmn/value"
+	"github.com/dagucloud/dagu/v2/internal/connection/mailauth"
 	"github.com/dagucloud/dagu/v2/internal/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/output"
@@ -317,6 +318,9 @@ type Agent struct {
 	// secretReferenceResolver resolves registry refs without requiring local store access.
 	secretReferenceResolver providers.ReferenceResolver
 	connectionChecker       ConnectionChecker
+	// runConns is where the run gets its connections, made on first use.
+	runConnsOnce sync.Once
+	runConns     runtime.Connections
 	// secretMasker redacts resolved secret values from status/history snapshots.
 	secretMasker *masking.Masker
 	// secretValues, when non-nil, replaces the providers of DAG secrets.
@@ -2436,6 +2440,9 @@ func (a *Agent) setupReporter() error {
 			return fmt.Errorf("invalid smtp config: %w", err)
 		}
 		senderFn = mailer.New(config).Send
+		if name := a.evaluatedSMTP.Connection; name != "" {
+			senderFn = a.connectionSender(name, config)
+		}
 	} else {
 		senderFn = func(ctx context.Context, _ string, _ []string, subject, _ string, _ []string) error {
 			logger.Debug(ctx, "Mail notification is disabled",
@@ -2452,6 +2459,24 @@ func (a *Agent) setupReporter() error {
 		RecordOnly: a.testSideEffects != nil,
 	})
 	return nil
+}
+
+// connectionSender returns a sender that signs in to the SMTP server of cfg
+// with the token of the connection named name. The connection is resolved
+// when a notification is sent, so a run that sends none reads no record.
+func (a *Agent) connectionSender(name string, cfg mailer.Config) SenderFn {
+	return func(ctx context.Context, from string, to []string, subject, body string, attachments []string) error {
+		auth, err := mailauth.Resolve(ctx, a.runConnections(), name)
+		if err != nil {
+			return fmt.Errorf("smtp: %w", err)
+		}
+		signed, err := auth.SignSMTP(cfg)
+		if err != nil {
+			return fmt.Errorf("smtp: %w", err)
+		}
+		client := mailer.New(signed)
+		return auth.Do(ctx, func() error { return client.Send(ctx, from, to, subject, body, attachments) })
+	}
 }
 
 // Notifications returns the mail notifications a run with TestSideEffects

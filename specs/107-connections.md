@@ -70,7 +70,13 @@ Implemented so far:
   whose `with.mailbox` is a reference records no connection in its node
   status, and its logs mask the token and the Google token patterns only
   when the run has a secret. No mail step prints the token, and its errors
-  show none. A DAG's `smtp.connection` is not implemented yet.
+  show none.
+- A DAG's or base config's `smtp.connection`, for `mail.send` without
+  `with.mailbox` and for the DAG's `mail_on` notifications, with the same
+  rules. Until the presets land, `smtp` keeps its `host`, which must be a
+  bound host, and needs `username`; `port` defaults to 587, signing in
+  over TLS on 465 and STARTTLS on any other. A notification resolves the
+  connection when it is sent and records nothing in node status.
 - The [Connect Flow](#connect-flow) for `google` inside the server: the
   authorization request, the server callback, confirmation, the
   [checks after consent](#checks-after-consent), and the

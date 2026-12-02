@@ -120,7 +120,7 @@ func newSearch(ctx context.Context, step ir.Step) (executor.Executor, error) {
 func (e *searchExecutor) SetStdout(out io.Writer) { e.stdout = out }
 func (e *searchExecutor) SetStderr(io.Writer)     {}
 
-func (e *searchExecutor) SetSecretMasker(mask func(...string)) { e.account.auth.setMask(mask) }
+func (e *searchExecutor) SetSecretMasker(mask func(...string)) { e.account.auth.SetMask(mask) }
 
 func (e *searchExecutor) Kill(os.Signal) error {
 	e.mu.Lock()

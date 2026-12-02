@@ -13,6 +13,7 @@ import (
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/mailbox"
 	"github.com/dagucloud/dagu/v2/internal/cmn/mailer"
+	"github.com/dagucloud/dagu/v2/internal/connection/mailauth"
 	"github.com/dagucloud/dagu/v2/internal/executor/registry"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
@@ -44,6 +45,9 @@ type mail struct {
 	// account is the mailbox the message is sent from, if any. It reads the
 	// answered email and, for a Gmail API account, sends the message.
 	account mailboxAccount
+	// auth is the token of the connection that signs in to the SMTP server,
+	// if any: the account's, or the DAG's smtp's.
+	auth *mailauth.Token
 }
 
 type mailConfig struct {
@@ -130,12 +134,21 @@ func newSend(ctx context.Context, step ir.Step) (executor.Executor, error) {
 		}
 		mailerConfig.RequireAttachments = true
 		exec.mailer = mailer.New(mailerConfig)
+		exec.auth = exec.account.auth
 		return exec, nil
 	}
 
 	mailerConfig, err := env.MailerConfig(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("failed to substitute string fields: %w", err)
+	}
+	if env.DAG != nil && env.DAG.SMTP != nil && env.DAG.SMTP.Connection != "" {
+		if exec.auth, err = resolveConnection(ctx, env.DAG.SMTP.Connection); err != nil {
+			return nil, fmt.Errorf("smtp: %w", err)
+		}
+		if mailerConfig, err = exec.auth.SignSMTP(mailerConfig); err != nil {
+			return nil, fmt.Errorf("smtp: %w", err)
+		}
 	}
 
 	// The workflow names these attachments, so a missing one must not be
@@ -155,7 +168,7 @@ func (e *mail) SetStderr(out io.Writer) {
 }
 
 func (e *mail) SetSecretMasker(mask func(...string)) {
-	e.account.auth.setMask(mask)
+	e.auth.SetMask(mask)
 }
 
 func (*mail) Kill(_ os.Signal) error {
@@ -224,7 +237,7 @@ func (e *mail) Run(ctx context.Context) error {
 	if e.account.gmail {
 		err = e.sendThroughGmail(ctx, msg, threadID)
 	} else {
-		err = e.account.auth.do(ctx, func() error { return e.mailer.SendMessage(ctx, msg) })
+		err = e.auth.Do(ctx, func() error { return e.mailer.SendMessage(ctx, msg) })
 	}
 	if err != nil {
 		_, _ = e.stderr.Write([]byte("error occurred."))

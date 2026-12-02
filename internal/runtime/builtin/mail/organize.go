@@ -141,7 +141,7 @@ func parseEmails(value any) ([]mailbox.Item, error) {
 func (e *organizeExecutor) SetStdout(out io.Writer) { e.stdout = out }
 func (e *organizeExecutor) SetStderr(io.Writer)     {}
 
-func (e *organizeExecutor) SetSecretMasker(mask func(...string)) { e.account.auth.setMask(mask) }
+func (e *organizeExecutor) SetSecretMasker(mask func(...string)) { e.account.auth.SetMask(mask) }
 
 func (e *organizeExecutor) Kill(os.Signal) error {
 	e.mu.Lock()

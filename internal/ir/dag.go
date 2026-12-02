@@ -1318,6 +1318,9 @@ type SMTPConfig struct {
 	Username string              `json:"username,omitempty"`
 	Password string              `json:"password,omitempty"`
 	OAuth    *oauthconfig.Config `json:"oauth,omitempty"`
+	// Connection names the connection whose token signs in in place of
+	// Password or OAuth.
+	Connection string `json:"connection,omitempty"`
 }
 
 // MailConfig contains the mail configuration.
