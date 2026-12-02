@@ -840,11 +840,12 @@ func startSSHServer(t *testing.T, th test.Helper, dockerClient *client.Client) *
 
 	ctx := th.Context
 
-	// Get Docker info for platform
-	platform, err := currentDockerPlatform(ctx, dockerClient)
-	require.NoError(t, err, "failed to get docker info")
-
 	sshServerImageOnce.Do(func() {
+		platform, err := currentDockerPlatform(ctx, dockerClient)
+		if err != nil {
+			errSSHServerImage = fmt.Errorf("get docker info: %w", err)
+			return
+		}
 		errSSHServerImage = buildSSHServerImage(ctx, dockerClient, platform)
 	})
 	require.NoError(t, errSSHServerImage, "failed to build SSH server image")
@@ -862,8 +863,6 @@ func startSSHServer(t *testing.T, th test.Helper, dockerClient *client.Client) *
 	require.NoError(t, err, "failed to read public key")
 
 	// Create container config
-	// Parallel tests reach this point together once the image is built, and
-	// a clock with microsecond resolution gives them the same timestamp.
 	containerName := "dagu-ssh-test-" + rand.Text()
 
 	// Setup script to configure SSH server
