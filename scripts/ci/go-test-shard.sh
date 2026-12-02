@@ -11,8 +11,9 @@
 #
 # Packages matched by --split are divided by top-level test name, so one slow
 # package spreads across every shard. The remaining packages are dealt out
-# whole, and with a TOTAL of 1 so are the split ones. For a given TOTAL, every
-# test belongs to exactly one shard.
+# whole. With a TOTAL of 1 the split packages run whole too, on a line of their
+# own whose -run matches every test, so run-go-test-plan.sh starts them beside
+# the others. For a given TOTAL, every test belongs to exactly one shard.
 #
 # The regexp lists test names. Windows caps a command line at 32767
 # characters, so there a shard's split tests are printed over as many lines as
@@ -39,10 +40,6 @@ total=$2
 shift 2
 [[ "${index}" =~ ^[1-9][0-9]*$ && "${total}" =~ ^[1-9][0-9]*$ ]] || usage
 ((index <= total)) || usage
-# A single shard runs every test, so naming them would only lengthen the call.
-if ((total == 1)); then
-  split_patterns=()
-fi
 
 limit=100000
 if [[ "$(go env GOOS)" == "windows" ]]; then
@@ -57,11 +54,13 @@ if [[ ${#split_patterns[@]} -gt 0 ]]; then
 fi
 
 whole=()
+split_packages=()
 split_files=()
 position=0
 shopt -s nullglob
 for pkg in ${packages}; do
   if [[ "${split_list}" == *" ${pkg} "* ]]; then
+    split_packages+=("${pkg}")
     dir="${pkg#"${module}"}"
     dir="${dir#/}"
     split_files+=("${dir:-.}"/*_test.go)
@@ -78,6 +77,11 @@ if [[ ${#whole[@]} -gt 0 ]]; then
 fi
 
 [[ ${#split_files[@]} -gt 0 ]] || exit 0
+
+if ((total == 1)); then
+  printf '%s\t.\n' "${split_packages[*]}"
+  exit 0
+fi
 
 # Test files for every platform are read, so each runner makes the same plan.
 # A name that does not build on the current platform matches nothing there.
