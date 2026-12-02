@@ -108,6 +108,10 @@ func validateStepTrust(dag *ir.DAG, writtenEnv types.EnvValue) ir.ErrorList {
 	steps := trustSteps(dag)
 	for _, ts := range steps {
 		step := ts.step
+		if step.Foreach != nil && step.Secrets != nil {
+			errs = append(errs, ir.NewValidationError(ts.path+".secrets", step.Secrets,
+				fmt.Errorf("step %q: a foreach step runs no process and the steps of foreach.steps get no secret, so the key \"secrets\" is not valid on it", step.Name)))
+		}
 		seen := make(map[string]struct{}, len(step.Secrets))
 		for _, name := range step.Secrets {
 			if _, dup := seen[name]; dup {
@@ -228,10 +232,10 @@ func handedToBody(path, ownerPath string) bool {
 }
 
 // validateSecretReferences rejects a reference ${NAME} to a secret in a field of
-// a step that does not get the secret. A step in the body of a foreach step has
-// no list, so it gets no secret. A DAG-level field that reaches every step or
-// a DAG precondition gets no secret either, nor the process variable that an
-// env secret reads.
+// a step that does not get the secret. A foreach step and a step in its body
+// get no secret. A DAG-level field that reaches every step or a DAG
+// precondition gets no secret either, nor the process variable that an env
+// secret reads.
 func validateSecretReferences(dag *ir.DAG, fields []ReferenceField, steps []trustStep, declared map[string]struct{}) ir.ErrorList {
 	var errs ir.ErrorList
 	byPath := stepsByPath(steps)
@@ -262,10 +266,7 @@ func validateSecretReferences(dag *ir.DAG, fields []ReferenceField, steps []trus
 		if ok {
 			scope = dag.SecretScopeOf(*owner)
 		}
-		toBody := ok && owner.Foreach != nil && handedToBody(field.Path, field.OwnerStepPath)
-		if toBody {
-			scope = ir.StepSecretScope{Scoped: true}
-		}
+		isForeach := ok && owner.Foreach != nil
 		for _, name := range cmnvalue.EnvReferenceNames(field.Value) {
 			if _, isSecret := declared[name]; !isSecret || scope.Allows(name) {
 				continue
@@ -277,9 +278,12 @@ func validateSecretReferences(dag *ir.DAG, fields []ReferenceField, steps []trus
 			reported[key] = struct{}{}
 			err := fmt.Errorf("step %q refers to the secret %q, which it does not get; add %s to the secrets of the step",
 				field.OwnerStepName, name, name)
-			if toBody {
+			switch {
+			case isForeach && handedToBody(field.Path, field.OwnerStepPath):
 				err = fmt.Errorf("step %q passes the secret %q to the steps of foreach.steps, which get no secret",
 					field.OwnerStepName, name)
+			case isForeach:
+				err = fmt.Errorf("step %q refers to the secret %q, but a foreach step gets no secret", field.OwnerStepName, name)
 			}
 			errs = append(errs, ir.NewValidationError(field.noticeFieldPath(), nil, err))
 		}

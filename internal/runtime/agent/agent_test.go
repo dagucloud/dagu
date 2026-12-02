@@ -2374,7 +2374,6 @@ steps:
       test -f `+marker+` || { touch `+marker+`; exit 1; }
       ! env | grep -q -e '^GIT_TOKEN=' -e '^API_KEY='
   - id: each
-    secrets: [GIT_TOKEN]
     foreach:
       items: [a]
       steps:

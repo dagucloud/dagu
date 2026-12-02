@@ -115,7 +115,6 @@ steps:
 			yaml: trustSecrets + `
 steps:
   - id: each
-    secrets: [GIT_TOKEN]
     foreach:
       items: [a]
       steps:
@@ -137,7 +136,6 @@ actions:
       run: git push origin HEAD
 steps:
   - id: each
-    secrets: [GIT_TOKEN]
     foreach:
       items: [a]
       steps:
@@ -146,13 +144,45 @@ steps:
 			wants: []string{"steps[0].foreach.steps[0].secrets", `the key "secrets" is not valid in a step of foreach.steps`},
 		},
 		{
+			name: "secrets on a foreach step",
+			yaml: trustSecrets + `
+steps:
+  - id: each
+    secrets: [GIT_TOKEN]
+    foreach:
+      items: [a]
+      steps:
+        - run: echo hi
+`,
+			wants: []string{"steps[0].secrets", "a foreach step runs no process and the steps of foreach.steps get no secret"},
+		},
+		{
+			name: "secret in a precondition of a foreach step",
+			yaml: trustSecrets + `
+steps:
+  - id: push
+    secrets: [GIT_TOKEN]
+    run: git push
+  - id: each
+    preconditions:
+      - condition: test -n "$GIT_TOKEN"
+    foreach:
+      items: [a]
+      steps:
+        - run: echo hi
+`,
+			wants: []string{"steps[1].preconditions[0]", `step "each" refers to the secret "GIT_TOKEN", but a foreach step gets no secret`},
+		},
+		{
 			// A foreach step passes its env to each body step, which gets no
 			// secret.
 			name: "secret in the env of a foreach step",
 			yaml: trustSecrets + `
 steps:
-  - id: each
+  - id: push
     secrets: [GIT_TOKEN]
+    run: git push
+  - id: each
     env:
       - TOKEN: ${GIT_TOKEN}
     foreach:
@@ -160,36 +190,40 @@ steps:
       steps:
         - run: echo "$TOKEN"
 `,
-			wants: []string{"steps[0].env[0]", `step "each" passes the secret "GIT_TOKEN" to the steps of foreach.steps, which get no secret`},
+			wants: []string{"steps[1].env[0]", `step "each" passes the secret "GIT_TOKEN" to the steps of foreach.steps, which get no secret`},
 		},
 		{
 			// Each body step reads its item as ${foreach.item}.
 			name: "secret in the items of a foreach step",
 			yaml: trustSecrets + `
 steps:
-  - id: each
+  - id: push
     secrets: [GIT_TOKEN]
+    run: git push
+  - id: each
     foreach:
       items: ["${GIT_TOKEN}"]
       steps:
         - run: git push "https://bot:${foreach.item}@github.com/org/repo.git"
 `,
-			wants: []string{"steps[0].foreach.items[0]", `step "each" passes the secret "GIT_TOKEN" to the steps of foreach.steps`},
+			wants: []string{"steps[1].foreach.items[0]", `step "each" passes the secret "GIT_TOKEN" to the steps of foreach.steps`},
 		},
 		{
 			// Each body step reads its key as ${foreach.key}.
 			name: "secret in the key of a foreach step",
 			yaml: trustSecrets + `
 steps:
-  - id: each
+  - id: push
     secrets: [GIT_TOKEN]
+    run: git push
+  - id: each
     foreach:
       items: [a]
       key: ${GIT_TOKEN}
       steps:
         - run: echo "${foreach.key}"
 `,
-			wants: []string{"steps[0].foreach.key", `step "each" passes the secret "GIT_TOKEN" to the steps of foreach.steps`},
+			wants: []string{"steps[1].foreach.key", `step "each" passes the secret "GIT_TOKEN" to the steps of foreach.steps`},
 		},
 		{
 			// A harness step resolves the connection settings of a remote
