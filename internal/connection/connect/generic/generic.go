@@ -10,10 +10,13 @@ package generic
 
 import (
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"net/url"
 	"slices"
@@ -112,8 +115,9 @@ func (p *Provider) DeviceAuth(ctx context.Context, cfg *oauth2.Config) (*oauth2.
 }
 
 // DeviceToken asks the token URL once for the tokens of deviceCode, sending
-// the client's credentials as the code exchange does. A transport failure
-// and a server error without an OAuth error may pass.
+// the client's credentials as the code exchange does. A server error
+// without an OAuth error, and a transport failure other than an unknown
+// host or a certificate that fails verification, may pass.
 func (p *Provider) DeviceToken(ctx context.Context, cfg *oauth2.Config, deviceCode string) (*oauth2.Token, error) {
 	grant := oauthrefresh.Grant{
 		TokenURL:     cfg.Endpoint.TokenURL,
@@ -128,10 +132,31 @@ func (p *Provider) DeviceToken(ctx context.Context, cfg *oauth2.Config, deviceCo
 	if se, ok := errors.AsType[*oauthrefresh.StatusError](err); ok && se.StatusCode >= http.StatusInternalServerError {
 		return nil, fmt.Errorf("%w: %w", connect.ErrTransient, err)
 	}
-	if _, ok := errors.AsType[*url.Error](err); ok {
+	if _, ok := errors.AsType[*url.Error](err); ok && transportMayPass(err) {
 		return nil, fmt.Errorf("%w: %w", connect.ErrTransient, err)
 	}
 	return token, err
+}
+
+// transportMayPass reports whether err, a request's transport failure, may
+// pass on its own, as a timeout or a reset connection does. A host that
+// does not exist or a certificate that fails verification lasts until an
+// admin fixes the app, so it may not.
+func transportMayPass(err error) bool {
+	if dns, ok := errors.AsType[*net.DNSError](err); ok && dns.IsNotFound {
+		return false
+	}
+	if _, ok := errors.AsType[*tls.CertificateVerificationError](err); ok {
+		return false
+	}
+	if _, ok := errors.AsType[x509.UnknownAuthorityError](err); ok {
+		return false
+	}
+	if _, ok := errors.AsType[x509.HostnameError](err); ok {
+		return false
+	}
+	_, invalid := errors.AsType[x509.CertificateInvalidError](err)
+	return !invalid
 }
 
 // AuthorizationParams adds nothing: what a server needs beyond RFC 6749,

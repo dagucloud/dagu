@@ -196,39 +196,59 @@ func TestDeviceAuthDeadline(t *testing.T) {
 	}
 }
 
-// A poll that fails on a server error or the network may pass, and one
-// answered without an access token cannot.
+// A poll that fails on a server error or a refused connection may pass.
+// One answered without an access token, or whose server's certificate
+// fails verification, cannot, and its error says why.
 func TestDeviceTokenTransient(t *testing.T) {
 	t.Parallel()
+	answer := func(status int) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(status)
+			_, _ = w.Write([]byte("{}"))
+		})
+	}
 	tests := []struct {
-		name          string
-		status        int
+		name string
+		// server returns the token URL to poll.
+		server        func(t *testing.T) string
 		wantTransient bool
+		wantErr       string
 	}{
-		{name: "ServerError", status: http.StatusServiceUnavailable, wantTransient: true},
-		{name: "NoAccessToken", status: http.StatusOK},
+		{name: "ServerError", wantTransient: true, server: func(t *testing.T) string {
+			srv := httptest.NewServer(answer(http.StatusServiceUnavailable))
+			t.Cleanup(srv.Close)
+			return srv.URL
+		}},
+		{name: "Refused", wantTransient: true, server: func(*testing.T) string {
+			srv := httptest.NewServer(answer(http.StatusOK))
+			srv.Close()
+			return srv.URL
+		}},
+		{name: "NoAccessToken", wantErr: "no access token", server: func(t *testing.T) string {
+			srv := httptest.NewServer(answer(http.StatusOK))
+			t.Cleanup(srv.Close)
+			return srv.URL
+		}},
+		{name: "UntrustedCertificate", wantErr: "certificate", server: func(t *testing.T) string {
+			srv := httptest.NewTLSServer(answer(http.StatusOK))
+			t.Cleanup(srv.Close)
+			return srv.URL
+		}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-				w.Header().Set("Content-Type", "application/json")
-				w.WriteHeader(tt.status)
-				_, _ = w.Write([]byte("{}"))
-			}))
-			t.Cleanup(srv.Close)
-			cfg := &oauth2.Config{ClientID: clientID, Endpoint: oauth2.Endpoint{TokenURL: srv.URL}}
+			cfg := &oauth2.Config{ClientID: clientID, Endpoint: oauth2.Endpoint{TokenURL: tt.server(t)}}
 
 			_, err := generic.New().DeviceToken(t.Context(), cfg, "dc")
 			require.Error(t, err)
 			assert.Equal(t, tt.wantTransient, errors.Is(err, connect.ErrTransient))
+			if tt.wantErr != "" {
+				assert.ErrorContains(t, err, tt.wantErr)
+			}
 		})
 	}
-	// A server that no longer listens fails on the network.
-	srv := httptest.NewServer(http.NotFoundHandler())
-	srv.Close()
-	_, err := generic.New().DeviceToken(t.Context(), &oauth2.Config{ClientID: clientID, Endpoint: oauth2.Endpoint{TokenURL: srv.URL}}, "dc")
-	assert.ErrorIs(t, err, connect.ErrTransient)
 }
 
 // The broker refreshes an oauth2 connection at the app's token URL, sending

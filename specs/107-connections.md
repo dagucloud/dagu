@@ -754,7 +754,9 @@ starter (UI or CLI)          Dagu server                       provider
   provider's interval before each poll, at least 5 seconds, which is also
   the wait when the provider names none, 5 seconds more after each
   `slow_down`, and twice as long after a transport error or a server
-  error without an OAuth error, which do not end the session. Before
+  error without an OAuth error, which do not end the session. A host
+  that does not exist or a certificate that fails verification ends the
+  session at once with that reason. Before
   each poll it reads the token state, and stops once the session no
   longer waits, as after a cancel or a new start on any replica.
 - Tokens move the session to `confirm` after the
