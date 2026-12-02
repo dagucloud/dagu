@@ -133,7 +133,8 @@ func TestProjectStoreCacheOnChange(t *testing.T) {
 	var heard [][]project.Project
 	cache.OnChange(func(projects []project.Project) {
 		_, open := cache.Get(weatherProject.ID)
-		assert.Equal(t, slices.Contains(projects, weatherProject), open)
+		listed := slices.ContainsFunc(projects, func(p project.Project) bool { return p.ID == weatherProject.ID })
+		assert.Equal(t, listed, open)
 		heard = append(heard, projects)
 	})
 	runCache(t, cache)
