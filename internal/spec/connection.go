@@ -5,6 +5,7 @@ package spec
 
 import (
 	"fmt"
+	"maps"
 	"net/url"
 	"slices"
 	"strings"
@@ -32,6 +33,7 @@ const (
 	ConnectionConsumerMCP    = "mcp.call"
 	ConnectionConsumerHTTP   = "http.request"
 	ConnectionConsumerSecret = "secret"
+	ConnectionConsumerMail   = "mail"
 )
 
 // connectionStepConsumers maps each executor whose with block takes a
@@ -44,7 +46,7 @@ var connectionStepConsumers = map[string]string{
 // SupportedConnectionConsumers returns every connection consumer this build
 // runs.
 func SupportedConnectionConsumers() []string {
-	return []string{ConnectionConsumerHTTP, ConnectionConsumerMCP, ConnectionConsumerSecret}
+	return []string{ConnectionConsumerHTTP, ConnectionConsumerMail, ConnectionConsumerMCP, ConnectionConsumerSecret}
 }
 
 // ConnectionConsumers returns the connection consumers that dag and its
@@ -71,6 +73,17 @@ func ConnectionConsumers(dag *ir.DAG) []string {
 		if slices.ContainsFunc(dag.Secrets, func(sec secretref.Ref) bool { return sec.Provider == secretref.ProviderConnection }) {
 			add(ConnectionConsumerSecret)
 		}
+		// A run's DAG snapshot has neither mail accounts nor smtp, so the
+		// fields count only when the YAML is loaded; the snapshot keeps
+		// the connections that only they name, marked CheckAtUse.
+		usesMail := slices.ContainsFunc(dag.Connections, func(ref ir.ConnectionRef) bool { return ref.CheckAtUse }) ||
+			(dag.SMTP != nil && dag.SMTP.Connection != "")
+		for _, account := range dag.MailAccounts {
+			usesMail = usesMail || (account != nil && account.Connection != "")
+		}
+		if usesMail {
+			add(ConnectionConsumerMail)
+		}
 		for _, child := range dag.LocalDAGs {
 			if child != nil {
 				visit(child)
@@ -83,13 +96,15 @@ func ConnectionConsumers(dag *ir.DAG) []string {
 }
 
 // collectConnections records the connections that steps name in
-// with.connection, including foreach bodies and handlers, and that secrets
-// of the connection provider name in key. Each connection is listed once,
-// with the servers that steps name beside it and the origins of the
-// literal http.request URLs that receive its token. Names and servers must
-// be literals, so that a run checks them before any value is evaluated
-// and building a DAG reads no connection record. A value that is not a string
-// is left to the executor's config schema, which rejects it.
+// with.connection, including foreach bodies and handlers, that secrets of
+// the connection provider name in key, and that mail accounts and smtp
+// name. Each connection is listed once, with the servers that steps name
+// beside it and the origins of the literal http.request URLs that receive
+// its token.
+// Names and servers must be literals, so that a run checks them before any
+// value is evaluated and building a DAG reads no connection record. A
+// value that is not a string is left to the executor's config schema,
+// which rejects it.
 func (s *dagBuildState) collectConnections() {
 	var refs []ir.ConnectionRef
 	indexOf := func(name string) int {
@@ -142,6 +157,22 @@ func (s *dagBuildState) collectConnections() {
 			continue
 		}
 		indexOf(sec.Key)
+	}
+	// The connection of a mail account or of smtp is checked when mail is
+	// sent through it, so a DAG that never does runs without it. The
+	// account and smtp parsers have checked the name.
+	addAtUse := func(name string) {
+		if name != "" && !slices.ContainsFunc(refs, func(ref ir.ConnectionRef) bool { return ref.Name == name }) {
+			refs = append(refs, ir.ConnectionRef{Name: name, CheckAtUse: true})
+		}
+	}
+	for _, address := range slices.Sorted(maps.Keys(s.result.MailAccounts)) {
+		if account := s.result.MailAccounts[address]; account != nil {
+			addAtUse(account.Connection)
+		}
+	}
+	if s.result.SMTP != nil {
+		addAtUse(s.result.SMTP.Connection)
 	}
 	s.result.Connections = refs
 }

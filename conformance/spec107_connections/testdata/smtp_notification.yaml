@@ -1,0 +1,14 @@
+working_dir: .
+labels: [workspace=ops]
+smtp:
+  host: smtp.example.com
+  username: ops@example.com
+  connection: work-api
+mail_on: {failure: true}
+error_mail: {from: ops@example.com, to: team@example.com}
+steps:
+  - name: other
+    run: echo executed > executed.txt
+  - name: fail
+    depends: [other]
+    run: exit 1

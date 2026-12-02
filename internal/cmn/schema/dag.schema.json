@@ -608,6 +608,11 @@
         },
         "oauth": {
           "$ref": "#/definitions/smtpOAuth"
+        },
+        "connection": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Experimental: needs experimental_connections: true in the Dagu configuration; otherwise sending mail through this smtp fails. Name of the connection whose token signs in with XOAUTH2, in place of password or oauth. Needs host and username; port defaults to 587. The token goes only to a host on the connection's bound hosts, over TLS with a verified certificate: TLS on port 465, STARTTLS on any other. A literal name."
         }
       },
       "dependencies": {
@@ -617,6 +622,10 @@
             "username": { "pattern": "\\S" },
             "password": { "not": { "pattern": "\\S" } }
           }
+        },
+        "connection": {
+          "required": ["host", "username"],
+          "not": { "anyOf": [{ "required": ["password"] }, { "required": ["oauth"] }] }
         }
       },
       "description": "SMTP server configuration for sending email notifications."
@@ -4610,15 +4619,21 @@
         },
         "password": {
           "type": "string",
-          "description": "Password or app password. Set exactly one of password or oauth."
+          "description": "Password or app password. Set exactly one of password, oauth, or connection."
         },
         "oauth": {
           "$ref": "#/definitions/mailAccountOAuth"
+        },
+        "connection": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Experimental: needs experimental_connections: true in the Dagu configuration; otherwise a step that uses the account fails. Name of the connection whose token signs in with XOAUTH2, in place of password or oauth. The token goes only to IMAP and SMTP servers on the connection's bound hosts, over TLS with a verified certificate. A literal name. Cannot be combined with skip_tls_verify or tls_cert_sha256."
         }
       },
       "oneOf": [
         { "required": ["password"] },
-        { "required": ["oauth"] }
+        { "required": ["oauth"] },
+        { "required": ["connection"] }
       ],
       "if": {
         "properties": { "provider": { "const": "google" } },

@@ -59,6 +59,24 @@ Implemented so far:
   local run and on a worker, with its [Run Records](#run-records) and
   [Masking](#masking). A step asks for the connection's only resource, so
   a Microsoft connection sends no token until the Microsoft presets land.
+- `mail_accounts.<address>.connection`
+  ([Declared Connections](#declared-connections),
+  [Checks at Use](#checks-at-use), [Binding](#binding),
+  [Rejected Tokens](#rejected-tokens)), in a local run and on a worker.
+  Until the mail presets land, it takes a connection of any provider but
+  `microsoft`, keeps the account's `imap` and `smtp` blocks, whose hosts
+  must be bound hosts, and checks no address against the account. With the
+  switch off, a step that uses the account fails, not the run. A step
+  whose `with.mailbox` is a reference records no connection in its node
+  status, and its logs mask the token and the Google token patterns only
+  when the run has a secret. No mail step prints the token, and its errors
+  show none.
+- A DAG's or base config's `smtp.connection`, for `mail.send` without
+  `with.mailbox` and for the DAG's `mail_on` notifications, with the same
+  rules. Until the presets land, `smtp` keeps its `host`, which must be a
+  bound host, and needs `username`; `port` defaults to 587, signing in
+  over TLS on 465 and STARTTLS on any other. A notification resolves the
+  connection when it is sent and records nothing in node status.
 - The [Connect Flow](#connect-flow) for `google` inside the server: the
   authorization request, the server callback, confirmation, the
   [checks after consent](#checks-after-consent), and the
@@ -96,7 +114,9 @@ Implemented so far:
   tile registers or picks an app and creates a connection of either
   grant, signing in through server callback or paste mode; loopback needs
   the CLI's listener. The connection page changes its scopes and bound
-  hosts. The device URL is stored but unused until device code lands.
+  hosts. A `device_code` connection on a `public` client with a device
+  URL signs in through [Device Code](#device-code) in the API and the
+  CLI; the UI does not start it yet.
 - [MCP Read Targets](#mcp-read-targets), and `GET /connection-templates`
   with one `mcp.call` starter DAG for any connection, shown in the connect
   dialog's last step and by `dagu example`. The getting started list
@@ -513,7 +533,7 @@ A worker has neither.
 | --- | --- | --- |
 | `google` | `authorization_code`, `service_account` | A service account uses domain-wide delegation and needs no agent flag |
 | `microsoft` | `authorization_code`, `device_code`, `client_credentials` | `tenant` on the app. Refresh tokens rotate. Each access token serves one resource |
-| `oauth2` | `authorization_code`, `client_credentials` | Endpoints, scopes, and `bound_hosts` are required. PKCE is on unless the app's `pkce` turns it off. Each scope is a scope token of RFC 6749, section 3.3. No endpoint URL holds a credential, in its userinfo or its query. A changed scope of a `client_credentials` connection discards its stored access token and granted scopes, increases `generation`, and fetches one for the new scopes, under the connection's lock; every fetch of that grant reads the stored scopes under the lock, so no token of the old scopes stays stored. A refused refresh token sets `needs_reconnect`; a refused `client_credentials` grant is a failure that may pass |
+| `oauth2` | `authorization_code`, `device_code`, `client_credentials` | Endpoints, scopes, and `bound_hosts` are required. `device_code` needs a `public` client and the device URL. PKCE is on unless the app's `pkce` turns it off. Each scope is a scope token of RFC 6749, section 3.3. No endpoint URL holds a credential, in its userinfo or its query. A changed scope of a `client_credentials` connection discards its stored access token and granted scopes, increases `generation`, and fetches one for the new scopes, under the connection's lock; every fetch of that grant reads the stored scopes under the lock, so no token of the old scopes stays stored. A refused refresh token sets `needs_reconnect`; a refused `client_credentials` grant is a failure that may pass |
 | `mcp` | `authorization_code`, `static` | Discovery and client registration as [Any MCP Server](#any-mcp-server) states. A fixed token or headers as [Spec 095](095-mcp-servers.md#static-credentials) states |
 | `model` | `api_key`, `none` | A model API, as [Spec 093](093-model-connections.md) states |
 
@@ -706,7 +726,7 @@ starter (UI or CLI)          Dagu server                       provider
 | Cloud relay | No usable public URL, and an online license whose Dagu Cloud serves the relay | `<cloud_url>/oauth/callback` | `web` |
 | Loopback | The CLI runs where a browser can open | An `http://127.0.0.1` URL on a random port that the CLI listens on | `desktop` |
 | Paste | None of the above | A loopback URL that fails to load. The user pastes it into the UI or CLI | `desktop` |
-| Device code | Microsoft only, when the caller asks for it | None. The CLI shows a code to enter on another device | `public` |
+| Device code | A `device_code` connection, when the caller asks for it. `oauth2` now; Microsoft with its presets | None. The CLI shows a code to enter on another device | `public` |
 
 - The usable public URL is `public_url`, else the tunnel URL, else
   the UI's origin when the browser reaches Dagu at `localhost` or a
@@ -734,6 +754,47 @@ starter (UI or CLI)          Dagu server                       provider
   the user sends the pasted URL. Both go to
   `POST .../authorization/complete`, which follows the
   [Callback](#callback) rules.
+
+#### Device Code
+
+- A `device_code` connection starts only in device code mode, and no
+  other connection starts in it. Its app has a `public` client and names
+  its device URL.
+- A start asks the device URL for a device code (RFC 8628, section 3.1),
+  and returns the user code, the verification URI, and, when the provider
+  gives one, the URI that holds the user code. The device code is never
+  stored, returned, or logged. A verification URI that is not HTTPS, or
+  plain HTTP to a loopback address, is refused, and no session starts.
+  The request to the device URL gives up after 15 seconds, as a token
+  request does.
+- The session expires 10 minutes after it starts, or when the device code
+  expires, whichever comes first.
+- The process that started the session polls the token URL. It waits the
+  provider's interval before each poll, at least 5 seconds, which is also
+  the wait when the provider names none, 5 seconds more after each
+  `slow_down`, and twice as long, up to one minute, after a transport
+  error or a server error without an OAuth error, which do not end the
+  session. A host
+  that does not exist or a certificate that fails verification ends the
+  session at once with that reason. Before
+  each poll it reads the token state, and stops once the session no
+  longer waits, as after a cancel or a new start on any replica.
+- Tokens move the session to `confirm` after the
+  [checks after consent](#checks-after-consent), as a callback does, and
+  an expected account is confirmed without asking as
+  [Confirmation](#confirmation) states. A response without an access
+  token, `access_denied`, `expired_token`, and any other OAuth error fail
+  the session with the provider's error. The session's expiry stops the
+  poll and writes nothing.
+- Only the start, the tokens, and a failure write the token state. A poll
+  answered with `authorization_pending` or `slow_down`, or one that may
+  pass, writes nothing.
+- A `POST .../authorization` for a `device_code` connection that names no
+  device code mode, as the UI's does, is refused with a message that
+  names `dagu connection reconnect`.
+- A process polls at most 16 device code sessions at once. A start beyond
+  them is refused with `rate_limited`, and no session starts.
+- A session whose process stops is no longer polled, and expires.
 
 #### Cloud Relay
 
@@ -1374,7 +1435,9 @@ an event, so a first connect from `pending` sends none.
 - `POST .../authorization` also returns the redirect mode, the exact
   redirect URI to register, and the app's client ID, which the UI and the
   CLI show before consent. `GET /connection-providers` lists each redirect
-  mode the server offers with its client type and redirect URI.
+  mode the server offers with its client type and redirect URI. In device
+  code mode, `POST .../authorization` returns no redirect URI, and returns
+  the user code and the verification URI instead.
 - `GET .../tools` without `server` reads the catalog of every MCP service
   of the connection, and reports a listing that fails per service.
 - `GET .../authorization` with a session handle returns `waiting`, or
@@ -1410,8 +1473,8 @@ dagu connection add google NAME --service-account KEY --subject ADDRESS
 dagu connection add google NAME --app APP --subject ADDRESS
 dagu connection add microsoft NAME --services mail,calendar [--device-code]
 dagu connection add mcp NAME --url URL [--app APP | --client cimd|dcr] [--scopes a,b] [--no-browser]
-dagu connection add oauth2 [NAME] --scopes a,b --bound-host HOST [--grant client_credentials] \
-    [--app APP | --token-url URL [--authorize-url URL] [--revoke-url URL] --client-id ID \
+dagu connection add oauth2 [NAME] --scopes a,b --bound-host HOST [--grant client_credentials | --device-code] \
+    [--app APP | --token-url URL [--authorize-url URL] [--revoke-url URL] [--device-url URL] --client-id ID \
     [--client-secret-stdin] [--client-type web|desktop] [--no-pkce] [--token-auth basic|post]] \
     [--no-browser]
 dagu connection import NAME --provider P --client-file FILE --refresh-token-stdin
@@ -1457,8 +1520,14 @@ dagu connection apps remove APP
   a session of the same account is confirmed without asking, as
   [Confirmation](#confirmation) states.
 - `add` and `reconnect` name the mode only for a desktop client, whose
-  loopback mode needs a browser on the CLI's host. Another client takes
-  the server's choice.
+  loopback mode needs a browser on the CLI's host, and for a `public`
+  client, which signs in in device code mode. Another client takes the
+  server's choice.
+- `add oauth2 --device-code` creates a `device_code` connection, and with
+  the endpoint flags registers a `public` client with `--device-url` and
+  no secret. In device code mode, `add` and `reconnect` print the
+  verification URI and the user code, and the URI that holds the code
+  when it differs, and wait for the session as in other modes.
 - Until the account is confirmed, an interrupt, a declined account, or a
   failure that ends the CLI's wait cancels the session, which discards
   its tokens. A cancel that does not arrive leaves them until a request
@@ -1619,6 +1688,8 @@ Token issuance is not audited. No audit entry holds a secret.
   refused, and the connect fails.
 - A redirect mode that does not work for the server or the app's client
   type is refused, and no session starts.
+- A device code start beyond the 16 sessions a process polls is refused
+  with `rate_limited`, and no session starts.
 - A service account or client credentials connection whose first token
   fetch fails stays `pending`, with the provider's error.
 

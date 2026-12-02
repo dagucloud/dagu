@@ -5722,7 +5722,7 @@ export interface paths {
         put?: never;
         /**
          * Start a connect or reconnect
-         * @description Starts a connect session, which replaces an earlier one. The live tokens stay until the starter confirms. A redirect mode that does not work for the server or the app's client type is refused with 400. Needs manager or above in the workspace.
+         * @description Starts a connect session, which replaces an earlier one. The live tokens stay until the starter confirms. A redirect mode that does not work for the server or the app's client type is refused with 400. A device_code connection starts only with mode device_code: the server asks for a device code, returns the user code, and polls the token endpoint until the session ends. At most 16 device code sessions wait at once on a server; another is refused with 429. Needs manager or above in the workspace.
          */
         post: operations["startConnectionAuthorization"];
         /**
@@ -11107,6 +11107,7 @@ export interface components {
             tokenUrl?: string;
             /** @description Where a removed connection's refresh token is revoked (RFC 7009). Without it, no token is revoked. */
             revokeUrl?: string;
+            /** @description The device authorization endpoint (RFC 8628), which the device code grant needs. */
             deviceUrl?: string;
         };
         OAuthAppListResponse: {
@@ -11222,7 +11223,7 @@ export interface components {
              */
             client?: CreateConnectionRequestClient;
             /**
-             * @description Defaults to authorization_code. client_credentials, for an oauth2 app with a client secret, fetches the client's own token at once and needs admin.
+             * @description Defaults to authorization_code. device_code, for an oauth2 app with a public client and a device authorization URL, signs in with a code entered on another device. client_credentials, for an oauth2 app with a client secret, fetches the client's own token at once and needs admin.
              * @enum {string}
              */
             grant?: CreateConnectionRequestGrant;
@@ -11240,7 +11241,7 @@ export interface components {
             allowTokenExport?: boolean;
         };
         /**
-         * @description server_callback redirects to this server's public callback, loopback to the CLI's listener on 127.0.0.1, and paste to a loopback URL that fails to load, which the user pastes. loopback needs loopbackRedirectUri, so a client without a listener, such as a browser, omits mode or skips loopback.
+         * @description server_callback redirects to this server's public callback, loopback to the CLI's listener on 127.0.0.1, and paste to a loopback URL that fails to load, which the user pastes. loopback needs loopbackRedirectUri, so a client without a listener, such as a browser, omits mode or skips loopback. device_code redirects nowhere: the user enters a code on another device (RFC 8628). It works only for a device_code connection, which takes no other mode, and is never chosen when mode is omitted.
          * @enum {string}
          */
         ConnectionRedirectMode: ConnectionRedirectMode;
@@ -11307,15 +11308,22 @@ export interface components {
         ConnectionAuthorizationStart: {
             /** @description The session handle, which reads, confirms, and cancels the session. It is not the OAuth state: complete takes the provider's redirect. */
             session: string;
-            /** @description Opens the provider's consent page. In server_callback mode it may be given to the account's owner, whose browser then reaches this server's callback. In loopback and paste modes the redirect lands on the browser's own machine, so the starter consents there. */
+            /** @description Opens the provider's consent page. In server_callback mode it may be given to the account's owner, whose browser then reaches this server's callback. In loopback and paste modes the redirect lands on the browser's own machine, so the starter consents there. In device_code mode it is the verification URI, with the user code when the provider gives such a URI. */
             authorizationUrl: string;
             mode: components["schemas"]["ConnectionRedirectMode"];
-            /** @description The exact redirect URI the client must list. */
+            /** @description The exact redirect URI the client must list. Empty in device_code mode. */
             redirectUri: string;
             /** @description The app's client ID, which an organization admin may have to trust before consent. */
             clientId: string;
-            /** Format: date-time */
+            /**
+             * Format: date-time
+             * @description When the session ends unconfirmed. In device_code mode, also no later than the device code's expiry.
+             */
             expiresAt: string;
+            /** @description device_code mode only: the code the user enters at verificationUri, on any device. */
+            userCode?: string;
+            /** @description device_code mode only: where the user enters userCode. */
+            verificationUri?: string;
         };
         ConnectionProbe: {
             service: string;
@@ -33295,12 +33303,14 @@ export enum CreateConnectionRequestClient {
 }
 export enum CreateConnectionRequestGrant {
     authorization_code = "authorization_code",
+    device_code = "device_code",
     client_credentials = "client_credentials"
 }
 export enum ConnectionRedirectMode {
     server_callback = "server_callback",
     loopback = "loopback",
-    paste = "paste"
+    paste = "paste",
+    device_code = "device_code"
 }
 export enum ConnectionAuthorizationPhase {
     waiting = "waiting",

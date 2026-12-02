@@ -1718,8 +1718,10 @@ type startDAGRunOptions struct {
 	scheduleWindow ir.ScheduleWindow
 }
 
-// waitForDAGStatusChange waits until the DAG status transitions from NotStarted.
-// It returns false with nil error when the wait times out normally.
+// waitForDAGStatusChange waits until the run's saved status moves past
+// NotStarted, so a read of the run right after the start finds it; a run
+// can answer on its control socket before it saves a status. It returns
+// false with nil error when the wait times out normally.
 func (a *API) waitForDAGStatusChange(ctx context.Context, dag *ir.DAG, dagRunID string, timeout time.Duration) (bool, error) {
 	timer := time.NewTimer(timeout)
 	defer timer.Stop()
@@ -1734,7 +1736,7 @@ func (a *API) waitForDAGStatusChange(ctx context.Context, dag *ir.DAG, dagRunID 
 		default:
 		}
 
-		status, _ := a.dagRunMgr.GetCurrentStatus(ctx, dag, dagRunID)
+		status, _ := a.dagRunMgr.GetSavedStatus(ctx, ir.NewDAGRunRef(dag.Name, dagRunID))
 		if status != nil && status.Status != ir.NotStarted {
 			return true, nil
 		}

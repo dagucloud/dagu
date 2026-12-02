@@ -26,6 +26,10 @@ const (
 	// RedirectPaste redirects to a loopback URL that fails to load. The
 	// user pastes that URL into the UI or the CLI.
 	RedirectPaste RedirectMode = "paste"
+	// RedirectDeviceCode redirects nowhere: the user enters a code on
+	// another device (RFC 8628), and the server polls for the tokens. It
+	// is used only when named.
+	RedirectDeviceCode RedirectMode = "device_code"
 )
 
 const (
@@ -125,6 +129,11 @@ func redirectFor(app *connection.App, mode RedirectMode, opts RedirectOptions) (
 			return unavailable("it needs a desktop client")
 		}
 		return Redirect{Mode: mode, URI: pasteRedirectURI}, nil
+	case RedirectDeviceCode:
+		if app.ClientType != connection.ClientTypePublic {
+			return unavailable("it needs a public client")
+		}
+		return Redirect{Mode: mode}, nil
 	default:
 		return unavailable("unknown mode")
 	}

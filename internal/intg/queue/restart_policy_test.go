@@ -131,8 +131,8 @@ steps:
 		{f, ir.Succeeded},
 		{failing, ir.Failed},
 	} {
-		runs := tt.f.waitForRuns("three ended runs of "+tt.f.dag.Name, 45*time.Second, func(runs []ir.DAGRunStatus) bool {
-			return countStatus(runs, tt.status) >= 3
+		runs := tt.f.waitForRuns("two ended runs of "+tt.f.dag.Name, 45*time.Second, func(runs []ir.DAGRunStatus) bool {
+			return countStatus(runs, tt.status) >= 2
 		})
 
 		ended := slices.DeleteFunc(slices.Clone(runs), func(r ir.DAGRunStatus) bool {

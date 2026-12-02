@@ -88,19 +88,8 @@ steps:
 	}
 }
 
-// TestServer_BasePath verifies that when BasePath is set in the configuration,
-// the API endpoints are served under that base path and not on the root.
-func TestServer_BasePath(t *testing.T) {
-	parallelUnlessWindows(t)
-
-	listener, port := test.ReserveServerListener(t)
-	configFile := writeServerConfig(t, port, "/dagu", false)
-	startServer(t, configFile, port, "/dagu", listener)
-
-	requireHealthy(t, fmt.Sprintf("http://127.0.0.1:%s/dagu/api/v1/health", port))
-}
-
-// TestServer_RemoteNode verifies that remote node health checks work with and without a base path.
+// TestServer_RemoteNode verifies that the API, and remote node health checks
+// through it, are served with and without a base path.
 func TestServer_RemoteNode(t *testing.T) {
 	parallelUnlessWindows(t)
 

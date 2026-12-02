@@ -1301,11 +1301,9 @@ steps:
 	})
 }
 
-// Not parallel: the DAG runs read host environment variables that the test
-// sets. The subtests run in parallel with one another under them.
+// The DAG runs read host environment variables that TestMain sets.
 func TestDAGExplicitHostEnv(t *testing.T) {
-	t.Setenv("API_START_EXPLICIT_ENV", "from-host")
-	t.Setenv("API_ENQUEUE_EXPLICIT_ENV", "from-host")
+	t.Parallel()
 	server := test.SetupServer(t)
 
 	t.Run("StartPreservesExplicitEnvFromFilteredChild", func(t *testing.T) {

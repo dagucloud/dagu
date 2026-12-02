@@ -7,6 +7,8 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -17,6 +19,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"golang.org/x/oauth2"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/connection"
@@ -100,6 +103,184 @@ func TestConnect(t *testing.T) {
 			exchange := f.server.Requests()[0]
 			assert.Equal(t, "authorization_code", exchange.GrantType)
 			assert.Equal(t, !tt.disablePKCE, exchange.Verifier != "")
+		})
+	}
+}
+
+// A device code connection of a public client gets its user code at the
+// start, and the server's poll receives the tokens once the user approves
+// on another device. The account comes from the ID token, and the tokens
+// go live on the starter's confirm. A user who denies fails the session
+// with access_denied. Neither the start nor the session shows the device
+// code.
+func TestDeviceCode(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name    string
+		approve bool
+	}{
+		{name: "Approved", approve: true},
+		{name: "Denied"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			f := newFixture(t, oauth2test.Options{})
+			server := oauth2test.New(t, oauth2test.Options{
+				ClientID: clientID, ExpiresIn: 3600,
+				IDClaims: map[string]any{"sub": "sub-1", "email": "user@example.com", "email_verified": true},
+			})
+			conn := f.connection(t, connection.GrantDeviceCode, func(app *connection.App) {
+				app.ClientSecret, app.ClientType = "", connection.ClientTypePublic
+				app.Endpoints = &connection.Endpoints{Token: server.TokenURL(), Device: server.DeviceURL()}
+			})
+
+			auth, err := f.engine.Start(t.Context(), conn, connect.StartOptions{
+				User: starter, Redirect: connect.RedirectOptions{Mode: connect.RedirectDeviceCode},
+			})
+			require.NoError(t, err)
+			assert.Equal(t, server.URL+"/activate", auth.VerificationURI)
+			assert.Equal(t, server.URL+"/activate?user_code="+auth.UserCode, auth.URL)
+			assert.NotContains(t, fmt.Sprintf("%+v", *auth), "dc-")
+			server.AnswerDevice(t, auth.UserCode, tt.approve)
+
+			var status connect.SessionStatus
+			require.Eventually(t, func() bool {
+				status, err = f.engine.Session(t.Context(), conn, auth.SessionID)
+				return err == nil && status.Phase != connect.PhaseWaiting
+			}, 20*time.Second, 20*time.Millisecond)
+			if !tt.approve {
+				assert.Equal(t, connect.PhaseFailed, status.Phase)
+				assert.Contains(t, status.Reason, "access_denied")
+				return
+			}
+			require.Equal(t, connect.PhaseConfirm, status.Phase, status.Reason)
+			assert.Equal(t, "user@example.com", status.Account)
+			require.NoError(t, f.engine.Confirm(t.Context(), conn, auth.SessionID, starter))
+			st := f.state(t, conn)
+			assert.Equal(t, connection.TokenStatusConnected, st.Status)
+			assert.Equal(t, "sub-1", st.AccountID)
+			assert.NotEmpty(t, st.RefreshToken)
+			requests := server.Requests()
+			assert.Equal(t, "urn:ietf:params:oauth:grant-type:device_code", requests[len(requests)-1].GrantType)
+		})
+	}
+}
+
+// A device authorization URL that never answers fails at the context's
+// deadline, so a start that waits on it ends.
+func TestDeviceAuthDeadline(t *testing.T) {
+	t.Parallel()
+	release := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+		<-release
+	}))
+	// Cleanups run last first, so the handler returns before Close waits
+	// for it.
+	t.Cleanup(srv.Close)
+	t.Cleanup(func() { close(release) })
+	cfg := &oauth2.Config{ClientID: clientID, Endpoint: oauth2.Endpoint{DeviceAuthURL: srv.URL, TokenURL: srv.URL}}
+	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
+	defer cancel()
+
+	done := make(chan error, 1)
+	go func() {
+		_, err := generic.New().DeviceAuth(ctx, cfg)
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		assert.Error(t, err)
+	case <-time.After(10 * time.Second):
+		require.FailNow(t, "the device authorization request outlived its deadline")
+	}
+}
+
+// A device authorization response of JSON null holds no device code, and
+// fails without a panic.
+func TestDeviceAuthNull(t *testing.T) {
+	t.Parallel()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte("null"))
+	}))
+	t.Cleanup(srv.Close)
+	cfg := &oauth2.Config{ClientID: clientID, Endpoint: oauth2.Endpoint{DeviceAuthURL: srv.URL, TokenURL: srv.URL}}
+
+	auth, err := generic.New().DeviceAuth(t.Context(), cfg)
+	require.NoError(t, err)
+	assert.Empty(t, auth.DeviceCode)
+}
+
+// A poll that fails on a server error, a refused connection, or a body
+// that stops arriving may pass. One answered without an access token, or
+// whose server's certificate fails verification, cannot, and its error
+// says why.
+func TestDeviceTokenTransient(t *testing.T) {
+	t.Parallel()
+	answer := func(status int) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(status)
+			_, _ = w.Write([]byte("{}"))
+		})
+	}
+	tests := []struct {
+		name string
+		// server returns the token URL to poll.
+		server        func(t *testing.T) string
+		wantTransient bool
+		wantErr       string
+	}{
+		{name: "ServerError", wantTransient: true, server: func(t *testing.T) string {
+			srv := httptest.NewServer(answer(http.StatusServiceUnavailable))
+			t.Cleanup(srv.Close)
+			return srv.URL
+		}},
+		{name: "Refused", wantTransient: true, server: func(*testing.T) string {
+			srv := httptest.NewServer(answer(http.StatusOK))
+			srv.Close()
+			return srv.URL
+		}},
+		{name: "NoAccessToken", wantErr: "no access token", server: func(t *testing.T) string {
+			srv := httptest.NewServer(answer(http.StatusOK))
+			t.Cleanup(srv.Close)
+			return srv.URL
+		}},
+		{name: "UntrustedCertificate", wantErr: "certificate", server: func(t *testing.T) string {
+			srv := httptest.NewTLSServer(answer(http.StatusOK))
+			t.Cleanup(srv.Close)
+			return srv.URL
+		}},
+		// The body stops after the headers, so the read of it times out.
+		{name: "StalledBody", wantTransient: true, server: func(t *testing.T) string {
+			release := make(chan struct{})
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(http.StatusOK)
+				w.(http.Flusher).Flush()
+				<-release
+			}))
+			// Cleanups run last first, so the handler returns before Close
+			// waits for it.
+			t.Cleanup(srv.Close)
+			t.Cleanup(func() { close(release) })
+			return srv.URL
+		}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			cfg := &oauth2.Config{ClientID: clientID, Endpoint: oauth2.Endpoint{TokenURL: tt.server(t)}}
+			ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+			defer cancel()
+
+			_, err := generic.New().DeviceToken(ctx, cfg, "dc")
+			require.Error(t, err)
+			assert.Equal(t, tt.wantTransient, errors.Is(err, connect.ErrTransient))
+			if tt.wantErr != "" {
+				assert.ErrorContains(t, err, tt.wantErr)
+			}
 		})
 	}
 }

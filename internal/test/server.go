@@ -97,6 +97,9 @@ func SetupServer(t *testing.T, opts ...HelperOption) Server {
 	))
 
 	helper := Setup(t, opts...)
+	for _, setup := range helper.beforeServe {
+		setup(helper)
+	}
 
 	// Run processes outlive the server that starts them. A test's runs end
 	// before its home is removed, so none of them runs on into a later test.

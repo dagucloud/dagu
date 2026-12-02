@@ -228,6 +228,51 @@ func TestGrantClientCredentialsDropsRefreshToken(t *testing.T) {
 	assert.Equal(t, "client_credentials", endpoint.requests[0].Get("grant_type"))
 }
 
+// The device code grant sends the device code, and returns the ID token
+// and the refresh token's lifetime with the tokens. An HTTP 200 without
+// an access token is refused, and a server error without an OAuth error
+// is a *StatusError.
+func TestGrantDeviceCode(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name       string
+		status     int
+		body       map[string]any
+		wantErr    string
+		wantStatus int
+	}{
+		{name: "Tokens", status: http.StatusOK, body: map[string]any{
+			"access_token": "at", "refresh_token": "rt", "id_token": "jwt", "refresh_token_expires_in": 604800,
+		}},
+		{name: "NoAccessToken", status: http.StatusOK, body: map[string]any{}, wantErr: "no access token"},
+		{name: "ServerError", status: http.StatusBadGateway, body: map[string]any{}, wantStatus: http.StatusBadGateway},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			endpoint := &tokenEndpoint{respond: func(url.Values) (int, map[string]any) { return tt.status, tt.body }}
+			grant := Grant{TokenURL: endpoint.start(t), ClientID: "client"}
+
+			token, err := grant.DeviceCode(context.Background(), "dc")
+			assert.Equal(t, deviceCodeGrantType, endpoint.requests[0].Get("grant_type"))
+			assert.Equal(t, "dc", endpoint.requests[0].Get("device_code"))
+			switch {
+			case tt.wantErr != "":
+				assert.ErrorContains(t, err, tt.wantErr)
+			case tt.wantStatus != 0:
+				se, ok := errors.AsType[*StatusError](err)
+				require.True(t, ok, err)
+				assert.Equal(t, tt.wantStatus, se.StatusCode)
+			default:
+				require.NoError(t, err)
+				assert.Equal(t, "rt", token.RefreshToken)
+				assert.Equal(t, "jwt", token.Extra("id_token"))
+				assert.InDelta(t, 604800, token.Extra("refresh_token_expires_in"), 0)
+			}
+		})
+	}
+}
+
 // A revocation succeeds only with HTTP 200. An OAuth error is a
 // *TokenError, and any other answer a plain error.
 func TestGrantRevoke(t *testing.T) {

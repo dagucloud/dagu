@@ -17,7 +17,9 @@
 //	                failed: consent error, cancel; expired after 10 minutes
 //
 // A callback first claims the waiting session in its own write, so that
-// a second callback is refused before it exchanges a code.
+// a second callback is refused before it exchanges a code. A device code
+// session has no callback: the process that started it polls the token
+// endpoint, and the poll's tokens take the callback's path.
 package connect
 
 import (
@@ -97,6 +99,9 @@ var (
 	ErrAwaitingConsent = errors.New("connect session is waiting for consent")
 	// ErrNotStarter reports a confirm by a user other than the starter.
 	ErrNotStarter = errors.New("only the user who started the session may confirm it")
+	// ErrTooManySessions reports a device code session refused because the
+	// most that may wait at once already do.
+	ErrTooManySessions = errors.New("too many device code sessions are waiting")
 )
 
 // Config is what an Engine needs.
@@ -125,9 +130,10 @@ type Config struct {
 	// never under a connection's lock, so it must return promptly.
 	OnRevoke func(context.Context, Revocation)
 
-	// now and callContext replace the defaults in tests.
+	// now, callContext, and after replace the defaults in tests.
 	now         func() time.Time
 	callContext func(context.Context) (context.Context, context.CancelFunc)
+	after       func(time.Duration) <-chan time.Time
 }
 
 // Engine runs connect sessions and removes connections. A refresh token
@@ -149,6 +155,14 @@ type Engine struct {
 	now             func() time.Time
 	// callContext bounds the provider calls of one callback.
 	callContext func(context.Context) (context.Context, context.CancelFunc)
+	// after waits between the polls of a device code session.
+	after func(time.Duration) <-chan time.Time
+	// devicePolls holds one slot for each device code session whose poll
+	// runs in this process.
+	devicePolls chan struct{}
+	// pollStops end the device code polls of this process, keyed by
+	// session ID.
+	pollStops sync.Map
 	// mcpApps serializes the creation of cimd apps.
 	mcpApps sync.Mutex
 }
@@ -167,13 +181,18 @@ type StartOptions struct {
 type Authorization struct {
 	// SessionID is the session handle.
 	SessionID string
-	// URL opens the provider's consent page.
+	// URL opens the provider's consent page. In device code mode it is the
+	// verification URI, with the user code when the provider gives one.
 	URL      string
 	Redirect Redirect
 	// ClientID is the app's client ID, which an organization admin may
 	// have to trust before consent.
 	ClientID  string
 	ExpiresAt time.Time
+	// UserCode and VerificationURI are set in device code mode: the code
+	// that the user enters at the URI on another device.
+	UserCode        string
+	VerificationURI string
 }
 
 // CallbackParams are the query parameters of a provider's redirect after
@@ -235,6 +254,10 @@ func New(cfg Config) (*Engine, error) {
 			return context.WithTimeout(ctx, consentTimeout)
 		}
 	}
+	after := cfg.after
+	if after == nil {
+		after = time.After
+	}
 	return &Engine{
 		store:           cfg.Store,
 		locks:           cfg.Locks,
@@ -246,6 +269,8 @@ func New(cfg Config) (*Engine, error) {
 		onRevoke:        cfg.OnRevoke,
 		now:             now,
 		callContext:     callContext,
+		after:           after,
+		devicePolls:     make(chan struct{}, maxDeviceSessions),
 	}, nil
 }
 
@@ -262,10 +287,18 @@ func (e *Engine) ParseClientFile(provider connection.Provider, data []byte, opts
 
 // Start starts a session of conn, which replaces and fails an earlier one.
 // The live tokens stay as they are until the session is confirmed. The
-// earlier session's tokens are dropped, and revoked as Engine states.
+// earlier session's tokens are dropped, and revoked as Engine states. A
+// device_code connection starts only in device code mode, and the server
+// then polls for the tokens until the session ends.
 func (e *Engine) Start(ctx context.Context, conn *connection.Connection, opts StartOptions) (*Authorization, error) {
+	if conn.Grant == connection.GrantDeviceCode {
+		return e.startDevice(ctx, conn, opts)
+	}
 	if conn.Grant != connection.GrantAuthorizationCode {
 		return nil, fmt.Errorf("%w: the %s grant", ErrUnsupported, conn.Grant)
+	}
+	if opts.Redirect.Mode == RedirectDeviceCode {
+		return nil, fmt.Errorf("%w: %s: it needs a %s connection", ErrRedirectUnavailable, RedirectDeviceCode, connection.GrantDeviceCode)
 	}
 	provider, app, err := e.client(ctx, conn)
 	if err != nil {
@@ -278,6 +311,9 @@ func (e *Engine) Start(ctx context.Context, conn *connection.Connection, opts St
 	cfg, err := oauthConfig(provider, app, conn, redirect.URI)
 	if err != nil {
 		return nil, err
+	}
+	if cfg.Endpoint.AuthURL == "" {
+		return nil, fmt.Errorf("OAuth app %q names no authorize URL", app.Name)
 	}
 	sessionID, err := newSessionID()
 	if err != nil {
@@ -306,21 +342,9 @@ func (e *Engine) Start(ctx context.Context, conn *connection.Connection, opts St
 	if err != nil {
 		return nil, fmt.Errorf("connection %q: seal the state parameter: %w", conn.Name, err)
 	}
-	var dropped string
-	_, err = e.store.UpdateTokenState(ctx, conn, func(st *connection.TokenState) error {
-		dropped = stagedToken(st)
-		st.Session = &connection.Session{
-			ID:        sessionID,
-			User:      opts.User,
-			Phase:     connection.SessionPhaseWaiting,
-			ExpiresAt: expiresAt,
-		}
-		return nil
-	})
-	if err != nil {
-		return nil, fmt.Errorf("connection %q: start the session: %w", conn.Name, err)
+	if err := e.replaceSession(ctx, conn, sessionID, opts.User, expiresAt); err != nil {
+		return nil, err
 	}
-	e.revoke(ctx, conn, dropped, RevokedUnconfirmed)
 	authOpts = append(authOpts, provider.AuthorizationParams(conn)...)
 	return &Authorization{
 		SessionID: sessionID,
@@ -329,6 +353,32 @@ func (e *Engine) Start(ctx context.Context, conn *connection.Connection, opts St
 		ClientID:  app.ClientID,
 		ExpiresAt: expiresAt,
 	}, nil
+}
+
+// replaceSession stores a waiting session of conn, which replaces and fails
+// an earlier one. The earlier session's tokens are dropped, and revoked as
+// Engine states, and its device code poll in this process ends.
+func (e *Engine) replaceSession(ctx context.Context, conn *connection.Connection, sessionID, user string, expiresAt time.Time) error {
+	var dropped, replaced string
+	_, err := e.store.UpdateTokenState(ctx, conn, func(st *connection.TokenState) error {
+		dropped, replaced = stagedToken(st), ""
+		if st.Session != nil {
+			replaced = st.Session.ID
+		}
+		st.Session = &connection.Session{
+			ID:        sessionID,
+			User:      user,
+			Phase:     connection.SessionPhaseWaiting,
+			ExpiresAt: expiresAt,
+		}
+		return nil
+	})
+	if err != nil {
+		return fmt.Errorf("connection %q: start the session: %w", conn.Name, err)
+	}
+	e.stopPoll(replaced)
+	e.revoke(ctx, conn, dropped, RevokedUnconfirmed)
+	return nil
 }
 
 // Callback completes a server callback session from the provider's
@@ -389,7 +439,18 @@ func (e *Engine) complete(ctx context.Context, p CallbackParams, want *connectio
 	if err != nil {
 		return false, e.fail(ctx, conn, st.SessionID, claim, err.Error())
 	}
+	return e.stage(ctx, conn, st.ExpectedAccount, tokens, checks, func(s *connection.Session) error {
+		return e.claimed(s, st.SessionID, claim)
+	})
+}
 
+// stage moves conn's session to confirm with the tokens and checks of its
+// consent, or makes the tokens live at once when they are of the expected
+// account, and reports whether it did. valid refuses the write unless the
+// stored session is still the one whose consent completed. A session that
+// ended, or a connection removed, meanwhile leaves the consent's tokens
+// unused, and they are revoked as Engine states.
+func (e *Engine) stage(ctx context.Context, conn *connection.Connection, expected string, tokens consentTokens, checks consentChecks, valid func(*connection.Session) error) (bool, error) {
 	writeCtx, cancelWrite := writeContext(ctx)
 	defer cancelWrite()
 	var from connection.TokenStatus
@@ -397,13 +458,13 @@ func (e *Engine) complete(ctx context.Context, p CallbackParams, want *connectio
 	// live is the refresh token as this write reads it: the one that a
 	// confirm at once replaces.
 	live := ""
-	_, err = e.store.UpdateTokenState(writeCtx, conn, func(s *connection.TokenState) error {
+	_, err := e.store.UpdateTokenState(writeCtx, conn, func(s *connection.TokenState) error {
 		live = s.RefreshToken
-		if err := e.claimed(s.Session, st.SessionID, claim); err != nil {
+		if err := valid(s.Session); err != nil {
 			return err
 		}
 		from = s.Status
-		confirmed = confirmsAtOnce(st.ExpectedAccount, tokens, s.AccountID)
+		confirmed = confirmsAtOnce(expected, tokens, s.AccountID)
 		if confirmed {
 			goLive(s, tokens.Tokens)
 			return nil
@@ -414,8 +475,6 @@ func (e *Engine) complete(ctx context.Context, p CallbackParams, want *connectio
 		s.Session.Duplicates = checks.duplicates
 		return nil
 	})
-	// A session that ended, or a connection removed, during the provider
-	// calls leaves the consent's tokens unused.
 	if errors.Is(err, ErrCallbackRefused) || errors.Is(err, connection.ErrNotFound) {
 		if tokens.RefreshToken != live {
 			e.revoke(ctx, conn, tokens.RefreshToken, RevokedUnconfirmed)
@@ -468,7 +527,8 @@ func (e *Engine) Confirm(ctx context.Context, conn *connection.Connection, sessi
 }
 
 // Cancel fails a session that has not ended. The live tokens stay. The
-// session's tokens are dropped, and revoked as Engine states.
+// session's tokens are dropped, and revoked as Engine states, and its
+// device code poll in this process ends.
 func (e *Engine) Cancel(ctx context.Context, conn *connection.Connection, sessionID string) error {
 	var dropped string
 	err := e.updateSession(ctx, conn, sessionID, func(st *connection.TokenState) error {
@@ -479,6 +539,7 @@ func (e *Engine) Cancel(ctx context.Context, conn *connection.Connection, sessio
 	if err != nil {
 		return fmt.Errorf("connection %q: cancel: %w", conn.Name, err)
 	}
+	e.stopPoll(sessionID)
 	e.revoke(ctx, conn, dropped, RevokedUnconfirmed)
 	return nil
 }
@@ -622,7 +683,14 @@ func (e *Engine) consent(ctx context.Context, conn *connection.Connection, st au
 		}
 		return consentTokens{}, consentChecks{}, fmt.Errorf("exchange the code: %s", redact(err.Error(), secrets...))
 	}
-	exchangedAt := e.now()
+	return e.check(ctx, provider, app, conn, token, cfg.Scopes, e.now(), secrets)
+}
+
+// check reads the account of token, which a consent of conn through app
+// returned at exchangedAt for the requested scopes, and runs the checks
+// after consent. Its error is shown to people, so secrets, with the
+// token's own, are redacted from it.
+func (e *Engine) check(ctx context.Context, provider Provider, app *connection.App, conn *connection.Connection, token *oauth2.Token, requested []string, exchangedAt time.Time, secrets []string) (consentTokens, consentChecks, error) {
 	// An access token that expires needs a refresh token to outlive its
 	// first hour; one that never expires serves on its own.
 	if token.RefreshToken == "" && !token.Expiry.IsZero() {
@@ -641,7 +709,7 @@ func (e *Engine) consent(ctx context.Context, conn *connection.Connection, st au
 		probes[i].Error = redact(probes[i].Error, secrets...)
 	}
 	return consentTokens{
-		Tokens:       tokensOf(token, id, cfg.Scopes, exchangedAt),
+		Tokens:       tokensOf(token, id, requested, exchangedAt),
 		vouchedEmail: id.VouchedEmail,
 	}, consentChecks{probes: probes, duplicates: duplicates}, nil
 }

@@ -19,6 +19,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/connection"
 	"github.com/dagucloud/dagu/v2/internal/connection/broker"
 	"github.com/dagucloud/dagu/v2/internal/connection/connect"
+	secretpkg "github.com/dagucloud/dagu/v2/internal/secret"
 )
 
 const localhostHost = "localhost"
@@ -54,6 +55,12 @@ func (a *API) StartConnectionAuthorization(ctx context.Context, request api.Star
 	if body.Mode != nil && *body.Mode == "" {
 		return nil, badConnectionRequest("mode must be omitted or name a redirect mode")
 	}
+	// A client that cannot show a user code, such as the UI, learns where
+	// to sign in instead.
+	if conn.Grant == connection.GrantDeviceCode && valueOf(body.Mode) != api.ConnectionRedirectModeDeviceCode {
+		return nil, badConnectionRequest(fmt.Sprintf("Connection %q signs in with a code entered on another device, which needs mode device_code. Sign in from the CLI with 'dagu connection reconnect %s%s'",
+			conn.Name, conn.Name, workspaceFlag(conn.Workspace)))
+	}
 	state, err := storedTokenState(ctx, a.connectionStore, conn)
 	if err != nil {
 		return nil, fmt.Errorf("connection %q: failed to read token state: %w", conn.Name, err)
@@ -88,6 +95,8 @@ func (a *API) StartConnectionAuthorization(ctx context.Context, request api.Star
 		RedirectUri:      authz.Redirect.URI,
 		ClientId:         authz.ClientID,
 		ExpiresAt:        authz.ExpiresAt,
+		UserCode:         ptrOf(authz.UserCode),
+		VerificationUri:  ptrOf(authz.VerificationURI),
 	}, nil
 }
 
@@ -321,6 +330,8 @@ func connectError(err error) error {
 		status, code = http.StatusNotFound, api.ErrorCodeNotFound
 	case errors.Is(err, connect.ErrNotStarter):
 		status, code = http.StatusForbidden, api.ErrorCodeForbidden
+	case errors.Is(err, connect.ErrTooManySessions):
+		status, code = http.StatusTooManyRequests, api.ErrorCodeRateLimited
 	case errors.Is(err, connect.ErrRedirectUnavailable), errors.Is(err, connect.ErrUnsupported),
 		errors.Is(err, connect.ErrConsentFailed):
 		status, code = http.StatusBadRequest, api.ErrorCodeBadRequest
@@ -333,6 +344,15 @@ func connectError(err error) error {
 		return err
 	}
 	return &Error{HTTPStatus: status, Code: code, Message: err.Error()}
+}
+
+// workspaceFlag returns the CLI's --workspace flag for ws, or "" for the
+// connections of DAGs without a workspace label, the CLI's default.
+func workspaceFlag(ws string) string {
+	if ws == secretpkg.GlobalWorkspace {
+		return ""
+	}
+	return " --workspace " + ws
 }
 
 // connectUser names the caller as the starter of a session.

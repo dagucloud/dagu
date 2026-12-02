@@ -20,7 +20,7 @@ Dagu runs workflows that are YAML DAGs. This skill gives short defaults and rout
 - Use `type: graph` for a new DAG. It supports sequential flow with `depends:` and parallel flow.
 - Use `type: agent` only when an LLM must choose the step order at run time. Use `type: build` only for local file pipelines with reuse.
 - Give every step an `id`. Add `name` only when the display label must differ from the `id`.
-- Prefer an action to a shell command. Examples: `file.*`, `js.run`, `template.render`, `state.*`, `artifact.*`, `xlsx.*`.
+- Prefer an action to a shell command. Examples: `file.*`, `js.run`, `router.route`, `template.render`, `state.*`, `artifact.*`, `xlsx.*`.
 - Use scoped references for named values: `${params.NAME}`, `${env.NAME}`, `${consts.NAME}` and `${context.*}`.
 - Treat `${step_id.stdout}` as a log file path, not as the content of stdout.
 - Do not assume that `bash` exists. Set `with.shell` or a shebang only after you check the target host.
@@ -175,7 +175,7 @@ Complete the task from a local CLI context with `dagu human-task complete --run-
 
 Load only the file you need:
 
-- `references/steptypes.md` when choosing an action or checking action-specific behavior such as `human.task`, `dag.run`, `parallel`, `git.worktree.*`, `jq.filter`, `js.run`, `file.*`, `xlsx.*`, `state.*`, `template.render`, `chat.completion`, `browser.*`, or `computer.*`
+- `references/steptypes.md` when choosing an action or checking action-specific behavior such as `human.task`, `dag.run`, `parallel`, `git.worktree.*`, `jq.filter`, `js.run`, `router.route`, `file.*`, `xlsx.*`, `state.*`, `template.render`, `chat.completion`, `browser.*`, or `computer.*`
 - `references/dagu-action.md` when creating a reusable `dagu-action.yaml` package or checking action input/output schema behavior
 - `references/cli.md` when choosing or using Dagu CLI commands, including workflow inspection, execution, and cleanup operations, writing or running workflow tests (`*.test.yaml` files and `dagu test`), and browser sessions for building a browser step on a site you have not seen
 - `references/server-operations.md` when the task targets a running Dagu server: reading or changing DAGs, starting, stopping or retrying runs, or checking run status and logs through MCP, REST, or a remote context
