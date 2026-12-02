@@ -89,7 +89,8 @@ func liveRunningChecker(procRepository processRepository, live func(context.Cont
 }
 
 // backfillDispatchInterval is how often the active scheduler advances open
-// backfills, so the next slot starts soon after the one before it ends.
+// backfills. The end of a backfill's run advances them sooner, when the event
+// store reports it; the interval covers a missed or unreported end.
 const backfillDispatchInterval = 10 * time.Second
 
 // newBackfillDispatcher returns the dispatcher of the scheduler's backfills,
@@ -261,7 +262,21 @@ func (s *Scheduler) startBackfillDispatcher(ctx context.Context) {
 		case <-s.quit:
 			return
 		case <-ticker.C:
+		case <-s.backfillWake:
 		}
+	}
+}
+
+// wakeBackfills advances the open backfills at once when a run of a DAG with
+// an open backfill ends, so the backfill's next slot does not wait for the
+// dispatch interval. A run of any other DAG wakes nothing.
+func (s *Scheduler) wakeBackfills(dagName string) {
+	if !s.backfills.HasOpen(dagName) {
+		return
+	}
+	select {
+	case s.backfillWake <- struct{}{}:
+	default:
 	}
 }
 

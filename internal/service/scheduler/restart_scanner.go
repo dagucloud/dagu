@@ -172,6 +172,9 @@ type RestartScanner struct {
 	// cursor is where events are read from, once tailing is set.
 	cursor  eventstore.DAGRunCursor
 	tailing bool
+	// onRunEnd, when set, learns the DAG of each run end the scanner reads,
+	// so another loop can follow run ends without reading the events again.
+	onRunEnd func(dagName string)
 
 	lastErrorLog      map[string]time.Time
 	lastEventErrorLog time.Time
@@ -325,6 +328,9 @@ func (s *RestartScanner) readEvents(ctx context.Context, now time.Time) {
 		if runEnded(event.Status) {
 			delete(s.nextCheck, event.DAGName)
 			delete(s.observeAt, event.DAGName)
+			if s.onRunEnd != nil {
+				s.onRunEnd(event.DAGName)
+			}
 		}
 	}
 }

@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/stringutil"
@@ -71,6 +72,21 @@ type Dispatcher struct {
 	// failed backfills, and summaryChecks when it next checks each.
 	summariesCheckedAt time.Time
 	summaryChecks      map[string]summaryCheck
+
+	// openDAGs holds the DAGs that had an open backfill when Tick last read
+	// the backfills. HasOpen reads it from other goroutines.
+	openMu   sync.Mutex
+	openDAGs map[string]struct{}
+}
+
+// HasOpen reports whether a DAG had an open backfill when Tick last read the
+// backfills. A backfill queues its first run in a Tick, so every DAG with a
+// backfill run in progress is reported.
+func (d *Dispatcher) HasOpen(dagName string) bool {
+	d.openMu.Lock()
+	defer d.openMu.Unlock()
+	_, ok := d.openDAGs[dagName]
+	return ok
 }
 
 // Tick advances every open backfill: it queues the next slots while fewer
@@ -81,6 +97,13 @@ func (d *Dispatcher) Tick(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	open := make(map[string]struct{}, len(records))
+	for _, record := range records {
+		open[record.DAGName] = struct{}{}
+	}
+	d.openMu.Lock()
+	d.openDAGs = open
+	d.openMu.Unlock()
 	var errs []error
 	for _, record := range records {
 		ended, err := d.advanceLocked(ctx, record.ID, record.DAGName)

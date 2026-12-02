@@ -5,6 +5,7 @@ package scheduler
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -221,4 +222,66 @@ func TestBackfillDAGExists(t *testing.T) {
 	exists, err = s.backfillDAGExists(ctx, record)
 	require.NoError(t, err)
 	assert.False(t, exists, "the file is gone")
+}
+
+// The end of a run of a DAG with an open backfill advances the backfills at
+// once, not at the next dispatch interval. A run end of another DAG does not.
+func TestBackfillAdvancesWhenItsRunEnds(t *testing.T) {
+	t.Parallel()
+	store := &tickCountingStore{
+		records: []*backfill.Record{{ID: "bf1", DAGName: "etl"}},
+		ticks:   make(chan struct{}, 8),
+	}
+	s := &Scheduler{
+		backfills:    &backfill.Dispatcher{Store: store},
+		backfillWake: make(chan struct{}, 1),
+		quit:         make(chan any),
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		s.startBackfillDispatcher(ctx)
+	}()
+	t.Cleanup(func() {
+		cancel()
+		<-done
+	})
+	tickWithin := func(d time.Duration) bool {
+		select {
+		case <-store.ticks:
+			return true
+		case <-time.After(d):
+			return false
+		}
+	}
+	require.True(t, tickWithin(time.Second), "the dispatcher advances the backfills when it starts")
+
+	s.wakeBackfills("other")
+	assert.False(t, tickWithin(200*time.Millisecond), "a run of a DAG without a backfill wakes nothing")
+
+	s.wakeBackfills("etl")
+	s.wakeBackfills("etl")
+	assert.True(t, tickWithin(time.Second), "the backfill's run end advances it before the interval")
+}
+
+// tickCountingStore reports each read of the open backfills, which starts a
+// tick, and fails the rest of the tick.
+type tickCountingStore struct {
+	backfill.Store
+	records []*backfill.Record
+	ticks   chan struct{}
+}
+
+func (s *tickCountingStore) Open(context.Context) ([]*backfill.Record, error) {
+	s.ticks <- struct{}{}
+	return s.records, nil
+}
+
+func (s *tickCountingStore) LockDAG(context.Context, string) (func(), error) {
+	return nil, errors.New("locked")
+}
+
+func (s *tickCountingStore) Summaries(context.Context) ([]backfill.Summary, error) {
+	return nil, nil
 }

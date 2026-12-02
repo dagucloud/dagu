@@ -342,6 +342,26 @@ func TestDispatchRunsSlotsInOrder(t *testing.T) {
 	assert.Equal(t, backfill.StatusSucceeded, f.record(record.ID).Status)
 }
 
+// The dispatcher reports the DAGs whose backfill was open at its last tick,
+// so a run end of any other DAG need not wake it.
+func TestDispatchReportsDAGsWithOpenBackfill(t *testing.T) {
+	t.Parallel()
+	f := newDispatchFixture(t)
+	f.submit(backfill.Options{MaxConcurrency: 3})
+	assert.False(t, f.dispatcher.HasOpen("etl"), "no tick has read the backfill yet")
+
+	f.tick()
+	assert.True(t, f.dispatcher.HasOpen("etl"))
+	assert.False(t, f.dispatcher.HasOpen("other"))
+
+	for _, runID := range f.queued {
+		f.finish(runID, ir.Succeeded)
+	}
+	f.tick()
+	f.tick()
+	assert.False(t, f.dispatcher.HasOpen("etl"), "the backfill ended")
+}
+
 func TestDispatchHonorsConcurrency(t *testing.T) {
 	t.Parallel()
 	f := newDispatchFixture(t)
