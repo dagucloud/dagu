@@ -34,16 +34,23 @@ type mailboxClient interface {
 type mailboxAccount struct {
 	account mailbox.Account
 	gmail   bool
+	// auth is the token of the account's connection, if it has one.
+	auth *connectionToken
 }
 
-func newMailboxAccount(address string, account *ir.MailAccount) (mailboxAccount, error) {
-	token, err := tokenSource(address, account)
+func newMailboxAccount(ctx context.Context, address string, account *ir.MailAccount) (mailboxAccount, error) {
+	auth, err := accountConnection(ctx, address, account)
+	if err != nil {
+		return mailboxAccount{}, err
+	}
+	token, err := tokenSource(address, account, auth)
 	if err != nil {
 		return mailboxAccount{}, err
 	}
 	resolved := mailboxAccount{
 		account: mailbox.Account{Username: account.Username, Password: account.Password, Token: token},
 		gmail:   account.GmailAPI(),
+		auth:    auth,
 	}
 	if account.IMAP != nil {
 		resolved.account.Server = mailbox.Server{
@@ -66,18 +73,35 @@ func (a mailboxAccount) open(ctx context.Context) (mailboxClient, error) {
 		}
 		return client, nil
 	}
-	client, err := mailbox.Dial(ctx, a.account)
+	if a.auth != nil {
+		server := a.account.Server
+		if err := a.auth.checkServer(protocolIMAP, server.Host, server.Port, server.SkipTLSVerify, server.TLSCertSHA256); err != nil {
+			return nil, err
+		}
+	}
+	var client *mailbox.Client
+	err := a.auth.do(ctx, func() error {
+		var err error
+		client, err = mailbox.Dial(ctx, a.account)
+		return err
+	})
 	if err != nil {
 		return nil, err
 	}
 	return client, nil
 }
 
-func smtpConfig(address string, account *ir.MailAccount) (mailer.Config, error) {
+func (a mailboxAccount) smtpConfig(address string, account *ir.MailAccount) (mailer.Config, error) {
 	if account.SMTP == nil {
 		return mailer.Config{}, fmt.Errorf("mail account %q has no SMTP server", address)
 	}
-	token, err := tokenSource(address, account)
+	if a.auth != nil {
+		server := account.SMTP
+		if err := a.auth.checkServer(protocolSMTP, server.Host, server.Port, server.SkipTLSVerify, server.TLSCertSHA256); err != nil {
+			return mailer.Config{}, fmt.Errorf("mail account %q: %w", address, err)
+		}
+	}
+	token, err := tokenSource(address, account, a.auth)
 	if err != nil {
 		return mailer.Config{}, err
 	}
@@ -93,7 +117,25 @@ func smtpConfig(address string, account *ir.MailAccount) (mailer.Config, error) 
 	}, nil
 }
 
-func tokenSource(address string, account *ir.MailAccount) (func(context.Context) (*oauth2.Token, error), error) {
+// accountConnection returns the token of account's connection, or nil for
+// an account without one.
+func accountConnection(ctx context.Context, address string, account *ir.MailAccount) (*connectionToken, error) {
+	if account.Connection == "" {
+		return nil, nil
+	}
+	auth, err := newConnectionToken(ctx, account.Connection)
+	if err != nil {
+		return nil, fmt.Errorf("mail account %q: %w", address, err)
+	}
+	return auth, nil
+}
+
+// tokenSource returns where account gets its OAuth tokens: auth, the
+// connection's token, or its oauth block. An account with neither has none.
+func tokenSource(address string, account *ir.MailAccount, auth *connectionToken) (func(context.Context) (*oauth2.Token, error), error) {
+	if auth != nil {
+		return auth.token, nil
+	}
 	if account.OAuth == nil {
 		return nil, nil
 	}

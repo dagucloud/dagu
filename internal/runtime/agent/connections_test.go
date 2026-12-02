@@ -76,6 +76,35 @@ steps:
 	}
 }
 
+// A mail account's connection is checked when a step uses the account, so
+// the run's other steps run, and the step that uses it fails, naming it.
+func TestAgent_MailConnectionCheckedAtUse(t *testing.T) {
+	t.Parallel()
+
+	th := test.Setup(t)
+	dag := th.DAG(t, `
+mail_accounts:
+  ops@example.com:
+    imap: {host: imap.example.com}
+    connection: ops-mail
+steps:
+  - name: local
+    run: echo started
+  - name: unread
+    depends: [local]
+    action: mail.search
+    with: {mailbox: ops@example.com}
+`)
+	dagAgent := dag.Agent(test.WithAgentOptions(agent.Options{ConnectionChecker: agent.NewDisabledConnectionChecker()}))
+	dagAgent.RunError(t)
+
+	nodes := dagAgent.Status(th.Context).Nodes
+	require.Len(t, nodes, 2)
+	require.Equal(t, ir.NodeSucceeded, nodes[0].Status)
+	require.Equal(t, ir.NodeFailed, nodes[1].Status)
+	require.Contains(t, nodes[1].Error, `connection "ops-mail": connections are not enabled`)
+}
+
 // Two workspace labels name no workspace, so the run is not checked against
 // the .global connections, which serve only DAGs without the label.
 func TestAgent_ConnectionCheckRejectsInvalidWorkspaceLabel(t *testing.T) {

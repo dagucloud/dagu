@@ -60,9 +60,31 @@ func (disabledConnectionChecker) CheckConnection(_ context.Context, _ string, re
 	return fmt.Errorf("connection %q: %w", ref.Name, connection.ErrDisabled)
 }
 
-// Connections returns nil: a run whose check fails starts no step.
+// Connections refuses every connection, which reaches a step only when
+// the connection is checked at use.
 func (disabledConnectionChecker) Connections(string) runtime.Connections {
-	return nil
+	return disabledConnections{}
+}
+
+// disabledConnections fails every request with connection.ErrDisabled.
+type disabledConnections struct{}
+
+var _ runtime.Connections = disabledConnections{}
+
+func (disabledConnections) Connection(_ context.Context, name string) (*connection.Connection, error) {
+	return nil, fmt.Errorf("connection %q: %w", name, connection.ErrDisabled)
+}
+
+func (disabledConnections) Token(context.Context, *connection.Connection, string, time.Duration) (string, time.Duration, error) {
+	return "", 0, connection.ErrDisabled
+}
+
+func (disabledConnections) Rejected(context.Context, *connection.Connection, string, string, time.Duration) (string, time.Duration, error) {
+	return "", 0, connection.ErrDisabled
+}
+
+func (disabledConnections) Account(context.Context, *connection.Connection) (string, error) {
+	return "", connection.ErrDisabled
 }
 
 // storeConnectionChecker opens its store on first use, so a run whose DAG
@@ -205,9 +227,9 @@ func (a *Agent) runConnections() runtime.Connections {
 	return a.connectionChecker.Connections(name)
 }
 
-// checkConnections checks every connection the DAG declares and returns
-// the failures together. A workflow test case reads no connection record,
-// as it reads no secret through a provider.
+// checkConnections checks every connection the DAG declares, except those
+// checked at use, and returns the failures together. A workflow test case
+// reads no connection record, as it reads no secret through a provider.
 func (a *Agent) checkConnections(ctx context.Context) error {
 	if a.connectionChecker == nil || a.testSideEffects != nil {
 		return nil
@@ -215,6 +237,9 @@ func (a *Agent) checkConnections(ctx context.Context) error {
 	name, state := workspace.WorkspaceLabelFromLabels(a.dag.Labels)
 	var errs []error
 	for _, ref := range a.dag.Connections {
+		if ref.CheckAtUse {
+			continue
+		}
 		// A malformed or ambiguous label names no workspace, and only a DAG
 		// without the label may use the .global connections.
 		if state == workspace.WorkspaceLabelInvalid {

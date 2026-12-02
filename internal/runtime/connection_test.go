@@ -77,7 +77,7 @@ func connectionNode(t *testing.T, conns runtime.Connections, exec runtimeexec.Ex
 	runtimeexec.RegisterExecutor(executorType, func(context.Context, ir.Step) (runtimeexec.Executor, error) {
 		return exec, nil
 	}, nil, registry.ExecutorCapabilities{
-		Connection: func(ir.Step) string { return "work" },
+		Connection: func(*ir.DAG, ir.Step) string { return "work" },
 	})
 	t.Cleanup(func() {
 		runtimeexec.UnregisterExecutor(executorType)
