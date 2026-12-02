@@ -66,8 +66,11 @@ Implemented so far:
   Until the mail presets land, it takes a connection of any provider but
   `microsoft`, keeps the account's `imap` and `smtp` blocks, whose hosts
   must be bound hosts, and checks no address against the account. With the
-  switch off, a step that uses the account fails, not the run. A DAG's
-  `smtp.connection` is not implemented yet.
+  switch off, a step that uses the account fails, not the run. A step
+  whose `with.mailbox` is a reference records no connection in its node
+  status, and its logs mask the token and the Google token patterns only
+  when the run has a secret. No mail step prints the token, and its errors
+  show none. A DAG's `smtp.connection` is not implemented yet.
 - The [Connect Flow](#connect-flow) for `google` inside the server: the
   authorization request, the server callback, confirmation, the
   [checks after consent](#checks-after-consent), and the

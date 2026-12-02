@@ -8,9 +8,11 @@ Conformance covers mail account configuration errors, `mail.search`,
 `mail.organize`, attachments, and `mail.send` and replies through password accounts against
 in-process TLS servers. OAuth token exchange with Google and Microsoft token
 endpoints belongs in unit tests, as does the Gmail API, which executor tests run
-against an in-process fake of the API. Accounts with `connection` belong in validation
-and executor unit tests, since their token goes only to a server whose
-certificate the system trusts.
+against an in-process fake of the API. For accounts with `connection`, conformance covers
+validation errors, the check when a step uses the account, and the bound host
+check before connecting; the `XOAUTH2` sign-in and its refresh belong in unit
+tests, since the token goes only to a server whose certificate the system
+trusts.
 
 ## Scope
 
