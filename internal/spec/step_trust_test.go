@@ -309,6 +309,30 @@ steps:
 	}
 }
 
+// Loading resolves the DAG env from the process environment, which an env
+// secret reads. The check sees the env as written, so a reference to such a
+// secret is refused even when the process holds its value. No t.Parallel:
+// the test sets a process variable.
+func TestStepTrustDAGEnvFromProcess(t *testing.T) {
+	t.Setenv("STEP_TRUST_TOKEN", "process-value")
+
+	_, err := spec.LoadYAML(t.Context(), []byte(`
+secrets:
+  - name: STEP_TRUST_TOKEN
+    provider: env
+    key: STEP_TRUST_TOKEN
+env:
+  - PLAIN: plain
+  - TOKEN: ${STEP_TRUST_TOKEN}
+steps:
+  - id: push
+    secrets: [STEP_TRUST_TOKEN]
+    run: echo hi
+`))
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), `field 'env[1]': the field reaches every step, so in a DAG with step scope it cannot refer to the secret "STEP_TRUST_TOKEN"`)
+}
+
 // The loader keeps the list and computes the step scope once.
 func TestStepTrustBuild(t *testing.T) {
 	t.Parallel()

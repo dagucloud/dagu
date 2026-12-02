@@ -12,6 +12,7 @@ import (
 
 	cmnvalue "github.com/dagucloud/dagu/v2/internal/cmn/value"
 	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v2/internal/spec/types"
 )
 
 // Spec 103, "Step secrets". The step key secrets. buildStepTrust sets the key
@@ -95,8 +96,9 @@ func stepsByPath(steps []trustStep) map[string]*ir.Step {
 }
 
 // validateStepTrust checks the rules of Spec 103 that need the whole DAG and
-// sets dag.SecretStepScope.
-func validateStepTrust(dag *ir.DAG) ir.ErrorList {
+// sets dag.SecretStepScope. writtenEnv is the DAG's own env as the YAML writes
+// it.
+func validateStepTrust(dag *ir.DAG, writtenEnv types.EnvValue) ir.ErrorList {
 	var errs ir.ErrorList
 	declared := make(map[string]struct{}, len(dag.Secrets))
 	for _, secret := range dag.Secrets {
@@ -142,8 +144,31 @@ func validateStepTrust(dag *ir.DAG) ir.ErrorList {
 	if !dag.SecretStepScope || len(declared) == 0 {
 		return errs
 	}
-	errs = append(errs, validateSecretReferences(dag, steps, declared)...)
+	fields := withWrittenEnv(ReferenceFields(dag), dag, writtenEnv)
+	errs = append(errs, validateSecretReferences(dag, fields, steps, declared)...)
 	return errs
+}
+
+// withWrittenEnv returns fields with the DAG's own env entries as written.
+// Loading resolves them from the process environment, which holds the value of
+// an env secret, so a loaded value may no longer name the secret it read.
+func withWrittenEnv(fields []ReferenceField, dag *ir.DAG, writtenEnv types.EnvValue) []ReferenceField {
+	entries := writtenEnv.Entries()
+	span := dag.RootEnvSpan
+	if !dag.EnvEvaluated || span.End-span.Start != len(entries) {
+		return fields
+	}
+	for i, entry := range entries {
+		value := entry.Value
+		path := fmt.Sprintf("env[%d]", span.Start+i)
+		at := slices.IndexFunc(fields, func(f ReferenceField) bool { return f.OwnerStepPath == "" && f.Path == path })
+		if at >= 0 {
+			fields[at].Value = value
+		} else if value != "" {
+			fields = append(fields, ReferenceField{Path: path, Value: value, Field: cmnvalue.DAGEnvField(path), topLevelStepIndex: -1})
+		}
+	}
+	return fields
 }
 
 // dagOnlyField reports whether path, a DAG-level field, is one that only Dagu
@@ -178,11 +203,11 @@ func handedToBody(path, ownerPath string) bool {
 // a step that does not get the secret. A step in the body of a foreach step has
 // no list, so it gets no secret. A DAG-level field that reaches every step or
 // a DAG precondition gets no secret either.
-func validateSecretReferences(dag *ir.DAG, steps []trustStep, declared map[string]struct{}) ir.ErrorList {
+func validateSecretReferences(dag *ir.DAG, fields []ReferenceField, steps []trustStep, declared map[string]struct{}) ir.ErrorList {
 	var errs ir.ErrorList
 	byPath := stepsByPath(steps)
 	reported := make(map[string]struct{})
-	for _, field := range ReferenceFields(dag) {
+	for _, field := range fields {
 		if field.OwnerStepPath == "" {
 			if dagOnlyField(field.Path) {
 				continue
