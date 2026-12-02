@@ -24,7 +24,9 @@ recipient, subject, and message fields under `with`. Successful execution delive
 a message with the configured subject and recipient.
 
 With `with.mailbox`, `mail.send` sends through that mail account instead, as
-[Spec 073](073-mailbox-actions.md) defines.
+[Spec 073](073-mailbox-actions.md) defines. Such an account may sign in through a
+connection (`mail_accounts.<address>.connection`, [Spec 107](107-connections.md)),
+whose token goes only to an SMTP server on the connection's bound hosts.
 
 ## Errors
 
