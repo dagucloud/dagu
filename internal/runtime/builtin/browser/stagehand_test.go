@@ -2470,9 +2470,9 @@ func loggedStarts(t *testing.T, wrapper string, skip int) []string {
 }
 
 // The user agent an executable sends with a window is learned once, by a
-// browser started for it alone, and asked again only once the executable
-// reports another version, starting the browser again only when the user
-// agent changed with it.
+// browser started for it alone, and kept, so the next launch starts the
+// browser once. TestCheckUserAgent and TestRestartsWith hold the rules for
+// an executable updated since.
 func TestStagehandLearnsUserAgentOnce(t *testing.T) {
 	t.Parallel()
 
@@ -2497,27 +2497,9 @@ func TestStagehandLearnsUserAgentOnce(t *testing.T) {
 	assert.Equal(t, "none", starts[0], "the probe sends its own user agent")
 	assert.Equal(t, header, starts[1])
 	assert.NotContains(t, header, "Headless")
-	headed := header
 
 	starts, _ = launch()
-	assert.Equal(t, []string{headed}, starts, "the kept user agent needs no probe")
-
-	kept, ok := loadUserAgent(browserDir, wrapper)
-	require.True(t, ok)
-	updated := kept
-	updated.Product = "Chrome/1.0.0.0"
-	require.NoError(t, keepUserAgent(browserDir, updated))
-	starts, _ = launch()
-	assert.Equal(t, []string{headed, "none"}, starts, "another version is probed, and the same user agent keeps the browser")
-
-	updated.UserAgent = "Mozilla/5.0 Chrome/1.0.0.0"
-	require.NoError(t, keepUserAgent(browserDir, updated))
-	starts, header = launch()
-	assert.Equal(t, []string{updated.UserAgent, "none", headed}, starts, "a changed user agent starts the browser again")
-	assert.Equal(t, headed, header)
-	kept, ok = loadUserAgent(browserDir, wrapper)
-	require.True(t, ok)
-	assert.Equal(t, headed, kept.UserAgent)
+	assert.Equal(t, []string{header}, starts, "the kept user agent needs no probe")
 }
 
 // A probe that cannot start the browser only warns: the browser starts, its
