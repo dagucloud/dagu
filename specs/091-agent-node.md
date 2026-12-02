@@ -210,7 +210,7 @@ absent.
 | 2 | `--output-format stream-json --verbose` | Always. |
 | 3 | `--no-session-persistence` | Always. |
 | 4 | `--permission-mode dontAsk` | Always. |
-| 5 | `--model <value>` | `model`. |
+| 5 | `--model <value>` | The model of the step, from `model` or the `llm` block ([Spec 093](093-model-connections.md#keys)). |
 | 6 | `--effort <level>` | `effort`. It comes right after `--model`. |
 | 7 | `--append-system-prompt <text>` | The merged `system`. |
 | 8 | `--tools <names>` | The built-in tools. `""` when there is none. |
