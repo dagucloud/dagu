@@ -110,7 +110,7 @@ func parseToolList(list []any, path string) (*toolMap, error) {
 		name = strings.TrimSpace(name)
 		if !ok || name == "" {
 			return nil, ir.NewValidationError(entryPath, item,
-				fmt.Errorf("an entry of the list form of tools must be the name of a DAG, got %s; the list form is deprecated, use the key dags", describeYAMLKind(item)))
+				fmt.Errorf("an entry of tools must be the name of a DAG, got %s; the list form is deprecated, use the key dags", describeYAMLKind(item)))
 		}
 		tm.entries = append(tm.entries, toolMapEntry{
 			entry:    ir.ToolEntry{Kind: ir.ToolEntryDAG, Name: name, DAG: name, NameFromDAG: true},
@@ -525,7 +525,12 @@ func (tm *toolMap) check() error {
 		default:
 			name := e.entry.ToolName()
 			if len(name) > ir.MaxToolNameLen {
-				return ir.NewValidationError(e.path+".name", e.entry.Name,
+				// An entry of the list form is a bare name with no key name.
+				path := e.path
+				if !e.entry.NameFromDAG {
+					path += ".name"
+				}
+				return ir.NewValidationError(path, e.entry.Name,
 					fmt.Errorf("the tool name %q has %d characters, above the limit of %d", name, len(name), ir.MaxToolNameLen))
 			}
 			if first, dup := toolNames[name]; dup {

@@ -51,6 +51,27 @@ func dagEntry(name string) ir.ToolEntry {
 	return ir.ToolEntry{Kind: ir.ToolEntryDAG, Name: name, DAG: name}
 }
 
+// listedEntry returns the entry that the loader builds for a name of the list
+// form of tools.
+func listedEntry(name string) ir.ToolEntry {
+	return ir.ToolEntry{Kind: ir.ToolEntryDAG, Name: name, DAG: name, NameFromDAG: true}
+}
+
+func TestBuildToolRegistryKeepsTheOrderWritten(t *testing.T) {
+	t.Parallel()
+
+	ctx := catalogContext(t, map[string]*ir.DAG{
+		"zeta":  toolDAG("zeta", "Last"),
+		"alpha": toolDAG("alpha", "First"),
+		"mid":   toolDAG("mid", "Middle"),
+	})
+	registry, err := BuildToolRegistry(ctx, &ir.LLMConfig{
+		ToolEntries: []ir.ToolEntry{listedEntry("zeta"), listedEntry("alpha"), listedEntry("mid")},
+	})
+	require.NoError(t, err)
+	assert.Equal(t, []string{"zeta", "alpha", "mid"}, toolNames(registry))
+}
+
 func TestBuildToolRegistryKeepsOrderAndSource(t *testing.T) {
 	t.Parallel()
 
@@ -88,17 +109,15 @@ func TestBuildToolRegistryToolNameComesFromTheEntry(t *testing.T) {
 	assert.Equal(t, "ops.refund", name)
 }
 
-// An entry of the list form of tools, which is deprecated, keeps the rule of
-// main: the tool name is the name of the loaded DAG.
+// The tool name of the list form is the name of the loaded DAG, and the DAG
+// that a call runs is the one the entry names.
 func TestBuildToolRegistryListFormNameComesFromTheDAG(t *testing.T) {
 	t.Parallel()
 
 	ctx := catalogContext(t, map[string]*ir.DAG{
 		"lookup-file": toolDAG("lookup", "Look up"),
 	})
-	entry := dagEntry("lookup-file")
-	entry.NameFromDAG = true
-	registry, err := BuildToolRegistry(ctx, &ir.LLMConfig{ToolEntries: []ir.ToolEntry{entry}})
+	registry, err := BuildToolRegistry(ctx, &ir.LLMConfig{ToolEntries: []ir.ToolEntry{listedEntry("lookup-file")}})
 	require.NoError(t, err)
 	assert.Equal(t, []string{"lookup"}, toolNames(registry))
 	name, ok := registry.GetDAGName("lookup")
@@ -111,9 +130,20 @@ func TestBuildToolRegistryDefaultDescription(t *testing.T) {
 	t.Parallel()
 
 	ctx := catalogContext(t, map[string]*ir.DAG{"quiet": toolDAG("quiet", "")})
-	registry, err := BuildToolRegistry(ctx, &ir.LLMConfig{ToolEntries: []ir.ToolEntry{dagEntry("quiet")}})
+	registry, err := BuildToolRegistry(ctx, &ir.LLMConfig{ToolEntries: []ir.ToolEntry{listedEntry("quiet")}})
 	require.NoError(t, err)
-	assert.Equal(t, "Run the DAG quiet.", registry.ToolDefinitions()[0].Description)
+	assert.Equal(t, "Run the DAG quiet.", registry.ToLLMTools()[0].Function.Description)
+}
+
+// A description is sent as the DAG writes it, so the prompt of a step stays
+// the same.
+func TestBuildToolRegistryKeepsTheDescriptionAsWritten(t *testing.T) {
+	t.Parallel()
+
+	ctx := catalogContext(t, map[string]*ir.DAG{"lookup": toolDAG("lookup", "Look up an order.\n")})
+	registry, err := BuildToolRegistry(ctx, &ir.LLMConfig{ToolEntries: []ir.ToolEntry{listedEntry("lookup")}})
+	require.NoError(t, err)
+	assert.Equal(t, "Look up an order.\n", registry.ToLLMTools()[0].Function.Description)
 }
 
 func TestBuildToolRegistryNoToolsGivesNil(t *testing.T) {
@@ -212,10 +242,23 @@ func TestBuildToolRegistryLimitAndNames(t *testing.T) {
 	require.NoError(t, err)
 }
 
-// A tool name that another tool has fails the build and names both sources. The
-// loader rejects two DAG entries with one name, so the runtime check covers the
-// names that only the catalog knows: an MCP tool and the tool load_skill.
+// Two entries whose DAGs have one name give one tool name. The loader sees only
+// the names of the entries, so the catalog refuses it and names both entries.
 func TestBuildToolRegistryDuplicateToolNameFails(t *testing.T) {
+	t.Parallel()
+
+	ctx := catalogContext(t, map[string]*ir.DAG{
+		"a": toolDAG("same", "A"),
+		"b": toolDAG("same", "B"),
+	})
+	_, err := BuildToolRegistry(ctx, &ir.LLMConfig{ToolEntries: []ir.ToolEntry{listedEntry("a"), listedEntry("b")}})
+	require.Error(t, err)
+	assert.Equal(t, `llm.tools[1]: tool name "same" of dag:b is also the tool name of dag:a`, err.Error())
+}
+
+// A tool name of an MCP tool or of the tool load_skill that another tool has
+// fails the build and names both sources.
+func TestBuildToolRegistryDuplicateCatalogNameFails(t *testing.T) {
 	t.Parallel()
 
 	locals := map[string]*ir.DAG{"a": toolDAG("a", "A"), "docs_echo": toolDAG("docs_echo", "Own")}
@@ -249,8 +292,28 @@ func TestBuildToolRegistryNameAbove64CharactersFails(t *testing.T) {
 
 	name := strings.Repeat("a", 65)
 	ctx := catalogContext(t, map[string]*ir.DAG{name: toolDAG(name, "Long")})
+	_, err := BuildToolRegistry(ctx, &ir.LLMConfig{ToolEntries: []ir.ToolEntry{listedEntry(name)}})
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "above the limit of 64")
+
+	// The list form takes the tool name from the loaded DAG, which the loader
+	// does not see.
+	ctx = catalogContext(t, map[string]*ir.DAG{"short": toolDAG(name, "Long")})
+	_, err = BuildToolRegistry(ctx, &ir.LLMConfig{ToolEntries: []ir.ToolEntry{listedEntry("short")}})
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "llm.tools[0]: the tool name")
+	assert.Contains(t, err.Error(), "above the limit of 64")
+}
+
+// An entry of the key dags takes the tool name from its own name.
+func TestBuildToolRegistryDAGsEntryNameAbove64CharactersFails(t *testing.T) {
+	t.Parallel()
+
+	name := strings.Repeat("a", 65)
+	ctx := catalogContext(t, map[string]*ir.DAG{name: toolDAG("short", "Long")})
 	_, err := BuildToolRegistry(ctx, &ir.LLMConfig{ToolEntries: []ir.ToolEntry{dagEntry(name)}})
 	require.Error(t, err)
+	assert.Contains(t, err.Error(), "llm.dags[0]: the tool name")
 	assert.Contains(t, err.Error(), "above the limit of 64")
 }
 

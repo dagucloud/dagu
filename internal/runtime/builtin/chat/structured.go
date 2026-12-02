@@ -48,8 +48,12 @@ func validateToolNames(step ir.Step) error {
 	counts := make(map[string]int)
 	for _, entry := range cfg.ToolEntries {
 		category := entry.Category()
-		path := agenttools.EntryPath(entry, fieldDAGs, fieldTools, counts[category]) + ".name"
+		path := agenttools.EntryPath(entry, fieldDAGs, fieldTools, counts[category])
 		counts[category]++
+		if !entry.NameFromDAG {
+			// An entry of the list form is a bare name with no key name.
+			path += ".name"
+		}
 		if entry.Kind != ir.ToolEntryDAG {
 			continue
 		}

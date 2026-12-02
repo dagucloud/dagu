@@ -44,10 +44,16 @@ params, and the tool name is the name of the loaded DAG. See
 [The list form of tools](090-agent-tools.md#the-list-form-of-tools-deprecated).
 Each named DAG's declared parameters become the tool's JSON Schema (offered to
 the model as `tools` on every request), and its name becomes the tool name.
+The DAG tools are offered in the order the step lists them. A DAG with no
+description is offered with the description `Run the DAG <name>.`.
 [Spec 090](090-agent-tools.md) defines the key `dags`, the tool map with the
 category `mcp`, and fixed inputs. A
 tool-calling request always uses a non-streaming call, regardless of
 `with.stream`.
+
+A tool name has at most 64 characters, and no two tools of a step share
+one. Two loaded DAGs with the same name fail the step when it starts,
+with an error that names both entries of `with.tools`.
 
 When the model's response includes tool calls, each one runs the
 corresponding DAG as a sub-DAG-run, passing the model's JSON arguments as
@@ -229,6 +235,11 @@ endpoint. A model that the list lacks fails the step before the first request, w
 `dagu validate` rejects missing prompt/message input and a configured
 provider without a model. It exits nonzero with an error identifying the
 invalid configuration.
+
+`dagu validate` also rejects an empty name in `with.tools`, a name above 64
+characters, and two names that are the same once each character outside
+`[A-Za-z0-9_-]` becomes `_`. The error names the path of the entry, such as
+`llm.tools[1]`, and the path of the entry it repeats.
 
 With `output_schema`, `dagu validate` also rejects a schema without
 `type: object`, a schema that lists no properties, a `required` name that

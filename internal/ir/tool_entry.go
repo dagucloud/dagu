@@ -57,7 +57,8 @@ func ToolNameFor(name string) string {
 	}, name)
 }
 
-// ToolName returns the tool name of a ToolEntryDAG entry.
+// ToolName returns the tool name that the name of the entry gives. See
+// ToolNameFor.
 func (e ToolEntry) ToolName() string {
 	return ToolNameFor(e.Name)
 }

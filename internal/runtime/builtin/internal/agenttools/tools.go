@@ -8,7 +8,8 @@ package agenttools
 import (
 	"context"
 	"fmt"
-	"sort"
+	"maps"
+	"slices"
 
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	llmpkg "github.com/dagucloud/dagu/v2/internal/llm"
@@ -97,12 +98,7 @@ func (r *ToolRegistry) names() []string {
 	if len(r.order) == len(r.tools) {
 		return r.order
 	}
-	names := make([]string, 0, len(r.tools))
-	for name := range r.tools {
-		names = append(names, name)
-	}
-	sort.Strings(names)
-	return names
+	return slices.Sorted(maps.Keys(r.tools))
 }
 
 // ToLLMTools converts the registry to LLM tool format.

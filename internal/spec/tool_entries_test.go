@@ -63,6 +63,23 @@ func TestToolEntriesKeepTheCategoryOrder(t *testing.T) {
 	assert.True(t, cfg.HasTools())
 }
 
+// Each name of the list form is a DAG entry, in the order written.
+func TestToolListFormIsTheDAGEntries(t *testing.T) {
+	t.Parallel()
+
+	cfg, err := loadToolDAG(t, `
+      tools:
+        - refund
+        - lookup
+`)
+	require.NoError(t, err)
+	assert.Equal(t, []ir.ToolEntry{
+		{Kind: ir.ToolEntryDAG, Name: "refund", DAG: "refund", NameFromDAG: true},
+		{Kind: ir.ToolEntryDAG, Name: "lookup", DAG: "lookup", NameFromDAG: true},
+	}, cfg.ToolEntries)
+	assert.True(t, cfg.HasTools())
+}
+
 // The list form, a list of DAG names, is deprecated. It equals the
 // entries of the key dags with no params.
 func TestToolListFormIsTheDAGEntriesWithNoParams(t *testing.T) {
@@ -292,6 +309,43 @@ func TestToolMapErrors(t *testing.T) {
 // both paths. A tool name is the name of the entry with each character outside
 // [A-Za-z0-9_-] replaced by an underscore.
 func TestToolNameRules(t *testing.T) {
+	t.Parallel()
+
+	t.Run("names that give one tool name", func(t *testing.T) {
+		t.Parallel()
+		_, err := loadToolDAG(t, "      tools:\n        - ops_notify\n        - ops.notify\n")
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), `llm.tools[1]`)
+		assert.Contains(t, err.Error(), `tool name "ops_notify" is also the tool name of llm.tools[0]`)
+	})
+	t.Run("same name twice", func(t *testing.T) {
+		t.Parallel()
+		_, err := loadToolDAG(t, "      tools:\n        - a\n        - b\n        - a\n")
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), `llm.tools[2]`)
+		assert.Contains(t, err.Error(), `tool name "a" is also the tool name of llm.tools[0]`)
+	})
+	t.Run("name above 64 characters", func(t *testing.T) {
+		t.Parallel()
+		_, err := loadToolDAG(t, "      tools:\n        - "+strings.Repeat("a", 65)+"\n")
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "above the limit of 64")
+	})
+	t.Run("name of 64 characters", func(t *testing.T) {
+		t.Parallel()
+		_, err := loadToolDAG(t, "      tools:\n        - "+strings.Repeat("a", 64)+"\n")
+		require.NoError(t, err)
+	})
+	t.Run("empty name", func(t *testing.T) {
+		t.Parallel()
+		_, err := loadToolDAG(t, "      tools:\n        - \"\"\n")
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "must be the name of a DAG")
+	})
+}
+
+// The rules of the tool names hold for the entries of the key dags too.
+func TestToolNameRulesOfTheKeyDAGs(t *testing.T) {
 	t.Parallel()
 
 	t.Run("names that give one tool name", func(t *testing.T) {

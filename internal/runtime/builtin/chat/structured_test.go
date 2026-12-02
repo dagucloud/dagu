@@ -45,8 +45,8 @@ func TestValidateStep(t *testing.T) {
 		llm     *ir.LLMConfig
 		wantErr string
 	}{
-		{name: "NoSchema", llm: &ir.LLMConfig{ToolEntries: []ir.ToolEntry{dagEntry("respond")}}},
-		{name: "Valid", schema: classifySchema(), llm: &ir.LLMConfig{ToolEntries: []ir.ToolEntry{dagEntry("lookup")}}},
+		{name: "NoSchema", llm: &ir.LLMConfig{ToolEntries: listedTools("respond")}},
+		{name: "Valid", schema: classifySchema(), llm: &ir.LLMConfig{ToolEntries: listedTools("lookup")}},
 		{
 			name:    "MissingType",
 			schema:  withSchema(func(s map[string]any) { delete(s, "type") }),
@@ -75,6 +75,12 @@ func TestValidateStep(t *testing.T) {
 		},
 		{
 			name:    "RespondTool",
+			schema:  classifySchema(),
+			llm:     &ir.LLMConfig{ToolEntries: listedTools("lookup", "respond")},
+			wantErr: "reserved",
+		},
+		{
+			name:    "RespondToolOfTheKeyDAGs",
 			schema:  classifySchema(),
 			llm:     &ir.LLMConfig{ToolEntries: []ir.ToolEntry{dagEntry("lookup"), dagEntry("respond")}},
 			wantErr: "reserved",
@@ -119,6 +125,26 @@ func TestNewChatExecutorValidatesOutputSchema(t *testing.T) {
 	assert.Contains(t, err.Error(), "at least one property")
 }
 
+// A tool DAG whose name is respond is found only once the DAG loads.
+func TestNewChatExecutorRejectsRespondToolDAG(t *testing.T) {
+	t.Parallel()
+
+	ctx := chatRuntimeContext(t, nil)
+	rCtx := runtime.GetDAGContext(ctx)
+	rCtx.DAG.LocalDAGs = map[string]*ir.DAG{"answer-tool": {Name: "respond"}}
+
+	step := ir.Step{
+		LLM: &ir.LLMConfig{Provider: "openai", Model: "gpt-4o", ToolEntries: listedTools("answer-tool")},
+	}
+	_, err := newChatExecutor(ctx, step)
+	require.NoError(t, err, "the name is free without output_schema")
+
+	step.OutputSchema = classifySchema()
+	_, err = newChatExecutor(ctx, step)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "reserved")
+}
+
 // The tool name comes from the name of the entry. The executor of a handler step
 // applies the same check as the load.
 func TestNewChatExecutorRejectsRespondToolName(t *testing.T) {
@@ -143,6 +169,16 @@ func TestNewChatExecutorRejectsRespondToolName(t *testing.T) {
 // dagEntry returns the entry of the category dags that the loader builds.
 func dagEntry(name string) ir.ToolEntry {
 	return ir.ToolEntry{Kind: ir.ToolEntryDAG, Name: name, DAG: name}
+}
+
+// listedTools returns the entries that the loader builds for the list form of
+// tools.
+func listedTools(names ...string) []ir.ToolEntry {
+	entries := make([]ir.ToolEntry, len(names))
+	for i, name := range names {
+		entries[i] = ir.ToolEntry{Kind: ir.ToolEntryDAG, Name: name, DAG: name, NameFromDAG: true}
+	}
+	return entries
 }
 
 // scriptedProvider answers chat requests with scripted responses in order and

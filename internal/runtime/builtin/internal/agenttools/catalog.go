@@ -130,18 +130,17 @@ func (b *catalogBuilder) add(entry ir.ToolEntry, path string) error {
 }
 
 func (b *catalogBuilder) addDAG(entry ir.ToolEntry, path string) error {
-	name := entry.ToolName()
-	if len(name) > ir.MaxToolNameLen {
-		return fmt.Errorf("%s.name: the tool name %q has %d characters, above the limit of %d", path, name, len(name), ir.MaxToolNameLen)
-	}
 	dag, err := loadToolDAG(b.ctx, entry.DAG)
 	if err != nil {
 		return err
 	}
+	name := entry.ToolName()
 	if entry.NameFromDAG && dag.Name != "" {
-		// The list form of tools is deprecated. Its tool name is the name of the
-		// loaded DAG.
+		// The tool name of the list form of tools is the name of the loaded DAG.
 		name = dag.Name
+	}
+	if len(name) > ir.MaxToolNameLen {
+		return fmt.Errorf("%s: the tool name %q has %d characters, above the limit of %d", path, name, len(name), ir.MaxToolNameLen)
 	}
 	declared, err := toolParamsForDAG(dag, entry.DAG)
 	if err != nil {
@@ -155,8 +154,8 @@ func (b *catalogBuilder) addDAG(entry ir.ToolEntry, path string) error {
 		return err
 	}
 
-	description := strings.TrimSpace(dag.Description)
-	if description == "" {
+	description := dag.Description
+	if strings.TrimSpace(description) == "" {
 		description = "Run the DAG " + firstNonEmpty(entry.Name, entry.DAG) + "."
 	}
 	info := &toolInfo{

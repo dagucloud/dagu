@@ -159,7 +159,7 @@ func TestReferenceFieldsEmitsValidationPathSet(t *testing.T) {
 							APIKeyName: "${env.MODEL_API_KEY}",
 						},
 					},
-					ToolEntries: []ir.ToolEntry{{Kind: ir.ToolEntryDAG, Name: "${consts.llm_tool}", DAG: "${consts.llm_tool}"}},
+					ToolEntries: []ir.ToolEntry{{Kind: ir.ToolEntryDAG, Name: "${consts.llm_tool}", DAG: "${consts.llm_tool}", NameFromDAG: true}},
 				},
 				Messages: []ir.PromptMessage{
 					{Content: "${env.MESSAGE_CONTENT}"},
