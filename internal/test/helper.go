@@ -111,6 +111,9 @@ type Options struct {
 	StaleHeartbeatThreshold time.Duration // Override for handler's stale heartbeat threshold
 	StaleLeaseThreshold     time.Duration // Override for handler's stale lease threshold
 	WorkerWaitTimeout       time.Duration // How long the coordinator holds a dispatch for a matching worker; 0 refuses at once
+
+	// BeforeServe runs in SetupServer before it starts the server.
+	BeforeServe []func(Helper)
 }
 
 // WithCaptureLoggingOutput creates a logging capture option
@@ -168,6 +171,14 @@ func WithLogPersistence() HelperOption {
 func WithArtifactPersistence() HelperOption {
 	return func(opts *Options) {
 		opts.WithArtifactPersistence = true
+	}
+}
+
+// WithBeforeServe runs setup once the test home exists and before
+// SetupServer starts the server, for state the server reads as it starts.
+func WithBeforeServe(setup func(Helper)) HelperOption {
+	return func(opts *Options) {
+		opts.BeforeServe = append(opts.BeforeServe, setup)
 	}
 }
 
@@ -462,6 +473,7 @@ func Setup(t *testing.T, opts ...HelperOption) Helper {
 		ActiveDistributedRunStore: activeDistributedRunStore,
 		SubCmdBuilder:             launcher.NewSubCmdBuilder(cfg),
 		ServerOptions:             options.ServerOptions,
+		beforeServe:               options.BeforeServe,
 		StaleHeartbeatThreshold:   options.StaleHeartbeatThreshold,
 		StaleLeaseThreshold:       options.StaleLeaseThreshold,
 		WorkerWaitTimeout:         options.WorkerWaitTimeout,
@@ -694,7 +706,8 @@ type Helper struct {
 	StaleLeaseThreshold       time.Duration
 	WorkerWaitTimeout         time.Duration
 
-	tmpDir string
+	beforeServe []func(Helper)
+	tmpDir      string
 }
 
 // Cleanup removes temporary test directories

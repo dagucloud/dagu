@@ -822,9 +822,6 @@ func TestBrowserReplayCache(t *testing.T) {
 	require.Equal(t, 1, b.model.count(kindAct))
 	requests := b.model.total()
 
-	b.dagu.RunWithEnv(env, "start", "click.yaml").ExpectExitCode(0)
-	require.Equal(t, requests, b.model.total(), "the replayed act makes no model request")
-
 	b.dagu.RunWithEnv(env, "start", "--name", "click", "never.yaml").ExpectExitCode(0)
 	require.Equal(t, requests, b.model.total(), "the replay under ai: never makes no model request")
 

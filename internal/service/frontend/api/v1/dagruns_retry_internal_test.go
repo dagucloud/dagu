@@ -834,7 +834,9 @@ func TestRetryDAGRun_RejectsBypassPreconditionsWithoutStep(t *testing.T) {
 func TestRetryDAGRunSchema_StepScopedOptionsRequireStepName(t *testing.T) {
 	t.Parallel()
 
-	swagger, err := openapiv1.GetSpec()
+	// The parse the servers of this package share; parsing the spec again
+	// costs more than the rest of the test.
+	swagger, err := loadBaseOpenAPISpec()
 	require.NoError(t, err)
 	pathItem := swagger.Paths.Find("/dag-runs/{name}/{dagRunId}/retry")
 	require.NotNil(t, pathItem)
