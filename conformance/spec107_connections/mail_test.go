@@ -9,12 +9,21 @@ import (
 	"github.com/dagucloud/dagu/v2/conformance/harness"
 )
 
-// A mail account's connection is checked when a step uses the account: the
-// run's other steps run, and the step fails before it connects, naming the
-// connection and why.
+// The connection of a mail account or of smtp is checked when a step sends
+// mail through it: the run's other steps run, and the step fails before it
+// connects, naming the connection and why.
 func TestMailAccountCheckedAtUse(t *testing.T) {
 	t.Parallel()
 
+	files := []struct {
+		name string
+		// unbound is the error for a server off the connection's bound
+		// hosts.
+		unbound string
+	}{
+		{name: "mail_account.yaml", unbound: "IMAP server imap.example.com:993 is not one"},
+		{name: "smtp_connection.yaml", unbound: "SMTP server smtp.example.com:587 is not one"},
+	}
 	tests := []struct {
 		name string
 		// home returns a dagu home for the case and the env that points
@@ -42,22 +51,27 @@ func TestMailAccountCheckedAtUse(t *testing.T) {
 		{
 			name: "UnboundHost",
 			home: func(t *testing.T) (string, []string) {
-				home := apiConnection(t, "smtp.example.com", "https://auth.example.com/token", true)
+				home := apiConnection(t, "pop.example.com", "https://auth.example.com/token", true)
 				return home.dir, home.env
 			},
-			want: "the token is sent only to the connection's bound hosts, and IMAP server imap.example.com:993 is not one",
 		},
 	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
+	for _, file := range files {
+		for _, tt := range tests {
+			t.Run(file.name+"/"+tt.name, func(t *testing.T) {
+				t.Parallel()
 
-			home, env := tt.home(t)
-			dagu := harness.NewRunner(t)
-			result := dagu.RunWithEnv(env, "start", "mail_account.yaml")
-			result.ExpectNonZeroExitCode()
-			dagu.ExpectFileContains("executed.txt", "executed")
-			expectRecorded(t, tt.want, home, dagu.ProjectPath("."))
-		})
+				want := tt.want
+				if want == "" {
+					want = "the token is sent only to the connection's bound hosts, and " + file.unbound
+				}
+				home, env := tt.home(t)
+				dagu := harness.NewRunner(t)
+				result := dagu.RunWithEnv(env, "start", file.name)
+				result.ExpectNonZeroExitCode()
+				dagu.ExpectFileContains("executed.txt", "executed")
+				expectRecorded(t, want, home, dagu.ProjectPath("."))
+			})
+		}
 	}
 }
