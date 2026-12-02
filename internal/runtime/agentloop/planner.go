@@ -205,6 +205,14 @@ func (p *Planner) decision(call llmpkg.ToolCall) Decision {
 		return decision
 	}
 
+	// The model sets only the inputs that the tool offers. Another name could
+	// set a variable of the child run, such as PATH or LD_PRELOAD.
+	if name, ok := p.catalog.undeclaredArg(call.Function.Name, args); ok {
+		decision.Kind = DecideInvalid
+		decision.Problem = fmt.Sprintf("tool %q has no input %q", call.Function.Name, name)
+		return decision
+	}
+
 	decision.Kind = DecideRunStep
 	decision.Step = step
 	decision.Args = args
