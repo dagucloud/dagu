@@ -211,6 +211,15 @@ func secretReference(name, secret string) string {
 	return fmt.Sprintf("the variable %q, the source of the secret %q", name, secret)
 }
 
+// listSecretHint tells how the step at path can get the secret. A step of
+// foreach.steps cannot list one.
+func listSecretHint(path, secret string) string {
+	if strings.Contains(path, ".foreach.steps[") {
+		return "a step of foreach.steps gets no secret"
+	}
+	return fmt.Sprintf("add %s to the secrets of the step", secret)
+}
+
 // dagOnlyField reports whether path, a DAG-level field, is one that only Dagu
 // reads and never hands to a process: the SSH login. Every other DAG-level
 // field reaches a process (Spec 103, "Step scope").
@@ -284,7 +293,7 @@ func validateSecretReferences(dag *ir.DAG, fields []ReferenceField, steps []trus
 			reported[key] = struct{}{}
 			what := secretReference(name, secret)
 			err := fmt.Errorf("step %q refers to %s, which it does not get; %s",
-				field.OwnerStepName, what, fmt.Sprintf("add %s to the secrets of the step", secret))
+				field.OwnerStepName, what, listSecretHint(field.OwnerStepPath, secret))
 			switch {
 			case isForeach && handedToBody(field.Path, field.OwnerStepPath):
 				err = fmt.Errorf("step %q passes %s to the steps of foreach.steps, which get no secret",
@@ -329,7 +338,7 @@ func validateHarnessSecretReferences(dag *ir.DAG, byPath map[string]*ir.Step, sh
 					}
 					errs = append(errs, ir.NewValidationError(fmt.Sprintf("harnesses.%s.%s", provider, key), nil,
 						fmt.Errorf("step %q uses the harness %q, which refers to %s; %s",
-							step.Name, provider, secretReference(name, secret), fmt.Sprintf("add %s to the secrets of the step", secret))))
+							step.Name, provider, secretReference(name, secret), listSecretHint(path, secret))))
 				}
 			}
 		}

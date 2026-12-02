@@ -93,6 +93,21 @@ steps:
 			wants: []string{`step "test" refers to the variable "SRC_API_KEY", the source of the secret "API_KEY", which it does not get; add API_KEY to the secrets of the step`},
 		},
 		{
+			name: "secret in a step of foreach.steps",
+			yaml: trustSecrets + `
+steps:
+  - id: push
+    secrets: [GIT_TOKEN]
+    run: git push origin HEAD
+  - id: each
+    foreach:
+      items: [a]
+      steps:
+        - run: echo "$GIT_TOKEN"
+`,
+			wants: []string{`refers to the secret "GIT_TOKEN", which it does not get; a step of foreach.steps gets no secret`},
+		},
+		{
 			name: "secret name with spaces",
 			yaml: trustSecrets + `
 steps:
@@ -266,6 +281,33 @@ steps:
       prompt: hello
 `,
 			wants: []string{"harnesses.adapter.headers.Authorization", `step "ask" uses the harness "adapter", which refers to the secret "API_KEY"`},
+		},
+		{
+			name: "source variable of a secret in a remote harness of a foreach body step",
+			yaml: trustSecrets + `
+harnesses:
+  adapter:
+    protocol: acp
+    transport: websocket
+    url: wss://agent.example/acp
+    cwd: /remote/workspace
+    headers:
+      Authorization: Bearer ${SRC_API_KEY}
+steps:
+  - id: push
+    secrets: [API_KEY]
+    run: echo hi
+  - id: each
+    foreach:
+      items: [a]
+      steps:
+        - action: harness.run
+          with:
+            provider: adapter
+            prompt: hello
+`,
+			wants: []string{"harnesses.adapter.headers.Authorization",
+				`which refers to the variable "SRC_API_KEY", the source of the secret "API_KEY"; a step of foreach.steps gets no secret`},
 		},
 		{
 			// The DAG container env reaches each step that runs in the
