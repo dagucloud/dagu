@@ -161,7 +161,8 @@ A step with no skill gets no section, and no tool `load_skill` or
 
 The tools `load_skill` and `read_skill_file` take places in the catalog. They
 count against `max_tools`. On a `chat.completion` step with a skill, a DAG tool
-with the name `load_skill` or `read_skill_file` is a validation error.
+or a tool step with the name `load_skill` or `read_skill_file` is a validation
+error.
 
 Dagu does not evaluate value references in the body of a skill.
 
