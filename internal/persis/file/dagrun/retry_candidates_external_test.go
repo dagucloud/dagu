@@ -4,6 +4,7 @@
 package dagrun_test
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"os"
@@ -156,8 +157,13 @@ func TestStoreListRetryCandidatesRemovesCandidateWhenRunIsGone(t *testing.T) {
 	assert.Empty(t, candidates)
 }
 
-// Allocations are counted for the whole process, so the test runs alone.
+// A scan reads a candidate file again only once its size or time changes. The
+// test edits each file in place to name a run that does not exist, keeping its
+// size and time: a scan returns the cached runs until the times change, and
+// none after.
 func TestStoreListRetryCandidatesCachesUnchangedFiles(t *testing.T) {
+	t.Parallel()
+
 	ctx := context.Background()
 	baseDir := t.TempDir()
 	repository := newFileRepository(baseDir, persis.DAGRunRepositoryOptions{LatestStatusToday: true})
@@ -180,25 +186,35 @@ func TestStoreListRetryCandidatesCachesUnchangedFiles(t *testing.T) {
 	}
 
 	from := persis.NewUTC(now.Add(-time.Hour))
-	var scanErr error
-	mtime := now
-	coldAllocs := testing.AllocsPerRun(5, func() {
-		mtime = mtime.Add(time.Second)
-		for _, path := range candidatePaths {
-			if err := os.Chtimes(path, mtime, mtime); err != nil {
-				scanErr = err
-				return
-			}
+	runIDs := func() []string {
+		candidates, err := repository.ListRetryCandidates(ctx, from)
+		require.NoError(t, err)
+		var ids []string
+		for _, candidate := range candidates {
+			ids = append(ids, candidate.DAGRunID)
 		}
-		_, scanErr = repository.ListRetryCandidates(ctx, from)
-	})
-	require.NoError(t, scanErr)
+		return ids
+	}
+	want := runIDs()
+	require.Len(t, want, 8)
 
-	warmAllocs := testing.AllocsPerRun(5, func() {
-		_, scanErr = repository.ListRetryCandidates(ctx, from)
-	})
-	require.NoError(t, scanErr)
-	assert.LessOrEqual(t, warmAllocs, coldAllocs*0.75)
+	mtimes := make([]time.Time, len(candidatePaths))
+	for i, path := range candidatePaths {
+		info, err := os.Stat(path)
+		require.NoError(t, err)
+		data, err := os.ReadFile(path)
+		require.NoError(t, err)
+		require.NoError(t, os.WriteFile(path, bytes.ReplaceAll(data, []byte("failed-run"), []byte("edited-run")), 0o600))
+		require.NoError(t, os.Chtimes(path, info.ModTime(), info.ModTime()))
+		mtimes[i] = info.ModTime()
+	}
+	assert.Equal(t, want, runIDs())
+
+	for i, path := range candidatePaths {
+		later := mtimes[i].Add(time.Second)
+		require.NoError(t, os.Chtimes(path, later, later))
+	}
+	assert.Empty(t, runIDs())
 }
 
 func TestStoreListRetryCandidatesBoundsCache(t *testing.T) {
