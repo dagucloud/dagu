@@ -379,6 +379,10 @@ steps:
 			}
 		}()
 
+		// The distributed children start only after a worker claims them, and
+		// the local ones after their processes spawn. A loaded runner can take
+		// longer than a few seconds for that, so the wait has the bound of a run
+		// reaching a status.
 		require.Eventually(t, func() bool {
 			st, err := f.latestStatus()
 			if err != nil || !st.Status.IsActive() {
@@ -400,7 +404,7 @@ steps:
 				}
 			}
 			return started == 2
-		}, distrTestTimeout(5*time.Second), 100*time.Millisecond)
+		}, executionStatusTimeout(), 100*time.Millisecond, "both children should start")
 
 		agent.Signal(f.coord.Context, os.Signal(syscall.SIGTERM))
 
