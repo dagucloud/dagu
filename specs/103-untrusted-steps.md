@@ -120,6 +120,8 @@ steps:
   `<step>.foreach.steps[<i>].secrets`.
 - in a DAG with step scope, a reference `${NAME}` to a secret, in a field of a step that does not
   list `NAME`. The error names the step, the field and the name.
+- in a DAG with step scope, a reference `${NAME}` to a secret in `env` of a `foreach` step. The
+  error names the step, the field and the name.
 
 ### Step scope
 
@@ -131,8 +133,9 @@ steps:
 An agent DAG always has step scope, because its agent step is untrusted.
 
 A secret that a step gets is a variable of the step process and a value for `${NAME}` in the fields
-of the step. A secret that the step does not get is absent from both. Dagu masks the values of all
-secrets of the run in every log and every record, as in Spec 069.
+of the step. A secret that the step does not get is absent from both. The `env` of a `foreach` step
+reaches each step of its body, so in a DAG with step scope it carries no secret value to them. Dagu
+masks the values of all secrets of the run in every log and every record, as in Spec 069.
 
 ### Resolution
 

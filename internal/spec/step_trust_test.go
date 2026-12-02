@@ -146,6 +146,23 @@ steps:
 			wants: []string{"steps[0].foreach.steps[0].secrets", `the key "secrets" is not valid in a step of foreach.steps`},
 		},
 		{
+			// A foreach step passes its env to each body step, which gets no
+			// secret.
+			name: "secret in the env of a foreach step",
+			yaml: trustSecrets + `
+steps:
+  - id: each
+    secrets: [GIT_TOKEN]
+    env:
+      - TOKEN: ${GIT_TOKEN}
+    foreach:
+      items: [a]
+      steps:
+        - run: echo "$TOKEN"
+`,
+			wants: []string{"steps[0].env[0]", `step "each" passes the secret "GIT_TOKEN" to the steps of foreach.steps, which get no secret`},
+		},
+		{
 			name: "secrets is a list",
 			yaml: trustSecrets + `
 steps:

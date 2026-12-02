@@ -157,8 +157,15 @@ func validateSecretReferences(dag *ir.DAG, steps []trustStep, declared map[strin
 			continue
 		}
 		scope := ir.StepSecretScope{Scoped: true}
-		if owner, ok := byPath[field.OwnerStepPath]; ok {
+		owner, ok := byPath[field.OwnerStepPath]
+		if ok {
 			scope = dag.SecretScopeOf(*owner)
+		}
+		// A foreach step passes its env to each body step, which gets no
+		// secret.
+		bodyEnv := ok && owner.Foreach != nil && strings.HasPrefix(field.Path, field.OwnerStepPath+".env[")
+		if bodyEnv {
+			scope = ir.StepSecretScope{Scoped: true}
 		}
 		for _, name := range cmnvalue.EnvReferenceNames(field.Value) {
 			if _, isSecret := declared[name]; !isSecret || scope.Allows(name) {
@@ -169,9 +176,13 @@ func validateSecretReferences(dag *ir.DAG, steps []trustStep, declared map[strin
 				continue
 			}
 			reported[key] = struct{}{}
-			errs = append(errs, ir.NewValidationError(field.noticeFieldPath(), nil,
-				fmt.Errorf("step %q refers to the secret %q, which it does not get; add %s to the secrets of the step",
-					field.OwnerStepName, name, name)))
+			err := fmt.Errorf("step %q refers to the secret %q, which it does not get; add %s to the secrets of the step",
+				field.OwnerStepName, name, name)
+			if bodyEnv {
+				err = fmt.Errorf("step %q passes the secret %q to the steps of foreach.steps, which get no secret",
+					field.OwnerStepName, name)
+			}
+			errs = append(errs, ir.NewValidationError(field.noticeFieldPath(), nil, err))
 		}
 	}
 	return errs
