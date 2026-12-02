@@ -88,8 +88,8 @@ It must not be treated as product behavior until implementation catches up.
 | [087: Label Filters](087-label-filters.md) | Implemented |
 | [088: Node Inventory](088-node-inventory.md) | Partially implemented |
 | [089: Node Targeting](089-node-targeting.md) | Partially implemented |
-| [090: Agent Tools](090-agent-tools.md) | Partially implemented |
-| [091: Agent Node](091-agent-node.md) | Partially implemented |
+| [090: Agent Tools](090-agent-tools.md) | Not implemented |
+| [091: Agent Node](091-agent-node.md) | Not implemented |
 | [092: Agent Workers](092-agent-workers.md) | Not implemented |
 | [093: Model Connections](093-model-connections.md) | Not implemented |
 | [094: AI Gateway](094-ai-gateway.md) | Implemented |

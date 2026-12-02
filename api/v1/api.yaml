@@ -16064,6 +16064,33 @@ paths:
         default:
           $ref: "#/components/responses/ConnectionError"
 
+  /connections/{name}/import:
+    parameters:
+      - $ref: "#/components/parameters/ConnectionName"
+      - $ref: "#/components/parameters/ConnectionWorkspace"
+      - $ref: "#/components/parameters/RemoteNode"
+    post:
+      summary: "Import a refresh token into a new connection"
+      description: "Creates a connected oauth2 connection from an existing refresh token, such as one a mail account's oauth block holds, with no consent. A refresh token that a connection on this server stores, or was imported from, is refused with 409. The server fetches a token with it once and reads the account and granted scopes from the answer; a refused or failed fetch returns 502 with the provider's error, and nothing is stored. Replace every copy of the token, such as each oauth block that holds it, with the connection: a copy left behind refreshes on its own, and a provider that revokes reused tokens can break both. No response holds the token. Needs manager or above in the workspace."
+      operationId: "importConnection"
+      tags:
+        - "connections"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ImportConnectionRequest"
+      responses:
+        "201":
+          description: "Connection imported"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ImportConnectionResponse"
+        default:
+          $ref: "#/components/responses/ConnectionError"
+
   /connections/{name}/test:
     parameters:
       - $ref: "#/components/parameters/ConnectionName"
@@ -26885,6 +26912,53 @@ components:
             type: string
         allowTokenExport:
           type: boolean
+
+    ImportConnectionRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - app
+        - scopes
+        - boundHosts
+        - refreshToken
+      properties:
+        app:
+          type: string
+          description: "The ID of an oauth2 app whose client the refresh token was issued to."
+        grant:
+          type: string
+          description: "The grant a reconnect signs in with. Defaults to authorization_code; device_code needs a public client with a device authorization URL."
+          enum:
+            - authorization_code
+            - device_code
+        scopes:
+          type: array
+          description: "The scopes a reconnect asks for. The granted scopes are read from the token response, or are these when it names none."
+          items:
+            type: string
+        boundHosts:
+          type: array
+          description: "Hostnames or host:port entries, without a scheme, path, or wildcard."
+          items:
+            type: string
+        refreshToken:
+          type: string
+          writeOnly: true
+          description: "The refresh token to import. It is stored encrypted and never returned."
+
+    ImportConnectionResponse:
+      type: object
+      required:
+        - connection
+        - duplicates
+      properties:
+        connection:
+          $ref: "#/components/schemas/Connection"
+        duplicates:
+          type: array
+          description: "The other connections of the workspace that hold the same account through the same client."
+          items:
+            type: string
 
     UpdateConnectionRequest:
       type: object

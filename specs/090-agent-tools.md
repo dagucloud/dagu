@@ -2,28 +2,27 @@
 
 ## Status
 
-Partially implemented.
+Not implemented.
 
-Implemented: skills, the key `dags` and the tool map of `chat.completion` and
-of `agent.run`. The tool map has the category `mcp`, and `agent.run` has the
-category `builtin` too. The key `params`, the limits of the catalog and the
-record of the catalog are implemented too. The named form of an `mcp` entry is implemented. It
-names a MCP server entry of the AI page. See [Spec 095](095-mcp-servers.md).
-
-Not implemented: tool steps (`tool_for`) and the approval of a tool call by a
-person. The sections that define these stay as target behavior.
+This spec describes planned behavior. No version of Dagu reads the keys
+`dags`, `skills`, `max_tools`, `tool_result_max_bytes` and `tool_for`, the
+tool map, the inline entry of `mcp_servers`, or the configuration block
+`agent_tools`, yet. `chat.completion` takes the list form of `tools`, as
+[Spec 059](059-chat-completion.md#tool-calling) states. Each change that
+implements a part of this spec updates this status.
 
 ## Scope
 
 This spec defines:
 
-- the `skills` key of a step and the search of the `skills/` directory
-- the use of skills by a step: the system message and the tool `load_skill`
-  (the skill folders and the format are in [Spec 096](096-skills.md))
+- the `skills` key of a step
+- the use of skills by a step: the system message and the tools `load_skill`
+  and `read_skill_file`
 - the key `dags` of `chat.completion` and `agent.run`, and the keys `name` and
   `params` of an entry
-- the tool map in `with.tools` of `chat.completion` and `agent.run`, and its
-  category `mcp`
+- the tool map in `with.tools` of `agent.run`
+- the inline entry of `mcp_servers`, which names an MCP server in the DAG
+  file, and the place of the tools of `mcp_servers` in the catalog
 - the limits of the catalog
 - tool steps, which a step declares with `tool_for`
 - the effective catalog of a step and its record
@@ -32,25 +31,27 @@ This spec defines:
 This spec does not define:
 
 - the loop of tool calls. See [Spec 059: Chat Completion Action](059-chat-completion.md).
-- the format of a skill, the skill folder, the API of the skills and the tool
-  `read_skill_file`. See [Spec 096: Skills](096-skills.md).
+- the format of a skill, the skill folder and the API of the skills. See
+  [Spec 096: Skills](096-skills.md).
 - the tool bridge of a CLI agent, the mount of the skills of a CLI agent and
   the other keys of `agent.run`. See [Spec 091: Agent Node](091-agent-node.md).
 - the action catalog of an agent DAG. See [Spec 032: Agent DAGs](032-agent-dag.md).
 - the approval of a tool call by a person
 - MCP servers that Dagu starts as a local process
-- the MCP server entries of the AI page, their credentials and the MCP relay. See
-  [Spec 095](095-mcp-servers.md).
+- the key `mcp_servers` and its entries that name a connection. See
+  [Spec 095](095-mcp-servers.md#one-key).
+- the model of a step. See [Spec 093](093-model-connections.md#steps).
 - remote action packages as tools
-- REST, Web UI, MCP server, authentication or authorization behavior
+- REST, MCP server, authentication or authorization behavior, and Web UI
+  behavior other than the [UI contract](#ui-contract)
 
 ## Goal
 
 A workflow author gives tools to a model in two places. The key `dags` lists the
-DAGs that the model can call. The key `tools` is a map for the other sources, with
-one category for each source. The author writes each tool one time. A CLI agent
-also has its own tools. The author selects them in the category `builtin`. The
-author gives instructions to the model in skills.
+DAGs that the model can call. The key `mcp_servers` names the MCP servers, in
+the DAG file or through a connection. The author writes each tool one time. A
+CLI agent also has its own tools. The author selects them in the category
+`builtin` of `tools`. The author gives instructions to the model in skills.
 
 ## Related Specs
 
@@ -60,7 +61,11 @@ author gives instructions to the model in skills.
 - [Spec 032: Agent DAGs](032-agent-dag.md)
 - [Spec 059: Chat Completion Action](059-chat-completion.md)
 - [Spec 091: Agent Node](091-agent-node.md)
+- [Spec 093: Model Connections](093-model-connections.md)
+- [Spec 095: MCP Servers](095-mcp-servers.md)
 - [Spec 096: Skills](096-skills.md)
+- [Spec 102: Projects](102-projects.md)
+- [Spec 104: References to Agent Output](104-agent-output.md)
 
 ## Terms
 
@@ -69,7 +74,7 @@ and a JSON Schema for its arguments.
 
 The key `dags` is a list of entries. Each entry gives one DAG as a tool. The tool
 map is the value of `with.tools`. A category is one key of the tool map. An entry
-is one item of `dags`, or one item of the list of a category.
+is one item of `dags`. An inline entry is an item of `mcp_servers` with `url`.
 
 A skill is a folder that holds the instructions of one task. The file `SKILL.md`
 of the folder defines the skill. See [Spec 096](096-skills.md).
@@ -87,21 +92,18 @@ A skill gives instructions to the model. The model reads the instructions only
 when it needs them. This keeps the system message short.
 
 [Spec 096: Skills](096-skills.md) defines the skill folders, the format of
-`SKILL.md`, the rules that refuse a skill, the hash and the API. It also defines
-the tools `load_skill` and `read_skill_file`, and the mount of a skill for a CLI
-agent.
-This section defines the `skills` key of a step and the part of the use that
-belongs to the tool map.
+`SKILL.md`, the rules that refuse a skill, the hash and the API.
+[Spec 091](091-agent-node.md) defines the mount of a skill for a CLI agent.
+This section defines the `skills` key of a step and the use of a skill by a
+`chat.completion` step.
 
 ### Skill files
 
-The skills directory is named `skills`. Dagu looks for it in the directory of
-the DAG file, then in each parent directory, at most 8 levels up. The search
-stops at the DAGs directory of the Dagu configuration when the file is inside
-it. The `skills`
-directory of the DAGs directory is the last choice. It serves a DAG that has no
-file. The `skills` directory at the root of the DAGs directory does not hold
-workflows. Dagu does not list its files as DAGs.
+A step reads its skills from the skills directory of its project, as
+[Spec 096](096-skills.md#terms) states: the directory `skills` at the top of
+the DAG directory of the project. A library DAG reads the skills of the project
+that runs it. Dagu reads no other directory for skills: not a `skills`
+directory next to the DAG file or in a parent directory.
 
 The folder `skills/<name>/` defines the skill `<name>`. A skill that does not
 follow the format of Spec 096 is refused: Dagu never loads it.
@@ -117,12 +119,17 @@ both actions: `skills must be a list of skill names`. An empty list is valid.
 The key is valid in the `with` of a `chat.completion` step, in the `with` of an
 `agent.run` step, and in the `llm` block. A step names at most 20 skills. Dagu
 counts the names before it reads a folder. A name that occurs twice counts
-once. The estimated catalog of the skills is at most 2000 tokens. See
-[Spec 096](096-skills.md).
+once. The catalog of the skills is the lines `- <name>: <description>`. Its
+estimate is at most 2000 tokens: the size in bytes divided by 3.7, as for the
+body in [Spec 096](096-skills.md#the-rules).
 
 Dagu reads the skill folders when it loads the DAG. The DAG that Dagu saves for
-the run holds a snapshot of each skill: the body, the hash and the files. A DAG
-with no `skills` key does not read the skills directory.
+the run names each skill by its name and its hash, the version of
+[Spec 096](096-skills.md#the-hash), and holds no file of a skill. Each attempt
+of the run, on any host, uses that version. Dagu stores the files of a version
+once, however many runs name it, and keeps them at least as long as a stored
+run names the version. A DAG with no `skills` key does not read the skills
+directory.
 
 ### Use at run time
 
@@ -134,26 +141,33 @@ them as folders, and the step has no tool `load_skill`.
 The tool `load_skill` has one input, `name`. The schema of `name` lists the
 names of the skills. The tool returns the body of the skill. Dagu limits the
 result with the limit `tool_result_max_bytes`. A name outside the schema gives
-an error result to the model. When a skill has a text file in `references/` or
-`scripts/`, Dagu adds the tool `read_skill_file` too. See
-[Spec 096](096-skills.md).
+an error result to the model.
+
+When a skill has a text file in `references/` or `scripts/`, Dagu adds the
+tool `read_skill_file` too. It has two inputs, `name` and `path`. It returns
+the text of one such file of the version that the run names. Any other path,
+and a file that Spec 096 marks `file-too-large-to-read`, give an error result
+to the model.
 
 Dagu adds the section `Skills` to the first system message of each request. It
 puts a system message first when the request has none. The section lists each
 skill as `- <name>: <description>`. It tells the model to call `load_skill`
 with a name. The session record of the step does not hold this section.
 
-A step with no skill gets no section and no `load_skill` tool.
+A step with no skill gets no section, and no tool `load_skill` or
+`read_skill_file`.
 
 The tools `load_skill` and `read_skill_file` take places in the catalog. They
 count against `max_tools`. On a `chat.completion` step with a skill, a DAG tool
-with the name `load_skill` or `read_skill_file` is a validation error.
+or a tool step with the name `load_skill` or `read_skill_file` is a validation
+error.
 
 Dagu does not evaluate value references in the body of a skill.
 
 ### Skill record
 
-The record of the catalog shows `load_skill` as a tool with the source `skills`.
+The record of the catalog shows `load_skill` and `read_skill_file`, when the
+step has them, as tools with the source `skills`.
 
 Dagu also saves the skills of the step with the session record. For each skill,
 the record has the name, the description and the hash. The record has no body.
@@ -161,7 +175,7 @@ the record has the name, the description and the hash. The record has no body.
 ### Skill errors
 
 `dagu validate` rejects these cases. It exits with a nonzero code. The error
-names the skill, the file, the rule and the directories that Dagu searched.
+names the skill, the file and the rule.
 
 - a skill that does not exist
 - a skill that breaks a rule of the format. See [Spec 096](096-skills.md).
@@ -184,6 +198,8 @@ The error gives the path of the key. An empty list is valid.
 
 To offer an action to a model, write a DAG with one step that runs the action.
 Then list the DAG in `dags`. The inputs of the action are the params of the DAG.
+On an `agent.run` step, the DAG reads an input that the model sets only in the
+forms of [Spec 104](104-agent-output.md#the-two-allowed-forms).
 
 The DAG is a DAG of the DAGs directory, or a DAG of the same file. A DAG that
 Dagu cannot find fails the step when it starts. The error names the DAG. The
@@ -192,18 +208,16 @@ parameters of the DAG, as in Spec 059. The tool description is the
 description of the DAG. For a DAG with no description, the tool description is
 `Run the DAG <name>.`
 
-A call runs the DAG as a child run. The arguments of the model and the fixed
-inputs become its params, as one JSON object of strings. A value cannot add or
-change another param. A call with an argument that the schema of the tool does
-not show gets the error result `tool "<tool>" has no input "<name>"`, and no
-child run starts. The result is the JSON text of the declared outputs of the
-child run.
+A call runs the DAG as a child run, as
+[Spec 059](059-chat-completion.md#tool-calling) states for a DAG of the list
+form. The fixed inputs of the entry join the arguments of the model in the
+params of the child run.
 
-On an `agent.run` step, the tool bridge refuses some tool DAGs. Such a DAG has a
-command text that refers to an input that the model sets, as
-`${params.<name>}` or `${env.<name>}`. Dagu would put the value of the model in the command. The
-error tells the author to write `"$<name>"`, which the shell reads as data. A
-`chat.completion` step does not make this check.
+A tool DAG must not evaluate text that the model sets.
+[Spec 059](059-chat-completion.md#tool-calling) states the check of a
+`chat.completion` step. [Spec 104](104-agent-output.md#when-dagu-checks)
+states the check of an `agent.run` step: an input that the model sets is
+agent data.
 
 ### params
 
@@ -225,24 +239,21 @@ that the schema does not declare fails the step when it starts.
 
 ## The tool map
 
-`with.tools` of a `chat.completion` step or of an `agent.run` step is a map. It
-has a closed schema. Each key is a category.
+`with.tools` of an `agent.run` step is a map. It has a closed schema. Each key
+is a category.
 
 | Category | Type | Entries |
 | --- | --- | --- |
-| `mcp` | list | Each entry names a remote MCP server. See [mcp](#mcp). |
-| `builtin` | object | `agent.run` only. The built-in tools of the CLI agent. See [The builtin category](#the-builtin-category). |
+| `builtin` | object | The built-in tools of the CLI agent. See [The builtin category](#the-builtin-category). |
 
 An unknown category, an unknown key in an entry, or a duplicate key is a
 validation error. The error gives the path of the key. A string in place of
 the map is a validation error. A list is valid only in the deprecated list form:
 see [The list form of tools](#the-list-form-of-tools-deprecated).
 
-`chat.completion` accepts the category `mcp`. A `builtin` category
-on a `chat.completion` step is a validation error. `agent.run` accepts the two
-categories. Its CLI agent gets the tools of `dags` through the tool bridge of
-[Spec 091](091-agent-node.md#tool-bridge). It gets each `mcp` entry as an MCP
-server of its config.
+On a `chat.completion` step, `tools` takes only the list form. A map there is a
+validation error. The CLI agent of `agent.run` gets the tools of `dags` through
+the tool bridge of [Spec 091](091-agent-node.md#tool-bridge).
 
 ### The list form of tools (deprecated)
 
@@ -263,73 +274,54 @@ is a validation error that names the key `dags`.
 - `tools` has one form. Do not put a map in a list.
 - The list form and the key `dags` in the same step are a validation error. Use
   one of them.
-- `dagu validate` accepts the list form and exits with code 0. It prints a
-  warning on its output: "Deprecated DAG syntax: <path>.tools: The list form of
-  `tools` is deprecated. Use the key dags." The text `<path>` is the path of the
-  block, such as `steps[0].with`.
-- The UI shows a note on a step with the list form. The editor writes the key
-  `dags` when the author edits the step for the first time.
+- `dagu validate` accepts the list form and exits with code 0. It prints the
+  warning of a deprecated construct of
+  [Spec 002](002-yaml-schema.md#command):
+  `Step "<step>": the list form of tools is deprecated. Use dags.` In the `llm`
+  block, the construct is named `DAG` in place of `Step "<step>"`.
 
-### mcp
+## MCP servers
 
-An entry of `mcp` has these keys.
+A step names each MCP server in `mcp_servers`, as
+[Spec 095](095-mcp-servers.md#one-key) states. An entry names a connection with
+`connection`, or names the server in the DAG file with `url`: an inline entry.
+An inline entry needs no connection, so the DAG file alone runs the step.
+`with.tools` has no category for MCP servers.
+
+An inline entry has these keys.
 
 | Key | Type | Rule |
 | --- | --- | --- |
-| `name` | string | Required. Matches `^[a-z][a-z0-9-]*$`. The label of the server, or the name of a MCP server entry. The name of a named entry matches `^[a-z][a-z0-9-]{0,63}$`, the rule of a MCP server entry. |
-| `url` | string | Required for an inline entry. The scheme MUST be `http` or `https`. A named entry has no `url`. |
-| `headers` | map | Optional. Strings only. Valid with `url` only. |
-| `allow` | list | Required. Not empty. Names of server tools. |
+| `name` | string | Required. Follows the rule of a connection name in [Spec 107](107-connections.md#names). |
+| `url` | string | Required. The scheme MUST be `http` or `https`. |
+| `headers` | map | Optional. String values. A name and a value follow the rules of a header of a static connection in [Spec 095](095-mcp-servers.md#static-credentials). |
+| `tools` | list | Optional. As for an entry that names a connection. |
+| `unattended` | list | Optional. As for an entry that names a connection. |
 
-Two entries with the same `name` are a validation error. The name `dagu`
-belongs to the tool bridge of Spec 091 and is a validation error.
+An entry has `connection` or `url`, never both. Two inline entries with the
+same `name`, an inline entry whose `name` is the connection of another entry,
+and the name `dagu`, which belongs to the tool bridge of Spec 091, are
+validation errors.
 
-An entry with no `url` is a named entry. It names a MCP server entry of the MCP
-tab of the AI page. The URL and the credentials of the server stay in the
-coordinator. The MCP traffic of the step goes through the relay of the gateway.
-The key `allow` stays required. The coordinator refuses a `tools/call` for a tool
-outside `allow`. A named entry with `headers` is a validation error.
+Dagu resolves `url` and the `headers` values when the step starts. A value can
+hold a value reference, such as a secret. Dagu does not write a header value
+in a log or in a record.
 
-An entry with `url` is an inline entry. It needs no gateway. A header value of an inline entry is visible to the agent in the MCP
-config of the attempt. Use a named entry for a credential. See [Spec
-095](095-mcp-servers.md#mcp-servers-with-credentials).
+The MCP gateway of [RFC 026](../rfcs/026-mcp-tools-for-ai-steps.md) serves an
+inline entry. It sends the header values only to `url`, follows no redirect,
+and removes the values from what the server returns, so the agent never sees
+them. RFC 026 counts each tool of an inline entry as a write tool, as for a
+static connection. The gateway lists the tools when the step starts. A
+failed listing, or one of more than 1,000 tools or 1,000 pages, fails the step,
+as for a tool catalog of [Spec 107](107-connections.md#tool-catalog).
 
-Only a `chat.completion` step and an `agent.run` step can have a named entry. The
-`llm` block of a DAG cannot have one. A named entry also needs a worker that
-announces the capability `ai_relay.v1`.
+On a `chat.completion` step, the tools that the gateway offers join the
+catalog. RFC 026 gives their tool names, with the `name` of an inline entry in
+place of a connection. Each one takes part in the check of
+[Tool names](#tool-names) and counts against `max_tools`.
 
-On an `agent.run` step, the CLI agent connects to the server, lists its tools
-and calls them. Dagu writes the server in the MCP config of the attempt. The
-rules below about the connection and the calls are for `chat.completion`. See
-[Spec 091](091-agent-node.md#tool-bridge).
-
-Dagu resolves `url` and the `headers` values when the step starts. Dagu does not
-write a header value in a log or in a record.
-
-Dagu connects with the MCP streamable HTTP transport and calls `tools/list`.
-Each name in `allow` MUST be in the list of the server. A name that the server
-does not list fails the step. The error names the tool and the URL. A failed
-connection at this point fails the step.
-
-For a named entry, Dagu connects to the relay of the step on `127.0.0.1`, with the
-secret of the relay. The coordinator connects to the server with the credentials
-of the entry. Dagu reads `tools/list` through the relay when the step starts.
-
-Only the tools in `allow` join the catalog. Each one keeps the description and
-the input schema that the server gives. Its tool name is
-`<name>_<server tool name>`. Dagu replaces each character of the server tool
-name outside `[A-Za-z0-9_-]` with `_`. The allow rule of a CLI agent keeps the
-server tool name as the server gives it.
-
-A call runs `tools/call` with the arguments of the model and the server tool
-name. The result is the text content of the reply, joined with a line end. A
-reply with `isError` set to true or a failed call gives an error result to the
-model. The step does not fail.
-
-Dagu limits the connection, the call `tools/list` and each call to 30 seconds.
-The limit is fixed. An expired limit before the end of `tools/list` fails the
-step. An expired limit
-during a call gives an error result to the model.
+On an `agent.run` step, the CLI agent reaches every server of `mcp_servers`
+through the gateway, as Spec 095 states.
 
 ## Tool names
 
@@ -342,13 +334,15 @@ validation error.
 
 Two entries of `dags` that give the same tool name are a validation error. The
 error names the two entries by their paths, such as `llm.dags[0]` and
-`llm.dags[1]`. Two entries with the same `name` are the same error.
+`llm.dags[1]`. Two entries with the same `name` are the same error. For this
+check, a tool step counts as an entry of `dags` of each of its targets.
 
-The tool names of an `mcp` entry are known when the step starts. A name that
-another tool of the catalog has, or a name longer than 64 characters, fails
-the step. The error names the two sources.
+The tool names of `mcp_servers` are known when the step starts. A name that
+another tool of the catalog has fails the step. The error names the two
+sources.
 
-The name `load_skill` is a validation error when the step has a skill.
+On a `chat.completion` step with a skill, the names `load_skill` and
+`read_skill_file` are a validation error.
 
 The name `respond` is a validation error when the step has `output_schema`.
 
@@ -369,8 +363,12 @@ A step MUST NOT depend on a tool step. A tool step MUST NOT have `router`.
 Dagu evaluates the `preconditions` of a tool step when it builds the catalog.
 Dagu does not offer a tool step that has an unmet precondition.
 
-The tool name follows the rules of [Spec 032](032-agent-dag.md): it comes from
-the `id`, or the `name` when there is no `id`. The tool description is the
+A tool step is a tool of the catalog of each target. It takes part in the
+check of [Tool names](#tool-names) and counts against `max_tools`.
+
+The tool name comes from the `id` of the step, or its `name` when there is no
+`id`. The character rule and the length rule of [Tool names](#tool-names)
+apply. Dagu does not truncate the name or add a suffix. The tool description is the
 `description` of the step. When the step has none, it is the description of
 its custom action. Otherwise it is a generated sentence that names the step.
 
@@ -382,8 +380,18 @@ The schema is as follows.
   [Spec 032](032-agent-dag.md).
 - For any other step, the tool has no arguments.
 
-A call resets the step and runs it. One tool step runs at most 5 times in one
-DAG run. A later call is refused as a tool error.
+A tool step must not evaluate text that the model sets: an input of this
+schema. The target step fails when it starts if the template of the custom
+action puts such an input into a command, a script, a precondition or an
+`eval`. An env entry of the template whose value holds such an input counts
+as an input, as in [Spec 059](059-chat-completion.md#tool-calling). The child DAG of a `dag.run` tool step gets the check of a tool DAG in
+[Spec 059](059-chat-completion.md#tool-calling).
+
+A call resets the step and runs it. One call is one run, the retries and
+repeats of the step included. Calls to one tool step run one at a time,
+from one target or from several: a call made while the step runs waits for
+that run to end. One tool step runs at most 5 times in one DAG run, across all
+its targets. A later call is refused as a tool error.
 
 The result for the model has the status, the declared outputs, and a tail of
 stdout and stderr. Dagu limits the result to `tool_result_max_bytes` bytes. A
@@ -418,18 +426,20 @@ Dagu stops at start. The error names the variable and the key, and never shows t
 config: the environment variable DAGU_AGENT_TOOLS is not read: set the block agent_tools in the configuration file
 ```
 
-The limit of an MCP connection, of `tools/list` and of a call is 30 seconds. It
-is fixed.
+The limit of the connection, of `tools/list` and of a call of an inline entry
+is 30 seconds. It is fixed.
 
 ## The effective catalog
 
 Dagu builds the effective catalog when the step starts. It does these actions
 in order:
 
-1. Take the entries of `dags`, then the entries of `mcp`, each in the order that
-   the author wrote them.
-2. Resolve `params`, `url` and `headers`.
-3. Read the tools of each `mcp` entry that stays.
+1. Take the entries of `dags`, then the tool steps that serve the step, then
+   the servers of `mcp_servers`, each in the order that the author wrote them.
+   Then take `load_skill` and `read_skill_file`, when the step has them.
+2. Resolve `params`, and the `url` and `headers` of each inline entry. Drop
+   each tool step that has an unmet precondition.
+3. Read the tools of each server of `mcp_servers`.
 4. Compute the tool names and check them.
 5. Check the number of tools.
 
@@ -446,11 +456,13 @@ The loop continues, as in [Spec 059](059-chat-completion.md).
 
 Dagu saves the effective catalog with the session record of the step. For
 each tool, the record has the name, the description, the schema and the
-source. The source is one of `dag:<name>`, `mcp:<name>` or `skills`.
+source. The source is one of `dag:<name>`, `step:<tool name>`, `mcp:<name>` or
+`skills`. For `mcp`, `<name>` is the connection or the `name` of an inline
+entry.
 
 The record of an `agent.run` step holds the tools of its tool bridge: the
-entries of `dags`. The CLI lists the tools of an `mcp` entry, so
-the record does not hold them.
+entries of `dags`. The CLI lists the tools of `mcp_servers` through the
+gateway, so the record does not hold them.
 
 The record has no header values and no fixed input values.
 
@@ -459,8 +471,8 @@ The record has no header values and no fixed input values.
 The category `builtin` of `with.tools` of an `agent.run` step selects the
 built-in tools of the CLI agent. It is valid on `agent.run` only. The CLI agent
 runs these tools itself. The key `dags` reaches the CLI agent through the tool
-bridge. The category `mcp` of the same map reaches it as MCP servers of its
-config.
+bridge. The servers of `mcp_servers` reach it through the gateway of
+[Spec 095](095-mcp-servers.md#one-key).
 
 The keys of `builtin` are `read`, `write`, `edit`, `search` and `shell`. Any
 other key is a validation error. The value of the first four is `true`. The
@@ -486,102 +498,46 @@ Dagu evaluates its tools in the same way as for a direct step.
 ## UI contract
 
 The editor shows three kinds of tool: a DAG tool, an MCP server and a built-in
-tool. Each kind has one icon, one short label and one color. The label is `DAG`,
-`MCP` or `Built-in`. Each place of the editor uses the same icon, label and color
-for a kind. The places are the canvas, the Tools section of the step form, the
-list of choices and the tool panel. The
-tooltip of a tool names its kind and its source: the DAG name or the host of the
-MCP URL.
+tool. Each kind has one label: `DAG`, `MCP` or `Built-in`. Each place of the
+editor that shows a tool uses the same label for its kind. A chat step takes
+DAG tools and MCP servers. An agent step takes DAG tools, MCP servers and
+built-in tools. The run view shows the tools of a step read-only.
 
-The Tools card of a step on the canvas lists the tools in groups, in the order
-DAG, MCP and built-in. A group has a heading when the step has more than
-one kind of tool. A built-in row shows the number of shell patterns that it
-allows.
+The editor shows a note on a step with the list form of `tools`. It writes the
+key `dags` when the author edits the step for the first time.
 
-- A click on a tool row selects the tool entry. The panel of the tool opens at
-  the right. The selection of a tool is the selection of its step.
-- The add row of the card, and the add button of the Tools section, open the
-  list of choices at the right. The list has one group for each kind that the
-  step takes. A chat step takes DAG tools and MCP servers. An agent step takes
-  DAG tools, MCP servers and built-in tools.
-- When the user picks a choice, the editor writes the new entry in the YAML. The
-  panel of the new tool then replaces the list of choices. The focus is on the
-  first field of the panel.
-- The Tools section of the step form is a compact list. A row has the icon and
-  the label of the kind, the name and a delete button. A click on a row opens
-  the panel of the tool.
-- The panel of a tool has the same parts as the step form. It has a title bar
-  with the icon, the name and a way back to the step. It has sections with their
-  issue counts, the same fields and a YAML section for the entry. A DAG tool has the sections
-  General and Parameters. An MCP server has the sections
-  General, Connection and Allowed tools. The built-in tools of a step are one
-  entry with one section.
-- The delete button of the panel removes the entry and closes the panel. Escape,
-  the close button and the selection of another step close the panel.
-- The run view shows the same panel, read-only. The calls of each tool in the
-  run stay on the rows of the card.
-
-### Skills in the editor
-
-The Skills slot of a step on the canvas follows the same rules as the Tools
-slot. It has one of two forms. A step with no skill shows a small round "+"
-node. A step with one skill or more shows a Skills card with one row for each
-skill and an add row.
-
-- The "+" node and the add row open the list of skills at the right. The list
-  shows the skills of the `skills/` directory. A pick writes the name in
-  `with.skills`.
-- A click on a skill row opens the Skills panel of the step at the right. The
-  panel lists the names of `with.skills`, with the description of each skill
-  and a link to its page. A skill with an error shows the reason of the server.
-- The tab Skills of the AI page lists the skills of the server. It creates,
-  changes, downloads and deletes a skill with its files. [Spec 096](096-skills.md)
-  defines the contract. [Spec 093](093-ai-endpoints.md) defines the AI page.
-- A skill with an error is shown as not usable, with the reason.
-
-The Tools slot has the same two forms. It is a small round "+" node when the
-step has no tool, and a card when it has one tool or more. The Model slot always
-shows its own node.
-
-Top to bottom, the slots sit beside the step: the Model and the Skills on its
-left, the Tools on its right. Left to right, the slots sit under the step. The
-link of a slot leaves the side of the step that faces its node. The box of
-the step grows with its nodes. It is wider top to bottom and taller left to
-right. No node touches the previous step, the next step or their links.
-
-The user can drag each node of a slot (Model, Prompt, Skills, Tools or a "+"
-node) alone. The step and the other nodes stay in place. The link follows the
-node. When the node goes to the other side of the step, the link leaves the side
-that faces it. When the user drags the step, its nodes move with it and keep
-their offsets. A new layout drops the moves: a change of direction, a change of
-the shape of the graph or the align button. The editor does not save the moves
-in the YAML or in the browser. A frozen canvas moves no node. A click that ends
-a drag does not open a node.
+The editor offers the skills that the API of
+[Spec 096](096-skills.md#the-api) lists. A pick writes the name in
+`with.skills`. A skill with an error is shown as not usable, with the reason
+of the server.
 
 ## Errors
 
 `dagu validate` rejects these cases. It exits with a nonzero code. The error
 gives the path of the key.
 
-- an unknown category, an unknown key or a duplicate key in the tool map or in
-  an entry. The error names the key and the valid keys.
+- an unknown category, an unknown key or a duplicate key in the tool map, in
+  an entry or in an inline entry. The error names the key, as
+  [Spec 002](002-yaml-schema.md#command) states.
 - a value of `tools` that is neither a map nor a list of DAG names
-- a value of `dags`, or of a category, that is not a list
+- a value of `dags` that is not a list, or a value of `builtin` that is not
+  an object
 - an item of the deprecated list form of `tools` that is not the name of a DAG
-- an entry with no `name`, or an `mcp` entry with no `allow`
-- an `mcp` entry with `headers` and no `url`, or with a `url` that is empty
-- an `mcp` entry with no `url` in the `llm` block of a DAG
-- two entries that give the same tool name, a tool name above 64 characters,
-  or two `mcp` entries with the same `name`
-- a `builtin` category on a `chat.completion` step
-- an `mcp` entry named `dagu`
+- an entry with no `name`, or an inline entry with no `name` or no `url`
+- an entry of `mcp_servers` with both `connection` and `url`
+- two entries or tool steps that give the same tool name, a tool name above
+  64 characters, two inline entries with the same `name`, or an inline entry
+  whose `name` is the connection of another entry
+- a tool map on a `chat.completion` step
+- an inline entry named `dagu`
 - a skill that does not exist, or a skill that breaks the format. See [Skill errors](#skill-errors).
 - the list form of `tools` on an `agent.run` step
 - the list form of `tools` and the key `dags` in the same step
 - a `shell` entry of `builtin` with no `allow`, or a pattern that matches all
   commands
-- a `builtin` category that selects no tool, or a key of `builtin` with a value
-  other than `true`
+- a `builtin` category that selects no tool, a value of `read`, `write`,
+  `edit` or `search` other than `true`, or a value of `shell` that is not an
+  object
 - a `max_tools` below 1, or a negative `tool_result_max_bytes`
 - `tool_for` outside a graph DAG, or with a target that is not `chat.completion`
 - a step that depends on a tool step
@@ -591,11 +547,14 @@ These cases fail the step at run time.
 
 - a DAG of an entry of `dags` that Dagu cannot find
 - a `params` key that the schema does not declare
-- an `mcp` tool in `allow` that the server does not list
+- a tool DAG or a tool step that evaluates text that the model sets
+- an inline entry whose `url` is not `http` or `https` once resolved
+- a tool in `tools` of an inline entry that the server does not list
+- an inline entry whose server lists more than 1,000 tools or 1,000 pages
 - a failed connection to an MCP server during the build of the catalog
-- an MCP tool name that another tool has, or that is above 64 characters
-- a named `mcp` entry whose server entry does not exist, or that the DAG may not
-  use. The reasons are `mcp_server_unknown` and `mcp_server_forbidden`.
+- a failure of an entry that names a connection. See
+  [Spec 095](095-mcp-servers.md#errors).
+- a tool name of `mcp_servers` that another tool has
 - a catalog of more than `max_tools` tools
 
 ## Examples
@@ -631,7 +590,7 @@ steps:
 
 The model sees the DAG tool `refund` and the tool `load_skill`.
 
-A DAG with the key `dags`, the category `mcp` and fixed inputs:
+A DAG with the key `dags`, an inline MCP server and fixed inputs:
 
 ```yaml
 type: graph
@@ -656,11 +615,11 @@ steps:
         - name: ops_notify
           params:
             text: { from_ai: { description: Message to post } }
-      tools:
-        mcp:
-          - name: docs
-            url: ${MCP_URL}
-            allow: [search]
+      mcp_servers:
+        - name: docs
+          url: ${MCP_URL}
+          tools: [search]
+          unattended: [search]
 ---
 name: ops_notify
 description: Post a message on the ops channel
@@ -672,8 +631,10 @@ steps:
       message: ${text}
 ```
 
-The model sees the tools `refund`, `ops_notify` and `docs_search`. The DAG
-`ops_notify` wraps the action `log.write`.
+The model sees the tools `refund`, `ops_notify` and `docs__search`. The DAG
+`ops_notify` wraps the action `log.write`. The DAG file names the server, so
+it needs no connection. RFC 026 counts `search` as a write tool, so the step
+lists it in `unattended` to call it without a person.
 
 A tool entry with an unknown key fails validation. An entry has a closed schema:
 
@@ -684,13 +645,13 @@ dags:
 ```
 
 ```text
-field 'llm.dags[0].retries': unknown key "retries" in an entry of dags; valid keys are name, params (value: 3)
+llm.dags[0]: unknown field "retries".
 ```
 
-An unknown key of the tool map, of an entry, of `builtin`, of `shell` or of
-`from_ai` gives the same error. The places are `the tool map`, `an entry of
-dags`, `an entry of mcp`, `builtin`, `shell`, `an input with from_ai` and
-`from_ai`.
+An unknown key of the tool map, of an entry, of an inline entry, of `builtin`,
+of `shell` or of `from_ai` gives the same error, in the form of
+[Spec 002](002-yaml-schema.md#command). The error names the field and the key,
+and never the value.
 
 A duplicate tool name fails validation:
 
@@ -737,24 +698,7 @@ steps:
 
 ## Conformance
 
-Black-box tests are in `conformance/spec090_agent_tools/`. They use a local
-OpenAI-compatible endpoint and a local MCP server. They need no external
-service. The tests of [Spec 091](091-agent-node.md) cover the keys `dags` and
-`tools` of `agent.run` and its tool bridge.
-
-| Section | Tests |
-| --- | --- |
-| Skill files, Skill list | `TestSkillsSectionAndLoadSkillTool`, `TestSkillFoldersAreNotWorkflows` and the skill rows of `TestValidateRejectsBadSkills` in `skills_test.go`. |
-| Use at run time | `TestSkillsSectionAndLoadSkillTool`, `TestLoadSkillReturnsTheBody`, and Spec 096, `TestChatCompletionUsesLoadSkillAndReadSkillFile`. |
-| Skill errors | `TestValidateRejectsBadSkills`: a missing skill, a key of the front matter, a name that differs from the folder, an object item. The limits of 20 skills and 2000 tokens: Spec 096, `TestCatalogCaps`. |
-| The key dags, The tool map | `TestValidateRejectsBadToolMaps`: an unknown category, the key `dags` inside `tools`, the key `dags` with the list form of `tools`, an unknown key on an entry, an entry with no name, a `builtin` category on `chat.completion`, an `mcp` entry with no `allow`, named `dagu`, or twice. |
-| The list form of tools | `TestValidateAcceptsTheDeprecatedToolsList`, and Spec 059, `TestToolIterationLimit` with the list form. |
-| The key dags, at run time | `TestDAGWithoutDescriptionGetsADefault`, `TestFixedInputIsHiddenAndApplied`, `TestHiddenInputArgumentIsAnErrorResult`. The refusal of a tool DAG of `agent.run` that puts an input of the model in its command: Go tests of `agenttools`. |
-| mcp | `TestMCPToolsAreOfferedAndCalled`, `TestMCPToolNameClashFailsTheStep`. The named form: Spec 095, `TestChatNamedMCPLocalMode`. |
-| params | `TestFixedInputIsHiddenAndApplied`, `TestHiddenInputArgumentIsAnErrorResult`. A `params` key that the schema does not declare: not covered. |
-| Tool names | `TestValidateRejectsADuplicateToolName`, the long name and the name `load_skill` of `TestValidateRejectsBadToolMaps`, `TestMCPToolNameClashFailsTheStep`. |
-| Limits | `TestMaxToolsFailsTheStep`, `TestToolResultLimit`, and `limits_test.go` for the block `agent_tools`. The fixed limit of 30 seconds: not covered, because a test would wait 30 seconds. |
-| The effective catalog, Record | `TestFixedInputIsHiddenAndApplied` and the record checks of Spec 091, `TestBridgeOffersTheCatalogAndRunsTheCalls`. |
-| The builtin category | Spec 091, `TestClaudeFlags` and the `builtin` rows of its `TestValidateRejectsWhatTheProviderCannotRun`. |
-| Tool steps | Not covered: not implemented. |
-| UI contract | Not covered here. The tests of the UI cover it. |
+Black-box tests go in `conformance/spec090_agent_tools/`. No test is there
+yet. The tests use a local OpenAI-compatible endpoint and a local MCP server.
+They need no external service. The tests of [Spec 091](091-agent-node.md)
+cover the keys `dags` and `tools` of `agent.run` and its tool bridge.

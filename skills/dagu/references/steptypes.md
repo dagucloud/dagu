@@ -1144,6 +1144,7 @@ over IMAP and SMTP, also for `provider: google`, and goes only to servers on the
 connection's bound hosts with a verified certificate, so the server blocks take no
 `skip_tls_verify` or `tls_cert_sha256`. The connection is checked when a step uses
 the account, and a server that refuses the token gets one refreshed token.
+`dagu connection import` moves an `oauth` block's refresh token into a connection.
 
 ```yaml
 mail_accounts:

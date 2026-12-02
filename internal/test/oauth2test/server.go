@@ -46,7 +46,8 @@ type Options struct {
 	ClientSecret string
 	Auth         AuthStyle
 	// IDClaims, when set, are the claims of an ID token that the code
-	// exchange returns, beside aud, which names the client.
+	// exchange and each refresh return, beside aud, which names the
+	// client, as an OpenID Connect server may on a refresh.
 	IDClaims map[string]any
 	// ExpiresIn is each access token's lifetime in seconds. Zero issues
 	// tokens without an expiry.
@@ -201,6 +202,17 @@ func (s *Server) Consent(t testing.TB, authorizationURL string) string {
 	return resp.Header.Get("Location")
 }
 
+// Grant returns a new refresh token that the server accepts, as a consent
+// made outside Dagu leaves one.
+func (s *Server) Grant() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.issued++
+	rt := "rt-" + strconv.Itoa(s.issued)
+	s.refresh[rt] = true
+	return rt
+}
+
 // Requests returns the token requests the server answered, in order.
 func (s *Server) Requests() []Request {
 	s.mu.Lock()
@@ -281,7 +293,11 @@ func (s *Server) token(w http.ResponseWriter, r *http.Request) {
 		}
 		// The server rotates refresh tokens: the one used ends.
 		delete(s.refresh, rt)
-		reply(w, http.StatusOK, s.issue(req.Scope, true))
+		body := s.issue(req.Scope, true)
+		if s.opts.IDClaims != nil {
+			body["id_token"] = s.idToken()
+		}
+		reply(w, http.StatusOK, body)
 	case "client_credentials":
 		reply(w, http.StatusOK, s.issue(req.Scope, false))
 	case deviceGrantType:

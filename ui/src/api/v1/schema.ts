@@ -5816,6 +5816,33 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/connections/{name}/import": {
+        parameters: {
+            query?: {
+                /** @description The workspace that owns the connection: global, or omitted, for the connections of DAGs without a workspace label, or a lowercase workspace name. */
+                workspace?: components["parameters"]["ConnectionWorkspace"];
+                /** @description name of the remote node */
+                remoteNode?: components["parameters"]["RemoteNode"];
+            };
+            header?: never;
+            path: {
+                name: components["parameters"]["ConnectionName"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Import a refresh token into a new connection
+         * @description Creates a connected oauth2 connection from an existing refresh token, such as one a mail account's oauth block holds, with no consent. A refresh token that a connection on this server stores, or was imported from, is refused with 409. The server fetches a token with it once and reads the account and granted scopes from the answer; a refused or failed fetch returns 502 with the provider's error, and nothing is stored. Replace every copy of the token, such as each oauth block that holds it, with the connection: a copy left behind refreshes on its own, and a provider that revokes reused tokens can break both. No response holds the token. Needs manager or above in the workspace.
+         */
+        post: operations["importConnection"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/connections/{name}/test": {
         parameters: {
             query?: {
@@ -11233,6 +11260,26 @@ export interface components {
             /** @description Hostnames or host:port entries, without a scheme, path, or wildcard. */
             boundHosts?: string[];
             allowTokenExport?: boolean;
+        };
+        ImportConnectionRequest: {
+            /** @description The ID of an oauth2 app whose client the refresh token was issued to. */
+            app: string;
+            /**
+             * @description The grant a reconnect signs in with. Defaults to authorization_code; device_code needs a public client with a device authorization URL.
+             * @enum {string}
+             */
+            grant?: ImportConnectionRequestGrant;
+            /** @description The scopes a reconnect asks for. The granted scopes are read from the token response, or are these when it names none. */
+            scopes: string[];
+            /** @description Hostnames or host:port entries, without a scheme, path, or wildcard. */
+            boundHosts: string[];
+            /** @description The refresh token to import. It is stored encrypted and never returned. */
+            refreshToken: string;
+        };
+        ImportConnectionResponse: {
+            connection: components["schemas"]["Connection"];
+            /** @description The other connections of the workspace that hold the same account through the same client. */
+            duplicates: string[];
         };
         UpdateConnectionRequest: {
             services?: components["schemas"]["ConnectionServiceRequest"][];
@@ -32159,6 +32206,38 @@ export interface operations {
             default: components["responses"]["ConnectionError"];
         };
     };
+    importConnection: {
+        parameters: {
+            query?: {
+                /** @description The workspace that owns the connection: global, or omitted, for the connections of DAGs without a workspace label, or a lowercase workspace name. */
+                workspace?: components["parameters"]["ConnectionWorkspace"];
+                /** @description name of the remote node */
+                remoteNode?: components["parameters"]["RemoteNode"];
+            };
+            header?: never;
+            path: {
+                name: components["parameters"]["ConnectionName"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ImportConnectionRequest"];
+            };
+        };
+        responses: {
+            /** @description Connection imported */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ImportConnectionResponse"];
+                };
+            };
+            default: components["responses"]["ConnectionError"];
+        };
+    };
     testConnection: {
         parameters: {
             query?: {
@@ -33305,6 +33384,10 @@ export enum CreateConnectionRequestGrant {
     authorization_code = "authorization_code",
     device_code = "device_code",
     client_credentials = "client_credentials"
+}
+export enum ImportConnectionRequestGrant {
+    authorization_code = "authorization_code",
+    device_code = "device_code"
 }
 export enum ConnectionRedirectMode {
     server_callback = "server_callback",
