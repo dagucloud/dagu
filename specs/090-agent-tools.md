@@ -58,6 +58,7 @@ author gives instructions to the model in skills.
 - [Spec 059: Chat Completion Action](059-chat-completion.md)
 - [Spec 091: Agent Node](091-agent-node.md)
 - [Spec 096: Skills](096-skills.md)
+- [Spec 104: References to Agent Output](104-agent-output.md)
 
 ## Terms
 
@@ -189,18 +190,16 @@ parameters of the DAG, as in Spec 059. The tool description is the
 description of the DAG. For a DAG with no description, the tool description is
 `Run the DAG <name>.`
 
-A call runs the DAG as a child run. The arguments of the model and the fixed
-inputs become its params, as one JSON object of strings. A value cannot add or
-change another param. A call with an argument that the schema of the tool does
-not show gets the error result `tool "<tool>" has no input "<name>"`, and no
-child run starts. The result is the JSON text of the declared outputs of the
-child run.
+A call runs the DAG as a child run, as
+[Spec 059](059-chat-completion.md#tool-calling) states for a DAG of the list
+form. The fixed inputs of the entry join the arguments of the model in the
+params of the child run.
 
-On an `agent.run` step, the tool bridge refuses some tool DAGs. Such a DAG has a
-command text that refers to an input that the model sets, as
-`${params.<name>}` or `${env.<name>}`. Dagu would put the value of the model in the command. The
-error tells the author to write `"$<name>"`, which the shell reads as data. A
-`chat.completion` step does not make this check.
+A tool DAG must not evaluate text that the model sets.
+[Spec 059](059-chat-completion.md#tool-calling) states the check of a
+`chat.completion` step. [Spec 104](104-agent-output.md#when-dagu-checks)
+states the check of an `agent.run` step: an input that the model sets is
+agent data.
 
 ### params
 
