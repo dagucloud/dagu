@@ -428,6 +428,7 @@ func (c *connectionCLI) defaultClientType(ctx context.Context, grant api.CreateC
 		return api.OAuthClientTypePublic
 	case api.CreateConnectionRequestGrantClientCredentials:
 		return api.OAuthClientTypeWeb
+	case api.CreateConnectionRequestGrantAuthorizationCode:
 	}
 	if resp, err := c.client.connectionProviders(ctx); err == nil {
 		for _, r := range resp.Redirects {

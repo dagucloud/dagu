@@ -119,6 +119,8 @@ func (c *connectionCLI) connect(ctx context.Context, conn *api.Connection, app *
 			body.LoopbackRedirectUri = &l.uri
 		}
 		body.Mode = &mode
+	case api.OAuthClientTypeWeb, api.OAuthClientTypeServiceAccount:
+		// The server picks the mode.
 	}
 	begun := time.Now()
 	started, err := c.client.startAuthorization(ctx, c.workspace, conn.Name, body)

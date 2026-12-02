@@ -99,8 +99,7 @@ func (e *StatusError) Error() string {
 // cached has none, for a new access token. The returned token keeps the
 // refresh token it was exchanged with unless the endpoint rotated it. A JSON
 // response body with an error field is a *TokenError. Any other non-200
-// response is a *StatusError, and a transport failure, or a response
-// without an access token, is a plain error.
+// response is a *StatusError, and a transport failure is a plain error.
 func (g Grant) Refresh(ctx context.Context, cached *oauth2.Token) (*oauth2.Token, error) {
 	refreshToken := g.RefreshToken
 	if cached != nil && cached.RefreshToken != "" {
@@ -136,12 +135,18 @@ func (g Grant) ClientCredentials(ctx context.Context) (*oauth2.Token, error) {
 // DeviceCode asks once for the tokens of deviceCode, with the device
 // authorization grant (RFC 8628, section 3.4). An authorization that the
 // user has not finished fails with a *TokenError whose code is
-// authorization_pending or slow_down. Errors are as for Refresh.
+// authorization_pending or slow_down. A response without an access token
+// is a plain error, since it ends the authorization with nothing to use.
+// Other errors are as for Refresh.
 func (g Grant) DeviceCode(ctx context.Context, deviceCode string) (*oauth2.Token, error) {
-	return g.request(ctx, url.Values{
+	token, err := g.request(ctx, url.Values{
 		"grant_type":  {deviceCodeGrantType},
 		"device_code": {deviceCode},
 	})
+	if err == nil && token.AccessToken == "" {
+		return nil, errors.New("token endpoint returned no access token")
+	}
+	return token, err
 }
 
 // Revoke revokes token at revokeURL (RFC 7009), naming its kind with hint,
@@ -197,9 +202,6 @@ func (g Grant) request(ctx context.Context, form url.Values) (*oauth2.Token, err
 	}
 	if status != http.StatusOK {
 		return nil, &StatusError{StatusCode: status}
-	}
-	if body.AccessToken == "" {
-		return nil, errors.New("token endpoint returned no access token")
 	}
 
 	token := &oauth2.Token{

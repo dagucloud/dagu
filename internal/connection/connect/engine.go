@@ -288,11 +288,10 @@ func (e *Engine) ParseClientFile(provider connection.Provider, data []byte, opts
 // device_code connection starts only in device code mode, and the server
 // then polls for the tokens until the session ends.
 func (e *Engine) Start(ctx context.Context, conn *connection.Connection, opts StartOptions) (*Authorization, error) {
-	switch conn.Grant {
-	case connection.GrantDeviceCode:
+	if conn.Grant == connection.GrantDeviceCode {
 		return e.startDevice(ctx, conn, opts)
-	case connection.GrantAuthorizationCode:
-	default:
+	}
+	if conn.Grant != connection.GrantAuthorizationCode {
 		return nil, fmt.Errorf("%w: the %s grant", ErrUnsupported, conn.Grant)
 	}
 	if opts.Redirect.Mode == RedirectDeviceCode {
