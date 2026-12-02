@@ -265,6 +265,13 @@ func TestLLMConfigReadsTheToolListOfOlderRuns(t *testing.T) {
 		{Kind: ToolEntryDAG, Name: "lookup", DAG: "lookup", NameFromDAG: true},
 	}, cfg.ToolEntries)
 
+	// The llm block of a step in a stored DAG reads the same way.
+	var dag DAG
+	require.NoError(t, json.Unmarshal([]byte(`{"steps":[{"name":"ask","llm":{"model":"m","tools":["search","lookup"]}}]}`), &dag))
+	require.Len(t, dag.Steps, 1)
+	require.NotNil(t, dag.Steps[0].LLM)
+	assert.Equal(t, cfg.ToolEntries, dag.Steps[0].LLM.ToolEntries)
+
 	entries := []ToolEntry{{Kind: ToolEntryDAG, Name: "search", DAG: "search"}}
 	data, err := json.Marshal(LLMConfig{Model: "m", ToolEntries: entries})
 	require.NoError(t, err)
