@@ -28,10 +28,10 @@ func (tm *toolMap) isEmpty() bool {
 	return tm == nil || len(tm.entries) == 0
 }
 
-// parseToolMapValue parses the keys dags and tools of a chat.completion step or
+// parseChatTools parses the keys dags and tools of a chat.completion step or
 // of an llm block. prefix is the path of the block. It returns nil when no key
 // is set. The key tools takes only the deprecated list form.
-func parseToolMapValue(rawDAGs, rawTools any, prefix string) (*toolMap, error) {
+func parseChatTools(rawDAGs, rawTools any, prefix string) (*toolMap, error) {
 	if rawDAGs == nil && rawTools == nil {
 		return nil, nil
 	}

@@ -3281,7 +3281,7 @@ func buildLLM(_ buildContext, d *dag) (*ir.LLMConfig, error) {
 		return nil, err
 	}
 
-	tools, err := parseToolMapValue(cfg.DAGs, cfg.Tools, "llm")
+	tools, err := parseChatTools(cfg.DAGs, cfg.Tools, "llm")
 	if err != nil {
 		return nil, err
 	}
