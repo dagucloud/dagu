@@ -38,19 +38,18 @@ type ImportResult struct {
 // Import creates conn, which is not stored yet, from refreshToken, an
 // existing grant of conn's app, with no consent. It refuses a token that a
 // connection on this server stores, or was imported from, with
-// ErrTokenHeld. Otherwise it fetches a token with refreshToken once, reads
-// the account and granted scopes from the answer, and runs the checks
-// after consent. A provider that refuses the token, or a fetch that does
-// not reach it, fails with ErrFetchFailed, and a check that fails with
-// ErrConsentFailed; nothing is stored then. Only after that does create
-// store conn and return the stored connection, and the tokens go live in one write that sets connected,
-// generation 1, and the hash that keeps refreshToken held after the
-// provider rotates it. A write that fails deletes the created connection
-// without revoking the token, which its earlier holder may still use.
+// ErrTokenHeld. precheck runs once no other import of this process runs,
+// before the token reaches the provider, and its error ends the import.
+// create stores conn and returns the stored connection. The connection is
+// stored, connected, only once the provider accepted the token and the
+// checks after consent passed; otherwise Import fails with ErrFetchFailed
+// or ErrConsentFailed. A failed import leaves no connection and revokes
+// nothing.
 func (e *Engine) Import(
 	ctx context.Context,
 	conn *connection.Connection,
 	refreshToken string,
+	precheck func(context.Context) error,
 	create func(context.Context) (*connection.Connection, error),
 ) (*ImportResult, error) {
 	if conn.Grant != connection.GrantAuthorizationCode && conn.Grant != connection.GrantDeviceCode {
@@ -59,14 +58,19 @@ func (e *Engine) Import(
 	if refreshToken == "" {
 		return nil, fmt.Errorf("%w: the refresh token is empty", connection.ErrInvalid)
 	}
-	provider, app, err := e.client(ctx, conn)
-	if err != nil {
-		return nil, err
-	}
 	// Imports run one at a time in this process, so two imports of one
 	// token cannot both pass the check before either is stored.
 	e.imports.Lock()
 	defer e.imports.Unlock()
+	// An import that waited may find its name taken meanwhile, which must
+	// refuse it before its token is spent.
+	if err := precheck(ctx); err != nil {
+		return nil, err
+	}
+	provider, app, err := e.client(ctx, conn)
+	if err != nil {
+		return nil, err
+	}
 	hash := importHash(refreshToken)
 	if err := e.requireUnheld(ctx, hash); err != nil {
 		return nil, err
@@ -103,7 +107,11 @@ func (e *Engine) Import(
 		return nil
 	})
 	if err != nil {
-		if derr := e.store.Delete(writeCtx, created.Key()); derr != nil && !errors.Is(derr, connection.ErrNotFound) {
+		// The cleanup gets its own deadline, since the write may have
+		// failed on the shared one.
+		cleanupCtx, cancelCleanup := writeContext(ctx)
+		defer cancelCleanup()
+		if derr := e.store.Delete(cleanupCtx, created.Key()); derr != nil && !errors.Is(derr, connection.ErrNotFound) {
 			logger.Warn(ctx, "Failed to delete a connection whose import failed",
 				slog.String("workspace", created.Workspace), slog.String("connection", created.Name), tag.Error(derr))
 		}

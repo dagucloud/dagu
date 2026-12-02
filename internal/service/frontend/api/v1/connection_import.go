@@ -43,11 +43,6 @@ func (a *API) ImportConnection(ctx context.Context, request api.ImportConnection
 		Scopes:     &body.Scopes,
 		BoundHosts: &body.BoundHosts,
 	}
-	// Everything that can refuse the connection is checked before the
-	// fetch, since a provider that rotates the token spends it there.
-	if err := a.checkImport(ctx, ws, create, grant); err != nil {
-		return nil, err
-	}
 	conn := &connection.Connection{
 		Workspace:  ws,
 		Name:       request.Name,
@@ -57,7 +52,14 @@ func (a *API) ImportConnection(ctx context.Context, request api.ImportConnection
 		Scopes:     body.Scopes,
 		BoundHosts: body.BoundHosts,
 	}
-	result, err := a.connectEngine.Import(ctx, conn, refreshToken, func(ctx context.Context) (*connection.Connection, error) {
+	// Everything that can refuse the connection is checked under the
+	// import lock before the fetch, since a provider that rotates the token
+	// spends it there, and an import that waited for the lock may find its
+	// name taken.
+	precheck := func(ctx context.Context) error {
+		return a.checkImport(ctx, ws, create, grant)
+	}
+	result, err := a.connectEngine.Import(ctx, conn, refreshToken, precheck, func(ctx context.Context) (*connection.Connection, error) {
 		return a.createConnection(ctx, ws, create, grant, nil)
 	})
 	if err != nil {

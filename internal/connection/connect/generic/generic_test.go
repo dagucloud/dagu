@@ -618,13 +618,7 @@ func TestImport(t *testing.T) {
 	source := f.connection(t, connection.GrantAuthorizationCode)
 	given := f.server.Grant()
 	imported := func(name, refreshToken string) (*connect.ImportResult, error) {
-		conn := &connection.Connection{
-			Workspace: "ops", Name: name, Provider: connection.ProviderOAuth2, App: source.App,
-			Grant: connection.GrantAuthorizationCode, Scopes: []string{"read", "write"}, BoundHosts: []string{"api.example.com"},
-		}
-		return f.engine.Import(t.Context(), conn, refreshToken, func(ctx context.Context) (*connection.Connection, error) {
-			return f.store.Create(ctx, conn)
-		})
+		return f.importAs(t, source.App, name, refreshToken)
 	}
 
 	result, err := imported("mail", given)
@@ -652,6 +646,61 @@ func TestImport(t *testing.T) {
 		_, err = f.store.Get(t.Context(), connection.Key{Workspace: "ops", Name: name})
 		require.ErrorIs(t, err, connection.ErrNotFound, name)
 	}
+}
+
+// Two imports of one name wait for each other, and the one that waits
+// finds the name taken before its token reaches the server, so its token
+// is not spent and still imports under another name. The server holds the
+// first import's fetch until the second has started.
+func TestImportSameName(t *testing.T) {
+	t.Parallel()
+	held, release := make(chan struct{}, 1), make(chan struct{})
+	var once sync.Once
+	f := newFixture(t, oauth2test.Options{ExpiresIn: 3600, OnToken: func(oauth2test.Request) {
+		once.Do(func() {
+			held <- struct{}{}
+			<-release
+		})
+	}})
+	app := f.connection(t, connection.GrantAuthorizationCode).App
+	first, second := f.server.Grant(), f.server.Grant()
+	done := make(chan error, 1)
+	go func() {
+		_, err := f.importAs(t, app, "mail", first)
+		done <- err
+	}()
+	<-held
+	waited := make(chan error, 1)
+	go func() {
+		_, err := f.importAs(t, app, "mail", second)
+		waited <- err
+	}()
+	close(release)
+
+	require.NoError(t, <-done)
+	require.ErrorIs(t, <-waited, connection.ErrAlreadyExists)
+	assert.Len(t, f.server.Requests(), 1)
+	_, err := f.importAs(t, app, "other", second)
+	require.NoError(t, err)
+}
+
+// importAs imports refreshToken into a new connection named name on app,
+// refusing a name that the store already holds.
+func (f *fixture) importAs(t *testing.T, app, name, refreshToken string) (*connect.ImportResult, error) {
+	t.Helper()
+	conn := &connection.Connection{
+		Workspace: "ops", Name: name, Provider: connection.ProviderOAuth2, App: app,
+		Grant: connection.GrantAuthorizationCode, Scopes: []string{"read", "write"}, BoundHosts: []string{"api.example.com"},
+	}
+	precheck := func(ctx context.Context) error {
+		if _, err := f.store.Get(ctx, conn.Key()); err == nil {
+			return connection.ErrAlreadyExists
+		}
+		return nil
+	}
+	return f.engine.Import(t.Context(), conn, refreshToken, precheck, func(ctx context.Context) (*connection.Connection, error) {
+		return f.store.Create(ctx, conn)
+	})
 }
 
 type fixture struct {

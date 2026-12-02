@@ -147,7 +147,9 @@ func (c *connectionCLI) importConnection(ctx context.Context, req importRequest)
 	}
 	conn := imported.Connection
 	if account := derefString(conn.Account); account != "" {
-		c.term.printf("Imported connection %s, signed in as %s.\n", conn.Name, account)
+		// The account comes from the provider's ID token, which may hold
+		// control characters.
+		c.term.printf("Imported connection %s, signed in as %s.\n", conn.Name, printable(account))
 	} else {
 		c.term.printf("Imported connection %s. The server names no account; ask for the openid scope to see it.\n", conn.Name)
 	}
