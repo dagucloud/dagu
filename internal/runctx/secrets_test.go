@@ -125,3 +125,21 @@ func TestStepContextDAGEnvAlias(t *testing.T) {
 	alias, _ := newAliasContext(plain).StepContext(plain.Steps[0]).EnvScope.Get("ALIAS")
 	assert.Equal(t, "profile-value", alias)
 }
+
+// Spec 103, "Step scope": a DAG-level value that reaches every step resolves
+// with no secret in a DAG with step scope, and with every secret otherwise.
+func TestSharedContext(t *testing.T) {
+	t.Parallel()
+
+	shared := newScopeContext(t, stepScopeDAG()).SharedContext()
+	for _, entry := range shared.EnvScope.ToSlice() {
+		assert.NotContains(t, entry, "git-value")
+		assert.NotContains(t, entry, "api-value")
+	}
+	assert.Len(t, shared.EnvScope.AllSecrets(), 2, "masking keeps every secret")
+
+	plain := &ir.DAG{Name: "plain", Steps: []ir.Step{{Name: "a"}}}
+	value, ok := newScopeContext(t, plain).SharedContext().EnvScope.Get("GIT_TOKEN")
+	assert.True(t, ok)
+	assert.Equal(t, "git-value", value)
+}

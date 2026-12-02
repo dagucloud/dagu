@@ -23,7 +23,21 @@ func (e Context) StepContext(step ir.Step) Context {
 	if step.Name == "" || e.EnvScope == nil {
 		return e
 	}
-	policy := e.DAG.SecretScopeOf(step)
+	return e.withSecretScope(e.DAG.SecretScopeOf(step))
+}
+
+// SharedContext returns the context of the run for a DAG-level value that
+// reaches every step, such as the DAG container. In a DAG with step scope its
+// scope holds no secret (Spec 103); AllSecrets still returns every secret of
+// the run.
+func (e Context) SharedContext() Context {
+	if e.EnvScope == nil || !e.DAG.HasSecretStepScope() {
+		return e
+	}
+	return e.withSecretScope(ir.StepSecretScope{Scoped: true})
+}
+
+func (e Context) withSecretScope(policy ir.StepSecretScope) Context {
 	if !policy.Scoped {
 		return e
 	}
