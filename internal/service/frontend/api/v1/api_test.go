@@ -51,8 +51,7 @@ func TestConfigureRoutesInvalidJSON(t *testing.T) {
 // path the router does not serve does. Turned on, the endpoints are served.
 func TestConfigureRoutesHidesConnections(t *testing.T) {
 	t.Parallel()
-	serve := func(t *testing.T, connectionsOn bool, method, path string) int {
-		t.Helper()
+	router := func(connectionsOn bool) http.Handler {
 		a := &API{
 			config: &config.Config{
 				Server: config.Server{
@@ -66,6 +65,11 @@ func TestConfigureRoutesHidesConnections(t *testing.T) {
 		router.Route("/api/v1", func(r chi.Router) {
 			require.NoError(t, a.ConfigureRoutes(t.Context(), r, time.Second))
 		})
+		return router
+	}
+	// Each router is built from the whole spec, so the two are shared.
+	off, on := router(false), router(true)
+	serve := func(router http.Handler, method, path string) int {
 		recorder := httptest.NewRecorder()
 		router.ServeHTTP(recorder, httptest.NewRequest(method, path, nil))
 		return recorder.Code
@@ -85,8 +89,8 @@ func TestConfigureRoutesHidesConnections(t *testing.T) {
 		{http.MethodGet, "/api/v1/connection-templates?connection=work"},
 	} {
 		t.Run(route.method+route.path, func(t *testing.T) {
-			assert.Equal(t, http.StatusNotFound, serve(t, false, route.method, route.path))
-			assert.NotEqual(t, http.StatusNotFound, serve(t, true, route.method, route.path))
+			assert.Equal(t, http.StatusNotFound, serve(off, route.method, route.path))
+			assert.NotEqual(t, http.StatusNotFound, serve(on, route.method, route.path))
 		})
 	}
 }
