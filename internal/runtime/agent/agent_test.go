@@ -2339,8 +2339,9 @@ steps:
 }
 
 // Spec 103, "Step scope": in a DAG with step scope, each step and each handler
-// gets only the secrets that its list names, a step with no list gets none, and
-// a retry of a step keeps its scope.
+// gets only the secrets that its list names, a step with no list gets none, as
+// does a step in the body of a foreach step, and a retry of a step keeps its
+// scope.
 func TestAgent_StepSecretScope(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("fixture uses POSIX shell commands")
@@ -2370,6 +2371,12 @@ steps:
     run: |
       test -f `+marker+` || { touch `+marker+`; exit 1; }
       ! env | grep -q -e '^GIT_TOKEN=' -e '^API_KEY='
+  - id: each
+    secrets: [GIT_TOKEN]
+    foreach:
+      items: [a]
+      steps:
+        - run: "! env | grep -q '^GIT_TOKEN='"
 handler_on:
   exit:
     secrets: [API_KEY]
