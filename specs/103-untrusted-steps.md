@@ -4,10 +4,15 @@
 
 Partially implemented.
 
+Dagu has the step key `secrets` and step scope, with the checks of `dagu validate` for the key. A
+worker still resolves each registry secret when the run starts: the request for the value when a
+step that lists the secret starts, in [Resolution](#resolution), is not implemented yet.
+
 Dagu has the runtime path of an untrusted step: its isolation as the restricted user on Linux and
 the handoff of the work directory to that user. No DAG can mark a step untrusted yet. `dagu
-validate` rejects the step keys `secrets` and `untrusted`, and a configuration that sets the block
-`untrusted` has no effect. So no run has an untrusted step.
+validate` rejects the step key `untrusted`, and a configuration that sets the block `untrusted` has
+no effect. So no run has an untrusted step, and the checks of the key `secrets` that involve an
+untrusted step or an agent DAG do not apply yet.
 
 ## Scope
 
