@@ -56,21 +56,15 @@ func TestEventWatcherServesWatchesWhileEventsBackUp(t *testing.T) {
 }
 
 // A consumer that falls behind loses the events beyond the queue's bound,
-// and gets fsnotify.ErrEventOverflow for them, ahead of later errors.
+// and gets one fsnotify.ErrEventOverflow for them, ahead of later errors.
 func TestEventWatcherReportsDroppedEvents(t *testing.T) {
 	t.Parallel()
 
 	backend := newBatchBackend(maxQueuedEvents + 100)
 	w := newFSNotifyWatcher(backend, backend.events, backend.errors)
-	require.ErrorIs(t, <-w.Errors(), fsnotify.ErrEventOverflow)
-	// Drops after the first overflow was read raise another, so how many
-	// arrive depends on timing. The backend sends its own error after its
-	// last event.
-	err := <-w.Errors()
-	for errors.Is(err, fsnotify.ErrEventOverflow) {
-		err = <-w.Errors()
-	}
-	assert.ErrorIs(t, err, errBackend)
+	assert.ErrorIs(t, <-w.Errors(), fsnotify.ErrEventOverflow)
+	// The backend sends its own error after its last event.
+	assert.ErrorIs(t, <-w.Errors(), errBackend)
 	for i := range maxQueuedEvents {
 		require.Equal(t, fmt.Sprintf("dir-%d", i), (<-w.Events()).Name, "the queue keeps the earliest events")
 	}
@@ -154,9 +148,9 @@ func TestEventWatcherReportsOverflowWithFullErrorQueue(t *testing.T) {
 	}
 }
 
-// Events dropped after the consumer received an overflow raise another one,
-// even while events from before it are still queued: the consumer may have
-// refreshed before those drops.
+// Events dropped after the consumer received an overflow raise another one
+// once the queue drains, since the consumer may have refreshed before those
+// drops.
 func TestEventWatcherReportsEachOverflow(t *testing.T) {
 	t.Parallel()
 
@@ -170,6 +164,9 @@ func TestEventWatcherReportsEachOverflow(t *testing.T) {
 	<-w.Events()
 	backend.events <- fsnotify.Event{Name: "late-1"}
 	backend.events <- fsnotify.Event{Name: "late-2"}
+	for range maxQueuedEvents {
+		<-w.Events()
+	}
 	select {
 	case err := <-w.Errors():
 		assert.ErrorIs(t, err, fsnotify.ErrEventOverflow)

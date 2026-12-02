@@ -104,20 +104,26 @@ func (w *fsNotifyWatcher) pump(events <-chan fsnotify.Event, errs <-chan error) 
 		// received fsnotify.ErrEventOverflow. The overflow goes out ahead of
 		// queued errors and needs no room in the error queue.
 		overflowed bool
+		// reported reports that the consumer received an overflow since the
+		// event queue was last empty. A later overflow then waits for the
+		// queue to drain, so a consumer that keeps falling behind gets one
+		// per drain rather than one per event it reads.
+		reported bool
 	)
 	for events != nil || errs != nil {
 		var (
-			sendEvent chan<- fsnotify.Event
-			nextEvent fsnotify.Event
-			sendError chan<- error
-			nextError error
+			sendEvent    chan<- fsnotify.Event
+			nextEvent    fsnotify.Event
+			sendError    chan<- error
+			nextError    error
+			sendOverflow = overflowed && !reported
 		)
 		if closing != nil && len(eventQueue) > 0 {
 			sendEvent, nextEvent = w.events, eventQueue[0]
 		}
 		if closing != nil {
 			switch {
-			case overflowed:
+			case sendOverflow:
 				sendError, nextError = w.errors, fsnotify.ErrEventOverflow
 			case len(errorQueue) > 0:
 				sendError, nextError = w.errors, errorQueue[0]
@@ -146,9 +152,10 @@ func (w *fsNotifyWatcher) pump(events <-chan fsnotify.Event, errs <-chan error) 
 			}
 		case sendEvent <- nextEvent:
 			eventQueue = dequeue(eventQueue)
+			reported = reported && len(eventQueue) > 0
 		case sendError <- nextError:
-			if overflowed {
-				overflowed = false
+			if sendOverflow {
+				overflowed, reported = false, len(eventQueue) > 0
 			} else {
 				errorQueue = dequeue(errorQueue)
 			}
