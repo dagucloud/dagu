@@ -25,8 +25,11 @@ This spec does not define:
 
 - the key `dags`, and the tool map with its categories `mcp` and `builtin`. See
   [Spec 090](090-agent-tools.md).
-- the place where a CLI agent runs, the routing of a run to an agent worker and the isolation of
-  its steps. See Spec 092.
+- the place where a CLI agent runs and the routing of a run to an agent worker. See Spec 092.
+- the step keys `secrets` and `untrusted`, and the isolation of an untrusted step. See
+  [Spec 103](103-untrusted-steps.md).
+- the references that a step may make to agent output. See [Spec 104](104-agent-output.md).
+- the egress proxy. See [Spec 105](105-egress-proxy.md).
 - a model API. A step that calls a model API uses `chat.completion`. See [Spec
   059](059-chat-completion.md).
 - `harness.run`. See [Spec 067](067-harness.md).
@@ -84,7 +87,7 @@ These step keys apply to an agent node:
 | `retry_policy` | Optional. As for any step, with the rules of [Failure kinds](#failure-kinds). |
 | `repeat_policy` | Optional. [Spec 075](075-repeat-policy.md). Each repetition is a new execution of the step. |
 | `preconditions` | Optional. A gate that Dagu evaluates before the step. |
-| `secrets`, `untrusted` | Spec 092. An agent node is untrusted. In a DAG that has an agent node, a step that runs a process is untrusted by default. A step with `secrets` must also have `untrusted: false`. |
+| `secrets`, `untrusted` | [Spec 103](103-untrusted-steps.md#the-key-1). An agent node is always untrusted, so it cannot have `secrets`. Its DAG is an agent DAG: [Default of the key](103-untrusted-steps.md#default-of-the-key) gives the default of its other steps. |
 
 An unknown key gives the message `unknown key "<key>" in agent.run; valid keys are <keys>` on the
 path of the key.
@@ -154,7 +157,7 @@ name must be a literal name, not a reference: Dagu checks the use rule of the en
 ```
 
 A CLI provider other than `claude` has no endpoint. Its key comes from the environment of the worker,
-or from the proxy of Spec 092.
+or from the key injection of the egress proxy ([Spec 105](105-egress-proxy.md#key-injection)).
 
 ### Model
 
@@ -207,7 +210,7 @@ adds no controller.
 | A gate on a typed field | `preconditions` on `${steps.<id>.outputs.<name>}`, or a `run` step |
 | Parallel judges | `parallel` or `foreach` with an `agent.run` child |
 | An attempt loop | `retry_policy`, or `repeat_policy` on the agent step |
-| A new round after a failed verify | A chain of `code_<n>` and `verify_<n>` steps. See [Spec 092](092-agent-workers.md#a-verify-loop). |
+| A new round after a failed verify | A chain of `code_<n>` and `verify_<n>` steps. See [Spec 092](092-agent-workers.md#how-the-verify-loop-works). |
 | A decision of a person | `human.task` |
 | A wait | `wait.until`, `wait.file`, `wait.http` |
 
@@ -216,7 +219,7 @@ A gate is a step that Dagu runs. An agent never decides whether its own result p
 `repeat_policy` repeats one step. A group of steps does not repeat. An agent step can run the tests
 itself, with a `builtin` shell pattern. A verify step that Dagu runs gives the verdict. When the
 verdict is a failure, the author chains more rounds of an agent step and a verify step in the same
-DAG. See [Spec 092](092-agent-workers.md#a-verify-loop).
+DAG. See [Spec 092](092-agent-workers.md#how-the-verify-loop-works).
 
 ## Prompt template
 
@@ -317,7 +320,7 @@ it with `--add-dir` and adds the tool `Skill` to the tool lists. Dagu deletes th
 of the attempt.
 
 The CLI can read the agent directory and cannot write it. Each file has the mode 0400 and each
-directory the mode 0700. When the step runs as the restricted user ([Spec 092](092-agent-workers.md)),
+directory the mode 0700. When the step runs as the restricted user ([Spec 103](103-untrusted-steps.md#isolation)),
 Dagu gives the user read access to the directory and no write access. Dagu never runs a script of a
 skill and gives no file the execute permission. A skill holds no secret: Dagu does not evaluate value
 references in the body of a skill.
@@ -347,21 +350,22 @@ that is open at that time gets the status 401.
 
 A step with no entry of `dags` starts no bridge. The bridge runs in the process that
 executes the step. A tool call starts a child run in the normal way. The child run is trusted: it
-does not run as the restricted user of Spec 092. A stop request of the step also stops the child
+does not run as the restricted user of [Spec 103](103-untrusted-steps.md#isolation). A stop request of the step also stops the child
 runs.
 
 **Address.** The bridge uses the MCP streamable HTTP transport at the path `/mcp`, on the address
 `127.0.0.1` and a random free port. The MCP config has one server named `dagu` with the URL and the
 header `Authorization: Bearer <secret>`. The name `dagu` of an `mcp` entry is a validation error.
 A proxy of the environment must not get the requests of the CLI to the bridge: put `127.0.0.1` and
-`localhost` in `NO_PROXY` (Spec 092).
+`localhost` in `NO_PROXY` ([Spec 092](092-agent-workers.md#environment-of-the-worker)).
 
 **Authentication.** Dagu makes a new secret for each attempt: 32 random bytes from the system random
 generator. The secret is bound to the run and the step. The bridge refuses any other value with the
 status 401 and compares in constant time. Dagu masks the secret in the raw stream and in the stderr
 of the step. Dagu never writes it in a log, a record or an error. The MCP config holds the secret. It
 has the mode 0400. Only the user that runs the CLI can read it. For an untrusted step with
-isolation, this user is the restricted user (Spec 092, "Files of the attempt").
+isolation, this user is the restricted user ([Spec 103](103-untrusted-steps.md#isolation), "Files
+of the attempt").
 
 **List and call.** `tools/list` returns the effective catalog: the name, the description and the
 input schema of each tool. Fixed inputs of `params` are not in the schema. `tools/call` runs the
@@ -437,7 +441,7 @@ the CLI denied is in the list. Dagu normalizes the names:
 
 **Free text.** Dagu never puts the free text of an agent in another step. The stdout, the stream and
 the `result` text are not interpolated. A prompt has only the references that the author wrote in
-it.
+it. A later step reads agent data only in the forms of [Spec 104](104-agent-output.md).
 
 ## Failure kinds
 
@@ -553,7 +557,7 @@ The editor shows `untrusted` for an agent node. The run view shows the same sect
 - a `shell` entry with no `allow`, or a pattern that matches all commands
 - an `output_schema` that is not closed, above 100000 bytes, or with a property named `tool_calls`
 - a secret reference in `prompt` or `system`
-- a `secrets` list on an agent node (Spec 092)
+- a `secrets` list on an agent node ([Spec 103](103-untrusted-steps.md#the-key))
 
 These cases fail the attempt at run time:
 
@@ -691,7 +695,8 @@ fixtures name the model `claude-test`. No test needs an external service or the 
 
 ## Not covered by this spec
 
-- Untrusted values: Dagu would need a taint model for the whole DAG.
+- Untrusted values in the data of a step. [Spec 104](104-agent-output.md) checks the references to
+  agent data, not the data.
 - Refinement loops between agents and gates: the graph features above define them.
 
 ## Open items
