@@ -251,8 +251,9 @@ the status.
   already has updates that row, so a server's `cloud_account` outlives a
   disconnect and reconnect.
 - **Endpoints.** The two endpoints above, authenticated as reports are in
-  RFC 002's wire contract, for a server of the connection's workspace. They replace `POST /api/v1/servers/google/token`,
-  which takes an address and has no released client.
+  RFC 002's wire contract, for a server of the connection's workspace.
+  They replace `POST /api/v1/servers/google/token`, which takes an address
+  and has no released client.
 - **Plans.** Trial and paid workspaces, as today.
 - **What Dagu Cloud sends Google.** Token refreshes and revocations only, as
   today.
