@@ -4,6 +4,7 @@
 package agent
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -343,6 +344,9 @@ type Agent struct {
 	// cancelRequestPoll, when set, replaces cancelRequestPollInterval, so a
 	// test does not wait out the default interval.
 	cancelRequestPoll time.Duration
+	// stopResend, when set, replaces stopResendInterval, so a test does not
+	// wait out the default interval.
+	stopResend time.Duration
 }
 
 type stopRequest struct {
@@ -2373,6 +2377,10 @@ const artifactFinalizeTimeout = 3 * time.Minute
 // request.
 const cancelRequestPollInterval = 5 * time.Second
 
+// stopResendInterval is how often a stop that is under way is sent again to
+// the steps, until they stop or the cleanup time ends.
+const stopResendInterval = 5 * time.Second
+
 var remoteStatusPushTimeout = 5 * time.Second
 var remoteTerminalStatusPushTimeout = 3 * time.Minute
 
@@ -3050,7 +3058,7 @@ func (a *Agent) requestStop(ctx context.Context, sig os.Signal, allowOverride bo
 		go func() {
 			defer close(a.cleanupDone)
 			defer cancel()
-			resendTicker := time.NewTicker(5 * time.Second)
+			resendTicker := time.NewTicker(cmp.Or(a.stopResend, stopResendInterval))
 			defer resendTicker.Stop()
 			stepsDone := make(chan bool, 1)
 			go runner.Stop(ctx, plan, intent, stepsDone, allowOverride)
@@ -3068,6 +3076,7 @@ func (a *Agent) requestStop(ctx context.Context, sig os.Signal, allowOverride bo
 					runner.Stop(ctx, plan, forceIntent, nil, false)
 					return
 				case <-resendTicker.C:
+					logger.Debug(ctx, "Sending the stop to the steps again")
 					runner.Stop(ctx, plan, intent, nil, false)
 				}
 			}

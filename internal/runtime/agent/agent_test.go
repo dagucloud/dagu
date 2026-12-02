@@ -14,7 +14,9 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -1922,6 +1924,60 @@ func TestAgent_HandleHTTP(t *testing.T) {
 		waitForCancel(t, done, 30*time.Second)
 		dag.AssertLatestStatus(t, ir.Aborted)
 	})
+}
+
+// A stop under way is sent again while the steps run, and a step that took
+// the first one runs its cleanup through the ones after it, within the DAG's
+// cleanup time.
+func TestStopResendKeepsCleanup(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS == "windows" {
+		t.Skip("the step traps a POSIX signal")
+	}
+	th := test.Setup(t, test.WithCaptureLoggingOutput())
+	dir := t.TempDir()
+	ready := filepath.Join(dir, "ready")
+	release := filepath.Join(dir, "release")
+	cleaned := filepath.Join(dir, "cleaned")
+	t.Cleanup(func() { _ = os.WriteFile(release, nil, 0o600) })
+	dag := th.DAG(t, fmt.Sprintf(`max_clean_up_time_sec: 20
+steps:
+  - id: probe
+    run: |
+      cleanup() {
+        trap - TERM INT
+        while [ ! -f %s ]; do sleep 0.05; done
+        printf done > %s
+        exit 0
+      }
+      trap cleanup TERM INT
+      printf ready > %s
+      while :; do sleep 0.05; done
+    with:
+      shell: /bin/sh
+`, test.PosixQuote(release), test.PosixQuote(cleaned), test.PosixQuote(ready)))
+	dagAgent := dag.Agent()
+	agent.SetStopResendForTest(dagAgent.Agent, 50*time.Millisecond)
+	done := make(chan error, 1)
+	go func() { done <- dagAgent.Run(th.Context) }()
+	waitForTestFile(t, ready, agentRunStartTimeout())
+
+	// Signal returns once the steps stop, which the cleanup holds off.
+	go dagAgent.Signal(th.Context, syscall.SIGTERM)
+	// The cleanup holds until the stop has been sent again twice, which the
+	// default interval would take ten seconds for.
+	require.Eventually(t, func() bool {
+		return strings.Count(th.LoggingOutput.String(), "Sending the stop to the steps again") >= 2
+	}, 5*time.Second, 10*time.Millisecond, "the stop was not sent again")
+	require.NoError(t, os.WriteFile(release, nil, 0o600))
+	select {
+	case err := <-done:
+		require.NoError(t, err)
+	case <-time.After(30 * time.Second):
+		t.Fatal("the run did not end")
+	}
+	require.FileExists(t, cleaned, "a resend cut the cleanup short")
+	dag.AssertLatestStatus(t, ir.Aborted)
 }
 
 func TestAgent_SubDAGSocketUsesCurrentRunIdentity(t *testing.T) {

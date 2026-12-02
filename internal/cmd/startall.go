@@ -365,22 +365,33 @@ func runStartAll(ctx *Context, _ []string) error {
 		logger.Error(ctx, "Failed to stop resource service", tag.Error(err))
 	}
 
-	// Runner cleanup follows each DAG's timeout, not the service budget.
-	<-runsDone
-
-	// Wait for all services to finish with timeout
-	done := make(chan struct{})
-	go func() {
-		wg.Wait()
-		close(done)
-	}()
-
-	select {
-	case <-done:
+	if awaitStop(runsDone, &wg, serviceStopTimeout) {
 		logger.Info(ctx, "All services stopped gracefully")
-	case <-time.After(30 * time.Second):
+	} else {
 		logger.Error(ctx, "Timeout waiting for services to stop")
 	}
 
 	return restartExit(firstErr)
+}
+
+// serviceStopTimeout bounds how long start-all waits for its services to
+// stop once the runs it stopped have ended.
+const serviceStopTimeout = 30 * time.Second
+
+// awaitStop waits for runsDone, however long the runs' cleanup takes, as it
+// follows each DAG's timeout, and then up to timeout for services to stop.
+// It reports whether they stopped in time.
+func awaitStop(runsDone <-chan struct{}, services *sync.WaitGroup, timeout time.Duration) bool {
+	<-runsDone
+	done := make(chan struct{})
+	go func() {
+		services.Wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+		return true
+	case <-time.After(timeout):
+		return false
+	}
 }
