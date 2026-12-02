@@ -78,6 +78,7 @@ func TestEgressProxyCommandRejectsABadUpstream(t *testing.T) {
 		{"upstream not allowed", with("--upstream", "https://other.example.com", "--upstream-key-file", goodFile), nil, []string{"flag --upstream", "--allow", "other.example.com:443"}, []string{"sk-secret"}},
 		{"upstream port not allowed", with("--upstream", "http://api.example.com", "--upstream-key-file", goodFile), nil, []string{"flag --upstream", "--allow", "api.example.com:80"}, []string{"sk-secret"}},
 		{"unknown auth", with("--upstream", upstream, "--upstream-auth", "basic", "--upstream-key-file", goodFile), nil, []string{"flag --upstream-auth", `"x-api-key"`, `"bearer"`, `"basic"`}, []string{"sk-secret"}},
+		{"removed auth", with("--upstream", upstream, "--upstream-auth", "anthropic-oauth", "--upstream-key-file", goodFile), nil, []string{"flag --upstream-auth", `expected "x-api-key" or "bearer"`, `"anthropic-oauth"`}, []string{"sk-secret"}},
 		{"env name empty", with("--upstream", upstream, "--upstream-key-env="), nil, []string{"flag --upstream-key-env", "name of a variable"}, nil},
 		{"env absent", with("--upstream", upstream, "--upstream-key-env", "DAGU_TEST_EGRESS_KEY_ABSENT"), nil, []string{"flag --upstream-key-env", `"DAGU_TEST_EGRESS_KEY_ABSENT"`, "does not exist"}, nil},
 		{"env empty", with("--upstream", upstream, "--upstream-key-env", "DAGU_TEST_EGRESS_KEY_EMPTY"), map[string]string{"DAGU_TEST_EGRESS_KEY_EMPTY": ""}, []string{"flag --upstream-key-env", `"DAGU_TEST_EGRESS_KEY_EMPTY"`, "is empty"}, nil},

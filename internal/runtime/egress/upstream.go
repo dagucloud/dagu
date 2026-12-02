@@ -21,20 +21,15 @@ const (
 	AuthXAPIKey UpstreamAuth = "x-api-key"
 	// AuthBearer sends the key in the header authorization, with the prefix Bearer.
 	AuthBearer UpstreamAuth = "bearer"
-	// AuthAnthropicOAuth sends an OAuth token of a subscription to the Anthropic API:
-	// the header authorization with the prefix Bearer, and the beta
-	// anthropicbeta.OAuth in the header anthropic-beta. A client with a placeholder
-	// API key does not send this beta, and the API refuses the token without it.
-	AuthAnthropicOAuth UpstreamAuth = "anthropic-oauth"
 )
 
 // ParseUpstreamAuth reads the name of a form.
 func ParseUpstreamAuth(text string) (UpstreamAuth, error) {
 	switch auth := UpstreamAuth(text); auth {
-	case AuthXAPIKey, AuthBearer, AuthAnthropicOAuth:
+	case AuthXAPIKey, AuthBearer:
 		return auth, nil
 	}
-	return "", fmt.Errorf("expected %q, %q or %q, got %q", AuthXAPIKey, AuthBearer, AuthAnthropicOAuth, text)
+	return "", fmt.Errorf("expected %q or %q, got %q", AuthXAPIKey, AuthBearer, text)
 }
 
 // digest returns the first 12 hexadecimal digits of the SHA-256 of a value. A log
