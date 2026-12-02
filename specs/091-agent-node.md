@@ -59,11 +59,13 @@ A turn is one model request.
 ## The action
 
 A step with `action: agent.run` has a closed `with`. An unknown key, a duplicate key or a value of
-the wrong type is a validation error. The error names the key, the expected type and the value.
+the wrong type is a validation error. The error names the key. For a value of the wrong type, it
+also names the expected type and the value.
 
-A validation error has the form `field '<path>': <message>`. When the key has a value, the error ends
-with ` (value: <value>)`. `dagu validate` prints it after the name of the block of the step, as in
-`field 'steps': field 'with.provider': <message>`. The examples of this spec show the inner part.
+A validation error has the form `field '<path>': <message>`. When the error is about a value, it
+ends with ` (value: <value>)`. `dagu validate` prints it after the name of the block of the step,
+as in `field 'steps': field 'with.provider': <message>`. The examples of this spec show the inner
+part.
 
 | Key | Type | Rule |
 | --- | --- | --- |
@@ -89,8 +91,8 @@ These step keys apply to an agent node:
 | `preconditions` | Optional. A gate that Dagu evaluates before the step. |
 | `secrets`, `untrusted` | [Spec 103](103-untrusted-steps.md#the-key-1). An agent node is always untrusted, so it cannot have `secrets`. Its DAG is an agent DAG: [Default of the key](103-untrusted-steps.md#default-of-the-key) gives the default of its other steps. |
 
-An unknown key gives the message `unknown key "<key>" in agent.run; valid keys are <keys>` on the
-path of the key.
+An unknown key gives the unknown-field error of [Spec 002](002-yaml-schema.md#command), which does
+not include the value, so a mistyped key that holds a secret does not leak it.
 The list form of `tools` is valid on `chat.completion` only. On `agent.run` it is a validation error
 that names the key `dags`.
 
