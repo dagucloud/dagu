@@ -196,9 +196,26 @@ func TestDeviceAuthDeadline(t *testing.T) {
 	}
 }
 
-// A poll that fails on a server error or a refused connection may pass.
-// One answered without an access token, or whose server's certificate
-// fails verification, cannot, and its error says why.
+// A device authorization response of JSON null holds no device code, and
+// fails without a panic.
+func TestDeviceAuthNull(t *testing.T) {
+	t.Parallel()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte("null"))
+	}))
+	t.Cleanup(srv.Close)
+	cfg := &oauth2.Config{ClientID: clientID, Endpoint: oauth2.Endpoint{DeviceAuthURL: srv.URL, TokenURL: srv.URL}}
+
+	auth, err := generic.New().DeviceAuth(t.Context(), cfg)
+	require.NoError(t, err)
+	assert.Empty(t, auth.DeviceCode)
+}
+
+// A poll that fails on a server error, a refused connection, or a body
+// that stops arriving may pass. One answered without an access token, or
+// whose server's certificate fails verification, cannot, and its error
+// says why.
 func TestDeviceTokenTransient(t *testing.T) {
 	t.Parallel()
 	answer := func(status int) http.Handler {
@@ -235,13 +252,30 @@ func TestDeviceTokenTransient(t *testing.T) {
 			t.Cleanup(srv.Close)
 			return srv.URL
 		}},
+		// The body stops after the headers, so the read of it times out.
+		{name: "StalledBody", wantTransient: true, server: func(t *testing.T) string {
+			release := make(chan struct{})
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(http.StatusOK)
+				w.(http.Flusher).Flush()
+				<-release
+			}))
+			// Cleanups run last first, so the handler returns before Close
+			// waits for it.
+			t.Cleanup(srv.Close)
+			t.Cleanup(func() { close(release) })
+			return srv.URL
+		}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			cfg := &oauth2.Config{ClientID: clientID, Endpoint: oauth2.Endpoint{TokenURL: tt.server(t)}}
+			ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+			defer cancel()
 
-			_, err := generic.New().DeviceToken(t.Context(), cfg, "dc")
+			_, err := generic.New().DeviceToken(ctx, cfg, "dc")
 			require.Error(t, err)
 			assert.Equal(t, tt.wantTransient, errors.Is(err, connect.ErrTransient))
 			if tt.wantErr != "" {

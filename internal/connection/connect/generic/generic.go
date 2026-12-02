@@ -18,7 +18,6 @@ import (
 	"fmt"
 	"net"
 	"net/http"
-	"net/url"
 	"slices"
 	"strings"
 	"time"
@@ -96,22 +95,32 @@ func (p *Provider) Endpoint(app *connection.App) (oauth2.Endpoint, error) {
 }
 
 // DeviceAuth asks the app's device authorization URL for a device code
-// (RFC 8628, section 3.1), giving up at ctx's deadline. An app without one
+// (RFC 8628, section 3.1), giving up when ctx ends. An app without one
 // fails.
 func (p *Provider) DeviceAuth(ctx context.Context, cfg *oauth2.Config) (*oauth2.DeviceAuthResponse, error) {
 	if cfg.Endpoint.DeviceAuthURL == "" {
 		return nil, errors.New("the app names no device authorization URL")
 	}
-	// x/oauth2 sends this request without ctx, so the client carries ctx's
-	// deadline.
-	client := *p.client
-	if deadline, ok := ctx.Deadline(); ok {
-		// A zero or negative Timeout would mean none.
-		if client.Timeout = time.Until(deadline); client.Timeout <= 0 {
-			return nil, context.DeadlineExceeded
-		}
+	grant := grantOf(cfg)
+	grant.Scopes = cfg.Scopes
+	auth, err := grant.DeviceAuthorize(ctx, cfg.Endpoint.DeviceAuthURL)
+	if te, ok := errors.AsType[*oauthrefresh.TokenError](err); ok {
+		return nil, &oauth2.RetrieveError{ErrorCode: te.Code, ErrorDescription: te.Description}
 	}
-	return cfg.DeviceAuth(context.WithValue(ctx, oauth2.HTTPClient, &client))
+	if err != nil {
+		return nil, err
+	}
+	resp := &oauth2.DeviceAuthResponse{
+		DeviceCode:              auth.DeviceCode,
+		UserCode:                auth.UserCode,
+		VerificationURI:         auth.VerificationURI,
+		VerificationURIComplete: auth.VerificationURIComplete,
+		Interval:                auth.Interval,
+	}
+	if auth.ExpiresIn > 0 {
+		resp.Expiry = time.Now().Add(time.Duration(auth.ExpiresIn) * time.Second)
+	}
+	return resp, nil
 }
 
 // DeviceToken asks the token URL once for the tokens of deviceCode, sending
@@ -119,23 +128,30 @@ func (p *Provider) DeviceAuth(ctx context.Context, cfg *oauth2.Config) (*oauth2.
 // without an OAuth error, and a transport failure other than an unknown
 // host or a certificate that fails verification, may pass.
 func (p *Provider) DeviceToken(ctx context.Context, cfg *oauth2.Config, deviceCode string) (*oauth2.Token, error) {
-	grant := oauthrefresh.Grant{
-		TokenURL:     cfg.Endpoint.TokenURL,
-		ClientID:     cfg.ClientID,
-		ClientSecret: cfg.ClientSecret,
-		BasicAuth:    cfg.Endpoint.AuthStyle == oauth2.AuthStyleInHeader,
-	}
-	token, err := grant.DeviceCode(ctx, deviceCode)
+	token, err := grantOf(cfg).DeviceCode(ctx, deviceCode)
 	if te, ok := errors.AsType[*oauthrefresh.TokenError](err); ok {
 		return nil, &oauth2.RetrieveError{ErrorCode: te.Code, ErrorDescription: te.Description}
 	}
 	if se, ok := errors.AsType[*oauthrefresh.StatusError](err); ok && se.StatusCode >= http.StatusInternalServerError {
 		return nil, fmt.Errorf("%w: %w", connect.ErrTransient, err)
 	}
-	if _, ok := errors.AsType[*url.Error](err); ok && transportMayPass(err) {
+	// A failed request and a response body that stops arriving are both
+	// net errors.
+	if _, ok := errors.AsType[net.Error](err); ok && transportMayPass(err) {
 		return nil, fmt.Errorf("%w: %w", connect.ErrTransient, err)
 	}
 	return token, err
+}
+
+// grantOf returns the requests of cfg's client, which send its secret as
+// the code exchange does.
+func grantOf(cfg *oauth2.Config) oauthrefresh.Grant {
+	return oauthrefresh.Grant{
+		TokenURL:     cfg.Endpoint.TokenURL,
+		ClientID:     cfg.ClientID,
+		ClientSecret: cfg.ClientSecret,
+		BasicAuth:    cfg.Endpoint.AuthStyle == oauth2.AuthStyleInHeader,
+	}
 }
 
 // transportMayPass reports whether err, a request's transport failure, may

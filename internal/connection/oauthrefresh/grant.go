@@ -6,6 +6,7 @@
 package oauthrefresh
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -130,6 +131,58 @@ func (g Grant) ClientCredentials(ctx context.Context) (*oauth2.Token, error) {
 	}
 	token.RefreshToken = ""
 	return token, nil
+}
+
+// DeviceAuthorization is a device authorization response (RFC 8628,
+// section 3.2).
+type DeviceAuthorization struct {
+	DeviceCode              string
+	UserCode                string
+	VerificationURI         string
+	VerificationURIComplete string
+	// ExpiresIn and Interval are in seconds, and zero when the response
+	// names none.
+	ExpiresIn int64
+	Interval  int64
+}
+
+// DeviceAuthorize asks deviceURL for a device code for the client and its
+// scopes (RFC 8628, section 3.1). An OAuth error is a *TokenError, and any
+// other answer but HTTP 200, or a transport failure, is a plain error.
+func (g Grant) DeviceAuthorize(ctx context.Context, deviceURL string) (*DeviceAuthorization, error) {
+	form := url.Values{}
+	if len(g.Scopes) > 0 {
+		form.Set("scope", strings.Join(g.Scopes, " "))
+	}
+	status, data, err := g.post(ctx, deviceURL, form)
+	if err != nil {
+		return nil, fmt.Errorf("device authorization request failed: %w", err)
+	}
+	if e := oauthError(data); e != nil {
+		return nil, e
+	}
+	var body struct {
+		DeviceCode      string `json:"device_code"`
+		UserCode        string `json:"user_code"`
+		VerificationURI string `json:"verification_uri"`
+		// VerificationURL is the name some servers use for
+		// verification_uri.
+		VerificationURL         string `json:"verification_url"`
+		VerificationURIComplete string `json:"verification_uri_complete"`
+		ExpiresIn               int64  `json:"expires_in"`
+		Interval                int64  `json:"interval"`
+	}
+	if status != http.StatusOK || json.Unmarshal(data, &body) != nil {
+		return nil, fmt.Errorf("device authorization endpoint returned status %d", status)
+	}
+	return &DeviceAuthorization{
+		DeviceCode:              body.DeviceCode,
+		UserCode:                body.UserCode,
+		VerificationURI:         cmp.Or(body.VerificationURI, body.VerificationURL),
+		VerificationURIComplete: body.VerificationURIComplete,
+		ExpiresIn:               body.ExpiresIn,
+		Interval:                body.Interval,
+	}, nil
 }
 
 // DeviceCode asks once for the tokens of deviceCode, with the device
