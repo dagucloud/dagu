@@ -189,6 +189,7 @@ func TestToolMapErrors(t *testing.T) {
 		message string
 	}{
 		{"list of objects in place of names", "tools:\n        - {name: lookup}\n", "field 'llm.tools[0]': an item of the list form of tools must be the name of a DAG, got a map"},
+		{"blank list item", "tools: [\"  \"]\n", "field 'llm.tools[0]': an item of the list form of tools must be the name of a DAG, got a blank name"},
 		{"string in place of the list", "tools: lookup\n", "field 'llm.tools': tools of a chat step must be a list of DAG names, got a string"},
 		{"map in tools", "tools:\n        dags:\n          - name: lookup\n", "tools of a chat step must be a list of DAG names, got a map; list the DAG tools in the key dags"},
 		{"dags with the list form", "tools: [lookup]\n      dags:\n        - name: other\n", "field 'llm.dags': the list form of tools and the key dags cannot be used together"},

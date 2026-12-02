@@ -61,8 +61,12 @@ func parseToolList(list []any, path string) (*toolMap, error) {
 		name, ok := item.(string)
 		name = strings.TrimSpace(name)
 		if !ok || name == "" {
+			got := describeYAMLKind(item)
+			if ok {
+				got = "a blank name"
+			}
 			return nil, ir.NewValidationError(entryPath, nil,
-				fmt.Errorf("an item of the list form of tools must be the name of a DAG, got %s; the list form is deprecated, use the key dags", describeYAMLKind(item)))
+				fmt.Errorf("an item of the list form of tools must be the name of a DAG, got %s; the list form is deprecated, use the key dags", got))
 		}
 		tm.entries = append(tm.entries, toolMapEntry{
 			entry: ir.ToolEntry{Kind: ir.ToolEntryDAG, Name: name, DAG: name, NameFromDAG: true},
