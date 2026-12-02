@@ -198,3 +198,20 @@ func (a *API) CancelNotificationConnectionAuthorization(ctx context.Context, req
 	}
 	return api.CancelNotificationConnectionAuthorization204Response{}, nil
 }
+
+// FetchNotificationConnectionToken fetches a new token of a
+// client_credentials notification connection, which only an admin may.
+func (a *API) FetchNotificationConnectionToken(ctx context.Context, _ api.FetchNotificationConnectionTokenRequestObject) (api.FetchNotificationConnectionTokenResponseObject, error) {
+	conn, err := a.notificationConnection(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if err := a.requireAdmin(ctx); err != nil {
+		return nil, err
+	}
+	resp, err := a.fetchToken(ctx, conn)
+	if err != nil {
+		return nil, err
+	}
+	return api.FetchNotificationConnectionToken200JSONResponse(resp), nil
+}

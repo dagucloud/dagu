@@ -19,7 +19,42 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/runtime"
 	apiv1 "github.com/dagucloud/dagu/v2/internal/service/frontend/api/v1"
 	notificationservice "github.com/dagucloud/dagu/v2/internal/service/notification"
+	"github.com/dagucloud/dagu/v2/internal/test/oauth2test"
 )
+
+// A client_credentials notification connection acts as the app itself, so
+// only an admin creates it or fetches its token again.
+func TestNotificationConnectionClientCredentials(t *testing.T) {
+	t.Parallel()
+	f := newConnectionsFixture(t, apiv1.WithNotificationService(notificationservice.New(nil, nil)))
+	developer := asConnectionUser(auth.RoleDeveloper, auth.AllWorkspaceAccess())
+	server := oauth2test.New(t, oauth2test.Options{ClientID: "client-id", ClientSecret: testClientSecret, ExpiresIn: 3600})
+	app := f.createOAuth2App(t, &apigen.OAuthAppEndpoints{TokenUrl: new(server.TokenURL())}, testClientSecret)
+	create := func(ctx context.Context) error {
+		resp, err := f.api.CreateNotificationConnection(ctx, apigen.CreateNotificationConnectionRequestObject{
+			Body: &apigen.CreateNotificationConnectionRequest{
+				App: app.Id, Grant: new(apigen.CreateNotificationConnectionRequestGrantClientCredentials),
+				Scopes: &[]string{"mail"}, BoundHosts: []string{"smtp.example.com"},
+			},
+		})
+		return expectResponse[apigen.CreateNotificationConnection201JSONResponse](resp, err)
+	}
+	fetch := func(ctx context.Context) (apigen.Connection, error) {
+		resp, err := f.api.FetchNotificationConnectionToken(ctx, apigen.FetchNotificationConnectionTokenRequestObject{})
+		if err := expectResponse[apigen.FetchNotificationConnectionToken200JSONResponse](resp, err); err != nil {
+			return apigen.Connection{}, err
+		}
+		return apigen.Connection(resp.(apigen.FetchNotificationConnectionToken200JSONResponse)), nil
+	}
+
+	requireStatus(t, http.StatusForbidden, create(developer))
+	require.NoError(t, create(f.admin()))
+	_, err := fetch(developer)
+	requireStatus(t, http.StatusForbidden, err)
+	fetched, err := fetch(f.admin())
+	require.NoError(t, err)
+	assert.Equal(t, apigen.ConnectionStatusConnected, fetched.Status)
+}
 
 // The notification connection belongs to no workspace. Whoever may change
 // the notification settings creates, reads, and removes it, on an oauth2

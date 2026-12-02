@@ -5415,6 +5415,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/notification-settings/connection/token": {
+        parameters: {
+            query?: {
+                /** @description name of the remote node */
+                remoteNode?: components["parameters"]["RemoteNode"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Fetch a token for the notification connection without a user
+         * @description As POST /connections/{name}/token: the reconnect of a client_credentials notification connection. Needs admin.
+         */
+        post: operations["fetchNotificationConnectionToken"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/connections": {
         parameters: {
             query?: never;
@@ -30526,6 +30549,30 @@ export interface operations {
                 "application/json": components["schemas"]["ConfirmConnectionAuthorizationRequest"];
             };
         };
+        responses: {
+            /** @description Connection connected */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Connection"];
+                };
+            };
+            default: components["responses"]["ConnectionError"];
+        };
+    };
+    fetchNotificationConnectionToken: {
+        parameters: {
+            query?: {
+                /** @description name of the remote node */
+                remoteNode?: components["parameters"]["RemoteNode"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
         responses: {
             /** @description Connection connected */
             200: {

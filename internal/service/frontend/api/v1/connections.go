@@ -401,19 +401,25 @@ func (a *API) FetchConnectionToken(ctx context.Context, request api.FetchConnect
 	if err != nil {
 		return nil, err
 	}
-	if conn.Grant != connection.GrantClientCredentials {
-		return nil, badConnectionRequest(fmt.Sprintf("Connection %q uses the %s grant, whose reconnect signs in through /authorization", conn.Name, conn.Grant))
-	}
-	err = a.connectEngine.Fetch(ctx, conn)
-	a.auditTokenFetch(ctx, conn, err)
-	if err != nil {
-		return nil, connectError(err)
-	}
-	resp, err := a.connectionResponse(ctx, conn)
+	resp, err := a.fetchToken(ctx, conn)
 	if err != nil {
 		return nil, err
 	}
 	return api.FetchConnectionToken200JSONResponse(resp), nil
+}
+
+// fetchToken fetches a new token of the client_credentials connection conn
+// with the client's credentials.
+func (a *API) fetchToken(ctx context.Context, conn *connection.Connection) (api.Connection, error) {
+	if conn.Grant != connection.GrantClientCredentials {
+		return api.Connection{}, badConnectionRequest(fmt.Sprintf("Connection %q uses the %s grant, whose reconnect signs in through /authorization", conn.Name, conn.Grant))
+	}
+	err := a.connectEngine.Fetch(ctx, conn)
+	a.auditTokenFetch(ctx, conn, err)
+	if err != nil {
+		return api.Connection{}, connectError(err)
+	}
+	return a.connectionResponse(ctx, conn)
 }
 
 // auditTokenFetch records the outcome of a token fetch of conn, with the
