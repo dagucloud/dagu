@@ -16,6 +16,8 @@ implements a part of this spec updates this status.
   [Spec 095](095-mcp-servers.md#status) leaves open. Until then, this spec
   does not define how the tools of `mcp_servers` share the catalog of a step:
   their order, the check of their names and `max_tools`.
+- Whether the snapshot of the skills that a run saves has a size limit. A
+  step may name 20 skills, and each skill folder may hold 16 MiB.
 
 ## Scope
 
