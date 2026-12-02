@@ -18,12 +18,15 @@ implements a part of this spec updates this status.
   their order, the check of their names and `max_tools`.
 - Whether the snapshot of the skills that a run saves has a size limit. A
   step may name 20 skills, and each skill folder may hold 16 MiB.
+- Whether a step also reads a `skills` directory next to its DAG file or in a
+  parent directory. [Spec 096](096-skills.md#open-items) leaves extra skill
+  directories open.
 
 ## Scope
 
 This spec defines:
 
-- the `skills` key of a step and the search of the `skills/` directory
+- the `skills` key of a step
 - the use of skills by a step: the system message and the tools `load_skill`
   and `read_skill_file`
 - the key `dags` of `chat.completion` and `agent.run`, and the keys `name` and
@@ -104,13 +107,9 @@ This section defines the `skills` key of a step and the use of a skill by a
 
 ### Skill files
 
-The skills directory is named `skills`. Dagu looks for it in the directory of
-the DAG file, then in each parent directory, at most 8 levels up. The search
-stops at the DAGs directory of the Dagu configuration when the file is inside
-it. The `skills`
-directory of the DAGs directory is the last choice. It serves a DAG that has no
-file. The `skills` directory at the root of the DAGs directory does not hold
-workflows. Dagu does not list its files as DAGs.
+A step reads its skills from the skills directory of
+[Spec 096](096-skills.md#terms): the directory `skills` at the root of the DAGs
+directory. Dagu reads no other directory for skills.
 
 The folder `skills/<name>/` defines the skill `<name>`. A skill that does not
 follow the format of Spec 096 is refused: Dagu never loads it.
@@ -174,7 +173,7 @@ the record has the name, the description and the hash. The record has no body.
 ### Skill errors
 
 `dagu validate` rejects these cases. It exits with a nonzero code. The error
-names the skill, the file, the rule and the directories that Dagu searched.
+names the skill, the file and the rule.
 
 - a skill that does not exist
 - a skill that breaks a rule of the format. See [Spec 096](096-skills.md).
