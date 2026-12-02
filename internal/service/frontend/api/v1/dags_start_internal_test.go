@@ -5,6 +5,7 @@ package api
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -16,6 +17,7 @@ import (
 	openapiv1 "github.com/dagucloud/dagu/v2/api/v1"
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/cmn/procutil"
+	"github.com/dagucloud/dagu/v2/internal/cmn/sock"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/launcher"
 	"github.com/dagucloud/dagu/v2/internal/persis"
@@ -128,14 +130,73 @@ func TestWaitForLocalDAGStartReturnsErrorWhenStarterExitedWithoutStatus(t *testi
 	require.Contains(t, apiErr.Message, "exit status 1")
 }
 
+// A run's control socket answers before the run's first status is stored.
+// The start wait ends only on a stored status, so a read of the run that
+// follows the start response finds it.
+func TestWaitForDAGStatusChangeWaitsForStoredStatus(t *testing.T) {
+	t.Parallel()
+
+	api := newLocalStartTestAPI(t)
+	ctx := context.Background()
+	dag := &ir.DAG{Name: "pending"}
+	const dagRunID = "run-1"
+	running := ir.InitialStatus(dag)
+	running.DAGRunID = dagRunID
+	running.Status = ir.Running
+	serveStatusSocket(t, api.dagRunMgr.SocketAddr(ir.NewDAGRunRef(dag.Name, dagRunID)), running)
+
+	changed, err := api.waitForDAGStatusChange(ctx, dag, dagRunID, 300*time.Millisecond)
+	require.NoError(t, err)
+	require.False(t, changed, "a status only the socket reports must not end the wait")
+
+	attempt, err := api.dagRunRepository.CreateAttempt(ctx, dag, time.Now(), dagRunID, persis.DAGRunCreateAttemptOptions{})
+	require.NoError(t, err)
+	require.NoError(t, attempt.Open(ctx))
+	running.AttemptID = attempt.ID()
+	require.NoError(t, attempt.Write(ctx, running))
+	require.NoError(t, attempt.Close(ctx))
+
+	changed, err = api.waitForDAGStatusChange(ctx, dag, dagRunID, 5*time.Second)
+	require.NoError(t, err)
+	require.True(t, changed)
+}
+
+// serveStatusSocket answers status requests at addr with status until the
+// test ends.
+func serveStatusSocket(t *testing.T, addr string, status ir.DAGRunStatus) {
+	t.Helper()
+
+	body, err := json.Marshal(status)
+	require.NoError(t, err)
+	server, err := sock.NewServer(addr, func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write(body)
+	})
+	require.NoError(t, err)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	listen := make(chan error, 1)
+	go func() {
+		_ = server.Serve(ctx, listen)
+	}()
+	require.NoError(t, <-listen)
+	t.Cleanup(func() {
+		cancel()
+		_ = server.Shutdown(context.Background())
+	})
+}
+
 func newLocalStartTestAPI(t *testing.T) *API {
 	t.Helper()
 
 	tmpDir := t.TempDir()
 	dagRunRepository := testutil.NewFileDAGRunRepository(filepath.Join(tmpDir, "dag-runs"), persis.DAGRunRepositoryOptions{LatestStatusToday: true})
 	procRepository := newTestProcRepository(filepath.Join(tmpDir, "proc"))
+	cfg := &config.Config{}
+	cfg.Paths.DataDir = tmpDir
 	return &API{
-		dagRunMgr: runtime.NewManager(dagRunRepository, procRepository, &config.Config{}),
+		dagRunRepository: dagRunRepository,
+		dagRunMgr:        runtime.NewManager(dagRunRepository, procRepository, cfg),
 	}
 }
 
