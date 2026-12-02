@@ -73,6 +73,7 @@ import { issueRows } from './issueRows';
 import { IssuesPopover } from './IssuesPopover';
 import { DraftRecoveryCard } from './DraftRecoveryCard';
 import { NoticeLine, type NoticeLineItem } from './NoticeLine';
+import { useCompletionWorkspace } from './useCompletionWorkspace';
 import { useEditorConnections } from './useEditorConnections';
 import { YamlTools } from './YamlTools';
 import { attributeIssues } from '@/features/visual-editor/doc/issues';
@@ -271,6 +272,21 @@ let parsedDraft: {
   text: string;
   model: ReturnType<typeof parseDagDoc>;
 } | null = null;
+
+/**
+ * Whether a validated draft did not build: it comes back without steps and
+ * with an error.
+ */
+function isUnbuilt(result: {
+  dag?: components['schemas']['DAGDetails'];
+  issues: components['schemas']['ValidationIssue'][];
+}): boolean {
+  return (
+    !!result.dag &&
+    !result.dag.steps?.length &&
+    result.issues.some((issue) => issue.severity === 'error')
+  );
+}
 
 /**
  * The name that the draft gives the step with this server name. The DAG of
@@ -643,10 +659,7 @@ function DAGSpec({
     // A draft that does not build comes back without steps and without
     // reference data: the saved ones stay, so the views of the step keep
     // its outputs, its upstream steps and its neighbours while it is fixed.
-    const unbuilt =
-      !!liveValidation.dag &&
-      !liveValidation.dag.steps?.length &&
-      liveValidation.issues.some((issue) => issue.severity === 'error');
+    const unbuilt = isUnbuilt(liveValidation);
     return {
       dag: unbuilt
         ? (savedResult?.dag ?? data?.dag)
@@ -667,20 +680,15 @@ function DAGSpec({
     serverSpec,
   ]);
 
-  // Completion reads the connections of the workspace that the draft names,
-  // as its validation does; a draft that does not build keeps the last
-  // built one. The workspace is known once the DAG is read.
-  const draftDag = visualValidation.dag;
-  const draftWorkspaceName = React.useMemo(
-    () =>
-      workspaceNameFromLabels([
-        ...(draftDag?.labels ?? []),
-        ...(draftDag?.tags ?? []),
-      ]),
-    [draftDag?.labels, draftDag?.tags]
+  const completionWorkspace = useCompletionWorkspace(
+    data?.dag,
+    localHasUnsavedChanges && liveValidation && !isUnbuilt(liveValidation)
+      ? liveValidation.dag
+      : undefined,
+    localHasUnsavedChanges
   );
   const editorConnections = useEditorConnections(
-    draftDag ? draftWorkspaceName : null,
+    completionWorkspace,
     remoteNode,
     currentValue
   );
