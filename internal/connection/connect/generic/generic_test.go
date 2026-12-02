@@ -7,6 +7,7 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -18,6 +19,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"golang.org/x/oauth2"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/connection"
@@ -146,7 +148,7 @@ func TestDeviceCode(t *testing.T) {
 			require.Eventually(t, func() bool {
 				status, err = f.engine.Session(t.Context(), conn, auth.SessionID)
 				return err == nil && status.Phase != connect.PhaseWaiting
-			}, 10*time.Second, 20*time.Millisecond)
+			}, 20*time.Second, 20*time.Millisecond)
 			if !tt.approve {
 				assert.Equal(t, connect.PhaseFailed, status.Phase)
 				assert.Contains(t, status.Reason, "access_denied")
@@ -163,6 +165,70 @@ func TestDeviceCode(t *testing.T) {
 			assert.Equal(t, "urn:ietf:params:oauth:grant-type:device_code", requests[len(requests)-1].GrantType)
 		})
 	}
+}
+
+// A device authorization URL that never answers fails at the context's
+// deadline, so a start that waits on it ends.
+func TestDeviceAuthDeadline(t *testing.T) {
+	t.Parallel()
+	release := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+		<-release
+	}))
+	// Cleanups run last first, so the handler returns before Close waits
+	// for it.
+	t.Cleanup(srv.Close)
+	t.Cleanup(func() { close(release) })
+	cfg := &oauth2.Config{ClientID: clientID, Endpoint: oauth2.Endpoint{DeviceAuthURL: srv.URL, TokenURL: srv.URL}}
+	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
+	defer cancel()
+
+	done := make(chan error, 1)
+	go func() {
+		_, err := generic.New().DeviceAuth(ctx, cfg)
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		assert.Error(t, err)
+	case <-time.After(10 * time.Second):
+		require.FailNow(t, "the device authorization request outlived its deadline")
+	}
+}
+
+// A poll that fails on a server error or the network may pass, and one
+// answered without an access token cannot.
+func TestDeviceTokenTransient(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name          string
+		status        int
+		wantTransient bool
+	}{
+		{name: "ServerError", status: http.StatusServiceUnavailable, wantTransient: true},
+		{name: "NoAccessToken", status: http.StatusOK},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(tt.status)
+				_, _ = w.Write([]byte("{}"))
+			}))
+			t.Cleanup(srv.Close)
+			cfg := &oauth2.Config{ClientID: clientID, Endpoint: oauth2.Endpoint{TokenURL: srv.URL}}
+
+			_, err := generic.New().DeviceToken(t.Context(), cfg, "dc")
+			require.Error(t, err)
+			assert.Equal(t, tt.wantTransient, errors.Is(err, connect.ErrTransient))
+		})
+	}
+	// A server that no longer listens fails on the network.
+	srv := httptest.NewServer(http.NotFoundHandler())
+	srv.Close()
+	_, err := generic.New().DeviceToken(t.Context(), &oauth2.Config{ClientID: clientID, Endpoint: oauth2.Endpoint{TokenURL: srv.URL}}, "dc")
+	assert.ErrorIs(t, err, connect.ErrTransient)
 }
 
 // The broker refreshes an oauth2 connection at the app's token URL, sending

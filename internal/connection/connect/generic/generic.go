@@ -15,6 +15,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"slices"
 	"strings"
 	"time"
@@ -92,16 +93,27 @@ func (p *Provider) Endpoint(app *connection.App) (oauth2.Endpoint, error) {
 }
 
 // DeviceAuth asks the app's device authorization URL for a device code
-// (RFC 8628, section 3.1). An app without one fails.
+// (RFC 8628, section 3.1), giving up at ctx's deadline. An app without one
+// fails.
 func (p *Provider) DeviceAuth(ctx context.Context, cfg *oauth2.Config) (*oauth2.DeviceAuthResponse, error) {
 	if cfg.Endpoint.DeviceAuthURL == "" {
 		return nil, errors.New("the app names no device authorization URL")
 	}
-	return cfg.DeviceAuth(context.WithValue(ctx, oauth2.HTTPClient, p.client))
+	// x/oauth2 sends this request without ctx, so the client carries ctx's
+	// deadline.
+	client := *p.client
+	if deadline, ok := ctx.Deadline(); ok {
+		// A zero or negative Timeout would mean none.
+		if client.Timeout = time.Until(deadline); client.Timeout <= 0 {
+			return nil, context.DeadlineExceeded
+		}
+	}
+	return cfg.DeviceAuth(context.WithValue(ctx, oauth2.HTTPClient, &client))
 }
 
 // DeviceToken asks the token URL once for the tokens of deviceCode, sending
-// the client's credentials as the code exchange does.
+// the client's credentials as the code exchange does. A transport failure
+// and a server error without an OAuth error may pass.
 func (p *Provider) DeviceToken(ctx context.Context, cfg *oauth2.Config, deviceCode string) (*oauth2.Token, error) {
 	grant := oauthrefresh.Grant{
 		TokenURL:     cfg.Endpoint.TokenURL,
@@ -112,6 +124,12 @@ func (p *Provider) DeviceToken(ctx context.Context, cfg *oauth2.Config, deviceCo
 	token, err := grant.DeviceCode(ctx, deviceCode)
 	if te, ok := errors.AsType[*oauthrefresh.TokenError](err); ok {
 		return nil, &oauth2.RetrieveError{ErrorCode: te.Code, ErrorDescription: te.Description}
+	}
+	if se, ok := errors.AsType[*oauthrefresh.StatusError](err); ok && se.StatusCode >= http.StatusInternalServerError {
+		return nil, fmt.Errorf("%w: %w", connect.ErrTransient, err)
+	}
+	if _, ok := errors.AsType[*url.Error](err); ok {
+		return nil, fmt.Errorf("%w: %w", connect.ErrTransient, err)
 	}
 	return token, err
 }
