@@ -302,8 +302,10 @@ of the step also stops the child runs.
 `127.0.0.1` and a random free port. The MCP config has one server named `dagu` with the URL and the
 header `Authorization: Bearer <secret>`. The name `dagu` or `dagu_gateway` of an `mcp` entry is a
 validation error.
-A proxy of the environment must not get the requests of the CLI to the bridge: put `127.0.0.1` and
-`localhost` in `NO_PROXY` ([Spec 092](092-agent-workers.md#environment-of-the-worker)).
+A proxy of the environment must not get the requests of the CLI to the bridge or to the MCP
+gateway, which also serves on `127.0.0.1` ([Spec 095](095-mcp-servers.md#on-an-agent-worker)): put
+`127.0.0.1` and `localhost` in `NO_PROXY` ([Spec
+092](092-agent-workers.md#environment-of-the-worker)).
 
 **Authentication.** Dagu makes a new secret for each attempt: 32 random bytes from the system random
 generator. The secret is bound to the run and the step. The bridge refuses any other value with the
@@ -329,9 +331,10 @@ the attempt continues. The built-in tools, the tools of an `mcp` entry and the t
 
 **Check at start.** The CLI reports each MCP server in the event `system/init` (`mcp_servers`, with
 `name` and `status`). When the server `dagu` does not have the status `connected`, the attempt
-fails with the kind `error` and the reason `bridge_unavailable`. A failure of the kind
-`auth_required` or `rate_limited` keeps its kind. A bridge that cannot start gives the same
-failure.
+fails with the kind `error` and the reason `bridge_unavailable`. When the server `dagu_gateway`
+does not have the status `connected`, the attempt fails with the kind `error` and the reason
+`gateway_unavailable`. A failure of the kind `auth_required` or `rate_limited` keeps its kind. A
+bridge or an MCP gateway that cannot start gives the same failure.
 
 **Record.** Dagu stores the effective catalog of the bridge with the node, as for `chat.completion`,
 and the child run of each call. The record has no secret and no header value.
@@ -425,6 +428,7 @@ A failure of the kind `error` has a reason:
 | The subtype of the result, or `error` | The result is an error with another subtype. |
 | `interrupted` | A stop or a timeout of the step ended the CLI. |
 | `bridge_unavailable` | See [Tool bridge](#tool-bridge). |
+| `gateway_unavailable` | The CLI did not reach the MCP gateway of the step. See [Tool bridge](#tool-bridge). |
 | `mcp_config`, `json_schema`, `stdout` | Dagu could not write the MCP config, the schema flag or the result. |
 | `skills_mount` | Dagu could not mount a skill, or a binary file of a skill changed. See [Spec 096](096-skills.md). |
 | A reason of Spec 093 | The gateway of the attempt failed a model request. See [Spec 093](093-model-connections.md#errors). |
@@ -508,6 +512,7 @@ These cases fail the attempt at run time:
 - no `structured_output` in the result of a step with `output_schema`
 - the limit `max_tool_iterations` reached before an answer
 - a tool bridge that the CLI did not reach (`bridge_unavailable`)
+- an MCP gateway that the CLI did not reach (`gateway_unavailable`)
 
 ## Examples
 
