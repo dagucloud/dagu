@@ -71,5 +71,5 @@ if [[ -z "${plan}" ]]; then
 fi
 printf '%s\n' "${plan}"
 awk -F'\t' '{
-  printf "%s tests in %s\n", ($2 == "" ? "all" : split($2, names, "|")), $1
+  printf "%s tests in %s\n", ($2 == "" || $2 == "." ? "all" : split($2, names, "|")), $1
 }' <<<"${plan}" >&2
