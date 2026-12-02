@@ -6,7 +6,9 @@ Partially implemented.
 
 Dagu has the step key `secrets` and step scope, with the checks of `dagu validate` for the key. A
 worker still resolves each registry secret when the run starts: the request for the value when a
-step that lists the secret starts, in [Resolution](#resolution), is not implemented yet.
+step that lists the secret starts, in [Resolution](#resolution), is not implemented yet. In a DAG
+of `type: agent`, `dagu validate` rejects the step key `secrets` for now, naming the step, so such
+a DAG has no step scope and each of its steps gets every secret of the run.
 
 Dagu has the runtime path of an untrusted step: its isolation as the restricted user on Linux and
 the handoff of the work directory to that user. No DAG can mark a step untrusted yet. `dagu
