@@ -516,7 +516,8 @@ of the server.
 gives the path of the key.
 
 - an unknown category, an unknown key or a duplicate key in the tool map or in
-  an entry. The error names the key and the valid keys.
+  an entry. The error names the key, as [Spec 002](002-yaml-schema.md#command)
+  states.
 - a value of `tools` that is neither a map nor a list of DAG names
 - a value of `dags` or of `mcp` that is not a list, or a value of `builtin`
   that is not an object
@@ -636,13 +637,13 @@ dags:
 ```
 
 ```text
-field 'llm.dags[0].retries': unknown key "retries" in an entry of dags; valid keys are name, params (value: 3)
+llm.dags[0]: unknown field "retries".
 ```
 
 An unknown key of the tool map, of an entry, of `builtin`, of `shell` or of
-`from_ai` gives the same error. The places are `the tool map`, `an entry of
-dags`, `an entry of mcp`, `builtin`, `shell`, `an input with from_ai` and
-`from_ai`.
+`from_ai` gives the same error, in the form of
+[Spec 002](002-yaml-schema.md#command). The error names the field and the key,
+and never the value.
 
 A duplicate tool name fails validation:
 
