@@ -267,10 +267,9 @@ func TestLoad_Env(t *testing.T) {
 			},
 			BaseEnv: cfg.Core.BaseEnv, // Dynamic, copy from actual
 		},
-		OpenCode: OpenCodeConfig{Executable: "opencode", EnvPassthrough: []string{}},
-		Browser:  BrowserConfig{SlotsDir: userBrowserSlotsDir(t)},
-		// The defaults of the block agent_tools have their own tests.
-		AgentTools: cfg.AgentTools,
+		OpenCode:   OpenCodeConfig{Executable: "opencode", EnvPassthrough: []string{}},
+		Browser:    BrowserConfig{SlotsDir: userBrowserSlotsDir(t)},
+		AgentTools: defaultAgentTools(t),
 		Server: Server{
 			Host:         "test.example.com",
 			Port:         9876,
@@ -1220,10 +1219,9 @@ scheduler:
 			},
 			BaseEnv: cfg.Core.BaseEnv, // Dynamic, copy from actual
 		},
-		OpenCode: OpenCodeConfig{Executable: "opencode", EnvPassthrough: []string{}},
-		Browser:  BrowserConfig{SlotsDir: userBrowserSlotsDir(t)},
-		// The defaults of the block agent_tools have their own tests.
-		AgentTools: cfg.AgentTools,
+		OpenCode:   OpenCodeConfig{Executable: "opencode", EnvPassthrough: []string{}},
+		Browser:    BrowserConfig{SlotsDir: userBrowserSlotsDir(t)},
+		AgentTools: defaultAgentTools(t),
 		Server: Server{
 			Host:              "0.0.0.0",
 			Port:              9090,
@@ -2034,6 +2032,14 @@ func loadWithEnv(t *testing.T, yamlContent string, env map[string]string) *Confi
 	}
 
 	return loadFromYAML(t, yamlContent)
+}
+
+// defaultAgentTools returns the block agent_tools of a file that has none.
+func defaultAgentTools(t *testing.T) AgentToolsConfig {
+	t.Helper()
+	cfg, err := ParseAgentToolsConfig(nil)
+	require.NoError(t, err)
+	return cfg
 }
 
 func loadFromYAML(t *testing.T, yamlContent string) *Config {

@@ -30,8 +30,8 @@ type AgentToolsConfig struct {
 	// ToolResultMaxBytes limits one tool result sent to the model. Zero means no
 	// limit.
 	ToolResultMaxBytes int
-	// Sources tells where each value came from: "file" or "default". The key is
-	// the dotted name, such as max_tools.
+	// Sources tells where each value came from: SourceFile or SourceDefault.
+	// The key is the name of the key in the block, such as max_tools.
 	Sources map[string]string
 }
 
@@ -81,7 +81,7 @@ func ParseAgentToolsConfig(raw any) (AgentToolsConfig, error) {
 		Sources:            map[string]string{},
 	}
 	for _, doc := range AgentToolsKeyDocs {
-		cfg.Sources[doc.Key] = "default"
+		cfg.Sources[doc.Key] = SourceDefault
 	}
 	if raw == nil {
 		return cfg, nil
@@ -113,7 +113,7 @@ func ParseAgentToolsConfig(raw any) (AgentToolsConfig, error) {
 			return cfg, agentToolsError(limit.key, agentToolsKeys[limit.key], value)
 		}
 		*limit.to = int(number)
-		cfg.Sources[limit.key] = "file"
+		cfg.Sources[limit.key] = SourceFile
 	}
 	return cfg, nil
 }
