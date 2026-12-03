@@ -143,28 +143,29 @@ func (w *recordingFileWatcher) Add(name string) error {
 func (*recordingFileWatcher) Remove(string) error { return nil }
 func (*recordingFileWatcher) Close() error        { return nil }
 
-// recordedEvents collects the paths that a directory watcher reports.
-type recordedEvents chan string
+// recordedEvents collects the events that a directory watcher reports, named
+// by their paths relative to its root.
+type recordedEvents chan fsnotify.Event
 
-func (r recordedEvents) record(_, relPath string, _ fsnotify.Op) {
-	r <- relPath
+func (r recordedEvents) record(_, relPath string, op fsnotify.Op) {
+	r <- fsnotify.Event{Name: relPath, Op: op}
 }
 
-// waitFor waits until want is reported, and returns the paths reported
-// before it.
-func (r recordedEvents) waitFor(t *testing.T, want string) []string {
+// waitFor waits until an op event of relPath is reported, and returns the
+// paths reported before it.
+func (r recordedEvents) waitFor(t *testing.T, relPath string, op fsnotify.Op) []string {
 	t.Helper()
 	var seen []string
 	timeout := time.After(5 * time.Second)
 	for {
 		select {
 		case got := <-r:
-			if got == want {
+			if got.Name == relPath && got.Op&op != 0 {
 				return seen
 			}
-			seen = append(seen, got)
+			seen = append(seen, got.Name)
 		case <-timeout:
-			t.Fatalf("%s was not reported; saw %v", want, seen)
+			t.Fatalf("%s %s was not reported; saw %v", op, relPath, seen)
 		}
 	}
 }
@@ -208,10 +209,10 @@ func TestSharedWatcherOverlappingRoots(t *testing.T) {
 	_, recursive := startSharedWatcher(t, mux, newRecursiveDirectoryWatcher, root)
 
 	require.NoError(t, os.WriteFile(filepath.Join(root, "sub", "page.md"), nil, 0o600))
-	recursive.waitFor(t, "sub/page.md")
+	recursive.waitFor(t, "sub/page.md", fsnotify.Create)
 	require.NoError(t, os.WriteFile(filepath.Join(root, "top.yaml"), nil, 0o600))
-	recursive.waitFor(t, "top.yaml")
-	assert.NotContains(t, rootOnly.waitFor(t, "top.yaml"), "sub/page.md", "the root-only scope reports a nested file")
+	recursive.waitFor(t, "top.yaml", fsnotify.Create)
+	assert.NotContains(t, rootOnly.waitFor(t, "top.yaml", fsnotify.Create), "sub/page.md", "the root-only scope reports a nested file")
 }
 
 // A directory watcher that stops leaves the watches that another directory
@@ -226,7 +227,7 @@ func TestSharedWatcherStopKeepsSharedWatch(t *testing.T) {
 
 	first.Stop()
 	require.NoError(t, os.WriteFile(filepath.Join(root, "after.yaml"), nil, 0o600))
-	second.waitFor(t, "after.yaml")
+	second.waitFor(t, "after.yaml", fsnotify.Create)
 }
 
 // A missing root is attached once it appears, while the parent it awaited in
@@ -242,9 +243,9 @@ func TestSharedWatcherAwaitsMissingRoot(t *testing.T) {
 
 	require.NoError(t, os.Mkdir(missing, 0o750))
 	require.NoError(t, os.WriteFile(filepath.Join(missing, "flag.yaml"), nil, 0o600))
-	child.waitFor(t, "flag.yaml")
+	child.waitFor(t, "flag.yaml", fsnotify.Create)
 	require.NoError(t, os.WriteFile(filepath.Join(root, "later.yaml"), nil, 0o600))
-	parent.waitFor(t, "later.yaml")
+	parent.waitFor(t, "later.yaml", fsnotify.Create)
 }
 
 // An error of the shared file watcher, such as dropped events, resets the
@@ -266,6 +267,72 @@ func TestSharedWatcherErrorResets(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("the watcher error did not reset the stream")
 	}
+}
+
+// A watched directory that is removed and made again is watched anew each
+// time. A queue's directory goes this way whenever the queue drains. The
+// item is written only after the directory's creation is reported, so the
+// entries reported on a new watch cannot stand in for a missing one.
+func TestSharedWatcherRewatchesRecreatedDir(t *testing.T) {
+	t.Parallel()
+
+	root := t.TempDir()
+	queue := filepath.Join(root, "q")
+	mux := newTestWatchMux(t)
+	_, events := startSharedWatcher(t, mux, newOneLevelDirectoryWatcher, root)
+
+	for range 3 {
+		require.NoError(t, os.Mkdir(queue, 0o750))
+		events.waitFor(t, "q", fsnotify.Create)
+		require.NoError(t, os.WriteFile(filepath.Join(queue, "item.json"), nil, 0o600))
+		events.waitFor(t, "q/item.json", fsnotify.Create)
+		require.NoError(t, os.RemoveAll(queue))
+		events.waitFor(t, "q", fsnotify.Remove)
+	}
+}
+
+// Dropped events can hide the removal of a watched directory. The overflow
+// adds the held directories again, so one made again in the meantime is
+// watched, and forgets the removed ones, so they are watched once made again.
+func TestSharedWatcherOverflowRewatches(t *testing.T) {
+	t.Parallel()
+
+	root := t.TempDir()
+	recreated := filepath.Join(root, "recreated")
+	removed := filepath.Join(root, "removed")
+	require.NoError(t, os.Mkdir(recreated, 0o750))
+	require.NoError(t, os.Mkdir(removed, 0o750))
+	errs := make(chan error)
+	resets := make(chan string, 1)
+	recorder := &recordingFileWatcher{errs: errs}
+	mux := newWatchMux(t.Context(), recorder, func(reason string) { resets <- reason })
+	t.Cleanup(mux.Close)
+	watcher := newOneLevelDirectoryWatcher(mux, root, false, func(string, string, fsnotify.Op) {}, func(string) {})
+	require.NoError(t, watcher.Start(t.Context()))
+
+	require.NoError(t, os.Remove(recreated))
+	require.NoError(t, os.Mkdir(recreated, 0o750))
+	require.NoError(t, os.Remove(removed))
+	errs <- fsnotify.ErrEventOverflow
+	select {
+	case <-resets:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the overflow did not reset the stream")
+	}
+	require.NoError(t, os.Mkdir(removed, 0o750))
+	mux.dispatch(fsnotify.Event{Name: removed, Op: fsnotify.Create})
+
+	adds := func(path string) int {
+		count := 0
+		for _, added := range recorder.added {
+			if added == path {
+				count++
+			}
+		}
+		return count
+	}
+	assert.Equal(t, 2, adds(recreated), "the directory made again during the overflow is watched again")
+	assert.Equal(t, 2, adds(removed), "the directory removed during the overflow is watched once made again")
 }
 
 func TestDirectoryWatcherStopIsIdempotent(t *testing.T) {

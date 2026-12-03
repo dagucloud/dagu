@@ -155,6 +155,26 @@ func (m *watchMux) forget(path string) {
 	}
 }
 
+// resync brings the holds up to date after dropped events, which may have
+// included the removal of a held directory. A held path that is no longer a
+// directory is forgotten, and the others are added again, so a directory
+// made again at a held path gets a watch of its own.
+func (m *watchMux) resync() {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.closed {
+		return
+	}
+	for path := range m.holders {
+		if !isDir(path) {
+			delete(m.holders, path)
+			_ = m.watcher.Remove(path)
+			continue
+		}
+		_ = m.watcher.Add(path)
+	}
+}
+
 func (m *watchMux) loop(ctx context.Context) {
 	for {
 		select {
@@ -165,6 +185,9 @@ func (m *watchMux) loop(ctx context.Context) {
 		case err, ok := <-m.watcher.Errors():
 			if !ok {
 				return
+			}
+			if errors.Is(err, fsnotify.ErrEventOverflow) {
+				m.resync()
 			}
 			m.onReset(fmt.Sprintf("file watcher error: %v", err))
 		case event, ok := <-m.watcher.Events():
