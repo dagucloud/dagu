@@ -157,17 +157,11 @@ func TestRemoteNodeAuthorization(t *testing.T) {
 		{name: "inventory changes are never forwarded", method: http.MethodPut, path: "/api/v1/inventories/inv-1/nodes/web01", user: admin, permissions: writeAndRun},
 		{name: "node tests are never forwarded", method: http.MethodPost, path: "/api/v1/node-connection-tests", user: admin, permissions: writeAndRun},
 		{name: "host key trusts are never forwarded", method: http.MethodPost, path: "/api/v1/node-host-keys", user: admin, permissions: writeAndRun},
-		{name: "connections are never forwarded", method: http.MethodGet, path: "/api/v1/connections", user: admin},
 		{name: "admin lists worker invites", method: http.MethodGet, path: "/api/v1/workers/invites", user: admin, wantCall: true},
 		{name: "manager cannot list worker invites", method: http.MethodGet, path: "/api/v1/workers/invites", user: manager},
 		{name: "worker invites are never created remotely", method: http.MethodPost, path: "/api/v1/workers/invites", user: admin},
 		{name: "worker invites are never deleted remotely", method: http.MethodDelete, path: "/api/v1/workers/invites/invite-1", user: admin},
 		{name: "workers are never removed remotely", method: http.MethodPost, path: "/api/v1/workers/removals", user: admin},
-		{name: "connection removals are never forwarded", method: http.MethodDelete, path: "/api/v1/connections/work", user: admin},
-		{name: "OAuth apps are never forwarded", method: http.MethodPost, path: "/api/v1/oauth-apps", user: admin},
-		{name: "connects are never forwarded", method: http.MethodPost, path: "/api/v1/connections/work/authorization", user: admin},
-		{name: "connection tools are never forwarded", method: http.MethodGet, path: "/api/v1/connections/work/tools", user: admin},
-		{name: "connection providers are never forwarded", method: http.MethodGet, path: "/api/v1/connection-providers", user: admin},
 		{name: "manager reads audit logs", method: http.MethodGet, path: "/api/v1/audit", user: manager, wantCall: true},
 		{name: "developer cannot create an API key", method: http.MethodPost, path: "/api/v1/api-keys", user: developer, permissions: writeAndRun},
 		{name: "admin creates an API key", method: http.MethodPost, path: "/api/v1/api-keys", user: admin, wantCall: true},
@@ -187,6 +181,35 @@ func TestRemoteNodeAuthorization(t *testing.T) {
 			if !test.wantCall {
 				assert.Equal(t, http.StatusForbidden, status)
 			}
+		})
+	}
+}
+
+// No connection or OAuth app endpoint is forwarded to a remote node, also
+// for an admin, since each server keeps its own connections and callback
+// URL (Spec 107 §REST API).
+func TestRemoteNodeRefusesConnections(t *testing.T) {
+	t.Parallel()
+	admin := &auth.User{Role: auth.RoleAdmin, WorkspaceAccess: auth.AllWorkspaceAccess()}
+	for _, path := range []string{
+		"GET /oauth-apps", "POST /oauth-apps", "GET /oauth-apps/app-1", "PATCH /oauth-apps/app-1", "DELETE /oauth-apps/app-1",
+		"GET /notification-settings/connection", "POST /notification-settings/connection", "DELETE /notification-settings/connection",
+		"POST /notification-settings/connection/authorization", "GET /notification-settings/connection/authorization",
+		"DELETE /notification-settings/connection/authorization", "POST /notification-settings/connection/authorization/complete",
+		"POST /notification-settings/connection/authorization/confirm", "POST /notification-settings/connection/token",
+		"GET /connections", "POST /connections", "GET /connections/work", "PATCH /connections/work", "DELETE /connections/work",
+		"GET /connection-attention", "GET /connection-providers", "GET /connection-templates",
+		"POST /connections/work/authorization", "GET /connections/work/authorization", "DELETE /connections/work/authorization",
+		"POST /connections/work/authorization/complete", "POST /connections/work/authorization/confirm",
+		"POST /connections/work/token", "POST /connections/work/import", "POST /connections/work/test",
+		"GET /connections/work/tools", "POST /connections/work/tools/whoami/call", "POST /connections/work/calls/call-1/confirmation",
+	} {
+		t.Run(path, func(t *testing.T) {
+			t.Parallel()
+			method, rest, _ := strings.Cut(path, " ")
+			status, called := serveRemoteNodeRequest(t, config.Server{}, admin, method, "/api/v1"+rest)
+			assert.False(t, called)
+			assert.Equal(t, http.StatusForbidden, status)
 		})
 	}
 }

@@ -5,6 +5,7 @@ package api_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io/fs"
 	"net/http"
@@ -33,6 +34,7 @@ import (
 	persisfile "github.com/dagucloud/dagu/v2/internal/persis/file"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
 	apiv1 "github.com/dagucloud/dagu/v2/internal/service/frontend/api/v1"
+	notificationservice "github.com/dagucloud/dagu/v2/internal/service/notification"
 	"github.com/dagucloud/dagu/v2/internal/workspace"
 )
 
@@ -812,4 +814,254 @@ func TestConnectionAttentionExpiry(t *testing.T) {
 		Workspaces:           []string{"ops", "dev"},
 		SignedIn:             &signedIn,
 	}, attention())
+}
+
+// Each connection endpoint admits the lowest role that RFC 025's
+// permissions list for it, and every role above, and refuses the roles
+// below with 403. A call names what does not exist or sends what is not
+// valid, so an admitted call fails past the check and changes little.
+// Roles here hold every workspace; TestConnectionsRoles covers grants in
+// one workspace.
+func TestConnectionEndpointRoles(t *testing.T) {
+	t.Parallel()
+	ops := new("ops")
+	const missing = "missing"
+	tests := []struct {
+		name string
+		// min is the lowest role admitted.
+		min  auth.Role
+		call func(f *connectionsFixture, ctx context.Context) error
+	}{
+		{"ListOAuthApps", auth.RoleDeveloper, func(f *connectionsFixture, ctx context.Context) error {
+			_, err := f.api.ListOAuthApps(ctx, apigen.ListOAuthAppsRequestObject{})
+			return err
+		}},
+		{"GetOAuthApp", auth.RoleDeveloper, func(f *connectionsFixture, ctx context.Context) error {
+			_, err := f.api.GetOAuthApp(ctx, apigen.GetOAuthAppRequestObject{AppId: missing})
+			return err
+		}},
+		{"CreateOAuthApp", auth.RoleAdmin, func(f *connectionsFixture, ctx context.Context) error {
+			_, err := f.api.CreateOAuthApp(ctx, apigen.CreateOAuthAppRequestObject{})
+			return err
+		}},
+		{"UpdateOAuthApp", auth.RoleAdmin, func(f *connectionsFixture, ctx context.Context) error {
+			_, err := f.api.UpdateOAuthApp(ctx, apigen.UpdateOAuthAppRequestObject{AppId: missing})
+			return err
+		}},
+		{"DeleteOAuthApp", auth.RoleAdmin, func(f *connectionsFixture, ctx context.Context) error {
+			_, err := f.api.DeleteOAuthApp(ctx, apigen.DeleteOAuthAppRequestObject{AppId: missing})
+			return err
+		}},
+		{"ListConnections", auth.RoleViewer, func(f *connectionsFixture, ctx context.Context) error {
+			_, err := f.api.ListConnections(ctx, apigen.ListConnectionsRequestObject{Params: apigen.ListConnectionsParams{Workspace: ops}})
+			return err
+		}},
+		{"GetConnection", auth.RoleViewer, func(f *connectionsFixture, ctx context.Context) error {
+			_, err := f.api.GetConnection(ctx, apigen.GetConnectionRequestObject{Name: missing, Params: apigen.GetConnectionParams{Workspace: ops}})
+			return err
+		}},
+		{"CreateConnection", auth.RoleManager, func(f *connectionsFixture, ctx context.Context) error {
+			_, err := f.api.CreateConnection(ctx, apigen.CreateConnectionRequestObject{Params: apigen.CreateConnectionParams{Workspace: ops}})
+			return err
+		}},
+		{"CreateConnection/TokenExport", auth.RoleAdmin, func(f *connectionsFixture, ctx context.Context) error {
+			_, err := f.api.CreateConnection(ctx, apigen.CreateConnectionRequestObject{
+				Params: apigen.CreateConnectionParams{Workspace: ops},
+				Body:   &apigen.CreateConnectionRequest{Name: "export", App: new(missing), AllowTokenExport: new(true)},
+			})
+			return err
+		}},
+		{"CreateConnection/ClientCredentials", auth.RoleAdmin, func(f *connectionsFixture, ctx context.Context) error {
+			_, err := f.api.CreateConnection(ctx, apigen.CreateConnectionRequestObject{
+				Params: apigen.CreateConnectionParams{Workspace: ops},
+				Body: &apigen.CreateConnectionRequest{
+					Name: "client", App: new(missing), Grant: new(apigen.CreateConnectionRequestGrantClientCredentials),
+				},
+			})
+			return err
+		}},
+		{"UpdateConnection", auth.RoleManager, func(f *connectionsFixture, ctx context.Context) error {
+			_, err := f.api.UpdateConnection(ctx, apigen.UpdateConnectionRequestObject{Name: "work", Params: apigen.UpdateConnectionParams{Workspace: ops}})
+			return err
+		}},
+		{"UpdateConnection/TokenExport", auth.RoleAdmin, func(f *connectionsFixture, ctx context.Context) error {
+			_, err := f.api.UpdateConnection(ctx, apigen.UpdateConnectionRequestObject{
+				Name: "work", Params: apigen.UpdateConnectionParams{Workspace: ops},
+				Body: &apigen.UpdateConnectionRequest{AllowTokenExport: new(true)},
+			})
+			return err
+		}},
+		{"UpdateConnection/ClientCredentialsScopes", auth.RoleAdmin, func(f *connectionsFixture, ctx context.Context) error {
+			_, err := f.api.UpdateConnection(ctx, apigen.UpdateConnectionRequestObject{
+				Name: "robot", Params: apigen.UpdateConnectionParams{Workspace: ops},
+				Body: &apigen.UpdateConnectionRequest{Scopes: &[]string{"write"}},
+			})
+			return err
+		}},
+		{"DeleteConnection", auth.RoleManager, func(f *connectionsFixture, ctx context.Context) error {
+			_, err := f.api.DeleteConnection(ctx, apigen.DeleteConnectionRequestObject{Name: missing, Params: apigen.DeleteConnectionParams{Workspace: ops}})
+			return err
+		}},
+		{"StartConnectionAuthorization", auth.RoleManager, func(f *connectionsFixture, ctx context.Context) error {
+			_, err := f.api.StartConnectionAuthorization(ctx, apigen.StartConnectionAuthorizationRequestObject{
+				Name: missing, Params: apigen.StartConnectionAuthorizationParams{Workspace: ops},
+			})
+			return err
+		}},
+		{"StartConnectionAuthorization/DeviceCode", auth.RoleManager, func(f *connectionsFixture, ctx context.Context) error {
+			_, err := f.api.StartConnectionAuthorization(ctx, apigen.StartConnectionAuthorizationRequestObject{
+				Name: missing, Params: apigen.StartConnectionAuthorizationParams{Workspace: ops},
+				Body: &apigen.StartConnectionAuthorizationRequest{Mode: new(apigen.ConnectionRedirectModeDeviceCode)},
+			})
+			return err
+		}},
+		{"GetConnectionAuthorization", auth.RoleViewer, func(f *connectionsFixture, ctx context.Context) error {
+			_, err := f.api.GetConnectionAuthorization(ctx, apigen.GetConnectionAuthorizationRequestObject{
+				Name: "work", Params: apigen.GetConnectionAuthorizationParams{Workspace: ops, Session: missing},
+			})
+			return err
+		}},
+		{"CompleteConnectionAuthorization", auth.RoleManager, func(f *connectionsFixture, ctx context.Context) error {
+			_, err := f.api.CompleteConnectionAuthorization(ctx, apigen.CompleteConnectionAuthorizationRequestObject{
+				Name: missing, Params: apigen.CompleteConnectionAuthorizationParams{Workspace: ops},
+			})
+			return err
+		}},
+		{"ConfirmConnectionAuthorization", auth.RoleManager, func(f *connectionsFixture, ctx context.Context) error {
+			_, err := f.api.ConfirmConnectionAuthorization(ctx, apigen.ConfirmConnectionAuthorizationRequestObject{
+				Name: missing, Params: apigen.ConfirmConnectionAuthorizationParams{Workspace: ops},
+			})
+			return err
+		}},
+		{"CancelConnectionAuthorization", auth.RoleManager, func(f *connectionsFixture, ctx context.Context) error {
+			_, err := f.api.CancelConnectionAuthorization(ctx, apigen.CancelConnectionAuthorizationRequestObject{
+				Name: missing, Params: apigen.CancelConnectionAuthorizationParams{Workspace: ops},
+			})
+			return err
+		}},
+		{"FetchConnectionToken", auth.RoleManager, func(f *connectionsFixture, ctx context.Context) error {
+			_, err := f.api.FetchConnectionToken(ctx, apigen.FetchConnectionTokenRequestObject{Name: missing, Params: apigen.FetchConnectionTokenParams{Workspace: ops}})
+			return err
+		}},
+		{"ImportConnection", auth.RoleManager, func(f *connectionsFixture, ctx context.Context) error {
+			_, err := f.api.ImportConnection(ctx, apigen.ImportConnectionRequestObject{Name: "imported", Params: apigen.ImportConnectionParams{Workspace: ops}})
+			return err
+		}},
+		{"TestConnection", auth.RoleDeveloper, func(f *connectionsFixture, ctx context.Context) error {
+			_, err := f.api.TestConnection(ctx, apigen.TestConnectionRequestObject{Name: missing, Params: apigen.TestConnectionParams{Workspace: ops}})
+			return err
+		}},
+		{"ListConnectionTools", auth.RoleDeveloper, func(f *connectionsFixture, ctx context.Context) error {
+			_, err := f.api.ListConnectionTools(ctx, apigen.ListConnectionToolsRequestObject{Name: missing, Params: apigen.ListConnectionToolsParams{Workspace: ops}})
+			return err
+		}},
+		{"CallConnectionTool", auth.RoleDeveloper, func(f *connectionsFixture, ctx context.Context) error {
+			_, err := f.api.CallConnectionTool(ctx, apigen.CallConnectionToolRequestObject{
+				Name: missing, Tool: "whoami", Params: apigen.CallConnectionToolParams{Workspace: ops},
+			})
+			return err
+		}},
+		{"AnswerConnectionToolCall", auth.RoleDeveloper, func(f *connectionsFixture, ctx context.Context) error {
+			_, err := f.api.AnswerConnectionToolCall(ctx, apigen.AnswerConnectionToolCallRequestObject{
+				Name: missing, Call: missing, Params: apigen.AnswerConnectionToolCallParams{Workspace: ops},
+			})
+			return err
+		}},
+		{"GetConnectionAttention", auth.RoleViewer, func(f *connectionsFixture, ctx context.Context) error {
+			_, err := f.api.GetConnectionAttention(ctx, apigen.GetConnectionAttentionRequestObject{})
+			return err
+		}},
+		{"ListConnectionProviders", auth.RoleViewer, func(f *connectionsFixture, ctx context.Context) error {
+			_, err := f.api.ListConnectionProviders(ctx, apigen.ListConnectionProvidersRequestObject{})
+			return err
+		}},
+		{"ListConnectionTemplates", auth.RoleViewer, func(f *connectionsFixture, ctx context.Context) error {
+			_, err := f.api.ListConnectionTemplates(ctx, apigen.ListConnectionTemplatesRequestObject{})
+			return err
+		}},
+		{"GetNotificationConnection", auth.RoleDeveloper, func(f *connectionsFixture, ctx context.Context) error {
+			_, err := f.api.GetNotificationConnection(ctx, apigen.GetNotificationConnectionRequestObject{})
+			return err
+		}},
+		{"CreateNotificationConnection", auth.RoleDeveloper, func(f *connectionsFixture, ctx context.Context) error {
+			_, err := f.api.CreateNotificationConnection(ctx, apigen.CreateNotificationConnectionRequestObject{})
+			return err
+		}},
+		{"CreateNotificationConnection/ClientCredentials", auth.RoleAdmin, func(f *connectionsFixture, ctx context.Context) error {
+			_, err := f.api.CreateNotificationConnection(ctx, apigen.CreateNotificationConnectionRequestObject{
+				Body: &apigen.CreateNotificationConnectionRequest{App: missing, Grant: new(apigen.CreateNotificationConnectionRequestGrantClientCredentials)},
+			})
+			return err
+		}},
+		{"DeleteNotificationConnection", auth.RoleDeveloper, func(f *connectionsFixture, ctx context.Context) error {
+			_, err := f.api.DeleteNotificationConnection(ctx, apigen.DeleteNotificationConnectionRequestObject{})
+			return err
+		}},
+		{"StartNotificationConnectionAuthorization", auth.RoleDeveloper, func(f *connectionsFixture, ctx context.Context) error {
+			_, err := f.api.StartNotificationConnectionAuthorization(ctx, apigen.StartNotificationConnectionAuthorizationRequestObject{
+				Body: &apigen.StartConnectionAuthorizationRequest{Mode: new(apigen.ConnectionRedirectMode(""))},
+			})
+			return err
+		}},
+		{"GetNotificationConnectionAuthorization", auth.RoleDeveloper, func(f *connectionsFixture, ctx context.Context) error {
+			_, err := f.api.GetNotificationConnectionAuthorization(ctx, apigen.GetNotificationConnectionAuthorizationRequestObject{
+				Params: apigen.GetNotificationConnectionAuthorizationParams{Session: missing},
+			})
+			return err
+		}},
+		{"CompleteNotificationConnectionAuthorization", auth.RoleDeveloper, func(f *connectionsFixture, ctx context.Context) error {
+			_, err := f.api.CompleteNotificationConnectionAuthorization(ctx, apigen.CompleteNotificationConnectionAuthorizationRequestObject{})
+			return err
+		}},
+		{"ConfirmNotificationConnectionAuthorization", auth.RoleDeveloper, func(f *connectionsFixture, ctx context.Context) error {
+			_, err := f.api.ConfirmNotificationConnectionAuthorization(ctx, apigen.ConfirmNotificationConnectionAuthorizationRequestObject{})
+			return err
+		}},
+		{"CancelNotificationConnectionAuthorization", auth.RoleDeveloper, func(f *connectionsFixture, ctx context.Context) error {
+			_, err := f.api.CancelNotificationConnectionAuthorization(ctx, apigen.CancelNotificationConnectionAuthorizationRequestObject{
+				Params: apigen.CancelNotificationConnectionAuthorizationParams{Session: missing},
+			})
+			return err
+		}},
+		{"FetchNotificationConnectionToken", auth.RoleAdmin, func(f *connectionsFixture, ctx context.Context) error {
+			_, err := f.api.FetchNotificationConnectionToken(ctx, apigen.FetchNotificationConnectionTokenRequestObject{})
+			return err
+		}},
+	}
+	roles := []auth.Role{auth.RoleViewer, auth.RoleOperator, auth.RoleDeveloper, auth.RoleManager, auth.RoleAdmin}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			f := newRolesFixture(t)
+			admitted := false
+			for _, role := range roles {
+				admitted = admitted || role == tt.min
+				err := tt.call(f, asConnectionUser(role, auth.AllWorkspaceAccess()))
+				var apiErr *apiv1.Error
+				forbidden := errors.As(err, &apiErr) && apiErr.HTTPStatus == http.StatusForbidden
+				assert.Equal(t, !admitted, forbidden, "%s: %v", role, err)
+			}
+		})
+	}
+}
+
+// newRolesFixture returns a fixture whose workspace ops holds work, an
+// authorization code connection, and robot, a client_credentials one, and
+// whose notification connection waits to connect.
+func newRolesFixture(t *testing.T) *connectionsFixture {
+	t.Helper()
+	f := newConnectionsFixture(t, apiv1.WithNotificationService(notificationservice.New(nil, nil)))
+	admin := f.admin()
+	f.createConnection(t, admin, "ops", "work", f.createApp(t, admin).Id)
+	app := f.createOAuth2App(t, endpoints("https://auth.example.com"), testClientSecret)
+	_, err := f.store.Create(t.Context(), &connection.Connection{
+		Workspace: "ops", Name: "robot", Provider: connection.ProviderOAuth2, App: app.Id,
+		Grant: connection.GrantClientCredentials, Scopes: []string{"read"}, BoundHosts: []string{"api.example.com"},
+	})
+	require.NoError(t, err)
+	resp, err := f.api.CreateNotificationConnection(admin, apigen.CreateNotificationConnectionRequestObject{
+		Body: &apigen.CreateNotificationConnectionRequest{App: app.Id, Scopes: []string{"mail"}, BoundHosts: []string{"smtp.example.com"}},
+	})
+	require.NoError(t, expectResponse[apigen.CreateNotificationConnection201JSONResponse](resp, err))
+	return f
 }
