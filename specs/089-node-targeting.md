@@ -414,6 +414,11 @@ this version has no rows and no counts.
 - a DAG with a `workspace` label sets `node: required` or has a step with
   `nodes`, since inventories belong to the installation's one project until
   workspaces become projects.
+- a command step in a `foreach` body sets `nodes`, since each node's child
+  run finds its step by name among the DAG's steps and handlers; a `dag.run`
+  step there may set `nodes`;
+- a handler with `nodes` has the name of a step with `nodes`, such as a step
+  named `onSuccess` beside a `success` handler.
 
 `dagu start`, `dagu enqueue`, and the start and enqueue requests fail
 before any run exists when a node list names a name that is not a node of
