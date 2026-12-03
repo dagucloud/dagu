@@ -100,6 +100,15 @@ spec:
             - name: DAGU_WORKER_ID
               value: {{ . | quote }}
 {{- end }}
+{{- with $.Values.worker.inviteSecret }}
+            # The data volume starts empty, so each new pod enrolls with the
+            # reusable invite.
+            - name: DAGU_WORKER_INVITE
+              valueFrom:
+                secretKeyRef:
+                  name: {{ . | quote }}
+                  key: invite
+{{- end }}
 {{- with $.Values.shutdown.drainTimeoutSeconds }}
             - name: DAGU_SIGNAL_DRAIN_TIMEOUT
               value: {{ printf "%ds" (int .) | quote }}
