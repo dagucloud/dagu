@@ -893,6 +893,26 @@ func TestRestartScanner(t *testing.T) {
 	})
 }
 
+// The scanner reports each run end it reads, of any DAG, so the backfill
+// dispatcher can follow run ends without reading the events itself. It
+// reports them with no DAG that has a restart policy, which is how a
+// scheduler that runs only backfills sees them.
+func TestRestartScannerReportsRunEnds(t *testing.T) {
+	t.Parallel()
+	h := newRestartHarness(t)
+	events := h.withEvents()
+	var ended []string
+	h.scanner.onRunEnd = func(dagName string) { ended = append(ended, dagName) }
+	h.scan()
+
+	events.add("etl", ir.Running)
+	events.add("etl", ir.Succeeded)
+	events.add("report", ir.Failed)
+	events.add("etl", ir.Queued)
+	h.scan()
+	assert.Equal(t, []string{"etl", "report"}, ended)
+}
+
 func TestRestartIsSchedulerManaged(t *testing.T) {
 	t.Parallel()
 	assert.True(t, isSchedulerManagedTriggerType(ir.TriggerTypeRestart))
