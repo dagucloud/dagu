@@ -18,12 +18,14 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/cmn/procutil"
 	"github.com/dagucloud/dagu/v2/internal/cmn/sock"
 	"github.com/dagucloud/dagu/v2/internal/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/dispatch"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/persis"
+	"github.com/dagucloud/dagu/v2/internal/persis/file"
 	filedagrun "github.com/dagucloud/dagu/v2/internal/persis/file/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/proc"
 	"github.com/dagucloud/dagu/v2/internal/service/coordinator"
@@ -454,13 +456,61 @@ func TestRestartStopWorkerRetryReplaced(t *testing.T) {
 	require.NoError(t, <-stop.done)
 }
 
+// A local run creates an attempt and then takes its process record, both
+// under the process group's lock. A restart that finds the attempt without a
+// status in between waits for the lock, so it sees the record and stops the
+// retry once it runs.
+func TestRestartStopRetryBeingAdmitted(t *testing.T) {
+	t.Parallel()
+
+	th := test.Setup(t, test.WithConfigMutator(func(cfg *config.Config) { cfg.ProjectsEnabled = false }))
+	dag := th.DAG(t, "steps:\n  - run: echo hold\n")
+	const runID = "retry-admitted"
+	// The run that admits the retry is another process, with a lock of its
+	// own on the same process group.
+	admitter := file.NewProcRepository(th.Config)
+	// A run that started a minute ago is past the startup grace of a repair.
+	startedAt := time.Now().Add(-time.Minute)
+	stopped := writeAttempt(t, th, dag.DAG, runID, startedAt, false, ir.Running, 0, 0)
+	handle := acquireRunRecord(t, th, dag.DAG, runID, stopped.ID())
+	stop := startStop(t, th, dag.DAG, stopped)
+
+	var retry dagrun.Attempt
+	require.NoError(t, admitter.WithLock(th.Context, dag.ProcGroup(), func() error {
+		var err error
+		retry, err = th.DAGRunRepository.CreateAttempt(th.Context, dag.DAG, startedAt.Add(time.Second), runID, persis.DAGRunCreateAttemptOptions{Retry: true})
+		require.NoError(t, err)
+		reads := stop.checks.Load()
+		endAttempt(t, th, dag.DAG, runID, stopped, startedAt)
+		require.NoError(t, handle.Stop(th.Context))
+		// The restart has read the retry, which has no status yet.
+		require.Eventually(t, func() bool { return stop.checks.Load() > reads }, 10*time.Second, 10*time.Millisecond)
+		acquireRunRecord(t, th, dag.DAG, runID, retry.ID())
+		return nil
+	}))
+
+	endAttemptAs(t, th, dag.DAG, runID, retry, startedAt.Add(time.Second), ir.Running)
+	require.Eventually(t, func() bool {
+		aborting, err := retry.IsAborting(th.Context)
+		return err == nil && aborting
+	}, 10*time.Second, 10*time.Millisecond, "the restart did not ask the retry to stop")
+	endAttempt(t, th, dag.DAG, runID, retry, startedAt.Add(time.Second))
+	require.NoError(t, <-stop.done)
+}
+
 // endAttempt records that the attempt was aborted.
 func endAttempt(t *testing.T, th test.Helper, dag *ir.DAG, runID string, attempt dagrun.Attempt, startedAt time.Time, opts ...ir.StatusOption) {
+	t.Helper()
+	endAttemptAs(t, th, dag, runID, attempt, startedAt, ir.Aborted, opts...)
+}
+
+// endAttemptAs records the status given for the attempt.
+func endAttemptAs(t *testing.T, th test.Helper, dag *ir.DAG, runID string, attempt dagrun.Attempt, startedAt time.Time, st ir.Status, opts ...ir.StatusOption) {
 	t.Helper()
 
 	opts = append([]ir.StatusOption{ir.WithAttemptID(attempt.ID()), ir.WithWorkerID("local")}, opts...)
 	require.NoError(t, attempt.Open(th.Context))
-	require.NoError(t, attempt.Write(th.Context, ir.NewStatusBuilder(dag).Create(runID, ir.Aborted, 0, startedAt, opts...)))
+	require.NoError(t, attempt.Write(th.Context, ir.NewStatusBuilder(dag).Create(runID, st, 0, startedAt, opts...)))
 	require.NoError(t, attempt.Close(th.Context))
 }
 

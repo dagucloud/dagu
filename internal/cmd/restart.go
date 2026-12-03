@@ -334,6 +334,9 @@ type stopTarget struct {
 // record.
 type attemptLiveness interface {
 	IsAttemptAlive(ctx context.Context, groupName string, dagRun ir.DAGRunRef, attemptID string) (bool, error)
+	// WithLock runs fn while it holds the process group's lock, under which
+	// a local run creates an attempt and takes its process record.
+	WithLock(ctx context.Context, groupName string, fn func() error) error
 }
 
 // attemptLister lists the attempts of a DAG-run, newest first in the order
@@ -401,7 +404,14 @@ func (s runStopper) stopNewerAttempt(ctx context.Context, target stopTarget, att
 			return s.stopAttempt(ctx, stopTarget{attempt: attempt, status: status})
 		}
 		if isLocalRun(target.status) {
-			alive, aliveErr := s.procs.IsAttemptAlive(ctx, s.dag.ProcGroup(), target.status.DAGRun(), attempt.ID())
+			// Under the lock, an attempt that a local run is creating has its
+			// record already, or does not exist yet.
+			var alive bool
+			aliveErr := s.procs.WithLock(ctx, s.dag.ProcGroup(), func() error {
+				var err error
+				alive, err = s.procs.IsAttemptAlive(ctx, s.dag.ProcGroup(), target.status.DAGRun(), attempt.ID())
+				return err
+			})
 			if aliveErr != nil {
 				return fmt.Errorf("failed to check whether dag-run %s is alive: %w", target.status.DAGRunID, errors.Join(err, aliveErr))
 			}
