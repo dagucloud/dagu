@@ -1317,10 +1317,11 @@ dagu worker invite --address <host:port> [--reusable] [--expires <duration>]
   trust, an expired certificate, a certificate without server
   authentication, and a coordinator that requires a client certificate and
   refuses the worker's, or its lack of one.
-- After a failed built-in TLS handshake from which the worker falls back,
-  as [Fallback to h2c](#fallback-to-h2c) and
+- After a failed TLS handshake from which the worker falls back, as
+  [Fallback to h2c](#fallback-to-h2c) and
   [Unlisted Addresses](#unlisted-addresses) state, it says so and checks
-  the call over h2c, as the worker would make it.
+  the call over h2c, as the worker would make it. The credential then names
+  no client certificate, since h2c presents none.
 - A call that `coordinator.require_tls` refuses gets the client's message
   of [Messages](#messages).
 - A coordinator that does not answer within the dial timeout gets that

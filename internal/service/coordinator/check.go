@@ -252,6 +252,10 @@ func Check(ctx context.Context, config *Config, member serviceregistry.HostInfo)
 	} else {
 		result.TLS, result.Credential.CertSent = checkHandshake(connectCtx, config, plan, conn, member.Host)
 		h2cSource = result.TLS.Fallback
+		if h2cSource != "" {
+			// The calls fall back to h2c, which presents no certificate.
+			result.Credential.CertFile = ""
+		}
 	}
 	_ = conn.Close()
 	if result.TLS != nil && result.TLS.Err != nil && h2cSource == "" {
