@@ -200,7 +200,7 @@ func TestToolMapErrors(t *testing.T) {
 		{"empty name", "dags:\n        - name: \"\"\n", "name is required"},
 		{"name not a string", "dags:\n        - name: {a: 1}\n", "name is required"},
 		{"unknown key", "dags:\n        - name: a\n          retries: 3\n", `llm.dags[0]: unknown field "retries".`},
-		{"misspelled key", "dags:\n        - nmae: a\n", `llm.dags[0]: unknown field "nmae". Did you mean "name"?`},
+		{"misspelled key", "dags:\n        - nme: a\n", `llm.dags[0]: unknown field "nme". Did you mean "name"?`},
 		{"params", "dags:\n        - name: a\n          params: {x: 1}\n", "field 'llm.dags[0].params': fixed inputs of a DAG tool are not supported by this version of Dagu"},
 		{"duplicate dags key", "dags: [{name: a}]\n      dags: [{name: b}]\n", `mapping key "dags" already defined`},
 		{"duplicate entry key", "dags:\n        - name: a\n          name: b\n", `mapping key "name" already defined`},

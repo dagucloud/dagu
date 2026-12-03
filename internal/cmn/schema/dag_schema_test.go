@@ -294,6 +294,31 @@ steps:
 			wantErr: "secrets",
 		},
 		{
+			name: "StepList",
+			spec: `
+secrets:
+  - name: GIT_TOKEN
+    ref: prod/git-token
+steps:
+  - id: push
+    secrets: [GIT_TOKEN]
+    run: git push origin HEAD
+`,
+		},
+		{
+			name: "RejectStepListNotAList",
+			spec: `
+secrets:
+  - name: GIT_TOKEN
+    ref: prod/git-token
+steps:
+  - id: push
+    secrets: GIT_TOKEN
+    run: git push origin HEAD
+`,
+			wantErr: "steps",
+		},
+		{
 			name: "RejectInvalidRegistryRef",
 			spec: `
 secrets:

@@ -1488,6 +1488,7 @@ func TestCalendarWatchUnusableDir(t *testing.T) {
 	repo := newRepository(dir, WithSkipExamples(true), WithCalendars(spec.NewCalendarSource(calendars)))
 	reader := NewFileEntryReader(dir, repo, false, "", "", WatchCalendars(calendars))
 	require.NoError(t, reader.Init(t.Context()))
+	t.Cleanup(reader.Stop)
 	assert.Len(t, reader.Entries(), 1)
 }
 
