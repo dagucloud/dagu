@@ -119,12 +119,20 @@ func (oc *OutputCoordinator) setupMasker(ctx context.Context, data NodeData) err
 	}
 	// A retry keeps masking the tokens of earlier attempts, whose output
 	// the capture keeps.
+	if token := secrets[connectionTokenLabel]; token != "" {
+		oc.tokenMaskerLocked().Add(token)
+	}
+
+	return nil
+}
+
+// tokenMaskerLocked returns the masker of the step's connection tokens,
+// creating it on first use. The caller holds oc.mu.
+func (oc *OutputCoordinator) tokenMaskerLocked() *masking.Masker {
 	if oc.tokenMasker == nil {
 		oc.tokenMasker = masking.NewValueMasker(nil)
 	}
-	oc.tokenMasker.Add(secrets[connectionTokenLabel])
-
-	return nil
+	return oc.tokenMasker
 }
 
 // addSecrets makes the step's logs and captured output mask values from now
@@ -132,14 +140,12 @@ func (oc *OutputCoordinator) setupMasker(ctx context.Context, data NodeData) err
 // mask nothing.
 func (oc *OutputCoordinator) addSecrets(values ...string) {
 	oc.mu.Lock()
-	masker, tokenMasker := oc.masker, oc.tokenMasker
+	masker, tokenMasker := oc.masker, oc.tokenMaskerLocked()
 	oc.mu.Unlock()
 	if masker != nil {
 		masker.Add(values...)
 	}
-	if tokenMasker != nil {
-		tokenMasker.Add(values...)
-	}
+	tokenMasker.Add(values...)
 }
 
 // maskTokens masks the step's connection tokens in captured text. The
