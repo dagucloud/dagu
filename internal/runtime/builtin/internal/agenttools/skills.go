@@ -110,7 +110,7 @@ func (s *SkillSet) Apply(msgs []llmpkg.Message) []llmpkg.Message {
 }
 
 // executeSkillToolCall runs load_skill.
-func (e *ToolExecutor) executeSkillToolCall(tc llmpkg.ToolCall, info *toolInfo) ir.ToolResult {
+func executeSkillToolCall(tc llmpkg.ToolCall, info *toolInfo) ir.ToolResult {
 	result := ir.ToolResult{ToolCallID: tc.ID, Name: info.Name}
 	var args struct {
 		Name string `json:"name"`
@@ -128,24 +128,8 @@ func (e *ToolExecutor) executeSkillToolCall(tc llmpkg.ToolCall, info *toolInfo) 
 			args.Name, strings.Join(binding.names, ", "))
 		return result
 	}
-	result.Content = e.loadSkill(entry)
+	result.Content = skillContent(entry)
 	return result
-}
-
-// loadSkill returns the result of load_skill. A second call for the same skill
-// in the conversation of the executor returns a short note: the body is
-// already in the conversation.
-func (e *ToolExecutor) loadSkill(entry ir.SkillEntry) string {
-	e.skillsMu.Lock()
-	defer e.skillsMu.Unlock()
-	if e.loadedSkills[entry.Name] {
-		return fmt.Sprintf("The skill %q is already loaded. Its instructions are earlier in this conversation.", entry.Name)
-	}
-	if e.loadedSkills == nil {
-		e.loadedSkills = make(map[string]bool)
-	}
-	e.loadedSkills[entry.Name] = true
-	return skillContent(entry)
 }
 
 // skillContent returns the body of a skill in the tags of the Agent Skills

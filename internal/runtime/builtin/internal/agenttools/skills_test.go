@@ -123,20 +123,18 @@ func TestExecutor_LoadSkillResultIsTruncated(t *testing.T) {
 	assert.Contains(t, content, "[truncated:")
 }
 
-// Each attempt of a step starts a new conversation with a new executor, as a
-// fallback model does. A skill that one attempt loaded comes whole to the
-// next one.
-func TestExecutor_LoadSkillAgainInANewExecutor(t *testing.T) {
+// Spec 090: load_skill returns the body of the skill on each call.
+func TestExecutor_LoadSkillReturnsTheBodyEachTime(t *testing.T) {
 	t.Parallel()
 
 	registry, err := BuildToolRegistry(catalogContext(t, nil), &ir.LLMConfig{Skills: []ir.SkillEntry{skillEntry("refund", "Refund in 30 days.")}})
 	require.NoError(t, err)
+	exec := NewToolExecutor(registry, "")
 
-	first := callSkillTool(t, NewToolExecutor(registry, ""), "load_skill", `{"name":"refund"}`)
-	assert.Contains(t, first.Content, "Refund in 30 days.")
-
-	next := callSkillTool(t, NewToolExecutor(registry, ""), "load_skill", `{"name":"refund"}`)
-	assert.Contains(t, next.Content, "Refund in 30 days.")
+	first := callSkillTool(t, exec, "load_skill", `{"name":"refund"}`)
+	assert.Equal(t, "<skill_content name=\"refund\">\nRefund in 30 days.\n</skill_content>", first.Content)
+	again := callSkillTool(t, exec, "load_skill", `{"name":"refund"}`)
+	assert.Equal(t, first.Content, again.Content)
 }
 
 // The check of the inputs of a tool DAG reads its YAML again. The skills of
