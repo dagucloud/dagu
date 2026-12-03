@@ -63,20 +63,25 @@ func TestProjectUnitsFollowRegistry(t *testing.T) {
 // A project whose DAG directory does not exist is not missing while a file
 // that runs in place as its exists, as for a v2 workspace that migration
 // made a project. Its unit restarts to read the directory once it exists,
-// and stops once the directory and the file are both gone.
+// restarts to read none once the directory goes while the file stays, and
+// stops once the file is gone too.
 func TestProjectUnitsRunInPlaceProject(t *testing.T) {
 	t.Parallel()
 	f := newUnitsFixture(t, 0)
 	billing, file := f.migrate(t, "billing", "invoices")
-	require.NoDirExists(t, filepath.Join(f.cfg.Paths.ProjectsDir, billing.Name))
+	dir := filepath.Join(f.cfg.Paths.ProjectsDir, billing.Name)
+	require.NoDirExists(t, dir)
 
 	f.registry.show(f.defaults, billing)
-	f.requireRunning(t, billing.ID)
+	f.requireDirless(t, billing.ID, true)
 
 	f.writeDAG(t, billing, "ledger")
 	assert.Equal(t, "billing/ledger", f.nextRun(t), "the slot of the minute the restarted unit starts in")
+	f.requireDirless(t, billing.ID, false)
 
-	require.NoError(t, os.RemoveAll(filepath.Join(f.cfg.Paths.ProjectsDir, billing.Name)))
+	require.NoError(t, os.RemoveAll(dir))
+	f.requireDirless(t, billing.ID, true)
+
 	require.NoError(t, os.Remove(file))
 	require.Eventually(t, func() bool { return !f.units.isRunning(billing.ID) },
 		5*time.Second, 10*time.Millisecond, "a project whose file that runs in place is gone")
@@ -544,6 +549,17 @@ func (f *unitsFixture) writeDAG(t *testing.T, p project.Project, name string) {
 	require.NoError(t, os.MkdirAll(dir, 0o750))
 	require.NoError(t, os.WriteFile(filepath.Join(dir, name+".yaml"),
 		[]byte("schedule: \"* * * * *\"\nsteps:\n  - run: echo ok\n"), 0o600))
+}
+
+// requireDirless requires that a unit of the project with the given ID
+// comes to run, built with or without the project's DAG directory as
+// dirless says.
+func (f *unitsFixture) requireDirless(t *testing.T, id string, dirless bool) {
+	t.Helper()
+	require.Eventually(t, func() bool {
+		r, ok := f.units.snapshot()[id]
+		return ok && r.scheduler.dirless == dirless
+	}, 5*time.Second, 10*time.Millisecond, "no unit of %s running with dirless %v", id, dirless)
 }
 
 func (f *unitsFixture) requireRunning(t *testing.T, id string) {
