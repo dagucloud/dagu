@@ -201,6 +201,44 @@ steps:
 	}
 }
 
+// A run on a worker, a child run included, loads the base config's handlers,
+// so a command handler with nodes from there runs on each node at any depth.
+func TestNodes_BaseConfigHandlerInChildOnWorker(t *testing.T) {
+	t.Parallel()
+
+	journal := filepath.Join(t.TempDir(), "journal")
+	baseConfig := fmt.Sprintf(`
+handler_on:
+  success:
+    run: echo handled ${DAG_NAME} ${node.name} >> %s
+    nodes: role=web
+`, test.ShellQuote(journal))
+	basePath := filepath.Join(t.TempDir(), "base.yaml")
+	require.NoError(t, os.WriteFile(basePath, []byte(baseConfig), 0o600))
+	f := newTestFixture(t, `
+name: parent
+worker_selector:
+  test: "true"
+steps:
+  - action: dag.run
+    with:
+      dag: child
+---
+name: child
+worker_selector:
+  test: "true"
+steps:
+  - run: "true"
+`, withBaseConfigPath(basePath))
+	startFleet(t, f, fleetNode{name: "web01", label: "role=web"})
+
+	// A start sends the base config with the run, as the CLI and API do.
+	_, err := f.dispatchDirect(executor.WithBaseConfig(baseConfig, nil))
+	require.NoError(t, err)
+	f.waitForStatus(ir.Succeeded, executionStatusTimeout())
+	require.Equal(t, []string{"handled child web01", "handled parent web01"}, journalLines(t, journal))
+}
+
 // A narrowed run dispatched to a worker keeps its node list there, for its
 // own steps and for its child runs (RFC 013 §Narrowing a run).
 func TestNodes_NarrowedRunOnWorker(t *testing.T) {
