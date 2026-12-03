@@ -4,8 +4,10 @@
 package proc_test
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"syscall"
 	"testing"
 
@@ -59,4 +61,44 @@ func TestWriteProcFileAtomicRetriesDirectoryRemovedDuringCreate(t *testing.T) {
 	got, err := os.ReadFile(path)
 	require.NoError(t, err)
 	assert.Equal(t, data, got)
+}
+
+// Only the prune race is retried by the proc store itself. Any other create
+// error, including one fileutil would call transient on Windows, is returned
+// at once: fileutil retries those inside its own helpers.
+func TestWriteProcFileAtomicDoesNotRetryOtherErrors(t *testing.T) {
+	t.Parallel()
+
+	path := filepath.Join(t.TempDir(), "queue", "dag", "proc_test.proc")
+	calls := 0
+	createErr := &os.PathError{Op: "open", Path: path, Err: errors.New("used by another process")}
+
+	err := proc.WriteProcFileAtomicWithCreateTempForTest(path, []byte("heartbeat"), func(string, string) (*os.File, error) {
+		calls++
+		return nil, createErr
+	})
+	require.ErrorIs(t, err, createErr)
+	assert.Equal(t, 1, calls)
+}
+
+func TestWriteProcFileAtomicWritesPrivateFileWithoutLeftovers(t *testing.T) {
+	t.Parallel()
+
+	path := filepath.Join(t.TempDir(), "queue", "dag", "proc_test.proc")
+	require.NoError(t, proc.WriteProcFileAtomicWithCreateTempForTest(path, []byte("one"), os.CreateTemp))
+	require.NoError(t, proc.WriteProcFileAtomicWithCreateTempForTest(path, []byte("two"), os.CreateTemp))
+
+	got, err := os.ReadFile(path)
+	require.NoError(t, err)
+	assert.Equal(t, []byte("two"), got)
+
+	if runtime.GOOS != "windows" {
+		info, err := os.Stat(path)
+		require.NoError(t, err)
+		assert.Equal(t, os.FileMode(0o600), info.Mode().Perm())
+	}
+
+	entries, err := os.ReadDir(filepath.Dir(path))
+	require.NoError(t, err)
+	assert.Len(t, entries, 1)
 }
