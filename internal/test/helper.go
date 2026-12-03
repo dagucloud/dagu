@@ -191,14 +191,22 @@ func WithServerOptions(serverOpts ...frontend.ServerOption) HelperOption {
 	}
 }
 
-// WithStaleThresholds overrides the worker heartbeat, run lease, and dispatch
-// reservation staleness thresholds used by distributed test helpers. A zero
-// value keeps the default.
-func WithStaleThresholds(heartbeat, lease, reservation time.Duration) HelperOption {
+// WithStaleThresholds overrides the shared heartbeat and lease staleness
+// thresholds used by distributed test helpers. Useful for tests that need
+// faster zombie detection.
+func WithStaleThresholds(heartbeat, lease time.Duration) HelperOption {
 	return func(opts *Options) {
 		opts.StaleHeartbeatThreshold = heartbeat
 		opts.StaleLeaseThreshold = lease
-		opts.dispatchReservationTTL = reservation
+	}
+}
+
+// WithDispatchReservationTTL overrides how long a task claim or queue
+// admission may go without its worker's acceptance before the shared
+// dispatch store releases it. Without it, the store's default applies.
+func WithDispatchReservationTTL(ttl time.Duration) HelperOption {
+	return func(opts *Options) {
+		opts.dispatchReservationTTL = ttl
 	}
 }
 
