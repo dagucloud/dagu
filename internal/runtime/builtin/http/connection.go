@@ -133,7 +133,7 @@ func newConnectionAuth(ctx context.Context, name, target string, base nethttp.Ro
 	}
 	// An mcp connection's token is minted for its MCP server alone.
 	if conn.Provider == connection.ProviderMCP {
-		return nil, fmt.Errorf("connection %q: http.request's with.connection cannot use an %s connection; its token is only for its MCP server, which mcp.call calls", name, connection.ProviderMCP)
+		return nil, fmt.Errorf("connection %q: with.connection cannot use an %s connection; its token is only for its MCP server, which mcp.call calls", name, connection.ProviderMCP)
 	}
 	u, err := url.Parse(target)
 	if err != nil || !conn.BindsURL(u) {

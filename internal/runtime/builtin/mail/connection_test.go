@@ -98,8 +98,8 @@ func TestConnectionUnboundServer(t *testing.T) {
 }
 
 // An mcp connection's token is for its MCP server, so a mail account or
-// smtp that names one fails, naming the field and the consumer that takes
-// it.
+// smtp that names one fails before the step connects, naming the field and
+// the consumer that takes it.
 func TestConnectionMCP(t *testing.T) {
 	t.Parallel()
 	source := &fakeSource{conn: &connection.Connection{
@@ -125,11 +125,7 @@ func TestConnectionMCP(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			exec, err := newMail(ctx, tt.step)
-			if err == nil {
-				exec.SetStdout(io.Discard)
-				err = exec.Run(ctx)
-			}
+			_, err := newMail(ctx, tt.step)
 			require.ErrorContains(t, err, tt.wantErr)
 		})
 	}

@@ -280,7 +280,7 @@ func TestConnectionMCP(t *testing.T) {
 	source.conn.Provider = connection.ProviderMCP
 
 	_, _, err := runConnected(t, srv, source, get(srv.srv.URL+"/v1/items"))
-	require.ErrorContains(t, err, `connection "work": http.request's with.connection cannot use an mcp connection; its token is only for its MCP server, which mcp.call calls`)
+	require.ErrorContains(t, err, `http.request: connection "work": with.connection cannot use an mcp connection; its token is only for its MCP server, which mcp.call calls`)
 	assert.Empty(t, srv.authorizations())
 }
 
