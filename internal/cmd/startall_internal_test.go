@@ -69,3 +69,9 @@ func TestSharedRegistrationKeepsServerListed(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, members, 1)
 }
+
+// Servers that share a host name and process ID, as containers can, get
+// entries of their own in the service registry.
+func TestServerInstanceIDsDiffer(t *testing.T) {
+	require.NotEqual(t, serverInstanceID("host"), serverInstanceID("host"))
+}

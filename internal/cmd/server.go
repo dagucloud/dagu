@@ -40,6 +40,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/service/resource"
 	"github.com/dagucloud/dagu/v2/internal/serviceregistry"
 	"github.com/dagucloud/dagu/v2/internal/tunnel"
+	"github.com/google/uuid"
 	"github.com/spf13/cobra"
 )
 
@@ -138,7 +139,7 @@ func (c *Context) registerServer(ctx context.Context, cache *persisfile.ProjectS
 	registry := c.serverStores.ServiceRegistry
 	hostname, _ := os.Hostname()
 	host := serviceregistry.HostInfo{
-		ID:        fmt.Sprintf("%s-%d-%d", hostname, os.Getpid(), time.Now().Unix()),
+		ID:        serverInstanceID(hostname),
 		Host:      hostname,
 		Port:      c.Config.Server.Port,
 		Status:    serviceregistry.ServiceStatusActive,
@@ -148,6 +149,14 @@ func (c *Context) registerServer(ctx context.Context, cache *persisfile.ProjectS
 		return nil, fmt.Errorf("failed to register with service registry: %w", err)
 	}
 	return func() { registry.Unregister(context.WithoutCancel(ctx)) }, nil
+}
+
+// serverInstanceID returns the service registry ID of a server on the host
+// called hostname. A random part keeps apart servers that share a host name
+// and process ID, as containers can, so one never overwrites another's
+// entry.
+func serverInstanceID(hostname string) string {
+	return fmt.Sprintf("%s-%d-%s", hostname, os.Getpid(), uuid.NewString())
 }
 
 // runServer initializes and runs the web UI server and its resource monitoring service.
