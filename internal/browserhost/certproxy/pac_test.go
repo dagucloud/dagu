@@ -54,13 +54,6 @@ func testPACEnv() pacEnv {
 	}
 }
 
-// loopPACEnv is testPACEnv for scripts that never return.
-func loopPACEnv() pacEnv {
-	env := testPACEnv()
-	env.timeout = testLoopTimeout
-	return env
-}
-
 func newTestEvaluator(t *testing.T, script string) *pacEvaluator {
 	t.Helper()
 	evaluator, err := newPACEvaluator(script, testPACEnv())
@@ -320,15 +313,18 @@ function FindProxyForURLEx(url, host) { return "PROXY ex:1"; }`)
 		assert.Error(t, err)
 		_, err = newPACEvaluator(`var x = 1;`, testPACEnv())
 		assert.ErrorIs(t, err, errNoFindProxy)
-		_, err = newPACEvaluator(`while (true) {}`, loopPACEnv())
+		loopEnv := testPACEnv()
+		loopEnv.timeout = testLoopTimeout
+		_, err = newPACEvaluator(`while (true) {}`, loopEnv)
 		requireInterrupted(t, err)
 	})
 
 	t.Run("InterruptsLoop", func(t *testing.T) {
 		t.Parallel()
-		evaluator, err := newPACEvaluator(`function FindProxyForURL(url, host) { while (true) {} }`, loopPACEnv())
-		require.NoError(t, err)
-		_, err = evaluator.evaluate(context.Background(), "https://portal.example.com/", "portal.example.com")
+		evaluator := newTestEvaluator(t, `function FindProxyForURL(url, host) { while (true) {} }`)
+		// Loading returns, so only the calls that loop get the short timeout.
+		evaluator.env.timeout = testLoopTimeout
+		_, err := evaluator.evaluate(context.Background(), "https://portal.example.com/", "portal.example.com")
 		requireInterrupted(t, err)
 		// A script that does not answer routes directly, and later calls
 		// still run.
