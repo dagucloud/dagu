@@ -380,6 +380,18 @@ func (n *Node) handleCommandError(cmd executor.Executor, err error) (int, error)
 	return 1, err
 }
 
+// SetError records err as the step's error, with the step's connection
+// tokens masked in its text.
+func (n *Node) SetError(err error) {
+	n.Data.SetError(n.outputs.maskError(err))
+}
+
+// MarkError records err as the step's error and marks the step failed, with
+// the step's connection tokens masked in the error's text.
+func (n *Node) MarkError(err error) {
+	n.Data.MarkError(n.outputs.maskError(err))
+}
+
 // captureOutput captures and stores the command output to a variable if configured.
 func (n *Node) captureOutput(ctx context.Context) error {
 	step := n.Step()
@@ -736,7 +748,7 @@ func (n *Node) readStructuredOutputSource(ctx context.Context, key string, entry
 		if err != nil {
 			return "", fmt.Errorf("%s: failed to read file %q: %w", key, path, err)
 		}
-		return data, nil
+		return n.outputs.maskCaptured(data), nil
 	default:
 		return "", fmt.Errorf("%s: unsupported output source %q", key, entry.From)
 	}
