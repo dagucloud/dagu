@@ -749,7 +749,32 @@ steps:
 
 ## Conformance
 
-Black-box tests go in `conformance/spec090_agent_tools/`. No test is there
-yet. The tests use a local OpenAI-compatible endpoint and a local MCP server.
-They need no external service. The tests of [Spec 091](091-agent-node.md)
-cover the keys `dags` and `tools` of `agent.run` and its tool bridge.
+The binary-level tests are in `conformance/spec090_agent_tools/`. They cover
+part of the implemented behavior on `chat.completion` steps. The table lists
+what each test proves. They use a local OpenAI-compatible endpoint and need no
+external service. The tests of [Spec 091](091-agent-node.md) will cover the
+keys `dags` and `tools` of `agent.run` and its tool bridge.
+
+| Test | Proves |
+| --- | --- |
+| `TestDAGWithoutDescriptionGetsADefault` | A DAG with no description is offered with the description `Run the DAG <name>.` |
+| `TestFixedInputIsHiddenAndApplied` | A fixed input of `params` is absent from the schema that the model sees and reaches the child run. A `from_ai` description replaces the description of the input. |
+| `TestModelArgumentForAFixedInputIsAnErrorResult` | A model argument that names a fixed input gives an error result, and no child run gets the value of the model. |
+| `TestValidateRejectsBadToolEntries` | `dagu validate` rejects a tool map on `chat.completion`, an item of the list form that is not a DAG name, the list form beside `dags`, an unknown key of an entry and an entry with no `name`, with the path of the key. |
+| `TestValidateAcceptsTheDeprecatedToolsList` | `dagu validate` accepts the list form of `tools` with exit code 0 and prints the deprecation warning. |
+| `TestValidateRejectsBadToolNames` | Two entries with one tool name, also after the character rule, and a tool name above 64 characters are validation errors that name the paths. |
+| `TestMaxToolsFailsTheStep` | A catalog above `max_tools` fails the step with the number and the limit, and the model gets no request. |
+| `TestConfigMaxToolsAppliesToEachStep` | `agent_tools.max_tools` of the configuration limits a step with no limit, and the value of the step wins. |
+| `TestToolResultIsCutAtTheLimit` | A tool result above `tool_result_max_bytes` is cut to the limit, keeps its head and splits no character. |
+| `TestValidateRejectsLimitsOutOfRange` | `dagu validate` rejects a `max_tools` below 1 and a negative `tool_result_max_bytes`. |
+| `TestAgentToolsConfigIsClosedAndStrict` | An unknown key, a duplicate key, a wrong type and a value out of range in `agent_tools` stop Dagu, and a string value is shown by its kind only. |
+| `TestAgentToolsConfigIsFileOnly` | `DAGU_AGENT_TOOLS` stops Dagu without showing its value, and the variables of the keys set nothing. |
+| `TestConfigValuesPrintTheAgentToolsLimits` | `dagu config --values` prints each key of `agent_tools` with its value and its source. |
+| `TestSkillsSectionAndLoadSkillTool` | A step with skills gets the section `Skills` in the system message and the tool `load_skill`, whose schema lists the names. The section holds no body. |
+| `TestLoadSkillReturnsTheBodyOnEachCall` | `load_skill` returns the body of the skill on each call. |
+| `TestReadSkillFile` | `read_skill_file` returns the text of a file of `references/`, and a path outside the files of the skill gives an error result with no text of the other file. |
+| `TestLoadSkillCountsAgainstMaxTools` | `load_skill` counts against `max_tools`. |
+| `TestValidateRejectsBadSkills` | `dagu validate` rejects a missing skill, a skill that breaks a rule of Spec 096, an item that is not a name, and a DAG tool named `load_skill`, with the item, the skill and the rule. |
+| `TestSkillsNextToTheDAGFileAreNotRead` | A folder `skills` next to the DAG file is not read: only the folder `skills` of the DAGs directory is. |
+| `TestValidateRejectsSkillTextAboveTheLimit` | `dagu validate` rejects a step with more than 4 MiB of skill text, in one skill or in several that each fit below it, with the number and the limit. |
+| `TestDispatchedRunUsesTheSkillsOfTheRun` | A run on a worker with no skills directory uses the skills of the DAG of the run. The step messages API returns the source of each tool and the name, the description and the hash of each skill. |
