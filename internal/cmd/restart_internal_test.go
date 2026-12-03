@@ -774,6 +774,33 @@ func TestRestartStopCorruptLocalRetry(t *testing.T) {
 	requireStopReturns(t, stop)
 }
 
+// A local attempt hosted in a long-lived process whose status cannot be
+// parsed once it released its record fails the restart, instead of keeping
+// it waiting on the host's identity.
+func TestRestartStopCorruptHostedStatus(t *testing.T) {
+	t.Parallel()
+
+	pidStartedAt, ok := procutil.StartTime(os.Getpid())
+	if !ok {
+		t.Skip("the start time of a process cannot be read on this host")
+	}
+	th := test.Setup(t)
+	dag := th.DAG(t, "steps:\n  - run: echo hold\n")
+	const runID = "hosted-corrupt"
+	attempt := writeAttempt(t, th, dag.DAG, runID, time.Now().Add(-time.Minute), false, ir.Running, os.Getpid(), pidStartedAt)
+	handle := acquireRunRecord(t, th, dag.DAG, runID, attempt.ID())
+	stop := startStop(t, th, dag.DAG, attempt)
+
+	require.NoError(t, os.WriteFile(statusFilePath(t, th, attempt.ID()), []byte("not a status\n"), 0o600))
+	require.NoError(t, handle.Stop(th.Context))
+	select {
+	case err := <-stop.done:
+		require.Error(t, err)
+	case <-time.After(10 * time.Second):
+		require.FailNow(t, "the restart kept waiting on a status that cannot be parsed")
+	}
+}
+
 // requireStopReturns requires the restart's stop to return without an error.
 func requireStopReturns(t *testing.T, stop *backgroundStop) {
 	t.Helper()

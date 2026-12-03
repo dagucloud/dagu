@@ -520,6 +520,11 @@ func (s runStopper) isRunning(ctx context.Context, target stopTarget) (bool, err
 	if alive {
 		return true, nil
 	}
+	// Once the attempt released its record, a status that cannot be parsed
+	// will not read again.
+	if ownErr != nil && !statusMissing(ownErr) {
+		return false, fmt.Errorf("failed to read the status of attempt %s: %w", st.AttemptID, ownErr)
+	}
 	// A process that hosts runs in itself outlives them, so its identity
 	// counts only while the attempt is still listed as the run's newest.
 	newer, gone, listErr := s.newerAttempts(ctx, st.DAGRun(), st.AttemptID)
