@@ -92,6 +92,24 @@ archives:
         formats:
           - zip
 
+  # The zip that WinGet installs. Its install-owner marker sits next to
+  # dagu.exe, wherever WinGet puts it, so `dagu upgrade` defers to WinGet.
+  # Replacing dagu.exe would change the hash WinGet checks before it updates
+  # or removes the package.
+  - id: winget-zip
+    name_template: "{{ .ProjectName }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}_winget"
+    formats:
+      - none
+    format_overrides:
+      - goos: windows
+        formats:
+          - zip
+    files:
+      - LICENSE
+      - README.md
+      - src: scripts/packaging/windows/winget/install-owner
+        strip_parent: true
+
 # The server package: the binary, a system unit that runs it as the dagu
 # account, and an install-owner marker that tells `dagu upgrade` to defer to
 # apt or dnf. The marker sits next to the binary, so the binary lives in
@@ -232,7 +250,7 @@ scoops:
 # and is skipped until the WINGET_GITHUB_TOKEN secret exists.
 winget:
   - ids:
-      - windows-zip
+      - winget-zip
     skip_upload: '{{ if isEnvSet "WINGET_GITHUB_TOKEN" }}auto{{ else }}true{{ end }}'
     name: Dagu
     publisher: Dagu

@@ -70,13 +70,10 @@ const (
 const installOwnerFile = "install-owner"
 
 var installOwners = map[string]InstallMethod{
-	"apt": InstallMethodApt,
-	"dnf": InstallMethodDnf,
+	"apt":    InstallMethodApt,
+	"dnf":    InstallMethodDnf,
+	"winget": InstallMethodWinget,
 }
-
-// wingetPackageDirPrefix starts the name of the directory that WinGet
-// extracts the portable package into: <PackageIdentifier>_<Source>.
-const wingetPackageDirPrefix = "Dagu.Dagu_"
 
 // containerMarkerFiles are created inside containers by Docker and Podman.
 var containerMarkerFiles = []string{"/.dockerenv", "/run/.containerenv"}
@@ -154,12 +151,9 @@ func DetectInstallMethod() InstallMethod {
 	return InstallMethodBinary
 }
 
-// ownerInstallMethod returns the install method of the package manager that
-// owns execDir, or InstallMethodUnknown when none does.
+// ownerInstallMethod returns the install method that the install-owner marker
+// in execDir names, or InstallMethodUnknown when there is no known marker.
 func ownerInstallMethod(execDir string) InstallMethod {
-	if strings.HasPrefix(filepath.Base(execDir), wingetPackageDirPrefix) {
-		return InstallMethodWinget
-	}
 	data, err := fileutil.ReadFile(filepath.Join(execDir, installOwnerFile))
 	if err != nil {
 		return InstallMethodUnknown

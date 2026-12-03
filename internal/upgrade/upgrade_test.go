@@ -505,26 +505,24 @@ func TestDetectInstallMethodInKubernetes(t *testing.T) {
 	require.Equal(t, InstallMethodContainer, DetectInstallMethod())
 }
 
-// The .deb and .rpm packages install the marker next to the binary, and
-// WinGet extracts its portable package into a directory named after it.
+// The .deb and .rpm packages and the WinGet archive put the marker next to the
+// binary.
 func TestOwnerInstallMethod(t *testing.T) {
 	tests := []struct {
 		name   string
-		dir    string
 		marker string // Empty writes no marker.
 		want   InstallMethod
 	}{
-		{"apt", "dagu", "apt\n", InstallMethodApt},
-		{"dnf", "dagu", "dnf\n", InstallMethodDnf},
-		{"winget", "Dagu.Dagu_Microsoft.Winget.Source_8wekyb3d8bbwe", "", InstallMethodWinget},
-		{"unknown owner", "dagu", "someone\n", InstallMethodUnknown},
-		{"no marker", "dagu", "", InstallMethodUnknown},
+		{"apt", "apt\n", InstallMethodApt},
+		{"dnf", "dnf\n", InstallMethodDnf},
+		{"winget", "winget\n", InstallMethodWinget},
+		{"unknown owner", "someone\n", InstallMethodUnknown},
+		{"no marker", "", InstallMethodUnknown},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			dir := filepath.Join(t.TempDir(), tt.dir)
-			require.NoError(t, os.Mkdir(dir, 0o755))
+			dir := t.TempDir()
 			if tt.marker != "" {
 				require.NoError(t, os.WriteFile(filepath.Join(dir, installOwnerFile), []byte(tt.marker), 0o644))
 			}
