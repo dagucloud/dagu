@@ -205,7 +205,7 @@ func TestToolMapErrors(t *testing.T) {
 		{"blank input name", "dags:\n        - name: a\n          params: {\" \": secret-text}\n", "field 'llm.dags[0].params': an input name must not be empty"},
 		{"from_ai false", "dags:\n        - name: a\n          params: {x: {from_ai: false}}\n", "field 'llm.dags[0].params.x.from_ai': from_ai must be true or an object"},
 		{"from_ai a string", "dags:\n        - name: a\n          params: {x: {from_ai: yes please}}\n", "field 'llm.dags[0].params.x.from_ai': from_ai must be true or an object"},
-		{"from_ai unknown key", "dags:\n        - name: a\n          params: {x: {from_ai: {descripton: d}}}\n", `llm.dags[0].params.x.from_ai: unknown field "descripton". Did you mean "description"?`},
+		{"from_ai unknown key", "dags:\n        - name: a\n          params: {x: {from_ai: {descripton: d}}}\n", `llm.dags[0].params.x.from_ai: unknown field "descripton". Did you mean "description"?`}, //nolint:misspell // the typo is the input under test
 		{"blank description", "dags:\n        - name: a\n          params: {x: {from_ai: {description: \" \"}}}\n", "field 'llm.dags[0].params.x.from_ai.description': description must be a non-empty string"},
 		{"duplicate dags key", "dags: [{name: a}]\n      dags: [{name: b}]\n", `mapping key "dags" already defined`},
 		{"duplicate entry key", "dags:\n        - name: a\n          name: b\n", `mapping key "name" already defined`},

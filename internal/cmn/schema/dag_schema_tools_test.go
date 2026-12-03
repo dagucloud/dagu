@@ -150,7 +150,7 @@ func TestDAGSchemaToolParams(t *testing.T) {
 		"{' ': b}",
 		"{A: {from_ai: false}}",
 		"{A: {from_ai: yes please}}",
-		"{A: {from_ai: {descripton: d}}}",
+		"{A: {from_ai: {descripton: d}}}", //nolint:misspell // the typo is the input under test
 		"{A: {from_ai: {description: ' '}}}",
 		"{A: {from_ai: {description: 1}}}",
 	} {
