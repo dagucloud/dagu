@@ -4,6 +4,7 @@
 import {
   ConnectionGrant,
   ConnectionStatus,
+  CreateConnectionRequestGrant,
   CreateNotificationConnectionRequestGrant,
 } from '@/api/v1/schema';
 import { Button } from '@/components/ui/button';
@@ -23,6 +24,7 @@ import { useI18n } from '@/i18n/I18nProvider';
 import { getQueryErrorStatus, isNotFoundQueryError } from '@/lib/queryErrors';
 import { shouldRetryQueryError } from '@/lib/requestTimeout';
 import { ConnectDialog } from '@/pages/connections/ConnectDialog';
+import { defaultGrant } from '@/pages/connections/OAuth2Steps';
 import { fitsOAuth2, splitList, splitScopes } from '@/pages/connections/oauth2';
 import { ConnectionStatusBadge, LOCAL_NODE } from '@/pages/connections/shared';
 import { Loader2, PlugZap, Trash2 } from 'lucide-react';
@@ -307,6 +309,20 @@ function CreateNotificationConnection({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  // An app that cannot sign in an account, which only an admin can use,
+  // takes the client credentials grant, as the Connections wizard picks.
+  function chooseApp(id: string) {
+    setApp(id);
+    const chosen = usable.find((item) => item.id === id);
+    if (!chosen || !providers.data) return;
+    setGrant(
+      defaultGrant(chosen, providers.data) ===
+        CreateConnectionRequestGrant.client_credentials
+        ? CreateNotificationConnectionRequestGrant.client_credentials
+        : CreateNotificationConnectionRequestGrant.authorization_code
+    );
+  }
+
   async function create() {
     setBusy(true);
     setError(null);
@@ -372,7 +388,7 @@ function CreateNotificationConnection({
       <div className="grid gap-3 md:grid-cols-2">
         <div className="space-y-2">
           <p className="text-sm font-medium">{ts('OAuth app')}</p>
-          <Select value={app} onValueChange={setApp}>
+          <Select value={app} onValueChange={chooseApp}>
             <SelectTrigger className="w-full" aria-label={ts('OAuth app')}>
               <SelectValue placeholder={ts('Choose an app')} />
             </SelectTrigger>

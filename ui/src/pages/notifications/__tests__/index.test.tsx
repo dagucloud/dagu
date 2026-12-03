@@ -11,7 +11,7 @@ import {
 } from '@testing-library/react';
 import userEvent from '@/test/userEvent';
 import { MemoryRouter } from 'react-router-dom';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import { AppBarContext } from '@/contexts/AppBarContext';
 import { ConfigContext, type Config } from '@/contexts/ConfigContext';
@@ -914,7 +914,8 @@ describe('Notification connection', () => {
 
   it('starts a connect on the notification connection’s own path', async () => {
     const user = userEvent.setup();
-    vi.spyOn(window, 'open').mockReturnValue(null);
+    const open = vi.spyOn(window, 'open').mockReturnValue(null);
+    onTestFinished(() => open.mockRestore());
     mocks.client.POST.mockResolvedValue({
       data: {
         session: 'session-1',
@@ -1019,6 +1020,42 @@ describe('Notification connection', () => {
           boundHosts: ['smtp.example.com'],
         },
       }
+    );
+  });
+
+  // An app that cannot sign in an account takes the client credentials
+  // grant, which only an admin may choose.
+  it('picks client credentials for an app that cannot sign in', async () => {
+    const user = userEvent.setup();
+    mocks.isAdmin = true;
+    mocks.client.POST.mockResolvedValue({ data: connection });
+    renderChannelsPage(connectionSMTP, [], 'local', {
+      '/notification-settings/connection': query(undefined, { status: 404 }),
+      '/oauth-apps': query({
+        apps: [
+          {
+            ...mailApp,
+            id: 'app-4',
+            name: 'service',
+            endpoints: { tokenUrl: 'https://auth.example.com/token' },
+            clientSecretConfigured: true,
+          },
+        ],
+      }),
+      '/connection-providers': providers,
+    });
+    await user.click(screen.getByRole('combobox', { name: 'OAuth app' }));
+    await user.click(screen.getByRole('option', { name: 'service' }));
+    await user.type(screen.getByRole('textbox', { name: 'Scopes' }), 'mail');
+    await user.click(screen.getByRole('button', { name: 'Create' }));
+    expect(mocks.client.POST).toHaveBeenCalledWith(
+      '/notification-settings/connection',
+      expect.objectContaining({
+        body: expect.objectContaining({
+          app: 'app-4',
+          grant: 'client_credentials',
+        }),
+      })
     );
   });
 });
