@@ -5,6 +5,31 @@ entries:
       artifacthub.io/license: GPL-3.0-or-later
     apiVersion: v2
     appVersion: 2.28.1
+    created: "2026-12-03T08:11:32.982964994Z"
+    description: A compact, self-contained workflow engine with a web UI
+    digest: e73b6ae4f1f658bbf11b0fa646b91e5cfe59f724d02529f7878c4cda7c2eb434
+    home: https://dagu.sh
+    icon: https://raw.githubusercontent.com/dagucloud/dagu/3742177d7210d6a1978bb5aa93f4de203bee2b8f/assets/images/brand-mark.png
+    keywords:
+    - workflow
+    - scheduler
+    - dag
+    - automation
+    kubeVersion: '>=1.19.0-0'
+    maintainers:
+    - name: Dagu
+      url: https://github.com/dagucloud
+    name: dagu
+    sources:
+    - https://github.com/dagucloud/dagu
+    type: application
+    urls:
+    - https://github.com/dagucloud/dagu/releases/download/helm-dagu-2.0.12/dagu-2.0.12.tgz
+    version: 2.0.12
+  - annotations:
+      artifacthub.io/license: GPL-3.0-or-later
+    apiVersion: v2
+    appVersion: 2.28.1
     created: "2026-12-01T03:29:18.867996685Z"
     description: A compact, self-contained workflow engine with a web UI
     digest: 83d5a9cd2f0dbd133c0fb33f4d339749989ae65a6f71e258580fc5ef1b05fc0e
@@ -373,4 +398,4 @@ entries:
     urls:
     - https://dagucloud.github.io/dagu/dagu-1.0.2.tgz
     version: 1.0.2
-generated: "2026-12-01T03:29:18.868147151Z"
+generated: "2026-12-03T08:11:32.983073385Z"
