@@ -50,7 +50,8 @@ func TestIsolationOffRunsWithAWarning(t *testing.T) {
 	for _, want := range []string{
 		"push:token", "push:marker", "push:done",
 		"verify:done", "after:done",
-		"untrusted.isolation is",
+		// Only the warning at start has this text; the step log does not.
+		"use it for development only",
 		"untrusted: isolation is off: the key untrusted.isolation is off",
 	} {
 		require.Contains(t, out, want)
