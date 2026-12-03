@@ -75,6 +75,13 @@ func parseSkillEntries(ctx buildContext, raw any, path string) ([]ir.SkillEntry,
 	if len(names) == 0 {
 		return nil, nil
 	}
+	if ctx.opts.Has(buildFlagSkipSkillRead) {
+		entries := make([]ir.SkillEntry, len(names))
+		for i, name := range names {
+			entries[i] = ir.SkillEntry{Name: name}
+		}
+		return entries, nil
+	}
 	if ctx.opts.DAGsDir == "" {
 		return nil, ir.NewValidationError(path, nil,
 			errors.New("this load of the DAG has no DAGs directory, so Dagu cannot read the skills directory"))

@@ -230,3 +230,24 @@ func TestSkillCapsOfAStep(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "budget of 2000 tokens")
 }
+
+// A retry rebuilds the DAG of the run from its YAML. The steps keep the skills
+// that the run received, also when the folder changed or is gone.
+func TestRebuildKeepsTheSkillsOfTheRun(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	writeSkill(t, dir, "tone", skillFile("tone", "Rules of the voice", "Be kind.\n"))
+	loaded, err := spec.LoadYAML(t.Context(), []byte(skillChatHead+"      skills: [tone]\n"), spec.WithDAGsDir(dir))
+	require.NoError(t, err)
+	data, err := json.Marshal(loaded)
+	require.NoError(t, err)
+	require.NoError(t, os.RemoveAll(filepath.Join(dir, spec.SkillsDirName)))
+
+	var stored ir.DAG
+	require.NoError(t, json.Unmarshal(data, &stored))
+	rebuilt, err := spec.RebuildFromYAML(t.Context(), &stored)
+	require.NoError(t, err)
+	require.Len(t, rebuilt.Steps[0].LLM.Skills, 1)
+	assert.Equal(t, "Be kind.\n", rebuilt.Steps[0].LLM.Skills[0].Body)
+}

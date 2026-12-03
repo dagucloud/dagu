@@ -109,6 +109,7 @@ const (
 	// run, also when the worker selector reads a value.
 	buildFlagDeferAllParamEvals
 	buildFlagKeepActionWith // Each action step keeps its with as written
+	buildFlagSkipSkillRead  // A skills list gives names only; no folder is read
 )
 
 // buildOpts is used to control the behavior of the builder.

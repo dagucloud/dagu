@@ -193,6 +193,15 @@ func SkipSchemaValidation() LoadOption {
 	}
 }
 
+// SkipSkillRead keeps the names of a skills list and reads no skill folder:
+// each skill holds its name only. It serves a load whose skills come from the
+// DAG of a stored run, or that never runs the steps.
+func SkipSkillRead() LoadOption {
+	return func(o *buildOpts) {
+		o.Flags |= buildFlagSkipSkillRead
+	}
+}
+
 // WithSkipBaseHandlers skips merging handlerOn from base config.
 // This is used for sub-DAG runs to prevent handler inheritance from base config.
 // Sub-DAGs should have their own handlers defined explicitly if needed.

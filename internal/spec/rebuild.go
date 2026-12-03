@@ -75,9 +75,12 @@ func reloadFromYAML(ctx context.Context, dag *ir.DAG, params []string, extra ...
 		delete(buildEnvMap, key)
 	}
 
+	// The steps of dag keep the skills that the run received, so the
+	// rebuild reads no skill folder.
 	loadOpts := []LoadOption{
 		WithParams(params),
 		SkipSchemaValidation(),
+		SkipSkillRead(),
 	}
 	runtimeResolved := dag.RuntimeResolved || presolvedBuildEnv.RuntimeResolved
 	if len(buildEnvMap) > 0 || runtimeResolved {

@@ -5,11 +5,14 @@ package agenttools
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	llmpkg "github.com/dagucloud/dagu/v2/internal/llm"
+	"github.com/dagucloud/dagu/v2/internal/spec"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -134,4 +137,32 @@ func TestExecutor_LoadSkillAgainInANewExecutor(t *testing.T) {
 
 	next := callSkillTool(t, NewToolExecutor(registry, ""), "load_skill", `{"name":"refund"}`)
 	assert.Contains(t, next.Content, "Refund in 30 days.")
+}
+
+// The check of the inputs of a tool DAG reads its YAML again. The skills of
+// that DAG need no skills directory there.
+func TestBuildToolRegistryToolDAGWithSkills(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	folder := filepath.Join(dir, spec.SkillsDirName, "tone")
+	require.NoError(t, os.MkdirAll(folder, 0o750))
+	require.NoError(t, os.WriteFile(filepath.Join(folder, "SKILL.md"),
+		[]byte("---\nname: tone\ndescription: Rules of the voice\n---\nBe kind.\n"), 0o600))
+	helper, err := spec.LoadYAML(t.Context(), []byte(`
+params:
+  - TOPIC
+llm:
+  provider: local
+  model: m
+  skills: [tone]
+steps:
+  - command: echo hi
+`), spec.WithName("helper"), spec.WithDAGsDir(dir))
+	require.NoError(t, err)
+
+	registry, err := BuildToolRegistry(catalogContext(t, map[string]*ir.DAG{"helper": helper}),
+		&ir.LLMConfig{ToolEntries: []ir.ToolEntry{dagEntry("helper")}})
+	require.NoError(t, err)
+	assert.Equal(t, []string{"helper"}, toolNames(registry))
 }
