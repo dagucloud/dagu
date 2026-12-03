@@ -12,7 +12,9 @@ User=dagu
 Group=dagu
 ExecStart=/usr/bin/dagu start-all
 WorkingDirectory=/var/lib/dagu
-EnvironmentFile=/etc/dagu/dagu.env
+Environment=DAGU_HOME=/var/lib/dagu
+# Optional, so the service starts even when the file was deleted.
+EnvironmentFile=-/etc/dagu/dagu.env
 Restart=always
 RestartSec=10
 # Stop only Dagu itself, so runs in progress keep going across restarts and
