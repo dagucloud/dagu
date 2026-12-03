@@ -89,6 +89,8 @@ $Script:UninstallSkillDirs = @()
 $Script:UninstallCopilotFiles = @()
 $Script:UninstallPathScopes = @()
 $Script:UninstallServicePresent = $false
+$Script:WinGetPackageId = "Dagu.Dagu"
+$Script:UninstallWinGetPresent = $false
 $Script:UninstallMultipleInstallsConfirmed = $false
 
 function Write-Section {
@@ -336,6 +338,9 @@ function Validate-UninstallArgs {
             throw "$explicitExe belongs to $owner. Remove it with $owner."
         }
     }
+    if ($PurgeData -and (Test-WinGetInstall)) {
+        throw "The WinGet install can keep its data in any directory, so -PurgeData could delete it. Delete unused data yourself."
+    }
 }
 
 function Validate-ServiceOnlyArgs {
@@ -447,12 +452,47 @@ function Get-InstallOwner {
     return (Get-Content -Raw -LiteralPath $marker).Trim()
 }
 
-# Validate-InstallTarget stops an install that would replace a dagu.exe that a
-# package manager owns.
+# Test-WinGetInstall reports whether WinGet has installed Dagu for this user or
+# the machine. WinGet records each portable package under the Uninstall
+# registry key wherever it put the files, so the check holds even before its
+# PATH entry reaches this session.
+function Test-WinGetInstall {
+    $keys = @(
+        "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*",
+        "HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*",
+        "HKLM:\Software\Wow6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*"
+    )
+    $entry = Get-ItemProperty -Path $keys -ErrorAction SilentlyContinue |
+        Where-Object { $_.WinGetPackageIdentifier -eq $Script:WinGetPackageId } |
+        Select-Object -First 1
+    return [bool]$entry
+}
+
+# Validate-InstallTarget stops an install on a host where WinGet manages Dagu.
+# A second copy would shadow its command or contend for its port.
 function Validate-InstallTarget {
-    $owner = Get-InstallOwner $DaguExe
-    if ($owner) {
-        throw "$DaguExe belongs to $owner. Update it with $owner, or rerun with -InstallDir to install elsewhere."
+    if (Test-WinGetInstall) {
+        throw "WinGet manages Dagu on this host. Update it with 'winget upgrade --id $($Script:WinGetPackageId)', or remove it with 'winget uninstall --id $($Script:WinGetPackageId)' to install with this script."
+    }
+}
+
+# Add-UninstallInstallPath queues the dagu.exe at Path and the PATH entry of its
+# directory, unless a package manager owns that dagu.exe.
+function Add-UninstallInstallPath {
+    param([string]$Path)
+    if ([string]::IsNullOrWhiteSpace($Path) -or (Get-InstallOwner $Path)) {
+        return
+    }
+    Add-UniqueItem ([ref]$Script:UninstallInstallPaths) $Path
+    Add-UniqueItem ([ref]$Script:UninstallPathScopes) (Split-Path -Parent $Path)
+}
+
+# Add-UninstallDaguHome queues a data directory, unless WinGet manages Dagu,
+# whose data can be in any directory.
+function Add-UninstallDaguHome {
+    param([string]$Path)
+    if (-not $Script:UninstallWinGetPresent) {
+        Add-UniqueItem ([ref]$Script:UninstallDaguHomes) $Path
     }
 }
 
@@ -518,6 +558,10 @@ function Discover-UninstallArtifacts {
     $script:UninstallCopilotFiles = @()
     $script:UninstallPathScopes = @()
     $script:UninstallServicePresent = $false
+    $script:UninstallWinGetPresent = Test-WinGetInstall
+    if ($Script:UninstallWinGetPresent) {
+        Write-WarnMessage "WinGet manages Dagu on this host, so its files and the Dagu data are kept. Remove it with 'winget uninstall --id $($Script:WinGetPackageId)'."
+    }
 
     $serviceWrapper = Get-ServiceWrapperPath
     if ($serviceWrapper) {
@@ -526,30 +570,26 @@ function Discover-UninstallArtifacts {
         $script:ServiceWrapperExe = $serviceWrapper
         $script:ServiceConfigXml = Join-Path $serviceInstallDir "dagu-service.xml"
         $script:DaguExe = Join-Path $serviceInstallDir "dagu.exe"
-        Add-UniqueItem ([ref]$Script:UninstallInstallPaths) $Script:DaguExe
-        Add-UniqueItem ([ref]$Script:UninstallPathScopes) $serviceInstallDir
-        Add-UniqueItem ([ref]$Script:UninstallDaguHomes) (Get-XmlEnvValue -XmlPath $Script:ServiceConfigXml -Name "DAGU_HOME")
+        Add-UninstallInstallPath $Script:DaguExe
+        Add-UninstallDaguHome (Get-XmlEnvValue -XmlPath $Script:ServiceConfigXml -Name "DAGU_HOME")
     }
 
     $cmd = Get-Command dagu.exe -ErrorAction SilentlyContinue | Select-Object -First 1
-    # A package manager's dagu.exe, or a link to it, is left to that manager.
-    if ($cmd -and $cmd.Source -and -not (Get-InstallOwner $cmd.Source)) {
-        Add-UniqueItem ([ref]$Script:UninstallInstallPaths) $cmd.Source
-        Add-UniqueItem ([ref]$Script:UninstallPathScopes) (Split-Path -Parent $cmd.Source)
+    if ($cmd) {
+        Add-UninstallInstallPath $cmd.Source
     }
 
     $userInstallDir = Join-Path $env:LOCALAPPDATA "Programs\dagu"
     $systemInstallDir = Join-Path ${env:ProgramFiles} "Dagu"
     foreach ($path in @((Join-Path $userInstallDir "dagu.exe"), (Join-Path $systemInstallDir "dagu.exe"))) {
         if (Test-Path $path) {
-            Add-UniqueItem ([ref]$Script:UninstallInstallPaths) $path
-            Add-UniqueItem ([ref]$Script:UninstallPathScopes) (Split-Path -Parent $path)
+            Add-UninstallInstallPath $path
         }
     }
 
     foreach ($homePath in @((Join-Path $env:LOCALAPPDATA "Dagu"), (Join-Path $env:ProgramData "Dagu"))) {
         if (Test-Path $homePath) {
-            Add-UniqueItem ([ref]$Script:UninstallDaguHomes) $homePath
+            Add-UninstallDaguHome $homePath
         }
     }
 
