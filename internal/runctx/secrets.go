@@ -135,9 +135,10 @@ type RunSecrets struct {
 	deferred map[string]secretref.Ref
 	resolver StepSecretResolver
 
-	mu      sync.Mutex
-	fetched []string
-	seen    map[string]struct{}
+	mu       sync.Mutex
+	fetched  []string
+	seen     map[string]struct{}
+	watchers map[*func(...string)]struct{}
 }
 
 // NewRunSecrets returns the holder of the deferred registry secrets, which
@@ -151,6 +152,7 @@ func NewRunSecrets(deferred []secretref.Ref, resolver StepSecretResolver) *RunSe
 		deferred: make(map[string]secretref.Ref, len(deferred)),
 		resolver: resolver,
 		seen:     make(map[string]struct{}),
+		watchers: make(map[*func(...string)]struct{}),
 	}
 	for _, ref := range deferred {
 		s.deferred[ref.Name] = ref
@@ -167,6 +169,30 @@ func (s *RunSecrets) Pairs() []string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return slices.Clone(s.fetched)
+}
+
+// Watch calls add with each value fetched so far, then with each value that a
+// later fetch brings, until stop is called. It lets a step that already runs
+// mask a value that another step fetches. add must not call s.
+func (s *RunSecrets) Watch(add func(values ...string)) (stop func()) {
+	if s == nil {
+		return func() {}
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	values := make([]string, 0, len(s.fetched))
+	for _, pair := range s.fetched {
+		_, value, _ := strings.Cut(pair, "=")
+		values = append(values, value)
+	}
+	add(values...)
+	key := &add
+	s.watchers[key] = struct{}{}
+	return func() {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		delete(s.watchers, key)
+	}
 }
 
 // defers reports whether the secret with the name waits for its step.
@@ -202,6 +228,9 @@ func (s *RunSecrets) fetch(ctx context.Context, step string, ref secretref.Ref) 
 		if _, dup := s.seen[pair]; !dup {
 			s.seen[pair] = struct{}{}
 			s.fetched = append(s.fetched, pair)
+			for add := range s.watchers {
+				(*add)(value)
+			}
 		}
 		s.mu.Unlock()
 	}
