@@ -562,7 +562,34 @@ func TestRestartStopCorruptWorkerStatus(t *testing.T) {
 	attempt := writeAttempt(t, th, dag.DAG, runID, time.Now().Add(-time.Minute), false, ir.Running, 0, 0, ir.WithWorkerID("worker-1"))
 	stop := startStop(t, th, dag.DAG, attempt)
 
-	require.NoError(t, os.WriteFile(statusFilePath(t, th, attempt.ID()), []byte(`{"name":"cut short`), 0o600))
+	require.NoError(t, os.WriteFile(statusFilePath(t, th, attempt.ID()), []byte("not a status\n"), 0o600))
+	select {
+	case err := <-stop.done:
+		require.Error(t, err)
+	case <-time.After(10 * time.Second):
+		require.FailNow(t, "the restart kept waiting on a status that cannot be parsed")
+	}
+}
+
+// A newer worker attempt's status file whose records cannot be parsed is not
+// one before its first write, so the restart fails on it instead of waiting.
+func TestRestartStopCorruptWorkerRetry(t *testing.T) {
+	t.Parallel()
+
+	th := test.Setup(t)
+	dag := th.DAG(t, "steps:\n  - run: echo hold\n")
+	const runID = "worker-corrupt-retry"
+	onWorker := ir.WithWorkerID("worker-1")
+	startedAt := time.Now().Add(-time.Minute)
+	stopped := writeAttempt(t, th, dag.DAG, runID, startedAt, false, ir.Running, 0, 0, onWorker)
+	stop := startStop(t, th, dag.DAG, stopped)
+
+	retry, err := th.DAGRunRepository.CreateAttempt(th.Context, dag.DAG, startedAt.Add(time.Second), runID, persis.DAGRunCreateAttemptOptions{Retry: true})
+	require.NoError(t, err)
+	require.NoError(t, retry.Open(th.Context))
+	require.NoError(t, retry.Close(th.Context))
+	require.NoError(t, os.WriteFile(statusFilePath(t, th, retry.ID()), []byte("not a status\n"), 0o600))
+	endAttempt(t, th, dag.DAG, runID, stopped, startedAt, onWorker)
 	select {
 	case err := <-stop.done:
 		require.Error(t, err)

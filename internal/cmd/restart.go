@@ -442,9 +442,7 @@ func (s runStopper) stopNewerAttempt(ctx context.Context, target stopTarget, att
 			if gone || len(newer) > 0 {
 				return nil
 			}
-			// A new attempt's status file is created empty and holds no
-			// status until its first write.
-			if !statusMissing(err) && !errors.Is(err, dagrun.ErrCorruptedStatusData) {
+			if !statusMissing(err) {
 				return fmt.Errorf("failed to read the status of attempt %s: %w", attempt.ID(), err)
 			}
 		}
@@ -549,10 +547,12 @@ func (s runStopper) isWorkerAttemptRunning(ctx context.Context, st, own *ir.DAGR
 	}
 }
 
-// statusMissing reports whether a status read failed because the status file
-// does not exist, as while it is replaced.
+// statusMissing reports whether a status read failed because the attempt has
+// no status to read yet: its file does not exist, as while it is replaced, or
+// holds no complete line, as before the first write of a new attempt. A file
+// whose records cannot be parsed is not missing.
 func statusMissing(err error) bool {
-	return errors.Is(err, os.ErrNotExist)
+	return errors.Is(err, os.ErrNotExist) || errors.Is(err, dagrun.ErrNoStatusData)
 }
 
 // waitStopPoll waits one poll interval, or returns the context's error once

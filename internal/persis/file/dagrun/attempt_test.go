@@ -433,9 +433,11 @@ func TestAttempt_CorruptedStatusFile(t *testing.T) {
 		att, err := NewAttempt(file, nil)
 		require.NoError(t, err)
 
-		// An empty status file returns ErrCorruptedStatusData.
+		// An empty status file returns ErrCorruptedStatusData, and as it
+		// holds no status yet, ErrNoStatusData too.
 		_, err = att.ReadStatus(context.Background())
 		assert.ErrorIs(t, err, dagrun.ErrCorruptedStatusData)
+		assert.ErrorIs(t, err, dagrun.ErrNoStatusData)
 	})
 
 	t.Run("OnlyWhitespace", func(t *testing.T) {
@@ -466,8 +468,10 @@ func TestAttempt_CorruptedStatusFile(t *testing.T) {
 		require.NoError(t, err)
 
 		// Status data without a valid record returns ErrCorruptedStatusData.
+		// Its lines are complete, so it is not a status yet to be written.
 		_, err = att.ReadStatus(context.Background())
 		assert.ErrorIs(t, err, dagrun.ErrCorruptedStatusData)
+		assert.NotErrorIs(t, err, dagrun.ErrNoStatusData)
 	})
 }
 

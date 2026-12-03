@@ -587,6 +587,12 @@ func (att *Attempt) ReadStatusUncached(ctx context.Context) (*ir.DAGRunStatus, e
 
 	if parseErr != nil {
 		if errors.Is(parseErr, io.EOF) {
+			// A file that holds no complete line has no status yet, as before
+			// the first write of a new attempt, so the error matches
+			// ErrNoStatusData too.
+			if !statusFileExists(att.file) {
+				return nil, fmt.Errorf("%w: %w", dagrun.ErrCorruptedStatusData, dagrun.ErrNoStatusData)
+			}
 			return nil, dagrun.ErrCorruptedStatusData
 		}
 		return nil, fmt.Errorf("failed to parse status file: %w", parseErr)
