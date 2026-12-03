@@ -1829,9 +1829,10 @@
             "properties": { "action": { "const": "human.task" } },
             "required": ["action"]
           }
-        }
+        },
+        { "not": { "required": ["untrusted"] } }
       ],
-      "description": "Executable foreach body step. Human tasks require a persistent, uniquely addressable workflow step."
+      "description": "Executable foreach body step. Human tasks require a persistent, uniquely addressable workflow step. The key untrusted is not valid on it."
     },
     "step": {
       "type": "object",
