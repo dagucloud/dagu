@@ -357,6 +357,14 @@ func (n *Node) runCommand(ctx context.Context, cmd executor.Executor, stepTimeou
 // errStepTimeout marks the error of a step that its own timeout ended.
 var errStepTimeout = errors.New("step timed out")
 
+// stepTimeoutMark marks an error as the end of a step by its own timeout,
+// keeping the error's message.
+type stepTimeoutMark struct{ err error }
+
+func (m stepTimeoutMark) Error() string { return m.err.Error() }
+
+func (m stepTimeoutMark) Unwrap() []error { return []error{m.err, errStepTimeout} }
+
 // endedByEarlierDeadline reports whether a deadline of the step's context
 // that came before the step's own timeout ended it.
 func endedByEarlierDeadline(ctx context.Context) bool {

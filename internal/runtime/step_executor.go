@@ -152,6 +152,10 @@ func (e *StepExecutor) execute(ctx context.Context, node *Node, onSetup []func()
 	if err != nil {
 		// Setup can fail on starred text, which the masked read explains.
 		err = preferMaskedRead(ctx, node, wrapStepSetupError(err))
+		if errors.Is(err, context.DeadlineExceeded) && errors.Is(context.Cause(ctx), errStepTimeout) {
+			// The step's own timeout ended its setup.
+			err = stepTimeoutMark{err: err}
+		}
 		node.SetError(err)
 		return err
 	}

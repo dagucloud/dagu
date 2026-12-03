@@ -943,6 +943,27 @@ func TestRunner(t *testing.T) {
 		assert.Equal(t, ir.Aborted, r.runner.Status(ctx, plan.Plan))
 		assert.Equal(t, ir.NodeFailed, plan.GetNodeByName("1").State().Status)
 	})
+	// A step's own timeout that ends its executor's setup fails the step,
+	// even when the run's deadline passes before the setup returns.
+	t.Run("StepTimeoutDuringSetupBeforeRunDeadline", func(t *testing.T) {
+		t.Parallel()
+		executorType := "test-slow-setup-" + t.Name()
+		runtimeexec.RegisterExecutor(executorType, func(ctx context.Context, _ ir.Step) (runtimeexec.Executor, error) {
+			<-ctx.Done()
+			time.Sleep(300 * time.Millisecond)
+			return nil, ctx.Err()
+		}, nil, registry.ExecutorCapabilities{})
+		t.Cleanup(func() { runtimeexec.UnregisterExecutor(executorType) })
+		r := setupRunner(t)
+		plan := r.newPlan(t,
+			newStep("1", withExecutorType(executorType), withStepTimeout(100*time.Millisecond)),
+		)
+
+		_, err := runWithDeadline(t, r, plan, 250*time.Millisecond)
+
+		require.ErrorIs(t, err, context.DeadlineExceeded)
+		assert.Equal(t, ir.NodeFailed, plan.GetNodeByName("1").State().Status)
+	})
 	// The run's deadline that passes while a step waits to be retried is the
 	// run's error, as well as the failure that started the retry.
 	t.Run("RunDeadlineDuringRetryBackoff", func(t *testing.T) {
@@ -953,25 +974,6 @@ func TestRunner(t *testing.T) {
 		ctx, err := runWithDeadline(t, r, plan, 200*time.Millisecond)
 
 		require.ErrorIs(t, err, context.DeadlineExceeded)
-		assert.Equal(t, ir.Aborted, r.runner.Status(ctx, plan.Plan))
-	})
-	// A stop on the run's deadline that comes before the runner's context
-	// sees the deadline pass still makes the deadline the error of a step
-	// waiting to be retried.
-	t.Run("StopOnRunDeadlineDuringRetryBackoff", func(t *testing.T) {
-		t.Parallel()
-		r := setupRunner(t)
-		plan := r.newPlan(t, newStep("1", withExecutorType(failExecutorType), withRetryPolicy(3, time.Minute)))
-		plan.Context = passedDeadlineContext{plan.Context}
-		ctx := dagPreconditionContext(r, plan)
-		done := make(chan error, 1)
-		go func() { done <- r.runner.Run(ctx, plan.Plan, nil) }()
-
-		node := plan.GetNodeByName("1")
-		require.Eventually(t, func() bool { return node.GetRetryCount() == 1 }, 5*time.Second, 10*time.Millisecond)
-		r.runner.Stop(ctx, plan.Plan, cmdutil.ForceTermination(), nil, false)
-
-		require.ErrorIs(t, <-done, context.DeadlineExceeded)
 		assert.Equal(t, ir.Aborted, r.runner.Status(ctx, plan.Plan))
 	})
 	// A DAG timeout that passes before the run's deadline fails the run, even

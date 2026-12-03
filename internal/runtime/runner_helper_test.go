@@ -76,15 +76,6 @@ func (e failAfterContextExecutor) Run(ctx context.Context) error {
 	return errors.New("signal: killed")
 }
 
-// passedDeadlineContext reports a deadline that has passed but does not
-// end, as a run's context does in the moment between its deadline and its
-// timer firing.
-type passedDeadlineContext struct {
-	context.Context
-}
-
-func (passedDeadlineContext) Deadline() (time.Time, bool) { return time.Now().Add(-time.Second), true }
-
 // registerFailAfterContextExecutor registers a failAfterContextExecutor
 // for one test and returns its type.
 func registerFailAfterContextExecutor(t *testing.T, linger time.Duration) string {

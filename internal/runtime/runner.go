@@ -634,11 +634,6 @@ func (r *Runner) runDeadlineEnded(ctx context.Context) bool {
 		!ownDeadline.Before(r.runDeadline)
 }
 
-// runDeadlinePassed reports whether the run's deadline has passed.
-func (r *Runner) runDeadlinePassed() bool {
-	return !r.runDeadline.IsZero() && !time.Now().Before(r.runDeadline)
-}
-
 // recordDeadline records the passed deadline of ctx as the run's error,
 // unless another error is recorded.
 func (r *Runner) recordDeadline(ctx context.Context) {
@@ -2102,10 +2097,9 @@ func (r *Runner) waitForRetry(ctx context.Context, node *Node, execErr error) bo
 	)
 	if !r.waitForStep(ctx, node, interval) || r.isCanceled() {
 		node.SetStatus(ir.NodeAborted)
-		if errors.Is(ctx.Err(), context.DeadlineExceeded) || r.runDeadlinePassed() {
-			// The deadline, not the failed attempt, ended the step. A stop
-			// on the run's deadline can come before ctx sees it pass.
-			execErr = errors.Join(execErr, context.DeadlineExceeded)
+		if !r.isCanceled() && errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			// The deadline, not a stop or the failed attempt, ended the step.
+			execErr = errors.Join(execErr, ctx.Err())
 		}
 		r.setLastError(execErr)
 		return false
