@@ -580,6 +580,17 @@ jobs:
           mapfile -t packages < "${RUNNER_TEMP}/test-packages.txt"
           go list -export -test "${packages[@]}" > /dev/null
 
+      # A runner process (provjobd.exe) opens each program that starts and
+      # can keep a test binary open for several seconds after it exits,
+      # longer than go waits to delete its build directory. go would then
+      # fail after every test passed. gotestkeepwork runs go test with
+      # -work, so go keeps its build directories, and drops the WORK= event
+      # that gotestsum would list as an error. It is a Go program because a
+      # shell script would pass the long -run patterns through bash, which
+      # cuts them short on Windows. The step deletes what it can once the
+      # tests end; the runner is discarded after the job. GOTMPDIR is left
+      # unset: go would also hand it to the tests as their temporary
+      # directory.
       - name: Test (Windows)
         shell: bash
         env:
@@ -591,9 +602,13 @@ jobs:
         # package take about as long as four, and the processes the tests
         # start wait less for a CPU.
         run: |
-          go install gotest.tools/gotestsum
+          go install gotest.tools/gotestsum ./internal/tools/gotestkeepwork
+          status=0
           scripts/ci/run-go-test-plan.sh "${RUNNER_TEMP}/go-test-plan.tsv" \
-            gotestsum --format=standard-quiet -- -timeout=20m -count=1 -parallel=2 -ldflags="${GO_LDFLAGS}"
+            gotestsum --format=standard-quiet --raw-command -- \
+            gotestkeepwork -json -timeout=20m -count=1 -parallel=2 -ldflags="${GO_LDFLAGS}" || status=$?
+          rm -rf "$(cygpath -u "${RUNNER_TEMP}")"/go-build* 2>/dev/null || true
+          exit "${status}"
 
       - name: Report the slowest tests
         if: ${{ !cancelled() }}
@@ -623,9 +638,14 @@ jobs:
           DAGU_BIN: ${{ github.workspace }}/.local/bin/dagu.exe
           ON_FAILURE: pwsh -NoProfile -NonInteractive -File scripts/ci/windows-socket-report.ps1
         run: |
-          go install gotest.tools/gotestsum
+          go install gotest.tools/gotestsum ./internal/tools/gotestkeepwork
+          # As in the test step, go keeps its build directories.
+          status=0
           scripts/ci/run-go-test-plan.sh "${RUNNER_TEMP}/conformance-plan.tsv" \
-            gotestsum --format=testname --format-hide-empty-pkg -- -v -count=1 -p=2 -parallel=4 -ldflags=-w
+            gotestsum --format=testname --format-hide-empty-pkg --raw-command -- \
+            gotestkeepwork -json -v -count=1 -p=2 -parallel=4 -ldflags=-w || status=$?
+          rm -rf "$(cygpath -u "${RUNNER_TEMP}")"/go-build* 2>/dev/null || true
+          exit "${status}"
 
       - name: Trim Go caches
         if: ${{ github.ref == 'refs/heads/main' }}

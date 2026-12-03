@@ -40,8 +40,17 @@ func testPACEnv() pacEnv {
 			return []netip.Addr{netip.MustParseAddr("fd00::10"), netip.MustParseAddr("192.168.1.10")}
 		},
 		now:     func() time.Time { return testNow },
-		timeout: 200 * time.Millisecond,
+		timeout: pacEvalTimeout,
 	}
+}
+
+// loopPACEnv is testPACEnv with a short timeout, for scripts that never
+// return. Other tests keep the full timeout, because a loaded CI runner can
+// take longer than the short one to run a script that does return.
+func loopPACEnv() pacEnv {
+	env := testPACEnv()
+	env.timeout = 200 * time.Millisecond
+	return env
 }
 
 func newTestEvaluator(t *testing.T, script string) *pacEvaluator {
@@ -295,16 +304,17 @@ function FindProxyForURLEx(url, host) { return "PROXY ex:1"; }`)
 			"NoFunction": `var x = 1;`,
 			"Loops":      `while (true) {}`,
 		} {
-			_, err := newPACEvaluator(script, testPACEnv())
+			_, err := newPACEvaluator(script, loopPACEnv())
 			assert.Error(t, err, name)
 		}
 	})
 
 	t.Run("InterruptsLoop", func(t *testing.T) {
 		t.Parallel()
-		evaluator := newTestEvaluator(t, `function FindProxyForURL(url, host) { while (true) {} }`)
+		evaluator, err := newPACEvaluator(`function FindProxyForURL(url, host) { while (true) {} }`, loopPACEnv())
+		require.NoError(t, err)
 		began := time.Now()
-		_, err := evaluator.evaluate(context.Background(), "https://portal.example.com/", "portal.example.com")
+		_, err = evaluator.evaluate(context.Background(), "https://portal.example.com/", "portal.example.com")
 		require.Error(t, err)
 		assert.Less(t, time.Since(began), 2*time.Second)
 		// A script that does not answer routes directly, and later calls
