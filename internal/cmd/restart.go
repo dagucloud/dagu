@@ -313,22 +313,23 @@ func stopDAGIfRunning(ctx context.Context, cli runtime.Manager, dag *ir.DAG, dag
 
 	if dagStatus.Status == ir.Running {
 		logger.Info(ctx, "Stopping DAG", tag.DAG(dag.Name))
-		if err := stopRunningDAG(ctx, cli, dag, dagRunID); err != nil {
+		local := dagStatus.WorkerID == "" || dagStatus.WorkerID == "local"
+		if err := stopRunningDAG(ctx, cli, dag, dagRunID, local); err != nil {
 			return fmt.Errorf("failed to stop running DAG: %w", err)
 		}
 	}
 	return nil
 }
 
-func stopRunningDAG(ctx context.Context, cli runtime.Manager, dag *ir.DAG, dagRunID string) error {
+func stopRunningDAG(ctx context.Context, cli runtime.Manager, dag *ir.DAG, dagRunID string, local bool) error {
 	const stopPollInterval = 100 * time.Millisecond
 	for {
-		dagStatus, err := cli.GetCurrentStatus(ctx, dag, dagRunID)
+		running, err := isStillRunning(ctx, cli, dag, dagRunID, local)
 		if err != nil {
-			return fmt.Errorf("failed to get current status: %w", err)
+			return err
 		}
 
-		if dagStatus.Status != ir.Running {
+		if !running {
 			return nil
 		}
 
@@ -338,6 +339,23 @@ func stopRunningDAG(ctx context.Context, cli runtime.Manager, dag *ir.DAG, dagRu
 
 		time.Sleep(stopPollInterval)
 	}
+}
+
+// isStillRunning reports whether the run has yet to stop. A local run counts
+// as running only while its socket answers, or while its process record is
+// fresh and its saved status reads running. It leaves its socket only after
+// it saves its final status, and then closes its status file. The close
+// replaces the file, and on Windows a read at that moment finds no status,
+// which a read of the saved status alone would report as an error.
+func isStillRunning(ctx context.Context, cli runtime.Manager, dag *ir.DAG, dagRunID string, local bool) (bool, error) {
+	if local {
+		return cli.IsRunning(ctx, dag, dagRunID), nil
+	}
+	dagStatus, err := cli.GetCurrentStatus(ctx, dag, dagRunID)
+	if err != nil {
+		return false, fmt.Errorf("failed to get current status: %w", err)
+	}
+	return dagStatus.Status == ir.Running, nil
 }
 
 // requireWorkerOnline fails unless the coordinator answers and the worker
