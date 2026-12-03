@@ -14,10 +14,10 @@ import (
 	"slices"
 	"strings"
 	"sync"
-	"unicode/utf8"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
+	"github.com/dagucloud/dagu/v2/internal/cmn/stringutil"
 	cmnvalue "github.com/dagucloud/dagu/v2/internal/cmn/value"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	llmpkg "github.com/dagucloud/dagu/v2/internal/llm"
@@ -225,30 +225,30 @@ func undeclaredArg(args map[string]any, info *toolInfo) (string, bool) {
 	return "", false
 }
 
+// truncatedMarker ends a tool result that the limit cut. It names the bytes
+// left out.
+const truncatedMarker = "\n[truncated: %d bytes omitted]"
+
 // truncateToolText cuts text to at most maxBytes bytes of valid UTF-8 and adds
 // a marker. A limit of zero or less keeps the text whole.
 func truncateToolText(text string, maxBytes int) string {
 	if maxBytes <= 0 || len(text) <= maxBytes {
 		return text
 	}
-	marker := fmt.Sprintf("\n[truncated: %d bytes omitted]", len(text)-maxBytes)
-	if len(marker) >= maxBytes {
-		// The limit cannot hold the marker: keep the head only.
-		return utf8Prefix(text, maxBytes)
-	}
-	return utf8Prefix(text, maxBytes-len(marker)) + marker
-}
-
-// utf8Prefix returns the longest prefix of text of at most n bytes that ends
-// on a character boundary.
-func utf8Prefix(text string, n int) string {
-	if n >= len(text) {
+	// Count the omitted bytes in the text that the model would have seen.
+	text = strings.ToValidUTF8(text, "\uFFFD")
+	if len(text) <= maxBytes {
 		return text
 	}
-	for n > 0 && !utf8.RuneStart(text[n]) {
-		n--
+	// The marker never names more bytes than the text has, so the marker of
+	// len(text) bounds its size.
+	room := maxBytes - len(fmt.Sprintf(truncatedMarker, len(text)))
+	if room <= 0 {
+		// The limit cannot hold the marker: keep the head only.
+		return stringutil.TruncUTF8Bytes(text, maxBytes)
 	}
-	return text[:n]
+	head := stringutil.TruncUTF8Bytes(text, room)
+	return head + fmt.Sprintf(truncatedMarker, len(text)-len(head))
 }
 
 // Kill terminates all running tool DAG executions.

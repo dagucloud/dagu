@@ -5,6 +5,7 @@ package agenttools
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -198,6 +199,14 @@ func TestTruncateToolText(t *testing.T) {
 	assert.LessOrEqual(t, len(out), 51)
 
 	assert.Equal(t, "aaaa", truncateToolText(long, 4), "a limit below the marker keeps the head")
+
+	// The marker names the bytes that the cut left out.
+	text := strings.Repeat("a", 1000)
+	out = truncateToolText(text, 100)
+	head, marker, found := strings.Cut(out, "\n[truncated: ")
+	require.True(t, found)
+	assert.Equal(t, fmt.Sprintf("%d bytes omitted]", len(text)-len(head)), marker)
+	assert.LessOrEqual(t, len(out), 100)
 }
 
 // The executor cuts each result that goes back to the model, an error result
