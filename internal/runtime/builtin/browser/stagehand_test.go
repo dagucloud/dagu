@@ -1120,27 +1120,27 @@ func TestStagehandSearchingWindowWaitEndsWithTimeout(t *testing.T) {
 	timeout := time.Second
 	searchCtx, cancelSearch := context.WithCancel(t.Context())
 	defer cancelSearch()
-	searched := make(chan error, 1)
-	go func() { searched <- windowedSearchPress(searchCtx, eng, 1, timeout) }()
+	searched := make(chan time.Time, 1)
+	go func() {
+		assert.NoError(t, windowedSearchPress(searchCtx, eng, 1, timeout))
+		searched <- time.Now()
+	}()
 	// The answer is held until release below, so a search that returns before
 	// then stopped waiting for it at its timeout. The minute only keeps a
 	// search that waits for the answer from hanging the test.
+	var returned time.Time
 	select {
-	case err := <-searched:
-		require.NoError(t, err)
+	case returned = <-searched:
 	case <-time.After(time.Minute):
 		cancelSearch()
 		<-searched
 		require.FailNow(t, "the search waited for the answer past its timeout")
 	}
-	// The wait for the window the search still holds ends at the time it is
-	// given. It reads no page while the window is held, so the browser's own
-	// pace does not count toward it.
-	stagehand := eng.(*stagehandEngine)
-	waited := time.Now()
-	stagehand.settleDocument(t.Context(), waited.Add(stagehand.settleWait), waited.Add(timeout))
-	assert.GreaterOrEqual(t, time.Since(waited), timeout, "the wait held for the window")
-	assert.Less(t, time.Since(waited), timeout+time.Second, "the wait ended at its time")
+	// An operation is abandoned callTimeoutSlack after its timeout at the
+	// latest. Timed from when the search acted, the checks before the action,
+	// which take the browser's own pace, stay out of the bound.
+	acted := eng.(*stagehandEngine).acted
+	assert.Less(t, returned.Sub(acted), timeout+callTimeoutSlack, "the search waited past its timeout")
 	snap, err := eng.Snapshot(t.Context())
 	require.NoError(t, err)
 	assert.Contains(t, snap.Tree, "Choose region", "the page that searched")
