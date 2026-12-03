@@ -832,9 +832,10 @@ Rules:
   `<wiki>/X/` into its state directory, so the delete removes them all.
   `<wiki>/X/` follows the rule in
   [Wiki of Migrated Projects](#wiki-of-migrated-projects).
-- A refused delete changes nothing. A mark it set is removed. A delete that
-  fails while removing keeps the mark, and a later delete of the project
-  finishes it.
+- A refused delete changes nothing. A mark it set is removed, as is a
+  mark that a delete left when it ended before it removed anything. A
+  delete that fails while removing keeps the mark, and a later delete of
+  the project finishes it.
 
 #### Changed on Disk
 

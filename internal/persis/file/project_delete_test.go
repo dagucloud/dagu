@@ -453,6 +453,18 @@ func TestDeleteProjectRefusals(t *testing.T) {
 		})
 	}
 
+	// A mark left by a delete that ended before it removed anything, as a
+	// killed one does, goes when the next delete is refused.
+	t.Run("MarkLeftBeforeRemoval", func(t *testing.T) {
+		f := newDeleteFixture(t)
+		_, err := f.registry.SetDeleting(ctx, f.weather.ID, true)
+		require.NoError(t, err)
+		writeRunWithStatus(t, f.stores(t).DAGRunRepository, ir.Waiting)
+		_, err = f.delete("weather", persisfile.DeleteProjectOptions{})
+		require.ErrorIs(t, err, project.ErrDeleteRefused)
+		f.requireKept(t)
+	})
+
 	// A refused delete of a missing project leaves it missing.
 	t.Run("MissingProject", func(t *testing.T) {
 		f := newDeleteFixture(t)

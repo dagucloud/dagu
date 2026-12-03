@@ -142,8 +142,12 @@ func deleteProject(
 	}
 
 	// An earlier delete that failed while removing left its mark, which
-	// stays whatever this one finds.
-	resumed := p.Deleting
+	// stays whatever this one finds. A mark left by one that ended before
+	// it removed anything goes as a new one's does.
+	resumed, err := removalStarted(cfg, p.ID)
+	if err != nil {
+		return p, err
+	}
 	if p, err = registry.SetDeleting(ctx, p.ID, true); err != nil {
 		return p, err
 	}
@@ -176,7 +180,50 @@ func deleteProject(
 		}
 		return p, err
 	}
-	return p, removeProject(ctx, server, registry, paths, p, opts, held)
+	if err := startRemoval(cfg, p.ID); err != nil {
+		return p, err
+	}
+	if err := removeProject(ctx, server, registry, paths, p, opts, held); err != nil {
+		return p, err
+	}
+	return p, endRemoval(cfg, p.ID)
+}
+
+// removalDirName is the directory in paths.data_dir that holds a file for
+// each project whose removal started, so that a delete that ended before
+// it can tell its mark from one whose removal must be finished.
+const removalDirName = "projects-removing"
+
+// startRemoval records that the removal of the project with the given ID
+// started.
+func startRemoval(cfg *config.Config, id string) error {
+	dir := filepath.Join(cfg.Paths.DataDir, removalDirName)
+	if err := fileutil.MkdirAll(dir, projectDirPermission); err != nil {
+		return fmt.Errorf("record the removal of project %s: %w", id, err)
+	}
+	if err := fileutil.WriteFileAtomic(filepath.Join(dir, id), nil, 0o600); err != nil {
+		return fmt.Errorf("record the removal of project %s: %w", id, err)
+	}
+	return nil
+}
+
+// removalStarted reports whether the removal of the project with the given
+// ID started.
+func removalStarted(cfg *config.Config, id string) (bool, error) {
+	_, err := os.Stat(filepath.Join(cfg.Paths.DataDir, removalDirName, id))
+	if errors.Is(err, fs.ErrNotExist) {
+		return false, nil
+	}
+	return err == nil, err
+}
+
+// endRemoval drops the record that the removal of the project with the
+// given ID started, once it ended.
+func endRemoval(cfg *config.Config, id string) error {
+	if err := fileutil.Remove(filepath.Join(cfg.Paths.DataDir, removalDirName, id)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return fmt.Errorf("drop the removal record of project %s: %w", id, err)
+	}
+	return nil
 }
 
 // checkDeletable refuses a delete for what the project's files and the
