@@ -17,6 +17,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
+	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 	"github.com/dagucloud/dagu/v2/internal/dispatch"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	persisfile "github.com/dagucloud/dagu/v2/internal/persis/file"
@@ -79,10 +80,10 @@ func TestProjectUnitsRunInPlaceProject(t *testing.T) {
 	assert.Equal(t, "billing/ledger", f.nextRun(t), "the slot of the minute the restarted unit starts in")
 	f.requireDirless(t, billing.ID, false)
 
-	require.NoError(t, os.RemoveAll(dir))
+	require.NoError(t, fileutil.RemoveAll(dir))
 	f.requireDirless(t, billing.ID, true)
 
-	require.NoError(t, os.Remove(file))
+	require.NoError(t, fileutil.Remove(file))
 	require.Eventually(t, func() bool { return !f.units.isRunning(billing.ID) },
 		5*time.Second, 10*time.Millisecond, "a project whose file that runs in place is gone")
 }

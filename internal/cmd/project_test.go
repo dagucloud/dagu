@@ -14,6 +14,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 	"github.com/dagucloud/dagu/v2/internal/cmn/runenv"
 	"github.com/dagucloud/dagu/v2/internal/dispatch"
 	"github.com/dagucloud/dagu/v2/internal/ir"
@@ -425,7 +426,7 @@ func TestProjectListInPlaceProject(t *testing.T) {
 		return ""
 	}
 	assert.Equal(t, projectStateActive, state())
-	require.NoError(t, os.Remove(file))
+	require.NoError(t, fileutil.Remove(file))
 	assert.Equal(t, projectStateMissing, state())
 }
 
