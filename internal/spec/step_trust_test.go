@@ -567,17 +567,18 @@ steps:
 			wants: []string{"untrusted is valid only on a step with run, command or script"},
 		},
 		{
-			name: "untrusted on a handler step",
-			yaml: `
+			name: "untrusted handler step with secrets",
+			yaml: trustSecrets + `
 steps:
   - id: build
     run: echo hi
 handler_on:
   exit:
     untrusted: true
+    secrets: [GIT_TOKEN]
     run: ./cleanup.sh
 `,
-			wants: []string{"field 'handler_on.exit.untrusted'", "untrusted handler steps are not supported yet"},
+			wants: []string{"field 'handler_on.exit.secrets'", "cannot have the key secrets"},
 		},
 		{
 			name: "untrusted on a step of an agent DAG",
@@ -1121,6 +1122,28 @@ steps:
 	assert.True(t, dag.SecretStepScope)
 	assert.False(t, dag.SecretScopeOf(dag.Steps[0]).Allows("GIT_TOKEN"), "an untrusted step gets no secret")
 	assert.False(t, dag.SecretScopeOf(dag.Steps[4]).Allows("GIT_TOKEN"), "a step with no list gets no secret")
+}
+
+// Spec 103, "The key": a handler step that runs a process can be untrusted.
+// It makes the step scope and the run a run with an untrusted step.
+func TestStepTrustUntrustedHandler(t *testing.T) {
+	t.Parallel()
+
+	dag, err := spec.LoadYAML(t.Context(), []byte(trustSecrets+`
+steps:
+  - id: push
+    secrets: [GIT_TOKEN]
+    run: git push
+handler_on:
+  failure:
+    untrusted: true
+    run: ./collect-logs.sh
+`))
+	require.NoError(t, err)
+	require.NotNil(t, dag.HandlerOn.Failure)
+	assert.True(t, dag.HandlerOn.Failure.Untrusted)
+	assert.True(t, dag.HasUntrustedStep())
+	assert.False(t, dag.SecretScopeOf(*dag.HandlerOn.Failure).Allows("GIT_TOKEN"), "an untrusted handler gets no secret")
 }
 
 // Spec 104, "The two allowed forms": a trusted step reads an output of an

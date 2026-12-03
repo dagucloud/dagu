@@ -188,12 +188,8 @@ func validateStepTrust(dag *ir.DAG, writtenEnv types.EnvValue) ir.ErrorList {
 			errs = append(errs, ir.NewValidationError(ts.path+".untrusted", nil,
 				fmt.Errorf("untrusted step %q cannot run in the container of the DAG", step.Name)))
 		}
-		// The runtime path of an untrusted step is not yet tested for a
-		// handler or for the agent loop, so the key is refused there.
-		if step.IsUntrusted() && strings.HasPrefix(ts.path, "handler_on.") {
-			errs = append(errs, ir.NewValidationError(ts.path+".untrusted", nil,
-				fmt.Errorf("handler step %q: untrusted handler steps are not supported yet", step.Name)))
-		}
+		// The runtime path of an untrusted step is not yet tested for the
+		// agent loop, so the key is refused there.
 		if step.IsUntrusted() && dag.IsAgent() {
 			errs = append(errs, ir.NewValidationError(ts.path+".untrusted", nil,
 				fmt.Errorf("step %q: untrusted steps are not supported in an agent DAG yet", step.Name)))
