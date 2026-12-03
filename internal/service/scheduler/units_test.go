@@ -90,6 +90,34 @@ func TestProjectUnitsRunInPlaceProject(t *testing.T) {
 		5*time.Second, 10*time.Millisecond, "a project whose file that runs in place is gone")
 }
 
+// A unit is built as its project was found when the registry was followed:
+// a project whose DAG directory goes as its unit is built, and which has no
+// file that runs in place, gets no unit that reads no DAG.
+func TestProjectUnitsDirectoryGoesWhileStarting(t *testing.T) {
+	t.Parallel()
+	f := newUnitsFixture(t, 0)
+	weather := f.create(t, "weather")
+	dir := filepath.Join(f.cfg.Paths.ProjectsDir, weather.Name)
+	read, release := make(chan struct{}), make(chan struct{})
+	t.Cleanup(func() { close(release) })
+	f.onOpen = func(project.Project) { assert.NoError(t, fileutil.RemoveAll(dir)) }
+	// The next pass reads the records, as the directory is gone, and waits
+	// there before it can stop a unit.
+	var once sync.Once
+	f.inPlace.onRead = func() {
+		once.Do(func() { close(read) })
+		<-release
+	}
+
+	f.registry.show(f.defaults, weather)
+	select {
+	case <-read:
+	case <-time.After(5 * time.Second):
+		require.FailNow(t, "no pass followed the registry after the unit was built")
+	}
+	assert.False(t, f.units.isRunning(weather.ID))
+}
+
 // A failed read of the records of the files that run in place keeps a
 // running unit that reads no DAG and starts none, so a missing project
 // stays stopped, and a project whose DAG directory goes stops as before.
@@ -411,7 +439,7 @@ type unitsFixture struct {
 	registry *unitsRegistry
 	process  *Scheduler
 	units    *projectUnits
-	inPlace  *failingInPlace
+	inPlace  *fixtureInPlace
 	runs     chan string
 	// passes receives a value after each pass that follows the registry,
 	// when it has room.
@@ -456,7 +484,7 @@ func newUnitsFixture(t *testing.T, recovery time.Duration) *unitsFixture {
 		func(ctx context.Context, p project.Project) (*persisfile.ProjectStores, error) {
 			return persisfile.NewProjectStores(ctx, cfg, server, p, persisfile.ProjectStoreOptions{})
 		}, fixtureReleases{f})
-	f.inPlace = &failingInPlace{InPlaceRecords: projectregistry.New(data).InPlace(cfg.Paths.ProjectsDir)}
+	f.inPlace = &fixtureInPlace{InPlaceRecords: projectregistry.New(data).InPlace(cfg.Paths.ProjectsDir)}
 	f.units = newProjectUnits(f.process, cache, f.inPlace, f.openUnit)
 	f.units.recheck = 10 * time.Millisecond
 	f.units.followed = func() {
@@ -479,7 +507,7 @@ func newUnitsFixture(t *testing.T, recovery time.Duration) *unitsFixture {
 	return f
 }
 
-func (f *unitsFixture) openUnit(_ context.Context, p project.Project, stores *persisfile.ProjectStores) (*Scheduler, error) {
+func (f *unitsFixture) openUnit(_ context.Context, p project.Project, stores *persisfile.ProjectStores, dirless bool) (*Scheduler, error) {
 	if f.onOpen != nil {
 		f.onOpen(p)
 	}
@@ -499,7 +527,7 @@ func (f *unitsFixture) openUnit(_ context.Context, p project.Project, stores *pe
 				f.onStop(p)
 			}
 		}},
-	})
+	}, dirless)
 	if err != nil {
 		return nil, err
 	}
@@ -650,14 +678,19 @@ func (r *unitsRegistry) Watch(ctx context.Context, onChange func([]project.Proje
 }
 
 // fixtureReleases hands each record of released projects to onRelease.
-// failingInPlace reads the records of the files that run in place, and
+// fixtureInPlace reads the records of the files that run in place, and
 // fails each read while fail is set.
-type failingInPlace struct {
+type fixtureInPlace struct {
 	project.InPlaceRecords
 	fail atomic.Bool
+	// onRead, when set, runs as each read of the records starts.
+	onRead func()
 }
 
-func (r *failingInPlace) InPlaceFiles(ctx context.Context, name string) ([]string, error) {
+func (r *fixtureInPlace) InPlaceFiles(ctx context.Context, name string) ([]string, error) {
+	if r.onRead != nil {
+		r.onRead()
+	}
 	if r.fail.Load() {
 		return nil, errors.New("records unreadable")
 	}
@@ -723,7 +756,7 @@ func TestUnitReadsDistributedStateOnlyToRestart(t *testing.T) {
 		ProcRepository:    stores.ProcRepository,
 		DAGRunLeaseStore:  server.DAGRunLeaseStore,
 		DispatchTaskStore: server.DispatchTaskStore,
-	})
+	}, false)
 	require.NoError(t, err)
 
 	assert.Nil(t, unit.queueProcessor.dispatchTaskStore)
