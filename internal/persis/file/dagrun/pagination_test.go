@@ -498,3 +498,23 @@ func TestQueryStatusesRejectsInvalidLabelFilter(t *testing.T) {
 		require.ErrorIs(t, err, ir.ErrInvalidLabelFilter)
 	})
 }
+
+// A store under a path with glob metacharacters still lists its runs.
+func TestQueryStatusesUnderGlobCharacters(t *testing.T) {
+	t.Parallel()
+	dir := filepath.Join(t.TempDir(), "data[1]")
+	store := NewStore(dir)
+	repo := persis.NewDAGRunRepository(store, NewWorkDirStore(filepath.Join(dir, ".work"), dir),
+		persis.DAGRunRepositoryOptions{Location: time.Local})
+	ctx := t.Context()
+	dag := &ir.DAG{Name: "approval"}
+	attempt, err := repo.CreateAttempt(ctx, dag, time.Now(), "run-1", persis.DAGRunCreateAttemptOptions{})
+	require.NoError(t, err)
+	require.NoError(t, attempt.Open(ctx))
+	require.NoError(t, attempt.Write(ctx, ir.DAGRunStatus{Name: dag.Name, DAGRunID: "run-1", Status: ir.Waiting}))
+	require.NoError(t, attempt.Close(ctx))
+
+	page, err := store.QueryStatuses(ctx, persis.DAGRunStatusQuery{Statuses: []ir.Status{ir.Waiting}, Limit: 1})
+	require.NoError(t, err)
+	require.Len(t, page.Items, 1)
+}

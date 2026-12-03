@@ -612,9 +612,13 @@ func (store *Store) loadDayRuns(ctx context.Context, dayPath string, dayEntries 
 		return runs, nil
 	}
 
-	files, err := filepath.Glob(filepath.Join(dayPath, DAGRunDirPrefix+"*"))
-	if err != nil {
-		return nil, fmt.Errorf("glob day directory %s: %w", dayPath, err)
+	// The entries already read, not a glob, which a "[" in dayPath would
+	// turn into a pattern that matches nothing.
+	var files []string
+	for _, entry := range dayEntries {
+		if strings.HasPrefix(entry.Name(), DAGRunDirPrefix) {
+			files = append(files, filepath.Join(dayPath, entry.Name()))
+		}
 	}
 
 	var summaryMap map[string]*dagrunindex.Entry
