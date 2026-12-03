@@ -330,6 +330,12 @@ type Agent struct {
 	secretValues map[string]string
 	// redirectRoot is where the run writes step redirect files.
 	redirectRoot runtime.RedirectRoot
+	// runSecrets holds every secret value of the run, also the registry secrets
+	// that a step fetches when it starts (Spec 092). secretMaskerVersion is the
+	// version of runSecrets that secretMasker covers.
+	runSecrets          *runctx.RunSecrets
+	secretMaskerVersion int
+	secretMaskerMu      sync.Mutex
 
 	// remoteDAGLoader loads a DAG from a remote source when local store misses.
 	remoteDAGLoader RemoteDAGLoader
@@ -783,6 +789,7 @@ func (a *Agent) Run(ctx context.Context) (runErr error) {
 	secretEnvs, secretErr := startup.secrets, startup.secretErr
 	credentials := startup.credentials
 	masks := credentialMasks(credentials)
+	deferredSecrets := startup.deferredSecrets
 	profileValues, profileErr := startup.profileValues, startup.profileErr
 	a.lock.Lock()
 	if a.stopRequest != nil || startupCtx.Err() != nil {
@@ -802,7 +809,14 @@ func (a *Agent) Run(ctx context.Context) (runErr error) {
 	for label, value := range masks {
 		statusSecrets = append(statusSecrets, label+"="+value)
 	}
+	a.secretMaskerMu.Lock()
 	a.secretMasker = newStatusSecretMasker(statusSecrets)
+	// The SSH credential masks join the run secrets, so that the masker rebuilt
+	// after a step fetches a deferred secret still covers them.
+	a.runSecrets = runctx.NewRunSecrets(statusSecrets,
+		deferredSecrets, stepSecretResolver(a.secretReferenceResolver, deferredSecrets))
+	a.secretMaskerVersion = a.runSecrets.Version()
+	a.secretMaskerMu.Unlock()
 	a.lock.Unlock()
 	for _, warning := range resolvedEnv.Warnings {
 		logger.Warn(ctx, warning)
@@ -968,6 +982,7 @@ func (a *Agent) Run(ctx context.Context) (runErr error) {
 		),
 		runtime.WithSecrets(secretEnvs),
 		runtime.WithMaskedSecrets(masks),
+		runtime.WithRunSecrets(a.runSecrets),
 		runtime.WithDefaultExecMode(a.defaultExecMode),
 		runtime.WithRuntimeProfile(a.profileName, a.profileResolvedAt, a.profileEntries),
 	}
@@ -2683,12 +2698,19 @@ func profileEntries(resolved *profilepkg.Resolved) []ir.RuntimeProfileEntry {
 
 // resolveSecrets resolves all secrets defined in the DAG and returns them as
 // environment variable strings in "NAME=value" format.
-func (a *Agent) resolveSecrets(ctx context.Context, profileValues resolvedProfileValues) ([]string, error) {
+//
+// In a DAG with step scope on a worker, a registry secret has two phases (Spec
+// 092): the run start checks it with no value, and the step that lists it
+// fetches the value when it starts. resolveSecrets returns such a secret in
+// deferred.
+func (a *Agent) resolveSecrets(ctx context.Context, profileValues resolvedProfileValues) (resolved []string, deferred []secretref.Ref, err error) {
 	if len(a.dag.Secrets) == 0 {
-		return nil, nil
+		return nil, nil, nil
 	}
 	if a.secretValues != nil {
-		return secretsFromValues(a.dag.Secrets, a.secretValues)
+		// The values are given: no secret waits for its step.
+		values, err := secretsFromValues(a.dag.Secrets, a.secretValues)
+		return values, nil, err
 	}
 
 	logger.Info(ctx, "Resolving secrets", tag.Count(len(a.dag.Secrets)))
@@ -2707,13 +2729,38 @@ func (a *Agent) resolveSecrets(ctx context.Context, profileValues resolvedProfil
 		}
 	}()
 
-	resolvedSecrets, err := secretRegistry.ResolveAll(secretCtx, a.dag.Secrets)
-	if err != nil {
-		return nil, fmt.Errorf("failed to resolve secrets: %w", err)
+	refs := a.dag.Secrets
+	if _, perStep := a.secretReferenceResolver.(runctx.StepSecretResolver); perStep && a.dag.HasSecretStepScope() {
+		refs = nil
+		for _, ref := range a.dag.Secrets {
+			if ref.Ref == "" {
+				refs = append(refs, ref)
+				continue
+			}
+			deferred = append(deferred, ref)
+		}
+		if err := secretRegistry.CheckAccessibility(secretCtx, deferred); err != nil {
+			return nil, nil, fmt.Errorf("failed to check secrets: %w", err)
+		}
 	}
 
-	logger.Debug(ctx, "Secrets resolved successfully", tag.Count(len(resolvedSecrets)))
-	return resolvedSecrets, nil
+	resolvedSecrets, err := secretRegistry.ResolveAll(secretCtx, refs)
+	if err != nil {
+		return nil, nil, fmt.Errorf("failed to resolve secrets: %w", err)
+	}
+
+	logger.Debug(ctx, "Secrets resolved successfully", tag.Count(len(resolvedSecrets)), slog.Int("deferred", len(deferred)))
+	return resolvedSecrets, deferred, nil
+}
+
+// stepSecretResolver returns the resolver of the deferred registry secrets, or
+// nil when no secret is deferred.
+func stepSecretResolver(resolver providers.ReferenceResolver, deferred []secretref.Ref) runctx.StepSecretResolver {
+	if len(deferred) == 0 {
+		return nil
+	}
+	stepResolver, _ := resolver.(runctx.StepSecretResolver)
+	return stepResolver
 }
 
 // secretsFromValues returns each secret as NAME=value from values, by name.

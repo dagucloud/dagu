@@ -131,6 +131,9 @@ var (
 	WithRuntimeProfile = runctx.WithRuntimeProfile
 	// WithRuntimeProfileValues sets the resolved runtime profile environment.
 	WithRuntimeProfileValues = runctx.WithRuntimeProfileValues
+	// WithRunSecrets sets the holder of the registry secrets that a step
+	// fetches when it starts.
+	WithRunSecrets = runctx.WithRunSecrets
 )
 
 // LogWriterFactory is re-exported from execution package

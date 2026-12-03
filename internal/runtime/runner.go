@@ -1274,7 +1274,10 @@ func stepSupportsChatMessages(step ir.Step) bool {
 func (r *Runner) setupVariables(ctx context.Context, plan *Plan, node *Node) (context.Context, error) {
 	// Each execution records the masked outputs its fields read.
 	ctx = cmnvalue.TrackMaskedReads(ctx)
-	ctx = withStepSecretContext(ctx, node.Step())
+	ctx, err := withStepSecretContext(ctx, node.Step())
+	if err != nil {
+		return ctx, err
+	}
 	env, err := NewPlanEnvForNodeWithError(ctx, node, plan)
 	if err != nil {
 		return ctx, err
@@ -1417,7 +1420,10 @@ func (r *Runner) setupEnvironEventHandler(
 	// Preserve any extra env vars from the incoming context (e.g., DAG_WAITING_STEPS)
 	existingEnv := GetEnv(ctx)
 
-	ctx = withStepSecretContext(ctx, node.Step())
+	ctx, err := withStepSecretContext(ctx, node.Step())
+	if err != nil {
+		return ctx, err
+	}
 	env, err := NewPlanEnvWithError(ctx, node.Step(), plan)
 	if err != nil {
 		return ctx, err

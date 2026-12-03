@@ -78,6 +78,25 @@ func (d *DAG) SecretScopeOf(step Step) StepSecretScope {
 	return StepSecretScope{}
 }
 
+// SecretStep returns the step or the handler of the DAG that has the name. A
+// step in the body of a foreach step is not returned: it cannot list a secret.
+func (d *DAG) SecretStep(name string) (Step, bool) {
+	if d == nil || name == "" {
+		return Step{}, false
+	}
+	for _, step := range d.Steps {
+		if step.Name == name {
+			return step, true
+		}
+	}
+	for _, handler := range d.handlerSteps() {
+		if handler != nil && handler.Name == name {
+			return *handler, true
+		}
+	}
+	return Step{}, false
+}
+
 func (d *DAG) handlerSteps() []*Step {
 	return []*Step{
 		d.HandlerOn.Init,

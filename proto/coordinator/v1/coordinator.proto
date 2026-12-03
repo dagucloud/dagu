@@ -738,6 +738,7 @@ message ResolveSecretReferenceRequest {
   // only to an attempt that targets nodes.
   string node = 9;
   ProjectScope project = 10;
+  string step_name = 11;  // Step that lists the secret; required for a value in a DAG with step scope
 }
 
 message ResolveSecretReferenceResponse {
