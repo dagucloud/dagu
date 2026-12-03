@@ -100,6 +100,8 @@ type Executor struct {
 
 	// Tool definitions that were available to the LLM (for UI visibility)
 	savedToolDefinitions []ir.ToolDefinition
+	// savedSkillDefinitions is the skill record of the step.
+	savedSkillDefinitions []ir.SkillDefinition
 
 	// answer is the output_schema the model answers through the respond
 	// tool, when the step declares one.
@@ -262,7 +264,14 @@ func (e *Executor) GetSubRuns() []ir.SubDAGRun {
 // GetSkillDefinitions returns the skills that the effective catalog offered to
 // the LLM. This implements the SkillDefinitionProvider interface.
 func (e *Executor) GetSkillDefinitions() []ir.SkillDefinition {
-	return e.toolRegistry.SkillSet().Definitions()
+	return e.savedSkillDefinitions
+}
+
+// recordCatalog keeps the tools and the skills that the step offers, for the
+// record of the run.
+func (e *Executor) recordCatalog(ctx context.Context, tools []ir.ToolDefinition) {
+	e.savedToolDefinitions = tools
+	e.savedSkillDefinitions = e.toolRegistry.SkillSet().Definitions(maskSecretText(ctx))
 }
 
 // GetToolDefinitions returns the tool definitions that were available to the LLM.
@@ -622,8 +631,7 @@ func (e *Executor) runWithToolsForModel(ctx context.Context, provider llmpkg.Pro
 	// Get tools in LLM format
 	tools := e.toolRegistry.ToLLMTools()
 
-	// Store tool definitions for UI visibility
-	e.savedToolDefinitions = e.toolRegistry.ToolDefinitions()
+	e.recordCatalog(ctx, e.toolRegistry.ToolDefinitions())
 
 	logger.Info(ctx, "Starting tool-enabled chat execution",
 		slog.Int("tool_count", len(tools)),

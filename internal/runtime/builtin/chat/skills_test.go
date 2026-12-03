@@ -72,7 +72,7 @@ func TestExecutor_LoadSkillRoundTrip(t *testing.T) {
 }
 
 // A secret value of the run in a skill description is masked in the request,
-// as in the rest of the messages.
+// as in the rest of the messages, and in the skill record of the step.
 func TestExecutor_SkillSectionMasksSecrets(t *testing.T) {
 	t.Parallel()
 
@@ -103,4 +103,6 @@ func TestExecutor_SkillSectionMasksSecrets(t *testing.T) {
 	system := requests[0].Messages[0].Content
 	assert.Contains(t, system, "- deploy: Deploy with token *******")
 	assert.NotContains(t, system, "tok-4242")
+	assert.Equal(t, []ir.SkillDefinition{{Name: "deploy", Description: "Deploy with token *******"}},
+		executor.GetSkillDefinitions())
 }

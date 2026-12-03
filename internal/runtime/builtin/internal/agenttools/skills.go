@@ -96,14 +96,16 @@ func (s *SkillSet) Apply(msgs []llmpkg.Message, mask func(string) string) []llmp
 	return append([]llmpkg.Message{{Role: llmpkg.RoleSystem, Content: text}}, msgs...)
 }
 
-// Definitions returns the record of the skills of the step, for the run.
-func (s *SkillSet) Definitions() []ir.SkillDefinition {
+// Definitions returns the record of the skills of the step, for the run. mask
+// hides the secret values of the run in each description, as Apply does in
+// the system message. It is nil when the step has no skill.
+func (s *SkillSet) Definitions(mask func(string) string) []ir.SkillDefinition {
 	if s == nil || len(s.skills) == 0 {
 		return nil
 	}
 	definitions := make([]ir.SkillDefinition, 0, len(s.skills))
 	for _, entry := range s.skills {
-		definitions = append(definitions, ir.SkillDefinition{Name: entry.Name, Description: entry.Description, Hash: entry.Hash})
+		definitions = append(definitions, ir.SkillDefinition{Name: entry.Name, Description: mask(entry.Description), Hash: entry.Hash})
 	}
 	return definitions
 }

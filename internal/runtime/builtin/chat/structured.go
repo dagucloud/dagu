@@ -209,7 +209,7 @@ func (e *Executor) runStructuredForModel(ctx context.Context, provider llmpkg.Pr
 		tools = append(e.toolRegistry.ToLLMTools(), tools...)
 		definitions = append(e.toolRegistry.ToolDefinitions(), definitions...)
 	}
-	e.savedToolDefinitions = definitions
+	e.recordCatalog(ctx, definitions)
 
 	conv := newConversation(allMessages)
 	corrected := false
