@@ -782,10 +782,23 @@ resolve_service_path() {
     fi
 }
 
+# package_manager_of prints the package manager that installed the dagu
+# executable at path, from the install-owner marker that the .deb and .rpm
+# packages put next to it. It fails when no package manager did.
+package_manager_of() {
+    local marker
+    marker="$(dirname "$(readlink -f "$1" 2>/dev/null || printf '%s' "$1")")/install-owner"
+    [[ -f "${marker}" ]] && cat "${marker}"
+}
+
 add_uninstall_install_path() {
     local item="$1"
-    local existing
+    local existing owner
     [[ -z "$item" ]] && return 0
+    if owner="$(package_manager_of "$item")"; then
+        ui_warn "Keeping ${item}, which ${owner} installed. Remove it with ${owner} instead."
+        return 0
+    fi
     for existing in "${UNINSTALL_INSTALL_PATHS[@]:-}"; do
         [[ "$existing" == "$item" ]] && return 0
     done
@@ -1228,7 +1241,8 @@ discover_uninstall_artifacts() {
     if [[ -d "${HOME}/.dagu" ]]; then
         add_uninstall_dagu_home "${HOME}/.dagu"
     fi
-    if [[ -d "/var/lib/dagu" ]]; then
+    # The .deb and .rpm packages keep their data there too.
+    if [[ -d "/var/lib/dagu" ]] && ! package_manager_of /usr/bin/dagu >/dev/null; then
         add_uninstall_dagu_home "/var/lib/dagu"
     fi
     SERVICE_SCOPE="${requested_scope}"
