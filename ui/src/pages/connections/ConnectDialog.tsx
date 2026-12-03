@@ -118,6 +118,9 @@ export function ConnectDialog({
   // a connection with it set is not offered. Once removed, the create-only
   // retry stays until it succeeds.
   const offerDCR = (cimdFailed && !connection.allowTokenExport) || dcr.removed;
+  // The notification connection, which belongs to no workspace, has no
+  // starter DAGs: no DAG can name it.
+  const notification = connection.workspace === '';
   const clientId = flow.session?.clientId ?? predicted.app?.clientId;
   const isPaste = mode === ConnectionRedirectMode.paste;
   const unavailable = !flow.session && predicted.known && !predicted.redirect;
@@ -174,7 +177,7 @@ export function ConnectDialog({
                 <CheckCircle2 className="h-4 w-4" />
                 {ts('{name} is connected.', { name: connection.name })}
               </p>
-              <StarterDAGs connection={connection} />
+              {!notification && <StarterDAGs connection={connection} />}
             </>
           ) : (
             <>

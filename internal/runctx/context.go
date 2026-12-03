@@ -646,11 +646,18 @@ func NewContext(
 	profileSelectedSecrets := stringutil.KeyValuesToMap(options.profileSelectedSec)
 
 	// Run-scoped values exist only once the run is set up, so loading never saw them.
+	// The DAG env reaches every step, so in a DAG with step scope it reads no
+	// secret: a step gets only the secrets of its list (Spec 103).
+	dagEnvReadsSecrets := !dag.HasSecretStepScope()
 	runScoped := make(map[string]string)
 	maps.Copy(runScoped, profileDefaults)
-	maps.Copy(runScoped, profileDefaultSecrets)
+	if dagEnvReadsSecrets {
+		maps.Copy(runScoped, profileDefaultSecrets)
+	}
 	maps.Copy(runScoped, defaultEnvs)
-	maps.Copy(runScoped, defaultSecretEnvs)
+	if dagEnvReadsSecrets {
+		maps.Copy(runScoped, defaultSecretEnvs)
+	}
 	maps.Copy(runScoped, managedEnvs)
 
 	baseForDAGEnv := maps.Clone(runScoped)
