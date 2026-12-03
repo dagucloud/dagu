@@ -838,11 +838,8 @@ func (e *Executor) processToolCalls(
 		result := tcr.Result
 		toolMsg := ir.LLMMessage{
 			Role:       ir.LLMRoleTool,
-			Content:    result.Content,
+			Content:    e.toolExecutor.MessageContent(result),
 			ToolCallID: result.ToolCallID,
-		}
-		if result.Error != "" {
-			toolMsg.Content = fmt.Sprintf("Error: %s", result.Error)
 		}
 		conv.add(toolMsg, nil)
 

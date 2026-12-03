@@ -69,8 +69,6 @@ func (e *ToolExecutor) ExecuteToolCalls(ctx context.Context, toolCalls []llmpkg.
 
 	for _, tc := range toolCalls {
 		result, subRun := e.executeToolCall(ctx, tc)
-		result.Content = truncateToolText(result.Content, e.resultMaxBytes)
-		result.Error = truncateToolText(result.Error, e.resultMaxBytes)
 		results = append(results, ToolCallResult{
 			Result: result,
 			SubRun: subRun,
@@ -78,6 +76,16 @@ func (e *ToolExecutor) ExecuteToolCalls(ctx context.Context, toolCalls []llmpkg.
 	}
 
 	return results
+}
+
+// MessageContent returns the text that the model receives for a tool result:
+// its content, or its error after "Error: ". The text fits the result limit.
+func (e *ToolExecutor) MessageContent(result ir.ToolResult) string {
+	text := result.Content
+	if result.Error != "" {
+		text = "Error: " + result.Error
+	}
+	return truncateToolText(text, e.resultMaxBytes)
 }
 
 // executeToolCall executes a single tool call and returns the result with sub-DAG run info.

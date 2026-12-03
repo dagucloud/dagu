@@ -1044,19 +1044,25 @@ func TestEmptyToolAnswer(t *testing.T) {
 	assert.Equal(t, "tool loop done", conv.messages[1].Content)
 }
 
-// The tool executor of an attempt cuts each result at the limit of the step.
+// The tool message that an attempt adds to the conversation fits the result
+// limit of the step, the "Error: " prefix of a failed call included.
 func TestToolExecutorTakesTheStepResultLimit(t *testing.T) {
 	t.Parallel()
 
 	limit := 40
 	executor := &Executor{toolRegistry: agenttools.NewRegistryOfNames(nil)}
-	tools := executor.newToolExecutor(context.Background(), "", &ir.LLMConfig{ToolResultMaxBytes: &limit})
-	results := tools.ExecuteToolCalls(context.Background(), []llmpkg.ToolCall{
-		{ID: "call-1", Type: "function", Function: llmpkg.ToolCallFunction{Name: strings.Repeat("x", 200)}},
+	executor.toolExecutor = executor.newToolExecutor(context.Background(), "", &ir.LLMConfig{ToolResultMaxBytes: &limit})
+	conv := newConversation(nil)
+	executor.processToolCalls(context.Background(), conv, &llmpkg.ChatResponse{
+		ToolCalls: []llmpkg.ToolCall{
+			{ID: "call-1", Type: "function", Function: llmpkg.ToolCallFunction{Name: strings.Repeat("x", 200)}},
+		},
 	})
-	require.Len(t, results, 1)
-	assert.LessOrEqual(t, len(results[0].Result.Error), limit)
-	assert.Contains(t, results[0].Result.Error, "[truncated")
+	require.Len(t, conv.messages, 2)
+	content := conv.messages[1].Content
+	assert.LessOrEqual(t, len(content), limit)
+	assert.True(t, strings.HasPrefix(content, "Error: "), content)
+	assert.Contains(t, content, "[truncated")
 }
 
 func TestEmptyToolCallIsValid(t *testing.T) {

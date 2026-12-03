@@ -210,7 +210,7 @@ func TestTruncateToolText(t *testing.T) {
 }
 
 // The executor cuts each result that goes back to the model, an error result
-// included.
+// and its prefix included.
 func TestToolExecutorLimitsTheResult(t *testing.T) {
 	t.Parallel()
 
@@ -220,6 +220,15 @@ func TestToolExecutorLimitsTheResult(t *testing.T) {
 		{ID: "1", Type: "function", Function: llmpkg.ToolCallFunction{Name: strings.Repeat("x", 500)}},
 	})
 	require.Len(t, results, 1)
-	assert.LessOrEqual(t, len(results[0].Result.Error), 60)
-	assert.Contains(t, results[0].Result.Error, "[truncated")
+	failed := exec.MessageContent(results[0].Result)
+	assert.LessOrEqual(t, len(failed), 60)
+	assert.True(t, strings.HasPrefix(failed, "Error: "), failed)
+	assert.Contains(t, failed, "[truncated")
+
+	content := exec.MessageContent(ir.ToolResult{Content: strings.Repeat("y", 500)})
+	assert.LessOrEqual(t, len(content), 60)
+	assert.Contains(t, content, "[truncated")
+
+	exec.SetResultLimit(3)
+	assert.Equal(t, "Err", exec.MessageContent(results[0].Result), "a tiny limit cuts the prefix too")
 }
