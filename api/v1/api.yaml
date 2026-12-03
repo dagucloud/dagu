@@ -21935,6 +21935,11 @@ components:
           $ref: "#/components/schemas/StepModelUsage"
         connection:
           $ref: "#/components/schemas/NodeConnection"
+        connectionCause:
+          type: array
+          description: "Connections that caused the failure of the sub-DAG runs of the step's latest attempt, each named once, when each failed sub-DAG run of the step's workspace had one"
+          items:
+            type: string
       required:
         - step
         - stdout
