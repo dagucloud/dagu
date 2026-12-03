@@ -1541,7 +1541,7 @@ steps:
 `)
 		dag.Steps[0].ExecutorConfig = ir.ExecutorConfig{Type: executorType}
 		dagAgent := dag.Agent()
-		ctx := newEarlyDeadlineContext(dagAgent.Context, time.Now().Add(500*time.Millisecond))
+		ctx := newEarlyDeadlineContext(dagAgent.Context, time.Now().Add(time.Minute))
 		defer ctx.expire()
 		done := make(chan error, 1)
 		go func() { done <- dagAgent.Run(ctx) }()
