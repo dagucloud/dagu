@@ -29,6 +29,10 @@ const (
 	// helperExitTimeout bounds the wait for the helpers after the browser has
 	// gone.
 	helperExitTimeout = 10 * time.Second
+	// helperTeardownTimeout bounds the further wait, once helperExitTimeout
+	// has passed, for helpers that are exiting but whose exit Windows has not
+	// yet signaled. It also bounds a close whose context has no deadline.
+	helperTeardownTimeout = 20 * time.Second
 	// exitSettle is how long a process that was ended gets to be gone.
 	exitSettle = time.Second
 	// treeProcessAccess is the access the tree needs to a process: to read
@@ -239,8 +243,8 @@ func (t *browserProcessTree) browserRunning() bool {
 // finds when it closes, so a helper whose parent exited first can be left
 // behind; helpers still running helperExitGrace after the browser has gone
 // are ended here. It fails once helperExitTimeout has passed while a process
-// still runs without an exit code; processes that are only being torn down
-// are waited for until ctx ends.
+// still runs without an exit code. Processes that are only being torn down
+// get helperTeardownTimeout more, or until ctx ends, before it fails.
 func (t *browserProcessTree) awaitExit(ctx context.Context) error {
 	ticker := time.NewTicker(exitPollInterval)
 	defer ticker.Stop()
@@ -251,13 +255,12 @@ func (t *browserProcessTree) awaitExit(ctx context.Context) error {
 	browserDeadline := time.After(wait)
 	// The helpers' grace and bound start once the browser has gone.
 	var grace, timeout <-chan time.Time
-	helpersTimed := false
+	teardownTimed := false
 	for {
 		if t.exited() {
 			return nil
 		}
-		if !helpersTimed && !t.browserRunning() {
-			helpersTimed = true
+		if timeout == nil && !t.browserRunning() {
 			grace, timeout = time.After(helperExitGrace), time.After(helperExitTimeout)
 		}
 		select {
@@ -270,10 +273,11 @@ func (t *browserProcessTree) awaitExit(ctx context.Context) error {
 			t.end(false)
 			grace = nil
 		case <-timeout:
-			if !t.tearingDown() {
+			if teardownTimed || !t.tearingDown() {
 				return fmt.Errorf("browser processes still running: %s", t.describeRunning())
 			}
-			timeout = nil
+			teardownTimed = true
+			timeout = time.After(helperTeardownTimeout)
 		case <-ticker.C:
 		}
 	}
