@@ -25,6 +25,8 @@ type ToolEntry struct {
 	// name is then the name of the loaded DAG, and the name of the entry only
 	// when the DAG has no name.
 	NameFromDAG bool `json:"nameFromDag,omitempty"`
+	// Params maps an input name of the tool to a fixed value or to the model.
+	Params map[string]ToolParam `json:"params,omitempty"`
 }
 
 // MaxToolNameLen is the longest tool name that a provider accepts.
@@ -41,4 +43,14 @@ func (e ToolEntry) ToolName() string {
 			return '_'
 		}
 	}, e.Name)
+}
+
+// ToolParam is the value of one input of a tool entry.
+type ToolParam struct {
+	// Value is a fixed value. A fixed input is hidden from the model.
+	Value any `json:"value,omitempty"`
+	// FromAI leaves the input to the model.
+	FromAI bool `json:"fromAI,omitempty"`
+	// Description replaces the description of the input that the model sees.
+	Description string `json:"description,omitempty"`
 }

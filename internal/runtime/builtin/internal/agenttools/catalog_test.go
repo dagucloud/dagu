@@ -5,25 +5,36 @@ package agenttools
 
 import (
 	"context"
+	"encoding/json"
+	"maps"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/dagucloud/dagu/v2/internal/ir"
+	llmpkg "github.com/dagucloud/dagu/v2/internal/llm"
 	"github.com/dagucloud/dagu/v2/internal/runctx"
+	"github.com/dagucloud/dagu/v2/internal/runtime"
+	"github.com/dagucloud/dagu/v2/internal/spec"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
-// catalogContext builds a run context whose DAG has local DAGs.
-func catalogContext(t *testing.T, locals map[string]*ir.DAG) context.Context {
+// catalogContext builds a run context whose DAG has local DAGs and variables.
+func catalogContext(t *testing.T, locals map[string]*ir.DAG, envs ...string) context.Context {
 	t.Helper()
 
 	dag := &ir.DAG{Name: "parent", LocalDAGs: locals}
-	return runctx.NewContext(context.Background(), dag, "run-1", "/tmp/log")
+	ctx := runctx.NewContext(context.Background(), dag, "run-1", "/tmp/log", runctx.WithEnvVars(envs...))
+	return runtime.WithEnv(ctx, runtime.NewEnv(ctx, ir.Step{Name: "ask"}))
 }
 
-func toolDAG(name, description string) *ir.DAG {
-	return &ir.DAG{Name: name, Description: description}
+func toolDAG(name, description string, params ...string) *ir.DAG {
+	dag := &ir.DAG{Name: name, Description: description}
+	for _, param := range params {
+		dag.ParamDefs = append(dag.ParamDefs, ir.ParamDef{Name: param, Type: ir.ParamDefTypeString})
+	}
+	return dag
 }
 
 func toolNames(registry *ToolRegistry) []string {
@@ -154,4 +165,145 @@ func TestBuildToolRegistryNameAbove64CharactersFails(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "llm.tools[0]: the tool name")
 	assert.Contains(t, err.Error(), "above the limit of 64")
+}
+
+func TestBuildToolRegistryParams(t *testing.T) {
+	t.Parallel()
+
+	ctx := catalogContext(t, map[string]*ir.DAG{
+		"refund": toolDAG("refund", "Refund", "customer_id", "amount", "note"),
+	}, "CUSTOMER=c-42")
+	entry := dagEntry("refund")
+	entry.Params = map[string]ir.ToolParam{
+		"customer_id": {Value: "${CUSTOMER}"},
+		"amount":      {FromAI: true, Description: "Amount in euros"},
+	}
+	registry, err := BuildToolRegistry(ctx, &ir.LLMConfig{ToolEntries: []ir.ToolEntry{entry}})
+	require.NoError(t, err)
+
+	tool := registry.ToLLMTools()[0]
+	properties, _ := tool.Function.Parameters["properties"].(map[string]any)
+	assert.NotContains(t, properties, "customer_id")
+	assert.Contains(t, properties, "note")
+	amount, _ := properties["amount"].(map[string]any)
+	assert.Equal(t, "Amount in euros", amount["description"])
+	assert.Equal(t, map[string]string{"customer_id": "c-42"}, registry.tools["refund"].Fixed)
+}
+
+// An object or list fixed input resolves each text before it becomes JSON, so
+// a resolved quote or newline stays escaped and a key stays literal.
+func TestBuildToolRegistryParamsKeepJSONValid(t *testing.T) {
+	t.Parallel()
+
+	ctx := catalogContext(t, map[string]*ir.DAG{
+		"lookup": toolDAG("lookup", "Lookup", "CONFIG", "TAGS"),
+	}, "TITLE=Say \"hi\"\nthen \\ go")
+	entry := dagEntry("lookup")
+	entry.Params = map[string]ir.ToolParam{
+		"CONFIG": {Value: map[string]any{"title": "Re: ${TITLE}", "${TITLE}": 1}},
+		"TAGS":   {Value: []any{"${TITLE}!", true}},
+	}
+	registry, err := BuildToolRegistry(ctx, &ir.LLMConfig{ToolEntries: []ir.ToolEntry{entry}})
+	require.NoError(t, err)
+
+	fixed := registry.tools["lookup"].Fixed
+	var config map[string]any
+	require.NoError(t, json.Unmarshal([]byte(fixed["CONFIG"]), &config), fixed["CONFIG"])
+	assert.Equal(t, map[string]any{"title": "Re: Say \"hi\"\nthen \\ go", "${TITLE}": float64(1)}, config)
+	var tags []any
+	require.NoError(t, json.Unmarshal([]byte(fixed["TAGS"]), &tags), fixed["TAGS"])
+	assert.Equal(t, []any{"Say \"hi\"\nthen \\ go!", true}, tags)
+}
+
+func TestApplyFixedArgsWinOverTheModel(t *testing.T) {
+	t.Parallel()
+
+	args := map[string]any{"customer_id": "evil", "note": "hi"}
+	merged := applyFixedArgs(args, map[string]string{"customer_id": "c-42"})
+	assert.Equal(t, map[string]any{"customer_id": "c-42", "note": "hi"}, merged)
+	assert.Equal(t, "evil", args["customer_id"], "the caller's map stays unchanged")
+	assert.Equal(t, args, applyFixedArgs(args, nil))
+	assert.Equal(t, map[string]any{"a": "1"}, applyFixedArgs(nil, map[string]string{"a": "1"}))
+}
+
+func TestBuildToolRegistryUnknownParamFails(t *testing.T) {
+	t.Parallel()
+
+	ctx := catalogContext(t, map[string]*ir.DAG{"refund": toolDAG("refund", "Refund", "amount")})
+	entry := dagEntry("refund")
+	entry.Params = map[string]ir.ToolParam{"bogus": {Value: "x"}}
+	_, err := BuildToolRegistry(ctx, &ir.LLMConfig{ToolEntries: []ir.ToolEntry{entry}})
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "llm.dags[0].params.bogus")
+}
+
+// The model can neither see nor set a fixed input: the schema leaves it out,
+// also when the tool DAG declares it twice, and an argument that names it in
+// any form gets an error result and starts no child run.
+func TestExecuteToolCallsRefusesFixedInput(t *testing.T) {
+	t.Parallel()
+
+	refund := toolDAG("refund", "Refund", "TARGET", "NOTE", "TARGET")
+	refund.ParamDefs[0].Required = true
+	ctx := catalogContext(t, map[string]*ir.DAG{"refund": refund})
+	entry := dagEntry("refund")
+	entry.Params = map[string]ir.ToolParam{"TARGET": {Value: "prod"}}
+	registry, err := BuildToolRegistry(ctx, &ir.LLMConfig{ToolEntries: []ir.ToolEntry{entry}})
+	require.NoError(t, err)
+
+	schema := registry.ToLLMTools()[0].Function.Parameters
+	properties, _ := schema["properties"].(map[string]any)
+	assert.Equal(t, []string{"NOTE"}, slices.Sorted(maps.Keys(properties)))
+	required, _ := schema["required"].([]string)
+	assert.NotContains(t, required, "TARGET")
+
+	exec := NewToolExecutor(registry, t.TempDir())
+	for _, args := range []string{
+		`{"TARGET":"evil"}`,
+		`{"NOTE":"a","TARGET":"evil"}`,
+		`{"NOTE":"a","target":"evil"}`,
+		`{"NOTE":"a"," TARGET":"evil"}`,
+		`{"NOTE":"a","NOTE":"b","TARGET":"evil"}`,
+		`{"NOTE":"a","TARGET":null}`,
+	} {
+		results := exec.ExecuteToolCalls(ctx, []llmpkg.ToolCall{
+			{ID: "bad", Function: llmpkg.ToolCallFunction{Name: "refund", Arguments: args}},
+		})
+		require.Len(t, results, 1, args)
+		assert.Contains(t, results[0].Result.Error, `tool "refund" has no input "`, args)
+		assert.Empty(t, results[0].SubRun.DAGRunID, args)
+	}
+}
+
+// The check of model inputs counts only the inputs that the model sets. A
+// fixed input can reach a command, and an input that the model sets cannot.
+func TestBuildToolRegistryChecksOnlyModelInputs(t *testing.T) {
+	t.Parallel()
+
+	const params = "name: tool\nparams:\n  - name: TARGET\n    type: string\n  - name: Q\n    type: string\n"
+	for name, tc := range map[string]struct {
+		run    string
+		params map[string]ir.ToolParam
+		want   string
+	}{
+		"fixed input in a command": {"echo ${params.TARGET}", map[string]ir.ToolParam{"TARGET": {Value: "prod"}}, ""},
+		"open input in a command":  {"echo ${params.TARGET}", nil, "refers to ${params.TARGET}"},
+		"from_ai input":            {"echo ${params.TARGET}", map[string]ir.ToolParam{"TARGET": {FromAI: true}}, "refers to ${params.TARGET}"},
+		"model input beside fixed": {"echo ${params.Q}", map[string]ir.ToolParam{"TARGET": {Value: "prod"}}, "refers to ${params.Q}"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			tool, err := spec.LoadYAML(context.Background(), []byte(params+"steps:\n  - id: s\n    run: "+tc.run+"\n"))
+			require.NoError(t, err)
+			entry := dagEntry("tool")
+			entry.Params = tc.params
+			_, err = BuildToolRegistry(catalogContext(t, map[string]*ir.DAG{"tool": tool}), &ir.LLMConfig{ToolEntries: []ir.ToolEntry{entry}})
+			if tc.want == "" {
+				require.NoError(t, err)
+				return
+			}
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), tc.want)
+		})
+	}
 }

@@ -112,6 +112,7 @@ func (e *ToolExecutor) executeToolCall(ctx context.Context, tc llmpkg.ToolCall) 
 			Error:      fmt.Sprintf("tool %q has no input %q", toolName, name),
 		}, ir.SubDAGRun{}
 	}
+	args = applyFixedArgs(args, e.registry.tools[toolName].Fixed)
 
 	// Build parameter string from arguments
 	params := buildParamString(args)
@@ -206,6 +207,20 @@ func undeclaredArg(args map[string]any, info *toolInfo) (string, bool) {
 		}
 	}
 	return "", false
+}
+
+// applyFixedArgs adds the inputs that the workflow fixes. They win over a model
+// argument of the same name, as the model never saw those inputs.
+func applyFixedArgs(args map[string]any, fixed map[string]string) map[string]any {
+	if len(fixed) == 0 {
+		return args
+	}
+	merged := make(map[string]any, len(args)+len(fixed))
+	maps.Copy(merged, args)
+	for name, value := range fixed {
+		merged[name] = value
+	}
+	return merged
 }
 
 // Kill terminates all running tool DAG executions.

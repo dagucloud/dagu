@@ -6,9 +6,13 @@ package agenttools
 import (
 	"context"
 	"fmt"
+	"maps"
+	"slices"
 	"strings"
 
+	cmnvalue "github.com/dagucloud/dagu/v2/internal/cmn/value"
 	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v2/internal/runtime"
 )
 
 // BuildToolRegistry builds the effective catalog of a chat step. It returns nil
@@ -70,11 +74,15 @@ func (b *catalogBuilder) addDAG(entry ir.ToolEntry, path string) error {
 	if len(name) > ir.MaxToolNameLen {
 		return fmt.Errorf("%s: the tool name %q has %d characters, above the limit of %d", path, name, len(name), ir.MaxToolNameLen)
 	}
-	params, err := toolParamsForDAG(dag, entry.DAG)
+	declared, err := toolParamsForDAG(dag, entry.DAG)
 	if err != nil {
 		return err
 	}
-	if err := checkModelInputs(b.ctx, dag, params); err != nil {
+	fixed, visible, err := b.applyParams(entry, declared, path)
+	if err != nil {
+		return err
+	}
+	if err := checkModelInputs(b.ctx, dag, visible); err != nil {
 		return err
 	}
 
@@ -86,14 +94,65 @@ func (b *catalogBuilder) addDAG(entry ir.ToolEntry, path string) error {
 		Name:        name,
 		Description: description,
 		DAG:         dag,
-		Params:      params,
+		Params:      visible,
 		Source:      "dag:" + firstNonEmpty(entry.Name, entry.DAG),
+		Fixed:       fixed,
 	}
 	if err := b.register(info); err != nil {
 		return fmt.Errorf("%s: %w", path, err)
 	}
 	b.registry.dagNames[name] = entry.DAG
 	return nil
+}
+
+// applyParams resolves the fixed inputs of an entry and returns the inputs the
+// model still sees.
+func (b *catalogBuilder) applyParams(entry ir.ToolEntry, declared []toolParam, path string) (map[string]string, []toolParam, error) {
+	if len(entry.Params) == 0 {
+		return nil, declared, nil
+	}
+	known := make(map[string]struct{}, len(declared))
+	for _, param := range declared {
+		known[param.Name] = struct{}{}
+	}
+
+	fixed := make(map[string]string)
+	descriptions := make(map[string]string)
+	for _, name := range slices.Sorted(maps.Keys(entry.Params)) {
+		param := entry.Params[name]
+		if _, ok := known[name]; !ok {
+			return nil, nil, fmt.Errorf("%s.params.%s: DAG %q declares no such input", path, name, entry.DAG)
+		}
+		if param.FromAI {
+			if param.Description != "" {
+				descriptions[name] = param.Description
+			}
+			continue
+		}
+		// Each text is resolved before an object or list becomes JSON, so a
+		// resolved value stays escaped and a key stays literal.
+		value := param.Value
+		if value != nil {
+			resolved, err := runtime.ValueResolver(b.ctx).Object(b.ctx, value, cmnvalue.WorkflowObjectField(path+".params."+name))
+			if err != nil {
+				return nil, nil, err
+			}
+			value = resolved
+		}
+		fixed[name] = formatArgValue(value)
+	}
+
+	visible := make([]toolParam, 0, len(declared))
+	for _, param := range declared {
+		if _, isFixed := fixed[param.Name]; isFixed {
+			continue
+		}
+		if description, ok := descriptions[param.Name]; ok {
+			param.Description = description
+		}
+		visible = append(visible, param)
+	}
+	return fixed, visible, nil
 }
 
 // register adds a tool to the catalog. A tool name that another tool of the

@@ -116,15 +116,15 @@ func TestBuildParamString(t *testing.T) {
 }
 
 // A value of the model with quotes, spaces or a new line cannot add a pair or
-// change another input of the child run. The parser of the child run reads the
+// change a fixed input of the child run. The parser of the child run reads the
 // same pairs.
 func TestBuildParamStringKeepsOnePairForEachArg(t *testing.T) {
 	t.Parallel()
-	args := map[string]any{
+	args := applyFixedArgs(map[string]any{
 		"CUSTOMER_ID": `x" TARGET="evil z`,
 		"NOTE":        "a\nTARGET=evil",
-	}
-	dag, err := spec.LoadYAML(context.Background(), []byte("params:\n  - CUSTOMER_ID: \"\"\n  - NOTE: \"\"\n  - TARGET: prod\nsteps:\n  - run: echo\n"),
+	}, map[string]string{"TARGET": "prod"})
+	dag, err := spec.LoadYAML(context.Background(), []byte("params:\n  - CUSTOMER_ID: \"\"\n  - NOTE: \"\"\n  - TARGET: \"\"\nsteps:\n  - run: echo\n"),
 		spec.WithParams(buildParamString(args)))
 	require.NoError(t, err)
 	got := map[string]string{}

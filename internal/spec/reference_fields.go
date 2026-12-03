@@ -31,6 +31,9 @@ type ReferenceField struct {
 	// owns the field, including fields of foreach body steps. It is -1 for
 	// DAG-level and handler fields.
 	topLevelStepIndex int
+	// fixedToolInput marks a text of a fixed input of a DAG tool, which the
+	// child run gets as a param.
+	fixedToolInput bool
 }
 
 type referenceFieldWalker struct {
@@ -238,6 +241,27 @@ func (w *referenceFieldWalker) walkLLM(path string, llm *ir.LLMConfig, base Refe
 		w.add(base.withPathValue(modelPath+".provider", model.Provider).withField(cmnvalue.ExecutorConfigField(modelPath + ".provider")))
 		w.add(base.withPathValue(modelPath+".name", model.Name).withField(cmnvalue.ExecutorConfigField(modelPath + ".name")))
 		w.add(base.withPathValue(modelPath+".base_url", model.BaseURL).withField(cmnvalue.ExecutorConfigField(modelPath + ".base_url")))
+	}
+	w.walkToolEntries(path+".dags", llm.ToolEntries, base)
+}
+
+// walkToolEntries adds the fields of the tool entries that the step resolves
+// when it starts: the fixed inputs of a DAG entry, with each text of an object
+// or list value. dagsPath is the path of the key dags.
+func (w *referenceFieldWalker) walkToolEntries(dagsPath string, entries []ir.ToolEntry, base ReferenceField) {
+	for i, entry := range entries {
+		if entry.Kind != ir.ToolEntryDAG {
+			continue
+		}
+		for _, name := range sortedKeys(entry.Params) {
+			if entry.Params[name].FromAI {
+				continue
+			}
+			fieldPath := fmt.Sprintf("%s[%d].params.%s", dagsPath, i, name)
+			input := base.withField(cmnvalue.WorkflowField(fieldPath))
+			input.fixedToolInput = true
+			w.walkStringLeaves(fieldPath, entry.Params[name].Value, input)
+		}
 	}
 }
 

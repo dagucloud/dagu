@@ -265,6 +265,11 @@ func validateSecretReferences(dag *ir.DAG, fields []ReferenceField, steps []trus
 	shared := sharedSecretNames(dag)
 	reported := make(map[string]struct{})
 	for _, field := range fields {
+		// validateToolInputSecrets refuses each secret in a fixed tool input,
+		// whatever the step lists.
+		if field.fixedToolInput {
+			continue
+		}
 		if field.OwnerStepPath == "" {
 			if dagOnlyField(field.Path) {
 				continue
