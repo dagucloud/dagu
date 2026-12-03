@@ -786,7 +786,8 @@ Rules:
 - Delete removes nothing while a live process still uses the project's
   stores.
 - A run that is not finished includes one queued in the project's own
-  queues or in a queue defined in `config.yaml`, and an ephemeral run.
+  queues or in a queue defined in `config.yaml`, an ephemeral run, and a
+  run dispatched to a worker that has not finished it.
 - Delete is refused for the default project.
 - Delete is refused while a git checkout tracks files in the project's DAG
   directory: a checkout that the directory lies in, also through a symbolic

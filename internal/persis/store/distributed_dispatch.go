@@ -85,10 +85,12 @@ type dispatchTaskIndex struct {
 }
 
 type dispatchTaskIndexEntry struct {
-	id             string
-	taskFileName   string
-	queueName      string
-	attemptKey     string
+	id           string
+	taskFileName string
+	queueName    string
+	attemptKey   string
+	// projectID is the ID of the project whose run the task starts.
+	projectID      string
 	claimToken     string
 	targetWorkerID string
 	// boundNode is the task's BoundNode.
@@ -370,6 +372,7 @@ func dispatchTaskIndexEntryFromRecord(rec *persis.Record, payload dispatchTaskPa
 		entry.hasTask = true
 		entry.queueName = payload.Task.QueueName
 		entry.attemptKey = payload.Task.AttemptKey
+		entry.projectID = payload.Task.Project.ID
 		entry.targetWorkerID = payload.Task.TargetWorkerID
 		entry.boundNode = payload.Task.BoundNode
 		entry.workerSelector = maps.Clone(payload.Task.WorkerSelector)
@@ -991,6 +994,37 @@ func (s *DispatchTaskStore) HasOutstandingAttemptUncached(ctx context.Context, a
 		outstanding, err := s.indexedOutstandingAttempt(ctx, attemptKey)
 		if err != nil || outstanding {
 			return outstanding, err
+		}
+	}
+	return false, nil
+}
+
+// HasProjectTask reports whether a pending, held, or claimed task starts or
+// retries a run of the project with the given ID, a run of its library
+// DAGs included. It reads the shared records, as
+// [DispatchTaskStore.HasOutstandingAttemptUncached] does.
+func (s *DispatchTaskStore) HasProjectTask(ctx context.Context, projectID string) (bool, error) {
+	if projectID == "" {
+		return false, nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	if err := s.ensureDispatchIndex(ctx); err != nil {
+		return false, err
+	}
+	// A second pass sees a record the first missed while it moved between
+	// pending and claims.
+	for range 2 {
+		if _, err := s.reconcileDispatchIndexIDs(ctx, time.Now().UTC()); err != nil {
+			return false, err
+		}
+		for _, entries := range []map[string]dispatchTaskIndexEntry{s.index.pending, s.index.claims} {
+			for _, entry := range entries {
+				if entry.projectID == projectID {
+					return true, nil
+				}
+			}
 		}
 	}
 	return false, nil

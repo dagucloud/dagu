@@ -17,6 +17,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/auth"
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/cmn/dirlock"
+	"github.com/dagucloud/dagu/v2/internal/dispatch"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/persis"
 	persisfile "github.com/dagucloud/dagu/v2/internal/persis/file"
@@ -218,6 +219,12 @@ func TestDeleteProjectRefusals(t *testing.T) {
 		// An ephemeral run waiting for an approval has no process.
 		"EphemeralWaitingRun": {reason: "is waiting", setup: func(t *testing.T, f *deleteFixture) {
 			writeRunWithOptions(t, f.stores(t).DAGRunRepository, ir.Waiting, persis.DAGRunCreateAttemptOptions{Ephemeral: true})
+		}},
+		"DispatchedRun": {reason: "dispatched", setup: func(t *testing.T, f *deleteFixture) {
+			require.NoError(t, f.server.DispatchTaskStore.Enqueue(ctx, &dispatch.DispatchTask{
+				DAGRunID: "run-1", Target: "forecast", AttemptID: "attempt-1", AttemptKey: "key-1",
+				Project: dispatch.ProjectScope{ID: f.weather.ID},
+			}))
 		}},
 		"LibraryRun": {reason: "is running", setup: func(t *testing.T, f *deleteFixture) {
 			runs, _ := f.stores(t).LibraryRuns()
