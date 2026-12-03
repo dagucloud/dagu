@@ -127,12 +127,15 @@ func writeBaseConfig(t *testing.T, service *AppStreamService, path string) {
 	}
 }
 
+// recordingFileWatcher records the paths added to it and delivers the errors
+// sent on errs.
 type recordingFileWatcher struct {
 	added []string
+	errs  chan error
 }
 
 func (*recordingFileWatcher) Events() <-chan fsnotify.Event { return nil }
-func (*recordingFileWatcher) Errors() <-chan error          { return nil }
+func (w *recordingFileWatcher) Errors() <-chan error        { return w.errs }
 func (w *recordingFileWatcher) Add(name string) error {
 	w.added = append(w.added, name)
 	return nil
@@ -140,12 +143,136 @@ func (w *recordingFileWatcher) Add(name string) error {
 func (*recordingFileWatcher) Remove(string) error { return nil }
 func (*recordingFileWatcher) Close() error        { return nil }
 
+// recordedEvents collects the paths that a directory watcher reports.
+type recordedEvents chan string
+
+func (r recordedEvents) record(_, relPath string, _ fsnotify.Op) {
+	r <- relPath
+}
+
+// waitFor waits until want is reported, and returns the paths reported
+// before it.
+func (r recordedEvents) waitFor(t *testing.T, want string) []string {
+	t.Helper()
+	var seen []string
+	timeout := time.After(5 * time.Second)
+	for {
+		select {
+		case got := <-r:
+			if got == want {
+				return seen
+			}
+			seen = append(seen, got)
+		case <-timeout:
+			t.Fatalf("%s was not reported; saw %v", want, seen)
+		}
+	}
+}
+
+// newTestWatchMux returns a watch mux over a real file watcher.
+func newTestWatchMux(t *testing.T) *watchMux {
+	t.Helper()
+	watcher, err := filenotify.NewEventWatcher()
+	require.NoError(t, err)
+	mux := newWatchMux(t.Context(), watcher, func(reason string) {
+		t.Errorf("unexpected reset: %s", reason)
+	})
+	t.Cleanup(mux.Close)
+	return mux
+}
+
+type directoryWatcherConstructor func(*watchMux, string, bool, func(string, string, fsnotify.Op), func(string)) *directoryWatcher
+
+// startSharedWatcher starts a directory watcher on root through mux and
+// returns it with the paths it reports.
+func startSharedWatcher(t *testing.T, mux *watchMux, newWatcher directoryWatcherConstructor, root string) (*directoryWatcher, recordedEvents) {
+	t.Helper()
+	events := make(recordedEvents, 64)
+	watcher := newWatcher(mux, root, false, events.record, func(reason string) {
+		t.Errorf("unexpected reset: %s", reason)
+	})
+	require.NoError(t, watcher.Start(t.Context()))
+	t.Cleanup(watcher.Stop)
+	return watcher, events
+}
+
+// Directory watchers that share a file watcher each receive the events
+// their scope covers, also from a directory that both watch.
+func TestSharedWatcherOverlappingRoots(t *testing.T) {
+	t.Parallel()
+
+	root := t.TempDir()
+	require.NoError(t, os.Mkdir(filepath.Join(root, "sub"), 0o750))
+	mux := newTestWatchMux(t)
+	_, rootOnly := startSharedWatcher(t, mux, newDirectoryWatcher, root)
+	_, recursive := startSharedWatcher(t, mux, newRecursiveDirectoryWatcher, root)
+
+	require.NoError(t, os.WriteFile(filepath.Join(root, "sub", "page.md"), nil, 0o600))
+	recursive.waitFor(t, "sub/page.md")
+	require.NoError(t, os.WriteFile(filepath.Join(root, "top.yaml"), nil, 0o600))
+	recursive.waitFor(t, "top.yaml")
+	assert.NotContains(t, rootOnly.waitFor(t, "top.yaml"), "sub/page.md", "the root-only scope reports a nested file")
+}
+
+// A directory watcher that stops leaves the watches that another directory
+// watcher still holds.
+func TestSharedWatcherStopKeepsSharedWatch(t *testing.T) {
+	t.Parallel()
+
+	root := t.TempDir()
+	mux := newTestWatchMux(t)
+	first, _ := startSharedWatcher(t, mux, newDirectoryWatcher, root)
+	_, second := startSharedWatcher(t, mux, newDirectoryWatcher, root)
+
+	first.Stop()
+	require.NoError(t, os.WriteFile(filepath.Join(root, "after.yaml"), nil, 0o600))
+	second.waitFor(t, "after.yaml")
+}
+
+// A missing root is attached once it appears, while the parent it awaited in
+// stays watched for the directory watcher whose root it is.
+func TestSharedWatcherAwaitsMissingRoot(t *testing.T) {
+	t.Parallel()
+
+	root := t.TempDir()
+	missing := filepath.Join(root, "missing")
+	mux := newTestWatchMux(t)
+	_, parent := startSharedWatcher(t, mux, newDirectoryWatcher, root)
+	_, child := startSharedWatcher(t, mux, newDirectoryWatcher, missing)
+
+	require.NoError(t, os.Mkdir(missing, 0o750))
+	require.NoError(t, os.WriteFile(filepath.Join(missing, "flag.yaml"), nil, 0o600))
+	child.waitFor(t, "flag.yaml")
+	require.NoError(t, os.WriteFile(filepath.Join(root, "later.yaml"), nil, 0o600))
+	parent.waitFor(t, "later.yaml")
+}
+
+// An error of the shared file watcher, such as dropped events, resets the
+// stream, since every directory watcher may have missed events.
+func TestSharedWatcherErrorResets(t *testing.T) {
+	t.Parallel()
+
+	errs := make(chan error)
+	resets := make(chan string, 1)
+	mux := newWatchMux(t.Context(), &recordingFileWatcher{errs: errs}, func(reason string) {
+		resets <- reason
+	})
+	t.Cleanup(mux.Close)
+
+	errs <- fsnotify.ErrEventOverflow
+	select {
+	case reason := <-resets:
+		assert.Contains(t, reason, fsnotify.ErrEventOverflow.Error())
+	case <-time.After(5 * time.Second):
+		t.Fatal("the watcher error did not reset the stream")
+	}
+}
+
 func TestDirectoryWatcherStopIsIdempotent(t *testing.T) {
 	t.Parallel()
 
-	watcher := &directoryWatcher{
-		done: make(chan struct{}),
-	}
+	watcher := newDirectoryWatcher(nil, t.TempDir(), false, func(string, string, fsnotify.Op) {}, func(string) {})
+	require.NoError(t, watcher.Start(t.Context()))
 
 	require.NotPanics(t, func() {
 		watcher.Stop()
@@ -165,7 +292,7 @@ func TestDirectoryWatcherClosesWatcherAfterLastUse(t *testing.T) {
 		events: make(chan fsnotify.Event), adding: make(chan struct{}, 1), release: make(chan struct{}),
 		closedInUse: make(chan struct{}, 1),
 	}
-	w := newRecursiveDirectoryWatcher(root, false, func(string, string, fsnotify.Op) {}, func(string) {})
+	w := newRecursiveDirectoryWatcher(nil, root, false, func(string, string, fsnotify.Op) {}, func(string) {})
 	w.newFileWatcher = func() (filenotify.FileWatcher, error) { return fake, nil }
 	require.NoError(t, w.Start(t.Context()))
 
@@ -177,9 +304,8 @@ func TestDirectoryWatcherClosesWatcherAfterLastUse(t *testing.T) {
 	<-fake.adding
 	stopped := make(chan struct{})
 	go func() { defer close(stopped); w.Stop() }()
-	<-w.done
 	// The Add stays blocked while the check runs, so a Close that Stop
-	// makes before the loop returns is seen.
+	// makes before the Add returns is seen.
 	select {
 	case <-fake.closedInUse:
 		t.Error("the watcher was closed during an Add")
@@ -234,7 +360,7 @@ func TestAppStreamServiceShutdownIsIdempotent(t *testing.T) {
 	service := &AppStreamService{
 		cancel: func() {},
 		watchers: []appWatcher{
-			&directoryWatcher{done: make(chan struct{})},
+			&directoryWatcher{},
 		},
 	}
 
@@ -298,20 +424,20 @@ func TestRecursiveWatcherSkipsCreatedAttachmentDirectory(t *testing.T) {
 	t.Parallel()
 
 	root := t.TempDir()
+	recorder := &recordingFileWatcher{}
+	mux := newWatchMux(t.Context(), recorder, func(string) {})
+	t.Cleanup(mux.Close)
+	watcher := newRecursiveDirectoryWatcher(mux, root, false, func(string, string, fsnotify.Op) {}, func(string) {})
+	watcher.skipDirName = wikiPageAttachmentsDirName
+	require.NoError(t, watcher.Start(t.Context()))
+
 	attachmentDir := filepath.Join(root, wikiPageAttachmentsDirName)
 	wikiDir := filepath.Join(root, "guides")
 	require.NoError(t, os.MkdirAll(attachmentDir, 0750))
 	require.NoError(t, os.MkdirAll(wikiDir, 0750))
-
-	recorder := &recordingFileWatcher{}
-	watcher := newRecursiveDirectoryWatcher(root, false, func(string, string, fsnotify.Op) {}, func(string) {})
-	watcher.skipDirName = wikiPageAttachmentsDirName
-	watcher.watcher = recorder
-
-	require.NoError(t, watcher.addCreatedDirWatches(attachmentDir))
-	assert.Empty(t, recorder.added)
-	require.NoError(t, watcher.addCreatedDirWatches(wikiDir))
-	assert.Equal(t, []string{wikiDir}, recorder.added)
+	mux.dispatch(fsnotify.Event{Name: attachmentDir, Op: fsnotify.Create})
+	mux.dispatch(fsnotify.Event{Name: wikiDir, Op: fsnotify.Create})
+	assert.Equal(t, []string{root, wikiDir}, recorder.added)
 }
 
 func TestSnapshotMarkdownFilesIncludesOnlyMarkdown(t *testing.T) {
