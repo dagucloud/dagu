@@ -458,12 +458,13 @@ function Get-InstallOwner {
 # PATH entry reaches this session.
 function Test-WinGetInstall {
     $keys = @(
-        "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*",
-        "HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*",
-        "HKLM:\Software\Wow6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*"
+        "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall",
+        "HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall",
+        "HKLM:\Software\Wow6432Node\Microsoft\Windows\CurrentVersion\Uninstall"
     )
-    $entry = Get-ItemProperty -Path $keys -ErrorAction SilentlyContinue |
-        Where-Object { $_.WinGetPackageIdentifier -eq $Script:WinGetPackageId } |
+    # GetValue returns null for the entries of other installers, which lack the value.
+    $entry = Get-ChildItem -Path $keys -ErrorAction SilentlyContinue |
+        Where-Object { $_.GetValue("WinGetPackageIdentifier") -eq $Script:WinGetPackageId } |
         Select-Object -First 1
     return [bool]$entry
 }
