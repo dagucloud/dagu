@@ -368,8 +368,8 @@ func (s runStopper) stop(ctx context.Context, target stopTarget) error {
 func (s runStopper) stopNewerAttempts(ctx context.Context, target stopTarget) error {
 	ended := make(map[string]bool)
 	for {
-		newer, gone, err := s.newerAttempts(ctx, target.status.DAGRun(), target.status.AttemptID)
-		if err != nil || gone {
+		newer, _, err := s.newerAttempts(ctx, target.status.DAGRun(), target.status.AttemptID)
+		if err != nil {
 			return err
 		}
 		pending := false
@@ -391,7 +391,9 @@ func (s runStopper) stopNewerAttempts(ctx context.Context, target stopTarget) er
 
 // newerAttempts returns the attempts of the run that the store created after
 // attemptID, newest first. gone reports that the attempt is no longer listed:
-// the run was removed, or the attempt was hidden, as a dequeue hides it.
+// the run was removed, or the attempt was hidden, as a dequeue hides it. An
+// attempt that is not listed has no place in the order, so every listed
+// attempt is returned then.
 func (s runStopper) newerAttempts(ctx context.Context, ref ir.DAGRunRef, attemptID string) (newer []dagrun.Attempt, gone bool, err error) {
 	attempts, err := s.attempts.ListAttempts(ctx, ref)
 	if errors.Is(err, dagrun.ErrDAGRunIDNotFound) {
@@ -404,7 +406,7 @@ func (s runStopper) newerAttempts(ctx context.Context, ref ir.DAGRunRef, attempt
 		return attempt.ID() == attemptID
 	})
 	if i < 0 {
-		return nil, true, nil
+		return attempts, true, nil
 	}
 	return attempts[:i], false, nil
 }
@@ -434,6 +436,11 @@ func (s runStopper) stopNewerAttempt(ctx context.Context, target stopTarget, att
 			}
 			if !alive {
 				return nil
+			}
+			// A live attempt whose status does not read can still take a stop
+			// through its socket.
+			if err := s.cli.StopAttempt(ctx, s.dag, target.status.DAGRunID, attempt.ID()); err != nil && !errors.Is(err, dagrun.ErrNoStatusData) {
+				return err
 			}
 		} else {
 			// A worker attempt ends once a newer one supersedes it or it is

@@ -19,6 +19,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
+	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 	"github.com/dagucloud/dagu/v2/internal/cmn/procutil"
 	"github.com/dagucloud/dagu/v2/internal/cmn/sock"
 	"github.com/dagucloud/dagu/v2/internal/dagrun"
@@ -339,7 +340,7 @@ func TestRestartStopEarlierRunningAttempt(t *testing.T) {
 	handle := acquireRunRecord(t, th, dag.DAG, runID, attempt.ID())
 	stop := startStop(t, th, dag.DAG, attempt)
 
-	require.NoError(t, os.Remove(statusFilePath(t, th, attempt.ID())))
+	require.NoError(t, fileutil.Remove(statusFilePath(t, th, attempt.ID())))
 	require.NoError(t, handle.Stop(th.Context))
 	select {
 	case err := <-stop.done:
@@ -387,7 +388,7 @@ func testWorkerStatusReplaced(t *testing.T, earlier bool) {
 
 	// Each stop the restart sends logs a line, so two more lines show that it
 	// kept waiting.
-	require.NoError(t, os.Remove(statusFilePath(t, th, attempt.ID())))
+	require.NoError(t, fileutil.Remove(statusFilePath(t, th, attempt.ID())))
 	stops := strings.Count(th.LoggingOutput.String(), "Stopping DAG")
 	var returned bool
 	require.Eventually(t, func() bool {
@@ -458,7 +459,7 @@ func TestRestartStopWorkerRetryReplaced(t *testing.T) {
 
 	retryStartedAt := startedAt.Add(time.Second)
 	retry := writeAttempt(t, th, dag.DAG, runID, retryStartedAt, true, ir.Running, 0, 0, onWorker)
-	require.NoError(t, os.Remove(statusFilePath(t, th, retry.ID())))
+	require.NoError(t, fileutil.Remove(statusFilePath(t, th, retry.ID())))
 	endAttempt(t, th, dag.DAG, runID, stopped, startedAt, onWorker)
 	requireKeepsWaiting(t, stop)
 
@@ -547,7 +548,7 @@ func TestRestartStopRemovedWorkerRun(t *testing.T) {
 
 	// The status file sits in the attempt's directory, which sits in the run's.
 	runDir := filepath.Dir(filepath.Dir(statusFilePath(t, th, attempt.ID())))
-	require.NoError(t, os.RemoveAll(runDir))
+	require.NoError(t, fileutil.RemoveAll(runDir))
 	requireStopReturns(t, stop)
 }
 
@@ -687,7 +688,7 @@ func TestRestartStopRemovedHostedRun(t *testing.T) {
 
 	runDir := filepath.Dir(filepath.Dir(statusFilePath(t, th, attempt.ID())))
 	require.NoError(t, handle.Stop(th.Context))
-	require.NoError(t, os.RemoveAll(runDir))
+	require.NoError(t, fileutil.RemoveAll(runDir))
 	requireStopReturns(t, stop)
 }
 
@@ -712,6 +713,64 @@ func TestRestartStopHiddenWorkerAttempt(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, attempt.ID(), dequeued.ID())
 	require.NoError(t, dequeued.Hide(th.Context))
+	requireStopReturns(t, stop)
+}
+
+// An attempt that a dequeue hid has no place in the run's order, so the
+// restart stops every attempt of the run that still runs, here an earlier
+// one.
+func TestRestartStopHiddenAttemptRunningOther(t *testing.T) {
+	t.Parallel()
+
+	th := test.Setup(t)
+	dag := th.DAG(t, "steps:\n  - run: echo hold\n")
+	const runID = "hidden-running-other"
+	onWorker := ir.WithWorkerID("worker-1")
+	startedAt := time.Now().Add(-time.Minute)
+	other := writeAttempt(t, th, dag.DAG, runID, startedAt.Add(-time.Minute), false, ir.Running, 0, 0, onWorker)
+	attempt := writeAttempt(t, th, dag.DAG, runID, startedAt, true, ir.Running, 0, 0, onWorker)
+	stop := startStop(t, th, dag.DAG, attempt)
+
+	dequeued, err := th.DAGRunRepository.FindAttempt(th.Context, ir.NewDAGRunRef(dag.Name, runID))
+	require.NoError(t, err)
+	require.Equal(t, attempt.ID(), dequeued.ID())
+	require.NoError(t, dequeued.Hide(th.Context))
+
+	require.Eventually(t, func() bool {
+		aborting, err := other.IsAborting(th.Context)
+		return err == nil && aborting
+	}, 10*time.Second, 10*time.Millisecond, "the restart did not ask the running attempt to stop")
+	endAttempt(t, th, dag.DAG, runID, other, startedAt.Add(-time.Minute), onWorker)
+	requireStopReturns(t, stop)
+}
+
+// A newer local attempt whose status cannot be parsed while it holds a fresh
+// process record still takes a stop.
+func TestRestartStopCorruptLocalRetry(t *testing.T) {
+	t.Parallel()
+
+	th := test.Setup(t)
+	dag := th.DAG(t, "steps:\n  - run: echo hold\n")
+	const runID = "corrupt-local-retry"
+	startedAt := time.Now().Add(-time.Minute)
+	stopped := writeAttempt(t, th, dag.DAG, runID, startedAt, false, ir.Running, 0, 0)
+	handle := acquireRunRecord(t, th, dag.DAG, runID, stopped.ID())
+	stop := startStop(t, th, dag.DAG, stopped)
+
+	retry, err := th.DAGRunRepository.CreateAttempt(th.Context, dag.DAG, startedAt.Add(time.Second), runID, persis.DAGRunCreateAttemptOptions{Retry: true})
+	require.NoError(t, err)
+	require.NoError(t, retry.Open(th.Context))
+	require.NoError(t, retry.Close(th.Context))
+	require.NoError(t, os.WriteFile(statusFilePath(t, th, retry.ID()), []byte("not a status\n"), 0o600))
+	retryHandle := acquireRunRecord(t, th, dag.DAG, runID, retry.ID())
+	endAttempt(t, th, dag.DAG, runID, stopped, startedAt)
+	require.NoError(t, handle.Stop(th.Context))
+
+	require.Eventually(t, func() bool {
+		aborting, err := retry.IsAborting(th.Context)
+		return err == nil && aborting
+	}, 10*time.Second, 10*time.Millisecond, "the restart did not ask the retry to stop")
+	require.NoError(t, retryHandle.Stop(th.Context))
 	requireStopReturns(t, stop)
 }
 
@@ -869,7 +928,7 @@ func startStop(t *testing.T, th test.Helper, dag *ir.DAG, attempt dagrun.Attempt
 func requireWaitsWithoutStatus(t *testing.T, th test.Helper, stop *backgroundStop, attemptID string) {
 	t.Helper()
 
-	require.NoError(t, os.Remove(statusFilePath(t, th, attemptID)))
+	require.NoError(t, fileutil.Remove(statusFilePath(t, th, attemptID)))
 	requireKeepsWaiting(t, stop)
 }
 
