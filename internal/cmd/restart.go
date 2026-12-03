@@ -405,19 +405,23 @@ func isAttemptRunning(ctx context.Context, cli runtime.Manager, procs runLivenes
 }
 
 // runningRetry returns the status of another attempt of the run that runs
-// after the ended attempt, or nil when none does. While the run's status
-// cannot be read, it waits as long as an attempt of a local run is alive.
+// after the ended attempt, or nil when none does.
+//
+// For a local run, a latest status that is not a running retry is accepted
+// only once no attempt of the run holds a fresh process record. The ended
+// attempt holds one until it closes its status file, and a retry whose
+// status file is being replaced reads as the attempt before it.
 func runningRetry(ctx context.Context, cli runtime.Manager, procs runLiveness, dag *ir.DAG, ended *ir.DAGRunStatus) (*ir.DAGRunStatus, error) {
 	for {
 		dagStatus, err := cli.GetCurrentStatus(ctx, dag, ended.DAGRunID)
-		if err == nil {
-			if dagStatus.Status == ir.Running && dagStatus.AttemptID != ended.AttemptID {
-				return dagStatus, nil
-			}
-			return nil, nil
+		if err == nil && dagStatus.Status == ir.Running && dagStatus.AttemptID != ended.AttemptID {
+			return dagStatus, nil
 		}
 		if !isLocalRun(ended) {
-			return nil, fmt.Errorf("failed to get current status: %w", err)
+			if err != nil {
+				return nil, fmt.Errorf("failed to get current status: %w", err)
+			}
+			return nil, nil
 		}
 		alive, aliveErr := procs.IsRunAlive(ctx, dag.ProcGroup(), ended.DAGRun())
 		if aliveErr != nil {

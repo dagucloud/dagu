@@ -251,6 +251,35 @@ func TestStopDAGIfRunningNewerRetry(t *testing.T) {
 	require.NoError(t, <-stop.done)
 }
 
+// A retry whose status file is missing, as during a replace, reads as the
+// attempt before it. Once the stopped attempt ended, the restart keeps
+// waiting while the retry holds its process record.
+func TestStopDAGIfRunningUnreadableRetry(t *testing.T) {
+	t.Parallel()
+
+	th := test.Setup(t)
+	dag := th.DAG(t, "steps:\n  - run: echo hold\n")
+	const runID = "unreadable-retry"
+	// A run that started a minute ago is past the startup grace of a repair.
+	startedAt := time.Now().Add(-time.Minute)
+	stopped := writeAttempt(t, th, dag.DAG, runID, startedAt, false, ir.Running, 0, 0)
+	handle := acquireRunRecord(t, th, dag.DAG, runID, stopped.ID())
+	stop := startStop(t, th, dag.DAG, runID, stopped)
+
+	retry, err := th.DAGRunRepository.CreateAttempt(th.Context, dag.DAG, startedAt.Add(time.Second), runID, persis.DAGRunCreateAttemptOptions{Retry: true})
+	require.NoError(t, err)
+	retryHandle := acquireRunRecord(t, th, dag.DAG, runID, retry.ID())
+	require.NoError(t, stopped.Open(th.Context))
+	require.NoError(t, stopped.Write(th.Context, ir.NewStatusBuilder(dag.DAG).Create(runID, ir.Aborted, 0, startedAt,
+		ir.WithAttemptID(stopped.ID()), ir.WithWorkerID("local"))))
+	require.NoError(t, stopped.Close(th.Context))
+	require.NoError(t, handle.Stop(th.Context))
+
+	requireKeepsWaiting(t, stop)
+	require.NoError(t, retryHandle.Stop(th.Context))
+	require.NoError(t, <-stop.done)
+}
+
 // writeAttempt records an attempt of the run with the status given and
 // closes it.
 func writeAttempt(t *testing.T, th test.Helper, dag *ir.DAG, runID string, startedAt time.Time, retry bool, st ir.Status, pid int, pidStartedAt int64, opts ...ir.StatusOption) dagrun.Attempt {
@@ -269,6 +298,11 @@ func writeAttempt(t *testing.T, th test.Helper, dag *ir.DAG, runID string, start
 type countingLiveness struct {
 	runLiveness
 	checks atomic.Int32
+}
+
+func (l *countingLiveness) IsRunAlive(ctx context.Context, groupName string, dagRun ir.DAGRunRef) (bool, error) {
+	l.checks.Add(1)
+	return l.runLiveness.IsRunAlive(ctx, groupName, dagRun)
 }
 
 func (l *countingLiveness) IsAttemptAlive(ctx context.Context, groupName string, dagRun ir.DAGRunRef, attemptID string) (bool, error) {
@@ -306,6 +340,14 @@ func requireWaitsWithoutStatus(t *testing.T, th test.Helper, stop *backgroundSto
 	t.Helper()
 
 	require.NoError(t, os.Remove(statusFilePath(t, th, attemptID)))
+	requireKeepsWaiting(t, stop)
+}
+
+// requireKeepsWaiting requires the restart to check the run's process
+// records twice more without returning.
+func requireKeepsWaiting(t *testing.T, stop *backgroundStop) {
+	t.Helper()
+
 	checks := stop.liveness.checks.Load()
 	var (
 		returned  bool

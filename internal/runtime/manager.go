@@ -215,10 +215,11 @@ func (m *Manager) Stop(ctx context.Context, dag *ir.DAG, dagRunID string) error 
 }
 
 // StopAttempt stops one attempt of a DAG-run, as Stop does for the run. It
-// changes no other attempt: while another attempt reads as the run's latest,
-// it only asks a live process of attemptID to stop over the run's socket, and
-// returns an error wrapping dagrun.ErrNoStatusData when the socket does not
-// answer.
+// changes no other attempt's saved state: while another attempt reads as the
+// run's latest, it only asks the run's socket to stop when attemptID holds a
+// fresh process record, and returns an error wrapping dagrun.ErrNoStatusData
+// when the socket does not answer. The socket belongs to the run, so a retry
+// that started after attemptID ended can receive that request.
 func (m *Manager) StopAttempt(ctx context.Context, dag *ir.DAG, dagRunID, attemptID string) error {
 	ctx = logger.WithValues(ctx, tag.DAG(dag.Name), tag.AttemptID(attemptID))
 	logger.Info(ctx, "Stopping DAG")
