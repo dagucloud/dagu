@@ -258,7 +258,10 @@ func (m *Manager) stopSingleDAGRun(ctx context.Context, dag *ir.DAG, dagRunID, a
 		alive bool
 		err   error
 	)
-	if attemptID != "" {
+	// While the named attempt is the run's latest, the run's record counts
+	// as it does for Stop, so a record whose attempt ID does not match, as
+	// one an earlier version wrote, still reaches the socket.
+	if attemptID != "" && findErr != nil {
 		alive, err = m.procRepository.IsAttemptAlive(ctx, dag.ProcGroup(), runRef, attemptID)
 	} else {
 		alive, err = m.procRepository.IsRunAlive(ctx, dag.ProcGroup(), runRef)

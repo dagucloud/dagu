@@ -1472,6 +1472,53 @@ func TestManagerStopAttemptLeavesOtherAttempt(t *testing.T) {
 	require.False(t, aborting)
 }
 
+// While the named attempt is the run's latest, StopAttempt reaches the run's
+// socket on a fresh record of the run whose attempt ID does not match, as one
+// an earlier version wrote, as Stop does.
+func TestManagerStopAttemptLatestReachesSocket(t *testing.T) {
+	t.Parallel()
+
+	th := test.Setup(t)
+	ctx := th.Context
+	dag := th.DAG(t, "steps:\n  - run: echo hold\n")
+	const dagRunID = "stop-attempt-socket"
+	attempt, err := th.DAGRunRepository.CreateAttempt(ctx, dag.DAG, time.Now().Add(-time.Minute), dagRunID, persis.DAGRunCreateAttemptOptions{})
+	require.NoError(t, err)
+	require.NoError(t, attempt.Open(ctx))
+	running := testNewStatus(dag.DAG, dagRunID, ir.Running, ir.NodeRunning)
+	running.AttemptID = attempt.ID()
+	require.NoError(t, attempt.Write(ctx, running))
+	require.NoError(t, attempt.Close(ctx))
+	handle, err := th.ProcRepository.Acquire(ctx, dag.ProcGroup(), procctrl.ProcMeta{
+		Name:         dag.Name,
+		DAGRunID:     dagRunID,
+		AttemptID:    "legacy",
+		RootName:     dag.Name,
+		RootDAGRunID: dagRunID,
+	})
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = handle.Stop(context.Background()) })
+
+	stopped := make(chan struct{}, 1)
+	stopServer := startSocketServer(t, ctx, th.DAGRunMgr.SocketAddr(ir.NewDAGRunRef(dag.Name, dagRunID)), func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost {
+			select {
+			case stopped <- struct{}{}:
+			default:
+			}
+		}
+		w.WriteHeader(http.StatusOK)
+	})
+	t.Cleanup(stopServer)
+
+	require.NoError(t, th.DAGRunMgr.StopAttempt(ctx, dag.DAG, dagRunID, attempt.ID()))
+	select {
+	case <-stopped:
+	default:
+		require.FailNow(t, "the stop did not reach the run's socket")
+	}
+}
+
 // createWaitingRootAttempt records a root run whose process reached a waiting
 // checkpoint and exited.
 func createWaitingRootAttempt(t *testing.T, th test.Helper, dag *ir.DAG, dagRunID string) dagrun.Attempt {
