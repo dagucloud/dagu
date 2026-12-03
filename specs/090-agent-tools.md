@@ -17,7 +17,8 @@ Implemented:
 - The key `params` of an entry of `dags`: fixed inputs and `from_ai`. For
   now `dagu validate` also rejects a reference to a secret in a fixed input,
   by the name of the secret or of the variable that an env secret reads,
-  because Dagu does not mask the params of a child run.
+  whole or by a JSON path such as `${TOKEN.key}`, because Dagu does not
+  mask the params of a child run.
 
 Not implemented yet: the keys `skills`, `max_tools`, `tool_result_max_bytes`
 and `tool_for`; the inline entry of `mcp_servers`; the configuration block

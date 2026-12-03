@@ -6,6 +6,7 @@ package spec
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 
@@ -281,15 +282,28 @@ func validateToolInputSecrets(dag *ir.DAG) ir.ErrorList {
 		if !field.fixedToolInput {
 			continue
 		}
-		for _, name := range cmnvalue.EnvReferenceNames(field.Value) {
-			secret, ok := shared[name]
-			if !ok {
-				continue
-			}
+		for _, name := range referencedSecretNames(field.Value, shared) {
 			errs = append(errs, ir.NewValidationError(field.Path, nil,
 				fmt.Errorf("step %q: a fixed input of a DAG tool cannot refer to %s, because the child run keeps its params unmasked; declare the secret in the tool DAG instead",
-					field.OwnerStepName, secretReference(name, secret))))
+					field.OwnerStepName, secretReference(name, shared[name]))))
 		}
 	}
 	return errs
+}
+
+// referencedSecretNames returns the names in shared that raw refers to, as a
+// whole value such as ${NAME} or by a JSON path into it such as ${NAME.key}.
+func referencedSecretNames(raw string, shared map[string]string) []string {
+	var names []string
+	for _, name := range cmnvalue.EnvReferenceNames(raw) {
+		if _, ok := shared[name]; ok {
+			names = append(names, name)
+		}
+	}
+	for _, name := range slices.Sorted(maps.Keys(shared)) {
+		if !slices.Contains(names, name) && cmnvalue.HasReferenceToNamespace(raw, name) {
+			names = append(names, name)
+		}
+	}
+	return names
 }
