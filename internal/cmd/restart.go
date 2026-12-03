@@ -307,12 +307,12 @@ func executeDAGWithRunID(
 	return nil
 }
 
-// runLiveness reports whether a run holds a fresh process record.
-type runLiveness interface {
-	IsRunAlive(ctx context.Context, groupName string, dagRun ir.DAGRunRef) (bool, error)
+// attemptLiveness reports whether an attempt holds a fresh process record.
+type attemptLiveness interface {
+	IsAttemptAlive(ctx context.Context, groupName string, dagRun ir.DAGRunRef, attemptID string) (bool, error)
 }
 
-func stopDAGIfRunning(ctx context.Context, cli runtime.Manager, procs runLiveness, dag *ir.DAG, dagRunID string) error {
+func stopDAGIfRunning(ctx context.Context, cli runtime.Manager, procs attemptLiveness, dag *ir.DAG, dagRunID string) error {
 	dagStatus, err := cli.GetCurrentStatus(ctx, dag, dagRunID)
 	if err != nil {
 		return fmt.Errorf("failed to get current status: %w", err)
@@ -338,17 +338,23 @@ func stopDAGIfRunning(ctx context.Context, cli runtime.Manager, procs runLivenes
 // the record is fresh or, as for a stale-run repair, its process lives.
 //
 // A stop goes by run ID and acts on the run's latest status, so it is sent
-// only after the attempt's own status read as running. Sent while an earlier
-// attempt reads as the latest, it could end that attempt instead.
-func stopRunningDAG(ctx context.Context, cli runtime.Manager, procs runLiveness, dag *ir.DAG, running *ir.DAGRunStatus) error {
+// once, right after the attempt's own status read as running. Sent while an
+// earlier attempt reads as the latest, it could end that attempt instead.
+func stopRunningDAG(ctx context.Context, cli runtime.Manager, procs attemptLiveness, dag *ir.DAG, running *ir.DAGRunStatus) error {
 	const stopPollInterval = 100 * time.Millisecond
 	local := running.WorkerID == "" || running.WorkerID == "local"
+	stopSent := false
 	for readOwn := true; ; {
-		// The status file can go missing between the read and the stop. The
-		// stop then fails unless the run's socket answers, and the check
-		// below settles whether the run still runs.
-		if readOwn {
-			if err := cli.Stop(ctx, dag, running.DAGRunID); err != nil && (!local || !errors.Is(err, dagrun.ErrNoStatusData)) {
+		if readOwn && !stopSent {
+			err := cli.Stop(ctx, dag, running.DAGRunID)
+			switch {
+			case err == nil:
+				stopSent = true
+			case local && errors.Is(err, dagrun.ErrNoStatusData):
+				// The status file went missing after the read and the run's
+				// socket did not answer, so the stop did not reach the run.
+				// It is sent again once the attempt's status reads again.
+			default:
 				return err
 			}
 		}
@@ -386,12 +392,14 @@ func isRunRunning(ctx context.Context, cli runtime.Manager, dag *ir.DAG, dagRunI
 // isLocalAttemptRunning reports whether the local attempt still runs, by its
 // own status when it can be read, and otherwise by its process. readOwn
 // reports whether the attempt's own status was read.
-func isLocalAttemptRunning(ctx context.Context, cli runtime.Manager, procs runLiveness, dag *ir.DAG, attempt *ir.DAGRunStatus) (running, readOwn bool, err error) {
+func isLocalAttemptRunning(ctx context.Context, cli runtime.Manager, procs attemptLiveness, dag *ir.DAG, attempt *ir.DAGRunStatus) (running, readOwn bool, err error) {
 	dagStatus, err := cli.GetCurrentStatus(ctx, dag, attempt.DAGRunID)
 	if err == nil && dagStatus.AttemptID == attempt.AttemptID {
 		return dagStatus.Status == ir.Running, true, nil
 	}
-	alive, aliveErr := procs.IsRunAlive(ctx, dag.ProcGroup(), attempt.DAGRun())
+	// The latest status may also belong to a newer attempt, a retry started
+	// after this one ended, so only this attempt's own record counts.
+	alive, aliveErr := procs.IsAttemptAlive(ctx, dag.ProcGroup(), attempt.DAGRun(), attempt.AttemptID)
 	if aliveErr != nil {
 		return false, false, fmt.Errorf("failed to check whether dag-run %s is alive: %w", attempt.DAGRunID, errors.Join(err, aliveErr))
 	}

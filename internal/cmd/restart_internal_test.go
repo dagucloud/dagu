@@ -175,6 +175,33 @@ func TestStopDAGIfRunningStaleHeartbeat(t *testing.T) {
 	require.NoError(t, <-stop.done)
 }
 
+// A retry of the run can start once the stopped attempt ends. The restart
+// then reads the retry's status and record, which say nothing of the stopped
+// attempt, and returns once that attempt released its own record.
+func TestStopDAGIfRunningNewerRetry(t *testing.T) {
+	t.Parallel()
+
+	th := test.Setup(t)
+	dag := th.DAG(t, "steps:\n  - run: echo hold\n")
+	const runID = "newer-retry"
+	// A run that started a minute ago is past the startup grace of a repair.
+	startedAt := time.Now().Add(-time.Minute)
+	stopped := writeAttempt(t, th, dag.DAG, runID, startedAt, false, ir.Running, 0, 0)
+	handle := acquireRunRecord(t, th, dag.DAG, runID, stopped.ID())
+	stop := startStop(t, th, dag.DAG, runID, stopped)
+
+	retry := writeAttempt(t, th, dag.DAG, runID, startedAt.Add(time.Second), true, ir.Running, 0, 0)
+	acquireRunRecord(t, th, dag.DAG, runID, retry.ID())
+	require.NoError(t, handle.Stop(th.Context))
+
+	select {
+	case err := <-stop.done:
+		require.NoError(t, err)
+	case <-time.After(10 * time.Second):
+		require.FailNow(t, "the restart kept waiting on the retry")
+	}
+}
+
 // writeAttempt records an attempt of the run with the status given and
 // closes it.
 func writeAttempt(t *testing.T, th test.Helper, dag *ir.DAG, runID string, startedAt time.Time, retry bool, st ir.Status, pid int, pidStartedAt int64, opts ...ir.StatusOption) dagrun.Attempt {
@@ -191,13 +218,13 @@ func writeAttempt(t *testing.T, th test.Helper, dag *ir.DAG, runID string, start
 
 // countingLiveness counts the process record checks a restart makes.
 type countingLiveness struct {
-	runLiveness
+	attemptLiveness
 	checks atomic.Int32
 }
 
-func (l *countingLiveness) IsRunAlive(ctx context.Context, groupName string, dagRun ir.DAGRunRef) (bool, error) {
+func (l *countingLiveness) IsAttemptAlive(ctx context.Context, groupName string, dagRun ir.DAGRunRef, attemptID string) (bool, error) {
 	l.checks.Add(1)
-	return l.runLiveness.IsRunAlive(ctx, groupName, dagRun)
+	return l.attemptLiveness.IsAttemptAlive(ctx, groupName, dagRun, attemptID)
 }
 
 // backgroundStop is a restart's stop of a run that runs in the background.
@@ -211,7 +238,7 @@ type backgroundStop struct {
 func startStop(t *testing.T, th test.Helper, dag *ir.DAG, runID string, attempt dagrun.Attempt) *backgroundStop {
 	t.Helper()
 
-	stop := &backgroundStop{done: make(chan error, 1), liveness: &countingLiveness{runLiveness: th.ProcRepository}}
+	stop := &backgroundStop{done: make(chan error, 1), liveness: &countingLiveness{attemptLiveness: th.ProcRepository}}
 	go func() {
 		stop.done <- stopDAGIfRunning(th.Context, th.DAGRunMgr, stop.liveness, dag, runID)
 	}()
