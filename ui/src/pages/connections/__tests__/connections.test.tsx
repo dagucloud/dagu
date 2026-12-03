@@ -834,6 +834,23 @@ describe('Device code sign-in', () => {
     ).toBeVisible();
   });
 
+  it('explains an expired code', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    deviceCodeRoutes();
+    mocks.routes['GET /connections/{name}/authorization'] = () => ({
+      phase: ConnectionAuthorizationPhase.failed,
+      reason: 'expired_token',
+    });
+
+    const dialog = await startSignIn(user);
+    await act(() => vi.advanceTimersByTimeAsync(2000));
+
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent(
+      'The code expired before anyone entered it. Try again for a new code.'
+    );
+  });
+
   it('explains a full server', async () => {
     const user = userEvent.setup();
     deviceCodeRoutes(

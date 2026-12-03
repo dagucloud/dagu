@@ -268,7 +268,7 @@ const ENDPOINT_FIELDS = [
   {
     key: 'deviceUrl',
     label: 'Device authorization URL',
-    hint: 'Optional.',
+    hint: 'Needed for a public client, which signs in with a code. Optional otherwise.',
   },
 ] as const;
 
@@ -459,7 +459,7 @@ function RegisterOAuth2App({
           id="oauth2-client-secret"
           label={ts('Client secret')}
           hint={ts(
-            'Optional. Leave it empty for a public client. Dagu stores the secret encrypted and never shows it again.'
+            'Optional. Leave it empty for a client without a secret, such as a desktop app that uses PKCE. Dagu stores the secret encrypted and never shows it again.'
           )}
         >
           <Input

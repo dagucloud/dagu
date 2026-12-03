@@ -652,6 +652,65 @@ describe('OAuth2 wizard', () => {
     });
   });
 
+  // A public client has no secret, so a secret typed before switching to
+  // it is never sent; the device URL is what makes the app usable.
+  it('registers a public client without a secret', async () => {
+    const user = userEvent.setup();
+    mocks.role = UserRole.admin;
+    routes([]);
+    mocks.routes['POST /oauth-apps'] = (init) => {
+      const registered = oauth2App({
+        clientType: OAuthClientType.public,
+        endpoints: (init.body as OAuthApp).endpoints,
+      });
+      mocks.routes['GET /oauth-apps'] = () => ({ apps: [registered] });
+      return registered;
+    };
+
+    const dialog = await openOAuth2Wizard(user);
+    const register = await within(dialog).findByRole('button', {
+      name: 'Register app',
+    });
+    await fill(user, within(dialog).getByLabelText('App name'), 'Example');
+    await fill(
+      user,
+      within(dialog).getByLabelText('Token URL'),
+      'https://auth.example.com/token'
+    );
+    await fill(user, within(dialog).getByLabelText('Client ID'), 'dagu');
+    await fill(user, within(dialog).getByLabelText('Client secret'), 's3cret');
+    await user.click(
+      within(dialog).getByRole('combobox', { name: 'Client type' })
+    );
+    await user.click(
+      await screen.findByRole('option', { name: 'Public client (device code)' })
+    );
+    expect(register).toBeDisabled();
+    await fill(
+      user,
+      within(dialog).getByLabelText('Device authorization URL'),
+      'https://auth.example.com/device'
+    );
+    await user.click(register);
+
+    expect(
+      await within(dialog).findByRole('radio', { name: /Example/ })
+    ).toBeChecked();
+    expect(mocks.bodies['POST /oauth-apps']).toEqual({
+      name: 'Example',
+      provider: 'oauth2',
+      clientId: 'dagu',
+      clientSecret: undefined,
+      clientType: OAuthClientType.public,
+      endpoints: {
+        tokenUrl: 'https://auth.example.com/token',
+        deviceUrl: 'https://auth.example.com/device',
+      },
+      pkce: true,
+      tokenAuth: undefined,
+    });
+  });
+
   // An app without an authorization URL serves only client credentials,
   // which an admin may choose; its page opens without signing in.
   it('creates a client credentials connection as admin', async () => {

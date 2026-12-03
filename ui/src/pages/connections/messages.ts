@@ -200,7 +200,8 @@ export const connectionMessages = defineMessages({
       'Needed to sign in an account. Leave it empty for an app used only with client credentials.',
     'Optional. Where a removed connection’s refresh token is revoked. Without it, Dagu revokes nothing.':
       'Optional. Where a removed connection’s refresh token is revoked. Without it, Dagu revokes nothing.',
-    'Optional.': 'Optional.',
+    'Needed for a public client, which signs in with a code. Optional otherwise.':
+      'Needed for a public client, which signs in with a code. Optional otherwise.',
     'Enter a full URL, such as https://auth.example.com/token.':
       'Enter a full URL, such as https://auth.example.com/token.',
     'The URL names no host.': 'The URL names no host.',
@@ -213,8 +214,8 @@ export const connectionMessages = defineMessages({
     'Use HTTPS. Plain HTTP works only to a loopback address, such as http://127.0.0.1.':
       'Use HTTPS. Plain HTTP works only to a loopback address, such as http://127.0.0.1.',
     'Client secret': 'Client secret',
-    'Optional. Leave it empty for a public client. Dagu stores the secret encrypted and never shows it again.':
-      'Optional. Leave it empty for a public client. Dagu stores the secret encrypted and never shows it again.',
+    'Optional. Leave it empty for a client without a secret, such as a desktop app that uses PKCE. Dagu stores the secret encrypted and never shows it again.':
+      'Optional. Leave it empty for a client without a secret, such as a desktop app that uses PKCE. Dagu stores the secret encrypted and never shows it again.',
     'Client type': 'Client type',
     'Web application': 'Web application',
     'Desktop app': 'Desktop app',
@@ -523,7 +524,8 @@ export const connectionMessages = defineMessages({
       '登录账号时需要。仅用于客户端凭据的应用可留空。',
     'Optional. Where a removed connection’s refresh token is revoked. Without it, Dagu revokes nothing.':
       '可选。删除连接时在此撤销其刷新令牌。未填写时，Dagu 不撤销任何令牌。',
-    'Optional.': '可选。',
+    'Needed for a public client, which signs in with a code. Optional otherwise.':
+      '公共客户端需要此项，它用代码登录。其他情况下可选。',
     'Enter a full URL, such as https://auth.example.com/token.':
       '请输入完整的 URL，例如 https://auth.example.com/token。',
     'The URL names no host.': '该 URL 未指定主机。',
@@ -535,8 +537,8 @@ export const connectionMessages = defineMessages({
     'Use HTTPS. Plain HTTP works only to a loopback address, such as http://127.0.0.1.':
       '请使用 HTTPS。纯 HTTP 仅适用于环回地址，例如 http://127.0.0.1。',
     'Client secret': '客户端密钥',
-    'Optional. Leave it empty for a public client. Dagu stores the secret encrypted and never shows it again.':
-      '可选。公共客户端请留空。Dagu 会加密保存密钥，且不会再次显示。',
+    'Optional. Leave it empty for a client without a secret, such as a desktop app that uses PKCE. Dagu stores the secret encrypted and never shows it again.':
+      '可选。没有密钥的客户端（如使用 PKCE 的桌面应用）请留空。Dagu 会加密保存密钥，且不会再次显示。',
     'Client type': '客户端类型',
     'Web application': 'Web 应用',
     'Desktop app': '桌面应用',
@@ -850,7 +852,8 @@ export const connectionMessages = defineMessages({
       'アカウントのサインインに必要です。クライアント資格情報だけで使うアプリでは空のままにします。',
     'Optional. Where a removed connection’s refresh token is revoked. Without it, Dagu revokes nothing.':
       '任意。削除した接続のリフレッシュ トークンを失効させる場所です。指定しない場合、Dagu は何も失効させません。',
-    'Optional.': '任意。',
+    'Needed for a public client, which signs in with a code. Optional otherwise.':
+      'パブリッククライアントでは必須です。コードでサインインします。それ以外では任意です。',
     'Enter a full URL, such as https://auth.example.com/token.':
       'https://auth.example.com/token のような完全な URL を入力してください。',
     'The URL names no host.': 'URL にホストがありません。',
@@ -863,8 +866,8 @@ export const connectionMessages = defineMessages({
     'Use HTTPS. Plain HTTP works only to a loopback address, such as http://127.0.0.1.':
       'HTTPS を使ってください。プレーンな HTTP はループバック アドレス (http://127.0.0.1 など) にのみ使えます。',
     'Client secret': 'クライアント シークレット',
-    'Optional. Leave it empty for a public client. Dagu stores the secret encrypted and never shows it again.':
-      '任意。パブリック クライアントでは空のままにします。Dagu はシークレットを暗号化して保存し、再び表示することはありません。',
+    'Optional. Leave it empty for a client without a secret, such as a desktop app that uses PKCE. Dagu stores the secret encrypted and never shows it again.':
+      '任意。PKCE を使うデスクトップアプリなど、シークレットのないクライアントでは空のままにします。Dagu はシークレットを暗号化して保存し、再び表示することはありません。',
     'Client type': 'クライアントの種類',
     'Web application': 'Web アプリケーション',
     'Desktop app': 'デスクトップ アプリ',
@@ -1186,7 +1189,8 @@ export const connectionMessages = defineMessages({
       'Nötig, um ein Konto anzumelden. Leer lassen für eine App, die nur Client-Anmeldedaten nutzt.',
     'Optional. Where a removed connection’s refresh token is revoked. Without it, Dagu revokes nothing.':
       'Optional. Hier wird das Refresh-Token einer entfernten Verbindung widerrufen. Ohne sie widerruft Dagu nichts.',
-    'Optional.': 'Optional.',
+    'Needed for a public client, which signs in with a code. Optional otherwise.':
+      'Für einen öffentlichen Client nötig, der sich mit einem Code anmeldet. Sonst optional.',
     'Enter a full URL, such as https://auth.example.com/token.':
       'Geben Sie eine vollständige URL ein, etwa https://auth.example.com/token.',
     'The URL names no host.': 'Die URL nennt keinen Host.',
@@ -1199,8 +1203,8 @@ export const connectionMessages = defineMessages({
     'Use HTTPS. Plain HTTP works only to a loopback address, such as http://127.0.0.1.':
       'Verwenden Sie HTTPS. Reines HTTP geht nur an eine Loopback-Adresse, etwa http://127.0.0.1.',
     'Client secret': 'Client-Secret',
-    'Optional. Leave it empty for a public client. Dagu stores the secret encrypted and never shows it again.':
-      'Optional. Für einen öffentlichen Client leer lassen. Dagu speichert das Secret verschlüsselt und zeigt es nie wieder an.',
+    'Optional. Leave it empty for a client without a secret, such as a desktop app that uses PKCE. Dagu stores the secret encrypted and never shows it again.':
+      'Optional. Für einen Client ohne Secret, etwa eine Desktop-App mit PKCE, leer lassen. Dagu speichert das Secret verschlüsselt und zeigt es nie wieder an.',
     'Client type': 'Client-Typ',
     'Web application': 'Webanwendung',
     'Desktop app': 'Desktop-App',
@@ -1522,7 +1526,8 @@ export const connectionMessages = defineMessages({
       'Nécessaire pour connecter un compte. Laissez-la vide pour une application utilisée uniquement avec les identifiants client.',
     'Optional. Where a removed connection’s refresh token is revoked. Without it, Dagu revokes nothing.':
       'Facultatif. Là où le jeton d’actualisation d’une connexion supprimée est révoqué. Sans elle, Dagu ne révoque rien.',
-    'Optional.': 'Facultatif.',
+    'Needed for a public client, which signs in with a code. Optional otherwise.':
+      'Nécessaire pour un client public, qui se connecte avec un code. Facultatif sinon.',
     'Enter a full URL, such as https://auth.example.com/token.':
       'Saisissez une URL complète, par exemple https://auth.example.com/token.',
     'The URL names no host.': 'L’URL ne nomme aucun hôte.',
@@ -1535,8 +1540,8 @@ export const connectionMessages = defineMessages({
     'Use HTTPS. Plain HTTP works only to a loopback address, such as http://127.0.0.1.':
       'Utilisez HTTPS. Le HTTP simple ne fonctionne que vers une adresse de bouclage, comme http://127.0.0.1.',
     'Client secret': 'Secret client',
-    'Optional. Leave it empty for a public client. Dagu stores the secret encrypted and never shows it again.':
-      'Facultatif. Laissez-le vide pour un client public. Dagu stocke le secret chiffré et ne l’affiche plus jamais.',
+    'Optional. Leave it empty for a client without a secret, such as a desktop app that uses PKCE. Dagu stores the secret encrypted and never shows it again.':
+      'Facultatif. Laissez-le vide pour un client sans secret, comme une application de bureau qui utilise PKCE. Dagu stocke le secret chiffré et ne l’affiche plus jamais.',
     'Client type': 'Type de client',
     'Web application': 'Application Web',
     'Desktop app': 'Application de bureau',

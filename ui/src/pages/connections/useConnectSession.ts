@@ -201,7 +201,7 @@ export function useConnectSession(
         return;
       }
       // The server caps the device code sessions it polls at once.
-      if (response.status === TOO_MANY_REQUESTS) {
+      if (deviceCode && response.status === TOO_MANY_REQUESTS) {
         throw new Error(
           ts(
             'Too many sign-ins with a code are waiting on this server. Try again once one ends.'
