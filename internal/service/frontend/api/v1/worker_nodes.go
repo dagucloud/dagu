@@ -15,7 +15,8 @@ import (
 )
 
 // ForgetWorkerNode forgets an offline worker node until its worker connects
-// again. Workers are shared by the whole server, so it needs the admin role.
+// again. Workers are shared by every project, so it needs the server-wide
+// admin role, whatever project the request addresses.
 func (a *API) ForgetWorkerNode(ctx context.Context, request api.ForgetWorkerNodeRequestObject) (api.ForgetWorkerNodeResponseObject, error) {
 	if err := a.requireAdmin(ctx); err != nil {
 		return nil, err
