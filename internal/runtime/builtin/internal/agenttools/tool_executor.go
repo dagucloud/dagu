@@ -30,9 +30,6 @@ import (
 type ToolCallResult struct {
 	Result ir.ToolResult
 	SubRun ir.SubDAGRun
-	// Failed is set when the call did not succeed: the result has an error, or
-	// the child run ended with a status other than success.
-	Failed bool
 }
 
 // failedRunText starts the content of a result when the child run of a tool
@@ -76,13 +73,11 @@ func (e *ToolExecutor) ExecuteToolCalls(ctx context.Context, toolCalls []llmpkg.
 
 	for _, tc := range toolCalls {
 		result, subRun := e.executeToolCall(ctx, tc)
-		failed := result.Error != "" || strings.HasPrefix(result.Content, failedRunText)
 		result.Content = truncateToolText(result.Content, e.resultMaxBytes)
 		result.Error = truncateToolText(result.Error, e.resultMaxBytes)
 		results = append(results, ToolCallResult{
 			Result: result,
 			SubRun: subRun,
-			Failed: failed,
 		})
 	}
 
