@@ -53,7 +53,7 @@ func ensureResumeAdmission(
 				return errors.New("proc group is empty")
 			}
 			var err error
-			created, err = store.EnsureRetryAdmission(ctx, name, QueuePriorityLow, latest.DAGRun(), resumeAdmissionIdentity(latest))
+			created, err = store.EnsureRetryAdmission(ctx, name, PriorityOf(latest), latest.DAGRun(), resumeAdmissionIdentity(latest))
 			if err != nil {
 				return err
 			}

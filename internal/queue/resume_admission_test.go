@@ -27,7 +27,7 @@ func TestResumeAdmissionDispatchRace(t *testing.T) {
 		t.Run(order, func(t *testing.T) {
 			fixture := pendingResumeAdmission(t)
 			repository, queueStore, status := fixture.repository, fixture.queueStore, fixture.status
-			_, err := queueStore.EnsureRetryAdmission(t.Context(), status.Name, queue.QueuePriorityLow, status.DAGRun(), admissionIdentity(status))
+			_, err := queueStore.EnsureRetryAdmission(t.Context(), status.Name, queue.PriorityOf(status), status.DAGRun(), admissionIdentity(status))
 			require.NoError(t, err)
 			items, err := queueStore.List(t.Context(), status.Name)
 			require.NoError(t, err)
@@ -75,10 +75,45 @@ func TestResumeAdmissionDispatchRace(t *testing.T) {
 	}
 }
 
+// A resume keeps its run's queue priority: it stays ahead of a run queued
+// after its checkpoint, unless it resumes a backfill run, which waits behind.
+func TestResumeAdmissionPriority(t *testing.T) {
+	for _, backfill := range []bool{false, true} {
+		t.Run(map[bool]string{false: "ordinary", true: "backfill"}[backfill], func(t *testing.T) {
+			fixture := pendingResumeAdmission(t)
+			repository, queueStore, status := fixture.repository, fixture.queueStore, fixture.status
+			if backfill {
+				_, swapped, err := repository.CompareAndSwapLatestAttemptStatus(t.Context(), status.DAGRun(), status.AttemptID, ir.Queued,
+					func(latest *ir.DAGRunStatus) error {
+						latest.BackfillID = "backfill-1"
+						return nil
+					}, persis.DAGRunCompareAndSwapOptions{})
+				require.NoError(t, err)
+				require.True(t, swapped)
+			}
+			queuedLater := ir.NewDAGRunRef(status.Name, "queued-later")
+			require.NoError(t, queueStore.Enqueue(t.Context(), status.Name, queue.QueuePriorityHigh, queuedLater))
+			created, err := queue.EnqueueRetry(t.Context(), repository, queueStore, nil, status, queue.EnqueueRetryOptions{Resume: true})
+			require.NoError(t, err)
+			require.True(t, created)
+			items, err := queueStore.List(t.Context(), status.Name)
+			require.NoError(t, err)
+			require.Len(t, items, 2)
+			first, err := items[0].Data()
+			require.NoError(t, err)
+			want := status.DAGRun()
+			if backfill {
+				want = queuedLater
+			}
+			assert.Equal(t, want, *first)
+		})
+	}
+}
+
 func TestResumeAdmissionAcknowledgedBeforeDelete(t *testing.T) {
 	fixture := pendingResumeAdmission(t)
 	repository, queueStore, status := fixture.repository, fixture.queueStore, fixture.status
-	_, err := queueStore.EnsureRetryAdmission(t.Context(), status.Name, queue.QueuePriorityLow, status.DAGRun(), admissionIdentity(status))
+	_, err := queueStore.EnsureRetryAdmission(t.Context(), status.Name, queue.PriorityOf(status), status.DAGRun(), admissionIdentity(status))
 	require.NoError(t, err)
 	items, err := queueStore.List(t.Context(), status.Name)
 	require.NoError(t, err)
