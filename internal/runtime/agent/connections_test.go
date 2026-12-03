@@ -20,6 +20,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/runtime"
 	"github.com/dagucloud/dagu/v2/internal/runtime/agent"
 	"github.com/dagucloud/dagu/v2/internal/test"
+	"github.com/dagucloud/dagu/v2/internal/test/oauth2test"
 )
 
 // missingConnections fails the check of every connection, recording what
@@ -193,4 +194,50 @@ func TestStoreConnections(t *testing.T) {
 
 	_, err = checker.Connections("sales").Connection(ctx, "work")
 	require.ErrorIs(t, err, connection.ErrNotFound)
+}
+
+// An http.request step that names an mcp connection fails with the
+// refusal, and gets no token for masking before it runs: the stored token
+// expired, so getting one would call the token endpoint.
+func TestRefusedConnectionGetsNoToken(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	provider := oauth2test.New(t, oauth2test.Options{ClientID: "client"})
+	stores := file.NewServerStores(&config.Config{Paths: config.PathsConfig{DataDir: t.TempDir()}})
+	store, err := stores.ConnectionStore()
+	require.NoError(t, err)
+	app, err := store.CreateApp(ctx, &connection.App{
+		Name: "Tracker", Provider: connection.ProviderMCP, Kind: connection.AppKindBYO,
+		ClientID: "client", ClientType: connection.ClientTypeWeb,
+		Endpoints: &connection.Endpoints{Authorize: provider.AuthorizeURL(), Token: provider.TokenURL()},
+	})
+	require.NoError(t, err)
+	stored, err := store.Create(ctx, &connection.Connection{
+		Workspace: "ops", Name: "work", Provider: connection.ProviderMCP, Resource: "https://mcp.example.com/mcp",
+		App: app.ID, Grant: connection.GrantAuthorizationCode,
+	})
+	require.NoError(t, err)
+	_, err = store.UpdateTokenState(ctx, stored, func(st *connection.TokenState) error {
+		st.Status = connection.TokenStatusConnected
+		st.RefreshToken = "rt-1"
+		st.AccessTokens = map[string]connection.AccessToken{"": {Token: "at-1", ExpiresAt: time.Now().Add(-time.Minute)}}
+		return nil
+	})
+	require.NoError(t, err)
+
+	checker := agent.NewStoreConnectionChecker(stores.ConnectionStore, stores.ConnectionLocks(), nil)
+	ctx = runtime.NewContext(ctx, &ir.DAG{Name: "refused"}, "run-1", "dag.log", runtime.WithConnections(checker.Connections("ops")))
+	node := runtime.NewNode(ir.Step{
+		Name: "get",
+		ExecutorConfig: ir.ExecutorConfig{Type: "http", Config: map[string]any{
+			"connection": "work", "method": "GET", "url": "https://mcp.example.com/items",
+		}},
+	}, runtime.NodeState{})
+	require.NoError(t, node.Prepare(ctx, t.TempDir(), "run-1"))
+	err = runtime.NewStepExecutor().Execute(ctx, node)
+	require.NoError(t, node.Teardown())
+
+	require.ErrorContains(t, err, `connection "work": with.connection cannot use an mcp connection`)
+	require.Zero(t, provider.TokenCalls())
 }
