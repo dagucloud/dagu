@@ -126,6 +126,8 @@ type Admission struct {
 	Queue    string                 `json:"queue"`
 	DAGRun   ir.DAGRunRef           `json:"dagRun"`
 	Identity RetryAdmissionIdentity `json:"identity"`
+	// EnqueuedAt orders the item among the items of its queue.
+	EnqueuedAt time.Time `json:"enqueuedAt"`
 }
 
 // AdmissionStore keeps the admissions of new runs, so that a run recorded as

@@ -85,15 +85,35 @@ func (s *QueueStore) EnsureRetryAdmission(ctx context.Context, name string, prio
 	if name == "" || dagRun.Name == "" || dagRun.ID == "" || identity.ID == "" || identity.AttemptID == "" {
 		return false, errors.New("queue store: incomplete retry admission identity")
 	}
-	if priority != queue.QueuePriorityHigh && priority != queue.QueuePriorityLow {
-		return false, fmt.Errorf("queue store: invalid queue priority %d", priority)
-	}
 	queuedAt, err := time.Parse(time.RFC3339Nano, identity.QueuedAt)
 	if err != nil {
 		return false, fmt.Errorf("queue store: invalid admission time: %w", err)
 	}
-	itemID := newQueueItemID(priority, fmt.Sprintf("%x", sha256.Sum256([]byte(identity.ID))), queuedAt)
-	payload := queueItemPayload{FileName: itemID + ".json", DAGRun: dagRun, QueuedAt: queuedAt, Admission: &identity}
+	return s.ensureAdmittedItem(ctx, name, priority, identity.ID, queueItemPayload{DAGRun: dagRun, QueuedAt: queuedAt, Admission: &identity})
+}
+
+// EnsureAdmissionItem creates the item of a new run's admission at most once,
+// ordered by the admission's EnqueuedAt.
+func (s *QueueStore) EnsureAdmissionItem(ctx context.Context, priority queue.QueuePriority, admission queue.Admission) (bool, error) {
+	identity := admission.Identity
+	if admission.Queue == "" || admission.DAGRun.Name == "" || admission.DAGRun.ID == "" ||
+		identity.ID == "" || identity.AttemptID == "" || admission.EnqueuedAt.IsZero() {
+		return false, errors.New("queue store: incomplete admission")
+	}
+	return s.ensureAdmittedItem(ctx, admission.Queue, priority, identity.ID,
+		queueItemPayload{DAGRun: admission.DAGRun, QueuedAt: admission.EnqueuedAt.UTC(), RunAdmission: &identity})
+}
+
+// ensureAdmittedItem creates payload as the item that admissionID names, or
+// confirms that item exists with the same payload. Reopening the store or
+// racing another publisher cannot create a second item.
+func (s *QueueStore) ensureAdmittedItem(ctx context.Context, name string, priority queue.QueuePriority, admissionID string, payload queueItemPayload) (bool, error) {
+	if priority != queue.QueuePriorityHigh && priority != queue.QueuePriorityLow {
+		return false, fmt.Errorf("queue store: invalid queue priority %d", priority)
+	}
+	queuedAt := payload.QueuedAt
+	itemID := newQueueItemID(priority, fmt.Sprintf("%x", sha256.Sum256([]byte(admissionID))), queuedAt)
+	payload.FileName = itemID + ".json"
 	data, err := persis.Encode(payload)
 	if err != nil {
 		return false, err
@@ -112,9 +132,9 @@ func (s *QueueStore) EnsureRetryAdmission(ctx context.Context, name string, prio
 		if err := persis.Decode(record, &existing); err != nil {
 			return false, err
 		}
-		if existing.FileName != payload.FileName || existing.DAGRun != dagRun ||
-			!existing.QueuedAt.Equal(queuedAt) || existing.Admission == nil || *existing.Admission != identity {
-			return false, errors.New("queue store: retry admission identity conflicts with existing item")
+		if existing.FileName != payload.FileName || existing.DAGRun != payload.DAGRun || !existing.QueuedAt.Equal(queuedAt) ||
+			!sameIdentity(existing.Admission, payload.Admission) || !sameIdentity(existing.RunAdmission, payload.RunAdmission) {
+			return false, errors.New("queue store: admission conflicts with existing item")
 		}
 	} else if err != nil {
 		return false, err
@@ -123,9 +143,13 @@ func (s *QueueStore) EnsureRetryAdmission(ctx context.Context, name string, prio
 	if err := s.mutateQueueIndexLocked(ctx, name, func(idx *queueReadIndex) bool {
 		return idx.append(priority, itemID)
 	}); err != nil {
-		return false, fmt.Errorf("queue store: index retry admission: %w", err)
+		return false, fmt.Errorf("queue store: index admitted item: %w", err)
 	}
 	return created, nil
+}
+
+func sameIdentity(a, b *queue.RetryAdmissionIdentity) bool {
+	return a == b || a != nil && b != nil && *a == *b
 }
 
 // RecordAdmission records a new run's admission in its queue, apart from the

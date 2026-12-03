@@ -4,6 +4,7 @@
 package store
 
 import (
+	"cmp"
 	"fmt"
 	"path/filepath"
 	"regexp"
@@ -25,6 +26,11 @@ type queueItemPayload struct {
 	DAGRun    ir.DAGRunRef                  `json:"dagRun"`
 	QueuedAt  time.Time                     `json:"queuedAt"`
 	Admission *queue.RetryAdmissionIdentity `json:"admission,omitempty"`
+	// RunAdmission binds a new run's item as Admission binds a checkpoint
+	// retry's. It has a field of its own because a binary that predates it
+	// discards an item whose Admission names a run that is not resuming,
+	// while it dispatches this item as an ordinary one.
+	RunAdmission *queue.RetryAdmissionIdentity `json:"runAdmission,omitempty"`
 }
 
 type queueItem struct {
@@ -106,7 +112,7 @@ func queueItemFromRecord(rec *persis.Record) (*queueItem, error) {
 		queuedAt:  queuedAt,
 		dagRun:    payload.DAGRun,
 		recordID:  rec.ID,
-		admission: payload.Admission,
+		admission: cmp.Or(payload.Admission, payload.RunAdmission),
 	}, nil
 }
 
