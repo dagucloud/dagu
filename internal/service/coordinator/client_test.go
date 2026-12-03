@@ -23,7 +23,6 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/persis"
 	"github.com/dagucloud/dagu/v2/internal/proto/convert"
 	"github.com/dagucloud/dagu/v2/internal/queue"
-	_ "github.com/dagucloud/dagu/v2/internal/runtime/builtin/chat"
 	"github.com/dagucloud/dagu/v2/internal/runtime/workspacebundle"
 	"github.com/dagucloud/dagu/v2/internal/service/coordinator"
 	"github.com/dagucloud/dagu/v2/internal/serviceregistry"
@@ -580,60 +579,6 @@ func TestClientDispatchRejectsFileDependenciesWithoutWorkspaceBundleDir(t *testi
 	}})
 	require.ErrorContains(t, err, "workspace bundle directory is not configured")
 	assert.NoDirExists(t, filepath.Join(root, "staging"))
-}
-
-// A worker gets no skill yet, so each dispatch of a DAG whose steps use skills
-// is refused before it reaches a coordinator: a start (from the CLI, the API,
-// a schedule or the queue), a retry, and a child run, also one that a run on a
-// worker dispatches with the bundle it holds.
-func TestClientDispatchRefusesSkills(t *testing.T) {
-	t.Parallel()
-
-	const chatStep = `steps:
-  - id: ask
-    action: chat.completion
-    with:
-      provider: local
-      model: m
-      prompt: hi
-      skills: [tone]
-`
-	tests := []struct {
-		name string
-		task dispatch.DispatchTask
-	}{
-		{name: "Start", task: dispatch.DispatchTask{Operation: dispatch.DispatchOperationStart, Definition: chatStep}},
-		{name: "Retry", task: dispatch.DispatchTask{
-			Operation:      dispatch.DispatchOperationRetry,
-			Definition:     chatStep,
-			PreviousStatus: &ir.DAGRunStatus{Name: "flow"},
-		}},
-		{name: "ChildWithBundle", task: dispatch.DispatchTask{
-			Operation:             dispatch.DispatchOperationStart,
-			Definition:            chatStep,
-			ParentDAGRunName:      "parent",
-			ParentDAGRunID:        "parent-run",
-			WorkspaceBundleDigest: "sha256-of-the-bundle",
-		}},
-		{name: "LocalDAG", task: dispatch.DispatchTask{
-			Operation:  dispatch.DispatchOperationStart,
-			Definition: "steps:\n  - call: helper\n---\nname: helper\n" + chatStep,
-		}},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-			task := tt.task
-			task.DAGRunID = "run-1"
-			task.Target = "flow"
-			client := coordinator.New(&mockServiceMonitor{}, coordinator.DefaultConfig())
-			err := client.Dispatch(context.Background(), dispatch.DispatchRequest{Task: &task})
-
-			var defErr *dispatch.DefinitionError
-			require.ErrorAs(t, err, &defErr)
-			assert.Contains(t, err.Error(), "cannot run on a worker yet")
-		})
-	}
 }
 
 func TestClientPoll(t *testing.T) {

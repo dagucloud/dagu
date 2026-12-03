@@ -18,7 +18,6 @@ import (
 	"math/rand/v2"
 	"net"
 	"os"
-	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -406,20 +405,13 @@ func newDispatchAttemptID() string {
 	return hex.EncodeToString(b)
 }
 
-// errSkillsOnWorker refuses the dispatch of a DAG whose steps use skills. A
-// worker gets no skill yet, and it must not read a skills directory of its
-// own.
-var errSkillsOnWorker = errors.New("a DAG whose steps use skills cannot run on a worker yet, because Dagu does not send the skills to the worker; run it without a worker")
-
 func (cli *clientImpl) prepareTaskWorkspace(ctx context.Context, task *dispatch.DispatchTask) error {
-	if strings.TrimSpace(task.Definition) == "" {
+	if task.WorkspaceBundleDigest != "" || strings.TrimSpace(task.Definition) == "" {
 		return nil
 	}
 
 	loadOpts := []spec.LoadOption{
 		spec.WithName(task.Target),
-		// The refusal of skills needs their names only.
-		spec.SkipSkillRead(),
 	}
 	if task.SourceWorkDir != "" {
 		loadOpts = append(loadOpts, spec.WithDefaultWorkingDir(task.SourceWorkDir))
@@ -431,16 +423,6 @@ func (cli *clientImpl) prepareTaskWorkspace(ctx context.Context, task *dispatch.
 		loadOpts = append(loadOpts, spec.WithParams(task.Params))
 	} else if task.Operation == dispatch.DispatchOperationRetry && task.PreviousStatus != nil && len(task.PreviousStatus.ParamsList) > 0 {
 		loadOpts = append(loadOpts, spec.WithParams(spec.QuoteRuntimeParams(task.PreviousStatus.ParamsList, nil)))
-	}
-	if task.WorkspaceBundleDigest != "" {
-		// A bundle was sent before. The definition is read again only for the
-		// refusal of skills, so the load runs nothing and fetches no schema.
-		dag, err := spec.LoadYAML(ctx, []byte(task.Definition),
-			append(loadOpts, spec.WithoutEval(), spec.SkipSchemaValidation())...)
-		if err == nil && usesSkills(dag) {
-			return &dispatch.DefinitionError{Err: errSkillsOnWorker}
-		}
-		return nil
 	}
 	var dag *ir.DAG
 	var err error
@@ -454,9 +436,6 @@ func (cli *clientImpl) prepareTaskWorkspace(ctx context.Context, task *dispatch.
 			return &dispatch.DefinitionError{Err: err}
 		}
 		return fmt.Errorf("load DAG for file dependency snapshot: %w", err)
-	}
-	if usesSkills(dag) {
-		return &dispatch.DefinitionError{Err: errSkillsOnWorker}
 	}
 	// A configured working_dir does not establish that this host owns the DAG source.
 	if task.SourceFile == "" && task.SourceWorkDir == "" && runtimeexec.HasDAGFileDependencies(dag) {
@@ -475,40 +454,6 @@ func (cli *clientImpl) prepareTaskWorkspace(ctx context.Context, task *dispatch.
 	}
 	runtimeexec.WithWorkspaceBundle(*desc)(task)
 	return nil
-}
-
-// usesSkills reports whether a step of the DAG, of a handler or of a local
-// DAG of its file lists skills.
-func usesSkills(dag *ir.DAG) bool {
-	var stepUses func(*ir.Step) bool
-	stepUses = func(step *ir.Step) bool {
-		if step == nil {
-			return false
-		}
-		if step.LLM != nil && step.LLM.HasSkills() {
-			return true
-		}
-		if step.Foreach != nil {
-			return slices.ContainsFunc(step.Foreach.Steps, func(s ir.Step) bool { return stepUses(&s) })
-		}
-		return false
-	}
-	if slices.ContainsFunc(dag.Steps, func(s ir.Step) bool { return stepUses(&s) }) {
-		return true
-	}
-	handlers := []*ir.Step{
-		dag.HandlerOn.Init, dag.HandlerOn.Failure, dag.HandlerOn.Success,
-		dag.HandlerOn.Abort, dag.HandlerOn.Exit, dag.HandlerOn.Wait,
-	}
-	if slices.ContainsFunc(handlers, stepUses) {
-		return true
-	}
-	for _, local := range dag.LocalDAGs {
-		if usesSkills(local) {
-			return true
-		}
-	}
-	return false
 }
 
 // Poll implements Client.

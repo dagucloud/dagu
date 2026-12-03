@@ -886,7 +886,7 @@ func (h *Handler) prepareDispatchTaskWorkspace(ctx context.Context, task *coordi
 		return nil
 	}
 
-	candidate, err := loadDispatchWorkspaceDAG(ctx, task, []byte(task.Definition), "")
+	candidate, err := loadDispatchWorkspaceDAG(ctx, task, []byte(task.Definition), "", h.stores(ctx).DAGRepository.DAGsDir())
 	if err != nil {
 		return status.Error(codes.InvalidArgument, "invalid dispatch DAG definition for workspace preparation: "+err.Error())
 	}
@@ -916,7 +916,7 @@ func (h *Handler) prepareDispatchTaskWorkspace(ctx context.Context, task *coordi
 		return status.Errorf(codes.FailedPrecondition, "authoritative DAG %q does not have a source file for dependency resolution", task.Target)
 	}
 
-	dag, err := loadDispatchWorkspaceDAG(ctx, task, authoritative.YamlData, authoritativeSource)
+	dag, err := loadDispatchWorkspaceDAG(ctx, task, authoritative.YamlData, authoritativeSource, h.stores(ctx).DAGRepository.DAGsDir())
 	if err != nil {
 		return status.Error(codes.FailedPrecondition, "failed to rebuild authoritative DAG for workspace preparation: "+err.Error())
 	}
@@ -950,11 +950,8 @@ func (h *Handler) prepareDispatchTaskWorkspace(ctx context.Context, task *coordi
 	return nil
 }
 
-func loadDispatchWorkspaceDAG(ctx context.Context, task *coordinatorv1.Task, definition []byte, sourceFile string) (*ir.DAG, error) {
-	loadOpts := []spec.LoadOption{spec.WithName(task.Target)}
-	if task.BaseConfig != "" {
-		loadOpts = append(loadOpts, spec.WithBaseConfigContent([]byte(task.BaseConfig)))
-	}
+func loadDispatchWorkspaceDAG(ctx context.Context, task *coordinatorv1.Task, definition []byte, sourceFile, dagsDir string) (*ir.DAG, error) {
+	loadOpts := taskDefinitionLoadOptions(task, dagsDir)
 	if task.Params != "" {
 		loadOpts = append(loadOpts, spec.WithParams(task.Params))
 	} else if task.Operation == coordinatorv1.Operation_OPERATION_RETRY && task.PreviousStatus != nil {
@@ -970,6 +967,20 @@ func loadDispatchWorkspaceDAG(ctx context.Context, task *coordinatorv1.Task, def
 		return spec.LoadYAMLAt(ctx, definition, sourceFile, loadOpts...)
 	}
 	return spec.LoadYAML(ctx, definition, loadOpts...)
+}
+
+// taskDefinitionLoadOptions returns the options to parse the definition of a
+// task. The DAGs directory lets the parse find the skills of a definition that
+// has no file.
+func taskDefinitionLoadOptions(task *coordinatorv1.Task, dagsDir string) []spec.LoadOption {
+	loadOpts := []spec.LoadOption{spec.WithName(task.Target)}
+	if task.BaseConfig != "" {
+		loadOpts = append(loadOpts, spec.WithBaseConfigContent([]byte(task.BaseConfig)))
+	}
+	if dagsDir != "" {
+		loadOpts = append(loadOpts, spec.WithDAGsDir(dagsDir))
+	}
+	return loadOpts
 }
 
 func dispatchBindErrorCode(err error) codes.Code {
