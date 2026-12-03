@@ -223,7 +223,7 @@ A process with no coordinator resolves a registry secret when the run starts.
 ### The key
 
 `untrusted: true` marks a step as untrusted, and `untrusted: false` marks it as trusted. The key is
-valid only on a step that runs a process.
+valid only on a step that runs a process on the Dagu host.
 
 An `agent.run` step with a CLI provider is always untrusted. The key `untrusted` is redundant on
 it, and `untrusted: false` on it is a validation error.
@@ -231,7 +231,9 @@ it, and `untrusted: false` on it is a validation error.
 `dagu validate` also rejects `untrusted`:
 
 - on a step with another action
-- on a step with `container`
+- on a step whose process runs in a container or on another host: a step with `container` or
+  `nodes`, a step that the DAG `container` or the DAG `ssh` runs, and a `harness.run` step whose
+  harness connects to a remote agent
 - in `defaults`. The error names the path `defaults.untrusted` and tells the author to set the key
   on each step.
 - on a step in the body of a `foreach` step. The error has the path
@@ -598,7 +600,7 @@ An untrusted step can leave files behind that a later trusted step reads. Dagu c
 - `secrets` on an untrusted step, including `untrusted: true` with `secrets`
 - `secrets` on a step that runs a process and has no key `untrusted`, in an agent DAG
 - a reference `${NAME}` to a secret that the step does not get, in a DAG with step scope
-- `untrusted` on a step that does not run a process, on a step with `container`, or in `defaults`
+- `untrusted` on a step that does not run a process on the Dagu host, or in `defaults`
 - `secrets` in `defaults`
 - `untrusted` or `secrets` on a step in the body of a `foreach` step, and `secrets` on a `foreach`
   step

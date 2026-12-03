@@ -824,6 +824,27 @@ steps:
 			wants: []string{"field 'steps[1].container.command[2]'", `step "gate" refers to ${steps.verify.outputs.verdict}`},
 		},
 		{
+			// A remote agent runs on another host, where no restricted user
+			// applies.
+			name: "untrusted on a step with a remote harness",
+			yaml: `
+harnesses:
+  adapter:
+    protocol: acp
+    transport: websocket
+    url: wss://agent.example/acp
+    cwd: /remote/workspace
+steps:
+  - id: ask
+    untrusted: true
+    action: harness.run
+    with:
+      provider: adapter
+      prompt: hello
+`,
+			wants: []string{"field 'steps[0].untrusted'", `untrusted step "ask" cannot use the harness "adapter", which connects to a remote agent`},
+		},
+		{
 			// The key comes from the template of a custom action, so the body
 			// step has no key of its own.
 			name: "untrusted from an action template on a foreach body step",

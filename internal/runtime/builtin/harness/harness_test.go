@@ -2433,8 +2433,9 @@ func TestRunContainerOnce_StdinScriptRejected(t *testing.T) {
 	assert.Equal(t, 1, exec.ExitCode())
 }
 
-// An untrusted step runs its agent as a process of the host: a container and
-// the required managed OpenCode service fail the attempt before it starts.
+// An untrusted step runs its agent as a process of the host: a container, a
+// remote agent and the required managed OpenCode service fail the attempt
+// before it starts.
 func TestUntrustedHarnessRunsOnTheHost(t *testing.T) {
 	t.Parallel()
 
@@ -2446,6 +2447,13 @@ func TestUntrustedHarnessRunsOnTheHost(t *testing.T) {
 	inContainer := &harnessExecutor{step: ir.Step{Name: "review", Container: &ir.Container{Image: "localhost/reviewer:latest"}}}
 	_, err = inContainer.runOnce(ctx, providerConfig{name: "claude"})
 	assert.EqualError(t, err, `harness: untrusted step "review" cannot run in a container`)
+
+	remote := &harnessExecutor{step: ir.Step{Name: "review"}}
+	_, err = remote.runOnce(ctx, providerConfig{name: "adapter", definition: &ir.HarnessDefinition{
+		Protocol:  ir.HarnessProtocolACP,
+		Transport: ir.HarnessTransportWebSocket,
+	}})
+	assert.EqualError(t, err, `harness: untrusted step "review" cannot use the remote agent "adapter"`)
 
 	managed := &harnessExecutor{step: ir.Step{Name: "review"}}
 	_, err = managed.runOnce(ctx, providerConfig{name: "opencode", managed: true, required: true})

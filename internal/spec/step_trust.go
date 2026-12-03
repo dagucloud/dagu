@@ -130,6 +130,21 @@ func stepsByPath(steps []trustStep) map[string]*ir.Step {
 	return byPath
 }
 
+// remoteHarness returns the first harness of the step that connects to a
+// remote agent, or "" when the step uses none.
+func remoteHarness(dag *ir.DAG, step *ir.Step) string {
+	if step.ExecutorConfig.Type != "harness" {
+		return ""
+	}
+	for _, attempt := range harnessAttempts(step.ExecutorConfig.Config) {
+		name := harnessProviderName(attempt)
+		if def := dag.Harnesses[name]; def != nil && def.IsRemote() {
+			return name
+		}
+	}
+	return ""
+}
+
 // foreachBodyTrustErrors rejects the keys secrets and untrusted on each step
 // of the body of a foreach step, at any depth. A body step can get them from
 // a custom action template, which the raw key check of the body does not see.
@@ -181,6 +196,11 @@ func validateStepTrust(dag *ir.DAG, writtenEnv types.EnvValue) ir.ErrorList {
 		if step.IsUntrusted() && dag.IsAgent() {
 			errs = append(errs, ir.NewValidationError(ts.path+".untrusted", nil,
 				fmt.Errorf("step %q: untrusted steps are not supported in an agent DAG yet", step.Name)))
+		}
+		// A remote agent runs on another host, where no restricted user applies.
+		if name := remoteHarness(dag, step); step.IsUntrusted() && name != "" {
+			errs = append(errs, ir.NewValidationError(ts.path+".untrusted", nil,
+				fmt.Errorf("untrusted step %q cannot use the harness %q, which connects to a remote agent: an untrusted step runs its agent as a process of this host", step.Name, name)))
 		}
 		if step.IsUntrusted() && step.Secrets != nil {
 			errs = append(errs, ir.NewValidationError(ts.path+".secrets", step.Secrets,
