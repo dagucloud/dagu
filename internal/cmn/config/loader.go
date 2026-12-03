@@ -2006,6 +2006,7 @@ func (l *ConfigLoader) applyGitSyncDefinition(cfg *Config, def *GitSyncDef) {
 	setIfNotEmpty(&cfg.GitSync.Repository, def.Repository)
 	setIfNotEmpty(&cfg.GitSync.Branch, def.Branch)
 	setIfNotEmpty(&cfg.GitSync.Path, def.Path)
+	setIfNotEmpty(&cfg.GitSync.InventoryPath, def.InventoryPath)
 
 	if def.PushEnabled != nil {
 		cfg.GitSync.PushEnabled = *def.PushEnabled
@@ -2882,6 +2883,7 @@ var envBindings = []envBinding{
 	{key: "git_sync.repository", env: "GITSYNC_REPOSITORY"},
 	{key: "git_sync.branch", env: "GITSYNC_BRANCH"},
 	{key: "git_sync.path", env: "GITSYNC_PATH"},
+	{key: "git_sync.inventory_path", env: "GITSYNC_INVENTORY_PATH"},
 	{key: "git_sync.push_enabled", env: "GITSYNC_PUSH_ENABLED"},
 	{key: "git_sync.auth.type", env: "GITSYNC_AUTH_TYPE"},
 	{key: "git_sync.auth.token", env: "GITSYNC_AUTH_TOKEN", secret: true},

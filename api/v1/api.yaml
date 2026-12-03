@@ -16805,6 +16805,11 @@ components:
           items:
             $ref: "#/components/schemas/ToolDefinition"
           description: "Tool definitions that were available to the LLM"
+        skillDefinitions:
+          type: array
+          items:
+            $ref: "#/components/schemas/SkillDefinition"
+          description: "Skills that the effective catalog offered to the LLM: name, description and hash of each. Absent when the step had no skill."
         stepStatus:
           $ref: "#/components/schemas/NodeStatus"
         stepStatusLabel:
@@ -17010,6 +17015,22 @@ components:
         - code
         - message
 
+    SkillDefinition:
+      type: object
+      description: "A skill that the effective catalog of a step offered to the LLM"
+      properties:
+        name:
+          type: string
+          description: "Name of the skill"
+        description:
+          type: string
+          description: "Description of the skill"
+        hash:
+          type: string
+          description: "Hash of the version of the skill that the step received"
+      required:
+        - name
+
     ToolDefinition:
       type: object
       description: "A tool definition that was available to the LLM"
@@ -17024,6 +17045,9 @@ components:
           type: object
           additionalProperties: true
           description: "JSON Schema describing the tool's parameters"
+        source:
+          type: string
+          description: "Where a tool of the catalog of a chat step comes from: dag:<name> for a DAG tool, or skills for load_skill. Absent for a tool outside that catalog, such as respond, and for an older run."
       required:
         - name
 

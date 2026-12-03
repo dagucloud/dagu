@@ -39,6 +39,15 @@ type SkillFile struct {
 	Text *string `json:"text,omitempty"`
 }
 
+// SkillDefinition is a skill that the effective catalog of a step offered. It
+// is the record of the skill for the run.
+type SkillDefinition struct {
+	Name        string `json:"name"`
+	Description string `json:"description,omitempty"`
+	// Hash is the hash of the version of the skill that the step received.
+	Hash string `json:"hash,omitempty"`
+}
+
 // SkillEntries returns the skills that the llm block, the steps and the
 // handlers of the DAGs and of their local DAGs list, each name once, sorted by name. A load of a
 // DAG with the entries of the DAG it was built from gives each step the skills

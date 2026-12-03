@@ -11,6 +11,8 @@ import (
 	"text/tabwriter"
 
 	"github.com/dagucloud/dagu/v2/internal/gitsync"
+	"github.com/dagucloud/dagu/v2/internal/persis/file"
+	"github.com/dagucloud/dagu/v2/internal/project"
 	"github.com/spf13/cobra"
 )
 
@@ -180,6 +182,9 @@ func runSyncPull(ctx *Context, _ []string) error {
 		}
 		if len(result.Conflicts) > 0 {
 			fmt.Printf("  Conflicts: %d sync items (require resolution)\n", len(result.Conflicts))
+		}
+		if result.InventoriesUpdated {
+			fmt.Println("  Node inventories updated")
 		}
 	} else {
 		fmt.Printf("Pull completed with issues: %s\n", result.Message)
@@ -668,5 +673,19 @@ func newSyncService(ctx *Context) (gitsync.Service, error) {
 	if !syncCfg.Enabled {
 		return nil, fmt.Errorf("git sync is not enabled, set gitSync.enabled=true in your config")
 	}
-	return gitsync.NewService(syncCfg, ctx.Config.Paths.DAGsDir, ctx.Config.Paths.WikiDir, ctx.Config.Paths.CalendarsDir, ctx.Config.Paths.DataDir), nil
+	var opts []gitsync.ServiceOption
+	if syncCfg.InventoryPath != "" {
+		// git_sync belongs to the default project, whatever project the
+		// command addresses.
+		settings, err := file.NewProjectSettings(ctx.Config, ctx.serverStores, project.DefaultName)
+		if err != nil {
+			return nil, err
+		}
+		inventories, err := settings.InventoryStore()
+		if err != nil {
+			return nil, err
+		}
+		opts = append(opts, gitsync.WithInventories(inventories))
+	}
+	return gitsync.NewService(syncCfg, ctx.Config.Paths.DAGsDir, ctx.Config.Paths.WikiDir, ctx.Config.Paths.CalendarsDir, ctx.Config.Paths.DataDir, opts...), nil
 }

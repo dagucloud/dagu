@@ -1794,11 +1794,12 @@ func (a *API) GetDAGRunStepMessages(ctx context.Context, request api.GetDAGRunSt
 	}
 
 	return api.GetDAGRunStepMessages200JSONResponse{
-		Messages:        toChatMessages(messages),
-		ToolDefinitions: toToolDefinitions(node.ToolDefinitions),
-		StepStatus:      api.NodeStatus(node.Status),
-		StepStatusLabel: api.NodeStatusLabel(node.Status.String()),
-		HasMore:         node.Status == ir.NodeRunning,
+		Messages:         toChatMessages(messages),
+		ToolDefinitions:  toToolDefinitions(node.ToolDefinitions),
+		SkillDefinitions: toSkillDefinitions(node.SkillDefinitions),
+		StepStatus:       api.NodeStatus(node.Status),
+		StepStatusLabel:  api.NodeStatusLabel(node.Status.String()),
+		HasMore:          node.Status == ir.NodeRunning,
 	}, nil
 }
 
@@ -1837,11 +1838,12 @@ func (a *API) GetSubDAGRunStepMessages(ctx context.Context, request api.GetSubDA
 	}
 
 	return api.GetSubDAGRunStepMessages200JSONResponse{
-		Messages:        toChatMessages(messages),
-		ToolDefinitions: toToolDefinitions(node.ToolDefinitions),
-		StepStatus:      api.NodeStatus(node.Status),
-		StepStatusLabel: api.NodeStatusLabel(node.Status.String()),
-		HasMore:         node.Status == ir.NodeRunning,
+		Messages:         toChatMessages(messages),
+		ToolDefinitions:  toToolDefinitions(node.ToolDefinitions),
+		SkillDefinitions: toSkillDefinitions(node.SkillDefinitions),
+		StepStatus:       api.NodeStatus(node.Status),
+		StepStatusLabel:  api.NodeStatusLabel(node.Status.String()),
+		HasMore:          node.Status == ir.NodeRunning,
 	}, nil
 }
 

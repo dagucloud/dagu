@@ -418,6 +418,9 @@ own, with the same pull, push, auto sync, and conflict handling.
   repository that `git_sync` syncs, `git_sync` leaves that path out, and
   when `paths.projects_dir` lies inside `paths.dags_dir`, `git_sync` leaves
   `paths.projects_dir` out.
+- A project's git sync may name an inventory file, which each pull applies
+  to the project's node inventories, as `git_sync.inventory_path` does for
+  the default project ([RFC 012](012-node-inventory.md#git-sync)).
 
 ### Library
 

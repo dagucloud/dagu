@@ -192,16 +192,7 @@ func (s *InventoryStore) Delete(ctx context.Context, id string, version int64) e
 		if err := held(); err != nil {
 			return err
 		}
-		err = s.col.CompareAndDelete(ctx, current.rec)
-		switch {
-		case errors.Is(err, persis.ErrNotFound):
-			return inventory.ErrNotFound
-		case errors.Is(err, persis.ErrConflict):
-			return inventory.ErrStale
-		case err != nil:
-			return fmt.Errorf("inventory store: delete %q: %w", id, err)
-		}
-		return nil
+		return s.delete(ctx, current)
 	})
 }
 
@@ -213,7 +204,7 @@ func (s *InventoryStore) Import(ctx context.Context, invs []inventory.Inventory,
 		if err != nil {
 			return err
 		}
-		plan, err := planImport(all, invs, opts.Replace)
+		plan, err := planImport(all, invs, opts)
 		if err != nil {
 			return err
 		}
@@ -224,9 +215,19 @@ func (s *InventoryStore) Import(ctx context.Context, invs []inventory.Inventory,
 		if err := s.forgetChanged(ctx, inventoriesOf(all), plan.after); err != nil {
 			return err
 		}
-		// Each inventory is stored on its own. When this stops partway, the
-		// ones stored so far stay, the result names them, and the same import
-		// with Replace finishes.
+		// Each inventory is stored or deleted on its own. When this stops
+		// partway, the changes so far stay, the result names them, and the
+		// same import finishes. Deletions go first, so a node that moves out
+		// of a deleted inventory is never stored twice.
+		for _, current := range plan.pruned {
+			if err := held(); err != nil {
+				return err
+			}
+			if err := s.delete(ctx, current); err != nil {
+				return err
+			}
+			result.Deleted = append(result.Deleted, current.stored.Name)
+		}
 		for _, step := range plan.steps {
 			if err := held(); err != nil {
 				return err
@@ -358,6 +359,19 @@ func (s *InventoryStore) create(ctx context.Context, inv inventory.Inventory) (i
 	return inventory.Stored{}, fmt.Errorf("inventory store: create %q: no free ID after %d attempts", inv.Name, createAttempts)
 }
 
+func (s *InventoryStore) delete(ctx context.Context, current storedInventory) error {
+	err := s.col.CompareAndDelete(ctx, current.rec)
+	switch {
+	case errors.Is(err, persis.ErrNotFound):
+		return inventory.ErrNotFound
+	case errors.Is(err, persis.ErrConflict):
+		return inventory.ErrStale
+	case err != nil:
+		return fmt.Errorf("inventory store: delete %q: %w", current.stored.ID, err)
+	}
+	return nil
+}
+
 func (s *InventoryStore) replace(ctx context.Context, current storedInventory, inv inventory.Inventory) (inventory.Stored, error) {
 	inv.ID = current.stored.ID
 	next := inventoryStoredRecord{
@@ -383,10 +397,12 @@ func (s *InventoryStore) replace(ctx context.Context, current storedInventory, i
 	return storedOf(next), nil
 }
 
-// importPlan is a checked import: the inventories to create, and those that
-// replace a stored one.
+// importPlan is a checked import: the inventories to create, those that
+// replace a stored one, and the stored ones that a pruning import deletes.
 type importPlan struct {
 	steps []importStep
+	// pruned lists the stored inventories to delete, in name order.
+	pruned []storedInventory
 	// after is every inventory as the import leaves them.
 	after []inventory.Inventory
 }
@@ -397,10 +413,11 @@ type importStep struct {
 	current *storedInventory
 }
 
-func planImport(all []storedInventory, invs []inventory.Inventory, replace bool) (importPlan, error) {
+func planImport(all []storedInventory, invs []inventory.Inventory, opts inventory.ImportOptions) (importPlan, error) {
 	var (
 		plan     importPlan
 		errs     []error
+		replace  = opts.Replace || opts.Prune
 		replaced = make([]bool, len(all))
 		// accepted lists the imported inventories that the plan stores.
 		accepted = make([]inventory.Inventory, 0, len(invs))
@@ -432,11 +449,22 @@ func planImport(all []storedInventory, invs []inventory.Inventory, replace bool)
 	// the stored inventory that keeps the name.
 	set := make([]inventory.Inventory, 0, len(all)+len(accepted))
 	for i, e := range all {
-		if !replaced[i] {
+		switch {
+		case replaced[i]:
+			// An imported inventory takes its place.
+		case opts.Prune:
+			plan.pruned = append(plan.pruned, e)
+		default:
 			set = append(set, e.stored.Inventory)
 		}
 	}
 	set = append(set, accepted...)
+	slices.SortFunc(plan.pruned, func(a, b storedInventory) int {
+		return cmp.Or(
+			strings.Compare(strings.ToLower(a.stored.Name), strings.ToLower(b.stored.Name)),
+			strings.Compare(a.stored.ID, b.stored.ID),
+		)
+	})
 	if _, err := inventory.Resolve(set); err != nil {
 		errs = append(errs, err)
 	}
@@ -492,6 +520,9 @@ func (p importPlan) result() inventory.ImportResult {
 		} else {
 			r.Replaced = append(r.Replaced, step.inv.Name)
 		}
+	}
+	for _, e := range p.pruned {
+		r.Deleted = append(r.Deleted, e.stored.Name)
 	}
 	return r
 }

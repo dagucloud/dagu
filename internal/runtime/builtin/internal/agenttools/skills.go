@@ -25,7 +25,7 @@ const ReadSkillFileToolName = "read_skill_file"
 // maxListedSkillFiles bounds the list of files that load_skill returns.
 const maxListedSkillFiles = 100
 
-// skillToolSource is the source of the tool load_skill in the catalog record.
+// skillToolSource is the source of the skill tools in the catalog record.
 const skillToolSource = "skills"
 
 // SkillSet is the list of skills of a chat.completion step, in order. The
@@ -135,6 +135,20 @@ func (s *SkillSet) Apply(msgs []llmpkg.Message, mask func(string) string) []llmp
 		}
 	}
 	return append([]llmpkg.Message{{Role: llmpkg.RoleSystem, Content: text}}, msgs...)
+}
+
+// Definitions returns the record of the skills of the step, for the run. mask
+// hides the secret values of the run in each description, as Apply does in
+// the system message. It is nil when the step has no skill.
+func (s *SkillSet) Definitions(mask func(string) string) []ir.SkillDefinition {
+	if s == nil || len(s.skills) == 0 {
+		return nil
+	}
+	definitions := make([]ir.SkillDefinition, 0, len(s.skills))
+	for _, entry := range s.skills {
+		definitions = append(definitions, ir.SkillDefinition{Name: entry.Name, Description: mask(entry.Description), Hash: entry.Hash})
+	}
+	return definitions
 }
 
 // executeSkillToolCall runs load_skill or read_skill_file.
