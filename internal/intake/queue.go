@@ -86,8 +86,11 @@ type QueuedRun struct {
 }
 
 // EnqueueRun creates a queued DAG-run attempt, writes the queued status, closes
-// the attempt, then publishes the queue item. If any post-create step fails, the
-// created attempt is rolled back.
+// the attempt, then publishes the queue item. If a step before the status is
+// written fails, the created attempt is rolled back. When the queue store
+// records admissions, a run whose status is written is kept, and a failed
+// publication is left to queue.RepairAdmissions; with any other queue store, a
+// failed publication rolls the run back.
 func EnqueueRun(ctx context.Context, req QueueRequest) (*QueuedRun, error) {
 	if err := req.validate(); err != nil {
 		return nil, err
@@ -127,12 +130,24 @@ func EnqueueRun(ctx context.Context, req QueueRequest) (*QueuedRun, error) {
 	}()
 
 	status := queuedStatus(req, dagRun, attempt.ID(), logFile, artifactDir, now)
+	admissions, recoverable := req.QueueStore.(queue.AdmissionStore)
+	var admission queue.Admission
+	if recoverable {
+		// Recorded before the status, so every run recorded as queued has an
+		// admission the scheduler can publish.
+		admission = queue.NewAdmission(queueName, &status)
+		if err := admissions.RecordAdmission(ctx, admission); err != nil {
+			return nil, fmt.Errorf("failed to record queue admission: %w", err)
+		}
+	}
 	writeResult, err := writeQueuedStatus(ctx, attempt, status, req.ProceedOnStatusCloseErr)
 	if err != nil {
 		return nil, err
 	}
 
-	if err := req.QueueStore.Enqueue(ctx, queueName, queue.PriorityOf(&status), dagRun); err != nil {
+	if recoverable {
+		publishAdmission(ctx, req, admissions, admission)
+	} else if err := req.QueueStore.Enqueue(ctx, queueName, queue.PriorityOf(&status), dagRun); err != nil {
 		return nil, joinCloseAndEnqueue(
 			wrapCloseErr(writeResult.closeErr),
 			fmt.Errorf("failed to enqueue DAG run: %w", err),
@@ -149,6 +164,27 @@ func EnqueueRun(ctx context.Context, req QueueRequest) (*QueuedRun, error) {
 		ArtifactDir:    artifactDir,
 		StatusCloseErr: writeResult.closeErr,
 	}, nil
+}
+
+// publishAdmission puts a recorded run on its queue. A request for the same
+// run ID may have been refused since the run was recorded, so a failure keeps
+// the run, and its admission stays recorded for the scheduler to publish.
+func publishAdmission(ctx context.Context, req QueueRequest, store queue.AdmissionStore, admission queue.Admission) {
+	if err := queue.PublishAdmission(ctx, req.DAGRunRepository, store, admission); err != nil {
+		logger.Warn(ctx, "Failed to publish queued DAG run; the scheduler will publish it",
+			tag.DAG(req.DAG.Name),
+			tag.RunID(req.DAGRunID),
+			tag.Error(err),
+		)
+		return
+	}
+	if err := store.ForgetAdmission(ctx, admission); err != nil {
+		logger.Warn(ctx, "Failed to forget published queue admission",
+			tag.DAG(req.DAG.Name),
+			tag.RunID(req.DAGRunID),
+			tag.Error(err),
+		)
+	}
 }
 
 func (r QueueRequest) validate() error {
