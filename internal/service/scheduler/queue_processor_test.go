@@ -420,23 +420,31 @@ func TestQueueProcessor_RechecksDistributedCapacityAfterLeaseRelease(t *testing.
 	assert.Equal(t, int32(1), dispatcher.callCount.Load())
 }
 
+// A dispatch failure that changes no queue state parks the queue until the
+// fallback interval, also when a refusal only mentions a lost admission.
 func TestQueueProcessor_DefersUnchangedDistributedDispatchFailure(t *testing.T) {
-	f := newQueueFixture(t).withDAG("distributed-dispatch-error-dag", 1).
-		withProcessor(config.Queues{}).
-		simulateQueue(1, false)
-	dispatcher := &mockDispatcher{errFunc: func(int32) error {
-		return errors.New("dispatch unavailable")
-	}}
-	f.processor.dagExecutor = NewDAGExecutor(dispatcher, nil, config.ExecutionModeDistributed, "")
-	f.enqueueRuns(1)
+	for name, dispatchErr := range map[string]error{
+		"unavailable": errors.New("dispatch unavailable"),
+		"other refusal": backoff.PermanentError(status.Error(codes.FailedPrecondition,
+			"missing dependency "+dispatch.ErrDispatchAdmissionNotFound.Error()+".txt")),
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newQueueFixture(t).withDAG("distributed-dispatch-error-dag", 1).
+				withProcessor(config.Queues{}).
+				simulateQueue(1, false)
+			dispatcher := &mockDispatcher{errFunc: func(int32) error { return dispatchErr }}
+			f.processor.dagExecutor = NewDAGExecutor(dispatcher, nil, config.ExecutionModeDistributed, "")
+			f.enqueueRuns(1)
 
-	f.processor.ProcessQueueItems(f.ctx, f.dag.Name)
-	f.processor.ProcessQueueItems(f.ctx, f.dag.Name)
+			f.processor.ProcessQueueItems(f.ctx, f.dag.Name)
+			f.processor.ProcessQueueItems(f.ctx, f.dag.Name)
 
-	assert.Equal(t, int32(1), dispatcher.callCount.Load())
-	items, err := f.queueStore.List(f.ctx, f.dag.Name)
-	require.NoError(t, err)
-	require.Len(t, items, 1)
+			assert.Equal(t, int32(1), dispatcher.callCount.Load())
+			items, err := f.queueStore.List(f.ctx, f.dag.Name)
+			require.NoError(t, err)
+			require.Len(t, items, 1)
+		})
+	}
 }
 
 // A coordinator that finds a queue admission expired deletes it and refuses

@@ -1681,12 +1681,21 @@ func isNoAvailableWorker(err error) bool {
 	return strings.Contains(strings.ToLower(errorMessage(err)), "no available workers")
 }
 
+// dispatchAdmissionLostMessage is the coordinator's message when it refuses
+// to bind a handoff whose queue admission is gone.
+var dispatchAdmissionLostMessage = "failed to enqueue task: " + dispatch.ErrDispatchAdmissionNotFound.Error()
+
 // isDispatchAdmissionLost reports a handoff the coordinator refused because
 // its queue admission had expired or been released before it was bound.
 func isDispatchAdmissionLost(err error) bool {
-	st, ok := status.FromError(err)
-	return ok && st.Code() == codes.FailedPrecondition &&
-		strings.Contains(st.Message(), dispatch.ErrDispatchAdmissionNotFound.Error())
+	// The status itself, not one that FromError builds around the message
+	// of an error that wraps it.
+	var withStatus interface{ GRPCStatus() *status.Status }
+	if !errors.As(err, &withStatus) {
+		return false
+	}
+	st := withStatus.GRPCStatus()
+	return st.Code() == codes.FailedPrecondition && st.Message() == dispatchAdmissionLostMessage
 }
 
 // isWorkerNodeUnreachable reports a dispatch of a run bound to a worker node
