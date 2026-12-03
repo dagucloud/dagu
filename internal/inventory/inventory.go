@@ -117,11 +117,14 @@ func DecodeNode(data []byte) (Node, error) {
 }
 
 // DecodeList reads a JSON array of inventories, as an export holds. An unknown
-// field is an error.
+// field is an error, and so is any value but an array.
 func DecodeList(data []byte) ([]Inventory, error) {
 	var list []Inventory
 	if err := decodeStrict(data, &list); err != nil {
 		return nil, err
+	}
+	if list == nil {
+		return nil, errors.New("invalid inventory JSON: expected an array")
 	}
 	return list, nil
 }

@@ -516,7 +516,7 @@ func NewServer(setup ServerConfig, opts ...ServerOption) (*Server, error) {
 		auditStore = closer
 	}
 	eventSvc := stores.Event
-	syncSvc := initSyncService(ctx, cfg)
+	syncSvc := initSyncService(ctx, cfg, stores.Inventory)
 	if syncSvc != nil {
 		apiOpts = append(apiOpts, apiv1.WithSyncService(syncSvc))
 	}
@@ -1018,13 +1018,18 @@ func (s *setupChecker) IsSetupRequired(ctx context.Context) bool {
 }
 
 // initSyncService creates and returns a Git sync service if enabled.
-func initSyncService(ctx context.Context, cfg *config.Config) gitsync.Service {
+// inventories are the default project's node inventories, or nil.
+func initSyncService(ctx context.Context, cfg *config.Config, inventories gitsync.InventoryStore) gitsync.Service {
 	if !cfg.GitSync.Enabled {
 		return nil
 	}
 
 	syncCfg := gitsync.NewConfigFromGlobal(cfg.GitSync)
-	svc := gitsync.NewService(syncCfg, cfg.Paths.DAGsDir, cfg.Paths.WikiDir, cfg.Paths.CalendarsDir, cfg.Paths.DataDir)
+	var opts []gitsync.ServiceOption
+	if inventories != nil {
+		opts = append(opts, gitsync.WithInventories(inventories))
+	}
+	svc := gitsync.NewService(syncCfg, cfg.Paths.DAGsDir, cfg.Paths.WikiDir, cfg.Paths.CalendarsDir, cfg.Paths.DataDir, opts...)
 
 	if syncCfg.AutoSync.Enabled {
 		if err := svc.Start(ctx); err != nil {

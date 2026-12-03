@@ -341,6 +341,35 @@ func TestInventoryStore_Import(t *testing.T) {
 		assert.Equal(t, "Osaka", nodes[0].InventoryName)
 	})
 
+	// tokyo01 moves from Tokyo, which the import leaves out, to Osaka.
+	t.Run("PruneDeletesUnnamed", func(t *testing.T) {
+		t.Parallel()
+		s, _ := setup(t)
+		_, err := s.Create(ctx, testInventory("Osaka", "osaka01"))
+		require.NoError(t, err)
+
+		next := []inventory.Inventory{testInventory("osaka", "osaka01", "tokyo01"), testInventory("Nagoya", "nagoya01")}
+		preview, err := s.Import(ctx, next, inventory.ImportOptions{Prune: true, DryRun: true})
+		require.NoError(t, err)
+		assert.Equal(t, []string{"Tokyo"}, preview.Deleted)
+
+		result, err := s.Import(ctx, next, inventory.ImportOptions{Prune: true})
+		require.NoError(t, err)
+		assert.Equal(t, inventory.ImportResult{
+			Created:  []string{"Nagoya"},
+			Replaced: []string{"osaka"},
+			Deleted:  []string{"Tokyo"},
+		}, result)
+
+		list, err := s.List(ctx)
+		require.NoError(t, err)
+		assert.Equal(t, []string{"Nagoya", "osaka"}, storedNames(list))
+		nodes, err := s.Named(ctx, []string{"tokyo01"})
+		require.NoError(t, err)
+		require.Len(t, nodes, 1)
+		assert.Equal(t, "osaka", nodes[0].InventoryName)
+	})
+
 	t.Run("DryRunStoresNothing", func(t *testing.T) {
 		t.Parallel()
 		s, tokyo := setup(t)
