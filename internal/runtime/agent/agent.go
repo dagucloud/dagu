@@ -185,6 +185,9 @@ type Agent struct {
 
 	// finished is true if the dag-run is finished.
 	finished atomic.Bool
+	// stoppedByDeadline reports that the run's deadline, before any other
+	// stop, stopped the run.
+	stoppedByDeadline atomic.Bool
 
 	// initFailed is true if initialization failed before the runner could start.
 	initFailed atomic.Bool
@@ -1532,7 +1535,7 @@ func (a *Agent) Run(ctx context.Context) (runErr error) {
 	finishedStatus := a.Status(ctx)
 	// The run's deadline stops the run, which can end before the steps'
 	// context, with a timer of its own for that deadline, sees it pass.
-	if lastErr == nil && finishedStatus.Status == ir.Aborted && errors.Is(ctx.Err(), context.DeadlineExceeded) {
+	if lastErr == nil && finishedStatus.Status == ir.Aborted && a.stoppedByDeadline.Load() {
 		lastErr = ctx.Err()
 		finishedStatus.Error = appendDAGRunError(finishedStatus.Error, lastErr)
 	}
@@ -2335,6 +2338,11 @@ func (a *Agent) watchCancelRequested(ctx context.Context, attempt runstate.Attem
 			// Only signal if the agent hasn't finished yet.
 			// This handles cancellation from the worker via heartbeat CancelledRuns.
 			// If the agent already finished normally, sending an extra SIGTERM is unnecessary.
+			if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+				a.lock.Lock()
+				a.stoppedByDeadline.Store(a.stopRequest == nil)
+				a.lock.Unlock()
+			}
 			if !a.finished.Load() {
 				// The run's logger stays, so the stop is logged where the run logs.
 				a.stopChildren(context.WithoutCancel(ctx), syscall.SIGTERM, true)

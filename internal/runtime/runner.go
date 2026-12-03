@@ -336,8 +336,9 @@ func (r *Runner) Run(ctx context.Context, plan *Plan, progressCh chan ProgressUp
 	}
 
 	// The run's deadline ends the run as a stop does, whether it ends the
-	// steps before or after a stop is requested.
-	if r.runDeadlineEnded(ctx) && r.stoppedEarly(plan) {
+	// steps before or after a stop is requested, and however a step it ended
+	// reports it.
+	if r.runDeadlineEnded(ctx) {
 		r.setCanceled()
 	}
 

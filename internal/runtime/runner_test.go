@@ -925,7 +925,8 @@ func TestRunner(t *testing.T) {
 		assert.Equal(t, ir.NodeAborted, plan.GetNodeByName("1").State().Status)
 	})
 	// A step's own timeout that passes before the run's deadline fails the
-	// step and the run, even when the run's deadline passes while it stops.
+	// step. The run's deadline that passes while it stops still aborts the
+	// run, as any step that ends failed when the deadline ends the run.
 	t.Run("StepTimeoutBeforeRunDeadline", func(t *testing.T) {
 		t.Parallel()
 		r := setupRunner(t)
@@ -939,7 +940,7 @@ func TestRunner(t *testing.T) {
 		ctx, err := runWithDeadline(t, r, plan, 250*time.Millisecond)
 
 		require.ErrorContains(t, err, "step timed out")
-		assert.Equal(t, ir.Failed, r.runner.Status(ctx, plan.Plan))
+		assert.Equal(t, ir.Aborted, r.runner.Status(ctx, plan.Plan))
 		assert.Equal(t, ir.NodeFailed, plan.GetNodeByName("1").State().Status)
 	})
 	// The run's deadline that passes while a step waits to be retried is the

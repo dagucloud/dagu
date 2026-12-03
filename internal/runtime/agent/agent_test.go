@@ -149,6 +149,25 @@ func registerContextBoundExecutor(t *testing.T) (string, <-chan struct{}) {
 	return executorType, started
 }
 
+// gatedExecutor signals running when it starts and returns once gate is
+// closed, whatever stops it.
+type gatedExecutor struct {
+	running chan<- struct{}
+	gate    <-chan struct{}
+}
+
+func (gatedExecutor) SetStdout(io.Writer) {}
+
+func (gatedExecutor) SetStderr(io.Writer) {}
+
+func (gatedExecutor) Kill(os.Signal) error { return nil }
+
+func (e gatedExecutor) Run(context.Context) error {
+	close(e.running)
+	<-e.gate
+	return nil
+}
+
 // earlyDeadlineContext ends with context.DeadlineExceeded when expire is
 // called, whatever deadline it reports, so a test orders its end against a
 // timer another context sets for that deadline.
@@ -1571,6 +1590,49 @@ handler_on:
 		require.NoError(t, err)
 		require.Equal(t, ir.Aborted, status.Status)
 		require.Equal(t, ir.NodeNotStarted, status.OnFailure.Status)
+	})
+	// A run stopped before its deadline is not reported as ended by the
+	// deadline, even when the deadline passes while its abort handler runs.
+	t.Run("StopBeforeDeadlineIsNotDeadline", func(t *testing.T) {
+		t.Parallel()
+		th := test.Setup(t)
+		executorType, started := registerContextBoundExecutor(t)
+		handlerType := "test-gated-" + t.Name()
+		handlerRunning, gate := make(chan struct{}), make(chan struct{})
+		runtimeexec.RegisterExecutor(handlerType, func(context.Context, ir.Step) (runtimeexec.Executor, error) {
+			return gatedExecutor{running: handlerRunning, gate: gate}, nil
+		}, nil, registry.ExecutorCapabilities{})
+		t.Cleanup(func() { runtimeexec.UnregisterExecutor(handlerType) })
+		dag := th.DAG(t, `steps:
+  - name: wait
+    action: noop
+handler_on:
+  abort:
+    action: noop
+`)
+		dag.Steps[0].ExecutorConfig = ir.ExecutorConfig{Type: executorType}
+		dag.HandlerOn.Abort.ExecutorConfig = ir.ExecutorConfig{Type: handlerType}
+		dagAgent := dag.Agent()
+		ctx := newEarlyDeadlineContext(dagAgent.Context, time.Now().Add(time.Minute))
+		defer ctx.expire()
+		done := make(chan error, 1)
+		go func() { done <- dagAgent.Run(ctx) }()
+
+		waitForCancel(t, started, agentRunStartTimeout())
+		go dagAgent.Signal(th.Context, syscall.SIGTERM)
+		waitForCancel(t, handlerRunning, agentRunCompletionTimeout())
+		ctx.expire()
+		close(gate)
+		select {
+		case err := <-done:
+			require.NoError(t, err)
+		case <-time.After(agentRunCompletionTimeout()):
+			require.FailNow(t, "timed out waiting for the run to end")
+		}
+		status, err := th.DAGRunMgr.GetLatestStatus(th.Context, dag.DAG)
+		require.NoError(t, err)
+		require.Equal(t, ir.Aborted, status.Status)
+		require.Empty(t, status.Error)
 	})
 	t.Run("ExitHandler", func(t *testing.T) {
 		t.Parallel()
