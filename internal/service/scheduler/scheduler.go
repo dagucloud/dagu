@@ -133,6 +133,9 @@ type Scheduler struct {
 	events *eventstore.Service
 	// units runs the other projects' units; nil while projects are off.
 	units *projectUnits
+	// dirless reports a unit built for a project found with no DAG
+	// directory, which therefore reads no DAG.
+	dirless bool
 }
 
 type schedulerHooks struct {
@@ -199,6 +202,10 @@ type Dependencies struct {
 	// OpenProject returns for it. Nil schedules the default project alone.
 	Projects    *persisfile.ProjectStoreCache
 	OpenProject func(ctx context.Context, p project.Project, stores *persisfile.ProjectStores) (Dependencies, error)
+	// InPlace records the files that run in place as each project's. A
+	// project with no DAG directory is scheduled while such a file exists.
+	// Nil records none.
+	InPlace project.InPlaceRecords
 }
 
 type startupState struct {
@@ -218,13 +225,13 @@ func New(cfg *config.Config, deps Dependencies) (*Scheduler, error) {
 		return nil, err
 	}
 	if deps.Projects != nil && deps.OpenProject != nil {
-		scheduler.units = newProjectUnits(scheduler, deps.Projects,
-			func(ctx context.Context, p project.Project, stores *persisfile.ProjectStores) (*Scheduler, error) {
+		scheduler.units = newProjectUnits(scheduler, deps.Projects, deps.InPlace,
+			func(ctx context.Context, p project.Project, stores *persisfile.ProjectStores, dirless bool) (*Scheduler, error) {
 				unitDeps, err := deps.OpenProject(ctx, p, stores)
 				if err != nil {
 					return nil, err
 				}
-				return scheduler.newUnit(cfg, p, stores, unitDeps)
+				return scheduler.newUnit(cfg, p, stores, unitDeps, dirless)
 			})
 	}
 	return scheduler, nil

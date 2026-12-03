@@ -19,6 +19,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/persis"
 	persisfile "github.com/dagucloud/dagu/v2/internal/persis/file"
 	filedag "github.com/dagucloud/dagu/v2/internal/persis/file/dag"
+	"github.com/dagucloud/dagu/v2/internal/persis/file/projectregistry"
 	"github.com/dagucloud/dagu/v2/internal/project"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
 	"github.com/dagucloud/dagu/v2/internal/service/scheduler"
@@ -107,6 +108,7 @@ func newScheduler(ctx *Context, deps scheduler.Dependencies, projects *persisfil
 			unit.NotificationConnections = notificationConnections
 			return unit, err
 		}
+		deps.InPlace = projectregistry.New(ctx.Config.Paths.DataDir).InPlace(ctx.Config.Paths.ProjectsDir)
 	}
 	return scheduler.New(ctx.Config, deps)
 }
