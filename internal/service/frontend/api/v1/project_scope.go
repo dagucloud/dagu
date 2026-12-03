@@ -343,11 +343,23 @@ func (s serviceWebhooks) RenameDAG(ctx context.Context, oldName, newName string)
 // requireDeveloperInScope requires the developer role or above: in the
 // project a request addresses, and otherwise server-wide.
 func (a *API) requireDeveloperInScope(ctx context.Context) error {
+	return a.requireRoleInScope(ctx, auth.Role.CanWrite, a.requireDeveloperOrAbove)
+}
+
+// requireOperatorInScope requires the operator role or above: in the
+// project a request addresses, and otherwise server-wide.
+func (a *API) requireOperatorInScope(ctx context.Context) error {
+	return a.requireRoleInScope(ctx, auth.Role.CanExecute, a.requireOperatorOrAbove)
+}
+
+// requireRoleInScope requires a role that allowed accepts in the project a
+// request addresses, and otherwise what serverWide requires.
+func (a *API) requireRoleInScope(ctx context.Context, allowed func(auth.Role) bool, serverWide func(context.Context) error) error {
 	scope, ok := projectScopeFrom(ctx)
 	if !ok || !a.rolesApply(ctx) {
-		return a.requireDeveloperOrAbove(ctx)
+		return serverWide(ctx)
 	}
-	if !scope.Role.CanWrite() {
+	if !allowed(scope.Role) {
 		return errInsufficientPermissions
 	}
 	return nil

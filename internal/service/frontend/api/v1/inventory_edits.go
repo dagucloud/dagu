@@ -314,7 +314,7 @@ func (a *API) requireInventoryWrite(ctx context.Context) error {
 	if a.inventoryStore == nil {
 		return inventoryStoreUnavailable()
 	}
-	return a.requireDeveloperOrAbove(ctx)
+	return a.requireDeveloperInScope(ctx)
 }
 
 // decodeInventoryChange reads the inventory record of a create or replace.

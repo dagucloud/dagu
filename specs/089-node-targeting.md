@@ -14,8 +14,10 @@ with nodes through `dagu retry`, and a run started bound to a worker node
 through `dagu start-all` and a worker. Bound runs and steps with nodes on
 SSH nodes run on workers too, worker nodes match as SSH nodes do, and a
 run bound to a worker node runs on that worker, whether it is a child or
-was started bound to the node; Go integration tests cover these. Further
-sections are added as RFC 013 lands.
+was started bound to the node; Go integration tests cover these. With
+projects on, conformance covers a step of another project's DAG on a worker
+node, started through the API. Further sections are added as RFC 013
+lands.
 
 ## Scope
 
@@ -69,10 +71,9 @@ enqueued is refused, since the bound node decides where it runs.
 When a step with `nodes` starts, after its dependencies and preconditions,
 its selector is resolved and matched against the project's nodes: the nodes
 of its inventories and its worker nodes
-([Spec 088](088-node-inventory.md#worker-nodes)), alike. Worker nodes are
-nodes only for runs that can go to workers: runs of the default project,
-other than of a library DAG. Other runs match, and their node lists name,
-inventory nodes only.
+([Spec 088](088-node-inventory.md#worker-nodes)), alike. Every project
+shares the worker nodes ([Spec 088](088-node-inventory.md#projects)), so a
+run of any project, or of a library DAG, matches them.
 
 - Each part of a term that holds a reference must resolve to one label key
   or value, so a value from the run cannot add a term, negate one, or widen
@@ -275,9 +276,12 @@ and a mistake fails the request:
 - a start of selected steps takes no list.
 
 A narrowed run is dispatched as any run is, and a run dispatched to a
-worker carries its list there. Worker nodes are nodes only for runs that
-can go to workers, so a run of another project or of a library DAG names
-no worker node (`node "tokyo-gw" is not a node of the project`).
+worker carries its list there. A run of any project may name a worker
+node, since every project shares them; it may not name another project's
+inventory node (`node "web1" is not a node of the project`). The scheduler
+does not yet send a queued run of a project other than the default one to
+a worker, so such a run bound to a worker node fails when it leaves the
+queue.
 
 The run keeps the list, spelled as the inventory spells the names, in its
 status. Queued runs, retries, edit-and-retry runs, and `dagu restart` keep
