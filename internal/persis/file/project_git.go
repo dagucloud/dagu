@@ -21,9 +21,10 @@ const (
 )
 
 // trackingCheckout returns the work tree of a git checkout that tracks a
-// file in dir, which is in the checkout or holds it, or of a bare
-// repository that dir holds, or "" when dir does not exist or no checkout
-// tracks one. A checkout above dir counts through a symbolic link too.
+// file in dir, which lies in the checkout, of a checkout or bare
+// repository that dir is or holds, whatever it tracks, or "" when dir does
+// not exist or holds none and no checkout above it tracks a file in it. A
+// checkout above dir counts through a symbolic link too.
 func trackingCheckout(dir string) (string, error) {
 	if _, err := os.Stat(dir); errors.Is(err, fs.ErrNotExist) {
 		return "", nil
@@ -37,6 +38,10 @@ func trackingCheckout(dir string) (string, error) {
 	for _, start := range []string{filepath.Clean(dir), resolved} {
 		for root := start; ; {
 			if _, err := os.Lstat(filepath.Join(root, gitDirName)); err == nil {
+				// A checkout at dir goes with it, history and all.
+				if root == start {
+					return root, nil
+				}
 				rel, err := filepath.Rel(root, start)
 				if err != nil {
 					return "", err
@@ -64,21 +69,16 @@ func trackingCheckout(dir string) (string, error) {
 		if entry.Name() != gitDirName {
 			return nil
 		}
-		// The checkout at dir itself was read on the way up.
-		if root := filepath.Dir(path); root != dir && tracksUnder(root, ".") {
-			found = root
-			return fs.SkipAll
-		}
-		if entry.IsDir() {
-			return fs.SkipDir
-		}
-		return nil
+		// A checkout inside dir goes with it, history and all, whatever
+		// it tracks. The checkout at dir itself was read on the way up.
+		found = filepath.Dir(path)
+		return fs.SkipAll
 	})
 	return found, err
 }
 
 // tracksUnder reports whether the checkout whose work tree is root tracks
-// rel, a slash-separated path relative to root, or a file under it. A
+// rel, a slash-separated path below root, or a file under it. A
 // worktree or submodule, whose .git is a file, a bare repository, and a
 // checkout whose index cannot be read count as tracking, since nothing
 // tells that they do not. Names compare without regard to case, as they
@@ -99,9 +99,6 @@ func tracksUnder(root, rel string) bool {
 	idx, err := repo.Storer.Index()
 	if err != nil {
 		return true
-	}
-	if rel == "." {
-		return len(idx.Entries) > 0
 	}
 	for _, entry := range idx.Entries {
 		if strings.EqualFold(entry.Name, rel) || hasPrefixFold(entry.Name, rel+"/") {

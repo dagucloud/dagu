@@ -792,9 +792,10 @@ Rules:
 - Delete is refused while a git checkout tracks files in the project's DAG
   directory: a checkout that the directory lies in, also through a symbolic
   link, or one that the directory holds. The checkout owns those files, so
-  they are removed there first. A checkout that tracks nothing there, such
-  as a dotfiles repository in the home directory, does not refuse the
-  delete. A worktree or submodule, whose `.git` is a file, a bare
+  they are removed there first. A checkout above the directory that tracks
+  nothing there, such as a dotfiles repository in the home directory, does
+  not refuse the delete. A checkout that the directory is or holds refuses
+  it whatever it tracks, since the delete would remove its history. A worktree or submodule, whose `.git` is a file, a bare
   repository, and a checkout whose index cannot be read count as tracking,
   and the refusal names the repository.
 - Delete is refused while the registry records a file that runs in place as

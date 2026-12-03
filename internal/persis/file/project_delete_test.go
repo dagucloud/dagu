@@ -305,6 +305,14 @@ func TestDeleteProjectRefusals(t *testing.T) {
 			writeFile(t, filepath.Join(f.cfg.Paths.ProjectsDir, "weather", "vendor", "lib.yaml"))
 			gitTrack(t, filepath.Join(f.cfg.Paths.ProjectsDir, "weather", "vendor"), "lib.yaml")
 		}},
+		// A checkout that the delete would remove loses its history,
+		// whatever its index tracks.
+		"EmptyRepositoryInside": {reason: "vendor", setup: func(t *testing.T, f *deleteFixture) {
+			gitTrack(t, filepath.Join(f.cfg.Paths.ProjectsDir, "weather", "vendor"))
+		}},
+		"EmptyRepositoryAtDAGs": {reason: "tracks files", setup: func(t *testing.T, f *deleteFixture) {
+			gitTrack(t, filepath.Join(f.cfg.Paths.ProjectsDir, "weather"))
+		}},
 		// A bare repository has no .git entry and no index.
 		"BareRepositoryInside": {reason: "mirror.git", setup: func(t *testing.T, f *deleteFixture) {
 			_, err := git.PlainInit(filepath.Join(f.cfg.Paths.ProjectsDir, "weather", "mirror.git"), true)
