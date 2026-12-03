@@ -50,6 +50,12 @@ func withConnectionToken(ctx context.Context, step ir.Step) context.Context {
 	if err != nil {
 		return ctx
 	}
+	// A step fails before it sends the token of a connection it refuses,
+	// so getting one would only cost a refresh or a coordinator request.
+	accepts := registry.ExecutorCapabilitiesFor(step.ExecutorConfig.Type).AcceptsConnection
+	if accepts != nil && !accepts(conn.Provider) {
+		return ctx
+	}
 	// A step's token is for the connection's only resource.
 	token, _, err := rCtx.Connections.Token(ctx, conn, "", broker.StepMinTTL)
 	if err != nil {

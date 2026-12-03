@@ -609,9 +609,10 @@ func splitMethodURL(cmdWithArgs string) (string, string) {
 
 func init() {
 	executor.RegisterExecutor(executorType, newHTTP, validateStep, registry.ExecutorCapabilities{
-		Command:    true,
-		Script:     true,
-		PathInputs: []string{"output", "files"},
-		Connection: func(_ *ir.DAG, step ir.Step) string { return stepConnection(step) },
+		Command:           true,
+		Script:            true,
+		PathInputs:        []string{"output", "files"},
+		Connection:        func(_ *ir.DAG, step ir.Step) string { return stepConnection(step) },
+		AcceptsConnection: acceptsProvider,
 	})
 }

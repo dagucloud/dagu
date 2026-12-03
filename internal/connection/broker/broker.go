@@ -54,6 +54,12 @@ const redacted = "[redacted]"
 // StepMinTTL is the minTTL that a step using a token in process asks for.
 const StepMinTTL = 5 * time.Minute
 
+// rejectedRefreshFloor is how long after a token was obtained its
+// rejection causes no refresh. A server that refuses a token this new
+// refuses it for a reason a refresh does not fix, such as a wrong
+// username, and would otherwise cause a refresh on every call.
+const rejectedRefreshFloor = time.Minute
+
 // ErrReconnectRequired reports a connection that cannot hand out tokens
 // until it is reconnected or its app is fixed: it is pending or needs a
 // reconnect, or its app is invalid.
@@ -89,8 +95,9 @@ type Source interface {
 	// reported no expiry.
 	Token(ctx context.Context, conn *connection.Connection, resource string, minTTL time.Duration) (token string, expiresIn time.Duration, err error)
 	// Rejected reports that resource rejected token, and returns a token as
-	// Token does. It refreshes only while token is still the stored token;
-	// otherwise it returns the stored token.
+	// Token does. It refreshes only while token is still the stored token
+	// and was obtained over a minute ago; otherwise it returns the stored
+	// token.
 	Rejected(ctx context.Context, conn *connection.Connection, resource, token string, minTTL time.Duration) (string, time.Duration, error)
 }
 
@@ -757,9 +764,13 @@ func (r request) settle(conn *connection.Connection, app *connection.App, state 
 	return connection.AccessToken{}, false, nil
 }
 
-// usable reports whether at serves the call without a refresh.
+// usable reports whether at serves the call without a refresh. A rejected
+// token serves it only while it is newer than rejectedRefreshFloor.
 func (r request) usable(at connection.AccessToken) bool {
-	if at.Token == "" || at.Token == r.rejected {
+	if at.Token == "" {
+		return false
+	}
+	if at.Token == r.rejected && (at.IssuedAt.IsZero() || time.Since(at.IssuedAt) >= rejectedRefreshFloor) {
 		return false
 	}
 	if at.ExpiresAt.IsZero() {
