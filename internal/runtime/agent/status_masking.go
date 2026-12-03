@@ -34,16 +34,14 @@ func (a *Agent) maskStatusSecrets(status *ir.DAGRunStatus) {
 	status.Error = masker.MaskString(status.Error)
 }
 
-// statusSecretMasker returns the masker of the status. It covers the
-// registry secrets that steps fetched after the start of the run (Spec 092).
+// statusSecretMasker returns the masker of the status. It also covers each
+// registry secret value that a step fetched when it started (Spec 103).
 func (a *Agent) statusSecretMasker() *masking.Masker {
 	a.secretMaskerMu.Lock()
 	defer a.secretMaskerMu.Unlock()
-	if a.runSecrets != nil {
-		if version := a.runSecrets.Version(); version != a.secretMaskerVersion {
-			a.secretMasker = newStatusSecretMasker(a.runSecrets.Pairs())
-			a.secretMaskerVersion = version
-		}
+	if fetched := a.runSecrets.Pairs(); len(fetched) != a.maskedFetched {
+		a.secretMasker = newStatusSecretMasker(append(slices.Clone(a.statusSecrets), fetched...))
+		a.maskedFetched = len(fetched)
 	}
 	return a.secretMasker
 }

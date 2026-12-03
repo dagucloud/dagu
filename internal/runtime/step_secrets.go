@@ -16,10 +16,9 @@ import (
 // reach another secret. Masking still uses every secret of the run.
 
 // stepDAGContext returns the run context of the step with the scope that the
-// step gets. It makes no request for a deferred registry secret.
+// step gets.
 func stepDAGContext(ctx context.Context, step ir.Step) Context {
-	rCtx, _ := GetDAGContext(ctx).StepContextWithDeferred(ctx, step, false)
-	return rCtx
+	return GetDAGContext(ctx).StepContext(step)
 }
 
 // withStepSecretContext returns ctx with the run context of the step: the
@@ -28,7 +27,7 @@ func stepDAGContext(ctx context.Context, step ir.Step) Context {
 // error names the step and the secret and has no value, and the returned
 // context still keeps only the secrets that the step gets.
 func withStepSecretContext(ctx context.Context, step ir.Step) (context.Context, error) {
-	stepCtx, err := GetDAGContext(ctx).StepContextWithDeferred(ctx, step, true)
+	stepCtx, err := GetDAGContext(ctx).FetchStepSecrets(ctx, step)
 	return WithDAGContext(ctx, stepCtx), err
 }
 

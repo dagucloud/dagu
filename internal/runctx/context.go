@@ -83,6 +83,8 @@ type Context struct {
 	// RunSecrets holds the registry secrets that a step fetches when it starts
 	// (Spec 103). It is nil when no secret waits for its step.
 	RunSecrets *RunSecrets
+	// fetchedStep names the step whose fetched secrets the scope holds.
+	fetchedStep string
 	// RunWorkDir is the work directory of the run (DAG_RUN_WORK_DIR). Unlike
 	// the variable, a step cannot change it.
 	RunWorkDir string

@@ -31,7 +31,7 @@ func TestStepSecretFetchFailsClosed(t *testing.T) {
 		Secrets:         []secretref.Ref{{Name: "REG", Ref: "prod/reg"}, {Name: "OTHER", Provider: "env", Key: "X"}},
 		Steps:           []ir.Step{{Name: "push", Secrets: []string{"REG"}}},
 	}
-	runSecrets := runctx.NewRunSecrets(nil, []secretref.Ref{dag.Secrets[0]}, deniedStepSecrets{})
+	runSecrets := runctx.NewRunSecrets([]secretref.Ref{dag.Secrets[0]}, deniedStepSecrets{})
 	ctx := NewContext(context.Background(), dag, "run-1", "",
 		WithSecrets([]string{"OTHER=other-value"}), WithRunSecrets(runSecrets))
 

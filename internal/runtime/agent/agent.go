@@ -330,12 +330,14 @@ type Agent struct {
 	secretValues map[string]string
 	// redirectRoot is where the run writes step redirect files.
 	redirectRoot runtime.RedirectRoot
-	// runSecrets holds every secret value of the run, also the registry secrets
-	// that a step fetches when it starts (Spec 092). secretMaskerVersion is the
-	// version of runSecrets that secretMasker covers.
-	runSecrets          *runctx.RunSecrets
-	secretMaskerVersion int
-	secretMaskerMu      sync.Mutex
+	// runSecrets holds the registry secrets that a step fetches when it
+	// starts (Spec 103). statusSecrets are the values that the run resolved
+	// at its start. secretMasker covers them and the first maskedFetched
+	// values of runSecrets.
+	runSecrets     *runctx.RunSecrets
+	statusSecrets  []string
+	maskedFetched  int
+	secretMaskerMu sync.Mutex
 
 	// remoteDAGLoader loads a DAG from a remote source when local store misses.
 	remoteDAGLoader RemoteDAGLoader
@@ -809,13 +811,11 @@ func (a *Agent) Run(ctx context.Context) (runErr error) {
 	for label, value := range masks {
 		statusSecrets = append(statusSecrets, label+"="+value)
 	}
+	stepResolver, _ := a.secretReferenceResolver.(runctx.StepSecretResolver)
 	a.secretMaskerMu.Lock()
 	a.secretMasker = newStatusSecretMasker(statusSecrets)
-	// The SSH credential masks join the run secrets, so that the masker rebuilt
-	// after a step fetches a deferred secret still covers them.
-	a.runSecrets = runctx.NewRunSecrets(statusSecrets,
-		deferredSecrets, stepSecretResolver(a.secretReferenceResolver, deferredSecrets))
-	a.secretMaskerVersion = a.runSecrets.Version()
+	a.statusSecrets = statusSecrets
+	a.runSecrets = runctx.NewRunSecrets(deferredSecrets, stepResolver)
 	a.secretMaskerMu.Unlock()
 	a.lock.Unlock()
 	for _, warning := range resolvedEnv.Warnings {
@@ -2700,9 +2700,9 @@ func profileEntries(resolved *profilepkg.Resolved) []ir.RuntimeProfileEntry {
 // environment variable strings in "NAME=value" format.
 //
 // In a DAG with step scope on a worker, a registry secret has two phases (Spec
-// 092): the run start checks it with no value, and the step that lists it
-// fetches the value when it starts. resolveSecrets returns such a secret in
-// deferred.
+// 103, "Resolution"): the run start checks it with no value, and a step that
+// lists it fetches the value when it starts. resolveSecrets returns such a
+// secret in deferred.
 func (a *Agent) resolveSecrets(ctx context.Context, profileValues resolvedProfileValues) (resolved []string, deferred []secretref.Ref, err error) {
 	if len(a.dag.Secrets) == 0 {
 		return nil, nil, nil
@@ -2751,16 +2751,6 @@ func (a *Agent) resolveSecrets(ctx context.Context, profileValues resolvedProfil
 
 	logger.Debug(ctx, "Secrets resolved successfully", tag.Count(len(resolvedSecrets)), slog.Int("deferred", len(deferred)))
 	return resolvedSecrets, deferred, nil
-}
-
-// stepSecretResolver returns the resolver of the deferred registry secrets, or
-// nil when no secret is deferred.
-func stepSecretResolver(resolver providers.ReferenceResolver, deferred []secretref.Ref) runctx.StepSecretResolver {
-	if len(deferred) == 0 {
-		return nil
-	}
-	stepResolver, _ := resolver.(runctx.StepSecretResolver)
-	return stepResolver
 }
 
 // secretsFromValues returns each secret as NAME=value from values, by name.
