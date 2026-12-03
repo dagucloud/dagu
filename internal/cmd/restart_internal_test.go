@@ -516,6 +516,53 @@ func TestRestartStopRetryBeingAdmitted(t *testing.T) {
 	require.NoError(t, <-stop.done)
 }
 
+// A worker attempt that a newer attempt superseded keeps its running status,
+// as the coordinator rejects its final report. The restart takes it as ended
+// once the store lists the newer attempt.
+func TestRestartStopSupersededWorkerAttempt(t *testing.T) {
+	t.Parallel()
+
+	th := test.Setup(t)
+	dag := th.DAG(t, "steps:\n  - run: echo hold\n")
+	const runID = "worker-superseded"
+	onWorker := ir.WithWorkerID("worker-1")
+	startedAt := time.Now().Add(-time.Minute)
+	stopped := writeAttempt(t, th, dag.DAG, runID, startedAt, false, ir.Running, 0, 0, onWorker)
+	stop := startStop(t, th, dag.DAG, stopped)
+
+	writeAttempt(t, th, dag.DAG, runID, startedAt.Add(time.Second), true, ir.Aborted, 0, 0, onWorker)
+	requireStopReturns(t, stop)
+}
+
+// A run removed while a restart waits on its worker attempt leaves no status
+// to read, and the restart stops waiting.
+func TestRestartStopRemovedWorkerRun(t *testing.T) {
+	t.Parallel()
+
+	th := test.Setup(t)
+	dag := th.DAG(t, "steps:\n  - run: echo hold\n")
+	const runID = "worker-removed"
+	attempt := writeAttempt(t, th, dag.DAG, runID, time.Now().Add(-time.Minute), false, ir.Running, 0, 0, ir.WithWorkerID("worker-1"))
+	stop := startStop(t, th, dag.DAG, attempt)
+
+	// The status file sits in the attempt's directory, which sits in the run's.
+	runDir := filepath.Dir(filepath.Dir(statusFilePath(t, th, attempt.ID())))
+	require.NoError(t, os.RemoveAll(runDir))
+	requireStopReturns(t, stop)
+}
+
+// requireStopReturns requires the restart's stop to return without an error.
+func requireStopReturns(t *testing.T, stop *backgroundStop) {
+	t.Helper()
+
+	select {
+	case err := <-stop.done:
+		require.NoError(t, err)
+	case <-time.After(10 * time.Second):
+		require.FailNow(t, "the restart kept waiting")
+	}
+}
+
 // endAttempt records that the attempt was aborted.
 func endAttempt(t *testing.T, th test.Helper, dag *ir.DAG, runID string, attempt dagrun.Attempt, startedAt time.Time, opts ...ir.StatusOption) {
 	t.Helper()

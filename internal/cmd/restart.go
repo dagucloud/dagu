@@ -367,16 +367,12 @@ func (s runStopper) stop(ctx context.Context, target stopTarget) error {
 func (s runStopper) stopNewerAttempts(ctx context.Context, target stopTarget) error {
 	ended := make(map[string]bool)
 	for {
-		attempts, err := s.attempts.ListAttempts(ctx, target.status.DAGRun())
-		if err != nil {
-			return fmt.Errorf("failed to list the attempts of dag-run %s: %w", target.status.DAGRunID, err)
+		newer, gone, err := s.newerAttempts(ctx, target.status.DAGRun(), target.status.AttemptID)
+		if err != nil || gone {
+			return err
 		}
-		// A listing that lacks the target tells nothing of its order.
-		newer := slices.IndexFunc(attempts, func(attempt dagrun.Attempt) bool {
-			return attempt.ID() == target.status.AttemptID
-		})
 		pending := false
-		for _, attempt := range attempts[:max(newer, 0)] {
+		for _, attempt := range newer {
 			if ended[attempt.ID()] {
 				continue
 			}
@@ -390,6 +386,23 @@ func (s runStopper) stopNewerAttempts(ctx context.Context, target stopTarget) er
 			return nil
 		}
 	}
+}
+
+// newerAttempts returns the attempts of the run that the store created after
+// attemptID, newest first. gone reports that the run no longer exists. A
+// listing that lacks attemptID tells nothing of its order, so it gives none.
+func (s runStopper) newerAttempts(ctx context.Context, ref ir.DAGRunRef, attemptID string) (newer []dagrun.Attempt, gone bool, err error) {
+	attempts, err := s.attempts.ListAttempts(ctx, ref)
+	if errors.Is(err, dagrun.ErrDAGRunIDNotFound) {
+		return nil, true, nil
+	}
+	if err != nil {
+		return nil, false, fmt.Errorf("failed to list the attempts of dag-run %s: %w", ref.ID, err)
+	}
+	i := slices.IndexFunc(attempts, func(attempt dagrun.Attempt) bool {
+		return attempt.ID() == attemptID
+	})
+	return attempts[:max(i, 0)], false, nil
 }
 
 // stopNewerAttempt stops an attempt created after the target and returns
@@ -416,6 +429,16 @@ func (s runStopper) stopNewerAttempt(ctx context.Context, target stopTarget, att
 				return fmt.Errorf("failed to check whether dag-run %s is alive: %w", target.status.DAGRunID, errors.Join(err, aliveErr))
 			}
 			if !alive {
+				return nil
+			}
+		} else {
+			// A worker attempt ends once a newer one supersedes it or the run
+			// is removed.
+			newer, gone, err := s.newerAttempts(ctx, target.status.DAGRun(), attempt.ID())
+			if err != nil {
+				return err
+			}
+			if gone || len(newer) > 0 {
 				return nil
 			}
 		}
@@ -463,6 +486,18 @@ func (s runStopper) stopAttempt(ctx context.Context, target stopTarget) error {
 // its process lives.
 func (s runStopper) isRunning(ctx context.Context, target stopTarget) (bool, error) {
 	st := target.status
+	if !isLocalRun(st) {
+		// A worker attempt that a newer attempt superseded can keep a running
+		// status for good, as the coordinator rejects its final report, and
+		// a run that was removed has no status left to read.
+		newer, gone, err := s.newerAttempts(ctx, st.DAGRun(), st.AttemptID)
+		if err != nil {
+			return false, err
+		}
+		if gone || len(newer) > 0 {
+			return false, nil
+		}
+	}
 	dagStatus, err := s.cli.GetCurrentStatus(ctx, s.dag, st.DAGRunID)
 	if err == nil && dagStatus.AttemptID == st.AttemptID {
 		return dagStatus.Status == ir.Running, nil
