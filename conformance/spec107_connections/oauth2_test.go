@@ -213,6 +213,18 @@ type restAPI string
 // the test on a status of 400 or above.
 func (a restAPI) call(t *testing.T, method, path string, body, out any) {
 	t.Helper()
+	status, data := a.send(t, method, path, body)
+	require.Less(t, status, http.StatusBadRequest, "%s %s: %s", method, path, data)
+	require.NotContains(t, data, oauth2ClientSecret)
+	if out != nil {
+		require.NoError(t, json.Unmarshal([]byte(data), out))
+	}
+}
+
+// send sends body as JSON to path and returns the status and the body of
+// the answer.
+func (a restAPI) send(t *testing.T, method, path string, body any) (int, string) {
+	t.Helper()
 	var reader io.Reader
 	if body != nil {
 		data, err := json.Marshal(body)
@@ -227,9 +239,5 @@ func (a restAPI) call(t *testing.T, method, path string, body, out any) {
 	defer func() { _ = resp.Body.Close() }()
 	data, err := io.ReadAll(resp.Body)
 	require.NoError(t, err)
-	require.Less(t, resp.StatusCode, http.StatusBadRequest, "%s %s: %s", method, path, data)
-	require.NotContains(t, string(data), oauth2ClientSecret)
-	if out != nil {
-		require.NoError(t, json.Unmarshal(data, out))
-	}
+	return resp.StatusCode, string(data)
 }

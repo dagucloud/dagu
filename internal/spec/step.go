@@ -332,8 +332,11 @@ type llmConfig struct {
 	Stream *bool `yaml:"stream,omitempty"`
 	// Thinking enables extended thinking/reasoning mode.
 	Thinking *thinkingConfig `yaml:"thinking,omitempty"`
-	// Tools is a list of DAG names to use as callable tools.
-	Tools []string `yaml:"tools,omitempty"`
+	// DAGs lists the DAG tools. The loader parses the raw value.
+	DAGs any `yaml:"dags,omitempty"`
+	// Tools is the list form of the DAG tools, a list of DAG names. It is
+	// deprecated: the key dags replaces it. The loader parses the raw value.
+	Tools any `yaml:"tools,omitempty"`
 	// MaxToolIterations limits tool calling rounds (default: 10).
 	MaxToolIterations *int `yaml:"max_tool_iterations,omitempty"`
 	// MaxContextTokens activates agent observation aging at this prompt size.
@@ -2801,7 +2804,7 @@ func llmConfigOf(cfg *llmConfig) (*ir.LLMConfig, error) {
 		return nil, err
 	}
 
-	tools, err := parseToolList(cfg.Tools, "llm.tools")
+	tools, err := parseChatTools(cfg.DAGs, cfg.Tools, "llm")
 	if err != nil {
 		return nil, err
 	}

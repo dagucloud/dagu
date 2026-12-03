@@ -8,7 +8,9 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
+	"github.com/dagucloud/dagu/v2/conformance/harness"
 	"github.com/stretchr/testify/require"
 )
 
@@ -45,13 +47,19 @@ func TestFirstStartMakesWorkspacesProjects(t *testing.T) {
 	in.run(false, nil, "start", invoices).ExpectExitCode(0)
 
 	in.serve(t, true, auth, func(base string) {
-		// Only the default project's queues are processed yet, so billing
-		// refuses the run that the webhook would queue, and names itself:
-		// the request reached billing with the token v2 gave the webhook.
+		// The v2 URL and the project URL both queue a run of billing's
+		// invoices with the token v2 gave the webhook. The server opens
+		// billing's stores after it reports healthy, and a request for
+		// billing gets 503, which a sender retries, until then.
 		for _, path := range []string{"invoices", "billing/invoices"} {
-			code, body := post(t, base+"/webhooks/"+path, tokens["invoices"], `{}`)
-			require.Equal(t, http.StatusServiceUnavailable, code, "POST /webhooks/%s: %s", path, body)
-			require.Contains(t, body, "project billing cannot queue runs")
+			var code int
+			var body string
+			require.Eventually(t, func() bool {
+				code, body = post(t, base+"/webhooks/"+path, tokens["invoices"], `{}`)
+				return code != http.StatusServiceUnavailable
+			}, harness.WaitTimeout(t), 100*time.Millisecond, "billing did not open")
+			require.Equal(t, http.StatusOK, code, "POST /webhooks/%s: %s", path, body)
+			require.Contains(t, body, `"dagName":"invoices"`)
 		}
 		// The webhook moved with the DAG, so the default project has none.
 		requireTrigger(t, base, "default/invoices", tokens["invoices"], http.StatusUnauthorized)

@@ -1,0 +1,7 @@
+working_dir: .
+steps:
+  - name: first
+    run: echo executed > executed.txt
+  - name: send
+    action: http.request
+    with: {connection: notifications, method: GET, url: "https://smtp.example.com/"}
