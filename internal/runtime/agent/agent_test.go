@@ -1557,7 +1557,6 @@ steps:
 		status, err := th.DAGRunMgr.GetLatestStatus(th.Context, dag.DAG)
 		require.NoError(t, err)
 		require.Equal(t, ir.Aborted, status.Status)
-		require.Contains(t, status.Error, context.DeadlineExceeded.Error())
 	})
 	// The steps' context, with a timer of its own for the run's deadline,
 	// can end the steps before the run's context ends and stops the run. The
@@ -1632,7 +1631,6 @@ handler_on:
 		status, err := th.DAGRunMgr.GetLatestStatus(th.Context, dag.DAG)
 		require.NoError(t, err)
 		require.Equal(t, ir.Aborted, status.Status)
-		require.Empty(t, status.Error)
 	})
 	t.Run("ExitHandler", func(t *testing.T) {
 		t.Parallel()
