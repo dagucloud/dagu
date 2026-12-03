@@ -10,11 +10,20 @@ import (
 
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	llmpkg "github.com/dagucloud/dagu/v2/internal/llm"
+	"github.com/dagucloud/dagu/v2/internal/skill"
 )
 
 // LoadSkillToolName is the name of the tool that returns the instructions of
 // a skill. A tool of the map cannot have this name.
 const LoadSkillToolName = "load_skill"
+
+// ReadSkillFileToolName is the name of the tool that returns a file of the
+// folders references/ or scripts/ of a skill (Spec 096). A tool of the map
+// cannot have this name.
+const ReadSkillFileToolName = "read_skill_file"
+
+// maxListedSkillFiles bounds the list of files that load_skill returns.
+const maxListedSkillFiles = 100
 
 // skillToolSource is the source of the tool load_skill in the catalog record.
 const skillToolSource = "skills"
@@ -25,14 +34,15 @@ type SkillSet struct {
 	skills []ir.SkillEntry
 }
 
-// skillBinding is the data of the tool load_skill.
+// skillBinding is the data of the tools load_skill and read_skill_file.
 type skillBinding struct {
 	skills map[string]ir.SkillEntry
 	names  []string
 }
 
 // addSkills puts the tool load_skill into the catalog when the step has a
-// skill.
+// skill. It adds the tool read_skill_file when a skill has a file that the
+// model can read.
 func (b *catalogBuilder) addSkills(skills []ir.SkillEntry) error {
 	if len(skills) == 0 {
 		return nil
@@ -41,12 +51,16 @@ func (b *catalogBuilder) addSkills(skills []ir.SkillEntry) error {
 
 	binding := &skillBinding{skills: make(map[string]ir.SkillEntry, len(skills))}
 	choices := make([]any, 0, len(skills))
+	hasFiles := false
 	for _, entry := range skills {
 		binding.skills[entry.Name] = entry
 		binding.names = append(binding.names, entry.Name)
 		choices = append(choices, entry.Name)
+		if len(readableFiles(entry)) > 0 {
+			hasFiles = true
+		}
 	}
-	return b.register(&toolInfo{
+	if err := b.register(&toolInfo{
 		Name:        LoadSkillToolName,
 		Description: "Return the instructions of one skill. Use it when a skill of the Skills section fits the task.",
 		Params: []toolParam{{
@@ -58,7 +72,34 @@ func (b *catalogBuilder) addSkills(skills []ir.SkillEntry) error {
 		}},
 		Source: skillToolSource,
 		Skills: binding,
+	}); err != nil {
+		return err
+	}
+	if !hasFiles {
+		return nil
+	}
+	return b.register(&toolInfo{
+		Name:        ReadSkillFileToolName,
+		Description: "Return one text file of the folder references/ or scripts/ of a skill. The skill lists its files when you load it.",
+		Params: []toolParam{
+			{Name: "name", Type: "string", Description: "Name of the skill.", Required: true, Enum: choices},
+			{Name: "path", Type: "string", Description: "Path of the file, relative to the folder of the skill, for example references/guide.md.", Required: true},
+		},
+		Source: skillToolSource,
+		Skills: binding,
 	})
+}
+
+// readableFiles returns the files of a skill that read_skill_file serves: the
+// text files of references/ and scripts/, sorted by path.
+func readableFiles(entry ir.SkillEntry) []ir.SkillFile {
+	var files []ir.SkillFile
+	for _, f := range entry.Files {
+		if f.Text != nil && skill.IsReadable(f.Path) {
+			files = append(files, f)
+		}
+	}
+	return files
 }
 
 // systemText returns the section Skills of the system message: the list of the
@@ -96,11 +137,12 @@ func (s *SkillSet) Apply(msgs []llmpkg.Message, mask func(string) string) []llmp
 	return append([]llmpkg.Message{{Role: llmpkg.RoleSystem, Content: text}}, msgs...)
 }
 
-// executeSkillToolCall runs load_skill.
+// executeSkillToolCall runs load_skill or read_skill_file.
 func executeSkillToolCall(tc llmpkg.ToolCall, info *toolInfo) ir.ToolResult {
 	result := ir.ToolResult{ToolCallID: tc.ID, Name: info.Name}
 	var args struct {
 		Name string `json:"name"`
+		Path string `json:"path"`
 	}
 	if tc.Function.Arguments != "" {
 		if err := json.Unmarshal([]byte(tc.Function.Arguments), &args); err != nil {
@@ -115,15 +157,61 @@ func executeSkillToolCall(tc llmpkg.ToolCall, info *toolInfo) ir.ToolResult {
 			args.Name, strings.Join(binding.names, ", "))
 		return result
 	}
+	if info.Name == ReadSkillFileToolName {
+		result.Content, result.Error = readSkillFile(entry, args.Path)
+		return result
+	}
 	result.Content = skillContent(entry)
 	return result
 }
 
 // skillContent returns the body of a skill in the tags of the Agent Skills
-// client guide.
+// client guide, then the list of the files that read_skill_file serves.
 func skillContent(entry ir.SkillEntry) string {
 	var out strings.Builder
 	fmt.Fprintf(&out, "<skill_content name=%q>\n%s", entry.Name, strings.TrimRight(entry.Body, "\n"))
+	files := readableFiles(entry)
+	if len(files) > 0 {
+		out.WriteString("\n\nRelative paths in this skill are relative to the folder of the skill. ")
+		fmt.Fprintf(&out, "Read a file with the tool `%s`.\n<skill_resources>", ReadSkillFileToolName)
+		for i, f := range files {
+			if i == maxListedSkillFiles {
+				fmt.Fprintf(&out, "\n  <!-- %d more files not listed -->", len(files)-i)
+				break
+			}
+			fmt.Fprintf(&out, "\n  <file>%s</file>", f.Path)
+		}
+		out.WriteString("\n</skill_resources>")
+	}
 	out.WriteString("\n</skill_content>")
 	return out.String()
+}
+
+// readSkillFile returns the content of a file of references/ or scripts/. It
+// returns an error text for any other path: a path outside the skill, an asset
+// or a file that is too large.
+func readSkillFile(entry ir.SkillEntry, rel string) (content, errText string) {
+	for _, f := range entry.Files {
+		if f.Path != rel {
+			continue
+		}
+		switch {
+		case !skill.IsReadable(f.Path):
+			return "", fmt.Sprintf("the file %q of the skill %q is not a text file of references/ or scripts/; the model cannot read it", rel, entry.Name)
+		case f.Text == nil:
+			return "", fmt.Sprintf("the file %q of the skill %q is not available as text", rel, entry.Name)
+		case len(*f.Text) > skill.MaxReadFileBytes:
+			return "", fmt.Sprintf("the file %q is %d bytes; the limit of read_skill_file is %d bytes", rel, len(*f.Text), skill.MaxReadFileBytes)
+		}
+		return *f.Text, ""
+	}
+	files := readableFiles(entry)
+	paths := make([]string, 0, len(files))
+	for _, f := range files {
+		paths = append(paths, f.Path)
+	}
+	if len(paths) > maxListedSkillFiles {
+		paths = paths[:maxListedSkillFiles]
+	}
+	return "", fmt.Sprintf("the skill %q has no file %q; the files that you can read: %s", entry.Name, rel, strings.Join(paths, ", "))
 }

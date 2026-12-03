@@ -290,3 +290,7 @@ func IsTextPath(rel string) bool {
 	top, _, ok := strings.Cut(rel, "/")
 	return ok && (top == DirReferences || top == DirScripts)
 }
+
+// IsReadable reports whether read_skill_file serves the path: a file of
+// references/ or scripts/.
+func IsReadable(rel string) bool { return rel != FileName && IsTextPath(rel) }

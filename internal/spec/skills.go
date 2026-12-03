@@ -149,6 +149,19 @@ func loadSkill(ctx buildContext, store *skill.Store, name string) (ir.SkillEntry
 		Description: sk.Meta.Description,
 		Body:        body,
 		Hash:        sk.Hash,
+		Files:       make([]ir.SkillFile, 0, len(sk.Files)),
+	}
+	for _, f := range sk.Files {
+		file := ir.SkillFile{Path: f.Path, Size: f.Size, SHA256: f.SHA256}
+		if f.Text {
+			data, err := sk.Text(f.Path)
+			if err != nil {
+				return ir.SkillEntry{}, skillReadError(name, err)
+			}
+			text := string(data)
+			file.Text = &text
+		}
+		entry.Files = append(entry.Files, file)
 	}
 	ctx.skillLoads.add(entry, sk.Warnings())
 	return entry, nil
