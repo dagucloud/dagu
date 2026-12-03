@@ -12,6 +12,7 @@ import (
 	api "github.com/dagucloud/dagu/v2/api/v1"
 	"github.com/dagucloud/dagu/v2/internal/audit"
 	"github.com/dagucloud/dagu/v2/internal/inventory"
+	"github.com/dagucloud/dagu/v2/internal/project"
 )
 
 // ForgetWorkerNode forgets an offline worker node until its worker connects
@@ -21,6 +22,8 @@ func (a *API) ForgetWorkerNode(ctx context.Context, request api.ForgetWorkerNode
 	if err := a.requireAdmin(ctx); err != nil {
 		return nil, err
 	}
+	// A worker node belongs to no project, so its audit entry names none.
+	ctx = withAuditProject(ctx, project.Project{})
 	name := request.NodeName
 	err := inventory.ErrWorkerNodeNotFound
 	if a.workerNodeStore != nil {

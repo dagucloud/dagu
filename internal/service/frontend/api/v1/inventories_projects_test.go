@@ -18,6 +18,7 @@ import (
 
 	apigen "github.com/dagucloud/dagu/v2/api/v1"
 	"github.com/dagucloud/dagu/v2/conformance/harness"
+	"github.com/dagucloud/dagu/v2/internal/audit"
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/inventory"
 	"github.com/dagucloud/dagu/v2/internal/ir"
@@ -25,12 +26,14 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/test"
 )
 
-// setupProjectNodesServer starts a server with projects on and the project
-// weather. Both projects have a node web01 on the returned SSH server, and
-// the default project also has default-only.
+// setupProjectNodesServer starts a server with projects on, audit on, and
+// the project weather. Both projects have a node web01 on the returned SSH
+// server, and the default project also has default-only.
 func setupProjectNodesServer(t *testing.T) (test.Server, string, *harness.SSHServer) {
 	t.Helper()
-	server := setupProjectsAuthServerWith(t, func(*config.Config) {}, "weather")
+	server := setupProjectsAuthServerWith(t, func(cfg *config.Config) {
+		cfg.Server.Audit.Enabled = true
+	}, "weather")
 	token := getAdminToken(t, server)
 	require.Eventually(t, func() bool {
 		return projectGet(t, server, token, "/api/v1/nodes?project=weather").Response.StatusCode() == http.StatusOK
@@ -130,8 +133,9 @@ func TestInventoryAPI_TargetNodesInProject(t *testing.T) {
 }
 
 // Worker nodes are listed in every project, and forgetting one needs the
-// server-wide admin role whatever project the request names. A project's
-// manager manages that project's inventories alone.
+// server-wide admin role whatever project the request names, and is audited
+// as a server-wide action. A project's manager manages that project's
+// inventories alone.
 func TestInventoryAPI_WorkerNodesShared(t *testing.T) {
 	t.Parallel()
 	server, adminToken, _ := setupProjectNodesServer(t)
@@ -153,4 +157,103 @@ func TestInventoryAPI_WorkerNodesShared(t *testing.T) {
 	server.Client().Delete("/api/v1/nodes/gpu-1?project=weather").
 		WithBearerToken(adminToken).ExpectStatus(http.StatusNoContent).Send(t)
 	assert.Equal(t, []string{"default-only@main", "web01@main"}, projectNodeNames(t, server, adminToken, "/api/v1/nodes"))
+
+	audits, err := file.NewServerStores(server.Config).AuditStore(0)
+	require.NoError(t, err)
+	var forgets []*audit.Entry
+	require.Eventually(t, func() bool {
+		result, err := audits.Query(server.Context, audit.QueryFilter{Action: "worker_node_forget"})
+		if err != nil || len(result.Entries) == 0 {
+			return false
+		}
+		forgets = result.Entries
+		return true
+	}, 10*time.Second, 50*time.Millisecond)
+	require.Len(t, forgets, 1)
+	assert.Empty(t, forgets[0].ProjectID)
+	assert.Empty(t, forgets[0].Project)
+}
+
+// Each inventory, node, trust, and connection-test write takes the caller's
+// role in the project the request names. The keys hold a role in weather
+// alone, under a server-wide viewer role, so a write that checked the
+// server-wide role would refuse them.
+func TestInventoryAPI_WritesTakeProjectRole(t *testing.T) {
+	t.Parallel()
+	server, adminToken, sshServer := setupProjectNodesServer(t)
+	keyFor := func(role apigen.UserRole) string {
+		return createAPIKey(t, server, adminToken, newProjectAPIKeyRequest("weather-"+string(role),
+			apigen.ProjectGrant{Project: "weather", Role: role})).Key
+	}
+	operator, developer := keyFor(apigen.UserRoleOperator), keyFor(apigen.UserRoleDeveloper)
+	// inventory returns the path of weather's inventory called name, and
+	// its version.
+	inventory := func(name string) (string, int64) {
+		resp := projectGet(t, server, adminToken, "/api/v1/inventories?project=weather")
+		var list apigen.ListInventories200JSONResponse
+		resp.Unmarshal(t, &list)
+		for _, inv := range list.Inventories {
+			if inv.Name == name {
+				return "/api/v1/inventories/" + inv.Id, inv.Version
+			}
+		}
+		require.Failf(t, "inventory not found", "weather has no inventory %q", name)
+		return "", 0
+	}
+	versioned := func(name, suffix string) string {
+		path, version := inventory(name)
+		return fmt.Sprintf("%s%s?project=weather&version=%d", path, suffix, version)
+	}
+	web02 := json.RawMessage(fmt.Sprintf(`{"node": {"name": "web02", "host": "127.0.0.1", "port": %s}}`, sshServer.Port))
+	trust := apigen.InventoryHostKeyTrustRequest{Keys: []apigen.InventoryHostKeyTrustEntry{
+		{Node: "web01", Fingerprint: ssh.FingerprintSHA256(sshServer.HostKey)},
+	}}
+
+	// The writes run in order, each on the state the one before it left.
+	for _, tc := range []struct {
+		name string
+		// operatorMay tells whether the operator role suffices.
+		operatorMay bool
+		send        func() *test.Request
+		want        int
+	}{
+		{"CreateInventory", false, func() *test.Request {
+			return server.Client().Post("/api/v1/inventories?project=weather", json.RawMessage(`{"name": "edge"}`))
+		}, http.StatusCreated},
+		{"ReplaceInventory", false, func() *test.Request {
+			return server.Client().Put(versioned("edge", ""), json.RawMessage(`{"name": "edge", "description": "edge sites"}`))
+		}, http.StatusOK},
+		{"PutInventoryNode", false, func() *test.Request {
+			return server.Client().Put(versioned("edge", "/nodes/edge01"), json.RawMessage(`{"host": "10.0.0.2"}`))
+		}, http.StatusCreated},
+		{"DeleteInventoryNode", false, func() *test.Request {
+			return server.Client().Delete(versioned("edge", "/nodes/edge01"))
+		}, http.StatusOK},
+		{"DeleteInventory", false, func() *test.Request {
+			return server.Client().Delete(versioned("edge", ""))
+		}, http.StatusNoContent},
+		{"TestNewInventoryNode", false, func() *test.Request {
+			path, _ := inventory("weather")
+			return server.Client().Post(path+"/node-tests?project=weather", web02)
+		}, http.StatusOK},
+		{"AddInventoryNode", false, func() *test.Request {
+			return server.Client().Post(versioned("weather", "/nodes"), web02)
+		}, http.StatusCreated},
+		{"TrustInventoryNodeHostKeys", false, func() *test.Request {
+			return server.Client().Post("/api/v1/node-host-keys?project=weather", trust)
+		}, http.StatusOK},
+		{"TestInventoryNodeConnections", true, func() *test.Request {
+			return server.Client().Post("/api/v1/node-connection-tests?project=weather",
+				apigen.InventoryNodeConnectionTestRequest{Nodes: &[]string{"web01"}})
+		}, http.StatusOK},
+	} {
+		if !tc.operatorMay {
+			tc.send().WithBearerToken(operator).ExpectStatus(http.StatusForbidden).Send(t)
+		}
+		token := developer
+		if tc.operatorMay {
+			token = operator
+		}
+		tc.send().WithBearerToken(token).ExpectStatus(tc.want).Send(t)
+	}
 }
