@@ -218,9 +218,7 @@ func (n *Node) setupContextWithTimeout(ctx context.Context) (context.Context, co
 
 	if step.Timeout > 0 && !runsOnEachNode(step) {
 		stepTimeout = step.Timeout
-		// The cause tells the step's own timeout from an earlier deadline of
-		// ctx, such as the run's.
-		ctx, cancel := context.WithTimeoutCause(ctx, stepTimeout, errStepTimeoutCause)
+		ctx, cancel := context.WithTimeout(ctx, stepTimeout)
 		n.setExecCancel(cancel)
 		logExec := logger.Info
 		if isContinuousStep(step) {
@@ -335,9 +333,9 @@ func (n *Node) runCommand(ctx context.Context, cmd executor.Executor, stepTimeou
 		elapsed := time.Since(startTime)
 		step := n.Step()
 
-		// Check if this is a timeout error. A deadline of the run that ends
-		// the step before its own timeout is not one.
-		if stepTimeout > 0 && !endedByEarlierDeadline(ctx) &&
+		// Check if this is a timeout error. The run's deadline that ends the
+		// step before its own timeout is not one.
+		if stepTimeout > 0 && !endedByRunDeadline(ctx) &&
 			(errors.Is(err, context.DeadlineExceeded) || ctx.Err() == context.DeadlineExceeded || elapsed >= stepTimeout) {
 			exitCode, timeoutErr := n.handleTimeout(ctx, step, stepTimeout, elapsed)
 			if errors.Is(err, untrusted.ErrRunAborted) {
@@ -357,10 +355,6 @@ func (n *Node) runCommand(ctx context.Context, cmd executor.Executor, stepTimeou
 // errStepTimeout marks the error of a step that its own timeout ended.
 var errStepTimeout = errors.New("step timed out")
 
-// errStepTimeoutCause is the cause of a step context that the step's own
-// timeout ended. It is still a deadline to an executor that returns it.
-var errStepTimeoutCause = fmt.Errorf("%w: %w", errStepTimeout, context.DeadlineExceeded)
-
 // stepTimeoutMark marks an error as the end of a step by its own timeout,
 // keeping the error's message.
 type stepTimeoutMark struct{ err error }
@@ -369,10 +363,17 @@ func (m stepTimeoutMark) Error() string { return m.err.Error() }
 
 func (m stepTimeoutMark) Unwrap() []error { return []error{m.err, errStepTimeout} }
 
-// endedByEarlierDeadline reports whether a deadline of the step's context
-// that came before the step's own timeout ended it.
-func endedByEarlierDeadline(ctx context.Context) bool {
-	return errors.Is(ctx.Err(), context.DeadlineExceeded) && !errors.Is(context.Cause(ctx), errStepTimeout)
+// runDeadlineKey holds, in a run's context, the deadline of the context the
+// run was given.
+type runDeadlineKey struct{}
+
+// endedByRunDeadline reports whether the run's deadline, before the step's
+// own timeout or a DAG timeout, ended ctx, a context of the step.
+func endedByRunDeadline(ctx context.Context) bool {
+	runDeadline, _ := ctx.Value(runDeadlineKey{}).(time.Time)
+	deadline, _ := ctx.Deadline()
+	return !runDeadline.IsZero() && errors.Is(ctx.Err(), context.DeadlineExceeded) &&
+		!deadline.Before(runDeadline)
 }
 
 // handleTimeout handles step-level timeout errors.

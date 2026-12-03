@@ -152,7 +152,8 @@ func (e *StepExecutor) execute(ctx context.Context, node *Node, onSetup []func()
 	if err != nil {
 		// Setup can fail on starred text, which the masked read explains.
 		err = preferMaskedRead(ctx, node, wrapStepSetupError(err))
-		if errors.Is(err, context.DeadlineExceeded) && errors.Is(context.Cause(ctx), errStepTimeout) {
+		if stepTimeout > 0 && errors.Is(err, context.DeadlineExceeded) &&
+			errors.Is(ctx.Err(), context.DeadlineExceeded) && !endedByRunDeadline(ctx) {
 			// The step's own timeout ended its setup.
 			err = stepTimeoutMark{err: err}
 		}
@@ -299,7 +300,8 @@ func preRunAbortErr(ctx context.Context, node *Node) error {
 }
 
 func recordPreRunAbort(ctx context.Context, node *Node, err error, stepTimeout time.Duration, attemptStarted time.Time) error {
-	if stepTimeout > 0 && errors.Is(err, context.DeadlineExceeded) && errors.Is(context.Cause(ctx), errStepTimeout) {
+	if stepTimeout > 0 && errors.Is(err, context.DeadlineExceeded) && errors.Is(ctx.Err(), context.DeadlineExceeded) &&
+		!endedByRunDeadline(ctx) {
 		exitCode, timeoutErr := node.handleTimeout(ctx, node.Step(), stepTimeout, time.Since(attemptStarted))
 		node.SetExitCode(exitCode)
 		return timeoutErr

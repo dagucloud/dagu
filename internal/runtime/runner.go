@@ -234,6 +234,9 @@ func (r *Runner) Run(ctx context.Context, plan *Plan, progressCh chan ProgressUp
 	// Create a cancellable context for the entire execution
 	parentCtx := ctx
 	r.runDeadline, _ = parentCtx.Deadline()
+	if !r.runDeadline.IsZero() {
+		ctx = context.WithValue(ctx, runDeadlineKey{}, r.runDeadline)
+	}
 	var cancel context.CancelFunc
 	if r.timeout > 0 {
 		ctx, cancel = context.WithTimeout(ctx, r.timeout)
@@ -340,6 +343,7 @@ func (r *Runner) Run(ctx context.Context, plan *Plan, progressCh chan ProgressUp
 	// reports it.
 	if r.runDeadlineEnded(ctx) {
 		r.setCanceled()
+		r.recordDeadline(ctx)
 	}
 
 	// Collect final metrics

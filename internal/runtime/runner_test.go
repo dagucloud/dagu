@@ -1001,6 +1001,24 @@ func TestRunner(t *testing.T) {
 		require.ErrorIs(t, err, context.DeadlineExceeded)
 		assert.Equal(t, ir.Aborted, r.runner.Status(ctx, plan.Plan))
 	})
+	// A DAG timeout that ends a step before the step's own timeout fails the
+	// step as a timeout, so continue_on.failure still applies to it.
+	t.Run("DAGTimeoutBeforeStepTimeout", func(t *testing.T) {
+		t.Parallel()
+		r := setupRunner(t, withTimeout(100*time.Millisecond))
+		plan := r.newPlan(t,
+			newStep("1",
+				withExecutorType(registerFailAfterContextExecutor(t, 0)),
+				withStepTimeout(30*time.Second),
+			),
+		)
+
+		result := plan.assertRun(t, ir.Failed)
+
+		state := result.nodeByName(t, "1").State()
+		assert.Equal(t, ir.NodeFailed, state.Status)
+		assert.Equal(t, 124, state.ExitCode, "the timeout exit code")
+	})
 	// A DAG timeout that passes before the run's deadline fails the run, even
 	// when the run's deadline passes while the steps stop.
 	t.Run("DAGTimeoutBeforeRunDeadline", func(t *testing.T) {
