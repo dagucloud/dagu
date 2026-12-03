@@ -1,7 +1,14 @@
 // Copyright (C) 2026 Yota Hamada
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-import { act, render, screen, waitFor, within } from '@testing-library/react';
+import {
+  act,
+  cleanup,
+  render,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react';
 import userEvent from '@/test/userEvent';
 import { MemoryRouter } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -795,9 +802,30 @@ describe('Notification connection', () => {
     isLoading: false,
     mutate: vi.fn(),
   });
+  const mailApp = {
+    id: 'app-1',
+    name: 'mail',
+    provider: 'oauth2',
+    kind: 'byo',
+    status: 'ok',
+    clientType: 'desktop',
+    clientId: 'client',
+    endpoints: { authorizeUrl: 'https://auth.example.com/authorize' },
+  };
+  const providers = query({
+    providers: [],
+    redirects: [
+      {
+        mode: 'paste',
+        clientType: 'desktop',
+        redirectUri: 'http://127.0.0.1:1/oauth/callback',
+      },
+    ],
+  });
 
   beforeEach(() => {
     mocks.connectionsEnabled = true;
+    mocks.isAdmin = false;
   });
 
   it('keeps the connection when it saves email delivery', async () => {
@@ -828,8 +856,14 @@ describe('Notification connection', () => {
   it('shows its status and removes it after confirmation', async () => {
     const user = userEvent.setup();
     mocks.client.DELETE.mockResolvedValue({});
+    const connectionQuery = query(connection);
+    connectionQuery.mutate.mockImplementation(async () => {
+      Object.assign(connectionQuery, { error: { status: 404 } });
+    });
     renderChannelsPage(connectionSMTP, [], 'local', {
-      '/notification-settings/connection': query(connection),
+      '/notification-settings/connection': connectionQuery,
+      '/oauth-apps': query({ apps: [mailApp] }),
+      '/connection-providers': providers,
     });
     const panel = screen.getByRole('region', {
       name: 'Notification connection',
@@ -847,22 +881,100 @@ describe('Notification connection', () => {
         { params: { query: { remoteNode: 'local' } } }
       )
     );
+    expect(
+      await within(panel).findByText(/No notification connection yet/)
+    ).toBeVisible();
+    expect(within(panel).queryByText('Needs reconnect')).toBeNull();
   });
 
-  it('fetches the token of a client credentials connection', async () => {
+  // Only an admin may fetch a client credentials token.
+  it('offers the token fetch of a client credentials connection to admins', async () => {
     const user = userEvent.setup();
     mocks.client.POST.mockResolvedValue({ data: connection });
-    renderChannelsPage(connectionSMTP, [], 'local', {
+    const clientCredentials = {
       '/notification-settings/connection': query({
         ...connection,
         grant: 'client_credentials',
       }),
-    });
+    };
+    renderChannelsPage(connectionSMTP, [], 'local', clientCredentials);
+    expect(
+      screen.queryByRole('button', { name: 'Reconnect' })
+    ).not.toBeInTheDocument();
+    cleanup();
+
+    mocks.isAdmin = true;
+    renderChannelsPage(connectionSMTP, [], 'local', clientCredentials);
     await user.click(screen.getByRole('button', { name: 'Reconnect' }));
     expect(mocks.client.POST).toHaveBeenCalledWith(
       '/notification-settings/connection/token',
       { params: { query: { remoteNode: 'local' } } }
     );
+  });
+
+  it('starts a connect on the notification connection’s own path', async () => {
+    const user = userEvent.setup();
+    vi.spyOn(window, 'open').mockReturnValue(null);
+    mocks.client.POST.mockResolvedValue({
+      data: {
+        session: 'session-1',
+        authorizationUrl: 'https://auth.example.com/authorize?state=x',
+        mode: 'paste',
+        redirectUri: 'http://127.0.0.1:1/oauth/callback',
+        clientId: 'client',
+        expiresAt: '2026-12-01T00:10:00Z',
+      },
+    });
+    renderChannelsPage(connectionSMTP, [], 'local', {
+      '/notification-settings/connection': query({
+        ...connection,
+        status: 'pending',
+      }),
+      '/connection-providers': providers,
+      '/oauth-apps/{appId}': query(mailApp),
+    });
+    await user.click(screen.getByRole('button', { name: 'Connect' }));
+    await user.click(
+      within(await screen.findByRole('dialog')).getByRole('button', {
+        name: 'Open sign-in',
+      })
+    );
+    expect(mocks.client.POST).toHaveBeenCalledWith(
+      '/notification-settings/connection/authorization',
+      { params: { query: { remoteNode: 'local' } }, body: {} }
+    );
+  });
+
+  // A connection that the settings no longer use still shows, so it can be
+  // fixed or removed without switching modes.
+  it('shows a connection that the settings do not use', () => {
+    renderChannelsPage(
+      {
+        smtp: {
+          host: 'smtp.example.com',
+          port: '587',
+          passwordConfigured: true,
+        },
+      },
+      [],
+      'local',
+      { '/notification-settings/connection': query(connection) }
+    );
+    expect(
+      screen.getByRole('region', { name: 'Notification connection' })
+    ).toBeVisible();
+  });
+
+  it('shows a failed read with a retry', async () => {
+    const user = userEvent.setup();
+    const failed = query(undefined, { status: 500, message: 'boom' });
+    renderChannelsPage(connectionSMTP, [], 'local', {
+      '/notification-settings/connection': failed,
+    });
+    const alert = screen.getByRole('alert');
+    expect(alert).toHaveTextContent("Couldn't load the connection.");
+    await user.click(within(alert).getByRole('button', { name: 'Retry' }));
+    expect(failed.mutate).toHaveBeenCalled();
   });
 
   it('creates it on an oauth2 app bound to the SMTP host', async () => {
@@ -872,13 +984,16 @@ describe('Notification connection', () => {
       '/notification-settings/connection': query(undefined, { status: 404 }),
       '/oauth-apps': query({
         apps: [
-          { id: 'app-1', name: 'mail', provider: 'oauth2', kind: 'byo' },
-          { id: 'app-2', name: 'google', provider: 'google', kind: 'byo' },
+          mailApp,
+          { ...mailApp, id: 'app-2', name: 'google', provider: 'google' },
+          { ...mailApp, id: 'app-3', name: 'invalid', status: 'invalid' },
         ],
       }),
+      '/connection-providers': providers,
     });
     await user.click(screen.getByRole('combobox', { name: 'OAuth app' }));
     expect(screen.queryByRole('option', { name: 'google' })).toBeNull();
+    expect(screen.queryByRole('option', { name: 'invalid' })).toBeNull();
     await user.click(screen.getByRole('option', { name: 'mail' }));
     await user.type(screen.getByRole('textbox', { name: 'Scopes' }), 'mail');
     await user.click(screen.getByRole('button', { name: 'Create' }));

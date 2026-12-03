@@ -309,6 +309,7 @@ export const connectionMessages = defineMessages({
     'Remove notification connection': 'Remove notification connection',
     'Remove the notification connection? Its tokens are deleted, and email notifications that sign in through it fail until one is connected again.':
       'Remove the notification connection? Its tokens are deleted, and email notifications that sign in through it fail until one is connected again.',
+    "Couldn't load the OAuth apps.": "Couldn't load the OAuth apps.",
     'Choose an app': 'Choose an app',
     'The notification connection needs reconnecting.':
       'The notification connection needs reconnecting.',
@@ -609,6 +610,7 @@ export const connectionMessages = defineMessages({
     'Remove notification connection': '移除通知连接',
     'Remove the notification connection? Its tokens are deleted, and email notifications that sign in through it fail until one is connected again.':
       '要移除通知连接吗？其令牌将被删除，通过它登录的邮件通知会失败，直到重新连接一个为止。',
+    "Couldn't load the OAuth apps.": '无法加载 OAuth 应用。',
     'Choose an app': '选择应用',
     'The notification connection needs reconnecting.': '通知连接需要重新连接。',
     'The notification connection’s sign-in ends within two days or has ended.':
@@ -922,6 +924,7 @@ export const connectionMessages = defineMessages({
     'Remove notification connection': '通知の接続を削除',
     'Remove the notification connection? Its tokens are deleted, and email notifications that sign in through it fail until one is connected again.':
       '通知の接続を削除しますか？トークンは削除され、この接続でサインインするメール通知は、再び接続されるまで失敗します。',
+    "Couldn't load the OAuth apps.": 'OAuth アプリを読み込めませんでした。',
     'Choose an app': 'アプリを選択',
     'The notification connection needs reconnecting.':
       '通知の接続は再接続が必要です。',
@@ -1241,6 +1244,8 @@ export const connectionMessages = defineMessages({
     'Remove notification connection': 'Benachrichtigungsverbindung entfernen',
     'Remove the notification connection? Its tokens are deleted, and email notifications that sign in through it fail until one is connected again.':
       'Benachrichtigungsverbindung entfernen? Ihre Tokens werden gelöscht, und E-Mail-Benachrichtigungen, die sich über sie anmelden, schlagen fehl, bis wieder eine verbunden ist.',
+    "Couldn't load the OAuth apps.":
+      'Die OAuth-Apps konnten nicht geladen werden.',
     'Choose an app': 'App auswählen',
     'The notification connection needs reconnecting.':
       'Die Benachrichtigungsverbindung muss neu verbunden werden.',
@@ -1561,6 +1566,8 @@ export const connectionMessages = defineMessages({
       'Supprimer la connexion des notifications',
     'Remove the notification connection? Its tokens are deleted, and email notifications that sign in through it fail until one is connected again.':
       'Supprimer la connexion des notifications ? Ses jetons sont supprimés, et les notifications par e-mail qui se connectent par elle échouent jusqu’à ce qu’une connexion soit rétablie.',
+    "Couldn't load the OAuth apps.":
+      'Impossible de charger les applications OAuth.',
     'Choose an app': 'Choisir une application',
     'The notification connection needs reconnecting.':
       'La connexion des notifications doit être reconnectée.',

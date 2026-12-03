@@ -3,10 +3,8 @@
 
 import {
   ConnectionGrant,
-  ConnectionProviderName,
   ConnectionStatus,
   CreateNotificationConnectionRequestGrant,
-  OAuthAppKind,
 } from '@/api/v1/schema';
 import { Button } from '@/components/ui/button';
 import ConfirmModal from '@/components/ui/confirm-dialog';
@@ -23,38 +21,55 @@ import { useClient, useQuery } from '@/hooks/api';
 import { useConnectionAttention } from '@/hooks/useConnectionAttention';
 import { useI18n } from '@/i18n/I18nProvider';
 import { isNotFoundQueryError } from '@/lib/queryErrors';
+import { shouldRetryQueryError } from '@/lib/requestTimeout';
 import { ConnectDialog } from '@/pages/connections/ConnectDialog';
-import { splitList, splitScopes } from '@/pages/connections/oauth2';
+import { fitsOAuth2, splitList, splitScopes } from '@/pages/connections/oauth2';
 import { ConnectionStatusBadge, LOCAL_NODE } from '@/pages/connections/shared';
 import { Loader2, PlugZap, Trash2 } from 'lucide-react';
 import React, { useEffect, useRef, useState } from 'react';
 
 const QUERY = { params: { query: { remoteNode: LOCAL_NODE } } };
 
+// A 404 is the answer while no notification connection exists, so it is
+// not retried.
+const CONNECTION_QUERY_OPTIONS = {
+  revalidateOnFocus: false,
+  shouldRetryOnError: (error: unknown) =>
+    !isNotFoundQueryError(error) && shouldRetryQueryError(error),
+};
+
 /**
  * The notification connection, which the notification SMTP settings sign
  * in through: its status, with connect, reconnect, a token fetch for
- * client credentials, and remove, or a form that creates it. Its status is
- * read again when the attention stream reports a change, so the panel adds
- * no polling.
+ * client credentials, and remove, or a form that creates it. It shows while
+ * the settings use the connection or one exists, so a connection that the
+ * settings no longer use can still be fixed or removed. Its status is read
+ * again when the attention stream reports a change, so the panel adds no
+ * polling.
  */
 export function NotificationConnectionPanel({
   smtpHost,
+  usesConnection,
 }: {
   /** The saved SMTP host, which the bound hosts start with. */
   smtpHost: string;
-}): React.ReactElement {
+  /** Whether the saved settings sign in through the connection. */
+  usesConnection: boolean;
+}): React.ReactElement | null {
   const { ts } = useI18n();
   const client = useClient();
+  const isAdmin = useIsAdmin();
   const attention = useConnectionAttention();
   const {
-    data: connection,
+    data,
     error: loadError,
     isLoading,
     mutate,
-  } = useQuery('/notification-settings/connection', QUERY, {
-    revalidateOnFocus: false,
-  });
+  } = useQuery(
+    '/notification-settings/connection',
+    QUERY,
+    CONNECTION_QUERY_OPTIONS
+  );
   const [connecting, setConnecting] = useState(false);
   const [removing, setRemoving] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -69,20 +84,32 @@ export function NotificationConnectionPanel({
     void mutate();
   }, [attention.notificationConnection, mutate]);
 
-  const missing = !connection && isNotFoundQueryError(loadError);
+  // SWR keeps the last data when a read fails, so a 404 decides that no
+  // connection exists.
+  const missing = isNotFoundQueryError(loadError);
+  const connection = missing ? undefined : data;
+  const failedToLoad = !!loadError && !missing;
   const clientCredentials =
     connection?.grant === ConnectionGrant.client_credentials;
+  // Fetching a client credentials token is for admins alone.
+  const canReconnect =
+    !!connection &&
+    connection.status !== ConnectionStatus.broken &&
+    (!clientCredentials || isAdmin);
+
+  if (!usesConnection && !connection) return null;
 
   async function run(
     action: () => Promise<{ error?: { message?: string } }>,
-    failed: string
+    failed: string,
+    after: () => Promise<unknown> = () => mutate()
   ) {
     setBusy(true);
     setActionError(null);
     try {
       const { error } = await action();
       if (error) throw new Error(error.message || failed);
-      await mutate();
+      await after();
     } catch (err) {
       setActionError(
         err instanceof Error && err.message ? err.message : failed
@@ -106,7 +133,7 @@ export function NotificationConnectionPanel({
         </div>
         {connection && (
           <div className="flex flex-wrap items-center gap-2">
-            {connection.status !== ConnectionStatus.broken && (
+            {canReconnect && (
               <Button
                 size="sm"
                 variant="primary"
@@ -150,6 +177,12 @@ export function NotificationConnectionPanel({
         <p role="alert" className="text-sm text-destructive">
           {actionError}
         </p>
+      )}
+      {failedToLoad && (
+        <LoadFailure
+          message={ts("Couldn't load the connection.")}
+          onRetry={() => void mutate()}
+        />
       )}
       {connection?.statusReason && (
         <p
@@ -198,7 +231,10 @@ export function NotificationConnectionPanel({
           setRemoving(false);
           void run(
             () => client.DELETE('/notification-settings/connection', QUERY),
-            ts('Could not remove the connection.')
+            ts('Could not remove the connection.'),
+            // The removed record must not stay on screen while the read
+            // that answers 404 runs.
+            () => mutate(undefined, { revalidate: true })
           );
         }}
         initialFocus="cancel"
@@ -213,9 +249,32 @@ export function NotificationConnectionPanel({
   );
 }
 
+/** A failed read, with a button that reads again. */
+function LoadFailure({
+  message,
+  onRetry,
+}: {
+  message: string;
+  onRetry: () => void;
+}): React.ReactElement {
+  const { ts } = useI18n();
+  return (
+    <div
+      role="alert"
+      className="flex flex-wrap items-center gap-2 text-sm text-destructive"
+    >
+      <span>{message}</span>
+      <Button size="sm" variant="outline" onClick={onRetry}>
+        {ts('Retry')}
+      </Button>
+    </div>
+  );
+}
+
 /**
- * Creates the notification connection on an oauth2 app, with the scopes
- * and bound hosts given. Only an admin may choose client credentials.
+ * Creates the notification connection on an oauth2 app that a connection
+ * of this user can use, with the scopes and bound hosts given. Only an
+ * admin may choose client credentials.
  */
 function CreateNotificationConnection({
   smtpHost,
@@ -227,12 +286,14 @@ function CreateNotificationConnection({
   const { ts } = useI18n();
   const client = useClient();
   const isAdmin = useIsAdmin();
-  const { data: appsData } = useQuery('/oauth-apps', QUERY);
-  const apps = (appsData?.apps ?? []).filter(
-    (app) =>
-      app.provider === ConnectionProviderName.oauth2 &&
-      app.kind !== OAuthAppKind.dcr
-  );
+  const apps = useQuery('/oauth-apps', QUERY);
+  const providers = useQuery('/connection-providers', QUERY);
+  const usable =
+    apps.data && providers.data
+      ? apps.data.apps.filter((app) =>
+          fitsOAuth2(app, isAdmin, providers.data!.redirects)
+        )
+      : [];
   const [app, setApp] = useState('');
   const [grant, setGrant] = useState(
     CreateNotificationConnectionRequestGrant.authorization_code
@@ -268,7 +329,18 @@ function CreateNotificationConnection({
     }
   }
 
-  if (appsData && apps.length === 0) {
+  if (apps.error || providers.error) {
+    return (
+      <LoadFailure
+        message={ts("Couldn't load the OAuth apps.")}
+        onRetry={() => {
+          void apps.mutate();
+          void providers.mutate();
+        }}
+      />
+    );
+  }
+  if (apps.data && providers.data && usable.length === 0) {
     return (
       <p className="text-sm text-muted-foreground">
         {ts('No oauth2 app yet. An admin adds one on the Connections page.')}
@@ -301,7 +373,7 @@ function CreateNotificationConnection({
               <SelectValue placeholder={ts('Choose an app')} />
             </SelectTrigger>
             <SelectContent>
-              {apps.map((item) => (
+              {usable.map((item) => (
                 <SelectItem key={item.id} value={item.id}>
                   {item.name}
                 </SelectItem>

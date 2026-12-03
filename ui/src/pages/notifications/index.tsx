@@ -1790,11 +1790,12 @@ function NotificationChannelsContent({ remoteNode }: { remoteNode: string }) {
               <ChevronRight className="size-4" />
             </Button>
           </section>
-          {connectionsEnabled &&
-            remoteNode === 'local' &&
-            savedSMTP?.connection && (
-              <NotificationConnectionPanel smtpHost={savedSMTP.host || ''} />
-            )}
+          {connectionsEnabled && remoteNode === 'local' && (
+            <NotificationConnectionPanel
+              smtpHost={savedSMTP?.host || ''}
+              usesConnection={!!savedSMTP?.connection}
+            />
+          )}
           <p className="flex flex-wrap items-start gap-2 text-sm text-muted-foreground">
             <Info className="size-4 shrink-0" />
             <I18nText
@@ -1885,7 +1886,7 @@ function NotificationChannelsContent({ remoteNode }: { remoteNode: string }) {
                         <SelectItem value="oauth">
                           <I18nText text={'OAuth 2.0'} />
                         </SelectItem>
-                        {(connectionsEnabled ||
+                        {((connectionsEnabled && remoteNode === 'local') ||
                           smtpDraft.mode === 'connection') && (
                           <SelectItem value="connection">
                             {ts('Notification connection')}

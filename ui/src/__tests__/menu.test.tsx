@@ -423,7 +423,7 @@ describe('sidebar menu', () => {
     ).getByRole('link', {
       name: 'Notifications. The notification connection needs reconnecting.',
     });
-    expect(link).toHaveAttribute('href', '/notifications');
+    expect(link).toHaveAttribute('href', '/notification-channels');
     expect(link).toHaveAttribute(
       'title',
       'The notification connection needs reconnecting.'
