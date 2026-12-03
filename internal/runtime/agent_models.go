@@ -11,8 +11,10 @@ import (
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
+	cmnvalue "github.com/dagucloud/dagu/v2/internal/cmn/value"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	llmpkg "github.com/dagucloud/dagu/v2/internal/llm"
+	"github.com/dagucloud/dagu/v2/internal/runctx"
 	"github.com/dagucloud/dagu/v2/internal/runtime/agentloop"
 )
 
@@ -39,7 +41,7 @@ func newAgentModelPlanner(
 	candidates := make([]agentModelCandidate, len(models))
 	for i, model := range models {
 		effectiveCfg := EffectiveLLMConfig(cfg, model)
-		provider, err := NewLLMProvider(ctx, effectiveCfg)
+		provider, err := NewLLMProvider(withModelKey(ctx, effectiveCfg), effectiveCfg)
 		candidates[i] = agentModelCandidate{cfg: effectiveCfg, setupErr: err}
 		if err == nil {
 			candidates[i].planner = agentloop.NewPlanner(
@@ -47,6 +49,33 @@ func newAgentModelPlanner(
 		}
 	}
 	return &agentModelPlanner{candidates: candidates}
+}
+
+// withModelKey returns ctx whose env also holds each secret that the API key
+// of cfg reads, when the step scope withheld it from the agent. Only the code
+// that calls the model reads the key, so no action process gets it unless the
+// action lists it (Spec 103).
+func withModelKey(ctx context.Context, cfg *ir.LLMConfig) context.Context {
+	providerType, err := llmpkg.ParseProviderType(cfg.Provider)
+	env := GetEnv(ctx)
+	if err != nil || env.Scope == nil {
+		return ctx
+	}
+	withheld := runctx.WithWithheldSecrets(env.Scope)
+	keys := make(map[string]string)
+	for _, name := range cmnvalue.EnvReferenceNames(NormalizeEnvVarExpr(apiKeyName(cfg, providerType))) {
+		if _, held := env.Scope.Get(name); held {
+			continue
+		}
+		if value, ok := withheld.Get(name); ok {
+			keys[name] = value
+		}
+	}
+	if len(keys) == 0 {
+		return ctx
+	}
+	env.Scope = env.Scope.WithEntries(keys, cmnvalue.EnvSourceSecret)
+	return WithEnv(ctx, env)
 }
 
 func (p *agentModelPlanner) Next(

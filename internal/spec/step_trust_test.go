@@ -409,14 +409,35 @@ steps:
 				`field 'params[1].eval'`, `cannot refer to the secret "API_KEY"`},
 		},
 		{
-			// The agent loop does not apply step scope yet, so the key is
-			// refused rather than leaving the step without its secret.
-			name: "secrets on a step of an agent DAG",
+			// The model reads llm.system and the task descriptions.
+			name: "secret in the prompt texts of an agent DAG",
 			yaml: trustSecrets + `
 type: agent
 llm:
   provider: anthropic
   model: claude-opus-5
+  system: Use the token ${GIT_TOKEN}.
+steps:
+  - id: push
+    secrets: [GIT_TOKEN]
+    run: git push origin HEAD
+tasks:
+  - name: pushed
+    description: The branch is pushed with ${env.SRC_API_KEY}.
+`,
+			wants: []string{
+				`field 'llm.system': the model reads this text, so in an agent DAG with step scope it cannot refer to the secret "GIT_TOKEN"`,
+				`field 'tasks[0].description': the model reads this text, so in an agent DAG with step scope it cannot refer to the variable "SRC_API_KEY", the source of the secret "API_KEY"`,
+			},
+		},
+		{
+			name: "secret in the llm block of an agent DAG",
+			yaml: trustSecrets + `
+type: agent
+llm:
+  provider: openai
+  model: gpt-5
+  base_url: https://${API_KEY}@llm.example.com/v1
 steps:
   - id: push
     secrets: [GIT_TOKEN]
@@ -425,7 +446,7 @@ tasks:
   - name: pushed
     description: The branch is pushed.
 `,
-			wants: []string{`field 'steps[0].secrets': step "push": step secrets are not supported in an agent DAG yet`},
+			wants: []string{`field 'llm.base_url': the agent gets no secret but its model key, so in an agent DAG with step scope it cannot refer to the secret "API_KEY"`},
 		},
 		{
 			name: "secrets is a list",
@@ -1163,6 +1184,37 @@ steps:
       limit: 2
 `))
 	require.NoError(t, err)
+}
+
+// Spec 032, "Secrets": in an agent DAG, an action gets the secrets of its
+// list, and the agent gets none.
+func TestStepTrustAgentDAG(t *testing.T) {
+	t.Parallel()
+
+	dag, err := spec.LoadYAML(t.Context(), []byte(trustSecrets+`
+type: agent
+llm:
+  provider: openai
+  model: gpt-5
+  api_key_name: API_KEY
+steps:
+  - id: push
+    secrets: [GIT_TOKEN]
+    run: git push https://${GIT_TOKEN}@example.com/repo HEAD
+  - id: check
+    run: echo check
+tasks:
+  - name: pushed
+    description: The branch is pushed.
+`))
+	require.NoError(t, err)
+	assert.True(t, dag.SecretStepScope)
+	assert.True(t, dag.SecretScopeOf(dag.Steps[0]).Allows("GIT_TOKEN"))
+	assert.False(t, dag.SecretScopeOf(dag.Steps[0]).Allows("API_KEY"), "an action does not get the model key")
+	assert.False(t, dag.SecretScopeOf(dag.Steps[1]).Allows("GIT_TOKEN"))
+	agent := dag.AgentStep()
+	require.NotNil(t, agent)
+	assert.False(t, dag.SecretScopeOf(*agent).Allows("API_KEY"), "the agent step gets no secret")
 }
 
 // A DAG with no list keeps Spec 069: each step gets each secret, and a

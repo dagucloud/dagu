@@ -64,6 +64,7 @@ type fakeModel struct {
 	failureFromRequest     int
 	promptTokens           int
 	system                 string
+	authorization          string
 	toolResults            []string
 	toolResultIDs          []string
 }
@@ -89,8 +90,19 @@ func (m *fakeModel) observationIDs() []string {
 	return append([]string(nil), m.toolResultIDs...)
 }
 
+// lastAuthorization returns the Authorization header of the most recent
+// request, which carries the model key.
+func (m *fakeModel) lastAuthorization() string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.authorization
+}
+
 // captureSystem records the system message so tests can assert on the prompt.
 func (m *fakeModel) captureSystem(r *http.Request) {
+	m.mu.Lock()
+	m.authorization = r.Header.Get("Authorization")
+	m.mu.Unlock()
 	body, err := io.ReadAll(r.Body)
 	if err != nil {
 		return
@@ -254,6 +266,8 @@ type agentHelper struct {
 	dag    *ir.DAG
 	plan   *runtime.Plan
 	model  *fakeModel
+	// secrets are the NAME=value secrets of the run.
+	secrets []string
 	// runErr is what Run returned, which determines the process exit code.
 	runErr error
 }
@@ -315,7 +329,8 @@ func (ch *agentHelper) run(t *testing.T) ir.Status {
 
 	ch.dag.WorkingDir = t.TempDir()
 	logPath := path.Join(ch.cfg.LogDir, fmt.Sprintf("%s_%s.log", ch.dag.Name, ch.cfg.DAGRunID))
-	ctx := runtime.NewContext(ch.Context, ch.dag, ch.cfg.DAGRunID, logPath)
+	ctx := runtime.NewContext(ch.Context, ch.dag, ch.cfg.DAGRunID, logPath,
+		runtime.WithSecrets(ch.secrets))
 
 	progressCh := make(chan runtime.ProgressUpdate)
 	drained := drainProgress(progressCh)
@@ -1497,6 +1512,58 @@ func TestAgentLoop_ResolvesPromptVariables(t *testing.T) {
 	system := ch.model.lastSystemPrompt()
 	assert.Contains(t, system, "The operator's instruction is shipped.")
 	assert.NotContains(t, system, "${params.GOAL}")
+}
+
+const agentStepSecretsDAG = `
+type: agent
+secrets:
+  - name: MODEL_KEY
+    provider: env
+    key: AGENT_TEST_MODEL_KEY
+  - name: DEPLOY_TOKEN
+    provider: env
+    key: AGENT_TEST_DEPLOY_TOKEN
+llm:
+  provider: local
+  model: test-model
+  base_url: __DAGU_TEST_MODEL_URL__
+  api_key_name: MODEL_KEY
+steps:
+  - name: deploy
+    secrets: [DEPLOY_TOKEN]
+    run: %s
+tasks:
+  - name: deployed
+    description: done when deploy ran
+`
+
+// Spec 032, "Secrets": in a DAG with step scope, an action gets the secrets
+// of its list and not the model key, the model call gets the key, and a
+// question that the model writes resolves no secret.
+func TestAgentLoop_StepSecrets(t *testing.T) {
+	t.Parallel()
+
+	run := test.ForOS(
+		`if [ "$DEPLOY_TOKEN" = deploy-secret ]; then echo deploy-ok; fi; printenv MODEL_KEY || echo no-model-key`,
+		`if ($env:DEPLOY_TOKEN -eq 'deploy-secret') { 'deploy-ok' }; if ($null -eq $env:MODEL_KEY) { 'no-model-key' }`)
+	ch := setupAgent(t, fmt.Sprintf(agentStepSecretsDAG, test.ShellQuote(run)),
+		turn{tool: "deploy"},
+		turn{tool: agentloop.AskUserTool, args: map[string]any{"question": "Is ${DEPLOY_TOKEN} right?"}},
+	)
+	ch.secrets = []string{"MODEL_KEY=model-secret", "DEPLOY_TOKEN=deploy-secret"}
+
+	require.Equal(t, ir.Waiting, ch.run(t))
+	assert.Equal(t, "Bearer model-secret", ch.model.lastAuthorization())
+
+	observations := ch.model.observations()
+	require.Len(t, observations, 1)
+	assert.Contains(t, observations[0], "deploy-ok")
+	assert.Contains(t, observations[0], "no-model-key")
+
+	events := agentloop.EventsFromState(ch.node(t, ir.AgentStepName).State().AgentState)
+	last := events[len(events)-1]
+	assert.Equal(t, agentloop.EventAskUser, last.Kind)
+	assert.NotContains(t, last.Reason, "deploy-secret")
 }
 
 // TestAgentLoop_AsksTheUserAndResumesWithTheAnswer covers a question the

@@ -212,12 +212,6 @@ func validateStepTrust(dag *ir.DAG, writtenEnv types.EnvValue) ir.ErrorList {
 			errs = append(errs, ir.NewValidationError(ts.path+".secrets", step.Secrets,
 				fmt.Errorf("step %q: a foreach step runs no process and the steps of foreach.steps get no secret, so the key \"secrets\" is not valid on it", step.Name)))
 		}
-		// The agent loop does not apply step scope, so an agent DAG keeps the
-		// scope of Spec 069 until it does.
-		if dag.IsAgent() && step.Secrets != nil {
-			errs = append(errs, ir.NewValidationError(ts.path+".secrets", step.Secrets,
-				fmt.Errorf("step %q: step secrets are not supported in an agent DAG yet", step.Name)))
-		}
 		seen := make(map[string]struct{}, len(step.Secrets))
 		for _, name := range step.Secrets {
 			if _, dup := seen[name]; dup {
@@ -248,8 +242,51 @@ func validateStepTrust(dag *ir.DAG, writtenEnv types.EnvValue) ir.ErrorList {
 	}
 	fields := withWrittenEnv(ReferenceFields(dag), dag, writtenEnv)
 	fields = append(fields, paramFields(dag)...)
+	fields = append(fields, taskFields(dag)...)
 	errs = append(errs, validateSecretReferences(dag, fields, steps)...)
 	return errs
+}
+
+// taskFields returns the description of each task of an agent DAG as a field
+// of the agent step: the agent resolves it.
+func taskFields(dag *ir.DAG) []ReferenceField {
+	path := agentStepPath(dag)
+	var fields []ReferenceField
+	for i, task := range dag.Tasks {
+		fields = append(fields, ReferenceField{
+			Path: fmt.Sprintf("tasks[%d].description", i), Value: task.Description,
+			OwnerStepName: ir.AgentStepName, OwnerStepPath: path, topLevelStepIndex: -1,
+		})
+	}
+	return fields
+}
+
+// agentStepPath returns the path of the step that the agent of an agent DAG
+// runs as, or "" when the DAG has none.
+func agentStepPath(dag *ir.DAG) string {
+	if !dag.IsAgent() {
+		return ""
+	}
+	i := slices.IndexFunc(dag.Steps, func(step ir.Step) bool { return step.Name == ir.AgentStepName })
+	if i < 0 {
+		return ""
+	}
+	return fmt.Sprintf("steps[%d]", i)
+}
+
+// agentFieldError rejects a reference to a secret in a field of the agent of
+// an agent DAG with step scope: the llm block or a task description, named as
+// the author writes it. The agent gets no secret; only the code that calls
+// the model reads the model key (Spec 032, Spec 103).
+func agentFieldError(field ReferenceField, agentPath, name, secret string) error {
+	path := strings.TrimPrefix(field.noticeFieldPath(), agentPath+".")
+	reason := "the agent gets no secret but its model key"
+	if path == "llm.system" || strings.HasPrefix(path, "tasks[") {
+		reason = "the model reads this text"
+	}
+	return ir.NewValidationError(path, nil,
+		fmt.Errorf("%s, so in an agent DAG with step scope it cannot refer to %s; refer to the secret in an action that lists it",
+			reason, secretReference(name, secret)))
 }
 
 // validateUntrustedOutputReferences rejects a reference to an output of an
@@ -481,11 +518,20 @@ func validateSecretReferences(dag *ir.DAG, fields []ReferenceField, steps []trus
 	var errs ir.ErrorList
 	byPath := stepsByPath(steps)
 	shared := sharedSecretNames(dag)
+	agentPath := agentStepPath(dag)
 	reported := make(map[string]struct{})
 	for _, field := range fields {
 		// validateToolInputSecrets refuses each secret in a fixed tool input,
 		// whatever the step lists.
 		if field.fixedToolInput {
+			continue
+		}
+		if agentPath != "" && field.OwnerStepPath == agentPath {
+			for _, name := range cmnvalue.EnvReferenceNames(field.Value) {
+				if secret, ok := shared[name]; ok {
+					errs = append(errs, agentFieldError(field, agentPath, name, secret))
+				}
+			}
 			continue
 		}
 		if field.OwnerStepPath == "" {

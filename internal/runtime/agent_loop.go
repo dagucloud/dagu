@@ -52,6 +52,10 @@ func (r *Runner) runAgentLoop(ctx context.Context, plan *Plan, progressCh chan P
 		r.failAgent(ctx, plan, agentNode, err, progressCh)
 		return
 	}
+	// The agent resolves its own fields with its env, which holds no secret
+	// in a DAG with step scope (Spec 103). Each action takes its own scope
+	// from the run context, so that context stays whole.
+	agentCtx = WithDAGContext(agentCtx, GetDAGContext(ctx))
 	agentNode.SetStatus(ir.NodeRunning)
 	if err := r.prepareNode(agentCtx, agentNode); err != nil {
 		r.failAgent(agentCtx, plan, agentNode, err, progressCh)
