@@ -5,12 +5,14 @@ import {
   AlertCircle,
   CircleDot,
   Code,
+  GitBranch,
+  Layers,
   RotateCcw,
   ScrollText,
 } from 'lucide-react';
 import { useMemo, type MouseEvent, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
-import { NodeStatus, Stream } from '@/api/v1/schema';
+import { NodeConnectionFailure, NodeStatus, Stream } from '@/api/v1/schema';
 import { Button } from '@/components/ui/button';
 import { CommandDisplay } from '@/components/ui/command-display';
 import { PanelMessage } from '@/components/ui/panel-message';
@@ -54,7 +56,11 @@ import { isActiveNodeStatus, nodeStatusText } from '@/lib/status-utils';
 import { statusClasses, toneClasses } from '@/lib/statusPalette';
 import { nodesToRetry } from '@/lib/nodeRuns';
 import { cn } from '@/lib/utils';
-import { connectionPath, GLOBAL_WORKSPACE } from '@/pages/connections/shared';
+import {
+  connectionPath,
+  GLOBAL_WORKSPACE,
+  useConnectionAccess,
+} from '@/pages/connections/shared';
 import type { ApiDAGRunDetails, ApiNode } from '../contracts';
 import { useWorkspaceData } from '../data/context';
 import { useDockCommands } from '../dock/DockContext';
@@ -64,7 +70,11 @@ import { stepLogPageURL } from './StepLogPane';
 import type { StepRunTarget } from './StepRunView';
 import { StepOutputRows } from './StepOutputRows';
 import { StepSubRuns } from './StepSubRuns';
-import { allSubRunsOf, useStepRunActions } from './useStepRunActions';
+import {
+  allSubRunsOf,
+  useStepRunActions,
+  useStepSubRunsOpener,
+} from './useStepRunActions';
 
 export interface StepFactsProps {
   target: StepRunTarget;
@@ -263,19 +273,76 @@ function ManualAudit({ node }: { node: ApiNode }) {
 }
 
 /**
- * The connection the step used and its account, with Reconnect when the
- * connection handed the step no token and connections are on.
+ * The connection the step used and its account, and the connections that
+ * caused its sub-DAG runs to fail. A connection that handed a step no token
+ * offers Reconnect while connections are on, to a user who may reconnect it.
  */
 function ConnectionFacts({
   node,
-  workspace,
+  holder,
 }: {
   node: ApiNode;
-  workspace?: string;
+  holder: ApiDAGRunDetails;
 }) {
   const conn = node.connection;
-  if (!conn) return null;
-  return <ConnectionLine conn={conn} workspace={workspace} />;
+  const cause = node.connectionCause ?? [];
+  if (!conn && cause.length === 0) return null;
+  return (
+    <>
+      {conn && <ConnectionLine conn={conn} workspace={holder.workspace} />}
+      {cause.length > 0 && (
+        <ConnectionCauseFacts node={node} holder={holder} cause={cause} />
+      )}
+    </>
+  );
+}
+
+/**
+ * The connections that caused the sub-DAG runs of a `call` or `parallel`
+ * step to fail, each once, with a link to the sub-runs. A cause names only
+ * connections that need attention, in the workspace of the step's run.
+ */
+function ConnectionCauseFacts({
+  node,
+  holder,
+  cause,
+}: {
+  node: ApiNode;
+  holder: ApiDAGRunDetails;
+  cause: string[];
+}) {
+  const { ts } = useI18n();
+  const opener = useStepSubRunsOpener();
+  const count = allSubRunsOf(node).length;
+  const several = count > 1;
+  return (
+    <div data-testid="ww-step-connection-cause">
+      {cause.map((name) => (
+        <ConnectionLine
+          key={name}
+          conn={{ name, failure: NodeConnectionFailure.needs_attention }}
+          workspace={holder.workspace}
+        />
+      ))}
+      {count > 0 && (
+        <Button
+          type="button"
+          variant="ghost"
+          size="xs"
+          className="mt-1"
+          onClick={() => opener.open(node, holder)}
+        >
+          {several ? (
+            <Layers aria-hidden="true" />
+          ) : (
+            <GitBranch aria-hidden="true" />
+          )}
+          {ts(several ? 'Choose sub-run' : 'Open sub-run')}
+        </Button>
+      )}
+      {opener.picker}
+    </div>
+  );
 }
 
 function ConnectionLine({
@@ -287,6 +354,8 @@ function ConnectionLine({
 }) {
   const { ts } = useI18n();
   const connectionsEnabled = useConfig().connectionsEnabled === true;
+  const connectionWorkspace = workspace || GLOBAL_WORKSPACE;
+  const { canManage } = useConnectionAccess(connectionWorkspace);
   return (
     <AuditLine label={ts('Connection:')}>
       <span
@@ -301,11 +370,9 @@ function ConnectionLine({
           <span className={cn('ml-1.5', warning.text)}>
             {ts('Reconnect required')}
           </span>
-          {connectionsEnabled && (
+          {connectionsEnabled && canManage && (
             <Button asChild variant="outline" size="xs" className="ml-1.5">
-              <Link
-                to={connectionPath(conn.name, workspace || GLOBAL_WORKSPACE)}
-              >
+              <Link to={connectionPath(conn.name, connectionWorkspace)}>
                 {ts('Reconnect')}
               </Link>
             </Button>
@@ -674,7 +741,7 @@ export function StepFacts({
       )}
 
       <ErrorCards node={node} />
-      <ConnectionFacts node={node} workspace={holder.workspace} />
+      <ConnectionFacts node={node} holder={holder} />
       <TimingFacts node={node} />
       {full && <RepeatPolicy node={node} />}
       <ManualAudit node={node} />
