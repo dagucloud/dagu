@@ -360,7 +360,7 @@ func (u *projectUnits) follow(ctx context.Context) {
 
 // isMissing reports whether p is missing, and logs when that changes: no
 // DAG directory and no file that runs in place as its exists. A failed read
-// of the records keeps a running unit and starts none.
+// of the records keeps a running unit that reads no DAG and starts none.
 func (u *projectUnits) isMissing(ctx context.Context, p project.Project, stores *persisfile.ProjectStores) bool {
 	missing := notExist(stores.Paths.DAGsDir) && !u.runsInPlace(ctx, p)
 	switch was := u.missing[p.ID]; {
@@ -377,7 +377,8 @@ func (u *projectUnits) isMissing(ctx context.Context, p project.Project, stores 
 }
 
 // runsInPlace reports whether a file that runs in place as p's exists, or,
-// when the records cannot be read, whether the unit of p runs.
+// when the records cannot be read, whether a unit of p that reads no DAG
+// runs.
 func (u *projectUnits) runsInPlace(ctx context.Context, p project.Project) bool {
 	if u.inPlace == nil {
 		return false
@@ -386,7 +387,10 @@ func (u *projectUnits) runsInPlace(ctx context.Context, p project.Project) bool 
 	if err != nil {
 		logger.Warn(ctx, "Failed to read the files that run in place",
 			slog.String("project", p.Name), tag.Error(err))
-		return u.isRunning(p.ID)
+		u.tickMu.Lock()
+		defer u.tickMu.Unlock()
+		r := u.running[p.ID]
+		return r != nil && r.scheduler.dirless
 	}
 	return slices.ContainsFunc(files, func(file string) bool { return !notExist(file) })
 }

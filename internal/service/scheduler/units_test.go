@@ -90,20 +90,24 @@ func TestProjectUnitsRunInPlaceProject(t *testing.T) {
 }
 
 // A failed read of the records of the files that run in place keeps a
-// running unit and starts none, so a missing project stays stopped.
+// running unit that reads no DAG and starts none, so a missing project
+// stays stopped, and a project whose DAG directory goes stops as before.
 func TestProjectUnitsInPlaceReadFails(t *testing.T) {
 	t.Parallel()
 	f := newUnitsFixture(t, 0)
 	billing, _ := f.migrate(t, "billing", "invoices")
-	sim := f.create(t, "sim")
+	sim, weather := f.create(t, "sim"), f.create(t, "weather")
 	require.NoError(t, os.Remove(filepath.Join(f.cfg.Paths.ProjectsDir, sim.Name)))
-	f.registry.show(f.defaults, billing, sim)
+	f.registry.show(f.defaults, billing, sim, weather)
 	f.requireRunning(t, billing.ID)
+	f.requireRunning(t, weather.ID)
 
 	f.inPlace.fail.Store(true)
+	require.NoError(t, fileutil.RemoveAll(filepath.Join(f.cfg.Paths.ProjectsDir, weather.Name)))
 	f.awaitPasses(t, 2)
-	assert.True(t, f.units.isRunning(billing.ID), "a running unit")
+	assert.True(t, f.units.isRunning(billing.ID), "a running unit that reads no DAG")
 	assert.False(t, f.units.isRunning(sim.ID), "a missing project")
+	assert.False(t, f.units.isRunning(weather.ID), "a project whose DAG directory is gone")
 }
 
 // The unit of a project with no DAG directory leaves the project's saved
