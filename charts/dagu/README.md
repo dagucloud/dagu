@@ -148,7 +148,7 @@ worker:
   inviteSecret: dagu-worker-invite
 ```
 
-A new worker pod starts with an empty data volume, so it enrolls with the invite at each start; a single-use invite works for one pod only. Workers on an invite never fall back to plaintext, so a sidecar proxy in their path must pass TLS through. **Delete** under **Invites** on System Status stops new pods from joining, and pods that joined keep their certificates. The chart refuses `worker.inviteSecret` when `extraEnv` sets own certificates, `DAGU_WORKER_INVITE`, or `DAGU_PEER_INSECURE` to `true`.
+A new worker pod starts with an empty data volume, so it enrolls with the invite at each start; a single-use invite works for one pod only. Workers on an invite never fall back to plaintext, so a sidecar proxy in their path must pass TLS through. **Delete** under **Invites** on System Status stops new pods from joining, and pods that joined keep their certificates. The chart refuses `worker.inviteSecret` when `extraEnv` sets your own certificate files or `DAGU_WORKER_INVITE`, or sets `DAGU_PEER_INSECURE` or `DAGU_PEER_SKIP_TLS_VERIFY` to true.
 
 To move worker pods to TLS with the CA instead, store a CA in a Secret with the keys `ca.crt` and `ca.key`, and name it in `peer.existingCASecret`:
 

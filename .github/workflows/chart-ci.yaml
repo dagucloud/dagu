@@ -365,7 +365,8 @@ jobs:
 
           # Dagu refuses an invite beside own certificates or forced h2c at
           # start, so the render fails instead.
-          for entry in DAGU_PEER_CERT_FILE=/etc/peer-tls/tls.crt DAGU_PEER_INSECURE=true; do
+          for entry in DAGU_PEER_CERT_FILE=/etc/peer-tls/tls.crt DAGU_PEER_INSECURE=true \
+            DAGU_PEER_INSECURE=1 DAGU_PEER_SKIP_TLS_VERIFY=TRUE; do
             name="${entry%%=*}"
             if output="$(helm template dagu ./charts/dagu "${distributed[@]}" "${invite_values[@]}" \
               --set-string "extraEnv[0].name=${name}" --set-string "extraEnv[0].value=${entry#*=}" 2>&1)"; then
@@ -378,9 +379,11 @@ jobs:
               exit 1
             fi
           done
-          helm template dagu ./charts/dagu "${distributed[@]}" "${invite_values[@]}" \
-            --set-string 'extraEnv[0].name=DAGU_PEER_INSECURE' \
-            --set-string 'extraEnv[0].value=false' >/dev/null
+          for name in DAGU_PEER_INSECURE DAGU_PEER_SKIP_TLS_VERIFY; do
+            helm template dagu ./charts/dagu "${distributed[@]}" "${invite_values[@]}" \
+              --set-string "extraEnv[0].name=${name}" \
+              --set-string 'extraEnv[0].value=false' >/dev/null
+          done
 
           # start-all runs no coordinator, so standalone mode mounts no CA.
           helm template dagu ./charts/dagu --namespace dagu "${ca_values[@]}" \
