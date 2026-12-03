@@ -199,6 +199,8 @@ func validateStepTrust(dag *ir.DAG, writtenEnv types.EnvValue) ir.ErrorList {
 		}
 	}
 
+	errs = append(errs, validateUntrustedOutputReferences(dag, steps)...)
+
 	// An empty list also makes the step scope; JSON keeps only this flag of it.
 	dag.SecretStepScope = dag.HasSecretStepScope()
 	for _, ts := range steps {
@@ -212,6 +214,48 @@ func validateStepTrust(dag *ir.DAG, writtenEnv types.EnvValue) ir.ErrorList {
 	fields := withWrittenEnv(ReferenceFields(dag), dag, writtenEnv)
 	fields = append(fields, paramFields(dag)...)
 	errs = append(errs, validateSecretReferences(dag, fields, steps)...)
+	return errs
+}
+
+// validateUntrustedOutputReferences rejects a reference to an output of an
+// untrusted step in a field that a shell parses (Spec 104). Dagu writes the
+// value into the text of the command, so the value would run as shell code
+// with the rights of the worker.
+func validateUntrustedOutputReferences(dag *ir.DAG, steps []trustStep) ir.ErrorList {
+	sources := make(map[string]string)
+	for _, ts := range steps {
+		if !ts.step.IsUntrusted() {
+			continue
+		}
+		sources[ts.step.Name] = ts.step.Name
+		if ts.step.ID != "" {
+			sources[ts.step.ID] = ts.step.Name
+		}
+	}
+	if len(sources) == 0 {
+		return nil
+	}
+	var errs ir.ErrorList
+	reported := make(map[string]struct{})
+	for _, field := range ReferenceFields(dag) {
+		if field.OwnerStepPath == "" || !field.Field.ReachesShell() {
+			continue
+		}
+		for _, ref := range field.Field.StepTextReferences(field.Value) {
+			source, ok := sources[ref.StepName]
+			if !ok {
+				continue
+			}
+			key := field.OwnerStepPath + "\x00" + ref.Expression
+			if _, done := reported[key]; done {
+				continue
+			}
+			reported[key] = struct{}{}
+			errs = append(errs, ir.NewValidationError(field.noticeFieldPath(), nil,
+				fmt.Errorf("step %q refers to %s, data of the untrusted step %q: make it the whole value of an env entry, and read it as \"$NAME\" in a run that sh or bash runs on this host",
+					field.OwnerStepName, ref.Expression, source)))
+		}
+	}
 	return errs
 }
 

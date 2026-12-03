@@ -597,6 +597,51 @@ tasks:
 			wants: []string{"field 'steps[0].untrusted'", `step "verify": untrusted steps are not supported in an agent DAG yet`},
 		},
 		{
+			name: "output of an untrusted step in the command of a trusted step",
+			yaml: `
+steps:
+  - id: verify
+    untrusted: true
+    run: ./test.sh
+    outputs:
+      - name: verdict
+  - id: gate
+    depends: [verify]
+    run: echo ${steps.verify.outputs.verdict}
+`,
+			wants: []string{"field 'steps[1].run'", `step "gate" refers to ${steps.verify.outputs.verdict}, data of the untrusted step "verify"`, "whole value of an env entry"},
+		},
+		{
+			name: "output variable of an untrusted step in a script",
+			yaml: `
+steps:
+  - id: verify
+    untrusted: true
+    run: ./test.sh
+    output: RESULT
+  - id: gate
+    depends: [verify]
+    script: |
+      echo ${verify.output}
+`,
+			wants: []string{`step "gate" refers to ${verify.output}, data of the untrusted step "verify"`},
+		},
+		{
+			name: "output of an untrusted step in a handler command",
+			yaml: `
+steps:
+  - id: verify
+    untrusted: true
+    run: ./test.sh
+    outputs:
+      - name: verdict
+handler_on:
+  exit:
+    run: echo ${steps.verify.outputs.verdict}
+`,
+			wants: []string{"field 'handler_on.exit.run'", `data of the untrusted step "verify"`},
+		},
+		{
 			name: "untrusted is a boolean",
 			yaml: `
 steps:
@@ -706,6 +751,34 @@ steps:
 	assert.True(t, dag.SecretStepScope)
 	assert.False(t, dag.SecretScopeOf(dag.Steps[0]).Allows("GIT_TOKEN"), "an untrusted step gets no secret")
 	assert.False(t, dag.SecretScopeOf(dag.Steps[4]).Allows("GIT_TOKEN"), "a step with no list gets no secret")
+}
+
+// Spec 104, "The two allowed forms": a trusted step reads an output of an
+// untrusted step as the whole value of an env entry and uses the variable in
+// its command. An output of a trusted step stays valid in a command.
+func TestUntrustedOutputThroughEnv(t *testing.T) {
+	t.Parallel()
+
+	_, err := spec.LoadYAML(t.Context(), []byte(`
+steps:
+  - id: verify
+    untrusted: true
+    run: ./test.sh
+    outputs:
+      - name: verdict
+  - id: count
+    run: echo 3
+    outputs:
+      - name: total
+  - id: gate
+    depends: [verify, count]
+    env:
+      - VERDICT: ${steps.verify.outputs.verdict}
+    with:
+      shell: bash
+    run: printf '%s %s' "$VERDICT" ${steps.count.outputs.total}
+`))
+	require.NoError(t, err)
 }
 
 // A DAG with no list keeps Spec 069: each step gets each secret, and a
