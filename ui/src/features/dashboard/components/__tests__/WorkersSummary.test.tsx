@@ -1,7 +1,7 @@
 // Copyright (C) 2026 Yota Hamada
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import React from 'react';
 import { describe, expect, it, vi } from 'vitest';
 import {
@@ -11,17 +11,23 @@ import {
   WorkerVersionDrift,
   type components,
 } from '@/api/v1/schema';
+import { ConfigContext, type Config } from '@/contexts/ConfigContext';
 import { UserPreferencesProvider } from '@/contexts/UserPreference';
 import { I18nProvider } from '@/i18n/I18nProvider';
 import WorkersSummary from '../WorkersSummary';
 
+// The list renders without a signed-in user; Add worker is for admins only.
 // The admin actions have their own tests in features/workers.
-vi.mock('@/contexts/AuthContext', () => ({ useIsAdmin: () => false }));
+const auth = vi.hoisted(() => ({ admin: false }));
+vi.mock('@/contexts/AuthContext', () => ({ useIsAdmin: () => auth.admin }));
+
+// Add worker reads join readiness when it opens; the read never settles.
+vi.mock('@/hooks/api', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/hooks/api')>()),
+  useClient: () => ({ GET: () => new Promise(() => {}) }),
+}));
 
 type Worker = components['schemas']['Worker'];
-
-// The list renders without a signed-in user; Add worker is for admins only.
-vi.mock('@/contexts/AuthContext', () => ({ useIsAdmin: () => false }));
 
 function worker(
   labels: Record<string, string>,
@@ -42,11 +48,13 @@ function worker(
 
 function renderSummary(workers: Worker[]) {
   return render(
-    <UserPreferencesProvider>
-      <I18nProvider>
-        <WorkersSummary workers={workers} isLoading={false} />
-      </I18nProvider>
-    </UserPreferencesProvider>
+    <ConfigContext.Provider value={{ version: '2.28.0' } as Config}>
+      <UserPreferencesProvider>
+        <I18nProvider>
+          <WorkersSummary workers={workers} isLoading={false} />
+        </I18nProvider>
+      </UserPreferencesProvider>
+    </ConfigContext.Provider>
   );
 }
 
@@ -127,6 +135,39 @@ describe('WorkersSummary', () => {
     expectConnection('Remove peer.insecure: true to use TLS');
     expectConnection(/older version/);
     expectConnection('Upgrade it to use TLS');
+  });
+
+  // Only a worker takes an invite, so a worker without a TLS source is told
+  // to restart with one, and an admin's line opens Add worker for it.
+  it('sends a worker without a TLS source to Add worker', () => {
+    const plaintext: Worker = {
+      ...worker({}),
+      connection: WorkerConnection.plaintext,
+      plaintextReason: PlaintextReason.no_TLS_source,
+    };
+    const { unmount } = renderSummary([plaintext]);
+    expectConnection('Restart it with an invite to use TLS');
+    expect(
+      screen.queryByRole('button', {
+        name: 'Restart it with an invite to use TLS',
+      })
+    ).toBeNull();
+    unmount();
+
+    auth.admin = true;
+    try {
+      renderSummary([plaintext]);
+      fireEvent.click(
+        screen.getAllByRole('button', {
+          name: 'Restart it with an invite to use TLS',
+        })[0]!
+      );
+      expect(
+        screen.getByRole('dialog', { name: 'Add worker' })
+      ).toBeInTheDocument();
+    } finally {
+      auth.admin = false;
+    }
   });
 });
 
