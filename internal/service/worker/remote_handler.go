@@ -581,7 +581,9 @@ func lostNodeStepError(task *coordinatorv1.Task, dag *ir.DAG) error {
 	if task.NodeStep != "" || task.TargetWorkerId == "" || task.ParentDagRunName == "" || task.Target != task.ParentDagRunName {
 		return nil
 	}
-	if slices.ContainsFunc(dag.Steps, func(step ir.Step) bool { return step.Nodes != nil && step.SubDAG == nil }) {
+	runsOnNodes := func(step *ir.Step) bool { return step != nil && step.Nodes != nil && step.SubDAG == nil }
+	handlers := []*ir.Step{dag.HandlerOn.Init, dag.HandlerOn.Failure, dag.HandlerOn.Success, dag.HandlerOn.Abort, dag.HandlerOn.Exit, dag.HandlerOn.Wait}
+	if slices.ContainsFunc(dag.Steps, func(step ir.Step) bool { return runsOnNodes(&step) }) || slices.ContainsFunc(handlers, runsOnNodes) {
 		return fmt.Errorf("the task runs DAG %q, its parent's, on worker %q without the step it runs on a node; the coordinator may predate worker nodes, so upgrade it", task.Target, task.TargetWorkerId)
 	}
 	return nil
