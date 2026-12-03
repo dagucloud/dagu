@@ -23,8 +23,11 @@ func printUntrusted(ctx *Context) error {
 		values["gid"] = strconv.FormatUint(uint64(untrusted.GID), 10)
 		sources["uid"], sources["gid"] = "file", "file"
 	}
-	if untrusted.IsolationOff {
-		values["isolation"] = config.UntrustedIsolationOff
+	if untrusted.IsolationSet {
+		values["isolation"] = config.UntrustedIsolationOn
+		if untrusted.IsolationOff {
+			values["isolation"] = config.UntrustedIsolationOff
+		}
 		sources["isolation"] = "file"
 	}
 	out := ctx.Command.OutOrStdout()

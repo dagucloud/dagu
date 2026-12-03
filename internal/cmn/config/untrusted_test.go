@@ -51,16 +51,16 @@ func isolationWarnings(cfg *Config) []string {
 // names the key. The value on keeps the default.
 func TestUntrustedIsolation(t *testing.T) {
 	cfg := loadFromYAML(t, "untrusted:\n  isolation: off\n")
-	assert.Equal(t, UntrustedConfig{IsolationOff: true}, cfg.Untrusted)
+	assert.Equal(t, UntrustedConfig{IsolationOff: true, IsolationSet: true}, cfg.Untrusted)
 	assert.Len(t, isolationWarnings(cfg), 1)
 
 	cfg = loadFromYAML(t, "untrusted:\n  isolation: on\n")
-	assert.Equal(t, UntrustedConfig{}, cfg.Untrusted)
+	assert.Equal(t, UntrustedConfig{IsolationSet: true}, cfg.Untrusted)
 	assert.Empty(t, isolationWarnings(cfg))
 
 	uid, gid := freeIDs()
 	cfg = loadFromYAML(t, fmt.Sprintf("untrusted:\n  isolation: on\n  uid: %d\n  gid: %d\n", uid, gid))
-	assert.Equal(t, UntrustedConfig{Enabled: true, UID: uid, GID: gid}, cfg.Untrusted)
+	assert.Equal(t, UntrustedConfig{Enabled: true, UID: uid, GID: gid, IsolationSet: true}, cfg.Untrusted)
 }
 
 // The block untrusted is file only. A variable that names a whole block stops

@@ -83,6 +83,15 @@ func TestConfigCommand(t *testing.T) {
 		assert.Regexp(t, `(?m)^\s+untrusted\.uid:\s+\(none\)\s+not set$`, out)
 	})
 
+	// The file sets the default value: the source is the file.
+	t.Run("ShowsUntrustedIsolationOnFromFile", func(t *testing.T) {
+		file := filepath.Join(t.TempDir(), "config.yaml")
+		require.NoError(t, os.WriteFile(file, []byte("untrusted:\n  isolation: on\n"), 0o600))
+
+		out := runConfigCmd(t, "--config", file)
+		assert.Regexp(t, `(?m)^\s+untrusted\.isolation:\s+on\s+file$`, out)
+	})
+
 	t.Run("ValuesTable", func(t *testing.T) {
 		t.Setenv("DAGU_HOST", "0.0.0.0")
 

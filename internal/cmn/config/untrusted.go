@@ -32,6 +32,8 @@ type UntrustedConfig struct {
 	// untrusted step then runs without isolation, as the process user. Without
 	// it, and without a restricted user, an untrusted step fails.
 	IsolationOff bool
+	// IsolationSet is true when the file sets untrusted.isolation, to on or to off.
+	IsolationSet bool
 }
 
 // Values of the key untrusted.isolation.
@@ -74,7 +76,8 @@ func parseUntrustedConfig(raw any, processUIDs, processGIDs []int) (UntrustedCon
 		}
 	}
 	off := false
-	if rawIsolation, has := block["isolation"]; has {
+	rawIsolation, isolationSet := block["isolation"]
+	if isolationSet {
 		switch rawIsolation {
 		case UntrustedIsolationOn:
 		case UntrustedIsolationOff:
@@ -88,7 +91,7 @@ func parseUntrustedConfig(raw any, processUIDs, processGIDs []int) (UntrustedCon
 	rawGID, hasGID := block["gid"]
 	switch {
 	case !hasUID && !hasGID:
-		return UntrustedConfig{IsolationOff: off}, nil
+		return UntrustedConfig{IsolationOff: off, IsolationSet: isolationSet}, nil
 	case !hasUID:
 		return UntrustedConfig{}, fmt.Errorf("config: key %q is required with %q", "untrusted.uid", "untrusted.gid")
 	case !hasGID:
@@ -105,7 +108,7 @@ func parseUntrustedConfig(raw any, processUIDs, processGIDs []int) (UntrustedCon
 	if err != nil {
 		return UntrustedConfig{}, err
 	}
-	return UntrustedConfig{Enabled: true, UID: uid, GID: gid}, nil
+	return UntrustedConfig{Enabled: true, UID: uid, GID: gid, IsolationSet: isolationSet}, nil
 }
 
 // untrustedID checks one ID. It accepts an integer of the YAML file only: a
