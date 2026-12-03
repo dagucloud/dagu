@@ -130,6 +130,30 @@ func stepsByPath(steps []trustStep) map[string]*ir.Step {
 	return byPath
 }
 
+// foreachBodyTrustErrors rejects the keys secrets and untrusted on each step
+// of the body of a foreach step, at any depth. A body step can get them from
+// a custom action template, which the raw key check of the body does not see.
+func foreachBodyTrustErrors(path string, step *ir.Step) ir.ErrorList {
+	if step.Foreach == nil {
+		return nil
+	}
+	var errs ir.ErrorList
+	for i := range step.Foreach.Steps {
+		body := &step.Foreach.Steps[i]
+		bodyPath := fmt.Sprintf("%s.foreach.steps[%d]", path, i)
+		if body.Secrets != nil {
+			errs = append(errs, ir.NewValidationError(bodyPath+".secrets", body.Secrets,
+				errors.New(`the key "secrets" is not valid in a step of foreach.steps`)))
+		}
+		if body.Untrusted {
+			errs = append(errs, ir.NewValidationError(bodyPath+".untrusted", nil,
+				errors.New(`the key "untrusted" is not valid in a step of foreach.steps`)))
+		}
+		errs = append(errs, foreachBodyTrustErrors(bodyPath, body)...)
+	}
+	return errs
+}
+
 // validateStepTrust checks the rules of Spec 103 that need the whole DAG and
 // sets dag.SecretStepScope. writtenEnv is the DAG's own env as the YAML writes
 // it.
@@ -186,21 +210,7 @@ func validateStepTrust(dag *ir.DAG, writtenEnv types.EnvValue) ir.ErrorList {
 					fmt.Errorf("step %q: the list secrets names %q, which the secrets block of the DAG does not declare", step.Name, name)))
 			}
 		}
-		// A body step can get a list or the key untrusted from a custom action
-		// template, which the raw key check of the body does not see.
-		if step.Foreach == nil {
-			continue
-		}
-		for i, body := range step.Foreach.Steps {
-			if body.Secrets != nil {
-				errs = append(errs, ir.NewValidationError(fmt.Sprintf("%s.foreach.steps[%d].secrets", ts.path, i), body.Secrets,
-					errors.New(`the key "secrets" is not valid in a step of foreach.steps`)))
-			}
-			if body.Untrusted {
-				errs = append(errs, ir.NewValidationError(fmt.Sprintf("%s.foreach.steps[%d].untrusted", ts.path, i), nil,
-					errors.New(`the key "untrusted" is not valid in a step of foreach.steps`)))
-			}
-		}
+		errs = append(errs, foreachBodyTrustErrors(ts.path, step)...)
 	}
 
 	errs = append(errs, validateUntrustedOutputReferences(dag, steps)...)

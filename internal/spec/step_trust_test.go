@@ -844,6 +844,28 @@ steps:
 			wants: []string{"steps[0].foreach.steps[0].untrusted", `the key "untrusted" is not valid in a step of foreach.steps`},
 		},
 		{
+			name: "untrusted from an action template on a nested foreach body step",
+			yaml: `
+actions:
+  myorg.verify:
+    input_schema: {type: object}
+    template:
+      untrusted: true
+      run: ./test.sh
+steps:
+  - id: outer
+    foreach:
+      items: [a]
+      steps:
+        - id: inner
+          foreach:
+            items: [b]
+            steps:
+              - action: myorg.verify
+`,
+			wants: []string{"steps[0].foreach.steps[0].foreach.steps[0].untrusted", `the key "untrusted" is not valid in a step of foreach.steps`},
+		},
+		{
 			name: "untrusted is a boolean",
 			yaml: `
 steps:
