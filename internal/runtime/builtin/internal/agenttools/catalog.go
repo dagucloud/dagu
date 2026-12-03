@@ -197,11 +197,17 @@ func (b *catalogBuilder) applyParams(entry ir.ToolEntry, declared []toolParam, p
 			}
 			continue
 		}
-		resolved, err := runtime.ResolveString(b.ctx, formatArgValue(param.Value), cmnvalue.WorkflowField("llm.dags.params"))
-		if err != nil {
-			return nil, nil, fmt.Errorf("%s.params.%s: %w", path, name, err)
+		// Each text is resolved before an object or list becomes JSON, so a
+		// resolved value stays escaped and a key stays literal.
+		value := param.Value
+		if value != nil {
+			resolved, err := runtime.ValueResolver(b.ctx).Object(b.ctx, value, cmnvalue.WorkflowObjectField(path+".params."+name))
+			if err != nil {
+				return nil, nil, err
+			}
+			value = resolved
 		}
-		fixed[name] = resolved
+		fixed[name] = formatArgValue(value)
 	}
 
 	visible := make([]toolParam, 0, len(declared))

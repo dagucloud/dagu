@@ -70,6 +70,9 @@ func (e *StepExecutor) ExecuteWithProgress(ctx context.Context, node *Node, onSe
 }
 
 func (e *StepExecutor) execute(ctx context.Context, node *Node, onSetup []func(), onProgress func()) (retErr error) {
+	// Every return hands the runner, its logs, and the CLI the error with
+	// the step's connection tokens masked, as the step records it.
+	defer func() { retErr = node.outputs.maskError(retErr) }()
 	attemptStarted := time.Now()
 	node.SetStatusDetails(nil)
 	node.SetConnectionCause(nil)
@@ -332,6 +335,14 @@ func (e *StepExecutor) setupExecutorSideChannels(cmd executor.Executor, node *No
 	}
 	if aware, ok := cmd.(executor.SecretMaskerAware); ok {
 		aware.SetSecretMasker(node.outputs.addSecrets)
+	}
+
+	aware, readsCheck := cmd.(executor.RepeatCheckAware)
+	node.readsRepeatCheck.Store(readsCheck)
+	if readsCheck {
+		if check, ok := node.repeatCheckResult(); ok {
+			aware.SetRepeatCheck(check)
+		}
 	}
 
 	// Executors turn feedback into the request they send, in place of or on top

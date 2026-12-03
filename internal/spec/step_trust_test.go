@@ -436,17 +436,6 @@ tasks:
 			wants: []string{`field 'steps[0].secrets': step "push": step secrets are not supported in an agent DAG yet`},
 		},
 		{
-			name: "secrets on an untrusted step",
-			yaml: trustSecrets + `
-steps:
-  - id: verify
-    untrusted: true
-    secrets: [GIT_TOKEN]
-    run: ./test.sh
-`,
-			wants: []string{`untrusted step "verify"`, "cannot have the key secrets"},
-		},
-		{
 			name: "secrets on an agent.run step with a CLI provider",
 			yaml: trustSecrets + `
 steps:
@@ -461,64 +450,6 @@ steps:
         model: claude-test
 `,
 			wants: []string{`untrusted step "code"`, "cannot have the key secrets"},
-		},
-		{
-			name: "reference in an untrusted step",
-			yaml: trustSecrets + `
-steps:
-  - id: verify
-    untrusted: true
-    run: echo $GIT_TOKEN
-`,
-			wants: []string{`step "verify"`, `"GIT_TOKEN"`, "does not get"},
-		},
-		{
-			name: "output of an untrusted step in the command of a trusted step",
-			yaml: `
-steps:
-  - id: verify
-    untrusted: true
-    run: echo "verdict=ok" > "$DAGU_OUTPUT_FILE"
-    outputs:
-      - name: verdict
-  - id: gate
-    depends: [verify]
-    run: echo '${steps.verify.outputs.verdict}'
-`,
-			wants: []string{`step "gate"`, "${steps.verify.outputs.verdict}", `an output of the untrusted step "verify"`, "pass it through env"},
-		},
-		{
-			name: "output of an untrusted step in the shell of a trusted step",
-			yaml: `
-steps:
-  - id: verify
-    untrusted: true
-    run: echo "shell=sh" > "$DAGU_OUTPUT_FILE"
-    outputs:
-      - name: shell
-  - id: gate
-    depends: [verify]
-    shell: ${steps.verify.outputs.shell}
-    command: echo hi
-`,
-			wants: []string{`the field steps[1].shell refers to ${steps.verify.outputs.shell}`},
-		},
-		{
-			name: "output of an untrusted step in a shell argument of a trusted step",
-			yaml: `
-steps:
-  - id: verify
-    untrusted: true
-    run: echo "flag=-e" > "$DAGU_OUTPUT_FILE"
-    outputs:
-      - name: flag
-  - id: gate
-    depends: [verify]
-    shell: sh
-    shell_args: ["${steps.verify.outputs.flag}"]
-    command: echo hi
-`,
-			wants: []string{`the field steps[1].shell_args[0] refers to ${steps.verify.outputs.flag}`},
 		},
 		{
 			name: "output of an agent.run step with a CLI provider in a script",
@@ -688,6 +619,53 @@ steps:
 			wants: []string{`step "verify"`, `"GIT_TOKEN"`, "does not get"},
 		},
 		{
+			name: "untrusted false on an agent.run step with a CLI provider",
+			yaml: `
+steps:
+  - id: code
+    untrusted: false
+    action: agent.run
+    with:
+      prompt: hello
+      provider: claude
+      endpoint:
+        name: test-endpoint
+        model: claude-test
+`,
+			wants: []string{"always untrusted", "remove untrusted: false"},
+		},
+		{
+			name: "secrets is a list",
+			yaml: trustSecrets + `
+steps:
+  - id: push
+    secrets: GIT_TOKEN
+    run: echo hi
+`,
+			wants: []string{"secrets"},
+		},
+		{
+			name: "secrets on an untrusted step",
+			yaml: trustSecrets + `
+steps:
+  - id: verify
+    untrusted: true
+    secrets: [GIT_TOKEN]
+    run: ./test.sh
+`,
+			wants: []string{`untrusted step "verify"`, "cannot have the key secrets"},
+		},
+		{
+			name: "reference in an untrusted step",
+			yaml: trustSecrets + `
+steps:
+  - id: verify
+    untrusted: true
+    run: echo $GIT_TOKEN
+`,
+			wants: []string{`step "verify"`, `"GIT_TOKEN"`, "does not get"},
+		},
+		{
 			name: "untrusted on an action",
 			yaml: `
 steps:
@@ -744,22 +722,6 @@ steps:
 			wants: []string{"defaults.untrusted", `the key "untrusted" is not valid in defaults; set it on each step`},
 		},
 		{
-			name: "untrusted false on an agent.run step with a CLI provider",
-			yaml: `
-steps:
-  - id: code
-    untrusted: false
-    action: agent.run
-    with:
-      prompt: hello
-      provider: claude
-      endpoint:
-        name: test-endpoint
-        model: claude-test
-`,
-			wants: []string{"always untrusted", "remove untrusted: false"},
-		},
-		{
 			name: "untrusted on a foreach body step",
 			yaml: `
 steps:
@@ -774,14 +736,487 @@ steps:
 			wants: []string{"foreach.steps[0].untrusted", `the key "untrusted" is not valid in a step of foreach.steps`},
 		},
 		{
-			name: "secrets is a list",
-			yaml: trustSecrets + `
+			name: "untrusted on a step with nodes",
+			yaml: `
 steps:
-  - id: push
-    secrets: GIT_TOKEN
-    run: echo hi
+  - id: verify
+    untrusted: true
+    nodes: [web]
+    run: ./test.sh
 `,
-			wants: []string{"secrets"},
+			wants: []string{"untrusted is valid only on a step with run, command or script"},
+		},
+		{
+			name: "untrusted on a step that the DAG ssh runs",
+			yaml: `
+ssh:
+  user: bot
+  host: example.com
+steps:
+  - id: verify
+    untrusted: true
+    run: ./test.sh
+`,
+			wants: []string{"untrusted is valid only on a step with run, command or script"},
+		},
+		{
+			name: "untrusted on a foreach step",
+			yaml: `
+steps:
+  - id: each
+    untrusted: true
+    foreach:
+      items: [a, b]
+      steps:
+        - id: body
+          run: echo ${foreach.item}
+`,
+			wants: []string{"untrusted is valid only on a step with run, command or script"},
+		},
+		{
+			name: "untrusted on a handler step",
+			yaml: `
+steps:
+  - id: build
+    run: echo hi
+handler_on:
+  exit:
+    untrusted: true
+    run: ./cleanup.sh
+`,
+			wants: []string{"field 'handler_on.exit.untrusted'", "untrusted handler steps are not supported yet"},
+		},
+		{
+			name: "untrusted on a step of an agent DAG",
+			yaml: `
+type: agent
+llm:
+  provider: anthropic
+  model: claude-opus-5
+steps:
+  - id: verify
+    untrusted: true
+    run: ./test.sh
+tasks:
+  - name: verified
+    description: The tests pass.
+`,
+			wants: []string{"field 'steps[0].untrusted'", `step "verify": untrusted steps are not supported in an agent DAG yet`},
+		},
+		{
+			name: "output of an untrusted step in the command of a trusted step",
+			yaml: `
+steps:
+  - id: verify
+    untrusted: true
+    run: ./test.sh
+    outputs:
+      - name: verdict
+  - id: gate
+    depends: [verify]
+    run: echo ${steps.verify.outputs.verdict}
+`,
+			wants: []string{"field 'steps[1].run'", `step "gate" refers to ${steps.verify.outputs.verdict}, data of the untrusted step "verify"`, "whole value of an env entry"},
+		},
+		{
+			name: "output variable of an untrusted step in a script",
+			yaml: `
+steps:
+  - id: verify
+    untrusted: true
+    run: ./test.sh
+    output: RESULT
+  - id: gate
+    depends: [verify]
+    script: |
+      echo ${verify.output}
+`,
+			wants: []string{`step "gate" refers to ${verify.output}, data of the untrusted step "verify"`},
+		},
+		{
+			name: "output of an untrusted step in a handler command",
+			yaml: `
+steps:
+  - id: verify
+    untrusted: true
+    run: ./test.sh
+    outputs:
+      - name: verdict
+handler_on:
+  exit:
+    run: echo ${steps.verify.outputs.verdict}
+`,
+			wants: []string{"field 'handler_on.exit.run'", `data of the untrusted step "verify"`},
+		},
+		{
+			// Without expected, the condition runs as a command.
+			name: "output of an untrusted step in a command precondition",
+			yaml: `
+steps:
+  - id: verify
+    untrusted: true
+    run: ./test.sh
+    outputs:
+      - name: verdict
+  - id: gate
+    depends: [verify]
+    preconditions:
+      - condition: test ${steps.verify.outputs.verdict} = pass
+    run: git push
+`,
+			wants: []string{"field 'steps[1].preconditions[0].condition'", `step "gate" refers to ${steps.verify.outputs.verdict}, data of the untrusted step "verify"`},
+		},
+		{
+			// Dagu reads the text of an eval for command substitution.
+			name: "output of an untrusted step in an eval",
+			yaml: `
+steps:
+  - id: verify
+    untrusted: true
+    run: ./test.sh
+    outputs:
+      - name: verdict
+  - id: gate
+    depends: [verify]
+    preconditions:
+      - eval: ${verify.outputs.verdict}
+        expected: pass
+    run: git push
+`,
+			wants: []string{"field 'steps[1].preconditions[0].eval'", `step "gate" refers to ${verify.outputs.verdict}, data of the untrusted step "verify"`},
+		},
+		{
+			name: "output of an untrusted step in a command repeat condition",
+			yaml: `
+steps:
+  - id: verify
+    untrusted: true
+    run: ./test.sh
+    outputs:
+      - name: verdict
+  - id: wait
+    depends: [verify]
+    run: sleep 1
+    repeat_policy:
+      repeat: until
+      condition: test ${steps.verify.outputs.verdict} = pass
+      limit: 3
+`,
+			wants: []string{"field 'steps[1].repeat_policy.condition'", `step "wait" refers to ${steps.verify.outputs.verdict}`},
+		},
+		{
+			// The precondition of an untrusted step runs as the worker user.
+			name: "output of an untrusted step in a command precondition of an untrusted step",
+			yaml: `
+steps:
+  - id: verify
+    untrusted: true
+    run: ./test.sh
+    outputs:
+      - name: verdict
+  - id: fix
+    depends: [verify]
+    untrusted: true
+    preconditions:
+      - condition: test ${steps.verify.outputs.verdict} = fail
+    run: ./fix.sh
+`,
+			wants: []string{"field 'steps[1].preconditions[0].condition'", `step "fix" refers to ${steps.verify.outputs.verdict}`},
+		},
+		{
+			name: "output of an untrusted step in a command precondition of a handler",
+			yaml: `
+steps:
+  - id: verify
+    untrusted: true
+    run: ./test.sh
+    outputs:
+      - name: verdict
+handler_on:
+  exit:
+    preconditions:
+      - condition: test ${steps.verify.outputs.verdict} = pass
+    run: ./cleanup.sh
+`,
+			wants: []string{"field 'handler_on.exit.preconditions[0].condition'", `data of the untrusted step "verify"`},
+		},
+		{
+			name: "output of an untrusted step in a command precondition of a foreach body step",
+			yaml: `
+steps:
+  - id: verify
+    untrusted: true
+    run: ./test.sh
+    outputs:
+      - name: verdict
+  - id: each
+    depends: [verify]
+    foreach:
+      items: [a]
+      steps:
+        - id: body
+          preconditions:
+            - condition: test ${steps.verify.outputs.verdict} = pass
+          run: echo ${foreach.item}
+`,
+			wants: []string{"field 'steps[1].foreach.steps[0].preconditions[0].condition'", `step "body" refers to ${steps.verify.outputs.verdict}`},
+		},
+		{
+			name: "output of an untrusted step in the shell of a step",
+			yaml: `
+steps:
+  - id: verify
+    untrusted: true
+    run: ./test.sh
+    outputs:
+      - name: verdict
+  - id: gate
+    depends: [verify]
+    with:
+      shell: ${steps.verify.outputs.verdict}
+    run: git push
+`,
+			wants: []string{"field 'steps[1].shell'", `step "gate" refers to ${steps.verify.outputs.verdict}`},
+		},
+		{
+			name: "output of an untrusted step in a shell argument",
+			yaml: `
+steps:
+  - id: verify
+    untrusted: true
+    run: ./test.sh
+    outputs:
+      - name: verdict
+  - id: gate
+    depends: [verify]
+    with:
+      shell: bash
+      shell_args: ["${steps.verify.outputs.verdict}"]
+    run: git push
+`,
+			wants: []string{"field 'steps[1].shell_args[0]'", `step "gate" refers to ${steps.verify.outputs.verdict}`},
+		},
+		{
+			name: "output of an untrusted step in an exec argument",
+			yaml: `
+steps:
+  - id: verify
+    untrusted: true
+    run: ./test.sh
+    outputs:
+      - name: verdict
+  - id: gate
+    depends: [verify]
+    exec:
+      command: python3
+      args: ["-c", "${steps.verify.outputs.verdict}"]
+`,
+			wants: []string{"field 'steps[1].run'", `step "gate" refers to ${steps.verify.outputs.verdict}`},
+		},
+		{
+			name: "output of an untrusted step in the command of a container",
+			yaml: `
+steps:
+  - id: verify
+    untrusted: true
+    run: ./test.sh
+    outputs:
+      - name: verdict
+  - id: gate
+    depends: [verify]
+    container:
+      image: alpine
+      command: [sh, -c, "${steps.verify.outputs.verdict}"]
+`,
+			wants: []string{"field 'steps[1].container.command[2]'", `step "gate" refers to ${steps.verify.outputs.verdict}`},
+		},
+		{
+			// A command condition gets the value written into its text.
+			name: "output variable of an untrusted step in a command precondition",
+			yaml: `
+steps:
+  - id: verify
+    untrusted: true
+    run: ./test.sh
+    output: VERDICT
+  - id: push
+    depends: [verify]
+    preconditions:
+      - condition: test "${VERDICT}" = pass
+    run: git push
+`,
+			wants: []string{"field 'steps[1].preconditions[0].condition'", `step "push" refers to the variable "VERDICT", data of the untrusted step "verify": read it as "$VERDICT"`},
+		},
+		{
+			name: "output variable of an untrusted step in an eval",
+			yaml: `
+steps:
+  - id: verify
+    untrusted: true
+    run: ./test.sh
+    output: VERDICT
+  - id: push
+    depends: [verify]
+    preconditions:
+      - eval: $VERDICT
+        expected: pass
+    run: git push
+`,
+			wants: []string{"field 'steps[1].preconditions[0].eval'", `step "push" refers to the variable "VERDICT"`},
+		},
+		{
+			// Dagu leaves a name to the shell only for sh, bash and the like.
+			name: "output variable of an untrusted step in a python script",
+			yaml: `
+steps:
+  - id: verify
+    untrusted: true
+    run: ./test.sh
+    output: VERDICT
+  - id: push
+    depends: [verify]
+    shell: python3
+    script: print("$VERDICT")
+`,
+			wants: []string{"field 'steps[1].run'", `step "push" refers to the variable "VERDICT"`},
+		},
+		{
+			// A step with no shell runs in the shell of the DAG.
+			name: "output variable of an untrusted step in a script that the DAG shell runs",
+			yaml: `
+shell: python3
+steps:
+  - id: verify
+    untrusted: true
+    run: ./test.sh
+    output: VERDICT
+  - id: push
+    depends: [verify]
+    script: print("$VERDICT")
+`,
+			wants: []string{"field 'steps[1].run'", `step "push" refers to the variable "VERDICT"`},
+		},
+		{
+			// Dagu resolves a path into a variable itself, even for bash.
+			name: "path into the output variable of an untrusted step in a bash run",
+			yaml: `
+steps:
+  - id: verify
+    untrusted: true
+    run: ./test.sh
+    output: VERDICT
+  - id: push
+    depends: [verify]
+    with:
+      shell: bash
+    run: test "${VERDICT.status}" = pass
+`,
+			wants: []string{"field 'steps[1].run'", `step "push" refers to the variable "VERDICT"`},
+		},
+		{
+			name: "env variable set from an untrusted output in a command precondition",
+			yaml: `
+steps:
+  - id: verify
+    untrusted: true
+    run: ./test.sh
+    outputs:
+      - name: verdict
+  - id: push
+    depends: [verify]
+    env:
+      - RAW: ${steps.verify.outputs.verdict}
+      - COPY: ${RAW}
+    preconditions:
+      - condition: test "$COPY" = pass
+    run: git push
+`,
+			wants: []string{"field 'steps[1].preconditions[0].condition'", `step "push" refers to the variable "COPY", data of the untrusted step "verify"`},
+		},
+		{
+			name: "foreach env set from an untrusted output in a body precondition",
+			yaml: `
+steps:
+  - id: verify
+    untrusted: true
+    run: ./test.sh
+    output: VERDICT
+  - id: each
+    depends: [verify]
+    env:
+      - V: ${VERDICT}
+    foreach:
+      items: [a]
+      steps:
+        - id: body
+          preconditions:
+            - condition: test "$V" = pass
+          run: echo ${foreach.item}
+`,
+			wants: []string{"field 'steps[1].foreach.steps[0].preconditions[0].condition'", `step "body" refers to the variable "V"`},
+		},
+		{
+			// A remote agent runs on another host, where no restricted user
+			// applies.
+			name: "untrusted on a step with a remote harness",
+			yaml: `
+harnesses:
+  adapter:
+    protocol: acp
+    transport: websocket
+    url: wss://agent.example/acp
+    cwd: /remote/workspace
+steps:
+  - id: ask
+    untrusted: true
+    action: harness.run
+    with:
+      provider: adapter
+      prompt: hello
+`,
+			wants: []string{"field 'steps[0].untrusted'", `untrusted step "ask" cannot use the harness "adapter", which connects to a remote agent`},
+		},
+		{
+			// The key comes from the template of a custom action, so the body
+			// step has no key of its own.
+			name: "untrusted from an action template on a foreach body step",
+			yaml: `
+actions:
+  myorg.verify:
+    input_schema: {type: object}
+    template:
+      untrusted: true
+      run: ./test.sh
+steps:
+  - id: each
+    foreach:
+      items: [a]
+      steps:
+        - action: myorg.verify
+`,
+			wants: []string{"steps[0].foreach.steps[0].untrusted", `the key "untrusted" is not valid in a step of foreach.steps`},
+		},
+		{
+			name: "untrusted from an action template on a nested foreach body step",
+			yaml: `
+actions:
+  myorg.verify:
+    input_schema: {type: object}
+    template:
+      untrusted: true
+      run: ./test.sh
+steps:
+  - id: outer
+    foreach:
+      items: [a]
+      steps:
+        - id: inner
+          foreach:
+            items: [b]
+            steps:
+              - action: myorg.verify
+`,
+			wants: []string{"steps[0].foreach.steps[0].foreach.steps[0].untrusted", `the key "untrusted" is not valid in a step of foreach.steps`},
 		},
 		{
 			name: "untrusted is a boolean",
@@ -857,6 +1292,84 @@ handler_on:
 	assert.False(t, dag.SecretScopeOf(dag.Steps[1]).Allows("GIT_TOKEN"), "a step with no list gets no secret")
 	assert.True(t, dag.SecretScopeOf(dag.Steps[0]).Allows("GIT_TOKEN"))
 	assert.False(t, dag.SecretScopeOf(dag.Steps[0]).Allows("API_KEY"))
+}
+
+// The loader marks the steps with untrusted: true, and such a step makes the
+// step scope: it gets no secret, and a step with no list gets none either.
+func TestStepTrustBuildUntrusted(t *testing.T) {
+	t.Parallel()
+
+	dag, err := spec.LoadYAML(t.Context(), []byte(trustSecrets+`
+steps:
+  - id: verify
+    untrusted: true
+    run: ./test.sh
+  - id: script
+    untrusted: true
+    script: ./test.sh
+  - id: agent
+    untrusted: true
+    action: harness.run
+    with:
+      provider: claude
+      prompt: fix the tests
+  - id: opted_out
+    untrusted: false
+    run: echo hi
+  - id: plain
+    run: echo hi
+`))
+	require.NoError(t, err)
+	untrusted := map[string]bool{}
+	for _, step := range dag.Steps {
+		untrusted[step.Name] = step.Untrusted
+	}
+	assert.Equal(t, map[string]bool{"verify": true, "script": true, "agent": true, "opted_out": false, "plain": false}, untrusted)
+	assert.True(t, dag.SecretStepScope)
+	assert.False(t, dag.SecretScopeOf(dag.Steps[0]).Allows("GIT_TOKEN"), "an untrusted step gets no secret")
+	assert.False(t, dag.SecretScopeOf(dag.Steps[4]).Allows("GIT_TOKEN"), "a step with no list gets no secret")
+}
+
+// Spec 104, "The two allowed forms": a trusted step reads an output of an
+// untrusted step as the whole value of an env entry and uses the variable in
+// its command. An output of a trusted step stays valid in a command, and a
+// condition with expected compares the output and runs nothing. The output:
+// variable of an untrusted step is valid as "$NAME" in a run that bash runs.
+func TestUntrustedOutputThroughEnv(t *testing.T) {
+	t.Parallel()
+
+	_, err := spec.LoadYAML(t.Context(), []byte(`
+steps:
+  - id: verify
+    untrusted: true
+    run: ./test.sh
+    outputs:
+      - name: verdict
+  - id: probe
+    untrusted: true
+    run: ./probe.sh
+    output: PROBE
+  - id: count
+    run: echo 3
+    outputs:
+      - name: total
+  - id: gate
+    depends: [verify, probe, count]
+    env:
+      - VERDICT: ${steps.verify.outputs.verdict}
+    preconditions:
+      - condition: ${steps.verify.outputs.verdict}
+        expected: pass
+    with:
+      shell: bash
+    run: printf '%s %s %s' "$VERDICT" "$PROBE" ${steps.count.outputs.total}
+    repeat_policy:
+      repeat: until
+      condition: ${steps.verify.outputs.verdict}
+      expected: pass
+      limit: 2
+`))
+	require.NoError(t, err)
 }
 
 // A DAG with no list keeps Spec 069: each step gets each secret, and a
@@ -940,7 +1453,7 @@ steps:
 
 // The loader keeps the list, marks the untrusted steps, and computes the step
 // scope once, also in a DAG with an agent.run step.
-func TestStepTrustBuildUntrusted(t *testing.T) {
+func TestStepTrustBuildUntrustedAgentDAG(t *testing.T) {
 	t.Parallel()
 
 	dag, err := spec.LoadYAML(t.Context(), []byte(trustSecrets+`
@@ -986,40 +1499,6 @@ handler_on:
 	assert.True(t, dag.SecretScopeOf(dag.Steps[0]).Allows("GIT_TOKEN"))
 	assert.False(t, dag.SecretScopeOf(dag.Steps[0]).Allows("API_KEY"))
 	assert.False(t, dag.SecretScopeOf(dag.Steps[1]).Allows("GIT_TOKEN"))
-}
-
-// An output of an untrusted step is valid in the env, the preconditions, the
-// repeat_policy and the with of an action of a trusted step, and in the command
-// of another untrusted step.
-func TestUntrustedOutputOutsideCommands(t *testing.T) {
-	t.Parallel()
-
-	_, err := spec.LoadYAML(t.Context(), []byte(`
-steps:
-  - id: verify
-    untrusted: true
-    run: echo "verdict=ok" > "$DAGU_OUTPUT_FILE"
-    outputs:
-      - name: verdict
-  - id: gate
-    depends: [verify]
-    env:
-      - VERDICT: ${steps.verify.outputs.verdict}
-    preconditions:
-      - condition: ${steps.verify.outputs.verdict}
-        expected: ok
-    run: printf '%s\n' "$VERDICT"
-  - id: note
-    depends: [verify]
-    action: log.write
-    with:
-      message: ${steps.verify.outputs.verdict}
-  - id: again
-    depends: [verify]
-    untrusted: true
-    run: echo '${steps.verify.outputs.verdict}'
-`))
-	require.NoError(t, err)
 }
 
 // A step in the body of a foreach step is untrusted by default in a DAG that has

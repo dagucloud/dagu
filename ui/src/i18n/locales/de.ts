@@ -1243,6 +1243,8 @@ export const baseGerman = {
   'older version': 'ältere Version',
   'Remove {setting} to use TLS': 'Für TLS {setting} entfernen',
   'Set {setting} to use TLS': 'Für TLS {setting} setzen',
+  'Restart it with an invite to use TLS':
+    'Für TLS mit einer Einladung neu starten',
   'Let its network path pass TLS': 'TLS auf seinem Netzwerkpfad durchlassen',
   'Upgrade it to use TLS': 'Für TLS aktualisieren',
   'Plaintext calls in the last 10 minutes':

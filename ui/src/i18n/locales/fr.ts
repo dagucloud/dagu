@@ -1258,6 +1258,8 @@ export const baseFrench = {
   'older version': 'version antérieure',
   'Remove {setting} to use TLS': 'Supprimez {setting} pour utiliser TLS',
   'Set {setting} to use TLS': 'Définissez {setting} pour utiliser TLS',
+  'Restart it with an invite to use TLS':
+    'Redémarrez-le avec une invitation pour utiliser TLS',
   'Let its network path pass TLS': 'Laissez passer TLS sur son chemin réseau',
   'Upgrade it to use TLS': 'Mettez-le à jour pour utiliser TLS',
   'Plaintext calls in the last 10 minutes':

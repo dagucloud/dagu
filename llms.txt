@@ -918,7 +918,7 @@ steps:
       format: json
 ```
 
-The token goes only over HTTPS to the connection's bound hosts. A literal `url` off them fails the run before its first step; a `url` from a reference fails the step before any request. A redirect is followed only to HTTPS on the same host and port. A 401 refreshes the token once and resends the request, unless the request followed a redirect. `connection` cannot be combined with `debug: true`, `skip_tls_verify: true`, `headers.Authorization`, or `headers.Host`.
+The token goes only over HTTPS to the connection's bound hosts. A literal `url` off them fails the run before its first step; a `url` from a reference fails the step before any request. A redirect is followed only to HTTPS on the same host and port. A 401 refreshes the token once and resends the request, unless the request followed a redirect. `connection` cannot be combined with `debug: true`, `skip_tls_verify: true`, `headers.Authorization`, or `headers.Host`. An `mcp` connection fails the step, since its token is only for its MCP server; call that server with `mcp.call`.
 
 `with` fields: `method`, `url`, `timeout`, `headers`, `query`, `body`, `form`, `files`, `silent`, `debug`, `format`, `output`, `json`, `skip_tls_verify`, `connection`.
 
@@ -1355,7 +1355,7 @@ defaults to 587. The token signs in with `XOAUTH2`, over TLS on port 465 and
 STARTTLS on any other, only to a host on the connection's bound hosts with a
 verified certificate. The connection is checked when mail is sent, also for
 `mail_on` notifications, and a server that refuses the token gets one refreshed
-token. A DAG's own `smtp` replaces a base config's whole.
+token. An `mcp` connection fails the send. A DAG's own `smtp` replaces a base config's whole.
 
 ```yaml
 smtp:
@@ -1397,8 +1397,16 @@ fails) in the DAG's workspace, a literal name. Its token signs in with `XOAUTH2`
 over IMAP and SMTP, also for `provider: google`, and goes only to servers on the
 connection's bound hosts with a verified certificate, so the server blocks take no
 `skip_tls_verify` or `tls_cert_sha256`. The connection is checked when a step uses
-the account, and a server that refuses the token gets one refreshed token.
+the account, and a server that refuses the token gets one refreshed token. An
+`mcp` connection, whose token is only for its MCP server, fails the step.
 `dagu connection import` moves an `oauth` block's refresh token into a connection.
+With connections on, the editor warns that each `oauth` block a connection
+replaces is deprecated: a refresh-token block moves with the import, and a
+`microsoft` block becomes an `oauth2` `client_credentials` connection. A
+`provider: google` account reads mail over IMAP with a connection, which needs the
+`https://mail.google.com/` scope, so import its token only when it holds that
+scope. `smtp` with `connection` also needs `host`, which an `oauth` block took from
+its provider. The blocks keep working.
 
 ```yaml
 mail_accounts:
@@ -1721,7 +1729,7 @@ steps:
 
 ## chat.completion
 
-Send a prompt to a model and print the reply. `with.prompt` (or `with.messages`) is required; every other `with` key (`endpoint`, `provider`, `model`, `system`, `dags`, `max_tool_iterations`, `stream`, `thinking`, `web_search`, `files`, `max_file_chars`) configures the model and replaces the DAG-level `llm` block entirely. `with.model` can be a list of `{provider, name}` or `{endpoint, name}` entries tried in order.
+Send a prompt to a model and print the reply. `with.prompt` (or `with.messages`) is required; every other `with` key (`endpoint`, `provider`, `model`, `system`, `dags`, `max_tool_iterations`, `max_tools`, `tool_result_max_bytes`, `stream`, `thinking`, `web_search`, `files`, `max_file_chars`) configures the model and replaces the DAG-level `llm` block entirely. `with.model` can be a list of `{provider, name}` or `{endpoint, name}` entries tried in order.
 
 The new method to name a model API is the block `with.endpoint`, with the keys `name`, `model` and `effort`. `name` is the name of an endpoint of the AI page, and `model` is a model name. Both are required. `effort` is optional: it is `low`, `medium`, `high`, `xhigh` or `max`, and it has the same effect as `thinking: { enabled: true, effort: ... }`. An administrator adds the key one time on the AI page. The key stays in the coordinator, and the step never reads it. The provider type comes from the endpoint, so `provider` is not needed. The block is closed. A value that is not a block is a validation error (`endpoint must be a block with name and model`). The keys `model`, `thinking`, `provider`, `base_url` and `api_key_name` contradict the block: each one in the same `with` is a validation error. A step that needs a fallback keeps the list form of `with.model`, and each entry names its own `endpoint` (or uses `provider`). There is no default endpoint for the entries, and an entry with neither is a validation error. The old method with `provider`, `model`, `base_url`, `api_key_name` and `thinking` is deprecated. It stays valid and does not change, and `dagu validate` prints a warning for a step that uses `provider`, `base_url` or `api_key_name` (`Deprecated DAG syntax: <path>: use with.endpoint, an endpoint of the AI page`). Use the block `endpoint` in a new step. `dagu validate` cannot check that the endpoint exists. The step checks it when it starts, and it fails with a reason such as `endpoint_unknown`.
 

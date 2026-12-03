@@ -146,11 +146,12 @@ type LLMConfig struct {
 	// Skills lists the skills offered to the model, with their files already
 	// read.
 	Skills []SkillEntry `json:"skills,omitempty"`
-	// MaxTools limits the number of tools of the effective catalog.
-	// Default is DefaultMaxTools.
+	// MaxTools limits the number of tools of the effective catalog. Nil
+	// means the limit of the configuration of the process.
 	MaxTools *int `json:"maxTools,omitempty"`
 	// ToolResultMaxBytes limits one tool result sent to the model. Zero
-	// disables the limit. Default is DefaultToolResultMaxBytes.
+	// disables the limit. Nil means the limit of the configuration of the
+	// process.
 	ToolResultMaxBytes *int `json:"toolResultMaxBytes,omitempty"`
 	// MaxToolIterations limits the number of tool calling rounds.
 	// Default is 10 if not specified.
@@ -224,14 +225,6 @@ func (c *LLMConfig) GetMaxFileChars() int {
 	return *c.MaxFileChars
 }
 
-// Default limits of the tool catalog of a chat step.
-const (
-	// DefaultMaxTools is the default size limit of the effective catalog.
-	DefaultMaxTools = 64
-	// DefaultToolResultMaxBytes is the default size limit of one tool result.
-	DefaultToolResultMaxBytes = 524288
-)
-
 // UnmarshalJSON reads the tool DAGs of a dag.json written before tool
 // entries, a list of names in the field tools, as entries of the list form.
 func (c *LLMConfig) UnmarshalJSON(data []byte) error {
@@ -262,23 +255,6 @@ func (c *LLMConfig) HasTools() bool {
 // HasSkills returns true if skills are configured.
 func (c *LLMConfig) HasSkills() bool {
 	return len(c.Skills) > 0
-}
-
-// GetMaxTools returns the size limit of the effective catalog.
-func (c *LLMConfig) GetMaxTools() int {
-	if c.MaxTools == nil {
-		return DefaultMaxTools
-	}
-	return *c.MaxTools
-}
-
-// GetToolResultMaxBytes returns the size limit of one tool result. Zero means
-// no limit.
-func (c *LLMConfig) GetToolResultMaxBytes() int {
-	if c.ToolResultMaxBytes == nil {
-		return DefaultToolResultMaxBytes
-	}
-	return *c.ToolResultMaxBytes
 }
 
 // GetModels returns the ordered list of models to try.

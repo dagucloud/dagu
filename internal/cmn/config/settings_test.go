@@ -413,3 +413,12 @@ func writeHomeConfig(t *testing.T, home, name, content string) string {
 	require.NoError(t, os.WriteFile(file, []byte(content), 0600))
 	return resolvedTestPath(t, file)
 }
+
+// The keys of the block agent_tools show the value that applies, from the
+// file or the default.
+func TestSettingsAgentTools(t *testing.T) {
+	settings := loadSettings(t, "agent_tools:\n  max_tools: 8\n")
+
+	assert.Equal(t, Setting{Key: "agent_tools.max_tools", Value: "8", Source: SourceFile}, settings["agent_tools.max_tools"])
+	assert.Equal(t, Setting{Key: "agent_tools.tool_result_max_bytes", Value: "524288", Source: SourceDefault}, settings["agent_tools.tool_result_max_bytes"])
+}

@@ -15,10 +15,13 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/cmdutil"
 	cmnconfig "github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
+	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
+	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
 	dagutools "github.com/dagucloud/dagu/v2/internal/tools"
 )
 
@@ -27,6 +30,13 @@ const (
 	envToolsDir        = "DAGU_TOOLS_DIR"
 
 	officialActionOwner = "dagucloud"
+
+	// remoteRefTimeout bounds the lookup of a version on the remote, so a
+	// network that drops packets fails over to the last resolved commit
+	// instead of holding the step until its own timeout.
+	remoteRefTimeout = 30 * time.Second
+
+	gitWaitDelay = time.Second
 )
 
 var (
@@ -44,6 +54,9 @@ type resolveOptions struct {
 type actionBundle struct {
 	RootDir     string
 	ResolvedRef string
+	// Offline reports that the version could not be read from the repository
+	// of the action, so RootDir holds the commit it resolved to last time.
+	Offline bool
 }
 
 func resolveBundle(ctx context.Context, ref string, opts resolveOptions) (*actionBundle, error) {
@@ -67,11 +80,7 @@ func resolveGitHubBundle(ctx context.Context, ref string, opts resolveOptions) (
 	if err != nil {
 		return nil, err
 	}
-	root, resolved, err := cloneGitSource(ctx, repoURL, version, opts)
-	if err != nil {
-		return nil, err
-	}
-	return &actionBundle{RootDir: root, ResolvedRef: resolved}, nil
+	return cloneGitSource(ctx, repoURL, version, opts)
 }
 
 func resolveSourceBundle(ctx context.Context, ref string, opts resolveOptions) (*actionBundle, error) {
@@ -82,11 +91,7 @@ func resolveSourceBundle(ctx context.Context, ref string, opts resolveOptions) (
 	if dir, ok := localSourceDir(target, opts.WorkDir); ok {
 		return &actionBundle{RootDir: dir, ResolvedRef: "local"}, nil
 	}
-	root, resolved, err := cloneGitSource(ctx, target, version, opts)
-	if err != nil {
-		return nil, err
-	}
-	return &actionBundle{RootDir: root, ResolvedRef: resolved}, nil
+	return cloneGitSource(ctx, target, version, opts)
 }
 
 func splitVersionedRef(ref string) (string, string, error) {
@@ -127,31 +132,41 @@ func fileURLDir(target string) (string, bool) {
 	return filepath.Clean(u.Path), true
 }
 
-func cloneGitSource(ctx context.Context, target, version string, opts resolveOptions) (string, string, error) {
+func cloneGitSource(ctx context.Context, target, version string, opts resolveOptions) (*actionBundle, error) {
 	if err := validateGitRef(version); err != nil {
-		return "", "", err
+		return nil, err
 	}
 	cacheDir := actionCacheDir(opts)
 	if cacheDir == "" {
-		return "", "", fmt.Errorf("action cache dir is required for remote source actions")
+		return nil, fmt.Errorf("action cache dir is required for remote source actions")
 	}
 	repoURL := gitURL(target)
 	repoKey := hashRef(repoURL)
-	resolvedHint, useShallowClone := resolveGitSourceRef(ctx, repoURL, version)
-	if resolvedHint != "" {
-		root := actionSourceCachePath(cacheDir, repoKey, resolvedHint)
-		if info, err := os.Stat(filepath.Join(root, ".git")); err == nil && info.IsDir() {
-			resolved, err := gitRevParse(ctx, root)
-			return root, resolved, err
+	baseDir := filepath.Join(cacheDir, "source", repoKey)
+	resolvedHint, useShallowClone, err := resolveGitSourceRef(ctx, repoURL, version)
+	if err != nil {
+		if sha, ok := lastResolvedCommit(baseDir, version); ok {
+			if root := actionSourceCachePath(cacheDir, repoKey, sha); isGitCheckout(root) {
+				return &actionBundle{RootDir: root, ResolvedRef: sha, Offline: true}, nil
+			}
 		}
 	}
-	baseDir := filepath.Join(cacheDir, "source", repoKey)
+	if resolvedHint != "" {
+		root := actionSourceCachePath(cacheDir, repoKey, resolvedHint)
+		if isGitCheckout(root) {
+			resolved, err := gitRevParse(ctx, root)
+			if err != nil {
+				return nil, err
+			}
+			return resolvedBundle(ctx, baseDir, version, root, resolved), nil
+		}
+	}
 	if err := os.MkdirAll(baseDir, 0o750); err != nil {
-		return "", "", fmt.Errorf("create action source cache: %w", err)
+		return nil, fmt.Errorf("create action source cache: %w", err)
 	}
 	tmp, err := os.MkdirTemp(baseDir, "checkout-*.tmp")
 	if err != nil {
-		return "", "", fmt.Errorf("create action source temp dir: %w", err)
+		return nil, fmt.Errorf("create action source temp dir: %w", err)
 	}
 	cleanupTmp := true
 	defer func() {
@@ -168,37 +183,103 @@ func cloneGitSource(ctx context.Context, target, version string, opts resolveOpt
 	if err != nil {
 		_ = fileutil.RemoveAll(tmp)
 		if err := runGit(ctx, "", "clone", repoURL, tmp); err != nil {
-			return "", "", fmt.Errorf("clone action source: %w", err)
+			return nil, fmt.Errorf("clone action source: %w", err)
 		}
 		if err := runGit(ctx, tmp, "checkout", version); err != nil {
-			return "", "", fmt.Errorf("checkout action source ref: %w", err)
+			return nil, fmt.Errorf("checkout action source ref: %w", err)
 		}
 	}
 
 	resolved, err := gitRevParse(ctx, tmp)
 	if err != nil {
-		return "", "", err
+		return nil, err
 	}
 	root := actionSourceCachePath(cacheDir, repoKey, resolved)
-	if info, err := os.Stat(filepath.Join(root, ".git")); err == nil && info.IsDir() {
-		return root, resolved, nil
+	if isGitCheckout(root) {
+		return resolvedBundle(ctx, baseDir, version, root, resolved), nil
 	}
 	if err := fileutil.Rename(tmp, root); err != nil {
-		if info, statErr := os.Stat(filepath.Join(root, ".git")); statErr == nil && info.IsDir() {
+		if isGitCheckout(root) {
 			resolved, revErr := gitRevParse(ctx, root)
-			return root, resolved, revErr
+			if revErr != nil {
+				return nil, revErr
+			}
+			return resolvedBundle(ctx, baseDir, version, root, resolved), nil
 		}
-		return "", "", fmt.Errorf("store action source cache: %w", err)
+		return nil, fmt.Errorf("store action source cache: %w", err)
 	}
 	cleanupTmp = false
-	return root, resolved, nil
+	return resolvedBundle(ctx, baseDir, version, root, resolved), nil
 }
 
-func runGit(ctx context.Context, dir string, args ...string) error {
+// resolvedBundle returns the checkout at root, and records resolved as the
+// commit that version names, for a run that cannot reach the remote. A cache
+// that cannot be written, such as a read-only one, still serves the checkout.
+func resolvedBundle(ctx context.Context, baseDir, version, root, resolved string) *actionBundle {
+	if err := recordResolvedCommit(baseDir, version, resolved); err != nil {
+		logger.Warn(ctx, "Failed to record the commit of an action version", tag.Error(err))
+	}
+	return &actionBundle{RootDir: root, ResolvedRef: resolved}
+}
+
+// recordResolvedCommit stores the commit that a tag or branch resolved to. A
+// full commit SHA needs no record, since it resolves without the remote.
+func recordResolvedCommit(baseDir, version, sha string) error {
+	if fullGitSHARegexp.MatchString(version) {
+		return nil
+	}
+	if current, ok := lastResolvedCommit(baseDir, version); ok && current == sha {
+		return nil
+	}
+	file := resolvedCommitPath(baseDir, version)
+	if err := os.MkdirAll(filepath.Dir(file), 0o750); err != nil {
+		return fmt.Errorf("record action source ref: %w", err)
+	}
+	if err := fileutil.WriteFileAtomic(file, []byte(sha+"\n"), 0o600); err != nil {
+		return fmt.Errorf("record action source ref: %w", err)
+	}
+	return nil
+}
+
+// lastResolvedCommit returns the commit that version resolved to last time.
+func lastResolvedCommit(baseDir, version string) (string, bool) {
+	data, err := fileutil.ReadFile(resolvedCommitPath(baseDir, version))
+	if err != nil {
+		return "", false
+	}
+	sha := strings.TrimSpace(string(data))
+	if !fullGitSHARegexp.MatchString(sha) {
+		return "", false
+	}
+	return sha, true
+}
+
+func resolvedCommitPath(baseDir, version string) string {
+	return filepath.Join(baseDir, "refs", hashRef(version))
+}
+
+func isGitCheckout(root string) bool {
+	info, err := os.Stat(filepath.Join(root, ".git"))
+	return err == nil && info.IsDir()
+}
+
+// gitCommand returns a git command that ends with ctx together with the
+// processes it starts, such as a transport that waits on the network. Once ctx
+// ends, a process that still holds the output delays the command by at most
+// gitWaitDelay.
+func gitCommand(ctx context.Context, dir string, args ...string) *exec.Cmd {
 	cmd := exec.CommandContext(ctx, "git", args...) //nolint:gosec
 	cmd.Dir = dir
 	cmdutil.SetupCommand(cmd)
-	out, err := cmd.CombinedOutput()
+	cmd.Cancel = func() error {
+		return cmdutil.TerminateProcessGroup(cmd, cmdutil.ForceTermination())
+	}
+	cmd.WaitDelay = gitWaitDelay
+	return cmd
+}
+
+func runGit(ctx context.Context, dir string, args ...string) error {
+	out, err := gitCommand(ctx, dir, args...).CombinedOutput()
 	if err != nil {
 		return fmt.Errorf("%w: %s", err, strings.TrimSpace(string(out)))
 	}
@@ -206,10 +287,7 @@ func runGit(ctx context.Context, dir string, args ...string) error {
 }
 
 func gitOutput(ctx context.Context, dir string, args ...string) ([]byte, error) {
-	cmd := exec.CommandContext(ctx, "git", args...) //nolint:gosec
-	cmd.Dir = dir
-	cmdutil.SetupCommand(cmd)
-	out, err := cmd.CombinedOutput()
+	out, err := gitCommand(ctx, dir, args...).CombinedOutput()
 	if err != nil {
 		return nil, fmt.Errorf("%w: %s", err, strings.TrimSpace(string(out)))
 	}
@@ -217,29 +295,31 @@ func gitOutput(ctx context.Context, dir string, args ...string) ([]byte, error) 
 }
 
 func gitRevParse(ctx context.Context, dir string) (string, error) {
-	cmd := exec.CommandContext(ctx, "git", "rev-parse", "HEAD") //nolint:gosec
-	cmd.Dir = dir
-	cmdutil.SetupCommand(cmd)
-	out, err := cmd.Output()
+	out, err := gitCommand(ctx, dir, "rev-parse", "HEAD").Output()
 	if err != nil {
 		return "", err
 	}
 	return strings.TrimSpace(string(out)), nil
 }
 
-func resolveGitSourceRef(ctx context.Context, repoURL, version string) (string, bool) {
+// resolveGitSourceRef returns the commit that version names on the remote, or
+// "" when the remote has no such tag or branch, and whether a shallow clone of
+// version can fetch it. It returns an error when the remote cannot be read.
+func resolveGitSourceRef(ctx context.Context, repoURL, version string) (string, bool, error) {
 	if fullGitSHARegexp.MatchString(version) {
-		return strings.ToLower(version), false
+		return strings.ToLower(version), false, nil
 	}
+	ctx, cancel := context.WithTimeout(ctx, remoteRefTimeout)
+	defer cancel()
 	out, err := gitOutput(ctx, "", "ls-remote", repoURL,
 		"refs/tags/"+version+"^{}",
 		"refs/tags/"+version,
 		"refs/heads/"+version,
 	)
 	if err != nil {
-		return "", true
+		return "", true, err
 	}
-	return parseLsRemoteResolvedSHA(string(out), version), true
+	return parseLsRemoteResolvedSHA(string(out), version), true, nil
 }
 
 func parseLsRemoteResolvedSHA(output, version string) string {

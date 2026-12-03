@@ -8,7 +8,7 @@ import (
 	"os"
 )
 
-// Spec 092, "The restricted user". The block untrusted has a closed schema. An
+// Spec 103, "The restricted user". The block untrusted has a closed schema. An
 // unknown key, a value of the wrong type, a value out of the range, one key
 // without the other, or isolation: off with a restricted user stops Dagu at
 // start. The error names the key, the expected range and the value. The block is
@@ -16,8 +16,8 @@ import (
 
 // Limits of untrusted.uid and untrusted.gid.
 const (
-	UntrustedIDMin = 1
-	UntrustedIDMax = 4294967294
+	untrustedIDMin = 1
+	untrustedIDMax = 4294967294
 )
 
 // UntrustedConfig is the block untrusted after the checks.
@@ -32,6 +32,8 @@ type UntrustedConfig struct {
 	// untrusted step then runs without isolation, as the process user. Without
 	// it, and without a restricted user, an untrusted step fails.
 	IsolationOff bool
+	// IsolationSet is true when the file sets untrusted.isolation, to on or to off.
+	IsolationSet bool
 }
 
 // Values of the key untrusted.isolation.
@@ -40,27 +42,25 @@ const (
 	UntrustedIsolationOff = "off"
 )
 
-// UntrustedKeyDocs lists each key of the block with its type and its default,
-// for the reference and for the printed configuration.
+// UntrustedKeyDocs lists each key of the block with its default, in the order
+// of the printed configuration.
 var UntrustedKeyDocs = []UntrustedKeyDoc{
-	{"isolation", "string", UntrustedIsolationOn, "on or off. With on, an untrusted step needs untrusted.uid and untrusted.gid, and fails without them. With off, an untrusted step runs without isolation, as the process user. Off is for development and tests. Not valid with untrusted.uid and untrusted.gid."},
-	{"uid", "integer", "none", "The user ID of the restricted user. Required with untrusted.gid. From 1 to 4294967294. Not the user ID of the process."},
-	{"gid", "integer", "none", "The group ID of the restricted user. Required with untrusted.uid. From 1 to 4294967294. Not the group ID of the process."},
+	{"isolation", UntrustedIsolationOn},
+	{"uid", "none"},
+	{"gid", "none"},
 }
 
 // UntrustedKeyDoc documents one key of the block untrusted.
 type UntrustedKeyDoc struct {
-	Key         string
-	Type        string
-	Default     string
-	Description string
+	Key     string
+	Default string
 }
 
-// ParseUntrustedConfig checks the raw block and returns the typed
+// parseUntrustedConfig checks the raw block and returns the typed
 // configuration. raw is the value of the key untrusted, or nil when the file has
 // none. uid and gid are the real and effective IDs of the process, which the
 // restricted user must not have.
-func ParseUntrustedConfig(raw any, processUIDs, processGIDs []int) (UntrustedConfig, error) {
+func parseUntrustedConfig(raw any, processUIDs, processGIDs []int) (UntrustedConfig, error) {
 	if raw == nil {
 		return UntrustedConfig{}, nil
 	}
@@ -76,7 +76,8 @@ func ParseUntrustedConfig(raw any, processUIDs, processGIDs []int) (UntrustedCon
 		}
 	}
 	off := false
-	if rawIsolation, has := block["isolation"]; has {
+	rawIsolation, isolationSet := block["isolation"]
+	if isolationSet {
 		switch rawIsolation {
 		case UntrustedIsolationOn:
 		case UntrustedIsolationOff:
@@ -90,7 +91,7 @@ func ParseUntrustedConfig(raw any, processUIDs, processGIDs []int) (UntrustedCon
 	rawGID, hasGID := block["gid"]
 	switch {
 	case !hasUID && !hasGID:
-		return UntrustedConfig{IsolationOff: off}, nil
+		return UntrustedConfig{IsolationOff: off, IsolationSet: isolationSet}, nil
 	case !hasUID:
 		return UntrustedConfig{}, fmt.Errorf("config: key %q is required with %q", "untrusted.uid", "untrusted.gid")
 	case !hasGID:
@@ -107,16 +108,16 @@ func ParseUntrustedConfig(raw any, processUIDs, processGIDs []int) (UntrustedCon
 	if err != nil {
 		return UntrustedConfig{}, err
 	}
-	return UntrustedConfig{Enabled: true, UID: uid, GID: gid}, nil
+	return UntrustedConfig{Enabled: true, UID: uid, GID: gid, IsolationSet: isolationSet}, nil
 }
 
 // untrustedID checks one ID. It accepts an integer of the YAML file only: a
 // string or a number with a decimal point is an error.
 func untrustedID(key string, value any, processIDs []int, kind string) (uint32, error) {
 	id, valid := configInt(value)
-	if !valid || id < UntrustedIDMin || id > UntrustedIDMax {
+	if !valid || id < untrustedIDMin || id > untrustedIDMax {
 		return 0, fmt.Errorf("config: key %q: expected an integer from %d to %d, got %s",
-			key, int64(UntrustedIDMin), int64(UntrustedIDMax), showConfigValue(value))
+			key, int64(untrustedIDMin), int64(untrustedIDMax), showConfigValue(value))
 	}
 	for _, processID := range processIDs {
 		if processID >= 0 && int64(processID) == id {
@@ -129,7 +130,7 @@ func untrustedID(key string, value any, processIDs []int, kind string) (uint32, 
 
 // loadUntrustedConfig reads the block untrusted of the file.
 func (l *ConfigLoader) loadUntrustedConfig(cfg *Config) error {
-	parsed, err := ParseUntrustedConfig(l.v.Get("untrusted"),
+	parsed, err := parseUntrustedConfig(l.v.Get("untrusted"),
 		[]int{os.Getuid(), os.Geteuid()}, []int{os.Getgid(), os.Getegid()})
 	if err != nil {
 		return err

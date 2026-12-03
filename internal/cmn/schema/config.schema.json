@@ -214,7 +214,34 @@
       "$ref": "#/definitions/BrowserDef"
     },
     "untrusted": {
-      "$ref": "#/definitions/UntrustedDef"
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "isolation": {
+          "type": "string",
+          "enum": ["on", "off"],
+          "default": "on",
+          "description": "With on, an untrusted step needs uid and gid and fails without them. With off, an untrusted step runs without isolation, as the process user; for development only."
+        },
+        "uid": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 4294967294,
+          "description": "User ID of the restricted user that runs untrusted steps. Not the user ID of the process."
+        },
+        "gid": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 4294967294,
+          "description": "Group ID of the restricted user. Not the group ID of the process."
+        }
+      },
+      "dependencies": { "uid": ["gid"], "gid": ["uid"] },
+      "not": {
+        "properties": { "isolation": { "const": "off" } },
+        "required": ["isolation", "uid"]
+      },
+      "description": "The restricted user of untrusted steps (Spec 103). Read from the configuration file only."
     },
     "agent_tools": {
       "$ref": "#/definitions/AgentToolsDef"
@@ -1287,35 +1314,6 @@
           "items": {
             "type": "string"
           }
-        }
-      }
-    },
-    "UntrustedDef": {
-      "type": "object",
-      "additionalProperties": false,
-      "dependencies": {
-        "uid": ["gid"],
-        "gid": ["uid"]
-      },
-      "description": "The restricted user that runs an untrusted step (Spec 092). Give uid and gid together. Without them, an untrusted step fails, unless isolation is off. The file is the only source: the variable DAGU_UNTRUSTED stops Dagu at start.",
-      "properties": {
-        "isolation": {
-          "type": "string",
-          "enum": ["on", "off"],
-          "default": "on",
-          "description": "With on, an untrusted step needs uid and gid and fails without them. With off, an untrusted step runs without isolation, as the process user: use it for development and tests. Not valid with uid and gid."
-        },
-        "uid": {
-          "type": "integer",
-          "minimum": 1,
-          "maximum": 4294967294,
-          "description": "The user ID of the restricted user. Not the user ID of the process."
-        },
-        "gid": {
-          "type": "integer",
-          "minimum": 1,
-          "maximum": 4294967294,
-          "description": "The group ID of the restricted user. Not the group ID of the process."
         }
       }
     },

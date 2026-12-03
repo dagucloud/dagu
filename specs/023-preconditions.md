@@ -362,7 +362,9 @@ Rules:
 - The resolved condition text is the command text.
 - Dagu does not execute command substitutions in the command text before
   starting the command check.
-- Dagu ignores stdout and stderr produced by the command check.
+- Dagu ignores stdout and stderr produced by the command check, except for
+  the `until` condition of a harness step, which
+  [Spec 075](075-repeat-policy.md#failed-check-output) defines.
 - Dagu must not publish command-check stdout or stderr as step output.
 - Dagu must not append command-check stdout or stderr to the gated step's
   captured stdout or stderr streams.

@@ -1,0 +1,17 @@
+working_dir: .
+harnesses:
+  record:
+    binary: sh
+    prefix_args: [./record_prompt.sh]
+    prompt_mode: arg
+steps:
+  - id: fix
+    action: harness.run
+    with:
+      provider: record
+      prompt: Make the check pass.
+    repeat_policy:
+      repeat: until
+      condition: "test -f passed || { echo check-said-no; touch passed; exit 1; }"
+      interval_sec: 0
+      limit: 3

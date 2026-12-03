@@ -30,6 +30,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/opencodehost"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
 	dockerexec "github.com/dagucloud/dagu/v2/internal/runtime/builtin/docker"
+	"github.com/dagucloud/dagu/v2/internal/runtime/executor"
 	"github.com/dagucloud/dagu/v2/internal/runtime/modelusage"
 	"github.com/dagucloud/dagu/v2/internal/runtime/untrusted"
 	"github.com/stretchr/testify/assert"
@@ -1359,6 +1360,37 @@ func TestHarnessExecutorPushBackContextAugmentsPromptWithLogPath(t *testing.T) {
 	assert.NotContains(t, prompt, "previous stdout content")
 }
 
+// A step that repeats until a check passes tells the agent which check failed,
+// where its output is, and that the check decides when the work is done.
+func TestHarnessExecutorRepeatCheckAugmentsPrompt(t *testing.T) {
+	t.Parallel()
+
+	exec := &harnessExecutor{prompt: "Make the tests pass"}
+	exec.SetRepeatCheck(executor.RepeatCheck{
+		Attempt:    2,
+		Limit:      5,
+		Command:    "make test",
+		OutputFile: "/tmp/dagu/step.check",
+	})
+
+	prompt := exec.effectivePrompt()
+
+	assert.Equal(t, "Make the tests pass\n\n"+
+		"## Repeat Context\n\n"+
+		"Attempt: 2 of 5\n"+
+		"The check `make test` failed. Last output: /tmp/dagu/step.check\n"+
+		"The work is done only when this check passes. "+
+		"Read the output and fix what it reports, even if the task above does not mention it.", prompt)
+	assert.NotContains(t, prompt, "Push-back")
+
+	// Without a limit there is no total, and a push-back block comes first.
+	exec.SetPushBackContext(map[string]string{"FEEDBACK": "more tests"}, 1)
+	exec.SetRepeatCheck(executor.RepeatCheck{Attempt: 4, Command: "go test ./...", OutputFile: "/tmp/x.check"})
+	prompt = exec.effectivePrompt()
+	assert.Contains(t, prompt, "Attempt: 4\nThe check `go test ./...` failed")
+	assert.Less(t, strings.Index(prompt, "## Push-back Context"), strings.Index(prompt, "## Repeat Context"))
+}
+
 func TestConfigToFlags(t *testing.T) {
 	t.Run("reserved_keys_skipped", func(t *testing.T) {
 		flags := configToFlags(map[string]any{
@@ -2433,8 +2465,9 @@ func TestRunContainerOnce_StdinScriptRejected(t *testing.T) {
 	assert.Equal(t, 1, exec.ExitCode())
 }
 
-// An untrusted step runs its agent as a process of the host: a container and
-// the required managed OpenCode service fail the attempt before it starts.
+// An untrusted step runs its agent as a process of the host: a container, a
+// remote agent and the required managed OpenCode service fail the attempt
+// before it starts.
 func TestUntrustedHarnessRunsOnTheHost(t *testing.T) {
 	t.Parallel()
 
@@ -2446,6 +2479,13 @@ func TestUntrustedHarnessRunsOnTheHost(t *testing.T) {
 	inContainer := &harnessExecutor{step: ir.Step{Name: "review", Container: &ir.Container{Image: "localhost/reviewer:latest"}}}
 	_, err = inContainer.runOnce(ctx, providerConfig{name: "claude"})
 	assert.EqualError(t, err, `harness: untrusted step "review" cannot run in a container`)
+
+	remote := &harnessExecutor{step: ir.Step{Name: "review"}}
+	_, err = remote.runOnce(ctx, providerConfig{name: "adapter", definition: &ir.HarnessDefinition{
+		Protocol:  ir.HarnessProtocolACP,
+		Transport: ir.HarnessTransportWebSocket,
+	}})
+	assert.EqualError(t, err, `harness: untrusted step "review" cannot use the remote agent "adapter"`)
 
 	managed := &harnessExecutor{step: ir.Step{Name: "review"}}
 	_, err = managed.runOnce(ctx, providerConfig{name: "opencode", managed: true, required: true})

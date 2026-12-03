@@ -22,8 +22,8 @@ func TestAgentToolsDefaults(t *testing.T) {
 	tools := cfg.AgentTools
 	assert.Equal(t, 64, tools.MaxTools)
 	assert.Equal(t, 524288, tools.ToolResultMaxBytes)
-	for _, doc := range AgentToolsKeyDocs {
-		assert.Equal(t, "default", tools.Sources[doc.Key], doc.Key)
+	for key := range agentToolsKeys {
+		assert.Equal(t, SourceDefault, tools.Sources[key], key)
 	}
 }
 
@@ -33,8 +33,8 @@ func TestAgentToolsFromFile(t *testing.T) {
 	cfg := loadFromYAML(t, "agent_tools:\n  max_tools: 8\n  tool_result_max_bytes: 0\n")
 	assert.Equal(t, 8, cfg.AgentTools.MaxTools)
 	assert.Equal(t, 0, cfg.AgentTools.ToolResultMaxBytes)
-	for _, doc := range AgentToolsKeyDocs {
-		assert.Equal(t, "file", cfg.AgentTools.Sources[doc.Key], doc.Key)
+	for key := range agentToolsKeys {
+		assert.Equal(t, SourceFile, cfg.AgentTools.Sources[key], key)
 	}
 	maxTools, resultMax := cfg.AgentTools.Limits()
 	assert.Equal(t, 8, maxTools)
@@ -46,8 +46,8 @@ func TestAgentToolsLimitsOfAnEmptyConfig(t *testing.T) {
 	t.Parallel()
 
 	maxTools, resultMax := AgentToolsConfig{}.Limits()
-	assert.Equal(t, DefaultAgentToolsMaxTools, maxTools)
-	assert.Equal(t, DefaultAgentToolsToolResultMaxBytes, resultMax)
+	assert.Equal(t, defaultAgentToolsMaxTools, maxTools)
+	assert.Equal(t, defaultAgentToolsToolResultMaxBytes, resultMax)
 }
 
 // The block is closed and strict: an unknown key, a duplicate key, a wrong type and
@@ -60,7 +60,7 @@ func TestAgentToolsErrors(t *testing.T) {
 		want []string
 	}{
 		{"unknown key", "agent_tools:\n  max_tool: 3\n", []string{`"agent_tools.max_tool"`, "valid keys are max_tools, tool_result_max_bytes"}},
-		{"string for integer", "agent_tools:\n  max_tools: \"8\"\n", []string{`"agent_tools.max_tools"`, "an integer of at least 1", `got "8"`}},
+		{"string for integer", "agent_tools:\n  max_tools: \"8\"\n", []string{`"agent_tools.max_tools"`, "an integer of at least 1", "got a string"}},
 		{"zero tools", "agent_tools:\n  max_tools: 0\n", []string{`"agent_tools.max_tools"`, "at least 1", "got 0"}},
 		{"negative tools", "agent_tools:\n  max_tools: -4\n", []string{`"agent_tools.max_tools"`, "got -4"}},
 		{"negative result", "agent_tools:\n  tool_result_max_bytes: -1\n", []string{`"agent_tools.tool_result_max_bytes"`, "at least 0", "got -1"}},
@@ -89,23 +89,4 @@ func TestAgentToolsErrors(t *testing.T) {
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "max_tools")
 	})
-}
-
-// The reference of the keys lists each key once, with its default.
-func TestAgentToolsKeyDocs(t *testing.T) {
-	t.Parallel()
-
-	seen := map[string]bool{}
-	for _, doc := range AgentToolsKeyDocs {
-		assert.False(t, seen[doc.Key], doc.Key)
-		seen[doc.Key] = true
-		assert.NotEmpty(t, doc.Default)
-		assert.NotEmpty(t, doc.Description)
-		_, known := agentToolsKeys[doc.Key]
-		assert.True(t, known, doc.Key)
-	}
-	assert.Len(t, agentToolsKeys, len(AgentToolsKeyDocs))
-	parsed, err := ParseAgentToolsConfig(nil)
-	require.NoError(t, err)
-	assert.Len(t, parsed.Sources, len(AgentToolsKeyDocs))
 }

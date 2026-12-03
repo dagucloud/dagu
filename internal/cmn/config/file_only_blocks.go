@@ -9,12 +9,12 @@ import (
 )
 
 // fileOnlyBlocks lists the blocks that only the configuration file sets: ai
-// (Spec 093), untrusted (Spec 092) and agent_tools (Spec 090). Their keys are
+// (Spec 093), agent_tools (Spec 090) and untrusted (Spec 103). Their keys are
 // closed objects, so a variable of the environment cannot set one of them.
 var fileOnlyBlocks = []struct{ block, variable string }{
 	{AIBlock, "DAGU_AI"},
-	{"untrusted", "DAGU_UNTRUSTED"},
 	{"agent_tools", "DAGU_AGENT_TOOLS"},
+	{"untrusted", "DAGU_UNTRUSTED"},
 }
 
 // checkFileOnlyBlocks stops Dagu at start when the environment has a variable

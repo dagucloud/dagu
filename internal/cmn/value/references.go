@@ -153,6 +153,48 @@ func EnvReferenceNames(raw string) []string {
 	return names
 }
 
+// InsertedEnvNames returns the environment names whose value Dagu may write
+// into the text of raw, in order and without duplicates: the names of
+// EnvReferenceNames, and a variable read by a path, such as ${NAME.key}. When
+// shellReadsNames is set, a plain $NAME, with no braces and no path, is not
+// one: Dagu leaves it to the POSIX shell that runs the text, which reads the
+// value from its environment.
+func InsertedEnvNames(raw string, shellReadsNames bool) []string {
+	if shellReadsNames {
+		raw = withoutPlainShellVariables(raw)
+	}
+	names := EnvReferenceNames(raw)
+	for _, ref := range scanReferences(raw, true) {
+		if ref.Kind != referenceEval {
+			continue
+		}
+		if name, _, ok := referenceParts(ref.Raw); ok && !slices.Contains(names, name) {
+			names = append(names, name)
+		}
+	}
+	return names
+}
+
+// withoutPlainShellVariables returns raw without each $NAME that has no braces
+// and no path.
+func withoutPlainShellVariables(raw string) string {
+	var b strings.Builder
+	last := 0
+	for _, loc := range reVarSubstitution.FindAllStringSubmatchIndex(raw, -1) {
+		if loc[4] < 0 {
+			continue
+		}
+		end := loc[1]
+		if end+1 < len(raw) && raw[end] == '.' && !unicode.IsSpace(rune(raw[end+1])) {
+			continue
+		}
+		b.WriteString(raw[last:loc[0]])
+		last = end
+	}
+	b.WriteString(raw[last:])
+	return b.String()
+}
+
 // addBracedEnvNames adds the names that the expression of a braced reference
 // refers to: its leading name, and the names in its word, such as B in
 // ${A:-$B}. The expression stops at the first closing brace, so a nested

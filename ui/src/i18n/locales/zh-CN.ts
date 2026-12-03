@@ -1182,6 +1182,7 @@ export const baseChinese = {
   'older version': '旧版本',
   'Remove {setting} to use TLS': '删除 {setting} 以使用 TLS',
   'Set {setting} to use TLS': '设置 {setting} 以使用 TLS',
+  'Restart it with an invite to use TLS': '使用邀请重启后即可使用 TLS',
   'Let its network path pass TLS': '让其网络路径放行 TLS',
   'Upgrade it to use TLS': '升级后即可使用 TLS',
   'Plaintext calls in the last 10 minutes': '最近 10 分钟的明文调用',

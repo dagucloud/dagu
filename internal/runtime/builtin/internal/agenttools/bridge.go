@@ -354,7 +354,7 @@ func (b *Bridge) handleCall(ctx context.Context, req *mcpsdk.CallToolRequest) (*
 		text = call.Result.Error
 	}
 	return &mcpsdk.CallToolResult{
-		Content: []mcpsdk.Content{&mcpsdk.TextContent{Text: text}},
+		Content: []mcpsdk.Content{&mcpsdk.TextContent{Text: truncateToolText(text, b.executor.resultMaxBytes)}},
 		IsError: call.Failed,
 	}, nil
 }

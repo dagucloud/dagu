@@ -56,6 +56,7 @@ type fixtureConfig struct {
 	procConfig              *procConfig
 	staleHeartbeatThreshold time.Duration
 	staleLeaseThreshold     time.Duration
+	dispatchReservationTTL  time.Duration
 	zombieDetectionInterval time.Duration
 	workerWaitTimeout       time.Duration
 	schedulerLog            bool
@@ -156,6 +157,16 @@ func withStaleThresholds(heartbeat, lease time.Duration) fixtureOption {
 	}
 }
 
+// withDispatchReservationTTL sets the dispatch store's reservation TTL. An
+// unacknowledged task claim older than it returns to pending, and the
+// coordinator's bind check releases a queue admission older than it. The
+// scheduler's admission cleanup still uses the lease threshold from
+// withStaleThresholds, so a later reservation can drop an older admission;
+// the queue rescan dispatches that run again.
+func withDispatchReservationTTL(ttl time.Duration) fixtureOption {
+	return func(c *fixtureConfig) { c.dispatchReservationTTL = ttl }
+}
+
 func withZombieDetectionInterval(interval time.Duration) fixtureOption {
 	return func(c *fixtureConfig) {
 		c.zombieDetectionInterval = interval
@@ -251,6 +262,9 @@ func newTestFixture(t *testing.T, yaml string, opts ...fixtureOption) *testFixtu
 	}
 	if cfg.staleHeartbeatThreshold > 0 || cfg.staleLeaseThreshold > 0 {
 		coordOpts = append(coordOpts, test.WithStaleThresholds(cfg.staleHeartbeatThreshold, cfg.staleLeaseThreshold))
+	}
+	if cfg.dispatchReservationTTL > 0 {
+		coordOpts = append(coordOpts, test.WithDispatchReservationTTL(cfg.dispatchReservationTTL))
 	}
 	if cfg.workerWaitTimeout > 0 {
 		coordOpts = append(coordOpts, test.WithWorkerWaitTimeout(cfg.workerWaitTimeout))

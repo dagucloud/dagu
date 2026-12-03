@@ -10,10 +10,10 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/ir"
 )
 
-// The keys agent_tools.max_tools and
-// agent_tools.tool_result_max_bytes of the Dagu configuration are the defaults of
-// each step of the process. A chat.completion step can set its own value. An
-// agent.run step has no key for these limits, so it always uses the defaults.
+// The keys agent_tools.max_tools and agent_tools.tool_result_max_bytes of the
+// Dagu configuration are the defaults of each step of the process. A
+// chat.completion step can set its own value. An agent.run step has no key for
+// these limits, so it always uses the defaults.
 
 // MaxTools returns the size limit of the effective catalog of a step: the value
 // of the step, else the value of the configuration.

@@ -1267,6 +1267,7 @@ func (s *dagBuildState) validateResult() {
 		}
 		s.errs = append(s.errs, validateNodeRequired(s.result)...)
 		s.errs = append(s.errs, validateStepTrust(s.result, s.spec.Env)...)
+		s.errs = append(s.errs, validateToolInputSecrets(s.result)...)
 
 		if err := validateAgentRouting(s.result); err != nil {
 			s.errs = append(s.errs, err)
@@ -3314,24 +3315,24 @@ func buildLLM(ctx buildContext, d *dag) (*ir.LLMConfig, error) {
 	}
 
 	return &ir.LLMConfig{
-		Provider:           cfg.Provider,
-		Model:              modelString,
-		Models:             models,
-		System:             cfg.System,
-		Temperature:        cfg.Temperature,
-		MaxTokens:          cfg.MaxTokens,
-		TopP:               cfg.TopP,
-		BaseURL:            cfg.BaseURL,
-		APIKeyName:         cfg.APIKeyName,
-		Stream:             cfg.Stream,
-		Thinking:           thinking,
-		ToolEntries:        toolEntries,
-		Skills:             skills,
-		MaxTools:           cfg.MaxTools,
-		ToolResultMaxBytes: cfg.ToolResultMaxBytes,
-		WebSearch:          buildWebSearchConfig(cfg.WebSearch),
+		Provider:    cfg.Provider,
+		Model:       modelString,
+		Models:      models,
+		System:      cfg.System,
+		Temperature: cfg.Temperature,
+		MaxTokens:   cfg.MaxTokens,
+		TopP:        cfg.TopP,
+		BaseURL:     cfg.BaseURL,
+		APIKeyName:  cfg.APIKeyName,
+		Stream:      cfg.Stream,
+		Thinking:    thinking,
+		ToolEntries: toolEntries,
+		Skills:      skills,
+		WebSearch:   buildWebSearchConfig(cfg.WebSearch),
 
 		ProviderOrder:         cfg.ProviderOrder,
+		MaxTools:              cfg.MaxTools,
+		ToolResultMaxBytes:    cfg.ToolResultMaxBytes,
 		MaxToolIterations:     cfg.MaxToolIterations,
 		MaxContextTokens:      cfg.MaxContextTokens,
 		ObservationMaxBytes:   cfg.ObservationMaxBytes,

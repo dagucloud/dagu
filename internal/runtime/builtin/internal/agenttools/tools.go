@@ -43,8 +43,8 @@ type toolInfo struct {
 	// Source tells where the tool comes from: dag:<name>, mcp:<name> (the
 	// label of the server) or skills.
 	Source string
-	// Fixed holds the inputs that the workflow supplies. The model neither sees
-	// nor sets them.
+	// Fixed holds the resolved inputs that the workflow fixes. The model does
+	// not see them.
 	Fixed map[string]string
 	// Schema replaces the schema built from Params when it is set.
 	Schema map[string]any

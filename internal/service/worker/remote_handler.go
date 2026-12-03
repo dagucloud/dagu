@@ -48,6 +48,14 @@ import (
 
 var _ TaskHandler = (*remoteTaskHandler)(nil)
 
+// errWorkerEnqueue fails a dag.enqueue step on a worker, which has no
+// control-plane queue to admit the child run into.
+var errWorkerEnqueue = errors.New("dag.enqueue is not supported on distributed workers")
+
+func refuseWorkerEnqueue(context.Context, string) (coordinator.EnqueueStores, error) {
+	return coordinator.EnqueueStores{}, errWorkerEnqueue
+}
+
 // RemoteTaskHandlerConfig contains configuration for the remote task handler
 type RemoteTaskHandlerConfig struct {
 	// WorkerID is the identifier of this worker
@@ -948,6 +956,7 @@ func (h *remoteTaskHandler) executeDAGRun(
 		WorkerID:           h.workerID,
 		DAGRunLogDir:       h.projectDir(h.config.Paths.LogDir),
 		DAGRunArtifactDir:  h.projectDir(h.config.Paths.ArtifactDir),
+		EnqueueStoresFor:   refuseWorkerEnqueue,
 	})
 
 	// Build agent options

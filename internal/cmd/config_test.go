@@ -56,36 +56,6 @@ func TestConfigCommand(t *testing.T) {
 		assert.Contains(t, out, "Processes:")
 	})
 
-	t.Run("ShowsTheUntrustedBlock", func(t *testing.T) {
-		out := runConfigCmd(t)
-		assert.Contains(t, out, "Untrusted (key, value that applies, source):")
-		assert.Contains(t, out, "untrusted.uid:")
-		assert.Contains(t, out, "untrusted.gid:")
-		assert.Contains(t, out, "not set")
-
-		file := filepath.Join(t.TempDir(), "config.yaml")
-		require.NoError(t, os.WriteFile(file, []byte("untrusted:\n  uid: 10001\n  gid: 10002\n"), 0o600))
-		root := &cobra.Command{Use: "root"}
-		root.AddCommand(cmd.Config())
-		var buf bytes.Buffer
-		root.SetOut(&buf)
-		root.SetArgs([]string{"config", "--config", file})
-		require.NoError(t, root.ExecuteContext(th.Context))
-		assert.Regexp(t, `untrusted\.uid:\s+10001\s+file`, buf.String())
-		assert.Regexp(t, `untrusted\.gid:\s+10002\s+file`, buf.String())
-	})
-
-	t.Run("ShowsTheAgentToolsBlock", func(t *testing.T) {
-		out := runConfigCmd(t)
-		assert.Contains(t, out, "Agent tools (key, value that applies, source):")
-		for _, want := range []string{
-			"agent_tools.max_tools:", "64",
-			"agent_tools.tool_result_max_bytes:", "524288", "default",
-		} {
-			assert.Contains(t, out, want)
-		}
-	})
-
 	t.Run("ShowsTheAIBlock", func(t *testing.T) {
 		out := runConfigCmd(t)
 		assert.Contains(t, out, "AI (key, value that applies, source):")
@@ -116,12 +86,40 @@ func TestConfigCommand(t *testing.T) {
 		assert.Contains(t, out, th.Config.Paths.ToolsDir)
 	})
 
+	t.Run("ShowsUntrustedDefaults", func(t *testing.T) {
+		out := runConfigCmd(t)
+		assert.Contains(t, out, "Untrusted (key, value that applies, source):")
+		assert.Regexp(t, `(?m)^\s+untrusted\.isolation:\s+\(on\)\s+not set$`, out)
+		assert.Regexp(t, `(?m)^\s+untrusted\.uid:\s+\(none\)\s+not set$`, out)
+		assert.Regexp(t, `(?m)^\s+untrusted\.gid:\s+\(none\)\s+not set$`, out)
+	})
+
+	t.Run("ShowsUntrustedFromFile", func(t *testing.T) {
+		file := filepath.Join(t.TempDir(), "config.yaml")
+		require.NoError(t, os.WriteFile(file, []byte("untrusted:\n  isolation: off\n"), 0o600))
+
+		out := runConfigCmd(t, "--config", file)
+		assert.Regexp(t, `(?m)^\s+untrusted\.isolation:\s+off\s+file$`, out)
+		assert.Regexp(t, `(?m)^\s+untrusted\.uid:\s+\(none\)\s+not set$`, out)
+	})
+
+	// The file sets the default value: the source is the file.
+	t.Run("ShowsUntrustedIsolationOnFromFile", func(t *testing.T) {
+		file := filepath.Join(t.TempDir(), "config.yaml")
+		require.NoError(t, os.WriteFile(file, []byte("untrusted:\n  isolation: on\n"), 0o600))
+
+		out := runConfigCmd(t, "--config", file)
+		assert.Regexp(t, `(?m)^\s+untrusted\.isolation:\s+on\s+file$`, out)
+	})
+
 	t.Run("ValuesTable", func(t *testing.T) {
 		t.Setenv("DAGU_HOST", "0.0.0.0")
 
 		out := runConfigCmd(t, "--values")
 		assert.Regexp(t, `(?m)^KEY\s+VALUE\s+SOURCE$`, out)
 		assert.Regexp(t, `(?m)^host\s+0\.0\.0\.0\s+env:DAGU_HOST$`, out)
+		assert.Regexp(t, `(?m)^agent_tools\.max_tools\s+64\s+default$`, out)
+		assert.Regexp(t, `(?m)^agent_tools\.tool_result_max_bytes\s+524288\s+default$`, out)
 		assert.NotContains(t, out, "DAGs directory:")
 	})
 

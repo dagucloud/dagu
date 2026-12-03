@@ -1232,6 +1232,7 @@ export const baseJapanese = {
   'older version': '古いバージョン',
   'Remove {setting} to use TLS': 'TLS を使うには {setting} を削除',
   'Set {setting} to use TLS': 'TLS を使うには {setting} を設定',
+  'Restart it with an invite to use TLS': 'TLS を使うには招待を付けて再起動',
   'Let its network path pass TLS': 'ネットワーク経路で TLS を通す',
   'Upgrade it to use TLS': 'TLS を使うにはアップグレード',
   'Plaintext calls in the last 10 minutes': '直近 10 分間の平文の呼び出し',

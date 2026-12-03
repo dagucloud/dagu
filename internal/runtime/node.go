@@ -73,6 +73,13 @@ type Node struct {
 
 	// handler is the lifecycle handler the node runs, or empty for a step.
 	handler ir.HandlerType
+
+	// repeatCheck is the failed check the next execution follows, set by an
+	// until repeat policy. Guarded by mu.
+	repeatCheck *executor.RepeatCheck
+	// readsRepeatCheck reports whether the executor of the latest execution
+	// reads a failed check, so that only such a step keeps the check's output.
+	readsRepeatCheck atomic.Bool
 }
 
 func NewNode(step ir.Step, state NodeState) *Node {
@@ -371,6 +378,18 @@ func (n *Node) handleCommandError(cmd executor.Executor, err error) (int, error)
 
 	// Default error exit code
 	return 1, err
+}
+
+// SetError records err as the step's error, with the step's connection
+// tokens masked in its text.
+func (n *Node) SetError(err error) {
+	n.Data.SetError(n.outputs.maskError(err))
+}
+
+// MarkError records err as the step's error and marks the step failed, with
+// the step's connection tokens masked in the error's text.
+func (n *Node) MarkError(err error) {
+	n.Data.MarkError(n.outputs.maskError(err))
 }
 
 // captureOutput captures and stores the command output to a variable if configured.
@@ -729,7 +748,7 @@ func (n *Node) readStructuredOutputSource(ctx context.Context, key string, entry
 		if err != nil {
 			return "", fmt.Errorf("%s: failed to read file %q: %w", key, path, err)
 		}
-		return data, nil
+		return n.outputs.maskCaptured(data), nil
 	default:
 		return "", fmt.Errorf("%s: unsupported output source %q", key, entry.From)
 	}
@@ -1419,10 +1438,12 @@ func (n *Node) Prepare(ctx context.Context, logDir string, dagRunID string) erro
 // ResetForRerun returns the node to its declared definition so it can execute
 // again. It clears the command-evaluation cache along with the run state, since
 // arguments holding runtime references must be resolved against current values
-// rather than those captured on the first attempt.
+// rather than those captured on the first attempt. A failed repeat check of the
+// previous run is dropped too.
 func (n *Node) ResetForRerun(step ir.Step) {
 	n.ClearState(step)
 	n.cmdEvaluated.Store(false)
+	n.setRepeatCheck(nil)
 }
 
 // resetForAttempt restores the declared step so that the next execution

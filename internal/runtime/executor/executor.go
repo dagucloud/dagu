@@ -193,6 +193,21 @@ type PushBackPreviousStdoutAware interface {
 	SetPushBackPreviousStdout(path string)
 }
 
+// RepeatCheck describes the failed until check that made a step repeat.
+type RepeatCheck struct {
+	Attempt    int    // the execution about to start, counted from 1
+	Limit      int    // the step's repeat limit, or 0 for none
+	Command    string // the check as written in the repeat policy
+	OutputFile string // the output of the failed check
+}
+
+// RepeatCheckAware is implemented by executors that can tell their agent why
+// the step repeats. It is called only for an execution that follows a failed
+// check.
+type RepeatCheckAware interface {
+	SetRepeatCheck(check RepeatCheck)
+}
+
 // SubRunProvider is an interface for executors that spawn sub-DAG runs.
 // This is used by executors like chat (with tools) to report sub-runs
 // for UI drill-down functionality.

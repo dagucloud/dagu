@@ -17,6 +17,7 @@ This spec covers:
 - the `limit` bound on the number of executions
 - the `on_limit` outcome of an exhausted `until` loop
 - step status effects of the repeat decision
+- the failed check output that a repeating harness step gets
 
 This spec does not define:
 
@@ -39,6 +40,8 @@ broken condition cannot masquerade as a normal loop answer.
 - Preconditions: [Spec 023: Preconditions](023-preconditions.md), which defines
   the condition model a repeat condition uses
 - Value resolution: [Spec 003: Value Resolution and Field Evaluation](003-value-resolution.md)
+- Harness: [Spec 067: Harness](067-harness.md), whose steps get the failed
+  check output
 
 ## Terms
 
@@ -102,6 +105,30 @@ Rules:
   answer. This includes the final evaluation at `limit`: the interruption
   owns the status instead of `on_limit: fail`.
 
+### Failed Check Output
+
+A `harness.run` step that repeats `until` its condition is met is told why
+each repetition runs.
+
+Rules:
+
+- These rules apply to the `until` condition of a `harness.run` step. The
+  repeat conditions of other steps follow Spec 023, which ignores the output
+  of a command check.
+- When the condition is not met, Dagu keeps the end of the check's combined
+  stdout and stderr, at most 64 KiB, with the run's secrets masked. When the
+  check prints nothing, or the condition is a value match, Dagu keeps the
+  reason the condition was not met instead, masked and cut the same way.
+- Dagu writes the kept text to a file beside the step's log files. Only the
+  masked text is written there.
+- The prompt of the next execution names its attempt number, the step's
+  `limit` when it has one, the condition as written, and the file's path. It
+  follows any push-back context. The first execution gets none of these.
+- When a later check is met, Dagu removes the file. Removing the run's logs
+  removes it too.
+- A process the check leaves running holds up the repeat decision for at most
+  one second. The check's exit status still decides the outcome.
+
 ## Examples
 
 ```yaml
@@ -138,7 +165,24 @@ steps:
 Expected behavior: after the tenth attempt, the condition is checked once
 more; if it is still not met, the step fails instead of completing.
 
+```yaml
+steps:
+  - id: fix
+    action: harness.run
+    with:
+      provider: claude
+      prompt: Make the test suite pass.
+    repeat_policy:
+      repeat: until
+      condition: make test
+      limit: 5
+```
+
+Expected behavior: while `make test` fails, the agent runs again, and its
+prompt names the attempt, such as `2 of 5`, and the file holding the end of
+the failed run's output.
+
 ## Conformance
 
 `conformance/spec075_repeat_policy/` checks the status effects of the repeat
-decision.
+decision and the failed check output a harness step gets.

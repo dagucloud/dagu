@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	osexec "os/exec"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/backoff"
@@ -68,6 +69,10 @@ type queueDispatcher struct {
 	// runEnded is called when a run the dispatcher launched ends.
 	runEnded               func()
 	acquireDispatchHandoff func(context.Context) (func(), bool)
+	// admissionLost records that the coordinator refused a handoff because
+	// its queue admission was gone. No queue state change follows that, so
+	// the scan that owns this dispatcher retries without waiting for one.
+	admissionLost atomic.Bool
 }
 
 type queueDispatchBatch struct {
@@ -755,6 +760,14 @@ func (d *queueDispatcher) dispatchQueuedItem(
 	runID := runRef.ID
 	ctx = logger.WithValues(ctx, tag.RunID(runID))
 	logger.Debug(ctx, "Processing queue item", tag.DAG(runRef.Name))
+	// The item is durable already. Acknowledge its publication before any
+	// path can remove it, including a handoff that leaves the run Queued.
+	// Acknowledgement does not claim execution: launch failures leave this
+	// same item runnable on the next pass.
+	if err := queuedomain.AcknowledgeRetryAdmission(ctx, d.dagRunRepository, item); err != nil {
+		logger.Error(ctx, "Failed to acknowledge resume admission", tag.Error(err))
+		return false
+	}
 
 	running, err := d.procRepository.IsRunAlive(ctx, queueName, runRef)
 	if err != nil {
@@ -793,6 +806,10 @@ func (d *queueDispatcher) dispatchQueuedItem(
 
 	if status.Status != ir.Queued {
 		logger.Info(ctx, "Status is not queued, skipping", tag.Status(status.Status.String()))
+		return true
+	}
+	if !queuedomain.MatchesRetryAdmission(item, status) {
+		logger.Info(ctx, "Resume admission was superseded, discarding")
 		return true
 	}
 
@@ -1013,6 +1030,9 @@ func (d *queueDispatcher) dispatchAndWaitForStartupWithConditions(
 				logger.Error(ctx, "Failed to finalize queued DAG run after worker node failure", tag.Error(finalizeErr))
 			}
 			return false
+		}
+		if isDispatchAdmissionLost(err) {
+			d.admissionLost.Store(true)
 		}
 		logger.Warn(ctx, "Failed to dispatch DAG; leaving it queued for the next scan", tag.Error(err))
 		if shouldRecordStartupCondition(err) {
@@ -1695,6 +1715,23 @@ func isNoAvailableWorker(err error) bool {
 		return true
 	}
 	return strings.Contains(strings.ToLower(errorMessage(err)), "no available workers")
+}
+
+// dispatchAdmissionLostMessage is the coordinator's message when it refuses
+// to bind a handoff whose queue admission is gone.
+var dispatchAdmissionLostMessage = "failed to enqueue task: " + dispatch.ErrDispatchAdmissionNotFound.Error()
+
+// isDispatchAdmissionLost reports a handoff the coordinator refused because
+// its queue admission had expired or been released before it was bound.
+func isDispatchAdmissionLost(err error) bool {
+	// The status itself, not one that FromError builds around the message
+	// of an error that wraps it.
+	var withStatus interface{ GRPCStatus() *status.Status }
+	if !errors.As(err, &withStatus) {
+		return false
+	}
+	st := withStatus.GRPCStatus()
+	return st.Code() == codes.FailedPrecondition && st.Message() == dispatchAdmissionLostMessage
 }
 
 // isWorkerNodeUnreachable reports a dispatch of a run bound to a worker node

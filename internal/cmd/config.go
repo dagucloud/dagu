@@ -135,9 +135,6 @@ func renderConfigPaths(ctx *Context) error {
 	if err := printWorkerPools(ctx); err != nil {
 		return err
 	}
-	if err := printAgentTools(ctx); err != nil {
-		return err
-	}
 	return printAI(ctx)
 }
 
@@ -164,23 +161,6 @@ func printWorkerPools(ctx *Context) error {
 	}
 	_, _ = fmt.Fprintf(out, "Dispatchers (coordinator.dispatchers): %s\n", strings.Join(ctx.Config.Coordinator.Dispatchers, ", "))
 	return nil
-}
-
-// printAgentTools prints the value that applies for each key of the block
-// agent_tools (Spec 090), and where the value came from. The block has no secret.
-func printAgentTools(ctx *Context) error {
-	tools := ctx.Config.AgentTools
-	values := map[string]string{
-		"max_tools":             strconv.Itoa(tools.MaxTools),
-		"tool_result_max_bytes": strconv.Itoa(tools.ToolResultMaxBytes),
-	}
-	out := ctx.Command.OutOrStdout()
-	_, _ = fmt.Fprintln(out, "\nAgent tools (key, value that applies, source):")
-	w := tabwriter.NewWriter(out, 0, 0, 3, ' ', 0)
-	for _, doc := range config.AgentToolsKeyDocs {
-		_, _ = fmt.Fprintf(w, "  agent_tools.%s:\t%s\t%s\n", doc.Key, values[doc.Key], tools.Sources[doc.Key])
-	}
-	return w.Flush()
 }
 
 // printAI prints the value that applies for each key of the block ai (Spec 093),

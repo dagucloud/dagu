@@ -51,16 +51,16 @@ func isolationWarnings(cfg *Config) []string {
 // names the key. The value on keeps the default.
 func TestUntrustedIsolation(t *testing.T) {
 	cfg := loadFromYAML(t, "untrusted:\n  isolation: off\n")
-	assert.Equal(t, UntrustedConfig{IsolationOff: true}, cfg.Untrusted)
+	assert.Equal(t, UntrustedConfig{IsolationOff: true, IsolationSet: true}, cfg.Untrusted)
 	assert.Len(t, isolationWarnings(cfg), 1)
 
 	cfg = loadFromYAML(t, "untrusted:\n  isolation: on\n")
-	assert.Equal(t, UntrustedConfig{}, cfg.Untrusted)
+	assert.Equal(t, UntrustedConfig{IsolationSet: true}, cfg.Untrusted)
 	assert.Empty(t, isolationWarnings(cfg))
 
 	uid, gid := freeIDs()
 	cfg = loadFromYAML(t, fmt.Sprintf("untrusted:\n  isolation: on\n  uid: %d\n  gid: %d\n", uid, gid))
-	assert.Equal(t, UntrustedConfig{Enabled: true, UID: uid, GID: gid}, cfg.Untrusted)
+	assert.Equal(t, UntrustedConfig{Enabled: true, UID: uid, GID: gid, IsolationSet: true}, cfg.Untrusted)
 }
 
 // The blocks ai, untrusted and agent_tools are file only. A variable that names
@@ -144,15 +144,15 @@ func TestUntrustedErrors(t *testing.T) {
 func TestUntrustedNotTheProcessIDs(t *testing.T) {
 	t.Parallel()
 
-	_, err := ParseUntrustedConfig(map[string]any{"uid": 1000, "gid": 2000}, []int{1000}, []int{3000})
+	_, err := parseUntrustedConfig(map[string]any{"uid": 1000, "gid": 2000}, []int{1000}, []int{3000})
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), `"untrusted.uid" is set to 1000, which is the user ID of the process`)
 
-	_, err = ParseUntrustedConfig(map[string]any{"uid": 1000, "gid": 2000}, []int{5}, []int{2000})
+	_, err = parseUntrustedConfig(map[string]any{"uid": 1000, "gid": 2000}, []int{5}, []int{2000})
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), `"untrusted.gid" is set to 2000, which is the group ID of the process`)
 
-	parsed, err := ParseUntrustedConfig(map[string]any{"uid": uint64(4294967294), "gid": int64(1)}, []int{0}, []int{0})
+	parsed, err := parseUntrustedConfig(map[string]any{"uid": uint64(4294967294), "gid": int64(1)}, []int{0}, []int{0})
 	require.NoError(t, err)
 	assert.Equal(t, UntrustedConfig{Enabled: true, UID: 4294967294, GID: 1}, parsed)
 }

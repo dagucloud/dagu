@@ -111,6 +111,7 @@ type Options struct {
 	WithArtifactPersistence bool          // Enable artifact persistence to filesystem
 	StaleHeartbeatThreshold time.Duration // Override for handler's stale heartbeat threshold
 	StaleLeaseThreshold     time.Duration // Override for handler's stale lease threshold
+	dispatchReservationTTL  time.Duration
 	WorkerWaitTimeout       time.Duration // How long the coordinator holds a dispatch for a matching worker; 0 refuses at once
 
 	// BeforeServe runs in SetupServer before it starts the server.
@@ -192,11 +193,20 @@ func WithServerOptions(serverOpts ...frontend.ServerOption) HelperOption {
 
 // WithStaleThresholds overrides the shared heartbeat and lease staleness
 // thresholds used by distributed test helpers. Useful for tests that need
-// faster zombie detection or dispatch reservation expiry.
+// faster zombie detection.
 func WithStaleThresholds(heartbeat, lease time.Duration) HelperOption {
 	return func(opts *Options) {
 		opts.StaleHeartbeatThreshold = heartbeat
 		opts.StaleLeaseThreshold = lease
+	}
+}
+
+// WithDispatchReservationTTL overrides how long a task claim or queue
+// admission may go without its worker's acceptance before the shared
+// dispatch store releases it. Without it, the store's default applies.
+func WithDispatchReservationTTL(ttl time.Duration) HelperOption {
+	return func(opts *Options) {
+		opts.dispatchReservationTTL = ttl
 	}
 }
 
@@ -446,8 +456,8 @@ func Setup(t *testing.T, opts ...HelperOption) Helper {
 	dispatchStoreOpts := []store.DispatchTaskStoreOption{
 		store.WithDispatchAdmissionLiveness(dagRunLeaseStore, activeDistributedRunStore),
 	}
-	if options.StaleLeaseThreshold > 0 {
-		dispatchStoreOpts = append(dispatchStoreOpts, store.WithDispatchReservationTTL(options.StaleLeaseThreshold))
+	if options.dispatchReservationTTL > 0 {
+		dispatchStoreOpts = append(dispatchStoreOpts, store.WithDispatchReservationTTL(options.dispatchReservationTTL))
 	}
 	dispatchTaskStore := store.NewDispatchTaskStore(
 		backend.Collection(persis.CollectionDispatchTasks),

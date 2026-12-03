@@ -105,6 +105,9 @@ type Runner struct {
 	forceCancel        context.CancelFunc
 	forcedStop         bool
 	stepsDone          chan struct{}
+	// runDeadline is the deadline of the context the run was given, zero
+	// when it has none.
+	runDeadline time.Time
 
 	handlerMu sync.RWMutex
 	handlers  map[ir.HandlerType]*Node
@@ -231,6 +234,7 @@ func (r *Runner) Run(ctx context.Context, plan *Plan, progressCh chan ProgressUp
 
 	// Create a cancellable context for the entire execution
 	parentCtx := ctx
+	r.runDeadline, _ = parentCtx.Deadline()
 	var cancel context.CancelFunc
 	if r.timeout > 0 {
 		ctx, cancel = context.WithTimeout(ctx, r.timeout)
@@ -281,11 +285,17 @@ func (r *Runner) Run(ctx context.Context, plan *Plan, progressCh chan ProgressUp
 			r.setPreconditionResults(results)
 			if conditionErr != nil {
 				logger.Info(ctx, "Preconditions are not met", tag.Error(conditionErr))
-				// A check interrupted by abort leaves the run aborted.
-				abortedCheck := errors.Is(conditionErr, errConditionInterrupted) && r.isCanceled()
+				// A check interrupted by abort or the run's deadline leaves
+				// the run aborted, with the deadline as its error.
+				deadlineCheck := !r.isCanceled() && r.runDeadlineEnded(ctx)
+				abortedCheck := errors.Is(conditionErr, errConditionInterrupted) &&
+					(r.isCanceled() || deadlineCheck)
 				if !errors.Is(conditionErr, ErrConditionNotMet) && !abortedCheck {
 					r.setLastError(conditionErr)
 					r.setFailed()
+				}
+				if abortedCheck && deadlineCheck {
+					r.recordDeadline(ctx)
 				}
 				r.Cancel(plan)
 			}
@@ -328,6 +338,15 @@ func (r *Runner) Run(ctx context.Context, plan *Plan, progressCh chan ProgressUp
 		} else if r.noListedNode(ctx) {
 			r.setLastError(ErrNoListedNode)
 		}
+	}
+
+	// The run's deadline ends the run as a stop does, whether it ends the
+	// steps before or after a stop is requested, and however a step it ended
+	// reports it. A run whose steps all succeeded, or that a stop ended
+	// first, keeps its outcome.
+	if !r.isCanceled() && r.runDeadlineEnded(ctx) && !r.isSucceed(plan) {
+		r.setCanceled()
+		r.recordDeadline(ctx)
 	}
 
 	// Collect final metrics
@@ -611,6 +630,15 @@ func (r *Runner) stoppedEarly(plan *Plan) bool {
 		}
 	}
 	return false
+}
+
+// runDeadlineEnded reports whether the run's deadline ended ctx, a context
+// of the run, rather than a DAG timeout that passed before it. A DAG
+// timeout that passed first still fails the run.
+func (r *Runner) runDeadlineEnded(ctx context.Context) bool {
+	ownDeadline, _ := ctx.Deadline()
+	return !r.runDeadline.IsZero() && errors.Is(ctx.Err(), context.DeadlineExceeded) &&
+		!ownDeadline.Before(r.runDeadline)
 }
 
 // recordDeadline records the passed deadline of ctx as the run's error,
@@ -2087,6 +2115,11 @@ func (r *Runner) waitForRetry(ctx context.Context, node *Node, execErr error) bo
 	)
 	if !r.waitForStep(ctx, node, interval) || r.isCanceled() {
 		node.SetStatus(ir.NodeAborted)
+		if !r.isCanceled() && r.runDeadlineEnded(ctx) {
+			// The run's deadline, not a stop, a DAG timeout, or the failed
+			// attempt, ended the step.
+			execErr = errors.Join(execErr, ctx.Err())
+		}
 		r.setLastError(execErr)
 		return false
 	}
@@ -2310,6 +2343,14 @@ func (r *Runner) handleNodeExecutionError(ctx context.Context, plan *Plan, node 
 		}
 		r.setLastError(execErr)
 
+	case r.runDeadlineEnded(ctx) && !errors.Is(execErr, untrusted.ErrRunAborted):
+		// The run's deadline passed (non-context error case), so the step
+		// is not retried and the deadline is the run's error. A step that
+		// broke its isolation still fails.
+		logger.Info(ctx, "Step deadline exceeded", tag.Error(execErr))
+		node.SetStatus(ir.NodeAborted)
+		r.recordDeadline(ctx)
+
 	case r.isTimeout(plan.StartAt()):
 		// DAG-level timeout (non-context error case)
 		logger.Info(ctx, "Step deadline exceeded (DAG-level timeout)",
@@ -2472,7 +2513,7 @@ func (r *Runner) evalWhileCondition(ctx context.Context, shell []string, node *N
 // evaluation error for the caller to report.
 func (r *Runner) evalUntilCondition(ctx context.Context, shell []string, node *Node, rp ir.RepeatPolicy, execErr error) (bool, error) {
 	if rp.Condition != nil {
-		err := r.evalRepeatCondition(ctx, shell, node, rp.Condition)
+		err := r.evalUntilCheck(ctx, shell, node, rp)
 		if err != nil && !errors.Is(err, ErrConditionNotMet) {
 			return false, err
 		}

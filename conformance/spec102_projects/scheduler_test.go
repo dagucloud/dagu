@@ -5,8 +5,10 @@ package spec102_projects_test
 
 import (
 	"fmt"
+	"net/http"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"testing"
 	"time"
@@ -38,6 +40,47 @@ func TestSchedulerServesEveryProject(t *testing.T) {
 	in.writeDAG(t, "projects/weather/nowcast.yaml")
 	in.run(t, "enqueue", "--project", "weather", "nowcast").ExpectExitCode(0)
 	require.Equal(t, "weather", in.waitProjectOf(t, "nowcast"))
+}
+
+// TestSchedulerServesMigratedProject proves Spec 102 "Changed on Disk" and
+// "Scheduling" for a v2 workspace: the project migration makes of it has no
+// DAG directory, since its DAG file runs in place, yet it is not missing,
+// and the runs waiting in its queues start in it.
+func TestSchedulerServesMigratedProject(t *testing.T) {
+	t.Parallel()
+	in := newLibraryInstall(t)
+	out := filepath.Join(t.TempDir(), "invoices")
+	invoices := in.write(t, "dags/invoices.yaml", fmt.Sprintf("labels:\n  - workspace: billing\n"+
+		"steps:\n  - run: printf '%%s' \"$DAGU_PROJECT\" > '%s'\n", filepath.ToSlash(out)))
+	auth := []string{
+		"DAGU_AUTH_MODE=builtin",
+		"DAGU_AUTH_BUILTIN_INITIAL_ADMIN_USERNAME=admin",
+		"DAGU_AUTH_BUILTIN_INITIAL_ADMIN_PASSWORD=adminpass",
+	}
+	in.serve(t, false, auth, func(base string) {
+		code, body := post(t, base+"/workspaces", login(t, base), `{"name":"billing"}`)
+		require.Equal(t, http.StatusCreated, code, body)
+	})
+
+	scheduler := in.dagu.StartWithEnv(append(slices.Clone(in.env), "DAGU_EXPERIMENTAL_PROJECTS=true",
+		fmt.Sprintf("DAGU_SCHEDULER_PORT=%d", harness.FreePort(t))), "scheduler")
+	t.Cleanup(func() {
+		if t.Failed() {
+			scheduler.Stop()
+			t.Logf("scheduler output:\n%s", scheduler.FailureOutput())
+		}
+	})
+	require.Eventually(t, func() bool {
+		list := in.run(true, nil, "project", "list")
+		return list.ExitCode() == 0 && regexp.MustCompile(`(?m)^billing\s+billing\s+active\s`).MatchString(list.Stdout())
+	}, harness.WaitTimeout(t), 200*time.Millisecond, "billing is not listed as active")
+	require.NoDirExists(t, filepath.Join(in.home, "projects", "billing"))
+
+	in.run(true, nil, "enqueue", "--project", "billing", invoices).ExpectExitCode(0)
+	require.Eventually(t, func() bool {
+		data, err := os.ReadFile(out)
+		return err == nil && string(data) == "billing"
+	}, harness.WaitTimeout(t), 100*time.Millisecond, "the queued run did not start in billing")
 }
 
 // waitProjectOf waits until the DAG name has run and returns the

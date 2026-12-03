@@ -80,8 +80,8 @@ func TestDAGSchemaRejectsBadToolLists(t *testing.T) {
 	require.Error(t, resolved.Validate(doc))
 }
 
-// The key dags of the with holds the DAG tools. Its entries have the key name
-// only.
+// The key dags of the with holds the DAG tools. Its entries have the keys name
+// and params.
 func TestDAGSchemaRejectsBadDAGEntries(t *testing.T) {
 	t.Parallel()
 
@@ -92,7 +92,6 @@ func TestDAGSchemaRejectsBadDAGEntries(t *testing.T) {
 		"no name":                 "- {}",
 		"blank name":              "- name: ' '",
 		"unknown key":             "- name: a\n          bogus: 1",
-		"params":                  "- name: a\n          params: {A: b}",
 		"description on an entry": "- name: a\n          description: d",
 		"name too long":           "- name: " + strings.Repeat("a", 65),
 	} {
@@ -115,7 +114,7 @@ steps:
     with:
       prompt: hi
 `)))
-	require.Error(t, resolved.Validate(mustParseYAMLDocument(t, `
+	require.NoError(t, resolved.Validate(mustParseYAMLDocument(t, `
 llm:
   provider: local
   model: m
@@ -128,18 +127,36 @@ steps:
 `)))
 }
 
-// The limits of the catalog are keys of the with of chat.completion.
+// The schema takes the limits of Spec 090 on the with of a step and in the llm
+// block, with the bounds that dagu validate applies.
 func TestDAGSchemaToolLimits(t *testing.T) {
 	t.Parallel()
 
 	resolved := mustResolveDAGSchema(t)
-	doc := mustParseYAMLDocument(t, toolsDAGHead+`
-      max_tools: 8
-      tool_result_max_bytes: 0
-      dags:
-        - name: lookup
-`)
-	require.NoError(t, resolved.Validate(doc))
+	require.NoError(t, resolved.Validate(mustParseYAMLDocument(t, toolsDAGHead+"      max_tools: 1\n      tool_result_max_bytes: 0\n")))
+	require.NoError(t, resolved.Validate(mustParseYAMLDocument(t, `
+llm:
+  provider: local
+  model: m
+  max_tools: 8
+  tool_result_max_bytes: 1024
+steps:
+  - id: ask
+    action: chat.completion
+    with:
+      prompt: hi
+`)))
+	for name, limit := range map[string]string{
+		"zero tools":      "max_tools: 0",
+		"negative result": "tool_result_max_bytes: -1",
+		"string tools":    "max_tools: many",
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			doc := mustParseYAMLDocument(t, toolsDAGHead+"      "+limit+"\n")
+			require.Error(t, resolved.Validate(doc))
+		})
+	}
 }
 
 // The skills key lists the names of skill folders, with the name rule of Spec 096:
@@ -379,4 +396,35 @@ func TestDAGSchemaAgentRunEndpointRequired(t *testing.T) {
 	}
 	doc := mustParseYAMLDocument(t, agentRunDAGHead+"      provider: codex\n")
 	require.NoError(t, resolved.Validate(doc))
+}
+
+// The schema takes the params that the loader takes: a fixed value of any
+// kind, or an object whose only key is from_ai.
+func TestDAGSchemaToolParams(t *testing.T) {
+	t.Parallel()
+
+	resolved := mustResolveDAGSchema(t)
+	validate := func(params string) error {
+		return resolved.Validate(mustParseYAMLDocument(t, toolsDAGHead+"      dags:\n        - name: a\n          params: "+params+"\n"))
+	}
+	for _, params := range []string{
+		"{A: b, N: 1, L: [x], O: {k: v}}",
+		"{A: {from_ai: true}}",
+		"{A: {from_ai: {}}}",
+		"{A: {from_ai: {description: Amount in euros}}}",
+		"{A: {from_ai: true, mode: strict}}",
+	} {
+		require.NoError(t, validate(params), params)
+	}
+	for _, params := range []string{
+		"[A]",
+		"{' ': b}",
+		"{A: {from_ai: false}}",
+		"{A: {from_ai: yes please}}",
+		"{A: {from_ai: {descripton: d}}}", //nolint:misspell // the typo is the input under test
+		"{A: {from_ai: {description: ' '}}}",
+		"{A: {from_ai: {description: 1}}}",
+	} {
+		require.Error(t, validate(params), params)
+	}
 }

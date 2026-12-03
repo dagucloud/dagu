@@ -345,6 +345,7 @@ steps:
 	),
 		withWorkerMaxActiveRuns(1),
 		withStaleThresholds(testStaleHeartbeatThreshold, testStaleLeaseThreshold),
+		withDispatchReservationTTL(testDispatchReservationTTL),
 		withZombieDetectionInterval(testZombieDetectorInterval),
 		// A direct dispatch fails at its deadline (Spec 092): the deadline is longer
 		// than the wait of this test, so that the child keeps waiting for the busy worker.
@@ -377,7 +378,7 @@ steps:
 	}
 	require.Eventually(t, waiterChildNotStarted, distrTestTimeout(15*time.Second), 100*time.Millisecond,
 		"the second child should wait for the busy worker")
-	require.Never(t, func() bool { return !waiterChildNotStarted() }, 3*testStaleLeaseThreshold, 200*time.Millisecond,
+	require.Never(t, func() bool { return !waiterChildNotStarted() }, 3*testDispatchReservationTTL, 200*time.Millisecond,
 		"the second child should keep waiting past the reservation TTL")
 
 	require.NoError(t, os.WriteFile(releaseFile, []byte("ok"), 0o600))

@@ -63,6 +63,9 @@ type Options struct {
 	// ClientMetadataDocuments advertises that the server takes a Client ID
 	// Metadata Document's URL as a client ID.
 	ClientMetadataDocuments bool
+	// TokenPrefix starts every access and refresh token the server issues,
+	// so a test can search output for any of them.
+	TokenPrefix string
 }
 
 // Request is a token request the server answered.
@@ -91,8 +94,10 @@ type Server struct {
 	codes   map[string]codeGrant
 	refresh map[string]bool
 	// devices are keyed by device code.
-	devices       map[string]*deviceGrant
-	requests      []Request
+	devices  map[string]*deviceGrant
+	requests []Request
+	// tokenCalls counts the token requests received, refused ones too.
+	tokenCalls    int
 	revoked       []string
 	registrations []map[string]any
 }
@@ -208,7 +213,7 @@ func (s *Server) Grant() string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.issued++
-	rt := "rt-" + strconv.Itoa(s.issued)
+	rt := s.opts.TokenPrefix + "rt-" + strconv.Itoa(s.issued)
 	s.refresh[rt] = true
 	return rt
 }
@@ -218,6 +223,14 @@ func (s *Server) Requests() []Request {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return slices.Clone(s.requests)
+}
+
+// TokenCalls returns how many token requests the server received, also
+// those it refused before answering.
+func (s *Server) TokenCalls() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.tokenCalls
 }
 
 // Revoked returns the tokens revoked so far, in order.
@@ -253,6 +266,9 @@ func (s *Server) authorize(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) token(w http.ResponseWriter, r *http.Request) {
+	s.mu.Lock()
+	s.tokenCalls++
+	s.mu.Unlock()
 	if err := r.ParseForm(); err != nil {
 		reply(w, http.StatusBadRequest, map[string]any{"error": "invalid_request"})
 		return
@@ -441,7 +457,7 @@ func (s *Server) authenticate(r *http.Request) (basic, ok bool) {
 func (s *Server) issue(scope string, withRefresh bool) map[string]any {
 	s.issued++
 	n := strconv.Itoa(s.issued)
-	body := map[string]any{"access_token": "at-" + n, "token_type": "Bearer"}
+	body := map[string]any{"access_token": s.opts.TokenPrefix + "at-" + n, "token_type": "Bearer"}
 	if scope != "" {
 		body["scope"] = scope
 	}
@@ -449,7 +465,7 @@ func (s *Server) issue(scope string, withRefresh bool) map[string]any {
 		body["expires_in"] = s.opts.ExpiresIn
 	}
 	if withRefresh {
-		rt := "rt-" + n
+		rt := s.opts.TokenPrefix + "rt-" + n
 		s.refresh[rt] = true
 		body["refresh_token"] = rt
 	}
