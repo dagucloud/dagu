@@ -1439,6 +1439,39 @@ func (p *checkpointProcesses) FreshEntriesByDAGName(context.Context, string, str
 	return nil, nil
 }
 
+// StopAttempt acts on the attempt it names alone. While an earlier attempt
+// that failed with retries left reads as the run's latest, a stop of a later
+// attempt that no process holds leaves the earlier one and its retry as they
+// are.
+func TestManagerStopAttemptLeavesOtherAttempt(t *testing.T) {
+	t.Parallel()
+
+	th := test.Setup(t)
+	ctx := th.Context
+	dag := th.DAG(t, "steps:\n  - run: echo hold\n")
+	const dagRunID = "stop-attempt"
+	earlier, err := th.DAGRunRepository.CreateAttempt(ctx, dag.DAG, time.Now().Add(-time.Minute), dagRunID, persis.DAGRunCreateAttemptOptions{})
+	require.NoError(t, err)
+	require.NoError(t, earlier.Open(ctx))
+	failed := testNewStatus(dag.DAG, dagRunID, ir.Failed, ir.NodeFailed)
+	failed.AttemptID = earlier.ID()
+	failed.AutoRetryLimit = 3
+	require.NoError(t, earlier.Write(ctx, failed))
+	require.NoError(t, earlier.Close(ctx))
+	// The later attempt has no status yet, so the earlier one reads as latest.
+	later, err := th.DAGRunRepository.CreateAttempt(ctx, dag.DAG, time.Now(), dagRunID, persis.DAGRunCreateAttemptOptions{Retry: true})
+	require.NoError(t, err)
+
+	require.NoError(t, th.DAGRunMgr.StopAttempt(ctx, dag.DAG, dagRunID, later.ID()))
+
+	st, err := earlier.ReadStatus(ctx)
+	require.NoError(t, err)
+	require.Equal(t, ir.Failed, st.Status)
+	aborting, err := earlier.IsAborting(ctx)
+	require.NoError(t, err)
+	require.False(t, aborting)
+}
+
 // createWaitingRootAttempt records a root run whose process reached a waiting
 // checkpoint and exited.
 func createWaitingRootAttempt(t *testing.T, th test.Helper, dag *ir.DAG, dagRunID string) dagrun.Attempt {
