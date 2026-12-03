@@ -70,11 +70,15 @@ func (rec *inPlaceRecords) InPlaceOwner(ctx context.Context, path string) (strin
 }
 
 func (rec *inPlaceRecords) InPlaceFiles(ctx context.Context, name string) ([]string, error) {
-	files, err := rec.InPlaceFilesOf(ctx, []string{name})
+	entries, err := rec.load()
 	if err != nil {
 		return nil, err
 	}
-	return files[name], nil
+	i := indexByName(entries, name)
+	if i < 0 || len(entries[i].inPlace) == 0 {
+		return nil, nil
+	}
+	return rec.live(ctx, entries[i])
 }
 
 func (rec *inPlaceRecords) InPlaceFilesOf(ctx context.Context, names []string) (map[string][]string, error) {
@@ -82,7 +86,7 @@ func (rec *inPlaceRecords) InPlaceFilesOf(ctx context.Context, names []string) (
 	if err != nil {
 		return nil, err
 	}
-	byName := make(map[string]int, len(entries))
+	byName := make(map[string]int)
 	for i, e := range entries {
 		if len(e.inPlace) > 0 {
 			byName[strings.ToLower(e.Name)] = i
