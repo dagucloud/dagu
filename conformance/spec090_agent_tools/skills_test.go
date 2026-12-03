@@ -4,7 +4,9 @@
 package spec090_agent_tools_test
 
 import (
-	"os"
+	"fmt"
+	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -13,9 +15,16 @@ import (
 )
 
 const (
-	refundBody = "Refund an order in 30 days. Ask a manager above 100 euros."
-	toneBody   = "Be warm and short."
+	refundBody   = "Refund an order in 30 days. Ask a manager above 100 euros."
+	toneBody     = "Be warm and short."
+	contactsText = "Legal team: legal@example.com\n"
 )
+
+// skillsEnv sets the DAGs directory to the project, so the skills directory
+// is the folder skills of the project (Spec 096, "Terms").
+func skillsEnv(dagu *harness.Runner, extra ...string) []string {
+	return append([]string{"DAGU_DAGS_DIR=" + dagu.ProjectPath(".")}, extra...)
+}
 
 // loadSkillEnum returns the names that the schema of load_skill lists.
 func (r chatRequest) loadSkillEnum(t *testing.T) []string {
@@ -25,19 +34,19 @@ func (r chatRequest) loadSkillEnum(t *testing.T) []string {
 			return tool.Function.Parameters.Properties["name"].Enum
 		}
 	}
-	t.Fatalf("no load_skill tool in %v", r.toolNamesInOrder())
+	t.Fatalf("no load_skill tool in %v", r.toolNames())
 	return nil
 }
 
-// A step with skills sends the Skills section in the system message and the
-// tool load_skill. The section lists each skill with its description. It does
-// not hold the body of a skill.
+// Spec 090, "Use at run time": a step with skills sends the section Skills in
+// the system message and the tool load_skill. The section lists each skill
+// with its description and holds no body.
 func TestSkillsSectionAndLoadSkillTool(t *testing.T) {
 	t.Parallel()
 
-	l := newLLM(t, "")
+	l := newLLM(t)
 	dagu := harness.NewRunner(t)
-	result := dagu.RunWithEnv(env(l), "start", "skills_step.yaml")
+	result := dagu.RunWithEnv(skillsEnv(dagu, env(l)...), "start", "skills_step.yaml")
 	result.ExpectExitCode(0)
 
 	requests := l.captured()
@@ -47,40 +56,83 @@ func TestSkillsSectionAndLoadSkillTool(t *testing.T) {
 	require.Contains(t, system, "## Skills\n")
 	require.Contains(t, system, "`load_skill`")
 	require.Contains(t, system, "- refund-policy: Rules for a refund")
-	require.Contains(t, system, "- tone-of-voice: ")
+	require.Contains(t, system, "- tone-of-voice: How to talk to a customer")
 	require.NotContains(t, system, refundBody)
 	require.NotContains(t, system, toneBody)
 
-	require.Equal(t, []string{"load_skill"}, requests[0].toolNamesInOrder())
+	require.Equal(t, []string{"load_skill"}, requests[0].toolNames())
 	require.Equal(t, []string{"refund-policy", "tone-of-voice"}, requests[0].loadSkillEnum(t))
 }
 
-// The model calls load_skill. The next request carries the body of the skill
-// as the tool result.
-func TestLoadSkillReturnsTheBody(t *testing.T) {
+// Spec 090, "Use at run time": load_skill returns the body of the skill, on
+// each call. Each request still offers the tool and the section.
+func TestLoadSkillReturnsTheBodyOnEachCall(t *testing.T) {
 	t.Parallel()
 
-	l := newLLM(t, toolCall("load_skill", `{"name":"refund-policy"}`))
+	call := toolCall("load_skill", `{"name":"refund-policy"}`)
+	l := newLLM(t, call, call)
 	dagu := harness.NewRunner(t)
-	result := dagu.RunWithEnv(env(l), "start", "skills_step.yaml")
+	result := dagu.RunWithEnv(skillsEnv(dagu, env(l)...), "start", "skills_step.yaml")
 	result.ExpectExitCode(0)
 
 	requests := l.captured()
-	require.Len(t, requests, 2)
-	last := requests[1].Messages[len(requests[1].Messages)-1]
-	require.Equal(t, "tool", last.Role)
-	require.Equal(t, "call_1", last.ToolCallID)
-	require.Contains(t, last.Content, "# Refund policy")
-	require.Contains(t, last.Content, refundBody)
-	// The next request still offers the tool and the section.
-	require.Contains(t, requests[1].message("system"), "- refund-policy: Rules for a refund")
-	require.Equal(t, []string{"load_skill"}, requests[1].toolNamesInOrder())
+	require.Len(t, requests, 3)
+	for _, request := range requests[1:] {
+		role, content := request.lastMessage(t)
+		require.Equal(t, "tool", role)
+		require.Contains(t, content, "# Refund policy")
+		require.Contains(t, content, refundBody)
+		require.Contains(t, request.message("system"), "- refund-policy: Rules for a refund")
+		require.Equal(t, []string{"load_skill"}, request.toolNames())
+	}
 }
 
-// dagu validate rejects a skill that does not exist, a skill whose name differs
-// from its folder, a front matter key that the format does not know, and a
-// skill item that is not a name. The error names the skill, the file and the
-// folders searched.
+// Spec 090, "Use at run time": a skill with a file in references/ adds the
+// tool read_skill_file. It returns the text of that file, and a path outside
+// the files of the skill gives an error result that holds no text of the
+// other file.
+func TestReadSkillFile(t *testing.T) {
+	t.Parallel()
+
+	l := newLLM(t,
+		toolCall("read_skill_file", `{"name":"escalation","path":"references/contacts.md"}`),
+		toolCall("read_skill_file", `{"name":"escalation","path":"../refund-policy/SKILL.md"}`),
+	)
+	dagu := harness.NewRunner(t)
+	result := dagu.RunWithEnv(skillsEnv(dagu, env(l)...), "start", "skills_files_step.yaml")
+	result.ExpectExitCode(0)
+
+	requests := l.captured()
+	require.Len(t, requests, 3)
+	require.Equal(t, []string{"load_skill", "read_skill_file"}, requests[0].toolNames())
+
+	role, content := requests[1].lastMessage(t)
+	require.Equal(t, "tool", role)
+	require.Equal(t, contactsText, content)
+
+	role, content = requests[2].lastMessage(t)
+	require.Equal(t, "tool", role)
+	require.True(t, strings.HasPrefix(content, "Error: "), content)
+	require.NotContains(t, content, refundBody)
+}
+
+// Spec 090, "Use at run time": load_skill takes a place in the catalog and
+// counts against max_tools.
+func TestLoadSkillCountsAgainstMaxTools(t *testing.T) {
+	t.Parallel()
+
+	l := newLLM(t)
+	dagu := harness.NewRunner(t)
+	result := dagu.RunWithEnv(skillsEnv(dagu, env(l)...), "start", "skills_max_tools.yaml")
+	result.ExpectNonZeroExitCode()
+	require.Contains(t, result.Stdout()+result.Stderr(), "2 tools, above max_tools 1")
+	require.Empty(t, l.captured())
+}
+
+// Spec 090, "Skill errors": dagu validate rejects a skill that does not
+// exist, a skill that breaks a rule of the format, an item that is not a
+// skill name, and a DAG tool named load_skill on a step with skills. The
+// error names the item, the skill and the rule.
 func TestValidateRejectsBadSkills(t *testing.T) {
 	t.Parallel()
 
@@ -88,17 +140,18 @@ func TestValidateRejectsBadSkills(t *testing.T) {
 		fixture  string
 		messages []string
 	}{
-		{"invalid_missing_skill.yaml", []string{`skill "nowhere"`, "no folder", "skills"}},
-		{"invalid_skill_name_mismatch.yaml", []string{`skill "name-mismatch"`, `front matter name is "other-name"`, "SKILL.md", "name-folder"}},
-		{"invalid_skill_front_matter_key.yaml", []string{`skill "bad-key"`, `"model"`, "SKILL.md", "front-matter-key"}},
+		{"invalid_missing_skill.yaml", []string{`llm.skills[0]`, `skill "nowhere" does not exist`}},
+		{"invalid_skill_name_mismatch.yaml", []string{`llm.skills[0]`, `skill "name-mismatch"`, "SKILL.md", "name-folder"}},
+		{"invalid_skill_front_matter_key.yaml", []string{`llm.skills[0]`, `skill "bad-key"`, `"model"`, "front-matter-key"}},
 		{"invalid_skill_object_item.yaml", []string{`llm.skills[0]`, "a skill item must be a skill name"}},
+		{"invalid_tool_named_load_skill.yaml", []string{`llm.dags[0]`, `"load_skill" is reserved`}},
 	} {
 		t.Run(tc.fixture, func(t *testing.T) {
 			t.Parallel()
 
 			dagu := harness.NewRunner(t)
-			result := dagu.Run("validate", tc.fixture)
-			require.NotEqual(t, 0, result.ExitCode())
+			result := dagu.RunWithEnv(skillsEnv(dagu), "validate", tc.fixture)
+			result.ExpectNonZeroExitCode()
 			output := result.Stdout() + result.Stderr()
 			for _, message := range tc.messages {
 				require.Contains(t, output, message)
@@ -107,13 +160,43 @@ func TestValidateRejectsBadSkills(t *testing.T) {
 	}
 }
 
-// The skills directory holds skill folders, not workflows.
-func TestSkillFoldersAreNotWorkflows(t *testing.T) {
+// Spec 090, "Skill files": a step reads its skills from the folder skills of
+// the DAGs directory only. A folder skills next to the DAG file is not read.
+func TestSkillsNextToTheDAGFileAreNotRead(t *testing.T) {
 	t.Parallel()
 
 	dagu := harness.NewRunner(t)
-	result := dagu.Run("validate", "skills_step.yaml")
-	result.ExpectExitCode(0)
-	_, err := os.Stat(dagu.ProjectPath("skills/refund-policy/SKILL.md"))
+	dagu.Mkdir("dags")
+	result := dagu.RunWithEnv([]string{"DAGU_DAGS_DIR=" + dagu.ProjectPath("dags")}, "validate", "skills_step.yaml")
+	result.ExpectNonZeroExitCode()
+	require.Contains(t, result.Stdout()+result.Stderr(), `skill "refund-policy" does not exist`)
+}
+
+// skillTextBytes matches the size that the error of the 4 MiB limit gives.
+var skillTextBytes = regexp.MustCompile(`skill "huge" holds (\d+) bytes of text, above the limit of 4194304 bytes`)
+
+// Spec 090, "Skill list": the text of the skills of a step, the bodies and
+// the files that read_skill_file returns, is at most 4 MiB. dagu validate
+// refuses a larger step, and the error gives the number and the limit.
+func TestValidateRejectsSkillTextAboveTheLimit(t *testing.T) {
+	t.Parallel()
+
+	dagu := harness.NewRunner(t)
+	dagu.WriteFile("skills/huge/SKILL.md", "---\nname: huge\ndescription: A skill with many references\n---\nRead the references.\n")
+	// 17 files of 256 KiB, the largest file that read_skill_file returns,
+	// hold 4.25 MiB of text.
+	file := strings.Repeat("x", 256*1024)
+	for i := range 17 {
+		dagu.WriteFile(fmt.Sprintf("skills/huge/references/part-%02d.md", i), file)
+	}
+
+	result := dagu.RunWithEnv(skillsEnv(dagu), "validate", "skills_huge.yaml")
+	result.ExpectNonZeroExitCode()
+	output := result.Stdout() + result.Stderr()
+	require.Contains(t, output, "llm.skills[0]")
+	match := skillTextBytes.FindStringSubmatch(output)
+	require.NotNil(t, match, output)
+	size, err := strconv.Atoi(match[1])
 	require.NoError(t, err)
+	require.Greater(t, size, 17*256*1024)
 }
