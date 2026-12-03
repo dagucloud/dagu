@@ -328,6 +328,7 @@ func (a *API) GetDAGSpec(ctx context.Context, request api.GetDAGSpecRequestObjec
 		spec.WithWorkspaceBaseConfigDir(a.config.WorkspaceBaseConfigDir()),
 		spec.WithCalendars(a.calendarSource()),
 	}
+	loadOpts = append(loadOpts, a.dagsDirLoadOptions()...)
 	if a.config.Paths.BaseConfig != "" {
 		loadOpts = append(loadOpts, spec.WithBaseConfig(a.config.Paths.BaseConfig))
 	}

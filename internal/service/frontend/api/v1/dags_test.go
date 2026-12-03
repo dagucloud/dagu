@@ -2807,6 +2807,44 @@ steps:
 	require.NotEmpty(t, notice.Message)
 }
 
+// The spec view loads the DAG with the skills directory of the DAGs
+// directory, so a DAG with a valid skill shows no error.
+func TestGetDAGSpecFindsSkills(t *testing.T) {
+	t.Parallel()
+
+	helper := test.Setup(t, test.WithStatusPersistence())
+	folder := filepath.Join(helper.Config.Paths.DAGsDir, "skills", "tone")
+	require.NoError(t, os.MkdirAll(folder, 0o750))
+	require.NoError(t, os.WriteFile(filepath.Join(folder, "SKILL.md"),
+		[]byte("---\nname: tone\ndescription: Rules of the voice\n---\nBe kind.\n"), 0o600))
+	helper.CreateDAGFile(t, helper.Config.Paths.DAGsDir, "spec-skills", []byte(`
+steps:
+  - id: ask
+    action: chat.completion
+    with:
+      provider: local
+      model: m
+      prompt: hi
+      skills: [tone]
+`))
+
+	apiImpl := localapi.New(
+		helper.DAGRepository,
+		helper.DAGRunRepository,
+		helper.QueueStore,
+		helper.ProcRepository,
+		helper.DAGRunMgr,
+		helper.Config,
+		nil,
+		helper.ServiceRegistry,
+		nil,
+		nil,
+	)
+	specRespObj, err := apiImpl.GetDAGSpec(context.Background(), api.GetDAGSpecRequestObject{FileName: "spec-skills"})
+	require.NoError(t, err)
+	assert.Empty(t, asGetDAGSpecResp(t, specRespObj).Errors)
+}
+
 // A step-output reference without depends is reported as an inferred
 // dependency on the step, not as a value-reference notice.
 func TestGetDAGDetailsIncludesInferredDepends(t *testing.T) {
