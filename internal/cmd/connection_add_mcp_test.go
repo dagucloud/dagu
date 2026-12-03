@@ -15,9 +15,10 @@ import (
 	api "github.com/dagucloud/dagu/v2/api/v1"
 )
 
-// An mcp connection is created from the MCP server's URL alone, with the
-// kind of client --client names, which the server then registers, and
-// signs in on that client as any connection does.
+// An mcp connection is created from the MCP server's URL, with the kind
+// of client --client names, which the server then registers, and asks for
+// the scopes --scopes names. It signs in on that client as any connection
+// does.
 func TestConnectionAddMCP(t *testing.T) {
 	t.Parallel()
 	replies := pasteReplies()
@@ -29,7 +30,9 @@ func TestConnectionAddMCP(t *testing.T) {
 	fake, client := newFakeConnectionAPI(t, replies)
 	c, out := testConnectionCLI(client, strings.NewReader(pasted+"\ny\n"), nil)
 
-	err := c.addMCP(context.Background(), mcpAddRequest{name: "work", url: "https://mcp.example.com/mcp", client: "dcr", noBrowser: true})
+	err := c.addMCP(context.Background(), mcpAddRequest{
+		name: "work", url: "https://mcp.example.com/mcp", client: "dcr", scopes: []string{"read", "write"}, noBrowser: true,
+	})
 
 	require.NoError(t, err, out.String())
 	var body api.CreateConnectionRequest
@@ -37,6 +40,7 @@ func TestConnectionAddMCP(t *testing.T) {
 	assert.Equal(t, "https://mcp.example.com/mcp", *body.Resource)
 	assert.Nil(t, body.App)
 	assert.Equal(t, api.CreateConnectionRequestClientDcr, *body.Client)
+	assert.Equal(t, []string{"read", "write"}, *body.Scopes)
 	assert.Empty(t, body.Services)
 	assert.Contains(t, fake.sent(), "POST /connections/work/authorization/confirm?workspace=ops")
 }

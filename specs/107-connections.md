@@ -40,7 +40,8 @@ Implemented so far:
 - [Using a Connection](#using-a-connection),
   [Confirmation Requests](#confirmation-requests), and [Masking](#masking)
   for `mcp.call`, in a local run and on a worker, with its
-  [Run Records](#run-records), shown on the run page. The
+  [Run Records](#run-records), shown on the run page, also on the parent
+  `call` or `parallel` step of a sub-DAG run that they failed. The
   `confirmation_required` error names Try it on the connection's page,
   `dagu connection call`, asking the provider's admin to change the
   confirmation rules, and `http.request` with a token from a
@@ -158,7 +159,8 @@ Implemented so far:
   the grant, and Connect and Reconnect show the user code.
 - [MCP Read Targets](#mcp-read-targets), and `GET /connection-templates`
   with one `mcp.call` starter DAG for any connection, shown in the connect
-  dialog's last step and by `dagu example`. The getting started list
+  dialog's last step and by `dagu example`, whose shell completion names
+  it. The getting started list
   offers "Connect an account", done once the workspace has a connection
   that signed in, read from the count the navigation badge uses.
   `GET /connections` takes `page` and `perPage`.
@@ -1350,6 +1352,14 @@ the coordinator must be upgraded, and the run's other steps run.
 - Step output that a worker streams to the coordinator is masked as local
   output is.
 
+Masking covers what Dagu captures and stores: a step's stdout and stderr,
+its outputs, including a value read `from: file`, run status, step errors,
+and Dagu's logs. A file that a step writes itself, such as the response
+body that `http.request` writes to `with.output`, is the step's data and is
+not masked. Rewriting it would corrupt the file, and masking keeps the
+token out of Dagu's records, not from the DAG's author, who can read it
+through [Token Export](#token-export) when the connection allows it.
+
 ### Using a Connection
 
 The owning specs define each field. Every use follows these rules.
@@ -1548,6 +1558,8 @@ dagu connection apps remove APP
 - `connections` is an alias of `connection`.
 - A command acts in the context's workspace, or in the one `--workspace`
   names. `--notifications` acts on the notification connection.
+- `--scopes` separates scopes with commas or spaces, and repeats; empty
+  and repeated scopes are dropped.
 - `import` takes an existing `oauth2` app with `--app`, the connection's
   scopes and bound hosts, and, with `--device-code`, a reconnect in
   device code mode. It reads the refresh token without echo on a
@@ -1620,6 +1632,9 @@ dagu connection apps remove APP
 - The consent popup opens before any request, so a browser does not block
   it. A blocked popup falls back to a link. Copy sign-in link gives the
   authorization URL to the account's owner.
+- Scope fields split scopes only at whitespace, since an RFC 6749 scope
+  may hold a comma, and warn on a scope that holds one. The CLI's
+  `--scopes` also splits at commas.
 - Connect and Reconnect of a `device_code` connection open no popup. They
   show the user code and the verification URI, each with a copy button,
   and a link to the URI, and read the session as server callback mode
@@ -1651,7 +1666,12 @@ dagu connection apps remove APP
   keeps working.
 - The run page shows the connection and account of each step that used
   one, and Reconnect next to a step that failed with
-  `reconnect_required`.
+  `reconnect_required`. A `call` or `parallel` step, or a step with nodes,
+  whose node status records the connections that failed its sub-DAG runs
+  ([Run Records](#run-records)) shows each of those connections once, with
+  Reconnect and a link to its sub-runs, or, for a step with nodes, to its
+  node runs.
+  Reconnect shows only to a user who may reconnect the connection.
 
 ### MCP Read Targets
 
