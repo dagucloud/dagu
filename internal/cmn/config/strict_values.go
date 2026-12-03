@@ -12,13 +12,14 @@ import (
 // The block agent_tools is closed. These helpers read its values and make its
 // error messages. The loader changes no value to make it fit.
 
-// showConfigValue shows a raw value in an error message.
+// showConfigValue shows a raw value in an error message. It names the kind
+// of a string, a list or an object and never repeats its content.
 func showConfigValue(value any) string {
 	switch v := value.(type) {
 	case nil:
 		return "null"
 	case string:
-		return fmt.Sprintf("%q", v)
+		return "a string"
 	case []any:
 		return fmt.Sprintf("a list with %d items", len(v))
 	case map[string]any:

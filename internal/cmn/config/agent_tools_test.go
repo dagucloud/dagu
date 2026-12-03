@@ -60,7 +60,7 @@ func TestAgentToolsErrors(t *testing.T) {
 		want []string
 	}{
 		{"unknown key", "agent_tools:\n  max_tool: 3\n", []string{`"agent_tools.max_tool"`, "valid keys are max_tools, tool_result_max_bytes"}},
-		{"string for integer", "agent_tools:\n  max_tools: \"8\"\n", []string{`"agent_tools.max_tools"`, "an integer of at least 1", `got "8"`}},
+		{"string for integer", "agent_tools:\n  max_tools: \"8\"\n", []string{`"agent_tools.max_tools"`, "an integer of at least 1", "got a string"}},
 		{"zero tools", "agent_tools:\n  max_tools: 0\n", []string{`"agent_tools.max_tools"`, "at least 1", "got 0"}},
 		{"negative tools", "agent_tools:\n  max_tools: -4\n", []string{`"agent_tools.max_tools"`, "got -4"}},
 		{"negative result", "agent_tools:\n  tool_result_max_bytes: -1\n", []string{`"agent_tools.tool_result_max_bytes"`, "at least 0", "got -1"}},
