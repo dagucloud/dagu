@@ -18,7 +18,13 @@ var errAdmissionUnchanged = errors.New("resume admission is already acknowledged
 // ResumeAdmissionPending reports a recoverable queue publication, rather than
 // an ordinary queued retry or a legacy admission with no durable identity.
 func ResumeAdmissionPending(status *ir.DAGRunStatus) bool {
-	return status != nil && status.Status == ir.Queued && status.Resume &&
+	return admissionPending(status) && status.Resume
+}
+
+// admissionPending reports a queued attempt whose admission has no published
+// item yet.
+func admissionPending(status *ir.DAGRunStatus) bool {
+	return status != nil && status.Status == ir.Queued &&
 		status.ResumeAdmission != nil && status.ResumeAdmission.ID != "" && !status.ResumeAdmission.Admitted
 }
 
@@ -53,15 +59,8 @@ func ensureResumeAdmission(
 				return errors.New("proc group is empty")
 			}
 			var err error
-			created, err = store.EnsureRetryAdmission(ctx, name, PriorityOf(latest), latest.DAGRun(), resumeAdmissionIdentity(latest))
-			if err != nil {
-				return err
-			}
-			// Publish while holding the lock every run of the DAG shares. A crash
-			// before this write leaves the same deterministic item recoverable;
-			// the dispatcher also acknowledges before removing that item.
-			latest.ResumeAdmission = &ir.ResumeAdmission{ID: latest.ResumeAdmission.ID, Admitted: true}
-			return nil
+			created, err = admit(ctx, store, name, latest)
+			return err
 		}, persis.DAGRunCompareAndSwapOptions{RootDAGRun: root, ExpectedAttemptKey: status.AttemptKey},
 	)
 	if errors.Is(err, errAdmissionUnchanged) {
@@ -76,6 +75,20 @@ func ensureResumeAdmission(
 	return created, nil
 }
 
+// admit creates the item of latest's pending admission on queueName and
+// records the admission as published. The caller holds the lock every run of
+// the DAG shares. A crash before the status write leaves the same
+// deterministic item recoverable; the dispatcher also acknowledges before
+// removing that item.
+func admit(ctx context.Context, store RetryAdmissionStore, queueName string, latest *ir.DAGRunStatus) (bool, error) {
+	created, err := store.EnsureRetryAdmission(ctx, queueName, PriorityOf(latest), latest.DAGRun(), resumeAdmissionIdentity(latest))
+	if err != nil {
+		return false, err
+	}
+	latest.ResumeAdmission = &ir.ResumeAdmission{ID: latest.ResumeAdmission.ID, Admitted: true}
+	return created, nil
+}
+
 // MatchesRetryAdmission rejects an old item from a superseded attempt or
 // retry generation. An acknowledged item remains runnable until dispatch
 // succeeds; acknowledgement is not an execution claim.
@@ -84,7 +97,7 @@ func MatchesRetryAdmission(item QueuedItemData, status *ir.DAGRunStatus) bool {
 	if identity == nil {
 		return true
 	}
-	return status != nil && status.Resume && status.ResumeAdmission != nil &&
+	return status != nil && status.ResumeAdmission != nil &&
 		status.ResumeAdmission.ID == identity.ID && status.AttemptID == identity.AttemptID &&
 		status.AttemptKey == identity.AttemptKey && status.QueuedAt == identity.QueuedAt
 }

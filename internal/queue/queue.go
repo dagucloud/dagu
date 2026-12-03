@@ -95,8 +95,9 @@ type QueuedItemData interface {
 	Data() (*ir.DAGRunRef, error)
 }
 
-// RetryAdmissionIdentity binds a queue item to one persisted checkpoint and
-// retry generation. Legacy items do not carry this identity.
+// RetryAdmissionIdentity binds a queue item to one queued attempt: a new
+// run's, or a checkpoint's retry generation. Legacy items do not carry this
+// identity.
 type RetryAdmissionIdentity struct {
 	ID         string       `json:"id"`
 	AttemptID  string       `json:"attemptId"`
@@ -117,4 +118,25 @@ type RetryAdmissionStore interface {
 // RetryAdmissionItem exposes the checkpoint identity on a recoverable item.
 type RetryAdmissionItem interface {
 	RetryAdmission() *RetryAdmissionIdentity
+}
+
+// Admission is the queue item of a new run, named by the run's queued
+// status, from before that status is written until the item is published.
+type Admission struct {
+	Queue    string                 `json:"queue"`
+	DAGRun   ir.DAGRunRef           `json:"dagRun"`
+	Identity RetryAdmissionIdentity `json:"identity"`
+}
+
+// AdmissionStore keeps the admissions of new runs, so that a run recorded as
+// queued reaches its queue even when its publisher stops first.
+type AdmissionStore interface {
+	RetryAdmissionStore
+	// RecordAdmission durably records an admission.
+	RecordAdmission(ctx context.Context, admission Admission) error
+	// Admissions returns the recorded admissions.
+	Admissions(ctx context.Context) ([]Admission, error)
+	// ForgetAdmission removes a recorded admission. Removing one that is not
+	// recorded succeeds.
+	ForgetAdmission(ctx context.Context, admission Admission) error
 }

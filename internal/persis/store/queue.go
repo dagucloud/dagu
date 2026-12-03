@@ -26,12 +26,16 @@ const (
 	queueDateTimeUTC         = "20060102_150405"
 	queueItemIDMaxCollisions = 1000
 	queuePollInterval        = 2 * time.Second
+	// queueAdmissionPrefix starts the IDs of admission records, which a queue
+	// holds apart from its items.
+	queueAdmissionPrefix = "admission_"
 )
 
 var (
 	_ queue.QueueStore          = (*QueueStore)(nil)
 	_ queue.Summarizer          = (*QueueStore)(nil)
 	_ queue.RetryAdmissionStore = (*QueueStore)(nil)
+	_ queue.AdmissionStore      = (*QueueStore)(nil)
 )
 
 // QueueStore implements [queue.QueueStore] on top of a [persis.Collection].
@@ -122,6 +126,56 @@ func (s *QueueStore) EnsureRetryAdmission(ctx context.Context, name string, prio
 		return false, fmt.Errorf("queue store: index retry admission: %w", err)
 	}
 	return created, nil
+}
+
+// RecordAdmission records a new run's admission in its queue, apart from the
+// queue's items.
+func (s *QueueStore) RecordAdmission(ctx context.Context, admission queue.Admission) error {
+	if admission.Queue == "" || admission.DAGRun.Name == "" || admission.DAGRun.ID == "" || admission.Identity.ID == "" {
+		return errors.New("queue store: incomplete admission")
+	}
+	data, err := persis.Encode(admission)
+	if err != nil {
+		return err
+	}
+	now := time.Now().UTC()
+	return s.col.Put(ctx, &persis.Record{ID: admissionRecordID(admission), Data: data, CreatedAt: now, UpdatedAt: now})
+}
+
+// Admissions returns the admissions recorded in every queue.
+func (s *QueueStore) Admissions(ctx context.Context) ([]queue.Admission, error) {
+	ids, err := s.queueRecordIDs(ctx, "")
+	if err != nil {
+		return nil, err
+	}
+	var admissions []queue.Admission
+	for _, id := range ids {
+		if _, name, ok := splitQueueRecordID(id); !ok || !strings.HasPrefix(name, queueAdmissionPrefix) {
+			continue
+		}
+		rec, err := s.col.Get(ctx, id)
+		if errors.Is(err, persis.ErrNotFound) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		var admission queue.Admission
+		if err := persis.Decode(rec, &admission); err != nil {
+			return nil, fmt.Errorf("queue store: decode %q: %w", id, err)
+		}
+		admissions = append(admissions, admission)
+	}
+	return admissions, nil
+}
+
+// ForgetAdmission removes a recorded admission.
+func (s *QueueStore) ForgetAdmission(ctx context.Context, admission queue.Admission) error {
+	return s.col.Delete(ctx, admissionRecordID(admission))
+}
+
+func admissionRecordID(admission queue.Admission) string {
+	return queueRecordID(admission.Queue, fmt.Sprintf("%s%x", queueAdmissionPrefix, sha256.Sum256([]byte(admission.Identity.ID))))
 }
 
 func (s *QueueStore) createQueueItem(
