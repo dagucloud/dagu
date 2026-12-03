@@ -2101,8 +2101,9 @@ func (r *Runner) waitForRetry(ctx context.Context, node *Node, execErr error) bo
 	)
 	if !r.waitForStep(ctx, node, interval) || r.isCanceled() {
 		node.SetStatus(ir.NodeAborted)
-		if !r.isCanceled() && errors.Is(ctx.Err(), context.DeadlineExceeded) {
-			// The deadline, not a stop or the failed attempt, ended the step.
+		if !r.isCanceled() && r.runDeadlineEnded(ctx) {
+			// The run's deadline, not a stop, a DAG timeout, or the failed
+			// attempt, ended the step.
 			execErr = errors.Join(execErr, ctx.Err())
 		}
 		r.setLastError(execErr)

@@ -1001,6 +1001,17 @@ func TestRunner(t *testing.T) {
 		require.ErrorIs(t, err, context.DeadlineExceeded)
 		assert.Equal(t, ir.Aborted, r.runner.Status(ctx, plan.Plan))
 	})
+	// A DAG timeout during a retry's wait leaves the failed attempt as the
+	// run's error, so a parent step running the DAG sees it fail.
+	t.Run("DAGTimeoutDuringRetryBackoff", func(t *testing.T) {
+		t.Parallel()
+		r := setupRunner(t, withTimeout(100*time.Millisecond))
+		plan := r.newPlan(t, newStep("1", withExecutorType(failExecutorType), withRetryPolicy(3, time.Minute)))
+
+		result := plan.assertRun(t, ir.Failed)
+
+		require.EqualError(t, result.Error, "exit status 1")
+	})
 	// A DAG timeout that ends a step before the step's own timeout fails the
 	// step as a timeout, so continue_on.failure still applies to it.
 	t.Run("DAGTimeoutBeforeStepTimeout", func(t *testing.T) {
