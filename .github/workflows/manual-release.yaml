@@ -102,3 +102,7 @@ jobs:
           args: release --clean
         env:
           GITHUB_TOKEN: ${{secrets.DAGU_GITHUB_TOKEN}}
+          # A classic token that can push to dagucloud/winget-pkgs and open a
+          # pull request on microsoft/winget-pkgs. While it is unset,
+          # .goreleaser.yaml skips the winget publisher.
+          WINGET_GITHUB_TOKEN: ${{ secrets.WINGET_GITHUB_TOKEN }}
