@@ -25,8 +25,8 @@ type buildContext struct {
 	index int
 
 	customStepTypes *customStepTypeRegistry
-	// skillWarnings collects the warnings of the skills that the build reads.
-	skillWarnings *skillWarnings
+	// skillLoads keeps the skills that the build of one file reads.
+	skillLoads *skillLoads
 	// baseDAG contains the built base-config DAG for the current document.
 	// It is used while building child handlers and steps so DAG-level defaults
 	// inherited from base config are visible during executor inference.

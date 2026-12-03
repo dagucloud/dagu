@@ -18,30 +18,43 @@ import (
 // directory, that holds the skill folders. DAG discovery does not enter it.
 const SkillsDirName = "skills"
 
-// skillWarnings collects the warnings of the skills that the build of one
-// file reads, once for each skill. Every document of the file shares it.
-type skillWarnings struct {
-	skills   []string
+// skillLoads keeps the skills that the build of one file reads. Each
+// document of the file shares it, so a skill that several steps list is read
+// once and its warnings join the DAG once.
+type skillLoads struct {
+	entries  map[string]ir.SkillEntry
 	warnings []string
 }
 
-// add records the warnings of a skill once. A nil collector ignores them.
-func (w *skillWarnings) add(sk *skill.Skill) {
-	if w == nil || slices.Contains(w.skills, sk.Name) {
+// lookup returns a skill that the build has read. A nil set holds none.
+func (l *skillLoads) lookup(name string) (ir.SkillEntry, bool) {
+	if l == nil {
+		return ir.SkillEntry{}, false
+	}
+	entry, ok := l.entries[name]
+	return entry, ok
+}
+
+// add keeps a skill and its warnings. A nil set keeps nothing.
+func (l *skillLoads) add(entry ir.SkillEntry, warnings []skill.Issue) {
+	if l == nil {
 		return
 	}
-	w.skills = append(w.skills, sk.Name)
-	for _, issue := range sk.Warnings() {
-		w.warnings = append(w.warnings, fmt.Sprintf("skill %q: %s", sk.Name, issue.String()))
+	if l.entries == nil {
+		l.entries = make(map[string]ir.SkillEntry)
+	}
+	l.entries[entry.Name] = entry
+	for _, issue := range warnings {
+		l.warnings = append(l.warnings, fmt.Sprintf("skill %q: %s", entry.Name, issue.String()))
 	}
 }
 
-// list returns the recorded warnings.
-func (w *skillWarnings) list() []string {
-	if w == nil {
+// warningList returns the warnings of the skills read so far.
+func (l *skillLoads) warningList() []string {
+	if l == nil {
 		return nil
 	}
-	return slices.Clone(w.warnings)
+	return slices.Clone(l.warnings)
 }
 
 // parseSkillEntries reads the value of a key skills and loads each skill from
@@ -107,6 +120,9 @@ func parseSkillEntries(ctx buildContext, raw any, path string) ([]ir.SkillEntry,
 // that the run keeps. A skill that is not in the format of Spec 096 is
 // refused: the error names the skill, each file and each rule.
 func loadSkill(ctx buildContext, store *skill.Store, name string) (ir.SkillEntry, error) {
+	if entry, ok := ctx.skillLoads.lookup(name); ok {
+		return entry, nil
+	}
 	sk, err := store.Read(name)
 	if errors.Is(err, skill.ErrNotFound) {
 		return ir.SkillEntry{}, fmt.Errorf("skill %q does not exist: the skills directory has no folder %s/%s",
@@ -123,13 +139,14 @@ func loadSkill(ctx buildContext, store *skill.Store, name string) (ir.SkillEntry
 		return ir.SkillEntry{}, fmt.Errorf("skill %q: %w", name, err)
 	}
 	_, body, _ := skill.CheckSkillFile(sk.Name, data)
-	ctx.skillWarnings.add(sk)
-	return ir.SkillEntry{
+	entry := ir.SkillEntry{
 		Name:        sk.Name,
 		Description: sk.Meta.Description,
 		Body:        body,
 		Hash:        sk.Hash,
-	}, nil
+	}
+	ctx.skillLoads.add(entry, sk.Warnings())
+	return entry, nil
 }
 
 // skillCountError is the error of a list with more skills than a step can use.

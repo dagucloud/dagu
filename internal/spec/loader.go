@@ -593,7 +593,7 @@ func loadDAGsFromData(ctx buildContext, data []byte, filePath string, base *base
 		}
 	}
 
-	ctx.skillWarnings = &skillWarnings{}
+	ctx.skillLoads = &skillLoads{}
 	dags := make([]*ir.DAG, 0, len(docs))
 	for _, doc := range docs {
 		docBase := fileBase
@@ -617,7 +617,7 @@ func loadDAGsFromData(ctx buildContext, data []byte, filePath string, base *base
 		return nil, err
 	}
 	for _, dag := range dags {
-		dag.BuildWarnings = append(dag.BuildWarnings, ctx.skillWarnings.list()...)
+		dag.BuildWarnings = append(dag.BuildWarnings, ctx.skillLoads.warningList()...)
 	}
 	return dags, nil
 }
