@@ -710,7 +710,9 @@ func TestDeleteProjectWaitsForRelease(t *testing.T) {
 		}()
 		waitMarked(t, f)
 		writer := dirlock.New(filepath.Join(f.cfg.Paths.DataDir, "projects.lock"), nil)
-		require.NoError(t, writer.TryLock())
+		// The write of the mark may still hold the lock for a moment.
+		require.Eventually(t, func() bool { return writer.TryLock() == nil },
+			5*time.Second, 10*time.Millisecond)
 		cancel()
 		time.AfterFunc(200*time.Millisecond, func() { _ = writer.Unlock() })
 		require.ErrorIs(t, <-done, context.Canceled)
