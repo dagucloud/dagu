@@ -1,12 +1,9 @@
 working_dir: .
 env:
-  - LLM_BASE_URL: ${LLM_BASE_URL}
-  - TIER: ${TIER}
   - CUSTOMER: ${CUSTOMER}
-  - MCP_URL: ${MCP_URL}
+  - LLM_BASE_URL: ${LLM_BASE_URL}
 steps:
   - action: chat.completion
-    stdout: result.out
     with:
       prompt: help the customer
       provider: local
@@ -20,23 +17,9 @@ steps:
               from_ai:
                 description: Amount to refund, in euros
 ---
-name: lookup
-description: Look up a customer
-params: [CUSTOMER_ID]
-steps:
-  - command: echo "customer=$CUSTOMER_ID"
-    output: INFO
----
 name: refund
 description: Refund a customer
 params: [CUSTOMER_ID, AMOUNT]
 steps:
-  - command: echo "refund $AMOUNT to $CUSTOMER_ID"
-    output: RESULT
----
-name: invoice
-description: Create an invoice
-params: [CUSTOMER_ID]
-steps:
-  - command: echo "invoice for $CUSTOMER_ID"
+  - run: echo "refund $AMOUNT to $CUSTOMER_ID"
     output: RESULT

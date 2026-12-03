@@ -127,6 +127,11 @@ type DispatchTaskStore interface {
 	// shared records, so it sees tasks other coordinators queued since the
 	// store last reconciled its cache.
 	HasOutstandingAttemptUncached(ctx context.Context, attemptKey string) (bool, error)
+	// HasProjectTask reports whether a pending, held, or claimed task starts
+	// or retries a run of the project with the given ID, or of its library
+	// DAGs, including tasks other coordinators queued since the store last
+	// reconciled its cache.
+	HasProjectTask(ctx context.Context, projectID string) (bool, error)
 	// ListExpiredHeld returns the pending tasks whose HoldUntil has passed at
 	// now. They are no longer claimable; the coordinator fails their runs and
 	// removes them with DeletePending.

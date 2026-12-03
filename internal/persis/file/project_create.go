@@ -18,17 +18,35 @@ import (
 // projectDirPermission is the mode of a DAG directory that create makes.
 const projectDirPermission = 0o750
 
-// ErrStateDirTaken reports that a state directory of the name to create
-// records another project.
-var ErrStateDirTaken = errors.New("a state directory of this name records another project")
-
 // CreateProject registers a project, makes its DAG directory when it does
 // not exist, and records the project in each of its state directories.
 // Besides the errors of Registry.Create, it refuses, and changes nothing,
-// when the DAG directory would be or contain a protected path, and with an
-// error wrapping ErrStateDirTaken while a state directory of the name
-// records another project.
+// with an error wrapping project.ErrProtectedPath when the DAG directory
+// would be or contain a protected path, and with one wrapping
+// project.ErrStateDirTaken while a state directory of the name records
+// another project, and with project.ErrLifecycleBusy while another create
+// or delete runs.
 func CreateProject(ctx context.Context, cfg *config.Config, registry project.Registry, in project.CreateInput) (project.Project, error) {
+	var created project.Project
+	err := withLifecycleLock(ctx, cfg, func(held func() error) error {
+		var err error
+		created, err = createProject(ctx, cfg, registry, in, held)
+		return err
+	})
+	return created, err
+}
+
+// createProject is CreateProject under the lifecycle lock, so that no
+// delete of a project of the same name is removing its directories. held
+// reports that this process holds the lock still; a create that stalled
+// until another process took it over changes nothing more.
+func createProject(
+	ctx context.Context,
+	cfg *config.Config,
+	registry project.Registry,
+	in project.CreateInput,
+	held func() error,
+) (project.Project, error) {
 	if err := project.ValidateName(in.Name); err != nil {
 		return project.Project{}, err
 	}
@@ -52,17 +70,26 @@ func CreateProject(ctx context.Context, cfg *config.Config, registry project.Reg
 		switch {
 		case err == nil:
 			return project.Project{}, fmt.Errorf("%s records project %s (%s); restore or delete it first: %w",
-				dir, record.Name, record.ID, ErrStateDirTaken)
+				dir, record.Name, record.ID, project.ErrStateDirTaken)
 		case !errors.Is(err, fs.ErrNotExist):
 			return project.Project{}, err
 		}
 	}
 
+	if err := held(); err != nil {
+		return project.Project{}, err
+	}
 	created, err := registry.Create(ctx, in)
 	if err != nil {
 		return project.Project{}, err
 	}
-	if err := prepareProjectDirs(paths, created); err != nil {
+	err = held()
+	if err == nil {
+		err = prepareProjectDirs(paths, created)
+	}
+	if err != nil {
+		// The entry goes by its own ID, so no project made since under
+		// the name is touched.
 		if rollbackErr := registry.Delete(ctx, created.ID); rollbackErr != nil {
 			err = errors.Join(err, rollbackErr)
 		}

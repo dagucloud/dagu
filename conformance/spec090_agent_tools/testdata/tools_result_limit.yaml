@@ -1,12 +1,8 @@
 working_dir: .
 env:
   - LLM_BASE_URL: ${LLM_BASE_URL}
-  - TIER: ${TIER}
-  - CUSTOMER: ${CUSTOMER}
-  - MCP_URL: ${MCP_URL}
 steps:
   - action: chat.completion
-    stdout: result.out
     with:
       prompt: help the customer
       provider: local
@@ -20,5 +16,6 @@ name: lookup
 description: Look up a customer
 params: [CUSTOMER_ID]
 steps:
-  - command: echo "customer=$CUSTOMER_ID and a very long description that does not fit in the limit"
+  # Two-byte characters, so that a cut at a byte count can fall inside one.
+  - run: echo "customer=$CUSTOMER_ID éééééééééééééééééééééééééééééééééééééééé"
     output: INFO

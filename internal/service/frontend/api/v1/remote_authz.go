@@ -36,6 +36,8 @@ const (
 	remoteNodeAccessDeveloper
 	remoteNodeAccessManager
 	remoteNodeAccessDenied
+	// remoteNodeAccessAdminWrite needs an administrator and DAG writes.
+	remoteNodeAccessAdminWrite
 )
 
 var errRemoteNodeOperationUnavailable = &Error{
@@ -177,6 +179,8 @@ var remoteNodeOperationAccess = map[string]remoteNodeAccess{
 
 	// Changes to DAGs, calendars, skills, Wiki pages, and Git sync, which need
 	// write permission.
+	// A project delete removes the project's DAG directory.
+	"DeleteProject":            remoteNodeAccessAdminWrite,
 	"CreateCalendar":           remoteNodeAccessWrite,
 	"DeleteCalendar":           remoteNodeAccessWrite,
 	"UpdateCalendar":           remoteNodeAccessWrite,
@@ -517,7 +521,7 @@ func (a *API) requireRemoteNodeAccess(ctx context.Context, access remoteNodeAcce
 		if err := a.isAllowed(config.PermissionRunDAGs); err != nil {
 			return err
 		}
-	case remoteNodeAccessWrite:
+	case remoteNodeAccessWrite, remoteNodeAccessAdminWrite:
 		if err := a.isAllowed(config.PermissionWriteDAGs); err != nil {
 			return err
 		}
@@ -567,7 +571,7 @@ func (access remoteNodeAccess) allows(role auth.Role) bool {
 		return role.CanWrite()
 	case remoteNodeAccessManager:
 		return role.CanManageAudit()
-	case remoteNodeAccessAdmin, remoteNodeAccessDenied:
+	case remoteNodeAccessAdmin, remoteNodeAccessAdminWrite, remoteNodeAccessDenied:
 	}
 	return role.IsAdmin()
 }

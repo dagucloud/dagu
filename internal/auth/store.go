@@ -125,6 +125,11 @@ type UserStore interface {
 
 	// Count returns the total number of users.
 	Count(ctx context.Context) (int64, error)
+
+	// RemoveProjectGrants removes every user's grant on the project with
+	// the given ID. Each user changes only as read last, so an account
+	// change made meanwhile is kept.
+	RemoveProjectGrants(ctx context.Context, projectID string) error
 }
 
 // UserPatch contains independently updateable account fields.
@@ -199,6 +204,12 @@ type APIKeyStore interface {
 
 	// UpdateLastUsed records recent API key use without persisting more than once per minute.
 	UpdateLastUsed(ctx context.Context, id string) error
+
+	// RemoveProjectGrants removes every key's grant on the project with the
+	// given ID, and deletes each key left with no role: no project grant
+	// and no server-wide role. Each key changes only as read last, so a
+	// change made meanwhile is kept, and a key it gave another role stays.
+	RemoveProjectGrants(ctx context.Context, projectID string) error
 }
 
 // WebhookStore defines the interface for webhook persistence operations.

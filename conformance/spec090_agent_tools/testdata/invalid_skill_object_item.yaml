@@ -4,10 +4,9 @@ env:
 steps:
   - action: chat.completion
     with:
-      prompt: hi
+      prompt: Refund 12 euros for c-42
       provider: local
       model: test-model
       base_url: $LLM_BASE_URL
       skills:
         - skill: refund-policy
-          inline: true

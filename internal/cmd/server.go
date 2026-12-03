@@ -38,7 +38,9 @@ import (
 	apiv1 "github.com/dagucloud/dagu/v2/internal/service/frontend/api/v1"
 	frontendfile "github.com/dagucloud/dagu/v2/internal/service/frontend/file"
 	"github.com/dagucloud/dagu/v2/internal/service/resource"
+	"github.com/dagucloud/dagu/v2/internal/serviceregistry"
 	"github.com/dagucloud/dagu/v2/internal/tunnel"
+	"github.com/google/uuid"
 	"github.com/spf13/cobra"
 )
 
@@ -123,6 +125,38 @@ func (c *Context) servedProjects(cache *persisfile.ProjectStoreCache) []frontend
 	}
 	projects := frontendfile.NewWebhookProjects(c.Config, c.serverStores, projectregistry.New(c.Config.Paths.DataDir), cache)
 	return []frontend.ServerOption{frontend.WithAPIOption(apiv1.WithWebhookProjects(projects))}
+}
+
+// registerServer lists the server in the service registry, where the
+// projects that cache releases are recorded, so a project delete waits for
+// it. The returned func removes the entry once the server stops. A server
+// that is not registered would not hold off a project delete, so a failed
+// registration is an error. It does nothing on a nil cache.
+func (c *Context) registerServer(ctx context.Context, cache *persisfile.ProjectStoreCache) (unregister func(), err error) {
+	if cache == nil {
+		return func() {}, nil
+	}
+	registry := c.serverStores.ServiceRegistry
+	hostname, _ := os.Hostname()
+	host := serviceregistry.HostInfo{
+		ID:        serverInstanceID(hostname),
+		Host:      hostname,
+		Port:      c.Config.Server.Port,
+		Status:    serviceregistry.ServiceStatusActive,
+		StartedAt: time.Now(),
+	}
+	if err := registry.Register(ctx, serviceregistry.ServiceNameServer, host); err != nil {
+		return nil, fmt.Errorf("failed to register with service registry: %w", err)
+	}
+	return func() { registry.Unregister(context.WithoutCancel(ctx)) }, nil
+}
+
+// serverInstanceID returns the service registry ID of a server on the host
+// called hostname. A random part keeps apart servers that share a host name
+// and process ID, as containers can, so one never overwrites another's
+// entry.
+func serverInstanceID(hostname string) string {
+	return fmt.Sprintf("%s-%d-%s", hostname, os.Getpid(), uuid.NewString())
 }
 
 // runServer initializes and runs the web UI server and its resource monitoring service.
@@ -212,8 +246,16 @@ func runServer(ctx *Context, _ []string, serverOpts ...frontend.ServerOption) er
 	serverOpts = append(serverOpts, frontend.WithOnReady(printStartupBanner(serviceCtx, stores.AuthSetupRequired)))
 	webStopped, onWebStopped := closedOnce()
 	serverOpts = append(serverOpts, frontend.WithOnStopped(onWebStopped))
-	projects := serviceCtx.followProjects(serviceCtx)
+	// The server is listed before its cache opens any store, so a delete
+	// never misses it.
+	projects := serviceCtx.newProjectStoreCache()
 	serverOpts = append(serverOpts, serviceCtx.servedProjects(projects)...)
+	unregister, err := serviceCtx.registerServer(serviceCtx, projects)
+	if err != nil {
+		return err
+	}
+	defer unregister()
+	runProjectStores(serviceCtx, projects)
 
 	// Initialize server (includes auth setup). Use serviceCtx so auth providers can
 	// respond to termination signals during potentially slow network operations.

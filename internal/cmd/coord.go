@@ -125,7 +125,7 @@ func runCoordinator(ctx *Context, _ []string) error {
 	if err != nil {
 		return fmt.Errorf("failed to initialize coordinator: %w", err)
 	}
-	projects := coordCtx.followProjects(coordCtx)
+	projects := coordCtx.newProjectStoreCache()
 	svc, _, err := newCoordinator(coordCtx, peerCA, stores.SecretStore, stores.ProfileStore, coordCtx.serviceInventoryStore(), stores.HostKeys, projects)
 	if err != nil {
 		peerCA.unpublish()
@@ -136,6 +136,10 @@ func runCoordinator(ctx *Context, _ []string) error {
 		peerCA.unpublish()
 		return fmt.Errorf("failed to start coordinator: %w", err)
 	}
+	// The project stores open once the coordinator is listed in the
+	// service registry, so a delete that reads it never misses one in use.
+	// Until then, calls for a project answer that its stores are not open.
+	runProjectStores(coordCtx, projects)
 
 	// Wait for context cancellation
 	<-coordCtx.Done()

@@ -79,6 +79,7 @@ type storedProject struct {
 	SlotSeed     string        `json:"slot_seed"`
 	Binding      storedBinding `json:"binding,omitzero"`
 	Deleting     bool          `json:"deleting,omitempty"`
+	DeleteMark   string        `json:"delete_mark,omitempty"`
 }
 
 // entry is a registered project with the records the registry keeps for
@@ -286,8 +287,11 @@ func (r *Registry) SetDeleting(ctx context.Context, id string, deleting bool) (p
 		if deleting && entries[i].Name == project.DefaultName {
 			return nil, false, project.ErrDefaultProject
 		}
-		changed := entries[i].Deleting != deleting
-		entries[i].Deleting = deleting
+		changed := deleting || entries[i].Deleting
+		entries[i].Deleting, entries[i].DeleteMark = deleting, ""
+		if deleting {
+			entries[i].DeleteMark = uuid.NewString()
+		}
 		result = entries[i].Project
 		return entries, changed, nil
 	})
@@ -464,6 +468,7 @@ func toStored(e entry) storedProject {
 		SlotSeed:     p.SlotSeed,
 		Binding:      storedBinding{CloudProjectID: p.Binding.CloudProjectID},
 		Deleting:     p.Deleting,
+		DeleteMark:   p.DeleteMark,
 	}
 }
 
@@ -479,6 +484,7 @@ func (s storedProject) toEntry() entry {
 			SlotSeed:     s.SlotSeed,
 			Binding:      project.Binding{CloudProjectID: s.Binding.CloudProjectID},
 			Deleting:     s.Deleting,
+			DeleteMark:   s.DeleteMark,
 		},
 		inPlace: s.InPlaceFiles,
 	}

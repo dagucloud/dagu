@@ -219,12 +219,6 @@ func (srv *Service) Stop(ctx context.Context) error {
 	srv.grpcHealthServer.SetServingStatus(coordinatorv1.CoordinatorService_ServiceDesc.ServiceName, grpc_health_v1.HealthCheckResponse_NOT_SERVING)
 	srv.grpcHealthServer.SetServingStatus("", grpc_health_v1.HealthCheckResponse_NOT_SERVING)
 
-	// Unregister from service registry if monitor is available
-	if srv.registry != nil {
-		srv.registry.Unregister(ctx)
-		logger.Info(ctx, "Unregistered from service registry", tag.ServiceID(srv.instanceID))
-	}
-
 	t := time.AfterFunc(2*time.Second, func() {
 		logger.Info(ctx, "ShutdownHandler: Drain time expired, stopping all traffic")
 		srv.server.Stop()
@@ -232,6 +226,13 @@ func (srv *Service) Stop(ctx context.Context) error {
 
 	srv.server.GracefulStop()
 	t.Stop()
+
+	// Listed until it accepts no call, so a project delete waits for a
+	// coordinator that may still take work for the project.
+	if srv.registry != nil {
+		srv.registry.Unregister(ctx)
+		logger.Info(ctx, "Unregistered from service registry", tag.ServiceID(srv.instanceID))
+	}
 
 	// Cancel the internal context to signal zombie detector to stop
 	srv.mu.Lock()

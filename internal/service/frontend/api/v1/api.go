@@ -139,6 +139,7 @@ type API struct {
 	apiKeyWriteMu        sync.Mutex // Serializes API key writes, so each checks the state it changes
 	workspaceStore       workspace.Store
 	projectAccess        *projectaccess.Checker
+	projectLifecycle     ProjectLifecycle
 	runLogDir            string                 // Logs of the runs that the API queues
 	runArtifactDir       string                 // Artifacts of the runs that the API queues
 	projectRequests      *projectaccess.Checker // Decides the projects a request may name
@@ -767,6 +768,7 @@ func (a *API) ConfigureRoutes(ctx context.Context, r chi.Router, writeTimeout ti
 		r.Use(stepLogDownloadFormAuth(mountedAPIPath))
 		r.Use(frontendauth.Middleware(authOptions))
 		r.Use(a.restAuditSubjectMiddleware())
+		r.Use(a.projectsOffMiddleware(mountedAPIPath))
 		r.Use(remoteNodeAuthorization)
 		r.Use(workerAccessAuthorization)
 		if !a.config.ConnectionsEnabled {

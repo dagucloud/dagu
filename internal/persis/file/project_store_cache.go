@@ -5,7 +5,9 @@ package file
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
+	"reflect"
 	"slices"
 	"sync"
 	"time"
@@ -19,10 +21,12 @@ import (
 // ProjectStoreCache holds the stores of every registered project, keyed by
 // project ID, and follows the registry as it changes:
 //
-//	registry gains P            -> open P's stores
-//	registry drops P, or marks  -> release P's stores, tell subscribers,
-//	  it deleting                  then record every project marked
-//	                               deleting as released
+//	registry drops P, or marks  -> release P's stores, withdraw the release
+//	  it deleting                  of each project no longer marked deleting,
+//	                               tell subscribers, then record the delete
+//	                               mark of every project marked deleting as
+//	                               released
+//	registry gains P            -> after the withdrawal, open P's stores
 //
 // Stores that fail to open are opened again after a wait that grows from
 // openRetryMin to openRetryMax, until they open.
@@ -41,8 +45,8 @@ type ProjectStoreCache struct {
 	// it has been read. mu guards them.
 	listed []project.Project
 	read   bool
-	// released is the last set of IDs recorded, and unrecorded reports that
-	// a later record failed. changeMu guards them.
+	// released is the last set of marks recorded, and unrecorded reports
+	// that a later record failed. changeMu guards them.
 	released   []string
 	unrecorded bool
 	// onChange is called after each change the cache follows.
@@ -50,12 +54,16 @@ type ProjectStoreCache struct {
 
 	// changeMu makes the follow of a change and the retry of failed opens
 	// one at a time, and guards projects and failed: the registry's content
-	// last followed, and whether a store of it failed to open.
+	// last followed, and whether a store of it failed to open. It guards
+	// heard, the content the registry's watch last reported, and diverged,
+	// which reports that projects differs from it.
 	changeMu sync.Mutex
 	projects []project.Project
 	failed   bool
-	// retry wakes the loop that opens failed stores again, which first
-	// waits retryMin.
+	heard    []project.Project
+	diverged bool
+	// retry wakes the loop that opens failed stores, or reads the registry
+	// again while diverged, which first waits retryMin.
 	retry    chan struct{}
 	retryMin time.Duration
 }
@@ -99,13 +107,52 @@ func (c *ProjectStoreCache) Run(ctx context.Context) {
 	}
 	var wg sync.WaitGroup
 	wg.Go(func() { c.retryOpens(ctx) })
-	c.registry.Watch(ctx, func(projects []project.Project) {
+	c.registry.Watch(ctx, func(heard []project.Project) {
 		c.changeMu.Lock()
 		defer c.changeMu.Unlock()
-		c.projects = projects
+		// Read again under changeMu, as Refresh reads, so that contents
+		// apply in the order they were read and none read before a Refresh
+		// applies after it.
+		c.heard = heard
+		c.reread(ctx)
 		c.change(ctx)
 	})
 	wg.Wait()
+}
+
+// reread follows the registry as read now. A read that fails keeps the
+// content followed last, which no content read earlier replaces. The
+// watch reports only content that differs from what it reported last, so
+// while the content followed differs from that, or the read failed, the
+// retry loop reads the registry again. The caller holds changeMu.
+func (c *ProjectStoreCache) reread(ctx context.Context) {
+	projects, err := c.registry.List(ctx)
+	if err != nil {
+		logger.Warn(ctx, "Failed to read the project registry", tag.Error(err))
+		c.diverged = true
+		return
+	}
+	c.projects = projects
+	c.diverged = !reflect.DeepEqual(c.projects, c.heard)
+}
+
+// Refresh reads the registry and follows its content as it follows a
+// change of it: it returns once the subscribers have heard the content and
+// the release of each project marked deleting is recorded. A process calls
+// it after it is listed in the service registry, before it uses the
+// stores, so that a project marked deleting before then is not used from
+// what the cache read earlier.
+func (c *ProjectStoreCache) Refresh(ctx context.Context) error {
+	c.changeMu.Lock()
+	defer c.changeMu.Unlock()
+	projects, err := c.registry.List(ctx)
+	if err != nil {
+		return fmt.Errorf("read the project registry: %w", err)
+	}
+	c.projects = projects
+	c.diverged = !reflect.DeepEqual(c.projects, c.heard)
+	c.change(ctx)
+	return nil
 }
 
 // change follows the registry's content last heard, tells subscribers, and
@@ -118,7 +165,7 @@ func (c *ProjectStoreCache) change(ctx context.Context) {
 		fn(c.projects)
 	}
 	c.recordReleased(ctx, deleting)
-	if c.failed {
+	if c.failed || c.diverged {
 		select {
 		case c.retry <- struct{}{}:
 		default:
@@ -143,7 +190,9 @@ func (c *ProjectStoreCache) retryOpens(ctx context.Context) {
 }
 
 // retryFailed waits, then follows the registry's content again if a store
-// of it has not opened. It reports whether one still has not.
+// of it has not opened, reading the registry again first while diverged.
+// It reports whether a store still has not opened or the content still
+// differs from what the watch reported.
 func (c *ProjectStoreCache) retryFailed(ctx context.Context, wait time.Duration) bool {
 	timer := time.NewTimer(wait)
 	defer timer.Stop()
@@ -154,10 +203,14 @@ func (c *ProjectStoreCache) retryFailed(ctx context.Context, wait time.Duration)
 	}
 	c.changeMu.Lock()
 	defer c.changeMu.Unlock()
-	if c.failed {
+	reread := c.diverged
+	if reread {
+		c.reread(ctx)
+	}
+	if c.failed || reread {
 		c.change(ctx)
 	}
-	return c.failed
+	return c.failed || c.diverged
 }
 
 // OnChange calls fn with every registered project each time the cache has
@@ -211,13 +264,13 @@ func (c *ProjectStoreCache) Projects() ([]project.Project, bool) {
 }
 
 // follow opens and releases stores to match projects, the registry's
-// content. It returns the projects marked deleting, and whether stores
-// failed to open.
+// content. It returns the delete marks of the projects marked deleting, and
+// whether stores failed to open.
 func (c *ProjectStoreCache) follow(ctx context.Context, projects []project.Project) (deleting []string, failed bool) {
 	live := make(map[string]bool, len(projects))
 	for _, p := range projects {
 		if p.Deleting {
-			deleting = append(deleting, p.ID)
+			deleting = append(deleting, p.DeleteMark)
 		} else {
 			live[p.ID] = true
 		}
@@ -230,6 +283,11 @@ func (c *ProjectStoreCache) follow(ctx context.Context, projects []project.Proje
 		}
 	}
 	c.mu.Unlock()
+	// Withdrawn before any store opens, so that a project whose delete was
+	// refused is no longer recorded as released once its stores are open
+	// again, and a later delete waits for this process again. New releases
+	// are recorded only after the subscribers return.
+	c.recordReleased(ctx, stillDeleting(c.released, deleting))
 
 	for _, p := range projects {
 		if !live[p.ID] {
@@ -259,18 +317,29 @@ func (c *ProjectStoreCache) follow(ctx context.Context, projects []project.Proje
 	return deleting, failed
 }
 
-// recordReleased records ids once the cache holds none of their stores,
-// unless they are the IDs recorded last. After a failed record, the next
-// change records its IDs whatever they are.
-func (c *ProjectStoreCache) recordReleased(ctx context.Context, ids []string) {
-	slices.Sort(ids)
-	if !c.unrecorded && slices.Equal(ids, c.released) {
+// stillDeleting returns the marks of recorded that deleting still holds.
+func stillDeleting(recorded, deleting []string) []string {
+	var marks []string
+	for _, mark := range recorded {
+		if slices.Contains(deleting, mark) {
+			marks = append(marks, mark)
+		}
+	}
+	return marks
+}
+
+// recordReleased records marks, the delete marks of projects whose stores
+// the cache holds none of, unless they are the marks recorded last. After a
+// failed record, the next change records its marks whatever they are.
+func (c *ProjectStoreCache) recordReleased(ctx context.Context, marks []string) {
+	slices.Sort(marks)
+	if !c.unrecorded && slices.Equal(marks, c.released) {
 		return
 	}
-	if err := c.releases.SetReleasedProjects(ctx, ids); err != nil {
+	if err := c.releases.SetReleasedProjects(ctx, marks); err != nil {
 		c.unrecorded = true
 		logger.Warn(ctx, "Failed to record released projects", tag.Error(err))
 		return
 	}
-	c.released, c.unrecorded = ids, false
+	c.released, c.unrecorded = marks, false
 }
