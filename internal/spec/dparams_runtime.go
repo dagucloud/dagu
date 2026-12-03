@@ -25,6 +25,8 @@ const maxSafeFloat64Integer = 1 << 53
 type ResolveRuntimeParamsOptions struct {
 	BaseConfig             string
 	WorkspaceBaseConfigDir string
+	// DAGsDir is the DAGs directory whose skills directory the steps read.
+	DAGsDir string
 	// DeferEvals leaves every param's eval to the run: see DeferParamEvals.
 	DeferEvals bool
 }
@@ -150,6 +152,9 @@ func runtimeParamLoadOptions(dag *ir.DAG, params any, opts ResolveRuntimeParamsO
 	}
 	if opts.WorkspaceBaseConfigDir != "" {
 		loadOpts = append(loadOpts, WithWorkspaceBaseConfigDir(opts.WorkspaceBaseConfigDir))
+	}
+	if opts.DAGsDir != "" {
+		loadOpts = append(loadOpts, WithDAGsDir(opts.DAGsDir))
 	}
 	if opts.DeferEvals {
 		loadOpts = append(loadOpts, DeferParamEvals())

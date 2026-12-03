@@ -250,6 +250,7 @@ func (f *fixture) enqueueByScheduler(triggerType ir.TriggerType, scheduleTime ti
 		f.th.Config.Paths.ArtifactDir,
 		f.th.Config.Paths.BaseConfig,
 		"",
+		f.th.Config.Paths.DAGsDir,
 		f.dag.FileName(),
 		f.dag,
 		runID,

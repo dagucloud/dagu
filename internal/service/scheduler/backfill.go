@@ -204,7 +204,7 @@ func (s *Scheduler) enqueueBackfillRun(ctx context.Context, record *backfill.Rec
 	); ok && len(sched.Params) > 0 {
 		params = string(sched.Params)
 	}
-	dag, err := rehydrateExecutionDAG(ctx, target.DAG, params, s.scope.baseConfig, s.scope.workspaceBaseConfigDir)
+	dag, err := rehydrateExecutionDAG(ctx, target.DAG, params, s.scope.baseConfig, s.scope.workspaceBaseConfigDir, s.scope.dagsDir)
 	if err != nil {
 		return err
 	}

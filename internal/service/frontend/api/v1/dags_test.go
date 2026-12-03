@@ -2845,6 +2845,46 @@ steps:
 	assert.Empty(t, asGetDAGSpecResp(t, specRespObj).Errors)
 }
 
+// An enqueue through the API reloads the DAG with its params and the skills
+// directory, so a DAG with a valid skill is queued and its run keeps the
+// skill.
+func TestEnqueueDAGWithSkills(t *testing.T) {
+	t.Parallel()
+
+	server := test.SetupServer(t)
+	folder := filepath.Join(server.Config.Paths.DAGsDir, "skills", "tone")
+	require.NoError(t, os.MkdirAll(folder, 0o750))
+	require.NoError(t, os.WriteFile(filepath.Join(folder, "SKILL.md"),
+		[]byte("---\nname: tone\ndescription: Rules of the voice\n---\nBe kind.\n"), 0o600))
+	spec := `
+steps:
+  - id: ask
+    action: chat.completion
+    with:
+      provider: local
+      model: m
+      prompt: hi
+      skills: [tone]
+`
+	_ = server.Client().Post("/api/v1/dags", api.CreateNewDAGJSONRequestBody{
+		Name: "enqueue_skills",
+		Spec: &spec,
+	}).ExpectStatus(http.StatusCreated).Send(t)
+
+	var body api.EnqueueDAGDAGRun200JSONResponse
+	server.Client().Post("/api/v1/dags/enqueue_skills/enqueue", api.EnqueueDAGDAGRunJSONRequestBody{}).
+		ExpectStatus(http.StatusOK).Send(t).Unmarshal(t, &body)
+	require.NotEmpty(t, body.DagRunId)
+
+	attempt, err := server.DAGRunRepository.FindAttempt(server.Context, ir.NewDAGRunRef("enqueue_skills", body.DagRunId))
+	require.NoError(t, err)
+	dag, err := attempt.ReadDAG(server.Context)
+	require.NoError(t, err)
+	require.Len(t, dag.Steps, 1)
+	require.Len(t, dag.Steps[0].LLM.Skills, 1)
+	assert.Equal(t, "Be kind.", strings.TrimSpace(dag.Steps[0].LLM.Skills[0].Body))
+}
+
 // A step-output reference without depends is reported as an inferred
 // dependency on the step, not as a value-reference notice.
 func TestGetDAGDetailsIncludesInferredDepends(t *testing.T) {

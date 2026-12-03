@@ -387,6 +387,7 @@ func (a *API) loadEditedRetryDAG(
 
 	resolved, err := spec.ResolveRuntimeParams(ctx, dag, params, spec.ResolveRuntimeParamsOptions{
 		BaseConfig: a.config.Paths.BaseConfig,
+		DAGsDir:    a.config.Paths.DAGsDir,
 	})
 	if err != nil {
 		return nil, []string{err.Error()}, nil
