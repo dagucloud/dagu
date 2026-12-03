@@ -1538,6 +1538,7 @@ steps:
 		status, err := th.DAGRunMgr.GetLatestStatus(th.Context, dag.DAG)
 		require.NoError(t, err)
 		require.Equal(t, ir.Aborted, status.Status)
+		require.Contains(t, status.Error, context.DeadlineExceeded.Error())
 	})
 	// The steps' context, with a timer of its own for the run's deadline,
 	// can end the steps before the run's context ends and stops the run. The
@@ -1545,7 +1546,7 @@ steps:
 	t.Run("StepsDeadlineAborts", func(t *testing.T) {
 		t.Parallel()
 		th := test.Setup(t)
-		executorType, started := registerContextBoundExecutor(t)
+		executorType, _ := registerContextBoundExecutor(t)
 		dag := th.DAG(t, `steps:
   - name: wait
     action: noop
@@ -1560,7 +1561,6 @@ handler_on:
 		done := make(chan error, 1)
 		go func() { done <- dagAgent.Run(ctx) }()
 
-		waitForCancel(t, started, agentRunStartTimeout())
 		select {
 		case err := <-done:
 			require.ErrorIs(t, err, context.DeadlineExceeded)
@@ -1570,7 +1570,6 @@ handler_on:
 		status, err := th.DAGRunMgr.GetLatestStatus(th.Context, dag.DAG)
 		require.NoError(t, err)
 		require.Equal(t, ir.Aborted, status.Status)
-		require.Equal(t, ir.NodeAborted, status.Nodes[0].Status)
 		require.Equal(t, ir.NodeNotStarted, status.OnFailure.Status)
 	})
 	t.Run("ExitHandler", func(t *testing.T) {

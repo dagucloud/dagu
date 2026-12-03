@@ -954,6 +954,25 @@ func TestRunner(t *testing.T) {
 		require.ErrorIs(t, err, context.DeadlineExceeded)
 		assert.Equal(t, ir.Aborted, r.runner.Status(ctx, plan.Plan))
 	})
+	// A stop on the run's deadline that comes before the runner's context
+	// sees the deadline pass still makes the deadline the error of a step
+	// waiting to be retried.
+	t.Run("StopOnRunDeadlineDuringRetryBackoff", func(t *testing.T) {
+		t.Parallel()
+		r := setupRunner(t)
+		plan := r.newPlan(t, newStep("1", withExecutorType(failExecutorType), withRetryPolicy(3, time.Minute)))
+		plan.Context = passedDeadlineContext{plan.Context}
+		ctx := dagPreconditionContext(r, plan)
+		done := make(chan error, 1)
+		go func() { done <- r.runner.Run(ctx, plan.Plan, nil) }()
+
+		node := plan.GetNodeByName("1")
+		require.Eventually(t, func() bool { return node.GetRetryCount() == 1 }, 5*time.Second, 10*time.Millisecond)
+		r.runner.Stop(ctx, plan.Plan, cmdutil.ForceTermination(), nil, false)
+
+		require.ErrorIs(t, <-done, context.DeadlineExceeded)
+		assert.Equal(t, ir.Aborted, r.runner.Status(ctx, plan.Plan))
+	})
 	// A DAG timeout that passes before the run's deadline fails the run, even
 	// when the run's deadline passes while the steps stop.
 	t.Run("DAGTimeoutBeforeRunDeadline", func(t *testing.T) {

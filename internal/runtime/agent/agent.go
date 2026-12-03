@@ -1534,6 +1534,7 @@ func (a *Agent) Run(ctx context.Context) (runErr error) {
 	// context, with a timer of its own for that deadline, sees it pass.
 	if lastErr == nil && finishedStatus.Status == ir.Aborted && errors.Is(ctx.Err(), context.DeadlineExceeded) {
 		lastErr = ctx.Err()
+		finishedStatus.Error = appendDAGRunError(finishedStatus.Error, lastErr)
 	}
 
 	if a.artifactFinalizer != nil && a.artifactDir != "" {
