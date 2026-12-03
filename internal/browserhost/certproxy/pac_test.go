@@ -22,6 +22,16 @@ const testProxyPort = 4567
 // testNow is a Wednesday afternoon.
 var testNow = time.Date(2026, time.October, 14, 15, 30, 45, 0, time.UTC)
 
+const (
+	// testPACTimeout outlasts the test binary's own timeout, so a loaded
+	// runner never cuts off a script that returns, and the binary timeout
+	// still reports a script that hangs.
+	testPACTimeout = time.Hour
+	// testLoopTimeout ends scripts that never return. The interrupt is the
+	// only way out of them, so load can delay it but not change the result.
+	testLoopTimeout = 200 * time.Millisecond
+)
+
 // testPACEnv resolves a few names and reads a fixed clock.
 func testPACEnv() pacEnv {
 	names := map[string][]netip.Addr{
@@ -40,8 +50,15 @@ func testPACEnv() pacEnv {
 			return []netip.Addr{netip.MustParseAddr("fd00::10"), netip.MustParseAddr("192.168.1.10")}
 		},
 		now:     func() time.Time { return testNow },
-		timeout: 200 * time.Millisecond,
+		timeout: testPACTimeout,
 	}
+}
+
+// loopPACEnv is testPACEnv for scripts that never return.
+func loopPACEnv() pacEnv {
+	env := testPACEnv()
+	env.timeout = testLoopTimeout
+	return env
 }
 
 func newTestEvaluator(t *testing.T, script string) *pacEvaluator {
@@ -49,6 +66,15 @@ func newTestEvaluator(t *testing.T, script string) *pacEvaluator {
 	evaluator, err := newPACEvaluator(script, testPACEnv())
 	require.NoError(t, err)
 	return evaluator
+}
+
+// requireInterrupted asserts that err is the evaluation timeout stopping
+// the script.
+func requireInterrupted(t *testing.T, err error) {
+	t.Helper()
+	var interrupted *goja.InterruptedError
+	require.ErrorAs(t, err, &interrupted)
+	require.ErrorIs(t, err, context.DeadlineExceeded)
 }
 
 func findProxy(t *testing.T, evaluator *pacEvaluator, rawURL string) string {
@@ -290,23 +316,20 @@ function FindProxyForURLEx(url, host) { return "PROXY ex:1"; }`)
 
 	t.Run("RejectsInvalid", func(t *testing.T) {
 		t.Parallel()
-		for name, script := range map[string]string{
-			"Syntax":     `function FindProxyForURL(url, host) {`,
-			"NoFunction": `var x = 1;`,
-			"Loops":      `while (true) {}`,
-		} {
-			_, err := newPACEvaluator(script, testPACEnv())
-			assert.Error(t, err, name)
-		}
+		_, err := newPACEvaluator(`function FindProxyForURL(url, host) {`, testPACEnv())
+		assert.Error(t, err)
+		_, err = newPACEvaluator(`var x = 1;`, testPACEnv())
+		assert.ErrorIs(t, err, errNoFindProxy)
+		_, err = newPACEvaluator(`while (true) {}`, loopPACEnv())
+		requireInterrupted(t, err)
 	})
 
 	t.Run("InterruptsLoop", func(t *testing.T) {
 		t.Parallel()
-		evaluator := newTestEvaluator(t, `function FindProxyForURL(url, host) { while (true) {} }`)
-		began := time.Now()
-		_, err := evaluator.evaluate(context.Background(), "https://portal.example.com/", "portal.example.com")
-		require.Error(t, err)
-		assert.Less(t, time.Since(began), 2*time.Second)
+		evaluator, err := newPACEvaluator(`function FindProxyForURL(url, host) { while (true) {} }`, loopPACEnv())
+		require.NoError(t, err)
+		_, err = evaluator.evaluate(context.Background(), "https://portal.example.com/", "portal.example.com")
+		requireInterrupted(t, err)
 		// A script that does not answer routes directly, and later calls
 		// still run.
 		result := evaluator.routes(context.Background(), "https://portal.example.com/", "portal.example.com")
