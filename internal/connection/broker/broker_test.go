@@ -120,6 +120,17 @@ func TestConcurrentRefresh(t *testing.T) {
 				assert.ErrorContains(t, err, "status 503")
 			},
 		},
+		{
+			// A provider that limits its rate fails the waiting callers
+			// the same way, and leaves the status.
+			name:              "RateLimited",
+			callersPerProcess: 1,
+			respond:           func(w http.ResponseWriter) { w.WriteHeader(http.StatusTooManyRequests) },
+			check: func(t *testing.T, _ string, err error) {
+				assert.ErrorIs(t, err, broker.ErrRefreshFailed)
+				assert.ErrorContains(t, err, "status 429")
+			},
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -155,6 +166,49 @@ func TestConcurrentRefresh(t *testing.T) {
 			assert.Equal(t, connection.TokenStatusConnected, f.state(t).Status)
 		})
 	}
+}
+
+// A token endpoint that hangs holds up only its connection's callers, for
+// one token call's timeout, after which they fail with its error and the
+// status is unchanged. Another connection refreshes meanwhile.
+func TestHangingEndpoint(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	f := newFixture(t, func(_ http.ResponseWriter, r tokenRequest) { <-r.ctx.Done() })
+	other := newTokenEndpoint(t, func(w http.ResponseWriter, _ tokenRequest) { grantToken(w, "at-2", "rt-2") })
+	app, err := f.store.CreateApp(ctx, &connection.App{
+		Name: "Other", Provider: connection.ProviderOAuth2, Kind: connection.AppKindBYO, ClientID: "client",
+		ClientSecret: "secret", ClientType: connection.ClientTypeWeb,
+		Endpoints: &connection.Endpoints{Token: other.url}, TokenAuth: connection.TokenAuthPost,
+	})
+	require.NoError(t, err)
+	conn, err := f.store.Create(ctx, &connection.Connection{
+		Workspace: "ops", Name: "other", Provider: connection.ProviderOAuth2, App: app.ID, Grant: connection.GrantAuthorizationCode,
+	})
+	require.NoError(t, err)
+	_, err = f.store.UpdateTokenState(ctx, conn, func(st *connection.TokenState) error {
+		st.Status = connection.TokenStatusConnected
+		st.Generation = 1
+		st.RefreshToken = "rt-1"
+		st.AccessTokens = map[string]connection.AccessToken{"": {Token: "at-1", ExpiresAt: time.Now().Add(-time.Minute)}}
+		return nil
+	})
+	require.NoError(t, err)
+
+	b := f.process(t, shortTokenCalls)
+	hung := make(chan error, 1)
+	go func() {
+		_, _, err := b.Token(f.ctx(t), f.conn, "", minTTL)
+		hung <- err
+	}()
+	require.Eventually(t, func() bool { return f.endpoint.calls() == 1 }, tokenTimeout, 10*time.Millisecond)
+
+	token, _, err := b.Token(f.ctx(t), conn, "", minTTL)
+	require.NoError(t, err)
+	assert.Equal(t, "at-2", token)
+	assert.Empty(t, hung, "the hanging refresh ended first")
+	assert.ErrorIs(t, <-hung, broker.ErrRefreshFailed)
+	assert.Equal(t, connection.TokenStatusConnected, f.state(t).Status)
 }
 
 func TestUnknownResource(t *testing.T) {
@@ -937,6 +991,18 @@ func (l observedLocks) WaitUnlocked(ctx context.Context, key connection.Key) err
 	}
 	return l.Locks.WaitUnlocked(ctx, key)
 }
+
+// shortTokenCalls gives a process locks whose stale threshold bounds each
+// of its token calls at one second.
+func shortTokenCalls(cfg *broker.Config) {
+	cfg.Locks = shortLocks{Locks: cfg.Locks}
+}
+
+type shortLocks struct {
+	connection.Locks
+}
+
+func (shortLocks) StaleThreshold() time.Duration { return 2 * time.Second }
 
 var errLockLost = errors.New("lock lost")
 

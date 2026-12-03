@@ -371,7 +371,9 @@ func TestWorkspaceWithConnections(t *testing.T) {
 	updResp, err = f.api.UpdateWorkspace(admin, apigen.UpdateWorkspaceRequestObject{WorkspaceId: ws.ID, Body: &apigen.UpdateWorkspaceJSONRequestBody{Description: &description}})
 	require.NoError(t, expectResponse[apigen.UpdateWorkspace200JSONResponse](updResp, err))
 	delResp, err := f.api.DeleteWorkspace(admin, apigen.DeleteWorkspaceRequestObject{WorkspaceId: ws.ID})
-	requireStatus(t, http.StatusConflict, expectResponse[apigen.DeleteWorkspace204Response](delResp, err))
+	err = expectResponse[apigen.DeleteWorkspace204Response](delResp, err)
+	requireStatus(t, http.StatusConflict, err)
+	assert.ErrorContains(t, err, "work")
 
 	connResp, err := f.api.DeleteConnection(admin, apigen.DeleteConnectionRequestObject{Name: "work", Params: apigen.DeleteConnectionParams{Workspace: new("ops")}})
 	require.NoError(t, expectResponse[apigen.DeleteConnection204Response](connResp, err))

@@ -550,6 +550,42 @@ func TestReconnectKeepsTokensUntilConfirm(t *testing.T) {
 	assert.Equal(t, connection.TokenStatusConnected, changes[0].ConnectionTo)
 }
 
+// A reconnect that the user denies, or that nobody confirms before it
+// expires, leaves the connection as it was, with its tokens live.
+func TestUnfinishedReconnectKeepsTokens(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	tests := []struct {
+		name string
+		end  func(t *testing.T, f *fixture, auth *connect.Authorization)
+	}{
+		{name: "Denied", end: func(t *testing.T, f *fixture, auth *connect.Authorization) {
+			params := f.provider.consent(t, auth)
+			params.Code, params.Error = "", "access_denied"
+			assert.ErrorIs(t, f.engine.Callback(ctx, params), connect.ErrConsentFailed)
+		}},
+		{name: "Unconfirmed", end: func(t *testing.T, f *fixture, auth *connect.Authorization) {
+			require.NoError(t, f.engine.Callback(ctx, f.provider.consent(t, auth)))
+			f.clock.advance(sessionTTL)
+			assert.ErrorIs(t, f.engine.Confirm(ctx, f.conn, auth.SessionID, starter), connect.ErrSessionEnded)
+		}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			f := newFixture(t)
+			f.connect(t, "sub-1")
+			tt.end(t, f, f.start(t, connect.StartOptions{User: starter, Redirect: serverCallback}))
+
+			st := f.state(t)
+			assert.Equal(t, connection.TokenStatusConnected, st.Status)
+			assert.Equal(t, "rt-0", st.RefreshToken)
+			assert.Equal(t, int64(1), st.Generation)
+			assert.Empty(t, f.changes.list())
+		})
+	}
+}
+
 func TestConsentErrorFailsSession(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
