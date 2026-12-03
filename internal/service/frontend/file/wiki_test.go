@@ -492,8 +492,10 @@ func TestInPlacePagesOfUnlistedFolder(t *testing.T) {
 }
 
 // TestInPlaceFolderMatchesCase: where the file system tells case apart,
-// OPS/ is not the in-place folder of ops, as for its wiki view. Its pages do
-// not refuse the delete of ops, and their history stays with them.
+// OPS/ is not the in-place folder of ops, as for its wiki view, and its
+// history stays with it. The default wiki leaves OPS/ out while ops is
+// registered, so its pages refuse the delete of ops, unless another
+// migrated project keeps OPS/ out.
 func TestInPlaceFolderMatchesCase(t *testing.T) {
 	f := newWikiFixture(t)
 	if fileutil.IsCaseInsensitiveFS(f.cfg.Paths.WikiDir) {
@@ -507,12 +509,18 @@ func TestInPlaceFolderMatchesCase(t *testing.T) {
 
 	held, err := f.wikis.InPlacePages(ctx, f.ops)
 	require.NoError(t, err)
-	assert.False(t, held)
+	assert.True(t, held)
 
 	require.NoError(t, f.wikis.SettleHistory(ctx, f.ops))
 	revisions, err := other.ListRevisions(ctx, "plan")
 	require.NoError(t, err)
 	assert.Len(t, revisions, 1)
+
+	_, err = f.registry.Create(ctx, project.CreateInput{Name: "ops-upper", MigratedFrom: "OPS"})
+	require.NoError(t, err)
+	held, err = f.wikis.InPlacePages(ctx, f.ops)
+	require.NoError(t, err)
+	assert.False(t, held)
 }
 
 // TestDeleteRemovesWikiHistory deletes ops after its in-place page goes.

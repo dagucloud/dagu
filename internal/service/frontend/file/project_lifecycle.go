@@ -10,6 +10,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 
@@ -122,14 +123,50 @@ func (w *projectWikis) InPlacePages(ctx context.Context, p project.Project) (boo
 	if _, err := w.migratedRoots(ctx); err != nil {
 		return false, err
 	}
+	roots, err := w.hiddenFolders(ctx, p)
+	if err != nil {
+		return false, err
+	}
 	// Read from disk: the store's page index can lag a page written by
 	// another process for as long as it trusts its last check.
-	root := w.inPlaceRoot(p.MigratedFrom)
-	holds, err := holdsPages(filepath.Join(w.cfg.Paths.WikiDir, filepath.FromSlash(root)), root)
-	if err != nil {
-		return false, fmt.Errorf("read the wiki pages in %s: %w", root, err)
+	for _, root := range roots {
+		holds, err := holdsPages(filepath.Join(w.cfg.Paths.WikiDir, root), root)
+		if err != nil {
+			return false, fmt.Errorf("read the wiki pages in %s: %w", root, err)
+		}
+		if holds {
+			return true, nil
+		}
 	}
-	return holds, nil
+	return false, nil
+}
+
+// hiddenFolders returns the in-place folder of p, a migrated project, and
+// each other folder of the default wiki directory that the default wiki
+// leaves out for p alone: one whose name matches p's workspace name in
+// another case, unless another migrated project's workspace name matches
+// it too.
+func (w *projectWikis) hiddenFolders(ctx context.Context, p project.Project) ([]string, error) {
+	roots := []string{w.inPlaceRoot(p.MigratedFrom)}
+	projects, err := w.registry.List(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("read the project registry: %w", err)
+	}
+	for _, other := range projects {
+		if other.ID != p.ID && strings.EqualFold(other.MigratedFrom, p.MigratedFrom) {
+			return roots, nil
+		}
+	}
+	dirs, err := w.wikiDirNames([]string{p.MigratedFrom})
+	if err != nil {
+		return nil, err
+	}
+	for _, dir := range dirs {
+		if strings.EqualFold(dir, p.MigratedFrom) && !slices.Contains(roots, dir) {
+			roots = append(roots, dir)
+		}
+	}
+	return roots, nil
 }
 
 // holdsPages reports whether dir, the folder of the wiki path id, holds a

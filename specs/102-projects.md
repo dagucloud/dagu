@@ -804,7 +804,9 @@ Rules:
   directories is or contains a [protected path](#protected-paths).
 - Delete is refused while `<wiki>/X/`, the wiki folder of the v2 workspace
   that a migrated project came from, holds pages, whether or not
-  `<projects_dir>/<name>/wiki/` exists. The default project's wiki leaves
+  `<projects_dir>/<name>/wiki/` exists, and while a folder whose name
+  matches `X` in another case does, unless another migrated project's
+  workspace name matches it too. The default project's wiki leaves
   that folder out only while the project is registered, so a delete would
   show its pages to users with no role in the project. The admin moves the
   pages to `<projects_dir>/<name>/wiki/` or removes them first.
