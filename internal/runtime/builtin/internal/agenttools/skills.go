@@ -202,13 +202,18 @@ func readSkillFile(entry ir.SkillEntry, rel string) (content, errText string) {
 		return *f.Text, ""
 	}
 	files := readableFiles(entry)
-	paths := make([]string, 0, len(files))
-	for _, f := range files {
+	listed := files[:min(len(files), maxListedSkillFiles)]
+	paths := make([]string, 0, len(listed))
+	for _, f := range listed {
 		paths = append(paths, f.Path)
 	}
-	if len(paths) > maxListedSkillFiles {
-		paths = paths[:maxListedSkillFiles]
+	list := strings.Join(paths, ", ")
+	if list == "" {
+		list = "none"
+	}
+	if more := len(files) - len(listed); more > 0 {
+		list += fmt.Sprintf(" and %d more", more)
 	}
 	return "", fmt.Sprintf("the skill %q has no file %q that read_skill_file returns; the files that you can read: %s",
-		entry.Name, rel, strings.Join(paths, ", "))
+		entry.Name, rel, list)
 }

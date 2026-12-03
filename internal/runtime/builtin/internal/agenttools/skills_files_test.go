@@ -4,6 +4,7 @@
 package agenttools
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 
@@ -92,4 +93,36 @@ func TestReadSkillFileRefusesALargeFile(t *testing.T) {
 	assert.Contains(t, got.Error, `the file "references/big.md" of the skill "guide" is 262145 bytes; the limit of read_skill_file is 262144 bytes`)
 	listed := callSkillTool(t, exec, "load_skill", `{"name":"guide"}`)
 	assert.NotContains(t, listed.Content, "big.md", "load_skill lists only the files that the model can read")
+
+	only := skillEntry("large", "Only a large file.")
+	only.Files = []ir.SkillFile{{Path: "references/big.md", Size: 256*1024 + 1}}
+	registry, err = BuildToolRegistry(catalogContext(t, nil), &ir.LLMConfig{Skills: []ir.SkillEntry{only}})
+	require.NoError(t, err)
+	got = callSkillTool(t, NewToolExecutor(registry, ""), "read_skill_file", `{"name":"large","path":"references/a.md"}`)
+	assert.True(t, strings.HasSuffix(got.Error, "the files that you can read: none"), got.Error)
+}
+
+// Both lists of files stop at 100 paths and tell the model how many are left.
+func TestSkillFileListsAreCut(t *testing.T) {
+	t.Parallel()
+
+	e := skillEntry("guide", "Read the references.")
+	for i := range 101 {
+		e.Files = append(e.Files, ir.SkillFile{Path: fmt.Sprintf("references/r%03d.md", i), Size: 1, Text: new("x")})
+	}
+	registry, err := BuildToolRegistry(catalogContext(t, nil), &ir.LLMConfig{Skills: []ir.SkillEntry{e}})
+	require.NoError(t, err)
+	exec := NewToolExecutor(registry, "")
+
+	loaded := callSkillTool(t, exec, "load_skill", `{"name":"guide"}`)
+	assert.Contains(t, loaded.Content, "<file>references/r099.md</file>\n  <!-- 1 more files not listed -->")
+	assert.NotContains(t, loaded.Content, "r100.md")
+
+	missing := callSkillTool(t, exec, "read_skill_file", `{"name":"guide","path":"references/none.md"}`)
+	assert.True(t, strings.HasSuffix(missing.Error, "references/r099.md and 1 more"), missing.Error)
+	assert.NotContains(t, missing.Error, "r100.md")
+
+	// A file past the list stays readable.
+	last := callSkillTool(t, exec, "read_skill_file", `{"name":"guide","path":"references/r100.md"}`)
+	assert.Equal(t, "x", last.Content)
 }
