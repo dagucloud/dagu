@@ -145,16 +145,32 @@ func deleteProject(
 	if err != nil {
 		return p, err
 	}
-	// A delete bound to be refused never sets the mark.
-	if err := checkDeletable(ctx, cfg, server, paths, p, opts); err != nil {
-		return p, err
-	}
-
 	// An earlier delete that failed while removing left its mark, which
 	// stays whatever this one finds. A mark left by one that ended before
 	// it removed anything goes as a new one's does.
 	resumed, err := removalStarted(cfg, p.ID)
 	if err != nil {
+		return p, err
+	}
+	// unmark removes the mark of a refused delete, also when the caller
+	// gave up, or it would keep the project unavailable.
+	unmark := func(cause error) error {
+		if heldErr := held(); heldErr != nil {
+			return errors.Join(cause, heldErr)
+		}
+		unmarkCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), unmarkTimeout)
+		defer cancel()
+		if _, err := registry.SetDeleting(unmarkCtx, p.ID, false); err != nil {
+			// The project stays marked, so the delete did change it.
+			return fmt.Errorf("%v; the project stays marked deleting: %w", cause, err)
+		}
+		return cause
+	}
+	// A delete bound to be refused never sets the mark.
+	if err := checkDeletable(ctx, cfg, server, paths, p, opts); err != nil {
+		if p.Deleting && !resumed {
+			return p, unmark(err)
+		}
 		return p, err
 	}
 	if p, err = registry.SetDeleting(ctx, p.ID, true); err != nil {
@@ -174,18 +190,7 @@ func deleteProject(
 	if err != nil {
 		// A lock taken over leaves the mark to the delete that took it.
 		if !resumed && !errors.Is(err, project.ErrLifecycleBusy) {
-			if heldErr := held(); heldErr != nil {
-				return p, errors.Join(err, heldErr)
-			}
-			// The mark goes also when the caller gave up, or it would keep
-			// the project unavailable.
-			unmarkCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), unmarkTimeout)
-			_, unmarkErr := registry.SetDeleting(unmarkCtx, p.ID, false)
-			cancel()
-			if unmarkErr != nil {
-				// The project stays marked, so the delete did change it.
-				return p, fmt.Errorf("%v; the project stays marked deleting: %w", err, unmarkErr)
-			}
+			return p, unmark(err)
 		}
 		return p, err
 	}

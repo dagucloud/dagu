@@ -473,6 +473,14 @@ func TestDeleteProjectRefusals(t *testing.T) {
 		_, err = f.delete("weather", persisfile.DeleteProjectOptions{})
 		require.ErrorIs(t, err, project.ErrDeleteRefused)
 		f.requireKept(t)
+
+		// Also when a check before the mark refuses it.
+		_, err = f.registry.SetDeleting(ctx, f.weather.ID, true)
+		require.NoError(t, err)
+		gitTrack(t, f.cfg.Paths.ProjectsDir, "weather/forecast.yaml")
+		_, err = f.delete("weather", persisfile.DeleteProjectOptions{})
+		require.ErrorIs(t, err, project.ErrDeleteRefused)
+		f.requireKept(t)
 	})
 
 	// A refused delete of a missing project leaves it missing.
