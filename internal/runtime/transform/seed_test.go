@@ -122,3 +122,27 @@ func TestNodeMaskedOutputsRoundTrip(t *testing.T) {
 		transform.WithNodes([]runtime.NodeData{{Step: original.Step, State: restored.State()}}))
 	require.Equal(t, original.MaskedOutputs, status.Nodes[0].MaskedOutputs)
 }
+
+// A retry keeps the catalog record of a step that it does not run again: a
+// step retry seeds the node from the earlier status, and a plain retry
+// restores it with ToNode before the status is written again.
+func TestRetryKeepsTheCatalogRecord(t *testing.T) {
+	tools := []ir.ToolDefinition{{Name: "load_skill", Source: "skills"}}
+	skills := []ir.SkillDefinition{{Name: "tone", Description: "Be kind", Hash: "h-tone"}}
+	dag := &ir.DAG{Name: "test", Steps: []ir.Step{{Name: "ask"}}}
+	source := &ir.DAGRunStatus{Nodes: []*ir.Node{{
+		Step:             ir.Step{Name: "ask"},
+		Status:           ir.NodeSucceeded,
+		ToolDefinitions:  tools,
+		SkillDefinitions: skills,
+	}}}
+
+	seeded := transform.SeedNodes(dag, source, []string{"ask"})
+	require.Equal(t, tools, seeded[0].State.ToolDefinitions)
+	require.Equal(t, skills, seeded[0].State.SkillDefinitions)
+
+	restored := transform.ToNode(source.Nodes[0])
+	status := ir.NewStatusBuilder(dag).Create("run-1", ir.Succeeded, 0, time.Now(),
+		transform.WithNodes([]runtime.NodeData{{Step: dag.Steps[0], State: restored.State()}}))
+	require.Equal(t, skills, status.Nodes[0].SkillDefinitions)
+}
