@@ -353,18 +353,36 @@ func TestRestartStopEarlierRunningAttempt(t *testing.T) {
 }
 
 // A run on a worker has no process record here, so while its attempt's
-// status file is replaced and an earlier attempt reads as the latest, the
-// restart keeps waiting until the attempt's own file reads again.
+// status file is replaced, the restart keeps waiting until the attempt's own
+// file reads again. The run's latest status then belongs to an earlier
+// attempt, or, for the run's only attempt, to none.
 func TestRestartStopWorkerStatusReplaced(t *testing.T) {
 	t.Parallel()
 
+	for _, tc := range []struct {
+		name    string
+		earlier bool
+	}{
+		{name: "EarlierAttempt", earlier: true},
+		{name: "OnlyAttempt"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			testWorkerStatusReplaced(t, tc.earlier)
+		})
+	}
+}
+
+func testWorkerStatusReplaced(t *testing.T, earlier bool) {
 	th := test.Setup(t, test.WithCaptureLoggingOutput())
 	dag := th.DAG(t, "steps:\n  - run: echo hold\n")
 	const runID = "worker-replaced"
 	onWorker := ir.WithWorkerID("worker-1")
 	startedAt := time.Now().Add(-time.Minute)
-	writeAttempt(t, th, dag.DAG, runID, startedAt.Add(-time.Minute), false, ir.Failed, 0, 0, onWorker)
-	attempt := writeAttempt(t, th, dag.DAG, runID, startedAt, true, ir.Running, 0, 0, onWorker)
+	if earlier {
+		writeAttempt(t, th, dag.DAG, runID, startedAt.Add(-time.Minute), false, ir.Failed, 0, 0, onWorker)
+	}
+	attempt := writeAttempt(t, th, dag.DAG, runID, startedAt, earlier, ir.Running, 0, 0, onWorker)
 	stop := startStop(t, th, dag.DAG, attempt)
 
 	// Each stop the restart sends logs a line, so two more lines show that it

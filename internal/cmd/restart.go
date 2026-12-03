@@ -471,16 +471,13 @@ func (s runStopper) isRunning(ctx context.Context, target stopTarget) (bool, err
 	// that hosts runs in itself outlives the attempts it ran.
 	own, ownErr := target.attempt.ReadStatus(ctx)
 	if !isLocalRun(st) {
-		switch {
-		case ownErr == nil:
+		if ownErr == nil {
 			return own.Status == ir.Running, nil
-		case err != nil:
-			return false, fmt.Errorf("failed to get current status: %w", err)
-		default:
-			// The latest status is another attempt's while this one's file
-			// cannot be read, as while it is replaced.
-			return true, nil
 		}
+		// The attempt's file cannot be read, as while it is replaced. No
+		// record on this host tells whether it runs, so it is waited for
+		// until the file reads again.
+		return true, nil
 	}
 	if ownErr == nil && own.Status != ir.Running {
 		return false, nil
