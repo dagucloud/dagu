@@ -121,9 +121,13 @@ Implemented so far:
   on an existing `oauth2` app; no client file registers an app yet.
   Imports are serialized per process, so two replicas that import one
   token at the same moment can both succeed. The editor warns on each
-  mail `oauth` block in the DAG's own YAML, in `mail_accounts` and
-  `smtp`, pointing to `connection:` and the import; a base config's
-  blocks get no warning. The blocks keep working.
+  mail `oauth` block in the first YAML document of the DAG, in
+  `mail_accounts` and `smtp`: a `google_refresh` or `microsoft_refresh`
+  block points to the import and `connection:`, and a `microsoft` block
+  to an `oauth2` connection with the `client_credentials` grant. A
+  `google_service_account` block, which no connection replaces yet, a
+  base config's blocks, and a local sub-DAG's blocks get no warning. The
+  blocks keep working.
 - The `mcp` provider ([Any MCP Server](#any-mcp-server)) in the API and
   the CLI: `POST /connections` with `resource` runs discovery and picks
   or registers the client, or uses the kind that `client` names, the
@@ -172,8 +176,7 @@ Implemented so far:
   read once per editor session. Validation reports the admission checks,
   connections the workspace lacks, and an `mcp` connection in
   `http.request`, a mail account, or `smtp`, as warnings that block no
-  save. It does not yet warn on an app with `agent` set or on a mail
-  `oauth` block.
+  save. It does not yet warn on an app with `agent` set.
 
 The tests against Google also settle whether Docs, Sheets, and Slides
 answer `NOT_FOUND` rather than `PERMISSION_DENIED` for a resource ID that

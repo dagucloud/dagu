@@ -4,7 +4,7 @@
 package api_test
 
 import (
-	"strings"
+	"os"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -32,7 +32,8 @@ func connectionIssues(body api.ValidateDAGSpec200JSONResponse) []api.ValidationI
 
 // The editor reports a connection that the DAG's workspace lacks, one that
 // fails the admission checks, and one whose provider the field cannot use.
-// The warnings block neither saving nor running.
+// It also warns on each mail oauth block, with the replacement its provider
+// has. The warnings block neither saving nor running.
 func TestEditorConnectionIssues(t *testing.T) {
 	t.Parallel()
 	server := test.SetupServer(t, test.WithConfigMutator(func(c *config.Config) { c.ConnectionsEnabled = true }))
@@ -96,6 +97,32 @@ func TestEditorConnectionIssues(t *testing.T) {
 			fieldPath: "smtp.connection",
 			message:   `smtp: connection "tracker" is an mcp connection, whose token is only for its MCP server; use an oauth2 connection`,
 		},
+		{
+			// The spec lowercases the address, but the path names the key
+			// as written, so the editor finds it.
+			name:      "MixedCaseAddress",
+			spec:      "mail_accounts:\n  Ops@Example.com:\n    imap: {host: mcp.example.com}\n    connection: tracker\nsteps:\n  - run: echo ok\n",
+			fieldPath: `mail_accounts["Ops@Example.com"].connection`,
+			message:   `mail account "Ops@Example.com": connection "tracker" is an mcp connection, whose token is only for its MCP server; use an oauth2 connection`,
+		},
+		{
+			name:      "RefreshTokenOAuthInMailAccount",
+			spec:      "mail_accounts:\n  Support@Example.com:\n    provider: microsoft\n    oauth: {provider: microsoft_refresh, client_id: client, refresh_token: token}\nsteps:\n  - run: echo ok\n",
+			fieldPath: `mail_accounts["Support@Example.com"].oauth`,
+			message:   `mail account "Support@Example.com": the oauth block is deprecated, and keeps working; move its refresh token into a connection with 'dagu connection import', and name the connection with connection: instead`,
+		},
+		{
+			name:      "RefreshTokenOAuthInSMTP",
+			spec:      "smtp:\n  username: ops@gmail.com\n  oauth: {provider: google_refresh, client_id: client, client_secret: secret, refresh_token: token}\nsteps:\n  - run: echo ok\n",
+			fieldPath: "smtp.oauth",
+			message:   `smtp: the oauth block is deprecated, and keeps working; move its refresh token into a connection with 'dagu connection import', and name the connection with connection: instead`,
+		},
+		{
+			name:      "ClientCredentialsOAuthInSMTP",
+			spec:      "smtp:\n  username: ops@example.com\n  oauth: {provider: microsoft, tenant_id: tenant, client_id: client, client_secret: secret}\nsteps:\n  - run: echo ok\n",
+			fieldPath: "smtp.oauth",
+			message:   `smtp: the oauth block is deprecated, and keeps working; name an oauth2 connection with the client_credentials grant with connection: instead`,
+		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
@@ -113,43 +140,32 @@ func TestEditorConnectionIssues(t *testing.T) {
 	}
 }
 
-// With connections on, the editor warns on each mail oauth block, in a
-// mail account and in smtp, pointing to connection: and the import. The
-// blocks stay valid, and with connections off nothing is said.
-func TestEditorOAuthBlockIssues(t *testing.T) {
+// No warning is given for an oauth block that no connection replaces yet,
+// a google_service_account one, for one that a base config holds, which
+// the editor does not show, or for any block while connections are off.
+func TestEditorOAuthBlockQuiet(t *testing.T) {
 	t.Parallel()
-	const spec = `mail_accounts:
-  Support@Example.com:
-    provider: microsoft
-    oauth: {provider: microsoft_refresh, client_id: client, refresh_token: token}
-  team@example.com:
-    password: app-password
-    imap: {host: imap.example.com}
-smtp:
-  username: ops@example.com
-  oauth: {provider: microsoft, tenant_id: tenant, client_id: client, client_secret: secret}
-steps:
-  - run: echo ok
-`
-	on := test.SetupServer(t, test.WithConfigMutator(func(c *config.Config) { c.ConnectionsEnabled = true }))
-	body := validateIssues(t, on, spec)
-	require.True(t, body.Valid)
-	issues := connectionIssues(body)
-	require.Len(t, issues, 2)
-	for i, want := range []struct{ label, fieldPath string }{
-		{`mail account "Support@Example.com"`, `mail_accounts["Support@Example.com"].oauth`},
-		{"smtp", "smtp.oauth"},
-	} {
-		assert.Equal(t, api.ValidationIssueSeverityWarning, issues[i].Severity)
-		assert.True(t, strings.HasPrefix(issues[i].Message, want.label+": the oauth block is deprecated"), issues[i].Message)
-		assert.Contains(t, issues[i].Message, "connection:")
-		assert.Contains(t, issues[i].Message, "dagu connection import")
-		require.NotNil(t, issues[i].FieldPath)
-		assert.Equal(t, want.fieldPath, *issues[i].FieldPath)
-	}
-
+	const refreshBlock = "smtp:\n  username: ops@gmail.com\n  oauth: {provider: google_refresh, client_id: client, client_secret: secret, refresh_token: token}\n"
+	enable := test.WithConfigMutator(func(c *config.Config) { c.ConnectionsEnabled = true })
+	on := test.SetupServer(t, enable)
+	withBase := test.SetupServer(t, enable)
+	require.NoError(t, os.WriteFile(withBase.Config.Paths.BaseConfig, []byte(refreshBlock), 0o600))
 	off := test.SetupServer(t)
-	body = validateIssues(t, off, spec)
-	require.True(t, body.Valid)
-	assert.Empty(t, connectionIssues(body))
+
+	for _, tt := range []struct {
+		name   string
+		server test.Server
+		spec   string
+	}{
+		{name: "ServiceAccount", server: on, spec: "smtp:\n  username: ops@gmail.com\n  oauth: {provider: google_service_account, service_account_json: '{}'}\nsteps:\n  - run: echo ok\n"},
+		{name: "BaseConfig", server: withBase, spec: "steps:\n  - run: echo ok\n"},
+		{name: "ConnectionsOff", server: off, spec: refreshBlock + "steps:\n  - run: echo ok\n"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			body := validateIssues(t, tt.server, tt.spec)
+			require.True(t, body.Valid, body.Errors)
+			assert.Empty(t, connectionIssues(body))
+		})
+	}
 }
