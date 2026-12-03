@@ -97,8 +97,10 @@ func newConnectionRun(t *testing.T) connectionRun {
 			st.Status = connection.TokenStatusConnected
 			st.RefreshToken = "rt-1"
 			st.Account = "ops@example.com"
+			// The token is older than a minute, so a rejection of it refreshes.
+			now := time.Now()
 			st.AccessTokens = map[string]connection.AccessToken{
-				"": {Token: "at-1", ExpiresAt: time.Now().Add(time.Hour), IssuedAt: time.Now()},
+				"": {Token: "at-1", ExpiresAt: now.Add(time.Hour), IssuedAt: now.Add(-time.Hour)},
 			}
 			return nil
 		})

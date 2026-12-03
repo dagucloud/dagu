@@ -62,13 +62,28 @@ func Resolve(ctx context.Context, conns broker.Connections, name string) (*Token
 	if err != nil {
 		return nil, connectionError(name, err)
 	}
-	if conn.Provider == connection.ProviderMicrosoft {
-		return nil, fmt.Errorf("connection %q: mail cannot use a Microsoft connection yet", name)
-	}
-	if conn.Provider == connection.ProviderMCP {
-		return nil, fmt.Errorf("connection %q: mail cannot use an %s connection; its token is only for its MCP server, which mcp.call calls", name, connection.ProviderMCP)
+	if err := refuseProvider(conn.Provider); err != nil {
+		return nil, fmt.Errorf("connection %q: %w", name, err)
 	}
 	return &Token{source: conns, conn: conn}, nil
+}
+
+// Accepts reports whether mail takes a connection of provider, as Resolve
+// does.
+func Accepts(provider connection.Provider) bool {
+	return refuseProvider(provider) == nil
+}
+
+// refuseProvider returns why mail takes no connection of provider, or nil
+// when it takes one.
+func refuseProvider(provider connection.Provider) error {
+	if provider == connection.ProviderMicrosoft {
+		return errors.New("mail cannot use a Microsoft connection yet")
+	}
+	if provider == connection.ProviderMCP {
+		return fmt.Errorf("mail cannot use an %s connection; its token is only for its MCP server, which mcp.call calls", connection.ProviderMCP)
+	}
+	return nil
 }
 
 // CheckIMAP reports why server may not receive the token: its certificate

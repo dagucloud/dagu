@@ -39,7 +39,10 @@ const (
 	// conditionPollInterval spaces the retries of a fixed expect check.
 	conditionPollInterval = 250 * time.Millisecond
 	sweepBudget           = 5 * time.Second
-	shutdownTimeout       = 30 * time.Second
+	// shutdownTimeout bounds closing a browser. A launched browser gets
+	// browserExitTimeout to exit on request, and on Windows its processes
+	// can take about half a minute more to be torn down on a loaded host.
+	shutdownTimeout       = time.Minute
 	finalShotLabel        = "final"
 	failureShotLabel      = "failure"
 	foundNothingShotLabel = "found-nothing"
