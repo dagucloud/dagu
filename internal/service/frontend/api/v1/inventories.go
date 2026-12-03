@@ -30,7 +30,8 @@ func inventoryStoreUnavailable() *Error {
 }
 
 // ListInventoryNodes returns the nodes that match the request's selector,
-// inventory, and name, in name order, one page at a time.
+// inventory, and name, in name order, one page at a time: the nodes of the
+// inventories and the worker nodes.
 func (a *API) ListInventoryNodes(ctx context.Context, request api.ListInventoryNodesRequestObject) (api.ListInventoryNodesResponseObject, error) {
 	if a.inventoryStore == nil {
 		return nil, inventoryStoreUnavailable()
@@ -63,21 +64,38 @@ func (a *API) ListInventoryNodes(ctx context.Context, request api.ListInventoryN
 	if err != nil {
 		return nil, fmt.Errorf("failed to read inventory nodes: %w", err)
 	}
+	workers, conflicts, err := a.listWorkerNodes(ctx, nodes)
+	if err != nil {
+		return nil, err
+	}
 	name := strings.ToLower(valueOf(params.Name))
-	matched := slices.DeleteFunc(inventory.Select(nodes, filters), func(n inventory.ResolvedNode) bool {
-		return (inventoryID != "" && n.InventoryID != inventoryID) ||
-			!strings.Contains(strings.ToLower(n.Name), name)
-	})
+	listed := func(nodeName string, labels ir.Labels) bool {
+		return labels.MatchesFilters(filters) && strings.Contains(strings.ToLower(nodeName), name)
+	}
+	var matched []api.InventoryNode
+	for _, n := range nodes {
+		if (inventoryID == "" || n.InventoryID == inventoryID) && listed(n.Name, n.Labels) {
+			matched = append(matched, toInventoryNode(n))
+		}
+	}
+	// A worker node belongs to no inventory.
+	if inventoryID == "" {
+		for _, w := range workers {
+			if listed(w.Name, w.Labels) {
+				matched = append(matched, toWorkerNode(w))
+			}
+		}
+		slices.SortFunc(matched, func(a, b api.InventoryNode) int { return strings.Compare(a.Name, b.Name) })
+	}
 
 	pg := pagination.NewPaginator(valueOf(params.Page), valueOf(params.PerPage))
 	page := pageOf(matched, pg)
-	items := make([]api.InventoryNode, 0, len(page))
-	for _, n := range page {
-		items = append(items, toInventoryNode(n))
-	}
+	items := append(make([]api.InventoryNode, 0, len(page)), page...)
 	return api.ListInventoryNodes200JSONResponse{
-		Nodes:      items,
-		Pagination: toPagination(pagination.NewPaginatedResult(items, len(matched), pg)),
+		Nodes:           items,
+		Pagination:      toPagination(pagination.NewPaginatedResult(items, len(matched), pg)),
+		NodeCount:       len(nodes) + len(workers),
+		WorkerConflicts: toWorkerConflicts(conflicts),
 	}, nil
 }
 
@@ -90,16 +108,24 @@ func (a *API) GetInventoryNode(ctx context.Context, request api.GetInventoryNode
 	if err != nil {
 		return nil, fmt.Errorf("failed to read inventory nodes: %w", err)
 	}
-	i := slices.IndexFunc(nodes, func(n inventory.ResolvedNode) bool {
-		return strings.EqualFold(n.Name, request.NodeName)
+	if node, ok := findInventoryNode(nodes, request.NodeName); ok {
+		return api.GetInventoryNode200JSONResponse(toInventoryNode(node)), nil
+	}
+	workers, _, err := a.listWorkerNodes(ctx, nodes)
+	if err != nil {
+		return nil, err
+	}
+	i := slices.IndexFunc(workers, func(w inventory.WorkerNode) bool {
+		return strings.EqualFold(w.Name, request.NodeName)
 	})
 	if i < 0 {
 		return api.GetInventoryNode404JSONResponse{Code: api.ErrorCodeNotFound, Message: "Node not found"}, nil
 	}
-	return api.GetInventoryNode200JSONResponse(toInventoryNode(nodes[i])), nil
+	return api.GetInventoryNode200JSONResponse(toWorkerNode(workers[i])), nil
 }
 
-// ListInventoryNodeLabels returns the distinct labels of every node, sorted.
+// ListInventoryNodeLabels returns the distinct labels of every node, worker
+// nodes included, sorted.
 func (a *API) ListInventoryNodeLabels(ctx context.Context, _ api.ListInventoryNodeLabelsRequestObject) (api.ListInventoryNodeLabelsResponseObject, error) {
 	if a.inventoryStore == nil {
 		return nil, inventoryStoreUnavailable()
@@ -108,9 +134,16 @@ func (a *API) ListInventoryNodeLabels(ctx context.Context, _ api.ListInventoryNo
 	if err != nil {
 		return nil, fmt.Errorf("failed to read inventory nodes: %w", err)
 	}
+	workers, _, err := a.listWorkerNodes(ctx, nodes)
+	if err != nil {
+		return nil, err
+	}
 	var labels []string
 	for _, n := range nodes {
 		labels = append(labels, n.Labels.Strings()...)
+	}
+	for _, w := range workers {
+		labels = append(labels, w.Labels.Strings()...)
 	}
 	slices.Sort(labels)
 	return api.ListInventoryNodeLabels200JSONResponse{
@@ -171,15 +204,9 @@ func (a *API) ImportInventories(ctx context.Context, request api.ImportInventori
 	if request.Body == nil {
 		return importRefused("Request body is required", nil), nil
 	}
-	// The inventory decoder refuses unknown fields and data after the array,
-	// so it reads the body as the caller sent it. An in-process caller passes
-	// only the decoded JSON, which holds every field it sent.
-	raw, ok := ctx.Value(inventoryImportBodyKey{}).([]byte)
-	if !ok {
-		var err error
-		if raw, err = json.Marshal(*request.Body); err != nil {
-			return nil, fmt.Errorf("failed to read the imported inventories: %w", err)
-		}
+	raw, err := rawInventoryBody(ctx, *request.Body)
+	if err != nil {
+		return nil, err
 	}
 	invs, err := inventory.DecodeList(raw)
 	if err != nil {
@@ -222,31 +249,46 @@ func (a *API) ImportInventories(ctx context.Context, request api.ImportInventori
 	}, nil
 }
 
-type inventoryImportBodyKey struct{}
+type inventoryBodyKey struct{}
 
-// maxInventoryImportBytes bounds the body of an import, which is read whole
-// before the caller's role is checked.
-const maxInventoryImportBytes int64 = 32 << 20
+// maxInventoryBodyBytes bounds the body of an inventory import or change,
+// which is read whole before the caller's role is checked.
+const maxInventoryBodyBytes int64 = 32 << 20
 
-// inventoryImportBodyMiddleware keeps the body of an inventory import as it
-// arrived. The generated handler decodes only the first JSON value and drops
-// unknown fields, and an import must refuse both.
-func inventoryImportBodyMiddleware(mountedAPIPath string) func(http.Handler) http.Handler {
-	importPath := strings.TrimSuffix(mountedAPIPath, "/") + "/inventory-imports"
+// rawInventoryBody returns the body of an inventory import or change as the
+// caller sent it, since the inventory decoder refuses unknown fields and data
+// after the value. An in-process caller passes only the decoded JSON, which
+// holds every field it sent.
+func rawInventoryBody(ctx context.Context, decoded any) ([]byte, error) {
+	if raw, ok := ctx.Value(inventoryBodyKey{}).([]byte); ok {
+		return raw, nil
+	}
+	raw, err := json.Marshal(decoded)
+	if err != nil {
+		return nil, fmt.Errorf("failed to read the request body: %w", err)
+	}
+	return raw, nil
+}
+
+// inventoryBodyMiddleware keeps the body of an inventory import or change as
+// it arrived. The generated handler decodes only the first JSON value and
+// drops unknown fields, and these requests must refuse both.
+func inventoryBodyMiddleware(mountedAPIPath string) func(http.Handler) http.Handler {
+	base := strings.TrimSuffix(mountedAPIPath, "/")
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if r.Method != http.MethodPost || r.URL.Path != importPath {
+			if !isInventoryBodyRequest(r, base) {
 				next.ServeHTTP(w, r)
 				return
 			}
-			body := http.MaxBytesReader(w, r.Body, maxInventoryImportBytes)
+			body := http.MaxBytesReader(w, r.Body, maxInventoryBodyBytes)
 			raw, err := io.ReadAll(body)
 			_ = body.Close()
 			if _, ok := errors.AsType[*http.MaxBytesError](err); ok {
 				WriteErrorResponse(w, &Error{
 					HTTPStatus: http.StatusRequestEntityTooLarge,
 					Code:       api.ErrorCodePayloadTooLarge,
-					Message:    fmt.Sprintf("an inventory import is at most %d bytes", maxInventoryImportBytes),
+					Message:    fmt.Sprintf("an inventory request is at most %d bytes", maxInventoryBodyBytes),
 				})
 				return
 			}
@@ -254,12 +296,12 @@ func inventoryImportBodyMiddleware(mountedAPIPath string) func(http.Handler) htt
 				WriteErrorResponse(w, &Error{
 					HTTPStatus: http.StatusBadRequest,
 					Code:       api.ErrorCodeBadRequest,
-					Message:    "failed to read the imported inventories",
+					Message:    "failed to read the request body",
 				})
 				return
 			}
 			r.Body = io.NopCloser(bytes.NewReader(raw))
-			next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), inventoryImportBodyKey{}, raw)))
+			next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), inventoryBodyKey{}, raw)))
 		})
 	}
 }
@@ -324,11 +366,11 @@ func toInventoryNode(n inventory.ResolvedNode) api.InventoryNode {
 	return api.InventoryNode{
 		Name:      n.Name,
 		Kind:      api.InventoryNodeKindSsh,
-		Inventory: api.InventoryRef{Id: n.InventoryID, Name: n.InventoryName},
+		Inventory: &api.InventoryRef{Id: n.InventoryID, Name: n.InventoryName},
 		Host:      n.Host,
-		Port:      n.Port,
+		Port:      new(n.Port),
 		User:      ptrOf(n.User),
-		Auth: api.InventoryNodeAuth{
+		Auth: &api.InventoryNodeAuth{
 			KeyPath:          ptrOf(n.Auth.Key),
 			KeySecret:        ptrOf(n.Auth.KeySecret),
 			PasswordSecret:   ptrOf(n.Auth.PasswordSecret),
@@ -336,9 +378,9 @@ func toInventoryNode(n inventory.ResolvedNode) api.InventoryNode {
 		},
 		Bastion:       ptrOf(n.Bastion),
 		HostKey:       ptrOf(n.HostKey),
-		StrictHostKey: n.StrictHostKey,
+		StrictHostKey: new(n.StrictHostKey),
 		Shell:         ptrOf(n.Shell),
-		Timeout:       n.Timeout.String(),
+		Timeout:       new(n.Timeout.String()),
 		Labels:        append([]string{}, labels...),
 		Description:   ptrOf(n.Description),
 		Disabled:      n.Disabled,

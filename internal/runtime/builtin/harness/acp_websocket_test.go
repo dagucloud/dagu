@@ -150,7 +150,10 @@ func TestACPHeartbeat(t *testing.T) {
 	defer server.Close()
 	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
 	defer cancel()
-	conn, _, err := websocket.Dial(ctx, strings.Replace(server.URL, "http", "ws", 1), nil)
+	conn, response, err := websocket.Dial(ctx, strings.Replace(server.URL, "http", "ws", 1), nil)
+	if response != nil && response.Body != nil {
+		_ = response.Body.Close()
+	}
 	require.NoError(t, err)
 	defer func() { _ = conn.CloseNow() }()
 	readerDone := make(chan struct{})
@@ -202,8 +205,9 @@ func TestACPBearerSubprotocol(t *testing.T) {
 }
 
 // TestACPWebSocket checks remote framing, authentication, permissions, and failures.
+// The deadline of the wait run passes once its prompt reached the peer.
 func TestACPWebSocket(t *testing.T) {
-	server, _, cancelled := newACPWebSocketPeer(t, false)
+	t.Parallel()
 	for _, tc := range []struct {
 		path, policy, wantError string
 		container               bool
@@ -218,6 +222,8 @@ func TestACPWebSocket(t *testing.T) {
 		{path: "/wait", wantError: "deadline exceeded"},
 	} {
 		t.Run(tc.path+tc.policy, func(t *testing.T) {
+			t.Parallel()
+			server, prompted, cancelled := newACPWebSocketPeer(t, false)
 			def := &ir.HarnessDefinition{Protocol: "acp", Transport: "websocket", URL: strings.Replace(server.URL, "http", "ws", 1) + tc.path, Cwd: "/remote/workspace",
 				Headers: map[string]string{"Authorization": "Bearer ${ACP_TOKEN}", "X-Agent": "test-value"}}
 			cfg := map[string]any{"provider": "remote"}
@@ -237,7 +243,11 @@ func TestACPWebSocket(t *testing.T) {
 			var out, stderr bytes.Buffer
 			exec.SetStdout(&out)
 			exec.SetStderr(&stderr)
-			err = exec.Run(ctx)
+			runCtx := context.Context(ctx)
+			if tc.path == "/wait" {
+				runCtx = expireWhen(ctx, prompted)
+			}
+			err = exec.Run(runCtx)
 			if tc.wantError != "" {
 				require.ErrorContains(t, err, tc.wantError)
 				require.Empty(t, out.String())
@@ -328,6 +338,7 @@ func TestACPWebSocketStop(t *testing.T) {
 // resolves to a remote agent: DAG-level options it inherited are dropped, while
 // options set on the step itself are still rejected.
 func TestACPRemoteInheritedOptions(t *testing.T) {
+	t.Parallel()
 	server, _, _ := newACPWebSocketPeer(t, false)
 	def := &ir.HarnessDefinition{Protocol: "acp", Transport: "websocket", URL: strings.Replace(server.URL, "http", "ws", 1) + "/echo", Cwd: "/remote/workspace"}
 	for _, tc := range []struct {
@@ -340,6 +351,7 @@ func TestACPRemoteInheritedOptions(t *testing.T) {
 		{name: "explicit", wantError: `does not accept CLI option "model"`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			step := ir.Step{ExecutorConfig: ir.ExecutorConfig{Config: map[string]any{"provider": "remote", "model": "sonnet"}}, Commands: []ir.CommandEntry{{Command: "hello"}}}
 			if tc.inherited != nil {
 				step.ExecutorConfig.Metadata = map[string]any{ir.HarnessInheritedOptionsKey: tc.inherited}
@@ -364,6 +376,7 @@ func TestACPRemoteInheritedOptions(t *testing.T) {
 
 // TestACPCleartextWarning flags credentials sent unencrypted beyond the local host.
 func TestACPCleartextWarning(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		url  string
 		warn bool
@@ -373,6 +386,7 @@ func TestACPCleartextWarning(t *testing.T) {
 		{url: "ws://127.0.0.1:9/acp"},
 	} {
 		t.Run(tc.url, func(t *testing.T) {
+			t.Parallel()
 			def := &ir.HarnessDefinition{Protocol: "acp", Transport: "websocket", URL: tc.url, Cwd: "/remote/workspace", Headers: map[string]string{"Authorization": "Bearer token"}}
 			step := ir.Step{ExecutorConfig: ir.ExecutorConfig{Config: map[string]any{"provider": "remote"}}, Commands: []ir.CommandEntry{{Command: "hello"}}}
 			ctx := newHarnessTestContext(t, &ir.DAG{Harnesses: ir.HarnessDefinitions{"remote": def}}, step)

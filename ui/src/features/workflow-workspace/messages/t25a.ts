@@ -13,4 +13,10 @@ export default defineMessages({
   ja: {
     'Close logs sheet': 'ログシートを閉じる',
   },
+  de: {
+    'Close logs sheet': 'Protokoll schließen',
+  },
+  fr: {
+    'Close logs sheet': 'Fermer le panneau des journaux',
+  },
 });

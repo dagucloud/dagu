@@ -24,6 +24,8 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/runtime/executor"
 	"github.com/dagucloud/dagu/v2/internal/runtime/modelusage"
 	"github.com/dagucloud/dagu/v2/internal/runtime/workspacebundle"
+	"github.com/dagucloud/dagu/v2/internal/spec"
+	"github.com/dagucloud/dagu/v2/internal/workspace"
 )
 
 var (
@@ -126,12 +128,20 @@ func (r *Runner) ShouldRun(_ context.Context, req executor.SubWorkflowRequest) b
 	if req.RunID == "" || req.RootDAGRun.Zero() {
 		return false
 	}
+	// A run bound to a worker node runs on that worker (RFC 013 §Bound runs).
+	if req.TargetWorkerID != "" {
+		return true
+	}
 	if req.DAG.ForceLocal {
 		return false
 	}
-	// A run bound to a node runs on the host that runs its parent (RFC 013
-	// §Bound runs). A coordinator task would also drop the binding.
+	// A run bound to an SSH node runs on the host that runs its parent.
 	if req.Node != "" {
+		return false
+	}
+	// So does a child of a narrowed run, which adds to its parent's record of
+	// the list.
+	if len(req.TargetNodes) > 0 {
 		return false
 	}
 	if len(req.WorkerSelector) > 0 {
@@ -315,7 +325,13 @@ func (r *Runner) dispatchRetryWithStatus(
 }
 
 func (r *Runner) buildStartTask(req executor.SubWorkflowRequest) (*dispatch.DispatchTask, error) {
-	opts, err := r.taskOptions(req, executor.WithTaskParams(req.Params), executor.WithTriggerType(ir.TriggerTypeSubDAG))
+	params := req.Params
+	// A command step's child loads the parent's definition, so it takes the
+	// parent run's param values.
+	if req.NodeStep != "" && req.ParentDAG != nil {
+		params = strings.Join(spec.QuoteRuntimeParams(req.ParentDAG.Params, req.ParentDAG.ParamDefs), " ")
+	}
+	opts, err := r.taskOptions(req, executor.WithTaskParams(params), executor.WithTriggerType(ir.TriggerTypeSubDAG))
 	if err != nil {
 		return nil, err
 	}
@@ -386,6 +402,17 @@ func (r *Runner) taskOptions(
 		executor.WithRootDagRun(req.RootDAGRun),
 		executor.WithParentDagRun(req.ParentDAGRun),
 		executor.WithWorkerSelector(cloneMap(req.WorkerSelector)),
+	}
+	if req.TargetWorkerID != "" {
+		options = append(options,
+			executor.WithTargetWorkerID(req.TargetWorkerID),
+			executor.WithBoundNode(req.Node, req.NodeStep),
+		)
+	}
+	// A child of a narrowed run keeps the list, which narrows the steps
+	// with nodes of its own child runs.
+	if len(req.TargetNodes) > 0 {
+		options = append(options, executor.WithTargetNodes(req.TargetNodes))
 	}
 	if req.ParallelItem != "" {
 		options = append(options, executor.WithParallelItem(req.ParallelItem))
@@ -596,7 +623,7 @@ func (r *Runner) getFullStatus(
 
 func statusToRunStatus(status *ir.DAGRunStatus, runID string) *ir.RunStatus {
 	nodes := status.NodesInRunOrder()
-	return &ir.RunStatus{
+	result := &ir.RunStatus{
 		Name:               status.Name,
 		DAGRunID:           runID,
 		Params:             status.Params,
@@ -606,7 +633,32 @@ func statusToRunStatus(status *ir.DAGRunStatus, runID string) *ir.RunStatus {
 		PreconditionNotMet: preconditionNotMet(status),
 		PendingStepRetries: ir.PendingStepRetriesFromStatus(status),
 		ModelUsage:         status.ModelUsageTotal(),
+		ConnectionCause:    status.ConnectionCause(),
+		Steps:              stepProgress(status),
+		StartedAt:          status.StartedAt,
+		FinishedAt:         status.FinishedAt,
 	}
+	if failed := lastFailedNode(status); failed != nil {
+		result.FailedStep = failed.Step.Name
+	}
+	if ws, state := workspace.WorkspaceLabelFromLabels(ir.NewLabels(status.Labels)); state == workspace.WorkspaceLabelInvalid {
+		result.ConnectionCause = nil
+	} else {
+		result.CauseWorkspace = ws
+	}
+	return result
+}
+
+// stepProgress counts the steps of a run that succeeded, as the run view
+// does. Handlers are not counted.
+func stepProgress(status *ir.DAGRunStatus) *ir.StepProgress {
+	progress := &ir.StepProgress{Total: len(status.Nodes)}
+	for _, node := range status.Nodes {
+		if node != nil && node.Status == ir.NodeSucceeded {
+			progress.Done++
+		}
+	}
+	return progress
 }
 
 // childFailure returns the error of a failed child run: the error of the step
@@ -616,6 +668,15 @@ func childFailure(status *ir.DAGRunStatus, runID string) error {
 	if status.Status != ir.Failed {
 		return nil
 	}
+	lastFailed := lastFailedNode(status)
+	if lastFailed == nil {
+		return fmt.Errorf("sub DAG run %s failed with status: %s", runID, status.Status)
+	}
+	return errors.New(lastFailed.Error)
+}
+
+// lastFailedNode returns the step or handler that failed last with an error.
+func lastFailedNode(status *ir.DAGRunStatus) *ir.Node {
 	var lastFailed *ir.Node
 	var lastFinishedAt time.Time
 	for _, node := range status.NodesInRunOrder() {
@@ -628,10 +689,7 @@ func childFailure(status *ir.DAGRunStatus, runID string) error {
 			lastFailed, lastFinishedAt = node, finishedAt
 		}
 	}
-	if lastFailed == nil {
-		return fmt.Errorf("sub DAG run %s failed with status: %s", runID, status.Status)
-	}
-	return errors.New(lastFailed.Error)
+	return lastFailed
 }
 
 func preconditionNotMet(status *ir.DAGRunStatus) bool {

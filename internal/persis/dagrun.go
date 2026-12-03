@@ -54,6 +54,9 @@ type DAGRunStatusQuery struct {
 	// FullStatus returns each status whole, with its nodes, where a run
 	// index would serve a summary.
 	FullStatus bool
+	// SkipStatusCache keeps the statuses that the query reads out of the
+	// shared status cache.
+	SkipStatusCache bool
 	// ExcludeDAGNames drops the runs of these DAGs. A cursor records only
 	// whether it is set, so a page stays valid when the names change.
 	ExcludeDAGNames []string
@@ -80,6 +83,10 @@ type DAGRunCreateAttemptRequest struct {
 	DAGRunID   string
 	AttemptID  string
 	Retry      bool
+
+	// UniqueAttemptID refuses an AttemptID that an attempt of the run already
+	// holds, with dagrun.ErrAttemptIDExists.
+	UniqueAttemptID bool
 }
 
 // DAGRunLatestAttemptQuery selects the newest visible attempt for a DAG.
@@ -187,6 +194,9 @@ type DAGRunCreateAttemptOptions struct {
 	Retry bool
 	// AttemptID uses a caller-assigned attempt identifier when non-empty.
 	AttemptID string
+	// UniqueAttemptID refuses an AttemptID that an attempt of the run already
+	// holds, with dagrun.ErrAttemptIDExists.
+	UniqueAttemptID bool
 	// Ephemeral creates the run in the ephemeral store, where no listing,
 	// retention pass or event reaches it. It applies only to a new root run.
 	Ephemeral bool
@@ -219,6 +229,9 @@ type DAGRunListOptions struct {
 	Unbounded bool
 	// FullStatus returns each status whole, with its nodes.
 	FullStatus bool
+	// SkipStatusCache keeps the statuses that the query reads out of the
+	// shared status cache, for a caller that keeps what it needs itself.
+	SkipStatusCache bool
 	// ExcludeBackfill drops backfill runs.
 	ExcludeBackfill bool
 	// OnlyBackfill keeps only backfill runs.

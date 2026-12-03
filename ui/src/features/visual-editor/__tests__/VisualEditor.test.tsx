@@ -4,7 +4,7 @@
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { NodeStatus } from '@/api/v1/schema';
+import { DAGType, NodeStatus } from '@/api/v1/schema';
 import { UserPreferencesProvider } from '@/contexts/UserPreference';
 import { parseDagDoc } from '../doc/parse';
 import { realSchema } from '../inspector/__tests__/realSchema';
@@ -50,7 +50,9 @@ vi.mock('@/hooks/useDAGRunSSE', () => ({
     shouldUseFallback: true,
   }),
 }));
-vi.mock('@/contexts/AuthContext', () => ({ useCanExecute: () => true }));
+vi.mock('@/contexts/AuthContext', () => ({
+  useCanExecuteForWorkspace: () => true,
+}));
 vi.mock('@/contexts/RemoteNodeContext', () => ({
   useRemoteNode: () => 'local',
 }));
@@ -296,6 +298,46 @@ describe.skipIf(realSchema === null)('VisualEditor', () => {
 
     expect(state.text).toContain('- name: http_request');
     expect(state.text).not.toContain('depends');
+  });
+
+  // A file without a `type` key has the type of the base config, which only
+  // the DAG that the server built shows.
+  describe('a type from the base config', () => {
+    const steps =
+      'steps:\n  - name: a\n    run: echo a\n  - name: b\n    run: echo b\n';
+    const chainBase = {
+      issues: [],
+      dag: { name: 'example', type: DAGType.chain },
+    };
+    const edgeIds = () =>
+      [...document.querySelectorAll('[data-flow-edge]')].map((edge) =>
+        edge.getAttribute('data-flow-edge')
+      );
+
+    it('draws the order of the chain', () => {
+      renderEditor({ initial: steps, validation: chainBase });
+
+      expect(edgeIds()).toEqual(['order:steps[0]->steps[1]']);
+    });
+
+    it('adds a step with no depends', () => {
+      renderEditor({ initial: steps, validation: chainBase });
+
+      fireEvent.keyDown(screen.getByTestId('ve-canvas'), { key: 'n' });
+      const search = paletteSearch();
+      fireEvent.change(search, { target: { value: 'http.request' } });
+      fireEvent.keyDown(search, { key: 'Enter' });
+
+      expect(state.text).toContain('- name: http_request');
+      expect(state.text).not.toContain('depends');
+    });
+
+    // The details of the server can lag a `type` key that was just typed.
+    it('follows the type that the file sets', () => {
+      renderEditor({ initial: `type: graph\n${steps}`, validation: chainBase });
+
+      expect(edgeIds()).toEqual([]);
+    });
   });
 
   // The flow of the definition of done: add a step after a selected step,
@@ -626,10 +668,12 @@ describe.skipIf(realSchema === null)('VisualEditor', () => {
     expect(screen.getByLabelText('Top to bottom')).toBeInTheDocument();
   });
 
-  // There is no bar above the canvas: the controls sit on the canvas.
+  // There is no bar above the canvas: the controls sit on the canvas. The
+  // saved definition starts from the header, so the bar has only the draft run.
   it('puts the run, history and workflow controls on the canvas', () => {
     renderEditor({
       initial: yamlArraySteps,
+      isDirty: true,
       toolbarStart: <button type="button">Start</button>,
       toolbarTrail: <button type="button">Trail</button>,
       workflowPanel: <p>About the workflow</p>,
@@ -637,7 +681,13 @@ describe.skipIf(realSchema === null)('VisualEditor', () => {
     });
 
     const toolbar = within(screen.getByTestId('ve-toolbar'));
-    for (const name of ['Trail', 'Undo', 'Redo', 'Run', 'Workflow']) {
+    for (const name of [
+      'Trail',
+      'Undo',
+      'Redo',
+      'Run unsaved draft',
+      'Workflow',
+    ]) {
       expect(toolbar.getByRole('button', { name })).toBeInTheDocument();
     }
     expect(toolbar.getByRole('button', { name: 'YAML' })).toBeInTheDocument();
@@ -1048,22 +1098,38 @@ describe.skipIf(realSchema === null)('VisualEditor', () => {
         t.clean();
       });
 
-      it('stays in the form while the user clicks other steps', () => {
+      it('shows the YAML of the next clicked step, not its form, after the form was open', () => {
         const t = setup();
         fireEvent.click(screen.getByTestId('ve-canvas-node-steps[0]'));
         fireEvent.click(t.bar.getByRole('button', { name: 'Form' }));
 
         fireEvent.click(screen.getByTestId('ve-canvas-node-steps[2]'));
 
-        expect(t.body.getByTestId('ve-inspector')).toBeInTheDocument();
-        expect(t.onFormVisibleChange).not.toHaveBeenLastCalledWith(false);
+        expect(t.body.queryByTestId('ve-inspector')).toBeNull();
+        expect(t.onFormVisibleChange).toHaveBeenLastCalledWith(false);
         t.clean();
       });
     });
 
-    it('stays on the form while the user clicks other steps', () => {
+    it('shows the YAML of a clicked step, not its form, after the form was open', () => {
       renderEditorWithBar({ initial: yamlArraySteps });
       openForm('ve-canvas-node-steps[0]');
+
+      fireEvent.click(screen.getByTestId('ve-canvas-node-steps[2]'));
+
+      expect(screen.queryByTestId('ve-inspector')).toBeNull();
+    });
+
+    // A host without a YAML view, as the editor of a child document, has
+    // the form as its one view of a step: a click moves it to that step.
+    it('keeps the form on a clicked step when the host has no YAML view', () => {
+      renderEditor({ initial: yamlArraySteps });
+      fireEvent.doubleClick(screen.getByTestId('ve-canvas-node-steps[0]'));
+      expect(
+        within(screen.getByTestId('ve-inspector')).getByRole('heading', {
+          name: 'fetch',
+        })
+      ).toBeInTheDocument();
 
       fireEvent.click(screen.getByTestId('ve-canvas-node-steps[2]'));
 

@@ -21,6 +21,9 @@ import { UserPreferencesProvider } from '@/contexts/UserPreference';
 import { I18nProvider } from '@/i18n/I18nProvider';
 import { dispatchHandledEscape } from '@/test/keyboard';
 import Layout from '../Layout';
+import { preloadStaticCatalogs } from '@/test/catalogs';
+
+preloadStaticCatalogs();
 
 vi.mock('@/components/LicenseBadge', () => ({ LicenseBadge: () => null }));
 

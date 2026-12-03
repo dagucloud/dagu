@@ -40,6 +40,7 @@ func requireExecuteError(t *testing.T, result *mcpsdk.CallToolResult, code, fiel
 }
 
 func TestExecuteStartWithWaitReturnsRunResult(t *testing.T) {
+	t.Parallel()
 	server := mcptest.NewServer(t)
 	server.CreateDAG(t, "mcp_execute_wait", `steps:
   - name: main
@@ -78,6 +79,7 @@ func TestExecuteStartWithWaitReturnsRunResult(t *testing.T) {
 }
 
 func TestExecuteStartWithWaitReturnsAtWaitingCheckpoint(t *testing.T) {
+	t.Parallel()
 	server := mcptest.NewServer(t)
 	server.CreateWaitingDAG(t, "mcp_execute_waiting")
 	session := server.Connect(t, "")
@@ -127,6 +129,7 @@ func stepNamed(t *testing.T, steps []any, name string) map[string]any {
 }
 
 func TestExecuteStartAcceptsParamsObject(t *testing.T) {
+	t.Parallel()
 	server := mcptest.NewServer(t)
 	server.CreateDAG(t, "mcp_execute_params", `params:
   - MSG: hello
@@ -150,6 +153,7 @@ steps:
 // A run started for a slot gets that slot's window; a time no schedule fires
 // is accepted with a warning.
 func TestExecuteStartForScheduleSlot(t *testing.T) {
+	t.Parallel()
 	server := mcptest.NewServer(t)
 	server.CreateDAG(t, "mcp_execute_slot", `schedule: "0 * * * *"
 steps:
@@ -181,6 +185,7 @@ steps:
 }
 
 func TestExecuteInputErrorsAreStructured(t *testing.T) {
+	t.Parallel()
 	server := mcptest.NewServer(t)
 	session := server.Connect(t, "")
 
@@ -240,6 +245,7 @@ func TestExecuteInputErrorsAreStructured(t *testing.T) {
 }
 
 func TestExecuteStartUnknownDAGReturnsNotFound(t *testing.T) {
+	t.Parallel()
 	server := mcptest.NewServer(t)
 	session := server.Connect(t, "")
 
@@ -304,6 +310,7 @@ func requireAttemptID(t *testing.T, run map[string]any) string {
 // Deciding both steps of the waiting fixture lets the run resume and use the
 // values the decisions supplied.
 func TestExecuteDecisionsResumeWaitingRun(t *testing.T) {
+	t.Parallel()
 	const dagName = "mcp_execute_decide"
 
 	server := mcptest.NewServer(t)
@@ -353,6 +360,7 @@ func TestExecuteDecisionsResumeWaitingRun(t *testing.T) {
 }
 
 func TestExecuteRejectEndsRun(t *testing.T) {
+	t.Parallel()
 	const dagName = "mcp_execute_reject"
 
 	server := mcptest.NewServer(t)
@@ -377,6 +385,7 @@ func TestExecuteRejectEndsRun(t *testing.T) {
 // A push-back resumes the run in a new attempt, so a decision based on the
 // attempt read before the push-back is refused.
 func TestExecuteRefusesDecisionFromEarlierAttempt(t *testing.T) {
+	t.Parallel()
 	const dagName = "mcp_execute_push_back"
 
 	server := mcptest.NewServer(t)
@@ -435,6 +444,7 @@ func TestExecuteRefusesDecisionFromEarlierAttempt(t *testing.T) {
 }
 
 func TestExecuteDecidesSubDAGRunStep(t *testing.T) {
+	t.Parallel()
 	const (
 		parentName = "mcp_execute_parent"
 		childName  = "mcp_execute_child"
@@ -482,10 +492,16 @@ func TestExecuteDecidesSubDAGRunStep(t *testing.T) {
 	require.Equal(t, "child_gate", output["stepName"])
 
 	require.NotEqual(t, "waiting", readStep(t, readRun(t, session, parentName, dagRunID, subRunID), "child_gate")["statusLabel"])
+
+	// The approval resumes the parent run in a new `dagu retry` process, which
+	// finishes the child. Waiting for the parent keeps that process inside the
+	// test's home.
+	server.WaitForDAGRunStatus(t, parentName, dagRunID, api.StatusSuccess)
 }
 
 // Refused decisions leave the waiting run untouched, so the cases share one run.
 func TestExecuteDecisionErrors(t *testing.T) {
+	t.Parallel()
 	const dagName = "mcp_execute_decision_errors"
 
 	server := mcptest.NewServer(t)
@@ -561,6 +577,7 @@ func TestExecuteDecisionErrors(t *testing.T) {
 
 // The backfill actions plan, submit, and cancel a backfill of past slots.
 func TestExecuteBackfill(t *testing.T) {
+	t.Parallel()
 	server := mcptest.NewServer(t)
 	server.CreateDAG(t, "mcp_backfill", `schedule: "0 2 * * *"
 steps:
@@ -634,6 +651,7 @@ steps:
 }
 
 func TestExecuteBackfillInputErrors(t *testing.T) {
+	t.Parallel()
 	server := mcptest.NewServer(t)
 	session := server.Connect(t, "")
 

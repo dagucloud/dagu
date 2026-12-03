@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 	"github.com/dagucloud/dagu/v2/internal/executor/registry"
@@ -17,12 +18,13 @@ import (
 )
 
 var _ executor.NodesExecutor = (*parallelExecutor)(nil)
+var _ executor.ProgressCallbackAware = (*nodesExecutor)(nil)
 
-// Statuses of the aggregate entries of nodes that did not run.
-const (
-	nodeStatusDisabled   = "disabled"
-	nodeStatusNotStarted = "not_started"
-)
+// nodesExecutor runs a step with nodes. Unlike a parallel step, it reports
+// progress of its own: a change in its node run counts.
+type nodesExecutor struct {
+	*parallelExecutor
+}
 
 // nodeDispatch is the state of a step with nodes (RFC 013), which runs as a
 // parallel step over one bound child run per node, with its own failure
@@ -30,12 +32,31 @@ const (
 type nodeDispatch struct {
 	// matched lists the matched nodes in name order.
 	matched []executor.NodeRun
+	// reuse holds the run IDs of the nodes whose earlier child run the step
+	// keeps.
+	reuse map[string]bool
 	// keepGoing starts the remaining nodes after one fails.
 	keepGoing bool
 	// failed records that a node failed.
 	failed bool
-	// started holds the run IDs of the nodes that started.
-	started map[string]struct{}
+	// started holds when each node that started first did so, by run ID.
+	started map[string]time.Time
+	// finished holds when each node last returned, by run ID.
+	finished map[string]time.Time
+	// active holds the run IDs of the nodes with an attempt in flight.
+	active map[string]bool
+	// retries counts the step retries of each node that are queued and have
+	// not started, by run ID.
+	retries map[string]int
+	// resultless holds the run IDs of the nodes whose last attempt returned
+	// no result, whatever an earlier attempt returned.
+	resultless map[string]bool
+	// changed marks a change the step's records do not show yet.
+	changed bool
+	// reported holds the counts last reported to the runner.
+	reported ir.NodeRunCounts
+	// progress asks the runner to write the run status.
+	progress func()
 	// maxOutputSize limits the aggregate the step writes.
 	maxOutputSize int
 }
@@ -52,6 +73,13 @@ type nodeResult struct {
 	Status       string            `json:"status"`
 }
 
+// nodeSummary counts a step's matched nodes by outcome.
+type nodeSummary struct {
+	Total     int `json:"total"`
+	Succeeded int `json:"succeeded"`
+	Failed    int `json:"failed"`
+}
+
 func newNodesExecutor(ctx context.Context, step ir.Step) (executor.Executor, error) {
 	if step.Nodes == nil {
 		return nil, fmt.Errorf("step %q sets no nodes", step.Name)
@@ -64,19 +92,24 @@ func newNodesExecutor(ctx context.Context, step ir.Step) (executor.Executor, err
 	if dag := runctx.GetContext(ctx).DAG; dag != nil && dag.MaxOutputSize > 0 {
 		maxOutputSize = dag.MaxOutputSize
 	}
-	return &parallelExecutor{
+	return &nodesExecutor{parallelExecutor: &parallelExecutor{
 		step:          step,
 		workDir:       dir,
 		maxConcurrent: max(step.Nodes.MaxConcurrent, ir.DefaultNodeMaxConcurrent),
 		results:       make(map[string]*ir.RunStatus),
 		children:      make(map[string]*executor.SubDAGExecutor),
 		cancel:        make(chan struct{}),
+		workspace:     runCauseWorkspace(ctx),
 		nodes: &nodeDispatch{
 			keepGoing:     step.Nodes.KeepGoing,
-			started:       make(map[string]struct{}),
+			started:       make(map[string]time.Time),
+			finished:      make(map[string]time.Time),
+			active:        make(map[string]bool),
+			retries:       make(map[string]int),
+			resultless:    make(map[string]bool),
 			maxOutputSize: maxOutputSize,
 		},
-	}, nil
+	}}, nil
 }
 
 // SetNodes implements executor.NodesExecutor.
@@ -84,12 +117,27 @@ func (e *parallelExecutor) SetNodes(matched []executor.NodeRun) {
 	e.lock.Lock()
 	defer e.lock.Unlock()
 	e.nodes.matched = matched
+	e.nodes.reuse = make(map[string]bool)
 	e.runParamsList = nil
 	for _, node := range matched {
-		if !node.Disabled {
+		if node.Runs() {
 			e.runParamsList = append(e.runParamsList, node.Run)
 		}
+		if node.Reuse {
+			e.nodes.reuse[node.Run.RunID] = true
+		}
 	}
+}
+
+// reusesNode reports whether the step keeps the earlier result of a node's
+// child run instead of running it.
+func (e *parallelExecutor) reusesNode(runID string) bool {
+	if e.nodes == nil {
+		return false
+	}
+	e.lock.Lock()
+	defer e.lock.Unlock()
+	return e.nodes.reuse[runID]
 }
 
 // checkNodeChild fails a dag.run step with nodes before any child starts when
@@ -127,27 +175,85 @@ func (e *parallelExecutor) startsNoMoreNodes() bool {
 }
 
 // dropUnstartedNodes removes the first attempts of nodes that never started.
-// Retries of nodes that did start remain, since a running node finishes.
+// Retries of nodes that did start remain, since a running node finishes, and
+// so do the nodes whose earlier result the step keeps, since they run nothing.
 func (e *parallelExecutor) dropUnstartedNodes(pending []scheduledAttempt) []scheduledAttempt {
 	e.lock.Lock()
 	defer e.lock.Unlock()
 	kept := pending[:0]
 	for _, attempt := range pending {
-		if _, started := e.nodes.started[attempt.runParams.RunID]; started {
+		if _, started := e.nodes.started[attempt.runParams.RunID]; started || attempt.reuse {
 			kept = append(kept, attempt)
 		}
 	}
 	return kept
 }
 
-// noteNodeStart records that a node's child run started.
+// noteNodeStart records that a node's child run started. A retry of the node
+// keeps the time of its first start.
 func (e *parallelExecutor) noteNodeStart(runID string) {
 	if e.nodes == nil {
 		return
 	}
 	e.lock.Lock()
 	defer e.lock.Unlock()
-	e.nodes.started[runID] = struct{}{}
+	if _, started := e.nodes.started[runID]; !started {
+		e.nodes.started[runID] = time.Now()
+	} else if e.nodes.retries[runID] > 0 {
+		// One attempt of a node runs at a time, so a node that starts
+		// again starts one of its queued retries.
+		e.nodes.retries[runID]--
+	}
+	e.nodes.active[runID] = true
+	e.nodes.changed = true
+}
+
+// noteNodeFinish records that an attempt of a node's child run returned,
+// with result or without one, and queued retries more of its steps. Both
+// change at once, so a record never shows a node that will retry as done.
+func (e *parallelExecutor) noteNodeFinish(runID string, result *ir.RunStatus, retries int) {
+	if e.nodes == nil {
+		return
+	}
+	e.lock.Lock()
+	defer e.lock.Unlock()
+	e.nodes.finished[runID] = time.Now()
+	e.nodes.active[runID] = false
+	e.nodes.retries[runID] += retries
+	e.nodes.resultless[runID] = result == nil
+	e.nodes.changed = true
+}
+
+// nodeRunStatus returns the status of a matched node's run. ended tells that
+// the step has ended, after which no attempt of a node runs. A node runs while
+// an attempt is in flight or a step retry is queued. A node whose last attempt
+// returned no result failed. Callers hold e.lock.
+func (e *parallelExecutor) nodeRunStatus(node executor.NodeRun, ended bool) ir.NodeRunStatus {
+	if node.Disabled {
+		return ir.NodeRunDisabled
+	}
+	if node.Removed {
+		return ir.NodeRunRemoved
+	}
+	id := node.Run.RunID
+	if _, started := e.nodes.started[id]; !started {
+		return ir.NodeRunNotStarted
+	}
+	busy := e.nodes.active[id] || e.nodes.retries[id] > 0
+	result, returned := e.results[id]
+	returned = returned && !e.nodes.resultless[id]
+	switch {
+	case busy && e.cancelled():
+		return ir.NodeRunAborted
+	case busy && !ended:
+		return ir.NodeRunRunning
+	case returned:
+		return ir.NodeRunStatusOf(result.Status)
+	case e.cancelled():
+		return ir.NodeRunAborted
+	default:
+		return ir.NodeRunFailed
+	}
 }
 
 // noteNodeResult records a node that failed. A node with a step retry pending
@@ -168,39 +274,39 @@ func (e *parallelExecutor) noteNodeResult(res attemptResult) {
 	}
 }
 
-// nodeEntries returns the step's aggregate entries in name order, a summary
-// of them, and the outputs of the nodes that succeeded. Callers hold e.lock.
-func (e *parallelExecutor) nodeEntries() ([]nodeResult, []map[string]string, int, int) {
+// nodeEntries returns the step's aggregate entries in name order, the
+// outputs of the nodes that succeeded, and a summary of the entries. Callers
+// hold e.lock.
+func (e *parallelExecutor) nodeEntries() ([]nodeResult, []map[string]string, nodeSummary) {
 	entries := make([]nodeResult, 0, len(e.nodes.matched))
 	outputs := make([]map[string]string, 0, len(e.results))
-	var succeeded, failed int
+	var summary nodeSummary
 	for _, node := range e.nodes.matched {
-		entry := nodeResult{Node: node.Node, Status: nodeStatusDisabled}
-		if !node.Disabled {
+		status := e.nodeRunStatus(node, true)
+		entry := nodeResult{Node: node.Node, Status: string(status)}
+		if node.Run.RunID != "" {
 			entry.Name, entry.Params, entry.DAGRunID = node.Run.DAGName, node.Run.Params, node.Run.RunID
-			entry.Status = nodeStatusNotStarted
-			if _, started := e.nodes.started[node.Run.RunID]; started {
-				entry.Status = ir.Failed.String()
-			}
 			if result, ok := e.results[node.Run.RunID]; ok {
 				entry.Name, entry.Params = result.Name, result.Params
 				entry.Outputs, entry.OutputValues = result.Outputs, result.OutputValues
-				entry.Status = result.Status.String()
 				if result.Status.IsSuccess() && result.Outputs != nil {
 					outputs = append(outputs, result.Outputs)
 				}
 			}
-			switch entry.Status {
-			case nodeStatusNotStarted:
-			case ir.Succeeded.String(), ir.PartiallySucceeded.String():
-				succeeded++
-			default:
-				failed++
-			}
+		}
+		switch status {
+		case ir.NodeRunNotStarted, ir.NodeRunRemoved, ir.NodeRunDisabled:
+		case ir.NodeRunSucceeded, ir.NodeRunPartiallySucceeded:
+			summary.Succeeded++
+		case ir.NodeRunRunning, ir.NodeRunWaiting, ir.NodeRunFailed, ir.NodeRunAborted, ir.NodeRunRejected:
+			fallthrough
+		default:
+			summary.Failed++
 		}
 		entries = append(entries, entry)
 	}
-	return entries, outputs, succeeded, failed
+	summary.Total = len(entries)
+	return entries, outputs, summary
 }
 
 // outputNodeResults writes the aggregate of a step with nodes. When it would
@@ -208,21 +314,16 @@ func (e *parallelExecutor) nodeEntries() ([]nodeResult, []map[string]string, int
 // keeps.
 func (e *parallelExecutor) outputNodeResults() error {
 	e.lock.Lock()
-	entries, outputs, succeeded, failed := e.nodeEntries()
+	entries, outputs, summary := e.nodeEntries()
 	limit := e.nodes.maxOutputSize
 	stdout := e.stdout
 	e.lock.Unlock()
 
-	type summary struct {
-		Total     int `json:"total"`
-		Succeeded int `json:"succeeded"`
-		Failed    int `json:"failed"`
-	}
 	aggregate := struct {
-		Summary summary             `json:"summary"`
+		Summary nodeSummary         `json:"summary"`
 		Results []nodeResult        `json:"results"`
 		Outputs []map[string]string `json:"outputs"`
-	}{summary{len(entries), succeeded, failed}, entries, outputs}
+	}{summary, entries, outputs}
 
 	data, err := json.MarshalIndent(aggregate, "", "  ")
 	if err != nil {
@@ -247,12 +348,12 @@ func (e *parallelExecutor) outputNodeResults() error {
 }
 
 // nodeStatusDetails lists the matched nodes in name order with their
-// statuses. A disabled node shows as skipped.
+// statuses. A disabled or removed node shows as skipped.
 func (e *parallelExecutor) nodeStatusDetails() []ir.NodeStatusDetail {
 	details := make([]ir.NodeStatusDetail, 0, len(e.nodes.matched))
 	for _, node := range e.nodes.matched {
 		status := ir.NodeSkipped
-		if !node.Disabled {
+		if node.Runs() {
 			_, started := e.nodes.started[node.Run.RunID]
 			result, finished := e.results[node.Run.RunID]
 			switch {

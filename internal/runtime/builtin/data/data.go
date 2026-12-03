@@ -122,7 +122,7 @@ func (e *executorImpl) Run(ctx context.Context) error {
 
 	switch e.op {
 	case opConvert:
-		return e.runConvert(ctx)
+		return e.runConvert()
 	case opPick:
 		return e.runPick(ctx)
 	case opFilter:
@@ -132,7 +132,7 @@ func (e *executorImpl) Run(ctx context.Context) error {
 	}
 }
 
-func (e *executorImpl) runConvert(ctx context.Context) error {
+func (e *executorImpl) runConvert() error {
 	value, err := e.readValue()
 	if err != nil {
 		return err

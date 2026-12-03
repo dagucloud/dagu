@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { render, screen } from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
+import userEvent from '@/test/userEvent';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { RestartPolicy, ScheduleKind, type components } from '@/api/v1/schema';
 import { UserPreferencesProvider } from '@/contexts/UserPreference';
@@ -88,7 +88,7 @@ describe('ScheduleLine', () => {
       })
     );
     const line = screen.getByTestId('schedule-line');
-    expect(line.textContent).toBe('in 8 minutes · every 15 min');
+    expect(line.textContent).toBe('in 8m · every 15 min');
     expect(line.querySelector('[title="*/15 * * * *"]')).not.toBeNull();
     expect(screen.queryByText(/^\+\d/)).toBeNull();
     expect(line.className).toContain('h-6');
@@ -188,13 +188,11 @@ describe('ScheduleLine', () => {
     expect(screen.getByTestId('schedule-line').textContent).toBe('No schedule');
   });
 
-  it('shows the restart policy of a service DAG', () => {
+  it('says that a service DAG is a service', () => {
     renderLine(
       dagFile({ restartPolicy: RestartPolicy.always, restartWaitSec: 5 })
     );
-    expect(screen.getByTestId('schedule-line').textContent).toBe(
-      'Restart: always · 5s'
-    );
+    expect(screen.getByTestId('schedule-line').textContent).toBe('Service');
   });
 });
 

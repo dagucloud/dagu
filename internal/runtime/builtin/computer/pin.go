@@ -196,7 +196,7 @@ func (f pinnedField) validate() error {
 	if f.Container != nil {
 		return f.Container.Validate()
 	}
-	return f.Selector.Validate()
+	return f.Selector.Validate() //nolint:staticcheck // f.Validate would read as this method calling itself.
 }
 
 // validSystem reports whether a pin's system key is one the engine knows.
@@ -302,9 +302,6 @@ func (s pinnedStep) recordedAction() (recordedAction, bool) {
 	}
 	return recordedAction{}, false
 }
-
-//go:fix inline
-func ptr[T any](v T) *T { return new(v) }
 
 // pinnedOutcome is how far an act's pinned steps got.
 type pinnedOutcome struct {

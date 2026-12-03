@@ -104,6 +104,10 @@ const IncidentProvidersPage = React.lazy(
 );
 const IncidentsPage = React.lazy(() => import('./pages/incidents'));
 const IntegrationsPage = React.lazy(() => import('./pages/integrations'));
+const ConnectionsPage = React.lazy(() => import('./pages/connections'));
+const ConnectionPage = React.lazy(
+  () => import('./pages/connections/ConnectionPage')
+);
 const NotFoundPage = React.lazy(() => import('./pages/not-found'));
 const NotificationChannelsPage = React.lazy(
   () => import('./pages/notification-channels')
@@ -111,6 +115,7 @@ const NotificationChannelsPage = React.lazy(
 const NotificationRulesPage = React.lazy(
   () => import('./pages/notification-rules')
 );
+const NodesPage = React.lazy(() => import('./pages/nodes'));
 const NotificationsPage = React.lazy(() => import('./pages/notifications'));
 const OverviewPage = React.lazy(() => import('./pages/overview'));
 const ViewPage = React.lazy(() => import('./pages/views'));
@@ -145,6 +150,7 @@ const STATIC_PAGE_TITLES = new Set([
   'Incident Routing',
   'Incidents',
   'License',
+  'Nodes',
   'Notification Channels',
   'Notification Rules',
   'Notifications',
@@ -1003,6 +1009,18 @@ function AppInner({ config: initialConfig }: Props): React.ReactElement {
                                           path="/integrations"
                                           element={<IntegrationsPage />}
                                         />
+                                        {config.connectionsEnabled && (
+                                          <>
+                                            <Route
+                                              path="/connections"
+                                              element={<ConnectionsPage />}
+                                            />
+                                            <Route
+                                              path="/connections/:name"
+                                              element={<ConnectionPage />}
+                                            />
+                                          </>
+                                        )}
                                         <Route
                                           path="/notifications"
                                           element={
@@ -1118,6 +1136,10 @@ function AppInner({ config: initialConfig }: Props): React.ReactElement {
                                         <Route
                                           path="/calendars"
                                           element={<CalendarsPage />}
+                                        />
+                                        <Route
+                                          path="/nodes"
+                                          element={<NodesPage />}
                                         />
                                         <Route
                                           path="/calendars/:name"

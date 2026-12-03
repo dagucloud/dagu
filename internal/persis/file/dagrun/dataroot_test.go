@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/dagucloud/dagu/v2/internal/cmn/dirlock"
 	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 	"github.com/dagucloud/dagu/v2/internal/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/ir"
@@ -22,6 +23,8 @@ import (
 )
 
 func TestDataRoot(t *testing.T) {
+	t.Parallel()
+
 	t.Run("NewDataRoot", func(t *testing.T) {
 		t.Parallel()
 
@@ -211,6 +214,8 @@ func TestDataRootRuns(t *testing.T) {
 }
 
 func TestDataRootRetentionCleanup(t *testing.T) {
+	t.Parallel()
+
 	t.Run("RemoveAllBeforeCurrentTime", func(t *testing.T) {
 		root := setupTestDataRoot(t)
 
@@ -618,6 +623,8 @@ func TestDataRootUtils(t *testing.T) {
 }
 
 func TestInTimeRange(t *testing.T) {
+	t.Parallel()
+
 	base := time.Date(2024, 1, 15, 12, 0, 0, 0, time.UTC)
 	start := time.Date(2024, 1, 15, 10, 0, 0, 0, time.UTC)
 	end := time.Date(2024, 1, 15, 14, 0, 0, 0, time.UTC)
@@ -642,6 +649,8 @@ func TestInTimeRange(t *testing.T) {
 }
 
 func TestSummaryFromIndexEntry(t *testing.T) {
+	t.Parallel()
+
 	entry := dagrunindex.Entry{
 		DagRunDir:        "dag-run_20240115_120000Z_test",
 		DagRunID:         "test-id",
@@ -681,6 +690,8 @@ func TestSummaryFromIndexEntry(t *testing.T) {
 }
 
 func TestListDAGRunsInRange_IndexPath(t *testing.T) {
+	t.Parallel()
+
 	root := setupTestDataRoot(t)
 
 	// Create 12 runs on the same day with actual status files to trigger index.
@@ -704,6 +715,8 @@ func TestListDAGRunsInRange_IndexPath(t *testing.T) {
 }
 
 func TestListDAGRunsInRange_FallbackPath(t *testing.T) {
+	t.Parallel()
+
 	root := setupTestDataRoot(t)
 
 	// Create fewer than MinRunsForIndex (10) runs to stay on fallback path.
@@ -722,6 +735,8 @@ func TestListDAGRunsInRange_FallbackPath(t *testing.T) {
 }
 
 func TestListDAGRunsInRange_StartAfterEnd(t *testing.T) {
+	t.Parallel()
+
 	root := setupTestDataRoot(t)
 
 	start := persis.NewUTC(time.Date(2024, 6, 16, 0, 0, 0, 0, time.UTC))
@@ -762,5 +777,43 @@ func (drt *DataRootTest) CreateTestDAGRun(t *testing.T, dagRunID string, ts pers
 		DataRootTest: *drt,
 		DAGRun:       run,
 		TB:           t,
+	}
+}
+
+// A run lock that a stopped process left is taken over once it is more than
+// 30 seconds old, as Spec 089 §Retrying a step with nodes states, and not
+// before.
+func TestDataRootLockStaleAge(t *testing.T) {
+	t.Parallel()
+
+	const specStaleAge = 30 * time.Second
+	tests := []struct {
+		name     string
+		age      time.Duration
+		takeOver bool
+	}{
+		{name: "Fresh", age: 0},
+		{name: "UnderStaleAge", age: specStaleAge - time.Second},
+		{name: "OverStaleAge", age: specStaleAge + time.Second, takeOver: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			root := NewDataRoot(t.TempDir(), "stopped")
+			lockPath := filepath.Join(root.dagRunsDir, dirlock.LockDirectoryName)
+			require.NoError(t, os.MkdirAll(lockPath, 0o750))
+			require.NoError(t, os.WriteFile(filepath.Join(lockPath, "owner.stopped"), []byte("stopped"), 0o600))
+			lockedAt := time.Now().Add(-tt.age)
+			require.NoError(t, os.Chtimes(lockPath, lockedAt, lockedAt))
+
+			err := root.TryLock()
+			if !tt.takeOver {
+				require.ErrorIs(t, err, dirlock.ErrLockConflict)
+				return
+			}
+			require.NoError(t, err)
+			require.NoError(t, root.Unlock())
+		})
 	}
 }

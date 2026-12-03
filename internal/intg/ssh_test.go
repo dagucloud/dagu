@@ -48,6 +48,14 @@ const sshServerDockerfile = `FROM alpine:3
 RUN apk add --no-cache openssh bash
 `
 
+// The SSH server image is built once per test process. A build moves the
+// image tag, and the daemon can briefly have no image under the tag, so a
+// parallel test creating a container from it would fail.
+var (
+	sshServerImageOnce sync.Once
+	errSSHServerImage  error
+)
+
 // sshServerContainer holds info about a running SSH server container
 type sshServerContainer struct {
 	containerID string
@@ -94,6 +102,8 @@ func (s *sshServerContainer) sshPasswordConfig(shell string) string {
 
 // TestSSHExecutorIntegration tests SSH executor with a real SSH server in Docker
 func TestSSHExecutorIntegration(t *testing.T) {
+	parallelUnlessWindows(t)
+
 	if testing.Short() {
 		t.Skip("Skipping integration test in short mode")
 	}
@@ -670,6 +680,8 @@ steps:
 // TestSSHCredentialsFromSecrets authenticates with keys, passphrases, and
 // passwords read from the secret registry instead of from disk.
 func TestSSHCredentialsFromSecrets(t *testing.T) {
+	parallelUnlessWindows(t)
+
 	if testing.Short() {
 		t.Skip("Skipping integration test in short mode")
 	}
@@ -684,10 +696,12 @@ func TestSSHCredentialsFromSecrets(t *testing.T) {
 	keyPEM, err := os.ReadFile(sshServer.keyPath)
 	require.NoError(t, err)
 	const passphrase = "open sesame"
+	// Encrypting the key takes about a second under the race detector.
+	encryptedKey := encryptSSHKey(t, keyPEM, passphrase)
 	newResolver := func() *countingSecretResolver {
 		return &countingSecretResolver{values: map[string]string{
 			"ssh/key":           string(keyPEM),
-			"ssh/encrypted-key": encryptSSHKey(t, keyPEM, passphrase),
+			"ssh/encrypted-key": encryptedKey,
 			"ssh/passphrase":    passphrase,
 			"ssh/password":      sshTestPass,
 		}}
@@ -828,11 +842,15 @@ func startSSHServer(t *testing.T, th test.Helper, dockerClient *client.Client) *
 
 	ctx := th.Context
 
-	// Get Docker info for platform
-	platform, err := currentDockerPlatform(ctx, dockerClient)
-	require.NoError(t, err, "failed to get docker info")
-
-	buildSSHServerImage(t, ctx, dockerClient, platform)
+	sshServerImageOnce.Do(func() {
+		platform, err := currentDockerPlatform(ctx, dockerClient)
+		if err != nil {
+			errSSHServerImage = fmt.Errorf("get docker info: %w", err)
+			return
+		}
+		errSSHServerImage = buildSSHServerImage(ctx, dockerClient, platform)
+	})
+	require.NoError(t, errSSHServerImage, "failed to build SSH server image")
 
 	// Create temp directory for SSH keys
 	keyDir := t.TempDir()
@@ -847,7 +865,7 @@ func startSSHServer(t *testing.T, th test.Helper, dockerClient *client.Client) *
 	require.NoError(t, err, "failed to read public key")
 
 	// Create container config
-	containerName := fmt.Sprintf("dagu-ssh-test-%d", time.Now().UnixNano())
+	containerName := "dagu-ssh-test-" + rand.Text()
 
 	// Setup script to configure SSH server
 	// Uses shell variables to reduce repetition
@@ -917,27 +935,33 @@ exec /usr/sbin/sshd -D -e
 	}
 }
 
-func buildSSHServerImage(t *testing.T, ctx context.Context, dockerClient *client.Client, platform specs.Platform) {
-	t.Helper()
-
+func buildSSHServerImage(ctx context.Context, dockerClient *client.Client, platform specs.Platform) error {
 	var buildContext bytes.Buffer
 	tarWriter := tar.NewWriter(&buildContext)
-	require.NoError(t, tarWriter.WriteHeader(&tar.Header{
+	if err := tarWriter.WriteHeader(&tar.Header{
 		Name: "Dockerfile",
 		Mode: 0600,
 		Size: int64(len(sshServerDockerfile)),
-	}))
-	_, err := tarWriter.Write([]byte(sshServerDockerfile))
-	require.NoError(t, err)
-	require.NoError(t, tarWriter.Close())
+	}); err != nil {
+		return err
+	}
+	if _, err := tarWriter.Write([]byte(sshServerDockerfile)); err != nil {
+		return err
+	}
+	if err := tarWriter.Close(); err != nil {
+		return err
+	}
 
+	// A cached base image is used as-is: re-checking the registry on every
+	// build counts against the Docker Hub pull rate limit.
 	result, err := dockerClient.ImageBuild(ctx, &buildContext, client.ImageBuildOptions{
-		Tags:       []string{sshServerImage},
-		Remove:     true,
-		PullParent: true,
-		Platforms:  []specs.Platform{platform},
+		Tags:      []string{sshServerImage},
+		Remove:    true,
+		Platforms: []specs.Platform{platform},
 	})
-	require.NoError(t, err, "failed to build SSH server image")
+	if err != nil {
+		return err
+	}
 	defer func() { _ = result.Body.Close() }()
 
 	var output strings.Builder
@@ -946,11 +970,13 @@ func buildSSHServerImage(t *testing.T, ctx context.Context, dockerClient *client
 		var message jsonstream.Message
 		err = decoder.Decode(&message)
 		if errors.Is(err, io.EOF) {
-			break
+			return nil
 		}
-		require.NoError(t, err, "failed to read SSH server image build output")
+		if err != nil {
+			return fmt.Errorf("read build output: %w", err)
+		}
 		if message.Error != nil {
-			require.NoError(t, message.Error, "failed to build SSH server image:\n%s", output.String())
+			return fmt.Errorf("%w\n%s", message.Error, output.String())
 		}
 		output.WriteString(message.Stream)
 		output.WriteString(message.Status)
@@ -1004,7 +1030,7 @@ func waitForSSHReady(t *testing.T, server *sshServerContainer) {
 
 	require.Eventually(t, func() bool {
 		return trySSHConnection(t, addr, config)
-	}, 30*time.Second, time.Second, "SSH server failed to become ready on port %s", server.hostPort)
+	}, 30*time.Second, 100*time.Millisecond, "SSH server failed to become ready on port %s", server.hostPort)
 
 	t.Logf("SSH server ready on port %s", server.hostPort)
 }

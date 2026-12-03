@@ -42,6 +42,7 @@ func DispatchTaskToProto(task *dispatch.DispatchTask) (*coordinatorv1.Task, erro
 		Params:                     task.Params,
 		ParallelItem:               task.ParallelItem,
 		PassedEnvs:                 append([]string(nil), task.PassedEnv...),
+		TargetNodes:                append([]string(nil), task.TargetNodes...),
 		QueueName:                  task.QueueName,
 		ProfileName:                task.ProfileName,
 		DefinitionId:               task.DefinitionID,
@@ -58,6 +59,10 @@ func DispatchTaskToProto(task *dispatch.DispatchTask) (*coordinatorv1.Task, erro
 		SourceFile:                 task.SourceFile,
 		WorkerSelector:             maps.Clone(task.WorkerSelector),
 		TargetWorkerId:             task.TargetWorkerID,
+		BoundNode:                  task.BoundNode,
+		NodeStep:                   task.NodeStep,
+		NeedsConnectionTokens:      task.NeedsConnectionTokens,
+		ConnectionConsumers:        append([]string(nil), task.ConnectionConsumers...),
 		ExternalStepRetry:          task.ExternalStepRetry,
 		IncludeDownstream:          task.IncludeDownstream,
 		BypassPreconditions:        task.BypassPreconditions,
@@ -71,6 +76,7 @@ func DispatchTaskToProto(task *dispatch.DispatchTask) (*coordinatorv1.Task, erro
 		OwnerCoordinatorHost:       task.Owner.Host,
 		OwnerCoordinatorPort:       int32(task.Owner.Port), //nolint:gosec // Port is range-checked above before narrowing to proto int32.
 		ClaimToken:                 task.ClaimToken,
+		Project:                    ProjectScopeToProto(task.Project),
 	}
 	if task.PreviousStatus != nil {
 		protoStatus, err := DAGRunStatusToProto(task.PreviousStatus)
@@ -107,6 +113,7 @@ func ProtoToDispatchTask(task *coordinatorv1.Task) (*dispatch.DispatchTask, erro
 		Params:                     task.Params,
 		ParallelItem:               task.ParallelItem,
 		PassedEnv:                  append([]string(nil), task.PassedEnvs...),
+		TargetNodes:                append([]string(nil), task.TargetNodes...),
 		QueueName:                  task.QueueName,
 		ProfileName:                task.ProfileName,
 		DefinitionID:               task.DefinitionId,
@@ -121,6 +128,10 @@ func ProtoToDispatchTask(task *coordinatorv1.Task) (*dispatch.DispatchTask, erro
 		SourceFile:                 task.SourceFile,
 		WorkerSelector:             maps.Clone(task.WorkerSelector),
 		TargetWorkerID:             task.TargetWorkerId,
+		BoundNode:                  task.BoundNode,
+		NodeStep:                   task.NodeStep,
+		NeedsConnectionTokens:      task.NeedsConnectionTokens,
+		ConnectionConsumers:        append([]string(nil), task.ConnectionConsumers...),
 		ExternalStepRetry:          task.ExternalStepRetry,
 		IncludeDownstream:          task.IncludeDownstream,
 		BypassPreconditions:        task.BypassPreconditions,
@@ -136,6 +147,7 @@ func ProtoToDispatchTask(task *coordinatorv1.Task) (*dispatch.DispatchTask, erro
 			Port: int(task.OwnerCoordinatorPort),
 		},
 		ClaimToken: task.ClaimToken,
+		Project:    ProtoToProjectScope(task.GetProject()),
 	}
 	if task.PreviousStatus != nil {
 		status, err := ProtoToDAGRunStatus(task.PreviousStatus)
@@ -145,6 +157,21 @@ func ProtoToDispatchTask(task *coordinatorv1.Task) (*dispatch.DispatchTask, erro
 		dispatchTask.PreviousStatus = status
 	}
 	return dispatchTask, nil
+}
+
+// ProjectScopeToProto converts a project scope to the coordinator wire
+// shape, which leaves the default project's own DAGs unset.
+func ProjectScopeToProto(scope dispatch.ProjectScope) *coordinatorv1.ProjectScope {
+	if scope == (dispatch.ProjectScope{}) {
+		return nil
+	}
+	return &coordinatorv1.ProjectScope{ProjectId: scope.ID, Library: scope.Library}
+}
+
+// ProtoToProjectScope converts a coordinator wire project scope, unset for
+// the default project's own DAGs, to the domain shape.
+func ProtoToProjectScope(scope *coordinatorv1.ProjectScope) dispatch.ProjectScope {
+	return dispatch.ProjectScope{ID: scope.GetProjectId(), Library: scope.GetLibrary()}
 }
 
 // WorkerStatsToProto converts worker stats to the coordinator wire shape.
@@ -161,6 +188,46 @@ func WorkerStatsToProto(stats *dispatch.WorkerStats) *coordinatorv1.WorkerStats 
 		BusyPollers:  stats.BusyPollers,
 		RunningTasks: runningTasks,
 	}
+}
+
+// WorkerConnectionToProto converts a worker's connection to the coordinator
+// wire shape.
+func WorkerConnectionToProto(connection dispatch.WorkerConnection) coordinatorv1.WorkerConnection {
+	switch connection {
+	case dispatch.WorkerConnectionCertificate:
+		return coordinatorv1.WorkerConnection_WORKER_CONNECTION_CERTIFICATE
+	case dispatch.WorkerConnectionTLS:
+		return coordinatorv1.WorkerConnection_WORKER_CONNECTION_TLS
+	case dispatch.WorkerConnectionPlaintext:
+		return coordinatorv1.WorkerConnection_WORKER_CONNECTION_PLAINTEXT
+	default:
+		return coordinatorv1.WorkerConnection_WORKER_CONNECTION_UNSPECIFIED
+	}
+}
+
+// hostEnvironments names each environment a worker reports, as the
+// heartbeat record keeps it.
+var hostEnvironments = map[coordinatorv1.HostEnvironment]string{
+	coordinatorv1.HostEnvironment_HOST_ENVIRONMENT_HOST:       "host",
+	coordinatorv1.HostEnvironment_HOST_ENVIRONMENT_CONTAINER:  "container",
+	coordinatorv1.HostEnvironment_HOST_ENVIRONMENT_KUBERNETES: "kubernetes",
+}
+
+// ProtoToHostEnvironment returns the name of a reported environment, or ""
+// for none.
+func ProtoToHostEnvironment(environment coordinatorv1.HostEnvironment) string {
+	return hostEnvironments[environment]
+}
+
+// HostEnvironmentToProto returns the wire value of an environment name, or
+// unspecified for none.
+func HostEnvironmentToProto(name string) coordinatorv1.HostEnvironment {
+	for environment, n := range hostEnvironments {
+		if n == name {
+			return environment
+		}
+	}
+	return coordinatorv1.HostEnvironment_HOST_ENVIRONMENT_UNSPECIFIED
 }
 
 // ProtoToWorkerStats converts coordinator worker stats to the domain shape.

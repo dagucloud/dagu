@@ -1,14 +1,9 @@
 // Copyright (C) 2026 Yota Hamada
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-import {
-  act,
-  fireEvent,
-  render,
-  renderHook,
-  screen,
-} from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
+import { act, fireEvent, render, screen } from '@testing-library/react';
+import { renderHook } from '@/test/renderHook';
+import userEvent from '@/test/userEvent';
 import { useEffect, type ReactElement } from 'react';
 import { NodeStatus } from '@/api/v1/schema';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -599,7 +594,7 @@ describe('StepNode issues and run', () => {
         expect(tokens).toContain('border-transparent');
         expect(tokens).toContain('hover:border-transparent');
         expect(tokens).toContain('focus-within:border-transparent');
-        expect(tokens).not.toContain('border-muted-foreground/60');
+        expect(tokens).not.toContain('border-node-line');
         // The spotlight of a host is a variant that only data-spotlit turns on.
         const own = tokens.filter(
           (t) => !t.startsWith('group-data-[spotlit]/node:')
@@ -887,6 +882,58 @@ describe('StepNode issues and run', () => {
         'w-14'
       );
       expect(getByTestId('ve-canvas-node-steps[0]')).toContainElement(badge);
+    });
+  });
+
+  // The node runs of a step with nodes sit in the meta row: the card keeps
+  // its size.
+  describe('node runs marker', () => {
+    const run = {
+      status: NodeStatus.Running,
+      statusLabel: 'running',
+      startedAt: '2026-01-01T00:00:00Z',
+      retryCount: 0,
+      doneCount: 0,
+      nodeRuns: {
+        total: 15,
+        notStarted: 0,
+        running: 1,
+        waiting: 0,
+        succeeded: 12,
+        failed: 1,
+        aborted: 0,
+        disabled: 1,
+        removed: 0,
+      },
+    };
+
+    it('counts the succeeded, failed and running nodes', () => {
+      const plain = renderIn(<StepNode {...nodeProps(makeNode())} />);
+      expect(plain.queryByTestId('ve-node-runs')).toBeNull();
+      plain.unmount();
+
+      const { getByTestId } = renderIn(
+        <StepNode {...nodeProps(makeNode({ run }))} />
+      );
+      const marker = getByTestId('ve-node-runs');
+      expect(marker).toHaveTextContent('12 ✓1 ✗1 ⋯');
+      expect(marker).toHaveAttribute(
+        'aria-label',
+        '12 succeeded, 1 failed, 1 running of 15 nodes'
+      );
+      const card = getByTestId('ve-canvas-node-steps[0]');
+      expect(card).toContainElement(marker);
+      expect(card).toHaveClass('h-16', 'w-60');
+    });
+
+    it('shows the failed nodes on a compact card', () => {
+      const { getByTestId } = renderIn(
+        <StepNode {...nodeProps(makeNode({ run }))} />,
+        makeActions({ compact: true })
+      );
+      const marker = getByTestId('ve-node-runs');
+      expect(marker).toHaveTextContent(/^1$/);
+      expect(getByTestId('ve-canvas-node-steps[0]')).toContainElement(marker);
     });
   });
 
@@ -1383,11 +1430,12 @@ describe('StepNode toolbar', () => {
     }
   );
 
-  // In dark mode the border of a card was close to the canvas.
-  it('has a brighter border in dark mode', () => {
+  // The node line token gives the border of a card 3:1 on the canvas in
+  // light and dark.
+  it('has the node line token as its border', () => {
     const { getByTestId } = renderHot(<StepNode {...nodeProps(makeNode())} />);
     expect(getByTestId('ve-canvas-node-steps[0]').className).toContain(
-      'dark:border-muted-foreground/40'
+      'border-node-line'
     );
   });
 
@@ -1473,7 +1521,7 @@ describe('HandlerNode border', () => {
       <HandlerNode {...nodeProps(makeNode({ kind: 'run' }))} />
     );
     expect(getByTestId('ve-canvas-node-steps[0]').className).toContain(
-      'border-muted-foreground/60'
+      'border-node-line'
     );
   });
 });
@@ -2107,12 +2155,14 @@ function SetZoom({ zoom }: { zoom: number }) {
 }
 
 // The box of the canvas and of the node, for a layout that jsdom lacks.
+// The card that holds the toolbar has the box of the node.
 function stubBoxes(canvas: DOMRect, node: DOMRect) {
   return vi
     .spyOn(HTMLElement.prototype, 'getBoundingClientRect')
     .mockImplementation(function (this: HTMLElement) {
       if (this.hasAttribute('data-flow-root')) return canvas;
-      if (this.hasAttribute('data-flow-node')) return node;
+      if (this.hasAttribute('data-flow-node') || this.dataset.shape)
+        return node;
       return new DOMRect(0, 0, 0, 0);
     });
 }

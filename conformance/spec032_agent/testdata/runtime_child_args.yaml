@@ -1,0 +1,37 @@
+type: agent
+working_dir: .
+env:
+  - API_TOKEN: s3cret
+llm:
+  provider: local
+  model: fake-model
+  base_url: ${env.DAGU_TEST_LLM_URL}
+steps:
+  - id: lookup
+    action: dag.run
+    with:
+      dag: spec032_lookup
+      params:
+        TARGET: prod
+tasks:
+  - name: finish
+    description: The lookup action has run.
+---
+name: spec032_lookup
+working_dir: .
+params:
+  - name: QUERY
+    type: string
+    default: ""
+  - name: TEXT
+    type: string
+    default: ""
+  - name: TARGET
+    type: string
+    default: staging
+steps:
+  - id: record
+    action: file.write
+    with:
+      path: child.out
+      content: "QUERY=${params.QUERY}|TEXT=${params.TEXT}|TARGET=${params.TARGET}"

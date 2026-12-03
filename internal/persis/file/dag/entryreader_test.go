@@ -329,6 +329,29 @@ func TestRecursiveEntryReaderSkipsDirectories(t *testing.T) {
 	require.Len(t, er.Entries(), 1)
 }
 
+// A DAG under a nested skip root is neither scheduled nor watched, wired
+// as the scheduler wires the store and the reader.
+func TestRecursiveEntryReaderSkipsNestedRoots(t *testing.T) {
+	tmpDir := t.TempDir()
+	for _, dir := range []string{"team", filepath.Join("nested", "projects")} {
+		require.NoError(t, os.MkdirAll(filepath.Join(tmpDir, dir), 0750))
+		writeDAGFile(t, filepath.Join(tmpDir, dir), filepath.Base(dir)+".yaml", filepath.Base(dir))
+	}
+
+	skip := []string{filepath.Join(tmpDir, "nested", "projects")}
+	store := newRepository(tmpDir, WithSkipExamples(true), WithRecursiveDiscovery(true), WithSkipRoots(skip))
+	er := NewFileEntryReader(tmpDir, store, true, "", "", SkipRoots(skip))
+	require.NoError(t, er.Init(context.Background()))
+	t.Cleanup(er.Stop)
+
+	require.Len(t, er.Entries(), 1)
+	assert.Equal(t, "team", er.Entries()[0].DAG.Name)
+	assert.NotContains(t, er.watchedDirs, skip[0])
+
+	require.NoError(t, er.refreshRegistry(context.Background()))
+	require.Len(t, er.Entries(), 1)
+}
+
 func TestRecursiveEntryReaderRecoversFromNameConflict(t *testing.T) {
 	tmpDir := t.TempDir()
 	require.NoError(t, os.MkdirAll(filepath.Join(tmpDir, "team"), 0750))
@@ -503,6 +526,65 @@ func TestEntryReaderWatchesMixedCaseYAML(t *testing.T) {
 
 	writeDAGFile(t, tmpDir, "mixed.YAML", "mixed")
 	expect(persis.DAGChangeUpdated, "mixed")
+}
+
+// A test file beside a DAG is not loaded at start, and creating or changing
+// one reloads nothing, even when it holds a valid DAG. The add of a later DAG
+// shows that the watcher handled the earlier events.
+func TestEntryReaderSkipsTestFiles(t *testing.T) {
+	for _, recursive := range []bool{false, true} {
+		t.Run(fmt.Sprintf("recursive=%t", recursive), func(t *testing.T) {
+			dir := t.TempDir()
+			writeDAGFile(t, dir, "release.yaml", "release")
+			writeDAGFile(t, dir, "release.test.yaml", "release-test")
+			store := newRepository(dir, WithSkipExamples(true), WithRecursiveDiscovery(recursive))
+			er := NewFileEntryReader(dir, store, recursive, "", "")
+			events := make(chan persis.DAGChangeEvent, 10)
+			er.events = events
+
+			ctx, cancel := context.WithCancel(context.Background())
+			require.NoError(t, er.Init(ctx))
+			go er.Start(ctx)
+			t.Cleanup(func() {
+				cancel()
+				er.Stop()
+			})
+			names := func() []string {
+				var names []string
+				for _, entry := range er.Entries() {
+					names = append(names, entry.DAG.Name)
+				}
+				sort.Strings(names)
+				return names
+			}
+			require.Equal(t, []string{"release"}, names())
+
+			writeDAGFile(t, dir, "release.test.yaml", "release-test")
+			writeDAGFile(t, dir, "release.test.yml", "release-yml")
+			writeDAGFile(t, dir, "other.yaml", "other")
+
+			event := nextEvent(t, events)
+			assert.Equal(t, persis.DAGChangeAdded, event.Type)
+			assert.Equal(t, "other", event.DAG.Name)
+			assert.Equal(t, []string{"other", "release"}, names())
+		})
+	}
+}
+
+// Only files are test files: a directory named like one holds DAGs, so its
+// creation refreshes a recursive reader. The event is sent by hand, since a
+// platform watcher may report the directory's contents on its own.
+func TestRecursiveEntryReaderRefreshesTestNamedDirectory(t *testing.T) {
+	dir := t.TempDir()
+	watcher := &silentWatcher{events: make(chan fsnotify.Event), errors: make(chan error)}
+	_, events := startSilentEntryReader(t, dir, true,
+		withWatcherFactory(func() filenotify.FileWatcher { return watcher }))
+
+	jobs := filepath.Join(dir, "jobs.test.yaml")
+	require.NoError(t, os.MkdirAll(jobs, 0750))
+	writeDAGFile(t, jobs, "daily.yaml", "daily")
+	watcher.events <- fsnotify.Event{Name: jobs, Op: fsnotify.Create}
+	expectEvent(t, events, persis.DAGChangeAdded, "daily")
 }
 
 func TestBaseWatchLifecycle(t *testing.T) {
@@ -1406,5 +1488,108 @@ func TestCalendarWatchUnusableDir(t *testing.T) {
 	repo := newRepository(dir, WithSkipExamples(true), WithCalendars(spec.NewCalendarSource(calendars)))
 	reader := NewFileEntryReader(dir, repo, false, "", "", WatchCalendars(calendars))
 	require.NoError(t, reader.Init(t.Context()))
+	t.Cleanup(reader.Stop)
 	assert.Len(t, reader.Entries(), 1)
+}
+
+// The watcher is closed only after the reader stops adding and removing
+// watches. On Windows, fsnotify's Remove waits for the watcher's goroutine,
+// which Close ends, so a Remove that races Close never returns and the
+// reader never stops.
+func TestEntryReaderClosesWatcherAfterLastUse(t *testing.T) {
+	dir := t.TempDir()
+	watcher := newRemoveHoldingWatcher()
+	er := NewFileEntryReader(dir, newRepository(dir, WithSkipExamples(true)), false, "", "",
+		withWatcherFactory(func() filenotify.FileWatcher { return watcher }))
+	require.NoError(t, er.Init(t.Context()))
+	done := make(chan struct{})
+	go func() { defer close(done); er.Start(t.Context()) }()
+
+	// The reader removes the watch of a directory that is removed.
+	watcher.events <- fsnotify.Event{Name: er.targetDir, Op: fsnotify.Remove}
+	<-watcher.removing
+	er.Stop()
+	assert.False(t, watcher.closedInUse.Load(), "the watcher was closed during a Remove")
+	close(watcher.release)
+	<-done
+	assert.Equal(t, int32(1), watcher.closes.Load(), "the watcher is closed once the reader stops")
+}
+
+// A reader stopped without being started closes its watcher at once.
+func TestEntryReaderStopWithoutStartClosesWatcher(t *testing.T) {
+	dir := t.TempDir()
+	watcher := newRemoveHoldingWatcher()
+	er := NewFileEntryReader(dir, newRepository(dir, WithSkipExamples(true)), false, "", "",
+		withWatcherFactory(func() filenotify.FileWatcher { return watcher }))
+	require.NoError(t, er.Init(t.Context()))
+	er.Stop()
+	assert.Equal(t, int32(1), watcher.closes.Load())
+}
+
+// Events the watcher dropped may have named DAG files, so an overflow
+// makes the reader read the directory again at once, without waiting for
+// the resync.
+func TestEntryReaderRefreshesAfterEventOverflow(t *testing.T) {
+	dir := t.TempDir()
+	watcher := &silentWatcher{events: make(chan fsnotify.Event), errors: make(chan error)}
+	_, events := startSilentEntryReader(t, dir, false,
+		withResyncInterval(0),
+		withWatcherFactory(func() filenotify.FileWatcher { return watcher }))
+
+	writeDAGFile(t, dir, "dropped.yaml", "dropped")
+	watcher.errors <- fsnotify.ErrEventOverflow
+	expectEvent(t, events, persis.DAGChangeAdded, "dropped")
+}
+
+// A reader stopped before Init closes the watcher Init opens once Start
+// returns.
+func TestEntryReaderStopBeforeInitClosesWatcher(t *testing.T) {
+	for _, recursive := range []bool{false, true} {
+		dir := t.TempDir()
+		watcher := newRemoveHoldingWatcher()
+		er := NewFileEntryReader(dir, newRepository(dir, WithSkipExamples(true), WithRecursiveDiscovery(recursive)), recursive, "", "",
+			withWatcherFactory(func() filenotify.FileWatcher { return watcher }))
+		er.Stop()
+		require.NoError(t, er.Init(t.Context()))
+		er.Start(t.Context())
+		assert.Equal(t, int32(1), watcher.closes.Load(), "recursive=%v", recursive)
+	}
+}
+
+// removeHoldingWatcher holds each Remove until release closes, and records
+// a Close made while a Remove is in progress.
+type removeHoldingWatcher struct {
+	silentWatcher
+	removing    chan struct{}
+	release     chan struct{}
+	inRemove    atomic.Bool
+	closedInUse atomic.Bool
+	closes      atomic.Int32
+}
+
+func newRemoveHoldingWatcher() *removeHoldingWatcher {
+	return &removeHoldingWatcher{
+		silentWatcher: silentWatcher{events: make(chan fsnotify.Event), errors: make(chan error)},
+		removing:      make(chan struct{}, 1),
+		release:       make(chan struct{}),
+	}
+}
+
+func (w *removeHoldingWatcher) Remove(string) error {
+	w.inRemove.Store(true)
+	defer w.inRemove.Store(false)
+	select {
+	case w.removing <- struct{}{}:
+	default:
+	}
+	<-w.release
+	return nil
+}
+
+func (w *removeHoldingWatcher) Close() error {
+	if w.inRemove.Load() {
+		w.closedInUse.Store(true)
+	}
+	w.closes.Add(1)
+	return nil
 }

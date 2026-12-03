@@ -6,6 +6,7 @@ package incident
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -80,6 +81,46 @@ func TestServiceNotificationDestinationsUseDAGWorkspaceGlobalInheritance(t *test
 
 	event.Status.Labels = []string{"workspace=ops", "workspace=engineering"}
 	assert.Empty(t, svc.NotificationDestinationsForEvent(event))
+}
+
+// While projects are on, a DAG's policy set inherits its project's policies
+// alone: the policy set of the workspace its label names, which would stop
+// that inheritance while projects are off, is passed over.
+func TestServiceProjectsSkipWorkspacePolicies(t *testing.T) {
+	store := newMemoryStore(t)
+	projectProvider := store.saveProvider(t, "Project", incidentmodel.ProviderPagerDuty)
+	workspaceProvider := store.saveProvider(t, "Workspace", incidentmodel.ProviderPagerDuty)
+	dagProvider := store.saveProvider(t, "DAG", incidentmodel.ProviderPagerDuty)
+	projectSet := store.savePolicySet(t, &incidentmodel.PolicySet{
+		Scope:    incidentmodel.PolicyScopeGlobal,
+		Enabled:  true,
+		Policies: []incidentmodel.Policy{{ProviderID: projectProvider.ID, Enabled: true}},
+	})
+	store.savePolicySet(t, &incidentmodel.PolicySet{
+		Scope:     incidentmodel.PolicyScopeWorkspace,
+		Workspace: "ops",
+		Enabled:   true,
+		Policies:  []incidentmodel.Policy{{ProviderID: workspaceProvider.ID, Enabled: true}},
+	})
+	dagSet := store.savePolicySet(t, &incidentmodel.PolicySet{
+		Scope:    incidentmodel.PolicyScopeDAG,
+		DAGName:  "daily",
+		Enabled:  true,
+		Policies: []incidentmodel.Policy{{ProviderID: dagProvider.ID, Enabled: true}},
+	})
+	svc := New(store, WithProjectsEnabled(true))
+	event := failedEvent("daily", "run-1")
+	event.Status.Labels = []string{"workspace=ops"}
+
+	destinations := svc.NotificationDestinationsForEvent(event)
+	require.Len(t, destinations, 1)
+	assert.Equal(t, dagSet.Policies[0].ID, parsePolicyDestinationID(destinations[0]).PolicyID)
+
+	dagSet.InheritParent = true
+	store.savePolicySet(t, dagSet)
+	destinations = svc.NotificationDestinationsForEvent(event)
+	require.Len(t, destinations, 1)
+	assert.Equal(t, projectSet.Policies[0].ID, parsePolicyDestinationID(destinations[0]).PolicyID)
 }
 
 func TestServiceSuppressesFailureIncidentUntilAutoRetriesAreExhausted(t *testing.T) {
@@ -275,6 +316,47 @@ func TestServiceIgnoresBackfillRuns(t *testing.T) {
 	assert.Empty(t, svc.NotificationDestinationsForEvent(backfillSuccess), "a backfill run leaves the live incident open")
 }
 
+// While projects are on, a malformed workspace label is an ordinary label:
+// a failure of its run opens an incident, and its recovery resolves it.
+// While projects are off, the label stops both.
+func TestServiceProjectsIgnoreMalformedWorkspaceLabel(t *testing.T) {
+	store := newMemoryStore(t)
+	provider := store.saveProvider(t, "PagerDuty", incidentmodel.ProviderPagerDuty)
+	store.savePolicySet(t, &incidentmodel.PolicySet{
+		Scope:    incidentmodel.PolicyScopeGlobal,
+		Enabled:  true,
+		Policies: []incidentmodel.Policy{{ProviderID: provider.ID, Enabled: true, ResolveOnRecovery: true}},
+	})
+	var actions []string
+	client := &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		defer func() { _ = req.Body.Close() }()
+		var payload map[string]any
+		if err := json.NewDecoder(req.Body).Decode(&payload); err != nil {
+			return nil, err
+		}
+		actions = append(actions, fmt.Sprint(payload["event_action"]))
+		return &http.Response{StatusCode: http.StatusAccepted, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(`{}`))}, nil
+	})}
+	failure := failedEvent("daily", "run-1")
+	failure.Status.Labels = []string{"workspace=ops", "workspace=engineering"}
+	recovery := failure
+	recovery.Type = eventstore.TypeDAGRunSucceeded
+	recovery.Status = cloneStatus(failure.Status)
+	recovery.Status.Status = ir.Succeeded
+
+	assert.Empty(t, New(store, WithHTTPClient(client)).NotificationDestinationsForEvent(failure))
+
+	svc := New(store, WithHTTPClient(client), WithProjectsEnabled(true))
+	for _, event := range []chatbridge.NotificationEvent{failure, recovery} {
+		destinations := svc.NotificationDestinationsForEvent(event)
+		require.Len(t, destinations, 1, event.Type)
+		require.True(t, svc.FlushNotificationBatch(context.Background(), destinations[0], chatbridge.NotificationBatch{
+			Events: []chatbridge.NotificationEvent{event},
+		}, false))
+	}
+	assert.Equal(t, []string{"trigger", "resolve"}, actions)
+}
+
 func TestMonitorKeepsIncidentRecoveryWithinWorkspace(t *testing.T) {
 	var (
 		requestsMu sync.Mutex
@@ -326,7 +408,9 @@ func TestMonitorKeepsIncidentRecoveryWithinWorkspace(t *testing.T) {
 	success.DAGFile = "daily-file"
 	require.Equal(t, []string{stateDestinationID(provider.ID, engineeringDedupKey)}, svc.NotificationDestinationsForEvent(success))
 
-	eventStore := &monitorEventStore{}
+	eventStore := newMonitorEventStore()
+	saved := make(chan incidentmodel.IncidentState, 8)
+	store.watchSaves(saved)
 	eventService := eventstore.New(eventStore)
 	cfg := chatbridge.DefaultNotificationMonitorConfig()
 	cfg.PollInterval = 5 * time.Millisecond
@@ -343,7 +427,9 @@ func TestMonitorKeepsIncidentRecoveryWithinWorkspace(t *testing.T) {
 	)
 	stopMonitor := testutil.StartContextRunner(t, monitor)
 	defer stopMonitor()
-	require.Eventually(t, eventStore.bootstrapped, time.Second, 10*time.Millisecond)
+	// Events emitted before the monitor captures its starting cursor are
+	// skipped, so the event waits for that.
+	receive(t, eventStore.started, "the monitor to start")
 
 	require.NoError(t, eventService.Emit(context.Background(), eventstore.NewDAGRunEvent(
 		eventstore.Source{Service: eventstore.SourceServiceServer, Instance: "test"},
@@ -352,12 +438,11 @@ func TestMonitorKeepsIncidentRecoveryWithinWorkspace(t *testing.T) {
 		map[string]any{eventstore.DAGFileNameDataKey: "daily-file"},
 	)))
 
-	var engineeringState *incidentmodel.IncidentState
-	require.Eventually(t, func() bool {
-		var err error
-		engineeringState, err = store.GetState(context.Background(), provider.ID, engineeringDedupKey)
-		return err == nil && engineeringState.Status == incidentmodel.IncidentStatusResolved
-	}, time.Second, 10*time.Millisecond)
+	var engineeringState incidentmodel.IncidentState
+	for engineeringState.DedupKey != engineeringDedupKey || engineeringState.Status != incidentmodel.IncidentStatusResolved {
+		engineeringState = receive(t, saved, "the resolved engineering incident")
+	}
+	store.watchSaves(nil)
 	assert.Equal(t, "engineering-policy", engineeringState.PolicyID)
 	opsState, err := store.GetState(context.Background(), provider.ID, opsDedupKey)
 	require.NoError(t, err)
@@ -602,13 +687,44 @@ func (fn roundTripFunc) RoundTrip(req *http.Request) (*http.Response, error) {
 }
 
 type monitorEventStore struct {
-	mu        sync.Mutex
-	events    []*eventstore.Event
-	headCalls int
+	mu     sync.Mutex
+	events []*eventstore.Event
+	// started is closed when the monitor first reads the head cursor, which
+	// it does once it starts.
+	started   chan struct{}
+	startOnce sync.Once
+}
+
+// receive returns the next value of ch. A stall fails the test, naming what
+// it waited for, after 30 seconds, or sooner to stay inside the test
+// deadline, so the report and deferred cleanup still run. The limit only
+// bounds a stall: the value normally arrives at once.
+func receive[T any](t *testing.T, ch <-chan T, what string) T {
+	t.Helper()
+	limit := 30 * time.Second
+	if deadline, ok := t.Deadline(); ok {
+		if remaining := time.Until(deadline) - 15*time.Second; remaining > 0 && remaining < limit {
+			limit = remaining
+		}
+	}
+	timer := time.NewTimer(limit)
+	defer timer.Stop()
+	select {
+	case v := <-ch:
+		return v
+	case <-timer.C:
+		t.Fatalf("timed out waiting for %s", what)
+		var zero T
+		return zero
+	}
+}
+
+func newMonitorEventStore() *monitorEventStore {
+	return &monitorEventStore{started: make(chan struct{})}
 }
 
 var _ eventstore.Store = (*monitorEventStore)(nil)
-var _ eventstore.DAGRunReader = (*monitorEventStore)(nil)
+var _ eventstore.NotificationReader = (*monitorEventStore)(nil)
 
 func (s *monitorEventStore) Emit(_ context.Context, event *eventstore.Event) error {
 	s.mu.Lock()
@@ -621,24 +737,18 @@ func (s *monitorEventStore) Query(context.Context, eventstore.QueryFilter) (*eve
 	return &eventstore.QueryResult{}, nil
 }
 
-func (s *monitorEventStore) DAGRunHeadCursor(context.Context) (eventstore.DAGRunCursor, error) {
+func (s *monitorEventStore) NotificationHeadCursor(context.Context) (eventstore.DAGRunCursor, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.headCalls++
+	s.startOnce.Do(func() { close(s.started) })
 	return s.cursor(), nil
 }
 
-func (s *monitorEventStore) ReadDAGRunEvents(_ context.Context, cursor eventstore.DAGRunCursor) ([]*eventstore.Event, eventstore.DAGRunCursor, error) {
+func (s *monitorEventStore) ReadNotificationEvents(_ context.Context, cursor eventstore.DAGRunCursor) ([]*eventstore.Event, eventstore.DAGRunCursor, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	index := int(cursor.Normalize().CommittedOffsets["events"])
 	return append([]*eventstore.Event(nil), s.events[index:]...), s.cursor(), nil
-}
-
-func (s *monitorEventStore) bootstrapped() bool {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.headCalls > 0
 }
 
 func (s *monitorEventStore) cursor() eventstore.DAGRunCursor {

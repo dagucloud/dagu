@@ -107,6 +107,55 @@ func TestExecutorRunWaitsForHTTPStatus(t *testing.T) {
 	require.GreaterOrEqual(t, calls.Load(), int32(3))
 }
 
+func TestExecutorRunWaitsForRedirectStatus(t *testing.T) {
+	t.Parallel()
+
+	var finalHits atomic.Int32
+	mux := http.NewServeMux()
+	mux.HandleFunc("/ready", func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, "/final", http.StatusFound)
+	})
+	mux.HandleFunc("/final", func(w http.ResponseWriter, _ *http.Request) {
+		finalHits.Add(1)
+		w.WriteHeader(http.StatusOK)
+	})
+	server := httptest.NewServer(mux)
+	defer server.Close()
+
+	exec := newHTTPWait(t, map[string]any{
+		"url":    server.URL + "/ready",
+		"status": http.StatusFound,
+	})
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+
+	require.NoError(t, exec.Run(ctx))
+	require.Zero(t, finalHits.Load(), "redirect should not be followed")
+}
+
+func TestExecutorRunSendsHostHeader(t *testing.T) {
+	t.Parallel()
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Host != "virtual.example" {
+			w.WriteHeader(http.StatusMisdirectedRequest)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer server.Close()
+
+	exec := newHTTPWait(t, map[string]any{
+		"url":     server.URL,
+		"status":  http.StatusNoContent,
+		"headers": map[string]string{"Host": "virtual.example"},
+	})
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+
+	require.NoError(t, exec.Run(ctx))
+}
+
 // Repeated identical results are logged once, so a short poll_interval does
 // not flood the step log.
 func TestHTTPStatusMismatchLoggedToStderr(t *testing.T) {
@@ -216,6 +265,24 @@ func TestHTTPRequestErrorLoggedToStderr(t *testing.T) {
 	requireOneLine(t, stderr, "wait: http GET request failed: tls: failed to verify certificate: ")
 }
 
+func TestHTTPSkipTLSVerify(t *testing.T) {
+	t.Parallel()
+
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer server.Close()
+
+	exec := newHTTPWait(t, map[string]any{"url": server.URL, "skip_tls_verify": true})
+	var stderr bytes.Buffer
+	exec.SetStderr(&stderr)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	require.NoError(t, exec.Run(ctx))
+	require.Empty(t, stderr.String())
+}
+
 // A reset connection's error carries the local port, which changes on every
 // poll. The line must still be logged once.
 func TestHTTPConnResetLoggedOnce(t *testing.T) {
@@ -274,6 +341,25 @@ func TestHTTPProxyNamedInStderr(t *testing.T) {
 	exec.proxy = http.ProxyURL(proxyURL)
 	stderr := runHTTPUntilLogged(t, exec)
 	requireOneLine(t, stderr, "wait: http GET request via proxy "+proxyURL.Host+" failed: ")
+}
+
+// A 502 from the proxy reads the same as one from the target, so the status
+// line names the proxy too. An http:// target is proxied without CONNECT, so
+// the proxy answers the request itself.
+func TestHTTPProxyNamedInStatusLine(t *testing.T) {
+	t.Parallel()
+
+	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusBadGateway)
+	}))
+	defer proxy.Close()
+	proxyURL, err := url.Parse(proxy.URL)
+	require.NoError(t, err)
+
+	exec := newHTTPWait(t, map[string]any{"url": "http://example.invalid/ready?token=secret"})
+	exec.proxy = http.ProxyURL(proxyURL)
+	stderr := runHTTPUntilLogged(t, exec)
+	requireOneLine(t, stderr, "wait: http GET via proxy "+proxyURL.Host+" got status 502, want 200")
 }
 
 // requireOneLine checks that stderr holds a single line starting with prefix
@@ -769,7 +855,7 @@ func TestRequestErrorClearsNestedLocalAddress(t *testing.T) {
 func TestHTTPClientSideErrorNotBlamedOnServer(t *testing.T) {
 	t.Parallel()
 
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {}))
+	server := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
 	defer server.Close()
 
 	stderr := runHTTPUntilLogged(t, newHTTPWait(t, map[string]any{

@@ -1,0 +1,295 @@
+// Copyright (C) 2026 Yota Hamada
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+package spec_test
+
+import (
+	"context"
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v2/internal/spec"
+)
+
+func TestCollectConnections(t *testing.T) {
+	t.Parallel()
+
+	dag, err := spec.LoadYAML(context.Background(), []byte(`
+steps:
+  - id: unread
+    action: mcp.call
+    with: {connection: work-google, server: gmail, tool: search_threads}
+  - id: events
+    action: mcp.call
+    with: {connection: work-google, server: calendar, tool: list_events}
+  - id: again
+    action: mcp.call
+    with: {connection: work-google, server: gmail, tool: get_thread}
+  - id: each
+    foreach:
+      items: [a, b]
+      steps:
+        - id: item
+          action: mcp.call
+          with: {connection: ops-mail, tool: search}
+  - id: plain
+    action: mcp.call
+    with: {url: "https://mcp.example.com/mcp", tool: t}
+handler_on:
+  failure:
+    action: mcp.call
+    with: {connection: alerts, server: chat, tool: send}
+`))
+	require.NoError(t, err)
+	assert.Equal(t, []ir.ConnectionRef{
+		{Name: "work-google", Servers: []string{"gmail", "calendar"}},
+		{Name: "ops-mail"},
+		{Name: "alerts", Servers: []string{"chat"}},
+	}, dag.Connections)
+}
+
+// An http.request step declares its connection with the origin of its
+// literal URL, which admission checks, once per origin. A URL that holds a
+// reference is left to the step.
+func TestCollectHTTPRequestConnections(t *testing.T) {
+	t.Parallel()
+
+	dag, err := spec.LoadYAML(context.Background(), []byte(`
+params:
+  - name: id
+    default: "1"
+steps:
+  - id: list
+    action: http.request
+    with: {connection: ops-mail, method: GET, url: "https://gmail.googleapis.com/gmail/v1/users/me/messages"}
+  - id: labels
+    action: http.request
+    with: {connection: ops-mail, method: GET, url: "https://Gmail.googleapis.com/gmail/v1/users/me/labels"}
+  - id: one
+    action: http.request
+    with: {connection: ops-mail, method: GET, url: "https://gmail.googleapis.com/gmail/v1/users/me/messages/${params.id}"}
+`))
+	require.NoError(t, err)
+	assert.Equal(t, []ir.ConnectionRef{
+		{Name: "ops-mail", Origins: []string{"https://gmail.googleapis.com"}},
+	}, dag.Connections)
+}
+
+func TestConnectionNameValidation(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name    string
+		with    string
+		wantErr string
+	}{
+		{name: "Param", with: "connection: ${params.conn}", wantErr: "steps.call.with.connection"},
+		{name: "Variable", with: "connection: $CONN", wantErr: "must be a literal name, not a reference"},
+		{name: "Uppercase", with: "connection: Work-Google", wantErr: "must be up to 63 lowercase letters"},
+		{name: "LeadingHyphen", with: `connection: "-ops"`, wantErr: "must be up to 63 lowercase letters"},
+		{name: "TooLong", with: "connection: " + strings.Repeat("a", 64), wantErr: "must be up to 63 lowercase letters"},
+		// The executor's config schema rejects a value that is not a string.
+		{name: "NotAString", with: "connection: {name: x}", wantErr: `/properties/connection: type: map[name:x] has type "object", want "string"`},
+		{name: "ServerReference", with: "connection: work-google\n      server: ${SERVER}", wantErr: "steps.call.with.server"},
+		{name: "ServerWithoutConnection", with: "url: https://mcp.example.com/mcp\n      server: gmail", wantErr: "with.server requires with.connection"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			_, err := spec.LoadYAML(context.Background(), []byte(
+				"steps:\n  - id: call\n    action: mcp.call\n    with:\n      tool: t\n      "+tt.with+"\n"))
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), tt.wantErr)
+		})
+	}
+}
+
+// A connection secret declares its connection, once beside the steps that
+// name it, and its key must be a literal name.
+func TestConnectionSecrets(t *testing.T) {
+	t.Parallel()
+
+	dag, err := spec.LoadYAML(context.Background(), []byte(`
+secrets:
+  - name: GOOGLE_TOKEN
+    provider: connection
+    key: work-google
+  - name: API_TOKEN
+    provider: connection
+    key: work-api
+  - name: OTHER
+    provider: env
+    key: work-env
+steps:
+  - id: unread
+    action: mcp.call
+    with: {connection: work-google, server: gmail, tool: search_threads}
+`))
+	require.NoError(t, err)
+	assert.Equal(t, []ir.ConnectionRef{
+		{Name: "work-google", Servers: []string{"gmail"}},
+		{Name: "work-api"},
+	}, dag.Connections)
+
+	_, err = spec.LoadYAML(context.Background(), []byte(`
+secrets:
+  - name: TOKEN
+    provider: connection
+    key: ${CONN}
+steps:
+  - run: "true"
+`))
+	require.ErrorContains(t, err, "secrets[0].key")
+	require.ErrorContains(t, err, "must be a literal name, not a reference")
+}
+
+// A connection that only mail accounts name, its own or its base config's,
+// is checked when a step uses the account. One that a step also names is
+// checked before the run's first step.
+func TestCollectMailAccountConnections(t *testing.T) {
+	t.Parallel()
+
+	base := createTempYAMLFile(t, `
+mail_accounts:
+  alerts@example.com:
+    imap: {host: imap.example.com}
+    connection: alerts-mail
+`)
+	dagPath := createTempYAMLFile(t, `
+mail_accounts:
+  ops@example.com:
+    imap: {host: imap.example.com}
+    connection: ops-mail
+  sales@example.com:
+    imap: {host: imap.example.com}
+    connection: work-api
+steps:
+  - action: http.request
+    with: {connection: work-api, method: GET, url: "https://api.example.com/v1"}
+`)
+	dag, err := spec.Load(context.Background(), dagPath, spec.WithBaseConfig(base))
+	require.NoError(t, err)
+	assert.Equal(t, []ir.ConnectionRef{
+		{Name: "work-api", Origins: []string{"https://api.example.com"}},
+		{Name: "alerts-mail", CheckAtUse: true},
+		{Name: "ops-mail", CheckAtUse: true},
+	}, dag.Connections)
+	assert.Equal(t, "ops-mail", dag.MailAccounts["ops@example.com"].Connection)
+	assert.Equal(t, []string{spec.ConnectionConsumerHTTP, spec.ConnectionConsumerMail}, spec.ConnectionConsumers(dag))
+
+	// A run's DAG snapshot drops mail accounts and keeps the connections.
+	snapshot := &ir.DAG{Connections: dag.Connections}
+	assert.Equal(t, []string{spec.ConnectionConsumerMail}, spec.ConnectionConsumers(snapshot))
+}
+
+// A base config's smtp connection is inherited whole and checked when mail
+// is sent through it. A DAG's own smtp replaces it, so credentials never
+// mix.
+func TestCollectSMTPConnection(t *testing.T) {
+	t.Parallel()
+
+	base := createTempYAMLFile(t, `
+smtp:
+  host: smtp.example.com
+  username: ops@example.com
+  connection: ops-mail
+`)
+	dagPath := createTempYAMLFile(t, "steps:\n  - run: \"true\"\n")
+	dag, err := spec.Load(context.Background(), dagPath, spec.WithBaseConfig(base))
+	require.NoError(t, err)
+	assert.Equal(t, &ir.SMTPConfig{Host: "smtp.example.com", Port: "587", Username: "ops@example.com", Connection: "ops-mail"}, dag.SMTP)
+	assert.Equal(t, []ir.ConnectionRef{{Name: "ops-mail", CheckAtUse: true}}, dag.Connections)
+	assert.Equal(t, []string{spec.ConnectionConsumerMail}, spec.ConnectionConsumers(dag))
+
+	dagPath = createTempYAMLFile(t, "smtp:\n  username: me\n  password: p\nsteps:\n  - run: \"true\"\n")
+	dag, err = spec.Load(context.Background(), dagPath, spec.WithBaseConfig(base))
+	require.NoError(t, err)
+	assert.Equal(t, &ir.SMTPConfig{Username: "me", Password: "p"}, dag.SMTP)
+	assert.Empty(t, dag.Connections)
+}
+
+func TestSMTPConnectionErrors(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name    string
+		smtp    string
+		wantErr string
+	}{
+		{name: "Password", smtp: "{host: h, username: u, password: p, connection: ops-mail}", wantErr: "smtp connection cannot be combined with password or oauth"},
+		{name: "OAuth", smtp: "{host: h, username: u, connection: ops-mail, oauth: {provider: google_refresh, client_id: c, client_secret: s, refresh_token: r}}", wantErr: "smtp connection cannot be combined with password or oauth"},
+		{name: "NoHost", smtp: "{username: u, connection: ops-mail}", wantErr: "smtp host is required with connection"},
+		{name: "NoUsername", smtp: "{host: h, connection: ops-mail}", wantErr: "smtp username is required with connection"},
+		{name: "Reference", smtp: "{host: h, username: u, connection: '${CONN}'}", wantErr: `smtp connection "${CONN}" must be a literal name, not a reference`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			_, err := spec.LoadYAML(context.Background(), []byte("smtp: "+tt.smtp+"\nsteps:\n  - run: \"true\"\n"))
+			require.ErrorContains(t, err, tt.wantErr)
+		})
+	}
+}
+
+// A DAG uses each connection consumer once, also in a foreach body, a
+// handler, or a local DAG. An mcp.call without a connection uses none.
+func TestConnectionConsumers(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name string
+		yaml string
+		want []string
+	}{
+		{name: "None", yaml: `
+steps:
+  - action: mcp.call
+    with: {url: "https://mcp.example.com/mcp", tool: t}
+`},
+		{name: "MCPInForeach", yaml: `
+steps:
+  - id: each
+    foreach:
+      items: [a, b]
+      steps:
+        - action: mcp.call
+          with: {connection: work, tool: t}
+`, want: []string{spec.ConnectionConsumerMCP}},
+		{name: "HTTPInHandlerAndSecret", yaml: `
+secrets:
+  - name: TOKEN
+    provider: connection
+    key: work
+steps:
+  - run: "true"
+handler_on:
+  failure:
+    action: http.request
+    with: {connection: work, method: GET, url: "https://api.example.com/v1"}
+`, want: []string{spec.ConnectionConsumerHTTP, spec.ConnectionConsumerSecret}},
+		{name: "LocalDAG", yaml: `
+steps:
+  - action: dag.run
+    with: {dag: child}
+---
+name: child
+steps:
+  - action: mcp.call
+    with: {connection: work, tool: t}
+  - action: http.request
+    with: {connection: work, method: GET, url: "https://api.example.com/v1"}
+`, want: []string{spec.ConnectionConsumerHTTP, spec.ConnectionConsumerMCP}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			dag, err := spec.LoadYAML(context.Background(), []byte(tt.yaml))
+			require.NoError(t, err)
+			assert.Equal(t, tt.want, spec.ConnectionConsumers(dag))
+		})
+	}
+}

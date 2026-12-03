@@ -1,13 +1,12 @@
 // Copyright (C) 2026 Yota Hamada
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-import { expect, test } from '@playwright/test';
+import { expect, test } from './helpers/test';
 import {
   loadStack,
   loginViaAPI,
-  loginViaUI,
+  signInAsAdmin,
   uniqueName,
-  useDefaultWorkspaceScope,
 } from './helpers/e2e';
 
 test('reorders sidebar bookmarks and keeps their order after reload', async ({
@@ -42,8 +41,7 @@ test('reorders sidebar bookmarks and keeps their order after reload', async ({
       names.push(name);
     }
 
-    await loginViaUI(page, stack.auth.adminUsername, stack.auth.adminPassword);
-    await useDefaultWorkspaceScope(page);
+    await signInAsAdmin(page, { defaultScope: true });
     await page.goto('/dags');
     const sidebar = page.getByTestId('app-sidebar');
     const links = sidebar.getByRole('link').filter({ hasText: 'bookmark-' });

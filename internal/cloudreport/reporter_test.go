@@ -5,6 +5,7 @@ package cloudreport
 
 import (
 	"bytes"
+	"compress/gzip"
 	"context"
 	"encoding/json"
 	"errors"
@@ -31,7 +32,10 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-const testTimeout = 5 * time.Second
+// testTimeout bounds each wait for something the reporter must do. Under
+// the race detector on a busy runner, encoding a large report alone can take
+// seconds, and a longer bound costs nothing once it is done.
+const testTimeout = 30 * time.Second
 
 var (
 	testStartedAt  = time.Date(2026, 10, 9, 12, 0, 0, 0, time.UTC)
@@ -58,12 +62,13 @@ func TestReportPayload(t *testing.T) {
 	assert.Equal(t, http.MethodPost, report.method)
 	assert.Equal(t, "/api/v1/servers/report", report.path)
 	assert.Equal(t, "application/json", report.header.Get("Content-Type"))
+	assert.Equal(t, "gzip", report.header.Get("Content-Encoding"))
+	assert.Equal(t, "Bearer hb-secret", report.header.Get("Authorization"))
 	assert.Equal(t, "dagu-oss/"+config.Version, report.header.Get("User-Agent"))
 	assert.JSONEq(t, fmt.Sprintf(`{
 		"protocol": 2,
 		"license_id": "lic-1",
 		"server_id": "srv-1",
-		"heartbeat_secret": "hb-secret",
 		"level": "runs",
 		"sent_at": "2026-10-10T09:30:30Z",
 		"health": {
@@ -75,8 +80,52 @@ func TestReportPayload(t *testing.T) {
 				{"name": "scheduler", "instances": 1, "standby": 1},
 				{"name": "coordinator", "instances": 2}
 			]
-		}
+		},
+		"audit": {"level": "off"}
 	}`, config.Version, runtime.GOOS, runtime.GOARCH), report.body)
+}
+
+// stubBacklog is an audit shipper's backlog, known or not.
+type stubBacklog struct {
+	unsent int64
+	oldest time.Time
+	known  bool
+}
+
+func (b stubBacklog) Backlog(context.Context) (int64, time.Time, bool) {
+	return b.unsent, b.oldest, b.known
+}
+
+// Reports carry the audit level, and what waits to be sent while an audit
+// shipper runs in the process and knows it (RFC 021 Verification 22).
+func TestReportCarriesAudit(t *testing.T) {
+	t.Parallel()
+
+	oldest := time.Date(2026, 10, 10, 9, 14, 3, 0, time.UTC)
+	for name, tc := range map[string]struct {
+		audit Audit
+		want  string
+	}{
+		"waiting":    {Audit{Level: config.AuditChanges, Backlog: stubBacklog{18234, oldest, true}}, `{"level":"changes","unsent_bytes":18234,"oldest_unsent_at":"2026-10-10T09:14:03Z"}`},
+		"sent":       {Audit{Level: config.AuditAll, Backlog: stubBacklog{known: true}}, `{"level":"all","unsent_bytes":0}`},
+		"unknown":    {Audit{Level: config.AuditAll, Backlog: stubBacklog{}}, `{"level":"all"}`},
+		"no shipper": {Audit{Level: config.AuditOff}, `{"level":"off"}`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			console := newFakeConsole(t)
+			r := newReporter(console.credentials, nil, fixedLevel(config.ReportHealth))
+			r.audit = tc.audit
+			clock := startReporter(t.Context(), t, r, noJitter)
+
+			clock.wait()
+			clock.elapse()
+			var body struct {
+				Audit json.RawMessage `json:"audit"`
+			}
+			require.NoError(t, json.Unmarshal([]byte(console.next(t).body), &body))
+			assert.JSONEq(t, tc.want, string(body.Audit))
+		})
+	}
 }
 
 // stubRemoteAccess lets calls from Dagu Cloud operate and decide waiting
@@ -700,6 +749,13 @@ func startReporterSpawning(
 ) *fakeClock {
 	t.Helper()
 	clock := &fakeClock{t: t, waits: make(chan time.Duration, 16), fire: make(chan time.Time), at: start}
+	// Each reporter keeps its connections to itself. The shared default
+	// pool can hold a connection to a fake console that an earlier test
+	// closed, and a later fake console on the same port would make a report
+	// fail on it.
+	transport := &http.Transport{}
+	t.Cleanup(transport.CloseIdleConnections)
+	r.client.Transport = transport
 	r.after = clock.after
 	r.random = random
 	r.now = clock.now
@@ -804,8 +860,23 @@ func newFakeConsole(t *testing.T, responses ...consoleResponse) *fakeConsole {
 	return c
 }
 
+// readBody reads r's body as Dagu Console does: decompressed when it is
+// gzip-compressed. A body it cannot read reads as empty.
+func readBody(r *http.Request) []byte {
+	body := io.Reader(r.Body)
+	if r.Header.Get("Content-Encoding") == "gzip" {
+		zr, err := gzip.NewReader(r.Body)
+		if err != nil {
+			return nil
+		}
+		body = zr
+	}
+	data, _ := io.ReadAll(body)
+	return data
+}
+
 func (c *fakeConsole) serve(w http.ResponseWriter, r *http.Request) {
-	body, _ := io.ReadAll(r.Body)
+	body := readBody(r)
 	c.reports <- receivedReport{method: r.Method, path: r.URL.Path, header: r.Header.Clone(), body: string(body)}
 
 	var report struct {

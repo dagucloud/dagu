@@ -159,6 +159,8 @@ type dag struct {
 	RetryPolicy *dagRetryPolicy `yaml:"retry_policy,omitempty"`
 	// MaxOutputSize is the maximum size of the output for each step.
 	MaxOutputSize int `yaml:"max_output_size,omitempty"`
+	// Outputs maps result names to step output references (Spec 106).
+	Outputs any `yaml:"outputs,omitempty"`
 	// OTel is the OpenTelemetry configuration.
 	OTel any `yaml:"otel,omitempty"`
 	// WorkerSelector specifies required worker labels for execution.
@@ -270,6 +272,8 @@ type smtpConfig struct {
 	Username string              `yaml:"username,omitempty"` // SMTP username
 	Password string              `yaml:"password,omitempty"` // SMTP password
 	OAuth    *oauthconfig.Config `yaml:"oauth,omitempty"`    // SMTP OAuth credentials
+	// Connection names the connection whose token signs in.
+	Connection string `yaml:"connection,omitempty"`
 }
 
 // IsZero returns true if all fields are empty/default.
@@ -615,6 +619,7 @@ var metadataTransformStages = []transformStage{
 var fullRunOutputStage = transformStage{
 	dagField("log_dir", buildLogDir, func(out *ir.DAG, v string) { out.LogDir = v }),
 	dagField("artifacts", buildArtifacts, func(out *ir.DAG, v *ir.ArtifactsConfig) { out.Artifacts = v }),
+	dagField("outputs", buildDAGOutputs, func(out *ir.DAG, v map[string]ir.DAGOutput) { out.Outputs = v }),
 	dagField("log_output", buildLogOutput, func(out *ir.DAG, v ir.LogOutputMode) { out.LogOutput = v }),
 }
 
@@ -1053,6 +1058,17 @@ func harnessWorkingDirWarnings(dag *ir.DAG) []string {
 // harnessRunsRemotely reports whether every provider attempt of a harness step
 // connects to a remote ACP agent, which has no local workspace.
 func harnessRunsRemotely(config map[string]any, defs ir.HarnessDefinitions) bool {
+	for _, attempt := range harnessAttempts(config) {
+		if def := defs[harnessProviderName(attempt)]; def == nil || !def.IsRemote() {
+			return false
+		}
+	}
+	return true
+}
+
+// harnessAttempts returns the provider attempts of a harness step config: the
+// config itself, then each entry of its fallback.
+func harnessAttempts(config map[string]any) []map[string]any {
 	attempts := []map[string]any{config}
 	switch fallback := config["fallback"].(type) {
 	case []map[string]any:
@@ -1063,12 +1079,7 @@ func harnessRunsRemotely(config map[string]any, defs ir.HarnessDefinitions) bool
 			attempts = append(attempts, attempt)
 		}
 	}
-	for _, attempt := range attempts {
-		if def := defs[harnessProviderName(attempt)]; def == nil || !def.IsRemote() {
-			return false
-		}
-	}
-	return true
+	return attempts
 }
 
 // executorConfigWarnings returns the warnings each step's executor reports
@@ -1227,7 +1238,9 @@ func (s *dagBuildState) buildHandlersAndSteps(defs *defaults) {
 	}
 
 	if steps, err := buildSteps(s.ctx, s.spec, s.result, defs); err != nil {
-		s.errs = append(s.errs, ir.NewValidationError("steps", nil, err))
+		for _, e := range splitLocated(err) {
+			s.errs = append(s.errs, ir.NewValidationError("steps", nil, e))
+		}
 	} else {
 		s.result.Steps = composeSteps(s.result.Steps, steps)
 	}
@@ -1247,10 +1260,13 @@ func (s *dagBuildState) validateResult() {
 			))
 		}
 
+		s.errs = append(s.errs, validateDAGOutputs(s.result)...)
+
 		if err := validateAgent(s.result); err != nil {
 			s.errs = append(s.errs, err)
 		}
 		s.errs = append(s.errs, validateNodeRequired(s.result)...)
+		s.errs = append(s.errs, validateStepTrust(s.result, s.spec.Env)...)
 		s.errs = append(s.errs, validateWorkspaceNodes(s.result)...)
 	}
 
@@ -1317,6 +1333,7 @@ func (d *dag) build(ctx buildContext) (*ir.DAG, error) {
 	state.markEnvEvaluated()
 	state.buildActionGraph()
 	state.collectCredentialRefs()
+	state.collectConnections()
 	state.collectWarnings()
 	state.validateResult()
 	state.capturePresolvedBuildEnv()
@@ -1329,8 +1346,7 @@ func composeBuildDAGContext(base, current *ir.DAG, currentSpec *dag) (*ir.DAG, e
 	}
 
 	effective := base.Clone()
-	if !currentSpec.SMTP.IsZero() && ((base.SMTP != nil && base.SMTP.OAuth != nil) ||
-		(current.SMTP != nil && current.SMTP.OAuth != nil)) {
+	if !currentSpec.SMTP.IsZero() && (smtpSignsInWithToken(base.SMTP) || smtpSignsInWithToken(current.SMTP)) {
 		effective.SMTP = nil
 	}
 	if err := merge(effective, current); err != nil {
@@ -1371,6 +1387,12 @@ func composeBuildDAGContext(base, current *ir.DAG, currentSpec *dag) (*ir.DAG, e
 	}
 
 	return effective, nil
+}
+
+// smtpSignsInWithToken reports whether cfg signs in with an OAuth token, so
+// a DAG's smtp replaces it whole instead of mixing credentials with it.
+func smtpSignsInWithToken(cfg *ir.SMTPConfig) bool {
+	return cfg != nil && (cfg.OAuth != nil || cfg.Connection != "")
 }
 
 // mergeInheritedParams lists the inherited params before the DAG's own. A DAG
@@ -2805,8 +2827,11 @@ func buildContainerField(ctx buildContext, raw any) (*ir.Container, error) {
 				fmt.Errorf("failed to create decoder: %w", err))
 		}
 		if err := decoder.Decode(v); err != nil {
+			if errs := unknownFields(err, reflect.TypeFor[container](), within("container")); errs != nil {
+				return nil, locatedErrors("container", nil, errs)
+			}
 			return nil, ir.NewValidationError("container", nil,
-				fmt.Errorf("failed to decode container: %w", withLegacyKeyHint(err)))
+				fmt.Errorf("failed to decode container: %w", err))
 		}
 		return buildContainerFromSpec(ctx, &c)
 
@@ -3263,6 +3288,15 @@ func buildLLM(_ buildContext, d *dag) (*ir.LLMConfig, error) {
 		return nil, err
 	}
 
+	tools, err := parseChatTools(cfg.DAGs, cfg.Tools, "llm")
+	if err != nil {
+		return nil, err
+	}
+	toolEntries, err := buildToolEntries(tools)
+	if err != nil {
+		return nil, err
+	}
+
 	return &ir.LLMConfig{
 		Provider:    cfg.Provider,
 		Model:       modelString,
@@ -3275,7 +3309,7 @@ func buildLLM(_ buildContext, d *dag) (*ir.LLMConfig, error) {
 		APIKeyName:  cfg.APIKeyName,
 		Stream:      cfg.Stream,
 		Thinking:    thinking,
-		Tools:       cfg.Tools,
+		ToolEntries: toolEntries,
 		WebSearch:   buildWebSearchConfig(cfg.WebSearch),
 
 		ProviderOrder:         cfg.ProviderOrder,
@@ -4003,6 +4037,9 @@ func buildSMTPConfig(_ buildContext, d *dag) (*ir.SMTPConfig, error) {
 		return nil, nil
 	}
 
+	if d.SMTP.Connection != "" {
+		return buildSMTPConnection(d.SMTP)
+	}
 	if d.SMTP.OAuth != nil {
 		if strings.TrimSpace(d.SMTP.Password) != "" {
 			return nil, errors.New("smtp password and oauth are mutually exclusive")
@@ -4022,6 +4059,28 @@ func buildSMTPConfig(_ buildContext, d *dag) (*ir.SMTPConfig, error) {
 		Password: d.SMTP.Password,
 		OAuth:    d.SMTP.OAuth,
 	}, nil
+}
+
+// buildSMTPConnection builds an smtp that signs in with a connection's
+// token. Its host must be one of the connection's bound hosts, and a port
+// left out is the submission port.
+func buildSMTPConnection(cfg smtpConfig) (*ir.SMTPConfig, error) {
+	switch {
+	case cfg.Password != "" || cfg.OAuth != nil:
+		return nil, errors.New("smtp connection cannot be combined with password or oauth")
+	case strings.TrimSpace(cfg.Host) == "":
+		return nil, errors.New("smtp host is required with connection")
+	case strings.TrimSpace(cfg.Username) == "":
+		return nil, errors.New("smtp username is required with connection")
+	}
+	if err := validateLiteralName(cfg.Connection); err != nil {
+		return nil, fmt.Errorf("smtp connection %w", err)
+	}
+	port := cfg.Port.String()
+	if port == "" {
+		port = mailDefaultPorts["smtp"][ir.MailSecurityStartTLS]
+	}
+	return &ir.SMTPConfig{Host: cfg.Host, Port: port, Username: cfg.Username, Connection: cfg.Connection}, nil
 }
 
 func buildErrMailConfig(_ buildContext, d *dag) (*ir.MailConfig, error) {
@@ -4213,6 +4272,9 @@ func buildStepsFromMap(
 		DecodeHook:  typedUnionDecodeHook(),
 	})
 	if err := md.Decode(entries); err != nil {
+		if errs := unknownFields(err, reflect.TypeFor[map[string]step](), mapStepLocation); errs != nil {
+			return nil, locatedErrors("steps", entries, errs)
+		}
 		return nil, ir.NewValidationError("steps", entries, err)
 	}
 

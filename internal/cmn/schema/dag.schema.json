@@ -608,6 +608,10 @@
         },
         "oauth": {
           "$ref": "#/definitions/smtpOAuth"
+        },
+        "connection": {
+          "$ref": "#/definitions/connectionName",
+          "description": "Experimental: needs experimental_connections: true in the Dagu configuration; otherwise sending mail through this smtp fails. Name of the connection whose token signs in with XOAUTH2, in place of password or oauth. Needs host and username; port defaults to 587. The token goes only to a host on the connection's bound hosts, over TLS with a verified certificate: TLS on port 465, STARTTLS on any other. A literal name."
         }
       },
       "dependencies": {
@@ -617,6 +621,10 @@
             "username": { "pattern": "\\S" },
             "password": { "not": { "pattern": "\\S" } }
           }
+        },
+        "connection": {
+          "required": ["host", "username"],
+          "not": { "anyOf": [{ "required": ["password"] }, { "required": ["oauth"] }] }
         }
       },
       "description": "SMTP server configuration for sending email notifications."
@@ -718,6 +726,20 @@
       "type": "integer",
       "default": 1048576,
       "description": "Maximum size in bytes for the output of each step. If a step's output exceeds this limit, it will fail with an error. Defaults to 1MB (1048576 bytes). This limit also applies to pattern matching in preconditions and continue_on conditions."
+    },
+    "outputs": {
+      "type": "object",
+      "description": "Named results of the DAG, each mapped to one declared step output (Spec 106). A value is exactly one step output reference, either ${<step id>.outputs.<name>} or ${steps.<step id>.outputs.<name>}. The step must be a top-level step that declares the output. The results are read from a succeeded or partially succeeded run.",
+      "propertyNames": {
+        "pattern": "^[A-Za-z][A-Za-z0-9_]*$"
+      },
+      "additionalProperties": {
+        "type": "string",
+        "pattern": "^\\$\\{\\s*(steps\\.)?[A-Za-z][A-Za-z0-9_]*\\.outputs\\.[A-Za-z][A-Za-z0-9_]*\\s*\\}$"
+      },
+      "examples": [
+        { "summary": "${diagnose.outputs.summary}" }
+      ]
     },
     "preconditions": {
       "examples": ["test -f /tmp/input.csv"],
@@ -1073,6 +1095,11 @@
       "type": "string",
       "pattern": "^[A-Za-z0-9_-]+$",
       "examples": ["weekdays", "none"]
+    },
+    "connectionName": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9-]{0,62}$",
+      "description": "Name of a connection of the DAG's workspace: up to 63 lowercase letters, digits, and hyphens, starting with a letter or digit."
     },
     "scheduleAtEntry": {
       "type": "object",
@@ -2440,6 +2467,14 @@
           },
           "description": "Worker labels for a sub-DAG step. Values can be strings, numbers, or booleans (non-string values are coerced to strings). For example: {\"gpu\": true, \"memory\": \"64G\"} requires a worker with gpu=true and memory=64G labels. Use a map of label key-value pairs to target specific workers. Map keys and values support variable substitution (e.g. ${VAR}) resolved from the runtime environment; parallel sub-DAG children can reference the item via ${ITEM}."
         },
+        "secrets": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
+          },
+          "description": "Names of the secrets block of the DAG that this step gets. When a step of the DAG has this key, each step gets only the secrets that its list names, and a step with no list gets none. A reference ${NAME} to a secret that the step does not get is a validation error. Not valid in defaults, on a foreach step, or on a step of foreach.steps."
+        },
         "env": {
           "oneOf": [
             {
@@ -2528,13 +2563,6 @@
           },
           "deprecated": true,
           "description": "Deprecated top-level messages for chat steps. Use action with with.prompt or with.messages."
-        },
-        "tools": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          },
-          "description": "List of tool DAG names available to the LLM for function calling. Only valid when type is 'chat'. Tools are other DAGs that can be called by the LLM to perform specific tasks."
         },
         "value": {
           "type": "string",
@@ -4262,12 +4290,26 @@
           "then": {
             "not": { "required": ["body"] }
           }
+        },
+        {
+          "$comment": "Debug output and a skipped certificate check would expose the connection's token; the executor also rejects an Authorization header beside connection.",
+          "if": { "required": ["connection"] },
+          "then": {
+            "properties": {
+              "debug": { "not": { "const": true } },
+              "skip_tls_verify": { "not": { "const": true } }
+            }
+          }
         }
       ],
       "properties": {
         "method": {
           "type": "string",
           "description": "HTTP method for action: http.request."
+        },
+        "connection": {
+          "$ref": "#/definitions/connectionName",
+          "description": "Experimental: needs experimental_connections: true in the Dagu configuration; otherwise the run fails before its first step. Name of the connection whose token the request carries, only over HTTPS to the connection's bound hosts. A literal name. Cannot be combined with debug: true, skip_tls_verify: true, an Authorization or Host header, or a command URL."
         },
         "url": {
           "type": "string",
@@ -4563,15 +4605,20 @@
         },
         "password": {
           "type": "string",
-          "description": "Password or app password. Set exactly one of password or oauth."
+          "description": "Password or app password. Set exactly one of password, oauth, or connection."
         },
         "oauth": {
           "$ref": "#/definitions/mailAccountOAuth"
+        },
+        "connection": {
+          "$ref": "#/definitions/connectionName",
+          "description": "Experimental: needs experimental_connections: true in the Dagu configuration; otherwise a step that uses the account fails. Name of the connection whose token signs in with XOAUTH2, in place of password or oauth. The token goes only to IMAP and SMTP servers on the connection's bound hosts, over TLS with a verified certificate. A literal name. Cannot be combined with skip_tls_verify or tls_cert_sha256."
         }
       },
       "oneOf": [
         { "required": ["password"] },
-        { "required": ["oauth"] }
+        { "required": ["oauth"] },
+        { "required": ["connection"] }
       ],
       "if": {
         "properties": { "provider": { "const": "google" } },
@@ -7098,6 +7145,14 @@
           "$ref": "#/definitions/thinkingConfig",
           "description": "Extended thinking/reasoning configuration. Enables deeper reasoning for complex tasks."
         },
+        "dags": {
+          "type": "array",
+          "items": { "$ref": "#/definitions/toolDAGEntry" },
+          "description": "DAGs offered to the model as tools. A call runs the DAG as a child run. Do not use it with the list form of tools."
+        },
+        "tools": {
+          "$ref": "#/definitions/toolList"
+        },
         "max_context_tokens": {
           "type": "integer",
           "minimum": 0,
@@ -7109,11 +7164,6 @@
           "minimum": 0,
           "default": 524288,
           "description": "Maximum UTF-8 byte size of one agent-facing tool observation. Only valid in an agent DAG's root llm configuration. Set to zero to disable the limit. The full step output remains stored on the step."
-        },
-        "tools": {
-          "type": "array",
-          "items": { "type": "string", "minLength": 1 },
-          "description": "Names of DAGs that chat.completion steps may call as tools."
         },
         "max_tool_iterations": {
           "type": "integer",
@@ -7140,6 +7190,7 @@
           "description": "Maximum characters of text the files of a chat.completion step may hold together, 1,000,000 by default. Raise it for a model whose context window holds more, lower it for one that holds less."
         }
       },
+      "not": { "required": ["dags", "tools"] },
       "description": "LLM configuration. Supports OpenAI, Anthropic, Google Gemini, OpenRouter, and local models (Ollama/vLLM)."
     },
     "standardLLMConfig": {
@@ -7156,6 +7207,21 @@
         }
       ],
       "description": "LLM configuration without agent-only context management settings."
+    },
+    "toolDAGEntry": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name"],
+      "properties": {
+        "name": { "type": "string", "pattern": "^\\s*\\S([\\s\\S]{0,62}\\S)?\\s*$", "description": "Name of a DAG of the DAGs directory or of the same file. The tool name is this name, with each character outside [A-Za-z0-9_-] replaced by an underscore. It has 64 characters at most, not counting spaces around it." }
+      },
+      "description": "A DAG offered as a tool. The tool description is the description of the DAG."
+    },
+    "toolList": {
+      "type": "array",
+      "items": { "type": "string", "pattern": "^\\s*\\S([\\s\\S]{0,62}\\S)?\\s*$" },
+      "deprecated": true,
+      "description": "The list form of tools: a list of DAG names. It is deprecated. Use the key dags. Each name is an entry of dags."
     },
     "webSearchConfig": {
       "type": "object",
@@ -7847,6 +7913,13 @@
           "type": "string",
           "description": "Context to continue."
         },
+        "message_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512,
+          "pattern": "^[^\\x00-\\x1f\\x7f]+$",
+          "description": "messageId to send, as given. At most 512 characters without control characters. Defaults to a UUIDv5 of the run attempt ID, step name, repeat index, and message, so a step retry resends the same ID."
+        },
         "return_immediately": {
           "type": "boolean",
           "description": "Request nonblocking execution. Defaults to true."
@@ -7895,17 +7968,31 @@
     "mcpCallActionConfig": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["url", "tool"],
+      "required": ["tool"],
+      "anyOf": [
+        { "required": ["url"] },
+        { "required": ["connection"] }
+      ],
+      "dependencies": { "server": ["connection"] },
       "properties": {
         "url": {
           "type": "string",
           "minLength": 1,
-          "description": "Streamable HTTP MCP endpoint (http or https). Must not contain credentials."
+          "description": "Streamable HTTP MCP endpoint (http or https). Must not contain credentials. Required without connection; with one, it must be HTTPS on the connection's bound hosts."
         },
         "tool": {
           "type": "string",
           "minLength": 1,
           "description": "Name of the MCP tool to call."
+        },
+        "connection": {
+          "$ref": "#/definitions/connectionName",
+          "description": "Experimental: needs experimental_connections: true in the Dagu configuration; otherwise the run fails before its first step. Name of the connection whose token the call sends, in place of url and an Authorization header. A literal name."
+        },
+        "server": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Experimental: needs experimental_connections: true in the Dagu configuration. The connection's service to call, such as gmail, whose MCP server the call uses unless url is set. A literal name. Requires connection."
         },
         "arguments": {
           "oneOf": [
@@ -7917,7 +8004,7 @@
         "headers": {
           "type": "object",
           "additionalProperties": { "type": "string" },
-          "description": "HTTP headers sent with every request, for example Authorization: Bearer ${SECRET}."
+          "description": "HTTP headers sent with every request, for example Authorization: Bearer ${SECRET}. With connection, Authorization is not allowed."
         },
         "include_raw": {
           "type": "boolean",
@@ -8301,6 +8388,7 @@
         { "required": ["prompt"] },
         { "required": ["messages"] }
       ],
+      "not": { "required": ["dags", "tools"] },
       "additionalProperties": true,
       "properties": {
         "prompt": {
@@ -8315,6 +8403,12 @@
             "$ref": "#/definitions/llmMessage"
           },
           "description": "Explicit chat messages."
+        },
+        "dags": {
+          "$ref": "#/definitions/llmConfig/properties/dags"
+        },
+        "tools": {
+          "$ref": "#/definitions/llmConfig/properties/tools"
         },
         "files": {
           "$ref": "#/definitions/modelFiles"
@@ -9456,6 +9550,11 @@
           "minLength": 1,
           "description": "Column that identifies a row for xlsx.update_rows, or _row to address rows by the _row each row carries. A key column that is no longer in the header row fails the step before any cell changes."
         },
+        "key_field": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Input field carrying the worksheet key for xlsx.update_rows; defaults to key. Not valid with key: _row."
+        },
         "set": {
           "type": "object",
           "additionalProperties": {
@@ -9472,7 +9571,7 @@
               }
             ]
           },
-          "description": "Columns to write for xlsx.update_rows: {Status: status} takes the status field of each row, {Reviewed: {value: yes}} writes one literal to every row; a literal that is text in the canonical form of a number is written as a number unless type: string pins it. Omitted: every field other than the key and _row goes to the column of the same name. A column missing from the header is added at the right."
+          "description": "Columns to write for xlsx.update_rows: {Status: status} takes the status field of each row, {Reviewed: {value: yes}} writes one literal to every row; a literal that is text in the canonical form of a number is written as a number unless type: string pins it. Omitted: every field other than the key, key_field, and _row goes to the column of the same name. A column missing from the header is added at the right."
         },
         "missing": {
           "type": "string",
@@ -9910,6 +10009,10 @@
         "request_timeout": {
           "type": "string",
           "description": "Per-request timeout for wait.http. Defaults to 10s."
+        },
+        "skip_tls_verify": {
+          "type": "boolean",
+          "description": "Accept any server certificate for wait.http, such as a self-signed one. Defaults to false."
         }
       },
       "description": "Configuration for wait actions."

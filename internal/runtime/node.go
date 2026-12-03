@@ -37,6 +37,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/executor/registry"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/runtime/executor"
+	"github.com/dagucloud/dagu/v2/internal/runtime/untrusted"
 	dagutools "github.com/dagucloud/dagu/v2/internal/tools"
 	"github.com/goccy/go-yaml"
 	"github.com/google/jsonschema-go/jsonschema"
@@ -62,10 +63,16 @@ type Node struct {
 	bypassPreconditions bool
 	// preconditionCancel interrupts the running precondition check.
 	preconditionCancel context.CancelFunc
+	// cmdReturned reports that the command of the latest attempt returned.
+	// Guarded by mu.
+	cmdReturned bool
 
 	outputSchemaOnce sync.Once
 	outputSchema     *jsonschema.Resolved
 	outputSchemaErr  error
+
+	// handler is the lifecycle handler the node runs, or empty for a step.
+	handler ir.HandlerType
 }
 
 func NewNode(step ir.Step, state NodeState) *Node {
@@ -259,6 +266,12 @@ func (n *Node) clearExecCancel() {
 	n.execCancel = nil
 }
 
+func (n *Node) markCmdReturned() {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	n.cmdReturned = true
+}
+
 func (n *Node) isExecuting() bool {
 	n.mu.RLock()
 	defer n.mu.RUnlock()
@@ -307,6 +320,7 @@ func (n *Node) stopOutputFlusher(ctrl *flusherControl) {
 func (n *Node) runCommand(ctx context.Context, cmd executor.Executor, stepTimeout time.Duration) (int, error) {
 	startTime := time.Now()
 	err := cmd.Run(ctx)
+	n.markCmdReturned()
 
 	if err != nil {
 		elapsed := time.Since(startTime)
@@ -314,7 +328,13 @@ func (n *Node) runCommand(ctx context.Context, cmd executor.Executor, stepTimeou
 
 		// Check if this is a timeout error
 		if stepTimeout > 0 && (errors.Is(err, context.DeadlineExceeded) || ctx.Err() == context.DeadlineExceeded || elapsed >= stepTimeout) {
-			return n.handleTimeout(ctx, step, stepTimeout, elapsed)
+			exitCode, timeoutErr := n.handleTimeout(ctx, step, stepTimeout, elapsed)
+			if errors.Is(err, untrusted.ErrRunAborted) {
+				// The run still stops.
+				timeoutErr = errors.Join(timeoutErr, err)
+				n.SetError(timeoutErr)
+			}
+			return exitCode, timeoutErr
 		}
 
 		return n.handleCommandError(cmd, err)
@@ -705,7 +725,7 @@ func (n *Node) readStructuredOutputSource(ctx context.Context, key string, entry
 		}
 		path = filepath.Clean(path)
 
-		data, err := readStructuredOutputFile(path, maxOutputSize(ctx))
+		data, err := readStructuredOutputFile(ctx, path, maxOutputSize(ctx))
 		if err != nil {
 			return "", fmt.Errorf("%s: failed to read file %q: %w", key, path, err)
 		}
@@ -761,9 +781,8 @@ func decodeStructuredOutputValue(ctx context.Context, key, raw, selectPath, deco
 	return selected, nil
 }
 
-func readStructuredOutputFile(path string, limit int64) (string, error) {
-	// #nosec G304 -- file source paths come from the loaded workflow spec and are intentionally user-configurable.
-	file, err := os.Open(path)
+func readStructuredOutputFile(ctx context.Context, path string, limit int64) (string, error) {
+	file, err := OpenStepFile(ctx, path, os.O_RDONLY, 0)
 	if err != nil {
 		return "", err
 	}
@@ -870,6 +889,8 @@ func (n *Node) setupExecutor(ctx context.Context, override ExecutorOverride) (co
 
 	// A new attempt decides again.
 	n.continueOnDecision = nil
+	// Its command has not run yet, so a forced stop stops it.
+	n.cmdReturned = false
 
 	// Reset the state
 	n.ResetError()
@@ -877,13 +898,16 @@ func (n *Node) setupExecutor(ctx context.Context, override ExecutorOverride) (co
 	// Reset the done flag
 	n.done.Store(false)
 
+	// The execution's output starts where the step's logs end now.
+	n.setExecutionStart(n.outputs.logSizes())
+
 	var err error
 	ctx, err = n.setupStepOutputFile(ctx)
 	if err != nil {
 		return ctx, nil, err
 	}
 	if n.Step().Nodes != nil {
-		return n.setupNodesExecutor(ctx)
+		return n.setupNodesExecutor(ctx, override)
 	}
 
 	// Evaluate the command and args if not already evaluated
@@ -958,7 +982,7 @@ func (n *Node) setupExecutor(ctx context.Context, override ExecutorOverride) (co
 	}
 
 	// Create the executor
-	cmd, err := newExecutor(ctx, override, n.Step())
+	cmd, replaced, err := newExecutor(ctx, override, n.Step())
 	if err != nil {
 		return ctx, nil, err
 	}
@@ -968,8 +992,9 @@ func (n *Node) setupExecutor(ctx context.Context, override ExecutorOverride) (co
 		return ctx, nil, fmt.Errorf("failed to set up step output: %w", err)
 	}
 
-	// Handle sub DAG execution
-	if subDAG := n.Step().SubDAG; subDAG != nil {
+	// Handle sub DAG execution. A replaced action runs no child, so the
+	// step builds and records none.
+	if subDAG := n.Step().SubDAG; subDAG != nil && !replaced {
 		runParams, err := n.buildChildRunParams(ctx, subDAG)
 		if err != nil {
 			return ctx, nil, err
@@ -991,14 +1016,22 @@ func (n *Node) setupExecutor(ctx context.Context, override ExecutorOverride) (co
 }
 
 // newExecutor builds the step's executor, unless override supplies one in
-// place of the step's action.
-func newExecutor(ctx context.Context, override ExecutorOverride, step ir.Step) (executor.Executor, error) {
-	if override != nil {
-		if cmd, ok := override.Executor(ctx, step); ok {
-			return cmd, nil
-		}
+// place of the step's action. It reports whether override supplied it.
+func newExecutor(ctx context.Context, override ExecutorOverride, step ir.Step) (executor.Executor, bool, error) {
+	if cmd, ok := replacementExecutor(ctx, override, step); ok {
+		return cmd, true, nil
 	}
-	return executor.NewExecutor(ctx, step)
+	cmd, err := executor.NewExecutor(ctx, step)
+	return cmd, false, err
+}
+
+// replacementExecutor returns the executor override supplies in place of the
+// step's action, or false when the step runs its own action.
+func replacementExecutor(ctx context.Context, override ExecutorOverride, step ir.Step) (executor.Executor, bool) {
+	if override == nil {
+		return nil, false
+	}
+	return override.Executor(ctx, step)
 }
 
 func (n *Node) setupStepOutputFile(ctx context.Context) (context.Context, error) {
@@ -1030,7 +1063,10 @@ func (n *Node) setupStepOutputFile(ctx context.Context) (context.Context, error)
 	}
 
 	env := GetEnv(ctx)
-	env.Scope = env.Scope.WithEntry(runenv.EnvKeyDAGUOutputFile, path, cmnvalue.EnvSourceStepEnv)
+	// The process of an isolated untrusted step writes a file of the restricted
+	// user, which Dagu copies to path at the end of the step (Spec 103).
+	processPath := untrusted.FromContext(ctx).OutputFile(path)
+	env.Scope = env.Scope.WithEntry(runenv.EnvKeyDAGUOutputFile, processPath, cmnvalue.EnvSourceStepEnv)
 	return WithEnv(ctx, env), nil
 }
 
@@ -1269,6 +1305,13 @@ func (n *Node) Stop(ctx context.Context, intent cmdutil.TerminationIntent, allow
 		n.mu.Unlock()
 		return
 	}
+	// A forced stop after the command returned has nothing left to stop, so
+	// the runner gives the node the outcome of the attempt. The forced stop
+	// also ends the context that a next attempt would start under.
+	if intent.IsForce() && n.cmd != nil && n.cmdReturned {
+		n.mu.Unlock()
+		return
+	}
 
 	stopIntent := n.stopIntentToSend(intent, allowOverride)
 	isTermination := stopIntent.IsTermination()
@@ -1339,6 +1382,9 @@ func (n *Node) SetupEnv(ctx context.Context) context.Context {
 }
 
 func (n *Node) Prepare(ctx context.Context, logDir string, dagRunID string) error {
+	// The token can take a refresh or a coordinator request, which a stop
+	// must not wait for, so it is taken before the node's lock.
+	outputCtx := withConnectionToken(ctx, n.Step())
 	n.mu.Lock()
 	defer n.mu.Unlock()
 
@@ -1358,7 +1404,7 @@ func (n *Node) Prepare(ctx context.Context, logDir string, dagRunID string) erro
 	if err := n.Setup(ctx, logFile, startedAt); err != nil {
 		return fmt.Errorf("failed to setup node data: %w", err)
 	}
-	if err := n.outputs.setup(ctx, n.NodeData()); err != nil {
+	if err := n.outputs.setup(outputCtx, n.NodeData()); err != nil {
 		return fmt.Errorf("failed to setup outputs: %w", err)
 	}
 	if err := n.setupRetryPolicy(ctx); err != nil {
@@ -1941,7 +1987,9 @@ func (n *Node) BypassPreconditions() bool {
 	return n.bypassPreconditions
 }
 
-func (node *Node) evalPreconditions(ctx context.Context) error {
+// evalPreconditions checks the node's preconditions. A non-nil scripted is
+// the outcome of each one that runs a command, which then does not run.
+func (node *Node) evalPreconditions(ctx context.Context, scripted *bool) error {
 	conditions := node.Step().Preconditions
 	if len(conditions) == 0 {
 		return nil
@@ -1954,7 +2002,18 @@ func (node *Node) evalPreconditions(ctx context.Context) error {
 	env := GetEnv(ctx)
 	shell := env.Shell(ctx)
 	checkCtx, stopCheck := node.watchPreconditionStop(ctx)
-	results, err := EvaluateConditions(checkCtx, shell, conditions)
+	leaveGate, err := enterTrustedGate(checkCtx, node)
+	if err != nil {
+		if checkCtx.Err() != nil {
+			// A stop or a timeout that ends the wait for the gate interrupts
+			// the check, as it interrupts a running one.
+			err = fmt.Errorf("%w: %w", errConditionInterrupted, err)
+		}
+		stopCheck()
+		return err
+	}
+	results, err := evaluateConditions(checkCtx, shell, conditions, scripted)
+	leaveGate()
 	stopCheck()
 	node.SetPreconditionResults(results)
 	if err != nil {

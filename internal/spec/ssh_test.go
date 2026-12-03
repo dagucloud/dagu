@@ -183,6 +183,17 @@ steps:
 			want: []secretref.Ref{{Name: "ssh.password", Ref: "ssh/password"}},
 		},
 		{
+			name: "AIRef",
+			yaml: `
+ssh:
+  host: app
+  key: {secret: ai/endpoint/anthropic}
+steps:
+  - run: "true"
+`,
+			want: []secretref.Ref{{Name: "ssh.key", Ref: "ai/endpoint/anthropic"}},
+		},
+		{
 			name: "StepsHandlersAndForeachBodies",
 			yaml: `
 steps:

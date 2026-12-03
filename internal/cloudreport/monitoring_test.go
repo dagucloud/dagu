@@ -42,25 +42,7 @@ func TestMonitoringChoice(t *testing.T) {
 	// A restarted server keeps the choice.
 	status, err = NewMonitoring("", filemonitor.NewStateStore(path)).Status(t.Context())
 	require.NoError(t, err)
-	assert.Equal(t, Status{Level: config.ReportRuns, Chosen: true, NoticeDismissed: true, ErrorsOffered: true}, status)
-}
-
-// A level chosen before servers could send error messages was chosen without
-// them, so they are offered until the notice is dismissed.
-func TestMonitoringOffersErrorsToAnEarlierChoice(t *testing.T) {
-	t.Parallel()
-
-	path := filepath.Join(t.TempDir(), "report-settings.json")
-	require.NoError(t, os.WriteFile(path, []byte(`{"level":"runs"}`), 0o600))
-	m := NewMonitoring("", filemonitor.NewStateStore(path))
-	status, err := m.Status(t.Context())
-	require.NoError(t, err)
-	assert.False(t, status.ErrorsOffered)
-
-	require.NoError(t, m.DismissErrorsNotice(t.Context()))
-	status, err = m.Status(t.Context())
-	require.NoError(t, err)
-	assert.Equal(t, Status{Level: config.ReportRuns, Chosen: true, ErrorsOffered: true}, status)
+	assert.Equal(t, Status{Level: config.ReportRuns, Chosen: true, NoticeDismissed: true}, status)
 }
 
 // A level set in configuration is fixed; the stored choice is never read, so
@@ -72,7 +54,6 @@ func TestMonitoringConfigured(t *testing.T) {
 
 	require.ErrorIs(t, m.SetLevel(t.Context(), config.ReportRuns), ErrLevelConfigured)
 	require.NoError(t, m.DismissNotice(t.Context()))
-	require.NoError(t, m.DismissErrorsNotice(t.Context()))
 	status, err := m.Status(t.Context())
 	require.NoError(t, err)
 	assert.Equal(t, Status{Level: config.ReportHealth, Configured: true}, status)
@@ -130,8 +111,7 @@ func TestMonitoringUnknownLevel(t *testing.T) {
 	assert.False(t, status.Chosen)
 }
 
-// The last report is shown as sent, except for the heartbeat secret.
-func TestLastReportRedacted(t *testing.T) {
+func TestLastReportBody(t *testing.T) {
 	t.Parallel()
 
 	console := newFakeConsole(t)
@@ -148,10 +128,7 @@ func TestLastReportRedacted(t *testing.T) {
 
 	status, err = m.Status(t.Context())
 	require.NoError(t, err)
-	require.Contains(t, sent.body, `"heartbeat_secret":"hb-secret"`)
-	assert.Equal(t,
-		strings.Replace(sent.body, `"heartbeat_secret":"hb-secret"`, `"heartbeat_secret":"[redacted]"`, 1),
-		string(status.LastReport))
+	assert.Equal(t, sent.body, string(status.LastReport))
 	assert.False(t, status.LastReportAt.IsZero())
 }
 
@@ -174,9 +151,7 @@ func TestLastReportOnlyWhenAccepted(t *testing.T) {
 	accepted := console.next(t)
 	status, err = m.Status(t.Context())
 	require.NoError(t, err)
-	assert.Equal(t,
-		strings.Replace(accepted.body, `"heartbeat_secret":"hb-secret"`, `"heartbeat_secret":"[redacted]"`, 1),
-		string(status.LastReport))
+	assert.Equal(t, accepted.body, string(status.LastReport))
 }
 
 // The reporter follows the level an administrator chooses. Off sends
@@ -479,7 +454,7 @@ func TestReportOffStopsReportInFlight(t *testing.T) {
 	later := make(chan string, 2)
 	console := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// The server notices a cancelled request only after reading its body.
-		body, _ := io.ReadAll(r.Body)
+		body := readBody(r)
 		switch requests.Add(1) {
 		case 1:
 			_, _ = io.WriteString(w, `{"next_report_seconds": 120}`)
@@ -521,7 +496,7 @@ func TestReportOffStopsReportInFlight(t *testing.T) {
 	clock.next()
 	select {
 	case body := <-later:
-		assert.JSONEq(t, `{"protocol":2,"license_id":"","server_id":"srv-1","heartbeat_secret":"","level":"off"}`, body)
+		assert.JSONEq(t, `{"protocol":2,"license_id":"","server_id":"srv-1","level":"off"}`, body)
 	case <-time.After(testTimeout):
 		t.Fatal("the console was not told that reporting stopped")
 	}
@@ -560,7 +535,7 @@ func TestReportUnreadableLevel(t *testing.T) {
 
 // offReport is the report that tells the fake console that the server no
 // longer reports.
-const offReport = `{"protocol":2,"license_id":"lic-1","server_id":"srv-1","heartbeat_secret":"hb-secret","level":"off"}`
+const offReport = `{"protocol":2,"license_id":"lic-1","server_id":"srv-1","level":"off"}`
 
 // chosenLevel is monitoring whose level an administrator chooses, starting
 // with none.

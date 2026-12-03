@@ -9,9 +9,13 @@ import (
 	"fmt"
 	"time"
 
+	cmnvalue "github.com/dagucloud/dagu/v2/internal/cmn/value"
 	"github.com/dagucloud/dagu/v2/internal/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/dispatch"
+	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v2/internal/persis"
 	profilepkg "github.com/dagucloud/dagu/v2/internal/profile"
+	"github.com/dagucloud/dagu/v2/internal/proto/convert"
 	secretpkg "github.com/dagucloud/dagu/v2/internal/secret"
 	"github.com/dagucloud/dagu/v2/internal/serviceregistry"
 	coordinatorv1 "github.com/dagucloud/dagu/v2/proto/coordinator/v1"
@@ -28,6 +32,8 @@ type RuntimeProfileRun struct {
 	AttemptKey string
 	AttemptID  string
 	DAGName    string
+	// Project is the project whose run the attempt runs.
+	Project dispatch.ProjectScope
 }
 
 const runtimeProfileAccessDenied = "runtime profile access denied"
@@ -126,6 +132,7 @@ func runtimeProfileRequest(req profilepkg.RuntimeRequest, run RuntimeProfileRun)
 		ProfileName: req.ProfileName,
 		Workspace:   req.Workspace,
 		DagName:     run.DAGName,
+		Project:     convert.ProjectScopeToProto(run.Project),
 	}
 }
 
@@ -133,14 +140,18 @@ func (h *Handler) ResolveRuntimeProfile(
 	ctx context.Context,
 	req *coordinatorv1.ResolveRuntimeProfileRequest,
 ) (*coordinatorv1.ResolveRuntimeProfileResponse, error) {
-	if h.profileStore == nil {
+	ctx, err := h.inProjectOf(ctx, req.GetProject())
+	if err != nil {
+		return nil, err
+	}
+	if h.stores(ctx).ProfileStore == nil {
 		return nil, status.Error(codes.FailedPrecondition, "profile store is not configured")
 	}
 	if err := h.authorizeRuntimeProfile(ctx, req); err != nil {
 		return nil, err
 	}
 
-	resolved, err := profilepkg.NewResolver(h.profileStore, h.secretStore).ResolveRuntime(ctx, profilepkg.RuntimeRequest{
+	resolved, err := h.runtimeProfileResolver(ctx).ResolveRuntime(ctx, profilepkg.RuntimeRequest{
 		ProfileName: req.GetProfileName(),
 		Workspace:   req.GetWorkspace(),
 	})
@@ -148,6 +159,15 @@ func (h *Handler) ResolveRuntimeProfile(
 		return nil, runtimeProfileRPCError(err)
 	}
 	return runtimeProfileToProto(resolved), nil
+}
+
+// runtimeProfileResolver returns the resolver for workers' requests. While
+// projects are on, the workspace a request names adds no layer.
+func (h *Handler) runtimeProfileResolver(ctx context.Context) profilepkg.RuntimeResolver {
+	if h.projectsEnabled {
+		return profilepkg.NewProjectResolver(h.stores(ctx).ProfileStore, h.stores(ctx).SecretStore)
+	}
+	return profilepkg.NewResolver(h.stores(ctx).ProfileStore, h.stores(ctx).SecretStore)
 }
 
 func (h *Handler) authorizeRuntimeProfile(ctx context.Context, req *coordinatorv1.ResolveRuntimeProfileRequest) error {
@@ -160,7 +180,7 @@ func (h *Handler) authorizeRuntimeProfile(ctx context.Context, req *coordinatorv
 	if h.dagRunLeaseStore == nil {
 		return status.Error(codes.FailedPrecondition, "dag-run lease store is not configured")
 	}
-	if h.dagRunRepository == nil {
+	if h.stores(ctx).DAGRunRepository == nil {
 		return status.Error(codes.FailedPrecondition, "DAG-run repository is not configured")
 	}
 
@@ -171,7 +191,7 @@ func (h *Handler) authorizeRuntimeProfile(ctx context.Context, req *coordinatorv
 		}
 		return status.Error(codes.Internal, err.Error())
 	}
-	if lease.WorkerID != req.GetWorkerId() || lease.AttemptID != req.GetAttemptId() {
+	if lease.WorkerID != req.GetWorkerId() || lease.AttemptID != req.GetAttemptId() || !h.heldByCaller(ctx, lease) {
 		return status.Error(codes.PermissionDenied, runtimeProfileAccessDenied)
 	}
 	if !lease.IsFresh(time.Now().UTC(), h.staleLeaseThreshold) {
@@ -182,12 +202,8 @@ func (h *Handler) authorizeRuntimeProfile(ctx context.Context, req *coordinatorv
 	if err != nil {
 		return err
 	}
-	dag, err := h.authorizedDAG(ctx, attempt, req.GetDagName(), runtimeProfileAccessDenied)
-	if err != nil {
+	if err := h.authorizeProfileWorkspace(ctx, attempt, req.GetDagName(), req.GetWorkspace()); err != nil {
 		return err
-	}
-	if secretpkg.NormalizeWorkspace(req.GetWorkspace()) != dagWorkspace(dag) {
-		return status.Error(codes.PermissionDenied, runtimeProfileAccessDenied)
 	}
 
 	current, err := attempt.ReadStatus(ctx)
@@ -214,6 +230,70 @@ func (h *Handler) authorizeRuntimeProfile(ctx context.Context, req *coordinatorv
 		return status.Error(codes.Internal, err.Error())
 	}
 	return nil
+}
+
+// authorizeProfileWorkspace lets a request name the workspace of the DAG it
+// acts for. Every child at any depth of a run on a worker acts under the
+// run's lease. A DAG the run reaches through children named as written that
+// runs a child named by a reference may run a child of any name, labeled
+// with that DAG's workspace or with none, so a name the run does not reach is
+// served for either workspace of such a DAG.
+func (h *Handler) authorizeProfileWorkspace(ctx context.Context, attempt dagrun.Attempt, dagName, workspaceName string) error {
+	requested := secretpkg.NormalizeWorkspace(workspaceName)
+	dag, err := h.authorizedDAG(ctx, attempt, dagName, runtimeProfileAccessDenied)
+	if status.Code(err) == codes.PermissionDenied {
+		return h.authorizeUnreachedProfile(ctx, attempt, requested)
+	}
+	if err != nil {
+		return err
+	}
+	if requested != dagWorkspace(dag) {
+		return status.Error(codes.PermissionDenied, runtimeProfileAccessDenied)
+	}
+	return nil
+}
+
+func (h *Handler) authorizeUnreachedProfile(ctx context.Context, attempt dagrun.Attempt, requested string) error {
+	dag, err := h.authorizedDAG(ctx, attempt, "", runtimeProfileAccessDenied)
+	if err != nil {
+		return err
+	}
+	workspaces := make(map[string]struct{})
+	h.referenceParentWorkspaces(ctx, dag, map[string]struct{}{dag.Name: {}}, workspaces)
+	if len(workspaces) == 0 {
+		return status.Error(codes.PermissionDenied, runtimeProfileAccessDenied)
+	}
+	if _, found := workspaces[requested]; found || requested == secretpkg.GlobalWorkspace {
+		return nil
+	}
+	return status.Error(codes.PermissionDenied, runtimeProfileAccessDenied)
+}
+
+// referenceParentWorkspaces adds to found the workspace of each DAG reached
+// from dag through children named as written, dag and its local DAGs
+// included, that runs a child whose name holds a reference.
+func (h *Handler) referenceParentWorkspaces(ctx context.Context, dag *ir.DAG, visited, found map[string]struct{}) {
+	eachLocalDAG(dag, func(current *ir.DAG) {
+		eachOwnSubDAG(current, func(child *ir.SubDAG) {
+			if cmnvalue.HasAnyReference(child.Name) {
+				found[dagWorkspace(current)] = struct{}{}
+			}
+		})
+	})
+	if h.stores(ctx).DAGRepository == nil {
+		return
+	}
+	for _, childName := range externalSubDAGNames(dag) {
+		if _, seen := visited[childName]; seen || cmnvalue.HasAnyReference(childName) {
+			continue
+		}
+		visited[childName] = struct{}{}
+		child, err := h.stores(ctx).DAGRepository.GetDetails(ctx, childName, persis.DAGLoadOptions{})
+		if err != nil {
+			continue
+		}
+		h.referenceParentWorkspaces(ctx, child, visited, found)
+	}
 }
 
 func runtimeProfileToProto(resolved *profilepkg.RuntimeResolved) *coordinatorv1.ResolveRuntimeProfileResponse {

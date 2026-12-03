@@ -59,6 +59,26 @@ steps:
 
 - Use string-form `output: VAR_NAME` only for small stdout values. Large reports, JSON dumps, Markdown summaries, and logs belong in `stdout.artifact` / `stderr.artifact`.
 
+Connections are experimental and off by default: they need `experimental_connections: true` in the Dagu configuration. While they are off, a run that declares a connection fails before its first step. A script or CLI that takes a bearer token can get a connection's access token (an OAuth sign-in such as a Google Workspace account, or an `oauth2` connection to any OAuth 2.0 server, including one with the `client_credentials` grant) from the `connection` secret provider:
+
+```yaml
+labels:
+  - workspace=ops
+secrets:
+  - name: GOOGLE_TOKEN
+    provider: connection
+    key: work-google
+steps:
+  - id: profile
+    run: |
+      curl -H "Authorization: Bearer $GOOGLE_TOKEN" https://gmail.googleapis.com/gmail/v1/users/me/profile
+```
+
+- It works only when an admin has set `allow_token_export` on the connection; otherwise the run fails before its first step, naming the connection. Prefer a connection-aware step such as `mcp.call`, which needs no export.
+- `key` is a literal connection name in the DAG's workspace, and the run checks it before its first step. `options.service`, the only option, must name one of the connection's services; an `oauth2` connection has none, so leave it out.
+- The token is fetched once, at run start, and stays valid for at least 50 minutes, or half the provider's token lifetime when that is shorter. A longer step should use a connection-aware step.
+- The value is masked in logs and run status like any secret, but the script can still send or print it, so pass it only to the provider's own hosts.
+
 ## docker.run / container.run
 
 Run commands in Docker containers.
@@ -480,7 +500,7 @@ A completed `parallel` step publishes a JSON array of each successful child run'
 
 ## nodes: Run On Inventory Nodes
 
-`nodes:` runs a step once per inventory node a selector matches. The selector is the label filter that `dagu history --labels` takes: terms separated by commas, all of which must match, such as `web,env=prod,!canary`. Quote a selector that starts with `!`.
+`nodes:` runs a step once per node a selector matches: inventory (SSH) nodes and worker nodes, the workers that set `worker.id`, alike. Worker nodes are nodes only for runs that can go to workers: runs of the default project, other than of a library DAG. Other runs match their inventory nodes only. The selector is the label filter that `dagu history --labels` takes: terms separated by commas, all of which must match, such as `web,env=prod,!canary`. Quote a selector that starts with `!`.
 
 ```yaml
 steps:
@@ -497,7 +517,7 @@ name: deploy-one
 node: required              # runs only bound to one node
 steps:
   - id: drain
-    action: http.request      # runs on the Dagu host
+    action: http.request      # runs where the run runs
     with:
       method: POST
       url: https://lb.internal/pools/web/${node.name}/drain
@@ -506,14 +526,19 @@ steps:
 ```
 
 - `nodes` works on `dag.run` and on command steps (`run`, `command`, `script` without an action, `ssh.run`, `sftp.*`), and not with `parallel`, `foreach`, `worker_selector`, `container`, or `repeat_policy`.
-- Each enabled matched node gets its own child run bound to it, in name order. A `dag.run` child must declare `node: required`. A command step runs alone in each child, reading the run's params, env, and earlier steps' outputs, with `timeout_sec` and `retry_policy` per node.
+- Each enabled matched node gets its own child run bound to it, in name order. A worker whose ID names an inventory node is not a node. A `dag.run` child must declare `node: required`. A command step runs alone in each child, reading the run's params, env, and earlier steps' outputs, with `timeout_sec` and `retry_policy` per node.
 - A reference in the selector must resolve to one label key or value, so `env=${params.env}` cannot be widened by a value such as `prod,!canary`.
-- The step fails before any node starts when the selector matches no nodes (`selector matched no nodes`) or only disabled ones. Disabled nodes do not run.
-- With `keep_going: false`, no node starts after one fails. The step writes `parallel`'s aggregate with `node` on each entry, including `not_started` and `disabled` ones.
+- The step fails before any node starts when the selector matches no nodes (`selector matched no nodes`) or only disabled ones. Disabled nodes do not run. A worker node has no `disabled`.
+- A child bound to a worker node runs on that worker, dispatched by its ID, and every step of it runs there. A matched worker that is offline fails its node at once, and a worker lost during the run fails its node. In such a run `${node.host}` is the host the worker reports, `${node.port}`, `${node.user}`, and `${node.description}` are empty, and an `ssh.run` or `sftp.*` step without `with.host` or `with.ip` fails the run before any step, since the node has no SSH connection.
+- With `keep_going: false`, no node starts after one fails. The step writes `parallel`'s aggregate with `node` on each entry, including `not_started`, `disabled`, and `removed` ones.
+- `dagu retry`, or **Retry failed nodes** in the UI, runs a step with `nodes` again only on the nodes that did not succeed, also after the run's process was killed. It keeps the nodes the step last recorded, which are the first attempt's unless a retry had to match the selector again; a node added to the inventory since is not added. Nodes whose child run succeeded or partially succeeded keep their results and do not rerun, even if they left the inventory. Any other node that left it is `removed`, does not run, and does not fail the step. A node disabled now does not run and keeps its child run for a later retry. The remaining nodes rerun their child run or start, with the connection settings the inventory holds now. The step fails before any node starts when every node it keeps is removed or disabled and none kept a result. A step whose previous attempt left no readable node records, or that the run reused from another run, matches its selector again, and later retries keep the nodes it then records.
 - A DAG with a `workspace` label cannot use `nodes` or `node: required`.
-- A bound child reaches its SSH node as DAG-level `ssh` reaches a host: steps with no action, `ssh.run`, and `sftp.*` run on the node, through its bastion, and other actions run on the Dagu host. `with` fields override the node's; `with.host` connects elsewhere; `with.strict_host_key`, `with.known_host_file`, and `with.bastion` are errors. The node's secret refs resolve once per run and are masked. With `strict_host_key` on, the default, only the node's `host_key` or a trusted key is accepted; a node with `strict_host_key: false` accepts any key.
+- A bound child reaches its SSH node as DAG-level `ssh` reaches a host: steps with no action, `ssh.run`, and `sftp.*` run on the node, through its bastion, and other actions run where the run runs: the Dagu host, or the worker that runs it. `with` fields override the node's; `with.host` connects elsewhere; `with.strict_host_key`, `with.known_host_file`, and `with.bastion` are errors. The node's secret refs resolve once per run and are masked. With `strict_host_key` on, the default, only the node's `host_key` or a trusted key is accepted; a node with `strict_host_key: false` accepts any key. A key is trusted from the server: `POST /api/v1/node-connection-tests` reports the fingerprint of an unknown key without sending a credential, and `POST /api/v1/node-host-keys` with that node and fingerprint trusts it.
 - In a bound run, `${node.name}`, `${node.host}`, `${node.port}`, `${node.user}`, `${node.description}`, `${node.labels}` (sorted, comma-separated), `${node.labels.<key>}`, and `${node.labels."gpu.type"}` read the node. A label the node lacks, or a `${node.<path>}` not listed here, fails its run before any step. Quote them in shell commands: `"${node.labels.role}"`.
-- Not available yet: bound runs and steps with `nodes` on workers.
+- To see which nodes failed, `GET /api/v1/dag-runs/{name}/{id}/node-runs` lists one row per node with its run for each step with `nodes`, failed first (`failedOnly=true` keeps those). Each run names its child (`dagName`, `dagRunId`) and, once finished, how many of its steps succeeded (`steps.done` of `steps.total`) and the step that failed last (`failedStep`). Run details carry each such step's counts as `nodeRuns`, and a bound child's node as `boundNode`.
+- `dagu start --node web03` (API and MCP `targetNodes`) narrows a run: its steps with `nodes` run only on listed nodes, a step none of whose nodes is listed is skipped without blocking later steps, and the run fails with `no listed node was selected` if every such step is left without a node. A `node: required` DAG started with one `--node` runs bound to it; on a worker node it runs on that worker, from every start path, fails at once while that worker is offline, and its retries fail once the name no longer names that worker. Names must be nodes, inventory or worker; retries, restarts, and queued runs keep the list.
+- On a worker, steps with `nodes` and bound children work the same. The worker reads nodes, their secret refs, and trusted host keys from the coordinator, checks host keys itself, and never trusts a new key. Children bound to SSH nodes run on the worker that runs their parent; children bound to worker nodes run on those workers. When a child DAG file whose `dag` holds a reference, such as `deploy-${params.app}`, runs on the worker that runs its parent, it cannot read nodes or registry secrets (`secrets:` entries that use `ref`, SSH `{secret: ...}` credentials), and it fails if it names a workspace other than that of a DAG on the run's path that runs a reference-named child; use a literal `dag` name, or run the parent on the Dagu host. `provider` secrets resolve on the worker, except `provider: connection`, which such a child cannot use either; a child dispatched to a worker, such as one with `worker_selector` or bound to a worker node, is not affected. A narrowed run can select workers and keeps its list there; a `dag.run` child of a narrowed run cannot select workers.
+- Coming from Rundeck or Ansible: `coming-from-rundeck.md` and `coming-from-ansible.md` map node filters, dispatch settings, plays, and `--limit` to `nodes`.
 
 ## ssh.run / sftp.upload / sftp.download
 
@@ -588,7 +613,23 @@ steps:
 
 Do not set the multipart `Content-Type` header manually. `body` cannot be combined with `form` or `files`.
 
-`with` fields: `method`, `url`, `timeout`, `headers`, `query`, `body`, `form`, `files`, `silent`, `debug`, `format`, `output`, `json`, `skip_tls_verify`.
+Call an API with a connection's token by naming the connection, a literal name, in place of an `Authorization` header. Connections are experimental and off by default: they need `experimental_connections: true` in the Dagu configuration. While they are off, a run that declares a connection fails before its first step.
+
+```yaml
+labels: [workspace=ops]
+steps:
+  - id: messages
+    action: http.request
+    with:
+      connection: ops-mail
+      method: GET
+      url: https://gmail.googleapis.com/gmail/v1/users/me/messages
+      format: json
+```
+
+The token goes only over HTTPS to the connection's bound hosts. A literal `url` off them fails the run before its first step; a `url` from a reference fails the step before any request. A redirect is followed only to HTTPS on the same host and port. A 401 refreshes the token once and resends the request, unless the request followed a redirect. `connection` cannot be combined with `debug: true`, `skip_tls_verify: true`, `headers.Authorization`, or `headers.Host`.
+
+`with` fields: `method`, `url`, `timeout`, `headers`, `query`, `body`, `form`, `files`, `silent`, `debug`, `format`, `output`, `json`, `skip_tls_verify`, `connection`.
 
 ## mcp.call
 
@@ -618,13 +659,30 @@ steps:
     run: echo "${PAGE.structured_content.pages}"
 ```
 
-stdout is `{"content": [...], "structured_content": ..., "json": ..., "is_error": false}`. Read it with `${PAGE.content}` and `${PAGE.structured_content.<field>}`. For a tool that returns JSON as its only text item and no structured content, `json` holds the parsed object or array, read with `${PAGE.json.<field>}`; otherwise it is `null`. A tool that reports `isError` fails the step. A failed call writes `{"error": {"kind": "...", "message": "..."}}`, where `kind` is `tool`, `auth`, `protocol`, `transport`, `timeout`, or `canceled`.
+stdout is `{"content": [...], "structured_content": ..., "json": ..., "is_error": false}`. Read it with `${PAGE.content}` and `${PAGE.structured_content.<field>}`. For a tool that returns JSON as its only text item and no structured content, `json` holds the parsed object or array, read with `${PAGE.json.<field>}`; otherwise it is `null`. A tool that reports `isError` fails the step. A failed call writes `{"error": {"kind": "...", "message": "..."}}`, where `kind` is `tool`, `auth`, `protocol`, `transport`, `rate_limited` (HTTP 429, with `retry_after` when the server sent `Retry-After`), `confirmation_required`, `timeout`, or `canceled`.
 
 Image, audio, and blob resource data is base64 in the output by default. With `save_binary: true`, each such item is saved to the run artifacts under `mcp/<step id>/`, and the item carries `path` (relative to `$DAG_RUN_ARTIFACTS_DIR`) instead of the data.
 
 Put credentials in `headers`, never in the URL. Values of headers and URL query parameters whose name contains `auth`, `key`, `token`, `secret`, `cookie`, or `password` are masked in the output. Redirects are not followed.
 
-`with` fields: `url`, `tool`, `arguments` (object, or a `${...}` reference to a JSON object), `headers`, `include_raw`, `save_binary`.
+A connection (an OAuth sign-in such as a Google Workspace account, set up by an admin or manager through the REST API) takes the place of `url` and the `Authorization` header. Connections are experimental and off by default: they need `experimental_connections: true` in the Dagu configuration. While they are off, a run that declares a connection fails before its first step. `server` names the connection's service, such as `gmail`, whose MCP server the call uses; `url` is still allowed, but only on the connection's bound hosts over HTTPS. An `mcp` connection (`dagu connection add mcp`, any remote MCP server that follows the MCP authorization spec) calls its own server and takes no `server`; a run that names one beside it fails before its first step. Both names are literals, and the run checks them before its first step. Dagu sends the token, refreshes it once when the server refuses it, and masks it in the step's logs and output. `headers` may not set `Authorization` beside `connection`. With the switch on, `dagu_read` `target=connections` lists a workspace's connections and `target=connection` adds the tools each MCP service last listed, without a secret; `dagu example` ends with `connection-mcp-call`, a starter DAG that names the connection given with `--connection`; and `GET /api/v1/connection-templates?connection=<name>` serves the same DAG.
+
+```yaml
+labels:
+  - workspace=ops
+steps:
+  - id: unread
+    action: mcp.call
+    with:
+      connection: work-google
+      server: gmail
+      tool: search_threads
+      arguments: { query: "is:unread newer_than:1d" }
+```
+
+Through a connection, an `auth` error carries `connection`, and `detail: reconnect_required` when the connection needs reconnecting or `detail: insufficient_scope` with the missing `scope`. A server that asks to confirm the action fails the call with `confirmation_required`; approve it once with Try it on the connection's page or with `dagu connection call` (experimental, like connections: they need `experimental_connections: true`), which call the tool anew and do not resume the step, so check that call's result before retrying the run, and save the approval where the provider's form offers that, ask the provider's admin to change the confirmation rules, or call the provider's API with `http.request` and a token from a `provider: connection` secret.
+
+`with` fields: `url`, `tool`, `connection`, `server`, `arguments` (object, or a `${...}` reference to a JSON object), `headers`, `include_raw`, `save_binary`.
 
 ## a2a.send and a2a.get_task
 
@@ -682,9 +740,9 @@ steps:
     run: test "$STATE" = completed
 ```
 
-`a2a.send` writes `{"kind": "task", "task_id", "context_id", "state", "status_message", "history", "artifacts", "agent_url", "sent_message_id"}` for a Task and `{"kind": "message", "message_id", "context_id", "task_id", "role", "parts", "text", "agent_url", "sent_message_id"}` for a direct Message; branch on `${SEND.kind}` and skip polling for a Message. `a2a.get_task` writes the Task fields. `state` is one of `submitted`, `working`, `completed`, `failed`, `canceled`, `rejected`, `input-required`, `auth-required`. A remote state is data: the step succeeds whatever it is, so a later step must test for `completed`. Parts, history, and artifacts keep the agent's structure. A tenant, from the card or `with.tenant`, is reported as `tenant`.
+`a2a.send` writes `{"kind": "task", "task_id", "context_id", "state", "status_message", "history", "artifacts", "agent_url", "sent_message_id"}` for a Task and `{"kind": "message", "message_id", "context_id", "task_id", "role", "parts", "text", "agent_url", "sent_message_id"}` for a direct Message; branch on `${SEND.kind}` and skip polling for a Message. `a2a.get_task` writes the Task fields. `state` is one of `submitted`, `working`, `completed`, `failed`, `canceled`, `rejected`, `input-required`, `auth-required`. A remote state is data: the step succeeds whatever it is, so a later step must test for `completed`. Parts, history, and artifacts keep the agent's structure. A tenant, from the card or `with.tenant`, is reported as `tenant`. `sent_message_id` is the submitted `messageId`: `with.message_id` as given (at most 512 characters, no control characters, not empty), otherwise a UUIDv5 of the run attempt ID, step name, repeat index, and message, so a `retry_policy` retry resends the same ID while a new attempt, a `repeat_policy` iteration, another step, or another message gets a new one. An agent that deduplicates by `messageId` returns the existing task; one that does not can still run it twice.
 
-`with` fields: `agent_url`, `headers`, `tenant`; `a2a.send` also `message`, `context_id`, `return_immediately` (default true); `a2a.get_task` also `task_id`, `history_length`. When polling, set `history_length: 0` unless a later step reads `history`; without it the agent may return the whole history on every poll. Unknown fields fail validation. `agent_url` must be an absolute https URL without user info, a query string, or a fragment. `Content-Type`, `Accept`, `A2A-Version`, `Host`, `Content-Length`, `Idempotency-Key`, and `X-Idempotency-Key` cannot be set in `headers`.
+`with` fields: `agent_url`, `headers`, `tenant`; `a2a.send` also `message`, `context_id`, `message_id`, `return_immediately` (default true); `a2a.get_task` also `task_id`, `history_length`. When polling, set `history_length: 0` unless a later step reads `history`; without it the agent may return the whole history on every poll. Unknown fields fail validation. `agent_url` must be an absolute https URL without user info, a query string, or a fragment. `Content-Type`, `Accept`, `A2A-Version`, `Host`, `Content-Length`, `Idempotency-Key`, and `X-Idempotency-Key` cannot be set in `headers`.
 
 Credentials: `headers` go to the Agent Card request and to the JSON-RPC endpoint only when it is on the `agent_url` origin (scheme, host, and effective port). With headers set, a card that advertises another origin is refused, and redirects are never followed. Set `agent_url` in the DAG, such as in `env`, not from `params`; otherwise whoever starts a run chooses where the credentials go. Values of headers whose name contains `auth`, `key`, `token`, `secret`, `cookie`, or `password` are masked in the output and errors; values of other headers and object keys are not masked.
 
@@ -999,6 +1057,22 @@ SMTP server settings come from global configuration. With `mailbox`, the message
 goes through that entry of `mail_accounts` instead, and `from` defaults to its
 address.
 
+The DAG's (or base config's) `smtp` may name a `connection` in place of
+`password` or `oauth` (experimental: it needs `experimental_connections: true`,
+otherwise sending through it fails). It needs `host` and `username`, and `port`
+defaults to 587. The token signs in with `XOAUTH2`, over TLS on port 465 and
+STARTTLS on any other, only to a host on the connection's bound hosts with a
+verified certificate. The connection is checked when mail is sent, also for
+`mail_on` notifications, and a server that refuses the token gets one refreshed
+token. A DAG's own `smtp` replaces a base config's whole.
+
+```yaml
+smtp:
+  host: smtp.example.com
+  username: ops@example.com
+  connection: ops-mail
+```
+
 With `mailbox`, `in_reply_to` answers one found email (its `id`, or the email
 from `mail.search`): `to` defaults to its Reply-To or sender, `subject` to
 `Re: <subject>`, and the reply is threaded under it.
@@ -1025,6 +1099,15 @@ SMTP: it takes no `imap`, `smtp`, or `username`, folders are Gmail labels, and
 its grant needs `https://www.googleapis.com/auth/gmail.modify` or
 `https://mail.google.com/`, and the Google Cloud project of `client_id` must have
 the Gmail API enabled.
+
+Instead of `password` or `oauth`, `connection` names a connection (experimental:
+it needs `experimental_connections: true`, otherwise a step that uses the account
+fails) in the DAG's workspace, a literal name. Its token signs in with `XOAUTH2`
+over IMAP and SMTP, also for `provider: google`, and goes only to servers on the
+connection's bound hosts with a verified certificate, so the server blocks take no
+`skip_tls_verify` or `tls_cert_sha256`. The connection is checked when a step uses
+the account, and a server that refuses the token gets one refreshed token.
+`dagu connection import` moves an `oauth` block's refresh token into a connection.
 
 ```yaml
 mail_accounts:
@@ -1186,11 +1269,14 @@ a new column, lies in a merged cell. `output` on `xlsx.append` writes the
 result to another workbook and leaves `path` untouched.
 
 `xlsx.update_rows` `with` fields: `path`, `sheet`, `key` (the column that
-identifies a row, or `_row`), `rows`, `set` (`{Status: status}` takes a field of
-each row, `{Reviewed: {value: yes}}` writes one literal, and a literal that is
-text in the canonical form of a number such as `"100"` is written as a number
-unless `type: string` pins it; omitted, every field
-other than the key and `_row` goes to the column of the same name), `missing`
+identifies a row, or `_row`), `key_field` (the row field that carries the key
+when it differs from the column, such as `order_id` after a read with
+`columns: [{注文番号: order_id}]`; defaults to `key`), `rows`, `set`
+(`{Status: status}` takes a field of each row, `{Reviewed: {value: yes}}`
+writes one literal, and a literal that is text in the canonical form of a
+number such as `"100"` is written as a number unless `type: string` pins it;
+omitted, every field other than the key, `key_field`, and `_row` goes to the
+column of the same name), `missing`
 (`fail`, `skip`, or `append`), `output` (a different workbook to write the
 result to, leaving `path` untouched), `atomic`, `dry_run`, `wait_for_unlock`,
 `artifact`. Columns the sheet lacks are added at the right. Two checks run
@@ -1344,7 +1430,9 @@ steps:
 
 ## chat.completion
 
-Send a prompt to a model and print the reply. `with.prompt` (or `with.messages`) is required; every other `with` key (`provider`, `model`, `system`, `tools`, `max_tool_iterations`, `stream`, `thinking`, `web_search`, `files`, `max_file_chars`) configures the model and replaces the DAG-level `llm` block entirely. `with.model` can be a list of `{provider, name}` entries tried in order.
+Send a prompt to a model and print the reply. `with.prompt` (or `with.messages`) is required; every other `with` key (`provider`, `model`, `system`, `dags`, `max_tool_iterations`, `stream`, `thinking`, `web_search`, `files`, `max_file_chars`) configures the model and replaces the DAG-level `llm` block entirely. `with.model` can be a list of `{provider, name}` entries tried in order.
+
+`with.dags` offers other DAGs to the model as tools, as a list of `{name: <dag>}` entries; the tool name is the DAG name with each character outside `[A-Za-z0-9_-]` replaced by `_`. The older list form `tools: [<dag>, ...]` still works but is deprecated, and `dagu validate` warns about it; do not set both.
 
 With `provider: openrouter`, `provider_order` lists the upstream providers OpenRouter tries first, such as `[azure/eu]`; a `with.model` entry can set its own. OpenRouter can pass over an endpoint, such as one with a regional surcharge, unless the request names it, so an account limited to zero-data-retention endpoints may need it to reach some models. Other providers refuse `provider_order`. Every `llm` block takes it, including the DAG-level one and `with.llm` of `browser.run` and `computer.run`. A request that carries tools, or forces a tool call, also sets OpenRouter's `provider.require_parameters`, so it reaches only endpoints that support them.
 
@@ -1406,7 +1494,7 @@ Structured output behavior:
 - The schema needs `type: object`, at least one property, and every `required` name listed under `properties`. It cannot be combined with `web_search` or a tool named `respond`.
 - An invalid answer gets one correction, then the next `with.model` entry is tried. When none answers, the step fails; the error omits the answer and the step's stderr shows each rejected answer and why.
 - Validation checks shape, not truth. For extraction, leave a field out of `required` when the text may not contain it; a required field makes the model invent a value.
-- With `tools`, the tool DAGs are offered next to `respond`. Reaching `max_tool_iterations` without an answer fails that model like an unusable answer, so the next `with.model` entry starts over, running the tools again. The answer is never streamed.
+- With `dags`, the tool DAGs are offered next to `respond`. Reaching `max_tool_iterations` without an answer fails that model like an unusable answer, so the next `with.model` entry starts over, running the tools again. The answer is never streamed.
 
 ## harness.run
 
@@ -1635,5 +1723,5 @@ steps:
     run: echo "alerting on-call"
 ```
 
-Routes are evaluated in priority order: exact matches first, then regex, then catch-all.
+Every pattern is matched on its own, not first-match-wins: the targets of each matching pattern run, and a value that matches nothing skips every target while the run still succeeds.
 A step listed under several routes runs once when any of their patterns matches.

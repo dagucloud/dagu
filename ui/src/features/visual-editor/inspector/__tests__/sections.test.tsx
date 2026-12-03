@@ -44,6 +44,7 @@ import {
   schemaSample,
 } from './fixtures';
 import { realSchema } from './realSchema';
+import { findFieldEditor } from './monacoMock';
 
 vi.mock(
   '@monaco-editor/react',
@@ -62,7 +63,9 @@ vi.mock('@/hooks/useDAGRunSSE', () => ({
     shouldUseFallback: true,
   }),
 }));
-vi.mock('@/contexts/AuthContext', () => ({ useCanExecute: () => true }));
+vi.mock('@/contexts/AuthContext', () => ({
+  useCanExecuteForWorkspace: () => true,
+}));
 vi.mock('@/contexts/RemoteNodeContext', () => ({
   useRemoteNode: () => 'local',
 }));
@@ -237,7 +240,7 @@ describe.skipIf(realSchema === null)('Step form in a split view', () => {
   // parity:inspector-run-editor
   it('keeps the hidden part mounted through two switches', async () => {
     renderSplit({ step: 'steps[2]' });
-    const editor = await screen.findByTestId('monaco');
+    const editor = await findFieldEditor();
     expect(editor).toHaveValue('make build\nmake test\n');
     const general = within(parametersPart()).getByRole('button', {
       name: /^General/,
@@ -252,7 +255,7 @@ describe.skipIf(realSchema === null)('Step form in a split view', () => {
     }
 
     // The same editor instance and the same collapsed section.
-    expect(await screen.findByTestId('monaco')).toBe(editor);
+    expect(await findFieldEditor()).toBe(editor);
     expect(
       within(parametersPart()).getByRole('button', { name: /^General/ })
     ).toBe(general);
@@ -329,7 +332,7 @@ describe.skipIf(realSchema === null)('Step form in a split view', () => {
   it('focuses the command and the shell of a command step', async () => {
     renderSplit({ step: 'steps[2]' });
     focusPath('run');
-    expect(document.activeElement).toBe(await screen.findByTestId('monaco'));
+    expect(document.activeElement).toBe(await findFieldEditor());
     focusPath('shell');
     expect(document.activeElement).toBe(
       within(box('shell')).getByRole('combobox')
@@ -583,8 +586,11 @@ describe.skipIf(realSchema === null)(
       const outside = screen.getByRole('button', { name: 'Outside' });
       act(() => outside.focus());
 
+      // The click shows the YAML of the step, not its form, and moves no focus.
       fireEvent.click(screen.getByTestId('ve-canvas-node-steps[1]'));
-      expect(frameBody()).toHaveTextContent('jq.filter');
+      expect(
+        frameBody().querySelector('[data-testid="ve-inspector"]')
+      ).toBeNull();
       expect(document.activeElement).toBe(outside);
 
       act(() => void handle().openForm('fetch'));
@@ -594,7 +600,7 @@ describe.skipIf(realSchema === null)(
     // parity:yaml-form-mode-switch
     // parity:inspector-step-yaml
     // parity:chg-step-yaml-live
-    it('switches between the step YAML and the form in one bar', async () => {
+    it('switches between the step YAML and the form in one bar', () => {
       const handle = renderHost();
       act(() => void handle().openForm('fetch'));
       const editorGroup = screen.getByRole('group', { name: 'Editor' });
@@ -639,15 +645,13 @@ describe.skipIf(realSchema === null)(
 
       // An edit in the YAML editor changes the text at once: the form shows
       // it after the parse pause, with no Apply step.
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
       act(() =>
         host.setText?.(
           yamlHttpJq.replace('url: ${params.API_URL}', 'url: https://x.test')
         )
       );
-      await act(
-        () =>
-          new Promise((resolve) => setTimeout(resolve, DOC_MODEL_DELAY_MS + 10))
-      );
+      act(() => vi.advanceTimersByTime(DOC_MODEL_DELAY_MS));
       fireEvent.click(formButton);
       expect(frameBody()).toBeVisible();
       expect(

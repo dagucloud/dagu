@@ -116,6 +116,19 @@ func TestRunnerShouldRun(t *testing.T) {
 			want: false,
 		},
 		{
+			name:   "child bound to a worker node goes to that worker in local mode",
+			runner: subflow.New(dispatcher, config.ExecutionModeLocal),
+			req: runtimeexec.SubWorkflowRequest{
+				DAG:            &ir.DAG{Name: "child", NodeRequired: true},
+				RootDAGRun:     ir.NewDAGRunRef("parent", "root-1"),
+				RunID:          "child-1",
+				Node:           "tokyo-gw",
+				TargetWorkerID: "tokyo-gw",
+				TargetNodes:    []string{"tokyo-gw"},
+			},
+			want: true,
+		},
+		{
 			name:   "local default mode stays local without selector",
 			runner: subflow.New(dispatcher, config.ExecutionModeLocal),
 			req:    validReq,
@@ -234,6 +247,40 @@ func TestRunnerRunDispatchesWorkflowRequest(t *testing.T) {
 	assert.Equal(t, true, result.OutputValues["typed"])
 }
 
+// A child bound to a worker node is dispatched to that worker with its node,
+// and a command step's child carries the step and the parent's params.
+func TestRunnerRunDispatchesBoundWorkerChild(t *testing.T) {
+	t.Parallel()
+
+	dispatcher := &mockDispatcher{statuses: []*dispatch.DAGRunStatusResult{
+		{Found: false},
+		{Found: true, Status: &ir.DAGRunStatus{Name: "parent", DAGRunID: "child-1", Status: ir.Succeeded}},
+	}}
+	runner := newFastRunner(dispatcher)
+	parent := &ir.DAG{Name: "parent", YamlData: []byte("name: parent"), Params: []string{"version=1.2"}}
+
+	_, err := runner.Run(context.Background(), runtimeexec.SubWorkflowRequest{
+		DAG:            parent,
+		ParentDAG:      parent,
+		RootDAGRun:     ir.NewDAGRunRef("parent", "root-1"),
+		ParentDAGRun:   ir.NewDAGRunRef("parent", "root-1"),
+		RunID:          "child-1",
+		Node:           "tokyo-gw",
+		TargetWorkerID: "tokyo-gw",
+		NodeStep:       "deploy",
+		TargetNodes:    []string{"tokyo-gw", "web01"},
+	})
+	require.NoError(t, err)
+
+	require.Len(t, dispatcher.dispatches, 1)
+	task := dispatcher.dispatches[0]
+	assert.Equal(t, "tokyo-gw", task.TargetWorkerID)
+	assert.Equal(t, "tokyo-gw", task.BoundNode)
+	assert.Equal(t, "deploy", task.NodeStep)
+	assert.Equal(t, []string{"tokyo-gw", "web01"}, task.TargetNodes, "the child keeps its parent's node list")
+	assert.Equal(t, `version="1.2"`, task.Params)
+}
+
 func TestRunnerRunReportsUnmetRootPrecondition(t *testing.T) {
 	t.Parallel()
 
@@ -300,6 +347,8 @@ func TestRunnerRunReportsUnmetRootPrecondition(t *testing.T) {
 
 // A failed child returns the error of the step that failed last, so the
 // parent step reads the same exit code as from a child run in its process.
+// The result also tells how far the child got and when it ran, for the
+// records of a step with nodes.
 func TestRunnerRunReturnsFailedChildError(t *testing.T) {
 	t.Parallel()
 
@@ -307,9 +356,11 @@ func TestRunnerRunReturnsFailedChildError(t *testing.T) {
 		return &ir.Node{Step: ir.Step{Name: name}, Status: ir.NodeFailed, Error: err, FinishedAt: finishedAt}
 	}
 	tests := []struct {
-		name    string
-		status  ir.DAGRunStatus
-		wantErr string
+		name           string
+		status         ir.DAGRunStatus
+		wantErr        string
+		wantSteps      ir.StepProgress
+		wantFailedStep string
 	}{
 		{
 			name: "last failed step",
@@ -318,7 +369,9 @@ func TestRunnerRunReturnsFailedChildError(t *testing.T) {
 				failedNode("early", "exit status 3", "2026-10-31T10:00:01.000Z"),
 				{Step: ir.Step{Name: "ok"}, Status: ir.NodeSucceeded},
 			}},
-			wantErr: "exit status 7",
+			wantErr:        "exit status 7",
+			wantSteps:      ir.StepProgress{Done: 1, Total: 3},
+			wantFailedStep: "late",
 		},
 		{
 			name:    "no failed step",
@@ -326,8 +379,16 @@ func TestRunnerRunReturnsFailedChildError(t *testing.T) {
 			wantErr: "sub DAG run child-1 failed with status: failed",
 		},
 		{
-			name:   "succeeded",
-			status: ir.DAGRunStatus{Status: ir.Succeeded},
+			name: "succeeded",
+			status: ir.DAGRunStatus{
+				Status:     ir.Succeeded,
+				StartedAt:  "2026-10-31T10:00:00.000Z",
+				FinishedAt: "2026-10-31T10:00:05.000Z",
+				Nodes: []*ir.Node{
+					{Step: ir.Step{Name: "ok"}, Status: ir.NodeSucceeded},
+				},
+			},
+			wantSteps: ir.StepProgress{Done: 1, Total: 1},
 		},
 	}
 
@@ -346,6 +407,10 @@ func TestRunnerRunReturnsFailedChildError(t *testing.T) {
 			})
 			require.NotNil(t, result)
 			assert.Equal(t, tt.status.Status, result.Status)
+			assert.Equal(t, &tt.wantSteps, result.Steps)
+			assert.Equal(t, tt.wantFailedStep, result.FailedStep)
+			assert.Equal(t, tt.status.StartedAt, result.StartedAt)
+			assert.Equal(t, tt.status.FinishedAt, result.FinishedAt)
 			if tt.wantErr == "" {
 				require.NoError(t, err)
 				return

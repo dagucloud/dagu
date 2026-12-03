@@ -1,0 +1,638 @@
+# RFC 033: Dagu Desktop
+
+- **Status:** Proposed
+- **Date:** 2026-12-01
+- **Affected areas:** `desktop` (new Tauri project), `cmd` (`start-all`),
+  `launcher` (run binaries), `upgrade` (install ownership),
+  `service/scheduler` and `service/frontend` (admission, discovery, local
+  transport, desktop session, setup), `ui` (desktop session), `cmn/config`
+  (profile resolution), `.github/workflows` (release, CI, package
+  repositories), and `docs`
+
+## Summary
+
+Ship Dagu Desktop, one signed app for macOS, Windows and Linux. It runs the
+released `dagu` binary under a per-user background service that starts at
+login and keeps scheduling whether the app is open or not. The app is the
+control surface: a menu bar or tray icon, a window that shows the web UI,
+start and stop, and updates. A user installs it like any other app and is
+working in the UI within seconds: no terminal, no service setup, no
+`/setup` page.
+
+Quitting Dagu Desktop closes the window and the tray icon only. Schedules
+keep firing until the user stops Dagu on purpose, and admitted runs keep
+running through stops and updates.
+
+The app is built with Tauri v2. It reuses the web UI and does not change
+how the existing installers, Homebrew, npm or Docker install Dagu.
+
+## Problem statement
+
+Dagu is easy to install on a server and hard to install on a workstation:
+
+- macOS and Linux have no GUI install. `installer.sh`, Homebrew and npm all
+  need a terminal. `installer.sh` registers a background service; the
+  Homebrew formula defines one that the user must start with
+  `brew services start dagu`; npm sets up none.
+- The Windows installer (`scripts/installer.iss`) needs admin rights and
+  installs a machine-wide service, with no tray icon or app window.
+- A scheduler that stops when a window closes is useless, and only users
+  who can set up a LaunchAgent, a systemd unit or a Windows service get a
+  background Dagu today.
+- Nothing on the desktop shows whether Dagu is running, on which port, or
+  where its data lives.
+- The first visit to the UI asks for an admin account, a step a single user
+  on their own laptop does not need.
+- `dagu computer` steps need macOS Accessibility and Screen Recording
+  grants, today given to Terminal or to an unsigned `dagu` binary.
+
+## Goals
+
+- One download per OS that opens to a working UI. The DMG, the Windows
+  installer and the AppImage need no admin rights; the Linux packages use
+  the system package manager.
+- Dagu runs in the background from login to logout, whether the app is open
+  or not, and comes back when it exits unexpectedly. On Linux this needs a
+  systemd user manager.
+- The tray shows whether the web UI is ready and what the scheduler is
+  doing, and lets the user open, stop and start Dagu.
+- Steps see the same commands as the user's terminal, within what each
+  platform allows (Spec 109).
+- Admitted runs survive Stop, updates, and crashes of the app, the service
+  host and the server.
+- The app, the `dagu` CLI it installs, editors and MCP agents share one
+  Dagu profile.
+- The app updates itself and the Dagu it runs. An update that the new app
+  never completes leaves the previous Dagu running.
+- Signed on macOS (Developer ID, notarized) and Windows (Artifact Signing);
+  signed package repositories on Linux. x86_64 and arm64 on macOS and
+  Windows.
+
+## Non-goals
+
+- App stores, Flatpak or Snap. Their sandboxes block running arbitrary
+  commands, which is what Dagu does.
+- Running Dagu while nobody is logged in, and keeping runs alive across
+  logout or reboot. That stays with the existing service installers. (On
+  Linux with lingering already enabled, runs may outlive logout; Dagu
+  Desktop neither relies on that nor prevents it.)
+- Automatic rollback. A failed update is reported, with the previous
+  release's installer.
+- Managing remote servers or several local profiles from the app, and more
+  than one Dagu Desktop per user.
+- Replacing the Windows service installer, Docker images or the Helm chart.
+- A UI built for the app. The window shows the existing web UI.
+- The web terminal on Windows, which has no pseudo-console backend today
+  (`internal/service/frontend/terminal`).
+- Changing how Dagu admits or recovers runs. That is a separate RFC.
+
+## User experience
+
+### First launch
+
+1. The user installs the DMG (to `/Applications`, or `~/Applications`
+   without admin rights), the Windows installer, the AppImage, or the
+   `dagu-desktop` package from the apt or yum repository.
+2. Dagu Desktop reads the Dagu profile of the login shell, registers the
+   background service and starts it. If that profile already holds
+   workflows, it first asks whether to run them in the background or to
+   start with a separate, empty profile.
+3. A splash page shows while Dagu starts. Within about three seconds the
+   window shows the workflows page, signed in.
+4. A welcome panel says that Dagu keeps running after the window closes,
+   shows the data folder and the web address, offers "Install the command
+   line tool", and lists any shell credentials it can keep in the OS
+   keychain for the service.
+
+### Everyday use
+
+- The tray shows the web UI state (ready, starting, stopped, failed) and
+  the scheduler state (starting, active, standby, not running). Its menu
+  has Open Dagu, Open in Browser, Stop or Start Dagu, Open Data Folder,
+  Show Logs, Check for Updates, Settings and "Quit Dagu Desktop (Dagu keeps
+  running)".
+- Stop Dagu stops admitting runs after a confirmation; runs in progress
+  keep running. Dagu stays stopped across logins until Start Dagu.
+- The app itself starts at login by default, hidden in the tray. Settings
+  can turn that off without affecting the background service.
+- The window acts as one Dagu user, the desktop user, and has no Sign out.
+  Open in Browser reaches the same server through its normal sign-in page.
+- Without a tray, as on GNOME without an indicator extension, the app stays
+  a normal window whose menu holds the same controls.
+
+### Existing Dagu install
+
+When another Dagu already serves the profile, such as the `installer.sh`
+LaunchAgent, a Homebrew service, the Windows service or a `dagu start-all`
+in a terminal, Dagu Desktop does not start its own server and never
+starts, stops or updates the other one. When it cannot tell whether
+another Dagu owns the profile, it asks before using it, and offers a
+separate profile. The tray names it ("Run by
+launchd") and offers Open in Browser. A server opens in the window only
+when it opted in to the local transport. A later phase adds "Let Dagu
+Desktop run Dagu".
+
+### Command line tool
+
+"Install Command Line Tool" creates `~/.local/bin/dagu` on macOS and Linux
+and offers to add it to the shell's `PATH`; the Windows installer offers
+"Add dagu to PATH". The desktop CLI follows the desktop profile. The app
+never replaces a `dagu` installed by another method.
+
+### Updates
+
+- The DMG, Windows and AppImage installs update themselves: the app checks
+  daily, downloads in the background, and offers "Restart to Update". Apt
+  and yum installs update with the system; the app only says "Update with
+  apt" or "Update with dnf".
+- The new app hands the service over to the new Dagu: scheduling pauses for
+  a few seconds and admitted runs keep running. Until the handoff, the
+  service keeps running the previous Dagu, also across restarts, since it
+  runs from a per-version copy the updater does not touch.
+- When the new Dagu is not ready within 60 seconds, the tray says so and
+  offers the previous release's installer if that release can still read
+  the data.
+- The web UI's update banner and `dagu upgrade` point to the install's
+  owner ("Update from Dagu Desktop", "Update with apt").
+
+### Uninstall
+
+All methods keep the data folder.
+
+- Windows: the uninstaller stops Dagu and removes the logon task and the
+  per-user copies. An installer that replaces the app in place runs the old
+  uninstaller with an explicit replacement argument, which keeps the
+  service for the new app's handoff.
+- Linux: package removal stops the service (see Linux packages); the
+  AppImage has "Remove Dagu Desktop" in Settings.
+- macOS: Settings has "Remove Background Service". An app deleted without
+  it leaves the service running from its own bundle, listed in System
+  Settings under Login Items.
+
+### Failures
+
+| Failure | What the user sees |
+| --- | --- |
+| Dagu exits repeatedly | Restarts with backoff; after three failures in a minute, "Dagu keeps stopping" with Show Logs. |
+| Saved port taken | Window and scheduling keep working over the local socket; the tray names the port's holder and offers Retry and "Use another port". |
+| Scheduler on standby | The UI works; the tray names the active scheduler when known. |
+| Another server serves the profile | Opens it when it opted in, else offers Open in Browser. |
+| Profile not eligible | Says why (for example "This profile is served at a fixed address") and keeps it on its existing service. |
+| Local transport unavailable | The window offers Open in Browser and says why. |
+| Background items not allowed (macOS) | "Allow Dagu Desktop in Login Items", which opens System Settings. |
+| Run isolation unavailable (Windows) | Dagu does not start; the tray explains why. |
+| Update fails or has a bad signature | The tray says so; a bad update is discarded. |
+
+## Design
+
+### Overview
+
+```
+OS service manager (per user, at login)
+ |  launchd agent | systemd user unit | Task Scheduler task
+ |
+ +-- service host (dagu-desktop --service)   one long-lived process
+      |  reads settings.json; private IPC; restarts start-all
+      |
+      +-- dagu start-all                      stdin = lifeline from the host
+           |  profile lock; TCP for browsers; local socket for the app
+           |
+           +-- dagu start ...                 one per run, own process group,
+                from the per-user run-binary store
+
+Dagu Desktop window and tray (Tauri)
+ |  WebView -> custom scheme and IPC, in process -> local socket
+```
+
+The app never runs Dagu as its own child, so closing or crashing the app
+leaves scheduling alone. The host answers `start`, `stop` and `status` from
+the app over private IPC.
+
+A per-user `settings.json` holds the desired state, the desktop profile,
+the desktop user binding, the port, the coordinator choice and the active
+version, and no credential. It lives in the per-user Desktop folder:
+`~/Library/Application Support/Dagu Desktop`, `~/.local/share/dagu-desktop`
+or `%LOCALAPPDATA%\Dagu Desktop`.
+
+### Background service per OS
+
+| OS | Registration | Restart of the host |
+| --- | --- | --- |
+| macOS 13+ | `SMAppService.agent` of a separate signed service bundle (below), `RunAtLoad`, `KeepAlive` on failure | launchd |
+| Linux with systemd | user unit (`dagu-desktop.service` for packages, `dagu-desktop-appimage.service` for the AppImage), `KillMode=process`, `Restart=on-failure` | systemd |
+| Windows | Task Scheduler task for the current user: logon trigger plus a five-minute repetition, `IgnoreNew`, no time limit | the repetition trigger |
+| Linux without systemd (AppImage only) | none: Dagu runs only while the app is open, and the tray says so | not applicable |
+
+- **macOS:** the service is `Dagu Desktop Service.app`, a signed bundle
+  shipped inside the app with the host and `dagu`. The app copies it, as
+  signed, to `versions/<version>/` in the Desktop folder, and that copy
+  registers its agent. The updater replaces only the app, so launchd keeps
+  starting the previous service until the new app hands over, even if the
+  new app cannot open. The handoff is recorded in phases in
+  `settings.json`; a host that starts mid-handoff waits and starts
+  `start-all` only once the new registration is recorded. Phase 0 verifies
+  that an agent registered from that folder survives an app update and a
+  new login.
+- **Linux:** `KillMode=process` limits a stop to the host, which closes the
+  lifeline and waits for `start-all`; runs in the unit's cgroup are never
+  signaled. The packages require a systemd user manager.
+- **Windows:** the host is a windowless GUI-subsystem executable. It starts
+  `start-all` with `CREATE_BREAKAWAY_FROM_JOB`, and runs start the same
+  way, so ending the task cannot kill them. `start-all` admits work only
+  when `IsProcessInJob` reports no job at all, else it reports "Run
+  isolation unavailable". Phase 0 tests the exact non-admin task on every
+  supported Windows version; where the task's job refuses breakaway, the
+  host relaunches itself through Explorer, outside any job.
+
+### Admission and stop
+
+- New in `start-all`: with `--lifeline=stdin` it shuts down gracefully when
+  its standard input closes, which works where no signal can be sent and
+  when the host dies abruptly. It reports its bound URL to the host on a
+  second pipe.
+- Closing the lifeline closes every admission path of the service first:
+  schedules and dequeuing stop, the API answers new starts with `503`, and
+  the queue dispatcher and the coordinator stop handing out work. A
+  `dagu start` typed in a terminal still runs, as it does today.
+- Stop and updates never end admitted runs. The host starts `start-all`
+  with signal propagation off and no drain, whatever the shared config
+  says (`launcher.StopRuns`, `internal/cmd/startall.go`).
+- The host records a launch ID before spawning `start-all`, and the child
+  writes it with its process ID before taking the profile lock, so a
+  replacement host recognizes a predecessor's child that is still
+  draining, waits for it within a bound, and then starts.
+- Exceptions: reboot and logout end runs; agent steps that use the managed
+  OpenCode host lose their session; runs that the bundled coordinator
+  dispatched are cancelled by their worker when the owner stays away.
+- Admission and recovery of runs at the moment of Stop behave exactly as
+  they do today when a `start-all` service restarts.
+
+### Profile and locks
+
+- **Runtime folder:** `run/` in the Desktop folder, by a fixed rule that
+  reads no environment variable, so the host, `start-all`, `dagu server`
+  and the CLI agree. It is private to the user (`0700` or a protected DACL)
+  and must be on a local disk; a network-mounted home is not managed.
+- **Profile lock:** in desktop mode, or with `server.local_socket`,
+  `start-all` takes an exclusive lock per profile before binding anything
+  and holds it until it exits, so two servers never own one profile's
+  socket. A short start-serialization lock orders starts, stops and
+  discovery.
+- **Profile ID:** the SHA-256 of all effective profile folders (data, DAGs,
+  users and the config file), so servers that share a data folder but
+  differ elsewhere are different profiles. Scheduler leadership stays on
+  the shared data folder; a second scheduler waits as standby, as today.
+
+### Local transport and the desktop user
+
+The window never talks to the TCP port, and the app sends no password or
+token to a server it has not identified through the OS.
+
+- The server also serves its HTTP API, server-sent events and the terminal
+  on a Unix domain socket in the runtime folder (Windows 10 1803+). The
+  folder and socket must be private to the user. On macOS and Linux both
+  ends also check that the peer runs as the same OS account
+  (`SO_PEERCRED`, `LOCAL_PEERCRED`); on Windows the private DACL is the
+  check, since only that account can create or connect to the socket. The
+  app derives the socket path itself and checks the server's profile ID
+  before forwarding anything.
+- The IP allowlist, host-name and CORS checks apply to TCP only; a socket
+  connection is accepted on its verified peer. TCP behavior is unchanged.
+- **Desktop user:** socket requests from the window act as one Dagu user.
+  A socket request that carries an API key, as the MCP bridge's do, is
+  authenticated and authorized as that key, with its role, grants and
+  audit identity, never as the desktop user. The binding
+  names the user store's identity and the user ID and lives in host-local
+  settings, not in user records. Setting it needs admin authority: first
+  setup runs only over the socket and creates the admin; with existing
+  users the app asks once for an admin's password in a native dialog.
+  Passwords never pass through the WebView.
+- Every socket request re-reads the user and its roles, so disabling,
+  deleting or demoting the user applies at once; open streams and
+  terminals re-check every 30 seconds and close on any change.
+- Setup also generates a browser password kept in the OS keychain; Settings
+  offers "Set a browser sign-in password".
+- **Eligible profiles:** builtin auth with a password admin or an empty
+  user store gets the window. Basic auth is managed but browser-only.
+  These are left with their existing service, with the reason shown
+  before startup: no auth, distributed execution
+  (`default_execution_mode: distributed`), OIDC or a fixed public address
+  (`public_url`, `auth.oidc.client_url`), trusted-proxy login only,
+  `ip_access.trusted_proxies`, and `headless: true`.
+- Desktop mode turns off trusted-proxy login on TCP, ignores
+  `auth.builtin.initial_admin`, and refuses any listener address other
+  than loopback on the final configuration.
+- An existing `start-all` or `dagu server` can opt in with
+  `server.local_socket: true` and `server.local_socket_user`, which binds
+  socket peers of its own OS account to that user.
+
+### Desktop window
+
+- **Transport:** the WebView loads the UI from Tauri's in-process custom
+  protocol: `dagu://localhost` on macOS and Linux, and
+  `https://dagu.localhost` on Windows, which WebView2 serves from the app.
+  The window opens on Windows only with a WebView2 runtime that intercepts
+  requests from every source (`ICoreWebView2_22`); a request that still
+  escaped would meet TLS for a name no other process holds a trusted
+  certificate for. The app's core forwards each request over the verified
+  socket; nothing listens on the network for the window, so no other
+  process can take its origin.
+- **Streams:** server-sent events and the terminal go through an adapter
+  over Tauri IPC that relays the socket stream.
+- **Desktop session:** over the socket the UI loads the user and opens
+  streams without a token; the WebView holds no cookie or token. The core
+  refuses routes that take a password or issue a token, and the window
+  hides password changes and remote-node selection, which open in the
+  browser.
+- **Session change:** the server keeps a generation counter for the
+  desktop user and rejects requests from an older generation with a
+  distinct `401`; the window then shows "Dagu restarted. Reload to
+  continue." and keeps the page.
+- **Policy:** pages may call only the adapter's commands; the Content
+  Security Policy limits every fetch to the window's own origin on that
+  platform; external links
+  open in the default browser after a native confirmation that names the
+  destination; DevTools are off in release builds. WebRTC and speculative
+  networking are turned off where the runtime has a supported setting, as
+  defense in depth.
+- **Browser-only mode:** where the window cannot be used, such as an old
+  WebView2 runtime, the app asks for a browser password in a native
+  dialog, then offers Open in Browser.
+
+### Profile resolution
+
+- Phase 0 adds one resolver in `internal/cmn/config` for the server and the
+  CLI. A binary uses the desktop profile when its folder holds a
+  `desktop-profile` marker; it then selects folders by flags
+  (`--dagu-home`, `--config`), else the desktop profile, else today's
+  defaults. Ambient `DAGU_*` path variables do not move the desktop CLI to
+  another store; it warns when they disagree with the desktop profile, so
+  the CLI and the app always use the same store unless a flag says
+  otherwise. Other binaries resolve as today.
+- **Import:** on the first start, the app runs the bundled `dagu` through
+  the login shell, as Spec 109 reads `PATH`, and records the resolved
+  absolute paths and the settings that decide eligibility. On Windows the
+  source is the user and system environment from the registry. Only
+  supported non-secret `DAGU_*` settings are kept, never values that carry
+  credentials; the welcome panel lists what was not carried over.
+- **Environment:** the host removes inherited `DAGU_*` variables and passes
+  only the desktop profile's settings and the credentials kept in the
+  keychain. Other variables pass through to steps. On macOS and Linux it
+  sets `DAGU_LOGIN_SHELL_PATH=always` (Spec 109).
+- **Runs:** the launcher passes every effective path to each run and its
+  sub-runs, so a Settings change never moves an in-flight run.
+- **Encryption key:** the app records a fingerprint of the effective store
+  key per data folder. `start-all`, the desktop CLI and runs resolve the
+  key without generating one and refuse to open encrypted stores when it
+  is missing or differs, instead of silently creating a new key
+  (`internal/cmn/crypto/key.go`).
+
+### Port, discovery and readiness
+
+- The first start binds 8080, else a port the OS picks, and saves it; later
+  starts use only the saved port, so the browser address and the MCP
+  endpoint stay stable. When it is taken, the server runs on the socket
+  alone.
+- **MCP:** in a desktop session, MCP setup is a native app action: the app
+  creates the client's API key and writes the configuration for a stdio
+  bridge, new in the desktop CLI, that relays MCP over the socket with
+  that key, so the key never enters the WebView or goes to whatever holds
+  the port.
+- **OAuth callbacks:** web-client OAuth apps on a server without
+  `public_url` register a localhost callback. The server records the full
+  callback URI and serves it on the main listener when it owns that
+  address, else on a callback-only listener during consent. If the address
+  is taken, only that app's Connect is unavailable. HTTPS callbacks are not
+  supported in the preview.
+- **Discovery:** every new-version server writes a record of its URL,
+  process and profile in the shared data folder, for information only, and
+  a private copy in its own runtime folder. The app connects only through
+  the verified socket, the host's IPC, or a private record whose listener
+  the OS attributes to that process.
+- **Startup decision** under the start-serialization lock: open a server
+  of this profile that has the local transport; leave a verified server
+  without it alone and offer Open in Browser. When the profile shows
+  another Dagu that cannot be verified, such as an older server without a
+  discovery record, a held scheduler lock, a fresh entry in the service
+  registry, or a known service definition (`installer.sh`, Homebrew, the
+  Windows service), Dagu Desktop does not start: it asks the user to stop
+  the other Dagu first or to give Dagu Desktop a separate profile. Only a
+  profile with no sign of another Dagu starts the managed service without
+  asking.
+- **Readiness:** the web is ready when the expected instance answers and
+  its socket accepts the desktop user. The scheduler reports `standby`
+  while waiting for its lock, `starting` while initializing, and `active`.
+
+### Coordinator
+
+- Off by default. A profile that needs workers on the same machine turns it
+  on in Settings; desktop mode then runs it on loopback only, with
+  built-in TLS only and the peer token required
+  (`coordinator.require_tls`, `internal/cmd/coord.go`).
+- The bundled scheduler, the server and the desktop CLI reach it at its
+  loopback address, not through the shared service registry, and it does
+  not register there. Same-machine workers are configured with the
+  address, the published CA and the token, which Settings shows.
+- A coordinator reachable from the network stays with the existing service.
+
+### Run binaries
+
+Runs relaunch Dagu from its executable path, which changes when a bundle
+updates, disappears when an AppImage exits, and is locked on Windows.
+Desktop mode stores a copy per build in
+`run-binaries/<sha256>/dagu` in the Desktop folder. Each launch holds a
+lease on its copy, a shared lock on macOS and Linux or an open handle on
+Windows, passed to the child and its sub-runs, and cleanup removes a copy
+only when no lease remains. The old `run-binaries` folder keeps its
+behavior.
+
+### Install ownership
+
+Folders holding executables that Dagu Desktop installs carry an
+`install-owner` marker (`desktop`, `apt`, `dnf`, `managed-copy`).
+`DetectInstallMethod` reads it first (`internal/upgrade/upgrade.go`), and
+`CanSelfUpgrade`, the web upgrade and `UpdateBanner.tsx` show the owner's
+instruction.
+
+### Updates
+
+- `settings.json` records the active version, and the host runs the
+  active version's copy, host and `dagu` together. Only the handoff changes
+  it, so a restart before the handoff starts the previous Dagu.
+- **macOS:** the app copies the new service bundle and hands over
+  (unregister the old agent, register the new one). The app bundle itself
+  is replaced by an atomic exchange; where that is unavailable or the
+  folder is not writable, the tray offers the DMG instead.
+- **Windows:** host and `dagu.exe` run from
+  `%LOCALAPPDATA%\Dagu Desktop\versions\<version>`, so the installer
+  replaces files nothing holds open. The handoff disables the task, drains
+  the host, points the task at the new copy and enables it, recording each
+  phase.
+- **AppImage:** each version's image lives in its own folder, and a stable
+  link names the active one; the unit and launcher entries run the link.
+  The handoff switches the link, so a new image that cannot run leaves the
+  previous one in use.
+- **Packages:** the package manager replaces the files, and the package
+  scripts restart the unit in each running user manager.
+- **State compatibility:** the live handoff, with old runs still writing,
+  is allowed only between releases that share on-disk state. A new
+  service that finds older state keeps admission closed and migrates only
+  when no run is active ("Update waiting for 3 runs"), since migration
+  today may cancel active runs
+  (`internal/persis/file/migration/migration.go`). The desktop CLI never
+  migrates.
+- **Verification:** each release publishes a manifest signed with the
+  pinned updater key that names the version, the channels and each
+  target's payload hash. The app installs only a payload whose manifest
+  matches the feed, its channel and its target, with a newer version.
+
+### Linux packages and repositories
+
+- Ubuntu 22.04+, Debian 12+ and Fedora 40+, with WebKitGTK 4.1. RHEL 9 is
+  not supported. Layout: `/usr/lib/dagu-desktop/` with the app and `dagu`,
+  `/usr/bin/dagu-desktop`, and the user unit; no `/usr/bin/dagu`.
+- One installation, package or AppImage, owns the service per user; the
+  other offers "Switch to this installation".
+- **Removal:** `prerm remove` and `%preun` with `$1 == 0` write a root-owned
+  removal marker that stops hosts from starting, stop the unit in every
+  running user manager, and wait until no service process remains. A
+  service process is identified by what the kernel reports: in the unit's
+  cgroup, executing from `/usr/lib/dagu-desktop/`, and holding a descriptor
+  that the host passes only to its `start-all`, so workflow and CLI
+  processes do not count. If one remains, removal fails and names the
+  user. The marker is cleared when the package manager finishes either
+  way. Upgrades never touch it.
+- The release publishes signed apt and yum repositories with `stable` and
+  `preview` components.
+
+### Packaging, build and release
+
+- **macOS:** universal DMG, macOS 13+, signed with the Developer ID
+  certificate, hardened runtime, notarized and stapled; `dagu` is a
+  universal binary made with `lipo`.
+- **Windows:** per-user NSIS installers for x64 and arm64 with the WebView2
+  bootstrapper, signed with Artifact Signing. The Inno Setup installer
+  stays for the machine-wide service.
+- **Linux:** an x86_64 AppImage built on Ubuntu 22.04, and `.deb` and
+  `.rpm` built with nfpm. arm64 follows.
+- **macOS privacy grants:** the signed alpha checks which executable macOS
+  names for `dagu computer` grants and that a grant survives an update; if
+  not, computer steps run through a stable signed helper.
+- A `desktop` job in `release.yaml` runs after `goreleaser`, wraps the
+  published binaries, signs with the existing secrets plus the Tauri
+  updater key, and moves each channel head only after every payload is
+  uploaded, never backwards.
+- Source lives in `desktop/` (`src-tauri/`, `packaging/`, `splash/`). The
+  binary is named `dagu-desktop` to avoid a clash with `dagu` on
+  case-insensitive file systems.
+
+## Compatibility
+
+- Release archives, `installer.sh`, Homebrew, npm, Docker and the Windows
+  service installer do not change.
+- `start-all` gains `--lifeline=stdin`, the profile lock and an optional
+  socket listener; without them it behaves as today.
+- The health endpoint gains the instance ID, the profile ID and the
+  scheduler state. User records do not change.
+- New-version servers write discovery records under `<data>/web-servers/`;
+  older versions ignore them.
+- The UI and API see new install methods: `desktop`, `apt`, `dnf`,
+  `managed-copy`.
+- Removing Dagu Desktop keeps the data folder.
+
+## Performance
+
+- The window appears in under one second; the UI is ready in under three
+  seconds on a cold start.
+- The service is `start-all` as today plus a socket listener. Each socket
+  request reads the user store once; open streams re-check every 30
+  seconds while the window is open.
+- The host sleeps on its child and its IPC. The app polls one health
+  endpoint every 10 seconds while open and reads no run or DAG folders.
+- Run-binary copies cost one hash and copy per new build and one lease per
+  run. Discovery records are written once per server start, with no
+  heartbeat.
+- The universal macOS binary is about twice a single-arch one, and the
+  AppImage bundles WebKitGTK; both are download size, not runtime cost.
+
+## Security
+
+- The managed server listens only on loopback and keeps the profile's own
+  authentication; trusted-proxy login is off.
+- The window reaches Dagu only through in-process handlers and a socket
+  that the OS limits to the user and both ends verify. It holds no cookie
+  or token. A window request acts only as the desktop user, which only
+  admin authority sets, and a request with an API key acts as that key.
+- Setup runs only over the socket. A server outside Dagu Desktop gets no
+  desktop access unless it opts in.
+- Shell credentials are kept only in the OS keychain and never written to
+  settings.
+- Updates are verified with a pinned minisign key over the payload and a
+  version manifest, Linux repositories with a GPG key; both keys have an
+  offline backup.
+- The service runs as the logged-in user, with that user's rights only.
+
+## Rollout
+
+1. Phase 0, core: the profile resolver and locks; the local socket, peer
+   checks and desktop user; the desktop session in the UI; `--lifeline`;
+   discovery records and health fields; scheduler states; the run-binary
+   store; install ownership; the Windows job-free launch path, verified on
+   every supported version; and the macOS service-bundle registration
+   check.
+2. Phase 1: macOS internal alpha, then a public preview on macOS, Windows
+   and Linux, with the updater on from the first public build.
+3. Phase 2: "Let Dagu Desktop run Dagu", Linux arm64, native notifications
+   for failed runs, and the `dagu` CLI in the Linux repositories.
+4. General availability: the docs recommend Dagu Desktop for workstations
+   and the existing installers for servers.
+
+## Verification and acceptance criteria
+
+- **Go tests** for the resolver's precedence; the profile lock across a
+  draining server; peer checks on the socket; setup and the desktop user
+  binding, including crashes mid-setup and a replaced user store;
+  revocation of a demoted user; the lifeline closing admission without
+  signaling runs; eligibility of each auth mode; the encryption-key check;
+  install ownership; and the discovery record and health fields.
+- **`desktop.yaml`** on pull requests with `full-ci` and on pushes to
+  `main` that touch its paths: `cargo fmt`, `clippy`, tests, unsigned
+  bundles on every target, and the Linux service tests.
+- **Release service tests** on Linux with systemd, Windows x64 and arm64
+  (interactive logon), and macOS: quit the app and check that a scheduled
+  DAG still runs; stop Dagu and check that a running run finishes; kill the
+  host and check that it returns; interrupt each OS's update handoff and
+  check that it recovers on one version; check that nothing listens on the
+  network for the window; and, for the packages, check that removal waits
+  for the service and an upgrade leaves no marker; an update that needs a
+  state migration waits for active runs.
+- **Manual check** before each public release: install, first sign-in,
+  `spctl` on the DMG, `apt` and `dnf` install, upgrade and remove, and the
+  macOS privacy grant check.
+
+## Alternatives
+
+- **The app runs Dagu as its own child.** Simpler, but scheduling would
+  stop whenever the user quits the app.
+- **Signing in over TCP with a shared secret, or a loopback reverse proxy
+  for the window.** A process that takes the port could capture
+  credentials or the window's origin. The socket and the in-process
+  transport leave no port to take.
+- **Binding the desktop user in the shared user store.** Older versions
+  that rewrite a user would drop the field. The binding lives in host-local
+  settings.
+- **Automatic rollback.** It needs a transaction owner outside the app and
+  a data-compatibility contract per release pair; reporting the failure is
+  the better trade.
+- **Installing the machine-wide Windows service from the app.** Needs admin
+  rights on every install and update; that case stays with Inno Setup.
+- **No-login local mode** (`auth.mode: none` on loopback). Any local user or
+  process could drive Dagu, and roles and the audit log lose their meaning.
+- **Wails v3 or Electron.** Wails was not clearly stable and would need
+  hand-built packaging and updates; Electron adds over 150 MB per app.
+
+## Open questions
+
+- Where the apt and yum repositories and the updater feed are hosted.
+- Whether Linux offers "Keep Dagu running after logout" through
+  `loginctl enable-linger`.

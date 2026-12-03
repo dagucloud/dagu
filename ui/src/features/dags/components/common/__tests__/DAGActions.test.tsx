@@ -10,9 +10,21 @@ import {
 } from '@testing-library/react';
 import React from 'react';
 import { MemoryRouter, useLocation } from 'react-router-dom';
+import userEvent from '@/test/userEvent';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { NodeStatus, Status, StatusLabel } from '@/api/v1/schema';
+import {
+  type components,
+  NodeStatus,
+  RestartPolicy,
+  ServiceDAGRestartHold,
+  ServiceDAGState,
+  Status,
+  StatusLabel,
+} from '@/api/v1/schema';
 import DAGActions from '../DAGActions';
+import type { StartRequest } from '../../dag-execution/startRequest';
+
+type ServiceDAG = components['schemas']['ServiceDAG'];
 import { AppBarContext } from '@/contexts/AppBarContext';
 import { DAGContext } from '@/features/dags/contexts/DAGContext';
 
@@ -29,18 +41,14 @@ vi.mock('../../dag-execution/StartDAGModal', () => ({
     onSubmit,
   }: {
     visible: boolean;
-    onSubmit: (
-      params: string,
-      id?: string,
-      immediate?: boolean
-    ) => Promise<void>;
+    onSubmit: (request: StartRequest) => Promise<void>;
   }) =>
     visible ? (
       <>
-        <button onClick={() => void onSubmit('', undefined, true)}>
+        <button onClick={() => void onSubmit({ params: '', immediate: true })}>
           Submit start
         </button>
-        <button onClick={() => void onSubmit('', undefined, false)}>
+        <button onClick={() => void onSubmit({ params: '', immediate: false })}>
           Submit enqueue
         </button>
       </>
@@ -234,8 +242,9 @@ describe('DAGActions', () => {
     ).toBeDisabled();
   });
 
-  // Reject decides the approval; Stop ends the run without deciding it.
-  it('offers Stop next to Reject for a run waiting on an approval', () => {
+  // The list has no Approve, so it offers no Reject either: the run decides
+  // its approvals and human tasks. Stop ends the run without deciding.
+  it('offers Stop but not Reject for a run waiting on an approval', () => {
     const view = render(
       <DAGActions
         status={
@@ -264,7 +273,7 @@ describe('DAGActions', () => {
     );
 
     const queries = within(view.container);
-    expect(queries.getByRole('button', { name: 'Reject' })).toBeEnabled();
+    expect(queries.queryByRole('button', { name: 'Reject' })).toBeNull();
     expect(queries.getByRole('button', { name: 'Stop' })).toBeEnabled();
   });
 
@@ -413,5 +422,275 @@ describe('DAGActions', () => {
         screen.getAllByRole('button', { name: 'Submit start' })
       ).toHaveLength(1);
     });
+  });
+
+  // A service workflow has one run at a time, and the scheduler starts its
+  // next run by itself. A list row or card keeps Start, Retry and Stop in
+  // fixed slots; while the scheduler starts the runs, it takes the slots of
+  // Start and Retry. The bar has no Start then.
+  describe('service workflow', () => {
+    const run = (status: Status) =>
+      ({
+        name: 'svc',
+        dagRunId: 'run-1',
+        status,
+        statusLabel: StatusLabel.running,
+        autoRetryCount: 0,
+        startedAt: '2026-11-08T10:00:00Z',
+        finishedAt: '',
+      }) as never;
+    const always = {
+      name: 'svc',
+      restartPolicy: RestartPolicy.always,
+      restartWaitSec: 5,
+    };
+    const unlessStopped = {
+      name: 'svc',
+      restartPolicy: RestartPolicy.unless_stopped,
+      restartWaitSec: 5,
+    };
+    // The service DAG as GET /service-dags lists it.
+    const svc = (fields: Partial<ServiceDAG>): ServiceDAG => ({
+      fileName: 'svc',
+      name: 'svc',
+      restartPolicy: RestartPolicy.always,
+      restartWaitSec: 5,
+      queue: 'svc',
+      state: ServiceDAGState.running,
+      suspended: false,
+      consecutiveFailures: 0,
+      ...fields,
+    });
+
+    function renderService(
+      dag: { name: string; restartPolicy?: RestartPolicy },
+      status: Status,
+      extra: Partial<React.ComponentProps<typeof DAGActions>> = {}
+    ) {
+      return render(
+        <MemoryRouter>
+          <DAGActions
+            fileName="svc"
+            dag={dag}
+            status={run(status)}
+            markActions
+            {...extra}
+          />
+        </MemoryRouter>
+      );
+    }
+
+    // The slots in their order: an action, marked when it is disabled, or
+    // the text of the scheduler slot.
+    const slots = (container: HTMLElement) =>
+      Array.from(container.firstElementChild?.children ?? []).map((el) => {
+        const button = el.querySelector('button');
+        if (!button) {
+          return el.textContent;
+        }
+        const action = button.getAttribute('data-ww-action');
+        return button.disabled ? `${action} (disabled)` : `${action}`;
+      });
+    const SCHEDULER = 'Auto';
+
+    it.each([
+      [Status.Running, [SCHEDULER, 'stop']],
+      [Status.Waiting, [SCHEDULER, 'stop']],
+      [Status.Queued, [SCHEDULER, 'stop (disabled)']],
+    ])(
+      'gives Start and Retry to the scheduler while a run is active (status %s)',
+      (status, want) => {
+        const { container } = renderService(always, status);
+        expect(slots(container)).toEqual(want);
+      }
+    );
+
+    // The scheduler starts the next run alone in these states.
+    it.each([ServiceDAGState.restarting, ServiceDAGState.failing])(
+      'gives Start and Retry to the scheduler in the state %s',
+      (state) => {
+        const { container } = renderService(always, Status.Success, {
+          service: svc({ state }),
+        });
+        expect(slots(container)).toEqual([SCHEDULER, 'stop (disabled)']);
+      }
+    );
+
+    it.each<[string, Partial<ServiceDAG>]>([
+      ['pending', { state: ServiceDAGState.pending }],
+      ['suspended', { state: ServiceDAGState.suspended }],
+      ['stopped', { state: ServiceDAGState.stopped }],
+      [
+        'on hold',
+        {
+          state: ServiceDAGState.failing,
+          restartHold: ServiceDAGRestartHold.paused,
+        },
+      ],
+      [
+        'unreadable',
+        { state: ServiceDAGState.failing, readError: 'status file is corrupt' },
+      ],
+    ])('keeps Start and Retry when the DAG is %s', (_, fields) => {
+      const { container } = renderService(always, Status.Failed, {
+        service: svc(fields),
+      });
+      expect(slots(container)).toEqual(['start', 'retry', 'stop (disabled)']);
+    });
+
+    it('keeps Start and Retry, as for a plain workflow, when the latest run ended', () => {
+      const { container } = renderService(unlessStopped, Status.Success);
+      expect(slots(container)).toEqual(['start', 'retry', 'stop (disabled)']);
+    });
+
+    it('ignores the state of a plain workflow', () => {
+      const { container } = renderService({ name: 'svc' }, Status.Success, {
+        service: svc({ state: ServiceDAGState.restarting }),
+      });
+      expect(slots(container)).toEqual(['start', 'retry', 'stop (disabled)']);
+    });
+
+    it('keeps the slots of a plain workflow with a running run', () => {
+      const { container } = renderService({ name: 'svc' }, Status.Running);
+      expect(slots(container)).toEqual(['start', 'retry (disabled)', 'stop']);
+    });
+
+    it('gives Start and Retry to the scheduler for a run that has not started for 5 minutes at most', () => {
+      const { container } = render(
+        <MemoryRouter>
+          <DAGActions
+            fileName="svc"
+            dag={always}
+            status={
+              {
+                name: 'svc',
+                dagRunId: 'run-1',
+                status: Status.NotStarted,
+                statusLabel: StatusLabel.not_started,
+                queuedAt: new Date().toISOString(),
+                startedAt: '-',
+              } as never
+            }
+            markActions
+          />
+        </MemoryRouter>
+      );
+      expect(slots(container)).toEqual([SCHEDULER, 'stop (disabled)']);
+    });
+
+    it('does not open the Start dialog on request while a run is active', () => {
+      render(
+        <MemoryRouter>
+          <DAGContext.Provider value={{ autoOpenStartModal: true } as never}>
+            <DAGActions
+              fileName="svc"
+              dag={always}
+              status={run(Status.Running)}
+            />
+          </DAGContext.Provider>
+        </MemoryRouter>
+      );
+      expect(screen.queryByRole('button', { name: 'Submit start' })).toBeNull();
+    });
+
+    // The server refuses the start: the bar has no Start, and a request
+    // opens no dialog.
+    it('has no Start in a bar while a run is active', () => {
+      render(
+        <MemoryRouter>
+          <DAGContext.Provider value={{ autoOpenStartModal: true } as never}>
+            <DAGActions
+              fileName="svc"
+              dag={always}
+              status={run(Status.Running)}
+              barStart
+            />
+          </DAGContext.Provider>
+        </MemoryRouter>
+      );
+      expect(screen.queryByRole('button', { name: 'Start' })).toBeNull();
+      expect(screen.queryByRole('button', { name: 'Submit start' })).toBeNull();
+    });
+
+    it('has no Start in a bar while the scheduler restarts the DAG', () => {
+      render(
+        <MemoryRouter>
+          <DAGActions
+            fileName="svc"
+            dag={always}
+            status={run(Status.Failed)}
+            service={svc({ state: ServiceDAGState.restarting })}
+            barStart
+          />
+        </MemoryRouter>
+      );
+      expect(screen.queryByRole('button', { name: 'Start' })).toBeNull();
+    });
+
+    it('keeps the Start of a bar while the restarts are on hold', () => {
+      render(
+        <MemoryRouter>
+          <DAGActions
+            fileName="svc"
+            dag={always}
+            status={run(Status.Failed)}
+            service={svc({
+              state: ServiceDAGState.failing,
+              restartHold: ServiceDAGRestartHold.paused,
+            })}
+            barStart
+          />
+        </MemoryRouter>
+      );
+      expect(screen.getByRole('button', { name: 'Start' })).toBeEnabled();
+    });
+
+    it('shows the restart wait in the Stop tooltip for always', async () => {
+      renderService(always, Status.Running, { service: svc({}) });
+      await userEvent.hover(screen.getByRole('button', { name: 'Stop' }));
+      expect(
+        (await screen.findAllByText(/It restarts after 5 s/))[0]
+      ).toHaveTextContent(
+        'Stop this run. It restarts after 5 s. Suspend the restarts to stop it for good.'
+      );
+    });
+
+    it('keeps the plain Stop tooltip for unless-stopped', async () => {
+      renderService(unlessStopped, Status.Running, {
+        service: svc({ restartPolicy: RestartPolicy.unless_stopped }),
+      });
+      await userEvent.hover(screen.getByRole('button', { name: 'Stop' }));
+      expect(
+        (await screen.findAllByText('Stop the latest run'))[0]
+      ).toBeTruthy();
+      expect(screen.queryByText(/It restarts after/)).toBeNull();
+    });
+
+    // The scheduler starts no run after the stop of such a DAG, or none is
+    // known to follow it before GET /service-dags answers or after it fails.
+    it.each<[string, ServiceDAG | undefined]>([
+      ['with no known state', undefined],
+      [
+        'that is suspended',
+        svc({ state: ServiceDAGState.running, suspended: true }),
+      ],
+      [
+        'that is on hold',
+        svc({
+          state: ServiceDAGState.restarting,
+          restartHold: ServiceDAGRestartHold.paused,
+        }),
+      ],
+    ])(
+      'keeps the plain Stop tooltip for an always DAG %s',
+      async (_, service) => {
+        renderService(always, Status.Running, { service });
+        await userEvent.hover(screen.getByRole('button', { name: 'Stop' }));
+        expect(
+          (await screen.findAllByText('Stop the latest run'))[0]
+        ).toBeTruthy();
+        expect(screen.queryByText(/It restarts after/)).toBeNull();
+      }
+    );
   });
 });

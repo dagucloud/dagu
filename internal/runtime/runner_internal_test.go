@@ -258,6 +258,7 @@ func TestPrepareBuildPlanInfersFileDependency(t *testing.T) {
 	require.NotNil(t, producerNode)
 	require.NotNil(t, consumerNode)
 	assert.True(t, plan.IsInferredDependency(producerNode.ID(), consumerNode.ID()))
+	assert.Equal(t, []string{"producer"}, plan.NodeData()[1].Step.AllDepends())
 	expectedOutput, err := build.ResolvePath(filepath.Join(workingDir, "artifact.txt"), "", true)
 	require.NoError(t, err)
 	assert.Equal(t, expectedOutput, producerNode.Step().Outputs[0].Path)
@@ -855,10 +856,12 @@ func TestBuildInputIsAvailableToStepPrecondition(t *testing.T) {
 
 	assert.Equal(t, inputPath, GetEnv(ctx).Inputs["source"])
 	assert.Equal(t, inputPath, AllEnvsMap(ctx)["SOURCE"])
-	require.NoError(t, node.evalPreconditions(ctx))
+	require.NoError(t, node.evalPreconditions(ctx, nil))
 }
 
 func TestBuildRunnerFingerprintsResolvedRecipe(t *testing.T) {
+	t.Parallel()
+
 	if gort.GOOS == "windows" {
 		t.Skip("uses a POSIX shell script")
 	}
@@ -984,6 +987,8 @@ func TestEvaluateBuildNodeReportsReusePublishFailure(t *testing.T) {
 }
 
 func TestBuildRepeatRemovesUncommittedStagingOutput(t *testing.T) {
+	t.Parallel()
+
 	if gort.GOOS == "windows" {
 		t.Skip("uses a POSIX shell script")
 	}

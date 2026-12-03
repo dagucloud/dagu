@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"sort"
 	"time"
 
@@ -126,15 +127,37 @@ func listAllStrict(ctx context.Context, col persis.Collection, q persis.ListQuer
 	return listAllStrictWithReadError(ctx, col, q, nil)
 }
 
+// listAllStrictExcept drains records like listAllStrict, leaving out those
+// whose record ID skip reports. A collection that lists record IDs reads
+// none of them, so a skipped record costs no read and cannot fail the
+// listing.
+func listAllStrictExcept(ctx context.Context, col persis.Collection, q persis.ListQuery, skip func(id string) bool) ([]*persis.Record, error) {
+	return listStrict(ctx, col, q, skip, nil)
+}
+
 func listAllStrictWithReadError(
 	ctx context.Context,
 	col persis.Collection,
 	q persis.ListQuery,
 	onReadError recordReadErrorHandler,
 ) ([]*persis.Record, error) {
+	return listStrict(ctx, col, q, nil, onReadError)
+}
+
+func listStrict(
+	ctx context.Context,
+	col persis.Collection,
+	q persis.ListQuery,
+	skip func(id string) bool,
+	onReadError recordReadErrorHandler,
+) ([]*persis.Record, error) {
 	idCol, ok := col.(recordIDsCollection)
 	if !ok {
-		return listAll(ctx, col, q)
+		recs, err := listAll(ctx, col, q)
+		if err != nil || skip == nil {
+			return recs, err
+		}
+		return slices.DeleteFunc(recs, func(rec *persis.Record) bool { return skip(rec.ID) }), nil
 	}
 
 	ids, err := idCol.RecordIDs(ctx, q.Prefix)
@@ -144,6 +167,9 @@ func listAllStrictWithReadError(
 
 	recs := make([]*persis.Record, 0, len(ids))
 	for _, id := range ids {
+		if skip != nil && skip(id) {
+			continue
+		}
 		rec, err := col.Get(ctx, id)
 		if err != nil {
 			if errors.Is(err, persis.ErrNotFound) {

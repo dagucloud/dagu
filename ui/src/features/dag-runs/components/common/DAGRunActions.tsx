@@ -17,11 +17,19 @@ import {
   TooltipProvider,
   TooltipTrigger,
 } from '@/components/ui/tooltip';
+import {
+  getRestartAfterStopSec,
+  hasActiveServiceRun,
+  isServiceDAG,
+  restartsByItself,
+  type ServiceRestartFields,
+} from '@/lib/dagSchedule';
 import dayjs from '@/lib/dayjs';
 import ActionButton from '@/components/ui/action-button';
 import { Ban, CircleStop, RotateCcw, X } from 'lucide-react';
+import { RETRY_DISABLED_REASON } from '@/features/dags/lib/stepStatusGate';
 import React from 'react';
-import { components, Status } from '../../../../api/v1/schema';
+import { components, NodeStatus, Status } from '../../../../api/v1/schema';
 import { useConfig } from '../../../../contexts/ConfigContext';
 import { useRemoteNode } from '../../../../contexts/RemoteNodeContext';
 import { useClient } from '../../../../hooks/api';
@@ -34,8 +42,17 @@ import { getDAGRunTerminateActionDetails } from './terminateAction';
 import { I18nText } from '@/i18n/I18nText';
 import { I18nProps } from '@/i18n/I18nProps';
 import { useI18n } from '@/i18n/I18nProvider';
+import { nodesToRetry } from '@/lib/nodeRuns';
 import { cn } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
+
+/** Step statuses that a retry of the run resets, so the step runs again. */
+const STEP_STATUSES_RETRIED: readonly NodeStatus[] = [
+  NodeStatus.Failed,
+  NodeStatus.PartialSuccess,
+  NodeStatus.Aborted,
+  NodeStatus.Rejected,
+];
 
 /**
  * Props for the DAGRunActions component
@@ -84,6 +101,19 @@ type Props = {
    * steps that run again, for a new run. The Retry dialog links to it.
    */
   onEditRetry?: () => void;
+  /**
+   * The restart policy of the workflow and its latest run. A service workflow
+   * with an active latest run has one run at a time: Retry is not shown.
+   * Retry is not shown either while the scheduler restarts the workflow by
+   * itself (`serviceDAG`). With `serviceDAG`, the Stop tooltip says when a
+   * policy restarts the run.
+   */
+  service?: {
+    dag: components['schemas']['DAG'] | components['schemas']['DAGDetails'];
+    latestRun?: components['schemas']['DAGRunSummary'];
+    /** The service DAG, when the host knows it. */
+    serviceDAG?: ServiceRestartFields;
+  };
 };
 
 /**
@@ -100,6 +130,7 @@ function DAGRunActions({
   markActions = false,
   onRescheduled,
   onEditRetry,
+  service,
 }: Props) {
   const { ts } = useI18n();
   const remoteNode = useRemoteNode();
@@ -206,6 +237,15 @@ function DAGRunActions({
     },
   });
   const terminateAction = terminateDetails.action;
+  const serviceActive = hasActiveServiceRun(service?.dag, service?.latestRun);
+  const serviceRestarts =
+    !!service?.dag &&
+    isServiceDAG(service.dag) &&
+    restartsByItself(service.serviceDAG);
+  const restartAfterSec = getRestartAfterStopSec(
+    service?.dag,
+    service?.serviceDAG
+  );
   const offersStopAll = Boolean(stopAll) && terminateDetails.offersStopAll;
   const stopsAll = offersStopAll && stopAllRunning;
   const hasManagedAgentSession = Boolean(
@@ -213,17 +253,42 @@ function DAGRunActions({
       'nodes' in dagRun &&
       dagRun.nodes?.some((node) => Boolean(node.agentSession?.sessionId))
   );
+  // A retry runs a step with nodes again only on its nodes that did not
+  // succeed (RFC 013 §Retry). A step that succeeded, such as one marked
+  // successful despite a failed node, does not run again.
+  const nodesRetried =
+    dagRun && 'nodes' in dagRun
+      ? (dagRun.nodes?.reduce(
+          (sum, node) =>
+            sum +
+            (node.nodeRuns && STEP_STATUSES_RETRIED.includes(node.status)
+              ? nodesToRetry(node.nodeRuns)
+              : 0),
+          0
+        ) ?? 0)
+      : 0;
+
+  const retryEligible =
+    isRootLevel &&
+    dagRun?.status !== Status.Running &&
+    dagRun?.status !== Status.Queued &&
+    !isWaiting &&
+    dagRun?.dagRunId !== '';
+  // A finished run that refuses retries keeps a disabled Retry, even where
+  // unavailable actions are hidden, so the reason stays readable.
+  const showRetryDisabledReason = retryEligible && !!dagRun?.retryDisabled;
+  // An eligible Retry shows, enabled or with the reason it is disabled. A
+  // service that has an active run or starts the next one by itself has none.
+  const showsRetry =
+    !serviceActive &&
+    !serviceRestarts &&
+    (!hideUnavailable || retryEligible || !isRootLevel);
 
   // Determine which buttons should be enabled based on current status and root level
   const buttonState = {
     terminate: terminateAction !== 'none',
     reject: isRootLevel && isWaiting && hasWaitingApprovals,
-    retry:
-      isRootLevel &&
-      dagRun?.status !== Status.Running &&
-      dagRun?.status !== Status.Queued &&
-      !isWaiting &&
-      dagRun?.dagRunId !== '',
+    retry: retryEligible && !dagRun?.retryDisabled,
     dequeue: isRootLevel && dagRun?.status === Status.Queued,
   };
 
@@ -298,18 +363,30 @@ function DAGRunActions({
               </span>
             </TooltipTrigger>
             <TooltipContent>
-              <p>{ts(terminateDetails.tooltipText)}</p>
+              <p>
+                {terminateAction === 'stop' && restartAfterSec !== null
+                  ? ts(
+                      'Stop this run. It restarts after {seconds} s. Suspend the restarts to stop it for good.',
+                      { seconds: restartAfterSec }
+                    )
+                  : ts(terminateDetails.tooltipText)}
+              </p>
             </TooltipContent>
           </Tooltip>
         )}
 
         {/* Retry Button */}
-        {(!hideUnavailable || buttonState.retry || !isRootLevel) && (
+        {showsRetry && (
           <Tooltip>
-            {/* On a sub-run the disabled button cannot take focus, so the
-                wrapper does, letting keyboard users read why. */}
+            {/* A disabled button cannot take focus, so on a sub-run or a
+                retry-disabled run the wrapper does, letting keyboard users
+                read why. */}
             <TooltipTrigger asChild>
-              <span tabIndex={isRootLevel ? undefined : 0}>
+              <span
+                tabIndex={
+                  !isRootLevel || showRetryDisabledReason ? 0 : undefined
+                }
+              >
                 <ActionButton
                   label={buttonLabel}
                   icon={<RotateCcw className="h-4 w-4" />}
@@ -324,7 +401,9 @@ function DAGRunActions({
             </TooltipTrigger>
             <TooltipContent>
               <p>
-                {isRootLevel ? (
+                {dagRun?.retryDisabled ? (
+                  <I18nText text={RETRY_DISABLED_REASON} />
+                ) : isRootLevel ? (
                   <I18nText text={'Retry this run'} />
                 ) : (
                   <I18nText
@@ -572,6 +651,18 @@ function DAGRunActions({
                     text={
                       'Retry continues the existing OpenCode conversation and sends the step prompt again. Use “Start clean session” in the Agent session tab to begin a new conversation.'
                     }
+                  />
+                </p>
+              )}
+              {!retryAsNew && nodesRetried > 0 && (
+                <p className="text-sm">
+                  <I18nText
+                    text={
+                      nodesRetried === 1
+                        ? 'The 1 node that did not succeed runs again, and nodes that succeeded keep their results.'
+                        : 'The {count} nodes that did not succeed run again, and nodes that succeeded keep their results.'
+                    }
+                    values={{ count: nodesRetried }}
                   />
                 </p>
               )}

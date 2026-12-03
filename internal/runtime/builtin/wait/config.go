@@ -34,6 +34,7 @@ type config struct {
 	Body           string            `mapstructure:"body"`
 	PollInterval   string            `mapstructure:"poll_interval"`
 	RequestTimeout string            `mapstructure:"request_timeout"`
+	SkipTLSVerify  bool              `mapstructure:"skip_tls_verify"`
 }
 
 const (
@@ -112,7 +113,7 @@ func parseConfig(operation string, cfg config, deferReferences bool) (parsedConf
 
 	switch operation {
 	case opDuration:
-		if err := rejectUntilOnlyFields(cfg, operation); err != nil {
+		if err := rejectUntilOnlyFields(cfg); err != nil {
 			return parsed, err
 		}
 		if strings.TrimSpace(cfg.Duration) == "" {
@@ -133,7 +134,7 @@ func parseConfig(operation string, cfg config, deferReferences bool) (parsedConf
 			return parsed, err
 		}
 	case opFile:
-		if err := rejectUntilOnlyFields(cfg, operation); err != nil {
+		if err := rejectUntilOnlyFields(cfg); err != nil {
 			return parsed, err
 		}
 		if strings.TrimSpace(cfg.Path) == "" {
@@ -147,7 +148,7 @@ func parseConfig(operation string, cfg config, deferReferences bool) (parsedConf
 			}
 		}
 	case opHTTP:
-		if err := rejectUntilOnlyFields(cfg, operation); err != nil {
+		if err := rejectUntilOnlyFields(cfg); err != nil {
 			return parsed, err
 		}
 		if strings.TrimSpace(cfg.URL) == "" {
@@ -293,7 +294,7 @@ func parseClock(raw string) (clockTime, error) {
 	return clock, nil
 }
 
-func rejectUntilOnlyFields(cfg config, operation string) error {
+func rejectUntilOnlyFields(cfg config) error {
 	for _, field := range []struct {
 		name  string
 		value string
@@ -344,6 +345,7 @@ var configSchema = &jsonschema.Schema{
 		"body":            {Type: "string", Description: "HTTP request body for action: wait.http."},
 		"poll_interval":   {Type: "string", Description: "Polling interval for wait.file and wait.http. Defaults to 1s."},
 		"request_timeout": {Type: "string", Description: "Per-request timeout for wait.http. Defaults to 10s."},
+		"skip_tls_verify": {Type: "boolean", Description: "Accept any server certificate for wait.http, such as a self-signed one. Defaults to false."},
 	},
 }
 

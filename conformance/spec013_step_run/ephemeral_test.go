@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"runtime"
+	"strings"
 	"testing"
 	"time"
 
@@ -68,17 +69,61 @@ func startRun(t *testing.T, server test.Server, path string, body any) string {
 
 func waitForStatus(t *testing.T, server test.Server, name, runID string, want api.Status) {
 	t.Helper()
-	var last api.Status
-	require.EventuallyWithT(t, func(c *assert.CollectT) {
+	reached := assert.EventuallyWithT(t, func(c *assert.CollectT) {
 		resp := server.Client().Get(fmt.Sprintf("/api/v1/dag-runs/%s/%s", name, runID)).Send(t)
 		if !assert.Equal(c, http.StatusOK, resp.Response.StatusCode()) {
 			return
 		}
 		var details api.GetDAGRunDetails200JSONResponse
 		resp.Unmarshal(t, &details)
-		last = details.DagRunDetails.Status
-		assert.Equal(c, want, last)
-	}, timeout, 200*time.Millisecond, "run %s/%s never reached %v (last %v)", name, runID, want, last)
+		assert.Equal(c, want, details.DagRunDetails.Status)
+	}, timeout, 200*time.Millisecond)
+	if !reached {
+		t.Fatalf("run %s/%s never reached %v\n%s", name, runID, want, runReport(t, server, name, runID))
+	}
+}
+
+// runReport describes a run as it is now: its status, each step's status and
+// times, and the tails of the run log and of each started step's logs. A run
+// that misses its status says where it stopped.
+func runReport(t *testing.T, server test.Server, name, runID string) string {
+	t.Helper()
+	base := fmt.Sprintf("/api/v1/dag-runs/%s/%s", name, runID)
+	resp := server.Client().Get(base).Send(t)
+	if resp.Response.StatusCode() != http.StatusOK {
+		return fmt.Sprintf("run details: HTTP %d: %s", resp.Response.StatusCode(), resp.Body)
+	}
+	var details api.GetDAGRunDetails200JSONResponse
+	resp.Unmarshal(t, &details)
+	run := details.DagRunDetails
+
+	var report strings.Builder
+	fmt.Fprintf(&report, "status %s, started %q, finished %q\n", run.StatusLabel, run.StartedAt, run.FinishedAt)
+	for _, node := range run.Nodes {
+		fmt.Fprintf(&report, "step %s: %s, started %q, finished %q\n", node.Step.Name, node.StatusLabel, node.StartedAt, node.FinishedAt)
+	}
+	report.WriteString(logTail(t, server, base+"/log?tail=100", "run log"))
+	for _, node := range run.Nodes {
+		if node.Status == api.NodeStatusNotStarted {
+			continue
+		}
+		for _, stream := range []string{"stdout", "stderr"} {
+			path := fmt.Sprintf("%s/steps/%s/log?stream=%s&tail=100", base, node.Step.Name, stream)
+			report.WriteString(logTail(t, server, path, node.Step.Name+" "+stream))
+		}
+	}
+	return report.String()
+}
+
+func logTail(t *testing.T, server test.Server, path, label string) string {
+	t.Helper()
+	resp := server.Client().Get(path).Send(t)
+	if resp.Response.StatusCode() != http.StatusOK {
+		return fmt.Sprintf("--- %s: HTTP %d\n", label, resp.Response.StatusCode())
+	}
+	var log api.Log
+	resp.Unmarshal(t, &log)
+	return fmt.Sprintf("--- %s:\n%s\n", label, log.Content)
 }
 
 func stepLog(t *testing.T, server test.Server, name, runID, step string) string {
@@ -114,10 +159,12 @@ var explicitSources = map[string]map[string]string{
 	"capture": {"runId": "earlier-run-2"},
 }
 
-// An ephemeral step run executes like any run and is read by its ID, but it
-// reaches no history, no DAG list entry and no retry; it disappears after the
-// TTL.
-func TestEphemeralStepRunLeavesNoTrace(t *testing.T) {
+// An ephemeral step run executes like any run, is read by its ID, and says
+// so in its details. It reaches no run list, no DAG list entry and no retry,
+// and the DAG history shows it only when the request opts in. It disappears
+// after the TTL.
+func TestEphemeralStepRun(t *testing.T) {
+	t.Parallel()
 	server := newServer(t)
 	const name = "ephemeral_trace"
 	createDAG(t, server, name, stepRunDAG)
@@ -134,22 +181,47 @@ func TestEphemeralStepRunLeavesNoTrace(t *testing.T) {
 	assert.Contains(t, stepLog(t, server, name, ephemeralID, "consume"), "tag=v9.9.9 captured=from-the-front")
 	server.Client().Get(fmt.Sprintf("/api/v1/dag-runs/%s/%s/spec", name, ephemeralID)).
 		ExpectStatus(http.StatusOK).Send(t)
+	details := runDetails(t, server, name, ephemeralID)
+	require.NotNil(t, details.Ephemeral)
+	assert.True(t, *details.Ephemeral)
+	require.NotNil(t, details.ReusedInputs)
 
-	// The run is in no list.
-	var runs api.DAGRunsPageResponse
-	server.Client().Get("/api/v1/dag-runs?name="+name).ExpectStatus(http.StatusOK).Send(t).Unmarshal(t, &runs)
-	require.Len(t, runs.DagRuns, 1)
-	assert.Equal(t, normalID, string(runs.DagRuns[0].DagRunId))
-
-	var history api.GetDAGDAGRunHistory200JSONResponse
-	server.Client().Get("/api/v1/dags/"+name+"/dag-runs").ExpectStatus(http.StatusOK).Send(t).Unmarshal(t, &history)
-	require.Len(t, history.DagRuns, 1)
-	assert.Equal(t, normalID, string(history.DagRuns[0].DagRunId))
+	// The run is in no run list, whatever the query says.
+	for _, query := range []string{"", "&includeEphemeral=true"} {
+		var runs api.DAGRunsPageResponse
+		server.Client().Get("/api/v1/dag-runs?name="+name+query).ExpectStatus(http.StatusOK).Send(t).Unmarshal(t, &runs)
+		require.Len(t, runs.DagRuns, 1, query)
+		assert.Equal(t, normalID, string(runs.DagRuns[0].DagRunId), query)
+	}
 
 	var dags api.ListDAGs200JSONResponse
 	server.Client().Get("/api/v1/dags?name="+name).ExpectStatus(http.StatusOK).Send(t).Unmarshal(t, &dags)
 	require.Len(t, dags.Dags, 1)
 	assert.Equal(t, normalID, string(dags.Dags[0].LatestDAGRun.DagRunId))
+
+	history := func(query string) api.GetDAGDAGRunHistory200JSONResponse {
+		var response api.GetDAGDAGRunHistory200JSONResponse
+		server.Client().Get("/api/v1/dags/"+name+"/dag-runs"+query).ExpectStatus(http.StatusOK).Send(t).Unmarshal(t, &response)
+		return response
+	}
+
+	// Without the option, and with it set to false, the DAG history shows
+	// only the normal run.
+	for _, query := range []string{"", "?includeEphemeral=false"} {
+		got := history(query)
+		require.Len(t, got.DagRuns, 1, query)
+		assert.Equal(t, normalID, string(got.DagRuns[0].DagRunId), query)
+		assert.Nil(t, got.DagRuns[0].Ephemeral, query)
+	}
+
+	// With the option, the ephemeral run comes first: it started last.
+	got := history("?includeEphemeral=true")
+	require.Len(t, got.DagRuns, 2)
+	assert.Equal(t, ephemeralID, string(got.DagRuns[0].DagRunId))
+	require.NotNil(t, got.DagRuns[0].Ephemeral)
+	assert.True(t, *got.DagRuns[0].Ephemeral)
+	assert.Equal(t, normalID, string(got.DagRuns[1].DagRunId))
+	assert.Nil(t, got.DagRuns[1].Ephemeral)
 
 	// The run cannot enter the history again.
 	server.Client().Post(fmt.Sprintf("/api/v1/dag-runs/%s/%s/retry", name, ephemeralID), map[string]any{
@@ -158,30 +230,27 @@ func TestEphemeralStepRunLeavesNoTrace(t *testing.T) {
 	server.Client().Post(fmt.Sprintf("/api/v1/dag-runs/%s/%s/reschedule", name, ephemeralID), map[string]any{}).
 		ExpectStatus(http.StatusConflict).Send(t)
 
-	// The run goes away once it has ended for the TTL; the normal run stays.
+	// The run goes away once it has ended for the TTL; the normal run stays,
+	// and the history is back to it.
 	require.EventuallyWithT(t, func(c *assert.CollectT) {
 		resp := server.Client().Get(fmt.Sprintf("/api/v1/dag-runs/%s/%s", name, ephemeralID)).Send(t)
 		assert.Equal(c, http.StatusNotFound, resp.Response.StatusCode())
 	}, timeout+ephemeralTTL, 500*time.Millisecond, "ephemeral run %s was not removed", ephemeralID)
 	server.Client().Get(fmt.Sprintf("/api/v1/dag-runs/%s/%s", name, normalID)).
 		ExpectStatus(http.StatusOK).Send(t)
+	got = history("?includeEphemeral=true")
+	require.Len(t, got.DagRuns, 1)
+	assert.Equal(t, normalID, string(got.DagRuns[0].DagRunId))
 }
 
 // Outputs supplied in the request feed the selected step, with no source run,
-// for a saved DAG and for a spec text, whether the run is ephemeral or not.
+// for a spec text, whether the run is ephemeral or not. TestOutputsSources and
+// TestEphemeralStepRun show the same for a saved DAG.
 func TestOutputsFeedSelectedStep(t *testing.T) {
+	t.Parallel()
 	server := newServer(t)
-	const name = "step_run_outputs"
-	createDAG(t, server, name, stepRunDAG)
 
 	for _, ephemeral := range []bool{false, true} {
-		t.Run(fmt.Sprintf("saved/ephemeral=%v", ephemeral), func(t *testing.T) {
-			runID := startRun(t, server, "/api/v1/dags/"+name+"/start", stepsOnly(explicitOutputs, func(body map[string]any) {
-				body["ephemeral"] = ephemeral
-			}))
-			waitForStatus(t, server, name, runID, api.StatusSuccess)
-			assert.Contains(t, stepLog(t, server, name, runID, "consume"), "tag=v9.9.9 captured=from-the-front")
-		})
 		t.Run(fmt.Sprintf("spec/ephemeral=%v", ephemeral), func(t *testing.T) {
 			specName := fmt.Sprintf("inline_outputs_%v", ephemeral)
 			runID := startRun(t, server, "/api/v1/dag-runs", stepsOnly(explicitOutputs, func(body map[string]any) {
@@ -199,6 +268,7 @@ func TestOutputsFeedSelectedStep(t *testing.T) {
 // stays literal text (Spec 007), so the selected step runs with that text and
 // fails when its shell rejects it.
 func TestUnsuppliedOutputLeavesReferenceLiteral(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS == "windows" {
 		t.Skip("relies on sh rejecting the unresolved reference")
 	}
@@ -220,6 +290,7 @@ func TestUnsuppliedOutputLeavesReferenceLiteral(t *testing.T) {
 
 // A request for the whole DAG cannot be ephemeral.
 func TestEphemeralNeedsSteps(t *testing.T) {
+	t.Parallel()
 	server := newServer(t)
 	const name = "ephemeral_needs_steps"
 	createDAG(t, server, name, stepRunDAG)
@@ -242,8 +313,10 @@ func TestEphemeralNeedsSteps(t *testing.T) {
 
 // outputsSources is optional: a step in outputs without an entry runs with its
 // values and has no reused input. A source must be for a step in outputs. A
-// source run that does not exist is accepted.
+// source run that does not exist is accepted; TestReusedInputs/FromCache runs
+// a request with sources for every step of outputs.
 func TestOutputsSources(t *testing.T) {
+	t.Parallel()
 	server := newServer(t)
 	const name = "outputs_sources_rules"
 	createDAG(t, server, name, stepRunDAG)
@@ -311,9 +384,6 @@ func TestOutputsSources(t *testing.T) {
 		},
 	})
 
-	// Sources for every step of outputs make a valid request.
-	runID := startRun(t, server, path, stepsOnly(explicitOutputs, nil))
-	waitForStatus(t, server, name, runID, api.StatusSuccess)
 }
 
 func runDetails(t *testing.T, server test.Server, name, runID string) api.DAGRunDetails {
@@ -324,159 +394,90 @@ func runDetails(t *testing.T, server test.Server, name, runID string) api.DAGRun
 	return details.DagRunDetails
 }
 
-// A run seeded from outputsFromRunId records the source run for each step
-// that carried outputs.
-func TestReusedInputsFromRun(t *testing.T) {
+// A selected-steps run records where each step that carried outputs got
+// them: from outputsFromRunId, or from the outputs and the run each step
+// names in the request, which wins over outputsFromRunId. A normal run has
+// no record.
+func TestReusedInputs(t *testing.T) {
+	t.Parallel()
 	server := newServer(t)
-	const name = "reused_from_run"
+	const name = "reused_inputs"
 	createDAG(t, server, name, stepRunDAG)
+	path := "/api/v1/dags/" + name + "/start"
 
-	sourceID := startRun(t, server, "/api/v1/dags/"+name+"/start", map[string]any{})
+	sourceID := startRun(t, server, path, map[string]any{})
 	waitForStatus(t, server, name, sourceID, api.StatusSuccess)
+	assert.Nil(t, runDetails(t, server, name, sourceID).ReusedInputs, "a normal run has no record")
 
-	runID := startRun(t, server, "/api/v1/dags/"+name+"/start", map[string]any{
-		"steps":            []string{"consume"},
-		"outputsFromRunId": sourceID,
-	})
-	waitForStatus(t, server, name, runID, api.StatusSuccess)
+	t.Run("FromRun", func(t *testing.T) {
+		runID := startRun(t, server, path, map[string]any{
+			"steps":            []string{"consume"},
+			"outputsFromRunId": sourceID,
+		})
+		waitForStatus(t, server, name, runID, api.StatusSuccess)
 
-	details := runDetails(t, server, name, runID)
-	require.NotNil(t, details.ReusedInputs)
-	inputs := *details.ReusedInputs
-	require.Len(t, inputs, 2)
-	for i, step := range []string{"build", "capture"} {
-		assert.Equal(t, step, inputs[i].Step)
-		assert.Equal(t, sourceID, string(inputs[i].RunId))
-		assert.Equal(t, api.ReusedInputViaRun, inputs[i].Via)
-		require.NotNil(t, inputs[i].CapturedAt, step)
-		_, err := time.Parse(time.RFC3339, *inputs[i].CapturedAt)
-		assert.NoError(t, err, step)
-	}
-	assert.Nil(t, details.Ephemeral)
-
-	// A normal run has no record.
-	assert.Nil(t, runDetails(t, server, name, sourceID).ReusedInputs)
-}
-
-// Only a skipped step that a selected step depends on carries outputs: the
-// steps that nothing selected reads have no entry, whatever the source run has.
-func TestReusedInputsOnlyUpstream(t *testing.T) {
-	server := newServer(t)
-	const name = "reused_only_upstream"
-	createDAG(t, server, name, stepRunDAG)
-
-	sourceID := startRun(t, server, "/api/v1/dags/"+name+"/start", map[string]any{})
-	waitForStatus(t, server, name, sourceID, api.StatusSuccess)
-
-	// build depends on nothing, so capture and consume carry nothing.
-	runID := startRun(t, server, "/api/v1/dags/"+name+"/start", map[string]any{
-		"steps":            []string{"build"},
-		"outputsFromRunId": sourceID,
-	})
-	waitForStatus(t, server, name, runID, api.StatusSuccess)
-	details := runDetails(t, server, name, runID)
-	assert.Nil(t, details.ReusedInputs)
-	for _, node := range details.Nodes {
-		if node.Step.Name == "capture" || node.Step.Name == "consume" {
-			assert.Equal(t, api.NodeStatusSkipped, node.Status, node.Step.Name)
-			assert.Empty(t, node.Stdout, node.Step.Name)
+		details := runDetails(t, server, name, runID)
+		require.NotNil(t, details.ReusedInputs)
+		inputs := *details.ReusedInputs
+		require.Len(t, inputs, 2)
+		for i, step := range []string{"build", "capture"} {
+			assert.Equal(t, step, inputs[i].Step)
+			assert.Equal(t, sourceID, string(inputs[i].RunId))
+			assert.Equal(t, api.ReusedInputViaRun, inputs[i].Via)
+			require.NotNil(t, inputs[i].CapturedAt, step)
+			_, err := time.Parse(time.RFC3339, *inputs[i].CapturedAt)
+			assert.NoError(t, err, step)
 		}
-	}
-}
-
-// A run seeded from supplied outputs records the run each step names, and a
-// supplied step wins over outputsFromRunId.
-func TestReusedInputsFromCache(t *testing.T) {
-	server := newServer(t)
-	const name = "reused_from_cache"
-	createDAG(t, server, name, stepRunDAG)
-
-	sourceID := startRun(t, server, "/api/v1/dags/"+name+"/start", map[string]any{})
-	waitForStatus(t, server, name, sourceID, api.StatusSuccess)
-
-	runID := startRun(t, server, "/api/v1/dags/"+name+"/start", stepsOnly(explicitOutputs, nil))
-	waitForStatus(t, server, name, runID, api.StatusSuccess)
-	inputs := *runDetails(t, server, name, runID).ReusedInputs
-	require.Len(t, inputs, 2)
-	assert.Equal(t, "build", inputs[0].Step)
-	assert.Equal(t, "earlier-run-1", string(inputs[0].RunId))
-	assert.Equal(t, api.ReusedInputViaCache, inputs[0].Via)
-	require.NotNil(t, inputs[0].CapturedAt)
-	assert.Equal(t, "2026-10-25T08:00:00Z", *inputs[0].CapturedAt)
-	assert.Equal(t, "capture", inputs[1].Step)
-	assert.Equal(t, "earlier-run-2", string(inputs[1].RunId))
-	assert.Nil(t, inputs[1].CapturedAt)
-
-	// Only build is supplied; capture still comes from the source run.
-	mixedID := startRun(t, server, "/api/v1/dags/"+name+"/start", map[string]any{
-		"steps":            []string{"consume"},
-		"outputsFromRunId": sourceID,
-		"outputs":          map[string]map[string]string{"build": {"image_tag": "v1.2.3"}},
-		"outputsSources":   map[string]any{"build": explicitSources["build"]},
+		assert.Nil(t, details.Ephemeral)
 	})
-	waitForStatus(t, server, name, mixedID, api.StatusSuccess)
-	inputs = *runDetails(t, server, name, mixedID).ReusedInputs
-	require.Len(t, inputs, 2)
-	assert.Equal(t, api.ReusedInputViaCache, inputs[0].Via)
-	assert.Equal(t, "earlier-run-1", string(inputs[0].RunId))
-	assert.Equal(t, api.ReusedInputViaRun, inputs[1].Via)
-	assert.Equal(t, sourceID, string(inputs[1].RunId))
-}
 
-// An ephemeral run says so in its details, appears in the DAG history only
-// when the request opts in, and is still removed after the TTL.
-func TestEphemeralRunInHistory(t *testing.T) {
-	server := newServer(t)
-	const name = "ephemeral_history"
-	createDAG(t, server, name, stepRunDAG)
+	// Only a skipped step that a selected step depends on carries outputs:
+	// the steps that nothing selected reads have no entry, whatever the
+	// source run has.
+	t.Run("OnlyUpstream", func(t *testing.T) {
+		// build depends on nothing, so capture and consume carry nothing.
+		runID := startRun(t, server, path, map[string]any{
+			"steps":            []string{"build"},
+			"outputsFromRunId": sourceID,
+		})
+		waitForStatus(t, server, name, runID, api.StatusSuccess)
+		details := runDetails(t, server, name, runID)
+		assert.Nil(t, details.ReusedInputs)
+		for _, node := range details.Nodes {
+			if node.Step.Name == "capture" || node.Step.Name == "consume" {
+				assert.Equal(t, api.NodeStatusSkipped, node.Status, node.Step.Name)
+				assert.Empty(t, node.Stdout, node.Step.Name)
+			}
+		}
+	})
 
-	normalID := startRun(t, server, "/api/v1/dags/"+name+"/start", map[string]any{})
-	waitForStatus(t, server, name, normalID, api.StatusSuccess)
-	ephemeralID := startRun(t, server, "/api/v1/dags/"+name+"/start", stepsOnly(explicitOutputs, func(body map[string]any) {
-		body["ephemeral"] = true
-	}))
-	waitForStatus(t, server, name, ephemeralID, api.StatusSuccess)
+	t.Run("FromCache", func(t *testing.T) {
+		runID := startRun(t, server, path, stepsOnly(explicitOutputs, nil))
+		waitForStatus(t, server, name, runID, api.StatusSuccess)
+		inputs := *runDetails(t, server, name, runID).ReusedInputs
+		require.Len(t, inputs, 2)
+		assert.Equal(t, "build", inputs[0].Step)
+		assert.Equal(t, "earlier-run-1", string(inputs[0].RunId))
+		assert.Equal(t, api.ReusedInputViaCache, inputs[0].Via)
+		require.NotNil(t, inputs[0].CapturedAt)
+		assert.Equal(t, "2026-10-25T08:00:00Z", *inputs[0].CapturedAt)
+		assert.Equal(t, "capture", inputs[1].Step)
+		assert.Equal(t, "earlier-run-2", string(inputs[1].RunId))
+		assert.Nil(t, inputs[1].CapturedAt)
 
-	details := runDetails(t, server, name, ephemeralID)
-	require.NotNil(t, details.Ephemeral)
-	assert.True(t, *details.Ephemeral)
-	require.NotNil(t, details.ReusedInputs)
-
-	history := func(query string) api.GetDAGDAGRunHistory200JSONResponse {
-		var response api.GetDAGDAGRunHistory200JSONResponse
-		server.Client().Get("/api/v1/dags/"+name+"/dag-runs"+query).ExpectStatus(http.StatusOK).Send(t).Unmarshal(t, &response)
-		return response
-	}
-
-	// Without the option, and with it set to false, only the normal run shows.
-	for _, query := range []string{"", "?includeEphemeral=false"} {
-		got := history(query)
-		require.Len(t, got.DagRuns, 1, query)
-		assert.Equal(t, normalID, string(got.DagRuns[0].DagRunId), query)
-		assert.Nil(t, got.DagRuns[0].Ephemeral, query)
-	}
-
-	// With the option, the ephemeral run comes first: it started last.
-	got := history("?includeEphemeral=true")
-	require.Len(t, got.DagRuns, 2)
-	assert.Equal(t, ephemeralID, string(got.DagRuns[0].DagRunId))
-	require.NotNil(t, got.DagRuns[0].Ephemeral)
-	assert.True(t, *got.DagRuns[0].Ephemeral)
-	assert.Equal(t, normalID, string(got.DagRuns[1].DagRunId))
-	assert.Nil(t, got.DagRuns[1].Ephemeral)
-
-	// The other lists never show the run, whatever the query says.
-	var runs api.DAGRunsPageResponse
-	server.Client().Get("/api/v1/dag-runs?name="+name+"&includeEphemeral=true").ExpectStatus(http.StatusOK).Send(t).Unmarshal(t, &runs)
-	require.Len(t, runs.DagRuns, 1)
-	assert.Equal(t, normalID, string(runs.DagRuns[0].DagRunId))
-
-	// The TTL removes the run; the history is back to the normal run.
-	require.EventuallyWithT(t, func(c *assert.CollectT) {
-		resp := server.Client().Get(fmt.Sprintf("/api/v1/dag-runs/%s/%s", name, ephemeralID)).Send(t)
-		assert.Equal(c, http.StatusNotFound, resp.Response.StatusCode())
-	}, timeout+ephemeralTTL, 500*time.Millisecond, "ephemeral run %s was not removed", ephemeralID)
-	got = history("?includeEphemeral=true")
-	require.Len(t, got.DagRuns, 1)
-	assert.Equal(t, normalID, string(got.DagRuns[0].DagRunId))
+		// Only build is supplied; capture still comes from the source run.
+		mixedID := startRun(t, server, path, map[string]any{
+			"steps":            []string{"consume"},
+			"outputsFromRunId": sourceID,
+			"outputs":          map[string]map[string]string{"build": {"image_tag": "v1.2.3"}},
+			"outputsSources":   map[string]any{"build": explicitSources["build"]},
+		})
+		waitForStatus(t, server, name, mixedID, api.StatusSuccess)
+		inputs = *runDetails(t, server, name, mixedID).ReusedInputs
+		require.Len(t, inputs, 2)
+		assert.Equal(t, api.ReusedInputViaCache, inputs[0].Via)
+		assert.Equal(t, "earlier-run-1", string(inputs[0].RunId))
+		assert.Equal(t, api.ReusedInputViaRun, inputs[1].Via)
+		assert.Equal(t, sourceID, string(inputs[1].RunId))
+	})
 }

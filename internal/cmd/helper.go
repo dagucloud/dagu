@@ -12,7 +12,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
@@ -23,7 +22,6 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/rundates"
 	"github.com/dagucloud/dagu/v2/internal/runtimeenv"
 	"github.com/dagucloud/dagu/v2/internal/spec"
-	"github.com/dagucloud/dagu/v2/internal/workspace"
 )
 
 // parseTriggerTypeParam parses and validates the trigger-type flag from the command context.
@@ -136,9 +134,22 @@ func runSlotParams(ctx *Context, dag *ir.DAG, profile string, allowFuture bool) 
 	case scheduledAt == "":
 		return runSlot{}, nil
 	}
+	slot, warning, err := resolveScheduledAt(ctx, dag, profile, scheduledAt, allowFuture)
+	if err != nil {
+		return runSlot{}, fmt.Errorf("invalid --scheduled-at: %w", err)
+	}
+	if warning != "" {
+		_, _ = fmt.Fprintf(ctx.Command.ErrOrStderr(), "Warning: %s\n", warning)
+	}
+	return slot, nil
+}
 
+// resolveScheduledAt resolves a slot in a form --scheduled-at takes among
+// the DAG's start schedules for the profile. It also returns a warning when
+// no schedule fires at that time.
+func resolveScheduledAt(ctx *Context, dag *ir.DAG, profile, value string, allowFuture bool) (runSlot, string, error) {
 	slot, err := ir.ResolveScheduleSlot(ir.ScheduleSlotRequest{
-		Value:       scheduledAt,
+		Value:       value,
 		Schedules:   boundStartSchedules(ctx, dag),
 		Profile:     profile,
 		Location:    ctx.Config.Core.Location,
@@ -146,16 +157,13 @@ func runSlotParams(ctx *Context, dag *ir.DAG, profile string, allowFuture bool) 
 		AllowFuture: allowFuture,
 	})
 	if err != nil {
-		return runSlot{}, fmt.Errorf("invalid --scheduled-at: %w", err)
-	}
-	if slot.Warning != "" {
-		_, _ = fmt.Fprintf(ctx.Command.ErrOrStderr(), "Warning: %s\n", slot.Warning)
+		return runSlot{}, "", err
 	}
 	return runSlot{
 		scheduleTime:   stringutil.FormatTime(slot.At.In(ctx.Config.Core.Location)),
 		window:         slot.Window,
 		operatorChosen: true,
-	}, nil
+	}, slot.Warning, nil
 }
 
 // slotDates resolves the dates of a run being created for slot. An error
@@ -222,16 +230,19 @@ func boundStartSchedules(ctx *Context, dag *ir.DAG) []ir.Schedule {
 	return schedules
 }
 
+// restoreRunDAG restores a DAG of the addressed project from a previous run's
+// status and YAML, as restoreDAGFromStatus does, with SMTP from the
+// project's base config.
+func (c *Context) restoreRunDAG(dag *ir.DAG, status *ir.DAGRunStatus) (*ir.DAG, error) {
+	return restoreDAGFromStatus(c.Context, dag, status, c.Persistence.DAGRunRepository, c.projectBaseConfigOptions())
+}
+
 // restoreDAGFromStatus restores a DAG from a previous run's status and YAML.
 // It restores params from the status, loads dotenv, and rebuilds fields excluded
-// from JSON serialization (env, params JSON, registryAuths, etc.).
-func restoreDAGFromStatus(ctx context.Context, dag *ir.DAG, status *ir.DAGRunStatus, repository *persis.DAGRunRepository) (*ir.DAG, error) {
-	cfg := config.GetConfig(ctx)
-	opts := []spec.LoadOption{spec.WithBaseConfig(cfg.Paths.BaseConfig)}
-	if cfg.Paths.DAGsDir != "" {
-		opts = append(opts, spec.WithWorkspaceBaseConfigDir(workspace.BaseConfigDir(cfg.Paths.DAGsDir)))
-	}
-	dag, err := refreshRunBaseSMTP(ctx, dag, status, repository, opts)
+// from JSON serialization (env, params JSON, registryAuths, etc.). SMTP is
+// refreshed from the base config that baseOpts apply.
+func restoreDAGFromStatus(ctx context.Context, dag *ir.DAG, status *ir.DAGRunStatus, repository *persis.DAGRunRepository, baseOpts []spec.LoadOption) (*ir.DAG, error) {
+	dag, err := refreshRunBaseSMTP(ctx, dag, status, repository, baseOpts)
 	if err != nil {
 		return nil, err
 	}
@@ -296,10 +307,14 @@ func applyPersistedRunWorkingDir(dag *ir.DAG, status *ir.DAGRunStatus) {
 
 // extractDAGName extracts the DAG name from a file path or name.
 // If the input is a file path (.yaml or .yml), it loads the DAG metadata
-// to extract the name. Otherwise, it returns the input as-is.
+// to extract the name, and a test file fails with spec.ErrTestFile.
+// Otherwise, it returns the input as-is.
 func extractDAGName(ctx *Context, name string) (string, error) {
 	if !fileutil.IsYAMLFile(name) {
 		return name, nil
+	}
+	if spec.IsTestFile(name) {
+		return "", fmt.Errorf("%s: %w", name, spec.ErrTestFile)
 	}
 
 	absolutePath, err := filepath.Abs(name)

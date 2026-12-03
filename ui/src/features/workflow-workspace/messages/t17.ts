@@ -13,4 +13,10 @@ export default defineMessages({
   ja: {
     'Answer in the Agent tab': 'エージェントタブで回答',
   },
+  de: {
+    'Answer in the Agent tab': 'Im Reiter Agent antworten',
+  },
+  fr: {
+    'Answer in the Agent tab': 'Répondre dans l’onglet Agent',
+  },
 });

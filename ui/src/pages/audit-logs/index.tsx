@@ -49,6 +49,7 @@ const CATEGORIES = [
   { value: 'doc', label: 'Wiki' },
   { value: 'mcp', label: 'MCP' },
   { value: 'secret', label: 'Secret' },
+  { value: 'connection', label: 'Connection' },
   { value: 'workspace', label: 'Workspace' },
   { value: 'system', label: 'System' },
 ];
@@ -143,6 +144,11 @@ function useDebouncedText(value: string, delayMs: number) {
 export default function AuditLogsPage() {
   const { ts } = useI18n();
   const config = useConfig();
+  // While connections are off, the filter does not offer them.
+  const categories =
+    config.connectionsEnabled === true
+      ? CATEGORIES
+      : CATEGORIES.filter((item) => item.value !== 'connection');
   const canViewAuditLogs = useCanViewAuditLogs();
   const appBarContext = useContext(AppBarContext);
   const [entries, setEntries] = useState<AuditEntry[]>([]);
@@ -915,7 +921,7 @@ export default function AuditLogsPage() {
                   </SelectTrigger>
                 </I18nProps>
                 <SelectContent>
-                  {CATEGORIES.map((item) => (
+                  {categories.map((item) => (
                     <SelectItem key={item.value} value={item.value}>
                       <I18nText text={item.label} />
                     </SelectItem>

@@ -66,6 +66,17 @@ func (oc *OutputCoordinator) StdoutFile() string {
 	return oc.stdoutFileName
 }
 
+// stderrLog returns the writer of the stderr log of the step, or io.Discard
+// before the setup of the writers.
+func (oc *OutputCoordinator) stderrLog() io.Writer {
+	oc.mu.Lock()
+	defer oc.mu.Unlock()
+	if oc.stderrWriter == nil {
+		return io.Discard
+	}
+	return oc.stderrWriter
+}
+
 func (oc *OutputCoordinator) lock() {
 	oc.mu.Lock()
 }
@@ -75,7 +86,7 @@ func (oc *OutputCoordinator) unlock() {
 }
 
 // setupMasker creates a masker for environment variable masking.
-func (oc *OutputCoordinator) setupMasker(ctx context.Context, _ NodeData) error {
+func (oc *OutputCoordinator) setupMasker(ctx context.Context, data NodeData) error {
 	oc.mu.Lock()
 	defer oc.mu.Unlock()
 
@@ -91,8 +102,10 @@ func (oc *OutputCoordinator) setupMasker(ctx context.Context, _ NodeData) error 
 		secretEnvs = append(secretEnvs, k+"="+v)
 	}
 
-	// Create masker if there are secrets to mask
-	if len(secretEnvs) > 0 {
+	// Create masker if there are secrets to mask. A step that uses a
+	// connection gets one in any case, so that it can mask tokens minted
+	// while it runs and Google token formats in its logs.
+	if len(secretEnvs) > 0 || stepConnection(ctx, data.Step) != "" {
 		oc.masker = masking.NewMasker(masking.SourcedEnvVars{
 			Secrets: secretEnvs,
 		})
@@ -101,6 +114,17 @@ func (oc *OutputCoordinator) setupMasker(ctx context.Context, _ NodeData) error 
 	}
 
 	return nil
+}
+
+// addSecrets makes the step's logs mask values from now on. A step without
+// secrets or a connection has no masker, and masks nothing.
+func (oc *OutputCoordinator) addSecrets(values ...string) {
+	oc.mu.Lock()
+	masker := oc.masker
+	oc.mu.Unlock()
+	if masker != nil {
+		masker.Add(values...)
+	}
 }
 
 func (oc *OutputCoordinator) setup(ctx context.Context, data NodeData) (err error) {
@@ -217,6 +241,31 @@ func (oc *OutputCoordinator) flushWriters() error {
 	return oc.flushWritersWithMode(false)
 }
 
+// logSizes writes out what earlier executions left buffered and returns
+// the sizes of the local stdout and stderr logs. A merged log gives its size
+// for both, and a log streamed to a remote writer gives 0.
+func (oc *OutputCoordinator) logSizes() (stdout, stderr int64) {
+	_ = oc.flushWriters()
+	oc.mu.Lock()
+	defer oc.mu.Unlock()
+	stdout = openFileSize(oc.stdoutFile)
+	if oc.stderrFile == nil && oc.stderrFileName == oc.stdoutFileName {
+		return stdout, stdout
+	}
+	return stdout, openFileSize(oc.stderrFile)
+}
+
+func openFileSize(file *os.File) int64 {
+	if file == nil {
+		return 0
+	}
+	info, err := file.Stat()
+	if err != nil {
+		return 0
+	}
+	return info.Size()
+}
+
 func (oc *OutputCoordinator) flushWritersIfDue() error {
 	return oc.flushWritersWithMode(true)
 }
@@ -245,6 +294,10 @@ func (oc *OutputCoordinator) flushWritersWithMode(ifDue bool) error {
 		switch v := w.(type) {
 		case interface{ Flush() error }:
 			if err := v.Flush(); err != nil {
+				lastErr = err
+			}
+		case *os.File:
+			if err := fileutil.Sync(v); err != nil {
 				lastErr = err
 			}
 		case interface{ Sync() error }:
@@ -315,7 +368,7 @@ func (oc *OutputCoordinator) closeResources() error {
 		oc.StderrRedirectFile,
 	} {
 		if f != nil {
-			if err := syncRegularFile(f); err != nil {
+			if err := fileutil.Sync(f); err != nil {
 				lastErr = err
 			}
 			_ = f.Close()
@@ -328,15 +381,6 @@ func (oc *OutputCoordinator) closeResources() error {
 		}
 	}
 	return lastErr
-}
-
-// syncRegularFile syncs f when it is a regular file. A pipe, terminal or
-// device such as /dev/null has nothing to persist, and fsync on it fails.
-func syncRegularFile(f *os.File) error {
-	if info, err := f.Stat(); err == nil && !info.Mode().IsRegular() {
-		return nil
-	}
-	return f.Sync()
 }
 
 func (oc *OutputCoordinator) setupStdoutRedirect(ctx context.Context, data NodeData) error {
@@ -460,18 +504,27 @@ func (oc *OutputCoordinator) setupRemoteWriters(ctx context.Context, data NodeDa
 	stepName := data.Step.Name
 
 	// Create streaming writers for stdout and stderr
-	oc.stdoutWriter = factory.NewStepWriter(ctx, stepName, runctx.StreamTypeStdout)
+	oc.stdoutWriter = oc.newStreamWriter(factory.NewStepWriter(ctx, stepName, runctx.StreamTypeStdout))
 	oc.stdoutFileName = data.State.Stdout // Keep path for status reporting
 
 	// Check if stdout and stderr should be merged
 	if data.State.Stdout == data.State.Stderr {
 		oc.stderrWriter = oc.stdoutWriter
 	} else {
-		oc.stderrWriter = factory.NewStepWriter(ctx, stepName, runctx.StreamTypeStderr)
+		oc.stderrWriter = oc.newStreamWriter(factory.NewStepWriter(ctx, stepName, runctx.StreamTypeStderr))
 	}
 	oc.stderrFileName = data.State.Stderr
 
 	return nil
+}
+
+// newStreamWriter returns a writer for a remote log stream, masking secrets
+// when a masker is available.
+func (oc *OutputCoordinator) newStreamWriter(stream io.WriteCloser) io.Writer {
+	if oc.masker == nil {
+		return stream
+	}
+	return newMaskingStreamWriter(stream, oc.masker)
 }
 
 // setupLocalWriters creates file-based writers (original behavior)
@@ -488,7 +541,7 @@ func (oc *OutputCoordinator) setupLocalWriters(_ context.Context, data NodeData)
 	// Wrap with MaskingWriter if masker is available
 	var stdoutWriter io.Writer = oc.stdoutFile
 	if oc.masker != nil {
-		stdoutWriter = masking.NewMaskingWriter(oc.stdoutFile, oc.masker)
+		stdoutWriter = masking.NewLogMaskingWriter(oc.stdoutFile, oc.masker)
 	}
 	oc.stdoutWriter = newSafeBufferedWriter(stdoutWriter)
 	oc.stdoutFileName = data.State.Stdout
@@ -508,7 +561,7 @@ func (oc *OutputCoordinator) setupLocalWriters(_ context.Context, data NodeData)
 		// Wrap with MaskingWriter if masker is available
 		var stderrWriter io.Writer = oc.stderrFile
 		if oc.masker != nil {
-			stderrWriter = masking.NewMaskingWriter(oc.stderrFile, oc.masker)
+			stderrWriter = masking.NewLogMaskingWriter(oc.stderrFile, oc.masker)
 		}
 		oc.stderrWriter = newSafeBufferedWriter(stderrWriter)
 		oc.stderrFileName = data.State.Stderr
@@ -537,6 +590,10 @@ func (oc *OutputCoordinator) setupFile(ctx context.Context, stepName, filePath s
 		// Keep existing content until an attempt starts, and avoid append mode:
 		// Windows does not allow truncating an append-mode file.
 		open = fileutil.OpenOrCreateFileForRandomWrite
+	} else if untrustedRun(ctx) {
+		open = func(path string) (*os.File, error) {
+			return OpenStepFile(ctx, path, os.O_CREATE|os.O_WRONLY|os.O_APPEND|fileutil.SyncWritesFlag(), 0o600)
+		}
 	}
 	file, err := open(absFilePath)
 	// Artifact parents are created and validated when the path is resolved.

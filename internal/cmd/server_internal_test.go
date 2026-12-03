@@ -5,15 +5,20 @@ package cmd
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
+	"github.com/dagucloud/dagu/v2/internal/cloudreport"
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/eventstore"
 	"github.com/dagucloud/dagu/v2/internal/license"
 	"github.com/dagucloud/dagu/v2/internal/persis"
 	"github.com/dagucloud/dagu/v2/internal/service/resource"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
@@ -106,10 +111,12 @@ func TestStopLocalAgentSessionCleanupHonorsShutdownContext(t *testing.T) {
 		result <- stopLocalAgentSessionCleanup(ctx, func() {}, done, nil)
 	}()
 
+	// The bound only ends a cleanup that ignores the context; a loaded
+	// runner can take far longer than a few milliseconds to run the call.
 	select {
 	case err := <-result:
 		require.ErrorIs(t, err, context.Canceled)
-	case <-time.After(100 * time.Millisecond):
+	case <-time.After(10 * time.Second):
 		close(done)
 		<-result
 		t.Fatal("agent session cleanup did not honor the shutdown context")
@@ -129,7 +136,7 @@ func TestStartCloudReport(t *testing.T) {
 	for _, level := range []config.ReportLevel{"", config.ReportOff, config.ReportHealth, config.ReportRuns} {
 		t.Run("level "+string(level), func(t *testing.T) {
 			ctx := newContext(level)
-			reporter := startCloudReport(ctx, newCloudReportMonitoring(ctx), newCloudAccess(ctx), resource.NewService(ctx.Config))
+			reporter := startCloudReport(ctx, newCloudReportMonitoring(ctx), newCloudAccess(ctx), resource.NewService(ctx.Config), cloudreport.Audit{})
 			require.NotNil(t, reporter)
 			reporter.Stop()
 		})
@@ -141,7 +148,124 @@ func TestStartCloudReport(t *testing.T) {
 		monitoring := newCloudReportMonitoring(ctx)
 		require.Nil(t, monitoring)
 		require.Nil(t, newCloudAccess(ctx))
-		require.Nil(t, startCloudReport(ctx, monitoring, nil, nil))
+		require.Nil(t, startCloudReport(ctx, monitoring, nil, nil, cloudreport.Audit{}))
+	})
+}
+
+// The audit shipper starts only at a level that sends, with local audit on
+// and a license manager; otherwise nothing reads the audit files.
+func TestStartCloudAudit(t *testing.T) {
+	newContext := func(level config.AuditLevel) *Context {
+		cfg := &config.Config{Cloud: config.CloudConfig{Audit: level}}
+		cfg.Server.Audit.Enabled = true
+		cfg.Paths.DataDir = t.TempDir()
+		cfg.Paths.AdminLogsDir = t.TempDir()
+		return &Context{Context: t.Context(), Config: cfg, LicenseManager: license.NewConnectedTestManager(license.FeatureAudit)}
+	}
+	stateFile := func(ctx *Context) string {
+		return filepath.Join(ctx.Config.Paths.DataDir, "cloud", "audit-state.json")
+	}
+
+	t.Run("sends", func(t *testing.T) {
+		ctx := newContext(config.AuditChanges)
+		shipper := startCloudAudit(ctx, nil)
+		require.NotNil(t, shipper)
+		defer shipper.Stop()
+		require.Eventually(t, func() bool {
+			_, err := os.Stat(stateFile(ctx))
+			return err == nil
+		}, 5*time.Second, 10*time.Millisecond, "the shipper saves where it starts")
+	})
+
+	for name, ctx := range map[string]*Context{
+		"unset": newContext(""),
+		"off":   newContext(config.AuditOff),
+		"audit off": func() *Context {
+			ctx := newContext(config.AuditAll)
+			ctx.Config.Server.Audit.Enabled = false
+			return ctx
+		}(),
+		"no license": func() *Context { ctx := newContext(config.AuditAll); ctx.LicenseManager = nil; return ctx }(),
+	} {
+		t.Run(name, func(t *testing.T) {
+			require.Nil(t, startCloudAudit(ctx, nil))
+			_, err := os.Stat(filepath.Dir(stateFile(ctx)))
+			require.ErrorIs(t, err, os.ErrNotExist)
+		})
+	}
+}
+
+// recordingShipper records how the command ended the audit shipper.
+type recordingShipper struct {
+	ended            chan string
+	sendUntil, endBy time.Time
+}
+
+func (s *recordingShipper) Drain(sendUntil, endBy time.Time) {
+	s.sendUntil, s.endBy = sendUntil, endBy
+	s.ended <- "drain"
+}
+
+func (s *recordingShipper) Stop() { s.ended <- "stop" }
+
+func (*recordingShipper) Backlog(context.Context) (int64, time.Time, bool) {
+	return 0, time.Time{}, false
+}
+
+// A stop signal drains the audit shipper for the timeout, once the web server
+// has stopped or half the send time has passed; anything else stops it at
+// once.
+func TestWatchCloudAudit(t *testing.T) {
+	signal := func(cancel context.CancelCauseFunc) { cancel(shutdownSignalError{signal: syscall.SIGTERM}) }
+	// short leaves 20ms to send, so the drain starts 10ms after the signal.
+	short := cloudAuditGapTime + 20*time.Millisecond
+	watch := func(t *testing.T, webStopped <-chan struct{}, timeout time.Duration) (*recordingShipper, context.CancelCauseFunc, func()) {
+		ctx, cancel := context.WithCancelCause(t.Context())
+		shipper := &recordingShipper{ended: make(chan string, 1)}
+		return shipper, cancel, watchCloudAudit(ctx, webStopped, shipper, timeout)
+	}
+
+	t.Run("signal, then the web server stops", func(t *testing.T) {
+		webStopped, onWebStopped := closedOnce()
+		shipper, cancel, wait := watch(t, webStopped, time.Hour)
+
+		before := time.Now()
+		signal(cancel)
+		onWebStopped()
+		wait()
+
+		assert.Equal(t, "drain", <-shipper.ended)
+		assert.Less(t, time.Since(before), time.Second)
+		assert.WithinRange(t, shipper.endBy.Add(-time.Hour), before, time.Now())
+		assert.Equal(t, cloudAuditGapTime, shipper.endBy.Sub(shipper.sendUntil))
+	})
+
+	t.Run("signal, and the web server takes too long", func(t *testing.T) {
+		webStopped, _ := closedOnce()
+		shipper, cancel, wait := watch(t, webStopped, short)
+
+		signal(cancel)
+		wait()
+
+		assert.Equal(t, "drain", <-shipper.ended)
+	})
+
+	t.Run("no signal", func(t *testing.T) {
+		shipper, cancel, wait := watch(t, nil, short)
+
+		cancel(nil)
+		wait()
+
+		assert.Equal(t, "stop", <-shipper.ended)
+	})
+
+	t.Run("signal with no time to drain", func(t *testing.T) {
+		shipper, cancel, wait := watch(t, nil, 0)
+
+		signal(cancel)
+		wait()
+
+		assert.Equal(t, "stop", <-shipper.ended)
 	})
 }
 

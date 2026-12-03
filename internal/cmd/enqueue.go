@@ -39,7 +39,7 @@ Examples:
 	)
 }
 
-var enqueueFlags = []commandLineFlag{paramsFlag, paramsStdinFlag, nameFlag, dagRunIDFlag, queueFlag, workerLabelFlag, labelsFlag, tagsFlag, defaultWorkingDirFlag, profileFlag, triggerTypeFlag, triggerActorFlag, scheduleTimeFlag, scheduledAtFlag, noReuseFlag}
+var enqueueFlags = []commandLineFlag{paramsFlag, paramsStdinFlag, nameFlag, dagRunIDFlag, queueFlag, workerLabelFlag, nodeFlag, labelsFlag, tagsFlag, defaultWorkingDirFlag, profileFlag, triggerTypeFlag, triggerActorFlag, scheduleTimeFlag, scheduledAtFlag, noReuseFlag}
 
 func runEnqueue(ctx *Context, args []string) error {
 	if ctx.IsRemote() {
@@ -77,6 +77,20 @@ func runEnqueue(ctx *Context, args []string) error {
 	}
 
 	if err := parseAndAppendLabels(ctx, dag); err != nil {
+		return err
+	}
+	nodeNames, err := nodeFlagValues(ctx)
+	if err != nil {
+		return err
+	}
+	targetNodes, err := narrowRun(ctx, dag, nodeNames)
+	if err != nil {
+		return err
+	}
+	// The queued run keeps the worker node it is bound to, and needs no
+	// coordinator until it leaves the queue.
+	worker, err := readBoundWorker(ctx, dag, targetNodes, true, "")
+	if err != nil {
 		return err
 	}
 
@@ -118,6 +132,8 @@ func runEnqueue(ctx *Context, args []string) error {
 		profileName:    profileName,
 		definitionID:   dagDefinitionIDFromEnv(),
 		noReuse:        noReuse,
+		targetNodes:    targetNodes,
+		boundWorker:    worker,
 	})
 }
 
@@ -127,6 +143,9 @@ func runEnqueue(ctx *Context, args []string) error {
 func enqueueDAGRun(ctx *Context, dag *ir.DAG, dagRunID string, opts runOptions) error {
 	dag.Location = ""
 
+	if err := ctx.checkLibraryEnqueue(); err != nil {
+		return fmt.Errorf("%w; run it with dagu start instead", err)
+	}
 	if !ctx.Config.Queues.Enabled {
 		return fmt.Errorf("queues are disabled in configuration")
 	}
@@ -146,8 +165,8 @@ func enqueueDAGRun(ctx *Context, dag *ir.DAG, dagRunID string, opts runOptions) 
 		QueueStore:              ctx.Persistence.QueueStore,
 		DAG:                     dag,
 		DAGRunID:                dagRunID,
-		LogBaseDir:              ctx.Config.Paths.LogDir,
-		ArtifactBaseDir:         ctx.Config.Paths.ArtifactDir,
+		LogBaseDir:              ctx.projectPaths().LogDir,
+		ArtifactBaseDir:         ctx.projectPaths().ArtifactDir,
 		TriggerType:             opts.triggerType,
 		TriggerActor:            opts.triggerActor,
 		ScheduleTime:            opts.scheduleTime,
@@ -157,6 +176,8 @@ func enqueueDAGRun(ctx *Context, dag *ir.DAG, dagRunID string, opts runOptions) 
 		ProfileName:             opts.profileName,
 		DefinitionID:            opts.definitionID,
 		NoReuse:                 opts.noReuse,
+		TargetNodes:             opts.targetNodes,
+		BoundWorker:             opts.boundWorker,
 		ProceedOnStatusCloseErr: true,
 	})
 	if err != nil {

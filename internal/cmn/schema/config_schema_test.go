@@ -10,6 +10,7 @@ import (
 	"reflect"
 	"runtime"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
@@ -149,6 +150,34 @@ cloud:
 `)))
 }
 
+func TestConfigSchemaCloudAudit(t *testing.T) {
+	t.Parallel()
+
+	resolved := mustResolveConfigSchema(t)
+	for _, level := range []string{"off", "changes", "all"} {
+		require.NoError(t, resolved.Validate(mustParseYAMLDocument(t, "cloud:\n  audit: "+level+"\n")), level)
+	}
+	require.Error(t, resolved.Validate(mustParseYAMLDocument(t, `
+cloud:
+  audit: runs
+`)))
+}
+
+// The schema accepts every worker.labels form the config loader reads.
+func TestConfigSchemaWorkerLabels(t *testing.T) {
+	t.Parallel()
+
+	resolved := mustResolveConfigSchema(t)
+	for name, doc := range map[string]string{
+		"String": "worker:\n  labels: gpu=true,ssd\n",
+		"List":   "worker:\n  labels: [gpu=true, ssd]\n",
+		"Map":    "worker:\n  labels:\n    gpu: true\n    cores: 64\n    zone: us-east\n    ssd:\n",
+	} {
+		require.NoError(t, resolved.Validate(mustParseYAMLDocument(t, doc)), name)
+	}
+	require.Error(t, resolved.Validate(mustParseYAMLDocument(t, "worker:\n  labels:\n    zone: [a, b]\n")))
+}
+
 func TestConfigSchemaSecretFiles(t *testing.T) {
 	t.Parallel()
 
@@ -196,6 +225,15 @@ func TestConfigSchemaCloudRemoteAccess(t *testing.T) {
 	for _, spec := range []string{"cloud:\n  remote_access: admin\n", "cloud:\n  remote_approvals: yes please\n"} {
 		require.Error(t, resolved.Validate(mustParseYAMLDocument(t, spec)), spec)
 	}
+}
+
+func TestConfigSchemaCloudRunKey(t *testing.T) {
+	t.Parallel()
+
+	resolved := mustResolveConfigSchema(t)
+	require.NoError(t, resolved.Validate(mustParseYAMLDocument(t, "cloud:\n  run_key: drk_0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\n")))
+	require.Error(t, resolved.Validate(mustParseYAMLDocument(t, "cloud:\n  run_key: dsk_0123456789abcdef\n")))
+	require.Error(t, resolved.Validate(mustParseYAMLDocument(t, "cloud:\n  run_key: drk_0123456789abcdef\n")), "cut short")
 }
 
 func TestConfigSchemaOIDCWorkspaceMappings(t *testing.T) {
@@ -569,13 +607,20 @@ func TestConfigSchemaRepoCopyMatchesEmbeddedSchema(t *testing.T) {
 	require.Equal(t, string(ConfigSchemaJSON), string(repoSchemaJSON))
 }
 
+// resolvedConfigSchema resolves the config schema once, as
+// resolvedDAGSchema does the DAG schema.
+var resolvedConfigSchema = sync.OnceValues(func() (*jsonschema.Resolved, error) {
+	var schema jsonschema.Schema
+	if err := json.Unmarshal(ConfigSchemaJSON, &schema); err != nil {
+		return nil, err
+	}
+	return schema.Resolve(&jsonschema.ResolveOptions{})
+})
+
 func mustResolveConfigSchema(t *testing.T) *jsonschema.Resolved {
 	t.Helper()
 
-	var schema jsonschema.Schema
-	require.NoError(t, json.Unmarshal(ConfigSchemaJSON, &schema))
-
-	resolved, err := schema.Resolve(&jsonschema.ResolveOptions{})
+	resolved, err := resolvedConfigSchema()
 	require.NoError(t, err)
 	return resolved
 }

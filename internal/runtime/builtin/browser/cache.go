@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"net/url"
 	"strconv"
+	"strings"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/replaycache"
 	"github.com/dagucloud/dagu/v2/internal/runtime/builtin/internal/agentstep"
@@ -77,15 +78,128 @@ func unfit(instruction string, rec recording, values map[string]string) string {
 	return rec.Assumed.Unmet(unusedVariables(instruction, rec.Actions), values)
 }
 
-// replayKey identifies an act operation on a page. Query strings and
-// fragments are ignored so pagination or tracking parameters still hit.
+// replayKey identifies an act operation on a page in the replay cache.
+// Query strings and fragments are ignored so pagination or tracking
+// parameters still hit, and path segments that look like record IDs are
+// ignored so the same page of another record, such as /orders/4812/edit and
+// /orders/4813/edit, hits. A page without record IDs keys as literalKey does.
 func replayKey(index int, instruction, pageURL string) string {
+	return pageKey(index, instruction, pageURL, true)
+}
+
+// literalKey identifies an act operation on the page it ran on, record IDs
+// included. Commit points are keyed by it, so approving a write on one
+// record's page approves it on no other. A recording kept under it, made
+// before replayKey ignored record IDs or one keepKey keeps to its record,
+// replays on that record before what every record shares.
+func literalKey(index int, instruction, pageURL string) string {
+	return pageKey(index, instruction, pageURL, false)
+}
+
+// keepKey returns the key a recording of actions made on pageURL is kept
+// under: the replay key, or the literal key when an action types one of the
+// page's record IDs, such as an order number read off /orders/4812/edit, so
+// that it never types one record's ID into another record.
+func keepKey(key, literal, pageURL string, actions []recordedAction) string {
+	if key == literal {
+		return key
+	}
+	for _, id := range pathRecordIDs(pageURL) {
+		for _, action := range actions {
+			for _, argument := range action.Arguments {
+				if containsWord(argument, id) {
+					return literal
+				}
+			}
+		}
+	}
+	return key
+}
+
+// pathRecordIDs returns the path segments of pageURL that look like record
+// IDs.
+func pathRecordIDs(pageURL string) []string {
+	parsed, err := url.Parse(pageURL)
+	if err != nil {
+		return nil
+	}
+	var ids []string
+	for segment := range strings.SplitSeq(parsed.Path, "/") {
+		if isRecordID(segment) {
+			ids = append(ids, segment)
+		}
+	}
+	return ids
+}
+
+// containsWord reports whether word occurs in s with no letter or digit
+// beside it, so 4812 is in "Order 4812" but 1 is not in "100".
+func containsWord(s, word string) bool {
+	for start := 0; ; {
+		i := strings.Index(s[start:], word)
+		if i < 0 {
+			return false
+		}
+		i += start
+		end := i + len(word)
+		if (i == 0 || !isAlnum(s[i-1])) && (end == len(s) || !isAlnum(s[end])) {
+			return true
+		}
+		start = i + 1
+	}
+}
+
+func isAlnum(b byte) bool {
+	return b >= '0' && b <= '9' || b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z'
+}
+
+func pageKey(index int, instruction, pageURL string, ignoreIDs bool) string {
 	page := pageURL
 	if parsed, err := url.Parse(pageURL); err == nil {
 		parsed.RawQuery = ""
 		parsed.Fragment = ""
+		segments, changed := strings.Split(parsed.Path, "/"), false
+		for i, segment := range segments {
+			if ignoreIDs && isRecordID(segment) {
+				segments[i], changed = recordIDSegment, true
+			}
+		}
+		if changed {
+			parsed.Path, parsed.RawPath = strings.Join(segments, "/"), ""
+		}
 		page = parsed.String()
 	}
 	sum := sha256.Sum256([]byte(strconv.Itoa(index) + "\x00" + instruction + "\x00" + page))
 	return hex.EncodeToString(sum[:])
+}
+
+// recordIDSegment stands for a path segment that looks like a record ID.
+const recordIDSegment = ":id"
+
+// isRecordID reports whether a path segment looks like a record ID: digits
+// only, such as 4812, or letters, digits, hyphens, and underscores with at
+// least two digits, such as C-100231 or a UUID. A word such as edit, a
+// version such as v2 or v10, and a word with one digit such as step-1 or
+// page2 are not; step-10 has the shape of C-100231 and counts as one.
+func isRecordID(segment string) bool {
+	digits, others := 0, 0
+	for _, r := range segment {
+		switch {
+		case r >= '0' && r <= '9':
+			digits++
+		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r == '-', r == '_':
+			others++
+		default:
+			return false
+		}
+	}
+	switch {
+	case digits == 0:
+		return false
+	case others == 0:
+		return true
+	case others == 1 && (segment[0] == 'v' || segment[0] == 'V'):
+		return false
+	}
+	return digits >= 2
 }

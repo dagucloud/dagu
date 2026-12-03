@@ -4,6 +4,7 @@
 package dagrun_test
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"os"
@@ -11,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 	"github.com/dagucloud/dagu/v2/internal/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/persis"
@@ -156,7 +158,13 @@ func TestStoreListRetryCandidatesRemovesCandidateWhenRunIsGone(t *testing.T) {
 	assert.Empty(t, candidates)
 }
 
+// A scan reads a candidate file again only once its size or time changes. The
+// test edits each file in place to name a run that does not exist, keeping its
+// size and time: a scan returns the cached runs until the times change, and
+// none after.
 func TestStoreListRetryCandidatesCachesUnchangedFiles(t *testing.T) {
+	t.Parallel()
+
 	ctx := context.Background()
 	baseDir := t.TempDir()
 	repository := newFileRepository(baseDir, persis.DAGRunRepositoryOptions{LatestStatusToday: true})
@@ -179,28 +187,92 @@ func TestStoreListRetryCandidatesCachesUnchangedFiles(t *testing.T) {
 	}
 
 	from := persis.NewUTC(now.Add(-time.Hour))
-	var scanErr error
-	mtime := now
-	coldAllocs := testing.AllocsPerRun(5, func() {
-		mtime = mtime.Add(time.Second)
-		for _, path := range candidatePaths {
-			if err := os.Chtimes(path, mtime, mtime); err != nil {
-				scanErr = err
-				return
-			}
+	runIDs := func() []string {
+		candidates, err := repository.ListRetryCandidates(ctx, from)
+		require.NoError(t, err)
+		var ids []string
+		for _, candidate := range candidates {
+			ids = append(ids, candidate.DAGRunID)
 		}
-		_, scanErr = repository.ListRetryCandidates(ctx, from)
-	})
-	require.NoError(t, scanErr)
+		return ids
+	}
+	want := runIDs()
+	require.Len(t, want, 8)
 
-	warmAllocs := testing.AllocsPerRun(5, func() {
-		_, scanErr = repository.ListRetryCandidates(ctx, from)
-	})
-	require.NoError(t, scanErr)
-	assert.LessOrEqual(t, warmAllocs, coldAllocs*0.75)
+	mtimes := make([]time.Time, len(candidatePaths))
+	for i, path := range candidatePaths {
+		info, err := os.Stat(path)
+		require.NoError(t, err)
+		data, err := os.ReadFile(path)
+		require.NoError(t, err)
+		require.NoError(t, os.WriteFile(path, bytes.ReplaceAll(data, []byte("failed-run"), []byte("edited-run")), 0o600))
+		require.NoError(t, os.Chtimes(path, info.ModTime(), info.ModTime()))
+		mtimes[i] = info.ModTime()
+	}
+	assert.Equal(t, want, runIDs())
+
+	for i, path := range candidatePaths {
+		later := mtimes[i].Add(time.Second)
+		require.NoError(t, os.Chtimes(path, later, later))
+	}
+	assert.Empty(t, runIDs())
+}
+
+// A scan reads a candidate file again once a rename replaces it, as
+// WriteFileAtomic does, even when the new file keeps the size and time. The
+// replacement names a run that does not exist, so a scan that reads it drops
+// that candidate.
+func TestStoreListRetryCandidatesRereadsReplacedFile(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	baseDir := t.TempDir()
+	repository := newFileRepository(baseDir, persis.DAGRunRepositoryOptions{LatestStatusToday: true})
+
+	now := time.Date(2026, 6, 8, 12, 0, 0, 0, time.UTC)
+	dag := retryCandidateDAG()
+	for i := range 2 {
+		attempt, _ := writeRetryCandidateStatus(t, ctx, repository, dag, now.Add(time.Duration(i)*time.Second), fmt.Sprintf("failed-run-%d", i), ir.Failed)
+		require.NoError(t, attempt.Close(ctx))
+	}
+
+	candidateDir := filepath.Join(baseDir, dag.Name, "dag-runs", "2026", "06", "08", ".dagrun.retry-candidates")
+	entries, err := os.ReadDir(candidateDir)
+	require.NoError(t, err)
+	require.Len(t, entries, 2)
+	first, err := entries[0].Info()
+	require.NoError(t, err)
+	second, err := entries[1].Info()
+	require.NoError(t, err)
+	if os.SameFile(first, second) {
+		// Directory listings on some Windows volumes carry no file ID, so
+		// only size and time tell a replaced file apart there.
+		t.Skip("directory listings on this volume do not identify files")
+	}
+
+	from := persis.NewUTC(now.Add(-time.Hour))
+	candidates, err := repository.ListRetryCandidates(ctx, from)
+	require.NoError(t, err)
+	require.Len(t, candidates, 2)
+
+	path := filepath.Join(candidateDir, entries[0].Name())
+	info, err := os.Stat(path)
+	require.NoError(t, err)
+	data, err := fileutil.ReadFile(path)
+	require.NoError(t, err)
+	tmp := path + ".tmp"
+	require.NoError(t, os.WriteFile(tmp, bytes.ReplaceAll(data, []byte("failed-run"), []byte("edited-run")), 0o600))
+	require.NoError(t, os.Chtimes(tmp, info.ModTime(), info.ModTime()))
+	require.NoError(t, fileutil.Rename(tmp, path))
+
+	candidates, err = repository.ListRetryCandidates(ctx, from)
+	require.NoError(t, err)
+	assert.Len(t, candidates, 1)
 }
 
 func TestStoreListRetryCandidatesBoundsCache(t *testing.T) {
+	t.Parallel()
+
 	tests := []struct {
 		name           string
 		limit          int

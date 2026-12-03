@@ -79,6 +79,15 @@ var (
 		bindViper: true,
 	}
 
+	// projectsDirFlag stays hidden while projects are off by default.
+	projectsDirFlag = commandLineFlag{
+		name:      "projects-dir",
+		usage:     "Directory containing the DAG directories of projects (default: $HOME/.config/dagu/projects)",
+		bindViper: true,
+		viperKey:  "paths.projects_dir",
+		hidden:    true,
+	}
+
 	hostFlag = commandLineFlag{
 		name:         "host",
 		shorthand:    "s",
@@ -288,7 +297,7 @@ var (
 	workerLabelsFlag = commandLineFlag{
 		name:      "worker.labels",
 		shorthand: "l",
-		usage:     "Worker labels for capability matching (format: key1=value1,key2=value2)",
+		usage:     "Worker labels for capability matching (format: key1=value1,key2=value2); keys and values are lowercased",
 		bindViper: true,
 	}
 
@@ -307,9 +316,21 @@ var (
 		viperKey:  "worker.shutdown_timeout",
 	}
 
+	workerCheckFlag = commandLineFlag{
+		name:   "check",
+		usage:  "Check the connection to each coordinator and exit, without taking tasks",
+		isBool: true,
+	}
+
 	workerCoordinatorsFlag = commandLineFlag{
 		name:      "worker.coordinators",
 		usage:     "Required coordinator addresses (format: host1:port1,host2:port2)",
+		bindViper: true,
+	}
+
+	workerInviteFlag = commandLineFlag{
+		name:      "worker.invite",
+		usage:     "Invite that lets the worker join its coordinators over built-in TLS (create one with dagu worker invite)",
 		bindViper: true,
 	}
 )
@@ -318,7 +339,7 @@ var (
 var (
 	peerInsecureFlag = commandLineFlag{
 		name:      "peer.insecure",
-		usage:     "Use insecure connection (h2c) instead of TLS",
+		usage:     "Calls to a coordinator: true h2c; false TLS only; unset built-in TLS when its CA is known, else h2c",
 		isBool:    true,
 		bindViper: true,
 	}
@@ -351,6 +372,20 @@ var (
 		bindViper: true,
 		viperKey:  "peer.skip_tls_verify",
 	}
+
+	peerCACertFileFlag = commandLineFlag{
+		name:      "peer.ca-cert-file",
+		usage:     "Path to the peer CA certificate",
+		bindViper: true,
+		viperKey:  "peer.ca_cert_file",
+	}
+
+	peerCAKeyFileFlag = commandLineFlag{
+		name:      "peer.ca-key-file",
+		usage:     "Path to the private key of --peer.ca-cert-file",
+		bindViper: true,
+		viperKey:  "peer.ca_key_file",
+	}
 )
 
 // Cleanup and utility flags
@@ -379,6 +414,12 @@ var (
 		shorthand: "n",
 		usage:     "Show next scheduled run time",
 		isBool:    true,
+	}
+
+	lsLocalTimeFlag = commandLineFlag{
+		name:   "local-time",
+		usage:  "Show next scheduled run time in the configured timezone instead of UTC",
+		isBool: true,
 	}
 
 	lsLastFlag = commandLineFlag{
@@ -556,10 +597,11 @@ var (
 )
 
 // baseFlags are included in every command.
-var baseFlags = []commandLineFlag{configFlag, daguHomeFlag, quietFlag, cpuProfileFlag}
+var baseFlags = []commandLineFlag{configFlag, daguHomeFlag, quietFlag, cpuProfileFlag, projectFlag}
 
 // initFlags registers CLI flags on the provided Cobra command.
-// Base flags (config, dagu-home, quiet, cpu-profile) are always included.
+// Base flags (config, dagu-home, quiet, cpu-profile, project) are always
+// included.
 func initFlags(cmd *cobra.Command, additionalFlags ...commandLineFlag) {
 	allFlags := append(baseFlags, additionalFlags...)
 
@@ -596,10 +638,26 @@ func bindFlags(v *viper.Viper, cmd *cobra.Command, additionalFlags ...commandLin
 			continue
 		}
 
-		key := flag.viperKey
-		if key == "" {
-			key = stringutil.KebabToCamel(flag.name)
-		}
-		_ = v.BindPFlag(key, cmd.Flags().Lookup(flag.name))
+		_ = v.BindPFlag(flag.configKey(), cmd.Flags().Lookup(flag.name))
 	}
+}
+
+// setFlags returns, by config key, the bound flags set on the command line,
+// such as "--coordinator.host" for "coordinator.host".
+func setFlags(cmd *cobra.Command, flags []commandLineFlag) map[string]string {
+	set := make(map[string]string)
+	for _, flag := range flags {
+		if flag.bindViper && cmd.Flags().Changed(flag.name) {
+			set[flag.configKey()] = "--" + flag.name
+		}
+	}
+	return set
+}
+
+// configKey returns the config key a bound flag sets.
+func (f commandLineFlag) configKey() string {
+	if f.viperKey != "" {
+		return f.viperKey
+	}
+	return stringutil.KebabToCamel(f.name)
 }

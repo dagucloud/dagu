@@ -3984,9 +3984,7 @@ steps:
 `
 		ctx := context.Background()
 		// Set PATH env var for substitution test
-		origPath := os.Getenv("PATH")
-		defer func() { os.Setenv("PATH", origPath) }()
-		os.Setenv("PATH", "/usr/bin")
+		t.Setenv("PATH", "/usr/bin")
 
 		dag, err := spec.LoadYAML(ctx, []byte(yaml))
 		require.NoError(t, err)
@@ -4667,7 +4665,7 @@ steps:
 		require.NoError(t, err)
 
 		require.NotNil(t, dag.LLM)
-		assert.Equal(t, []string{"helper-dag"}, dag.LLM.Tools)
+		assert.Equal(t, []ir.ToolEntry{{Kind: ir.ToolEntryDAG, Name: "helper-dag", DAG: "helper-dag", NameFromDAG: true}}, dag.LLM.ToolEntries)
 		require.NotNil(t, dag.LLM.WebSearch)
 		assert.True(t, dag.LLM.WebSearch.Enabled)
 		require.NotNil(t, dag.LLM.WebSearch.MaxUses)
@@ -4675,7 +4673,7 @@ steps:
 
 		require.Len(t, dag.Steps, 1)
 		require.NotNil(t, dag.Steps[0].LLM)
-		assert.Equal(t, []string{"helper-dag"}, dag.Steps[0].LLM.Tools)
+		assert.Equal(t, dag.LLM.ToolEntries, dag.Steps[0].LLM.ToolEntries)
 		require.NotNil(t, dag.Steps[0].LLM.WebSearch)
 		assert.True(t, dag.Steps[0].LLM.WebSearch.Enabled)
 		require.NotNil(t, dag.Steps[0].LLM.WebSearch.MaxUses)

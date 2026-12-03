@@ -397,11 +397,14 @@ func isWithin(path, dir string) bool {
 func (w *directoryWatcher) Stop() {
 	w.stopOnce.Do(func() {
 		close(w.done)
+		// The loop adds and removes watches, so the watcher is closed only
+		// once it returns: on Windows, an Add or Remove that races Close
+		// waits forever.
+		w.wg.Wait()
 		if w.watcher != nil {
 			_ = w.watcher.Close()
 		}
 	})
-	w.wg.Wait()
 }
 
 func (w *directoryWatcher) loop(ctx context.Context) {
@@ -758,6 +761,9 @@ type AppStreamService struct {
 
 type AppStreamConfig struct {
 	Paths config.PathsConfig
+	// Project holds the directories of the project whose scheduler state,
+	// queue, and suspend flags the stream watches.
+	Project config.ProjectPaths
 }
 
 func NewAppStreamService(cfg AppStreamConfig) (*AppStreamService, error) {
@@ -808,21 +814,25 @@ func NewAppStreamService(cfg AppStreamConfig) (*AppStreamService, error) {
 		))
 	}
 	if cfg.Paths.DataDir != "" {
-		service.watchers = append(service.watchers, newDirectoryWatcher(
-			persisfile.SchedulerStateDir(cfg.Paths),
-			true,
-			service.handleSchedulerStateEvent,
-			service.publishReset,
-		))
+		// The scheduler state and the pause flag share one watcher while they
+		// share a directory.
+		for _, dir := range uniqueNonEmptyPaths(persisfile.ProjectSchedulerStateDir(cfg.Project), persisfile.SchedulerProcessDir(cfg.Paths)) {
+			service.watchers = append(service.watchers, newDirectoryWatcher(
+				dir,
+				true,
+				service.handleSchedulerStateEvent,
+				service.publishReset,
+			))
+		}
 	}
 	service.watchers = append(service.watchers,
 		newWikiDirectoryWatcher(cfg.Paths.WikiDir, true, service.handleWikiPageEvent, service.publishReset),
-		newOneLevelDirectoryWatcher(cfg.Paths.QueueDir, true, service.handleQueueEvent, service.publishReset),
+		newOneLevelDirectoryWatcher(cfg.Project.QueueDir, true, service.handleQueueEvent, service.publishReset),
 	)
-	for _, flagsDir := range uniqueNonEmptyPaths(cfg.Paths.SuspendFlagsDir, cfg.Paths.SuspendFlagsDirLegacy) {
+	for _, flagsDir := range uniqueNonEmptyPaths(cfg.Project.SuspendFlagsDir, cfg.Project.LegacySuspendFlagsDir) {
 		service.watchers = append(service.watchers, newDirectoryWatcher(
 			flagsDir,
-			flagsDir == filepath.Clean(cfg.Paths.SuspendFlagsDir),
+			flagsDir == filepath.Clean(cfg.Project.SuspendFlagsDir),
 			service.handleSuspendFlagEvent,
 			service.publishReset,
 		))

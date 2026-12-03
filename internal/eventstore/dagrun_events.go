@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"slices"
 
 	"github.com/dagucloud/dagu/v2/internal/ir"
 )
@@ -20,6 +21,12 @@ const (
 	// WorkerSelectorDataKey carries the worker labels a run requires, so a
 	// consumer can open matching capacity for a run that waits for a worker.
 	WorkerSelectorDataKey = "worker_selector"
+	// ServiceDAGDataKey is true when the DAG of the run is a service DAG. A
+	// consumer can then limit how often these runs wake a stream.
+	ServiceDAGDataKey = "service_dag"
+	// MaxSnapshotDependencySteps caps the number of named regular steps whose
+	// dependency edges a terminal snapshot retains.
+	MaxSnapshotDependencySteps = 200
 )
 
 type DAGRunCursor struct {
@@ -54,6 +61,7 @@ type DAGRunNodeSnapshot struct {
 	Stderr            string                `json:"stderr,omitempty"`
 	StepID            string                `json:"step_id,omitempty"`
 	StepName          string                `json:"step_name,omitempty"`
+	StepDepends       []int                 `json:"step_depends,omitempty"` // Positions in the run snapshot's Nodes.
 	StartedAt         string                `json:"started_at,omitempty"`
 	FinishedAt        string                `json:"finished_at,omitempty"`
 	Status            ir.NodeStatus         `json:"status,omitempty"`
@@ -62,6 +70,11 @@ type DAGRunNodeSnapshot struct {
 	RetryCount        int                   `json:"retry_count,omitempty"`
 	DoneCount         int                   `json:"done_count,omitempty"`
 	ApprovalIteration int                   `json:"approval_iteration,omitempty"`
+	// Connection and ConnectionCause decide whether a broken connection
+	// caused a failed run. Connection is set only for a step whose
+	// connection handed it no token, and holds no account.
+	Connection      *ir.NodeConnection `json:"connection,omitempty"`
+	ConnectionCause []string           `json:"connection_cause,omitempty"`
 }
 
 func newDAGRunNodeSnapshot(node *ir.Node) *DAGRunNodeSnapshot {
@@ -81,7 +94,19 @@ func newDAGRunNodeSnapshot(node *ir.Node) *DAGRunNodeSnapshot {
 		RetryCount:        node.RetryCount,
 		DoneCount:         node.DoneCount,
 		ApprovalIteration: node.ApprovalIteration,
+		Connection:        failedConnection(node.Connection),
+		ConnectionCause:   slices.Clone(node.ConnectionCause),
 	}
+}
+
+// failedConnection returns the part of conn that a run event carries: its
+// name and failure, or nil when the connection handed out its token, so a
+// healthy run's events stay their size.
+func failedConnection(conn *ir.NodeConnection) *ir.NodeConnection {
+	if conn == nil || conn.Failure == "" {
+		return nil
+	}
+	return &ir.NodeConnection{Name: conn.Name, Failure: conn.Failure}
 }
 
 func (s *DAGRunNodeSnapshot) Node() *ir.Node {
@@ -100,6 +125,8 @@ func (s *DAGRunNodeSnapshot) Node() *ir.Node {
 		RetryCount:        s.RetryCount,
 		DoneCount:         s.DoneCount,
 		ApprovalIteration: s.ApprovalIteration,
+		Connection:        s.Connection.Clone(),
+		ConnectionCause:   slices.Clone(s.ConnectionCause),
 	}
 }
 
@@ -174,18 +201,37 @@ func (s *DAGRunStatusSnapshot) Validate() error {
 	return nil
 }
 
-func newDAGRunStatusSnapshot(status *ir.DAGRunStatus, dagFile string) *DAGRunStatusSnapshot {
+func newDAGRunStatusSnapshot(status *ir.DAGRunStatus, dagFile string, includeDependencies bool) *DAGRunStatusSnapshot {
 	if status == nil {
 		return nil
 	}
 
 	nodes := make([]DAGRunNodeSnapshot, 0, len(status.Nodes))
+	type dependencySource struct {
+		step  *ir.Step
+		index int
+	}
+	var sources []dependencySource
+	positions := map[string]int{}
 	for _, node := range status.Nodes {
 		snapshot := newDAGRunNodeSnapshot(node)
 		if snapshot == nil {
 			continue
 		}
+		if includeDependencies && snapshot.StepName != "" && len(sources) < MaxSnapshotDependencySteps {
+			positions[snapshot.StepName] = len(sources)
+			sources = append(sources, dependencySource{step: &node.Step, index: len(nodes)})
+		}
 		nodes = append(nodes, *snapshot)
+	}
+	for _, source := range sources {
+		var seen [MaxSnapshotDependencySteps]bool
+		for _, name := range source.step.AllDepends() {
+			if position, ok := positions[name]; ok && !seen[position] {
+				seen[position] = true
+				nodes[source.index].StepDepends = append(nodes[source.index].StepDepends, sources[position].index)
+			}
+		}
 	}
 
 	return &DAGRunStatusSnapshot{
@@ -224,8 +270,14 @@ func (s *DAGRunStatusSnapshot) DAGRunStatus() *ir.DAGRunStatus {
 	}
 
 	nodes := make([]*ir.Node, 0, len(s.Nodes))
-	for _, node := range s.Nodes {
-		nodes = append(nodes, node.Node())
+	for _, snapshot := range s.Nodes {
+		node := snapshot.Node()
+		for _, position := range snapshot.StepDepends {
+			if position >= 0 && position < len(s.Nodes) {
+				node.Step.Depends = append(node.Step.Depends, s.Nodes[position].StepName)
+			}
+		}
+		nodes = append(nodes, node)
 	}
 
 	return &ir.DAGRunStatus{
@@ -272,7 +324,7 @@ func IsDAGRunEventType(kind EventKind, eventType EventType) bool {
 		TypeDAGRunAborted,
 		TypeDAGRunRejected:
 		return true
-	case TypeLLMUsageRecorded:
+	case TypeLLMUsageRecorded, TypeConnectionNeedsAttention, TypeConnectionRestored:
 		return false
 	default:
 		return false
@@ -334,6 +386,15 @@ func dagRunStatusSnapshotFromData(data map[string]any) (*DAGRunStatusSnapshot, e
 		return nil, err
 	}
 	return &snapshot, nil
+}
+
+// IsServiceDAGEvent reports whether the event is of a run of a service DAG.
+func IsServiceDAGEvent(event *Event) bool {
+	if event == nil {
+		return false
+	}
+	service, _ := event.Data[ServiceDAGDataKey].(bool)
+	return service
 }
 
 func dagRunFileNameFromData(data map[string]any) string {

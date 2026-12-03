@@ -8,11 +8,9 @@ import {
   startDAG,
   openStepForm,
   uniqueName,
-  waitForDAGAvailable,
   waitForRunStatus,
-  writeLocalDAG,
 } from '../helpers/e2e';
-import { test as base, expect, signIn } from './fixtures';
+import { expect, signIn, test } from './fixtures';
 
 // parity:test-e2e-other parity:dup-0 parity:test-mermaid-graph - the
 // workspace page loads no Mermaid code at runtime; a Wiki page with a Mermaid
@@ -20,42 +18,6 @@ import { test as base, expect, signIn } from './fixtures';
 
 // Present in the Mermaid library and in no module of the app.
 const MERMAID_MARKER = 'mermaidAPI';
-
-type InlineDAG = { dagName: string; fileName: string; token: string };
-
-const test = base.extend<{
-  /**
-   * Writes a DAG with writeLocalDAG. The spec gets the DAG name. The file is
-   * deleted after the test.
-   */
-  inlineDAG: (
-    prefix: string,
-    spec: (dagName: string) => string
-  ) => Promise<InlineDAG>;
-}>({
-  inlineDAG: async ({ request }, use) => {
-    const stack = await loadStack();
-    const token = await loginViaAPI(
-      request,
-      stack.auth.adminUsername,
-      stack.auth.adminPassword
-    );
-    const created: string[] = [];
-    await use(async (prefix, spec) => {
-      const dagName = uniqueName(prefix);
-      const fileName = await writeLocalDAG(dagName, spec(dagName));
-      created.push(fileName);
-      await waitForDAGAvailable(request, token, fileName);
-      return { dagName, fileName, token };
-    });
-    for (const fileName of created) {
-      await request.delete(
-        `/api/v1/dags/${encodeURIComponent(fileName)}?remoteNode=local`,
-        { headers: { Authorization: `Bearer ${token}` } }
-      );
-    }
-  },
-});
 
 type Script = { url: string; body: string };
 
@@ -119,13 +81,8 @@ async function openDockTab(page: Page, name: string): Promise<Locator> {
   return panel;
 }
 
-test.describe('workspace without Mermaid', () => {
-  // The dock shows every tab inline from 1024px.
-  test.skip(
-    ({ viewport }) => (viewport?.width ?? 0) < 1024,
-    'desktop layout only'
-  );
-
+// The dock shows every tab inline from 1024px.
+test.describe('workspace without Mermaid', { tag: '@desktop' }, () => {
   test('the workspace page loads no Mermaid code', async ({
     page,
     request,
@@ -140,7 +97,6 @@ test.describe('workspace without Mermaid', () => {
     // the run has a Chat tab. The chat step has no reachable provider and
     // fails, which ends the run.
     const { dagName, fileName, token } = await inlineDAG(
-      'e2e-ws-no-mermaid',
       (name) => `
 name: ${name}
 artifacts:
@@ -169,7 +125,8 @@ steps:
     messages:
       - role: user
         content: hello
-`
+`,
+      'e2e-ws-no-mermaid'
     );
     const runId = await startDAG(request, token, fileName);
     await waitForRunStatus(

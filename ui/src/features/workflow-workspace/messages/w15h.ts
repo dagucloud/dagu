@@ -24,4 +24,16 @@ export default defineMessages({
     Progress: '進捗',
     '{done} of {total} succeeded': '{done} / {total} 成功',
   },
+  de: {
+    'Run details': 'Laufdetails',
+    'Show log': 'Protokoll anzeigen',
+    Progress: 'Fortschritt',
+    '{done} of {total} succeeded': '{done} von {total} erfolgreich',
+  },
+  fr: {
+    'Run details': 'Détails de l’exécution',
+    'Show log': 'Afficher le journal',
+    Progress: 'Progression',
+    '{done} of {total} succeeded': 'Étapes réussies\u00a0: {done} sur {total}',
+  },
 });

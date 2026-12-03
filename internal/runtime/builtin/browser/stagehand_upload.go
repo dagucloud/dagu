@@ -97,7 +97,7 @@ func (e *stagehandEngine) upload(ctx context.Context, page *stagehand.Page, sele
 	for _, file := range files {
 		paths = append(paths, file.Path)
 	}
-	clickErr := browserhost.ChooseFiles(ctx, e.handle.CDPURL, paths, filePickerWait, func(ctx context.Context) error {
+	clickErr := browserhost.ChooseFiles(ctx, e.handle.CDPURL, paths, e.filePickerWait, func(ctx context.Context) error {
 		return page.Locator(selector).Click(ctx, nil)
 	})
 	switch {

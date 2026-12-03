@@ -8,9 +8,17 @@ import {
   waitFor,
   within,
 } from '@testing-library/react';
+import userEvent from '@/test/userEvent';
 import type { ComponentProps } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { NodeStatus, Status, StatusLabel } from '@/api/v1/schema';
+import {
+  NodeStatus,
+  RestartPolicy,
+  ServiceDAGRestartHold,
+  ServiceDAGState,
+  Status,
+  StatusLabel,
+} from '@/api/v1/schema';
 import DAGRunActions from '../DAGRunActions';
 import {
   getDAGRunTerminateAction,
@@ -309,6 +317,106 @@ describe('DAGRunActions', () => {
     expect(screen.getByRole('button', { name: 'Stop' })).toBeEnabled();
   });
 
+  it('disables Retry on a terminal run that cannot be retried', () => {
+    render(
+      <DAGRunActions
+        dagRun={{
+          ...runningRun,
+          status: Status.Failed,
+          statusLabel: StatusLabel.failed,
+          retryDisabled: true,
+        }}
+        name="etl"
+        displayMode="full"
+      />
+    );
+
+    expect(screen.getByRole('button', { name: 'Retry' })).toBeDisabled();
+  });
+
+  describe('the nodes a retry runs again', () => {
+    const noNodeRuns = {
+      total: 0,
+      notStarted: 0,
+      running: 0,
+      waiting: 0,
+      succeeded: 0,
+      failed: 0,
+      aborted: 0,
+      disabled: 0,
+      removed: 0,
+    };
+
+    const openRetry = (
+      steps: { status: NodeStatus; nodeRuns: Partial<typeof noNodeRuns> }[]
+    ) => {
+      render(
+        <DAGRunActions
+          dagRun={
+            {
+              ...runningRun,
+              status: Status.Failed,
+              statusLabel: StatusLabel.failed,
+              nodes: steps.map(({ status, nodeRuns }, i) => ({
+                step: { name: `step${i}` },
+                status,
+                nodeRuns: { ...noNodeRuns, ...nodeRuns },
+              })),
+            } as unknown as ComponentProps<typeof DAGRunActions>['dagRun']
+          }
+          name="etl"
+          displayMode="full"
+        />
+      );
+      fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+      return within(screen.getByRole('dialog'));
+    };
+
+    // A retry runs a step with nodes again only on its nodes that failed,
+    // were aborted, or did not start. A step marked successful despite a
+    // failed node does not run again, so its nodes do not count.
+    it('counts the nodes of the steps that run again', () => {
+      const dialog = openRetry([
+        {
+          status: NodeStatus.Failed,
+          nodeRuns: {
+            total: 5,
+            notStarted: 1,
+            succeeded: 1,
+            failed: 1,
+            aborted: 1,
+            removed: 1,
+          },
+        },
+        {
+          status: NodeStatus.Success,
+          nodeRuns: { total: 2, succeeded: 1, failed: 1 },
+        },
+      ]);
+
+      expect(
+        dialog.getByText(
+          'The 3 nodes that did not succeed run again, and nodes that succeeded keep their results.'
+        )
+      ).toBeInTheDocument();
+    });
+
+    it('names one node in the singular', () => {
+      const dialog = openRetry([
+        {
+          status: NodeStatus.Failed,
+          nodeRuns: { total: 2, succeeded: 1, failed: 1 },
+        },
+      ]);
+
+      expect(
+        dialog.getByText(
+          'The 1 node that did not succeed runs again, and nodes that succeeded keep their results.'
+        )
+      ).toBeInTheDocument();
+    });
+  });
+
   it('hides actions that do not apply when asked', () => {
     const finishedRun = {
       name: 'nightly',
@@ -374,6 +482,46 @@ describe('DAGRunActions', () => {
     expect(retry).toBeDisabled();
     // The disabled button cannot take focus, so its wrapper does.
     expect(retry.parentElement).toHaveAttribute('tabindex', '0');
+  });
+
+  it('keeps a focusable disabled Retry on a finished retry-disabled run when hiding unavailable actions', () => {
+    const run = {
+      name: 'nightly',
+      dagRunId: 'run-3',
+      status: Status.Failed,
+      statusLabel: StatusLabel.failed,
+      artifactsAvailable: false,
+      autoRetryCount: 0,
+      startedAt: '',
+      finishedAt: '',
+      retryDisabled: true,
+    };
+    const { rerender } = render(
+      <DAGRunActions
+        dagRun={run}
+        name="nightly"
+        displayMode="full"
+        hideUnavailable
+      />
+    );
+
+    const retry = screen.getByRole('button', { name: 'Retry' });
+    expect(retry).toBeDisabled();
+    expect(retry.parentElement).toHaveAttribute('tabindex', '0');
+
+    rerender(
+      <DAGRunActions
+        dagRun={{
+          ...run,
+          status: Status.Running,
+          statusLabel: StatusLabel.running,
+        }}
+        name="nightly"
+        displayMode="full"
+        hideUnavailable
+      />
+    );
+    expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull();
   });
 
   // parity:actions-stop-all
@@ -738,5 +886,177 @@ describe('DAGRunActions', () => {
       }
     );
     expect(h.showToast).toHaveBeenCalledWith('DAG run dequeued');
+  });
+});
+
+// A service workflow has one run at a time: a past run cannot be retried
+// while the latest run is active, and the Stop of a restarting run says so.
+describe('DAGRunActions of a service workflow', () => {
+  const dag = {
+    name: 'etl',
+    restartPolicy: RestartPolicy.always,
+    restartWaitSec: 5,
+  };
+  const failedRun = {
+    ...runningRun,
+    dagRunId: 'run-6',
+    status: Status.Failed,
+    statusLabel: StatusLabel.failed,
+  };
+
+  it('hides Retry of a past run while the latest run is active', () => {
+    render(
+      <DAGRunActions
+        dagRun={failedRun}
+        name="etl"
+        displayMode="full"
+        service={{ dag, latestRun: runningRun }}
+      />
+    );
+    expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull();
+  });
+
+  it('keeps Retry when no run is active', () => {
+    render(
+      <DAGRunActions
+        dagRun={failedRun}
+        name="etl"
+        displayMode="full"
+        service={{ dag, latestRun: failedRun }}
+      />
+    );
+    expect(screen.getByRole('button', { name: 'Retry' })).toBeEnabled();
+  });
+
+  // The scheduler starts the next run of a DAG that restarts or fails.
+  it.each([ServiceDAGState.restarting, ServiceDAGState.failing])(
+    'hides Retry with no run alive in the state %s',
+    (state) => {
+      render(
+        <DAGRunActions
+          dagRun={failedRun}
+          name="etl"
+          displayMode="full"
+          service={{ dag, latestRun: failedRun, serviceDAG: { state } }}
+        />
+      );
+      expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull();
+    }
+  );
+
+  it.each([
+    ServiceDAGState.pending,
+    ServiceDAGState.suspended,
+    ServiceDAGState.stopped,
+    undefined,
+  ])('keeps Retry with no run alive in the state %s', (state) => {
+    render(
+      <DAGRunActions
+        dagRun={failedRun}
+        name="etl"
+        displayMode="full"
+        service={{
+          dag,
+          latestRun: failedRun,
+          serviceDAG: state && { state },
+        }}
+      />
+    );
+    expect(screen.getByRole('button', { name: 'Retry' })).toBeEnabled();
+  });
+
+  it('keeps Retry of a plain workflow whatever the state', () => {
+    render(
+      <DAGRunActions
+        dagRun={failedRun}
+        name="etl"
+        displayMode="full"
+        service={{
+          dag: { name: 'etl' },
+          latestRun: failedRun,
+          serviceDAG: { state: ServiceDAGState.failing },
+        }}
+      />
+    );
+    expect(screen.getByRole('button', { name: 'Retry' })).toBeEnabled();
+  });
+
+  it('keeps Retry for a plain workflow with an active latest run', () => {
+    render(
+      <DAGRunActions
+        dagRun={failedRun}
+        name="etl"
+        displayMode="full"
+        service={{ dag: { name: 'etl' }, latestRun: runningRun }}
+      />
+    );
+    expect(screen.getByRole('button', { name: 'Retry' })).toBeEnabled();
+  });
+
+  it('tells in the Stop tooltip that the policy always restarts the run', async () => {
+    render(
+      <DAGRunActions
+        dagRun={runningRun}
+        name="etl"
+        displayMode="full"
+        hideUnavailable
+        service={{
+          dag,
+          latestRun: runningRun,
+          serviceDAG: { state: ServiceDAGState.running, suspended: false },
+        }}
+      />
+    );
+    await userEvent.hover(screen.getByRole('button', { name: 'Stop' }));
+    expect(
+      (await screen.findAllByText(/It restarts after 5 s/))[0]
+    ).toHaveTextContent(
+      'Stop this run. It restarts after 5 s. Suspend the restarts to stop it for good.'
+    );
+  });
+
+  // No run follows the stop of such a DAG, or none is known to follow it.
+  it.each<[string, ComponentProps<typeof DAGRunActions>['service']]>([
+    ['with no known state', { dag, latestRun: runningRun }],
+    [
+      'suspended',
+      {
+        dag,
+        latestRun: runningRun,
+        serviceDAG: { state: ServiceDAGState.suspended, suspended: true },
+      },
+    ],
+    [
+      'on hold',
+      {
+        dag,
+        latestRun: runningRun,
+        serviceDAG: {
+          state: ServiceDAGState.running,
+          restartHold: ServiceDAGRestartHold.paused,
+        },
+      },
+    ],
+    [
+      'unless-stopped',
+      {
+        dag: { ...dag, restartPolicy: RestartPolicy.unless_stopped },
+        latestRun: runningRun,
+        serviceDAG: { state: ServiceDAGState.running },
+      },
+    ],
+  ])('keeps the plain Stop tooltip %s', async (_, service) => {
+    render(
+      <DAGRunActions
+        dagRun={runningRun}
+        name="etl"
+        displayMode="full"
+        hideUnavailable
+        service={service}
+      />
+    );
+    await userEvent.hover(screen.getByRole('button', { name: 'Stop' }));
+    expect((await screen.findAllByText('Stop this run'))[0]).toBeTruthy();
+    expect(screen.queryByText(/It restarts after/)).toBeNull();
   });
 });

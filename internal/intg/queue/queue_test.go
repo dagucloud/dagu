@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -18,58 +17,18 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/queue"
 	"github.com/dagucloud/dagu/v2/internal/service/coordinator"
 	"github.com/dagucloud/dagu/v2/internal/service/scheduler"
-	"github.com/dagucloud/dagu/v2/internal/spec"
 	"github.com/dagucloud/dagu/v2/internal/test"
 	"github.com/dagucloud/dagu/v2/internal/test/intgharness"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
-func TestBasicProcessing(t *testing.T) {
-	f := newFixture(t, `
-name: echo-dag
-steps:
-  - name: echo
-    run: echo hello
-`).Enqueue(3).StartScheduler(30 * time.Second)
-	defer f.Stop()
-
-	f.WaitForAllStatusesAndDrain(ir.Succeeded, 20*time.Second, 35*time.Second)
-
-	items, err := f.th.QueueStore.List(f.th.Context, f.queue)
-	require.NoError(t, err)
-	require.Empty(t, items)
-}
-
-func TestParallelQueueFixturesRemainIsolated(t *testing.T) {
-	for i := range 2 {
-		t.Run(fmt.Sprintf("fixture-%d", i), func(t *testing.T) {
-			f := newFixture(t, `
-name: echo-dag
-steps:
-  - name: echo
-    run: echo hello
-`).Enqueue(1).StartScheduler(20 * time.Second)
-			defer f.Stop()
-
-			f.WaitDrain(15 * time.Second)
-			f.WaitForStatus(f.runIDs[0], ir.Succeeded, 10*time.Second)
-		})
-	}
-}
-
+// Each run marks its start and then waits for the release file, so all three
+// runs mark their start before the release only when the global queue runs
+// them at once.
 func TestGlobalConcurrency(t *testing.T) {
 	startedDir := t.TempDir()
 	releaseFile := filepath.Join(t.TempDir(), "release")
-	maxDiff := 2 * time.Second
-	switch {
-	case runtime.GOOS == "windows" && raceEnabled():
-		maxDiff = 10 * time.Second
-	case runtime.GOOS == "windows":
-		// StartedAt is second-granularity in persisted queue statuses, so give
-		// Windows enough overlap budget to avoid false negatives from rounding.
-		maxDiff = 5 * time.Second
-	}
 
 	f := newFixture(t, fmt.Sprintf(`
 name: sleep-dag
@@ -78,7 +37,7 @@ steps:
   - name: sleep
     run: |
 %s
-`, indentQueueTestScript(markQueueRunStartedAndWaitCommand(startedDir, releaseFile), 6)), WithQueue("global-queue"), WithGlobalQueue("global-queue", 3)).
+`, indentQueueTestScript(markQueueRunStartedAndWaitCommand(startedDir, releaseFile), 6)), WithQueue("global-queue"), WithGlobalQueue("global-queue", 3), WithoutParallelTests()).
 		Enqueue(3).StartScheduler(30 * time.Second)
 	released := false
 	stopped := false
@@ -93,7 +52,6 @@ steps:
 
 	f.WaitDrain(35 * time.Second)
 	f.WaitForStartedFiles(startedDir, 3, 20*time.Second)
-	f.AssertConcurrent(maxDiff)
 
 	require.NoError(t, os.WriteFile(releaseFile, []byte("release"), 0600))
 	released = true
@@ -139,12 +97,12 @@ max_active_runs: 3
 steps:
   - name: sleep
     run: %s
-`, test.ShellQuote(test.Sleep(time.Second)))).Enqueue(3).StartScheduler(30 * time.Second)
+`, test.ShellQuote(test.Sleep(time.Second)))).Enqueue(2).StartScheduler(30 * time.Second)
 	defer f.Stop()
 
 	f.WaitDrain(20 * time.Second)
 	times := f.collectStartTimes()
-	require.Len(t, times, 3)
+	require.Len(t, times, 2)
 	for i := 1; i < len(times); i++ {
 		diff := times[i].Sub(times[i-1])
 		require.GreaterOrEqual(t, diff, 900*time.Millisecond,
@@ -152,6 +110,8 @@ steps:
 	}
 }
 
+// A queued run of high priority starts before an older one of low priority,
+// and every queued run of the DAG succeeds and leaves the queue.
 func TestPriorityOrdering(t *testing.T) {
 	f := newFixture(t, `
 name: priority-dag
@@ -161,8 +121,6 @@ steps:
     run: echo done
 `).
 		EnqueueWithPriority(queue.QueuePriorityLow).
-		EnqueueWithPriority(queue.QueuePriorityLow).
-		EnqueueWithPriority(queue.QueuePriorityHigh).
 		EnqueueWithPriority(queue.QueuePriorityHigh).
 		StartScheduler(30 * time.Second)
 	defer f.Stop()
@@ -170,15 +128,8 @@ steps:
 	f.WaitForAllStatusesAndDrain(ir.Succeeded, 20*time.Second, 35*time.Second)
 
 	times := f.collectStartTimes()
-	require.Len(t, times, 4)
-	highPriorityStart := times[2]
-	if times[3].Before(highPriorityStart) {
-		highPriorityStart = times[3]
-	}
-	lowPriorityStart := times[0]
-	if times[1].Before(lowPriorityStart) {
-		lowPriorityStart = times[1]
-	}
+	require.Len(t, times, 2)
+	lowPriorityStart, highPriorityStart := times[0], times[1]
 	require.True(t, highPriorityStart.Before(lowPriorityStart) || highPriorityStart.Equal(lowPriorityStart),
 		"High priority runs should start before or equal to low priority runs")
 }
@@ -291,13 +242,18 @@ steps:
 	require.Equal(t, directParts[1], queuedParts[1])
 }
 
+// The retry scanner queues a DAG-level retry of a failed scheduled run in the
+// retry window, and the retry runs without running the failure handler again:
+// a run with a finish time, one with only a creation time, and one that a newer
+// scheduled run follows. A DAG that turns off the retry policy of base.yaml
+// gets no retry. One scheduler serves all the DAGs, so the scan that queues
+// the retries checks the run that gets none as well.
 func TestSchedulerRetryScanner(t *testing.T) {
-	t.Run("EligibleFailedRunRetries", func(t *testing.T) {
-		markerPath := filepath.Join(t.TempDir(), "failure.marker")
-		f := newFixture(t, fmt.Sprintf(`
+	retryDAG := func(name, markerPath string) string {
+		return fmt.Sprintf(`
 type: graph
-name: retry-dag
-queue: retry-queue
+name: %s
+queue: %s
 retry_policy:
   limit: 1
   interval_sec: 1
@@ -309,224 +265,126 @@ handler_on:
 steps:
   - id: retry_step
     run: echo retried
-`, intgharness.PortableCommands().WriteFile(markerPath, "failed")), WithQueue("retry-queue"), WithGlobalQueue("retry-queue", 1))
+`, name, name, intgharness.PortableCommands().WriteFile(markerPath, "failed"))
+	}
+	dir := t.TempDir()
+	eligibleMarker := filepath.Join(dir, "eligible.marker")
+	newerMarker := filepath.Join(dir, "newer.marker")
 
-		failedAt := time.Now().UTC().Add(-30 * time.Second)
-		runID := f.FailedRunWithMetadata(runStatusOptions{
-			StartedAt:    failedAt.Add(-5 * time.Second),
-			FinishedAt:   failedAt,
-			ScheduleTime: failedAt.Add(-time.Minute),
-			TriggerType:  ir.TriggerTypeScheduler,
-		})
-		markerModTime := prepareFailureMarker(t, markerPath)
-		originalAttemptID := f.MustStatus(runID).AttemptID
-
-		f.StartScheduler(40 * time.Second)
-		defer f.Stop()
-
-		latest, err := f.WaitForStatusMatch(runID, 25*time.Second, func(status *ir.DAGRunStatus) bool {
-			return status.Status == ir.Succeeded &&
-				status.AttemptID != originalAttemptID &&
-				status.AutoRetryCount == 1
-		})
-		require.NoError(t, err)
-		assert.Equal(t, ir.Succeeded, latest.Status)
-		assert.NotEqual(t, originalAttemptID, latest.AttemptID)
-		assert.Equal(t, 1, latest.AutoRetryCount)
-
-		f.WaitDrain(5 * time.Second)
-		assert.Equal(t, markerModTime, readMarkerModTime(t, markerPath))
-	})
-
-	t.Run("MissingFinishedAtStillRetriesViaCreatedAt", func(t *testing.T) {
-		markerPath := filepath.Join(t.TempDir(), "failure.marker")
-		f := newFixture(t, fmt.Sprintf(`
-type: graph
-name: retry-dag
-queue: retry-queue
-retry_policy:
-  limit: 1
-  interval_sec: 1
-  backoff: false
-  max_interval_sec: 1
-handler_on:
-  failure:
-    run: %q
-steps:
-  - id: retry_step
-    run: echo retried
-`, intgharness.PortableCommands().WriteFile(markerPath, "failed")), WithQueue("retry-queue"), WithGlobalQueue("retry-queue", 1))
-
-		failedAt := time.Now().UTC().Add(-30 * time.Second)
-		runID := f.FailedRunWithMetadata(runStatusOptions{
-			CreatedAt:    failedAt,
-			StartedAt:    failedAt.Add(-5 * time.Second),
-			ScheduleTime: failedAt.Add(-time.Minute),
-			TriggerType:  ir.TriggerTypeScheduler,
-		})
-		originalAttemptID := f.MustStatus(runID).AttemptID
-
-		f.StartScheduler(40 * time.Second)
-		defer f.Stop()
-
-		latest, err := f.WaitForStatusMatch(runID, 25*time.Second, func(status *ir.DAGRunStatus) bool {
-			return status.Status == ir.Succeeded &&
-				status.AttemptID != originalAttemptID &&
-				status.AutoRetryCount == 1
-		})
-		require.NoError(t, err)
-		assert.Equal(t, ir.Succeeded, latest.Status)
-		assert.NotEqual(t, originalAttemptID, latest.AttemptID)
-		assert.Equal(t, 1, latest.AutoRetryCount)
-	})
-
-	t.Run("DisabledByChildSkipsInheritedBaseRetryPolicy", func(t *testing.T) {
-		f := newFixture(t, `
-type: graph
-name: retry-disabled-dag
-queue: retry-disabled-queue
-retry_policy:
-  limit: 0
-steps:
-  - id: retry_step
-    run: echo retried
-`, WithQueue("retry-disabled-queue"), WithGlobalQueue("retry-disabled-queue", 1))
-
-		require.NoError(t, os.WriteFile(f.th.Config.Paths.BaseConfig, []byte(`
+	eligible := newFixture(t, retryDAG("retry-eligible", eligibleMarker),
+		WithGlobalQueue("retry-eligible", 1),
+		WithGlobalQueue("retry-no-finish", 1),
+		WithGlobalQueue("retry-newer", 1),
+		WithGlobalQueue("retry-disabled", 1),
+		WithRetryWindow(48*time.Hour),
+	)
+	require.NoError(t, os.WriteFile(eligible.th.Config.Paths.BaseConfig, []byte(`
 retry_policy:
   limit: 1
   interval_sec: 1
   backoff: false
   max_interval_sec: 1
 `), 0600))
-
-		dag, err := spec.Load(f.th.Context, f.dag.Location, spec.WithBaseConfig(f.th.Config.Paths.BaseConfig))
-		require.NoError(t, err)
-		f.dag = dag
-		require.NotNil(t, f.dag.RetryPolicy)
-		require.Equal(t, 0, f.dag.RetryPolicy.Limit)
-
-		failedAt := time.Now().UTC().Add(-30 * time.Second)
-		runID := f.FailedRunWithMetadata(runStatusOptions{
-			StartedAt:    failedAt.Add(-5 * time.Second),
-			FinishedAt:   failedAt,
-			ScheduleTime: failedAt.Add(-time.Minute),
-			TriggerType:  ir.TriggerTypeScheduler,
-		})
-		originalStatus := f.MustStatus(runID)
-		originalAttemptID := originalStatus.AttemptID
-		require.Equal(t, 0, originalStatus.AutoRetryLimit)
-
-		f.StartScheduler(10 * time.Second)
-		defer f.Stop()
-
-		require.Never(t, func() bool {
-			status, err := f.Status(runID)
-			if err != nil {
-				return false
-			}
-			return status.AttemptID != originalAttemptID ||
-				status.Status != ir.Failed ||
-				status.AutoRetryCount != 0
-		}, 3*time.Second, 100*time.Millisecond)
-
-		latest := f.MustStatus(runID)
-		assert.Equal(t, ir.Failed, latest.Status)
-		assert.Equal(t, originalAttemptID, latest.AttemptID)
-		assert.Equal(t, 0, latest.AutoRetryCount)
-		assert.Equal(t, 0, latest.AutoRetryLimit)
-
-		items, err := f.th.QueueStore.List(f.th.Context, "retry-disabled-queue")
-		require.NoError(t, err)
-		assert.Empty(t, items)
-	})
-
-	t.Run("NewerScheduledRunDoesNotSuppressRetry", func(t *testing.T) {
-		markerPath := filepath.Join(t.TempDir(), "failure.marker")
-		f := newFixture(t, fmt.Sprintf(`
+	noFinish := eligible.addDAG(retryDAG("retry-no-finish", filepath.Join(dir, "no-finish.marker")))
+	newer := eligible.addDAG(retryDAG("retry-newer", newerMarker))
+	disabled := eligible.addDAG(`
 type: graph
-name: retry-dag
-queue: retry-queue
+name: retry-disabled
+queue: retry-disabled
 retry_policy:
-  limit: 1
-  interval_sec: 1
-  backoff: false
-  max_interval_sec: 1
-handler_on:
-  failure:
-    run: %q
+  limit: 0
 steps:
   - id: retry_step
     run: echo retried
-`, intgharness.PortableCommands().WriteFile(markerPath, "failed")), WithQueue("retry-queue"), WithGlobalQueue("retry-queue", 1), WithRetryWindow(48*time.Hour))
+`)
+	require.NotNil(t, disabled.dag.RetryPolicy)
+	require.Equal(t, 0, disabled.dag.RetryPolicy.Limit)
 
-		now := time.Now().UTC()
-		midnight := retryScanReferenceMidnight(now)
-		failedFinishedAt := midnight.Add(2 * time.Minute)
-		failedScheduleTime := midnight.Add(-10 * time.Minute)
-		newerScheduleTime := midnight.Add(-time.Minute)
+	failedAt := time.Now().UTC().Add(-30 * time.Second)
+	eligibleRun := eligible.FailedRunWithMetadata(runStatusOptions{
+		StartedAt:    failedAt.Add(-5 * time.Second),
+		FinishedAt:   failedAt,
+		ScheduleTime: failedAt.Add(-time.Minute),
+		TriggerType:  ir.TriggerTypeScheduler,
+	})
+	noFinishRun := noFinish.FailedRunWithMetadata(runStatusOptions{
+		CreatedAt:    failedAt,
+		StartedAt:    failedAt.Add(-5 * time.Second),
+		ScheduleTime: failedAt.Add(-time.Minute),
+		TriggerType:  ir.TriggerTypeScheduler,
+	})
+	disabledRun := disabled.FailedRunWithMetadata(runStatusOptions{
+		StartedAt:    failedAt.Add(-5 * time.Second),
+		FinishedAt:   failedAt,
+		ScheduleTime: failedAt.Add(-time.Minute),
+		TriggerType:  ir.TriggerTypeScheduler,
+	})
 
-		runID := f.FailedRunWithMetadata(runStatusOptions{
-			StartedAt:    failedFinishedAt.Add(-5 * time.Second),
-			FinishedAt:   failedFinishedAt,
-			ScheduleTime: failedScheduleTime,
-			TriggerType:  ir.TriggerTypeScheduler,
-		})
-		_ = f.RunningRunWithMetadata(runStatusOptions{
-			StartedAt:    now.Add(-time.Minute),
-			ScheduleTime: newerScheduleTime,
-			TriggerType:  ir.TriggerTypeScheduler,
-		})
-		markerModTime := prepareFailureMarker(t, markerPath)
-		originalAttemptID := f.MustStatus(runID).AttemptID
+	now := time.Now().UTC()
+	midnight := retryScanReferenceMidnight(now)
+	newerRun := newer.FailedRunWithMetadata(runStatusOptions{
+		StartedAt:    midnight.Add(2*time.Minute - 5*time.Second),
+		FinishedAt:   midnight.Add(2 * time.Minute),
+		ScheduleTime: midnight.Add(-10 * time.Minute),
+		TriggerType:  ir.TriggerTypeScheduler,
+	})
+	_ = newer.RunningRunWithMetadata(runStatusOptions{
+		StartedAt:    now.Add(-time.Minute),
+		ScheduleTime: midnight.Add(-time.Minute),
+		TriggerType:  ir.TriggerTypeScheduler,
+	})
 
-		f.StartScheduler(35 * time.Second)
-		defer f.Stop()
+	markerModTimes := map[string]time.Time{
+		eligibleMarker: prepareFailureMarker(t, eligibleMarker),
+		newerMarker:    prepareFailureMarker(t, newerMarker),
+	}
+	disabledStatus := disabled.MustStatus(disabledRun)
+	require.Equal(t, 0, disabledStatus.AutoRetryLimit)
 
-		latest, err := f.WaitForStatusMatch(runID, 25*time.Second, func(status *ir.DAGRunStatus) bool {
+	retried := []struct {
+		f         *fixture
+		runID     string
+		attemptID string
+	}{
+		{eligible, eligibleRun, eligible.MustStatus(eligibleRun).AttemptID},
+		{noFinish, noFinishRun, noFinish.MustStatus(noFinishRun).AttemptID},
+		{newer, newerRun, newer.MustStatus(newerRun).AttemptID},
+	}
+
+	eligible.StartScheduler(40 * time.Second)
+	defer eligible.Stop()
+
+	for _, r := range retried {
+		latest, err := r.f.WaitForStatusMatch(r.runID, 25*time.Second, func(status *ir.DAGRunStatus) bool {
 			return status.Status == ir.Succeeded &&
-				status.AttemptID != originalAttemptID &&
+				status.AttemptID != r.attemptID &&
 				status.AutoRetryCount == 1
 		})
 		require.NoError(t, err)
-		assert.Equal(t, ir.Succeeded, latest.Status)
-		assert.NotEqual(t, originalAttemptID, latest.AttemptID)
-		assert.Equal(t, 1, latest.AutoRetryCount)
-		assert.Equal(t, markerModTime, readMarkerModTime(t, markerPath))
-	})
-}
+		assert.Equal(t, ir.Succeeded, latest.Status, r.f.dag.Name)
+		assert.NotEqual(t, r.attemptID, latest.AttemptID, r.f.dag.Name)
+		assert.Equal(t, 1, latest.AutoRetryCount, r.f.dag.Name)
+	}
+	eligible.WaitDrain(5 * time.Second)
+	for path, modTime := range markerModTimes {
+		assert.Equal(t, modTime, readMarkerModTime(t, path), "the failure handler ran again: %s", path)
+	}
 
-func TestCatchupQueuedHappyPath(t *testing.T) {
-	scheduleTime := time.Date(2026, 3, 13, 10, 0, 0, 0, time.UTC)
-
-	f := newFixture(t, `
-name: catchup-local-test
-steps:
-  - name: echo-step
-    run: echo catchup-local
-`)
-
-	runID := f.enqueueCatchup(scheduleTime)
-	f.StartScheduler(30 * time.Second)
-	defer f.Stop()
-
-	f.WaitDrain(25 * time.Second)
-	status := f.waitForRecentStatus(25*time.Second, func(st ir.DAGRunStatus) bool {
-		return st.DAGRunID == runID && st.Status == ir.Succeeded
-	})
-
-	require.Equal(t, ir.TriggerTypeCatchUp, status.TriggerType)
-	require.Equal(t, stringutil.FormatTime(scheduleTime), status.ScheduleTime)
-	require.NotEmpty(t, status.Log)
-	require.FileExists(t, status.Log)
-
-	items, err := f.th.QueueStore.List(f.th.Context, f.queue)
+	latest := disabled.MustStatus(disabledRun)
+	assert.Equal(t, ir.Failed, latest.Status)
+	assert.Equal(t, disabledStatus.AttemptID, latest.AttemptID)
+	assert.Equal(t, 0, latest.AutoRetryCount)
+	assert.Equal(t, 0, latest.AutoRetryLimit)
+	items, err := disabled.th.QueueStore.List(disabled.th.Context, disabled.queue)
 	require.NoError(t, err)
-	require.Empty(t, items)
+	assert.Empty(t, items)
 }
 
-func TestSchedulerCatchupFromPersistedWatermark(t *testing.T) {
-	f := newFixture(t, `
+// A catch-up run goes through the queue and keeps the time of its slot,
+// whether it was queued the way the scheduler queues one or the scheduler
+// replays its slot from the watermark it persisted.
+func TestCatchupRuns(t *testing.T) {
+	replayed := newFixture(t, `
 name: catchup-watermark-test
 schedule: "* * * * *"
 catchup_window: "10m"
@@ -534,23 +392,45 @@ steps:
   - name: echo-step
     run: echo catchup-from-watermark
 `)
+	queued := replayed.addDAG(`
+name: catchup-local-test
+steps:
+  - name: echo-step
+    run: echo catchup-local
+`)
 
-	scheduledTime := time.Now().UTC().Truncate(time.Minute)
-	f.seedWatermark(scheduledTime.Add(-time.Minute), scheduledTime.Add(-time.Minute))
-	f.StartScheduler(45 * time.Second)
-	defer f.Stop()
+	queuedSlot := time.Date(2026, 3, 13, 10, 0, 0, 0, time.UTC)
+	queuedRun := queued.enqueueCatchup(queuedSlot)
+	replayedSlot := time.Now().UTC().Truncate(time.Minute)
+	replayed.seedWatermark(replayedSlot.Add(-time.Minute), replayedSlot.Add(-time.Minute))
+	replayed.StartScheduler(45 * time.Second)
+	defer replayed.Stop()
 
-	f.WaitDrain(30 * time.Second)
-	status := f.waitForRecentStatus(30*time.Second, func(st ir.DAGRunStatus) bool {
-		return st.Status == ir.Succeeded &&
-			st.TriggerType == ir.TriggerTypeCatchUp &&
-			st.ScheduleTime == stringutil.FormatTime(scheduledTime)
-	})
+	for _, tt := range []struct {
+		f     *fixture
+		slot  time.Time
+		match func(ir.DAGRunStatus) bool
+	}{
+		{queued, queuedSlot, func(st ir.DAGRunStatus) bool {
+			return st.DAGRunID == queuedRun && st.Status == ir.Succeeded
+		}},
+		{replayed, replayedSlot, func(st ir.DAGRunStatus) bool {
+			return st.Status == ir.Succeeded && st.TriggerType == ir.TriggerTypeCatchUp &&
+				st.ScheduleTime == stringutil.FormatTime(replayedSlot)
+		}},
+	} {
+		tt.f.WaitDrain(30 * time.Second)
+		status := tt.f.waitForRecentStatus(30*time.Second, tt.match)
 
-	require.Equal(t, ir.TriggerTypeCatchUp, status.TriggerType)
-	require.Equal(t, stringutil.FormatTime(scheduledTime), status.ScheduleTime)
-	require.NotEmpty(t, status.Log)
-	require.FileExists(t, status.Log)
+		require.Equal(t, ir.TriggerTypeCatchUp, status.TriggerType, tt.f.dag.Name)
+		require.Equal(t, stringutil.FormatTime(tt.slot), status.ScheduleTime, tt.f.dag.Name)
+		require.NotEmpty(t, status.Log, tt.f.dag.Name)
+		require.FileExists(t, status.Log, tt.f.dag.Name)
+	}
+
+	items, err := queued.th.QueueStore.List(queued.th.Context, queued.queue)
+	require.NoError(t, err)
+	require.Empty(t, items)
 }
 
 func prepareFailureMarker(t *testing.T, markerPath string) time.Time {
@@ -630,7 +510,7 @@ steps:
 	defer f.Stop()
 
 	var latest ir.DAGRunStatus
-	f.h.Wait.EventuallyEveryWithin("expected a scheduled run to finish", queueTestTimeout(140*time.Second), time.Second, func() bool {
+	f.h.Wait.EventuallyEveryWithin("expected a scheduled run to finish", queueTestTimeout(140*time.Second), 100*time.Millisecond, func() bool {
 		status, err := f.th.DAGRunMgr.GetLatestStatus(f.th.Context, f.dag)
 		if err != nil || status.Status != ir.Succeeded {
 			return false

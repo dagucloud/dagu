@@ -60,6 +60,15 @@ type ExecutorCapabilities struct {
 	// and outputs. A workflow test runs such an action for real unless the
 	// test mocks it.
 	SideEffectFree bool
+	// ActionPublishesOutputs reports whether the step's operation publishes
+	// named outputs of its own, which the run collects. It is nil when no
+	// operation of the executor publishes any.
+	ActionPublishesOutputs func(step ir.Step) bool
+	// Connection returns the name of the connection whose token the step
+	// of dag sends, or "" when it uses none or names it only through a
+	// value known at run time. Dagu gets the token before the step's output
+	// is set up, so that the step's logs and outputs mask it. dag may be nil.
+	Connection func(dag *ir.DAG, step ir.Step) string
 }
 
 // executorCapabilitiesRegistry is a typed registry of executor capabilities.

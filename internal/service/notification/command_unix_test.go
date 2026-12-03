@@ -86,12 +86,13 @@ func TestDeliverCommandStopsLeftoverChildren(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			marker := filepath.Join(t.TempDir(), "late")
-			start := time.Now()
+			// The child counts in a file until it is stopped, so a child that
+			// survives delivery keeps changing the file.
+			counter := filepath.Join(t.TempDir(), "counter")
 			err := newCommandService().deliverTarget(context.Background(), notificationmodel.Target{
 				Type: notificationmodel.ProviderCommand,
 				Command: &notificationmodel.CommandTarget{
-					Command: fmt.Sprintf("(sleep 2; touch %q)%s &", marker, tt.redirect),
+					Command: fmt.Sprintf("(i=0; while :; do i=$((i+1)); echo $i > %q; sleep 0.05; done)%s &", counter, tt.redirect),
 				},
 			}, []chatbridge.NotificationEvent{{
 				Type:   eventstore.TypeDAGRunFailed,
@@ -103,9 +104,15 @@ func TestDeliverCommandStopsLeftoverChildren(t *testing.T) {
 				require.NoError(t, err)
 			}
 
-			time.Sleep(time.Until(start.Add(3 * time.Second)))
-			_, statErr := os.Stat(marker)
-			assert.ErrorIs(t, statErr, os.ErrNotExist)
+			read := func() string {
+				data, _ := os.ReadFile(counter)
+				return string(data)
+			}
+			// A write already under way when the child was stopped may still land.
+			time.Sleep(100 * time.Millisecond)
+			last := read()
+			require.Never(t, func() bool { return read() != last }, 500*time.Millisecond, 20*time.Millisecond,
+				"a child kept running after delivery returned")
 		})
 	}
 }

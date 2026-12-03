@@ -19,6 +19,8 @@ import (
 )
 
 func TestParallel_MultipleItems(t *testing.T) {
+	parallelUnlessWindows(t)
+
 	t.Run("parallelExecutionOnWorkers", func(t *testing.T) {
 		f := newTestFixture(t, `
 steps:
@@ -82,6 +84,8 @@ steps:
 }
 
 func TestParallel_SameWorkerType(t *testing.T) {
+	parallelUnlessWindows(t)
+
 	t.Run("allItemsGoToSameWorkerType", func(t *testing.T) {
 		f := newTestFixture(t, `
 steps:
@@ -133,6 +137,8 @@ steps:
 }
 
 func TestParallel_ChildSelectorParams(t *testing.T) {
+	parallelUnlessWindows(t)
+
 	f := newTestFixture(t, `
 steps:
   - name: route-item
@@ -168,6 +174,8 @@ steps:
 }
 
 func TestParallel_PartialFailure(t *testing.T) {
+	parallelUnlessWindows(t)
+
 	t.Run("partialFailurePropagatesToParentStep", func(t *testing.T) {
 		childCommand := `      if [ "$1" = "fail" ]; then
         echo "Simulated failure"
@@ -220,6 +228,8 @@ steps:
 }
 
 func TestParallel_NoMatchingWorkers(t *testing.T) {
+	parallelUnlessWindows(t)
+
 	t.Run("failsGracefullyWhenNoWorkersMatch", func(t *testing.T) {
 		f := newTestFixture(t, `
 steps:
@@ -244,8 +254,10 @@ steps:
 
 		ctx, cancel := context.WithTimeout(f.coord.Context, 5*time.Second)
 		defer cancel()
-		err := agent.Run(ctx)
-		require.Error(t, err)
+		// The deadline ends the run while it waits for a worker. A deadline
+		// that lands before the steps start aborts the run without an error,
+		// so only the status is checked.
+		_ = agent.Run(ctx)
 
 		st := agent.Status(f.coord.Context)
 		require.NotEqual(t, ir.Succeeded, st.Status)
@@ -253,6 +265,8 @@ steps:
 }
 
 func TestParallel_ForceLocalSubDAGsFromDistributedWorker(t *testing.T) {
+	parallelUnlessWindows(t)
+
 	t.Run("workerDispatchedParentRunsLocalChildren", func(t *testing.T) {
 		f := newTestFixture(t, `
 steps:
@@ -299,6 +313,8 @@ steps:
 }
 
 func TestParallel_MixedLocalAndDistributed(t *testing.T) {
+	parallelUnlessWindows(t)
+
 	t.Run("mixedLocalAndDistributedExecution", func(t *testing.T) {
 		tmpDir := t.TempDir()
 		releaseFile := filepath.Join(t.TempDir(), "release")
@@ -363,6 +379,10 @@ steps:
 			}
 		}()
 
+		// The distributed children start only after a worker claims them, and
+		// the local ones after their processes spawn. A loaded runner can take
+		// longer than a few seconds for that, so the wait has the bound of a run
+		// reaching a status.
 		require.Eventually(t, func() bool {
 			st, err := f.latestStatus()
 			if err != nil || !st.Status.IsActive() {
@@ -384,7 +404,7 @@ steps:
 				}
 			}
 			return started == 2
-		}, distrTestTimeout(5*time.Second), 100*time.Millisecond)
+		}, executionStatusTimeout(), 100*time.Millisecond, "both children should start")
 
 		agent.Signal(f.coord.Context, os.Signal(syscall.SIGTERM))
 

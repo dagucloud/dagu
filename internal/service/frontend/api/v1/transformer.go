@@ -430,6 +430,7 @@ func toDAGRunSummary(s ir.DAGRunStatus) api.DAGRunSummary {
 		TriggerType:        toTriggerType(s.TriggerType),
 		TriggerActor:       ptrOf(s.TriggerActor),
 		BackfillId:         ptrOf(s.BackfillID),
+		RetryDisabled:      retryDisabledPtr(s),
 		Labels:             &s.Labels,
 		Tags:               &s.Labels,
 	}
@@ -460,6 +461,9 @@ func toReusedInputs(inputs []ir.ReusedInput) *[]api.ReusedInput {
 		if input.FinishedAt != "" {
 			item.FinishedAt = ptrOf(input.FinishedAt)
 		}
+		if len(input.Changes) > 0 {
+			item.Changes = ptrOf(stepChangeKinds(input.Changes))
+		}
 		out = append(out, item)
 	}
 	return &out
@@ -483,16 +487,23 @@ func toDAGRunsPageResponse(page persis.DAGRunStatusPage) api.DAGRunsPageResponse
 	return resp
 }
 
-// ToDAGRunDetails converts a DAGRunStatus to its API representation.
+// ToDAGRunDetails converts a DAGRunStatus to its API representation, with
+// the counts of the node runs of each step with nodes.
 // This function is exported for use by the SSE package.
 func ToDAGRunDetails(s ir.DAGRunStatus) api.DAGRunDetails {
+	return toDAGRunDetails(s, toNodeWithRuns)
+}
+
+// toDAGRunDetails converts a DAGRunStatus to its API representation, with
+// its steps and handlers converted by convertNode.
+func toDAGRunDetails(s ir.DAGRunStatus, convertNode func(*ir.Node) api.Node) api.DAGRunDetails {
 	preconditions := make([]api.Condition, len(s.Preconditions))
 	for i, p := range s.Preconditions {
 		preconditions[i] = toPreconditionResult(p)
 	}
 	nodes := make([]api.Node, len(s.Nodes))
 	for i, n := range s.Nodes {
-		nodes[i] = toNode(n)
+		nodes[i] = convertNode(n)
 	}
 
 	var autoRetryLimit *int
@@ -521,6 +532,8 @@ func ToDAGRunDetails(s ir.DAGRunStatus) api.DAGRunDetails {
 		RootDAGRunId:           s.Root.ID,
 		ParentDAGRunName:       ptrOf(s.Parent.Name),
 		ParentDAGRunId:         ptrOf(s.Parent.ID),
+		BoundNode:              ptrOf(s.BoundNode),
+		TargetNodes:            ptrOf(s.TargetNodes),
 		ArtifactsAvailable:     artifactsAvailable,
 		NoReuse:                ptrOf(s.NoReuse),
 		Ephemeral:              ephemeralFlag(s),
@@ -554,14 +567,15 @@ func ToDAGRunDetails(s ir.DAGRunStatus) api.DAGRunDetails {
 		TriggerType:            toTriggerType(s.TriggerType),
 		TriggerActor:           ptrOf(s.TriggerActor),
 		BackfillId:             ptrOf(s.BackfillID),
+		RetryDisabled:          retryDisabledPtr(s),
 		Preconditions:          ptrOf(preconditions),
 		Nodes:                  nodes,
-		OnInit:                 ptrOf(toNode(s.OnInit)),
-		OnSuccess:              ptrOf(toNode(s.OnSuccess)),
-		OnFailure:              ptrOf(toNode(s.OnFailure)),
-		OnAbort:                ptrOf(toNode(s.OnAbort)),
-		OnExit:                 ptrOf(toNode(s.OnExit)),
-		OnWait:                 ptrOf(toNode(s.OnWait)),
+		OnInit:                 ptrOf(convertNode(s.OnInit)),
+		OnSuccess:              ptrOf(convertNode(s.OnSuccess)),
+		OnFailure:              ptrOf(convertNode(s.OnFailure)),
+		OnAbort:                ptrOf(convertNode(s.OnAbort)),
+		OnExit:                 ptrOf(convertNode(s.OnExit)),
+		OnWait:                 ptrOf(convertNode(s.OnWait)),
 		Labels:                 &s.Labels,
 		Tags:                   &s.Labels,
 		ModelUsage:             toRunModelUsage(s),
@@ -686,6 +700,13 @@ func toNode(node *ir.Node) api.Node {
 		result.AgentSession = toAgentSession(node.AgentSession)
 	}
 	result.ModelUsage = toStepModelUsage(node.ModelUsage)
+	if conn := node.Connection; conn != nil {
+		result.Connection = &api.NodeConnection{
+			Name:    conn.Name,
+			Account: ptrOf(conn.Account),
+			Failure: ptrOf(api.NodeConnectionFailure(conn.Failure)),
+		}
+	}
 	if node.Build != nil {
 		result.Build = &api.BuildExecution{
 			Decision:           api.BuildExecutionDecision(node.Build.Decision),
@@ -907,6 +928,7 @@ func toDAGDetails(dag *ir.DAG) *api.DAGDetails {
 		LogDir:            ptrOf(dag.LogDir),
 		MaxActiveRuns:     ptrOf(dag.MaxActiveRuns),
 		MaxActiveSteps:    ptrOf(dag.MaxActiveSteps),
+		NodeRequired:      ptrOf(dag.NodeRequired),
 		Params:            ptrOf(dag.Params),
 		ParamDefs:         paramDefs,
 		ParamSchema:       paramSchema,
@@ -923,11 +945,11 @@ func toDAGDetails(dag *ir.DAG) *api.DAGDetails {
 
 // agentDAGType exposes the DAG execution type, which the UI uses to decide
 // whether agent-specific views apply.
-func agentDAGType(dagType string) *api.DAGDetailsType {
+func agentDAGType(dagType string) *api.DAGType {
 	if dagType == "" {
 		return nil
 	}
-	return ptrOf(api.DAGDetailsType(dagType))
+	return ptrOf(api.DAGType(dagType))
 }
 
 // declaredAgentTasks lists the goals an agent DAG declares, before any
@@ -1241,4 +1263,12 @@ func boolOrNil(b bool) *bool {
 		return nil
 	}
 	return &b
+}
+
+// retryDisabledPtr reports the flag only when set, so other runs serialize as before.
+func retryDisabledPtr(s ir.DAGRunStatus) *bool {
+	if !s.RetryDisabled {
+		return nil
+	}
+	return ptrOf(true)
 }

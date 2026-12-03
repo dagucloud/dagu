@@ -6,7 +6,7 @@ import {
   waitFor,
   within,
 } from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
+import userEvent from '@/test/userEvent';
 import * as React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import LicensePage from '@/pages/license';
@@ -21,6 +21,7 @@ import { LicenseProvider } from '@/components/LicenseProvider';
 import { SWRConfig } from 'swr';
 import { Link, MemoryRouter, useNavigate } from 'react-router-dom';
 import {
+  LicenseAuditLevel,
   LicenseMonitoringLevel,
   LicenseRemoteAccessLevel,
   LicenseStatusResponseConnectedVia,
@@ -174,10 +175,10 @@ const freeOnline: Partial<LicenseStatus> = {
 
 const unchosen: LicenseMonitoring = {
   level: LicenseMonitoringLevel.off,
+  auditLevel: LicenseAuditLevel.off,
   configured: false,
   chosen: false,
   noticeDismissed: false,
-  errorsOffered: false,
 };
 
 function overview() {
@@ -277,7 +278,8 @@ describe('LicensePage', () => {
     const status: LicenseStatus = {
       valid: true,
       plan: 'enterprise',
-      expiry: '2027-01-01T00:00:00Z',
+      // A year out, well past the expiry warning, whenever the test runs.
+      expiry: new Date(Date.now() + 365 * 86_400_000).toISOString(),
       features: ['audit', 'rbac'],
       gracePeriod: false,
       graceEndsAt: '',
@@ -662,7 +664,19 @@ describe('LicensePage', () => {
 
     afterEach(() => {
       vi.restoreAllMocks();
+      vi.useRealTimers();
     });
+
+    // The page polls a pending request every 2 s, and polls the monitoring
+    // status every 3 s until the first report shows. A test that waits for
+    // a poll moves a clock that otherwise runs with real time.
+    function startMovableClock() {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+    }
+
+    async function passTime(ms: number) {
+      await act(() => vi.advanceTimersByTimeAsync(ms));
+    }
 
     function offer() {
       return screen.getByRole('region', { name: 'Connect to Dagu Cloud' });
@@ -673,6 +687,7 @@ describe('LicensePage', () => {
     }
 
     it('opens the approval page and installs the license once approved', async () => {
+      startMovableClock();
       const tab = { opener: {}, location: { href: '' }, close: vi.fn() };
       vi.spyOn(window, 'open').mockReturnValue(tab as unknown as Window);
       let approved = false;
@@ -696,7 +711,7 @@ describe('LicensePage', () => {
 
       expect(post).toHaveBeenCalledWith('/license/connect', {
         params: { query: { remoteNode: 'local' } },
-        body: { report: 'errors' },
+        body: { report: 'runs' },
       });
       expect(window.open).toHaveBeenCalledWith('about:blank', '_blank');
       expect(tab.opener).toBeNull();
@@ -707,10 +722,9 @@ describe('LicensePage', () => {
       ).toHaveAttribute('href', pending.connectUrl);
 
       approved = true;
+      await passTime(2000);
       expect(
-        await screen.findByText('Connected to Dagu Console.', undefined, {
-          timeout: 5000,
-        })
+        await screen.findByText('Connected to Dagu Console.')
       ).toBeVisible();
       expect(row('Plan')).toHaveTextContent('Team plan');
       expect(row('Status')).toHaveTextContent('Active');
@@ -763,7 +777,7 @@ describe('LicensePage', () => {
 
       expect(post).toHaveBeenCalledWith('/license/connect', {
         params: { query: { remoteNode: 'local' } },
-        body: { report: 'errors', remoteAccess: 'operator' },
+        body: { report: 'runs', remoteAccess: 'operator' },
       });
     });
 
@@ -870,19 +884,17 @@ describe('LicensePage', () => {
     }
 
     it('connects a free server reporting at the level chosen', async () => {
+      startMovableClock();
       const { approve } = approveAndConnect(unchosen, freeOnline);
       await approve();
+      await passTime(2000);
 
-      expect(
-        await screen.findByText('Connected to acme.', undefined, {
-          timeout: 5000,
-        })
-      ).toBeVisible();
+      expect(await screen.findByText('Connected to acme.')).toBeVisible();
       expect(row('Plan')).toHaveTextContent('Free plan');
       expect(row('Status')).toHaveTextContent('Monitoring only');
       expect(
         await within(await findMonitoringCard()).findByText(
-          'Health, run status, and error messages'
+          'Health and run status'
         )
       ).toBeVisible();
       expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
@@ -891,23 +903,18 @@ describe('LicensePage', () => {
     // The first report shows within seconds of connecting, not at the next
     // regular refresh half a minute later.
     it('shows the first report soon after connecting', async () => {
+      startMovableClock();
       const { approve, report } = approveAndConnect(unchosen);
       await approve();
-      const card = await screen.findByRole(
-        'region',
-        { name: 'Monitoring' },
-        { timeout: 5000 }
-      );
+      await passTime(2000);
+      const card = await screen.findByRole('region', { name: 'Monitoring' });
       report();
+      await passTime(3000);
 
       expect(
-        await within(card).findByRole(
-          'button',
-          { name: 'View last report' },
-          { timeout: 5000 }
-        )
+        await within(card).findByRole('button', { name: 'View last report' })
       ).toBeVisible();
-    }, 15_000);
+    });
 
     // The trial starts in the same approval: the approval page offers it
     // first, as it does when another page asked for the trial.
@@ -1002,7 +1009,7 @@ describe('LicensePage', () => {
       );
       expect(
         within(offer()).getByRole('radio', {
-          name: 'Health, run status, and error messages (recommended)',
+          name: 'Health and run status (recommended)',
         })
       ).toBeChecked();
       await userEvent.click(
@@ -1011,7 +1018,7 @@ describe('LicensePage', () => {
 
       expect(post).toHaveBeenCalledWith('/license/connect', {
         params: { query: { remoteNode: 'local' } },
-        body: { report: 'errors' },
+        body: { report: 'runs' },
       });
       expect(await screen.findByText('ABCD1234')).toBeVisible();
       expect(
@@ -1020,6 +1027,7 @@ describe('LicensePage', () => {
     });
 
     it('reports the level chosen in the offer without asking again', async () => {
+      startMovableClock();
       const { post, approve } = approveAndConnect(unchosen);
       await userEvent.click(
         within(offer()).getByRole('radio', { name: 'Health only' })
@@ -1032,10 +1040,9 @@ describe('LicensePage', () => {
         params: { query: { remoteNode: 'local' } },
         body: { report: 'health' },
       });
+      await passTime(2000);
       expect(
-        await screen.findByText('Connected to Dagu Console.', undefined, {
-          timeout: 5000,
-        })
+        await screen.findByText('Connected to Dagu Console.')
       ).toBeVisible();
       expect(
         await within(await findMonitoringCard()).findByText('Health only')
@@ -1046,13 +1053,15 @@ describe('LicensePage', () => {
     it('keeps the level chosen before when the server connects again', async () => {
       const { post, approve } = approveAndConnect({
         ...unchosen,
-        level: LicenseMonitoringLevel.runs,
+        level: LicenseMonitoringLevel.errors,
         chosen: true,
       });
       // The level chosen before is selected once the server's choice loads.
       await waitFor(() =>
         expect(
-          within(offer()).getByRole('radio', { name: 'Health and run status' })
+          within(offer()).getByRole('radio', {
+            name: 'Health, run status, and error messages',
+          })
         ).toBeChecked()
       );
       await approve(() =>
@@ -1061,7 +1070,7 @@ describe('LicensePage', () => {
 
       expect(post).toHaveBeenCalledWith('/license/connect', {
         params: { query: { remoteNode: 'local' } },
-        body: { report: 'runs' },
+        body: { report: 'errors' },
       });
     });
 
@@ -1092,6 +1101,7 @@ describe('LicensePage', () => {
       const { post, approve } = approveAndConnect({
         ...unchosen,
         level: LicenseMonitoringLevel.health,
+        auditLevel: LicenseAuditLevel.off,
         configured: true,
       });
 
@@ -1112,17 +1122,18 @@ describe('LicensePage', () => {
     });
 
     it('does not ask after connecting when the configuration sets reporting', async () => {
+      startMovableClock();
       const { approve } = approveAndConnect({
         ...unchosen,
         level: LicenseMonitoringLevel.health,
+        auditLevel: LicenseAuditLevel.off,
         configured: true,
       });
       await approve();
+      await passTime(2000);
 
       expect(
-        await screen.findByText('Connected to Dagu Console.', undefined, {
-          timeout: 5000,
-        })
+        await screen.findByText('Connected to Dagu Console.')
       ).toBeVisible();
       expect(await screen.findByText('Set in configuration')).toBeVisible();
       expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
@@ -1201,6 +1212,7 @@ describe('LicensePage', () => {
     });
 
     it('shows the countdown and why a request expired', async () => {
+      startMovableClock();
       vi.spyOn(window, 'open').mockReturnValue(null);
       let expired = false;
       const get = vi.fn((path: string) =>
@@ -1225,9 +1237,8 @@ describe('LicensePage', () => {
       expect(within(request).getByText(/^Expires in \d+:\d{2}$/)).toBeVisible();
 
       expired = true;
-      const callout = await screen.findByRole('alert', undefined, {
-        timeout: 5000,
-      });
+      await passTime(2000);
+      const callout = await screen.findByRole('alert');
       expect(callout).toHaveTextContent(
         'Could not connect to Dagu Console' + 'The request expired.'
       );
@@ -1337,10 +1348,10 @@ describe('LicensePage', () => {
     it('shows what the server reports and the last report', async () => {
       serveMonitoring({
         level: LicenseMonitoringLevel.runs,
+        auditLevel: LicenseAuditLevel.off,
         configured: false,
         chosen: true,
         noticeDismissed: false,
-        errorsOffered: false,
         lastReportAt: new Date().toISOString(),
         lastReport: '{"protocol":2,"heartbeat_secret":"[redacted]"}',
       });
@@ -1365,6 +1376,31 @@ describe('LicensePage', () => {
       expect(dialog).toHaveTextContent('"heartbeat_secret": "[redacted]"');
     });
 
+    // The audit card shows what cloud.audit sends, what leaves the server,
+    // and where Dagu Console keeps it.
+    it('shows which audit entries go to Dagu Console', async () => {
+      serveMonitoring({ ...unchosen, auditLevel: LicenseAuditLevel.changes });
+
+      const card = await screen.findByRole('region', { name: 'Audit logs' });
+      expect(
+        await within(card).findByText('Every entry but successful reads')
+      ).toBeVisible();
+      expect(card).toHaveTextContent('the user ID and name; the IP address');
+      expect(card).toHaveTextContent('in the United States');
+      expect(card).toHaveTextContent(
+        'cloud.audit in the server configuration sets this.'
+      );
+    });
+
+    it('shows an unknown audit level from an older remote node', async () => {
+      const older: Partial<LicenseMonitoring> = { ...unchosen };
+      delete older.auditLevel;
+      serveMonitoring(older as LicenseMonitoring);
+
+      const card = await screen.findByRole('region', { name: 'Audit logs' });
+      expect(await within(card).findByText('Unknown')).toBeVisible();
+    });
+
     it('turns reporting on with the chosen level', async () => {
       const { put } = serveMonitoring(unchosen);
       const card = await findMonitoringCard();
@@ -1379,12 +1415,12 @@ describe('LicensePage', () => {
       });
       const health = within(dialog).getByRole('radio', { name: 'Health only' });
       const runs = within(dialog).getByRole('radio', {
-        name: 'Health and run status',
+        name: 'Health and run status (recommended)',
       });
       const errors = within(dialog).getByRole('radio', {
-        name: 'Health, run status, and error messages (recommended)',
+        name: 'Health, run status, and error messages',
       });
-      expect(errors).toBeChecked();
+      expect(runs).toBeChecked();
       expect(errors).toHaveAccessibleDescription(
         "Sends everything Health and run status sends, plus why each failed run failed: the error messages of up to 5 failed steps and handlers, or the run's own, each up to 2 KB from its end. A step's error can end with the last lines of its stderr, with the values of workflow secrets masked."
       );
@@ -1442,6 +1478,7 @@ describe('LicensePage', () => {
       serveMonitoring({
         ...unchosen,
         level: LicenseMonitoringLevel.health,
+        auditLevel: LicenseAuditLevel.off,
         configured: true,
       });
       const card = await findMonitoringCard();
@@ -1513,10 +1550,10 @@ describe('LicensePage', () => {
     it('says when the server stopped reporting', async () => {
       serveMonitoring({
         level: LicenseMonitoringLevel.runs,
+        auditLevel: LicenseAuditLevel.off,
         configured: false,
         chosen: true,
         noticeDismissed: false,
-        errorsOffered: false,
         lastReportAt: new Date(Date.now() - 11 * 60_000).toISOString(),
       });
       const card = await findMonitoringCard();
@@ -1531,10 +1568,10 @@ describe('LicensePage', () => {
     it('shows when the last report arrived while reports arrive', async () => {
       serveMonitoring({
         level: LicenseMonitoringLevel.runs,
+        auditLevel: LicenseAuditLevel.off,
         configured: false,
         chosen: true,
         noticeDismissed: false,
-        errorsOffered: false,
         lastReportAt: new Date(Date.now() - 9 * 60_000).toISOString(),
       });
       const card = await findMonitoringCard();
@@ -1547,10 +1584,10 @@ describe('LicensePage', () => {
       const until = new Date(Date.now() + 3 * 60 * 60_000);
       serveMonitoring({
         level: LicenseMonitoringLevel.runs,
+        auditLevel: LicenseAuditLevel.off,
         configured: false,
         chosen: true,
         noticeDismissed: false,
-        errorsOffered: false,
         lastReportAt: new Date().toISOString(),
         runsPausedUntil: until.toISOString(),
       });
@@ -1566,10 +1603,10 @@ describe('LicensePage', () => {
     it('does not mention a pause that has ended', async () => {
       serveMonitoring({
         level: LicenseMonitoringLevel.runs,
+        auditLevel: LicenseAuditLevel.off,
         configured: false,
         chosen: true,
         noticeDismissed: false,
-        errorsOffered: false,
         lastReportAt: new Date().toISOString(),
         runsPausedUntil: new Date(Date.now() - 60_000).toISOString(),
       });

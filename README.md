@@ -516,6 +516,35 @@ graph LR
 
 See the [Control Flow](https://docs.dagu.sh/writing-workflows/control-flow) documentation for dependencies, conditions, and repetition.
 
+### Branching
+
+`router.route` runs the steps listed for the value and skips the others.
+
+```yaml
+params:
+  - name: file
+    default: data.csv
+
+steps:
+  - id: route
+    action: router.route
+    with:
+      value: ${params.file}
+      routes:
+        "re:\\.csv$": [load_csv]
+        "re:\\.json$": [load_json]
+
+  - id: load_csv
+    action: log.write
+    with:
+      message: Loading ${params.file} as CSV.
+
+  - id: load_json
+    action: log.write
+    with:
+      message: Loading ${params.file} as JSON.
+```
+
 ### Reuse unchanged results
 
 Save this as `workflow.yaml`:
@@ -979,7 +1008,7 @@ dag_discovery:
   recursive: true
 ```
 
-It scans `paths.dags_dir`, excluding `workspaces/`, dot-directories, and symlinks. File stems and effective DAG names must each be unique, using case-sensitive comparison; conflicting files are excluded until the conflict is resolved. `paths.alt_dags_dir` remains lookup-only.
+It scans `paths.dags_dir`, excluding `workspaces/`, `skills/`, dot-directories, and symlinks. `skills/` at the root is reserved for skill folders, so DAG files in it are not listed or scheduled; on a file system that ignores case, such as the default on macOS and Windows, a root `Skills/` is excluded too. File stems and effective DAG names must each be unique, using case-sensitive comparison; conflicting files are excluded until the conflict is resolved. `paths.alt_dags_dir` remains lookup-only.
 
 Set `dag_discovery.symlinks: true` (or
 `DAGU_DAG_DISCOVERY_SYMLINKS=true`) to include YAML file symlinks in recursive
@@ -1024,7 +1053,7 @@ The auth, remote node, Git sync and Vault secrets can also be read from files, s
 | Variable | Default | Description |
 |----------|---------|-------------|
 | `DAGU_SCHEDULER_PORT` | `8090` | Health check port |
-| `DAGU_SCHEDULER_ZOMBIE_DETECTION_INTERVAL` | `45s` | Zombie run detection interval (`0` to disable) |
+| `DAGU_SCHEDULER_ZOMBIE_DETECTION_INTERVAL` | `45s` | Zombie run detection interval (`0` disables the scheduler's check; the coordinator then uses `45s`) |
 | `DAGU_SCHEDULER_LOCK_STALE_THRESHOLD` | `30s` | HA lock stale threshold |
 | `DAGU_QUEUE_ENABLED` | `true` | Enable queue system |
 | `DAGU_SIGNAL_PROPAGATION` | `false` | Forward shutdown signals (`SIGINT`/`SIGTERM`) received by the server or scheduler to the process groups of running DAG-run subprocesses it launched |
@@ -1040,7 +1069,7 @@ The auth, remote node, Git sync and Vault secrets can also be read from files, s
 | `DAGU_WORKER_MAX_ACTIVE_RUNS` | `100` | Max concurrent runs per worker |
 | `DAGU_WORKER_HEALTH_PORT` | `8092` | Worker health check port |
 | `DAGU_WORKER_SHUTDOWN_TIMEOUT` | `60s` | How long a worker stopping on `SIGINT`/`SIGTERM` drains running DAG runs before it cancels them (`0` waits without a bound). Set the supervisor's stop timeout at least `15s` above it: systemd `TimeoutStopSec` defaults to `90s`, `docker stop` to `10s`, Kubernetes `terminationGracePeriodSeconds` to `30s` |
-| `DAGU_WORKER_LABELS` | - | Worker labels (`key=value,key=value`); `os` and `arch` are built in and cannot be overridden |
+| `DAGU_WORKER_LABELS` | - | Worker labels (`key=value,key=value`), lowercased; a worker with an invalid label does not start. `os` and `arch` are built in and cannot be overridden |
 | `DAGU_COORDINATOR_ADVERTISE` | auto-detected hostname | Address advertised in the service registry |
 | `DAGU_WORKER_COORDINATORS` | - | Coordinator addresses required by `dagu worker` (`host:port,...`) |
 
@@ -1051,7 +1080,7 @@ The auth, remote node, Git sync and Vault secrets can also be read from files, s
 | `DAGU_PEER_CERT_FILE` | - | Peer TLS certificate |
 | `DAGU_PEER_KEY_FILE` | - | Peer TLS private key |
 | `DAGU_PEER_CLIENT_CA_FILE` | - | CA for client verification |
-| `DAGU_PEER_INSECURE` | `true` | Use h2c instead of TLS |
+| `DAGU_PEER_INSECURE` | Unset | Calls to a coordinator: `true` h2c; `false` TLS only; unset built-in TLS when its CA is known, else h2c |
 | `DAGU_PEER_SKIP_TLS_VERIFY` | - | Skip TLS certificate verification |
 
 ### Git Sync
@@ -1114,7 +1143,7 @@ The embedded API is experimental and may change. See the [embedded API documenta
 
 - [Discord](https://discord.gg/gpahPUjGRk): Questions and discussion
 - [GitHub Issues](https://github.com/dagucloud/dagu/issues): Bug reports and feature requests
-- [Bluesky](https://bsky.app/profile/dagu-sh.bsky.social)
+- [X](https://x.com/dagucockpit)
 
 ## Development
 

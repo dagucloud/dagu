@@ -84,4 +84,57 @@ export default defineMessages({
     'Global environment': 'グローバル環境',
     'Workspace defaults': 'ワークスペースの既定値',
   },
+  de: {
+    'Manage profiles': 'Profile verwalten',
+    'A profile sets environment variables for every run of this workflow. A run can pick another profile in the Start dialog.':
+      'Ein Profil setzt Umgebungsvariablen für jeden Lauf dieses Ablaufs. Ein Lauf kann im Start-Dialog ein anderes Profil wählen.',
+    Applies: 'Gilt',
+    'This profile is disabled. A run cannot use it.':
+      'Dieses Profil ist abgeschaltet. Ein Lauf kann es nicht verwenden.',
+    'The details of this profile are not available.':
+      'Die Details dieses Profils sind nicht verfügbar.',
+    Variables: 'Variablen',
+    '{variables} variables, {secrets} secrets':
+      '{variables} Variablen, {secrets} Geheimnisse',
+    'Secret value hidden': 'Geheimer Wert verborgen',
+    'overrides {layers}': 'überschreibt {layers}',
+    'Global variables are visible to administrators only.':
+      'Globale Variablen sind nur für Administratoren sichtbar.',
+    'The defaults of the workspace are not available to your role.':
+      'Die Vorgaben des Arbeitsbereichs sind für deine Rolle nicht verfügbar.',
+    'Yes: the default profile of this workflow':
+      'Ja: das Standardprofil dieses Ablaufs',
+    'Yes: the default profile of the workspace {workspace}':
+      'Ja: das Standardprofil des Arbeitsbereichs {workspace}',
+    'No profile applies to this workflow': 'Für diesen Ablauf gilt kein Profil',
+    'Global environment': 'Globale Umgebung',
+    'Workspace defaults': 'Vorgaben des Arbeitsbereichs',
+  },
+  fr: {
+    'Manage profiles': 'Gérer les profils',
+    'A profile sets environment variables for every run of this workflow. A run can pick another profile in the Start dialog.':
+      'Un profil définit des variables d’environnement pour chaque exécution de ce workflow. Une exécution peut choisir un autre profil dans la boîte de dialogue de démarrage.',
+    Applies: 'S’applique',
+    'This profile is disabled. A run cannot use it.':
+      'Ce profil est désactivé. Aucune exécution ne peut l’utiliser.',
+    'The details of this profile are not available.':
+      'Les détails de ce profil ne sont pas disponibles.',
+    Variables: 'Variables',
+    '{variables} variables, {secrets} secrets':
+      'Variables\u00a0: {variables}, secrets\u00a0: {secrets}',
+    'Secret value hidden': 'Valeur secrète masquée',
+    'overrides {layers}': 'remplace {layers}',
+    'Global variables are visible to administrators only.':
+      'Les variables globales ne sont visibles que par les administrateurs.',
+    'The defaults of the workspace are not available to your role.':
+      'Les valeurs par défaut de l’espace de travail ne sont pas accessibles à votre rôle.',
+    'Yes: the default profile of this workflow':
+      'Oui\u00a0: le profil par défaut de ce workflow',
+    'Yes: the default profile of the workspace {workspace}':
+      'Oui\u00a0: le profil par défaut de l’espace de travail {workspace}',
+    'No profile applies to this workflow':
+      'Aucun profil ne s’applique à ce workflow',
+    'Global environment': 'Environnement global',
+    'Workspace defaults': 'Valeurs par défaut de l’espace de travail',
+  },
 });

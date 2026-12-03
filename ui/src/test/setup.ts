@@ -3,13 +3,12 @@
 
 import '@testing-library/jest-dom/vitest';
 import { cleanup } from '@testing-library/react';
-import { afterEach, beforeAll } from 'vitest';
-import { loadStaticMessages } from '@/i18n/translateStatic';
-
-// Tests see the catalogs loaded, as the app does once its first render runs.
-beforeAll(async () => {
-  await Promise.all([loadStaticMessages('zh-CN'), loadStaticMessages('ja')]);
-});
+import { afterAll, afterEach, vi } from 'vitest';
+import {
+  captureGlobals,
+  forgetMockedModules,
+  restoreGlobals,
+} from './sharedWorker';
 
 afterEach(() => {
   cleanup();
@@ -53,3 +52,19 @@ if (typeof (globalThis as { getConfig?: unknown }).getConfig === 'undefined') {
     value: () => ({ apiURL: '/api/v1', basePath: '', version: 'test' }),
   });
 }
+
+// The files of a worker share it (vitest.config.ts), so each file leaves no
+// spy, stub, fake clock, element, or stored value to the next, and the next
+// file imports the app modules afresh, with its own mocks.
+const globals = captureGlobals();
+afterAll(async () => {
+  // An import that a test started, such as a lazy component, resolves with
+  // the mocks of this file before the next file imports the modules afresh.
+  await vi.dynamicImportSettled();
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+  vi.useRealTimers();
+  vi.resetModules();
+  forgetMockedModules();
+  restoreGlobals(globals);
+});

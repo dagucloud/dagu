@@ -11,12 +11,15 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/mail"
+	"net/textproto"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -1231,6 +1234,130 @@ func TestService_SendTestTelegramUsesCustomMessageTemplate(t *testing.T) {
 	assert.Contains(t, body, `"text":"DAG daily-report failed"`)
 }
 
+// A hidden test error of a DAG's own target keeps only the parts of the cause
+// that hold no secret: Telegram puts its bot token in the request path, and a
+// failed response can echo it in the body. A target without a name is named
+// by its ID. While projects are on, no part of the cause is kept.
+func TestService_SendTestHideChannelErrors(t *testing.T) {
+	t.Parallel()
+
+	const token = "123456:telegram-secret-token"
+	// Normalize rewrites a target's provider config in place, so each
+	// parallel subtest builds its own.
+	telegram := func() notificationmodel.Target {
+		return notificationmodel.Target{
+			ID:       "telegram-1",
+			Name:     "Ops Telegram",
+			Type:     notificationmodel.ProviderTelegram,
+			Enabled:  true,
+			Telegram: &notificationmodel.TelegramTarget{BotToken: token, ChatID: "12345"},
+		}
+	}
+	// The address is public, so the template fails before any request.
+	badTemplate := func() notificationmodel.Target {
+		return notificationmodel.Target{
+			ID:      "hook-1",
+			Type:    notificationmodel.ProviderWebhook,
+			Enabled: true,
+			Webhook: &notificationmodel.WebhookTarget{URL: "https://93.184.216.34/hook", BodyTemplate: "not json"},
+		}
+	}
+	refused := func(*http.Request) (*http.Response, error) {
+		return nil, errors.New("connection refused")
+	}
+	tests := []struct {
+		name       string
+		target     notificationmodel.Target
+		projectsOn bool
+		respond    func(*http.Request) (*http.Response, error)
+		want       string
+	}{
+		{
+			name:    "RequestFailed",
+			target:  telegram(),
+			respond: refused,
+			want:    `delivery to telegram target "Ops Telegram" failed: Post "http...sage": connection refused; see the server log`,
+		},
+		{
+			name:   "HTTPStatus",
+			target: telegram(),
+			respond: func(req *http.Request) (*http.Response, error) {
+				return &http.Response{
+					StatusCode: http.StatusUnauthorized,
+					Header:     make(http.Header),
+					Body:       io.NopCloser(strings.NewReader("bad token " + token)),
+					Request:    req,
+				}, nil
+			},
+			want: `delivery to telegram target "Ops Telegram" failed: notification endpoint returned HTTP 401; see the server log`,
+		},
+		{
+			name:    "BodyTemplate",
+			target:  badTemplate(),
+			respond: refused,
+			want:    `delivery to webhook target "hook-1" failed: webhook body template did not render valid JSON; see the server log`,
+		},
+		{
+			name:       "ProjectsOn",
+			target:     badTemplate(),
+			projectsOn: true,
+			respond:    refused,
+			want:       `delivery to webhook target "hook-1" failed; see the server log`,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			// Normalize writes into the target's provider config, which
+			// the cases share, so each case normalizes its own copy.
+			target := tt.target
+			if target.Webhook != nil {
+				webhook := *target.Webhook
+				target.Webhook = &webhook
+			}
+			if target.Telegram != nil {
+				telegram := *target.Telegram
+				target.Telegram = &telegram
+			}
+			svc := New(
+				newMemoryStore(mustNormalizeSettings(t, &notificationmodel.Settings{
+					DAGName: "daily-report",
+					Enabled: true,
+					Events:  []eventstore.EventType{eventstore.TypeDAGRunFailed},
+					Targets: []notificationmodel.Target{target},
+				})),
+				nil,
+				WithProjectsEnabled(tt.projectsOn),
+				WithDeliveryRetry(DeliveryRetryConfig{MaxAttempts: 1}),
+				WithHTTPClient(&http.Client{Transport: roundTripFunc(tt.respond)}),
+			)
+
+			results, err := svc.SendTest(context.Background(), "daily-report", "", eventstore.TypeDAGRunFailed, HideChannelErrors())
+			require.NoError(t, err)
+			require.Len(t, results, 1)
+			assert.False(t, results[0].Delivered)
+			assert.Equal(t, tt.want, results[0].Error)
+			assert.NotContains(t, results[0].Error, token)
+		})
+	}
+}
+
+// An SMTP reply keeps only its code, since its text can echo the AUTH
+// payload. A failed DNS lookup of a webhook host keeps the host, as a failed
+// request does.
+func TestSafeDeliveryCause(t *testing.T) {
+	t.Parallel()
+
+	canceled, cancel := context.WithCancel(context.Background())
+	cancel()
+	reply := fmt.Errorf("authentication failed: %w", &textproto.Error{Code: 535, Msg: "bad credentials AHVzZXIAcGFzcw=="})
+	assert.Equal(t, "SMTP server replied 535", safeDeliveryCause(reply))
+	lookup := validateOutboundURL(canceled, "https://hooks.example.com/T000/secret", false, false)
+	assert.True(t, strings.HasPrefix(safeDeliveryCause(lookup), "resolve webhook host: lookup hooks.example.com"), safeDeliveryCause(lookup))
+	assert.Empty(t, safeDeliveryCause(errors.New("dial tcp smtp.example.com:587: i/o timeout")))
+}
+
 func TestService_SendTestEmailRequiresWorkspaceSMTP(t *testing.T) {
 	t.Parallel()
 
@@ -1425,10 +1552,10 @@ func TestService_SaveWorkspaceSettingsPreservesCreatedAtAndPassword(t *testing.T
 
 	updated, err := svc.SaveWorkspaceSettings(context.Background(), &notificationmodel.WorkspaceSettings{
 		SMTP: &notificationmodel.SMTPConfig{
-			Host:     "smtp2.example.com",
-			Port:     "2525",
+			Host:     "smtp.example.com",
+			Port:     "587",
 			Username: "smtp-user",
-			From:     "dagu@example.com",
+			From:     "alerts@example.com",
 		},
 	}, "updater")
 	require.NoError(t, err)
@@ -1582,6 +1709,67 @@ func TestService_WorkspaceConfiguredRoutesOverrideGlobalRoutes(t *testing.T) {
 	assert.ElementsMatch(t, []string{
 		routeDestinationID(notificationmodel.RouteScopeWorkspace, "ops", "workspace-route"),
 	}, destinations)
+}
+
+// While projects are on, a run's routes are its project's: the route set of
+// the workspace its DAG's label names, which overrides them while projects
+// are off, neither chooses nor stops a delivery.
+func TestService_ProjectsIgnoreWorkspaceRoutes(t *testing.T) {
+	t.Parallel()
+
+	var requestCount atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		requestCount.Add(1)
+		w.WriteHeader(http.StatusAccepted)
+	}))
+	defer server.Close()
+
+	store := newMemoryStore()
+	for _, channelID := range []string{"project-channel", "ops-channel"} {
+		channel, err := notificationmodel.NormalizeChannel(&notificationmodel.Channel{
+			ID:      channelID,
+			Name:    channelID,
+			Type:    notificationmodel.ProviderWebhook,
+			Enabled: true,
+			Webhook: &notificationmodel.WebhookTarget{URL: server.URL, AllowInsecureHTTP: true, AllowPrivateNetwork: true},
+		}, "tester")
+		require.NoError(t, err)
+		require.NoError(t, store.SaveChannel(context.Background(), channel))
+	}
+	for _, routeSet := range []*notificationmodel.RouteSet{
+		{Scope: notificationmodel.RouteScopeGlobal, Enabled: true, InheritGlobal: true,
+			Routes: []notificationmodel.Route{{ID: "project-route", ChannelID: "project-channel", Enabled: true}}},
+		{Scope: notificationmodel.RouteScopeWorkspace, Workspace: "ops", Enabled: true, InheritGlobal: false,
+			Routes: []notificationmodel.Route{{ID: "ops-route", ChannelID: "ops-channel", Enabled: true}}},
+	} {
+		_, err := New(store, nil).SaveRouteSet(context.Background(), routeSet, "tester")
+		require.NoError(t, err)
+	}
+	event := chatbridge.NotificationEvent{
+		Type:       eventstore.TypeDAGRunFailed,
+		Status:     &ir.DAGRunStatus{Name: "daily-report", Status: ir.Failed, Labels: []string{"workspace=ops"}},
+		ObservedAt: time.Now().UTC(),
+	}
+	projectRoute := routeDestinationID(notificationmodel.RouteScopeGlobal, "", "project-route")
+	opsRoute := routeDestinationID(notificationmodel.RouteScopeWorkspace, "ops", "ops-route")
+
+	for projectsOn, want := range map[bool]string{true: projectRoute, false: opsRoute} {
+		svc := New(store, nil, WithProjectsEnabled(projectsOn))
+		assert.Equal(t, []string{want}, svc.NotificationDestinationsForEvent(event), "projects on: %t", projectsOn)
+	}
+
+	// A malformed workspace label is an ordinary label while projects are
+	// on, and stops every delivery while they are off.
+	malformed := event
+	malformed.Status = &ir.DAGRunStatus{Name: "daily-report", Status: ir.Failed, Labels: []string{"workspace=ops", "workspace=engineering"}}
+	assert.Equal(t, []string{projectRoute}, New(store, nil, WithProjectsEnabled(true)).NotificationDestinationsForEvent(malformed))
+	assert.Empty(t, New(store, nil).NotificationDestinationsForEvent(malformed))
+
+	for i, sent := range []chatbridge.NotificationEvent{event, malformed} {
+		batch := chatbridge.NotificationBatch{Events: []chatbridge.NotificationEvent{sent}}
+		require.True(t, New(store, nil, WithProjectsEnabled(true)).FlushNotificationBatch(context.Background(), projectRoute, batch, false))
+		assert.Equal(t, int32(i+1), requestCount.Load())
+	}
 }
 
 func TestService_ConfiguredWorkspaceWithoutRoutesSuppressesGlobalRoutes(t *testing.T) {

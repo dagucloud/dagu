@@ -24,8 +24,8 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/proc"
 	"github.com/dagucloud/dagu/v2/internal/queue"
 	"github.com/dagucloud/dagu/v2/internal/runtime/agent"
+	"github.com/dagucloud/dagu/v2/internal/runtime/executor"
 	"github.com/dagucloud/dagu/v2/internal/spec"
-	"github.com/dagucloud/dagu/v2/internal/workspace"
 	"github.com/spf13/cobra"
 )
 
@@ -185,6 +185,9 @@ func runRetry(ctx *Context, args []string) error {
 		}
 		return fmt.Errorf("failed to read status: status data is nil")
 	}
+	if err := queue.CheckRetryable(status); err != nil {
+		return err
+	}
 	if queueDispatchRetry && triggerActor == "" {
 		triggerActor = status.TriggerActor
 	}
@@ -192,8 +195,8 @@ func runRetry(ctx *Context, args []string) error {
 	if queueDispatchRetry && status.Status != ir.Queued {
 		return newQueueDispatchNotQueuedError(status)
 	}
+	var targetStatus *ir.DAGRunStatus
 	if subDAGRunID != "" {
-		var targetStatus *ir.DAGRunStatus
 		retryPath, targetStatus, err = ctx.Persistence.DAGRunRepository.ResolveRetryPath(ctx, ref, subDAGRunID, stepName)
 		if err != nil {
 			return err
@@ -224,7 +227,7 @@ func runRetry(ctx *Context, args []string) error {
 		}
 	}
 
-	dag, err = restoreDAGFromStatus(ctx.Context, dag, status, ctx.Persistence.DAGRunRepository)
+	dag, err = ctx.restoreRunDAG(dag, status)
 	if err != nil {
 		return fmt.Errorf("failed to restore DAG from status: %w", err)
 	}
@@ -253,12 +256,6 @@ func runRetry(ctx *Context, args []string) error {
 		}
 	}
 	status.Root = rootRun
-
-	// Block retry via CLI for DAGs with workerSelector, UNLESS this is a distributed worker execution
-	// (indicated by --worker-id being set to something other than "local")
-	if len(dag.WorkerSelector) > 0 && workerID == "local" {
-		return fmt.Errorf("cannot retry DAG %q with workerSelector via CLI; use 'dagu enqueue' for distributed execution", dag.Name)
-	}
 
 	// For DAGs using a global queue: when invoked by the user, enqueue the retry
 	// so it respects queue capacity. When status is already Queued, we're being
@@ -290,6 +287,23 @@ func runRetry(ctx *Context, args []string) error {
 		includeDownstream:   includeDownstream,
 		bypassPreconditions: bypassPreconditions,
 		retryPath:           retryPath,
+	}
+
+	// A top-level run is retried where the rules place it. The queue places
+	// the runs it dispatches itself.
+	if workerID == "local" && !queueDispatchRetry && status.Parent.Zero() {
+		placement, err := placeRun(ctx, dag, status.TargetNodes, status.BoundWorker)
+		if err != nil {
+			return err
+		}
+		if placement.dispatched() {
+			run.boundWorker = placement.worker
+			run.retried = status
+			run.retriedSubRun = targetStatus
+			// The retried status keeps the run's slot.
+			run.scheduleTime = ""
+			return dispatchToCoordinatorAndWait(ctx, dag, dagRunID, run, placement.client)
+		}
 	}
 
 	if workerID == "local" {
@@ -442,14 +456,11 @@ func storedDAGHasNonDefaultWorkingDir(dag *ir.DAG) bool {
 // service: its current definition, which the scheduler follows, or the snapshot
 // once the definition is gone.
 func serviceDefinition(ctx *Context, snapshot *ir.DAG) *ir.DAG {
-	current, err := spec.Load(ctx, snapshot.Name,
-		spec.WithBaseConfig(ctx.Config.Paths.BaseConfig),
-		spec.WithWorkspaceBaseConfigDir(workspace.BaseConfigDir(ctx.Config.Paths.DAGsDir)),
-		spec.WithDAGsDir(ctx.Config.Paths.DAGsDir),
+	current, err := spec.Load(ctx, snapshot.Name, append(ctx.projectLoadOptions(),
 		spec.OnlyMetadata(),
 		spec.WithoutEval(),
 		spec.SkipSchemaValidation(),
-	)
+	)...)
 	if err != nil {
 		return snapshot
 	}
@@ -550,6 +561,9 @@ func newQueueDispatchNotQueuedError(status *ir.DAGRunStatus) *queue.DAGRunNotQue
 // Retries respect global queue capacity because the queue processor picks them up
 // when capacity is available.
 func enqueueRetry(ctx *Context, dag *ir.DAG, status *ir.DAGRunStatus, triggerActor string) error {
+	if err := ctx.checkLibraryEnqueue(); err != nil {
+		return err
+	}
 	if _, err := queue.EnqueueRetry(ctx.Context, ctx.Persistence.DAGRunRepository, ctx.Persistence.QueueStore, dag, status, queue.EnqueueRetryOptions{
 		TriggerActor: &triggerActor,
 		Processes:    ctx.Persistence.ProcRepository,
@@ -709,6 +723,15 @@ func retrySourceMayStillBeFinalizing(status *ir.DAGRunStatus) bool {
 // executeRetry runs a retry of a DAG run using the original run's log file.
 // Queued catchup runs reuse this path but preserve their catchup trigger type.
 func executeRetry(ctx *Context, dag *ir.DAG, status *ir.DAGRunStatus, opts runOptions) error {
+	return withRetryAgent(ctx, dag, status, opts, func(agentInstance *agent.Agent, logFile *os.File) error {
+		logger.Info(ctx, "Dag-run retry initiated", tag.File(logFile.Name()))
+		return ExecuteAgent(ctx, agentInstance, dag, status.DAGRunID, logFile)
+	})
+}
+
+// withRetryAgent builds the agent of a retry of a DAG run, which writes to the
+// original run's log file, and calls run with it.
+func withRetryAgent(ctx *Context, dag *ir.DAG, status *ir.DAGRunStatus, opts runOptions, run func(*agent.Agent, *os.File) error) error {
 	if opts.step != "" {
 		ctx.Context = logger.WithValues(ctx.Context, tag.Step(opts.step))
 	}
@@ -721,8 +744,6 @@ func executeRetry(ctx *Context, dag *ir.DAG, status *ir.DAGRunStatus, opts runOp
 	defer func() {
 		_ = logFile.Close()
 	}()
-
-	logger.Info(ctx, "Dag-run retry initiated", tag.File(logFile.Name()))
 
 	artifactDir := status.ArchiveDir
 	if artifactDir == "" && dag.ArtifactsEnabled() {
@@ -743,10 +764,12 @@ func executeRetry(ctx *Context, dag *ir.DAG, status *ir.DAGRunStatus, opts runOp
 
 	as := ctx.runtimeStores()
 	triggerType := queue.ExecutionTriggerType(status)
-	extraEnvs, err := prepareDAGTools(ctx, dag)
+	extraEnvs, err := opts.prepareTools(ctx, dag)
 	if err != nil {
 		return err
 	}
+	runState := withJobReports(ctx, persis.NewRunStateStore(ctx.Persistence.DAGRunRepository, opts.preparedAttempt),
+		jobRun{parent: status.Parent, workerID: opts.workerID, keepTrigger: !opts.reportNoTrigger})
 
 	agentInstance := agent.New(
 		status.DAGRunID,
@@ -755,7 +778,7 @@ func executeRetry(ctx *Context, dag *ir.DAG, status *ir.DAGRunStatus, opts runOp
 		logFile.Name(),
 		ctx.DAGRunMgr,
 		dr,
-		agent.Options{
+		opts.withTestOptions(agent.Options{
 			RetryTarget:              status,
 			ParentDAGRun:             status.Parent,
 			ProgressDisplay:          shouldEnableProgress(ctx),
@@ -766,29 +789,61 @@ func executeRetry(ctx *Context, dag *ir.DAG, status *ir.DAGRunStatus, opts runOp
 			RetryPath:                opts.retryPath,
 			WorkerID:                 opts.workerID,
 			AttemptID:                agentAttemptID(opts.attemptID, opts.preparedAttempt),
-			RunStateStore:            persis.NewRunStateStore(ctx.Persistence.DAGRunRepository, opts.preparedAttempt),
+			RunStateStore:            runState,
 			StateStore:               ctx.Persistence.StateStore,
 			MaterializationStore:     as.MaterializationStore,
 			NoReuse:                  opts.noReuse,
 			SecretStore:              as.SecretStore,
+			SecretReferenceResolver:  as.SecretResolver,
+			ConnectionChecker:        as.connectionsFor(opts.workerID),
 			ProfileStore:             as.ProfileStore,
-			NodeSelector:             as.Inventory,
+			ProfileResolver:          as.ProfileResolver,
+			NodeSelector:             as.Nodes,
 			HostKeys:                 as.HostKeys,
 			ProfileName:              opts.profileName,
 			DAGDefinitionID:          opts.definitionID,
 			ServiceRegistry:          ctx.Persistence.ServiceRegistry,
-			SubWorkflowRunnerFactory: ctx.SubWorkflowRunnerFactory(),
+			SubWorkflowRunnerFactory: ctx.SubWorkflowRunnerFactory(as, opts.workerID),
 			RootDAGRun:               opts.root,
 			PeerConfig:               ctx.Config.Core.Peer,
 			TriggerType:              triggerType,
 			TriggerActor:             opts.triggerActor,
 			DefaultExecMode:          ctx.Config.DefaultExecMode,
 			ArtifactDir:              artifactDir,
-			DAGRunLogDir:             ctx.Config.Paths.LogDir,
-			DAGRunArtifactDir:        ctx.Config.Paths.ArtifactDir,
-		},
+			DAGRunLogDir:             ctx.projectPaths().LogDir,
+			DAGRunArtifactDir:        ctx.projectPaths().ArtifactDir,
+		}),
 	)
 
-	// Use the shared agent execution function
-	return ExecuteAgent(ctx, agentInstance, dag, status.DAGRunID, logFile)
+	return run(agentInstance, logFile)
+}
+
+// retryTaskOptions returns the options of a retry that the command sends to
+// the coordinator.
+func retryTaskOptions(opts runOptions) []executor.TaskOption {
+	taskOpts := []executor.TaskOption{executor.WithPreviousStatus(opts.retried)}
+	// A retry that resumes agent sessions goes to the worker that holds them,
+	// as the API routes it.
+	if opts.boundWorker == "" {
+		owner := ir.RetryAgentOwnerWorkerID(opts.retried, opts.step, opts.includeDownstream)
+		if len(opts.retryPath.Hops) > 0 {
+			owner = ir.RetryPathAgentOwnerWorkerID(opts.retried, opts.step, opts.retriedSubRun, opts.retryPath.Step, opts.includeDownstream)
+		}
+		if owner != "" {
+			taskOpts = append(taskOpts, executor.WithTargetWorkerID(owner))
+		}
+	}
+	if opts.step != "" {
+		taskOpts = append(taskOpts, executor.WithStep(opts.step))
+	}
+	if opts.includeDownstream {
+		taskOpts = append(taskOpts, executor.WithIncludeDownstream(true))
+	}
+	if opts.bypassPreconditions {
+		taskOpts = append(taskOpts, executor.WithBypassPreconditions(true))
+	}
+	if len(opts.retryPath.Hops) > 0 {
+		taskOpts = append(taskOpts, executor.WithRetryPath(opts.retryPath))
+	}
+	return taskOpts
 }

@@ -5,6 +5,9 @@ package coordinator_test
 
 import (
 	"context"
+	"crypto/tls"
+	"crypto/x509"
+	"crypto/x509/pkix"
 	"path/filepath"
 	"testing"
 	"time"
@@ -24,8 +27,93 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/credentials"
+	"google.golang.org/grpc/peer"
 	"google.golang.org/grpc/status"
 )
+
+// A secret resolves for a run only with the worker certificate that
+// accepted it. Another certificate that names the run's worker is refused,
+// while a call on the peer token resolves as before (Spec 108 §Runs of a
+// Certificate).
+func TestResolveSecretReferenceNeedsLeaseCertificate(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	enc, err := crypto.NewEncryptor("test-key-for-secrets")
+	require.NoError(t, err)
+	secretStore, err := store.NewSecretStore(testutil.NewMemoryBackend().Collection("secrets"), enc)
+	require.NoError(t, err)
+	now := time.Now().UTC()
+	sec, err := secretpkg.New(secretpkg.CreateInput{
+		Workspace: "payments", Ref: "prod/my-secret", ProviderType: secretpkg.ProviderDaguManaged, CreatedBy: "test",
+	}, now)
+	require.NoError(t, err)
+	require.NoError(t, secretStore.Create(ctx, sec, &secretpkg.WriteValueInput{Value: "secret-value", CreatedBy: "test", CreatedAt: now}))
+
+	dagRunRepository := runtestutil.NewFileDAGRunRepository(filepath.Join(t.TempDir(), "dag-runs"), persis.DAGRunRepositoryOptions{LatestStatusToday: true})
+	dag := &ir.DAG{
+		Name:    "secret-dag",
+		Labels:  ir.NewLabels([]string{"workspace=payments"}),
+		Secrets: []secretref.Ref{{Name: "MY_SECRET", Ref: "prod/my-secret"}},
+	}
+	attempt, err := dagRunRepository.CreateAttempt(ctx, dag, now, "run-1", persis.DAGRunCreateAttemptOptions{AttemptID: "attempt-1"})
+	require.NoError(t, err)
+	attemptKey := ir.GenerateAttemptKey(dag.Name, "run-1", dag.Name, "run-1", attempt.ID())
+	require.NoError(t, attempt.Open(ctx))
+	t.Cleanup(func() { require.NoError(t, attempt.Close(context.Background())) })
+	require.NoError(t, attempt.Write(ctx, ir.DAGRunStatus{
+		Name: dag.Name, DAGRunID: "run-1", AttemptID: attempt.ID(), AttemptKey: attemptKey, Status: ir.Running, Labels: dag.Labels.Strings(),
+	}))
+	leaseStore := store.NewDAGRunLeaseStore(testutil.NewMemoryBackend().Collection("leases"))
+	require.NoError(t, leaseStore.Upsert(ctx, dispatch.DAGRunLease{
+		AttemptKey: attemptKey, DAGRun: ir.DAGRunRef{Name: dag.Name, ID: "run-1"}, AttemptID: attempt.ID(),
+		WorkerID: "worker-1", CertificateID: "cert-a", ClaimedAt: now.UnixMilli(), LastHeartbeatAt: now.UnixMilli(),
+	}))
+
+	files, err := coordinator.WritePeerInit(filepath.Join(t.TempDir(), "peer"))
+	require.NoError(t, err)
+	ca, err := coordinator.LoadPeerCA(files[0], files[1])
+	require.NoError(t, err)
+	pair, err := tls.LoadX509KeyPair(files[0], files[1])
+	require.NoError(t, err)
+	handler := coordinator.NewHandler(coordinator.HandlerConfig{
+		SecretStore:         secretStore,
+		DAGRunRepository:    dagRunRepository,
+		DAGRunLeaseStore:    leaseStore,
+		StaleLeaseThreshold: time.Minute,
+		PeerCA:              ca,
+	})
+	// withCertificate is the context of a call with the worker certificate id.
+	withCertificate := func(id string) context.Context {
+		leaf := &x509.Certificate{Subject: pkix.Name{CommonName: id}, NotAfter: now.Add(time.Hour)}
+		return peer.NewContext(ctx, &peer.Peer{AuthInfo: credentials.TLSInfo{
+			State: tls.ConnectionState{VerifiedChains: [][]*x509.Certificate{{leaf, pair.Leaf}}},
+		}})
+	}
+
+	for _, tc := range []struct {
+		name    string
+		ctx     context.Context
+		refused bool
+	}{
+		{name: "AcceptingCertificate", ctx: withCertificate("cert-a")},
+		{name: "OtherCertificate", ctx: withCertificate("cert-b"), refused: true},
+		{name: "PeerToken", ctx: ctx},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			resp, err := handler.ResolveSecretReference(tc.ctx, &coordinatorv1.ResolveSecretReferenceRequest{
+				Name: "MY_SECRET", Ref: "prod/my-secret", Workspace: "payments",
+				WorkerId: "worker-1", AttemptKey: attemptKey, AttemptId: attempt.ID(),
+			})
+			if tc.refused {
+				assert.Equal(t, codes.PermissionDenied, status.Code(err))
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, "secret-value", resp.GetValue())
+		})
+	}
+}
 
 func TestResolveSecretReference(t *testing.T) {
 	t.Parallel()
@@ -244,6 +332,44 @@ steps:
 	})
 	require.Error(t, err)
 	assert.Equal(t, codes.PermissionDenied, status.Code(err))
+
+	// While projects are on, the workspace the DAG names adds no layer: a
+	// worker gets the project's own secret of the ref, or none.
+	projectHandler := coordinator.NewHandler(coordinator.HandlerConfig{
+		SecretStore:         secretStore,
+		DAGRepository:       dagRepository,
+		DAGRunRepository:    dagRunRepository,
+		DAGRunLeaseStore:    leaseStore,
+		StaleLeaseThreshold: time.Minute,
+		ProjectsEnabled:     true,
+	})
+	request := &coordinatorv1.ResolveSecretReferenceRequest{
+		Name:       "MY_SECRET",
+		Ref:        "prod/my-secret",
+		Workspace:  "payments",
+		WorkerId:   "worker-1",
+		AttemptKey: attemptKey,
+		AttemptId:  attempt.ID(),
+	}
+	_, err = projectHandler.ResolveSecretReference(ctx, request)
+	assert.Equal(t, codes.NotFound, status.Code(err))
+	projectSec, err := secretpkg.New(secretpkg.CreateInput{
+		Ref:          "prod/my-secret",
+		ProviderType: secretpkg.ProviderDaguManaged,
+		CreatedBy:    "test",
+	}, now)
+	require.NoError(t, err)
+	require.NoError(t, secretStore.Create(ctx, projectSec, &secretpkg.WriteValueInput{
+		Value:     "project-value",
+		CreatedBy: "test",
+		CreatedAt: now,
+	}))
+	resp, err = projectHandler.ResolveSecretReference(ctx, request)
+	require.NoError(t, err)
+	assert.Equal(t, "project-value", resp.GetValue())
+	resp, err = handler.ResolveSecretReference(ctx, request)
+	require.NoError(t, err)
+	assert.Equal(t, "secret-value", resp.GetValue())
 }
 
 // A worker may resolve the refs a DAG's SSH connections use, and no others:

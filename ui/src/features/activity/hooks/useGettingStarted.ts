@@ -16,6 +16,11 @@ import { useStoredValue } from '@/hooks/useStoredValue';
 import { isLicenseManagedByEnv } from '@/lib/license';
 import { WorkspaceKind } from '@/lib/workspace';
 import {
+  LOCAL_NODE,
+  useConnectionAccess,
+  workspaceForSelection,
+} from '@/pages/connections/shared';
+import {
   DAG_SAMPLE_SIZE,
   progressFromSample,
   RETRY_EXAMPLE_FILE,
@@ -31,6 +36,7 @@ export type GettingStartedStep =
   | { id: 'create'; done: boolean }
   | { id: 'schedule'; done: boolean }
   | { id: 'alert'; done: boolean; canConnect: boolean; canAddChannel: boolean }
+  | { id: 'account'; done: boolean; workspace: string }
   | { id: 'ai'; done: boolean; canUseCloud: boolean; canCreateKey: boolean };
 
 export type GettingStarted =
@@ -50,11 +56,21 @@ const FIRST_CALL_REFRESH_MS = 10_000;
  * pending; when a request fails it is hidden and nothing is remembered.
  */
 export function useGettingStarted(): GettingStarted {
-  const { selectedRemoteNode } = useContext(AppBarContext);
+  const { selectedRemoteNode, workspaceSelection } = useContext(AppBarContext);
   const remoteNode = selectedRemoteNode || 'local';
+  const { authMode, connectionsEnabled } = useConfig();
+  // Connections are kept on each server, so the step counts only the local
+  // server's, in the app bar's workspace, where a manager creates them. It
+  // shows only while the experimental connections are on.
+  const connectionWorkspace = workspaceForSelection(workspaceSelection);
+  const { canManage: canManageConnections } =
+    useConnectionAccess(connectionWorkspace);
+  const hasAccountStep =
+    connectionsEnabled === true &&
+    canManageConnections &&
+    remoteNode === LOCAL_NODE;
   const canWrite = useCanWrite();
   const isAdmin = useIsAdmin();
-  const { authMode } = useConfig();
   const canAddChannel = useCanManageNotifications();
   const { license, loading, error: licenseError } = useLicenseState();
   const [stored, setStored] = useStoredValue(
@@ -127,6 +143,16 @@ export function useGettingStarted(): GettingStarted {
     active && canCreateKey ? { params: { query: { remoteNode } } } : null,
     queryOptions
   );
+  // The navigation badge's read, shared by key and kept current by its
+  // stream, so this step reads the cache and fetches only when it is empty.
+  // It names every workspace, so a workspace switch sends no request.
+  const { data: attention, error: attentionError } = useQuery(
+    '/connection-attention',
+    active && hasAccountStep
+      ? { params: { query: { remoteNode: LOCAL_NODE } } }
+      : null,
+    { ...queryOptions, revalidateIfStale: false, shouldRetryOnError: false }
+  );
 
   const failed =
     !!sampleError || !!scheduledError || !!channelsError || !!licenseError;
@@ -153,7 +179,8 @@ export function useGettingStarted(): GettingStarted {
     !loading &&
     (!community || !canAddChannel || !!channelList) &&
     (!isAdmin || !online || !!remoteAccess || !!remoteAccessError) &&
-    (!canCreateKey || !!keyList || !!keysError);
+    (!canCreateKey || !!keyList || !!keysError) &&
+    (!hasAccountStep || !!attention || !!attentionError);
 
   let steps: GettingStartedStep[] = [];
   let next: string | undefined;
@@ -169,6 +196,17 @@ export function useGettingStarted(): GettingStarted {
     ];
     if (hasAlertStep) {
       steps.push({ id: 'alert', done: alerted, canConnect, canAddChannel });
+    }
+    // Left out, as the AI app step is, when the read fails or comes from a
+    // server too old to count signed-in connections.
+    if (hasAccountStep && attention?.signedIn) {
+      steps.push({
+        id: 'account',
+        done: attention.signedIn.some(
+          (entry) => entry.workspace === connectionWorkspace
+        ),
+        workspace: connectionWorkspace,
+      });
     }
     if ((canUseCloud || canCreateKey) && !aiUnknown) {
       steps.push({ id: 'ai', done: connectedAI, canUseCloud, canCreateKey });

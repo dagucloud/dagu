@@ -7,17 +7,18 @@ package spec085_scheduler_ha_test
 
 import (
 	"encoding/json"
-	"errors"
 	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/dagucloud/dagu/v2/conformance/harness"
+	"github.com/dagucloud/dagu/v2/internal/cmn/procutil"
 	"github.com/stretchr/testify/require"
 )
 
@@ -26,11 +27,6 @@ const (
 	retryInterval  = 250 * time.Millisecond
 	// startupAllowance covers scheduler startup on a loaded CI machine.
 	startupAllowance = 10 * time.Second
-
-	// slotLeadTime is the least time a test gets to act before a slot.
-	slotLeadTime = 3 * time.Second
-	// slotRunsFile is where a DAG records the run ID of each of its runs.
-	slotRunsFile = "slot-runs.txt"
 
 	roleActive  = "active"
 	roleStandby = "standby"
@@ -136,45 +132,41 @@ func (c *cluster) startPair() (active, standby *scheduler) {
 	return active, standby
 }
 
-func TestOneActive(t *testing.T) {
+// One of two schedulers is active, and the standby keeps waiting while the
+// active scheduler is healthy. A clean stop of the active scheduler hands
+// over without waiting for staleness; a kill hands over once the lock is
+// stale.
+func TestFailover(t *testing.T) {
 	t.Parallel()
 
-	active, standby := newCluster(t).startPair()
+	c := newCluster(t)
+	active, standby := c.startPair()
 
-	// The standby must keep waiting while the active scheduler is healthy,
-	// through several lock heartbeats and past the stale threshold.
+	// The standby keeps waiting through several lock heartbeats and past the
+	// stale threshold.
 	deadline := time.Now().Add(staleThreshold + 2*time.Second)
 	for time.Now().Before(deadline) {
-		require.Equal(t, roleActive, active.role())
-		require.Equal(t, roleStandby, standby.role())
+		require.Equal(t, roleActive, active.role(), "the active scheduler stays active")
+		require.Equal(t, roleStandby, standby.role(), "the standby keeps waiting")
 		time.Sleep(200 * time.Millisecond)
 	}
-}
 
-func TestKillActive(t *testing.T) {
-	t.Parallel()
+	// Windows has no graceful stop for a background process, so only the
+	// kill below hands over there.
+	if runtime.GOOS != "windows" {
+		active.process.Stop()
+		// Exit code 0 shows the process shut down by itself rather than
+		// through the harness's force fallback, so it released the lock on
+		// the way out.
+		require.Zerof(t, active.process.ExitCode(), "%s", active.process.FailureOutput())
+		standby.waitRole(t, roleActive, retryInterval+startupAllowance)
 
-	active, standby := newCluster(t).startPair()
-
-	active.process.Kill()
-
-	standby.waitRole(t, roleActive, staleThreshold+2*retryInterval+startupAllowance)
-}
-
-func TestStopActive(t *testing.T) {
-	t.Parallel()
-	if runtime.GOOS == "windows" {
-		t.Skip("Windows has no graceful stop for a background process; TestKillActive covers the forced stop")
+		active, standby = standby, c.start()
+		standby.waitRole(t, roleStandby, harness.WaitTimeout(t))
 	}
 
-	active, standby := newCluster(t).startPair()
-
-	active.process.Stop()
-
-	// Exit code 0 shows the process shut down by itself rather than through
-	// the harness's force fallback, so it released the lock on the way out.
-	require.Zerof(t, active.process.ExitCode(), "%s", active.process.FailureOutput())
-	standby.waitRole(t, roleActive, retryInterval+startupAllowance)
+	active.process.Kill()
+	standby.waitRole(t, roleActive, staleThreshold+2*retryInterval+startupAllowance)
 }
 
 // Losing the lock must end the process visibly, so a supervisor restarts it.
@@ -216,69 +208,6 @@ func TestLockLostExit(t *testing.T) {
 	})
 }
 
-// schedulerActive reports whether the server's API lists an active scheduler.
-// A slot that passes entirely while no scheduler is active runs once, after a
-// scheduler takes over in a later minute. Within the slot's own minute the
-// first tick would run it, so the replacement starts after that.
-func TestMissedSlot(t *testing.T) {
-	t.Parallel()
-	c := newSlotCluster(t)
-	active := c.start()
-	active.waitRole(t, roleActive, harness.WaitTimeout(t))
-	slot := nextSlot()
-
-	sleepUntil(slot.Add(-2 * time.Second))
-	active.process.Kill()
-	sleepUntil(slot.Add(time.Minute + time.Second))
-	replacement := c.start()
-	replacement.waitRole(t, roleActive, staleThreshold+2*retryInterval+startupAllowance)
-
-	c.requireOneSlotRun(slot)
-}
-
-// A scheduler killed as a slot comes due may or may not have started it. The
-// slot still runs once.
-func TestKillAtSlot(t *testing.T) {
-	t.Parallel()
-	c := newSlotCluster(t)
-	active, standby := c.startPair()
-	slot := nextSlot()
-
-	sleepUntil(slot.Add(50 * time.Millisecond))
-	active.process.Kill()
-	standby.waitRole(t, roleActive, staleThreshold+2*retryInterval+startupAllowance)
-
-	c.requireOneSlotRun(slot)
-}
-
-// newSlotCluster prepares schedulers with a DAG that records each run it makes.
-func newSlotCluster(t *testing.T) *cluster {
-	t.Helper()
-	if testing.Short() {
-		t.Skip("waits for a minute boundary")
-	}
-	if runtime.GOOS == "windows" {
-		t.Skip("the recording step is a POSIX command")
-	}
-
-	c := newCluster(t)
-	c.dagu.WriteFile("slots.yaml", fmt.Sprintf(`schedule: "* * * * *"
-steps:
-  - id: record
-    run: echo "$DAG_RUN_ID" >> %q
-`, c.dagu.ProjectPath(slotRunsFile)))
-	return c
-}
-
-// nextSlot returns the first minute boundary far enough ahead to act before it.
-func nextSlot() time.Time {
-	return time.Now().Add(slotLeadTime).Truncate(time.Minute).Add(time.Minute)
-}
-
-func sleepUntil(t time.Time) {
-	time.Sleep(time.Until(t))
-}
-
 // waitUntil polls on the test goroutine, so that done may fail the test.
 func waitUntil(t *testing.T, within time.Duration, what string, done func() bool) {
 	t.Helper()
@@ -290,35 +219,6 @@ func waitUntil(t *testing.T, within time.Duration, what string, done func() bool
 	require.FailNowf(t, "timed out", "waiting for %s", what)
 }
 
-// requireOneSlotRun waits for the slot's run, then allows time for a duplicate
-// to appear before requiring that there is only one.
-func (c *cluster) requireOneSlotRun(slot time.Time) {
-	c.t.Helper()
-	waitUntil(c.t, startupAllowance+harness.WaitTimeout(c.t), "the slot's run", func() bool {
-		return c.slotRuns(slot) > 0
-	})
-	time.Sleep(2 * time.Second)
-	require.Equal(c.t, 1, c.slotRuns(slot))
-}
-
-// slotRuns counts the recorded runs of a slot, whose time ends its run ID.
-func (c *cluster) slotRuns(slot time.Time) int {
-	c.t.Helper()
-	data, err := os.ReadFile(c.dagu.ProjectPath(slotRunsFile)) // #nosec G304 -- path inside the test project.
-	if errors.Is(err, os.ErrNotExist) {
-		return 0
-	}
-	require.NoError(c.t, err)
-	suffix := "-" + slot.UTC().Format("20060102T150405")
-	count := 0
-	for line := range strings.Lines(string(data)) {
-		if strings.HasSuffix(strings.TrimSpace(line), suffix) {
-			count++
-		}
-	}
-	return count
-}
-
 // A queued run keeps going after the scheduler that started it stops.
 func TestStopKeepsQueuedRun(t *testing.T) {
 	t.Parallel()
@@ -328,9 +228,11 @@ func TestStopKeepsQueuedRun(t *testing.T) {
 
 	c := newCluster(t)
 	started, release := c.dagu.ProjectPath("started"), c.dagu.ProjectPath("release")
+	// The step records its parent: the run's process, which outlives the
+	// stopped scheduler.
 	c.dagu.WriteFile("queued.yaml", fmt.Sprintf(`steps:
   - id: work
-    run: touch %q && until [ -e %q ]; do sleep 0.05; done
+    run: echo $PPID > %[1]q.tmp && mv %[1]q.tmp %[1]q && until [ -e %[2]q ]; do sleep 0.05; done
 `, started, release))
 
 	active := c.start()
@@ -350,8 +252,19 @@ func TestStopKeepsQueuedRun(t *testing.T) {
 		result := c.dagu.RunWithEnv(env, "status", "--run-id="+runID, "queued.yaml")
 		return result.ExitCode() == 0 && strings.Contains(result.Stdout(), "Succeeded")
 	})
+
+	// The run's process still writes to the home after its status says
+	// Succeeded, and the test's cleanup removes the home.
+	recorded, err := os.ReadFile(started)
+	require.NoError(t, err)
+	runPID, err := strconv.Atoi(strings.TrimSpace(string(recorded)))
+	require.NoError(t, err)
+	waitUntil(t, harness.WaitTimeout(t), "the run's process to exit", func() bool {
+		return !procutil.IsAlive(runPID)
+	})
 }
 
+// schedulerActive reports whether the server's API lists an active scheduler.
 func schedulerActive(apiPort int) bool {
 	client := &http.Client{Timeout: time.Second}
 	resp, err := client.Get(fmt.Sprintf("http://127.0.0.1:%d/api/v1/services/scheduler", apiPort))

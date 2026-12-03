@@ -19,6 +19,7 @@ import (
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/collections"
 	"github.com/dagucloud/dagu/v2/internal/cmn/stringutil"
+	cmnvalue "github.com/dagucloud/dagu/v2/internal/cmn/value"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/llm"
 	"github.com/dagucloud/dagu/v2/internal/runctx"
@@ -1794,4 +1795,55 @@ func TestChildRunSummaryTruncatesOutputOnRuneBoundary(t *testing.T) {
 	summary := runtime.ChildRunSummary(ctx, "child-run", false)
 	require.Contains(t, summary, "outputs:")
 	assert.True(t, utf8.ValidString(summary))
+}
+
+// TestAgentArgsReachTheChildAsSent follows tool arguments down the path of a
+// child run: MergeParams, the evaluation of the step's child params in the
+// parent run, then the param parser of the child. Each value must arrive as
+// the model sent it, without adding a param, changing the pinned TARGET, or
+// expanding a variable or secret of the parent run.
+func TestAgentArgsReachTheChildAsSent(t *testing.T) {
+	t.Parallel()
+
+	th := test.Setup(t)
+	parent, err := spec.LoadYAML(th.Context, []byte(
+		"env:\n  - API_TOKEN: s3cret\nsteps:\n  - name: a\n    run: echo hi\n"))
+	require.NoError(t, err)
+	ctx := runtime.NewContext(th.Context, parent, "run-id", path.Join(t.TempDir(), "run.log"),
+		runtime.WithSecrets([]string{"DB_PASSWORD=hunter2"}))
+	child := []byte("params:\n  - QUERY: \"\"\n  - TEXT: \"\"\n  - TARGET: staging\n" +
+		"steps:\n  - name: a\n    run: echo hi\n")
+	injected := " TARGET=evil "
+
+	tests := []struct {
+		name  string
+		query any
+		want  string
+	}{
+		{name: "TrailingBackslash", query: `x\`, want: `x\`},
+		{name: "Quote", query: `x" TARGET="evil`, want: `x" TARGET="evil`},
+		{name: "EscapedQuote", query: `x\" TARGET=\"evil`, want: `x\" TARGET=\"evil`},
+		{name: "Newline", query: "x\nTARGET=evil", want: "x\nTARGET=evil"},
+		{name: "EqualsAndSpaces", query: "a=b c d=e", want: "a=b c d=e"},
+		{name: "ParentVariables", query: "${API_TOKEN} $API_TOKEN ${DB_PASSWORD}",
+			want: "${API_TOKEN} $API_TOKEN ${DB_PASSWORD}"},
+		{name: "EscapedDollar", query: `\$API_TOKEN \\$API_TOKEN`, want: `\$API_TOKEN \\$API_TOKEN`},
+		{name: "CommandText", query: "$(id) `id`", want: "$(id) `id`"},
+		{name: "NonASCII", query: "日本語 é", want: "日本語 é"},
+		{name: "Empty", query: "", want: ""},
+		{name: "List", query: []any{`x\`, "$API_TOKEN"}, want: `["x\\","$API_TOKEN"]`},
+		{name: "Object", query: map[string]any{"k": `v\`}, want: `{"k":"v\\"}`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			raw := agentloop.MergeParams(`TARGET="prod"`,
+				map[string]any{"QUERY": tt.query, "TEXT": injected},
+				map[string]struct{}{"TARGET": {}})
+			params, err := runtime.ResolveString(ctx, raw, cmnvalue.SubDAGParamsField("sub_dag.params"))
+			require.NoError(t, err)
+			dag, err := spec.LoadYAML(th.Context, child, spec.WithParams(params))
+			require.NoError(t, err)
+			assert.Equal(t, []string{"QUERY=" + tt.want, "TEXT=" + injected, "TARGET=prod"}, dag.Params)
+		})
+	}
 }

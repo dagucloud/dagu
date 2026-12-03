@@ -5,8 +5,10 @@ package runtime
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"os"
@@ -42,6 +44,38 @@ func isContinuousStep(step ir.Step) bool {
 	return rp.RepeatMode != "" && rp.Limit <= 0
 }
 
+// UnboundedRepeatError reports a step that repeats without a limit and that
+// the ConditionOverride gives a limit of 0. The step fails with it before it
+// starts, and the run stops.
+type UnboundedRepeatError struct {
+	// Step is the name of the step.
+	Step string
+	// Limit is the step's resolved repeat limit.
+	Limit int
+}
+
+func (e *UnboundedRepeatError) Error() string {
+	return fmt.Sprintf("repeat limit %d leaves the step continuous; mock it with results", e.Limit)
+}
+
+// continuousLimit returns how many executions the condition override lets a
+// continuous node run, or 0 when nothing bounds the node. A node that the
+// override gives no execution is an UnboundedRepeatError.
+func (r *Runner) continuousLimit(node *Node) (int, error) {
+	if r.conditions == nil || r.dry || !isContinuousStep(node.Step()) {
+		return 0, nil
+	}
+	limit, ok := r.conditions.ContinuousLimit(node.Step())
+	switch {
+	case !ok:
+		return 0, nil
+	case limit <= 0:
+		return 0, &UnboundedRepeatError{Step: node.Name(), Limit: node.Step().RepeatPolicy.Limit}
+	default:
+		return limit, nil
+	}
+}
+
 // sampleRecorderOpener opens the store of samples of one step.
 type sampleRecorderOpener func(ctx context.Context, dir string, opts samples.Options) (samples.Recorder, error)
 
@@ -59,6 +93,10 @@ type continuousStep struct {
 
 	// execStart is the start of the execution that is running.
 	execStart time.Time
+	// limit, when positive, is the count of executions after which the node
+	// neither retries nor repeats. executions counts them.
+	limit      int
+	executions int
 
 	// lastWrite is the time of the last status write for this node.
 	lastWrite time.Time
@@ -88,13 +126,14 @@ const (
 )
 
 // newContinuousStep returns the state of a continuous node, or nil when the
-// node does not repeat without a limit.
-func (r *Runner) newContinuousStep(ctx context.Context, node *Node) *continuousStep {
+// node does not repeat without a limit. A positive limit ends the node after
+// that many executions.
+func (r *Runner) newContinuousStep(ctx context.Context, node *Node, limit int) *continuousStep {
 	if r.dry || !isContinuousStep(node.Step()) {
 		return nil
 	}
 	node.SetContinuous(true)
-	c := &continuousStep{runner: r, name: node.Name(), summaryAt: r.clock()}
+	c := &continuousStep{runner: r, name: node.Name(), summaryAt: r.clock(), limit: limit}
 	if r.attemptDir != "" {
 		c.dir = samples.Dir(r.attemptDir, node.Name())
 	}
@@ -109,10 +148,16 @@ func (c *continuousStep) beforeExecution(node *Node) {
 	if c == nil {
 		return
 	}
+	c.executions++
 	c.execStart = c.runner.clock()
 	// The output of an execution that succeeded does not stay once the next
 	// one has started. Executions that failed stay.
 	c.logs.begin(node.outputs.localLogPaths(), c.seen && !c.failed)
+}
+
+// spent reports whether the node ran every execution its limit allows.
+func (c *continuousStep) spent() bool {
+	return c != nil && c.limit > 0 && c.executions >= c.limit
 }
 
 // afterExecution records the sample of an execution that ended, and decides
@@ -270,16 +315,24 @@ func (c *continuousStep) close(ctx context.Context) {
 const (
 	logSegmentSize = 2 << 20
 	logSegments    = 4
-	logMaxSize     = logSegmentSize * logSegments
 )
 
-// boundedLogs keeps the step log files of a continuous step within logMaxSize.
-// The files are the ones that the node writes to in append mode, so the
-// changes are in place: a cut at the end, and a move of the tail to the start.
-// The methods run between two executions, when nothing writes to the files.
+// boundedLogs keeps the step log files of a continuous step within
+// logSegments segments. The files are the ones that the node writes to in
+// append mode, so the changes are in place: a cut at the end, and a move of
+// the tail to the start. The methods run between two executions, when
+// nothing writes to the files.
 type boundedLogs struct {
 	// starts maps a file to its size when the last execution started.
 	starts map[string]int64
+	// segment, when set, replaces logSegmentSize, so a test drops segments
+	// without writing megabytes.
+	segment int64
+}
+
+// segmentSize returns the size of one log segment.
+func (b *boundedLogs) segmentSize() int64 {
+	return cmp.Or(b.segment, logSegmentSize)
 }
 
 // begin notes the start of an execution. When dropLast is true it first removes
@@ -303,14 +356,17 @@ func (b *boundedLogs) begin(paths []string, dropLast bool) {
 	}
 }
 
-// end drops the oldest segment of a file that is larger than logMaxSize.
+// end drops the oldest segment of a file that is larger than logSegments
+// segments.
 func (b *boundedLogs) end(paths []string) {
+	segment := b.segmentSize()
+	maxSize := segment * logSegments
 	for _, p := range paths {
 		info, err := os.Stat(p)
-		if err != nil || info.Size() <= logMaxSize {
+		if err != nil || info.Size() <= maxSize {
 			continue
 		}
-		cut, err := dropHead(p, info.Size()-(logMaxSize-logSegmentSize))
+		cut, err := dropHead(p, info.Size()-(maxSize-segment), segment)
 		if err != nil {
 			continue
 		}
@@ -346,8 +402,9 @@ func (b *boundedLogs) lastStderrLine(path string) string {
 }
 
 // dropHead removes the first bytes of a file, rounded up to the next line
-// start, and returns the count removed. The file is rewritten in place.
-func dropHead(path string, want int64) (int64, error) {
+// start within a 32nd of a segment, and returns the count removed. The file
+// is rewritten in place, half a segment at a time.
+func dropHead(path string, want, segment int64) (int64, error) {
 	f, err := os.OpenFile(path, os.O_RDWR, 0) //nolint:gosec
 	if err != nil {
 		return 0, err
@@ -359,14 +416,14 @@ func dropHead(path string, want int64) (int64, error) {
 	}
 	cut := min(want, info.Size())
 	// Start the kept data at a line start when a newline is close.
-	probe := make([]byte, 64<<10)
+	probe := make([]byte, segment/32)
 	if n, _ := f.ReadAt(probe, cut-1); n > 0 {
 		if i := bytes.IndexByte(probe[:n], '\n'); i >= 0 {
 			cut += int64(i)
 		}
 	}
 	cut = min(cut, info.Size())
-	buf := make([]byte, 1<<20)
+	buf := make([]byte, segment/2)
 	var in, out int64 = cut, 0
 	for in < info.Size() {
 		n, err := f.ReadAt(buf, in)

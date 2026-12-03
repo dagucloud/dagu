@@ -17,6 +17,7 @@ import (
 	"strings"
 	"sync"
 	"syscall"
+	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/runenv"
 
@@ -32,6 +33,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/runtime/executor"
 	"github.com/dagucloud/dagu/v2/internal/runtime/modelusage"
 	"github.com/dagucloud/dagu/v2/internal/runtime/resourcelimit"
+	"github.com/dagucloud/dagu/v2/internal/runtime/untrusted"
 	"github.com/goccy/go-yaml"
 	dockerclient "github.com/moby/moby/client"
 )
@@ -91,6 +93,10 @@ type harnessExecutor struct {
 	promptSubmitted        bool
 	determinedStatus       ir.NodeStatus
 	hasDeterminedStatus    bool
+	// reconcileInterval and jobGracePeriod replace managedReconcileInterval
+	// and managedJobGracePeriod when set.
+	reconcileInterval time.Duration
+	jobGracePeriod    time.Duration
 
 	// container-run state (SDK path); set under mu while a containerized step runs
 	containerClient *dockerexec.Client
@@ -325,6 +331,10 @@ func (e *harnessExecutor) Run(ctx context.Context) error {
 	return nil
 }
 
+// RunsUntrusted implements executor.UntrustedRunner: each process of the
+// harness starts through untrusted.StartManagedProcess.
+func (*harnessExecutor) RunsUntrusted() {}
+
 func (e *harnessExecutor) isStopRequested() bool {
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -333,12 +343,26 @@ func (e *harnessExecutor) isStopRequested() bool {
 
 // runOnce dispatches one provider attempt to its protocol and execution backend.
 func (e *harnessExecutor) runOnce(ctx context.Context, cfg providerConfig) (*os.File, error) {
+	hasRootContainer := rootContainerConfigured(ctx)
+	if untrusted.FromContext(ctx) != nil {
+		// An untrusted step runs its agent as a process of the host, never in a
+		// container or in the managed OpenCode service of the server (Spec 103).
+		if e.step.Container != nil || hasRootContainer {
+			return nil, fmt.Errorf("harness: untrusted step %q cannot run in a container", e.step.Name)
+		}
+		if cfg.managed {
+			if cfg.required {
+				return nil, fmt.Errorf("harness: untrusted step %q cannot use the managed OpenCode service", e.step.Name)
+			}
+			_, _ = fmt.Fprintln(e.stderrWriter(), "harness: using legacy OpenCode CLI because the step is untrusted")
+			cfg.managed = false
+		}
+	}
 	if cfg.definition != nil && cfg.definition.Protocol == ir.HarnessProtocolACP {
 		// An ACP agent does not report what its models used.
 		modelusage.FromContext(ctx).MarkNotReported(cfg.name)
 		return e.runACP(ctx, cfg)
 	}
-	hasRootContainer := rootContainerConfigured(ctx)
 	if cfg.managed && e.step.Container == nil && !hasRootContainer {
 		host, available, err := opencodehost.ConfigFromContext(ctx)
 		if err != nil && cfg.required {
@@ -458,7 +482,7 @@ func (e *harnessExecutor) invocationCommand(ctx context.Context, cfg providerCon
 		return nil, fmt.Errorf("harness: failed to resolve binary %q: %w", cfg.binaryName(), err)
 	}
 
-	cmd := exec.CommandContext(ctx, binaryPath, args...)
+	cmd := exec.CommandContext(ctx, binaryPath, args...) //nolint:gosec // Running the DAG's harness CLI is the step's purpose.
 	// The managed process owns cancellation so the entire process group stops
 	// before the cancellation result is reported.
 	cmd.Cancel = nil
@@ -869,7 +893,7 @@ func sharedContainerHarnessEnv(userEnv map[string]string) []string {
 }
 
 func (e *harnessExecutor) startAndWaitLocked(ctx context.Context, cmd *exec.Cmd, stdout *os.File, tw *executor.TailWriter, logEncoding string) (*os.File, error) {
-	process, err := cmdutil.StartManagedProcess(cmd)
+	process, err := untrusted.StartManagedProcess(ctx, cmd)
 	if err != nil {
 		e.exitCode = exitCodeFromError(err)
 		_ = cleanupStdoutSpool(stdout)

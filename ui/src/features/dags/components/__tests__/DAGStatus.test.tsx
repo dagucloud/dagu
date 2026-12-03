@@ -334,17 +334,17 @@ function dagStatusView(
 }
 
 beforeEach(() => {
-  Object.defineProperty(window, 'matchMedia', {
-    writable: true,
-    value: vi.fn().mockImplementation((query: string) => ({
+  vi.stubGlobal(
+    'matchMedia',
+    vi.fn().mockImplementation((query: string) => ({
       matches: false,
       media: query,
       onchange: null,
       addEventListener: vi.fn(),
       removeEventListener: vi.fn(),
       dispatchEvent: vi.fn(),
-    })),
-  });
+    }))
+  );
 });
 
 afterEach(() => {
@@ -879,9 +879,7 @@ describe('DAGStatus', () => {
       expect(
         screen.queryByRole('link', { name: /Open run/ })
       ).not.toBeInTheDocument();
-      expect(
-        screen.queryByText(/are on the run page/)
-      ).not.toBeInTheDocument();
+      expect(screen.queryByText(/are on the run page/)).not.toBeInTheDocument();
     });
 
     // The conversation of a waiting agent needs the full view of the run.

@@ -458,12 +458,15 @@ a refused page ends its error with the same sentence, since the refusal
 usually explains the failure. A step that fails on a refused page keeps the
 recordings it replayed, since the refusal says nothing about them.
 
-An action that leaves the browser on a bot check of any of these kinds, such
-as `goto` or an `act` that loads a page, waits up to 10 seconds for the
-check to pass, as a check that needs no person does by loading the page it
-stood in for, and then lets the page settle as any new page does. A check
-still shown after the wait is reported as above and fails the operations
-that follow as above.
+An action that leaves the browser on a bot check that can pass without a
+person, such as `goto` or an `act` that loads a page, waits up to 10 seconds
+for the check to pass, as such a check does by loading the page it stood in
+for, and then lets the page settle as any new page does. Cloudflare's check,
+an AWS WAF challenge, and a Cloudflare Turnstile can pass without a person.
+An AWS WAF CAPTCHA, a reCAPTCHA, and an hCaptcha pass only when a person
+answers them, so no action waits for them. A check still shown after the
+wait, or one that needs a person, is reported as above and fails the
+operations that follow as above.
 
 ### Artifacts
 
@@ -548,9 +551,18 @@ check, and nothing for an operation that decides nothing, such as `goto`.
 
 A successful `act` records the actions it performed. A later run of the same
 step on the same host replays them without a model request when the operation
-position, instruction, and page URL without query or fragment match, unless
-the act's choice is `every_run`. When a replay fails, the step asks the model
-again, or fails under `never` (see How much AI decides).
+position, instruction, and page URL match, unless the act's choice is
+`every_run`. The URL is compared without its query or fragment, and a path
+segment that looks like a record ID matches any other, so `/orders/4812/edit`
+and `/orders/4813/edit` are one page. Such a segment is all digits, or
+letters, digits, `-`, and `_` with at least two digits, other than a version
+such as `v2` or `v10`; `edit`, `new`, `step-1`, and `page2` are not. A
+recording whose actions type one of its page's record IDs, such as an order
+number read off `/orders/4812/edit`, replays on that record only. A record's
+own recording, one of those or one made before record IDs were ignored,
+replays on it before the recording the record's page shares. When a
+replay fails, the step asks the model again, or fails under `never` (see How
+much AI decides).
 An `act`'s recording replays only on a run its actions fit. A variable the
 instruction names that no recorded action uses, in its arguments, its
 element's name, or the row text that tells its element apart, such as a
@@ -560,7 +572,7 @@ another value does not replay: the model acts and its actions replace the
 recording, and under `never` the act fails with `its recording does nothing
 with %item%, so it fits only the value %item% had when it was recorded`. An
 approved commit act replays the actions a person approved, whatever the
-values.
+values, only on the page it was approved for, record ID included.
 If the step succeeds, the model's new actions replace the recording; an act
 that records no actions, such as one whose click loaded a new document before
 it reported back, removes the recording instead, unless another run of the step

@@ -122,6 +122,13 @@ type Node struct {
 	// AgentState stores the goal progress of an agent DAG's agent
 	// step, so a suspended run resumes with its task list intact.
 	AgentState json.RawMessage `json:"agentState,omitempty"`
+	// SkippedByNodeList marks a step with nodes that the run's node list left
+	// with no node. Like SkippedByRetry, it does not block later steps.
+	SkippedByNodeList bool `json:"skippedByNodeList,omitempty"`
+	// RetryNodeRunsDir is the directory of the node run records whose nodes
+	// a retry of this step with nodes keeps: those of the step's latest
+	// attempt that recorded its nodes (RFC 013 §Retry).
+	RetryNodeRunsDir string `json:"retryNodeRunsDir,omitempty"`
 	// HumanTaskCompletedBy records who completed this human task.
 	HumanTaskCompletedBy string `json:"humanTaskCompletedBy,omitempty"`
 	// HumanTaskCompletedByID records the subject ID that completed this human task.
@@ -164,6 +171,17 @@ type Node struct {
 	// ModelUsage is what the step's calls to models used, over every attempt
 	// of the step in this run.
 	ModelUsage *StepModelUsage `json:"modelUsage,omitempty"`
+	// Connection is the connection the step's latest attempt used.
+	Connection *NodeConnection `json:"connection,omitempty"`
+	// ConnectionCause names the connections that caused the failure of the
+	// sub-DAG runs of the step's latest attempt, when each failed run had
+	// one, as DAGRunStatus.ConnectionCause gives it.
+	ConnectionCause []string `json:"connectionCause,omitempty"`
+	// StdoutStart and StderrStart are the sizes of Stdout and Stderr when the
+	// latest execution started, in the status of the process that ran it. A
+	// stored status does not hold them.
+	StdoutStart int64 `json:"-"`
+	StderrStart int64 `json:"-"`
 
 	// outputsValueFrom and stepOutputsValueFrom name the output field whose
 	// value a stored node repeats, so a status file holds that value once.
@@ -171,6 +189,39 @@ type Node struct {
 	outputsValueFrom     string
 	stepOutputsValueFrom string
 }
+
+// NodeConnection is the connection a step used (Spec 107 §Run Records).
+type NodeConnection struct {
+	Name string `json:"name"`
+	// Account is the account the connection acts as, such as an email
+	// address. It is empty before the connection's first connect.
+	Account string `json:"account,omitempty"`
+	// Failure is set when the latest token request of the step's attempt
+	// failed because the connection could hand out no token.
+	Failure ConnectionFailure `json:"failure,omitempty"`
+}
+
+// Clone returns a copy of c.
+func (c *NodeConnection) Clone() *NodeConnection {
+	if c == nil {
+		return nil
+	}
+	clone := *c
+	return &clone
+}
+
+// ConnectionFailure is why a connection handed a step no token. Either
+// value needs the connection connected again.
+type ConnectionFailure string
+
+const (
+	// ConnectionReconnectRequired is a connection that was never connected,
+	// or that has no refresh token.
+	ConnectionReconnectRequired ConnectionFailure = "reconnect_required"
+	// ConnectionNeedsAttention is a connection that needs reconnecting or
+	// whose app is invalid: the states that send connection.needs_attention.
+	ConnectionNeedsAttention ConnectionFailure = "needs_attention"
+)
 
 // MaskedOutputs names the outputs of a node whose stored text secret masking
 // changed, by how a step reads them. The original text is not stored, so a run

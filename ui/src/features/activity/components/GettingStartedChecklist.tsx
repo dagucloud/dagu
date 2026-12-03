@@ -8,6 +8,7 @@ import { Button } from '@/components/ui/button';
 import CreateDAGButton from '@/features/dags/components/common/CreateDAGButton';
 import { useI18n } from '@/i18n/I18nProvider';
 import { cn } from '@/lib/utils';
+import { connectionsPath } from '@/pages/connections/shared';
 import type { GettingStartedStep } from '../hooks/useGettingStarted';
 
 const SCHEDULING_DOCS_URL = 'https://docs.dagu.sh/writing-workflows/scheduling';
@@ -17,6 +18,7 @@ const STEP_TITLES: Record<GettingStartedStep['id'], string> = {
   create: 'Create your own workflow',
   schedule: 'Put a workflow on a schedule',
   alert: 'Get alerted when something fails',
+  account: 'Connect an account',
   ai: 'Connect an AI app',
 };
 
@@ -34,6 +36,8 @@ function stepDetail(step: GettingStartedStep): string {
       return step.canConnect
         ? 'Get an email from Dagu Console when a workflow fails or this server stops, or send failures to a notification channel.'
         : 'Send failures to Slack, email, or a webhook.';
+    case 'account':
+      return 'Sign in to an OAuth account once, and let workflows call its APIs and MCP tools by name.';
     case 'ai':
       return 'Let Claude, ChatGPT, or a coding agent run and edit workflows here over MCP.';
   }
@@ -77,6 +81,14 @@ function StepActions({ step }: { step: GettingStartedStep }) {
             </Button>
           )}
         </>
+      );
+    case 'account':
+      return (
+        <Button asChild variant="outline">
+          <Link to={connectionsPath(step.workspace)}>
+            {ts('Open Connections')}
+          </Link>
+        </Button>
       );
     case 'ai':
       return (

@@ -24,4 +24,16 @@ export default defineMessages({
     'Show less': '折りたたむ',
     'Required key': '必須キー',
   },
+  de: {
+    'Reload the workflow, its runs and the latest run from the server':
+      'Ablauf, seine Läufe und den neuesten Lauf neu vom Server laden',
+    'Show less': 'Weniger anzeigen',
+    'Required key': 'Pflichtschlüssel',
+  },
+  fr: {
+    'Reload the workflow, its runs and the latest run from the server':
+      'Recharger depuis le serveur le workflow, ses exécutions et la dernière exécution',
+    'Show less': 'Afficher moins',
+    'Required key': 'Clé obligatoire',
+  },
 });

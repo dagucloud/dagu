@@ -6,9 +6,11 @@ package coordinator
 import (
 	"bytes"
 	"context"
+	cryptorand "crypto/rand"
 	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -38,7 +40,6 @@ import (
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials"
-	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/health/grpc_health_v1"
 	"google.golang.org/grpc/status"
 )
@@ -140,8 +141,9 @@ const (
 
 // clientImpl is the concrete implementation
 type clientImpl struct {
-	config   *Config
-	registry serviceregistry.ServiceRegistry
+	config    *Config
+	registry  serviceregistry.ServiceRegistry
+	transport *clientTransport
 
 	clientsMu sync.RWMutex
 	clients   map[string]*client // Cache of gRPC clients by coordinator ID
@@ -169,6 +171,7 @@ type client struct {
 	address      string
 	startedAt    time.Time
 	conn         *grpc.ClientConn
+	link         *connLink
 	client       coordinatorv1.CoordinatorServiceClient
 	healthClient grpc_health_v1.HealthClient
 }
@@ -224,6 +227,7 @@ func New(registry serviceregistry.ServiceRegistry, config *Config) Client {
 	return &clientImpl{
 		config:            config,
 		registry:          registry,
+		transport:         newClientTransport(config),
 		clients:           make(map[string]*client),
 		ownerRoutes:       make(map[string]serviceregistry.HostInfo),
 		ownerFailures:     make(map[string]string),
@@ -240,14 +244,22 @@ func (cli *clientImpl) Dispatch(ctx context.Context, req dispatch.DispatchReques
 	if task == nil {
 		return fmt.Errorf("dispatch task is nil")
 	}
-	if err := cli.prepareTaskWorkspace(ctx, task); err != nil {
-		if !errors.Is(err, runtimeexec.ErrDAGWorkspaceSourceUnavailable) {
-			return err
-		}
+	// Uploading the workspace admits nothing, so it ends as soon as the
+	// call's attempts stop.
+	prepareCtx, cancelPrepare := contextUntilAttemptStop(ctx)
+	err := cli.prepareTaskWorkspace(prepareCtx, task)
+	cancelPrepare()
+	if err != nil && !errors.Is(err, runtimeexec.ErrDAGWorkspaceSourceUnavailable) {
+		return err
 	}
 	protoTask, err := convert.DispatchTaskToProto(task)
 	if err != nil {
 		return err
+	}
+	if protoTask.AttemptId == "" {
+		// The coordinator recognizes a retry of this call by its attempt ID,
+		// so a retry after a lost reply does not admit the run twice.
+		protoTask.AttemptId = newDispatchAttemptID()
 	}
 
 	logger.Info(ctx, "Client dispatching task",
@@ -264,7 +276,7 @@ func (cli *clientImpl) Dispatch(ctx context.Context, req dispatch.DispatchReques
 
 	policy := backoff.WithJitter(basePolicy, backoff.FullJitter)
 
-	return backoff.Retry(ctx, func(ctx context.Context) error {
+	attempt := func(ctx context.Context) error {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
@@ -318,7 +330,79 @@ func (cli *clientImpl) Dispatch(ctx context.Context, req dispatch.DispatchReques
 
 			return nil
 		})
-	}, policy, nil)
+	}
+
+	// Once the call's attempts stop (WithAttemptStop), the attempt in flight
+	// runs on under ctx, and the call returns as soon as it ends.
+	retryCtx, cancelRetries := contextUntilAttemptStop(ctx)
+	defer cancelRetries()
+	var lastErr error
+	err = backoff.Retry(retryCtx, func(context.Context) error {
+		lastErr = attempt(ctx)
+		return lastErr
+	}, policy, func(err error) bool {
+		return !errors.Is(err, backoff.ErrPermanent) && !attemptsStopped(ctx)
+	})
+	if err != nil && ctx.Err() == nil && attemptsStopped(ctx) {
+		if lastErr != nil {
+			return lastErr
+		}
+		return errAttemptsStopped
+	}
+	return err
+}
+
+// errAttemptsStopped is the error of a call whose attempts stopped before
+// any attempt ended.
+var errAttemptsStopped = errors.New("the call stopped before it reached a coordinator")
+
+// attemptStopKey is the context key of the channel WithAttemptStop sets.
+type attemptStopKey struct{}
+
+// WithAttemptStop returns ctx for a Dispatch call that starts no new attempt,
+// retry, or fallback to another coordinator once stop is closed. An attempt
+// already in flight runs on until it ends or ctx is done.
+func WithAttemptStop(ctx context.Context, stop <-chan struct{}) context.Context {
+	return context.WithValue(ctx, attemptStopKey{}, stop)
+}
+
+// attemptsStopped reports whether the attempts of the call with ctx stopped.
+func attemptsStopped(ctx context.Context) bool {
+	stop, _ := ctx.Value(attemptStopKey{}).(<-chan struct{})
+	if stop == nil {
+		return false
+	}
+	select {
+	case <-stop:
+		return true
+	default:
+		return false
+	}
+}
+
+// contextUntilAttemptStop returns a child of ctx that is also done once the
+// attempts of the call with ctx stop.
+func contextUntilAttemptStop(ctx context.Context) (context.Context, context.CancelFunc) {
+	child, cancel := context.WithCancel(ctx)
+	stop, _ := ctx.Value(attemptStopKey{}).(<-chan struct{})
+	if stop != nil {
+		go func() {
+			select {
+			case <-stop:
+				cancel()
+			case <-child.Done():
+			}
+		}()
+	}
+	return child, cancel
+}
+
+// newDispatchAttemptID returns a random 48-bit attempt ID, so a new attempt
+// does not take the ID of an earlier attempt of the run.
+func newDispatchAttemptID() string {
+	b := make([]byte, 6)
+	_, _ = cryptorand.Read(b) // Read never returns an error.
+	return hex.EncodeToString(b)
 }
 
 func (cli *clientImpl) prepareTaskWorkspace(ctx context.Context, task *dispatch.DispatchTask) error {
@@ -375,13 +459,16 @@ func (cli *clientImpl) prepareTaskWorkspace(ctx context.Context, task *dispatch.
 // Poll implements Client.
 func (cli *clientImpl) Poll(ctx context.Context, policy backoff.RetryPolicy, req *coordinatorv1.PollRequest) (*coordinatorv1.Task, error) {
 	var task *coordinatorv1.Task
+	// A refusal as revoked is final, so it ends the retry without the
+	// retry's own logs and is returned as is.
+	var removed error
 	err := backoff.Retry(ctx, func(ctx context.Context) error {
 		members, err := cli.getCoordinatorMembers(ctx)
 		if err != nil {
 			return err
 		}
 
-		return cli.attemptCall(ctx, members, func(ctx context.Context, member serviceregistry.HostInfo, client *client) error {
+		err = cli.attemptCall(ctx, members, func(ctx context.Context, member serviceregistry.HostInfo, client *client) error {
 			resp, err := client.client.Poll(ctx, req)
 			if err != nil {
 				return fmt.Errorf("failed to poll task from coordinator %s: %w", member.ID, err)
@@ -399,8 +486,15 @@ func (cli *clientImpl) Poll(ctx context.Context, policy backoff.RetryPolicy, req
 
 			return nil
 		})
-
+		if IsWorkerRemoved(err) {
+			removed = err
+			return nil
+		}
+		return err
 	}, policy, nil)
+	if removed != nil {
+		return nil, removed
+	}
 
 	return task, err
 }
@@ -423,6 +517,12 @@ func (cli *clientImpl) attemptCall(ctx context.Context, members []serviceregistr
 		if err := ctx.Err(); err != nil {
 			return err
 		}
+		if attemptsStopped(ctx) {
+			if lastErr == nil {
+				lastErr = errAttemptsStopped
+			}
+			return lastErr
+		}
 
 		// Get or create client for this coordinator
 		client, err := cli.getOrCreateDiscoveredClient(member)
@@ -437,16 +537,31 @@ func (cli *clientImpl) attemptCall(ctx context.Context, members []serviceregistr
 			continue
 		}
 
-		// Check if the coordinator is healthy
-		if err := cli.isHealthy(ctx, client); err != nil {
+		// Check if the coordinator is healthy. The check changes nothing, so
+		// it ends as soon as the call's attempts stop.
+		healthCtx, cancelHealth := contextUntilAttemptStop(ctx)
+		err = cli.isHealthy(healthCtx, client)
+		cancelHealth()
+		if err != nil {
+			lastErr = err
+			// A check the stop cut off says nothing about the coordinator.
+			if attemptsStopped(ctx) {
+				continue
+			}
 			logger.Warn(ctx, "Failed to check coordinator health",
 				slog.String("coordinator-id", member.ID),
 				tag.Host(member.Host),
 				tag.Port(member.Port),
 				tag.Error(err))
 			cli.recordFailure(err)
-			lastErr = err
 			continue
+		}
+		// The stop can come after a passing check. No request starts after it.
+		if attemptsStopped(ctx) {
+			if lastErr == nil {
+				lastErr = errAttemptsStopped
+			}
+			return lastErr
 		}
 
 		// Create request
@@ -459,7 +574,9 @@ func (cli *clientImpl) attemptCall(ctx context.Context, members []serviceregistr
 			cli.recordFailure(err)
 
 			// Permanent errors (e.g. selector mismatch) should not try other coordinators.
-			if errors.Is(err, backoff.ErrPermanent) {
+			// A revoked certificate is refused by each coordinator once it
+			// rereads the revoked set, so one refusal decides.
+			if errors.Is(err, backoff.ErrPermanent) || IsWorkerRemoved(err) {
 				return err
 			}
 			lastErr = err
@@ -892,7 +1009,8 @@ func (cli *clientImpl) getOrCreateClientWithAddressRefresh(member serviceregistr
 	if c, exists := cli.clients[key]; exists &&
 		(!refreshAddress ||
 			isOlderCoordinatorIncarnation(member.StartedAt, c.startedAt) ||
-			(c.address == address && !member.StartedAt.After(c.startedAt))) {
+			(c.address == address && !member.StartedAt.After(c.startedAt))) &&
+		!c.link.stale() {
 		cli.clientsMu.RUnlock()
 		return c, nil
 	}
@@ -902,12 +1020,17 @@ func (cli *clientImpl) getOrCreateClientWithAddressRefresh(member serviceregistr
 	cli.clientsMu.Lock()
 	defer cli.clientsMu.Unlock()
 
-	// Double-check after acquiring write lock
+	// Double-check after acquiring write lock. A connection whose transport
+	// would change is replaced at its address.
+	redial := false
 	if c, exists := cli.clients[key]; exists {
-		if !refreshAddress || isOlderCoordinatorIncarnation(member.StartedAt, c.startedAt) {
+		redial = c.link.stale()
+		switch {
+		case redial:
+			address = c.address
+		case !refreshAddress || isOlderCoordinatorIncarnation(member.StartedAt, c.startedAt):
 			return c, nil
-		}
-		if c.address == address {
+		case c.address == address:
 			if member.StartedAt.After(c.startedAt) {
 				c.startedAt = member.StartedAt
 			}
@@ -916,7 +1039,7 @@ func (cli *clientImpl) getOrCreateClientWithAddressRefresh(member serviceregistr
 	}
 
 	// Create new client
-	c, err := cli.createClient(member)
+	c, err := cli.createClient(address)
 	if err != nil {
 		return nil, err
 	}
@@ -925,7 +1048,13 @@ func (cli *clientImpl) getOrCreateClientWithAddressRefresh(member serviceregistr
 	}
 
 	if stale, exists := cli.clients[key]; exists {
-		_ = stale.conn.Close()
+		if redial {
+			c.startedAt = stale.startedAt
+			// Its calls in flight end on the connection they started on.
+			stale.link.retire()
+		} else {
+			_ = stale.conn.Close()
+		}
 	}
 
 	// Cache it
@@ -937,26 +1066,27 @@ func isOlderCoordinatorIncarnation(candidate, current time.Time) bool {
 	return !candidate.IsZero() && !current.IsZero() && candidate.Before(current)
 }
 
-// createClient creates a new gRPC client for the given coordinator
-func (cli *clientImpl) createClient(member serviceregistry.HostInfo) (*client, error) {
+// createClient creates a new gRPC client for the coordinator at address
+func (cli *clientImpl) createClient(address string) (*client, error) {
 	// Get dial options based on TLS configuration
 	dialOpts, err := getDialOptions(cli.config)
 	if err != nil {
 		return nil, fmt.Errorf("failed to configure gRPC connection: %w", err)
 	}
-
-	// Construct address from host and port
-	address := coordinatorAddress(member)
+	link, linkOpts := cli.transport.newLink(address)
+	dialOpts = append(dialOpts, linkOpts...)
 
 	// Create gRPC connection
 	conn, err := grpc.NewClient(address, dialOpts...)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create coordinator client for %s: %w", address, err)
 	}
+	link.conn = conn
 
 	return &client{
 		address:      address,
 		conn:         conn,
+		link:         link,
 		client:       coordinatorv1.NewCoordinatorServiceClient(conn),
 		healthClient: grpc_health_v1.NewHealthClient(conn),
 	}, nil
@@ -972,6 +1102,8 @@ func (cli *clientImpl) Cleanup(ctx context.Context) error {
 			logger.Error(ctx, "Failed to close connection", slog.String("coordinator-id", id), tag.Error(err))
 		}
 	}
+
+	cli.transport.closeAllRetired()
 
 	// Clear the map
 	cli.clients = make(map[string]*client)
@@ -1162,7 +1294,44 @@ func selectAuthoritativeWorker(current, candidate *coordinatorv1.WorkerInfo) *co
 	if candidate.LastHeartbeatAt > current.LastHeartbeatAt {
 		return candidate
 	}
+	if candidate.LastHeartbeatAt == current.LastHeartbeatAt {
+		fillWorkerMetadata(current, candidate)
+	}
 	return current
+}
+
+// fillWorkerMetadata sets on worker the fields it lacks and other has. Both
+// report the same heartbeat, from coordinators that share the heartbeat
+// records, and one of them may predate a field.
+func fillWorkerMetadata(worker, other *coordinatorv1.WorkerInfo) {
+	if worker.Version == "" {
+		worker.Version = other.Version
+	}
+	if worker.Connection == coordinatorv1.WorkerConnection_WORKER_CONNECTION_UNSPECIFIED {
+		worker.Connection = other.Connection
+		worker.PlaintextReason = other.PlaintextReason
+	}
+	if worker.Environment == coordinatorv1.HostEnvironment_HOST_ENVIRONMENT_UNSPECIFIED {
+		worker.Environment = other.Environment
+	}
+	// Certificate fields belong to a certificate heartbeat only, never to
+	// one a newer coordinator reports as on the peer token.
+	certificateRow := worker.Connection == coordinatorv1.WorkerConnection_WORKER_CONNECTION_UNSPECIFIED ||
+		worker.Connection == coordinatorv1.WorkerConnection_WORKER_CONNECTION_CERTIFICATE
+	if worker.CertificateId == "" && certificateRow {
+		worker.CertificateId = other.CertificateId
+		worker.InviteId = other.InviteId
+	}
+	// A report of the same certificate may lack its invite.
+	if worker.InviteId == "" && worker.CertificateId != "" && worker.CertificateId == other.CertificateId {
+		worker.InviteId = other.InviteId
+	}
+	// Removing describes a certificate, and heartbeats in the same second
+	// may carry two. For the same one, a coordinator that has not reread
+	// the removals yet reports false.
+	if worker.CertificateId != "" && worker.CertificateId == other.CertificateId {
+		worker.Removing = worker.Removing || other.Removing
+	}
 }
 
 // Heartbeat sends a heartbeat to coordinators and returns the response
@@ -1209,6 +1378,9 @@ func (cli *clientImpl) Heartbeat(ctx context.Context, req *coordinatorv1.Heartbe
 		cancel()
 		if lastErr == nil {
 			return resp, nil
+		}
+		if IsWorkerRemoved(lastErr) {
+			return nil, lastErr
 		}
 	}
 	return nil, heartbeatContextError(ctx, lastErr)
@@ -1421,6 +1593,12 @@ func shuffleCoordinatorMembers(members []serviceregistry.HostInfo) {
 
 // GetDAGRunStatus retrieves the status of a DAG run from the coordinator.
 func (cli *clientImpl) GetDAGRunStatus(ctx context.Context, dagName, dagRunID string, rootRef *ir.DAGRunRef) (*dispatch.DAGRunStatusResult, error) {
+	return cli.getDAGRunStatus(ctx, dispatch.ProjectScope{}, dagName, dagRunID, rootRef)
+}
+
+// getDAGRunStatus retrieves the status of a DAG run of the runs scope
+// addresses.
+func (cli *clientImpl) getDAGRunStatus(ctx context.Context, scope dispatch.ProjectScope, dagName, dagRunID string, rootRef *ir.DAGRunRef) (*dispatch.DAGRunStatusResult, error) {
 	members, err := cli.getCoordinatorMembers(ctx)
 	if err != nil {
 		return nil, err
@@ -1429,6 +1607,7 @@ func (cli *clientImpl) GetDAGRunStatus(ctx context.Context, dagName, dagRunID st
 	req := &coordinatorv1.GetDAGRunStatusRequest{
 		DagName:  dagName,
 		DagRunId: dagRunID,
+		Project:  convert.ProjectScopeToProto(scope),
 	}
 
 	// Include root reference for sub-DAG queries
@@ -1469,13 +1648,21 @@ func (cli *clientImpl) GetDAGRunStatus(ctx context.Context, dagName, dagRunID st
 
 // GetDAG retrieves a DAG definition (raw YAML spec) from the coordinator's DAG store.
 func (cli *clientImpl) GetDAG(ctx context.Context, name string) (string, error) {
+	return cli.getDAG(ctx, dispatch.ProjectScope{}, nil, name)
+}
+
+// getDAG retrieves a DAG definition of the project scope addresses, for the
+// attempt caller names.
+func (cli *clientImpl) getDAG(ctx context.Context, scope dispatch.ProjectScope, caller *coordinatorv1.CallerAttempt, name string) (string, error) {
 	members, err := cli.getCoordinatorMembers(ctx)
 	if err != nil {
 		return "", err
 	}
 
 	req := &coordinatorv1.GetDAGRequest{
-		Name: name,
+		Name:    name,
+		Project: convert.ProjectScopeToProto(scope),
+		Caller:  caller,
 	}
 
 	var resp *coordinatorv1.GetDAGResponse
@@ -1501,6 +1688,12 @@ func (cli *clientImpl) GetDAG(ctx context.Context, name string) (string, error) 
 
 // RequestCancel requests cancellation of a DAG run through the coordinator
 func (cli *clientImpl) RequestCancel(ctx context.Context, dagName, dagRunID string, rootRef *ir.DAGRunRef) error {
+	return cli.requestCancel(ctx, dispatch.ProjectScope{}, dagName, dagRunID, rootRef)
+}
+
+// requestCancel requests cancellation of a DAG run of the runs scope
+// addresses.
+func (cli *clientImpl) requestCancel(ctx context.Context, scope dispatch.ProjectScope, dagName, dagRunID string, rootRef *ir.DAGRunRef) error {
 	members, err := cli.getCoordinatorMembers(ctx)
 	if err != nil {
 		return err
@@ -1509,6 +1702,7 @@ func (cli *clientImpl) RequestCancel(ctx context.Context, dagName, dagRunID stri
 	req := &coordinatorv1.RequestCancelRequest{
 		DagName:  dagName,
 		DagRunId: dagRunID,
+		Project:  convert.ProjectScopeToProto(scope),
 	}
 
 	// Include root reference for sub-DAG cancellation
@@ -1731,7 +1925,9 @@ func getWorkspaceBundleFromMember(ctx context.Context, client *client, digest st
 	return data, nil
 }
 
-// getDialOptions returns the appropriate gRPC dial options based on TLS configuration
+// getDialOptions returns the appropriate gRPC dial options based on TLS
+// configuration. A client that picks its transport per connection gets its
+// credentials from its clientTransport instead.
 func getDialOptions(config *Config) ([]grpc.DialOption, error) {
 	var opts []grpc.DialOption
 
@@ -1739,17 +1935,31 @@ func getDialOptions(config *Config) ([]grpc.DialOption, error) {
 		grpc.MaxCallRecvMsgSize(grpcMaxMsgSize),
 		grpc.MaxCallSendMsgSize(grpcMaxMsgSize),
 	))
-	if config.Token != "" || config.TokenFile != "" {
+	// An invite worker's certificate takes the place of the peer token, and
+	// enrollment takes none.
+	if !config.inviteWorker() && (config.Token != "" || config.TokenFile != "") {
 		opts = append(opts, grpc.WithPerRPCCredentials(newPeerTokenCredentials(config.Token, config.TokenFile)))
 	}
+	opts = append(opts, grpc.WithPerRPCCredentials(h2cReasonCredentials{}))
 
+	if config.picksTransportPerConnection() {
+		return opts, nil
+	}
 	if config.Insecure {
-		// Use insecure connection (h2c)
-		opts = append(opts, grpc.WithTransportCredentials(insecure.NewCredentials()))
+		opts = append(opts, grpc.WithTransportCredentials(h2cCredentials{source: sourceInsecure}))
 		return opts, nil
 	}
 
-	// Configure TLS
+	tlsConfig, err := clientTLSConfig(config)
+	if err != nil {
+		return nil, err
+	}
+	opts = append(opts, grpc.WithTransportCredentials(credentials.NewTLS(tlsConfig)))
+	return opts, nil
+}
+
+// clientTLSConfig returns the TLS configuration that config dials with.
+func clientTLSConfig(config *Config) (*tls.Config, error) {
 	tlsConfig := &tls.Config{
 		MinVersion: tls.VersionTLS12,
 	}
@@ -1786,7 +1996,5 @@ func getDialOptions(config *Config) ([]grpc.DialOption, error) {
 		}
 		tlsConfig.RootCAs = certPool
 	}
-
-	opts = append(opts, grpc.WithTransportCredentials(credentials.NewTLS(tlsConfig)))
-	return opts, nil
+	return tlsConfig, nil
 }

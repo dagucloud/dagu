@@ -226,7 +226,7 @@ func (e *executorImpl) ensureDir(path string) error {
 	if e.cfg.DryRun {
 		return nil
 	}
-	if err := os.MkdirAll(path, 0o755); err != nil {
+	if err := os.MkdirAll(path, 0o755); err != nil { //nolint:gosec // a directory for the step's output keeps the usual mode
 		if os.IsPermission(err) {
 			return fmt.Errorf("%w: %w", ErrPermission, err)
 		}

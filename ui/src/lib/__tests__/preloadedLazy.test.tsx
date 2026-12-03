@@ -1,7 +1,7 @@
 // Copyright (C) 2026 Yota Hamada
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-import { render, screen } from '@testing-library/react';
+import { act, render, screen } from '@testing-library/react';
 import { Suspense, type ComponentType } from 'react';
 import { describe, expect, it } from 'vitest';
 import { preloadedLazy } from '../preloadedLazy';
@@ -32,6 +32,7 @@ describe('preloadedLazy', () => {
     const page = preloadedLazy(async () => ({ default: Page }));
     renderIn(page.Component);
     expect(screen.getByText('loading')).toBeInTheDocument();
-    expect(await screen.findByText('page')).toBeInTheDocument();
+    await act(async () => {});
+    expect(screen.getByText('page')).toBeInTheDocument();
   });
 });

@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/eventstore"
@@ -18,19 +19,106 @@ import (
 
 const defaultDAGRunInvalidationPollInterval = time.Second
 
+// serviceWakeWindow is the shortest time between two wakes of the DAG list
+// that the runs of service DAGs cause. See specs/100-service-run-history.md.
+const serviceWakeWindow = 10 * time.Second
+
+// wakeLimiter lets one wake pass in each window. A wake inside the window
+// stays pending and fires at the end of the window, so that the last change
+// shows. Later wakes while one is pending add nothing.
+type wakeLimiter struct {
+	mu     sync.Mutex
+	window time.Duration
+	now    func() time.Time
+	after  func(d time.Duration, f func()) (stop func() bool)
+	last   time.Time
+	// pending stops the wake that waits for the end of the window, or is nil
+	// when none waits.
+	pending func() bool
+}
+
+func newWakeLimiter(window time.Duration) *wakeLimiter {
+	return &wakeLimiter{
+		window: window,
+		now:    time.Now,
+		after: func(d time.Duration, f func()) func() bool {
+			return time.AfterFunc(d, f).Stop
+		},
+	}
+}
+
+// wake calls fire now, or at the end of the window when the last call is less
+// than one window old.
+func (l *wakeLimiter) wake(fire func()) {
+	l.mu.Lock()
+	if l.pending != nil {
+		l.mu.Unlock()
+		return
+	}
+	now := l.now()
+	if wait := l.last.Add(l.window).Sub(now); wait > 0 {
+		l.pending = l.after(wait, func() {
+			l.mu.Lock()
+			if l.pending == nil {
+				l.mu.Unlock()
+				return
+			}
+			l.pending = nil
+			l.last = l.now()
+			l.mu.Unlock()
+			fire()
+		})
+		l.mu.Unlock()
+		return
+	}
+	l.last = now
+	l.mu.Unlock()
+	fire()
+}
+
+// stop cancels the pending wake.
+func (l *wakeLimiter) stop() {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.pending != nil {
+		l.pending()
+		l.pending = nil
+	}
+}
+
+// wakeOrLimit calls fire at once, or through the limiter of the multiplexer
+// when the event is of a service DAG.
+func wakeOrLimit(mux *Multiplexer, service bool, fire func()) {
+	if service {
+		mux.serviceWakes.wake(fire)
+		return
+	}
+	fire()
+}
+
 // ServiceDAGNames returns the names of the DAGs that set a restart policy,
 // or false when they are not known without building a DAG listing. It is
 // called for each batch of events, so it must not wait on such a build.
 type ServiceDAGNames func() ([]string, bool)
 
+// DAGRunsChanged is told, after each read of DAG-run events, the snapshots of
+// the root runs whose state changed in them, in event order, possibly none. It
+// hears of a change before the topics that show the run wake.
+type DAGRunsChanged func(changes []*eventstore.DAGRunStatusSnapshot)
+
 // StartDAGRunEventInvalidation wakes the topics that show the runs of new
 // DAG-run events. serviceDAGs tells which events concern a service DAG;
 // when it is nil or does not know them, every event counts as one that may.
+// changed, when set, is told the DAGs whose runs changed after each read.
+// connectionsChanged, when set, is told of connection events before the
+// connection attention topic wakes.
 func StartDAGRunEventInvalidation(
 	ctx context.Context,
 	service *eventstore.Service,
 	mux *Multiplexer,
 	serviceDAGs ServiceDAGNames,
+	changed DAGRunsChanged,
+	connectionsChanged func(),
 	logger *slog.Logger,
 	pollInterval time.Duration,
 ) {
@@ -55,7 +143,7 @@ func StartDAGRunEventInvalidation(
 
 		for {
 			if !bootstrapped {
-				head, err := service.DAGRunHeadCursor(ctx)
+				head, err := service.NotificationHeadCursor(ctx)
 				if err != nil {
 					logger.Warn("Failed to bootstrap DAG-run event invalidation cursor", slog.String("error", err.Error()))
 				} else {
@@ -74,19 +162,80 @@ func StartDAGRunEventInvalidation(
 				continue
 			}
 
-			events, nextCursor, err := service.ReadDAGRunEvents(ctx, cursor)
+			// One pass reads the run events and the connection events.
+			events, nextCursor, err := service.ReadNotificationEvents(ctx, cursor)
 			if err != nil {
 				logger.Warn("Failed to read DAG-run events for SSE invalidation", slog.String("error", err.Error()))
 				continue
 			}
 			cursor = nextCursor
-			if len(events) == 0 {
-				continue
-			}
-
-			wakeTopicsForDAGRunEvents(mux, events, readServiceDAGs(serviceDAGs))
+			events = wakeForConnectionEvents(mux, events, connectionsChanged)
+			handleDAGRunEvents(mux, events, serviceDAGs, changed)
 		}
 	}()
+}
+
+// wakeForConnectionEvents tells changed of the connection events in events,
+// then wakes the connection attention topic, and returns the other events.
+func wakeForConnectionEvents(mux *Multiplexer, events []*eventstore.Event, changed func()) []*eventstore.Event {
+	runEvents := events[:0]
+	woken := false
+	for _, event := range events {
+		if event == nil || event.Kind != eventstore.KindConnection {
+			runEvents = append(runEvents, event)
+			continue
+		}
+		if !woken {
+			if changed != nil {
+				changed()
+			}
+			mux.WakeTopicType(TopicTypeConnectionAttention)
+			woken = true
+		}
+	}
+	return runEvents
+}
+
+// handleDAGRunEvents tells changed the root runs whose state the events
+// change, then wakes the topics that show the runs. changed hears first, so
+// that a topic it serves reads the changed runs when it wakes.
+func handleDAGRunEvents(mux *Multiplexer, events []*eventstore.Event, serviceDAGs ServiceDAGNames, changed DAGRunsChanged) {
+	changes := changedRootRuns(events)
+	if changed != nil {
+		changed(changes)
+	}
+	if len(changes) > 0 {
+		mux.WakeTopicType(TopicTypeDAGRunChanges)
+	}
+	if len(events) == 0 {
+		return
+	}
+	wakeTopicsForDAGRunEvents(mux, events, readServiceDAGs(serviceDAGs))
+}
+
+// changedRootRuns returns the snapshots of the root runs whose state the
+// events change, in event order. A sub-DAG run is not a run of a DAG list, so
+// its events are left out, and an update that keeps the state of a run changes
+// no list.
+func changedRootRuns(events []*eventstore.Event) []*eventstore.DAGRunStatusSnapshot {
+	var changes []*eventstore.DAGRunStatusSnapshot
+	for _, event := range events {
+		if event == nil {
+			continue
+		}
+		snapshot, err := eventstore.DAGRunSnapshotFromEvent(event)
+		if err != nil || snapshot == nil || snapshot.Name == "" {
+			continue
+		}
+		if root := snapshot.Root; root.DAGRunID != "" && root.DAGRunID != snapshot.DAGRunID {
+			continue
+		}
+		if len(affectedDAGRunListStatuses(event.Type, snapshot.Status)) == 0 {
+			continue
+		}
+		changes = append(changes, snapshot)
+	}
+	return changes
 }
 
 // readServiceDAGs returns the set of service DAG names, or nil when they are
@@ -156,13 +305,11 @@ func wakeTopicsForDAGRunEvent(mux *Multiplexer, event *eventstore.Event, service
 	}
 	_, serviceDAGRun := serviceDAGs[dagName]
 
-	if snapshot.Name != "" && snapshot.DAGRunID != "" {
-		mux.WakeTopic(TopicTypeDAGRun, snapshot.Name+"/"+snapshot.DAGRunID)
-	}
+	mux.WakeDAGRun(snapshot.Name, snapshot.DAGFile, snapshot.DAGRunID)
 
 	root := snapshot.Root
 	if root.Name != "" && root.DAGRunID != "" && (root.Name != snapshot.Name || root.DAGRunID != snapshot.DAGRunID) {
-		mux.WakeTopic(TopicTypeDAGRun, root.Name+"/"+root.DAGRunID)
+		mux.WakeDAGRun(root.Name, "", root.DAGRunID)
 		mux.WakeTopic(TopicTypeSubDAGRun, root.Name+"/"+root.DAGRunID+"/"+snapshot.DAGRunID)
 		if snapshot.Parent.Name != "" && snapshot.Parent.DAGRunID != "" {
 			mux.WakeTopic(TopicTypeSubDAGRun, root.Name+"/"+root.DAGRunID+"/"+snapshot.Parent.DAGRunID)
@@ -173,8 +320,15 @@ func wakeTopicsForDAGRunEvent(mux *Multiplexer, event *eventstore.Event, service
 		mux.WakeTopic(TopicTypeBackfill, snapshot.BackfillID)
 	}
 
+	// The current set of service DAGs wins over the flag of the event, which
+	// the DAG of the run had when it started. The flag of a sub-DAG run tells
+	// about the sub-DAG, not the DAG of its root run, so it is not read.
+	service := serviceDAGRun
+	if serviceDAGs == nil && (root.DAGRunID == "" || root.DAGRunID == snapshot.DAGRunID) {
+		service = eventstore.IsServiceDAGEvent(event)
+	}
 	mux.WakeTopicType(TopicTypeQueues)
-	mux.WakeTopicType(TopicTypeDAGsList)
+	wakeOrLimit(mux, service, func() { mux.WakeTopicType(TopicTypeDAGsList) })
 	if serviceDAGs == nil || serviceDAGRun {
 		mux.WakeTopicType(TopicTypeServiceDAGs)
 	}
@@ -214,7 +368,8 @@ func affectedDAGRunListStatuses(eventType eventstore.EventType, current ir.Statu
 		return []ir.Status{ir.NotStarted, ir.Queued, ir.Running, ir.Waiting, ir.Failed, current}
 	case eventstore.TypeDAGRunRejected:
 		return []ir.Status{ir.Waiting, current}
-	case eventstore.TypeDAGRunUpdated, eventstore.TypeLLMUsageRecorded:
+	case eventstore.TypeDAGRunUpdated, eventstore.TypeLLMUsageRecorded,
+		eventstore.TypeConnectionNeedsAttention, eventstore.TypeConnectionRestored:
 		return nil
 	default:
 		return nil

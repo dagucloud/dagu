@@ -28,6 +28,7 @@ import (
 	queuedomain "github.com/dagucloud/dagu/v2/internal/queue"
 	"github.com/dagucloud/dagu/v2/internal/service/coordinator"
 	"github.com/dagucloud/dagu/v2/internal/service/scheduler"
+	"github.com/dagucloud/dagu/v2/internal/spec"
 	coordinatorv1 "github.com/dagucloud/dagu/v2/proto/coordinator/v1"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc/codes"
@@ -35,6 +36,9 @@ import (
 )
 
 const conditionTestStaleThreshold = time.Hour
+
+// conditionTestScanItemLimit keeps a full queue scan window small.
+const conditionTestScanItemLimit = 4
 
 type processRepository interface {
 	CountAlive(ctx context.Context, groupName string) (int, error)
@@ -400,6 +404,49 @@ func TestQueueProcessorMissingSelectedWorker(t *testing.T) {
 	}
 }
 
+// A run of a DAG whose http.request uses a connection waits while the only
+// matching worker runs mcp.call and secrets alone, and is dispatched to a
+// worker that runs http.request too.
+func TestQueueProcessorWaitsForConnectionConsumerWorker(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name       string
+		consumers  []string
+		dispatched bool
+	}{
+		{name: "Fewer", consumers: []string{spec.ConnectionConsumerMCP, spec.ConnectionConsumerSecret}},
+		{name: "Every", consumers: spec.SupportedConnectionConsumers(), dispatched: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			dispatcher := &queueConditionDispatcher{}
+			heartbeats := store.NewWorkerHeartbeatStore(file.NewCollection(filepath.Join(t.TempDir(), "heartbeats")))
+			f := newQueueConditionFixtureWithDispatcher(t, config.ExecutionModeDistributed, nil, dispatcher,
+				scheduler.WithWorkerHeartbeatStore(heartbeats))
+			f.dag.Steps[0].ExecutorConfig = ir.ExecutorConfig{Type: "http", Config: map[string]any{"connection": "work"}}
+			f.dag.Connections = []ir.ConnectionRef{{Name: "work"}}
+			f.enqueueRun("waiting-run", nil)
+			require.NoError(t, heartbeats.Upsert(f.ctx, dispatch.WorkerHeartbeatRecord{
+				WorkerID: "worker-1", LastHeartbeatAt: time.Now().UTC().UnixMilli(),
+				ConnectionTokens: true, ConnectionConsumers: tt.consumers,
+			}))
+
+			f.processor.ProcessQueueItems(f.ctx, f.dag.Name)
+			if tt.dispatched {
+				require.Equal(t, int32(1), dispatcher.callCount.Load())
+				return
+			}
+			requireQueuedConditions(t, f.readStatus("waiting-run"),
+				expectedQueuedCondition{conditionType: "Runnable", status: "False", reason: "NoMatchingWorker", message: ir.NoConnectionWorkerRunnableMessage},
+				expectedQueuedCondition{conditionType: "WorkerReady", status: "False", reason: "NoMatchingWorker", message: ir.NoConnectionWorkerReadyMessage},
+			)
+			require.Zero(t, dispatcher.callCount.Load())
+		})
+	}
+}
+
 func TestQueueProcessorWaitsForFreshWorkerBeforeDispatch(t *testing.T) {
 	t.Parallel()
 
@@ -516,9 +563,10 @@ func TestQueueProcessorRotatesPastBoundedWorkerEligibilityWindow(t *testing.T) {
 		dispatcher,
 		scheduler.WithWorkerHeartbeatStore(heartbeatStore),
 		scheduler.WithWorkerHeartbeatStaleThreshold(conditionTestStaleThreshold),
+		scheduler.WithQueueScanItemLimitForTest(conditionTestScanItemLimit),
 	)
 	f.dag.WorkerSelector = map[string]string{"type": "gpu"}
-	for i := range 100 {
+	for i := range conditionTestScanItemLimit {
 		f.enqueueRun(fmt.Sprintf("gpu-run-%03d", i), nil)
 	}
 	f.dag.WorkerSelector = map[string]string{"type": "cpu"}
@@ -549,10 +597,11 @@ func TestQueueProcessorChecksHeadBeforeRotatingWorkerEligibilityWindow(t *testin
 		nil,
 		dispatcher,
 		scheduler.WithWorkerHeartbeatStore(heartbeatStore),
+		scheduler.WithQueueScanItemLimitForTest(conditionTestScanItemLimit),
 	)
 	f.dag.WorkerSelector = map[string]string{"type": "gpu"}
 	f.enqueueRun("head-run", nil)
-	for i := range 100 {
+	for i := range conditionTestScanItemLimit {
 		f.enqueueRun(fmt.Sprintf("later-run-%03d", i), nil)
 	}
 	require.NoError(t, heartbeatStore.Upsert(f.ctx, dispatch.WorkerHeartbeatRecord{
@@ -672,7 +721,8 @@ func TestQueueProcessorRecoversBusyWorker(t *testing.T) {
 	}}
 	f := newQueueConditionFixtureWithDispatcher(t, config.ExecutionModeDistributed, nil, dispatcher,
 		scheduler.WithWorkerHeartbeatStore(heartbeats),
-		scheduler.WithWorkerHeartbeatStaleThreshold(conditionTestStaleThreshold))
+		scheduler.WithWorkerHeartbeatStaleThreshold(conditionTestStaleThreshold),
+		scheduler.WithQueueFallbackIntervalForTest(100*time.Millisecond))
 	f.ctx = ctx
 	h = coordinator.NewHandler(coordinator.HandlerConfig{
 		DAGRunRepository:     f.dagRunRepository.repository,
@@ -720,8 +770,8 @@ func TestQueueProcessorRecoversBusyWorker(t *testing.T) {
 		})
 		polled <- response
 	}()
-	// The normal fallback scan retries within 30 seconds even though the
-	// heartbeat labels and queue generation have not changed.
+	// The fallback scan retries even though the heartbeat labels and queue
+	// generation have not changed.
 	require.Eventually(t, func() bool {
 		f.processor.ProcessQueueItems(ctx, f.dag.Name)
 		items, err := f.queueStore.List(ctx, f.dag.Name)
@@ -1514,6 +1564,10 @@ func (s *queueConditionDispatchTaskStore) DeleteClaim(context.Context, string) e
 	return nil
 }
 
+func (s *queueConditionDispatchTaskStore) MarkClaimLeasing(context.Context, string) error {
+	return nil
+}
+
 func (s *queueConditionDispatchTaskStore) ListBundleDigests(context.Context) ([]string, error) {
 	return nil, nil
 }
@@ -1529,12 +1583,24 @@ func (s *queueConditionDispatchTaskStore) HasOutstandingAttempt(_ context.Contex
 	return s.attemptKey != "" && s.attemptKey == attemptKey, nil
 }
 
+func (s *queueConditionDispatchTaskStore) HasOutstandingAttemptUncached(ctx context.Context, attemptKey string) (bool, error) {
+	return s.HasOutstandingAttempt(ctx, attemptKey, 0)
+}
+
 func (s *queueConditionDispatchTaskStore) ListExpiredHeld(context.Context, time.Time) ([]*dispatch.DispatchTask, error) {
 	return nil, nil
 }
 
 func (s *queueConditionDispatchTaskStore) ListStalePending(context.Context, time.Time) ([]*dispatch.DispatchTask, error) {
 	return nil, nil
+}
+
+func (s *queueConditionDispatchTaskStore) ListBoundPending(context.Context, time.Time) ([]*dispatch.DispatchTask, error) {
+	return nil, nil
+}
+
+func (s *queueConditionDispatchTaskStore) ExpirePending(context.Context, string, string, time.Time, time.Time) (bool, error) {
+	return false, nil
 }
 
 func (s *queueConditionDispatchTaskStore) DeletePending(context.Context, string) error {

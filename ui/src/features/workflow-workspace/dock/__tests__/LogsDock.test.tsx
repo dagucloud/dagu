@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
+import userEvent from '@/test/userEvent';
 import { useEffect, type ReactNode } from 'react';
 import {
   MemoryRouter,
@@ -947,6 +947,7 @@ describe('dockTabBodies', () => {
         'definition',
         'history',
         'log',
+        'nodes',
         'outputs',
         'tasks',
         'timeline',

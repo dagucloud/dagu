@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"golang.org/x/sync/singleflight"
 	"log/slog"
 	"net/http"
 	"reflect"
@@ -25,6 +26,10 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
 	cmnvalue "github.com/dagucloud/dagu/v2/internal/cmn/value"
+	"github.com/dagucloud/dagu/v2/internal/connection"
+	"github.com/dagucloud/dagu/v2/internal/connection/broker"
+	"github.com/dagucloud/dagu/v2/internal/connection/connect"
+	"github.com/dagucloud/dagu/v2/internal/connection/toolcatalog"
 	"github.com/dagucloud/dagu/v2/internal/dagpin"
 	"github.com/dagucloud/dagu/v2/internal/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/dagsettings"
@@ -40,6 +45,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/pagination"
 	"github.com/dagucloud/dagu/v2/internal/persis"
 	profilepkg "github.com/dagucloud/dagu/v2/internal/profile"
+	"github.com/dagucloud/dagu/v2/internal/project"
 	"github.com/dagucloud/dagu/v2/internal/publicwebhook"
 	"github.com/dagucloud/dagu/v2/internal/queue"
 	"github.com/dagucloud/dagu/v2/internal/remotenode"
@@ -53,6 +59,7 @@ import (
 	frontendauth "github.com/dagucloud/dagu/v2/internal/service/frontend/auth"
 	incidentservice "github.com/dagucloud/dagu/v2/internal/service/incident"
 	notificationservice "github.com/dagucloud/dagu/v2/internal/service/notification"
+	"github.com/dagucloud/dagu/v2/internal/service/projectaccess"
 	"github.com/dagucloud/dagu/v2/internal/service/resource"
 	"github.com/dagucloud/dagu/v2/internal/serviceregistry"
 	"github.com/dagucloud/dagu/v2/internal/tunnel"
@@ -108,28 +115,57 @@ type API struct {
 	wikiStore            wiki.PageStore
 	workspaceWikiMu      sync.RWMutex
 	secretStore          secretpkg.Store
+	connectionStore      connection.Store
+	storedConnections    func() (connection.Store, error)
+	connectEngine        *connect.Engine
+	toolCatalog          *toolcatalog.Reader
+	toolCalls            toolCalls // Try it calls in flight
+	connectionStatus     func(context.Context, broker.StatusChange)
+	attention            attentionCounts
+	publicURL            func() string // The server's usable public URL, or empty
 	profileStore         profilepkg.Store
 	viewStore            view.Store
 	inventoryStore       inventory.Store
+	hostKeyStore         inventory.HostKeyStore
+	workerNodeStore      inventory.WorkerNodeStore
 	licenseManager       *license.Manager
 	publicWebhookStore   publicwebhook.Store
+	webhookProjects      WebhookProjects
 	cloudReport          CloudReportService
 	cloudAccess          CloudAccessService
-	apiKeyCreateMu       sync.Mutex
+	apiKeyWriteMu        sync.Mutex // Serializes API key writes, so each checks the state it changes
 	workspaceStore       workspace.Store
+	projectAccess        *projectaccess.Checker
+	runLogDir            string                 // Logs of the runs that the API queues
+	runArtifactDir       string                 // Artifacts of the runs that the API queues
+	projectRequests      *projectaccess.Checker // Decides the projects a request may name
+	projectAPIs          func(project.Project) (*API, bool)
+	projectDAGs          func(project.Project) (*persis.DAGRepository, bool)
+	routesOnce           sync.Once // Builds routes, which serve the API while projects are on
+	routes               http.Handler
 	leaseStaleThreshold  time.Duration
 	runSortDAGLimit      int
+	activityPageLimit    int       // Runs on an activity page; zero is activityPageSize
+	activityLiveReads    int       // Status reads for live runs; zero is activityLiveRunReads
+	activityQueueBounds  queueScan // Activity queue reads; zero is activityQueueScan
+	queueItemsScanLimit  int       // Records one queue item list scans; zero is queueItemsScanCap
+	queuesPageBounds     queueScan // Queues page reads; zero is queuesPageScan's caps
 	schedulerStateStore  schedulerstate.Store
 	backfillStore        backfill.Store
 	schedulerPauseStore  schedulerstate.PauseStore
 	selfUpgrader         SelfUpgrader
 	dagMutationNotifier  func(fileName string)
 	wikiMutationNotifier func()
+	connectionChanged    func()
 	baseConfigProvider   dagsettings.BaseConfigProvider
 	oidcRoleMapping      func() config.OIDCRoleMapping
 	openCodeHost         *opencodehost.Host
 	workspaceDeprecation deprecation.Sources
 	serviceDAGFailures   failureStreaks
+	serviceDAGReads      serviceDAGDirectoryReads
+	activities           activityCache
+	activityReads        singleflight.Group
+	runChanges           runChanges
 	restartBackoffStore  schedulerstate.RestartBackoffStore
 	periodStore          schedulerstate.PeriodStore
 }
@@ -160,7 +196,7 @@ type NotificationService interface {
 	GetChannel(ctx context.Context, channelID string) (*notificationmodel.Channel, error)
 	SaveChannel(ctx context.Context, channel *notificationmodel.Channel, updatedBy string) (*notificationmodel.Channel, error)
 	DeleteChannel(ctx context.Context, channelID string) error
-	SendChannelTest(ctx context.Context, channelID string) ([]notificationservice.TestResult, error)
+	SendChannelTest(ctx context.Context, channelID string, opts ...notificationservice.TestOption) ([]notificationservice.TestResult, error)
 	SendTest(ctx context.Context, dagName, targetID string, eventType eventstore.EventType, opts ...notificationservice.TestOption) ([]notificationservice.TestResult, error)
 	CommandChannelsEnabled() bool
 }
@@ -174,7 +210,7 @@ type IncidentService interface {
 	ListPolicySets(ctx context.Context) ([]*incidentmodel.PolicySet, error)
 	SavePolicySet(ctx context.Context, policySet *incidentmodel.PolicySet, updatedBy string) (*incidentmodel.PolicySet, error)
 	DeletePolicySet(ctx context.Context, scope incidentmodel.PolicyScope, workspaceName, dagName string) error
-	SendProviderTest(ctx context.Context, providerID string) (*incidentservice.TestResult, error)
+	SendProviderTest(ctx context.Context, providerID string, opts ...incidentservice.TestOption) (*incidentservice.TestResult, error)
 }
 
 // CloudReportService lets administrators see and choose what the server
@@ -183,7 +219,6 @@ type CloudReportService interface {
 	Status(ctx context.Context) (cloudreport.Status, error)
 	SetLevel(ctx context.Context, level config.ReportLevel) error
 	DismissNotice(ctx context.Context) error
-	DismissErrorsNotice(ctx context.Context) error
 }
 
 // CloudAccessService lets administrators see and choose how far calls from
@@ -321,6 +356,43 @@ func WithSecretStore(store secretpkg.Store) APIOption {
 	}
 }
 
+// WithConnections returns an APIOption that sets the store of OAuth apps
+// and connections, the engine that connects and removes them, and the
+// reader of their tool catalogs.
+func WithConnections(store connection.Store, engine *connect.Engine, catalog *toolcatalog.Reader) APIOption {
+	return func(a *API) {
+		a.connectionStore = store
+		a.connectEngine = engine
+		a.toolCatalog = catalog
+	}
+}
+
+// WithStoredConnections returns an APIOption that sets what opens the
+// connections stored by an earlier run while the API has no connection
+// store. Workspace deletes and renames check them. open returns nil when
+// none are stored.
+func WithStoredConnections(open func() (connection.Store, error)) APIOption {
+	return func(a *API) {
+		a.storedConnections = open
+	}
+}
+
+// WithConnectionStatusRecorder returns an APIOption that sets where the
+// API records the status changes it makes to OAuth apps.
+func WithConnectionStatusRecorder(record func(context.Context, broker.StatusChange)) APIOption {
+	return func(a *API) {
+		a.connectionStatus = record
+	}
+}
+
+// WithPublicURLResolver returns an APIOption that sets how the API finds
+// the server's usable public URL, which is empty when it has none.
+func WithPublicURLResolver(resolve func() string) APIOption {
+	return func(a *API) {
+		a.publicURL = resolve
+	}
+}
+
 // WithProfileStore returns an APIOption that sets the runtime profile store.
 func WithProfileStore(store profilepkg.Store) APIOption {
 	return func(a *API) {
@@ -339,6 +411,22 @@ func WithViewStore(store view.Store) APIOption {
 func WithInventoryStore(store inventory.Store) APIOption {
 	return func(a *API) {
 		a.inventoryStore = store
+	}
+}
+
+// WithHostKeyStore returns an APIOption that sets the store of trusted node
+// host keys.
+func WithHostKeyStore(store inventory.HostKeyStore) APIOption {
+	return func(a *API) {
+		a.hostKeyStore = store
+	}
+}
+
+// WithWorkerNodeStore returns an APIOption that sets the store of the
+// workers that are nodes.
+func WithWorkerNodeStore(store inventory.WorkerNodeStore) APIOption {
+	return func(a *API) {
+		a.workerNodeStore = store
 	}
 }
 
@@ -428,6 +516,23 @@ func WithWorkspaceDeprecation(src deprecation.Sources) APIOption {
 	}
 }
 
+// WithRunDirs sets the directories of the logs and artifacts of the runs
+// that the API queues, which are the default project's. Without it, they
+// are paths.log_dir and paths.artifact_dir.
+func WithRunDirs(logDir, artifactDir string) APIOption {
+	return func(a *API) {
+		a.runLogDir, a.runArtifactDir = logDir, artifactDir
+	}
+}
+
+// WithProjectAccess sets the project access checker. Setting it turns on the
+// API surface of projects, which stays off while projects are off.
+func WithProjectAccess(c *projectaccess.Checker) APIOption {
+	return func(a *API) {
+		a.projectAccess = c
+	}
+}
+
 // WithOIDCRoleMapping sets the source used for current OIDC policy metadata.
 func WithOIDCRoleMapping(load func() config.OIDCRoleMapping) APIOption {
 	return func(a *API) {
@@ -477,6 +582,15 @@ func WithPeriodStore(store schedulerstate.PeriodStore) APIOption {
 func WithDAGMutationNotifier(fn func(fileName string)) APIOption {
 	return func(a *API) {
 		a.dagMutationNotifier = fn
+	}
+}
+
+// WithConnectionChangedNotifier returns an APIOption that is called after a
+// connection is removed or its new tokens go live, which change what needs
+// attention without a connection event.
+func WithConnectionChangedNotifier(fn func()) APIOption {
+	return func(a *API) {
+		a.connectionChanged = fn
 	}
 }
 
@@ -551,6 +665,10 @@ func New(
 		leaseStaleThreshold: dagrun.DefaultStaleLeaseThreshold,
 		runSortDAGLimit:     maxRunSortDAGs,
 	}
+	// Child commands address the project whose runs drm handles.
+	if name := drm.Project(); name != "" {
+		a.subCmdBuilder = a.subCmdBuilder.ForProject(name)
+	}
 	// A nil service must leave the field nil, not a typed nil.
 	if rs != nil {
 		a.resourceService = rs
@@ -572,6 +690,15 @@ func (a *API) requireValidBaseConfigWiring() {
 	if a.baseConfigStore != nil && a.baseConfigProvider == nil {
 		panic("api: workspace base config provider must be configured when base config store is configured")
 	}
+}
+
+// runDirs returns the log and artifact directories of the runs that the API
+// queues: those WithRunDirs set, else paths.log_dir and paths.artifact_dir.
+func (a *API) runDirs() (logDir, artifactDir string) {
+	if a.runLogDir == "" {
+		return a.config.Paths.LogDir, a.config.Paths.ArtifactDir
+	}
+	return a.runLogDir, a.runArtifactDir
 }
 
 func (a *API) notifyDAGMutation(fileName string) {
@@ -607,7 +734,11 @@ func (a *API) ConfigureRoutes(ctx context.Context, r chi.Router, writeTimeout ti
 
 	loginPath := pathutil.BuildPublicEndpointPath(mountedAPIPath, "auth/login")
 
-	remoteNodeAuthorization, err := a.remoteNodeAuthorization(swagger)
+	remoteNodeAuthorization, err := a.remoteNodeAuthorization(swagger, mountedAPIPath)
+	if err != nil {
+		return err
+	}
+	workerAccessAuthorization, err := a.workerAccessAuthorization(swagger)
 	if err != nil {
 		return err
 	}
@@ -620,24 +751,37 @@ func (a *API) ConfigureRoutes(ctx context.Context, r chi.Router, writeTimeout ti
 		r.Use(frontendauth.Middleware(authOptions))
 		r.Use(a.restAuditSubjectMiddleware())
 		r.Use(remoteNodeAuthorization)
+		r.Use(workerAccessAuthorization)
+		if !a.config.ConnectionsEnabled {
+			r.Use(hideConnectionRoutes(mountedAPIPath))
+		}
 		r.Use(humanTaskInputMiddleware(mountedAPIPath))
-		r.Use(inventoryImportBodyMiddleware(mountedAPIPath))
+		r.Use(inventoryBodyMiddleware(mountedAPIPath))
 		if a.config.Server.StrictValidation {
+			// The limit of a skills body applies before the validator reads it.
+			r.Use(closedBodyLimitMiddleware(swagger, mountedAPIPath))
 			r.Use(a.createValidatorMiddleware(swagger))
 		}
 		r.Use(logDownloadDeadline(mountedAPIPath))
 		r.Use(WithRemoteNode(a.remoteNodeResolver, mountedAPIPath))
+		// A remote node checks the body of a request that it serves.
+		r.Use(closedBodyMiddleware(swagger, mountedAPIPath))
 		r.Use(WebhookRequestContextMiddleware(a.webhookMaxPayloadSize()))
 
 		middlewares := []api.StrictMiddlewareFunc{
 			validateDAGFileNameMiddleware,
 			resetSyncWriteDeadline(writeTimeout),
+			localhostOrigin(a.evaluateBasePath(ctx)),
 		}
 		options := api.StrictHTTPServerOptions{
 			RequestErrorHandlerFunc: func(w http.ResponseWriter, r *http.Request, _ error) {
 				a.handleError(w, r, ErrInvalidRequestBody)
 			},
 			ResponseErrorHandlerFunc: a.handleError,
+		}
+		if a.projectAPIs != nil {
+			r.Mount("/", a.dispatchProjects(swagger, middlewares, options))
+			return
 		}
 		handler := api.NewStrictHandlerWithOptions(a, middlewares, options)
 		r.Mount("/", api.Handler(handler))
@@ -740,7 +884,7 @@ func (a *API) logRESTAuthDenied(r *http.Request, reason string, apiKey *auth.API
 		"result":        "denied",
 		"denial_reason": reason,
 		"resource_type": "rest_request",
-		"resource_id":   r.URL.Path,
+		"resource_id":   coordinator.RedactInvites(r.URL.Path),
 		"http_method":   r.Method,
 	})
 }
@@ -925,12 +1069,16 @@ func (a *API) handleError(w http.ResponseWriter, r *http.Request, err error) {
 		logger.Errorf(r.Context(), "Internal server error: %v", err)
 	}
 
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(httpStatusCode)
-	_ = json.NewEncoder(w).Encode(api.Error{
+	resp := api.Error{
 		Code:    code,
 		Message: message,
-	})
+	}
+	if apiErr, ok := errors.AsType[*Error](err); ok && apiErr.Details != nil {
+		resp.Details = &apiErr.Details
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(httpStatusCode)
+	_ = json.NewEncoder(w).Encode(resp)
 }
 
 func (a *API) resolveError(err error) (api.ErrorCode, string, int) {
@@ -1014,6 +1162,22 @@ func (a *API) requireDeveloperOrAbove(ctx context.Context) error {
 		return errAuthRequired
 	}
 	if !user.Role.CanWrite() {
+		return errInsufficientPermissions
+	}
+	return nil
+}
+
+// requireOperatorOrAbove checks if the current user has operator role or above.
+// Returns nil when roles do not apply to the caller (see rolesApply).
+func (a *API) requireOperatorOrAbove(ctx context.Context) error {
+	if !a.rolesApply(ctx) {
+		return nil
+	}
+	user, ok := auth.UserFromContext(ctx)
+	if !ok {
+		return errAuthRequired
+	}
+	if !user.Role.CanExecute() {
 		return errInsufficientPermissions
 	}
 	return nil

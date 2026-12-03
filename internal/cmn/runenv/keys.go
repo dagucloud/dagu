@@ -76,11 +76,21 @@ const (
 	// an already-queued run from the scheduler/worker queue dispatch path.
 	EnvKeyQueueDispatchRetry = "DAGU_QUEUE_DISPATCH_RETRY"
 
+	// EnvKeyRunPlaced marks a start or retry that a Dagu process launched for
+	// a run it placed on its own host. The launched command removes it from
+	// its environment as it starts, so the run's steps do not inherit it.
+	EnvKeyRunPlaced = "DAGU_RUN_PLACED"
+
 	// EnvKeyDAGDefinitionID carries the stable persistence identity into subprocesses.
 	EnvKeyDAGDefinitionID = "DAGU_DAG_DEFINITION_ID"
 
 	// EnvKeyParallelItem carries parallel child-run identity into subprocesses.
 	EnvKeyParallelItem = "DAGU_PARALLEL_ITEM"
+
+	// EnvKeyProject names the project a dagu command addresses when it has
+	// no --project flag. Dagu sets it for each step of a run on the server
+	// while projects are on.
+	EnvKeyProject = "DAGU_PROJECT"
 )
 
 // EnvKeyPWD holds the resolved working directory of the executing step.

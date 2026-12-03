@@ -80,10 +80,14 @@ steps:
     expect(diffRunSpec(child, child).headChanged).toBe(false);
     expect(diffRunSpec(child, withChild('echo b')).headChanged).toBe(true);
     expect(diffRunSpec(BASE, child).headChanged).toBe(true);
+    expect(diffRunSpec(child, BASE).headChanged).toBe(true);
     expect(diffRunSpec(child, `${BASE}---\nname: [\n`).headChanged).toBe(true);
+    // Comments and key order of the later document do not count.
+    const reordered = `${BASE}---\n# note\nsteps:\n  - run: echo a\n    name: work\nname: child\n`;
+    expect(diffRunSpec(child, reordered).headChanged).toBe(false);
   });
 
-  it('does not count a handler as the head', () => {
+  it('does not count a handler that runs after the steps as the head', () => {
     const withHandler = `${BASE}handler_on:
   failure:
     run: echo failed
@@ -92,6 +96,37 @@ steps:
     const diff = diffRunSpec(withHandler, changed);
     expect(diff.headChanged).toBe(false);
     expect([...diff.changed]).toEqual([]);
+  });
+
+  // A description, labels or a schedule do not change what a step gives.
+  it('does not count the keys that describe or schedule runs as the head', () => {
+    const described = `${BASE}description: nightly
+labels: [team=a]
+schedule: "0 * * * *"
+hist_retention_days: 3
+`;
+    expect(diffRunSpec(BASE, described).headChanged).toBe(false);
+    expect(
+      diffRunSpec(described, described.replace('nightly', 'hourly')).headChanged
+    ).toBe(false);
+  });
+
+  // init runs before the steps, so it can change what they do.
+  it('counts the init handler as the head', () => {
+    const withInit = `${BASE}handler_on:
+  init:
+    run: echo ready
+  failure:
+    run: echo failed
+`;
+    expect(
+      diffRunSpec(withInit, withInit.replace('echo failed', 'echo broken'))
+        .headChanged
+    ).toBe(false);
+    expect(
+      diffRunSpec(withInit, withInit.replace('echo ready', 'echo set'))
+        .headChanged
+    ).toBe(true);
   });
 
   it('lists added and removed steps', () => {
@@ -173,6 +208,46 @@ steps:
         graph('{name: b, run: echo b}', '{name: a, run: echo a}')
       );
       expect([...diff.changed]).toEqual([]);
+    });
+
+    // A text without a `type` key has the type of the base config.
+    it('counts the order of a text that inherits chain', () => {
+      const steps = (first: string, second: string) =>
+        `steps:\n  - ${first}\n  - ${second}\n`;
+      const diff = diffRunSpec(
+        steps('{name: a, run: echo a}', '{name: b, run: echo b}'),
+        steps('{name: b, run: echo b}', '{name: a, run: echo a}'),
+        {},
+        { snapshot: 'chain', live: 'chain' }
+      );
+      expect([...diff.changed].sort()).toEqual(['a', 'b']);
+    });
+  });
+
+  // The server compares the base config too: a type that it gives a text
+  // without a `type` key is part of the head.
+  describe('an inherited type', () => {
+    const text = 'steps:\n  - {name: a, run: echo a}\n';
+
+    it('changes the head when it changes', () => {
+      const diff = diffRunSpec(text, text, {}, { live: 'build' });
+      expect(diff.headChanged).toBe(true);
+    });
+
+    it('leaves the head of equal types as it is', () => {
+      const diff = diffRunSpec(
+        text,
+        text,
+        {},
+        { snapshot: 'build', live: 'build' }
+      );
+      expect(diff.headChanged).toBe(false);
+    });
+
+    it('keeps the head of a text that sets the type', () => {
+      const typed = `type: graph\n${text}`;
+      const diff = diffRunSpec(typed, typed, {}, { live: 'build' });
+      expect(diff.headChanged).toBe(false);
     });
   });
 

@@ -30,7 +30,7 @@ func validateDomainPattern(pattern string) error {
 	}
 	host = strings.TrimPrefix(host, hostpattern.WildcardPrefix)
 	if strings.Contains(host, "*") {
-		return fmt.Errorf("allowed domain %q may use * only as a leading *.", pattern)
+		return fmt.Errorf("allowed domain %q may use * only in a leading %q", pattern, hostpattern.WildcardPrefix)
 	}
 	labels := strings.Split(host, ".")
 	if len(labels) < 2 {

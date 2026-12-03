@@ -6,7 +6,6 @@ package testutil
 import (
 	"context"
 	"testing"
-	"time"
 )
 
 // ContextRunner is a minimal interface for background services that are driven
@@ -17,6 +16,11 @@ type ContextRunner interface {
 
 // StartContextRunner starts a context-driven runner and returns a shutdown
 // function that cancels the context and waits for the runner to exit.
+//
+// The wait has no deadline of its own: a runner may finish durable file
+// writes before it exits, and their time depends on the disk. A runner that
+// never exits fails at the test binary's -timeout, which prints every
+// goroutine's stack.
 func StartContextRunner(t *testing.T, runner ContextRunner) func() {
 	t.Helper()
 
@@ -29,10 +33,6 @@ func StartContextRunner(t *testing.T, runner ContextRunner) func() {
 
 	return func() {
 		cancel()
-		select {
-		case <-done:
-		case <-time.After(time.Second):
-			t.Fatal("timed out waiting for runner shutdown")
-		}
+		<-done
 	}
 }

@@ -9,6 +9,7 @@ on:
       - "*.go"
       - "**/*.go"
       - "cmd/**"
+      - "conformance/**"
       - "go.mod"
       - "go.sum"
       - "internal/**"
@@ -36,6 +37,7 @@ on:
       - "*.go"
       - "**/*.go"
       - "cmd/**"
+      - "conformance/**"
       - "go.mod"
       - "go.sum"
       - "internal/**"
@@ -67,6 +69,9 @@ concurrency:
 env:
   GO_VERSION: "1.27.4"
   NODE_VERSION: "20"
+  # CI never reads the symbol table or debug info of the binaries it builds,
+  # and leaving them out makes each link several times faster.
+  GO_LDFLAGS: -s -w
 
 jobs:
   changes:
@@ -80,12 +85,19 @@ jobs:
       go: ${{ steps.filter.outputs.go }}
       windows: ${{ steps.filter.outputs.windows }}
       windows_specific: ${{ steps.filter.outputs.windows_specific }}
+      windows_packages: ${{ steps.filter.outputs.windows_packages }}
       e2e: ${{ steps.filter.outputs.e2e }}
+      # The heavy checks run on main and on a pull request with the full-ci
+      # label.
+      heavy: ${{ github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-ci') }}
     steps:
+      # The diff compares two commits, so the job fetches only those: a pull
+      # request's merge commit with its base parent, or a push's tip and the
+      # commit before it.
       - name: Check out code
         uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
         with:
-          fetch-depth: 0
+          fetch-depth: 2
 
       - name: Detect changed paths
         id: filter
@@ -96,6 +108,7 @@ jobs:
             echo "windows=true" >> "${GITHUB_OUTPUT}"
             echo "windows_specific=true" >> "${GITHUB_OUTPUT}"
             echo "e2e=true" >> "${GITHUB_OUTPUT}"
+            echo "windows_packages=./..." >> "${GITHUB_OUTPUT}"
             exit 0
           fi
 
@@ -114,20 +127,33 @@ jobs:
             echo "windows=true" >> "${GITHUB_OUTPUT}"
             echo "windows_specific=true" >> "${GITHUB_OUTPUT}"
             echo "e2e=true" >> "${GITHUB_OUTPUT}"
+            echo "windows_packages=./..." >> "${GITHUB_OUTPUT}"
             exit 0
           fi
 
+          # A push of several commits starts further back than the checkout.
+          if ! git cat-file -e "${base_sha}^{commit}" 2>/dev/null; then
+            git fetch --no-tags --depth=1 origin "${base_sha}" || true
+          fi
           if ! git cat-file -e "${base_sha}^{commit}" 2>/dev/null; then
             echo "Base commit ${base_sha} is not available locally; running CI conservatively."
             echo "go=true" >> "${GITHUB_OUTPUT}"
             echo "windows=true" >> "${GITHUB_OUTPUT}"
             echo "windows_specific=true" >> "${GITHUB_OUTPUT}"
             echo "e2e=true" >> "${GITHUB_OUTPUT}"
+            echo "windows_packages=./..." >> "${GITHUB_OUTPUT}"
             exit 0
           fi
 
           changed_files="$(git diff --name-only "${base_sha}" "${GITHUB_SHA}")"
           printf '%s\n' "${changed_files}"
+
+          # The Go packages the change touches: a file's directory, or the
+          # directory above testdata for a fixture.
+          changed_dirs="$(awk '
+            /\/testdata\// { sub(/\/testdata\/.*/, ""); print; next }
+            /\.go$/ { if (!sub(/\/[^\/]*$/, "")) $0 = "."; print }
+          ' <<< "${changed_files}" | sort -u)"
 
           go_changed=false
           windows_changed=false
@@ -138,11 +164,16 @@ jobs:
               *.go|go.mod|go.sum|Makefile|llms.txt|skills/*|scripts/ci/*|.github/opencode/*|.github/actions/setup-go-cache/*|.github/workflows/ci.yaml)
                 go_changed=true
                 ;;
+              # Tests read the fixtures and embedded files beside the code.
+              cmd/*|internal/*|conformance/*)
+                go_changed=true
+                ;;
             esac
 
-            # The Windows jobs test Go code alone, not docs or skills.
+            # The Windows jobs test Go code and the conformance suite, not docs
+            # or skills.
             case "${file}" in
-              *.go|go.mod|go.sum|scripts/ci/*|.github/actions/setup-go-cache/*|.github/workflows/ci.yaml)
+              *.go|go.mod|go.sum|conformance/*|scripts/ci/*|.github/actions/setup-go-cache/*|.github/workflows/ci.yaml)
                 windows_changed=true
                 ;;
             esac
@@ -173,25 +204,49 @@ jobs:
           echo "windows_specific=${windows_specific}" >> "${GITHUB_OUTPUT}"
           echo "e2e=${e2e_changed}" >> "${GITHUB_OUTPUT}"
 
-  # Lint Go code
+          # A pull request tests on Windows only the changed packages that
+          # have files for some systems alone: a file named for Windows or
+          # Linux, or one whose build constraint names a system.
+          windows_packages=""
+          while IFS= read -r dir; do
+            [[ -n "${dir}" && -d "${dir}" ]] || continue
+            if compgen -G "${dir}/*_windows.go" > /dev/null ||
+              compgen -G "${dir}/*_linux.go" > /dev/null ||
+              grep -qE '^//go:build .*(windows|linux|unix)' "${dir}"/*.go 2> /dev/null; then
+              windows_packages+="./${dir} "
+            fi
+          done <<< "${changed_dirs}"
+          echo "windows_packages=${windows_packages% }" >> "${GITHUB_OUTPUT}"
+
+  # Lint Go code, and run the tests that build without the race detector or
+  # for another architecture or JSON backend.
   golint:
-    name: Go Linter
+    name: Lint and compatibility
     needs: changes
     if: needs.changes.outputs.go == 'true'
     runs-on: ubuntu-latest
+    # A cold Go cache compiles every package for three systems and the
+    # compatibility builds, which can take longer than 20 minutes.
+    timeout-minutes: 30
     steps:
       - name: Check out code
         uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
 
-      # The linter compiles plain export data for each GOOS, which the race
-      # and coverage builds of the test cache never hold, so it keeps a small
-      # cache of its own.
+      # These builds are none that the race builds of the test cache hold, so
+      # the job keeps a cache of its own.
       - name: Set up Go
         id: go
         uses: ./.github/actions/setup-go-cache
         with:
           go-version: ${{ env.GO_VERSION }}
           cache-name: go-lint
+
+      # The linter's results live in the Go cache directory, so they are saved
+      # with it for each commit to main and trimmed of what this run left
+      # unused.
+      - name: Keep linter results in the Go cache
+        shell: bash
+        run: echo "GOLANGCI_LINT_CACHE=$(go env GOCACHE)/golangci-lint" >> "${GITHUB_ENV}"
 
       - name: Check formatting (go fmt)
         run: |
@@ -224,6 +279,7 @@ jobs:
         uses: golangci/golangci-lint-action@82606bf257cbaff209d206a39f5134f0cfbfd2ee # v9.2.1
         with:
           install-mode: none
+          skip-cache: true
           args: --timeout=10m
 
       # Files behind //go:build windows or darwin are invisible to a linter
@@ -240,140 +296,6 @@ jobs:
             GOOS="${goos}" golangci-lint run --timeout=10m ${packages} || status=1
           done
           exit "${status}"
-
-      - name: Trim Go caches
-        if: ${{ github.ref == 'refs/heads/main' }}
-        shell: bash
-        run: scripts/ci/trim-go-cache.sh
-
-      - name: Save Go caches
-        if: ${{ github.ref == 'refs/heads/main' }}
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ${{ steps.go.outputs.cache-paths }}
-          key: ${{ steps.go.outputs.cache-key }}
-
-  test-ubuntu:
-    name: Test on ubuntu-latest (${{ matrix.suite }} ${{ matrix.shard }}/${{ matrix.shards }})
-    needs: changes
-    if: needs.changes.outputs.go == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - { suite: unit, shard: 1, shards: 3 }
-          - { suite: unit, shard: 2, shards: 3 }
-          - { suite: unit, shard: 3, shards: 3 }
-          # The integration suite runs about as long as a unit shard, so
-          # splitting it would only pay each job's setup again.
-          - { suite: intg, shard: 1, shards: 1 }
-    steps:
-      - name: Check out code
-        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
-
-      - name: Set up Go
-        id: go
-        uses: ./.github/actions/setup-go-cache
-        with:
-          go-version: ${{ env.GO_VERSION }}
-
-      - name: Login to Docker Hub
-        if: ${{ matrix.suite == 'intg' && (github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login != 'dependabot[bot]')) }}
-        uses: docker/login-action@4907a6ddec9925e35a0a9e82d7399ccc52663121 # v4.1.0
-        with:
-          username: ${{ secrets.DOCKERHUB_USERNAME }}
-          password: ${{ secrets.DOCKERHUB_TOKEN }}
-
-      - name: Pre-pull integration test images
-        if: ${{ matrix.suite == 'intg' }}
-        shell: bash
-        run: |
-          images=(
-            "alpine:3"
-            "busybox:latest"
-            "redis:7-alpine"
-            "bitnamilegacy/minio:2025.7.23-debian-12-r5"
-          )
-
-          for image in "${images[@]}"; do
-            for attempt in 1 2 3 4; do
-              if docker pull "${image}"; then
-                break
-              fi
-              if [[ "${attempt}" -eq 4 ]]; then
-                echo "failed to pull ${image}" >&2
-                exit 1
-              fi
-              sleep "$((attempt * 5))"
-            done
-          done
-
-      - name: Plan test shard
-        shell: bash
-        run: scripts/ci/go-test-suite.sh "${{ matrix.suite }}" "${{ matrix.shard }}" "${{ matrix.shards }}" > "${RUNNER_TEMP}/go-test-plan.tsv"
-
-      - name: Build
-        run: |
-          make bin
-
-      - name: Test
-        shell: bash
-        run: |
-          go install gotest.tools/gotestsum
-          status=0
-          group=0
-          while IFS=$'\t' read -r -u 3 packages run; do
-            group=$((group + 1))
-            args=(-v -race -count=1 -coverpkg=./... -covermode=atomic -coverprofile="coverage-${group}.out")
-            if [[ -n "${run}" ]]; then
-              args+=(-run "${run}")
-            fi
-            # shellcheck disable=SC2086 # packages is a space-separated list.
-            gotestsum --format=standard-quiet -- "${args[@]}" ${packages} || status=1
-          done 3< "${RUNNER_TEMP}/go-test-plan.tsv"
-          { echo "mode: atomic"; tail -q -n +2 coverage-*.out; } > coverage.out
-          exit "${status}"
-
-      # One shard saves the cache that every Go job restores; it compiles the
-      # binary and nearly every package with the race detector and coverage.
-      - name: Trim Go caches
-        if: ${{ github.ref == 'refs/heads/main' && matrix.suite == 'unit' && matrix.shard == 1 }}
-        shell: bash
-        run: scripts/ci/trim-go-cache.sh
-
-      - name: Save Go caches
-        if: ${{ github.ref == 'refs/heads/main' && matrix.suite == 'unit' && matrix.shard == 1 }}
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ${{ steps.go.outputs.cache-paths }}
-          key: ${{ steps.go.outputs.cache-key }}
-
-      - name: Upload coverage
-        uses: codecov/codecov-action@fb8b3582c8e4def4969c97caa2f19720cb33a72f # v7.0.0
-        with:
-          files: ./coverage.out
-          flags: ubuntu-${{ matrix.suite }}
-          name: ubuntu-${{ matrix.suite }}-${{ matrix.shard }}
-        env:
-          CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}
-
-  # Checks that need a different toolchain setup than the test shards.
-  test-compat:
-    name: Test compatibility
-    needs: changes
-    if: needs.changes.outputs.go == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    steps:
-      - name: Check out code
-        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
-
-      - name: Set up Go
-        uses: ./.github/actions/setup-go-cache
-        with:
-          go-version: ${{ env.GO_VERSION }}
 
       - name: Install tested OpenCode release
         run: |
@@ -406,26 +328,146 @@ jobs:
           CGO_ENABLED: '0'
         run: go test ./internal/runtime/builtin/jq
 
+      # The isolation tests of untrusted steps need the user ID 0 and
+      # no-new-privileges; DAGU_TEST_REQUIRE_ISOLATION=1 makes them fail, not
+      # skip, without these.
+      - name: Test untrusted step isolation as root
+        run: |
+          go test -c -o /tmp/untrusted.test ./internal/runtime/untrusted
+          chmod 0755 /tmp/untrusted.test
+          cd internal/runtime/untrusted
+          sudo env DAGU_TEST_REQUIRE_ISOLATION=1 setpriv --no-new-privs /tmp/untrusted.test -test.count=1 -test.v
+
+      - name: Trim Go caches
+        if: ${{ github.ref == 'refs/heads/main' }}
+        shell: bash
+        run: scripts/ci/trim-go-cache.sh
+
+      - name: Save Go caches
+        if: ${{ github.ref == 'refs/heads/main' }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.go.outputs.cache-paths }}
+          key: ${{ steps.go.outputs.cache-key }}
+
+  # The tests run in one job: each further job would restore the Go caches
+  # and link the test binaries again.
+  test-ubuntu:
+    name: Test on ubuntu-latest
+    needs: changes
+    if: needs.changes.outputs.go == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Check out code
+        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+
+      - name: Login to Docker Hub
+        if: ${{ github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login != 'dependabot[bot]') }}
+        uses: docker/login-action@4907a6ddec9925e35a0a9e82d7399ccc52663121 # v4.1.0
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      # The pulls run while Go is set up and the binary builds.
+      - name: Start pulling integration test images
+        run: scripts/ci/pull-test-images.sh start
+
+      - name: Set up Go
+        id: go
+        uses: ./.github/actions/setup-go-cache
+        with:
+          go-version: ${{ env.GO_VERSION }}
+
+      - name: Plan tests
+        shell: bash
+        run: |
+          scripts/ci/go-test-suite.sh go 1 1 > "${RUNNER_TEMP}/go-test-plan.tsv"
+          scripts/ci/go-test-suite.sh conformance 1 1 > "${RUNNER_TEMP}/conformance-plan.tsv"
+
+      # The binary and the conformance suite build without cgo, as releases
+      # do. Their cache entries then do not depend on the runner's C
+      # compiler, so the E2E job on another runner image reuses them.
+      - name: Build
+        env:
+          CGO_ENABLED: "0"
+        run: |
+          make bin LDFLAGS="${GO_LDFLAGS}"
+
+      - name: Wait for integration test images
+        run: scripts/ci/pull-test-images.sh wait
+
+      # The ubuntu-26.04 image does not apply the inotify limits it writes
+      # to /etc/sysctl.conf, so the kernel default of 128 instances per user
+      # stays: https://github.com/actions/runner-images/issues/15108. Every
+      # test binary on the runner shares that budget, and each server a test
+      # starts takes several instances; past it, watchers fall back to slow
+      # polling and tests that wait for a file event fail.
+      - name: Restore the image's inotify limits
+        run: sudo sysctl -w fs.inotify.max_user_instances=1280 fs.inotify.max_user_watches=655360
+
+      # A race-built program sleeps a second as it exits, so that other
+      # goroutines can report a race; each test binary and each helper
+      # process the tests start would pay it.
+      - name: Test
+        shell: bash
+        env:
+          GORACE: atexit_sleep_ms=0
+          TIMING_DIR: .local/go-test-timing
+        run: |
+          go install gotest.tools/gotestsum
+          scripts/ci/run-go-test-plan.sh "${RUNNER_TEMP}/go-test-plan.tsv" \
+            gotestsum --format=standard-quiet -- -v -race -count=1 -ldflags="${GO_LDFLAGS}"
+
+      - name: Report the slowest tests
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: cat .local/go-test-timing/*.json | gotestsum tool slowest --num 40
+
+      # The conformance suite drives the dagu binary built above, which has
+      # no race detector, so the detector would only slow the harness. It is
+      # one of the heavy checks.
+      - name: Conformance
+        if: ${{ !cancelled() && needs.changes.outputs.heavy == 'true' }}
+        shell: bash
+        env:
+          CGO_ENABLED: "0"
+          DAGU_BIN: ${{ github.workspace }}/.local/bin/dagu
+        run: |
+          scripts/ci/run-go-test-plan.sh "${RUNNER_TEMP}/conformance-plan.tsv" \
+            gotestsum --format=testname --format-hide-empty-pkg -- -v -count=1 -parallel=4 -ldflags=-w
+
+      # The saved cache also serves the jobs that test other packages, so
+      # the job compiles, without linking, every test package and the
+      # conformance suite.
+      - name: Compile every test package
+        if: ${{ github.ref == 'refs/heads/main' }}
+        run: |
+          go list -export -race -test ./... > /dev/null
+          CGO_ENABLED=0 go list -export -test ./conformance/... > /dev/null
+
+      - name: Trim Go caches
+        if: ${{ github.ref == 'refs/heads/main' }}
+        shell: bash
+        run: scripts/ci/trim-go-cache.sh
+
+      - name: Save Go caches
+        if: ${{ github.ref == 'refs/heads/main' }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.go.outputs.cache-paths }}
+          key: ${{ steps.go.outputs.cache-key }}
+
   e2e:
-    name: E2E (${{ matrix.shard }}/${{ matrix.shard_total }})
+    name: E2E
     needs: changes
     # A pull request runs this job only with the full-ci label.
     if: needs.changes.outputs.e2e == 'true' && (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-ci'))
     # Playwright does not support Chromium on the ubuntu-26.04 image yet.
     runs-on: ubuntu-24.04
     timeout-minutes: 35
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - shard: 1
-            shard_total: 3
-          - shard: 2
-            shard_total: 3
-          - shard: 3
-            shard_total: 3
     concurrency:
-      group: ci-e2e-${{ github.event.pull_request.number || github.ref }}-shard-${{ matrix.shard }}
+      group: ci-e2e-${{ github.event.pull_request.number || github.ref }}
       cancel-in-progress: true
     steps:
       - name: Check out code
@@ -458,38 +500,47 @@ jobs:
         working-directory: ui
         run: pnpm exec playwright install chromium
 
+      # The binary builds without cgo, as in the Linux test jobs, whose cache
+      # holds it.
       - name: Run browser E2E tests
         env:
+          CGO_ENABLED: "0"
           CI: "true"
           DAGU_LICENSE_PRIVKEY_B64: ${{ secrets.DAGU_LICENSE_PRIVKEY_B64 }}
+          # Each Playwright worker runs its tests on a Dagu stack of its own.
+          DAGU_E2E_WORKERS: "3"
           PLAYWRIGHT_FULLY_PARALLEL: "true"
-          PLAYWRIGHT_TEST_ARGS: --shard=${{ matrix.shard }}/${{ matrix.shard_total }}
         run: |
-          make test-e2e-build
+          make test-e2e-build LDFLAGS="${GO_LDFLAGS}"
           make test-e2e-run
 
   test-windows:
-    name: Test on windows-latest (${{ matrix.suite }} ${{ matrix.shard }}/${{ matrix.shards }})
+    name: Test on windows-latest
     needs: changes
-    # A pull request runs this job when it changes Go code that builds only
-    # for Windows, or with the full-ci or windows-ci label.
+    # Main tests every package, and so does a pull request with the
+    # windows-ci label. Another pull request that changes Go code built only
+    # for Windows, or that has the full-ci label, tests only the changed
+    # packages with files for some systems alone, the code most likely to
+    # break on Windows, and skips the job when it changes none.
     if: >-
       needs.changes.outputs.windows == 'true' && (
       github.event_name != 'pull_request' ||
+      contains(github.event.pull_request.labels.*.name, 'windows-ci') ||
+      (needs.changes.outputs.windows_packages != '' && (
       needs.changes.outputs.windows_specific == 'true' ||
-      contains(github.event.pull_request.labels.*.name, 'full-ci') ||
-      contains(github.event.pull_request.labels.*.name, 'windows-ci'))
+      contains(github.event.pull_request.labels.*.name, 'full-ci'))))
     runs-on: windows-latest
     timeout-minutes: 30
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - { suite: unit, shard: 1, shards: 2 }
-          - { suite: unit, shard: 2, shards: 2 }
-          - { suite: intg, shard: 1, shards: 2 }
-          - { suite: intg, shard: 2, shards: 2 }
     steps:
+      # Defender scans each file the job writes and each program it starts,
+      # which slows the cache restore, the builds, and the processes that the
+      # tests start. The runner is discarded after the job.
+      - name: Turn off real-time scanning
+        shell: pwsh
+        run: |
+          Set-MpPreference -DisableRealtimeMonitoring $true
+          (Get-MpComputerStatus).RealTimeProtectionEnabled
+
       - name: Check out code
         uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
 
@@ -499,38 +550,145 @@ jobs:
         with:
           go-version: ${{ env.GO_VERSION }}
 
-      - name: Plan test shard
+      - name: Plan tests
         shell: bash
-        run: scripts/ci/go-test-suite.sh "${{ matrix.suite }}" "${{ matrix.shard }}" "${{ matrix.shards }}" > "${RUNNER_TEMP}/go-test-plan.tsv"
+        env:
+          ALL_PACKAGES: ${{ github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'windows-ci') }}
+          WINDOWS_PACKAGES: ${{ needs.changes.outputs.windows_packages }}
+        run: |
+          packages=(./...)
+          if [[ "${ALL_PACKAGES}" != "true" ]]; then
+            read -ra packages <<< "${WINDOWS_PACKAGES}"
+          fi
+          scripts/ci/go-test-suite.sh go 1 1 "${packages[@]}" > "${RUNNER_TEMP}/go-test-plan.tsv"
+          scripts/ci/go-test-suite.sh conformance 1 1 "${packages[@]}" > "${RUNNER_TEMP}/conformance-plan.tsv"
+          printf '%s\n' "${packages[@]}" > "${RUNNER_TEMP}/test-packages.txt"
 
       - name: Build (Windows)
         shell: bash
         run: |
           mkdir -p ./.local/bin
-          go build -o ./.local/bin/dagu.exe ./cmd
+          go build -ldflags="${GO_LDFLAGS}" -o ./.local/bin/dagu.exe ./cmd
 
-      - name: Test (Windows)
+      # The tests close browsers and other processes on deadlines, which they
+      # miss while the compiler holds every CPU, so the packages compile,
+      # without linking, before any test runs. On main this also fills the
+      # cache that the job saves.
+      - name: Compile the test packages
         shell: bash
         run: |
+          mapfile -t packages < "${RUNNER_TEMP}/test-packages.txt"
+          go list -export -test "${packages[@]}" > /dev/null
+
+      # A runner process (provjobd.exe) opens each program that starts and
+      # can keep a test binary open for several seconds after it exits,
+      # longer than go waits to delete its build directory. go would then
+      # fail after every test passed. gotestkeepwork runs go test with
+      # -work, so go keeps its build directories, and drops the WORK= event
+      # that gotestsum would list as an error. It is a Go program because a
+      # shell script would pass the long -run patterns through bash, which
+      # cuts them short on Windows. The step deletes what it can once the
+      # tests end; the runner is discarded after the job. GOTMPDIR is left
+      # unset: go would also hand it to the tests as their temporary
+      # directory.
+      - name: Test (Windows)
+        shell: bash
+        env:
+          # Report port use right away: ports held in TIME_WAIT free up about
+          # two minutes after a failure, before a later step runs.
+          ON_FAILURE: pwsh -NoProfile -NonInteractive -File scripts/ci/windows-socket-report.ps1
+          TIMING_DIR: .local/go-test-timing
+        # The Windows tests are bound by CPU, so two tests at a time in each
+        # package take about as long as four, and the processes the tests
+        # start wait less for a CPU.
+        run: |
+          go install gotest.tools/gotestsum ./internal/tools/gotestkeepwork
           status=0
-          while IFS=$'\t' read -r -u 3 packages run; do
-            args=(-timeout=20m -count=1)
-            if [[ -n "${run}" ]]; then
-              args+=(-run "${run}")
-            fi
-            # shellcheck disable=SC2086 # packages is a space-separated list.
-            go test "${args[@]}" ${packages} || status=1
-          done 3< "${RUNNER_TEMP}/go-test-plan.tsv"
+          scripts/ci/run-go-test-plan.sh "${RUNNER_TEMP}/go-test-plan.tsv" \
+            gotestsum --format=standard-quiet --raw-command -- \
+            gotestkeepwork -json -timeout=20m -count=1 -parallel=2 -ldflags="${GO_LDFLAGS}" || status=$?
+          rm -rf "$(cygpath -u "${RUNNER_TEMP}")"/go-build* 2>/dev/null || true
+          exit "${status}"
+
+      - name: Report the slowest tests
+        if: ${{ !cancelled() }}
+        shell: bash
+        # A pull request's Windows packages may hold no Go tests outside the
+        # conformance suite.
+        run: |
+          shopt -s nullglob
+          timings=(.local/go-test-timing/*.json)
+          [[ ${#timings[@]} -eq 0 ]] || cat "${timings[@]}" | gotestsum tool slowest --num 40
+
+      # Conformance fixtures spawn Windows PowerShell (powershell.exe) under a
+      # bounded command-substitution timeout. The first spawn on a fresh runner
+      # pays a JIT/antivirus penalty that can exceed the timeout, so pay it here
+      # instead of inside a test.
+      - name: Warm up Windows PowerShell
+        if: ${{ !cancelled() && (needs.changes.outputs.heavy == 'true' || contains(github.event.pull_request.labels.*.name, 'windows-ci')) }}
+        shell: powershell
+        run: Write-Output warmup
+
+      # Windows runs two conformance packages at a time, as more of them at
+      # once starve the slow process starts there.
+      - name: Conformance (Windows)
+        if: ${{ !cancelled() && (needs.changes.outputs.heavy == 'true' || contains(github.event.pull_request.labels.*.name, 'windows-ci')) }}
+        shell: bash
+        env:
+          DAGU_BIN: ${{ github.workspace }}/.local/bin/dagu.exe
+          ON_FAILURE: pwsh -NoProfile -NonInteractive -File scripts/ci/windows-socket-report.ps1
+        run: |
+          go install gotest.tools/gotestsum ./internal/tools/gotestkeepwork
+          # As in the test step, go keeps its build directories.
+          status=0
+          scripts/ci/run-go-test-plan.sh "${RUNNER_TEMP}/conformance-plan.tsv" \
+            gotestsum --format=testname --format-hide-empty-pkg --raw-command -- \
+            gotestkeepwork -json -v -count=1 -p=2 -parallel=4 -ldflags=-w || status=$?
+          rm -rf "$(cygpath -u "${RUNNER_TEMP}")"/go-build* 2>/dev/null || true
           exit "${status}"
 
       - name: Trim Go caches
-        if: ${{ github.ref == 'refs/heads/main' && matrix.suite == 'unit' && matrix.shard == 1 }}
+        if: ${{ github.ref == 'refs/heads/main' }}
         shell: bash
         run: scripts/ci/trim-go-cache.sh
 
       - name: Save Go caches
-        if: ${{ github.ref == 'refs/heads/main' && matrix.suite == 'unit' && matrix.shard == 1 }}
+        if: ${{ github.ref == 'refs/heads/main' }}
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ steps.go.outputs.cache-paths }}
           key: ${{ steps.go.outputs.cache-key }}
+
+  # Each commit on main saves its Go caches under keys of its own, and a
+  # restore takes the newest, so the older ones only fill the 10 GB the
+  # repository may keep, and GitHub then evicts caches still in use, such as
+  # the Windows one. This job keeps the newest Go cache of each kind and
+  # deletes the rest. It checks out no code, since its token may delete caches.
+  prune-go-caches:
+    name: Prune Go caches
+    needs: [golint, test-ubuntu, test-windows]
+    if: ${{ !cancelled() && github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - name: Delete all but the newest Go cache of each kind
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          # A key ends in the hash of go.sum and the commit; the rest names
+          # the kind, such as go-test-Windows.
+          seen=" "
+          gh cache list --ref refs/heads/main --key go- --sort created_at --order desc \
+            --limit 100 --json id,key --jq '.[] | "\(.id) \(.key)"' |
+            while read -r id key; do
+              kind="${key%-*-*}"
+              if [[ "${seen}" == *" ${kind} "* ]]; then
+                gh cache delete "${id}"
+                echo "Deleted ${key}"
+              else
+                seen+="${kind} "
+              fi
+            done

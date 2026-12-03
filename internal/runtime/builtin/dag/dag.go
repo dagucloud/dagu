@@ -26,6 +26,7 @@ import (
 var _ executor.DAGExecutor = (*dagExecutor)(nil)
 var _ executor.NodeStatusDeterminer = (*dagExecutor)(nil)
 var _ executor.DeclaredOutputsProvider = (*dagExecutor)(nil)
+var _ executor.ConnectionCauseProvider = (*dagExecutor)(nil)
 
 type dagExecutor struct {
 	child     *executor.SubDAGExecutor
@@ -38,6 +39,8 @@ type dagExecutor struct {
 	result    *ir.RunStatus
 	outputs   map[string]any
 	cancel    context.CancelFunc
+	// workspace decides which child run causes the step takes.
+	workspace causeWorkspace
 }
 
 // declaredChildOutputs returns the outputs a child run published explicitly,
@@ -123,9 +126,10 @@ func newDAGExecutor(ctx context.Context, step ir.Step) (executor.Executor, error
 	}
 
 	return &dagExecutor{
-		child:   child,
-		workDir: dir,
-		step:    step,
+		child:     child,
+		workDir:   dir,
+		step:      step,
+		workspace: runCauseWorkspace(ctx),
 	}, nil
 }
 
@@ -195,6 +199,13 @@ func (e *dagExecutor) Run(ctx context.Context) error {
 	return execErr
 }
 
+// ConnectionCause implements executor.ConnectionCauseProvider.
+func (e *dagExecutor) ConnectionCause() []string {
+	e.lock.Lock()
+	defer e.lock.Unlock()
+	return e.workspace.of(e.result)
+}
+
 // DetermineNodeStatus implements NodeStatusDeterminer.
 func (e *dagExecutor) DetermineNodeStatus() (ir.NodeStatus, error) {
 	if e.result == nil {
@@ -257,8 +268,9 @@ func (e *dagExecutor) Kill(sig os.Signal) error {
 
 func init() {
 	caps := registry.ExecutorCapabilities{
-		SubDAG:         true,
-		WorkerSelector: true,
+		SubDAG:                 true,
+		WorkerSelector:         true,
+		ActionPublishesOutputs: func(ir.Step) bool { return true },
 	}
 	executor.RegisterExecutor(ir.ExecutorTypeSubworkflow, newDAGExecutor, nil, caps)
 	executor.RegisterExecutor(ir.ExecutorTypeDAG, newDAGExecutor, nil, caps)

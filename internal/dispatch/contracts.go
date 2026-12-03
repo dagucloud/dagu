@@ -76,11 +76,29 @@ type DispatchTask struct {
 	SourceWorkDir string
 
 	WorkerSelector map[string]string
+	// TargetNodes are the node names the run is narrowed to (RFC 013).
+	TargetNodes []string
+	// BoundNode names the worker node the run is bound to (RFC 013), which
+	// TargetWorkerID names too.
+	BoundNode string
+	// NodeStep names the command step with nodes of Definition that the run
+	// runs alone, or is empty.
+	NodeStep string
 
 	// HoldUntil is set when the task was accepted with no healthy worker
 	// matching it. Until then the task waits for one to register; after it
 	// the coordinator fails the run instead.
 	HoldUntil time.Time
+	// ExpiredReason is the run error the coordinator records when it ends
+	// the wait of a pending task before a worker took it, as when the worker
+	// the run is bound to is gone. Empty for a task that waits for HoldUntil.
+	ExpiredReason string `json:",omitempty"`
+	// NeedsConnectionTokens is set when the run's DAG declares connections,
+	// so only a worker that asks for connection tokens may claim the task.
+	NeedsConnectionTokens bool `json:",omitempty"`
+	// ConnectionConsumers are the connection consumers the run's DAG uses,
+	// so only a worker that runs each of them may claim the task.
+	ConnectionConsumers []string `json:",omitempty"`
 
 	ExternalStepRetry   bool
 	IncludeDownstream   bool
@@ -95,6 +113,20 @@ type DispatchTask struct {
 
 	Owner      CoordinatorEndpoint
 	ClaimToken string
+
+	// Project is the project whose run the task starts or retries.
+	Project ProjectScope `json:",omitzero"`
+}
+
+// ProjectScope addresses the runs of one project: those of its own DAGs, or
+// those of the library DAGs that run in it. The zero value addresses the
+// runs of the default project's own DAGs.
+type ProjectScope struct {
+	// ID is the project's ID. It is empty for the default project.
+	ID string `json:"id,omitempty"`
+	// Library addresses the runs of the library DAGs that run in the
+	// project.
+	Library bool `json:"library,omitempty"`
 }
 
 // DAGRunStatusResult is a distributed status lookup result.

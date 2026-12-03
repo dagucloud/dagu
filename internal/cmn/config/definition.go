@@ -29,6 +29,7 @@ type Definition struct {
 	TZ                     string       `mapstructure:"tz"`
 	EnvPassthrough         []string     `mapstructure:"env_passthrough"`
 	EnvPassthroughPrefixes []string     `mapstructure:"env_passthrough_prefixes"`
+	LoginShellPath         string       `mapstructure:"login_shell_path"`
 	OpenCode               *OpenCodeDef `mapstructure:"opencode"`
 	Browser                *BrowserDef  `mapstructure:"browser"`
 
@@ -236,6 +237,9 @@ type OIDCRoleMappingDef struct {
 	RoleAttributePath      string                          `mapstructure:"role_attribute_path"`      // jq expression for role extraction
 	RoleAttributeStrict    *bool                           `mapstructure:"role_attribute_strict"`    // Deny login if no global or workspace mapping matches
 	SkipOrgRoleSync        *bool                           `mapstructure:"skip_org_role_sync"`       // Keep first-login authorization assignments
+
+	ProjectMappings      map[string][]ProjectMappingGrant `mapstructure:"project_mappings"`       // IdP group -> project grants
+	DefaultProjectAccess string                           `mapstructure:"default_project_access"` // Default: "all"; required with project mappings
 }
 
 // AuthTrustedProxyDef configures authentication delegated to an authenticating reverse proxy.
@@ -262,6 +266,9 @@ type TrustedProxyRoleMappingDef struct {
 	DefaultWorkspaceAccess *string                                 `mapstructure:"default_workspace_access" yaml:"default_workspace_access"`
 	RequireMapping         *bool                                   `mapstructure:"require_mapping" yaml:"require_mapping"`
 	SkipOrgRoleSync        *bool                                   `mapstructure:"skip_org_role_sync" yaml:"skip_org_role_sync"`
+
+	ProjectMappings      map[string][]ProjectMappingGrant `mapstructure:"project_mappings" yaml:"project_mappings"`
+	DefaultProjectAccess *string                          `mapstructure:"default_project_access" yaml:"default_project_access"`
 }
 
 // PermissionsDef configures UI and API permissions.
@@ -276,8 +283,9 @@ type PermissionsDef struct {
 
 // PathsDef configures file system paths.
 type PathsDef struct {
-	DAGsDir string `mapstructure:"dags_dir"`
-	WikiDir string `mapstructure:"wiki_dir"`
+	DAGsDir     string `mapstructure:"dags_dir"`
+	ProjectsDir string `mapstructure:"projects_dir"`
+	WikiDir     string `mapstructure:"wiki_dir"`
 	// DocsDir is the deprecated name for WikiDir.
 	DocsDir            string `mapstructure:"docs_dir"`
 	Executable         string `mapstructure:"executable"`
@@ -385,13 +393,19 @@ type PeerDef struct {
 	KeyFile       string `mapstructure:"key_file"`
 	ClientCaFile  string `mapstructure:"client_ca_file"`
 	SkipTLSVerify bool   `mapstructure:"skip_tls_verify"`
-	Insecure      bool   `mapstructure:"insecure"`       // Use h2c instead of TLS
+	Insecure      bool   `mapstructure:"insecure"`       // Unset is not false; see Peer.InsecureUnset
 	MaxRetries    int    `mapstructure:"max_retries"`    // Default: 10
 	RetryInterval string `mapstructure:"retry_interval"` // Default: 1s
 	// Token is the shared token that peers send to the coordinator. When
 	// empty, peers use the token the coordinator generates in the data
 	// directory.
 	Token string `mapstructure:"token"`
+	// CACertFile is the peer CA certificate. On a coordinator it is the CA
+	// that signs peer certificates, with CAKeyFile. On other processes it is
+	// the CA that signs coordinator certificates.
+	CACertFile string `mapstructure:"ca_cert_file"`
+	// CAKeyFile is the private key of CACertFile. Only a coordinator reads it.
+	CAKeyFile string `mapstructure:"ca_key_file"`
 }
 
 // RemoteNodeDef configures a remote node connection.
@@ -425,6 +439,8 @@ type CoordinatorDef struct {
 	WorkerWaitTimeout string `mapstructure:"worker_wait_timeout"`
 	// RequireToken rejects calls that do not carry the peer token.
 	RequireToken bool `mapstructure:"require_token"`
+	// RequireTLS refuses calls over h2c on a coordinator with a peer CA.
+	RequireTLS bool `mapstructure:"require_tls"`
 }
 
 // WorkerDef configures the worker.
@@ -440,7 +456,9 @@ type WorkerDef struct {
 	Labels any `mapstructure:"labels"`
 	// Coordinators accepts either a single string URL or []string of URLs.
 	// When string, used as single coordinator address.
-	Coordinators any              `mapstructure:"coordinators"`
+	Coordinators any `mapstructure:"coordinators"`
+	// Invite lets the worker join over built-in TLS: dagu1.<pin>.<secret>.
+	Invite       string           `mapstructure:"invite"`
 	PostgresPool *PostgresPoolDef `mapstructure:"postgres_pool"`
 }
 
@@ -464,7 +482,7 @@ type SchedulerDef struct {
 	Port                    int    `mapstructure:"port"`
 	LockStaleThreshold      string `mapstructure:"lock_stale_threshold"`      // Default: 30s
 	LockRetryInterval       string `mapstructure:"lock_retry_interval"`       // Default: 5s
-	ZombieDetectionInterval string `mapstructure:"zombie_detection_interval"` // Default: 45s, 0 to disable
+	ZombieDetectionInterval string `mapstructure:"zombie_detection_interval"` // Default: 45s; 0 disables the scheduler's check, and the coordinator then uses 45s
 	RetryFailureWindow      string `mapstructure:"retry_failure_window"`      // Default: 24h, 0 to disable retry scanning. Current limitation: the window is evaluated from the original DAG-run timestamp/day bucket, not the latest failed attempt timestamp.
 	FailoverRecoveryWindow  string `mapstructure:"failover_recovery_window"`  // Default: 2m, 0 to disable
 	HeartbeatInterval       string `mapstructure:"heartbeat_interval"`        // Deprecated: use proc.heartbeat_interval
@@ -621,8 +639,15 @@ type LicenseDef struct {
 // CloudDef configures what a licensed server shares with Dagu Console.
 type CloudDef struct {
 	Report string `mapstructure:"report"` // off, health, or runs; unset reports nothing
+	Audit  string `mapstructure:"audit"`  // off, changes, or all; unset sends nothing
+	// AuditDrainTimeout is a duration string such as "25s"; "0" stops sending
+	// at once. Default: 25s.
+	AuditDrainTimeout string `mapstructure:"audit_drain_timeout"`
 	// RemoteAccess is off, viewer, operator, or developer; unset is chosen in the UI.
 	RemoteAccess string `mapstructure:"remote_access"`
 	// RemoteApprovals is unset to choose in the UI.
 	RemoteApprovals *bool `mapstructure:"remote_approvals"`
+	// RunKey is a run key from Dagu Console; with it, top-level runs report
+	// themselves as job runs.
+	RunKey string `mapstructure:"run_key"`
 }

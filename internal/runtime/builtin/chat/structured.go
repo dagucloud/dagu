@@ -18,13 +18,13 @@ import (
 	llmpkg "github.com/dagucloud/dagu/v2/internal/llm"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
 	"github.com/dagucloud/dagu/v2/internal/runtime/builtin/internal/agentstep"
+	"github.com/dagucloud/dagu/v2/internal/runtime/builtin/internal/agenttools"
 	"github.com/google/jsonschema-go/jsonschema"
 )
 
 const (
 	fieldOutputSchema = "output_schema"
 	fieldWebSearch    = "llm.web_search"
-	fieldTools        = "llm.tools"
 )
 
 // validateStep checks the chat settings that the generic step checks leave
@@ -62,8 +62,10 @@ func validateOutputSchema(step ir.Step) error {
 			return ir.NewValidationError(fieldWebSearch, nil,
 				errors.New("web search cannot be combined with output_schema"))
 		}
-		if slices.Contains(cfg.Tools, agentstep.RespondToolName) {
-			return ir.NewValidationError(fieldTools, agentstep.RespondToolName, reservedToolError())
+		for i, entry := range cfg.ToolEntries {
+			if entry.ToolName() == agentstep.RespondToolName {
+				return ir.NewValidationError(agenttools.EntryPath(entry, i), entry.Name, reservedToolError())
+			}
 		}
 	}
 	return nil
@@ -182,7 +184,7 @@ func (a *answerSchema) accept(resp *llmpkg.ChatResponse) ([]byte, error) {
 func (e *Executor) runStructuredForModel(ctx context.Context, provider llmpkg.Provider, allMessages []ir.LLMMessage, cfg *ir.LLMConfig) error {
 	tools := []llmpkg.Tool{e.answer.tool}
 	if e.toolRegistry.HasTools() {
-		e.toolExecutor = NewToolExecutor(e.toolRegistry, runtime.GetEnv(ctx).WorkingDir)
+		e.toolExecutor = agenttools.NewToolExecutor(e.toolRegistry, runtime.GetEnv(ctx).WorkingDir)
 		tools = append(e.toolRegistry.ToLLMTools(), tools...)
 	}
 	e.savedToolDefinitions = toolDefinitions(tools)
@@ -201,7 +203,7 @@ func (e *Executor) runStructuredForModel(ctx context.Context, provider llmpkg.Pr
 			Tools:       tools,
 			ToolChoice:  agentstep.ToolChoiceRequired,
 		}
-		resp, err := llmpkg.ChatWithRetry(ctx, provider, req, llmpkg.DefaultLogicalRetryConfig())
+		resp, err := llmpkg.ChatWithRetry(ctx, provider, req, e.retryConfig())
 		if err != nil {
 			return fmt.Errorf("chat request failed: %w", err)
 		}

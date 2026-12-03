@@ -68,6 +68,7 @@ func requireStepOutputs(t *testing.T, resp openapiv1.GetDAGRunStepOutputsRespons
 }
 
 func TestStepOutputsByName(t *testing.T) {
+	t.Parallel()
 	node := stepOutputsNode("build", "b1", map[string]any{"zeta": "z", "alpha": 3})
 	vars := &collections.SyncMap{}
 	vars.Store("RESULT", "RESULT=hello")
@@ -94,6 +95,7 @@ func TestStepOutputsByName(t *testing.T) {
 // channel that ${steps.<id>.outputs.<name>} falls back to. Its outputs show,
 // unless the step has declared outputs, which win as they do in a reference.
 func TestStepOutputsFromPublishedPayload(t *testing.T) {
+	t.Parallel()
 	payload := `{"rows":3,"name":"x"}`
 	published := &ir.Node{Step: ir.Step{Name: "load"}, Status: ir.NodeSucceeded, OutputsValue: &payload}
 	declared := stepOutputsNode("both", "", map[string]any{"a": "1"})
@@ -113,6 +115,7 @@ func TestStepOutputsFromPublishedPayload(t *testing.T) {
 // The output variable is the value that ${NAME} gives, the captured stdout,
 // also when output_schema keeps a normalized copy as the output value.
 func TestStepOutputsVariableIsCaptured(t *testing.T) {
+	t.Parallel()
 	normalized := `{"a":1}`
 	vars := &collections.SyncMap{}
 	vars.Store("RESULT", `RESULT={ "a": 1 }`)
@@ -131,6 +134,7 @@ func TestStepOutputsVariableIsCaptured(t *testing.T) {
 }
 
 func TestStepOutputsByID(t *testing.T) {
+	t.Parallel()
 	a := newStepOutputsAPI(t, stepOutputsNode("build", "b1", map[string]any{"k": "v"}))
 
 	got := requireStepOutputs(t, getStepOutputs(t, a, "run-1", "b1"))
@@ -140,6 +144,7 @@ func TestStepOutputsByID(t *testing.T) {
 }
 
 func TestStepOutputsEmpty(t *testing.T) {
+	t.Parallel()
 	a := newStepOutputsAPI(t, &ir.Node{Step: ir.Step{Name: "quiet"}, Status: ir.NodeNotStarted})
 
 	got := requireStepOutputs(t, getStepOutputs(t, a, "run-1", "quiet"))
@@ -150,6 +155,7 @@ func TestStepOutputsEmpty(t *testing.T) {
 }
 
 func TestStepOutputsUnknown(t *testing.T) {
+	t.Parallel()
 	a := newStepOutputsAPI(t, stepOutputsNode("build", "", nil))
 
 	resp := getStepOutputs(t, a, "run-1", "nope")
@@ -164,6 +170,7 @@ func TestStepOutputsUnknown(t *testing.T) {
 }
 
 func TestStepOutputsTruncated(t *testing.T) {
+	t.Parallel()
 	// "é" has two bytes, so an odd cut point falls inside a rune.
 	big := "a" + strings.Repeat("é", maxStepOutputBytes)
 	small := strings.Repeat("x", 10)
@@ -183,6 +190,7 @@ func TestStepOutputsTruncated(t *testing.T) {
 }
 
 func TestStepOutputsMasked(t *testing.T) {
+	t.Parallel()
 	a := newStepOutputsAPI(t, stepOutputsNode("build", "", map[string]any{"token": "*******"}))
 
 	got := requireStepOutputs(t, getStepOutputs(t, a, "run-1", "build"))
@@ -205,6 +213,7 @@ func updateStepOutputsStatus(t *testing.T, a *API, mutate func(*ir.DAGRunStatus)
 }
 
 func TestStepOutputsPrefersTopLevel(t *testing.T) {
+	t.Parallel()
 	a := newStepOutputsAPI(t, stepOutputsNode("same", "", map[string]any{"from": "top"}))
 	// A handler with the same name must not win over the top-level step.
 	updateStepOutputsStatus(t, a, func(s *ir.DAGRunStatus) {
@@ -218,6 +227,7 @@ func TestStepOutputsPrefersTopLevel(t *testing.T) {
 
 // A top-level step id wins over a handler step name.
 func TestStepOutputsTopLevelIDBeforeHandlerName(t *testing.T) {
+	t.Parallel()
 	a := newStepOutputsAPI(t, stepOutputsNode("build", "onExit", map[string]any{"from": "top"}))
 	updateStepOutputsStatus(t, a, func(s *ir.DAGRunStatus) {
 		s.OnExit = stepOutputsNode("onExit", "", map[string]any{"from": "handler"})
@@ -230,6 +240,7 @@ func TestStepOutputsTopLevelIDBeforeHandlerName(t *testing.T) {
 }
 
 func TestStepOutputsHandlerKeys(t *testing.T) {
+	t.Parallel()
 	a := newStepOutputsAPI(t, stepOutputsNode("build", "", nil))
 	updateStepOutputsStatus(t, a, func(s *ir.DAGRunStatus) {
 		s.OnInit = stepOutputsNode("onInit", "", map[string]any{"from": "init"})
@@ -265,6 +276,7 @@ func TestStepOutputsHandlerKeys(t *testing.T) {
 
 // A handler key of an event without a handler step is not found.
 func TestStepOutputsHandlerKeyAbsent(t *testing.T) {
+	t.Parallel()
 	a := newStepOutputsAPI(t, stepOutputsNode("build", "", nil))
 
 	resp := getStepOutputs(t, a, "run-1", "handler_on.failure")
@@ -290,6 +302,7 @@ func addStepOutputsRun(t *testing.T, a *API, runID string, at time.Time, nodes .
 }
 
 func TestStepOutputsFailedNode(t *testing.T) {
+	t.Parallel()
 	node := stepOutputsNode("build", "", map[string]any{"partial": "yes"})
 	node.Status = ir.NodeFailed
 	a := newStepOutputsAPI(t, node)
@@ -302,6 +315,7 @@ func TestStepOutputsFailedNode(t *testing.T) {
 }
 
 func TestStepOutputsLatestRun(t *testing.T) {
+	t.Parallel()
 	a := newStepOutputsAPI(t, stepOutputsNode("build", "", map[string]any{"run": "first"}))
 	addStepOutputsRun(t, a, "run-2", time.Now().UTC().Add(time.Hour),
 		stepOutputsNode("build", "", map[string]any{"run": "second"}))
@@ -318,6 +332,7 @@ func TestStepOutputsLatestRun(t *testing.T) {
 // Foreach and sub-DAG steps return the values of the parent node only. The
 // children name sub-run ids; the handler never reads a run for them.
 func TestStepOutputsParentOnly(t *testing.T) {
+	t.Parallel()
 	children := []ir.SubDAGRun{
 		{DAGRunID: "sub-1", DAGName: "child-dag", ParallelItem: "a"},
 		{DAGRunID: "sub-2", DAGName: "child-dag", ParallelItem: "b"},
@@ -352,6 +367,7 @@ func TestStepOutputsParentOnly(t *testing.T) {
 // The test applies the same masker to the same node fields, persists the result,
 // and checks that the endpoint shows the masked text only.
 func TestStepOutputsMaskedBeforePersistence(t *testing.T) {
+	t.Parallel()
 	const secret = "s3cr3t-token-value"
 	masker := masking.NewMasker(masking.SourcedEnvVars{Secrets: []string{"API_TOKEN=" + secret}})
 
@@ -378,6 +394,7 @@ func TestStepOutputsMaskedBeforePersistence(t *testing.T) {
 }
 
 func TestStepOutputsSizeLimit(t *testing.T) {
+	t.Parallel()
 	limit := maxStepOutputBytes
 	tests := []struct {
 		name      string

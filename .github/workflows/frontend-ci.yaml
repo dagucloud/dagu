@@ -54,10 +54,12 @@ jobs:
     runs-on: ubuntu-latest
     if: github.event.pull_request.draft != true
     steps:
+      # The change detection needs only the commit this one follows: a pull
+      # request's merge commit names it as a parent, and a push fetches it.
       - name: Check out code
         uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
         with:
-          fetch-depth: 0
+          fetch-depth: 2
 
       # Changes outside ui/ other than the DAG schema start this workflow
       # only through the YAML corpora, which only the golden round-trip
@@ -74,6 +76,9 @@ jobs:
             base_sha="$(git rev-parse "${GITHUB_SHA}^1")"
           elif [[ "${GITHUB_EVENT_NAME}" == "push" ]]; then
             base_sha="${PUSH_BEFORE_SHA}"
+            if [[ "${base_sha}" != "0000000000000000000000000000000000000000" ]]; then
+              git fetch --quiet --depth=1 origin "${base_sha}" || true
+            fi
           fi
 
           ui=true
@@ -104,6 +109,23 @@ jobs:
         working-directory: ui
         run: pnpm install --frozen-lockfile
 
+      # The build and the tests strip types without checking them. The type
+      # check keeps one CPU busy, so it runs beside the build, which takes
+      # the others.
+      - name: Type-check and build
+        if: steps.changes.outputs.ui == 'true'
+        working-directory: ui
+        run: |
+          pnpm typecheck > "${RUNNER_TEMP}/typecheck.log" 2>&1 &
+          typecheck=$!
+          status=0
+          pnpm build || status=1
+          wait "${typecheck}" || { echo "::error::the type check failed"; status=1; }
+          echo "::group::Type check"
+          cat "${RUNNER_TEMP}/typecheck.log"
+          echo "::endgroup::"
+          exit "${status}"
+
       - name: Run tests
         if: steps.changes.outputs.ui == 'true'
         working-directory: ui
@@ -113,8 +135,3 @@ jobs:
         if: steps.changes.outputs.ui != 'true'
         working-directory: ui
         run: pnpm test src/features/visual-editor/doc/__tests__/golden.test.ts
-
-      - name: Build
-        if: steps.changes.outputs.ui == 'true'
-        working-directory: ui
-        run: pnpm build

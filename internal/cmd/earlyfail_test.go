@@ -15,6 +15,8 @@ import (
 )
 
 func TestRecordEarlyFailure(t *testing.T) {
+	t.Parallel()
+
 	t.Run("RecordsFailureForNewDAGRun", func(t *testing.T) {
 		t.Parallel()
 

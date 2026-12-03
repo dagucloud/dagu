@@ -9,7 +9,7 @@ import {
   screen,
   within,
 } from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
+import userEvent from '@/test/userEvent';
 import { useState } from 'react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -64,7 +64,8 @@ vi.mock('../../data', () => ({ useWorkspaceRun: () => h.workspaceRun() }));
 vi.mock('../../data/useWorkspaceRun', () => ({
   useWorkspaceRun: () => h.workspaceRun(),
 }));
-vi.mock('../../data/context', () => ({
+vi.mock('../../data/context', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../data/context')>()),
   useWorkspaceData: () => ({
     fileName: 'demo.yaml',
     dagData: { dag: { name: 'demo' } },

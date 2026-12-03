@@ -256,6 +256,27 @@ func TestValidationError_Error(t *testing.T) {
 	}
 }
 
+// A located error reads as its inner message alone, also through a
+// validation error that wraps it directly, and keeps its field and value on
+// the chain.
+func TestValidationError_Located(t *testing.T) {
+	t.Parallel()
+
+	inner := errors.New(`Step "b": unknown field "x".`)
+	located := &ValidationError{Field: "steps", Value: map[string]any{"x": 1}, Err: inner, Located: true}
+	assert.Equal(t, `Step "b": unknown field "x".`, located.Error())
+
+	outer := NewValidationError("steps", nil, located)
+	assert.Equal(t, `Step "b": unknown field "x".`, outer.Error())
+	var found *ValidationError
+	require.ErrorAs(t, outer, &found)
+	assert.Equal(t, "steps", found.Field)
+	assert.ErrorIs(t, outer, inner)
+
+	listed := NewValidationError("steps", nil, ErrorList{located})
+	assert.Equal(t, `field 'steps': Step "b": unknown field "x".`, listed.Error())
+}
+
 func TestValidationError_Unwrap(t *testing.T) {
 	t.Parallel()
 

@@ -15,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/runenv"
@@ -29,6 +30,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
 	cmnvalue "github.com/dagucloud/dagu/v2/internal/cmn/value"
 	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v2/internal/runtime/untrusted"
 	"github.com/dagucloud/dagu/v2/internal/samples"
 	"github.com/dagucloud/dagu/v2/internal/telemetry"
 	"go.opentelemetry.io/otel"
@@ -42,6 +44,9 @@ var (
 	ErrUpstreamSkipped  = fmt.Errorf("upstream skipped")
 	ErrUpstreamRejected = fmt.Errorf("upstream rejected")
 	ErrDeadlockDetected = errors.New("deadlock detected: no runnable nodes but DAG not finished")
+	// ErrNoListedNode fails a narrowed run whose node list left every step
+	// with nodes that matched nodes without a node (RFC 013).
+	ErrNoListedNode = errors.New("no listed node was selected")
 )
 
 // ChatMessagesHandler handles chat session messages for persistence.
@@ -74,6 +79,11 @@ type Runner struct {
 	materializations build.MaterializationStore
 	noReuse          bool
 	skipHandlers     bool
+	skipWaits        bool
+	keepWaits        []string
+	// conditions scripts the conditions that run a command and bounds the
+	// continuous steps; nil does neither.
+	conditions ConditionOverride
 
 	// now and openRecorder are set by tests; nil uses the real ones.
 	now          func() time.Time
@@ -82,6 +92,7 @@ type Runner struct {
 	dagRunAutoRetryCount int
 	dagRunAutoRetryLimit int
 	dagRunIsRoot         bool
+	checkNodeList        bool
 
 	canceled      int32
 	failed        int32
@@ -132,15 +143,19 @@ func New(cfg *Config) *Runner {
 		dagRunID:             cfg.DAGRunID,
 		messagesHandler:      cfg.MessagesHandler,
 		stepExecutor:         &StepExecutor{override: cfg.ExecutorOverride},
+		conditions:           cfg.ConditionOverride,
 		onWait:               cfg.OnWait,
 		forcedStatus:         cfg.ForcedStatus,
 		materializations:     cfg.MaterializationStore,
 		noReuse:              cfg.NoReuse,
 		skipHandlers:         cfg.SkipHandlers,
+		skipWaits:            cfg.SkipWaits,
+		keepWaits:            cfg.KeepWaits,
 		openRecorder:         samples.OpenRecorder,
 		dagRunAutoRetryCount: cfg.DAGRunAutoRetryCount,
 		dagRunAutoRetryLimit: cfg.DAGRunAutoRetryLimit,
 		dagRunIsRoot:         cfg.DAGRunIsRoot,
+		checkNodeList:        cfg.CheckNodeList,
 	}
 }
 
@@ -168,9 +183,26 @@ type Config struct {
 	// the steps: on wait, on success, on failure, on abort, and on exit. The
 	// init handler runs before the steps and is not affected.
 	SkipHandlers bool
+	// CheckNodeList fails the run when its node list selected no node
+	// (RFC 013 §Narrowing a run). Only the runner of a run's own steps sets
+	// it, not the runner of a foreach body.
+	CheckNodeList bool
 	// ExecutorOverride supplies the executors of the steps and handlers it
 	// covers in place of their actions. Nil runs every action.
 	ExecutorOverride ExecutorOverride
+	// SkipWaits runs retries, repeats, and steps without waiting for retry
+	// and repeat intervals, their backoff, or the DAG start delay. The order
+	// and number of executions are unchanged, and timeouts still apply. Runs
+	// that a step starts in process, such as foreach bodies, skip them too.
+	SkipWaits bool
+	// KeepWaits names the steps that keep their retry and repeat intervals
+	// when SkipWaits is set. Runs that such a step starts in process still
+	// skip their waits.
+	KeepWaits []string
+	// ConditionOverride scripts the conditions that run a command and bounds
+	// the steps that repeat without a limit. Nil runs every condition and
+	// bounds no step.
+	ConditionOverride ConditionOverride
 
 	DAGRunAutoRetryCount int
 	DAGRunAutoRetryLimit int
@@ -182,6 +214,11 @@ func (r *Runner) Run(ctx context.Context, plan *Plan, progressCh chan ProgressUp
 	// A run started by a step, such as a sub-DAG run in process, checks its
 	// own reads instead of the step's.
 	ctx = cmnvalue.UntrackMaskedReads(ctx)
+	// The steps of a run that a handler starts in process are not handlers.
+	ctx = context.WithValue(ctx, lifecycleHandlerKey{}, ir.HandlerType(""))
+	if r.skipWaits {
+		ctx = context.WithValue(ctx, skipWaitsKey{}, true)
+	}
 	if err := r.setup(ctx); err != nil {
 		return err
 	}
@@ -224,17 +261,21 @@ func (r *Runner) Run(ctx context.Context, plan *Plan, progressCh chan ProgressUp
 
 	// If one of the conditions does not met, cancel the execution.
 	rCtx := MustDAGContext(ctx)
-	if len(rCtx.DAG.Preconditions) > 0 {
+	// The DAG preconditions run before any step gate, so they check the work
+	// directory here (Spec 103, "Isolation", rule 3).
+	if err := checkWorkDir(ctx); err != nil {
+		r.abortRun(ctx, plan, err)
+	} else if len(rCtx.DAG.Preconditions) > 0 {
 		r.setPreconditionResults(conditionResults(rCtx.DAG.Preconditions))
-		shell, err := ResolveDAGShell(ctx)
+		shell, err := ResolveDAGShell(withSharedSecretContext(ctx))
 		if err != nil {
 			logger.Info(ctx, "Preconditions are not met", tag.Error(err))
 			r.setLastError(err)
 			r.setFailed()
 			r.Cancel(plan)
 		} else {
-			checkCtx, stopCheck := r.watchPreconditionStop(executionCtx)
-			results, conditionErr := EvaluateConditions(checkCtx, shell, rCtx.DAG.Preconditions)
+			checkCtx, stopCheck := r.watchPreconditionStop(withSharedSecretContext(executionCtx))
+			results, conditionErr := evaluateConditions(checkCtx, shell, rCtx.DAG.Preconditions, r.scriptedDAGPrecondition())
 			stopCheck()
 			r.setPreconditionResults(results)
 			if conditionErr != nil {
@@ -283,6 +324,8 @@ func (r *Runner) Run(ctx context.Context, plan *Plan, progressCh chan ProgressUp
 	if !r.isError() {
 		if err := upstreamBlock(plan); err != nil {
 			r.setLastError(err)
+		} else if r.noListedNode(ctx) {
+			r.setLastError(ErrNoListedNode)
 		}
 	}
 
@@ -383,6 +426,10 @@ func (r *Runner) Run(ctx context.Context, plan *Plan, progressCh chan ProgressUp
 		}
 
 		r.report(handlerCtx, progressCh, handlerNode)
+	}
+	// A handler with nodes counts too, and runs after the check above.
+	if !r.isError() && r.noListedNode(ctx) {
+		r.setLastError(ErrNoListedNode)
 	}
 
 	logger.Debug(handlerCtx, "Runner execution complete",
@@ -535,16 +582,44 @@ func (r *Runner) runGraphLoop(ctx context.Context, plan *Plan, nodes []*Node, pr
 			r.processCompletedNode(ctx, plan, node, readyCh)
 
 		case <-ctxDoneCh:
-			r.mu.Lock()
-			if r.lastError == nil && errors.Is(ctx.Err(), context.DeadlineExceeded) {
-				r.lastError = ctx.Err()
-			}
-			r.mu.Unlock()
+			r.recordDeadline(ctx)
 			ctxDoneCh = nil
 		}
 	}
 
 	wg.Wait()
+	// When the deadline and the end of the last node are ready together, the
+	// select above may take the node and end the loop without the deadline.
+	// Only a run the deadline could have stopped records it: one that
+	// succeeded, waits for a person, or waits for a step retry keeps its
+	// outcome.
+	if r.stoppedEarly(plan) {
+		r.recordDeadline(ctx)
+	}
+}
+
+// stoppedEarly reports whether the run was stopped before its end: it was
+// canceled, or a node ended aborted or never started.
+func (r *Runner) stoppedEarly(plan *Plan) bool {
+	if r.isCanceled() {
+		return true
+	}
+	for _, node := range plan.Nodes() {
+		if status := node.State().Status; status == ir.NodeAborted || status == ir.NodeNotStarted {
+			return true
+		}
+	}
+	return false
+}
+
+// recordDeadline records the passed deadline of ctx as the run's error,
+// unless another error is recorded.
+func (r *Runner) recordDeadline(ctx context.Context) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.lastError == nil && errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		r.lastError = ctx.Err()
+	}
 }
 
 func (r *Runner) shouldRunFailureHandler(status ir.Status) bool {
@@ -627,7 +702,17 @@ func (r *Runner) runNodeExecution(ctx context.Context, plan *Plan, node *Node, p
 	ctx = spanCtx
 	ctx = withStepTraceContext(ctx)
 	ctx = r.setupNodeExecutionEnv(ctx, node)
-	cont := r.newContinuousStep(ctx, node)
+	continuousLimit, err := r.continuousLimit(node)
+	if err != nil {
+		logger.Info(ctx, "Step repeats without a limit; stopping the run", tag.Error(err))
+		r.setLastError(err)
+		node.MarkError(err)
+		r.Signal(ctx, plan, syscall.SIGTERM, nil, false)
+		r.teardownPreparedNode(node)
+		r.report(ctx, progressCh, node)
+		return
+	}
+	cont := r.newContinuousStep(ctx, node, continuousLimit)
 	defer cont.close(ctx)
 	preparedNodeTornDown := false
 	teardownPreparedNode := func() {
@@ -717,6 +802,7 @@ ExecRepeat: // repeat execution
 		}
 		cont.beforeExecution(node)
 		execErr := r.execNode(attemptCtx, node, progressCh)
+		runAborted := errors.Is(execErr, untrusted.ErrRunAborted)
 		stoppedDuringAttempt = r.isCanceled()
 		if execErr == nil {
 			committed, commitErr := commitBuildAttempt(attemptCtx, node, buildSession, stagingPath)
@@ -725,7 +811,12 @@ ExecRepeat: // repeat execution
 			}
 			execErr = commitErr
 		}
-		isRetriable := r.handleNodeExecutionError(ctx, plan, node, execErr)
+		isRetriable := r.handleNodeExecutionError(ctx, plan, node, execErr, !cont.spent() && !runAborted)
+		if runAborted {
+			// The step fails first, so that the stop does not abort it. Dagu
+			// cannot give a safe work directory to a later step.
+			r.abortRun(ctx, plan, execErr)
+		}
 		// The sample is of the execution alone, without the retry wait.
 		cont.afterExecution(ctx, node, execErr)
 		if isRetriable {
@@ -736,11 +827,10 @@ ExecRepeat: // repeat execution
 				_ = os.Remove(stagingPath)
 				stagingPath = ""
 			}
-			if cont != nil {
-				cont.retried()
-				if cont.reportDue() {
-					r.report(ctx, progressCh, node)
-				}
+			// Persist the new retry count; both calls accept a nil cont.
+			cont.retried()
+			if cont.reportDue() {
+				r.report(ctx, progressCh, node)
 			}
 			continue ExecRepeat
 		}
@@ -753,7 +843,7 @@ ExecRepeat: // repeat execution
 			node.IncDoneCount()
 		}
 
-		shouldRepeat := r.shouldRepeatNode(ctx, node, execErr)
+		shouldRepeat := r.shouldRepeatNode(ctx, node, execErr) && !cont.spent()
 		if shouldRepeat && !r.isCanceled() {
 			if stagingPath != "" {
 				_ = os.Remove(stagingPath)
@@ -923,6 +1013,16 @@ func withStepTraceContext(ctx context.Context) context.Context {
 func hasStepLocalEntry(scope *cmnvalue.EnvScope, key string) bool {
 	entry, ok := scope.GetEntry(key)
 	return ok && (entry.Source == cmnvalue.EnvSourceStepEnv || entry.Source == cmnvalue.EnvSourceOutput)
+}
+
+// abortRun stops the run after an untrusted step that Dagu could not end
+// safely (Spec 103, "Isolation"): a process of the restricted user survives, or a
+// git folder changed. The steps that run get a forced stop, and no other step
+// starts.
+func (r *Runner) abortRun(ctx context.Context, plan *Plan, err error) {
+	logger.Error(ctx, "Stopping the run after an untrusted step", tag.Error(err))
+	r.setLastError(err)
+	r.Stop(ctx, plan, cmdutil.ForceTermination(), nil, false)
 }
 
 func (r *Runner) setLastError(err error) {
@@ -1146,6 +1246,7 @@ func stepSupportsChatMessages(step ir.Step) bool {
 func (r *Runner) setupVariables(ctx context.Context, plan *Plan, node *Node) (context.Context, error) {
 	// Each execution records the masked outputs its fields read.
 	ctx = cmnvalue.TrackMaskedReads(ctx)
+	ctx = withStepSecretContext(ctx, node.Step())
 	env, err := NewPlanEnvForNodeWithError(ctx, node, plan)
 	if err != nil {
 		return ctx, err
@@ -1288,6 +1389,7 @@ func (r *Runner) setupEnvironEventHandler(
 	// Preserve any extra env vars from the incoming context (e.g., DAG_WAITING_STEPS)
 	existingEnv := GetEnv(ctx)
 
+	ctx = withStepSecretContext(ctx, node.Step())
 	env, err := NewPlanEnvWithError(ctx, node.Step(), plan)
 	if err != nil {
 		return ctx, err
@@ -1569,6 +1671,18 @@ func upstreamBlock(plan *Plan) error {
 	return block
 }
 
+// noListedNode reports a narrowed run whose node list skipped a step with
+// nodes and let no step with nodes run on a listed node. It reads the run's
+// record, which holds its foreach bodies, handlers, and dag.run child runs,
+// and the attempts a retry continues.
+func (r *Runner) noListedNode(ctx context.Context) bool {
+	if !r.checkNodeList {
+		return false
+	}
+	outcome := GetDAGContext(ctx).NodeList
+	return outcome.Skipped() && !outcome.Ran()
+}
+
 func blockedByUpstream(plan *Plan, node *Node) bool {
 	err := node.State().Error
 	return plan.inRetrySelection(node) && (errors.Is(err, ErrUpstreamFailed) || errors.Is(err, ErrUpstreamAborted))
@@ -1615,6 +1729,11 @@ func isReady(ctx context.Context, plan *Plan, node *Node) bool {
 		case ir.NodeSkipped:
 			if dep.State().SkippedByRetry {
 				logger.Debug(ctx, "Dependency skipped by retry",
+					tag.Step(node.Name()), tag.Dependency(dep.Name()))
+				continue
+			}
+			if dep.State().SkippedByNodeList {
+				logger.Debug(ctx, "Dependency skipped by the node list",
 					tag.Step(node.Name()), tag.Dependency(dep.Name()))
 				continue
 			}
@@ -1672,6 +1791,7 @@ func (r *Runner) runEventHandler(ctx context.Context, plan *Plan, node *Node, ex
 	// A handler reports on the run, so it reads outputs stored masked as they
 	// are instead of failing on them.
 	ctx = logger.WithValues(ctx, tag.Step(node.Name()))
+	ctx = context.WithValue(ctx, lifecycleHandlerKey{}, node.handler)
 	var err error
 	ctx, err = r.setupEnvironEventHandler(ctx, plan, node, extraEnvs)
 	if err != nil {
@@ -1691,7 +1811,7 @@ func (r *Runner) runEventHandler(ctx context.Context, plan *Plan, node *Node, ex
 	}
 	defer func() { _ = node.Teardown() }()
 
-	if err := node.evalPreconditions(ctx); err != nil {
+	if err := node.evalPreconditions(ctx, r.scriptedPrecondition(ctx, node)); err != nil {
 		if errors.Is(err, ErrConditionNotMet) {
 			node.SetStatus(ir.NodeSkipped)
 			return nil
@@ -1707,7 +1827,10 @@ func (r *Runner) runEventHandler(ctx context.Context, plan *Plan, node *Node, ex
 		return err
 	}
 
-	node.SetStatus(ir.NodeSucceeded)
+	// A handler the node list left with no node stays skipped.
+	if !node.State().SkippedByNodeList {
+		node.SetStatus(ir.NodeSucceeded)
+	}
 	return nil
 }
 
@@ -1738,7 +1861,7 @@ func (r *Runner) setup(ctx context.Context) (err error) {
 			continue
 		}
 		if step != nil {
-			r.handlers[handlerType] = &Node{Data: newSafeData(NodeData{Step: *step})}
+			r.handlers[handlerType] = &Node{Data: newSafeData(NodeData{Step: *step}), handler: handlerType}
 		}
 	}
 
@@ -1950,7 +2073,7 @@ func (r *Runner) waitForRetry(ctx context.Context, node *Node, execErr error) bo
 		node.Step().RetryPolicy.MaxInterval,
 		node.GetRetryCount()-1, // -1 because the count includes this retry
 	)
-	if !waitForExecution(ctx, interval) || r.isCanceled() {
+	if !r.waitForStep(ctx, node, interval) || r.isCanceled() {
 		node.SetStatus(ir.NodeAborted)
 		r.setLastError(execErr)
 		return false
@@ -2037,15 +2160,34 @@ func (r *Runner) handlePreconditionError(plan *Plan, err error) {
 	}
 }
 
-// evalPreconditions evaluates the node's preconditions. A precondition
-// decides on what it reads, so a masked read fails the step whatever the
-// precondition decides; readErr reports it.
-func evalPreconditions(ctx context.Context, node *Node) (err, readErr error) {
+// evalPreconditions evaluates the node's preconditions, with those that run
+// a command taking the outcome scripted holds when it is not nil. A
+// precondition decides on what it reads, so a masked read fails the step
+// whatever the precondition decides; readErr reports it.
+func evalPreconditions(ctx context.Context, node *Node, scripted *bool) (err, readErr error) {
 	ctx = cmnvalue.TrackMaskedReads(ctx)
 	// A precondition command does not run on a masked value.
 	cmnvalue.RejectMaskedReads(ctx)
-	err = node.evalPreconditions(ctx)
+	err = node.evalPreconditions(ctx, scripted)
 	return err, maskedReadError(ctx, node)
+}
+
+// scriptedDAGPrecondition returns the outcome the condition override scripts
+// for the DAG-level preconditions that run a command, or nil.
+func (r *Runner) scriptedDAGPrecondition() *bool {
+	if r.conditions == nil {
+		return nil
+	}
+	return r.conditions.DAGPrecondition()
+}
+
+// scriptedPrecondition returns the outcome the condition override scripts
+// for the node's preconditions that run a command, or nil.
+func (r *Runner) scriptedPrecondition(ctx context.Context, node *Node) *bool {
+	if r.conditions == nil {
+		return nil
+	}
+	return r.conditions.Precondition(ctx, node.Step())
 }
 
 // maskedReadError returns the error for an output restored masked that the
@@ -2088,7 +2230,7 @@ func isMaskedRead(err error) bool {
 
 // checkPreconditions evaluates the preconditions for a node and updates its status accordingly.
 func (r *Runner) meetsPreconditions(ctx context.Context, node *Node, progressCh chan ProgressUpdate) (bool, error) {
-	err, readErr := evalPreconditions(ctx, node)
+	err, readErr := evalPreconditions(ctx, node, r.scriptedPrecondition(ctx, node))
 	if readErr != nil && !errors.Is(err, errConditionInterrupted) {
 		node.SetStatus(ir.NodeFailed)
 		node.MarkError(readErr)
@@ -2115,7 +2257,8 @@ func (r *Runner) meetsPreconditions(ctx context.Context, node *Node, progressCh 
 }
 
 // handleNodeExecutionError handles the error from node execution and determines if it should be retried.
-func (r *Runner) handleNodeExecutionError(ctx context.Context, plan *Plan, node *Node, execErr error) bool {
+// Without canRetry, a failed execution is final.
+func (r *Runner) handleNodeExecutionError(ctx context.Context, plan *Plan, node *Node, execErr error, canRetry bool) bool {
 	if execErr == nil {
 		return false // no error, nothing to handle
 	}
@@ -2171,7 +2314,7 @@ func (r *Runner) handleNodeExecutionError(ctx context.Context, plan *Plan, node 
 		// A masked read fails the same way on every attempt.
 		r.finalizeFailedNode(ctx, node, execErr)
 
-	case node.retryPolicy.Limit > node.GetRetryCount():
+	case canRetry && node.retryPolicy.Limit > node.GetRetryCount():
 		if r.shouldRetryNode(ctx, node, execErr) {
 			return true
 		}
@@ -2277,12 +2420,29 @@ func (r *Runner) reloadNodeOutputs(ctx context.Context, node *Node) context.Cont
 	return WithEnv(ctx, env)
 }
 
+// evalRepeatCondition evaluates the node's repeat condition. One that runs a
+// command takes the outcome the condition override scripts for the node's
+// latest execution, when it scripts one. It first waits for the end of an
+// isolated untrusted step of the run.
+func (r *Runner) evalRepeatCondition(ctx context.Context, shell []string, node *Node, c *ir.Condition) error {
+	leaveGate, err := enterTrustedGate(ctx, node)
+	if err != nil {
+		return err
+	}
+	defer leaveGate()
+	var scripted *bool
+	if r.conditions != nil {
+		scripted = r.conditions.RepeatCondition(node.Step())
+	}
+	return evalScriptedCondition(ctx, shell, c, scripted)
+}
+
 // evalWhileCondition evaluates the repeat condition for a "while" loop.
 // A not-met condition is a normal loop answer; any other error is an
 // evaluation error for the caller to report.
 func (r *Runner) evalWhileCondition(ctx context.Context, shell []string, node *Node, rp ir.RepeatPolicy, execErr error) (bool, error) {
 	if rp.Condition != nil {
-		err := EvalCondition(ctx, shell, rp.Condition)
+		err := r.evalRepeatCondition(ctx, shell, node, rp.Condition)
 		if err != nil && !errors.Is(err, ErrConditionNotMet) {
 			return false, err
 		}
@@ -2300,7 +2460,7 @@ func (r *Runner) evalWhileCondition(ctx context.Context, shell []string, node *N
 // evaluation error for the caller to report.
 func (r *Runner) evalUntilCondition(ctx context.Context, shell []string, node *Node, rp ir.RepeatPolicy, execErr error) (bool, error) {
 	if rp.Condition != nil {
-		err := EvalCondition(ctx, shell, rp.Condition)
+		err := r.evalRepeatCondition(ctx, shell, node, rp.Condition)
 		if err != nil && !errors.Is(err, ErrConditionNotMet) {
 			return false, err
 		}
@@ -2326,7 +2486,7 @@ func (r *Runner) failRepeatLimit(ctx context.Context, node *Node, rp ir.RepeatPo
 	ctx = r.reloadNodeOutputs(ctx, node)
 	cmnvalue.RejectMaskedReads(ctx)
 	shell := GetEnv(ctx).Shell(ctx)
-	err := EvalCondition(ctx, shell, rp.Condition)
+	err := r.evalRepeatCondition(ctx, shell, node, rp.Condition)
 	// Abort and timeout take precedence over the final condition result. A
 	// graceful stop does not cancel ctx, so the runner flag is checked too.
 	if r.isCanceled() || node.State().Status == ir.NodeAborted || ctx.Err() != nil {
@@ -2392,7 +2552,7 @@ func (r *Runner) prepareNodeForRepeat(ctx context.Context, node *Node, progressC
 	if cont != nil && cont.writeDue && cont.reportDue() {
 		r.report(ctx, progressCh, node)
 	}
-	if !waitForExecution(ctx, interval) {
+	if !r.waitForStep(ctx, node, interval) {
 		node.SetStatus(ir.NodeAborted)
 		return
 	}
@@ -2406,7 +2566,36 @@ func (r *Runner) prepareNodeForRepeat(ctx context.Context, node *Node, progressC
 	}
 }
 
+// waitForStep waits before the next retry or repeat of node. A step named in
+// KeepWaits waits even when the run skips waits.
+func (r *Runner) waitForStep(ctx context.Context, node *Node, duration time.Duration) bool {
+	if slices.Contains(r.keepWaits, node.Name()) {
+		ctx = context.WithValue(ctx, skipWaitsKey{}, false)
+	}
+	return waitForExecution(ctx, duration)
+}
+
+// skipWaitsKey marks the context of a run that skips waits, so that a run a
+// step starts in process, such as a foreach body, skips them too.
+type skipWaitsKey struct{}
+
+// lifecycleHandlerKey marks the context in which a lifecycle handler runs.
+type lifecycleHandlerKey struct{}
+
+// LifecycleHandler returns the type of the lifecycle handler that runs under
+// ctx, or "" for a step. An override uses it to tell a handler apart from a
+// step of the same name.
+func LifecycleHandler(ctx context.Context) ir.HandlerType {
+	kind, _ := ctx.Value(lifecycleHandlerKey{}).(ir.HandlerType)
+	return kind
+}
+
+// waitForExecution waits for duration before the next execution, or not at
+// all when the run skips waits. It reports false when ctx ends first.
 func waitForExecution(ctx context.Context, duration time.Duration) bool {
+	if skip, _ := ctx.Value(skipWaitsKey{}).(bool); skip {
+		return ctx.Err() == nil
+	}
 	timer := time.NewTimer(duration)
 	defer timer.Stop()
 	select {

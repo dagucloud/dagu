@@ -22,4 +22,16 @@ export default defineMessages({
     '{seconds}s': '{seconds}秒',
     'exit:[{codes}]': '終了コード:[{codes}]',
   },
+  de: {
+    'Open {step}': '{step} öffnen',
+    'YAML copied': 'YAML kopiert',
+    '{seconds}s': '{seconds} s',
+    'exit:[{codes}]': 'Exit-Code:[{codes}]',
+  },
+  fr: {
+    'Open {step}': 'Ouvrir l’étape {step}',
+    'YAML copied': 'YAML copié',
+    '{seconds}s': '{seconds}\u00a0s',
+    'exit:[{codes}]': 'exit:[{codes}]',
+  },
 });

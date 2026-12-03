@@ -89,8 +89,12 @@ request's headers and body. The action polls at `with.poll_interval`
 (default `1s`), giving each individual request `with.request_timeout`
 (default `10s`) to complete. A request that fails outright (connection
 refused, timeout, and similar) counts as a non-matching poll rather than an
-error and is retried on the next interval. The step succeeds once a
-response's status code equals `with.status` (default `200`).
+error and is retried on the next interval. A server certificate that fails
+verification counts as such a failure. `with.skip_tls_verify: true` accepts
+any server certificate, such as a self-signed one; it defaults to `false`.
+The step succeeds once a response's status code equals `with.status`
+(default `200`). A redirect response is not followed; its own status code is
+compared with `with.status`, so a step can wait for a `3xx`.
 
 A poll that does not match writes one line to the step's stderr: the
 request error, or the status code received and the one expected. The line
@@ -98,7 +102,8 @@ is written only when it differs from the previous poll's, so repeated
 identical results are logged once. The line does not include the URL or
 text quoted from the server's response, such as a redirect `Location` header.
 When the request goes through a proxy, the line names the proxy's host and
-port, without its credentials.
+port, without its credentials. The name marks the route the request takes,
+not which hop sent the status code.
 
 Config-schema validation for `with.url` (and `with.status`) accepts a value
 that holds a `${...}` or `$VAR` reference anywhere in it, such as

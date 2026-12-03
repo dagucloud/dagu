@@ -29,11 +29,13 @@ type retryFixture struct {
 	// retried holds "<status before> -> <status after>" per call.
 	retried []string
 	fail    bool
+	// created is the creation time of the last attempt.
+	created time.Time
 }
 
 func newRetryFixture(t *testing.T) *retryFixture {
 	t.Helper()
-	f := &retryFixture{t: t, ctx: context.Background(), dag: &ir.DAG{Name: "etl"}, ref: ir.NewDAGRunRef("etl", "run-1")}
+	f := &retryFixture{t: t, ctx: context.Background(), dag: &ir.DAG{Name: "etl"}, ref: ir.NewDAGRunRef("etl", "run-1"), created: time.Now()}
 	f.repository = testutil.NewFileDAGRunRepository(filepath.Join(t.TempDir(), "dag-runs"), persis.DAGRunRepositoryOptions{
 		OnRetry: func(_ context.Context, status *ir.DAGRunStatus) error {
 			f.retried = append(f.retried, f.latest().String()+" -> "+status.Status.String())
@@ -57,9 +59,12 @@ func (f *retryFixture) latest() ir.Status {
 
 // write creates an attempt of the run and writes each status to it; it
 // returns the attempt's ID and the error of the first write that failed.
+// Attempts sort by their millisecond, so each one is created a second after
+// the one before it.
 func (f *retryFixture) write(options persis.DAGRunCreateAttemptOptions, statuses ...ir.Status) (string, error) {
 	f.t.Helper()
-	attempt, err := f.repository.CreateAttempt(f.ctx, f.dag, time.Now(), f.ref.ID, options)
+	f.created = f.created.Add(time.Second)
+	attempt, err := f.repository.CreateAttempt(f.ctx, f.dag, f.created, f.ref.ID, options)
 	require.NoError(f.t, err)
 	require.NoError(f.t, attempt.Open(f.ctx))
 	defer func() { require.NoError(f.t, attempt.Close(f.ctx)) }()

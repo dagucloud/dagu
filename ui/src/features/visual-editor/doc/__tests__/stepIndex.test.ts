@@ -72,6 +72,17 @@ describe('getDagType', () => {
   it('reads the type of yamlChain', () => {
     expect(getDagType(parseDocument(yamlChain))).toBe('chain');
   });
+
+  // As `shouldInheritType` in internal/spec/loader.go: only a text without a
+  // `type` key takes the type of the base config. An empty value is a key.
+  it.each([
+    ['', 'chain'],
+    ['name: a\n', 'chain'],
+    ['type: graph\n', 'graph'],
+    ['type:\n', 'graph'],
+  ])('%j with an inherited chain gives %s', (text, expected) => {
+    expect(getDagType(parseDocument(text), 'chain')).toBe(expected);
+  });
 });
 
 describe('array form', () => {

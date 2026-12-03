@@ -9,6 +9,7 @@ import (
 	"crypto/sha256"
 	"crypto/tls"
 	"encoding/hex"
+	"errors"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -20,6 +21,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"golang.org/x/oauth2"
 
+	"github.com/dagucloud/dagu/v2/internal/cmn/mailer"
 	"github.com/dagucloud/dagu/v2/internal/test/mailtest"
 )
 
@@ -62,7 +64,7 @@ func startScriptedServerTLS(
 		conn := accepted
 		defer func() { _ = conn.Close() }()
 		reader := bufio.NewReader(conn)
-		_, _ = conn.Write([]byte("* OK [CAPABILITY IMAP4rev1 MOVE UIDPLUS] ready\r\n"))
+		_, _ = conn.Write([]byte("* OK [CAPABILITY IMAP4rev1 MOVE UIDPLUS AUTH=XOAUTH2] ready\r\n"))
 		for {
 			line, err := reader.ReadString('\n')
 			if err != nil {
@@ -87,7 +89,7 @@ func startScriptedServerTLS(
 				continue
 			}
 			if command == "CAPABILITY" {
-				_, _ = conn.Write([]byte("* CAPABILITY IMAP4rev1 MOVE UIDPLUS\r\n"))
+				_, _ = conn.Write([]byte("* CAPABILITY IMAP4rev1 MOVE UIDPLUS AUTH=XOAUTH2\r\n"))
 			}
 			_, _ = conn.Write([]byte(tag + " OK done\r\n"))
 		}
@@ -119,6 +121,28 @@ func TestDialWithPinnedCertificate(t *testing.T) {
 		client, err := dial(hex.EncodeToString(sum[:]))
 		require.NoError(t, err, security)
 		require.NoError(t, client.Close())
+	}
+}
+
+// A NO to XOAUTH2 rejects the token, which a fresh token may fix; a BAD
+// reports a protocol error, which it cannot.
+func TestXOAUTH2Refusal(t *testing.T) {
+	t.Parallel()
+
+	for reply, rejected := range map[string]bool{
+		"NO [AUTHENTICATIONFAILED] Invalid credentials": true,
+		"BAD Invalid SASL argument":                     false,
+	} {
+		host, port := startScriptedServer(t, map[string]string{"AUTHENTICATE": reply})
+		_, err := Dial(context.Background(), Account{
+			Server:   Server{Host: host, Port: port, Security: SecurityTLS, SkipTLSVerify: true},
+			Username: "user",
+			Token: func(context.Context) (*oauth2.Token, error) {
+				return &oauth2.Token{AccessToken: "access-token"}, nil
+			},
+		})
+		require.ErrorContains(t, err, "authentication failed", reply)
+		assert.Equal(t, rejected, errors.Is(err, mailer.ErrTokenRejected), reply)
 	}
 }
 

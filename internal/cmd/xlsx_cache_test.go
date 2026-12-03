@@ -17,6 +17,8 @@ import (
 )
 
 func TestXlsxCacheClear(t *testing.T) {
+	t.Parallel()
+
 	t.Run("ClearsEveryStep", func(t *testing.T) {
 		t.Parallel()
 

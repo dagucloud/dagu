@@ -23,6 +23,7 @@ type startupResolution struct {
 	secretErr         error
 	binding           *nodeBinding
 	nodeErr           error
+	connectionErr     error
 	profileValues     resolvedProfileValues
 	profileErr        error
 	profileName       string
@@ -44,7 +45,9 @@ func (a *Agent) resolveStartup(ctx context.Context) (startupResolution, error) {
 		profileStore:            a.profileStore,
 		secretStore:             a.secretStore,
 		secretReferenceResolver: a.secretReferenceResolver,
+		connectionChecker:       a.connectionChecker,
 		boundNode:               a.boundNode,
+		workerID:                a.workerID,
 		nodeSelector:            a.nodeSelector,
 		secretValues:            a.secretValues,
 		testSideEffects:         a.testSideEffects,
@@ -74,6 +77,12 @@ func (a *Agent) resolveStartup(ctx context.Context) (startupResolution, error) {
 		if result.profileErr != nil || ctx.Err() != nil {
 			return
 		}
+		// Connections are checked first, since a connection secret takes
+		// its token from a checked connection.
+		result.connectionErr = snapshot.checkConnections(ctx)
+		if result.connectionErr != nil || ctx.Err() != nil {
+			return
+		}
 		result.secrets, result.secretErr = snapshot.resolveSecrets(ctx, result.profileValues)
 		if result.secretErr != nil || ctx.Err() != nil {
 			return
@@ -83,7 +92,7 @@ func (a *Agent) resolveStartup(ctx context.Context) (startupResolution, error) {
 		if result.nodeErr != nil || ctx.Err() != nil {
 			return
 		}
-		result.credentials, result.secretErr = snapshot.resolveCredentialRefs(ctx, result.binding.credentialRefs())
+		result.credentials, result.secretErr = snapshot.resolveCredentialRefs(ctx, result.binding)
 	}()
 	select {
 	case result := <-resolved:

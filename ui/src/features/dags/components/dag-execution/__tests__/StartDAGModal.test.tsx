@@ -8,7 +8,7 @@ import {
   waitFor,
   within,
 } from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
+import userEvent from '@/test/userEvent';
 import React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { RuntimeProfileStatus } from '@/api/v1/schema';
@@ -16,6 +16,8 @@ import StartDAGModal from '../StartDAGModal';
 
 const renderedFormProps = vi.fn();
 const useIsAdminMock = vi.hoisted(() => vi.fn(() => true));
+const useQueryMock = vi.hoisted(() => vi.fn());
+vi.mock('@/hooks/api', () => ({ useQuery: useQueryMock }));
 
 const previewBlock = vi.hoisted(() => ({
   reason: null as string | null,
@@ -96,6 +98,93 @@ beforeEach(() => {
 });
 
 describe('StartDAGModal', () => {
+  // A node: required DAG runs bound to one node, which the dialog asks for.
+  describe('node: required', () => {
+    const renderModal = (
+      dag: Record<string, unknown>,
+      onSubmit = vi.fn().mockResolvedValue(undefined)
+    ) => {
+      render(
+        <StartDAGModal
+          visible
+          dag={dag as never}
+          dismissModal={vi.fn()}
+          onSubmit={onSubmit}
+        />
+      );
+      return onSubmit;
+    };
+
+    beforeEach(() => {
+      useQueryMock.mockReturnValue({
+        data: {
+          nodes: [
+            { name: 'gw01', kind: 'worker', disabled: false, online: true },
+            { name: 'gw02', kind: 'worker', disabled: false, online: false },
+            { name: 'web01', kind: 'ssh', disabled: false },
+            { name: 'web02', kind: 'ssh', disabled: true },
+            { name: 'web03', kind: 'ssh', disabled: false },
+          ],
+        },
+      });
+    });
+
+    it('asks no other DAG for a node', () => {
+      renderModal({ name: 'deploy' });
+
+      expect(screen.queryByRole('combobox', { name: 'Node' })).toBeNull();
+      expect(useQueryMock).not.toHaveBeenCalled();
+    });
+
+    // A disabled node and an offline worker node fail a bound run, so they
+    // are not offered. An online worker node is, since the run then runs on
+    // that worker.
+    it('starts on the chosen enabled node', async () => {
+      const user = userEvent.setup();
+      const onSubmit = renderModal({ name: 'deploy-one', nodeRequired: true });
+
+      await user.click(screen.getByRole('combobox', { name: 'Node' }));
+      expect(
+        screen.getAllByRole('option').map((option) => option.textContent)
+      ).toEqual(['gw01', 'web01', 'web03']);
+      await user.click(screen.getByRole('option', { name: 'web03' }));
+      await user.click(screen.getByRole('button', { name: 'Enqueue' }));
+
+      await waitFor(() =>
+        expect(onSubmit).toHaveBeenCalledWith({
+          params: '',
+          immediate: false,
+          targetNodes: ['web03'],
+        })
+      );
+    });
+
+    // The Enter that ends an IME composition confirms the name, so it does
+    // not start the run.
+    it('does not start on the Enter that ends an IME composition', () => {
+      const onSubmit = renderModal({ name: 'deploy-one', nodeRequired: true });
+
+      const node = screen.getByRole('combobox', { name: 'Node' });
+      fireEvent.change(node, { target: { value: 'web01' } });
+      node.focus();
+      fireEvent.keyDown(node, { key: 'Enter', keyCode: 229 });
+
+      expect(onSubmit).not.toHaveBeenCalled();
+    });
+
+    it('holds the start until a node is named', async () => {
+      const user = userEvent.setup();
+      const onSubmit = renderModal({ name: 'deploy-one', nodeRequired: true });
+
+      await user.click(screen.getByRole('button', { name: 'Enqueue' }));
+
+      expect(
+        screen.getByText('Choose the node to run on.')
+      ).toBeInTheDocument();
+      expect(onSubmit).not.toHaveBeenCalled();
+    });
+  });
+
   // The dialog previews the dates of a DAG that declares them, and holds the
   // start while they cannot resolve.
   describe('dates preview', () => {
@@ -397,11 +486,10 @@ describe('StartDAGModal', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Enqueue' }));
 
     await waitFor(() =>
-      expect(onSubmit).toHaveBeenCalledWith(
-        '{"region":"us-west-2","count":5}',
-        undefined,
-        false
-      )
+      expect(onSubmit).toHaveBeenCalledWith({
+        params: '{"region":"us-west-2","count":5}',
+        immediate: false,
+      })
     );
   });
 
@@ -591,11 +679,10 @@ describe('StartDAGModal', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Enqueue' }));
 
     await waitFor(() =>
-      expect(onSubmit).toHaveBeenCalledWith(
-        '[{"region":"us-west-2"},{"count":"5"}]',
-        undefined,
-        false
-      )
+      expect(onSubmit).toHaveBeenCalledWith({
+        params: '[{"region":"us-west-2"},{"count":"5"}]',
+        immediate: false,
+      })
     );
   });
 
@@ -634,11 +721,10 @@ describe('StartDAGModal', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Enqueue' }));
 
     await waitFor(() =>
-      expect(onSubmit).toHaveBeenCalledWith(
-        '[{"region":"us"}]',
-        undefined,
-        false
-      )
+      expect(onSubmit).toHaveBeenCalledWith({
+        params: '[{"region":"us"}]',
+        immediate: false,
+      })
     );
   });
 
@@ -696,7 +782,10 @@ describe('StartDAGModal', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Enqueue' }));
 
     await waitFor(() =>
-      expect(onSubmit).toHaveBeenCalledWith('{"region":"us"}', undefined, false)
+      expect(onSubmit).toHaveBeenCalledWith({
+        params: '{"region":"us"}',
+        immediate: false,
+      })
     );
   });
 
@@ -763,7 +852,11 @@ describe('StartDAGModal', () => {
     await user.click(screen.getByRole('button', { name: 'Enqueue' }));
 
     await waitFor(() =>
-      expect(onSubmit).toHaveBeenCalledWith('', undefined, false, 'prod')
+      expect(onSubmit).toHaveBeenCalledWith({
+        params: '',
+        immediate: false,
+        profile: 'prod',
+      })
     );
   });
 
@@ -784,13 +877,16 @@ describe('StartDAGModal', () => {
     expect(screen.getByRole('checkbox', { name: 'Enqueue' })).toBeChecked();
     await user.click(screen.getByRole('button', { name: 'Enqueue' }));
     await waitFor(() =>
-      expect(onSubmit).toHaveBeenLastCalledWith('', undefined, false)
+      expect(onSubmit).toHaveBeenLastCalledWith({
+        params: '',
+        immediate: false,
+      })
     );
 
     await user.click(screen.getByRole('checkbox', { name: 'Enqueue' }));
     await user.click(screen.getByRole('button', { name: 'Start' }));
     await waitFor(() =>
-      expect(onSubmit).toHaveBeenLastCalledWith('', undefined, true)
+      expect(onSubmit).toHaveBeenLastCalledWith({ params: '', immediate: true })
     );
   });
 
@@ -815,7 +911,7 @@ describe('StartDAGModal', () => {
     await user.click(screen.getByRole('button', { name: 'Enqueue' }));
 
     await waitFor(() =>
-      expect(onSubmit).toHaveBeenCalledWith('', undefined, false)
+      expect(onSubmit).toHaveBeenCalledWith({ params: '', immediate: false })
     );
   });
 
@@ -838,7 +934,11 @@ describe('StartDAGModal', () => {
     await user.click(screen.getByRole('button', { name: 'Enqueue' }));
 
     await waitFor(() =>
-      expect(onSubmit).toHaveBeenCalledWith('', undefined, false, '')
+      expect(onSubmit).toHaveBeenCalledWith({
+        params: '',
+        immediate: false,
+        profile: '',
+      })
     );
   });
 
@@ -873,14 +973,11 @@ describe('StartDAGModal', () => {
       await user.click(screen.getByRole('button', { name: 'Enqueue' }));
 
       await waitFor(() =>
-        expect(onSubmit).toHaveBeenCalledWith(
-          '',
-          undefined,
-          false,
-          undefined,
-          undefined,
-          '2026-11-10T02:00:00+09:00'
-        )
+        expect(onSubmit).toHaveBeenCalledWith({
+          params: '',
+          immediate: false,
+          scheduleTime: '2026-11-10T02:00:00+09:00',
+        })
       );
     });
 
@@ -915,14 +1012,11 @@ describe('StartDAGModal', () => {
       );
       await user.click(screen.getByRole('button', { name: 'Enqueue' }));
       await waitFor(() =>
-        expect(onSubmit).toHaveBeenCalledWith(
-          '',
-          undefined,
-          false,
-          undefined,
-          undefined,
-          'latest'
-        )
+        expect(onSubmit).toHaveBeenCalledWith({
+          params: '',
+          immediate: false,
+          scheduleTime: 'latest',
+        })
       );
     });
 
@@ -997,13 +1091,11 @@ describe('StartDAGModal', () => {
     await user.click(screen.getByRole('button', { name: 'Enqueue' }));
 
     await waitFor(() =>
-      expect(onSubmit).toHaveBeenCalledWith(
-        '',
-        undefined,
-        false,
-        undefined,
-        true
-      )
+      expect(onSubmit).toHaveBeenCalledWith({
+        params: '',
+        immediate: false,
+        noReuse: true,
+      })
     );
   });
 });

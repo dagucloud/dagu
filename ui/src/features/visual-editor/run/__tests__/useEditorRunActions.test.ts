@@ -41,33 +41,6 @@ describe('useEditorRunActions', () => {
     });
   });
 
-  it('starts the saved DAG with the editor label', async () => {
-    const { result } = setup();
-    let id: string | null = null;
-    await act(async () => {
-      id = await result.current.runDag();
-    });
-    expect(id).toBe('run-1');
-    expect(POST).toHaveBeenCalledTimes(1);
-    expect(POST).toHaveBeenCalledWith('/dags/{fileName}/start', {
-      params: { path: { fileName: 'my-dag' }, query: { remoteNode: 'node-1' } },
-      body: { labels: LABELS },
-    });
-  });
-
-  it('sends no request for a dirty DAG and asks to save', async () => {
-    const { result } = setup({ isDirty: true });
-    let id: string | null = 'x';
-    await act(async () => {
-      id = await result.current.runDag();
-    });
-    expect(id).toBeNull();
-    expect(POST).not.toHaveBeenCalled();
-    expect(result.current.error).toBe(
-      'Save the DAG first, or run the unsaved draft.'
-    );
-  });
-
   it('starts the unsaved draft through /dag-runs', async () => {
     const { result } = setup({ isDirty: true, spec: 'steps: [x]' });
     let id: string | null = null;
@@ -77,7 +50,12 @@ describe('useEditorRunActions', () => {
     expect(id).toBe('run-1');
     expect(POST).toHaveBeenCalledWith('/dag-runs', {
       params: { query: { remoteNode: 'node-1' } },
-      body: { spec: 'steps: [x]', name: 'my-dag', labels: LABELS },
+      body: {
+        spec: 'steps: [x]',
+        name: 'my-dag',
+        draftOf: 'my-dag',
+        labels: LABELS,
+      },
     });
   });
 
@@ -96,7 +74,12 @@ describe('useEditorRunActions', () => {
     });
     expect(POST).toHaveBeenCalledWith('/dag-runs', {
       params: { query: { remoteNode: 'node-1' } },
-      body: { spec: 'newer', name: 'my-dag', labels: LABELS },
+      body: {
+        spec: 'newer',
+        name: 'my-dag',
+        draftOf: 'my-dag',
+        labels: LABELS,
+      },
     });
   });
 
@@ -139,6 +122,7 @@ describe('useEditorRunActions', () => {
       body: {
         spec: 'draft',
         name: 'my-dag',
+        draftOf: 'my-dag',
         steps: ['a', 'b'],
         ephemeral: true,
         labels: LABELS,
@@ -197,6 +181,7 @@ describe('useEditorRunActions', () => {
     expect(body).toEqual({
       spec: 'draft',
       name: 'my-dag',
+      draftOf: 'my-dag',
       steps: ['b'],
       outputsFromRuns,
       ephemeral: true,
@@ -228,6 +213,7 @@ describe('useEditorRunActions', () => {
       body: {
         spec: 'draft',
         name: 'my-dag',
+        draftOf: 'my-dag',
         steps: ['b'],
         outputsFromRunId: 'r1',
         ephemeral: true,
@@ -265,11 +251,58 @@ describe('useEditorRunActions', () => {
     );
   });
 
+  it('names the changed steps that the user reuses anyway', async () => {
+    const { result } = setup();
+    await act(async () => {
+      await result.current.runStep('b', {
+        outputsFromRuns: { a: 'RunA' },
+        allowChangedSteps: ['a'],
+      });
+    });
+    const body = POST.mock.calls[0]?.[1]?.body;
+    expect(body.allowChangedSteps).toEqual(['a']);
+  });
+
+  // The caller shows the refused steps again for the user to decide; no
+  // error is set, so no error dialog opens.
+  it('hands a refusal of carried steps to the caller instead of an error', async () => {
+    const refusedSteps = [
+      {
+        step: 'a',
+        runId: 'RunA',
+        status: 'changed',
+        changes: ['baseConfig'],
+        message:
+          'step a cannot be reused from run RunA: the base config changed since that run',
+      },
+    ];
+    POST.mockResolvedValue({
+      error: {
+        code: 'bad_request',
+        message: refusedSteps[0]?.message,
+        details: { refusedSteps },
+      },
+      response: { status: 400 },
+    });
+    const onRefused = vi.fn();
+    const { result } = setup();
+    let id: string | null = 'x';
+    await act(async () => {
+      id = await result.current.runStep('b', {
+        outputsFromRuns: { a: 'RunA' },
+        onRefused,
+      });
+    });
+    expect(id).toBeNull();
+    expect(onRefused).toHaveBeenCalledWith(refusedSteps);
+    expect(result.current.error).toBeNull();
+  });
+
   it('falls back to the HTTP status without a server message', async () => {
     POST.mockResolvedValue({ error: {}, response: { status: 502 } });
     const { result } = setup();
     await act(async () => {
-      await result.current.runDag();
+      await result.current.runDraft();
     });
     expect(result.current.error).toBe('Could not start the run (HTTP 502).');
   });
@@ -309,7 +342,7 @@ describe('useEditorRunActions', () => {
     expect(result.current.isStarting).toBe(false);
     let pending: Promise<string | null> = Promise.resolve(null);
     act(() => {
-      pending = result.current.runDag();
+      pending = result.current.runDraft();
     });
     expect(result.current.isStarting).toBe(true);
     await act(async () => {

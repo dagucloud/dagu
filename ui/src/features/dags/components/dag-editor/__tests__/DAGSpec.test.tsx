@@ -390,11 +390,21 @@ function connected(data: unknown): SSEState<unknown> {
   };
 }
 
-/** Lets the lazy chunks resolve, with real or fake timers. */
+/**
+ * Lets the lazy chunks resolve and the two animation frames of a Save click
+ * pass, with real or fake timers.
+ */
 async function settle() {
   await act(async () => {
     for (let i = 0; i < 8; i++) {
       await Promise.resolve();
+    }
+    if (vi.isFakeTimers()) {
+      await vi.advanceTimersByTimeAsync(40);
+    } else {
+      await new Promise((resolve) =>
+        requestAnimationFrame(() => requestAnimationFrame(resolve))
+      );
     }
   });
 }
@@ -413,6 +423,12 @@ async function clickSave(
 }
 
 beforeEach(() => {
+  // jsdom runs animation frames every 16 ms, and a Save click waits for
+  // two of them. Here a frame runs on the next task.
+  vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) =>
+    setTimeout(() => cb(performance.now()), 0)
+  );
+  vi.stubGlobal('cancelAnimationFrame', clearTimeout);
   localStorage.clear();
   mocks.editorMounts = 0;
   mocks.canWrite = true;
@@ -548,6 +564,29 @@ describe('DAGSpec live validation', () => {
 
     fireEvent.change(editor, { target: { value: savedSpec } });
     expect(screen.getByRole('status')).toHaveTextContent(warning);
+  });
+
+  // The diff dialog renders in one long task: the button shows its pending
+  // state before that task starts, and returns to normal when it ends.
+  it('shows the Save button as busy until the diff dialog opens', async () => {
+    vi.useFakeTimers();
+    await renderSpec();
+    fireEvent.change(screen.getByLabelText('DAG spec'), {
+      target: { value: savedSpec + '# edited' },
+    });
+    const button = screen.getByRole('button', { name: /^save$/i });
+    expect(button).not.toHaveAttribute('aria-busy');
+
+    await act(async () => {
+      fireEvent.click(button);
+    });
+    expect(button).toHaveAttribute('aria-busy', 'true');
+    expect(button.querySelector('.animate-spin')).not.toBeNull();
+    expect(screen.queryByText('Confirm save')).not.toBeInTheDocument();
+
+    await settle();
+    expect(button).not.toHaveAttribute('aria-busy');
+    expect(screen.getByText('Confirm save')).toBeInTheDocument();
   });
 
   it('prevents overlapping saves without losing newer edits', async () => {
@@ -1098,6 +1137,31 @@ describe('DAGSpec visual view', () => {
       dag: { name: 'example', steps: [{ name: 'extract' }] },
       issues: [issue],
       referenceScope,
+      inheritedType: 'graph',
+    });
+  });
+
+  // The type of a built DAG is the type of the base config only when its
+  // text has no `type` key. Right after a user removes the key, the last
+  // result still has the type that the key set.
+  it.each([
+    ['a text without a type key', savedSpec, 'chain'],
+    ['a text that sets the type', `type: chain\n${savedSpec}`, 'graph'],
+  ])('gives the inherited type of %s', async (_name, spec, inherited) => {
+    const dag = {
+      name: 'example',
+      type: 'chain',
+      steps: [{ name: 'extract' }],
+    };
+    mocks.useQuery.mockReturnValue(specData({ spec, dag }));
+    mocks.post.mockResolvedValue({
+      data: { valid: true, errors: [], issues: [], dag },
+    });
+    await renderSpec();
+    await settle();
+
+    expect(visual.props?.validation).toMatchObject({
+      inheritedType: inherited,
     });
   });
 

@@ -7,6 +7,7 @@ package cloudreport
 
 import (
 	"bytes"
+	"compress/gzip"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -75,6 +76,7 @@ type Reporter struct {
 	remote RemoteAccess
 	// resources is nil when reports leave the machine's resources out.
 	resources Resources
+	audit     Audit
 	// refresh checks in for the license now; nil leaves a license change to
 	// the license manager's own check-ins.
 	refresh   func(context.Context) error
@@ -160,6 +162,7 @@ func Start(
 	monitoring *Monitoring,
 	remote RemoteAccess,
 	resources Resources,
+	audit Audit,
 	refresh func(context.Context) error,
 ) *Reporter {
 	r := newReporter(credentials, registry, monitoring)
@@ -169,9 +172,26 @@ func Start(
 	r.workers = workers
 	r.remote = remote
 	r.resources = resources
+	r.audit = audit
 	r.refresh = refresh
 	r.start(ctx)
 	return r
+}
+
+// Audit is what reports say about sending audit entries to Dagu Console.
+type Audit struct {
+	// Level is cloud.audit; empty is off.
+	Level config.AuditLevel
+	// Backlog is nil while no audit shipper runs in this process; reports
+	// then carry the level alone.
+	Backlog AuditBacklog
+}
+
+// AuditBacklog reports the audit entries waiting to be sent: the bytes on
+// disk past what Console has stored, and when the oldest entry that waits was
+// written, zero while none does. ok is false while unknown.
+type AuditBacklog interface {
+	Backlog(ctx context.Context) (unsentBytes int64, oldestUnsent time.Time, ok bool)
 }
 
 // RemoteAccess reads how far calls from Dagu Cloud may go on the server.
@@ -597,10 +617,9 @@ func retryAfter(header string) time.Duration {
 
 // reportRequest is the body of POST /api/v1/servers/report.
 type reportRequest struct {
-	Protocol        int    `json:"protocol"`
-	LicenseID       string `json:"license_id"`
-	ServerID        string `json:"server_id"`
-	HeartbeatSecret string `json:"heartbeat_secret"`
+	Protocol  int    `json:"protocol"`
+	LicenseID string `json:"license_id"`
+	ServerID  string `json:"server_id"`
 	// Level is the level the report was sent at. A report at off says that
 	// the server no longer reports, and carries nothing else.
 	Level config.ReportLevel `json:"level"`
@@ -621,6 +640,20 @@ type reportRequest struct {
 	// Both are left out while unknown; an empty list says none is scheduled.
 	Schedules      []schedule `json:"schedules,omitzero"`
 	SchedulesTotal *int       `json:"schedules_total,omitempty"`
+	// ServiceDAGs lists the service DAGs as services and ServiceDAGsTotal
+	// counts them all. Both are left out while unknown; an empty list says
+	// the server has none.
+	ServiceDAGs      *[]serviceDAGEntry `json:"service_dags,omitempty"`
+	ServiceDAGsTotal *int               `json:"service_dags_total,omitempty"`
+	Audit            *auditReport       `json:"audit,omitempty"`
+}
+
+// auditReport is what waits to go to Dagu Console at the audit level. The
+// figures are left out while unknown, and OldestUnsentAt while nothing waits.
+type auditReport struct {
+	Level          config.AuditLevel `json:"level"`
+	UnsentBytes    *int64            `json:"unsent_bytes,omitempty"`
+	OldestUnsentAt string            `json:"oldest_unsent_at,omitempty"`
 }
 
 type health struct {
@@ -729,11 +762,10 @@ func (r *response) message() string {
 // send sends a report at level.
 func (r *Reporter) send(ctx context.Context, creds license.CloudCredentials, level config.ReportLevel) (*response, error) {
 	report := reportRequest{
-		Protocol:        protocolVersion,
-		LicenseID:       creds.LicenseID,
-		ServerID:        creds.ServerID,
-		HeartbeatSecret: creds.HeartbeatSecret,
-		Level:           level,
+		Protocol:  protocolVersion,
+		LicenseID: creds.LicenseID,
+		ServerID:  creds.ServerID,
+		Level:     level,
 	}
 	if level.Reports() {
 		now := r.now()
@@ -768,6 +800,9 @@ func (r *Reporter) send(ctx context.Context, creds license.CloudCredentials, lev
 			schedules, total := schedulesOf(state, now)
 			report.Schedules, report.SchedulesTotal = schedules, &total
 		}
+		if level.ReportsRuns() && r.events.reports() {
+			report.ServiceDAGs, report.ServiceDAGsTotal = r.events.serviceDAGs(ctx, level == config.ReportErrors, now)
+		}
 		if level.ReportsRuns() {
 			report.Health.Queues, report.Health.QueuesTotal = r.readQueues(ctx, now)
 		}
@@ -775,17 +810,24 @@ func (r *Reporter) send(ctx context.Context, creds license.CloudCredentials, lev
 			report.Health.Workers, report.Health.WorkersTotal = r.readWorkers(ctx, now, report.Health.Services,
 				level.ReportsRuns())
 		}
+		report.Audit = r.readAudit(ctx)
 	}
-	body, err := json.Marshal(report)
+	data, err := json.Marshal(report)
 	if err != nil {
 		return nil, fmt.Errorf("failed to marshal report: %w", err)
 	}
+	body, err := gzipped(data)
+	if err != nil {
+		return nil, fmt.Errorf("failed to compress report: %w", err)
+	}
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, creds.CloudURL+reportPath, bytes.NewReader(body))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, creds.CloudURL+reportPath, body)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create request: %w", err)
 	}
 	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Content-Encoding", "gzip")
+	req.Header.Set("Authorization", "Bearer "+creds.HeartbeatSecret)
 	req.Header.Set("User-Agent", "dagu-oss/"+config.Version)
 
 	resp, err := r.client.Do(req)
@@ -797,15 +839,29 @@ func (r *Reporter) send(ctx context.Context, creds license.CloudCredentials, lev
 		r.monitoring.recordSent(time.Now(), report)
 	}
 
-	data, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseSize))
+	answer, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseSize))
 	if err != nil {
 		return nil, fmt.Errorf("failed to read response: %w", err)
 	}
 	return &response{
 		status:     resp.StatusCode,
 		retryAfter: resp.Header.Get("Retry-After"),
-		body:       data,
+		body:       answer,
 	}, nil
+}
+
+// gzipped is data compressed with gzip, as Dagu Console reads a request
+// body sent with Content-Encoding: gzip.
+func gzipped(data []byte) (*bytes.Buffer, error) {
+	var body bytes.Buffer
+	zw := gzip.NewWriter(&body)
+	if _, err := zw.Write(data); err != nil {
+		return nil, err
+	}
+	if err := zw.Close(); err != nil {
+		return nil, err
+	}
+	return &body, nil
 }
 
 // readQueues reads the queues for a report, at most every queuesEvery, and
@@ -858,4 +914,23 @@ func (r *Reporter) services(ctx context.Context) []service {
 		{Name: string(serviceregistry.ServiceNameScheduler), Instances: activeSchedulers, Standby: standbySchedulers},
 		{Name: string(serviceregistry.ServiceNameCoordinator), Instances: len(coordinators)},
 	}
+}
+
+// readAudit returns the audit level, and what waits to be sent when an audit
+// shipper runs in this process.
+func (r *Reporter) readAudit(ctx context.Context) *auditReport {
+	report := &auditReport{Level: r.audit.Level}
+	if report.Level == "" {
+		report.Level = config.AuditOff
+	}
+	if r.audit.Backlog == nil {
+		return report
+	}
+	if unsent, oldest, ok := r.audit.Backlog.Backlog(ctx); ok {
+		report.UnsentBytes = &unsent
+		if !oldest.IsZero() {
+			report.OldestUnsentAt = formatTime(oldest)
+		}
+	}
+	return report
 }

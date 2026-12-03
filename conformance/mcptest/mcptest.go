@@ -31,13 +31,18 @@ func NewServer(t *testing.T) *Server {
 	return &Server{server: test.SetupServer(t)}
 }
 
-func NewAuthServer(t *testing.T) *Server {
+// NewAuthServer returns a server with built-in auth and an admin account.
+// Each mutate changes its configuration first.
+func NewAuthServer(t *testing.T, mutate ...func(*config.Config)) *Server {
 	t.Helper()
 
 	server := test.SetupServer(t, test.WithConfigMutator(func(cfg *config.Config) {
 		cfg.Server.Auth.Mode = config.AuthModeBuiltin
 		cfg.Server.Auth.Builtin.Token.Secret = "jwt-secret-key"
 		cfg.Server.Auth.Builtin.Token.TTL = 24 * time.Hour
+		for _, m := range mutate {
+			m(cfg)
+		}
 	}))
 
 	server.Client().Post("/api/v1/auth/setup", api.SetupRequest{
@@ -79,7 +84,15 @@ func StructuredMap(t *testing.T, result *mcpsdk.CallToolResult) map[string]any {
 func (s *Server) Connect(t *testing.T, token string) *mcpsdk.ClientSession {
 	t.Helper()
 
-	session, err := s.TryConnect(t, token)
+	return s.ConnectWithProtocol(t, token, "")
+}
+
+// ConnectWithProtocol connects on MCP protocol revision version, or on the
+// client's latest revision when version is empty.
+func (s *Server) ConnectWithProtocol(t *testing.T, token, version string) *mcpsdk.ClientSession {
+	t.Helper()
+
+	session, err := s.tryConnect(t, token, version)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = session.Close() })
 	return session
@@ -94,6 +107,12 @@ func decodeMap(t *testing.T, data []byte) map[string]any {
 }
 
 func (s *Server) TryConnect(t *testing.T, token string) (*mcpsdk.ClientSession, error) {
+	t.Helper()
+
+	return s.tryConnect(t, token, "")
+}
+
+func (s *Server) tryConnect(t *testing.T, token, version string) (*mcpsdk.ClientSession, error) {
 	t.Helper()
 
 	ctx := Context(t)
@@ -115,7 +134,7 @@ func (s *Server) TryConnect(t *testing.T, token string) (*mcpsdk.ClientSession, 
 		}
 	}
 
-	return client.Connect(ctx, transport, nil)
+	return client.Connect(ctx, transport, &mcpsdk.ClientSessionOptions{ProtocolVersion: version})
 }
 
 func (s *Server) CreateAPIKey(t *testing.T, name string, surfaces ...api.CreateAPIKeyRequestAllowedSurfaces) string {
@@ -133,6 +152,41 @@ func (s *Server) CreateAPIKey(t *testing.T, name string, surfaces ...api.CreateA
 	resp.Unmarshal(t, &result)
 	require.NotEmpty(t, result.Key)
 	return result.Key
+}
+
+// ImportInventories imports inventories, in the form dagu nodes export
+// prints, as the administrator of a server from NewAuthServer.
+func (s *Server) ImportInventories(t *testing.T, inventories []map[string]any) {
+	t.Helper()
+
+	s.server.Client().Post("/api/v1/inventory-imports", inventories).
+		WithBearerToken(s.adminToken(t)).ExpectStatus(http.StatusOK).Send(t)
+}
+
+// CreateConnection registers an OAuth app with clientSecret and creates the
+// pending connection name on it, for DAGs without a workspace label, as
+// the administrator of a server from NewAuthServer.
+func (s *Server) CreateConnection(t *testing.T, name, clientSecret string) {
+	t.Helper()
+
+	token := s.adminToken(t)
+	clientID, clientType, agent := "client-id", api.OAuthClientTypeDesktop, true
+	resp := s.server.Client().Post("/api/v1/oauth-apps", api.CreateOAuthAppRequest{
+		Name:         "Mail",
+		Provider:     api.CreateOAuthAppRequestProviderGoogle,
+		ClientId:     &clientID,
+		ClientSecret: &clientSecret,
+		ClientType:   &clientType,
+		Agent:        &agent,
+	}).WithBearerToken(token).ExpectStatus(http.StatusCreated).Send(t)
+	var app api.OAuthApp
+	resp.Unmarshal(t, &app)
+
+	s.server.Client().Post("/api/v1/connections", api.CreateConnectionRequest{
+		Name:     name,
+		App:      &app.Id,
+		Services: []api.ConnectionServiceRequest{{Name: "gmail", Access: api.ConnectionAccessRead}},
+	}).WithBearerToken(token).ExpectStatus(http.StatusCreated).Send(t)
 }
 
 func (s *Server) CreateDAG(t *testing.T, name, spec string) {
@@ -163,22 +217,18 @@ func (s *Server) StartDAG(t *testing.T, name string) string {
 func (s *Server) WaitForDAGRunStatus(t *testing.T, name, dagRunID string, status api.Status) {
 	t.Helper()
 
-	var lastStatus api.Status
-	var lastStatusCode int
+	// A failure reports the last poll's HTTP or run status as its error.
 	require.EventuallyWithT(t, func(c *assert.CollectT) {
 		resp := s.server.Client().Get(fmt.Sprintf("/api/v1/dag-runs/%s/%s", name, dagRunID)).Send(t)
-		lastStatusCode = resp.Response.StatusCode()
-		if !assert.Equal(c, http.StatusOK, lastStatusCode) {
+		if !assert.Equal(c, http.StatusOK, resp.Response.StatusCode()) {
 			return
 		}
 
 		var result api.GetDAGRunDetails200JSONResponse
 		resp.Unmarshal(t, &result)
-		lastStatus = result.DagRunDetails.Status
-		assert.Equal(c, status, lastStatus)
+		assert.Equal(c, status, result.DagRunDetails.Status)
 	}, Timeout, 250*time.Millisecond,
-		"dag run %s/%s never reached status %v (last HTTP status: %d, last run status: %v)",
-		name, dagRunID, status, lastStatusCode, lastStatus)
+		"dag run %s/%s never reached status %v", name, dagRunID, status)
 }
 
 func (s *Server) CreateCompletedRun(t *testing.T, name string) string {

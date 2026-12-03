@@ -56,6 +56,7 @@ import {
 } from '@/components/ui/dropdown-menu';
 import { MonitoringOffer } from '@/components/MonitoringOffer';
 import { AppBarContext } from '@/contexts/AppBarContext';
+import { useConfig } from '@/contexts/ConfigContext';
 import { useClient, useQuery } from '@/hooks/api';
 import { whenEnabled } from '@/hooks/queryUtils';
 import { cn } from '@/lib/utils';
@@ -74,12 +75,13 @@ import {
 } from '@/features/dags/components/dag-details/notifications/notificationDrafts';
 import {
   components,
-  NotificationEventType,
+  NotificationRouteEventType,
   NotificationProviderType,
   NotificationSMTPOAuthProvider,
 } from '@/api/v1/schema';
 import { Link } from 'react-router-dom';
 import { I18nText } from '@/i18n/I18nText';
+import { NotificationConnectionPanel } from './NotificationConnection';
 import { I18nProps } from '@/i18n/I18nProps';
 import { useI18n } from '@/i18n/I18nProvider';
 
@@ -90,7 +92,8 @@ type NotificationRouteSetInput =
   components['schemas']['NotificationRouteSetInput'];
 
 type SMTPDraft = {
-  mode: 'password' | 'oauth';
+  // connection signs in through the notification connection.
+  mode: 'password' | 'oauth' | 'connection';
   host: string;
   port: string;
   username: string;
@@ -164,7 +167,7 @@ type DraftRoute = {
   id?: string;
   channelId: string;
   enabled: boolean;
-  events: NotificationEventType[];
+  events: NotificationRouteEventType[];
 };
 
 type DraftRouteSet = {
@@ -192,16 +195,39 @@ const blankRouteSet: DraftRouteSet = {
   routes: [],
 };
 
-const DEFAULT_ROUTE_EVENTS = [
-  NotificationEventType.dag_run_failed,
-  NotificationEventType.dag_run_aborted,
-  NotificationEventType.dag_run_rejected,
-  NotificationEventType.dag_run_waiting,
+// A saved route without events receives these run events. A new route
+// also selects the connection events while connections are on.
+const IMPLICIT_ROUTE_EVENTS = [
+  NotificationRouteEventType.dag_run_failed,
+  NotificationRouteEventType.dag_run_aborted,
+  NotificationRouteEventType.dag_run_rejected,
+  NotificationRouteEventType.dag_run_waiting,
+];
+
+const CONNECTION_ROUTE_EVENTS = [
+  NotificationRouteEventType.connection_needs_attention,
+  NotificationRouteEventType.connection_restored,
+];
+
+// Only routes deliver connection events, so DAG settings do not offer them.
+const ROUTE_EVENT_OPTIONS = [
+  ...EVENT_OPTIONS.map((option) => ({
+    ...option,
+    value: option.value as string as NotificationRouteEventType,
+  })),
+  {
+    value: NotificationRouteEventType.connection_needs_attention,
+    label: 'Connection needs attention',
+  },
+  {
+    value: NotificationRouteEventType.connection_restored,
+    label: 'Connection restored',
+  },
 ];
 
 function sameEvents(
-  left: NotificationEventType[],
-  right: NotificationEventType[]
+  left: NotificationRouteEventType[],
+  right: NotificationRouteEventType[]
 ): boolean {
   return (
     left.length === right.length && left.every((event) => right.includes(event))
@@ -214,7 +240,7 @@ function smtpDraftFromAPI(settings: NotificationWorkspaceSettings): SMTPDraft {
     return { ...blankSMTPDraft };
   }
   return {
-    mode: smtp.oauth ? 'oauth' : 'password',
+    mode: smtp.connection ? 'connection' : smtp.oauth ? 'oauth' : 'password',
     host: smtp.host || '',
     port: smtp.port || '',
     username: smtp.username || '',
@@ -245,7 +271,7 @@ function routeSetDraftFromAPI(routeSet?: NotificationRouteSet): DraftRouteSet {
       id: route.id,
       channelId: route.channelId,
       enabled: route.enabled,
-      events: route.events?.length ? route.events : [...DEFAULT_ROUTE_EVENTS],
+      events: route.events?.length ? route.events : [...IMPLICIT_ROUTE_EVENTS],
     })),
   };
 }
@@ -266,7 +292,7 @@ function routeSetInput(draft: DraftRouteSet): NotificationRouteSetInput {
 function smtpInput(draft: SMTPDraft) {
   const oauthDestination = smtpOAuthDestinations[draft.oauthProvider];
   const hasSMTP =
-    draft.mode === 'oauth' ||
+    draft.mode !== 'password' ||
     draft.host.trim() ||
     draft.port.trim() ||
     draft.username.trim() ||
@@ -298,6 +324,17 @@ function smtpInput(draft: SMTPDraft) {
           refreshToken: draft.refreshToken || undefined,
           serviceAccountJson: draft.serviceAccountJson || undefined,
         },
+      },
+    };
+  }
+  if (draft.mode === 'connection') {
+    return {
+      smtp: {
+        host: draft.host.trim() || undefined,
+        port: draft.port.trim() || undefined,
+        username: draft.username.trim() || undefined,
+        from: draft.from.trim() || undefined,
+        connection: true,
       },
     };
   }
@@ -622,15 +659,18 @@ function AddRuleDialog({
   );
 }
 
-function eventDotClass(event: NotificationEventType): string {
+function eventDotClass(event: NotificationRouteEventType): string {
   switch (event) {
-    case NotificationEventType.dag_run_failed:
+    case NotificationRouteEventType.dag_run_failed:
       return 'bg-error';
-    case NotificationEventType.dag_run_aborted:
-    case NotificationEventType.dag_run_rejected:
+    case NotificationRouteEventType.dag_run_aborted:
+    case NotificationRouteEventType.dag_run_rejected:
       return 'bg-[var(--status-aborted)]';
-    case NotificationEventType.dag_run_succeeded:
+    case NotificationRouteEventType.dag_run_succeeded:
+    case NotificationRouteEventType.connection_restored:
       return 'bg-success';
+    case NotificationRouteEventType.connection_needs_attention:
+      return 'bg-error';
     default:
       return 'bg-warning';
   }
@@ -660,6 +700,13 @@ function RouteRuleCard({
   const { ts } = useI18n();
   const client = useClient();
   const fieldId = useId();
+  const { connectionsEnabled } = useConfig();
+  // While connections are off, a route offers only the run events.
+  const eventOptions = connectionsEnabled
+    ? ROUTE_EVENT_OPTIONS
+    : ROUTE_EVENT_OPTIONS.filter(
+        (option) => !CONNECTION_ROUTE_EVENTS.includes(option.value)
+      );
   const channel = channels.find((item) => item.id === route.channelId);
   const Icon = providerIcon(channel?.type);
   const label = channelLabel(channel, route.channelId);
@@ -831,7 +878,7 @@ function RouteRuleCard({
           />
         </p>
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
-          {EVENT_OPTIONS.map((event) => {
+          {eventOptions.map((event) => {
             const checked = route.events.includes(event.value);
             return (
               <label
@@ -1007,6 +1054,7 @@ function NotificationRulesContent() {
     workspaceSelection?.kind === WorkspaceKind.workspace &&
     !!selectedWorkspaceName;
   const remoteNode = appBarContext.selectedRemoteNode || 'local';
+  const { connectionsEnabled } = useConfig();
   const [globalRoutes, setGlobalRoutes] = useState<DraftRouteSet>({
     ...blankRouteSet,
     routes: [],
@@ -1247,7 +1295,14 @@ function NotificationRulesContent() {
       ...current,
       routes: [
         ...current.routes,
-        { channelId, enabled: true, events: [...DEFAULT_ROUTE_EVENTS] },
+        {
+          channelId,
+          enabled: true,
+          events: [
+            ...IMPLICIT_ROUTE_EVENTS,
+            ...(connectionsEnabled ? CONNECTION_ROUTE_EVENTS : []),
+          ],
+        },
       ],
     }));
     setAddRuleOpen(false);
@@ -1512,6 +1567,7 @@ function NotificationChannelsContent({ remoteNode }: { remoteNode: string }) {
   const client = useClient();
   const { ts } = useI18n();
   const appBarContext = useContext(AppBarContext);
+  const connectionsEnabled = useConfig().connectionsEnabled === true;
   const [smtpDraft, setSMTPDraft] = useState<SMTPDraft>(blankSMTPDraft);
   const [isSavingSettings, setIsSavingSettings] = useState(false);
   const [channels, setChannels] = useState<DraftChannel[]>([]);
@@ -1559,6 +1615,13 @@ function NotificationChannelsContent({ remoteNode }: { remoteNode: string }) {
   const oauthDestination = smtpOAuthDestinations[smtpDraft.oauthProvider];
   const savedSMTP = settingsData?.smtp;
   const emailConfigured = !!(savedSMTP?.host || savedSMTP?.oauth);
+  const smtpDropsSavedPassword =
+    smtpDraft.passwordConfigured &&
+    !smtpDraft.password.trim() &&
+    !smtpDraft.clearPassword &&
+    (smtpDraft.host.trim().toLowerCase() !==
+      (savedSMTP?.host || '').trim().toLowerCase() ||
+      smtpDraft.port.trim() !== (savedSMTP?.port || '').trim());
   const loadError =
     apiErrorMessage(settingsLoadError, 'Failed to load email delivery') ??
     apiErrorMessage(channelsLoadError, 'Failed to load channels');
@@ -1715,7 +1778,7 @@ function NotificationChannelsContent({ remoteNode }: { remoteNode: string }) {
                 </p>
                 <p className="break-all text-sm text-muted-foreground">
                   {emailConfigured
-                    ? `${savedSMTP?.oauth ? 'OAuth 2.0' : 'SMTP'} · ${savedSMTP?.host || ''} · ${ts('Port')} ${savedSMTP?.port || ''}`
+                    ? `${savedSMTP?.oauth ? 'OAuth 2.0' : savedSMTP?.connection ? ts('Connection') : 'SMTP'} · ${savedSMTP?.host || ''} · ${ts('Port')} ${savedSMTP?.port || ''}`
                     : ts(
                         'Configure email delivery before testing an email channel.'
                       )}
@@ -1727,6 +1790,12 @@ function NotificationChannelsContent({ remoteNode }: { remoteNode: string }) {
               <ChevronRight className="size-4" />
             </Button>
           </section>
+          {connectionsEnabled && remoteNode === 'local' && (
+            <NotificationConnectionPanel
+              smtpHost={savedSMTP?.host || ''}
+              usesConnection={!!savedSMTP?.connection}
+            />
+          )}
           <p className="flex flex-wrap items-start gap-2 text-sm text-muted-foreground">
             <Info className="size-4 shrink-0" />
             <I18nText
@@ -1789,10 +1858,10 @@ function NotificationChannelsContent({ remoteNode }: { remoteNode: string }) {
                       value={smtpDraft.mode}
                       onValueChange={(value) =>
                         setSMTPDraft((current) =>
-                          value === 'oauth'
+                          value === 'oauth' || value === 'connection'
                             ? {
                                 ...current,
-                                mode: 'oauth',
+                                mode: value,
                                 password: '',
                                 clearPassword: false,
                               }
@@ -1817,6 +1886,12 @@ function NotificationChannelsContent({ remoteNode }: { remoteNode: string }) {
                         <SelectItem value="oauth">
                           <I18nText text={'OAuth 2.0'} />
                         </SelectItem>
+                        {((connectionsEnabled && remoteNode === 'local') ||
+                          smtpDraft.mode === 'connection') && (
+                          <SelectItem value="connection">
+                            {ts('Notification connection')}
+                          </SelectItem>
+                        )}
                       </SelectContent>
                     </Select>
                   </div>
@@ -1977,10 +2052,19 @@ function NotificationChannelsContent({ remoteNode }: { remoteNode: string }) {
                             }
                           />
                         </I18nProps>
+                        {smtpDropsSavedPassword && (
+                          <p className="text-xs text-muted-foreground">
+                            <I18nText
+                              text={
+                                'A new host or port drops the saved password. Enter it again to keep it.'
+                              }
+                            />
+                          </p>
+                        )}
                       </label>
                     </I18nProps>
                   )}
-                  {smtpDraft.mode === 'oauth' && (
+                  {smtpDraft.mode !== 'password' && (
                     <I18nProps>
                       <label className="block space-y-2">
                         <span className="text-sm font-medium">

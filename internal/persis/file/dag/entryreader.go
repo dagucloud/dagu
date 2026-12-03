@@ -20,7 +20,6 @@ import (
 	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/filenotify"
-	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
 	"github.com/dagucloud/dagu/v2/internal/ir"
@@ -47,6 +46,7 @@ type entryReaderImpl struct {
 	watcher                filenotify.FileWatcher
 	recursive              bool
 	skipDirs               []string
+	skipRoots              []string
 	quit                   chan struct{}
 	closeOnce              sync.Once
 	events                 chan persis.DAGChangeEvent
@@ -59,6 +59,10 @@ type entryReaderImpl struct {
 	markerRefreshGap       time.Duration
 	markerSeen             markerVersions
 	reportedIssues         map[string]struct{}
+
+	// watching reports that Start uses the watcher, so Start closes it
+	// rather than Stop. Guarded by lock.
+	watching bool
 }
 
 // EntryReaderOption customizes a filesystem DAG entry reader.
@@ -88,6 +92,15 @@ func withSymlinkPollInterval(interval time.Duration) EntryReaderOption {
 func SkipDirectories(dirs []string) EntryReaderOption {
 	return func(er *entryReaderImpl) {
 		er.skipDirs = dirs
+	}
+}
+
+// SkipRoots makes discovery omit the given directories, and file symlinks
+// into them, wherever they lie below the DAG directory, so their DAGs are
+// neither scheduled nor watched.
+func SkipRoots(dirs []string) EntryReaderOption {
+	return func(er *entryReaderImpl) {
+		er.skipRoots = dirs
 	}
 }
 
@@ -163,7 +176,7 @@ const (
 	// is re-pointed under the same name.
 	defaultSymlinkPollInterval = 5 * time.Second
 	// minStampAge is how long before its load a file must have been last
-	// modified for a full refresh to trust an unchanged stamp. File systems
+	// modified for a later load to trust an unchanged stamp. File systems
 	// record modification times in ticks of up to 2s, so a write in the same
 	// tick as the load can leave the stamp unchanged.
 	minStampAge = 5 * time.Second
@@ -258,6 +271,22 @@ func (er *entryReaderImpl) Init(ctx context.Context) error {
 
 // Start forwards watcher events into registry updates until the reader stops.
 func (er *entryReaderImpl) Start(ctx context.Context) {
+	er.lock.Lock()
+	select {
+	case <-er.quit:
+		// Init may have opened the watcher after Stop ran.
+		if er.watcher != nil {
+			_ = er.watcher.Close()
+		}
+		er.lock.Unlock()
+		return
+	default:
+	}
+	er.watching = true
+	er.lock.Unlock()
+	// The watcher is closed only once nothing adds or removes a watch: on
+	// Windows, a Remove that races Close waits forever.
+	defer func() { _ = er.watcher.Close() }()
 	defer func() {
 		if r := recover(); r != nil {
 			logger.Error(ctx, "Entry reader watcher panicked", tag.Error(fmt.Errorf("%v", r)))
@@ -380,7 +409,7 @@ func (er *entryReaderImpl) watch(ctx context.Context) {
 				if needsRecursiveRefresh(event) {
 					scheduleRefresh()
 				}
-			case fileutil.IsYAMLFile(event.Name):
+			case isDAGFile(event.Name):
 				er.handleFSEvent(ctx, event)
 			}
 		case <-refresh:
@@ -394,12 +423,19 @@ func (er *entryReaderImpl) watch(ctx context.Context) {
 				return
 			}
 			logger.Error(ctx, "Watcher error", tag.Error(err))
+			// Dropped events may have named DAG files, so the directory is
+			// read again rather than at the next resync.
+			if errors.Is(err, fsnotify.ErrEventOverflow) {
+				scheduleRefresh()
+			}
 		}
 	}
 }
 
+// needsRecursiveRefresh ignores writes to files that hold no DAG, such as test
+// files. A create, remove, or rename may name a directory, whatever its name.
 func needsRecursiveRefresh(event fsnotify.Event) bool {
-	if fileutil.IsYAMLFile(event.Name) {
+	if isDAGFile(event.Name) {
 		return true
 	}
 	return event.Op&(fsnotify.Create|fsnotify.Remove|fsnotify.Rename) != 0
@@ -530,14 +566,15 @@ func (er *entryReaderImpl) sendEvent(ctx context.Context, event persis.DAGChange
 	}
 }
 
-// Stop closes the watcher and prevents future event sends.
+// Stop ends Start and prevents future event sends. The watcher is closed
+// once Start no longer uses it, or at once when Start is not running.
 func (er *entryReaderImpl) Stop() {
 	er.lock.Lock()
 	defer er.lock.Unlock()
 
 	er.closeOnce.Do(func() {
 		close(er.quit)
-		if er.watcher != nil {
+		if er.watcher != nil && !er.watching {
 			_ = er.watcher.Close()
 		}
 	})
@@ -565,19 +602,25 @@ func definitionIDForFile(fileName string) string {
 }
 
 func (er *entryReaderImpl) initRecursive(ctx context.Context) error {
+	// Stop reads the watcher under lock, so it never closes the watcher
+	// while the watches are being added.
+	er.lock.Lock()
 	er.watcher = er.newWatcher()
 
 	scannedAt := time.Now()
-	scan, err := Discover(er.targetDir, DiscoveryOptions{Recursive: true, SkipDirs: er.skipDirs})
+	scan, err := Discover(er.targetDir, DiscoveryOptions{Recursive: true, SkipDirs: er.skipDirs, SkipRoots: er.skipRoots})
 	if err != nil {
 		_ = er.watcher.Close()
+		er.lock.Unlock()
 		return fmt.Errorf("failed to initialize recursive DAGs: %w", err)
 	}
 	if err := er.addInitialWatches(scan.Dirs); err != nil {
 		_ = er.watcher.Close()
+		er.lock.Unlock()
 		return err
 	}
 	er.symlinkTargets = er.observeSymlinkTargets()
+	er.lock.Unlock()
 
 	state, err := er.loadRegistry(ctx, scan, scannedAt)
 	if err != nil {
@@ -599,7 +642,7 @@ func (er *entryReaderImpl) refreshRegistry(ctx context.Context) error {
 	// matches, and kept only once the refresh succeeds, so a failed one is
 	// retried by the next symlink poll.
 	symlinkTargets := er.observeSymlinkTargets()
-	scan, err := Discover(er.targetDir, DiscoveryOptions{Recursive: er.recursive, SkipDirs: er.skipDirs})
+	scan, err := Discover(er.targetDir, DiscoveryOptions{Recursive: er.recursive, SkipDirs: er.skipDirs, SkipRoots: er.skipRoots})
 	if err != nil {
 		return err
 	}
@@ -855,7 +898,7 @@ func (er *entryReaderImpl) observeSymlinkTargets() map[string]symlinkTarget {
 			continue
 		}
 		for _, entry := range entries {
-			if entry.Type()&os.ModeSymlink == 0 || !fileutil.IsYAMLFile(entry.Name()) {
+			if entry.Type()&os.ModeSymlink == 0 || !isDAGFile(entry.Name()) {
 				continue
 			}
 			link := filepath.Join(dir, entry.Name())
@@ -898,7 +941,7 @@ func (er *entryReaderImpl) initialize(ctx context.Context) error {
 
 	var dags []string
 	for _, fi := range fis {
-		if fileutil.IsYAMLFile(fi.Name()) && !er.isBaseConfigEvent(fsnotify.Event{Name: filepath.Join(er.targetDir, fi.Name())}) {
+		if isDAGFile(fi.Name()) && !er.isBaseConfigEvent(fsnotify.Event{Name: filepath.Join(er.targetDir, fi.Name())}) {
 			snapshot, err := er.dagSource.snapshot(ctx, fi.Name())
 			if err != nil {
 				logger.Error(ctx, "DAG load failed",

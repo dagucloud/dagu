@@ -6,6 +6,7 @@ package runtime_test
 import (
 	"bytes"
 	"context"
+	"errors"
 	"io"
 	"os"
 	"sync"
@@ -18,6 +19,8 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
 	runtimeexec "github.com/dagucloud/dagu/v2/internal/runtime/executor"
+	"github.com/dagucloud/dagu/v2/internal/runtime/stepmock"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
@@ -135,6 +138,8 @@ func (f *flushObservingLogWriterFactory) NewStepWriter(_ context.Context, _ stri
 }
 
 func TestStepExecutorPeriodicallyFlushesRemoteOutputWhileExecutorRuns(t *testing.T) {
+	t.Parallel()
+
 	started := make(chan struct{})
 	release := make(chan struct{})
 	var releaseOnce sync.Once
@@ -267,6 +272,38 @@ func TestStepExecutorCapturesExecutorSideChannels(t *testing.T) {
 	require.JSONEq(t, `{"answer":42}`, *state.OutputsValue)
 }
 
+// A failed attempt publishes no outputs, including those its executor reports
+// when it fails: a dag.run step whose child run fails adds none of the
+// child's outputs to the outputs the run collects, and a later reference
+// keeps its text. The later step is mocked so that no shell runs that text.
+func TestFailedChildRunPublishesNoOutputs(t *testing.T) {
+	t.Parallel()
+
+	r := setupRunner(t, withStepMocks(map[string]stepmock.Step{"verify": {}}))
+	r.Context = runtimeexec.WithSubWorkflowRunner(r.Context, &childRuns{
+		outputs: map[string]any{"version": "v1.2.3"},
+		err:     errors.New("child run failed"),
+	})
+	rollout := newStep("rollout", withID("rollout"), withExecutorType(ir.ExecutorTypeDAG), withSubDAG("deploy"),
+		withContinueOn(ir.ContinueOn{Failure: true}))
+	verify := newStep("verify", withDepends("rollout"),
+		withCommand("./verify.sh ${rollout.outputs.version} ${steps.rollout.outputs.version}"))
+	ph := r.newPlan(t, rollout, verify)
+	ph.steps = []ir.Step{rollout, verify}
+	ph.localDAGs = map[string]*ir.DAG{
+		"deploy": {Name: "deploy", YamlData: []byte("name: deploy\nsteps:\n  - run: ./deploy.sh\n")},
+	}
+	ph.contextOpts = []runtime.ContextOption{
+		runtime.WithRootDAGRun(runtime.NewDAGRunRef("test_dag", r.cfg.DAGRunID)),
+	}
+	result := ph.assertRun(t, ir.PartiallySucceeded)
+
+	result.assertNodeStatus(t, "rollout", ir.NodeFailed)
+	assert.Nil(t, result.nodeByName(t, "rollout").NodeData().OutputsValueStringMap())
+	assert.Equal(t, []string{"${rollout.outputs.version}", "${steps.rollout.outputs.version}"},
+		result.nodeByName(t, "verify").Step().Commands[0].Args)
+}
+
 // Push-back-aware executors receive the inputs the step may see: an approval
 // allowlist limits approval push-back inputs but not human-task feedback.
 func TestStepExecutorScopesPushBackInputs(t *testing.T) {
@@ -337,4 +374,73 @@ func TestStepExecutorKeepsPushBackFromStepsThatNeverRan(t *testing.T) {
 	require.Zero(t, fakeExec.pushBackIteration)
 	require.Empty(t, fakeExec.pushBackInputs)
 	require.Empty(t, fakeExec.previousStdout)
+}
+
+// meteredChildRuns stands for child runs that call models. The child of the
+// item "fast" ends at once with its model usage; the others wait to be
+// released.
+type meteredChildRuns struct {
+	childRuns
+	release <-chan struct{}
+}
+
+func (c *meteredChildRuns) Run(ctx context.Context, req runtimeexec.SubWorkflowRequest) (*ir.RunStatus, error) {
+	status := &ir.RunStatus{Name: req.DAG.Name, DAGRunID: req.RunID, Status: ir.Succeeded}
+	if req.Params == "fast" {
+		status.ModelUsage = []ir.ModelUsage{{Provider: "openrouter", Model: "m", Calls: 1}}
+		return status, nil
+	}
+	select {
+	case <-c.release:
+		return status, nil
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
+
+// A parallel step reports the model usage of a child run that ended while
+// its other children still run.
+func TestParallelStepReportsModelUsageWhileRunning(t *testing.T) {
+	runtime.SetLiveModelUsageInterval(t, 10*time.Millisecond)
+
+	release := make(chan struct{})
+	child := &ir.DAG{Name: "child", YamlData: []byte("name: child\nsteps:\n  - run: \"true\"\n")}
+	dag := &ir.DAG{Name: "root", LocalDAGs: map[string]*ir.DAG{child.Name: child}}
+	step := ir.Step{
+		Name:           "fan-out",
+		ExecutorConfig: ir.ExecutorConfig{Type: ir.ExecutorTypeParallel},
+		SubDAG:         &ir.SubDAG{Name: child.Name},
+		Parallel:       &ir.ParallelConfig{Items: []ir.ParallelItem{{Value: "fast"}, {Value: "slow"}}},
+	}
+	ctx := runtime.NewContext(
+		runtimeexec.WithSubWorkflowRunner(context.Background(), &meteredChildRuns{release: release}),
+		dag,
+		"run-1",
+		"dag.log",
+		runtime.WithRootDAGRun(runtime.NewDAGRunRef(dag.Name, "run-1")),
+	)
+	ctx = runtime.WithEnv(ctx, runtime.NewEnv(ctx, step))
+	node := runtime.NewNode(step, runtime.NodeState{})
+
+	reported := make(chan *ir.StepModelUsage, 1)
+	done := make(chan error, 1)
+	go func() {
+		done <- runtime.NewStepExecutor().ExecuteWithProgress(ctx, node, nil, func() {
+			select {
+			case reported <- node.ModelUsage():
+			default:
+			}
+		})
+	}()
+
+	select {
+	case usage := <-reported:
+		require.NotNil(t, usage)
+		require.Len(t, usage.Reported, 1)
+		assert.Equal(t, int64(1), usage.Reported[0].Models[0].Calls)
+	case <-time.After(5 * time.Second):
+		t.Fatal("the usage of the ended child was not reported while the step ran")
+	}
+	close(release)
+	require.NoError(t, <-done)
 }

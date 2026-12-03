@@ -8,6 +8,7 @@ import (
 	"io"
 	"maps"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/build"
@@ -16,11 +17,14 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/runenv"
 	"github.com/dagucloud/dagu/v2/internal/cmn/stringutil"
 	cmnvalue "github.com/dagucloud/dagu/v2/internal/cmn/value"
+	"github.com/dagucloud/dagu/v2/internal/connection"
+	"github.com/dagucloud/dagu/v2/internal/connection/broker"
 	"github.com/dagucloud/dagu/v2/internal/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/dispatch"
 	"github.com/dagucloud/dagu/v2/internal/inventory"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/runtime/runstate"
+	"github.com/dagucloud/dagu/v2/internal/runtime/untrusted"
 )
 
 const runtimeProfileOrigin = "runtime_profile"
@@ -34,10 +38,13 @@ type Context struct {
 	BypassPreconditions bool
 	AttemptID           string
 	WorkerID            string
-	TriggerType         ir.TriggerType
-	TriggerActor        string
-	RunStartedAt        string
-	ScheduleTime        string
+	// Project names the run's project while projects are on. It is empty
+	// for a run on a worker.
+	Project      string
+	TriggerType  ir.TriggerType
+	TriggerActor string
+	RunStartedAt string
+	ScheduleTime string
 	// IntervalStart, NextScheduledAt, and ScheduleTimezone describe the
 	// window the run's schedule slot owns, as resolved by context.run.*.
 	IntervalStart    string
@@ -67,11 +74,79 @@ type Context struct {
 	NoReuse              bool
 	Nodes                NodeSelector        // Inventory nodes for steps with nodes (RFC 012)
 	HostKeys             TrustedHostKeys     // Host keys trusted for nodes (RFC 012)
+	Connections          Connections         // Connections the DAG declares (Spec 107)
 	Node                 *cmnvalue.BoundNode // The node a bound run reads as ${node.*} (RFC 013)
 	RedirectRoot         RedirectRoot
 	// SecretValues, when non-nil, holds the secret values the run resolved
 	// its secrets from in place of their providers.
 	SecretValues map[string]string
+	// RunWorkDir is the work directory of the run (DAG_RUN_WORK_DIR). Unlike
+	// the variable, a step cannot change it.
+	RunWorkDir string
+	// HasUntrustedStep reports whether a step of DAG is untrusted.
+	HasUntrustedStep bool
+	// StepGate lets an isolated untrusted step hold the run alone. It is nil
+	// in a run without an untrusted step.
+	StepGate *StepGate
+	// TargetNodes narrows the steps with nodes of the run and of its child
+	// runs to the nodes it names (RFC 013 §Narrowing a run).
+	TargetNodes []string
+	// NodeList records what the steps with nodes of a narrowed run did with
+	// its list, foreach bodies, handlers, and dag.run child runs included.
+	// Nil without a list.
+	NodeList *NodeListOutcome
+}
+
+// NodeListOutcome records whether a step with nodes of a narrowed run was
+// skipped because the list named none of its nodes, and whether one ran on a
+// listed node. It is safe for concurrent use.
+type NodeListOutcome struct {
+	skipped atomic.Bool
+	ran     atomic.Bool
+}
+
+// NewNodeListOutcome starts the record of a narrowed run from what the
+// attempt it retries recorded, or empty when from is nil.
+func NewNodeListOutcome(from *ir.NodeListRecord) *NodeListOutcome {
+	o := &NodeListOutcome{}
+	if from != nil {
+		o.skipped.Store(from.Skipped)
+		o.ran.Store(from.Ran)
+	}
+	return o
+}
+
+// Record returns what o holds, for the run's status, or nil for a nil o.
+func (o *NodeListOutcome) Record() *ir.NodeListRecord {
+	if o == nil {
+		return nil
+	}
+	return &ir.NodeListRecord{Skipped: o.Skipped(), Ran: o.Ran()}
+}
+
+// MarkSkipped records a step skipped because the list named none of its
+// nodes.
+func (o *NodeListOutcome) MarkSkipped() {
+	if o != nil {
+		o.skipped.Store(true)
+	}
+}
+
+// MarkRan records a step that runs on listed nodes.
+func (o *NodeListOutcome) MarkRan() {
+	if o != nil {
+		o.ran.Store(true)
+	}
+}
+
+// Skipped reports whether a step was skipped because of the list.
+func (o *NodeListOutcome) Skipped() bool {
+	return o != nil && o.skipped.Load()
+}
+
+// Ran reports whether a step ran on listed nodes.
+func (o *NodeListOutcome) Ran() bool {
+	return o != nil && o.ran.Load()
 }
 
 // RedirectRoot moves the stdout and stderr redirect files of steps under Dir,
@@ -234,6 +309,14 @@ func WithAttemptID(attemptID string) ContextOption {
 func WithWorkerID(workerID string) ContextOption {
 	return func(o *contextOptions) {
 		o.WorkerID = workerID
+	}
+}
+
+// WithProject sets the name of the run's project, which every step gets as
+// DAGU_PROJECT.
+func WithProject(name string) ContextOption {
+	return func(o *contextOptions) {
+		o.Project = name
 	}
 }
 
@@ -424,14 +507,26 @@ func WithMaterializationStore(store build.MaterializationStore) ContextOption {
 type NodeSelector interface {
 	// Select returns the nodes a selector matches, in name order.
 	Select(ctx context.Context, selector string) ([]inventory.ResolvedNode, error)
-	// Nodes returns every node, in name order.
-	Nodes(ctx context.Context) ([]inventory.ResolvedNode, error)
+	// Named returns the nodes names names, compared without case, and each
+	// node they connect through, in name order. A name of no node is left
+	// out.
+	Named(ctx context.Context, names []string) ([]inventory.ResolvedNode, error)
 }
 
 // WithNodeSelector sets where steps with nodes find their nodes.
 func WithNodeSelector(nodes NodeSelector) ContextOption {
 	return func(o *contextOptions) {
 		o.Nodes = nodes
+	}
+}
+
+// WithTargetNodes sets the nodes the run is narrowed to, and the record of
+// what its steps with nodes do with them, which a dag.run child run shares
+// with its parent.
+func WithTargetNodes(names []string, record *NodeListOutcome) ContextOption {
+	return func(o *contextOptions) {
+		o.TargetNodes = names
+		o.NodeList = record
 	}
 }
 
@@ -446,6 +541,22 @@ type TrustedHostKeys interface {
 func WithHostKeys(keys TrustedHostKeys) ContextOption {
 	return func(o *contextOptions) {
 		o.HostKeys = keys
+	}
+}
+
+// Connections hands out the connections that a run's DAG declares, their
+// tokens, and the accounts they act as.
+type Connections interface {
+	broker.Connections
+	// Account returns the account that conn acts as, such as an email
+	// address, or "" before the connection's first connect.
+	Account(ctx context.Context, conn *connection.Connection) (string, error)
+}
+
+// WithConnections sets where the run's steps get their connections.
+func WithConnections(conns Connections) ContextOption {
+	return func(o *contextOptions) {
+		o.Connections = conns
 	}
 }
 
@@ -535,11 +646,18 @@ func NewContext(
 	profileSelectedSecrets := stringutil.KeyValuesToMap(options.profileSelectedSec)
 
 	// Run-scoped values exist only once the run is set up, so loading never saw them.
+	// The DAG env reaches every step, so in a DAG with step scope it reads no
+	// secret: a step gets only the secrets of its list (Spec 103).
+	dagEnvReadsSecrets := !dag.HasSecretStepScope()
 	runScoped := make(map[string]string)
 	maps.Copy(runScoped, profileDefaults)
-	maps.Copy(runScoped, profileDefaultSecrets)
+	if dagEnvReadsSecrets {
+		maps.Copy(runScoped, profileDefaultSecrets)
+	}
 	maps.Copy(runScoped, defaultEnvs)
-	maps.Copy(runScoped, defaultSecretEnvs)
+	if dagEnvReadsSecrets {
+		maps.Copy(runScoped, defaultSecretEnvs)
+	}
 	maps.Copy(runScoped, managedEnvs)
 
 	baseForDAGEnv := maps.Clone(runScoped)
@@ -584,6 +702,12 @@ func NewContext(
 	if len(secretEnvs) > 0 {
 		scope = scope.WithEntries(secretEnvs, cmnvalue.EnvSourceSecret)
 	}
+	// In a run with an untrusted step, git opens a bare repository only when
+	// the command names it (Spec 103, "Protections for later trusted steps").
+	hasUntrustedStep := dag.HasUntrustedStep()
+	if hasUntrustedStep {
+		scope = scope.WithEntries(untrusted.GitSafetyEntries(scope.Get), cmnvalue.EnvSourceDAGEnv)
+	}
 	scope = scope.WithMaskedSecrets(options.maskedSecrets)
 
 	// Fields the caller cannot set through an option, because they are derived
@@ -593,6 +717,11 @@ func NewContext(
 	options.Shell = dag.Shell
 	options.BaseEnv = config.GetBaseEnv(ctx)
 	options.EnvScope = scope
+	options.RunWorkDir = options.workDir
+	options.HasUntrustedStep = hasUntrustedStep
+	if hasUntrustedStep {
+		options.StepGate = NewStepGate()
+	}
 
 	return context.WithValue(ctx, dagCtxKey{}, options.Context)
 }

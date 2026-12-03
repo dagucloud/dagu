@@ -47,6 +47,8 @@ export const backfillMessages = defineMessages({
     '{count} at a time, continue after a failed slot':
       '{count} at a time, continue after a failed slot',
     "The DAG's default profile": "The DAG's default profile",
+    '{name} (protected)': '{name} (protected)',
+    '{name} (admin only)': '{name} (admin only)',
     'No slots in this state.': 'No slots in this state.',
     'Slot {time}': 'Slot {time}',
     'Older definition': 'Older definition',
@@ -202,6 +204,8 @@ export const backfillMessages = defineMessages({
     '{count} at a time, continue after a failed slot':
       '每次 {count} 个，时段失败后继续',
     "The DAG's default profile": 'DAG 的默认配置',
+    '{name} (protected)': '{name}（受保护）',
+    '{name} (admin only)': '{name}（仅管理员）',
     'No slots in this state.': '没有处于此状态的时段。',
     'Slot {time}': '时段 {time}',
     'Older definition': '较早的定义',
@@ -354,6 +358,8 @@ export const backfillMessages = defineMessages({
     '{count} at a time, continue after a failed slot':
       '同時に {count} 件、スロットが失敗しても続行',
     "The DAG's default profile": 'DAG の既定のプロファイル',
+    '{name} (protected)': '{name}（保護済み）',
+    '{name} (admin only)': '{name}（管理者のみ）',
     'No slots in this state.': 'この状態のスロットはありません。',
     'Slot {time}': 'スロット {time}',
     'Older definition': '以前の定義',
@@ -469,5 +475,342 @@ export const backfillMessages = defineMessages({
     'Runs {count} slots': '{count} 件のスロットを実行',
     'Failed to cancel the backfill': 'バックフィルをキャンセルできませんでした',
     'Failed to resume the backfill': 'バックフィルを再開できませんでした',
+  },
+  de: {
+    Backfills: 'Nachholen',
+    'Backfill {id}': 'Nachholen {id}',
+    'Running: {done} of {total} slots done':
+      'Läuft: {done} von {total} Terminen erledigt',
+    'Running: {done} of {total} slots done, {failed} failed':
+      'Läuft: {done} von {total} Terminen erledigt, {failed} fehlgeschlagen',
+    'Finishing: all {total} slots are done':
+      'Abschluss: alle {total} Termine erledigt',
+    'Waiting for a scheduler: {done} of {total} slots done':
+      'Wartet auf einen Scheduler: {done} von {total} Terminen erledigt',
+    'No scheduler is running, so the backfill queues no run.':
+      'Kein Scheduler läuft, daher stellt das Nachholen keinen Lauf ein.',
+    'Succeeded: all {total} slots': 'Erfolgreich: alle {total} Termine',
+    'Succeeded: {ran} slots ran, {skipped} skipped':
+      'Erfolgreich: {ran} Termine gelaufen, {skipped} übersprungen',
+    'Failed: {failed} of {total} slots failed':
+      'Fehlgeschlagen: {failed} von {total} Terminen',
+    'Stopped: {failed} failed, {notRun} not run':
+      'Gestoppt: {failed} fehlgeschlagen, {notRun} nicht gelaufen',
+    'Cancelled: {cancelled} slots were not run':
+      'Abgebrochen: {cancelled} Termine nicht ausgeführt',
+    'Not run': 'Nicht gelaufen',
+    Cancelled: 'Abgebrochen',
+    Slots: 'Termine',
+    'Run past slots of the schedule':
+      'Vergangene Termine des Zeitplans ausführen',
+    'Could not read the last success: {message}':
+      'Letzter Erfolg nicht lesbar: {message}',
+    'Since the last success': 'Seit dem letzten Erfolg',
+    'Since the last success, {time}': 'Seit dem letzten Erfolg, {time}',
+    'Fire times': 'Startzeiten',
+    'No slot succeeded in the last {days} days.':
+      'In den letzten {days} Tagen war kein Termin erfolgreich.',
+    'First fire time': 'Erste Startzeit',
+    'Last fire time': 'Letzte Startzeit',
+    'Times are in {zone}.': 'Zeiten in {zone}.',
+    Options: 'Optionen',
+    '{count} at a time, stop after a failed slot':
+      '{count} gleichzeitig, nach Fehler anhalten',
+    '{count} at a time, continue after a failed slot':
+      '{count} gleichzeitig, nach Fehler weitermachen',
+    "The DAG's default profile": 'Standardprofil des DAG',
+    '{name} (protected)': '{name} (geschützt)',
+    '{name} (admin only)': '{name} (nur Admin)',
+    'No slots in this state.': 'Keine Termine in diesem Zustand.',
+    'Slot {time}': 'Termin {time}',
+    'Older definition': 'Ältere Definition',
+    'Backfill {done}/{total}': 'Nachholen {done}/{total}',
+    'Backfill {done}/{total}, {failed} failed':
+      'Nachholen {done}/{total}, {failed} fehlgeschlagen',
+    'Backfill failed: {failed} slots':
+      'Nachholen fehlgeschlagen: {failed} Termine',
+    'Page {page} of {pages}': 'Seite {page} von {pages}',
+    'Submitted {time}': 'Eingereicht {time}',
+    'Submitted {time} by {actor}': 'Eingereicht {time} von {actor}',
+    'Resumed once': 'Einmal fortgesetzt',
+    'Resumed {count} times': '{count}-mal fortgesetzt',
+    'Fill gaps': 'Lücken füllen',
+    'Fill gaps and redo failed':
+      'Lücken füllen und Fehlgeschlagene wiederholen',
+    'Redo everything': 'Alles erneut ausführen',
+    'Named slots': 'Benannte Termine',
+    '{count} at a time': '{count} gleichzeitig',
+    'Stops after a slot fails': 'Hält nach einem fehlgeschlagenen Termin an',
+    'Goes on after a slot fails':
+      'Macht nach einem fehlgeschlagenen Termin weiter',
+    'View runs': 'Läufe ansehen',
+    'Open backfill': 'Nachholen öffnen',
+    'Open workflow': 'Ablauf öffnen',
+    'Cancel backfill': 'Nachholen abbrechen',
+    'Cancel the backfill?': 'Nachholen abbrechen?',
+    'Its queued runs are withdrawn and the slots it has not reached are cancelled. Runs in progress finish unless you stop them.':
+      'Seine wartenden Läufe werden zurückgezogen und noch nicht erreichte Termine abgebrochen. Laufende Läufe enden normal, außer du stoppst sie.',
+    'Also stop the run in progress': 'Auch den laufenden Lauf stoppen',
+    'Also stop the {count} runs in progress':
+      'Auch die {count} laufenden Läufe stoppen',
+    'Keep running': 'Weiterlaufen lassen',
+    'Resume backfill': 'Nachholen fortsetzen',
+    'Runs again the slots that did not succeed, with the current definition of the DAG and new runs.':
+      'Führt die nicht erfolgreichen Termine erneut aus, mit der aktuellen Definition und neuen Läufen.',
+    'Runs at once': 'Läufe gleichzeitig',
+    'The queue runs {limit} at a time.':
+      'Die Warteschlange führt {limit} gleichzeitig aus.',
+    'After a slot fails': 'Nach einem fehlgeschlagenen Termin',
+    'Stop: for loads that build on the slot before':
+      'Anhalten: für Ladevorgänge, die auf dem vorherigen Termin aufbauen',
+    'Continue: for slots that do not depend on each other':
+      'Weitermachen: für Termine, die nicht voneinander abhängen',
+    'Planning…': 'Wird geplant…',
+    'Nothing to resume: every slot succeeded or was skipped.':
+      'Nichts fortzusetzen: Jeder Termin war erfolgreich oder wurde übersprungen.',
+    'The plan changed. Review it and resume again.':
+      'Der Plan hat sich geändert. Bitte prüfen und erneut fortsetzen.',
+    'Resume 1 run': '1 Lauf fortsetzen',
+    'Resume {count} runs': '{count} Läufe fortsetzen',
+    'About {duration}': 'Etwa {duration}',
+    'Backfill running: {done} of {total} slots done':
+      'Nachholen läuft: {done} von {total} Terminen erledigt',
+    '{count} slots passed from {from} to {to} while {why}':
+      '{count} Termine verstrichen von {from} bis {to}, während {why}',
+    '1 slot passed at {at} while {why}':
+      '1 Termin verstrich um {at}, während {why}',
+    'this DAG was suspended': 'dieser DAG angehalten war',
+    'the scheduler was paused': 'der Scheduler pausiert war',
+    'the scheduler was down': 'der Scheduler aus war',
+    'this DAG could not run': 'dieser DAG nicht laufen konnte',
+    'The missed slots were not dismissed.':
+      'Die verpassten Termine wurden nicht verworfen.',
+    'Please try again or check the server connection.':
+      'Bitte erneut versuchen oder Serververbindung prüfen.',
+    'Backfill running: {done} of {total} slots done, {failed} failed':
+      'Nachholen läuft: {done} von {total} Terminen erledigt, {failed} fehlgeschlagen',
+    'Backfill failed: {failed} slots did not succeed':
+      'Nachholen fehlgeschlagen: {failed} Termine nicht erfolgreich',
+    'No backfills yet.': 'Noch nichts nachgeholt.',
+    'A backfill runs the past slots of this schedule.':
+      'Nachholen führt die vergangenen Termine dieses Zeitplans aus.',
+    'A backfill runs the past slots of this schedule. Start one from the slots above.':
+      'Nachholen führt die vergangenen Termine dieses Zeitplans aus. Starte es über die Termine oben.',
+    'Backfill not found': 'Nachholen nicht gefunden',
+    'Failed to load the backfill': 'Nachholen konnte nicht geladen werden',
+    'Failed to load the backfills':
+      'Nachholvorgänge konnten nicht geladen werden',
+    'Slot states': 'Terminzustände',
+    'Failed to load the slots': 'Termine konnten nicht geladen werden',
+    'Last 90 days': 'Letzte 90 Tage',
+    Range: 'Zeitraum',
+    'The schedule fires no slot in this range.':
+      'Der Zeitplan hat in diesem Zeitraum keinen Termin.',
+    'Showing the newest {shown} of {total} slots. Pick a shorter range to see the rest.':
+      'Die neuesten {shown} von {total} Terminen werden angezeigt. Für den Rest kürzeren Zeitraum wählen.',
+    'Pick missing': 'Fehlende wählen',
+    'Pick missing and failed': 'Fehlende und fehlgeschlagene wählen',
+    'Backfill 1 slot': '1 Termin nachholen',
+    'Backfill {count} slots': '{count} Termine nachholen',
+    'Backfill this range': 'Diesen Zeitraum nachholen',
+    'Runs the {count} slots you picked, oldest first.':
+      'Führt die {count} gewählten Termine aus, älteste zuerst.',
+    'Runs the past slots of the range, oldest first.':
+      'Führt die vergangenen Termine des Zeitraums aus, älteste zuerst.',
+    'What to run': 'Was ausgeführt wird',
+    'Fix the highlighted params before starting.':
+      'Vor dem Start die markierten Parameter korrigieren.',
+    'Nothing to run: every slot is done or held.':
+      'Nichts auszuführen: Jeder Termin ist erledigt oder angehalten.',
+    'Slots {from} to {to}': 'Termine {from} bis {to}',
+    'Loads {from} to {to} ({entry})': 'Lädt {from} bis {to} ({entry})',
+    'Run 1 slot that succeeded again':
+      '1 erfolgreichen Termin erneut ausführen',
+    'Run {count} slots that succeeded again':
+      '{count} erfolgreiche Termine erneut ausführen',
+    'The plan changed. Review it and start again.':
+      'Der Plan hat sich geändert. Bitte prüfen und erneut starten.',
+    'Failed to plan the backfill': 'Nachholen konnte nicht geplant werden',
+    'Failed to start the backfill': 'Nachholen konnte nicht gestartet werden',
+    'Start 1 run': '1 Lauf starten',
+    'Start {count} runs': '{count} Läufe starten',
+    'Show backfill runs': 'Nachhol-Läufe anzeigen',
+    'Runs of backfill {id}': 'Läufe von Nachholen {id}',
+    'Show all runs': 'Alle Läufe anzeigen',
+    'Runs 1 slot': 'Führt 1 Termin aus',
+    'Runs {count} slots': 'Führt {count} Termine aus',
+    'Failed to cancel the backfill':
+      'Nachholen konnte nicht abgebrochen werden',
+    'Failed to resume the backfill':
+      'Nachholen konnte nicht fortgesetzt werden',
+  },
+  // A no-break space (\u00a0) comes before ":" and "?", as French writes
+  // them. A count that can be 0 or 1 never sits in front of a noun it would
+  // have to agree with: French writes those two in the singular.
+  fr: {
+    Backfills: 'Rattrapages',
+    'Backfill {id}': 'Rattrapage {id}',
+    'Running: {done} of {total} slots done':
+      'En cours – créneaux terminés\u00a0: {done} sur {total}',
+    'Running: {done} of {total} slots done, {failed} failed':
+      'En cours – créneaux terminés\u00a0: {done} sur {total}, en échec\u00a0: {failed}',
+    'Finishing: all {total} slots are done':
+      'Finalisation – tous les créneaux sont terminés ({total})',
+    'Waiting for a scheduler: {done} of {total} slots done':
+      'En attente d’un planificateur – créneaux terminés\u00a0: {done} sur {total}',
+    'No scheduler is running, so the backfill queues no run.':
+      'Aucun planificateur n’est actif, le rattrapage ne met donc aucune exécution en file d’attente.',
+    'Succeeded: all {total} slots': 'Réussi – tous les créneaux ({total})',
+    'Succeeded: {ran} slots ran, {skipped} skipped':
+      'Réussi – créneaux exécutés\u00a0: {ran}, ignorés\u00a0: {skipped}',
+    'Failed: {failed} of {total} slots failed':
+      'Échec – créneaux en échec\u00a0: {failed} sur {total}',
+    'Stopped: {failed} failed, {notRun} not run':
+      'Arrêté – en échec\u00a0: {failed}, non exécutés\u00a0: {notRun}',
+    'Cancelled: {cancelled} slots were not run':
+      'Annulé – créneaux non exécutés\u00a0: {cancelled}',
+    'Not run': 'Non exécuté',
+    Cancelled: 'Annulé',
+    Slots: 'Créneaux',
+    'Run past slots of the schedule':
+      'Exécuter les créneaux passés de la planification',
+    'Could not read the last success: {message}':
+      'Impossible de lire la dernière réussite\u00a0: {message}',
+    'Since the last success': 'Depuis la dernière réussite',
+    'Since the last success, {time}': 'Depuis la dernière réussite ({time})',
+    'Fire times': 'Heures de déclenchement',
+    'No slot succeeded in the last {days} days.':
+      'Aucun créneau n’a réussi au cours des {days} derniers jours.',
+    'First fire time': 'Première heure de déclenchement',
+    'Last fire time': 'Dernière heure de déclenchement',
+    'Times are in {zone}.': 'Les heures sont exprimées dans le fuseau {zone}.',
+    Options: 'Options',
+    '{count} at a time, stop after a failed slot':
+      '{count} à la fois, arrêt après un créneau en échec',
+    '{count} at a time, continue after a failed slot':
+      '{count} à la fois, poursuite après un créneau en échec',
+    "The DAG's default profile": 'Profil par défaut du DAG',
+    '{name} (protected)': '{name} (protégé)',
+    '{name} (admin only)': '{name} (administrateurs uniquement)',
+    'No slots in this state.': 'Aucun créneau dans cet état.',
+    'Slot {time}': 'Créneau {time}',
+    'Older definition': 'Définition antérieure',
+    'Backfill {done}/{total}': 'Rattrapage {done}/{total}',
+    'Backfill {done}/{total}, {failed} failed':
+      'Rattrapage {done}/{total}, {failed} en échec',
+    'Backfill failed: {failed} slots':
+      'Échec du rattrapage – créneaux en échec\u00a0: {failed}',
+    'Page {page} of {pages}': 'Page {page} sur {pages}',
+    'Submitted {time}': 'Soumis {time}',
+    'Submitted {time} by {actor}': 'Soumis {time} par {actor}',
+    'Resumed once': 'Repris une fois',
+    'Resumed {count} times': 'Repris {count} fois',
+    'Fill gaps': 'Combler les créneaux manquants',
+    'Fill gaps and redo failed':
+      'Combler les créneaux manquants et refaire ceux en échec',
+    'Redo everything': 'Tout refaire',
+    'Named slots': 'Créneaux désignés',
+    '{count} at a time': '{count} à la fois',
+    'Stops after a slot fails': 'S’arrête après l’échec d’un créneau',
+    'Goes on after a slot fails': 'Continue après l’échec d’un créneau',
+    'View runs': 'Voir les exécutions',
+    'Open backfill': 'Ouvrir le rattrapage',
+    'Open workflow': 'Ouvrir le workflow',
+    'Cancel backfill': 'Annuler le rattrapage',
+    'Cancel the backfill?': 'Annuler le rattrapage\u00a0?',
+    'Its queued runs are withdrawn and the slots it has not reached are cancelled. Runs in progress finish unless you stop them.':
+      'Ses exécutions en file d’attente sont retirées et les créneaux qu’il n’a pas encore atteints sont annulés. Les exécutions en cours se terminent, sauf si vous les arrêtez.',
+    'Also stop the run in progress': 'Arrêter aussi l’exécution en cours',
+    'Also stop the {count} runs in progress':
+      'Arrêter aussi les {count} exécutions en cours',
+    'Keep running': 'Laisser continuer',
+    'Resume backfill': 'Reprendre le rattrapage',
+    'Runs again the slots that did not succeed, with the current definition of the DAG and new runs.':
+      'Exécute de nouveau les créneaux qui n’ont pas réussi, avec la définition actuelle du DAG et de nouvelles exécutions.',
+    'Runs at once': 'Exécutions simultanées',
+    'The queue runs {limit} at a time.':
+      'La file d’attente en exécute {limit} à la fois.',
+    'After a slot fails': 'Après l’échec d’un créneau',
+    'Stop: for loads that build on the slot before':
+      'Arrêter\u00a0: pour les chargements qui dépendent du créneau précédent',
+    'Continue: for slots that do not depend on each other':
+      'Continuer\u00a0: pour les créneaux indépendants les uns des autres',
+    'Planning…': 'Calcul du plan…',
+    'Nothing to resume: every slot succeeded or was skipped.':
+      'Rien à reprendre\u00a0: chaque créneau a réussi ou a été ignoré.',
+    'The plan changed. Review it and resume again.':
+      'Le plan a changé. Vérifiez-le, puis relancez la reprise.',
+    'Resume 1 run': 'Reprendre 1 exécution',
+    'Resume {count} runs': 'Reprendre les exécutions ({count})',
+    'About {duration}': 'Environ {duration}',
+    'Backfill running: {done} of {total} slots done':
+      'Rattrapage en cours – créneaux terminés\u00a0: {done} sur {total}',
+    '{count} slots passed from {from} to {to} while {why}':
+      '{count} créneaux sont passés du {from} au {to} pendant que {why}',
+    '1 slot passed at {at} while {why}':
+      '1 créneau est passé le {at} pendant que {why}',
+    'this DAG was suspended': 'ce DAG était suspendu',
+    'the scheduler was paused': 'le planificateur était en pause',
+    'the scheduler was down': 'le planificateur était arrêté',
+    'this DAG could not run': 'ce DAG ne pouvait pas s’exécuter',
+    'The missed slots were not dismissed.':
+      'Impossible de masquer les créneaux manqués.',
+    'Please try again or check the server connection.':
+      'Réessayez ou vérifiez la connexion au serveur.',
+    'Backfill running: {done} of {total} slots done, {failed} failed':
+      'Rattrapage en cours – créneaux terminés\u00a0: {done} sur {total}, en échec\u00a0: {failed}',
+    'Backfill failed: {failed} slots did not succeed':
+      'Échec du rattrapage – créneaux sans succès\u00a0: {failed}',
+    'No backfills yet.': 'Aucun rattrapage pour l’instant.',
+    'A backfill runs the past slots of this schedule.':
+      'Un rattrapage exécute les créneaux passés de cette planification.',
+    'A backfill runs the past slots of this schedule. Start one from the slots above.':
+      'Un rattrapage exécute les créneaux passés de cette planification. Lancez-en un depuis les créneaux ci-dessus.',
+    'Backfill not found': 'Rattrapage introuvable',
+    'Failed to load the backfill': 'Impossible de charger le rattrapage',
+    'Failed to load the backfills': 'Impossible de charger les rattrapages',
+    'Slot states': 'États des créneaux',
+    'Failed to load the slots': 'Impossible de charger les créneaux',
+    'Last 90 days': '90 derniers jours',
+    Range: 'Plage',
+    'The schedule fires no slot in this range.':
+      'La planification ne déclenche aucun créneau sur cette plage.',
+    'Showing the newest {shown} of {total} slots. Pick a shorter range to see the rest.':
+      'Affichage des {shown} créneaux les plus récents sur {total}. Choisissez une plage plus courte pour voir les autres.',
+    'Pick missing': 'Sélectionner les manquants',
+    'Pick missing and failed':
+      'Sélectionner les créneaux manquants et en échec',
+    'Backfill 1 slot': 'Rattraper 1 créneau',
+    'Backfill {count} slots': 'Rattraper {count} créneaux',
+    'Backfill this range': 'Rattraper cette plage',
+    'Runs the {count} slots you picked, oldest first.':
+      'Exécute les créneaux choisis ({count}), du plus ancien au plus récent.',
+    'Runs the past slots of the range, oldest first.':
+      'Exécute les créneaux passés de la plage, du plus ancien au plus récent.',
+    'What to run': 'À exécuter',
+    'Fix the highlighted params before starting.':
+      'Corrigez les paramètres signalés avant de démarrer.',
+    'Nothing to run: every slot is done or held.':
+      'Rien à exécuter\u00a0: chaque créneau est terminé ou déjà en cours.',
+    'Slots {from} to {to}': 'Créneaux du {from} au {to}',
+    'Loads {from} to {to} ({entry})': 'Chargement du {from} au {to} ({entry})',
+    'Run 1 slot that succeeded again':
+      'Exécuter de nouveau 1 créneau déjà réussi',
+    'Run {count} slots that succeeded again':
+      'Exécuter de nouveau {count} créneaux déjà réussis',
+    'The plan changed. Review it and start again.':
+      'Le plan a changé. Vérifiez-le, puis relancez.',
+    'Failed to plan the backfill':
+      'Impossible de calculer le plan du rattrapage',
+    'Failed to start the backfill': 'Impossible de démarrer le rattrapage',
+    'Start 1 run': 'Démarrer 1 exécution',
+    'Start {count} runs': 'Démarrer les exécutions ({count})',
+    'Show backfill runs': 'Afficher les exécutions du rattrapage',
+    'Runs of backfill {id}': 'Exécutions du rattrapage {id}',
+    'Show all runs': 'Afficher toutes les exécutions',
+    'Runs 1 slot': 'Exécute 1 créneau',
+    'Runs {count} slots': 'Exécute {count} créneaux',
+    'Failed to cancel the backfill': 'Impossible d’annuler le rattrapage',
+    'Failed to resume the backfill': 'Impossible de reprendre le rattrapage',
   },
 });

@@ -273,6 +273,31 @@ steps:
 });
 
 describe('chain DAG', () => {
+  it('writes the graph type over an inherited chain', () => {
+    const text = `name: release
+# The order is the graph.
+steps:
+  - name: a
+    run: x
+  - name: b
+    run: y
+`;
+    const result = opConvertStepsToExplicitForm(text, OP, {
+      inheritedType: 'chain',
+    });
+    if (!result.ok) throw new Error(`${result.code}: ${result.message}`);
+    expect(result.text).toBe(`name: release
+type: graph
+# The order is the graph.
+steps:
+  - name: a
+    run: x
+  - name: b
+    depends: [a]
+    run: y
+`);
+  });
+
   it('writes depends and sets the graph type', () => {
     expect(converted(yamlChain)).toBe(`# Chain DAG
 type: graph

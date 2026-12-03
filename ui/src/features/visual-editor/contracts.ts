@@ -2,9 +2,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import type { KeyboardEvent, ReactNode, Ref } from 'react';
-import type { components } from '@/api/v1/schema';
+import type { components, Status } from '@/api/v1/schema';
 import type { RepeatPolicyView } from '@/components/ui/repeat-summary';
 import type { JSONSchema } from '@/lib/schema-utils';
+import type { AliveState } from './launchers/alive';
 import type { LauncherId, LauncherState } from './launchers/model';
 import type { InputProvenance } from './run/inputProvenance';
 import type { SourceOption } from './run/runSourceOptions';
@@ -89,6 +90,8 @@ export interface DagDocModel {
   parseErrors: { message: string; line: number; column: number }[];
   documentCount: number; // only document 0 is edited; later documents are never changed
   dagType: DagType;
+  /** True when document 0 has a DAG-level `llm` block, which steps inherit. */
+  hasLLM: boolean;
   stepsForm: StepsForm;
   steps: StepView[];
   handlers: StepView[];
@@ -145,6 +148,13 @@ export type DagEditOp =
       index: number;
       name: string;
       value: string | number | boolean | null;
+    }
+  /** Sets `restart_policy`, `restart_wait_sec` and `hist_retention_runs`. A field that is left out stays; `null` removes the key. */
+  | {
+      kind: 'setRestartPolicy';
+      policy?: 'no' | 'always' | 'unless-stopped';
+      waitSec?: number | null;
+      histRetentionRuns?: number | null;
     };
 
 export interface StepNameMap {
@@ -152,8 +162,11 @@ export interface StepNameMap {
   byName: Record<string, StepKey>;
 }
 export interface ApplyEditOptions {
+  /** Server names; used to name an unnamed step before a reference to it. */
   names?: StepNameMap;
-} // server names; used to name an unnamed step before a reference to it
+  /** Type of a DAG whose text has no `type` key: the type of the base config. */
+  inheritedType?: DagType;
+}
 
 export type EditErrorCode =
   | 'parseError'
@@ -165,6 +178,9 @@ export type EditErrorCode =
   | 'invalidName'
   | 'cycle'
   | 'invalidYaml'
+  | 'handlerStep'
+  | 'restartConflict'
+  | 'invalidValue'
   | 'noop';
 export type EditResult =
   | { ok: true; text: string; edits: TextEdit[]; select?: StepKey }
@@ -201,6 +217,8 @@ export interface StepRunState {
    * the run skipped without carrying outputs.
    */
   reuseFailed?: { runId: string };
+  /** The node runs of a step with nodes, by status. */
+  nodeRuns?: components['schemas']['NodeRunCounts'];
 }
 export type RunOverlay = Record<string /* server step name */, StepRunState>;
 
@@ -449,6 +467,8 @@ export interface VisualCanvasProps {
   launchers?: readonly LauncherState[];
   /** The launcher whose panel is open: its node is lit. */
   activeLauncher?: LauncherId | null;
+  /** The state of the workflow on an Always on card; null while it is not alive. */
+  launcherAlive?: AliveState | null;
   /** The user opens a launcher node. */
   onLauncher?(id: LauncherId): void;
   /**
@@ -509,6 +529,16 @@ export interface InputRun {
   runId: string | null;
   stale: ReadonlySet<string>;
   missing: ReadonlySet<string>;
+  /**
+   * The run that each step of `stale` changed since, when it is not `runId`:
+   * a cached step comes from its own run.
+   */
+  staleRuns?: ReadonlyMap<string, string>;
+  /**
+   * False when the marks are the browser's own view, which the server checks
+   * only when the user runs the step; true when the server checked them.
+   */
+  checked?: boolean;
   waitingFor: string | null;
   /** Run status and start time, for the header of the column. */
   status?: components['schemas']['Status'];
@@ -616,6 +646,14 @@ export interface LauncherHost {
   /** Runs `next` at once, or after the user confirms a loss. */
   guard(next: () => void): void;
   setSecretVisible(visible: boolean): void;
+  /** True while the workflow is suspended: an Always on card is not alive. */
+  suspended?: boolean;
+  /**
+   * The latest run of the workflow, kept live by the host. The page can show
+   * an older run (its URL names it), but the workflow is alive by its latest
+   * run. Without it, an Always on card is not alive.
+   */
+  latestRun?: { status: Status; finishedAt?: string } | null;
 }
 export interface EditorHostProps {
   launcherHost?: LauncherHost;
@@ -723,9 +761,19 @@ export interface StepRunInputs {
   outputsFromRuns?: Readonly<Record<string, string>>;
   /** Where the outputs of the skipped steps come from, for the run record shown at once. */
   reused?: readonly InputProvenance[];
+  /** The skipped steps that changed since their run and that the user reuses anyway. */
+  allowChangedSteps?: readonly string[];
+  /** The runtime profile the user chose ('' for none); absent for the default one. */
+  profile?: string;
+  /**
+   * Called, in place of an error, when the server refuses carried steps: a
+   * step changed, or its run is gone, after the user chose the run.
+   */
+  onRefused?(
+    refused: readonly components['schemas']['CarriedStepCheck'][]
+  ): void;
 }
 export interface EditorRunActions {
-  runDag(): Promise<string | null>; // saved definition
   runDraft(): Promise<string | null>; // unsaved buffer through POST /dag-runs
   runStep(stepName: string, opts?: StepRunInputs): Promise<string | null>;
   /**

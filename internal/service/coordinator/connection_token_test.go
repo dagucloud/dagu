@@ -1,0 +1,442 @@
+// Copyright (C) 2026 Yota Hamada
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+package coordinator_test
+
+import (
+	"context"
+	"crypto/tls"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"slices"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"google.golang.org/genproto/googleapis/rpc/errdetails"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/credentials"
+	"google.golang.org/grpc/peer"
+	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/proto"
+
+	"github.com/dagucloud/dagu/v2/internal/cmn/config"
+	"github.com/dagucloud/dagu/v2/internal/connection"
+	"github.com/dagucloud/dagu/v2/internal/connection/broker"
+	"github.com/dagucloud/dagu/v2/internal/dispatch"
+	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v2/internal/persis"
+	"github.com/dagucloud/dagu/v2/internal/persis/file"
+	"github.com/dagucloud/dagu/v2/internal/persis/store"
+	"github.com/dagucloud/dagu/v2/internal/persis/testutil"
+	"github.com/dagucloud/dagu/v2/internal/service/coordinator"
+	"github.com/dagucloud/dagu/v2/internal/serviceregistry"
+	runtestutil "github.com/dagucloud/dagu/v2/internal/testutil"
+	coordinatorv1 "github.com/dagucloud/dagu/v2/proto/coordinator/v1"
+)
+
+// connectionRun is an attempt that worker-1 runs of a DAG in workspace ops
+// that declares the connection work, calling its service mail. Its local
+// DAG calendar calls work's calendar, which is not one of its services, and
+// unlabeled declares notify, the name of the notification connection. The
+// attempt was dispatched with the claim token claim-1 and accepted with the
+// worker certificate cert-a.
+type connectionRun struct {
+	handler    *coordinator.Handler
+	attemptKey string
+	attemptID  string
+	// refreshes counts the provider's refresh requests.
+	refreshes *atomic.Int32
+	conns     connection.Store
+	tokens    broker.Source
+	leases    dispatch.DAGRunLeaseStore
+	// withCertificate returns the context of a call with the worker
+	// certificate id.
+	withCertificate func(id string) context.Context
+}
+
+func newConnectionRun(t *testing.T) connectionRun {
+	t.Helper()
+	ctx := context.Background()
+	refreshes := &atomic.Int32{}
+	endpoint := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		refreshes.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{"access_token": "at-2", "token_type": "Bearer", "expires_in": 3600})
+	}))
+	t.Cleanup(endpoint.Close)
+
+	stores := file.NewServerStores(&config.Config{Paths: config.PathsConfig{DataDir: t.TempDir()}})
+	conns, err := stores.ConnectionStore()
+	require.NoError(t, err)
+	app, err := conns.CreateApp(ctx, &connection.App{
+		Name: "Example", Provider: connection.ProviderOAuth2, Kind: connection.AppKindBYO,
+		ClientID: "client", ClientSecret: "secret", ClientType: connection.ClientTypeWeb,
+		Endpoints: &connection.Endpoints{Token: endpoint.URL},
+	})
+	require.NoError(t, err)
+	for _, conn := range []*connection.Connection{
+		{
+			Workspace: "ops", Name: "work", Provider: connection.ProviderOAuth2, App: app.ID,
+			Grant:            connection.GrantAuthorizationCode,
+			Services:         []connection.Service{{Name: "mail", Access: connection.AccessRead}},
+			BoundHosts:       []string{"api.example.com"},
+			AllowTokenExport: true,
+		},
+		{Name: "notify", Provider: connection.ProviderOAuth2, App: app.ID, Grant: connection.GrantAuthorizationCode},
+	} {
+		created, err := conns.Create(ctx, conn)
+		require.NoError(t, err)
+		_, err = conns.UpdateTokenState(ctx, created, func(st *connection.TokenState) error {
+			st.Status = connection.TokenStatusConnected
+			st.RefreshToken = "rt-1"
+			st.Account = "ops@example.com"
+			st.AccessTokens = map[string]connection.AccessToken{
+				"": {Token: "at-1", ExpiresAt: time.Now().Add(time.Hour), IssuedAt: time.Now()},
+			}
+			return nil
+		})
+		require.NoError(t, err)
+	}
+	tokens, err := broker.New(broker.Config{Store: conns, Locks: stores.ConnectionLocks()})
+	require.NoError(t, err)
+
+	dag := &ir.DAG{
+		Name:        "mail-dag",
+		Labels:      ir.NewLabels([]string{"workspace=ops"}),
+		Connections: []ir.ConnectionRef{{Name: "work", Servers: []string{"mail"}}},
+		LocalDAGs: map[string]*ir.DAG{
+			"calendar": {
+				Name:        "calendar",
+				Labels:      ir.NewLabels([]string{"workspace=ops"}),
+				Connections: []ir.ConnectionRef{{Name: "work", Servers: []string{"calendar"}}},
+			},
+			"unlabeled": {Name: "unlabeled", Connections: []ir.ConnectionRef{{Name: "notify"}}},
+		},
+	}
+	now := time.Now().UTC()
+	repo := runtestutil.NewFileDAGRunRepository(filepath.Join(t.TempDir(), "dag-runs"), persis.DAGRunRepositoryOptions{LatestStatusToday: true})
+	attempt, err := repo.CreateAttempt(ctx, dag, now, "run-1", persis.DAGRunCreateAttemptOptions{AttemptID: "attempt-1"})
+	require.NoError(t, err)
+	attemptKey := ir.GenerateAttemptKey(dag.Name, "run-1", dag.Name, "run-1", attempt.ID())
+	require.NoError(t, attempt.Open(ctx))
+	t.Cleanup(func() { require.NoError(t, attempt.Close(context.Background())) })
+	require.NoError(t, attempt.Write(ctx, ir.DAGRunStatus{
+		Name: dag.Name, DAGRunID: "run-1", AttemptID: attempt.ID(), AttemptKey: attemptKey, Status: ir.Running,
+	}))
+	leases := store.NewDAGRunLeaseStore(testutil.NewMemoryBackend().Collection(persis.CollectionDAGRunLeases))
+	require.NoError(t, leases.Upsert(ctx, dispatch.DAGRunLease{
+		AttemptKey: attemptKey, AttemptID: attempt.ID(), WorkerID: "worker-1",
+		DAGRun:     ir.DAGRunRef{Name: dag.Name, ID: "run-1"},
+		Root:       ir.DAGRunRef{Name: dag.Name, ID: "run-1"},
+		ClaimToken: "claim-1", CertificateID: "cert-a",
+		ClaimedAt: now.UnixMilli(), LastHeartbeatAt: now.UnixMilli(),
+	}))
+	files, err := coordinator.WritePeerInit(filepath.Join(t.TempDir(), "peer"))
+	require.NoError(t, err)
+	ca, err := coordinator.LoadPeerCA(files[0], files[1])
+	require.NoError(t, err)
+	pair, err := tls.LoadX509KeyPair(files[0], files[1])
+	require.NoError(t, err)
+	handler := coordinator.NewHandler(coordinator.HandlerConfig{
+		ConnectionStore:     conns,
+		ConnectionTokens:    tokens,
+		ConnectionsEnabled:  true,
+		DAGRunRepository:    repo,
+		DAGRunLeaseStore:    leases,
+		StaleLeaseThreshold: time.Minute,
+		PeerCA:              ca,
+	})
+	withCertificate := func(id string) context.Context {
+		leaf := &x509.Certificate{Subject: pkix.Name{CommonName: id}, NotAfter: now.Add(time.Hour)}
+		return peer.NewContext(ctx, &peer.Peer{AuthInfo: credentials.TLSInfo{
+			State: tls.ConnectionState{VerifiedChains: [][]*x509.Certificate{{leaf, pair.Leaf}}},
+		}})
+	}
+	return connectionRun{
+		handler: handler, attemptKey: attemptKey, attemptID: attempt.ID(), refreshes: refreshes, conns: conns, tokens: tokens,
+		leases: leases, withCertificate: withCertificate,
+	}
+}
+
+// resolve sends req as worker-1's request for the run on the peer token.
+func (r connectionRun) resolve(req *coordinatorv1.ResolveConnectionTokenRequest) (*coordinatorv1.ResolveConnectionTokenResponse, error) {
+	req.ClaimToken = "claim-1"
+	return r.resolveAs(context.Background(), req)
+}
+
+// resolveAs sends req as worker-1's request for the run, with ctx.
+func (r connectionRun) resolveAs(ctx context.Context, req *coordinatorv1.ResolveConnectionTokenRequest) (*coordinatorv1.ResolveConnectionTokenResponse, error) {
+	req.WorkerId, req.AttemptKey, req.AttemptId = "worker-1", r.attemptKey, r.attemptID
+	return r.handler.ResolveConnectionToken(ctx, req)
+}
+
+// A declared connection answers its stored token with the token's lifetime
+// and the binding with the account; a check-only request answers the binding
+// alone.
+func TestResolveConnectionToken(t *testing.T) {
+	t.Parallel()
+	run := newConnectionRun(t)
+	wantBinding := &coordinatorv1.ConnectionBinding{
+		Provider:         "oauth2",
+		Services:         []*coordinatorv1.ConnectionService{{Name: "mail", Access: "read"}},
+		BoundHosts:       []string{"api.example.com"},
+		AllowTokenExport: true,
+		Account:          "ops@example.com",
+	}
+
+	resp, err := run.resolve(&coordinatorv1.ResolveConnectionTokenRequest{Connection: "work", MinTtlSeconds: 300})
+	require.NoError(t, err)
+	assert.Equal(t, "at-1", resp.GetAccessToken())
+	assert.InDelta(t, 3600, resp.GetExpiresInSeconds(), 60)
+	assert.True(t, proto.Equal(wantBinding, resp.GetBinding()), resp.GetBinding())
+
+	resp, err = run.resolve(&coordinatorv1.ResolveConnectionTokenRequest{Connection: "work", CheckOnly: true})
+	require.NoError(t, err)
+	assert.Empty(t, resp.GetAccessToken())
+	// Admission reads no token state, so a check-only answer has no account.
+	wantBinding.Account = ""
+	assert.True(t, proto.Equal(wantBinding, resp.GetBinding()), resp.GetBinding())
+	assert.Zero(t, run.refreshes.Load())
+}
+
+// A reported token refreshes only while it is the stored one.
+func TestResolveConnectionTokenRejected(t *testing.T) {
+	t.Parallel()
+	run := newConnectionRun(t)
+
+	resp, err := run.resolve(&coordinatorv1.ResolveConnectionTokenRequest{Connection: "work", RejectedToken: "at-0"})
+	require.NoError(t, err)
+	assert.Equal(t, "at-1", resp.GetAccessToken(), "an older token takes the stored one")
+	assert.Zero(t, run.refreshes.Load())
+
+	resp, err = run.resolve(&coordinatorv1.ResolveConnectionTokenRequest{Connection: "work", RejectedToken: "at-1"})
+	require.NoError(t, err)
+	assert.Equal(t, "at-2", resp.GetAccessToken())
+	assert.Equal(t, int32(1), run.refreshes.Load())
+}
+
+// A check-only request runs the admission checks on the servers the DAG
+// snapshot names beside the connection.
+func TestResolveConnectionTokenCheckFails(t *testing.T) {
+	t.Parallel()
+	run := newConnectionRun(t)
+
+	_, err := run.resolve(&coordinatorv1.ResolveConnectionTokenRequest{Connection: "work", DagName: "calendar", CheckOnly: true})
+	assert.Equal(t, codes.InvalidArgument, status.Code(err))
+	assert.ErrorContains(t, err, `server "calendar" is not one of its services`)
+}
+
+// A connection that needs reconnecting fails with a detail that a pending
+// one lacks, so the worker records only the first as a run's cause.
+func TestResolveConnectionTokenNeedsAttention(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name           string
+		status         connection.TokenStatus
+		needsAttention bool
+	}{
+		{name: "Pending", status: connection.TokenStatusPending},
+		{name: "NeedsReconnect", status: connection.TokenStatusNeedsReconnect, needsAttention: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			run := newConnectionRun(t)
+			conn, err := run.conns.Get(context.Background(), connection.Key{Workspace: "ops", Name: "work"})
+			require.NoError(t, err)
+			_, err = run.conns.UpdateTokenState(context.Background(), conn, func(st *connection.TokenState) error {
+				st.Status = tt.status
+				return nil
+			})
+			require.NoError(t, err)
+
+			_, err = run.resolve(&coordinatorv1.ResolveConnectionTokenRequest{Connection: "work", MinTtlSeconds: 300})
+			st := status.Convert(err)
+			assert.Equal(t, codes.FailedPrecondition, st.Code())
+			needsAttention := slices.ContainsFunc(st.Details(), func(detail any) bool {
+				info, ok := detail.(*errdetails.ErrorInfo)
+				return ok && info.GetReason() == coordinator.ConnectionNeedsAttentionReason
+			})
+			assert.Equal(t, tt.needsAttention, needsAttention)
+		})
+	}
+}
+
+// While connections are off, the coordinator refuses every request, also
+// for a connection the run declares, with an error that says so.
+func TestResolveConnectionTokenDisabled(t *testing.T) {
+	t.Parallel()
+	run := newConnectionRun(t)
+	off := coordinator.NewHandler(coordinator.HandlerConfig{ConnectionStore: run.conns, ConnectionTokens: run.tokens})
+
+	for _, checkOnly := range []bool{true, false} {
+		_, err := off.ResolveConnectionToken(context.Background(), &coordinatorv1.ResolveConnectionTokenRequest{
+			WorkerId: "worker-1", AttemptKey: run.attemptKey, AttemptId: run.attemptID, Connection: "work", CheckOnly: checkOnly,
+		})
+		assert.Equal(t, codes.PermissionDenied, status.Code(err))
+		assert.ErrorContains(t, err, `connection "work": connections are not enabled on the coordinator; set experimental_connections: true on it`)
+	}
+}
+
+func TestResolveConnectionTokenDenied(t *testing.T) {
+	t.Parallel()
+	run := newConnectionRun(t)
+
+	_, err := run.resolve(&coordinatorv1.ResolveConnectionTokenRequest{Connection: "other"})
+	assert.Equal(t, codes.PermissionDenied, status.Code(err), "a connection the DAG does not declare")
+
+	_, err = run.handler.ResolveConnectionToken(context.Background(), &coordinatorv1.ResolveConnectionTokenRequest{
+		WorkerId: "worker-2", AttemptKey: run.attemptKey, AttemptId: run.attemptID, ClaimToken: "claim-1", Connection: "work",
+	})
+	assert.Equal(t, codes.PermissionDenied, status.Code(err), "another worker")
+
+	// A DAG without a workspace label resolves in .global, never to the
+	// notification connection.
+	_, err = run.resolve(&coordinatorv1.ResolveConnectionTokenRequest{Connection: "notify", DagName: "unlabeled"})
+	assert.Equal(t, codes.NotFound, status.Code(err))
+
+	// A child the run does not name as written, such as one named by a
+	// reference, is denied with the reason.
+	_, err = run.resolve(&coordinatorv1.ResolveConnectionTokenRequest{Connection: "work", DagName: "mail-ops"})
+	assert.Equal(t, codes.PermissionDenied, status.Code(err))
+	assert.ErrorContains(t, err, "a child named by a reference cannot use connections on the worker that runs its parent")
+
+	_, err = coordinator.NewHandler(coordinator.HandlerConfig{ConnectionsEnabled: true}).ResolveConnectionToken(context.Background(),
+		&coordinatorv1.ResolveConnectionTokenRequest{Connection: "work"})
+	assert.Equal(t, codes.Unavailable, status.Code(err), "no connection store")
+
+	// FailedPrecondition is kept for a connection that needs reconnecting.
+	_, err = coordinator.NewHandler(coordinator.HandlerConfig{ConnectionStore: run.conns, ConnectionTokens: run.tokens, ConnectionsEnabled: true}).ResolveConnectionToken(context.Background(),
+		&coordinatorv1.ResolveConnectionTokenRequest{WorkerId: "worker-1", AttemptKey: run.attemptKey, AttemptId: run.attemptID, ClaimToken: "claim-1", Connection: "work"})
+	assert.Equal(t, codes.Internal, status.Code(err), "no lease store")
+}
+
+// A token goes only to the worker the attempt was dispatched to: one that
+// sends the attempt's claim token, or that carries the worker certificate
+// that accepted the attempt. Another peer on the shared peer token that
+// knows the attempt's IDs gets nothing (Spec 107 §Workers).
+func TestResolveConnectionTokenNeedsDispatchedWorker(t *testing.T) {
+	t.Parallel()
+	run := newConnectionRun(t)
+	tests := []struct {
+		name       string
+		ctx        context.Context
+		claimToken string
+		// wantError is part of the refusal; empty for an answer.
+		wantError string
+	}{
+		{name: "ClaimToken", ctx: context.Background(), claimToken: "claim-1"},
+		{name: "AcceptingCertificate", ctx: run.withCertificate("cert-a")},
+		{name: "PeerTokenWithoutClaimToken", ctx: context.Background(), wantError: "a worker on the peer token must send the attempt's claim token; upgrade the worker"},
+		{name: "OtherClaimToken", ctx: context.Background(), claimToken: "claim-2", wantError: "connection access denied"},
+		{name: "OtherCertificate", ctx: run.withCertificate("cert-b"), claimToken: "claim-1", wantError: "connection access denied"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			for _, checkOnly := range []bool{true, false} {
+				resp, err := run.resolveAs(tt.ctx, &coordinatorv1.ResolveConnectionTokenRequest{
+					Connection: "work", CheckOnly: checkOnly, ClaimToken: tt.claimToken,
+				})
+				if tt.wantError != "" {
+					assert.Equal(t, codes.PermissionDenied, status.Code(err))
+					assert.ErrorContains(t, err, tt.wantError)
+					continue
+				}
+				require.NoError(t, err)
+				assert.Equal(t, []string{"api.example.com"}, resp.GetBinding().GetBoundHosts())
+			}
+		})
+	}
+}
+
+// A lease rebuilt from run status holds no claim token, so a call on the
+// peer token is refused with any claim token or none, while the accepting
+// certificate still proves the dispatch.
+func TestResolveConnectionTokenLeaseWithoutClaimToken(t *testing.T) {
+	t.Parallel()
+	run := newConnectionRun(t)
+	lease, err := run.leases.Get(context.Background(), run.attemptKey)
+	require.NoError(t, err)
+	rebuilt := *lease
+	rebuilt.AttemptKey, rebuilt.ClaimToken = "rebuilt-key", ""
+	require.NoError(t, run.leases.Upsert(context.Background(), rebuilt))
+	request := func(claimToken string) *coordinatorv1.ResolveConnectionTokenRequest {
+		return &coordinatorv1.ResolveConnectionTokenRequest{
+			WorkerId: "worker-1", AttemptKey: "rebuilt-key", AttemptId: run.attemptID, ClaimToken: claimToken, Connection: "work",
+		}
+	}
+
+	for _, claimToken := range []string{"", "claim-1"} {
+		_, err := run.handler.ResolveConnectionToken(context.Background(), request(claimToken))
+		assert.Equal(t, codes.PermissionDenied, status.Code(err), "claim token %q", claimToken)
+	}
+	resp, err := run.handler.ResolveConnectionToken(run.withCertificate("cert-a"), request(""))
+	require.NoError(t, err)
+	assert.Equal(t, "at-1", resp.GetAccessToken())
+}
+
+// A request names no project, so the run of a lease that names one, also a
+// library run of the default project, is refused with the reason. Only the
+// worker the attempt was dispatched to learns the reason.
+func TestResolveConnectionTokenProjectRun(t *testing.T) {
+	t.Parallel()
+	run := newConnectionRun(t)
+	now := time.Now().UTC()
+	require.NoError(t, run.leases.Upsert(context.Background(), dispatch.DAGRunLease{
+		AttemptKey: "library-key", AttemptID: run.attemptID, WorkerID: "worker-1",
+		DAGRun:     ir.DAGRunRef{Name: "mail-dag", ID: "run-1"},
+		Root:       ir.DAGRunRef{Name: "mail-dag", ID: "run-1"},
+		ClaimToken: "claim-1", ClaimedAt: now.UnixMilli(), LastHeartbeatAt: now.UnixMilli(),
+		Project: dispatch.ProjectScope{Library: true},
+	}))
+
+	resolve := func(claimToken string) error {
+		_, err := run.handler.ResolveConnectionToken(context.Background(), &coordinatorv1.ResolveConnectionTokenRequest{
+			WorkerId: "worker-1", AttemptKey: "library-key", AttemptId: run.attemptID, ClaimToken: claimToken, Connection: "work",
+		})
+		return err
+	}
+
+	err := resolve("claim-1")
+	assert.Equal(t, codes.PermissionDenied, status.Code(err))
+	assert.ErrorContains(t, err, "connections are not supported yet on workers for runs of a project other than the default one or of library DAGs")
+
+	err = resolve("claim-2")
+	assert.Equal(t, codes.PermissionDenied, status.Code(err))
+	assert.Equal(t, "connection access denied", status.Convert(err).Message())
+}
+
+// The client keeps the coordinator's status, so a worker tells a missing
+// connection from other failures.
+func TestClientResolveConnectionToken(t *testing.T) {
+	t.Parallel()
+	run := newConnectionRun(t)
+	server, addr := startMockServer(t, run.handler)
+	t.Cleanup(server.Stop)
+	host, port := parseHostPort(addr)
+	client := coordinator.New(&mockServiceMonitor{members: []serviceregistry.HostInfo{{
+		ID: "coord-1", Host: host, Port: port, Status: serviceregistry.ServiceStatusActive,
+	}}}, coordinator.DefaultConfig())
+	tokens, ok := client.(coordinator.ConnectionTokenClient)
+	require.True(t, ok)
+	request := func(name, dagName string) *coordinatorv1.ResolveConnectionTokenRequest {
+		return &coordinatorv1.ResolveConnectionTokenRequest{
+			WorkerId: "worker-1", AttemptKey: run.attemptKey, AttemptId: run.attemptID, ClaimToken: "claim-1",
+			Connection: name, DagName: dagName,
+		}
+	}
+
+	resp, err := tokens.ResolveConnectionToken(context.Background(), serviceregistry.HostInfo{}, request("work", ""))
+	require.NoError(t, err)
+	assert.Equal(t, "at-1", resp.GetAccessToken())
+
+	_, err = tokens.ResolveConnectionToken(context.Background(), serviceregistry.HostInfo{}, request("notify", "unlabeled"))
+	assert.Equal(t, codes.NotFound, status.Code(err))
+}

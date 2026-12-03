@@ -19,4 +19,14 @@ export default defineMessages({
     'No steps': 'ステップがありません',
     'Add a step to route {port}': 'ルート {port} にステップを追加',
   },
+  de: {
+    'Add first step': 'Ersten Schritt hinzufügen',
+    'No steps': 'Keine Schritte',
+    'Add a step to route {port}': 'Schritt für Weg {port} hinzufügen',
+  },
+  fr: {
+    'Add first step': 'Ajouter la première étape',
+    'No steps': 'Aucune étape',
+    'Add a step to route {port}': 'Ajouter une étape à la route {port}',
+  },
 });

@@ -389,17 +389,17 @@ func writeHTMLHeaderCells(buffer *bytes.Buffer, headers []string) {
 // writeNodeRow writes a single node row to the HTML buffer.
 func writeNodeRow(buffer *bytes.Buffer, index int, n *ir.Node) {
 	_, _ = buffer.WriteString("<tr>")
-	_, _ = buffer.WriteString(fmt.Sprintf("<td class=\"row-number\">%d</td>", index+1))
-	_, _ = buffer.WriteString(fmt.Sprintf("<td class=\"step-name\">%s</td>", html.EscapeString(n.Step.Name)))
-	_, _ = buffer.WriteString(fmt.Sprintf("<td class=\"timestamp\">%s</td>", html.EscapeString(n.StartedAt)))
-	_, _ = buffer.WriteString(fmt.Sprintf("<td class=\"timestamp\">%s</td>", html.EscapeString(n.FinishedAt)))
+	_, _ = fmt.Fprintf(buffer, "<td class=\"row-number\">%d</td>", index+1)
+	_, _ = fmt.Fprintf(buffer, "<td class=\"step-name\">%s</td>", html.EscapeString(n.Step.Name))
+	_, _ = fmt.Fprintf(buffer, "<td class=\"timestamp\">%s</td>", html.EscapeString(n.StartedAt))
+	_, _ = fmt.Fprintf(buffer, "<td class=\"timestamp\">%s</td>", html.EscapeString(n.FinishedAt))
 
 	status := n.Status.String()
-	_, _ = buffer.WriteString(fmt.Sprintf("<td class=\"%s\">%s</td>", statusToClass(status), status))
-	_, _ = buffer.WriteString(fmt.Sprintf("<td class=\"command-cell\">%s</td>", html.EscapeString(formatCommands(n.Step.Commands))))
+	_, _ = fmt.Fprintf(buffer, "<td class=\"%s\">%s</td>", statusToClass(status), status)
+	_, _ = fmt.Fprintf(buffer, "<td class=\"command-cell\">%s</td>", html.EscapeString(formatCommands(n.Step.Commands)))
 
 	if n.Error != "" {
-		_, _ = buffer.WriteString(fmt.Sprintf("<td class=\"error-cell\">%s</td>", html.EscapeString(n.Error)))
+		_, _ = fmt.Fprintf(buffer, "<td class=\"error-cell\">%s</td>", html.EscapeString(n.Error))
 	} else {
 		_, _ = buffer.WriteString("<td></td>")
 	}

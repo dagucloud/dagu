@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import {
+  act,
   fireEvent,
   render,
   screen,
@@ -9,7 +10,7 @@ import {
   within,
 } from '@testing-library/react';
 import dayjs from 'dayjs';
-import userEvent from '@testing-library/user-event';
+import userEvent from '@/test/userEvent';
 import React from 'react';
 import { MemoryRouter, useLocation } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -118,6 +119,11 @@ vi.mock('@/features/service-dags/hooks/useServiceDAGs', () => ({
 }));
 
 const usePaginatedDAGRunsMock = vi.hoisted(() => vi.fn());
+const useDAGListActivityMock = vi.hoisted(() => vi.fn());
+
+vi.mock('@/features/dags/hooks/useDAGListActivity', () => ({
+  useDAGListActivity: useDAGListActivityMock,
+}));
 
 vi.mock('@/features/dag-runs/hooks/dagRunPagination', () => ({
   usePaginatedDAGRuns: usePaginatedDAGRunsMock,
@@ -186,6 +192,7 @@ beforeEach(() => {
   sharedRunViewState.views = [];
   dagsListState.dags = [];
   serviceDAGsState.count = 0;
+  useDAGListActivityMock.mockReset();
   usePaginatedDAGRunsMock.mockReset();
   usePaginatedDAGRunsMock.mockReturnValue({
     dagRuns: [],
@@ -196,17 +203,17 @@ beforeEach(() => {
     refresh: vi.fn(),
     loadMore: vi.fn(),
   });
-  Object.defineProperty(window, 'matchMedia', {
-    writable: true,
-    value: vi.fn().mockImplementation((query: string) => ({
+  vi.stubGlobal(
+    'matchMedia',
+    vi.fn().mockImplementation((query: string) => ({
       matches: false,
       media: query,
       onchange: null,
       addEventListener: vi.fn(),
       removeEventListener: vi.fn(),
       dispatchEvent: vi.fn(),
-    })),
-  });
+    }))
+  );
 });
 
 function makeRunView(overrides: Partial<View> = {}): View {
@@ -298,6 +305,25 @@ describe('DAGRuns page', () => {
     expect(within(serviceDAGs).getByText('dag-1')).toBeInTheDocument();
   });
 
+  // One read gives the run history of all the service cards, as in the
+  // Workflows list, not a read for each card.
+  it('reads the run history of all the service cards at once', () => {
+    serviceDAGsState.count = 2;
+    useDAGListActivityMock.mockReturnValue(new Map());
+
+    renderPage();
+
+    expect(useDAGListActivityMock).toHaveBeenLastCalledWith(
+      ['dag-0', 'dag-1'],
+      'local',
+      true
+    );
+    const serviceDAGs = screen.getByRole('region', { name: 'Service DAGs' });
+    expect(
+      within(serviceDAGs).getAllByTestId('dag-activity-pending')
+    ).toHaveLength(2);
+  });
+
   // A backfill links to its runs: the list asks for them from the backfill's
   // start on, without the page's filters and views, until the scope is
   // cleared.
@@ -352,6 +378,11 @@ describe('DAGRuns page', () => {
 
       expect(lastRunQuery()['excludeServiceDAGRuns']).toBeUndefined();
       expect(screen.queryByRole('region', { name: 'Service DAGs' })).toBeNull();
+      expect(useDAGListActivityMock).toHaveBeenLastCalledWith(
+        ['dag-0', 'dag-1'],
+        'local',
+        false
+      );
     }
   );
 
@@ -515,11 +546,12 @@ describe('DAGRuns page', () => {
     fireEvent.focus(input);
     expect(screen.queryByRole('listbox')).not.toBeInTheDocument();
 
-    // Suggestions arrive from /dags once the debounced input is set
+    // Suggestions arrive from /dags once the input rests for 300 ms.
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     fireEvent.change(input, { target: { value: 'a' } });
-    await waitFor(() => {
-      expect(screen.getByRole('option', { name: 'deploy-api' })).toBeVisible();
-    });
+    act(() => vi.advanceTimersByTime(300));
+    vi.useRealTimers();
+    expect(screen.getByRole('option', { name: 'deploy-api' })).toBeVisible();
     expect(
       screen.getByRole('option', { name: 'nightly-backup' })
     ).toBeVisible();
@@ -760,13 +792,11 @@ describe('DAGRuns page', () => {
       expect(locationSearchParams().get('name')).toBe('nightly');
     });
 
-    await user.click(
+    expect(
       screen.getByRole('button', { name: 'Run view: Custom view' })
-    );
+    ).toBeVisible();
     await user.click(
-      screen.getByRole('menuitem', {
-        name: 'Save current filters as view…',
-      })
+      screen.getByRole('button', { name: 'Save current filters as view…' })
     );
     await user.type(
       screen.getByRole('textbox', { name: 'Name' }),
@@ -1064,13 +1094,7 @@ describe('DAGRuns page', () => {
       ).toBeVisible();
     });
 
-    await user.click(
-      screen.getByRole('button', { name: 'Run view: Failed runs' })
-    );
-    await user.click(screen.getByRole('menuitem', { name: 'Manage views…' }));
-    await user.click(
-      screen.getByRole('button', { name: 'Delete Failed runs' })
-    );
+    await user.click(screen.getByRole('button', { name: 'Delete view' }));
     await user.click(
       await screen.findByRole('button', { name: 'Delete view' })
     );

@@ -50,9 +50,20 @@ type SeedRequest struct {
 	// BackfillID names the backfill the run belongs to, as a retry of a
 	// backfill run does.
 	BackfillID string
+	// TriggerSubject and RetryDisabled are run ownership attributes kept by
+	// every later attempt.
+	TriggerSubject *ir.TriggerSubject
+	RetryDisabled  bool
 	// Ephemeral stores the run apart from the history and marks it so that it
 	// leaves no trace.
 	Ephemeral bool
+	// TargetNodes narrows the run's steps with nodes to the nodes it names,
+	// and NodeList continues the record of what they did with the list.
+	TargetNodes []string
+	NodeList    *ir.NodeListRecord
+	// BoundWorker is the worker node the run is bound to (BoundWorker), or
+	// empty.
+	BoundWorker string
 
 	LogBaseDir      string
 	ArtifactBaseDir string
@@ -105,6 +116,8 @@ func SeedRun(ctx context.Context, req SeedRequest) (dagrun.Attempt, *ir.DAGRunSt
 		ir.WithHierarchyRefs(ir.NewDAGRunRef(dag.Name, req.DAGRunID), ir.DAGRunRef{}),
 		ir.WithTriggerType(req.TriggerType),
 		ir.WithBackfillID(req.BackfillID),
+		ir.WithTriggerSubject(req.TriggerSubject),
+		ir.WithRetryDisabled(req.RetryDisabled),
 		ir.WithTriggerActor(req.TriggerActor),
 		ir.WithRuntimeProfile(req.ProfileName, "", nil),
 		ir.WithDAGDefinitionID(req.DefinitionID),
@@ -114,6 +127,9 @@ func SeedRun(ctx context.Context, req SeedRequest) (dagrun.Attempt, *ir.DAGRunSt
 		ir.WithSkipHandlers(req.SkipHandlers),
 		ir.WithScheduleTime(req.ScheduleTime),
 		ir.WithScheduleWindow(req.ScheduleWindow),
+		ir.WithTargetNodes(req.TargetNodes),
+		ir.WithBoundWorker(req.BoundWorker),
+		ir.WithNodeListRecord(req.NodeList),
 	)
 	status.Params = req.Params
 	status.ParamsList = dag.Params

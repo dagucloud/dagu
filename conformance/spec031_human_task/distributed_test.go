@@ -13,7 +13,11 @@ import (
 	"github.com/dagucloud/dagu/v2/conformance/harness"
 )
 
+// A distributed root run that opens a human task releases its worker slot,
+// and its resume runs on another selected worker. A queued run waits for a
+// matching worker, so the runs need no check that a worker has connected.
 func TestDistributedHumanTaskReleasesWorkerAndResumesElsewhere(t *testing.T) {
+	t.Parallel()
 	dagu := harness.NewRunner(t)
 	env := sharedEnv(t)
 	serverPort := harness.FreePort(t)
@@ -29,36 +33,27 @@ func TestDistributedHumanTaskReleasesWorkerAndResumesElsewhere(t *testing.T) {
 		"--coordinator.advertise=127.0.0.1",
 		fmt.Sprintf("--coordinator.port=%d", coordinatorPort),
 	)
+	logOnFailure(t, "services", services)
 	waitForTCPService(t, services, fmt.Sprintf("127.0.0.1:%d", coordinatorPort))
 
 	workerOne := startWorker(t, dagu, env, coordinatorPort, "worker-1")
 	defer workerOne.Stop()
-	const workerOneProbeRunID = "spec031-worker-one-probe"
-	workerOneProbe := dagu.RunWithEnv(env, "enqueue", "--run-id="+workerOneProbeRunID, "distributed_worker_one_probe.yaml")
-	workerOneProbe.ExpectExitCode(0)
-	waitForStatus(t, dagu, env, workerOneProbeRunID, "distributed_worker_one_probe.yaml", "Succeeded")
-	waitForFileContent(t, dagu.ProjectPath("distributed-worker-one.txt"), "worker-1\n")
 
 	const runID = "spec031-distributed"
 	enqueued := dagu.RunWithEnv(env, "enqueue", "--run-id="+runID, "distributed_root.yaml")
 	enqueued.ExpectExitCode(0)
-	waitForStatus(t, dagu, env, runID, "distributed_root.yaml", "Waiting")
-	waitForFileContent(t, dagu.ProjectPath("distributed-opened.txt"), "worker-1\n")
+	dagu.WaitForStatus(env, runID, "distributed_root.yaml", "Waiting")
+	harness.WaitForFileContent(t, dagu.ProjectPath("distributed-opened.txt"), "worker-1\n")
 
 	const probeRunID = "spec031-distributed-probe"
 	probe := dagu.RunWithEnv(env, "enqueue", "--run-id="+probeRunID, "distributed_probe.yaml")
 	probe.ExpectExitCode(0)
-	waitForStatus(t, dagu, env, probeRunID, "distributed_probe.yaml", "Succeeded")
-	waitForFileContent(t, dagu.ProjectPath("distributed-probe.txt"), "worker-1\n")
+	dagu.WaitForStatus(env, probeRunID, "distributed_probe.yaml", "Succeeded")
+	harness.WaitForFileContent(t, dagu.ProjectPath("distributed-probe.txt"), "worker-1\n")
 
 	workerOne.Stop()
 	workerTwo := startWorker(t, dagu, env, coordinatorPort, "worker-2")
 	defer workerTwo.Stop()
-	const workerTwoProbeRunID = "spec031-worker-two-probe"
-	workerTwoProbe := dagu.RunWithEnv(env, "enqueue", "--run-id="+workerTwoProbeRunID, "distributed_worker_two_probe.yaml")
-	workerTwoProbe.ExpectExitCode(0)
-	waitForStatus(t, dagu, env, workerTwoProbeRunID, "distributed_worker_two_probe.yaml", "Succeeded")
-	waitForFileContent(t, dagu.ProjectPath("distributed-worker-two.txt"), "worker-2\n")
 
 	completed := complete(
 		t,
@@ -74,7 +69,7 @@ func TestDistributedHumanTaskReleasesWorkerAndResumesElsewhere(t *testing.T) {
 	completed.ExpectStderr("")
 
 	waitForDistributedSuccess(t, dagu, env, runID, workerTwo, services)
-	waitForFileContent(t, dagu.ProjectPath("distributed-result.txt"), "production,worker-2\n")
+	harness.WaitForFileContent(t, dagu.ProjectPath("distributed-result.txt"), "production,worker-2\n")
 }
 
 func startWorker(
@@ -91,8 +86,6 @@ func startWorker(
 		"SPEC031_OPENED_FILE="+dagu.ProjectPath("distributed-opened.txt"),
 		"SPEC031_PROBE_FILE="+dagu.ProjectPath("distributed-probe.txt"),
 		"SPEC031_RESULT_FILE="+dagu.ProjectPath("distributed-result.txt"),
-		"SPEC031_WORKER_ONE_FILE="+dagu.ProjectPath("distributed-worker-one.txt"),
-		"SPEC031_WORKER_TWO_FILE="+dagu.ProjectPath("distributed-worker-two.txt"),
 	)
 	process := dagu.StartWithEnv(
 		workerEnv,
@@ -103,12 +96,25 @@ func startWorker(
 		"--worker.labels=spec031=true,identity="+workerID,
 		fmt.Sprintf("--worker.coordinators=127.0.0.1:%d", coordinatorPort),
 	)
+	logOnFailure(t, workerID, process)
 	select {
 	case <-process.Done():
 		t.Fatalf("worker %s exited during startup: %s", workerID, process.FailureOutput())
 	case <-time.After(300 * time.Millisecond):
 	}
 	return process
+}
+
+// logOnFailure logs a process's output once a failed test ends, so that a
+// run that never reaches a status shows what the services did.
+func logOnFailure(t *testing.T, name string, process *harness.Process) {
+	t.Helper()
+	t.Cleanup(func() {
+		if t.Failed() {
+			process.Stop()
+			t.Logf("%s output:\n%s", name, process.FailureOutput())
+		}
+	})
 }
 
 func waitForTCPService(t *testing.T, process *harness.Process, address string) {
@@ -144,9 +150,9 @@ func waitForDistributedSuccess(
 	for time.Now().Before(deadline) {
 		select {
 		case <-worker.Done():
-			t.Fatalf("worker exited while resuming the DAG-run: %s", worker.FailureOutput())
+			t.Fatal("worker exited while resuming the DAG-run")
 		case <-services.Done():
-			t.Fatalf("services exited while resuming the DAG-run: %s", services.FailureOutput())
+			t.Fatal("services exited while resuming the DAG-run")
 		default:
 		}
 		status = dagu.RunWithEnv(env, "status", "--run-id="+runID, "distributed_root.yaml")
@@ -155,12 +161,5 @@ func waitForDistributedSuccess(
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
-	worker.Stop()
-	services.Stop()
-	t.Fatalf(
-		"distributed DAG-run did not succeed\nstatus:\n%s\nworker:\n%s\nservices:\n%s",
-		status.Stdout()+status.Stderr(),
-		worker.FailureOutput(),
-		services.FailureOutput(),
-	)
+	t.Fatalf("distributed DAG-run did not succeed\nstatus:\n%s", status.Stdout()+status.Stderr())
 }

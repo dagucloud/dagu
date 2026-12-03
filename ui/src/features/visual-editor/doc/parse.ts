@@ -38,11 +38,16 @@ import { parseAllDocumentsAsServer } from './serverYaml';
 /**
  * Parses the text into the model of the DAG. Only document 0 is the DAG;
  * later documents are counted and never read. Never throws: a failure of the
- * parser gives a model with `ok: false`.
+ * parser gives a model with `ok: false`. `inheritedType` is the type of a DAG
+ * whose text has no `type` key: the type of the base config, which the
+ * server reports as the type of the built DAG.
  */
-export function parseDagDoc(text: string): DagDocModel {
+export function parseDagDoc(
+  text: string,
+  inheritedType: DagType = 'graph'
+): DagDocModel {
   try {
-    return buildModel(text);
+    return buildModel(text, inheritedType);
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     return modelWithoutSteps(
@@ -62,12 +67,17 @@ export function parseDagDoc(text: string): DagDocModel {
  * A text with another error, for example a tab in the top level keys, gives
  * the result of `parseDagDoc`: `ok` is false and the model has no steps.
  */
-export function parseDagDocLenient(text: string): DagDocModel {
-  const strict = parseDagDoc(text);
+export function parseDagDocLenient(
+  text: string,
+  inheritedType: DagType = 'graph'
+): DagDocModel {
+  const strict = parseDagDoc(text, inheritedType);
   if (strict.ok) return strict;
   try {
     const salvage = salvageText(text);
-    if (salvage) return buildModel(salvage.padded, { text, salvage });
+    if (salvage) {
+      return buildModel(salvage.padded, inheritedType, { text, salvage });
+    }
   } catch {
     // The strict result stands.
   }
@@ -79,7 +89,11 @@ interface Original {
   salvage: Salvage;
 }
 
-function buildModel(source: string, original?: Original): DagDocModel {
+function buildModel(
+  source: string,
+  inheritedType: DagType,
+  original?: Original
+): DagDocModel {
   const text = source;
   // The parser can read a copy of the text with other line starts, and does
   // not count all the blank lines that replace a broken entry: the line
@@ -95,7 +109,7 @@ function buildModel(source: string, original?: Original): DagDocModel {
     lineCounter.addNewLine(at + 1);
   }
   const doc = docs[0];
-  if (!doc) return modelWithoutSteps(text, true, 0, 'graph', []);
+  if (!doc) return modelWithoutSteps(text, true, 0, inheritedType, []);
   if (doc.errors.length > 0) {
     const errors = doc.errors.map((e) => ({
       message: plainMessage(e.message),
@@ -106,7 +120,7 @@ function buildModel(source: string, original?: Original): DagDocModel {
       text,
       false,
       docs.length,
-      safeDagType(doc),
+      safeDagType(doc, inheritedType),
       errors
     );
   }
@@ -129,7 +143,8 @@ function buildModel(source: string, original?: Original): DagDocModel {
       column: item.column,
     })),
     documentCount: docs.length,
-    dagType: getDagType(doc),
+    dagType: getDagType(doc, inheritedType),
+    hasLLM: hasLLMBlock(doc),
     stepsForm: stepsFormOf(doc),
     steps: steps.map((s) => stepView(s, doc, ctx)),
     handlers: handlers.map((s) => stepView(s, doc, ctx)),
@@ -151,6 +166,7 @@ function modelWithoutSteps(
     parseErrors,
     documentCount,
     dagType,
+    hasLLM: false,
     stepsForm: 'none',
     steps: [],
     handlers: [],
@@ -158,12 +174,17 @@ function modelWithoutSteps(
 }
 
 /** The `type:` of a document that has errors, when it can still be read. */
-function safeDagType(doc: Document): DagType {
+function safeDagType(doc: Document, inheritedType: DagType): DagType {
   try {
-    return getDagType(doc);
+    return getDagType(doc, inheritedType);
   } catch {
     return 'graph';
   }
+}
+
+/** True when the document has a DAG-level `llm` block. */
+function hasLLMBlock(doc: Document): boolean {
+  return isMap(doc.contents) && isMap(doc.contents.get('llm'));
 }
 
 /** First line of a parser message, without its " at line N, column M:" tail. */
@@ -403,10 +424,10 @@ function pairEnd(pair: Pair, text: string): number {
  * Maps the step keys of the model to the step names of the server.
  *
  * When the counts agree, `steps[i]` is `details.steps[i]` (the server numbers
- * steps like the index), unless the step has another explicit name: `details`
- * can be older than the text. A handler is `details.handlerOn.<event>`.
- * Otherwise a step is matched by its explicit name, then by its id. Without
- * `details`, the explicit name is the name. Unmatched keys stay absent.
+ * steps like the index) and a handler is `details.handlerOn.<event>`, unless
+ * the explicit name or the id of the step disagrees: the details can be
+ * stale. Otherwise a step is matched by its explicit name, then by its id.
+ * Without `details`, the explicit name is the name. Unmatched keys stay absent.
  */
 export function resolveStepNames(
   model: DagDocModel,
@@ -416,15 +437,18 @@ export function resolveStepNames(
   const serverSteps = details?.steps ?? [];
   const sameCount = serverSteps.length === model.steps.length;
   model.steps.forEach((step, i) => {
-    const positional = sameCount ? serverSteps[i]?.name : undefined;
+    // The server trims names and ids, and ignores an empty one.
+    const own = step.explicitName?.trim() || undefined;
+    const id = step.id?.trim() || undefined;
+    const server = sameCount ? serverSteps[i] : undefined;
     const name =
       details === undefined
-        ? step.explicitName
-        : positional !== undefined &&
-            (step.explicitName === undefined ||
-              step.explicitName === positional)
-          ? positional
-          : matchByNameOrId(serverSteps, step.explicitName, step.id);
+        ? own
+        : server &&
+            (own === undefined || own === server.name) &&
+            (id === undefined || id === server.id)
+          ? server.name
+          : matchByNameOrId(serverSteps, own, id);
     if (name !== undefined) byKey[step.key] = name;
   });
   const handlerOn = details?.handlerOn as

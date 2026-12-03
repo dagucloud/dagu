@@ -4,6 +4,7 @@
 package config_test
 
 import (
+	"os"
 	"runtime"
 	"strings"
 	"testing"
@@ -93,6 +94,23 @@ func TestLoadBaseEnvWithExtras_ExactNamesAndPrefixes(t *testing.T) {
 	require.False(t, found)
 }
 
+// The fixed allowlist and prefixes pass a variable by default. Any other
+// name needs env_passthrough.
+func TestForwardedByDefault(t *testing.T) {
+	t.Parallel()
+
+	for name, want := range map[string]bool{
+		"PATH":                    true,
+		"DAGU_HOME":               true,
+		"LC_TIME":                 true,
+		"KUBERNETES_SERVICE_HOST": true,
+		"AWS_SECRET_ACCESS_KEY":   false,
+		"HOST_TOKEN":              false,
+	} {
+		require.Equal(t, want, config.ForwardedByDefault(name), name)
+	}
+}
+
 func TestLoadBaseEnvWithExtras_NeverIncludesInternalTransport(t *testing.T) {
 	t.Setenv("_DAGU_INTERNAL_OPENCODE_PASSWORD", "secret")
 	baseEnv := config.LoadBaseEnvWithExtras(
@@ -134,6 +152,10 @@ func TestBaseEnvWithoutCredentials(t *testing.T) {
 		"DAGU_GITSYNC_AUTH_SSH_PASSPHRASE",
 		"DAGU_ENCRYPTION_KEY",
 		"DAGU_XLSX_PASSWORD",
+		"DAGU_PEER_TOKEN",
+		"DAGU_PEER.TOKEN",
+		"DAGU_WORKER_INVITE",
+		"DAGU_WORKER.INVITE",
 	}
 	for _, name := range credentials {
 		t.Setenv(name, "credential")
@@ -150,6 +172,26 @@ func TestBaseEnvWithoutCredentials(t *testing.T) {
 	}
 	require.Equal(t, "/srv/dagu", forSteps["DAGU_HOME"])
 	require.False(t, config.IsCredentialEnv("DAGU_HOME"))
+}
+
+// A worker removes its invite, in both spellings, from its environment and
+// its base environment, so no process it starts inherits the invite.
+func TestClearWorkerInviteEnv(t *testing.T) {
+	for _, name := range []string{"DAGU_WORKER_INVITE", "DAGU_WORKER.INVITE"} {
+		t.Setenv(name, "dagu1.pin.secret")
+	}
+	t.Setenv("DAGU_HOME", "/srv/dagu")
+	cfg := &config.Config{}
+	cfg.Core.BaseEnv = config.LoadBaseEnv()
+
+	config.ClearWorkerInviteEnv(cfg)
+	inherited := parseEnvSlice(cfg.Core.BaseEnv.AsSlice())
+	for _, name := range []string{"DAGU_WORKER_INVITE", "DAGU_WORKER.INVITE"} {
+		_, set := os.LookupEnv(name)
+		require.False(t, set, name)
+		require.NotContains(t, inherited, name)
+	}
+	require.Equal(t, "/srv/dagu", inherited["DAGU_HOME"])
 }
 
 func TestIsCredentialEnvHonorsPlatformCaseRules(t *testing.T) {

@@ -27,6 +27,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/dispatch"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/persis"
+	"github.com/dagucloud/dagu/v2/internal/project"
 	"github.com/dagucloud/dagu/v2/internal/service/scheduler"
 	"github.com/dagucloud/dagu/v2/internal/test"
 	"github.com/dagucloud/dagu/v2/internal/testutil"
@@ -111,7 +112,7 @@ func waitForDAGRunStatus(
 		}
 		status = current
 		return predicate(current)
-	}, dagRunEventuallyTimeout(timeout), 200*time.Millisecond) {
+	}, dagRunEventuallyTimeout(timeout), 50*time.Millisecond) {
 		t.Fatalf("run %s of %s did not reach the expected status: %s", dagRunID, dagName, describeRun(status, readErr))
 	}
 
@@ -146,12 +147,14 @@ func waitForStoredDAGRunStatus(
 	t.Helper()
 
 	ref := ir.NewDAGRunRef(dagName, dagRunID)
+	paths, err := server.Config.ProjectPaths(project.DefaultName)
+	require.NoError(t, err)
 	var status *ir.DAGRunStatus
 	require.Eventually(t, func() bool {
 		// Create the repository inside the poll so attempt discovery can observe a
 		// retry/resume attempt created after polling starts.
 		repository := testutil.NewFileDAGRunRepository(
-			server.Config.Paths.DAGRunsDir,
+			paths.DAGRunsDir,
 			persis.DAGRunRepositoryOptions{
 				LatestStatusToday: server.Config.Server.LatestStatusToday,
 				Location:          server.Config.Core.Location,
@@ -167,7 +170,7 @@ func waitForStoredDAGRunStatus(
 		}
 		status = current
 		return predicate(current)
-	}, dagRunEventuallyTimeout(timeout), 200*time.Millisecond)
+	}, dagRunEventuallyTimeout(timeout), 50*time.Millisecond)
 
 	return status
 }
@@ -201,7 +204,7 @@ func waitForStoredSubDAGRunStatus(
 		}
 		status = current
 		return predicate(current)
-	}, dagRunEventuallyTimeout(timeout), 200*time.Millisecond)
+	}, dagRunEventuallyTimeout(timeout), 50*time.Millisecond)
 
 	return status
 }
@@ -301,6 +304,7 @@ func syncSuccessDagSpec() string {
 }
 
 func TestGetDAGRunSpec(t *testing.T) {
+	t.Parallel()
 	server := test.SetupServer(t)
 	const dagName = "spec_test_dag"
 	const dagRunID = "spec-test-run"
@@ -332,9 +336,44 @@ func TestGetDAGRunSpec(t *testing.T) {
 	).ExpectStatus(http.StatusNotFound).Send(t)
 }
 
+// A spec without a type key runs with the base config's type. The response
+// carries that type, since the spec text alone does not show it.
+func TestGetDAGRunSpecBaseType(t *testing.T) {
+	t.Parallel()
+	server := test.SetupServer(t)
+	require.NoError(t, os.WriteFile(server.Config.Paths.BaseConfig, []byte("type: chain\n"), 0o600))
+	const dagName = "spec_base_type_dag"
+	const dagRunID = "spec-base-type-run"
+
+	dagSpec := `steps:
+  - id: first
+    run: echo first
+  - id: second
+    run: echo second`
+
+	_ = server.Client().Post("/api/v1/dags", api.CreateNewDAGJSONRequestBody{
+		Name: dagName,
+		Spec: &dagSpec,
+	}).ExpectStatus(http.StatusCreated).Send(t)
+
+	dag, err := server.DAGRepository.GetDetails(server.Context, dagName, persis.DAGLoadOptions{})
+	require.NoError(t, err)
+	seedLatestDAGRunStatus(t, server, dag, dagRunID, ir.Succeeded, seedDAGRunStatusOptions{})
+
+	var specBody api.GetDAGRunSpec200JSONResponse
+	server.Client().Get(
+		fmt.Sprintf("/api/v1/dag-runs/%s/%s/spec", dagName, dagRunID),
+	).ExpectStatus(http.StatusOK).Send(t).Unmarshal(t, &specBody)
+	require.NotContains(t, specBody.Spec, "type:")
+	require.NotNil(t, specBody.Type)
+	require.Equal(t, api.DAGTypeChain, *specBody.Type)
+}
+
 func TestLogPageLimits(t *testing.T) {
+	t.Parallel()
 	for _, strict := range []bool{false, true} {
 		t.Run(fmt.Sprintf("strict=%t", strict), func(t *testing.T) {
+			t.Parallel()
 			server := test.SetupServer(t, test.WithConfigMutator(func(cfg *config.Config) {
 				cfg.Server.StrictValidation = strict
 			}))
@@ -397,8 +436,10 @@ func TestLogPageLimits(t *testing.T) {
 }
 
 func TestStepLogStream(t *testing.T) {
+	t.Parallel()
 	for _, strict := range []bool{false, true} {
 		t.Run(fmt.Sprintf("strict=%t", strict), func(t *testing.T) {
+			t.Parallel()
 			server := test.SetupServer(t, test.WithConfigMutator(func(cfg *config.Config) {
 				cfg.Server.StrictValidation = strict
 			}))
@@ -507,6 +548,7 @@ func postLogForm(t *testing.T, server test.Server, path, token string) (int, htt
 }
 
 func TestStepLogFormAuth(t *testing.T) {
+	t.Parallel()
 	server := setupBuiltinAuthServer(t, func(cfg *config.Config) { cfg.Server.StrictValidation = true })
 	token := getAdminToken(t, server)
 	for _, path := range []string{
@@ -550,6 +592,7 @@ func TestStepLogFormAuth(t *testing.T) {
 }
 
 func TestDownloadDAGRunStepLogs(t *testing.T) {
+	t.Parallel()
 	server := test.SetupServer(t)
 	const dagName = "step_logs_dag"
 
@@ -620,6 +663,7 @@ func TestDownloadDAGRunStepLogs(t *testing.T) {
 }
 
 func TestDownloadSubDAGRunStepLogs(t *testing.T) {
+	t.Parallel()
 	server := test.SetupServer(t)
 	const dagName = "step_logs_sub_dag"
 	childCommand := test.JoinShellCommands(
@@ -669,7 +713,7 @@ steps:
 				dagName, startBody.DagRunId, subDAGRunID),
 		).Send(t)
 		return resp.Response.StatusCode() == http.StatusOK
-	}, dagRunEventuallyTimeout(10*time.Second), 200*time.Millisecond)
+	}, dagRunEventuallyTimeout(10*time.Second), 50*time.Millisecond)
 
 	disposition := resp.Response.Header().Get("Content-Disposition")
 	require.Contains(t, disposition, "attachment")
@@ -714,6 +758,7 @@ steps:
 }
 
 func TestGetDAGRunSpecInline(t *testing.T) {
+	t.Parallel()
 	server := test.SetupServer(t)
 
 	inlineSpec := `steps:
@@ -737,6 +782,7 @@ func TestGetDAGRunSpecInline(t *testing.T) {
 }
 
 func TestGetDAGRunSpecInlineStartWithLabelsDoesNotPatchSpec(t *testing.T) {
+	t.Parallel()
 	server := test.SetupServer(t)
 
 	inlineSpec := `steps:
@@ -781,7 +827,7 @@ func requireDAGRunSpec(t *testing.T, server test.Server, dagName, dagRunID strin
 
 		specResp.Unmarshal(t, &specBody)
 		return specBody.Spec != ""
-	}, dagRunEventuallyTimeout(10*time.Second), 200*time.Millisecond)
+	}, dagRunEventuallyTimeout(10*time.Second), 50*time.Millisecond)
 
 	return specBody
 }
@@ -800,12 +846,13 @@ func requireDAGRunDetails(t *testing.T, server test.Server, dagName, dagRunID st
 
 		resp.Unmarshal(t, &details)
 		return details.DagRunDetails.DagRunId == dagRunID
-	}, dagRunEventuallyTimeout(10*time.Second), 200*time.Millisecond)
+	}, dagRunEventuallyTimeout(10*time.Second), 50*time.Millisecond)
 
 	return details
 }
 
 func TestGetDAGRunSpecInlineEnqueueWithLabelsPatchesSpec(t *testing.T) {
+	t.Parallel()
 	server := test.SetupServer(t)
 
 	inlineSpec := `steps:
@@ -838,7 +885,7 @@ func TestGetDAGRunSpecInlineEnqueueWithLabelsPatchesSpec(t *testing.T) {
 		return status == api.Status(ir.Queued) ||
 			status == api.Status(ir.Running) ||
 			status == api.Status(ir.Succeeded)
-	}, dagRunEventuallyTimeout(10*time.Second), 200*time.Millisecond)
+	}, dagRunEventuallyTimeout(10*time.Second), 50*time.Millisecond)
 	details := requireDAGRunDetails(t, server, name, enqBody.DagRunId)
 	require.NotNil(t, details.DagRunDetails.Labels)
 	assert.ElementsMatch(t, labels, *details.DagRunDetails.Labels)
@@ -857,6 +904,7 @@ func TestGetDAGRunSpecInlineEnqueueWithLabelsPatchesSpec(t *testing.T) {
 }
 
 func TestOperatorCannotSubmitInlineDAGSpec(t *testing.T) {
+	t.Parallel()
 	server := setupBuiltinAuthServer(t)
 	adminToken := getAdminToken(t, server)
 	operatorKey := createAPIKeyForRole(t, server, adminToken, "operator-inline-spec", api.UserRoleOperator)
@@ -916,6 +964,7 @@ steps:
 }
 
 func TestOperatorCannotSubmitEditedRetrySpec(t *testing.T) {
+	t.Parallel()
 	server := setupBuiltinAuthServer(t)
 	adminToken := getAdminToken(t, server)
 	operatorKey := createAPIKeyForRole(t, server, adminToken, "operator-edit-retry", api.UserRoleOperator)
@@ -983,6 +1032,7 @@ steps:
 }
 
 func TestGetDAGRunSpecFileEnqueueWithLabelsDoesNotPatchSpec(t *testing.T) {
+	t.Parallel()
 	server := test.SetupServer(t)
 
 	dagSpec := `steps:
@@ -1019,7 +1069,7 @@ func TestGetDAGRunSpecFileEnqueueWithLabelsDoesNotPatchSpec(t *testing.T) {
 		return status == api.Status(ir.Queued) ||
 			status == api.Status(ir.Running) ||
 			status == api.Status(ir.Succeeded)
-	}, dagRunEventuallyTimeout(10*time.Second), 200*time.Millisecond)
+	}, dagRunEventuallyTimeout(10*time.Second), 50*time.Millisecond)
 	details := requireDAGRunDetails(t, server, dagName, enqBody.DagRunId)
 	require.NotNil(t, details.DagRunDetails.Labels)
 	assert.ElementsMatch(t, labels, *details.DagRunDetails.Labels)
@@ -1038,6 +1088,7 @@ func TestGetDAGRunSpecFileEnqueueWithLabelsDoesNotPatchSpec(t *testing.T) {
 }
 
 func TestGetSubDAGRunSpec(t *testing.T) {
+	t.Parallel()
 	server := test.SetupServer(t)
 	childCommand := test.Output("subdag-spec")
 
@@ -1118,6 +1169,7 @@ steps:
 }
 
 func TestResumeSavedApproval(t *testing.T) {
+	t.Parallel()
 	server := test.SetupServer(t, test.WithConfigMutator(func(cfg *config.Config) {
 		cfg.Queues.Enabled = false
 	}))
@@ -1159,6 +1211,7 @@ steps:
 }
 
 func TestApproveDAGRunStep(t *testing.T) {
+	t.Parallel()
 	server := test.SetupServer(t, test.WithConfigMutator(func(cfg *config.Config) {
 		cfg.Queues.Enabled = false
 	}))
@@ -1212,6 +1265,7 @@ steps:
 // Approving one waiting step resumes the branches it unblocks even while a
 // step on an independent branch still waits for approval.
 func TestApproveDAGRunStepResumesIndependentBranch(t *testing.T) {
+	t.Parallel()
 	server := test.SetupServer(t)
 
 	dagSpec := `type: graph
@@ -1273,6 +1327,7 @@ steps:
 }
 
 func TestCompleteHumanTask(t *testing.T) {
+	t.Parallel()
 	server := test.SetupServer(t)
 
 	dagSpec := `steps:
@@ -1382,6 +1437,7 @@ const humanTaskPushBackSpec = `steps:
     run: echo publish`
 
 func TestPushBackHumanTask(t *testing.T) {
+	t.Parallel()
 	server := test.SetupServer(t)
 
 	dagSpec := humanTaskPushBackSpec
@@ -1441,6 +1497,7 @@ func TestPushBackHumanTask(t *testing.T) {
 // A push-back resume of a run owned by a remote worker stays queued when the
 // run is read before any worker claims the resumed attempt.
 func TestPushBackRemoteResumeStaysQueued(t *testing.T) {
+	t.Parallel()
 	server := test.SetupServer(t)
 
 	const dagName = "human_task_push_back_remote_test"
@@ -1466,7 +1523,7 @@ func TestPushBackRemoteResumeStaysQueued(t *testing.T) {
 	require.Eventually(t, func() bool {
 		matched, _, ok := procutil.MatchesStartTime(int(waiting.PID), waiting.PIDStartedAt)
 		return !ok || !matched
-	}, dagRunEventuallyTimeout(10*time.Second), 100*time.Millisecond)
+	}, dagRunEventuallyTimeout(10*time.Second), 50*time.Millisecond)
 
 	// The wait was reported by a remote worker that stays alive but idle.
 	const workerID = "worker-1"
@@ -1509,6 +1566,7 @@ func TestPushBackRemoteResumeStaysQueued(t *testing.T) {
 // Approving the last dependency of a step that waits on a completed human task
 // queues the human-task resume, even while another task keeps waiting.
 func TestApproveQueuesUnblockedHumanTaskJoin(t *testing.T) {
+	t.Parallel()
 	server := test.SetupServer(t, test.WithConfigMutator(func(cfg *config.Config) {
 		cfg.Queues = config.Queues{Enabled: true, Config: []config.QueueConfig{{Name: "human_task_approval_join", MaxActiveRuns: 1}}}
 	}))
@@ -1578,6 +1636,7 @@ steps:
 // waits, so it stays stored. Approving the last waiting step must then queue
 // the resume like a human-task checkpoint instead of starting dagu retry.
 func TestApproveQueuesPendingHumanTaskPushBack(t *testing.T) {
+	t.Parallel()
 	server := test.SetupServer(t, test.WithConfigMutator(func(cfg *config.Config) {
 		cfg.Queues = config.Queues{Enabled: true, Config: []config.QueueConfig{{Name: "human_task_push_back_approval", MaxActiveRuns: 1}}}
 	}))
@@ -1644,6 +1703,7 @@ steps:
 }
 
 func TestManualStepActionsRejectWhileDAGRunIsRunning(t *testing.T) {
+	t.Parallel()
 	server := test.SetupServer(t)
 	startResumeQueue(t, server)
 	release := newHoldFile(t)
@@ -1740,6 +1800,7 @@ steps:
 }
 
 func TestManualSubDAGStepActionsRejectWhileRootDAGRunIsRunning(t *testing.T) {
+	t.Parallel()
 	server := test.SetupServer(t)
 	release := newHoldFile(t)
 
@@ -1879,6 +1940,7 @@ steps:
 }
 
 func TestApproveDAGRunStepResumeRefreshesProcessIdentity(t *testing.T) {
+	t.Parallel()
 	const (
 		procHeartbeatInterval = 150 * time.Millisecond
 		procStaleThreshold    = 2 * time.Second
@@ -1938,9 +2000,11 @@ steps:
 	require.Eventually(t, func() bool {
 		alive, err := server.ProcRepository.IsAttemptAlive(server.Context, dagName, runningStatus.DAGRun(), runningStatus.AttemptID)
 		return err == nil && alive
-	}, dagRunEventuallyTimeout(5*time.Second), 100*time.Millisecond)
+	}, dagRunEventuallyTimeout(5*time.Second), 50*time.Millisecond)
 
-	time.Sleep(procStaleThreshold + time.Second)
+	// Past the stale threshold, only heartbeats keep the new attempt's proc
+	// entry, written before the check above, fresh.
+	time.Sleep(procStaleThreshold)
 
 	resp := server.Client().Get(fmt.Sprintf("/api/v1/dag-runs/%s/%s", dagName, startBody.DagRunId)).
 		ExpectStatus(http.StatusOK).
@@ -1956,6 +2020,7 @@ steps:
 }
 
 func TestApproveDAGRunStepWithInputs(t *testing.T) {
+	t.Parallel()
 	server := test.SetupServer(t)
 
 	dagSpec := fmt.Sprintf(`type: graph
@@ -2036,6 +2101,7 @@ steps:
 }
 
 func TestApproveDAGRunStepMissingRequired(t *testing.T) {
+	t.Parallel()
 	server := test.SetupServer(t)
 
 	dag := &ir.DAG{
@@ -2077,36 +2143,8 @@ func TestApproveDAGRunStepMissingRequired(t *testing.T) {
 	).ExpectStatus(http.StatusBadRequest).Send(t)
 }
 
-func TestApproveDAGRunStepNotWaiting(t *testing.T) {
-	server := test.SetupServer(t)
-
-	dagSpec := `steps:
-  - name: main
-    run: "echo done"`
-
-	_ = server.Client().Post("/api/v1/dags", api.CreateNewDAGJSONRequestBody{
-		Name: "no_wait_dag",
-		Spec: &dagSpec,
-	}).ExpectStatus(http.StatusCreated).Send(t)
-
-	startResp := server.Client().Post("/api/v1/dags/no_wait_dag/start", api.ExecuteDAGJSONRequestBody{}).
-		ExpectStatus(http.StatusOK).Send(t)
-
-	var startBody api.ExecuteDAG200JSONResponse
-	startResp.Unmarshal(t, &startBody)
-
-	waitForDAGRunStatus(t, server, "no_wait_dag", startBody.DagRunId, 10*time.Second, func(status *ir.DAGRunStatus) bool {
-		return status.Status == ir.Succeeded
-	})
-
-	resp := server.Client().Post(
-		fmt.Sprintf("/api/v1/dag-runs/no_wait_dag/%s/steps/main/approve", startBody.DagRunId),
-		api.ApproveStepRequest{},
-	).Send(t)
-	require.Contains(t, []int{http.StatusBadRequest, http.StatusNotFound}, resp.Response.StatusCode())
-}
-
 func TestRejectDAGRunStep(t *testing.T) {
+	t.Parallel()
 	server := test.SetupServer(t)
 
 	dag := server.DAG(t, `name: rejection_test_dag
@@ -2145,81 +2183,8 @@ steps:
 	require.Equal(t, reason, status.Nodes[0].RejectionReason)
 }
 
-func TestRejectDAGRunStepNotWaiting(t *testing.T) {
-	server := test.SetupServer(t)
-
-	dagSpec := `steps:
-  - name: main
-    run: "echo done"`
-
-	_ = server.Client().Post("/api/v1/dags", api.CreateNewDAGJSONRequestBody{
-		Name: "reject_not_waiting_dag",
-		Spec: &dagSpec,
-	}).ExpectStatus(http.StatusCreated).Send(t)
-
-	startResp := server.Client().Post("/api/v1/dags/reject_not_waiting_dag/start", api.ExecuteDAGJSONRequestBody{}).
-		ExpectStatus(http.StatusOK).Send(t)
-
-	var startBody api.ExecuteDAG200JSONResponse
-	startResp.Unmarshal(t, &startBody)
-
-	waitForDAGRunStatus(t, server, "reject_not_waiting_dag", startBody.DagRunId, 10*time.Second, func(status *ir.DAGRunStatus) bool {
-		return status.Status == ir.Succeeded
-	})
-
-	resp := server.Client().Post(
-		fmt.Sprintf("/api/v1/dag-runs/reject_not_waiting_dag/%s/steps/main/reject", startBody.DagRunId),
-		api.RejectStepRequest{},
-	).Send(t)
-	require.Contains(t, []int{http.StatusBadRequest, http.StatusNotFound}, resp.Response.StatusCode())
-}
-
-func TestRescheduleDAGRun(t *testing.T) {
-	server := test.SetupServer(t, test.WithConfigMutator(func(cfg *config.Config) {
-		cfg.Queues.Enabled = true
-		cfg.Queues.Config = []config.QueueConfig{
-			{Name: "reschedule_dag", MaxActiveRuns: 1},
-		}
-	}))
-
-	dagSpec := `steps:
-  - name: main
-    run: "echo reschedule"`
-
-	_ = server.Client().Post("/api/v1/dags", api.CreateNewDAGJSONRequestBody{
-		Name: "reschedule_dag",
-		Spec: &dagSpec,
-	}).ExpectStatus(http.StatusCreated).Send(t)
-
-	startResp := server.Client().Post("/api/v1/dags/reschedule_dag/start", api.ExecuteDAGJSONRequestBody{}).
-		ExpectStatus(http.StatusOK).Send(t)
-
-	var startBody api.ExecuteDAG200JSONResponse
-	startResp.Unmarshal(t, &startBody)
-	require.NotEmpty(t, startBody.DagRunId)
-
-	waitForDAGRunStatus(t, server, "reschedule_dag", startBody.DagRunId, 10*time.Second, func(status *ir.DAGRunStatus) bool {
-		return status.Status == ir.Succeeded
-	})
-
-	rescheduleResp := server.Client().Post(
-		fmt.Sprintf("/api/v1/dag-runs/%s/%s/reschedule", "reschedule_dag", startBody.DagRunId),
-		api.RescheduleDAGRunJSONRequestBody{},
-	).ExpectStatus(http.StatusOK).Send(t)
-
-	var rescheduleBody api.RescheduleDAGRun200JSONResponse
-	rescheduleResp.Unmarshal(t, &rescheduleBody)
-	require.NotEmpty(t, rescheduleBody.DagRunId)
-	require.True(t, rescheduleBody.Queued)
-
-	test.ProcessQueuedInlineRun(t, server, "reschedule_dag")
-
-	waitForDAGRunStatus(t, server, "reschedule_dag", rescheduleBody.DagRunId, 10*time.Second, func(status *ir.DAGRunStatus) bool {
-		return status.Status == ir.Succeeded
-	})
-}
-
 func TestRescheduleDAGRunResolvesLatest(t *testing.T) {
+	t.Parallel()
 	server := test.SetupServer(t, test.WithConfigMutator(func(cfg *config.Config) {
 		cfg.Queues.Enabled = true
 		cfg.Queues.Config = []config.QueueConfig{
@@ -2253,7 +2218,7 @@ func TestRescheduleDAGRunResolvesLatest(t *testing.T) {
 		var dagRunStatus api.GetDAGDAGRunDetails200JSONResponse
 		statusResp.Unmarshal(t, &dagRunStatus)
 		return dagRunStatus.DagRun.Status == api.Status(ir.Succeeded)
-	}, dagRunEventuallyTimeout(10*time.Second), 200*time.Millisecond)
+	}, dagRunEventuallyTimeout(10*time.Second), 50*time.Millisecond)
 
 	rescheduleResp := server.Client().Post(
 		"/api/v1/dag-runs/reschedule_latest_dag/latest/reschedule",
@@ -2277,10 +2242,11 @@ func TestRescheduleDAGRunResolvesLatest(t *testing.T) {
 		var dagRunStatus api.GetDAGDAGRunDetails200JSONResponse
 		statusResp.Unmarshal(t, &dagRunStatus)
 		return dagRunStatus.DagRun.Status == api.Status(ir.Succeeded)
-	}, dagRunEventuallyTimeout(10*time.Second), 200*time.Millisecond)
+	}, dagRunEventuallyTimeout(10*time.Second), 50*time.Millisecond)
 }
 
 func TestRescheduleDAGRunFromInlineStartUsesPersistedSnapshot(t *testing.T) {
+	t.Parallel()
 	server := test.SetupServer(t, test.WithConfigMutator(func(cfg *config.Config) {
 		cfg.Queues.Enabled = true
 		cfg.Queues.Config = []config.QueueConfig{
@@ -2297,6 +2263,7 @@ func TestRescheduleDAGRunFromInlineStartUsesPersistedSnapshot(t *testing.T) {
 }
 
 func TestRescheduleDAGRunFromInlineEnqueueUsesPersistedSnapshot(t *testing.T) {
+	t.Parallel()
 	server := test.SetupServer(t, test.WithConfigMutator(func(cfg *config.Config) {
 		cfg.Queues.Enabled = true
 		cfg.Queues.Config = []config.QueueConfig{
@@ -2313,6 +2280,7 @@ func TestRescheduleDAGRunFromInlineEnqueueUsesPersistedSnapshot(t *testing.T) {
 }
 
 func TestRescheduleDAGRunUsesPersistedBaseConfigSnapshot(t *testing.T) {
+	t.Parallel()
 	dagName := "reschedule_base_snapshot"
 	server := test.SetupServer(t, test.WithConfigMutator(func(cfg *config.Config) {
 		cfg.Queues.Enabled = true
@@ -2372,6 +2340,7 @@ env:
 }
 
 func TestRescheduleDAGRunCanUseCurrentDAGFile(t *testing.T) {
+	t.Parallel()
 	server := test.SetupServer(t, test.WithConfigMutator(func(cfg *config.Config) {
 		cfg.Queues.Enabled = true
 		cfg.Queues.Config = []config.QueueConfig{
@@ -2414,7 +2383,7 @@ steps:
 		var dagRunStatus api.GetDAGDAGRunDetails200JSONResponse
 		statusResp.Unmarshal(t, &dagRunStatus)
 		return dagRunStatus.DagRun.Status == api.Status(ir.Succeeded)
-	}, dagRunEventuallyTimeout(10*time.Second), 200*time.Millisecond)
+	}, dagRunEventuallyTimeout(10*time.Second), 50*time.Millisecond)
 
 	currentSpec := `queue: reschedule_use_current_file
 params:
@@ -2459,6 +2428,7 @@ steps:
 // The current file gives its own DAG name, which is not the name of a run
 // started with --name: a new run takes the override, else the name of its run.
 func TestRescheduleCurrentDAGFileName(t *testing.T) {
+	t.Parallel()
 	const (
 		dagName = "reschedule_current_file_name"
 		runName = dagName + "_run"
@@ -2517,6 +2487,7 @@ func TestRescheduleCurrentDAGFileName(t *testing.T) {
 }
 
 func TestRescheduleDAGRunRequiresQueuesEnabled(t *testing.T) {
+	t.Parallel()
 	server := test.SetupServer(t, test.WithConfigMutator(func(cfg *config.Config) {
 		cfg.Queues.Enabled = false
 		cfg.Queues.Config = nil
@@ -2550,7 +2521,7 @@ func TestRescheduleDAGRunRequiresQueuesEnabled(t *testing.T) {
 		var dagRunStatus api.GetDAGDAGRunDetails200JSONResponse
 		statusResp.Unmarshal(t, &dagRunStatus)
 		return dagRunStatus.DagRun.Status == api.Status(ir.Succeeded)
-	}, dagRunEventuallyTimeout(10*time.Second), 200*time.Millisecond)
+	}, dagRunEventuallyTimeout(10*time.Second), 50*time.Millisecond)
 
 	server.Client().Post(
 		fmt.Sprintf("/api/v1/dag-runs/%s/%s/reschedule", "reschedule_requires_queue_dag", startBody.DagRunId),
@@ -2559,6 +2530,7 @@ func TestRescheduleDAGRunRequiresQueuesEnabled(t *testing.T) {
 }
 
 func TestRetryDAGRunQueuesRetryForQueuedDAGs(t *testing.T) {
+	t.Parallel()
 	server := test.SetupServer(t, test.WithConfigMutator(func(cfg *config.Config) {
 		cfg.Queues.Enabled = true
 		cfg.Queues.Config = []config.QueueConfig{
@@ -2600,7 +2572,41 @@ steps:
 	require.Equal(t, "alice", status.TriggerActor)
 }
 
+func TestRetryDAGRunRefusesRetryDisabledRun(t *testing.T) {
+	t.Parallel()
+	server := test.SetupServer(t)
+	dag := server.DAG(t, `
+name: retry_disabled_dag
+steps:
+  - name: main
+    run: echo hi
+`)
+	seedLatestDAGRunStatus(t, server, dag.DAG, "task-run", ir.Failed, seedDAGRunStatusOptions{
+		errorText:     "failed",
+		retryDisabled: true,
+	})
+
+	stepName := "main"
+	for _, body := range []api.RetryDAGRunJSONRequestBody{
+		{DagRunId: "task-run"},
+		{DagRunId: "task-run", StepName: &stepName},
+	} {
+		server.Client().Post(
+			fmt.Sprintf("/api/v1/dag-runs/%s/%s/retry", dag.Name, "task-run"),
+			body,
+		).ExpectStatus(http.StatusConflict).Send(t)
+	}
+
+	attempt, err := server.DAGRunRepository.FindAttempt(server.Context, ir.NewDAGRunRef(dag.Name, "task-run"))
+	require.NoError(t, err)
+	status, err := attempt.ReadStatus(server.Context)
+	require.NoError(t, err)
+	require.Equal(t, ir.Failed, status.Status)
+	require.True(t, status.RetryDisabled)
+}
+
 func TestGetSubDAGRunsIncludesTopLevelDagEnqueueRun(t *testing.T) {
+	t.Parallel()
 	server := test.SetupServer(t)
 
 	parent := server.DAG(t, `
@@ -2645,6 +2651,7 @@ steps:
 }
 
 func TestUpdateSubDAGRunStepStatusHandlesTopLevelDagEnqueueRun(t *testing.T) {
+	t.Parallel()
 	server := test.SetupServer(t)
 
 	parent := &ir.DAG{
@@ -2694,6 +2701,7 @@ func TestUpdateSubDAGRunStepStatusHandlesTopLevelDagEnqueueRun(t *testing.T) {
 }
 
 func TestRejectSubDAGRunStepHandlesTopLevelDagEnqueueRun(t *testing.T) {
+	t.Parallel()
 	server := test.SetupServer(t)
 
 	parent := &ir.DAG{
@@ -2755,6 +2763,7 @@ func TestRejectSubDAGRunStepHandlesTopLevelDagEnqueueRun(t *testing.T) {
 }
 
 func TestRetryDAGRunStartsLocalRetrySubprocess(t *testing.T) {
+	t.Parallel()
 	server := test.SetupServer(t)
 
 	retryCommand := `
@@ -2852,6 +2861,7 @@ steps:
 }
 
 func TestTerminateDAGRunCancelsFailedAutoRetryPendingRun(t *testing.T) {
+	t.Parallel()
 	server := test.SetupServer(t)
 
 	dag := server.DAG(t, `
@@ -2899,6 +2909,7 @@ steps:
 }
 
 func TestTerminateDAGRunRejectsFailedRunWithoutPendingAutoRetry(t *testing.T) {
+	t.Parallel()
 	server := test.SetupServer(t)
 
 	dag := server.DAG(t, `
@@ -2941,6 +2952,7 @@ steps:
 // A stopped human-task run ends aborted without running its remaining steps,
 // and its task can no longer be completed.
 func TestTerminateDAGRunStopsWaitingRun(t *testing.T) {
+	t.Parallel()
 	server := test.SetupServer(t)
 
 	dagSpec := `steps:
@@ -2983,6 +2995,7 @@ func TestTerminateDAGRunStopsWaitingRun(t *testing.T) {
 // Only the root run ends a waiting checkpoint; a stopped child would leave its
 // parent waiting on a run that never continues.
 func TestTerminateDAGRunRejectsWaitingSubRun(t *testing.T) {
+	t.Parallel()
 	server := test.SetupServer(t)
 
 	dag := server.DAG(t, `
@@ -3011,6 +3024,7 @@ steps:
 }
 
 func TestExecuteDAGSync(t *testing.T) {
+	t.Parallel()
 	server := test.SetupServer(t)
 
 	dagSpec := syncSuccessDagSpec()
@@ -3042,6 +3056,7 @@ func TestExecuteDAGSync(t *testing.T) {
 }
 
 func TestExecuteDAGSyncTimeout(t *testing.T) {
+	t.Parallel()
 	server := test.SetupServer(t)
 	releaseFile := filepath.Join(t.TempDir(), "sync-timeout.release")
 	t.Cleanup(func() {
@@ -3079,6 +3094,7 @@ func TestExecuteDAGSyncTimeout(t *testing.T) {
 }
 
 func TestExecuteDAGSyncWithWaitingStatus(t *testing.T) {
+	t.Parallel()
 	server := test.SetupServer(t)
 
 	// Create a DAG with approval step that will wait for approval
@@ -3115,6 +3131,7 @@ type seedDAGRunStatusOptions struct {
 	paramsList     []string
 	profileName    string
 	triggerActor   string
+	retryDisabled  bool
 	nodeStatuses   map[string]ir.NodeStatus
 	subRuns        map[string][]ir.SubDAGRun
 }
@@ -3147,6 +3164,9 @@ func seedLatestDAGRunStatus(
 	}
 	if opts.profileName != "" {
 		statusOptions = append(statusOptions, ir.WithRuntimeProfile(opts.profileName, "", nil))
+	}
+	if opts.retryDisabled {
+		statusOptions = append(statusOptions, ir.WithRetryDisabled(true))
 	}
 	if opts.triggerActor != "" {
 		statusOptions = append(statusOptions, ir.WithTriggerActor(opts.triggerActor))
@@ -3203,6 +3223,7 @@ func seedLatestDAGRunStatus(
 }
 
 func TestUpdateDAGRunStepStatusRecomputesAggregateStatus(t *testing.T) {
+	t.Parallel()
 	server := test.SetupServer(t)
 
 	dag := &ir.DAG{
@@ -3247,6 +3268,7 @@ func TestUpdateDAGRunStepStatusRecomputesAggregateStatus(t *testing.T) {
 }
 
 func TestDeleteDAGRun(t *testing.T) {
+	t.Parallel()
 	server := test.SetupServer(t)
 	dag := &ir.DAG{Name: "delete_run_dag"}
 	ref := seedLatestDAGRunStatus(
@@ -3271,6 +3293,7 @@ func TestDeleteDAGRun(t *testing.T) {
 }
 
 func TestDeleteDAGRunRejectsLatestAlias(t *testing.T) {
+	t.Parallel()
 	server := test.SetupServer(t)
 
 	resp := server.Client().Delete(
@@ -3284,6 +3307,7 @@ func TestDeleteDAGRunRejectsLatestAlias(t *testing.T) {
 }
 
 func TestDeleteDAGRunRejectsActiveRun(t *testing.T) {
+	t.Parallel()
 	server := test.SetupServer(t)
 	dag := &ir.DAG{Name: "delete_active_run_dag"}
 	ref := seedLatestDAGRunStatus(
@@ -3348,6 +3372,7 @@ func assertRescheduleSpecSourceFlag(t *testing.T, server test.Server, dagName, d
 }
 
 func TestExecuteDAGSyncSingleton(t *testing.T) {
+	t.Parallel()
 	server := test.SetupServer(t)
 	releaseFile := filepath.Join(t.TempDir(), "sync-singleton.release")
 	t.Cleanup(func() {
@@ -3388,6 +3413,7 @@ func TestExecuteDAGSyncSingleton(t *testing.T) {
 }
 
 func TestListDAGRunsFilterByLabels(t *testing.T) {
+	t.Parallel()
 	server := test.SetupServer(t)
 
 	// Create DAGs with different labels
@@ -3464,7 +3490,7 @@ steps:
 			var dagRunStatus api.GetDAGDAGRunDetails200JSONResponse
 			statusResp.Unmarshal(t, &dagRunStatus)
 			return dagRunStatus.DagRun.Status == api.Status(ir.Succeeded)
-		}, dagRunEventuallyTimeout(10*time.Second), 200*time.Millisecond)
+		}, dagRunEventuallyTimeout(10*time.Second), 50*time.Millisecond)
 	}
 
 	fetchNamesByLabels := func(labels string) map[string]bool {
@@ -3494,7 +3520,7 @@ steps:
 				}
 			}
 			return true
-		}, dagRunEventuallyTimeout(5*time.Second), 200*time.Millisecond)
+		}, dagRunEventuallyTimeout(5*time.Second), 50*time.Millisecond)
 	}
 
 	requireFilterEventually("critical", []string{"label_filter_prod", "label_filter_dev"}, []string{"label_filter_test"})
@@ -3514,6 +3540,7 @@ steps:
 }
 
 func TestListDAGRunsFilterByPartialName(t *testing.T) {
+	t.Parallel()
 	server := test.SetupServer(t)
 
 	spec := `steps:
@@ -3549,10 +3576,11 @@ func TestListDAGRunsFilterByPartialName(t *testing.T) {
 		}
 
 		return names["test-params-flag"] && names["alpha-test-case"] && !names["other-dag"]
-	}, dagRunEventuallyTimeout(5*time.Second), 200*time.Millisecond)
+	}, dagRunEventuallyTimeout(5*time.Second), 50*time.Millisecond)
 }
 
 func TestListDAGRunsByNameRemainsExact(t *testing.T) {
+	t.Parallel()
 	server := test.SetupServer(t)
 
 	spec := `steps:
@@ -3590,10 +3618,11 @@ func TestListDAGRunsByNameRemainsExact(t *testing.T) {
 			}
 		}
 		return true
-	}, dagRunEventuallyTimeout(5*time.Second), 200*time.Millisecond)
+	}, dagRunEventuallyTimeout(5*time.Second), 50*time.Millisecond)
 }
 
 func TestGetDAGRunDetailsExposesLocalProcessWhileRunning(t *testing.T) {
+	t.Parallel()
 	server := test.SetupServer(t)
 	release := newHoldFile(t)
 

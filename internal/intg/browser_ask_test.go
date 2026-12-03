@@ -5,6 +5,7 @@ package intg_test
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -130,8 +131,7 @@ func TestBrowserAskResumesSameBrowser(t *testing.T) {
 		t.Skip("ask operations are not supported on Windows")
 	}
 	requireBrowser(t)
-	// The browser sandbox cannot start on every CI host.
-	t.Setenv("DAGU_BROWSER_SANDBOX", "false")
+	t.Parallel()
 
 	page := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "text/html")
@@ -142,6 +142,7 @@ func TestBrowserAskResumesSameBrowser(t *testing.T) {
 	t.Cleanup(model.Close)
 
 	server := test.SetupServer(t)
+	disableBrowserSandbox(t, server)
 	const dagName = "intg_browser_ask"
 	spec := fmt.Sprintf(`llm:
   provider: local
@@ -197,7 +198,7 @@ steps:
 		api.AgentInteractionResponseRequest{Answers: &answers},
 	).ExpectStatus(http.StatusOK).Send(t)
 
-	status := waitForDAGRunStatus(t, server, dagName, runID, ir.Succeeded)
+	status := waitForBrowserRun(t, server, dagName, runID, ir.Succeeded)
 	after := nodeByName(t, status, "after")
 	stdout, err := os.ReadFile(after.Stdout)
 	require.NoError(t, err)
@@ -207,6 +208,17 @@ steps:
 	require.NotNil(t, login.AgentSession)
 	require.Equal(t, ir.AgentSessionSucceeded, login.AgentSession.State)
 	require.True(t, login.AgentSession.Interactions[0].Applied)
+}
+
+// disableBrowserSandbox turns the browser sandbox off, as it cannot start on
+// every CI host. The setting goes into the configuration file that the runs
+// of server load, so the test leaves the process environment alone.
+func disableBrowserSandbox(t *testing.T, server test.Server) {
+	t.Helper()
+	f, err := os.OpenFile(server.Config.Paths.ConfigFileUsed, os.O_APPEND|os.O_WRONLY, 0)
+	require.NoError(t, err)
+	_, err = f.WriteString("browser:\n  sandbox: false\n")
+	require.NoError(t, errors.Join(err, f.Close()))
 }
 
 func waitForBrowserStep(t *testing.T, server test.Server, dagName, runID string, ready func(*ir.Node) bool) {
@@ -231,6 +243,31 @@ func waitForBrowserStep(t *testing.T, server test.Server, dagName, runID string,
 		time.Sleep(200 * time.Millisecond)
 	}
 	t.Fatalf("step login did not wait for input within the timeout")
+}
+
+// waitForBrowserRun waits for the run to end, allowing as long as
+// waitForBrowserStep for a browser on a loaded host, and fails with why the
+// run ended when it ends in another status.
+func waitForBrowserRun(t *testing.T, server test.Server, dagName, runID string, want ir.Status) *ir.DAGRunStatus {
+	t.Helper()
+	var status *ir.DAGRunStatus
+	deadline := time.Now().Add(intgTestTimeout(60 * time.Second))
+	for time.Now().Before(deadline) {
+		current, err := server.DAGRunMgr.GetSavedStatus(server.Context, ir.NewDAGRunRef(dagName, runID))
+		if err == nil && current != nil {
+			status = current
+			if status.Status.IsTerminal() {
+				require.Equalf(t, want, status.Status, "run %s ended in another status\n%s", runID, describeBrowserRun(status))
+				return status
+			}
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
+	if status == nil {
+		t.Fatalf("run %s saved no status within the timeout", runID)
+	}
+	t.Fatalf("run %s did not end within the timeout\n%s", runID, describeBrowserRun(status))
+	return nil
 }
 
 // describeBrowserRun reports why a run ended: its error, each step's status

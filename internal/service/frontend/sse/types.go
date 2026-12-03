@@ -65,10 +65,12 @@ type TopicType string
 //   - TopicTypeQueueItems: "queueName"
 //   - TopicTypeQueues: URL query string
 //   - TopicTypeDAGsList: URL query string (e.g., "page=1&perPage=100&name=mydag")
+//   - TopicTypeDAGRunChanges: "all", its only identifier
 //   - TopicTypeServiceDAGs: URL query string (e.g., "workspace=ops")
 //   - TopicTypeWikiPage: Wiki page path (e.g., "runbooks/deployment")
 //   - TopicTypeWikiTree: URL query string (e.g., "page=1&perPage=200")
 //   - TopicTypeBackfill: backfill ID
+//   - TopicTypeConnectionAttention: "all", its only identifier
 const (
 	TopicTypeDAGRun     TopicType = "dagrun"
 	TopicTypeSubDAGRun  TopicType = "subdagrun"
@@ -83,6 +85,9 @@ const (
 	TopicTypeQueueItems     TopicType = "queueitems"
 	TopicTypeQueues         TopicType = "queues"
 	TopicTypeDAGsList       TopicType = "dagslist"
+	// TopicTypeDAGRunChanges streams the DAG files whose root runs changed
+	// lately, so that a DAG list reads the activity of those DAGs again.
+	TopicTypeDAGRunChanges TopicType = "dagrunchanges"
 	// TopicTypeServiceDAGs streams the DAGs that set a restart policy, with a
 	// compact state that stays the same while a service DAG keeps running.
 	TopicTypeServiceDAGs TopicType = "servicedags"
@@ -91,6 +96,9 @@ const (
 	// TopicTypeBackfill streams one backfill: its status, the slots in each
 	// state, and why it waits.
 	TopicTypeBackfill TopicType = "backfill"
+	// TopicTypeConnectionAttention streams how many of the connections the
+	// subscriber can see need reconnecting.
+	TopicTypeConnectionAttention TopicType = "connectionattention"
 	// TopicTypeLegacyDoc is the deprecated alias for TopicTypeWikiPage.
 	TopicTypeLegacyDoc TopicType = "doc"
 	// TopicTypeLegacyDocTree is the deprecated alias for TopicTypeWikiTree.

@@ -6,6 +6,7 @@ package api
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -17,7 +18,6 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -25,7 +25,6 @@ import (
 
 	"github.com/dagucloud/dagu/v2/api/v1"
 	"github.com/dagucloud/dagu/v2/internal/audit"
-	"github.com/dagucloud/dagu/v2/internal/cmn/collections"
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
@@ -48,7 +47,6 @@ import (
 	runtimeenvtransport "github.com/dagucloud/dagu/v2/internal/runtimeenv/transport"
 	"github.com/dagucloud/dagu/v2/internal/spec"
 	spectypes "github.com/dagucloud/dagu/v2/internal/spec/types"
-	"github.com/dagucloud/dagu/v2/internal/workspace"
 	"github.com/goccy/go-yaml"
 	"github.com/goccy/go-yaml/parser"
 )
@@ -193,7 +191,7 @@ func (a *API) ExecuteDAGRunFromSpec(ctx context.Context, request api.ExecuteDAGR
 		}
 	}
 
-	selection, err := selectedStepsFromBody(request.Body.Steps, request.Body.OutputsFromRunId, request.Body.OutputsFromRuns, request.Body.Outputs, request.Body.OutputsSources, request.Body.Ephemeral, request.Body.ReuseFrom)
+	selection, err := selectedStepsFromBody(request.Body.Steps, request.Body.OutputsFromRunId, request.Body.OutputsFromRuns, request.Body.Outputs, request.Body.OutputsSources, request.Body.Ephemeral, request.Body.ReuseFrom, request.Body.AllowChangedSteps)
 	if err != nil {
 		return nil, err
 	}
@@ -247,6 +245,10 @@ func (a *API) ExecuteDAGRunFromSpec(ctx context.Context, request api.ExecuteDAGR
 	if err != nil {
 		return nil, err
 	}
+	targetNodes, err := a.checkTargetNodes(ctx, dag, valueOf(request.Body.TargetNodes))
+	if err != nil {
+		return nil, err
+	}
 
 	if err := a.ensureDAGRunIDUnique(ctx, dag, dagRunId); err != nil {
 		return nil, err
@@ -262,14 +264,18 @@ func (a *API) ExecuteDAGRunFromSpec(ctx context.Context, request api.ExecuteDAGR
 		return nil, err
 	}
 
-	profileName, _, err := a.explicitRunProfile(ctx, request.Body.Profile)
+	profileName, err := a.draftRunProfile(ctx, request.Body.Profile, request.Body.DraftOf)
 	if err != nil {
 		return nil, err
 	}
 
 	var started *launcher.StartResult
+	if len(targetNodes) > 0 && (len(selection.steps) > 0 || selection.reuseFrom != "") {
+		return nil, targetNodesWithSelectedSteps()
+	}
+	var consented []intake.CarriedStep
 	if len(selection.steps) > 0 || selection.reuseFrom != "" {
-		if err := a.startSelectedSteps(ctx, dag, selectedStepsStart{
+		if consented, err = a.startSelectedSteps(ctx, dag, selectedStepsStart{
 			selection:      selection,
 			params:         params,
 			dagRunID:       dagRunId,
@@ -290,6 +296,7 @@ func (a *API) ExecuteDAGRunFromSpec(ctx context.Context, request api.ExecuteDAGR
 			profileName:    profileName,
 			noReuse:        valueOf(request.Body.NoReuse),
 			workerSelector: workerSelector,
+			targetNodes:    targetNodes,
 		})
 	}
 	if started != nil {
@@ -319,12 +326,40 @@ func (a *API) ExecuteDAGRunFromSpec(ctx context.Context, request api.ExecuteDAGR
 	if len(workerSelector) > 0 {
 		detailsMap["worker_selector"] = workerSelector
 	}
-	addSelectedStepsAudit(detailsMap, selection)
+	if len(targetNodes) > 0 {
+		detailsMap["target_nodes"] = targetNodes
+	}
+	addSelectedStepsAudit(detailsMap, selection, consented)
 	a.logAudit(ctx, audit.CategoryDAG, "dag_execute", detailsMap)
 
 	return api.ExecuteDAGRunFromSpec200JSONResponse{
 		DagRunId: dagRunId,
 	}, nil
+}
+
+// draftRunProfile returns the runtime profile of a run of a submitted spec:
+// the profile that the request names, else the default profile of the DAG
+// file that the spec is a draft of, else none. Naming the file needs write
+// permission for its workspace, as saving the spec there would.
+func (a *API) draftRunProfile(ctx context.Context, profile *api.RuntimeProfileOverride, draftOf *string) (string, error) {
+	fileName := strings.TrimSpace(valueOf(draftOf))
+	if fileName == "" {
+		profileName, _, err := a.explicitRunProfile(ctx, profile)
+		return profileName, err
+	}
+	draft, err := a.dagRepository.GetMetadata(ctx, fileName)
+	if err != nil {
+		return "", &Error{
+			HTTPStatus: http.StatusNotFound,
+			Code:       api.ErrorCodeNotFound,
+			Message:    fmt.Sprintf("DAG %s not found", fileName),
+		}
+	}
+	workspaceName := dagWorkspaceName(draft)
+	if err := a.requireDAGWriteForWorkspace(ctx, workspaceName); err != nil {
+		return "", err
+	}
+	return a.runProfileForDAG(ctx, fileName, workspaceName, profile)
 }
 
 // EnqueueDAGRunFromSpec implements api.StrictServerInterface.
@@ -387,6 +422,10 @@ func (a *API) EnqueueDAGRunFromSpec(ctx context.Context, request api.EnqueueDAGR
 	if err != nil {
 		return nil, err
 	}
+	targetNodes, err := a.checkTargetNodes(ctx, dag, valueOf(request.Body.TargetNodes))
+	if err != nil {
+		return nil, err
+	}
 
 	if err := a.ensureDAGRunIDUnique(ctx, dag, dagRunId); err != nil {
 		return nil, err
@@ -426,6 +465,7 @@ func (a *API) EnqueueDAGRunFromSpec(ctx context.Context, request api.EnqueueDAGR
 		profileName:    profileName,
 		noReuse:        valueOf(request.Body.NoReuse),
 		workerSelector: workerSelector,
+		targetNodes:    targetNodes,
 	}); err != nil {
 		return nil, fmt.Errorf("error enqueuing dag-run: %w", err)
 	}
@@ -440,6 +480,9 @@ func (a *API) EnqueueDAGRunFromSpec(ctx context.Context, request api.EnqueueDAGR
 	}
 	if len(workerSelector) > 0 {
 		detailsMap["worker_selector"] = workerSelector
+	}
+	if len(targetNodes) > 0 {
+		detailsMap["target_nodes"] = targetNodes
 	}
 	a.logAudit(ctx, audit.CategoryDAG, "dag_enqueue", detailsMap)
 
@@ -1552,8 +1595,7 @@ func (a *API) ApproveDAGRunStep(ctx context.Context, request api.ApproveDAGRunSt
 
 	// Resume DAG if no more waiting steps, or if the approval unblocked a step
 	// while other manual steps keep waiting.
-	shouldResume := !hasWaitingSteps(updated.Nodes) || humantask.ResumePending(updated) ||
-		humantask.UnblockedNodeReady(updated)
+	shouldResume := humantask.ApprovalResumeReady(updated)
 	if shouldResume {
 		if resumeErr := a.resumeWaitingDAGRun(ctx, ref, updated); resumeErr != nil {
 			logger.Error(ctx, "Failed to resume DAG", tag.Error(resumeErr))
@@ -2595,7 +2637,7 @@ func (a *API) GetDAGRunSpec(ctx context.Context, request api.GetDAGRunSpecReques
 		return nil, err
 	}
 
-	spec, err := a.getSpecFromAttempt(ctx, attempt)
+	dag, err := a.getSpecDAGFromAttempt(ctx, attempt)
 	if err != nil {
 		return &api.GetDAGRunSpec404JSONResponse{
 			Code:    api.ErrorCodeNotFound,
@@ -2603,9 +2645,13 @@ func (a *API) GetDAGRunSpec(ctx context.Context, request api.GetDAGRunSpecReques
 		}, nil
 	}
 
-	return &api.GetDAGRunSpec200JSONResponse{
-		Spec: spec,
-	}, nil
+	response := &api.GetDAGRunSpec200JSONResponse{
+		Spec: string(dag.YamlData),
+	}
+	if dag.Type != "" {
+		response.Type = ptrOf(api.DAGType(dag.Type))
+	}
+	return response, nil
 }
 
 // GetSubDAGRunDetails implements api.StrictServerInterface.
@@ -2663,7 +2709,7 @@ func (a *API) GetSubDAGRunSpec(ctx context.Context, request api.GetSubDAGRunSpec
 		return nil, err
 	}
 
-	spec, err := a.getSpecFromAttempt(ctx, attempt)
+	dag, err := a.getSpecDAGFromAttempt(ctx, attempt)
 	if err != nil {
 		return &api.GetSubDAGRunSpec404JSONResponse{
 			Code:    api.ErrorCodeNotFound,
@@ -2672,18 +2718,18 @@ func (a *API) GetSubDAGRunSpec(ctx context.Context, request api.GetSubDAGRunSpec
 	}
 
 	return &api.GetSubDAGRunSpec200JSONResponse{
-		Spec: spec,
+		Spec: string(dag.YamlData),
 	}, nil
 }
 
-// getSpecFromAttempt reads YAML spec from DAG run attempt.
-// Returns spec string and nil error on success, or empty string and error on failure.
-func (a *API) getSpecFromAttempt(ctx context.Context, attempt dagrun.Attempt) (string, error) {
+// getSpecDAGFromAttempt reads the DAG of a DAG run attempt that has a YAML
+// spec, or returns an error when the attempt has none.
+func (a *API) getSpecDAGFromAttempt(ctx context.Context, attempt dagrun.Attempt) (*ir.DAG, error) {
 	dag, err := attempt.ReadDAG(ctx)
 	if err != nil || dag == nil || len(dag.YamlData) == 0 {
-		return "", fmt.Errorf("DAG spec not found")
+		return nil, fmt.Errorf("DAG spec not found")
 	}
-	return string(dag.YamlData), nil
+	return dag, nil
 }
 
 func (a *API) GetSubDAGRunLog(ctx context.Context, request api.GetSubDAGRunLogRequestObject) (api.GetSubDAGRunLogResponseObject, error) {
@@ -3291,6 +3337,9 @@ func (a *API) retryDAGRun(ctx context.Context, dagName, dagRunID, retryDagRunID,
 			Message:    message,
 		}
 	}
+	if err := queue.CheckRetryable(prevStatus); err != nil {
+		return retryDAGRunResult{}, retryDisabledError(err)
+	}
 	if err := a.checkServiceRunOfDefinition(ctx, dag, sourceDagRunID); err != nil {
 		return retryDAGRunResult{}, err
 	}
@@ -3335,8 +3384,13 @@ func (a *API) retryDAGRun(ctx context.Context, dagName, dagRunID, retryDagRunID,
 		return retryDAGRunResult{queued: true}, nil
 	}
 
+	// A run bound to a worker node is retried on that worker.
+	worker, err := a.boundWorker(ctx, dag, prevStatus.TargetNodes, prevStatus.BoundWorker, false)
+	if err != nil {
+		return retryDAGRunResult{}, err
+	}
 	// Check if this DAG should be dispatched to the coordinator for distributed execution
-	if dispatch.ShouldDispatchToCoordinator(dag, a.coordinatorCli != nil, a.defaultExecMode) {
+	if worker != "" || dispatch.ShouldDispatchToCoordinator(dag, a.coordinatorCli != nil, a.defaultExecMode) {
 		if dag.Type == ir.TypeBuild {
 			return retryDAGRunResult{}, buildRequiresLocalAPIError()
 		}
@@ -3350,8 +3404,15 @@ func (a *API) retryDAGRun(ctx context.Context, dagName, dagRunID, retryDagRunID,
 			executor.WithPreviousStatus(prevStatus),
 			executor.WithBaseConfig(executor.ResolveBaseConfig(dag.BaseConfigData, a.config.Paths.BaseConfig), dag.BaseConfigWorkspace),
 		}
-		if workerID := ir.RetryAgentOwnerWorkerID(prevStatus, stepName != ""); workerID != "" {
-			opts = append(opts, executor.WithTargetWorkerID(workerID))
+		// A retry that resumes agent sessions goes to the worker that holds them.
+		owner := ir.RetryAgentOwnerWorkerID(prevStatus, stepName, includeDownstream)
+		if len(retryPath.Hops) > 0 {
+			owner = ir.RetryPathAgentOwnerWorkerID(prevStatus, stepName, retryValidationStatus, retryPath.Step, includeDownstream)
+		}
+		if worker != "" {
+			opts = append(opts, executor.WithTargetWorkerID(worker), executor.WithBoundNode(worker, ""))
+		} else if owner != "" {
+			opts = append(opts, executor.WithTargetWorkerID(owner))
 		}
 		if dag.SourceFile != "" {
 			opts = append(opts, executor.WithSourceFile(dag.SourceFile))
@@ -3386,6 +3447,9 @@ func (a *API) retryDAGRun(ctx context.Context, dagName, dagRunID, retryDagRunID,
 		)
 
 		if err := a.coordinatorCli.Dispatch(ctx, dispatch.DispatchRequest{Task: task}); err != nil {
+			if worker != "" {
+				err = workerDispatchError(err)
+			}
 			return retryDAGRunResult{}, fmt.Errorf("error dispatching retry to coordinator: %w", err)
 		}
 
@@ -3423,6 +3487,10 @@ func (a *API) retryDAGRun(ctx context.Context, dagName, dagRunID, retryDagRunID,
 	return retryDAGRunResult{}, nil
 }
 
+func retryDisabledError(err error) *Error {
+	return &Error{HTTPStatus: http.StatusConflict, Code: api.ErrorCodeConflict, Message: err.Error()}
+}
+
 func retryPathRequestError(err error) error {
 	switch {
 	case errors.Is(err, dagrun.ErrRetryStepNotFound), errors.Is(err, dagrun.ErrDAGRunIDNotFound):
@@ -3444,6 +3512,9 @@ func (a *API) enqueueRetry(ctx context.Context, status *ir.DAGRunStatus, dag *ir
 		opts.TriggerActor = &actor
 	}
 	if _, err := queue.EnqueueRetry(eventCtx, a.dagRunRepository, a.queueStore, dag, status, opts); err != nil {
+		if errors.Is(err, queue.ErrRetryDisabled) {
+			return retryDisabledError(err)
+		}
 		if errors.Is(err, queue.ErrRetryStaleLatest) {
 			return &Error{
 				HTTPStatus: http.StatusBadRequest,
@@ -3873,7 +3944,7 @@ func (a *API) rescheduleDAGRun(ctx context.Context, dagName, dagRunID string, op
 		} else {
 			snapshotLoadOpts = append(snapshotLoadOpts,
 				spec.WithBaseConfig(a.config.Paths.BaseConfig),
-				spec.WithWorkspaceBaseConfigDir(workspace.BaseConfigDir(a.config.Paths.DAGsDir)),
+				spec.WithWorkspaceBaseConfigDir(a.config.WorkspaceBaseConfigDir()),
 			)
 		}
 
@@ -3883,6 +3954,12 @@ func (a *API) rescheduleDAGRun(ctx context.Context, dagName, dagRunID string, op
 		}
 		dag.SourceFile = snapshotDAG.SourceFile
 		dag.WorkingDir = snapshotDAG.WorkingDir
+	}
+	// The new run keeps the node list of its run, checked again, since the
+	// nodes or the current file may have changed since.
+	targetNodes, err := a.checkTargetNodes(ctx, dag, status.TargetNodes)
+	if err != nil {
+		return rescheduleDAGRunResult{}, err
 	}
 
 	if err := a.ensureDAGRunIDUnique(ctx, dag, newDagRunID); err != nil {
@@ -3920,10 +3997,11 @@ func (a *API) rescheduleDAGRun(ctx context.Context, dagName, dagRunID string, op
 			profileName:  profileName,
 			noReuse:      status.NoReuse,
 			definitionID: status.DAGDefinitionID(),
+			targetNodes:  targetNodes,
 			scheduleTime: slot.scheduleTimeOrEmpty(),
 		})
 	} else {
-		enqueueErr = a.enqueuePreparedDAGRun(ctx, dag, paramsToUse, newDagRunID, ir.TriggerTypeManual, profileName, status.NoReuse, rescheduleSelector, slot)
+		enqueueErr = a.enqueuePreparedDAGRun(ctx, dag, paramsToUse, newDagRunID, ir.TriggerTypeManual, profileName, status.NoReuse, rescheduleSelector, targetNodes, slot)
 	}
 	if enqueueErr != nil {
 		return rescheduleDAGRunResult{}, fmt.Errorf("failed to enqueue dag-run: %w", enqueueErr)
@@ -3939,6 +4017,9 @@ func (a *API) rescheduleDAGRun(ctx context.Context, dagName, dagRunID string, op
 	}
 	if nameOverride != "" {
 		detailsMap["name_override"] = nameOverride
+	}
+	if len(targetNodes) > 0 {
+		detailsMap["target_nodes"] = targetNodes
 	}
 	a.logAudit(ctx, audit.CategoryDAG, "dag_reschedule", detailsMap)
 
@@ -3958,10 +4039,51 @@ func (a *API) enqueuePreparedDAGRun(
 	profileName string,
 	noReuse bool,
 	workerSelector map[string]string,
+	targetNodes []string,
+	slot *requestedSlot,
+) error {
+	return a.enqueuePreparedDAGRunIn(ctx, a.defaultRunQueue(), dag, params, dagRunID, triggerType,
+		profileName, noReuse, workerSelector, targetNodes, slot)
+}
+
+// runQueue is where a run is queued: the stores and directories of the
+// project it runs in.
+type runQueue struct {
+	runs        *persis.DAGRunRepository
+	queue       queue.QueueStore
+	logDir      string
+	artifactDir string
+	baseConfig  string
+}
+
+func (a *API) defaultRunQueue() runQueue {
+	logDir, artifactDir := a.runDirs()
+	return runQueue{
+		runs:        a.dagRunRepository,
+		queue:       a.queueStore,
+		logDir:      logDir,
+		artifactDir: artifactDir,
+		baseConfig:  a.config.Paths.BaseConfig,
+	}
+}
+
+// enqueuePreparedDAGRunIn is enqueuePreparedDAGRun for the project whose
+// queue is target.
+func (a *API) enqueuePreparedDAGRunIn(
+	ctx context.Context,
+	target runQueue,
+	dag *ir.DAG,
+	params string,
+	dagRunID string,
+	triggerType ir.TriggerType,
+	profileName string,
+	noReuse bool,
+	workerSelector map[string]string,
+	targetNodes []string,
 	slot *requestedSlot,
 ) error {
 	resolvedDAG, err := spec.ResolveRuntimeParams(ctx, dag, params, spec.ResolveRuntimeParamsOptions{
-		BaseConfig: a.config.Paths.BaseConfig,
+		BaseConfig: target.baseConfig,
 	})
 	if err != nil {
 		return &Error{
@@ -3991,21 +4113,28 @@ func (a *API) enqueuePreparedDAGRun(
 		}
 	}
 
+	// The queued run keeps the worker node it is bound to.
+	worker, err := a.boundWorker(ctx, dag, targetNodes, "", true)
+	if err != nil {
+		return err
+	}
 	queuedDAG := dag.Clone()
 	queuedDAG.Location = ""
 
 	queued, err := intake.EnqueueRun(ctx, intake.QueueRequest{
-		DAGRunRepository:        a.dagRunRepository,
-		QueueStore:              a.queueStore,
+		DAGRunRepository:        target.runs,
+		QueueStore:              target.queue,
 		DAG:                     queuedDAG,
 		DAGRunID:                dagRunID,
-		LogBaseDir:              a.config.Paths.LogDir,
-		ArtifactBaseDir:         a.config.Paths.ArtifactDir,
+		LogBaseDir:              target.logDir,
+		ArtifactBaseDir:         target.artifactDir,
 		TriggerType:             triggerType,
 		TriggerActor:            triggerActorFromContext(ctx),
 		ProceedOnStatusCloseErr: true,
 		ProfileName:             profileName,
 		NoReuse:                 noReuse,
+		TargetNodes:             targetNodes,
+		BoundWorker:             worker,
 		ScheduleTime:            slot.scheduleTimeOrEmpty(),
 		ScheduleWindow:          slot.windowOrZero(),
 	})
@@ -4264,41 +4393,17 @@ func (a *API) waitForManualStepMutationReady(
 }
 
 func applyApproval(ctx context.Context, node *ir.Node, body *api.ApproveStepRequest) {
-	node.Status = ir.NodeSucceeded
-	node.ApprovedAt = time.Now().Format(time.RFC3339)
-	node.ApprovedBy, node.ApprovedByID = manualActionSubject(ctx)
-
+	var inputs map[string]string
 	if body != nil && body.Inputs != nil {
-		if node.OutputVariables == nil {
-			node.OutputVariables = &collections.SyncMap{}
-		}
-		camelInputs := make(map[string]string, len(*body.Inputs))
-		for k, v := range *body.Inputs {
-			node.OutputVariables.Store(k, k+"="+v)
-			camelInputs[stringutil.ScreamingSnakeToCamel(k)] = v
-		}
-		node.ApprovalInputs = camelInputs
-		// An input replaces a masked output variable of the same name.
-		if node.MaskedOutputs != nil {
-			node.MaskedOutputs.Variables = slices.DeleteFunc(node.MaskedOutputs.Variables, func(name string) bool {
-				_, ok := (*body.Inputs)[name]
-				return ok
-			})
-		}
+		inputs = *body.Inputs
 	}
+	by, byID := manualActionSubject(ctx)
+	dagrun.ApproveStep(node, inputs, by, byID)
 }
 
 func applyRejection(ctx context.Context, node *ir.Node, status *ir.DAGRunStatus, reason *string) {
-	node.Status = ir.NodeRejected
-	node.RejectedAt = time.Now().Format(time.RFC3339)
-	node.RejectedBy, node.RejectedByID = manualActionSubject(ctx)
-
-	if reason != nil {
-		node.RejectionReason = *reason
-	}
-
-	status.Status = ir.Rejected
-	status.FinishedAt = stringutil.FormatTime(time.Now())
+	by, byID := manualActionSubject(ctx)
+	dagrun.RejectStep(status, node, reason, by, byID)
 }
 
 // resumeWaitingDAGRun accepts a manual resume only while its attempt and status
@@ -4330,7 +4435,7 @@ func (a *API) resumeWaitingDAGRun(ctx context.Context, ref ir.DAGRunRef, status 
 	if err != nil || admission == nil {
 		return err
 	}
-	if err := a.resumeManagedAttempt(ctx, dag, admission.Status, ref.ID, admission, dagrun.RetryPath{}); err != nil {
+	if err := a.resumeManagedAttempt(ctx, dag, admission.Status, ref.ID, admission, dagrun.RetryPath{}, ""); err != nil {
 		if rollbackErr := admission.Rollback(ctx); rollbackErr != nil && !errors.Is(rollbackErr, queue.ErrRetryStaleLatest) {
 			return errors.Join(err, rollbackErr)
 		}
@@ -4370,7 +4475,7 @@ func (a *API) resumeSubDAGRun(ctx context.Context, rootRef ir.DAGRunRef, subDAGR
 	if err != nil || admission == nil {
 		return err
 	}
-	if err := a.resumeManagedAttempt(ctx, dag, admission.Status, subDAGRunID, admission, dagrun.RetryPath{}); err != nil {
+	if err := a.resumeManagedAttempt(ctx, dag, admission.Status, subDAGRunID, admission, dagrun.RetryPath{}, ""); err != nil {
 		if rollbackErr := admission.Rollback(ctx); rollbackErr != nil && !errors.Is(rollbackErr, queue.ErrRetryStaleLatest) {
 			return errors.Join(err, rollbackErr)
 		}
@@ -4453,7 +4558,14 @@ func (a *API) resumeSubDAGRunAncestors(
 	}
 	admission.root, err = queue.PrepareRetry(ctx, a.dagRunRepository, rootDAG, rootStatus, rootOpts)
 	if err == nil && admission.root != nil {
-		err = a.resumeManagedAttempt(ctx, rootDAG, admission.root.Status, rootRef.ID, admission, path)
+		// The admitted checkpoints drop the workers that ran them, which the
+		// owner rule compares, so it reads the statuses before admission.
+		var resumedSub *ir.DAGRunStatus
+		if admission.sub != nil {
+			resumedSub = subStatus
+		}
+		owner := ir.RetryPathAgentOwnerWorkerID(rootStatus, path.RootStep(), resumedSub, "", false)
+		err = a.resumeManagedAttempt(ctx, rootDAG, admission.root.Status, rootRef.ID, admission, path, owner)
 		if err == nil {
 			return true, nil
 		}
@@ -4540,11 +4652,22 @@ type retryAdmission interface {
 
 // resumeManagedAttempt launches the retry that continues status. A path with
 // hops retries path.RootStep along path instead of running the default retry
-// plan.
-func (a *API) resumeManagedAttempt(ctx context.Context, dag *ir.DAG, status *ir.DAGRunStatus, runID string, admission retryAdmission, path dagrun.RetryPath) error {
+// plan, and pathOwner is the worker that holds the sessions it resumes.
+func (a *API) resumeManagedAttempt(ctx context.Context, dag *ir.DAG, status *ir.DAGRunStatus, runID string, admission retryAdmission, path dagrun.RetryPath, pathOwner string) error {
 	step := path.RootStep()
-	if dispatch.ShouldDispatchToCoordinator(dag, a.coordinatorCli != nil, a.defaultExecMode) {
-		var err error
+	owner := pathOwner
+	if len(path.Hops) == 0 {
+		owner = ir.RetryAgentOwnerWorkerID(status, "", false)
+	}
+	// A root run bound to a worker node resumes on that worker.
+	var worker string
+	var err error
+	if status.Parent.Zero() {
+		if worker, err = a.boundWorker(ctx, dag, status.TargetNodes, status.BoundWorker, false); err != nil {
+			return err
+		}
+	}
+	if worker != "" || dispatch.ShouldDispatchToCoordinator(dag, a.coordinatorCli != nil, a.defaultExecMode) {
 		dag, err = a.refreshBaseSMTP(ctx, dag, status)
 		if err != nil {
 			return err
@@ -4554,8 +4677,10 @@ func (a *API) resumeManagedAttempt(ctx context.Context, dag *ir.DAG, status *ir.
 			executor.WithPreviousStatus(status),
 			executor.WithBaseConfig(executor.ResolveBaseConfig(dag.BaseConfigData, a.config.Paths.BaseConfig), dag.BaseConfigWorkspace),
 		}
-		if workerID := ir.RetryAgentOwnerWorkerID(status, step != ""); workerID != "" {
-			options = append(options, executor.WithTargetWorkerID(workerID))
+		if worker != "" {
+			options = append(options, executor.WithTargetWorkerID(worker), executor.WithBoundNode(worker, ""))
+		} else if owner != "" {
+			options = append(options, executor.WithTargetWorkerID(owner))
 		}
 		if dag.SourceFile != "" {
 			options = append(options, executor.WithSourceFile(dag.SourceFile))
@@ -4583,6 +4708,9 @@ func (a *API) resumeManagedAttempt(ctx context.Context, dag *ir.DAG, status *ir.
 		}
 		task := executor.CreateTask(dag.Name, string(dag.YamlData), dispatch.DispatchOperationRetry, runID, options...)
 		if err := a.coordinatorCli.Dispatch(ctx, dispatch.DispatchRequest{Task: task}); err != nil {
+			if worker != "" {
+				err = workerDispatchError(err)
+			}
 			return fmt.Errorf("dispatch managed-agent resume: %w", err)
 		}
 		return nil
@@ -4722,20 +4850,6 @@ func hasWaitingSteps(nodes []*ir.Node) bool {
 	return false
 }
 
-// checkMissingInputs validates that all required fields are present in the provided inputs.
-func checkMissingInputs(required []string, provided map[string]string) error {
-	var missing []string
-	for _, fieldName := range required {
-		if provided == nil || strings.TrimSpace(provided[fieldName]) == "" {
-			missing = append(missing, fieldName)
-		}
-	}
-	if len(missing) > 0 {
-		return fmt.Errorf("missing required inputs: %v", missing)
-	}
-	return nil
-}
-
 // requiredFieldsForStep returns the list of required input field names for a step.
 func requiredFieldsForStep(step ir.Step) []string {
 	if step.Approval != nil {
@@ -4753,7 +4867,7 @@ func validateRequiredInputs(step ir.Step, body *api.ApproveStepRequest) error {
 	if body != nil && body.Inputs != nil {
 		provided = *body.Inputs
 	}
-	return checkMissingInputs(required, provided)
+	return dagrun.CheckRequiredInputs(required, provided)
 }
 
 func validatePushBackInputs(step ir.Step, body *api.PushBackStepRequest) error {
@@ -4762,7 +4876,7 @@ func validatePushBackInputs(step ir.Step, body *api.PushBackStepRequest) error {
 		provided = *body.Inputs
 	}
 	if step.Approval != nil && len(step.Approval.Required) > 0 {
-		if err := checkMissingInputs(step.Approval.Required, provided); err != nil {
+		if err := dagrun.CheckRequiredInputs(step.Approval.Required, provided); err != nil {
 			return err
 		}
 	}
@@ -4853,6 +4967,27 @@ type StepLogResponse struct {
 	LineCount     int    `json:"lineCount"`
 	TotalLines    int    `json:"totalLines"`
 	HasMore       bool   `json:"hasMore"`
+}
+
+// DAGRunDetailsEnded reports whether a payload of the DAG run details for SSE
+// shows a run that ended, so that only a run event, such as one of a retry,
+// can change it.
+func DAGRunDetailsEnded(payload []byte) bool {
+	var details struct {
+		DagRunDetails struct {
+			Status api.Status `json:"status"`
+		} `json:"dagRunDetails"`
+	}
+	if json.Unmarshal(payload, &details) != nil {
+		return false
+	}
+	switch details.DagRunDetails.Status {
+	case api.StatusFailed, api.StatusAborted, api.StatusSuccess, api.StatusPartialSuccess, api.StatusRejected:
+		return true
+	case api.StatusNotStarted, api.StatusRunning, api.StatusQueued, api.StatusWaiting:
+		return false
+	}
+	return false
 }
 
 // GetDAGRunDetailsData returns DAG run details for SSE.
@@ -5735,7 +5870,7 @@ func (a *API) loadCurrentRescheduleDAG(ctx context.Context, sourceFile, nameOver
 
 	loadOpts := []spec.LoadOption{
 		spec.WithBaseConfig(a.config.Paths.BaseConfig),
-		spec.WithWorkspaceBaseConfigDir(workspace.BaseConfigDir(a.config.Paths.DAGsDir)),
+		spec.WithWorkspaceBaseConfigDir(a.config.WorkspaceBaseConfigDir()),
 		spec.WithDAGsDir(a.config.Paths.DAGsDir),
 	}
 	if nameOverride != "" {
@@ -5829,6 +5964,6 @@ func (a *API) refreshBaseSMTP(ctx context.Context, dag *ir.DAG, status *ir.DAGRu
 	}
 	return spec.RefreshBaseSMTP(dag,
 		spec.WithBaseConfig(a.config.Paths.BaseConfig),
-		spec.WithWorkspaceBaseConfigDir(workspace.BaseConfigDir(a.config.Paths.DAGsDir)),
+		spec.WithWorkspaceBaseConfigDir(a.config.WorkspaceBaseConfigDir()),
 	)
 }

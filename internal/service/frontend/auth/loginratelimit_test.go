@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -107,21 +108,23 @@ func TestLoginRateLimiter(t *testing.T) {
 
 	t.Run("old failures outside window are pruned", func(t *testing.T) {
 		t.Parallel()
-		l := newTestLimiter(2, time.Second)
-		for range 2 {
+		synctest.Test(t, func(t *testing.T) {
+			l := newTestLimiter(2, time.Second)
+			for range 2 {
+				ok, _ := l.reserve("1.2.3.4")
+				require.True(t, ok)
+				l.confirmFailure("1.2.3.4")
+			}
+			blocked, _ := l.reserve("1.2.3.4")
+			require.False(t, blocked, "should be blocked before window expires")
+			// 4th reserve was blocked, nothing to confirm/release.
+
+			time.Sleep(1100 * time.Millisecond)
+
 			ok, _ := l.reserve("1.2.3.4")
-			require.True(t, ok)
-			l.confirmFailure("1.2.3.4")
-		}
-		blocked, _ := l.reserve("1.2.3.4")
-		require.False(t, blocked, "should be blocked before window expires")
-		// 4th reserve was blocked, nothing to confirm/release.
-
-		time.Sleep(1100 * time.Millisecond)
-
-		ok, _ := l.reserve("1.2.3.4")
-		assert.True(t, ok, "should be allowed after window expires")
-		l.releaseSlot("1.2.3.4")
+			assert.True(t, ok, "should be allowed after window expires")
+			l.releaseSlot("1.2.3.4")
+		})
 	})
 
 	t.Run("retry-after points to when oldest failure expires", func(t *testing.T) {

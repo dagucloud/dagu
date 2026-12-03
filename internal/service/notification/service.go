@@ -19,6 +19,7 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
+	"net/textproto"
 	"net/url"
 	"regexp"
 	"slices"
@@ -29,7 +30,9 @@ import (
 	"unicode/utf8"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/mailer"
+	"github.com/dagucloud/dagu/v2/internal/cmn/netutil"
 	"github.com/dagucloud/dagu/v2/internal/cmn/stringutil"
+	"github.com/dagucloud/dagu/v2/internal/connection/broker"
 	"github.com/dagucloud/dagu/v2/internal/eventstore"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	notificationmodel "github.com/dagucloud/dagu/v2/internal/notification"
@@ -51,6 +54,11 @@ type Service struct {
 	commandChannelsEnabled     bool
 	commandBaseEnv             []string
 	commandLogs                LogOpener
+	// projectsEnabled keeps a DAG's workspace label from choosing its
+	// route set.
+	projectsEnabled bool
+	// connections hands out the notification connection, or nil.
+	connections broker.Connections
 }
 
 type TestResult struct {
@@ -114,6 +122,15 @@ func WithPublicURL(publicURL string) Option {
 func WithPublicURLResolver(resolver func() string) Option {
 	return func(s *Service) {
 		s.SetPublicURLResolver(resolver)
+	}
+}
+
+// WithProjectsEnabled resolves a run's notification routes in its project
+// alone while enabled: the workspace its DAG's label names adds no route
+// set.
+func WithProjectsEnabled(enabled bool) Option {
+	return func(s *Service) {
+		s.projectsEnabled = enabled
 	}
 }
 
@@ -497,6 +514,11 @@ func (s *Service) NotificationDestinations() []string {
 }
 
 func (s *Service) NotificationDestinationsForEvent(event chatbridge.NotificationEvent) []string {
+	if event.Connection != nil {
+		destinations := s.connectionDestinations(event)
+		slices.Sort(destinations)
+		return destinations
+	}
 	routeKey := event.DAGRouteKey()
 	if event.Status == nil || routeKey == "" {
 		return nil
@@ -506,7 +528,9 @@ func (s *Service) NotificationDestinationsForEvent(event chatbridge.Notification
 	if event.Status.BackfillID != "" && event.Type != eventstore.TypeDAGRunWaiting {
 		return nil
 	}
-	if _, state := eventWorkspace(event); state == workspace.WorkspaceLabelInvalid {
+	// While projects are on, a workspace label is an ordinary label, so a
+	// malformed one stops nothing.
+	if _, state := eventWorkspace(event); state == workspace.WorkspaceLabelInvalid && !s.projectsEnabled {
 		return nil
 	}
 	ctx := context.Background()
@@ -519,20 +543,21 @@ func (s *Service) NotificationDestinationsForEvent(event chatbridge.Notification
 			)
 			return nil
 		}
-		destinations := s.routeDestinationsForEvent(event, map[string]struct{}{})
+		destinations := s.routeDestinationsForEvent(event, s.connectionCauseChannels(ctx, event))
 		slices.Sort(destinations)
 		return destinations
 	}
-	destinations := s.dagDestinationsForEvent(ctx, setting, event)
+	destinations := s.dagDestinationsForEvent(ctx, setting, event, s.connectionCauseChannels(ctx, event))
 	slices.Sort(destinations)
 	return destinations
 }
 
-func (s *Service) dagDestinationsForEvent(ctx context.Context, setting *notificationmodel.Settings, event chatbridge.NotificationEvent) []string {
+// dagDestinationsForEvent returns the destinations of the DAG's own settings
+// for event. A channel in seenChannelIDs is not one of them.
+func (s *Service) dagDestinationsForEvent(ctx context.Context, setting *notificationmodel.Settings, event chatbridge.NotificationEvent, seenChannelIDs map[string]struct{}) []string {
 	if !notificationmodel.IsEventEnabled(setting, event.Type) {
 		return nil
 	}
-	seenChannelIDs := map[string]struct{}{}
 	destinations := make([]string, 0, len(setting.Targets)+len(setting.Subscriptions))
 	for _, target := range setting.Targets {
 		if !notificationmodel.IsTargetEventEnabled(setting, target, event.Type) {
@@ -732,8 +757,13 @@ func (s *Service) ShouldDeliverNotificationBatch(chatbridge.NotificationBatch) b
 }
 
 // SendChannelTest sends a sample failure notification to a saved channel,
-// regardless of its enabled state or configured routes.
-func (s *Service) SendChannelTest(ctx context.Context, channelID string) ([]TestResult, error) {
+// regardless of its enabled state or configured routes. Of opts, only
+// HideChannelErrors applies.
+func (s *Service) SendChannelTest(ctx context.Context, channelID string, opts ...TestOption) ([]TestResult, error) {
+	var options testOptions
+	for _, opt := range opts {
+		opt(&options)
+	}
 	channel, err := s.GetChannel(ctx, channelID)
 	if err != nil {
 		return nil, err
@@ -743,27 +773,38 @@ func (s *Service) SendChannelTest(ctx context.Context, channelID string) ([]Test
 		Status:     testStatus("channel-test", eventstore.TypeDAGRunFailed),
 		ObservedAt: time.Now().UTC(),
 	}
-	return s.deliverTestTargets(ctx, []resolvedTarget{{
+	targets := []resolvedTarget{{
 		ResultID:   channel.ID,
 		ResultName: channel.Name,
+		Provider:   channel.Type,
 		Target:     channel.ToTarget(),
-	}}, event), nil
+	}}
+	return s.deliverTestTargets(ctx, "", targets, event, options), nil
 }
 
 // ErrCommandTestDenied is returned by SendTest, before anything is sent, when
 // DenyCommandChannels is set and the test would run a command channel.
 var ErrCommandTestDenied = errors.New("test send would run a command channel")
 
-// TestOption configures SendTest.
+// TestOption configures SendTest and SendChannelTest.
 type TestOption func(*testOptions)
 
 type testOptions struct {
-	denyCommand bool
+	denyCommand       bool
+	hideChannelErrors bool
 }
 
 // DenyCommandChannels refuses a test send that would run a command channel.
 func DenyCommandChannels() TestOption {
 	return func(o *testOptions) { o.denyCommand = true }
+}
+
+// HideChannelErrors logs the error of each failed delivery, which can name
+// the destination's URL or the SMTP host, and reports the delivery by the
+// channel's or target's type and name instead. The report keeps the parts
+// of the cause that hold no secret, except while projects are on.
+func HideChannelErrors() TestOption {
+	return func(o *testOptions) { o.hideChannelErrors = true }
 }
 
 func (s *Service) SendTest(ctx context.Context, dagName, targetID string, eventType eventstore.EventType, opts ...TestOption) ([]TestResult, error) {
@@ -801,7 +842,74 @@ func (s *Service) SendTest(ctx context.Context, dagName, targetID string, eventT
 		return nil, ErrCommandTestDenied
 	}
 
-	return s.deliverTestTargets(ctx, targets, event), nil
+	return s.deliverTestTargets(ctx, dagName, targets, event, options), nil
+}
+
+// hiddenTestError logs err, the failed test delivery to target, and returns
+// the error reported in its place. dagName is empty for a test of a channel
+// itself.
+func (s *Service) hiddenTestError(dagName string, target resolvedTarget, provider notificationmodel.ProviderType, err error) string {
+	s.logger.Warn("Notification test delivery failed",
+		slog.String("dag", dagName),
+		slog.String("target", target.ResultName),
+		slog.String("error", err.Error()),
+	)
+	// Only a saved channel's target carries the channel's provider.
+	kind := "target"
+	if target.Provider != "" {
+		kind = "channel"
+	}
+	name := target.ResultName
+	if name == "" {
+		name = target.ResultID
+	}
+	cause := ""
+	// While projects are on, users see no channel's URL or the SMTP host,
+	// so no part of the cause is kept.
+	if !s.projectsEnabled {
+		if c := safeDeliveryCause(err); c != "" {
+			cause = ": " + c
+		}
+	}
+	return fmt.Sprintf("delivery to %s %s %q failed%s; see the server log", provider, kind, name, cause)
+}
+
+// safeDeliveryCause describes err by its parts that hold no secret of the
+// destination: the status of a failed response; the operation, a URL
+// preview, and the cause of a failed request; the code of an SMTP reply; or
+// the whole of a safeError. It returns "" for other errors.
+func safeDeliveryCause(err error) string {
+	if status, ok := errors.AsType[httpStatusError](err); ok {
+		return fmt.Sprintf("notification endpoint returned HTTP %d", status.code)
+	}
+	if urlErr, ok := errors.AsType[*url.Error](err); ok {
+		return fmt.Sprintf("%s %q: %v", urlErr.Op, notificationmodel.PreviewSecret(urlErr.URL), urlErr.Err)
+	}
+	if safe, ok := errors.AsType[safeError](err); ok {
+		return safe.Error()
+	}
+	// The text of an SMTP reply is the server's own and can echo the AUTH
+	// payload, so only its code is kept.
+	if reply, ok := errors.AsType[*textproto.Error](err); ok {
+		return fmt.Sprintf("SMTP server replied %d", reply.Code)
+	}
+	return ""
+}
+
+// safeError marks an error whose message holds no secret of the
+// destination, so a hidden test error can keep it.
+type safeError struct {
+	err error
+}
+
+func (e safeError) Error() string { return e.err.Error() }
+
+func (e safeError) Unwrap() error { return e.err }
+
+// safeErrorf formats an error as fmt.Errorf does and marks it safeError.
+// Arguments must hold no secret.
+func safeErrorf(format string, args ...any) error {
+	return safeError{err: fmt.Errorf(format, args...)}
 }
 
 func (s *Service) testTargetsForDAGSettings(ctx context.Context, dagName, targetID string, eventType eventstore.EventType) ([]resolvedTarget, error) {
@@ -901,7 +1009,7 @@ func (s *Service) testTargetsForRoutes(ctx context.Context, event chatbridge.Not
 	return targets, nil
 }
 
-func (s *Service) deliverTestTargets(ctx context.Context, targets []resolvedTarget, event chatbridge.NotificationEvent) []TestResult {
+func (s *Service) deliverTestTargets(ctx context.Context, dagName string, targets []resolvedTarget, event chatbridge.NotificationEvent, options testOptions) []TestResult {
 	results := make([]TestResult, 0, len(targets))
 	for _, target := range targets {
 		err := s.deliverTarget(ctx, target.Target, []chatbridge.NotificationEvent{event})
@@ -915,7 +1023,10 @@ func (s *Service) deliverTestTargets(ctx context.Context, targets []resolvedTarg
 			Provider:   provider,
 			Delivered:  err == nil,
 		}
-		if err != nil {
+		switch {
+		case err != nil && options.hideChannelErrors:
+			result.Error = s.hiddenTestError(dagName, target, provider, err)
+		case err != nil:
 			result.Error = err.Error()
 		}
 		results = append(results, result)
@@ -961,7 +1072,9 @@ func (s *Service) isSupportedEvent(eventType eventstore.EventType) bool {
 	case eventstore.TypeDAGRunQueued,
 		eventstore.TypeDAGRunRunning,
 		eventstore.TypeDAGRunUpdated,
-		eventstore.TypeLLMUsageRecorded:
+		eventstore.TypeLLMUsageRecorded,
+		eventstore.TypeConnectionNeedsAttention,
+		eventstore.TypeConnectionRestored:
 		return false
 	}
 	return false
@@ -991,7 +1104,9 @@ func testStatus(dagName string, eventType eventstore.EventType) *ir.DAGRunStatus
 	case eventstore.TypeDAGRunQueued,
 		eventstore.TypeDAGRunRunning,
 		eventstore.TypeDAGRunUpdated,
-		eventstore.TypeLLMUsageRecorded:
+		eventstore.TypeLLMUsageRecorded,
+		eventstore.TypeConnectionNeedsAttention,
+		eventstore.TypeConnectionRestored:
 	}
 	return &ir.DAGRunStatus{
 		Name:       dagName,
@@ -1025,17 +1140,36 @@ func (s *Service) deliverTarget(ctx context.Context, target notificationmodel.Ta
 
 // deliverChannelEvents delivers events to a channel target. A command runs once
 // per event and can take most of the flush deadline, so each event is passed
-// to delivered as its command succeeds.
+// to delivered as its command succeeds. Each connection event is sent as a
+// message of its own, in plain text.
 func (s *Service) deliverChannelEvents(
 	ctx context.Context,
 	target notificationmodel.Target,
 	events []chatbridge.NotificationEvent,
 	delivered func(chatbridge.NotificationEvent),
 ) error {
-	if target.Type != notificationmodel.ProviderCommand {
-		return s.deliverTarget(ctx, target, events)
-	}
+	var runEvents, connectionEvents []chatbridge.NotificationEvent
 	for _, event := range events {
+		if event.Connection == nil {
+			runEvents = append(runEvents, event)
+		} else {
+			connectionEvents = append(connectionEvents, event)
+		}
+	}
+	sortOldestFirst(connectionEvents)
+	for _, event := range connectionEvents {
+		if err := s.deliverTarget(ctx, plainTextTarget(target), []chatbridge.NotificationEvent{event}); err != nil {
+			return err
+		}
+		delivered(event)
+	}
+	if len(runEvents) == 0 {
+		return nil
+	}
+	if target.Type != notificationmodel.ProviderCommand {
+		return s.deliverTarget(ctx, target, runEvents)
+	}
+	for _, event := range runEvents {
 		if err := s.deliverTarget(ctx, target, []chatbridge.NotificationEvent{event}); err != nil {
 			return err
 		}
@@ -1244,10 +1378,17 @@ func (s *Service) routeSetDestinationsForEvent(
 
 func (s *Service) effectiveRouteSetForEvent(ctx context.Context, event chatbridge.NotificationEvent) *notificationmodel.RouteSet {
 	workspaceName, state := eventWorkspace(event)
-	if state == workspace.WorkspaceLabelInvalid {
+	if state == workspace.WorkspaceLabelInvalid && !s.projectsEnabled {
 		return nil
 	}
-	if workspaceName != "" {
+	return s.effectiveRouteSet(ctx, workspaceName)
+}
+
+// effectiveRouteSet returns the route set that serves workspaceName: its
+// own unless it inherits the global one. An empty name, or projects being
+// on, selects the global route set.
+func (s *Service) effectiveRouteSet(ctx context.Context, workspaceName string) *notificationmodel.RouteSet {
+	if workspaceName != "" && !s.projectsEnabled {
 		workspaceRouteSet, err := s.loadRouteSet(ctx, notificationmodel.RouteScopeWorkspace, workspaceName)
 		if err == nil {
 			if !workspaceRouteSet.InheritGlobal {
@@ -1303,7 +1444,14 @@ func matchingSubscriptionEvents(setting *notificationmodel.Settings, subscriptio
 
 func (s *Service) matchingRouteEvents(ctx context.Context, routeSet *notificationmodel.RouteSet, route notificationmodel.Route, events []chatbridge.NotificationEvent) []chatbridge.NotificationEvent {
 	result := make([]chatbridge.NotificationEvent, 0, len(events))
+	destination := routeDestinationID(routeSet.Scope, routeSet.Workspace, route.ID)
 	for _, event := range events {
+		if event.Connection != nil {
+			if scoped, ok := s.connectionEventFor(event, destination, route.ChannelID); ok {
+				result = append(result, scoped)
+			}
+			continue
+		}
 		routeKey := event.DAGRouteKey()
 		if event.Status == nil || routeKey == "" {
 			continue
@@ -1356,41 +1504,24 @@ func (s *Service) sendEmail(ctx context.Context, target notificationmodel.Target
 		return err
 	}
 	if workspaceSettings == nil || workspaceSettings.SMTP == nil {
-		return errors.New("SMTP is not configured for notification email")
+		return safeErrorf("SMTP is not configured for notification email")
 	}
 	from := target.Email.From
 	if from == "" {
 		from = workspaceSettings.SMTP.From
 	}
 	if from == "" {
-		return errors.New("email sender is not configured")
+		return safeErrorf("email sender is not configured")
 	}
 	subject := emailSubjectForEvents(target.Email, events, s.publicURL())
 	attachments := []string{}
 	if target.Email.AttachLogs {
 		attachments = logAttachments(events)
 	}
-	mailerConfig, err := mailer.BuildConfig(
-		workspaceSettings.SMTP.Host,
-		workspaceSettings.SMTP.Port,
-		workspaceSettings.SMTP.Username,
-		workspaceSettings.SMTP.Password,
-		workspaceSettings.SMTP.OAuth,
-	)
-	if err != nil {
-		return fmt.Errorf("invalid SMTP configuration: %w", err)
-	}
-	err = mailer.New(mailerConfig).SendWithRecipients(
-		ctx,
-		from,
-		target.Email.To,
-		target.Email.Cc,
-		target.Email.Bcc,
-		subject,
-		emailBodyForEvents(target.Email.BodyTemplate, events, s.publicURL()),
-		attachments,
-	)
-	return err
+	body := emailBodyForEvents(target.Email.BodyTemplate, events, s.publicURL())
+	return s.sendSMTP(ctx, workspaceSettings.SMTP, func(client *mailer.Client) error {
+		return client.SendWithRecipients(ctx, from, target.Email.To, target.Email.Cc, target.Email.Bcc, subject, body, attachments)
+	})
 }
 
 func logAttachments(events []chatbridge.NotificationEvent) []string {
@@ -1467,7 +1598,7 @@ func (s *Service) sendWebhookBodyTemplate(
 		message := messageForEvents(target.Webhook.MessageTemplate, single, publicURL, nil)
 		body := []byte(renderWebhookBodyTemplate(target.Webhook.BodyTemplate, event, message, publicURL))
 		if !json.Valid(body) {
-			return errors.New("webhook body template did not render valid JSON")
+			return safeErrorf("webhook body template did not render valid JSON")
 		}
 		bodies = append(bodies, body)
 	}
@@ -1549,7 +1680,7 @@ func teamsThrottleError(body string) error {
 
 func (s *Service) sendTelegram(ctx context.Context, target notificationmodel.Target, events []chatbridge.NotificationEvent) error {
 	if target.Telegram == nil || target.Telegram.BotToken == "" || target.Telegram.ChatID == "" {
-		return errors.New("telegram bot token or chat id is not configured")
+		return safeErrorf("telegram bot token or chat id is not configured")
 	}
 	payload := map[string]any{
 		"chat_id": target.Telegram.ChatID,
@@ -1608,8 +1739,7 @@ func (s *Service) deliverRequest(req *http.Request, checkBody func(body string) 
 		_ = resp.Body.Close()
 	}()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		body := limitedResponseBody(resp.Body)
-		err := fmt.Errorf("notification endpoint returned HTTP %d%s", resp.StatusCode, body)
+		err := httpStatusError{code: resp.StatusCode, body: limitedResponseBody(resp.Body)}
 		if resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode >= 500 {
 			return temporaryDeliveryError{err: err}
 		}
@@ -1619,6 +1749,17 @@ func (s *Service) deliverRequest(req *http.Request, checkBody func(body string) 
 		return checkBody(readLimitedBody(resp.Body))
 	}
 	return nil
+}
+
+// httpStatusError reports a response outside 2xx. Its body can echo the
+// request, so safeDeliveryCause keeps only the status.
+type httpStatusError struct {
+	code int
+	body string
+}
+
+func (e httpStatusError) Error() string {
+	return fmt.Sprintf("notification endpoint returned HTTP %d%s", e.code, e.body)
 }
 
 type temporaryDeliveryError struct {
@@ -1697,27 +1838,27 @@ func validateOutboundURL(ctx context.Context, rawURL string, allowInsecureHTTP, 
 		return err
 	}
 	if req.URL.Scheme == "http" && !allowInsecureHTTP {
-		return errors.New("webhook url must use https unless allowInsecureHttp is enabled")
+		return safeErrorf("webhook url must use https unless allowInsecureHttp is enabled")
 	}
 	if req.URL.Scheme != "http" && req.URL.Scheme != "https" {
-		return errors.New("webhook url must use http or https")
+		return safeErrorf("webhook url must use http or https")
 	}
 	host := req.URL.Hostname()
 	if host == "" {
-		return errors.New("webhook url host is required")
+		return safeErrorf("webhook url host is required")
 	}
 	if allowPrivateNetwork {
 		return nil
 	}
 	if isPrivateHostLiteral(host) {
-		return errors.New("webhook url targets loopback or private network")
+		return safeErrorf("webhook url targets loopback or private network")
 	}
 	if addr, err := netip.ParseAddr(host); err == nil {
 		return rejectPrivateAddress(addr)
 	}
 	addrs, err := net.DefaultResolver.LookupIPAddr(ctx, host)
 	if err != nil {
-		return fmt.Errorf("resolve webhook host: %w", err)
+		return safeErrorf("resolve webhook host: %w", err)
 	}
 	for _, addr := range addrs {
 		if parsed, ok := netip.AddrFromSlice(addr.IP); ok {
@@ -1735,14 +1876,8 @@ func isPrivateHostLiteral(host string) bool {
 }
 
 func rejectPrivateAddress(addr netip.Addr) error {
-	addr = addr.Unmap()
-	if addr.IsLoopback() ||
-		addr.IsPrivate() ||
-		addr.IsLinkLocalUnicast() ||
-		addr.IsLinkLocalMulticast() ||
-		addr.IsMulticast() ||
-		addr.IsUnspecified() {
-		return errors.New("webhook url resolves to loopback or private network")
+	if netutil.IsPrivateAddr(addr) {
+		return safeErrorf("webhook url resolves to loopback or private network")
 	}
 	return nil
 }
@@ -1754,6 +1889,9 @@ func signWebhookBody(body []byte, secret string) string {
 }
 
 func titleForEvents(events []chatbridge.NotificationEvent) string {
+	if len(events) == 1 && events[0].Connection != nil {
+		return connectionTitle(events[0])
+	}
 	if len(events) == 0 || events[0].Status == nil {
 		return "DAG notification"
 	}
@@ -1789,6 +1927,14 @@ func emailSubjectForEvents(email *notificationmodel.EmailTarget, events []chatbr
 func bodyForEvents(events []chatbridge.NotificationEvent, publicURL string) string {
 	var b strings.Builder
 	for i, event := range events {
+		if event.Connection != nil {
+			if i > 0 {
+				b.WriteString("\n\n")
+			}
+			b.WriteString(connectionText(event, publicURL))
+			b.WriteString("\n")
+			continue
+		}
 		if event.Status == nil {
 			continue
 		}
@@ -1894,6 +2040,10 @@ func notificationTemplateValues(event chatbridge.NotificationEvent, publicURL st
 	}
 	if !event.ObservedAt.IsZero() {
 		values["event.observedAt"] = event.ObservedAt.Format(time.RFC3339)
+	}
+	if event.Connection != nil {
+		connectionTemplateValues(event, values)
+		return values
 	}
 	if event.Status == nil {
 		return values
@@ -2107,6 +2257,10 @@ func slackTextForEvents(template string, events []chatbridge.NotificationEvent, 
 func webhookPayloadForEvents(events []chatbridge.NotificationEvent, publicURL string) map[string]any {
 	items := make([]map[string]any, 0, len(events))
 	for _, event := range events {
+		if event.Connection != nil {
+			items = append(items, connectionWebhookItem(event, publicURL))
+			continue
+		}
 		if event.Status == nil {
 			continue
 		}

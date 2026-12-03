@@ -17,25 +17,38 @@ import (
 	"time"
 
 	api "github.com/dagucloud/dagu/v2/api/v1"
+	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 	"github.com/dagucloud/dagu/v2/internal/cmn/stringutil"
 )
 
 const defaultRemoteTimeout = 30 * time.Second
 
-// maxRemoteErrorBodyBytes bounds the error body read from a remote server so a
-// misbehaving server cannot force an arbitrary allocation.
+// maxRemoteErrorReadBytes bounds the error body read from a remote server so a
+// misbehaving server cannot force an arbitrary allocation. A refused inventory
+// import lists every rule it breaks, so the bound holds about 200,000 rules.
+const maxRemoteErrorReadBytes = 16 << 20
+
+// maxRemoteErrorBodyBytes bounds the message printed from an error body that
+// is not a JSON error.
 const maxRemoteErrorBodyBytes = 64 * 1024
 
 type remoteClient struct {
 	baseURL string
 	apiKey  string
-	client  *http.Client
+	// basicAuth, when set, authenticates in place of the API key.
+	basicAuth *config.AuthBasic
+	client    *http.Client
 }
 
 type remoteError struct {
 	StatusCode int
 	Message    string
+	// Rules are the broken rules a refused inventory change lists.
+	Rules []api.InventoryRuleError
+	// Refused are the carried steps that a refused start of selected steps
+	// lists.
+	Refused []api.CarriedStepCheck
 }
 
 func (e *remoteError) Error() string {
@@ -300,7 +313,12 @@ func (c *remoteClient) doWithQueryValues(ctx context.Context, method, path strin
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
-	req.Header.Set("Authorization", "Bearer "+c.apiKey)
+	switch {
+	case c.basicAuth != nil:
+		req.SetBasicAuth(c.basicAuth.Username, c.basicAuth.Password)
+	case c.apiKey != "":
+		req.Header.Set("Authorization", "Bearer "+c.apiKey)
+	}
 
 	resp, err := c.client.Do(req)
 	if err != nil {
@@ -321,13 +339,26 @@ func (c *remoteClient) doWithQueryValues(ctx context.Context, method, path strin
 }
 
 func decodeRemoteError(resp *http.Response) error {
-	data, _ := io.ReadAll(io.LimitReader(resp.Body, maxRemoteErrorBodyBytes+1))
+	data, _ := io.ReadAll(io.LimitReader(resp.Body, maxRemoteErrorReadBytes))
 	if len(data) == 0 {
 		return &remoteError{StatusCode: resp.StatusCode, Message: resp.Status}
 	}
-	var apiErr api.Error
-	if err := json.Unmarshal(data, &apiErr); err == nil && apiErr.Message != "" {
-		return &remoteError{StatusCode: resp.StatusCode, Message: apiErr.Message}
+	var apiErr struct {
+		Code    string                   `json:"code"`
+		Message string                   `json:"message"`
+		Errors  []api.InventoryRuleError `json:"errors"`
+		Details struct {
+			RefusedSteps []api.CarriedStepCheck `json:"refusedSteps"`
+		} `json:"details"`
+	}
+	if err := json.Unmarshal(data, &apiErr); err == nil {
+		switch {
+		case apiErr.Message != "":
+			return &remoteError{StatusCode: resp.StatusCode, Message: apiErr.Message, Rules: apiErr.Errors, Refused: apiErr.Details.RefusedSteps}
+		case apiErr.Code != "":
+			// A server error hides its cause and sends only its code.
+			return &remoteError{StatusCode: resp.StatusCode, Message: fmt.Sprintf("%s (%s)", resp.Status, apiErr.Code)}
+		}
 	}
 	msg := strings.TrimSpace(string(data))
 	if len(data) > maxRemoteErrorBodyBytes {

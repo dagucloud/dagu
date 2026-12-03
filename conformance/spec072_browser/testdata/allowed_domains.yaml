@@ -6,12 +6,25 @@ llm:
   provider: local
   model: test-model
   base_url: ${LLM_BASE_URL}
+# The steps take turns in one browser, each with its own allowed_domains.
+max_active_steps: 1
 steps:
   - id: checkout
     action: browser.run
     with:
       url: ${SHOP_URL}
       browser:
+        share: shop
         allowed_domains: [example.com]
       do:
         - act: Click the Place order button
+  # The sign-in page loads its script and images from hosts left out.
+  - id: signin
+    action: browser.run
+    with:
+      url: ${SHOP_URL}/signin
+      browser:
+        share: shop
+        allowed_domains: ["127.0.0.1"]
+      do:
+        - expect: {text: "Signed in", within: 1s}

@@ -1,5 +1,5 @@
 import { render, screen } from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
+import userEvent from '@/test/userEvent';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { UpdateBanner } from '@/components/UpdateBanner';
 import { ConfigContext, type Config } from '@/contexts/ConfigContext';

@@ -6,7 +6,7 @@ import { describe, expect, it, vi } from 'vitest';
 import type { StepView } from '../../contracts';
 import { RunEditor } from '../sections/RunEditor';
 import { runStep } from './fixtures';
-import { completionProviders } from './monacoMock';
+import { completionProviders, findFieldEditor } from './monacoMock';
 import {
   candidatesSample,
   referenceList,
@@ -85,7 +85,7 @@ describe('RunEditor', () => {
   it('completes references in a script', async () => {
     completionProviders.length = 0;
     setup({ ...oneLine, value: { name: 'build', run: 'make\nmake test' } });
-    await screen.findByTestId('monaco');
+    await findFieldEditor();
     expect(completionProviders.map((p) => p.language)).toEqual(['shell']);
   });
 
@@ -145,7 +145,7 @@ describe('RunEditor', () => {
 
   it('edits a multi-line script in the code editor', async () => {
     const onEdit = setup(runStep);
-    const editor = await screen.findByTestId('monaco');
+    const editor = await findFieldEditor();
     expect(editor).toHaveAttribute('data-language', 'shell');
     expect(editor).toHaveValue('make build\nmake test\n');
     fireEvent.change(editor, { target: { value: 'make build\nmake lint\n' } });
@@ -161,7 +161,7 @@ describe('RunEditor', () => {
 
   it('sends nothing when the script did not change', async () => {
     const onEdit = setup(runStep);
-    fireEvent.blur(await screen.findByTestId('monaco'));
+    fireEvent.blur(await findFieldEditor());
     expect(onEdit).not.toHaveBeenCalled();
   });
 
@@ -170,7 +170,7 @@ describe('RunEditor', () => {
     const toggle = screen.getByRole('button', { name: 'Multi-line' });
     expect(toggle).toHaveAttribute('aria-pressed', 'false');
     fireEvent.click(toggle);
-    expect(await screen.findByTestId('monaco')).toHaveValue('make build');
+    expect(await findFieldEditor()).toHaveValue('make build');
   });
 
   // The server refuses a top-level `shell` next to `run`.

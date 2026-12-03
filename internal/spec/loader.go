@@ -126,6 +126,23 @@ func DeferParamEvals() LoadOption {
 	}
 }
 
+// DeferAllParamEvals makes every param's eval wait for the run, as
+// DeferParamEvals does, also when a map-form worker_selector reads a value.
+// The selector then stays as written, so the load runs no eval command.
+func DeferAllParamEvals() LoadOption {
+	return func(o *buildOpts) {
+		o.Flags |= buildFlagDeferParamEval | buildFlagDeferAllParamEvals | buildFlagDeferWorkerSelector
+	}
+}
+
+// KeepActionWith makes each step written with action keep its with object
+// as written in ir.Step.ActionWith.
+func KeepActionWith() LoadOption {
+	return func(o *buildOpts) {
+		o.Flags |= buildFlagKeepActionWith
+	}
+}
+
 // OnlyMetadata sets the flag to load only metadata.
 func OnlyMetadata() LoadOption {
 	return func(o *buildOpts) {
@@ -226,6 +243,10 @@ func WithBuildEnvSnapshot(snapshot buildenv.Snapshot) LoadOption {
 //   - Resolved against the DAGsDir specified in options
 //   - If DAGsDir is not provided, the current working directory is used
 //   - For YAML files, the extension is optional
+//   - A name that resolves to a test file fails with ErrTestFile
+//
+// A test file given by path loads as a DAG, and when that fails, the error
+// also wraps ErrTestFile.
 //
 // This approach provides a flexible way to load ir.DAG definitions from multiple sources
 // while supporting customization through the LoadOptions.
@@ -436,7 +457,13 @@ func loadDAG(ctx buildContext, nameOrPath string) (*ir.DAG, error) {
 	if err != nil {
 		return loadDAGFailure(ctx, filePath, fmt.Errorf("failed to read file %q: %w", filePath, err))
 	}
-	return loadDAGData(ctx, data, filePath)
+	dag, err := loadDAGData(ctx, data, filePath)
+	// An explicit path loads as given, so a test file can reach here. When it
+	// fails to load as a DAG, the error points at the command that runs it.
+	if err != nil && IsTestFile(filePath) {
+		return nil, fmt.Errorf("%s: %w: %w", filePath, ErrTestFile, err)
+	}
+	return dag, err
 }
 
 func loadDAGData(ctx buildContext, data []byte, filePath string) (*ir.DAG, error) {
@@ -553,7 +580,7 @@ func loadDAGsFromData(ctx buildContext, data []byte, filePath string, base *base
 		fileWorkspace = workspaceNameFromDocument(docs[0].data)
 		fileBase, err = loadEffectiveBaseDefinition(ctx.opts, docs[0].data, base)
 		if err != nil {
-			return nil, fmt.Errorf("failed to process document %d: %w", docs[0].index, err)
+			return nil, documentError(docs, docs[0].index, err)
 		}
 	}
 
@@ -565,13 +592,13 @@ func loadDAGsFromData(ctx buildContext, data []byte, filePath string, base *base
 			baseWorkspace = name
 			docBase, err = loadEffectiveBaseDefinition(ctx.opts, doc.data, base)
 			if err != nil {
-				return nil, fmt.Errorf("failed to process document %d: %w", doc.index, err)
+				return nil, documentError(docs, doc.index, err)
 			}
 		}
 
 		dag, err := processDAGDocument(buildDocumentContext(ctx, doc.index), doc.data, docBase, filePath, data)
 		if err != nil {
-			return nil, fmt.Errorf("failed to process document %d: %w", doc.index, err)
+			return nil, documentError(docs, doc.index, err)
 		}
 		dag.BaseConfigWorkspace = &baseWorkspace
 		dags = append(dags, dag)
@@ -580,6 +607,15 @@ func loadDAGsFromData(ctx buildContext, data []byte, filePath string, base *base
 		return nil, err
 	}
 	return dags, nil
+}
+
+// documentError returns the error of the document at index. In a file of
+// several documents it names the document; in a file of one it is err.
+func documentError(docs []dagDocument, index int, err error) error {
+	if len(docs) == 1 {
+		return err
+	}
+	return fmt.Errorf("failed to process document %d: %w", index, err)
 }
 
 // decodeDocuments splits a YAML stream into non-empty manifest documents.
@@ -624,6 +660,20 @@ func decodeDocuments(data []byte) ([]dagDocument, error) {
 		docs = append(docs, dagDocument{index: len(docs), data: doc})
 	}
 	return docs, nil
+}
+
+// Documents returns the non-empty documents of a DAG file as values, in
+// order: the DAG, then the local sub-DAGs that the file defines.
+func Documents(data []byte) ([]map[string]any, error) {
+	docs, err := decodeDocuments(data)
+	if err != nil {
+		return nil, err
+	}
+	values := make([]map[string]any, 0, len(docs))
+	for _, doc := range docs {
+		values = append(values, doc.data)
+	}
+	return values, nil
 }
 
 // loadBaseDefinition loads and decodes the optional base manifest.
@@ -828,7 +878,7 @@ func mergeDefinitionMaps(base, override map[string]any) (map[string]any, error) 
 		baseMap, baseIsMap := baseValue.(map[string]any)
 		overrideMap, overrideIsMap := overrideValue.(map[string]any)
 		if key == "smtp" && ok && baseIsMap && overrideIsMap &&
-			(smtpMapUsesOAuth(baseMap) || smtpMapUsesOAuth(overrideMap)) {
+			(smtpMapUsesToken(baseMap) || smtpMapUsesToken(overrideMap)) {
 			merged[key] = cloneAny(overrideValue)
 			continue
 		}
@@ -872,9 +922,12 @@ func mailAccountKey(address string) string {
 	return strings.ToLower(strings.TrimSpace(address))
 }
 
-func smtpMapUsesOAuth(value map[string]any) bool {
+// smtpMapUsesToken reports whether an smtp map signs in with an OAuth
+// token, from an oauth block or a connection.
+func smtpMapUsesToken(value map[string]any) bool {
 	oauth, ok := value["oauth"]
-	return ok && oauth != nil
+	connection, named := value["connection"]
+	return (ok && oauth != nil) || (named && connection != nil)
 }
 
 func mergeBaseEnvRaw(base, override any) (any, error) {
@@ -1060,6 +1113,12 @@ func defaultName(file string) string {
 // resolveYamlFilePath resolves the YAML file path.
 // If the file name does not have an extension, it appends ".yaml".
 func resolveYamlFilePath(ctx buildContext, file string) (string, error) {
+	return ResolveDAGFile(file, ctx.opts.DAGsDir)
+}
+
+// ResolveDAGFile returns the absolute path of the file that Load reads for
+// file, a DAG file path or name, with dagsDir as its DAGs directory.
+func ResolveDAGFile(file, dagsDir string) (string, error) {
 	file = strings.TrimSpace(file)
 	if file == "" {
 		return "", errors.New("file path is required")
@@ -1078,11 +1137,15 @@ func resolveYamlFilePath(ctx buildContext, file string) (string, error) {
 		return absFile, nil
 	}
 
-	if ctx.opts.DAGsDir != "" {
-		file = filepath.Join(ctx.opts.DAGsDir, file)
+	if dagsDir != "" {
+		file = filepath.Join(dagsDir, file)
 	}
 
 	file = fileutil.EnsureYAMLExtension(file)
+	// A name lookup never yields a test file, even one written as a DAG.
+	if IsTestFile(file) {
+		return "", fmt.Errorf("%s: %w", file, ErrTestFile)
+	}
 
 	return filepath.Abs(file)
 }

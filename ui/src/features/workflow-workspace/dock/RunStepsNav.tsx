@@ -16,6 +16,7 @@ import { useStepSubRunsOpener } from '../step/useStepRunActions';
 import { useDockCommands } from './DockContext';
 import { RunStepList } from './RunStepList';
 import { stepReuse } from './stepReuse';
+import { useIsServiceDag } from '../data/useServiceDag';
 import { useDockStep } from './useDockStep';
 
 /**
@@ -35,7 +36,7 @@ export function RunStepsNav({
   const { ts } = useI18n();
   const run = useWorkspaceRun();
   const { handle } = useWorkspaceEditor();
-  const { openRunLog, openStep } = useDockCommands();
+  const { openRunLog, openStep, setTab } = useDockCommands();
   const selected = useDockStep();
   const subRuns = useStepSubRunsOpener();
 
@@ -61,7 +62,12 @@ export function RunStepsNav({
 
   const openSubRun = (step: string, opts: { newTab: boolean }) => {
     const node = runNode(run, step);
-    if (node) subRuns.open(node, details, opts);
+    // The children of a step with nodes are read a page at a time in the
+    // Nodes tab, with the step's column marked.
+    if (node?.nodeRuns) {
+      openStep(step, { keepTab: true });
+      setTab('nodes', { user: true });
+    } else if (node) subRuns.open(node, details, opts);
   };
 
   return (
@@ -112,6 +118,7 @@ export function RunStepPicker({
   const { ts } = useI18n();
   const run = useWorkspaceRun();
   const selected = useDockStep();
+  const service = useIsServiceDag();
   const details = run.details;
   const reuses = useMemo(
     () => (details ? stepReuse(details) : null),
@@ -120,7 +127,7 @@ export function RunStepPicker({
   if (!run.hasRun || !details) return null;
   const node = selected === null ? undefined : runNode(run, selected);
   const reuse = selected === null ? undefined : reuses?.get(selected);
-  const healthy = runDisplayStatus(details).healthy;
+  const healthy = runDisplayStatus(details, { service }).healthy;
   // The dots are decorative: the button says the status once, after the name.
   // A step of the URL that the run does not have has no status of its own.
   const status = node

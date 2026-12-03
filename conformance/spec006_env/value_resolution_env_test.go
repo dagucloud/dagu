@@ -4,8 +4,12 @@
 package spec006_env_test
 
 import (
+	"fmt"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"runtime"
+	"sync"
 	"testing"
 
 	"github.com/dagucloud/dagu/v2/conformance/harness"
@@ -383,6 +387,9 @@ func TestRuntime(t *testing.T) {
 				// The built-in secret store's key, in the form Dagu generates.
 				"DAGU_ENCRYPTION_KEY=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
 				"DAGU_SECRETS_VAULT_TOKEN=conformance-vault-token",
+				// Both spellings Dagu reads worker.invite from.
+				"DAGU_WORKER_INVITE=dagu1.conformance.invite",
+				"DAGU_WORKER.INVITE=dagu1.conformance.invite",
 				"DAGU_CONFORMANCE_SETTING=visible",
 			},
 			"start",
@@ -390,7 +397,7 @@ func TestRuntime(t *testing.T) {
 		)
 		result.ExpectExitCode(0)
 		dagu.ExpectFileContent("dagu-credentials-env.txt",
-			"DAGU_ENCRYPTION_KEY unset\nDAGU_SECRETS_VAULT_TOKEN unset\nDAGU_CONFORMANCE_SETTING=visible\nFROM_ROOT_ENV=${DAGU_SECRETS_VAULT_TOKEN}\nFROM_ENV_REF=${env.DAGU_ENCRYPTION_KEY}\n")
+			"DAGU_ENCRYPTION_KEY unset\nDAGU_SECRETS_VAULT_TOKEN unset\nDAGU_WORKER_INVITE unset\nDAGU_WORKER.INVITE unset\nDAGU_CONFORMANCE_SETTING=visible\nFROM_ROOT_ENV=${DAGU_SECRETS_VAULT_TOKEN}\nFROM_ENV_REF=${env.DAGU_ENCRYPTION_KEY}\n")
 		dagu.ExpectFileContent("dagu-credentials-expansion.txt",
 			"$DAGU_ENCRYPTION_KEY|${DAGU_SECRETS_VAULT_TOKEN}|visible\n")
 	})
@@ -492,6 +499,25 @@ func buildEnvWriter(t *testing.T, dagu *harness.Runner) {
 	buildTestTool(t, dagu, "write_env")
 }
 
+// toolDir holds the test tools, each built once for every test that uses it.
+var (
+	toolDir    string
+	toolBuilds sync.Map // tool name to func() ([]byte, error)
+)
+
+func TestMain(m *testing.M) {
+	dir, err := os.MkdirTemp("", "spec006-tools-")
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+	toolDir = dir
+	code := m.Run()
+	_ = os.RemoveAll(dir)
+	os.Exit(code)
+}
+
+// buildTestTool puts the tool built from testdata/<name>.go in the project.
 func buildTestTool(t *testing.T, dagu *harness.Runner, name string) {
 	t.Helper()
 
@@ -499,7 +525,15 @@ func buildTestTool(t *testing.T, dagu *harness.Runner, name string) {
 	if runtime.GOOS == "windows" {
 		binary += ".exe"
 	}
-	cmd := exec.CommandContext(t.Context(), "go", "build", "-o", dagu.ProjectPath(binary), "testdata/"+name+".go")
-	output, err := cmd.CombinedOutput()
-	require.NoError(t, err, "%s", output)
+	build, _ := toolBuilds.LoadOrStore(name, sync.OnceValues(func() ([]byte, error) {
+		path := filepath.Join(toolDir, binary)
+		output, err := exec.Command("go", "build", "-o", path, "testdata/"+name+".go").CombinedOutput()
+		if err != nil {
+			return nil, fmt.Errorf("build %s: %w\n%s", name, err, output)
+		}
+		return os.ReadFile(path)
+	}))
+	data, err := build.(func() ([]byte, error))()
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(dagu.ProjectPath(binary), data, 0o755))
 }

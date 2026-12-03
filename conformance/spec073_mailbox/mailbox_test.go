@@ -198,6 +198,10 @@ func TestMailboxErrors(t *testing.T) {
 		{"reply_without_mailbox.yaml", "start", "in_reply_to requires mailbox"},
 		{"scopes_on_google_refresh.yaml", "validate", `oauth.scopes is not valid for provider "google_refresh"`},
 		{"server_on_gmail_api_account.yaml", "validate", `mail account "user@example.com": imap is not used by a google account with oauth, which uses the Gmail API`},
+		{"connection_and_password.yaml", "validate", `mail account "user@example.com": connection cannot be combined with password or oauth`},
+		{"connection_reference.yaml", "validate", `mail account "user@example.com": connection "${MAIL_CONNECTION}" must be a literal name, not a reference`},
+		{"connection_skip_tls_verify.yaml", "validate", `mail account "user@example.com": imap.skip_tls_verify cannot be combined with connection`},
+		{"connection_tls_cert_sha256.yaml", "validate", `mail account "user@example.com": smtp.tls_cert_sha256 cannot be combined with connection`},
 	} {
 		t.Run(tc.file, func(t *testing.T) {
 			t.Parallel()

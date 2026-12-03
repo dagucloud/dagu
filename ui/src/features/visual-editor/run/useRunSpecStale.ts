@@ -10,12 +10,17 @@ import {
   type RunSpecDiff,
   type RunSpecNames,
 } from './runSpecDiff';
+import type { DagType } from '../contracts';
 
 interface RunSpecs {
   /** The definition of the run; undefined until it is loaded. */
   run: string | undefined;
   /** The saved definition; undefined until it is loaded. */
   saved: string | undefined;
+  /** The type that the server built for the definition of the run. */
+  runType: DagType | undefined;
+  /** The type that the server built for the saved definition. */
+  savedType: DagType | undefined;
 }
 
 // The API has no file modification time, so the definitions are compared.
@@ -44,7 +49,12 @@ function useRunSpecs(p: {
       ? { params: { path: { fileName: p.fileName }, query: { remoteNode } } }
       : null
   );
-  return { run: runSpec.data?.spec, saved: savedSpec.data?.spec };
+  return {
+    run: runSpec.data?.spec,
+    saved: savedSpec.data?.spec,
+    runType: runSpec.data?.type,
+    savedType: savedSpec.data?.dag?.type,
+  };
 }
 
 /**
@@ -82,11 +92,17 @@ export function useRunSpecDiff(p: {
   const specs = useRunSpecs({ ...p, skipSaved: p.liveText !== undefined });
   const live = p.liveText ?? specs.saved;
   const { names } = p;
+  const liveType =
+    p.liveText !== undefined ? names?.live?.type : specs.savedType;
+  const { runType } = specs;
   return useMemo(
     () =>
       p.runId === null || specs.run === undefined || live === undefined
         ? null
-        : diffRunSpec(specs.run, live, names),
-    [p.runId, specs.run, live, names]
+        : diffRunSpec(specs.run, live, names, {
+            snapshot: runType,
+            live: liveType,
+          }),
+    [p.runId, specs.run, live, names, runType, liveType]
   );
 }

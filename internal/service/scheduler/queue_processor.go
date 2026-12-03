@@ -114,6 +114,7 @@ type QueueProcessor struct {
 	isPaused               IsPausedFunc
 	queues                 sync.Map // map[string]*queue
 	wakeUpCh               chan struct{}
+	runEndCh               chan struct{} // wakes a pass the minimum interval does not hold back
 	dispatchHandoffs       chan struct{}
 	quit                   chan struct{}
 	wg                     sync.WaitGroup
@@ -122,6 +123,8 @@ type QueueProcessor struct {
 	lock                   sync.Mutex
 	backoffConfig          BackoffConfig
 	leaseStaleThreshold    time.Duration
+	scanItemLimit          int
+	fallbackInterval       time.Duration
 }
 
 type queue struct {
@@ -327,6 +330,7 @@ func NewQueueProcessor(
 		procRepository:   procRepository,
 		dagExecutor:      dagExecutor,
 		wakeUpCh:         make(chan struct{}, 1),
+		runEndCh:         make(chan struct{}, 1),
 		dispatchHandoffs: make(chan struct{}, maxConcurrentDispatchHandoffs),
 		quit:             make(chan struct{}),
 		// Seed prevTime in the past so Start()'s initial wake-up is not
@@ -336,6 +340,8 @@ func NewQueueProcessor(
 		leaseStaleThreshold: dagrun.DefaultStaleLeaseThreshold,
 		workerStaleAfter:    dispatch.DefaultStaleWorkerHeartbeatThreshold,
 		isSuspended:         func(context.Context, string) (bool, error) { return false, nil },
+		scanItemLimit:       queueScanItemLimit,
+		fallbackInterval:    queueProcessFallbackInterval,
 	}
 
 	for _, opt := range opts {
@@ -392,25 +398,32 @@ func (p *QueueProcessor) Stop() {
 
 func (p *QueueProcessor) loop(ctx context.Context) {
 	for {
+		runEnded := false
 		select {
 		case <-ctx.Done():
 			return
 		case <-p.quit:
 			return
 		case <-p.wakeUpCh:
-		case <-time.After(queueProcessFallbackInterval):
+		case <-p.runEndCh:
+			runEnded = true
+		case <-time.After(p.fallbackInterval):
 			// wake up the queue processor on interval in case event is missed
 		}
 
-		// Prevent too frequent execution
-		select {
-		case <-ctx.Done():
-			return
-		case <-p.quit:
-			return
-		case <-time.After(time.Until(p.prevTime.Add(queueProcessMinInterval))):
-			p.prevTime = time.Now()
+		// Prevent too frequent execution. A run's end frees a slot of its
+		// queue, so the pass it wakes is not held back.
+		if !runEnded {
+			select {
+			case <-ctx.Done():
+				return
+			case <-p.quit:
+				return
+			case <-p.runEndCh:
+			case <-time.After(time.Until(p.prevTime.Add(queueProcessMinInterval))):
+			}
 		}
+		p.prevTime = time.Now()
 
 		// Now process each queue
 		queueList, err := p.queueStore.QueueList(ctx)
@@ -507,6 +520,7 @@ func (p *QueueProcessor) newQueueDispatcher() *queueDispatcher {
 		leaseStaleThreshold:    p.leaseStaleThreshold,
 		isClosed:               p.isClosed,
 		wakeUp:                 p.wakeUp,
+		runEnded:               p.runEnded,
 		acquireDispatchHandoff: p.acquireDispatchHandoff,
 	})
 }
@@ -628,7 +642,11 @@ func (p *QueueProcessor) processQueueItems(
 		}(item)
 	}
 	wg.Wait()
-	q.deferScan(generation, time.Now().Add(queueProcessFallbackInterval))
+	retryAt := time.Now().Add(p.fallbackInterval)
+	if dispatcher.admissionLost.Load() {
+		retryAt = time.Now()
+	}
+	q.deferScan(generation, retryAt)
 	p.wakeUp()
 }
 
@@ -638,7 +656,7 @@ func (p *QueueProcessor) parkQueueScan(q *queue, generation queueScanGeneration)
 }
 
 func (p *QueueProcessor) finishQueueScan(q *queue, generation queueScanGeneration, retryNeeded bool) {
-	q.finishScan(generation, retryNeeded, time.Now().Add(queueProcessFallbackInterval))
+	q.finishScan(generation, retryNeeded, time.Now().Add(p.fallbackInterval))
 	p.wakeUp()
 }
 
@@ -661,7 +679,7 @@ func (p *QueueProcessor) listQueueScanPage(
 			ctx,
 			queueName,
 			rotatingCursor,
-			queueScanItemLimit-queueHeadItemLimit,
+			p.scanItemLimit-queueHeadItemLimit,
 		)
 		if errors.Is(err, pagination.ErrInvalidCursor) && attempt == 0 {
 			logger.Debug(ctx, "Queue scan cursor invalidated; restarting from head")
@@ -672,7 +690,7 @@ func (p *QueueProcessor) listQueueScanPage(
 			return pagination.CursorResult[queuedomain.QueuedItemData]{}, err
 		}
 
-		items := make([]queuedomain.QueuedItemData, 0, queueScanItemLimit)
+		items := make([]queuedomain.QueuedItemData, 0, p.scanItemLimit)
 		items = append(items, head.Items...)
 		seen := map[string]struct{}{head.Items[0].ID(): {}}
 		for _, item := range rotating.Items {
@@ -744,6 +762,14 @@ func currentStatusString(status *ir.DAGRunStatus) string {
 func (p *QueueProcessor) wakeUp() {
 	select {
 	case p.wakeUpCh <- struct{}{}:
+	default:
+	}
+}
+
+// runEnded wakes a pass at once after a run this processor started ends.
+func (p *QueueProcessor) runEnded() {
+	select {
+	case p.runEndCh <- struct{}{}:
 	default:
 	}
 }

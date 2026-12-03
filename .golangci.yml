@@ -20,26 +20,39 @@ linters:
     - misspell
     - exhaustive
     - revive
+    - forbidigo
   exclusions:
     rules:
       - path: _test\.go
         linters:
           - gosec
+          - forbidigo
+      - path: internal/cmn/fileutil/
+        linters:
+          - forbidigo
       - path: \.pb\.go
         linters:
           - gosec
+    # Each path is a regular expression matched anywhere in a file's path,
+    # so they are anchored: "ui" alone also matched internal/runtime/builtin.
     paths:
-      - .github
-      - .vscode
-      - node_modules
-      - local
-      - config
-      - scripts
-      - ui
-      - docs
-      - gen
-      - filenotify
+      - ^\.github/
+      - ^\.vscode/
+      - (^|/)node_modules/
+      - ^\.local/
+      - ^config/
+      - ^scripts/
+      - ^ui/
+      - ^docs/
+      - ^internal/cmn/filenotify/
   settings:
+    forbidigo:
+      analyze-types: true
+      forbid:
+        - pattern: ^os\.File\.Sync$
+          msg: use fileutil.Sync, which syncs regular files only and is skipped in test binaries
+        - pattern: ^os\.O_SYNC$
+          msg: use fileutil.SyncWritesFlag, which test binaries leave out
     revive:
       severity: error
       confidence: 0.8

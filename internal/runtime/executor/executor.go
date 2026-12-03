@@ -125,10 +125,25 @@ type NodesExecutor interface {
 type NodeRun struct {
 	// Node is the node's name.
 	Node string
-	// Disabled reports a node that does not run, and so has no Run.
+	// Disabled reports a node that does not run. It has a Run only when an
+	// earlier attempt of the step gave it a child run.
 	Disabled bool
+	// Removed reports a node of a retried step that has left the inventory.
+	// It does not run.
+	Removed bool
+	// Reuse reports a node of a retried step whose child run succeeded. The
+	// step keeps that run's result without running it again.
+	Reuse bool
+	// Worker reports a worker node, whose child run runs on that worker.
+	Worker bool
 	// Run starts the child run bound to the node.
 	Run RunParams
+}
+
+// Runs reports whether the node has a child run in the step: one that runs,
+// or one whose earlier result the step keeps.
+func (n NodeRun) Runs() bool {
+	return !n.Disabled && !n.Removed
 }
 
 // RunParams holds the parameters for running a sub DAG.
@@ -141,8 +156,11 @@ type RunParams struct {
 	// PassedEnv holds resolved "KEY=value" pairs the parent opted to share
 	// with the child run via the step's pass_env field.
 	PassedEnv []string
-	// Node names the inventory node the child run is bound to (RFC 013).
+	// Node names the node the child run is bound to (RFC 013).
 	Node string
+	// TargetWorkerID names the worker the child run runs on: the worker node
+	// it is bound to.
+	TargetWorkerID string
 }
 
 // ChatMessageHandler is an interface for executors that handle chat session messages.
@@ -182,6 +200,13 @@ type SubRunProvider interface {
 	GetSubRuns() []ir.SubDAGRun
 }
 
+// ConnectionCauseProvider is implemented by executors that run sub-DAG runs.
+// It reports the connections that caused the failure of those runs, when
+// each failed run had one, or nil.
+type ConnectionCauseProvider interface {
+	ConnectionCause() []string
+}
+
 // StatusDetailsProvider reports independently tracked executions within a node.
 type StatusDetailsProvider interface {
 	GetStatusDetails() []ir.NodeStatusDetail
@@ -192,6 +217,14 @@ type StatusDetailsProvider interface {
 // for debugging and visibility purposes.
 type ToolDefinitionProvider interface {
 	GetToolDefinitions() []ir.ToolDefinition
+}
+
+// UntrustedRunner is implemented by executors that can run an untrusted step
+// (Spec 103). Such an executor starts each process of the step through
+// untrusted.StartManagedProcess, which applies the rules of an untrusted step.
+// The runtime refuses an untrusted step whose executor does not implement it.
+type UntrustedRunner interface {
+	RunsUntrusted()
 }
 
 // OutputsProvider is implemented by executors that publish DAG/action outputs.
@@ -211,4 +244,23 @@ type OutputsValueProvider interface {
 type DeclaredOutputsProvider interface {
 	OutputsProvider
 	PublishesDeclaredOutputs() bool
+}
+
+// NamedOutputsPublisher is implemented by executors that publish every named
+// output of their step, such as a mocked action. Their outputs replace what
+// the step's output file, output_schema, object-form output, stdout.outputs,
+// and action would publish, and reach the references and run outputs those
+// sources reach. An output declared under Spec 012 publishes as text, and a
+// json one as its JSON text. String-form output still captures stdout.
+type NamedOutputsPublisher interface {
+	// NamedOutputs returns the value of each named output, by name, that a
+	// successful execution publishes.
+	NamedOutputs() map[string]any
+}
+
+// SecretMaskerAware is implemented by executors that learn secret values
+// while they run, such as a token that a forced refresh mints. The step's
+// logs and outputs mask each value passed to mask from then on.
+type SecretMaskerAware interface {
+	SetSecretMasker(mask func(values ...string))
 }

@@ -2,9 +2,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
+import userEvent from '@/test/userEvent';
 import { createRef } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { NodeStatus } from '@/api/v1/schema';
 import { UserPreferencesProvider } from '@/contexts/UserPreference';
 import type { CanvasViewHandle, VisualCanvasProps } from '../../contracts';
 import {
@@ -19,7 +20,9 @@ import { CanvasOverlayInsetContext } from '../overlayInset';
 import { CanvasToolbarHostContext } from '../toolbarHost';
 import { buildCanvasGraph } from '../graph';
 import { CANVAS_DETAILS_KEY } from '../useCanvasDetails';
+import { statusCardClass } from '../statusStyle';
 import { agentColumns } from '../layout';
+import { AUTO_FIT_SETTLE_MS } from '../useAutoFit';
 import { neighbourStep } from '../neighbours';
 import type { CanvasKeyHandlers } from '../useCanvasKeymap';
 import { EDGE_HOVER_SETTLE_MS } from '../engine/edgeParts';
@@ -1198,6 +1201,124 @@ describe('VisualCanvas', () => {
         );
       });
 
+      // A panel that opens, changes or closes never changes the zoom, once
+      // the canvas has been shown for a while.
+      describe('with a panel that comes and goes', () => {
+        const withPanel = (right: number, top = 0) => (
+          <UserPreferencesProvider>
+            <CanvasOverlayInsetContext.Provider value={{ right, top }}>
+              <VisualCanvas
+                graph={graph}
+                direction="TB"
+                selected={null}
+                frozen={false}
+                readOnly={false}
+                catalog={catalogSample}
+                onSelect={vi.fn()}
+                onEdit={vi.fn()}
+                onCommand={vi.fn()}
+              />
+            </CanvasOverlayInsetContext.Provider>
+          </UserPreferencesProvider>
+        );
+        // The zoom that a fit gives with this panel from the start.
+        function fittedZoom(right: number) {
+          const first = render(withPanel(right));
+          const { zoom } = viewport();
+          first.unmount();
+          return zoom;
+        }
+
+        beforeEach(() => {
+          vi.useFakeTimers();
+          // The graph is narrow: only the panel of 700 px leaves it too
+          // little width for the zoom of the fit with no panel.
+          sizes.width = 1000;
+          sizes.height = 900;
+        });
+        afterEach(() => vi.useRealTimers());
+
+        it('keeps the zoom when a panel opens and closes', () => {
+          const { rerender } = render(withPanel(0));
+          const { zoom } = viewport();
+          act(() => vi.advanceTimersByTime(AUTO_FIT_SETTLE_MS + 1));
+          rerender(withPanel(700));
+          expect(viewport().zoom).toBe(zoom);
+          rerender(withPanel(0));
+          expect(viewport().zoom).toBe(zoom);
+        });
+
+        // The fit of each later room has a larger zoom than the first one:
+        // the view never takes it, and only pans.
+        it('keeps the zoom when a panel gives its place to another one', () => {
+          const first = fittedZoom(700);
+          expect(first).toBeLessThan(fittedZoom(500));
+          const { rerender } = render(withPanel(700));
+          act(() => vi.advanceTimersByTime(AUTO_FIT_SETTLE_MS + 1));
+          rerender(withPanel(500));
+          expect(viewport().zoom).toBe(first);
+          rerender(withPanel(700));
+          rerender(withPanel(300));
+          expect(viewport().zoom).toBe(first);
+        });
+
+        // The first fit, with the panel open, is the zoom of the page.
+        it('keeps the zoom of the first fit when the panel closes', () => {
+          const first = fittedZoom(700);
+          expect(first).toBeLessThan(fittedZoom(0));
+          const { rerender } = render(withPanel(700));
+          act(() => vi.advanceTimersByTime(AUTO_FIT_SETTLE_MS + 1));
+          rerender(withPanel(0));
+          expect(viewport().zoom).toBe(first);
+        });
+
+        it('gives the graph its place back when the zoom holds', () => {
+          const { rerender } = render(withPanel(0));
+          const before = viewport();
+          act(() => vi.advanceTimersByTime(AUTO_FIT_SETTLE_MS + 1));
+          rerender(withPanel(700));
+          rerender(withPanel(0));
+          expect(viewport()).toEqual(before);
+        });
+
+        // The fit of the room without the panel has a larger zoom: the view
+        // keeps its zoom, and the graph takes the middle of that room.
+        it('centres the graph in the room that a closed panel gives back', () => {
+          const middle = () => {
+            const rects = graph.nodes.map((n) => nodeScreenRect(n.key));
+            return (
+              (Math.min(...rects.map((r) => r.left)) +
+                Math.max(...rects.map((r) => r.right))) /
+              2
+            );
+          };
+          const open = render(withPanel(0));
+          const fitted = middle();
+          open.unmount();
+          const first = fittedZoom(700);
+          const { rerender } = render(withPanel(700));
+          expect(middle()).toBeLessThan(fitted - 100);
+          act(() => vi.advanceTimersByTime(AUTO_FIT_SETTLE_MS + 1));
+          rerender(withPanel(0));
+          expect(viewport().zoom).toBe(first);
+          expect(middle()).toBeCloseTo(fitted, 1);
+        });
+
+        // A notice that grows over an empty part of the canvas does not move
+        // the graph.
+        it('keeps the graph in place under a notice that leaves it in view', () => {
+          const { rerender } = render(withPanel(0));
+          const before = viewport();
+          const rects = graph.nodes.map((n) => nodeScreenRect(n.key));
+          // The notice ends above the graph, and below the toolbar inset.
+          const top = Math.floor(Math.min(...rects.map((r) => r.top))) - 40;
+          expect(top).toBeGreaterThan(72);
+          act(() => vi.advanceTimersByTime(AUTO_FIT_SETTLE_MS + 1));
+          rerender(withPanel(0, top));
+          expect(viewport()).toEqual(before);
+        });
+      });
+
       // The fit keeps its content clear of the panel.
       it('fits the graph in the part that the panel leaves free', () => {
         sizes.width = 1000;
@@ -1431,6 +1552,19 @@ describe('VisualCanvas', () => {
           );
         });
       };
+      // Ends the first moments of the canvas, in which a resize fits again.
+      const settleCanvas = () => {
+        act(() => {
+          vi.advanceTimersByTime(AUTO_FIT_SETTLE_MS + 1);
+        });
+      };
+      const graphBox = () => {
+        const rects = graph.nodes.map((n) => nodeScreenRect(n.key));
+        return {
+          top: Math.min(...rects.map((r) => r.top)),
+          bottom: Math.max(...rects.map((r) => r.bottom)),
+        };
+      };
       const inFreeArea = (key: string) => {
         const rect = nodeScreenRect(key);
         expect(rect.top).toBeGreaterThanOrEqual(72);
@@ -1483,6 +1617,132 @@ describe('VisualCanvas', () => {
           vi.advanceTimersByTime(300);
         });
         inFreeArea('steps[8]');
+      });
+
+      // A dock that opens under the canvas takes its height. With no step
+      // selected, the graph moves up only as far as the dock would cut it,
+      // and goes back to its fit when the dock closes. The zoom stays.
+      it('keeps the graph clear of a dock that opens, at the same zoom', () => {
+        vi.useFakeTimers();
+        sizes.height = 900;
+        renderWithView({ direction: 'TB' });
+        resize(1000, 900);
+        settleCanvas();
+        const before = viewport();
+        const box = graphBox();
+        // Room for the graph between the insets (72 px and 48 px), but not
+        // at its place.
+        const height = Math.ceil(box.bottom - box.top) + 72 + 48 + 16;
+        expect(box.bottom).toBeGreaterThan(height - 48);
+        resize(1000, height);
+        act(() => {
+          vi.advanceTimersByTime(300);
+        });
+        const after = viewport();
+        expect(after.zoom).toBe(before.zoom);
+        expect(after.x).toBe(before.x);
+        expect(graphBox().top).toBeGreaterThanOrEqual(72);
+        expect(graphBox().bottom).toBeLessThanOrEqual(height - 48 + 0.5);
+
+        resize(1000, 900);
+        act(() => {
+          vi.advanceTimersByTime(300);
+        });
+        expect(viewport()).toEqual(before);
+      });
+
+      it('keeps the graph in place when a dock leaves it in view', () => {
+        vi.useFakeTimers();
+        sizes.height = 900;
+        renderWithView({ direction: 'TB' });
+        resize(1000, 900);
+        settleCanvas();
+        const before = viewport();
+        // The graph ends 8 px above the bottom inset of 48 px.
+        resize(1000, Math.ceil(graphBox().bottom) + 8 + 48);
+        act(() => {
+          vi.advanceTimersByTime(300);
+        });
+        expect(viewport()).toEqual(before);
+      });
+
+      // A panel that shrinks the canvas moves the graph only if it must: a
+      // graph that stays in the free area keeps its place and its zoom.
+      it('keeps the graph in place when a panel leaves it in view', () => {
+        vi.useFakeTimers();
+        sizes.width = 1000;
+        sizes.height = 600;
+        renderWithView({ direction: 'TB' });
+        resize(1000, 600);
+        settleCanvas();
+        const before = viewport();
+        const rects = graph.nodes.map((n) => nodeScreenRect(n.key));
+        const right = Math.max(...rects.map((r) => r.right));
+        // The panel leaves the whole graph in view.
+        resize(Math.ceil(right) + 24, 600);
+        act(() => {
+          vi.advanceTimersByTime(300);
+        });
+        expect(viewport()).toEqual(before);
+      });
+
+      it('pans the graph, and keeps its zoom, when a panel would cover it', () => {
+        vi.useFakeTimers();
+        sizes.width = 1000;
+        sizes.height = 600;
+        renderWithView({ direction: 'TB' });
+        resize(1000, 600);
+        settleCanvas();
+        const before = viewport();
+        const rects = graph.nodes.map((n) => nodeScreenRect(n.key));
+        const width =
+          Math.max(...rects.map((r) => r.right)) -
+          Math.min(...rects.map((r) => r.left));
+        // The canvas keeps room for the graph, but not at its place. It
+        // stays wide enough for the toolbar on one row: the top inset, and
+        // so the place of the graph in height, do not change.
+        const shrunk = 560;
+        expect(width).toBeLessThanOrEqual(shrunk - 48);
+        resize(shrunk, 600);
+        act(() => {
+          vi.advanceTimersByTime(300);
+        });
+        const after = viewport();
+        expect(after.zoom).toBe(before.zoom);
+        expect(after.x).toBeLessThan(before.x);
+        expect(after.y).toBe(before.y);
+        const moved = graph.nodes.map((n) => nodeScreenRect(n.key));
+        expect(Math.max(...moved.map((r) => r.right))).toBeLessThanOrEqual(
+          shrunk - 24 + 0.5
+        );
+        expect(Math.min(...moved.map((r) => r.left))).toBeGreaterThanOrEqual(
+          24
+        );
+      });
+
+      // A graph that no longer fits in width keeps its zoom: only the pan
+      // moves it, and its start side stays in view.
+      it('keeps the zoom, and the start side, when a panel leaves too little width', () => {
+        vi.useFakeTimers();
+        sizes.width = 1000;
+        sizes.height = 600;
+        renderWithView({ direction: 'TB' });
+        resize(1000, 600);
+        settleCanvas();
+        const before = viewport();
+        const rects = graph.nodes.map((n) => nodeScreenRect(n.key));
+        const width =
+          Math.max(...rects.map((r) => r.right)) -
+          Math.min(...rects.map((r) => r.left));
+        resize(Math.round(width * 0.7 + 48), 600);
+        act(() => {
+          vi.advanceTimersByTime(300);
+        });
+        expect(viewport().zoom).toBe(before.zoom);
+        const moved = graph.nodes.map((n) => nodeScreenRect(n.key));
+        expect(Math.min(...moved.map((r) => r.left))).toBeGreaterThanOrEqual(
+          24 - 0.5
+        );
       });
 
       // A reveal asked while the canvas is hidden waits for the size.
@@ -1604,8 +1864,8 @@ describe('VisualCanvas launchers', () => {
       'data-status',
       'active'
     );
-    // Not set up: dashed.
-    expect(screen.getByTestId('ve-launcher-cron')).toHaveAttribute(
+    // Neither Cron nor Always on is set up: one dashed placeholder.
+    expect(screen.getByTestId('ve-launcher-schedule')).toHaveAttribute(
       'data-status',
       'dashed'
     );
@@ -1613,6 +1873,8 @@ describe('VisualCanvas launchers', () => {
       'data-status',
       'active'
     );
+    expect(screen.queryByTestId('ve-launcher-cron')).toBeNull();
+    expect(screen.queryByTestId('ve-launcher-always')).toBeNull();
     for (const node of graph.nodes) {
       expect(nodeCard(node.key)).toBeInTheDocument();
     }
@@ -1642,9 +1904,9 @@ describe('VisualCanvas launchers', () => {
     const onLauncher = vi.fn();
     const { props } = renderCanvas({ launchers, onLauncher });
     fireEvent.click(
-      within(screen.getByTestId('ve-launcher-cron')).getByRole('button')
+      within(screen.getByTestId('ve-launcher-schedule')).getByRole('button')
     );
-    expect(onLauncher).toHaveBeenCalledWith('cron');
+    expect(onLauncher).toHaveBeenCalledWith('schedule');
     expect(props.onSelect).not.toHaveBeenCalled();
   });
 
@@ -1652,6 +1914,221 @@ describe('VisualCanvas launchers', () => {
     const { props } = renderCanvas({ launchers, onLauncher: vi.fn() });
     fireEvent.doubleClick(screen.getByTestId('ve-launcher-manual'));
     expect(props.onCommand).not.toHaveBeenCalled();
+  });
+
+  // Always on stands for `restart_policy` and takes the place of Cron: the
+  // two exclude each other (spec 080).
+  describe('Always on', () => {
+    const withPolicy = (
+      restartPolicy: 'no' | 'always' | 'unless-stopped',
+      restartWaitSec: number | null = null,
+      restartRetentionRuns: number | null = null,
+      restartRetentionDays: number | null = null
+    ) =>
+      launcherStates({
+        scheduleCount: 0,
+        restartPolicy,
+        restartWaitSec,
+        restartRetentionRuns,
+        restartRetentionDays,
+        webhookCount: 0,
+        webhooksAvailable: true,
+      });
+    const button = (id: string) =>
+      within(screen.getByTestId(`ve-launcher-${id}`)).getByRole('button');
+    const summary = () => screen.queryByTestId('ve-launcher-summary');
+
+    // The slot of Cron and Always on has one placeholder: the name of both
+    // choices, and no second line.
+    it('draws one dashed placeholder for both choices without a policy', () => {
+      renderCanvas({ launchers: withPolicy('no') });
+      expect(screen.getByTestId('ve-launcher-schedule')).toHaveAttribute(
+        'data-status',
+        'dashed'
+      );
+      expect(button('schedule')).toHaveAttribute(
+        'aria-label',
+        'Cron or Always on: Not set up. Choose a cron schedule or Always on.'
+      );
+      expect(button('schedule')).toHaveTextContent(/^Cron or Always on$/);
+      expect(summary()).toBeNull();
+      expect(screen.queryByTestId('ve-launcher-cron')).toBeNull();
+      expect(screen.queryByTestId('ve-launcher-always')).toBeNull();
+    });
+
+    it('draws a solid card in place of Cron, with its wait', () => {
+      renderCanvas({ launchers: withPolicy('always', 5, 20) });
+      expect(screen.getByTestId('ve-launcher-always')).toHaveAttribute(
+        'data-status',
+        'active'
+      );
+      expect(screen.queryByTestId('ve-launcher-cron')).toBeNull();
+      expect(summary()).toHaveTextContent(/^Wait 5 s$/);
+      // One line, cut with an ellipsis when it is longer than the card.
+      expect(summary()).toHaveClass('truncate');
+      // As wide as the other launchers: LAUNCHER_WIDTH, 176 px.
+      expect(button('always')).toHaveClass('w-44');
+      expect(button('always')).toHaveTextContent(/^Always onWait 5 s$/);
+      // The runs kept are in the tooltip only.
+      expect(button('always')).toHaveAttribute(
+        'title',
+        'Always on: Restarts after each run, wait 5 s, keeps 20 runs'
+      );
+    });
+
+    it('tells the runs kept by default in the tooltip', () => {
+      renderCanvas({ launchers: withPolicy('always', 5) });
+      expect(button('always')).toHaveAttribute(
+        'aria-label',
+        'Always on: Restarts after each run, wait 5 s, keeps 100 runs, or as many as the base configuration sets'
+      );
+    });
+
+    it('tells the days kept in the tooltip', () => {
+      renderCanvas({ launchers: withPolicy('always', 5, null, 7) });
+      expect(summary()).toHaveTextContent(/^Wait 5 s$/);
+      expect(button('always')).toHaveAttribute(
+        'title',
+        'Always on: Restarts after each run, wait 5 s, keeps runs for 7 days'
+      );
+    });
+
+    it('uses the singular for one day kept', () => {
+      renderCanvas({ launchers: withPolicy('unless-stopped', null, null, 1) });
+      expect(button('always')).toHaveAttribute(
+        'title',
+        'Always on: Restarts unless stopped, keeps runs for 1 day'
+      );
+    });
+
+    it('draws no second line for Always without a wait', () => {
+      renderCanvas({ launchers: withPolicy('always', null, 20) });
+      expect(summary()).toBeNull();
+    });
+
+    it('tells Unless stopped without a wait', () => {
+      renderCanvas({ launchers: withPolicy('unless-stopped') });
+      expect(summary()).toHaveTextContent(/^Unless stopped$/);
+      expect(button('always')).toHaveAttribute(
+        'aria-label',
+        'Always on: Restarts unless stopped, keeps 100 runs, or as many as the base configuration sets'
+      );
+    });
+
+    it('tells Unless stopped with its wait', () => {
+      renderCanvas({ launchers: withPolicy('unless-stopped', 5, 20) });
+      expect(summary()).toHaveTextContent(/^Unless stopped, wait 5 s$/);
+    });
+
+    it('opens the Always on panel on click', () => {
+      const onLauncher = vi.fn();
+      renderCanvas({ launchers: withPolicy('always', 5), onLauncher });
+      fireEvent.click(button('always'));
+      expect(onLauncher).toHaveBeenCalledWith('always');
+    });
+
+    it('keeps the name and the state in the simplified view, with no second line', () => {
+      window.localStorage.setItem(CANVAS_DETAILS_KEY, '0');
+      try {
+        renderCanvas({ launchers: withPolicy('always', 5, 20) });
+        expect(button('always')).toHaveTextContent('');
+        expect(summary()).toBeNull();
+        expect(button('always')).toHaveAttribute(
+          'aria-label',
+          'Always on: Restarts after each run, wait 5 s, keeps 20 runs'
+        );
+      } finally {
+        window.localStorage.removeItem(CANVAS_DETAILS_KEY);
+      }
+    });
+  });
+
+  // While its workflow is alive, a solid Always on card takes the colours of
+  // a running step during a run, and counts down the wait before the next.
+  describe('Always on state', () => {
+    const states = (restartPolicy: 'no' | 'always') =>
+      launcherStates({
+        scheduleCount: 0,
+        restartPolicy,
+        restartWaitSec: 5,
+        webhookCount: 0,
+        webhooksAvailable: true,
+      });
+    const card = () => screen.getByTestId('ve-launcher-always');
+    const always = () => within(card()).getByRole('button');
+    const summary = () => screen.queryByTestId('ve-launcher-summary');
+    const running = statusCardClass(NodeStatus.Running).split(' ');
+    const text =
+      'Always on: Restarts after each run, wait 5 s, keeps 100 runs, or as many as the base configuration sets';
+
+    it('takes the colours of a running step during a run, and says so', () => {
+      renderCanvas({
+        launchers: states('always'),
+        launcherAlive: { phase: 'running' },
+      });
+      expect(card()).toHaveAttribute('data-alive', 'running');
+      expect(always()).toHaveClass(...running);
+      expect(summary()).toHaveTextContent(/^Wait 5 s$/);
+      expect(always()).toHaveAttribute('title', `${text}, running`);
+      expect(always()).toHaveAttribute('aria-label', `${text}, running`);
+    });
+
+    // 2.5 s left reads as 3 s.
+    it('counts down the wait before the next run', () => {
+      renderCanvas({
+        launchers: states('always'),
+        launcherAlive: { phase: 'waiting', nextRunAt: Date.now() + 2500 },
+      });
+      expect(summary()).toHaveTextContent(/^Next run in 3 s$/);
+      expect(always()).toHaveAttribute('title', `${text}, next run in 3 s`);
+      expect(always()).not.toHaveClass(...running);
+    });
+
+    it('tells that the next run starts once the wait is over', () => {
+      renderCanvas({
+        launchers: states('always'),
+        launcherAlive: { phase: 'starting' },
+      });
+      expect(summary()).toHaveTextContent(/^Starting$/);
+      expect(always()).toHaveAttribute('title', `${text}, starting`);
+    });
+
+    it('draws the plain card while the workflow is not alive', () => {
+      renderCanvas({ launchers: states('always'), launcherAlive: null });
+      expect(card()).not.toHaveAttribute('data-alive');
+      expect(always()).not.toHaveClass(...running);
+      expect(summary()).toHaveTextContent(/^Wait 5 s$/);
+      expect(always()).toHaveAttribute('title', text);
+    });
+
+    it('tells nothing on the placeholder, Manual and Webhook', () => {
+      renderCanvas({
+        launchers: states('no'),
+        launcherAlive: { phase: 'running' },
+      });
+      for (const id of ['schedule', 'manual', 'webhook']) {
+        expect(screen.getByTestId(`ve-launcher-${id}`)).not.toHaveAttribute(
+          'data-alive'
+        );
+      }
+    });
+
+    it('keeps the state in words on the tile of the simplified view', () => {
+      window.localStorage.setItem(CANVAS_DETAILS_KEY, '0');
+      try {
+        renderCanvas({
+          launchers: states('always'),
+          launcherAlive: { phase: 'waiting', nextRunAt: Date.now() + 2500 },
+        });
+        expect(summary()).toBeNull();
+        expect(always()).toHaveAttribute(
+          'aria-label',
+          `${text}, next run in 3 s`
+        );
+      } finally {
+        window.localStorage.removeItem(CANVAS_DETAILS_KEY);
+      }
+    });
   });
 
   // The owner asked to see how many cron expressions are set up.
@@ -1687,10 +2164,10 @@ describe('VisualCanvas launchers', () => {
       );
     });
 
-    it('hides the badge when there is no schedule', () => {
+    it('draws no badge on the placeholder when there is no schedule', () => {
       renderCanvas({ launchers: withSchedules(0) });
       expect(screen.queryByTestId('ve-launcher-count')).toBeNull();
-      expect(cronButton()).toHaveAttribute('aria-label', 'Cron: Not set up');
+      expect(screen.queryByTestId('ve-launcher-cron')).toBeNull();
     });
 
     it('keeps the badge in the simplified view', () => {
@@ -1707,7 +2184,8 @@ describe('VisualCanvas launchers', () => {
       }
     });
 
-    // The owner asked for the name alone: no second line.
+    // The owner asked for the name alone: no second line, except on a solid
+    // Always on card.
     it('shows only the name on Cron, Manual and Webhook, without a subtitle', () => {
       renderCanvas({ launchers: withSchedules(2) });
       const button = (id: string) =>
@@ -1718,15 +2196,15 @@ describe('VisualCanvas launchers', () => {
       expect(button('cron')).toHaveTextContent(/^Cron2$/);
       for (const id of ['manual', 'cron', 'webhook']) {
         expect(button(id)).not.toHaveTextContent(
-          /Always on|Not set up|Scheduled|Enabled/
+          /Available|Not set up|Scheduled|Enabled/
         );
       }
       // The state stays in the accessible name and the tooltip.
       expect(button('manual')).toHaveAttribute(
         'aria-label',
-        'Manual: Always on'
+        'Manual: Available'
       );
-      expect(button('manual')).toHaveAttribute('title', 'Manual: Always on');
+      expect(button('manual')).toHaveAttribute('title', 'Manual: Available');
       expect(button('webhook')).toHaveAttribute(
         'aria-label',
         'Webhook: Not set up'
@@ -1763,7 +2241,7 @@ describe('VisualCanvas launchers', () => {
   // is focused or open, with the same dashes for the border and the edges.
   describe('dashes of a launcher that is not set up', () => {
     const outline = () =>
-      within(screen.getByTestId('ve-launcher-cron')).getByTestId(
+      within(screen.getByTestId('ve-launcher-schedule')).getByTestId(
         've-launcher-outline'
       );
     const rect = () => outline().querySelector('rect')!;
@@ -1787,12 +2265,12 @@ describe('VisualCanvas launchers', () => {
     });
 
     it('keeps the dashes of the border and of the edges when the node is open', () => {
-      renderCanvas({ launchers, activeLauncher: 'cron' });
+      renderCanvas({ launchers, activeLauncher: 'schedule' });
       expect(rect().getAttribute('stroke-dasharray')).toBe('6 4');
       expect(rect().getAttribute('class')).toContain('stroke-primary');
       // No solid ring over the dashes.
       expect(
-        within(screen.getByTestId('ve-launcher-cron')).getByRole('button')
+        within(screen.getByTestId('ve-launcher-schedule')).getByRole('button')
       ).not.toHaveClass('ring-2');
       const lit = screen
         .getAllByTestId('ve-launcher-edge')
@@ -1816,9 +2294,9 @@ describe('VisualCanvas launchers', () => {
       expect(rect().getAttribute('class')).toContain(
         'group-focus-visible:stroke-primary'
       );
-      const button = within(screen.getByTestId('ve-launcher-cron')).getByRole(
-        'button'
-      );
+      const button = within(
+        screen.getByTestId('ve-launcher-schedule')
+      ).getByRole('button');
       expect(button).toHaveClass('group');
       expect(button.className).not.toContain('focus-visible:ring');
     });

@@ -4,6 +4,7 @@
 package fileutil
 
 import (
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -86,7 +87,11 @@ func Stat(path string) (os.FileInfo, error) {
 // Remove retries transient Windows sharing violations while deleting a file.
 func Remove(path string) error {
 	return retryWindowsFileOp(func() error {
-		return os.Remove(path)
+		err := os.Remove(path)
+		if err != nil && clearReadOnlyDir(path) {
+			return os.Remove(path)
+		}
+		return err
 	})
 }
 
@@ -197,6 +202,12 @@ func ReplaceFileWithRetry(source, target string) error {
 
 // retryWindowsFileOp retries transient Windows file operation failures.
 func retryWindowsFileOp(op func() error) error {
+	return retryWindowsFileOpContext(context.Background(), op)
+}
+
+// retryWindowsFileOpContext is retryWindowsFileOp that stops retrying when
+// ctx ends, and then returns the last error of op.
+func retryWindowsFileOpContext(ctx context.Context, op func() error) error {
 	err := op()
 	if err == nil || !IsTransientFileError(err) {
 		return err
@@ -204,7 +215,13 @@ func retryWindowsFileOp(op func() error) error {
 
 	wait := windowsFileRetryInitialWait
 	for range windowsFileRetryAttempts {
-		time.Sleep(wait)
+		timer := time.NewTimer(wait)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return err
+		case <-timer.C:
+		}
 		err = op()
 		if err == nil || !IsTransientFileError(err) {
 			return err

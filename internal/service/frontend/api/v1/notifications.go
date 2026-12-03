@@ -46,17 +46,44 @@ func (a *API) GetNotificationSettings(ctx context.Context, _ api.GetNotification
 	if err != nil {
 		return nil, err
 	}
-	return api.GetNotificationSettings200JSONResponse(toAPINotificationWorkspaceSettings(settings)), nil
+	out := toAPINotificationWorkspaceSettings(settings)
+	if !a.deliveryDetailsVisible(ctx) {
+		out = notificationSettingsSummary(out)
+	}
+	return api.GetNotificationSettings200JSONResponse(out), nil
+}
+
+// notificationSettingsSummary keeps what every user who sends email may see
+// of the notification settings: whether SMTP and its secrets are set, and
+// the OAuth provider, but no host, account, or sender.
+func notificationSettingsSummary(settings api.NotificationWorkspaceSettings) api.NotificationWorkspaceSettings {
+	if settings.Smtp == nil {
+		return settings
+	}
+	smtp := api.NotificationSMTPSettings{PasswordConfigured: settings.Smtp.PasswordConfigured}
+	if oauth := settings.Smtp.Oauth; oauth != nil {
+		smtp.Oauth = &api.NotificationSMTPOAuthSettings{
+			Provider:                     oauth.Provider,
+			ClientSecretConfigured:       oauth.ClientSecretConfigured,
+			RefreshTokenConfigured:       oauth.RefreshTokenConfigured,
+			ServiceAccountJsonConfigured: oauth.ServiceAccountJsonConfigured,
+		}
+	}
+	settings.Smtp = &smtp
+	return settings
 }
 
 func (a *API) UpdateNotificationSettings(ctx context.Context, request api.UpdateNotificationSettingsRequestObject) (api.UpdateNotificationSettingsResponseObject, error) {
-	if err := a.requireNotificationManagement(ctx); err != nil {
+	if err := a.requireChannelManagement(ctx); err != nil {
 		return nil, err
 	}
 	if request.Body == nil {
 		return nil, badNotificationRequest("request body is required")
 	}
 	settings := notificationWorkspaceSettingsFromRequest(*request.Body)
+	if settings.SMTP != nil && settings.SMTP.Connection && !a.ConnectionsEnabled() {
+		return nil, badNotificationRequest("smtp connection needs experimental_connections: true")
+	}
 	saved, err := a.notificationService.SaveWorkspaceSettings(ctx, settings, getCreatorID(ctx))
 	if err != nil {
 		if notificationRequestError(err) {
@@ -181,13 +208,17 @@ func (a *API) ListNotificationChannels(ctx context.Context, _ api.ListNotificati
 	if err != nil {
 		return nil, err
 	}
-	return api.ListNotificationChannels200JSONResponse{
-		Channels: toAPINotificationChannels(channels),
-	}, nil
+	out := toAPINotificationChannels(channels)
+	if !a.deliveryDetailsVisible(ctx) {
+		for i := range out {
+			out[i] = notificationChannelSummary(out[i])
+		}
+	}
+	return api.ListNotificationChannels200JSONResponse{Channels: out}, nil
 }
 
 func (a *API) CreateNotificationChannel(ctx context.Context, request api.CreateNotificationChannelRequestObject) (api.CreateNotificationChannelResponseObject, error) {
-	if err := a.requireNotificationManagement(ctx); err != nil {
+	if err := a.requireChannelManagement(ctx); err != nil {
 		return nil, err
 	}
 	if request.Body == nil {
@@ -227,11 +258,15 @@ func (a *API) GetNotificationChannel(ctx context.Context, request api.GetNotific
 		}
 		return nil, err
 	}
-	return api.GetNotificationChannel200JSONResponse(toAPINotificationChannel(channel)), nil
+	out := toAPINotificationChannel(channel)
+	if !a.deliveryDetailsVisible(ctx) {
+		out = notificationChannelSummary(out)
+	}
+	return api.GetNotificationChannel200JSONResponse(out), nil
 }
 
 func (a *API) UpdateNotificationChannel(ctx context.Context, request api.UpdateNotificationChannelRequestObject) (api.UpdateNotificationChannelResponseObject, error) {
-	if err := a.requireNotificationManagement(ctx); err != nil {
+	if err := a.requireChannelManagement(ctx); err != nil {
 		return nil, err
 	}
 	if request.Body == nil {
@@ -270,7 +305,7 @@ func (a *API) UpdateNotificationChannel(ctx context.Context, request api.UpdateN
 }
 
 func (a *API) DeleteNotificationChannel(ctx context.Context, request api.DeleteNotificationChannelRequestObject) (api.DeleteNotificationChannelResponseObject, error) {
-	if err := a.requireNotificationManagement(ctx); err != nil {
+	if err := a.requireChannelManagement(ctx); err != nil {
 		return nil, err
 	}
 	if err := a.notificationService.DeleteChannel(ctx, request.ChannelId); err != nil {
@@ -391,6 +426,9 @@ func (a *API) TestDAGNotifications(ctx context.Context, request api.TestDAGNotif
 	if commandErr != nil {
 		opts = append(opts, notificationservice.DenyCommandChannels())
 	}
+	if !a.deliveryErrorsVisible(ctx) {
+		opts = append(opts, notificationservice.HideChannelErrors())
+	}
 	results, err := a.notificationService.SendTest(ctx, request.FileName, targetID, eventType, opts...)
 	if err != nil {
 		switch {
@@ -421,7 +459,7 @@ func (a *API) TestDAGNotifications(ctx context.Context, request api.TestDAGNotif
 }
 
 func (a *API) TestNotificationChannel(ctx context.Context, request api.TestNotificationChannelRequestObject) (api.TestNotificationChannelResponseObject, error) {
-	if err := a.requireNotificationManagement(ctx); err != nil {
+	if err := a.requireChannelManagement(ctx); err != nil {
 		return nil, err
 	}
 	channel, err := a.notificationService.GetChannel(ctx, request.ChannelId)
@@ -436,7 +474,11 @@ func (a *API) TestNotificationChannel(ctx context.Context, request api.TestNotif
 			return nil, err
 		}
 	}
-	results, err := a.notificationService.SendChannelTest(ctx, request.ChannelId)
+	var opts []notificationservice.TestOption
+	if !a.deliveryErrorsVisible(ctx) {
+		opts = append(opts, notificationservice.HideChannelErrors())
+	}
+	results, err := a.notificationService.SendChannelTest(ctx, request.ChannelId, opts...)
 	if err != nil {
 		if errors.Is(err, notificationmodel.ErrChannelNotFound) {
 			return nil, notificationNotFound(err.Error())
@@ -456,6 +498,33 @@ func (a *API) requireNotificationManagement(ctx context.Context) error {
 		return errNotificationManagementNotAvailable
 	}
 	return a.requireDeveloperOrAbove(ctx)
+}
+
+// requireChannelManagement guards changing a notification channel or the
+// notification settings. While projects are on, both are server-wide, and
+// only admins change them.
+func (a *API) requireChannelManagement(ctx context.Context) error {
+	if err := a.requireNotificationManagement(ctx); err != nil {
+		return err
+	}
+	if a.config != nil && a.config.ProjectsEnabled {
+		return a.requireAdmin(ctx)
+	}
+	return nil
+}
+
+// deliveryDetailsVisible reports whether the caller sees how a notification
+// channel or an incident provider delivers. While projects are on, only
+// admins do; other users see its name and type.
+func (a *API) deliveryDetailsVisible(ctx context.Context) bool {
+	return a.config == nil || !a.config.ProjectsEnabled || a.requireAdmin(ctx) == nil
+}
+
+// deliveryErrorsVisible reports whether the caller sees the error of a failed
+// test send to a saved channel or an incident provider. Only admins do, since
+// the error can name the channel's or the provider's URL.
+func (a *API) deliveryErrorsVisible(ctx context.Context) bool {
+	return a.requireAdmin(ctx) == nil
 }
 
 // requireCommandChannelAccess guards saving or test-sending a command channel,
@@ -578,6 +647,7 @@ func notificationWorkspaceSettingsFromRequest(input api.NotificationWorkspaceSet
 			Password:      valueOf(input.Smtp.Password),
 			From:          valueOf(input.Smtp.From),
 			ClearPassword: valueOf(input.Smtp.ClearPassword),
+			Connection:    valueOf(input.Smtp.Connection),
 		}
 		if input.Smtp.Oauth != nil {
 			settings.SMTP.OAuth = &oauthconfig.Config{
@@ -804,6 +874,7 @@ func toAPINotificationWorkspaceSettings(settings *notificationmodel.WorkspaceSet
 			Username:           ptrOf(pub.SMTP.Username),
 			From:               ptrOf(pub.SMTP.From),
 			PasswordConfigured: pub.SMTP.PasswordConfigured,
+			Connection:         ptrOf(pub.SMTP.Connection),
 		}
 		if pub.SMTP.OAuth != nil {
 			result.Smtp.Oauth = &api.NotificationSMTPOAuthSettings{
@@ -869,9 +940,9 @@ func toAPINotificationRoute(route notificationmodel.PublicRoute) api.Notificatio
 		Enabled:   route.Enabled,
 	}
 	if len(route.Events) > 0 {
-		events := make([]api.NotificationEventType, 0, len(route.Events))
+		events := make([]api.NotificationRouteEventType, 0, len(route.Events))
 		for _, event := range route.Events {
-			events = append(events, api.NotificationEventType(event))
+			events = append(events, api.NotificationRouteEventType(event))
 		}
 		result.Events = &events
 	}
@@ -884,6 +955,19 @@ func toAPINotificationChannels(channels []*notificationmodel.Channel) []api.Noti
 		out = append(out, toAPINotificationChannel(channel))
 	}
 	return out
+}
+
+// notificationChannelSummary keeps the fields of a channel that every user
+// who routes to it may see, and none of its target, URL, or secret.
+func notificationChannelSummary(channel api.NotificationChannel) api.NotificationChannel {
+	return api.NotificationChannel{
+		Id:        channel.Id,
+		Name:      channel.Name,
+		Type:      channel.Type,
+		Enabled:   channel.Enabled,
+		CreatedAt: channel.CreatedAt,
+		UpdatedAt: channel.UpdatedAt,
+	}
 }
 
 func toAPINotificationChannel(channel *notificationmodel.Channel) api.NotificationChannel {

@@ -23,6 +23,8 @@ import (
 const partialStatusLine = `{"name":"cut short`
 
 func TestStoreLatestAttemptUsesPersistedLatestPointer(t *testing.T) {
+	t.Parallel()
+
 	ctx := context.Background()
 	baseDir := t.TempDir()
 	repository := newFileRepository(baseDir, persis.DAGRunRepositoryOptions{})
@@ -54,6 +56,8 @@ func TestStoreLatestAttemptUsesPersistedLatestPointer(t *testing.T) {
 // A newer run without a visible attempt, such as one whose creation was cut
 // short, does not hide the latest run when the latest pointer is gone.
 func TestStoreLatestAttemptSkipsStatuslessRun(t *testing.T) {
+	t.Parallel()
+
 	ctx := context.Background()
 	baseDir := t.TempDir()
 	repository := newFileRepository(baseDir, persis.DAGRunRepositoryOptions{})
@@ -86,6 +90,8 @@ func TestStoreLatestAttemptSkipsStatuslessRun(t *testing.T) {
 // stays empty until its first status is written. An attempt left there by a
 // crash has no status.
 func TestStoreEmptyStatusFileHasNoStatus(t *testing.T) {
+	t.Parallel()
+
 	ctx := context.Background()
 	repository := newFileRepository(t.TempDir(), persis.DAGRunRepositoryOptions{})
 	dag := &ir.DAG{Name: "empty-status"}
@@ -102,6 +108,8 @@ func TestStoreEmptyStatusFileHasNoStatus(t *testing.T) {
 // A crash during the first write leaves a line without its newline. An attempt
 // with only that line has no status.
 func TestStorePartialStatusLineIsNoStatus(t *testing.T) {
+	t.Parallel()
+
 	ctx := context.Background()
 	baseDir := t.TempDir()
 	repository := newFileRepository(baseDir, persis.DAGRunRepositoryOptions{})
@@ -114,6 +122,8 @@ func TestStorePartialStatusLineIsNoStatus(t *testing.T) {
 
 // The same crash on a later write leaves the status before it readable.
 func TestStorePartialLaterLineKeepsStatus(t *testing.T) {
+	t.Parallel()
+
 	ctx := context.Background()
 	baseDir := t.TempDir()
 	repository := newFileRepository(baseDir, persis.DAGRunRepositoryOptions{})
@@ -132,6 +142,8 @@ func TestStorePartialLaterLineKeepsStatus(t *testing.T) {
 // A newer run with a partial status does not hide the latest run when the latest
 // pointer is gone.
 func TestStoreLatestAttemptSkipsPartialStatus(t *testing.T) {
+	t.Parallel()
+
 	ctx := context.Background()
 	baseDir := t.TempDir()
 	repository := newFileRepository(baseDir, persis.DAGRunRepositoryOptions{})
@@ -156,6 +168,8 @@ func TestStoreLatestAttemptSkipsPartialStatus(t *testing.T) {
 }
 
 func TestUpdateLatestAttemptPointerHonorsCanceledContext(t *testing.T) {
+	t.Parallel()
+
 	ctx := context.Background()
 	baseDir := t.TempDir()
 	dagName := "latest-pointer-canceled"

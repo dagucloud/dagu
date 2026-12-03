@@ -4,10 +4,8 @@
 package spec032_agent_test
 
 import (
-	"os"
 	"path/filepath"
 	"strconv"
-	"strings"
 	"testing"
 	"time"
 
@@ -50,6 +48,45 @@ func TestAgentToolErrorsDoNotFailRun(t *testing.T) {
 	result := dagu.RunWithEnv(llm.env(), "start", "runtime_basic.yaml")
 	result.ExpectExitCode(0)
 	dagu.ExpectFileContent("work.out", "run\n")
+}
+
+// TestAgentUndeclaredArgumentIsToolError proves "An argument that names
+// neither an offered parameter nor one the step supplies MUST be reported back
+// as a tool error, and no child run starts." The second name would otherwise
+// set the pinned TARGET. The loop goes on and the run succeeds, but the child
+// never writes its file.
+func TestAgentUndeclaredArgumentIsToolError(t *testing.T) {
+	t.Parallel()
+
+	llm := newFakeLLM(t, []scriptedTurn{
+		{tool: "lookup", args: `{"QUERY":"orders","LD_PRELOAD":"/tmp/x.so"}`},
+		{tool: "lookup", args: `{"TARGET=evil QUERY":"orders"}`},
+		{tool: "set_task_status", args: setTaskStatusArgs("finish", "completed", "lookup refused")},
+	})
+
+	dagu := harness.NewRunner(t)
+	result := dagu.RunWithEnv(llm.env(), "start", "runtime_child_args.yaml")
+	result.ExpectExitCode(0)
+	dagu.ExpectNoFile("child.out")
+}
+
+// TestAgentArgumentValuesStayLiteral proves "Each argument value MUST reach
+// the child run as the literal value of its own parameter: it cannot add or
+// change another parameter, and the parent run expands no variable or secret
+// in it." QUERY ends in a backslash and names an env value of the agent run,
+// TEXT spells another pair, and an argument for the pinned TARGET is dropped.
+func TestAgentArgumentValuesStayLiteral(t *testing.T) {
+	t.Parallel()
+
+	llm := newFakeLLM(t, []scriptedTurn{
+		{tool: "lookup", args: `{"QUERY":"${API_TOKEN} x\\","TEXT":" TARGET=evil ","TARGET":"evil"}`},
+		{tool: "set_task_status", args: setTaskStatusArgs("finish", "completed", "lookup ran")},
+	})
+
+	dagu := harness.NewRunner(t)
+	result := dagu.RunWithEnv(llm.env(), "start", "runtime_child_args.yaml")
+	result.ExpectExitCode(0)
+	dagu.ExpectFileContent("child.out", `QUERY=${API_TOKEN} x\|TEXT= TARGET=evil |TARGET=prod`)
 }
 
 // TestAgentRepetitionLimitRefusesSixthAttempt proves "A single action may run
@@ -148,7 +185,7 @@ func TestAgentAskUserSuspendsAndResumes(t *testing.T) {
 	start := dagu.RunWithEnv(env, "start", "--run-id="+runID, "runtime_ask_user.yaml")
 	start.ExpectExitCode(0)
 
-	waitingStatus := waitForAgentStatus(t, dagu, env, runID, "runtime_ask_user.yaml", "Waiting")
+	waitingStatus := dagu.WaitForStatus(env, runID, "runtime_ask_user.yaml", "Waiting")
 	require.Contains(t, waitingStatus.Stdout(), "ask_user")
 	require.Contains(t, waitingStatus.Stdout(), "Proceed with the work?")
 
@@ -156,44 +193,6 @@ func TestAgentAskUserSuspendsAndResumes(t *testing.T) {
 		"--run-id="+runID, "--step=ask_user", "--input=answer=yes", "spec032_runtime_ask_user")
 	complete.ExpectExitCode(0)
 
-	waitForAgentStatus(t, dagu, env, runID, "runtime_ask_user.yaml", "Succeeded")
-	waitForAgentFileContent(t, dagu.ProjectPath("work.out"), "run\n")
-}
-
-func waitForAgentStatus(
-	t *testing.T,
-	dagu *harness.Runner,
-	env []string,
-	runID, file, status string,
-) *harness.Result {
-	t.Helper()
-
-	deadline := time.Now().Add(harness.WaitTimeout(t))
-	var result *harness.Result
-	for time.Now().Before(deadline) {
-		result = dagu.RunWithEnv(env, "status", "--run-id="+runID, file)
-		if result.ExitCode() == 0 && strings.Contains(result.Stdout(), status) {
-			return result
-		}
-		time.Sleep(50 * time.Millisecond)
-	}
-	if result == nil {
-		t.Fatal("status command was not run")
-	}
-	t.Fatalf("DAG-run %s did not reach %s\nstdout:\n%s\nstderr:\n%s", runID, status, result.Stdout(), result.Stderr())
-	return nil
-}
-
-func waitForAgentFileContent(t *testing.T, path, expected string) {
-	t.Helper()
-
-	deadline := time.Now().Add(harness.WaitTimeout(t))
-	for time.Now().Before(deadline) {
-		actual, err := os.ReadFile(path) // #nosec G304 -- the caller supplies a test-project path.
-		if err == nil && string(actual) == expected {
-			return
-		}
-		time.Sleep(50 * time.Millisecond)
-	}
-	t.Fatalf("file %s never reached content %q", path, expected)
+	dagu.WaitForStatus(env, runID, "runtime_ask_user.yaml", "Succeeded")
+	harness.WaitForFileContent(t, dagu.ProjectPath("work.out"), "run\n")
 }

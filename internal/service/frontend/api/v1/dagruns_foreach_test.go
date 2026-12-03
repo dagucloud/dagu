@@ -130,6 +130,7 @@ func (f foreachFixture) get(t *testing.T, path string, want int) *test.Response 
 }
 
 func TestForeachItems(t *testing.T) {
+	t.Parallel()
 	f := seedForeachRun(t)
 
 	t.Run("failed items lead, then running, and unstarted items show as not started", func(t *testing.T) {
@@ -274,6 +275,7 @@ func TestForeachItems(t *testing.T) {
 // The items of a nested foreach stay reachable through the URLs a client
 // builds when the body step's name holds characters a file name escapes.
 func TestForeachNestedItemsOfEscapedStep(t *testing.T) {
+	t.Parallel()
 	f := seedForeachRun(t)
 	const inner = "inner step.v2"
 	itemDir := filepath.Join(f.stepDir, "1")

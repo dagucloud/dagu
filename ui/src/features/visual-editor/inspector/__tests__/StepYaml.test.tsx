@@ -5,7 +5,7 @@ import { fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { StepYamlSection } from '../sections/StepYaml';
 import { httpStep, modelHttpJq, schemaSample } from './fixtures';
-import { completionProviders } from './monacoMock';
+import { completionProviders, findFieldEditor } from './monacoMock';
 
 vi.mock(
   '@monaco-editor/react',
@@ -25,7 +25,7 @@ async function setup(readOnly = false) {
       candidatesAtPath={() => []}
     />
   );
-  const editor = await screen.findByTestId('monaco');
+  const editor = await findFieldEditor();
   const type = (text: string) =>
     fireEvent.change(editor, { target: { value: text } });
   return { onEdit, editor, type };

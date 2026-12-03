@@ -5,6 +5,7 @@ package ir
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -235,6 +236,8 @@ type DAG struct {
 	// MaxOutputSize is the maximum size of step output to capture in bytes.
 	// Default is 1MB. Output exceeding this will return an error.
 	MaxOutputSize int `json:"maxOutputSize,omitempty"`
+	// Outputs maps result names to the step outputs they publish (Spec 106).
+	Outputs map[string]DAGOutput `json:"outputs,omitempty"`
 	// OTel contains the OpenTelemetry configuration for the DAG.
 	OTel *OTelConfig `json:"otel,omitempty"`
 	// BuildErrors contains any errors encountered while building the DAG.
@@ -296,8 +299,43 @@ type DAG struct {
 	// credentials from, each named by field path. They resolve at run start
 	// and never become environment variables.
 	CredentialRefs []secretref.Ref `json:"credentialRefs,omitempty"`
+	// SecretStepScope is true when a step is untrusted or has the key secrets.
+	// A step then gets only the secrets that its list names (Spec 103).
+	SecretStepScope bool `json:"secretStepScope,omitempty"`
+	// Connections lists the connections that the DAG's steps and mail
+	// accounts name, each once. A run checks each before its first step,
+	// except those marked CheckAtUse.
+	Connections []ConnectionRef `json:"connections,omitempty"`
 	// Tools declares external CLI tools that must be installed before the DAG runs.
 	Tools *ToolConfig `json:"tools,omitempty"`
+}
+
+// DeclaresConnections reports whether d or one of its local DAGs declares
+// a connection.
+func (d *DAG) DeclaresConnections() bool {
+	if len(d.Connections) > 0 {
+		return true
+	}
+	for _, child := range d.LocalDAGs {
+		if child != nil && child.DeclaresConnections() {
+			return true
+		}
+	}
+	return false
+}
+
+// ConnectionRef is a connection that a DAG names.
+type ConnectionRef struct {
+	Name string `json:"name"`
+	// Servers are the services that steps call through the connection as
+	// MCP servers, each once.
+	Servers []string `json:"servers,omitempty"`
+	// Origins are the scheme and host of each literal URL that
+	// http.request steps send the connection's token to, each once.
+	Origins []string `json:"origins,omitempty"`
+	// CheckAtUse reports that only mail accounts name the connection, so a
+	// run checks it when a step uses an account, not before its first step.
+	CheckAtUse bool `json:"checkAtUse,omitempty"`
 }
 
 // EnvSpan is the half-open range [Start, End) of DAG.Env indexes.
@@ -408,6 +446,18 @@ func (d *DAG) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
+// ChildFile returns the file that child, a DAG that d calls, was written in.
+// A DAG defined in d's file runs from a temporary copy, so its file is d's.
+// A nil d calls only DAGs of other files.
+func (d *DAG) ChildFile(child *DAG) string {
+	if d != nil {
+		if _, local := d.LocalDAGs[child.Name]; local {
+			return cmp.Or(d.SourceFile, d.Location)
+		}
+	}
+	return cmp.Or(child.SourceFile, child.Location)
+}
+
 // HasLabel checks if the DAG has a label matching the given filter.
 // Supports both simple labels ("production") and key-value filters ("env=prod").
 func (d *DAG) HasLabel(label string) bool {
@@ -430,6 +480,7 @@ func (d *DAG) Clone() *DAG {
 	if d.Consts != nil {
 		clone.Consts = maps.Clone(d.Consts)
 	}
+	clone.Outputs = maps.Clone(d.Outputs)
 	if d.Artifacts != nil {
 		artifactsCopy := *d.Artifacts
 		clone.Artifacts = &artifactsCopy
@@ -538,6 +589,36 @@ func FormatWorkerSelector(selector map[string]string) string {
 		parts = append(parts, key+": "+selector[key])
 	}
 	return "{" + strings.Join(parts, ", ") + "}"
+}
+
+// MatchWorkerSelector reports whether a worker's labels satisfy every entry
+// of a worker selector. Keys and values match without case, as label filters
+// do. An entry with an empty value also matches a worker without that key.
+func MatchWorkerSelector(labels, selector map[string]string) bool {
+	for key, value := range selector {
+		if !strings.EqualFold(workerLabelValue(labels, key), value) {
+			return false
+		}
+	}
+	return true
+}
+
+// workerLabelValue returns the value of the label whose key equals key
+// without case, or "" when there is none. Labels reported by workers from
+// before labels were lowercased may hold upper case, and may hold one key in
+// two cases; then the key that sorts first wins, so every check agrees.
+func workerLabelValue(labels map[string]string, key string) string {
+	if value, ok := labels[key]; ok {
+		return value
+	}
+	var match, value string
+	found := false
+	for k, v := range labels {
+		if strings.EqualFold(k, key) && (!found || k < match) {
+			match, value, found = k, v, true
+		}
+	}
+	return value
 }
 
 // HasHumanTaskSteps reports whether the DAG declares a human task. An agent
@@ -1240,6 +1321,9 @@ type SMTPConfig struct {
 	Username string              `json:"username,omitempty"`
 	Password string              `json:"password,omitempty"`
 	OAuth    *oauthconfig.Config `json:"oauth,omitempty"`
+	// Connection names the connection whose token signs in in place of
+	// Password or OAuth.
+	Connection string `json:"connection,omitempty"`
 }
 
 // MailConfig contains the mail configuration.

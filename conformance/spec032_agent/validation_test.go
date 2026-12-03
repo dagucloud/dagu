@@ -28,7 +28,7 @@ func TestAgentShapeValidation(t *testing.T) {
 		dagu := harness.NewRunner(t)
 		result := dagu.Run("validate", "legacy_controller_type.yaml")
 		result.ExpectExitCode(0)
-		result.ExpectStderrContains("type: controller is deprecated", "use type: agent")
+		result.ExpectStderrContains("WARN", "DAG: type: controller is deprecated. Use type: agent.")
 	})
 
 	invalid := []struct {

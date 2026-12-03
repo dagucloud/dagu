@@ -965,6 +965,26 @@ func TestLoadDAG(t *testing.T) {
 		}
 	})
 
+	// The child of a command step with nodes runs that step alone, with the
+	// parent run's params.
+	t.Run("NodeStep", func(t *testing.T) {
+		t.Parallel()
+		handler := &remoteTaskHandler{config: &config.Config{}}
+		loaded, err := handler.loadDAG(context.Background(), &coordinatorv1.Task{
+			Target:     "rollout",
+			Definition: "params:\n  - version: \"\"\nsteps:\n  - name: prepare\n    run: echo prepare\n  - name: deploy\n    run: echo ${params.version}\n    nodes: web\n",
+			Params:     "version=1.2",
+			BoundNode:  "tokyo-gw",
+			NodeStep:   "deploy",
+		})
+		require.NoError(t, err)
+		t.Cleanup(loaded.cleanup)
+		require.Len(t, loaded.dag.Steps, 1)
+		assert.Equal(t, "deploy", loaded.dag.Steps[0].Name)
+		assert.True(t, loaded.dag.NodeRequired)
+		assert.Contains(t, loaded.dag.Params, "version=1.2")
+	})
+
 	t.Run("FromDefinition", func(t *testing.T) {
 		t.Parallel()
 
@@ -1221,6 +1241,8 @@ steps:
 // A local parent can dispatch a targeted child retry to a worker. Exercise
 // that boundary with real worker execution so dropping retry options is visible.
 func TestChildRetryBypassesPreconditions(t *testing.T) {
+	t.Parallel()
+
 	th := test.Setup(t)
 	dag := th.DAG(t, `name: retry-child-preconditions
 type: graph
@@ -1501,6 +1523,37 @@ func TestHandleRetryLoadErrorRecordsTrigger(t *testing.T) {
 			assert.Equal(t, tc.want, reported.TriggerType)
 		})
 	}
+}
+
+// A task of a project other than the default one reports its status to that
+// project, even when its run fails before it starts.
+func TestHandleProjectTaskReportsInProject(t *testing.T) {
+	t.Parallel()
+
+	var reported *coordinatorv1.ProjectScope
+	client := newMockRemoteCoordinatorClient()
+	client.ReportStatusFunc = func(_ context.Context, req *coordinatorv1.ReportStatusRequest) (*coordinatorv1.ReportStatusResponse, error) {
+		reported = req.GetProject()
+		return &coordinatorv1.ReportStatusResponse{Accepted: true}, nil
+	}
+	handler := NewRemoteTaskHandler(RemoteTaskHandlerConfig{
+		WorkerID:          "test-worker",
+		CoordinatorClient: client,
+		Config:            &config.Config{Paths: config.PathsConfig{DAGsDir: t.TempDir()}},
+	})
+
+	project := &coordinatorv1.ProjectScope{ProjectId: "weather-id", Library: true}
+	err := handler.Handle(context.Background(), &coordinatorv1.Task{
+		Operation:  coordinatorv1.Operation_OPERATION_START,
+		Target:     "forecast",
+		DagRunId:   "run-1",
+		Definition: `invalid: yaml: content: [[[`,
+		Project:    project,
+	})
+	require.ErrorContains(t, err, "failed to load DAG")
+	require.NotNil(t, reported)
+	assert.Equal(t, "weather-id", reported.GetProjectId())
+	assert.True(t, reported.GetLibrary())
 }
 
 func TestRemoteHandler_UniqueLogDirs(t *testing.T) {
@@ -1892,6 +1945,83 @@ func TestCreateAgentEnv_MkdirAllError(t *testing.T) {
 	}
 }
 
+// The child of a command step with nodes runs that step alone also when its
+// definition comes in a workspace bundle, as a step with dependencies sends
+// it.
+func TestLoadDAGNarrowsWorkspaceNodeStep(t *testing.T) {
+	t.Parallel()
+
+	root := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(root, "deploy.sh"), []byte("true"), 0o600))
+	definition := []byte(`name: rollout
+steps:
+  - name: prepare
+    run: echo prepare
+  - name: deploy
+    run: sh deploy.sh
+    dependencies: deploy.sh
+    nodes: web
+`)
+	desc, archive, err := workspacebundle.PackDirectory(root, workspacebundle.PackOptions{
+		DAGPath:  "dag.yaml",
+		DAGData:  definition,
+		Includes: []string{"deploy.sh"},
+	})
+	require.NoError(t, err)
+	client := &workspaceRemoteCoordinatorClient{
+		mockRemoteCoordinatorClient: newMockRemoteCoordinatorClient(),
+		data:                        archive,
+	}
+	handler := &remoteTaskHandler{coordinatorClient: client, config: &config.Config{}}
+	loaded, err := handler.loadDAG(context.Background(), &coordinatorv1.Task{
+		Target:                     "rollout",
+		ParentDagRunName:           "rollout",
+		DagRunId:                   "run-1",
+		TargetWorkerId:             "tokyo-gw",
+		BoundNode:                  "tokyo-gw",
+		NodeStep:                   "deploy",
+		WorkspaceBundleDigest:      desc.Digest,
+		WorkspaceBundleSize:        desc.Size,
+		WorkspaceBundleDagPath:     desc.DAGPath,
+		WorkspaceBundleOriginalRef: desc.OriginalRef,
+		WorkspaceBundleResolvedRef: desc.ResolvedRef,
+	})
+	require.NoError(t, err)
+	defer loaded.cleanup()
+	require.NotNil(t, loaded.workspaceSeed)
+	require.Len(t, loaded.dag.Steps, 1)
+	assert.Equal(t, "deploy", loaded.dag.Steps[0].Name)
+	assert.True(t, loaded.dag.NodeRequired)
+}
+
+// A coordinator that predates worker nodes drops a command step child's node
+// step. The worker refuses the task rather than run the parent's whole DAG.
+func TestLoadDAGRefusesLostNodeStep(t *testing.T) {
+	t.Parallel()
+
+	handler := &remoteTaskHandler{config: &config.Config{}}
+	task := &coordinatorv1.Task{
+		Target:           "rollout",
+		ParentDagRunName: "rollout",
+		TargetWorkerId:   "tokyo-gw",
+		Definition:       "steps:\n  - name: prepare\n    run: echo prepare\n  - name: deploy\n    run: echo deploy\n    nodes: web\n",
+	}
+	_, err := handler.loadDAG(context.Background(), task)
+	require.ErrorContains(t, err, "without the step it runs on a node")
+
+	// A child of another DAG, or one not sent to a named worker, loads.
+	for _, change := range []func(*coordinatorv1.Task){
+		func(task *coordinatorv1.Task) { task.ParentDagRunName = "release" },
+		func(task *coordinatorv1.Task) { task.TargetWorkerId = "" },
+	} {
+		other := proto.CloneOf(task)
+		change(other)
+		loaded, err := handler.loadDAG(context.Background(), other)
+		require.NoError(t, err)
+		loaded.cleanup()
+	}
+}
+
 func TestLoadDAGSelectsInlineTargetFromWorkspace(t *testing.T) {
 	t.Parallel()
 
@@ -2048,6 +2178,8 @@ steps:
 }
 
 func TestExecuteDAGRun_SuccessfulExecution(t *testing.T) {
+	t.Parallel()
+
 	// This test covers the success path (lines 310-313) by running a complete execution
 	// with full test infrastructure
 
@@ -2117,6 +2249,8 @@ steps:
 }
 
 func TestRemoteRunReporter_FinalizesSchedulerLogByClosingLiveWriterOnce(t *testing.T) {
+	t.Parallel()
+
 	const (
 		dagName   = "final-scheduler-log"
 		dagRunID  = "run-final-scheduler-log"
@@ -2206,6 +2340,8 @@ func TestRemoteRunReporter_FinalizesSchedulerLogByClosingLiveWriterOnce(t *testi
 }
 
 func TestRemoteRunReporter_RetainsClaimKeyWhenReusedWithPartialMetadata(t *testing.T) {
+	t.Parallel()
+
 	const (
 		dagName   = "claim-key-reuse"
 		dagRunID  = "run-claim-key-reuse"
@@ -2261,6 +2397,8 @@ func TestRemoteRunReporter_RetainsClaimKeyWhenReusedWithPartialMetadata(t *testi
 }
 
 func TestFinalSchedulerLogStatusPusher_BoundsSchedulerLogFinalization(t *testing.T) {
+	t.Parallel()
+
 	const (
 		dagName  = "bounded-scheduler-log"
 		dagRunID = "run-bounded-scheduler-log"
@@ -2330,6 +2468,8 @@ func TestFinalSchedulerLogStatusPusher_BoundsSchedulerLogFinalization(t *testing
 }
 
 func TestSchedulerLogFinalizerEntry_FinalizeBeforeWriterDoesNotConsumeOnce(t *testing.T) {
+	t.Parallel()
+
 	const (
 		dagName  = "late-scheduler-writer"
 		dagRunID = "run-late-scheduler-writer"
@@ -2365,6 +2505,8 @@ func TestSchedulerLogFinalizerEntry_FinalizeBeforeWriterDoesNotConsumeOnce(t *te
 }
 
 func TestRemoteRunReporter_SchedulerWriterCloseUsesLiveStream(t *testing.T) {
+	t.Parallel()
+
 	const (
 		dagName   = "local-scheduler-log"
 		dagRunID  = "run-local-scheduler-log"
@@ -2437,6 +2579,8 @@ func TestRemoteRunReporter_SchedulerWriterCloseUsesLiveStream(t *testing.T) {
 }
 
 func TestRemoteRunReporter_MirrorsStepOutputIntoFinalSchedulerLog(t *testing.T) {
+	t.Parallel()
+
 	const (
 		dagName   = "mirrored-scheduler-log"
 		dagRunID  = "run-mirrored-scheduler-log"
@@ -2506,6 +2650,8 @@ func TestRemoteRunReporter_MirrorsStepOutputIntoFinalSchedulerLog(t *testing.T) 
 }
 
 func TestRemoteRunReporter_UsesRuntimeContextForChildLogsAndArtifactsWithoutMutatingRoot(t *testing.T) {
+	t.Parallel()
+
 	const (
 		rootName     = "root-dag"
 		rootRunID    = "root-run-metadata"
@@ -2616,6 +2762,8 @@ func TestRemoteRunReporter_UsesRuntimeContextForChildLogsAndArtifactsWithoutMuta
 }
 
 func TestHandleStart_InitFailureFinalizesSchedulerLogBeforeTerminalStatus(t *testing.T) {
+	t.Parallel()
+
 	const dagRunID = "run-init-failure-final-scheduler-log"
 
 	dagContent := `name: init-failure-final-log
@@ -2702,6 +2850,8 @@ steps:
 }
 
 func TestExecuteDAGRun_FinalSchedulerLogStreamsBeforeTerminalStatus(t *testing.T) {
+	t.Parallel()
+
 	th := test.Setup(t)
 
 	dagContent := `name: remote-handler-final-scheduler-log
@@ -2801,6 +2951,8 @@ steps:
 // The terminal status releases the attempt lease, so the coordinator rejects
 // any scheduler log chunk a dispatched sub-DAG run sends after it.
 func TestExecuteDAGRun_SubDAGLogFinalization(t *testing.T) {
+	t.Parallel()
+
 	th := test.Setup(t)
 
 	dag := th.DAG(t, `name: worker-dispatched-child
@@ -2879,6 +3031,8 @@ steps:
 }
 
 func TestExecuteDAGRun_DispatchesRemoteSubDAGThroughCoordinatorClient(t *testing.T) {
+	t.Parallel()
+
 	th := test.Setup(t)
 
 	rootDAG := th.DAG(t, `name: worker-parent
@@ -2949,6 +3103,8 @@ steps:
 }
 
 func TestExecuteDAGRun_LocalSubDAGKeepsRemoteLoaderForNestedDispatch(t *testing.T) {
+	t.Parallel()
+
 	th := test.Setup(t)
 
 	rootDAG := th.DAG(t, `name: worker-root
@@ -3033,6 +3189,8 @@ steps:
 }
 
 func TestExecuteDAGRun_FinalSchedulerLogUsesChildMetadataForLocalSubDAG(t *testing.T) {
+	t.Parallel()
+
 	th := test.Setup(t)
 
 	childCommand := `printf "child stdout\n"

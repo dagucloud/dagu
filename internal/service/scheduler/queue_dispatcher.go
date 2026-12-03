@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	osexec "os/exec"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/backoff"
@@ -18,10 +19,12 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/stringutil"
 	"github.com/dagucloud/dagu/v2/internal/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/dispatch"
+	"github.com/dagucloud/dagu/v2/internal/intake"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/launcher"
 	"github.com/dagucloud/dagu/v2/internal/persis"
 	queuedomain "github.com/dagucloud/dagu/v2/internal/queue"
+	"github.com/dagucloud/dagu/v2/internal/spec"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 )
@@ -42,6 +45,7 @@ type queueDispatchDeps struct {
 	leaseStaleThreshold    time.Duration
 	isClosed               func() bool
 	wakeUp                 func()
+	runEnded               func()
 	acquireDispatchHandoff func(context.Context) (func(), bool)
 }
 
@@ -62,7 +66,13 @@ type queueDispatcher struct {
 	leaseStaleThreshold    time.Duration
 	isClosed               func() bool
 	wakeUp                 func()
+	// runEnded is called when a run the dispatcher launched ends.
+	runEnded               func()
 	acquireDispatchHandoff func(context.Context) (func(), bool)
+	// admissionLost records that the coordinator refused a handoff because
+	// its queue admission was gone. No queue state change follows that, so
+	// the scan that owns this dispatcher retries without waiting for one.
+	admissionLost atomic.Bool
 }
 
 type queueDispatchBatch struct {
@@ -252,6 +262,20 @@ var (
 			message:       "No healthy worker matches the required worker selector.",
 		},
 	}
+	noConnectionWorkerConditionDefs = []queuedConditionDef{
+		{
+			conditionType: dagRunConditionRunnable,
+			status:        dagRunConditionStatusFalse,
+			reason:        queuedConditionReasonNoMatchingWorker,
+			message:       ir.NoConnectionWorkerRunnableMessage,
+		},
+		{
+			conditionType: dagRunConditionWorkerReady,
+			status:        dagRunConditionStatusFalse,
+			reason:        queuedConditionReasonNoMatchingWorker,
+			message:       ir.NoConnectionWorkerReadyMessage,
+		},
+	}
 	noAvailableWorkerConditionDefs = []queuedConditionDef{
 		{
 			conditionType: dagRunConditionRunnable,
@@ -366,6 +390,9 @@ func newQueueDispatcher(deps queueDispatchDeps) *queueDispatcher {
 	if deps.wakeUp == nil {
 		deps.wakeUp = func() {}
 	}
+	if deps.runEnded == nil {
+		deps.runEnded = func() {}
+	}
 	if deps.acquireDispatchHandoff == nil {
 		deps.acquireDispatchHandoff = func(context.Context) (func(), bool) {
 			return func() {}, true
@@ -387,6 +414,7 @@ func newQueueDispatcher(deps queueDispatchDeps) *queueDispatcher {
 		leaseStaleThreshold:    deps.leaseStaleThreshold,
 		isClosed:               deps.isClosed,
 		wakeUp:                 deps.wakeUp,
+		runEnded:               deps.runEnded,
 		acquireDispatchHandoff: deps.acquireDispatchHandoff,
 	}
 }
@@ -831,7 +859,7 @@ func (d *queueDispatcher) dispatchQueuedItem(
 	incInflight()
 	defer decInflight()
 
-	if d.dagExecutor.IsDistributed(dag) {
+	if d.dagExecutor.distributedRun(ctx, dag, status) {
 		token, reserved := d.reserveDistributedAdmission(ctx, queueName, runRef, attempt, dispatchAdmissionInput{
 			status:                status,
 			maxConcurrency:        batch.maxConcurrency,
@@ -847,12 +875,15 @@ func (d *queueDispatcher) dispatchQueuedItem(
 	execDoneCh := make(chan struct{})
 	var execDoneErr error
 	go func() {
-		defer d.wakeUp()
+		// A run that never started wakes the usual pass, not one at once.
+		wake := d.runEnded
+		defer func() { wake() }()
 		err := d.dagExecutor.ExecuteDAG(ctx, dag, dispatch.DispatchOperationRetry, runID, status, status.TriggerType, status.ScheduleTime)
 		execDoneErr = err
 		close(execDoneCh)
 		if err != nil {
 			if isPreStartExecutionFailure(err) {
+				wake = d.wakeUp
 				select {
 				case execErrCh <- err:
 				default:
@@ -987,6 +1018,21 @@ func (d *queueDispatcher) dispatchAndWaitForStartupWithConditions(
 				logger.Error(ctx, "Failed to finalize queued DAG run after definition failure", tag.Error(finalizeErr))
 			}
 			return false
+		}
+		// A run bound to a worker node fails when it cannot reach its worker,
+		// rather than waiting for it (RFC 013 §Matching).
+		if isWorkerNodeUnreachable(err) {
+			logger.Warn(ctx, "Queued DAG run cannot reach its worker node; marking run failed",
+				tag.DAG(runRef.Name),
+				tag.Error(err),
+			)
+			if finalizeErr := d.failQueuedRunBeforeStartup(ctx, queueName, runRef, err, conditionStage); finalizeErr != nil {
+				logger.Error(ctx, "Failed to finalize queued DAG run after worker node failure", tag.Error(finalizeErr))
+			}
+			return false
+		}
+		if isDispatchAdmissionLost(err) {
+			d.admissionLost.Store(true)
 		}
 		logger.Warn(ctx, "Failed to dispatch DAG; leaving it queued for the next scan", tag.Error(err))
 		if shouldRecordStartupCondition(err) {
@@ -1471,7 +1517,7 @@ func (d *queueDispatcher) queueItemHeldByMissingExecutable(
 	recordCondition bool,
 ) (bool, *queuedConditionStage) {
 	run := d.readQueuedRun(ctx, runRef)
-	if run == nil || d.dagExecutor.IsDistributed(run.dag) {
+	if run == nil || d.dagExecutor.distributedRun(ctx, run.dag, run.status) {
 		return false, nil
 	}
 	if !recordCondition {
@@ -1516,7 +1562,15 @@ func (d *queueDispatcher) queueItemHasEligibleWorker(
 	recordCondition bool,
 ) (bool, *queuedConditionStage) {
 	run := d.readQueuedRun(ctx, runRef)
-	if run == nil || !d.dagExecutor.IsDistributed(run.dag) {
+	if run == nil {
+		return true, nil
+	}
+	// A run bound to a worker node is not held for its worker: its dispatch
+	// fails at once while the worker is offline.
+	if worker, err := d.dagExecutor.boundWorker(ctx, run.dag, run.status); worker != "" || err != nil {
+		return true, nil
+	}
+	if !d.dagExecutor.IsDistributed(run.dag) {
 		return true, nil
 	}
 
@@ -1559,18 +1613,32 @@ func workerAvailableInSnapshot(
 	dag *ir.DAG,
 	status *ir.DAGRunStatus,
 ) (bool, []queuedConditionDef) {
-	targetWorkerID := ir.RetryAgentOwnerWorkerID(status, false)
+	targetWorkerID := ir.RetryAgentOwnerWorkerID(status, "", false)
+	var consumers []string
+	if dag.DeclaresConnections() {
+		consumers = spec.ConnectionConsumers(dag)
+	}
 	healthyWorkers := 0
+	tooOld := false
 	for _, record := range records {
 		if !dispatch.WorkerHeartbeatFresh(record, now, staleThreshold) {
 			continue
 		}
 		healthyWorkers++
-		if dispatch.WorkerHeartbeatMatches(record, dag.WorkerSelector, targetWorkerID) {
+		if !dispatch.WorkerHeartbeatMatches(record, dag.WorkerSelector, targetWorkerID) {
+			continue
+		}
+		// Only a worker that runs each connection consumer of the DAG runs
+		// it.
+		if dispatch.RunsConnectionConsumers(record.ConnectionConsumers, consumers) {
 			return true, nil
 		}
+		tooOld = true
 	}
-	if healthyWorkers == 0 && len(dag.WorkerSelector) == 0 && targetWorkerID == "" {
+	switch {
+	case tooOld:
+		return false, noConnectionWorkerConditionDefs
+	case healthyWorkers == 0 && len(dag.WorkerSelector) == 0 && targetWorkerID == "":
 		return false, noAvailableWorkerConditionDefs
 	}
 	return false, noMatchingWorkerConditionDefs
@@ -1591,6 +1659,9 @@ func dispatchAdmissionWaitingCondition(decision *dispatch.DispatchAdmissionDecis
 }
 
 func queuedDispatchCondition(err error) []queuedConditionDef {
+	if isNoConnectionWorker(err) {
+		return noConnectionWorkerConditionDefs
+	}
 	if isNoMatchingWorker(err) {
 		return noMatchingWorkerConditionDefs
 	}
@@ -1608,12 +1679,48 @@ func isNoMatchingWorker(err error) bool {
 	return strings.Contains(strings.ToLower(errorMessage(err)), "no workers match the required selector")
 }
 
+// isNoConnectionWorker reports the coordinator's refusal of a DAG that
+// declares connections when no matching worker supports them.
+func isNoConnectionWorker(err error) bool {
+	return strings.Contains(errorMessage(err), "the DAG declares connections, which no matching worker supports")
+}
+
 func isNoAvailableWorker(err error) bool {
 	st, ok := status.FromError(err)
 	if ok && st.Code() == codes.Unavailable && strings.Contains(st.Message(), "no available workers") {
 		return true
 	}
 	return strings.Contains(strings.ToLower(errorMessage(err)), "no available workers")
+}
+
+// dispatchAdmissionLostMessage is the coordinator's message when it refuses
+// to bind a handoff whose queue admission is gone.
+var dispatchAdmissionLostMessage = "failed to enqueue task: " + dispatch.ErrDispatchAdmissionNotFound.Error()
+
+// isDispatchAdmissionLost reports a handoff the coordinator refused because
+// its queue admission had expired or been released before it was bound.
+func isDispatchAdmissionLost(err error) bool {
+	// The status itself, not one that FromError builds around the message
+	// of an error that wraps it.
+	var withStatus interface{ GRPCStatus() *status.Status }
+	if !errors.As(err, &withStatus) {
+		return false
+	}
+	st := withStatus.GRPCStatus()
+	return st.Code() == codes.FailedPrecondition && st.Message() == dispatchAdmissionLostMessage
+}
+
+// isWorkerNodeUnreachable reports a dispatch of a run bound to a worker node
+// that no coordinator can reach, whose node no longer names its worker, or
+// that the coordinator refused because the worker is offline or being
+// removed.
+func isWorkerNodeUnreachable(err error) bool {
+	if errors.Is(err, intake.ErrNoCoordinator) || errors.Is(err, intake.ErrWorkerNodeChanged) {
+		return true
+	}
+	message := errorMessage(err)
+	return strings.Contains(message, `worker node "`) &&
+		(strings.Contains(message, `" is offline`) || strings.Contains(message, `" is being removed`))
 }
 
 func errorMessage(err error) string {

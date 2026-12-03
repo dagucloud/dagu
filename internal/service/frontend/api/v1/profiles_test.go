@@ -29,6 +29,7 @@ import (
 )
 
 func TestRuntimeProfilesAPI_CreateSetEntriesDoesNotReturnPlaintext(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	api, profileStore, secretStore := newRuntimeProfilesTestAPI(t)
 
@@ -100,6 +101,7 @@ func TestRuntimeProfilesAPI_CreateSetEntriesDoesNotReturnPlaintext(t *testing.T)
 }
 
 func TestRuntimeProfilesAPI_RejectsReservedDaguKey(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	api, _, _ := newRuntimeProfilesTestAPI(t)
 
@@ -124,6 +126,7 @@ func TestRuntimeProfilesAPI_RejectsReservedDaguKey(t *testing.T) {
 }
 
 func TestRuntimeProfilesAPI_GlobalDefaultsUseProfileStoreAndMaskSecrets(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	api, profileStore, secretStore := newRuntimeProfilesTestAPI(t)
 
@@ -193,6 +196,7 @@ func TestRuntimeProfilesAPI_GlobalDefaultsUseProfileStoreAndMaskSecrets(t *testi
 }
 
 func TestRuntimeProfilesAPI_WorkspaceDefaultsUseProfileStore(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	backend := testutil.NewMemoryBackend()
 	profileStore, err := persiststore.NewProfileStore(backend.Collection("profiles"))
@@ -243,6 +247,7 @@ func TestRuntimeProfilesAPI_WorkspaceDefaultsUseProfileStore(t *testing.T) {
 }
 
 func TestRuntimeProfilesAPI_WorkspaceDefaultProfileSetGetClear(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	backend := testutil.NewMemoryBackend()
 	profileStore, err := persiststore.NewProfileStore(backend.Collection("profiles"))
@@ -350,6 +355,7 @@ func TestRuntimeProfilesAPI_WorkspaceDefaultProfileSetGetClear(t *testing.T) {
 }
 
 func TestRuntimeProfilesAPI_WorkspaceDefaultsAuthorizeBeforeWorkspaceLookup(t *testing.T) {
+	t.Parallel()
 	server := setupBuiltinAuthServer(t)
 	adminToken := getAdminToken(t, server)
 	viewerToken := createRuntimeProfileUserToken(
@@ -367,6 +373,7 @@ func TestRuntimeProfilesAPI_WorkspaceDefaultsAuthorizeBeforeWorkspaceLookup(t *t
 }
 
 func TestRuntimeProfilesAPI_ProtectedProfileUseRequiresAdmin(t *testing.T) {
+	t.Parallel()
 	server := setupBuiltinAuthServer(t)
 	adminToken := getAdminToken(t, server)
 	managerToken := createRuntimeProfileUserToken(
@@ -423,7 +430,56 @@ steps:
 	}).WithBearerToken(adminToken).ExpectStatus(http.StatusOK).Send(t)
 }
 
+// A backfill runs every slot with its profile, so a protected profile needs
+// an administrator, as it does for a single run.
+func TestRuntimeProfilesAPI_ProtectedProfileBackfillRequiresAdmin(t *testing.T) {
+	t.Parallel()
+	server := setupBuiltinAuthServer(t)
+	adminToken := getAdminToken(t, server)
+	operatorToken := createRuntimeProfileUserToken(
+		t, server, adminToken, "backfill-operator", "operatorpass1", apigen.UserRoleOperator,
+	)
+
+	dagName := "protected_profile_backfill_dag"
+	spec := `
+schedule: "0 2 * * *"
+steps:
+  - name: main
+    run: echo backfill
+`
+	server.Client().Post("/api/v1/dags", apigen.CreateNewDAGJSONRequestBody{
+		Name: dagName,
+		Spec: &spec,
+	}).WithBearerToken(adminToken).ExpectStatus(http.StatusCreated).Send(t)
+	server.Client().Post("/api/v1/profiles", apigen.CreateRuntimeProfileJSONRequestBody{
+		Name: "local",
+	}).WithBearerToken(adminToken).ExpectStatus(http.StatusCreated).Send(t)
+	server.Client().Post("/api/v1/profiles", apigen.CreateRuntimeProfileJSONRequestBody{
+		Name:      "prod",
+		Protected: new(true),
+	}).WithBearerToken(adminToken).ExpectStatus(http.StatusCreated).Send(t)
+
+	backfill := func(token, profile string, status int) {
+		t.Helper()
+		from, to := "2025-10-01T00:00:00Z", "2025-10-02T23:00:00Z"
+		override := apigen.RuntimeProfileOverride(profile)
+		server.Client().Post(fmt.Sprintf("/api/v1/dags/%s/backfills", dagName), apigen.BackfillRequest{
+			From:    &from,
+			To:      &to,
+			DryRun:  new(true),
+			Profile: &override,
+		}).WithBearerToken(token).ExpectStatus(status).Send(t)
+	}
+
+	backfill(operatorToken, "", http.StatusOK)
+	backfill(operatorToken, "local", http.StatusOK)
+	backfill(operatorToken, "prod", http.StatusForbidden)
+	backfill(adminToken, "prod", http.StatusOK)
+	backfill(operatorToken, "missing", http.StatusNotFound)
+}
+
 func TestRuntimeProfilesAPI_DAGDefaultProfile(t *testing.T) {
+	t.Parallel()
 	server := setupBuiltinAuthServer(t)
 	adminToken := getAdminToken(t, server)
 	managerToken := createRuntimeProfileUserToken(
@@ -494,7 +550,104 @@ steps:
 	assert.Empty(t, noProfileStatus.ProfileName)
 }
 
+// The default profile that workspace ops names applies to a started run of
+// a DAG labelled with ops only while projects are off.
+func TestRuntimeProfilesAPI_WorkspaceDefaultProfileNeedsProjectsOff(t *testing.T) {
+	t.Parallel()
+
+	for projectsOn, want := range map[bool]string{false: "prod", true: ""} {
+		t.Run(fmt.Sprintf("ProjectsOn=%t", projectsOn), func(t *testing.T) {
+			t.Parallel()
+
+			server := testhelper.SetupServer(t, testhelper.WithConfigMutator(func(cfg *config.Config) {
+				cfg.ProjectsEnabled = projectsOn
+			}))
+			server.Client().Post("/api/v1/workspaces", apigen.CreateWorkspaceJSONRequestBody{Name: "ops"}).
+				ExpectStatus(http.StatusCreated).Send(t)
+			server.Client().Post("/api/v1/profiles", apigen.CreateRuntimeProfileJSONRequestBody{Name: "prod"}).
+				ExpectStatus(http.StatusCreated).Send(t)
+			server.Client().Patch("/api/v1/profiles/_workspaces/ops", apigen.UpdateWorkspaceRuntimeProfileDefaultsJSONRequestBody{
+				DefaultProfile: new("prod"),
+			}).ExpectStatus(http.StatusOK).Send(t)
+			const dagName = "workspace-default-profile"
+			spec := "labels: [workspace=ops]\nsteps:\n  - run: echo ok\n"
+			server.Client().Post("/api/v1/dags", apigen.CreateNewDAGJSONRequestBody{Name: dagName, Spec: &spec}).
+				ExpectStatus(http.StatusCreated).Send(t)
+
+			var started apigen.ExecuteDAG200JSONResponse
+			server.Client().Post("/api/v1/dags/"+dagName+"/start", apigen.ExecuteDAGJSONRequestBody{}).
+				ExpectStatus(http.StatusOK).Send(t).Unmarshal(t, &started)
+			status := waitForStoredDAGRunStatus(t, server, dagName, started.DagRunId, 10*time.Second, func(status *ir.DAGRunStatus) bool {
+				return status.Status == ir.Succeeded
+			})
+			assert.Equal(t, want, status.ProfileName)
+		})
+	}
+}
+
+// A run of an unsaved edit takes the default profile of the DAG file it is a
+// draft of, as a start of that file would, also a protected one without an
+// administrator. Without draftOf it runs without a profile.
+func TestRuntimeProfilesAPI_DraftUsesTheDefaultProfileOfItsFile(t *testing.T) {
+	t.Parallel()
+	server := setupBuiltinAuthServer(t)
+	adminToken := getAdminToken(t, server)
+	developerToken := createRuntimeProfileUserToken(
+		t, server, adminToken, "draft-profile-developer", "developerpass1", apigen.UserRoleDeveloper,
+	)
+
+	dagName := "draft_profile_dag"
+	spec := `
+steps:
+  - name: main
+    run: echo draft
+`
+	server.Client().Post("/api/v1/dags", apigen.CreateNewDAGJSONRequestBody{
+		Name: dagName,
+		Spec: &spec,
+	}).WithBearerToken(adminToken).ExpectStatus(http.StatusCreated).Send(t)
+	server.Client().Post("/api/v1/profiles", apigen.CreateRuntimeProfileJSONRequestBody{
+		Name:      "prod",
+		Protected: new(true),
+	}).WithBearerToken(adminToken).ExpectStatus(http.StatusCreated).Send(t)
+	protectedProfile := apigen.RuntimeProfileName("prod")
+	server.Client().Put(fmt.Sprintf("/api/v1/dags/%s/settings", dagName), apigen.UpdateDAGSettingsJSONRequestBody{
+		Profile: &protectedProfile,
+	}).WithBearerToken(adminToken).ExpectStatus(http.StatusOK).Send(t)
+
+	draftRunID := "draft-takes-default"
+	server.Client().Post("/api/v1/dag-runs", apigen.ExecuteDAGRunFromSpecJSONRequestBody{
+		Spec:     spec,
+		Name:     &dagName,
+		DraftOf:  &dagName,
+		DagRunId: &draftRunID,
+	}).WithBearerToken(developerToken).ExpectStatus(http.StatusOK).Send(t)
+	status := waitForStoredDAGRunStatus(t, server, dagName, draftRunID, 10*time.Second, func(status *ir.DAGRunStatus) bool {
+		return status.ProfileName == "prod"
+	})
+	assert.Equal(t, "prod", status.ProfileName)
+
+	plainRunID := "plain-spec-run"
+	server.Client().Post("/api/v1/dag-runs", apigen.ExecuteDAGRunFromSpecJSONRequestBody{
+		Spec:     spec,
+		Name:     &dagName,
+		DagRunId: &plainRunID,
+	}).WithBearerToken(developerToken).ExpectStatus(http.StatusOK).Send(t)
+	plain := waitForStoredDAGRunStatus(t, server, dagName, plainRunID, 10*time.Second, func(status *ir.DAGRunStatus) bool {
+		return status.DAGRunID == plainRunID
+	})
+	assert.Empty(t, plain.ProfileName)
+
+	missing := "no_such_dag"
+	server.Client().Post("/api/v1/dag-runs", apigen.ExecuteDAGRunFromSpecJSONRequestBody{
+		Spec:    spec,
+		Name:    &dagName,
+		DraftOf: &missing,
+	}).WithBearerToken(developerToken).ExpectStatus(http.StatusNotFound).Send(t)
+}
+
 func TestRuntimeProfilesAPI_WorkspaceDefaultProfileRun(t *testing.T) {
+	t.Parallel()
 	server := setupBuiltinAuthServer(t)
 	adminToken := getAdminToken(t, server)
 	managerToken := createRuntimeProfileUserToken(
@@ -551,6 +704,7 @@ steps:
 }
 
 func TestRuntimeProfilesAPI_ProtectedProfileManagementRequiresAdmin(t *testing.T) {
+	t.Parallel()
 	server := setupBuiltinAuthServer(t)
 	adminToken := getAdminToken(t, server)
 	managerToken := createRuntimeProfileUserToken(
@@ -607,6 +761,7 @@ func TestRuntimeProfilesAPI_ProtectedProfileManagementRequiresAdmin(t *testing.T
 }
 
 func TestRuntimeProfilesAPI_RetryInheritsProtectedProfileWithoutAdmin(t *testing.T) {
+	t.Parallel()
 	server := setupBuiltinAuthServer(t, func(cfg *config.Config) {
 		cfg.Queues.Enabled = true
 		cfg.Queues.Config = []config.QueueConfig{
@@ -663,6 +818,7 @@ steps:
 }
 
 func TestRuntimeProfilesAPI_SetSecretDeletesCreatedSecretWhenProfileUpdateFails(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	_, profileStore, secretStore := newRuntimeProfilesTestAPI(t)
 
@@ -690,6 +846,7 @@ func TestRuntimeProfilesAPI_SetSecretDeletesCreatedSecretWhenProfileUpdateFails(
 }
 
 func TestRuntimeProfilesAPI_SetSecretDoesNotRotateExistingSecretWhenProfileUpdateFails(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	_, profileStore, secretStore := newRuntimeProfilesTestAPI(t)
 

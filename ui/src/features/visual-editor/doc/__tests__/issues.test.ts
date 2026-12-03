@@ -26,6 +26,8 @@ import {
   groupIssues,
   locateIssue,
   rangeFromOffsets,
+  scalarAtField,
+  scalarsAtFields,
 } from '../issues';
 
 function issue(extra: Partial<ValidationIssue>): ValidationIssue {
@@ -217,6 +219,7 @@ function modelOf(
     parseErrors: [],
     documentCount: 1,
     dagType: 'graph',
+    hasLLM: false,
     stepsForm: 'array',
     steps,
     handlers,
@@ -335,6 +338,17 @@ describe('locateIssue: fieldPath', () => {
       noNames
     );
     expect(r).toEqual(httpJqModel.steps[1]?.range);
+  });
+
+  it('finds a field under a quoted key that holds dots', () => {
+    const text =
+      'mail_accounts:\n  ops@example.com:\n    connection: work\nsteps:\n  - run: echo ok\n';
+    const r = locateIssue(
+      modelOf(text, []),
+      issue({ fieldPath: 'mail_accounts["ops@example.com"].connection' }),
+      noNames
+    );
+    expect(slice(text, r)).toBe('work');
   });
 
   it('returns the deepest node of a partial path', () => {
@@ -542,5 +556,24 @@ describe('attributeIssues', () => {
         issues
       )
     ).toEqual(issues);
+  });
+});
+
+describe('scalarsAtFields', () => {
+  // One parse serves every path, with what scalarAtField finds for each.
+  it('finds the scalars of several paths as scalarAtField does', () => {
+    const model = parseDagDoc(`steps:
+  - id: a
+    nodes: web
+  - id: b
+    nodes:
+      labels: db
+`);
+    const paths = ['steps[0].nodes', 'steps[1].nodes.labels', 'steps[1].nodes'];
+    expect(scalarsAtFields(model, paths)).toEqual(
+      paths.map((path) => scalarAtField(model, path))
+    );
+    expect(scalarsAtFields(model, paths)[1]?.value).toBe('db');
+    expect(scalarsAtFields(model, paths)[2]).toBeNull();
   });
 });

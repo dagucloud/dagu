@@ -4,6 +4,9 @@
 package masking
 
 import (
+	"regexp"
+	"strings"
+	"sync"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -44,6 +47,30 @@ func TestMasker_MaskString(t *testing.T) {
 			},
 			input:    "Value: abcdef",
 			expected: "Value: *******",
+		},
+		{
+			name: "values overlapping at different offsets",
+			sources: SourcedEnvVars{
+				Secrets: []string{"USER_PASS=x-t", "TOKEN=token-password"},
+			},
+			input:    "x-token-password",
+			expected: "*******",
+		},
+		{
+			name: "shorter value starting first",
+			sources: SourcedEnvVars{
+				Secrets: []string{"OLD=db-pass", "NEW=pass-2026-rotated"},
+			},
+			input:    "PGPASSWORD=db-pass-2026-rotated psql",
+			expected: "PGPASSWORD=******* psql",
+		},
+		{
+			name: "values that only touch",
+			sources: SourcedEnvVars{
+				Secrets: []string{"A=abc", "B=def"},
+			},
+			input:    "abcdef",
+			expected: "**************",
 		},
 		{
 			name: "no match",
@@ -140,6 +167,64 @@ func TestMasker_MaskString(t *testing.T) {
 			assert.Equal(t, tt.expected, output)
 		})
 	}
+}
+
+// A pattern match and a value that overlap are masked as one span.
+func TestNewValueMasker_JoinsPatternMatches(t *testing.T) {
+	t.Parallel()
+
+	m := NewValueMasker([]string{"key-tok_"}, regexp.MustCompile(`tok_[a-z]+`))
+
+	assert.Equal(t, "use *******!", m.MaskString("use key-tok_abc!"))
+}
+
+func TestMasker_Add(t *testing.T) {
+	t.Parallel()
+
+	m := NewValueMasker([]string{"first"})
+	m.Add("", `later"value`)
+
+	assert.Equal(t, `******* ******* {"k":"*******"}`, m.MaskString(`first later"value {"k":"later\"value"}`))
+}
+
+// Masking goroutines keep hiding the values held before Add while Add runs,
+// and the race detector checks that Add is safe beside them. Add starts
+// only once every goroutine masks, so the two overlap.
+func TestMasker_AddWhileMasking(t *testing.T) {
+	t.Parallel()
+
+	m := NewValueMasker([]string{"first"})
+	added := []string{"second", "third", "fourth"}
+	text := "first " + strings.Join(added, " ")
+	stop := make(chan struct{})
+	var started, wg sync.WaitGroup
+	for range 4 {
+		started.Add(1)
+		wg.Go(func() {
+			markStarted := sync.OnceFunc(started.Done)
+			for {
+				masked := assert.NotContains(t, m.MaskString(text), "first")
+				markStarted()
+				if !masked {
+					return
+				}
+				select {
+				case <-stop:
+					return
+				default:
+				}
+			}
+		})
+	}
+
+	started.Wait()
+	for _, value := range added {
+		m.Add(value)
+	}
+	close(stop)
+	wg.Wait()
+
+	assert.Equal(t, "******* ******* ******* *******", m.MaskString(text))
 }
 
 func TestMasker_MaskBytes(t *testing.T) {

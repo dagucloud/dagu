@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
+import userEvent from '@/test/userEvent';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Status, TriggerType } from '@/api/v1/schema';
@@ -144,6 +144,34 @@ describe('RunMetaLine', () => {
     expect(screen.getByTitle('Worker')).toHaveTextContent('worker-a');
     expect(screen.getByTitle('Profile')).toHaveTextContent('prod');
     expect(screen.getByText('region=eu')).toBeInTheDocument();
+  });
+
+  // A run started with one node of a node: required DAG is bound to it, and
+  // the Node item names it alone.
+  it('lists the nodes of a narrowed run', () => {
+    const { rerender } = render(<RunMetaLine dagRun={run} />);
+    expect(screen.queryByTitle('Narrowed to')).toBeNull();
+
+    rerender(
+      <RunMetaLine dagRun={{ ...run, targetNodes: ['web01', 'web03'] }} />
+    );
+    expect(screen.getByTitle('Narrowed to')).toHaveTextContent('web01, web03');
+
+    rerender(
+      <RunMetaLine
+        dagRun={{ ...run, boundNode: 'web01', targetNodes: ['web01'] }}
+      />
+    );
+    expect(screen.getByTitle('Node')).toHaveTextContent('web01');
+    expect(screen.queryByTitle('Narrowed to')).toBeNull();
+  });
+
+  it('names the node of a bound run', () => {
+    const { rerender } = render(<RunMetaLine dagRun={run} />);
+    expect(screen.queryByTitle('Node')).toBeNull();
+
+    rerender(<RunMetaLine dagRun={{ ...run, boundNode: 'web03' }} />);
+    expect(screen.getByTitle('Node')).toHaveTextContent('web03');
   });
 
   it('links the trigger of a backfill run to its backfill', () => {

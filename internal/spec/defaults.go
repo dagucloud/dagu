@@ -4,6 +4,7 @@
 package spec
 
 import (
+	"reflect"
 	"strings"
 
 	"github.com/dagucloud/dagu/v2/internal/ir"
@@ -33,6 +34,11 @@ func decodeDefaults(raw any) (*defaults, error) {
 	if raw == nil {
 		return nil, nil
 	}
+	if rawMap, ok := raw.(map[string]any); ok {
+		if err := rejectStepTrustKeys("defaults", rawMap, "defaults", "set it on each step"); err != nil {
+			return nil, err
+		}
+	}
 	if err := validateDefaultMaxConcurrent(raw); err != nil {
 		return nil, err
 	}
@@ -47,7 +53,10 @@ func decodeDefaults(raw any) (*defaults, error) {
 		return nil, ir.NewValidationError("defaults", raw, err)
 	}
 	if err := decoder.Decode(raw); err != nil {
-		return nil, ir.NewValidationError("defaults", raw, withLegacyKeyHint(err))
+		if errs := unknownFields(err, reflect.TypeFor[defaults](), within("defaults")); errs != nil {
+			return nil, locatedErrors("defaults", raw, errs)
+		}
+		return nil, ir.NewValidationError("defaults", raw, err)
 	}
 	return d, nil
 }
@@ -116,7 +125,7 @@ func applyDefaults(s *step, d *defaults, raw map[string]any) {
 	}
 
 	// Override fields: apply only if step did not explicitly set the field
-	if strings.TrimSpace(s.Action) != "human.task" {
+	if strings.TrimSpace(s.Action) != humanTaskAction {
 		if shouldApply("retry_policy", s.RetryPolicy == nil) && d.RetryPolicy != nil {
 			s.RetryPolicy = d.RetryPolicy
 		}

@@ -46,6 +46,16 @@ function stepItem(title: string): HTMLElement {
 }
 
 describe('GettingStartedChecklist', () => {
+  it('links the account step to the workspace connections', () => {
+    renderChecklist([{ id: 'account', done: false, workspace: 'ops' }]);
+
+    expect(
+      within(stepItem('Connect an account')).getByRole('link', {
+        name: 'Open Connections',
+      })
+    ).toHaveAttribute('href', '/connections?workspace=ops');
+  });
+
   it('offers an action for each step left', () => {
     renderChecklist();
 

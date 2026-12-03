@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { render, screen, waitFor } from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
+import userEvent from '@/test/userEvent';
 import {
   MemoryRouter,
   Route,
@@ -17,6 +17,9 @@ import { ConfigContext, type Config } from '@/contexts/ConfigContext';
 import { UserPreferencesProvider } from '@/contexts/UserPreference';
 import { I18nProvider } from '@/i18n/I18nProvider';
 import LoginPage from '../login';
+import { preloadStaticCatalogs } from '@/test/catalogs';
+
+preloadStaticCatalogs();
 
 // Signing in authenticates the session until the next test.
 const session = vi.hoisted(() => ({ authenticated: false }));
@@ -254,5 +257,34 @@ describe('LoginPage', () => {
       JSON.parse(localStorage.getItem('user_preferences') ?? '{}')
     ).toEqual(expect.objectContaining({ locale: 'ja' }));
     await waitFor(() => expect(document.documentElement.lang).toBe('ja'));
+  });
+
+  it('switches the login page to French', async () => {
+    const user = userEvent.setup();
+    renderLogin(makeConfig());
+
+    await user.click(screen.getByRole('combobox', { name: 'Language' }));
+    await user.click(await screen.findByRole('option', { name: 'French' }));
+
+    const languageSelector = screen.getByRole('combobox', { name: 'Langue' });
+    expect(languageSelector).toHaveTextContent('Français');
+    expect(
+      screen.getByRole('button', { name: 'Se connecter' })
+    ).toBeInTheDocument();
+    expect(
+      JSON.parse(localStorage.getItem('user_preferences') ?? '{}')
+    ).toEqual(expect.objectContaining({ locale: 'fr' }));
+    await waitFor(() => expect(document.documentElement.lang).toBe('fr'));
+
+    await user.click(languageSelector);
+    expect(
+      (await screen.findAllByRole('option')).map((option) => option.textContent)
+    ).toEqual([
+      'Anglais',
+      'Chinois (simplifié)',
+      'Japonais',
+      'Allemand',
+      'Français',
+    ]);
   });
 });

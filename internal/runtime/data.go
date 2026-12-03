@@ -41,6 +41,11 @@ type NodeState struct {
 	Stdout string
 	// Stderr is the log file path for the error log (stderr).
 	Stderr string
+	// StdoutStart and StderrStart are the sizes of the Stdout and Stderr logs
+	// when the latest execution started, where its output begins. They are
+	// kept in memory only.
+	StdoutStart int64
+	StderrStart int64
 	// WorkingDir is the effective working directory used for this node execution.
 	WorkingDir string
 	// StepOutputFile is the DAGU_OUTPUT_FILE path for the current step attempt.
@@ -65,6 +70,12 @@ type NodeState struct {
 	// execution during a retry. Edit-and-retry uses this to preserve outputs;
 	// include-downstream step retry uses it for preserved skipped join prerequisites.
 	SkippedByRetry bool
+	// SkippedByNodeList marks a step with nodes that the run's node list
+	// left with no node. It does not block downstream steps either.
+	SkippedByNodeList bool
+	// RetryNodeRunsDir is the directory of the node run records whose nodes
+	// a retry of a step with nodes keeps.
+	RetryNodeRunsDir string
 	// Error is the error that the executor encountered.
 	Error error
 	// PreconditionResults records the latest precondition evaluation.
@@ -115,6 +126,11 @@ type NodeState struct {
 	// ModelUsage is what the step's calls to models used, over every attempt
 	// of the step in this run.
 	ModelUsage *ir.StepModelUsage
+	// Connection is the connection the step's latest attempt used.
+	Connection *ir.NodeConnection
+	// ConnectionCause names the connections that caused the failure of the
+	// sub-DAG runs of the step's latest attempt.
+	ConnectionCause []string
 	// ApprovalInputs stores key-value parameters provided during approval.
 	// These are available as environment variables in subsequent steps.
 	ApprovalInputs map[string]string
@@ -292,6 +308,14 @@ func (d *Data) SetStatusDetails(details []ir.NodeStatusDetail) {
 	defer d.mu.Unlock()
 
 	d.inner.State.StatusDetails = append([]ir.NodeStatusDetail(nil), details...)
+}
+
+// setExecutionStart records where the latest execution's output begins in
+// the step's logs.
+func (d *Data) setExecutionStart(stdout, stderr int64) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.inner.State.StdoutStart, d.inner.State.StderrStart = stdout, stderr
 }
 
 // SetPreconditionResults replaces the latest precondition evaluation results.
@@ -804,6 +828,15 @@ func (d *Data) SetSkippedByRetry(skipped bool) {
 	d.inner.State.SkippedByRetry = skipped
 }
 
+// SetSkippedByNodeList marks a step with nodes that the run's node list
+// left with no node.
+func (d *Data) SetSkippedByNodeList(skipped bool) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+
+	d.inner.State.SkippedByNodeList = skipped
+}
+
 func (d *Data) IsRepeated() bool {
 	d.mu.RLock()
 	defer d.mu.RUnlock()
@@ -855,7 +888,8 @@ func (d *Data) ClearState(s ir.Step) {
 // clearStateForRetry resets the step for another execution but keeps its
 // push-back context. A retry re-runs the step within the same push-back cycle,
 // so the reviewer feedback still applies. What the earlier attempts spent on
-// models stays, as the run still spent it.
+// models stays, as the run still spent it, and a step with nodes keeps the
+// records of the nodes it ran on.
 func (d *Data) clearStateForRetry(s ir.Step) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
@@ -867,6 +901,7 @@ func (d *Data) clearStateForRetry(s ir.Step) {
 		PushBackHistory:        previous.PushBackHistory,
 		PushBackPreviousStdout: previous.PushBackPreviousStdout,
 		ModelUsage:             previous.ModelUsage,
+		RetryNodeRunsDir:       nodeRunsToRetry(d.inner.Step, previous),
 	}
 	d.inner.Step = s
 }
@@ -933,6 +968,21 @@ func (d *Data) SetModelUsage(usage *ir.StepModelUsage) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	d.inner.State.ModelUsage = ir.CloneStepModelUsage(usage)
+}
+
+// SetConnection records the connection the step's attempt used.
+func (d *Data) SetConnection(conn *ir.NodeConnection) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.inner.State.Connection = conn.Clone()
+}
+
+// SetConnectionCause records the connections that caused the failure of
+// the sub-DAG runs of the step's attempt.
+func (d *Data) SetConnectionCause(names []string) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.inner.State.ConnectionCause = slices.Clone(names)
 }
 
 // ModelUsage returns a detached copy of what the step's calls to models

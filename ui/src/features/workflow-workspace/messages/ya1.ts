@@ -8,4 +8,6 @@ export default defineMessages({
   en: {},
   'zh-CN': {},
   ja: {},
+  de: {},
+  fr: {},
 });

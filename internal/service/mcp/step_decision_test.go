@@ -6,6 +6,7 @@ package mcp
 import (
 	"context"
 	"encoding/json"
+	"net/http/httptest"
 	"path/filepath"
 	"testing"
 	"time"
@@ -157,6 +158,8 @@ func (f *decisionFixture) node(t *testing.T, stepName string) *ir.Node {
 }
 
 func TestApproveApprovalGate(t *testing.T) {
+	t.Parallel()
+
 	fixture := newDecisionFixture(t)
 
 	failed, output := fixture.decide(t, context.Background(), map[string]any{
@@ -178,6 +181,8 @@ func TestApproveApprovalGate(t *testing.T) {
 }
 
 func TestRejectApprovalGate(t *testing.T) {
+	t.Parallel()
+
 	fixture := newDecisionFixture(t)
 
 	failed, output := fixture.decide(t, context.Background(), map[string]any{
@@ -193,7 +198,36 @@ func TestRejectApprovalGate(t *testing.T) {
 	require.Equal(t, "announcement is premature", node.RejectionReason)
 }
 
+// A client on a sessionless revision decides steps on the local endpoint as a
+// session client does.
+func TestSessionlessClientRejectsApprovalGate(t *testing.T) {
+	t.Parallel()
+
+	fixture := newDecisionFixture(t)
+	httpServer := httptest.NewServer(NewHTTPHandler(fixture.svc.api))
+	t.Cleanup(httpServer.Close)
+	ctx, cancel := context.WithTimeout(context.Background(), testConnectTimeout)
+	defer cancel()
+	session := connectHTTPTestClient(t, ctx, httpServer.URL, sessionlessRevision, nil, false)
+	require.Equal(t, sessionlessRevision, session.InitializeResult().ProtocolVersion)
+
+	result, err := session.CallTool(ctx, &mcpsdk.CallToolParams{
+		Name: toolExecute,
+		Arguments: map[string]any{
+			"action":   executeActionReject,
+			"name":     decisionDAGName,
+			"dagRunId": decisionDAGRunID,
+			"stepName": "gate_b",
+		},
+	})
+	require.NoError(t, err)
+	require.False(t, result.IsError, result.StructuredContent)
+	require.Equal(t, ir.NodeRejected, fixture.node(t, "gate_b").Status)
+}
+
 func TestPushBackApprovalGate(t *testing.T) {
+	t.Parallel()
+
 	fixture := newDecisionFixture(t)
 
 	failed, output := fixture.decide(t, context.Background(), map[string]any{
@@ -206,6 +240,8 @@ func TestPushBackApprovalGate(t *testing.T) {
 }
 
 func TestApproveCompletesHumanTask(t *testing.T) {
+	t.Parallel()
+
 	fixture := newDecisionFixture(t)
 
 	failed, output := fixture.decide(t, context.Background(), map[string]any{
@@ -221,6 +257,8 @@ func TestApproveCompletesHumanTask(t *testing.T) {
 }
 
 func TestPushBackHumanTask(t *testing.T) {
+	t.Parallel()
+
 	fixture := newDecisionFixture(t)
 
 	failed, output := fixture.decide(t, context.Background(), map[string]any{
@@ -233,6 +271,8 @@ func TestPushBackHumanTask(t *testing.T) {
 }
 
 func TestRejectHumanTaskRefused(t *testing.T) {
+	t.Parallel()
+
 	fixture := newDecisionFixture(t)
 
 	failed, output := fixture.decide(t, context.Background(), map[string]any{
@@ -246,6 +286,8 @@ func TestRejectHumanTaskRefused(t *testing.T) {
 }
 
 func TestDecideStepNotWaiting(t *testing.T) {
+	t.Parallel()
+
 	fixture := newDecisionFixture(t)
 
 	failed, output := fixture.decide(t, context.Background(), map[string]any{
@@ -259,6 +301,8 @@ func TestDecideStepNotWaiting(t *testing.T) {
 
 // A decision made from a read of an earlier attempt must change nothing.
 func TestDecideStaleAttempt(t *testing.T) {
+	t.Parallel()
+
 	fixture := newDecisionFixture(t)
 
 	failed, output := fixture.decide(t, context.Background(), map[string]any{
@@ -278,6 +322,8 @@ type viewerAuth struct {
 }
 
 func TestApproveRequiresExecuteRole(t *testing.T) {
+	t.Parallel()
+
 	fixture := newDecisionFixture(t, frontendapi.WithAuthService(viewerAuth{}))
 	ctx := auth.WithUser(context.Background(), auth.NewUser("viewer", "", auth.RoleViewer))
 
@@ -293,6 +339,8 @@ func TestApproveRequiresExecuteRole(t *testing.T) {
 // A decision from Dagu Cloud needs the server to allow remote approvals, and
 // the attempt the decision was read from.
 func TestRemoteDecisionNeedsApprovalsAndAttempt(t *testing.T) {
+	t.Parallel()
+
 	fixture := newDecisionFixture(t)
 	approvals := false
 	fixture.svc.remote = &remoteCalls{approvals: func(context.Context) bool { return approvals }}
@@ -320,6 +368,8 @@ func TestRemoteDecisionNeedsApprovalsAndAttempt(t *testing.T) {
 // A server without users of its own still holds a user Dagu Cloud vouches
 // for to their role.
 func TestRemoteViewerCannotDecide(t *testing.T) {
+	t.Parallel()
+
 	fixture := newDecisionFixture(t)
 	fixture.svc.remote = &remoteCalls{approvals: func(context.Context) bool { return true }}
 	viewer := auth.WithUser(context.Background(), &auth.User{ID: "cloud:user-1", Role: auth.RoleViewer, AuthProvider: auth.AuthProviderCloud})

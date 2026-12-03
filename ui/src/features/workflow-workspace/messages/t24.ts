@@ -22,4 +22,17 @@ export default defineMessages({
     'Open webhook settings': 'Webhook 設定を開く',
     'No webhook': 'Webhook なし',
   },
+  de: {
+    'Show workflows with label {label}': 'Abläufe mit Label {label} anzeigen',
+    '{count} more labels': '{count} weitere Labels',
+    'Open webhook settings': 'Webhook-Einstellungen öffnen',
+    'No webhook': 'Kein Webhook',
+  },
+  fr: {
+    'Show workflows with label {label}':
+      'Afficher les workflows avec l’étiquette {label}',
+    '{count} more labels': '{count} autres étiquettes',
+    'Open webhook settings': 'Ouvrir les réglages du webhook',
+    'No webhook': 'Aucun webhook',
+  },
 });

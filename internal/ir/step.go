@@ -31,6 +31,10 @@ type Step struct {
 	Dir string `json:"dir,omitempty"`
 	// ExecutorConfig contains the configuration for the executor.
 	ExecutorConfig ExecutorConfig `json:"executorConfig,omitzero"`
+	// ActionWith is the with object of a step written with action, as
+	// written, before any of its inputs move into other fields. Only a load
+	// that asks for it sets it, and it is never persisted.
+	ActionWith map[string]any `json:"-"`
 	// CmdWithArgs is the command with arguments for display purposes.
 	// Deprecated: Use Commands[0].CmdWithArgs instead. Kept for JSON backward compatibility.
 	CmdWithArgs string `json:"cmdWithArgs,omitempty"`
@@ -80,7 +84,7 @@ type Step struct {
 	Dependencies []string `json:"dependencies,omitempty"`
 	// Depends contains the list of step names to depend on.
 	Depends []string `json:"depends,omitempty"`
-	// InferredDepends lists producers derived from step-output references.
+	// InferredDepends lists producers derived from step-output references or matching build paths.
 	// Entries order execution like Depends but are reported separately.
 	InferredDepends []InferredDependency `json:"inferredDepends,omitempty"`
 	// ExplicitlyNoDeps indicates the depends field was explicitly set to empty
@@ -132,6 +136,12 @@ type Step struct {
 	Approval *ApprovalConfig `json:"approval,omitempty"`
 	// HumanTask configures a processless step completed by a local operator.
 	HumanTask *HumanTaskConfig `json:"humanTask,omitempty"`
+	// Secrets lists the names of the DAG secrets that the step gets (Spec 103).
+	Secrets []string `json:"secrets,omitempty"`
+	// Untrusted marks a step that runs code that an agent wrote or controls. It
+	// is the effective value of the key untrusted (Spec 103, "Default of the
+	// key").
+	Untrusted bool `json:"untrusted,omitempty"`
 }
 
 const (
@@ -226,8 +236,8 @@ func (s Step) ValueOutputs() []StepOutputDeclaration {
 	return outputs
 }
 
-// InferredDependency records a producer step that a step-output reference
-// made a dependency, and the field path holding that reference.
+// InferredDependency records a producer step and, when known, the field
+// that introduced the dependency.
 type InferredDependency struct {
 	Step  string `json:"step"`
 	Field string `json:"field,omitempty"`

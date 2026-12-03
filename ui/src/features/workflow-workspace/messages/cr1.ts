@@ -9,6 +9,10 @@ export default defineMessages({
   en: {
     Continuous: 'Continuous',
     'Availability {window}': 'Availability {window}',
+    'Uptime {window}': 'Uptime {window}',
+    'Success rate {window}': 'Success rate {window}',
+    'The share of the window in which a run was active':
+      'The share of the window in which a run was active',
     '{failures} failed of {count} executions':
       '{failures} failed of {count} executions',
     'Current streak': 'Current streak',
@@ -42,6 +46,10 @@ export default defineMessages({
   'zh-CN': {
     Continuous: '持续运行',
     'Availability {window}': '{window} 可用率',
+    'Uptime {window}': '{window} 在线率',
+    'Success rate {window}': '{window} 成功率',
+    'The share of the window in which a run was active':
+      '窗口内有运行处于活动状态的时间占比',
     '{failures} failed of {count} executions':
       '{count} 次执行中失败 {failures} 次',
     'Current streak': '当前连续成功',
@@ -75,6 +83,10 @@ export default defineMessages({
   ja: {
     Continuous: '継続実行',
     'Availability {window}': '{window} の稼働率',
+    'Uptime {window}': '{window} の稼働時間率',
+    'Success rate {window}': '{window} の成功率',
+    'The share of the window in which a run was active':
+      '期間のうち実行が動いていた時間の割合',
     '{failures} failed of {count} executions':
       '{count} 回の実行のうち {failures} 回失敗',
     'Current streak': '現在の連続成功',
@@ -104,5 +116,79 @@ export default defineMessages({
     'Show all events': 'すべてのイベントを表示',
     'The samples of a step of a sub-run are not available here.':
       'サブ実行のステップのサンプルはここでは表示できません。',
+  },
+  de: {
+    Continuous: 'Fortlaufend',
+    'Availability {window}': 'Verfügbarkeit {window}',
+    'Uptime {window}': 'Verfügbarkeit {window}',
+    'Success rate {window}': 'Erfolgsquote {window}',
+    'The share of the window in which a run was active':
+      'Anteil des Zeitraums, in dem ein Lauf aktiv war',
+    '{failures} failed of {count} executions':
+      '{failures} von {count} Ausführungen fehlgeschlagen',
+    'Current streak': 'Aktuelle Serie',
+    'since {time}': 'seit {time}',
+    'Last failure': 'Letzter Fehler',
+    Samples: 'Messwerte',
+    'No samples yet': 'Noch keine Messwerte',
+    'No events yet': 'Noch keine Ereignisse',
+    'Loading samples...': 'Messwerte werden geladen …',
+    'Loading events...': 'Ereignisse werden geladen …',
+    'Loading availability...': 'Verfügbarkeit wird geladen …',
+    'the samples of this step': 'die Messwerte dieses Schritts',
+    'the events of this step': 'die Ereignisse dieses Schritts',
+    'the availability of this step': 'die Verfügbarkeit dieses Schritts',
+    '{count} buckets of {resolution}, from {from} to {to}':
+      '{count} Abschnitte zu {resolution}, von {from} bis {to}',
+    Resolution: 'Auflösung',
+    Min: 'Min.',
+    Max: 'Max.',
+    'Median (p50)': 'Zentralwert (p50)',
+    'Slow tail (p95)': 'Langsame Läufe (p95)',
+    Stopped: 'Gestoppt',
+    Recovered: 'Wieder in Ordnung',
+    'exit {code}': 'Exit {code}',
+    'outage {length}': 'Ausfall {length}',
+    '{from} to {to}': '{from} bis {to}',
+    'Show all events': 'Alle Ereignisse anzeigen',
+    'The samples of a step of a sub-run are not available here.':
+      'Die Messwerte eines Schritts in einem Unterlauf sind hier nicht verfügbar.',
+  },
+  fr: {
+    Continuous: 'Continu',
+    'Availability {window}': 'Disponibilité {window}',
+    'Uptime {window}': 'Durée de fonctionnement {window}',
+    'Success rate {window}': 'Taux de réussite {window}',
+    'The share of the window in which a run was active':
+      'Part de la période pendant laquelle une exécution était active',
+    '{failures} failed of {count} executions':
+      'Exécutions en échec\u00a0: {failures} sur {count}',
+    'Current streak': 'Série en cours',
+    'since {time}': 'depuis le {time}',
+    'Last failure': 'Dernier échec',
+    Samples: 'Échantillons',
+    'No samples yet': 'Aucun échantillon pour l’instant',
+    'No events yet': 'Aucun événement pour l’instant',
+    'Loading samples...': 'Chargement des échantillons…',
+    'Loading events...': 'Chargement des événements…',
+    'Loading availability...': 'Chargement de la disponibilité…',
+    'the samples of this step': 'les échantillons de cette étape',
+    'the events of this step': 'les événements de cette étape',
+    'the availability of this step': 'la disponibilité de cette étape',
+    '{count} buckets of {resolution}, from {from} to {to}':
+      'Intervalles de {resolution} du {from} au {to}\u00a0: {count}',
+    Resolution: 'Résolution',
+    Min: 'Minimum',
+    Max: 'Maximum',
+    'Median (p50)': 'Médiane (p50)',
+    'Slow tail (p95)': 'Les plus lents (p95)',
+    Stopped: 'Arrêté',
+    Recovered: 'Rétabli',
+    'exit {code}': 'code de sortie {code}',
+    'outage {length}': 'panne de {length}',
+    '{from} to {to}': 'du {from} au {to}',
+    'Show all events': 'Afficher tous les événements',
+    'The samples of a step of a sub-run are not available here.':
+      'Les échantillons d’une étape de sous-exécution ne sont pas disponibles ici.',
   },
 });

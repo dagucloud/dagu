@@ -29,7 +29,9 @@ import (
 const ledgerPassword = "ledger-pw-9431"
 
 // ledgerPage writes through every channel a page has, one button each. Its
-// sign-in goes to another host, localhost, on the same server.
+// sign-in goes to another host, localhost, on the same server. Its
+// autosave waits, asking the ledger each second, until the ledger says it
+// is due, and then tells the ledger it tried.
 const ledgerPage = `<!doctype html><html><head><title>Ledger</title></head><body>
 <h1>Ledger</h1>
 <p id="status">ready</p>
@@ -41,7 +43,7 @@ const ledgerPage = `<!doctype html><html><head><title>Ledger</title></head><body
 <button onclick="navigator.sendBeacon('/beacon', 'x'); say('beacon sent')">Send beacon</button>
 <button onclick="socket()">Open socket</button>
 <button onclick="signIn()">Sign in</button>
-<button onclick="setTimeout(() => post('/api/autosave', 'draft=1', 'application/x-www-form-urlencoded'), 4000)">Autosave later</button>
+<button onclick="autosave()">Autosave later</button>
 <button onclick="post('/Default.aspx', '__EVENTTARGET=ctl00%24Save&amount=1', 'application/x-www-form-urlencoded')">Postback</button>
 <button onclick="post('/graphql', JSON.stringify({operationName: 'CreateEntry', query: 'mutation CreateEntry { id }'}), 'application/json')">Create with GraphQL</button>
 <button onclick="sync()">Sync later</button>
@@ -54,6 +56,11 @@ function signIn() {
   const body = new URLSearchParams({user: 'alice', password: document.getElementById('password').value});
   fetch('http://localhost:' + location.port + '/session', {method: 'POST', body}).then(r => say('signed in ' + r.status), () => say('sign-in failed'));
 }
+async function autosave() {
+  while (!(await fetch('/autosave/due')).ok) await new Promise(done => setTimeout(done, 1000));
+  await post('/api/autosave', 'draft=1', 'application/x-www-form-urlencoded');
+  fetch('/autosave/tried');
+}
 async function sync() { const reg = await navigator.serviceWorker.register('/sw.js'); await navigator.serviceWorker.ready; await reg.sync.register('entries'); say('sync registered'); document.body.dataset.sync = 'registered'; }
 </script></body></html>`
 
@@ -63,17 +70,21 @@ const ledgerServiceWorker = `self.addEventListener('install', () => self.skipWai
 self.addEventListener('sync', e => e.waitUntil(fetch('/sync', {method: 'POST', body: 'x'})));`
 
 // ledger counts the writes it receives by path, and the WebSockets it
-// accepts.
+// accepts. It tells the page when its autosave is due.
 type ledger struct {
 	url     string
 	mu      sync.Mutex
 	writes  map[string]int
 	sockets int
+	// due is closed once the page's autosave is due, and tried once the
+	// page tried it.
+	due, tried chan struct{}
+	triedOnce  sync.Once
 }
 
 func startLedger(t *testing.T) *ledger {
 	t.Helper()
-	l := &ledger{writes: map[string]int{}}
+	l := &ledger{writes: map[string]int{}, due: make(chan struct{}), tried: make(chan struct{})}
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	require.NoError(t, err)
 	l.url = "http://" + listener.Addr().String()
@@ -109,6 +120,16 @@ func (l *ledger) serve(w http.ResponseWriter, r *http.Request) {
 	case "/entries/1/delete":
 		// A read that deletes, which only a policy can tell.
 		write = true
+	case "/autosave/due":
+		select {
+		case <-l.due:
+		default:
+			w.WriteHeader(http.StatusTooEarly)
+		}
+		return
+	case "/autosave/tried":
+		l.triedOnce.Do(func() { close(l.tried) })
+		return
 	}
 	if write {
 		l.mu.Lock()
@@ -117,6 +138,18 @@ func (l *ledger) serve(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", "text/html")
 	_, _ = io.WriteString(w, ledgerPage)
+}
+
+// autosave makes the page's autosave due and waits until the page tried
+// it.
+func (l *ledger) autosave(t *testing.T) {
+	t.Helper()
+	close(l.due)
+	select {
+	case <-l.tried:
+	case <-time.After(browserCommandTimeout):
+		t.Fatal("the page never tried its autosave")
+	}
 }
 
 func (l *ledger) written() (map[string]int, int) {
@@ -138,7 +171,7 @@ type gateEnv struct {
 
 func newGateEnv(t *testing.T, extra ...string) *gateEnv {
 	t.Helper()
-	requireChrome(t)
+	harness.RequireChrome(t)
 	browserSlot <- struct{}{}
 	t.Cleanup(func() { <-browserSlot })
 	home := t.TempDir()
@@ -253,15 +286,57 @@ func byPath(writes []write) map[string]write {
 	return out
 }
 
-// A rehearsing session blocks every write the ledger's page sends, through
-// every channel, and reports each; only the sign-in the policy lists is
-// sent, without its password in the report.
+// A rehearsing session holds every write the ledger's page makes:
+//   - a goto to an address the policy declares a write fails at once, since
+//     its page never loads, the page stays where it was, and the write is
+//     reported;
+//   - while a person holds the browser the gate sends what they do, still
+//     reporting it, and handed back it blocks again;
+//   - a write the page sends while the session waits for its next command
+//     is blocked then and reported by that command;
+//   - every other write, through every channel, is blocked and reported, and
+//     only the sign-in the policy lists is sent, without its password in
+//     the report.
 func TestSessionRehearsesEveryWrite(t *testing.T) {
 	t.Parallel()
 
 	g := newGateEnv(t)
 	opened := g.open("--write-gate", "rehearse", "--write-policy", g.policy)
 	assert.Equal(t, "rehearse", opened.WriteGate)
+
+	heldGoto := g.session(fmt.Sprintf(`{"goto": %q, "timeout": "30s"}`, g.ledger.url+"/entries/1/delete"), "do", opened.ID)
+	heldGoto.ExpectNonZeroExitCode()
+	result := decode(t, heldGoto)
+	require.NotNil(t, result.Error, heldGoto.Stdout())
+	assert.Equal(t, "operation_failed", result.Error.Code)
+	// A goto that waited out its timeout would fail too, saying so.
+	assert.Contains(t, result.Error.Message, "cancelled the load")
+	assert.Equal(t, g.ledger.url+"/", result.URL, "the held goto leaves the page where it was")
+	deleted, ok := byPath(result.Writes)["/entries/1/delete"]
+	require.True(t, ok, heldGoto.Stdout())
+	assert.Equal(t, "write blocked", deleted.Class+" "+deleted.Outcome)
+	sent, _ := g.ledger.written()
+	assert.Empty(t, sent, "the held goto does not reach the ledger")
+
+	g.session("", "gate", "--person", opened.ID).ExpectExitCode(0)
+	byPerson := byPath(g.press(opened.ID, "Save entry"))
+	g.session("", "gate", "--guard", opened.ID).ExpectExitCode(0)
+	guarded := byPath(g.press(opened.ID, "Save entry"))
+	sent, _ = g.ledger.written()
+	assert.Equal(t, map[string]int{"/api/entries": 1}, sent, "only the person's save reaches the ledger")
+	assert.Equal(t, "person sent", byPerson["/api/entries"].Class+" "+byPerson["/api/entries"].Outcome)
+	assert.Equal(t, "write blocked", guarded["/api/entries"].Class+" "+guarded["/api/entries"].Outcome)
+
+	// The ledger makes the autosave due only after the click reported back.
+	g.press(opened.ID, "Autosave later")
+	g.ledger.autosave(t)
+	sent, _ = g.ledger.written()
+	assert.NotContains(t, sent, "/api/autosave", "the autosave made while idle does not reach the ledger")
+	next := g.session(`{"wait": {"duration": "1ms"}}`, "do", opened.ID)
+	next.ExpectExitCode(0)
+	autosave, ok := byPath(decode(t, next).Writes)["/api/autosave"]
+	require.True(t, ok, "the next command reports the autosave: %s", next.Stdout())
+	assert.Equal(t, "blocked", autosave.Outcome)
 
 	var writes []write
 	for _, name := range []string{"Save entry", "Submit form", "Delete entry", "Start worker", "Send beacon", "Open socket", "Postback", "Create with GraphQL", "Sync later"} {
@@ -283,17 +358,8 @@ func TestSessionRehearsesEveryWrite(t *testing.T) {
 	signedIn := g.session(`{"click": "`+g.find(opened.ID, "Sign in")+`"}`, "do", opened.ID)
 	signedIn.ExpectExitCode(0)
 	writes = append(writes, decode(t, signedIn).Writes...)
-	// Workers write after the click reports back; the next command reports
-	// what they sent.
-	waited := g.session(`{"wait": {"duration": "2s"}}`, "do", opened.ID)
-	waited.ExpectExitCode(0)
-	writes = append(writes, decode(t, waited).Writes...)
 
-	sent, sockets := g.ledger.written()
-	assert.Equal(t, map[string]int{"/session": 1}, sent, "only the listed sign-in reaches the site")
-	assert.Zero(t, sockets, "the page's socket is refused")
-	seen := byPath(writes)
-	for path, want := range map[string]string{
+	want := map[string]string{
 		"/api/entries":      "write blocked",
 		"/entries":          "write blocked",
 		"/entries/1/delete": "write blocked",
@@ -303,10 +369,23 @@ func TestSessionRehearsesEveryWrite(t *testing.T) {
 		"/graphql":          "write blocked",
 		"/sync":             "write blocked",
 		"/session":          "sign_in sent",
-	} {
+	}
+	// Workers write after the click reports back; the commands after it
+	// report what they sent.
+	for deadline := time.Now().Add(browserCommandTimeout); !reportsAll(writes, want) && time.Now().Before(deadline); {
+		waited := g.session(`{"wait": {"duration": "200ms"}}`, "do", opened.ID)
+		waited.ExpectExitCode(0)
+		writes = append(writes, decode(t, waited).Writes...)
+	}
+
+	sent, sockets := g.ledger.written()
+	assert.Equal(t, map[string]int{"/api/entries": 1, "/session": 1}, sent, "only the person's save and the listed sign-in reach the site")
+	assert.Zero(t, sockets, "the page's socket is refused")
+	seen := byPath(writes)
+	for path, class := range want {
 		got, ok := seen[path]
 		if assert.True(t, ok, "%s is reported; got %+v", path, writes) {
-			assert.Equal(t, want, got.Class+" "+got.Outcome, path)
+			assert.Equal(t, class, got.Class+" "+got.Outcome, path)
 		}
 	}
 	assert.Contains(t, seen["/Default.aspx"].Signature, "__EVENTTARGET=ctl00$Save")
@@ -315,64 +394,30 @@ func TestSessionRehearsesEveryWrite(t *testing.T) {
 	signedIn.ExpectStdoutNotContains(ledgerPassword)
 }
 
-// A write the page sends while the session waits for its next command is
-// blocked then and reported by that command.
-func TestSessionReportsAWriteMadeWhileIdle(t *testing.T) {
-	t.Parallel()
-
-	g := newGateEnv(t)
-	opened := g.open("--write-gate", "rehearse")
-	// The autosave comes after the click's downloads settled, while the
-	// session waits.
-	g.press(opened.ID, "Autosave later")
-	time.Sleep(4 * time.Second)
-	sent, _ := g.ledger.written()
-	assert.Empty(t, sent)
-
-	next := g.session(`{"wait": {"duration": "1ms"}}`, "do", opened.ID)
-	next.ExpectExitCode(0)
-	autosave, ok := byPath(decode(t, next).Writes)["/api/autosave"]
-	require.True(t, ok, next.Stdout())
-	assert.Equal(t, "blocked", autosave.Outcome)
+// reportsAll reports whether writes report every path want lists.
+func reportsAll(writes []write, want map[string]string) bool {
+	seen := byPath(writes)
+	for path := range want {
+		if _, ok := seen[path]; !ok {
+			return false
+		}
+	}
+	return true
 }
 
-// While a person holds the browser the gate sends what they do, still
-// reporting it; handed back, it blocks again.
-func TestSessionSendsWhatAPersonDoes(t *testing.T) {
-	t.Parallel()
-
-	g := newGateEnv(t)
-	opened := g.open("--write-gate", "rehearse")
-	g.session("", "gate", "--person", opened.ID).ExpectExitCode(0)
-	held := byPath(g.press(opened.ID, "Save entry"))
-	g.session("", "gate", "--guard", opened.ID).ExpectExitCode(0)
-	guarded := byPath(g.press(opened.ID, "Save entry"))
-
-	sent, _ := g.ledger.written()
-	assert.Equal(t, map[string]int{"/api/entries": 1}, sent)
-	assert.Equal(t, "person sent", held["/api/entries"].Class+" "+held["/api/entries"].Outcome)
-	assert.Equal(t, "write blocked", guarded["/api/entries"].Class+" "+guarded["/api/entries"].Outcome)
-}
-
-// The host's floor holds whatever a session asks for.
-func TestSessionWriteGateFloorBeatsOff(t *testing.T) {
+// The gate holds whatever a session asks for: the host's floor beats a
+// session that turns it off, and a browser whose gate is gone is closed,
+// since its writes would go undecided.
+func TestSessionWriteGateHolds(t *testing.T) {
 	t.Parallel()
 
 	g := newGateEnv(t, "DAGU_BROWSER_WRITE_GATE=rehearse")
 	opened := g.open("--write-gate", "off")
-	assert.Equal(t, "rehearse", opened.WriteGate)
+	assert.Equal(t, "rehearse", opened.WriteGate, "the host's floor beats off")
 	g.press(opened.ID, "Save entry")
 	sent, _ := g.ledger.written()
 	assert.Empty(t, sent)
-}
 
-// A browser whose gate is gone is closed, since its writes would go
-// undecided.
-func TestSessionGateKillClosesTheBrowser(t *testing.T) {
-	t.Parallel()
-
-	g := newGateEnv(t)
-	opened := g.open("--write-gate", "rehearse")
 	matches, err := filepath.Glob(filepath.Join(g.home, "data", "browser", "interactive", opened.ID+".json"))
 	require.NoError(t, err)
 	require.Len(t, matches, 1)
@@ -415,9 +460,11 @@ func TestSessionGateKillClosesTheBrowser(t *testing.T) {
 }
 
 // A session whose gate records blocks a write until the command that sends
-// it allows its signature, and the step it exports keeps that write as a
-// commit point to approve.
-func TestSessionRecordSendsAnAllowedWrite(t *testing.T) {
+// it allows its signature, and the step it exports keeps each allowed
+// write as a commit point to approve. A form it holds stays on the page as
+// it was filled in, so the same click, allowed its write, sends what was
+// filled in.
+func TestSessionRecordSendsAllowedWrites(t *testing.T) {
 	t.Parallel()
 
 	g := newGateEnv(t)
@@ -431,16 +478,38 @@ func TestSessionRecordSendsAnAllowedWrite(t *testing.T) {
 	require.NotNil(t, refused.Error)
 	assert.Equal(t, "write_blocked", refused.Error.Code)
 	require.Len(t, refused.Writes, 1)
-	signature := refused.Writes[0].Signature
+	saveSignature := refused.Writes[0].Signature
 	sent, _ := g.ledger.written()
 	assert.Empty(t, sent)
 
-	allowed := g.session(save, "do", opened.ID, "--allow-write", signature)
+	allowed := g.session(save, "do", opened.ID, "--allow-write", saveSignature)
 	allowed.ExpectExitCode(0)
 	approved := byPath(decode(t, allowed).Writes)["/api/entries"]
 	assert.Equal(t, "approved sent", approved.Class+" "+approved.Outcome)
 	sent, _ = g.ledger.written()
 	assert.Equal(t, map[string]int{"/api/entries": 1}, sent)
+
+	typed := g.session(fmt.Sprintf(`{"type": {"into": %q, "text": "2500"}}`, g.find(opened.ID, "Amount")), "do", opened.ID)
+	typed.ExpectExitCode(0)
+	submit := fmt.Sprintf(`{"click": %q}`, g.find(opened.ID, "Submit form"))
+	held := g.session(submit, "do", opened.ID)
+	held.ExpectNonZeroExitCode()
+	refused = decode(t, held)
+	require.NotNil(t, refused.Error)
+	assert.Equal(t, "write_blocked", refused.Error.Code)
+	assert.Equal(t, g.ledger.url+"/", refused.URL, "the page stays")
+	require.Len(t, refused.Writes, 1)
+	formSignature := refused.Writes[0].Signature
+	sent, _ = g.ledger.written()
+	assert.Equal(t, map[string]int{"/api/entries": 1}, sent, "the held form is not sent")
+
+	allowed = g.session(submit, "do", opened.ID, "--allow-write", formSignature)
+	allowed.ExpectExitCode(0)
+	approved = byPath(decode(t, allowed).Writes)["/entries"]
+	assert.Equal(t, "approved sent", approved.Class+" "+approved.Outcome)
+	assert.Equal(t, "amount=2500", approved.Body)
+	sent, _ = g.ledger.written()
+	assert.Equal(t, map[string]int{"/api/entries": 1, "/entries": 1}, sent)
 
 	exported := g.session("", "export", opened.ID, "--dag", "books", "--step", "enter")
 	exported.ExpectExitCode(0)
@@ -448,61 +517,9 @@ func TestSessionRecordSendsAnAllowedWrite(t *testing.T) {
 		CommitPoints int `json:"commit_points"`
 	}
 	require.NoError(t, json.Unmarshal([]byte(exported.Stdout()), &export), exported.Stdout())
-	assert.Equal(t, 1, export.CommitPoints)
+	assert.Equal(t, 2, export.CommitPoints)
 	listed := g.dagu.RunWithEnv(g.env, "browser", "writes", "list", "books")
 	listed.ExpectExitCode(0)
-	assert.Contains(t, listed.Stdout(), signature)
-}
-
-// A form a recording session holds stays on the page as it was filled in,
-// so the same click, allowed its write, sends what was filled in.
-func TestSessionRecordSendsAHeldForm(t *testing.T) {
-	t.Parallel()
-
-	g := newGateEnv(t)
-	opened := g.open("--write-gate", "record")
-	typed := g.session(fmt.Sprintf(`{"type": {"into": %q, "text": "2500"}}`, g.find(opened.ID, "Amount")), "do", opened.ID)
-	typed.ExpectExitCode(0)
-	submit := fmt.Sprintf(`{"click": %q}`, g.find(opened.ID, "Submit form"))
-
-	held := g.session(submit, "do", opened.ID)
-	held.ExpectNonZeroExitCode()
-	refused := decode(t, held)
-	require.NotNil(t, refused.Error)
-	assert.Equal(t, "write_blocked", refused.Error.Code)
-	assert.Equal(t, g.ledger.url+"/", refused.URL, "the page stays")
-	require.Len(t, refused.Writes, 1)
-	sent, _ := g.ledger.written()
-	assert.Empty(t, sent)
-
-	allowed := g.session(submit, "do", opened.ID, "--allow-write", refused.Writes[0].Signature)
-	allowed.ExpectExitCode(0)
-	approved := byPath(decode(t, allowed).Writes)["/entries"]
-	assert.Equal(t, "approved sent", approved.Class+" "+approved.Outcome)
-	assert.Equal(t, "amount=2500", approved.Body)
-	sent, _ = g.ledger.written()
-	assert.Equal(t, map[string]int{"/entries": 1}, sent)
-}
-
-// A goto to an address the policy declares a write is held like any other
-// write: the goto fails at once, since its page never loads, the page stays
-// where it was, and the write is reported.
-func TestSessionHoldsAGoto(t *testing.T) {
-	t.Parallel()
-
-	g := newGateEnv(t)
-	opened := g.open("--write-gate", "rehearse", "--write-policy", g.policy)
-	held := g.session(fmt.Sprintf(`{"goto": %q, "timeout": "30s"}`, g.ledger.url+"/entries/1/delete"), "do", opened.ID)
-	held.ExpectNonZeroExitCode()
-	result := decode(t, held)
-	require.NotNil(t, result.Error, held.Stdout())
-	assert.Equal(t, "operation_failed", result.Error.Code)
-	// A goto that waited out its timeout would fail too, saying so.
-	assert.Contains(t, result.Error.Message, "cancelled the load")
-	assert.Equal(t, g.ledger.url+"/", result.URL)
-	deleted, ok := byPath(result.Writes)["/entries/1/delete"]
-	require.True(t, ok, held.Stdout())
-	assert.Equal(t, "write blocked", deleted.Class+" "+deleted.Outcome)
-	sent, _ := g.ledger.written()
-	assert.Empty(t, sent)
+	assert.Contains(t, listed.Stdout(), saveSignature)
+	assert.Contains(t, listed.Stdout(), formSignature)
 }

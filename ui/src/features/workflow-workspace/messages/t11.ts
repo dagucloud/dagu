@@ -30,4 +30,22 @@ export default defineMessages({
     'Run the {count} upstream steps of {name} now? Their commands run for real.':
       '{name} の上流の {count} 個のステップを今すぐ実行しますか？コマンドは実際に実行されます。',
   },
+  de: {
+    'Choose a sub DAG run': 'Unterlauf wählen',
+    'Failed to update status': 'Status konnte nicht aktualisiert werden',
+    'Run upstream steps': 'Vorherige Schritte ausführen',
+    'Fix the file to run the upstream steps':
+      'Datei korrigieren, um die vorherigen Schritte auszuführen',
+    'Run the {count} upstream steps of {name} now? Their commands run for real.':
+      'Die {count} vorherigen Schritte von {name} jetzt ausführen? Ihre Befehle laufen wirklich.',
+  },
+  fr: {
+    'Choose a sub DAG run': 'Choisir une exécution de sous-DAG',
+    'Failed to update status': 'Impossible de mettre à jour le statut',
+    'Run upstream steps': 'Exécuter les étapes en amont',
+    'Fix the file to run the upstream steps':
+      'Corrigez le fichier pour exécuter les étapes en amont',
+    'Run the {count} upstream steps of {name} now? Their commands run for real.':
+      'Exécuter maintenant les étapes en amont ({count}) de l’étape {name}\u00a0? Leurs commandes seront réellement exécutées.',
+  },
 });

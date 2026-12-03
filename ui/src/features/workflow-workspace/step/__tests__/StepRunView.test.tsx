@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
+import userEvent from '@/test/userEvent';
 import type { ComponentProps, ReactNode } from 'react';
 import {
   MemoryRouter,
@@ -256,15 +256,15 @@ function facts(target: StepRunTarget, onOpenLogs?: (t: StepRunTarget) => void) {
 
 beforeAll(() => {
   // Running chips read the reduced-motion preference.
-  Object.defineProperty(window, 'matchMedia', {
-    writable: true,
-    value: vi.fn().mockImplementation((query: string) => ({
+  vi.stubGlobal(
+    'matchMedia',
+    vi.fn().mockImplementation((query: string) => ({
       matches: false,
       media: query,
       addEventListener: vi.fn(),
       removeEventListener: vi.fn(),
-    })),
-  });
+    }))
+  );
 });
 
 beforeEach(() => {

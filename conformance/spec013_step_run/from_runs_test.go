@@ -50,6 +50,7 @@ func builtTag(t *testing.T, server test.Server, name, runID string) string {
 // A step named in outputsFromRuns carries its outputs from that run, in place
 // of outputsFromRunId, and the run record says which run and when the step ran.
 func TestOutputsFromRunsSeedsTheStep(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS == "windows" {
 		t.Skip("fixtures assume a POSIX sh is available")
 	}
@@ -143,6 +144,7 @@ func TestOutputsFromRunsSeedsTheStep(t *testing.T) {
 // A run of a step that cannot give it is a bad request that names the step and
 // the run: the run is gone, belongs to another DAG, or the step failed there.
 func TestOutputsFromRunsRejects(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS == "windows" {
 		t.Skip("fixtures assume a POSIX sh is available")
 	}
@@ -205,4 +207,49 @@ func TestOutputsFromRunsRejects(t *testing.T) {
 		"name":            "from_runs_inline",
 		"outputsFromRuns": map[string]string{"build": good},
 	}).ExpectStatus(http.StatusBadRequest).Send(t)
+
+	// A run with other parameters cannot give build, nor can a run of a build
+	// that changed since.
+	params := startRun(t, server, path, map[string]any{"params": "FAIL=2"})
+	waitForStatus(t, server, name, params, api.StatusSuccess)
+	assert.Contains(t, reject(map[string]string{"build": params}),
+		fmt.Sprintf("step build cannot be reused from run %s: the parameters (FAIL) changed since that run", params))
+	server.Client().Put("/api/v1/dags/"+name+"/spec", map[string]any{
+		"spec": strings.Replace(fromRunsDAG, `echo "built $T"`, `echo "built again $T"`, 1),
+	}).ExpectStatus(http.StatusOK).Send(t)
+	assert.Contains(t, reject(map[string]string{"build": good}),
+		fmt.Sprintf("step build cannot be reused from run %s: the step changed since that run", good))
+}
+
+// A step that got supplied outputs carried them, with no times: its run is a
+// source for outputsFromRuns, and for outputsFromRunId with a reused input.
+func TestOutputsFromRunsAcceptsSuppliedOutputs(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS == "windows" {
+		t.Skip("fixtures assume a POSIX sh is available")
+	}
+	server := newServer(t)
+	const name = "from_runs_supplied"
+	createDAG(t, server, name, stepRunDAG)
+	path := "/api/v1/dags/" + name + "/start"
+
+	source := startRun(t, server, path, stepsOnly(explicitOutputs, nil))
+	waitForStatus(t, server, name, source, api.StatusSuccess)
+
+	viaRuns := startRun(t, server, path, map[string]any{
+		"steps":           []string{"consume"},
+		"outputsFromRuns": map[string]string{"build": source, "capture": source},
+	})
+	waitForStatus(t, server, name, viaRuns, api.StatusSuccess)
+	assert.Contains(t, stepLog(t, server, name, viaRuns, "consume"), "tag=v9.9.9 captured=from-the-front")
+
+	viaRunID := startRun(t, server, path, map[string]any{
+		"steps":            []string{"consume"},
+		"outputsFromRunId": source,
+	})
+	waitForStatus(t, server, name, viaRunID, api.StatusSuccess)
+	assert.Contains(t, stepLog(t, server, name, viaRunID, "consume"), "tag=v9.9.9 captured=from-the-front")
+	details := runDetails(t, server, name, viaRunID)
+	require.NotNil(t, details.ReusedInputs)
+	assert.Len(t, *details.ReusedInputs, 2)
 }

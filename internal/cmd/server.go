@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -28,7 +29,11 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/license"
 	"github.com/dagucloud/dagu/v2/internal/opencodehost"
+	persisfile "github.com/dagucloud/dagu/v2/internal/persis/file"
+	fileaudit "github.com/dagucloud/dagu/v2/internal/persis/file/audit"
 	filemonitor "github.com/dagucloud/dagu/v2/internal/persis/file/monitor"
+	"github.com/dagucloud/dagu/v2/internal/persis/file/projectregistry"
+	"github.com/dagucloud/dagu/v2/internal/secret"
 	"github.com/dagucloud/dagu/v2/internal/service/frontend"
 	apiv1 "github.com/dagucloud/dagu/v2/internal/service/frontend/api/v1"
 	frontendfile "github.com/dagucloud/dagu/v2/internal/service/frontend/file"
@@ -65,14 +70,20 @@ Example:
 	)
 }
 
-var serverFlags = []commandLineFlag{dagsFlag, hostFlag, portFlag, tunnelFlag, tunnelTokenFlag, tunnelFunnelFlag, tunnelHTTPSFlag}
+var serverFlags = []commandLineFlag{dagsFlag, projectsDirFlag, hostFlag, portFlag, tunnelFlag, tunnelTokenFlag, tunnelFunnelFlag, tunnelHTTPSFlag}
 
 const localAgentSessionShutdownTimeout = 10 * time.Second
 
 // webPortInUseHint explains a web UI listen failure caused by a taken port.
 const webPortInUseHint = "another Dagu may be running; stop it, or choose a free port with --port or DAGU_PORT"
 
-func newServer(ctx *Context, rs *resource.Service, stores frontend.Stores, opts ...frontend.ServerOption) (*frontend.Server, error) {
+func newServer(
+	ctx *Context,
+	rs *resource.Service,
+	stores frontend.Stores,
+	projects *persisfile.ProjectStoreCache,
+	opts ...frontend.ServerOption,
+) (*frontend.Server, error) {
 	coordinatorClient, err := ctx.NewCoordinatorClient()
 	if err != nil {
 		return nil, err
@@ -99,7 +110,19 @@ func newServer(ctx *Context, rs *resource.Service, stores frontend.Stores, opts 
 		LicenseManager:       ctx.LicenseManager,
 		ResourceService:      rs,
 		Stores:               stores,
+		ProjectStores:        projects,
 	}, opts...)
+}
+
+// servedProjects returns the server options that let webhook requests
+// reach the projects whose stores cache holds. It returns none on a nil
+// cache.
+func (c *Context) servedProjects(cache *persisfile.ProjectStoreCache) []frontend.ServerOption {
+	if cache == nil {
+		return nil
+	}
+	projects := frontendfile.NewWebhookProjects(c.Config, c.serverStores, projectregistry.New(c.Config.Paths.DataDir), cache)
+	return []frontend.ServerOption{frontend.WithAPIOption(apiv1.WithWebhookProjects(projects))}
 }
 
 // runServer initializes and runs the web UI server and its resource monitoring service.
@@ -121,12 +144,14 @@ func runServer(ctx *Context, _ []string, serverOpts ...frontend.ServerOption) er
 	var resourceService *resource.Service
 	var cloudReporter *cloudreport.Reporter
 	stopCloudAccess := func() {}
+	waitCloudAudit := func() {}
 	defer func() {
 		stop()
 		stopCloudAccess()
 		if cloudReporter != nil {
 			cloudReporter.Stop()
 		}
+		waitCloudAudit()
 		if resourceService != nil {
 			if err := resourceService.Stop(ctx); err != nil {
 				logger.Error(ctx, "Failed to stop resource service", tag.Error(err))
@@ -148,7 +173,7 @@ func runServer(ctx *Context, _ []string, serverOpts ...frontend.ServerOption) er
 	}()
 	serverOpts = append(serverOpts, frontend.WithAPIOption(apiv1.WithOpenCodeHost(openCodeHost)))
 
-	stores, err := frontendfile.NewStores(serviceCtx, serviceCtx.Config, serviceCtx.backend)
+	stores, err := frontendfile.NewStores(serviceCtx, serviceCtx.Config, serviceCtx.serverStores, serviceCtx.settings)
 	if err != nil {
 		return err
 	}
@@ -158,6 +183,7 @@ func runServer(ctx *Context, _ []string, serverOpts ...frontend.ServerOption) er
 		tag.Host(serviceCtx.Config.Server.Host),
 		tag.Port(serviceCtx.Config.Server.Port),
 	)
+	warnTestNamedDAGs(serviceCtx)
 
 	// Initialize tunnel service if enabled
 	tunnelService, err = initTunnelService(ctx.Config)
@@ -183,10 +209,14 @@ func runServer(ctx *Context, _ []string, serverOpts ...frontend.ServerOption) er
 		serverOpts = append(serverOpts, frontend.WithAPIOption(apiv1.WithCloudAccess(cloudAccess)))
 	}
 	serverOpts = append(serverOpts, frontend.WithOnReady(printStartupBanner(serviceCtx, stores.AuthSetupRequired)))
+	webStopped, onWebStopped := closedOnce()
+	serverOpts = append(serverOpts, frontend.WithOnStopped(onWebStopped))
+	projects := serviceCtx.followProjects(serviceCtx)
+	serverOpts = append(serverOpts, serviceCtx.servedProjects(projects)...)
 
 	// Initialize server (includes auth setup). Use serviceCtx so auth providers can
 	// respond to termination signals during potentially slow network operations.
-	server, err := newServer(serviceCtx, resourceService, stores, serverOpts...)
+	server, err := newServer(serviceCtx, resourceService, stores, projects, serverOpts...)
 	if err != nil {
 		return fmt.Errorf("failed to initialize server: %w", err)
 	}
@@ -210,7 +240,10 @@ func runServer(ctx *Context, _ []string, serverOpts ...frontend.ServerOption) er
 		}
 	}
 
-	cloudReporter = startCloudReport(serviceCtx, cloudMonitoring, cloudAccess, resourceService)
+	auditShipper := startCloudAudit(serviceCtx, stores.Secret)
+	cloudReporter = startCloudReport(serviceCtx, cloudMonitoring, cloudAccess, resourceService,
+		cloudreport.Audit{Level: ctx.Config.Cloud.Audit, Backlog: auditShipper})
+	waitCloudAudit = watchCloudAudit(signalCtx, webStopped, auditShipper, ctx.Config.Cloud.AuditDrainTimeout)
 	stopCloudAccess = startCloudAccess(serviceCtx, cloudAccess, server)
 
 	err = restartExit(server.Serve(serviceCtx))
@@ -321,8 +354,11 @@ func cloudReportSettingsFile(cfg *config.Config) string {
 // the server holds an online license, with how far access lets calls from
 // Dagu Cloud go and how busy the machine is, as resources samples it. When
 // cloud.report is off, it only tells Dagu Console that the server no longer
-// reports, if it reported before. It returns nil when monitoring is nil.
-func startCloudReport(ctx *Context, monitoring *cloudreport.Monitoring, access *cloudaccess.Service, resources *resource.Service) *cloudreport.Reporter {
+// reports, if it reported before. Reports carry the audit level, and what
+// waits to be sent while an audit shipper runs. It returns nil when
+// monitoring is nil.
+func startCloudReport(ctx *Context, monitoring *cloudreport.Monitoring, access *cloudaccess.Service, resources *resource.Service,
+	audit cloudreport.Audit) *cloudreport.Reporter {
 	if monitoring == nil {
 		return nil
 	}
@@ -336,7 +372,87 @@ func startCloudReport(ctx *Context, monitoring *cloudreport.Monitoring, access *
 	}
 	scheduler := cloudreport.Scheduler{State: ctx.Persistence.SchedulerStateStore, Pause: ctx.Persistence.SchedulerPauseStore}
 	return cloudreport.Start(ctx, ctx.LicenseManager.CloudCredentials, ctx.Persistence.ServiceRegistry, cloudReportEvents(ctx), scheduler,
-		cloudReportQueues(ctx), cloudReportWorkers(ctx), monitoring, remote, sampled, ctx.LicenseManager.Refresh)
+		cloudReportQueues(ctx), cloudReportWorkers(ctx), monitoring, remote, sampled, audit, ctx.LicenseManager.Refresh)
+}
+
+// cloudAuditLeaseStaleThreshold outlasts the longest pause between the audit
+// shipper's lease heartbeats: a batch sent as several requests.
+const cloudAuditLeaseStaleThreshold = 2 * time.Minute
+
+// cloudAuditDrainStart is the longest the audit drain waits for the web
+// server to stop before it starts.
+const cloudAuditDrainStart = 10 * time.Second
+
+// cloudAuditGapTime is the end of the audit drain kept to report the entries
+// left as a stopped gap.
+const cloudAuditGapTime = 3 * time.Second
+
+// cloudAuditShipper is the audit shipper as stopping and reports see it.
+type cloudAuditShipper interface {
+	Drain(sendUntil, endBy time.Time)
+	Stop()
+	Backlog(ctx context.Context) (unsentBytes int64, oldestUnsent time.Time, ok bool)
+}
+
+// startCloudAudit sends the server's audit entries to Dagu Console at the
+// level cloud.audit sets, while the server holds an online license that
+// includes audit logs. It returns nil, and no audit file is read, while
+// cloud.audit or local audit is off, or no license manager runs.
+func startCloudAudit(ctx *Context, secrets secret.Store) cloudAuditShipper {
+	cfg := ctx.Config
+	if !cfg.Cloud.Audit.Sends() || !cfg.Server.Audit.Enabled || ctx.LicenseManager == nil {
+		return nil
+	}
+	manager := ctx.LicenseManager
+	stateFile := filepath.Join(cfg.Paths.DataDir, "cloud", "audit-state.json")
+	return cloudreport.StartAudit(ctx, cloudreport.AuditOptions{
+		Level:       cfg.Cloud.Audit,
+		Feed:        fileaudit.NewFeed(fileaudit.Dir(cfg.Paths.AdminLogsDir)),
+		State:       filemonitor.NewStateStore(stateFile),
+		Lease:       filemonitor.NewLease(stateFile, &dirlock.LockOptions{StaleThreshold: cloudAuditLeaseStaleThreshold}),
+		Credentials: manager.CloudCredentials,
+		Licensed:    func() bool { return manager.Checker().IsFeatureEnabled(license.FeatureAudit) },
+		Secrets:     secrets,
+	})
+}
+
+// watchCloudAudit ends the audit shipper with the command. After a stop
+// signal it drains for timeout: from when the web server has stopped, so the
+// last entries are on disk, or once half the send time has passed, at most
+// cloudAuditDrainStart; batches go until cloudAuditGapTime before the end.
+// Otherwise, as after an upgrade restart or a failure to start, or with a
+// zero timeout, it stops at once. The returned function waits for it.
+func watchCloudAudit(signalCtx context.Context, webStopped <-chan struct{}, shipper cloudAuditShipper, timeout time.Duration) func() {
+	if shipper == nil {
+		return func() {}
+	}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		<-signalCtx.Done()
+		var sig os.Signal
+		if timeout <= 0 || !errors.As(context.Cause(signalCtx), &sig) {
+			shipper.Stop()
+			return
+		}
+		signaled := time.Now()
+		endBy := signaled.Add(timeout)
+		sendUntil := endBy.Add(-cloudAuditGapTime)
+		select {
+		case <-webStopped:
+		case <-time.After(min(cloudAuditDrainStart, sendUntil.Sub(signaled)/2)):
+		}
+		shipper.Drain(sendUntil, endBy)
+	}()
+	return func() { <-done }
+}
+
+// closedOnce returns a channel and a function that closes it, safe to call
+// more than once.
+func closedOnce() (<-chan struct{}, func()) {
+	ch := make(chan struct{})
+	var once sync.Once
+	return ch, func() { once.Do(func() { close(ch) }) }
 }
 
 // cloudReportQueues reads the server's queues for reports: what waits and
@@ -431,24 +547,54 @@ func startCloudAccess(ctx *Context, access *cloudaccess.Service, server *fronten
 // reporter's lease heartbeats: an event check followed by a report request.
 const cloudReportLeaseStaleThreshold = time.Minute
 
+// cloudReportStateFile records where reports to Dagu Console stopped reading
+// the data directory's DAG-run events.
+func cloudReportStateFile(cfg *config.Config) string {
+	return filepath.Join(cfg.Paths.DataDir, "cloud", "report-state.json")
+}
+
+// cloudReportLease is held while a process reports the data directory's DAG
+// runs to Dagu Console.
+func cloudReportLease(cfg *config.Config) *filemonitor.Lease {
+	return filemonitor.NewLease(cloudReportStateFile(cfg), &dirlock.LockOptions{StaleThreshold: cloudReportLeaseStaleThreshold})
+}
+
+// cloudReportLeaseFresh is how recently the lease must have been renewed for
+// a run to leave its reports to the server, which renews it about every 5
+// seconds. Taking a live server for stopped only sends a report Dagu Console
+// keeps once; taking a stopped one for live loses the run, so the window is
+// far shorter than the lease's own.
+const cloudReportLeaseFresh = 15 * time.Second
+
+// serverReportsRuns returns whether a server reports the data directory's DAG
+// runs to Dagu Console at the time it is called.
+func serverReportsRuns(cfg *config.Config) func() bool {
+	return filemonitor.NewLease(cloudReportStateFile(cfg), &dirlock.LockOptions{StaleThreshold: cloudReportLeaseFresh}).IsLocked
+}
+
 // cloudReportEvents configures the DAG runs that reports to Dagu Console carry
-// at the runs level: finished runs from the event store, and runs in progress
-// followed through it. A reporter below runs uses them only to discard where
+// at the runs level: finished runs from the event store, runs in progress
+// followed through it, and the service DAGs, listed as services. A reporter below runs uses them only to discard where
 // they stopped being reported. It configures none while the event store is
 // disabled.
 func cloudReportEvents(ctx *Context) cloudreport.Events {
 	if ctx.event == nil {
 		return cloudreport.Events{}
 	}
-	stateFile := filepath.Join(ctx.Config.Paths.DataDir, "cloud", "report-state.json")
+	stateFile := cloudReportStateFile(ctx.Config)
 	return cloudreport.Events{
 		Reader:        ctx.event,
 		RetentionDays: ctx.Config.EventStore.RetentionDays,
 		State:         filemonitor.NewStateStore(stateFile),
 		Stale:         filemonitor.NewStateStore(stateFile + ".stale"),
-		Lease:         filemonitor.NewLease(stateFile, &dirlock.LockOptions{StaleThreshold: cloudReportLeaseStaleThreshold}),
+		Lease:         cloudReportLease(ctx.Config),
 		Statuses:      ctx.Persistence.DAGRunRepository,
 		Runs:          ctx.Persistence.DAGRunRepository,
+		Services: cloudReportServices{
+			dags: ctx.Persistence.DAGRepository, runs: ctx.Persistence.DAGRunRepository, history: ctx.DAGRunMgr,
+			backoff: ctx.Persistence.RestartBackoffStore, pause: ctx.Persistence.SchedulerPauseStore,
+		},
+		RunKeySet: ctx.Config.Cloud.RunKey != "",
 	}
 }
 

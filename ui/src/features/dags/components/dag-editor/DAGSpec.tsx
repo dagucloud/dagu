@@ -25,6 +25,7 @@ import { AlertTriangle, FileCode, Save } from 'lucide-react';
 import React, { useEffect } from 'react';
 import { flushSync } from 'react-dom';
 import type { KeyedMutator } from 'swr';
+import { isMap } from 'yaml';
 import type { components, paths } from '../../../../api/v1/schema';
 import { Button } from '@/components/ui/button';
 import {
@@ -72,6 +73,8 @@ import { issueRows } from './issueRows';
 import { IssuesPopover } from './IssuesPopover';
 import { DraftRecoveryCard } from './DraftRecoveryCard';
 import { NoticeLine, type NoticeLineItem } from './NoticeLine';
+import { useCompletionWorkspace } from './useCompletionWorkspace';
+import { useEditorConnections } from './useEditorConnections';
 import { YamlTools } from './YamlTools';
 import { attributeIssues } from '@/features/visual-editor/doc/issues';
 import { applyTextEdits } from '@/features/visual-editor/doc/patch';
@@ -88,6 +91,7 @@ import {
   parseDagDocLenient,
   resolveStepNames,
 } from '@/features/visual-editor/doc/parse';
+import { parseDocumentAsServer } from '@/features/visual-editor/doc/serverYaml';
 import {
   plainIssueMessage,
   refineIssue,
@@ -97,13 +101,15 @@ import {
 import type { ReferenceEditorState } from '@/features/visual-editor/references/editorState';
 import { YamlReferenceButton } from '@/features/visual-editor/references/YamlReferenceButton';
 import ExternalChangeDialog from './ExternalChangeDialog';
-import { useStepViewForm } from './stepViewMode';
 import { preloadDAGEditor } from './loadDAGEditor';
+import { stepLensReader } from './stepLenses';
 import { ReadOnlyMarker, YamlFileBody, YamlFilePanel } from './YamlFilePanel';
 import { useYamlSection } from './useYamlSection';
 import { useDAGSpecQuery } from './useDAGSpecQuery';
 import { WorkflowPanel } from './WorkflowPanel';
 import { PanelSwitchButton } from '@/features/visual-editor/PanelSwitchButton';
+import { useMediaQuery } from '@/hooks/useMediaQuery';
+import { WIDE_QUERY } from '@/lib/breakpoints';
 import type { LauncherId } from '@/features/visual-editor/launchers/model';
 // Not lazy: the canvas is what the page shows first, and a lazy editor adds
 // a blank render that React holds for up to 300 ms.
@@ -113,6 +119,7 @@ import type {
   VisualEditorValidation,
 } from '@/features/visual-editor';
 import type {
+  DagType,
   EditResult,
   StepCommandGates,
   TextEdit,
@@ -151,6 +158,8 @@ type ValidationIssue = components['schemas']['ValidationIssue'];
 // The second pass of the validation loads with the editor, not before.
 type ClientIssuesModule =
   typeof import('@/features/visual-editor/doc/clientIssues');
+/** Time in ms after the canvas of a host mounts, before the code editor loads. */
+const EDITOR_PRELOAD_DELAY_MS = 1500;
 const SaveDiffDialog = React.lazy(() =>
   import('@/features/visual-editor/run/SaveDiffDialog').then((module) => ({
     default: module.SaveDiffDialog,
@@ -239,10 +248,45 @@ const NO_RUN_GATES: StepCommandGates = {
   hasSubRuns: () => false,
 };
 const ignoreStepCommand = () => undefined;
+
+/**
+ * The type of the base config: the type of a built DAG whose text has no
+ * `type` key. A text that sets the type tells nothing of the base config.
+ */
+function inheritedTypeOf(
+  built: readonly [
+    string | null | undefined,
+    components['schemas']['DAGDetails'] | undefined,
+  ][]
+): DagType {
+  for (const [text, dag] of built) {
+    if (text == null || !dag?.type) continue;
+    const doc = parseDocumentAsServer(text);
+    if (isMap(doc.contents) && doc.contents.has('type')) continue;
+    return dag.type;
+  }
+  return 'graph';
+}
+
 let parsedDraft: {
   text: string;
   model: ReturnType<typeof parseDagDoc>;
 } | null = null;
+
+/**
+ * Whether a validated draft did not build: it comes back without steps and
+ * with an error.
+ */
+function isUnbuilt(result: {
+  dag?: components['schemas']['DAGDetails'];
+  issues: components['schemas']['ValidationIssue'][];
+}): boolean {
+  return (
+    !!result.dag &&
+    !result.dag.steps?.length &&
+    result.issues.some((issue) => issue.severity === 'error')
+  );
+}
 
 /**
  * The name that the draft gives the step with this server name. The DAG of
@@ -273,7 +317,9 @@ function draftStepTitle(
 /** The key of the file that a trigger stands for; a webhook has none. */
 const TRIGGER_KEYS: Record<LauncherId, string | null> = {
   manual: 'params',
+  schedule: null,
   cron: 'schedule',
+  always: 'restart_policy',
   webhook: null,
 };
 
@@ -613,10 +659,7 @@ function DAGSpec({
     // A draft that does not build comes back without steps and without
     // reference data: the saved ones stay, so the views of the step keep
     // its outputs, its upstream steps and its neighbours while it is fixed.
-    const unbuilt =
-      !!liveValidation.dag &&
-      !liveValidation.dag.steps?.length &&
-      liveValidation.issues.some((issue) => issue.severity === 'error');
+    const unbuilt = isUnbuilt(liveValidation);
     return {
       dag: unbuilt
         ? (savedResult?.dag ?? data?.dag)
@@ -636,6 +679,30 @@ function DAGSpec({
     savedResult,
     serverSpec,
   ]);
+
+  const completionWorkspace = useCompletionWorkspace(
+    data?.dag,
+    localHasUnsavedChanges && liveValidation && !isUnbuilt(liveValidation)
+      ? liveValidation.dag
+      : undefined,
+    localHasUnsavedChanges
+  );
+  const editorConnections = useEditorConnections(
+    completionWorkspace,
+    remoteNode,
+    currentValue
+  );
+
+  // The validation trails the text: after a `type` key is removed, the type
+  // of the last built DAG is still the one that the key set.
+  const inheritedType = React.useMemo(
+    () =>
+      inheritedTypeOf([
+        [liveValidation?.spec, liveValidation?.dag],
+        [serverSpec, savedResult?.dag ?? data?.dag],
+      ]),
+    [liveValidation, serverSpec, savedResult, data?.dag]
+  );
 
   // A child workflow edits its own document of the file: its editor gets the
   // text of that document, and each edit goes back into the file.
@@ -664,18 +731,28 @@ function DAGSpec({
   const latestReference = React.useRef({
     text: '',
     scope: undefined as ReferenceEditorState['scope'],
+    inheritedType: undefined as ReferenceEditorState['inheritedType'],
   });
   latestReference.current = {
     text: currentValue ?? serverSpec ?? '',
     scope: visualValidation.referenceScope,
+    inheritedType,
   };
   const referenceState = React.useCallback((): ReferenceEditorState => {
-    const { text, scope } = latestReference.current;
+    const { text, scope, inheritedType } = latestReference.current;
     const cached = referenceSource.current;
-    if (cached.text !== text || cached.state.scope !== scope) {
+    if (
+      cached.text !== text ||
+      cached.state.scope !== scope ||
+      cached.state.inheritedType !== inheritedType
+    ) {
       referenceSource.current = {
         text,
-        state: { scope, model: parseDagDoc(text) },
+        state: {
+          scope,
+          model: parseDagDoc(text, inheritedType),
+          inheritedType,
+        },
       };
     }
     return referenceSource.current.state;
@@ -783,12 +860,14 @@ function DAGSpec({
       ),
       mergeCustomActionHints(inheritedCustomActions, effectiveLocalActions),
       effectiveLocalHarnesses,
-      calendarNames
+      calendarNames,
+      editorConnections
     );
   }, [
     baseSchema,
     calendarsSettled,
     calendarNames,
+    editorConnections,
     effectiveLocalActions,
     effectiveLocalHarnesses,
     effectiveLegacyDefinitions,
@@ -837,26 +916,18 @@ function DAGSpec({
     [textModel, visualValidation.dag]
   );
   // A lens above each step of the whole file opens the step in the
-  // full-screen step view. The steps follow the checked text.
-  const lensSteps = React.useMemo(
-    () =>
-      textModel.steps.flatMap((step) => {
-        // A step with no name runs under its id.
-        const name = textNames.byKey[step.key] ?? step.explicitName ?? step.id;
-        return name ? [{ line: step.range.startLine, name }] : [];
-      }),
-    [textModel, textNames]
-  );
+  // full-screen step view. The lines come from the text that the editor has
+  // when Monaco asks, not from the checked text, which can be older.
   const stepLensLabel = ts('Open step');
   const stepLenses = React.useMemo(
     () => ({
-      steps: lensSteps,
+      steps: stepLensReader(textModel, textNames, visualValidation.dag),
       label: stepLensLabel,
       open: (name: string) => {
         visualHandleRef.current?.openYaml(name);
       },
     }),
-    [lensSteps, stepLensLabel]
+    [textModel, textNames, visualValidation.dag, stepLensLabel]
   );
   const allIssues = React.useMemo(
     () =>
@@ -885,8 +956,8 @@ function DAGSpec({
     ]
   );
   const shownValidation = React.useMemo<VisualEditorValidation>(
-    () => ({ ...visualValidation, issues: allIssues }),
-    [visualValidation, allIssues]
+    () => ({ ...visualValidation, issues: allIssues, inheritedType }),
+    [visualValidation, allIssues, inheritedType]
   );
   const lineOfIssue = React.useCallback(
     (issue: components['schemas']['ValidationIssue']): number | null =>
@@ -1037,6 +1108,9 @@ function DAGSpec({
   const { yamlKind, setYamlKind, sectionOpen, setSectionOpen } =
     useYamlSection(ndv);
   const panelColumn = usePanelColumn();
+  // From md the toggles of the toolbar row swap the docks: the YAML dock has
+  // no header, and so no switch button.
+  const phone = !useMediaQuery(WIDE_QUERY, true);
   // The step that the YAML shows alone: the schema docs follow it.
   const [yamlStepPath, setYamlStepPath] = React.useState<string[] | null>(null);
   // Where the visual editor puts its controls in the bar of the YAML drawer.
@@ -1055,14 +1129,9 @@ function DAGSpec({
   const [visualStepName, setVisualStepName] = React.useState<string | null>(
     null
   );
-  // The same drawer shows the form of a step in place of the text. The mode
-  // of a step view is the last one of the session, and only the pane that is
-  // shown writes it (a hidden editor under the run snapshot does not).
-  const [drawerForm, setDrawerForm] = useStepViewForm(
-    ndv?.state === 'expanded' &&
-      (ndv.active ?? true) &&
-      (selectedStepName ?? visualStepName) != null
-  );
+  // The same drawer shows the form of a step in place of the text. A step
+  // always opens on its text; the form is one tab away.
+  const [drawerForm, setDrawerForm] = React.useState(false);
 
   const closeSection = React.useCallback(() => {
     setSectionOpen(false);
@@ -1247,6 +1316,8 @@ function DAGSpec({
 
   // The editor hides the text, so a save from it shows the diff first.
   const [reviewOpen, setReviewOpen] = React.useState(false);
+  // True from the click on Save until the diff dialog renders.
+  const [reviewPending, setReviewPending] = React.useState(false);
   // The server cannot read a text with a YAML syntax error: the save waits.
   const syntaxError = React.useMemo(
     () =>
@@ -1312,11 +1383,17 @@ function DAGSpec({
     if (showSaveBlocker()) {
       return;
     }
-    if (!localHasUnsavedChanges || isSaving) {
+    if (!localHasUnsavedChanges || isSaving || reviewPending) {
       return;
     }
+    // The dialog renders in one long task. Let the spinner paint first.
+    setReviewPending(true);
+    await new Promise<void>((resolve) =>
+      requestAnimationFrame(() => requestAnimationFrame(() => resolve()))
+    );
     setReviewOpen(true);
-  }, [isSaving, localHasUnsavedChanges, showSaveBlocker]);
+    setReviewPending(false);
+  }, [isSaving, reviewPending, localHasUnsavedChanges, showSaveBlocker]);
 
   // A caller that saves in order to run has confirmed the save: the text is
   // sent without the review of the diff.
@@ -1605,6 +1682,13 @@ function DAGSpec({
   // and for the tools of the step YAML.
   const ndvStepName =
     selectedStepName !== undefined ? selectedStepName : visualStepName;
+  // A host opens the node view on a double click, at once: the code editor
+  // loads soon after the canvas, so that the view never waits for it.
+  React.useEffect(() => {
+    if (!hostMode) return;
+    const timer = window.setTimeout(preloadDAGEditor, EDITOR_PRELOAD_DELAY_MS);
+    return () => window.clearTimeout(timer);
+  }, [hostMode]);
   // The YAML that shows one step alone has the tools of that step: the quick
   // fixes and the format act inside its range and leave the rest of the text.
   const yamlStep = React.useMemo(() => {
@@ -1832,12 +1916,12 @@ function DAGSpec({
       ? undefined
       : ndvIssues.map((issue) => refineIssue(issue, ts).message);
   const ndvProblemFixes = ndvIssues.map((issue) => quickFixOf(issue));
+  // The arrows of the step view move to another step on its YAML, never on
+  // its form, even when the form of the last step was open.
   const selectNdvStep = (name: string) => {
-    if (onSelectedStepNameChange) {
-      onSelectedStepNameChange(name);
-    } else {
-      visualHandleRef.current?.revealStep(name);
-    }
+    if (visualHandleRef.current?.openYaml(name)) return;
+    // The editor has no such step, or is not mounted: the host selects it.
+    onSelectedStepNameChange?.(name);
   };
 
   // The text of the file, as the editor and the run canvas show it. It stays
@@ -2119,6 +2203,7 @@ function DAGSpec({
                           size="xs"
                           aria-label={ts('Save')}
                           aria-describedby="save-status"
+                          aria-busy={reviewPending || undefined}
                           title={saveButtonTitle}
                           // Icon only, with one size in every state. The issues
                           // button beside it tells the warnings.
@@ -2137,7 +2222,11 @@ function DAGSpec({
                           }}
                         >
                           <SaveStatusIcon
-                            busy={isSaving || saveState === 'validating'}
+                            busy={
+                              isSaving ||
+                              reviewPending ||
+                              saveState === 'validating'
+                            }
                           />
                           {saveLabeled && (
                             <span aria-hidden="true">{ts('Save')}</span>
@@ -2268,6 +2357,7 @@ function DAGSpec({
                         <VisualEditor
                           fileName={fileName}
                           dagName={data.dag.name}
+                          workspace={dagWorkspaceName}
                           text={
                             editable
                               ? (currentValue ?? serverSpec ?? '')
@@ -2323,6 +2413,9 @@ function DAGSpec({
                           onWorkflowOpenChange={setWorkflowOpen}
                           toolbarStart={documentTabs}
                           toolbarTrail={specActions}
+                          yamlTools={
+                            yamlKind === 'file' ? yamlTools : undefined
+                          }
                           onRevertToSave={editable ? requestDiscard : undefined}
                           yamlToolbarRoot={yamlToolbarRoot}
                           onYamlStepPathChange={setYamlStepPath}
@@ -2470,7 +2563,8 @@ function DAGSpec({
                       yamlKind === 'file' &&
                       preview.dag &&
                       activeTab === 'parent' &&
-                      !panelColumn ? (
+                      !panelColumn &&
+                      phone ? (
                         <PanelSwitchButton
                           to="workflow"
                           onClick={() => editorHandle.openWorkflowPanel(true)}

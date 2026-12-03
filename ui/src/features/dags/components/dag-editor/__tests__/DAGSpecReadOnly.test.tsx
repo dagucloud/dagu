@@ -9,12 +9,13 @@ import {
   waitFor,
   within,
 } from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
+import userEvent from '@/test/userEvent';
 import React from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { NodeStatus } from '@/api/v1/schema';
 import { AppBarContext } from '@/contexts/AppBarContext';
 import DAGSpecReadOnly from '../DAGSpecReadOnly';
+import { loadLazy } from '@/test/loadLazy';
 
 const mocks = vi.hoisted(() => ({
   get: vi.fn(),
@@ -218,7 +219,8 @@ async function openCanvasPreview(
     await screen.findByRole('button', { name: /retry as a new run/i })
   );
   await screen.findByText('Step review');
-  await screen.findByTestId('ve-canvas-node-load', {}, { timeout: 4000 });
+  await loadLazy(() => import('@/features/visual-editor/DetailsCanvas'));
+  screen.getByTestId('ve-canvas-node-load');
 }
 
 const runState = (step: string) =>
@@ -575,7 +577,8 @@ describe('DAGSpecReadOnly', () => {
     expect(within(dialog).queryByRole('status')).not.toBeInTheDocument();
     expect(within(dialog).queryByRole('progressbar')).not.toBeInTheDocument();
     graphGate.release();
-    const graph = await screen.findByTestId('preview-graph');
+    await loadLazy(() => import('../../visualization/Graph'));
+    const graph = screen.getByTestId('preview-graph');
     expect(graph).toHaveTextContent('extract:4');
     expect(graph).toHaveTextContent('load:0');
     expect(

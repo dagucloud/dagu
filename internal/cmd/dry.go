@@ -18,7 +18,6 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/runtime"
 	"github.com/dagucloud/dagu/v2/internal/runtime/agent"
 	"github.com/dagucloud/dagu/v2/internal/spec"
-	"github.com/dagucloud/dagu/v2/internal/workspace"
 	"github.com/spf13/cobra"
 )
 
@@ -55,7 +54,7 @@ Example:
 
 // runDry executes a dry-run simulation of the specified DAG.
 func runDry(ctx *Context, args []string) error {
-	format, err := dryOutputFormat(ctx)
+	format, err := outputFormatParam(ctx)
 	if err != nil {
 		return err
 	}
@@ -123,10 +122,13 @@ func runDry(ctx *Context, args []string) error {
 			MaterializationStore:     as.MaterializationStore,
 			NoReuse:                  noReuse,
 			SecretStore:              as.SecretStore,
+			SecretReferenceResolver:  as.SecretResolver,
+			ConnectionChecker:        as.Connections,
 			ProfileStore:             as.ProfileStore,
+			ProfileResolver:          as.ProfileResolver,
 			ProfileName:              profileName,
 			ServiceRegistry:          ctx.Persistence.ServiceRegistry,
-			SubWorkflowRunnerFactory: ctx.SubWorkflowRunnerFactory(),
+			SubWorkflowRunnerFactory: ctx.SubWorkflowRunnerFactory(as, "local"),
 			RootDAGRun:               ir.NewDAGRunRef(dag.Name, dagRunID),
 			PeerConfig:               ctx.Config.Core.Peer,
 			DefaultExecMode:          ctx.Config.DefaultExecMode,
@@ -134,8 +136,8 @@ func runDry(ctx *Context, args []string) error {
 			ScheduleWindow:           slot.window,
 			Dates:                    dates,
 			DefaultSlot:              slot.isDefault,
-			DAGRunLogDir:             ctx.Config.Paths.LogDir,
-			DAGRunArtifactDir:        ctx.Config.Paths.ArtifactDir,
+			DAGRunLogDir:             ctx.projectPaths().LogDir,
+			DAGRunArtifactDir:        ctx.projectPaths().ArtifactDir,
 		},
 	)
 
@@ -160,7 +162,7 @@ func runDry(ctx *Context, args []string) error {
 	return nil
 }
 
-func dryOutputFormat(ctx *Context) (string, error) {
+func outputFormatParam(ctx *Context) (string, error) {
 	format, err := ctx.StringParam("format")
 	if err != nil {
 		return "", err
@@ -230,11 +232,7 @@ func writeDryDates(out io.Writer, dates []ir.DateValue) {
 
 // loadDAGForDryRun loads the DAG with parameters from flags or command-line arguments.
 func loadDAGForDryRun(ctx *Context, args []string) (*ir.DAG, error) {
-	loadOpts := []spec.LoadOption{
-		spec.WithBaseConfig(ctx.Config.Paths.BaseConfig),
-		spec.WithWorkspaceBaseConfigDir(workspace.BaseConfigDir(ctx.Config.Paths.DAGsDir)),
-		spec.WithDAGsDir(ctx.Config.Paths.DAGsDir),
-	}
+	loadOpts := ctx.projectLoadOptions()
 
 	nameOverride, err := ctx.StringParam("name")
 	if err != nil {

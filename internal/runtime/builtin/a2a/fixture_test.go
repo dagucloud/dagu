@@ -16,6 +16,7 @@ import (
 	"testing"
 
 	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v2/internal/runtime"
 	"github.com/stretchr/testify/require"
 )
 
@@ -179,6 +180,16 @@ func runTweaked(ctx context.Context, t *testing.T, f *fixture, op string, with o
 }
 
 func authHeaders() obj { return obj{"Authorization": "Bearer " + token} }
+
+// smallOutputLimit is the max_output_size of outputLimitContext, small so a
+// result over it is cheap to build and read.
+const smallOutputLimit = 4 << 10
+
+// outputLimitContext returns the context of a run whose DAG caps captured
+// step output at smallOutputLimit.
+func outputLimitContext() context.Context {
+	return runtime.NewContext(context.Background(), &ir.DAG{Name: "a2a-test", MaxOutputSize: smallOutputLimit}, "run-1", "")
+}
 
 func decodeOut(t *testing.T, out string) obj {
 	t.Helper()

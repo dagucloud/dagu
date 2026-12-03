@@ -18,6 +18,8 @@ const (
 )
 
 func TestExecution_ProcHeartbeat_DirectStart(t *testing.T) {
+	parallelUnlessWindows(t)
+
 	f := newTestFixture(t, `
 type: graph
 name: worker-proc-heartbeat-start
@@ -37,6 +39,8 @@ steps:
 }
 
 func TestExecution_ProcHeartbeat_QueuedDispatch(t *testing.T) {
+	parallelUnlessWindows(t)
+
 	f := newTestFixture(t, `
 type: graph
 name: worker-proc-heartbeat-queued

@@ -43,4 +43,31 @@ export default defineMessages({
     'Validation errors': '検証エラー',
     'Please try again.': 'もう一度お試しください。',
   },
+  de: {
+    'Nothing to revert': 'Nichts zurückzusetzen',
+    'Nothing to undo': 'Nichts rückgängig zu machen',
+    'Nothing to redo': 'Nichts zum Wiederherstellen',
+    'No changes to save': 'Keine Änderungen zum Speichern',
+    'Make some edits before saving.': 'Vor dem Speichern etwas ändern.',
+    'Failed to save spec': 'Definition konnte nicht gespeichert werden',
+    'Please check the YAML syntax and try again.':
+      'Bitte YAML-Syntax prüfen und erneut versuchen.',
+    'The spec was not saved': 'Die Definition wurde nicht gespeichert',
+    'Validation errors': 'Prüffehler',
+    'Please try again.': 'Bitte erneut versuchen.',
+  },
+  fr: {
+    'Nothing to revert': 'Rien à restaurer',
+    'Nothing to undo': 'Rien à annuler',
+    'Nothing to redo': 'Rien à rétablir',
+    'No changes to save': 'Aucune modification à enregistrer',
+    'Make some edits before saving.':
+      'Apportez des modifications avant d’enregistrer.',
+    'Failed to save spec': 'Impossible d’enregistrer la spécification',
+    'Please check the YAML syntax and try again.':
+      'Vérifiez la syntaxe YAML, puis réessayez.',
+    'The spec was not saved': 'La spécification n’a pas été enregistrée',
+    'Validation errors': 'Erreurs de validation',
+    'Please try again.': 'Réessayez.',
+  },
 });

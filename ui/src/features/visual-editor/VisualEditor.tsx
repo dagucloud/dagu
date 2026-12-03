@@ -33,7 +33,10 @@ import { cn } from '@/lib/utils';
 import { buildCanvasGraph, buildDetailsGraph, VisualCanvas } from './canvas';
 import { AgentRunContext } from './canvas/agentRunContext';
 import { CanvasToolbar } from './canvas/CanvasToolbar';
-import { useCanvasToolbarHost } from './canvas/toolbarHost';
+import {
+  useCanvasToolbarHost,
+  usePanelInToolbarRow,
+} from './canvas/toolbarHost';
 import { ghostLookOf } from './canvas/ghost';
 import {
   CanvasOverlayInsetContext,
@@ -49,6 +52,7 @@ import type {
   CanvasViewHandle,
   DagDocModel,
   DagEditOp,
+  DagType,
   EditorCustomActionHint,
   EditorHostProps,
   EditResult,
@@ -64,19 +68,22 @@ import type {
   VisualEditorState,
 } from './contracts';
 import {
+  applyEdit,
   groupIssues,
   parseDagDoc,
   parseDagDocLenient,
+  readRestartSettings,
   readSchedule,
   resolveStepNames,
 } from './doc';
 import { LauncherDataProbe, type LauncherData } from './launchers/LauncherData';
+import { useAlive } from './launchers/alive';
 import {
-  CronLauncherPanel,
   ManualLauncherPanel,
+  SlotLauncherPanel,
   WebhookLauncherPanel,
 } from './launchers/LauncherPanel';
-import type { LauncherId } from './launchers/model';
+import { drawnLauncher, type LauncherId } from './launchers/model';
 import {
   copyStepsYaml,
   duplicateStepsOp,
@@ -138,11 +145,19 @@ export interface VisualEditorValidation {
   dag?: ApiDAGDetails;
   issues: ValidationIssue[];
   referenceScope?: ReferenceScope;
+  /**
+   * Type of a DAG whose text has no `type` key: the type of the base config.
+   * Defaults to the type of `dag`, which holds while the text stays the one
+   * that built `dag`.
+   */
+  inheritedType?: DagType;
 }
 
 export interface VisualEditorProps extends EditorHostProps {
   fileName: string;
   dagName: string;
+  /** Workspace of the DAG, for the run permission. */
+  workspace?: string;
   /** The DAG YAML: the only state of the editor. */
   text: string;
   onTextChange(text: string): void;
@@ -192,6 +207,11 @@ export interface VisualEditorProps extends EditorHostProps {
   onWorkflowOpenChange?(open: boolean): void;
   /** Controls before the canvas controls; see VisualCanvasProps.toolbarStart. */
   toolbarStart?: ReactNode;
+  /**
+   * The text tools of the YAML panel of the file. In the row of a host, they
+   * join the toolbar while that panel is open in the zone.
+   */
+  yamlTools?: ReactNode;
   /**
    * Restores the text of the last save; the 'Revert to the last save' button
    * shows only with it, and is on only while the text is dirty. The host asks
@@ -377,6 +397,7 @@ export function VisualEditor(props: VisualEditorProps): ReactElement {
   const {
     fileName,
     dagName,
+    workspace,
     text,
     onTextChange,
     validation,
@@ -392,6 +413,7 @@ export function VisualEditor(props: VisualEditorProps): ReactElement {
     onYamlIntent,
     onYamlModeChange,
     initialYamlMode = 'step',
+    yamlTools,
     initialWorkflowOpen = false,
     onWorkflowOpenChange,
     toolbarStart,
@@ -429,9 +451,10 @@ export function VisualEditor(props: VisualEditorProps): ReactElement {
   } = props;
   const { ts } = useI18n();
   const { schema } = useSchema();
-  const { model, frozen, sync } = useDocModel(text);
-
   const details = validation?.dag;
+  const inheritedType = validation?.inheritedType ?? details?.type;
+  const { model, frozen, sync } = useDocModel(text, inheritedType);
+
   const names = useMemo(
     () => resolveStepNames(model, details),
     [model, details]
@@ -441,8 +464,8 @@ export function VisualEditor(props: VisualEditorProps): ReactElement {
     [model, validation?.issues, names]
   );
   const catalog = useMemo(
-    () => buildActionCatalog(schema ?? {}, customActions),
-    [schema, customActions]
+    () => buildActionCatalog(schema ?? {}, customActions, model.hasLLM),
+    [schema, customActions, model.hasLLM]
   );
   const formSchema = useMemo(
     () => withLocalHarnesses(schema ?? {}, harnesses),
@@ -632,10 +655,37 @@ export function VisualEditor(props: VisualEditorProps): ReactElement {
     }
   }
   const [launcherData, setLauncherData] = useState<LauncherData | null>(null);
+  // A node of the Cron and Always on slot changes its id with the YAML: the
+  // panel and the lit node follow the one that is drawn.
+  const openNode = drawnLauncher(launcherOpen, launcherData?.states);
+  const slotOpen =
+    openNode === 'schedule' || openNode === 'cron' || openNode === 'always';
+  // The host object changes with the latest run: the YAML is read again
+  // only when the text changes.
+  const hasLauncherHost = !!launcherHost;
   const schedule = useMemo(
-    () => (launcherHost ? readSchedule(text) : null),
-    [launcherHost, text]
+    () => (hasLauncherHost ? readSchedule(text) : null),
+    [hasLauncherHost, text]
   );
+  const restart = useMemo(
+    () => (hasLauncherHost ? readRestartSettings(text) : null),
+    [hasLauncherHost, text]
+  );
+  // The removal of the start expressions leaves the other entries and the
+  // `stop` and `restart` of the map form: a schedule with one of them stays.
+  // Only the panel of the slot reads it.
+  const scheduleRemovable = useMemo(() => {
+    if (!slotOpen || !restart?.schedule) return false;
+    const cleared = applyEdit(text, { kind: 'setSchedule', expressions: [] });
+    return cleared.ok && !readRestartSettings(cleared.text).schedule;
+  }, [slotOpen, restart, text]);
+  const launcherAlive = useAlive({
+    status: launcherHost?.latestRun?.status,
+    finishedAt: launcherHost?.latestRun?.finishedAt,
+    policy: restart?.policy ?? 'no',
+    waitSec: restart?.waitSec ?? null,
+    suspended: launcherHost?.suspended ?? false,
+  });
   const [ownFormOpen, setOwnFormOpen] = useState(false);
   const formOpen = formVisible ?? ownFormOpen;
   const setFormOpen = useCallback(
@@ -764,8 +814,13 @@ export function VisualEditor(props: VisualEditorProps): ReactElement {
         if (closing === 'webhook' && launcherHost) launcherHost.guard(done);
         else done();
       }
-      if (formOpen) showFormFor(key);
-      else if (openNdvOn === 'open' || wholeFileShown) select(key);
+      // A click always shows the YAML of the step, never its form, even when
+      // the form was open: the form opens from the tab of the inspector.
+      // Without a YAML view of the host, the form is the view of a step and
+      // moves to the clicked one.
+      if (formOpen && !onYamlVisibleChange) showFormFor(key);
+      else if (!formOpen && (openNdvOn === 'open' || wholeFileShown))
+        select(key);
       else showYamlFor(key);
     },
     [
@@ -775,8 +830,9 @@ export function VisualEditor(props: VisualEditorProps): ReactElement {
       formOpen,
       openNdvOn,
       wholeFileShown,
-      showFormFor,
+      onYamlVisibleChange,
       select,
+      showFormFor,
       showYamlFor,
     ]
   );
@@ -805,6 +861,7 @@ export function VisualEditor(props: VisualEditorProps): ReactElement {
     text,
     setText,
     names,
+    inheritedType,
     editorRef: yamlVisible ? yamlEditorRef : undefined,
   });
 
@@ -822,8 +879,10 @@ export function VisualEditor(props: VisualEditorProps): ReactElement {
             written === undefined
               ? null
               : { key: result.select, name: written, fresh: true };
-          // The new step shows where the last one did: its form or its YAML.
-          pickStep(result.select);
+          // A new step shows where the last one did: its form, to fill it in,
+          // or its YAML.
+          if (formOpen) showFormFor(result.select);
+          else pickStep(result.select);
           revealSoon(result.select);
         }
         return;
@@ -837,7 +896,7 @@ export function VisualEditor(props: VisualEditorProps): ReactElement {
         });
       }
     },
-    [ts, pickStep, revealSoon]
+    [ts, formOpen, showFormFor, pickStep, revealSoon]
   );
   const onEdit = useCallback(
     (op: DagEditOp) => afterEdit(session.apply(op)),
@@ -1039,13 +1098,15 @@ export function VisualEditor(props: VisualEditorProps): ReactElement {
     if (!canEdit) return NOTHING_TO_EDIT;
     const after = clipboardSteps()[0] ?? null;
     return applyResult((input) =>
-      pasteStepsOp(parseDagDoc(input), yaml, after)
+      pasteStepsOp(parseDagDoc(input, inheritedType), yaml, after)
     );
   };
   const duplicateSelection = (step?: StepKey): EditResult => {
     const steps = clipboardSteps(step);
     if (!canEdit || steps.length === 0) return NOTHING_TO_EDIT;
-    return applyResult((input) => duplicateStepsOp(parseDagDoc(input), steps));
+    return applyResult((input) =>
+      duplicateStepsOp(parseDagDoc(input, inheritedType), steps)
+    );
   };
 
   const onCommand = (command: CanvasCommand) => {
@@ -1192,6 +1253,7 @@ export function VisualEditor(props: VisualEditorProps): ReactElement {
     {
       scope: validation?.referenceScope,
       model: canPublish ? model : undefined,
+      inheritedType,
     }
   );
   const candidatesAtPath = useCallback(
@@ -1434,6 +1496,12 @@ export function VisualEditor(props: VisualEditorProps): ReactElement {
     if (!canEdit) return;
     afterEdit(session.apply({ kind: 'setScheduleParam', index, name, value }));
   };
+  const setRestartPolicy = (
+    change: Omit<Extract<DagEditOp, { kind: 'setRestartPolicy' }>, 'kind'>
+  ) => {
+    if (!canEdit) return;
+    afterEdit(session.apply({ kind: 'setRestartPolicy', ...change }));
+  };
   const toggleYaml = (open?: boolean) => {
     if (!onYamlVisibleChange) return;
     // The form shows in place of the text: the button then shows the text.
@@ -1634,7 +1702,7 @@ export function VisualEditor(props: VisualEditorProps): ReactElement {
     selectedStepName: serverNameOf(selected),
     drawer,
     direction,
-    launcher: launcherOpen,
+    launcher: openNode,
   };
   // Called after each commit, but only when a field changed.
   const reportedState = useRef<VisualEditorState | null>(null);
@@ -1646,8 +1714,22 @@ export function VisualEditor(props: VisualEditorProps): ReactElement {
   });
 
   const yamlShown = yamlVisible && !(inDrawer && formOpen);
+  // In the row of a host (from md), the YAML panel of the file docked in the
+  // zone has no title bar: its tools join the row. In the right column the
+  // panel keeps its bar and its tools.
+  const panelsInRow = usePanelInToolbarRow();
+  const inRow = panelsInRow && !compactTools && !inColumn;
+  const toolsInRow = inRow && wholeFileShown && !!yamlTools;
   const toolbarEnd = (
     <>
+      {toolsInRow && (
+        <div
+          data-testid="ve-yaml-tools"
+          className="mr-1 flex items-center gap-1"
+        >
+          {yamlTools}
+        </div>
+      )}
       {!chrome?.hideRunBar && (
         <RunBar
           dagName={dagName}
@@ -1656,6 +1738,7 @@ export function VisualEditor(props: VisualEditorProps): ReactElement {
           onRunIdChange={followRun}
           actions={actions}
           isDirty={isDirty}
+          workspace={workspace}
         />
       )}
       {readOnly ? null : (
@@ -1887,7 +1970,8 @@ export function VisualEditor(props: VisualEditorProps): ReactElement {
                   })
                 }
                 launchers={launcherHost ? launcherData?.states : undefined}
-                activeLauncher={launcherOpen}
+                activeLauncher={openNode}
+                launcherAlive={launcherAlive}
                 onLauncher={openLauncher}
                 onStepClick={(key, at) => {
                   const name = serverNameOf(key);
@@ -1920,10 +2004,15 @@ export function VisualEditor(props: VisualEditorProps): ReactElement {
           )}
         </div>
       </div>
-      {launcherHost && schedule && (
+      {launcherHost && schedule && restart && (
         <LauncherDataProbe
           fileName={fileName}
           scheduleCount={schedule.expressions.length + schedule.others}
+          schedulePresent={restart.schedule}
+          restartPolicy={restart.policy}
+          restartWaitSec={restart.waitSec}
+          restartRetentionRuns={restart.histRetentionRuns}
+          restartRetentionDays={restart.histRetentionDays}
           onData={setLauncherData}
         />
       )}
@@ -1984,9 +2073,12 @@ export function VisualEditor(props: VisualEditorProps): ReactElement {
               onClose={closeLauncher}
             />
           )}
-          {launcherOpen === 'cron' && schedule && (
-            <CronLauncherPanel
+          {slotOpen && schedule && restart && (
+            <SlotLauncherPanel
+              open={openNode}
               schedule={schedule}
+              scheduleRemovable={scheduleRemovable}
+              restart={restart}
               editable={canEdit}
               upcomingRuns={details?.upcomingRuns}
               upcomingRunsHold={details?.upcomingRunsHold}
@@ -1994,8 +2086,9 @@ export function VisualEditor(props: VisualEditorProps): ReactElement {
               paramDefs={details?.paramDefs}
               issues={validation?.issues}
               coincidences={details?.scheduleCoincidences}
-              onChange={setSchedule}
-              onParamChange={setScheduleParam}
+              onSchedule={setSchedule}
+              onScheduleParam={setScheduleParam}
+              onRestart={setRestartPolicy}
               onClose={closeLauncher}
             />
           )}

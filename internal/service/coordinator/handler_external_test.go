@@ -279,6 +279,10 @@ func (s *claimReleaseStore) DeleteClaim(context.Context, string) error {
 	return nil
 }
 
+func (s *claimReleaseStore) MarkClaimLeasing(context.Context, string) error {
+	return nil
+}
+
 func (s *claimReleaseStore) ListBundleDigests(context.Context) ([]string, error) {
 	return nil, nil
 }
@@ -291,12 +295,24 @@ func (s *claimReleaseStore) HasOutstandingAttempt(context.Context, string, time.
 	return false, nil
 }
 
+func (s *claimReleaseStore) HasOutstandingAttemptUncached(context.Context, string) (bool, error) {
+	return false, nil
+}
+
 func (s *claimReleaseStore) ListExpiredHeld(context.Context, time.Time) ([]*dispatch.DispatchTask, error) {
 	return nil, nil
 }
 
 func (s *claimReleaseStore) ListStalePending(context.Context, time.Time) ([]*dispatch.DispatchTask, error) {
 	return nil, nil
+}
+
+func (s *claimReleaseStore) ListBoundPending(context.Context, time.Time) ([]*dispatch.DispatchTask, error) {
+	return nil, nil
+}
+
+func (s *claimReleaseStore) ExpirePending(context.Context, string, string, time.Time, time.Time) (bool, error) {
+	return false, nil
 }
 
 func (s *claimReleaseStore) DeletePending(context.Context, string) error {
@@ -329,6 +345,10 @@ func (s *pollingDispatchStore) DeleteClaim(context.Context, string) error {
 	return nil
 }
 
+func (s *pollingDispatchStore) MarkClaimLeasing(context.Context, string) error {
+	return nil
+}
+
 func (s *pollingDispatchStore) ListBundleDigests(context.Context) ([]string, error) {
 	return nil, nil
 }
@@ -341,12 +361,24 @@ func (s *pollingDispatchStore) HasOutstandingAttempt(context.Context, string, ti
 	return false, nil
 }
 
+func (s *pollingDispatchStore) HasOutstandingAttemptUncached(context.Context, string) (bool, error) {
+	return false, nil
+}
+
 func (s *pollingDispatchStore) ListExpiredHeld(context.Context, time.Time) ([]*dispatch.DispatchTask, error) {
 	return nil, nil
 }
 
 func (s *pollingDispatchStore) ListStalePending(context.Context, time.Time) ([]*dispatch.DispatchTask, error) {
 	return nil, nil
+}
+
+func (s *pollingDispatchStore) ListBoundPending(context.Context, time.Time) ([]*dispatch.DispatchTask, error) {
+	return nil, nil
+}
+
+func (s *pollingDispatchStore) ExpirePending(context.Context, string, string, time.Time, time.Time) (bool, error) {
+	return false, nil
 }
 
 func (s *pollingDispatchStore) DeletePending(context.Context, string) error {

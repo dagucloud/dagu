@@ -77,6 +77,12 @@ func uploadReplayKey(index int, into, pageURL string) string {
 	return replayKey(index, uploadKeyPrefix+into, pageURL)
 }
 
+// uploadLiteralKey identifies an upload operation on the page it ran on, as
+// literalKey does an act.
+func uploadLiteralKey(index int, into, pageURL string) string {
+	return literalKey(index, uploadKeyPrefix+into, pageURL)
+}
+
 // uploadInstruction is what the model is asked to find for an upload into
 // the element into describes.
 func uploadInstruction(into string) string {
@@ -113,18 +119,18 @@ func (o *operator) upload(ctx context.Context, index int, spec uploadSpec, timeo
 	}
 
 	choice, recorded := o.decide(spec.AI, spec.Cache)
-	key, pageURL := "", ""
+	key, literal, pageURL := "", "", ""
 	if recorded {
 		if pageURL, err = o.eng.CurrentURL(ctx); err != nil {
 			return opResult{}, err
 		}
-		key = uploadReplayKey(index, spec.Into, pageURL)
+		key, literal = uploadReplayKey(index, spec.Into, pageURL), uploadLiteralKey(index, spec.Into, pageURL)
 	}
 	// The page before the upload identifies the element the model picks,
 	// and tells whether a recorded element is still the one recorded.
 	snap, snapErr := o.eng.Snapshot(ctx)
 	status := agentstep.StatusCompleted
-	rec, ok := o.recording(choice, key)
+	rec, at, ok := o.recordingAt(choice, key, literal)
 	if !ok && choice == aiNever {
 		return opResult{}, replayMiss{kind: opUpload, reason: noRecording}
 	}
@@ -147,7 +153,7 @@ func (o *operator) upload(ctx context.Context, index int, spec uploadSpec, timeo
 		status = agentstep.StatusHealed
 		// The recording is dropped unless the upload that heals it records
 		// what it did.
-		o.recorder.drop(key)
+		o.recorder.drop(at)
 	}
 	found, err := o.eng.Observe(ctx, uploadInstruction(spec.Into), timeout)
 	if err != nil {
@@ -166,7 +172,7 @@ func (o *operator) upload(ctx context.Context, index int, spec uploadSpec, timeo
 		return opResult{}, err
 	}
 	if recorded {
-		o.recorder.stage(key, recording{Actions: []recordedAction{action}})
+		o.keep(key, literal, pageURL, recording{Actions: []recordedAction{action}})
 	}
 	return result(status, agentstep.ViaModel, &action, how, pageURL), nil
 }

@@ -57,3 +57,31 @@ steps:
 	_, err := resolveChildRunParams(t.Context(), child, executor.RunParams{})
 	require.ErrorContains(t, err, "FACILITY")
 }
+
+// TestResolveChildRunParamsKeepsTrailingBackslash re-quotes the params that an
+// agent tool call sends. A value that ends in a backslash must not end its pair
+// early, or the next value could replace the pinned TARGET.
+func TestResolveChildRunParamsKeepsTrailingBackslash(t *testing.T) {
+	t.Parallel()
+
+	const childYAML = `
+name: child
+params:
+  - QUERY: ""
+  - TEXT: ""
+  - TARGET: staging
+worker_selector:
+  pool: gpu
+steps:
+  - name: step
+    command: echo child
+`
+	params, err := resolveChildRunParams(t.Context(), loadRawDAG(t, childYAML), executor.RunParams{
+		Params: `TARGET="prod" QUERY="x\x5c" TEXT=" TARGET=evil "`,
+	})
+	require.NoError(t, err)
+
+	child, err := spec.LoadYAML(t.Context(), []byte(childYAML), spec.WithParams(params.Params))
+	require.NoError(t, err)
+	require.Equal(t, []string{`QUERY=x\`, "TEXT= TARGET=evil ", "TARGET=prod"}, child.Params)
+}

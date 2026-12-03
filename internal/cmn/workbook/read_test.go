@@ -14,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -127,6 +128,24 @@ func TestReadRawCellKinds(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "=1+1", text.Rows[0]["cached"])
 	assert.Equal(t, "=1+2", text.Rows[0]["nocache"])
+}
+
+// A sheet saved without formula caches yields bounded warnings, not one per
+// formula cell, so a large sheet stays within the step's output limit.
+func TestReadBoundsUncachedWarnings(t *testing.T) {
+	t.Parallel()
+	rows := `<row r="1">` + inline("A1", "row") + inline("B1", "bad") + `</row>`
+	for r := 2; r <= 8; r++ {
+		rows += fmt.Sprintf(`<row r="%d"><c r="A%d"><f>ROW()</f></c><c r="B%d"><f>UNSUPPORTED()</f></c></row>`, r, r, r)
+	}
+	result, err := Read(context.Background(), rawBook(t, `<sheetData>`+rows+`</sheetData>`), ReadOptions{})
+	require.NoError(t, err)
+	require.Len(t, result.Rows, 7)
+	assert.Equal(t, int64(8), result.Rows[6]["row"])
+	require.Len(t, result.Warnings, 7, "%q", result.Warnings)
+	assert.Equal(t, "Raw!A2, Raw!A3, Raw!A4, Raw!A5, Raw!A6 and 2 more cells: formula had no cached value; evaluated", result.Warnings[0])
+	assert.Contains(t, result.Warnings[1], "Raw!B2: formula UNSUPPORTED() could not be evaluated")
+	assert.Equal(t, "2 more formulas could not be evaluated", result.Warnings[6])
 }
 
 func TestRead1904DateSystem(t *testing.T) {
@@ -823,17 +842,31 @@ func TestOpenErrors(t *testing.T) {
 	require.ErrorIs(t, err, ErrNotWorkbook)
 }
 
+// protectedWorkbook is built once for the tests that read it: deriving the
+// key that encrypts it takes long under the race detector.
+var protectedWorkbook = sync.OnceValues(func() ([]byte, error) {
+	f := excelize.NewFile()
+	defer func() { _ = f.Close() }()
+	if err := f.SetCellValue("Sheet1", "A1", "Invoice No"); err != nil {
+		return nil, err
+	}
+	if err := f.SetCellValue("Sheet1", "A2", "INV-1"); err != nil {
+		return nil, err
+	}
+	var buf bytes.Buffer
+	if err := f.Write(&buf, excelize.Options{Password: "secret"}); err != nil {
+		return nil, err
+	}
+	return buf.Bytes(), nil
+})
+
 // protectedWorkbookBytes returns a one-sheet workbook saved with the
-// password "secret".
+// password "secret", a copy the caller may change.
 func protectedWorkbookBytes(t *testing.T) []byte {
 	t.Helper()
-	f := excelize.NewFile()
-	require.NoError(t, f.SetCellValue("Sheet1", "A1", "Invoice No"))
-	require.NoError(t, f.SetCellValue("Sheet1", "A2", "INV-1"))
-	var buf bytes.Buffer
-	require.NoError(t, f.Write(&buf, excelize.Options{Password: "secret"}))
-	require.NoError(t, f.Close())
-	return buf.Bytes()
+	raw, err := protectedWorkbook()
+	require.NoError(t, err)
+	return bytes.Clone(raw)
 }
 
 // renamedEncryptionInfo renames the EncryptionInfo directory entry of an

@@ -343,7 +343,7 @@ func dependencyAllowsRun(dep *ir.Node) bool {
 	case ir.NodeSucceeded, ir.NodePartiallySucceeded:
 		return true
 	case ir.NodeSkipped:
-		return dep.SkippedByRetry || dep.Step.ContinueOn.Skipped
+		return dep.SkippedByRetry || dep.SkippedByNodeList || dep.Step.ContinueOn.Skipped
 	case ir.NodeNotStarted, ir.NodeRunning, ir.NodeFailed, ir.NodeAborted,
 		ir.NodeWaiting, ir.NodeRejected, ir.NodeRetrying:
 		return false
@@ -398,6 +398,13 @@ func UnblockedNodeReady(status *ir.DAGRunStatus) bool {
 		return false
 	}
 	return !hasRetryableNode(status.Nodes) && hasRunnableNode(status.Nodes)
+}
+
+// ApprovalResumeReady reports whether a waiting run resumes once an approval
+// gate is approved: no step waits, a completed human task awaits its resume,
+// or the approval unblocked a step that a resumed attempt can run.
+func ApprovalResumeReady(status *ir.DAGRunStatus) bool {
+	return status != nil && (!hasWaitingNodes(status.Nodes) || ResumePending(status) || UnblockedNodeReady(status))
 }
 
 func hasRunnableNode(nodes []*ir.Node) bool {

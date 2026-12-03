@@ -75,7 +75,7 @@ steps:
 		require.Eventually(t, func() bool {
 			status, err := latestStoredAttemptStatus(server, dagName, dagRunID)
 			return err == nil && status.Status == ir.Succeeded
-		}, rescheduleEventuallyTimeout(10*time.Second), 200*time.Millisecond)
+		}, rescheduleEventuallyTimeout(10*time.Second), 50*time.Millisecond)
 	}
 
 	attempt, dag := WaitForAttemptSnapshotWithDAG(t, server, dagName, dagRunID)
@@ -97,7 +97,7 @@ func AssertInlineRescheduledRunParams(t *testing.T, server Server, dagName, dagR
 			return false
 		}
 		return status.Status == ir.Succeeded
-	}, rescheduleEventuallyTimeout(10*time.Second), 200*time.Millisecond)
+	}, rescheduleEventuallyTimeout(10*time.Second), 50*time.Millisecond)
 
 	status, err := latestStoredAttemptStatus(server, dagName, dagRunID)
 	require.NoError(t, err)
@@ -125,7 +125,7 @@ func WaitForAttemptSnapshot(t *testing.T, server Server, dagName, dagRunID strin
 		var err error
 		attempt, err = repository.FindAttempt(server.Context, ir.NewDAGRunRef(dagName, dagRunID))
 		return err == nil
-	}, rescheduleEventuallyTimeout(10*time.Second), 100*time.Millisecond)
+	}, rescheduleEventuallyTimeout(10*time.Second), 50*time.Millisecond)
 
 	return attempt
 }
@@ -140,7 +140,7 @@ func WaitForAttemptSnapshotWithDAG(t *testing.T, server Server, dagName, dagRunI
 		var err error
 		dag, err = attempt.ReadDAG(server.Context)
 		return err == nil && dag != nil && len(dag.YamlData) > 0
-	}, rescheduleEventuallyTimeout(10*time.Second), 100*time.Millisecond)
+	}, rescheduleEventuallyTimeout(10*time.Second), 50*time.Millisecond)
 
 	return attempt, dag
 }

@@ -268,6 +268,90 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/workers/invites": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List worker invites
+         * @description Lists the invites that let workers on other hosts join, without their secrets, as one coordinator reads them. The coordinators share the invite records. Admin only.
+         */
+        get: operations["listWorkerInvites"];
+        put?: never;
+        /**
+         * Create a worker invite
+         * @description Creates an invite that lets a worker on another host join. Only this response contains the invite. A coordinator that listens on loopback only still creates it. Admin only, and not forwarded to a remote node.
+         */
+        post: operations["createWorkerInvite"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/workers/invites/{inviteId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Delete a worker invite
+         * @description Deletes an invite, so it lets no further worker join. Workers that joined with it keep their certificates. When a coordinator deletes the invite and its answer is lost, the server confirms from the invites, within this same request, that the invite is gone, and answers 204. A later delete of the same ID answers 404. Admin only, and not forwarded to a remote node.
+         */
+        delete: operations["deleteWorkerInvite"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/workers/removals": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Remove a worker
+         * @description Revokes the named certificate of a worker that joined with an invite, and no other certificate of that worker. A restart with that certificate is refused, but the invites stay as they are: a reusable invite that has not expired still lets the worker join again. Delete the invite to stop that. The request names the certificate the workers list shows, so a worker that joined again with a new certificate is not removed by mistake. A worker that is not connected is removed at once. A connected one gets no new runs and is removed once the runs it holds end. Admin only, and not forwarded to a remote node.
+         */
+        post: operations["removeWorker"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/workers/join-readiness": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get worker join readiness
+         * @description Reports, for each coordinator in the registry, whether a worker on another host can join it, and the address of the newest invite made for one. Admin only.
+         */
+        get: operations["getWorkerJoinReadiness"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/dags": {
         parameters: {
             query?: never;
@@ -355,6 +439,26 @@ export interface paths {
          * @description Creates a DAG-run from the DAG definition and starts its execution with optional parameters
          */
         post: operations["executeDAG"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/dags/{fileName}/start-preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Preview the carried steps of a selected-steps run
+         * @description Plans a run of selected steps as /dags/{fileName}/start would, without starting it, and returns each skipped step that would carry outputs from a run, with what changed for it since that run. The start refuses a changed step unless allowChangedSteps names it. The preview evaluates the parameters as the start does, including command substitution, and needs the same permission. It takes no outputs, reuseFrom, or labels, and reserves no run ID.
+         */
+        post: operations["previewExecuteDAG"];
         delete?: never;
         options?: never;
         head?: never;
@@ -998,6 +1102,62 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/dag-list-activity": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get the activity of DAGs of a DAG list
+         * @description Gives the activity over a window that ends now of each DAG that a
+         *     `fileName` names, in the order of the request, each name once. A name
+         *     that names no DAG of `GET /dags` that the caller can see is left out,
+         *     with no error. A plain DAG lists its runs that started in the window
+         *     and its runs still in progress, the last started first, at most 60:
+         *     the 60 that started last of the runs it reads. It reads the runs
+         *     created since one window before the window, the created last first,
+         *     until it holds more than 60 that show, and at most the 1000 created
+         *     last, so it can leave out a run created before 1000 newer runs. A run
+         *     created before one window before the window shows only while it is the
+         *     latest run. A service DAG gives the buckets of its run history instead.
+         *
+         */
+        get: operations["getDAGListActivity"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/dag-run-changes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the DAG files whose runs changed lately
+         * @description Lists the DAG files whose root runs changed lately, as the run events
+         *     that this server reads tell, so that a DAG list reads the activity of
+         *     those DAGs again. The `dagrunchanges:all` topic of the stream gives the
+         *     same feed, at most once a minute. A file is listed when the caller can
+         *     see the run, by the workspace label of the run.
+         *
+         */
+        get: operations["getDAGRunChanges"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/dag-runs": {
         parameters: {
             query?: never;
@@ -1020,6 +1180,26 @@ export interface paths {
          *
          */
         post: operations["executeDAGRunFromSpec"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/dag-runs/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Preview the carried steps of a selected-steps run from inline spec
+         * @description Plans a run of selected steps of a submitted DAG specification as POST /dag-runs would, without starting it, and returns each skipped step that would carry outputs from a run, with what changed for it since that run. The preview evaluates the parameters as the start does, including command substitution, and needs the same permission. It takes no outputs, reuseFrom, or labels, and reserves no run ID.
+         */
+        post: operations["previewExecuteDAGRunFromSpec"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2032,6 +2212,53 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/dag-runs/{name}/{dagRunId}/node-runs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the node runs of a DAG-run
+         * @description Lists the runs of the nodes that the run's steps with nodes matched,
+         *     one row per node with a run for each such step that matched it. Rows
+         *     with a failed, aborted, or rejected run come first, then rows with a
+         *     running or waiting run, then the rest, each group in node name order.
+         *     A run recorded before node runs were has no rows.
+         *
+         */
+        get: operations["getDAGRunNodeRuns"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/dag-runs/{name}/{dagRunId}/sub-dag-runs/{subDAGRunId}/node-runs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the node runs of a sub DAG-run
+         * @description Lists the runs of the nodes that the sub DAG-run's steps with nodes
+         *     matched, as getDAGRunNodeRuns lists those of a DAG-run.
+         *
+         */
+        get: operations["getSubDAGRunNodeRuns"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/dag-runs/{name}/{dagRunId}/sub-dag-runs/{subDAGRunId}/steps/{stepName}/foreach/{item}": {
         parameters: {
             query?: never;
@@ -2528,6 +2755,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/webhooks/{project}/{fileName}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Trigger a project's DAG via webhook
+         * @description Triggers a run of the project's DAG of the given name via its webhook.
+         *     Authentication, the request body, forwarded headers, and the response
+         *     are as for triggerWebhook.
+         *
+         */
+        post: operations["triggerProjectWebhook"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/webhooks": {
         parameters: {
             query?: never;
@@ -2564,8 +2814,9 @@ export interface paths {
          * Update notification settings
          * @description Updates workspace-level notification settings. SMTP passwords are accepted
          *     in the request but are never returned. Omit password on updates to preserve
-         *     the existing password, or set clearPassword to remove it. Developer,
-         *     manager, or admin only.
+         *     the existing password, or set clearPassword to remove it. A new host or
+         *     port drops the stored password unless the same request sets it again.
+         *     Developer, manager, or admin only.
          *
          */
         put: operations["updateNotificationSettings"];
@@ -2685,7 +2936,9 @@ export interface paths {
         /**
          * Update notification channel
          * @description Replaces a notification channel. Existing secret values
-         *     are preserved when omitted. Developer, manager, or admin only.
+         *     are preserved when omitted. A new webhook URL drops the stored
+         *     headers and HMAC secret unless the same request sets them again.
+         *     Developer, manager, or admin only.
          *
          */
         put: operations["updateNotificationChannel"];
@@ -3267,7 +3520,8 @@ export interface paths {
          * @description Creates or replaces server-side notification settings for a DAG.
          *     Secret values are accepted in the request but are never returned.
          *     Existing secret values are preserved when omitted for an existing target.
-         *     Developer, manager, or admin only.
+         *     A new webhook URL drops the stored headers and HMAC secret unless the
+         *     same request sets them again. Developer, manager, or admin only.
          *
          */
         put: operations["updateDAGNotifications"];
@@ -3654,6 +3908,122 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/skills": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List skills
+         * @description Lists the skill folders of the DAGs directory, sorted by name: at most the first 1000. A skill that is not in the Agent Skills format is listed too, with its errors: Dagu refuses to load it.
+         */
+        get: operations["listSkills"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/skills-download": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Download several skills as one ZIP
+         * @description Streams one ZIP that holds each named skill as a top-level folder with its files exactly as stored, sorted, without duplicates. A skill that is not valid can be downloaded; its hidden files, files with hard links and files above 4 MiB stay out. Every name is checked before the first byte: an unknown name gives 404 and no ZIP. At most 100 skills and 256 MiB of files. A file that changes during the stream aborts it, so the ZIP is incomplete.
+         */
+        post: operations["downloadSkills"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/skills/{name}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get a skill
+         * @description Returns the raw SKILL.md of a skill, its hash, its files, and its errors and warnings.
+         */
+        get: operations["getSkill"];
+        /**
+         * Create or update SKILL.md
+         * @description Validates the SKILL.md content and writes it atomically as skills/{name}/SKILL.md of the DAGs directory. Send If-Match with the hash that the client read, or If-None-Match: * to create the skill. A skill that changed meanwhile gives 409 with its current hash. Requires developer role or above.
+         */
+        put: operations["updateSkill"];
+        post?: never;
+        /**
+         * Delete a skill
+         * @description Deletes the whole folder of a skill with every file. After 204 the skill is gone for every reader. A file that the server cannot remove stays in a hidden folder until a later skill delete removes it. Send If-Match with the hash that the client read. Requires developer role or above.
+         */
+        delete: operations["deleteSkill"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/skills/{name}/download": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Download one skill as a ZIP
+         * @description Streams a ZIP with the skill as the top-level folder <name>/ and its files exactly as stored. A skill that is not valid can be downloaded; its hidden files, files with hard links and files above 4 MiB stay out. A file that changes during the stream aborts it, so the ZIP is incomplete.
+         */
+        get: operations["downloadSkill"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/skills/{name}/files": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get one file of a skill
+         * @description Streams the bytes of one file of a skill, exactly as stored, as an attachment. The header ETag holds the hash of the skill. A file that changes during the stream ends the stream before its last bytes.
+         */
+        get: operations["getSkillFile"];
+        /**
+         * Create or replace one file of a skill
+         * @description Writes one file under references/, assets/ or scripts/ atomically. The body holds the bytes of the file. A file of references/ or scripts/ MUST be valid UTF-8. Send If-Match with the hash that the client read. SKILL.md has its own route. An empty body writes an empty file, whatever its Content-Type. Requires developer role or above.
+         */
+        put: operations["putSkillFile"];
+        post?: never;
+        /**
+         * Delete one file of a skill
+         * @description Deletes one file under references/, assets/ or scripts/, or one entry that breaks the layout with its content, such as a stray file at the top of the skill or a hidden folder. A folder that the layout allows cannot be deleted; delete its files. Send If-Match with the hash that the client read. Requires developer role or above.
+         */
+        delete: operations["deleteSkillFile"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/calendars": {
         parameters: {
             query?: never;
@@ -3940,26 +4310,6 @@ export interface paths {
          * @description Stops asking administrators to choose what this server reports to Dagu Console. Admin only.
          */
         post: operations["dismissLicenseMonitoringNotice"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/license/monitoring/dismiss-errors-notice": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Dismiss the notice that offers to send error messages
-         * @description Stops offering administrators to have this server also send the error messages of failed runs to Dagu Console. Admin only.
-         */
-        post: operations["dismissLicenseMonitoringErrorsNotice"];
         delete?: never;
         options?: never;
         head?: never;
@@ -4572,7 +4922,7 @@ export interface paths {
         };
         /**
          * List inventory nodes
-         * @description Lists the nodes of the inventories with their inventory's defaults applied, in name order, one page at a time. Credentials appear as secret references and key paths, never as values.
+         * @description Lists the nodes in name order, one page at a time: the nodes of the inventories, with their inventory's defaults applied, and the workers that set `worker.id`. A worker whose ID names a node of an inventory is not a node; the response lists it in `workerConflicts`. Credentials appear as secret references and key paths, never as values.
          */
         get: operations["listInventoryNodes"];
         put?: never;
@@ -4592,12 +4942,16 @@ export interface paths {
         };
         /**
          * Get an inventory node
-         * @description Returns one node with its inventory's defaults applied. Credentials appear as secret references and key paths, never as values.
+         * @description Returns one node: a node of an inventory with its inventory's defaults applied, or a worker node. Credentials appear as secret references and key paths, never as values.
          */
         get: operations["getInventoryNode"];
         put?: never;
         post?: never;
-        delete?: never;
+        /**
+         * Forget an offline worker node
+         * @description Forgets an offline worker node until its worker connects again. A node of an inventory is removed from its inventory instead. Workers are shared by the whole server, so this requires the admin role, and is audited. Remote nodes do not manage nodes, so a request for a remote node is refused with 403.
+         */
+        delete: operations["forgetWorkerNode"];
         options?: never;
         head?: never;
         patch?: never;
@@ -4612,7 +4966,7 @@ export interface paths {
         };
         /**
          * List inventory node labels
-         * @description Lists the labels of the inventory nodes, with their inventory's defaults applied, for completion.
+         * @description Lists the labels of the nodes, with their inventory's defaults applied, and of the worker nodes, for completion.
          */
         get: operations["listInventoryNodeLabels"];
         put?: never;
@@ -4636,7 +4990,11 @@ export interface paths {
          */
         get: operations["listInventories"];
         put?: never;
-        post?: never;
+        /**
+         * Create an inventory
+         * @description Creates an inventory from its record. The inventory is checked against every rule and the stored inventories. Removing or renaming a node, or adding one, forgets the host key trusted for that node name. Requires the developer role or above, and is audited. Remote nodes do not manage inventories, so a request for a remote node is refused with 403.
+         */
+        post: operations["createInventory"];
         delete?: never;
         options?: never;
         head?: never;
@@ -4655,9 +5013,81 @@ export interface paths {
          * @description Returns one inventory as stored, with the version a change to it names. Credentials appear as secret references and key paths, never as values.
          */
         get: operations["getInventory"];
-        put?: never;
+        /**
+         * Replace an inventory
+         * @description Replaces an inventory as a whole, given the version the change is based on. The ID stays. Removing or renaming a node, or adding one, forgets the host key trusted for that node name. Requires the developer role or above, and is audited. Remote nodes do not manage inventories, so a request for a remote node is refused with 403.
+         */
+        put: operations["replaceInventory"];
         post?: never;
+        /**
+         * Delete an inventory
+         * @description Deletes an inventory and its nodes, given the version the change is based on. The host keys trusted for its nodes are forgotten. Requires the developer role or above, and is audited. Remote nodes do not manage inventories, so a request for a remote node is refused with 403.
+         */
+        delete: operations["deleteInventory"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/inventories/{inventoryId}/nodes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Add a node
+         * @description Adds a node to an inventory, given the version of the inventory the change is based on, and then trusts the host keys in `trust`. A name the inventory already holds is refused; `PUT /inventories/{inventoryId}/nodes/{nodeName}` replaces a node. Each key is read from its node by fingerprint, sending it no credential, before anything is stored, so a key that cannot be read stores nothing. Requires the developer role or above, and is audited. Remote nodes do not manage inventories, so a request for a remote node is refused with 403.
+         */
+        post: operations["addInventoryNode"];
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/inventories/{inventoryId}/node-tests": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Test a node before it is added
+         * @description Tests a node that is not stored yet from the server, as it would be in this inventory with the inventory's defaults. The node is checked against every rule first, and a name the inventory already holds is refused. Each key in `accept` is read from its node by fingerprint, sending it no credential, and accepted in memory for this test only. The test then runs as `POST /node-connection-tests` runs one. Nothing is stored or trusted. The response is a server-sent event stream: a `result` event carrying an `InventoryNodeConnectionTest`, then a `done` event carrying an `InventoryNodeConnectionTestSummary`. Requires the developer role or above, since the record decides which host receives the inventory's credentials, and is audited.
+         */
+        post: operations["testNewInventoryNode"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/inventories/{inventoryId}/nodes/{nodeName}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Add or change a node
+         * @description Adds a node to an inventory, or replaces the node of this name, given the version of the inventory the change is based on. Removing or renaming a node, or adding one, forgets the host key trusted for that node name. Requires the developer role or above, and is audited. Remote nodes do not manage inventories, so a request for a remote node is refused with 403.
+         */
+        put: operations["putInventoryNode"];
+        post?: never;
+        /**
+         * Remove a node
+         * @description Removes a node from an inventory, given the version of the inventory the change is based on. The host key trusted for the node is forgotten. Requires the developer role or above, and is audited. Remote nodes do not manage inventories, so a request for a remote node is refused with 403.
+         */
+        delete: operations["deleteInventoryNode"];
         options?: never;
         head?: never;
         patch?: never;
@@ -4677,6 +5107,46 @@ export interface paths {
          * @description Imports a JSON array of inventories, as `dagu nodes export` prints it. The whole array is checked against every rule and the stored inventories first. An inventory whose name is new is created. One whose name is taken, compared without case, is refused unless `replace` is true, which replaces that inventory as a whole and keeps its ID. An inventory that sets `id` is refused, since Dagu assigns IDs. When any rule is broken, nothing is stored and the response lists every broken rule. Otherwise the inventories are stored one at a time; an import that stops partway finishes when run again with `replace`. Requires the developer role or above.
          */
         post: operations["importInventories"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/node-connection-tests": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Test node connections
+         * @description Tests the named nodes, or the nodes a label selector matches, from the server. Each test checks the host key of each hop, authenticates, and runs `true`. A hop whose host key is unknown or has changed receives no credential, and the result names that hop. A node named twice is tested once. At most 16 nodes are tested at once. The response is a server-sent event stream: a `result` event per node as its test finishes, carrying an `InventoryNodeConnectionTest`, then a `done` event carrying an `InventoryNodeConnectionTestSummary`. A test never trusts a key. Requires the operator role or above.
+         */
+        post: operations["testInventoryNodeConnections"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/node-host-keys": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Trust node host keys
+         * @description Trusts, for each node named, the host key whose fingerprint the user saw. The server reads the node's key again, sending the node no credential, and stores it only when its fingerprint matches. A node behind a bastion is reached through the bastion, whose own host key must be accepted. A node that already has another trusted key keeps it unless its entry's `replace` names that key's fingerprint. The response is a server-sent event stream: a `result` event per node as it finishes, carrying an `InventoryHostKeyTrust`, then a `done` event carrying an `InventoryHostKeyTrustSummary`. Requires the developer role or above.
+         */
+        post: operations["trustInventoryNodeHostKeys"];
         delete?: never;
         options?: never;
         head?: never;
@@ -4780,6 +5250,566 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/oauth-apps": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List OAuth apps
+         * @description Lists the OAuth apps that connections share, without secrets. Needs developer or above, or manager in a workspace.
+         */
+        get: operations["listOAuthApps"];
+        put?: never;
+        /**
+         * Create an OAuth app
+         * @description Registers an OAuth client from its fields, or from the client file the provider issued, such as a Google client JSON. Needs admin.
+         */
+        post: operations["createOAuthApp"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/oauth-apps/{appId}": {
+        parameters: {
+            query?: {
+                /** @description name of the remote node */
+                remoteNode?: components["parameters"]["RemoteNode"];
+            };
+            header?: never;
+            path: {
+                appId: components["parameters"]["OAuthAppId"];
+            };
+            cookie?: never;
+        };
+        /**
+         * Get an OAuth app
+         * @description Needs developer or above, or manager in a workspace.
+         */
+        get: operations["getOAuthApp"];
+        put?: never;
+        post?: never;
+        /**
+         * Delete an OAuth app
+         * @description Deletes an app that no connection uses. An app in use is refused with 409, naming its connections. Needs admin.
+         */
+        delete: operations["deleteOAuthApp"];
+        options?: never;
+        head?: never;
+        /**
+         * Change an OAuth app
+         * @description Changes the fields given. A blank client secret keeps the stored one. A new client ID or secret sets the status back to ok. The client type of an app in use cannot change. Needs admin.
+         */
+        patch: operations["updateOAuthApp"];
+        trace?: never;
+    };
+    "/notification-settings/connection": {
+        parameters: {
+            query?: {
+                /** @description name of the remote node */
+                remoteNode?: components["parameters"]["RemoteNode"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get the notification connection
+         * @description Experimental: needs experimental_connections. Returns the connection that the notification SMTP settings sign in with, which belongs to no workspace and that no DAG can name. Needs the role that changes the notification settings.
+         */
+        get: operations["getNotificationConnection"];
+        put?: never;
+        /**
+         * Create the notification connection
+         * @description Creates the notification connection in pending status on an oauth2 app, as POST /connections does. A client_credentials connection fetches its token at once and needs admin. Needs the role that changes the notification settings.
+         */
+        post: operations["createNotificationConnection"];
+        /**
+         * Remove the notification connection
+         * @description Removes the notification connection as DELETE /connections/{name} removes a connection. Email notifications that sign in through it then fail until it is created and connected again. Needs the role that changes the notification settings.
+         */
+        delete: operations["deleteNotificationConnection"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/notification-settings/connection/authorization": {
+        parameters: {
+            query?: {
+                /** @description name of the remote node */
+                remoteNode?: components["parameters"]["RemoteNode"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read a connect session of the notification connection
+         * @description As GET /connections/{name}/authorization. Needs the role that changes the notification settings.
+         */
+        get: operations["getNotificationConnectionAuthorization"];
+        put?: never;
+        /**
+         * Start a connect or reconnect of the notification connection
+         * @description As POST /connections/{name}/authorization. Needs the role that changes the notification settings.
+         */
+        post: operations["startNotificationConnectionAuthorization"];
+        /**
+         * Cancel a connect session of the notification connection
+         * @description As DELETE /connections/{name}/authorization. Needs the role that changes the notification settings.
+         */
+        delete: operations["cancelNotificationConnectionAuthorization"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/notification-settings/connection/authorization/complete": {
+        parameters: {
+            query?: {
+                /** @description name of the remote node */
+                remoteNode?: components["parameters"]["RemoteNode"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Complete a loopback or paste session of the notification connection
+         * @description As POST /connections/{name}/authorization/complete. Needs the role that changes the notification settings.
+         */
+        post: operations["completeNotificationConnectionAuthorization"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/notification-settings/connection/authorization/confirm": {
+        parameters: {
+            query?: {
+                /** @description name of the remote node */
+                remoteNode?: components["parameters"]["RemoteNode"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Confirm the account of a notification connection session
+         * @description As POST /connections/{name}/authorization/confirm. Needs the role that changes the notification settings.
+         */
+        post: operations["confirmNotificationConnectionAuthorization"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/notification-settings/connection/token": {
+        parameters: {
+            query?: {
+                /** @description name of the remote node */
+                remoteNode?: components["parameters"]["RemoteNode"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Fetch a token for the notification connection without a user
+         * @description As POST /connections/{name}/token: the reconnect of a client_credentials notification connection. Needs admin.
+         */
+        post: operations["fetchNotificationConnectionToken"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/connections": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List connections
+         * @description Lists the connections of one workspace in name order with their status, without secrets. With page or perPage, it returns that page and its pagination, and reads the status of only that page's connections. Needs viewer or above in the workspace.
+         */
+        get: operations["listConnections"];
+        put?: never;
+        /**
+         * Create a connection
+         * @description Creates a connection in pending status, without tokens, for the authorization code grant. A client_credentials connection fetches its token at once: it is connected when the fetch succeeds, and otherwise pending with the provider's error as its reason. The workspace must exist. Needs manager or above in the workspace, and admin to allow token export or to use client_credentials.
+         */
+        post: operations["createConnection"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/connections/{name}": {
+        parameters: {
+            query?: {
+                /** @description The workspace that owns the connection: global, or omitted, for the connections of DAGs without a workspace label, or a lowercase workspace name. */
+                workspace?: components["parameters"]["ConnectionWorkspace"];
+                /** @description name of the remote node */
+                remoteNode?: components["parameters"]["RemoteNode"];
+            };
+            header?: never;
+            path: {
+                name: components["parameters"]["ConnectionName"];
+            };
+            cookie?: never;
+        };
+        /**
+         * Get a connection
+         * @description Needs viewer or above in the workspace.
+         */
+        get: operations["getConnection"];
+        put?: never;
+        post?: never;
+        /**
+         * Remove a connection
+         * @description Deletes the connection with its tokens and tool catalogs, then revokes its refresh token where the provider supports it, unless another connection on this server holds the same grant. Revocation is best-effort: 204 confirms the removal here, not the revocation, and a failed revocation is logged and audited. Connections on other servers that use the same client may lose access. Needs manager or above in the workspace.
+         */
+        delete: operations["deleteConnection"];
+        options?: never;
+        head?: never;
+        /**
+         * Change a connection's metadata
+         * @description Changes the fields given and leaves the tokens as they are, so a service added later shows its missing scopes until a reconnect. New scopes of a client_credentials connection instead replace its token with one fetched for them; when that fetch fails, the change still succeeds, no token is left, and the next token request fetches again. The name, workspace, app, and resource never change. Needs manager or above in the workspace, and admin to change token export or to set the scopes or bound hosts of a client_credentials connection.
+         */
+        patch: operations["updateConnection"];
+        trace?: never;
+    };
+    "/connection-attention": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Count the connections that need attention
+         * @description Counts the connections in the workspaces where the caller is viewer or above that need reconnecting, and those whose refresh token expires within two days, and names their workspaces. The navigation badge reads it, and the connectionattention SSE topic streams the same body.
+         */
+        get: operations["getConnectionAttention"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/connection-providers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List connection providers
+         * @description Lists the providers this server connects, with their services, scopes, and setup pages, and the redirect modes the server offers with the redirect URI to register for each. Needs a signed-in user.
+         */
+        get: operations["listConnectionProviders"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/connection-templates": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List starter DAGs
+         * @description Lists the starter DAGs, which work with a connection of any provider, each naming the given connection. The DAGs carry no workspace label. A connection name that breaks the name rule is refused with 400. Needs a signed-in user.
+         */
+        get: operations["listConnectionTemplates"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/connections/{name}/authorization": {
+        parameters: {
+            query?: {
+                /** @description The workspace that owns the connection: global, or omitted, for the connections of DAGs without a workspace label, or a lowercase workspace name. */
+                workspace?: components["parameters"]["ConnectionWorkspace"];
+                /** @description name of the remote node */
+                remoteNode?: components["parameters"]["RemoteNode"];
+            };
+            header?: never;
+            path: {
+                name: components["parameters"]["ConnectionName"];
+            };
+            cookie?: never;
+        };
+        /**
+         * Read a connect session
+         * @description Returns waiting, or confirm with the account, while the session is in progress. After it ends, connected when it is the connection's last confirmed session, and otherwise failed with a reason. An earlier confirmed session reads failed with reason replaced once a later one is confirmed, so the status is not a history of confirms. Needs viewer or above in the workspace.
+         */
+        get: operations["getConnectionAuthorization"];
+        put?: never;
+        /**
+         * Start a connect or reconnect
+         * @description Starts a connect session, which replaces an earlier one. The live tokens stay until the starter confirms. A redirect mode that does not work for the server or the app's client type is refused with 400. A device_code connection starts only with mode device_code: the server asks for a device code, returns the user code, and polls the token endpoint until the session ends. At most 16 device code sessions wait at once on a server; another is refused with 429. Needs manager or above in the workspace.
+         */
+        post: operations["startConnectionAuthorization"];
+        /**
+         * Cancel a connect session
+         * @description Fails a session that has not ended. The live tokens stay. Needs manager or above in the workspace.
+         */
+        delete: operations["cancelConnectionAuthorization"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/connections/{name}/authorization/complete": {
+        parameters: {
+            query?: {
+                /** @description The workspace that owns the connection: global, or omitted, for the connections of DAGs without a workspace label, or a lowercase workspace name. */
+                workspace?: components["parameters"]["ConnectionWorkspace"];
+                /** @description name of the remote node */
+                remoteNode?: components["parameters"]["RemoteNode"];
+            };
+            header?: never;
+            path: {
+                name: components["parameters"]["ConnectionName"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Complete a loopback or paste session
+         * @description Completes a loopback or paste session from the provider's redirect: the URL the browser landed on, or its code and state. The session moves to confirm, or to connected when the expected account signed in with the account ID the connection already has, if any. Read the session afterwards to learn which. A consent that the provider refused fails the session and returns 400 with the provider's error. A redirect for a session that no longer waits is refused with 409. Needs manager or above in the workspace.
+         */
+        post: operations["completeConnectionAuthorization"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/connections/{name}/authorization/confirm": {
+        parameters: {
+            query?: {
+                /** @description The workspace that owns the connection: global, or omitted, for the connections of DAGs without a workspace label, or a lowercase workspace name. */
+                workspace?: components["parameters"]["ConnectionWorkspace"];
+                /** @description name of the remote node */
+                remoteNode?: components["parameters"]["RemoteNode"];
+            };
+            header?: never;
+            path: {
+                name: components["parameters"]["ConnectionName"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Confirm the account of a connect session
+         * @description Makes the session's tokens live. Only the user who started the session may confirm it; another user gets 403 and the session stays in confirm. Needs manager or above in the workspace.
+         */
+        post: operations["confirmConnectionAuthorization"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/connections/{name}/token": {
+        parameters: {
+            query?: {
+                /** @description The workspace that owns the connection: global, or omitted, for the connections of DAGs without a workspace label, or a lowercase workspace name. */
+                workspace?: components["parameters"]["ConnectionWorkspace"];
+                /** @description name of the remote node */
+                remoteNode?: components["parameters"]["RemoteNode"];
+            };
+            header?: never;
+            path: {
+                name: components["parameters"]["ConnectionName"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Fetch a token without a user
+         * @description The reconnect of a client_credentials connection: fetches a new token with the client's credentials and makes it live, increasing the generation. A failed fetch returns 502 with the provider's error and changes no status. A connection of another grant is refused with 400. Needs manager or above in the workspace.
+         */
+        post: operations["fetchConnectionToken"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/connections/{name}/import": {
+        parameters: {
+            query?: {
+                /** @description The workspace that owns the connection: global, or omitted, for the connections of DAGs without a workspace label, or a lowercase workspace name. */
+                workspace?: components["parameters"]["ConnectionWorkspace"];
+                /** @description name of the remote node */
+                remoteNode?: components["parameters"]["RemoteNode"];
+            };
+            header?: never;
+            path: {
+                name: components["parameters"]["ConnectionName"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Import a refresh token into a new connection
+         * @description Creates a connected oauth2 connection from an existing refresh token, such as one a mail account's oauth block holds, with no consent. A refresh token that a connection on this server stores, or was imported from, is refused with 409. The server fetches a token with it once and reads the account and granted scopes from the answer; a refused or failed fetch returns 502 with the provider's error, and nothing is stored. Replace every copy of the token, such as each oauth block that holds it, with the connection: a copy left behind refreshes on its own, and a provider that revokes reused tokens can break both. No response holds the token. Needs manager or above in the workspace.
+         */
+        post: operations["importConnection"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/connections/{name}/test": {
+        parameters: {
+            query?: {
+                /** @description The workspace that owns the connection: global, or omitted, for the connections of DAGs without a workspace label, or a lowercase workspace name. */
+                workspace?: components["parameters"]["ConnectionWorkspace"];
+                /** @description name of the remote node */
+                remoteNode?: components["parameters"]["RemoteNode"];
+            };
+            header?: never;
+            path: {
+                name: components["parameters"]["ConnectionName"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Test a connection
+         * @description Probes each service with the connection's live token. With an app that has the agent flag, a service with an MCP server runs tools/list, which refreshes its tool catalog. Any other service reads its REST profile, which checks neither MCP access nor the catalog. A connection that needs a reconnect is refused with 409, and a refresh that fails for a reason that may pass returns 502 with the provider's error. Needs developer or above in the workspace.
+         */
+        post: operations["testConnection"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/connections/{name}/tools": {
+        parameters: {
+            query?: {
+                /** @description The workspace that owns the connection: global, or omitted, for the connections of DAGs without a workspace label, or a lowercase workspace name. */
+                workspace?: components["parameters"]["ConnectionWorkspace"];
+                /** @description name of the remote node */
+                remoteNode?: components["parameters"]["RemoteNode"];
+            };
+            header?: never;
+            path: {
+                name: components["parameters"]["ConnectionName"];
+            };
+            cookie?: never;
+        };
+        /**
+         * List a connection's MCP tools
+         * @description Reads the tool catalog of each MCP service, or of the one that server names. A catalog older than 10 minutes is listed again. At most one listing of a catalog runs at a time on a host, however many callers ask. A server that is not one of the connection's MCP services is refused with 400. Needs developer or above in the workspace.
+         */
+        get: operations["listConnectionTools"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/connections/{name}/tools/{tool}/call": {
+        parameters: {
+            query?: {
+                /** @description The workspace that owns the connection: global, or omitted, for the connections of DAGs without a workspace label, or a lowercase workspace name. */
+                workspace?: components["parameters"]["ConnectionWorkspace"];
+                /** @description name of the remote node */
+                remoteNode?: components["parameters"]["RemoteNode"];
+            };
+            header?: never;
+            path: {
+                name: components["parameters"]["ConnectionName"];
+                tool: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Try an MCP tool of a connection
+         * @description Calls the tool once, as an mcp.call step with the connection and server does, and returns the step's output. When the MCP server asks to confirm the action, returns its form and a call ID instead. The server holds the call in memory for up to 10 minutes from its start; only the user who started it may answer. Each request waits at most 50 seconds for the output or the next form; a call that takes longer fails with kind timeout. Responses over 192 KiB fail the call with kind too_large, and so does an output over 128 KiB. A form over 64 KiB, or one in url mode, which Dagu does not advertise, is cancelled without being shown. Each call is audited without its arguments. A server that is not one of the connection's MCP services is refused with 400, arguments over 64 KiB with 413, and a call beyond 8 in flight on this server, or 4 per user, with 429. Needs developer or above in the workspace.
+         */
+        post: operations["callConnectionTool"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/connections/{name}/calls/{call}/confirmation": {
+        parameters: {
+            query?: {
+                /** @description The workspace that owns the connection: global, or omitted, for the connections of DAGs without a workspace label, or a lowercase workspace name. */
+                workspace?: components["parameters"]["ConnectionWorkspace"];
+                /** @description name of the remote node */
+                remoteNode?: components["parameters"]["RemoteNode"];
+            };
+            header?: never;
+            path: {
+                name: components["parameters"]["ConnectionName"];
+                call: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Answer a Try it confirmation
+         * @description Sends the person's answer to the MCP server's confirmation request and returns the tool's output, or the server's next form with a new call ID. An answer names the ID of the form it answers. An ID of an earlier form, of a call that ended, or of a call that another server holds fails with 404 and code call_not_found; call the tool again. Another user gets 403 and the form keeps waiting. Content over 64 KiB is refused with 413. The request waits at most 50 seconds, as a call does. Needs developer or above in the workspace.
+         */
+        post: operations["answerConnectionToolCall"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/workspaces": {
         parameters: {
             query?: never;
@@ -4790,7 +5820,15 @@ export interface paths {
         /** List all workspaces */
         get: operations["listWorkspaces"];
         put?: never;
-        /** Create a workspace */
+        /**
+         * Create a workspace
+         * @description Creates a workspace. An existing Wiki folder spelled exactly as the
+         *     workspace name becomes the workspace's Wiki: its pages leave the
+         *     default Wiki and only users with access to the workspace see them.
+         *     An existing Wiki page with the workspace name is a conflict, and so
+         *     is a Wiki folder that differs in letter case or is a symlink.
+         *
+         */
         post: operations["createWorkspace"];
         delete?: never;
         options?: never;
@@ -4833,7 +5871,20 @@ export interface paths {
         delete: operations["deleteWorkspace"];
         options?: never;
         head?: never;
-        /** Update a workspace */
+        /**
+         * Update a workspace
+         * @description Updates a workspace. A rename moves the workspace's Wiki folder, the
+         *     real folder spelled exactly as the current name, to the new name. A
+         *     folder that differs in letter case or is a symlink stays. When the
+         *     workspace has no Wiki folder, an existing Wiki folder spelled
+         *     exactly as the new name becomes its Wiki, and only
+         *     users with access to the workspace see those pages. A rename
+         *     conflicts with a Wiki page named after either name, with a Wiki
+         *     folder under the new name when the workspace has its own, and with a
+         *     Wiki folder under the new name that differs in letter case or is a
+         *     symlink.
+         *
+         */
         patch: operations["updateWorkspace"];
         trace?: never;
     };
@@ -5101,6 +6152,97 @@ export interface components {
             stepStatusLabel: components["schemas"]["NodeStatusLabel"];
             /** @description True if step is still running and more messages may arrive */
             hasMore: boolean;
+        };
+        /** @description One finding of the check of a skill against the Agent Skills format */
+        SkillIssue: {
+            /**
+             * @description An error makes Dagu refuse the skill. A warning does not.
+             * @enum {string}
+             */
+            severity: SkillIssueSeverity;
+            /** @description Identifier of the rule, for example name-folder */
+            rule: string;
+            /** @description File of the skill, relative to its folder. Empty when the issue concerns the folder. */
+            file?: string;
+            /** @description What is wrong and what the rule is */
+            message: string;
+        };
+        /** @description One file of a skill */
+        SkillFile: {
+            /** @description Path relative to the skill folder, with / separators */
+            path: string;
+            /**
+             * Format: int64
+             * @description Size in bytes
+             */
+            size: number;
+            /** @description SHA-256 of the content, in lower case hexadecimal */
+            sha256: string;
+            /** @description True for a text file that the model can read (SKILL.md, references/ and scripts/) */
+            text: boolean;
+        };
+        /** @description A skill folder of the skills directory */
+        SkillSummary: {
+            /** @description Name of the skill, the name of its folder */
+            name: string;
+            /** @description Description of the skill. Empty when the front matter is not valid. */
+            description: string;
+            /** @description Hash of the version of the skill: the SHA-256 of the sorted list of the path and the SHA-256 of each file */
+            hash: string;
+            /** @description False when the skill has an error. Dagu refuses a skill that is not valid. */
+            valid: boolean;
+            /** @description Errors of the format. Not empty when valid is false. */
+            errors: components["schemas"]["SkillIssue"][];
+            /** @description Warnings of the format. They do not refuse the skill. */
+            warnings: components["schemas"]["SkillIssue"][];
+            /** @description Number of files, with SKILL.md */
+            fileCount: number;
+            /**
+             * Format: int64
+             * @description Size of all files in bytes
+             */
+            totalBytes: number;
+            /** @description Number of lines of the Markdown body */
+            bodyLines: number;
+            /** @description Estimate of the tokens of the body: bytes divided by 3.7. Approximate. */
+            bodyTokens: number;
+        };
+        /** @description A skill with the content of SKILL.md and the list of its files */
+        SkillDetail: {
+            /** @description Name of the skill */
+            name: string;
+            /** @description The raw content of SKILL.md. Empty when the file does not exist, is above 4 MiB or is not UTF-8. */
+            content: string;
+            /** @description Hash of the version of the skill. Send it in If-Match for a write. */
+            hash: string;
+            errors: components["schemas"]["SkillIssue"][];
+            warnings: components["schemas"]["SkillIssue"][];
+            files: components["schemas"]["SkillFile"][];
+            license?: string;
+            compatibility?: string;
+            /** @description The value of allowed-tools. Informational: it never widens the permissions of a step. */
+            allowedTools?: string;
+            metadata?: {
+                [key: string]: string;
+            };
+            summary: components["schemas"]["SkillSummary"];
+        };
+        /** @description The skill after a write */
+        SkillWriteResult: {
+            /** @description The new hash of the skill */
+            hash: string;
+            errors: components["schemas"]["SkillIssue"][];
+            warnings: components["schemas"]["SkillIssue"][];
+            files: components["schemas"]["SkillFile"][];
+        };
+        /** @description An error of a skill route: a content that breaks a rule, or a write that conflicts */
+        SkillError: {
+            code: components["schemas"]["ErrorCode"];
+            message: string;
+            /** @description The rules that the content breaks */
+            issues?: components["schemas"]["SkillIssue"][];
+            /** @description For a conflict: the hash of the skill now. Absent when the server knows no current version: another writer holds the skill, or the skill is being changed. */
+            hash?: string;
         };
         /** @description A tool definition that was available to the LLM */
         ToolDefinition: {
@@ -5778,6 +6920,11 @@ export interface components {
          * @enum {string}
          */
         NotificationEventType: NotificationEventType;
+        /**
+         * @description Event that a notification route can select: a DAG run event, or a connection event. connection.needs_attention is sent when a connection needs a reconnect or its OAuth app is refused. connection.restored is sent when a connection is reconnected, or when an admin changes the client ID or secret of a refused app, which returns the app to ok before the provider has accepted the new client. A route that lists no events receives the default run events only.
+         * @enum {string}
+         */
+        NotificationRouteEventType: NotificationRouteEventType;
         /** @description Email notification target. SMTP transport is configured in workspace notification settings. */
         NotificationEmailTarget: {
             /** @description Sender address. Defaults to the workspace SMTP sender. */
@@ -5833,11 +6980,13 @@ export interface components {
             port?: string;
             /** @description SMTP username */
             username?: string;
-            /** @description SMTP password. Omit on updates to preserve the existing password. */
+            /** @description SMTP password. Omit on updates to preserve the existing password while the host and port stay the same. */
             password?: string;
             /** @description Clear the stored SMTP password. */
             clearPassword?: boolean;
             oauth?: components["schemas"]["NotificationSMTPOAuthSettingsInput"] | null;
+            /** @description Experimental: needs experimental_connections. Sign in with XOAUTH2 through the notification connection, in place of password or oauth. Needs host, port, and username; the host must be one of the connection's bound hosts. */
+            connection?: boolean;
             /** @description Default sender address for notification email channels */
             from?: string;
         };
@@ -5850,6 +6999,8 @@ export interface components {
             /** @description SMTP username */
             username?: string;
             oauth?: components["schemas"]["NotificationSMTPOAuthSettings"];
+            /** @description Whether email signs in through the notification connection */
+            connection?: boolean;
             /** @description Default sender address for notification email channels */
             from?: string;
             /** @description Whether an SMTP password is configured */
@@ -5883,7 +7034,7 @@ export interface components {
             /** @description Whether this route receives notifications */
             enabled: boolean;
             /** @description Events delivered by this route. Omit only for backward compatibility; new clients should send an explicit event list. */
-            events?: components["schemas"]["NotificationEventType"][];
+            events?: components["schemas"]["NotificationRouteEventType"][];
         };
         /** @description Route from notification events to a notification channel */
         NotificationRoute: {
@@ -5894,7 +7045,7 @@ export interface components {
             /** @description Whether this route receives notifications */
             enabled: boolean;
             /** @description Events delivered by this route. Empty is treated as operational defaults for backward compatibility. */
-            events?: components["schemas"]["NotificationEventType"][];
+            events?: components["schemas"]["NotificationRouteEventType"][];
         };
         /** @description Replacement route set for a global or workspace notification scope */
         NotificationRouteSetInput: {
@@ -5934,13 +7085,13 @@ export interface components {
              * @description HTTP or HTTPS endpoint to POST notification payloads to. Omit on updates to preserve the existing URL.
              */
             url?: string;
-            /** @description Additional request headers. Values are encrypted at rest. When provided, this replaces the stored header set. */
+            /** @description Additional request headers. Values are encrypted at rest. When provided, this replaces the stored header set. Omit on updates to preserve the stored headers while the URL stays the same. */
             headers?: {
                 [key: string]: string;
             };
             /** @description Clear all stored webhook headers. */
             clearHeaders?: boolean;
-            /** @description Optional HMAC secret for X-Dagu-Signature. Omit on updates to preserve the existing secret. */
+            /** @description Optional HMAC secret for X-Dagu-Signature. Omit on updates to preserve the existing secret while the URL stays the same. */
             hmacSecret?: string;
             /** @description Clear the stored HMAC secret. */
             clearHmacSecret?: boolean;
@@ -6820,6 +7971,16 @@ export interface components {
             startedAt: string;
             /** @description Port number the coordinator is listening on */
             port: number;
+            /** @description Hosts that called this coordinator over h2c in the last 10 minutes, one entry per host and reason, the latest call first. Workers' calls and health checks are left out. The coordinator keeps at most 64 entries and drops the oldest first, so the list may omit a host. Absent when the coordinator does not report them, as one of an earlier release. */
+            h2cCallers?: components["schemas"]["H2CCaller"][];
+        };
+        /** @description A host that called a coordinator over h2c, with the reason the coordinator recorded for its calls */
+        H2CCaller: {
+            /** @description Remote host of the calls, without the port */
+            host: string;
+            reason: components["schemas"]["PlaintextReason"];
+            /** @description RFC3339 timestamp of the host's last call with this reason */
+            lastCallAt: string;
         };
         /** @description Response containing tunnel service status */
         TunnelStatusResponse: {
@@ -6888,13 +8049,14 @@ export interface components {
          * @enum {string}
          */
         WorkerHealthStatus: WorkerHealthStatus;
+        /**
+         * @description Execution type. 'graph' resolves dependencies, 'chain' runs steps in order, 'agent' lets an LLM choose each step, and 'build' adds file-derived dependencies and materialization reuse. A spec without a type key takes it from the base config.
+         * @enum {string}
+         */
+        DAGType: DAGType;
         /** @description Detailed DAG configuration information */
         DAGDetails: {
-            /**
-             * @description Execution type. 'graph' resolves dependencies, 'chain' runs steps in order, 'agent' lets an LLM choose each step, and 'build' adds file-derived dependencies and materialization reuse.
-             * @enum {string}
-             */
-            type?: DAGDetailsType;
+            type?: components["schemas"]["DAGType"];
             /** @description Goals an agent DAG must satisfy. Present only for type agent. */
             tasks?: components["schemas"]["AgentTask"][];
             /**
@@ -6947,6 +8109,8 @@ export interface components {
             queue?: string;
             /** @description Maximum number of concurrent steps allowed in a DAG run */
             maxActiveSteps?: number;
+            /** @description The DAG declares `node: required`: it runs only bound to one inventory node, so a start or enqueue names exactly one node in `targetNodes`. Omitted when false. */
+            nodeRequired?: boolean;
             /** @description List of parameter names that can be passed to DAG-runs created from this DAG */
             params?: string[];
             /** @description Ordered parameter definitions derived from DAG params for typed UI rendering and validation */
@@ -6994,7 +8158,7 @@ export interface components {
              */
             severity: ValidationIssueSeverity;
             /**
-             * @description Stage that produced the issue. A host issue depends on the server host, not only on the spec.
+             * @description Stage that produced the issue. A host issue depends on the server host, not only on the spec. A connection issue depends on the connections of the DAG's workspace.
              * @enum {string}
              */
             source: ValidationIssueSource;
@@ -7004,7 +8168,7 @@ export interface components {
             stepName?: string;
             /** @description Step key such as steps[3] or handler_on.failure, when known. */
             stepPath?: string;
-            /** @description DAG field path such as steps[3].with.url or consts.image, when known. */
+            /** @description DAG field path such as steps[3].with.url or consts.image, when known. A key that holds a dot is a quoted string in brackets, such as mail_accounts["ops@example.com"].connection. */
             fieldPath?: string;
             /** @description 1-based line in the spec, when known. */
             line?: number;
@@ -7240,6 +8404,73 @@ export interface components {
          * @example 2026-11-09
          */
         ScheduleSlotValue: string;
+        /** @description The activity of the DAGs that a request names, in the order of the request */
+        DAGListActivityPage: {
+            dags: components["schemas"]["DAGListActivityEntry"][];
+            /** @description Errors encountered while reading the activity of the DAGs */
+            errors: string[];
+            /**
+             * Format: date-time
+             * @description Server time when the activity was read, rounded down to the millisecond
+             */
+            readAt: string;
+        };
+        /** @description Every change of the root runs of a DAG file that the caller can see, after `since` and up to `readAt`. A list reads the activity again of a row whose file has a `changedAt` at or after the `readAt` of its activity, and of every row whose activity it read before `since`. Any other row is current as of `readAt`. */
+        DAGRunChanges: {
+            /**
+             * Format: date-time
+             * @description The feed holds every change after this time, rounded up to the millisecond. It moves when the server starts reading run events and when the feed drops a change older than 3 minutes or beyond 2000 files. A pause in the reads of the run events delays changes and does not move it. Equal to `readAt` before the first read of the run events.
+             */
+            since: string;
+            /**
+             * Format: date-time
+             * @description Server time when the feed was read, rounded down to the millisecond
+             */
+            readAt: string;
+            /** @description Each DAG file once, with its latest change, the newest first */
+            changes: components["schemas"]["DAGRunChange"][];
+        };
+        /** @description The latest change of the root runs of a DAG file */
+        DAGRunChange: {
+            /** @description The fileName of the DAG in `GET /dags` */
+            fileName: string;
+            /**
+             * Format: date-time
+             * @description Server time of the change, rounded up to the millisecond. A read of the activity of the DAG that begins after it shows the change.
+             */
+            changedAt: string;
+        };
+        /** @description The activity of one DAG that a request names */
+        DAGListActivityEntry: {
+            /** @description The fileName of the DAG, as the request names it */
+            fileName: string;
+            activity: components["schemas"]["DAGListActivity"];
+        };
+        /** @description The runs of a DAG that started in the window of the request, newest first, and its latest run while it is active. For a service DAG, the buckets of its run history instead. */
+        DAGListActivity: {
+            /** @description Runs that started in the window, the last started first, at most 60, and runs still in progress. Backfill runs and runs that never started are not listed. */
+            runs: components["schemas"]["DAGListActivityRun"][];
+            /** @description True when the DAG has more runs in the window than runs lists */
+            truncated: boolean;
+            /** @description For a service DAG: width of the tier of the buckets (spec 100) */
+            resolutionSeconds?: number;
+            /** @description For a service DAG: the buckets of its run history in the window, at most 60, in time order. A bucket with no run and no active time is not listed. runs is then empty. */
+            buckets?: components["schemas"]["SampleBucket"][];
+            /**
+             * Format: double
+             * @description For a service DAG: the share of the window in which a run was active, from 0 to 1. Absent when the run history has no record of the window.
+             */
+            uptime?: number;
+        };
+        /** @description One run in the activity of a DAG */
+        DAGListActivityRun: {
+            dagRunId: components["schemas"]["DAGRunId"];
+            status: components["schemas"]["Status"];
+            /** @description RFC 3339 timestamp when the run started */
+            startedAt: string;
+            /** @description RFC 3339 timestamp when the run finished. Absent for a run that has not finished. */
+            finishedAt?: string;
+        };
         /** @description Current status of a DAG-run */
         DAGRunSummary: {
             dagRunId: components["schemas"]["DAGRunId"];
@@ -7284,6 +8515,8 @@ export interface components {
             triggerActor?: string;
             /** @description Backfill that started the DAG-run. A retry keeps it. */
             backfillId?: string;
+            /** @description True when the DAG-run cannot be retried once it is terminal. Later attempts keep it. */
+            retryDisabled?: boolean;
             /** @description Type-keyed current-state runtime conditions for the DAG-run. This list reports the latest condition for each type, not a history of queued reasons. */
             conditions?: components["schemas"]["DAGRunCondition"][];
             /** @description List of labels for categorizing and filtering DAG runs */
@@ -7307,15 +8540,69 @@ export interface components {
             runId: components["schemas"]["DAGRunId"];
             /** @description RFC 3339 timestamp of when the outputs were captured. Absent when unknown. */
             capturedAt?: string;
-            /** @description RFC 3339 timestamp with millisecond precision of when the step started in the source run. Present for via run; absent for via cache. */
+            /** @description RFC 3339 timestamp with millisecond precision of when the step started in the source run. Present for via run when the step has that time in the source run; absent for via cache. */
             startedAt?: string;
-            /** @description RFC 3339 timestamp with millisecond precision of when the step finished in the source run. Present for via run; absent for via cache. */
+            /** @description RFC 3339 timestamp with millisecond precision of when the step finished in the source run. Present for via run when the step has that time in the source run; absent for via cache. */
             finishedAt?: string;
             /**
              * @description run: the outputs were carried from the run named by outputsFromRunId, or by outputsFromRuns for this step. cache: a client that is not the web UI supplied the outputs and named the run they were captured from in outputsSources.
              * @enum {string}
              */
             via: ReusedInputVia;
+            /** @description What had changed for the step since the run its outputs come from, when the request consented to reuse them anyway (allowChangedSteps). Absent when nothing changed. */
+            changes?: components["schemas"]["StepChangeKind"][];
+        };
+        /**
+         * @description What changed for a carried step since the run it carries outputs from. step: its own definition. dependency: a step it depends on (by depends, an inferred dependency, or a router). params: the resolved parameters. profile: the runtime profile. baseConfig: the values of the base config, where SMTP and the handlers other than init do not count. settings: the DAG's definition other than its steps, with the local sub-DAGs of the file, where params count as resolved and only handler_on.init of the handlers counts. carried: in that run, it or a step it depends on took outputs of a changed step with consent. unknown: that run keeps no definition that can be compared.
+         * @enum {string}
+         */
+        StepChangeKind: StepChangeKind;
+        /** @description A skipped step of a selected-steps run that carries outputs from a run, and whether the run can give them. */
+        CarriedStepCheck: {
+            /** @description Name of the skipped step */
+            step: string;
+            runId: components["schemas"]["DAGRunId"];
+            /**
+             * @description unchanged: the step can be reused. changed: the step changed since the run; the start refuses it unless allowChangedSteps names it. unavailable: the run cannot give the step (gone, not finished, no node, or the step did not succeed there).
+             * @enum {string}
+             */
+            status: CarriedStepCheckStatus;
+            /** @description What changed since the run, in the order of StepChangeKind. Empty unless status is changed. */
+            changes: components["schemas"]["StepChangeKind"][];
+            /** @description Names of the parameters whose values changed, when changes holds params and the run kept its list of parameters. A positional parameter is named $1, $2, and so on. */
+            changedParams?: string[];
+            /**
+             * @description Why the run cannot give the step, when status is unavailable. gone: the run does not exist for the DAG. unfinished: the run has not finished. noStep: the run has no node of the step. failed: the step neither succeeded there nor carried outputs.
+             * @enum {string}
+             */
+            unavailable?: CarriedStepCheckUnavailable;
+            /** @description Why the start refuses the step, as step X cannot be reused from run Y: <reason>. Absent when status is unchanged. */
+            message?: string;
+            /** @description When the step started in the run, as the run stored it. Absent when unknown. */
+            startedAt?: string;
+            /** @description When the step finished in the run, as the run stored it. Absent when unknown. */
+            finishedAt?: string;
+        };
+        /** @description The carried steps of a planned selected-steps run. */
+        StepReuseCheck: {
+            /** @description Each skipped step that carries outputs from a run, in the order of the DAG, and each entry of outputsFromRuns that its run cannot give */
+            carried: components["schemas"]["CarriedStepCheck"][];
+            /** @description Steps that a selected step depends on and that take outputs from nowhere, in the order of the DAG */
+            missing: string[];
+            /** @description The runtime profile the run would use, resolved as the start resolves it; empty for none */
+            profile: string;
+        };
+        /** @description Error response of a start request. When the request refuses carried steps, details.refusedSteps lists them. */
+        StepReuseError: {
+            code: components["schemas"]["ErrorCode"];
+            /** @description Short error message */
+            message: string;
+            details?: components["schemas"]["StepReuseRefusal"];
+        };
+        /** @description The carried steps that a start request refuses */
+        StepReuseRefusal: {
+            /** @description First the steps whose run cannot give them, then the changed steps */
+            refusedSteps: components["schemas"]["CarriedStepCheck"][];
         };
         /** @description Detailed status of a DAG-run including sub DAG-run nodes */
         DAGRunDetails: components["schemas"]["DAGRunSummary"] & {
@@ -7325,6 +8612,9 @@ export interface components {
             /** @description Name of the parent DAG-run */
             parentDAGRunName?: string;
             parentDAGRunId?: components["schemas"]["DAGRunId"] & unknown;
+            /** @description Inventory node that a child run of a step with nodes is bound to. Absent for other runs. */
+            boundNode?: string;
+            targetNodes?: components["schemas"]["TargetNodes"];
             /** @description Path to the log file */
             log: string;
             /** @description Dates the run resolved from its DAG's dates block when it was created, in declaration order */
@@ -7554,6 +8844,7 @@ export interface components {
             subRuns?: components["schemas"]["SubDAGRun"][];
             /** @description List of repeated sub DAG-runs when using repeatPolicy */
             subRunsRepeated?: components["schemas"]["SubDAGRun"][];
+            nodeRuns?: components["schemas"]["NodeRunCounts"];
             /** @description Error message if the step failed */
             error?: string;
             build?: components["schemas"]["BuildExecution"];
@@ -7589,6 +8880,7 @@ export interface components {
             pushBackHistory?: components["schemas"]["PushBackHistoryEntry"][];
             agentSession?: components["schemas"]["AgentSession"];
             modelUsage?: components["schemas"]["StepModelUsage"];
+            connection?: components["schemas"]["NodeConnection"];
         };
         /** @description Durable state for a managed coding-agent session */
         AgentSession: {
@@ -7665,6 +8957,18 @@ export interface components {
              * @description Number of calls whose cost the provider reported; cost is whole only when it equals calls
              */
             costReportedCalls?: number;
+        };
+        /** @description The connection a step's latest attempt used */
+        NodeConnection: {
+            /** @description Name of the connection */
+            name: string;
+            /** @description Account the connection acts as, such as an email address; empty before its first connect */
+            account?: string;
+            /**
+             * @description Why the connection handed the step no token. Both values need the connection reconnected; needs_attention also sent connection.needs_attention
+             * @enum {string}
+             */
+            failure?: NodeConnectionFailure;
         };
         /** @description What a step's calls to models used, over every attempt of the step in its run */
         StepModelUsage: {
@@ -8089,6 +9393,65 @@ export interface components {
             path: string;
             error: string;
         };
+        /** @description One page of the node runs of a DAG-run, one row per node */
+        NodeRunList: {
+            /** @description Steps with nodes that recorded their node runs, in run order */
+            steps: components["schemas"]["NodeRunStep"][];
+            items: components["schemas"]["NodeRunRow"][];
+            pagination: components["schemas"]["Pagination"];
+        };
+        /** @description A step with nodes and the counts of its node runs */
+        NodeRunStep: {
+            /** @description Name of the step */
+            name: string;
+            counts: components["schemas"]["NodeRunCounts"];
+        };
+        /** @description A node and its run for each step with nodes that matched it */
+        NodeRunRow: {
+            /** @description Name of the inventory node */
+            node: string;
+            /** @description The node's runs, in the order of steps */
+            runs: components["schemas"]["NodeRun"][];
+        };
+        /** @description The child run of one node that a step with nodes matched */
+        NodeRun: {
+            /** @description Name of the step with nodes */
+            step: string;
+            status: components["schemas"]["NodeRunStatus"];
+            /** @description Name of the DAG of the child run. Absent for a node that has none, such as one disabled when the step first matched it. */
+            dagName?: string;
+            /** @description ID of the child run, a sub DAG-run of the root run. Absent for a node that has none, such as one disabled when the step first matched it. */
+            dagRunId?: string;
+            /** @description RFC 3339 timestamp with millisecond precision when the child run started */
+            startedAt?: string;
+            /** @description RFC 3339 timestamp with millisecond precision when the child run finished */
+            finishedAt?: string;
+            steps?: components["schemas"]["StepProgress"];
+            /** @description Name of the step that failed last in the child run */
+            failedStep?: string;
+        };
+        /**
+         * @description Status of a node's run: the status its child run reached, or not_started, running, disabled, or removed. A removed node is one a retry kept from the step's first attempt that has left the inventory since.
+         * @enum {string}
+         */
+        NodeRunStatus: NodeRunStatus;
+        /** @description Number of a step's node runs by status. A partially succeeded run counts as succeeded and a rejected one as failed. Run details carry it for each step with nodes that recorded its node runs. */
+        NodeRunCounts: {
+            total: number;
+            notStarted: number;
+            running: number;
+            waiting: number;
+            succeeded: number;
+            failed: number;
+            aborted: number;
+            disabled: number;
+            removed: number;
+        };
+        /** @description Number of a run's steps that succeeded, once the run finished. Handlers are not counted. */
+        StepProgress: {
+            done: number;
+            total: number;
+        };
         /**
          * @description Status of a foreach item's body run
          * @enum {string}
@@ -8412,7 +9775,201 @@ export interface components {
             /** @description Dagu version the worker runs. Absent when the worker reports none, as workers of earlier releases do. */
             version?: string;
             versionDrift: components["schemas"]["WorkerVersionDrift"];
+            connection?: components["schemas"]["WorkerConnection"];
+            plaintextReason?: components["schemas"]["PlaintextReason"];
+            /** @description ID of the worker certificate the worker connects with. Present only for a certificate worker. */
+            certificateId?: string;
+            /** @description ID of the invite the worker joined with. Present only for a certificate worker. */
+            inviteId?: string;
+            /** @description True while the worker's certificate is removing: the worker gets no new runs, and its certificate is revoked once the runs it holds end. Absent otherwise. */
+            removing?: boolean;
+            environment?: components["schemas"]["HostEnvironment"];
         };
+        /**
+         * @description How the worker's last heartbeat reached the coordinator. Absent when the coordinator does not report it, as one of an earlier release.
+         *     - certificate: TLS with a worker certificate.
+         *     - tls: TLS without a worker certificate.
+         *     - plaintext: h2c. plaintextReason says why.
+         *
+         * @enum {string}
+         */
+        WorkerConnection: WorkerConnection;
+        /**
+         * @description Why a process uses h2c:
+         *     - peer.insecure: its config sets peer.insecure: true.
+         *     - no TLS source: it has nothing to verify the coordinator with.
+         *     - tls failed on the network path: TLS failed between it and the coordinator, so it fell back to h2c.
+         *     - older version: its calls carry no reason, as those of a Dagu release before reasons do, or one the coordinator does not know.
+         *
+         * @enum {string}
+         */
+        PlaintextReason: PlaintextReason;
+        /** @description Settings of a new worker invite. Every field is optional. */
+        CreateWorkerInviteRequest: {
+            /** @description True for an invite that lets any number of workers join. Default false: one worker. */
+            reusable?: boolean;
+            /** @description A positive Go duration, such as 24h, rounded up to whole seconds. Default: 24 hours for a single-use invite, none for a reusable one. */
+            expiresIn?: string;
+            /** @description The host:port of the coordinator the invite is made for: a hostname, an IPv4 address, or an IPv6 address in brackets, then a port from 1 to 65535. Join readiness reports the newest one as lastInviteAddress. */
+            address?: string;
+        };
+        /** @description A created invite. No other response contains the invite. */
+        CreateWorkerInviteResponse: {
+            /** @description ID of the invite */
+            id: string;
+            /** @description The invite a worker joins with: dagu1.<pin>.<secret> */
+            invite: string;
+            /** @description RFC3339 timestamp when the invite ends. Absent for an invite without an expiry. */
+            expiresAt?: string;
+        };
+        /** @description The worker invites, without their secrets */
+        WorkerInvitesListResponse: {
+            /** @description The invites, oldest first */
+            invites: components["schemas"]["WorkerInvite"][];
+        };
+        /** @description A worker invite's record. It holds no secret. */
+        WorkerInvite: {
+            /** @description ID of the invite */
+            id: string;
+            kind: components["schemas"]["WorkerInviteKind"];
+            /** @description The user who created it, or "peer token" for a call that carried only the peer token */
+            createdBy: string;
+            /** @description RFC3339 timestamp when it was created */
+            createdAt: string;
+            /** @description RFC3339 timestamp when it ends. Absent for an invite without an expiry. */
+            expiresAt?: string;
+            /** @description The number of workers that joined with it */
+            useCount: number;
+            /** @description RFC3339 timestamp when a worker last joined with it. Absent before the first one. */
+            lastUsedAt?: string;
+            /** @description The host:port it was made for. Absent when none was given. */
+            address?: string;
+        };
+        /**
+         * @description How many workers an invite lets join:
+         *     - single_use: one worker. It ends at its first use.
+         *     - reusable: any number of workers.
+         *
+         * @enum {string}
+         */
+        WorkerInviteKind: WorkerInviteKind;
+        /**
+         * @description Why a worker invite, removal, or join readiness call failed, in `Error.details.reason` and in a coordinator's `errorReason`, for a caller that picks an explanation. The message stays human-readable and may change; these names do not.
+         *     - own_certificates: the coordinator uses peer.cert_file and peer.key_file, so it has no built-in CA.
+         *     - ca_unavailable: the coordinator could not create or read its generated CA.
+         *     - peer_token_missing: the server has no peer token. Set peer.token.
+         *     - peer_token_mismatch: the server's peer token is not the coordinator's.
+         *     - require_tls: the coordinator requires TLS and the server called over h2c, as with peer.insecure: true.
+         *     - coordinator_refused: the coordinator refused the server for another reason, given in the message.
+         *     - coordinator_conflict: the coordinator cannot do it in its present state, for a reason given in the message.
+         *     - retry_later: the coordinator answered that it cannot do it yet. Try again shortly.
+         *     - older_coordinator: the coordinator runs an earlier Dagu release without the call.
+         *     - no_coordinator: no coordinator is running or reachable.
+         *     - peer_token_worker: the worker connects with the peer token, so it cannot be removed.
+         *     - certificate_changed: the worker no longer uses or holds the certificate the removal names, as after joining again.
+         *
+         * @enum {string}
+         */
+        WorkerAccessReason: WorkerAccessReason;
+        /** @description The worker to remove, and what happens to the runs it holds */
+        RemoveWorkerRequest: {
+            /** @description ID of the worker */
+            workerId: string;
+            /** @description The certificateId the workers list shows for the worker */
+            certificateId: string;
+            runs?: components["schemas"]["WorkerRemovalRuns"];
+        };
+        /**
+         * @description What a removal does with the runs the worker holds:
+         *     - finish: lets them run to their end.
+         *     - stop: cancels each of them.
+         *
+         * @default finish
+         * @enum {string}
+         */
+        WorkerRemovalRuns: WorkerRemovalRuns;
+        /** @description The result of removing a worker */
+        WorkerRemovalResponse: {
+            state: components["schemas"]["WorkerRemovalState"];
+        };
+        /**
+         * @description Where the removal stands:
+         *     - removing: the worker gets no new runs, and its certificate is revoked once the runs it holds end.
+         *     - removed: its certificate is revoked.
+         *
+         * @enum {string}
+         */
+        WorkerRemovalState: WorkerRemovalState;
+        /** @description The join readiness of each coordinator in the registry */
+        WorkerJoinReadinessResponse: {
+            /** @description One entry per coordinator */
+            coordinators: components["schemas"]["CoordinatorJoinReadiness"][];
+            /** @description The address of the newest invite made for one. Absent when no invite has one, or the invites cannot be read. */
+            lastInviteAddress?: string;
+        };
+        /** @description The join readiness one coordinator reports from its own host, or why it did not report */
+        CoordinatorJoinReadiness: {
+            /** @description ID of the coordinator in the registry */
+            instanceId: string;
+            /** @description Host of the coordinator in the registry */
+            host: string;
+            /** @description Port of the coordinator in the registry */
+            port: number;
+            report?: components["schemas"]["JoinReadinessReport"];
+            /** @description Why the coordinator did not report. Absent when report is present. */
+            error?: string;
+            errorReason?: components["schemas"]["WorkerAccessReason"];
+        };
+        /** @description Whether a worker on another host can join a coordinator, as the coordinator reports it from its own host */
+        JoinReadinessReport: {
+            /** @description coordinator.host */
+            listenHost: string;
+            /** @description coordinator.port */
+            port: number;
+            /** @description The config file the coordinator read, or the default path it would read */
+            configFile: string;
+            /** @description True when coordinator.host is localhost, an address in 127.0.0.0/8, or [::1] */
+            loopbackOnly: boolean;
+            hostSource?: components["schemas"]["ConfigSource"];
+            /** @description coordinator.advertise when set explicitly. Absent otherwise. */
+            advertise?: string;
+            environment?: components["schemas"]["HostEnvironment"];
+            /** @description Addresses a worker on another host may dial, when environment is host. Empty otherwise. */
+            addresses: string[];
+            /** @description True only when the coordinator has a usable peer CA */
+            builtinTLS: boolean;
+            builtinTLSReason?: components["schemas"]["BuiltinTLSReason"];
+            /** @description True when loopbackOnly is false and builtinTLS is true */
+            ready: boolean;
+        };
+        /** @description Where a configuration value came from */
+        ConfigSource: {
+            kind: components["schemas"]["ConfigSourceKind"];
+            /** @description The config file path, the environment variable, or the flag. Absent for a default. */
+            name?: string;
+        };
+        /**
+         * @description The kind of source a configuration value came from
+         * @enum {string}
+         */
+        ConfigSourceKind: ConfigSourceKind;
+        /**
+         * @description Where a Dagu process runs:
+         *     - host: neither of the below.
+         *     - container: a container.
+         *     - kubernetes: a pod of a cluster.
+         *
+         * @enum {string}
+         */
+        HostEnvironment: HostEnvironment;
+        /**
+         * @description Why a coordinator has no built-in TLS:
+         *     - ownCertificates: it uses peer.cert_file and peer.key_file.
+         *     - caUnavailable: it could not create or read its generated CA.
+         *
+         * @enum {string}
+         */
+        BuiltinTLSReason: BuiltinTLSReason;
         /**
          * @description How the worker's Dagu version compares with the version of the server that answers:
          *     - none: the same version.
@@ -8436,10 +9993,10 @@ export interface components {
         };
         /**
          * @description What a service DAG does, as its latest run shows it:
-         *     - pending: no run is alive yet, or the latest run waits in the queue.
+         *     - pending: the DAG is not suspended, and it has no run or a run that the scheduler did not queue waits to start.
          *     - running: a run is alive.
          *     - waiting: a run is alive but waits for a person, such as an approval.
-         *     - restarting: the latest run succeeded, or an operator stopped the latest run of an always DAG, and the next run is due.
+         *     - restarting: the latest run succeeded, or an operator stopped the latest run of an always DAG, and the next run is due; or a run that the scheduler queued waits to start, the first run included, and the DAG is not suspended.
          *     - failing: the latest run did not succeed and the next run is due, or the latest run cannot be read, which `readError` reports.
          *     - suspended: the DAG gets no new run.
          *     - stopped: an operator stopped the latest run of an unless-stopped DAG.
@@ -8484,7 +10041,7 @@ export interface components {
             queue: string;
             /**
              * Format: date-time
-             * @description When the next run is due: restartWaitSec after the latest run ended, longer while the runs in a row fail soon after they start. The scheduler then queues the run, so a busy queue can start it later. Set only with the states restarting and failing, and not with restartHold.
+             * @description When the next run is due: restartWaitSec after the latest run ended, longer while the runs in a row fail soon after they start. The scheduler then queues the run, so a busy queue can start it later. Set only with the states restarting and failing, not while the next run waits in the queue, and not with restartHold.
              */
             nextRestartAt?: string;
             restartHold?: components["schemas"]["ServiceDAGRestartHold"];
@@ -8613,6 +10170,14 @@ export interface components {
             /** @description Workspace-specific grants used when all=false */
             grants: components["schemas"]["WorkspaceGrant"][];
         };
+        /** @description Role granted in one project. Read and written only while projects are on. */
+        ProjectGrant: {
+            /** @description Project name */
+            project: string;
+            role: components["schemas"]["UserRole"];
+        };
+        /** @description Roles in single projects, read and written only while projects are on. A key whose workspaceAccess has all=false and no grants has no role outside these grants. */
+        ProjectGrants: components["schemas"]["ProjectGrant"][];
         /** @description Request body for initial admin account setup */
         SetupRequest: {
             /** @description Admin username */
@@ -8701,20 +10266,24 @@ export interface components {
          * @enum {string}
          */
         LicenseMonitoringLevel: LicenseMonitoringLevel;
+        /**
+         * @description Which audit entries this server sends to Dagu Console, as cloud.audit in the configuration sets: off sends none, changes sends every entry but successful reads, and all sends every entry. It takes effect only with local audit on and a license with the audit feature
+         * @enum {string}
+         */
+        LicenseAuditLevel: LicenseAuditLevel;
         /** @description What this server reports to Dagu Console */
         LicenseMonitoring: {
             level: components["schemas"]["LicenseMonitoringLevel"];
+            auditLevel: components["schemas"]["LicenseAuditLevel"];
             /** @description Whether cloud.report in the configuration fixes the level */
             configured: boolean;
             /** @description Whether an administrator chose the level on this server */
             chosen: boolean;
             /** @description Whether an administrator dismissed the notice that asks what to report */
             noticeDismissed: boolean;
-            /** @description Whether an administrator was offered to send error messages: they chose a level on this server, or dismissed the notice that offers them */
-            errorsOffered: boolean;
             /** @description When Dagu Console accepted the last report this server sent */
             lastReportAt?: string;
-            /** @description JSON body of the last report, as sent, with heartbeat_secret replaced by "[redacted]" */
+            /** @description Decompressed JSON body of the last accepted report */
             lastReport?: string;
             /**
              * Format: date-time
@@ -8830,6 +10399,7 @@ export interface components {
             description?: string;
             role: components["schemas"]["UserRole"];
             workspaceAccess: components["schemas"]["WorkspaceAccess"];
+            projectGrants?: components["schemas"]["ProjectGrants"];
             /** @description Interfaces where this API key may be accepted */
             allowedSurfaces: APIKeyAllowedSurfaces[];
             /**
@@ -8883,6 +10453,7 @@ export interface components {
             description?: string;
             role: components["schemas"]["UserRole"];
             workspaceAccess?: components["schemas"]["WorkspaceAccess"];
+            projectGrants?: components["schemas"]["ProjectGrants"];
             /** @description Interfaces where this API key may be accepted */
             allowedSurfaces: CreateAPIKeyRequestAllowedSurfaces[];
             /**
@@ -8909,6 +10480,7 @@ export interface components {
             description?: string;
             role?: components["schemas"]["UserRole"];
             workspaceAccess?: components["schemas"]["WorkspaceAccess"];
+            projectGrants?: components["schemas"]["ProjectGrants"];
             /** @description Interfaces where this API key may be accepted */
             allowedSurfaces?: UpdateAPIKeyRequestAllowedSurfaces[];
             /**
@@ -9227,6 +10799,8 @@ export interface components {
         RuntimeProfileName: string;
         /** @description Runtime profile override. Empty string means no profile. */
         RuntimeProfileOverride: string;
+        /** @description Inventory nodes the run is narrowed to (RFC 013): its steps with nodes, and those of its child runs, run only on nodes the list names. A node: required DAG takes exactly one node and runs bound to it. Each name must be a node of the project, and the DAG must be node: required or have a step with nodes or a dag.run or dag.enqueue step. Retries, restarts, and queued runs keep the list. */
+        TargetNodes: string[];
         /** @description Worker labels this DAG-run requires. Replaces the DAG-level worker_selector for this run, including its "local" value, and is kept with the run so retries, reschedules, and queued dispatch route the same way. Not allowed for DAGs with approval steps. */
         WorkerSelectorOverride: {
             [key: string]: string;
@@ -9358,6 +10932,419 @@ export interface components {
         SecretListResponse: {
             secrets: components["schemas"]["SecretResponse"][];
             total: number;
+        };
+        /** @enum {string} */
+        ConnectionProviderName: ConnectionProviderName;
+        /**
+         * @description web for the server callback, desktop for loopback and paste, public for a client without a secret, and service_account for a service account key.
+         * @enum {string}
+         */
+        OAuthClientType: OAuthClientType;
+        OAuthApp: {
+            id: string;
+            name: string;
+            provider: components["schemas"]["ConnectionProviderName"];
+            /**
+             * @description byo for a client a user registered. cimd for this server's Client ID Metadata Document at one authorization server, whose client ID is the document's URL, without a secret. dcr for a client Dagu registered (RFC 7591) for the one connection that uses it. Removing that connection also deletes the app, as a best effort: a failed delete is logged and leaves the app for an admin to remove. The client stays registered at the authorization server.
+             * @enum {string}
+             */
+            kind: OAuthAppKind;
+            clientId: string;
+            clientType: components["schemas"]["OAuthClientType"];
+            /** @description True when an admin attests that the client is set up for use by an AI-powered agent. */
+            agent: boolean;
+            tenant?: string;
+            endpoints?: components["schemas"]["OAuthAppEndpoints"];
+            /** @description False only for an oauth2 app whose admin turned PKCE off for a server that rejects it. */
+            pkce: boolean;
+            tokenAuth?: components["schemas"]["OAuthTokenAuth"];
+            /** @enum {string} */
+            status: OAuthAppStatus;
+            statusReason?: string;
+            clientSecretConfigured: boolean;
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            updatedAt: string;
+        };
+        /**
+         * @description oauth2 and mcp only: how a client with a secret sends it to the token and revoke endpoints, as RFC 7591 names it. client_secret_basic, the default, uses HTTP Basic; client_secret_post puts it in the form. The code exchange, refreshes, and revocations all use it.
+         * @enum {string}
+         */
+        OAuthTokenAuth: OAuthTokenAuth;
+        /** @description The URLs of an oauth2 server, or of an mcp app's authorization server. An mcp app needs authorizeUrl and tokenUrl. Each is HTTPS, or plain HTTP to a loopback address, and holds no credential. In a change, each URL given replaces the stored one, an empty one clears it, and one left out stays. */
+        OAuthAppEndpoints: {
+            /** @description Needed for the authorization code grant. */
+            authorizeUrl?: string;
+            /** @description Required. */
+            tokenUrl?: string;
+            /** @description Where a removed connection's refresh token is revoked (RFC 7009). Without it, no token is revoked. */
+            revokeUrl?: string;
+            /** @description The device authorization endpoint (RFC 8628), which the device code grant needs. */
+            deviceUrl?: string;
+        };
+        OAuthAppListResponse: {
+            apps: components["schemas"]["OAuthApp"][];
+        };
+        CreateOAuthAppRequest: {
+            name: string;
+            /**
+             * @description An mcp app is a client that a user registered at an MCP server's authorization server. Its kind is byo. A connection that names it skips discovery, whatever kinds of client the authorization server takes.
+             * @enum {string}
+             */
+            provider: CreateOAuthAppRequestProvider;
+            /** @description The client file the provider issued, as is. It replaces clientId, clientSecret, and clientType. */
+            clientFile?: string;
+            clientId?: string;
+            clientSecret?: string;
+            clientType?: components["schemas"]["OAuthClientType"];
+            agent?: boolean;
+            tenant?: string;
+            endpoints?: components["schemas"]["OAuthAppEndpoints"];
+            /** @description oauth2 only. Defaults to true. False turns PKCE off for a server that rejects it. */
+            pkce?: boolean;
+            tokenAuth?: components["schemas"]["OAuthTokenAuth"];
+        };
+        UpdateOAuthAppRequest: {
+            name?: string;
+            clientId?: string;
+            /** @description A blank value keeps the stored secret. */
+            clientSecret?: string;
+            clientType?: components["schemas"]["OAuthClientType"];
+            agent?: boolean;
+            tenant?: string;
+            endpoints?: components["schemas"]["OAuthAppEndpoints"];
+            pkce?: boolean;
+            tokenAuth?: components["schemas"]["OAuthTokenAuth"];
+        };
+        /** @enum {string} */
+        ConnectionAccess: ConnectionAccess;
+        ConnectionServiceRequest: {
+            name: string;
+            access: components["schemas"]["ConnectionAccess"];
+        };
+        ConnectionService: {
+            name: string;
+            access: components["schemas"]["ConnectionAccess"];
+            /** @description Scopes the service needs that the provider did not grant. A reconnect asks for them. */
+            missingScopes: string[];
+        };
+        Connection: {
+            name: string;
+            /** @description global for the connections of DAGs without a workspace label, otherwise the workspace name. */
+            workspace: string;
+            provider: components["schemas"]["ConnectionProviderName"];
+            /** @description The ID of the OAuth app. */
+            app: string;
+            /** @enum {string} */
+            grant: ConnectionGrant;
+            services: components["schemas"]["ConnectionService"][];
+            /** @description Scopes asked for beyond those of the services. */
+            scopes: string[];
+            /** @description Hosts that may receive the token beyond those of the services. */
+            boundHosts: string[];
+            /** @description mcp only: the canonical URL of the MCP server, which mcp.call calls and which receives the token. It never changes, so no tool catalog outlives it. */
+            resource?: string;
+            allowTokenExport: boolean;
+            /**
+             * @description broken when the connection's token state is missing or cannot be decoded or decrypted. Remove the connection and add it again.
+             * @enum {string}
+             */
+            status: ConnectionStatus;
+            statusReason?: string;
+            account?: string;
+            grantedScopes: string[];
+            refreshTokenConfigured: boolean;
+            /** Format: date-time */
+            refreshTokenExpiresAt?: string;
+            /** Format: date-time */
+            refreshedAt?: string;
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            updatedAt: string;
+        };
+        ConnectionAttention: {
+            /** @description Connections in needs_reconnect status in the workspaces the caller can see. */
+            needsReconnect: number;
+            /** @description Connected connections in those workspaces whose refresh token expires within two days, or has expired, by the expiry the provider reported. */
+            refreshTokenExpiring: number;
+            /** @description The workspaces of the connections that either count holds, with global for the connections of DAGs without a workspace label. Those with a connection in needs_reconnect come first, then the others, each part sorted. */
+            workspaces: string[];
+            /** @description Each workspace the caller can see that has a connection whose account signed in, any status but pending, with how many it has, sorted by workspace. */
+            signedIn?: components["schemas"]["ConnectionWorkspaceCount"][];
+            /**
+             * @description For a caller who may change the notification settings: needs_reconnect when the notification connection needs reconnecting, or refresh_token_expiring when its refresh token expires within two days. Omitted otherwise. Neither count includes it.
+             * @enum {string}
+             */
+            notificationConnection?: ConnectionAttentionNotificationConnection;
+        };
+        ConnectionWorkspaceCount: {
+            /** @description The workspace, or global for the connections of DAGs without a workspace label. */
+            workspace: string;
+            count: number;
+        };
+        ConnectionListResponse: {
+            connections: components["schemas"]["Connection"][];
+            pagination?: components["schemas"]["Pagination"];
+        };
+        CreateNotificationConnectionRequest: {
+            /** @description The ID of an oauth2 OAuth app. */
+            app: string;
+            /**
+             * @description Defaults to authorization_code. client_credentials, for an app with a client secret, fetches the client's own token at once and needs admin.
+             * @enum {string}
+             */
+            grant?: CreateNotificationConnectionRequestGrant;
+            scopes: string[];
+            /** @description Hostnames or host:port entries, without a scheme, path, or wildcard. The SMTP host of the notification settings must be one of them. */
+            boundHosts: string[];
+        };
+        CreateConnectionRequest: {
+            /** @description Up to 63 lowercase letters, digits, and hyphens, starting with a letter or digit. */
+            name: string;
+            /** @description The ID of the OAuth app. The connection takes its provider. Required without resource. With resource, it names an mcp app that a user registered, which skips discovery; without it, the server discovers the MCP server's authorization server and uses its cimd app, or registers a dcr app for this connection alone. */
+            app?: string;
+            /** @description The URL of an MCP server, which makes an mcp connection. It must be HTTPS and is stored in canonical form. Discovery runs only here, and its fetches are HTTPS and bounded. Without app, the scopes default to those the server names; with app, which skips discovery, give the scopes the server needs. */
+            resource?: string;
+            /**
+             * @description With resource and without app: the kind of client to use. cimd uses this server's Client ID Metadata Document, which the authorization server must be able to fetch from this server's public URL. dcr registers a client for this connection alone (RFC 7591). Omitted, the server picks cimd when the authorization server takes it and this server has a public HTTPS URL, else dcr.
+             * @enum {string}
+             */
+            client?: CreateConnectionRequestClient;
+            /**
+             * @description Defaults to authorization_code. device_code, for an oauth2 app with a public client and a device authorization URL, signs in with a code entered on another device. client_credentials, for an oauth2 app with a client secret, fetches the client's own token at once and needs admin.
+             * @enum {string}
+             */
+            grant?: CreateConnectionRequestGrant;
+            /** @description Presets of the provider. An oauth2 connection has none, and names its scopes and bound hosts instead. An mcp connection has none. */
+            services: components["schemas"]["ConnectionServiceRequest"][];
+            scopes?: string[];
+            /** @description Hostnames or host:port entries, without a scheme, path, or wildcard. */
+            boundHosts?: string[];
+            allowTokenExport?: boolean;
+        };
+        ImportConnectionRequest: {
+            /** @description The ID of an oauth2 app whose client the refresh token was issued to. */
+            app: string;
+            /**
+             * @description The grant a reconnect signs in with. Defaults to authorization_code; device_code needs a public client with a device authorization URL.
+             * @enum {string}
+             */
+            grant?: ImportConnectionRequestGrant;
+            /** @description The scopes a reconnect asks for. The granted scopes are read from the token response, or are these when it names none. */
+            scopes: string[];
+            /** @description Hostnames or host:port entries, without a scheme, path, or wildcard. */
+            boundHosts: string[];
+            /** @description The refresh token to import. It is stored encrypted and never returned. */
+            refreshToken: string;
+        };
+        ImportConnectionResponse: {
+            connection: components["schemas"]["Connection"];
+            /** @description The other connections of the workspace that hold the same account through the same client. */
+            duplicates: string[];
+        };
+        UpdateConnectionRequest: {
+            services?: components["schemas"]["ConnectionServiceRequest"][];
+            scopes?: string[];
+            boundHosts?: string[];
+            allowTokenExport?: boolean;
+        };
+        /**
+         * @description server_callback redirects to this server's public callback, loopback to the CLI's listener on 127.0.0.1, and paste to a loopback URL that fails to load, which the user pastes. loopback needs loopbackRedirectUri, so a client without a listener, such as a browser, omits mode or skips loopback. device_code redirects nowhere: the user enters a code on another device (RFC 8628). It works only for a device_code connection, which takes no other mode, and is never chosen when mode is omitted.
+         * @enum {string}
+         */
+        ConnectionRedirectMode: ConnectionRedirectMode;
+        ConnectionRedirect: {
+            mode: components["schemas"]["ConnectionRedirectMode"];
+            clientType: components["schemas"]["OAuthClientType"];
+            /** @description The redirect URI to register in the client. Absent for loopback, whose URI is the CLI's listener on a port it picks. */
+            redirectUri?: string;
+        };
+        ConnectionProviderSetupLinks: {
+            /** @description Lists the provider's clients, and creates one. */
+            clients?: string;
+            /** @description Sets who may consent, such as the test users of an app in Testing status. */
+            consentScreen?: string;
+            /** @description Where an organization's admin trusts a client that its policy blocks. */
+            adminTrust?: string;
+        };
+        ConnectionPreset: {
+            name: string;
+            /** @description The service's MCP server. Absent for a service without one. */
+            mcpUrl?: string;
+            /** @description Scopes asked for with read and write access. */
+            readScopes: string[];
+            /** @description Scopes asked for with write access, beyond readScopes. */
+            writeScopes: string[];
+            /** @description The provider's API IDs to enable in the client's project. */
+            apis: string[];
+            /** @description The page that enables apis in the client's project. */
+            enableApisUrl?: string;
+            /** @description True for a service that works only for members of the provider's developer preview program. */
+            preview: boolean;
+        };
+        ConnectionProvider: {
+            name: components["schemas"]["ConnectionProviderName"];
+            /** @description Scopes every connection that signs in a user asks for, whatever its services. */
+            userScopes: string[];
+            setupLinks?: components["schemas"]["ConnectionProviderSetupLinks"];
+            services: components["schemas"]["ConnectionPreset"][];
+        };
+        ConnectionProviderListResponse: {
+            /** @description The server's usable public URL, with its base path: public_url, else the tunnel URL, else the origin of this request when it reached localhost or a loopback address such as 127.0.0.1 without a proxy: it has no Forwarded, X-Forwarded-*, or X-Real-IP header, and its Origin or Referer, when present, has the same origin. Absent when it has none. A server behind a proxy needs public_url. */
+            publicUrl?: string;
+            /** @description The redirect modes the server offers, in the order the server picks the first that works for the app's client type when mode is omitted. loopback works only for a client that listens on 127.0.0.1, such as the CLI. */
+            redirects: components["schemas"]["ConnectionRedirect"][];
+            providers: components["schemas"]["ConnectionProvider"][];
+        };
+        ConnectionTemplate: {
+            /** @description Identifies the template, such as mcp-call. */
+            id: string;
+            description: string;
+            /** @description The DAG's YAML, naming the requested connection. */
+            spec: string;
+        };
+        ConnectionTemplateListResponse: {
+            templates: components["schemas"]["ConnectionTemplate"][];
+        };
+        StartConnectionAuthorizationRequest: {
+            mode?: components["schemas"]["ConnectionRedirectMode"];
+            /** @description The http://127.0.0.1 URL with a port that the CLI listens on, for loopback mode. */
+            loopbackRedirectUri?: string;
+            /** @description The email address expected to sign in. A session whose account the provider vouches for with this address, and whose account ID matches the connection's, if it has one, is confirmed without asking. Otherwise it waits in confirm. */
+            expectedAccount?: string;
+        };
+        ConnectionAuthorizationStart: {
+            /** @description The session handle, which reads, confirms, and cancels the session. It is not the OAuth state: complete takes the provider's redirect. */
+            session: string;
+            /** @description Opens the provider's consent page. In server_callback mode it may be given to the account's owner, whose browser then reaches this server's callback. In loopback and paste modes the redirect lands on the browser's own machine, so the starter consents there. In device_code mode it is the verification URI, with the user code when the provider gives such a URI. */
+            authorizationUrl: string;
+            mode: components["schemas"]["ConnectionRedirectMode"];
+            /** @description The exact redirect URI the client must list. Empty in device_code mode. */
+            redirectUri: string;
+            /** @description The app's client ID, which an organization admin may have to trust before consent. */
+            clientId: string;
+            /**
+             * Format: date-time
+             * @description When the session ends unconfirmed. In device_code mode, also no later than the device code's expiry.
+             */
+            expiresAt: string;
+            /** @description device_code mode only: the code the user enters at verificationUri, on any device. */
+            userCode?: string;
+            /** @description device_code mode only: where the user enters userCode. */
+            verificationUri?: string;
+        };
+        ConnectionProbe: {
+            service: string;
+            ok: boolean;
+            /** @description What failed and how to fix it. Absent when the service answered. */
+            error?: string;
+        };
+        ConnectionAuthorization: {
+            /** @enum {string} */
+            phase: ConnectionAuthorizationPhase;
+            /** @description The account that signed in, in confirm. */
+            account?: string;
+            /** @description The provider's immutable ID of the account, in confirm. */
+            accountId?: string;
+            grantedScopes?: string[];
+            /** Format: date-time */
+            refreshTokenExpiresAt?: string;
+            /** @description What to do about the end of the refresh token, when the provider reports one. */
+            refreshTokenFix?: string;
+            /** @description Each service's check after consent, in confirm. */
+            probes?: components["schemas"]["ConnectionProbe"][];
+            /** @description Other connections of the workspace that hold the same account through the same client. */
+            duplicates?: string[];
+            /** @description Why the session failed: the provider's error, expired, cancelled, or replaced. */
+            reason?: string;
+            /** Format: date-time */
+            expiresAt?: string;
+        };
+        /** @description Either redirectUrl, or state with code or error. */
+        CompleteConnectionAuthorizationRequest: {
+            /** @description The URL the browser landed on after consent, with its query. */
+            redirectUrl?: string;
+            state?: string;
+            code?: string;
+            /** @description The issuer the authorization server named in its redirect (RFC 9207). For an mcp app whose authorization server names one, a missing or different issuer fails the session. */
+            iss?: string;
+            error?: string;
+            errorDescription?: string;
+        };
+        ConfirmConnectionAuthorizationRequest: {
+            session: string;
+        };
+        ConnectionTestResponse: {
+            services: components["schemas"]["ConnectionProbe"][];
+        };
+        ConnectionTool: {
+            name: string;
+            description?: string;
+            /** @description The tool's input as a JSON Schema. */
+            inputSchema: {
+                [key: string]: unknown;
+            };
+            /** @description The tool's MCP annotations, such as readOnlyHint. */
+            annotations?: {
+                [key: string]: unknown;
+            };
+        };
+        ConnectionToolServer: {
+            /** @description The service, or empty for an mcp connection. */
+            server: string;
+            /** Format: date-time */
+            listedAt?: string;
+            tools: components["schemas"]["ConnectionTool"][];
+            /** @description Why the tools could not be listed. tools is then empty. */
+            error?: string;
+        };
+        ConnectionToolsResponse: {
+            servers: components["schemas"]["ConnectionToolServer"][];
+        };
+        ConnectionToolCallRequest: {
+            /** @description The service whose MCP server to call. Omitted for an mcp connection. */
+            server?: string;
+            /** @description The tool's arguments, as mcp.call's with.arguments, at most 64 KiB as JSON. Numbers keep their literal. */
+            arguments?: {
+                [key: string]: unknown;
+            };
+        };
+        ConnectionToolCallResponse: {
+            /**
+             * @description done carries output; confirm carries call, confirmation, and expiresAt.
+             * @enum {string}
+             */
+            status: ConnectionToolCallResponseStatus;
+            /** @description What an mcp.call step writes to its output: content, structured_content, json, and is_error, or error with its kind and message, as the step writes it. */
+            output?: {
+                [key: string]: unknown;
+            };
+            /** @description The ID that answers this form. Each form of a call gets its own. */
+            call?: string;
+            confirmation?: components["schemas"]["ConnectionToolConfirmation"];
+            /**
+             * Format: date-time
+             * @description When the server stops holding the call.
+             */
+            expiresAt?: string;
+        };
+        ConnectionToolConfirmation: {
+            /** @description The MCP server's question. */
+            message: string;
+            /** @description The form's fields as a flat JSON Schema object, as MCP form elicitation sends it. */
+            requestedSchema?: {
+                [key: string]: unknown;
+            };
+        };
+        ConnectionToolCallAnswer: {
+            /** @enum {string} */
+            action: ConnectionToolCallAnswerAction;
+            /** @description The form's values, with accept, at most 64 KiB as JSON. Numbers keep their literal. */
+            content?: {
+                [key: string]: unknown;
+            };
         };
         /**
          * @description A status column available in a Kanban view.
@@ -9491,7 +11478,7 @@ export interface components {
             views: components["schemas"]["View"][];
         };
         /**
-         * @description How Dagu reaches a node. An `ssh` node is a host of an inventory.
+         * @description How Dagu reaches a node. An `ssh` node is a host of an inventory, and a `worker` node is a worker that sets `worker.id`.
          * @enum {string}
          */
         InventoryNodeKind: InventoryNodeKind;
@@ -9511,33 +11498,52 @@ export interface components {
             /** @description Secret reference of the private key's passphrase */
             passphraseSecret?: string;
         };
-        /** @description A node of an inventory with its inventory's defaults applied */
+        /** @description A node: a host of an inventory with its inventory's defaults applied, or a worker that sets `worker.id`. The connection fields, `inventory` through `timeout`, are set for an `ssh` node only, and `online` and `lastSeenAt` for a `worker` node only. */
         InventoryNode: {
+            /** @description Node name. A worker node's name is its worker ID */
             name: string;
             kind: components["schemas"]["InventoryNodeKind"];
-            inventory: components["schemas"]["InventoryRef"];
+            inventory?: components["schemas"]["InventoryRef"];
+            /** @description Host name or IP address. A worker node's is the host its worker reports, shown only */
             host: string;
-            port: number;
+            port?: number;
             user?: string;
-            auth: components["schemas"]["InventoryNodeAuth"];
+            auth?: components["schemas"]["InventoryNodeAuth"];
             /** @description Name of the node of the same inventory that the connection goes through */
             bastion?: string;
             /** @description Public key the host must present */
             hostKey?: string;
             /** @description Whether the host key is checked */
-            strictHostKey: boolean;
+            strictHostKey?: boolean;
             shell?: string;
             /** @description Connect timeout, such as `30s` */
-            timeout: string;
+            timeout?: string;
             /** @description Labels as `key` or `key=value`, sorted */
             labels: string[];
             description?: string;
-            /** @description Whether runs are kept off the node. A disabled node is still listed and matched. */
+            /** @description Whether runs are kept off the node. A disabled node is still listed and matched. A worker node is never disabled. */
             disabled: boolean;
+            /** @description Whether the worker is connected. A worker stays listed while it is offline. */
+            online?: boolean;
+            /**
+             * Format: date-time
+             * @description When the coordinator last recorded the worker: when it connected, changed its host or labels, or went offline
+             */
+            lastSeenAt?: string;
         };
         InventoryNodeListResponse: {
             nodes: components["schemas"]["InventoryNode"][];
             pagination: components["schemas"]["Pagination"];
+            /** @description Count of every node, whatever the filters */
+            nodeCount: number;
+            /** @description Workers whose ID names a node of an inventory, so they are not nodes, whatever the filters */
+            workerConflicts: components["schemas"]["InventoryWorkerConflict"][];
+        };
+        /** @description A worker that is not a node, because a node of an inventory has its ID as its name */
+        InventoryWorkerConflict: {
+            /** @description The worker ID */
+            worker: string;
+            inventory: components["schemas"]["InventoryRef"];
         };
         /** @description A key path, `{"file": <path>}`, or `{"secret": <ref>}`. A password and a passphrase take only `{"secret": <ref>}`. */
         InventoryCredential: unknown;
@@ -9589,6 +11595,12 @@ export interface components {
             /** Format: date-time */
             updatedAt: string;
         };
+        /** @description A change based on a version that is no longer current, with the inventory as it is now */
+        InventoryConflict: {
+            code: components["schemas"]["ErrorCode"];
+            message: string;
+            inventory: components["schemas"]["Inventory"];
+        };
         /** @description An inventory without its nodes, as a list shows it */
         InventorySummary: {
             id: string;
@@ -9613,6 +11625,120 @@ export interface components {
             /** @description Whether the import only checked and stored nothing */
             dryRun: boolean;
         };
+        /** @description The nodes to test: either named, or matched by a label selector */
+        InventoryNodeConnectionTestRequest: {
+            /** @description Names of the nodes to test, compared without case */
+            nodes?: string[];
+            /** @description Label selector of the nodes to test, as `GET /nodes` takes it */
+            labels?: string;
+        };
+        /** @description A node that is not stored yet, and the host keys the user accepted for its test */
+        InventoryNewNodeTestRequest: {
+            /** @description The node in the record format that `InventoryNodeSpec` describes. An unknown field is refused */
+            node: {
+                [key: string]: unknown;
+            };
+            /** @description Host keys the user accepted for this test only: at most one for the node and one for its bastion, the only hops of its connection. Each is read again by fingerprint without sending a credential, and accepted in memory */
+            accept?: components["schemas"]["InventoryAcceptedHostKey"][];
+        };
+        /** @description A node to add, and the host keys to trust once it is stored */
+        InventoryNodeAddRequest: {
+            /** @description The node in the record format that `InventoryNodeSpec` describes. An unknown field is refused */
+            node: {
+                [key: string]: unknown;
+            };
+            /** @description Host keys the user accepted in the node's test, to trust once the node is stored: at most one for the node and one for its bastion */
+            trust?: components["schemas"]["InventoryAcceptedHostKey"][];
+        };
+        /** @description A host key a user accepted for a hop of a node's connection, by the fingerprint the user saw. A key trusted for a node is never replaced this way */
+        InventoryAcceptedHostKey: {
+            /** @description Name of the node, or of its bastion, compared without case */
+            node: string;
+            /** @description SHA256 fingerprint of the key, such as `SHA256:…` */
+            fingerprint: string;
+        };
+        /** @description The data of one event of a node test stream: a `result` event carries an `InventoryNodeConnectionTest`, and the `done` event an `InventoryNodeConnectionTestSummary` */
+        InventoryNodeConnectionTestEvent: components["schemas"]["InventoryNodeConnectionTest"] | components["schemas"]["InventoryNodeConnectionTestSummary"];
+        /** @description The outcome of testing one node, sent as a `result` event */
+        InventoryNodeConnectionTest: {
+            /** @description Name of the node */
+            node: string;
+            /** @description Whether the node passed: its host keys were accepted, it authenticated, and `true` ran */
+            ok: boolean;
+            /** @description SHA256 fingerprint of the host key the node presented, when the test reached it */
+            fingerprint?: string;
+            /** @description SHA256 fingerprint of the host key the bastion presented, when the node has one and the test reached it */
+            bastionFingerprint?: string;
+            /**
+             * Format: int64
+             * @description Time the test took, in milliseconds
+             */
+            durationMs: number;
+            /** @description Why the test failed */
+            error?: string;
+            hostKey?: components["schemas"]["InventoryHostKeyRefusal"];
+        };
+        /** @description A host key a hop refused, which ended the test before any credential reached that hop */
+        InventoryHostKeyRefusal: {
+            /**
+             * @description The hop that presented the key
+             * @enum {string}
+             */
+            hop: InventoryHostKeyRefusalHop;
+            /** @description Name of the node whose key was refused: the node tested, or the node that serves as its bastion */
+            node: string;
+            /**
+             * @description `unknown` when no key was pinned or trusted, `changed` when the presented key matches none of them
+             * @enum {string}
+             */
+            status: InventoryHostKeyRefusalStatus;
+            /** @description SHA256 fingerprint of the key the server presented. Empty when it presented none */
+            presented?: string;
+            /** @description SHA256 fingerprints of the pinned and trusted keys */
+            expected: string[];
+            /** @description SHA256 fingerprint of the key trusted for the node, one of `expected`. A trust of the presented key names it as `replace`. Absent when no key is trusted for the node */
+            trusted?: string;
+        };
+        /** @description Counts of a finished test, sent as the `done` event */
+        InventoryNodeConnectionTestSummary: {
+            passed: number;
+            failed: number;
+        };
+        InventoryHostKeyTrustRequest: {
+            keys: components["schemas"]["InventoryHostKeyTrustEntry"][];
+        };
+        /** @description A node and the fingerprint of the host key the user saw, as a test reported it */
+        InventoryHostKeyTrustEntry: {
+            /** @description Name of the node, compared without case */
+            node: string;
+            /** @description SHA256 fingerprint of the key to trust, such as `SHA256:…` */
+            fingerprint: string;
+            /** @description SHA256 fingerprint of the key trusted for the node that the user saw and agreed to replace. The entry stores nothing unless the node trusts exactly this key */
+            replace?: string;
+        };
+        /** @description The data of one event of a host key trust stream: a `result` event carries an `InventoryHostKeyTrust`, and the `done` event an `InventoryHostKeyTrustSummary` */
+        InventoryHostKeyTrustEvent: components["schemas"]["InventoryHostKeyTrust"] | components["schemas"]["InventoryHostKeyTrustSummary"];
+        /** @description The outcome of one trust entry, sent as a `result` event */
+        InventoryHostKeyTrust: {
+            node: string;
+            /** @description SHA256 fingerprint the entry asked to trust */
+            fingerprint: string;
+            /**
+             * @description `trusted` stored the key, `replaced` stored it in place of another, and `unchanged` found it trusted already. Absent when the entry failed
+             * @enum {string}
+             */
+            outcome?: InventoryHostKeyTrustOutcome;
+            /** @description SHA256 fingerprint of another key trusted for the node before */
+            previous?: string;
+            /** @description Why the key was not trusted */
+            error?: string;
+        };
+        /** @description Counts of a finished trust, sent as the `done` event */
+        InventoryHostKeyTrustSummary: {
+            /** @description Entries whose key is now trusted, including those trusted already */
+            trusted: number;
+            failed: number;
+        };
         /** @description A rule an import breaks, located by inventory, node, and field */
         InventoryRuleError: {
             /** @description Name of the inventory that breaks the rule */
@@ -9623,7 +11749,7 @@ export interface components {
             field?: string;
             message: string;
         };
-        /** @description An import that was refused, with every rule it breaks */
+        /** @description An import or a change that was refused, with every rule it breaks */
         InventoryImportError: {
             code: components["schemas"]["ErrorCode"];
             message: string;
@@ -9660,7 +11786,17 @@ export interface components {
             name: string;
         };
     };
-    responses: never;
+    responses: {
+        /** @description An error: 400 for an invalid request, 403 without the role or for a remoteNode other than local, since each server keeps its own apps and connections, 404 for an unknown or hidden record, and 409 for a conflict. */
+        ConnectionError: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["Error"];
+            };
+        };
+    };
     parameters: {
         /** @description page number of items to fetch (default is 1) */
         Page: number;
@@ -9676,6 +11812,8 @@ export interface components {
         WikiPagesPerPage: number;
         /** @description Workspace selector. For list and search APIs, use all, default, or a workspace name. Omitted means all. */
         Workspace: string;
+        /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+        ProjectSelector: string;
         /** @description Leave out every run of the service DAGs, the DAGs that set a restart policy, whoever started it. Their state is read from the service DAG list instead. The service DAGs come from the DAG index, so a DAG file edited outside Dagu counts after the next DAG listing. */
         ExcludeServiceDAGRuns: boolean;
         /** @description Optional Wiki page path prefix within the selected workspace */
@@ -9715,6 +11853,8 @@ export interface components {
          *     The value is the foreachParent a body step reports, such as 2.inner.
          *      */
         ForeachParent: string;
+        /** @description only list nodes with a failed, aborted, or rejected run */
+        NodeRunsFailedOnly: boolean;
         /** @description only list items whose body run reached this status */
         ForeachItemStatusFilter: components["schemas"]["ForeachItemStatusFilter"];
         /** @description explicit ID of the human-task step */
@@ -9723,8 +11863,16 @@ export interface components {
         ArtifactPath: string & unknown & unknown & unknown;
         /** @description Whether to recursively expand nested artifact directories */
         ArtifactRecursive: boolean;
+        /** @description Version of the inventory the change is based on, as the inventory last read reports it */
+        InventoryVersion: number;
         /** @description name of the remote node */
         RemoteNode: string;
+        /** @description The workspace that owns the connection: global, or omitted, for the connections of DAGs without a workspace label, or a lowercase workspace name. */
+        ConnectionWorkspace: string;
+        ConnectionName: string;
+        OAuthAppId: string;
+        /** @description The session handle that starting the session returned. */
+        ConnectionSession: string;
         /** @description Filter entries after this time (ISO 8601 format) */
         LogStartTime: string;
         /** @description Filter entries before this time (ISO 8601 format) */
@@ -9773,6 +11921,10 @@ export interface components {
         Stream: components["schemas"]["Stream"];
         /** @description The unique identifier of the remote node */
         RemoteNodeId: string;
+        /** @description name of the skill, the name of its folder. A new skill MUST follow the name rule of the Agent Skills format (checked by the server). */
+        SkillName: string;
+        /** @description Path of a file of the skill, relative to its folder, with / separators, for example references/guide.md */
+        SkillFilePath: string;
     };
     requestBodies: never;
     headers: never;
@@ -10794,6 +12946,346 @@ export interface operations {
             };
         };
     };
+    listWorkerInvites: {
+        parameters: {
+            query?: {
+                /** @description name of the remote node */
+                remoteNode?: components["parameters"]["RemoteNode"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The invites, oldest first */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkerInvitesListResponse"];
+                };
+            };
+            /** @description Requires admin role */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The coordinator cannot serve invites, such as one with its own certificates. `details.reason` holds a WorkerAccessReason. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description No coordinator is running or reachable, or the coordinator refused the server, such as for lack of the peer token. `details.reason` holds a WorkerAccessReason. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Generic error response */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    createWorkerInvite: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["CreateWorkerInviteRequest"];
+            };
+        };
+        responses: {
+            /** @description The invite was created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CreateWorkerInviteResponse"];
+                };
+            };
+            /** @description An invalid expiresIn or address */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Requires admin role */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The coordinator has no built-in TLS. `details.reason` holds a WorkerAccessReason. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description No coordinator is running or reachable, or the coordinator refused the server, such as for lack of the peer token. `details.reason` holds a WorkerAccessReason. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Generic error response */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    deleteWorkerInvite: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description ID of the invite */
+                inviteId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The invite was deleted */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The ID is not an invite ID, a UUID as the invite list shows */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Requires admin role */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description No invite has the ID */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The coordinator cannot serve invites. `details.reason` holds a WorkerAccessReason. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description No coordinator is running or reachable, or the coordinator refused the server, such as for lack of the peer token. `details.reason` holds a WorkerAccessReason. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Generic error response */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    removeWorker: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RemoveWorkerRequest"];
+            };
+        };
+        responses: {
+            /** @description The removal started or completed. A removal of a certificate already revoked answers removed. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkerRemovalResponse"];
+                };
+            };
+            /** @description An invalid runs value, or no workerId or certificateId */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Requires admin role */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description No worker has the ID */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The worker connects with the peer token, it no longer connects with or holds the named certificate, or the coordinator has no built-in TLS. `details.reason` holds a WorkerAccessReason. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description No coordinator is running or reachable, or the coordinator refused the server, such as for lack of the peer token. `details.reason` holds a WorkerAccessReason. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Generic error response */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    getWorkerJoinReadiness: {
+        parameters: {
+            query?: {
+                /** @description name of the remote node */
+                remoteNode?: components["parameters"]["RemoteNode"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The report of each coordinator */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkerJoinReadinessResponse"];
+                };
+            };
+            /** @description Requires admin role */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description No coordinator reports join readiness, as one of an earlier release. `details.reason` holds a WorkerAccessReason. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description No coordinator is running or reachable, or the coordinator refused the server, such as for lack of the peer token. `details.reason` holds a WorkerAccessReason. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Generic error response */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
     listDAGs: {
         parameters: {
             query?: {
@@ -10803,6 +13295,8 @@ export interface operations {
                 perPage?: components["parameters"]["PerPage"];
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                project?: components["parameters"]["ProjectSelector"];
                 /** @description Workspace selector. For list and search APIs, use all, default, or a workspace name. Omitted means all. */
                 workspace?: components["parameters"]["Workspace"];
                 /** @description Filter DAGs by name */
@@ -10867,6 +13361,8 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
             path?: never;
@@ -10919,6 +13415,8 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
             path?: never;
@@ -10973,6 +13471,8 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
             path: {
@@ -11025,6 +13525,8 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
             path: {
@@ -11067,6 +13569,8 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
             path: {
@@ -11084,6 +13588,7 @@ export interface operations {
                     /** @description Optional DAG name override to use for the created dag-run */
                     dagName?: string;
                     workerSelector?: components["schemas"]["WorkerSelectorOverride"];
+                    targetNodes?: components["schemas"]["TargetNodes"];
                     /** @description Runtime profile override. Omit to use the DAG default profile, set to an empty string to run without a profile, or set to a profile name to override the DAG default. */
                     profile?: components["schemas"]["RuntimeProfileOverride"];
                     /**
@@ -11103,7 +13608,7 @@ export interface operations {
                     steps?: string[];
                     reuseFrom?: components["schemas"]["DAGRunId"] & unknown;
                     outputsFromRunId?: components["schemas"]["DAGRunId"] & unknown;
-                    /** @description The run that each skipped step carries its outputs from, keyed by step name or ID. A step named here takes its outputs from that run in place of outputsFromRunId; the work directory still comes only from outputsFromRunId. Each run must exist for the same DAG (a normal or an ephemeral run), be finished, and hold a node of the step that succeeded or that carries copied outputs; otherwise the request returns 400 with a message that names the step and the run. A step selected to run cannot be a key. The web UI names the run of each reused step with this field and never sends values. Requires steps. */
+                    /** @description The run that each skipped step carries its outputs from, keyed by step name or ID. A step named here takes its outputs from that run in place of outputsFromRunId; the work directory still comes only from outputsFromRunId. Each run must exist for the same DAG (a normal or an ephemeral run), be finished, and hold a node of the step that succeeded or that carries outputs, copied from a run or supplied with outputs. The step must not have changed since that run (see StepChangeKind) unless allowChangedSteps names it. Otherwise the request returns 400, and details.refusedSteps lists each refused step with its run and why. A step selected to run cannot be a key. The web UI names the run of each reused step with this field and never sends values. Requires steps. */
                     outputsFromRuns?: {
                         [key: string]: components["schemas"]["DAGRunId"];
                     };
@@ -11117,6 +13622,8 @@ export interface operations {
                     outputsSources?: {
                         [key: string]: components["schemas"]["ReusedOutputSource"];
                     };
+                    /** @description Carried steps, by step name or ID, that this run reuses although they changed since the run they carry outputs from. Without consent such a step is refused with 400. The run records what changed in reusedInputs[].changes, and the audit log keeps the consent. A name of a step that did not change has no effect. Requires steps. */
+                    allowChangedSteps?: string[];
                     /**
                      * @description If true, the run leaves no trace. It runs like any run and is readable by its ID (details, step logs, step outputs, spec, SSE) while it exists, but it is not listed anywhere by default (run lists, DAG history unless includeEphemeral is set, last run, queues, dashboard, artifacts, events and notifications), it does not count in retention, and it cannot be retried, rescheduled or edited (409). The server removes it 10 minutes after it ends and at server start. Allowed only together with steps; a request for the whole DAG with ephemeral true returns 400. The audit log keeps the request, marked ephemeral.
                      * @default false
@@ -11149,7 +13656,78 @@ export interface operations {
                     };
                 };
             };
-            /** @description Invalid request parameters or labels */
+            /** @description Invalid request parameters or labels. When the request refuses carried steps, details.refusedSteps lists them. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StepReuseError"];
+                };
+            };
+            /** @description DAG is already running (singleton mode) or dagRunId already exists */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Generic error response */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    previewExecuteDAG: {
+        parameters: {
+            query?: {
+                /** @description name of the remote node */
+                remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                project?: components["parameters"]["ProjectSelector"];
+            };
+            header?: never;
+            path: {
+                /** @description the name of the DAG file */
+                fileName: components["parameters"]["DAGFileName"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @description The steps the run would execute, by step name or ID. */
+                    steps: string[];
+                    outputsFromRunId?: components["schemas"]["DAGRunId"] & unknown;
+                    /** @description As for the start: the run that each skipped step carries its outputs from, keyed by step name or ID. */
+                    outputsFromRuns?: {
+                        [key: string]: components["schemas"]["DAGRunId"];
+                    };
+                    /** @description Parameters of the run, as for the start */
+                    params?: string;
+                    /** @description Runtime profile override, as for the start. Omit to use the DAG default profile. */
+                    profile?: components["schemas"]["RuntimeProfileOverride"];
+                };
+            };
+        };
+        responses: {
+            /** @description The carried steps of the run */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StepReuseCheck"];
+                };
+            };
+            /** @description Invalid request */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -11158,8 +13736,8 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description DAG is already running (singleton mode) or dagRunId already exists */
-            409: {
+            /** @description DAG or outputsFromRunId not found */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -11183,6 +13761,8 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
             path: {
@@ -11200,6 +13780,7 @@ export interface operations {
                     /** @description Optional DAG name override to use for the created dag-run */
                     dagName?: string;
                     workerSelector?: components["schemas"]["WorkerSelectorOverride"];
+                    targetNodes?: components["schemas"]["TargetNodes"];
                     /** @description Runtime profile override. Omit to use the DAG default profile, set to an empty string to run without a profile, or set to a profile name to override the DAG default. */
                     profile?: components["schemas"]["RuntimeProfileOverride"];
                     /**
@@ -11279,6 +13860,8 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
             path: {
@@ -11300,6 +13883,7 @@ export interface operations {
                     /** @description Override the DAG-level queue definition */
                     queue?: string;
                     workerSelector?: components["schemas"]["WorkerSelectorOverride"];
+                    targetNodes?: components["schemas"]["TargetNodes"];
                     /**
                      * @description If true, prevent enqueuing if DAG is already running or queued (returns 409 conflict)
                      * @default false
@@ -11374,6 +13958,8 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
             path: {
@@ -11440,6 +14026,8 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
             path: {
@@ -11486,6 +14074,8 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
             path: {
@@ -11537,6 +14127,8 @@ export interface operations {
             query: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                project?: components["parameters"]["ProjectSelector"];
                 /** @description First slot, inclusive: a date, a time without an offset, or an RFC 3339 time */
                 from: string;
                 /** @description Last slot, inclusive. Defaults to now. */
@@ -11596,6 +14188,8 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                project?: components["parameters"]["ProjectSelector"];
                 /** @description The slot as the start API takes it: latest, a date, a time without an offset, or an RFC 3339 time */
                 scheduledAt?: string;
                 /** @description Runtime profile whose schedules own the slot */
@@ -11653,6 +14247,8 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                project?: components["parameters"]["ProjectSelector"];
                 /** @description Name of the DAG whose backfills to list */
                 dag?: string;
             };
@@ -11689,6 +14285,8 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
             path: {
@@ -11733,6 +14331,8 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                project?: components["parameters"]["ProjectSelector"];
                 /** @description List only slots in this state */
                 state?: components["schemas"]["BackfillSlotState"];
                 offset?: number;
@@ -11785,6 +14385,8 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
             path: {
@@ -11848,6 +14450,8 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
             path: {
@@ -11916,6 +14520,8 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                project?: components["parameters"]["ProjectSelector"];
                 /** @description If true, the first page also contains the ephemeral runs of this DAG that are not older than its oldest run, merged by start time. Each carries ephemeral true. Pages read with a cursor and other lists never return them. */
                 includeEphemeral?: boolean;
                 /** @description If true, include backfill runs. By default they are left out, so a long backfill does not push the live runs out of the page, unless the DAG has no other runs. */
@@ -11966,6 +14572,8 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
             path: {
@@ -12005,6 +14613,8 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                project?: components["parameters"]["ProjectSelector"];
                 /** @description Start of the window (RFC 3339). Default: 24 hours before `to`. */
                 from?: string;
                 /** @description End of the window (RFC 3339). Default: now. */
@@ -12064,6 +14674,8 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                project?: components["parameters"]["ProjectSelector"];
                 /** @description Start of the window (RFC 3339), inclusive. Default: no bound. */
                 from?: string;
                 /** @description End of the window (RFC 3339), exclusive. Default: no bound. */
@@ -12125,6 +14737,8 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
             path: {
@@ -12169,6 +14783,8 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
             path: {
@@ -12216,6 +14832,8 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
             path: {
@@ -12274,6 +14892,8 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
             path: {
@@ -12323,6 +14943,8 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
             path: {
@@ -12381,6 +15003,8 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
             path: {
@@ -12428,6 +15052,8 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                project?: components["parameters"]["ProjectSelector"];
                 /** @description Clear only this step: its ID, or its name when the step has no ID. Omit to clear every step. */
                 step?: string;
             };
@@ -12749,6 +15375,8 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                project?: components["parameters"]["ProjectSelector"];
                 /** @description Workspace selector. For list and search APIs, use all, default, or a workspace name. Omitted means all. */
                 workspace?: components["parameters"]["Workspace"];
                 /** @description start of the time range for filtering DAG-runs, as a Unix timestamp in seconds */
@@ -12804,6 +15432,8 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                project?: components["parameters"]["ProjectSelector"];
                 /** @description Workspace selector. For list and search APIs, use all, default, or a workspace name. Omitted means all. */
                 workspace?: components["parameters"]["Workspace"];
             };
@@ -12838,6 +15468,8 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                project?: components["parameters"]["ProjectSelector"];
                 /** @description Workspace selector. For list and search APIs, use all, default, or a workspace name. Omitted means all. */
                 workspace?: components["parameters"]["Workspace"];
             };
@@ -12872,6 +15504,8 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                project?: components["parameters"]["ProjectSelector"];
                 /** @description Workspace selector. For list and search APIs, use all, default, or a workspace name. Omitted means all. */
                 workspace?: components["parameters"]["Workspace"];
                 /** @description Leave out every run of the service DAGs, the DAGs that set a restart policy, whoever started it. Their state is read from the service DAG list instead. The service DAGs come from the DAG index, so a DAG file edited outside Dagu counts after the next DAG listing. */
@@ -12922,6 +15556,94 @@ export interface operations {
             };
         };
     };
+    getDAGListActivity: {
+        parameters: {
+            query: {
+                /** @description name of the remote node */
+                remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                project?: components["parameters"]["ProjectSelector"];
+                /** @description The fileName of a DAG in `GET /dags`. Repeat the parameter for each DAG, at most 100 times, so that the request line stays under 8 KiB. */
+                fileName: string[];
+                /** @description Length in seconds of the window that ends now */
+                window: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A successful response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DAGListActivityPage"];
+                };
+            };
+            /** @description The window is invalid, or no fileName or more than 100 are given */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Generic error response */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    getDAGRunChanges: {
+        parameters: {
+            query?: {
+                /** @description name of the remote node */
+                remoteNode?: components["parameters"]["RemoteNode"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A successful response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DAGRunChanges"];
+                };
+            };
+            /** @description The server does not run the event store, which alone feeds the change feed */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Generic error response */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
     listDAGRuns: {
         parameters: {
             query?: {
@@ -12939,6 +15661,8 @@ export interface operations {
                 cursor?: components["parameters"]["DAGRunListCursor"];
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                project?: components["parameters"]["ProjectSelector"];
                 /** @description Workspace selector. For list and search APIs, use all, default, or a workspace name. Omitted means all. */
                 workspace?: components["parameters"]["Workspace"];
                 /** @description Leave out every run of the service DAGs, the DAGs that set a restart policy, whoever started it. Their state is read from the service DAG list instead. The service DAGs come from the DAG index, so a DAG file edited outside Dagu counts after the next DAG listing. */
@@ -12997,6 +15721,8 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
             path?: never;
@@ -13009,9 +15735,12 @@ export interface operations {
                     spec: string;
                     /** @description Optional name to use when the spec omits a name */
                     name?: string;
-                    /** @description Runtime profile to apply to this DAG-run. Set to an empty string or omit to run without a profile. */
+                    /** @description Runtime profile to apply to this DAG-run. Set to an empty string to run without a profile. When omitted, the run takes the default profile of the DAG file that draftOf names, as a start of that file would, and runs without a profile when draftOf is omitted. */
                     profile?: components["schemas"]["RuntimeProfileOverride"];
+                    /** @description File name of the DAG that the spec is an unsaved edit of, such as the web UI sends for a run from the editor. When profile is omitted, the run takes that DAG's default profile. The caller needs write permission for the workspace of that DAG; a DAG that does not exist returns 404. */
+                    draftOf?: string;
                     workerSelector?: components["schemas"]["WorkerSelectorOverride"];
+                    targetNodes?: components["schemas"]["TargetNodes"];
                     /** @description Parameters to pass to the DAG-run in JSON format */
                     params?: string;
                     dagRunId?: components["schemas"]["DAGRunId"] & unknown;
@@ -13031,7 +15760,7 @@ export interface operations {
                     steps?: string[];
                     reuseFrom?: components["schemas"]["DAGRunId"] & unknown;
                     outputsFromRunId?: components["schemas"]["DAGRunId"] & unknown;
-                    /** @description The run that each skipped step carries its outputs from, keyed by step name or ID. A step named here takes its outputs from that run in place of outputsFromRunId; the work directory still comes only from outputsFromRunId. Each run must exist for the same DAG (a normal or an ephemeral run), be finished, and hold a node of the step that succeeded or that carries copied outputs; otherwise the request returns 400 with a message that names the step and the run. A step selected to run cannot be a key. The web UI names the run of each reused step with this field and never sends values. Requires steps. */
+                    /** @description The run that each skipped step carries its outputs from, keyed by step name or ID. A step named here takes its outputs from that run in place of outputsFromRunId; the work directory still comes only from outputsFromRunId. Each run must exist for the same DAG (a normal or an ephemeral run), be finished, and hold a node of the step that succeeded or that carries outputs, copied from a run or supplied with outputs. The step must not have changed since that run (see StepChangeKind) unless allowChangedSteps names it. Otherwise the request returns 400, and details.refusedSteps lists each refused step with its run and why. A step selected to run cannot be a key. The web UI names the run of each reused step with this field and never sends values. Requires steps. */
                     outputsFromRuns?: {
                         [key: string]: components["schemas"]["DAGRunId"];
                     };
@@ -13045,6 +15774,8 @@ export interface operations {
                     outputsSources?: {
                         [key: string]: components["schemas"]["ReusedOutputSource"];
                     };
+                    /** @description Carried steps, by step name or ID, that this run reuses although they changed since the run they carry outputs from. Without consent such a step is refused with 400. The run records what changed in reusedInputs[].changes, and the audit log keeps the consent. A name of a step that did not change has no effect. Requires steps. */
+                    allowChangedSteps?: string[];
                     /**
                      * @description If true, the run leaves no trace. It runs like any run and is readable by its ID (details, step logs, step outputs, spec, SSE) while it exists, but it is not listed anywhere by default (run lists, DAG history unless includeEphemeral is set, last run, queues, dashboard, artifacts, events and notifications), it does not count in retention, and it cannot be retried, rescheduled or edited (409). The server removes it 10 minutes after it ends and at server start. Allowed only together with steps; a request for the whole DAG with ephemeral true returns 400. The audit log keeps the request, marked ephemeral.
                      * @default false
@@ -13070,7 +15801,81 @@ export interface operations {
                     };
                 };
             };
-            /** @description Invalid DAG spec or parameters */
+            /** @description Invalid DAG spec or parameters. When the request refuses carried steps, details.refusedSteps lists them. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StepReuseError"];
+                };
+            };
+            /** @description A DAG with the same name is already running and singleton is enabled */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Generic error response */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    previewExecuteDAGRunFromSpec: {
+        parameters: {
+            query?: {
+                /** @description name of the remote node */
+                remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                project?: components["parameters"]["ProjectSelector"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @description DAG specification in YAML format */
+                    spec: string;
+                    /** @description Optional name to use when the spec omits a name */
+                    name?: string;
+                    /** @description The steps the run would execute, by step name or ID. */
+                    steps: string[];
+                    outputsFromRunId?: components["schemas"]["DAGRunId"] & unknown;
+                    /** @description As for the start: the run that each skipped step carries its outputs from, keyed by step name or ID. */
+                    outputsFromRuns?: {
+                        [key: string]: components["schemas"]["DAGRunId"];
+                    };
+                    /** @description Parameters of the run, as for the start */
+                    params?: string;
+                    /** @description Runtime profile of the run, as for POST /dag-runs. */
+                    profile?: components["schemas"]["RuntimeProfileOverride"];
+                    /** @description File name of the DAG that the spec is an unsaved edit of, as for POST /dag-runs. */
+                    draftOf?: string;
+                };
+            };
+        };
+        responses: {
+            /** @description The carried steps of the run */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StepReuseCheck"];
+                };
+            };
+            /** @description Invalid DAG spec or request */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -13079,8 +15884,8 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description A DAG with the same name is already running and singleton is enabled */
-            409: {
+            /** @description outputsFromRunId or the DAG of draftOf not found */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -13104,6 +15909,8 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
             path?: never;
@@ -13124,6 +15931,7 @@ export interface operations {
                     /** @description Override the queue to use for this DAG-run */
                     queue?: string;
                     workerSelector?: components["schemas"]["WorkerSelectorOverride"];
+                    targetNodes?: components["schemas"]["TargetNodes"];
                     /**
                      * @description If true, prevent enqueuing if DAG is already running or queued (returns 409 conflict)
                      * @default false
@@ -13202,6 +16010,8 @@ export interface operations {
                 cursor?: components["parameters"]["DAGRunListCursor"];
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                project?: components["parameters"]["ProjectSelector"];
                 /** @description Workspace selector. For list and search APIs, use all, default, or a workspace name. Omitted means all. */
                 workspace?: components["parameters"]["Workspace"];
             };
@@ -13248,6 +16058,8 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
             path: {
@@ -13296,6 +16108,8 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
             path: {
@@ -13349,6 +16163,8 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
             path: {
@@ -13370,6 +16186,7 @@ export interface operations {
                     "application/json": {
                         /** @description The DAG spec in YAML format */
                         spec: string;
+                        type?: components["schemas"]["DAGType"];
                     };
                 };
             };
@@ -13398,6 +16215,8 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
             path: {
@@ -13488,6 +16307,8 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
             path: {
@@ -13561,6 +16382,8 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
             path: {
@@ -13625,6 +16448,8 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                project?: components["parameters"]["ProjectSelector"];
                 /** @description Optional parent sub DAG run ID. When provided, returns sub-runs of this specific sub DAG run instead of the root DAG run. Used for multi-level nested DAGs. */
                 parentSubDAGRunId?: string;
             };
@@ -13675,6 +16500,8 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
             path: {
@@ -13719,6 +16546,8 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                project?: components["parameters"]["ProjectSelector"];
                 /** @description Number of lines to return from the end of the file */
                 tail?: components["parameters"]["Tail"];
                 /** @description Number of lines to return from the beginning of the file */
@@ -13773,6 +16602,8 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
             path: {
@@ -13821,6 +16652,8 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                project?: components["parameters"]["ProjectSelector"];
                 /** @description Whether to recursively expand nested artifact directories */
                 recursive?: components["parameters"]["ArtifactRecursive"];
             };
@@ -13869,6 +16702,8 @@ export interface operations {
             query: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                project?: components["parameters"]["ProjectSelector"];
                 /** @description Relative artifact file path within the DAG-run artifact directory. Must not start with '/' or '\' or contain '..'. */
                 path: components["parameters"]["ArtifactPath"];
             };
@@ -13917,6 +16752,8 @@ export interface operations {
             query: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                project?: components["parameters"]["ProjectSelector"];
                 /** @description Relative artifact file path within the DAG-run artifact directory. Must not start with '/' or '\' or contain '..'. */
                 path: components["parameters"]["ArtifactPath"];
             };
@@ -13967,6 +16804,8 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
             path: {
@@ -14013,6 +16852,8 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
             path: {
@@ -14070,6 +16911,8 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
             path: {
@@ -14159,6 +17002,8 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                project?: components["parameters"]["ProjectSelector"];
                 /** @description Push-back iteration of the task the caller reviewed. When it differs from the task's current push-back iteration, the request fails with 409 and changes nothing. */
                 expectedIteration?: number;
             };
@@ -14250,6 +17095,8 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
             path: {
@@ -14314,6 +17161,8 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
             path: {
@@ -14349,6 +17198,8 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                project?: components["parameters"]["ProjectSelector"];
                 /** @description Number of lines to return from the end of the file */
                 tail?: components["parameters"]["Tail"];
                 /** @description Number of lines to return from the beginning of the file */
@@ -14407,6 +17258,8 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                project?: components["parameters"]["ProjectSelector"];
                 /** @description Start of the window (RFC 3339). Default: 24 hours before `to`. */
                 from?: string;
                 /** @description End of the window (RFC 3339). Default: now. */
@@ -14470,6 +17323,8 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                project?: components["parameters"]["ProjectSelector"];
                 /** @description Start of the window (RFC 3339), inclusive. Default: no bound. */
                 from?: string;
                 /** @description End of the window (RFC 3339), exclusive. Default: no bound. */
@@ -14535,6 +17390,8 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
             path: {
@@ -14583,6 +17440,8 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
             path: {
@@ -14631,6 +17490,8 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                project?: components["parameters"]["ProjectSelector"];
                 /** @description Whether to return stdout or stderr logs */
                 stream?: components["parameters"]["Stream"];
             };
@@ -14683,6 +17544,8 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                project?: components["parameters"]["ProjectSelector"];
                 /** @description Lists the items of a nested foreach instead of the step's own items.
                  *     The value is the foreachParent a body step reports, such as 2.inner.
                  *      */
@@ -14741,6 +17604,8 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
             path: {
@@ -14794,6 +17659,8 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                project?: components["parameters"]["ProjectSelector"];
                 /** @description Number of lines to return from the end of the file */
                 tail?: components["parameters"]["Tail"];
                 /** @description Number of lines to return from the beginning of the file */
@@ -14859,6 +17726,8 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                project?: components["parameters"]["ProjectSelector"];
                 /** @description Whether to return stdout or stderr logs */
                 stream?: components["parameters"]["Stream"];
             };
@@ -14918,6 +17787,8 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
             path: {
@@ -14966,6 +17837,8 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
             path: {
@@ -15021,6 +17894,8 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
             path: {
@@ -15069,6 +17944,8 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
             path: {
@@ -15130,6 +18007,8 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
             path: {
@@ -15198,6 +18077,8 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
             path: {
@@ -15277,6 +18158,8 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
             path: {
@@ -15338,6 +18221,8 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
             path: {
@@ -15399,6 +18284,8 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
             path: {
@@ -15470,6 +18357,8 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
             path: {
@@ -15536,6 +18425,8 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
             path: {
@@ -15586,6 +18477,8 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
             path: {
@@ -15637,6 +18530,8 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                project?: components["parameters"]["ProjectSelector"];
                 /** @description Number of lines to return from the end of the file */
                 tail?: components["parameters"]["Tail"];
                 /** @description Number of lines to return from the beginning of the file */
@@ -15693,6 +18588,8 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
             path: {
@@ -15743,6 +18640,8 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                project?: components["parameters"]["ProjectSelector"];
                 /** @description Whether to recursively expand nested artifact directories */
                 recursive?: components["parameters"]["ArtifactRecursive"];
             };
@@ -15793,6 +18692,8 @@ export interface operations {
             query: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                project?: components["parameters"]["ProjectSelector"];
                 /** @description Relative artifact file path within the DAG-run artifact directory. Must not start with '/' or '\' or contain '..'. */
                 path: components["parameters"]["ArtifactPath"];
             };
@@ -15843,6 +18744,8 @@ export interface operations {
             query: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                project?: components["parameters"]["ProjectSelector"];
                 /** @description Relative artifact file path within the DAG-run artifact directory. Must not start with '/' or '\' or contain '..'. */
                 path: components["parameters"]["ArtifactPath"];
             };
@@ -15895,6 +18798,8 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                project?: components["parameters"]["ProjectSelector"];
                 /** @description Number of lines to return from the end of the file */
                 tail?: components["parameters"]["Tail"];
                 /** @description Number of lines to return from the beginning of the file */
@@ -15955,6 +18860,8 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                project?: components["parameters"]["ProjectSelector"];
                 /** @description Whether to return stdout or stderr logs */
                 stream?: components["parameters"]["Stream"];
             };
@@ -16009,6 +18916,8 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                project?: components["parameters"]["ProjectSelector"];
                 /** @description Lists the items of a nested foreach instead of the step's own items.
                  *     The value is the foreachParent a body step reports, such as 2.inner.
                  *      */
@@ -16064,11 +18973,123 @@ export interface operations {
             };
         };
     };
+    getDAGRunNodeRuns: {
+        parameters: {
+            query?: {
+                /** @description name of the remote node */
+                remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                project?: components["parameters"]["ProjectSelector"];
+                /** @description only list nodes with a failed, aborted, or rejected run */
+                failedOnly?: components["parameters"]["NodeRunsFailedOnly"];
+                /** @description page number of items to fetch (default is 1) */
+                page?: components["parameters"]["Page"];
+                /** @description number of items per page (default is 30, max is 100) */
+                perPage?: components["parameters"]["PerPage"];
+            };
+            header?: never;
+            path: {
+                /** @description name of the DAG */
+                name: components["parameters"]["DAGName"];
+                /** @description ID of the DAG-run or 'latest' to get the most recent DAG-run */
+                dagRunId: components["parameters"]["DAGRunId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A successful response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NodeRunList"];
+                };
+            };
+            /** @description DAG-run not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Generic error response */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    getSubDAGRunNodeRuns: {
+        parameters: {
+            query?: {
+                /** @description name of the remote node */
+                remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                project?: components["parameters"]["ProjectSelector"];
+                /** @description only list nodes with a failed, aborted, or rejected run */
+                failedOnly?: components["parameters"]["NodeRunsFailedOnly"];
+                /** @description page number of items to fetch (default is 1) */
+                page?: components["parameters"]["Page"];
+                /** @description number of items per page (default is 30, max is 100) */
+                perPage?: components["parameters"]["PerPage"];
+            };
+            header?: never;
+            path: {
+                /** @description name of the DAG */
+                name: components["parameters"]["DAGName"];
+                /** @description ID of the DAG-run or 'latest' to get the most recent DAG-run */
+                dagRunId: components["parameters"]["DAGRunId"];
+                /** @description ID of the sub DAG-run */
+                subDAGRunId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A successful response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NodeRunList"];
+                };
+            };
+            /** @description DAG-run or sub DAG-run not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Generic error response */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
     getSubDAGRunForeachItem: {
         parameters: {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
             path: {
@@ -16124,6 +19145,8 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                project?: components["parameters"]["ProjectSelector"];
                 /** @description Number of lines to return from the end of the file */
                 tail?: components["parameters"]["Tail"];
                 /** @description Number of lines to return from the beginning of the file */
@@ -16191,6 +19214,8 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                project?: components["parameters"]["ProjectSelector"];
                 /** @description Whether to return stdout or stderr logs */
                 stream?: components["parameters"]["Stream"];
             };
@@ -16252,6 +19277,8 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
             path: {
@@ -16302,6 +19329,8 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
             path: {
@@ -16359,6 +19388,8 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
             path: {
@@ -16409,6 +19440,8 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
             path: {
@@ -16472,6 +19505,8 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
             path: {
@@ -16535,6 +19570,8 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
             path: {
@@ -16598,6 +19635,8 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
             path: {
@@ -16661,6 +19700,8 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
             path: {
@@ -16733,6 +19774,8 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
             path: {
@@ -16800,6 +19843,8 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                project?: components["parameters"]["ProjectSelector"];
                 /** @description Workspace selector. For list and search APIs, use all, default, or a workspace name. Omitted means all. */
                 workspace?: components["parameters"]["Workspace"];
             };
@@ -17317,6 +20362,104 @@ export interface operations {
                 };
             };
             /** @description DAG or webhook not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Conflict - DAG run with the specified dagRunId already exists */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Unexpected error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    triggerProjectWebhook: {
+        parameters: {
+            query?: {
+                /** @description name of the remote node */
+                remoteNode?: components["parameters"]["RemoteNode"];
+            };
+            header?: {
+                /** @description Bearer token for webhook authentication (e.g., 'Bearer dagu_wh_...'). Accepts the webhook's default token or one of its profile tokens. Required only when the webhook auth mode includes token authentication. */
+                Authorization?: string;
+                /** @description HMAC webhook signature in the format `sha256=<hex>`. Required only
+                 *     when the webhook auth mode includes HMAC authentication with strict
+                 *     enforcement. Sign the raw request body when `X-Dagu-Profile` is
+                 *     absent. When it is present, sign
+                 *     `x-dagu-profile:<profile>\n<raw-request-body>`.
+                 *      */
+                "X-Dagu-Signature"?: string;
+                /** @description Runtime profile selected for this DAG run. With the default token, the profile must be allowed by the webhook profile-selection policy; omit the header to use the DAG's default profile resolution. With a profile token, the run always uses the token's profile; the header may be omitted or must name that profile. */
+                "X-Dagu-Profile"?: components["schemas"]["RuntimeProfileName"];
+            };
+            path: {
+                /** @description Name of the project, matched without regard to case */
+                project: string;
+                /** @description the name of the DAG file */
+                fileName: components["parameters"]["DAGFileName"];
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["WebhookRequest"];
+            };
+        };
+        responses: {
+            /** @description DAG run triggered successfully */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WebhookResponse"];
+                };
+            };
+            /** @description Invalid request body */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Unauthorized - missing or invalid token, or invalid/missing X-Dagu-Signature when strict HMAC enforcement is active */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Forbidden - webhook disabled or not configured, or the requested runtime profile is not allowed for the token */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Project, DAG, or webhook not found */
             404: {
                 headers: {
                     [name: string]: unknown;
@@ -21052,6 +24195,769 @@ export interface operations {
             };
         };
     };
+    listSkills: {
+        parameters: {
+            query?: {
+                /** @description name of the remote node */
+                remoteNode?: components["parameters"]["RemoteNode"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Skills */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        skills: components["schemas"]["SkillSummary"][];
+                        /** @description True when the skills directory holds more than 1000 folders */
+                        truncated: boolean;
+                    };
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Unexpected error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    downloadSkills: {
+        parameters: {
+            query?: {
+                /** @description name of the remote node */
+                remoteNode?: components["parameters"]["RemoteNode"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @description Names of the skills */
+                    names: string[];
+                };
+            };
+        };
+        responses: {
+            /** @description The ZIP */
+            200: {
+                headers: {
+                    /** @description Attachment file name: skills-<date>.zip, or <name>.zip for one skill */
+                    "Content-Disposition"?: string;
+                    /** @description no-store */
+                    "Cache-Control"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/zip": string;
+                };
+            };
+            /** @description Invalid request, too many skills, files above 256 MiB, or names that one ZIP cannot hold: a colon, or two names that differ only by case */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description A skill does not exist */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description A skill is being changed and could not be read as one version; try again */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Unexpected error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    getSkill: {
+        parameters: {
+            query?: {
+                /** @description name of the remote node */
+                remoteNode?: components["parameters"]["RemoteNode"];
+            };
+            header?: never;
+            path: {
+                /** @description name of the skill, the name of its folder. A new skill MUST follow the name rule of the Agent Skills format (checked by the server). */
+                name: components["parameters"]["SkillName"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Skill */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SkillDetail"];
+                };
+            };
+            /** @description Invalid skill name */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Skill not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description SKILL.md changed after the server read the skill; read it again */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Unexpected error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    updateSkill: {
+        parameters: {
+            query?: {
+                /** @description name of the remote node */
+                remoteNode?: components["parameters"]["RemoteNode"];
+            };
+            header?: {
+                /** @description The hash of the skill that the client read (the field hash). The write applies only when the skill still has this hash. Every write needs this header, or If-None-Match: * to create. */
+                "If-Match"?: string;
+                /** @description The value * makes the write apply only when the skill does not exist. */
+                "If-None-Match"?: string;
+            };
+            path: {
+                /** @description name of the skill, the name of its folder. A new skill MUST follow the name rule of the Agent Skills format (checked by the server). */
+                name: components["parameters"]["SkillName"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @description The raw content of SKILL.md: a YAML front matter block with name and description, then the Markdown instructions. Content above 4 MiB gives 400 with the rule file-too-large. */
+                    content: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Skill saved */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SkillWriteResult"];
+                };
+            };
+            /** @description Invalid skill name or invalid SKILL.md */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SkillError"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Requires developer role or above */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description If-Match names a skill that does not exist */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The skill changed after the client read it, or it exists */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SkillError"];
+                };
+            };
+            /** @description The request body exceeds the 8 MiB limit */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The request has no If-Match or If-None-Match header */
+            428: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Unexpected error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    deleteSkill: {
+        parameters: {
+            query?: {
+                /** @description name of the remote node */
+                remoteNode?: components["parameters"]["RemoteNode"];
+            };
+            header?: {
+                /** @description The hash of the skill that the client read (the field hash). The request applies only when the skill still has this hash. The request needs this header. */
+                "If-Match"?: string;
+                /** @description Not allowed: only the creation of a skill takes If-None-Match. The header gives 400. */
+                "If-None-Match"?: string;
+            };
+            path: {
+                /** @description name of the skill, the name of its folder. A new skill MUST follow the name rule of the Agent Skills format (checked by the server). */
+                name: components["parameters"]["SkillName"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Skill deleted */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Invalid skill name or precondition header */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Requires developer role or above */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Skill not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The skill changed after the client read it */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SkillError"];
+                };
+            };
+            /** @description The request has no If-Match header */
+            428: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Unexpected error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    downloadSkill: {
+        parameters: {
+            query?: {
+                /** @description name of the remote node */
+                remoteNode?: components["parameters"]["RemoteNode"];
+            };
+            header?: never;
+            path: {
+                /** @description name of the skill, the name of its folder. A new skill MUST follow the name rule of the Agent Skills format (checked by the server). */
+                name: components["parameters"]["SkillName"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The ZIP */
+            200: {
+                headers: {
+                    /** @description Attachment file name: <name>.zip, or skill.zip with filename* for a name that is not ASCII */
+                    "Content-Disposition"?: string;
+                    /** @description no-store */
+                    "Cache-Control"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/zip": string;
+                };
+            };
+            /** @description Invalid skill name, a colon in the name, or files above 256 MiB */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Skill not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The skill is being changed and could not be read as one version; try again */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Unexpected error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    getSkillFile: {
+        parameters: {
+            query: {
+                /** @description name of the remote node */
+                remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description Path of a file of the skill, relative to its folder, with / separators, for example references/guide.md */
+                path: components["parameters"]["SkillFilePath"];
+            };
+            header?: never;
+            path: {
+                /** @description name of the skill, the name of its folder. A new skill MUST follow the name rule of the Agent Skills format (checked by the server). */
+                name: components["parameters"]["SkillName"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description File content */
+            200: {
+                headers: {
+                    /** @description Attachment file name */
+                    "Content-Disposition"?: string;
+                    /** @description The hash of the skill */
+                    ETag?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/octet-stream": string;
+                };
+            };
+            /** @description Invalid skill name or path */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Skill or file not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The skill changed while the server read the file; read it again */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The file is above 4 MiB */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Unexpected error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    putSkillFile: {
+        parameters: {
+            query: {
+                /** @description name of the remote node */
+                remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description Path of a file of the skill, relative to its folder, with / separators, for example references/guide.md */
+                path: components["parameters"]["SkillFilePath"];
+            };
+            header?: {
+                /** @description The hash of the skill that the client read (the field hash). The request applies only when the skill still has this hash. The request needs this header. */
+                "If-Match"?: string;
+                /** @description Not allowed: only the creation of a skill takes If-None-Match. The header gives 400. */
+                "If-None-Match"?: string;
+            };
+            path: {
+                /** @description name of the skill, the name of its folder. A new skill MUST follow the name rule of the Agent Skills format (checked by the server). */
+                name: components["parameters"]["SkillName"];
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/octet-stream": string;
+            };
+        };
+        responses: {
+            /** @description File saved */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SkillWriteResult"];
+                };
+            };
+            /** @description Invalid name, path or content */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SkillError"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Requires developer role or above */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Skill not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The skill changed after the client read it */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SkillError"];
+                };
+            };
+            /** @description The file is above 4 MiB */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The request has no If-Match header */
+            428: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Unexpected error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    deleteSkillFile: {
+        parameters: {
+            query: {
+                /** @description name of the remote node */
+                remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description Path of a file of the skill, relative to its folder, with / separators, for example references/guide.md */
+                path: components["parameters"]["SkillFilePath"];
+            };
+            header?: {
+                /** @description The hash of the skill that the client read (the field hash). The request applies only when the skill still has this hash. The request needs this header. */
+                "If-Match"?: string;
+                /** @description Not allowed: only the creation of a skill takes If-None-Match. The header gives 400. */
+                "If-None-Match"?: string;
+            };
+            path: {
+                /** @description name of the skill, the name of its folder. A new skill MUST follow the name rule of the Agent Skills format (checked by the server). */
+                name: components["parameters"]["SkillName"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description File deleted */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SkillWriteResult"];
+                };
+            };
+            /** @description Invalid name or path */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SkillError"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Requires developer role or above */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Skill or file not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The skill changed after the client read it */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SkillError"];
+                };
+            };
+            /** @description The request has no If-Match header */
+            428: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Unexpected error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
     listCalendars: {
         parameters: {
             query?: {
@@ -22186,56 +26092,6 @@ export interface operations {
         };
     };
     dismissLicenseMonitoringNotice: {
-        parameters: {
-            query?: {
-                /** @description name of the remote node */
-                remoteNode?: components["parameters"]["RemoteNode"];
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description What this server reports */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["LicenseMonitoring"];
-                };
-            };
-            /** @description License management is not available */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-            /** @description Insufficient permissions */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-            /** @description Unexpected error */
-            default: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-        };
-    };
-    dismissLicenseMonitoringErrorsNotice: {
         parameters: {
             query?: {
                 /** @description name of the remote node */
@@ -24773,11 +28629,9 @@ export interface operations {
                 page?: components["parameters"]["Page"];
                 /** @description number of items per page (default is 30, max is 100) */
                 perPage?: components["parameters"]["PerPage"];
-                /** @description name of the remote node */
-                remoteNode?: components["parameters"]["RemoteNode"];
                 /** @description Node selector: label filter terms separated by commas, as a step's `nodes` field takes them. A node is listed when it matches every term. Each term is `key`, `key=value`, or a glob of either with `*` and `?`, and a leading `!` negates it. An invalid term returns HTTP 400 naming the term. */
                 labels?: string;
-                /** @description Lists only the nodes of one inventory, given by its ID or by its name compared without case. An inventory that does not exist returns HTTP 400. */
+                /** @description Lists only the nodes of one inventory, given by its ID or by its name compared without case, so no worker node. An inventory that does not exist returns HTTP 400. */
                 inventory?: string;
                 /** @description Lists only the nodes whose name contains this text, compared without case. */
                 name?: string;
@@ -24828,10 +28682,7 @@ export interface operations {
     };
     getInventoryNode: {
         parameters: {
-            query?: {
-                /** @description name of the remote node */
-                remoteNode?: components["parameters"]["RemoteNode"];
-            };
+            query?: never;
             header?: never;
             path: {
                 /** @description Node name, compared without case */
@@ -24879,12 +28730,84 @@ export interface operations {
             };
         };
     };
+    forgetWorkerNode: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Node name, compared without case */
+                nodeName: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The worker node was forgotten */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The node is a node of an inventory, not a worker node */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Not authorized */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description No node has this name */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The worker is online */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Generic error response */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
     listInventoryNodeLabels: {
         parameters: {
-            query?: {
-                /** @description name of the remote node */
-                remoteNode?: components["parameters"]["RemoteNode"];
-            };
+            query?: never;
             header?: never;
             path?: never;
             cookie?: never;
@@ -24922,10 +28845,7 @@ export interface operations {
     };
     listInventories: {
         parameters: {
-            query?: {
-                /** @description name of the remote node */
-                remoteNode?: components["parameters"]["RemoteNode"];
-            };
+            query?: never;
             header?: never;
             path?: never;
             cookie?: never;
@@ -24961,12 +28881,80 @@ export interface operations {
             };
         };
     };
+    createInventory: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    [key: string]: unknown;
+                };
+            };
+        };
+        responses: {
+            /** @description The inventory created, at version 1 */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Inventory"];
+                };
+            };
+            /** @description The inventory breaks a rule, and nothing was stored. A body that is not JSON gets an `Error` without `errors` */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InventoryImportError"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Not authorized */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The request exceeds the 32 MiB request-body limit */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Generic error response */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
     getInventory: {
         parameters: {
-            query?: {
-                /** @description name of the remote node */
-                remoteNode?: components["parameters"]["RemoteNode"];
-            };
+            query?: never;
             header?: never;
             path: {
                 inventoryId: string;
@@ -25013,11 +29001,511 @@ export interface operations {
             };
         };
     };
+    replaceInventory: {
+        parameters: {
+            query: {
+                /** @description Version of the inventory the change is based on, as the inventory last read reports it */
+                version: components["parameters"]["InventoryVersion"];
+            };
+            header?: never;
+            path: {
+                inventoryId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    [key: string]: unknown;
+                };
+            };
+        };
+        responses: {
+            /** @description The inventory as stored */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Inventory"];
+                };
+            };
+            /** @description The inventory breaks a rule, and nothing was stored. A body that is not JSON gets an `Error` without `errors` */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InventoryImportError"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Not authorized */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description No inventory has this ID */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The inventory changed since `version`; the response carries the current inventory */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InventoryConflict"];
+                };
+            };
+            /** @description The request exceeds the 32 MiB request-body limit */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Generic error response */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    deleteInventory: {
+        parameters: {
+            query: {
+                /** @description Version of the inventory the change is based on, as the inventory last read reports it */
+                version: components["parameters"]["InventoryVersion"];
+            };
+            header?: never;
+            path: {
+                inventoryId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The inventory was deleted */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Not authorized */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description No inventory has this ID */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The inventory changed since `version`; the response carries the current inventory */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InventoryConflict"];
+                };
+            };
+            /** @description Generic error response */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    addInventoryNode: {
+        parameters: {
+            query: {
+                /** @description Version of the inventory the change is based on, as the inventory last read reports it */
+                version: components["parameters"]["InventoryVersion"];
+            };
+            header?: never;
+            path: {
+                inventoryId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["InventoryNodeAddRequest"];
+            };
+        };
+        responses: {
+            /** @description The node was added and its keys trusted; the inventory as stored */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Inventory"];
+                };
+            };
+            /** @description The node breaks a rule, the inventory already holds its name, or a key in `trust` names another node or cannot be read; nothing was stored */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InventoryImportError"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Not authorized */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description No inventory has this ID */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The inventory changed since `version`; the response carries the current inventory */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InventoryConflict"];
+                };
+            };
+            /** @description Generic error response */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    testNewInventoryNode: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                inventoryId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["InventoryNewNodeTestRequest"];
+            };
+        };
+        responses: {
+            /** @description A server-sent event stream of one `result` event, then a `done` event */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/event-stream": components["schemas"]["InventoryNodeConnectionTestEvent"];
+                };
+            };
+            /** @description The node breaks a rule, or the inventory already holds its name. `errors` lists each broken rule, and `message` names them too */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InventoryImportError"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Not authorized */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description No inventory has this ID */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Generic error response */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    putInventoryNode: {
+        parameters: {
+            query: {
+                /** @description Version of the inventory the change is based on, as the inventory last read reports it */
+                version: components["parameters"]["InventoryVersion"];
+            };
+            header?: never;
+            path: {
+                inventoryId: string;
+                /** @description Node name, compared without case */
+                nodeName: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    [key: string]: unknown;
+                };
+            };
+        };
+        responses: {
+            /** @description The node was replaced; the inventory as stored */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Inventory"];
+                };
+            };
+            /** @description The node was added; the inventory as stored */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Inventory"];
+                };
+            };
+            /** @description The node breaks a rule, and nothing was stored. A body that is not JSON gets an `Error` without `errors` */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InventoryImportError"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Not authorized */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description No inventory has this ID */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The inventory changed since `version`; the response carries the current inventory */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InventoryConflict"];
+                };
+            };
+            /** @description The request exceeds the 32 MiB request-body limit */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Generic error response */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    deleteInventoryNode: {
+        parameters: {
+            query: {
+                /** @description Version of the inventory the change is based on, as the inventory last read reports it */
+                version: components["parameters"]["InventoryVersion"];
+            };
+            header?: never;
+            path: {
+                inventoryId: string;
+                /** @description Node name, compared without case */
+                nodeName: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The node was removed; the inventory as stored */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Inventory"];
+                };
+            };
+            /** @description Another node names this one as its bastion, and nothing was stored */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InventoryImportError"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Not authorized */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description No inventory has this ID, or it holds no node of this name */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The inventory changed since `version`; the response carries the current inventory */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InventoryConflict"];
+                };
+            };
+            /** @description Generic error response */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
     importInventories: {
         parameters: {
             query?: {
-                /** @description name of the remote node */
-                remoteNode?: components["parameters"]["RemoteNode"];
                 /** @description Replace an inventory whose name is taken, keeping its ID. */
                 replace?: boolean;
                 /** @description Check the import and store nothing. */
@@ -25082,6 +29570,126 @@ export interface operations {
             };
             /** @description The import exceeds the 32 MiB request-body limit */
             413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Generic error response */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    testInventoryNodeConnections: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["InventoryNodeConnectionTestRequest"];
+            };
+        };
+        responses: {
+            /** @description A server-sent event stream of one `result` event per node, then a `done` event */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/event-stream": components["schemas"]["InventoryNodeConnectionTestEvent"];
+                };
+            };
+            /** @description The request names no node, an unknown one, or more than 1,000, or its selector is invalid or matches no node */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Not authorized */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Generic error response */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    trustInventoryNodeHostKeys: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["InventoryHostKeyTrustRequest"];
+            };
+        };
+        responses: {
+            /** @description A server-sent event stream of one `result` event per node, then a `done` event */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/event-stream": components["schemas"]["InventoryHostKeyTrustEvent"];
+                };
+            };
+            /** @description The request has no entry or more than 1,000, an entry lacks a node or a SHA256 fingerprint, its `replace` is not a SHA256 fingerprint, or two entries name one node */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Not authorized */
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -25616,6 +30224,924 @@ export interface operations {
             };
         };
     };
+    listOAuthApps: {
+        parameters: {
+            query?: {
+                /** @description name of the remote node */
+                remoteNode?: components["parameters"]["RemoteNode"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OAuth apps */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OAuthAppListResponse"];
+                };
+            };
+            default: components["responses"]["ConnectionError"];
+        };
+    };
+    createOAuthApp: {
+        parameters: {
+            query?: {
+                /** @description name of the remote node */
+                remoteNode?: components["parameters"]["RemoteNode"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateOAuthAppRequest"];
+            };
+        };
+        responses: {
+            /** @description OAuth app created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OAuthApp"];
+                };
+            };
+            default: components["responses"]["ConnectionError"];
+        };
+    };
+    getOAuthApp: {
+        parameters: {
+            query?: {
+                /** @description name of the remote node */
+                remoteNode?: components["parameters"]["RemoteNode"];
+            };
+            header?: never;
+            path: {
+                appId: components["parameters"]["OAuthAppId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OAuth app */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OAuthApp"];
+                };
+            };
+            default: components["responses"]["ConnectionError"];
+        };
+    };
+    deleteOAuthApp: {
+        parameters: {
+            query?: {
+                /** @description name of the remote node */
+                remoteNode?: components["parameters"]["RemoteNode"];
+            };
+            header?: never;
+            path: {
+                appId: components["parameters"]["OAuthAppId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OAuth app deleted */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["ConnectionError"];
+        };
+    };
+    updateOAuthApp: {
+        parameters: {
+            query?: {
+                /** @description name of the remote node */
+                remoteNode?: components["parameters"]["RemoteNode"];
+            };
+            header?: never;
+            path: {
+                appId: components["parameters"]["OAuthAppId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateOAuthAppRequest"];
+            };
+        };
+        responses: {
+            /** @description OAuth app changed */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OAuthApp"];
+                };
+            };
+            default: components["responses"]["ConnectionError"];
+        };
+    };
+    getNotificationConnection: {
+        parameters: {
+            query?: {
+                /** @description name of the remote node */
+                remoteNode?: components["parameters"]["RemoteNode"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Notification connection */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Connection"];
+                };
+            };
+            default: components["responses"]["ConnectionError"];
+        };
+    };
+    createNotificationConnection: {
+        parameters: {
+            query?: {
+                /** @description name of the remote node */
+                remoteNode?: components["parameters"]["RemoteNode"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateNotificationConnectionRequest"];
+            };
+        };
+        responses: {
+            /** @description Notification connection created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Connection"];
+                };
+            };
+            default: components["responses"]["ConnectionError"];
+        };
+    };
+    deleteNotificationConnection: {
+        parameters: {
+            query?: {
+                /** @description name of the remote node */
+                remoteNode?: components["parameters"]["RemoteNode"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Notification connection removed */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["ConnectionError"];
+        };
+    };
+    getNotificationConnectionAuthorization: {
+        parameters: {
+            query: {
+                /** @description name of the remote node */
+                remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description The session handle that starting the session returned. */
+                session: components["parameters"]["ConnectionSession"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Session status */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConnectionAuthorization"];
+                };
+            };
+            default: components["responses"]["ConnectionError"];
+        };
+    };
+    startNotificationConnectionAuthorization: {
+        parameters: {
+            query?: {
+                /** @description name of the remote node */
+                remoteNode?: components["parameters"]["RemoteNode"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["StartConnectionAuthorizationRequest"];
+            };
+        };
+        responses: {
+            /** @description Session started */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConnectionAuthorizationStart"];
+                };
+            };
+            default: components["responses"]["ConnectionError"];
+        };
+    };
+    cancelNotificationConnectionAuthorization: {
+        parameters: {
+            query: {
+                /** @description name of the remote node */
+                remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description The session handle that starting the session returned. */
+                session: components["parameters"]["ConnectionSession"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Session cancelled */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["ConnectionError"];
+        };
+    };
+    completeNotificationConnectionAuthorization: {
+        parameters: {
+            query?: {
+                /** @description name of the remote node */
+                remoteNode?: components["parameters"]["RemoteNode"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CompleteConnectionAuthorizationRequest"];
+            };
+        };
+        responses: {
+            /** @description Session completed */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["ConnectionError"];
+        };
+    };
+    confirmNotificationConnectionAuthorization: {
+        parameters: {
+            query?: {
+                /** @description name of the remote node */
+                remoteNode?: components["parameters"]["RemoteNode"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ConfirmConnectionAuthorizationRequest"];
+            };
+        };
+        responses: {
+            /** @description Connection connected */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Connection"];
+                };
+            };
+            default: components["responses"]["ConnectionError"];
+        };
+    };
+    fetchNotificationConnectionToken: {
+        parameters: {
+            query?: {
+                /** @description name of the remote node */
+                remoteNode?: components["parameters"]["RemoteNode"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Connection connected */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Connection"];
+                };
+            };
+            default: components["responses"]["ConnectionError"];
+        };
+    };
+    listConnections: {
+        parameters: {
+            query?: {
+                /** @description The workspace that owns the connection: global, or omitted, for the connections of DAGs without a workspace label, or a lowercase workspace name. */
+                workspace?: components["parameters"]["ConnectionWorkspace"];
+                /** @description name of the remote node */
+                remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description page number of items to fetch (default is 1) */
+                page?: components["parameters"]["Page"];
+                /** @description number of items per page (default is 30, max is 100) */
+                perPage?: components["parameters"]["PerPage"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Connections */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConnectionListResponse"];
+                };
+            };
+            default: components["responses"]["ConnectionError"];
+        };
+    };
+    createConnection: {
+        parameters: {
+            query?: {
+                /** @description The workspace that owns the connection: global, or omitted, for the connections of DAGs without a workspace label, or a lowercase workspace name. */
+                workspace?: components["parameters"]["ConnectionWorkspace"];
+                /** @description name of the remote node */
+                remoteNode?: components["parameters"]["RemoteNode"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateConnectionRequest"];
+            };
+        };
+        responses: {
+            /** @description Connection created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Connection"];
+                };
+            };
+            default: components["responses"]["ConnectionError"];
+        };
+    };
+    getConnection: {
+        parameters: {
+            query?: {
+                /** @description The workspace that owns the connection: global, or omitted, for the connections of DAGs without a workspace label, or a lowercase workspace name. */
+                workspace?: components["parameters"]["ConnectionWorkspace"];
+                /** @description name of the remote node */
+                remoteNode?: components["parameters"]["RemoteNode"];
+            };
+            header?: never;
+            path: {
+                name: components["parameters"]["ConnectionName"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Connection */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Connection"];
+                };
+            };
+            default: components["responses"]["ConnectionError"];
+        };
+    };
+    deleteConnection: {
+        parameters: {
+            query?: {
+                /** @description The workspace that owns the connection: global, or omitted, for the connections of DAGs without a workspace label, or a lowercase workspace name. */
+                workspace?: components["parameters"]["ConnectionWorkspace"];
+                /** @description name of the remote node */
+                remoteNode?: components["parameters"]["RemoteNode"];
+            };
+            header?: never;
+            path: {
+                name: components["parameters"]["ConnectionName"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Connection removed */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["ConnectionError"];
+        };
+    };
+    updateConnection: {
+        parameters: {
+            query?: {
+                /** @description The workspace that owns the connection: global, or omitted, for the connections of DAGs without a workspace label, or a lowercase workspace name. */
+                workspace?: components["parameters"]["ConnectionWorkspace"];
+                /** @description name of the remote node */
+                remoteNode?: components["parameters"]["RemoteNode"];
+            };
+            header?: never;
+            path: {
+                name: components["parameters"]["ConnectionName"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateConnectionRequest"];
+            };
+        };
+        responses: {
+            /** @description Connection changed */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Connection"];
+                };
+            };
+            default: components["responses"]["ConnectionError"];
+        };
+    };
+    getConnectionAttention: {
+        parameters: {
+            query?: {
+                /** @description name of the remote node */
+                remoteNode?: components["parameters"]["RemoteNode"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Connections that need attention */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConnectionAttention"];
+                };
+            };
+            default: components["responses"]["ConnectionError"];
+        };
+    };
+    listConnectionProviders: {
+        parameters: {
+            query?: {
+                /** @description name of the remote node */
+                remoteNode?: components["parameters"]["RemoteNode"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Connection providers */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConnectionProviderListResponse"];
+                };
+            };
+            default: components["responses"]["ConnectionError"];
+        };
+    };
+    listConnectionTemplates: {
+        parameters: {
+            query: {
+                /** @description name of the remote node */
+                remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description The connection name each DAG names. */
+                connection: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Starter DAGs */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConnectionTemplateListResponse"];
+                };
+            };
+            default: components["responses"]["ConnectionError"];
+        };
+    };
+    getConnectionAuthorization: {
+        parameters: {
+            query: {
+                /** @description The workspace that owns the connection: global, or omitted, for the connections of DAGs without a workspace label, or a lowercase workspace name. */
+                workspace?: components["parameters"]["ConnectionWorkspace"];
+                /** @description name of the remote node */
+                remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description The session handle that starting the session returned. */
+                session: components["parameters"]["ConnectionSession"];
+            };
+            header?: never;
+            path: {
+                name: components["parameters"]["ConnectionName"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Session status */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConnectionAuthorization"];
+                };
+            };
+            default: components["responses"]["ConnectionError"];
+        };
+    };
+    startConnectionAuthorization: {
+        parameters: {
+            query?: {
+                /** @description The workspace that owns the connection: global, or omitted, for the connections of DAGs without a workspace label, or a lowercase workspace name. */
+                workspace?: components["parameters"]["ConnectionWorkspace"];
+                /** @description name of the remote node */
+                remoteNode?: components["parameters"]["RemoteNode"];
+            };
+            header?: never;
+            path: {
+                name: components["parameters"]["ConnectionName"];
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["StartConnectionAuthorizationRequest"];
+            };
+        };
+        responses: {
+            /** @description Session started */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConnectionAuthorizationStart"];
+                };
+            };
+            default: components["responses"]["ConnectionError"];
+        };
+    };
+    cancelConnectionAuthorization: {
+        parameters: {
+            query: {
+                /** @description The workspace that owns the connection: global, or omitted, for the connections of DAGs without a workspace label, or a lowercase workspace name. */
+                workspace?: components["parameters"]["ConnectionWorkspace"];
+                /** @description name of the remote node */
+                remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description The session handle that starting the session returned. */
+                session: components["parameters"]["ConnectionSession"];
+            };
+            header?: never;
+            path: {
+                name: components["parameters"]["ConnectionName"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Session cancelled */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["ConnectionError"];
+        };
+    };
+    completeConnectionAuthorization: {
+        parameters: {
+            query?: {
+                /** @description The workspace that owns the connection: global, or omitted, for the connections of DAGs without a workspace label, or a lowercase workspace name. */
+                workspace?: components["parameters"]["ConnectionWorkspace"];
+                /** @description name of the remote node */
+                remoteNode?: components["parameters"]["RemoteNode"];
+            };
+            header?: never;
+            path: {
+                name: components["parameters"]["ConnectionName"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CompleteConnectionAuthorizationRequest"];
+            };
+        };
+        responses: {
+            /** @description Session completed */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["ConnectionError"];
+        };
+    };
+    confirmConnectionAuthorization: {
+        parameters: {
+            query?: {
+                /** @description The workspace that owns the connection: global, or omitted, for the connections of DAGs without a workspace label, or a lowercase workspace name. */
+                workspace?: components["parameters"]["ConnectionWorkspace"];
+                /** @description name of the remote node */
+                remoteNode?: components["parameters"]["RemoteNode"];
+            };
+            header?: never;
+            path: {
+                name: components["parameters"]["ConnectionName"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ConfirmConnectionAuthorizationRequest"];
+            };
+        };
+        responses: {
+            /** @description Connection connected */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Connection"];
+                };
+            };
+            default: components["responses"]["ConnectionError"];
+        };
+    };
+    fetchConnectionToken: {
+        parameters: {
+            query?: {
+                /** @description The workspace that owns the connection: global, or omitted, for the connections of DAGs without a workspace label, or a lowercase workspace name. */
+                workspace?: components["parameters"]["ConnectionWorkspace"];
+                /** @description name of the remote node */
+                remoteNode?: components["parameters"]["RemoteNode"];
+            };
+            header?: never;
+            path: {
+                name: components["parameters"]["ConnectionName"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Connection connected */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Connection"];
+                };
+            };
+            default: components["responses"]["ConnectionError"];
+        };
+    };
+    importConnection: {
+        parameters: {
+            query?: {
+                /** @description The workspace that owns the connection: global, or omitted, for the connections of DAGs without a workspace label, or a lowercase workspace name. */
+                workspace?: components["parameters"]["ConnectionWorkspace"];
+                /** @description name of the remote node */
+                remoteNode?: components["parameters"]["RemoteNode"];
+            };
+            header?: never;
+            path: {
+                name: components["parameters"]["ConnectionName"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ImportConnectionRequest"];
+            };
+        };
+        responses: {
+            /** @description Connection imported */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ImportConnectionResponse"];
+                };
+            };
+            default: components["responses"]["ConnectionError"];
+        };
+    };
+    testConnection: {
+        parameters: {
+            query?: {
+                /** @description The workspace that owns the connection: global, or omitted, for the connections of DAGs without a workspace label, or a lowercase workspace name. */
+                workspace?: components["parameters"]["ConnectionWorkspace"];
+                /** @description name of the remote node */
+                remoteNode?: components["parameters"]["RemoteNode"];
+            };
+            header?: never;
+            path: {
+                name: components["parameters"]["ConnectionName"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description One result per service */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConnectionTestResponse"];
+                };
+            };
+            default: components["responses"]["ConnectionError"];
+        };
+    };
+    listConnectionTools: {
+        parameters: {
+            query?: {
+                /** @description The workspace that owns the connection: global, or omitted, for the connections of DAGs without a workspace label, or a lowercase workspace name. */
+                workspace?: components["parameters"]["ConnectionWorkspace"];
+                /** @description name of the remote node */
+                remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description The service whose tools to list. Omitted, every MCP service of the connection. */
+                server?: string;
+            };
+            header?: never;
+            path: {
+                name: components["parameters"]["ConnectionName"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Tools per MCP service */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConnectionToolsResponse"];
+                };
+            };
+            default: components["responses"]["ConnectionError"];
+        };
+    };
+    callConnectionTool: {
+        parameters: {
+            query?: {
+                /** @description The workspace that owns the connection: global, or omitted, for the connections of DAGs without a workspace label, or a lowercase workspace name. */
+                workspace?: components["parameters"]["ConnectionWorkspace"];
+                /** @description name of the remote node */
+                remoteNode?: components["parameters"]["RemoteNode"];
+            };
+            header?: never;
+            path: {
+                name: components["parameters"]["ConnectionName"];
+                tool: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ConnectionToolCallRequest"];
+            };
+        };
+        responses: {
+            /** @description The tool's output, or a confirmation form */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConnectionToolCallResponse"];
+                };
+            };
+            default: components["responses"]["ConnectionError"];
+        };
+    };
+    answerConnectionToolCall: {
+        parameters: {
+            query?: {
+                /** @description The workspace that owns the connection: global, or omitted, for the connections of DAGs without a workspace label, or a lowercase workspace name. */
+                workspace?: components["parameters"]["ConnectionWorkspace"];
+                /** @description name of the remote node */
+                remoteNode?: components["parameters"]["RemoteNode"];
+            };
+            header?: never;
+            path: {
+                name: components["parameters"]["ConnectionName"];
+                call: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ConnectionToolCallAnswer"];
+            };
+        };
+        responses: {
+            /** @description The tool's output, or the next confirmation form */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConnectionToolCallResponse"];
+                };
+            };
+            default: components["responses"]["ConnectionError"];
+        };
+    };
     listWorkspaces: {
         parameters: {
             query?: {
@@ -25682,7 +31208,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Name already exists */
+            /** @description Name exists, or conflicts with a Wiki page, a case-variant folder, or a symlink */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -25836,7 +31362,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Name already exists */
+            /** @description Name exists, or conflicts with a Wiki page, a second folder, a case variant, or a symlink */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -25885,6 +31411,10 @@ export enum ChatMessageRole {
     user = "user",
     assistant = "assistant",
     tool = "tool"
+}
+export enum SkillIssueSeverity {
+    error = "error",
+    warning = "warning"
 }
 export enum AgentInteractionResponseRequestDecision {
     once = "once",
@@ -25954,7 +31484,8 @@ export enum ErrorCode {
     rate_limited = "rate_limited",
     conflict = "conflict",
     human_task_resume_failed = "human_task_resume_failed",
-    payload_too_large = "payload_too_large"
+    payload_too_large = "payload_too_large",
+    call_not_found = "call_not_found"
 }
 export enum WebhookAuthMode {
     token_only = "token_only",
@@ -26011,6 +31542,16 @@ export enum NotificationEventType {
     dag_run_failed = "dag.run.failed",
     dag_run_aborted = "dag.run.aborted",
     dag_run_rejected = "dag.run.rejected"
+}
+export enum NotificationRouteEventType {
+    dag_run_waiting = "dag.run.waiting",
+    dag_run_succeeded = "dag.run.succeeded",
+    dag_run_partially_succeeded = "dag.run.partially_succeeded",
+    dag_run_failed = "dag.run.failed",
+    dag_run_aborted = "dag.run.aborted",
+    dag_run_rejected = "dag.run.rejected",
+    connection_needs_attention = "connection.needs_attention",
+    connection_restored = "connection.restored"
 }
 export enum NotificationSMTPOAuthProvider {
     microsoft = "microsoft",
@@ -26167,7 +31708,7 @@ export enum WorkerHealthStatus {
     warning = "warning",
     unhealthy = "unhealthy"
 }
-export enum DAGDetailsType {
+export enum DAGType {
     graph = "graph",
     chain = "chain",
     agent = "agent",
@@ -26197,7 +31738,8 @@ export enum ValidationIssueSource {
     build = "build",
     warning = "warning",
     valueReference = "valueReference",
-    host = "host"
+    host = "host",
+    connection = "connection"
 }
 export enum ReferenceScopeStepOutputsKnown {
     static = "static",
@@ -26223,6 +31765,27 @@ export enum DAGRunConditionStatus {
 export enum ReusedInputVia {
     run = "run",
     cache = "cache"
+}
+export enum StepChangeKind {
+    step = "step",
+    dependency = "dependency",
+    params = "params",
+    profile = "profile",
+    baseConfig = "baseConfig",
+    settings = "settings",
+    carried = "carried",
+    unknown = "unknown"
+}
+export enum CarriedStepCheckStatus {
+    unchanged = "unchanged",
+    changed = "changed",
+    unavailable = "unavailable"
+}
+export enum CarriedStepCheckUnavailable {
+    gone = "gone",
+    unfinished = "unfinished",
+    noStep = "noStep",
+    failed = "failed"
 }
 export enum ArtifactNodeType {
     directory = "directory",
@@ -26272,6 +31835,10 @@ export enum AgentSessionState {
     aborted = "aborted",
     unavailable = "unavailable"
 }
+export enum NodeConnectionFailure {
+    reconnect_required = "reconnect_required",
+    needs_attention = "needs_attention"
+}
 export enum AgentInteractionKind {
     permission = "permission",
     question = "question"
@@ -26288,6 +31855,18 @@ export enum StepOutputDeclarationType {
 export enum WikiPageTreeNodeResponseType {
     file = "file",
     directory = "directory"
+}
+export enum NodeRunStatus {
+    not_started = "not_started",
+    running = "running",
+    waiting = "waiting",
+    succeeded = "succeeded",
+    partially_succeeded = "partially_succeeded",
+    failed = "failed",
+    aborted = "aborted",
+    rejected = "rejected",
+    disabled = "disabled",
+    removed = "removed"
 }
 export enum ForeachItemStatusFilter {
     not_started = "not_started",
@@ -26316,6 +31895,58 @@ export enum AvailabilityWindowWindow {
 export enum RepeatMode {
     While = "while",
     Until = "until"
+}
+export enum WorkerConnection {
+    certificate = "certificate",
+    tls = "tls",
+    plaintext = "plaintext"
+}
+export enum PlaintextReason {
+    peer_insecure = "peer.insecure",
+    no_TLS_source = "no TLS source",
+    tls_failed_on_the_network_path = "tls failed on the network path",
+    older_version = "older version"
+}
+export enum WorkerInviteKind {
+    single_use = "single_use",
+    reusable = "reusable"
+}
+export enum WorkerAccessReason {
+    own_certificates = "own_certificates",
+    ca_unavailable = "ca_unavailable",
+    peer_token_missing = "peer_token_missing",
+    peer_token_mismatch = "peer_token_mismatch",
+    require_tls = "require_tls",
+    coordinator_refused = "coordinator_refused",
+    coordinator_conflict = "coordinator_conflict",
+    retry_later = "retry_later",
+    older_coordinator = "older_coordinator",
+    no_coordinator = "no_coordinator",
+    peer_token_worker = "peer_token_worker",
+    certificate_changed = "certificate_changed"
+}
+export enum WorkerRemovalRuns {
+    finish = "finish",
+    stop = "stop"
+}
+export enum WorkerRemovalState {
+    removing = "removing",
+    removed = "removed"
+}
+export enum ConfigSourceKind {
+    default = "default",
+    file = "file",
+    env = "env",
+    flag = "flag"
+}
+export enum HostEnvironment {
+    host = "host",
+    container = "container",
+    kubernetes = "kubernetes"
+}
+export enum BuiltinTLSReason {
+    ownCertificates = "ownCertificates",
+    caUnavailable = "caUnavailable"
 }
 export enum WorkerVersionDrift {
     none = "none",
@@ -26371,6 +32002,11 @@ export enum LicenseMonitoringLevel {
     health = "health",
     runs = "runs",
     errors = "errors"
+}
+export enum LicenseAuditLevel {
+    off = "off",
+    changes = "changes",
+    all = "all"
 }
 export enum LicenseRemoteAccessLevel {
     off = "off",
@@ -26474,6 +32110,95 @@ export enum SecretStatus {
 export enum CreateSecretRequestProviderType {
     dagu_managed = "dagu-managed"
 }
+export enum ConnectionProviderName {
+    google = "google",
+    microsoft = "microsoft",
+    oauth2 = "oauth2",
+    mcp = "mcp"
+}
+export enum OAuthClientType {
+    web = "web",
+    desktop = "desktop",
+    public = "public",
+    service_account = "service_account"
+}
+export enum OAuthAppKind {
+    byo = "byo",
+    cimd = "cimd",
+    dcr = "dcr"
+}
+export enum OAuthAppStatus {
+    ok = "ok",
+    invalid = "invalid"
+}
+export enum OAuthTokenAuth {
+    client_secret_basic = "client_secret_basic",
+    client_secret_post = "client_secret_post"
+}
+export enum CreateOAuthAppRequestProvider {
+    google = "google",
+    microsoft = "microsoft",
+    oauth2 = "oauth2",
+    mcp = "mcp"
+}
+export enum ConnectionAccess {
+    read = "read",
+    write = "write"
+}
+export enum ConnectionGrant {
+    authorization_code = "authorization_code",
+    device_code = "device_code",
+    client_credentials = "client_credentials",
+    service_account = "service_account"
+}
+export enum ConnectionStatus {
+    pending = "pending",
+    connected = "connected",
+    needs_reconnect = "needs_reconnect",
+    broken = "broken"
+}
+export enum ConnectionAttentionNotificationConnection {
+    needs_reconnect = "needs_reconnect",
+    refresh_token_expiring = "refresh_token_expiring"
+}
+export enum CreateNotificationConnectionRequestGrant {
+    authorization_code = "authorization_code",
+    client_credentials = "client_credentials"
+}
+export enum CreateConnectionRequestClient {
+    cimd = "cimd",
+    dcr = "dcr"
+}
+export enum CreateConnectionRequestGrant {
+    authorization_code = "authorization_code",
+    device_code = "device_code",
+    client_credentials = "client_credentials"
+}
+export enum ImportConnectionRequestGrant {
+    authorization_code = "authorization_code",
+    device_code = "device_code"
+}
+export enum ConnectionRedirectMode {
+    server_callback = "server_callback",
+    loopback = "loopback",
+    paste = "paste",
+    device_code = "device_code"
+}
+export enum ConnectionAuthorizationPhase {
+    waiting = "waiting",
+    confirm = "confirm",
+    connected = "connected",
+    failed = "failed"
+}
+export enum ConnectionToolCallResponseStatus {
+    done = "done",
+    confirm = "confirm"
+}
+export enum ConnectionToolCallAnswerAction {
+    accept = "accept",
+    decline = "decline",
+    cancel = "cancel"
+}
 export enum ViewColumn {
     queued = "queued",
     running = "running",
@@ -26527,7 +32252,21 @@ export enum ViewSpecType {
     artifact = "artifact"
 }
 export enum InventoryNodeKind {
-    ssh = "ssh"
+    ssh = "ssh",
+    worker = "worker"
+}
+export enum InventoryHostKeyRefusalHop {
+    node = "node",
+    bastion = "bastion"
+}
+export enum InventoryHostKeyRefusalStatus {
+    unknown = "unknown",
+    changed = "changed"
+}
+export enum InventoryHostKeyTrustOutcome {
+    trusted = "trusted",
+    replaced = "replaced",
+    unchanged = "unchanged"
 }
 export enum WorkspaceDeprecationItemKind {
     baseConfig = "baseConfig",

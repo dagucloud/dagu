@@ -23,6 +23,8 @@ import (
 )
 
 func TestDAGExecutor(t *testing.T) {
+	t.Parallel()
+
 	th := test.Setup(t, test.WithBuiltExecutable())
 
 	testDAG := th.DAG(t, `
@@ -145,6 +147,8 @@ steps:
 	})
 }
 
+// A local scheduled start passes its params on stdin, and carries the
+// placement marker so the child does not place the run the scheduler placed.
 func TestDAGExecutorLocalParams(t *testing.T) {
 	t.Parallel()
 	if runtime.GOOS == "windows" {
@@ -154,7 +158,7 @@ func TestDAGExecutorLocalParams(t *testing.T) {
 	dir := t.TempDir()
 	executable := filepath.Join(dir, "capture-input")
 	require.NoError(t, os.WriteFile(executable, []byte(`#!/bin/sh
-[ "$1" = start ] && [ "$2" = --params-stdin ] || exit 1
+[ "$1" = start ] && [ "$2" = --params-stdin ] && [ "$DAGU_RUN_PLACED" = 1 ] || exit 1
 cat > "$0.tmp"
 mv "$0.tmp" "$0.params"
 `), 0700))
@@ -226,6 +230,8 @@ func TestDAGExecutorBaseConfig(t *testing.T) {
 }
 
 func TestDAGExecutor_DistributedRetryUsesPreviousStatusParamsList(t *testing.T) {
+	t.Parallel()
+
 	dispatcher := &capturingDispatcher{}
 	dagExecutor := scheduler.NewDAGExecutor(dispatcher, nil, config.ExecutionModeDistributed, "")
 
@@ -257,6 +263,8 @@ func TestDAGExecutor_DistributedRetryUsesPreviousStatusParamsList(t *testing.T) 
 }
 
 func TestDAGExecutor_DistributedRetryTargetsManagedAgentOwner(t *testing.T) {
+	t.Parallel()
+
 	dispatcher := &capturingDispatcher{}
 	dagExecutor := scheduler.NewDAGExecutor(dispatcher, nil, config.ExecutionModeDistributed, "")
 	dag := &ir.DAG{Name: "agent-dag", YamlData: []byte("name: agent-dag\n")}
@@ -281,6 +289,8 @@ func TestDAGExecutor_DistributedRetryTargetsManagedAgentOwner(t *testing.T) {
 }
 
 func TestDAGExecutor_DistributedRetryPassesLegacyQueuedParams(t *testing.T) {
+	t.Parallel()
+
 	dispatcher := &capturingDispatcher{}
 	dagExecutor := scheduler.NewDAGExecutor(dispatcher, nil, config.ExecutionModeDistributed, "")
 
@@ -310,6 +320,8 @@ func TestDAGExecutor_DistributedRetryPassesLegacyQueuedParams(t *testing.T) {
 }
 
 func TestDAGExecutor_DistributedRetryCarriesAdmissionReservationToken(t *testing.T) {
+	t.Parallel()
+
 	dispatcher := &capturingDispatcher{}
 	dagExecutor := scheduler.NewDAGExecutor(dispatcher, nil, config.ExecutionModeDistributed, "")
 

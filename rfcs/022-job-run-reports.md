@@ -1,6 +1,6 @@
 # RFC 022: Job Run Reports to Dagu Console
 
-- **Status:** Draft
+- **Status:** Implemented
 - **Date:** 2026-11-23
 - **Affected areas:** `cmd` (`start`, `exec`, `retry`, `restart`),
   `runtime/runstate`, `cloudreport`, `license`, `cmn/config`, and `docs`
@@ -41,8 +41,6 @@ failures.
    once when its status changes, such as to waiting for an approval.
 3. Reporting never changes the run: not its status, its exit code, or its
    start time, and it adds at most a few seconds to the process's exit.
-4. A machine that is a server, with an online license, reports through the
-   server reporter only, never twice.
 
 ## Non-goals
 
@@ -99,15 +97,20 @@ exits with the run's own status
 | --- | --- | --- | --- |
 | `cloud.run_key` | `DAGU_CLOUD_RUN_KEY` | empty | The run key the workspace's owner made in Console. Empty turns job reports off. |
 | `license.cloud_url` | `DAGU_LICENSE_CLOUD_URL` | `https://console.dagu.sh` | Console's address, the one the license client uses (`internal/license/client.go:19`). |
-| `cloud.report` | `DAGU_CLOUD_REPORT` | `errors` with a run key | `runs` sends runs without error messages; `off` and `health` send nothing. |
+| `cloud.report` | `DAGU_CLOUD_REPORT` | `runs` with a run key | `errors` also sends error messages; `off` and `health` send nothing. |
 
 - A key that does not start with `drk_` is a configuration error: the run
   starts, the sender stays off, and one warning says so. A run key is never
   a license key; `DAGU_LICENSE_KEY` keeps its meaning.
-- With a run key and no `cloud.report`, the sender reports at `errors`: a
-  machine that goes away leaves its error messages nowhere else. They are
-  masked as the server reporter masks them, and a workspace can still keep
-  none (`dagu_errors` in Console).
+- With a run key and no `cloud.report`, the sender reports at `runs`, the
+  level Dagu's monitoring dialog recommends for servers, and keeps error
+  output on the machine. `cloud.report: errors` also sends error messages,
+  which a machine that goes away leaves nowhere else; without them a
+  failure alert says only which step failed. They are masked as the server
+  reporter masks them: known secret values and common token formats are
+  replaced. Masking cannot catch everything a program prints, such as
+  hostnames or row contents, and a workspace can keep none (`dagu_errors`
+  in Console).
 
 ### Where it runs
 
@@ -126,17 +129,35 @@ It is on only when all of these hold:
 - The run is top-level: no parent run.
 - The run executes here, not on a distributed worker (`workerID` is
   `local`). A worker's runs belong to the server that dispatched them.
-- The data directory has no online license: no stored activation that
-  verifies (`license.StoredCloudCredentials`,
-  `internal/license/manager.go:216`). A server reports its own runs; a run
-  key on a licensed server does nothing, and says so once at debug level.
 - The command is not a workflow test (`internal/cmd/case_run.go`) or a dry
   run.
 
+The machine's license plays no part: a run key is how a machine without a
+server reports, and an activation left in an image or a volume can outlive
+the server it belonged to.
+
 A Dagu scheduler starts each run as a `dagu start` child with its own
-environment, so a scheduler without an online license and with a run key
-reports every run it starts as a job run. RFC 020 allows this: such a
-machine is measured as job runs and gets nothing a server gets.
+environment, so a scheduler with a run key reports every run it starts as
+a job run. RFC 020 allows this: such a machine is measured as job runs and
+gets nothing a server gets.
+
+Console keeps each run once: RFC 020 names a run by its workspace, project,
+DAG name, and run ID, whoever sends it. It counts the run by the first report
+it takes, and a job run's finish usually comes before the server's report,
+so a run a server also reports would spend the workspace's job runs. A
+server that reports runs sends every run of its data directory, whichever
+process started it, and renews its lease,
+`<data>/cloud/report-state.json.lock`, about every 5 seconds while it does.
+Before each report a run checks the lease and leaves the report out while
+the lease was renewed in the last 15 seconds. A server that stops before the
+run ends leaves the finish to the run. Taking a live server for stopped
+costs a report Console keeps once; taking a stopped one for live would lose
+the run, hence a window far shorter than the lease's own minute.
+
+A run key of a workspace other than the server's is not told apart: while
+the server reports, its runs go only to the server's workspace. A run key on
+a server is a misconfiguration, so the server warns when it takes the lease
+while one is set, naming the setting and not the value.
 
 ### What it sends
 
@@ -157,6 +178,47 @@ One run per request, at most 64 KiB, as RFC 020 sets:
   use, so a job run and a server run read alike in Console.
 - The workflow is the DAG name, as for a server. The same DAG under two run
   keys is two workflows in Console.
+- Both also carry where the run ran, below.
+
+### Where the run ran
+
+A job's machine and its logs are gone once the run ends, so the report says
+where the run happened, for a person to find its logs and what started it:
+
+```json
+"platform": "github_actions",
+"platform_url": "https://github.com/acme/etl/actions/runs/9876543210/attempts/2",
+"host": "etl-28911-x7k2p"
+```
+
+- **`platform`** is the system the machine says it runs in, from its
+  environment, the first that matches:
+
+  | Platform | Detected by | `platform_url` |
+  | --- | --- | --- |
+  | `github_actions` | `GITHUB_ACTIONS=true` | `$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT` |
+  | `gitlab_ci` | `GITLAB_CI=true` | `$CI_JOB_URL` |
+  | `buildkite` | `BUILDKITE=true` | `$BUILDKITE_BUILD_URL` |
+  | `circleci` | `CIRCLECI=true` | `$CIRCLE_BUILD_URL` |
+  | `azure_pipelines` | `TF_BUILD=True` | `$SYSTEM_COLLECTIONURI$SYSTEM_TEAMPROJECT/_build/results?buildId=$BUILD_BUILDID` |
+  | `jenkins` | `JENKINS_URL` set | `$BUILD_URL` |
+  | `cloud_run` | `CLOUD_RUN_JOB` set | none |
+  | `aws_batch` | `AWS_BATCH_JOB_ID` set | none |
+  | `kubernetes` | `KUBERNETES_SERVICE_HOST` set | none |
+
+  CI systems come before Kubernetes, since many CI runners run on it. A
+  machine none of them matches sends none.
+- **`platform_url`** links to the CI job or run, where its full log is. It is
+  sent only as an `https` URL of at most 2048 bytes.
+- **`host`** is the machine's hostname, which on Kubernetes is the pod's
+  name, cut to 253 bytes.
+- **What started the run.** `dagu start` records a run started from the
+  command line as `manual`, which on a job's machine is rarely a person. A
+  job report sends `trigger_type` empty unless `--trigger-type` was passed,
+  and Console shows the platform's name, such as "GitHub Actions" or
+  "Kubernetes", in its place. The run's own history on the machine keeps
+  what `dagu start` recorded.
+- These go only to the workspace's own Console, never into the run's log.
 
 ### When it sends
 
@@ -194,9 +256,18 @@ reporter, which never blocks the agent.
 - **The process waits for the finish.** The wrapped attempt's `Close` waits
   for the finish to be sent or its budget to end, then returns. A Kubernetes
   pod stopped with SIGTERM aborts the run, writes its terminal status, and
-  sends the finish within the default 30-second grace period.
+  sends the finish within the default 30-second grace period. Without a
+  finish, as when the run stops to wait for an approval, `Close` waits only
+  for a status change not yet sent: one request of at most 5 seconds.
 - The request carries `User-Agent: dagu-oss/<version>` and
-  `Authorization: Bearer <run key>`, and nothing else that names the machine.
+  `Authorization: Bearer <run key>`. Console shows the version beside the
+  key, so an owner sees which Dagu their machines run.
+- **Proxies and certificates.** The sender uses Go's default transport, as
+  the license client and the server reporter do: it honors `HTTPS_PROXY`,
+  `HTTP_PROXY`, and `NO_PROXY`, and trusts the system's certificates and
+  those `SSL_CERT_FILE` or `SSL_CERT_DIR` names. A cluster that reaches the
+  internet through a proxy needs nothing more. The only host it calls is
+  Console's, `console.dagu.sh:443` by default.
 
 ## Failure behavior
 
@@ -206,17 +277,36 @@ reporter, which never blocks the agent.
 | Console answers `503` because the workspace is busy | The finish waits `Retry-After` and tries again within its budget. |
 | The key is revoked mid-run | The next report gets `401`; the sender stops. |
 | The process is killed with SIGKILL | Nothing more is sent. Console sees the run as it last reported. |
-| A run key on a licensed server | The sender stays off; the server reporter reports the run. |
+| A run key where a server reports this data directory's runs | The run sends no report while the server renews its lease; a server stopped by the finish leaves the finish to the run. |
 | A malformed run key | The sender stays off and warns once; the run starts. |
 
-The sender logs to the run's log only once per run, and never the key. Its
-other messages go to the process's own log at debug level.
+### What the run prints
+
+What a job's process prints is what people read in CI and in
+`kubectl logs`, and those logs are often public, as in an open-source
+repository's CI. So the sender names neither the key nor the workspace:
+
+- When the sender turns on for a run, one line at info level:
+  `Reporting this run to Dagu Console`.
+- One warning when reporting stops short: the key was refused (`401`), or the
+  finish could not be sent within its budget. It says which, and what to
+  check: the key, or the route to Console.
+- One warning for a malformed key, as above.
+- One line at info level when Console counted the finish but does not list
+  it because the workspace used this month's job runs: `Dagu Console counted
+  this run but does not list it: this month's job runs are used.` Console's
+  answer says so (`"listed": false, "why": "allowance"`); a finish sent again
+  says nothing.
+- Everything else, such as a progress report that failed, at debug level.
+
+Console's answer carries no workspace name, so the sender has none to print.
 
 ## Performance
 
 - A 5-minute run sends about seven requests: start, about five progress
   reports, and the finish. Each is one small JSON body.
-- No disk is written and no file is read beyond what the run already does.
+- No disk is written. Beyond what the run already does, the only read is
+  one stat of the server reporter's lease before each report.
 - The start report is in the background, so the run starts at once. Only the
   finish adds to the process's exit, at most 10 seconds and usually one round
   trip.
@@ -231,13 +321,22 @@ other messages go to the process's own log at debug level.
 - Steps ride on the reports already: Console stores them as it does a
   server's (RFC 021 in `dagucloud/cloud`).
 
+- Console needs a few additions before it turns job runs on (RFC 020): to
+  take and show `platform`, `platform_url`, and `host`, to answer `listed`
+  and `why`, to show the Dagu version beside each key, and to tell an owner
+  whose key was never used which Dagu version it needs.
+
 Order:
 
 1. This change, released.
-2. Console's run key panel names the first Dagu version with the sender, and
-   `monitor.job_runs` is turned on in production.
+2. Console's additions, its run key panel and never-used keys naming the
+   first Dagu version with the sender, and `monitor.job_runs` turned on in
+   production.
 3. The docs page: monitoring Kubernetes Jobs and CI runs, with the Secret,
-   `envFrom`, and CI snippets Console's panel shows.
+   `envFrom`, and CI snippets Console's panel shows; the host to allow
+   through a firewall; and, for a Kubernetes Job or a CI run that retries,
+   passing `--run-id` its Job or run name, so its retries show in Console as
+   attempts of one run instead of unrelated runs.
 
 ## Verification and acceptance criteria
 
@@ -256,11 +355,23 @@ Order:
   without a key, and the process exits within 10 seconds of the run's end.
 - SIGTERM aborts the run and its finish still reaches the fake Console.
 - No report is sent: without a key, with a key not starting with `drk_`, at
-  `cloud.report: off`, for a sub-DAG run, on a distributed worker, with an
-  online license in the data directory, for a workflow test, or for a dry
-  run.
+  `cloud.report: off`, for a sub-DAG run, on a distributed worker, for a
+  workflow test, or for a dry run.
+- A run key reports with an online license in the data directory.
 - At `cloud.report: runs` the finish carries no errors.
-- The key appears in no log line.
+- The key and the workspace appear in no log line.
+- In GitHub Actions the reports carry `platform: github_actions` and a link to
+  the run's attempt; in a Kubernetes pod, `platform: kubernetes` and the
+  pod's name as `host`; in GitLab CI on Kubernetes, `gitlab_ci`; on a laptop,
+  no platform. A `platform_url` that is not `https` is left out.
+- Without `--trigger-type` the reports carry no trigger; with
+  `--trigger-type scheduler`, they carry `scheduler`.
+- Behind an `HTTPS_PROXY`, the reports go through it.
+- A finish Console counted but does not list prints its one line; the same
+  finish sent again prints nothing.
+- A run with a key prints `Reporting this run to Dagu Console` once; a revoked
+  key, and a finish that cannot be sent, each print one warning; a failed
+  progress report prints nothing above debug level.
 - `retry` and `restart` report the new attempt as `start` does.
 - End to end against a local Console with `monitor.job_runs` on: a run key
   made on the Servers page, a failed `dagu start` in a container, and the
@@ -278,9 +389,14 @@ Order:
   bounded retry of the finish is the most that helps.
 - **Batch several runs per request.** A job's process has one top-level run.
 
-## Open questions
+## Decisions
 
-- Whether `cloud.report` should default to `runs` instead of `errors` for job
-  runs, so error messages leave the machine only when someone chooses that.
-- Whether the run's log should name the run key's workspace once, so a
-  person reading the log knows where its report went.
+- **Job runs report at `runs` by default**, as servers are recommended
+  to, and keep error output on the machine. `cloud.report: errors` sends
+  error messages too, so failure alerts say why a run failed after its
+  machine is gone.
+- **The run prints one neutral line and warnings,** naming neither the key
+  nor the workspace, since job logs are often public.
+- **A job run names its platform, not a trigger.** Without `--trigger-type`,
+  Console shows the platform it ran in, such as "GitHub Actions" or
+  "Kubernetes", where a server's run shows "Manual" or "Scheduler".

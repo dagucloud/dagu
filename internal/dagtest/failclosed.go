@@ -5,11 +5,16 @@ package dagtest
 
 import (
 	"cmp"
+	"encoding/json"
+	"fmt"
 	"slices"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/dagucloud/dagu/v2/internal/executor/registry"
 	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v2/internal/spec"
 )
 
 // Handling is what one test case supplies for the sources the fail-closed
@@ -18,6 +23,10 @@ type Handling struct {
 	// Mocks maps a step key, a step's name or id or handler_on.<event> for a
 	// lifecycle handler, to the fields its mock sets.
 	Mocks map[string]MockFields
+	// DefaultMock is the case's default mock, or nil when it has none. It
+	// counts as the mock of every step and handler with a source that Mocks
+	// and Real do not name.
+	DefaultMock *MockFields
 	// Real lists the step keys of the steps that run their real action.
 	Real []string
 	// Precondition reports whether the case sets precondition, the result of
@@ -25,6 +34,9 @@ type Handling struct {
 	Precondition bool
 	// Params lists the names of the params the case gives a value.
 	Params []string
+	// Secrets lists the DAG secret names and SSH credential refs the case
+	// gives a value. A case with a real step needs a value for each.
+	Secrets []string
 }
 
 // MockFields reports which fields a step's mock sets.
@@ -55,52 +67,104 @@ type Finding struct {
 	Message string
 }
 
-// String returns the finding as "<source>: <message>".
+// String returns the finding as the text report writes it: its message,
+// which names its source.
 func (f Finding) String() string {
-	return f.Source + ": " + f.Message
+	return f.Message
 }
 
 // CheckFailClosed returns every source of dag that would run a command, read
-// a file, wait for a person, or repeat without end, and that handling leaves
-// unhandled, as the fail-closed rule of Spec 101 defines. It covers every
-// step and lifecycle handler, whether or not a run reaches it. Findings come
-// in the order Spec 101 lists them: params, the DAG-level preconditions,
-// steps in DAG order, then handlers, and the sources of one step in the
-// order of the rule's table. A case with no finding may run.
+// a file, wait for values from a person, or repeat without end, and that
+// handling leaves unhandled, as the fail-closed rule of Spec 101 defines. It
+// covers every step and lifecycle handler, whether or not a run reaches it.
+// Findings come in the order Spec 101 lists them: params, secrets in a case
+// with a real step, the DAG-level preconditions, steps in DAG order, then
+// handlers, and the sources of one step in the order of the rule's table. A
+// case with no finding may run.
 func CheckFailClosed(dag *ir.DAG, handling Handling) []Finding {
-	c := checker{
-		mocks:  handling.Mocks,
-		real:   toSet(handling.Real),
-		params: toSet(handling.Params),
+	return checkFailClosed(dag, handling).findings
+}
+
+// checkFailClosed checks dag as CheckFailClosed does, and returns the
+// checker with its findings and their sources.
+func checkFailClosed(dag *ir.DAG, handling Handling) *checker {
+	c := &checker{
+		mocks:       handling.Mocks,
+		defaultMock: handling.DefaultMock,
+		real:        toSet(handling.Real),
+		params:      toSet(handling.Params),
 	}
+	c.checkDAG(dag, handling, len(handling.Real) > 0)
+	return c
+}
+
+// checkDAG adds the sources of dag that handling leaves unhandled. In a case
+// with a real step, every secret needs a value.
+func (c *checker) checkDAG(dag *ir.DAG, handling Handling, hasRealSteps bool) {
 	c.checkParams(dag.ParamDefs)
-	if !handling.Precondition && slices.ContainsFunc(dag.Preconditions, runsCommand) {
-		c.add("precondition", "command check or substituting eval runs a command; set precondition in the case")
+	if hasRealSteps {
+		c.checkSecrets(dag, toSet(handling.Secrets))
+	}
+	if !handling.Precondition && slices.ContainsFunc(dag.Preconditions, (*ir.Condition).RunsCommand) {
+		c.add(source{kind: sourceDAGPrecondition}, "precondition", "The DAG", "has a precondition that runs a command", "")
 	}
 	for _, step := range dag.Steps {
-		c.checkStep("step "+stepLabel(step), step, stepKeys(step)...)
+		c.checkStep("step "+stepLabel(step), stepLabel(step), step, stepKeys(step)...)
 	}
 	for _, h := range lifecycleHandlers(dag.HandlerOn) {
-		c.checkStep(h.key, h.step, h.key)
+		c.checkStep(h.key, h.key, h.step, h.key)
 	}
-	return c.findings
 }
 
 const (
-	fixMockOrReal = "mock it or list it under real"
+	// noMock ends the sentence of a source that a mock of its step handles.
+	noMock = " but has no mock"
+	// needsTestValue says what a secret without a value does.
+	needsTestValue = "needs a test value because a step runs for real"
 	// handlerKeyPrefix starts every key that names a lifecycle handler.
 	handlerKeyPrefix = "handler_on."
 )
 
 type checker struct {
-	mocks    map[string]MockFields
-	real     map[string]struct{}
-	params   map[string]struct{}
+	mocks       map[string]MockFields
+	defaultMock *MockFields
+	real        map[string]struct{}
+	params      map[string]struct{}
+	// child, when set, starts the sentence of every finding, for the
+	// sources of a child DAG that a real step runs, which no field of the
+	// case handles.
+	child    string
 	findings []Finding
+	// sources holds the source of each finding, in the same order.
+	sources []source
 }
 
-func (c *checker) add(source, message string) {
-	c.findings = append(c.findings, Finding{Source: source, Message: message})
+// source is one unhandled source, as the fix of a case handles it.
+type source struct {
+	kind sourceKind
+	// name is the param, or the DAG secret or SSH credential ref.
+	name string
+	// target is the label of the step or handler the source is on.
+	target string
+}
+
+// add records an unhandled source under its label, with the sentence that
+// says what subject does. unhandled ends the sentence when the case could
+// handle the source; the fix of the case says how.
+func (c *checker) add(src source, label, subject, does, unhandled string) {
+	message := subject + " " + does + unhandled + "."
+	if c.child != "" {
+		message = c.child + lowerFirst(subject) + " " + does + "."
+	}
+	c.findings = append(c.findings, Finding{Source: label, Message: message})
+	c.sources = append(c.sources, src)
+}
+
+// lowerFirst returns text with its first letter in lower case, so a
+// subject such as "Step" can continue a sentence.
+func lowerFirst(text string) string {
+	r, size := utf8.DecodeRuneInString(text)
+	return string(unicode.ToLower(r)) + text[size:]
 }
 
 func (c *checker) checkParams(defs []ir.ParamDef) {
@@ -111,18 +175,51 @@ func (c *checker) checkParams(defs []ir.ParamDef) {
 		if _, ok := c.params[def.Name]; ok {
 			continue
 		}
-		c.add("param "+def.Name, "eval runs a command; give it a value under params")
+		c.add(source{kind: sourceParam, name: def.Name}, "param "+def.Name, fmt.Sprintf("Param %q", def.Name), "is computed by a command", "")
+	}
+}
+
+// checkSecrets reports each DAG secret and SSH credential ref without a
+// value, since a real step may read any of them. Refs come in lexicographic
+// order.
+func (c *checker) checkSecrets(dag *ir.DAG, values map[string]struct{}) {
+	for _, secret := range dag.Secrets {
+		if _, ok := values[secret.Name]; !ok {
+			c.add(source{kind: sourceSecret, name: secret.Name}, "secret "+secret.Name, fmt.Sprintf("Secret %q", secret.Name), needsTestValue, "")
+		}
+	}
+	refs := make([]string, 0, len(dag.CredentialRefs))
+	for _, ref := range dag.CredentialRefs {
+		refs = append(refs, ref.Ref)
+	}
+	slices.Sort(refs)
+	for _, ref := range slices.Compact(refs) {
+		if _, ok := values[ref]; !ok {
+			c.add(source{kind: sourceSecret, name: ref}, "secret "+ref, fmt.Sprintf("SSH credential %q", ref), needsTestValue, "")
+		}
 	}
 }
 
 // checkStep reports the sources of a step or handler that its mock and real,
-// looked up by keys, leave unhandled.
-func (c *checker) checkStep(label string, step ir.Step, keys ...string) {
+// looked up by keys, leave unhandled. target labels the step or handler in
+// the sources it records.
+func (c *checker) checkStep(label, target string, step ir.Step, keys ...string) {
 	mock, mocked := c.lookupMock(keys)
 	real := c.isReal(keys)
+	// Spec 101 narrows which steps take the default mock and when its
+	// results replace a side-effect-free action. No narrowing changes a
+	// finding, so it applies to every step and handler the case does not
+	// name.
+	if !mocked && !real && c.defaultMock != nil {
+		mock, mocked = *c.defaultMock, true
+	}
 	replaced := replacesAction(step, mocked, mock, real)
 	for _, o := range stepOffenses(step, mock, replaced, real) {
-		c.add(label+o.label, o.subject+" "+o.does+"; "+o.fix)
+		subject := fmt.Sprintf("Step %q", target)
+		if o.body != "" {
+			subject = fmt.Sprintf("Body step %q of step %q", o.body, target)
+		}
+		c.add(source{kind: o.kind, target: target}, label+o.label, subject, o.does, o.unhandled)
 	}
 }
 
@@ -171,7 +268,7 @@ func replacesAction(step ir.Step, mocked bool, mock MockFields, real bool) bool 
 }
 
 // sourceKind orders the sources of one step as the fail-closed table lists
-// them.
+// them, followed by the sources that are not on a step.
 type sourceKind int
 
 const (
@@ -182,16 +279,21 @@ const (
 	sourceContinuous
 	sourceForeachBody
 	sourceWait
+	sourceParam
+	sourceSecret
+	sourceDAGPrecondition
 )
 
-// offense is one unhandled source of a step: what it is, what it does, and
-// how a case handles it. label extends the step's label for a body step.
+// offense is one unhandled source of a step: what the step does, and the
+// end of the sentence when a mock of the step handles it. label extends the
+// step's label, and body names the body step, for a source of a foreach
+// body.
 type offense struct {
-	kind    sourceKind
-	label   string
-	subject string
-	does    string
-	fix     string
+	kind      sourceKind
+	label     string
+	body      string
+	does      string
+	unhandled string
 }
 
 // stepOffenses returns the sources of a step, its foreach body included,
@@ -213,7 +315,8 @@ func bodyOffenses(step ir.Step) []offense {
 		for _, o := range ownOffenses(body, MockFields{}, false, false) {
 			o.kind = sourceForeachBody
 			o.label = ", body step " + stepLabel(body)
-			o.fix = "mock the whole foreach step"
+			o.body = stepLabel(body)
+			o.unhandled = fmt.Sprintf(", so step %q needs a mock", stepLabel(step))
 			offenses = append(offenses, o)
 		}
 	}
@@ -227,28 +330,27 @@ func ownOffenses(step ir.Step, mock MockFields, replaced, real bool) []offense {
 	runsUnnamed := !replaced && !real
 
 	var offenses []offense
-	add := func(kind sourceKind, subject, does, fix string) {
-		offenses = append(offenses, offense{kind: kind, subject: subject, does: does, fix: fix})
+	add := func(kind sourceKind, does, unhandled string) {
+		offenses = append(offenses, offense{kind: kind, does: does, unhandled: unhandled})
 	}
 	// A human task runs no action, and a foreach body is checked step by step.
 	if step.HumanTask == nil && step.Foreach == nil && !sideEffectFree(step) && runsUnnamed {
-		add(sourceAction, describeAction(step), "has side effects", fixMockOrReal)
+		add(sourceAction, "runs "+describeAction(step), noMock)
 	}
-	if !real && !mock.Precondition && slices.ContainsFunc(step.Preconditions, runsCommand) {
-		add(sourcePrecondition, "precondition", "runs a command", "set precondition in its mock or list it under real")
+	if !real && !mock.Precondition && slices.ContainsFunc(step.Preconditions, (*ir.Condition).RunsCommand) {
+		add(sourcePrecondition, "has a precondition that runs a command", "")
 	}
-	if !real && runsCommand(step.RepeatPolicy.Condition) && !scriptsEveryCondition(mock) {
-		add(sourceRepeatCondition, "repeat condition", "runs a command",
-			"set condition in every result of its mock or list it under real")
+	if !real && step.RepeatPolicy.Condition.RunsCommand() && !scriptsEveryCondition(mock) {
+		add(sourceRepeatCondition, "repeats on a condition that runs a command", "")
 	}
 	if runsUnnamed && readsOutputFile(step) {
-		add(sourceOutputFile, "object-form output", "reads a file", fixMockOrReal)
+		add(sourceOutputFile, "reads its outputs from a file", noMock)
 	}
 	if runsUnnamed && isContinuous(step) && sideEffectFree(step) {
-		add(sourceContinuous, "repeat policy", "has no limit", "mock it with a result or list it under real")
+		add(sourceContinuous, "repeats without a limit", noMock)
 	}
-	if waiting := waitKind(step); waiting != "" && !mock.Review {
-		add(sourceWait, waiting, "waits for a person", "set review in its mock")
+	if waitNeedingValues(step) && !mock.Review {
+		add(sourceWait, "waits for values the test does not give", "")
 	}
 	return offenses
 }
@@ -265,18 +367,6 @@ func sideEffectFree(step ir.Step) bool {
 	default:
 		return registry.ExecutorCapabilitiesFor(step.ExecutorConfig.Type).SideEffectFree
 	}
-}
-
-// runsCommand reports whether a condition is a command check (Spec 023) or
-// an eval with command substitution.
-func runsCommand(cond *ir.Condition) bool {
-	if cond == nil {
-		return false
-	}
-	if cond.Eval != "" {
-		return hasCommandSubstitution(cond.Eval)
-	}
-	return len(cond.ExpectedPatterns()) == 0
 }
 
 // hasCommandSubstitution reports whether an eval holds backtick or $()
@@ -302,17 +392,19 @@ func readsOutputFile(step ir.Step) bool {
 	return false
 }
 
-// waitKind names what makes the step wait for a person, or returns "" when
-// it does not wait.
-func waitKind(step ir.Step) string {
-	switch {
-	case step.HumanTask != nil:
-		return "human.task"
-	case step.Approval != nil:
-		return "approval"
-	default:
-		return ""
-	}
+// waitNeedingValues reports whether the step waits for values from a
+// person, as Spec 101 defines a wait that needs values: one that does not
+// complete with no values.
+func waitNeedingValues(step ir.Step) bool {
+	return step.HumanTask != nil && formNeedsValues(step.HumanTask.Form) ||
+		step.Approval != nil && len(step.Approval.Required) > 0
+}
+
+// formNeedsValues reports whether completing a human.task with no values
+// fails, as the completion path validates its input.
+func formNeedsValues(form json.RawMessage) bool {
+	_, err := spec.ValidateHumanTaskInputs(form, nil, false)
+	return err != nil
 }
 
 // isContinuous reports whether the step repeats with no limit (Spec 083). A
@@ -340,25 +432,27 @@ func flattenBody(steps []ir.Step) []ir.Step {
 // by.
 type lifecycleHandler struct {
 	key  string
+	kind ir.HandlerType
 	step ir.Step
 }
 
 func lifecycleHandlers(on ir.HandlerOn) []lifecycleHandler {
 	events := []struct {
 		name string
+		kind ir.HandlerType
 		step *ir.Step
 	}{
-		{"init", on.Init},
-		{"success", on.Success},
-		{"failure", on.Failure},
-		{"abort", on.Abort},
-		{"exit", on.Exit},
-		{"wait", on.Wait},
+		{"init", ir.HandlerOnInit, on.Init},
+		{"success", ir.HandlerOnSuccess, on.Success},
+		{"failure", ir.HandlerOnFailure, on.Failure},
+		{"abort", ir.HandlerOnAbort, on.Abort},
+		{"exit", ir.HandlerOnExit, on.Exit},
+		{"wait", ir.HandlerOnWait, on.Wait},
 	}
 	var handlers []lifecycleHandler
 	for _, event := range events {
 		if event.step != nil {
-			handlers = append(handlers, lifecycleHandler{key: handlerKeyPrefix + event.name, step: *event.step})
+			handlers = append(handlers, lifecycleHandler{key: handlerKeyPrefix + event.name, kind: event.kind, step: *event.step})
 		}
 	}
 	return handlers

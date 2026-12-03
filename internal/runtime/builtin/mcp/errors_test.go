@@ -10,6 +10,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -81,11 +82,11 @@ func TestForbiddenIsAuth(t *testing.T) {
 	assert.Contains(t, err.Error(), "403")
 }
 
-// An overloaded or unavailable server is a transport failure, not a protocol
-// mismatch, so it can be retried like a lost connection.
+// An unavailable server is a transport failure, not a protocol mismatch, so
+// it can be retried like a lost connection.
 func TestUnavailableIsTransport(t *testing.T) {
 	t.Parallel()
-	for name, code := range map[string]int{"503": http.StatusServiceUnavailable, "429": http.StatusTooManyRequests} {
+	for name, code := range map[string]int{"503": http.StatusServiceUnavailable, "502": http.StatusBadGateway} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -99,6 +100,47 @@ func TestUnavailableIsTransport(t *testing.T) {
 			assert.Contains(t, err.Error(), name)
 		})
 	}
+}
+
+// A rate limited call fails with the provider's message and Retry-After, so
+// a user who hits a quota sees a quota error.
+func TestRateLimited(t *testing.T) {
+	t.Parallel()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Retry-After", "30")
+		w.WriteHeader(http.StatusTooManyRequests)
+		_, _ = w.Write([]byte(`{"error":{"code":429,"message":"Quota exceeded for quota metric 'Queries'"}}`))
+	}))
+	t.Cleanup(srv.Close)
+
+	out, err := run(t.Context(), t, map[string]any{"url": srv.URL, "tool": "echo"})
+	require.Error(t, err)
+	assert.Equal(t, kindRateLimited, errKind(t, err))
+	assert.Equal(t, map[string]any{
+		"kind":        kindRateLimited,
+		"message":     "server responded with HTTP 429 Too Many Requests: Quota exceeded for quota metric 'Queries'; retry after 30",
+		"retry_after": "30",
+	}, decode(t, out)["error"])
+}
+
+// A 429 page that is not JSON, such as a proxy's, adds only the start of
+// its first line to the error.
+func TestRateLimitedPageExcerpt(t *testing.T) {
+	t.Parallel()
+	page := "<html><title>" + strings.Repeat("busy ", 100) + "</title>\n<body>try later</body></html>"
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusTooManyRequests)
+		_, _ = w.Write([]byte(page))
+	}))
+	t.Cleanup(srv.Close)
+
+	_, err := run(t.Context(), t, map[string]any{"url": srv.URL, "tool": "echo"})
+	require.Error(t, err)
+	assert.Equal(t, kindRateLimited, errKind(t, err))
+	assert.Contains(t, err.Error(), "<html><title>busy busy")
+	assert.NotContains(t, err.Error(), "try later")
+	assert.NotContains(t, err.Error(), "</title>")
+	assert.True(t, strings.HasSuffix(err.Error(), "..."), err.Error())
 }
 
 func TestNoImplicitRetry(t *testing.T) {
@@ -178,12 +220,53 @@ func TestRedactorPreservesJSONSyntax(t *testing.T) {
 	t.Parallel()
 	r := newRedactor(map[string]string{"X-Key": `q"u\ote`}, "https://h/mcp?v=1&api_key=longsecret")
 	var buf bytes.Buffer
-	val := map[string]any{"n": 1, "ok": true, "s": `has q"u\ote and longsecret`}
+	val := map[string]any{
+		"n": 1, "ok": true, "s": `has q"u\ote and longsecret`,
+		"longsecret": []any{"longsecret", nil, map[string]any{}, json.RawMessage(`{"k":[2,"q\"u\\ote"]}`)},
+	}
 	require.NoError(t, writeRedacted(&buf, val, r))
 	got := decode(t, buf.String())
 	assert.Equal(t, float64(1), got["n"])
 	assert.Equal(t, true, got["ok"])
 	assert.Equal(t, "has *** and ***", got["s"])
+	assert.Equal(t, []any{"***", nil, map[string]any{}, map[string]any{"k": []any{float64(2), "***"}}}, got["longsecret"], "keys stay as written")
+}
+
+// A secret that the output holds only in escaped form, as go-sdk writes
+// & and < in text, or as a tool's JSON text escapes / or any character, is
+// masked too. Text without a secret keeps &, <, and > as written.
+func TestRedactorEscapedSecrets(t *testing.T) {
+	t.Parallel()
+	r := newRedactor(map[string]string{"X-Key": "k&ey<1>"}, "").with("at-1", "a/b")
+	for name, tc := range map[string]struct {
+		content string
+		want    func(t *testing.T, out map[string]any)
+	}{
+		"header secret in text": {"key is k&ey<1>", func(t *testing.T, out map[string]any) {
+			assert.Equal(t, "key is ***", out["content"].([]any)[0].(map[string]any)["text"])
+		}},
+		// The token's first letter, a, is written as the JSON escape u0061
+		// after a backslash.
+		"unicode escape in JSON text": {`{"token":"` + string('\\') + `u0061t-1"}`, func(t *testing.T, out map[string]any) {
+			assert.Equal(t, "***", out["json"].(map[string]any)["token"])
+		}},
+		"escaped slash in JSON text": {`{"t":"a\/b"}`, func(t *testing.T, out map[string]any) {
+			assert.Equal(t, "***", out["json"].(map[string]any)["t"])
+		}},
+	} {
+		res, err := newOutput(&sdk.CallToolResult{Content: text(tc.content)}, false, nil)
+		require.NoError(t, err, name)
+		var buf bytes.Buffer
+		require.NoError(t, writeRedacted(&buf, res, r), name)
+		assert.NotContains(t, buf.String(), "at-1", name)
+		tc.want(t, decode(t, buf.String()))
+	}
+
+	res, err := newOutput(&sdk.CallToolResult{Content: text("a & b <c>")}, false, nil)
+	require.NoError(t, err)
+	var buf bytes.Buffer
+	require.NoError(t, writeRedacted(&buf, res, nil))
+	assert.Contains(t, buf.String(), `"text":"a & b <c>"`)
 }
 
 func TestNoRetryWhenResponseDropped(t *testing.T) {

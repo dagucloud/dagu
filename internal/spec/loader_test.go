@@ -190,7 +190,7 @@ func TestLoad(t *testing.T) {
 			name:        "UnknownField",
 			content:     "invalidKey: test\n",
 			useFile:     true,
-			errContains: "has invalid keys: invalidKey",
+			errContains: `DAG: unknown field "invalidKey".`,
 		},
 		{
 			name:        "InvalidYAML",
@@ -202,13 +202,13 @@ func TestLoad(t *testing.T) {
 			name:        "RemovedExecutorKeyHint",
 			content:     "steps:\n  - name: a\n    executor: docker\n",
 			useFile:     true,
-			errContains: `"executor" has been removed; use "action"`,
+			errContains: `Step "a": unknown field "executor". It has been removed; use "action"`,
 		},
 		{
 			name:        "LegacyCamelCaseKeyHint",
 			content:     "steps:\n  - name: a\n    run: \"true\"\n    retryPolicy:\n      limit: 2\n",
 			useFile:     true,
-			errContains: "use snake_case keys (retryPolicy -> retry_policy)",
+			errContains: `Step "a": unknown field "retryPolicy". Did you mean "retry_policy"?`,
 		},
 		{
 			name:        "RenamedPreconditionKeyHint",
@@ -1304,6 +1304,46 @@ steps:
 		assert.Nil(t, dag.SMTP.OAuth)
 		assert.Equal(t, "smtp.example.com", dag.SMTP.Host)
 		assert.Equal(t, "workspace", dag.SMTP.Username)
+	})
+
+	// A workspace base's smtp replaces a global smtp that names a
+	// connection whole, so its password never sits beside the connection.
+	t.Run("WithWorkspaceBaseConfigDir_ReplacesConnectionSMTPAtomically", func(t *testing.T) {
+		t.Parallel()
+
+		root := t.TempDir()
+		globalBase := filepath.Join(root, "base.yaml")
+		require.NoError(t, os.WriteFile(globalBase, []byte(`
+smtp:
+  host: smtp.global.example.com
+  username: base@example.com
+  connection: ops-mail
+`), 0600))
+
+		workspaceConfigDir := filepath.Join(root, "workspaces")
+		require.NoError(t, os.MkdirAll(filepath.Join(workspaceConfigDir, "ops"), 0750))
+		require.NoError(t, os.WriteFile(filepath.Join(workspaceConfigDir, "ops", "base.yaml"), []byte(`
+smtp:
+  host: smtp.example.com
+  port: 587
+  username: workspace
+  password: password
+`), 0600))
+
+		childDAG := createTempYAMLFile(t, `
+labels:
+  - workspace=ops
+steps:
+  - name: step1
+    run: "true"
+`)
+		dag, err := spec.Load(context.Background(), childDAG,
+			spec.WithBaseConfig(globalBase),
+			spec.WithWorkspaceBaseConfigDir(workspaceConfigDir),
+		)
+		require.NoError(t, err)
+		assert.Equal(t, &ir.SMTPConfig{Host: "smtp.example.com", Port: "587", Username: "workspace", Password: "password"}, dag.SMTP)
+		assert.Empty(t, dag.Connections)
 	})
 
 	t.Run("WithWorkspaceBaseConfigDir_IgnoresDefaultWorkspace", func(t *testing.T) {
@@ -3020,6 +3060,32 @@ func TestLoadYAMLCase(t *testing.T) {
 	}
 }
 
+// A name never resolves to a test file, even one that holds a DAG. An
+// absolute path loads as given, since the server starts runs from temporary
+// files named after the DAG, and a DAG name may end in .test. A real test
+// file at such a path fails the DAG schema, and the error names dagu test.
+func TestLoadTestFileName(t *testing.T) {
+	t.Parallel()
+
+	dagsDir := t.TempDir()
+	path := filepath.Join(dagsDir, "release.test.yaml")
+	require.NoError(t, os.WriteFile(path, []byte("steps:\n  - run: \"true\"\n"), 0600))
+
+	for _, name := range []string{"release.test", "release.test.yaml"} {
+		_, err := spec.Load(context.Background(), name, spec.WithDAGsDir(dagsDir))
+		require.ErrorIs(t, err, spec.ErrTestFile, name)
+	}
+
+	dag, err := spec.Load(context.Background(), path)
+	require.NoError(t, err)
+	assert.Equal(t, "release.test", dag.Name)
+
+	testFile := filepath.Join(dagsDir, "deploy.test.yml")
+	require.NoError(t, os.WriteFile(testFile, []byte("cases:\n  - name: deploys\n"), 0600))
+	_, err = spec.Load(context.Background(), testFile)
+	require.ErrorIs(t, err, spec.ErrTestFile)
+}
+
 // TestLoadWithoutEval tests the WithoutEval loader option
 // This test cannot be parallel because it uses t.Setenv
 func TestLoadWithoutEval(t *testing.T) {
@@ -3628,7 +3694,7 @@ steps:
   - run: echo ok
 `), spec.SkipSchemaValidation())
 		require.Error(t, err)
-		require.Equal(t, 1, strings.Count(err.Error(), "invalid keys: unknown_field"), err.Error())
+		require.Equal(t, 1, strings.Count(err.Error(), `defaults: unknown field "unknown_field".`), err.Error())
 		require.NotContains(t, err.Error(), "field 'handlers'")
 	})
 

@@ -13,6 +13,7 @@ import (
 )
 
 func TestReadInputValidationErrors(t *testing.T) {
+	t.Parallel()
 	server := mcptest.NewServer(t)
 	session := server.Connect(t, "")
 
@@ -407,6 +408,7 @@ func TestReadInputValidationErrors(t *testing.T) {
 }
 
 func TestReadNonObjectInputErrors(t *testing.T) {
+	t.Parallel()
 	server := mcptest.NewServer(t)
 	session := server.Connect(t, "")
 
@@ -433,6 +435,7 @@ func TestReadNonObjectInputErrors(t *testing.T) {
 }
 
 func TestReadURIValidationErrors(t *testing.T) {
+	t.Parallel()
 	server := mcptest.NewServer(t)
 	session := server.Connect(t, "")
 
@@ -488,6 +491,7 @@ func TestReadURIValidationErrors(t *testing.T) {
 }
 
 func TestReadResourceNotFoundErrors(t *testing.T) {
+	t.Parallel()
 	server := mcptest.NewServer(t)
 	session := server.Connect(t, "")
 
@@ -592,6 +596,7 @@ func TestReadResourceNotFoundErrors(t *testing.T) {
 }
 
 func TestReadAuthenticationErrors(t *testing.T) {
+	t.Parallel()
 	server := mcptest.NewAuthServer(t)
 	rejected, err := server.TryConnect(t, "")
 	if rejected != nil {
@@ -613,6 +618,7 @@ func TestReadAuthenticationErrors(t *testing.T) {
 }
 
 func TestReadNullTargetAllowsURIMode(t *testing.T) {
+	t.Parallel()
 	server := mcptest.NewServer(t)
 	session := server.Connect(t, "")
 
@@ -626,6 +632,7 @@ func TestReadNullTargetAllowsURIMode(t *testing.T) {
 }
 
 func TestReadNullAndTrimmedFields(t *testing.T) {
+	t.Parallel()
 	fixture := newReadFixture(t)
 
 	t.Run("null optional name defaults reference", func(t *testing.T) {

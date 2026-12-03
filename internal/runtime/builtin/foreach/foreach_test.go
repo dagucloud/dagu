@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -23,6 +24,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/runtime"
 	_ "github.com/dagucloud/dagu/v2/internal/runtime/builtin/command"
 	runtimeexec "github.com/dagucloud/dagu/v2/internal/runtime/executor"
+	"github.com/dagucloud/dagu/v2/internal/runtime/untrusted"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -120,6 +122,44 @@ func TestRunItemRemovesScratchLogDir(t *testing.T) {
 	leftover, err := filepath.Glob(filepath.Join(tmpDir, scratchLogDirPrefix+"*"))
 	require.NoError(t, err)
 	assert.Empty(t, leftover, "the scratch log directory should be removed")
+}
+
+// abortingExecutor stands for a body step whose end stops the run.
+type abortingExecutor struct{}
+
+func (abortingExecutor) SetStdout(io.Writer)  {}
+func (abortingExecutor) SetStderr(io.Writer)  {}
+func (abortingExecutor) Kill(os.Signal) error { return nil }
+func (abortingExecutor) Run(context.Context) error {
+	return fmt.Errorf("end: %w", untrusted.ErrRunAborted)
+}
+
+// failingWriter refuses every write.
+type failingWriter struct{}
+
+func (failingWriter) Write([]byte) (int, error) { return 0, errors.New("disk full") }
+
+// A failed write of the aggregate does not hide that a body stopped its run.
+func TestRunAbortedSurvivesFailedAggregate(t *testing.T) {
+	executorType := "test-foreach-run-aborted"
+	runtimeexec.RegisterExecutor(executorType, func(context.Context, ir.Step) (runtimeexec.Executor, error) {
+		return abortingExecutor{}, nil
+	}, nil, registry.ExecutorCapabilities{})
+	t.Cleanup(func() { runtimeexec.UnregisterExecutor(executorType) })
+
+	e := &foreachExecutor{step: ir.Step{
+		Name: "each",
+		Foreach: &ir.ForeachConfig{
+			Items: []any{"a"},
+			Steps: []ir.Step{{Name: "agent", ID: "agent", ExecutorConfig: ir.ExecutorConfig{Type: executorType}}},
+		},
+	}}
+	e.SetStdout(failingWriter{})
+	ctx := runtime.NewContext(context.Background(), &ir.DAG{Name: "each"}, "run-1", "", runtime.WithDAGRunLogDir(t.TempDir()))
+
+	err := e.Run(ctx)
+	require.ErrorIs(t, err, untrusted.ErrRunAborted)
+	assert.ErrorContains(t, err, "disk full")
 }
 
 // An item whose body cannot even be planned has no body logs, but its
@@ -353,4 +393,33 @@ func TestBodyStepsDropForeachTraceContext(t *testing.T) {
 	assert.False(t, ok)
 	_, ok = body.Scope.Get(runenv.EnvKeyTraceState)
 	assert.False(t, ok)
+}
+
+// Spec 103, "Step scope": a foreach step hands its items to body steps that
+// get no secret, so in a DAG with step scope its items resolve without one,
+// whatever the foreach step lists.
+func TestExpandItemsWithoutSecrets(t *testing.T) {
+	t.Parallel()
+
+	expand := func(scoped bool) ([]expandedItem, error) {
+		step := ir.Step{Name: "each", Foreach: &ir.ForeachConfig{As: "item", Items: []any{"${GIT_TOKEN}"}}}
+		if scoped {
+			step.Secrets = []string{"GIT_TOKEN"}
+		}
+		dag := &ir.DAG{Name: "each", Steps: []ir.Step{step}}
+		ctx := runtime.NewContext(context.Background(), dag, "run-1", "",
+			runtime.WithSecrets([]string{"GIT_TOKEN=git-value"}))
+		ctx = runtime.WithEnv(ctx, runtime.NewEnv(ctx, step))
+		return (&foreachExecutor{step: step}).expandItems(ctx)
+	}
+
+	items, err := expand(true)
+	require.NoError(t, err)
+	require.Len(t, items, 1)
+	assert.Equal(t, "${GIT_TOKEN}", items[0].value, "the reference finds no secret")
+
+	items, err = expand(false)
+	require.NoError(t, err)
+	require.Len(t, items, 1)
+	assert.Equal(t, "git-value", items[0].value, "a DAG without step scope keeps Spec 069")
 }

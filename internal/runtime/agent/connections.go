@@ -1,0 +1,265 @@
+// Copyright (C) 2026 Yota Hamada
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+package agent
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"sync"
+	"time"
+
+	"github.com/dagucloud/dagu/v2/internal/connection"
+	"github.com/dagucloud/dagu/v2/internal/connection/broker"
+	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v2/internal/runtime"
+	"github.com/dagucloud/dagu/v2/internal/secret"
+	"github.com/dagucloud/dagu/v2/internal/workspace"
+)
+
+// errNoConnectionTokens fails a token request in a process that has the
+// connection store but no locks to refresh under.
+var errNoConnectionTokens = errors.New("connection tokens are not available in this process")
+
+// errNoWorkspace refuses the connections of a DAG whose malformed or
+// ambiguous workspace labels name no workspace.
+var errNoWorkspace = errors.New("the DAG's workspace labels name no single valid workspace")
+
+// ConnectionChecker checks a connection that a run's DAG declares, before
+// the run's first step, and hands the declared connections to the run.
+type ConnectionChecker interface {
+	// CheckConnection returns an error that names the connection when a run
+	// of a DAG in workspace cannot use ref. The workspace is empty for a DAG
+	// without a workspace label.
+	CheckConnection(ctx context.Context, workspace string, ref ir.ConnectionRef) error
+	// Connections returns where a run of a DAG in workspace gets the
+	// connections it declares and their tokens.
+	Connections(workspace string) runtime.Connections
+}
+
+// NewStoreConnectionChecker returns a checker that admits connections
+// against the store open returns. Its runs take tokens from one broker
+// over that store and locks, which keeps the tokens it hands out, so a
+// run and its in-process sub-DAGs share them. It calls open once, on
+// first use. onStatusChange, when set, receives the status changes that
+// the broker's writes make.
+func NewStoreConnectionChecker(
+	open func() (connection.Store, error),
+	locks connection.Locks,
+	onStatusChange func(context.Context, broker.StatusChange),
+) ConnectionChecker {
+	return &storeConnectionChecker{open: open, locks: locks, onStatusChange: onStatusChange}
+}
+
+// NewDisabledConnectionChecker returns a checker that refuses every
+// connection a run declares, with connection.ErrDisabled.
+func NewDisabledConnectionChecker() ConnectionChecker {
+	return disabledConnectionChecker{}
+}
+
+type disabledConnectionChecker struct{}
+
+func (disabledConnectionChecker) CheckConnection(_ context.Context, _ string, ref ir.ConnectionRef) error {
+	return fmt.Errorf("connection %q: %w", ref.Name, connection.ErrDisabled)
+}
+
+// Connections refuses every connection, which reaches a step only when
+// the connection is checked at use.
+func (disabledConnectionChecker) Connections(string) runtime.Connections {
+	return refusedConnections{err: connection.ErrDisabled}
+}
+
+// refusedConnections fails every request with err.
+type refusedConnections struct{ err error }
+
+var _ runtime.Connections = refusedConnections{}
+
+func (r refusedConnections) Connection(_ context.Context, name string) (*connection.Connection, error) {
+	return nil, fmt.Errorf("connection %q: %w", name, r.err)
+}
+
+func (r refusedConnections) Token(context.Context, *connection.Connection, string, time.Duration) (string, time.Duration, error) {
+	return "", 0, r.err
+}
+
+func (r refusedConnections) Rejected(context.Context, *connection.Connection, string, string, time.Duration) (string, time.Duration, error) {
+	return "", 0, r.err
+}
+
+func (r refusedConnections) Account(context.Context, *connection.Connection) (string, error) {
+	return "", r.err
+}
+
+// storeConnectionChecker opens its store on first use, so a run whose DAG
+// declares no connection reads no connection file.
+type storeConnectionChecker struct {
+	open           func() (connection.Store, error)
+	locks          connection.Locks
+	onStatusChange func(context.Context, broker.StatusChange)
+	once           sync.Once
+	store          connection.Store
+	tokens         *broker.Broker
+	err            error
+}
+
+func (c *storeConnectionChecker) load() error {
+	c.once.Do(func() {
+		if c.store, c.err = c.open(); c.err != nil || c.locks == nil {
+			return
+		}
+		c.tokens, c.err = broker.New(broker.Config{
+			Store:          c.store,
+			Locks:          c.locks,
+			CacheTokens:    true,
+			OnStatusChange: c.onStatusChange,
+		})
+	})
+	return c.err
+}
+
+func (c *storeConnectionChecker) CheckConnection(ctx context.Context, workspace string, ref ir.ConnectionRef) error {
+	if err := c.load(); err != nil {
+		return fmt.Errorf("connection %q: %w", ref.Name, err)
+	}
+	return connection.Admit(ctx, c.store, workspace, ref.Name, ref.Servers, ref.Origins)
+}
+
+func (c *storeConnectionChecker) Connections(workspace string) runtime.Connections {
+	return &storeConnections{
+		checker:   c,
+		workspace: secret.NormalizeWorkspace(workspace),
+		conns:     make(map[string]*connection.Connection),
+		accounts:  make(map[string]string),
+	}
+}
+
+// storeConnections are the connections of one workspace. It keeps each
+// connection it reads, so it reads each record once; a run names only the
+// connections its DAG declares.
+type storeConnections struct {
+	checker   *storeConnectionChecker
+	workspace string
+
+	mu       sync.Mutex
+	conns    map[string]*connection.Connection
+	accounts map[string]string
+}
+
+var _ runtime.Connections = (*storeConnections)(nil)
+
+func (s *storeConnections) Connection(ctx context.Context, name string) (*connection.Connection, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if conn, ok := s.conns[name]; ok {
+		return conn, nil
+	}
+	if err := s.checker.load(); err != nil {
+		return nil, fmt.Errorf("connection %q: %w", name, err)
+	}
+	conn, err := s.checker.store.Get(ctx, connection.Key{Workspace: s.workspace, Name: name})
+	if err != nil {
+		return nil, fmt.Errorf("connection %q: %w", name, err)
+	}
+	s.conns[name] = conn
+	return conn, nil
+}
+
+func (s *storeConnections) Token(ctx context.Context, conn *connection.Connection, resource string, minTTL time.Duration) (string, time.Duration, error) {
+	tokens, err := s.tokens()
+	if err != nil {
+		return "", 0, err
+	}
+	return tokens.Token(ctx, conn, resource, minTTL)
+}
+
+func (s *storeConnections) Rejected(ctx context.Context, conn *connection.Connection, resource, token string, minTTL time.Duration) (string, time.Duration, error) {
+	tokens, err := s.tokens()
+	if err != nil {
+		return "", 0, err
+	}
+	return tokens.Rejected(ctx, conn, resource, token, minTTL)
+}
+
+// Account reads the account from conn's token state. It keeps an account
+// it read, so a step that repeats reads it once per run.
+func (s *storeConnections) Account(ctx context.Context, conn *connection.Connection) (string, error) {
+	s.mu.Lock()
+	account, ok := s.accounts[conn.Name]
+	s.mu.Unlock()
+	if ok {
+		return account, nil
+	}
+	if err := s.checker.load(); err != nil {
+		return "", err
+	}
+	state, err := s.checker.store.TokenState(ctx, conn)
+	if err != nil {
+		return "", fmt.Errorf("connection %q: %w", conn.Name, err)
+	}
+	// A connection without an account yet may be connected later in the
+	// run, so only a known account is kept.
+	if state.Account != "" {
+		s.mu.Lock()
+		s.accounts[conn.Name] = state.Account
+		s.mu.Unlock()
+	}
+	return state.Account, nil
+}
+
+func (s *storeConnections) tokens() (*broker.Broker, error) {
+	if err := s.checker.load(); err != nil {
+		return nil, err
+	}
+	if s.checker.tokens == nil {
+		return nil, errNoConnectionTokens
+	}
+	return s.checker.tokens, nil
+}
+
+// runConnections returns where the run gets its connections, or nil when
+// the run checks none or is a workflow test case, which reads no
+// connection record. A DAG whose labels name no workspace gets none of
+// them. Every call returns the same value, so the run's steps and its
+// notifications read each connection record once.
+func (a *Agent) runConnections() runtime.Connections {
+	a.runConnsOnce.Do(func() { a.runConns = a.newRunConnections() })
+	return a.runConns
+}
+
+func (a *Agent) newRunConnections() runtime.Connections {
+	if a.connectionChecker == nil || a.testSideEffects != nil || len(a.dag.Connections) == 0 {
+		return nil
+	}
+	name, state := workspace.WorkspaceLabelFromLabels(a.dag.Labels)
+	if state == workspace.WorkspaceLabelInvalid {
+		return refusedConnections{err: errNoWorkspace}
+	}
+	return a.connectionChecker.Connections(name)
+}
+
+// checkConnections checks every connection the DAG declares, except those
+// checked at use, and returns the failures together. A workflow test case
+// reads no connection record, as it reads no secret through a provider.
+func (a *Agent) checkConnections(ctx context.Context) error {
+	if a.connectionChecker == nil || a.testSideEffects != nil {
+		return nil
+	}
+	name, state := workspace.WorkspaceLabelFromLabels(a.dag.Labels)
+	var errs []error
+	for _, ref := range a.dag.Connections {
+		if ref.CheckAtUse {
+			continue
+		}
+		// A malformed or ambiguous label names no workspace, and only a DAG
+		// without the label may use the .global connections.
+		if state == workspace.WorkspaceLabelInvalid {
+			errs = append(errs, fmt.Errorf("connection %q: %w", ref.Name, errNoWorkspace))
+			continue
+		}
+		if err := a.connectionChecker.CheckConnection(ctx, name, ref); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	return errors.Join(errs...)
+}

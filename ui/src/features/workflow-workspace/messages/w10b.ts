@@ -21,4 +21,14 @@ export default defineMessages({
     'Shown after {step} (times are rounded to the second)':
       '{step} の後に表示（時刻は秒単位に丸められています）',
   },
+  de: {
+    '<1s': '<1 s',
+    'Shown after {step} (times are rounded to the second)':
+      'Angezeigt nach {step} (Zeiten auf Sekunden gerundet)',
+  },
+  fr: {
+    '<1s': '<1\u00a0s',
+    'Shown after {step} (times are rounded to the second)':
+      'Affiché après l’étape {step} (heures arrondies à la seconde)',
+  },
 });

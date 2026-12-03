@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"cmp"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/url"
@@ -25,14 +26,26 @@ const (
 	kindAuth      = "auth"
 	kindTimeout   = "timeout"
 	kindCanceled  = "canceled"
+	// kindRateLimited is HTTP 429.
+	kindRateLimited = "rate_limited"
+	// kindConfirmationRequired is a confirmation request from the server
+	// of a call through a connection, which mcp.call declines.
+	kindConfirmationRequired = "confirmation_required"
+	// kindTooLarge is a call whose responses passed its byte bound, which
+	// only a ToolCall sets.
+	kindTooLarge = "too_large"
 )
 
+// output is the step output. Its fields are in name order, as the output
+// has always printed them.
 type output struct {
-	Content           []any `json:"content"`
-	StructuredContent any   `json:"structured_content"`
-	JSON              any   `json:"json"`
-	IsError           bool  `json:"is_error"`
-	Raw               any   `json:"raw,omitempty"`
+	Content []any `json:"content"`
+	IsError bool  `json:"is_error"`
+	// JSON is the tool's JSON text as it sent it, which keeps its numbers
+	// and needs no decoded copy.
+	JSON              json.RawMessage `json:"json"`
+	Raw               any             `json:"raw,omitempty"`
+	StructuredContent any             `json:"structured_content"`
 }
 
 type errorOutput struct {
@@ -42,15 +55,39 @@ type errorOutput struct {
 type errorBody struct {
 	Kind    string `json:"kind"`
 	Message string `json:"message"`
+	// Connection names the connection of an auth or confirmation_required
+	// error.
+	Connection string `json:"connection,omitempty"`
+	// Detail is reconnect_required or insufficient_scope for an auth
+	// error, and Scope the missing scope of insufficient_scope.
+	Detail string `json:"detail,omitempty"`
+	Scope  string `json:"scope,omitempty"`
+	// RetryAfter is the Retry-After of a rate_limited error, as sent.
+	RetryAfter string `json:"retry_after,omitempty"`
 }
 
 type callError struct {
-	kind    string
-	message string
+	kind       string
+	message    string
+	connection string
+	detail     string
+	scope      string
+	retryAfter string
 }
 
 func (e *callError) Error() string {
 	return "mcp.call: " + e.kind + " error: " + e.message
+}
+
+func (e *callError) body() errorBody {
+	return errorBody{
+		Kind:       e.kind,
+		Message:    e.message,
+		Connection: e.connection,
+		Detail:     e.detail,
+		Scope:      e.scope,
+		RetryAfter: e.retryAfter,
+	}
 }
 
 // newOutput builds the step output. A non-nil files store receives the data
@@ -86,7 +123,7 @@ func newOutput(res *sdk.CallToolResult, includeRaw bool, files *agentstep.Artifa
 // textJSON returns the JSON object or array a tool returned as its only text
 // item, for tools that send JSON as text instead of structured content. It is
 // nil when the tool sent structured content, which already holds the result.
-func textJSON(res *sdk.CallToolResult) any {
+func textJSON(res *sdk.CallToolResult) json.RawMessage {
 	if res.StructuredContent != nil {
 		return nil
 	}
@@ -99,9 +136,12 @@ func textJSON(res *sdk.CallToolResult) any {
 	if len(texts) != 1 {
 		return nil
 	}
-	switch v := decodeJSON(texts[0]).(type) {
-	case map[string]any, []any:
-		return v
+	text := strings.TrimSpace(texts[0])
+	if text == "" || (text[0] != '{' && text[0] != '[') {
+		return nil
+	}
+	if raw := json.RawMessage(text); json.Valid(raw) {
+		return raw
 	}
 	return nil
 }
@@ -156,10 +196,21 @@ func newRedactor(headers map[string]string, rawURL string) redactor {
 			}
 		}
 	}
-	slices.SortFunc(r, func(a, b string) int {
+	return r.with()
+}
+
+// with returns r with values added, each a secret masked at any length.
+func (r redactor) with(values ...string) redactor {
+	out := slices.Clone(r)
+	for _, v := range values {
+		if v != "" && !slices.Contains(out, v) {
+			out = append(out, v)
+		}
+	}
+	slices.SortFunc(out, func(a, b string) int {
 		return cmp.Or(cmp.Compare(len(b), len(a)), cmp.Compare(a, b))
 	})
-	return r
+	return out
 }
 
 func (r redactor) apply(s string) string {
@@ -187,16 +238,106 @@ func (r redactor) walk(v any) any {
 	return v
 }
 
+// writeRedacted writes v as JSON with secrets masked in its string values
+// only, as walk masks them. It encodes v once, and passes over the encoding
+// token by token unless no string in it is escaped and no secret occurs in
+// it, so no decoded copy of v is built. The pass also writes each string
+// as writeJSON does, though v holds JSON that a tool or go-sdk encoded,
+// such as a tool's JSON text, or go-sdk's text items, which escape & and <
+// as six-character unicode escapes.
 func writeRedacted(w io.Writer, v any, r redactor) error {
 	var buf bytes.Buffer
 	if err := writeJSON(&buf, v); err != nil {
 		return err
 	}
-	dec := json.NewDecoder(&buf)
-	dec.UseNumber()
-	var tree any
-	if err := dec.Decode(&tree); err != nil {
+	if data := buf.Bytes(); !bytes.Contains(data, []byte{'\\'}) && !r.occursIn(data) {
+		_, err := buf.WriteTo(w)
 		return err
 	}
-	return writeJSON(w, r.walk(tree))
+	var out bytes.Buffer
+	if err := r.redactJSON(&out, buf.Bytes()); err != nil {
+		return err
+	}
+	out.WriteByte('\n')
+	_, err := out.WriteTo(w)
+	return err
+}
+
+// occursIn reports whether a secret occurs in data as written. In JSON with
+// no escape, every string is written as it is, so this finds a secret in
+// any string.
+func (r redactor) occursIn(data []byte) bool {
+	for _, secret := range r {
+		if bytes.Contains(data, []byte(secret)) {
+			return true
+		}
+	}
+	return false
+}
+
+// redactJSON writes the one JSON value of data to out with secrets masked
+// in its string values, keeping keys, numbers, and booleans as written.
+func (r redactor) redactJSON(out *bytes.Buffer, data []byte) error {
+	type frame struct {
+		object bool
+		items  int
+	}
+	var stack []frame
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.UseNumber()
+	// One encoder writes every scalar, as writeJSON would, into out.
+	enc := json.NewEncoder(out)
+	enc.SetEscapeHTML(false)
+	scalar := func(v any) error {
+		if err := enc.Encode(v); err != nil {
+			return err
+		}
+		out.Truncate(out.Len() - 1)
+		return nil
+	}
+	for {
+		tok, err := dec.Token()
+		if errors.Is(err, io.EOF) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		isKey := false
+		if delim, ok := tok.(json.Delim); !ok || (delim != '}' && delim != ']') {
+			if n := len(stack); n > 0 {
+				top := &stack[n-1]
+				switch {
+				case top.object && top.items%2 == 1:
+					out.WriteByte(':')
+				case top.items > 0:
+					out.WriteByte(',')
+				}
+				isKey = top.object && top.items%2 == 0
+				top.items++
+			}
+		}
+		switch t := tok.(type) {
+		case json.Delim:
+			out.WriteString(t.String())
+			if t == '{' || t == '[' {
+				stack = append(stack, frame{object: t == '{'})
+			} else {
+				stack = stack[:len(stack)-1]
+			}
+		case string:
+			if !isKey {
+				t = r.apply(t)
+			}
+			if err := scalar(t); err != nil {
+				return err
+			}
+		case json.Number:
+			out.WriteString(string(t))
+		default:
+			if err := scalar(t); err != nil {
+				return err
+			}
+		}
+	}
 }

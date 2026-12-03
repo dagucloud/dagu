@@ -90,9 +90,9 @@ func TestSheetOperationsPublishSheets(t *testing.T) {
 	assert.Equal(t, "Sheet \"October\" left as it is in book.xlsx; skipped\n", skipped.stdout.String())
 	assert.Equal(t, "warning: sheet \"October\" already exists; nothing added\n", skipped.stderr.String())
 
-	renamed, err := newTestWriter(t, dir, opSheet, map[string]any{"path": "book.xlsx", "operation": "rename", "sheet": "October", "to": "Archive", "position": 1})
+	_, err = newTestWriter(t, dir, opSheet, map[string]any{"path": "book.xlsx", "operation": "rename", "sheet": "October", "to": "Archive", "position": 1})
 	require.ErrorContains(t, err, "position is only valid for add and copy")
-	renamed, err = newTestWriter(t, dir, opSheet, map[string]any{"path": "book.xlsx", "operation": "rename", "sheet": "October", "to": "Archive"})
+	renamed, err := newTestWriter(t, dir, opSheet, map[string]any{"path": "book.xlsx", "operation": "rename", "sheet": "October", "to": "Archive"})
 	require.NoError(t, err)
 	require.NoError(t, renamed.exec.Run(context.Background()))
 	assert.Equal(t, "Renamed sheet \"October\" to \"Archive\" in book.xlsx\n", renamed.stdout.String())

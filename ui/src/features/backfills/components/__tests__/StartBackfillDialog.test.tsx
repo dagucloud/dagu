@@ -1,8 +1,14 @@
 // Copyright (C) 2026 Yota Hamada
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   BackfillOnFailure,
   BackfillPlanSlotAction,
@@ -10,11 +16,16 @@ import {
   BackfillStatus,
   type components,
 } from '@/api/v1/schema';
+import { UserPreferencesProvider } from '@/contexts/UserPreference';
+import { I18nProvider } from '@/i18n/I18nProvider';
 import {
   type BackfillTarget,
   loadsRange,
   StartBackfillDialog,
 } from '../StartBackfillDialog';
+import { preloadStaticCatalogs } from '@/test/catalogs';
+
+preloadStaticCatalogs();
 
 type BackfillPlan = components['schemas']['BackfillPlan'];
 
@@ -25,9 +36,16 @@ vi.mock('@/hooks/api', () => ({
   useClient: () => ({ POST: post }),
   useQuery: () => ({ data: details.dag ? { dag: details.dag } : undefined }),
 }));
-vi.mock('@/contexts/AuthContext', () => ({ useCanManageProfiles: () => true }));
+/** Whether the user is an administrator, which a test may set. */
+const auth = vi.hoisted(() => ({ admin: true }));
+vi.mock('@/contexts/AuthContext', () => ({
+  useCanManageProfiles: () => true,
+  useIsAdmin: () => auth.admin,
+}));
 vi.mock('@/features/dags/hooks/useProfiles', () => ({
-  useProfiles: () => ({ activeProfiles: [{ name: 'night' }] }),
+  useProfiles: () => ({
+    activeProfiles: [{ name: 'night' }, { name: 'prod', protected: true }],
+  }),
 }));
 
 function plan(revision: string, runs: number): BackfillPlan {
@@ -65,9 +83,18 @@ const lastBody = () =>
 
 describe('StartBackfillDialog', () => {
   beforeEach(() => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
     post.mockReset();
     details.dag = undefined;
+    auth.admin = true;
   });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  // The dialog asks for a plan 400 ms after the last change. A test moves the
+  // clock past that instead of waiting for it.
+  const replan = () => act(() => vi.advanceTimersByTimeAsync(400));
 
   // A missed span opens with its bounds as fire times, sent unchanged until
   // one is edited. An edited bound keeps the offset the span was recorded
@@ -95,6 +122,7 @@ describe('StartBackfillDialog', () => {
       '2026-11-01T09:00'
     );
     expect(screen.getByText('Times are in UTC+09:00.')).toBeInTheDocument();
+    await replan();
     await waitFor(() =>
       expect(lastBody()).toMatchObject({
         from: '2026-11-01T09:00:00+09:00',
@@ -105,6 +133,7 @@ describe('StartBackfillDialog', () => {
     fireEvent.change(screen.getByLabelText('Last fire time'), {
       target: { value: '2026-11-01T12:00' },
     });
+    await replan();
     await waitFor(() =>
       expect(lastBody()).toMatchObject({
         from: '2026-11-01T09:00:00+09:00',
@@ -130,6 +159,7 @@ describe('StartBackfillDialog', () => {
       from: '2026-10-01T00:00:00Z',
     });
 
+    await replan();
     expect(await screen.findByText('Runs 2 slots')).toBeInTheDocument();
     expect(
       screen.getByRole('radio', { name: /^Fill gaps\s*2$/ })
@@ -169,8 +199,40 @@ describe('StartBackfillDialog', () => {
     fireEvent.change(screen.getByLabelText('Profile'), {
       target: { value: 'night' },
     });
+    await replan();
     await waitFor(() =>
       expect(lastBody()).toMatchObject({ profile: 'night', dryRun: true })
+    );
+  });
+
+  // The server refuses a protected profile to anyone but an administrator,
+  // so the list shows it to others without letting them choose it.
+  it('lets only an administrator choose a protected profile', async () => {
+    post.mockResolvedValue({ data: { plan: plan('r1', 2) } });
+    auth.admin = false;
+    renderDialog({ kind: 'range', from: '2026-10-01T00:00:00Z' });
+    fireEvent.click(await screen.findByRole('button', { name: /^Options/ }));
+
+    expect(
+      screen.getByRole('option', { name: 'prod (admin only)' })
+    ).toBeDisabled();
+    expect(screen.getByRole('option', { name: 'night' })).toBeEnabled();
+  });
+
+  it('plans with a protected profile for an administrator', async () => {
+    post.mockResolvedValue({ data: { plan: plan('r1', 2) } });
+    renderDialog({ kind: 'range', from: '2026-10-01T00:00:00Z' });
+    fireEvent.click(await screen.findByRole('button', { name: /^Options/ }));
+
+    expect(
+      screen.getByRole('option', { name: 'prod (protected)' })
+    ).toBeEnabled();
+    fireEvent.change(screen.getByLabelText('Profile'), {
+      target: { value: 'prod' },
+    });
+    await replan();
+    await waitFor(() =>
+      expect(lastBody()).toMatchObject({ profile: 'prod', dryRun: true })
     );
   });
 
@@ -187,10 +249,12 @@ describe('StartBackfillDialog', () => {
     fireEvent.click(await screen.findByRole('button', { name: /^Options/ }));
     const region = screen.getByLabelText(/region/);
     expect(region).toHaveValue('us');
+    await replan();
     await waitFor(() => expect(lastBody()).toMatchObject({ dryRun: true }));
     expect(lastBody()).not.toHaveProperty('params');
 
     fireEvent.change(region, { target: { value: 'eu' } });
+    await replan();
     await waitFor(() =>
       expect(lastBody()).toMatchObject({
         params: '[{"region":"eu"}]',
@@ -216,6 +280,7 @@ describe('StartBackfillDialog', () => {
     fireEvent.change(screen.getByLabelText(/size/), {
       target: { value: 'large' },
     });
+    await replan();
     await waitFor(() =>
       expect(lastBody()).toMatchObject({ params: '[{"size":"large"}]' })
     );
@@ -252,6 +317,7 @@ describe('StartBackfillDialog', () => {
       from: '2026-10-01T00:00:00Z',
     });
 
+    await replan();
     fireEvent.click(
       await screen.findByRole('button', { name: 'Start 2 runs' })
     );
@@ -263,9 +329,11 @@ describe('StartBackfillDialog', () => {
     post.mockResolvedValue({ data: { plan: plan('r1', 5) } });
     renderDialog({ kind: 'range', from: '2026-10-01T00:00:00Z' });
 
+    await replan();
     fireEvent.click(
       await screen.findByRole('radio', { name: /Redo everything/ })
     );
+    await replan();
     const confirm = await screen.findByRole('checkbox', {
       name: 'Run 2 slots that succeeded again',
     });
@@ -294,9 +362,11 @@ describe('StartBackfillDialog', () => {
     );
     renderDialog({ kind: 'range', from: '2026-10-01T00:00:00Z' });
 
+    await replan();
     fireEvent.click(
       await screen.findByRole('radio', { name: /Redo everything/ })
     );
+    await replan();
     fireEvent.click(
       await screen.findByRole('checkbox', {
         name: 'Run 2 slots that succeeded again',
@@ -319,6 +389,7 @@ describe('StartBackfillDialog', () => {
       slots: ['2026-10-01T02:00:00Z', '2026-10-02T02:00:00Z'],
     });
 
+    await replan();
     expect(await screen.findByText('Runs 2 slots')).toBeInTheDocument();
     expect(screen.queryByRole('radio', { name: /Fill gaps/ })).toBeNull();
     expect(lastBody()).toMatchObject({
@@ -335,6 +406,7 @@ describe('StartBackfillDialog', () => {
         () => new Promise((resolve) => (answer = resolve))
       );
     renderDialog({ kind: 'range', from: '2026-10-01T00:00:00Z' });
+    await replan();
     await screen.findByText('Runs 2 slots');
 
     fireEvent.click(
@@ -342,11 +414,53 @@ describe('StartBackfillDialog', () => {
     );
     expect(screen.getByRole('button', { name: 'Start 2 runs' })).toBeDisabled();
 
+    await replan();
     await waitFor(() => expect(post).toHaveBeenCalledTimes(2));
     answer({ data: { plan: plan('r2', 3) } });
     await waitFor(() =>
       expect(screen.getByRole('button', { name: 'Start 3 runs' })).toBeEnabled()
     );
+  });
+
+  describe('in French', () => {
+    afterEach(() => {
+      localStorage.clear();
+    });
+
+    // With no run to start, the disabled button still shows the count.
+    // French writes 0 in the singular, so the label puts the count in
+    // brackets, away from the noun.
+    it('labels a plan with no run', async () => {
+      localStorage.setItem(
+        'user_preferences',
+        JSON.stringify({ locale: 'fr' })
+      );
+      post.mockResolvedValue({
+        data: {
+          plan: { ...plan('r1', 0), runCounts: { none: 0, failed: 0, all: 0 } },
+        },
+      });
+      render(
+        <UserPreferencesProvider>
+          <I18nProvider>
+            <StartBackfillDialog
+              fileName="etl"
+              remoteNode="local"
+              target={{ kind: 'range', from: '2026-10-01T00:00:00Z' }}
+              open
+              onOpenChange={vi.fn()}
+              onStarted={vi.fn()}
+            />
+          </I18nProvider>
+        </UserPreferencesProvider>
+      );
+
+      await replan();
+      expect(await screen.findByText(/^Rien à exécuter/)).toBeInTheDocument();
+      expect(
+        screen.getByRole('button', { name: 'Démarrer les exécutions (0)' })
+      ).toBeDisabled();
+    });
   });
 });
 

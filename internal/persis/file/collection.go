@@ -212,7 +212,7 @@ func (c *Collection) RecordVersion(_ context.Context, id string) (string, error)
 	if err != nil {
 		return "", err
 	}
-	info, err := os.Stat(c.existingPath(id, path))
+	info, err := fileutil.Stat(c.existingPath(id, path))
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			return "", persis.ErrNotFound
@@ -483,7 +483,9 @@ func (c *Collection) readFile(path, id string) (*persis.Record, error) {
 		return nil, fmt.Errorf("file backend: %w at %q: invalid JSON", persis.ErrCorrupt, path)
 	}
 
-	info, err := os.Stat(path)
+	// On Windows, a stat fails with "Access is denied" while another
+	// writer is deleting the file; fileutil.Stat retries that error.
+	info, err := fileutil.Stat(path)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			return nil, persis.ErrNotFound
@@ -655,6 +657,11 @@ func (c *Collection) walkRoots(prefix string) ([]string, error) {
 				roots = append(roots, root)
 			}
 		}
+	}
+	// The collection directory holds every other root, so walking it alone
+	// visits each record once.
+	if slices.Contains(roots, c.dir) {
+		return []string{c.dir}, nil
 	}
 	return roots, nil
 }

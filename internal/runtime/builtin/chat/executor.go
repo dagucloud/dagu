@@ -28,6 +28,7 @@ import (
 	_ "github.com/dagucloud/dagu/v2/internal/llm/allproviders"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
 	"github.com/dagucloud/dagu/v2/internal/runtime/builtin/internal/agentstep"
+	"github.com/dagucloud/dagu/v2/internal/runtime/builtin/internal/agenttools"
 	"github.com/dagucloud/dagu/v2/internal/runtime/executor"
 )
 
@@ -90,8 +91,8 @@ type Executor struct {
 	filesChars int
 
 	// Tool calling support
-	toolRegistry *ToolRegistry
-	toolExecutor *ToolExecutor
+	toolRegistry *agenttools.ToolRegistry
+	toolExecutor *agenttools.ToolExecutor
 
 	// Collected sub-runs from tool executions for UI drill-down
 	collectedSubRuns []ir.SubDAGRun
@@ -102,6 +103,18 @@ type Executor struct {
 	// answer is the output_schema the model answers through the respond
 	// tool, when the step declares one.
 	answer *answerSchema
+
+	// retry replaces llmpkg.DefaultLogicalRetryConfig when its MaxAttempts
+	// is set.
+	retry llmpkg.LogicalRetryConfig
+}
+
+// retryConfig returns how a failed model request is retried.
+func (e *Executor) retryConfig() llmpkg.LogicalRetryConfig {
+	if e.retry.MaxAttempts > 0 {
+		return e.retry
+	}
+	return llmpkg.DefaultLogicalRetryConfig()
 }
 
 // newChatExecutor creates a new chat executor from a step configuration.
@@ -176,7 +189,7 @@ func newChatExecutor(ctx context.Context, step ir.Step) (executor.Executor, erro
 
 	// Initialize tool registry if tools are configured
 	if cfg.HasTools() {
-		registry, err := NewToolRegistry(ctx, cfg.Tools)
+		registry, err := agenttools.BuildToolRegistry(ctx, cfg)
 		if err != nil {
 			return nil, fmt.Errorf("failed to initialize tool registry: %w", err)
 		}
@@ -539,7 +552,7 @@ func (e *Executor) runSimpleForModel(ctx context.Context, provider llmpkg.Provid
 			return err
 		}
 	} else {
-		resp, err := llmpkg.ChatWithRetry(ctx, retryingChatProvider{Provider: provider}, req, llmpkg.DefaultLogicalRetryConfig())
+		resp, err := llmpkg.ChatWithRetry(ctx, retryingChatProvider{Provider: provider}, req, e.retryConfig())
 		if err != nil {
 			return fmt.Errorf("chat request failed: %w", err)
 		}
@@ -582,7 +595,7 @@ func (e *Executor) runWithToolsForModel(ctx context.Context, provider llmpkg.Pro
 	workDir := runtime.GetEnv(ctx).WorkingDir
 
 	// Initialize tool executor for running DAGs
-	e.toolExecutor = NewToolExecutor(e.toolRegistry, workDir)
+	e.toolExecutor = agenttools.NewToolExecutor(e.toolRegistry, workDir)
 
 	// Get tools in LLM format
 	tools := e.toolRegistry.ToLLMTools()
@@ -652,7 +665,7 @@ func (e *Executor) executeToolStep(
 	}
 
 	// Execute request
-	resp, err := llmpkg.ChatWithRetry(ctx, retryingChatProvider{Provider: provider}, req, llmpkg.DefaultLogicalRetryConfig())
+	resp, err := llmpkg.ChatWithRetry(ctx, retryingChatProvider{Provider: provider}, req, e.retryConfig())
 	if err != nil {
 		return false, fmt.Errorf("chat request failed: %w", err)
 	}
@@ -673,7 +686,7 @@ func (e *Executor) executeToolStep(
 }
 
 func (e *Executor) runStreamForModel(ctx context.Context, provider llmpkg.Provider, req *llmpkg.ChatRequest) (string, *llmpkg.Usage, error) {
-	retryCfg := llmpkg.DefaultLogicalRetryConfig()
+	retryCfg := e.retryConfig()
 	req = llmpkg.NormalizeChatRequest(req)
 
 	for attempt := 1; attempt <= retryCfg.MaxAttempts; attempt++ {

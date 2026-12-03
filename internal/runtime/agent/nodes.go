@@ -10,13 +10,13 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/cmdutil"
 	cmnvalue "github.com/dagucloud/dagu/v2/internal/cmn/value"
 	"github.com/dagucloud/dagu/v2/internal/inventory"
 	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/runtime/builtin/ssh"
+	"github.com/dagucloud/dagu/v2/internal/runctx"
 	secretref "github.com/dagucloud/dagu/v2/internal/secret/ref"
 	"github.com/dagucloud/dagu/v2/internal/spec"
+	"github.com/dagucloud/dagu/v2/internal/sshconn"
 )
 
 // localWorkerID is the worker ID of a run on the Dagu host itself.
@@ -26,49 +26,85 @@ const localWorkerID = "local"
 const defaultSSHPort = "22"
 
 // boundNodeOf returns the node a run is bound to. A retry keeps the binding of
-// the run it retries.
-func boundNodeOf(opts Options) string {
-	if opts.BoundNode == "" && opts.RetryTarget != nil {
+// the run it retries, and a node: required DAG started with one node is
+// bound to it.
+func boundNodeOf(dag *ir.DAG, opts Options) string {
+	if opts.BoundNode != "" {
+		return opts.BoundNode
+	}
+	if opts.RetryTarget != nil && opts.RetryTarget.BoundNode != "" {
 		return opts.RetryTarget.BoundNode
 	}
-	return opts.BoundNode
+	if listed := targetNodesOf(opts); dag != nil && dag.NodeRequired && len(listed) == 1 {
+		return listed[0]
+	}
+	return ""
 }
 
-// nodeTargetingError fails, before any step starts, a run that uses node
-// targeting (RFC 013) in a way that is not built yet:
-//
-//   - a node: required DAG started without a node;
-//   - a run on a worker that is bound to a node or has a step that sets
-//     nodes.
-func nodeTargetingError(dag *ir.DAG, boundNode, workerID string) error {
-	if dag.NodeRequired && boundNode == "" {
-		return fmt.Errorf("DAG %q declares node: required, so it runs only bound to a node, as the child of a dag.run step with nodes", dag.Name)
+// targetNodesOf returns the nodes a run is narrowed to. A retry keeps the
+// list of the run it retries.
+func targetNodesOf(opts Options) []string {
+	if len(opts.TargetNodes) == 0 && opts.RetryTarget != nil {
+		return opts.RetryTarget.TargetNodes
 	}
-	if workerID == "" || workerID == localWorkerID {
+	return opts.TargetNodes
+}
+
+// nodeListOf returns the record of what a narrowed run's steps with nodes do
+// with its list. A dag.run child run adds to its parent's, and a retry
+// continues the record of the attempt it retries.
+func nodeListOf(opts Options) *runctx.NodeListOutcome {
+	if opts.NodeList != nil {
+		return opts.NodeList
+	}
+	if len(targetNodesOf(opts)) == 0 {
 		return nil
 	}
-	if boundNode != "" {
-		return fmt.Errorf("the run is bound to inventory node %q, and running a bound run on a worker is not available yet", boundNode)
+	var from *ir.NodeListRecord
+	if opts.RetryTarget != nil {
+		from = opts.RetryTarget.NodeList
 	}
-	for _, step := range allSteps(dag) {
-		if step.Nodes != nil {
-			return fmt.Errorf("step %q sets nodes, and running a step on inventory nodes from a worker is not available yet", step.Name)
-		}
+	return runctx.NewNodeListOutcome(from)
+}
+
+// checksNodeList reports whether the run fails when its node list selected
+// no node. A child run does not: its steps count toward its parent's record.
+func (a *Agent) checksNodeList() bool {
+	return len(a.targetNodes) > 0 && a.parentDAGRun.Zero()
+}
+
+// nodeListRecord returns the record a run that checks its node list keeps
+// in its status, so a retry continues it.
+func (a *Agent) nodeListRecord() *ir.NodeListRecord {
+	if !a.checksNodeList() {
+		return nil
+	}
+	return a.nodeList.Record()
+}
+
+// nodeTargetingError fails, before any step starts, a node: required DAG
+// started without a node (RFC 013).
+func nodeTargetingError(dag *ir.DAG, boundNode string) error {
+	if dag.NodeRequired && boundNode == "" {
+		return fmt.Errorf("DAG %q declares node: required, so it runs only bound to a node, as the child of a dag.run step with nodes or started with one node (--node)", dag.Name)
 	}
 	return nil
 }
 
-// nodeBinding is the inventory node a bound run runs on, with the node it
-// connects through.
+// nodeBinding is the node a bound run runs on, with the node it connects
+// through.
 type nodeBinding struct {
 	node    inventory.ResolvedNode
 	bastion *inventory.ResolvedNode
-	// connects reports a run with a step that reaches the node over SSH.
+	// connects reports a run bound to an SSH node with a step that reaches
+	// the node over SSH.
 	connects bool
 }
 
 // lookupBoundNode reads the node a bound run runs on from the project's
-// inventories. It returns nil for a run that is not bound.
+// nodes. A run bound to a worker node runs only on that worker, and its
+// steps run there, so it reaches no node over SSH. It returns nil for a run
+// that is not bound.
 func (a *Agent) lookupBoundNode(ctx context.Context) (*nodeBinding, error) {
 	if a.boundNode == "" {
 		return nil, nil
@@ -76,7 +112,7 @@ func (a *Agent) lookupBoundNode(ctx context.Context) (*nodeBinding, error) {
 	if a.nodeSelector == nil {
 		return nil, fmt.Errorf("the run is bound to node %q, but the node inventory is not available", a.boundNode)
 	}
-	nodes, err := a.nodeSelector.Nodes(ctx)
+	nodes, err := a.nodeSelector.Named(ctx, []string{a.boundNode})
 	if err != nil {
 		return nil, fmt.Errorf("failed to read node %q: %w", a.boundNode, err)
 	}
@@ -91,10 +127,20 @@ func (a *Agent) lookupBoundNode(ctx context.Context) (*nodeBinding, error) {
 	switch {
 	case node == nil:
 		return nil, fmt.Errorf("node %q is not in the project's inventories", a.boundNode)
+	case node.Kind == inventory.NodeKindWorker && !a.runsOnWorker(node.Name):
+		return nil, fmt.Errorf("the run is bound to worker node %q, so it runs only on that worker", node.Name)
+	case node.Kind == inventory.NodeKindWorker:
+		steps := allSteps(a.dag)
+		if i := slices.IndexFunc(steps, connectsToNode); i >= 0 {
+			return nil, fmt.Errorf("step %q connects to its node over SSH, but worker node %q has no SSH connection; set with.host, or keep worker nodes out of the step's selector", steps[i].Name, node.Name)
+		}
 	case node.Disabled:
 		return nil, fmt.Errorf("node %q is disabled", node.Name)
 	}
-	binding := &nodeBinding{node: *node, connects: slices.ContainsFunc(allSteps(a.dag), reachesNode)}
+	binding := &nodeBinding{
+		node:     *node,
+		connects: node.Kind == inventory.NodeKindSSH && slices.ContainsFunc(allSteps(a.dag), reachesNode),
+	}
 	if node.Bastion != "" {
 		if binding.bastion = find(node.Bastion); binding.bastion == nil {
 			return nil, fmt.Errorf("bastion %q of node %q is not in the project's inventories", node.Bastion, node.Name)
@@ -106,14 +152,38 @@ func (a *Agent) lookupBoundNode(ctx context.Context) (*nodeBinding, error) {
 	return binding, nil
 }
 
+// boundWorker returns the worker node the run was started bound to, which a
+// later dispatch of the run keeps: the run's own node when it is bound to a
+// worker node, else what the run it continues recorded.
+func (a *Agent) boundWorker() string {
+	switch {
+	case a.binding != nil && a.binding.node.Kind == inventory.NodeKindWorker:
+		return a.binding.node.Name
+	case a.binding == nil && a.boundNode != "" && a.runsOnWorker(a.boundNode):
+		// The run failed before it read its node, on the worker of its name.
+		return a.boundNode
+	case a.statusSourceTarget() != nil:
+		return a.statusSourceTarget().BoundWorker
+	default:
+		return ""
+	}
+}
+
+// runsOnWorker reports whether the run runs on the worker whose ID is
+// workerID. A run on the Dagu host runs on no worker.
+func (a *Agent) runsOnWorker(workerID string) bool {
+	return a.workerID != "" && a.workerID != localWorkerID && strings.EqualFold(a.workerID, workerID)
+}
+
 // valueNode returns the node as ${node.*} reads it.
 func (b *nodeBinding) valueNode() *cmnvalue.BoundNode {
 	labels := make(map[string]string, len(b.node.Labels))
 	for _, label := range b.node.Labels {
 		labels[label.Key] = label.Value
 	}
+	// A worker node has no port or user.
 	port := nodePort(b.node)
-	if port == "" {
+	if port == "" && b.node.Kind == inventory.NodeKindSSH {
 		port = defaultSSHPort
 	}
 	return &cmnvalue.BoundNode{
@@ -145,49 +215,12 @@ func (b *nodeBinding) credentialRefs() []secretref.Ref {
 	if b == nil || !b.connects {
 		return nil
 	}
-	cfg := ir.SSHConfig{SSHAuth: b.node.Auth}
-	if b.bastion != nil {
-		cfg.Bastion = &ir.BastionConfig{SSHAuth: b.bastion.Auth}
-	}
-	return cfg.SecretRefs("nodes." + b.node.Name)
+	return sshconn.NodeSecretRefs(b.node, b.bastion)
 }
 
-// sshConfig returns the connection to the node, through its bastion. Each hop
-// accepts only its own node's pinned or trusted host key.
-func (b *nodeBinding) sshConfig(trusted ssh.TrustedHostKeys) (ssh.Config, error) {
-	shell, shellArgs, err := splitShell(b.node.Shell)
-	if err != nil {
-		return ssh.Config{}, fmt.Errorf("node %q: invalid shell: %w", b.node.Name, err)
-	}
-	cfg := ssh.Config{
-		User:        b.node.User,
-		Host:        b.node.Host,
-		Port:        nodePort(b.node),
-		SSHAuth:     b.node.Auth,
-		Shell:       shell,
-		ShellArgs:   shellArgs,
-		Timeout:     b.node.Timeout,
-		NodeHostKey: nodeHostKey(b.node, trusted),
-	}
-	if b.bastion != nil {
-		cfg.Bastion = &ssh.BastionConfig{
-			Host:        b.bastion.Host,
-			Port:        nodePort(*b.bastion),
-			User:        b.bastion.User,
-			SSHAuth:     b.bastion.Auth,
-			NodeHostKey: nodeHostKey(*b.bastion, trusted),
-		}
-	}
-	return cfg, nil
-}
-
-func nodeHostKey(node inventory.ResolvedNode, trusted ssh.TrustedHostKeys) *ssh.NodeHostKey {
-	return &ssh.NodeHostKey{
-		Node:         node.Name,
-		Pinned:       node.HostKey,
-		AcceptAnyKey: !node.StrictHostKey,
-		Trusted:      trusted,
-	}
+// sshConfig returns the connection to the node, through its bastion.
+func (b *nodeBinding) sshConfig(trusted sshconn.TrustedHostKeys) (sshconn.Config, error) {
+	return sshconn.NodeConfig(b.node, b.bastion, trusted)
 }
 
 // nodePort returns the node's SSH port, or empty for the default.
@@ -198,28 +231,33 @@ func nodePort(node inventory.ResolvedNode) string {
 	return strconv.Itoa(node.Port)
 }
 
-// splitShell splits a node's shell, such as "bash -e", into the shell and
-// its arguments.
-func splitShell(shell string) (string, []string, error) {
-	if strings.TrimSpace(shell) == "" {
-		return "", nil, nil
-	}
-	return cmdutil.SplitCommand(shell)
-}
-
 // reachesNode reports whether a step of a run bound to an SSH node runs on
 // the node: a command step, or an ssh.run or sftp.* step that names no other
 // host (RFC 013 §Bound runs). Other actions run where the run runs, as under
 // DAG-level ssh.
 func reachesNode(step ir.Step) bool {
+	return connectsToNode(step) || isCommandStep(step)
+}
+
+// connectsToNode reports an ssh.run or sftp.* step that names no host, so it
+// connects to the node the run is bound to.
+func connectsToNode(step ir.Step) bool {
 	switch step.ExecutorConfig.Type {
 	case "ssh", "sftp":
-		_, host := step.ExecutorConfig.Config["host"]
-		_, ip := step.ExecutorConfig.Config["ip"]
-		return !host && !ip
+		return !namesHost(step.ExecutorConfig.Config, "host") && !namesHost(step.ExecutorConfig.Config, "ip")
 	default:
-		return isCommandStep(step)
+		return false
 	}
+}
+
+// namesHost reports whether with sets key to a host. An empty value names
+// none, so it does not reach whatever host an empty address dials.
+func namesHost(with map[string]any, key string) bool {
+	value, ok := with[key]
+	if text, isText := value.(string); isText {
+		return strings.TrimSpace(text) != ""
+	}
+	return ok
 }
 
 // isCommandStep reports whether a step runs on the command executor: a step

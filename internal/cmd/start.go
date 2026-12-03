@@ -31,7 +31,6 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/runtime/executor"
 	"github.com/dagucloud/dagu/v2/internal/service/coordinator"
 	"github.com/dagucloud/dagu/v2/internal/spec"
-	"github.com/dagucloud/dagu/v2/internal/workspace"
 	"github.com/spf13/cobra"
 )
 
@@ -74,6 +73,11 @@ cannot be named in --output-from. The run records the source run of each reused
 output. The deprecated --output <step>.<name>=<value> still sets an output of a
 skipped step directly and takes precedence over both; use --output-from.
 
+A skipped step that changed since the run it carries outputs from (the step, a
+step it depends on, the parameters, the runtime profile, the base config, or the
+top-level settings) is refused, and the error says what changed. Add
+--allow-changed to reuse its outputs anyway; the run records what changed.
+
 Examples:
   echo '"hello world"' | dagu start --params-stdin my_dag
   dagu start my_dag -- P1=foo P2=bar
@@ -81,6 +85,7 @@ Examples:
   dagu start --only build my_dag
   dagu start --only test --only lint --outputs-from 20260101_120000 my_dag -- ENV=dev
   dagu start --only use --output-from slow=20260101_120000 --output-from middle=20260102_090000 my_dag
+  dagu start --only report --outputs-from 20260101_120000 --allow-changed my_dag
 
 This command parses the DAG definition, resolves parameters, and initiates the DAG-run execution.
 `,
@@ -90,7 +95,7 @@ This command parses the DAG definition, resolves parameters, and initiates the D
 }
 
 // Command line flags for the start command
-var startFlags = []commandLineFlag{paramsFlag, paramsStdinFlag, nameFlag, dagRunIDFlag, fromRunIDFlag, parentDAGRunFlag, rootDAGRunFlag, workerLabelFlag, labelsFlag, tagsFlag, defaultWorkingDirFlag, profileFlag, startWorkerIDFlag, attemptIDFlag, triggerTypeFlag, triggerActorFlag, scheduleTimeFlag, scheduledAtFlag, sourceFileFlag, noReuseFlag, onlyFlag, outputsFromFlag, outputFromFlag, outputFlag, reuseFromFlag, recursiveOutputFlag}
+var startFlags = []commandLineFlag{paramsFlag, paramsStdinFlag, nameFlag, dagRunIDFlag, fromRunIDFlag, parentDAGRunFlag, rootDAGRunFlag, workerLabelFlag, nodeFlag, labelsFlag, tagsFlag, defaultWorkingDirFlag, profileFlag, startWorkerIDFlag, attemptIDFlag, triggerTypeFlag, triggerActorFlag, scheduleTimeFlag, scheduledAtFlag, sourceFileFlag, noReuseFlag, onlyFlag, outputsFromFlag, outputFromFlag, outputFlag, allowChangedFlag, reuseFromFlag, recursiveOutputFlag}
 
 var fromRunIDFlag = commandLineFlag{
 	name:  "from-run-id",
@@ -112,6 +117,12 @@ var outputFromFlag = commandLineFlag{
 	name:          "output-from",
 	usage:         "Take the outputs of ONE skipped step from a finished dag-run, as <step>=<run-id>; repeatable; wins over --outputs-from for that step",
 	isStringArray: true,
+}
+
+var allowChangedFlag = commandLineFlag{
+	name:   "allow-changed",
+	usage:  "Reuse the outputs of skipped steps that changed since the run they come from (with --outputs-from or --output-from)",
+	isBool: true,
 }
 
 var reuseFromFlag = commandLineFlag{
@@ -217,6 +228,7 @@ func runStart(ctx *Context, args []string) error {
 		params          string
 		historicNoReuse bool
 		historicSlot    runSlot
+		nodeNames       []string
 	)
 
 	if fromRunID != "" {
@@ -225,6 +237,9 @@ func runStart(ctx *Context, args []string) error {
 		}
 		if len(args) > 1 || ctx.Command.Flags().Changed("params") || ctx.Command.ArgsLenAtDash() != -1 || stdinParamsRequested(ctx) {
 			return fmt.Errorf("parameters cannot be provided when using --from-run-id")
+		}
+		if ctx.Command.Flags().Changed(flagNode) {
+			return errNodeWithFromRunID
 		}
 
 		dagName, err := extractDAGName(ctx, args[0])
@@ -246,6 +261,7 @@ func runStart(ctx *Context, args []string) error {
 		}
 		historicNoReuse = status.NoReuse
 		historicSlot = runSlot{scheduleTime: status.ScheduleTime, window: status.ScheduleWindow()}
+		nodeNames = status.TargetNodes
 
 		snapshot, err := attempt.ReadDAG(ctx)
 		if err != nil {
@@ -253,7 +269,7 @@ func runStart(ctx *Context, args []string) error {
 		}
 
 		params = status.Params
-		dag, err = restoreDAGFromStatus(ctx.Context, snapshot, status, ctx.Persistence.DAGRunRepository)
+		dag, err = ctx.restoreRunDAG(snapshot, status)
 		if err != nil {
 			return fmt.Errorf("failed to restore DAG from status: %w", err)
 		}
@@ -282,6 +298,9 @@ func runStart(ctx *Context, args []string) error {
 		if err := validateStartPositionalParamCount(ctx, args, dag, params); err != nil {
 			return err
 		}
+		if nodeNames, err = nodeFlagValues(ctx); err != nil {
+			return err
+		}
 	}
 
 	if ctx.Command.Flags().Changed(flagWorkerLabel) {
@@ -296,6 +315,13 @@ func runStart(ctx *Context, args []string) error {
 
 	if err := parseAndAppendLabels(ctx, dag); err != nil {
 		return err
+	}
+	targetNodes, err := narrowRun(ctx, dag, nodeNames)
+	if err != nil {
+		return err
+	}
+	if len(targetNodes) > 0 && (len(selection.steps) > 0 || selection.reuseFrom != "") {
+		return fmt.Errorf("--%s cannot be combined with a selected-steps run", flagNode)
 	}
 
 	root, err := determineRootDAGRun(isSubDAGRun, rootRef, dag, dagRunID)
@@ -350,6 +376,7 @@ func runStart(ctx *Context, args []string) error {
 		definitionID:    dagDefinitionIDFromEnv(),
 		noReuse:         noReuse,
 		recursiveOutput: recursiveOutput,
+		targetNodes:     targetNodes,
 	}
 
 	ctx.Context = logger.WithValues(ctx.Context, tag.DAG(dag.Name), tag.RunID(dagRunID))
@@ -399,18 +426,15 @@ func tryExecuteDAG(ctx *Context, dag *ir.DAG, dagRunID string, opts runOptions) 
 	if dag.Type == ir.TypeBuild && opts.workerID != "local" {
 		return dispatch.ErrBuildRequiresLocal
 	}
-	// Check for dispatch to coordinator for distributed execution.
-	// Skip if already running on a worker (workerID != "local").
+	// A run on a worker (workerID != "local") is already placed.
 	if opts.workerID == "local" {
-		coordinatorCli, err := ctx.NewCoordinatorClient()
+		placement, err := placeRun(ctx, dag, opts.targetNodes, "")
 		if err != nil {
 			return err
 		}
-		if dispatch.ShouldDispatchToCoordinator(dag, coordinatorCli != nil, ctx.Config.DefaultExecMode) {
-			if dag.Type == ir.TypeBuild {
-				return dispatch.ErrBuildRequiresLocal
-			}
-			return dispatchToCoordinatorAndWait(ctx, dag, dagRunID, opts, coordinatorCli)
+		if placement.dispatched() {
+			opts.boundWorker = placement.worker
+			return dispatchToCoordinatorAndWait(ctx, dag, dagRunID, opts, placement.client)
 		}
 	}
 
@@ -477,11 +501,7 @@ func getDAGRunInfo(ctx *Context) (dagRunID, rootDAGRun, parentDAGRun string, isS
 func loadDAGWithParams(ctx *Context, args []string, isSubDAGRun bool) (*ir.DAG, string, error) {
 	dagPath := args[0]
 
-	loadOpts := []spec.LoadOption{
-		spec.WithBaseConfig(ctx.Config.Paths.BaseConfig),
-		spec.WithWorkspaceBaseConfigDir(workspace.BaseConfigDir(ctx.Config.Paths.DAGsDir)),
-		spec.WithDAGsDir(ctx.Config.Paths.DAGsDir),
-	}
+	loadOpts := ctx.projectLoadOptions()
 	if definitionID := dagDefinitionIDFromEnv(); definitionID != "" {
 		loadOpts = append(loadOpts, spec.WithDefaultName(
 			fileutil.TrimYAMLFileExtension(filepath.Base(definitionID)),
@@ -556,6 +576,12 @@ func loadDAGWithParams(ctx *Context, args []string, isSubDAGRun bool) (*ir.DAG, 
 	dag, err := spec.Load(ctx, dagPath, loadOpts...)
 	if err != nil {
 		return nil, "", fmt.Errorf("failed to load DAG from %s: %w", dagPath, err)
+	}
+	// A child that dag.run started was resolved by its caller.
+	if !isSubDAGRun {
+		if err := ctx.projectStores.CheckStart(ctx, dag.Location); err != nil {
+			return nil, "", err
+		}
 	}
 	if ctx.Command.Flags().Changed(sourceFileFlag.name) {
 		sourceFile, err := ctx.StringParam(sourceFileFlag.name)
@@ -731,9 +757,15 @@ func withDAGRunAgent(ctx *Context, d *ir.DAG, dagRunID string, opts runOptions, 
 	queuedRun := opts.workerID != "local"
 
 	as := ctx.runtimeStores()
-	extraEnvs, err := prepareDAGTools(ctx, d)
+	extraEnvs, err := opts.prepareTools(ctx, d)
 	if err != nil {
 		return err
+	}
+	runState := persis.NewRunStateStore(ctx.Persistence.DAGRunRepository, opts.preparedAttempt)
+	if opts.testSideEffects == nil {
+		runState = withJobReports(ctx, runState, jobRun{
+			parent: opts.parent, workerID: opts.workerID, keepTrigger: triggerPassed(ctx),
+		})
 	}
 
 	agentInstance := agent.New(
@@ -743,26 +775,29 @@ func withDAGRunAgent(ctx *Context, d *ir.DAG, dagRunID string, opts runOptions, 
 		logFile.Name(),
 		ctx.DAGRunMgr,
 		dr,
-		agent.Options{
+		opts.withTestOptions(agent.Options{
 			ParentDAGRun:             opts.parent,
 			ProgressDisplay:          shouldEnableProgress(ctx),
 			ExtraEnvs:                extraEnvs,
 			WorkerID:                 opts.workerID,
 			AttemptID:                agentAttemptID(opts.attemptID, opts.preparedAttempt),
 			QueuedRun:                queuedRun,
-			RunStateStore:            persis.NewRunStateStore(ctx.Persistence.DAGRunRepository, opts.preparedAttempt),
+			RunStateStore:            runState,
 			StateStore:               ctx.Persistence.StateStore,
 			MaterializationStore:     as.MaterializationStore,
 			NoReuse:                  opts.noReuse,
 			SecretStore:              as.SecretStore,
-			SecretValues:             opts.secretValues,
+			SecretReferenceResolver:  as.SecretResolver,
+			ConnectionChecker:        as.connectionsFor(opts.workerID),
 			ProfileStore:             as.ProfileStore,
-			NodeSelector:             as.Inventory,
+			ProfileResolver:          as.ProfileResolver,
+			NodeSelector:             as.Nodes,
 			HostKeys:                 as.HostKeys,
+			TargetNodes:              opts.targetNodes,
 			ProfileName:              opts.profileName,
 			DAGDefinitionID:          opts.definitionID,
 			ServiceRegistry:          ctx.Persistence.ServiceRegistry,
-			SubWorkflowRunnerFactory: ctx.SubWorkflowRunnerFactory(),
+			SubWorkflowRunnerFactory: ctx.SubWorkflowRunnerFactory(as, opts.workerID),
 			RootDAGRun:               opts.root,
 			PeerConfig:               ctx.Config.Core.Peer,
 			TriggerType:              opts.triggerType,
@@ -774,11 +809,10 @@ func withDAGRunAgent(ctx *Context, d *ir.DAG, dagRunID string, opts runOptions, 
 			Dates:                    opts.dates,
 			DefaultSlot:              opts.defaultSlot,
 			ArtifactDir:              artifactDir,
-			DAGRunLogDir:             ctx.Config.Paths.LogDir,
-			DAGRunArtifactDir:        ctx.Config.Paths.ArtifactDir,
+			DAGRunLogDir:             ctx.projectPaths().LogDir,
+			DAGRunArtifactDir:        ctx.projectPaths().ArtifactDir,
 			ExpandSubRuns:            opts.recursiveOutput,
-			RedirectRoot:             opts.redirectRoot,
-		},
+		}),
 	)
 
 	return run(agentInstance, logFile)
@@ -837,6 +871,9 @@ func remoteSubRunResolver(ctx *Context, cli coordinator.Client, dagName, dagRunI
 func dispatchToCoordinatorAndWait(ctx *Context, d *ir.DAG, dagRunID string, opts runOptions, coordinatorCli coordinator.Client) error {
 	signalCtx, stop := signal.NotifyContext(ctx.Context, syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
+	// The first interrupt releases the handler, so a second one exits at once
+	// for the rest of the command.
+	context.AfterFunc(signalCtx, stop)
 	signalAwareCtx := ctx.WithContext(signalCtx)
 
 	showProgress := shouldEnableProgress(ctx)
@@ -863,7 +900,7 @@ func dispatchToCoordinatorAndWait(ctx *Context, d *ir.DAG, dagRunID string, opts
 	)
 
 	taskOpts := []executor.TaskOption{
-		executor.WithBaseConfig(executor.ResolveBaseConfig(d.BaseConfigData, ctx.Config.Paths.BaseConfig), d.BaseConfigWorkspace),
+		executor.WithBaseConfig(executor.ResolveBaseConfig(d.BaseConfigData, ctx.projectBaseConfigFile()), d.BaseConfigWorkspace),
 	}
 	if len(d.WorkerSelector) > 0 {
 		taskOpts = append(taskOpts, executor.WithWorkerSelector(d.WorkerSelector))
@@ -889,12 +926,29 @@ func dispatchToCoordinatorAndWait(ctx *Context, d *ir.DAG, dagRunID string, opts
 	if opts.triggerActor != "" {
 		taskOpts = append(taskOpts, executor.WithTriggerActor(opts.triggerActor))
 	}
+	if len(opts.targetNodes) > 0 {
+		taskOpts = append(taskOpts, executor.WithTargetNodes(opts.targetNodes))
+	}
+	if opts.boundWorker != "" {
+		taskOpts = append(taskOpts,
+			executor.WithTargetWorkerID(opts.boundWorker),
+			executor.WithBoundNode(opts.boundWorker, ""),
+		)
+	}
 	taskOpts = append(taskOpts, executor.WithTriggerType(opts.triggerType))
 
 	operation := dispatch.DispatchOperationStart
-	if opts.seed != nil {
+	switch {
+	case opts.seed != nil:
 		operation = dispatch.DispatchOperationRetry
 		taskOpts = append(taskOpts, executor.WithPreviousStatus(opts.seed))
+	case opts.retried != nil:
+		operation = dispatch.DispatchOperationRetry
+		taskOpts = append(taskOpts, retryTaskOptions(opts)...)
+	case len(d.Params) > 0:
+		// The worker loads the definition again, so a new run carries the
+		// params it was started with.
+		taskOpts = append(taskOpts, executor.WithTaskParams(strings.Join(spec.QuoteRuntimeParams(d.Params, d.ParamDefs), " ")))
 	}
 
 	task := executor.CreateTask(
@@ -905,7 +959,9 @@ func dispatchToCoordinatorAndWait(ctx *Context, d *ir.DAG, dagRunID string, opts
 		taskOpts...,
 	)
 
-	if err := coordinatorCli.Dispatch(signalAwareCtx, dispatch.DispatchRequest{Task: task}); err != nil {
+	err := dispatchThroughInterrupt(signalCtx, coordinatorCli, dispatch.DispatchRequest{Task: task},
+		coordinator.DefaultConfig().RequestTimeout, func() { noticeInterrupted(ctx, progress) })
+	if err != nil {
 		if opts.seed != nil {
 			intake.MarkSeedFailed(ctx, ctx.Persistence.DAGRunRepository, opts.seed, err)
 		}
@@ -913,7 +969,7 @@ func dispatchToCoordinatorAndWait(ctx *Context, d *ir.DAG, dagRunID string, opts
 	}
 
 	logger.Info(ctx, "DAG dispatched to coordinator; awaiting completion")
-	err := waitForDAGCompletionWithProgress(signalAwareCtx, d, dagRunID, coordinatorCli, progress)
+	err = waitForDAGCompletionWithProgress(signalAwareCtx, d, dagRunID, coordinatorCli, progress, time.After)
 
 	// If context was cancelled (e.g., Ctrl+C), request cancellation on coordinator
 	if signalCtx.Err() != nil {
@@ -921,6 +977,64 @@ func dispatchToCoordinatorAndWait(ctx *Context, d *ir.DAG, dagRunID string, opts
 	}
 
 	return err
+}
+
+// dispatchThroughInterrupt sends req to the coordinator. The coordinator can
+// take a task after its caller gives up on the call, so an interrupt
+// (signalCtx done) does not cut the call short: it stops further retries and
+// fallbacks, gives the attempt in flight timeout to end, and calls notice. The
+// call returns only after notice does. Once the call returns, a run the
+// coordinator took exists there, so a cancellation reaches it. An interrupt
+// before the call sends nothing.
+func dispatchThroughInterrupt(
+	signalCtx context.Context,
+	cli coordinator.Client,
+	req dispatch.DispatchRequest,
+	timeout time.Duration,
+	notice func(),
+) error {
+	if err := signalCtx.Err(); err != nil {
+		return fmt.Errorf("interrupted before the task was sent: %w", err)
+	}
+	attemptsStop := make(chan struct{})
+	callCtx, cancelCall := context.WithCancel(coordinator.WithAttemptStop(context.WithoutCancel(signalCtx), attemptsStop))
+	defer cancelCall()
+	returned := make(chan struct{})
+	watched := make(chan struct{})
+	go func() {
+		defer close(watched)
+		select {
+		case <-returned:
+			return
+		case <-signalCtx.Done():
+		}
+		// The cutoff comes first, since the notice writes to the terminal and
+		// can block.
+		close(attemptsStop)
+		deadline := time.AfterFunc(timeout, cancelCall)
+		defer deadline.Stop()
+		notice()
+		<-returned
+	}()
+	err := cli.Dispatch(callCtx, req)
+	close(returned)
+	// The notice comes before the caller reports how the call ended.
+	<-watched
+	return err
+}
+
+// interruptedNotice tells the user what an interrupted dispatch waits for.
+const interruptedNotice = "Interrupted: waiting for the coordinator to admit the run so it can be cancelled (Ctrl+C again to exit now)"
+
+// noticeInterrupted shows interruptedNotice. On a terminal the progress
+// display owns stderr and the logger is quiet, so the notice goes through the
+// display there.
+func noticeInterrupted(ctx context.Context, progress *RemoteProgressDisplay) {
+	if progress != nil {
+		progress.notice(interruptedNotice)
+		return
+	}
+	logger.Info(ctx, interruptedNotice)
 }
 
 // handleDistributedCancellation handles the cancellation of a distributed DAG run when a signal is received.
@@ -960,11 +1074,52 @@ func handleDistributedCancellation(ctx context.Context, dag *ir.DAG, dagRunID st
 	}
 }
 
+// Status polls of a dispatched run start at statusPollMinInterval and slow
+// down to statusPollMaxInterval while the run shows no change.
+const (
+	statusPollMinInterval = time.Second
+	statusPollMaxInterval = 5 * time.Second
+)
+
+// statusPollBackoff spaces status polls. The interval doubles after each
+// poll that shows no change, up to statusPollMaxInterval, and returns to
+// statusPollMinInterval after a change.
+type statusPollBackoff struct {
+	interval time.Duration
+}
+
+func (b *statusPollBackoff) next(changed bool) time.Duration {
+	if changed || b.interval == 0 {
+		b.interval = statusPollMinInterval
+	} else {
+		b.interval = min(2*b.interval, statusPollMaxInterval)
+	}
+	return b.interval
+}
+
+// sameRunProgress reports whether two polled statuses show the same run
+// status, worker, and step states, which is all the progress display shows.
+func sameRunProgress(a, b *ir.DAGRunStatus) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	if a.Status != b.Status || a.WorkerID != b.WorkerID || len(a.Nodes) != len(b.Nodes) {
+		return false
+	}
+	for i := range a.Nodes {
+		if a.Nodes[i].Status != b.Nodes[i].Status {
+			return false
+		}
+	}
+	return true
+}
+
 // waitForDAGCompletionWithProgress polls the coordinator until the DAG run completes.
-// Progress display is managed by the caller.
-func waitForDAGCompletionWithProgress(ctx *Context, d *ir.DAG, dagRunID string, coordinatorCli coordinator.Client, progress *RemoteProgressDisplay) error {
-	ticker := time.NewTicker(1 * time.Second)
-	defer ticker.Stop()
+// Progress display is managed by the caller. after paces the polls.
+func waitForDAGCompletionWithProgress(ctx *Context, d *ir.DAG, dagRunID string, coordinatorCli coordinator.Client, progress *RemoteProgressDisplay, after func(time.Duration) <-chan time.Time) error {
+	var backoff statusPollBackoff
+	var last *ir.DAGRunStatus
+	wait := after(backoff.next(true))
 
 	logTicker := time.NewTicker(15 * time.Second)
 	defer logTicker.Stop()
@@ -983,7 +1138,7 @@ func waitForDAGCompletionWithProgress(ctx *Context, d *ir.DAG, dagRunID string, 
 				logger.Info(ctx, "Waiting for DAG completion...", tag.RunID(dagRunID))
 			}
 
-		case <-ticker.C:
+		case <-wait:
 			resp, err := coordinatorCli.GetDAGRunStatus(ctx, d.Name, dagRunID, nil)
 			if err != nil {
 				consecutiveErrors++
@@ -993,11 +1148,21 @@ func waitForDAGCompletionWithProgress(ctx *Context, d *ir.DAG, dagRunID string, 
 				if consecutiveErrors >= maxConsecutiveErrors {
 					return fmt.Errorf("lost connection to coordinator after %d attempts: %w", consecutiveErrors, err)
 				}
+				// Errors keep the minimum interval so the limit above still
+				// spans about ten seconds.
+				wait = after(backoff.next(true))
 				continue
 			}
 			consecutiveErrors = 0 // Reset on success
 
-			if resp == nil || resp.Status == nil {
+			var current *ir.DAGRunStatus
+			if resp != nil {
+				current = resp.Status
+			}
+			changed := !sameRunProgress(last, current)
+			last = current
+			if current == nil {
+				wait = after(backoff.next(changed))
 				continue
 			}
 
@@ -1007,7 +1172,7 @@ func waitForDAGCompletionWithProgress(ctx *Context, d *ir.DAG, dagRunID string, 
 			}
 
 			dagStatus := resp.Status
-			if !dagStatus.Status.IsActive() {
+			if dagStatus.Status.IsTerminal() {
 				if dagStatus.Status.IsSuccess() {
 					logger.Info(ctx, "DAG completed successfully", tag.RunID(dagRunID))
 					return nil
@@ -1017,6 +1182,7 @@ func waitForDAGCompletionWithProgress(ctx *Context, d *ir.DAG, dagRunID string, 
 				}
 				return fmt.Errorf("DAG run failed with status: %s", dagStatus.Status)
 			}
+			wait = after(backoff.next(changed))
 		}
 	}
 }

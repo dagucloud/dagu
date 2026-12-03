@@ -17,6 +17,8 @@ import (
 )
 
 func TestWarnWorkspaceDeprecation(t *testing.T) {
+	t.Parallel()
+
 	t.Run("OneWarningNamesEverySetting", func(t *testing.T) {
 		var output bytes.Buffer
 		srv := &Server{workspaceDeprecation: deprecation.Sources{ConfigKeys: []string{

@@ -173,7 +173,7 @@ func elementTurn(turn recordedTurn) bool {
 
 // describeRecorded summarizes a recorded action replayed on its element.
 func describeRecorded(rec recordedAction, at image.Point) string {
-	switch rec.Action.Kind {
+	switch rec.Action.Kind { //nolint:exhaustive // Every other recorded kind acts at a point on its element.
 	case computeruse.KindType:
 		return fmt.Sprintf("type %q into %s", rec.Action.Text, rec.Element.describe())
 	case computeruse.KindKey, computeruse.KindHoldKey:
@@ -227,7 +227,7 @@ func (r *run) awaitChecked(ctx context.Context, els desktop.Elements, rec record
 		if !time.Now().Before(deadline) {
 			return reason, nil
 		}
-		if err := sleep(ctx, min(exactPollInterval, time.Until(deadline))); err != nil {
+		if err := sleep(ctx, min(r.exec.pacing.exactPoll, time.Until(deadline))); err != nil {
 			return "", err
 		}
 	}
@@ -434,7 +434,7 @@ func (r *run) resolveElement(ctx context.Context, index int, els desktop.Element
 		if !time.Now().Before(deadline) {
 			return desktop.Element{}, reason, nil
 		}
-		if err := r.pollSleep(ctx, min(exactPollInterval, time.Until(deadline))); err != nil {
+		if err := r.pollSleep(ctx, min(r.exec.pacing.exactPoll, time.Until(deadline))); err != nil {
 			return desktop.Element{}, "", err
 		}
 	}
@@ -472,7 +472,7 @@ func (r *run) bringForward(ctx context.Context, index int, app, title string) {
 		return
 	}
 	logAction(r.timeline, index, fmt.Sprintf("bringing %q to the front", target.Title))
-	_ = sleep(ctx, foregroundSettle)
+	_ = sleep(ctx, r.exec.pacing.foreground)
 }
 
 // recordedWindow chooses the window bringForward raises, or returns nil
@@ -765,7 +765,7 @@ func (r *run) direct(ctx context.Context, index, position, total int, els deskto
 				if !time.Now().Before(deadline) {
 					return false, fmt.Sprintf("%s could not be %s within %s at turn %d of %d: %s", rec.Element.describe(), patternVerbs[pattern], findWithin, position+1, total, directReason(err)), nil
 				}
-				if err := sleep(ctx, min(exactPollInterval, time.Until(deadline))); err != nil {
+				if err := sleep(ctx, min(r.exec.pacing.exactPoll, time.Until(deadline))); err != nil {
 					return false, "", err
 				}
 				again, reason, err := r.resolveElement(ctx, index, els, *rec.Element, 0)
@@ -889,7 +889,7 @@ func (r *run) replayByElement(ctx context.Context, index, position, total int, t
 				}
 			}
 			var at image.Point
-			switch action.Kind {
+			switch action.Kind { //nolint:exhaustive // Every other recorded kind acts at a point on its element.
 			case computeruse.KindType, computeruse.KindKey, computeruse.KindHoldKey:
 				if err := els.Focus(found); err != nil {
 					return fmt.Sprintf("%s could not take the focus at turn %d of %d: %v", rec.Element.describe(), position+1, total, err), nil
@@ -1010,7 +1010,7 @@ func (r *run) awaitLandmarks(ctx context.Context, index int, els desktop.Element
 		if !time.Now().Before(deadline) {
 			return reason, nil
 		}
-		if err := r.pollSleep(ctx, min(exactPollInterval, time.Until(deadline))); err != nil {
+		if err := r.pollSleep(ctx, min(r.exec.pacing.exactPoll, time.Until(deadline))); err != nil {
 			return "", err
 		}
 	}

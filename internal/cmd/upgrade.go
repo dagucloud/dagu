@@ -4,14 +4,12 @@
 package cmd
 
 import (
-	"bufio"
 	"context"
 	"fmt"
+	"io"
 	"os"
 	"strings"
 
-	"github.com/dagucloud/dagu/v2/internal/persis"
-	"github.com/dagucloud/dagu/v2/internal/persis/file"
 	"github.com/dagucloud/dagu/v2/internal/upgrade"
 	"github.com/spf13/cobra"
 	"golang.org/x/term"
@@ -101,10 +99,7 @@ func runUpgrade(ctx *Context, _ []string) error {
 		return fmt.Errorf("%s", reason)
 	}
 
-	upgradeStore, err := file.NewUpgradeCheckStore(
-		ctx.Config,
-		ctx.backend.Collection(persis.CollectionUpgradeCheck),
-	)
+	upgradeStore, err := ctx.serverStores.UpgradeCheckStore()
 	if err != nil {
 		return fmt.Errorf("failed to create upgrade check store: %w", err)
 	}
@@ -258,7 +253,7 @@ func confirm(prompt string, defaultYes bool) bool {
 	}
 	fmt.Printf("%s %s: ", prompt, choices)
 
-	response, err := bufio.NewReader(os.Stdin).ReadString('\n')
+	response, err := readLine(os.Stdin)
 	if err != nil {
 		return false
 	}
@@ -270,5 +265,25 @@ func confirm(prompt string, defaultYes bool) bool {
 		return true
 	default:
 		return false
+	}
+}
+
+// readLine reads one line from r, without its newline. It reads a byte at a
+// time, so the input after the line stays for the next prompt. A line that
+// ends without a newline is an error.
+func readLine(r io.Reader) (string, error) {
+	var line []byte
+	b := make([]byte, 1)
+	for {
+		n, err := r.Read(b)
+		if n > 0 {
+			if b[0] == '\n' {
+				return string(line), nil
+			}
+			line = append(line, b[0])
+		}
+		if err != nil {
+			return string(line), err
+		}
 	}
 }

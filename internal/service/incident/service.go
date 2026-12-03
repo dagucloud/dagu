@@ -25,6 +25,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/dagucloud/dagu/v2/internal/cmn/netutil"
 	"github.com/dagucloud/dagu/v2/internal/cmn/stringutil"
 	"github.com/dagucloud/dagu/v2/internal/eventstore"
 	incidentmodel "github.com/dagucloud/dagu/v2/internal/incident"
@@ -40,6 +41,9 @@ type Service struct {
 	incidentsEnabled func() bool
 	publicURL        func() string
 	retry            DeliveryRetryConfig
+	// projectsEnabled keeps a DAG's workspace label from choosing the
+	// policies its DAG policy inherits.
+	projectsEnabled bool
 }
 
 type DeliveryRetryConfig struct {
@@ -105,6 +109,15 @@ func WithDeliveryRetry(cfg DeliveryRetryConfig) Option {
 		if cfg.MaxBackoff >= 0 {
 			s.retry.MaxBackoff = cfg.MaxBackoff
 		}
+	}
+}
+
+// WithProjectsEnabled resolves a run's incident policies in its project
+// alone while enabled: the DAG's policy set, then the project's. The
+// workspace its DAG's label names adds no policy set.
+func WithProjectsEnabled(enabled bool) Option {
+	return func(s *Service) {
+		s.projectsEnabled = enabled
 	}
 }
 
@@ -307,7 +320,26 @@ func (s *Service) validatePolicies(ctx context.Context, policySet *incidentmodel
 	return nil
 }
 
-func (s *Service) SendProviderTest(ctx context.Context, providerID string) (*TestResult, error) {
+// TestOption configures SendProviderTest.
+type TestOption func(*testOptions)
+
+type testOptions struct {
+	hideErrors bool
+}
+
+// HideProviderErrors logs the error of a failed test delivery, which can
+// name the provider's webhook URL, and reports the delivery by the
+// provider's type and name instead. The report keeps the parts of the
+// cause that hold no secret, except while projects are on.
+func HideProviderErrors() TestOption {
+	return func(o *testOptions) { o.hideErrors = true }
+}
+
+func (s *Service) SendProviderTest(ctx context.Context, providerID string, opts ...TestOption) (*TestResult, error) {
+	var options testOptions
+	for _, opt := range opts {
+		opt(&options)
+	}
 	provider, err := s.GetProvider(ctx, providerID)
 	if err != nil {
 		return nil, err
@@ -330,7 +362,7 @@ func (s *Service) SendProviderTest(ctx context.Context, providerID string) (*Tes
 		ProviderType: provider.Type,
 	}
 	if _, err := s.sendProviderEvent(ctx, provider, providerActionTrigger, dedupKey, policy, event); err != nil {
-		result.Error = err.Error()
+		result.Error = s.testError(result, err, options)
 		return result, nil
 	}
 	resolveEvent := event
@@ -338,11 +370,65 @@ func (s *Service) SendProviderTest(ctx context.Context, providerID string) (*Tes
 	resolveEvent.Status.Status = ir.Succeeded
 	resolveEvent.Status.Error = ""
 	if _, err := s.sendProviderEvent(ctx, provider, providerActionResolve, dedupKey, policy, resolveEvent); err != nil {
-		result.Error = err.Error()
+		result.Error = s.testError(result, err, options)
 		return result, nil
 	}
 	result.Delivered = true
 	return result, nil
+}
+
+// testError returns the error reported for err, a failed test delivery of
+// result's provider, and logs err when options hide it.
+func (s *Service) testError(result *TestResult, err error, options testOptions) string {
+	if !options.hideErrors {
+		return err.Error()
+	}
+	s.logger.Warn("Incident provider test delivery failed",
+		slog.String("provider", result.ProviderName),
+		slog.String("error", err.Error()),
+	)
+	cause := ""
+	// While projects are on, users see no provider's URL, so no part of the
+	// cause is kept.
+	if !s.projectsEnabled {
+		if c := safeDeliveryCause(err); c != "" {
+			cause = ": " + c
+		}
+	}
+	return fmt.Sprintf("delivery to %s provider %q failed%s; see the server log", result.ProviderType, result.ProviderName, cause)
+}
+
+// safeDeliveryCause describes err by its parts that hold no secret of the
+// provider: the status of a failed response; the operation, a URL preview,
+// and the cause of a failed request; or the whole of a safeError. It returns
+// "" for other errors.
+func safeDeliveryCause(err error) string {
+	if status, ok := errors.AsType[httpStatusError](err); ok {
+		return fmt.Sprintf("incident provider returned HTTP %d", status.code)
+	}
+	if urlErr, ok := errors.AsType[*url.Error](err); ok {
+		return fmt.Sprintf("%s %q: %v", urlErr.Op, incidentmodel.PreviewSecret(urlErr.URL), urlErr.Err)
+	}
+	if safe, ok := errors.AsType[safeError](err); ok {
+		return safe.Error()
+	}
+	return ""
+}
+
+// safeError marks an error whose message holds no secret of the
+// provider, so a hidden test error can keep it.
+type safeError struct {
+	err error
+}
+
+func (e safeError) Error() string { return e.err.Error() }
+
+func (e safeError) Unwrap() error { return e.err }
+
+// safeErrorf formats an error as fmt.Errorf does and marks it safeError.
+// Arguments must hold no secret.
+func safeErrorf(format string, args ...any) error {
+	return safeError{err: fmt.Errorf(format, args...)}
 }
 
 func (s *Service) NotificationDestinations() []string {
@@ -380,7 +466,7 @@ func (s *Service) NotificationDestinations() []string {
 }
 
 func (s *Service) NotificationDestinationsForEvent(event chatbridge.NotificationEvent) []string {
-	if !s.incidentsAllowed() || !incidentEventSupported(event) {
+	if !s.incidentsAllowed() || !s.incidentEventSupported(event) {
 		return nil
 	}
 	if isRecoveryEvent(event.Type) {
@@ -415,7 +501,7 @@ func (s *Service) resolveDestinationsForEvent(ctx context.Context, event chatbri
 	}
 	destinations := make([]string, 0, len(states))
 	for _, state := range states {
-		if !stateMatchesEvent(state, event) {
+		if !s.stateMatchesEvent(state, event) {
 			continue
 		}
 		if state.ProviderID == "" || state.DedupKey == "" {
@@ -491,7 +577,7 @@ func (s *Service) deliverIncidentEvent(
 	provider *incidentmodel.Provider,
 	event chatbridge.NotificationEvent,
 ) bool {
-	if !incidentEventSupported(event) || !policyMatchesEvent(policy, event.Type) {
+	if !s.incidentEventSupported(event) || !policyMatchesEvent(policy, event.Type) {
 		return true
 	}
 	if effective := s.effectivePolicySetForEvent(ctx, event); policySetID(effective) != policySetID(policySet) {
@@ -596,7 +682,7 @@ func (s *Service) resolveIncident(ctx context.Context, provider *incidentmodel.P
 	if state.Status != incidentmodel.IncidentStatusOpen {
 		return true
 	}
-	if !stateMatchesEvent(state, event) {
+	if !s.stateMatchesEvent(state, event) {
 		return true
 	}
 	delivery, err := s.withRetry(ctx, func() (*providerDeliveryResult, error) {
@@ -656,7 +742,7 @@ func (s *Service) effectivePolicySetForEvent(ctx context.Context, event chatbrid
 		)
 	}
 	workspaceName := eventWorkspaceName(event)
-	if workspaceName != "" {
+	if workspaceName != "" && !s.projectsEnabled {
 		if policySet, err := s.loadPolicySet(ctx, incidentmodel.PolicyScopeWorkspace, workspaceName, ""); err == nil {
 			if !policySet.InheritParent {
 				return policySet
@@ -712,13 +798,15 @@ func isRecoveryEvent(eventType eventstore.EventType) bool {
 		eventType == eventstore.TypeDAGRunPartiallySucceeded
 }
 
-func incidentEventSupported(event chatbridge.NotificationEvent) bool {
+func (s *Service) incidentEventSupported(event chatbridge.NotificationEvent) bool {
 	// An incident follows a DAG's live state, which a backfill run of an
 	// old slot does not change.
 	if event.Status == nil || event.Status.Name == "" || event.Status.BackfillID != "" {
 		return false
 	}
-	if _, state := eventWorkspace(event); state == workspace.WorkspaceLabelInvalid {
+	// While projects are on, a workspace label is an ordinary label, so a
+	// malformed one stops nothing.
+	if _, state := eventWorkspace(event); state == workspace.WorkspaceLabelInvalid && !s.projectsEnabled {
 		return false
 	}
 	if event.Type == eventstore.TypeDAGRunFailed {
@@ -749,9 +837,15 @@ func eventWorkspace(event chatbridge.NotificationEvent) (string, workspace.Works
 	return workspace.WorkspaceLabelFromLabels(ir.NewLabels(event.Status.Labels))
 }
 
-func stateMatchesEvent(state *incidentmodel.IncidentState, event chatbridge.NotificationEvent) bool {
+// stateMatchesEvent reports whether event is a run of the DAG whose
+// incident state is state. While projects are on, a DAG name is unique in
+// its project, and the workspace label takes no part.
+func (s *Service) stateMatchesEvent(state *incidentmodel.IncidentState, event chatbridge.NotificationEvent) bool {
 	if state == nil || event.Status == nil || state.DAGName != event.Status.Name {
 		return false
+	}
+	if s.projectsEnabled {
+		return true
 	}
 	workspaceName, workspaceState := eventWorkspace(event)
 	return workspaceState != workspace.WorkspaceLabelInvalid && state.Workspace == workspaceName
@@ -991,7 +1085,7 @@ func (s *Service) doJSONRequest(req *http.Request) (*providerDeliveryResult, err
 	}()
 	body := limitedResponseBody(resp.Body)
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		err := fmt.Errorf("incident provider returned HTTP %d%s", resp.StatusCode, responseBodySuffix(body))
+		err := httpStatusError{code: resp.StatusCode, body: responseBodySuffix(body)}
 		if resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode >= 500 {
 			return nil, temporaryDeliveryError{err: err}
 		}
@@ -1043,6 +1137,17 @@ func responseBodySuffix(body []byte) string {
 		return ""
 	}
 	return ": " + string(body)
+}
+
+// httpStatusError reports a response outside 2xx. Its body can echo the
+// request, so safeDeliveryCause keeps only the status.
+type httpStatusError struct {
+	code int
+	body string
+}
+
+func (e httpStatusError) Error() string {
+	return fmt.Sprintf("incident provider returned HTTP %d%s", e.code, e.body)
 }
 
 type temporaryDeliveryError struct {
@@ -1106,27 +1211,27 @@ func validateOutboundURL(ctx context.Context, rawURL string, allowInsecureHTTP, 
 		return err
 	}
 	if req.URL.Scheme == "http" && !allowInsecureHTTP {
-		return errors.New("webhook url must use https unless allowInsecureHttp is enabled")
+		return safeErrorf("webhook url must use https unless allowInsecureHttp is enabled")
 	}
 	if req.URL.Scheme != "http" && req.URL.Scheme != "https" {
-		return errors.New("webhook url must use http or https")
+		return safeErrorf("webhook url must use http or https")
 	}
 	host := req.URL.Hostname()
 	if host == "" {
-		return errors.New("webhook url host is required")
+		return safeErrorf("webhook url host is required")
 	}
 	if allowPrivateNetwork {
 		return nil
 	}
 	if isPrivateHostLiteral(host) {
-		return errors.New("webhook url targets loopback or private network")
+		return safeErrorf("webhook url targets loopback or private network")
 	}
 	if addr, err := netip.ParseAddr(host); err == nil {
 		return rejectPrivateAddress(addr)
 	}
 	addrs, err := net.DefaultResolver.LookupIPAddr(ctx, host)
 	if err != nil {
-		return fmt.Errorf("resolve webhook host: %w", err)
+		return safeErrorf("resolve webhook host: %w", err)
 	}
 	for _, addr := range addrs {
 		if parsed, ok := netip.AddrFromSlice(addr.IP); ok {
@@ -1144,14 +1249,8 @@ func isPrivateHostLiteral(host string) bool {
 }
 
 func rejectPrivateAddress(addr netip.Addr) error {
-	addr = addr.Unmap()
-	if addr.IsLoopback() ||
-		addr.IsPrivate() ||
-		addr.IsLinkLocalUnicast() ||
-		addr.IsLinkLocalMulticast() ||
-		addr.IsMulticast() ||
-		addr.IsUnspecified() {
-		return errors.New("webhook url resolves to loopback or private network")
+	if netutil.IsPrivateAddr(addr) {
+		return safeErrorf("webhook url resolves to loopback or private network")
 	}
 	return nil
 }

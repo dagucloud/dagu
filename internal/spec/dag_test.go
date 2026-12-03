@@ -2659,6 +2659,15 @@ func TestBuildSecrets(t *testing.T) {
 					{Name: "DB_PASSWORD", Ref: "prod/db-password"},
 				},
 			},
+			{
+				name: "AIRegistryRef",
+				input: []secretRef{
+					{Name: "API_KEY", Ref: "ai/endpoint/anthropic"},
+				},
+				expected: []secretref.Ref{
+					{Name: "API_KEY", Ref: "ai/endpoint/anthropic"},
+				},
+			},
 		}
 
 		for _, tt := range tests {

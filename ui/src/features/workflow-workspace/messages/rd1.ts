@@ -35,4 +35,26 @@ export default defineMessages({
     'Failed to load the saved definition':
       '保存済みの定義を読み込めませんでした',
   },
+  de: {
+    'Same as the saved definition': 'Wie die gespeicherte Definition',
+    'Changed since this run': 'Seit diesem Lauf geändert',
+    'This run has no stored definition.':
+      'Für diesen Lauf ist keine Definition gespeichert.',
+    Changes: 'Änderungen',
+    'This run': 'Dieser Lauf',
+    'Open on canvas': 'Auf der Zeichenfläche öffnen',
+    'Failed to load the saved definition':
+      'Gespeicherte Definition konnte nicht geladen werden',
+  },
+  fr: {
+    'Same as the saved definition': 'Identique à la définition enregistrée',
+    'Changed since this run': 'Modifié depuis cette exécution',
+    'This run has no stored definition.':
+      'Aucune définition n’est stockée pour cette exécution.',
+    Changes: 'Modifications',
+    'This run': 'Cette exécution',
+    'Open on canvas': 'Ouvrir sur le canevas',
+    'Failed to load the saved definition':
+      'Impossible de charger la définition enregistrée',
+  },
 });

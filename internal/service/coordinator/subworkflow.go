@@ -24,6 +24,10 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/serviceregistry"
 )
 
+// EnqueueStores are the stores and directories that record a run that
+// dag.enqueue admits.
+type EnqueueStores = subflow.EnqueueStores
+
 // SubWorkflowRunnerConfig contains dependencies for child workflow execution.
 type SubWorkflowRunnerConfig struct {
 	// Dispatcher is caller-owned and remains live after a child runner is cleaned up.
@@ -36,6 +40,7 @@ type SubWorkflowRunnerConfig struct {
 	StateStore         dagrun.StateStore
 	SecretStore        secret.Store
 	SecretResolver     func(*ir.DAG) providers.ReferenceResolver
+	ConnectionChecker  func(*ir.DAG) rtagent.ConnectionChecker
 	ProfileStore       profile.Store
 	ProfileResolver    func(*ir.DAG) profile.RuntimeResolver
 	ServiceRegistry    serviceregistry.ServiceRegistry
@@ -49,6 +54,20 @@ type SubWorkflowRunnerConfig struct {
 	WorkerID           string
 	DAGRunLogDir       string
 	DAGRunArtifactDir  string
+
+	// Nodes, when set, gives each child run the nodes of its DAG in place of
+	// its parent's.
+	Nodes func(*ir.DAG) (runtime.NodeSelector, runtime.TrustedHostKeys)
+	// StateStoreFor, when set, finds each child DAG's state store from the
+	// DAG's file, in place of StateStore.
+	StateStoreFor func(ctx context.Context, path string) (dagrun.StateStore, error)
+	// EnqueueStoresFor, when set, finds from a DAG's file the stores and
+	// directories that record a run of it that dag.enqueue admits, in place
+	// of DAGRunRepository, QueueStore, and the DAG-run directories.
+	EnqueueStoresFor func(ctx context.Context, path string) (EnqueueStores, error)
+	// Project is the project whose runs the children that go to workers
+	// are, when the factory opens its own dispatcher.
+	Project dispatch.ProjectScope
 }
 
 // NewSubWorkflowRunnerFactory creates recursive child workflow runners.
@@ -63,6 +82,9 @@ func NewSubWorkflowRunnerFactory(cfg SubWorkflowRunnerConfig) func(context.Conte
 			if err != nil {
 				return nil, err
 			}
+			if client, ok := dispatcher.(Client); ok {
+				dispatcher = InProject(client, cfg.Project)
+			}
 		} else {
 			runnerOpts = append(runnerOpts, subflow.WithoutDispatcherCleanup())
 		}
@@ -75,8 +97,12 @@ func NewSubWorkflowRunnerFactory(cfg SubWorkflowRunnerConfig) func(context.Conte
 				subflow.WithLocalRunStateStore(cfg.RunStateStore),
 				subflow.WithLocalQueueStore(cfg.QueueStore),
 				subflow.WithLocalStateStore(cfg.StateStore),
+				subflow.WithLocalStateStoreFor(cfg.StateStoreFor),
+				subflow.WithLocalEnqueueStoresFor(cfg.EnqueueStoresFor),
 				subflow.WithLocalSecretStore(cfg.SecretStore),
 				subflow.WithLocalSecretResolver(cfg.SecretResolver),
+				subflow.WithLocalConnectionChecker(cfg.ConnectionChecker),
+				subflow.WithLocalNodes(cfg.Nodes),
 				subflow.WithLocalProfileStore(cfg.ProfileStore),
 				subflow.WithLocalProfileResolver(cfg.ProfileResolver),
 				subflow.WithLocalServiceRegistry(cfg.ServiceRegistry),

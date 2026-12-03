@@ -51,14 +51,20 @@ func (s stubWorkspaceStore) Delete(context.Context, string) error {
 const testBundleHash = "0123456789abcdef"
 
 func TestFormatAssetVersionUsesBundleHashForDevBuilds(t *testing.T) {
+	t.Parallel()
+
 	assert.Equal(t, "0.0.0-"+testBundleHash, formatAssetVersion("0.0.0", testBundleHash))
 }
 
 func TestFormatAssetVersionSupportsEmptyVersion(t *testing.T) {
+	t.Parallel()
+
 	assert.Equal(t, testBundleHash, formatAssetVersion("", testBundleHash))
 }
 
 func TestFormatAssetVersionFallsBackToVersionWithoutBundleHash(t *testing.T) {
+	t.Parallel()
+
 	assert.Equal(t, "1.2.3", formatAssetVersion("1.2.3", ""))
 }
 
@@ -78,6 +84,8 @@ func TestCurrentAssetVersionUsesReleaseVersionAndBundleHashWhenSet(t *testing.T)
 }
 
 func TestDefaultFunctionsExposeInitialWorkspacesJSON(t *testing.T) {
+	t.Parallel()
+
 	createdAt := time.Date(2026, time.March, 1, 10, 0, 0, 0, time.UTC)
 	updatedAt := time.Date(2026, time.March, 2, 10, 0, 0, 0, time.UTC)
 	funcs := defaultFunctions(&funcsConfig{
@@ -210,6 +218,8 @@ func TestBaseTemplateRendersUpdateStatusWithoutChecker(t *testing.T) {
 }
 
 func TestDefaultFunctionsExposeLicenseGraceEndsAt(t *testing.T) {
+	t.Parallel()
+
 	expiry := time.Date(2026, time.March, 15, 12, 0, 0, 0, time.UTC)
 
 	t.Run("uses claims grace days when present", func(t *testing.T) {

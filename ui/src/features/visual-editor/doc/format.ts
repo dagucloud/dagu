@@ -58,12 +58,14 @@ export const DAG_KEY_ORDER: readonly string[] = [
   'node',
   'timeout_sec',
   'delay_sec',
+  'restart_policy',
   'restart_wait_sec',
   'max_clean_up_time_sec',
   'hist_retention_days',
   'hist_retention_runs',
   'slot_retention_days',
   'max_output_size',
+  'outputs',
   'log_dir',
   'log_output',
   'artifacts',
@@ -303,6 +305,8 @@ export function isSameYaml(a: string, b: string): boolean {
     return !left && !right && looseText(a) === looseText(b);
   }
   if (left.length !== right.length) return false;
+  // A text with comments only has no document.
+  if (left.length === 0) return looseText(a) === looseText(b);
   try {
     for (let index = 0; index < left.length; index++) {
       const x = left[index]!;

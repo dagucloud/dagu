@@ -57,14 +57,9 @@ function toSeen(request: Request): SeenRequest | null {
   };
 }
 
-test.describe('workspace remote node scope', () => {
-  // The sidebar node selector, the run list and the Workflow panel need the
-  // desktop layout.
-  test.skip(
-    ({ viewport }) => (viewport?.width ?? 0) < 768,
-    'desktop layout only'
-  );
-
+// The sidebar node selector, the run list and the Workflow panel need the
+// desktop layout.
+test.describe('workspace remote node scope', { tag: '@desktop' }, () => {
   test('keeps remoteNode on every workflow request of a remote DAG', async ({
     page,
     request,
@@ -268,7 +263,8 @@ steps:
         await expect(canvas.getByTestId('ve-launcher-manual')).toBeVisible({
           timeout: 30_000,
         });
-        await expect(canvas.getByTestId('ve-launcher-cron')).toBeVisible();
+        // Neither Cron nor Always on is set: one dashed node holds the slot.
+        await expect(canvas.getByTestId('ve-launcher-schedule')).toBeVisible();
         await expect(canvas.getByTestId('ve-launcher-webhook')).toHaveCount(0);
         expect(seen.filter((entry) => /\/webhook/.test(entry.path))).toEqual(
           []

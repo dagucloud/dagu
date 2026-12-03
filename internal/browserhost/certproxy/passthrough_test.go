@@ -4,7 +4,6 @@
 package certproxy
 
 import (
-	"bytes"
 	"context"
 	"crypto/tls"
 	"encoding/base64"
@@ -14,17 +13,13 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
-	"os"
-	"os/exec"
-	"path/filepath"
 	"slices"
-	"strings"
+	"strconv"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/browserhost"
 	"github.com/dagucloud/dagu/v2/internal/test/chrometest"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -319,6 +314,9 @@ func TestGuardListsPassedConnectionWaitingForAnswer(t *testing.T) {
 	assert.Equal(t, "127.0.0.1", pending[0].Host)
 }
 
+// pageLoadWait is how long a case waits for Chrome to load its page.
+const pageLoadWait = time.Minute
+
 // Chrome loads every page through the guard. Its own handshake reaches a
 // site the guard passes, including one that asks Chrome to retry its hello,
 // and never one that asks for a client certificate.
@@ -361,7 +359,7 @@ func TestGuardPassesChromesOwnHandshake(t *testing.T) {
 			}
 			require.Eventually(t, func() bool {
 				return site.count(&site.served, loaded) > 0
-			}, time.Minute, 100*time.Millisecond, "the page never loaded the expected way")
+			}, pageLoadWait, 100*time.Millisecond, "the page never loaded the expected way")
 			assert.Zero(t, site.count(&site.served, other))
 			if tc.retries {
 				assert.Positive(t, site.count(&site.served, func(seen seenHello) bool { return loaded(seen) && seen.retried }))
@@ -380,82 +378,21 @@ func TestGuardPassesChromesOwnHandshake(t *testing.T) {
 // certificate, so a handshake of its own that reaches the site completes.
 func runChrome(t *testing.T, chrome string, ready Ready, url string) {
 	t.Helper()
-	profile, err := os.MkdirTemp("", "dagu-certproxy-chrome-")
-	require.NoError(t, err)
-	t.Cleanup(func() {
-		// Chrome's last processes may still be writing as it exits.
-		assert.Eventually(t, func() bool { return os.RemoveAll(profile) == nil },
-			10*time.Second, 200*time.Millisecond, "remove the browser profile")
-	})
 	pac := fmt.Sprintf(`function FindProxyForURL() { return "PROXY 127.0.0.1:%d"; }`, ready.GuardPort)
-	// Chrome's own log says why a page did not load, which the test's
-	// assertions cannot see. It runs after Chrome closes, so it is complete.
-	var output syncBuffer
-	t.Cleanup(func() {
-		if t.Failed() {
-			t.Logf("Chrome output:\n%s", output.String())
-		}
-	})
-	cmd := exec.Command(chrome,
-		"--headless",
+	// Chrome's own log, which a failed test shows, says why a page did not
+	// load, which the test's assertions cannot see.
+	chrometest.Start(t, chrome, chrometest.ProfileDir(t),
 		"--enable-logging=stderr",
-		"--no-sandbox",
-		"--no-first-run",
-		"--no-default-browser-check",
 		"--disable-background-networking",
 		"--disable-component-update",
 		"--ignore-certificate-errors",
-		"--remote-debugging-port=0",
-		"--user-data-dir="+profile,
 		"--proxy-pac-url="+pacDataURLPrefix+base64.StdEncoding.EncodeToString([]byte(pac)),
 		"--ignore-certificate-errors-spki-list="+ready.SPKI,
+		// A child process that the browser has not connected to within 15
+		// seconds ends itself, and the page load in flight ends with the
+		// network service. A start that slow happens on a loaded CI runner,
+		// so the children wait as long as the case does.
+		"--ipc-connection-timeout="+strconv.Itoa(int(pageLoadWait/time.Second)),
 		url,
 	)
-	cmd.Stdout = &output
-	cmd.Stderr = &output
-	require.NoError(t, cmd.Start())
-	t.Cleanup(func() { closeChrome(cmd, profile) })
-}
-
-// syncBuffer is a buffer Chrome's output is copied into while a test reads
-// it.
-type syncBuffer struct {
-	mu  sync.Mutex
-	buf bytes.Buffer
-}
-
-func (b *syncBuffer) Write(p []byte) (int, error) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	return b.buf.Write(p)
-}
-
-func (b *syncBuffer) String() string {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	return b.buf.String()
-}
-
-// closeChrome closes the Chrome cmd runs through its DevTools port, which
-// ends every process it started; killing it alone would leave them running.
-// It kills Chrome only when that does not end it in time.
-func closeChrome(cmd *exec.Cmd, profile string) {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	exited := make(chan struct{})
-	go func() {
-		_ = cmd.Wait()
-		close(exited)
-	}()
-	// Chrome writes the port it chose to the profile's DevToolsActivePort.
-	if data, err := os.ReadFile(filepath.Join(profile, "DevToolsActivePort")); err == nil {
-		port, _, _ := strings.Cut(string(data), "\n")
-		_ = browserhost.CloseBrowser(ctx, "http://127.0.0.1:"+port)
-	}
-	select {
-	case <-exited:
-	case <-ctx.Done():
-		_ = cmd.Process.Kill()
-		<-exited
-	}
 }

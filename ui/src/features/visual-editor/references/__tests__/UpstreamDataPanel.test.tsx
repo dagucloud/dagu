@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
+import userEvent from '@/test/userEvent';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   NodeStatus,
@@ -22,6 +22,9 @@ import {
   OUTPUTS_RETRY_MS,
   UpstreamDataPanel,
 } from '../UpstreamDataPanel';
+import { preloadStaticCatalogs } from '@/test/catalogs';
+
+preloadStaticCatalogs();
 
 type HookResult = {
   data?: StepOutputs;
@@ -367,6 +370,44 @@ describe('UpstreamDataPanel input run', () => {
     expect(screen.getByTestId('upstream-mark-fetch')).toHaveTextContent(
       'no output in run abcdef01'
     );
+  });
+
+  // A cached step that changed is marked against its own run.
+  it('marks a changed step against the run that it comes from', () => {
+    renderPanel({
+      scope: scopeChain,
+      stepName: 'load',
+      runId: RUN,
+      inputRun: input({
+        stale: new Set(['extract']),
+        staleRuns: new Map([['extract', 'fedcba9876543210']]),
+      }),
+    });
+    expect(screen.getByTestId('upstream-mark-extract')).toHaveTextContent(
+      'changed since run fedcba98'
+    );
+  });
+
+  // The marks are the browser's guess until the server checks them, when
+  // the user runs the step.
+  it('says that the server has not checked the marks yet', () => {
+    const unchecked = renderPanel({
+      scope: scopeChain,
+      stepName: 'load',
+      runId: RUN,
+      inputRun: input({ checked: false }),
+    });
+    expect(screen.getByTestId('upstream-input-unchecked')).toHaveTextContent(
+      'The server checks these marks when you run the step.'
+    );
+    unchecked.unmount();
+    renderPanel({
+      scope: scopeChain,
+      stepName: 'load',
+      runId: RUN,
+      inputRun: input({ checked: true }),
+    });
+    expect(screen.queryByTestId('upstream-input-unchecked')).toBeNull();
   });
 
   it('has no mark for a step that did not change', () => {

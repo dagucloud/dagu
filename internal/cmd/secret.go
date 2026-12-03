@@ -11,10 +11,7 @@ import (
 	"os/user"
 
 	"github.com/dagucloud/dagu/v2/internal/audit"
-	"github.com/dagucloud/dagu/v2/internal/persis"
-	"github.com/dagucloud/dagu/v2/internal/persis/file"
 	fileaudit "github.com/dagucloud/dagu/v2/internal/persis/file/audit"
-	"github.com/dagucloud/dagu/v2/internal/persis/store"
 	"github.com/dagucloud/dagu/v2/internal/secret"
 	secretref "github.com/dagucloud/dagu/v2/internal/secret/ref"
 	"github.com/dagucloud/dagu/v2/internal/workspace"
@@ -70,7 +67,7 @@ the value is not printed if the entry cannot be written.`,
 		if err != nil {
 			return err
 		}
-		secrets := file.NewSecretStore(ctx, ctx.Config, ctx.backend.Collection(persis.CollectionSecrets))
+		secrets := ctx.settings.SecretStore(ctx)
 		if secrets == nil {
 			return fmt.Errorf("secret store is not configured")
 		}
@@ -82,7 +79,7 @@ the value is not printed if the entry cannot be written.`,
 		if err != nil {
 			return fmt.Errorf("failed to resolve secret %q: %w", ref, err)
 		}
-		if err := auditSecretResolve(ctx, sec); err != nil {
+		if err := auditSecretResolve(ctx, secrets, sec); err != nil {
 			return fmt.Errorf("failed to record secret read in the audit log: %w", err)
 		}
 		_, err = io.WriteString(ctx.Command.OutOrStdout(), value)
@@ -107,7 +104,7 @@ func ensureSecretWorkspaceKnown(ctx *Context, secrets secret.Store, name string)
 	if name == secret.GlobalWorkspace {
 		return nil
 	}
-	workspaces, err := store.NewWorkspaceStore(ctx.backend.Collection(persis.CollectionWorkspaces))
+	workspaces, err := ctx.serverStores.WorkspaceStore()
 	if err != nil {
 		return err
 	}
@@ -128,13 +125,14 @@ func ensureSecretWorkspaceKnown(ctx *Context, secrets secret.Store, name string)
 	return nil
 }
 
-// auditSecretResolve records a plaintext read of sec, so reads outside DAG runs
-// stay traceable. It records nothing when audit logging is disabled.
-func auditSecretResolve(ctx *Context, sec *secret.Secret) error {
+// auditSecretResolve records a plaintext read of sec, masked with the values
+// in secrets, so reads outside DAG runs stay traceable. It records nothing
+// when audit logging is disabled.
+func auditSecretResolve(ctx *Context, secrets secret.Store, sec *secret.Secret) error {
 	if !ctx.Config.Server.Audit.Enabled {
 		return nil
 	}
-	auditStore, err := fileaudit.New(fileaudit.Dir(ctx.Config.Paths.AdminLogsDir), 0)
+	auditStore, err := ctx.serverStores.AuditStore(0, fileaudit.WithMasker(audit.NewMasker(secrets)))
 	if err != nil {
 		return err
 	}

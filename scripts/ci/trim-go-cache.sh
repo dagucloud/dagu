@@ -10,7 +10,7 @@
 #   scripts/ci/trim-go-cache.sh
 #
 # Run it right before saving the cache. It relies on the mark setup-go-cache
-# leaves an hour before the job began.
+# leaves at the job start, after it dates the restored entries back.
 
 set -euo pipefail
 

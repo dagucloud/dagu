@@ -16,6 +16,7 @@ import { CommandDisplay } from '@/components/ui/command-display';
 import { PanelMessage } from '@/components/ui/panel-message';
 import RelativeTime from '@/components/ui/relative-time';
 import { CompactCount } from '@/components/ui/compact-count';
+import { NodeRunCounts } from '@/components/ui/node-run-counts';
 import { RepeatBadge } from '@/components/ui/repeat-badge';
 import { readRepeatPolicy } from '@/components/ui/repeat-summary';
 import { RetryCount } from '@/components/ui/retry-count';
@@ -26,6 +27,7 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from '@/components/ui/tooltip';
+import { useConfig } from '@/contexts/ConfigContext';
 import { useRemoteNode } from '@/contexts/RemoteNodeContext';
 import { buildDAGRunPageURL } from '@/features/dag-runs/lib/dagRunUrls';
 import { ManualActionSubject } from '@/features/dags/components/common/ManualActionSubject';
@@ -50,9 +52,12 @@ import {
 import { isHarnessStep } from '@/lib/harness-step';
 import { isActiveNodeStatus, nodeStatusText } from '@/lib/status-utils';
 import { statusClasses, toneClasses } from '@/lib/statusPalette';
+import { nodesToRetry } from '@/lib/nodeRuns';
 import { cn } from '@/lib/utils';
+import { connectionPath, GLOBAL_WORKSPACE } from '@/pages/connections/shared';
 import type { ApiDAGRunDetails, ApiNode } from '../contracts';
 import { useWorkspaceData } from '../data/context';
+import { useDockCommands } from '../dock/DockContext';
 import { RepeatRule } from './RepeatRule';
 import { StepForeach, isForeachStep } from './StepForeach';
 import { stepLogPageURL } from './StepLogPane';
@@ -69,6 +74,11 @@ export interface StepFactsProps {
   onOpenLogs?(t: StepRunTarget): void;
   /** Called after a step action changed the sub-run of the target. */
   onRunChanged?(): void;
+  /**
+   * Shows the node runs of the run. Without it, a step of the selected run
+   * opens the Nodes tab of the dock, and a step of a sub-run offers none.
+   */
+  onOpenNodes?(): void;
   /**
    * 'details' is the Details tab of the step panel. It leaves out what the
    * panel shows around it: the status, the repeat policy, the log and run
@@ -249,6 +259,60 @@ function ManualAudit({ node }: { node: ApiNode }) {
         </AuditLine>
       )}
     </>
+  );
+}
+
+/**
+ * The connection the step used and its account, with Reconnect when the
+ * connection handed the step no token and connections are on.
+ */
+function ConnectionFacts({
+  node,
+  workspace,
+}: {
+  node: ApiNode;
+  workspace?: string;
+}) {
+  const conn = node.connection;
+  if (!conn) return null;
+  return <ConnectionLine conn={conn} workspace={workspace} />;
+}
+
+function ConnectionLine({
+  conn,
+  workspace,
+}: {
+  conn: NonNullable<ApiNode['connection']>;
+  workspace?: string;
+}) {
+  const { ts } = useI18n();
+  const connectionsEnabled = useConfig().connectionsEnabled === true;
+  return (
+    <AuditLine label={ts('Connection:')}>
+      <span
+        data-testid="ww-step-connection"
+        className="whitespace-normal break-words text-foreground/80"
+      >
+        {conn.name}
+        {conn.account && ` (${conn.account})`}
+      </span>
+      {conn.failure && (
+        <>
+          <span className={cn('ml-1.5', warning.text)}>
+            {ts('Reconnect required')}
+          </span>
+          {connectionsEnabled && (
+            <Button asChild variant="outline" size="xs" className="ml-1.5">
+              <Link
+                to={connectionPath(conn.name, workspace || GLOBAL_WORKSPACE)}
+              >
+                {ts('Reconnect')}
+              </Link>
+            </Button>
+          )}
+        </>
+      )}
+    </AuditLine>
   );
 }
 
@@ -524,10 +588,15 @@ export function StepFacts({
   node,
   onOpenLogs,
   onRunChanged,
+  onOpenNodes,
   variant = 'full',
 }: StepFactsProps) {
   const { ts } = useI18n();
   const { fileName } = useWorkspaceData('StepFacts');
+  const dock = useDockCommands();
+  const openNodes =
+    onOpenNodes ??
+    (target.subRun ? undefined : () => dock.setTab('nodes', { user: true }));
   const remoteNode = useRemoteNode();
   const actions = useStepRunActions(
     target.subRun ? { holder, onChanged: onRunChanged } : undefined
@@ -549,6 +618,8 @@ export function StepFacts({
   }
 
   const gates = actions.can(node.step.name);
+  // A retry of a step with nodes runs only the nodes that did not succeed.
+  const failedNodes = node.nodeRuns ? nodesToRetry(node.nodeRuns) : 0;
   const logHref = (stream: 'stdout' | 'stderr') =>
     stepLogPageURL({
       fileName,
@@ -603,6 +674,7 @@ export function StepFacts({
       )}
 
       <ErrorCards node={node} />
+      <ConnectionFacts node={node} workspace={holder.workspace} />
       <TimingFacts node={node} />
       {full && <RepeatPolicy node={node} />}
       <ManualAudit node={node} />
@@ -647,7 +719,9 @@ export function StepFacts({
               onClick={() => actions.retryStep(node.step.name)}
             >
               <RotateCcw aria-hidden="true" />
-              {ts('Retry step')}
+              {failedNodes > 0
+                ? ts('Retry failed nodes ({count})', { count: failedNodes })
+                : ts('Retry step')}
             </Button>
           )}
           {gates.setStatus && (
@@ -671,15 +745,33 @@ export function StepFacts({
         </>
       )}
 
-      {allSubRunsOf(node).length > 0 && (
-        <section className="space-y-1" aria-label={ts('Sub-runs')}>
-          <div className={sectionTitle}>{ts('Sub-runs')}</div>
-          <StepSubRuns
-            node={node}
-            holder={holder}
-            parentSubDAGRunId={target.subRun?.subDAGRunId}
-          />
+      {/* The node runs of a step with nodes are read a page at a time in the
+          Nodes tab, not as a list of every child run. A host with no Nodes
+          tab to open keeps the list. */}
+      {node.nodeRuns && openNodes ? (
+        <section className="space-y-1" aria-label={ts('Nodes')}>
+          <div className={sectionTitle}>{ts('Nodes')}</div>
+          <div className="flex items-center gap-2">
+            <NodeRunCounts
+              counts={node.nodeRuns}
+              data-testid="ww-step-node-runs"
+            />
+            <Button type="button" variant="ghost" size="xs" onClick={openNodes}>
+              {ts('Open Nodes')}
+            </Button>
+          </div>
         </section>
+      ) : (
+        allSubRunsOf(node).length > 0 && (
+          <section className="space-y-1" aria-label={ts('Sub-runs')}>
+            <div className={sectionTitle}>{ts('Sub-runs')}</div>
+            <StepSubRuns
+              node={node}
+              holder={holder}
+              parentSubDAGRunId={target.subRun?.subDAGRunId}
+            />
+          </section>
+        )
       )}
 
       {isForeachStep(node) && (

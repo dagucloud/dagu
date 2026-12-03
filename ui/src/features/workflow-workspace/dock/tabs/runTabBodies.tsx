@@ -3,6 +3,7 @@
 
 import {
   useCallback,
+  useEffect,
   useMemo,
   useRef,
   useState,
@@ -49,6 +50,7 @@ import { useDockHidden } from '../FreezeWhenHidden';
 import { StepFailureBanner } from '../StepFailure';
 import { useDockStep } from '../useDockStep';
 import { ContinuousPanel } from '../../continuous/ContinuousPanel';
+import { NodeRunsPanel } from '../../nodes/NodeRunsPanel';
 import { pickContinuousNode } from '../../continuous/continuousNode';
 import { useWorkspaceUrl } from '../../state/workspaceUrl';
 import { StepForeach, isForeachStep } from '../../step/StepForeach';
@@ -214,19 +216,29 @@ function stepHasNoOutput(run: RunTabProps['run'], step: string): boolean {
 function StepOutputsBody({
   details,
   step,
+  status,
   fileName,
 }: {
   details: RunTabProps['details'];
   step: string;
+  status: NodeStatus | undefined;
   fileName: string;
 }) {
   const { ts } = useI18n();
   const readable = !isSubDAGRun(details);
-  const { data, error } = useStepOutputs(
+  const { data, error, mutate } = useStepOutputs(
     details.name,
     readable ? details.dagRunId : null,
     readable ? step : null
   );
+  // A step writes its outputs as it ends, so a read while it ran found none:
+  // they are read again each time its status changes.
+  const readAtStatus = useRef(status);
+  useEffect(() => {
+    if (readAtStatus.current === status) return;
+    readAtStatus.current = status;
+    void mutate();
+  }, [status, mutate]);
   // The outputs that this tab shows go to the cache of the browser.
   useCaptureStepOutputs({
     fileName: readable ? fileName : undefined,
@@ -305,7 +317,12 @@ function OutputsBody({ run, details, step, fileName }: RunTabProps) {
   return (
     <div className={SCROLL}>
       {step ? (
-        <StepOutputsBody details={details} step={step} fileName={fileName} />
+        <StepOutputsBody
+          details={details}
+          step={step}
+          status={run.nodeByStep.get(step)?.status}
+          fileName={fileName}
+        />
       ) : (
         <RunOutputsList details={details} />
       )}
@@ -527,11 +544,28 @@ function ContinuousBody({ details, step }: RunTabProps) {
 }
 
 /**
+ * The node runs of the run, one row per node. The column of the shown or
+ * selected step is marked. The table holds every step with nodes, so it reads
+ * the whole run, not the run scoped to the shown step.
+ */
+function NodesBody({ run, details, step }: RunTabProps) {
+  const dockStep = useDockStep();
+  return (
+    <div className={SCROLL}>
+      <NodeRunsPanel
+        details={run.details ?? details}
+        step={step ?? dockStep ?? undefined}
+      />
+    </div>
+  );
+}
+
+/**
  * The step log that ?step names, or the step that the auto-open chose. A
  * failed step opens on stderr, where the text of the failure is. Without a
  * step, the scheduler log of the run.
  */
-function LogBody({ run, details, step, fileName }: RunTabProps) {
+function LogBody({ run, details, step, fileName, selectTab }: RunTabProps) {
   const { ts } = useI18n();
   const remoteNode = useRemoteNode();
   const [url, setUrl] = useWorkspaceUrl();
@@ -574,7 +608,11 @@ function LogBody({ run, details, step, fileName }: RunTabProps) {
           />
         )}
         {!target.subRun && !target.foreach && (
-          <StepSubRunStrip node={node} holder={details} />
+          <StepSubRunStrip
+            node={node}
+            holder={details}
+            onOpenNodes={selectTab ? () => selectTab('nodes') : undefined}
+          />
         )}
         {foreachItems &&
           (step ? (
@@ -658,4 +696,5 @@ export const AgentTab = runTab(AgentBody, 'AgentTab');
 export const ChatTab = runTab(ChatBody, 'ChatTab');
 export const TasksTab = runTab(TasksBody, 'TasksTab');
 export const ContinuousTab = runTab(ContinuousBody, 'ContinuousTab');
+export const NodesTab = runTab(NodesBody, 'NodesTab');
 export const LogTab = runTab(LogBody, 'LogTab');

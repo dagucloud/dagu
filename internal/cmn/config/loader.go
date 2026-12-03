@@ -71,7 +71,22 @@ type ConfigLoader struct {
 	trustedProxyGroupMappingsSet     bool
 	trustedProxyWorkspaceMappings    map[string][]TrustedProxyWorkspaceGrant
 	trustedProxyWorkspaceMappingsSet bool
+	trustedProxyProjectMappings      map[string][]ProjectMappingGrant
+	trustedProxyProjectMappingsSet   bool
 	legacySuspendFlagsDir            string
+	// legacySettings holds, by setting key, what Settings reports for a
+	// setting that Load filled from a deprecated key or variable.
+	legacySettings map[string]Setting
+	// flags holds, by config key, the command-line flag that set the key.
+	flags map[string]string
+	// sources holds what Config.Sources reports.
+	sources map[string]ValueSource
+	// configFileUsed and adminConfig are the config files valueSource
+	// names. adminConfig is nil without a legacy admin.yaml.
+	configFileUsed string
+	adminConfig    *viper.Viper
+	// defaultConfigFile is what Config.Paths.DefaultConfigFile reports.
+	defaultConfigFile string
 }
 
 // ConfigLoaderOption defines a functional option for configuring a ConfigLoader.
@@ -89,6 +104,15 @@ func WithConfigFile(configFile string) ConfigLoaderOption {
 func WithAppHomeDir(dir string) ConfigLoaderOption {
 	return func(l *ConfigLoader) {
 		l.appHomeDir = dir
+	}
+}
+
+// WithFlags names, by config key, the command-line flags that set keys, so
+// Config.Sources reports them, such as "--coordinator.host" for
+// "coordinator.host".
+func WithFlags(flags map[string]string) ConfigLoaderOption {
+	return func(l *ConfigLoader) {
+		l.flags = flags
 	}
 }
 
@@ -129,7 +153,7 @@ var serviceRequirements = map[Service]ConfigSection{
 	ServiceScheduler:   SectionScheduler | SectionCoordinator | SectionQueues | SectionProc,
 	ServiceWorker:      SectionWorker | SectionCoordinator | SectionProc,
 	ServiceCoordinator: SectionCoordinator | SectionProc,
-	ServiceAgent:       SectionQueues | SectionProc,
+	ServiceAgent:       SectionQueues | SectionProc | SectionLicense,
 }
 
 // requires checks if the loader's service requires the given config section.
@@ -397,23 +421,41 @@ func (l *ConfigLoader) Load() (*Config, error) {
 	}
 
 	// Merge legacy admin.yaml for backward compatibility
+	var adminFileUsed string
 	l.v.SetConfigName("admin")
 	if err := l.v.MergeInConfig(); err != nil {
 		if _, ok := err.(viper.ConfigFileNotFoundError); !ok {
 			return nil, fmt.Errorf("failed to read admin config: %w", err)
 		}
-	} else if l.requires(SectionServer) {
-		configFilesUsed = append(configFilesUsed, l.v.ConfigFileUsed())
-		if err := l.mergeTrustedProxyMappingsFile(l.v.ConfigFileUsed()); err != nil {
-			return nil, err
+	} else {
+		adminFileUsed = l.v.ConfigFileUsed()
+		if l.requires(SectionServer) {
+			configFilesUsed = append(configFilesUsed, adminFileUsed)
+			if err := l.mergeTrustedProxyMappingsFile(adminFileUsed); err != nil {
+				return nil, err
+			}
 		}
 	}
+	l.setSourceFiles(configFileUsed, fileutil.ResolvePathOrBlank(adminFileUsed))
+	l.sources = l.valueSources()
 	if err := l.loadOIDCWorkspaceMappingsEnv(); err != nil {
 		return nil, err
+	}
+	// While projects are off, the project mapping variables are not read.
+	projects := l.v.GetBool(projectsSwitchKey)
+	if projects {
+		if err := l.loadOIDCProjectMappingsEnv(); err != nil {
+			return nil, err
+		}
 	}
 	if l.requires(SectionServer) {
 		if err := l.loadTrustedProxyMappingsEnv(); err != nil {
 			return nil, err
+		}
+		if projects {
+			if err := l.loadTrustedProxyProjectMappingsEnv(); err != nil {
+				return nil, err
+			}
 		}
 		if err := l.validateTrustedProxyConfigKeys(); err != nil {
 			return nil, err
@@ -432,6 +474,7 @@ func (l *ConfigLoader) Load() (*Config, error) {
 	}
 
 	cfg.Paths.ConfigFileUsed = configFileUsed
+	cfg.Paths.DefaultConfigFile = l.defaultConfigFile
 	for _, filename := range configFilesUsed {
 		resolved, err := l.resolvePath("config file", filename)
 		if err != nil {
@@ -442,6 +485,7 @@ func (l *ConfigLoader) Load() (*Config, error) {
 	l.finalizeBaseEnv(cfg)
 	cfg.Notices = l.notices
 	cfg.Warnings = l.warnings
+	cfg.Sources = l.sources
 	cfg.WorkspaceAccessKeys = l.workspaceAccessKeys()
 
 	return cfg, nil
@@ -488,6 +532,8 @@ func (l *ConfigLoader) buildConfig(def Definition) (*Config, error) {
 	if err := l.loadPathsConfig(&cfg, def); err != nil {
 		return nil, err
 	}
+	cfg.ProjectsEnabled = l.v.GetBool(projectsSwitchKey)
+	cfg.ConnectionsEnabled = l.v.GetBool(connectionsSwitchKey)
 	if err := l.loadSecretFiles(&def); err != nil {
 		return nil, err
 	}
@@ -528,8 +574,14 @@ func (l *ConfigLoader) buildConfig(def Definition) (*Config, error) {
 		return nil, err
 	}
 	l.loadLegacyEnv(&cfg)
+	cfg.Paths.Explicit = l.explicitPaths(cfg.Paths, def)
 	if err := l.finalizePaths(&cfg); err != nil {
 		return nil, err
+	}
+	if l.requires(SectionServer) {
+		if err := l.readProjectAccess(&cfg); err != nil {
+			return nil, err
+		}
 	}
 
 	if err := cfg.Validate(); err != nil {
@@ -554,8 +606,15 @@ func (l *ConfigLoader) loadCoreConfig(cfg *Config, def Definition) error {
 		SkipExamples:           l.v.GetBool("skip_examples"),
 		EnvPassthrough:         envPassthrough,
 		EnvPassthroughPrefixes: envPassthroughPrefixes,
+		LoginShellPath:         strings.TrimSpace(def.LoginShellPath),
 		BaseEnv:                baseEnv,
 		Peer:                   l.loadPeerConfig(def.Peer),
+	}
+	if cfg.Core.LoginShellPath == "" {
+		cfg.Core.LoginShellPath = LoginShellPathAuto
+	}
+	if !slices.Contains(LoginShellPathModes, cfg.Core.LoginShellPath) {
+		return fmt.Errorf("login_shell_path must be one of %s, got %q", strings.Join(LoginShellPathModes, ", "), cfg.Core.LoginShellPath)
 	}
 	cfg.OpenCode = OpenCodeConfig{
 		Executable:     strings.TrimSpace(l.v.GetString("opencode.executable")),
@@ -641,10 +700,15 @@ func (l *ConfigLoader) loadPeerConfig(def PeerDef) Peer {
 		KeyFile:       def.KeyFile,
 		ClientCaFile:  def.ClientCaFile,
 		SkipTLSVerify: def.SkipTLSVerify,
-		Insecure:      def.Insecure,
+		// Insecure is true while peer.insecure is unset; InsecureUnset lets a
+		// TLS source still select built-in TLS.
+		Insecure:      def.Insecure || !l.v.IsSet("peer.insecure"),
+		InsecureUnset: !l.v.IsSet("peer.insecure"),
 		MaxRetries:    def.MaxRetries,
 		RetryInterval: l.parseDuration("peer.retry_interval", def.RetryInterval),
 		Token:         strings.TrimSpace(def.Token),
+		CACertFile:    def.CACertFile,
+		CAKeyFile:     def.CAKeyFile,
 	}
 }
 
@@ -660,6 +724,7 @@ func (l *ConfigLoader) loadPathsConfig(cfg *Config, def Definition) error {
 		source string
 	}{
 		{"DAGsDir", &cfg.Paths.DAGsDir, def.Paths.DAGsDir},
+		{"ProjectsDir", &cfg.Paths.ProjectsDir, def.Paths.ProjectsDir},
 		{"AltDAGsDir", &cfg.Paths.AltDAGsDir, def.Paths.AltDagsDir},
 		{"SuspendFlagsDir", &cfg.Paths.SuspendFlagsDir, def.Paths.SuspendFlagsDir},
 		{"DataDir", &cfg.Paths.DataDir, def.Paths.DataDir},
@@ -702,6 +767,7 @@ func (l *ConfigLoader) loadPathsConfig(cfg *Config, def Definition) error {
 	} else if def.Paths.DocsDir != "" {
 		wikiDir = def.Paths.DocsDir
 		cfg.Paths.WikiDirLegacy = true
+		l.reportLegacyKey("paths.wiki_dir", "paths.docs_dir")
 		l.warnings = append(l.warnings, "paths.docs_dir is deprecated; use paths.wiki_dir instead")
 	}
 	if wikiDir != "" {
@@ -972,6 +1038,8 @@ func (l *ConfigLoader) loadOIDCRoleMapping(cfg *Config, rm *OIDCRoleMappingDef) 
 	if rm.SkipOrgRoleSync != nil {
 		cfg.Server.Auth.OIDC.RoleMapping.SkipOrgRoleSync = *rm.SkipOrgRoleSync
 	}
+	cfg.Server.Auth.OIDC.RoleMapping.ProjectMappings = rm.ProjectMappings
+	cfg.Server.Auth.OIDC.RoleMapping.DefaultProjectAccess = rm.DefaultProjectAccess
 }
 
 func (l *ConfigLoader) loadOIDCWorkspaceMappingsEnv() error {
@@ -1001,6 +1069,15 @@ func (l *ConfigLoader) loadOIDCWorkspaceMappingsEnv() error {
 		return fmt.Errorf("invalid %s JSON: expected a single object", envName)
 	}
 	l.v.Set(configKey, mappings)
+	return nil
+}
+
+func (l *ConfigLoader) loadOIDCProjectMappingsEnv() error {
+	mappings, exists, err := loadStrictJSONObjectEnv[[]ProjectMappingGrant]("AUTH_OIDC_PROJECT_MAPPINGS")
+	if err != nil || !exists {
+		return err
+	}
+	l.v.Set("auth.oidc.role_mapping.project_mappings", mappings)
 	return nil
 }
 
@@ -1047,6 +1124,10 @@ func (l *ConfigLoader) loadTrustedProxyAuth(cfg *Config, authDef *AuthDef) {
 	if roleMappingDef.SkipOrgRoleSync != nil {
 		roleMapping.SkipOrgRoleSync = *roleMappingDef.SkipOrgRoleSync
 	}
+	roleMapping.ProjectMappings = roleMappingDef.ProjectMappings
+	if roleMappingDef.DefaultProjectAccess != nil {
+		roleMapping.DefaultProjectAccess = *roleMappingDef.DefaultProjectAccess
+	}
 }
 
 func (l *ConfigLoader) loadTrustedProxyMappingsEnv() error {
@@ -1077,6 +1158,17 @@ func (l *ConfigLoader) loadTrustedProxyMappingsEnv() error {
 		l.trustedProxyWorkspaceMappingsSet = true
 		l.v.Set("auth.proxy.role_mapping.workspace_mappings", workspaceMappings)
 	}
+	return nil
+}
+
+func (l *ConfigLoader) loadTrustedProxyProjectMappingsEnv() error {
+	mappings, exists, err := loadStrictJSONObjectEnv[[]ProjectMappingGrant]("AUTH_PROXY_PROJECT_MAPPINGS")
+	if err != nil || !exists {
+		return err
+	}
+	l.trustedProxyProjectMappings = cloneProjectMappings(mappings)
+	l.trustedProxyProjectMappingsSet = true
+	l.v.Set("auth.proxy.role_mapping.project_mappings", mappings)
 	return nil
 }
 
@@ -1123,7 +1215,7 @@ func (l *ConfigLoader) mergeTrustedProxyMappingsFile(filename string) error {
 		return nil
 	}
 
-	data, err := os.ReadFile(filename)
+	data, err := os.ReadFile(filename) //nolint:gosec // filename is a config file this loader already read
 	if err != nil {
 		return fmt.Errorf("failed to read proxy authentication mappings from %q: %w", filename, err)
 	}
@@ -1170,6 +1262,13 @@ func (l *ConfigLoader) mergeTrustedProxyMappingsFile(filename string) error {
 		}
 		l.trustedProxyWorkspaceMappingsSet = true
 	}
+	if roleMapping.ProjectMappings != nil {
+		if l.trustedProxyProjectMappings == nil {
+			l.trustedProxyProjectMappings = make(map[string][]ProjectMappingGrant, len(roleMapping.ProjectMappings))
+		}
+		maps.Copy(l.trustedProxyProjectMappings, cloneProjectMappings(roleMapping.ProjectMappings))
+		l.trustedProxyProjectMappingsSet = true
+	}
 	return nil
 }
 
@@ -1183,7 +1282,7 @@ func containsCaseVariantKey(fields map[string]yaml.Node, canonical string) bool 
 }
 
 func (l *ConfigLoader) applyTrustedProxyMappings(def *Definition) {
-	if !l.trustedProxyGroupMappingsSet && !l.trustedProxyWorkspaceMappingsSet {
+	if !l.trustedProxyGroupMappingsSet && !l.trustedProxyWorkspaceMappingsSet && !l.trustedProxyProjectMappingsSet {
 		return
 	}
 	if def.Auth == nil {
@@ -1202,6 +1301,9 @@ func (l *ConfigLoader) applyTrustedProxyMappings(def *Definition) {
 	}
 	if l.trustedProxyWorkspaceMappingsSet {
 		roleMapping.WorkspaceMappings = cloneTrustedProxyWorkspaceMappings(l.trustedProxyWorkspaceMappings)
+	}
+	if l.trustedProxyProjectMappingsSet {
+		roleMapping.ProjectMappings = cloneProjectMappings(l.trustedProxyProjectMappings)
 	}
 }
 
@@ -1393,6 +1495,7 @@ func (l *ConfigLoader) setTrustedProxyDefaults(cfg *Config) {
 	trustedProxy.AutoSignup = true
 	trustedProxy.RoleMapping.DefaultRole = "viewer"
 	trustedProxy.RoleMapping.DefaultWorkspaceAccess = TrustedProxyDefaultWorkspaceAccessNone
+	trustedProxy.RoleMapping.DefaultProjectAccess = projectAccessNone
 	trustedProxy.RoleMapping.RequireMapping = false
 	trustedProxy.RoleMapping.SkipOrgRoleSync = false
 }
@@ -1566,6 +1669,7 @@ func (l *ConfigLoader) loadCoordinatorConfig(cfg *Config, def Definition) {
 		cfg.Coordinator.Port = def.Coordinator.Port
 		cfg.Coordinator.HealthPort = def.Coordinator.HealthPort
 		cfg.Coordinator.RequireToken = def.Coordinator.RequireToken
+		cfg.Coordinator.RequireTLS = def.Coordinator.RequireTLS
 		if def.Coordinator.WorkerWaitTimeout != "" {
 			timeout, err := time.ParseDuration(def.Coordinator.WorkerWaitTimeout)
 			if err != nil {
@@ -1580,11 +1684,17 @@ func (l *ConfigLoader) loadCoordinatorConfig(cfg *Config, def Definition) {
 }
 
 func (l *ConfigLoader) resolveCoordinatorEnabled(def Definition) bool {
+	if !l.v.IsSet("coordinator.enabled") && def.Coordinator != nil && def.Coordinator.Enabled != nil {
+		return *def.Coordinator.Enabled
+	}
+	return l.CoordinatorEnabled()
+}
+
+// CoordinatorEnabled reports the key coordinator.enabled, true by default,
+// whichever sections the loader's service loads.
+func (l *ConfigLoader) CoordinatorEnabled() bool {
 	if l.v.IsSet("coordinator.enabled") {
 		return l.v.GetBool("coordinator.enabled")
-	}
-	if def.Coordinator != nil && def.Coordinator.Enabled != nil {
-		return *def.Coordinator.Enabled
 	}
 	return true // Default: enabled
 }
@@ -1596,7 +1706,7 @@ func (l *ConfigLoader) loadWorkerConfig(cfg *Config, def Definition) {
 		cfg.Worker.HealthPort = def.Worker.HealthPort
 
 		if def.Worker.Labels != nil {
-			cfg.Worker.Labels = parseLabels(def.Worker.Labels)
+			cfg.Worker.Labels = ParseWorkerLabels(def.Worker.Labels)
 		}
 
 		if def.Worker.Coordinators != nil {
@@ -1604,6 +1714,7 @@ func (l *ConfigLoader) loadWorkerConfig(cfg *Config, def Definition) {
 			cfg.Worker.Coordinators = addresses
 			l.warnings = append(l.warnings, addrWarnings...)
 		}
+		cfg.Worker.Invite = strings.TrimSpace(def.Worker.Invite)
 
 		if def.Worker.PostgresPool != nil {
 			l.loadPostgresPoolConfig(&cfg.Worker.PostgresPool, def.Worker.PostgresPool)
@@ -1831,6 +1942,7 @@ func (l *ConfigLoader) applyDeprecatedProcAlias(
 	}
 
 	*target = l.parseDuration(legacyKey, legacyValue)
+	l.reportLegacyKey(canonicalKey, legacyKey)
 	l.warnings = append(l.warnings, fmt.Sprintf("%s is deprecated; use %s instead", legacyKey, canonicalKey))
 }
 
@@ -2013,15 +2125,35 @@ func (l *ConfigLoader) loadLicenseConfig(cfg *Config, def Definition) {
 	cfg.License.ServerName = def.License.ServerName
 }
 
+// defaultAuditDrainTimeout fits the audit drain in Kubernetes' default
+// 30-second termination grace period, with room for the rest of the stop.
+const defaultAuditDrainTimeout = 25 * time.Second
+
+// minAuditDrainTimeout leaves the audit drain time to send a batch before the
+// last seconds it keeps for a stopped gap.
+const minAuditDrainTimeout = 5 * time.Second
+
 func (l *ConfigLoader) loadCloudConfig(cfg *Config, def Definition) {
 	if def.Cloud != nil {
 		cfg.Cloud.Report = ReportLevel(strings.ToLower(strings.TrimSpace(def.Cloud.Report)))
+		cfg.Cloud.Audit = AuditLevel(strings.ToLower(strings.TrimSpace(def.Cloud.Audit)))
 		cfg.Cloud.RemoteAccess = RemoteAccessLevel(strings.ToLower(strings.TrimSpace(def.Cloud.RemoteAccess)))
+		cfg.Cloud.RunKey = strings.TrimSpace(def.Cloud.RunKey)
 	}
 	if l.v.IsSet("cloud.remote_approvals") {
 		approvals := l.v.GetBool("cloud.remote_approvals")
 		cfg.Cloud.RemoteApprovals = &approvals
 	}
+	cfg.Cloud.AuditDrainTimeout = defaultAuditDrainTimeout
+	if def.Cloud == nil || def.Cloud.AuditDrainTimeout == "" {
+		return
+	}
+	timeout, err := time.ParseDuration(strings.TrimSpace(def.Cloud.AuditDrainTimeout))
+	if err != nil || timeout < 0 || timeout > 0 && timeout < minAuditDrainTimeout {
+		l.warnings = append(l.warnings, fmt.Sprintf("Invalid cloud.audit_drain_timeout value: %s (must be 0 or at least %s)", def.Cloud.AuditDrainTimeout, minAuditDrainTimeout))
+		return
+	}
+	cfg.Cloud.AuditDrainTimeout = timeout
 }
 
 func (l *ConfigLoader) loadExecutionModeConfig(cfg *Config, _ Definition) {
@@ -2038,8 +2170,9 @@ func (l *ConfigLoader) loadExecutionModeConfig(cfg *Config, _ Definition) {
 func (l *ConfigLoader) loadSignalHandlingConfig(cfg *Config, def Definition) {
 	if l.v.IsSet("signal_handling.enable_propagation") {
 		cfg.SignalHandling.EnablePropagation = l.v.GetBool("signal_handling.enable_propagation")
-	} else {
+	} else if l.v.IsSet("signalhandling.enablepropagation") {
 		cfg.SignalHandling.EnablePropagation = l.v.GetBool("signalhandling.enablepropagation")
+		l.reportLegacyKey("signal_handling.enable_propagation", "signalhandling.enablepropagation")
 	}
 
 	if def.SignalHandling == nil || def.SignalHandling.DrainTimeout == "" {
@@ -2065,6 +2198,27 @@ func (l *ConfigLoader) loadCacheConfig(cfg *Config, def Definition) {
 	} else {
 		l.warnings = append(l.warnings, fmt.Sprintf("Invalid cache mode: %q, using 'normal'", *def.Cache))
 	}
+}
+
+// explicitPaths reports which paths the configuration sets. It runs before
+// finalizePaths fills in derived defaults. log_dir and artifact_dir have
+// Viper defaults, so their source decides.
+func (l *ConfigLoader) explicitPaths(paths PathsConfig, def Definition) ExplicitPaths {
+	return ExplicitPaths{
+		LogDir:          def.LogDir != "" || l.setBySource("paths.log_dir"),
+		ArtifactDir:     def.ArtifactDir != "" || l.setBySource("paths.artifact_dir"),
+		DAGRunsDir:      paths.DAGRunsDir != "",
+		DAGRunWorkDir:   paths.DAGRunWorkDir != "",
+		QueueDir:        paths.QueueDir != "",
+		SuspendFlagsDir: paths.SuspendFlagsDir != "",
+		ProcDir:         paths.ProcDir != "",
+	}
+}
+
+// setBySource reports whether a flag, the environment, or a config file sets
+// key.
+func (l *ConfigLoader) setBySource(key string) bool {
+	return l.valueSource(key).Kind != SourceKindDefault
 }
 
 func (l *ConfigLoader) finalizePaths(cfg *Config) error {
@@ -2097,6 +2251,9 @@ func (l *ConfigLoader) finalizePaths(cfg *Config) error {
 		cfg.Paths.ToolsDir = filepath.Join(cfg.Paths.DataDir, "tools")
 	}
 	cfg.Core.Peer.TokenFile = filepath.Join(cfg.Paths.DataDir, "coordinator", "peer-token")
+	cfg.Core.Peer.GeneratedCAFile = filepath.Join(cfg.Paths.DataDir, "coordinator", "peer-ca.pem")
+	cfg.Core.Peer.PublishedCAFile = filepath.Join(cfg.Paths.DataDir, "coordinator", "peer-ca.crt")
+	cfg.Core.Peer.FallbackFile = filepath.Join(cfg.Paths.DataDir, "coordinator", "peer-h2c.json")
 
 	// Suspend flags default under the shared data directory so every process
 	// observing the same data_dir sees identical suspension state. A legacy
@@ -2185,7 +2342,7 @@ func pathExists(path string) (bool, error) {
 // LoadLegacyFields applies deprecated configuration fields to the current Config.
 func (l *ConfigLoader) LoadLegacyFields(cfg *Config, def Definition) error {
 	if l.requires(SectionServer) {
-		setIfNotEmpty(&cfg.Server.APIBasePath, def.APIBaseURL)
+		l.applyLegacyString(&cfg.Server.APIBasePath, def.APIBaseURL, "api_base_path", "api_base_url")
 	}
 
 	if err := l.loadLegacyPaths(cfg, def); err != nil {
@@ -2193,44 +2350,57 @@ func (l *ConfigLoader) LoadLegacyFields(cfg *Config, def Definition) error {
 	}
 
 	if l.requires(SectionUI) {
-		setIfNotEmpty(&cfg.UI.LogEncodingCharset, def.LogEncodingCharset)
-		setIfNotEmpty(&cfg.UI.NavbarColor, def.NavbarColor)
-		setIfNotEmpty(&cfg.UI.NavbarTitle, def.NavbarTitle)
+		l.applyLegacyString(&cfg.UI.LogEncodingCharset, def.LogEncodingCharset, "ui.log_encoding_charset", "log_encoding_charset")
+		l.applyLegacyString(&cfg.UI.NavbarColor, def.NavbarColor, "ui.navbar_color", "navbar_color")
+		l.applyLegacyString(&cfg.UI.NavbarTitle, def.NavbarTitle, "ui.navbar_title", "navbar_title")
 		if def.MaxDashboardPageLimit > 0 {
 			cfg.UI.MaxDashboardPageLimit = def.MaxDashboardPageLimit
+			l.reportLegacyKey("ui.max_dashboard_page_limit", "max_dashboard_page_limit")
 		}
 	}
 
 	return nil
 }
 
+// applyLegacyString sets target to value, read from the deprecated key
+// legacyKey in place of setting, when value is not empty.
+func (l *ConfigLoader) applyLegacyString(target *string, value, setting, legacyKey string) {
+	if value == "" {
+		return
+	}
+	*target = value
+	l.reportLegacyKey(setting, legacyKey)
+}
+
 func (l *ConfigLoader) loadLegacyPaths(cfg *Config, def Definition) error {
 	legacyPaths := []struct {
-		name   string
-		target *string
-		source string
+		key     string
+		setting string
+		target  *string
+		value   string
 	}{
-		{"legacy DAGs", &cfg.Paths.DAGsDir, def.DAGs},
-		{"legacy DAGsDir", &cfg.Paths.DAGsDir, def.DAGsDir},
-		{"legacy Executable", &cfg.Paths.Executable, def.Executable},
-		{"legacy LogDir", &cfg.Paths.LogDir, def.LogDir},
-		{"legacy ArtifactDir", &cfg.Paths.ArtifactDir, def.ArtifactDir},
-		{"legacy DataDir", &cfg.Paths.DataDir, def.DataDir},
-		{"legacy SuspendFlagsDir", &cfg.Paths.SuspendFlagsDir, def.SuspendFlagsDir},
-		{"legacy AdminLogsDir", &cfg.Paths.AdminLogsDir, def.AdminLogsDir},
-		{"legacy EventStoreDir", &cfg.Paths.EventStoreDir, def.EventStoreDir},
-		{"legacy BaseConfig", &cfg.Paths.BaseConfig, def.BaseConfig},
+		{"dags", "paths.dags_dir", &cfg.Paths.DAGsDir, def.DAGs},
+		{"dags_dir", "paths.dags_dir", &cfg.Paths.DAGsDir, def.DAGsDir},
+		{"executable", "paths.executable", &cfg.Paths.Executable, def.Executable},
+		{"log_dir", "paths.log_dir", &cfg.Paths.LogDir, def.LogDir},
+		{"artifact_dir", "paths.artifact_dir", &cfg.Paths.ArtifactDir, def.ArtifactDir},
+		{"data_dir", "paths.data_dir", &cfg.Paths.DataDir, def.DataDir},
+		{"suspend_flags_dir", "paths.suspend_flags_dir", &cfg.Paths.SuspendFlagsDir, def.SuspendFlagsDir},
+		{"admin_logs_dir", "paths.admin_logs_dir", &cfg.Paths.AdminLogsDir, def.AdminLogsDir},
+		{"event_store_dir", "paths.event_store_dir", &cfg.Paths.EventStoreDir, def.EventStoreDir},
+		{"base_config", "paths.base_config", &cfg.Paths.BaseConfig, def.BaseConfig},
 	}
 
 	for _, lp := range legacyPaths {
-		if lp.source == "" {
+		if lp.value == "" {
 			continue
 		}
-		resolved, err := l.resolvePath(lp.name, lp.source)
+		resolved, err := l.resolvePath(lp.key, lp.value)
 		if err != nil {
 			return err
 		}
 		*lp.target = resolved
+		l.reportLegacyKey(lp.setting, lp.key)
 	}
 
 	return nil
@@ -2239,54 +2409,67 @@ func (l *ConfigLoader) loadLegacyPaths(cfg *Config, def Definition) error {
 // loadLegacyEnv maps deprecated environment variables to current configuration.
 func (l *ConfigLoader) loadLegacyEnv(cfg *Config) {
 	type legacyEnvMapping struct {
-		newKey   string
-		setter   func(*Config, string)
+		newKey  string
+		setting string
+		// setter applies the value and reports whether it accepted it.
+		setter   func(*Config, string) bool
 		requires ConfigSection
 	}
 
 	legacyEnvs := map[string]legacyEnvMapping{
 		"DAGU__ADMIN_NAVBAR_COLOR": {
 			newKey:   "DAGU_NAVBAR_COLOR",
-			setter:   func(c *Config, v string) { c.UI.NavbarColor = v },
+			setting:  "ui.navbar_color",
+			setter:   func(c *Config, v string) bool { c.UI.NavbarColor = v; return true },
 			requires: SectionUI,
 		},
 		"DAGU__ADMIN_NAVBAR_TITLE": {
 			newKey:   "DAGU_NAVBAR_TITLE",
-			setter:   func(c *Config, v string) { c.UI.NavbarTitle = v },
+			setting:  "ui.navbar_title",
+			setter:   func(c *Config, v string) bool { c.UI.NavbarTitle = v; return true },
 			requires: SectionUI,
 		},
 		"DAGU__ADMIN_PORT": {
-			newKey: "DAGU_PORT",
-			setter: func(c *Config, v string) {
-				if i, err := strconv.Atoi(v); err == nil {
-					c.Server.Port = i
+			newKey:  "DAGU_PORT",
+			setting: "port",
+			setter: func(c *Config, v string) bool {
+				i, err := strconv.Atoi(v)
+				if err != nil {
+					return false
 				}
+				c.Server.Port = i
+				return true
 			},
 			requires: SectionServer,
 		},
 		"DAGU__ADMIN_HOST": {
 			newKey:   "DAGU_HOST",
-			setter:   func(c *Config, v string) { c.Server.Host = v },
+			setting:  "host",
+			setter:   func(c *Config, v string) bool { c.Server.Host = v; return true },
 			requires: SectionServer,
 		},
 		"DAGU__DATA": {
 			newKey:   "DAGU_DATA_DIR",
-			setter:   func(c *Config, v string) { c.Paths.DataDir = fileutil.ResolvePathOrBlank(v) },
+			setting:  "paths.data_dir",
+			setter:   func(c *Config, v string) bool { c.Paths.DataDir = fileutil.ResolvePathOrBlank(v); return true },
 			requires: SectionNone,
 		},
 		"DAGU__SUSPEND_FLAGS_DIR": {
 			newKey:   "DAGU_SUSPEND_FLAGS_DIR",
-			setter:   func(c *Config, v string) { c.Paths.SuspendFlagsDir = fileutil.ResolvePathOrBlank(v) },
+			setting:  "paths.suspend_flags_dir",
+			setter:   func(c *Config, v string) bool { c.Paths.SuspendFlagsDir = fileutil.ResolvePathOrBlank(v); return true },
 			requires: SectionNone,
 		},
 		"DAGU__ADMIN_LOGS_DIR": {
 			newKey:   "DAGU_ADMIN_LOG_DIR",
-			setter:   func(c *Config, v string) { c.Paths.AdminLogsDir = fileutil.ResolvePathOrBlank(v) },
+			setting:  "paths.admin_logs_dir",
+			setter:   func(c *Config, v string) bool { c.Paths.AdminLogsDir = fileutil.ResolvePathOrBlank(v); return true },
 			requires: SectionNone,
 		},
 		"DAGU__EVENT_STORE_DIR": {
 			newKey:   "DAGU_EVENT_STORE_DIR",
-			setter:   func(c *Config, v string) { c.Paths.EventStoreDir = fileutil.ResolvePathOrBlank(v) },
+			setting:  "paths.event_store_dir",
+			setter:   func(c *Config, v string) bool { c.Paths.EventStoreDir = fileutil.ResolvePathOrBlank(v); return true },
 			requires: SectionNone,
 		},
 	}
@@ -2298,7 +2481,9 @@ func (l *ConfigLoader) loadLegacyEnv(cfg *Config) {
 
 		if value := os.Getenv(oldKey); value != "" {
 			log.Printf("%s is deprecated. Use %s instead.", oldKey, mapping.newKey)
-			mapping.setter(cfg, value)
+			if mapping.setter(cfg, value) {
+				l.reportLegacy(mapping.setting, value, SourceEnvPrefix+oldKey)
+			}
 		}
 	}
 }
@@ -2317,6 +2502,7 @@ func (l *ConfigLoader) setupViper(xdgConfig XDGConfig, homeDir, configFile, appH
 	}
 
 	l.legacySuspendFlagsDir = paths.LegacySuspendFlagsDir
+	l.defaultConfigFile = filepath.Join(paths.ConfigDir, "config.yaml")
 	l.configureViper(paths.ConfigDir, configFile)
 	l.bindEnvironmentVariables()
 	l.setViperDefaultValues(paths)
@@ -2331,6 +2517,7 @@ func (l *ConfigLoader) setViperDefaultValues(paths Paths) {
 	l.v.SetDefault("dag_discovery.symlinks", false)
 	l.v.SetDefault("dag_discovery.skip_directories", []string{})
 	l.v.SetDefault("paths.dags_dir", paths.DAGsDir)
+	l.v.SetDefault("paths.projects_dir", paths.ProjectsDir)
 	l.v.SetDefault("paths.data_dir", paths.DataDir)
 	l.v.SetDefault("paths.log_dir", paths.LogsDir)
 	l.v.SetDefault("paths.artifact_dir", paths.ArtifactsDir)
@@ -2387,9 +2574,6 @@ func (l *ConfigLoader) setViperDefaultValues(paths Paths) {
 	l.v.SetDefault("scheduler.retry_failure_window", "24h")
 	l.v.SetDefault("scheduler.failover_recovery_window", defaultFailoverRecoveryWindow.String())
 
-	// Peer
-	l.v.SetDefault("peer.insecure", true)
-
 	// Audit
 	l.v.SetDefault("audit.retention_days", 7)
 
@@ -2423,6 +2607,9 @@ type envBinding struct {
 	// secret marks a setting that carries a credential, which workflow steps
 	// never inherit; see IsCredentialEnv.
 	secret bool
+	// projects marks a setting that Settings reports only while projects
+	// are on.
+	projects bool
 }
 
 var envBindings = []envBinding{
@@ -2469,6 +2656,7 @@ var envBindings = []envBinding{
 	{key: "dag_discovery.skip_directories", env: "DAG_DISCOVERY_SKIP_DIRECTORIES"},
 	{key: "env_passthrough", env: "ENV_PASSTHROUGH"},
 	{key: "env_passthrough_prefixes", env: "ENV_PASSTHROUGH_PREFIXES"},
+	{key: "login_shell_path", env: "LOGIN_SHELL_PATH"},
 	{key: "opencode.executable", env: "OPENCODE_EXECUTABLE"},
 	{key: "opencode.env_passthrough", env: "OPENCODE_ENV_PASSTHROUGH"},
 	{key: "browser.sandbox", env: "BROWSER_SANDBOX"},
@@ -2548,6 +2736,7 @@ var envBindings = []envBinding{
 	{key: "auth.oidc.role_mapping.groups_claim", env: "AUTH_OIDC_GROUPS_CLAIM"},
 	{key: "auth.oidc.role_mapping.group_mappings", env: "AUTH_OIDC_GROUP_MAPPINGS"},
 	{key: "auth.oidc.role_mapping.default_workspace_access", env: "AUTH_OIDC_DEFAULT_WORKSPACE_ACCESS"},
+	{key: "auth.oidc.role_mapping.default_project_access", env: "AUTH_OIDC_DEFAULT_PROJECT_ACCESS", projects: true},
 	{key: "auth.oidc.role_mapping.role_attribute_path", env: "AUTH_OIDC_ROLE_ATTRIBUTE_PATH"},
 	{key: "auth.oidc.role_mapping.role_attribute_strict", env: "AUTH_OIDC_ROLE_ATTRIBUTE_STRICT"},
 	{key: "auth.oidc.role_mapping.skip_org_role_sync", env: "AUTH_OIDC_SKIP_ORG_ROLE_SYNC"},
@@ -2560,6 +2749,7 @@ var envBindings = []envBinding{
 	{key: "auth.proxy.auto_signup", env: "AUTH_PROXY_AUTO_SIGNUP", requires: SectionServer},
 	{key: "auth.proxy.role_mapping.default_role", env: "AUTH_PROXY_DEFAULT_ROLE", requires: SectionServer},
 	{key: "auth.proxy.role_mapping.default_workspace_access", env: "AUTH_PROXY_DEFAULT_WORKSPACE_ACCESS", requires: SectionServer},
+	{key: "auth.proxy.role_mapping.default_project_access", env: "AUTH_PROXY_DEFAULT_PROJECT_ACCESS", requires: SectionServer, projects: true},
 	{key: "auth.proxy.role_mapping.require_mapping", env: "AUTH_PROXY_REQUIRE_MAPPING", requires: SectionServer},
 	{key: "auth.proxy.role_mapping.skip_org_role_sync", env: "AUTH_PROXY_SKIP_ORG_ROLE_SYNC", requires: SectionServer},
 	// Auth (builtin)
@@ -2577,6 +2767,7 @@ var envBindings = []envBinding{
 	// Paths
 	{key: "paths.dags_dir", env: "DAGS", isPath: true},
 	{key: "paths.dags_dir", env: "DAGS_DIR", isPath: true},
+	{key: "paths.projects_dir", env: "PROJECTS_DIR", isPath: true, projects: true},
 	{key: "paths.alt_dags_dir", env: "ALT_DAGS_DIR", isPath: true},
 	{key: "paths.wiki_dir", env: "WIKI_DIR", isPath: true},
 	{key: "paths.docs_dir", env: "DOCS_DIR", isPath: true},
@@ -2618,6 +2809,7 @@ var envBindings = []envBinding{
 	{key: "coordinator.health_port", env: "COORDINATOR_HEALTH_PORT"},
 	{key: "coordinator.worker_wait_timeout", env: "COORDINATOR_WORKER_WAIT_TIMEOUT"},
 	{key: "coordinator.require_token", env: "COORDINATOR_REQUIRE_TOKEN"},
+	{key: "coordinator.require_tls", env: "COORDINATOR_REQUIRE_TLS"},
 
 	// Worker
 	{key: "worker.id", env: "WORKER_ID"},
@@ -2626,11 +2818,14 @@ var envBindings = []envBinding{
 	{key: "worker.coordinators", env: "WORKER_COORDINATORS"},
 	{key: "worker.health_port", env: "WORKER_HEALTH_PORT"},
 	{key: "worker.shutdown_timeout", env: "WORKER_SHUTDOWN_TIMEOUT"},
+	{key: "worker.invite", env: "WORKER_INVITE", secret: true},
 
 	// Peer
 	{key: "peer.cert_file", env: "PEER_CERT_FILE"},
 	{key: "peer.key_file", env: "PEER_KEY_FILE"},
 	{key: "peer.client_ca_file", env: "PEER_CLIENT_CA_FILE"},
+	{key: "peer.ca_cert_file", env: "PEER_CA_CERT_FILE"},
+	{key: "peer.ca_key_file", env: "PEER_CA_KEY_FILE"},
 	{key: "peer.skip_tls_verify", env: "PEER_SKIP_TLS_VERIFY"},
 	{key: "peer.insecure", env: "PEER_INSECURE"},
 	{key: "peer.token", env: "PEER_TOKEN", secret: true},
@@ -2667,8 +2862,11 @@ var envBindings = []envBinding{
 
 	// Dagu Console
 	{key: "cloud.report", env: "CLOUD_REPORT"},
+	{key: "cloud.audit", env: "CLOUD_AUDIT"},
+	{key: "cloud.audit_drain_timeout", env: "CLOUD_AUDIT_DRAIN_TIMEOUT"},
 	{key: "cloud.remote_access", env: "CLOUD_REMOTE_ACCESS"},
 	{key: "cloud.remote_approvals", env: "CLOUD_REMOTE_APPROVALS"},
+	{key: "cloud.run_key", env: "CLOUD_RUN_KEY", secret: true},
 
 	// GitSync
 	{key: "git_sync.enabled", env: "GITSYNC_ENABLED"},
@@ -2723,45 +2921,61 @@ func (l *ConfigLoader) configureViper(configDir, configFile string) {
 	l.v.AutomaticEnv()
 }
 
-// parseLabels parses labels from comma-separated strings or map types.
-func parseLabels(input any) map[string]string {
+// ParseWorkerLabels parses worker labels from a string of comma-separated
+// entries, a []string or []any of entries, or a map[string]any or
+// map[any]any of keys to values. An entry is key or key=value. From a
+// string or a slice, it trims each entry, its key, and its value, skips
+// blank entries, and keeps the last value of a key given more than once.
+// A key with no value or a null value is a label with no value. Any other
+// type gives no labels. Entries are otherwise kept as written: the worker
+// applies the label rules, so a malformed entry stops it instead of being
+// dropped.
+func ParseWorkerLabels(input any) map[string]string {
 	labels := make(map[string]string)
 
 	switch v := input.(type) {
 	case string:
-		if v == "" {
-			return labels
+		for entry := range strings.SplitSeq(v, ",") {
+			addLabelEntry(labels, entry)
 		}
-		for pair := range strings.SplitSeq(v, ",") {
-			pair = strings.TrimSpace(pair)
-			if pair == "" {
-				continue
-			}
-			if key, value, found := strings.Cut(pair, "="); found {
-				key = strings.TrimSpace(key)
-				value = strings.TrimSpace(value)
-				if key != "" {
-					labels[key] = value
-				}
-			}
+	case []string:
+		for _, entry := range v {
+			addLabelEntry(labels, entry)
+		}
+	case []any:
+		for _, entry := range v {
+			addLabelEntry(labels, labelValue(entry))
 		}
 	case map[string]any:
 		for key, val := range v {
-			if strVal, ok := val.(string); ok {
-				labels[key] = strVal
-			}
+			labels[key] = labelValue(val)
 		}
 	case map[any]any:
 		for key, val := range v {
-			if keyStr, ok := key.(string); ok {
-				if valStr, ok := val.(string); ok {
-					labels[keyStr] = valStr
-				}
-			}
+			labels[fmt.Sprint(key)] = labelValue(val)
 		}
 	}
 
 	return labels
+}
+
+// addLabelEntry adds one key or key=value entry, skipping a blank one.
+func addLabelEntry(labels map[string]string, entry string) {
+	entry = strings.TrimSpace(entry)
+	if entry == "" {
+		return
+	}
+	key, value, _ := strings.Cut(entry, "=")
+	labels[strings.TrimSpace(key)] = strings.TrimSpace(value)
+}
+
+// labelValue renders a label value from a config map or list, where YAML may
+// give a bool or a number, and null means no value.
+func labelValue(val any) string {
+	if val == nil {
+		return ""
+	}
+	return fmt.Sprint(val)
 }
 
 // parseStringList parses comma-separated strings or string slices, filtering empty entries.

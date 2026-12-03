@@ -20,6 +20,7 @@ Load only the reference file that matches the task.
 - For requests against a running Dagu server (list, create, run, stop, schedule), follow `references/server-operations.md`: detect whether a server exists without asking, then prefer MCP, then REST, then a CLI remote context, and use the local CLI or file edits only as a stated last resort. With no server detected, work locally as usual. A local CLI pointed at the server's data directory is not a server request.
 - Prefer `action: template.render` when generating text files, prompts, or artifacts instead of assembling them with shell `echo` or heredocs.
 - Prefer `action: js.run` for transforming data between steps (parsing, filtering, reshaping, extracting with regular expressions, computing values) instead of `python -c`, Python or Node heredocs, or `awk`, `sed`, and `jq` pipelines in `run:`. It needs no interpreter on the host or worker, Dagu passes its script as written so `${...}` and `$` need no escaping, syntax errors fail validation before a run, and its returned value is clean stdout for `output:`. Pass data in with `with.input` or `with.input_file`. Keep `run:` for invoking CLIs and for work that needs the network, the filesystem, environment variables, or a library; `js.run` has none of these. A single jq path such as `.items[].id` is fine in `jq.filter`.
+- Prefer `action: router.route` to choose which steps run next. `with.routes` maps patterns (exact text, `re:`, or `num:`) to target steps. Every matching pattern's targets run, the other targets are skipped, and a value that matches nothing skips them all while the run still succeeds. Targets need no `depends` on the router, but the router needs `depends` on the step that computes its value unless the value is a `${steps.<id>.outputs.<name>}` reference. When several checks decide the branch, compute the route value in a `js.run` step from upstream outputs and route on it, instead of a `run:` script that both decides and acts. Use step `preconditions` to gate one step, not to choose between steps.
 - Prefer `file.*` actions for local file operations such as stat, read, write, copy, move, delete, mkdir, and list instead of shelling out to `cp`, `mv`, `rm`, or `mkdir`.
 - Prefer `xlsx.*` actions for `.xlsx` workbooks: `xlsx.read` for rows, `xlsx.validate` before acting on them, `xlsx.write` or `xlsx.append` for reports, `xlsx.update_rows` to write per-row results back, `xlsx.write_cells` to fill a template, `xlsx.sheet` to manage sheets, `xlsx.convert` to hand a sheet to a tool that reads CSV, and `xlsx.extract` to read named fields out of a form-like sheet whose layout differs by sender, instead of a Python or PowerShell script. Inspect a workbook first with `dagu xlsx inspect` or the MCP `workbook` read target.
 - Prefer `git.worktree.add` and `git.worktree.remove` when steps need isolated branches inside an existing local Git repository. Add an explicit remove step when the workflow should delete the worktree.
@@ -214,14 +215,16 @@ Complete the task from a local CLI context with `dagu human-task complete --run-
 
 Load only the file you need:
 
-- `references/steptypes.md` when choosing an action or checking action-specific behavior such as `human.task`, `dag.run`, `parallel`, `git.worktree.*`, `jq.filter`, `js.run`, `file.*`, `xlsx.*`, `state.*`, `template.render`, `chat.completion`, `browser.*`, or `computer.*`
+- `references/steptypes.md` when choosing an action or checking action-specific behavior such as `human.task`, `dag.run`, `parallel`, `git.worktree.*`, `jq.filter`, `js.run`, `router.route`, `file.*`, `xlsx.*`, `state.*`, `template.render`, `chat.completion`, `browser.*`, or `computer.*`
 - `references/dagu-action.md` when creating a reusable `dagu-action.yaml` package or checking action input/output schema behavior
-- `references/cli.md` when choosing or using Dagu CLI commands, including workflow inspection, execution, and cleanup operations, and browser sessions for building a browser step on a site you have not seen
+- `references/cli.md` when choosing or using Dagu CLI commands, including workflow inspection, execution, and cleanup operations, writing or running workflow tests (`*.test.yaml` files and `dagu test`), and browser sessions for building a browser step on a site you have not seen
 - `references/server-operations.md` when the task targets a running Dagu server: reading or changing DAGs, starting, stopping or retrying runs, or checking run status and logs through MCP, REST, or a remote context
 - `references/context.md` when using `${context.*}` metadata references or declared step `outputs:`
 - `references/build.md` when creating or troubleshooting a `type: build` file workflow, path references, reuse decisions, or `--no-reuse`
 - `references/file-dependencies.md` when a DAG needs scripts, configuration, or other files from its working directory
 - `references/harnesses.md` only when the DAG invokes external CLI harnesses through `harness.run`
+- `references/coming-from-rundeck.md` when moving Rundeck nodes, node filters, or jobs that dispatch to nodes to Dagu inventories and steps with `nodes`
+- `references/coming-from-ansible.md` when moving Ansible inventories, plays, `serial`, `forks`, or `--limit` to Dagu inventories and steps with `nodes`
 
 ---
 
@@ -285,6 +288,26 @@ steps:
 ```
 
 - Use string-form `output: VAR_NAME` only for small stdout values. Large reports, JSON dumps, Markdown summaries, and logs belong in `stdout.artifact` / `stderr.artifact`.
+
+Connections are experimental and off by default: they need `experimental_connections: true` in the Dagu configuration. While they are off, a run that declares a connection fails before its first step. A script or CLI that takes a bearer token can get a connection's access token (an OAuth sign-in such as a Google Workspace account, or an `oauth2` connection to any OAuth 2.0 server, including one with the `client_credentials` grant) from the `connection` secret provider:
+
+```yaml
+labels:
+  - workspace=ops
+secrets:
+  - name: GOOGLE_TOKEN
+    provider: connection
+    key: work-google
+steps:
+  - id: profile
+    run: |
+      curl -H "Authorization: Bearer $GOOGLE_TOKEN" https://gmail.googleapis.com/gmail/v1/users/me/profile
+```
+
+- It works only when an admin has set `allow_token_export` on the connection; otherwise the run fails before its first step, naming the connection. Prefer a connection-aware step such as `mcp.call`, which needs no export.
+- `key` is a literal connection name in the DAG's workspace, and the run checks it before its first step. `options.service`, the only option, must name one of the connection's services; an `oauth2` connection has none, so leave it out.
+- The token is fetched once, at run start, and stays valid for at least 50 minutes, or half the provider's token lifetime when that is shorter. A longer step should use a connection-aware step.
+- The value is masked in logs and run status like any secret, but the script can still send or print it, so pass it only to the provider's own hosts.
 
 ## docker.run / container.run
 
@@ -707,7 +730,7 @@ A completed `parallel` step publishes a JSON array of each successful child run'
 
 ## nodes: Run On Inventory Nodes
 
-`nodes:` runs a step once per inventory node a selector matches. The selector is the label filter that `dagu history --labels` takes: terms separated by commas, all of which must match, such as `web,env=prod,!canary`. Quote a selector that starts with `!`.
+`nodes:` runs a step once per node a selector matches: inventory (SSH) nodes and worker nodes, the workers that set `worker.id`, alike. Worker nodes are nodes only for runs that can go to workers: runs of the default project, other than of a library DAG. Other runs match their inventory nodes only. The selector is the label filter that `dagu history --labels` takes: terms separated by commas, all of which must match, such as `web,env=prod,!canary`. Quote a selector that starts with `!`.
 
 ```yaml
 steps:
@@ -724,7 +747,7 @@ name: deploy-one
 node: required              # runs only bound to one node
 steps:
   - id: drain
-    action: http.request      # runs on the Dagu host
+    action: http.request      # runs where the run runs
     with:
       method: POST
       url: https://lb.internal/pools/web/${node.name}/drain
@@ -733,14 +756,19 @@ steps:
 ```
 
 - `nodes` works on `dag.run` and on command steps (`run`, `command`, `script` without an action, `ssh.run`, `sftp.*`), and not with `parallel`, `foreach`, `worker_selector`, `container`, or `repeat_policy`.
-- Each enabled matched node gets its own child run bound to it, in name order. A `dag.run` child must declare `node: required`. A command step runs alone in each child, reading the run's params, env, and earlier steps' outputs, with `timeout_sec` and `retry_policy` per node.
+- Each enabled matched node gets its own child run bound to it, in name order. A worker whose ID names an inventory node is not a node. A `dag.run` child must declare `node: required`. A command step runs alone in each child, reading the run's params, env, and earlier steps' outputs, with `timeout_sec` and `retry_policy` per node.
 - A reference in the selector must resolve to one label key or value, so `env=${params.env}` cannot be widened by a value such as `prod,!canary`.
-- The step fails before any node starts when the selector matches no nodes (`selector matched no nodes`) or only disabled ones. Disabled nodes do not run.
-- With `keep_going: false`, no node starts after one fails. The step writes `parallel`'s aggregate with `node` on each entry, including `not_started` and `disabled` ones.
+- The step fails before any node starts when the selector matches no nodes (`selector matched no nodes`) or only disabled ones. Disabled nodes do not run. A worker node has no `disabled`.
+- A child bound to a worker node runs on that worker, dispatched by its ID, and every step of it runs there. A matched worker that is offline fails its node at once, and a worker lost during the run fails its node. In such a run `${node.host}` is the host the worker reports, `${node.port}`, `${node.user}`, and `${node.description}` are empty, and an `ssh.run` or `sftp.*` step without `with.host` or `with.ip` fails the run before any step, since the node has no SSH connection.
+- With `keep_going: false`, no node starts after one fails. The step writes `parallel`'s aggregate with `node` on each entry, including `not_started`, `disabled`, and `removed` ones.
+- `dagu retry`, or **Retry failed nodes** in the UI, runs a step with `nodes` again only on the nodes that did not succeed, also after the run's process was killed. It keeps the nodes the step last recorded, which are the first attempt's unless a retry had to match the selector again; a node added to the inventory since is not added. Nodes whose child run succeeded or partially succeeded keep their results and do not rerun, even if they left the inventory. Any other node that left it is `removed`, does not run, and does not fail the step. A node disabled now does not run and keeps its child run for a later retry. The remaining nodes rerun their child run or start, with the connection settings the inventory holds now. The step fails before any node starts when every node it keeps is removed or disabled and none kept a result. A step whose previous attempt left no readable node records, or that the run reused from another run, matches its selector again, and later retries keep the nodes it then records.
 - A DAG with a `workspace` label cannot use `nodes` or `node: required`.
-- A bound child reaches its SSH node as DAG-level `ssh` reaches a host: steps with no action, `ssh.run`, and `sftp.*` run on the node, through its bastion, and other actions run on the Dagu host. `with` fields override the node's; `with.host` connects elsewhere; `with.strict_host_key`, `with.known_host_file`, and `with.bastion` are errors. The node's secret refs resolve once per run and are masked. With `strict_host_key` on, the default, only the node's `host_key` or a trusted key is accepted; a node with `strict_host_key: false` accepts any key.
+- A bound child reaches its SSH node as DAG-level `ssh` reaches a host: steps with no action, `ssh.run`, and `sftp.*` run on the node, through its bastion, and other actions run where the run runs: the Dagu host, or the worker that runs it. `with` fields override the node's; `with.host` connects elsewhere; `with.strict_host_key`, `with.known_host_file`, and `with.bastion` are errors. The node's secret refs resolve once per run and are masked. With `strict_host_key` on, the default, only the node's `host_key` or a trusted key is accepted; a node with `strict_host_key: false` accepts any key. A key is trusted from the server: `POST /api/v1/node-connection-tests` reports the fingerprint of an unknown key without sending a credential, and `POST /api/v1/node-host-keys` with that node and fingerprint trusts it.
 - In a bound run, `${node.name}`, `${node.host}`, `${node.port}`, `${node.user}`, `${node.description}`, `${node.labels}` (sorted, comma-separated), `${node.labels.<key>}`, and `${node.labels."gpu.type"}` read the node. A label the node lacks, or a `${node.<path>}` not listed here, fails its run before any step. Quote them in shell commands: `"${node.labels.role}"`.
-- Not available yet: bound runs and steps with `nodes` on workers.
+- To see which nodes failed, `GET /api/v1/dag-runs/{name}/{id}/node-runs` lists one row per node with its run for each step with `nodes`, failed first (`failedOnly=true` keeps those). Each run names its child (`dagName`, `dagRunId`) and, once finished, how many of its steps succeeded (`steps.done` of `steps.total`) and the step that failed last (`failedStep`). Run details carry each such step's counts as `nodeRuns`, and a bound child's node as `boundNode`.
+- `dagu start --node web03` (API and MCP `targetNodes`) narrows a run: its steps with `nodes` run only on listed nodes, a step none of whose nodes is listed is skipped without blocking later steps, and the run fails with `no listed node was selected` if every such step is left without a node. A `node: required` DAG started with one `--node` runs bound to it; on a worker node it runs on that worker, from every start path, fails at once while that worker is offline, and its retries fail once the name no longer names that worker. Names must be nodes, inventory or worker; retries, restarts, and queued runs keep the list.
+- On a worker, steps with `nodes` and bound children work the same. The worker reads nodes, their secret refs, and trusted host keys from the coordinator, checks host keys itself, and never trusts a new key. Children bound to SSH nodes run on the worker that runs their parent; children bound to worker nodes run on those workers. When a child DAG file whose `dag` holds a reference, such as `deploy-${params.app}`, runs on the worker that runs its parent, it cannot read nodes or registry secrets (`secrets:` entries that use `ref`, SSH `{secret: ...}` credentials), and it fails if it names a workspace other than that of a DAG on the run's path that runs a reference-named child; use a literal `dag` name, or run the parent on the Dagu host. `provider` secrets resolve on the worker, except `provider: connection`, which such a child cannot use either; a child dispatched to a worker, such as one with `worker_selector` or bound to a worker node, is not affected. A narrowed run can select workers and keeps its list there; a `dag.run` child of a narrowed run cannot select workers.
+- Coming from Rundeck or Ansible: `coming-from-rundeck.md` and `coming-from-ansible.md` map node filters, dispatch settings, plays, and `--limit` to `nodes`.
 
 ## ssh.run / sftp.upload / sftp.download
 
@@ -815,7 +843,23 @@ steps:
 
 Do not set the multipart `Content-Type` header manually. `body` cannot be combined with `form` or `files`.
 
-`with` fields: `method`, `url`, `timeout`, `headers`, `query`, `body`, `form`, `files`, `silent`, `debug`, `format`, `output`, `json`, `skip_tls_verify`.
+Call an API with a connection's token by naming the connection, a literal name, in place of an `Authorization` header. Connections are experimental and off by default: they need `experimental_connections: true` in the Dagu configuration. While they are off, a run that declares a connection fails before its first step.
+
+```yaml
+labels: [workspace=ops]
+steps:
+  - id: messages
+    action: http.request
+    with:
+      connection: ops-mail
+      method: GET
+      url: https://gmail.googleapis.com/gmail/v1/users/me/messages
+      format: json
+```
+
+The token goes only over HTTPS to the connection's bound hosts. A literal `url` off them fails the run before its first step; a `url` from a reference fails the step before any request. A redirect is followed only to HTTPS on the same host and port. A 401 refreshes the token once and resends the request, unless the request followed a redirect. `connection` cannot be combined with `debug: true`, `skip_tls_verify: true`, `headers.Authorization`, or `headers.Host`.
+
+`with` fields: `method`, `url`, `timeout`, `headers`, `query`, `body`, `form`, `files`, `silent`, `debug`, `format`, `output`, `json`, `skip_tls_verify`, `connection`.
 
 ## mcp.call
 
@@ -845,13 +889,30 @@ steps:
     run: echo "${PAGE.structured_content.pages}"
 ```
 
-stdout is `{"content": [...], "structured_content": ..., "json": ..., "is_error": false}`. Read it with `${PAGE.content}` and `${PAGE.structured_content.<field>}`. For a tool that returns JSON as its only text item and no structured content, `json` holds the parsed object or array, read with `${PAGE.json.<field>}`; otherwise it is `null`. A tool that reports `isError` fails the step. A failed call writes `{"error": {"kind": "...", "message": "..."}}`, where `kind` is `tool`, `auth`, `protocol`, `transport`, `timeout`, or `canceled`.
+stdout is `{"content": [...], "structured_content": ..., "json": ..., "is_error": false}`. Read it with `${PAGE.content}` and `${PAGE.structured_content.<field>}`. For a tool that returns JSON as its only text item and no structured content, `json` holds the parsed object or array, read with `${PAGE.json.<field>}`; otherwise it is `null`. A tool that reports `isError` fails the step. A failed call writes `{"error": {"kind": "...", "message": "..."}}`, where `kind` is `tool`, `auth`, `protocol`, `transport`, `rate_limited` (HTTP 429, with `retry_after` when the server sent `Retry-After`), `confirmation_required`, `timeout`, or `canceled`.
 
 Image, audio, and blob resource data is base64 in the output by default. With `save_binary: true`, each such item is saved to the run artifacts under `mcp/<step id>/`, and the item carries `path` (relative to `$DAG_RUN_ARTIFACTS_DIR`) instead of the data.
 
 Put credentials in `headers`, never in the URL. Values of headers and URL query parameters whose name contains `auth`, `key`, `token`, `secret`, `cookie`, or `password` are masked in the output. Redirects are not followed.
 
-`with` fields: `url`, `tool`, `arguments` (object, or a `${...}` reference to a JSON object), `headers`, `include_raw`, `save_binary`.
+A connection (an OAuth sign-in such as a Google Workspace account, set up by an admin or manager through the REST API) takes the place of `url` and the `Authorization` header. Connections are experimental and off by default: they need `experimental_connections: true` in the Dagu configuration. While they are off, a run that declares a connection fails before its first step. `server` names the connection's service, such as `gmail`, whose MCP server the call uses; `url` is still allowed, but only on the connection's bound hosts over HTTPS. An `mcp` connection (`dagu connection add mcp`, any remote MCP server that follows the MCP authorization spec) calls its own server and takes no `server`; a run that names one beside it fails before its first step. Both names are literals, and the run checks them before its first step. Dagu sends the token, refreshes it once when the server refuses it, and masks it in the step's logs and output. `headers` may not set `Authorization` beside `connection`. With the switch on, `dagu_read` `target=connections` lists a workspace's connections and `target=connection` adds the tools each MCP service last listed, without a secret; `dagu example` ends with `connection-mcp-call`, a starter DAG that names the connection given with `--connection`; and `GET /api/v1/connection-templates?connection=<name>` serves the same DAG.
+
+```yaml
+labels:
+  - workspace=ops
+steps:
+  - id: unread
+    action: mcp.call
+    with:
+      connection: work-google
+      server: gmail
+      tool: search_threads
+      arguments: { query: "is:unread newer_than:1d" }
+```
+
+Through a connection, an `auth` error carries `connection`, and `detail: reconnect_required` when the connection needs reconnecting or `detail: insufficient_scope` with the missing `scope`. A server that asks to confirm the action fails the call with `confirmation_required`; approve it once with Try it on the connection's page or with `dagu connection call` (experimental, like connections: they need `experimental_connections: true`), which call the tool anew and do not resume the step, so check that call's result before retrying the run, and save the approval where the provider's form offers that, ask the provider's admin to change the confirmation rules, or call the provider's API with `http.request` and a token from a `provider: connection` secret.
+
+`with` fields: `url`, `tool`, `connection`, `server`, `arguments` (object, or a `${...}` reference to a JSON object), `headers`, `include_raw`, `save_binary`.
 
 ## a2a.send and a2a.get_task
 
@@ -909,9 +970,9 @@ steps:
     run: test "$STATE" = completed
 ```
 
-`a2a.send` writes `{"kind": "task", "task_id", "context_id", "state", "status_message", "history", "artifacts", "agent_url", "sent_message_id"}` for a Task and `{"kind": "message", "message_id", "context_id", "task_id", "role", "parts", "text", "agent_url", "sent_message_id"}` for a direct Message; branch on `${SEND.kind}` and skip polling for a Message. `a2a.get_task` writes the Task fields. `state` is one of `submitted`, `working`, `completed`, `failed`, `canceled`, `rejected`, `input-required`, `auth-required`. A remote state is data: the step succeeds whatever it is, so a later step must test for `completed`. Parts, history, and artifacts keep the agent's structure. A tenant, from the card or `with.tenant`, is reported as `tenant`.
+`a2a.send` writes `{"kind": "task", "task_id", "context_id", "state", "status_message", "history", "artifacts", "agent_url", "sent_message_id"}` for a Task and `{"kind": "message", "message_id", "context_id", "task_id", "role", "parts", "text", "agent_url", "sent_message_id"}` for a direct Message; branch on `${SEND.kind}` and skip polling for a Message. `a2a.get_task` writes the Task fields. `state` is one of `submitted`, `working`, `completed`, `failed`, `canceled`, `rejected`, `input-required`, `auth-required`. A remote state is data: the step succeeds whatever it is, so a later step must test for `completed`. Parts, history, and artifacts keep the agent's structure. A tenant, from the card or `with.tenant`, is reported as `tenant`. `sent_message_id` is the submitted `messageId`: `with.message_id` as given (at most 512 characters, no control characters, not empty), otherwise a UUIDv5 of the run attempt ID, step name, repeat index, and message, so a `retry_policy` retry resends the same ID while a new attempt, a `repeat_policy` iteration, another step, or another message gets a new one. An agent that deduplicates by `messageId` returns the existing task; one that does not can still run it twice.
 
-`with` fields: `agent_url`, `headers`, `tenant`; `a2a.send` also `message`, `context_id`, `return_immediately` (default true); `a2a.get_task` also `task_id`, `history_length`. When polling, set `history_length: 0` unless a later step reads `history`; without it the agent may return the whole history on every poll. Unknown fields fail validation. `agent_url` must be an absolute https URL without user info, a query string, or a fragment. `Content-Type`, `Accept`, `A2A-Version`, `Host`, `Content-Length`, `Idempotency-Key`, and `X-Idempotency-Key` cannot be set in `headers`.
+`with` fields: `agent_url`, `headers`, `tenant`; `a2a.send` also `message`, `context_id`, `message_id`, `return_immediately` (default true); `a2a.get_task` also `task_id`, `history_length`. When polling, set `history_length: 0` unless a later step reads `history`; without it the agent may return the whole history on every poll. Unknown fields fail validation. `agent_url` must be an absolute https URL without user info, a query string, or a fragment. `Content-Type`, `Accept`, `A2A-Version`, `Host`, `Content-Length`, `Idempotency-Key`, and `X-Idempotency-Key` cannot be set in `headers`.
 
 Credentials: `headers` go to the Agent Card request and to the JSON-RPC endpoint only when it is on the `agent_url` origin (scheme, host, and effective port). With headers set, a card that advertises another origin is refused, and redirects are never followed. Set `agent_url` in the DAG, such as in `env`, not from `params`; otherwise whoever starts a run chooses where the credentials go. Values of headers whose name contains `auth`, `key`, `token`, `secret`, `cookie`, or `password` are masked in the output and errors; values of other headers and object keys are not masked.
 
@@ -1226,6 +1287,22 @@ SMTP server settings come from global configuration. With `mailbox`, the message
 goes through that entry of `mail_accounts` instead, and `from` defaults to its
 address.
 
+The DAG's (or base config's) `smtp` may name a `connection` in place of
+`password` or `oauth` (experimental: it needs `experimental_connections: true`,
+otherwise sending through it fails). It needs `host` and `username`, and `port`
+defaults to 587. The token signs in with `XOAUTH2`, over TLS on port 465 and
+STARTTLS on any other, only to a host on the connection's bound hosts with a
+verified certificate. The connection is checked when mail is sent, also for
+`mail_on` notifications, and a server that refuses the token gets one refreshed
+token. A DAG's own `smtp` replaces a base config's whole.
+
+```yaml
+smtp:
+  host: smtp.example.com
+  username: ops@example.com
+  connection: ops-mail
+```
+
 With `mailbox`, `in_reply_to` answers one found email (its `id`, or the email
 from `mail.search`): `to` defaults to its Reply-To or sender, `subject` to
 `Re: <subject>`, and the reply is threaded under it.
@@ -1252,6 +1329,15 @@ SMTP: it takes no `imap`, `smtp`, or `username`, folders are Gmail labels, and
 its grant needs `https://www.googleapis.com/auth/gmail.modify` or
 `https://mail.google.com/`, and the Google Cloud project of `client_id` must have
 the Gmail API enabled.
+
+Instead of `password` or `oauth`, `connection` names a connection (experimental:
+it needs `experimental_connections: true`, otherwise a step that uses the account
+fails) in the DAG's workspace, a literal name. Its token signs in with `XOAUTH2`
+over IMAP and SMTP, also for `provider: google`, and goes only to servers on the
+connection's bound hosts with a verified certificate, so the server blocks take no
+`skip_tls_verify` or `tls_cert_sha256`. The connection is checked when a step uses
+the account, and a server that refuses the token gets one refreshed token.
+`dagu connection import` moves an `oauth` block's refresh token into a connection.
 
 ```yaml
 mail_accounts:
@@ -1413,11 +1499,14 @@ a new column, lies in a merged cell. `output` on `xlsx.append` writes the
 result to another workbook and leaves `path` untouched.
 
 `xlsx.update_rows` `with` fields: `path`, `sheet`, `key` (the column that
-identifies a row, or `_row`), `rows`, `set` (`{Status: status}` takes a field of
-each row, `{Reviewed: {value: yes}}` writes one literal, and a literal that is
-text in the canonical form of a number such as `"100"` is written as a number
-unless `type: string` pins it; omitted, every field
-other than the key and `_row` goes to the column of the same name), `missing`
+identifies a row, or `_row`), `key_field` (the row field that carries the key
+when it differs from the column, such as `order_id` after a read with
+`columns: [{注文番号: order_id}]`; defaults to `key`), `rows`, `set`
+(`{Status: status}` takes a field of each row, `{Reviewed: {value: yes}}`
+writes one literal, and a literal that is text in the canonical form of a
+number such as `"100"` is written as a number unless `type: string` pins it;
+omitted, every field other than the key, `key_field`, and `_row` goes to the
+column of the same name), `missing`
 (`fail`, `skip`, or `append`), `output` (a different workbook to write the
 result to, leaving `path` untouched), `atomic`, `dry_run`, `wait_for_unlock`,
 `artifact`. Columns the sheet lacks are added at the right. Two checks run
@@ -1571,7 +1660,9 @@ steps:
 
 ## chat.completion
 
-Send a prompt to a model and print the reply. `with.prompt` (or `with.messages`) is required; every other `with` key (`provider`, `model`, `system`, `tools`, `max_tool_iterations`, `stream`, `thinking`, `web_search`, `files`, `max_file_chars`) configures the model and replaces the DAG-level `llm` block entirely. `with.model` can be a list of `{provider, name}` entries tried in order.
+Send a prompt to a model and print the reply. `with.prompt` (or `with.messages`) is required; every other `with` key (`provider`, `model`, `system`, `dags`, `max_tool_iterations`, `stream`, `thinking`, `web_search`, `files`, `max_file_chars`) configures the model and replaces the DAG-level `llm` block entirely. `with.model` can be a list of `{provider, name}` entries tried in order.
+
+`with.dags` offers other DAGs to the model as tools, as a list of `{name: <dag>}` entries; the tool name is the DAG name with each character outside `[A-Za-z0-9_-]` replaced by `_`. The older list form `tools: [<dag>, ...]` still works but is deprecated, and `dagu validate` warns about it; do not set both.
 
 With `provider: openrouter`, `provider_order` lists the upstream providers OpenRouter tries first, such as `[azure/eu]`; a `with.model` entry can set its own. OpenRouter can pass over an endpoint, such as one with a regional surcharge, unless the request names it, so an account limited to zero-data-retention endpoints may need it to reach some models. Other providers refuse `provider_order`. Every `llm` block takes it, including the DAG-level one and `with.llm` of `browser.run` and `computer.run`. A request that carries tools, or forces a tool call, also sets OpenRouter's `provider.require_parameters`, so it reaches only endpoints that support them.
 
@@ -1633,7 +1724,7 @@ Structured output behavior:
 - The schema needs `type: object`, at least one property, and every `required` name listed under `properties`. It cannot be combined with `web_search` or a tool named `respond`.
 - An invalid answer gets one correction, then the next `with.model` entry is tried. When none answers, the step fails; the error omits the answer and the step's stderr shows each rejected answer and why.
 - Validation checks shape, not truth. For extraction, leave a field out of `required` when the text may not contain it; a required field makes the model invent a value.
-- With `tools`, the tool DAGs are offered next to `respond`. Reaching `max_tool_iterations` without an answer fails that model like an unusable answer, so the next `with.model` entry starts over, running the tools again. The answer is never streamed.
+- With `dags`, the tool DAGs are offered next to `respond`. Reaching `max_tool_iterations` without an answer fails that model like an unusable answer, so the next `with.model` entry starts over, running the tools again. The answer is never streamed.
 
 ## harness.run
 
@@ -1862,7 +1953,7 @@ steps:
     run: echo "alerting on-call"
 ```
 
-Routes are evaluated in priority order: exact matches first, then regex, then catch-all.
+Every pattern is matched on its own, not first-match-wins: the targets of each matching pattern run, and a value that matches nothing skips every target while the run still succeeds.
 A step listed under several routes runs once when any of their patterns matches.
 
 ---
@@ -2052,12 +2143,13 @@ Flags:
 - `--params/-p` — Parameters (key=value or positional)
 - `--name/-N` — Override DAG name
 - `--run-id/-r` — Custom run ID
-- `--from-run-id` — Historic dag-run ID to use as the template for a new run
+- `--from-run-id` — Historic dag-run ID to use as the template for a new run; the new run keeps its params and node list
 - `--only` — Run only this step (name or ID) in a new run of the current definition; repeatable. Other steps are recorded as skipped. Not with `--from-run-id`
 - `--outputs-from` — Finished run of the same DAG whose work directory, and the outputs of the skipped steps that the `--only` steps depend on, feed the run (requires `--only`)
-- `--reuse-from` — Finished run of the same DAG whose unchanged steps this run reuses instead of running: a step whose definition, the DAG's other settings, the parameters, and the steps it depends on are as they were, and that succeeded there, carries its outputs; the changed steps, the steps after them, and the steps sharing a browser (`browser.share`) with them run. Use it while editing a DAG to rerun only what an edit changed. When nothing changed, or nothing can be reused, every step runs and nothing is carried. Not combinable with `--only` and its output flags
+- `--reuse-from` — Finished run of the same DAG whose unchanged steps this run reuses instead of running: a step whose definition, the steps it depends on, the parameters, the runtime profile, the base config, and the DAG's other settings are as they were, and that succeeded there, carries its outputs; the changed steps, the steps after them, and the steps sharing a browser (`browser.share`) with them run. Use it while editing a DAG to rerun only what an edit changed. When nothing changed, or nothing can be reused, every step runs and nothing is carried. Not combinable with `--only` and its output flags
 - `--output-from` — Run that gives the outputs of ONE skipped step, as `<step>=<run-id>`; repeatable, takes precedence over `--outputs-from` for that step (requires `--only`). The run must be a finished run of the same DAG, and the step must have succeeded there
 - `--output` — Deprecated: use `--output-from`. Output of a step skipped by `--only`, as `<step>.<name>=<value>`; repeatable, takes precedence over `--outputs-from` and `--output-from` (requires `--only`)
+- `--allow-changed` — Reuse the outputs of skipped steps that changed since the run they come from (the step, a step it depends on, the parameters, the runtime profile, the base config, or the top-level settings). Without it such a step is refused, and the error names what changed; the run records what changed for each step it reused anyway (requires `--only`)
 - `--labels` — Additional labels (comma-separated key=value or key-only)
 - `--tags` — Deprecated alias for `--labels`
 - `--default-working-dir` — Default working directory for DAGs without explicit workingDir
@@ -2065,9 +2157,12 @@ Flags:
 - `--recursive-output` — Expand sub-DAG runs in the final summary tree, showing each child's steps and output inline. Failed sub-runs are expanded first; when a run has more sub-runs than the limits allow, the rest keep their reference line and a notice counts them. Not supported with a remote context
 - `--worker-id` — Worker ID executing this DAG run; auto-set in distributed mode and defaults to `local`
 - `--worker-label` — Worker label (`key=value`) this run requires, replacing the DAG's `worker_selector` for this run and kept with the run for retries; repeatable. Not with `--worker-id`
+- `--node` — Node to narrow the run to, inventory or worker; repeatable. Steps with `nodes`, in the run and its child runs, run only on listed nodes; a step none of whose nodes is listed is skipped without blocking later steps, and the run fails with `no listed node was selected` when every such step is left without a node. A `node: required` DAG takes exactly one `--node` and runs bound to it; bound to a worker node, it runs on that worker. Each name must be a node; retries, `dagu restart`, and `--from-run-id` keep the list. Not with `--only` or `--from-run-id`
 - `--trigger-type` — Trigger source (`scheduler`, `manual`, `webhook`, `subdag`, `retry`, `catchup`, `restart`); defaults to `manual`
 
 A DAG with `restart_policy: always` or `unless-stopped` has one run at a time: while a run is active, `dagu start`, `dagu enqueue` and `dagu retry` are refused. With no active run they work, which is how a stopped service comes back.
+
+`dagu start` places a run as the start request and the scheduler do. A run of a DAG with `worker_selector`, a run with `--worker-label`, and every run under `default_execution_mode: distributed` goes to the coordinator, and a run bound to a worker node goes to that worker. `worker_selector: local` and `coordinator.enabled: false` keep any other run on the Dagu host. A run bound to a worker node always needs the coordinator: with `coordinator.enabled: false` it fails before it starts, and it never runs on the host. A dispatched run's command waits for the run to end, shows its progress as a local run's does, and exits as the run ended. Ctrl+C cancels the run on its worker. A Ctrl+C during the dispatch itself stops further retries and the fallback to other coordinators, and waits up to the request timeout (5 minutes) for the coordinator to answer the call in flight, so a run the coordinator took is cancelled too. A second Ctrl+C exits at once; a run the coordinator took may then keep running, and a `--only` run may stay queued. When no coordinator answers, the command fails (`no coordinators available`) and the run does not run on the host. `dagu exec`, `dagu retry` and `dagu restart` place runs the same way.
 
 ### dagu enqueue
 
@@ -2084,6 +2179,7 @@ Flags:
 - `--run-id/-r` — Custom run ID
 - `--queue/-u` — Override the DAG-level queue definition
 - `--worker-label` — Worker label (`key=value`) this run requires, replacing the DAG's `worker_selector` for this run and kept with the run so queued dispatch and retries route the same way; repeatable
+- `--node` — Node to narrow the run to, as for `dagu start`; repeatable, and the queued run keeps the list
 - `--labels` — Additional labels (comma-separated key=value or key-only)
 - `--tags` — Deprecated alias for `--labels`
 - `--default-working-dir` — Default working directory for DAGs without explicit workingDir
@@ -2123,6 +2219,8 @@ With `--run-id`, a root run waiting for an approval or a human task ends as abor
 
 Stop and restart a DAG run: `dagu restart <dag-name> [--run-id/-r <id>]`
 
+The command stops the run, on the host or on a worker, and starts the new run where `dagu start` would place it. When the new run goes to the coordinator, the command first checks that the coordinator answers, and the worker too for a run bound to a worker node, so a restart that cannot dispatch stops nothing.
+
 A DAG with `restart_policy: always` or `unless-stopped` is refused: the scheduler starts its runs, so stop the running run instead. With `unless-stopped`, the scheduler starts no run after a stop: start the DAG again with `dagu start`.
 
 ### dagu retry
@@ -2134,6 +2232,10 @@ dagu retry <dag> --run-id/-r <id> [--step <name>] [--downstream] [--bypass-preco
 ```
 
 `--step` retries only the selected step. Add `--downstream` to also reset every reachable descendant; unrelated branches keep their current status. `--downstream` requires `--step`. Add `--bypass-preconditions` to skip step precondition evaluation for this retry; it also requires `--step` and a local CLI context. DAG-level preconditions and lifecycle handlers still apply. With `--sub-run-id <child-id>`, the bypass also reaches the selected child retry, including children dispatched to workers.
+
+A retry goes where `dagu start` would place the run, so a retry of a run with a worker selector goes to the coordinator. A retry that resumes an agent session goes to the worker that holds it. A DAG that uses a global queue enqueues the retry instead, and the scheduler places it.
+
+A retried step with `nodes` runs again only on the nodes that did not succeed, keeping the nodes it last recorded, or matching its selector again when it has no readable records; see `nodes:` in the step types reference.
 
 ### dagu human-task complete
 
@@ -2187,9 +2289,69 @@ Dry-run a DAG without executing commands: `dagu dry [--params/-p] [--name/-N] [-
 
 For a build DAG, `--no-reuse` previews the decisions with manifest reuse disabled. Dry-run still creates no locks, staging files, manifests, or run history.
 
+### dagu test
+
+Run workflow tests: `dagu test [--run <regexp>] [--timeout 5m] [--format/-f text|json|junit] [--keep] [--update] [-v] [<test file, DAG file, DAG name, or directory>...]`, or write a test file with `dagu test --init <dag file>` (below). With no argument, it runs every test file under the DAGs directory. A directory argument, or the DAGs directory with no argument, also loads each DAG file in it that no test file tests, as `go test ./...` builds packages without tests: one that fails to load prints `ERROR  <dag file>: DAG does not load` with its errors and exits 2, and one that loads is counted in the summary as `DAGs: 1 has no tests` (`untested_dags` in JSON). So CI needs only `dagu test workflows/`. The DAG files are the ones the server loads, found by DAG discovery with the `dag_discovery` settings: only the top of the directory unless `dag_discovery.recursive` is on, skipping `skip_directories`, `skills/`, `workspaces/`, nested projects, and each project's base config, so a Kubernetes manifest in `k8s/` is not checked by default. The child DAGs that those DAGs call (`dag.run`, `dag.enqueue`, `parallel`) by a fixed name are checked the same way wherever they lie, when the name resolves to a file from the caller's directory, so a broken `etl/daily.yaml` that a top-level DAG calls fails the run. A child named by a value reference, or one that resolves to no file, is left to the run and not checked. Test files are found at any depth, skipping directories whose names start with `.` and the `skills/` and `workspaces/` directories directly under the directory, without following symbolic links below it. A directory argument that selects nothing exits 2 with `<dir> has no test file or DAG file`, so a mistyped path fails. A DAG file runs the test files beside it: `dagu test release.yaml` runs `release.test.yaml` and `release.test.yml`, whichever exist, and exits 2 with `release.yaml has no test file; write one with: dagu test --init release.yaml` when neither does. An argument that is not an existing path is a DAG name, resolved as `dagu start` resolves it (`dagu test release` runs the test files of `release.yaml` in the DAGs directory); an existing path wins. Every flag applies to the selected test files as usual. `--run` selects cases by name (RE2, matches anywhere). `--format json` prints one JSON object, `{"cases":[...]}`, once every case has ended. `--format junit` prints one JUnit XML document instead, one `testsuite` per test file and one `testcase` per case, for CI systems that show test results. `--keep` keeps each case's temporary directory, with its logs and redirect files, and prints its path.
+
+A test file sits beside its DAG and ends in `.test.yaml` or `.test.yml`: `release.test.yaml` tests `release.yaml`, or set `dag:` to another file. A file named that way is never a DAG, so never name a DAG `*.test.yaml`: the scheduler and server warn at startup about such a file that holds `steps` and no `cases`, and `dagu test` reports it as invalid, both suggesting a rename such as `smoke-test.yaml`. Each case runs the unchanged DAG through the real runner in a temporary directory, with step actions replaced by mocks. Every step whose action has side effects must be mocked, listed under `real`, or covered by `default_mock`; otherwise the case is invalid and nothing runs. Only `router.route`, `outputs.write`, `log.write`, and `noop` run for real unmocked. Retry and repeat intervals are not waited for, except by steps in `real`. A step or handler in `real` that starts a child run, such as `dag.run` or `parallel`, runs its child in the case. The child takes no mocks, so any step or source of it that a case would have to handle makes the case invalid; mock the parent step instead.
+
+```yaml
+# release.test.yaml
+default_mock: {}          # covers deploy and any step added later
+mocks:
+  build:
+    outputs:
+      image_tag: v1.2.3   # a step that declares outputs gets all of them
+cases:
+  - name: a failed build stops the deploy
+    mocks:
+      build:
+        results:          # one result per execution: attempt, retry, or repeat
+          - exit_code: 1
+    expect:
+      status: failed
+      steps:
+        build: failed
+        deploy:
+          status: aborted
+          attempts: 0
+```
+
+Start a test file with `default_mock: {}`, so a step added to the DAG later does not make every case invalid. It never runs anything real: each step with side effects succeeds with no stdout and each declared output as `""` (`null` for `type: json`), and side-effect-free steps run as usual. An invalid case still names each step that `{}` cannot handle, such as one whose precondition runs a command; mock that step under `mocks`. Otherwise mock explicitly only the steps whose results a case depends on, such as a failure or an output that decides a branch.
+
+A mock also takes `stdout`, `stderr`, `precondition: met|not_met` for preconditions that run a command, `condition` per result for a command-check repeat condition, and `review: {decision: approve|reject, values: {...}}` for `human.task` and approval steps. A case can set `params`, `env`, `secrets` (needed only with a `real` step), `trigger`, `scheduled_at`, and `precondition` for DAG-level preconditions. Name a handler as `handler_on.failure`.
+
+`expect` checks the run's `status` and `attempts` (DAG-level `retry_policy` retries count), and per step `status`, `attempts` (executions in every run attempt), `outputs`, and `stdout`/`stderr` with `contains` and `matches` (RE2) on the step's last execution. A text output matches a string exactly; a `type: json` output, or any expected value that is not a string, matches when each listed key matches, recursively, with arrays and scalars exact. `notifications: [{kind: mail_on.failure, to: [oncall@example.com]}]` compares the mail the run would have sent in any order (`kind`, optional `step` and `to`); `[]` asserts none.
+
+`called_with` checks what a step's last execution was called with, as Dagu resolved it from params, upstream outputs, env, and secrets, for mocked and real steps alike. `run` is the resolved command or script text of a `run` step (list-form commands joined by line breaks), as in a real run: `${steps.<id>.outputs.<name>}`, `${params.<name>}`, and `${env.<name>}` resolve, while `$NAME` and `${NAME}` stay for the shell, except where Spec 006 has Dagu resolve them, such as inside a single-quoted span (`'{"t":"${TOKEN}"}'`). A string matches exactly, or use `contains`/`matches`. `with` holds the resolved inputs of an `action` step as written under `with` (for a custom action, the inputs passed to it): listed keys only, by the output rule, against the input's text read as JSON, so a map checks fields of a JSON string such as a request `body`. `env` checks listed variables by exact text; it holds the DAG's and the step's `env`, secrets, and only the host variables Dagu passes to steps (its fixed allowlist, such as `PATH` and `HOME`, plus `env_passthrough` and `env_passthrough_prefixes`), so another host variable is not set. A secret compares as its placeholder `<secret:NAME>` when no step is real, and the report masks it. The report also masks host values (below). A step with no execution fails it (`step deploy called_with: expected a call, got none`); `run` on an action step, `with` on a `run` step, or `called_with` on a `human.task`, `foreach`, or `nodes` step makes the case invalid.
+
+```yaml
+    expect:
+      steps:
+        deploy:
+          called_with:
+            run: ./deploy.sh "v1.2.3"   # ${steps.build.outputs.image_tag} resolved
+            env:
+              IMAGE_TAG: v1.2.3
+        notify:
+          called_with:
+            with:
+              channel: "#releases"
+```
+
+Check only what each case is about, so the test survives unrelated edits. Use `run: {contains: 2026-02-28}` or `matches` instead of a whole `run` string unless the whole command is the contract (`contains: prod` also passes `./deploy.sh preprod`). Check one field of a JSON input with a map, such as `body: {total: 200}`. Assert `stdout`, `stderr`, and `outputs` on steps that run for real: on a mocked step they hold only what the mock supplied, so they test nothing.
+
+The report prints one line per case, `PASS   <file>: <case>  0.21s`, `FAIL   ...`, or `ERROR  <file>: <case>` for an invalid case, with every failed assertion and every unhandled source of an invalid case as a sentence under it, such as `Step "deploy": expected status skipped, got aborted.` or `Step "migrate" runs a command but has no mock.` An invalid case ends with `Add this to the case:`, the `params`, `precondition`, and `mocks` that handle every listed source, and `Add this to the test file:` for missing `secrets` (`fix` and `file_fix` in JSON); paste them into the case and the test file. With `-v` (`--verbose`), each case that ran also lists the steps that took the default mock, the waits approved automatically, and the notifications the run would have sent (`default_mocked`, `auto_approved`, and `notifications` in JSON, always). The report ends with `Cases: 2 passed, 1 failed, 1 error`, then `Test files: ...` and `DAGs: 1 does not load, 2 have no tests` when they apply. Exit status: 0 all passed, 1 a case failed, 2 a file or case is invalid.
+
+Start a test file with `dagu test --init [--timeout 5m] <dag file>`: it writes `<name>.test.yaml` (or `.test.yml`) beside the DAG, with `default_mock: {}`, mocks only for the sources the default mock cannot handle (such as a step precondition that runs a command, a command-check repeat condition, a continuous side-effect-free step, or a wait that needs values), the params the fix would print, and one case, `initial`, whose `expect` holds the run status, each step's and handler's status (with `attempts` when above 1), and any notifications of a run with those mocks, then prints the file's path. It never replaces a test file, and exits 2 for a test file, a non-DAG argument, more than one argument, or `--update`, `--run`, `--keep`, or `--format json` or `junit`. When the case is still invalid (such as a form value marked `# replace with a value the form accepts`) or its run does not finish, the file expects `status: succeeded`, which no run observed, the case's report follows the path, and the exit status is 2 or 1. Edit the written case into the scenarios you want to test.
+
+After a change in behavior, `dagu test --update [<test file, DAG file, DAG name, or directory>...]` runs the selected cases (`--run`, `--timeout`, `--keep`, and `--format` apply) and rewrites each `expect` from its run; review the result as a diff. An asserted `status`, `attempts`, output value (only the listed keys of an object), `notifications` list, or `called_with` value (a `run` string, listed `with` keys, listed `env` names) that does not hold takes the run's value, and a step or handler without an assertion gains its status (with `attempts` when above 1) after the last step entry; `called_with` is never added. It never removes an assertion: `stdout`/`stderr` and `called_with.run` `contains` and `matches` stay as written and still fail, as do an output the step did not publish and a `called_with` input or variable the call lacked. It also keeps values from the host out, as best effort by value: a part that a shell-style operator takes from a host value, such as `${HOST_TOKEN#Bearer }`, is not matched, so keep credentials in DAG `secrets` and pin other values under the case's `env`. A host value is the value of a variable the run read from the host, such as `HOST_TOKEN` in a DAG `env` entry `TOKEN: ${HOST_TOKEN}`, or one that `env_passthrough` or `env_passthrough_prefixes` passes to steps; the variables Dagu always passes (`PATH`, `HOME`, `DAGU_*`, `DAG_*`, `LC_*`, `KUBERNETES_*`, and the rest of its allowlist) are not. Each string and number in a JSON host value counts too, in every text a number takes (`7.36491e5` also as `736491`), so a member taken by a JSON path or by an object's listed keys stays out; a host value or part shorter than 4 characters, such as `us` or `482`, counts only where a value or member equals it, not inside text such as `us-east-1`, and booleans do not count. Only the listed keys of an object that hold a host value stay; its other changed keys are written. An output, `run`, `with` input, or variable whose run value holds a host value stays as written, as do `notifications` whose sent recipients hold one, and so does a `called_with` variable the step takes straight from the host, `HOME` included. Each still fails, with host values masked as `*******` in failed output and `called_with` values in the text and JSON reports, and gets a line such as `Step "deploy" variable "TOKEN" kept as written because it holds the value of host variable HOST_TOKEN; set TOKEN under env.` (`update_kept` in JSON, with `step`, `field`, `variables`, and `env`). Set the named variables under the case's `env` to pin them (a variable Dagu always passes, such as `PATH`, is named only when its own value is the host value); an entry built from another, such as `AUTH: Bearer ${TOKEN}`, keeps the value it resolved at load, so the line names it too. Only the changed text is rewritten, so comments and other cases stay. Invalid cases, runs that do not finish, cases written in flow style, and cases that use YAML anchors, aliases, or merge keys keep their `expect`; a flow-style `expect` or list inside a block case is fine. Each rewrite is read back first, and a case whose new text would not read back as the run's facts keeps its `expect` too. Each case's report ends with `Expect updated.`, `Expect unchanged.`, or `Expect kept because <reason>.` (`update` in JSON), and the exit status is that of the rewritten cases. One exception: a test file edited while its cases ran is left unwritten, the other files still run, and the command exits 1 (2 when a case or file is invalid) with an error naming that file, even when its rewritten cases would pass.
+
+`dagu schema test` prints the JSON Schema of test files. Save it with `dagu schema test > workflow-test.schema.json` and map it to `*.test.yaml` and `*.test.yml` in an editor's YAML schema settings to validate and complete test files.
+
 ### dagu validate
 
-Validate DAG YAML without executing: `dagu validate <dag>`
+Validate DAG YAML without executing, for local checks: `dagu validate <DAG file, DAG name, or directory>...`. A directory selects its DAG files by DAG discovery, as the server does: `.yaml` and `.yml` files other than test files (`*.test.yaml`, `*.test.yml`) and the project's base config, only at the top unless `dag_discovery.recursive` is on. It then also validates the child DAG files that those call by a fixed name that resolves to a file, wherever they lie; other children are left to the run. A file argument is validated wherever it lies, without its children. A test file argument exits 2 and validates nothing. Every file is validated even after one fails, and each finding prints one line with its file: `ERROR  <file>: <error>` for each error, such as `Step "backup": unknown field "depnds". Did you mean "depends"?`, and `WARN   <file>: <warning>` for each warning, such as `Step "fetch": command is deprecated. Use run.` The exit status is 1 when any file is invalid, or 2 when the arguments are, such as a directory with no DAG file. A valid DAG prints nothing, or only its warnings; `-v` adds `NOTE` lines such as `build -> deploy is inferred from steps[1].run.`, and `--show-unresolved` adds the references that only a run can resolve. With more than one file validated, the last line counts them, such as `DAGs: 3 valid, 1 invalid, 1 with warnings`. In CI, `dagu test workflows/` already checks every DAG, with or without a test file.
 
 ### dagu status
 
@@ -2232,6 +2394,7 @@ dagu ls [flags] [pattern]
 Flags:
 
 - `--next/-n` — Show next scheduled run time
+- `--local-time` — Show next scheduled run time in the configured timezone instead of UTC (with `--next`)
 - `--last/-l` — Show last run status and time
 - `--history/-H` — Show a compact recent-history summary
 - `--sort-last/-t` — Sort by last run time, newest first
@@ -2364,19 +2527,21 @@ Flags:
 Show JSON schema documentation. Use a dot-separated path to drill into nested sections.
 
 ```sh
-dagu schema <dag|config> [path]
+dagu schema <dag|config|calendar|test> [path]
 ```
 
 Examples:
 
-- `dagu schema dag` — All DAG root-level fields
-- `dagu schema dag steps` — Step definition structure
-- `dagu schema dag steps.container` — Container configuration
-- `dagu schema dag steps.retry_policy` — Retry policy fields
-- `dagu schema dag steps.harness` — Harness step configuration
-- `dagu schema dag handler_on` — Lifecycle event hooks
-- `dagu schema config` — All config root-level fields
-- `dagu schema config auth` — Authentication configuration
+- `dagu schema dag`: All DAG root-level fields
+- `dagu schema dag steps`: Step definition structure
+- `dagu schema dag steps.container`: Container configuration
+- `dagu schema dag steps.retry_policy`: Retry policy fields
+- `dagu schema dag steps.harness`: Harness step configuration
+- `dagu schema dag handler_on`: Lifecycle event hooks
+- `dagu schema config`: All config root-level fields
+- `dagu schema config auth`: Authentication configuration
+- `dagu schema test`: All workflow test file root-level fields
+- `dagu schema test cases.expect`: Assertions of a test case
 
 ### dagu config
 
@@ -2388,21 +2553,70 @@ dagu config
 
 ### dagu nodes
 
-Work with node inventories: named lists of SSH hosts with labels, stored as JSON records (Spec 088). Local context only.
+Work with nodes: the hosts of node inventories, named lists of SSH hosts with labels stored as JSON records, and the workers that set `worker.id` (Spec 088). Every subcommand also runs against a remote context (`--context`), through the server's API, with the same output; `add` and `test` then connect from the server, and a remote `add` needs a `--key` path the server can read: absolute, or starting with `~` or `$`.
 
 ```sh
 dagu nodes list [--labels <selector>] [--inventory <name|id>] [--format/-f table|json]
 dagu nodes show <name> [--format/-f table|json]
+dagu nodes add <name> --host <host> [--inventory <name|id>] [--port N] [--user U] [--key <path>|--key-secret <ref>] [--password-secret <ref>] [--passphrase-secret <ref>] [--bastion <node>] [--labels a,b] [--description <text>] [--no-test]
+dagu nodes remove <name>
+dagu nodes forget <name>
+dagu nodes test [<name>...] [--labels <selector>]
 dagu nodes import <file> [--replace] [--dry-run]
 dagu nodes export [--inventory <name|id>]
 ```
 
-- `list` — Nodes the selector matches, in name order, with each inventory's defaults applied; every node without `--labels`. The selector takes the terms of `dagu history --labels`. Disabled nodes are listed with status `disabled`
+- `list` — Nodes the selector matches, in name order, with each inventory's defaults applied; every node without `--labels`. The selector takes the terms of `dagu history --labels`. The table's `KIND` is `ssh` or `worker`. Disabled nodes are listed with status `disabled`. Worker nodes have inventory `-` and status `online` or `offline`, and are left out with `--inventory`; JSON gives them `kind`, `host`, `labels`, `online`, and `last_seen_at`. A worker whose ID names an inventory node is not a node, and `list` says so on stderr
 - `show` — One node with its inventory, labels, and connection settings. The name is compared without case
+- `add` — Adds a new node; a name the inventory already holds is refused, before any test. It first tests the connection (host key, authentication, `true`); when the host key is unknown it shows the fingerprint and asks, then tests again with that key accepted and saves the node and trusts the key only if that test passes. A node whose test fails is not added unless `--no-test`. `--inventory` may be left out when there is one inventory
+- `remove` — Removes a node. Removing, renaming, or adding a node forgets the host key trusted for that name, so the next host of that name is trusted again
+- `forget` — Forgets an offline worker node until its worker connects again; refused while the worker is online and for an inventory node. Remotely it needs the admin role
+- `test` — Tests the named nodes, the nodes `--labels` selects, or every node: host key, authentication, `true`, printing each result as it ends. It lists unknown keys and asks once before it trusts them, and lists changed keys with the trusted and presented fingerprints and asks again before it replaces them. It then tests again the nodes a trusted key stopped. Fails when any node fails its last test. A key that differs only from the node's `host_key` is not offered; fix `host_key` in the inventory
 - `import` — Reads a JSON array of inventories. A new name is created; an existing name is refused unless `--replace`, which replaces it and keeps its ID. When any inventory breaks a rule, nothing is stored and every broken rule is listed. `--dry-run` only checks. A record that sets `id` is refused
 - `export` — Prints inventories as a JSON array without IDs, which `import` reads back unchanged
 - `--inventory` — Names an inventory by ID, or by name compared without case
 - Credentials appear as `{"secret": <ref>}` or `{"file": <path>}`, never as values; `password` and `passphrase` take only secret refs
+
+### dagu connection
+
+Experimental: the command is hidden, and the server must set `experimental_connections: true`; otherwise every subcommand fails, saying the server does not serve connections.
+
+Add and manage connections: named OAuth sign-ins, such as a Google Workspace account, any OAuth 2.0 server, or any remote MCP server, that a workspace's DAGs name from `mcp.call` (Spec 107). `connections` is an alias. Every subcommand calls the server's REST API: a remote context's server, or, with the local context, the server this host's configuration describes (`localhost` when it binds every address), which must be running; with builtin auth, the local context has no API key, so use a remote context. No command prints a client secret, refresh token, or access token.
+
+```sh
+dagu connection providers
+dagu connection add google [<name>] --services gmail,calendar:write [--agent] [--app <id|name> | --client-file <file>] [--no-browser] [--workspace <name>]
+dagu connection add oauth2 [<name>] --scopes a,b --bound-host <host> [--bound-host <host>] [--grant authorization_code|client_credentials | --device-code] [--app <id|name> | --token-url <url> [--authorize-url <url>] [--revoke-url <url>] [--device-url <url>] --client-id <id> [--client-secret-stdin] [--client-type web|desktop] [--no-pkce] [--token-auth basic|post]] [--no-browser] [--workspace <name>]
+dagu connection add mcp [<name>] --url <url> [--app <id|name> | --client cimd|dcr] [--scopes a,b] [--no-browser] [--workspace <name>]
+dagu connection import <name> --app <id|name> --scopes a,b --bound-host <host> [--bound-host <host>] [--device-code] [--refresh-token-stdin] [--workspace <name>]
+dagu connection list [--workspace <name>]
+dagu connection show <name> [--workspace <name>]
+dagu connection reconnect <name> [--no-browser] [--workspace <name>]
+dagu connection test <name> [--workspace <name>]
+dagu connection remove <name> [--yes/-y] [--workspace <name>]
+dagu connection tools <name> [--server <service>] [--json] [--workspace <name>]
+dagu connection call <name> --tool <tool> [--server <service>] [--args <json>] [--yes/-y] [--workspace <name>]
+dagu connection apps list
+dagu connection apps remove <id|name>
+```
+
+- `providers` — The providers the server connects, with their services, whether each has an MCP server, the APIs to enable, and setup pages; and the redirect modes the server offers, in the order they are picked, each with its client type and the redirect URI to register. `Public URL: none` means the server callback needs `public_url`
+- `list` — The workspace's connections: name, provider, account (`-` before a sign-in), status (`pending`, `connected`, `needs_reconnect`, or `broken`), and services as `--services` takes them
+- `show` — One connection: workspace, provider, app (its name when the caller may read apps, else its ID), status with its reason, account, services, extra scopes and bound hosts, granted scopes, last refresh, refresh token expiry, and token export. A service whose scopes were not granted names them and the `reconnect` command that grants them
+- `tools` — The MCP tools of each service, or of the one `--server` names, from the server's tool catalog, relisted when older than 10 minutes: name, `read-only` or `writes` from the tool's `readOnlyHint`, and the description's first line. Control characters in a tool's text are dropped, and tabs become spaces. A listing that takes longer than the server's 60-second answer goes on in the server, so running the command again shortly reads it. `--json` prints the server's response as sent, with each input schema. Fails when a service's tools could not be listed
+- `call` — Calls one MCP tool, as an `mcp.call` step with `connection` and `server` does, and prints the step's output as JSON with every control character escaped; `--server` is left out for an `mcp` connection, and `--args` takes a JSON object. A tool the catalog does not mark read-only is called only after a yes, or with `--yes`. When the MCP server asks to confirm the action, its form is shown on a terminal and the answer sent; a choice is picked by its number, several by comma-separated numbers, and a string may be typed as a JSON string, such as `""`. Ctrl-C or the end of the input cancels the form. Without a terminal each form is declined and the command fails with `confirmation_required`. `--yes` never answers the server's form. The server holds a waiting call for at most 10 minutes from its start, and only the server that took the call can answer it. A tool that sends no output or form within 50 seconds fails with `timeout`; an output over 128 KiB, or responses over 192 KiB, fail with `too_large`. A server takes 8 calls at once, 4 per user. Needs developer in the workspace. Fails when the call or the tool reports an error
+- `apps list` — The OAuth apps, without secrets: ID, name, provider, client type, agent flag, status, and client ID
+- `apps remove` — Removes an app by ID or by name, which must be unique; an app that a connection uses is refused. Needs admin
+
+- `add google` — Creates the connection on an OAuth app and signs in its account. `--app` names an app an admin registered; `--client-file` registers Google's client JSON as a new app named after the connection, which needs admin. Without either, it uses the one Google app whose agent flag matches `--agent`, or asks. `--agent` is for AI agents through `mcp.call`: Google requires a separate client with its agent setting. Without a name or `--services` it asks on a terminal, and fails without one. When the sign-in fails after `--client-file` registered an app, the app stays with the pending connection, and the error names the `apps remove` command that removes it once the connection is gone
+- `add oauth2` — Creates a connection to any OAuth 2.0 server. `--scopes` and `--bound-host` are required: Dagu sends the token only over HTTPS to a bound host (`hostname` or `host:port`); a script given an exported token can send it anywhere. `--app` names an `oauth2` app an admin registered; otherwise the endpoint and client flags register one named after the connection, which needs admin. Every URL is HTTPS, or plain HTTP to a loopback address. The client secret comes from the first line of stdin with `--client-secret-stdin`, or is asked for without echo on a terminal; without one the client is public. With `--client-secret-stdin` and the `authorization_code` grant, the pasted redirect URL and the account question are read from the terminal (`/dev/tty`, or `CONIN$` on Windows), since stdin held the secret; without a terminal the command fails before it registers the app. When the sign-in or token fetch fails after the command registered an app, the app stays with the pending connection, and the error names the `apps remove` command that removes it once the connection is gone. PKCE (S256) is on unless `--no-pkce`. `--token-auth post` sends the secret in the form for a server that refuses HTTP Basic, the default; set it as the client is registered at the server, since Dagu never tries the other way. The default client type is `web` for `client_credentials`; for `authorization_code` it is `web` when the server has a public URL, else `desktop`. With `authorization_code` it signs in as `add google` does; the account comes from the server's ID token when `--scopes` includes `openid`, and otherwise the connection has no account and the sign-in is confirmed as it is. Add the scope the server needs to return a refresh token, such as `offline_access`. `--grant client_credentials`, which needs admin and an app with a secret, fetches the client's own token at once, and the broker fetches a new one at expiry; such a connection has no account and no refresh token. `--device-code` signs in with a code entered on any device (RFC 8628), such as over SSH: it needs a public client and a device authorization URL, so with the endpoint flags it registers a public client with `--device-url` and no secret. The command prints the verification URI and the user code, and the server polls the token endpoint until the person signs in or denies, the code expires, or the sign-in is cancelled; `reconnect` signs in the same way. On a terminal it asks for what is missing
+- `add mcp` — Creates a connection to a remote MCP server that follows the MCP authorization spec, from its HTTPS `--url`, and signs in its account. The server reads the MCP server's protected resource metadata and its authorization server's metadata, accepted only for its issuer, then uses this server's Client ID Metadata Document (`<public_url>/oauth/client-metadata.json`) when the authorization server takes one and `public_url` or the tunnel URL is HTTPS, else registers a client for this connection alone. A manager may do either. `--client dcr` registers a client even then, for a public URL the authorization server cannot reach, which a Client ID Metadata Document needs; `--client cimd` insists on the document. Removing the connection deletes its registered client's app in Dagu, as a best effort; the client stays registered at the authorization server. An authorization server that offers neither fails, naming the client to register there; `--app` then names the `mcp` app an admin added for it, which skips discovery, so pass `--scopes` the server needs. Without `--app`, the scopes default to those the MCP server names, with `offline_access` when offered. The sign-in sends PKCE and the URL as `resource`, and refuses an answer from another issuer (RFC 9207). An `mcp` connection has no bound hosts: its token goes only to the MCP server. `mcp.call` then takes `connection: <name>` without `server` or `url`. On a terminal it asks for a missing name or URL
+- Sign-in: a web client uses the mode the server picks, the server callback; a desktop client uses a listener on `127.0.0.1` when a browser opens on this host, else paste mode, where the person pastes the address the browser lands on (read without echo). `--no-browser`, and SSH, print the URL instead of opening it. Before consent it prints the redirect URI to register in the client and the client ID, and for Google, where a Workspace admin trusts the client. It then waits, asks to confirm the account, warns about another connection of the workspace on the same account and client, and prints each service with its access and check. Ctrl-C, or a failure, at any point before the confirm cancels the session. The cancel discards the unconfirmed tokens; when it cannot reach the server, the tokens stay until a later sign-in or remove touches the session, and the CLI names the command to run. While the server is unreachable for a moment, the CLI says so once and keeps waiting until the 10-minute session ends. A new connection whose sign-in fails stays `pending`. Hints for the next command keep `--workspace` and `--context`
+- `import` — Moves an existing refresh token, such as a mail account's `oauth` block holds, into a new `oauth2` connection with no consent. `--app` names the `oauth2` app an admin registered for the client the token was issued to; `--scopes` and `--bound-host` are as for `add oauth2`, and `--device-code` makes later reconnects use a code. The token comes from the first line of stdin with `--refresh-token-stdin`, or is asked for without echo on a terminal. The server fetches a token with it once and reads the account (from the ID token, with `openid` in the scopes) and the granted scopes. A token that the server refuses fails with 502, and one that a connection on this server stores, or was imported from, also after the provider rotated it, fails with 409; neither stores anything. Replace every `oauth` block that holds the token with `connection:`: a copy left behind refreshes on its own, and a provider that revokes reused tokens can break both. Needs manager in the workspace
+- `reconnect` — Signs the account in again; the previous tokens stay live until the confirm. It expects the account the connection holds, so the same account is confirmed without asking, and its services are then tested. A `client_credentials` connection fetches the client's token again instead
+- `test` — Probes each service with the live token; fails when any service fails
+- `remove` — Removes the connection with its tokens and revokes its refresh token, unless another connection on the server holds the same account and client. Connections on other servers that use the same client, for Google any client of the same Google Cloud project, may lose access. Asks first; without a terminal it needs `--yes`
+- `--workspace` — The workspace that owns the connection; default `global`, the connections of DAGs without a workspace label
 
 ## Server & Scheduling
 
@@ -2442,7 +2656,29 @@ Start gRPC coordinator: `dagu coordinator [--coordinator.host/-H <host>] [--coor
 
 ### dagu worker
 
-Start distributed worker: `dagu worker --worker.coordinators <host:port,...> [--worker.id/-w <id>] [--worker.max-active-runs/-m <n>] [--worker.labels/-l <k=v,...>] [--peer.*]`. Coordinator addresses are required. Every worker advertises immutable `os` and `arch` platform labels in addition to configured labels.
+Start distributed worker: `dagu worker --worker.coordinators <host:port,...> [--worker.id/-w <id>] [--worker.max-active-runs/-m <n>] [--worker.labels/-l <k=v,...>] [--worker.invite <invite>] [--peer.*]`. Coordinator addresses are required. Every worker advertises immutable `os` and `arch` platform labels in addition to configured labels. `worker.labels` takes a comma-separated string, a list of `key=value` entries, or a map. Worker labels follow the DAG label rules: keys and values are lowercased, a label with no value (`gpu`) is kept, and a worker with an invalid label, or with one key given twice in different case, does not start and names the label. `worker_selector` and `--worker-label` match worker labels without case. A worker whose `worker.id` is a valid node name (a letter or digit, then letters, digits, `-`, `_`, or `.`) is a node of kind `worker` that `dagu nodes list` shows with its labels, `online` or `offline` with its last-seen time; without `worker.id` it gets a new `hostname@pid` ID on every start and is not a node.
+
+A worker on another host joins with `worker.invite` (`--worker.invite`, `DAGU_WORKER_INVITE`), an invite from **Add worker** on System Status or `dagu worker invite`. It checks the coordinator against the CA the invite names, enrolls for its own worker certificate, and from then on connects over built-in TLS with it, with no `peer.ca_cert_file` or `peer.token`. A restart reuses the certificate, so it does not use up a single-use invite. One worker uses one data directory, and a single-use invite needs a writable one. The coordinator must serve built-in TLS (no `peer.cert_file`/`peer.key_file`) and listen on an address other hosts reach (`coordinator.host: 0.0.0.0`, port published and open). `worker.invite` with `peer.insecure: true`, own certificate settings, `peer.skip_tls_verify: true`, or a `peer.ca_cert_file` of another CA exits at start. A worker removed from System Status (**Remove**) stops its runs and exits with `This worker was removed from the coordinator`; it joins again only with a new invite. A removal revokes only the certificate the workers list shows. A reusable invite stays valid, so a replacement worker can still join with it; delete the invite to stop further joins. A new dispatch bound to a node being removed fails with `worker node "<node>" is being removed`, while runs the coordinator already accepted and queued stay queued. Once revoked, the worker leaves `GET /api/v1/workers`. Beside `GET /health`, a worker serves `GET /ready` on its health port, which answers `503` until the worker receives its first successful heartbeat response from a coordinator.
+
+`dagu worker --check` loads the worker's configuration, dials each coordinator the worker would use, and prints `Transport`, `Reachable`, `Handshake`, `Credential` (the client certificate and where the peer token comes from, never the token), and `Coordinator answered`; an invite worker also gets `Invite pin`. It registers no worker and takes no task. Exits 0 when every coordinator passes, 1 otherwise. Use it on the worker host when a worker does not connect or join.
+
+### dagu worker invite
+
+Create an invite and print the command to run on the worker host. Needs the coordinator's peer token: run it on a host that shares the coordinator's data directory, or with the same `peer.token`. It checks first that each coordinator can accept workers from other hosts; otherwise it prints the change to make on stderr, creates no invite, and exits 1. The invite appears only in this output; never log or store it.
+
+```sh
+dagu worker invite --address <host:port> [--reusable] [--expires <duration>]
+```
+
+`--address` is the `host:port` workers dial, printed in the start command. The host is a hostname, a dotted IPv4 address, or a bracketed IPv6 address without a zone. Hostname labels contain 1 to 63 ASCII letters, digits, underscores, or hyphens, with hyphens only inside a label; the hostname is at most 253 characters with no trailing dot. The port is decimal, 1 to 65535, without a sign or leading zero. The command trims surrounding whitespace and rejects `localhost`, container IDs, invite strings, and unspecified, loopback, link-local, multicast, or broadcast IP addresses. Without `--reusable` the invite is single use and expires after 24 hours; a reusable invite has no expiry unless `--expires` is given. REST: invite, removal, and join readiness calls are admin only, also for API keys; listing workers (`GET /api/v1/workers`) is open to developers, managers, and admins. The admin calls are `GET /api/v1/workers/join-readiness`, `POST /api/v1/workers/invites` `{"reusable", "expiresIn", "address"}`, `GET /api/v1/workers/invites`, `DELETE /api/v1/workers/invites/{inviteId}`, and `POST /api/v1/workers/removals` `{"workerId", "certificateId", "runs"}` with `runs` `finish` or `stop`. `GET /api/v1/workers` rows carry `connection`, and for an invite worker `certificateId`, `inviteId`, `removing`, and `environment`. A refusal carries `details.reason`, such as `own_certificates`, `peer_token_missing`, `no_coordinator`, `peer_token_worker`, or `certificate_changed`.
+
+### dagu peer init
+
+Write a peer CA certificate, its key, and a peer token into `<dir>` and print their paths, for coordinators that share one CA, as in the Helm chart's `peer.existingCASecret`. Give coordinators the certificate as `peer.ca_cert_file`, the key as `peer.ca_key_file`, and the token as `peer.token`; give other processes the certificate and the token. Writes nothing and exits 1 when any of the files exists.
+
+```sh
+dagu peer init --out <dir>
+```
 
 ## Git Sync
 
@@ -2461,7 +2697,7 @@ Start distributed worker: `dagu worker --worker.coordinators <host:port,...> [--
 
 ## Other Commands
 
-- `dagu example [id]` — Show built-in example DAGs
+- `dagu example [<number>|<name>] [--connection <name>]` — Show built-in example DAGs. Without an argument it lists each example's number and name; either one shows the example. Names such as `parallel-steps` stay the same as examples are added, while numbers shift. Experimental: only with `experimental_connections: true`, the `connection-*` examples follow the built-in ones; they are starter DAGs that name the connection `--connection` gives (default `work`), such as `dagu example connection-mcp-call --connection tracker`. `--connection` with another example, or without an example, fails, and while the switch is off the flag is unknown
 - `dagu version` — Show version
 - `dagu upgrade [--check] [--version/-v <ver>] [--dry-run] [--yes/-y]` — Self-update binary
 - `dagu license <activate [key]|deactivate|check>` — Manage license; `activate` without a key prints a Dagu Console approval URL and waits for an owner to approve this server
@@ -2483,7 +2719,7 @@ Use scoped references when Dagu should resolve a named value before execution.
 | --- | --- |
 | `${consts.NAME}` | Top-level `consts:` value |
 | `${dates.NAME}` | Top-level `dates:` entry, resolved from the run's schedule slot |
-| `${node.name}`, `${node.labels.KEY}` | The inventory node a bound run runs on (`node: required`); also `host`, `port`, `user`, `description`, `labels` |
+| `${node.name}`, `${node.labels.KEY}` | The node a bound run runs on (`node: required`); also `host`, `port`, `user`, `description`, `labels`. A worker node has an empty `port`, `user`, and `description` |
 | `${params.NAME}` | Runtime parameter value |
 | `${env.NAME}` | Value in Dagu's runtime environment scope for the current step |
 | `${steps.<step_id>.outputs.<name>}` | Declared value output, human-task form value, or committed build path output |
@@ -3316,6 +3552,12 @@ Setting `DAGU_HOME` or `DAGU_DAGS_DIR` only points a local CLI at the server's f
 | Rename or delete a DAG (ask first) | `dagu_change` `rename_dag` / `delete_dag` | `POST /dags/{fileName}/rename`, `DELETE /dags/{fileName}` | no |
 | Start, enqueue, retry, stop | `dagu_execute` | DAG and DAG-run endpoints | `start`, `enqueue`, `retry`, `stop`, `restart`, `dequeue` |
 | Run status, history, logs | `dagu_read` (`runs`, `run`, `run_logs`) | `GET /dag-runs`, `GET /dag-runs/{name}/{id}` | `history`, `status` |
+| List or read connections (experimental, needs `experimental_connections: true`) | `dagu_read` (`connections`, `connection`) | `GET /connections`, `GET /connections/{name}`, `GET /connections/{name}/tools` | `dagu connection list`, `show`, `tools` |
+| List or read nodes and inventories | `dagu_read` (`nodes`, `node`, `inventories`) | `GET /nodes`, `GET /nodes/{name}`, `GET /inventories` | nodes: `dagu nodes list`, `show`; inventories: `dagu nodes export` prints them with their nodes |
+| Forget an offline worker node (admin; ask first) | not supported | `DELETE /nodes/{name}` | `dagu nodes forget` |
+| Add a worker on another host (admin) | `dagu_execute` `add_worker`: first without `address` for readiness, then with `address` | `GET /workers/join-readiness`, then `POST /workers/invites` | not supported; `dagu worker invite` runs on a host with the coordinator's peer token |
+| List or delete worker invites (admin; ask before deleting) | not supported | `GET /workers/invites`, `DELETE /workers/invites/{id}` | no |
+| Remove a worker that joined with an invite (admin; ask first) | not supported | `POST /workers/removals` `{"workerId": "<worker ID>", "certificateId": "<certificate ID>", "runs": "finish"}` (`runs`: `finish` or `stop`) | no |
 | Approve, reject, push back a waiting step | `dagu_execute` | where supported | not supported |
 | Schedule | `schedule:` via `dagu_change` | edit the DAG spec | no separate command |
 
@@ -3327,10 +3569,11 @@ The live MCP `tools/list` schema and the server's OpenAPI document are authorita
 - For create and update, preview, check `valid`, apply, then read the DAG back.
 - Report a run's `statusLabel` (such as `succeeded`), not the numeric `status`.
 - Pass the key to `curl` through a config file on stdin (`-K -`) so it stays out of argv and output.
+- An invite from `POST /workers/invites` appears only in that response. Hand it to the user for the worker host; never log, store, or repeat it. Take `certificateId` for a removal from `GET /workers`.
 
 ## Ask first
 
-Deleting DAGs, purging run history, editing the DAG directory by hand, or an unclear target. Otherwise proceed without asking which context to use.
+Deleting DAGs, purging run history, deleting worker invites, removing workers, editing the DAG directory by hand, or an unclear target. Otherwise proceed without asking which context to use.
 
 ## Local-only fallback
 
@@ -3340,3 +3583,355 @@ Deleting DAGs, purging run history, editing the DAG directory by hand, or an unc
 - `dagu start <path>` proves only that a file can run, not that the server discovered it.
 - Before local CLI use against the server's data, match its paths and verify with `dagu config`.
 - To schedule a DAG by file, place it in the directory the running scheduler reads, which can differ from the CLI's: check the server's `--dags` flag, `DAGU_HOME`, `DAGU_DAGS_DIR` and `dag_discovery.symlinks` (`dagu schema config`), and confirm the DAG shows a next run on the server.
+
+---
+
+# Coming From Rundeck
+
+Map Rundeck nodes, node filters, and dispatch settings to Dagu. Nodes live in inventories (`dagu nodes`, `references/cli.md`), and a step reaches them with `nodes` (`references/steptypes.md`, `nodes: Run On Inventory Nodes`). Dagu connects to inventory nodes over SSH from the Dagu host.
+
+## Nodes
+
+Write the resource model's nodes as inventories: a JSON array that `dagu nodes import` reads.
+
+| Rundeck node | Dagu node: an inventory (SSH) node, or a worker that sets `worker.id` |
+| --- | --- |
+| `nodename` | `name`: a letter or digit, then letters, digits, `-`, `_`, or `.`; unique across inventories |
+| `hostname`, `host:port` | `host`, `port` (default `22`) |
+| `username` | `user` |
+| `description` | `description` |
+| `tags` | One label per tag, such as `web` |
+| Another attribute, `env: prod` | A label, `env=prod` |
+| `ssh-key-storage-path` | `key`: `{"secret": "<ref>"}` names a Dagu registry secret; a path names a key file |
+| `ssh-password-storage-path`, `ssh-key-passphrase-storage-path` | `password`, `passphrase`: `{"secret": "<ref>"}` only |
+| Settings every node shares | `defaults`; `defaults.labels` are added to each node's labels |
+
+- Label keys and values are lowercased. A key is a letter or digit, then letters, digits, `-`, `_`, or `.`; a value may also hold `/`. Rewrite a value that holds anything else, such as a space (`osName: Mac OS X` as `osname=mac-os-x`), or leave the attribute out.
+- An inventory never holds a secret value: a `password` or `passphrase` given as text is an error.
+- To refresh an inventory from its source, write the JSON again and run `dagu nodes import --replace`. A node that keeps its name keeps its trusted host key.
+
+```json
+[
+  {
+    "name": "production",
+    "defaults": {
+      "user": "deploy",
+      "key": { "secret": "ssh/deploy-key" },
+      "labels": ["env=prod"]
+    },
+    "nodes": [
+      { "name": "web01", "host": "10.0.1.11", "labels": ["web", "osfamily=unix"] },
+      { "name": "web02", "host": "10.0.1.12", "labels": ["web", "canary", "osfamily=unix"] },
+      { "name": "db01", "host": "db01.internal", "port": 2222, "labels": ["db"] }
+    ]
+  }
+]
+```
+
+```sh
+dagu nodes import inventories.json --dry-run   # check, store nothing
+dagu nodes import inventories.json
+dagu nodes test --labels web                   # connect; asks before it trusts a host key
+dagu nodes list --labels 'web,!canary'
+```
+
+## Node Filters
+
+A selector is the label filter that `dagu history --labels` takes: terms separated by commas, all of which must match.
+
+| Rundeck node filter | Dagu selector |
+| --- | --- |
+| Tags, `tags: a+b` | `nodes: a,b` |
+| An attribute, `env: prod` | `env=prod` |
+| An excluded tag or attribute, `!tags: dev`, `!env: dev` | `'!dev'`, `'!env=dev'` |
+| Names, a regular expression, OR (`tags: a,b`), or every node | No selector term. Add a label to the nodes the filter matched, in the inventory |
+
+- A comma means AND in a Dagu selector and OR in a Rundeck tag filter.
+- Quote a selector that starts with `!`, since YAML reads a leading `!` as a tag.
+- Keys and values take globs, `*` and `?`, as in `region=us-*`, not regular expressions.
+- To match every node of an inventory, label them all through `defaults.labels`.
+- Selectors match labels, never node names. To run named nodes once, narrow the run with `--node` (see Running Jobs).
+
+## Dispatch
+
+| Rundeck job | Dagu |
+| --- | --- |
+| `nodefilters.dispatch.threadcount` | `nodes.max_concurrent`, 1 to 1000. The default is `1` |
+| `nodefilters.dispatch.keepgoing` | `nodes.keep_going`. The default is `false`: no node starts after one fails, and running nodes finish |
+| `sequence.strategy: node-first` | A `node: required` DAG started by `dag.run` with `nodes` |
+| `sequence.strategy: step-first` | `nodes` on each command step |
+| `rankAttribute`, `rankOrder` | Not supported. Nodes start in name order |
+| `successOnEmptyNodeFilter` | Not supported. A step whose selector matches no nodes fails with `selector matched no nodes` |
+| Any other dispatch setting, strategy, or orchestrator | Not supported |
+
+Node-first: every step runs on one node before the next node starts.
+
+```yaml
+params:
+  - version: ""
+steps:
+  - id: deploy
+    action: dag.run
+    with:
+      dag: deploy-one
+      params:
+        version: ${params.version}  # a child reads only the params passed to it
+    nodes:
+      labels: web,env=prod
+      max_concurrent: 1             # threadcount
+      keep_going: false             # keepgoing
+---
+name: deploy-one
+node: required                      # runs only bound to one node
+params:
+  - version: ""
+steps:
+  - id: install
+    # ${params.version} is inserted as shell text, unescaped: pass only trusted values
+    run: sudo apt-get install -y "app=${params.version}"
+  - id: restart
+    depends: [install]
+    run: sudo systemctl restart app
+```
+
+Step-first: each step runs on all its nodes before the next step starts.
+
+```yaml
+steps:
+  - id: stop
+    run: sudo systemctl stop app
+    nodes:
+      labels: web,env=prod
+      max_concurrent: 5
+  - id: start
+    depends: [stop]
+    run: sudo systemctl start app
+    nodes:
+      labels: web,env=prod
+      max_concurrent: 5
+```
+
+- A step with `nodes` fails when any of its nodes failed. `continue_on` decides whether the steps after it run.
+- In a run bound to an SSH node, steps with no action, `ssh.run`, and `sftp.*` run on the node. Other actions, such as `http.request`, run where the run runs: the Dagu host, or the worker that runs its parent. In a run bound to a worker node, every step runs on that worker.
+- A disabled node (`"disabled": true`) is not run and does not fail the step. A step whose matched nodes are all disabled fails.
+
+## Node References
+
+| Rundeck | Dagu, in a bound run |
+| --- | --- |
+| `${node.name}` | `${node.name}` |
+| `${node.hostname}` | `${node.host}`, with the port in `${node.port}` |
+| `${node.username}` | `${node.user}` |
+| `${node.description}` | `${node.description}` |
+| `${node.<attr>}` | `${node.labels.<attr>}`; quote a key with a dot: `${node.labels."gpu.type"}` |
+| `${node.tags}` | `${node.labels}`: every label, sorted, comma-separated |
+| `@node.<attr>@` in a script, `$RD_NODE_*` variables | The same `${node.*}` references, in `run:` commands and scripts |
+
+- A reference to a label the node lacks fails the run before any step, naming the node and the key.
+- Outside a bound run, `${node.*}` stays as text, with a notice.
+- Quote references in shell commands: `"${node.labels.role}"`.
+
+## Running Jobs
+
+| Rundeck | Dagu |
+| --- | --- |
+| Job options, `${option.version}` | `params`, `${params.version}` |
+| Key Storage | Registry secrets, named in an inventory as `{"secret": "<ref>"}` |
+| Changing the target nodes when running a job | `dagu start --node web01 --node web03 deploy`; `targetNodes` in the API and MCP `dagu_execute` |
+| Job reference step | `dag.run` |
+| Execute locally | A step without `nodes`; it runs where the run runs |
+| Per-node output of an execution | The run's Nodes tab; `GET /api/v1/dag-runs/{name}/{id}/node-runs` |
+| Retry failed nodes | `dagu retry deploy --run-id <id>`, or **Retry failed nodes** on the step or **Retry** on the run in the UI: a step with `nodes` runs again only on the nodes that did not succeed, and the others keep their results |
+
+- Dagu inserts `${params.*}` and step outputs into `run:` as shell text, without escaping, so a value such as `$(...)` runs as a command. Pass only trusted values, or limit a param with `pattern`, as in `- name: version`, `type: string`, `pattern: '^[0-9A-Za-z.+~-]+$'`, which refuses any other value before the run starts.
+- A node list only removes nodes: a step runs on a node that its selector matches and the list names. A step none of whose nodes is listed is skipped without blocking later steps.
+- A `node: required` DAG started directly takes exactly one node: `--node`, or the Node field of the run dialog. The run dialog has no node list for other DAGs.
+- Each name must be a node, inventory or worker. Queued runs, retries, `dagu restart`, and `dagu start --from-run-id` keep the list.
+
+## Workers
+
+- A run on a worker reaches SSH nodes as a run on the Dagu host does. The worker reads nodes, secret refs, and trusted host keys from the coordinator.
+- A worker that sets `worker.id` is a node of kind `worker`, with the worker's labels; `dagu nodes list` shows it. A step with `nodes` matches it as it matches an SSH node, and its child runs on that worker, every step there. `${node.host}` is the host the worker reports, and `ssh.run` or `sftp.*` without `with.host` or `with.ip` fails, since the worker has no SSH connection.
+- A matched worker that is offline fails its node at once, and a worker lost during the run fails its node.
+- A `node: required` DAG started with `--node` or `targetNodes` naming a worker node runs on that worker, from `dagu start`, `dagu enqueue`, `dagu retry`, `dagu restart`, and the API, whatever the default execution mode. It needs a coordinator (`coordinator.enabled`), and a worker that is offline when the run is dispatched fails it at once. Retries and restarts keep that worker: once the name no longer names it, as when an inventory node takes it, they fail rather than run elsewhere.
+
+---
+
+# Coming From Ansible
+
+Map Ansible inventories, plays, and run limits to Dagu. Hosts live in inventories (`dagu nodes`, `references/cli.md`), and a step reaches them with `nodes` (`references/steptypes.md`, `nodes: Run On Inventory Nodes`). Dagu runs commands on nodes over SSH from the Dagu host. It has no modules or facts.
+
+## Inventory
+
+Write the Ansible inventory as Dagu inventories: a JSON array that `dagu nodes import` reads.
+
+| Ansible | Dagu inventory |
+| --- | --- |
+| Host name (`inventory_hostname`) | `name`: a letter or digit, then letters, digits, `-`, `_`, or `.`; unique across inventories |
+| `ansible_host`, `ansible_port`, `ansible_user` | `host`, `port` (default `22`), `user` |
+| `ansible_ssh_private_key_file` | `key`: a key file path, or `{"secret": "<ref>"}` for a Dagu registry secret |
+| `ansible_password`, a Vault value | `password: {"secret": "<ref>"}`; an inventory never holds a secret value |
+| `ProxyJump` in `ansible_ssh_common_args` | `bastion`: another node of the same inventory |
+| A group, and each parent group of a `:children` group | One label per group, such as `web` and `prod` |
+| `all` | A label every node carries, through `defaults.labels` |
+| A host or group variable with a short value | A label, `role=frontend`, read as `${node.labels.role}` |
+| Variables every host of the inventory shares | `defaults`, for connection fields and labels |
+| `host_key_checking = False` | `strict_host_key: false` on the node or in `defaults`: accepts any key |
+| `known_hosts` | Trusted host keys: `dagu nodes test` asks before it trusts one. Or pin `host_key` |
+| `ansible_connection` other than `ssh` | Not supported. Inventory nodes are SSH hosts |
+
+- Labels do not nest: give a host a label for every group it belongs to, directly or through a parent.
+- Label keys and values are lowercased. A key is a letter or digit, then letters, digits, `-`, `_`, or `.`; a value may also hold `/`. Keep other variables in the commands or params.
+- A group's variables apply to its hosts only, so set them on each node, or keep the group in its own inventory with them as `defaults`.
+- To refresh an inventory from a dynamic source, write the JSON again and run `dagu nodes import --replace`. A node that keeps its name keeps its trusted host key.
+
+```ini
+[web]
+web01 ansible_host=10.0.1.11 role=frontend
+web02 ansible_host=10.0.1.12 role=frontend
+
+[db]
+db01 ansible_host=10.0.2.11 ansible_port=2222 role=primary
+
+[prod:children]
+web
+db
+
+[prod:vars]
+ansible_user=deploy
+```
+
+```json
+[
+  {
+    "name": "prod",
+    "defaults": {
+      "user": "deploy",
+      "key": { "secret": "ssh/deploy-key" },
+      "labels": ["prod"]
+    },
+    "nodes": [
+      { "name": "web01", "host": "10.0.1.11", "labels": ["web", "role=frontend"] },
+      { "name": "web02", "host": "10.0.1.12", "labels": ["web", "role=frontend"] },
+      { "name": "db01", "host": "10.0.2.11", "port": 2222, "labels": ["db", "role=primary"] }
+    ]
+  }
+]
+```
+
+```sh
+dagu nodes import inventories.json --dry-run   # check, store nothing
+dagu nodes import inventories.json
+dagu nodes test --labels prod                  # like `ansible prod -m ping`; asks before it trusts a host key
+dagu nodes list --labels web                   # like `ansible-inventory --list`
+```
+
+## Plays
+
+| Ansible | Dagu |
+| --- | --- |
+| A play's `hosts:` naming groups | A `node: required` DAG started by `dag.run` with those groups as labels |
+| `hosts: web:&prod` | `nodes: web,prod` |
+| `hosts: web:!canary` | `nodes: web,!canary` |
+| `hosts: web:db`, a regular expression, or host names | No selector term. Add a label to the hosts it should match |
+| `serial: 1` | `max_concurrent: 1`: every task on one node before the next node starts |
+| `serial: N` | `max_concurrent: N`, a sliding window: a node starts when another finishes, not in batches |
+| `forks` | `nodes.max_concurrent`, 1 to 1000. The default is `1` |
+| `any_errors_fatal: true` | `keep_going: false`, the default: no node starts after one fails, and running nodes finish |
+| A play that goes on with the other hosts after one fails | `keep_going: true`: every node runs, and the step fails if any node failed |
+| A play on `localhost`, or `run_once` with `delegate_to: localhost` in a linear play without `serial` | A step outside the bound DAG |
+| `delegate_to: localhost` on each host, such as a load balancer call, or `run_once` with it under `serial: 1` | A step with an action such as `http.request` in the bound DAG: for an SSH node it runs where the run runs, not on the node, once per node; for a worker node it runs on that worker |
+| `serial` as a percentage or a list, `max_fail_percentage`, `order` | Not supported. Nodes start in name order |
+| `strategy: free` | A `node: required` DAG started by `dag.run` with `nodes`: each node runs its steps without waiting for the others, `max_concurrent` nodes at a time |
+| `run_once` under `strategy: free`, or under `serial` above 1, which runs once per batch | Not supported |
+
+- A comma means AND in a Dagu selector. Quote a selector that starts with `!`, since YAML reads a leading `!` as a tag.
+- Keys and values take globs, `*` and `?`, as in `role=front*`, not regular expressions.
+- In a run bound to an SSH node, steps with no action, `ssh.run`, and `sftp.*` run on the node. Other actions run where the run runs: the Dagu host, or the worker that runs its parent. In a run bound to a worker node, every step runs on that worker.
+- In a linear play without `serial`, a `run_once` task delegated to localhost runs after the tasks before it finish on every host, and before the tasks after it start. A step outside one bound DAG runs before or after all of that DAG's steps, so split the play at the task: a step with `nodes`, a command step or a `dag.run` of a bound DAG, for the tasks before it, the `run_once` task as a step without `nodes`, then a step with `nodes` for the tasks after it, each depending on the one before. A `run_once` task without `delegate_to` runs on one host instead: select that host with a label only it carries. A run narrowed with `--node` to other hosts skips that step, and the steps after it still run ([Limits](#limits)), where Ansible runs `run_once` on a host that `--limit` selects.
+- The linear strategy runs each task on every host before the next task. For that order, put `nodes` on each command step instead. A step with `nodes` fails when any of its nodes failed, and the steps after it then run on every matched node, or not at all, as `continue_on` decides.
+
+```yaml
+# site.yaml: hosts: web:&prod, serial: 1, any_errors_fatal: true
+params:
+  - version: ""
+steps:
+  - id: announce                # a play on localhost that runs first
+    action: http.request
+    with:
+      method: POST
+      url: https://chat.internal/hooks/deploy
+      body: "deploying ${params.version}"
+  - id: webservers
+    depends: [announce]
+    action: dag.run
+    with:
+      dag: webservers
+      params:
+        version: ${params.version}  # a child reads only the params passed to it
+    nodes:
+      labels: web,prod
+      max_concurrent: 1
+      keep_going: false
+---
+name: webservers
+node: required                  # runs only bound to one node
+params:
+  - version: ""
+steps:
+  - id: drain                   # delegate_to: localhost, once per node
+    action: http.request
+    with:
+      method: POST
+      url: https://lb.internal/pools/web/${node.name}/drain
+  - id: install                 # runs on the node
+    depends: [drain]
+    # ${params.version} is inserted as shell text, unescaped: pass only trusted values
+    run: sudo apt-get install -y "app=${params.version}"
+  - id: enable
+    depends: [install]
+    action: http.request
+    with:
+      method: POST
+      url: https://lb.internal/pools/web/${node.name}/enable
+```
+
+## Tasks And Variables
+
+| Ansible | Dagu, in a bound run |
+| --- | --- |
+| `command`, `shell` | `run:` |
+| `copy` | `sftp.upload` |
+| `fetch` | `sftp.download`. Put `${node.name}` in `destination` so nodes do not write one local path; a step with `nodes` must |
+| `template` | `template.render` writes the file on the Dagu host, then `sftp.upload` copies it. Give `with.output` a path no other run shares, as below |
+| `become: true` | `sudo` in the command. Dagu does not answer a `sudo` password prompt |
+| Other modules, facts, and handlers | Not supported. Run the commands they would run |
+| `{{ inventory_hostname }}` | `${node.name}` |
+| `{{ ansible_host }}`, `{{ ansible_port }}`, `{{ ansible_user }}` | `${node.host}`, `${node.port}`, `${node.user}` |
+| `{{ role }}`, a host variable kept as a label | `${node.labels.role}`; quote a key with a dot: `${node.labels."gpu.type"}` |
+| `-e version=1.2` | `dagu start site -- version=1.2`, read as `${params.version}` |
+
+- A reference to a label the node lacks fails the run before any step, naming the node and the key.
+- Outside a bound run, `${node.*}` stays as text, with a notice.
+- Quote references in shell commands: `"${node.labels.role}"`.
+- A relative path, such as `with.output` of `template.render`, resolves in the run's work directory, which each bound run has to itself. A bound DAG that sets `working_dir` shares that directory with every node and run, so put `${context.run.id}` in the path, as in `rendered/${context.run.id}/app.conf`.
+- Dagu inserts `${params.*}` and step outputs into `run:` as shell text, without escaping, so a value such as `$(...)` runs as a command. Pass only trusted values, or limit a param with `pattern`, as in `- name: version`, `type: string`, `pattern: '^[0-9A-Za-z.+~-]+$'`, which refuses any other value before the run starts.
+
+## Limits
+
+| Ansible | Dagu |
+| --- | --- |
+| `--limit web01,web03` | `dagu start --node web01 --node web03 site`; `targetNodes` in the API and MCP `dagu_execute` |
+| `--limit @site.retry` | `dagu retry site --run-id <id>`, or Retry failed nodes in the UI: a step with `nodes` runs again only on the nodes that did not succeed, and the others keep their results |
+
+- `--node` takes node names, not groups or patterns. Each must be a node, inventory or worker.
+- A node list only removes nodes: a step runs on a node that its selector matches and the list names. A step none of whose nodes is listed is skipped without blocking later steps.
+- A `node: required` DAG started directly takes exactly one node: `--node`, or the Node field of the run dialog. The run dialog has no node list for other DAGs.
+- Queued runs, retries, `dagu restart`, and `dagu start --from-run-id` keep the list.
+
+## Workers
+
+- A run on a worker reaches SSH nodes as a run on the Dagu host does. The worker reads nodes, secret refs, and trusted host keys from the coordinator.
+- A worker that sets `worker.id` is a node of kind `worker`, with the worker's labels; `dagu nodes list` shows it. A step with `nodes` matches it as it matches an SSH node, and its child runs on that worker, every step there. `${node.host}` is the host the worker reports, and `ssh.run` or `sftp.*` without `with.host` or `with.ip` fails, since the worker has no SSH connection.
+- A matched worker that is offline fails its node at once, and a worker lost during the run fails its node.
+- A `node: required` DAG started with `--node` or `targetNodes` naming a worker node runs on that worker, from `dagu start`, `dagu enqueue`, `dagu retry`, `dagu restart`, and the API, whatever the default execution mode. It needs a coordinator (`coordinator.enabled`), and a worker that is offline when the run is dispatched fails it at once. Retries and restarts keep that worker: once the name no longer names it, as when an inventory node takes it, they fail rather than run elsewhere.

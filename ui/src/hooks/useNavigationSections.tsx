@@ -16,7 +16,9 @@ import {
   Layers,
   Network,
   Package,
+  Plug,
   ScrollText,
+  Server,
   Settings,
   SlidersHorizontal,
   SquareTerminal,
@@ -153,6 +155,11 @@ export function useNavigationSections(): {
           text: t('navigation.profilesSecrets'),
           icon: <SlidersHorizontal size={16} />,
         },
+        config.connectionsEnabled === true && {
+          to: '/connections',
+          text: t('navigation.connections'),
+          icon: <Plug size={16} />,
+        },
         canWrite && {
           to: '/base-config',
           text: t('navigation.baseConfig'),
@@ -162,6 +169,11 @@ export function useNavigationSections(): {
           to: '/calendars',
           text: t('navigation.calendars'),
           icon: <CalendarDays size={16} />,
+        },
+        {
+          to: '/nodes',
+          text: t('navigation.nodes'),
+          icon: <Server size={16} />,
         },
         canManageWebhooks && {
           to: '/webhooks',

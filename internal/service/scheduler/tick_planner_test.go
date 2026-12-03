@@ -193,6 +193,8 @@ func newTestTickPlanner(store schedulerstate.Store) (*TickPlanner, chan DAGChang
 }
 
 func TestResumePreservesPending(t *testing.T) {
+	t.Parallel()
+
 	for _, policy := range []ir.OverlapPolicy{ir.OverlapPolicyAll, ir.OverlapPolicyLatest} {
 		t.Run(string(policy), func(t *testing.T) {
 			base := time.Date(2026, 1, 2, 12, 0, 0, 0, time.UTC)
@@ -236,6 +238,8 @@ func TestResumePreservesPending(t *testing.T) {
 }
 
 func TestCatchupBufferLimit(t *testing.T) {
+	t.Parallel()
+
 	const gap = 10
 	for _, path := range []string{"resume", "update"} {
 		for _, policy := range []ir.OverlapPolicy{ir.OverlapPolicyAll, ir.OverlapPolicySkip, ir.OverlapPolicyLatest} {
@@ -306,6 +310,8 @@ func TestCatchupBufferLimit(t *testing.T) {
 }
 
 func TestCatchupTimezone(t *testing.T) {
+	t.Parallel()
+
 	location, err := time.LoadLocation("Asia/Tokyo")
 	require.NoError(t, err)
 	wake := time.Date(2026, 1, 2, 10, 0, 0, 0, location).UTC()
@@ -942,6 +948,8 @@ func TestTickPlanner_ApplyEvent_Updated(t *testing.T) {
 }
 
 func TestUpdatePreservesPending(t *testing.T) {
+	t.Parallel()
+
 	for _, change := range []string{"timeout", "latest", "latest-gap", "disabled", "removed", "schedule"} {
 		t.Run(change, func(t *testing.T) {
 			base := time.Date(2026, 1, 2, 12, 0, 0, 0, time.UTC)
@@ -2925,6 +2933,8 @@ func TestLatestCronSlotFindsSparseSlot(t *testing.T) {
 }
 
 func TestInheritedScheduling(t *testing.T) {
+	t.Parallel()
+
 	for _, recursive := range []bool{false, true} {
 		for _, workspaceBase := range []bool{false, true} {
 			for _, policy := range []ir.OverlapPolicy{ir.OverlapPolicySkip, ir.OverlapPolicyAll, ir.OverlapPolicyLatest} {
@@ -3022,6 +3032,8 @@ func TestInheritedScheduling(t *testing.T) {
 }
 
 func TestBaseRefreshUpdatesPlanner(t *testing.T) {
+	t.Parallel()
+
 	for _, recursive := range []bool{false, true} {
 		t.Run(fmt.Sprint(recursive), func(t *testing.T) {
 			root := t.TempDir()

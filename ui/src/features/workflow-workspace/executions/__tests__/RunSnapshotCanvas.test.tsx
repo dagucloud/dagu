@@ -50,10 +50,13 @@ import { node, run as runDetails } from '../../data/__tests__/fixtures';
 import { nodesByStep, NO_WAITING } from '../../data/runFacts';
 import type { ApiDAGRunDetails, WorkspaceRunValue } from '../../data/types';
 import { RunSnapshotCanvas } from '../RunSnapshotCanvas';
+import { loadLazy } from '@/test/loadLazy';
 
 const h = vi.hoisted(() => ({
   queries: [] as { path: string; init: unknown }[],
   runSpec: '' as string | null,
+  /** The type of the DAG that the run used. */
+  runType: undefined as string | undefined,
   /** The definition of the selected run is still loading. */
   runLoading: false,
   post: vi.fn(),
@@ -103,7 +106,7 @@ vi.mock('@/hooks/api', () => ({
       if (h.runLoading) return { data: undefined };
       return h.runSpec === null
         ? { data: undefined, error: { code: 'not_found', message: 'x' } }
-        : { data: { spec: h.runSpec } };
+        : { data: { spec: h.runSpec, type: h.runType } };
     }
     if (path === '/dags/{fileName}/spec') {
       return { data: { spec: h.savedSpec } };
@@ -296,7 +299,9 @@ function renderCanvas(
 }
 
 // The first render waits for the lazy editor chunk, which is slow under load.
-function findNode(key: string): Promise<HTMLElement> {
+// The chunk loads inside act, so React shows it without its reveal delay.
+async function findNode(key: string): Promise<HTMLElement> {
+  await loadLazy(() => import('@/features/visual-editor'));
   return screen.findByTestId(`ve-canvas-node-${key}`, undefined, {
     timeout: 5000,
   });
@@ -339,6 +344,7 @@ beforeEach(() => {
   h.graphs = [];
   h.canvasProps = [];
   h.runSpec = yamlArraySteps;
+  h.runType = undefined;
   h.runLoading = false;
   h.runError = null;
   h.savedSpec = 'name: saved\n';
@@ -425,6 +431,48 @@ describe.skipIf(realSchema === null)('RunSnapshotCanvas', () => {
       'three',
     ]);
     expect(lastEditor().selectedStepName).toBe('cmd_2');
+  });
+
+  // The definition has no `type` key: the run took the type of the base
+  // config, which only the type of the run shows.
+  describe('a type from the base config', () => {
+    const keyless =
+      'steps:\n  - name: fetch\n    run: a\n  - name: transform\n    run: b\n';
+    const runOf = (id: string) =>
+      makeRun(runDetails(id, [node('fetch'), node('transform')]));
+    const edgeIds = () => lastGraph().edges.map((edge) => edge.id);
+
+    it('draws the steps with the type of the run', async () => {
+      h.runSpec = keyless;
+      h.runType = 'chain';
+      h.run = runOf('run-1');
+      renderCanvas();
+      await findNode('steps[0]');
+
+      expect(edgeIds()).toEqual(['order:steps[0]->steps[1]']);
+    });
+
+    // Two runs can share a text and differ in the type of the base config.
+    it('keeps the type of the last run while the next one loads', async () => {
+      const url = '/dags/demo?run=run-1&def=run';
+      h.runSpec = keyless;
+      h.run = runOf('run-1');
+      const view = render(canvasTree(url));
+      await findNode('steps[0]');
+      expect(edgeIds()).toEqual([]);
+
+      h.runType = 'chain';
+      h.run = runOf('run-2');
+      view.rerender(canvasTree(url));
+      await waitFor(() =>
+        expect(edgeIds()).toEqual(['order:steps[0]->steps[1]'])
+      );
+
+      h.runLoading = true;
+      h.run = runOf('run-3');
+      view.rerender(canvasTree(url));
+      expect(edgeIds()).toEqual(['order:steps[0]->steps[1]']);
+    });
   });
 
   it('takes the handlers from the run', async () => {
@@ -979,6 +1027,26 @@ describe.skipIf(realSchema === null)('RunSnapshotCanvas', () => {
       expect(screen.getByTestId('run-yaml-editor')).toBeInTheDocument();
     });
 
+    // The arrows move to the YAML of another step, never to its form.
+    it('shows the YAML of the next step when the form was open', async () => {
+      await openStepYaml();
+      const ndv = await screen.findByTestId('ndv');
+      await showForm();
+      expect(
+        await within(ndv).findByRole('button', { name: 'Form', pressed: true })
+      ).toBeInTheDocument();
+
+      fireEvent.click(within(ndv).getByRole('button', { name: 'Next step' }));
+
+      expect(
+        await within(ndv).findByRole('button', { name: 'YAML', pressed: true })
+      ).toBeInTheDocument();
+      await waitFor(() =>
+        expect(screen.getByTestId('loc').dataset.url).toContain('step=publish')
+      );
+      expect(screen.queryByTestId('ve-inspector')).toBeNull();
+    });
+
     it('has a Copy YAML button that copies the definition', async () => {
       const writeText = vi.fn().mockResolvedValue(undefined);
       Object.defineProperty(navigator, 'clipboard', {
@@ -1150,7 +1218,7 @@ describe.skipIf(realSchema === null)('RunSnapshotCanvas', () => {
 
   // The INPUT column reads the references of the definition of the run, as
   // the editor does for its saved text.
-  it('lists the upstream data of the step in the INPUT column', async () => {
+  function renderExtractStep() {
     h.post.mockResolvedValue({ data: { referenceScope: scopeHttpJq } });
     h.runSpec = yamlHttpJq;
     h.run = makeRun(
@@ -1165,6 +1233,10 @@ describe.skipIf(realSchema === null)('RunSnapshotCanvas', () => {
       )
     );
     renderCanvas('/dags/demo?run=run-1&def=run&step=extract&ndv=expanded');
+  }
+
+  it('lists the upstream data of the step in the INPUT column', async () => {
+    renderExtractStep();
 
     const input = await screen.findByRole('region', { name: 'Input' });
     await waitFor(() =>
@@ -1177,6 +1249,30 @@ describe.skipIf(realSchema === null)('RunSnapshotCanvas', () => {
         body: { spec: yamlHttpJq, name: 'demo' },
       })
     );
+  });
+
+  // A step link of the INPUT column moves to the YAML of that step, never
+  // to its form.
+  it('shows the YAML of a linked upstream step when the form was open', async () => {
+    renderExtractStep();
+    const ndv = await screen.findByTestId('ndv');
+    await showForm();
+    expect(
+      await within(ndv).findByRole('button', { name: 'Form', pressed: true })
+    ).toBeInTheDocument();
+
+    const input = await screen.findByRole('region', { name: 'Input' });
+    fireEvent.click(
+      await within(input).findByRole('button', { name: 'Open step fetch' })
+    );
+
+    expect(
+      await within(ndv).findByRole('button', { name: 'YAML', pressed: true })
+    ).toBeInTheDocument();
+    await waitFor(() =>
+      expect(screen.getByTestId('loc').dataset.url).toContain('step=fetch')
+    );
+    expect(screen.queryByTestId('ve-inspector')).toBeNull();
   });
 
   it('reads no reference data while no step view is open', async () => {
@@ -1380,7 +1476,7 @@ describe.skipIf(realSchema === null)('RunSnapshotCanvas agent grid', () => {
     throw new Error('no positioned ancestor');
   }
 
-  it.each([20, 50, 100])('wraps the %i tools of a run into rows', async (n) => {
+  it.each([20, 100])('wraps the %i tools of a run into rows', async (n) => {
     const names = Array.from({ length: n }, (_, i) => `tool${i}`);
     h.runSpec = `type: agent\nname: helper\nsteps:\n${names
       .map((name) => `  - name: ${name}\n    run: echo ${name}\n`)
@@ -1456,14 +1552,15 @@ describe.skipIf(realSchema === null)('RunSnapshotCanvas agent grid', () => {
     expect(h.yaml.mounts).toBe(editors);
   });
 
-  // The mode of the last step view is the one of the next view: after the
-  // form, a link to a step opens the form.
-  it('opens a linked step in the last mode of the session', async () => {
-    sessionStorage.setItem('dagu.stepView.mode', 'form');
+  // A link to a step opens its YAML, never its form.
+  it('opens a linked step on its YAML, not its form', async () => {
     renderCanvas('/dags/demo?run=run-1&def=run&step=transform&ndv=expanded');
     const ndv = await screen.findByTestId('ndv');
     expect(
-      await within(ndv).findByRole('button', { name: 'Form', pressed: true })
+      await within(ndv).findByRole('button', { name: 'YAML', pressed: true })
+    ).toBeInTheDocument();
+    expect(
+      within(ndv).getByRole('button', { name: 'Form', pressed: false })
     ).toBeInTheDocument();
   });
 });

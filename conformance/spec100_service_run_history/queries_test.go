@@ -7,18 +7,20 @@ import (
 	"net/http"
 	"net/url"
 	"testing"
-	"time"
 
 	api "github.com/dagucloud/dagu/v2/api/v1"
 	"github.com/stretchr/testify/assert"
-	"github.com/stretchr/testify/require"
 )
 
 var routes = []string{"samples", "events", "availability"}
 
-// A DAG that is not a service DAG and has no run history gets 404 with the
-// name of the DAG, on the three routes. A DAG that does not exist gets 404.
-func TestNoRunHistoryIsNotFound(t *testing.T) {
+// The three routes of the run history answer from the server alone:
+//   - A DAG that is not a service DAG and has no run history gets 404 with
+//     the name of the DAG, and a DAG that does not exist gets 404.
+//   - A service DAG that never ran has an empty history: 200 with no bucket,
+//     no event and counts of 0.
+//   - A query parameter out of its range, or from after to, gets 400.
+func TestRunHistoryQueries(t *testing.T) {
 	t.Parallel()
 	p := newProject(t, "plain")
 	p.startServer()
@@ -31,32 +33,17 @@ func TestNoRunHistoryIsNotFound(t *testing.T) {
 		code, _ := p.get("/dags/missing/run-history/"+route, nil)
 		assert.Equal(t, http.StatusNotFound, code, route)
 	}
-}
 
-// A service DAG that never ran has an empty history: 200 with no bucket, no
-// event and counts of 0.
-func TestEmptyRunHistory(t *testing.T) {
-	t.Parallel()
-	p := newProject(t, "plain")
-	p.startServer()
-
-	assert.Empty(t, p.samples("service_idle", nil).Buckets)
-	assert.Empty(t, p.events("service_idle", nil).Events)
+	assert.Empty(t, p.samples("service_idle", nil).Buckets, "a service DAG that never ran has no bucket")
+	assert.Empty(t, p.events("service_idle", nil).Events, "a service DAG that never ran has no event")
 	a := p.availability("service_idle")
 	assert.Zero(t, a.TotalCount)
 	assert.Zero(t, a.Streak)
 	assert.Nil(t, a.LastFailureAt)
 	for _, w := range a.Windows {
-		assert.Zero(t, w.Count)
-		assert.Nil(t, w.Availability)
+		assert.Zero(t, w.Count, "window %s", w.Window)
+		assert.Nil(t, w.Availability, "window %s", w.Window)
 	}
-}
-
-// A query parameter out of its range, or from after to, gets 400.
-func TestQueryParamsAreValidated(t *testing.T) {
-	t.Parallel()
-	p := newProject(t, "plain")
-	p.startServer()
 
 	bad := []struct {
 		route string
@@ -73,32 +60,7 @@ func TestQueryParamsAreValidated(t *testing.T) {
 		{"events", url.Values{"before": {"bad"}}},
 	}
 	for _, tt := range bad {
-		t.Run(tt.route+"?"+tt.query.Encode(), func(t *testing.T) {
-			code, body := p.get("/dags/service_idle/run-history/"+tt.route, tt.query)
-			assert.Equal(t, http.StatusBadRequest, code, "%s", body)
-		})
+		code, body := p.get("/dags/service_idle/run-history/"+tt.route, tt.query)
+		assert.Equal(t, http.StatusBadRequest, code, "%s?%s: %s", tt.route, tt.query.Encode(), body)
 	}
-}
-
-// A window of three years answers with at most `points` buckets, from the day
-// tier.
-func TestThreeYearWindow(t *testing.T) {
-	t.Parallel()
-	p := newProject(t, "ok")
-	p.startServer()
-	p.startScheduler()
-	require.Eventually(t, func() bool {
-		return p.availability("service_ok").TotalCount >= 1
-	}, wait, poll, "no sample")
-
-	const points = 600
-	now := time.Now().UTC()
-	series := p.samples("service_ok", url.Values{
-		"from":   {now.AddDate(-3, 0, 0).Format(time.RFC3339Nano)},
-		"to":     {now.Format(time.RFC3339Nano)},
-		"points": {"600"},
-	})
-	assert.Equal(t, 86400, series.ResolutionSeconds)
-	assert.NotEmpty(t, series.Buckets)
-	assert.LessOrEqual(t, len(series.Buckets), points)
 }

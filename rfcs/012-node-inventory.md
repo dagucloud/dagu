@@ -143,9 +143,9 @@ file-backed collection lays them out (`internal/persis/file/collection.go`):
 | `host-keys/` | The project's state | Trusted host key, keyed by node name |
 | `worker-nodes/` | `<data dir>/`, since workers are server-wide | Worker node, keyed by worker ID |
 
-- **Location.** In a project state laid out as spec 001 lays out `.dagu/`,
-  `inventories/` and `host-keys/` are in `settings/`, beside the project's
-  secrets and profiles.
+- **Location.** In a project's state
+  ([RFC 003](003-projects.md#layout)), `inventories/` and `host-keys/` are
+  in `settings/`, beside the project's secrets and profiles.
 - **Writes.** Every write to a project's inventories holds one lock for the
   project (`internal/cmn/dirlock`), checks the change against all of the
   project's inventories, and then stores it. A stored inventory is therefore
@@ -200,10 +200,9 @@ Rules:
 - `host` is a DNS name, an IPv4 address, or an IPv6 address. `user` matches
   `^[A-Za-z0-9_][A-Za-z0-9._-]*$`. These fields and label values are
   therefore safe to insert into a command unquoted.
-- `{ "secret": <ref> }` names a secret, which resolves as
-  [RFC 003](003-projects.md#server-layer) defines: the project's secret of
-  that name, else the server's. Literal passwords are rejected, so an
-  exported inventory is safe to share.
+- `{ "secret": <ref> }` names a secret of the project, as
+  [RFC 003](003-projects.md#settings) defines. Literal passwords are
+  rejected, so an exported inventory is safe to share.
 - A key path is read on the host that opens the connection: the server, or
   the worker that runs the run.
 - A node that sets `key` takes no `passphrase` from `defaults`, as #3769
@@ -436,6 +435,12 @@ trusts answer with a server-sent event stream, one event per node. The
 schemas are named `InventoryNode` and so on, since the API's `Node` schema is
 a step's status.
 
+Remote nodes do not support inventory management. A server answers these
+paths only for its own inventories: a request whose `remoteNode` names
+another Dagu server is refused, not forwarded to that server. The CLI
+reaches another server's inventories through a context that points at that
+server.
+
 #### CLI
 
 ```sh
@@ -631,3 +636,5 @@ design above without changing it.
 - **Other transports**, such as WinRM.
 - **Renaming "Remote Nodes"** to "Remote servers" in the UI, so two pages are
   not both called nodes.
+- **Inventories through remote nodes,** so one server's UI lists, imports,
+  tests, and trusts the nodes of another server.

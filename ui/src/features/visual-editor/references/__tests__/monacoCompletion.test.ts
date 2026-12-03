@@ -10,7 +10,11 @@ import {
   yamlHttpJq,
   yamlMapSteps,
 } from '../../testing/fixtures';
-import type { ReferenceCandidate, ReferenceScope } from '../../contracts';
+import type {
+  DagType,
+  ReferenceCandidate,
+  ReferenceScope,
+} from '../../contracts';
 import { parseDagDoc, parseDagDocLenient } from '../../doc/parse';
 import { editorLocale, findOwningStep } from '../editorState';
 import {
@@ -150,6 +154,42 @@ describe('computeReferenceCompletions', () => {
     });
     expect(result?.from).toBe(filterOffset);
     expect(result?.to).toBe(offset + 1);
+  });
+
+  // The caret is in the name of a reference that already has its '}'.
+  it('replaces the whole reference that holds the caret', () => {
+    const text = 'steps:\n  - name: a\n    run: curl ${params.API_URL}/x\n';
+    const offset = at(text, '${params.API', 12);
+    const result = computeReferenceCompletions(text, offset, state, {
+      explicit: false,
+    });
+    expect(result?.from).toBe(at(text, '${params.API'));
+    expect(result?.to).toBe(at(text, '}/x', 1));
+  });
+
+  // A later '}' of the line is not the end of the reference when text that
+  // no reference holds, a space or a quote, comes before it.
+  it.each([
+    ['in a JSON body', `    body: '{"q": "\${par"}'`, '"}'],
+    ['in a flow map', '    env: {URL: "${pa" }', '" }'],
+    ['before more words', '    run: echo ${par and more}', ' and more}'],
+  ])('keeps the caret as the end %s', (_name, line, after) => {
+    const text = `steps:\n  - name: a\n${line}\n`;
+    const offset = at(text, after);
+    const result = computeReferenceCompletions(text, offset, state, {
+      explicit: false,
+    });
+    expect(result?.to).toBe(offset);
+  });
+
+  it('keeps the caret as the end of a reference with no brace', () => {
+    const text = 'steps:\n  - name: a\n    run: echo ${env.HOME} ${par\n';
+    const offset = at(text, '${par', 5);
+    const result = computeReferenceCompletions(text, offset, state, {
+      explicit: false,
+    });
+    expect(result?.from).toBe(at(text, '${par'));
+    expect(result?.to).toBe(offset);
   });
 
   it('leaves a lone dollar alone unless the request is explicit', () => {
@@ -1079,7 +1119,8 @@ describe('registerReferenceCompletion', () => {
   });
 
   // The provider runs on the keystroke, before the parsed model has that text.
-  it('offers a publishable output while the model is behind the text', () => {
+  // `fetch` publishes nothing, so `use` can be offered its stdout.
+  function suggestWhileModelBehind(inheritedType?: DagType): string[] {
     const typed = [
       'steps:',
       '  - id: fetch',
@@ -1114,7 +1155,11 @@ describe('registerReferenceCompletion', () => {
     const { monaco, registerCompletionItemProvider } = fakeMonaco();
     registerReferenceCompletion(
       monaco,
-      () => ({ scope, model: parseDagDoc(typed.replace(' ${', '')) }),
+      () => ({
+        scope,
+        model: parseDagDoc(typed.replace(' ${', ''), inheritedType),
+        inheritedType,
+      }),
       MODEL_URI
     );
     const [, provider] = registerCompletionItemProvider.mock
@@ -1125,7 +1170,18 @@ describe('registerReferenceCompletion', () => {
       model.getPositionAt(at(typed, '${', 2)),
       { triggerKind: 1 }
     ).suggestions;
-    expect(items.map((item) => item.insertText)).toContain(
+    return items.map((item) => item.insertText);
+  }
+
+  it('offers a publishable output while the model is behind the text', () => {
+    expect(suggestWhileModelBehind()).toContain(
+      '${steps.fetch.outputs.stdout}'
+    );
+  });
+
+  // Spec 033: a scalar output makes a build step lose its reuse.
+  it('offers no publishable output in a DAG that inherits build', () => {
+    expect(suggestWhileModelBehind('build')).not.toContain(
       '${steps.fetch.outputs.stdout}'
     );
   });
@@ -1266,6 +1322,8 @@ describe('editorLocale', () => {
     document.documentElement.lang = 'ja';
     expect(editorLocale()).toBe('ja');
     document.documentElement.lang = 'fr';
+    expect(editorLocale()).toBe('fr');
+    document.documentElement.lang = 'ko';
     expect(editorLocale()).toBe('en');
   });
 });

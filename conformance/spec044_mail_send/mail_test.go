@@ -42,6 +42,9 @@ func TestMailConfig(t *testing.T) {
 		{"missing_attachment.yaml", "start", `attachment "missing.pdf"`},
 		{"oauth_password_conflict.yaml", "validate", "mutually exclusive"},
 		{"oauth_missing_username.yaml", "validate", "username is required with oauth"},
+		{"smtp_connection_password.yaml", "validate", "smtp connection cannot be combined with password or oauth"},
+		{"smtp_connection_no_username.yaml", "validate", "smtp username is required with connection"},
+		{"smtp_connection_reference.yaml", "validate", `smtp connection "${MAIL_CONNECTION}" must be a literal name, not a reference`},
 	} {
 		t.Run(tc.file, func(t *testing.T) {
 			t.Parallel()

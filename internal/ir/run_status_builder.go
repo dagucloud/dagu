@@ -166,6 +166,20 @@ func WithBackfillID(backfillID string) StatusOption {
 	}
 }
 
+// WithTriggerSubject sets the subject the run was started for. Nil clears it.
+func WithTriggerSubject(subject *TriggerSubject) StatusOption {
+	return func(status *DAGRunStatus) {
+		status.TriggerSubject = subject
+	}
+}
+
+// WithRetryDisabled marks the run as not retryable once terminal.
+func WithRetryDisabled(disabled bool) StatusOption {
+	return func(status *DAGRunStatus) {
+		status.RetryDisabled = disabled
+	}
+}
+
 // WithTriggerActor sets the attributable trigger actor.
 func WithTriggerActor(actor string) StatusOption {
 	return func(status *DAGRunStatus) {
@@ -184,6 +198,28 @@ func WithParallelItem(item string) StatusOption {
 func WithBoundNode(node string) StatusOption {
 	return func(status *DAGRunStatus) {
 		status.BoundNode = node
+	}
+}
+
+// WithBoundWorker sets the worker node a run was started bound to.
+func WithBoundWorker(worker string) StatusOption {
+	return func(status *DAGRunStatus) {
+		status.BoundWorker = worker
+	}
+}
+
+// WithTargetNodes sets the nodes the run is narrowed to.
+func WithTargetNodes(nodes []string) StatusOption {
+	return func(status *DAGRunStatus) {
+		status.TargetNodes = nodes
+	}
+}
+
+// WithNodeListRecord sets what a narrowed run's steps with nodes did with
+// its list.
+func WithNodeListRecord(record *NodeListRecord) StatusOption {
+	return func(status *DAGRunStatus) {
+		status.NodeList = record
 	}
 }
 

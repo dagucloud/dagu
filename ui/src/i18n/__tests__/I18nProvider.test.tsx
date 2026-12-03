@@ -14,6 +14,9 @@ import { I18nProps } from '../I18nProps';
 import { I18nProvider } from '../I18nProvider';
 import { I18nTemplate } from '../I18nTemplate';
 import { I18nText } from '../I18nText';
+import { preloadStaticCatalogs } from '@/test/catalogs';
+
+preloadStaticCatalogs();
 
 function ButtonLabel({ buttonText }: { buttonText: string }) {
   return <span>{buttonText}</span>;
@@ -49,7 +52,7 @@ describe('I18nProvider', () => {
   });
 
   afterEach(() => {
-    vi.doUnmock('../staticMessages');
+    vi.doUnmock('../locales/ja');
     vi.restoreAllMocks();
   });
 
@@ -82,6 +85,20 @@ describe('I18nProvider', () => {
     );
 
     await waitFor(() => expect(document.documentElement.lang).toBe('ja'));
+  });
+
+  it('sets French as the document language', async () => {
+    localStorage.setItem('user_preferences', JSON.stringify({ locale: 'fr' }));
+
+    render(
+      <UserPreferencesProvider>
+        <I18nProvider>
+          <div />
+        </I18nProvider>
+      </UserPreferencesProvider>
+    );
+
+    await waitFor(() => expect(document.documentElement.lang).toBe('fr'));
   });
 
   it('holds the first render until the saved locale loads', async () => {
@@ -135,7 +152,7 @@ describe('I18nProvider', () => {
   // exists; the app must stay usable.
   it('shows English when the catalog fails to load', async () => {
     localStorage.setItem('user_preferences', JSON.stringify({ locale: 'ja' }));
-    vi.doMock('../staticMessages', () => {
+    vi.doMock('../locales/ja', () => {
       throw new Error('chunk not found');
     });
     vi.spyOn(console, 'error').mockImplementation(() => {});

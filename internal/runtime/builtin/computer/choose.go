@@ -59,14 +59,14 @@ func (r *run) choose(ctx context.Context, index int, els desktop.Elements, contr
 		return found.Value, desktop.NormalizeText(found.Value) == want
 	}
 	awaitShows := func() (bool, error) {
-		for deadline := time.Now().Add(chooseSettle); ; {
+		for deadline := time.Now().Add(r.exec.pacing.choose); ; {
 			if _, ok := shows(); ok {
 				return true, nil
 			}
 			if !time.Now().Before(deadline) {
 				return false, nil
 			}
-			if err := sleep(ctx, choosePoll); err != nil {
+			if err := sleep(ctx, r.exec.pacing.choosePoll); err != nil {
 				return false, err
 			}
 		}
@@ -112,7 +112,7 @@ func (r *run) chooseFromOpen(ctx context.Context, els desktop.Elements, control 
 	if err := r.applyPattern(els, control, desktop.PatternExpand, ""); err != nil {
 		return false, "", nil
 	}
-	for deadline := time.Now().Add(chooseSettle); ; {
+	for deadline := time.Now().Add(r.exec.pacing.choose); ; {
 		for _, role := range []string{desktop.RoleMenuItem, desktop.RoleListItem} {
 			matches, err := els.Find(desktop.Selector{Role: role, Name: option})
 			if err != nil || len(matches) != 1 {
@@ -132,7 +132,7 @@ func (r *run) chooseFromOpen(ctx context.Context, els desktop.Elements, control 
 		if !time.Now().Before(deadline) {
 			break
 		}
-		if err := sleep(ctx, choosePoll); err != nil {
+		if err := sleep(ctx, r.exec.pacing.choosePoll); err != nil {
 			return false, "", err
 		}
 	}
@@ -176,7 +176,7 @@ func (r *run) walkOptions(ctx context.Context, shows func() (string, bool)) (boo
 	}
 	last, seen := "", false
 	for range maxChooseSteps {
-		if err := sleep(ctx, choosePoll); err != nil {
+		if err := sleep(ctx, r.exec.pacing.choosePoll); err != nil {
 			return false, err
 		}
 		value, ok := shows()

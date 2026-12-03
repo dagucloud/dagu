@@ -25,6 +25,17 @@ const (
 	windowSettleLimit = 3 * time.Second
 )
 
+// steadyTiming is how a read waits for a steady screen: quiet after the last
+// input or pattern, and settle after the windows last changed, looked at
+// every poll, for at most limit.
+type steadyTiming struct {
+	quiet, settle, poll, limit time.Duration
+}
+
+var defaultSteady = steadyTiming{
+	quiet: quietAfterInput, settle: windowSettle, poll: windowSettlePoll, limit: windowSettleLimit,
+}
+
 // steadyElements reads the screen's elements only once the screen is
 // steady: quietAfterInput after the last input or pattern, and windowSettle
 // after the windows last changed. An application tears a closed window down,
@@ -41,22 +52,17 @@ type steadyElements struct {
 	windows   func() []desktop.WindowID
 	inputAt   func() time.Time
 	operation func() context.Context
-	// quiet, settleFor, and settleLimit are quietAfterInput, windowSettle,
-	// and windowSettleLimit.
-	quiet, settleFor, settleLimit time.Duration
-	mu                            sync.Mutex
-	seen                          []uint64
+	timing    steadyTiming
+	mu        sync.Mutex
+	seen      []uint64
 	// unsettled marks windows still changing when a wait reached its
 	// limit, so the next read waits again.
 	unsettled bool
 	acted     time.Time
 }
 
-func newSteadyElements(els desktop.Elements, windows func() []desktop.WindowID, inputAt func() time.Time, operation func() context.Context) *steadyElements {
-	return &steadyElements{
-		Elements: els, windows: windows, inputAt: inputAt, operation: operation,
-		quiet: quietAfterInput, settleFor: windowSettle, settleLimit: windowSettleLimit,
-	}
+func newSteadyElements(els desktop.Elements, windows func() []desktop.WindowID, inputAt func() time.Time, operation func() context.Context, timing steadyTiming) *steadyElements {
+	return &steadyElements{Elements: els, windows: windows, inputAt: inputAt, operation: operation, timing: timing}
 }
 
 // settle waits until the screen is steady, or the operation ends.
@@ -68,24 +74,24 @@ func (s *steadyElements) settle() error {
 	if at := s.inputAt(); at.After(last) {
 		last = at
 	}
-	if wait := s.quiet - time.Since(last); wait > 0 {
+	if wait := s.timing.quiet - time.Since(last); wait > 0 {
 		if err := sleep(ctx, wait); err != nil {
 			return err
 		}
 	}
 	current := windowHandles(s.windows())
 	if s.seen != nil && (s.unsettled || !slices.Equal(current, s.seen)) {
-		deadline := time.Now().Add(s.settleLimit)
+		deadline := time.Now().Add(s.timing.limit)
 		stable := time.Now()
-		for time.Since(stable) < s.settleFor && time.Now().Before(deadline) {
-			if err := sleep(ctx, windowSettlePoll); err != nil {
+		for time.Since(stable) < s.timing.settle && time.Now().Before(deadline) {
+			if err := sleep(ctx, s.timing.poll); err != nil {
 				return err
 			}
 			if next := windowHandles(s.windows()); !slices.Equal(next, current) {
 				current, stable = next, time.Now()
 			}
 		}
-		s.unsettled = time.Since(stable) < s.settleFor
+		s.unsettled = time.Since(stable) < s.timing.settle
 	}
 	s.seen = current
 	return nil

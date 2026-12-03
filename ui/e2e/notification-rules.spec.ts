@@ -1,13 +1,12 @@
 // Copyright (C) 2026 Yota Hamada
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-import { expect, test } from '@playwright/test';
+import { expect, test } from './helpers/test';
 import {
   loadStack,
   loginViaAPI,
-  loginViaUI,
+  signInAsAdmin,
   uniqueName,
-  useDefaultWorkspaceScope,
 } from './helpers/e2e';
 
 test('edits notification events and adds a route', async ({
@@ -61,8 +60,7 @@ test('edits notification events and adds a route', async ({
     });
     expect(initialResponse.ok()).toBeTruthy();
 
-    await loginViaUI(page, stack.auth.adminUsername, stack.auth.adminPassword);
-    await useDefaultWorkspaceScope(page);
+    await signInAsAdmin(page, { defaultScope: true });
     await page.goto('/notification-rules');
 
     const rejected = page.getByRole('checkbox', {

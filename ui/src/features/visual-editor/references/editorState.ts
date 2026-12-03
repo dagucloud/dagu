@@ -6,6 +6,7 @@ import { getYamlPathAtOffset } from '@/hooks/useYamlCursorPath';
 import { parseDagDocLenient } from '../doc/parse';
 import type {
   DagDocModel,
+  DagType,
   ReferenceCandidate,
   ReferenceScope,
   StepKey,
@@ -22,6 +23,8 @@ export type ReferenceScopeStep = ReferenceScope['steps'][number];
 export interface ReferenceEditorState {
   scope?: ReferenceScope;
   model?: DagDocModel;
+  /** Type of a DAG whose text has no `type` key: the type of the base config. */
+  inheritedType?: DagType;
 }
 
 function stepKeyFromModel(
@@ -110,7 +113,7 @@ export function candidatesAt(
   return buildReferenceCandidates(state.scope, owner?.name ?? null, {
     repeats: frames.length === 0 && declaresRepeat(view),
     frames,
-    doc: currentDoc(text, state.model),
+    doc: currentDoc(text, state),
   });
 }
 
@@ -118,10 +121,10 @@ export function candidatesAt(
 // A state without a model is one where nothing can edit.
 function currentDoc(
   text: string,
-  model: DagDocModel | undefined
+  { model, inheritedType }: ReferenceEditorState
 ): DagDocModel | undefined {
   if (!model) return undefined;
-  return model.text === text ? model : parseDagDocLenient(text);
+  return model.text === text ? model : parseDagDocLenient(text, inheritedType);
 }
 
 const RUN_FIELDS = new Set(['run', 'script', 'command']);
@@ -159,6 +162,12 @@ export function editorLocale(): Locale {
   }
   if (lang.toLowerCase().startsWith('ja')) {
     return 'ja';
+  }
+  if (lang.toLowerCase().startsWith('de')) {
+    return 'de';
+  }
+  if (lang.toLowerCase().startsWith('fr')) {
+    return 'fr';
   }
   return 'en';
 }

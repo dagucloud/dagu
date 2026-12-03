@@ -42,6 +42,7 @@ import (
 	cmnschema "github.com/dagucloud/dagu/v2/internal/cmn/schema"
 	"github.com/dagucloud/dagu/v2/internal/cmn/signalctx"
 	cmnvalue "github.com/dagucloud/dagu/v2/internal/cmn/value"
+	"github.com/dagucloud/dagu/v2/internal/connection/connect"
 	"github.com/dagucloud/dagu/v2/internal/dispatch"
 	"github.com/dagucloud/dagu/v2/internal/eventstore"
 	"github.com/dagucloud/dagu/v2/internal/gitsync"
@@ -49,6 +50,8 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/license"
 	_ "github.com/dagucloud/dagu/v2/internal/llm/allproviders" // Register LLM providers
 	"github.com/dagucloud/dagu/v2/internal/persis"
+	persisfile "github.com/dagucloud/dagu/v2/internal/persis/file"
+	"github.com/dagucloud/dagu/v2/internal/project"
 	"github.com/dagucloud/dagu/v2/internal/queue"
 	"github.com/dagucloud/dagu/v2/internal/remotenode"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
@@ -67,6 +70,7 @@ import (
 	dagumcp "github.com/dagucloud/dagu/v2/internal/service/mcp"
 	notificationservice "github.com/dagucloud/dagu/v2/internal/service/notification"
 	"github.com/dagucloud/dagu/v2/internal/service/oidcprovision"
+	"github.com/dagucloud/dagu/v2/internal/service/projectaccess"
 	"github.com/dagucloud/dagu/v2/internal/service/resource"
 	"github.com/dagucloud/dagu/v2/internal/service/trustedproxyprovision"
 	"github.com/dagucloud/dagu/v2/internal/serviceregistry"
@@ -88,6 +92,22 @@ const (
 	// when no run event wakes it, such as when a queued run records why it
 	// cannot start or the data disk fills.
 	dagRunActivityMaxInterval = 30 * time.Second
+	// dagRunChangesMinInterval is the shortest gap between two refetches of
+	// the change feed, so that a DAG list reads activity at most once a
+	// minute. The strip of a list may lag behind the list.
+	dagRunChangesMinInterval = time.Minute
+	// dagRunChangesMaxInterval bounds how long a list goes without the feed
+	// when no run changes: each read moves the readAt of the feed, so a list
+	// learns that its rows are still current.
+	dagRunChangesMaxInterval = time.Minute
+	// connectionAttentionMinInterval merges the wakes of a burst of
+	// connection status changes into one read of the connections.
+	connectionAttentionMinInterval = 5 * time.Second
+	// connectionAttentionMaxInterval bounds how long a badge goes stale
+	// after a change that no wake reported, such as a removal through
+	// another server on shared storage: this interval plus the age of the
+	// API's shared read, 15 minutes in all.
+	connectionAttentionMaxInterval = 10 * time.Minute
 	// dagRunsMaxInterval bounds how stale a live run list gets when no run
 	// event wakes it, such as when a DAG gains or loses a restart policy and
 	// its runs move in or out of the lists that leave service DAG runs out.
@@ -108,6 +128,11 @@ const (
 	// backfillMaxInterval bounds how stale a backfill gets when no run event
 	// wakes it, such as when the scheduler ends it or queues no run yet.
 	backfillMaxInterval = 30 * time.Second
+	// dagRunMaxInterval bounds how stale a run in progress gets when no run
+	// event wakes it: its steps change without an event, and a run event can
+	// come before the topic of a run that was just started exists. A run
+	// that ended is read again only when an event wakes its topic.
+	dagRunMaxInterval = 5 * time.Second
 )
 
 var wikiSSETopicTypes = [...]sse.TopicType{
@@ -138,6 +163,8 @@ type Server struct {
 	funcsConfig          funcsConfig
 	builtinOIDCCfg       *auth.BuiltinOIDCConfig
 	trustedProxyCfg      *auth.TrustedProxyLoginConfig
+	connectEngine        *connect.Engine
+	publicURL            func() string // The configured or tunnel URL, or empty
 	authService          *authservice.Service
 	auditService         *audit.Service
 	auditStore           io.Closer
@@ -151,6 +178,7 @@ type Server struct {
 	syncService          gitsync.Service
 	listener             net.Listener
 	onReady              func(url string)
+	onStopped            func()
 	appStream            *sse.AppStreamService
 	sseMultiplexer       *sse.Multiplexer
 	terminalManager      *terminal.Manager
@@ -187,6 +215,15 @@ func WithListener(l net.Listener) ServerOption {
 func WithOnReady(fn func(url string)) ServerOption {
 	return func(s *Server) {
 		s.onReady = fn
+	}
+}
+
+// WithOnStopped sets a function called once a graceful shutdown has stopped
+// taking requests and the requests in progress have ended, or its budget ran
+// out, before it waits for DAG runs.
+func WithOnStopped(fn func()) ServerOption {
+	return func(s *Server) {
+		s.onStopped = fn
 	}
 }
 
@@ -245,22 +282,45 @@ func toOIDCWorkspaceMappings(mappings map[string][]config.OIDCWorkspaceGrant) ma
 	return result
 }
 
-func toOIDCPolicy(policy config.OIDCPolicy) oidcprovision.Policy {
+// toOIDCPolicy converts policy. projects is the project registry, which is
+// nil while projects are off.
+func toOIDCPolicy(policy config.OIDCPolicy, projects project.Registry) oidcprovision.Policy {
+	roleMapping := oidcprovision.RoleMapperConfig{
+		GroupsClaim:            policy.RoleMapping.GroupsClaim,
+		GroupMappings:          policy.RoleMapping.GroupMappings,
+		WorkspaceMappings:      toOIDCWorkspaceMappings(policy.RoleMapping.WorkspaceMappings),
+		DefaultWorkspaceAccess: policy.RoleMapping.DefaultWorkspaceAccess,
+		RoleAttributePath:      policy.RoleMapping.RoleAttributePath,
+		RoleAttributeStrict:    policy.RoleMapping.RoleAttributeStrict,
+		SkipOrgRoleSync:        policy.RoleMapping.SkipOrgRoleSync,
+		DefaultRole:            authmodel.Role(policy.RoleMapping.DefaultRole),
+	}
+	if projects != nil {
+		roleMapping.Projects = projects
+		roleMapping.ProjectMappings = toProjectGrantConfigs(policy.RoleMapping.ProjectMappings)
+		roleMapping.DefaultProjectAccess = policy.RoleMapping.DefaultProjectAccess
+	}
 	return oidcprovision.Policy{
 		AutoSignup:     policy.AutoSignup,
 		AllowedDomains: policy.AllowedDomains,
 		Whitelist:      policy.Whitelist,
-		RoleMapping: oidcprovision.RoleMapperConfig{
-			GroupsClaim:            policy.RoleMapping.GroupsClaim,
-			GroupMappings:          policy.RoleMapping.GroupMappings,
-			WorkspaceMappings:      toOIDCWorkspaceMappings(policy.RoleMapping.WorkspaceMappings),
-			DefaultWorkspaceAccess: policy.RoleMapping.DefaultWorkspaceAccess,
-			RoleAttributePath:      policy.RoleMapping.RoleAttributePath,
-			RoleAttributeStrict:    policy.RoleMapping.RoleAttributeStrict,
-			SkipOrgRoleSync:        policy.RoleMapping.SkipOrgRoleSync,
-			DefaultRole:            authmodel.Role(policy.RoleMapping.DefaultRole),
-		},
+		RoleMapping:    roleMapping,
 	}
+}
+
+func toProjectGrantConfigs(mappings map[string][]config.ProjectMappingGrant) map[string][]authmapping.ProjectGrantConfig {
+	if len(mappings) == 0 {
+		return nil
+	}
+	result := make(map[string][]authmapping.ProjectGrantConfig, len(mappings))
+	for group, grants := range mappings {
+		converted := make([]authmapping.ProjectGrantConfig, len(grants))
+		for i, grant := range grants {
+			converted[i] = authmapping.ProjectGrantConfig{Project: grant.Project, Role: authmodel.Role(grant.Role)}
+		}
+		result[group] = converted
+	}
+	return result
 }
 
 func toConfigOIDCWorkspaceMappings(mappings map[string][]oidcprovision.WorkspaceGrantConfig) map[string][]config.OIDCWorkspaceGrant {
@@ -291,7 +351,24 @@ func toConfigOIDCMapping(mapping oidcprovision.RoleMapperConfig) config.OIDCRole
 		RoleAttributeStrict:    mapping.RoleAttributeStrict,
 		SkipOrgRoleSync:        mapping.SkipOrgRoleSync,
 		DefaultRole:            string(mapping.DefaultRole),
+		ProjectMappings:        toConfigProjectMappings(mapping.ProjectMappings),
+		DefaultProjectAccess:   mapping.DefaultProjectAccess,
 	}
+}
+
+func toConfigProjectMappings(mappings map[string][]authmapping.ProjectGrantConfig) map[string][]config.ProjectMappingGrant {
+	if len(mappings) == 0 {
+		return nil
+	}
+	result := make(map[string][]config.ProjectMappingGrant, len(mappings))
+	for group, grants := range mappings {
+		converted := make([]config.ProjectMappingGrant, len(grants))
+		for i, grant := range grants {
+			converted[i] = config.ProjectMappingGrant{Project: grant.Project, Role: string(grant.Role)}
+		}
+		result[group] = converted
+	}
+	return result
 }
 
 func toTrustedProxyGroupMappings(mappings map[string]string) map[string]authmodel.Role {
@@ -354,6 +431,9 @@ type ServerConfig struct {
 	LicenseManager       *license.Manager
 	ResourceService      *resource.Service
 	Stores               Stores
+	// ProjectStores holds the stores of every project while projects are
+	// on. It is nil while they are off.
+	ProjectStores *persisfile.ProjectStoreCache
 }
 
 // NewServer constructs a Server from the provided configuration, stores, and services.
@@ -415,6 +495,11 @@ func NewServer(setup ServerConfig, opts ...ServerOption) (*Server, error) {
 		oidcButtonLabel string
 		setupRequired   bool
 	)
+	defaultPaths, err := persisfile.ProjectStorePaths(cfg, project.DefaultName)
+	if err != nil {
+		return nil, err
+	}
+	apiOpts = append(apiOpts, apiv1.WithRunDirs(defaultPaths.LogDir, defaultPaths.ArtifactDir))
 	if stores.WorkspaceBaseConfig != nil {
 		apiOpts = append(apiOpts, apiv1.WithWorkspaceBaseConfigProvider(stores.WorkspaceBaseConfig))
 	}
@@ -463,6 +548,13 @@ func NewServer(setup ServerConfig, opts ...ServerOption) (*Server, error) {
 		}
 	}
 
+	if cfg.ProjectsEnabled && stores.Projects == nil {
+		return nil, errors.New("project registry is not configured")
+	}
+	if stores.Projects != nil {
+		apiOpts = append(apiOpts, apiv1.WithProjectAccess(projectaccess.New(stores.Projects)))
+	}
+
 	var authSvc *authservice.Service
 	if cfg.Server.Auth.Mode == config.AuthModeBuiltin {
 		if stores.AuthService == nil || stores.UserStore == nil {
@@ -474,19 +566,25 @@ func NewServer(setup ServerConfig, opts ...ServerOption) (*Server, error) {
 
 		trustedProxy := cfg.Server.Auth.Proxy
 		if trustedProxy.Enabled {
+			roleMapping := authmapping.Config{
+				DefaultRole:            authmodel.Role(trustedProxy.RoleMapping.DefaultRole),
+				GroupMappings:          toTrustedProxyGroupMappings(trustedProxy.RoleMapping.GroupMappings),
+				WorkspaceMappings:      toTrustedProxyWorkspaceMappings(trustedProxy.RoleMapping.WorkspaceMappings),
+				DefaultWorkspaceAccess: trustedProxy.RoleMapping.DefaultWorkspaceAccess,
+				Strict:                 trustedProxy.RoleMapping.RequireMapping,
+			}
+			if cfg.ProjectsEnabled {
+				roleMapping.Projects = stores.Projects
+				roleMapping.ProjectMappings = toProjectGrantConfigs(trustedProxy.RoleMapping.ProjectMappings)
+				roleMapping.DefaultProjectAccess = trustedProxy.RoleMapping.DefaultProjectAccess
+			}
 			trustedProvisionSvc, err := trustedproxyprovision.New(stores.UserStore, trustedproxyprovision.Config{
 				UsersDir:        cfg.Paths.UsersDir,
 				Source:          trustedProxy.Source,
 				AutoSignup:      trustedProxy.AutoSignup,
 				SkipOrgRoleSync: trustedProxy.RoleMapping.SkipOrgRoleSync,
 				WorkspaceExists: workspaceExists,
-				RoleMapping: authmapping.Config{
-					DefaultRole:            authmodel.Role(trustedProxy.RoleMapping.DefaultRole),
-					GroupMappings:          toTrustedProxyGroupMappings(trustedProxy.RoleMapping.GroupMappings),
-					WorkspaceMappings:      toTrustedProxyWorkspaceMappings(trustedProxy.RoleMapping.WorkspaceMappings),
-					DefaultWorkspaceAccess: trustedProxy.RoleMapping.DefaultWorkspaceAccess,
-					Strict:                 trustedProxy.RoleMapping.RequireMapping,
-				},
+				RoleMapping:     roleMapping,
 			})
 			if err != nil {
 				return nil, fmt.Errorf("failed to create proxy authentication provisioning service: %w", err)
@@ -495,11 +593,14 @@ func NewServer(setup ServerConfig, opts ...ServerOption) (*Server, error) {
 			if err != nil {
 				return nil, fmt.Errorf("configure IP access: %w", err)
 			}
+			groupsRequired := len(trustedProxy.RoleMapping.GroupMappings) > 0 ||
+				len(trustedProxy.RoleMapping.WorkspaceMappings) > 0 ||
+				len(trustedProxy.RoleMapping.ProjectMappings) > 0
 			trustedProxyCfg = &auth.TrustedProxyLoginConfig{
 				Enabled:        true,
 				UserHeader:     trustedProxy.Headers.User,
 				GroupsHeader:   trustedProxy.Headers.Groups,
-				GroupsRequired: len(trustedProxy.RoleMapping.GroupMappings) > 0 || len(trustedProxy.RoleMapping.WorkspaceMappings) > 0,
+				GroupsRequired: groupsRequired,
 				Provision:      trustedProvisionSvc,
 				AuthService:    stores.AuthService,
 				InitialSetupComplete: func(ctx context.Context) (bool, error) {
@@ -521,10 +622,11 @@ func NewServer(setup ServerConfig, opts ...ServerOption) (*Server, error) {
 			oidcEnabled = true
 			oidcButtonLabel = oidcCfg.ButtonLabel
 			configPolicy := oidcCfg.Policy()
-			policy := toOIDCPolicy(configPolicy)
+			policy := toOIDCPolicy(configPolicy, stores.Projects)
 			loader := config.NewOIDCPolicyLoader(
 				cfg.Paths.ConfigFilesUsed,
 				configPolicy,
+				cfg.ProjectsEnabled,
 			)
 
 			provisionCfg := oidcprovision.Config{
@@ -539,7 +641,7 @@ func NewServer(setup ServerConfig, opts ...ServerOption) (*Server, error) {
 					if err != nil {
 						return oidcprovision.Policy{}, err
 					}
-					return toOIDCPolicy(policy), nil
+					return toOIDCPolicy(policy, stores.Projects), nil
 				},
 			}
 			provisionCfg.WorkspaceExists = workspaceExists
@@ -596,6 +698,15 @@ func NewServer(setup ServerConfig, opts ...ServerOption) (*Server, error) {
 	if stores.Secret != nil {
 		apiOpts = append(apiOpts, apiv1.WithSecretStore(stores.Secret))
 	}
+	if stores.Connections != nil && stores.Connect != nil {
+		apiOpts = append(apiOpts,
+			apiv1.WithConnections(stores.Connections, stores.Connect, stores.ToolCatalog),
+			apiv1.WithConnectionStatusRecorder(stores.RecordConnectionStatus),
+		)
+	}
+	if stores.StoredConnections != nil {
+		apiOpts = append(apiOpts, apiv1.WithStoredConnections(stores.StoredConnections))
+	}
 	if stores.Profile != nil {
 		apiOpts = append(apiOpts, apiv1.WithProfileStore(stores.Profile))
 	}
@@ -618,11 +729,19 @@ func NewServer(setup ServerConfig, opts ...ServerOption) (*Server, error) {
 	if stores.Inventory != nil {
 		apiOpts = append(apiOpts, apiv1.WithInventoryStore(stores.Inventory))
 	}
+	if stores.HostKeys != nil {
+		apiOpts = append(apiOpts, apiv1.WithHostKeyStore(stores.HostKeys))
+	}
+	if stores.WorkerNodes != nil {
+		apiOpts = append(apiOpts, apiv1.WithWorkerNodeStore(stores.WorkerNodes))
+	}
 
 	var notificationSvc *notificationservice.Service
 	if stores.Notification != nil && eventSvc != nil && stores.NotificationState != nil {
 		notificationOpts := []notificationservice.Option{
 			notificationservice.WithPublicURL(cfg.Server.PublicURL),
+			notificationservice.WithProjectsEnabled(cfg.ProjectsEnabled),
+			notificationservice.WithConnections(stores.NotificationConnections),
 		}
 		// Command channels run shell commands, so they need the same server
 		// permissions as writing and running DAGs.
@@ -643,6 +762,7 @@ func NewServer(setup ServerConfig, opts ...ServerOption) (*Server, error) {
 				return license.HasActiveLicense(licenseChecker)
 			}),
 			incidentservice.WithPublicURL(cfg.Server.PublicURL),
+			incidentservice.WithProjectsEnabled(cfg.ProjectsEnabled),
 		)
 		apiOpts = append(apiOpts, apiv1.WithIncidentService(incidentSvc))
 	}
@@ -665,6 +785,7 @@ func NewServer(setup ServerConfig, opts ...ServerOption) (*Server, error) {
 		config:               cfg,
 		builtinOIDCCfg:       builtinOIDCCfg,
 		trustedProxyCfg:      trustedProxyCfg,
+		connectEngine:        stores.Connect,
 		authService:          authSvc,
 		auditService:         auditSvc,
 		auditStore:           auditStore,
@@ -701,6 +822,7 @@ func NewServer(setup ServerConfig, opts ...ServerOption) (*Server, error) {
 			ProxyButtonLabel:      cfg.Server.Auth.Proxy.ButtonLabel,
 			TerminalEnabled:       cfg.Server.Terminal.Enabled && authSvc != nil,
 			GitSyncEnabled:        cfg.GitSync.Enabled,
+			ConnectionsEnabled:    cfg.ConnectionsEnabled,
 			WorkspaceStore:        wsStore,
 			SetupRequiredChecker:  &setupChecker{authSvc: authSvc, fallback: setupRequired},
 			UpdateChecker:         updateInfoChecker,
@@ -710,28 +832,23 @@ func NewServer(setup ServerConfig, opts ...ServerOption) (*Server, error) {
 	for _, opt := range opts {
 		opt(srv)
 	}
+	resolvePublicURL := func() string {
+		if srv.config.Server.PublicURL != "" {
+			return srv.config.Server.PublicURL
+		}
+		if srv.tunnelService != nil {
+			return publicURLWithBasePath(srv.tunnelService.PublicURL(), evaluatedBasePath)
+		}
+		return ""
+	}
+	srv.publicURL = resolvePublicURL
 	if srv.notificationService != nil {
-		srv.notificationService.SetPublicURLResolver(func() string {
-			if srv.config.Server.PublicURL != "" {
-				return srv.config.Server.PublicURL
-			}
-			if srv.tunnelService != nil {
-				return publicURLWithBasePath(srv.tunnelService.PublicURL(), evaluatedBasePath)
-			}
-			return ""
-		})
+		srv.notificationService.SetPublicURLResolver(resolvePublicURL)
 	}
 	if srv.incidentService != nil {
-		srv.incidentService.SetPublicURLResolver(func() string {
-			if srv.config.Server.PublicURL != "" {
-				return srv.config.Server.PublicURL
-			}
-			if srv.tunnelService != nil {
-				return publicURLWithBasePath(srv.tunnelService.PublicURL(), evaluatedBasePath)
-			}
-			return ""
-		})
+		srv.incidentService.SetPublicURLResolver(resolvePublicURL)
 	}
+	apiOpts = append(apiOpts, apiv1.WithPublicURLResolver(resolvePublicURL))
 
 	srv.funcsConfig.APIBasePath = srv.config.Server.APIBasePath
 
@@ -775,14 +892,42 @@ func NewServer(setup ServerConfig, opts ...ServerOption) (*Server, error) {
 		}
 		srv.wakeWikiTopics()
 	}))
+	apiOpts = append(apiOpts, apiv1.WithConnectionChangedNotifier(srv.wakeConnectionAttention))
 	// Pass license manager to API
 	if srv.licenseManager != nil {
 		apiOpts = append(apiOpts, apiv1.WithLicenseManager(srv.licenseManager))
 	}
 
 	allAPIOptions := append(apiOpts, srv.tunnelAPIOpts...)
+	if stores.Projects != nil {
+		if setup.ProjectStores == nil {
+			return nil, errors.New("project stores are not configured")
+		}
+		apis := &projectAPIs{
+			ctx:    ctx,
+			stores: setup.ProjectStores,
+			root:   func() *apiv1.API { return srv.apiV1 },
+			apis:   make(map[string]projectAPI),
+		}
+		snapshot := projectSnapshot{Registry: stores.Projects, stores: setup.ProjectStores}
+		allAPIOptions = append(allAPIOptions, apiv1.WithProjectAPIs(snapshot, apis.get, apis.dags))
+		base := allAPIOptions
+		apis.build = func(p project.Project, stores *persisfile.ProjectStores) (*apiv1.API, error) {
+			pcfg := projectConfig(cfg, stores)
+			opts, err := projectAPIOptions(ctx, pcfg, stores, base)
+			if err != nil {
+				return nil, err
+			}
+			opts = append(opts, apiv1.WithRestartBackoffStore(projectBackoff(setup.RestartBackoffStore, p)))
+			return apiv1.New(stores.DAGRepository, stores.DAGRunRepository, stores.QueueStore, stores.ProcRepository,
+				projectRunManager(pcfg, p, stores), pcfg, projectCoordinator(cc, p), sr, mr, rs, opts...), nil
+		}
+	}
 
 	srv.apiV1 = apiv1.New(dr, dagRunRepository, qs, processes, drm, cfg, cc, sr, mr, rs, allAPIOptions...)
+	if stores.ConnectEvents != nil {
+		stores.ConnectEvents.HandleRevoked(srv.apiV1.AuditRevocation)
+	}
 
 	return srv, nil
 }
@@ -906,7 +1051,7 @@ func sanitizedRequestLogger(httpLogger *httplog.Logger) func(next http.Handler) 
 
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			logReq := redactTokenFromRequest(r)
+			logReq := redactSecretsFromRequest(r)
 
 			// Pass original request to next handler, but redacted request to logger
 			passthrough := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -918,21 +1063,57 @@ func sanitizedRequestLogger(httpLogger *httplog.Logger) func(next http.Handler) 
 	}
 }
 
-// redactTokenFromRequest returns a request with the token query parameter redacted.
-// If no token is present, the original request is returned unchanged.
-func redactTokenFromRequest(r *http.Request) *http.Request {
-	if r.URL.RawQuery == "" || !strings.Contains(r.URL.RawQuery, "token=") {
-		return r
-	}
+// secretQueryParams carry secrets in a URL: an API token, and an OAuth
+// callback's authorization code and state.
+var secretQueryParams = []string{"token", "code", "state"}
 
-	q := r.URL.Query()
-	if !q.Has("token") {
+// redactSecretsFromRequest returns a request with the secretQueryParams
+// redacted, every worker invite in its path, query names, or query values
+// redacted, and
+// without the query pairs a parser drops, which may hide one. If none of
+// these is present, the original request is returned unchanged.
+func redactSecretsFromRequest(r *http.Request) *http.Request {
+	path := coordinator.RedactInvites(r.URL.Path)
+	rawPath := coordinator.RedactInvites(r.URL.RawPath)
+	found := path != r.URL.Path || rawPath != r.URL.RawPath
+
+	rawQuery := r.URL.RawQuery
+	if rawQuery != "" {
+		q, err := url.ParseQuery(rawQuery)
+		queryFound := err != nil
+		for _, name := range secretQueryParams {
+			if q.Has(name) {
+				q.Set(name, "[REDACTED]")
+				queryFound = true
+			}
+		}
+		for name, values := range q {
+			for i, value := range values {
+				if redacted := coordinator.RedactInvites(value); redacted != value {
+					values[i] = redacted
+					queryFound = true
+				}
+			}
+			// A bare query component, such as "?<invite>", parses as a name.
+			if redacted := coordinator.RedactInvites(name); redacted != name {
+				delete(q, name)
+				q[redacted] = append(q[redacted], values...)
+				queryFound = true
+			}
+		}
+		if queryFound {
+			rawQuery = q.Encode()
+			found = true
+		}
+	}
+	if !found {
 		return r
 	}
 
 	redacted := r.Clone(r.Context())
-	q.Set("token", "[REDACTED]")
-	redacted.URL.RawQuery = q.Encode()
+	redacted.URL.Path = path
+	redacted.URL.RawPath = rawPath
+	redacted.URL.RawQuery = rawQuery
 	redacted.RequestURI = redacted.URL.RequestURI()
 
 	return redacted
@@ -1271,6 +1452,8 @@ func ensureLeadingSlash(p string) string {
 func (srv *Server) setupRoutes(ctx context.Context, r *chi.Mux) error {
 	basePath := srv.funcsConfig.BasePath
 	srv.setupTrustedProxyRoute(r, basePath)
+	// Connecting runs through the API, which a headless server keeps.
+	srv.setupOAuthCallbackRoute(r, basePath)
 	if srv.config.Server.Headless {
 		logger.Info(ctx, "Headless mode enabled: UI is disabled, but API remains active")
 		return nil
@@ -1288,6 +1471,26 @@ func (srv *Server) setupRoutes(ctx context.Context, r *chi.Mux) error {
 	})
 
 	return nil
+}
+
+// HealthPath returns the path of the health endpoint that a server with cfg
+// serves.
+func HealthPath(ctx context.Context, cfg *config.Config) (string, error) {
+	basePath, err := evaluateConfiguredBasePath(ctx, cfg.Server.BasePath)
+	if err != nil {
+		return "", err
+	}
+	return pathutil.BuildMountedAPIEndpointPath(basePath, cfg.Server.APIBasePath, "health"), nil
+}
+
+// APIPath returns the path under which a server with cfg serves its REST
+// API.
+func APIPath(ctx context.Context, cfg *config.Config) (string, error) {
+	basePath, err := evaluateConfiguredBasePath(ctx, cfg.Server.BasePath)
+	if err != nil {
+		return "", err
+	}
+	return pathutil.BuildMountedAPIPath(basePath, cfg.Server.APIBasePath), nil
 }
 
 func evaluateConfiguredBasePath(ctx context.Context, basePath string) (string, error) {
@@ -1351,6 +1554,16 @@ func (srv *Server) setupAssetRoutesWithFS(r *chi.Mux, basePath string, assetFS f
 			_, _ = w.Write(cmnschema.CalendarSchemaJSON)
 			return
 		}
+		if strings.HasSuffix(r.URL.Path, "workflow-test.schema.json") {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write(cmnschema.WorkflowTestSchemaJSON)
+			return
+		}
+		if strings.HasSuffix(r.URL.Path, "inventory.schema.json") {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write(cmnschema.InventorySchemaJSON)
+			return
+		}
 
 		if ctype := mime.TypeByExtension(strings.ToLower(path.Ext(r.URL.Path))); ctype != "" {
 			w.Header().Set("Content-Type", ctype)
@@ -1405,6 +1618,22 @@ func (srv *Server) setupTrustedProxyRoute(r *chi.Mux, basePath string) {
 	)
 }
 
+// setupOAuthCallbackRoute serves the public callback of connect sessions
+// and the Client ID Metadata Document that authorization servers fetch,
+// which need no Dagu login.
+func (srv *Server) setupOAuthCallbackRoute(r *chi.Mux, basePath string) {
+	if srv.connectEngine == nil {
+		return
+	}
+	r.Get(pathutil.BuildPublicEndpointPath(basePath, connect.CallbackPath), oauthCallbackHandler(srv.connectEngine, func() {
+		srv.apiV1.ConnectionsChanged()
+		srv.wakeConnectionAttention()
+	}))
+	if srv.publicURL != nil {
+		r.Get(pathutil.BuildPublicEndpointPath(basePath, connect.ClientMetadataPath), clientMetadataHandler(srv.publicURL))
+	}
+}
+
 func (srv *Server) setupOIDCRoutes(r *chi.Mux, basePath string) {
 	if srv.builtinOIDCCfg == nil {
 		return
@@ -1446,10 +1675,17 @@ func (srv *Server) setupTerminalRoute(ctx context.Context, r *chi.Mux, apiV1Base
 	logger.Info(ctx, "Terminal WebSocket route configured", slog.String("path", wsPath))
 }
 
+// newAppStream watches the default project's state where its stores keep it.
+func newAppStream(cfg *config.Config) (*sse.AppStreamService, error) {
+	paths, err := persisfile.ProjectStorePaths(cfg, project.DefaultName)
+	if err != nil {
+		return nil, err
+	}
+	return sse.NewAppStreamService(sse.AppStreamConfig{Paths: cfg.Paths, Project: paths})
+}
+
 func (srv *Server) setupSSERoute(ctx context.Context, r *chi.Mux, apiV1BasePath string) {
-	appStream, err := sse.NewAppStreamService(sse.AppStreamConfig{
-		Paths: srv.config.Paths,
-	})
+	appStream, err := newAppStream(srv.config)
 	if err != nil {
 		logger.Warn(ctx, "Failed to start SSE invalidation stream", tag.Error(err))
 	} else {
@@ -1475,7 +1711,7 @@ func (srv *Server) setupSSERoute(ctx context.Context, r *chi.Mux, apiV1BasePath 
 		if srv.dagRepository != nil {
 			serviceDAGs = srv.dagRepository.SavedServiceDAGNames
 		}
-		sse.StartDAGRunEventInvalidation(srv.sseMultiplexer.Context(), srv.eventService, srv.sseMultiplexer, serviceDAGs, slog.Default(), time.Second)
+		sse.StartDAGRunEventInvalidation(srv.sseMultiplexer.Context(), srv.eventService, srv.sseMultiplexer, serviceDAGs, srv.apiV1.DAGRunsChanged, srv.apiV1.ConnectionsChanged, slog.Default(), time.Second)
 	}
 
 	multiplexHandler := sse.NewMultiplexHandler(srv.sseMultiplexer, srv.remoteNodeResolver)
@@ -1560,6 +1796,15 @@ func (srv *Server) wakeAllMultiplexedFileBackedTopics() {
 	srv.sseMultiplexer.WakeTopicType(sse.TopicTypeDAGsList)
 	srv.sseMultiplexer.WakeTopicType(sse.TopicTypeServiceDAGs)
 	srv.wakeWikiTopics()
+}
+
+// wakeConnectionAttention refreshes the attention topic after a change that
+// records no connection event.
+func (srv *Server) wakeConnectionAttention() {
+	if srv.sseMultiplexer == nil {
+		return
+	}
+	srv.sseMultiplexer.WakeTopicType(sse.TopicTypeConnectionAttention)
 }
 
 func (srv *Server) wakeWikiTopics() {
@@ -1666,6 +1911,25 @@ func (srv *Server) registerDedicatedSSEFetchers(registrar *sse.Multiplexer) {
 			registrar.SetRefreshMode(topicType, sse.TopicRefreshModeOnDemand)
 		}
 		registrar.SetMaxInterval(sse.TopicTypeBackfill, backfillMaxInterval)
+		for _, topicType := range []sse.TopicType{sse.TopicTypeDAGRun, sse.TopicTypeSubDAGRun} {
+			registrar.SetMaxInterval(topicType, dagRunMaxInterval)
+			registrar.SetSettledCheck(topicType, apiv1.DAGRunDetailsEnded)
+		}
+		// Only the run events feed the change feed, so without them the
+		// topic is unsupported and a list polls the activity instead.
+		registrar.RegisterFetcher(sse.TopicTypeDAGRunChanges, srv.apiV1.GetDAGRunChangesData)
+		registrar.SetRefreshMode(sse.TopicTypeDAGRunChanges, sse.TopicRefreshModeOnDemand)
+		registrar.SetMinInterval(sse.TopicTypeDAGRunChanges, dagRunChangesMinInterval)
+		registrar.SetMaxInterval(sse.TopicTypeDAGRunChanges, dagRunChangesMaxInterval)
+		// Connection events and removals wake the attention topic. Without
+		// the event store it is unsupported, and the badge polls instead.
+		// While connections are off, the topic does not exist.
+		if srv.config != nil && srv.config.ConnectionsEnabled {
+			registrar.RegisterFetcher(sse.TopicTypeConnectionAttention, srv.apiV1.GetConnectionAttentionData)
+			registrar.SetRefreshMode(sse.TopicTypeConnectionAttention, sse.TopicRefreshModeOnDemand)
+			registrar.SetMinInterval(sse.TopicTypeConnectionAttention, connectionAttentionMinInterval)
+			registrar.SetMaxInterval(sse.TopicTypeConnectionAttention, connectionAttentionMaxInterval)
+		}
 		if appStreamAvailable {
 			registrar.SetRefreshMode(sse.TopicTypeDAGsList, sse.TopicRefreshModeOnDemand)
 			registrar.SetPublishOnWake(sse.TopicTypeDAGsList, true)
@@ -1835,6 +2099,11 @@ func (srv *Server) shutdownActions(ctx context.Context) shutdownActions {
 	if srv.httpServer != nil {
 		actions.beforeHTTPShutdown = func() {
 			logger.Info(ctx, "Server is shutting down", tag.Addr(srv.httpServer.Addr))
+			// A held Try it call would keep its request open past the
+			// shutdown budget.
+			if srv.apiV1 != nil {
+				srv.apiV1.CancelToolCalls()
+			}
 		}
 		actions.disableHTTPKeepAlives = func() {
 			srv.httpServer.SetKeepAlivesEnabled(false)
@@ -1944,6 +2213,9 @@ func (srv *Server) setupGracefulShutdown(ctx context.Context, serveErr <-chan er
 
 	if err := srv.Shutdown(shutdownCtx); err != nil {
 		logger.Error(ctx, "Failed to shutdown server gracefully", tag.Error(err))
+	}
+	if srv.onStopped != nil {
+		srv.onStopped()
 	}
 	// Runner cleanup has its own DAG budget, independent of HTTP shutdown.
 	<-runsDone

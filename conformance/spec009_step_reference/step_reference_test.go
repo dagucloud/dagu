@@ -72,15 +72,15 @@ func TestValidateStepReferences(t *testing.T) {
 	}{
 		{
 			file:        "notice_output_reference_by_name.yaml",
-			stderrParts: []string{"${steps.build.outputs.artifact}", "reason=unknown_step_id", "steps[1].run"},
+			stderrParts: []string{"${steps.build.outputs.artifact}", "(reason: unknown_step_id)", "steps[1].run"},
 		},
 		{
 			file:        "notice_handler_output_reference.yaml",
-			stderrParts: []string{"${steps.build.outputs.artifact}", "reason=namespace_unavailable", "handler_on.success.run"},
+			stderrParts: []string{"${steps.build.outputs.artifact}", "(reason: namespace_unavailable)", "handler_on.success.run"},
 		},
 		{
 			file:        "notice_handler_working_dir_reference.yaml",
-			stderrParts: []string{"${steps.build.outputs.dir}", "reason=namespace_unavailable", "handler_on.success.working_dir"},
+			stderrParts: []string{"${steps.build.outputs.dir}", "(reason: namespace_unavailable)", "handler_on.success.working_dir"},
 		},
 	}
 	for _, tc := range noticeCases {

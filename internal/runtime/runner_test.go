@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path"
 	"path/filepath"
@@ -31,6 +32,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/runtime"
 	"github.com/dagucloud/dagu/v2/internal/runtime/builtin/chat"
 	runtimeexec "github.com/dagucloud/dagu/v2/internal/runtime/executor"
+	"github.com/dagucloud/dagu/v2/internal/runtime/stepmock"
 	"github.com/dagucloud/dagu/v2/internal/spec"
 	"github.com/dagucloud/dagu/v2/internal/test"
 	"github.com/google/uuid"
@@ -99,6 +101,61 @@ func registerStoppedStatusExecutor(t *testing.T) (string, <-chan *stoppedStatusE
 	})
 
 	return executorType, execCh
+}
+
+// closingExecutor runs until finish is closed and returns success, or until
+// its context ends. Closing it signals closing and waits for release, which
+// holds the step between the return of its command and the end of its attempt.
+type closingExecutor struct {
+	running chan struct{}
+	finish  chan struct{}
+	closing chan struct{}
+	release chan struct{}
+}
+
+func (*closingExecutor) SetStdout(io.Writer) {}
+
+func (*closingExecutor) SetStderr(io.Writer) {}
+
+func (*closingExecutor) Kill(os.Signal) error { return nil }
+
+func (e *closingExecutor) Run(ctx context.Context) error {
+	close(e.running)
+	select {
+	case <-e.finish:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+func (e *closingExecutor) Close() error {
+	close(e.closing)
+	<-e.release
+	return nil
+}
+
+func registerClosingExecutor(t *testing.T) (string, *closingExecutor) {
+	t.Helper()
+
+	executorType := "test-closing-" + uuid.Must(uuid.NewV7()).String()
+	exec := &closingExecutor{
+		running: make(chan struct{}),
+		finish:  make(chan struct{}),
+		closing: make(chan struct{}),
+		release: make(chan struct{}),
+	}
+	runtimeexec.RegisterExecutor(
+		executorType,
+		func(context.Context, ir.Step) (runtimeexec.Executor, error) { return exec, nil },
+		nil,
+		registry.ExecutorCapabilities{},
+	)
+	t.Cleanup(func() {
+		runtimeexec.UnregisterExecutor(executorType)
+	})
+
+	return executorType, exec
 }
 
 // reportedStatusExecutor finishes at once and reports its own node status,
@@ -205,13 +262,6 @@ func fileExistsCommand(path string) string {
 	return fmt.Sprintf("test -f %s", test.PosixQuote(path))
 }
 
-func fileMissingCommand(path string) string {
-	if windowsShellTest() {
-		return fmt.Sprintf("if (-not (Test-Path %s)) { exit 0 } else { exit 1 }", test.PowerShellQuote(path))
-	}
-	return fmt.Sprintf("test ! -f %s", test.PosixQuote(path))
-}
-
 // gatedCommand creates started and then waits until release exists.
 func gatedCommand(started, release string) string {
 	return createEmptyFileCommand(started) + "; " + test.ForOS(
@@ -299,7 +349,9 @@ func repeatCounterScript(counterFile string, emitCount bool) string {
 				`, repeatCounterSetupScript(counterFile), emitLine)
 }
 
-func repeatCounterThenSleepScript(counterFile string, sleepAfterCount int, sleepDuration time.Duration) string {
+// repeatCounterThenGateScript counts executions in counterFile and, from
+// execution gateAfterCount on, runs gatedCommand(started, release).
+func repeatCounterThenGateScript(counterFile string, gateAfterCount int, started, release string) string {
 	if windowsShellTest() {
 		return fmt.Sprintf(`
 					%s
@@ -308,7 +360,7 @@ func repeatCounterThenSleepScript(counterFile string, sleepAfterCount int, sleep
 					if ($COUNT -ge %d) {
 						%s
 					}
-				`, repeatCounterSetupScript(counterFile), sleepAfterCount, test.Sleep(sleepDuration))
+				`, repeatCounterSetupScript(counterFile), gateAfterCount, gatedCommand(started, release))
 	}
 	return fmt.Sprintf(`
 					%s
@@ -317,7 +369,7 @@ func repeatCounterThenSleepScript(counterFile string, sleepAfterCount int, sleep
 					if [ "$COUNT" -ge %d ]; then
 						%s
 					fi
-				`, repeatCounterSetupScript(counterFile), sleepAfterCount, test.Sleep(sleepDuration))
+				`, repeatCounterSetupScript(counterFile), gateAfterCount, gatedCommand(started, release))
 }
 
 func repeatCounterExitCodeScript(counterFile string) string {
@@ -440,6 +492,8 @@ func retryOutputSequenceScript(counterFile string, outputs []string, successAtte
 }
 
 func TestRunner(t *testing.T) {
+	t.Parallel()
+
 	t.Run("SequentialStepsSuccess", func(t *testing.T) {
 		t.Parallel()
 		r := setupRunner(t, withMaxActiveRuns(1))
@@ -495,6 +549,7 @@ func TestRunner(t *testing.T) {
 		result.assertNodeStatus(t, "3", ir.NodeSucceeded)
 	})
 	t.Run("ParallelStepsWithFailure", func(t *testing.T) {
+		t.Parallel()
 		r := setupRunner(t)
 
 		// 1 -> 3 -> 4, 2 (fail)
@@ -572,6 +627,7 @@ func TestRunner(t *testing.T) {
 		result.assertNodeStatus(t, "1", ir.NodeSucceeded)
 	})
 	t.Run("ContinueOnFailure", func(t *testing.T) {
+		t.Parallel()
 		r := setupRunner(t)
 
 		// 1 -> 2 (fail) -> 3
@@ -579,7 +635,7 @@ func TestRunner(t *testing.T) {
 			successStep("1"),
 			newStep("2",
 				withDepends("1"),
-				withCommand("false"),
+				withExecutorType(failExecutorType),
 				withContinueOn(ir.ContinueOn{
 					Failure: true,
 				}),
@@ -596,6 +652,7 @@ func TestRunner(t *testing.T) {
 		result.assertNodeStatus(t, "3", ir.NodeSucceeded)
 	})
 	t.Run("ContinueOnSkip", func(t *testing.T) {
+		t.Parallel()
 		r := setupRunner(t)
 
 		// 1 -> 2 (skip) -> 3
@@ -622,6 +679,7 @@ func TestRunner(t *testing.T) {
 		result.assertNodeStatus(t, "3", ir.NodeSucceeded)
 	})
 	t.Run("ContinueOnExitCode", func(t *testing.T) {
+		t.Parallel()
 		r := setupRunner(t)
 
 		// 1 (exit code 1) -> 2
@@ -643,6 +701,7 @@ func TestRunner(t *testing.T) {
 		result.assertNodeStatus(t, "2", ir.NodeSucceeded)
 	})
 	t.Run("ContinueOnExitCodeSetupFailure", func(t *testing.T) {
+		t.Parallel()
 		// A step that fails during setup never runs, so its reset exit
 		// code of 0 must not match continue_on.exit_code.
 		r := setupRunner(t)
@@ -663,6 +722,7 @@ func TestRunner(t *testing.T) {
 		require.ErrorContains(t, result.nodeByName(t, "1").State().Error, "must resolve before execution")
 	})
 	t.Run("ContinueOnOutputStdout", func(t *testing.T) {
+		t.Parallel()
 		r := setupRunner(t)
 
 		// 1 (exit code 1) -> 2
@@ -686,6 +746,7 @@ func TestRunner(t *testing.T) {
 		result.assertNodeStatus(t, "2", ir.NodeSucceeded)
 	})
 	t.Run("ContinueOnOutputStderr", func(t *testing.T) {
+		t.Parallel()
 		r := setupRunner(t)
 		command := test.JoinShellCommands(
 			test.Stderr("test_output"),
@@ -719,6 +780,7 @@ func TestRunner(t *testing.T) {
 		assert.Contains(t, string(stderrData), "test_output")
 	})
 	t.Run("ContinueOnOutputRegexp", func(t *testing.T) {
+		t.Parallel()
 		r := setupRunner(t)
 
 		// 1 (exit code 1) -> 2
@@ -742,6 +804,7 @@ func TestRunner(t *testing.T) {
 		result.assertNodeStatus(t, "2", ir.NodeSucceeded)
 	})
 	t.Run("ContinueOnMarkSuccess", func(t *testing.T) {
+		t.Parallel()
 		r := setupRunner(t)
 
 		// 1 (exit code 1) -> 2
@@ -763,6 +826,7 @@ func TestRunner(t *testing.T) {
 		result.assertNodeStatus(t, "2", ir.NodeSucceeded)
 	})
 	t.Run("Cancel", func(t *testing.T) {
+		t.Parallel()
 		r := setupRunner(t)
 
 		// 1 -> 2 (cancel when running) -> 3 (should not be executed)
@@ -784,6 +848,7 @@ func TestRunner(t *testing.T) {
 		result.assertNodeStatus(t, "3", ir.NodeNotStarted)
 	})
 	t.Run("Timeout", func(t *testing.T) {
+		t.Parallel()
 		executorType, _ := registerStoppedStatusExecutor(t)
 		r := setupRunner(t, withTimeout(2*time.Second))
 
@@ -803,13 +868,12 @@ func TestRunner(t *testing.T) {
 		result.assertNodeStatus(t, "3", ir.NodeAborted)
 	})
 	t.Run("RetryPolicyFail", func(t *testing.T) {
-		const file = "flag_test_retry_fail"
-
+		t.Parallel()
 		r := setupRunner(t)
 
 		plan := r.newPlan(t,
 			newStep("1",
-				withCommand(fileExistsCommand(file)),
+				withExecutorType(failExecutorType),
 				withRetryPolicy(2, 0),
 			),
 		)
@@ -822,6 +886,7 @@ func TestRunner(t *testing.T) {
 		require.Equal(t, 2, node.State().RetryCount) // 2 retry
 	})
 	t.Run("RetryPolicyFailMarkSuccess", func(t *testing.T) {
+		t.Parallel()
 		// An exit code outside retryPolicy.exitCodes ends the step without
 		// retrying; continueOn.markSuccess must still apply to it.
 		r := setupRunner(t)
@@ -845,6 +910,7 @@ func TestRunner(t *testing.T) {
 		require.Equal(t, 0, node.State().RetryCount)
 	})
 	t.Run("RetryWithScript", func(t *testing.T) {
+		t.Parallel()
 		r := setupRunner(t)
 		tmpDir := t.TempDir()
 		testFile := path.Join(tmpDir, "testfile.txt")
@@ -882,6 +948,7 @@ func TestRunner(t *testing.T) {
 		require.Equal(t, 1, node.State().RetryCount) // 1 retry
 	})
 	t.Run("RetryCanceled", func(t *testing.T) {
+		t.Parallel()
 		r := setupRunner(t)
 		plan := r.newPlan(t, newStep("1", withScript("exit 23"), withRetryPolicy(1, 30*time.Second)))
 		ctx, cancel := context.WithCancel(runtime.NewContext(r.Context,
@@ -907,6 +974,7 @@ func TestRunner(t *testing.T) {
 		require.Equal(t, 1, node.GetRetryCount())
 	})
 	t.Run("RetryPolicySuccess", func(t *testing.T) {
+		t.Parallel()
 		file := filepath.Join(
 			os.TempDir(), fmt.Sprintf("flag_test_retry_success_%s", uuid.Must(uuid.NewV7()).String()),
 		)
@@ -977,7 +1045,7 @@ func TestRunner(t *testing.T) {
 		// 1 -> 2 (precondition match) -> 3
 		plan := r.newPlan(t,
 			successStep("1"),
-			newStep("2", withCommand("echo 2"),
+			newStep("2", withExecutorType(succeedExecutorType),
 				withPrecondition(&ir.Condition{
 					Condition: "1",
 					Expected:  "1",
@@ -993,6 +1061,7 @@ func TestRunner(t *testing.T) {
 		result.assertNodeStatus(t, "3", ir.NodeSucceeded)
 	})
 	t.Run("PreconditionNotMatch", func(t *testing.T) {
+		t.Parallel()
 		r := setupRunner(t)
 
 		// 1 -> 2 (precondition not match) -> 3
@@ -1014,12 +1083,13 @@ func TestRunner(t *testing.T) {
 		result.assertNodeStatus(t, "3", ir.NodeSkipped)
 	})
 	t.Run("PreconditionWithCommandMet", func(t *testing.T) {
+		t.Parallel()
 		r := setupRunner(t)
 
 		// 1 -> 2 (precondition not match) -> 3
 		plan := r.newPlan(t,
 			successStep("1"),
-			newStep("2", withCommand("echo 2"),
+			newStep("2", withExecutorType(succeedExecutorType),
 				withPrecondition(&ir.Condition{
 					Condition: "exit 0",
 				})),
@@ -1057,6 +1127,7 @@ func TestRunner(t *testing.T) {
 		assert.Equal(t, result.nodeByName(t, "1").GetStdout(), result.nodeByName(t, "1").OutputVariablesMap()["RESULT"])
 	})
 	t.Run("PreconditionWithCommandNotMet", func(t *testing.T) {
+		t.Parallel()
 		r := setupRunner(t)
 
 		// 1 -> 2 (precondition not match) -> 3
@@ -1077,6 +1148,7 @@ func TestRunner(t *testing.T) {
 		result.assertNodeStatus(t, "3", ir.NodeSkipped)
 	})
 	t.Run("OnExitHandler", func(t *testing.T) {
+		t.Parallel()
 		r := setupRunner(t, withOnExit(successStep("onExit")))
 
 		plan := r.newPlan(t, successStep("1"))
@@ -1087,6 +1159,7 @@ func TestRunner(t *testing.T) {
 		result.assertNodeStatus(t, "onExit", ir.NodeSucceeded)
 	})
 	t.Run("OnExitHandlerFail", func(t *testing.T) {
+		t.Parallel()
 		r := setupRunner(t, withOnExit(failStep("onExit")))
 
 		plan := r.newPlan(t, successStep("1"))
@@ -1098,6 +1171,7 @@ func TestRunner(t *testing.T) {
 		result.assertNodeStatus(t, "onExit", ir.NodeFailed)
 	})
 	t.Run("OnAbortHandler", func(t *testing.T) {
+		t.Parallel()
 		r := setupRunner(t, withOnAbort(successStep("onAbort")))
 
 		plan := r.newPlan(t,
@@ -1115,6 +1189,7 @@ func TestRunner(t *testing.T) {
 		result.assertNodeStatus(t, "onAbort", ir.NodeSucceeded)
 	})
 	t.Run("OnSuccessHandler", func(t *testing.T) {
+		t.Parallel()
 		r := setupRunner(t, withOnSuccess(successStep("onSuccess")))
 
 		plan := r.newPlan(t, successStep("1"))
@@ -1125,6 +1200,7 @@ func TestRunner(t *testing.T) {
 		result.assertNodeStatus(t, "onSuccess", ir.NodeSucceeded)
 	})
 	t.Run("OnFailureHandler", func(t *testing.T) {
+		t.Parallel()
 		r := setupRunner(t, withOnFailure(successStep("onFailure")))
 
 		plan := r.newPlan(t, failStep("1"))
@@ -1135,6 +1211,7 @@ func TestRunner(t *testing.T) {
 		result.assertNodeStatus(t, "onFailure", ir.NodeSucceeded)
 	})
 	t.Run("TerminalHandlersRunAfterDAGTimeout", func(t *testing.T) {
+		t.Parallel()
 		executorType, _ := registerStoppedStatusExecutor(t)
 		r := setupRunner(t,
 			withTimeout(platformTestDuration(100*time.Millisecond, time.Second)),
@@ -1150,6 +1227,7 @@ func TestRunner(t *testing.T) {
 		result.assertNodeStatus(t, "onExit", ir.NodeSucceeded)
 	})
 	t.Run("TerminalHandlerTimeoutDoesNotBlockOnExit", func(t *testing.T) {
+		t.Parallel()
 		executorType, _ := registerStoppedStatusExecutor(t)
 		handlerTimeout := platformTestDuration(100*time.Millisecond, time.Second)
 		r := setupRunner(t,
@@ -1169,6 +1247,7 @@ func TestRunner(t *testing.T) {
 		result.assertNodeStatus(t, "onExit", ir.NodeSucceeded)
 	})
 	t.Run("TerminalHandlersRetainParentCancellation", func(t *testing.T) {
+		t.Parallel()
 		executorType, execCh := registerStoppedStatusExecutor(t)
 		r := setupRunner(t, withOnExit(successStep("onExit")))
 		parentCtx, cancel := context.WithCancel(r.Context)
@@ -1189,6 +1268,7 @@ func TestRunner(t *testing.T) {
 	// handlers that run after the steps get no node, so they do not run and
 	// the status has no node for them.
 	t.Run("SkipHandlersOnSuccess", func(t *testing.T) {
+		t.Parallel()
 		r := setupRunner(t,
 			withSkipHandlers(),
 			withOnSuccess(successStep("onSuccess")),
@@ -1203,6 +1283,7 @@ func TestRunner(t *testing.T) {
 		require.Nil(t, r.runner.HandlerNode(ir.HandlerOnExit))
 	})
 	t.Run("SkipHandlersOnFailure", func(t *testing.T) {
+		t.Parallel()
 		r := setupRunner(t,
 			withSkipHandlers(),
 			withOnFailure(successStep("onFailure")),
@@ -1217,6 +1298,7 @@ func TestRunner(t *testing.T) {
 		require.Nil(t, r.runner.HandlerNode(ir.HandlerOnExit))
 	})
 	t.Run("SkipHandlersOnAbort", func(t *testing.T) {
+		t.Parallel()
 		r := setupRunner(t,
 			withSkipHandlers(),
 			withOnAbort(successStep("onAbort")),
@@ -1233,6 +1315,7 @@ func TestRunner(t *testing.T) {
 		require.Nil(t, r.runner.HandlerNode(ir.HandlerOnAbort))
 	})
 	t.Run("SkipHandlersKeepsInitHandler", func(t *testing.T) {
+		t.Parallel()
 		r := setupRunner(t,
 			withSkipHandlers(),
 			withOnInit(successStep("onInit")),
@@ -1247,6 +1330,7 @@ func TestRunner(t *testing.T) {
 		require.Nil(t, r.runner.HandlerNode(ir.HandlerOnSuccess))
 	})
 	t.Run("OnFailureHandlerSkippedWhileRootDAGAutoRetryPending", func(t *testing.T) {
+		t.Parallel()
 		r := setupRunner(t,
 			withDAGAutoRetry(0, 2, true),
 			withOnFailure(successStep("onFailure")),
@@ -1262,6 +1346,7 @@ func TestRunner(t *testing.T) {
 		result.assertNodeStatus(t, "onExit", ir.NodeSucceeded)
 	})
 	t.Run("OnFailureHandlerRunsWhenRootDAGAutoRetryExhausted", func(t *testing.T) {
+		t.Parallel()
 		r := setupRunner(t,
 			withDAGAutoRetry(2, 2, true),
 			withOnFailure(successStep("onFailure")),
@@ -1277,6 +1362,7 @@ func TestRunner(t *testing.T) {
 		result.assertNodeStatus(t, "onExit", ir.NodeSucceeded)
 	})
 	t.Run("OnFailureHandlerRunsForChildDAGFailure", func(t *testing.T) {
+		t.Parallel()
 		r := setupRunner(t,
 			withDAGAutoRetry(0, 2, false),
 			withOnFailure(successStep("onFailure")),
@@ -1290,6 +1376,7 @@ func TestRunner(t *testing.T) {
 		result.assertNodeStatus(t, "onFailure", ir.NodeSucceeded)
 	})
 	t.Run("OnFailureHandlerRunsForRejectedRootDAGWithAutoRetryPending", func(t *testing.T) {
+		t.Parallel()
 		r := setupRunner(t,
 			withForcedStatus(ir.Rejected),
 			withDAGAutoRetry(0, 2, true),
@@ -1306,6 +1393,7 @@ func TestRunner(t *testing.T) {
 		result.assertNodeStatus(t, "onExit", ir.NodeSucceeded)
 	})
 	t.Run("CancelOnSignal", func(t *testing.T) {
+		t.Parallel()
 		r := setupRunner(t)
 
 		plan := r.newPlan(t,
@@ -1322,6 +1410,7 @@ func TestRunner(t *testing.T) {
 		result.assertNodeStatus(t, "1", ir.NodeAborted)
 	})
 	t.Run("Repeat", func(t *testing.T) {
+		t.Parallel()
 		r := setupRunner(t)
 		repeatMarker := filepath.Join(t.TempDir(), "repeat.marker")
 
@@ -1369,11 +1458,12 @@ func TestRunner(t *testing.T) {
 		}
 	})
 	t.Run("RepeatFail", func(t *testing.T) {
+		t.Parallel()
 		r := setupRunner(t)
 
 		plan := r.newPlan(t,
 			newStep("1",
-				withCommand("exit 1"),
+				withExecutorType(failExecutorType),
 				withRepeatPolicy(true, time.Millisecond*50),
 			),
 		)
@@ -1389,6 +1479,7 @@ func TestRunner(t *testing.T) {
 	// The attempt blocks until released so the stop is certain to arrive while
 	// it runs; a running node may not have started its first attempt yet.
 	t.Run("StopRepetitiveTaskGracefully", func(t *testing.T) {
+		t.Parallel()
 		dir := t.TempDir()
 		started, release := filepath.Join(dir, "started"), filepath.Join(dir, "release")
 		r := setupRunner(t)
@@ -1413,6 +1504,7 @@ func TestRunner(t *testing.T) {
 		result.assertNodeStatus(t, "1", ir.NodeSucceeded)
 	})
 	t.Run("WorkingDirNoExist", func(t *testing.T) {
+		t.Parallel()
 		r := setupRunner(t)
 
 		blockingFile := filepath.Join(t.TempDir(), "not-a-directory")
@@ -1432,6 +1524,7 @@ func TestRunner(t *testing.T) {
 		require.Contains(t, result.Error.Error(), "failed to create working directory")
 	})
 	t.Run("InvalidWorkingDirReferencePreservesLiteralPathForScript", func(t *testing.T) {
+		t.Parallel()
 		r := setupRunner(t)
 
 		sentinel := filepath.Join(t.TempDir(), "executed")
@@ -1473,6 +1566,7 @@ func TestRunner(t *testing.T) {
 		require.Equal(t, "RESULT=hello", output, "expected output %q, got %q", "hello", output)
 	})
 	t.Run("OutputInheritance", func(t *testing.T) {
+		t.Parallel()
 		r := setupRunner(t)
 
 		// 1: echo hello > OUT
@@ -1502,6 +1596,7 @@ func TestRunner(t *testing.T) {
 		require.Equal(t, "RESULT2=", output2, "expected output %q, got %q", "", output)
 	})
 	t.Run("OutputJSONReference", func(t *testing.T) {
+		t.Parallel()
 		r := setupRunner(t)
 
 		jsonData := `{"key": "value"}`
@@ -1519,6 +1614,7 @@ func TestRunner(t *testing.T) {
 		require.Equal(t, "RESULT=value", output, "expected output %q, got %q", "value", output)
 	})
 	t.Run("HandlingJSONWithSpecialChars", func(t *testing.T) {
+		t.Parallel()
 		r := setupRunner(t)
 
 		jsonData := `{\n\t"key": "value"\n}\n`
@@ -1536,6 +1632,7 @@ func TestRunner(t *testing.T) {
 		require.Equal(t, "RESULT=value", output, "expected output %q, got %q", "value", output)
 	})
 	t.Run("SpecialVarsDAGRUNLOGFILE", func(t *testing.T) {
+		t.Parallel()
 		r := setupRunner(t)
 
 		plan := r.newPlan(t,
@@ -1553,6 +1650,7 @@ func TestRunner(t *testing.T) {
 		require.True(t, strings.HasSuffix(strings.TrimPrefix(output, "RESULT="), ".log"), "unexpected output %q", output)
 	})
 	t.Run("SpecialVarsDAGRUNSTEPSTDOUTFILE", func(t *testing.T) {
+		t.Parallel()
 		r := setupRunner(t)
 
 		plan := r.newPlan(t,
@@ -1570,6 +1668,7 @@ func TestRunner(t *testing.T) {
 		require.True(t, strings.HasSuffix(strings.TrimPrefix(output, "RESULT="), ".out"), "unexpected output %q", output)
 	})
 	t.Run("SpecialVarsDAGRUNSTEPSTDERRFILE", func(t *testing.T) {
+		t.Parallel()
 		r := setupRunner(t)
 
 		plan := r.newPlan(t,
@@ -1587,6 +1686,7 @@ func TestRunner(t *testing.T) {
 		require.True(t, strings.HasSuffix(strings.TrimPrefix(output, "RESULT="), ".err"), "unexpected output %q", output)
 	})
 	t.Run("SpecialVarsDAGRUNID", func(t *testing.T) {
+		t.Parallel()
 		r := setupRunner(t)
 
 		plan := r.newPlan(t,
@@ -1601,6 +1701,7 @@ func TestRunner(t *testing.T) {
 		require.Regexp(t, `RESULT=[a-f0-9-]+`, output, "unexpected output %q", output)
 	})
 	t.Run("SpecialVarsDAGNAME", func(t *testing.T) {
+		t.Parallel()
 		r := setupRunner(t)
 
 		plan := r.newPlan(t,
@@ -1615,6 +1716,7 @@ func TestRunner(t *testing.T) {
 		require.Equal(t, "RESULT=test_dag", output, "unexpected output %q", output)
 	})
 	t.Run("SpecialVarsDAGRUNSTEPNAME", func(t *testing.T) {
+		t.Parallel()
 		r := setupRunner(t)
 
 		plan := r.newPlan(t,
@@ -1629,6 +1731,7 @@ func TestRunner(t *testing.T) {
 		require.Equal(t, "RESULT=step_test", output, "unexpected output %q", output)
 	})
 	t.Run("StdoutPathExpandsStepNameBeforePrepare", func(t *testing.T) {
+		t.Parallel()
 		stdoutPath := filepath.Join(t.TempDir(), "dag_${DAG_RUN_STEP_NAME}_out.log")
 		step := ir.Step{Name: "second", Stdout: stdoutPath}
 		node := runtime.NewNode(step, runtime.NodeState{})
@@ -1645,6 +1748,7 @@ func TestRunner(t *testing.T) {
 		require.Equal(t, strings.ReplaceAll(stdoutPath, "${DAG_RUN_STEP_NAME}", "second"), node.Step().Stdout)
 	})
 	t.Run("StdoutPathExpandsStepEnvBeforePrepare", func(t *testing.T) {
+		t.Parallel()
 		r := setupRunner(t)
 		stdoutPath := filepath.Join(t.TempDir(), "${LOG_NAME}.log")
 
@@ -1662,6 +1766,7 @@ func TestRunner(t *testing.T) {
 		require.Equal(t, strings.ReplaceAll(stdoutPath, "${LOG_NAME}", "prepared-output"), node.Step().Stdout)
 	})
 	t.Run("StdoutPathExpandsUpstreamStepRefBeforePrepare", func(t *testing.T) {
+		t.Parallel()
 		r := setupRunner(t)
 		stdoutPath := "${first.stdout}.copy"
 
@@ -1689,6 +1794,7 @@ func TestRunner(t *testing.T) {
 	})
 
 	t.Run("RedirectToDevNull", func(t *testing.T) {
+		t.Parallel()
 		if windowsShellTest() {
 			t.Skip("uses /dev/null")
 		}
@@ -1707,6 +1813,7 @@ func TestRunner(t *testing.T) {
 	})
 
 	t.Run("StdinPipesStepStdoutFileToProcess", func(t *testing.T) {
+		t.Parallel()
 		if windowsShellTest() {
 			t.Skip("uses cat to read stdin")
 		}
@@ -1736,6 +1843,7 @@ func TestRunner(t *testing.T) {
 	})
 
 	t.Run("StdinMissingFileFailsStep", func(t *testing.T) {
+		t.Parallel()
 		if windowsShellTest() {
 			t.Skip("uses cat to read stdin")
 		}
@@ -1753,6 +1861,7 @@ func TestRunner(t *testing.T) {
 	})
 
 	t.Run("StdinEmptyAfterResolutionFailsStep", func(t *testing.T) {
+		t.Parallel()
 		if windowsShellTest() {
 			t.Skip("uses cat to read stdin")
 		}
@@ -1773,6 +1882,7 @@ func TestRunner(t *testing.T) {
 	})
 
 	t.Run("StdinUnresolvedReferenceFailsStep", func(t *testing.T) {
+		t.Parallel()
 		if windowsShellTest() {
 			t.Skip("uses cat to read stdin")
 		}
@@ -1792,6 +1902,7 @@ func TestRunner(t *testing.T) {
 	})
 
 	t.Run("DAGRunStatusNotAvailableToMainSteps", func(t *testing.T) {
+		t.Parallel()
 		r := setupRunner(t)
 
 		plan := r.newPlan(t,
@@ -1809,40 +1920,8 @@ func TestRunner(t *testing.T) {
 		require.Equal(t, "RESULT=unset", output, "unexpected output %q", output)
 	})
 
-	t.Run("RepeatPolicyRepeatsUntilCommandConditionMatchesExpected", func(t *testing.T) {
-		r := setupRunner(t)
-
-		counterFile := filepath.Join(os.TempDir(), fmt.Sprintf("repeat_test_%s.txt", uuid.Must(uuid.NewV7()).String()))
-		stateFile := filepath.Join(os.TempDir(), fmt.Sprintf("repeat_state_%s.txt", uuid.Must(uuid.NewV7()).String()))
-		t.Cleanup(func() {
-			_ = os.Remove(counterFile)
-			_ = os.Remove(stateFile)
-		})
-		require.NoError(t, os.WriteFile(stateFile, []byte("waiting"), 0600))
-		plan := r.newPlan(t,
-			newStep("1",
-				withScript(repeatCounterScript(counterFile, false)),
-				func(step *ir.Step) {
-					step.RepeatPolicy.RepeatMode = ir.RepeatModeUntil
-					step.RepeatPolicy.Condition = repeatExpectedCondition(stateFile, "ready")
-					step.RepeatPolicy.Interval = 20 * time.Millisecond
-				},
-			),
-		)
-
-		go func() {
-			if !waitForNodeRepeatScheduled(plan.Plan, "1", repeatConditionMutationTimeout()) {
-				return
-			}
-			_ = os.WriteFile(stateFile, []byte("ready"), 0600)
-		}()
-
-		result := plan.assertRun(t, ir.Succeeded)
-		result.assertNodeStatus(t, "1", ir.NodeSucceeded)
-		assert.GreaterOrEqual(t, readRepeatCounterValue(t, counterFile), 2)
-	})
-
 	t.Run("RepeatPolicyRepeatWhileConditionExits0", func(t *testing.T) {
+		t.Parallel()
 		r := setupRunner(t)
 		counterFile := filepath.Join(os.TempDir(), fmt.Sprintf("repeat_exit0_%s", uuid.Must(uuid.NewV7()).String()))
 		defer func() { _ = os.Remove(counterFile) }()
@@ -1865,6 +1944,7 @@ func TestRunner(t *testing.T) {
 	})
 
 	t.Run("RepeatPolicyRepeatsWhileCommandExitCodeMatches", func(t *testing.T) {
+		t.Parallel()
 		r := setupRunner(t)
 		countFile := filepath.Join(os.TempDir(), fmt.Sprintf("repeat_exitcode_%s", uuid.Must(uuid.NewV7()).String()))
 		err := os.Remove(countFile)
@@ -1893,76 +1973,11 @@ func TestRunner(t *testing.T) {
 		assert.GreaterOrEqual(t, node.State().DoneCount, 2)
 	})
 
-	t.Run("RepeatPolicyRepeatsUntilFileConditionMatchesExpected", func(t *testing.T) {
-		r := setupRunner(t)
-		counterFile := filepath.Join(os.TempDir(), fmt.Sprintf("repeat_envvar_%s", uuid.Must(uuid.NewV7()).String()))
-		stateFile := filepath.Join(os.TempDir(), fmt.Sprintf("repeat_envvar_state_%s", uuid.Must(uuid.NewV7()).String()))
-		t.Cleanup(func() {
-			if err := os.Remove(counterFile); err != nil && !os.IsNotExist(err) {
-				t.Logf("cleanup: failed to remove %s: %v", counterFile, err)
-			}
-			if err := os.Remove(stateFile); err != nil && !os.IsNotExist(err) {
-				t.Logf("cleanup: failed to remove %s: %v", stateFile, err)
-			}
-		})
-		require.NoError(t, os.WriteFile(stateFile, []byte("pending"), 0600))
-		plan := r.newPlan(t,
-			newStep("1",
-				withScript(repeatCounterScript(counterFile, false)),
-				func(step *ir.Step) {
-					step.RepeatPolicy.RepeatMode = ir.RepeatModeUntil
-					step.RepeatPolicy.Condition = repeatExpectedCondition(stateFile, "done")
-					step.RepeatPolicy.Interval = 20 * time.Millisecond
-				},
-			),
-		)
-
-		go func() {
-			if !waitForNodeRepeatScheduled(plan.Plan, "1", repeatConditionMutationTimeout()) {
-				return
-			}
-			_ = os.WriteFile(stateFile, []byte("done"), 0600)
-		}()
-
-		result := plan.assertRun(t, ir.Succeeded)
-		result.assertNodeStatus(t, "1", ir.NodeSucceeded)
-		node := result.nodeByName(t, "1")
-		assert.GreaterOrEqual(t, node.State().DoneCount, 2)
-	})
-
-	t.Run("RepeatPolicyRepeatsUntilOutputVarConditionMatchesExpected", func(t *testing.T) {
-		r := setupRunner(t)
-		counterFile := filepath.Join(os.TempDir(), fmt.Sprintf("repeat_outputvar_%s", uuid.Must(uuid.NewV7()).String()))
-		t.Cleanup(func() {
-			err := os.Remove(counterFile)
-			if err != nil && !os.IsNotExist(err) {
-				require.NoError(t, err)
-			}
-		})
-		plan := r.newPlan(t,
-			newStep("1",
-				withScript(repeatCounterScript(counterFile, true)),
-				withOutput("OUT"),
-				func(step *ir.Step) {
-					step.RepeatPolicy.RepeatMode = ir.RepeatModeUntil
-					step.RepeatPolicy.Condition = &ir.Condition{
-						Condition: "$OUT",
-						Expected:  "2",
-					}
-					step.RepeatPolicy.Interval = 20 * time.Millisecond
-				},
-			),
-		)
-		result := plan.assertRun(t, ir.Succeeded)
-		result.assertNodeStatus(t, "1", ir.NodeSucceeded)
-		node := result.nodeByName(t, "1")
-		assert.Equal(t, 2, node.State().DoneCount)
-	})
-
 	// Each repeat resolves the step again, so the index advances in
 	// Dagu-resolved fields and step env as well as in the environment variable.
 	// ACC refers to its own earlier value and must not grow across repeats.
 	t.Run("RepeatIndex", func(t *testing.T) {
+		t.Parallel()
 		appendIndexes := func(file string) string {
 			return test.ForOS(
 				"printf '%s|%s|%s|%s\\n' '${context.step.repeat_index}' \"$IDX\" \"$DAG_RUN_STEP_REPEAT_INDEX\" \"$ACC\" >> "+test.PosixQuote(file),
@@ -1978,6 +1993,7 @@ func TestRunner(t *testing.T) {
 		}
 		for _, tc := range cases {
 			t.Run(tc.name, func(t *testing.T) {
+				t.Parallel()
 				r := setupRunner(t)
 				file := filepath.Join(t.TempDir(), "indexes.log")
 				plan := r.newPlan(t,
@@ -2005,6 +2021,7 @@ func TestRunner(t *testing.T) {
 	// resumes the repeat sequence, so the failed execution runs again with its
 	// own index and the repeat limit still counts the earlier executions.
 	t.Run("RepeatIndexAfterParentRetry", func(t *testing.T) {
+		t.Parallel()
 		r := setupRunner(t)
 		dir := t.TempDir()
 		file := filepath.Join(dir, "indexes.log")
@@ -2049,6 +2066,7 @@ func TestRunner(t *testing.T) {
 	})
 
 	t.Run("RepeatErrorContinueOn", func(t *testing.T) {
+		t.Parallel()
 		cases := []struct {
 			name            string
 			continueOn      ir.ContinueOn
@@ -2087,9 +2105,10 @@ func TestRunner(t *testing.T) {
 		for _, mode := range []ir.RepeatMode{ir.RepeatModeWhile, ir.RepeatModeUntil} {
 			for _, tc := range cases {
 				t.Run(string(mode)+"/"+tc.name, func(t *testing.T) {
+					t.Parallel()
 					r := setupRunner(t)
 					plan := r.newPlan(t,
-						newStep("1", withCommand(test.Output("tick")), withContinueOn(tc.continueOn),
+						newStep("1", withExecutorType(succeedExecutorType), withContinueOn(tc.continueOn),
 							func(step *ir.Step) {
 								step.RepeatPolicy.RepeatMode = mode
 								step.RepeatPolicy.Condition = &ir.Condition{
@@ -2118,10 +2137,11 @@ func TestRunner(t *testing.T) {
 	})
 
 	t.Run("RepeatPolicyUntilConditionNotMetRespectsLimit", func(t *testing.T) {
+		t.Parallel()
 		r := setupRunner(t)
 		plan := r.newPlan(t,
 			newStep("1",
-				withCommand(test.Output("tick")),
+				withExecutorType(succeedExecutorType),
 				func(step *ir.Step) {
 					step.RepeatPolicy.RepeatMode = ir.RepeatModeUntil
 					step.RepeatPolicy.Condition = &ir.Condition{
@@ -2143,10 +2163,11 @@ func TestRunner(t *testing.T) {
 	})
 
 	t.Run("RepeatPolicyUntilConditionMetStopsAfterFirstAttempt", func(t *testing.T) {
+		t.Parallel()
 		r := setupRunner(t)
 		plan := r.newPlan(t,
 			newStep("1",
-				withCommand(test.Output("tick")),
+				withExecutorType(succeedExecutorType),
 				func(step *ir.Step) {
 					step.RepeatPolicy.RepeatMode = ir.RepeatModeUntil
 					step.RepeatPolicy.Condition = &ir.Condition{
@@ -2165,6 +2186,7 @@ func TestRunner(t *testing.T) {
 		assert.Equal(t, 1, node.State().DoneCount)
 	})
 	t.Run("RetryPolicyWithOutputCapture", func(t *testing.T) {
+		t.Parallel()
 		r := setupRunner(t)
 
 		// Create a counter file for tracking retry attempts
@@ -2200,6 +2222,7 @@ func TestRunner(t *testing.T) {
 		require.Equal(t, "RESULT=output_attempt_3_success", output, "expected final output, got %q", output)
 	})
 	t.Run("FailedStepWithOutputCapture", func(t *testing.T) {
+		t.Parallel()
 		r := setupRunner(t)
 
 		// Step that outputs data but fails
@@ -2222,6 +2245,7 @@ func TestRunner(t *testing.T) {
 		require.Equal(t, "ERROR_MSG=error_output", output, "expected output %q, got %q", "error_output", output)
 	})
 	t.Run("RepeatFailureClearsOutput", func(t *testing.T) {
+		t.Parallel()
 		r := setupRunner(t)
 		counterFile := filepath.Join(t.TempDir(), "counter")
 
@@ -2247,6 +2271,7 @@ func TestRunner(t *testing.T) {
 		require.Nil(t, node.State().OutputValue)
 	})
 	t.Run("RetryPolicySubDAGRunWithOutputCapture", func(t *testing.T) {
+		t.Parallel()
 		r := setupRunner(t)
 
 		// Create a counter file for tracking retry attempts
@@ -2285,7 +2310,10 @@ func TestRunner(t *testing.T) {
 
 // Step-level timeout tests
 func TestRunner_StepLevelTimeout(t *testing.T) {
+	t.Parallel()
+
 	t.Run("SingleStepTimeoutFailsStep", func(t *testing.T) {
+		t.Parallel()
 		stepTimeout := platformTestDuration(100*time.Millisecond, 150*time.Millisecond)
 		sleepDuration := platformTestDuration(200*time.Millisecond, 350*time.Millisecond)
 		maxElapsed := platformTestDuration(1500*time.Millisecond, 3*time.Second)
@@ -2316,6 +2344,7 @@ func TestRunner_StepLevelTimeout(t *testing.T) {
 	})
 
 	t.Run("TimeoutPreemptsRetriesAndMarksFailed", func(t *testing.T) {
+		t.Parallel()
 		stepTimeout := platformTestDuration(100*time.Millisecond, 150*time.Millisecond)
 		sleepDuration := platformTestDuration(150*time.Millisecond, 300*time.Millisecond)
 		r := setupRunner(t)
@@ -2339,6 +2368,7 @@ func TestRunner_StepLevelTimeout(t *testing.T) {
 	})
 
 	t.Run("ParallelStepsTimeoutFailIndividually", func(t *testing.T) {
+		t.Parallel()
 		stepTimeout := platformTestDuration(80*time.Millisecond, 140*time.Millisecond)
 		sleepDuration := platformTestDuration(200*time.Millisecond, 320*time.Millisecond)
 		r := setupRunner(t, withMaxActiveRuns(3))
@@ -2355,6 +2385,7 @@ func TestRunner_StepLevelTimeout(t *testing.T) {
 	})
 
 	t.Run("StepLevelTimeoutOverridesLongDAGTimeoutAndFails", func(t *testing.T) {
+		t.Parallel()
 		stepTimeout := platformTestDuration(120*time.Millisecond, 180*time.Millisecond)
 		sleepDuration := platformTestDuration(300*time.Millisecond, 450*time.Millisecond)
 		r := setupRunner(t, withTimeout(5*time.Second))
@@ -2410,6 +2441,8 @@ func TestStatus_IsActive(t *testing.T) {
 }
 
 func TestRunner_StatusPrecedence(t *testing.T) {
+	t.Parallel()
+
 	t.Run("RejectedTakesPrecedenceOverWaiting", func(t *testing.T) {
 		t.Parallel()
 
@@ -2437,6 +2470,8 @@ func TestRunner_StatusPrecedence(t *testing.T) {
 }
 
 func TestRunner_DryRun(t *testing.T) {
+	t.Parallel()
+
 	r := setupRunner(t, func(cfg *runtime.Config) {
 		cfg.Dry = true
 	})
@@ -2456,6 +2491,8 @@ func TestRunner_DryRun(t *testing.T) {
 }
 
 func TestRunner_DryRunWithHandlers(t *testing.T) {
+	t.Parallel()
+
 	r := setupRunner(t,
 		func(cfg *runtime.Config) {
 			cfg.Dry = true
@@ -2476,9 +2513,12 @@ func TestRunner_DryRunWithHandlers(t *testing.T) {
 // A missing shell or command never fails a dry run: the real run may execute
 // on another host, or an upstream step may create the executable first.
 func TestRunner_DryRunStepChecks(t *testing.T) {
+	t.Parallel()
+
 	missing := "dagu-test-missing-9f3c2b1a"
 
 	t.Run("MissingExecutablesSucceed", func(t *testing.T) {
+		t.Parallel()
 		handler := newStep("onSuccess", withCommand(missing+"-handler"))
 		r := setupRunner(t,
 			func(cfg *runtime.Config) {
@@ -2507,6 +2547,7 @@ func TestRunner_DryRunStepChecks(t *testing.T) {
 
 	// A repeating step reports its problems once, not on every pass.
 	t.Run("RepeatingStepCheckedOnce", func(t *testing.T) {
+		t.Parallel()
 		r := setupRunner(t, func(cfg *runtime.Config) {
 			cfg.Dry = true
 		})
@@ -2524,6 +2565,7 @@ func TestRunner_DryRunStepChecks(t *testing.T) {
 	})
 
 	t.Run("ChecksFollowRunOrder", func(t *testing.T) {
+		t.Parallel()
 		r := setupRunner(t,
 			func(cfg *runtime.Config) {
 				cfg.Dry = true
@@ -2543,6 +2585,7 @@ func TestRunner_DryRunStepChecks(t *testing.T) {
 	})
 
 	t.Run("HandlerEnvErrorFailsHandler", func(t *testing.T) {
+		t.Parallel()
 		handler := successStep("onSuccess")
 		handler.Env = []string{"DAGU_TEST_NO_EQUALS"}
 		r := setupRunner(t,
@@ -2560,39 +2603,48 @@ func TestRunner_DryRunStepChecks(t *testing.T) {
 	})
 }
 
+// The step limit holds the other steps back while one runs, and lets every
+// step run at once when it allows them. The steps run in process, so the
+// limit is all that keeps them apart.
 func TestRunner_ConcurrentExecution(t *testing.T) {
-	steps := func(script func(string) string) []ir.Step {
-		return []ir.Step{
-			newStep("1", withScript(script("1"))),
-			newStep("2", withScript(script("2"))),
-			newStep("3", withScript(script("3"))),
-		}
-	}
+	t.Parallel()
 
-	lockDir := filepath.Join(t.TempDir(), "active-step")
-	sequential := setupRunner(t, withMaxActiveRuns(1))
-	planSequential := sequential.newPlan(t, steps(func(name string) string {
-		return sequentialGuardScript(name, lockDir)
-	})...)
+	sequentialType, sequential := registerForeachProbeExecutor(t)
+	planSequential := setupRunner(t, withMaxActiveRuns(1)).newPlan(t,
+		probeSteps(sequentialType, 3, map[string]any{"delay_ms": "50"})...)
 	resultSequential := planSequential.assertRun(t, ir.Succeeded)
 	resultSequential.assertNodeStatus(t, "1", ir.NodeSucceeded)
 	resultSequential.assertNodeStatus(t, "2", ir.NodeSucceeded)
 	resultSequential.assertNodeStatus(t, "3", ir.NodeSucceeded)
+	assert.Equal(t, 1, sequential.maxActive())
 
-	readyDir := filepath.Join(t.TempDir(), "ready")
-	concurrent := setupRunner(t, withMaxActiveRuns(3))
-	planConcurrent := concurrent.newPlan(t, steps(func(name string) string {
-		return concurrentBarrierScript(name, readyDir, 3, platformTestDuration(10*time.Second, 30*time.Second))
-	})...)
+	concurrentType, concurrent := registerForeachProbeExecutor(t)
+	planConcurrent := setupRunner(t, withMaxActiveRuns(3)).newPlan(t,
+		probeSteps(concurrentType, 3, map[string]any{"wait_for_active": "3"})...)
 	resultConcurrent := planConcurrent.assertRun(t, ir.Succeeded)
 	resultConcurrent.assertNodeStatus(t, "1", ir.NodeSucceeded)
 	resultConcurrent.assertNodeStatus(t, "2", ir.NodeSucceeded)
 	resultConcurrent.assertNodeStatus(t, "3", ir.NodeSucceeded)
+	assert.Equal(t, 3, concurrent.maxActive())
+}
+
+// probeSteps returns count independent steps, named from "1", that run the
+// probe action with config.
+func probeSteps(probeType string, count int, config map[string]any) []ir.Step {
+	steps := make([]ir.Step, 0, count)
+	for i := 1; i <= count; i++ {
+		steps = append(steps, newStep(strconv.Itoa(i), func(step *ir.Step) {
+			step.ExecutorConfig = ir.ExecutorConfig{Type: probeType, Config: maps.Clone(config)}
+		}))
+	}
+	return steps
 }
 
 // A negative child value must clear an inherited limit without blocking graph
 // scheduling.
 func TestRunner_NegativeMaxActiveSteps(t *testing.T) {
+	t.Parallel()
+
 	dag, err := spec.LoadYAML(t.Context(), []byte(`
 max_active_steps: -1
 steps:
@@ -2602,27 +2654,21 @@ steps:
 	require.Equal(t, -1, dag.MaxActiveSteps)
 
 	const stepCount = 3
-	readyDir := filepath.Join(t.TempDir(), "ready")
-	steps := make([]ir.Step, 0, stepCount)
-	for i := 1; i <= stepCount; i++ {
-		name := strconv.Itoa(i)
-		steps = append(steps, newStep(name, withScript(concurrentBarrierScript(
-			name,
-			readyDir,
-			stepCount,
-			platformTestDuration(10*time.Second, 30*time.Second),
-		))))
-	}
-
+	probeType, probe := registerForeachProbeExecutor(t)
 	r := setupRunner(t, withMaxActiveRuns(dag.MaxActiveSteps))
-	result := r.newPlan(t, steps...).assertRun(t, ir.Succeeded)
+	result := r.newPlan(t, probeSteps(probeType, stepCount, map[string]any{"wait_for_active": strconv.Itoa(stepCount)})...).
+		assertRun(t, ir.Succeeded)
 	for i := 1; i <= stepCount; i++ {
 		result.assertNodeStatus(t, strconv.Itoa(i), ir.NodeSucceeded)
 	}
+	assert.Equal(t, stepCount, probe.maxActive())
 }
 
 func TestRunner_ErrorHandling(t *testing.T) {
+	t.Parallel()
+
 	t.Run("SetupError", func(t *testing.T) {
+		t.Parallel()
 		// Create a runner with invalid log directory
 		invalidLogDir := "/nonexistent/path/that/should/not/exist"
 		if windowsShellTest() {
@@ -2647,6 +2693,7 @@ func TestRunner_ErrorHandling(t *testing.T) {
 	})
 
 	t.Run("PanicRecovery", func(t *testing.T) {
+		t.Parallel()
 		r := setupRunner(t)
 
 		// Exercise failed-step propagation without relying on shell-specific
@@ -2665,13 +2712,16 @@ func TestRunner_ErrorHandling(t *testing.T) {
 }
 
 func TestRunner_Metrics(t *testing.T) {
+	t.Parallel()
+
 	r := setupRunner(t)
 
 	plan := r.newPlan(t,
 		successStep("1"),
 		failStep("2"),
 		newStep("3", withPrecondition(&ir.Condition{
-			Condition: "exit 1",
+			Condition: "1",
+			Expected:  "0",
 		})),
 		successStep("4", "1"),
 	)
@@ -2698,6 +2748,8 @@ func TestRunner_Metrics(t *testing.T) {
 // A failing step or handler precondition is logged with the step it gates, so
 // the run log shows which condition skipped which step.
 func TestRunner_LogsFailedPreconditionStep(t *testing.T) {
+	t.Parallel()
+
 	notMet := func() stepOption {
 		return withPrecondition(&ir.Condition{Condition: "ready", Expected: "waiting"})
 	}
@@ -2722,7 +2774,10 @@ func TestRunner_LogsFailedPreconditionStep(t *testing.T) {
 }
 
 func TestRunner_DAGPreconditions(t *testing.T) {
+	t.Parallel()
+
 	t.Run("DAGPreconditionNotMet", func(t *testing.T) {
+		t.Parallel()
 		r := setupRunner(t)
 
 		// Create DAG with precondition that will fail
@@ -2751,6 +2806,7 @@ func TestRunner_DAGPreconditions(t *testing.T) {
 	})
 
 	t.Run("DAGPreconditionAbortDoesNotLeakToNextRun", func(t *testing.T) {
+		t.Parallel()
 		r := setupRunner(t)
 
 		abortedPlan := r.newPlan(t, successStep("first"))
@@ -2785,6 +2841,7 @@ func TestRunner_DAGPreconditions(t *testing.T) {
 	// A timeout that cuts a DAG-level check short fails the run like any
 	// other workflow timeout.
 	t.Run("DAGPreconditionInterruptedByTimeout", func(t *testing.T) {
+		t.Parallel()
 		r := setupRunner(t, withTimeout(200*time.Millisecond))
 		plan := r.newPlan(t, successStep("1"))
 		ctx := dagPreconditionContext(r, plan, &ir.Condition{Condition: test.Sleep(30 * time.Second)})
@@ -2800,6 +2857,7 @@ func TestRunner_DAGPreconditions(t *testing.T) {
 	// An abort that interrupts a DAG-level check aborts the run without
 	// waiting for the check to finish.
 	t.Run("DAGPreconditionInterruptedByAbort", func(t *testing.T) {
+		t.Parallel()
 		r := setupRunner(t)
 		plan := r.newPlan(t, successStep("1"))
 		ctx := dagPreconditionContext(r, plan, &ir.Condition{Condition: test.Sleep(30 * time.Second)})
@@ -2829,6 +2887,8 @@ func dagPreconditionContext(r testHelper, plan planHelper, conditions ...*ir.Con
 }
 
 func TestRunner_DAGPreconditionShellReferencePreserved(t *testing.T) {
+	t.Parallel()
+
 	if windowsShellTest() {
 		t.Skip("DAG precondition shell reference test uses /bin/sh")
 	}
@@ -2859,6 +2919,8 @@ func TestRunner_DAGPreconditionShellReferencePreserved(t *testing.T) {
 }
 
 func TestRunner_StepPreconditionReferencePreserved(t *testing.T) {
+	t.Parallel()
+
 	r := setupRunner(t)
 	plan := r.newPlan(t,
 		newStep("1",
@@ -2889,7 +2951,10 @@ func TestRunner_StepPreconditionReferencePreserved(t *testing.T) {
 }
 
 func TestRunner_StatusDefersForcedStatusUntilTerminal(t *testing.T) {
+	t.Parallel()
+
 	t.Run("RunningStatusWinsBeforeForcedTerminalStatus", func(t *testing.T) {
+		t.Parallel()
 		r := setupRunner(t, withForcedStatus(ir.Failed))
 		plan := r.newPlan(t, newStep("1", withCommand("sleep 0.2")))
 
@@ -2913,7 +2978,10 @@ func TestRunner_StatusDefersForcedStatusUntilTerminal(t *testing.T) {
 }
 
 func TestRunner_SignalHandling(t *testing.T) {
+	t.Parallel()
+
 	t.Run("ForceBeforeRun", func(t *testing.T) {
+		t.Parallel()
 		r := setupRunner(t, withOnAbort(successStep("onAbort")), withOnExit(successStep("onExit")))
 		plan := r.newPlan(t, successStep("1"))
 		r.runner.Stop(r.Context, plan.Plan, cmdutil.ForceTermination(), nil, false)
@@ -2924,6 +2992,7 @@ func TestRunner_SignalHandling(t *testing.T) {
 	})
 
 	t.Run("SignalBeforeRun", func(t *testing.T) {
+		t.Parallel()
 		r := setupRunner(t)
 		plan := r.newPlan(t, successStep("1"))
 
@@ -2934,6 +3003,7 @@ func TestRunner_SignalHandling(t *testing.T) {
 	})
 
 	t.Run("SignalWithDoneChannel", func(t *testing.T) {
+		t.Parallel()
 		r := setupRunner(t)
 
 		plan := r.newPlan(t,
@@ -2967,6 +3037,7 @@ func TestRunner_SignalHandling(t *testing.T) {
 	})
 
 	t.Run("SignalWithOverride", func(t *testing.T) {
+		t.Parallel()
 		r := setupRunner(t)
 
 		plan := r.newPlan(t,
@@ -2984,6 +3055,8 @@ func TestRunner_SignalHandling(t *testing.T) {
 }
 
 func TestRunner_CancelSuppressesPostStopExecutorStatusError(t *testing.T) {
+	t.Parallel()
+
 	executorType, execCh := registerStoppedStatusExecutor(t)
 	r := setupRunner(t)
 
@@ -3016,7 +3089,10 @@ func TestRunner_CancelSuppressesPostStopExecutorStatusError(t *testing.T) {
 }
 
 func TestRunner_ComplexDependencyChains(t *testing.T) {
+	t.Parallel()
+
 	t.Run("DiamondDependency", func(t *testing.T) {
+		t.Parallel()
 		r := setupRunner(t)
 
 		// Create diamond dependency: 1 -> 2,3 -> 4
@@ -3036,6 +3112,7 @@ func TestRunner_ComplexDependencyChains(t *testing.T) {
 	})
 
 	t.Run("ComplexFailurePropagation", func(t *testing.T) {
+		t.Parallel()
 		r := setupRunner(t)
 
 		// 1 -> 2 (fail) -> 4
@@ -3060,6 +3137,8 @@ func TestRunner_ComplexDependencyChains(t *testing.T) {
 // depends on, even when the steps are instantaneous. The plan holds a chain
 // and many diamonds, so that a join starts while its branches finish.
 func TestRunner_StepTimesFollowDependencies(t *testing.T) {
+	t.Parallel()
+
 	r := setupRunner(t)
 
 	const length = 30
@@ -3100,6 +3179,8 @@ func TestRunner_StepTimesFollowDependencies(t *testing.T) {
 // step a start earlier than that finish. The step keeps its real start when it
 // is later.
 func TestRunner_StepStartClampedToDependencyFinish(t *testing.T) {
+	t.Parallel()
+
 	r := setupRunner(t)
 
 	finished := time.Now().Add(time.Hour)
@@ -3122,7 +3203,10 @@ func TestRunner_StepStartClampedToDependencyFinish(t *testing.T) {
 }
 
 func TestRunner_EdgeCases(t *testing.T) {
+	t.Parallel()
+
 	t.Run("EmptyPlan", func(t *testing.T) {
+		t.Parallel()
 		r := setupRunner(t)
 		plan := r.newPlan(t) // No steps
 
@@ -3131,6 +3215,7 @@ func TestRunner_EdgeCases(t *testing.T) {
 	})
 
 	t.Run("SingleNodePlan", func(t *testing.T) {
+		t.Parallel()
 		r := setupRunner(t)
 		plan := r.newPlan(t, successStep("single"))
 
@@ -3139,6 +3224,7 @@ func TestRunner_EdgeCases(t *testing.T) {
 	})
 
 	t.Run("AllNodesFail", func(t *testing.T) {
+		t.Parallel()
 		r := setupRunner(t)
 		plan := r.newPlan(t,
 			failStep("1"),
@@ -3154,6 +3240,8 @@ func TestRunner_EdgeCases(t *testing.T) {
 }
 
 func TestRunner_HandlerNodeAccess(t *testing.T) {
+	t.Parallel()
+
 	exitStep := successStep("onExit")
 	successHandlerStep := successStep("onSuccess")
 	failureStep := successStep("onFailure")
@@ -3179,6 +3267,8 @@ func TestRunner_HandlerNodeAccess(t *testing.T) {
 }
 
 func TestRunner_PreconditionWithError(t *testing.T) {
+	t.Parallel()
+
 	r := setupRunner(t)
 
 	// Create a step with a precondition that will error (not just return false)
@@ -3202,7 +3292,9 @@ func TestRunner_PreconditionWithError(t *testing.T) {
 // step, and the run ends as that abort or timeout defines instead of treating
 // the step as skipped or failed.
 func TestRunner_StepPreconditionInterrupted(t *testing.T) {
-	newInterruptedPlan := func(r testHelper) planHelper {
+	t.Parallel()
+
+	newInterruptedPlan := func(t *testing.T, r testHelper) planHelper {
 		return r.newPlan(t, newStep("1",
 			withPrecondition(&ir.Condition{Condition: test.Sleep(30 * time.Second)}),
 			withCommand("echo should_not_run"),
@@ -3210,8 +3302,9 @@ func TestRunner_StepPreconditionInterrupted(t *testing.T) {
 	}
 
 	t.Run("Timeout", func(t *testing.T) {
+		t.Parallel()
 		r := setupRunner(t, withTimeout(200*time.Millisecond), withOnFailure(successStep("onFailure")))
-		plan := newInterruptedPlan(r)
+		plan := newInterruptedPlan(t, r)
 
 		start := time.Now()
 		result := plan.assertRun(t, ir.Failed)
@@ -3222,8 +3315,9 @@ func TestRunner_StepPreconditionInterrupted(t *testing.T) {
 	})
 
 	t.Run("Abort", func(t *testing.T) {
+		t.Parallel()
 		r := setupRunner(t, withOnAbort(successStep("onAbort")))
-		plan := newInterruptedPlan(r)
+		plan := newInterruptedPlan(t, r)
 
 		go func() {
 			waitForNodeStatus(plan.Plan, "1", ir.NodeRunning, 5*time.Second)
@@ -3239,13 +3333,11 @@ func TestRunner_StepPreconditionInterrupted(t *testing.T) {
 }
 
 func TestRunner_MultipleHandlerExecution(t *testing.T) {
-	recordHandler := func(name string) ir.Step {
-		return newStep(name, withScript(fmt.Sprintf(`echo "Handler %s executed"`, name)))
-	}
+	t.Parallel()
 
 	r := setupRunner(t,
-		withOnExit(recordHandler("onExit")),
-		withOnFailure(recordHandler("onFailure")),
+		withOnExit(successStep("onExit")),
+		withOnFailure(successStep("onFailure")),
 	)
 
 	plan := r.newPlan(t, failStep("1"))
@@ -3259,6 +3351,8 @@ func TestRunner_MultipleHandlerExecution(t *testing.T) {
 }
 
 func TestRunner_TimeoutDuringRetry(t *testing.T) {
+	t.Parallel()
+
 	r := setupRunner(t, withTimeout(500*time.Millisecond))
 
 	// Step that will keep retrying until timeout
@@ -3282,6 +3376,8 @@ func TestRunner_TimeoutDuringRetry(t *testing.T) {
 }
 
 func TestRunner_CancelDuringHandlerExecution(t *testing.T) {
+	t.Parallel()
+
 	r := setupRunner(t,
 		withOnExit(newStep("onExit", withScript(test.JoinLines(
 			test.Output("handler started"),
@@ -3307,9 +3403,12 @@ func TestRunner_CancelDuringHandlerExecution(t *testing.T) {
 }
 
 func TestRunner_RepeatErrorCanceled(t *testing.T) {
+	t.Parallel()
+
 	for _, mode := range []ir.RepeatMode{ir.RepeatModeWhile, ir.RepeatModeUntil} {
 		for _, markSuccess := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s/MarkSuccess=%t", mode, markSuccess), func(t *testing.T) {
+				t.Parallel()
 				executorType, execCh := registerStoppedStatusExecutor(t)
 				r := setupRunner(t)
 				plan := r.newPlan(t, newStep("1", withExecutorType(executorType),
@@ -3347,9 +3446,12 @@ func TestRunner_RepeatErrorCanceled(t *testing.T) {
 }
 
 func TestRunner_RepeatErrorTimeout(t *testing.T) {
+	t.Parallel()
+
 	for _, mode := range []ir.RepeatMode{ir.RepeatModeWhile, ir.RepeatModeUntil} {
 		for _, stepTimeout := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s/StepTimeout=%t", mode, stepTimeout), func(t *testing.T) {
+				t.Parallel()
 				timeout := platformTestDuration(100*time.Millisecond, time.Second)
 				executorType, _ := registerStoppedStatusExecutor(t)
 				dagTimeout := timeout
@@ -3380,10 +3482,13 @@ func TestRunner_RepeatErrorTimeout(t *testing.T) {
 }
 
 func TestRunner_RepeatConditionTimeout(t *testing.T) {
+	t.Parallel()
+
 	for _, mode := range []ir.RepeatMode{ir.RepeatModeWhile, ir.RepeatModeUntil} {
 		t.Run(string(mode), func(t *testing.T) {
+			t.Parallel()
 			r := setupRunner(t, withTimeout(platformTestDuration(200*time.Millisecond, 2*time.Second)))
-			plan := r.newPlan(t, newStep("1", withCommand(test.Output("tick")), func(step *ir.Step) {
+			plan := r.newPlan(t, newStep("1", withExecutorType(succeedExecutorType), func(step *ir.Step) {
 				step.RepeatPolicy.RepeatMode = mode
 				step.RepeatPolicy.Condition = &ir.Condition{Condition: test.Sleep(30 * time.Second)}
 			}))
@@ -3397,38 +3502,37 @@ func TestRunner_RepeatConditionTimeout(t *testing.T) {
 }
 
 func TestRunner_RepeatPolicyWithCancel(t *testing.T) {
+	t.Parallel()
+
 	if windowsShellTest() {
 		t.Skip("Skipping flaky shell-based repeat cancellation test on Windows")
 	}
 
 	r := setupRunner(t)
-	counterFile := filepath.Join(os.TempDir(), fmt.Sprintf("repeat_cancel_%s.txt", uuid.Must(uuid.NewV7()).String()))
-	t.Cleanup(func() {
-		_ = os.Remove(counterFile)
-	})
+	dir := t.TempDir()
+	counterFile := filepath.Join(dir, "count")
+	started, release := filepath.Join(dir, "started"), filepath.Join(dir, "release")
 
+	// The second execution runs until released, so the cancel reaches it
+	// while it runs.
 	plan := r.newPlan(t,
 		newStep("1",
-			withScript(repeatCounterThenSleepScript(counterFile, 2, platformTestDuration(3*time.Second, 10*time.Second))),
+			withScript(repeatCounterThenGateScript(counterFile, 2, started, release)),
 			withRepeatPolicy(true, 20*time.Millisecond),
 		),
 	)
 
-	cancelWait := platformTestDuration(5*time.Second, 30*time.Second)
-	repeated := make(chan bool, 1)
+	running := make(chan bool, 1)
 	go func() {
-		ready := waitForNodeRepeatScheduled(plan.Plan, "1", cancelWait)
-		repeated <- ready
-		if ready {
-			time.Sleep(platformTestDuration(50*time.Millisecond, 1*time.Second))
-		}
+		running <- waitForFile(started, platformTestDuration(5*time.Second, 30*time.Second))
 		r.runner.Cancel(plan.Plan)
+		_ = os.WriteFile(release, nil, 0600)
 	}()
 
 	result := plan.assertRun(t, ir.Aborted)
 	result.assertNodeStatus(t, "1", ir.NodeAborted)
 	node := result.nodeByName(t, "1")
-	assert.True(t, <-repeated, "runner should schedule repeat before cancel")
+	assert.True(t, <-running, "the repeated execution did not start before the cancel")
 	assert.GreaterOrEqual(t, readRepeatCounterValue(t, counterFile), 2)
 	assert.Equal(t, 1, node.State().DoneCount)
 }
@@ -3437,6 +3541,8 @@ func TestRunner_RepeatPolicyWithCancel(t *testing.T) {
 // aborts the pending repetition instead of completing the step with the
 // finished attempt's outcome, also when the executor reports that outcome.
 func TestRunner_RepeatStopDuringCheck(t *testing.T) {
+	t.Parallel()
+
 	tests := []struct {
 		name   string
 		action func(t *testing.T) stepOption
@@ -3454,6 +3560,7 @@ func TestRunner_RepeatStopDuringCheck(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 			dir := t.TempDir()
 			started, release := filepath.Join(dir, "started"), filepath.Join(dir, "release")
 			r := setupRunner(t)
@@ -3477,87 +3584,254 @@ func TestRunner_RepeatStopDuringCheck(t *testing.T) {
 	}
 }
 
-func TestRunner_RepeatPolicyWithLimit(t *testing.T) {
-	r := setupRunner(t)
+// A graceful stop lets the running attempt of a repeating step end with its
+// own outcome. A forced stop that comes after the attempt's command returned,
+// as one at the end of the cleanup time does, has nothing left to stop and
+// keeps that outcome.
+func TestRunner_RepeatForcedStopAfterCommand(t *testing.T) {
+	t.Parallel()
 
-	// Test repeat with limit
-	plan := r.newPlan(t,
-		newStep("1",
-			withCommand(test.Output("repeat")),
-			withRepeatPolicy(true, 100*time.Millisecond),
-			func(step *ir.Step) {
-				step.RepeatPolicy.Limit = 3
-			},
-		),
-	)
+	executorType, exec := registerClosingExecutor(t)
+	r := setupRunner(t)
+	plan := r.newPlan(t, newStep("1", withExecutorType(executorType), withRepeatPolicy(true, 0)))
+	go func() {
+		<-exec.running
+		r.runner.Signal(r.Context, plan.Plan, os.Interrupt, nil, false)
+		close(exec.finish)
+		<-exec.closing
+		r.runner.Stop(r.Context, plan.Plan, cmdutil.ForceTermination(), nil, false)
+		close(exec.release)
+	}()
 
 	result := plan.assertRun(t, ir.Succeeded)
 	result.assertNodeStatus(t, "1", ir.NodeSucceeded)
-
-	node := result.nodeByName(t, "1")
-	// Should have executed exactly 3 times (initial + 2 repeats)
-	assert.Equal(t, 3, node.State().DoneCount)
 }
 
-func TestRunner_RepeatPolicyWithLimitAndCondition(t *testing.T) {
-	r := setupRunner(t)
+// TestRunner_SkipWaits gives each skipped wait an hour, so a run that ends
+// within runBound skipped it. The run timeout ends a run that waits, so a
+// regression fails instead of hanging. The waits are the runner's, so the
+// steps whose waits are tested run in process.
+func TestRunner_SkipWaits(t *testing.T) {
+	t.Parallel()
 
-	counterFile := filepath.Join(os.TempDir(), fmt.Sprintf("repeat_limit_%s", uuid.Must(uuid.NewV7()).String()))
-	defer func() { _ = os.Remove(counterFile) }()
-
-	// Test repeat with limit and condition
-	plan := r.newPlan(t,
-		newStep("1",
-			withScript(fmt.Sprintf(`
-					%s
-					echo "PENDING"
-				`, repeatCounterScript(counterFile, false))),
-			func(step *ir.Step) {
-				step.RepeatPolicy.RepeatMode = ir.RepeatModeUntil
-				step.RepeatPolicy.Limit = 5
-				step.RepeatPolicy.Condition = repeatExpectedCondition(counterFile, "10") // Would repeat forever but limit stops at 5
-			},
-		),
+	const (
+		longWait = time.Hour
+		runBound = time.Minute
+		keptWait = 300 * time.Millisecond
 	)
+	shortTimeout := platformTestDuration(time.Second, 3*time.Second)
+	failOnce := stepmock.Step{Results: []stepmock.Result{{ExitCode: 1}, {}}}
 
-	result := plan.assertRun(t, ir.Succeeded)
-	result.assertNodeStatus(t, "1", ir.NodeSucceeded)
+	t.Run("Retry", func(t *testing.T) {
+		t.Parallel()
+		r := setupRunner(t, withSkipWaits(), withTimeout(runBound), withStepMocks(map[string]stepmock.Step{
+			// The step fails twice and then succeeds.
+			"1": {Results: []stepmock.Result{{ExitCode: 1}, {ExitCode: 1}, {}}},
+		}))
+		plan := r.newPlan(t, newStep("1",
+			withExecutorType(succeedExecutorType),
+			withRetryPolicy(2, longWait),
+			func(step *ir.Step) {
+				step.RetryPolicy.Backoff = 2
+				step.RetryPolicy.MaxInterval = longWait
+			},
+		))
 
-	node := result.nodeByName(t, "1")
-	// Should have executed exactly 5 times due to limit
-	assert.Equal(t, 5, node.State().DoneCount)
+		start := time.Now()
+		result := plan.assertRun(t, ir.Succeeded)
 
-	// Verify counter file shows 5
-	content, err := os.ReadFile(counterFile)
-	assert.NoError(t, err)
-	assert.Equal(t, "5", string(content))
+		assert.Less(t, time.Since(start), runBound)
+		assert.Equal(t, 2, result.nodeByName(t, "1").State().RetryCount)
+		assert.Equal(t, 3, executions(t, result.Plan, "1"))
+	})
+
+	t.Run("Repeat", func(t *testing.T) {
+		t.Parallel()
+		r := setupRunner(t, withSkipWaits(), withTimeout(runBound))
+		plan := r.newPlan(t, newStep("1",
+			withExecutorType(succeedExecutorType),
+			withRepeatPolicy(true, longWait),
+			func(step *ir.Step) {
+				step.RepeatPolicy.Limit = 3
+				step.RepeatPolicy.Backoff = 2
+				step.RepeatPolicy.MaxInterval = longWait
+			},
+		))
+
+		start := time.Now()
+		result := plan.assertRun(t, ir.Succeeded)
+
+		assert.Less(t, time.Since(start), runBound)
+		assert.Equal(t, 3, result.nodeByName(t, "1").State().DoneCount)
+	})
+
+	t.Run("StartDelay", func(t *testing.T) {
+		t.Parallel()
+		r := setupRunner(t, withSkipWaits(), withTimeout(runBound), withDelay(longWait))
+		plan := r.newPlan(t, successStep("1"), successStep("2", "1"))
+
+		start := time.Now()
+		result := plan.assertRun(t, ir.Succeeded)
+
+		assert.Less(t, time.Since(start), runBound)
+		result.assertNodeStatus(t, "1", ir.NodeSucceeded)
+		result.assertNodeStatus(t, "2", ir.NodeSucceeded)
+	})
+
+	t.Run("ForeachBody", func(t *testing.T) {
+		t.Parallel()
+		probeType, state := registerForeachProbeExecutor(t)
+		r := setupRunner(t, withSkipWaits(), withTimeout(runBound))
+		step := foreachRuntimeStep(probeType, []any{
+			map[string]any{"slug": "one", "url": "https://example.com/one"},
+		}, 1)
+		step.Foreach.Steps[0].RepeatPolicy = ir.RepeatPolicy{
+			RepeatMode: ir.RepeatModeWhile,
+			Limit:      3,
+			Interval:   longWait,
+		}
+
+		start := time.Now()
+		r.newPlan(t, step).assertRun(t, ir.Succeeded)
+
+		assert.Less(t, time.Since(start), runBound)
+		assert.Len(t, state.records(), 3)
+	})
+
+	// A kept step waits its interval while another step of the same run
+	// still skips an hour-long one.
+	t.Run("KeepWaitsRetry", func(t *testing.T) {
+		t.Parallel()
+		r := setupRunner(t, withSkipWaits("kept"), withTimeout(runBound), withStepMocks(map[string]stepmock.Step{
+			"kept":    failOnce,
+			"skipped": failOnce,
+		}))
+		plan := r.newPlan(t,
+			newStep("kept", withExecutorType(succeedExecutorType), withRetryPolicy(1, keptWait)),
+			newStep("skipped", withExecutorType(succeedExecutorType), withRetryPolicy(1, longWait)),
+		)
+
+		start := time.Now()
+		result := plan.assertRun(t, ir.Succeeded)
+
+		assert.GreaterOrEqual(t, time.Since(start), keptWait)
+		assert.Equal(t, 1, result.nodeByName(t, "kept").State().RetryCount)
+		assert.Equal(t, 1, result.nodeByName(t, "skipped").State().RetryCount)
+	})
+
+	// Kept steps with hour-long intervals are still waiting when the run
+	// ends, while a skipped step with the same interval finishes. The run
+	// ends holdWindow after the skipped step finished and each kept step ran
+	// once, which leaves a kept step that does not wait the time to run
+	// again.
+	t.Run("KeepWaitsHold", func(t *testing.T) {
+		t.Parallel()
+		const holdWindow = 100 * time.Millisecond
+		r := setupRunner(t, withSkipWaits("retry", "repeat"), withTimeout(runBound), withStepMocks(map[string]stepmock.Step{
+			"retry":   failOnce,
+			"repeat":  {},
+			"skipped": failOnce,
+		}))
+		ctx, cancel := context.WithCancel(r.Context)
+		defer cancel()
+		r.Context = ctx
+		plan := r.newPlan(t,
+			newStep("retry", withExecutorType(succeedExecutorType), withRetryPolicy(1, longWait)),
+			newStep("repeat",
+				withExecutorType(succeedExecutorType),
+				withRepeatPolicy(true, longWait),
+				func(step *ir.Step) { step.RepeatPolicy.Limit = 2 },
+			),
+			newStep("skipped", withExecutorType(succeedExecutorType), withRetryPolicy(1, longWait)),
+		)
+		settled := func() bool {
+			return plan.GetNodeByName("skipped").State().Status == ir.NodeSucceeded &&
+				plan.GetNodeByName("retry").State().RetryCount >= 1 &&
+				plan.GetNodeByName("repeat").State().DoneCount >= 1
+		}
+		go func() {
+			for !settled() && ctx.Err() == nil {
+				time.Sleep(5 * time.Millisecond)
+			}
+			time.Sleep(holdWindow)
+			cancel()
+		}()
+
+		result := plan.assertRun(t, ir.Failed)
+
+		result.assertNodeStatus(t, "retry", ir.NodeAborted)
+		result.assertNodeStatus(t, "repeat", ir.NodeAborted)
+		result.assertNodeStatus(t, "skipped", ir.NodeSucceeded)
+		assert.Equal(t, 1, executions(t, result.Plan, "retry"))
+		assert.Equal(t, 1, executions(t, result.Plan, "repeat"))
+		assert.Equal(t, 2, executions(t, result.Plan, "skipped"))
+	})
+
+	// The commands outlast runBound, so a timeout that does not fire fails
+	// the run status assertion.
+	t.Run("StepTimeout", func(t *testing.T) {
+		t.Parallel()
+		r := setupRunner(t, withSkipWaits())
+		plan := r.newPlan(t, newStep("1",
+			withCommand(test.Sleep(2*runBound)),
+			withStepTimeout(shortTimeout),
+		))
+
+		result := plan.assertRun(t, ir.Failed)
+
+		result.assertNodeStatus(t, "1", ir.NodeFailed)
+		assert.Equal(t, 124, result.nodeByName(t, "1").State().ExitCode)
+	})
+
+	t.Run("RunTimeout", func(t *testing.T) {
+		t.Parallel()
+		r := setupRunner(t, withSkipWaits(), withTimeout(shortTimeout))
+		plan := r.newPlan(t, newStep("1", withCommand(test.Sleep(2*runBound))))
+
+		result := plan.assertRun(t, ir.Failed)
+
+		result.assertNodeStatus(t, "1", ir.NodeAborted)
+	})
 }
 
 func TestRunner_ComplexRetryScenarios(t *testing.T) {
-	t.Run("RetryWithSignalTermination", func(t *testing.T) {
-		r := setupRunner(t)
+	t.Parallel()
 
-		// Create a script that will be terminated by signal
+	// A stop that reaches the running script ends the attempt without a
+	// retry, also when the script traps the signal and exits on its own.
+	t.Run("RetryWithSignalTermination", func(t *testing.T) {
+		t.Parallel()
+		r := setupRunner(t)
+		started := filepath.Join(t.TempDir(), "started")
+		loop := test.ForOS(
+			"while :; do "+test.Sleep(50*time.Millisecond)+"; done",
+			"while ($true) { "+test.Sleep(50*time.Millisecond)+" }",
+		)
+
 		plan := r.newPlan(t,
 			newStep("1",
-				withScript(`
-					trap 'exit 143' TERM
-					sleep 10
-				`),
+				withScript(test.JoinLines(
+					test.ForOS("trap 'exit 143' TERM", ""),
+					createEmptyFileCommand(started),
+					loop,
+				)),
 				withRetryPolicy(2, 20*time.Millisecond),
 			),
 		)
 
+		running := make(chan bool, 1)
 		go func() {
-			waitForNodeStatus(plan.Plan, "1", ir.NodeRunning, 5*time.Second)
+			running <- waitForFile(started, platformTestDuration(5*time.Second, 30*time.Second))
 			plan.signal(syscall.SIGTERM)
 		}()
 
 		result := plan.assertRun(t, ir.Aborted)
+		require.True(t, <-running, "the script did not start")
 		result.assertNodeStatus(t, "1", ir.NodeAborted)
 	})
 
 	t.Run("RetryWithSpecificExitCodes", func(t *testing.T) {
+		t.Parallel()
 		r := setupRunner(t)
 
 		counterFile := filepath.Join(os.TempDir(), fmt.Sprintf("retry_codes_%s", uuid.Must(uuid.NewV7()).String()))
@@ -3583,6 +3857,7 @@ func TestRunner_ComplexRetryScenarios(t *testing.T) {
 	})
 
 	t.Run("RetryWithExecutorExitCode", func(t *testing.T) {
+		t.Parallel()
 		r := setupRunner(t)
 
 		plan := r.newPlan(t,
@@ -3601,12 +3876,13 @@ func TestRunner_ComplexRetryScenarios(t *testing.T) {
 
 	// Test cases for behaviors when neither condition nor exitCode are present
 	t.Run("RepeatPolicyBooleanTrueRepeatsWhileStepSucceeds", func(t *testing.T) {
+		t.Parallel()
 		r := setupRunner(t)
 
 		// Test repeat: true (boolean mode) - should repeat while step succeeds (no condition/exitCode)
 		plan := r.newPlan(t,
 			newStep("1",
-				withCommand("echo boolean true mode"),
+				withExecutorType(succeedExecutorType),
 				func(step *ir.Step) {
 					step.RepeatPolicy.RepeatMode = ir.RepeatModeWhile // This is what repeat: true becomes
 					step.RepeatPolicy.Interval = 20 * time.Millisecond
@@ -3625,6 +3901,7 @@ func TestRunner_ComplexRetryScenarios(t *testing.T) {
 	})
 
 	t.Run("RepeatPolicyBooleanTrueWithFailureStopsOnFailure", func(t *testing.T) {
+		t.Parallel()
 		r := setupRunner(t)
 
 		// Test repeat: true (boolean mode) with step that eventually fails
@@ -3651,6 +3928,7 @@ func TestRunner_ComplexRetryScenarios(t *testing.T) {
 	})
 
 	t.Run("RepeatPolicyUntilModeWithoutConditionRepeatsOnFailure", func(t *testing.T) {
+		t.Parallel()
 		r := setupRunner(t)
 
 		// Test explicit until mode without condition/exitCode (repeats until step succeeds)
@@ -3681,148 +3959,8 @@ func TestRunner_ComplexRetryScenarios(t *testing.T) {
 		assert.Equal(t, 3, node.State().DoneCount)
 	})
 
-	t.Run("RepeatPolicyWhileWithConditionRepeatsWhileConditionSucceeds", func(t *testing.T) {
-		r := setupRunner(t)
-
-		// Test explicit while mode with condition
-		counterFile := filepath.Join(os.TempDir(), fmt.Sprintf("repeat_while_cond_counter_%s", uuid.Must(uuid.NewV7()).String()))
-		gateFile := filepath.Join(os.TempDir(), fmt.Sprintf("repeat_while_cond_gate_%s", uuid.Must(uuid.NewV7()).String()))
-		err := os.Remove(counterFile)
-		if err != nil && !os.IsNotExist(err) {
-			require.NoError(t, err)
-		}
-		err = os.Remove(gateFile)
-		if err != nil && !os.IsNotExist(err) {
-			require.NoError(t, err)
-		}
-		defer func() {
-			err := os.Remove(counterFile)
-			if err != nil && !os.IsNotExist(err) {
-				require.NoError(t, err)
-			}
-			err = os.Remove(gateFile)
-			if err != nil && !os.IsNotExist(err) {
-				require.NoError(t, err)
-			}
-		}()
-		plan := r.newPlan(t,
-			newStep("1",
-				withScript(repeatCounterScript(counterFile, false)),
-				func(step *ir.Step) {
-					step.RepeatPolicy.RepeatMode = ir.RepeatModeWhile
-					step.RepeatPolicy.Condition = &ir.Condition{
-						Condition: fileMissingCommand(gateFile),
-					}
-					step.RepeatPolicy.Interval = 20 * time.Millisecond
-				},
-			),
-		)
-
-		go func() {
-			if !waitForNodeRepeatScheduled(plan.Plan, "1", repeatConditionMutationTimeout()) {
-				return
-			}
-			f, _ := os.Create(gateFile)
-			_ = f.Close()
-		}()
-
-		result := plan.assertRun(t, ir.Succeeded)
-		result.assertNodeStatus(t, "1", ir.NodeSucceeded)
-
-		assert.GreaterOrEqual(t, readRepeatCounterValue(t, counterFile), 2)
-	})
-
-	t.Run("RepeatPolicyWhileWithConditionAndExpectedRepeatsWhileMatches", func(t *testing.T) {
-		r := setupRunner(t)
-
-		// Test explicit while mode with condition and expected value
-		counterFile := filepath.Join(os.TempDir(), fmt.Sprintf("repeat_while_exp_counter_%s", uuid.Must(uuid.NewV7()).String()))
-		stateFile := filepath.Join(os.TempDir(), fmt.Sprintf("repeat_while_exp_state_%s", uuid.Must(uuid.NewV7()).String()))
-		defer func() {
-			_ = os.Remove(counterFile)
-			_ = os.Remove(stateFile)
-		}()
-
-		// Write initial value
-		err := os.WriteFile(stateFile, []byte("continue"), 0600)
-		require.NoError(t, err)
-
-		plan := r.newPlan(t,
-			newStep("1",
-				withScript(repeatCounterScript(counterFile, false)),
-				func(step *ir.Step) {
-					step.RepeatPolicy.RepeatMode = ir.RepeatModeWhile
-					step.RepeatPolicy.Condition = repeatExpectedCondition(stateFile, "continue")
-					step.RepeatPolicy.Interval = 20 * time.Millisecond
-				},
-			),
-		)
-
-		go func() {
-			if !waitForNodeRepeatScheduled(plan.Plan, "1", repeatConditionMutationTimeout()) {
-				return
-			}
-			_ = os.WriteFile(stateFile, []byte("stop"), 0600)
-		}()
-
-		result := plan.assertRun(t, ir.Succeeded)
-		result.assertNodeStatus(t, "1", ir.NodeSucceeded)
-
-		assert.GreaterOrEqual(t, readRepeatCounterValue(t, counterFile), 2)
-	})
-
-	t.Run("RepeatPolicyUntilWithConditionRepeatsUntilConditionSucceeds", func(t *testing.T) {
-		r := setupRunner(t)
-
-		// Test explicit until mode with condition (no expected)
-		counterFile := filepath.Join(os.TempDir(), fmt.Sprintf("repeat_until_cond_counter_%s", uuid.Must(uuid.NewV7()).String()))
-		gateFile := filepath.Join(os.TempDir(), fmt.Sprintf("repeat_until_cond_gate_%s", uuid.Must(uuid.NewV7()).String()))
-		err := os.Remove(counterFile)
-		if err != nil && !os.IsNotExist(err) {
-			require.NoError(t, err)
-		}
-		err = os.Remove(gateFile)
-		if err != nil && !os.IsNotExist(err) {
-			require.NoError(t, err)
-		}
-		defer func() {
-			err := os.Remove(counterFile)
-			if err != nil && !os.IsNotExist(err) {
-				require.NoError(t, err)
-			}
-			err = os.Remove(gateFile)
-			if err != nil && !os.IsNotExist(err) {
-				require.NoError(t, err)
-			}
-		}()
-		plan := r.newPlan(t,
-			newStep("1",
-				withScript(repeatCounterScript(counterFile, false)),
-				func(step *ir.Step) {
-					step.RepeatPolicy.RepeatMode = ir.RepeatModeUntil
-					step.RepeatPolicy.Condition = &ir.Condition{
-						Condition: fileExistsCommand(gateFile),
-					}
-					step.RepeatPolicy.Interval = 20 * time.Millisecond
-				},
-			),
-		)
-
-		go func() {
-			if !waitForNodeRepeatScheduled(plan.Plan, "1", repeatConditionMutationTimeout()) {
-				return
-			}
-			f, _ := os.Create(gateFile)
-			_ = f.Close()
-		}()
-
-		result := plan.assertRun(t, ir.Succeeded)
-		result.assertNodeStatus(t, "1", ir.NodeSucceeded)
-
-		assert.GreaterOrEqual(t, readRepeatCounterValue(t, counterFile), 2)
-	})
-
 	t.Run("RepeatPolicyUntilWithConditionAndExpectedRepeatsUntilMatches", func(t *testing.T) {
+		t.Parallel()
 		r := setupRunner(t)
 
 		// Test explicit until mode with condition and expected value
@@ -3862,6 +4000,7 @@ func TestRunner_ComplexRetryScenarios(t *testing.T) {
 	})
 
 	t.Run("RepeatPolicyUntilWithExitCodeRepeatsUntilExitCodeMatches", func(t *testing.T) {
+		t.Parallel()
 		r := setupRunner(t)
 
 		// Test explicit until mode with exit codes
@@ -3893,10 +4032,11 @@ func TestRunner_ComplexRetryScenarios(t *testing.T) {
 	})
 
 	t.Run("RepeatPolicyLimit", func(t *testing.T) {
+		t.Parallel()
 		r := setupRunner(t)
 		plan := r.newPlan(t,
 			newStep("1",
-				withCommand("echo limit"),
+				withExecutorType(succeedExecutorType),
 				func(step *ir.Step) {
 					step.RepeatPolicy.RepeatMode = ir.RepeatModeUntil
 					step.RepeatPolicy.Condition = &ir.Condition{
@@ -3917,6 +4057,7 @@ func TestRunner_ComplexRetryScenarios(t *testing.T) {
 	})
 
 	t.Run("RepeatPolicyOutputVariablesReloadedBeforeConditionEval", func(t *testing.T) {
+		t.Parallel()
 		r := setupRunner(t)
 
 		// Test that output variables are reloaded before evaluating repeat condition
@@ -3954,6 +4095,8 @@ func TestRunner_ComplexRetryScenarios(t *testing.T) {
 }
 
 func TestRunner_StepIDVariableExpansion(t *testing.T) {
+	t.Parallel()
+
 	r := setupRunner(t)
 
 	// Test step ID usage in environment setup
@@ -3994,15 +4137,15 @@ func TestRunner_StepIDVariableExpansion(t *testing.T) {
 }
 
 func TestRunner_UnexpectedFinalStatus(t *testing.T) {
+	t.Parallel()
+
 	// This is a bit tricky to test as it requires the runner to be in an
 	// unexpected state at the end. We'll simulate this by creating a custom
 	// scenario that might trigger this edge case.
 	r := setupRunner(t)
 
 	// Create a plan with a step that might leave the runner in an unexpected state
-	plan := r.newPlan(t,
-		newStep("1", withCommand("echo test")),
-	)
+	plan := r.newPlan(t, successStep("1"))
 
 	// Schedule normally
 	result := plan.assertRun(t, ir.Succeeded)
@@ -4013,6 +4156,8 @@ func TestRunner_UnexpectedFinalStatus(t *testing.T) {
 }
 
 func TestRunner_RetryPolicyDefaults(t *testing.T) {
+	t.Parallel()
+
 	r := setupRunner(t)
 
 	// Test retry with unhandled error type (not exec.ExitError)
@@ -4035,15 +4180,18 @@ func TestRunner_RetryPolicyDefaults(t *testing.T) {
 }
 
 func TestRunner_StepRetryExecution(t *testing.T) {
+	t.Parallel()
+
 	t.Run("RetrySuccessfulStep", func(t *testing.T) {
+		t.Parallel()
 		r := setupRunner(t)
 
 		// A -> B -> C, all successful
 		dag := &ir.DAG{
 			Steps: []ir.Step{
-				{Name: "A", Commands: []ir.CommandEntry{{Command: "echo", Args: []string{"A"}}}},
-				{Name: "B", Commands: []ir.CommandEntry{{Command: "echo", Args: []string{"B"}}}, Depends: []string{"A"}},
-				{Name: "C", Commands: []ir.CommandEntry{{Command: "echo", Args: []string{"C"}}}, Depends: []string{"B"}},
+				successStep("A"),
+				successStep("B", "A"),
+				successStep("C", "B"),
 			},
 		}
 
@@ -4088,14 +4236,15 @@ func TestRunner_StepRetryExecution(t *testing.T) {
 	})
 
 	t.Run("RetryWithDownstreamResetsDescendantsOnly", func(t *testing.T) {
+		t.Parallel()
 		r := setupRunner(t)
 
 		dag := &ir.DAG{
 			Steps: []ir.Step{
-				{Name: "A", Commands: []ir.CommandEntry{{Command: "echo", Args: []string{"A"}}}},
-				{Name: "B", Commands: []ir.CommandEntry{{Command: "echo", Args: []string{"B"}}}, Depends: []string{"A"}},
-				{Name: "C", Commands: []ir.CommandEntry{{Command: "echo", Args: []string{"C"}}}, Depends: []string{"B"}},
-				{Name: "D", Commands: []ir.CommandEntry{{Command: "echo", Args: []string{"D"}}}, Depends: []string{"A"}},
+				successStep("A"),
+				successStep("B", "A"),
+				successStep("C", "B"),
+				successStep("D", "A"),
 			},
 		}
 
@@ -4135,14 +4284,15 @@ func TestRunner_StepRetryExecution(t *testing.T) {
 	})
 
 	t.Run("RetryWithDownstreamRerunsJoinWhenSidePrerequisiteSkipped", func(t *testing.T) {
+		t.Parallel()
 		r := setupRunner(t)
 
 		dag := &ir.DAG{
 			Steps: []ir.Step{
-				{Name: "A", Commands: []ir.CommandEntry{{Command: "echo", Args: []string{"A"}}}},
-				{Name: "B", Commands: []ir.CommandEntry{{Command: "echo", Args: []string{"B"}}}, Depends: []string{"A"}},
-				{Name: "D", Commands: []ir.CommandEntry{{Command: "echo", Args: []string{"D"}}}, Depends: []string{"A"}},
-				{Name: "E", Commands: []ir.CommandEntry{{Command: "echo", Args: []string{"E"}}}, Depends: []string{"B", "D"}},
+				successStep("A"),
+				successStep("B", "A"),
+				successStep("D", "A"),
+				successStep("E", "B", "D"),
 			},
 		}
 
@@ -4186,14 +4336,17 @@ func TestRunner_StepRetryExecution(t *testing.T) {
 
 // TestRunner_StepIDAccess tests that step ID variables are expanded correctly
 func TestRunner_StepIDAccess(t *testing.T) {
+	t.Parallel()
+
 	t.Run("StepReferenceInCommand", func(t *testing.T) {
+		t.Parallel()
 		r := setupRunner(t)
 
 		// Create a DAG where step2 references step1's output
 		plan := r.newPlan(t,
 			newStep("step1",
 				withID("first"),
-				withCommand("echo 'output from step1'"),
+				withExecutorType(succeedExecutorType),
 				withOutput("STEP1_RESULT=success"),
 			),
 			newStep("step2",
@@ -4215,17 +4368,18 @@ func TestRunner_StepIDAccess(t *testing.T) {
 		assert.Contains(t, string(stdoutContent), "Step 1 stdout:")
 	})
 	t.Run("StepWithoutID", func(t *testing.T) {
+		t.Parallel()
 		r := setupRunner(t)
 
 		// Create a DAG where some steps don't have IDs
 		plan := r.newPlan(t,
 			newStep("step1",
 				// No ID
-				withCommand("echo 'no id'"),
+				withExecutorType(succeedExecutorType),
 			),
 			newStep("step2",
 				withID("with_id"),
-				withCommand("echo 'has id'"),
+				withExecutorType(succeedExecutorType),
 				withOutput("VAR=value"),
 			),
 			newStep("step3",
@@ -4251,13 +4405,14 @@ func TestRunner_StepIDAccess(t *testing.T) {
 	})
 
 	t.Run("StepExitCodeReference", func(t *testing.T) {
+		t.Parallel()
 		r := setupRunner(t)
 
 		// Create a step that checks another step's exit code
 		plan := r.newPlan(t,
 			newStep("check",
 				withID("checker"),
-				withCommand("exit 42"),
+				withExecutorType(registerExitCodeExecutor(t, 42)),
 				withContinueOn(ir.ContinueOn{
 					ExitCode: []int{42},
 				}),
@@ -4284,7 +4439,10 @@ func TestRunner_StepIDAccess(t *testing.T) {
 
 // TestRunner_EventHandlerStepIDAccess tests that step ID references work in event handlers
 func TestRunner_EventHandlerStepIDAccess(t *testing.T) {
+	t.Parallel()
+
 	t.Run("OnSuccessHandlerWithStepReferences", func(t *testing.T) {
+		t.Parallel()
 		r := setupRunner(t,
 			withOnSuccess(newHandlerStep(t, "success_handler", "on_success",
 				"echo 'Main output: ${main.stdout}, Worker result: ${worker.exit_code}'")),
@@ -4293,14 +4451,11 @@ func TestRunner_EventHandlerStepIDAccess(t *testing.T) {
 		plan := r.newPlan(t,
 			newStep("main_step",
 				withID("main"),
-				withCommand("echo 'Main processing done'"),
+				withExecutorType(succeedExecutorType),
 			),
 			newStep("worker_step",
 				withID("worker"),
-				withCommand(test.JoinShellCommands(
-					test.Output("Worker processing done"),
-					"exit 0",
-				)),
+				withExecutorType(succeedExecutorType),
 				withDepends("main_step"),
 			),
 		)
@@ -4328,6 +4483,7 @@ func TestRunner_EventHandlerStepIDAccess(t *testing.T) {
 	})
 
 	t.Run("OnFailureHandlerWithStepReferences", func(t *testing.T) {
+		t.Parallel()
 		r := setupRunner(t,
 			withOnFailure(newHandlerStep(t, "failure_handler", "on_fail",
 				"echo 'Failed step stderr: ${failing.stderr}, exit code: ${failing.exit_code}'")),
@@ -4336,14 +4492,11 @@ func TestRunner_EventHandlerStepIDAccess(t *testing.T) {
 		plan := r.newPlan(t,
 			newStep("setup",
 				withID("setup_step"),
-				withCommand("echo 'Setup complete'"),
+				withExecutorType(succeedExecutorType),
 			),
 			newStep("failing_step",
 				withID("failing"),
-				withCommand(test.JoinShellCommands(
-					test.Stderr("Error occurred"),
-					"exit 1",
-				)),
+				withExecutorType(failExecutorType),
 				withDepends("setup"),
 			),
 		)
@@ -4371,6 +4524,7 @@ func TestRunner_EventHandlerStepIDAccess(t *testing.T) {
 	})
 
 	t.Run("OnExitHandlerWithMultipleStepReferences", func(t *testing.T) {
+		t.Parallel()
 		r := setupRunner(t,
 			withOnExit(newHandlerStep(t, "exit_handler", "on_exit",
 				"echo 'Step1: ${step1.stdout}, Step2: ${step2.exit_code}, Step3: ${step3.stderr}'")),
@@ -4379,16 +4533,16 @@ func TestRunner_EventHandlerStepIDAccess(t *testing.T) {
 		plan := r.newPlan(t,
 			newStep("first",
 				withID("step1"),
-				withCommand("echo 'First step output'"),
+				withExecutorType(succeedExecutorType),
 			),
 			newStep("second",
 				withID("step2"),
-				withCommand("exit 0"),
+				withExecutorType(succeedExecutorType),
 				withDepends("first"),
 			),
 			newStep("third",
 				withID("step3"),
-				withCommand(test.Stderr("Warning message")),
+				withExecutorType(succeedExecutorType),
 				withDepends("second"),
 			),
 		)
@@ -4419,6 +4573,7 @@ func TestRunner_EventHandlerStepIDAccess(t *testing.T) {
 	})
 
 	t.Run("HandlerWithoutIDCannotBeReferenced", func(t *testing.T) {
+		t.Parallel()
 		r := setupRunner(t,
 			withOnExit(newHandlerStep(t, "exit_handler_no_id", "", "echo 'Handler executed'")),
 		)
@@ -4426,7 +4581,7 @@ func TestRunner_EventHandlerStepIDAccess(t *testing.T) {
 		plan := r.newPlan(t,
 			newStep("main",
 				withID("main_step"),
-				withCommand("echo 'Main step'"),
+				withExecutorType(succeedExecutorType),
 			),
 		)
 
@@ -4442,6 +4597,7 @@ func TestRunner_EventHandlerStepIDAccess(t *testing.T) {
 	})
 
 	t.Run("HandlersCanOnlyReferenceMainSteps", func(t *testing.T) {
+		t.Parallel()
 		// Test that handlers can reference main steps but not other handlers
 		// This is because handlers execute after all main steps are complete
 		r := setupRunner(t,
@@ -4454,10 +4610,7 @@ func TestRunner_EventHandlerStepIDAccess(t *testing.T) {
 		plan := r.newPlan(t,
 			newStep("main",
 				withID("main"),
-				withCommand(test.JoinShellCommands(
-					test.Output("Processing"),
-					"exit 0",
-				)),
+				withExecutorType(succeedExecutorType),
 			),
 		)
 
@@ -4489,6 +4642,8 @@ func TestRunner_EventHandlerStepIDAccess(t *testing.T) {
 }
 
 func TestRunner_DAGRunStatusHandlerEnv(t *testing.T) {
+	t.Parallel()
+
 	r := setupRunner(t,
 		withOnExit(newHandlerStep(t, "exit_handler", "", "echo status=${DAG_RUN_STATUS}")),
 	)
@@ -4504,7 +4659,10 @@ func TestRunner_DAGRunStatusHandlerEnv(t *testing.T) {
 }
 
 func TestRunnerPartialSuccess(t *testing.T) {
+	t.Parallel()
+
 	t.Run("NodeStatusPartialSuccess", func(t *testing.T) {
+		t.Parallel()
 		r := setupRunner(t)
 
 		// Create a plan where:
@@ -4515,7 +4673,7 @@ func TestRunnerPartialSuccess(t *testing.T) {
 			successStep("step1"),
 			newStep("step2",
 				withDepends("step1"),
-				withCommand("false"), // This will fail
+				withExecutorType(failExecutorType),
 				withContinueOn(ir.ContinueOn{
 					Failure: true,
 				}),
@@ -4534,6 +4692,7 @@ func TestRunnerPartialSuccess(t *testing.T) {
 	})
 
 	t.Run("NodeStatusPartialSuccessWithMarkSuccess", func(t *testing.T) {
+		t.Parallel()
 		r := setupRunner(t)
 
 		// Create a plan where:
@@ -4544,7 +4703,7 @@ func TestRunnerPartialSuccess(t *testing.T) {
 			successStep("step1"),
 			newStep("step2",
 				withDepends("step1"),
-				withCommand("false"), // This will fail
+				withExecutorType(failExecutorType),
 				withContinueOn(ir.ContinueOn{
 					Failure:     true,
 					MarkSuccess: true,
@@ -4563,19 +4722,20 @@ func TestRunnerPartialSuccess(t *testing.T) {
 	})
 
 	t.Run("MultipleFailuresWithContinueOn", func(t *testing.T) {
+		t.Parallel()
 		r := setupRunner(t)
 
 		// Create a plan where multiple steps fail but have continueOn
 		plan := r.newPlan(t,
 			newStep("step1",
-				withCommand("false"),
+				withExecutorType(failExecutorType),
 				withContinueOn(ir.ContinueOn{
 					Failure: true,
 				}),
 			),
 			newStep("step2",
 				withDepends("step1"),
-				withCommand("false"),
+				withExecutorType(failExecutorType),
 				withContinueOn(ir.ContinueOn{
 					Failure: true,
 				}),
@@ -4594,6 +4754,7 @@ func TestRunnerPartialSuccess(t *testing.T) {
 	})
 
 	t.Run("NoSuccessfulStepsWithContinueOn", func(t *testing.T) {
+		t.Parallel()
 		r := setupRunner(t)
 
 		// Create a plan where all steps fail but have continueOn
@@ -4601,14 +4762,14 @@ func TestRunnerPartialSuccess(t *testing.T) {
 		// because partial success requires at least one successful step
 		plan := r.newPlan(t,
 			newStep("step1",
-				withCommand("false"),
+				withExecutorType(failExecutorType),
 				withContinueOn(ir.ContinueOn{
 					Failure: true,
 				}),
 			),
 			newStep("step2",
 				withDepends("step1"),
-				withCommand("false"),
+				withExecutorType(failExecutorType),
 				withContinueOn(ir.ContinueOn{
 					Failure: true,
 				}),
@@ -4624,6 +4785,7 @@ func TestRunnerPartialSuccess(t *testing.T) {
 	})
 
 	t.Run("FailureWithoutContinueOn", func(t *testing.T) {
+		t.Parallel()
 		r := setupRunner(t)
 
 		// Create a plan where a step fails without continueOn
@@ -4745,6 +4907,8 @@ func TestNewEnvWithStepInfo(t *testing.T) {
 }
 
 func TestRunner_ChatMessagesHandler(t *testing.T) {
+	t.Parallel()
+
 	t.Run("CLIHarnessDoesNotSupportChatMessages", func(t *testing.T) {
 		t.Parallel()
 
@@ -4927,6 +5091,8 @@ func TestRunner_ChatMessagesHandler(t *testing.T) {
 }
 
 func TestSetupPushBackConversation(t *testing.T) {
+	t.Parallel()
+
 	t.Run("LoadsOwnMessagesForPushedBackChatStep", func(t *testing.T) {
 		t.Parallel()
 
@@ -5285,6 +5451,8 @@ func TestPushBackPreconditionUsesSameEnvAsCommand(t *testing.T) {
 }
 
 func TestHumanTask(t *testing.T) {
+	t.Parallel()
+
 	t.Run("WaitsWithoutExecutorAfterResolvingPrompt", func(t *testing.T) {
 		t.Parallel()
 		r := setupRunner(t)
@@ -5683,6 +5851,8 @@ func restoredNode(step ir.Step, token string, masked *ir.MaskedOutputs) *runtime
 }
 
 func TestWaitStep(t *testing.T) {
+	t.Parallel()
+
 	t.Run("WaitStepResultsInWaitStatus", func(t *testing.T) {
 		t.Parallel()
 		r := setupRunner(t)
@@ -5768,7 +5938,7 @@ func TestWaitStep(t *testing.T) {
 
 		// Wait step with input configuration
 		waitWithInputs := newStep("wait-inputs",
-			withCommand("true"),
+			withExecutorType(succeedExecutorType),
 			withApproval(&ir.ApprovalConfig{
 				Prompt:   "Please provide approval",
 				Input:    []string{"reason", "approver"},
@@ -5805,4 +5975,41 @@ func TestWaitStep(t *testing.T) {
 		result.assertNodeStatus(t, "wait2", ir.NodeNotStarted)
 		result.assertNodeStatus(t, "final", ir.NodeNotStarted)
 	})
+}
+
+// Each inline retry is reported, so that its count is persisted before the
+// step finishes.
+func TestRunner_ReportsEachRetry(t *testing.T) {
+	t.Parallel()
+
+	helper := setupRunner(t)
+	plan := helper.newPlan(t, newStep("fail",
+		withExecutorType(failExecutorType),
+		withRetryPolicy(3, 0),
+	))
+	dag := &ir.DAG{Name: "test_dag", WorkingDir: plan.workDir}
+	logFile := filepath.Join(helper.cfg.LogDir, dag.Name+".log")
+	ctx := runtime.NewContext(helper.Context, dag, helper.cfg.DAGRunID, logFile)
+
+	progressCh := make(chan runtime.ProgressUpdate)
+	drained := make(chan []int, 1)
+	go func() {
+		var counts []int
+		for update := range progressCh {
+			// Read before the ack, while the runner waits for it.
+			if state := update.Node.State(); state.Status == ir.NodeRunning {
+				counts = append(counts, state.RetryCount)
+			}
+			update.Ack(nil)
+		}
+		drained <- counts
+	}()
+	err := helper.runner.Run(ctx, plan.Plan, progressCh)
+	close(progressCh)
+
+	require.Error(t, err)
+	counts := <-drained
+	for retry := 1; retry <= 3; retry++ {
+		require.Contains(t, counts, retry)
+	}
 }

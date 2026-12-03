@@ -91,6 +91,8 @@ func (r *DAGRunRepository) CreateAttempt(
 		DAGRunID:   dagRunID,
 		AttemptID:  options.AttemptID,
 		Retry:      options.Retry,
+
+		UniqueAttemptID: options.UniqueAttemptID,
 	})
 	if err != nil {
 		return nil, err
@@ -234,6 +236,7 @@ func (r *DAGRunRepository) statusQuery(options DAGRunListOptions) DAGRunStatusQu
 		Labels:          options.Labels,
 		WorkspaceFilter: options.WorkspaceFilter,
 		FullStatus:      options.FullStatus,
+		SkipStatusCache: options.SkipStatusCache,
 		ExcludeDAGNames: options.ExcludeDAGNames,
 		ExcludeBackfill: options.ExcludeBackfill,
 		OnlyBackfill:    options.OnlyBackfill,

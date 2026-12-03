@@ -9,6 +9,8 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
+	"sync"
 	"testing"
 
 	"github.com/dagucloud/dagu/v2/internal/ir"
@@ -292,6 +294,31 @@ steps:
 			wantErr: "secrets",
 		},
 		{
+			name: "StepList",
+			spec: `
+secrets:
+  - name: GIT_TOKEN
+    ref: prod/git-token
+steps:
+  - id: push
+    secrets: [GIT_TOKEN]
+    run: git push origin HEAD
+`,
+		},
+		{
+			name: "RejectStepListNotAList",
+			spec: `
+secrets:
+  - name: GIT_TOKEN
+    ref: prod/git-token
+steps:
+  - id: push
+    secrets: GIT_TOKEN
+    run: git push origin HEAD
+`,
+			wantErr: "steps",
+		},
+		{
 			name: "RejectInvalidRegistryRef",
 			spec: `
 secrets:
@@ -450,6 +477,76 @@ steps:
 `,
 		},
 		{
+			name: "ActionHTTPRequestConnection",
+			spec: `
+steps:
+  - action: http.request
+    with:
+      connection: ops-mail
+      method: GET
+      url: https://gmail.googleapis.com/gmail/v1/users/me/messages
+`,
+		},
+		{
+			name: "RejectActionHTTPRequestConnectionDebug",
+			spec: `
+steps:
+  - action: http.request
+    with:
+      connection: ops-mail
+      method: GET
+      url: https://gmail.googleapis.com/gmail/v1/users/me/messages
+      debug: true
+`,
+			wantErr: "did not validate",
+		},
+		{
+			// A run checks the connection before any value is evaluated.
+			name: "RejectActionHTTPRequestConnectionReference",
+			spec: `
+steps:
+  - action: http.request
+    with:
+      connection: ${CONNECTION}
+      method: GET
+      url: https://api.example.com/items
+`,
+			wantErr: "did not validate",
+		},
+		{
+			name: "ActionMCPCallConnection",
+			spec: `
+steps:
+  - action: mcp.call
+    with:
+      connection: work-google
+      server: gmail
+      tool: search_threads
+`,
+		},
+		{
+			name: "RejectActionMCPCallWithoutURLOrConnection",
+			spec: `
+steps:
+  - action: mcp.call
+    with:
+      tool: scrape
+`,
+			wantErr: "did not validate",
+		},
+		{
+			name: "RejectActionMCPCallServerWithoutConnection",
+			spec: `
+steps:
+  - action: mcp.call
+    with:
+      url: https://mcp.example.com/mcp
+      server: gmail
+      tool: scrape
+`,
+			wantErr: "did not validate",
+		},
+		{
 			name: "RejectActionMCPCallMissingTool",
 			spec: `
 steps:
@@ -516,6 +613,53 @@ steps:
       agent_url: https://agents.example.com/diag
       task_id: t1
       message: hi
+`,
+			wantErr: "did not validate",
+		},
+		{
+			name: "ActionA2ASendMessageID",
+			spec: `
+steps:
+  - action: a2a.send
+    with:
+      agent_url: https://agents.example.com/diag
+      message: hi
+      message_id: ${DAG_RUN_ID}-delegate
+`,
+		},
+		{
+			name: "RejectActionA2ASendEmptyMessageID",
+			spec: `
+steps:
+  - action: a2a.send
+    with:
+      agent_url: https://agents.example.com/diag
+      message: hi
+      message_id: ""
+`,
+			wantErr: "did not validate",
+		},
+		{
+			name: "RejectActionA2ASendLongMessageID",
+			spec: `
+steps:
+  - action: a2a.send
+    with:
+      agent_url: https://agents.example.com/diag
+      message: hi
+      message_id: "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+`,
+			wantErr: "did not validate",
+		},
+		{
+			name: "RejectActionA2ASendControlMessageID",
+			spec: `
+steps:
+  - action: a2a.send
+    with:
+      agent_url: https://agents.example.com/diag
+      message: hi
+      message_id: "a\u0001b"
 `,
 			wantErr: "did not validate",
 		},
@@ -906,6 +1050,7 @@ steps:
       url: https://example.com/health
       status: 204
       request_timeout: 10s
+      skip_tls_verify: true
 `,
 		},
 		{
@@ -2858,13 +3003,21 @@ steps:
 	}
 }
 
+// resolvedDAGSchema resolves the DAG schema once: resolving takes seconds
+// under the race detector, and a resolved schema only reads its state as it
+// validates, so the tests share it.
+var resolvedDAGSchema = sync.OnceValues(func() (*jsonschema.Resolved, error) {
+	var schema jsonschema.Schema
+	if err := json.Unmarshal(DAGSchemaJSON, &schema); err != nil {
+		return nil, err
+	}
+	return schema.Resolve(&jsonschema.ResolveOptions{})
+})
+
 func mustResolveDAGSchema(t *testing.T) *jsonschema.Resolved {
 	t.Helper()
 
-	var schema jsonschema.Schema
-	require.NoError(t, json.Unmarshal(DAGSchemaJSON, &schema))
-
-	resolved, err := schema.Resolve(&jsonschema.ResolveOptions{})
+	resolved, err := resolvedDAGSchema()
 	require.NoError(t, err)
 	return resolved
 }
@@ -3144,6 +3297,44 @@ steps: [{run: "true"}]
 llm: {provider: openai, model: gpt-4o, tools: [calculator], max_tool_iterations: 5}
 steps: [{run: "true"}]
 `, true},
+		{"DAG LLM dags", `
+llm: {provider: openai, model: gpt-4o, dags: [{name: calculator}]}
+steps: [{run: "true"}]
+`, true},
+		{"DAG LLM dags with params", `
+llm: {provider: openai, model: gpt-4o, dags: [{name: calculator, params: {a: 1}}]}
+steps: [{run: "true"}]
+`, false},
+		{"DAG LLM dags and the list form", `
+llm: {provider: openai, model: gpt-4o, dags: [{name: calculator}], tools: [other]}
+steps: [{run: "true"}]
+`, false},
+		{"DAG LLM tool map", `
+llm: {provider: openai, model: gpt-4o, tools: {dags: [{name: calculator}]}}
+steps: [{run: "true"}]
+`, false},
+		{"DAG LLM blank tool name", `
+llm: {provider: openai, model: gpt-4o, dags: [{name: " "}]}
+steps: [{run: "true"}]
+`, false},
+		// The loader trims a name before it applies the limit of 64
+		// characters, in both forms.
+		{"DAG LLM padded name of 64 characters", `
+llm: {provider: openai, model: gpt-4o, dags: [{name: " ` + strings.Repeat("a", 64) + ` "}]}
+steps: [{run: "true"}]
+`, true},
+		{"DAG LLM name above 64 characters", `
+llm: {provider: openai, model: gpt-4o, dags: [{name: ` + strings.Repeat("a", 65) + `}]}
+steps: [{run: "true"}]
+`, false},
+		{"DAG LLM padded list item of 64 characters", `
+llm: {provider: openai, model: gpt-4o, tools: [" ` + strings.Repeat("a", 64) + ` "]}
+steps: [{run: "true"}]
+`, true},
+		{"DAG LLM list item above 64 characters", `
+llm: {provider: openai, model: gpt-4o, tools: [` + strings.Repeat("a", 65) + `]}
+steps: [{run: "true"}]
+`, false},
 		{"DAG-level Redis TLS", `
 redis: {host: localhost, tls: true}
 steps: [{action: redis.ping}]

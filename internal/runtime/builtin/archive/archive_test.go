@@ -90,6 +90,33 @@ func TestRunExtractZip(t *testing.T) {
 	}
 }
 
+// Setuid, setgid, and sticky bits, which os.Root cannot create files with, do
+// not stop the extraction.
+func TestExtractFileWithSetuidBit(t *testing.T) {
+	t.Parallel()
+
+	for _, format := range testArchiveFormats {
+		t.Run(format, func(t *testing.T) {
+			t.Parallel()
+
+			tempDir := t.TempDir()
+			dest := filepath.Join(tempDir, "out")
+			source := filepath.Join(tempDir, "setuid."+format)
+			writeTestArchive(t, source, format, []archiveEntry{
+				{name: "bin/tool", body: "echo tool", mode: fs.ModeSetuid | 0o755},
+			})
+
+			if err := extractTestArchive(t, source, dest); err != nil {
+				t.Fatalf("extract: %v", err)
+			}
+			got, err := os.ReadFile(filepath.Join(dest, "bin", "tool"))
+			if err != nil || string(got) != "echo tool" {
+				t.Fatalf("read bin/tool: %q (%v)", got, err)
+			}
+		})
+	}
+}
+
 func TestRunCreateTarGzAndList(t *testing.T) {
 	t.Parallel()
 
@@ -142,7 +169,7 @@ func TestRunCreateTarGzAndList(t *testing.T) {
 		if err != nil {
 			t.Fatalf("open %s: %v", path, err)
 		}
-		defer f.Close()
+		defer func() { _ = f.Close() }()
 		data, err := io.ReadAll(f)
 		if err != nil {
 			t.Fatalf("read %s: %v", path, err)
@@ -192,7 +219,11 @@ func makeZip(t *testing.T, path string, files map[string]string) {
 	if err != nil {
 		t.Fatalf("create zip: %v", err)
 	}
-	defer f.Close()
+	defer func() {
+		if err := f.Close(); err != nil {
+			t.Errorf("close zip: %v", err)
+		}
+	}()
 
 	zw := zip.NewWriter(f)
 	for name, contents := range files {

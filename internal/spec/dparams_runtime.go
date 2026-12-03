@@ -37,13 +37,24 @@ func QuoteRuntimeParams(params []string, paramDefs []ir.ParamDef) []string {
 	for i, p := range params {
 		if k, v, ok := strings.Cut(p, "="); ok {
 			if _, isPositional := positionalKeys[k]; isPositional {
-				quoted[i] = strconv.Quote(v)
+				quoted[i] = quoteParamValue(v)
 				continue
 			}
-			quoted[i] = k + "=" + strconv.Quote(v)
+			quoted[i] = k + "=" + quoteParamValue(v)
 		} else {
-			quoted[i] = strconv.Quote(p)
+			quoted[i] = quoteParamValue(p)
 		}
+	}
+	return quoted
+}
+
+// quoteParamValue quotes a value for the param parser. The parser reads a
+// backslash before a quote as an escaped quote, so a trailing backslash is
+// spelled as a hex escape, which strconv.Unquote reads back.
+func quoteParamValue(value string) string {
+	quoted := strconv.Quote(value)
+	if strings.HasSuffix(value, `\`) {
+		return strings.TrimSuffix(quoted, `\\"`) + `\x5c"`
 	}
 	return quoted
 }
@@ -279,7 +290,9 @@ func withoutRequired(schema *jsonschema.Resolved, names []string) (*jsonschema.R
 	}
 	clone := schema.Schema().CloneSchemas()
 	clone.Required = kept
-	resolved, err := clone.Resolve(&jsonschema.ResolveOptions{ValidateDefaults: true})
+	// The defaults were checked when schema resolved. Checking them again
+	// would compare float64 defaults with exact enum members.
+	resolved, err := clone.Resolve(nil)
 	if err != nil {
 		return nil, fmt.Errorf("failed to prepare parameter schema: %w", err)
 	}

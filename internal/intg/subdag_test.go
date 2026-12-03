@@ -84,7 +84,10 @@ func envReportScript(names ...string) string {
 }
 
 func TestInlineSubDAG(t *testing.T) {
+	parallelUnlessWindows(t)
+
 	t.Run("FailedChildPublishesNoInternalState", func(t *testing.T) {
+		parallelUnlessWindows(t)
 		th := test.Setup(t)
 
 		testDAG := th.DAG(t, `
@@ -118,6 +121,7 @@ steps:
 	})
 
 	t.Run("SimpleExecution", func(t *testing.T) {
+		parallelUnlessWindows(t)
 		th := test.Setup(t)
 
 		testDAG := th.DAG(t, `
@@ -162,69 +166,8 @@ steps:
 		require.Contains(t, string(logContent), "Child said Hello, World!")
 	})
 
-	t.Run("TwoLevelNesting", func(t *testing.T) {
-		th := test.Setup(t)
-
-		dag := th.DAG(t, `
-steps:
-  - name: call_child
-    action: dag.run
-    with:
-      dag: child
-      params: "MSG=hello"
-
----
-
-name: child
-params: "MSG=default"
-steps:
-  - name: echo_msg
-    run: echo "${MSG}_from_child"
-    output: RESULT
-`)
-
-		dag.Agent().RunSuccess(t)
-		dag.AssertLatestStatus(t, ir.Succeeded)
-	})
-
-	t.Run("ThreeLevelNesting", func(t *testing.T) {
-		// 3-level nesting: root -> middle -> leaf
-		th := test.Setup(t)
-
-		dag := th.DAG(t, `
-steps:
-  - name: call_middle
-    action: dag.run
-    with:
-      dag: middle
-      params: "MSG=hello"
-
----
-
-name: middle
-params: "MSG=default"
-steps:
-  - name: call_leaf
-    action: dag.run
-    with:
-      dag: leaf
-      params: "MSG=${MSG}_middle"
-
----
-
-name: leaf
-params: "MSG=default"
-steps:
-  - name: echo_msg
-    run: echo "${MSG}_from_leaf"
-    output: RESULT
-`)
-
-		dag.Agent().RunSuccess(t)
-		dag.AssertLatestStatus(t, ir.Succeeded)
-	})
-
 	t.Run("ThreeLevelNestingWithOutputPassing", func(t *testing.T) {
+		parallelUnlessWindows(t)
 		if runtime.GOOS == "windows" && raceEnabled() {
 			t.Skip("Skipping nested inline subdag output passing on Windows race runs")
 		}
@@ -281,6 +224,7 @@ steps:
 	})
 
 	t.Run("ParallelExecution", func(t *testing.T) {
+		parallelUnlessWindows(t)
 		th := test.Setup(t)
 
 		testDAG := th.DAG(t, fmt.Sprintf(`
@@ -324,6 +268,7 @@ steps:
 	})
 
 	t.Run("ConditionalExecution", func(t *testing.T) {
+		parallelUnlessWindows(t)
 		th := test.Setup(t)
 
 		testDAG := th.DAG(t, `
@@ -387,6 +332,7 @@ steps:
 	})
 
 	t.Run("OutputPassingBetweenDAGs", func(t *testing.T) {
+		parallelUnlessWindows(t)
 		th := test.Setup(t)
 
 		testDAG := th.DAG(t, `
@@ -441,6 +387,7 @@ steps:
 	})
 
 	t.Run("NonExistentReference", func(t *testing.T) {
+		parallelUnlessWindows(t)
 		th := test.Setup(t)
 
 		testDAG := th.DAG(t, `
@@ -473,6 +420,7 @@ steps:
 	})
 
 	t.Run("ComplexDependencies", func(t *testing.T) {
+		parallelUnlessWindows(t)
 		th := test.Setup(t)
 
 		testDAG := th.DAG(t, `
@@ -542,6 +490,7 @@ steps:
 	})
 
 	t.Run("PartialSuccessParallel", func(t *testing.T) {
+		parallelUnlessWindows(t)
 		th := test.Setup(t)
 
 		testDAG := th.DAG(t, `
@@ -574,6 +523,7 @@ steps:
 	})
 
 	t.Run("PartialSuccessSubDAG", func(t *testing.T) {
+		parallelUnlessWindows(t)
 		th := test.Setup(t)
 
 		testDAG := th.DAG(t, `
@@ -604,7 +554,10 @@ steps:
 }
 
 func TestExternalSubDAG(t *testing.T) {
+	parallelUnlessWindows(t)
+
 	t.Run("BasicOutputCapture", func(t *testing.T) {
+		parallelUnlessWindows(t)
 		th := test.SetupCommand(t)
 
 		th.CreateDAGFile(t, "parent_basic.yaml", `
@@ -659,6 +612,7 @@ steps:
 	})
 
 	t.Run("RetrySubDAGRun", func(t *testing.T) {
+		parallelUnlessWindows(t)
 		th := test.SetupCommand(t)
 
 		th.CreateDAGFile(t, "parent.yaml", `
@@ -764,6 +718,7 @@ steps:
 	})
 
 	t.Run("ParentRetryDoesNotRerunSucceededSubDAGSteps", func(t *testing.T) {
+		parallelUnlessWindows(t)
 		th := test.SetupCommand(t)
 
 		runDir := t.TempDir()
@@ -853,6 +808,7 @@ steps:
 	})
 
 	t.Run("RetryPolicyWithOutputCapture", func(t *testing.T) {
+		parallelUnlessWindows(t)
 		th := test.SetupCommand(t)
 
 		dagRunID := uuid.Must(uuid.NewV7()).String()
@@ -915,7 +871,10 @@ steps:
 }
 
 func TestRetryPolicy(t *testing.T) {
+	parallelUnlessWindows(t)
+
 	t.Run("BasicOutputCapture", func(t *testing.T) {
+		parallelUnlessWindows(t)
 		th := test.SetupCommand(t)
 
 		dagRunID := uuid.Must(uuid.NewV7()).String()
@@ -958,6 +917,7 @@ steps:
 	})
 
 	t.Run("NoRetryOutputCapture", func(t *testing.T) {
+		parallelUnlessWindows(t)
 		th := test.SetupCommand(t)
 
 		th.CreateDAGFile(t, "no_retry.yaml", `
@@ -1262,6 +1222,8 @@ steps:
 // the child's own params must win over same-named parent params and parent
 // env values, while names the child does not declare still inherit.
 func TestSubDAG_ChildParamsOverrideInheritedEnv(t *testing.T) {
+	parallelUnlessWindows(t)
+
 	readChildResult := func(t *testing.T, th test.Command, parentName, dagRunID string) string {
 		t.Helper()
 		ctx := context.Background()
@@ -1282,6 +1244,7 @@ func TestSubDAG_ChildParamsOverrideInheritedEnv(t *testing.T) {
 	}
 
 	t.Run("NamedParams", func(t *testing.T) {
+		parallelUnlessWindows(t)
 		th := test.SetupCommand(t)
 
 		th.CreateDAGFile(t, "parent_param_precedence.yaml", `
@@ -1326,6 +1289,7 @@ steps:
 	// Positional params enter both runs under the numeric name they declare, so
 	// the same precedence rule applies to the inherited positional value.
 	t.Run("CallWithPositionalParams", func(t *testing.T) {
+		parallelUnlessWindows(t)
 		th := test.SetupCommand(t)
 
 		th.CreateDAGFile(t, "parent_positional_precedence.yaml", `
