@@ -222,9 +222,9 @@ func validateStepTrust(dag *ir.DAG, writtenEnv types.EnvValue) ir.ErrorList {
 }
 
 // validateUntrustedOutputReferences rejects a reference to an output of an
-// untrusted step in a field that a shell parses (Spec 104). Dagu writes the
-// value into the text of the command, so the value would run as shell code
-// with the rights of the worker.
+// untrusted step in a field whose text runs as a command (Spec 104). Dagu
+// writes the value into that text, so the value would run as code with the
+// rights of the worker.
 func validateUntrustedOutputReferences(dag *ir.DAG, steps []trustStep) ir.ErrorList {
 	sources := make(map[string]string)
 	for _, ts := range steps {
@@ -242,7 +242,7 @@ func validateUntrustedOutputReferences(dag *ir.DAG, steps []trustStep) ir.ErrorL
 	var errs ir.ErrorList
 	reported := make(map[string]struct{})
 	for _, field := range ReferenceFields(dag) {
-		if field.OwnerStepPath == "" || !field.Field.ReachesShell() {
+		if field.OwnerStepPath == "" || !field.runsAsCommand() {
 			continue
 		}
 		for _, ref := range field.Field.StepTextReferences(field.Value) {

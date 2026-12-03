@@ -4,10 +4,13 @@
 
 Partially implemented.
 
-`dagu validate` rejects a reference to an output of a step with `untrusted: true` in a field that a
-shell parses, such as `run`, `script` or `command`, of any step of the DAG. The other rules are not
-implemented yet: the references in other fields and in other forms, the outputs of a `foreach` step
-or of a sub-DAG step as agent data, and the checks of `with.dags` and of a tool call.
+`dagu validate` rejects a reference to an output of a step with `untrusted: true` in a field whose
+text runs as a command, of any step of the DAG: `run`, `script` and `command` with their arguments,
+`shell` and its arguments, the `command` of a `container`, a `condition` with no `expected` in
+`preconditions` or `repeat_policy`, and an `eval`. The other rules are not implemented yet: the
+references in other fields, such as `with`, `params` or `working_dir`, and in other forms, the
+outputs of a `foreach` step or of a sub-DAG step as agent data, and the checks of `with.dags` and of
+a tool call.
 
 ## Scope
 

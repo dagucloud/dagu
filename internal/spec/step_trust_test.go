@@ -642,6 +642,188 @@ handler_on:
 			wants: []string{"field 'handler_on.exit.run'", `data of the untrusted step "verify"`},
 		},
 		{
+			// Without expected, the condition runs as a command.
+			name: "output of an untrusted step in a command precondition",
+			yaml: `
+steps:
+  - id: verify
+    untrusted: true
+    run: ./test.sh
+    outputs:
+      - name: verdict
+  - id: gate
+    depends: [verify]
+    preconditions:
+      - condition: test ${steps.verify.outputs.verdict} = pass
+    run: git push
+`,
+			wants: []string{"field 'steps[1].preconditions[0].condition'", `step "gate" refers to ${steps.verify.outputs.verdict}, data of the untrusted step "verify"`},
+		},
+		{
+			// Dagu reads the text of an eval for command substitution.
+			name: "output of an untrusted step in an eval",
+			yaml: `
+steps:
+  - id: verify
+    untrusted: true
+    run: ./test.sh
+    outputs:
+      - name: verdict
+  - id: gate
+    depends: [verify]
+    preconditions:
+      - eval: ${verify.outputs.verdict}
+        expected: pass
+    run: git push
+`,
+			wants: []string{"field 'steps[1].preconditions[0].eval'", `step "gate" refers to ${verify.outputs.verdict}, data of the untrusted step "verify"`},
+		},
+		{
+			name: "output of an untrusted step in a command repeat condition",
+			yaml: `
+steps:
+  - id: verify
+    untrusted: true
+    run: ./test.sh
+    outputs:
+      - name: verdict
+  - id: wait
+    depends: [verify]
+    run: sleep 1
+    repeat_policy:
+      repeat: until
+      condition: test ${steps.verify.outputs.verdict} = pass
+      limit: 3
+`,
+			wants: []string{"field 'steps[1].repeat_policy.condition'", `step "wait" refers to ${steps.verify.outputs.verdict}`},
+		},
+		{
+			// The precondition of an untrusted step runs as the worker user.
+			name: "output of an untrusted step in a command precondition of an untrusted step",
+			yaml: `
+steps:
+  - id: verify
+    untrusted: true
+    run: ./test.sh
+    outputs:
+      - name: verdict
+  - id: fix
+    depends: [verify]
+    untrusted: true
+    preconditions:
+      - condition: test ${steps.verify.outputs.verdict} = fail
+    run: ./fix.sh
+`,
+			wants: []string{"field 'steps[1].preconditions[0].condition'", `step "fix" refers to ${steps.verify.outputs.verdict}`},
+		},
+		{
+			name: "output of an untrusted step in a command precondition of a handler",
+			yaml: `
+steps:
+  - id: verify
+    untrusted: true
+    run: ./test.sh
+    outputs:
+      - name: verdict
+handler_on:
+  exit:
+    preconditions:
+      - condition: test ${steps.verify.outputs.verdict} = pass
+    run: ./cleanup.sh
+`,
+			wants: []string{"field 'handler_on.exit.preconditions[0].condition'", `data of the untrusted step "verify"`},
+		},
+		{
+			name: "output of an untrusted step in a command precondition of a foreach body step",
+			yaml: `
+steps:
+  - id: verify
+    untrusted: true
+    run: ./test.sh
+    outputs:
+      - name: verdict
+  - id: each
+    depends: [verify]
+    foreach:
+      items: [a]
+      steps:
+        - id: body
+          preconditions:
+            - condition: test ${steps.verify.outputs.verdict} = pass
+          run: echo ${foreach.item}
+`,
+			wants: []string{"field 'steps[1].foreach.steps[0].preconditions[0].condition'", `step "body" refers to ${steps.verify.outputs.verdict}`},
+		},
+		{
+			name: "output of an untrusted step in the shell of a step",
+			yaml: `
+steps:
+  - id: verify
+    untrusted: true
+    run: ./test.sh
+    outputs:
+      - name: verdict
+  - id: gate
+    depends: [verify]
+    with:
+      shell: ${steps.verify.outputs.verdict}
+    run: git push
+`,
+			wants: []string{"field 'steps[1].shell'", `step "gate" refers to ${steps.verify.outputs.verdict}`},
+		},
+		{
+			name: "output of an untrusted step in a shell argument",
+			yaml: `
+steps:
+  - id: verify
+    untrusted: true
+    run: ./test.sh
+    outputs:
+      - name: verdict
+  - id: gate
+    depends: [verify]
+    with:
+      shell: bash
+      shell_args: ["${steps.verify.outputs.verdict}"]
+    run: git push
+`,
+			wants: []string{"field 'steps[1].shell_args[0]'", `step "gate" refers to ${steps.verify.outputs.verdict}`},
+		},
+		{
+			name: "output of an untrusted step in an exec argument",
+			yaml: `
+steps:
+  - id: verify
+    untrusted: true
+    run: ./test.sh
+    outputs:
+      - name: verdict
+  - id: gate
+    depends: [verify]
+    exec:
+      command: python3
+      args: ["-c", "${steps.verify.outputs.verdict}"]
+`,
+			wants: []string{"field 'steps[1].run'", `step "gate" refers to ${steps.verify.outputs.verdict}`},
+		},
+		{
+			name: "output of an untrusted step in the command of a container",
+			yaml: `
+steps:
+  - id: verify
+    untrusted: true
+    run: ./test.sh
+    outputs:
+      - name: verdict
+  - id: gate
+    depends: [verify]
+    container:
+      image: alpine
+      command: [sh, -c, "${steps.verify.outputs.verdict}"]
+`,
+			wants: []string{"field 'steps[1].container.command[2]'", `step "gate" refers to ${steps.verify.outputs.verdict}`},
+		},
+		{
 			// The key comes from the template of a custom action, so the body
 			// step has no key of its own.
 			name: "untrusted from an action template on a foreach body step",
@@ -775,7 +957,8 @@ steps:
 
 // Spec 104, "The two allowed forms": a trusted step reads an output of an
 // untrusted step as the whole value of an env entry and uses the variable in
-// its command. An output of a trusted step stays valid in a command.
+// its command. An output of a trusted step stays valid in a command, and a
+// condition with expected compares the output and runs nothing.
 func TestUntrustedOutputThroughEnv(t *testing.T) {
 	t.Parallel()
 
@@ -794,9 +977,17 @@ steps:
     depends: [verify, count]
     env:
       - VERDICT: ${steps.verify.outputs.verdict}
+    preconditions:
+      - condition: ${steps.verify.outputs.verdict}
+        expected: pass
     with:
       shell: bash
     run: printf '%s %s' "$VERDICT" ${steps.count.outputs.total}
+    repeat_policy:
+      repeat: until
+      condition: ${steps.verify.outputs.verdict}
+      expected: pass
+      limit: 2
 `))
 	require.NoError(t, err)
 }

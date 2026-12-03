@@ -100,7 +100,7 @@ func TestUntrustedVariableStopsTheProcess(t *testing.T) {
 
 // Spec 103, "Errors": dagu validate rejects the key untrusted where it is not
 // valid, secrets on an untrusted step, and (Spec 104) an output of an
-// untrusted step in a command.
+// untrusted step in a command or in a condition that runs as a command.
 func TestValidateRejectsUntrusted(t *testing.T) {
 	t.Parallel()
 
@@ -114,6 +114,7 @@ func TestValidateRejectsUntrusted(t *testing.T) {
 		{"untrusted_foreach_body.yaml", []string{"foreach.steps[0].untrusted", `the key "untrusted" is not valid in a step of foreach.steps`}},
 		{"untrusted_secrets.yaml", []string{`untrusted step "verify" cannot have the key secrets`}},
 		{"untrusted_output_in_run.yaml", []string{`step "gate" refers to ${steps.verify.outputs.verdict}, data of the untrusted step "verify"`}},
+		{"untrusted_output_in_precondition.yaml", []string{"steps[1].preconditions[0].condition", `step "push" refers to ${steps.verify.outputs.verdict}, data of the untrusted step "verify"`}},
 	} {
 		t.Run(tc.fixture, func(t *testing.T) {
 			t.Parallel()
