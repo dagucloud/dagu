@@ -88,7 +88,7 @@ func projectScope(p project.Project, stores *persisfile.ProjectStores) scope {
 // and OpenCode host. It replays no missed slot unless projectUnits gives
 // it the recovery window of a takeover. A dirless unit, for a project with
 // no DAG directory whose files only run in place, reads no DAG, runs no
-// restart scanner, and leaves the project's saved schedule state, restart
+// restart scanner or folder watcher, and leaves the project's saved schedule state, restart
 // backoff, and backfills for a unit that does.
 func (s *Scheduler) newUnit(cfg *config.Config, p project.Project, stores *persisfile.ProjectStores, deps Dependencies, dirless bool) (*Scheduler, error) {
 	if dirless {
@@ -106,8 +106,10 @@ func (s *Scheduler) newUnit(cfg *config.Config, p project.Project, stores *persi
 	}
 	if dirless {
 		// With no DAG to restart, the scanner would only read run events
-		// and clear the project's saved restart backoff.
+		// and clear the project's saved restart backoff; with no DAG that
+		// watches a folder, the folder watcher has nothing to read.
 		unit.restartScanner = nil
+		unit.folderWatcher = nil
 	}
 	unit.dirless = dirless
 	unit.disableHealthServer = true
