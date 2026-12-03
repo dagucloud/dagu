@@ -40,6 +40,12 @@ func listedEntry(name string) ir.ToolEntry {
 	return ir.ToolEntry{Kind: ir.ToolEntryDAG, Name: name, DAG: name, NameFromDAG: true}
 }
 
+// dagEntry returns the entry that the loader builds for an entry of the key
+// dags.
+func dagEntry(name string) ir.ToolEntry {
+	return ir.ToolEntry{Kind: ir.ToolEntryDAG, Name: name, DAG: name}
+}
+
 func TestBuildToolRegistryKeepsTheOrderWritten(t *testing.T) {
 	t.Parallel()
 
@@ -69,6 +75,24 @@ func TestBuildToolRegistryListFormNameComesFromTheDAG(t *testing.T) {
 	name, ok := registry.GetDAGName("lookup")
 	require.True(t, ok)
 	assert.Equal(t, "lookup-file", name)
+}
+
+// The tool name of an entry of dags comes from its name, not from the name of
+// the loaded DAG.
+func TestBuildToolRegistryToolNameComesFromTheEntry(t *testing.T) {
+	t.Parallel()
+
+	ctx := catalogContext(t, map[string]*ir.DAG{
+		"ops.refund": toolDAG("Some Other Name", "Refund"),
+	})
+	registry, err := BuildToolRegistry(ctx, &ir.LLMConfig{
+		ToolEntries: []ir.ToolEntry{dagEntry("ops.refund")},
+	})
+	require.NoError(t, err)
+	assert.Equal(t, []string{"ops_refund"}, toolNames(registry))
+	name, ok := registry.GetDAGName("ops_refund")
+	require.True(t, ok)
+	assert.Equal(t, "ops.refund", name)
 }
 
 // A DAG with no description gets a generated description.

@@ -26,6 +26,7 @@ func TestReadEntries(t *testing.T) {
 
 		err := th.EntryReader.Init(ctx)
 		require.NoError(t, err)
+		t.Cleanup(th.EntryReader.Stop)
 
 		entries := th.EntryReader.Entries()
 		require.NotEmpty(t, entries, "DAGs should not be empty")

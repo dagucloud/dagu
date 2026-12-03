@@ -75,6 +75,147 @@ steps:
 	assert.Equal(t, "lookup", dag.Steps[0].LLM.ToolEntries[0].DAG)
 }
 
+// The llm block of a DAG takes the key dags as the with of a step does.
+func TestToolDAGsInTheLLMBlock(t *testing.T) {
+	t.Parallel()
+
+	dag, err := spec.LoadYAML(t.Context(), []byte(`
+llm:
+  provider: local
+  model: m
+  base_url: http://localhost:1
+  dags:
+    - name: lookup
+steps:
+  - id: ask
+    action: chat.completion
+    with:
+      prompt: hi
+`))
+	require.NoError(t, err)
+	require.NotNil(t, dag.LLM)
+	assert.Equal(t, []ir.ToolEntry{{Kind: ir.ToolEntryDAG, Name: "lookup", DAG: "lookup"}}, dag.LLM.ToolEntries)
+}
+
+// with.dags of a step parses to DAG entries in the order written. The tool name
+// comes from the name of the entry.
+func TestToolDAGsAreTheEntries(t *testing.T) {
+	t.Parallel()
+
+	cfg, err := loadToolDAG(t, `
+      dags:
+        - name: refund
+        - name: ops.lookup
+`)
+	require.NoError(t, err)
+	assert.Equal(t, []ir.ToolEntry{
+		{Kind: ir.ToolEntryDAG, Name: "refund", DAG: "refund"},
+		{Kind: ir.ToolEntryDAG, Name: "ops.lookup", DAG: "ops.lookup"},
+	}, cfg.ToolEntries)
+}
+
+// Each place that takes dags gives the same error for the same mistake: the
+// with of a step, the llm block, a step of foreach and the template of a custom
+// action.
+func TestToolDAGsErrorInEveryPlace(t *testing.T) {
+	t.Parallel()
+
+	const chatWith = `
+      provider: local
+      model: m
+      prompt: hi
+      dags: [{name: lookup, retries: 3}]
+`
+	for name, text := range map[string]string{
+		"step": `
+steps:
+  - id: ask
+    action: chat.completion
+    with:` + chatWith,
+		"llm block": `
+llm:
+  provider: local
+  model: m
+  dags: [{name: lookup, retries: 3}]
+steps:
+  - id: ask
+    action: chat.completion
+    with:
+      prompt: hi
+`,
+		"foreach": `
+steps:
+  - id: each
+    foreach:
+      items: [1]
+      steps:
+        - id: ask
+          action: chat.completion
+          with:
+            provider: local
+            model: m
+            prompt: hi
+            dags: [{name: lookup, retries: 3}]
+`,
+		"custom action": `
+actions:
+  ask:
+    input_schema: {type: object}
+    template:
+      action: chat.completion
+      with:` + strings.ReplaceAll(chatWith, "\n      ", "\n        ") + `
+steps:
+  - id: ask
+    action: ask
+`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			_, err := spec.LoadYAML(t.Context(), []byte(text))
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), `llm.dags[0]: unknown field "retries".`)
+		})
+	}
+}
+
+// An error names the path as the author wrote it, and never prints a value
+// other than a name.
+func TestToolMapErrors(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name    string
+		tools   string
+		message string
+	}{
+		{"list of objects in place of names", "tools:\n        - {name: lookup}\n", "field 'llm.tools[0]': an item of the list form of tools must be the name of a DAG, got a map"},
+		{"blank list item", "tools: [\"  \"]\n", "field 'llm.tools[0]': an item of the list form of tools must be the name of a DAG, got a blank name"},
+		{"string in place of the list", "tools: lookup\n", "field 'llm.tools': tools of a chat step must be a list of DAG names, got a string"},
+		{"map in tools", "tools:\n        dags:\n          - name: lookup\n", "tools of a chat step must be a list of DAG names, got a map; list the DAG tools in the key dags"},
+		{"dags with the list form", "tools: [lookup]\n      dags:\n        - name: other\n", "field 'llm.dags': the list form of tools and the key dags cannot be used together"},
+		{"dags not a list", "dags: lookup\n", "field 'llm.dags': dags must be a list of entries, got a string"},
+		{"dags a map", "dags:\n        name: lookup\n", "dags must be a list of entries, got a map"},
+		{"plain string entry", "dags:\n        - lookup\n", "field 'llm.dags[0]': an entry of dags must be an object with the key name, got a string"},
+		{"no name", "dags:\n        - {}\n", "field 'llm.dags[0].name': name is required"},
+		{"empty name", "dags:\n        - name: \"\"\n", "name is required"},
+		{"name not a string", "dags:\n        - name: {a: 1}\n", "name is required"},
+		{"unknown key", "dags:\n        - name: a\n          retries: 3\n", `llm.dags[0]: unknown field "retries".`},
+		{"misspelled key", "dags:\n        - nme: a\n", `llm.dags[0]: unknown field "nme". Did you mean "name"?`},
+		{"params", "dags:\n        - name: a\n          params: {x: 1}\n", "field 'llm.dags[0].params': fixed inputs of a DAG tool are not supported by this version of Dagu"},
+		{"duplicate dags key", "dags: [{name: a}]\n      dags: [{name: b}]\n", `mapping key "dags" already defined`},
+		{"duplicate entry key", "dags:\n        - name: a\n          name: b\n", `mapping key "name" already defined`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			_, err := loadToolDAG(t, "      "+tt.tools)
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), tt.message)
+			assert.NotContains(t, err.Error(), "value:")
+		})
+	}
+}
+
 // Two entries that give the same tool name are a validation error that names
 // both paths. A tool name is the name of the entry with each character outside
 // [A-Za-z0-9_-] replaced by an underscore.
@@ -105,6 +246,19 @@ func TestToolNameRules(t *testing.T) {
 		t.Parallel()
 		_, err := loadToolDAG(t, "      tools:\n        - "+strings.Repeat("a", 64)+"\n")
 		require.NoError(t, err)
+	})
+	t.Run("dags names that give one tool name", func(t *testing.T) {
+		t.Parallel()
+		_, err := loadToolDAG(t, "      dags:\n        - name: ops_notify\n        - name: ops.notify\n")
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), `llm.dags[1]`)
+		assert.Contains(t, err.Error(), `tool name "ops_notify" is also the tool name of llm.dags[0]`)
+	})
+	t.Run("dags name above 64 characters", func(t *testing.T) {
+		t.Parallel()
+		_, err := loadToolDAG(t, "      dags:\n        - name: "+strings.Repeat("a", 65)+"\n")
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "above the limit of 64")
 	})
 	t.Run("empty name", func(t *testing.T) {
 		t.Parallel()
