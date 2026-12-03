@@ -221,6 +221,23 @@ func TestDeleteProjectRemovesLinkedState(t *testing.T) {
 	_, err = f.delete("ops", persisfile.DeleteProjectOptions{})
 	require.NoError(t, err)
 	assert.NoDirExists(t, logs)
+
+	// The default project's logs that are themselves .projects/default
+	// on a disk have each project's beside them.
+	disk := filepath.Join(t.TempDir(), ".projects")
+	require.NoError(t, os.MkdirAll(filepath.Join(disk, "default"), 0o750))
+	require.NoError(t, os.RemoveAll(defaults.LogDir))
+	if err := os.Symlink(filepath.Join(disk, "default"), defaults.LogDir); err != nil {
+		t.Skipf("symbolic links are not available: %v", err)
+	}
+	_, err = persisfile.CreateProject(ctx, f.cfg, f.registry, project.CreateInput{Name: "ops", MigratedFrom: "ops"})
+	require.NoError(t, err)
+	beside := filepath.Join(disk, "ops")
+	writeFile(t, filepath.Join(beside, "run.log"))
+	link(t, "ops", beside)
+	_, err = f.delete("ops", persisfile.DeleteProjectOptions{})
+	require.NoError(t, err)
+	assert.NoDirExists(t, beside)
 }
 
 // changeOnGet is a collection whose first read of record id is followed by

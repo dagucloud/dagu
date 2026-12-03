@@ -445,8 +445,8 @@ const setApartDirName = ".projects"
 
 // linkedState returns the state that the links migration made for p, a
 // migrated project, lead to: each of p's state roots that is a link to
-// .projects/<name> in the real directory of the default project's same
-// root, on another file system, and that records no other project. A link
+// where migratedStateTarget places it for the default project's same root,
+// on another file system, and that records no other project. A link
 // that leads anywhere else is not followed. A folder whose record cannot
 // be read refuses the delete.
 func linkedState(cfg *config.Config, paths config.ProjectPaths, p project.Project) ([]string, error) {
@@ -469,7 +469,7 @@ func linkedState(cfg *config.Config, paths config.ProjectPaths, p project.Projec
 			continue
 		}
 		from, err := filepath.EvalSymlinks(root.From)
-		if err != nil || target != filepath.Join(from, setApartDirName, p.Name) {
+		if err != nil || target != migratedStateTarget(from, p.Name) {
 			continue
 		}
 		// A folder that records a project must record p.
@@ -485,6 +485,18 @@ func linkedState(cfg *config.Config, paths config.ProjectPaths, p project.Projec
 		targets = append(targets, target)
 	}
 	return targets, nil
+}
+
+// migratedStateTarget returns where migration keeps the state of the
+// project called name that moves from the default project's root, whose
+// real directory is from: .projects/<name> in it, or beside it when it is
+// itself .projects/default. It follows the rule of linkStateRoots in the
+// migration package.
+func migratedStateTarget(from, name string) string {
+	if filepath.Base(from) == project.DefaultName && filepath.Base(filepath.Dir(from)) == setApartDirName {
+		return filepath.Join(filepath.Dir(from), name)
+	}
+	return filepath.Join(from, setApartDirName, name)
 }
 
 // removeLinkedState removes the state that migration links of p lead to,
