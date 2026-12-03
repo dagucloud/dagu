@@ -651,16 +651,24 @@ func TestFailsAtOnce(t *testing.T) {
 	}
 }
 
+// A rejection of the stored token refreshes it, unless the token was
+// obtained under a minute ago.
 func TestRejected(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
-		name      string
-		rejected  string
+		name     string
+		rejected string
+		// age is how long ago the stored token was obtained, zero when
+		// unknown, and expiresIn how long it stays valid.
+		age       time.Duration
+		expiresIn time.Duration
 		wantToken string
 		wantCalls int
 	}{
-		{name: "Stored", rejected: "at-1", wantToken: "at-2", wantCalls: 1},
-		{name: "Older", rejected: "at-0", wantToken: "at-1"},
+		{name: "Stored", rejected: "at-1", expiresIn: time.Hour, wantToken: "at-2", wantCalls: 1},
+		{name: "Older", rejected: "at-0", expiresIn: time.Hour, wantToken: "at-1"},
+		{name: "Recent", rejected: "at-1", age: 10 * time.Second, expiresIn: time.Hour, wantToken: "at-1"},
+		{name: "PastFloor", rejected: "at-1", age: 2 * time.Minute, expiresIn: time.Hour, wantToken: "at-2", wantCalls: 1},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -669,7 +677,12 @@ func TestRejected(t *testing.T) {
 				grantToken(w, "at-2", "rt-1")
 			})
 			f.update(t, func(st *connection.TokenState) {
-				st.AccessTokens[""] = connection.AccessToken{Token: "at-1", ExpiresAt: time.Now().Add(time.Hour)}
+				now := time.Now()
+				at := connection.AccessToken{Token: "at-1", ExpiresAt: now.Add(tt.expiresIn)}
+				if tt.age > 0 {
+					at.IssuedAt = now.Add(-tt.age)
+				}
+				st.AccessTokens[""] = at
 			})
 			b := f.process(t, cacheTokens)
 			token, _, err := b.Token(f.ctx(t), f.conn, "", minTTL)
@@ -682,6 +695,53 @@ func TestRejected(t *testing.T) {
 			assert.Equal(t, tt.wantCalls, f.endpoint.calls())
 		})
 	}
+}
+
+// A server that refuses every token causes one refresh, and another only
+// once the refreshed token is a minute old.
+func TestRejectedRefreshFloor(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, func(w http.ResponseWriter, _ tokenRequest) {
+		grantToken(w, "at-2", "rt-1")
+	})
+	b := f.process(t, cacheTokens)
+	token, _, err := b.Token(f.ctx(t), f.conn, "", minTTL)
+	require.NoError(t, err)
+	require.Equal(t, "at-2", token)
+	require.Equal(t, 1, f.endpoint.calls())
+
+	for range 3 {
+		token, _, err = b.Rejected(f.ctx(t), f.conn, "", "at-2", minTTL)
+		require.NoError(t, err)
+		assert.Equal(t, "at-2", token)
+	}
+	assert.Equal(t, 1, f.endpoint.calls())
+
+	f.update(t, func(st *connection.TokenState) {
+		at := st.AccessTokens[""]
+		at.IssuedAt = time.Now().Add(-2 * time.Minute)
+		st.AccessTokens[""] = at
+	})
+	_, _, err = b.Rejected(f.ctx(t), f.conn, "", "at-2", minTTL)
+	require.NoError(t, err)
+	assert.Equal(t, 2, f.endpoint.calls())
+}
+
+// A rejected token obtained under a minute ago that runs low refreshes, as
+// it does on any request.
+func TestRejectedRecentExpiring(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, func(w http.ResponseWriter, _ tokenRequest) {
+		grantToken(w, "at-2", "rt-1")
+	})
+	f.update(t, func(st *connection.TokenState) {
+		now := time.Now()
+		st.AccessTokens[""] = connection.AccessToken{Token: "at-1", ExpiresAt: now.Add(10 * time.Second), IssuedAt: now.Add(-30 * time.Second)}
+	})
+	token, _, err := f.process(t).Rejected(f.ctx(t), f.conn, "", "at-1", minTTL)
+	require.NoError(t, err)
+	assert.Equal(t, "at-2", token)
+	assert.Equal(t, 1, f.endpoint.calls())
 }
 
 // A run process stops serving a cached token once a resource rejected it.
