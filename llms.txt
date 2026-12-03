@@ -1660,7 +1660,7 @@ steps:
 
 ## chat.completion
 
-Send a prompt to a model and print the reply. `with.prompt` (or `with.messages`) is required; every other `with` key (`provider`, `model`, `system`, `dags`, `max_tool_iterations`, `stream`, `thinking`, `web_search`, `files`, `max_file_chars`) configures the model and replaces the DAG-level `llm` block entirely. `with.model` can be a list of `{provider, name}` entries tried in order.
+Send a prompt to a model and print the reply. `with.prompt` (or `with.messages`) is required; every other `with` key (`provider`, `model`, `system`, `dags`, `max_tool_iterations`, `max_tools`, `tool_result_max_bytes`, `stream`, `thinking`, `web_search`, `files`, `max_file_chars`) configures the model and replaces the DAG-level `llm` block entirely. `with.model` can be a list of `{provider, name}` entries tried in order.
 
 `with.dags` offers other DAGs to the model as tools, as a list of `{name: <dag>}` entries; the tool name is the DAG name with each character outside `[A-Za-z0-9_-]` replaced by `_`. The older list form `tools: [<dag>, ...]` still works but is deprecated, and `dagu validate` warns about it; do not set both.
 
