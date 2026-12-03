@@ -126,6 +126,9 @@ type SMTPConfig struct {
 	OAuth         *oauthconfig.Config `json:"oauth,omitempty"`
 	From          string              `json:"from,omitempty"`
 	ClearPassword bool                `json:"-"`
+	// Connection signs in with the notification connection's token in
+	// place of Password or OAuth.
+	Connection bool `json:"connection,omitempty"`
 }
 
 type RouteSet struct {
@@ -258,6 +261,7 @@ type PublicSMTPConfig struct {
 	Port               string                 `json:"port,omitempty"`
 	Username           string                 `json:"username,omitempty"`
 	OAuth              *PublicSMTPOAuthConfig `json:"oauth,omitempty"`
+	Connection         bool                   `json:"connection,omitempty"`
 	From               string                 `json:"from,omitempty"`
 	PasswordConfigured bool                   `json:"passwordConfigured"`
 }
@@ -554,8 +558,18 @@ func normalizeSMTPConfig(cfg *SMTPConfig) (*SMTPConfig, error) {
 	cfg.Port = strings.TrimSpace(cfg.Port)
 	cfg.Username = strings.TrimSpace(cfg.Username)
 	cfg.From = strings.TrimSpace(cfg.From)
-	if cfg.Host == "" && cfg.Port == "" && cfg.Username == "" && cfg.Password == "" && cfg.OAuth == nil && cfg.From == "" {
+	if cfg.Host == "" && cfg.Port == "" && cfg.Username == "" && cfg.Password == "" && cfg.OAuth == nil && !cfg.Connection && cfg.From == "" {
 		return nil, nil
+	}
+	if cfg.Connection {
+		// The connection's bound hosts decide where its token may go, so
+		// the host stays, and XOAUTH2 names the user.
+		switch {
+		case cfg.Password != "" || cfg.OAuth != nil:
+			return nil, fmt.Errorf("%w: smtp connection cannot be combined with password or oauth", ErrInvalidSettings)
+		case cfg.Username == "":
+			return nil, fmt.Errorf("%w: smtp username is required with connection", ErrInvalidSettings)
+		}
 	}
 	if cfg.OAuth != nil {
 		cfg.OAuth.Provider = strings.TrimSpace(cfg.OAuth.Provider)
@@ -935,6 +949,7 @@ func (s WorkspaceSettings) ToPublic() PublicWorkspaceSettings {
 			Host:               s.SMTP.Host,
 			Port:               s.SMTP.Port,
 			Username:           s.SMTP.Username,
+			Connection:         s.SMTP.Connection,
 			From:               s.SMTP.From,
 			PasswordConfigured: s.SMTP.Password != "",
 		}
@@ -1169,7 +1184,7 @@ func PreserveWorkspaceSecrets(next, existing *WorkspaceSettings) {
 	// OAuth identity.
 	sameServer := strings.EqualFold(strings.TrimSpace(next.SMTP.Host), strings.TrimSpace(existing.SMTP.Host)) &&
 		strings.TrimSpace(next.SMTP.Port) == strings.TrimSpace(existing.SMTP.Port)
-	if sameServer && next.SMTP.OAuth == nil && existing.SMTP.OAuth == nil && next.SMTP.Password == "" && !next.SMTP.ClearPassword {
+	if sameServer && next.SMTP.OAuth == nil && existing.SMTP.OAuth == nil && !next.SMTP.Connection && next.SMTP.Password == "" && !next.SMTP.ClearPassword {
 		next.SMTP.Password = existing.SMTP.Password
 	}
 	if !sameSMTPOAuthIdentity(next.SMTP, existing.SMTP) {

@@ -475,6 +475,19 @@ steps:
 			wantErr: "did not validate",
 		},
 		{
+			// A run checks the connection before any value is evaluated.
+			name: "RejectActionHTTPRequestConnectionReference",
+			spec: `
+steps:
+  - action: http.request
+    with:
+      connection: ${CONNECTION}
+      method: GET
+      url: https://api.example.com/items
+`,
+			wantErr: "did not validate",
+		},
+		{
 			name: "ActionMCPCallConnection",
 			spec: `
 steps:

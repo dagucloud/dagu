@@ -21,6 +21,16 @@ type Key struct {
 	Name      string
 }
 
+// NotificationName is the name of the notification connection, the one
+// connection that the notification SMTP settings own.
+const NotificationName = "notifications"
+
+// NotificationKey returns the key of the notification connection, which
+// belongs to no workspace.
+func NotificationKey() Key {
+	return Key{Name: NotificationName}
+}
+
 // Connection is the metadata of one authorized account. Its tokens are in
 // its TokenState.
 type Connection struct {

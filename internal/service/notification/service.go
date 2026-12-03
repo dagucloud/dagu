@@ -32,6 +32,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/mailer"
 	"github.com/dagucloud/dagu/v2/internal/cmn/netutil"
 	"github.com/dagucloud/dagu/v2/internal/cmn/stringutil"
+	"github.com/dagucloud/dagu/v2/internal/connection/broker"
 	"github.com/dagucloud/dagu/v2/internal/eventstore"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	notificationmodel "github.com/dagucloud/dagu/v2/internal/notification"
@@ -56,6 +57,8 @@ type Service struct {
 	// projectsEnabled keeps a DAG's workspace label from choosing its
 	// route set.
 	projectsEnabled bool
+	// connections hands out the notification connection, or nil.
+	connections broker.Connections
 }
 
 type TestResult struct {
@@ -1515,27 +1518,10 @@ func (s *Service) sendEmail(ctx context.Context, target notificationmodel.Target
 	if target.Email.AttachLogs {
 		attachments = logAttachments(events)
 	}
-	mailerConfig, err := mailer.BuildConfig(
-		workspaceSettings.SMTP.Host,
-		workspaceSettings.SMTP.Port,
-		workspaceSettings.SMTP.Username,
-		workspaceSettings.SMTP.Password,
-		workspaceSettings.SMTP.OAuth,
-	)
-	if err != nil {
-		return fmt.Errorf("invalid SMTP configuration: %w", err)
-	}
-	err = mailer.New(mailerConfig).SendWithRecipients(
-		ctx,
-		from,
-		target.Email.To,
-		target.Email.Cc,
-		target.Email.Bcc,
-		subject,
-		emailBodyForEvents(target.Email.BodyTemplate, events, s.publicURL()),
-		attachments,
-	)
-	return err
+	body := emailBodyForEvents(target.Email.BodyTemplate, events, s.publicURL())
+	return s.sendSMTP(ctx, workspaceSettings.SMTP, func(client *mailer.Client) error {
+		return client.SendWithRecipients(ctx, from, target.Email.To, target.Email.Cc, target.Email.Bcc, subject, body, attachments)
+	})
 }
 
 func logAttachments(events []chatbridge.NotificationEvent) []string {
