@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"slices"
 	"time"
@@ -433,13 +434,16 @@ func (s runStopper) stopNewerAttempt(ctx context.Context, target stopTarget, att
 			}
 		} else {
 			// A worker attempt ends once a newer one supersedes it or the run
-			// is removed.
-			newer, gone, err := s.newerAttempts(ctx, target.status.DAGRun(), attempt.ID())
-			if err != nil {
-				return err
+			// is removed. Only a missing status file is waited for.
+			newer, gone, listErr := s.newerAttempts(ctx, target.status.DAGRun(), attempt.ID())
+			if listErr != nil {
+				return listErr
 			}
 			if gone || len(newer) > 0 {
 				return nil
+			}
+			if !statusMissing(err) {
+				return fmt.Errorf("failed to read the status of attempt %s: %w", attempt.ID(), err)
 			}
 		}
 		if err := waitStopPoll(ctx); err != nil {
@@ -486,18 +490,6 @@ func (s runStopper) stopAttempt(ctx context.Context, target stopTarget) error {
 // its process lives.
 func (s runStopper) isRunning(ctx context.Context, target stopTarget) (bool, error) {
 	st := target.status
-	if !isLocalRun(st) {
-		// A worker attempt that a newer attempt superseded can keep a running
-		// status for good, as the coordinator rejects its final report, and
-		// a run that was removed has no status left to read.
-		newer, gone, err := s.newerAttempts(ctx, st.DAGRun(), st.AttemptID)
-		if err != nil {
-			return false, err
-		}
-		if gone || len(newer) > 0 {
-			return false, nil
-		}
-	}
 	dagStatus, err := s.cli.GetCurrentStatus(ctx, s.dag, st.DAGRunID)
 	if err == nil && dagStatus.AttemptID == st.AttemptID {
 		return dagStatus.Status == ir.Running, nil
@@ -506,13 +498,7 @@ func (s runStopper) isRunning(ctx context.Context, target stopTarget) (bool, err
 	// that hosts runs in itself outlives the attempts it ran.
 	own, ownErr := target.attempt.ReadStatus(ctx)
 	if !isLocalRun(st) {
-		if ownErr == nil {
-			return own.Status == ir.Running, nil
-		}
-		// The attempt's file cannot be read, as while it is replaced. No
-		// record on this host tells whether it runs, so it is waited for
-		// until the file reads again.
-		return true, nil
+		return s.isWorkerAttemptRunning(ctx, st, own, ownErr)
 	}
 	if ownErr == nil && own.Status != ir.Running {
 		return false, nil
@@ -526,6 +512,35 @@ func (s runStopper) isRunning(ctx context.Context, target stopTarget) (bool, err
 	}
 	matched, _, _ := procutil.MatchesStartTime(int(st.PID), st.PIDStartedAt)
 	return matched, nil
+}
+
+// isWorkerAttemptRunning reports whether a worker attempt still runs once the
+// run's latest status turned out to be another attempt's, or unreadable. No
+// record on this host tells whether a worker attempt runs. A newer attempt
+// supersedes it, and the coordinator then rejects its final report, so its
+// status can read running for good. A removed run has no status left to
+// read. Otherwise its own status decides, and a status file that is missing,
+// as while it is replaced, is waited for until it reads again.
+func (s runStopper) isWorkerAttemptRunning(ctx context.Context, st, own *ir.DAGRunStatus, ownErr error) (bool, error) {
+	newer, gone, err := s.newerAttempts(ctx, st.DAGRun(), st.AttemptID)
+	switch {
+	case err != nil:
+		return false, err
+	case gone || len(newer) > 0:
+		return false, nil
+	case ownErr == nil:
+		return own.Status == ir.Running, nil
+	case statusMissing(ownErr):
+		return true, nil
+	default:
+		return false, fmt.Errorf("failed to read the status of attempt %s: %w", st.AttemptID, ownErr)
+	}
+}
+
+// statusMissing reports whether a status read failed because the status file
+// does not exist, as while it is replaced.
+func statusMissing(err error) bool {
+	return errors.Is(err, os.ErrNotExist)
 }
 
 // waitStopPoll waits one poll interval, or returns the context's error once

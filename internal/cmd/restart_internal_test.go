@@ -551,6 +551,64 @@ func TestRestartStopRemovedWorkerRun(t *testing.T) {
 	requireStopReturns(t, stop)
 }
 
+// A worker attempt's status file that cannot be parsed is not a file being
+// replaced, so the restart fails on it instead of waiting.
+func TestRestartStopCorruptWorkerStatus(t *testing.T) {
+	t.Parallel()
+
+	th := test.Setup(t)
+	dag := th.DAG(t, "steps:\n  - run: echo hold\n")
+	const runID = "worker-corrupt"
+	attempt := writeAttempt(t, th, dag.DAG, runID, time.Now().Add(-time.Minute), false, ir.Running, 0, 0, ir.WithWorkerID("worker-1"))
+	stop := startStop(t, th, dag.DAG, attempt)
+
+	require.NoError(t, os.WriteFile(statusFilePath(t, th, attempt.ID()), []byte(`{"name":"cut short`), 0o600))
+	select {
+	case err := <-stop.done:
+		require.Error(t, err)
+	case <-time.After(10 * time.Second):
+		require.FailNow(t, "the restart kept waiting on a status that cannot be parsed")
+	}
+}
+
+// While a worker attempt reads as the run's latest, the restart polls it
+// without listing the run's attempts, which walks the run history.
+func TestRestartStopWorkerPollListsNoAttempts(t *testing.T) {
+	t.Parallel()
+
+	th := test.Setup(t, test.WithCaptureLoggingOutput())
+	dag := th.DAG(t, "steps:\n  - run: echo hold\n")
+	const runID = "worker-poll"
+	startedAt := time.Now().Add(-time.Minute)
+	attempt := writeAttempt(t, th, dag.DAG, runID, startedAt, false, ir.Running, 0, 0, ir.WithWorkerID("worker-1"))
+	read, err := attempt.ReadStatus(th.Context)
+	require.NoError(t, err)
+
+	lister := &countingListCalls{attemptLister: th.DAGRunRepository}
+	stopper := runStopper{cli: th.DAGRunMgr, procs: th.ProcRepository, attempts: lister, dag: dag.DAG}
+	stopped := make(chan error, 1)
+	go func() { stopped <- stopper.stop(th.Context, stopTarget{attempt: attempt, status: read}) }()
+	// Each stop the restart sends logs a line.
+	require.Eventually(t, func() bool {
+		return strings.Count(th.LoggingOutput.String(), "Stopping DAG") >= 3
+	}, 10*time.Second, 10*time.Millisecond)
+	require.Zero(t, lister.calls.Load(), "the restart listed the run's attempts while it polled")
+
+	endAttempt(t, th, dag.DAG, runID, attempt, startedAt, ir.WithWorkerID("worker-1"))
+	require.NoError(t, <-stopped)
+}
+
+// countingListCalls counts the listings of a run's attempts.
+type countingListCalls struct {
+	attemptLister
+	calls atomic.Int32
+}
+
+func (l *countingListCalls) ListAttempts(ctx context.Context, ref ir.DAGRunRef) ([]dagrun.Attempt, error) {
+	l.calls.Add(1)
+	return l.attemptLister.ListAttempts(ctx, ref)
+}
+
 // requireStopReturns requires the restart's stop to return without an error.
 func requireStopReturns(t *testing.T, stop *backgroundStop) {
 	t.Helper()
