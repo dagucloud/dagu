@@ -144,31 +144,41 @@ func TestResumeAdmissionSuperseded(t *testing.T) {
 	}
 }
 
+// Another request changes the admission after publication fails and before
+// rollback. The timestamp stays identical so only the admission separates it.
+// An acknowledged admission may already be handed off with the run still
+// queued; rolling it back to waiting would let a repeat run it again.
 func TestResumeAdmissionRollbackIdentity(t *testing.T) {
-	status := &ir.DAGRunStatus{Name: "resume", DAGRunID: "run", AttemptID: "attempt", Status: ir.Waiting}
-	backend := &stubDAGRunStore{status: cloneDAGRunStatus(status)}
-	var originalID, queuedAt string
-	backend.beforeCAS = func() {
-		if backend.casCalls != 3 {
-			return
-		}
-		// A different admission wins after publication fails, before rollback.
-		// Keep its timestamp identical so only the durable identity separates it.
-		require.NotNil(t, backend.status.ResumeAdmission)
-		originalID, queuedAt = backend.status.ResumeAdmission.ID, backend.status.QueuedAt
-		backend.status.ResumeAdmission = &ir.ResumeAdmission{ID: originalID + "-new"}
+	for _, change := range []string{"new admission", "acknowledged"} {
+		t.Run(change, func(t *testing.T) {
+			status := &ir.DAGRunStatus{Name: "resume", DAGRunID: "run", AttemptID: "attempt", Status: ir.Waiting}
+			backend := &stubDAGRunStore{status: cloneDAGRunStatus(status)}
+			var want *ir.ResumeAdmission
+			var queuedAt string
+			backend.beforeCAS = func() {
+				if backend.casCalls != 3 {
+					return
+				}
+				require.NotNil(t, backend.status.ResumeAdmission)
+				queuedAt = backend.status.QueuedAt
+				want = &ir.ResumeAdmission{ID: backend.status.ResumeAdmission.ID, Admitted: true}
+				if change == "new admission" {
+					want = &ir.ResumeAdmission{ID: want.ID + "-new"}
+				}
+				backend.status.ResumeAdmission = &ir.ResumeAdmission{ID: want.ID, Admitted: want.Admitted}
+			}
+			repository := persis.NewDAGRunRepository(backend, nil, persis.DAGRunRepositoryOptions{})
+			failure := errors.New("queue write failed")
+			created, err := queue.EnqueueRetry(t.Context(), repository, &failedAdmissionStore{err: failure}, nil, status, queue.EnqueueRetryOptions{Resume: true})
+			require.ErrorIs(t, err, failure)
+			require.ErrorIs(t, err, queue.ErrRetryStaleLatest)
+			assert.False(t, created)
+			require.NotNil(t, want)
+			assert.Equal(t, ir.Queued, backend.status.Status)
+			assert.Equal(t, queuedAt, backend.status.QueuedAt)
+			assert.Equal(t, want, backend.status.ResumeAdmission)
+		})
 	}
-	repository := persis.NewDAGRunRepository(backend, nil, persis.DAGRunRepositoryOptions{})
-	failure := errors.New("queue write failed")
-	created, err := queue.EnqueueRetry(t.Context(), repository, &failedAdmissionStore{err: failure}, nil, status, queue.EnqueueRetryOptions{Resume: true})
-	require.ErrorIs(t, err, failure)
-	require.ErrorIs(t, err, queue.ErrRetryStaleLatest)
-	assert.False(t, created)
-	require.NotEmpty(t, originalID)
-	assert.Equal(t, ir.Queued, backend.status.Status)
-	assert.Equal(t, queuedAt, backend.status.QueuedAt)
-	require.NotNil(t, backend.status.ResumeAdmission)
-	assert.Equal(t, originalID+"-new", backend.status.ResumeAdmission.ID)
 }
 
 func TestResumeAdmissionWriteFailure(t *testing.T) {
