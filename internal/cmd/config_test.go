@@ -54,6 +54,17 @@ func TestConfigCommand(t *testing.T) {
 		assert.Contains(t, out, "Processes:")
 	})
 
+	t.Run("ShowsTheAgentToolsBlock", func(t *testing.T) {
+		out := runConfigCmd(t)
+		assert.Contains(t, out, "Agent tools (key, value that applies, source):")
+		for _, want := range []string{
+			"agent_tools.max_tools:", "64",
+			"agent_tools.tool_result_max_bytes:", "524288", "default",
+		} {
+			assert.Contains(t, out, want)
+		}
+	})
+
 	t.Run("ShowsConfiguredPaths", func(t *testing.T) {
 		out := runConfigCmd(t)
 		assert.Contains(t, out, th.Config.Paths.DAGsDir)

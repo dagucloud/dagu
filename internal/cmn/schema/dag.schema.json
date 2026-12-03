@@ -7153,6 +7153,18 @@
         "tools": {
           "$ref": "#/definitions/toolList"
         },
+        "max_tools": {
+          "type": "integer",
+          "minimum": 1,
+          "default": 64,
+          "description": "Maximum number of tools in the effective catalog of the step. A larger catalog fails the step. The default is the key agent_tools.max_tools of the Dagu configuration."
+        },
+        "tool_result_max_bytes": {
+          "type": "integer",
+          "minimum": 0,
+          "default": 524288,
+          "description": "Maximum size in bytes of one tool result sent to the model. Set to zero to disable the limit. The default is the key agent_tools.tool_result_max_bytes of the Dagu configuration."
+        },
         "max_context_tokens": {
           "type": "integer",
           "minimum": 0,
@@ -8409,6 +8421,12 @@
         },
         "tools": {
           "$ref": "#/definitions/llmConfig/properties/tools"
+        },
+        "max_tools": {
+          "$ref": "#/definitions/llmConfig/properties/max_tools"
+        },
+        "tool_result_max_bytes": {
+          "$ref": "#/definitions/llmConfig/properties/tool_result_max_bytes"
         },
         "files": {
           "$ref": "#/definitions/modelFiles"

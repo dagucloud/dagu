@@ -213,6 +213,9 @@
     "browser": {
       "$ref": "#/definitions/BrowserDef"
     },
+    "agent_tools": {
+      "$ref": "#/definitions/AgentToolsDef"
+    },
     "proc": {
       "$ref": "#/definitions/ProcDef"
     },
@@ -1235,6 +1238,25 @@
           "items": {
             "type": "string"
           }
+        }
+      }
+    },
+    "AgentToolsDef": {
+      "type": "object",
+      "description": "Limits of the tool catalog of an agent step. They are the defaults of each step of the process. The block is closed: an unknown key stops Dagu at start. The file is the only source of these values.",
+      "additionalProperties": false,
+      "properties": {
+        "max_tools": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "The most tools in the effective catalog of a step. A larger catalog fails the step.",
+          "default": 64
+        },
+        "tool_result_max_bytes": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "The size limit of one tool result that goes to the model. Zero means no limit.",
+          "default": 524288
         }
       }
     },

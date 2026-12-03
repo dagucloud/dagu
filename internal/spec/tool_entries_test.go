@@ -180,6 +180,26 @@ steps:
 
 // An error names the path as the author wrote it, and never prints a value
 // other than a name.
+func TestToolLimitsReachTheStep(t *testing.T) {
+	t.Parallel()
+
+	cfg, err := loadToolDAG(t, `
+      dags: [{name: lookup}]
+      max_tools: 3
+      tool_result_max_bytes: 0
+`)
+	require.NoError(t, err)
+	assert.Equal(t, 3, cfg.GetMaxTools())
+	assert.Equal(t, 0, cfg.GetToolResultMaxBytes())
+
+	cfg, err = loadToolDAG(t, `
+      dags: [{name: lookup}]
+`)
+	require.NoError(t, err)
+	assert.Equal(t, ir.DefaultMaxTools, cfg.GetMaxTools())
+	assert.Equal(t, ir.DefaultToolResultMaxBytes, cfg.GetToolResultMaxBytes())
+}
+
 func TestToolMapErrors(t *testing.T) {
 	t.Parallel()
 

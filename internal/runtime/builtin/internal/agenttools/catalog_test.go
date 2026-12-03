@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/dagucloud/dagu/v2/internal/ir"
+	llmpkg "github.com/dagucloud/dagu/v2/internal/llm"
 	"github.com/dagucloud/dagu/v2/internal/runctx"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -138,6 +139,30 @@ func TestBuildToolRegistryDuplicateToolNameFails(t *testing.T) {
 	assert.Equal(t, `llm.tools[1]: tool name "same" of dag:b is also the tool name of dag:a`, err.Error())
 }
 
+func TestBuildToolRegistryLimitAndNames(t *testing.T) {
+	t.Parallel()
+
+	locals := map[string]*ir.DAG{
+		"a": toolDAG("a", "A"),
+		"b": toolDAG("b", "B"),
+		"c": toolDAG("c", "C"),
+	}
+	two := 2
+	one := 1
+	entries := []ir.ToolEntry{dagEntry("a"), dagEntry("b"), dagEntry("c")}
+
+	registry, err := BuildToolRegistry(catalogContext(t, locals), &ir.LLMConfig{ToolEntries: entries})
+	require.NoError(t, err)
+	assert.Equal(t, []string{"a", "b", "c"}, toolNames(registry))
+
+	_, err = BuildToolRegistry(catalogContext(t, locals), &ir.LLMConfig{ToolEntries: entries, MaxTools: &two})
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "3 tools, above max_tools 2")
+
+	_, err = BuildToolRegistry(catalogContext(t, locals), &ir.LLMConfig{ToolEntries: entries[:1], MaxTools: &one})
+	require.NoError(t, err)
+}
+
 func TestBuildToolRegistryNameAbove64CharactersFails(t *testing.T) {
 	t.Parallel()
 
@@ -154,4 +179,38 @@ func TestBuildToolRegistryNameAbove64CharactersFails(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "llm.tools[0]: the tool name")
 	assert.Contains(t, err.Error(), "above the limit of 64")
+}
+
+func TestTruncateToolText(t *testing.T) {
+	t.Parallel()
+
+	assert.Equal(t, "short", truncateToolText("short", 100))
+	assert.Equal(t, "whole", truncateToolText("whole", 0), "zero means no limit")
+
+	long := strings.Repeat("a", 200)
+	out := truncateToolText(long, 100)
+	assert.LessOrEqual(t, len(out), 100)
+	assert.Contains(t, out, "[truncated: ")
+
+	multi := strings.Repeat("é", 100)
+	out = truncateToolText(multi, 51)
+	assert.True(t, strings.ToValidUTF8(out, "") == out, "the cut stays on a character boundary")
+	assert.LessOrEqual(t, len(out), 51)
+
+	assert.Equal(t, "aaaa", truncateToolText(long, 4), "a limit below the marker keeps the head")
+}
+
+// The executor cuts each result that goes back to the model, an error result
+// included.
+func TestToolExecutorLimitsTheResult(t *testing.T) {
+	t.Parallel()
+
+	exec := NewToolExecutor(NewRegistryOfNames(nil), "")
+	exec.SetResultLimit(60)
+	results := exec.ExecuteToolCalls(t.Context(), []llmpkg.ToolCall{
+		{ID: "1", Type: "function", Function: llmpkg.ToolCallFunction{Name: strings.Repeat("x", 500)}},
+	})
+	require.Len(t, results, 1)
+	assert.LessOrEqual(t, len(results[0].Result.Error), 60)
+	assert.Contains(t, results[0].Result.Error, "[truncated")
 }

@@ -117,6 +117,13 @@ func (e *Executor) retryConfig() llmpkg.LogicalRetryConfig {
 	return llmpkg.DefaultLogicalRetryConfig()
 }
 
+// newToolExecutor makes the executor of the tool calls of an attempt.
+func (e *Executor) newToolExecutor(ctx context.Context, workDir string, cfg *ir.LLMConfig) *agenttools.ToolExecutor {
+	executor := agenttools.NewToolExecutor(e.toolRegistry, workDir)
+	executor.SetResultLimit(agenttools.ToolResultMaxBytes(ctx, cfg))
+	return executor
+}
+
 // newChatExecutor creates a new chat executor from a step configuration.
 func newChatExecutor(ctx context.Context, step ir.Step) (executor.Executor, error) {
 	if step.LLM == nil {
@@ -595,7 +602,7 @@ func (e *Executor) runWithToolsForModel(ctx context.Context, provider llmpkg.Pro
 	workDir := runtime.GetEnv(ctx).WorkingDir
 
 	// Initialize tool executor for running DAGs
-	e.toolExecutor = agenttools.NewToolExecutor(e.toolRegistry, workDir)
+	e.toolExecutor = e.newToolExecutor(ctx, workDir, cfg)
 
 	// Get tools in LLM format
 	tools := e.toolRegistry.ToLLMTools()

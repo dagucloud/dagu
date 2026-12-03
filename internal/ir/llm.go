@@ -134,6 +134,12 @@ type LLMConfig struct {
 	Thinking *ThinkingConfig `json:"thinking,omitempty"`
 	// ToolEntries lists the tool entries in the order written.
 	ToolEntries []ToolEntry `json:"toolEntries,omitempty"`
+	// MaxTools limits the number of tools of the effective catalog.
+	// Default is DefaultMaxTools.
+	MaxTools *int `json:"maxTools,omitempty"`
+	// ToolResultMaxBytes limits one tool result sent to the model. Zero
+	// disables the limit. Default is DefaultToolResultMaxBytes.
+	ToolResultMaxBytes *int `json:"toolResultMaxBytes,omitempty"`
 	// MaxToolIterations limits the number of tool calling rounds.
 	// Default is 10 if not specified.
 	MaxToolIterations *int `json:"maxToolIterations,omitempty"`
@@ -206,6 +212,14 @@ func (c *LLMConfig) GetMaxFileChars() int {
 	return *c.MaxFileChars
 }
 
+// Default limits of the tool catalog of a chat step.
+const (
+	// DefaultMaxTools is the default size limit of the effective catalog.
+	DefaultMaxTools = 64
+	// DefaultToolResultMaxBytes is the default size limit of one tool result.
+	DefaultToolResultMaxBytes = 524288
+)
+
 // UnmarshalJSON reads the tool DAGs of a dag.json written before tool
 // entries, a list of names in the field tools, as entries of the list form.
 func (c *LLMConfig) UnmarshalJSON(data []byte) error {
@@ -231,6 +245,23 @@ func (c *LLMConfig) UnmarshalJSON(data []byte) error {
 // HasTools returns true if tools are configured.
 func (c *LLMConfig) HasTools() bool {
 	return len(c.ToolEntries) > 0
+}
+
+// GetMaxTools returns the size limit of the effective catalog.
+func (c *LLMConfig) GetMaxTools() int {
+	if c.MaxTools == nil {
+		return DefaultMaxTools
+	}
+	return *c.MaxTools
+}
+
+// GetToolResultMaxBytes returns the size limit of one tool result. Zero means
+// no limit.
+func (c *LLMConfig) GetToolResultMaxBytes() int {
+	if c.ToolResultMaxBytes == nil {
+		return DefaultToolResultMaxBytes
+	}
+	return *c.ToolResultMaxBytes
 }
 
 // GetModels returns the ordered list of models to try.

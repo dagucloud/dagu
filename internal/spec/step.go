@@ -337,6 +337,11 @@ type llmConfig struct {
 	// Tools is the list form of the DAG tools, a list of DAG names. It is
 	// deprecated: the key dags replaces it. The loader parses the raw value.
 	Tools any `yaml:"tools,omitempty"`
+	// MaxTools limits the size of the effective tool catalog (default: 64).
+	MaxTools *int `yaml:"max_tools,omitempty"`
+	// ToolResultMaxBytes limits one tool result sent to the model (default:
+	// 524288). Zero disables the limit.
+	ToolResultMaxBytes *int `yaml:"tool_result_max_bytes,omitempty"`
 	// MaxToolIterations limits tool calling rounds (default: 10).
 	MaxToolIterations *int `yaml:"max_tool_iterations,omitempty"`
 	// MaxContextTokens activates agent observation aging at this prompt size.
@@ -2812,6 +2817,9 @@ func llmConfigOf(cfg *llmConfig) (*ir.LLMConfig, error) {
 	if err != nil {
 		return nil, err
 	}
+	if err := validateToolLimits(cfg); err != nil {
+		return nil, err
+	}
 
 	return &ir.LLMConfig{
 		Provider:          cfg.Provider,
@@ -2831,7 +2839,23 @@ func llmConfigOf(cfg *llmConfig) (*ir.LLMConfig, error) {
 		WebSearch:         buildWebSearchConfig(cfg.WebSearch),
 		Files:             cfg.Files.Values(),
 		MaxFileChars:      cfg.MaxFileChars,
+
+		MaxTools:           cfg.MaxTools,
+		ToolResultMaxBytes: cfg.ToolResultMaxBytes,
 	}, nil
+}
+
+// validateToolLimits checks the size limits of the tool catalog.
+func validateToolLimits(cfg *llmConfig) error {
+	if cfg.MaxTools != nil && *cfg.MaxTools < 1 {
+		return ir.NewValidationError("llm.max_tools", *cfg.MaxTools,
+			fmt.Errorf("max_tools must be at least 1"))
+	}
+	if cfg.ToolResultMaxBytes != nil && *cfg.ToolResultMaxBytes < 0 {
+		return ir.NewValidationError("llm.tool_result_max_bytes", *cfg.ToolResultMaxBytes,
+			fmt.Errorf("tool_result_max_bytes must not be negative; 0 disables the limit"))
+	}
+	return nil
 }
 
 func validateAgentLLMLimits(cfg *llmConfig, agentRoot bool) error {

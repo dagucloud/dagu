@@ -269,6 +269,8 @@ func TestLoad_Env(t *testing.T) {
 		},
 		OpenCode: OpenCodeConfig{Executable: "opencode", EnvPassthrough: []string{}},
 		Browser:  BrowserConfig{SlotsDir: userBrowserSlotsDir(t)},
+		// The defaults of the block agent_tools have their own tests.
+		AgentTools: cfg.AgentTools,
 		Server: Server{
 			Host:         "test.example.com",
 			Port:         9876,
@@ -1220,6 +1222,8 @@ scheduler:
 		},
 		OpenCode: OpenCodeConfig{Executable: "opencode", EnvPassthrough: []string{}},
 		Browser:  BrowserConfig{SlotsDir: userBrowserSlotsDir(t)},
+		// The defaults of the block agent_tools have their own tests.
+		AgentTools: cfg.AgentTools,
 		Server: Server{
 			Host:              "0.0.0.0",
 			Port:              9090,

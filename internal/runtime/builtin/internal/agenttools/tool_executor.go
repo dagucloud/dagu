@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"unicode/utf8"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
@@ -29,7 +30,14 @@ import (
 type ToolCallResult struct {
 	Result ir.ToolResult
 	SubRun ir.SubDAGRun
+	// Failed is set when the call did not succeed: the result has an error, or
+	// the child run ended with a status other than success.
+	Failed bool
 }
+
+// failedRunText starts the content of a result when the child run of a tool
+// did not succeed.
+const failedRunText = "Tool execution failed with status: "
 
 // ToolExecutor handles the execution of tool calls by running DAGs.
 type ToolExecutor struct {
@@ -39,6 +47,10 @@ type ToolExecutor struct {
 	mu            sync.Mutex
 	runningDAGs   map[string]*executor.SubDAGExecutor
 	parentWorkDir string
+
+	// resultMaxBytes limits one tool result sent to the model. Zero means no
+	// limit.
+	resultMaxBytes int
 }
 
 // NewToolExecutor creates a new ToolExecutor with the given registry.
@@ -50,6 +62,12 @@ func NewToolExecutor(registry *ToolRegistry, workDir string) *ToolExecutor {
 	}
 }
 
+// SetResultLimit limits the size of each tool result that goes back to the
+// model. Zero means no limit.
+func (e *ToolExecutor) SetResultLimit(maxBytes int) {
+	e.resultMaxBytes = maxBytes
+}
+
 // ExecuteToolCalls executes multiple tool calls and returns the results.
 // Tool calls are executed sequentially to maintain consistency.
 // Each result includes both the tool result and sub-DAG run info for UI tracking.
@@ -58,9 +76,13 @@ func (e *ToolExecutor) ExecuteToolCalls(ctx context.Context, toolCalls []llmpkg.
 
 	for _, tc := range toolCalls {
 		result, subRun := e.executeToolCall(ctx, tc)
+		failed := result.Error != "" || strings.HasPrefix(result.Content, failedRunText)
+		result.Content = truncateToolText(result.Content, e.resultMaxBytes)
+		result.Error = truncateToolText(result.Error, e.resultMaxBytes)
 		results = append(results, ToolCallResult{
 			Result: result,
 			SubRun: subRun,
+			Failed: failed,
 		})
 	}
 
@@ -208,6 +230,32 @@ func undeclaredArg(args map[string]any, info *toolInfo) (string, bool) {
 	return "", false
 }
 
+// truncateToolText cuts text to at most maxBytes bytes of valid UTF-8 and adds
+// a marker. A limit of zero or less keeps the text whole.
+func truncateToolText(text string, maxBytes int) string {
+	if maxBytes <= 0 || len(text) <= maxBytes {
+		return text
+	}
+	marker := fmt.Sprintf("\n[truncated: %d bytes omitted]", len(text)-maxBytes)
+	if len(marker) >= maxBytes {
+		// The limit cannot hold the marker: keep the head only.
+		return utf8Prefix(text, maxBytes)
+	}
+	return utf8Prefix(text, maxBytes-len(marker)) + marker
+}
+
+// utf8Prefix returns the longest prefix of text of at most n bytes that ends
+// on a character boundary.
+func utf8Prefix(text string, n int) string {
+	if n >= len(text) {
+		return text
+	}
+	for n > 0 && !utf8.RuneStart(text[n]) {
+		n--
+	}
+	return text[:n]
+}
+
 // Kill terminates all running tool DAG executions.
 func (e *ToolExecutor) Kill(sig os.Signal) error {
 	e.mu.Lock()
@@ -276,7 +324,7 @@ func formatToolResult(result *ir.RunStatus) string {
 
 	// Check if the DAG succeeded
 	if !result.Status.IsSuccess() {
-		return fmt.Sprintf("Tool execution failed with status: %s", result.Status.String())
+		return failedRunText + result.Status.String()
 	}
 
 	// If there are outputs, return them as JSON

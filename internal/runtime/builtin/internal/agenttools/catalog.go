@@ -29,6 +29,9 @@ func BuildToolRegistry(ctx context.Context, cfg *ir.LLMConfig) (*ToolRegistry, e
 			return nil, err
 		}
 	}
+	if count, limit := len(b.registry.tools), MaxTools(ctx, cfg); count > limit {
+		return nil, fmt.Errorf("the effective tool catalog has %d tools, above max_tools %d", count, limit)
+	}
 	return b.registry, nil
 }
 
