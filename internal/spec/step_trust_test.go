@@ -824,6 +824,131 @@ steps:
 			wants: []string{"field 'steps[1].container.command[2]'", `step "gate" refers to ${steps.verify.outputs.verdict}`},
 		},
 		{
+			// A command condition gets the value written into its text.
+			name: "output variable of an untrusted step in a command precondition",
+			yaml: `
+steps:
+  - id: verify
+    untrusted: true
+    run: ./test.sh
+    output: VERDICT
+  - id: push
+    depends: [verify]
+    preconditions:
+      - condition: test "${VERDICT}" = pass
+    run: git push
+`,
+			wants: []string{"field 'steps[1].preconditions[0].condition'", `step "push" refers to the variable "VERDICT", data of the untrusted step "verify": read it as "$VERDICT"`},
+		},
+		{
+			name: "output variable of an untrusted step in an eval",
+			yaml: `
+steps:
+  - id: verify
+    untrusted: true
+    run: ./test.sh
+    output: VERDICT
+  - id: push
+    depends: [verify]
+    preconditions:
+      - eval: $VERDICT
+        expected: pass
+    run: git push
+`,
+			wants: []string{"field 'steps[1].preconditions[0].eval'", `step "push" refers to the variable "VERDICT"`},
+		},
+		{
+			// Dagu leaves a name to the shell only for sh, bash and the like.
+			name: "output variable of an untrusted step in a python script",
+			yaml: `
+steps:
+  - id: verify
+    untrusted: true
+    run: ./test.sh
+    output: VERDICT
+  - id: push
+    depends: [verify]
+    shell: python3
+    script: print("$VERDICT")
+`,
+			wants: []string{"field 'steps[1].run'", `step "push" refers to the variable "VERDICT"`},
+		},
+		{
+			// A step with no shell runs in the shell of the DAG.
+			name: "output variable of an untrusted step in a script that the DAG shell runs",
+			yaml: `
+shell: python3
+steps:
+  - id: verify
+    untrusted: true
+    run: ./test.sh
+    output: VERDICT
+  - id: push
+    depends: [verify]
+    script: print("$VERDICT")
+`,
+			wants: []string{"field 'steps[1].run'", `step "push" refers to the variable "VERDICT"`},
+		},
+		{
+			// Dagu resolves a path into a variable itself, even for bash.
+			name: "path into the output variable of an untrusted step in a bash run",
+			yaml: `
+steps:
+  - id: verify
+    untrusted: true
+    run: ./test.sh
+    output: VERDICT
+  - id: push
+    depends: [verify]
+    with:
+      shell: bash
+    run: test "${VERDICT.status}" = pass
+`,
+			wants: []string{"field 'steps[1].run'", `step "push" refers to the variable "VERDICT"`},
+		},
+		{
+			name: "env variable set from an untrusted output in a command precondition",
+			yaml: `
+steps:
+  - id: verify
+    untrusted: true
+    run: ./test.sh
+    outputs:
+      - name: verdict
+  - id: push
+    depends: [verify]
+    env:
+      - RAW: ${steps.verify.outputs.verdict}
+      - COPY: ${RAW}
+    preconditions:
+      - condition: test "$COPY" = pass
+    run: git push
+`,
+			wants: []string{"field 'steps[1].preconditions[0].condition'", `step "push" refers to the variable "COPY", data of the untrusted step "verify"`},
+		},
+		{
+			name: "foreach env set from an untrusted output in a body precondition",
+			yaml: `
+steps:
+  - id: verify
+    untrusted: true
+    run: ./test.sh
+    output: VERDICT
+  - id: each
+    depends: [verify]
+    env:
+      - V: ${VERDICT}
+    foreach:
+      items: [a]
+      steps:
+        - id: body
+          preconditions:
+            - condition: test "$V" = pass
+          run: echo ${foreach.item}
+`,
+			wants: []string{"field 'steps[1].foreach.steps[0].preconditions[0].condition'", `step "body" refers to the variable "V"`},
+		},
+		{
 			// A remote agent runs on another host, where no restricted user
 			// applies.
 			name: "untrusted on a step with a remote harness",
@@ -1001,7 +1126,8 @@ steps:
 // Spec 104, "The two allowed forms": a trusted step reads an output of an
 // untrusted step as the whole value of an env entry and uses the variable in
 // its command. An output of a trusted step stays valid in a command, and a
-// condition with expected compares the output and runs nothing.
+// condition with expected compares the output and runs nothing. The output:
+// variable of an untrusted step is valid as "$NAME" in a run that bash runs.
 func TestUntrustedOutputThroughEnv(t *testing.T) {
 	t.Parallel()
 
@@ -1012,12 +1138,16 @@ steps:
     run: ./test.sh
     outputs:
       - name: verdict
+  - id: probe
+    untrusted: true
+    run: ./probe.sh
+    output: PROBE
   - id: count
     run: echo 3
     outputs:
       - name: total
   - id: gate
-    depends: [verify, count]
+    depends: [verify, probe, count]
     env:
       - VERDICT: ${steps.verify.outputs.verdict}
     preconditions:
@@ -1025,7 +1155,7 @@ steps:
         expected: pass
     with:
       shell: bash
-    run: printf '%s %s' "$VERDICT" ${steps.count.outputs.total}
+    run: printf '%s %s %s' "$VERDICT" "$PROBE" ${steps.count.outputs.total}
     repeat_policy:
       repeat: until
       condition: ${steps.verify.outputs.verdict}

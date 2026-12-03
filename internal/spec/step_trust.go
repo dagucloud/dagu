@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/dagucloud/dagu/v2/internal/cmn/cmdutil"
 	cmnvalue "github.com/dagucloud/dagu/v2/internal/cmn/value"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/spec/types"
@@ -252,11 +253,14 @@ func validateStepTrust(dag *ir.DAG, writtenEnv types.EnvValue) ir.ErrorList {
 }
 
 // validateUntrustedOutputReferences rejects a reference to an output of an
-// untrusted step in a field whose text runs as a command (Spec 104). Dagu
-// writes the value into that text, so the value would run as code with the
-// rights of the worker.
+// untrusted step in a field whose text runs as a command (Spec 104), and a
+// reference by name to a variable that holds such an output: the output:
+// variable of the step, or an env entry set from the output. Dagu writes the
+// value into that text, so the value would run as code with the rights of the
+// worker. Only a plain $NAME that Dagu leaves to the shell stays valid.
 func validateUntrustedOutputReferences(dag *ir.DAG, steps []trustStep) ir.ErrorList {
 	sources := make(map[string]string)
+	variables := make(map[string]string)
 	for _, ts := range steps {
 		if !ts.step.IsUntrusted() {
 			continue
@@ -265,32 +269,113 @@ func validateUntrustedOutputReferences(dag *ir.DAG, steps []trustStep) ir.ErrorL
 		if ts.step.ID != "" {
 			sources[ts.step.ID] = ts.step.Name
 		}
+		if ts.step.Output != "" {
+			variables[ts.step.Output] = ts.step.Name
+		}
 	}
 	if len(sources) == 0 {
 		return nil
 	}
+	byPath := untrustedEnvVariables(steps, sources, variables)
 	var errs ir.ErrorList
 	reported := make(map[string]struct{})
+	report := func(field ReferenceField, what, source, hint string) {
+		key := field.OwnerStepPath + "\x00" + what
+		if _, done := reported[key]; done {
+			return
+		}
+		reported[key] = struct{}{}
+		errs = append(errs, ir.NewValidationError(field.noticeFieldPath(), nil,
+			fmt.Errorf("step %q refers to %s, data of the untrusted step %q: %s in a run that sh or bash runs on this host",
+				field.OwnerStepName, what, source, hint)))
+	}
 	for _, field := range ReferenceFields(dag) {
 		if field.OwnerStepPath == "" || !field.runsAsCommand() {
 			continue
 		}
 		for _, ref := range field.Field.StepTextReferences(field.Value) {
-			source, ok := sources[ref.StepName]
+			if source, ok := sources[ref.StepName]; ok {
+				report(field, ref.Expression, source, `make it the whole value of an env entry, and read it as "$NAME"`)
+			}
+		}
+		owner := byPath[field.OwnerStepPath]
+		leftToShell := field.Field.ReachesShell() && owner.step != nil && shellReadsNames(dag, owner.step)
+		for _, name := range cmnvalue.InsertedEnvNames(field.Value, leftToShell) {
+			source, ok := variables[name]
 			if !ok {
-				continue
+				source, ok = owner.env[name]
 			}
-			key := field.OwnerStepPath + "\x00" + ref.Expression
-			if _, done := reported[key]; done {
-				continue
+			if ok {
+				report(field, fmt.Sprintf("the variable %q", name), source, fmt.Sprintf(`read it as "$%s"`, name))
 			}
-			reported[key] = struct{}{}
-			errs = append(errs, ir.NewValidationError(field.noticeFieldPath(), nil,
-				fmt.Errorf("step %q refers to %s, data of the untrusted step %q: make it the whole value of an env entry, and read it as \"$NAME\" in a run that sh or bash runs on this host",
-					field.OwnerStepName, ref.Expression, source)))
 		}
 	}
 	return errs
+}
+
+// shellReadsNames reports whether Dagu leaves a plain $NAME in the run or the
+// script of step to the shell: the step runs a command on its host, and its
+// shell, or else the shell of the DAG, is sh, bash or another POSIX shell.
+func shellReadsNames(dag *ir.DAG, step *ir.Step) bool {
+	switch step.ExecutorConfig.Type {
+	case "", "command", "shell":
+	default:
+		return false
+	}
+	shell := step.Shell
+	if shell == "" {
+		shell = dag.Shell
+	}
+	return cmdutil.IsUnixLikeShell(shell) || cmdutil.IsNixShell(shell)
+}
+
+// untrustedEnvStep is a step with the names of its env entries that hold data
+// of an untrusted step, each with that step.
+type untrustedEnvStep struct {
+	step *ir.Step
+	env  map[string]string
+}
+
+// untrustedEnvVariables maps the path of each step, foreach body steps at any
+// depth included, to the step and its env entries that hold data of an
+// untrusted step. sources maps the name and the ID of each untrusted step to
+// its name, and variables maps the output: variable of each to its name. A
+// body step also gets the env of its foreach step.
+func untrustedEnvVariables(steps []trustStep, sources, variables map[string]string) map[string]untrustedEnvStep {
+	byPath := make(map[string]untrustedEnvStep)
+	var walk func(path string, step *ir.Step, inherited map[string]string)
+	walk = func(path string, step *ir.Step, inherited map[string]string) {
+		env := maps.Clone(inherited)
+		if env == nil {
+			env = make(map[string]string)
+		}
+		for i, entry := range step.Env {
+			name, value, _ := strings.Cut(entry, "=")
+			for _, ref := range cmnvalue.StepEnvField(fmt.Sprintf("%s.env[%d]", path, i)).StepTextReferences(value) {
+				if source, ok := sources[ref.StepName]; ok {
+					env[name] = source
+				}
+			}
+			for _, ref := range cmnvalue.InsertedEnvNames(value, false) {
+				if source, ok := variables[ref]; ok {
+					env[name] = source
+				} else if source, ok := env[ref]; ok {
+					env[name] = source
+				}
+			}
+		}
+		byPath[path] = untrustedEnvStep{step: step, env: env}
+		if step.Foreach == nil {
+			return
+		}
+		for i := range step.Foreach.Steps {
+			walk(fmt.Sprintf("%s.foreach.steps[%d]", path, i), &step.Foreach.Steps[i], env)
+		}
+	}
+	for _, ts := range steps {
+		walk(ts.path, ts.step, nil)
+	}
+	return byPath
 }
 
 // withWrittenEnv returns fields with the DAG's own env entries as written.
