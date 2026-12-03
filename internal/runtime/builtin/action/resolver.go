@@ -52,8 +52,8 @@ type resolveOptions struct {
 type actionBundle struct {
 	RootDir     string
 	ResolvedRef string
-	// Offline reports that the repository of the action could not be reached,
-	// so RootDir holds the commit that the version resolved to last time.
+	// Offline reports that the version could not be read from the repository
+	// of the action, so RootDir holds the commit it resolved to last time.
 	Offline bool
 }
 

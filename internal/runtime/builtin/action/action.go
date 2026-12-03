@@ -146,7 +146,7 @@ func (e *Executor) Run(ctx context.Context) error {
 		return err
 	}
 	if bundle.Offline && e.stderr != nil {
-		_, _ = fmt.Fprintf(e.stderr, "action: the repository of the action is unreachable; running commit %s, which the version resolved to last time\n", bundle.ResolvedRef)
+		_, _ = fmt.Fprintf(e.stderr, "action: cannot read the version from the repository of the action; running commit %s, which it resolved to last time\n", bundle.ResolvedRef)
 	}
 	m, err := loadManifest(bundle.RootDir)
 	if err != nil {

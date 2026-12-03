@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -337,7 +338,7 @@ func commitGitActionRepo(t *testing.T, dir, message string) {
 // remote is when the network is down.
 func takeGitActionRepoOffline(t *testing.T, dir string) {
 	t.Helper()
-	require.NoError(t, os.Rename(filepath.Join(dir, ".git"), filepath.Join(dir, ".git-offline")))
+	require.NoError(t, fileutil.Rename(filepath.Join(dir, ".git"), filepath.Join(dir, ".git-offline")))
 }
 
 func writeManifestOnly(t *testing.T, dir, name string) {
