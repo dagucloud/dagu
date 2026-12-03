@@ -79,12 +79,14 @@ func (s *SkillSet) systemText() string {
 }
 
 // Apply adds the section Skills to the first system message of msgs, or puts a
-// system message first when there is none. The caller owns msgs.
-func (s *SkillSet) Apply(msgs []llmpkg.Message) []llmpkg.Message {
+// system message first when there is none. mask hides the secret values of the
+// run in the section, as in the rest of msgs. The caller owns msgs.
+func (s *SkillSet) Apply(msgs []llmpkg.Message, mask func(string) string) []llmpkg.Message {
 	text := s.systemText()
 	if text == "" {
 		return msgs
 	}
+	text = mask(text)
 	for i, msg := range msgs {
 		if msg.Role == llmpkg.RoleSystem {
 			msgs[i].Content = strings.TrimRight(msg.Content, "\n") + "\n\n" + text

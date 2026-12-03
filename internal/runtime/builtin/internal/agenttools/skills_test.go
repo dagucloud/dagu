@@ -85,21 +85,22 @@ func TestSkillSetApplyAddsToTheFirstSystemMessage(t *testing.T) {
 	require.NoError(t, err)
 	set := registry.SkillSet()
 
+	keep := func(text string) string { return text }
 	msgs := set.Apply([]llmpkg.Message{
 		{Role: llmpkg.RoleSystem, Content: "You help."},
 		{Role: llmpkg.RoleUser, Content: "hi"},
-	})
+	}, keep)
 	require.Len(t, msgs, 2)
 	assert.True(t, strings.HasPrefix(msgs[0].Content, "You help.\n\n## Skills"))
 
-	msgs = set.Apply([]llmpkg.Message{{Role: llmpkg.RoleUser, Content: "hi"}})
+	msgs = set.Apply([]llmpkg.Message{{Role: llmpkg.RoleUser, Content: "hi"}}, keep)
 	require.Len(t, msgs, 2)
 	assert.Equal(t, llmpkg.RoleSystem, msgs[0].Role)
 	assert.True(t, strings.HasPrefix(msgs[0].Content, "## Skills"))
 
 	var none *SkillSet
 	original := []llmpkg.Message{{Role: llmpkg.RoleUser, Content: "hi"}}
-	assert.Equal(t, original, none.Apply(original))
+	assert.Equal(t, original, none.Apply(original, keep))
 }
 
 func TestExecutor_LoadSkillRejectsAnUnknownName(t *testing.T) {

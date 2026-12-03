@@ -435,6 +435,14 @@ func maskSecretsForProvider(ctx context.Context, msgs []ir.LLMMessage) []ir.LLMM
 	return runtime.MaskSecretsForProvider(ctx, msgs)
 }
 
+// maskSecretText returns a function that masks the secret values of the run
+// in a text that joins the messages after maskSecretsForProvider.
+func maskSecretText(ctx context.Context) func(string) string {
+	return func(text string) string {
+		return maskSecretsForProvider(ctx, []ir.LLMMessage{{Content: text}})[0].Content
+	}
+}
+
 // Run executes the chat request.
 func (e *Executor) Run(ctx context.Context) error {
 	allMessages, err := e.executionMessages(ctx)
@@ -661,7 +669,7 @@ func (e *Executor) executeToolStep(
 
 	req := &llmpkg.ChatRequest{
 		Model:       cfg.Model,
-		Messages:    e.toolRegistry.SkillSet().Apply(conv.request(ctx)),
+		Messages:    e.toolRegistry.SkillSet().Apply(conv.request(ctx), maskSecretText(ctx)),
 		Temperature: cfg.Temperature,
 		MaxTokens:   cfg.MaxTokens,
 		TopP:        cfg.TopP,

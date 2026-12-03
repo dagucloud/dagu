@@ -10,6 +10,8 @@ import (
 
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	llmpkg "github.com/dagucloud/dagu/v2/internal/llm"
+	"github.com/dagucloud/dagu/v2/internal/runctx"
+	"github.com/dagucloud/dagu/v2/internal/runtime"
 	"github.com/dagucloud/dagu/v2/internal/runtime/builtin/internal/agenttools"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -65,4 +67,38 @@ func TestExecutor_LoadSkillRoundTrip(t *testing.T) {
 	for _, msg := range executor.GetMessages() {
 		assert.NotContains(t, msg.Content, "## Skills")
 	}
+}
+
+// A secret value of the run in a skill description is masked in the request,
+// as in the rest of the messages.
+func TestExecutor_SkillSectionMasksSecrets(t *testing.T) {
+	t.Parallel()
+
+	var requests []*llmpkg.ChatRequest
+	provider := &mockProvider{
+		chatFunc: func(_ context.Context, req *llmpkg.ChatRequest) (*llmpkg.ChatResponse, error) {
+			requests = append(requests, req)
+			return &llmpkg.ChatResponse{Content: "done"}, nil
+		},
+	}
+	cfg := &ir.LLMConfig{
+		Provider: "local", Model: "m",
+		Skills: []ir.SkillEntry{{Name: "deploy", Description: "Deploy with token tok-4242", Body: "Run it."}},
+	}
+	ctx := runctx.NewContext(context.Background(), &ir.DAG{Name: "test"}, "run-1", "/tmp/log",
+		runctx.WithSecrets([]string{"DEPLOY_TOKEN=tok-4242"}))
+	ctx = runtime.WithEnv(ctx, runtime.NewEnv(ctx, ir.Step{Name: "test"}))
+	registry, err := agenttools.BuildToolRegistry(ctx, cfg)
+	require.NoError(t, err)
+	var stdout bytes.Buffer
+	executor := &Executor{stdout: &stdout, step: ir.Step{LLM: cfg}, toolRegistry: registry}
+
+	err = executor.runWithToolsForModel(ctx, provider,
+		[]ir.LLMMessage{{Role: ir.LLMRoleUser, Content: "deploy"}}, cfg)
+	require.NoError(t, err)
+
+	require.Len(t, requests, 1)
+	system := requests[0].Messages[0].Content
+	assert.Contains(t, system, "- deploy: Deploy with token *******")
+	assert.NotContains(t, system, "tok-4242")
 }
