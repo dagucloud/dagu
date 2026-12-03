@@ -1798,13 +1798,14 @@ func (a *Agent) buildOutputs(ctx context.Context, finalStatus ir.Status) *ir.DAG
 	// Mask any secrets in output values to prevent exposing sensitive data
 	// Use EnvScope.AllSecrets() for unified source tracking
 	rCtx := runtime.GetDAGContext(ctx)
-	secrets := rCtx.EnvScope.AllSecrets()
-	if len(secrets) > 0 {
-		// Convert secret envs map to the format expected by masker
-		var secretEnvs []string
-		for k, v := range secrets {
-			secretEnvs = append(secretEnvs, k+"="+v)
-		}
+	// Convert secret envs map to the format expected by masker
+	var secretEnvs []string
+	for k, v := range rCtx.EnvScope.AllSecrets() {
+		secretEnvs = append(secretEnvs, k+"="+v)
+	}
+	// A value that a step fetched is not in the scope of the run.
+	secretEnvs = append(secretEnvs, a.runSecrets.Pairs()...)
+	if len(secretEnvs) > 0 {
 		masker := masking.NewMasker(masking.SourcedEnvVars{
 			Secrets: secretEnvs,
 		})
