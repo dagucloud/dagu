@@ -45,9 +45,13 @@ fi
 case "$1" in
 install | 1)
 	found=""
-	if [ -e /usr/bin/dagu ] || [ -L /usr/bin/dagu ]; then
-		found="$found /usr/bin/dagu"
-	fi
+	# The paths the package installs, apart from its config file, which dpkg
+	# keeps after a remove, and its data directory, which is checked below.
+	for path in /usr/bin/dagu /usr/lib/dagu /usr/lib/systemd/system/dagu.service; do
+		if [ -e "$path" ] || [ -L "$path" ]; then
+			found="$found $path"
+		fi
+	done
 	# A unit masked with systemctl mask links to /dev/null and is no install.
 	if [ -f /etc/systemd/system/dagu.service ]; then
 		found="$found /etc/systemd/system/dagu.service"
