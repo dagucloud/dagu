@@ -99,8 +99,9 @@ UNINSTALL_MAC_SERVICE=0
 UNINSTALL_MULTIPLE_INSTALLS_CONFIRMED=0
 # The .deb and .rpm packages install dagu here, next to an install-owner
 # marker that names the package manager. While one is installed, it owns the
-# system-wide install: the system dagu.service, /etc/dagu, and /var/lib/dagu.
+# system-wide install: the system dagu.service, /etc/dagu, and the data dir.
 PACKAGE_INSTALL_DIR="/usr/lib/dagu"
+PACKAGE_DATA_DIR="/var/lib/dagu"
 
 usage() {
     cat <<'EOF'
@@ -804,6 +805,14 @@ system_package_owner() {
     [[ "$OS" == "linux" ]] && install_owner "${PACKAGE_INSTALL_DIR}"
 }
 
+# paths_overlap reports whether one of two paths contains the other.
+paths_overlap() {
+    local a b
+    a="$(readlink -f "$1" 2>/dev/null || printf '%s' "${1%/}")/"
+    b="$(readlink -f "$2" 2>/dev/null || printf '%s' "${2%/}")/"
+    [[ "$a" == "$b"* || "$b" == "$a"* ]]
+}
+
 # validate_install_targets stops an install that would replace or shadow
 # files that a package manager owns.
 validate_install_targets() {
@@ -814,6 +823,23 @@ validate_install_targets() {
     fi
     if owner="$(executable_owner "${INSTALL_PATH}")"; then
         ui_error "${INSTALL_PATH} belongs to ${owner}. Update it with ${owner}, or rerun with --install-dir to install elsewhere."
+        exit 1
+    fi
+}
+
+# validate_uninstall_targets stops an uninstall aimed at an install that a
+# package manager owns, since the script would remove only the rest.
+validate_uninstall_targets() {
+    local owner path
+    if [[ -n "$DAGU_INSTALL_DIR" ]]; then
+        path="${DAGU_INSTALL_DIR%/}/dagu"
+        if owner="$(executable_owner "${path}")"; then
+            ui_error "${path} belongs to ${owner}. Remove it with ${owner}."
+            exit 1
+        fi
+    fi
+    if [[ "$SERVICE_SCOPE" == "system" ]] && owner="$(system_package_owner)"; then
+        ui_error "${owner} installed the system service. Remove it with ${owner}."
         exit 1
     fi
 }
@@ -835,6 +861,9 @@ add_uninstall_dagu_home() {
     local item="$1"
     local existing
     [[ -z "$item" ]] && return 0
+    if system_package_owner >/dev/null && paths_overlap "$item" "${PACKAGE_DATA_DIR}"; then
+        return 0
+    fi
     for existing in "${UNINSTALL_DAGU_HOMES[@]:-}"; do
         [[ "$existing" == "$item" ]] && return 0
     done
@@ -1272,7 +1301,7 @@ discover_uninstall_artifacts() {
     if [[ -d "${HOME}/.dagu" ]]; then
         add_uninstall_dagu_home "${HOME}/.dagu"
     fi
-    if [[ -d "/var/lib/dagu" ]] && ! system_package_owner >/dev/null; then
+    if [[ -d "/var/lib/dagu" ]]; then
         add_uninstall_dagu_home "/var/lib/dagu"
     fi
     SERVICE_SCOPE="${requested_scope}"
@@ -2195,6 +2224,7 @@ main() {
 
     if [[ "$UNINSTALL_MODE" == "1" ]]; then
         validate_uninstall_flags
+        validate_uninstall_targets
         discover_uninstall_artifacts
         validate_uninstall_discovery
         run_uninstall_wizard
