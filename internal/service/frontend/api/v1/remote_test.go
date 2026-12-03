@@ -56,11 +56,19 @@ func serveRemoteNodeRequest(t *testing.T, server config.Server, user *auth.User,
 // It returns the local response status.
 func serveRemoteNodeRequestTo(t *testing.T, remote http.Handler, server config.Server, user *auth.User, method, path, body string, header http.Header) int {
 	t.Helper()
+	return serveRemoteNodeRequestWith(t, remote, &config.Config{Server: server}, user, method, path, body, header)
+}
+
+// serveRemoteNodeRequestWith is serveRemoteNodeRequestTo with the whole
+// configuration.
+func serveRemoteNodeRequestWith(t *testing.T, remote http.Handler, cfg *config.Config, user *auth.User, method, path, body string, header http.Header) int {
+	t.Helper()
+	server := &cfg.Server
 
 	server.APIBasePath = "/api/v1"
 	server.Auth = config.Auth{Mode: config.AuthModeBuiltin}
 	router := remoteNodeRouter(t, &API{
-		config:      &config.Config{Server: server},
+		config:      cfg,
 		authService: remoteSyncAuthService{user: user},
 	}, remote)
 
@@ -285,6 +293,52 @@ func connectionAPIPath(path string) bool {
 		}
 	}
 	return false
+}
+
+// A remote node answers a project list with its stored credential, often an
+// admin's, which shows host paths, so forwarding one needs a local admin.
+func TestRemoteNodeProjectListNeedsAdmin(t *testing.T) {
+	all := auth.AllWorkspaceAccess()
+	for _, tc := range []struct {
+		user     *auth.User
+		wantCall bool
+	}{
+		{user: &auth.User{Role: auth.RoleManager, WorkspaceAccess: all}},
+		{user: &auth.User{Role: auth.RoleAdmin, WorkspaceAccess: all}, wantCall: true},
+	} {
+		var called atomic.Bool
+		remote := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			called.Store(true)
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"projects":[]}`))
+		})
+		status := serveRemoteNodeRequestWith(t, remote, &config.Config{ProjectsEnabled: true}, tc.user,
+			http.MethodGet, "/api/v1/projects", "", nil)
+		assert.Equal(t, tc.wantCall, called.Load(), tc.user.Role)
+		if !tc.wantCall {
+			assert.Equal(t, http.StatusForbidden, status)
+		}
+	}
+}
+
+// A project delete forwards to a remote node only for an administrator
+// on a server that allows DAG writes, as the local delete needs both.
+func TestRemoteNodeProjectDeleteNeedsDAGWrites(t *testing.T) {
+	admin := &auth.User{Role: auth.RoleAdmin, WorkspaceAccess: auth.AllWorkspaceAccess()}
+	for _, writes := range []bool{false, true} {
+		var called atomic.Bool
+		remote := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			called.Store(true)
+			w.WriteHeader(http.StatusNoContent)
+		})
+		cfg := &config.Config{ProjectsEnabled: true}
+		cfg.Server.Permissions = map[config.Permission]bool{config.PermissionWriteDAGs: writes}
+		status := serveRemoteNodeRequestWith(t, remote, cfg, admin, http.MethodDelete, "/api/v1/projects/ops", "", nil)
+		assert.Equal(t, writes, called.Load(), "DAG writes %t", writes)
+		if !writes {
+			assert.Equal(t, http.StatusForbidden, status)
+		}
+	}
 }
 
 // Only the remote node knows whether its runtime profile is protected, so a run
@@ -1008,6 +1062,20 @@ func TestIsLogDownload(t *testing.T) {
 	} {
 		request := httptest.NewRequest(http.MethodGet, path, nil)
 		assert.False(t, isLogDownload(request, "/api/v1"), path)
+	}
+}
+
+// A proxied project delete gets a timeout that covers its wait for every
+// process to release the project.
+func TestIsProjectDelete(t *testing.T) {
+	assert.True(t, isProjectDelete(httptest.NewRequest(http.MethodDelete, "/api/v1/projects/ops", nil), "/api/v1"))
+	for _, request := range []*http.Request{
+		httptest.NewRequest(http.MethodPatch, "/api/v1/projects/ops", nil),
+		httptest.NewRequest(http.MethodDelete, "/api/v1/projects/", nil),
+		httptest.NewRequest(http.MethodDelete, "/api/v1/projects/ops/other", nil),
+		httptest.NewRequest(http.MethodDelete, "/api/v1/workspaces/ops", nil),
+	} {
+		assert.False(t, isProjectDelete(request, "/api/v1"), request.Method+" "+request.URL.Path)
 	}
 }
 

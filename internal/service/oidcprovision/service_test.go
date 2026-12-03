@@ -199,6 +199,10 @@ func (m *mockUserStore) Count(_ context.Context) (int64, error) {
 	return int64(len(m.users)), nil
 }
 
+func (*mockUserStore) RemoveProjectGrants(context.Context, string) error {
+	return nil
+}
+
 func TestProcessLogin_NewUser(t *testing.T) {
 	store := newMockUserStore()
 	svc, err := New(store, Config{

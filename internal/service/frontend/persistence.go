@@ -27,6 +27,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/secret"
 	authservice "github.com/dagucloud/dagu/v2/internal/service/auth"
 	"github.com/dagucloud/dagu/v2/internal/service/chatbridge"
+	apiv1 "github.com/dagucloud/dagu/v2/internal/service/frontend/api/v1"
 	"github.com/dagucloud/dagu/v2/internal/upgrade"
 	"github.com/dagucloud/dagu/v2/internal/view"
 	"github.com/dagucloud/dagu/v2/internal/wiki"
@@ -86,6 +87,9 @@ type Stores struct {
 	// RecordConnectionStatus records a status change that this process
 	// made to a connection or an OAuth app.
 	RecordConnectionStatus func(context.Context, broker.StatusChange)
+	// ProjectLifecycle creates and deletes the registry's projects. It is
+	// nil while projects are off.
+	ProjectLifecycle apiv1.ProjectLifecycle
 }
 
 // ConnectEvents passes the reports of a connect engine, which the stores
