@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -190,14 +191,11 @@ func checkDeletable(
 ) error {
 	// The state directories are removed too, with the state that links in
 	// them lead to, so none may hold a protected path either.
-	removed := append([]string{paths.DAGsDir}, paths.RecordDirs...)
-	for _, dir := range paths.RecordDirs {
-		targets, err := linkedState(dir, p)
-		if err != nil {
-			return err
-		}
-		removed = append(removed, targets...)
+	linked, err := linkedState(cfg, paths, p)
+	if err != nil {
+		return err
 	}
+	removed := slices.Concat([]string{paths.DAGsDir}, paths.RecordDirs, linked)
 	for _, dir := range removed {
 		if err := cfg.CheckProjectDAGsDir(dir); err != nil {
 			return fmt.Errorf("%w: %w", project.ErrDeleteRefused, err)
@@ -398,6 +396,14 @@ func removeProject(
 	if err := fileutil.RemoveAll(paths.DAGsDir); err != nil {
 		return fmt.Errorf("remove the DAG directory %s: %w", paths.DAGsDir, err)
 	}
+	if err := held(); err != nil {
+		return err
+	}
+	// The links lie in the state directories, so what they lead to goes
+	// first.
+	if err := removeLinkedState(server.cfg, paths, p); err != nil {
+		return err
+	}
 	for _, dir := range paths.RecordDirs {
 		if err := held(); err != nil {
 			return err
@@ -427,9 +433,6 @@ func removeStateDir(dir string, p project.Project) error {
 	if err == nil && record.ID != p.ID {
 		return nil
 	}
-	if err := removeLinkedState(dir, p); err != nil {
-		return err
-	}
 	if err := fileutil.RemoveAll(dir); err != nil {
 		return fmt.Errorf("remove the state directory %s: %w", dir, err)
 	}
@@ -440,60 +443,60 @@ func removeStateDir(dir string, p project.Project) error {
 // each project apart, under the project's name.
 const setApartDirName = ".projects"
 
-// linkedState returns the state that links in dir, a state directory of
-// p, a migrated project, lead to when it is p's own: a folder
-// .projects/<name> on another file system, where migration keeps a
-// project's logs and links them, that records no other project. A link
+// linkedState returns the state that the links migration made for p, a
+// migrated project, lead to: each of p's state roots that is a link to
+// .projects/<name> in the real directory of the default project's same
+// root, on another file system, and that records no other project. A link
 // that leads anywhere else is not followed. A folder whose record cannot
 // be read refuses the delete.
-func linkedState(dir string, p project.Project) ([]string, error) {
-	// Only migration makes such links.
+func linkedState(cfg *config.Config, paths config.ProjectPaths, p project.Project) ([]string, error) {
 	if p.MigratedFrom == "" {
 		return nil, nil
 	}
+	defaults, err := cfg.ProjectPaths(project.DefaultName)
+	if err != nil {
+		return nil, err
+	}
 	var targets []string
-	err := filepath.WalkDir(dir, func(path string, entry fs.DirEntry, err error) error {
-		if err != nil || entry.Type()&fs.ModeSymlink == 0 {
-			return err
+	for _, root := range DAGStateRoots(defaults, paths) {
+		info, err := os.Lstat(root.To)
+		if err != nil || info.Mode()&fs.ModeSymlink == 0 {
+			continue
 		}
-		target, err := filepath.EvalSymlinks(path)
+		target, err := filepath.EvalSymlinks(root.To)
 		if err != nil {
 			// A link that leads nowhere holds nothing.
-			return nil
+			continue
 		}
-		if filepath.Base(target) != p.Name || filepath.Base(filepath.Dir(target)) != setApartDirName {
-			return nil
+		from, err := filepath.EvalSymlinks(root.From)
+		if err != nil || target != filepath.Join(from, setApartDirName, p.Name) {
+			continue
 		}
-		// A folder that records a project must record p; one whose record
-		// cannot be read is not known to be p's.
+		// A folder that records a project must record p.
 		record, err := projectrecord.Read(target)
 		switch {
 		case errors.Is(err, fs.ErrNotExist):
 		case err != nil:
-			return fmt.Errorf("%w: the state %s that %s leads to has a record that cannot be read: %w",
-				project.ErrDeleteRefused, target, path, err)
+			return nil, fmt.Errorf("%w: the state %s that %s leads to has a record that cannot be read: %w",
+				project.ErrDeleteRefused, target, root.To, err)
 		case record.ID != p.ID:
-			return nil
+			continue
 		}
 		targets = append(targets, target)
-		return nil
-	})
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil, nil
 	}
-	return targets, err
+	return targets, nil
 }
 
-// removeLinkedState removes the state that links in dir lead to, as
-// linkedState finds it.
-func removeLinkedState(dir string, p project.Project) error {
-	targets, err := linkedState(dir, p)
+// removeLinkedState removes the state that migration links of p lead to,
+// as linkedState finds it.
+func removeLinkedState(cfg *config.Config, paths config.ProjectPaths, p project.Project) error {
+	targets, err := linkedState(cfg, paths, p)
 	if err != nil {
 		return err
 	}
 	for _, target := range targets {
 		if err := fileutil.RemoveAll(target); err != nil {
-			return fmt.Errorf("remove the state %s that a link in %s leads to: %w", target, dir, err)
+			return fmt.Errorf("remove the state %s that a link of project %s leads to: %w", target, p.Name, err)
 		}
 	}
 	return nil
