@@ -285,12 +285,16 @@ func (r *Runner) Run(ctx context.Context, plan *Plan, progressCh chan ProgressUp
 			if conditionErr != nil {
 				logger.Info(ctx, "Preconditions are not met", tag.Error(conditionErr))
 				// A check interrupted by abort or the run's deadline leaves
-				// the run aborted.
+				// the run aborted, with the deadline as its error.
+				deadlineCheck := !r.isCanceled() && r.runDeadlineEnded(ctx)
 				abortedCheck := errors.Is(conditionErr, errConditionInterrupted) &&
-					(r.isCanceled() || r.runDeadlineEnded(ctx))
+					(r.isCanceled() || deadlineCheck)
 				if !errors.Is(conditionErr, ErrConditionNotMet) && !abortedCheck {
 					r.setLastError(conditionErr)
 					r.setFailed()
+				}
+				if abortedCheck && deadlineCheck {
+					r.recordDeadline(ctx)
 				}
 				r.Cancel(plan)
 			}

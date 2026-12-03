@@ -1847,3 +1847,19 @@ func TestAgentArgsReachTheChildAsSent(t *testing.T) {
 		})
 	}
 }
+
+// The run's deadline that cuts a DAG precondition short aborts an agent
+// DAG and is its error.
+func TestAgentLoop_PreconditionInterruptedByRunDeadline(t *testing.T) {
+	t.Parallel()
+
+	yaml := strings.Replace(agentDAG, "steps:",
+		"preconditions:\n  - condition: \""+test.Sleep(30*time.Second)+"\"\nsteps:", 1)
+	ch := setupAgent(t, yaml)
+	ctx, cancel := context.WithTimeout(ch.Context, 200*time.Millisecond)
+	defer cancel()
+	ch.Context = ctx
+
+	require.Equal(t, ir.Aborted, ch.run(t))
+	require.ErrorIs(t, ch.runErr, context.DeadlineExceeded)
+}
