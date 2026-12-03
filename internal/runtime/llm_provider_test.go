@@ -70,6 +70,18 @@ func TestEffectiveLLMConfigPreservesAgentContextLimits(t *testing.T) {
 	assert.Equal(t, 2, *got.ObservationKeepRecent)
 }
 
+// Each model of a step keeps the tool limits of the step.
+func TestEffectiveLLMConfigKeepsToolLimits(t *testing.T) {
+	t.Parallel()
+
+	maxTools, resultMax := 3, 0
+	cfg := &ir.LLMConfig{MaxTools: &maxTools, ToolResultMaxBytes: &resultMax}
+
+	got := runtime.EffectiveLLMConfig(cfg, ir.ModelEntry{Provider: "openai", Name: "test"})
+	assert.Equal(t, &maxTools, got.MaxTools)
+	assert.Equal(t, &resultMax, got.ToolResultMaxBytes)
+}
+
 // A model entry's provider order replaces the shared one; an entry without
 // one keeps the shared order.
 func TestEffectiveLLMConfigProviderOrder(t *testing.T) {

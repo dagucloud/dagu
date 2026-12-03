@@ -1044,6 +1044,21 @@ func TestEmptyToolAnswer(t *testing.T) {
 	assert.Equal(t, "tool loop done", conv.messages[1].Content)
 }
 
+// The tool executor of an attempt cuts each result at the limit of the step.
+func TestToolExecutorTakesTheStepResultLimit(t *testing.T) {
+	t.Parallel()
+
+	limit := 40
+	executor := &Executor{toolRegistry: agenttools.NewRegistryOfNames(nil)}
+	tools := executor.newToolExecutor(context.Background(), "", &ir.LLMConfig{ToolResultMaxBytes: &limit})
+	results := tools.ExecuteToolCalls(context.Background(), []llmpkg.ToolCall{
+		{ID: "call-1", Type: "function", Function: llmpkg.ToolCallFunction{Name: strings.Repeat("x", 200)}},
+	})
+	require.Len(t, results, 1)
+	assert.LessOrEqual(t, len(results[0].Result.Error), limit)
+	assert.Contains(t, results[0].Result.Error, "[truncated")
+}
+
 func TestEmptyToolCallIsValid(t *testing.T) {
 	t.Parallel()
 

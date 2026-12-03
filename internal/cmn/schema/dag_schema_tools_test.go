@@ -127,3 +127,35 @@ steps:
       prompt: hi
 `)))
 }
+
+// The schema takes the limits of Spec 090 on the with of a step and in the llm
+// block, with the bounds that dagu validate applies.
+func TestDAGSchemaToolLimits(t *testing.T) {
+	t.Parallel()
+
+	resolved := mustResolveDAGSchema(t)
+	require.NoError(t, resolved.Validate(mustParseYAMLDocument(t, toolsDAGHead+"      max_tools: 1\n      tool_result_max_bytes: 0\n")))
+	require.NoError(t, resolved.Validate(mustParseYAMLDocument(t, `
+llm:
+  provider: local
+  model: m
+  max_tools: 8
+  tool_result_max_bytes: 1024
+steps:
+  - id: ask
+    action: chat.completion
+    with:
+      prompt: hi
+`)))
+	for name, limit := range map[string]string{
+		"zero tools":      "max_tools: 0",
+		"negative result": "tool_result_max_bytes: -1",
+		"string tools":    "max_tools: many",
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			doc := mustParseYAMLDocument(t, toolsDAGHead+"      "+limit+"\n")
+			require.Error(t, resolved.Validate(doc))
+		})
+	}
+}
