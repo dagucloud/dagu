@@ -131,27 +131,30 @@ func (a *API) oauthBlockIssues(doc map[string]any) []api.ValidationIssue {
 		return nil
 	}
 	var issues []api.ValidationIssue
-	add := func(block any, gmailAPI bool, field connectionField) {
-		message, ok := oauthBlockDeprecations[stringField(block, "provider")]
-		if !ok {
-			return
-		}
-		if gmailAPI && message == oauthRefreshDeprecation {
-			message = gmailAPIDeprecation
-		}
-		issues = append(issues, connectionIssue(&field, message))
-	}
 	accounts, _ := doc["mail_accounts"].(map[string]any)
 	for _, address := range slices.Sorted(maps.Keys(accounts)) {
-		if account, ok := accounts[address].(map[string]any); ok {
-			add(account["oauth"], stringField(account, "provider") == ir.MailProviderGoogle, connectionField{
-				label:     fmt.Sprintf("mail account %q", address),
-				fieldPath: "mail_accounts[" + jsonQuote(address) + "].oauth",
-			})
+		account, _ := accounts[address].(map[string]any)
+		message, ok := oauthBlockDeprecations[stringField(account["oauth"], "provider")]
+		if !ok {
+			continue
 		}
+		if message == oauthRefreshDeprecation && stringField(account, "provider") == ir.MailProviderGoogle {
+			message = gmailAPIDeprecation
+		}
+		issues = append(issues, connectionIssue(&connectionField{
+			label:     fmt.Sprintf("mail account %q", address),
+			fieldPath: "mail_accounts[" + jsonQuote(address) + "].oauth",
+		}, message))
 	}
-	if smtp, ok := doc["smtp"].(map[string]any); ok {
-		add(smtp["oauth"], false, connectionField{label: "smtp", fieldPath: "smtp.oauth"})
+	smtp, _ := doc["smtp"].(map[string]any)
+	provider := stringField(smtp["oauth"], "provider")
+	if message, ok := oauthBlockDeprecations[provider]; ok {
+		// An oauth block implies its provider's host, which smtp with a
+		// connection must name.
+		if dest, err := oauthconfig.SMTPDestination(provider); err == nil && stringField(smtp, "host") == "" {
+			message += fmt.Sprintf(", and set host: %s, which the oauth block implied", dest.Host)
+		}
+		issues = append(issues, connectionIssue(&connectionField{label: "smtp", fieldPath: "smtp.oauth"}, message))
 	}
 	return issues
 }

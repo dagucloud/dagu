@@ -174,7 +174,11 @@ func (a *API) ValidateDAGSpecData(ctx context.Context, name, source string) (*ap
 	notices := a.specValueReferenceNotices(ctx, name, source)
 	// These issues depend on the server, not only on the spec.
 	serverIssues := a.hostCommandIssues(ctx, dag)
-	doc := firstDocument([]byte(source))
+	// Only the connection checks read the document.
+	var doc map[string]any
+	if a.ConnectionsEnabled() {
+		doc = firstDocument([]byte(source))
+	}
 	serverIssues = append(serverIssues, a.connectionIssues(ctx, dag, doc)...)
 	serverIssues = append(serverIssues, a.oauthBlockIssues(doc)...)
 

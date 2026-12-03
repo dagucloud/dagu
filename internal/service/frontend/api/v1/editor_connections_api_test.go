@@ -123,13 +123,13 @@ func TestEditorConnectionIssues(t *testing.T) {
 			name:      "RefreshTokenOAuthInSMTP",
 			spec:      "smtp:\n  username: ops@gmail.com\n  oauth: {provider: google_refresh, client_id: client, client_secret: secret, refresh_token: token}\nsteps:\n  - run: echo ok\n",
 			fieldPath: "smtp.oauth",
-			message:   `smtp: the oauth block is deprecated, and keeps working; move its refresh token into a connection with 'dagu connection import', and name the connection with connection: instead`,
+			message:   `smtp: the oauth block is deprecated, and keeps working; move its refresh token into a connection with 'dagu connection import', and name the connection with connection: instead, and set host: smtp.gmail.com, which the oauth block implied`,
 		},
 		{
 			name:      "ClientCredentialsOAuthInSMTP",
 			spec:      "smtp:\n  username: ops@example.com\n  oauth: {provider: microsoft, tenant_id: tenant, client_id: client, client_secret: secret}\nsteps:\n  - run: echo ok\n",
 			fieldPath: "smtp.oauth",
-			message:   `smtp: the oauth block is deprecated, and keeps working; name an oauth2 connection with the client_credentials grant with connection: instead`,
+			message:   `smtp: the oauth block is deprecated, and keeps working; name an oauth2 connection with the client_credentials grant with connection: instead, and set host: smtp.office365.com, which the oauth block implied`,
 		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {

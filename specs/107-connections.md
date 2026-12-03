@@ -127,7 +127,8 @@ Implemented so far:
   mail account, which uses the Gmail API, the import fits only a token
   that holds the `https://mail.google.com/` scope IMAP needs. A
   `microsoft` block points to an `oauth2` connection with the
-  `client_credentials` grant. A
+  `client_credentials` grant. An `smtp` hint without `host` also names
+  the host that the block implied, which `smtp` with `connection` needs. A
   `google_service_account` block, which no connection replaces yet, a
   base config's blocks, and a local sub-DAG's blocks get no warning. The
   blocks keep working.
