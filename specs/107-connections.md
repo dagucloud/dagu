@@ -1370,7 +1370,7 @@ The owning specs define each field. Every use follows these rules.
 | --- | --- |
 | `mcp.call` | `connection` replaces `url` and `headers.Authorization`. With a `google` or `microsoft` connection, `server` names a preset. With an `mcp` connection, `server` is not allowed. A `url` must be on the bound hosts. `headers` may not set `Authorization`. An `auth` error carries the connection's name, and `reconnect_required` when it needs reconnecting |
 | `http.request` | The token is added only to an HTTPS request to a bound host. `connection` cannot be combined with `debug: true`, `skip_tls_verify: true`, `headers.Authorization`, `headers.Host`, or a URL in `command` or `args`. A 401 after a redirect is not resent. `connection` takes no `mcp` connection, whose token is only for its MCP server |
-| Mail accounts, a DAG's `smtp`, and the notification SMTP settings | `connection` replaces `oauth` and `password`. Until the mail presets land, it takes a connection of any provider but `microsoft` and `mcp`, such as a generic `oauth2` one, and the servers stay in the configuration: a mail account keeps its `imap` and `smtp` blocks, or its `provider`'s servers, and takes no `skip_tls_verify` or `tls_cert_sha256` in them; `smtp` keeps `host` and `port`, and needs `host` and `username`. Each server's host must be a bound host. A DAG's `smtp` without `port` uses 587. No address is checked against the connection's account. With the mail presets, a `google` or `microsoft` connection's presets give the servers: a mail account with one takes no `imap` or `smtp` block, and `smtp` takes no host or port. A `provider` that differs from the connection's fails when the account is used. Gmail API actions need `gmail` with `write`. Google SMTP, Microsoft mail, and Microsoft SMTP need `mailbox` |
+| Mail accounts, a DAG's `smtp`, and the notification SMTP settings | `connection` replaces `oauth` and `password`. Until the mail presets land, it takes a connection of any provider but `microsoft` and `mcp`, such as a generic `oauth2` one, and the servers stay in the configuration: a mail account keeps its `imap` and `smtp` blocks, or its `provider`'s servers, and takes no `skip_tls_verify` or `tls_cert_sha256` in them; `smtp` keeps `host` and `port`, and needs `host` and `username`. Each server's host must be a bound host. A DAG's `smtp` without `port` uses 587. No address is checked against the connection's account. With the mail presets, a `google` or `microsoft` connection's presets give the servers: a mail account with one takes no `imap` or `smtp` block, `smtp` takes no host or port, a `provider` that differs from the connection's fails when the account is used, Gmail API actions need `gmail` with `write`, and Google SMTP, Microsoft mail, and Microsoft SMTP need `mailbox` |
 | `connection` secret provider | Works only when `allow_token_export` is set. The token stays valid for at least 50 minutes, or half the provider's token lifetime when that is shorter. Its value is masked like any secret. `options.service`, when set, names one of the connection's services; for a Microsoft connection it selects the resource. No other option is allowed |
 
 - Every `mcp.call`, with or without a connection, fails on HTTP 429 with
@@ -1584,9 +1584,10 @@ dagu connection apps remove APP
   server's choice.
 - `add oauth2 --device-code`, or `--grant device_code`, creates a
   `device_code` connection, and with the endpoint flags registers a
-  `public` client with `--device-url` and no secret. In device code mode, `add` and `reconnect` print the
-  verification URI and the user code, and the URI that holds the code
-  when it differs, and wait for the session as in other modes.
+  `public` client with `--device-url` and no secret. In device code
+  mode, `add` and `reconnect` print the verification URI and the user
+  code, and the URI that holds the code when it differs, and wait for
+  the session as in other modes.
 - Until the account is confirmed, an interrupt, a declined account, or a
   failure that ends the CLI's wait cancels the session, which discards
   its tokens. A cancel that does not arrive leaves them until a request
@@ -1784,10 +1785,11 @@ Token issuance is not audited. No audit entry holds a secret.
 - A mail account with `connection` and `password` or `oauth`, or with
   `skip_tls_verify` or `tls_cert_sha256` in its `imap` or `smtp` block,
   fails validation, naming the field. So does an `smtp` with `connection`
-  and `password` or `oauth`, or without `host` or `username`. With the
-  mail presets, a mail account with a `google` or `microsoft` connection
-  and an `imap` or `smtp` block, or such an `smtp` with a host or port,
-  fails validation too.
+  and `password` or `oauth`, or, until the mail presets land, without
+  `host` or `username`. With the mail presets, a mail account with a
+  `google` or `microsoft` connection and an `imap` or `smtp` block, or
+  such an `smtp` with a host or port, fails the step or notification that
+  uses it, naming the field.
 - An `mcp.call` with `connection` and a `headers.Authorization`, or an
   `http.request` with `connection` and `debug: true`,
   `skip_tls_verify: true`, `headers.Authorization`, `headers.Host`, or a
