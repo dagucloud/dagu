@@ -25,7 +25,6 @@ import (
 const (
 	fieldOutputSchema = "output_schema"
 	fieldWebSearch    = "llm.web_search"
-	fieldTools        = "llm.tools"
 )
 
 // validateStep checks the chat settings that the generic step checks leave
@@ -65,7 +64,7 @@ func validateOutputSchema(step ir.Step) error {
 		}
 		for i, entry := range cfg.ToolEntries {
 			if entry.ToolName() == agentstep.RespondToolName {
-				return ir.NewValidationError(fmt.Sprintf("%s[%d]", fieldTools, i), entry.Name, reservedToolError())
+				return ir.NewValidationError(agenttools.EntryPath(entry, i), entry.Name, reservedToolError())
 			}
 		}
 	}

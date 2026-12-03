@@ -154,16 +154,19 @@ func runStartAll(ctx *Context, _ []string) error {
 		}
 	}
 	schedulerDeps := scheduler.Dependencies{
-		DAGSettingsStore:     stores.DAGSettings,
-		ProfileStore:         stores.Profile,
-		EventService:         stores.Event,
-		EventCollector:       collector,
-		NotificationStore:    stores.Notification,
-		NotificationState:    stores.NotificationState,
-		NewNotificationLease: stores.NewNotificationLease,
-		IncidentStore:        stores.Incident,
-		IncidentState:        stores.IncidentState,
-		NewIncidentLease:     stores.NewIncidentLease,
+		DAGSettingsStore:  stores.DAGSettings,
+		ProfileStore:      stores.Profile,
+		EventService:      stores.Event,
+		EventCollector:    collector,
+		NotificationStore: stores.Notification,
+		NotificationState: stores.NotificationState,
+		// The scheduler shares the server's notification broker, so the
+		// process keeps one cache of the notification connection's tokens.
+		NotificationConnections: stores.NotificationConnections,
+		NewNotificationLease:    stores.NewNotificationLease,
+		IncidentStore:           stores.Incident,
+		IncidentState:           stores.IncidentState,
+		NewIncidentLease:        stores.NewIncidentLease,
 	}
 
 	openCodeHost := opencodehost.New(signalCtx, ctx.Config.OpenCode)

@@ -1,0 +1,13 @@
+steps:
+  - action: chat.completion
+    with:
+      prompt: "Notify the team."
+      provider: openai
+      model: gpt-4o
+      dags:
+        - name: ops_notify
+        - name: ops.notify
+---
+name: ops_notify
+steps:
+  - command: echo "ok"

@@ -194,3 +194,38 @@ func connectionError(name string, err error) error {
 	}
 	return fmt.Errorf("connection %q: %w", name, err)
 }
+
+// NewNotificationConnections returns the notification connection from
+// store, read again on each call so that a change reaches the next
+// notification, with its tokens from a broker over store and locks. It
+// resolves no other name. onStatusChange, when set, receives the broker's
+// status changes.
+//
+// Notifications come in bursts, so the broker keeps each token and a burst
+// reads the token state once. A kept token outlives a reconnect, or a
+// change to needs_reconnect, until it falls below broker.StepMinTTL or a
+// server rejects it; Do then takes the stored token.
+func NewNotificationConnections(store connection.Store, locks connection.Locks, onStatusChange func(context.Context, broker.StatusChange)) (broker.Connections, error) {
+	tokens, err := broker.New(broker.Config{
+		Store:          store,
+		Locks:          locks,
+		CacheTokens:    true,
+		OnStatusChange: onStatusChange,
+	})
+	if err != nil {
+		return nil, err
+	}
+	return notificationConnections{Source: tokens, store: store}, nil
+}
+
+type notificationConnections struct {
+	broker.Source
+	store connection.Store
+}
+
+func (n notificationConnections) Connection(ctx context.Context, name string) (*connection.Connection, error) {
+	if name != connection.NotificationName {
+		return nil, connection.ErrNotFound
+	}
+	return n.store.Get(ctx, connection.NotificationKey())
+}

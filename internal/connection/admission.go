@@ -23,17 +23,11 @@ var ErrDisabled = errors.New("connections are not enabled; set experimental_conn
 // named name, calling servers through it as MCP servers and sending its
 // token to origins, each a URL or its scheme and host. It fails with an
 // error that names the connection when the workspace has no such
-// connection, when a server is not one of its services or its preset has
-// no MCP server, when an mcp connection is given a server, when a Google MCP server on a connection that signs in a
-// user needs an app with Agent set, or when an origin is not HTTPS on one
-// of its bound hosts.
+// connection, or when Connection.Admit fails.
 //
 // An empty workspace is that of DAGs without a workspace label, whose
 // connections are in secret.GlobalWorkspace. No other workspace falls back
 // to it.
-//
-// Admit reads no token: a connection that is pending, needs reconnecting,
-// or uses an invalid app passes, and fails when a step asks for its token.
 func Admit(ctx context.Context, store Store, workspace, name string, servers, origins []string) error {
 	key := Key{Workspace: secret.NormalizeWorkspace(workspace), Name: name}
 	conn, err := store.Get(ctx, key)
@@ -43,32 +37,48 @@ func Admit(ctx context.Context, store Store, workspace, name string, servers, or
 	if err != nil {
 		return fmt.Errorf("connection %q: %w", name, err)
 	}
+	return conn.Admit(ctx, store, servers, origins)
+}
+
+// Admit checks that a run may use c, calling servers through it as MCP
+// servers and sending its token to origins, each a URL or its scheme and
+// host. It fails with an error that names c when a server is not one of
+// its services or its preset has no MCP server, when an mcp connection is
+// given a server, when a Google MCP server on a connection that signs in a
+// user needs an app with Agent set, or when an origin is not HTTPS on one
+// of its bound hosts.
+//
+// Admit reads c's app from store only for the agent check, and reads no
+// token: a connection that is pending, needs reconnecting, or uses an
+// invalid app passes, and fails when a step asks for its token.
+func (c *Connection) Admit(ctx context.Context, store Store, servers, origins []string) error {
+	name := c.Name
 	for _, raw := range origins {
-		if err := conn.admitURL(raw); err != nil {
+		if err := c.admitURL(raw); err != nil {
 			return fmt.Errorf("connection %q: %w", name, err)
 		}
 	}
-	if conn.Provider == ProviderMCP && len(servers) > 0 {
+	if c.Provider == ProviderMCP && len(servers) > 0 {
 		return fmt.Errorf("connection %q: an %s connection calls its one MCP server and takes no server (%s)", name, ProviderMCP, strings.Join(servers, ", "))
 	}
 	var agentServer string
 	for _, server := range servers {
-		if !slices.ContainsFunc(conn.Services, func(svc Service) bool { return svc.Name == server }) {
-			return fmt.Errorf("connection %q: server %q is not one of its services (%s)", name, server, serviceNames(conn.Services))
+		if !slices.ContainsFunc(c.Services, func(svc Service) bool { return svc.Name == server }) {
+			return fmt.Errorf("connection %q: server %q is not one of its services (%s)", name, server, serviceNames(c.Services))
 		}
-		if conn.usesPresets() {
-			if p, ok := LookupPreset(conn.Provider, server); !ok || p.MCPURL == "" {
+		if c.usesPresets() {
+			if p, ok := LookupPreset(c.Provider, server); !ok || p.MCPURL == "" {
 				return fmt.Errorf("connection %q: service %q has no MCP server", name, server)
 			}
 		}
-		if agentServer == "" && conn.needsAgent(server) {
+		if agentServer == "" && c.needsAgent(server) {
 			agentServer = server
 		}
 	}
 	if agentServer == "" {
 		return nil
 	}
-	app, err := store.GetApp(ctx, conn.App)
+	app, err := store.GetApp(ctx, c.App)
 	if err != nil {
 		return fmt.Errorf("connection %q: %w", name, err)
 	}
