@@ -357,3 +357,24 @@ func TestFenceWatchdogDisarm(t *testing.T) {
 	time.Sleep(100 * time.Millisecond)
 	require.Zero(t, exits.Load())
 }
+
+type unregistrable struct {
+	statusRecorder
+}
+
+func (*unregistrable) Register(context.Context, serviceregistry.ServiceName, serviceregistry.HostInfo) error {
+	return errors.New("service registry is read-only")
+}
+
+// While projects are on, a scheduler that cannot register does not start,
+// since a project delete waits only for the processes it finds registered.
+func TestStartNeedsRegistrationWithProjects(t *testing.T) {
+	t.Parallel()
+
+	fixture := newHASchedulerFixture(t)
+	sc := newHASchedulerForTest(t, fixture, TestHooks{})
+	sc.serviceRegistry = &unregistrable{}
+	sc.units = &projectUnits{}
+
+	require.ErrorContains(t, sc.Start(context.Background()), "read-only")
+}

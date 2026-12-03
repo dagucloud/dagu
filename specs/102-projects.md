@@ -811,7 +811,7 @@ Rules:
   registry stops counting as live within 30 seconds.
 - Each server, scheduler, and coordinator process, while projects are on,
   is listed in the service registry, where it records the projects it has
-  released. Each mark is new, so a release recorded for an earlier delete
+  released. One that cannot be listed does not start. Each mark is new, so a release recorded for an earlier delete
   does not count.
 - The checks above run again once every process has released the project,
   right before anything is removed.

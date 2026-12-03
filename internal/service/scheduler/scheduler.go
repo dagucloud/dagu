@@ -794,6 +794,11 @@ func (s *Scheduler) Start(ctx context.Context) (err error) {
 			StartedAt: time.Now(),
 		}
 		if err := s.serviceRegistry.Register(ctx, serviceregistry.ServiceNameScheduler, hostInfo); err != nil {
+			if s.units != nil {
+				// A project delete waits only for the processes it finds
+				// registered, so an unlisted one could still run its DAGs.
+				return fmt.Errorf("failed to register with service registry: %w", err)
+			}
 			logger.Error(ctx, "Failed to register with service registry", tag.Error(err))
 			// Continue anyway - service registry is not critical
 		} else {
