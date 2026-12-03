@@ -965,12 +965,23 @@ describe('Notification connection', () => {
     ).toBeVisible();
   });
 
+  // The read may fail on a connection that password settings no longer
+  // use, so its failure shows there too.
   it('shows a failed read with a retry', async () => {
     const user = userEvent.setup();
     const failed = query(undefined, { status: 500, message: 'boom' });
-    renderChannelsPage(connectionSMTP, [], 'local', {
-      '/notification-settings/connection': failed,
-    });
+    renderChannelsPage(
+      {
+        smtp: {
+          host: 'smtp.example.com',
+          port: '587',
+          passwordConfigured: true,
+        },
+      },
+      [],
+      'local',
+      { '/notification-settings/connection': failed }
+    );
     const alert = screen.getByRole('alert');
     expect(alert).toHaveTextContent("Couldn't load the connection.");
     await user.click(within(alert).getByRole('button', { name: 'Retry' }));

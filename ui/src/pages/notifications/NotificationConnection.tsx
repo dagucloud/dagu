@@ -20,7 +20,7 @@ import { useIsAdmin } from '@/contexts/AuthContext';
 import { useClient, useQuery } from '@/hooks/api';
 import { useConnectionAttention } from '@/hooks/useConnectionAttention';
 import { useI18n } from '@/i18n/I18nProvider';
-import { isNotFoundQueryError } from '@/lib/queryErrors';
+import { getQueryErrorStatus, isNotFoundQueryError } from '@/lib/queryErrors';
 import { shouldRetryQueryError } from '@/lib/requestTimeout';
 import { ConnectDialog } from '@/pages/connections/ConnectDialog';
 import { fitsOAuth2, splitList, splitScopes } from '@/pages/connections/oauth2';
@@ -88,7 +88,9 @@ export function NotificationConnectionPanel({
   // connection exists.
   const missing = isNotFoundQueryError(loadError);
   const connection = missing ? undefined : data;
-  const failedToLoad = !!loadError && !missing;
+  // A caller who may not manage the connection has nothing to retry.
+  const failedToLoad =
+    !!loadError && !missing && getQueryErrorStatus(loadError) !== 403;
   const clientCredentials =
     connection?.grant === ConnectionGrant.client_credentials;
   // Fetching a client credentials token is for admins alone.
@@ -97,7 +99,9 @@ export function NotificationConnectionPanel({
     connection.status !== ConnectionStatus.broken &&
     (!clientCredentials || isAdmin);
 
-  if (!usesConnection && !connection) return null;
+  // A failed read may hide a connection that the settings no longer use,
+  // so it shows too.
+  if (!usesConnection && !connection && !failedToLoad) return null;
 
   async function run(
     action: () => Promise<{ error?: { message?: string } }>,
