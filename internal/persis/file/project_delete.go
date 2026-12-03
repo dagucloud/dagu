@@ -49,6 +49,15 @@ var releasingServices = []serviceregistry.ServiceName{
 	serviceregistry.ServiceNameCoordinator,
 }
 
+// runsAhead is how far past now the run check looks, so that a run that a
+// host whose clock is ahead of this one filed under the next day is seen.
+const runsAhead = 24 * time.Hour
+
+// runsUntil returns the end of the runs the run check reads.
+func runsUntil() persis.TimeInUTC {
+	return persis.NewUTC(time.Now().Add(runsAhead))
+}
+
 // unfinishedStatuses are the statuses of a run that is not finished.
 var unfinishedStatuses = []ir.Status{ir.Queued, ir.Running, ir.Waiting}
 
@@ -319,7 +328,9 @@ func refuseUnfinishedRuns(ctx context.Context, cfg *config.Config, server *Serve
 		// The repository lists no ephemeral run, which may wait for an
 		// approval with no process left.
 		ephemeral := filedagrun.NewStore(filepath.Join(s.Paths.OtherStateDir, ephemeralRunsDirName))
-		page, err := ephemeral.QueryStatuses(ctx, persis.DAGRunStatusQuery{Statuses: unfinishedStatuses, Limit: 1})
+		page, err := ephemeral.QueryStatuses(ctx, persis.DAGRunStatusQuery{
+			Statuses: unfinishedStatuses, To: runsUntil(), Limit: 1,
+		})
 		if err != nil {
 			return fmt.Errorf("read the ephemeral runs: %w", err)
 		}
@@ -401,6 +412,7 @@ func refuseUnfinishedRun(ctx context.Context, s *ProjectStores) error {
 	page, err := s.DAGRunRepository.ListStatusesPage(ctx, persis.DAGRunListOptions{
 		Statuses:   unfinishedStatuses,
 		AllHistory: true,
+		To:         runsUntil(),
 		Limit:      1,
 	})
 	if err != nil {

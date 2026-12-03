@@ -395,6 +395,16 @@ func TestDeleteProjectRefusals(t *testing.T) {
 				Project: dispatch.ProjectScope{ID: f.weather.ID, Library: true},
 			}))
 		}},
+		// A host whose clock is ahead filed the run under the next day.
+		"RunFiledTomorrow": {reason: "is waiting", setup: func(t *testing.T, f *deleteFixture) {
+			runs := f.stores(t).DAGRunRepository
+			dag := &ir.DAG{Name: "forecast"}
+			attempt, err := runs.CreateAttempt(ctx, dag, time.Now().Add(20*time.Hour), "run-1", persis.DAGRunCreateAttemptOptions{})
+			require.NoError(t, err)
+			require.NoError(t, attempt.Open(ctx))
+			require.NoError(t, attempt.Write(ctx, ir.DAGRunStatus{Name: dag.Name, DAGRunID: "run-1", Status: ir.Waiting}))
+			require.NoError(t, attempt.Close(ctx))
+		}},
 		"LibraryRun": {reason: "is running", setup: func(t *testing.T, f *deleteFixture) {
 			runs, _ := f.stores(t).LibraryRuns()
 			writeRunWithStatus(t, runs, ir.Running)
