@@ -400,6 +400,9 @@ func (s *UserStore) Patch(ctx context.Context, id string, patch auth.UserPatch) 
 	if patch.IsDisabled != nil {
 		stored.IsDisabled = *patch.IsDisabled
 	}
+	if patch.ProjectGrants != nil {
+		stored.ProjectGrants = slices.Clone(*patch.ProjectGrants)
+	}
 	stored.UpdatedAt = now
 
 	data, err := persis.Encode(&stored)

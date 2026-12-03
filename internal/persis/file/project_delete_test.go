@@ -134,6 +134,45 @@ func TestDeleteProject(t *testing.T) {
 	require.NoError(t, err, "nothing of the deleted project refuses a new one of its name")
 }
 
+// listThenChange is a user store whose List is followed at once by change,
+// an account change made while a delete removes grants.
+type listThenChange struct {
+	auth.UserStore
+	change func()
+}
+
+func (s listThenChange) List(ctx context.Context) ([]*auth.User, error) {
+	users, err := s.UserStore.List(ctx)
+	s.change()
+	return users, err
+}
+
+// TestDeleteProjectKeepsAccountChanges proves that removing a user's grant
+// keeps an account change made after the delete listed the users.
+func TestDeleteProjectKeepsAccountChanges(t *testing.T) {
+	ctx := context.Background()
+	f := newDeleteFixture(t)
+	users, err := f.server.UserStore()
+	require.NoError(t, err)
+	user := auth.NewUser("alice", "hash", auth.RoleViewer)
+	user.ProjectGrants = []auth.ProjectGrant{{ProjectID: f.weather.ID, Role: auth.RoleOperator}}
+	require.NoError(t, users.Create(ctx, user))
+
+	disabled, hash := true, "new-hash"
+	store := listThenChange{UserStore: users, change: func() {
+		_, err := users.Patch(ctx, user.ID, auth.UserPatch{IsDisabled: &disabled, PasswordHash: &hash})
+		require.NoError(t, err)
+	}}
+	_, err = f.delete("weather", persisfile.DeleteProjectOptions{Users: store})
+	require.NoError(t, err)
+
+	stored, err := users.GetByID(ctx, user.ID)
+	require.NoError(t, err)
+	assert.Empty(t, stored.ProjectGrants)
+	assert.True(t, stored.IsDisabled)
+	assert.Equal(t, hash, stored.PasswordHash)
+}
+
 // fakeWiki reports in-place wiki pages for every migrated project while
 // pages is set, and records the projects whose history it settles.
 type fakeWiki struct {

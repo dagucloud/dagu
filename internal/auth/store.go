@@ -134,6 +134,8 @@ type UserPatch struct {
 	WorkspaceAccess *WorkspaceAccess
 	PasswordHash    *string
 	IsDisabled      *bool
+	// ProjectGrants, when non-nil, replaces the user's project grants.
+	ProjectGrants *[]ProjectGrant
 }
 
 // AuthorizationSyncResult describes an atomic authorization synchronization.

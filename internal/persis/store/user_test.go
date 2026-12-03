@@ -378,6 +378,29 @@ func TestUserKeepsProjectGrants(t *testing.T) {
 	assert.Equal(t, grants, got.ProjectGrants)
 }
 
+// A patch of project grants replaces them and keeps the other fields.
+func TestUserPatchProjectGrants(t *testing.T) {
+	ctx := context.Background()
+	s := newUserStore(t)
+	u := newUser("regranted")
+	u.ProjectGrants = []auth.ProjectGrant{
+		{ProjectID: "project-a", Role: auth.RoleManager},
+		{ProjectID: "project-b", Role: auth.RoleViewer},
+	}
+	require.NoError(t, s.Create(ctx, u))
+
+	grants := []auth.ProjectGrant{{ProjectID: "project-b", Role: auth.RoleViewer}}
+	patched, err := s.Patch(ctx, u.ID, auth.UserPatch{ProjectGrants: &grants})
+	require.NoError(t, err)
+	assert.Equal(t, grants, patched.ProjectGrants)
+
+	got, err := s.GetByID(ctx, u.ID)
+	require.NoError(t, err)
+	assert.Equal(t, grants, got.ProjectGrants)
+	assert.Equal(t, u.Role, got.Role)
+	assert.Equal(t, u.PasswordHash, got.PasswordHash)
+}
+
 func TestUserSyncAuthorizationSetsProjectGrants(t *testing.T) {
 	ctx := context.Background()
 	s := newUserStore(t)

@@ -422,12 +422,21 @@ func removeGrants(ctx context.Context, server *ServerStores, id string, opts Del
 	if err != nil {
 		return fmt.Errorf("list users: %w", err)
 	}
-	for _, user := range all {
-		if !slices.ContainsFunc(user.ProjectGrants, onProject) {
+	for _, listed := range all {
+		if !slices.ContainsFunc(listed.ProjectGrants, onProject) {
 			continue
 		}
-		user.ProjectGrants = slices.DeleteFunc(user.ProjectGrants, onProject)
-		if err := users.Update(ctx, user); err != nil {
+		// Patched from the current record, so that an account change made
+		// since the list is kept.
+		user, err := users.GetByID(ctx, listed.ID)
+		if errors.Is(err, auth.ErrUserNotFound) {
+			continue
+		}
+		if err != nil {
+			return fmt.Errorf("read user %s: %w", listed.Username, err)
+		}
+		grants := slices.DeleteFunc(slices.Clone(user.ProjectGrants), onProject)
+		if _, err := users.Patch(ctx, user.ID, auth.UserPatch{ProjectGrants: &grants}); err != nil && !errors.Is(err, auth.ErrUserNotFound) {
 			return fmt.Errorf("remove the grant of user %s: %w", user.Username, err)
 		}
 	}
