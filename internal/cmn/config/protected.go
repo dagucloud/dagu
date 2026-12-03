@@ -26,10 +26,23 @@ func (c *Config) CheckProjectDAGsDir(dir string) error {
 		rel := located.relation(other)
 		return rel == relationIs || rel == relationContains
 	}
+	// A path, or a directory on the way to it, that is a link lies in the
+	// link's directory, wherever the link points, and removing dir removes
+	// the link.
+	reachedThrough := func(path string) bool {
+		for entry := filepath.Clean(path); ; {
+			parent := filepath.Dir(entry)
+			if parent == entry {
+				return false
+			}
+			if holds(locateDir(parent, fs)) {
+				return true
+			}
+			entry = parent
+		}
+	}
 	for _, protected := range locatePaths(c.protectedPaths(), fs) {
-		// A protected path that is a link lies in the link's directory,
-		// wherever the link points, and removing dir removes the link.
-		if holds(protected.dir) || holds(locateDir(filepath.Dir(protected.path), fs)) {
+		if holds(protected.dir) || reachedThrough(protected.path) {
 			hits = append(hits, fmt.Sprintf("%s %q", protected.name, protected.path))
 		}
 	}

@@ -49,5 +49,11 @@ func TestCheckProjectDAGsDir(t *testing.T) {
 		err := cfg.CheckProjectDAGsDir(filepath.Join(projects, "ops"))
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "paths.calendars_dir")
+
+		// A link on the way to it counts too.
+		cfg.Paths.CalendarsDir = filepath.Join(link, "nested")
+		err = cfg.CheckProjectDAGsDir(filepath.Join(projects, "ops"))
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "paths.calendars_dir")
 	})
 }
