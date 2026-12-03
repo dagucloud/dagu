@@ -422,6 +422,60 @@ steps:
 	require.Equal(t, "source", string(content))
 }
 
+// A child DAG that a step runs in the same process keeps the skills of the
+// DAG it was resolved to: its load reads no skills directory.
+func TestLocalRunKeepsTheSkillsOfTheChild(t *testing.T) {
+	t.Parallel()
+
+	th := test.Setup(t, test.WithStatusPersistence())
+	dagsDir := t.TempDir()
+	folder := filepath.Join(dagsDir, spec.SkillsDirName, "tone")
+	require.NoError(t, os.MkdirAll(folder, 0o750))
+	require.NoError(t, os.WriteFile(filepath.Join(folder, "SKILL.md"), []byte("---\nname: tone\ndescription: Voice\n---\nBe kind.\n"), 0o600))
+	childPath := filepath.Join(dagsDir, "child.yaml")
+	// The precondition skips the chat step, so the run calls no model.
+	require.NoError(t, os.WriteFile(childPath, []byte(`name: skill-child
+steps:
+  - id: ask
+    action: chat.completion
+    preconditions:
+      - condition: "1"
+        expected: "2"
+    with:
+      provider: local
+      model: m
+      prompt: hi
+      skills: [tone]
+`), 0o600))
+	child, err := spec.Load(th.Context, childPath, spec.WithDAGsDir(dagsDir))
+	require.NoError(t, err)
+	require.NoError(t, os.RemoveAll(filepath.Join(dagsDir, spec.SkillsDirName)))
+
+	root := ir.NewDAGRunRef("parent", uuid.Must(uuid.NewV7()).String())
+	parent := &ir.DAG{Name: root.Name}
+	rootAttempt, err := th.DAGRunRepository.CreateAttempt(th.Context, parent, time.Now(), root.ID, persis.DAGRunCreateAttemptOptions{})
+	require.NoError(t, err)
+	require.NoError(t, rootAttempt.Open(th.Context))
+	require.NoError(t, rootAttempt.Close(th.Context))
+	childRunID := uuid.Must(uuid.NewV7()).String()
+	runner := subflow.NewLocal(th.DAGRunMgr, th.DAGRepository, subflow.WithLocalDAGRunRepository(th.DAGRunRepository))
+	result, err := runner.Run(th.Context, executor.SubWorkflowRequest{
+		DAG:          child,
+		ParentDAG:    parent,
+		RootDAGRun:   root,
+		ParentDAGRun: root,
+		RunID:        childRunID,
+	})
+	require.NoError(t, err)
+	require.Equal(t, ir.Succeeded, result.Status)
+
+	attempt, err := th.DAGRunRepository.FindSubAttempt(th.Context, root, childRunID)
+	require.NoError(t, err)
+	stored, err := attempt.ReadDAG(th.Context)
+	require.NoError(t, err)
+	require.Equal(t, child.Steps[0].LLM.Skills, stored.Steps[0].LLM.Skills)
+}
+
 func TestLocalRunChildParamsOverrideInheritedParentEnv(t *testing.T) {
 	t.Parallel()
 

@@ -29,12 +29,15 @@ Implemented:
   message, and the errors of [Skill errors](#skill-errors). For now the DAG
   that Dagu saves for the run holds the name, the description, the hash and
   the body of each skill, so at most 20 bodies of 64 KiB for one step,
-  instead of a store of the versions. A dispatch to a worker of a DAG whose steps use
-  skills is refused, because the worker gets no skill yet.
+  instead of a store of the versions. A run on a worker and a child DAG
+  that runs in the same process use the skills of the DAG of the run, as
+  [Skill list](#skill-list) states: neither reads a skills directory. A
+  run on a worker that calls a DAG of another file whose steps use skills
+  fails when the worker reads that DAG from the coordinator, which sends it
+  without its skills.
 
 Not implemented yet: the tool `read_skill_file`, the store of the versions
-of a skill, the transfer of a skill to a worker and the [Skill
-record](#skill-record); the key `tool_for`; the inline entry of
+of a skill, the [Skill record](#skill-record); the key `tool_for`; the inline entry of
 `mcp_servers`; and every key of `agent.run`. Each change that implements a
 part of this spec updates this status.
 

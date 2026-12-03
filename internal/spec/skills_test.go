@@ -344,6 +344,22 @@ func TestLoadTakesTheSkillsOfTheRun(t *testing.T) {
 	assert.Contains(t, err.Error(), `field 'llm.skills[1]': skill "refund" is not among the skills that the run received`)
 }
 
+// A reload with params and no DAGs directory, such as that of a child DAG
+// with a worker selector, keeps the skills that the DAG holds.
+func TestResolveRuntimeParamsKeepsTheSkillsOfTheDAG(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	writeSkill(t, dir, "tone", skillFile("tone", "Voice", "Be kind.\n"))
+	loaded, err := spec.LoadYAML(t.Context(), []byte(skillChatHead+"      skills: [tone]\n"), spec.WithDAGsDir(dir))
+	require.NoError(t, err)
+	require.NoError(t, os.RemoveAll(filepath.Join(dir, spec.SkillsDirName)))
+
+	resolved, err := spec.ResolveRuntimeParams(t.Context(), loaded, nil, spec.ResolveRuntimeParamsOptions{})
+	require.NoError(t, err)
+	assert.Equal(t, loaded.Steps[0].LLM.Skills, resolved.Steps[0].LLM.Skills)
+}
+
 // A DAG can replace the skills of the llm block of its base config. The run
 // then holds only the skills of the DAG, and a load with them still works. A
 // skill of the base config that a step keeps must be among them.

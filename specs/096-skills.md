@@ -13,8 +13,8 @@ write and delete one file, under the preconditions of
 [Preconditions and conflicts](#preconditions-and-conflicts). Unit tests cover them, and a
 conformance test covers discovery. `GET /skills/{name}/download` and `POST /skills-download`
 stream ZIP files. A `chat.completion` step uses skills as
-[Spec 090](090-agent-tools.md#skills) states, and `dagu validate` refuses a skill with an error. The
-transfer of a skill to a worker and the UI come later.
+[Spec 090](090-agent-tools.md#skills) states, also on a worker, and `dagu validate` refuses a skill
+with an error. The UI comes later.
 
 ## Scope
 
