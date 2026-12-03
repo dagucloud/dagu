@@ -4,7 +4,6 @@
 package cmd
 
 import (
-	"context"
 	"fmt"
 	"os"
 	"slices"
@@ -116,7 +115,6 @@ func projectListCommand() *cobra.Command {
 		if err != nil {
 			return err
 		}
-		inPlace := registry.InPlace(ctx.Config.Paths.ProjectsDir)
 		// The first server start registers the default project.
 		if !slices.ContainsFunc(projects, func(p project.Project) bool { return p.Name == project.DefaultName }) {
 			projects = append(projects, project.Project{Name: project.DefaultName, DisplayName: project.DefaultName})
@@ -125,20 +123,30 @@ func projectListCommand() *cobra.Command {
 			return compareProjects(a.Name, b.Name)
 		})
 
-		w := tabwriter.NewWriter(ctx.Command.OutOrStdout(), 0, 2, 2, ' ', 0)
-		if _, err := fmt.Fprintln(w, "NAME\tDISPLAY NAME\tSTATE\tDAG DIRECTORY"); err != nil {
-			return err
-		}
-		for _, p := range projects {
+		dagsDirs, hasDir := make([]string, len(projects)), make([]bool, len(projects))
+		var noDir []string
+		for i, p := range projects {
 			paths, err := ctx.Config.ProjectPaths(p.Name)
 			if err != nil {
 				return err
 			}
-			state, err := projectState(ctx, p, paths.DAGsDir, inPlace)
-			if err != nil {
-				return err
+			dagsDirs[i], hasDir[i] = paths.DAGsDir, fileutil.FileExists(paths.DAGsDir)
+			if !hasDir[i] {
+				noDir = append(noDir, p.Name)
 			}
-			if _, err := fmt.Fprintf(w, "%s\t%s\t%s\t%s\n", p.Name, p.DisplayName, state, paths.DAGsDir); err != nil {
+		}
+		inPlace, err := registry.InPlace(ctx.Config.Paths.ProjectsDir).InPlaceFilesOf(ctx, noDir)
+		if err != nil {
+			return fmt.Errorf("read the files that run in place: %w", err)
+		}
+
+		w := tabwriter.NewWriter(ctx.Command.OutOrStdout(), 0, 2, 2, ' ', 0)
+		if _, err := fmt.Fprintln(w, "NAME\tDISPLAY NAME\tSTATE\tDAG DIRECTORY"); err != nil {
+			return err
+		}
+		for i, p := range projects {
+			state := projectState(p, hasDir[i], inPlace[p.Name])
+			if _, err := fmt.Fprintf(w, "%s\t%s\t%s\t%s\n", p.Name, p.DisplayName, state, dagsDirs[i]); err != nil {
 				return err
 			}
 		}
@@ -159,21 +167,15 @@ func compareProjects(a, b string) int {
 	return strings.Compare(a, b)
 }
 
-// projectState tells whether p is being deleted, or is missing: neither its
-// DAG directory nor any file that runs in place as its exists.
-func projectState(ctx context.Context, p project.Project, dagsDir string, inPlace project.InPlaceRecords) (string, error) {
+// projectState tells whether p is being deleted, or is missing: it has no
+// DAG directory, as hasDir says, and none of inPlace, the files that run in
+// place as its, exists.
+func projectState(p project.Project, hasDir bool, inPlace []string) string {
 	switch {
 	case p.Deleting:
-		return projectStateDeleting, nil
-	case fileutil.FileExists(dagsDir):
-		return projectStateActive, nil
+		return projectStateDeleting
+	case hasDir, slices.ContainsFunc(inPlace, fileutil.IsFile):
+		return projectStateActive
 	}
-	files, err := inPlace.InPlaceFiles(ctx, p.Name)
-	if err != nil {
-		return "", fmt.Errorf("read the files that run in place as project %s: %w", p.Name, err)
-	}
-	if slices.ContainsFunc(files, fileutil.IsFile) {
-		return projectStateActive, nil
-	}
-	return projectStateMissing, nil
+	return projectStateMissing
 }
