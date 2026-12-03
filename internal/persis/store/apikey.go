@@ -88,12 +88,12 @@ func (s *APIKeyStore) Create(ctx context.Context, key *auth.APIKey) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	if _, exists := s.byName[key.Name]; exists {
-		return auth.ErrAPIKeyAlreadyExists
+	if err := s.checkFree(ctx, s.byName, key.Name); err != nil {
+		return err
 	}
 	if key.KeyDigest != "" {
-		if _, exists := s.byDigest[key.KeyDigest]; exists {
-			return auth.ErrAPIKeyAlreadyExists
+		if err := s.checkFree(ctx, s.byDigest, key.KeyDigest); err != nil {
+			return err
 		}
 	}
 	if _, err := s.col.Get(ctx, key.ID); err == nil {
@@ -111,6 +111,25 @@ func (s *APIKeyStore) Create(ctx context.Context, key *auth.APIKey) error {
 	if key.KeyDigest != "" {
 		s.byDigest[key.KeyDigest] = key.ID
 	}
+	return nil
+}
+
+// checkFree returns [auth.ErrAPIKeyAlreadyExists] while index maps value
+// to a stored key. An entry whose key another process removed is dropped.
+// The caller holds mu.
+func (s *APIKeyStore) checkFree(ctx context.Context, index map[string]string, value string) error {
+	id, exists := index[value]
+	if !exists {
+		return nil
+	}
+	_, err := s.col.Get(ctx, id)
+	switch {
+	case err == nil:
+		return auth.ErrAPIKeyAlreadyExists
+	case !errors.Is(err, persis.ErrNotFound):
+		return err
+	}
+	delete(index, value)
 	return nil
 }
 

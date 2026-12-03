@@ -335,3 +335,22 @@ func TestAPIKeyIndexRebuiltOnStartup(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "id-k2", got.ID)
 }
+
+// A key that another process removed frees its name and digest.
+func TestAPIKeyCreateAfterRemovalElsewhere(t *testing.T) {
+	ctx := context.Background()
+	col := testutil.NewMemoryBackend().Collection("api_keys")
+	s, err := store.NewAPIKeyStore(col)
+	require.NoError(t, err)
+	require.NoError(t, s.Create(ctx, newKey("ci")))
+	other, err := store.NewAPIKeyStore(col)
+	require.NoError(t, err)
+	require.NoError(t, other.Delete(ctx, "id-ci"))
+
+	again := newKey("ci")
+	again.ID = "id-ci-again"
+	require.NoError(t, s.Create(ctx, again))
+	got, err := s.GetByDigest(ctx, again.KeyDigest)
+	require.NoError(t, err)
+	assert.Equal(t, again.ID, got.ID)
+}
