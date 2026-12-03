@@ -4,6 +4,7 @@
 package config_test
 
 import (
+	"os"
 	"path/filepath"
 	"testing"
 
@@ -33,4 +34,20 @@ func TestCheckProjectDAGsDir(t *testing.T) {
 		require.Error(t, err, dir)
 		assert.Contains(t, err.Error(), protected, dir)
 	}
+
+	// A protected path that is a link inside the directory, to a directory
+	// outside it, goes with the directory too.
+	t.Run("LinkInside", func(t *testing.T) {
+		outside := filepath.Join(t.TempDir(), "calendars")
+		require.NoError(t, os.MkdirAll(outside, 0o750))
+		require.NoError(t, os.MkdirAll(filepath.Join(projects, "ops"), 0o750))
+		link := filepath.Join(projects, "ops", "calendars")
+		if err := os.Symlink(outside, link); err != nil {
+			t.Skipf("symbolic links are not available: %v", err)
+		}
+		cfg.Paths.CalendarsDir = link
+		err := cfg.CheckProjectDAGsDir(filepath.Join(projects, "ops"))
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "paths.calendars_dir")
+	})
 }

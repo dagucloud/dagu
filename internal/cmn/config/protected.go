@@ -5,6 +5,7 @@ package config
 
 import (
 	"fmt"
+	"path/filepath"
 	"strings"
 
 	"github.com/dagucloud/dagu/v2/internal/project"
@@ -21,8 +22,14 @@ func (c *Config) CheckProjectDAGsDir(dir string) error {
 	fs := newLookups()
 	located := locateDir(dir, fs)
 	var hits []string
+	holds := func(other dirLocation) bool {
+		rel := located.relation(other)
+		return rel == relationIs || rel == relationContains
+	}
 	for _, protected := range locatePaths(c.protectedPaths(), fs) {
-		if rel := located.relation(protected.dir); rel == relationIs || rel == relationContains {
+		// A protected path that is a link lies in the link's directory,
+		// wherever the link points, and removing dir removes the link.
+		if holds(protected.dir) || holds(locateDir(filepath.Dir(protected.path), fs)) {
 			hits = append(hits, fmt.Sprintf("%s %q", protected.name, protected.path))
 		}
 	}
