@@ -168,13 +168,18 @@ func (w *projectWikis) hiddenFolders(ctx context.Context, p project.Project) ([]
 			return roots, nil
 		}
 	}
-	dirs, err := w.wikiDirNames([]string{p.MigratedFrom})
-	if err != nil {
-		return nil, err
+	entries, err := os.ReadDir(w.cfg.Paths.WikiDir)
+	if errors.Is(err, fs.ErrNotExist) {
+		return roots, nil
 	}
-	for _, dir := range dirs {
-		if strings.EqualFold(dir, p.MigratedFrom) && !slices.Contains(roots, dir) {
-			roots = append(roots, dir)
+	if err != nil {
+		return nil, fmt.Errorf("read the wiki directory: %w", err)
+	}
+	for _, entry := range entries {
+		// A link counts as a folder, as a read by page ID follows it.
+		folder := entry.IsDir() || entry.Type()&fs.ModeSymlink != 0
+		if folder && strings.EqualFold(entry.Name(), p.MigratedFrom) && !slices.Contains(roots, entry.Name()) {
+			roots = append(roots, entry.Name())
 		}
 	}
 	return roots, nil

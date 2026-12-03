@@ -543,6 +543,17 @@ func TestInPlaceFolderMatchesCase(t *testing.T) {
 	require.NoError(t, err)
 	assert.Len(t, revisions, 1)
 
+	// A link in another case counts too, as a read by page ID follows it.
+	elsewhere := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(elsewhere, "notes.md"), []byte("v1"), 0o600))
+	require.NoError(t, os.RemoveAll(filepath.Join(f.cfg.Paths.WikiDir, "OPS")))
+	if err := os.Symlink(elsewhere, filepath.Join(f.cfg.Paths.WikiDir, "Ops")); err == nil {
+		held, err = f.wikis.InPlacePages(ctx, f.ops)
+		require.NoError(t, err)
+		assert.True(t, held, "a link in another case")
+		require.NoError(t, os.Remove(filepath.Join(f.cfg.Paths.WikiDir, "Ops")))
+	}
+
 	_, err = f.registry.Create(ctx, project.CreateInput{Name: "ops-upper", MigratedFrom: "OPS"})
 	require.NoError(t, err)
 	held, err = f.wikis.InPlacePages(ctx, f.ops)
