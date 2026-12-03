@@ -178,8 +178,7 @@ steps:
 	}
 }
 
-// An error names the path as the author wrote it, and never prints a value
-// other than a name.
+// A step's limits reach the IR; a step with no key leaves them nil.
 func TestToolLimitsReachTheStep(t *testing.T) {
 	t.Parallel()
 
@@ -229,6 +228,8 @@ func TestToolLimitErrors(t *testing.T) {
 	assert.Equal(t, 5, *dag.Steps[0].LLM.MaxTools)
 }
 
+// An error names the path as the author wrote it, and never prints a value
+// other than a name.
 func TestToolMapErrors(t *testing.T) {
 	t.Parallel()
 
