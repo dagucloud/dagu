@@ -2730,10 +2730,10 @@ func (a *Agent) resolveSecrets(ctx context.Context, profileValues resolvedProfil
 	}()
 
 	refs := a.dag.Secrets
-	if _, perStep := a.secretReferenceResolver.(runctx.StepSecretResolver); perStep && a.dag.HasSecretStepScope() {
+	if _, perStep := a.secretReferenceResolver.(runctx.StepSecretResolver); perStep {
 		refs = nil
 		for _, ref := range a.dag.Secrets {
-			if ref.Ref == "" {
+			if !a.dag.StepFetchesSecret(ref.Name) {
 				refs = append(refs, ref)
 				continue
 			}

@@ -32,7 +32,7 @@ func (h *Handler) authorizeStepSecretReference(
 ) error {
 	stepName := req.GetStepName()
 	if stepName == "" {
-		if req.GetCheckOnly() || !dag.HasSecretStepScope() {
+		if req.GetCheckOnly() || !dag.StepFetchesSecret(ref.Name) {
 			return nil
 		}
 		return stepSecretDenied("", ref.Name, "a DAG with step scope gives a registry secret only to a step that lists it")

@@ -4,8 +4,10 @@
 package spec_test
 
 import (
+	"encoding/json"
 	"testing"
 
+	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/spec"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -1218,6 +1220,50 @@ steps:
     run: echo hi
 `))
 	require.NoError(t, err)
+}
+
+// Spec 103, "Resolution": in a DAG with step scope, a registry secret that a
+// DAG-level field that only Dagu reads refers to resolves when the run starts.
+// Any other registry secret comes when a step that lists it starts. The
+// stored DAG keeps the decision, so the coordinator, which does not store the
+// SMTP and SSH logins, decides the same.
+func TestStepTrustRunStartSecrets(t *testing.T) {
+	t.Parallel()
+
+	dag, err := spec.LoadYAML(t.Context(), []byte(trustSecrets+`
+  - name: REG
+    ref: prod/reg
+  - name: SMTP_PASS
+    ref: prod/smtp
+  - name: SSH_PASS
+    ref: prod/ssh
+smtp:
+  host: smtp.example.com
+  port: "587"
+  username: bot
+  password: ${SMTP_PASS}
+ssh:
+  user: deploy
+  host: example.com
+  password: ${SSH_PASS}
+steps:
+  - id: push
+    secrets: [REG, SMTP_PASS]
+    run: echo hi
+`))
+	require.NoError(t, err)
+	assert.Equal(t, []string{"SMTP_PASS", "SSH_PASS"}, dag.RunStartSecrets)
+
+	data, err := json.Marshal(dag)
+	require.NoError(t, err)
+	var stored ir.DAG
+	require.NoError(t, json.Unmarshal(data, &stored))
+	for _, d := range []*ir.DAG{dag, &stored} {
+		assert.True(t, d.StepFetchesSecret("REG"))
+		assert.False(t, d.StepFetchesSecret("SMTP_PASS"))
+		assert.False(t, d.StepFetchesSecret("SSH_PASS"))
+		assert.False(t, d.StepFetchesSecret("API_KEY"), "a provider secret resolves at the run start")
+	}
 }
 
 // A harness step that lists the secret of its remote definition may use it.

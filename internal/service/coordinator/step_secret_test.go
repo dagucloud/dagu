@@ -39,7 +39,8 @@ type stepSecretFixture struct {
 // newStepSecretFixture makes a running attempt of a DAG with step scope. The
 // step push lists the secret and runs, the step other has no list, the step
 // verify is untrusted, and the step done lists the secret and succeeded.
-func newStepSecretFixture(t *testing.T) *stepSecretFixture {
+// runStartSecrets names the secrets that a DAG-level field reads.
+func newStepSecretFixture(t *testing.T, runStartSecrets ...string) *stepSecretFixture {
 	t.Helper()
 	ctx := context.Background()
 	enc, err := crypto.NewEncryptor("test-key-for-step-secrets")
@@ -65,6 +66,7 @@ func newStepSecretFixture(t *testing.T) *stepSecretFixture {
 		Labels:          ir.NewLabels([]string{"workspace=payments"}),
 		Secrets:         []secretref.Ref{{Name: "GIT_TOKEN", Ref: "prod/git-token"}},
 		SecretStepScope: true,
+		RunStartSecrets: runStartSecrets,
 		Steps: []ir.Step{
 			{Name: "push", Secrets: []string{"GIT_TOKEN"}},
 			{Name: "other"},
@@ -183,4 +185,15 @@ func TestStepSecretAfterTheAttempt(t *testing.T) {
 	assert.Equal(t, codes.PermissionDenied, status.Code(err))
 	assert.Contains(t, err.Error(), "the attempt has the final status succeeded")
 	assert.NotContains(t, err.Error(), stepSecretValue)
+}
+
+// A registry secret that a DAG-level field that only Dagu reads refers to, such
+// as the SMTP login, resolves when the run starts, with no step.
+func TestStepSecretRunStart(t *testing.T) {
+	t.Parallel()
+	f := newStepSecretFixture(t, "GIT_TOKEN")
+
+	resp, err := f.handler.ResolveSecretReference(context.Background(), f.request("", false))
+	require.NoError(t, err)
+	assert.Equal(t, stepSecretValue, resp.GetValue())
 }
