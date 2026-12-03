@@ -230,6 +230,16 @@ func refuseUnfinishedRuns(ctx context.Context, cfg *config.Config, server *Serve
 	if dispatched {
 		return fmt.Errorf("%w: a run of it is dispatched to a worker", project.ErrDeleteRefused)
 	}
+	// A worker that took a run holds its lease before it records a status.
+	leases, err := server.DAGRunLeaseStore.ListAll(ctx)
+	if err != nil {
+		return fmt.Errorf("read the worker leases: %w", err)
+	}
+	for _, lease := range leases {
+		if lease.Project.ID == p.ID {
+			return refuseRun(lease.DAGRun, "held by worker "+lease.WorkerID)
+		}
+	}
 	settings, err := NewProjectSettings(cfg, server, p.Name)
 	if err != nil {
 		return err

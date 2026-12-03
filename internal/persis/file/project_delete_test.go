@@ -287,6 +287,13 @@ func TestDeleteProjectRefusals(t *testing.T) {
 				Project: dispatch.ProjectScope{ID: f.weather.ID},
 			}))
 		}},
+		"LeasedRun": {reason: "held by worker worker-1", setup: func(t *testing.T, f *deleteFixture) {
+			require.NoError(t, f.server.DAGRunLeaseStore.Upsert(ctx, dispatch.DAGRunLease{
+				AttemptKey: "key-1", DAGRun: ir.NewDAGRunRef("forecast", "run-1"), AttemptID: "attempt-1",
+				WorkerID: "worker-1", ClaimedAt: time.Now().UnixMilli(), LastHeartbeatAt: time.Now().UnixMilli(),
+				Project: dispatch.ProjectScope{ID: f.weather.ID, Library: true},
+			}))
+		}},
 		"LibraryRun": {reason: "is running", setup: func(t *testing.T, f *deleteFixture) {
 			runs, _ := f.stores(t).LibraryRuns()
 			writeRunWithStatus(t, runs, ir.Running)
