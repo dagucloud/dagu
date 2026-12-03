@@ -317,6 +317,73 @@ func TestRestartStopUnreadableRetry(t *testing.T) {
 	require.NoError(t, <-stop.done)
 }
 
+// While the stopped attempt's status file is replaced, the run's latest
+// status can belong to an earlier attempt that still reads as running, here
+// one whose process lives on. That attempt did not start after the stopped
+// one, so the restart does not take it for a retry and leaves it alone.
+func TestRestartStopEarlierRunningAttempt(t *testing.T) {
+	t.Parallel()
+
+	pidStartedAt, ok := procutil.StartTime(os.Getpid())
+	if !ok {
+		t.Skip("the start time of a process cannot be read on this host")
+	}
+	th := test.Setup(t)
+	dag := th.DAG(t, "steps:\n  - run: echo hold\n")
+	const runID = "earlier-running"
+	startedAt := time.Now().Add(-time.Minute)
+	earlier := writeAttempt(t, th, dag.DAG, runID, startedAt.Add(-time.Minute), false, ir.Running, os.Getpid(), pidStartedAt)
+	attempt := writeAttempt(t, th, dag.DAG, runID, startedAt, true, ir.Running, 0, 0)
+	handle := acquireRunRecord(t, th, dag.DAG, runID, attempt.ID())
+	stop := startStop(t, th, dag.DAG, attempt)
+
+	require.NoError(t, os.Remove(statusFilePath(t, th, attempt.ID())))
+	require.NoError(t, handle.Stop(th.Context))
+	select {
+	case err := <-stop.done:
+		require.NoError(t, err)
+	case <-time.After(10 * time.Second):
+		require.FailNow(t, "the restart did not return")
+	}
+	aborting, err := earlier.IsAborting(th.Context)
+	require.NoError(t, err)
+	require.False(t, aborting, "the restart asked the earlier attempt to stop")
+}
+
+// A restart stops waiting once its context ends, also while an attempt that
+// saved its final status still holds its process record.
+func TestRestartStopHonorsContext(t *testing.T) {
+	t.Parallel()
+
+	th := test.Setup(t)
+	dag := th.DAG(t, "steps:\n  - run: echo hold\n")
+	const runID = "honors-context"
+	startedAt := time.Now().Add(-time.Minute)
+	attempt := writeAttempt(t, th, dag.DAG, runID, startedAt, false, ir.Running, 0, 0)
+	read, err := attempt.ReadStatus(th.Context)
+	require.NoError(t, err)
+	require.NoError(t, attempt.Open(th.Context))
+	require.NoError(t, attempt.Write(th.Context, ir.NewStatusBuilder(dag.DAG).Create(runID, ir.Aborted, 0, startedAt,
+		ir.WithAttemptID(attempt.ID()), ir.WithWorkerID("local"))))
+	require.NoError(t, attempt.Close(th.Context))
+	acquireRunRecord(t, th, dag.DAG, runID, attempt.ID())
+
+	ctx, cancel := context.WithCancel(th.Context)
+	liveness := &countingLiveness{runLiveness: th.ProcRepository}
+	stopper := runStopper{cli: th.DAGRunMgr, procs: liveness, attempts: th.DAGRunRepository, dag: dag.DAG}
+	stopped := make(chan error, 1)
+	go func() { stopped <- stopper.stop(ctx, stopTarget{attempt: attempt, status: read}) }()
+	require.Eventually(t, func() bool { return liveness.checks.Load() > 0 }, 10*time.Second, 10*time.Millisecond,
+		"the restart did not wait on the process record")
+	cancel()
+	select {
+	case err := <-stopped:
+		require.ErrorIs(t, err, context.Canceled)
+	case <-time.After(10 * time.Second):
+		require.FailNow(t, "the restart kept waiting after its context ended")
+	}
+}
+
 // writeAttempt records an attempt of the run with the status given and
 // closes it.
 func writeAttempt(t *testing.T, th test.Helper, dag *ir.DAG, runID string, startedAt time.Time, retry bool, st ir.Status, pid int, pidStartedAt int64, opts ...ir.StatusOption) dagrun.Attempt {

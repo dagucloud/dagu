@@ -14,6 +14,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
 	"github.com/dagucloud/dagu/v2/internal/cmn/procutil"
+	"github.com/dagucloud/dagu/v2/internal/cmn/stringutil"
 	"github.com/dagucloud/dagu/v2/internal/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/dispatch"
 	"github.com/dagucloud/dagu/v2/internal/ir"
@@ -384,7 +385,9 @@ func (s runStopper) stopAttempt(ctx context.Context, target stopTarget) error {
 			return err
 		}
 
-		time.Sleep(restartStopPollInterval)
+		if err := waitStopPoll(ctx); err != nil {
+			return err
+		}
 	}
 }
 
@@ -423,20 +426,20 @@ func (s runStopper) isRunning(ctx context.Context, target stopTarget) (bool, err
 	return matched, nil
 }
 
-// runningRetry returns another attempt of the run that runs after the ended
-// attempt, or nil when none does.
+// runningRetry returns a retry of the run, an attempt that started after the
+// ended one, that runs, or nil when none does.
 //
 // For a local run, a latest status that is not a running retry is accepted
 // only once no attempt of the run holds a fresh process record. The ended
-// attempt holds one until it closes its status file, and a retry whose
-// status file is being replaced reads as the attempt before it. For a run on
+// attempt holds one until it closes its status file, and while a file is
+// replaced the latest status can belong to an earlier attempt. For a run on
 // a worker, the ended attempt's final status was read, and a read that fails
 // while that file is replaced does not undo it.
 func (s runStopper) runningRetry(ctx context.Context, ended *ir.DAGRunStatus) (*stopTarget, error) {
 	for {
 		dagStatus, err := s.cli.GetCurrentStatus(ctx, s.dag, ended.DAGRunID)
 		switch {
-		case err == nil && dagStatus.Status == ir.Running && dagStatus.AttemptID != ended.AttemptID:
+		case err == nil && dagStatus.Status == ir.Running && dagStatus.AttemptID != ended.AttemptID && startedAfter(dagStatus, ended):
 			attempt, findErr := s.attempts.FindAttempt(ctx, dagStatus.DAGRun())
 			if findErr == nil && attempt.ID() == dagStatus.AttemptID {
 				return &stopTarget{attempt: attempt, status: dagStatus}, nil
@@ -452,7 +455,30 @@ func (s runStopper) runningRetry(ctx context.Context, ended *ir.DAGRunStatus) (*
 				return nil, nil
 			}
 		}
-		time.Sleep(restartStopPollInterval)
+		if err := waitStopPoll(ctx); err != nil {
+			return nil, err
+		}
+	}
+}
+
+// startedAfter reports whether attempt a started after attempt b. A start
+// time that does not parse tells nothing, so it reports false.
+func startedAfter(a, b *ir.DAGRunStatus) bool {
+	aStarted, aErr := stringutil.ParseTime(a.StartedAt)
+	bStarted, bErr := stringutil.ParseTime(b.StartedAt)
+	return aErr == nil && bErr == nil && aStarted.After(bStarted)
+}
+
+// waitStopPoll waits one poll interval, or returns the context's error once
+// it ends.
+func waitStopPoll(ctx context.Context) error {
+	timer := time.NewTimer(restartStopPollInterval)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-timer.C:
+		return nil
 	}
 }
 
