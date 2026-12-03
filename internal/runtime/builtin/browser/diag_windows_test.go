@@ -21,7 +21,8 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/test/chrometest"
 )
 
-// Temporary diagnostic: traces each stage of ending a started browser.
+// Temporary diagnostic: traces each stage of ending a started browser and
+// when the runtime's close returns after the browser has exited.
 func TestDiagStartedBrowserEnd(t *testing.T) {
 	t.Parallel()
 	chrometest.Require(t)
