@@ -139,6 +139,10 @@ func (a *API) DeleteProject(ctx context.Context, request api.DeleteProjectReques
 	if _, err := a.projectsAdmin(ctx); err != nil {
 		return nil, err
 	}
+	// The delete removes the project's DAG directory.
+	if err := a.requireDAGWrite(ctx); err != nil {
+		return nil, err
+	}
 	// The delete removes grants from API keys, which other key writes must
 	// not overwrite.
 	deleted, err := a.projectLifecycle.Delete(ctx, request.ProjectName, &a.apiKeyWriteMu)

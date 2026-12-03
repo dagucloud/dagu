@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/dagucloud/dagu/v2/api/v1"
+	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/persis/file/projectregistry"
 	"github.com/dagucloud/dagu/v2/internal/test"
 	"github.com/stretchr/testify/assert"
@@ -135,6 +136,23 @@ func TestProjects(t *testing.T) {
 
 // TestProjectsOff proves that /projects answers as a path that does not
 // exist while projects are off, a body that does not decode included.
+// A server whose DAGs are read-only deletes no project, since a delete
+// removes the project's DAG directory.
+func TestDeleteProjectNeedsDAGWrites(t *testing.T) {
+	t.Parallel()
+	server := setupProjectsAuthServerWith(t, func(cfg *config.Config) {
+		cfg.Server.Permissions[config.PermissionWriteDAGs] = false
+	}, "payments")
+	adminToken := getAdminToken(t, server)
+
+	server.Client().Delete("/api/v1/projects/payments").
+		WithBearerToken(adminToken).
+		ExpectStatus(http.StatusForbidden).
+		Send(t)
+	_, err := projectregistry.New(server.Config.Paths.DataDir).Get(context.Background(), "payments")
+	require.NoError(t, err)
+}
+
 func TestProjectsOff(t *testing.T) {
 	t.Parallel()
 	server := setupBuiltinAuthServer(t)
