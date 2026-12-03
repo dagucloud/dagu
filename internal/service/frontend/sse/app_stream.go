@@ -185,15 +185,17 @@ type directoryWatcher struct {
 	// per-directory watches would consume kernel resources.
 	skipDirName    string
 	newFileWatcher fileWatcherFactory
-	watcher        filenotify.FileWatcher
+	// mux delivers the events of the watched directories. Without a shared
+	// one, Start opens one of its own through newFileWatcher and ownsMux
+	// is set.
+	mux     *watchMux
+	ownsMux bool
 	// awaitDir is the nearest existing ancestor of a missing root, watched
 	// until the root appears; empty while the root itself is watched.
 	awaitDir string
 	onEvent  func(root, relPath string, op fsnotify.Op)
 	onReset  func(reason string)
-	done     chan struct{}
 	stopOnce sync.Once
-	wg       sync.WaitGroup
 }
 
 type appWatcher interface {
@@ -211,36 +213,43 @@ const (
 
 type fileWatcherFactory func() (filenotify.FileWatcher, error)
 
-func newDirectoryWatcher(root string, createRoot bool, onEvent func(root, relPath string, op fsnotify.Op), onReset func(reason string)) *directoryWatcher {
-	return newWatcher(root, createRoot, watchScopeRootOnly, onEvent, onReset)
+func newDirectoryWatcher(mux *watchMux, root string, createRoot bool, onEvent func(root, relPath string, op fsnotify.Op), onReset func(reason string)) *directoryWatcher {
+	return newWatcher(mux, root, createRoot, watchScopeRootOnly, onEvent, onReset)
 }
 
-func newOneLevelDirectoryWatcher(root string, createRoot bool, onEvent func(root, relPath string, op fsnotify.Op), onReset func(reason string)) *directoryWatcher {
-	return newWatcher(root, createRoot, watchScopeOneLevel, onEvent, onReset)
+func newOneLevelDirectoryWatcher(mux *watchMux, root string, createRoot bool, onEvent func(root, relPath string, op fsnotify.Op), onReset func(reason string)) *directoryWatcher {
+	return newWatcher(mux, root, createRoot, watchScopeOneLevel, onEvent, onReset)
 }
 
-func newRecursiveDirectoryWatcher(root string, createRoot bool, onEvent func(root, relPath string, op fsnotify.Op), onReset func(reason string)) *directoryWatcher {
-	return newWatcher(root, createRoot, watchScopeRecursive, onEvent, onReset)
+func newRecursiveDirectoryWatcher(mux *watchMux, root string, createRoot bool, onEvent func(root, relPath string, op fsnotify.Op), onReset func(reason string)) *directoryWatcher {
+	return newWatcher(mux, root, createRoot, watchScopeRecursive, onEvent, onReset)
 }
 
-func newWikiDirectoryWatcher(root string, createRoot bool, onEvent func(root, relPath string, op fsnotify.Op), onReset func(reason string)) appWatcher {
+func newWikiDirectoryWatcher(mux *watchMux, root string, createRoot bool, onEvent func(root, relPath string, op fsnotify.Op), onReset func(reason string)) appWatcher {
 	return &wikiDirectoryWatcher{
 		root:       root,
 		createRoot: createRoot,
+		mux:        mux,
 		onEvent:    onEvent,
 		onReset:    onReset,
 	}
 }
 
-func newWatcher(root string, createRoot bool, scope watchScope, onEvent func(root, relPath string, op fsnotify.Op), onReset func(reason string)) *directoryWatcher {
+// newWatcher returns a directory watcher that watches through mux, the
+// shared watch mux, or through a file watcher of its own when mux is nil.
+func newWatcher(mux *watchMux, root string, createRoot bool, scope watchScope, onEvent func(root, relPath string, op fsnotify.Op), onReset func(reason string)) *directoryWatcher {
+	if root != "" {
+		// Watched paths are compared with each other and with event names.
+		root = filepath.Clean(root)
+	}
 	return &directoryWatcher{
 		root:           root,
 		createRoot:     createRoot,
 		scope:          scope,
+		mux:            mux,
 		newFileWatcher: defaultFileWatcherFactory,
 		onEvent:        onEvent,
 		onReset:        onReset,
-		done:           make(chan struct{}),
 	}
 }
 
@@ -259,26 +268,31 @@ func (w *directoryWatcher) Start(ctx context.Context) error {
 		return nil
 	}
 
-	w.watcher, err = w.newFileWatcher()
-	if err != nil {
-		return err
+	if w.mux == nil {
+		watcher, err := w.newFileWatcher()
+		if err != nil {
+			return err
+		}
+		w.mux = newWatchMux(ctx, watcher, w.onReset)
+		w.ownsMux = true
+	}
+	err = w.mux.attach(w, func() error {
+		if ready {
+			return w.addRootWatches()
+		}
+		return w.awaitRoot()
+	})
+	if err == nil {
+		return nil
+	}
+	if w.ownsMux {
+		w.mux.Close()
 	}
 	if !ready {
-		if err := w.awaitRoot(); err != nil {
-			// A root that cannot be awaited stays unwatched.
-			_ = w.watcher.Close()
-			w.watcher = nil
-			return nil
-		}
-	} else if err := w.addRootWatches(); err != nil {
-		_ = w.watcher.Close()
-		return err
+		// A root that cannot be awaited stays unwatched.
+		return nil
 	}
-
-	w.wg.Go(func() {
-		w.loop(ctx)
-	})
-	return nil
+	return err
 }
 
 // addRootWatches watches the root and the directories below it that the scope
@@ -293,7 +307,7 @@ func (w *directoryWatcher) addRootWatches() error {
 		paths = scoped
 	}
 	for _, path := range paths {
-		if err := w.watcher.Add(path); err != nil {
+		if err := w.mux.hold(w, path); err != nil {
 			return err
 		}
 	}
@@ -313,15 +327,30 @@ func (w *directoryWatcher) awaitRoot() error {
 		if dir == w.awaitDir {
 			return nil
 		}
-		if err := w.watcher.Add(dir); err != nil {
+		if err := w.mux.hold(w, dir); err != nil {
 			return err
 		}
 		if w.awaitDir != "" {
-			_ = w.watcher.Remove(w.awaitDir)
+			w.mux.release(w, w.awaitDir)
 		}
 		w.awaitDir = dir
 	}
 	return w.attachRoot()
+}
+
+// rewatch adds the watches of the scope again, including those of
+// directories whose creation was not seen.
+func (w *directoryWatcher) rewatch() error {
+	if w.awaitDir == "" {
+		return w.addRootWatches()
+	}
+	if err := w.awaitRoot(); err != nil {
+		return err
+	}
+	if w.awaitDir != "" {
+		return w.mux.hold(w, w.awaitDir)
+	}
+	return nil
 }
 
 // attachRoot moves the watch from the awaited ancestor to the root that
@@ -331,7 +360,7 @@ func (w *directoryWatcher) attachRoot() error {
 		return err
 	}
 	if w.awaitDir != "" {
-		_ = w.watcher.Remove(w.awaitDir)
+		w.mux.release(w, w.awaitDir)
 		w.awaitDir = ""
 	}
 	w.reportEntries(w.root)
@@ -394,40 +423,23 @@ func isWithin(path, dir string) bool {
 	return err == nil && filepath.IsLocal(relPath)
 }
 
+// Stop releases the watches of the directory watcher, and closes the file
+// watcher it opened for itself.
 func (w *directoryWatcher) Stop() {
 	w.stopOnce.Do(func() {
-		close(w.done)
-		// The loop adds and removes watches, so the watcher is closed only
-		// once it returns: on Windows, an Add or Remove that races Close
-		// waits forever.
-		w.wg.Wait()
-		if w.watcher != nil {
-			_ = w.watcher.Close()
+		if w.mux == nil {
+			return
+		}
+		w.mux.detach(w)
+		if w.ownsMux {
+			w.mux.Close()
 		}
 	})
 }
 
-func (w *directoryWatcher) loop(ctx context.Context) {
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-w.done:
-			return
-		case err, ok := <-w.watcher.Errors():
-			if !ok {
-				return
-			}
-			w.onReset(fmt.Sprintf("watcher error for %s: %v", w.root, err))
-		case event, ok := <-w.watcher.Events():
-			if !ok {
-				return
-			}
-			w.handleEvent(event)
-		}
-	}
-}
-
+// handleEvent reports an event that the scope covers, and watches the
+// directories created within the scope. It receives the events of every
+// directory that shares the file watcher.
 func (w *directoryWatcher) handleEvent(event fsnotify.Event) {
 	if event.Op&(fsnotify.Create|fsnotify.Write|fsnotify.Remove|fsnotify.Rename) == 0 {
 		return
@@ -442,18 +454,43 @@ func (w *directoryWatcher) handleEvent(event fsnotify.Event) {
 		return
 	}
 
+	relPath, err := filepath.Rel(w.root, event.Name)
+	if err != nil || relPath == "." || !filepath.IsLocal(relPath) {
+		return
+	}
+	relPath = filepath.ToSlash(relPath)
+	if !w.covers(relPath) {
+		return
+	}
+
 	if event.Op&fsnotify.Create != 0 && (w.scope == watchScopeOneLevel || w.scope == watchScopeRecursive) {
 		if err := w.addCreatedDirWatches(event.Name); err != nil {
 			w.onReset(fmt.Sprintf("failed to register watcher for %s: %v", event.Name, err))
 		}
 	}
+	w.onEvent(w.root, relPath, event.Op)
+}
 
-	relPath, err := filepath.Rel(w.root, event.Name)
-	// Events of the parent can still arrive after the root was attached.
-	if err != nil || relPath == "." || !filepath.IsLocal(relPath) {
-		return
+// covers reports whether the scope reaches relPath, a slash-separated path
+// below the root, as the scope's own watches would report it.
+func (w *directoryWatcher) covers(relPath string) bool {
+	switch w.scope {
+	case watchScopeRootOnly:
+		return !strings.Contains(relPath, "/")
+	case watchScopeOneLevel:
+		return strings.Count(relPath, "/") <= 1
+	case watchScopeRecursive:
 	}
-	w.onEvent(w.root, filepath.ToSlash(relPath), event.Op)
+	if w.skipDirName == "" {
+		return true
+	}
+	dirs := relPath[:max(strings.LastIndex(relPath, "/"), 0)]
+	for segment := range strings.SplitSeq(dirs, "/") {
+		if segment == w.skipDirName {
+			return false
+		}
+	}
+	return true
 }
 
 func (w *directoryWatcher) addCreatedDirWatches(path string) error {
@@ -477,7 +514,7 @@ func (w *directoryWatcher) addCreatedDirWatches(path string) error {
 
 func (w *directoryWatcher) addCreatedDirTree(path string) error {
 	if w.scope != watchScopeRecursive {
-		return w.watcher.Add(path)
+		return w.mux.hold(w, path)
 	}
 	return filepath.WalkDir(path, func(childPath string, entry os.DirEntry, err error) error {
 		if err != nil {
@@ -502,13 +539,14 @@ func (w *directoryWatcher) addCreatedDirTree(path string) error {
 		if info.Mode()&os.ModeSymlink != 0 {
 			return nil
 		}
-		return w.watcher.Add(childPath)
+		return w.mux.hold(w, childPath)
 	})
 }
 
 type wikiDirectoryWatcher struct {
 	root       string
 	createRoot bool
+	mux        *watchMux
 	onEvent    func(root, relPath string, op fsnotify.Op)
 	onReset    func(reason string)
 	active     appWatcher
@@ -520,7 +558,7 @@ func (w *wikiDirectoryWatcher) Start(ctx context.Context) error {
 		return err
 	}
 
-	eventWatcher := newRecursiveDirectoryWatcher(w.root, false, w.onEvent, w.onReset)
+	eventWatcher := newRecursiveDirectoryWatcher(w.mux, w.root, false, w.onEvent, w.onReset)
 	eventWatcher.newFileWatcher = filenotify.NewEventWatcher
 	eventWatcher.skipDirName = wikiPageAttachmentsDirName
 	eventErr := eventWatcher.Start(ctx)
@@ -757,6 +795,10 @@ type AppStreamService struct {
 	ctx       context.Context
 	cancel    context.CancelFunc
 	stopOnce  sync.Once
+	// mux shares one file watcher among the directory watchers. It is nil
+	// when none could be opened; each directory watcher then opens its own,
+	// polling when that fails too.
+	mux *watchMux
 }
 
 type AppStreamConfig struct {
@@ -775,6 +817,9 @@ func NewAppStreamService(cfg AppStreamConfig) (*AppStreamService, error) {
 		cancel: cancel,
 	}
 	service.coalescer = newAppEventCoalescer(appStreamDebounceInterval, hub.Publish)
+	if watcher, err := filenotify.NewEventWatcher(); err == nil {
+		service.mux = newWatchMux(ctx, watcher, service.publishReset)
+	}
 
 	primaryDAGRoot := ""
 	if cfg.Paths.DAGsDir != "" {
@@ -787,6 +832,7 @@ func NewAppStreamService(cfg AppStreamConfig) (*AppStreamService, error) {
 	)
 	for _, dagRoot := range paths {
 		service.watchers = append(service.watchers, newDirectoryWatcher(
+			service.mux,
 			dagRoot,
 			dagRoot == primaryDAGRoot,
 			service.handleDAGFileEvent,
@@ -798,6 +844,7 @@ func NewAppStreamService(cfg AppStreamConfig) (*AppStreamService, error) {
 		// A DAG root watcher already reports a base config stored in that root.
 		if baseDir := filepath.Dir(baseConfig); !slices.Contains(paths, baseDir) {
 			service.watchers = append(service.watchers, newDirectoryWatcher(
+				service.mux,
 				baseDir,
 				false,
 				service.baseConfigEventHandler(filepath.Base(baseConfig)),
@@ -807,6 +854,7 @@ func NewAppStreamService(cfg AppStreamConfig) (*AppStreamService, error) {
 	}
 	if workspaceBaseDir := workspace.BaseConfigDir(cfg.Paths.DAGsDir); workspaceBaseDir != "" {
 		service.watchers = append(service.watchers, newOneLevelDirectoryWatcher(
+			service.mux,
 			workspaceBaseDir,
 			false,
 			service.handleWorkspaceBaseConfigEvent,
@@ -818,6 +866,7 @@ func NewAppStreamService(cfg AppStreamConfig) (*AppStreamService, error) {
 		// share a directory.
 		for _, dir := range uniqueNonEmptyPaths(persisfile.ProjectSchedulerStateDir(cfg.Project), persisfile.SchedulerProcessDir(cfg.Paths)) {
 			service.watchers = append(service.watchers, newDirectoryWatcher(
+				service.mux,
 				dir,
 				true,
 				service.handleSchedulerStateEvent,
@@ -826,11 +875,12 @@ func NewAppStreamService(cfg AppStreamConfig) (*AppStreamService, error) {
 		}
 	}
 	service.watchers = append(service.watchers,
-		newWikiDirectoryWatcher(cfg.Paths.WikiDir, true, service.handleWikiPageEvent, service.publishReset),
-		newOneLevelDirectoryWatcher(cfg.Project.QueueDir, true, service.handleQueueEvent, service.publishReset),
+		newWikiDirectoryWatcher(service.mux, cfg.Paths.WikiDir, true, service.handleWikiPageEvent, service.publishReset),
+		newOneLevelDirectoryWatcher(service.mux, cfg.Project.QueueDir, true, service.handleQueueEvent, service.publishReset),
 	)
 	for _, flagsDir := range uniqueNonEmptyPaths(cfg.Project.SuspendFlagsDir, cfg.Project.LegacySuspendFlagsDir) {
 		service.watchers = append(service.watchers, newDirectoryWatcher(
+			service.mux,
 			flagsDir,
 			flagsDir == filepath.Clean(cfg.Project.SuspendFlagsDir),
 			service.handleSuspendFlagEvent,
@@ -871,6 +921,11 @@ func uniqueNonEmptyPaths(paths ...string) []string {
 func (s *AppStreamService) Shutdown() {
 	s.stopOnce.Do(func() {
 		s.cancel()
+		// Closing the shared watcher first spares the directory watchers
+		// removing their watches one by one.
+		if s.mux != nil {
+			s.mux.Close()
+		}
 		for _, watcher := range s.watchers {
 			if watcher != nil {
 				watcher.Stop()
