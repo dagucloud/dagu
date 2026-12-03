@@ -19,6 +19,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/persis"
+	filedagrun "github.com/dagucloud/dagu/v2/internal/persis/file/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/persis/file/projectrecord"
 	fileserviceregistry "github.com/dagucloud/dagu/v2/internal/persis/file/serviceregistry"
 	"github.com/dagucloud/dagu/v2/internal/project"
@@ -232,6 +233,17 @@ func refuseUnfinishedRuns(ctx context.Context, cfg *config.Config, server *Serve
 		if err := refuseUnfinishedRun(ctx, s); err != nil {
 			return err
 		}
+		// The repository lists no ephemeral run, which may wait for an
+		// approval with no process left.
+		ephemeral := filedagrun.NewStore(filepath.Join(s.Paths.OtherStateDir, ephemeralRunsDirName))
+		page, err := ephemeral.QueryStatuses(ctx, persis.DAGRunStatusQuery{Statuses: unfinishedStatuses, Limit: 1})
+		if err != nil {
+			return fmt.Errorf("read the ephemeral runs: %w", err)
+		}
+		if len(page.Items) > 0 {
+			status := page.Items[0]
+			return refuseRun(status.DAGRun(), status.Status.String())
+		}
 	}
 	return nil
 }
@@ -283,9 +295,6 @@ func projectHolders(ctx context.Context, registry serviceregistry.ServiceRegistr
 // refuseUnfinishedRun refuses the delete while s records a run that is
 // queued, running, or waiting.
 func refuseUnfinishedRun(ctx context.Context, s *ProjectStores) error {
-	refuse := func(ref ir.DAGRunRef, state string) error {
-		return fmt.Errorf("%w: run %s of DAG %s is %s", project.ErrDeleteRefused, ref.ID, ref.Name, state)
-	}
 	items, err := s.QueueStore.All(ctx)
 	if err != nil {
 		return fmt.Errorf("read the queues: %w", err)
@@ -295,7 +304,7 @@ func refuseUnfinishedRun(ctx context.Context, s *ProjectStores) error {
 		if err != nil {
 			return fmt.Errorf("read a queued run: %w", err)
 		}
-		return refuse(*ref, "queued")
+		return refuseRun(*ref, "queued")
 	}
 	alive, err := s.ProcRepository.ListAllAlive(ctx)
 	if err != nil {
@@ -303,7 +312,7 @@ func refuseUnfinishedRun(ctx context.Context, s *ProjectStores) error {
 	}
 	for _, refs := range alive {
 		if len(refs) > 0 {
-			return refuse(refs[0], "running")
+			return refuseRun(refs[0], "running")
 		}
 	}
 	page, err := s.DAGRunRepository.ListStatusesPage(ctx, persis.DAGRunListOptions{
@@ -316,9 +325,14 @@ func refuseUnfinishedRun(ctx context.Context, s *ProjectStores) error {
 	}
 	if len(page.Items) > 0 {
 		status := page.Items[0]
-		return refuse(status.DAGRun(), status.Status.String())
+		return refuseRun(status.DAGRun(), status.Status.String())
 	}
 	return nil
+}
+
+// refuseRun refuses the delete for the run ref, which is in state.
+func refuseRun(ref ir.DAGRunRef, state string) error {
+	return fmt.Errorf("%w: run %s of DAG %s is %s", project.ErrDeleteRefused, ref.ID, ref.Name, state)
 }
 
 // removeProject removes p, which every live process has released, in the

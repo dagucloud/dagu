@@ -176,6 +176,10 @@ func TestDeleteProjectRefusals(t *testing.T) {
 		"WaitingRun": {reason: "is waiting", setup: func(t *testing.T, f *deleteFixture) {
 			writeRunWithStatus(t, f.stores(t).DAGRunRepository, ir.Waiting)
 		}},
+		// An ephemeral run waiting for an approval has no process.
+		"EphemeralWaitingRun": {reason: "is waiting", setup: func(t *testing.T, f *deleteFixture) {
+			writeRunWithOptions(t, f.stores(t).DAGRunRepository, ir.Waiting, persis.DAGRunCreateAttemptOptions{Ephemeral: true})
+		}},
 		"LibraryRun": {reason: "is running", setup: func(t *testing.T, f *deleteFixture) {
 			runs, _ := f.stores(t).LibraryRuns()
 			writeRunWithStatus(t, runs, ir.Running)
@@ -302,9 +306,16 @@ func TestDeleteProjectAllowsUntrackingRepository(t *testing.T) {
 
 func writeRunWithStatus(t *testing.T, runs *persis.DAGRunRepository, status ir.Status) {
 	t.Helper()
+	writeRunWithOptions(t, runs, status, persis.DAGRunCreateAttemptOptions{})
+}
+
+// writeRunWithOptions writes run-1 of the DAG forecast, created with
+// opts, with the given status.
+func writeRunWithOptions(t *testing.T, runs *persis.DAGRunRepository, status ir.Status, opts persis.DAGRunCreateAttemptOptions) {
+	t.Helper()
 	ctx := context.Background()
 	dag := &ir.DAG{Name: "forecast"}
-	attempt, err := runs.CreateAttempt(ctx, dag, time.Now(), "run-1", persis.DAGRunCreateAttemptOptions{})
+	attempt, err := runs.CreateAttempt(ctx, dag, time.Now(), "run-1", opts)
 	require.NoError(t, err)
 	require.NoError(t, attempt.Open(ctx))
 	require.NoError(t, attempt.Write(ctx, ir.DAGRunStatus{Name: dag.Name, DAGRunID: "run-1", Status: status}))
