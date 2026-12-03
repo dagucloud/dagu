@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -302,4 +303,26 @@ func TestConnectionAddOAuth2FailureNamesApp(t *testing.T) {
 	assert.ErrorContains(t, err, "Connection work stays pending.")
 	assert.ErrorContains(t, err, "OAuth app reports (app-2), which this command registered, stays for connection work. "+
 		"After 'dagu connection remove work --workspace ops', remove the app with 'dagu connection apps remove app-2'")
+}
+
+// Every command that takes --scopes splits it at commas and spaces, and
+// gathers repeated flags, in order and without empty or repeated scopes.
+func TestConnectionScopesFlag(t *testing.T) {
+	t.Parallel()
+	for _, newCmd := range []func() *cobra.Command{
+		connectionAddOAuth2Command, connectionAddMCPCommand, connectionImportCommand,
+	} {
+		cmd := newCmd()
+		t.Run(cmd.Name(), func(t *testing.T) {
+			t.Parallel()
+			require.NoError(t, cmd.ParseFlags([]string{
+				"--scopes", "openid  read", "--scopes", "read,write,", "--scopes", " , ", "--scopes=offline_access",
+			}))
+
+			scopes, err := scopesOf(cmd)
+
+			require.NoError(t, err)
+			assert.Equal(t, []string{"openid", "read", "write", "offline_access"}, scopes)
+		})
+	}
 }

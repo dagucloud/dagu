@@ -53,8 +53,7 @@ mcp.call then calls the server with 'connection: <name>' and no server.`,
 			req.name = args[0]
 		}
 		for name, dst := range map[string]*string{
-			connectionURLFlag.name: &req.url, connectionAppFlag.name: &req.appRef, connectionScopesFlag.name: &req.scopes,
-			connectionClientFlag.name: &req.client,
+			connectionURLFlag.name: &req.url, connectionAppFlag.name: &req.appRef, connectionClientFlag.name: &req.client,
 		} {
 			v, err := ctx.StringParam(name)
 			if err != nil {
@@ -63,6 +62,9 @@ mcp.call then calls the server with 'connection: <name>' and no server.`,
 			*dst = strings.TrimSpace(v)
 		}
 		var err error
+		if req.scopes, err = scopesOf(ctx.Command); err != nil {
+			return err
+		}
 		if req.noBrowser, err = ctx.Command.Flags().GetBool(connectionNoBrowserFlag.name); err != nil {
 			return err
 		}
@@ -75,7 +77,7 @@ type mcpAddRequest struct {
 	name      string
 	url       string
 	appRef    string
-	scopes    string
+	scopes    []string
 	client    string
 	noBrowser bool
 }
@@ -104,9 +106,8 @@ func (c *connectionCLI) addMCP(ctx context.Context, req mcpAddRequest) error {
 		}
 		body.App = &app.Id
 	}
-	if req.scopes != "" {
-		scopes := splitList(req.scopes)
-		body.Scopes = &scopes
+	if len(req.scopes) > 0 {
+		body.Scopes = &req.scopes
 	}
 	conn, err := c.client.createConnection(ctx, c.workspace, body)
 	if err != nil {
