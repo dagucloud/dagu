@@ -73,6 +73,13 @@ type Node struct {
 
 	// handler is the lifecycle handler the node runs, or empty for a step.
 	handler ir.HandlerType
+
+	// repeatCheck is the failed check the next execution follows, set by an
+	// until repeat policy. Guarded by mu.
+	repeatCheck *executor.RepeatCheck
+	// readsRepeatCheck reports whether the executor of the latest execution
+	// reads a failed check, so that only such a step keeps the check's output.
+	readsRepeatCheck atomic.Bool
 }
 
 func NewNode(step ir.Step, state NodeState) *Node {
@@ -1419,10 +1426,12 @@ func (n *Node) Prepare(ctx context.Context, logDir string, dagRunID string) erro
 // ResetForRerun returns the node to its declared definition so it can execute
 // again. It clears the command-evaluation cache along with the run state, since
 // arguments holding runtime references must be resolved against current values
-// rather than those captured on the first attempt.
+// rather than those captured on the first attempt. A failed repeat check of the
+// previous run is dropped too.
 func (n *Node) ResetForRerun(step ir.Step) {
 	n.ClearState(step)
 	n.cmdEvaluated.Store(false)
+	n.setRepeatCheck(nil)
 }
 
 // resetForAttempt restores the declared step so that the next execution
