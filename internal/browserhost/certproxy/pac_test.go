@@ -22,15 +22,10 @@ const testProxyPort = 4567
 // testNow is a Wednesday afternoon.
 var testNow = time.Date(2026, time.October, 14, 15, 30, 45, 0, time.UTC)
 
-const (
-	// testPACTimeout outlasts the test binary's own timeout, so a loaded
-	// runner never cuts off a script that returns, and the binary timeout
-	// still reports a script that hangs.
-	testPACTimeout = time.Hour
-	// testLoopTimeout ends scripts that never return. The interrupt is the
-	// only way out of them, so load can delay it but not change the result.
-	testLoopTimeout = 200 * time.Millisecond
-)
+// testPACTimeout outlasts the test binary's own timeout, so a loaded runner
+// never cuts off a script that returns, and the binary timeout still reports
+// a script that hangs.
+const testPACTimeout = time.Hour
 
 // testPACEnv resolves a few names and reads a fixed clock.
 func testPACEnv() pacEnv {
@@ -52,6 +47,15 @@ func testPACEnv() pacEnv {
 		now:     func() time.Time { return testNow },
 		timeout: testPACTimeout,
 	}
+}
+
+// loopPACEnv is testPACEnv with a short timeout, for scripts that never
+// return. The interrupt is the only way out of them, so load can delay it
+// but not change the result.
+func loopPACEnv() pacEnv {
+	env := testPACEnv()
+	env.timeout = 200 * time.Millisecond
+	return env
 }
 
 func newTestEvaluator(t *testing.T, script string) *pacEvaluator {
@@ -313,9 +317,7 @@ function FindProxyForURLEx(url, host) { return "PROXY ex:1"; }`)
 		assert.Error(t, err)
 		_, err = newPACEvaluator(`var x = 1;`, testPACEnv())
 		assert.ErrorIs(t, err, errNoFindProxy)
-		loopEnv := testPACEnv()
-		loopEnv.timeout = testLoopTimeout
-		_, err = newPACEvaluator(`while (true) {}`, loopEnv)
+		_, err = newPACEvaluator(`while (true) {}`, loopPACEnv())
 		requireInterrupted(t, err)
 	})
 
@@ -323,7 +325,7 @@ function FindProxyForURLEx(url, host) { return "PROXY ex:1"; }`)
 		t.Parallel()
 		evaluator := newTestEvaluator(t, `function FindProxyForURL(url, host) { while (true) {} }`)
 		// Loading returns, so only the calls that loop get the short timeout.
-		evaluator.env.timeout = testLoopTimeout
+		evaluator.env = loopPACEnv()
 		_, err := evaluator.evaluate(context.Background(), "https://portal.example.com/", "portal.example.com")
 		requireInterrupted(t, err)
 		// A script that does not answer routes directly, and later calls
