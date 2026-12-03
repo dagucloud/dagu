@@ -8,6 +8,8 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/build"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
+	"github.com/dagucloud/dagu/v2/internal/connection/broker"
+	"github.com/dagucloud/dagu/v2/internal/connection/mailauth"
 	"github.com/dagucloud/dagu/v2/internal/connection/statusevent"
 	"github.com/dagucloud/dagu/v2/internal/eventstore"
 	"github.com/dagucloud/dagu/v2/internal/inventory"
@@ -91,6 +93,26 @@ func (c *Context) connectionStatusRecorder(service string) *statusevent.Recorder
 		}
 	}
 	return statusevent.New(cfg)
+}
+
+// notificationConnections returns where the scheduler's notifications get
+// the notification connection and its tokens, or nil while connections are
+// off or their store cannot be opened.
+func (c *Context) notificationConnections() broker.Connections {
+	if !c.Config.ConnectionsEnabled || c.serverStores == nil {
+		return nil
+	}
+	store, err := c.serverStores.ConnectionStore()
+	if err == nil {
+		var conns broker.Connections
+		conns, err = mailauth.NewNotificationConnections(store, c.serverStores.ConnectionLocks(),
+			c.connectionStatusRecorder(eventstore.SourceServiceScheduler).Record)
+		if err == nil {
+			return conns
+		}
+	}
+	logger.Warn(c, "The notification connection is unavailable to the scheduler", tag.Error(err))
+	return nil
 }
 
 // connectionsFor returns the checker of the connections of a run that

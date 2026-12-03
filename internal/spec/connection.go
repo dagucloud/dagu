@@ -49,6 +49,30 @@ func SupportedConnectionConsumers() []string {
 	return []string{ConnectionConsumerHTTP, ConnectionConsumerMail, ConnectionConsumerMCP, ConnectionConsumerSecret}
 }
 
+// StepConnection returns the consumer of the connection that step names in
+// with.connection, and the connection as step alone declares it: with the
+// step's literal server and the origin of its literal http.request URL. ok
+// is false when step names no connection.
+func StepConnection(step ir.Step) (consumer string, ref ir.ConnectionRef, ok bool) {
+	consumer, ok = connectionStepConsumers[step.ExecutorConfig.Type]
+	if !ok {
+		return "", ir.ConnectionRef{}, false
+	}
+	cfg := step.ExecutorConfig.Config
+	name, ok := cfg[stepFieldConnection].(string)
+	if !ok || name == "" {
+		return "", ir.ConnectionRef{}, false
+	}
+	ref = ir.ConnectionRef{Name: name}
+	if u, ok := cfg[stepFieldURL].(string); ok && step.ExecutorConfig.Type == httpStepType && !value.HasAnyReference(u) {
+		ref.Origins = []string{urlOrigin(u)}
+	}
+	if server, ok := cfg[stepFieldServer].(string); ok && validateLiteralName(server) == nil {
+		ref.Servers = []string{server}
+	}
+	return consumer, ref, true
+}
+
 // ConnectionConsumers returns the connection consumers that dag and its
 // local DAGs use, sorted and each once. A DAG that declares no connection
 // uses none.

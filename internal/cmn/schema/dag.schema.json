@@ -610,8 +610,7 @@
           "$ref": "#/definitions/smtpOAuth"
         },
         "connection": {
-          "type": "string",
-          "minLength": 1,
+          "$ref": "#/definitions/connectionName",
           "description": "Experimental: needs experimental_connections: true in the Dagu configuration; otherwise sending mail through this smtp fails. Name of the connection whose token signs in with XOAUTH2, in place of password or oauth. Needs host and username; port defaults to 587. The token goes only to a host on the connection's bound hosts, over TLS with a verified certificate: TLS on port 465, STARTTLS on any other. A literal name."
         }
       },
@@ -1096,6 +1095,11 @@
       "type": "string",
       "pattern": "^[A-Za-z0-9_-]+$",
       "examples": ["weekdays", "none"]
+    },
+    "connectionName": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9-]{0,62}$",
+      "description": "Name of a connection of the DAG's workspace: up to 63 lowercase letters, digits, and hyphens, starting with a letter or digit."
     },
     "scheduleAtEntry": {
       "type": "object",
@@ -4303,8 +4307,7 @@
           "description": "HTTP method for action: http.request."
         },
         "connection": {
-          "type": "string",
-          "minLength": 1,
+          "$ref": "#/definitions/connectionName",
           "description": "Experimental: needs experimental_connections: true in the Dagu configuration; otherwise the run fails before its first step. Name of the connection whose token the request carries, only over HTTPS to the connection's bound hosts. A literal name. Cannot be combined with debug: true, skip_tls_verify: true, an Authorization or Host header, or a command URL."
         },
         "url": {
@@ -4607,8 +4610,7 @@
           "$ref": "#/definitions/mailAccountOAuth"
         },
         "connection": {
-          "type": "string",
-          "minLength": 1,
+          "$ref": "#/definitions/connectionName",
           "description": "Experimental: needs experimental_connections: true in the Dagu configuration; otherwise a step that uses the account fails. Name of the connection whose token signs in with XOAUTH2, in place of password or oauth. The token goes only to IMAP and SMTP servers on the connection's bound hosts, over TLS with a verified certificate. A literal name. Cannot be combined with skip_tls_verify or tls_cert_sha256."
         }
       },
@@ -7964,8 +7966,7 @@
           "description": "Name of the MCP tool to call."
         },
         "connection": {
-          "type": "string",
-          "minLength": 1,
+          "$ref": "#/definitions/connectionName",
           "description": "Experimental: needs experimental_connections: true in the Dagu configuration; otherwise the run fails before its first step. Name of the connection whose token the call sends, in place of url and an Authorization header. A literal name."
         },
         "server": {

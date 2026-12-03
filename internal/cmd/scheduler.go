@@ -58,6 +58,9 @@ func newScheduler(ctx *Context, deps scheduler.Dependencies, projects *persisfil
 	if deps.DAGSettingsStore == nil {
 		return nil, errors.New("DAG settings store is not configured")
 	}
+	if deps.NotificationConnections == nil {
+		deps.NotificationConnections = ctx.notificationConnections()
+	}
 	coordinatorClient, err := ctx.NewCoordinatorClient()
 	if err != nil {
 		return nil, err
@@ -96,8 +99,13 @@ func newScheduler(ctx *Context, deps scheduler.Dependencies, projects *persisfil
 	addPublicWebhooks(ctx, &deps)
 	if projects != nil {
 		deps.Projects = projects
+		// Every unit shares the process's notification broker, so the
+		// process keeps one cache of the notification connection's tokens.
+		notificationConnections := deps.NotificationConnections
 		deps.OpenProject = func(c context.Context, p project.Project, stores *persisfile.ProjectStores) (scheduler.Dependencies, error) {
-			return unitDependencies(ctx.WithContext(c), p, stores)
+			unit, err := unitDependencies(ctx.WithContext(c), p, stores)
+			unit.NotificationConnections = notificationConnections
+			return unit, err
 		}
 	}
 	return scheduler.New(ctx.Config, deps)
