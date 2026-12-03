@@ -18,8 +18,8 @@ import (
 
 // Defaults of the block agent_tools.
 const (
-	DefaultAgentToolsMaxTools           = 64
-	DefaultAgentToolsToolResultMaxBytes = 524288
+	defaultAgentToolsMaxTools           = 64
+	defaultAgentToolsToolResultMaxBytes = 524288
 )
 
 // AgentToolsConfig is the block agent_tools after the checks.
@@ -39,7 +39,7 @@ type AgentToolsConfig struct {
 // Config that the loader did not build.
 func (c AgentToolsConfig) Limits() (maxTools, toolResultMaxBytes int) {
 	if c.MaxTools == 0 {
-		return DefaultAgentToolsMaxTools, DefaultAgentToolsToolResultMaxBytes
+		return defaultAgentToolsMaxTools, defaultAgentToolsToolResultMaxBytes
 	}
 	return c.MaxTools, c.ToolResultMaxBytes
 }
@@ -51,37 +51,21 @@ var agentToolsKeys = map[string]string{
 	"tool_result_max_bytes": "an integer of at least 0",
 }
 
-// AgentToolsKeyDocs lists each key of the block with its type and its default,
-// for the reference and for the printed configuration. The code is the single
-// source of this table.
-var AgentToolsKeyDocs = []AgentToolsKeyDoc{
-	{"max_tools", "integer", strconv.Itoa(DefaultAgentToolsMaxTools), "The most tools in the effective catalog of a step. A larger catalog fails the step."},
-	{"tool_result_max_bytes", "integer", strconv.Itoa(DefaultAgentToolsToolResultMaxBytes), "The size limit of one tool result that goes to the model. Zero means no limit."},
-}
-
-// AgentToolsKeyDoc documents one key of the block agent_tools.
-type AgentToolsKeyDoc struct {
-	Key         string
-	Type        string
-	Default     string
-	Description string
-}
-
 func agentToolsError(key, expected string, got any) error {
 	return fmt.Errorf("config: key %q: expected %s, got %s", "agent_tools."+key, expected, showConfigValue(got))
 }
 
-// ParseAgentToolsConfig checks the raw block and returns the typed
+// parseAgentToolsConfig checks the raw block and returns the typed
 // configuration. raw is the value of the key agent_tools, or nil when the file
 // has none.
-func ParseAgentToolsConfig(raw any) (AgentToolsConfig, error) {
+func parseAgentToolsConfig(raw any) (AgentToolsConfig, error) {
 	cfg := AgentToolsConfig{
-		MaxTools:           DefaultAgentToolsMaxTools,
-		ToolResultMaxBytes: DefaultAgentToolsToolResultMaxBytes,
+		MaxTools:           defaultAgentToolsMaxTools,
+		ToolResultMaxBytes: defaultAgentToolsToolResultMaxBytes,
 		Sources:            map[string]string{},
 	}
-	for _, doc := range AgentToolsKeyDocs {
-		cfg.Sources[doc.Key] = SourceDefault
+	for key := range agentToolsKeys {
+		cfg.Sources[key] = SourceDefault
 	}
 	if raw == nil {
 		return cfg, nil
@@ -118,11 +102,29 @@ func ParseAgentToolsConfig(raw any) (AgentToolsConfig, error) {
 	return cfg, nil
 }
 
+// settings reports each key of the block with the value that applies and
+// its source, in key order.
+func (c AgentToolsConfig) settings() []Setting {
+	values := map[string]int{
+		"max_tools":             c.MaxTools,
+		"tool_result_max_bytes": c.ToolResultMaxBytes,
+	}
+	settings := make([]Setting, 0, len(agentToolsKeys))
+	for _, key := range sortedMapKeys(agentToolsKeys) {
+		settings = append(settings, Setting{
+			Key:    "agent_tools." + key,
+			Value:  strconv.Itoa(values[key]),
+			Source: c.Sources[key],
+		})
+	}
+	return settings
+}
+
 // loadAgentToolsConfig reads the block agent_tools. The block has no default in
 // the configuration reader and no environment variable: the file is the only
 // source.
 func (l *ConfigLoader) loadAgentToolsConfig(cfg *Config) error {
-	parsed, err := ParseAgentToolsConfig(l.v.Get("agent_tools"))
+	parsed, err := parseAgentToolsConfig(l.v.Get("agent_tools"))
 	if err != nil {
 		return err
 	}

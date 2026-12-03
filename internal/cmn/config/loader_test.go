@@ -2037,7 +2037,7 @@ func loadWithEnv(t *testing.T, yamlContent string, env map[string]string) *Confi
 // defaultAgentTools returns the block agent_tools of a file that has none.
 func defaultAgentTools(t *testing.T) AgentToolsConfig {
 	t.Helper()
-	cfg, err := ParseAgentToolsConfig(nil)
+	cfg, err := parseAgentToolsConfig(nil)
 	require.NoError(t, err)
 	return cfg
 }

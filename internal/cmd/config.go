@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"strconv"
 	"text/tabwriter"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
@@ -123,26 +122,6 @@ func renderConfigPaths(ctx *Context) error {
 		}
 	}
 
-	if err := w.Flush(); err != nil {
-		return err
-	}
-	return printAgentTools(ctx)
-}
-
-// printAgentTools prints the value that applies for each key of the block
-// agent_tools (Spec 090), and where the value came from. The block has no secret.
-func printAgentTools(ctx *Context) error {
-	tools := ctx.Config.AgentTools
-	values := map[string]string{
-		"max_tools":             strconv.Itoa(tools.MaxTools),
-		"tool_result_max_bytes": strconv.Itoa(tools.ToolResultMaxBytes),
-	}
-	out := ctx.Command.OutOrStdout()
-	_, _ = fmt.Fprintln(out, "\nAgent tools (key, value that applies, source):")
-	w := tabwriter.NewWriter(out, 0, 0, 3, ' ', 0)
-	for _, doc := range config.AgentToolsKeyDocs {
-		_, _ = fmt.Fprintf(w, "  agent_tools.%s:\t%s\t%s\n", doc.Key, values[doc.Key], tools.Sources[doc.Key])
-	}
 	return w.Flush()
 }
 
