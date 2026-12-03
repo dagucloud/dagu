@@ -87,16 +87,19 @@ func projectScope(p project.Project, stores *persisfile.ProjectStores) scope {
 // and OpenCode host. It replays no missed slot unless projectUnits gives
 // it the recovery window of a takeover. A project with no DAG directory,
 // whose files only run in place, gets a unit that reads no DAG and leaves
-// the project's saved schedule state and backfills for a unit that does.
+// the project's saved schedule state, restart backoff, and backfills for a
+// unit that does.
 func (s *Scheduler) newUnit(cfg *config.Config, p project.Project, stores *persisfile.ProjectStores, deps Dependencies) (*Scheduler, error) {
 	dirless := notExist(stores.Paths.DAGsDir)
 	if dirless {
 		deps.EntryReader = newNoEntries()
 		// A planner with no DAG would prune the watermarks and catch-up
 		// slots of the DAGs it cannot read and advance the last tick past
-		// the slots they missed, and the backfill dispatcher would cancel
-		// the pending slots of backfills whose DAG file it cannot find.
+		// the slots they missed, the restart scanner would clear their
+		// restart backoff, and the backfill dispatcher would cancel the
+		// pending slots of backfills whose DAG file it cannot find.
 		deps.SchedulerStateStore = noopStateStore{}
+		deps.RestartBackoffStore = nil
 		deps.BackfillStore = nil
 	}
 	unit, err := newWithScope(cfg, deps, projectScope(p, stores))

@@ -89,18 +89,26 @@ func TestProjectUnitsRunInPlaceProject(t *testing.T) {
 }
 
 // The unit of a project with no DAG directory leaves the project's saved
-// schedule state as it is, so the slots its DAGs missed are still replayed
-// once the directory returns.
+// schedule state and restart backoff as they are, so the slots its DAGs
+// missed are still replayed once the directory returns.
 func TestProjectUnitsKeepStateWithoutDAGDirectory(t *testing.T) {
 	t.Parallel()
 	f := newUnitsFixture(t, 0)
 	billing, _ := f.migrate(t, "billing", "invoices")
 	lastTick := time.Now().Truncate(time.Minute).Add(-5 * time.Minute)
 	f.saveLastTick(t, billing, "invoices", lastTick)
+	backoff := f.server.RestartBackoffStore.ForProject(billing.ID)
+	saved := map[string]schedulerstate.RestartBackoff{"invoices": {RunID: "run-1", Failures: 2}}
+	require.NoError(t, backoff.Save(context.Background(), saved))
 
 	f.registry.show(f.defaults, billing)
 	f.requireRunning(t, billing.ID)
 	f.process.runTickSafely(context.Background(), time.Now().Truncate(time.Minute).Add(time.Minute))
+	// The restart scanner of a unit saves its backoff as it starts.
+	require.Never(t, func() bool {
+		got, err := backoff.Load(context.Background())
+		return err != nil || len(got) == 0
+	}, 500*time.Millisecond, 10*time.Millisecond, "the saved restart backoff is cleared")
 
 	stores, err := persisfile.NewProjectStores(context.Background(), f.cfg, f.server, billing, persisfile.ProjectStoreOptions{})
 	require.NoError(t, err)
@@ -460,6 +468,7 @@ func (f *unitsFixture) openUnit(_ context.Context, p project.Project, stores *pe
 		QueueStore:          stores.QueueStore,
 		ProcRepository:      stores.ProcRepository,
 		SchedulerStateStore: stores.SchedulerStateStore,
+		RestartBackoffStore: f.server.RestartBackoffStore.ForProject(p.ID),
 		CoordinatorClient: stopHook{onStop: func() {
 			if f.onStop != nil {
 				f.onStop(p)
