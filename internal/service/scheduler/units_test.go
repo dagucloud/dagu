@@ -5,6 +5,7 @@ package scheduler
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -86,6 +87,23 @@ func TestProjectUnitsRunInPlaceProject(t *testing.T) {
 	require.NoError(t, fileutil.Remove(file))
 	require.Eventually(t, func() bool { return !f.units.isRunning(billing.ID) },
 		5*time.Second, 10*time.Millisecond, "a project whose file that runs in place is gone")
+}
+
+// A failed read of the records of the files that run in place keeps a
+// running unit and starts none, so a missing project stays stopped.
+func TestProjectUnitsInPlaceReadFails(t *testing.T) {
+	t.Parallel()
+	f := newUnitsFixture(t, 0)
+	billing, _ := f.migrate(t, "billing", "invoices")
+	sim := f.create(t, "sim")
+	require.NoError(t, os.Remove(filepath.Join(f.cfg.Paths.ProjectsDir, sim.Name)))
+	f.registry.show(f.defaults, billing, sim)
+	f.requireRunning(t, billing.ID)
+
+	f.inPlace.fail.Store(true)
+	f.awaitPasses(t, 2)
+	assert.True(t, f.units.isRunning(billing.ID), "a running unit")
+	assert.False(t, f.units.isRunning(sim.ID), "a missing project")
 }
 
 // The unit of a project with no DAG directory leaves the project's saved
@@ -388,6 +406,7 @@ type unitsFixture struct {
 	registry *unitsRegistry
 	process  *Scheduler
 	units    *projectUnits
+	inPlace  *failingInPlace
 	runs     chan string
 	// passes receives a value after each pass that follows the registry,
 	// when it has room.
@@ -432,7 +451,8 @@ func newUnitsFixture(t *testing.T, recovery time.Duration) *unitsFixture {
 		func(ctx context.Context, p project.Project) (*persisfile.ProjectStores, error) {
 			return persisfile.NewProjectStores(ctx, cfg, server, p, persisfile.ProjectStoreOptions{})
 		}, fixtureReleases{f})
-	f.units = newProjectUnits(f.process, cache, projectregistry.New(data).InPlace(cfg.Paths.ProjectsDir), f.openUnit)
+	f.inPlace = &failingInPlace{InPlaceRecords: projectregistry.New(data).InPlace(cfg.Paths.ProjectsDir)}
+	f.units = newProjectUnits(f.process, cache, f.inPlace, f.openUnit)
 	f.units.recheck = 10 * time.Millisecond
 	f.units.followed = func() {
 		select {
@@ -572,6 +592,22 @@ func (f *unitsFixture) requireDirless(t *testing.T, id string, dirless bool) {
 	}, 5*time.Second, 10*time.Millisecond, "no unit of %s running with dirless %v", id, dirless)
 }
 
+// awaitPasses waits for n passes that follow the registry and end after
+// the call, the first of which may have started before it.
+func (f *unitsFixture) awaitPasses(t *testing.T, n int) {
+	t.Helper()
+	for len(f.passes) > 0 {
+		<-f.passes
+	}
+	for range n {
+		select {
+		case <-f.passes:
+		case <-time.After(5 * time.Second):
+			require.FailNow(t, "no pass followed the registry")
+		}
+	}
+}
+
 func (f *unitsFixture) requireRunning(t *testing.T, id string) {
 	t.Helper()
 	require.Eventually(t, func() bool { return f.units.isRunning(id) },
@@ -609,6 +645,20 @@ func (r *unitsRegistry) Watch(ctx context.Context, onChange func([]project.Proje
 }
 
 // fixtureReleases hands each record of released projects to onRelease.
+// failingInPlace reads the records of the files that run in place, and
+// fails each read while fail is set.
+type failingInPlace struct {
+	project.InPlaceRecords
+	fail atomic.Bool
+}
+
+func (r *failingInPlace) InPlaceFiles(ctx context.Context, name string) ([]string, error) {
+	if r.fail.Load() {
+		return nil, errors.New("records unreadable")
+	}
+	return r.InPlaceRecords.InPlaceFiles(ctx, name)
+}
+
 type fixtureReleases struct{ f *unitsFixture }
 
 func (r fixtureReleases) SetReleasedProjects(_ context.Context, ids []string) error {
