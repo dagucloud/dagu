@@ -21,12 +21,14 @@ const (
 	// serializes the creates and deletes of projects across processes.
 	lifecycleLockDirName = "projects-lifecycle.lock"
 	lifecycleLockStale   = 30 * time.Second
+)
+
+var (
+	// lifecycleLockWait bounds the wait for another create or delete.
+	lifecycleLockWait = 10 * time.Second
 	// lifecycleLockBeat renews the lock well within lifecycleLockStale.
 	lifecycleLockBeat = 5 * time.Second
 )
-
-// lifecycleLockWait bounds the wait for another create or delete.
-var lifecycleLockWait = 10 * time.Second
 
 // withLifecycleLock runs fn while holding the lock that one create or
 // delete of a project holds at a time, in every process that shares
@@ -80,7 +82,8 @@ func withLifecycleLock(ctx context.Context, cfg *config.Config, fn func(held fun
 		<-beaten
 	}()
 	return fn(func() error {
-		if err := lock.Heartbeat(ctx); errors.Is(err, dirlock.ErrLockNotHeld) {
+		// ErrNotLocked follows a background renewal that found the lock lost.
+		if err := lock.Heartbeat(ctx); errors.Is(err, dirlock.ErrLockNotHeld) || errors.Is(err, dirlock.ErrNotLocked) {
 			return fmt.Errorf("%w: another process took the lock over", project.ErrLifecycleBusy)
 		}
 		return nil
