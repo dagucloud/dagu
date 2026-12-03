@@ -250,13 +250,15 @@ func runCache(t *testing.T, cache *persisfile.ProjectStoreCache) {
 
 // Refresh follows the registry as read now, and a content Watch read
 // before it, reported after, does not undo it: a project marked deleting
-// stays released.
+// stays released. Once the registry returns to what Watch reported last,
+// which Watch does not report again, the cache follows it too.
 func TestProjectStoreCacheRefresh(t *testing.T) {
 	registry, releases := newFakeRegistry(), &releaseLog{}
 	cache := persisfile.NewProjectStoreCache(registry, &persisfile.ProjectStores{},
 		func(context.Context, project.Project) (*persisfile.ProjectStores, error) {
 			return &persisfile.ProjectStores{}, nil
 		}, releases)
+	cache.SetOpenRetryForTest(10 * time.Millisecond)
 	runCache(t, cache)
 	registry.show(defaultProject, weatherProject)
 
@@ -271,6 +273,12 @@ func TestProjectStoreCacheRefresh(t *testing.T) {
 	_, ok = cache.Get(weatherProject.ID)
 	assert.False(t, ok, "a content read before the refresh")
 	assert.Equal(t, []string{"mark-1"}, releases.recorded()[len(releases.recorded())-1])
+
+	registry.list(defaultProject, weatherProject)
+	require.Eventually(t, func() bool {
+		_, ok := cache.Get(weatherProject.ID)
+		return ok
+	}, 5*time.Second, 10*time.Millisecond, "the registry as the watch reported it last")
 }
 
 // fakeRegistry hands the cache each registry content a test shows, and
