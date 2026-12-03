@@ -10,11 +10,12 @@ step that lists the secret starts, in [Resolution](#resolution), is not implemen
 of `type: agent`, `dagu validate` rejects the step key `secrets` for now, naming the step, so such
 a DAG has no step scope and each of its steps gets every secret of the run.
 
-Dagu has the runtime path of an untrusted step: its isolation as the restricted user on Linux and
-the handoff of the work directory to that user. No DAG can mark a step untrusted yet. `dagu
-validate` rejects the step key `untrusted`, and a configuration that sets the block `untrusted` has
-no effect. So no run has an untrusted step, and the checks of the key `secrets` that involve an
-untrusted step or an agent DAG do not apply yet.
+Dagu has the step key `untrusted`, the configuration block `untrusted`, and the runtime path of an
+untrusted step: its isolation as the restricted user on Linux and the handoff of the work directory
+to that user. On another system, an untrusted step runs only with `untrusted.isolation: off`. The
+action `agent.run` does not exist yet, so no DAG is an agent DAG, and no step is untrusted by
+default. For now, `dagu validate` also rejects `untrusted: true` on a handler step and on a step of a
+DAG of `type: agent`, naming the step.
 
 ## Scope
 
@@ -639,7 +640,9 @@ Each item has a default. The default applies until the owner decides.
 
 ## Conformance
 
-Black-box tests go in `conformance/spec103_untrusted_steps/`. No test is there yet.
+Black-box tests go in `conformance/spec103_untrusted_steps/`. They cover an untrusted step without
+isolation and with `untrusted.isolation: off`, the errors of the block `untrusted`, and the errors of
+`dagu validate` for the key `untrusted`.
 
 A test that switches to the restricted user needs Linux, user ID 0 and the no-new-privileges flag.
 It skips on other hosts. Run these tests in a root container with the no-new-privileges flag.
