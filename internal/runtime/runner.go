@@ -330,8 +330,11 @@ func (r *Runner) Run(ctx context.Context, plan *Plan, progressCh chan ProgressUp
 	}
 
 	// The deadline of ctx ends the run as a stop does, whether it ends the
-	// steps before or after a stop is requested.
-	if errors.Is(parentCtx.Err(), context.DeadlineExceeded) && r.stoppedEarly(plan) {
+	// steps before or after a stop is requested. A DAG timeout that passed
+	// first still fails the run.
+	ownDeadline, _ := ctx.Deadline()
+	runDeadline, _ := parentCtx.Deadline()
+	if errors.Is(parentCtx.Err(), context.DeadlineExceeded) && !ownDeadline.Before(runDeadline) && r.stoppedEarly(plan) {
 		r.setCanceled()
 	}
 
@@ -2277,7 +2280,9 @@ func (r *Runner) handleNodeExecutionError(ctx context.Context, plan *Plan, node 
 	// Check for timeout errors first (both step-level and DAG-level)
 	case errors.Is(execErr, context.DeadlineExceeded):
 		step := node.Step()
-		if step.Timeout > 0 {
+		// A deadline of ctx, the run's or the DAG timeout, can pass before
+		// the step's own timeout and end the step through it.
+		if step.Timeout > 0 && !errors.Is(ctx.Err(), context.DeadlineExceeded) {
 			// Step-level timeout: Node.Execute already set status to failed and exitCode=124.
 			// Keep failed status and ensure we don't retry.
 			logTimeout := logger.Info

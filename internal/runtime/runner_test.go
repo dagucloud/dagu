@@ -890,31 +890,53 @@ func TestRunner(t *testing.T) {
 	// the run.
 	t.Run("RunDeadlineSkipsRetry", func(t *testing.T) {
 		t.Parallel()
-		executorType := "test-fail-after-context-" + t.Name()
-		runtimeexec.RegisterExecutor(executorType, func(context.Context, ir.Step) (runtimeexec.Executor, error) {
-			return failAfterContextExecutor{}, nil
-		}, nil, registry.ExecutorCapabilities{})
-		t.Cleanup(func() { runtimeexec.UnregisterExecutor(executorType) })
-
 		r := setupRunner(t)
 		plan := r.newPlan(t,
 			newStep("1",
-				withExecutorType(executorType),
+				withExecutorType(registerFailAfterContextExecutor(t, 0)),
 				withRetryPolicy(3, 0),
 			),
 		)
-		deadlineCtx, cancel := context.WithTimeout(plan.Context, 100*time.Millisecond)
-		defer cancel()
-		plan.Context = deadlineCtx
-		ctx := dagPreconditionContext(r, plan)
 
-		err := r.runner.Run(ctx, plan.Plan, nil)
+		ctx, err := runWithDeadline(t, r, plan, 100*time.Millisecond)
 
 		require.ErrorIs(t, err, context.DeadlineExceeded)
 		assert.Equal(t, ir.Aborted, r.runner.Status(ctx, plan.Plan))
 		node := plan.GetNodeByName("1")
 		assert.Equal(t, ir.NodeAborted, node.State().Status)
 		assert.Zero(t, node.State().RetryCount)
+	})
+	// The run's deadline that passes before a step's own timeout aborts the
+	// step and the run; it is not the step's timeout.
+	t.Run("RunDeadlineBeforeStepTimeout", func(t *testing.T) {
+		t.Parallel()
+		r := setupRunner(t)
+		plan := r.newPlan(t,
+			newStep("1",
+				withExecutorType(registerFailAfterContextExecutor(t, 0)),
+				withStepTimeout(30*time.Second),
+			),
+		)
+
+		ctx, err := runWithDeadline(t, r, plan, 100*time.Millisecond)
+
+		require.ErrorIs(t, err, context.DeadlineExceeded)
+		assert.Equal(t, ir.Aborted, r.runner.Status(ctx, plan.Plan))
+		assert.Equal(t, ir.NodeAborted, plan.GetNodeByName("1").State().Status)
+	})
+	// A DAG timeout that passes before the run's deadline fails the run, even
+	// when the run's deadline passes while the steps stop.
+	t.Run("DAGTimeoutBeforeRunDeadline", func(t *testing.T) {
+		t.Parallel()
+		r := setupRunner(t, withTimeout(50*time.Millisecond))
+		plan := r.newPlan(t,
+			newStep("1", withExecutorType(registerFailAfterContextExecutor(t, 300*time.Millisecond))),
+		)
+
+		ctx, err := runWithDeadline(t, r, plan, 200*time.Millisecond)
+
+		require.Error(t, err)
+		assert.Equal(t, ir.Failed, r.runner.Status(ctx, plan.Plan))
 	})
 	t.Run("RetryPolicyFailMarkSuccess", func(t *testing.T) {
 		t.Parallel()

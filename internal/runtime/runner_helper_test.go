@@ -57,9 +57,12 @@ func registerInProcessExecutor(executorType string, err error) {
 	}, nil, registry.ExecutorCapabilities{})
 }
 
-// failAfterContextExecutor runs until its context ends and then fails with
-// an error of its own, as a process killed by its context reports its exit.
-type failAfterContextExecutor struct{}
+// failAfterContextExecutor runs until its context ends, waits for linger,
+// and then fails with an error of its own, as a process killed by its
+// context reports its exit.
+type failAfterContextExecutor struct {
+	linger time.Duration
+}
 
 func (failAfterContextExecutor) SetStdout(io.Writer) {}
 
@@ -67,9 +70,34 @@ func (failAfterContextExecutor) SetStderr(io.Writer) {}
 
 func (failAfterContextExecutor) Kill(os.Signal) error { return nil }
 
-func (failAfterContextExecutor) Run(ctx context.Context) error {
+func (e failAfterContextExecutor) Run(ctx context.Context) error {
 	<-ctx.Done()
+	time.Sleep(e.linger)
 	return errors.New("signal: killed")
+}
+
+// registerFailAfterContextExecutor registers a failAfterContextExecutor
+// for one test and returns its type.
+func registerFailAfterContextExecutor(t *testing.T, linger time.Duration) string {
+	t.Helper()
+	executorType := "test-fail-after-context-" + t.Name()
+	runtimeexec.RegisterExecutor(executorType, func(context.Context, ir.Step) (runtimeexec.Executor, error) {
+		return failAfterContextExecutor{linger: linger}, nil
+	}, nil, registry.ExecutorCapabilities{})
+	t.Cleanup(func() { runtimeexec.UnregisterExecutor(executorType) })
+	return executorType
+}
+
+// runWithDeadline runs plan on a context with the given deadline, as an
+// agent gives the runner the deadline of its run, and returns the run's
+// context and error.
+func runWithDeadline(t *testing.T, r testHelper, plan planHelper, deadline time.Duration) (context.Context, error) {
+	t.Helper()
+	deadlineCtx, cancel := context.WithTimeout(plan.Context, deadline)
+	t.Cleanup(cancel)
+	plan.Context = deadlineCtx
+	ctx := dagPreconditionContext(r, plan)
+	return ctx, r.runner.Run(ctx, plan.Plan, nil)
 }
 
 // successStep and failStep return steps whose actions succeed, or fail with
