@@ -69,11 +69,20 @@ func TestCreateProjectLockTakenOver(t *testing.T) {
 		DataDir:     t.TempDir(),
 	}}
 	registry := projectregistry.New(cfg.Paths.DataDir)
-	lost := func() error { return project.ErrLifecycleBusy }
-
-	_, err := createProject(ctx, cfg, registry, project.CreateInput{Name: "weather"}, lost)
-	require.ErrorIs(t, err, project.ErrLifecycleBusy)
-	_, err = registry.Get(ctx, "weather")
-	require.ErrorIs(t, err, project.ErrNotFound)
-	require.NoDirExists(t, filepath.Join(cfg.Paths.ProjectsDir, "weather"))
+	// The lock is lost before the registry changes, or after.
+	for checks := range 2 {
+		var made int
+		held := func() error {
+			if made == checks {
+				return project.ErrLifecycleBusy
+			}
+			made++
+			return nil
+		}
+		_, err := createProject(ctx, cfg, registry, project.CreateInput{Name: "weather"}, held)
+		require.ErrorIs(t, err, project.ErrLifecycleBusy)
+		_, err = registry.Get(ctx, "weather")
+		require.ErrorIs(t, err, project.ErrNotFound)
+		require.NoDirExists(t, filepath.Join(cfg.Paths.ProjectsDir, "weather"))
+	}
 }

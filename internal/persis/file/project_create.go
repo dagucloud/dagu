@@ -83,10 +83,13 @@ func createProject(
 	if err != nil {
 		return project.Project{}, err
 	}
-	if err := held(); err != nil {
-		return created, err
+	err = held()
+	if err == nil {
+		err = prepareProjectDirs(paths, created)
 	}
-	if err := prepareProjectDirs(paths, created); err != nil {
+	if err != nil {
+		// The entry goes by its own ID, so no project made since under
+		// the name is touched.
 		if rollbackErr := registry.Delete(ctx, created.ID); rollbackErr != nil {
 			err = errors.Join(err, rollbackErr)
 		}
