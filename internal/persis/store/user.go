@@ -338,7 +338,20 @@ func (s *UserStore) Patch(ctx context.Context, id string, patch auth.UserPatch) 
 	if id == "" {
 		return nil, auth.ErrInvalidUserID
 	}
+	var user *auth.User
+	// A write by another process since the read conflicts, and the patch
+	// applies again to the record it wrote.
+	err := retryConflict(ctx, func(ctx context.Context) error {
+		var err error
+		user, err = s.patchOnce(ctx, id, patch)
+		return err
+	})
+	return user, err
+}
 
+// patchOnce applies patch to the record as read, and returns
+// [persis.ErrConflict] when the record changed before the write.
+func (s *UserStore) patchOnce(ctx context.Context, id string, patch auth.UserPatch) (*auth.User, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
@@ -409,12 +422,10 @@ func (s *UserStore) Patch(ctx context.Context, id string, patch auth.UserPatch) 
 	if err != nil {
 		return nil, err
 	}
-	if err := s.col.Put(ctx, &persis.Record{
-		ID:        id,
-		Data:      data,
-		CreatedAt: rec.CreatedAt,
-		UpdatedAt: now,
-	}); err != nil {
+	if err := s.col.CompareAndSwap(ctx, id, rec.Data, data); err != nil {
+		if errors.Is(err, persis.ErrNotFound) {
+			return nil, auth.ErrUserNotFound
+		}
 		return nil, err
 	}
 	if stored.Username != oldUsername {

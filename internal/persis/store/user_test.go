@@ -6,6 +6,7 @@ package store_test
 import (
 	"context"
 	"errors"
+	"sync"
 	"testing"
 	"time"
 
@@ -376,6 +377,46 @@ func TestUserKeepsProjectGrants(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, auth.RoleViewer, got.Role)
 	assert.Equal(t, grants, got.ProjectGrants)
+}
+
+// getThen is a collection whose first Get is followed by then, a write by
+// another process between a read and the write that follows it.
+type getThen struct {
+	persis.Collection
+	then func()
+	once sync.Once
+}
+
+func (c *getThen) Get(ctx context.Context, id string) (*persis.Record, error) {
+	rec, err := c.Collection.Get(ctx, id)
+	c.once.Do(c.then)
+	return rec, err
+}
+
+// A patch keeps what another process wrote between its read and its write.
+func TestUserPatchKeepsConcurrentWrite(t *testing.T) {
+	ctx := context.Background()
+	col := testutil.NewMemoryBackend().Collection("users")
+	other, err := store.NewUserStore(col)
+	require.NoError(t, err)
+	u := newUser("raced")
+	u.ProjectGrants = []auth.ProjectGrant{{ProjectID: "project-a", Role: auth.RoleViewer}}
+	require.NoError(t, other.Create(ctx, u))
+
+	disabled := true
+	s, err := store.NewUserStore(&getThen{Collection: col, then: func() {
+		_, err := other.Patch(ctx, u.ID, auth.UserPatch{IsDisabled: &disabled})
+		require.NoError(t, err)
+	}})
+	require.NoError(t, err)
+	grants := []auth.ProjectGrant{}
+	_, err = s.Patch(ctx, u.ID, auth.UserPatch{ProjectGrants: &grants})
+	require.NoError(t, err)
+
+	got, err := other.GetByID(ctx, u.ID)
+	require.NoError(t, err)
+	assert.True(t, got.IsDisabled)
+	assert.Empty(t, got.ProjectGrants)
 }
 
 // A patch of project grants replaces them and keeps the other fields.
