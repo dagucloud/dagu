@@ -1574,6 +1574,11 @@ The Workers page is the list of workers on System status.
   | `tls failed on the network path` | `Plaintext · TLS failed on the network path` | `Let its network path pass TLS` |
   | `older version` | `Plaintext · older version` | `Upgrade it to use TLS` |
 
+  A worker with `no TLS source` shows the change
+  `Restart it with an invite to use TLS` instead, since only a worker takes
+  an invite. For an admin on the local node, that change opens
+  **Add worker**.
+
   `Plaintext` links to the transport security documentation. It is a
   neutral line with no alert. A worker without `connection` shows
   `Connection not reported`.
@@ -1673,8 +1678,8 @@ The Workers page is the list of workers on System status.
   succeeds with its empty 204. A 404 of the list says the selected server
   does not offer worker invites.
 - System status lists the [h2c callers](#h2c-callers) under each
-  coordinator, with host, the line and change above, and the time of the
-  last call. It uses its existing fetch of
+  coordinator, with host, the line and change of the table above, and the
+  time of the last call. It uses its existing fetch of
   `GET /api/v1/services/coordinator`.
 
 #### MCP Action

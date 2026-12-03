@@ -80,6 +80,13 @@ function placedAddress(data: JoinReadiness, placement: Placement): string {
   return placement === Placement.inside ? (podAddress(data) ?? '') : '';
 }
 
+/** True when this page may open the Add worker dialog: an admin on the local server. */
+export function useCanAddWorker(): boolean {
+  const isAdmin = useIsAdmin();
+  const remote = useRemoteNode() !== LOCAL_NODE;
+  return isAdmin && !remote;
+}
+
 /** The Add worker button of the Workers section, for admins. */
 export function AddWorker({ workers, refreshFailed }: AddWorkerProps) {
   const isAdmin = useIsAdmin();
