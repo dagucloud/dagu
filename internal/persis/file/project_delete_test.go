@@ -186,6 +186,11 @@ func TestDeleteProjectRefusals(t *testing.T) {
 			writeFile(t, filepath.Join(f.cfg.Paths.ProjectsDir, "weather", "vendor", "lib.yaml"))
 			gitTrack(t, filepath.Join(f.cfg.Paths.ProjectsDir, "weather", "vendor"), "lib.yaml")
 		}},
+		// A bare repository has no .git entry and no index.
+		"BareRepositoryInside": {reason: "mirror.git", setup: func(t *testing.T, f *deleteFixture) {
+			_, err := git.PlainInit(filepath.Join(f.cfg.Paths.ProjectsDir, "weather", "mirror.git"), true)
+			require.NoError(t, err)
+		}},
 		// A worktree's .git is a file, which names no index to read.
 		"WorktreeAround": {reason: "tracks files", setup: func(t *testing.T, f *deleteFixture) {
 			require.NoError(t, os.WriteFile(filepath.Join(f.cfg.Paths.ProjectsDir, ".git"), []byte("gitdir: elsewhere\n"), 0o600))

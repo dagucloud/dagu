@@ -13,13 +13,17 @@ import (
 	"github.com/go-git/go-git/v5"
 )
 
-// gitDirName marks a git checkout.
-const gitDirName = ".git"
+const (
+	// gitDirName marks a git checkout.
+	gitDirName = ".git"
+	// bareHeadName is the file at the top of a bare repository.
+	bareHeadName = "HEAD"
+)
 
 // trackingCheckout returns the work tree of a git checkout that tracks a
-// file in dir, which is in the checkout or holds it, or "" when dir does
-// not exist or no checkout tracks one. A checkout above dir counts through
-// a symbolic link too.
+// file in dir, which is in the checkout or holds it, or of a bare
+// repository that dir holds, or "" when dir does not exist or no checkout
+// tracks one. A checkout above dir counts through a symbolic link too.
 func trackingCheckout(dir string) (string, error) {
 	if _, err := os.Stat(dir); errors.Is(err, fs.ErrNotExist) {
 		return "", nil
@@ -52,6 +56,10 @@ func trackingCheckout(dir string) (string, error) {
 	err = filepath.WalkDir(dir, func(path string, entry fs.DirEntry, err error) error {
 		if err != nil {
 			return err
+		}
+		if entry.Name() == bareHeadName && !entry.IsDir() && isBareRepository(filepath.Dir(path)) {
+			found = filepath.Dir(path)
+			return fs.SkipAll
 		}
 		if entry.Name() != gitDirName {
 			return nil
@@ -101,6 +109,18 @@ func tracksUnder(root, rel string) bool {
 		}
 	}
 	return false
+}
+
+// isBareRepository reports whether dir holds a bare repository: beside its
+// HEAD file, the objects and refs directories that git looks for.
+func isBareRepository(dir string) bool {
+	for _, name := range []string{"objects", "refs"} {
+		info, err := os.Stat(filepath.Join(dir, name))
+		if err != nil || !info.IsDir() {
+			return false
+		}
+	}
+	return true
 }
 
 func hasPrefixFold(s, prefix string) bool {
