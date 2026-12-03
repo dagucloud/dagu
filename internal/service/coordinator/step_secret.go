@@ -79,15 +79,15 @@ func attemptMayFetchSecret(s ir.Status) bool {
 	return false
 }
 
-// nodeMayFetchSecret reports whether a step with the status can still start. A
-// step that waits for an approval already ran its process. An unknown status is
-// final.
+// nodeMayFetchSecret reports whether a step with the status has no final
+// status. A step that waits for an approval can start again after a push back,
+// as its attempt can. An unknown status is final.
 func nodeMayFetchSecret(s ir.NodeStatus) bool {
 	switch s {
-	case ir.NodeNotStarted, ir.NodeRunning, ir.NodeRetrying:
+	case ir.NodeNotStarted, ir.NodeRunning, ir.NodeRetrying, ir.NodeWaiting:
 		return true
 	case ir.NodeFailed, ir.NodeAborted, ir.NodeSucceeded, ir.NodeSkipped,
-		ir.NodePartiallySucceeded, ir.NodeWaiting, ir.NodeRejected:
+		ir.NodePartiallySucceeded, ir.NodeRejected:
 		return false
 	}
 	return false

@@ -38,8 +38,8 @@ type stepSecretFixture struct {
 
 // newStepSecretFixture makes a running attempt of a DAG with step scope. The
 // step push lists the secret and runs, the step other has no list, the step
-// verify is untrusted, and the step done lists the secret and succeeded.
-// runStartSecrets names the secrets that a DAG-level field reads.
+// verify is untrusted, the step done lists the secret and succeeded, and the
+// step review lists the secret and waits for an approval. runStartSecrets names the secrets that a DAG-level field reads.
 func newStepSecretFixture(t *testing.T, runStartSecrets ...string) *stepSecretFixture {
 	t.Helper()
 	ctx := context.Background()
@@ -72,6 +72,7 @@ func newStepSecretFixture(t *testing.T, runStartSecrets ...string) *stepSecretFi
 			{Name: "other"},
 			{Name: "verify", Untrusted: true},
 			{Name: "done", Secrets: []string{"GIT_TOKEN"}},
+			{Name: "review", Secrets: []string{"GIT_TOKEN"}},
 		},
 		HandlerOn: ir.HandlerOn{Exit: &ir.Step{Name: "on_exit", Secrets: []string{"GIT_TOKEN"}}},
 	}
@@ -92,6 +93,7 @@ func newStepSecretFixture(t *testing.T, runStartSecrets ...string) *stepSecretFi
 			{Step: dag.Steps[1], Status: ir.NodeNotStarted},
 			{Step: dag.Steps[2], Status: ir.NodeNotStarted},
 			{Step: dag.Steps[3], Status: ir.NodeSucceeded},
+			{Step: dag.Steps[4], Status: ir.NodeWaiting},
 		},
 	}
 	require.NoError(t, attempt.Write(ctx, runStatus))
@@ -141,6 +143,10 @@ func TestStepSecretAuthorization(t *testing.T) {
 
 	resp, err = f.handler.ResolveSecretReference(ctx, f.request("on_exit", false))
 	require.NoError(t, err, "a handler that lists the secret gets it")
+	assert.Equal(t, stepSecretValue, resp.GetValue())
+
+	resp, err = f.handler.ResolveSecretReference(ctx, f.request("review", false))
+	require.NoError(t, err, "a waiting step can start again after a push back")
 	assert.Equal(t, stepSecretValue, resp.GetValue())
 
 	check, err := f.handler.ResolveSecretReference(ctx, f.request("", true))
