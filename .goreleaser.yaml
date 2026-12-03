@@ -144,6 +144,10 @@ nfpms:
           group: dagu
     scripts:
       preinstall: scripts/packaging/linux/preinstall.sh
+    # preinstall runs groupadd and useradd before anything is unpacked.
+    deb:
+      predepends:
+        - passwd
     overrides:
       deb:
         scripts:
@@ -151,6 +155,9 @@ nfpms:
           preremove: scripts/packaging/linux/deb/prerm.sh
           postremove: scripts/packaging/linux/deb/postrm.sh
       rpm:
+        # rpm installs a requirement before the package that needs it.
+        dependencies:
+          - shadow-utils
         scripts:
           postinstall: scripts/packaging/linux/rpm/post.sh
           preremove: scripts/packaging/linux/rpm/preun.sh
