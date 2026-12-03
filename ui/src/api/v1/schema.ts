@@ -6148,7 +6148,7 @@ export interface components {
             messages: components["schemas"]["ChatMessage"][];
             /** @description Tool definitions that were available to the LLM */
             toolDefinitions?: components["schemas"]["ToolDefinition"][];
-            /** @description Skills that the effective catalog offered to the LLM or left out */
+            /** @description Skills that the effective catalog offered to the LLM: name, description and hash of each. Absent when the step had no skill. */
             skillDefinitions?: components["schemas"]["SkillDefinition"][];
             stepStatus: components["schemas"]["NodeStatus"];
             stepStatusLabel: components["schemas"]["NodeStatusLabel"];
@@ -6254,8 +6254,6 @@ export interface components {
             description?: string;
             /** @description Hash of the version of the skill that the step received */
             hash?: string;
-            /** @description Set only in the record of an older run, where a condition left the skill out. The effective catalog no longer leaves a skill out. */
-            omitted?: string;
         };
         /** @description A tool definition that was available to the LLM */
         ToolDefinition: {

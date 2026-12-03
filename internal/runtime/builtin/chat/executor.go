@@ -260,7 +260,7 @@ func (e *Executor) GetSubRuns() []ir.SubDAGRun {
 }
 
 // GetSkillDefinitions returns the skills that the effective catalog offered to
-// the LLM or left out. This implements the SkillDefinitionProvider interface.
+// the LLM. This implements the SkillDefinitionProvider interface.
 func (e *Executor) GetSkillDefinitions() []ir.SkillDefinition {
 	return e.toolRegistry.SkillSet().Definitions()
 }

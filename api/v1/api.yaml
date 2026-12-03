@@ -16788,7 +16788,7 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/SkillDefinition"
-          description: "Skills that the effective catalog offered to the LLM or left out"
+          description: "Skills that the effective catalog offered to the LLM: name, description and hash of each. Absent when the step had no skill."
         stepStatus:
           $ref: "#/components/schemas/NodeStatus"
         stepStatusLabel:
@@ -17007,9 +17007,6 @@ components:
         hash:
           type: string
           description: "Hash of the version of the skill that the step received"
-        omitted:
-          type: string
-          description: "Set only in the record of an older run, where a condition left the skill out. The effective catalog no longer leaves a skill out."
       required:
         - name
 
