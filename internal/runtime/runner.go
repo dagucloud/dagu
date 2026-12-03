@@ -104,6 +104,9 @@ type Runner struct {
 	forceCancel        context.CancelFunc
 	forcedStop         bool
 	stepsDone          chan struct{}
+	// runDeadline is the deadline of the context the run was given, zero
+	// when it has none.
+	runDeadline time.Time
 
 	handlerMu sync.RWMutex
 	handlers  map[ir.HandlerType]*Node
@@ -230,6 +233,7 @@ func (r *Runner) Run(ctx context.Context, plan *Plan, progressCh chan ProgressUp
 
 	// Create a cancellable context for the entire execution
 	parentCtx := ctx
+	r.runDeadline, _ = parentCtx.Deadline()
 	var cancel context.CancelFunc
 	if r.timeout > 0 {
 		ctx, cancel = context.WithTimeout(ctx, r.timeout)
@@ -283,7 +287,7 @@ func (r *Runner) Run(ctx context.Context, plan *Plan, progressCh chan ProgressUp
 				// A check interrupted by abort or the run's deadline leaves
 				// the run aborted.
 				abortedCheck := errors.Is(conditionErr, errConditionInterrupted) &&
-					(r.isCanceled() || runDeadlinePassed(ctx, parentCtx))
+					(r.isCanceled() || r.runDeadlineEnded(ctx))
 				if !errors.Is(conditionErr, ErrConditionNotMet) && !abortedCheck {
 					r.setLastError(conditionErr)
 					r.setFailed()
@@ -333,7 +337,7 @@ func (r *Runner) Run(ctx context.Context, plan *Plan, progressCh chan ProgressUp
 
 	// The run's deadline ends the run as a stop does, whether it ends the
 	// steps before or after a stop is requested.
-	if runDeadlinePassed(ctx, parentCtx) && r.stoppedEarly(plan) {
+	if r.runDeadlineEnded(ctx) && r.stoppedEarly(plan) {
 		r.setCanceled()
 	}
 
@@ -620,14 +624,13 @@ func (r *Runner) stoppedEarly(plan *Plan) bool {
 	return false
 }
 
-// runDeadlinePassed reports whether the deadline of parentCtx, the run's,
-// has passed and was not preceded by the DAG timeout of ctx, which is
-// derived from parentCtx. A DAG timeout that passed first still fails the
-// run.
-func runDeadlinePassed(ctx, parentCtx context.Context) bool {
+// runDeadlineEnded reports whether the run's deadline ended ctx, a context
+// of the run, rather than a DAG timeout that passed before it. A DAG
+// timeout that passed first still fails the run.
+func (r *Runner) runDeadlineEnded(ctx context.Context) bool {
 	ownDeadline, _ := ctx.Deadline()
-	runDeadline, _ := parentCtx.Deadline()
-	return errors.Is(parentCtx.Err(), context.DeadlineExceeded) && !ownDeadline.Before(runDeadline)
+	return !r.runDeadline.IsZero() && errors.Is(ctx.Err(), context.DeadlineExceeded) &&
+		!ownDeadline.Before(r.runDeadline)
 }
 
 // recordDeadline records the passed deadline of ctx as the run's error,
@@ -2294,8 +2297,9 @@ func (r *Runner) handleNodeExecutionError(ctx context.Context, plan *Plan, node 
 	case errors.Is(execErr, context.DeadlineExceeded):
 		step := node.Step()
 		// The run's deadline or the DAG timeout can end a step with a
-		// timeout of its own before that timeout passes.
-		if step.Timeout > 0 && errors.Is(execErr, errStepTimeout) {
+		// timeout of its own before that timeout passes. A deadline of the
+		// executor's own, such as a request timeout, fails the step.
+		if step.Timeout > 0 && (errors.Is(execErr, errStepTimeout) || ctx.Err() == nil) {
 			// Step-level timeout: Node.Execute already set status to failed and exitCode=124.
 			// Keep failed status and ensure we don't retry.
 			logTimeout := logger.Info
@@ -2322,6 +2326,13 @@ func (r *Runner) handleNodeExecutionError(ctx context.Context, plan *Plan, node 
 		}
 		r.setLastError(execErr)
 
+	case r.runDeadlineEnded(ctx):
+		// The run's deadline passed (non-context error case), so the step
+		// is not retried and the deadline is the run's error.
+		logger.Info(ctx, "Step deadline exceeded", tag.Error(execErr))
+		node.SetStatus(ir.NodeAborted)
+		r.recordDeadline(ctx)
+
 	case r.isTimeout(plan.StartAt()):
 		// DAG-level timeout (non-context error case)
 		logger.Info(ctx, "Step deadline exceeded (DAG-level timeout)",
@@ -2333,13 +2344,6 @@ func (r *Runner) handleNodeExecutionError(ctx context.Context, plan *Plan, node 
 
 	case r.isCanceled():
 		node.SetStatus(ir.NodeAborted)
-
-	case errors.Is(ctx.Err(), context.DeadlineExceeded):
-		// The run's deadline passed (non-context error case), so the step
-		// is not retried and the deadline is the run's error.
-		logger.Info(ctx, "Step deadline exceeded", tag.Error(execErr))
-		node.SetStatus(ir.NodeAborted)
-		r.recordDeadline(ctx)
 
 	case isMaskedRead(execErr):
 		// A masked read fails the same way on every attempt.
