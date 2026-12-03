@@ -59,8 +59,15 @@ func ensureResumeAdmission(
 				return errors.New("proc group is empty")
 			}
 			var err error
-			created, err = admit(ctx, store, name, latest)
-			return err
+			created, err = store.EnsureRetryAdmission(ctx, name, PriorityOf(latest), latest.DAGRun(), resumeAdmissionIdentity(latest))
+			if err != nil {
+				return err
+			}
+			// Publish while holding the lock every run of the DAG shares. A crash
+			// before this write leaves the same deterministic item recoverable;
+			// the dispatcher also acknowledges before removing that item.
+			latest.ResumeAdmission = &ir.ResumeAdmission{ID: latest.ResumeAdmission.ID, Admitted: true}
+			return nil
 		}, persis.DAGRunCompareAndSwapOptions{RootDAGRun: root, ExpectedAttemptKey: status.AttemptKey},
 	)
 	if errors.Is(err, errAdmissionUnchanged) {
@@ -72,20 +79,6 @@ func ensureResumeAdmission(
 	if !swapped {
 		return false, ErrRetryStaleLatest
 	}
-	return created, nil
-}
-
-// admit creates the item of latest's pending admission on queueName and
-// records the admission as published. The caller holds the lock every run of
-// the DAG shares. A crash before the status write leaves the same
-// deterministic item recoverable; the dispatcher also acknowledges before
-// removing that item.
-func admit(ctx context.Context, store RetryAdmissionStore, queueName string, latest *ir.DAGRunStatus) (bool, error) {
-	created, err := store.EnsureRetryAdmission(ctx, queueName, PriorityOf(latest), latest.DAGRun(), resumeAdmissionIdentity(latest))
-	if err != nil {
-		return false, err
-	}
-	latest.ResumeAdmission = &ir.ResumeAdmission{ID: latest.ResumeAdmission.ID, Admitted: true}
 	return created, nil
 }
 

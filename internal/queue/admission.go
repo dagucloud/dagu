@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/ir"
@@ -15,10 +16,15 @@ import (
 )
 
 // NewAdmission gives a new run's queued status an admission for an item on
-// queueName and returns that admission.
-func NewAdmission(queueName string, status *ir.DAGRunStatus) Admission {
+// queueName, ordered by enqueuedAt, and returns that admission.
+func NewAdmission(queueName string, status *ir.DAGRunStatus, enqueuedAt time.Time) Admission {
 	status.ResumeAdmission = &ir.ResumeAdmission{ID: uuid.NewString()}
-	return Admission{Queue: queueName, DAGRun: status.DAGRun(), Identity: resumeAdmissionIdentity(status)}
+	return Admission{
+		Queue:      queueName,
+		DAGRun:     status.DAGRun(),
+		Identity:   resumeAdmissionIdentity(status),
+		EnqueuedAt: enqueuedAt,
+	}
 }
 
 // PublishAdmission puts a run's admission on its queue and records it as
@@ -26,7 +32,7 @@ func NewAdmission(queueName string, status *ir.DAGRunStatus) Admission {
 // shares: publishers that race create one item, and none creates one after a
 // dispatcher acknowledged it. Publishing an admission that is published
 // already, or that the run's latest attempt no longer holds, does nothing.
-func PublishAdmission(ctx context.Context, repository *persis.DAGRunRepository, store RetryAdmissionStore, admission Admission) error {
+func PublishAdmission(ctx context.Context, repository *persis.DAGRunRepository, store AdmissionStore, admission Admission) error {
 	identity := admission.Identity
 	_, _, err := repository.CompareAndSwapLatestAttemptStatus(
 		ctx, admission.DAGRun, identity.AttemptID, ir.Queued,
@@ -34,8 +40,13 @@ func PublishAdmission(ctx context.Context, repository *persis.DAGRunRepository, 
 			if !admissionPending(latest) || latest.ResumeAdmission.ID != identity.ID {
 				return errAdmissionUnchanged
 			}
-			_, err := admit(ctx, store, admission.Queue, latest)
-			return err
+			if _, err := store.EnsureAdmissionItem(ctx, PriorityOf(latest), admission); err != nil {
+				return err
+			}
+			// A crash before this write leaves the same deterministic item, and
+			// the dispatcher acknowledges an item before removing it.
+			latest.ResumeAdmission = &ir.ResumeAdmission{ID: identity.ID, Admitted: true}
+			return nil
 		}, persis.DAGRunCompareAndSwapOptions{RootDAGRun: identity.Root, ExpectedAttemptKey: identity.AttemptKey},
 	)
 	if errors.Is(err, errAdmissionUnchanged) {
@@ -45,9 +56,10 @@ func PublishAdmission(ctx context.Context, repository *persis.DAGRunRepository, 
 }
 
 // RepairAdmissions publishes each recorded admission that its publisher left
-// unpublished, and forgets each admission that needs nothing more. An
-// admission whose run has no status yet is kept: its publisher may still be
-// recording the run.
+// unpublished, and forgets each admission that needs nothing more. A run's
+// admission is recorded under the lock that publication takes, before the run
+// becomes visible, so an admission whose run publication finds absent belongs
+// to a run that never became visible or is gone.
 func RepairAdmissions(ctx context.Context, repository *persis.DAGRunRepository, store AdmissionStore) error {
 	admissions, err := store.Admissions(ctx)
 	if err != nil {
@@ -59,10 +71,7 @@ func RepairAdmissions(ctx context.Context, repository *persis.DAGRunRepository, 
 			return err
 		}
 		err := PublishAdmission(ctx, repository, store, admission)
-		switch {
-		case errors.Is(err, dagrun.ErrNoStatusData):
-			continue
-		case err != nil && !errors.Is(err, dagrun.ErrDAGRunIDNotFound) && !errors.Is(err, dagrun.ErrCorruptedStatusData):
+		if err != nil && !errors.Is(err, dagrun.ErrDAGRunIDNotFound) && !errors.Is(err, dagrun.ErrCorruptedStatusData) {
 			errs = append(errs, fmt.Errorf("publish admission of dag-run %s: %w", admission.DAGRun, err))
 			continue
 		}

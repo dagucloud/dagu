@@ -120,8 +120,8 @@ type RetryAdmissionItem interface {
 	RetryAdmission() *RetryAdmissionIdentity
 }
 
-// Admission is the queue item of a new run, named by the run's queued
-// status, from before that status is written until the item is published.
+// Admission is the queue item a new run is owed, recorded before the run
+// becomes visible and kept until the item is published.
 type Admission struct {
 	Queue    string                 `json:"queue"`
 	DAGRun   ir.DAGRunRef           `json:"dagRun"`
@@ -133,7 +133,6 @@ type Admission struct {
 // AdmissionStore keeps the admissions of new runs, so that a run recorded as
 // queued reaches its queue even when its publisher stops first.
 type AdmissionStore interface {
-	RetryAdmissionStore
 	// RecordAdmission durably records an admission.
 	RecordAdmission(ctx context.Context, admission Admission) error
 	// Admissions returns the recorded admissions.
@@ -141,4 +140,9 @@ type AdmissionStore interface {
 	// ForgetAdmission removes a recorded admission. Removing one that is not
 	// recorded succeeds.
 	ForgetAdmission(ctx context.Context, admission Admission) error
+	// EnsureAdmissionItem creates at most one item for an admission, as
+	// EnsureRetryAdmission does for a checkpoint's retry. A dispatcher that
+	// knows only a checkpoint's identity dispatches the item as an ordinary
+	// one.
+	EnsureAdmissionItem(ctx context.Context, priority QueuePriority, admission Admission) (bool, error)
 }
