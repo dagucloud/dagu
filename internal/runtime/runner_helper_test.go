@@ -88,15 +88,15 @@ func registerFailAfterContextExecutor(t *testing.T, linger time.Duration) string
 	return executorType
 }
 
-// runWithDeadline runs plan on a context with the given deadline, as an
-// agent gives the runner the deadline of its run, and returns the run's
-// context and error.
-func runWithDeadline(t *testing.T, r testHelper, plan planHelper, deadline time.Duration) (context.Context, error) {
+// runWithDeadline runs plan, with the given DAG preconditions, on a context
+// with the given deadline, as an agent gives the runner the deadline of its
+// run, and returns the run's context and error.
+func runWithDeadline(t *testing.T, r testHelper, plan planHelper, deadline time.Duration, conditions ...*ir.Condition) (context.Context, error) {
 	t.Helper()
 	deadlineCtx, cancel := context.WithTimeout(plan.Context, deadline)
 	t.Cleanup(cancel)
 	plan.Context = deadlineCtx
-	ctx := dagPreconditionContext(r, plan)
+	ctx := dagPreconditionContext(r, plan, conditions...)
 	return ctx, r.runner.Run(ctx, plan.Plan, nil)
 }
 

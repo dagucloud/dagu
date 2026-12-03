@@ -218,6 +218,12 @@ func (n *Node) setupContextWithTimeout(ctx context.Context) (context.Context, co
 
 	if step.Timeout > 0 && !runsOnEachNode(step) {
 		stepTimeout = step.Timeout
+		effectiveTimeout := stepTimeout
+		// A deadline of ctx before the step's timeout ends the step first,
+		// so the step does not time out.
+		if deadline, ok := ctx.Deadline(); ok && deadline.Before(time.Now().Add(stepTimeout)) {
+			effectiveTimeout = 0
+		}
 		ctx, cancel := context.WithTimeout(ctx, stepTimeout)
 		n.setExecCancel(cancel)
 		logExec := logger.Info
@@ -230,7 +236,7 @@ func (n *Node) setupContextWithTimeout(ctx context.Context) (context.Context, co
 		return ctx, func() {
 			cancel()
 			n.clearExecCancel()
-		}, stepTimeout
+		}, effectiveTimeout
 	}
 
 	ctx, cancel := context.WithCancel(ctx)

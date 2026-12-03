@@ -280,8 +280,10 @@ func (r *Runner) Run(ctx context.Context, plan *Plan, progressCh chan ProgressUp
 			r.setPreconditionResults(results)
 			if conditionErr != nil {
 				logger.Info(ctx, "Preconditions are not met", tag.Error(conditionErr))
-				// A check interrupted by abort leaves the run aborted.
-				abortedCheck := errors.Is(conditionErr, errConditionInterrupted) && r.isCanceled()
+				// A check interrupted by abort or the run's deadline leaves
+				// the run aborted.
+				abortedCheck := errors.Is(conditionErr, errConditionInterrupted) &&
+					(r.isCanceled() || runDeadlinePassed(ctx, parentCtx))
 				if !errors.Is(conditionErr, ErrConditionNotMet) && !abortedCheck {
 					r.setLastError(conditionErr)
 					r.setFailed()
@@ -329,12 +331,9 @@ func (r *Runner) Run(ctx context.Context, plan *Plan, progressCh chan ProgressUp
 		}
 	}
 
-	// The deadline of ctx ends the run as a stop does, whether it ends the
-	// steps before or after a stop is requested. A DAG timeout that passed
-	// first still fails the run.
-	ownDeadline, _ := ctx.Deadline()
-	runDeadline, _ := parentCtx.Deadline()
-	if errors.Is(parentCtx.Err(), context.DeadlineExceeded) && !ownDeadline.Before(runDeadline) && r.stoppedEarly(plan) {
+	// The run's deadline ends the run as a stop does, whether it ends the
+	// steps before or after a stop is requested.
+	if runDeadlinePassed(ctx, parentCtx) && r.stoppedEarly(plan) {
 		r.setCanceled()
 	}
 
@@ -619,6 +618,16 @@ func (r *Runner) stoppedEarly(plan *Plan) bool {
 		}
 	}
 	return false
+}
+
+// runDeadlinePassed reports whether the deadline of parentCtx, the run's,
+// has passed and was not preceded by the DAG timeout of ctx, which is
+// derived from parentCtx. A DAG timeout that passed first still fails the
+// run.
+func runDeadlinePassed(ctx, parentCtx context.Context) bool {
+	ownDeadline, _ := ctx.Deadline()
+	runDeadline, _ := parentCtx.Deadline()
+	return errors.Is(parentCtx.Err(), context.DeadlineExceeded) && !ownDeadline.Before(runDeadline)
 }
 
 // recordDeadline records the passed deadline of ctx as the run's error,
@@ -2084,6 +2093,10 @@ func (r *Runner) waitForRetry(ctx context.Context, node *Node, execErr error) bo
 	)
 	if !r.waitForStep(ctx, node, interval) || r.isCanceled() {
 		node.SetStatus(ir.NodeAborted)
+		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			// The deadline, not the failed attempt, ended the step.
+			execErr = errors.Join(execErr, ctx.Err())
+		}
 		r.setLastError(execErr)
 		return false
 	}

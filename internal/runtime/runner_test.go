@@ -920,9 +920,21 @@ func TestRunner(t *testing.T) {
 
 		ctx, err := runWithDeadline(t, r, plan, 100*time.Millisecond)
 
-		require.ErrorIs(t, err, context.DeadlineExceeded)
+		require.Equal(t, context.DeadlineExceeded, err)
 		assert.Equal(t, ir.Aborted, r.runner.Status(ctx, plan.Plan))
 		assert.Equal(t, ir.NodeAborted, plan.GetNodeByName("1").State().Status)
+	})
+	// The run's deadline that passes while a step waits to be retried is the
+	// run's error, as well as the failure that started the retry.
+	t.Run("RunDeadlineDuringRetryBackoff", func(t *testing.T) {
+		t.Parallel()
+		r := setupRunner(t)
+		plan := r.newPlan(t, newStep("1", withExecutorType(failExecutorType), withRetryPolicy(3, time.Minute)))
+
+		ctx, err := runWithDeadline(t, r, plan, 200*time.Millisecond)
+
+		require.ErrorIs(t, err, context.DeadlineExceeded)
+		assert.Equal(t, ir.Aborted, r.runner.Status(ctx, plan.Plan))
 	})
 	// A DAG timeout that passes before the run's deadline fails the run, even
 	// when the run's deadline passes while the steps stop.
@@ -2905,6 +2917,19 @@ func TestRunner_DAGPreconditions(t *testing.T) {
 		require.ErrorIs(t, err, context.DeadlineExceeded)
 		assert.Equal(t, ir.Failed, r.runner.Status(ctx, plan.Plan))
 		assert.Equal(t, ir.NodeNotStarted, plan.GetNodeByName("1").State().Status)
+	})
+
+	// The run's deadline that cuts a DAG-level check short aborts the run.
+	t.Run("DAGPreconditionInterruptedByRunDeadline", func(t *testing.T) {
+		t.Parallel()
+		r := setupRunner(t)
+		plan := r.newPlan(t, successStep("1"))
+
+		ctx, err := runWithDeadline(t, r, plan, 200*time.Millisecond,
+			&ir.Condition{Condition: test.Sleep(30 * time.Second)})
+
+		require.ErrorIs(t, err, context.DeadlineExceeded)
+		assert.Equal(t, ir.Aborted, r.runner.Status(ctx, plan.Plan))
 	})
 
 	// An abort that interrupts a DAG-level check aborts the run without
