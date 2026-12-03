@@ -2347,29 +2347,61 @@ func (a *Agent) watchCancelRequested(ctx context.Context, attempt runstate.Attem
 	}
 }
 
-// stepsContext returns the context the steps run on. Cancelling ctx stops
-// the run, as a worker does: the steps see the cancellation only after the
-// runner records a forced stop, so a step that returns as soon as its
-// context ends is aborted, not failed. A deadline of ctx reaches the steps
-// unchanged. The returned func releases the context.
+// stepsContext returns the context the steps run on. Cancelling ctx, or
+// its deadline passing, stops the run, as a worker does: the steps see the
+// cancellation or the deadline only after the runner records a forced stop,
+// so a step that returns as soon as its context ends is aborted, not
+// failed. The steps' context reports the deadline of ctx. The returned func
+// releases the context.
 func (a *Agent) stepsContext(ctx context.Context) (context.Context, func()) {
-	parent, cancelDeadline := context.WithoutCancel(ctx), context.CancelFunc(func() {})
-	if deadline, ok := ctx.Deadline(); ok {
-		parent, cancelDeadline = context.WithDeadline(parent, deadline)
+	parent := context.Context(context.WithoutCancel(ctx))
+	var deadline *stopFirstDeadline
+	if d, ok := ctx.Deadline(); ok {
+		deadline = newStopFirstDeadline(parent, d)
+		parent = deadline
 	}
 	stepsCtx, cancel := context.WithCancel(parent)
 	runner, plan := a.runner, a.plan
 	stop := context.AfterFunc(ctx, func() {
-		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		runner.Stop(context.WithoutCancel(ctx), plan, cmdutil.ForceTermination(), nil, false)
+		if deadline != nil && errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			deadline.expire()
 			return
 		}
-		runner.Stop(context.WithoutCancel(ctx), plan, cmdutil.ForceTermination(), nil, false)
 		cancel()
 	})
 	return stepsCtx, func() {
 		stop()
 		cancel()
-		cancelDeadline()
+	}
+}
+
+// stopFirstDeadline reports a deadline but ends with
+// context.DeadlineExceeded only when expire is called, so the runner can
+// record the stop before the steps see the deadline.
+type stopFirstDeadline struct {
+	context.Context
+	deadline time.Time
+	done     chan struct{}
+	once     sync.Once
+}
+
+func newStopFirstDeadline(parent context.Context, deadline time.Time) *stopFirstDeadline {
+	return &stopFirstDeadline{Context: parent, deadline: deadline, done: make(chan struct{})}
+}
+
+func (c *stopFirstDeadline) expire() { c.once.Do(func() { close(c.done) }) }
+
+func (c *stopFirstDeadline) Deadline() (time.Time, bool) { return c.deadline, true }
+
+func (c *stopFirstDeadline) Done() <-chan struct{} { return c.done }
+
+func (c *stopFirstDeadline) Err() error {
+	select {
+	case <-c.done:
+		return context.DeadlineExceeded
+	default:
+		return nil
 	}
 }
 

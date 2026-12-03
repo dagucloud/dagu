@@ -909,6 +909,7 @@ func TestRunner(t *testing.T) {
 
 		result := plan.assertRun(t, ir.Failed)
 
+		require.ErrorIs(t, result.Error, context.DeadlineExceeded)
 		result.assertNodeStatus(t, "1", ir.NodeAborted)
 		require.Zero(t, result.nodeByName(t, "1").State().RetryCount)
 	})
