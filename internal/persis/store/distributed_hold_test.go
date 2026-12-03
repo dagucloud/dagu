@@ -190,9 +190,11 @@ func TestDispatchTaskStore_ExpirePending(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	s := heldStore(t, time.Hour)
-	now := time.Now()
 
 	require.NoError(t, s.Enqueue(ctx, boundTask("gone")))
+	// The store keeps enqueue times in milliseconds, and expires only tasks
+	// enqueued before the cutoff, so the cutoff is a millisecond later.
+	now := time.Now().Add(time.Millisecond)
 	expired, err := s.ExpirePending(ctx, "key-gone", "worker node is offline", now, now)
 	require.NoError(t, err)
 	assert.True(t, expired)
