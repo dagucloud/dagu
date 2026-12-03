@@ -52,7 +52,17 @@ var agentToolsKeys = map[string]string{
 }
 
 func agentToolsError(key, expected string, got any) error {
-	return fmt.Errorf("config: key %q: expected %s, got %s", "agent_tools."+key, expected, showConfigValue(got))
+	return fmt.Errorf("config: key %q: expected %s, got %s", "agent_tools."+key, expected, showAgentToolsValue(got))
+}
+
+// showAgentToolsValue shows a value of the block in an error message. No key
+// takes a string, so a string shows by its kind only: it can be anything an
+// operator pasted.
+func showAgentToolsValue(value any) string {
+	if _, ok := value.(string); ok {
+		return "a string"
+	}
+	return showConfigValue(value)
 }
 
 // parseAgentToolsConfig checks the raw block and returns the typed
@@ -72,7 +82,7 @@ func parseAgentToolsConfig(raw any) (AgentToolsConfig, error) {
 	}
 	block, ok := raw.(map[string]any)
 	if !ok {
-		return cfg, fmt.Errorf("config: key %q: expected an object, got %s", "agent_tools", showConfigValue(raw))
+		return cfg, fmt.Errorf("config: key %q: expected an object, got %s", "agent_tools", showAgentToolsValue(raw))
 	}
 	for _, key := range sortedMapKeys(block) {
 		if _, valid := agentToolsKeys[key]; !valid {

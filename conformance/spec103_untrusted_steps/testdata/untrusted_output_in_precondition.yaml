@@ -1,0 +1,11 @@
+steps:
+  - id: verify
+    untrusted: true
+    run: ./scripts/test.sh
+    outputs:
+      - name: verdict
+  - id: push
+    depends: [verify]
+    preconditions:
+      - condition: test ${steps.verify.outputs.verdict} = pass
+    run: git push

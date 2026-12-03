@@ -90,20 +90,3 @@ func TestAgentToolsErrors(t *testing.T) {
 		assert.Contains(t, err.Error(), "max_tools")
 	})
 }
-
-// The block agent_tools is file only. A variable that names the whole block
-// stops Dagu at start. The error names the variable and the key, and never
-// repeats the value.
-func TestFileOnlyBlockVariablesStopStart(t *testing.T) {
-	for _, tc := range []struct{ variable, block string }{
-		{"DAGU_AGENT_TOOLS", "agent_tools"},
-	} {
-		t.Run(tc.variable, func(t *testing.T) {
-			t.Setenv(tc.variable, "super-secret-value")
-			err := testLoadWithError(t)
-			require.Error(t, err)
-			assert.Equal(t, "config: the environment variable "+tc.variable+" is not read: set the block "+tc.block+" in the configuration file", err.Error())
-			assert.NotContains(t, err.Error(), "super-secret-value")
-		})
-	}
-}

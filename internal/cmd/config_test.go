@@ -6,6 +6,8 @@ package cmd_test
 import (
 	"bytes"
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/dagucloud/dagu/v2/internal/cmd"
@@ -62,6 +64,32 @@ func TestConfigCommand(t *testing.T) {
 		assert.Contains(t, out, th.Config.Paths.LogDir)
 		assert.Contains(t, out, th.Config.Paths.DataDir)
 		assert.Contains(t, out, th.Config.Paths.ToolsDir)
+	})
+
+	t.Run("ShowsUntrustedDefaults", func(t *testing.T) {
+		out := runConfigCmd(t)
+		assert.Contains(t, out, "Untrusted (key, value that applies, source):")
+		assert.Regexp(t, `(?m)^\s+untrusted\.isolation:\s+\(on\)\s+not set$`, out)
+		assert.Regexp(t, `(?m)^\s+untrusted\.uid:\s+\(none\)\s+not set$`, out)
+		assert.Regexp(t, `(?m)^\s+untrusted\.gid:\s+\(none\)\s+not set$`, out)
+	})
+
+	t.Run("ShowsUntrustedFromFile", func(t *testing.T) {
+		file := filepath.Join(t.TempDir(), "config.yaml")
+		require.NoError(t, os.WriteFile(file, []byte("untrusted:\n  isolation: off\n"), 0o600))
+
+		out := runConfigCmd(t, "--config", file)
+		assert.Regexp(t, `(?m)^\s+untrusted\.isolation:\s+off\s+file$`, out)
+		assert.Regexp(t, `(?m)^\s+untrusted\.uid:\s+\(none\)\s+not set$`, out)
+	})
+
+	// The file sets the default value: the source is the file.
+	t.Run("ShowsUntrustedIsolationOnFromFile", func(t *testing.T) {
+		file := filepath.Join(t.TempDir(), "config.yaml")
+		require.NoError(t, os.WriteFile(file, []byte("untrusted:\n  isolation: on\n"), 0o600))
+
+		out := runConfigCmd(t, "--config", file)
+		assert.Regexp(t, `(?m)^\s+untrusted\.isolation:\s+on\s+file$`, out)
 	})
 
 	t.Run("ValuesTable", func(t *testing.T) {

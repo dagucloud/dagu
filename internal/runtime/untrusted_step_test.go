@@ -119,6 +119,28 @@ func TestUntrustedStepWithIsolationOff(t *testing.T) {
 	assert.Contains(t, string(stderr), untrusted.IsolationOffLine)
 }
 
+// An untrusted step keeps the PATH of its step environment: the PATH that the
+// process gives every step (Spec 109), or the one that the step declares
+// (Spec 006). Neither the filter of DAGU_ variables nor the private HOME
+// changes it.
+func TestUntrustedStepKeepsThePATH(t *testing.T) {
+	t.Parallel()
+	skipWithoutPosixShell(t)
+
+	const declared = "/opt/spec103/bin:/usr/bin:/bin"
+	printPath := `printf '%s' "$PATH"`
+	result := untrustedPlan(t, config.UntrustedConfig{IsolationOff: true}, t.TempDir(),
+		newStep("trusted", withScript(printPath), withOutput("P")),
+		newStep("verify", withUntrusted(), withScript(printPath), withOutput("P")),
+		newStep("declared", withUntrusted(), withEnvVars("PATH="+declared), withScript(printPath), withOutput("P")),
+	).assertRun(t, ir.Succeeded)
+
+	trusted := result.nodeByName(t, "trusted").OutputVariablesMap()["P"]
+	require.NotEmpty(t, trusted)
+	assert.Equal(t, trusted, result.nodeByName(t, "verify").OutputVariablesMap()["P"])
+	assert.Equal(t, declared, result.nodeByName(t, "declared").OutputVariablesMap()["P"])
+}
+
 // An untrusted step whose action does not start its processes through the
 // rules of an untrusted step fails before the action runs.
 func TestUntrustedStepNeedsUntrustedRunner(t *testing.T) {

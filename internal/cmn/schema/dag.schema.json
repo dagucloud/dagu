@@ -1829,9 +1829,10 @@
             "properties": { "action": { "const": "human.task" } },
             "required": ["action"]
           }
-        }
+        },
+        { "not": { "required": ["untrusted"] } }
       ],
-      "description": "Executable foreach body step. Human tasks require a persistent, uniquely addressable workflow step."
+      "description": "Executable foreach body step. Human tasks require a persistent, uniquely addressable workflow step. The key untrusted is not valid on it."
     },
     "step": {
       "type": "object",
@@ -2475,6 +2476,10 @@
           },
           "description": "Names of the secrets block of the DAG that this step gets. When a step of the DAG has this key, each step gets only the secrets that its list names, and a step with no list gets none. A reference ${NAME} to a secret that the step does not get is a validation error. Not valid in defaults, on a foreach step, or on a step of foreach.steps."
         },
+        "untrusted": {
+          "type": "boolean",
+          "description": "Marks a step that runs code that an agent wrote or controls. The step gets no secret and no DAGU_ variable except DAGU_OUTPUT_FILE. With untrusted.uid and untrusted.gid in the configuration, it runs as the restricted user. Valid on a step with run, command or script, and with the action harness.run."
+        },
         "env": {
           "oneOf": [
             {
@@ -2709,6 +2714,7 @@
                 { "required": ["stdin"] },
                 { "required": ["stdout"] },
                 { "required": ["timeout_sec"] },
+                { "required": ["untrusted"] },
                 { "required": ["worker_selector"] }
               ]
             },
