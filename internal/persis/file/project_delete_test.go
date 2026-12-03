@@ -483,6 +483,22 @@ func TestDeleteProjectRefusals(t *testing.T) {
 		f.requireKept(t)
 	})
 
+	// A DAG directory that is a link leading nowhere, which a checkout
+	// tracks, refuses the delete that would remove the link.
+	t.Run("TrackedDanglingLink", func(t *testing.T) {
+		f := newDeleteFixture(t)
+		dir := filepath.Join(f.cfg.Paths.ProjectsDir, "weather")
+		require.NoError(t, os.RemoveAll(dir))
+		if err := os.Symlink(filepath.Join(t.TempDir(), "gone"), dir); err != nil {
+			t.Skipf("symbolic links are not available: %v", err)
+		}
+		gitTrack(t, f.cfg.Paths.ProjectsDir, "weather")
+		_, err := f.delete("weather", persisfile.DeleteProjectOptions{})
+		require.ErrorIs(t, err, project.ErrDeleteRefused)
+		_, err = os.Lstat(dir)
+		require.NoError(t, err)
+	})
+
 	// A refused delete of a missing project leaves it missing.
 	t.Run("MissingProject", func(t *testing.T) {
 		f := newDeleteFixture(t)

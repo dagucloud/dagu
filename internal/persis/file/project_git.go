@@ -26,13 +26,16 @@ const (
 // not exist or holds none and no checkout above it tracks a file in it. A
 // checkout above dir counts through a symbolic link too.
 func trackingCheckout(dir string) (string, error) {
-	if _, err := os.Stat(dir); errors.Is(err, fs.ErrNotExist) {
+	// A link that leads nowhere is still an entry a checkout may track.
+	if _, err := os.Lstat(dir); errors.Is(err, fs.ErrNotExist) {
 		return "", nil
 	} else if err != nil {
 		return "", err
 	}
 	resolved, err := filepath.EvalSymlinks(dir)
-	if err != nil {
+	if errors.Is(err, fs.ErrNotExist) {
+		resolved = filepath.Clean(dir)
+	} else if err != nil {
 		return "", err
 	}
 	for _, start := range []string{filepath.Clean(dir), resolved} {
