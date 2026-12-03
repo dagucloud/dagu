@@ -334,7 +334,13 @@ func TestAdmissionProcessExit(t *testing.T) {
 	items, err := fixture.service.QueueStore.List(t.Context(), fixture.dag.ProcGroup())
 	require.NoError(t, err)
 	require.Len(t, items, 1)
+	item, ok := items[0].(queue.RetryAdmissionItem)
+	require.True(t, ok)
+	require.NotNil(t, item.RetryAdmission())
 	assert.True(t, queue.MatchesRetryAdmission(items[0], stored))
+	ref, err := items[0].Data()
+	require.NoError(t, err)
+	assert.Equal(t, fixture.status.DAGRun(), *ref)
 }
 
 // timedOutQueueCollection reports a deadline from its first successful Create.
