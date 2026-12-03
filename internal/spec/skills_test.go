@@ -290,6 +290,20 @@ steps:
 `), spec.WithDAGsDir(t.TempDir()))
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "field 'llm.skills': skills work only on a chat.completion step")
+
+	// A step type that takes no llm block refuses the key too.
+	_, err = spec.LoadYAML(t.Context(), []byte(`
+steps:
+  - id: a
+    type: shell
+    command: echo ok
+    llm:
+      provider: local
+      model: m
+      skills: [tone]
+`), spec.WithDAGsDir(t.TempDir()))
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "field 'llm.skills': skills work only on a chat.completion step")
 }
 
 // The key skills is a list of skill names in the with of a chat.completion
