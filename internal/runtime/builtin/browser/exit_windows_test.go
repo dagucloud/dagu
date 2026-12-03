@@ -287,3 +287,32 @@ func startSleeperTree(t *testing.T) (*exec.Cmd, int) {
 	})
 	return cmd, helperPID
 }
+
+// The runtime's close waits for every process that inherited the browser's
+// output, and once the browser has exited the runtime can no longer reach
+// the helpers it left. Closing ends those helpers while the runtime closes,
+// so the runtime's close returns.
+func TestCloseBrowserEndsHelpersTheRuntimeWaitsFor(t *testing.T) {
+	t.Parallel()
+
+	browser, helperPID := startSleeperTree(t)
+	startedAt, ok := procutil.StartTime(browser.Process.Pid)
+	require.True(t, ok)
+	require.NoError(t, browser.Process.Kill())
+	_ = browser.Wait()
+	ctx, cancel := context.WithTimeout(context.Background(), helperExitTimeout)
+	defer cancel()
+
+	err := closeBrowser(ctx, browser.Process.Pid, startedAt, func(ctx context.Context) error {
+		for procutil.IsAlive(helperPID) {
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-time.After(exitPollInterval):
+			}
+		}
+		return nil
+	})
+	require.NoError(t, err)
+	assert.False(t, procutil.IsAlive(helperPID), "the helper is ended")
+}

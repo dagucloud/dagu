@@ -86,7 +86,12 @@ func diagEnd(t *testing.T) time.Duration {
 	for time.Now().Before(deadline) && !tree.exited() {
 		if !browserGone && !tree.browserRunning() {
 			browserGone = true
-			logf("browser exited")
+			logf("browser exited; runtime close starts with %s", tree.describeRunning())
+			go func() {
+				closeCtx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+				defer cancel()
+				logf("runtime close started after browser exit returned: %v", launched.Close(closeCtx))
+			}()
 		}
 		if running := tree.describeRunning(); running != last {
 			last = running
