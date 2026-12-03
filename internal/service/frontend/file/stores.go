@@ -26,6 +26,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/connection/connect/generic"
 	"github.com/dagucloud/dagu/v2/internal/connection/connect/google"
 	"github.com/dagucloud/dagu/v2/internal/connection/connect/mcpauth"
+	"github.com/dagucloud/dagu/v2/internal/connection/mailauth"
 	"github.com/dagucloud/dagu/v2/internal/connection/statusevent"
 	"github.com/dagucloud/dagu/v2/internal/connection/toolcatalog"
 	"github.com/dagucloud/dagu/v2/internal/dagsettings"
@@ -347,6 +348,10 @@ func newConnectEngine(
 		Locks:          server.ConnectionLocks(),
 		OnStatusChange: recorder.Record,
 	})
+	if err != nil {
+		return nil, nil, err
+	}
+	stores.NotificationConnections, err = mailauth.NewNotificationConnections(connections, server.ConnectionLocks(), recorder.Record)
 	if err != nil {
 		return nil, nil, err
 	}

@@ -186,6 +186,9 @@ func (r *Recorder) audit(ctx context.Context, change broker.StatusChange, appNam
 // connectionName names key in an event, where a connection of DAGs
 // without a workspace label has no workspace.
 func connectionName(key connection.Key) eventstore.ConnectionName {
+	if key.Workspace == "" {
+		return eventstore.ConnectionName{Name: key.Name, Notification: true}
+	}
 	ws := key.Workspace
 	if ws == secret.GlobalWorkspace {
 		ws = ""

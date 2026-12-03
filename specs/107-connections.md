@@ -77,6 +77,20 @@ Implemented so far:
   bound host, and needs `username`; `port` defaults to 587, signing in
   over TLS on 465 and STARTTLS on any other. A notification resolves the
   connection when it is sent and records nothing in node status.
+- [The Notification Connection](#the-notification-connection) in the
+  [REST API](#rest-api): `/notification-settings/connection` creates on an
+  `oauth2` app, reads, and removes it, its `authorization` paths connect
+  and reconnect it, and its `token` path fetches a `client_credentials`
+  token again, for whoever may change the notification settings (`admin`
+  for `client_credentials`). The settings' SMTP block takes `connection: true`, which
+  takes no password or `oauth`, keeps `host` and `port`, the host a
+  bound host, and needs `username`. Notifications sign in through it as
+  a DAG's `smtp.connection` does, from a broker that keeps its tokens.
+  Its events reach the global routes' channels except email, name the
+  notification settings page, and mark the connection as the notification
+  connection.
+  `GET /connection-attention` reports it as `notificationConnection`.
+  The settings page and `dagu connection --notifications` come later.
 - The [Connect Flow](#connect-flow) for `google` inside the server: the
   authorization request, the server callback, confirmation, the
   [checks after consent](#checks-after-consent), and the
@@ -135,8 +149,7 @@ Implemented so far:
   routes in the UI select them. The Reconnect URL is
   `<public URL>/connections/<name>?workspace=<project>`. A channel that
   receives `connection.needs_attention` skips the failure message of a run
-  that a broken connection failed. The notification connection's events
-  have no rules of their own yet. An admin's change of an `invalid` app's
+  that a broken connection failed. An admin's change of an `invalid` app's
   client ID or secret, which returns it to `ok`, records
   `connection.restored`.
 - The Connections navigation badge, for connections that need

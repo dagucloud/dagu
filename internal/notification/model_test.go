@@ -344,6 +344,35 @@ func TestNormalizeWorkspaceSettingsValidatesSMTP(t *testing.T) {
 	assert.Empty(t, public.SMTP.OAuth.RefreshTokenConfigured)
 }
 
+// SMTP that signs in through the notification connection keeps its host,
+// which must be a bound host, needs a username for XOAUTH2, and takes no
+// password, also not one stored for the same server.
+func TestNormalizeSMTPConnection(t *testing.T) {
+	t.Parallel()
+
+	smtp := func() *SMTPConfig {
+		return &SMTPConfig{Host: "smtp.example.com", Port: "587", Username: "ops@example.com", From: "ops@example.com", Connection: true}
+	}
+	settings, err := NormalizeWorkspaceSettings(&WorkspaceSettings{SMTP: smtp()}, "tester")
+	require.NoError(t, err)
+	assert.Equal(t, "smtp.example.com", settings.SMTP.Host)
+	assert.True(t, settings.ToPublic().SMTP.Connection)
+
+	withPassword := smtp()
+	withPassword.Password = "secret"
+	_, err = NormalizeWorkspaceSettings(&WorkspaceSettings{SMTP: withPassword}, "tester")
+	require.ErrorContains(t, err, "smtp connection cannot be combined with password or oauth")
+
+	noUsername := smtp()
+	noUsername.Username = ""
+	_, err = NormalizeWorkspaceSettings(&WorkspaceSettings{SMTP: noUsername}, "tester")
+	require.ErrorContains(t, err, "smtp username is required with connection")
+
+	next := &WorkspaceSettings{SMTP: smtp()}
+	PreserveWorkspaceSecrets(next, &WorkspaceSettings{SMTP: &SMTPConfig{Host: "smtp.example.com", Port: "587", Username: "ops@example.com", Password: "old"}})
+	assert.Empty(t, next.SMTP.Password)
+}
+
 func TestNormalizeRouteSetValidatesScopeAndRoutes(t *testing.T) {
 	t.Parallel()
 

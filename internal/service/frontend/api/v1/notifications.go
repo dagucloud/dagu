@@ -81,6 +81,9 @@ func (a *API) UpdateNotificationSettings(ctx context.Context, request api.Update
 		return nil, badNotificationRequest("request body is required")
 	}
 	settings := notificationWorkspaceSettingsFromRequest(*request.Body)
+	if settings.SMTP != nil && settings.SMTP.Connection && !a.ConnectionsEnabled() {
+		return nil, badNotificationRequest("smtp connection needs experimental_connections: true")
+	}
 	saved, err := a.notificationService.SaveWorkspaceSettings(ctx, settings, getCreatorID(ctx))
 	if err != nil {
 		if notificationRequestError(err) {
@@ -644,6 +647,7 @@ func notificationWorkspaceSettingsFromRequest(input api.NotificationWorkspaceSet
 			Password:      valueOf(input.Smtp.Password),
 			From:          valueOf(input.Smtp.From),
 			ClearPassword: valueOf(input.Smtp.ClearPassword),
+			Connection:    valueOf(input.Smtp.Connection),
 		}
 		if input.Smtp.Oauth != nil {
 			settings.SMTP.OAuth = &oauthconfig.Config{
@@ -870,6 +874,7 @@ func toAPINotificationWorkspaceSettings(settings *notificationmodel.WorkspaceSet
 			Username:           ptrOf(pub.SMTP.Username),
 			From:               ptrOf(pub.SMTP.From),
 			PasswordConfigured: pub.SMTP.PasswordConfigured,
+			Connection:         ptrOf(pub.SMTP.Connection),
 		}
 		if pub.SMTP.OAuth != nil {
 			result.Smtp.Oauth = &api.NotificationSMTPOAuthSettings{

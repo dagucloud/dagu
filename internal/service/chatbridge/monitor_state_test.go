@@ -347,6 +347,73 @@ func TestNotificationMonitor_ConnectionEventReplacesUndelivered(t *testing.T) {
 	assert.Equal(t, []eventstore.EventType{eventstore.TypeConnectionRestored}, delivered)
 }
 
+// The notification connection and a connection of DAGs without a workspace
+// label that shares its name are two connections, so neither's pending
+// event replaces the other's.
+func TestNotificationMonitor_NotificationConnectionKeptApart(t *testing.T) {
+	t.Parallel()
+
+	store, err := fileeventstore.New(t.TempDir())
+	require.NoError(t, err)
+	service := eventstore.New(store)
+
+	var (
+		mu        sync.Mutex
+		failing   = true
+		attempted int
+		delivered []eventstore.ConnectionName
+	)
+	transport := &fakeNotificationTransport{
+		destinations: []string{"dest-1"},
+		flushFn: func(_ context.Context, _ string, batch NotificationBatch, _ bool) bool {
+			mu.Lock()
+			defer mu.Unlock()
+			attempted += len(batch.Events)
+			if failing {
+				return false
+			}
+			for _, event := range batch.Events {
+				delivered = append(delivered, event.Connection.Connections...)
+			}
+			return true
+		},
+	}
+	monitor := newFileBackedMonitor(service, filepath.Join(t.TempDir(), "state.json"), transport,
+		slog.New(slog.NewTextHandler(io.Discard, nil)), newTestNotificationMonitorConfig())
+	stopMonitor := testutil.StartContextRunner(t, monitor)
+	defer stopMonitor()
+	waitUntil(t, func() bool {
+		monitor.stateMu.Lock()
+		defer monitor.stateMu.Unlock()
+		return monitor.state.Bootstrapped
+	})
+
+	source := eventstore.Source{Service: eventstore.SourceServiceServer, Instance: "test"}
+	conns := []eventstore.ConnectionName{{Name: "notifications", Notification: true}, {Name: "notifications"}}
+	for _, conn := range conns {
+		require.NoError(t, service.Emit(context.Background(), eventstore.NewConnectionEvent(source,
+			eventstore.TypeConnectionNeedsAttention,
+			eventstore.ConnectionChange{Connections: []eventstore.ConnectionName{conn}, Status: "needs_reconnect"}, time.Now())))
+	}
+	waitUntil(t, func() bool {
+		mu.Lock()
+		defer mu.Unlock()
+		return attempted >= len(conns)
+	})
+
+	mu.Lock()
+	failing = false
+	mu.Unlock()
+	waitUntil(t, func() bool {
+		mu.Lock()
+		defer mu.Unlock()
+		return len(delivered) == len(conns)
+	})
+	mu.Lock()
+	defer mu.Unlock()
+	assert.ElementsMatch(t, conns, delivered)
+}
+
 func TestNotificationMonitor_CompetingBootstrapPreservesStartupEvent(t *testing.T) {
 	t.Parallel()
 
