@@ -14,10 +14,13 @@ Implemented:
 - The deprecated list form of `tools` on `chat.completion`, the error of
   the list form beside `dags`, and the warning of `dagu validate`.
 - The error of a map in `tools` on `chat.completion`.
+- The key `params` of an entry of `dags`: fixed inputs and `from_ai`. For
+  now `dagu validate` also rejects a reference to a secret in a fixed input,
+  by the name of the secret or of the variable that an env secret reads,
+  because Dagu does not mask the params of a child run.
 
-Not implemented yet: the key `params` of an entry, which `dagu validate`
-refuses; the keys `skills`, `max_tools`, `tool_result_max_bytes` and
-`tool_for`; the inline entry of `mcp_servers`; the configuration block
+Not implemented yet: the keys `skills`, `max_tools`, `tool_result_max_bytes`
+and `tool_for`; the inline entry of `mcp_servers`; the configuration block
 `agent_tools`; and every key of `agent.run`. Each change that implements a
 part of this spec updates this status.
 
