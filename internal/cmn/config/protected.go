@@ -94,8 +94,18 @@ const maxLinkDirHops = 40
 // stops at the first entry that does not exist.
 func linkDirs(path string) []string {
 	var dirs []string
-	current, rest := splitRooted(filepath.Clean(path))
+	// Not cleaned first: a ".." after a link climbs from where the link
+	// leads, not from the link.
+	current, rest := splitRooted(filepath.FromSlash(path))
 	for hops := 0; len(rest) > 0; {
+		switch rest[0] {
+		case "", ".":
+			rest = rest[1:]
+			continue
+		case "..":
+			current, rest = filepath.Dir(current), rest[1:]
+			continue
+		}
 		next := filepath.Join(current, rest[0])
 		info, err := os.Lstat(next)
 		if err != nil {
@@ -111,18 +121,19 @@ func linkDirs(path string) []string {
 		}
 		hops++
 		dirs = append(dirs, current)
-		if !filepath.IsAbs(target) {
-			target = filepath.Join(current, target)
+		if !filepath.IsAbs(target) && current != "" {
+			target = current + string(filepath.Separator) + target
 		}
 		var parts []string
-		current, parts = splitRooted(filepath.Clean(target))
+		current, parts = splitRooted(target)
 		rest = append(parts, rest[1:]...)
 	}
 	return dirs
 }
 
-// splitRooted splits a clean path into its root, the volume name and the
-// separator after it when the path is absolute, and its entries.
+// splitRooted splits a path into its root, the volume name and the
+// separator after it when the path is absolute, and its entries, which may
+// hold empty ones, "." and "..".
 func splitRooted(path string) (string, []string) {
 	sep := string(filepath.Separator)
 	root := filepath.VolumeName(path)
@@ -131,7 +142,7 @@ func splitRooted(path string) (string, []string) {
 		root += sep
 		rest = strings.TrimLeft(rest, sep)
 	}
-	if rest == "" || rest == "." {
+	if rest == "" {
 		return root, nil
 	}
 	return root, strings.Split(rest, sep)

@@ -54,7 +54,10 @@ func TestCheckProjectDAGsDir(t *testing.T) {
 		// outside the directory leads to.
 		entry := filepath.Join(t.TempDir(), "calendars")
 		require.NoError(t, os.Symlink(link, entry))
-		for _, path := range []string{filepath.Join(link, "nested"), entry} {
+		// A ".." after the link climbs from where the link leads.
+		climbs := link + string(filepath.Separator) + ".." + string(filepath.Separator) + ".." +
+			string(filepath.Separator) + "elsewhere"
+		for _, path := range []string{filepath.Join(link, "nested"), entry, climbs} {
 			cfg.Paths.CalendarsDir = path
 			err = cfg.CheckProjectDAGsDir(filepath.Join(projects, "ops"))
 			require.Error(t, err, path)
