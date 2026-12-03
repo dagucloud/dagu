@@ -642,6 +642,26 @@ handler_on:
 			wants: []string{"field 'handler_on.exit.run'", `data of the untrusted step "verify"`},
 		},
 		{
+			// The key comes from the template of a custom action, so the body
+			// step has no key of its own.
+			name: "untrusted from an action template on a foreach body step",
+			yaml: `
+actions:
+  myorg.verify:
+    input_schema: {type: object}
+    template:
+      untrusted: true
+      run: ./test.sh
+steps:
+  - id: each
+    foreach:
+      items: [a]
+      steps:
+        - action: myorg.verify
+`,
+			wants: []string{"steps[0].foreach.steps[0].untrusted", `the key "untrusted" is not valid in a step of foreach.steps`},
+		},
+		{
 			name: "untrusted is a boolean",
 			yaml: `
 steps:

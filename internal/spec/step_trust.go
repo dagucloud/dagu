@@ -186,8 +186,8 @@ func validateStepTrust(dag *ir.DAG, writtenEnv types.EnvValue) ir.ErrorList {
 					fmt.Errorf("step %q: the list secrets names %q, which the secrets block of the DAG does not declare", step.Name, name)))
 			}
 		}
-		// A body step can get a list from a custom action template, which the
-		// raw key check of the body does not see.
+		// A body step can get a list or the key untrusted from a custom action
+		// template, which the raw key check of the body does not see.
 		if step.Foreach == nil {
 			continue
 		}
@@ -195,6 +195,10 @@ func validateStepTrust(dag *ir.DAG, writtenEnv types.EnvValue) ir.ErrorList {
 			if body.Secrets != nil {
 				errs = append(errs, ir.NewValidationError(fmt.Sprintf("%s.foreach.steps[%d].secrets", ts.path, i), body.Secrets,
 					errors.New(`the key "secrets" is not valid in a step of foreach.steps`)))
+			}
+			if body.Untrusted {
+				errs = append(errs, ir.NewValidationError(fmt.Sprintf("%s.foreach.steps[%d].untrusted", ts.path, i), nil,
+					errors.New(`the key "untrusted" is not valid in a step of foreach.steps`)))
 			}
 		}
 	}
