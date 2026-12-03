@@ -102,9 +102,17 @@ func (c *ProjectStoreCache) Run(ctx context.Context) {
 	}
 	var wg sync.WaitGroup
 	wg.Go(func() { c.retryOpens(ctx) })
-	c.registry.Watch(ctx, func(projects []project.Project) {
+	c.registry.Watch(ctx, func(heard []project.Project) {
 		c.changeMu.Lock()
 		defer c.changeMu.Unlock()
+		// Read again under changeMu, as Refresh reads, so that contents
+		// apply in the order they were read and none read before a Refresh
+		// applies after it.
+		projects, err := c.registry.List(ctx)
+		if err != nil {
+			logger.Warn(ctx, "Failed to read the project registry again", tag.Error(err))
+			projects = heard
+		}
 		c.projects = projects
 		c.change(ctx)
 	})
@@ -118,12 +126,12 @@ func (c *ProjectStoreCache) Run(ctx context.Context) {
 // stores, so that a project marked deleting before then is not used from
 // what the cache read earlier.
 func (c *ProjectStoreCache) Refresh(ctx context.Context) error {
+	c.changeMu.Lock()
+	defer c.changeMu.Unlock()
 	projects, err := c.registry.List(ctx)
 	if err != nil {
 		return fmt.Errorf("read the project registry: %w", err)
 	}
-	c.changeMu.Lock()
-	defer c.changeMu.Unlock()
 	c.projects = projects
 	c.change(ctx)
 	return nil

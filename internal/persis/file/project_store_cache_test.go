@@ -248,13 +248,42 @@ func runCache(t *testing.T, cache *persisfile.ProjectStoreCache) {
 	})
 }
 
+// Refresh follows the registry as read now, and a content Watch read
+// before it, reported after, does not undo it: a project marked deleting
+// stays released.
+func TestProjectStoreCacheRefresh(t *testing.T) {
+	registry, releases := newFakeRegistry(), &releaseLog{}
+	cache := persisfile.NewProjectStoreCache(registry, &persisfile.ProjectStores{},
+		func(context.Context, project.Project) (*persisfile.ProjectStores, error) {
+			return &persisfile.ProjectStores{}, nil
+		}, releases)
+	runCache(t, cache)
+	registry.show(defaultProject, weatherProject)
+
+	deleting := weatherProject
+	deleting.Deleting, deleting.DeleteMark = true, "mark-1"
+	registry.list(defaultProject, deleting)
+	require.NoError(t, cache.Refresh(context.Background()))
+	_, ok := cache.Get(weatherProject.ID)
+	assert.False(t, ok)
+
+	registry.deliver(defaultProject, weatherProject)
+	_, ok = cache.Get(weatherProject.ID)
+	assert.False(t, ok, "a content read before the refresh")
+	assert.Equal(t, []string{"mark-1"}, releases.recorded()[len(releases.recorded())-1])
+}
+
 // fakeRegistry hands the cache each registry content a test shows, and
-// waits until the cache has followed it.
+// waits until the cache has followed it. List returns the content last
+// shown or listed.
 type fakeRegistry struct {
 	project.Registry
 	contents chan []project.Project
 	followed chan struct{}
 	ensured  atomic.Bool
+
+	mu     sync.Mutex
+	listed []project.Project
 }
 
 func newFakeRegistry() *fakeRegistry {
@@ -262,8 +291,28 @@ func newFakeRegistry() *fakeRegistry {
 }
 
 func (r *fakeRegistry) show(projects ...project.Project) {
+	r.list(projects...)
+	r.deliver(projects...)
+}
+
+// list sets what List returns, as a change Watch has not reported yet.
+func (r *fakeRegistry) list(projects ...project.Project) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.listed = projects
+}
+
+// deliver reports projects through Watch, as a content Watch read, and
+// waits until the cache has followed it.
+func (r *fakeRegistry) deliver(projects ...project.Project) {
 	r.contents <- projects
 	<-r.followed
+}
+
+func (r *fakeRegistry) List(context.Context) ([]project.Project, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return slices.Clone(r.listed), nil
 }
 
 func (r *fakeRegistry) EnsureDefault(context.Context) (project.Project, error) {
