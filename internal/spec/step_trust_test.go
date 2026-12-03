@@ -446,7 +446,7 @@ tasks:
   - name: pushed
     description: The branch is pushed.
 `,
-			wants: []string{`field 'llm.base_url': the agent gets no secret but its model key, so in an agent DAG with step scope it cannot refer to the secret "API_KEY"`},
+			wants: []string{`field 'llm.base_url': the agent gets no secret; only the model call reads the key that api_key_name names, so in an agent DAG with step scope it cannot refer to the secret "API_KEY"`},
 		},
 		{
 			name: "secrets is a list",

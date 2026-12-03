@@ -280,13 +280,13 @@ func agentStepPath(dag *ir.DAG) string {
 // the model reads the model key (Spec 032, Spec 103).
 func agentFieldError(field ReferenceField, agentPath, name, secret string) error {
 	path := strings.TrimPrefix(field.noticeFieldPath(), agentPath+".")
-	reason := "the agent gets no secret but its model key"
+	reason, hint := "the agent gets no secret; only the model call reads the key that api_key_name names", ""
 	if path == "llm.system" || strings.HasPrefix(path, "tasks[") {
-		reason = "the model reads this text"
+		reason, hint = "the model reads this text", "; refer to the secret in an action that lists it"
 	}
 	return ir.NewValidationError(path, nil,
-		fmt.Errorf("%s, so in an agent DAG with step scope it cannot refer to %s; refer to the secret in an action that lists it",
-			reason, secretReference(name, secret)))
+		fmt.Errorf("%s, so in an agent DAG with step scope it cannot refer to %s%s",
+			reason, secretReference(name, secret), hint))
 }
 
 // validateUntrustedOutputReferences rejects a reference to an output of an
