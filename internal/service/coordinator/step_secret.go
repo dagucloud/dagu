@@ -36,7 +36,7 @@ func (h *Handler) authorizeStepSecretReference(
 		if req.GetCheckOnly() || !dag.StepFetchesSecret(ref.Name) {
 			return nil
 		}
-		return stepSecretDenied("", ref.Name, "a DAG with step scope gives a registry secret only to a step that lists it")
+		return stepSecretDenied("", ref.Name, "a DAG with step scope gives a registry secret only to a step that lists it, when the step starts; a worker that asks for it at the start of the run needs an upgrade")
 	}
 
 	step, ok := dag.SecretStep(stepName)
