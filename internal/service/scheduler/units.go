@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
+	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
 	"github.com/dagucloud/dagu/v2/internal/eventstore"
@@ -392,7 +393,7 @@ func (u *projectUnits) runsInPlace(ctx context.Context, p project.Project) bool 
 		r := u.running[p.ID]
 		return r != nil && r.scheduler.dirless
 	}
-	return slices.ContainsFunc(files, func(file string) bool { return !notExist(file) })
+	return slices.ContainsFunc(files, fileutil.IsFile)
 }
 
 // noEntries is the entry reader of a unit whose project has no DAG

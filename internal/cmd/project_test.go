@@ -403,7 +403,8 @@ func TestProjectCommands(t *testing.T) {
 }
 
 // A migrated project with no DAG directory is active while a file that runs
-// in place as its exists, and missing once that file is gone.
+// in place as its exists, and missing once that file is gone, even with a
+// directory in its place.
 func TestProjectListInPlaceProject(t *testing.T) {
 	t.Parallel()
 	h := newProjectsHome(t, true)
@@ -427,6 +428,7 @@ func TestProjectListInPlaceProject(t *testing.T) {
 	}
 	assert.Equal(t, projectStateActive, state())
 	require.NoError(t, fileutil.Remove(file))
+	require.NoError(t, os.Mkdir(file, 0o750))
 	assert.Equal(t, projectStateMissing, state())
 }
 

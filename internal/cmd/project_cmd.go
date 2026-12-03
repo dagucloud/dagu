@@ -172,7 +172,7 @@ func projectState(ctx context.Context, p project.Project, dagsDir string, inPlac
 	if err != nil {
 		return "", fmt.Errorf("read the files that run in place as project %s: %w", p.Name, err)
 	}
-	if slices.ContainsFunc(files, fileutil.FileExists) {
+	if slices.ContainsFunc(files, fileutil.IsFile) {
 		return projectStateActive, nil
 	}
 	return projectStateMissing, nil

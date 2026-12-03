@@ -66,7 +66,7 @@ func TestProjectUnitsFollowRegistry(t *testing.T) {
 // that runs in place as its exists, as for a v2 workspace that migration
 // made a project. Its unit restarts to read the directory once it exists,
 // restarts to read none once the directory goes while the file stays, and
-// stops once the file is gone too.
+// stops once the file is gone too, even with a directory in its place.
 func TestProjectUnitsRunInPlaceProject(t *testing.T) {
 	t.Parallel()
 	f := newUnitsFixture(t, 0)
@@ -85,6 +85,7 @@ func TestProjectUnitsRunInPlaceProject(t *testing.T) {
 	f.requireDirless(t, billing.ID, true)
 
 	require.NoError(t, fileutil.Remove(file))
+	require.NoError(t, os.Mkdir(file, 0o750))
 	require.Eventually(t, func() bool { return !f.units.isRunning(billing.ID) },
 		5*time.Second, 10*time.Millisecond, "a project whose file that runs in place is gone")
 }
