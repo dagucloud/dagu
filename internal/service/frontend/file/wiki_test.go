@@ -559,3 +559,29 @@ func TestDeleteRemovesWikiHistory(t *testing.T) {
 	_, _, err = defaults.OpenAttachment(ctx, "ops/runbook", "diagram.png")
 	require.ErrorIs(t, err, wiki.ErrPageAttachmentNotFound)
 }
+
+// TestCLIDeleteSettlesHistoryWithoutWikiDir: a delete from the CLI moves a
+// migrated project's wiki history out of the default wiki's stores also
+// once the default wiki's directory is gone, so a page later made at the
+// same path sees none of it.
+func TestCLIDeleteSettlesHistoryWithoutWikiDir(t *testing.T) {
+	f := newWikiFixture(t)
+	ctx := t.Context()
+	f.cfg.Paths.UsersDir = filepath.Join(f.cfg.Paths.DataDir, "users")
+	f.cfg.Paths.APIKeysDir = filepath.Join(f.cfg.Paths.DataDir, "apikeys")
+	inPlace := &wikiView{store: f.wikis.shared, root: "ops"}
+	require.NoError(t, inPlace.Update(ctx, "runbook", "v2"))
+	require.NoError(t, os.RemoveAll(f.cfg.Paths.WikiDir))
+
+	lifecycle, err := NewProjectLifecycle(f.cfg, persisfile.NewServerStores(f.cfg))
+	require.NoError(t, err)
+	_, err = lifecycle.Delete(ctx, "ops", nil)
+	require.NoError(t, err)
+
+	shared, err := newWikiStore(f.cfg)
+	require.NoError(t, err)
+	require.NoError(t, shared.Create(ctx, "ops/runbook", "new"))
+	revisions, err := shared.ListRevisions(ctx, "ops/runbook")
+	require.NoError(t, err)
+	assert.Empty(t, revisions)
+}

@@ -208,15 +208,11 @@ func newWikiStore(cfg *config.Config) (*filewiki.Store, error) {
 		return nil, nil
 	}
 	opts := []filewiki.Option{filewiki.WithLegacyLayout(cfg.Paths.WikiDirLegacy)}
-	if cfg.Paths.DataDir != "" {
-		dataDir, err := selectWikiStoragePath(
-			filepath.Join(cfg.Paths.DataDir, "wiki"),
-			filepath.Join(cfg.Paths.DataDir, "docs"),
-			cfg.Paths.WikiDirLegacy,
-		)
-		if err != nil {
-			return nil, fmt.Errorf("wiki store: %w", err)
-		}
+	dataDir, err := wikiDataDir(cfg)
+	if err != nil {
+		return nil, fmt.Errorf("wiki store: %w", err)
+	}
+	if dataDir != "" {
 		opts = append(opts, filewiki.WithDataDir(dataDir))
 	}
 	wikiStore, err := filewiki.New(cfg.Paths.WikiDir, opts...)
@@ -224,6 +220,19 @@ func newWikiStore(cfg *config.Config) (*filewiki.Store, error) {
 		return nil, fmt.Errorf("wiki store: %w", err)
 	}
 	return wikiStore, nil
+}
+
+// wikiDataDir returns the directory in paths.data_dir that holds the
+// default wiki's revisions and attachments, or "" without a data directory.
+func wikiDataDir(cfg *config.Config) (string, error) {
+	if cfg.Paths.DataDir == "" {
+		return "", nil
+	}
+	return selectWikiStoragePath(
+		filepath.Join(cfg.Paths.DataDir, "wiki"),
+		filepath.Join(cfg.Paths.DataDir, "docs"),
+		cfg.Paths.WikiDirLegacy,
+	)
 }
 
 func selectWikiStoragePath(canonical, legacy string, preferLegacy bool) (string, error) {

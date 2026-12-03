@@ -44,11 +44,12 @@ var _ apiv1.ProjectLifecycle = (*projectLifecycle)(nil)
 
 // NewProjectLifecycle returns what creates and deletes the projects of the
 // registry in paths.data_dir, for a process that serves no API. It reads
-// the default wiki only when its directory exists.
+// the default wiki only when its directory or the history it keeps in
+// paths.data_dir exists.
 func NewProjectLifecycle(cfg *config.Config, server *persisfile.ServerStores) (apiv1.ProjectLifecycle, error) {
 	registry := projectregistry.New(cfg.Paths.DataDir)
 	var wikis *projectWikis
-	if exists, err := dirExists(cfg.Paths.WikiDir); err != nil {
+	if exists, err := defaultWikiExists(cfg); err != nil {
 		return nil, err
 	} else if exists {
 		shared, err := newWikiStore(cfg)
@@ -58,6 +59,22 @@ func NewProjectLifecycle(cfg *config.Config, server *persisfile.ServerStores) (a
 		wikis = newProjectWikis(cfg, registry, shared)
 	}
 	return newProjectLifecycle(cfg, server, registry, wikis, nil, nil), nil
+}
+
+// defaultWikiExists reports whether the default wiki's directory, or the
+// directory in paths.data_dir that keeps its history, exists.
+func defaultWikiExists(cfg *config.Config) (bool, error) {
+	if cfg.Paths.WikiDir == "" {
+		return false, nil
+	}
+	if exists, err := dirExists(cfg.Paths.WikiDir); err != nil || exists {
+		return exists, err
+	}
+	dataDir, err := wikiDataDir(cfg)
+	if err != nil || dataDir == "" {
+		return false, err
+	}
+	return dirExists(dataDir)
 }
 
 // newProjectLifecycle returns the lifecycle of registry's projects. wikis
