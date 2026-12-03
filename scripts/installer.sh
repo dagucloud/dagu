@@ -804,16 +804,13 @@ system_package_owner() {
     [[ "$OS" == "linux" ]] && install_owner "${PACKAGE_INSTALL_DIR}"
 }
 
-# validate_install_targets stops an install that would replace or shadow
-# files that a package manager owns.
+# validate_install_targets stops an install on a host where a package manager
+# manages Dagu. A second install would shadow its command or contend for its
+# port, and the package refuses to install beside one.
 validate_install_targets() {
     local owner
-    if [[ "$SERVICE_MODE" == "yes" && "$SERVICE_SCOPE" == "system" ]] && owner="$(system_package_owner)"; then
-        ui_error "${owner} installed Dagu as the system service on this host. Update it with ${owner}, or rerun with --service-scope user."
-        exit 1
-    fi
-    if owner="$(executable_owner "${INSTALL_PATH}")"; then
-        ui_error "${INSTALL_PATH} belongs to ${owner}. Update it with ${owner}, or rerun with --install-dir to install elsewhere."
+    if owner="$(system_package_owner)"; then
+        ui_error "${owner} manages Dagu on this host. Update it with ${owner}, or remove it with ${owner} to install with this script."
         exit 1
     fi
 }

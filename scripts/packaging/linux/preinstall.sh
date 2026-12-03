@@ -45,9 +45,13 @@ fi
 case "$1" in
 install | 1)
 	found=""
-	# The paths the package installs, apart from its config file, which dpkg
-	# keeps after a remove, and its data directory, which is checked below.
-	for path in /usr/bin/dagu /usr/lib/dagu /usr/lib/systemd/system/dagu.service; do
+	# A dagu command in any directory of the system PATH, which would run in
+	# place of the package's or be replaced by it. /bin and /sbin link to /usr
+	# on the supported distributions. Then the other paths the package installs,
+	# apart from its config file, which dpkg keeps after a remove, and its data
+	# directory, which is checked below.
+	for path in /usr/local/sbin/dagu /usr/local/bin/dagu /usr/sbin/dagu /usr/bin/dagu \
+		/usr/lib/dagu /usr/lib/systemd/system/dagu.service; do
 		if [ -e "$path" ] || [ -L "$path" ]; then
 			found="$found $path"
 		fi
