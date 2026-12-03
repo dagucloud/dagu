@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -103,7 +104,8 @@ func TestStopDAGIfRunningUnreadableStatus(t *testing.T) {
 // Windows a read during the replace finds no status. The run's latest status
 // then belongs to an earlier attempt, or to none. A restart that cannot read
 // the attempt's own status keeps waiting while the run holds its process
-// record.
+// record. It sends no stop meanwhile: a stop goes by run ID, and an earlier
+// attempt that failed with retries left would be aborted instead.
 func TestStopDAGIfRunningHeldRecord(t *testing.T) {
 	t.Parallel()
 
@@ -117,25 +119,30 @@ func TestStopDAGIfRunningHeldRecord(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 
-			th := test.Setup(t, test.WithCaptureLoggingOutput())
+			th := test.Setup(t)
 			dag := th.DAG(t, "steps:\n  - run: echo hold\n")
 			const runID = "held-record"
 			// A run that started a minute ago is past the startup grace of a
 			// repair.
 			startedAt := time.Now().Add(-time.Minute)
-			retry := false
+			var earlier dagrun.Attempt
 			if tc.earlier {
-				writeAttempt(t, th, dag.DAG, runID, startedAt.Add(-time.Minute), false, ir.Succeeded, 0, 0)
-				retry = true
+				earlier = writeAttempt(t, th, dag.DAG, runID, startedAt.Add(-time.Minute), false, ir.Failed, 0, 0,
+					func(st *ir.DAGRunStatus) { st.AutoRetryLimit = 3 })
 			}
-			attempt := writeAttempt(t, th, dag.DAG, runID, startedAt, retry, ir.Running, 0, 0)
+			attempt := writeAttempt(t, th, dag.DAG, runID, startedAt, tc.earlier, ir.Running, 0, 0)
 			handle := acquireRunRecord(t, th, dag.DAG, runID, attempt.ID())
 
-			stopped := startStop(t, th, dag.DAG, runID, attempt)
-			requireStopsWithoutStatus(t, th, stopped, attempt.ID())
+			stop := startStop(t, th, dag.DAG, runID, attempt)
+			requireWaitsWithoutStatus(t, th, stop, attempt.ID())
 
 			require.NoError(t, handle.Stop(th.Context))
-			require.NoError(t, <-stopped)
+			require.NoError(t, <-stop.done)
+			if earlier != nil {
+				st, err := earlier.ReadStatus(th.Context)
+				require.NoError(t, err)
+				require.Equal(t, ir.Failed, st.Status, "the restart changed the earlier attempt")
+			}
 		})
 	}
 }
@@ -150,75 +157,92 @@ func TestStopDAGIfRunningStaleHeartbeat(t *testing.T) {
 	if !ok {
 		t.Skip("the start time of a process cannot be read on this host")
 	}
-	th := test.Setup(t, test.WithCaptureLoggingOutput())
+	th := test.Setup(t)
 	dag := th.DAG(t, "steps:\n  - run: echo hold\n")
 	const runID = "stale-heartbeat"
 	// A run that started a minute ago is past the startup grace of a repair.
 	startedAt := time.Now().Add(-time.Minute)
 	attempt := writeAttempt(t, th, dag.DAG, runID, startedAt, false, ir.Running, os.Getpid(), pidStartedAt)
 
-	stopped := startStop(t, th, dag.DAG, runID, attempt)
-	requireStopsWithoutStatus(t, th, stopped, attempt.ID())
+	stop := startStop(t, th, dag.DAG, runID, attempt)
+	requireWaitsWithoutStatus(t, th, stop, attempt.ID())
 
 	require.NoError(t, attempt.Open(th.Context))
 	status := ir.NewStatusBuilder(dag.DAG).Create(runID, ir.Aborted, os.Getpid(), startedAt,
 		ir.WithAttemptID(attempt.ID()), ir.WithWorkerID("local"), ir.WithPIDStartedAt(pidStartedAt))
 	require.NoError(t, attempt.Write(th.Context, status))
 	require.NoError(t, attempt.Close(th.Context))
-	require.NoError(t, <-stopped)
+	require.NoError(t, <-stop.done)
 }
 
 // writeAttempt records an attempt of the run with the status given and
 // closes it.
-func writeAttempt(t *testing.T, th test.Helper, dag *ir.DAG, runID string, startedAt time.Time, retry bool, st ir.Status, pid int, pidStartedAt int64) dagrun.Attempt {
+func writeAttempt(t *testing.T, th test.Helper, dag *ir.DAG, runID string, startedAt time.Time, retry bool, st ir.Status, pid int, pidStartedAt int64, opts ...ir.StatusOption) dagrun.Attempt {
 	t.Helper()
 
 	attempt, err := th.DAGRunRepository.CreateAttempt(th.Context, dag, startedAt, runID, persis.DAGRunCreateAttemptOptions{Retry: retry})
 	require.NoError(t, err)
 	require.NoError(t, attempt.Open(th.Context))
-	status := ir.NewStatusBuilder(dag).Create(runID, st, pid, startedAt,
-		ir.WithAttemptID(attempt.ID()), ir.WithWorkerID("local"), ir.WithPIDStartedAt(pidStartedAt))
-	require.NoError(t, attempt.Write(th.Context, status))
+	opts = append([]ir.StatusOption{ir.WithAttemptID(attempt.ID()), ir.WithWorkerID("local"), ir.WithPIDStartedAt(pidStartedAt)}, opts...)
+	require.NoError(t, attempt.Write(th.Context, ir.NewStatusBuilder(dag).Create(runID, st, pid, startedAt, opts...)))
 	require.NoError(t, attempt.Close(th.Context))
 	return attempt
 }
 
+// countingLiveness counts the process record checks a restart makes.
+type countingLiveness struct {
+	runLiveness
+	checks atomic.Int32
+}
+
+func (l *countingLiveness) IsRunAlive(ctx context.Context, groupName string, dagRun ir.DAGRunRef) (bool, error) {
+	l.checks.Add(1)
+	return l.runLiveness.IsRunAlive(ctx, groupName, dagRun)
+}
+
+// backgroundStop is a restart's stop of a run that runs in the background.
+type backgroundStop struct {
+	done     chan error
+	liveness *countingLiveness
+}
+
 // startStop stops the run in the background and returns once the restart has
-// asked the attempt to stop. The channel receives what the stop returns.
-func startStop(t *testing.T, th test.Helper, dag *ir.DAG, runID string, attempt dagrun.Attempt) <-chan error {
+// asked the attempt to stop.
+func startStop(t *testing.T, th test.Helper, dag *ir.DAG, runID string, attempt dagrun.Attempt) *backgroundStop {
 	t.Helper()
 
-	stopped := make(chan error, 1)
+	stop := &backgroundStop{done: make(chan error, 1), liveness: &countingLiveness{runLiveness: th.ProcRepository}}
 	go func() {
-		stopped <- stopDAGIfRunning(th.Context, th.DAGRunMgr, th.ProcRepository, dag, runID)
+		stop.done <- stopDAGIfRunning(th.Context, th.DAGRunMgr, stop.liveness, dag, runID)
 	}()
 	require.Eventually(t, func() bool {
 		aborting, err := attempt.IsAborting(th.Context)
 		return err == nil && aborting
 	}, 10*time.Second, 10*time.Millisecond, "the restart did not ask the run to stop")
-	return stopped
+	return stop
 }
 
-// requireStopsWithoutStatus removes the attempt's status file and requires
-// the restart to keep waiting. Each stop the restart sends logs a line, so
-// two more lines show that it read the missing status and did not return.
-func requireStopsWithoutStatus(t *testing.T, th test.Helper, stopped <-chan error, attemptID string) {
+// requireWaitsWithoutStatus removes the attempt's status file and requires
+// the restart to keep waiting. The restart checks the process record only
+// when it cannot read the attempt's status, so two more checks show that it
+// read the missing status and did not return.
+func requireWaitsWithoutStatus(t *testing.T, th test.Helper, stop *backgroundStop, attemptID string) {
 	t.Helper()
 
 	require.NoError(t, os.Remove(statusFilePath(t, th, attemptID)))
-	stops := strings.Count(th.LoggingOutput.String(), "Stopping DAG")
+	checks := stop.liveness.checks.Load()
 	var (
 		returned  bool
 		returnErr error
 	)
 	require.Eventually(t, func() bool {
 		select {
-		case returnErr = <-stopped:
+		case returnErr = <-stop.done:
 			returned = true
 			return true
 		default:
 		}
-		return strings.Count(th.LoggingOutput.String(), "Stopping DAG") >= stops+2
+		return stop.liveness.checks.Load() >= checks+2
 	}, 10*time.Second, 10*time.Millisecond)
 	require.False(t, returned, "the restart returned while the run was alive: %v", returnErr)
 }

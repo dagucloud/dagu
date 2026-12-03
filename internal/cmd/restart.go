@@ -307,7 +307,12 @@ func executeDAGWithRunID(
 	return nil
 }
 
-func stopDAGIfRunning(ctx context.Context, cli runtime.Manager, procs *persis.ProcRepository, dag *ir.DAG, dagRunID string) error {
+// runLiveness reports whether a run holds a fresh process record.
+type runLiveness interface {
+	IsRunAlive(ctx context.Context, groupName string, dagRun ir.DAGRunRef) (bool, error)
+}
+
+func stopDAGIfRunning(ctx context.Context, cli runtime.Manager, procs runLiveness, dag *ir.DAG, dagRunID string) error {
 	dagStatus, err := cli.GetCurrentStatus(ctx, dag, dagRunID)
 	if err != nil {
 		return fmt.Errorf("failed to get current status: %w", err)
@@ -331,14 +336,21 @@ func stopDAGIfRunning(ctx context.Context, cli runtime.Manager, procs *persis.Pr
 // or to none. The run releases its process record only after it closes the
 // file, so while its own status cannot be read, the attempt runs as long as
 // the record is fresh or, as for a stale-run repair, its process lives.
-func stopRunningDAG(ctx context.Context, cli runtime.Manager, procs *persis.ProcRepository, dag *ir.DAG, running *ir.DAGRunStatus) error {
+//
+// A stop goes by run ID and acts on the run's latest status, so it is sent
+// only after the attempt's own status read as running. Sent while an earlier
+// attempt reads as the latest, it could end that attempt instead.
+func stopRunningDAG(ctx context.Context, cli runtime.Manager, procs runLiveness, dag *ir.DAG, running *ir.DAGRunStatus) error {
 	const stopPollInterval = 100 * time.Millisecond
 	local := running.WorkerID == "" || running.WorkerID == "local"
-	for {
-		// A stop to a local run whose status cannot be read fails unless its
-		// socket answers, and the check below settles whether it still runs.
-		if err := cli.Stop(ctx, dag, running.DAGRunID); err != nil && (!local || !errors.Is(err, dagrun.ErrNoStatusData)) {
-			return err
+	for readOwn := true; ; {
+		// The status file can go missing between the read and the stop. The
+		// stop then fails unless the run's socket answers, and the check
+		// below settles whether the run still runs.
+		if readOwn {
+			if err := cli.Stop(ctx, dag, running.DAGRunID); err != nil && (!local || !errors.Is(err, dagrun.ErrNoStatusData)) {
+				return err
+			}
 		}
 
 		time.Sleep(stopPollInterval)
@@ -347,8 +359,8 @@ func stopRunningDAG(ctx context.Context, cli runtime.Manager, procs *persis.Proc
 			stillRunning bool
 			err          error
 		)
-		if local && procs != nil {
-			stillRunning, err = isLocalAttemptRunning(ctx, cli, procs, dag, running)
+		if local {
+			stillRunning, readOwn, err = isLocalAttemptRunning(ctx, cli, procs, dag, running)
 		} else {
 			stillRunning, err = isRunRunning(ctx, cli, dag, running.DAGRunID)
 		}
@@ -372,21 +384,22 @@ func isRunRunning(ctx context.Context, cli runtime.Manager, dag *ir.DAG, dagRunI
 }
 
 // isLocalAttemptRunning reports whether the local attempt still runs, by its
-// own status when it can be read, and otherwise by its process.
-func isLocalAttemptRunning(ctx context.Context, cli runtime.Manager, procs *persis.ProcRepository, dag *ir.DAG, attempt *ir.DAGRunStatus) (bool, error) {
+// own status when it can be read, and otherwise by its process. readOwn
+// reports whether the attempt's own status was read.
+func isLocalAttemptRunning(ctx context.Context, cli runtime.Manager, procs runLiveness, dag *ir.DAG, attempt *ir.DAGRunStatus) (running, readOwn bool, err error) {
 	dagStatus, err := cli.GetCurrentStatus(ctx, dag, attempt.DAGRunID)
 	if err == nil && dagStatus.AttemptID == attempt.AttemptID {
-		return dagStatus.Status == ir.Running, nil
+		return dagStatus.Status == ir.Running, true, nil
 	}
 	alive, aliveErr := procs.IsRunAlive(ctx, dag.ProcGroup(), attempt.DAGRun())
 	if aliveErr != nil {
-		return false, fmt.Errorf("failed to check whether dag-run %s is alive: %w", attempt.DAGRunID, errors.Join(err, aliveErr))
+		return false, false, fmt.Errorf("failed to check whether dag-run %s is alive: %w", attempt.DAGRunID, errors.Join(err, aliveErr))
 	}
 	if alive {
-		return true, nil
+		return true, false, nil
 	}
 	matched, _, _ := procutil.MatchesStartTime(int(attempt.PID), attempt.PIDStartedAt)
-	return matched, nil
+	return matched, false, nil
 }
 
 // requireWorkerOnline fails unless the coordinator answers and the worker
