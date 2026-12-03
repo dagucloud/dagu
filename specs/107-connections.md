@@ -158,7 +158,8 @@ Implemented so far:
   the grant, and Connect and Reconnect show the user code.
 - [MCP Read Targets](#mcp-read-targets), and `GET /connection-templates`
   with one `mcp.call` starter DAG for any connection, shown in the connect
-  dialog's last step and by `dagu example`. The getting started list
+  dialog's last step and by `dagu example`, whose shell completion names
+  it. The getting started list
   offers "Connect an account", done once the workspace has a connection
   that signed in, read from the count the navigation badge uses.
   `GET /connections` takes `page` and `perPage`.
@@ -1350,6 +1351,14 @@ the coordinator must be upgraded, and the run's other steps run.
 - Step output that a worker streams to the coordinator is masked as local
   output is.
 
+Masking covers what Dagu captures and stores: a step's stdout and stderr,
+its outputs, including a value read `from: file`, run status, step errors,
+and Dagu's logs. A file that a step writes itself, such as the response
+body that `http.request` writes to `with.output`, is the step's data and is
+not masked. Rewriting it would corrupt the file, and masking keeps the
+token out of Dagu's records, not from the DAG's author, who can read it
+through [Token Export](#token-export) when the connection allows it.
+
 ### Using a Connection
 
 The owning specs define each field. Every use follows these rules.
@@ -1548,6 +1557,8 @@ dagu connection apps remove APP
 - `connections` is an alias of `connection`.
 - A command acts in the context's workspace, or in the one `--workspace`
   names. `--notifications` acts on the notification connection.
+- `--scopes` separates scopes with commas or spaces, and repeats; empty
+  and repeated scopes are dropped.
 - `import` takes an existing `oauth2` app with `--app`, the connection's
   scopes and bound hosts, and, with `--device-code`, a reconnect in
   device code mode. It reads the refresh token without echo on a
