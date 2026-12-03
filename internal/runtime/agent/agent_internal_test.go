@@ -163,6 +163,45 @@ steps:
 	}
 }
 
+// Spec 103, "Step scope": in a DAG with step scope, the DAG container, the
+// working directory and the remote shell of the DAG ssh reach every step, so
+// they resolve with no secret. The SSH login is for Dagu alone and keeps
+// every secret.
+func TestDAGSharedValuesWithoutSecrets(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	dag := &ir.DAG{
+		Name:               "shared",
+		SecretStepScope:    true,
+		WorkingDir:         filepath.Join(dir, "${GIT_TOKEN}"),
+		WorkingDirExplicit: true,
+		Container:          &ir.Container{Image: "alpine", Env: []string{"TOKEN=${GIT_TOKEN}"}},
+		Steps:              []ir.Step{{Name: "push", Secrets: []string{"GIT_TOKEN"}}},
+	}
+	ctx := runtime.NewContext(context.Background(), dag, "test-run",
+		filepath.Join(dir, "run.log"),
+		runtime.WithSecrets([]string{"GIT_TOKEN=git-value"}),
+	)
+	a := &Agent{dag: dag}
+
+	container, err := a.evalDAGContainer(ctx)
+	require.NoError(t, err)
+	assert.NotContains(t, container.Env, "TOKEN=git-value")
+
+	require.NoError(t, a.evaluateWorkingDir(ctx))
+	assert.NotContains(t, a.evaluatedWorkingDir, "git-value")
+
+	ssh, err := evalDAGSSHConfig(ctx, sshconn.Config{
+		Host:    "example.com",
+		SSHAuth: ir.SSHAuth{Password: "${GIT_TOKEN}"},
+		Shell:   "/bin/${GIT_TOKEN}",
+	})
+	require.NoError(t, err)
+	assert.Equal(t, "git-value", ssh.Password)
+	assert.NotContains(t, ssh.Shell, "git-value")
+}
+
 // A run reads the dates its run recorded, so a retry needs neither the
 // calendar nor the clock that resolved them.
 func TestResolveDatesReusesRecordedDates(t *testing.T) {

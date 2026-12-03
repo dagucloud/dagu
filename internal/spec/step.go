@@ -146,6 +146,9 @@ type step struct {
 	// Approval configures a human approval gate after step execution.
 	Approval *approvalConfig `yaml:"approval,omitempty"`
 
+	// Secrets lists the names of the DAG secrets that the step gets (Spec 103).
+	Secrets []string `yaml:"secrets,omitempty"`
+
 	// Router configuration (type: router)
 	// Value is the expression to evaluate for routing
 	Value string `yaml:"value,omitempty"`
@@ -644,6 +647,7 @@ func (s *step) build(ctx stepBuildContext) (*ir.Step, error) {
 	// Final validators run after the executor type is determined
 	// Capabilities-based validators handle all execution type conflicts
 	errs = append(errs, runStepValidationStages(result)...)
+	buildStepTrust(s, result)
 
 	// Validate executor config against registered schema
 	// Only validate when config has actual values (not just initialized as empty map)
@@ -2630,6 +2634,9 @@ func parseForeachSteps(ctx stepBuildContext, value any, defs *defaults) ([]ir.St
 		if !ok {
 			return nil, ir.NewValidationError("foreach.steps", rawStep,
 				fmt.Errorf("foreach.steps[%d] must be an object, got %T", idx, rawStep))
+		}
+		if err := rejectStepTrustKeys(fmt.Sprintf("foreach.steps[%d]", idx), stepMap, "a step of foreach.steps", ""); err != nil {
+			return nil, err
 		}
 		builtStep, err := buildStepFromRaw(ctx, idx, stepMap, names, defs)
 		if err != nil {

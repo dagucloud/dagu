@@ -1058,6 +1058,17 @@ func harnessWorkingDirWarnings(dag *ir.DAG) []string {
 // harnessRunsRemotely reports whether every provider attempt of a harness step
 // connects to a remote ACP agent, which has no local workspace.
 func harnessRunsRemotely(config map[string]any, defs ir.HarnessDefinitions) bool {
+	for _, attempt := range harnessAttempts(config) {
+		if def := defs[harnessProviderName(attempt)]; def == nil || !def.IsRemote() {
+			return false
+		}
+	}
+	return true
+}
+
+// harnessAttempts returns the provider attempts of a harness step config: the
+// config itself, then each entry of its fallback.
+func harnessAttempts(config map[string]any) []map[string]any {
 	attempts := []map[string]any{config}
 	switch fallback := config["fallback"].(type) {
 	case []map[string]any:
@@ -1068,12 +1079,7 @@ func harnessRunsRemotely(config map[string]any, defs ir.HarnessDefinitions) bool
 			attempts = append(attempts, attempt)
 		}
 	}
-	for _, attempt := range attempts {
-		if def := defs[harnessProviderName(attempt)]; def == nil || !def.IsRemote() {
-			return false
-		}
-	}
-	return true
+	return attempts
 }
 
 // executorConfigWarnings returns the warnings each step's executor reports
@@ -1260,6 +1266,7 @@ func (s *dagBuildState) validateResult() {
 			s.errs = append(s.errs, err)
 		}
 		s.errs = append(s.errs, validateNodeRequired(s.result)...)
+		s.errs = append(s.errs, validateStepTrust(s.result, s.spec.Env)...)
 		s.errs = append(s.errs, validateWorkspaceNodes(s.result)...)
 	}
 
