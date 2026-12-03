@@ -98,7 +98,8 @@ func (m *fakeModel) lastAuthorization() string {
 	return m.authorization
 }
 
-// captureSystem records the system message so tests can assert on the prompt.
+// captureSystem records the system message, the tool results and the
+// Authorization header of a request.
 func (m *fakeModel) captureSystem(r *http.Request) {
 	m.mu.Lock()
 	m.authorization = r.Header.Get("Authorization")
