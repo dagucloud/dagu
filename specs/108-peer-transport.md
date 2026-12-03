@@ -203,7 +203,8 @@ A client picks its transport from the first row that matches:
 - A TLS setting that no matching row uses has no effect, and the process
   warns at start, as [Ignored Settings](#ignored-settings) states. TLS
   files that do not load, and `peer.skip_tls_verify: true` without a TLS
-  file, select no TLS while `peer.insecure` is unset.
+  file, select no TLS while `peer.insecure` is unset. `peer.cert_file`
+  without `peer.key_file`, or the reverse, does not load.
 - A client on built-in TLS presents a client certificate only when it is an
   invite worker that holds a worker certificate. Every other client on
   built-in TLS presents none and sends the peer token.
@@ -293,7 +294,8 @@ A client picks its transport from the first row that matches:
   fit that coordinator. The h2c reason is `tls failed on the network path`
   after a transport-level failure, and `no TLS source` otherwise. Its
   warning is `TLS with the peer TLS files failed; using h2c for 10
-  minutes`. It keeps its windows to itself, so the other clients that share
+  minutes`. A client with the files of row 4 keeps its windows to itself,
+  even while the files do not load yet, so the other clients that share
   the data directory neither use nor read them.
 - These never fall back:
   - an invite worker, with or without a worker certificate
@@ -374,8 +376,8 @@ A coordinator logs one line at start for what it serves:
   Peer TLS setting ignored: peer.ca_cert_file (/etc/dagu/ca.crt) has no effect while peer.insecure is true; remove peer.insecure: true to use it
   ```
 
-- With `peer.insecure` unset, a TLS file that does not load gets the read
-  error in place of the change:
+- With `peer.insecure` unset, a TLS file that does not load gets the
+  reason in place of the change:
 
   ```text
   Peer TLS setting ignored: peer.client_ca_file (/etc/dagu/ca.crt) has no effect, as the peer TLS files do not load: failed to read CA certificate: open /etc/dagu/ca.crt: no such file or directory

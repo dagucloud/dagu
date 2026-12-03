@@ -177,10 +177,10 @@ func (c *Config) hasTLSFiles() bool {
 // peer.key_file, and peer.client_ca_file. It returns why not when the
 // client has those files but they do not load.
 func (c *Config) UsesTLSFiles() (bool, error) {
-	if !c.InsecureUnset || c.inviteWorker() || c.BuiltinCAFile != "" || !c.hasTLSFiles() {
+	if !c.mayUseTLSFiles() {
 		return false, nil
 	}
-	if _, err := clientTLSConfig(c); err != nil {
+	if _, err := c.ownTLSConfig(); err != nil {
 		return false, err
 	}
 	return true, nil
@@ -189,6 +189,22 @@ func (c *Config) UsesTLSFiles() (bool, error) {
 func (c *Config) usesTLSFiles() bool {
 	used, _ := c.UsesTLSFiles()
 	return used
+}
+
+// mayUseTLSFiles reports whether the TLS files select TLS for the client
+// once they load, which they may do only after it starts.
+func (c *Config) mayUseTLSFiles() bool {
+	return c.InsecureUnset && !c.inviteWorker() && c.BuiltinCAFile == "" && c.hasTLSFiles()
+}
+
+// ownTLSConfig loads the TLS files of a client with peer.insecure unset. A
+// certificate without its key, or a key without its certificate, does not
+// load.
+func (c *Config) ownTLSConfig() (*tls.Config, error) {
+	if (c.CertFile == "") != (c.KeyFile == "") {
+		return nil, errors.New("peer.cert_file and peer.key_file must be set together")
+	}
+	return clientTLSConfig(c)
 }
 
 // picksTransportPerConnection reports whether the client picks the transport
@@ -227,7 +243,7 @@ type clientTransport struct {
 func newClientTransport(config *Config) *clientTransport {
 	start, _ := config.startTransport()
 	windows := sharedH2CWindows(config.FallbackFile)
-	if config.usesTLSFiles() {
+	if config.mayUseTLSFiles() {
 		// A handshake that the client's own files fail says nothing about
 		// the other clients that share the data directory.
 		windows = newH2CWindows("", "")
@@ -339,9 +355,9 @@ func (t *clientTransport) plan(ctx context.Context, address string) (connectionP
 			}
 		}
 	}
-	if t.config.InsecureUnset && t.config.hasTLSFiles() {
+	if t.config.mayUseTLSFiles() {
 		// Files that do not load select no TLS, and the start warns.
-		if own, err := clientTLSConfig(t.config); err == nil {
+		if own, err := t.config.ownTLSConfig(); err == nil {
 			return connectionPlan{choice: transportChoice{transportTLS, sourceTLSFiles}, own: own}, nil
 		}
 	}

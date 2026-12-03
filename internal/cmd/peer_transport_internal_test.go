@@ -31,10 +31,10 @@ const (
 )
 
 func TestLogPeerTransport(t *testing.T) {
-	// /etc/dagu/ca.crt does not exist, so the TLS files do not load.
-	_, missing := os.ReadFile("/etc/dagu/ca.crt")
+	missingCA := filepath.Join(t.TempDir(), "ca.crt")
+	_, missing := os.ReadFile(missingCA)
 	require.Error(t, missing)
-	ignoredClientCA := "Peer TLS setting ignored: peer.client_ca_file (/etc/dagu/ca.crt) has no effect, as the peer TLS files do not load: failed to read CA certificate: " + missing.Error()
+	ignoredClientCA := "Peer TLS setting ignored: peer.client_ca_file (" + missingCA + ") has no effect, as the peer TLS files do not load: failed to read CA certificate: " + missing.Error()
 
 	for _, tc := range []struct {
 		name    string
@@ -57,9 +57,18 @@ func TestLogPeerTransport(t *testing.T) {
 		{
 			name:    "UnsetIgnoresFileThatDoesNotLoad",
 			command: "worker",
-			cfg:     peerConfig(config.SourceKindDefault, config.Peer{Insecure: true, ClientCaFile: "/etc/dagu/ca.crt"}),
+			cfg:     peerConfig(config.SourceKindDefault, config.Peer{Insecure: true, ClientCaFile: missingCA}),
 			want: []logRecord{
 				{"WARN", ignoredClientCA},
+				{"INFO", "Peer transport: h2c (from no TLS source)"},
+			},
+		},
+		{
+			name:    "UnsetIgnoresCertFileWithoutKey",
+			command: "worker",
+			cfg:     peerConfig(config.SourceKindDefault, config.Peer{Insecure: true, CertFile: "/etc/dagu/client.crt"}),
+			want: []logRecord{
+				{"WARN", "Peer TLS setting ignored: peer.cert_file (/etc/dagu/client.crt) has no effect, as the peer TLS files do not load: peer.cert_file and peer.key_file must be set together"},
 				{"INFO", "Peer transport: h2c (from no TLS source)"},
 			},
 		},
@@ -120,7 +129,7 @@ func TestLogPeerTransport(t *testing.T) {
 		{
 			name:    "CLICommand",
 			command: "status",
-			cfg:     peerConfig(config.SourceKindDefault, config.Peer{Insecure: true, ClientCaFile: "/etc/dagu/ca.crt"}),
+			cfg:     peerConfig(config.SourceKindDefault, config.Peer{Insecure: true, ClientCaFile: missingCA}),
 			want: []logRecord{
 				{"DEBUG", ignoredClientCA},
 				{"DEBUG", "Peer transport: h2c (from no TLS source)"},

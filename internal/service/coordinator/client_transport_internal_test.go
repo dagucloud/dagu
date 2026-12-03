@@ -59,6 +59,7 @@ func TestStartTransport(t *testing.T) {
 		{name: "UnsetTLSFiles", config: unset(Config{CAFile: published}), want: "TLS (from peer TLS files)"},
 		// TLS files that do not load select no TLS.
 		{name: "UnsetTLSFilesThatDoNotLoad", config: unset(Config{CAFile: "ca.crt"}), want: "h2c (from no TLS source)"},
+		{name: "UnsetCertFileWithoutKey", config: unset(Config{CertFile: "client.crt", CAFile: published}), want: "h2c (from no TLS source)"},
 		{name: "CACertFileOverTLSFiles", config: unset(Config{CAFile: published, BuiltinCAFile: "ca.crt"}), want: "built-in TLS (from peer.ca_cert_file)"},
 		{name: "WorkerCertificate", config: unset(Config{workerCert: &workerCredential{}, BuiltinCAFile: "ca.crt", PublishedCAFile: published}), want: "built-in TLS (from worker certificate)"},
 		{name: "InsecureFalseWorkerCertificate", config: Config{workerCert: &workerCredential{}}, want: "built-in TLS (from worker certificate)"},
@@ -245,6 +246,29 @@ func TestClientTransportTLSFiles(t *testing.T) {
 		assert.Equal(t, "TLS with the peer TLS files failed; using h2c for 10 minutes", lines[0].Msg)
 		assert.Contains(t, lines[0].Error, "failed to verify certificate")
 		assert.Equal(t, []string{"Peer transport to " + coord.addr + ": h2c (from no TLS source)"}, transportLines(lines))
+	})
+
+	// The window from files that load only after the client starts stays
+	// in that client, so another client that shares the data directory
+	// keeps built-in TLS.
+	t.Run("FilesLoadLater", func(t *testing.T) {
+		t.Parallel()
+		ca := newTestCA(t)
+		coord := serveTestCoordinator(t, builtinCredentials(t, ca))
+		member := coord.member(serviceregistry.TLSBuiltin)
+		config := unset(*DefaultConfig())
+		config.CAFile = filepath.Join(t.TempDir(), "ca.crt")
+		cli := newTestClient(t, &config, member)
+		other := unset(*DefaultConfig())
+		other.PublishedCAFile = publishedCA(t, ca)
+		other.FallbackFile = config.FallbackFile
+		otherCli := newTestClient(t, &other, member)
+
+		publish(t, newTestCA(t), config.CAFile)
+		healthCheck(t, cli, member)
+		require.False(t, coord.lastTLS.Load(), "the files do not fit")
+		healthCheck(t, otherCli, member)
+		assert.True(t, coord.lastTLS.Load())
 	})
 }
 
