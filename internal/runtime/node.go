@@ -335,8 +335,9 @@ func (n *Node) runCommand(ctx context.Context, cmd executor.Executor, stepTimeou
 
 		// Check if this is a timeout error. The run's deadline that ends the
 		// step before its own timeout is not one.
-		if stepTimeout > 0 && !endedByRunDeadline(ctx) &&
-			(errors.Is(err, context.DeadlineExceeded) || ctx.Err() == context.DeadlineExceeded || elapsed >= stepTimeout) {
+		ctxErr := ctx.Err()
+		if stepTimeout > 0 && !endedByRunDeadline(ctx, ctxErr) &&
+			(errors.Is(err, context.DeadlineExceeded) || ctxErr == context.DeadlineExceeded || elapsed >= stepTimeout) {
 			exitCode, timeoutErr := n.handleTimeout(ctx, step, stepTimeout, elapsed)
 			if errors.Is(err, untrusted.ErrRunAborted) {
 				// The run still stops.
@@ -368,11 +369,12 @@ func (m stepTimeoutMark) Unwrap() []error { return []error{m.err, errStepTimeout
 type runDeadlineKey struct{}
 
 // endedByRunDeadline reports whether the run's deadline, before the step's
-// own timeout or a DAG timeout, ended ctx, a context of the step.
-func endedByRunDeadline(ctx context.Context) bool {
+// own timeout or a DAG timeout, ended ctx, a context of the step whose error
+// the caller read once as ctxErr.
+func endedByRunDeadline(ctx context.Context, ctxErr error) bool {
 	runDeadline, _ := ctx.Value(runDeadlineKey{}).(time.Time)
 	deadline, _ := ctx.Deadline()
-	return !runDeadline.IsZero() && errors.Is(ctx.Err(), context.DeadlineExceeded) &&
+	return !runDeadline.IsZero() && errors.Is(ctxErr, context.DeadlineExceeded) &&
 		!deadline.Before(runDeadline)
 }
 
