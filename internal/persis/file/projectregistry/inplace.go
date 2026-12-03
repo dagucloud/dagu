@@ -70,20 +70,50 @@ func (rec *inPlaceRecords) InPlaceOwner(ctx context.Context, path string) (strin
 }
 
 func (rec *inPlaceRecords) InPlaceFiles(ctx context.Context, name string) ([]string, error) {
+	files, err := rec.InPlaceFilesOf(ctx, []string{name})
+	if err != nil {
+		return nil, err
+	}
+	return files[name], nil
+}
+
+func (rec *inPlaceRecords) InPlaceFilesOf(ctx context.Context, names []string) (map[string][]string, error) {
 	entries, err := rec.load()
 	if err != nil {
 		return nil, err
 	}
-	i := indexByName(entries, name)
-	if i < 0 || len(entries[i].inPlace) == 0 {
-		return nil, nil
+	byName := make(map[string]int, len(entries))
+	for i, e := range entries {
+		if len(e.inPlace) > 0 {
+			byName[strings.ToLower(e.Name)] = i
+		}
 	}
-	stems, err := rec.dagFileStems(entries[i].Name)
+	found := make(map[string][]string)
+	for _, name := range names {
+		i, ok := byName[strings.ToLower(name)]
+		if !ok {
+			continue
+		}
+		files, err := rec.live(ctx, entries[i])
+		if err != nil {
+			return nil, err
+		}
+		if len(files) > 0 {
+			found[name] = files
+		}
+	}
+	return found, nil
+}
+
+// live returns the files of the records of e that have not ended, and
+// stores the end of the others.
+func (rec *inPlaceRecords) live(ctx context.Context, e entry) ([]string, error) {
+	stems, err := rec.dagFileStems(e.Name)
 	if err != nil {
 		return nil, err
 	}
 	var files, ended []string
-	for _, file := range entries[i].inPlace {
+	for _, file := range e.inPlace {
 		if _, ok := stems[stemKey(file)]; ok {
 			ended = append(ended, file)
 		} else {
@@ -91,7 +121,7 @@ func (rec *inPlaceRecords) InPlaceFiles(ctx context.Context, name string) ([]str
 		}
 	}
 	if len(ended) > 0 {
-		rec.end(ctx, entries[i], ended)
+		rec.end(ctx, e, ended)
 	}
 	return files, nil
 }

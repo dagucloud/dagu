@@ -49,6 +49,16 @@ func (f *inPlaceFixture) InPlaceFiles(_ context.Context, name string) ([]string,
 	return f.files[name], nil
 }
 
+func (f *inPlaceFixture) InPlaceFilesOf(_ context.Context, names []string) (map[string][]string, error) {
+	found := make(map[string][]string)
+	for _, name := range names {
+		if files := f.files[name]; len(files) > 0 {
+			found[name] = files
+		}
+	}
+	return found, nil
+}
+
 func newProjectLayout(t *testing.T) *projectLayout {
 	t.Helper()
 	root := t.TempDir()

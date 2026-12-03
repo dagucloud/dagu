@@ -118,6 +118,28 @@ func TestProjectUnitsDirectoryGoesWhileStarting(t *testing.T) {
 	assert.False(t, f.units.isRunning(weather.ID))
 }
 
+// A pass reads the records of the files that run in place once, whatever
+// the number of projects with no DAG directory, as Spec 102 bounds the
+// reads of the registry by process, not by project.
+func TestProjectUnitsReadInPlaceOncePerPass(t *testing.T) {
+	t.Parallel()
+	f := newUnitsFixture(t, 0)
+	billing, _ := f.migrate(t, "billing", "invoices")
+	sales, _ := f.migrate(t, "sales", "orders")
+	ops, _ := f.migrate(t, "ops", "backups")
+	f.registry.show(f.defaults, billing, sales, ops)
+	for _, p := range []project.Project{billing, sales, ops} {
+		f.requireRunning(t, p.ID)
+	}
+
+	f.awaitPasses(t, 1)
+	reads, passes := f.inPlace.reads.Load(), f.passCount.Load()
+	f.awaitPasses(t, 10)
+	reads, passes = f.inPlace.reads.Load()-reads, f.passCount.Load()-passes
+	// A pass under way at either count adds at most one read.
+	assert.LessOrEqual(t, reads, passes+1, "%d reads in %d passes", reads, passes)
+}
+
 // A failed read of the records of the files that run in place keeps a
 // running unit that reads no DAG and starts none, so a missing project
 // stays stopped, and a project whose DAG directory goes stops as before.
@@ -442,8 +464,9 @@ type unitsFixture struct {
 	inPlace  *fixtureInPlace
 	runs     chan string
 	// passes receives a value after each pass that follows the registry,
-	// when it has room.
-	passes chan struct{}
+	// when it has room, and passCount counts the passes.
+	passes    chan struct{}
+	passCount atomic.Int64
 
 	// onOpen runs as a unit is built, onStop as it stops, and onRelease
 	// as the cache records released projects.
@@ -488,6 +511,7 @@ func newUnitsFixture(t *testing.T, recovery time.Duration) *unitsFixture {
 	f.units = newProjectUnits(f.process, cache, f.inPlace, f.openUnit)
 	f.units.recheck = 10 * time.Millisecond
 	f.units.followed = func() {
+		f.passCount.Add(1)
 		select {
 		case f.passes <- struct{}{}:
 		default:
@@ -677,26 +701,42 @@ func (r *unitsRegistry) Watch(ctx context.Context, onChange func([]project.Proje
 	}
 }
 
-// fixtureReleases hands each record of released projects to onRelease.
-// fixtureInPlace reads the records of the files that run in place, and
-// fails each read while fail is set.
+// fixtureInPlace reads the records of the files that run in place, counts
+// the reads, and fails each read while fail is set.
 type fixtureInPlace struct {
 	project.InPlaceRecords
-	fail atomic.Bool
+	fail  atomic.Bool
+	reads atomic.Int64
 	// onRead, when set, runs as each read of the records starts.
 	onRead func()
 }
 
 func (r *fixtureInPlace) InPlaceFiles(ctx context.Context, name string) ([]string, error) {
-	if r.onRead != nil {
-		r.onRead()
-	}
-	if r.fail.Load() {
-		return nil, errors.New("records unreadable")
+	if err := r.read(); err != nil {
+		return nil, err
 	}
 	return r.InPlaceRecords.InPlaceFiles(ctx, name)
 }
 
+func (r *fixtureInPlace) InPlaceFilesOf(ctx context.Context, names []string) (map[string][]string, error) {
+	if err := r.read(); err != nil {
+		return nil, err
+	}
+	return r.InPlaceRecords.InPlaceFilesOf(ctx, names)
+}
+
+func (r *fixtureInPlace) read() error {
+	r.reads.Add(1)
+	if r.onRead != nil {
+		r.onRead()
+	}
+	if r.fail.Load() {
+		return errors.New("records unreadable")
+	}
+	return nil
+}
+
+// fixtureReleases hands each record of released projects to onRelease.
 type fixtureReleases struct{ f *unitsFixture }
 
 func (r fixtureReleases) SetReleasedProjects(_ context.Context, ids []string) error {

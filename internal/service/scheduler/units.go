@@ -328,12 +328,12 @@ func (u *projectUnits) follow(ctx context.Context) {
 		defer func() { u.recovery = 0 }()
 	}
 
-	want := make(map[string]project.Project)
 	stores := make(map[string]*persisfile.ProjectStores)
-	// dirless holds whether each wanted project was found with no DAG
-	// directory. A unit is built as its project was found, so a directory
-	// that goes meanwhile is not taken for one the in-place check passed.
+	// dirless holds whether each project was found with no DAG directory.
+	// A unit is built as its project was found, so a directory that goes
+	// meanwhile is not taken for one the in-place check passed.
 	dirless := make(map[string]bool)
+	var found, noDir []project.Project
 	for _, p := range projects {
 		if p.Deleting || strings.EqualFold(p.Name, project.DefaultName) {
 			continue
@@ -342,11 +342,18 @@ func (u *projectUnits) follow(ctx context.Context) {
 		if !ok {
 			continue
 		}
-		noDir := notExist(opened.Paths.DAGsDir)
-		if u.isMissing(ctx, p, opened, noDir) {
-			continue
+		found = append(found, p)
+		stores[p.ID], dirless[p.ID] = opened, notExist(opened.Paths.DAGsDir)
+		if dirless[p.ID] {
+			noDir = append(noDir, p)
 		}
-		want[p.ID], stores[p.ID], dirless[p.ID] = p, opened, noDir
+	}
+	inPlace := u.runInPlace(ctx, noDir)
+	want := make(map[string]project.Project)
+	for _, p := range found {
+		if !u.noteMissing(ctx, p, stores[p.ID], dirless[p.ID] && !inPlace[p.ID]) {
+			want[p.ID] = p
+		}
 	}
 
 	// A dirless unit restarts once its project's DAG directory exists, and
@@ -369,12 +376,10 @@ func (u *projectUnits) follow(ctx context.Context) {
 	}
 }
 
-// isMissing reports whether p, found with no DAG directory as noDir says,
-// is missing, and logs when that changes: no DAG directory and no file that
-// runs in place as its exists. A failed read of the records keeps a running
-// dirless unit and starts none.
-func (u *projectUnits) isMissing(ctx context.Context, p project.Project, stores *persisfile.ProjectStores, noDir bool) bool {
-	missing := noDir && !u.runsInPlace(ctx, p)
+// noteMissing records whether p is missing, with no DAG directory and no
+// file that runs in place as its, logs when that changes, and returns
+// missing.
+func (u *projectUnits) noteMissing(ctx context.Context, p project.Project, stores *persisfile.ProjectStores, missing bool) bool {
 	switch was := u.missing[p.ID]; {
 	case missing && !was:
 		u.missing[p.ID] = true
@@ -388,22 +393,34 @@ func (u *projectUnits) isMissing(ctx context.Context, p project.Project, stores 
 	return missing
 }
 
-// runsInPlace reports whether a file that runs in place as p's exists, or,
-// when the records cannot be read, whether a dirless unit of p runs.
-func (u *projectUnits) runsInPlace(ctx context.Context, p project.Project) bool {
-	if u.inPlace == nil {
-		return false
+// runInPlace reports, by ID, which of projects have a file that runs in
+// place as theirs, from one read of the records. When the records cannot
+// be read, a project counts as having one while its dirless unit runs, so
+// a failed read keeps a running dirless unit and starts none.
+func (u *projectUnits) runInPlace(ctx context.Context, projects []project.Project) map[string]bool {
+	if u.inPlace == nil || len(projects) == 0 {
+		return nil
 	}
-	files, err := u.inPlace.InPlaceFiles(ctx, p.Name)
+	names := make([]string, len(projects))
+	for i, p := range projects {
+		names[i] = p.Name
+	}
+	files, err := u.inPlace.InPlaceFilesOf(ctx, names)
+	found := make(map[string]bool, len(projects))
 	if err != nil {
-		logger.Warn(ctx, "Failed to read the files that run in place",
-			slog.String("project", p.Name), tag.Error(err))
+		logger.Warn(ctx, "Failed to read the files that run in place", tag.Error(err))
 		u.tickMu.Lock()
 		defer u.tickMu.Unlock()
-		r := u.running[p.ID]
-		return r != nil && r.scheduler.dirless
+		for _, p := range projects {
+			r := u.running[p.ID]
+			found[p.ID] = r != nil && r.scheduler.dirless
+		}
+		return found
 	}
-	return slices.ContainsFunc(files, fileutil.IsFile)
+	for _, p := range projects {
+		found[p.ID] = slices.ContainsFunc(files[p.Name], fileutil.IsFile)
+	}
+	return found
 }
 
 // noEntries is the entry reader of a unit whose project has no DAG
