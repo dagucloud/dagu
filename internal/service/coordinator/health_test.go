@@ -6,6 +6,7 @@ package coordinator
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
@@ -215,7 +216,7 @@ func TestServiceUnregistersOnceItStopsServing(t *testing.T) {
 	grpcServer := grpc.NewServer()
 	grpcHealthServer := health.NewServer()
 	grpc_health_v1.RegisterHealthServer(grpcServer, grpcHealthServer)
-	registry := &dialOnUnregister{addr: listener.Addr().String()}
+	registry := &listenerOnUnregister{listener: listener.(*net.TCPListener)}
 	srv := NewService(
 		grpcServer,
 		NewHandler(HandlerConfig{}),
@@ -230,28 +231,28 @@ func TestServiceUnregistersOnceItStopsServing(t *testing.T) {
 
 	ctx := context.Background()
 	require.NoError(t, srv.Start(ctx))
+	requireCoordinatorServing(t, listener.Addr().String())
 	require.NoError(t, srv.Stop(ctx))
 	require.True(t, registry.unregistered)
-	require.False(t, registry.accepted, "the coordinator still accepted calls once unlisted")
+	require.False(t, registry.accepting, "the coordinator still accepted calls once unlisted")
 }
 
-// dialOnUnregister is a service registry that, as the coordinator leaves
-// it, records whether the coordinator still accepts a connection.
-type dialOnUnregister struct {
+// listenerOnUnregister is a service registry that, as the coordinator
+// leaves it, records whether the coordinator's listener is still open. It
+// looks at the listener itself, since a dial could reach another test's
+// listener on a port reused at once.
+type listenerOnUnregister struct {
 	serviceregistry.ServiceRegistry
-	addr         string
+	listener     *net.TCPListener
 	unregistered bool
-	accepted     bool
+	accepting    bool
 }
 
-func (*dialOnUnregister) Register(context.Context, serviceregistry.ServiceName, serviceregistry.HostInfo) error {
+func (*listenerOnUnregister) Register(context.Context, serviceregistry.ServiceName, serviceregistry.HostInfo) error {
 	return nil
 }
 
-func (r *dialOnUnregister) Unregister(context.Context) {
+func (r *listenerOnUnregister) Unregister(context.Context) {
 	r.unregistered = true
-	if conn, err := net.DialTimeout("tcp", r.addr, time.Second); err == nil {
-		r.accepted = true
-		_ = conn.Close()
-	}
+	r.accepting = !errors.Is(r.listener.SetDeadline(time.Now()), net.ErrClosed)
 }
