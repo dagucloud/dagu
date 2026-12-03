@@ -344,6 +344,44 @@ jobs:
             exit 1
           fi
 
+          # worker.inviteSecret gives each worker pod the invite from the
+          # Secret, and only worker pods.
+          invite_values=(--set-string worker.inviteSecret=dagu-worker-invite)
+          helm template dagu ./charts/dagu "${distributed[@]}" "${invite_values[@]}" \
+            --show-only templates/worker-deployment.yaml >/tmp/dagu-invite-worker-render.yaml
+          grep -A4 -F 'name: DAGU_WORKER_INVITE' /tmp/dagu-invite-worker-render.yaml | grep -Fq 'name: "dagu-worker-invite"'
+          grep -A4 -F 'name: DAGU_WORKER_INVITE' /tmp/dagu-invite-worker-render.yaml | grep -Fq 'key: invite'
+          if grep -Fq 'DAGU_WORKER_INVITE' /tmp/dagu-peer-default-render.yaml; then
+            echo "::error::Without worker.inviteSecret, no pod may set DAGU_WORKER_INVITE"
+            exit 1
+          fi
+          for component in coordinator scheduler ui; do
+            if helm template dagu ./charts/dagu "${distributed[@]}" "${invite_values[@]}" \
+              --show-only "templates/${component}-deployment.yaml" | grep -Fq 'DAGU_WORKER_INVITE'; then
+              echo "::error::Only worker pods may take the invite"
+              exit 1
+            fi
+          done
+
+          # Dagu refuses an invite beside own certificates or forced h2c at
+          # start, so the render fails instead.
+          for entry in DAGU_PEER_CERT_FILE=/etc/peer-tls/tls.crt DAGU_PEER_INSECURE=true; do
+            name="${entry%%=*}"
+            if output="$(helm template dagu ./charts/dagu "${distributed[@]}" "${invite_values[@]}" \
+              --set-string "extraEnv[0].name=${name}" --set-string "extraEnv[0].value=${entry#*=}" 2>&1)"; then
+              echo "::error::Expected worker.inviteSecret with ${name} to be refused"
+              exit 1
+            fi
+            if [[ "${output}" != *"extraEnv entry \"${name}\" must not"*"when worker.inviteSecret is set"* ]]; then
+              echo "::error::Invite rendering failed for an unexpected reason"
+              printf '%s\n' "${output}"
+              exit 1
+            fi
+          done
+          helm template dagu ./charts/dagu "${distributed[@]}" "${invite_values[@]}" \
+            --set-string 'extraEnv[0].name=DAGU_PEER_INSECURE' \
+            --set-string 'extraEnv[0].value=false' >/dev/null
+
           # start-all runs no coordinator, so standalone mode mounts no CA.
           helm template dagu ./charts/dagu --namespace dagu "${ca_values[@]}" \
             >/tmp/dagu-peer-standalone-render.yaml

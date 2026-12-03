@@ -128,7 +128,29 @@ helm upgrade --install dagu dagu/dagu \
 
 In distributed mode with Dagu releases after 2.27.0, the coordinator serves TLS and plaintext gRPC on port 50055, and the scheduler and UI, which share its data volume, connect over TLS with no setting. Earlier images connect without TLS, as before, and ignore `peer.existingCASecret`. A network path that cannot carry TLS, such as a sidecar proxy that expects plaintext gRPC, falls back to plaintext and keeps working. The chart does not generate the CA itself, so `helm template` renders the same output on every run.
 
-Worker pods do not share the data volume, so they connect without TLS until `peer.existingCASecret` is set. To move them to TLS, store a CA in a Secret with the keys `ca.crt` and `ca.key`, and name it in `peer.existingCASecret`:
+Worker pods do not share the data volume, so they connect without TLS until they get an invite or the CA. With Dagu 2.28.0 and later, an invite is simpler: the coordinator keeps its CA, and each worker pod gets its own worker certificate. Create a reusable invite in the UI pod, which shares the coordinator's data volume:
+
+```bash
+kubectl --namespace dagu exec deploy/dagu-ui -- \
+  dagu worker invite --config /etc/dagu/dagu.yaml --reusable \
+  --address dagu-coordinator:50055
+```
+
+The invite is the line after `Invite (reusable, ...)`. Store it in a Secret under the key `invite`, and name the Secret in `worker.inviteSecret`:
+
+```bash
+kubectl --namespace dagu create secret generic dagu-worker-invite \
+  --from-literal=invite='<the invite>'
+```
+
+```yaml
+worker:
+  inviteSecret: dagu-worker-invite
+```
+
+A new worker pod starts with an empty data volume, so it enrolls with the invite at each start; a single-use invite works for one pod only. Workers on an invite never fall back to plaintext, so a sidecar proxy in their path must pass TLS through. **Delete** under **Invites** on System Status stops new pods from joining, and pods that joined keep their certificates. The chart refuses `worker.inviteSecret` when `extraEnv` sets own certificates, `DAGU_WORKER_INVITE`, or `DAGU_PEER_INSECURE` to `true`.
+
+To move worker pods to TLS with the CA instead, store a CA in a Secret with the keys `ca.crt` and `ca.key`, and name it in `peer.existingCASecret`:
 
 ```bash
 dagu peer init --out ./dagu-peer
