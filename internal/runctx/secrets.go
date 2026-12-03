@@ -49,8 +49,11 @@ func (e Context) withSecretScope(policy ir.StepSecretScope) Context {
 		return e
 	}
 	all := e.EnvScope.AllSecrets()
+	// A deferred secret has no entry until a step fetches it, so a variable
+	// of its name from another source is dropped in its place.
 	scope := e.EnvScope.Without(func(entry cmnvalue.EnvEntry) bool {
-		return entry.Source == cmnvalue.EnvSourceSecret && !policy.Allows(entry.Key)
+		isSecret := entry.Source == cmnvalue.EnvSourceSecret || e.RunSecrets.defers(entry.Key)
+		return isSecret && !policy.Allows(entry.Key)
 	})
 	kept := scope.AllSecrets()
 	withheld := make(map[string]string)
@@ -164,6 +167,15 @@ func (s *RunSecrets) Pairs() []string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return slices.Clone(s.fetched)
+}
+
+// defers reports whether the secret with the name waits for its step.
+func (s *RunSecrets) defers(name string) bool {
+	if s == nil {
+		return false
+	}
+	_, ok := s.deferred[name]
+	return ok
 }
 
 // masks returns each fetched value keyed by a mask label.

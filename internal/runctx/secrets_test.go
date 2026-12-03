@@ -72,7 +72,8 @@ func TestStepContextFiltersSecrets(t *testing.T) {
 	assert.Len(t, rCtx.EnvScope.AllSecrets(), 2)
 }
 
-// A dropped secret does not fall back to a value that it shadows.
+// A dropped secret does not fall back to a value that it shadows. A deferred
+// secret, which has no entry before its step fetches it, does not either.
 func TestStepContextNoFallback(t *testing.T) {
 	t.Parallel()
 	dag := stepScopeDAG()
@@ -84,6 +85,19 @@ func TestStepContextNoFallback(t *testing.T) {
 	plain := rCtx.StepContext(dag.Steps[1])
 	_, ok := plain.EnvScope.Get("GIT_TOKEN")
 	assert.False(t, ok)
+
+	dag = deferredSecretDAG()
+	rCtx = runctx.Context{
+		DAG: dag,
+		EnvScope: cmnvalue.NewEnvScope(nil, false).
+			WithEntry("REG", "from-dag-env", cmnvalue.EnvSourceDAGEnv).
+			WithEntry("REG", "from-host", cmnvalue.EnvSourceOS),
+		RunSecrets: runctx.NewRunSecrets([]secretref.Ref{{Name: "REG", Ref: "prod/reg"}}, &fakeStepResolver{}),
+	}
+	for _, scoped := range []runctx.Context{rCtx.StepContext(dag.Steps[1]), rCtx.SharedContext()} {
+		_, ok = scoped.EnvScope.Get("REG")
+		assert.False(t, ok)
+	}
 }
 
 // A DAG without step scope keeps Spec 069, and a step with no name stands for
