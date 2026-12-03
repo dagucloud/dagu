@@ -245,13 +245,14 @@ scoops:
     post_install:
       - 'Write-Host "Run ''dagu start-all'' and open http://localhost:8080 to create the admin account."'
 
-# Opens a pull request to microsoft/winget-pkgs from the dagucloud fork for
-# each stable release. It installs the zip as a portable package, like Scoop,
-# and is skipped until the WINGET_GITHUB_TOKEN secret exists.
+# Writes the WinGet manifests for the winget-zip archives to
+# dist/winget/manifests. The release workflows submit them to
+# microsoft/winget-pkgs in a job of their own, so a rejected submission
+# cannot fail the release.
 winget:
   - ids:
       - winget-zip
-    skip_upload: '{{ if isEnvSet "WINGET_GITHUB_TOKEN" }}auto{{ else }}true{{ end }}'
+    skip_upload: true
     name: Dagu
     publisher: Dagu
     package_identifier: Dagu.Dagu
@@ -262,12 +263,5 @@ winget:
     license_url: "https://github.com/dagucloud/dagu/blob/main/LICENSE"
     release_notes_url: "https://github.com/dagucloud/dagu/releases/tag/{{ .Tag }}"
     repository:
-      owner: dagucloud
+      owner: microsoft
       name: winget-pkgs
-      token: "{{ .Env.WINGET_GITHUB_TOKEN }}"
-      pull_request:
-        enabled: true
-        base:
-          owner: microsoft
-          name: winget-pkgs
-          branch: master

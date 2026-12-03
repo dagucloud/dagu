@@ -102,7 +102,25 @@ jobs:
           args: release --clean
         env:
           GITHUB_TOKEN: ${{secrets.DAGU_GITHUB_TOKEN}}
-          # A classic token that can push to dagucloud/winget-pkgs and open a
-          # pull request on microsoft/winget-pkgs. While it is unset,
-          # .goreleaser.yaml skips the winget publisher.
-          WINGET_GITHUB_TOKEN: ${{ secrets.WINGET_GITHUB_TOKEN }}
+
+      # The winget job submits these to microsoft/winget-pkgs. The release is
+      # already public here, so a failed upload fails only the winget job.
+      - name: Upload the WinGet manifests
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: winget-manifests
+          path: dist/winget/manifests/d/Dagu/Dagu/
+          if-no-files-found: error
+
+  # Stable releases only, like Homebrew and Scoop. It runs apart from the jobs
+  # above, so a rejected WinGet submission does not fail the release.
+  winget:
+    needs: goreleaser
+    if: ${{ !contains(inputs.tag, '-') }}
+    permissions: {}
+    uses: ./.github/workflows/winget.yaml
+    with:
+      tag: ${{ inputs.tag }}
+    secrets:
+      WINGET_GITHUB_TOKEN: ${{ secrets.WINGET_GITHUB_TOKEN }}

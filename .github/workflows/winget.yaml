@@ -1,0 +1,58 @@
+name: WinGet
+
+# Submits the WinGet manifests that GoReleaser wrote in the calling release run
+# to microsoft/winget-pkgs. The release workflows call it apart from the jobs
+# that complete a release, so a rejected submission leaves the release whole.
+on:
+  workflow_call:
+    inputs:
+      tag:
+        description: "Release tag, such as v2.1.0"
+        required: true
+        type: string
+    secrets:
+      # A classic token with the public_repo scope. wingetcreate forks
+      # microsoft/winget-pkgs to the token's account and opens the pull
+      # request from there. While it is unset, nothing is submitted.
+      WINGET_GITHUB_TOKEN:
+        required: false
+
+permissions: {}
+
+jobs:
+  submit:
+    name: Submit to WinGet
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - name: Download the manifests
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: winget-manifests
+          path: manifests
+
+      # Release assets can be replaced, so pin the bytes of wingetcreate.
+      # Bump WINGETCREATE_VERSION and WINGETCREATE_SHA256 together.
+      - name: Submit the manifests
+        shell: pwsh
+        env:
+          WINGET_CREATE_GITHUB_TOKEN: ${{ secrets.WINGET_GITHUB_TOKEN }}
+          RELEASE_TAG: ${{ inputs.tag }}
+          WINGETCREATE_VERSION: 1.28.1.0
+          WINGETCREATE_SHA256: 63d980ba79e97042395bd6eb5992c2db9e01e9e7a8a22958a95c288f27310413
+        run: |
+          if (-not $env:WINGET_CREATE_GITHUB_TOKEN) {
+            Write-Host "WINGET_GITHUB_TOKEN is not set, so nothing is submitted."
+            exit 0
+          }
+          $exe = Join-Path $env:RUNNER_TEMP "wingetcreate.exe"
+          Invoke-WebRequest -OutFile $exe `
+            -Uri "https://github.com/microsoft/winget-create/releases/download/v$env:WINGETCREATE_VERSION/wingetcreate.exe"
+          if ((Get-FileHash -Algorithm SHA256 $exe).Hash -ne $env:WINGETCREATE_SHA256) {
+            throw "wingetcreate.exe does not match WINGETCREATE_SHA256."
+          }
+          $version = $env:RELEASE_TAG -replace '^v', ''
+          & $exe submit --no-open --prtitle "New version: Dagu.Dagu version $version" (Join-Path manifests $version)
+          if ($LASTEXITCODE -ne 0) {
+            throw "wingetcreate submit failed with exit code $LASTEXITCODE."
+          }
