@@ -68,8 +68,8 @@ func (l *callbackLogger) WithGroup(string) logger.Logger {
 func (l *callbackLogger) Write(string) {}
 
 // The recovery is logged after the state lock is released, so a logger that
-// reads the client's metrics does not deadlock. The logger checks the lock
-// itself instead of timing the call, which a slow runner could exceed.
+// reads the client's metrics does not deadlock. TryLock reports a held lock
+// without blocking, so a regression fails instead of hanging.
 func TestClientRecordSuccess_LogsRecoveryWithoutHoldingStateLock(t *testing.T) {
 	t.Parallel()
 
