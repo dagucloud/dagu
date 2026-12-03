@@ -1119,10 +1119,18 @@ func TestStagehandSearchingWindowWaitEndsWithTimeout(t *testing.T) {
 
 	timeout := time.Second
 	began := time.Now()
-	require.NoError(t, windowedSearchPress(t.Context(), eng, 1, timeout))
-	// An operation is abandoned callTimeoutSlack after its timeout at the
-	// latest.
-	assert.Less(t, time.Since(began), timeout+callTimeoutSlack, "the search waited past its timeout")
+	searched := make(chan error, 1)
+	go func() { searched <- windowedSearchPress(t.Context(), eng, 1, timeout) }()
+	// The answer is held until release below, so a search that returns before
+	// then stopped waiting for it at its timeout. The minute only keeps a
+	// search that waits for the answer from hanging the test.
+	select {
+	case err := <-searched:
+		require.NoError(t, err)
+	case <-time.After(time.Minute):
+		require.FailNow(t, "the search waited for the answer past its timeout")
+	}
+	assert.GreaterOrEqual(t, time.Since(began), timeout, "the search waited out its timeout")
 	snap, err := eng.Snapshot(t.Context())
 	require.NoError(t, err)
 	assert.Contains(t, snap.Tree, "Choose region", "the page that searched")
