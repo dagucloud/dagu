@@ -707,6 +707,7 @@ func toNode(node *ir.Node) api.Node {
 			Failure: ptrOf(api.NodeConnectionFailure(conn.Failure)),
 		}
 	}
+	result.ConnectionCause = ptrOf(node.ConnectionCause)
 	if node.Build != nil {
 		result.Build = &api.BuildExecution{
 			Decision:           api.BuildExecutionDecision(node.Build.Decision),

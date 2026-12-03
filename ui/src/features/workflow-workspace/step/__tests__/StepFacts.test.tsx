@@ -1,7 +1,7 @@
 // Copyright (C) 2026 Yota Hamada
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-import { act, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
@@ -12,6 +12,7 @@ import {
   Status,
 } from '@/api/v1/schema';
 import { ConfigContext, type Config } from '@/contexts/ConfigContext';
+import { SubRunOpenProvider } from '@/features/dags/components/common/SubRunStackModal';
 import type { ApiDAGRunDetails, ApiNode } from '../../contracts';
 import { node, run } from '../../data/__tests__/fixtures';
 import { StepFacts } from '../StepFacts';
@@ -34,6 +35,18 @@ vi.mock('../../data/context', () => ({
 }));
 const gates = vi.hoisted(() => ({ retry: false, setStatus: false }));
 const settings = { connectionsEnabled: true };
+// The workspaces whose connections the user manages.
+const access = vi.hoisted(() => ({ manages: ['ops'] as string[] }));
+const openSubRun = vi.fn();
+vi.mock('@/pages/connections/shared', async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  useConnectionAccess: (workspace: string) => ({
+    canTest: true,
+    canManage: access.manages.includes(workspace),
+  }),
+}));
+// The sub-run list reads the run of the workspace, which these tests leave out.
+vi.mock('../StepSubRuns', () => ({ StepSubRuns: () => null }));
 vi.mock('../useStepRunActions', async (importOriginal) => ({
   ...(await importOriginal<object>()),
   useStepRunActions: () => ({
@@ -55,18 +68,22 @@ vi.mock('../useStepRunActions', async (importOriginal) => ({
 function renderFacts(
   step: ApiNode,
   status = Status.Success,
-  extra: Partial<ApiDAGRunDetails> = {}
+  extra: Partial<ApiDAGRunDetails> = {},
+  onOpenNodes?: () => void
 ) {
   return render(
     <MemoryRouter>
       <ConfigContext.Provider
         value={{ connectionsEnabled: settings.connectionsEnabled } as Config}
       >
-        <StepFacts
-          target={{ step: step.step.name }}
-          holder={run('run-1', [step], status, extra)}
-          node={step}
-        />
+        <SubRunOpenProvider value={openSubRun}>
+          <StepFacts
+            target={{ step: step.step.name }}
+            holder={run('run-1', [step], status, extra)}
+            node={step}
+            onOpenNodes={onOpenNodes}
+          />
+        </SubRunOpenProvider>
       </ConfigContext.Provider>
     </MemoryRouter>
   );
@@ -77,6 +94,8 @@ afterEach(() => {
   gates.retry = false;
   gates.setStatus = false;
   settings.connectionsEnabled = true;
+  access.manages = ['ops'];
+  openSubRun.mockReset();
 });
 
 describe('StepFacts colours and durations', () => {
@@ -378,6 +397,133 @@ describe('StepFacts connection', () => {
     expect(screen.getByTestId('ww-step-connection')).toHaveTextContent(
       'work-google'
     );
+    expect(screen.queryByRole('link', { name: 'Reconnect' })).toBeNull();
+  });
+
+  it('offers Reconnect on a call step whose sub-run a connection failed', () => {
+    renderFacts(
+      node('fetch', NodeStatus.Failed, {
+        step: { call: 'fetch-mail' },
+        statusLabel: NodeStatusLabel.failed,
+        subRuns: [{ dagRunId: 'child-1', dagName: 'fetch-mail' }],
+        connectionCause: ['work-google'],
+      }),
+      Status.Failed,
+      { workspace: 'ops' }
+    );
+
+    expect(screen.getByTestId('ww-step-connection-cause')).toHaveTextContent(
+      'work-google'
+    );
+    expect(screen.getByRole('link', { name: 'Reconnect' })).toHaveAttribute(
+      'href',
+      '/connections/work-google?workspace=ops'
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Open sub-run' }));
+    expect(openSubRun).toHaveBeenCalledWith({
+      name: 'fetch-mail',
+      dagRunId: 'child-1',
+    });
+  });
+
+  // The cause of a parallel step names each connection once, however many
+  // of its sub-runs that connection failed.
+  it('offers one Reconnect per connection on a parallel step', () => {
+    renderFacts(
+      node('fan-out', NodeStatus.Failed, {
+        step: { call: 'fetch-mail' },
+        statusLabel: NodeStatusLabel.failed,
+        subRuns: [
+          { dagRunId: 'child-1' },
+          { dagRunId: 'child-2' },
+          { dagRunId: 'child-3' },
+        ],
+        connectionCause: ['work-google', 'work-slack'],
+      }),
+      Status.Failed,
+      { workspace: 'ops' }
+    );
+
+    expect(
+      screen
+        .getAllByRole('link', { name: 'Reconnect' })
+        .map((link) => link.getAttribute('href'))
+    ).toEqual([
+      '/connections/work-google?workspace=ops',
+      '/connections/work-slack?workspace=ops',
+    ]);
+    expect(
+      screen.getByRole('button', { name: 'Choose sub-run' })
+    ).toBeInTheDocument();
+  });
+
+  // A step with nodes links to the Nodes tab, as its Nodes section does,
+  // not to a picker over every node's sub-run.
+  it('links a step with nodes to the Nodes tab', () => {
+    const onOpenNodes = vi.fn();
+    renderFacts(
+      node('deploy', NodeStatus.Failed, {
+        statusLabel: NodeStatusLabel.failed,
+        subRuns: [{ dagRunId: 'child-1' }, { dagRunId: 'child-2' }],
+        nodeRuns: {
+          total: 2,
+          notStarted: 0,
+          running: 0,
+          waiting: 0,
+          succeeded: 0,
+          failed: 2,
+          aborted: 0,
+          disabled: 0,
+          removed: 0,
+        },
+        connectionCause: ['work-google'],
+      }),
+      Status.Failed,
+      { workspace: 'ops' },
+      onOpenNodes
+    );
+
+    const cause = screen.getByTestId('ww-step-connection-cause');
+    expect(
+      within(cause).queryByRole('button', { name: 'Choose sub-run' })
+    ).toBeNull();
+    fireEvent.click(within(cause).getByRole('button', { name: 'Open Nodes' }));
+    expect(onOpenNodes).toHaveBeenCalledTimes(1);
+  });
+
+  // The user manages connections of another workspace, not of the run's.
+  it('offers no Reconnect to a user who may not reconnect', () => {
+    access.manages = ['other'];
+    renderFacts(
+      node('fetch', NodeStatus.Failed, {
+        step: { call: 'fetch-mail' },
+        statusLabel: NodeStatusLabel.failed,
+        subRuns: [{ dagRunId: 'child-1', dagName: 'fetch-mail' }],
+        connectionCause: ['work-google'],
+      }),
+      Status.Failed,
+      { workspace: 'ops' }
+    );
+
+    expect(screen.getByText('Reconnect required')).toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'Reconnect' })).toBeNull();
+  });
+
+  it('offers no Reconnect on the connection a step used to a non-manager', () => {
+    access.manages = ['other'];
+    renderFacts(
+      node('unread', NodeStatus.Failed, {
+        statusLabel: NodeStatusLabel.failed,
+        connection: {
+          name: 'work-google',
+          failure: NodeConnectionFailure.needs_attention,
+        },
+      }),
+      Status.Failed,
+      { workspace: 'ops' }
+    );
+
+    expect(screen.getByText('Reconnect required')).toBeInTheDocument();
     expect(screen.queryByRole('link', { name: 'Reconnect' })).toBeNull();
   });
 });
