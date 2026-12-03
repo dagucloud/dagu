@@ -18,7 +18,7 @@ import (
 const LoadSkillToolName = "load_skill"
 
 // ReadSkillFileToolName is the name of the tool that returns a file of the
-// folders references/ or scripts/ of a skill (Spec 096). A tool of the map
+// folders references/ or scripts/ of a skill (Spec 090). A tool of the map
 // cannot have this name.
 const ReadSkillFileToolName = "read_skill_file"
 
