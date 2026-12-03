@@ -150,10 +150,10 @@ type step struct {
 	// Approval configures a human approval gate after step execution.
 	Approval *approvalConfig `yaml:"approval,omitempty"`
 
-	// Secrets lists the names of the DAG secrets that the step gets (Spec 092).
+	// Secrets lists the names of the DAG secrets that the step gets (Spec 103).
 	Secrets []string `yaml:"secrets,omitempty"`
 	// Untrusted marks a step that runs code that an agent wrote or controls
-	// (Spec 092).
+	// (Spec 103).
 	Untrusted *bool `yaml:"untrusted,omitempty"`
 
 	// Router configuration (type: router)
@@ -342,12 +342,10 @@ type llmConfig struct {
 	Stream *bool `yaml:"stream,omitempty"`
 	// Thinking enables extended thinking/reasoning mode.
 	Thinking *thinkingConfig `yaml:"thinking,omitempty"`
-	// DAGs lists the DAG tools. The loader parses the raw value once the build
-	// context is known.
+	// DAGs lists the DAG tools. The loader parses the raw value.
 	DAGs any `yaml:"dags,omitempty"`
-	// Tools is the tool map: the category mcp. The loader parses the raw value
-	// once the build context is known. The list form, a list of DAG names, is
-	// deprecated.
+	// Tools is the list form of the DAG tools, a list of DAG names. It is
+	// deprecated: the key dags replaces it. The loader parses the raw value.
 	Tools any `yaml:"tools,omitempty"`
 	// Skills is a list of skill names.
 	Skills skillEntryList `yaml:"skills,omitempty"`
@@ -2863,7 +2861,7 @@ func llmConfigOf(ctx buildContext, cfg *llmConfig) (*ir.LLMConfig, error) {
 		return nil, err
 	}
 
-	tools, err := parseToolMapValue(cfg.DAGs, cfg.Tools, "llm")
+	tools, err := parseChatTools(cfg.DAGs, cfg.Tools, "llm")
 	if err != nil {
 		return nil, err
 	}

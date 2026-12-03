@@ -749,6 +749,7 @@ func NewServer(setup ServerConfig, opts ...ServerOption) (*Server, error) {
 		notificationOpts := []notificationservice.Option{
 			notificationservice.WithPublicURL(cfg.Server.PublicURL),
 			notificationservice.WithProjectsEnabled(cfg.ProjectsEnabled),
+			notificationservice.WithConnections(stores.NotificationConnections),
 		}
 		// Command channels run shell commands, so they need the same server
 		// permissions as writing and running DAGs.

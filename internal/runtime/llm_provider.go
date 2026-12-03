@@ -179,9 +179,18 @@ func coalesceSlice[T any](override, fallback []T) []T {
 // secret itself; only the copy sent to the provider is masked, and the run's own
 // transcript keeps the resolved text.
 func MaskSecretsForProvider(ctx context.Context, msgs []ir.LLMMessage) []ir.LLMMessage {
-	envPairs := GetDAGContext(ctx).SecretsForMasking()
-	if len(envPairs) == 0 {
+	rCtx := GetDAGContext(ctx)
+	if rCtx.EnvScope == nil {
 		return msgs
+	}
+	secrets := rCtx.EnvScope.AllSecrets()
+	if len(secrets) == 0 {
+		return msgs
+	}
+
+	envPairs := make([]string, 0, len(secrets))
+	for key, value := range secrets {
+		envPairs = append(envPairs, key+"="+value)
 	}
 	masker := masking.NewMasker(masking.SourcedEnvVars{Secrets: envPairs})
 

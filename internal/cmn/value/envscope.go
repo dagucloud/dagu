@@ -260,9 +260,10 @@ func (e *EnvScope) ToSliceWithoutOriginOrSources(origin string, sources ...EnvSo
 // Without returns a scope with one layer: the effective entries of this scope
 // except the entries that drop reports. The decision applies to the entry that
 // wins the scope chain, so a dropped name is absent, and no value that it
-// shadows takes its place. Each kept entry keeps its source and origin.
+// shadows takes its place. Each kept entry keeps its source and origin, and
+// the values added with WithMaskedSecrets stay.
 func (e *EnvScope) Without(drop func(EnvEntry) bool) *EnvScope {
-	result := &EnvScope{entries: make(map[string]EnvEntry)}
+	result := &EnvScope{entries: make(map[string]EnvEntry), masked: make(map[string]string)}
 	if e == nil {
 		return result
 	}
@@ -271,7 +272,9 @@ func (e *EnvScope) Without(drop func(EnvEntry) bool) *EnvScope {
 			continue
 		}
 		result.entries[key] = entry
+		result.holdsMaskedOutput = result.holdsMaskedOutput || entry.Masked
 	}
+	e.collectMasked(result.masked)
 	return result
 }
 

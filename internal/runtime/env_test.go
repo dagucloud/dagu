@@ -1066,3 +1066,31 @@ func TestEnv_DirectCommandOSExpansionDoesNotInjectHostEnv(t *testing.T) {
 	allEnvs := runtime.AllEnvsMap(ctx)
 	assert.NotContains(t, allEnvs, "DAGU_RUNTIME_HOST_ONLY")
 }
+
+// Spec 103, "Step scope": the SMTP login and the mail accounts are read by
+// Dagu alone, so a mail step resolves them with every secret of the run, also
+// in a DAG with step scope where the step lists none.
+func TestMailConfigReadsEverySecret(t *testing.T) {
+	t.Parallel()
+	dag := &ir.DAG{
+		SecretStepScope: true,
+		SMTP:            &ir.SMTPConfig{Host: "smtp.example.com", Port: "587", Username: "bot", Password: "${SMTP_PASSWORD}"},
+		MailAccounts: map[string]*ir.MailAccount{
+			"bot@example.com": {Username: "bot", Password: "${SMTP_PASSWORD}"},
+		},
+		Steps: []ir.Step{{Name: "notify"}},
+	}
+	ctx := runtime.NewContext(context.Background(), dag, "test-run", "test.log",
+		runtime.WithSecrets([]string{"SMTP_PASSWORD=smtp-value"}))
+	ctx = runtime.WithDAGContext(ctx, runtime.GetDAGContext(ctx).StepContext(dag.Steps[0]))
+	env := runtime.NewEnv(ctx, dag.Steps[0])
+	_, got := env.Scope.Get("SMTP_PASSWORD")
+	require.False(t, got, "the step does not get the secret")
+
+	mailer, err := env.MailerConfig(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, "smtp-value", mailer.Password)
+	account, err := env.MailAccount(ctx, "bot@example.com")
+	require.NoError(t, err)
+	assert.Equal(t, "smtp-value", account.Password)
+}

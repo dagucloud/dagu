@@ -610,8 +610,7 @@
           "$ref": "#/definitions/smtpOAuth"
         },
         "connection": {
-          "type": "string",
-          "minLength": 1,
+          "$ref": "#/definitions/connectionName",
           "description": "Experimental: needs experimental_connections: true in the Dagu configuration; otherwise sending mail through this smtp fails. Name of the connection whose token signs in with XOAUTH2, in place of password or oauth. Needs host and username; port defaults to 587. The token goes only to a host on the connection's bound hosts, over TLS with a verified certificate: TLS on port 465, STARTTLS on any other. A literal name."
         }
       },
@@ -1096,6 +1095,11 @@
       "type": "string",
       "pattern": "^[A-Za-z0-9_-]+$",
       "examples": ["weekdays", "none"]
+    },
+    "connectionName": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9-]{0,62}$",
+      "description": "Name of a connection of the DAG's workspace: up to 63 lowercase letters, digits, and hyphens, starting with a letter or digit."
     },
     "scheduleAtEntry": {
       "type": "object",
@@ -2469,7 +2473,7 @@
             "type": "string",
             "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
           },
-          "description": "Names of the secrets block of the DAG that this step gets. When a step of the DAG is untrusted or has this key, a step gets only the secrets that its list names. An untrusted step cannot have this key."
+          "description": "Names of the secrets block of the DAG that this step gets. When a step of the DAG is untrusted or has this key, each step gets only the secrets that its list names, and a step with no list gets none. A reference ${NAME} to a secret that the step does not get is a validation error. An untrusted step cannot have this key. Not valid in defaults, on a foreach step, or on a step of foreach.steps."
         },
         "untrusted": {
           "type": "boolean",
@@ -4321,8 +4325,7 @@
           "description": "HTTP method for action: http.request."
         },
         "connection": {
-          "type": "string",
-          "minLength": 1,
+          "$ref": "#/definitions/connectionName",
           "description": "Experimental: needs experimental_connections: true in the Dagu configuration; otherwise the run fails before its first step. Name of the connection whose token the request carries, only over HTTPS to the connection's bound hosts. A literal name. Cannot be combined with debug: true, skip_tls_verify: true, an Authorization or Host header, or a command URL."
         },
         "url": {
@@ -4625,8 +4628,7 @@
           "$ref": "#/definitions/mailAccountOAuth"
         },
         "connection": {
-          "type": "string",
-          "minLength": 1,
+          "$ref": "#/definitions/connectionName",
           "description": "Experimental: needs experimental_connections: true in the Dagu configuration; otherwise a step that uses the account fails. Name of the connection whose token signs in with XOAUTH2, in place of password or oauth. The token goes only to IMAP and SMTP servers on the connection's bound hosts, over TLS with a verified certificate. A literal name. Cannot be combined with skip_tls_verify or tls_cert_sha256."
         }
       },
@@ -7166,11 +7168,7 @@
           "description": "DAGs offered to the model as tools. A call runs the DAG as a child run. Do not use it with the list form of tools."
         },
         "tools": {
-          "oneOf": [
-            { "$ref": "#/definitions/toolMap" },
-            { "$ref": "#/definitions/toolList" }
-          ],
-          "description": "Other tools offered to the model: a map with the category mcp. The list form (a list of DAG names) is deprecated. Use the key dags."
+          "$ref": "#/definitions/toolList"
         },
         "skills": {
           "type": "array",
@@ -7226,6 +7224,7 @@
           "description": "Maximum characters of text the files of a chat.completion step may hold together, 1,000,000 by default. Raise it for a model whose context window holds more, lower it for one that holds less."
         }
       },
+      "not": { "required": ["dags", "tools"] },
       "description": "LLM configuration. Supports OpenAI, Anthropic, Google Gemini, OpenRouter, and local models (Ollama/vLLM)."
     },
     "standardLLMConfig": {
@@ -7340,7 +7339,7 @@
         },
         "dags": {
           "type": "array",
-          "items": { "$ref": "#/definitions/toolDAGEntry" },
+          "items": { "$ref": "#/definitions/agentRunDAGEntry" },
           "description": "DAGs offered to the agent as tools. Dagu serves them to the CLI through the tool bridge, an MCP server of the attempt. A call runs the DAG as a child run."
         },
         "tools": {
@@ -7389,10 +7388,19 @@
       "additionalProperties": false,
       "required": ["name"],
       "properties": {
-        "name": { "type": "string", "minLength": 1, "maxLength": 64, "description": "Name of a DAG of the DAGs directory or of the same file. The tool name is this name, with each character outside [A-Za-z0-9_-] replaced by an underscore. It has 64 characters at most." },
-        "params": { "$ref": "#/definitions/toolParams" }
+        "name": { "type": "string", "pattern": "^\\s*\\S([\\s\\S]{0,62}\\S)?\\s*$", "description": "Name of a DAG of the DAGs directory or of the same file. The tool name is this name, with each character outside [A-Za-z0-9_-] replaced by an underscore. It has 64 characters at most, not counting spaces around it." }
       },
       "description": "A DAG offered as a tool. The tool description is the description of the DAG."
+    },
+    "agentRunDAGEntry": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name"],
+      "properties": {
+        "name": { "type": "string", "pattern": "^\\s*\\S([\\s\\S]{0,62}\\S)?\\s*$", "description": "Name of a DAG of the DAGs directory or of the same file. The tool name is this name, with each character outside [A-Za-z0-9_-] replaced by an underscore. It has 64 characters at most, not counting spaces around it." },
+        "params": { "$ref": "#/definitions/toolParams" }
+      },
+      "description": "A DAG offered as a tool of an agent.run step. The tool description is the description of the DAG."
     },
     "toolMCPInlineEntry": {
       "type": "object",
@@ -7425,21 +7433,9 @@
     },
     "toolList": {
       "type": "array",
-      "items": { "type": "string", "minLength": 1 },
+      "items": { "type": "string", "pattern": "^\\s*\\S([\\s\\S]{0,62}\\S)?\\s*$" },
       "deprecated": true,
-      "description": "The list form of tools: a list of DAG names. It is deprecated. Use the key dags. Each name is an entry of dags with no params."
-    },
-    "toolMap": {
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "mcp": {
-          "type": "array",
-          "items": { "$ref": "#/definitions/toolMCPEntry" },
-          "description": "Remote MCP servers."
-        }
-      },
-      "description": "The tool map of a chat step. It has the category mcp. The DAG tools are in the key dags."
+      "description": "The list form of tools: a list of DAG names. It is deprecated. Use the key dags. Each name is an entry of dags."
     },
     "webSearchConfig": {
       "type": "object",
@@ -8205,8 +8201,7 @@
           "description": "Name of the MCP tool to call."
         },
         "connection": {
-          "type": "string",
-          "minLength": 1,
+          "$ref": "#/definitions/connectionName",
           "description": "Experimental: needs experimental_connections: true in the Dagu configuration; otherwise the run fails before its first step. Name of the connection whose token the call sends, in place of url and an Authorization header. A literal name."
         },
         "server": {
@@ -8642,6 +8637,7 @@
         { "not": { "required": ["endpoint", "model"] } },
         { "not": { "required": ["endpoint", "thinking"] } }
       ],
+      "not": { "required": ["dags", "tools"] },
       "additionalProperties": true,
       "properties": {
         "endpoint": {
@@ -8690,16 +8686,10 @@
           "description": "Explicit chat messages."
         },
         "dags": {
-          "type": "array",
-          "items": { "$ref": "#/definitions/toolDAGEntry" },
-          "description": "DAGs offered to the model as tools. A call runs the DAG as a child run. Do not use it with the list form of tools."
+          "$ref": "#/definitions/llmConfig/properties/dags"
         },
         "tools": {
-          "oneOf": [
-            { "$ref": "#/definitions/toolMap" },
-            { "$ref": "#/definitions/toolList" }
-          ],
-          "description": "Other tools offered to the model: a map with the category mcp. The list form (a list of DAG names) is deprecated. Use the key dags."
+          "$ref": "#/definitions/llmConfig/properties/tools"
         },
         "skills": {
           "type": "array",

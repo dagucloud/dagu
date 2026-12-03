@@ -77,6 +77,25 @@ Implemented so far:
   bound host, and needs `username`; `port` defaults to 587, signing in
   over TLS on 465 and STARTTLS on any other. A notification resolves the
   connection when it is sent and records nothing in node status.
+- [The Notification Connection](#the-notification-connection) in the
+  [REST API](#rest-api): `/notification-settings/connection` creates on an
+  `oauth2` app, reads, and removes it, its `authorization` paths connect
+  and reconnect it, and its `token` path fetches a `client_credentials`
+  token again, for whoever may change the notification settings (`admin`
+  for `client_credentials`). The settings' SMTP block takes `connection: true`, which
+  takes no password or `oauth`, keeps `host` and `port`, the host a
+  bound host, and needs `username`. Notifications sign in through it as
+  a DAG's `smtp.connection` does, from a broker that keeps its tokens.
+  Its events reach the global routes' channels except email, name the
+  notification settings page, and mark the connection as the notification
+  connection.
+  `GET /connection-attention` reports it as `notificationConnection`.
+  The notification settings page creates it on an `oauth2` app, connects,
+  reconnects, or, for an admin, fetches its token, removes it, naming the
+  settings, and shows its status, which it reads again when the attention
+  stream changes. It shows while the settings use the connection or one
+  exists. The Notifications navigation item carries its badge. `dagu
+  connection --notifications` comes later.
 - The [Connect Flow](#connect-flow) for `google` inside the server: the
   authorization request, the server callback, confirmation, the
   [checks after consent](#checks-after-consent), and the
@@ -135,14 +154,24 @@ Implemented so far:
   routes in the UI select them. The Reconnect URL is
   `<public URL>/connections/<name>?workspace=<project>`. A channel that
   receives `connection.needs_attention` skips the failure message of a run
-  that a broken connection failed. The notification connection's events
-  have no rules of their own yet. An admin's change of an `invalid` app's
+  that a broken connection failed. An admin's change of an `invalid` app's
   client ID or secret, which returns it to `ok`, records
   `connection.restored`.
 - The Connections navigation badge, for connections that need
   reconnecting and for connected ones whose reported refresh token expiry
   is within two days. The Connections page and the connection page show
   the time left until that expiry.
+- The DAG editor ([User Interface](#user-interface)): for a DAG of this
+  server, not of a remote node, `connection` completes the names of the
+  connections of the workspace the draft names that fit the field,
+  every one in `mcp.call` and all but `mcp` ones in `http.request`, mail
+  accounts, and `smtp`, and an `mcp.call`'s `server`, `tool`, and
+  `arguments` keys complete from its connection's tools. Each list is
+  read once per editor session. Validation reports the admission checks,
+  connections the workspace lacks, and an `mcp` connection in
+  `http.request`, a mail account, or `smtp`, as warnings that block no
+  save. It does not yet warn on an app with `agent` set or on a mail
+  `oauth` block.
 
 The tests against Google also settle whether Docs, Sheets, and Slides
 answer `NOT_FOUND` rather than `PERMISSION_DENIED` for a resource ID that
@@ -1587,8 +1616,9 @@ dagu connection apps remove APP
 - The DAG editor reports the [admission checks](#admission-checks) and
   connections that the DAG's project lacks. It warns on an `http.request`,
   mail account, or `smtp` that uses a connection whose app has `agent`
-  set, and on each mail `oauth` block, which is deprecated and keeps
-  working.
+  set, or that uses an `mcp` connection, whose token is issued for its MCP
+  server alone, and on each mail `oauth` block, which is deprecated and
+  keeps working.
 - The run page shows the connection and account of each step that used
   one, and Reconnect next to a step that failed with
   `reconnect_required`.

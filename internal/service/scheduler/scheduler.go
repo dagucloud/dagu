@@ -23,6 +23,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
 	"github.com/dagucloud/dagu/v2/internal/cmn/signalctx"
 	"github.com/dagucloud/dagu/v2/internal/cmn/stringutil"
+	"github.com/dagucloud/dagu/v2/internal/connection/broker"
 	"github.com/dagucloud/dagu/v2/internal/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/dagsettings"
 	"github.com/dagucloud/dagu/v2/internal/dispatch"
@@ -44,6 +45,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/samples"
 	"github.com/dagucloud/dagu/v2/internal/schedulerstate"
 	"github.com/dagucloud/dagu/v2/internal/service/chatbridge"
+	notificationservice "github.com/dagucloud/dagu/v2/internal/service/notification"
 	"github.com/dagucloud/dagu/v2/internal/serviceregistry"
 )
 
@@ -160,18 +162,21 @@ type Dependencies struct {
 	WorkerStaleAfter     time.Duration
 	// LeaseStaleAfter overrides how long a distributed run lease counts toward
 	// queue concurrency after its last heartbeat. Zero keeps the default.
-	LeaseStaleAfter      time.Duration
-	DAGSettingsStore     dagsettings.Store
-	ProfileStore         profile.Store
-	EventService         *eventstore.Service
-	EventCollector       func(context.Context)
-	NotificationStore    notification.Store
-	NotificationState    chatbridge.StateStore
-	NewNotificationLease func() chatbridge.Lease
-	IncidentStore        incident.Store
-	IncidentState        chatbridge.StateStore
-	NewIncidentLease     func() chatbridge.Lease
-	LicenseManager       *license.Manager
+	LeaseStaleAfter   time.Duration
+	DAGSettingsStore  dagsettings.Store
+	ProfileStore      profile.Store
+	EventService      *eventstore.Service
+	EventCollector    func(context.Context)
+	NotificationStore notification.Store
+	// NotificationConnections hands out the notification connection and
+	// its tokens, or nil while connections are off.
+	NotificationConnections broker.Connections
+	NotificationState       chatbridge.StateStore
+	NewNotificationLease    func() chatbridge.Lease
+	IncidentStore           incident.Store
+	IncidentState           chatbridge.StateStore
+	NewIncidentLease        func() chatbridge.Lease
+	LicenseManager          *license.Manager
 	// Webhooks, PublicWebhookStore, and CloudCredentials enable public
 	// webhook URLs; the feature is off unless all are set.
 	Webhooks           publicwebhook.Webhooks
@@ -257,7 +262,8 @@ func newWithScope(cfg *config.Config, deps Dependencies, sc scope) (*Scheduler, 
 	if scheduler.backfills != nil {
 		scheduler.planner.cfg.BackfillGuard = scheduler.guardCatchupSlot
 		if deps.NotificationStore != nil {
-			scheduler.backfillNotifier = newNotificationService(cfg, deps.NotificationStore, deps.DAGRepository, deps.DAGRunRepository)
+			scheduler.backfillNotifier = newNotificationService(cfg, deps.NotificationStore, deps.DAGRepository, deps.DAGRunRepository,
+				notificationservice.WithConnections(deps.NotificationConnections))
 			scheduler.backfillSummaries = make(chan *backfill.Record, backfillSummaryQueueSize)
 			scheduler.backfills.Ended = scheduler.notifyBackfillEnded
 		}

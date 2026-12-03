@@ -24,12 +24,12 @@ secrets:
     key: SRC_API_KEY
 `
 
-// secretsUntrustedDefaultError is the error of Spec 092 for a step that lists
+// secretsUntrustedDefaultError is the error of Spec 103 for a step that lists
 // secrets and is untrusted by default.
 const secretsUntrustedDefaultError = "step lists secrets but is untrusted by default in a DAG that has an agent.run step; " +
 	"add untrusted: false to run it as the process user, or remove the secrets"
 
-// Spec 092, "Errors": each case that dagu validate rejects for the keys
+// Spec 103, "Errors": each case that dagu validate rejects for the keys
 // secrets and untrusted.
 func TestStepTrustValidation(t *testing.T) {
 	t.Parallel()
@@ -60,6 +60,382 @@ steps:
 			wants: []string{`step "push"`, `"GIT_TOKEN"`, "occurs two times"},
 		},
 		{
+			name: "reference to a secret that the step does not get",
+			yaml: trustSecrets + `
+steps:
+  - id: push
+    secrets: [GIT_TOKEN]
+    run: echo ${GIT_TOKEN} ${API_KEY}
+`,
+			wants: []string{`field 'steps[0].run': step "push" refers to the secret "API_KEY", which it does not get`},
+		},
+		{
+			name: "reference in a step with no list",
+			yaml: trustSecrets + `
+steps:
+  - id: push
+    secrets: [GIT_TOKEN]
+    run: echo ok
+  - id: other
+    env:
+      - TOKEN: ${env.GIT_TOKEN}
+    run: echo $TOKEN
+`,
+			wants: []string{`step "other"`, `"GIT_TOKEN"`},
+		},
+		{
+			// Dagu expands the source variable of an env secret from its own
+			// process environment, so the step would get the secret.
+			name: "source variable of a secret in a step that does not list it",
+			yaml: trustSecrets + `
+steps:
+  - id: deploy
+    secrets: [API_KEY]
+    run: ./deploy.sh
+  - id: test
+    action: exec
+    with:
+      command: ./run-tests
+      args: ["--token", "${SRC_API_KEY}"]
+`,
+			wants: []string{`step "test" refers to the variable "SRC_API_KEY", the source of the secret "API_KEY", which it does not get; add API_KEY to the secrets of the step`},
+		},
+		{
+			name: "secret in a step of foreach.steps",
+			yaml: trustSecrets + `
+steps:
+  - id: push
+    secrets: [GIT_TOKEN]
+    run: git push origin HEAD
+  - id: each
+    foreach:
+      items: [a]
+      steps:
+        - run: echo "$GIT_TOKEN"
+`,
+			wants: []string{`refers to the secret "GIT_TOKEN", which it does not get; a step of foreach.steps gets no secret`},
+		},
+		{
+			name: "secret name with spaces",
+			yaml: trustSecrets + `
+steps:
+  - id: push
+    secrets: [" GIT_TOKEN"]
+    run: echo hi
+`,
+			wants: []string{`the list secrets names " GIT_TOKEN", which the secrets block of the DAG does not declare`},
+		},
+		{
+			name: "secrets in defaults",
+			yaml: trustSecrets + `
+defaults:
+  secrets: [GIT_TOKEN]
+steps:
+  - run: echo hi
+`,
+			wants: []string{"defaults.secrets", `the key "secrets" is not valid in defaults; set it on each step`},
+		},
+		{
+			name: "secrets on a foreach body step",
+			yaml: trustSecrets + `
+steps:
+  - id: each
+    foreach:
+      items: [a, b]
+      steps:
+        - id: body
+          secrets: [GIT_TOKEN]
+          run: echo ${foreach.item}
+`,
+			wants: []string{"foreach.steps[0].secrets", `the key "secrets" is not valid in a step of foreach.steps`},
+		},
+		{
+			// The step decoder matches keys in any letter case.
+			name: "secrets in another case on a foreach body step",
+			yaml: trustSecrets + `
+steps:
+  - id: each
+    foreach:
+      items: [a]
+      steps:
+        - Secrets: [GIT_TOKEN]
+          run: echo "$GIT_TOKEN"
+`,
+			wants: []string{"foreach.steps[0].Secrets", `the key "Secrets" is not valid in a step of foreach.steps`},
+		},
+		{
+			// The list comes from the template of a custom action, so the body
+			// step has no key of its own.
+			name: "secrets from an action template on a foreach body step",
+			yaml: trustSecrets + `
+actions:
+  myorg.push:
+    input_schema: {type: object}
+    template:
+      secrets: [GIT_TOKEN]
+      run: git push origin HEAD
+steps:
+  - id: each
+    foreach:
+      items: [a]
+      steps:
+        - action: myorg.push
+`,
+			wants: []string{"steps[0].foreach.steps[0].secrets", `the key "secrets" is not valid in a step of foreach.steps`},
+		},
+		{
+			name: "secrets on a foreach step",
+			yaml: trustSecrets + `
+steps:
+  - id: each
+    secrets: [GIT_TOKEN]
+    foreach:
+      items: [a]
+      steps:
+        - run: echo hi
+`,
+			wants: []string{"steps[0].secrets", "a foreach step runs no process and the steps of foreach.steps get no secret"},
+		},
+		{
+			name: "secret in a precondition of a foreach step",
+			yaml: trustSecrets + `
+steps:
+  - id: push
+    secrets: [GIT_TOKEN]
+    run: git push
+  - id: each
+    preconditions:
+      - condition: test -n "$GIT_TOKEN"
+    foreach:
+      items: [a]
+      steps:
+        - run: echo hi
+`,
+			wants: []string{"steps[1].preconditions[0]", `step "each" refers to the secret "GIT_TOKEN", but a foreach step gets no secret`},
+		},
+		{
+			// A foreach step passes its env to each body step, which gets no
+			// secret.
+			name: "secret in the env of a foreach step",
+			yaml: trustSecrets + `
+steps:
+  - id: push
+    secrets: [GIT_TOKEN]
+    run: git push
+  - id: each
+    env:
+      - TOKEN: ${GIT_TOKEN}
+    foreach:
+      items: [a]
+      steps:
+        - run: echo "$TOKEN"
+`,
+			wants: []string{"steps[1].env[0]", `step "each" passes the secret "GIT_TOKEN" to the steps of foreach.steps, which get no secret`},
+		},
+		{
+			// Each body step reads its item as ${foreach.item}.
+			name: "secret in the items of a foreach step",
+			yaml: trustSecrets + `
+steps:
+  - id: push
+    secrets: [GIT_TOKEN]
+    run: git push
+  - id: each
+    foreach:
+      items: ["${GIT_TOKEN}"]
+      steps:
+        - run: git push "https://bot:${foreach.item}@github.com/org/repo.git"
+`,
+			wants: []string{"steps[1].foreach.items[0]", `step "each" passes the secret "GIT_TOKEN" to the steps of foreach.steps`},
+		},
+		{
+			// Each body step reads its key as ${foreach.key}.
+			name: "secret in the key of a foreach step",
+			yaml: trustSecrets + `
+steps:
+  - id: push
+    secrets: [GIT_TOKEN]
+    run: git push
+  - id: each
+    foreach:
+      items: [a]
+      key: ${GIT_TOKEN}
+      steps:
+        - run: echo "${foreach.key}"
+`,
+			wants: []string{"steps[1].foreach.key", `step "each" passes the secret "GIT_TOKEN" to the steps of foreach.steps`},
+		},
+		{
+			// A harness step resolves the connection settings of a remote
+			// definition with its own secrets.
+			name: "secret in a remote harness that the step does not get",
+			yaml: trustSecrets + `
+harnesses:
+  adapter:
+    protocol: acp
+    transport: websocket
+    url: wss://agent.example/acp
+    cwd: /remote/workspace
+    headers:
+      Authorization: Bearer ${API_KEY}
+steps:
+  - id: push
+    secrets: [GIT_TOKEN]
+    run: echo hi
+  - id: ask
+    action: harness.run
+    with:
+      provider: adapter
+      prompt: hello
+`,
+			wants: []string{"harnesses.adapter.headers.Authorization", `step "ask" uses the harness "adapter", which refers to the secret "API_KEY"`},
+		},
+		{
+			name: "source variable of a secret in a remote harness of a foreach body step",
+			yaml: trustSecrets + `
+harnesses:
+  adapter:
+    protocol: acp
+    transport: websocket
+    url: wss://agent.example/acp
+    cwd: /remote/workspace
+    headers:
+      Authorization: Bearer ${SRC_API_KEY}
+steps:
+  - id: push
+    secrets: [API_KEY]
+    run: echo hi
+  - id: each
+    foreach:
+      items: [a]
+      steps:
+        - action: harness.run
+          with:
+            provider: adapter
+            prompt: hello
+`,
+			wants: []string{"harnesses.adapter.headers.Authorization",
+				`which refers to the variable "SRC_API_KEY", the source of the secret "API_KEY"; a step of foreach.steps gets no secret`},
+		},
+		{
+			// The DAG container env reaches each step that runs in the
+			// container.
+			name: "secret in the DAG container env",
+			yaml: trustSecrets + `
+container:
+  image: alpine/git
+  env:
+    - TOKEN: ${GIT_TOKEN}
+steps:
+  - id: push
+    secrets: [GIT_TOKEN]
+    run: git push origin HEAD
+  - id: test
+    run: env
+`,
+			wants: []string{`field 'container.env[0]': the field reaches every step, so in a DAG with step scope it cannot refer to the secret "GIT_TOKEN"`},
+		},
+		{
+			name: "secret in the DAG env",
+			yaml: trustSecrets + `
+env:
+  - TOKEN: ${API_KEY}
+steps:
+  - id: push
+    secrets: [API_KEY]
+    run: echo hi
+`,
+			wants: []string{`field 'env[0]'`, `cannot refer to the secret "API_KEY"`},
+		},
+		{
+			// The remote shell runs the command of each step.
+			name: "secret in the shell of the DAG ssh",
+			yaml: trustSecrets + `
+ssh:
+  user: deploy
+  host: example.com
+  shell: bash --rcfile /etc/${GIT_TOKEN}
+steps:
+  - id: push
+    secrets: [GIT_TOKEN]
+    run: echo hi
+`,
+			wants: []string{`field 'ssh.shell'`, `cannot refer to the secret "GIT_TOKEN"`},
+		},
+		{
+			// A DAG precondition runs outside any step, so it gets no secret.
+			name: "secret in a DAG precondition command",
+			yaml: trustSecrets + `
+preconditions:
+  - condition: test -n "${API_KEY}"
+steps:
+  - id: push
+    secrets: [API_KEY]
+    run: echo hi
+`,
+			wants: []string{`field 'preconditions[0].condition': a DAG precondition runs in no step, so in a DAG with step scope it cannot refer to the secret "API_KEY"`},
+		},
+		{
+			name: "secret in a value a DAG precondition evaluates",
+			yaml: trustSecrets + `
+preconditions:
+  - condition: "${API_KEY}"
+    expected: "re:.+"
+steps:
+  - id: push
+    secrets: [API_KEY]
+    run: echo hi
+`,
+			wants: []string{`field 'preconditions[0].condition'`, `cannot refer to the secret "API_KEY"`},
+		},
+		{
+			// Loading reads the source variable from the process environment.
+			name: "source variable of a secret in the DAG env",
+			yaml: trustSecrets + `
+env:
+  - TOKEN: ${SRC_API_KEY}
+steps:
+  - id: push
+    secrets: [API_KEY]
+    run: echo hi
+`,
+			wants: []string{`field 'env[0]': the field reaches every step, so in a DAG with step scope it cannot refer to the variable "SRC_API_KEY", the source of the secret "API_KEY"`},
+		},
+		{
+			name: "secret in a DAG param and in the eval of one",
+			yaml: trustSecrets + `
+params:
+  - TOKEN: ${GIT_TOKEN}
+  - name: DIR
+    eval: "/tmp/${API_KEY}"
+steps:
+  - id: push
+    secrets: [GIT_TOKEN, API_KEY]
+    run: echo hi
+`,
+			wants: []string{`field 'params[0]': the field reaches every step, so in a DAG with step scope it cannot refer to the secret "GIT_TOKEN"`,
+				`field 'params[1].eval'`, `cannot refer to the secret "API_KEY"`},
+		},
+		{
+			// The agent loop does not apply step scope yet, so the key is
+			// refused rather than leaving the step without its secret.
+			name: "secrets on a step of an agent DAG",
+			yaml: trustSecrets + `
+type: agent
+llm:
+  provider: anthropic
+  model: claude-opus-5
+steps:
+  - id: push
+    secrets: [GIT_TOKEN]
+    run: git push origin HEAD
+tasks:
+  - name: pushed
+    description: The branch is pushed.
+`,
+			wants: []string{`field 'steps[0].secrets': step "push": step secrets are not supported in an agent DAG yet`},
+		},
+		{
 			name: "secrets on an untrusted step",
 			yaml: trustSecrets + `
 steps:
@@ -87,16 +463,6 @@ steps:
 			wants: []string{`untrusted step "code"`, "cannot have the key secrets"},
 		},
 		{
-			name: "reference to a secret that the step does not get",
-			yaml: trustSecrets + `
-steps:
-  - id: push
-    secrets: [GIT_TOKEN]
-    run: echo ${GIT_TOKEN} ${API_KEY}
-`,
-			wants: []string{`step "push"`, `"API_KEY"`, "does not get"},
-		},
-		{
 			name: "reference in an untrusted step",
 			yaml: trustSecrets + `
 steps:
@@ -105,20 +471,6 @@ steps:
     run: echo $GIT_TOKEN
 `,
 			wants: []string{`step "verify"`, `"GIT_TOKEN"`, "does not get"},
-		},
-		{
-			name: "reference in a step with no list",
-			yaml: trustSecrets + `
-steps:
-  - id: push
-    secrets: [GIT_TOKEN]
-    run: echo ok
-  - id: other
-    env:
-      - TOKEN: ${env.GIT_TOKEN}
-    run: echo $TOKEN
-`,
-			wants: []string{`step "other"`, `"GIT_TOKEN"`},
 		},
 		{
 			name: "output of an untrusted step in the command of a trusted step",
@@ -382,16 +734,6 @@ steps:
 			wants: []string{"container of the DAG"},
 		},
 		{
-			name: "secret name with spaces",
-			yaml: trustSecrets + `
-steps:
-  - id: push
-    secrets: [" GIT_TOKEN"]
-    run: echo hi
-`,
-			wants: []string{`the list secrets names " GIT_TOKEN", which the secrets block of the DAG does not declare`},
-		},
-		{
 			name: "untrusted in defaults",
 			yaml: `
 defaults:
@@ -463,9 +805,142 @@ steps:
 	}
 }
 
-// The loader keeps the list, marks the untrusted steps, and computes the step
-// scope once.
+// Loading resolves the DAG env from the process environment, which an env
+// secret reads. The check sees the env as written, so a reference to such a
+// secret is refused even when the process holds its value. No t.Parallel:
+// the test sets a process variable.
+func TestStepTrustDAGEnvFromProcess(t *testing.T) {
+	t.Setenv("STEP_TRUST_TOKEN", "process-value")
+
+	_, err := spec.LoadYAML(t.Context(), []byte(`
+secrets:
+  - name: STEP_TRUST_TOKEN
+    provider: env
+    key: STEP_TRUST_TOKEN
+env:
+  - PLAIN: plain
+  - TOKEN: ${STEP_TRUST_TOKEN}
+steps:
+  - id: push
+    secrets: [STEP_TRUST_TOKEN]
+    run: echo hi
+`))
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), `field 'env[1]': the field reaches every step, so in a DAG with step scope it cannot refer to the secret "STEP_TRUST_TOKEN"`)
+}
+
+// The loader keeps the list and computes the step scope once.
 func TestStepTrustBuild(t *testing.T) {
+	t.Parallel()
+
+	dag, err := spec.LoadYAML(t.Context(), []byte(trustSecrets+`
+steps:
+  - id: clone
+    secrets: [GIT_TOKEN]
+    run: echo "$GIT_TOKEN" > /dev/null
+  - id: plain
+    depends: [clone]
+    run: echo plain
+handler_on:
+  exit:
+    secrets: [API_KEY]
+    run: echo "${API_KEY}" > /dev/null
+`))
+	require.NoError(t, err)
+	assert.True(t, dag.SecretStepScope)
+	require.Len(t, dag.Steps, 2)
+	assert.Equal(t, []string{"GIT_TOKEN"}, dag.Steps[0].Secrets)
+	assert.Nil(t, dag.Steps[1].Secrets)
+	require.NotNil(t, dag.HandlerOn.Exit)
+	assert.Equal(t, []string{"API_KEY"}, dag.HandlerOn.Exit.Secrets)
+
+	assert.False(t, dag.SecretScopeOf(dag.Steps[1]).Allows("GIT_TOKEN"), "a step with no list gets no secret")
+	assert.True(t, dag.SecretScopeOf(dag.Steps[0]).Allows("GIT_TOKEN"))
+	assert.False(t, dag.SecretScopeOf(dag.Steps[0]).Allows("API_KEY"))
+}
+
+// A DAG with no list keeps Spec 069: each step gets each secret, and a
+// reference to a secret is valid in each step.
+func TestStepTrustNoStepScope(t *testing.T) {
+	t.Parallel()
+
+	dag, err := spec.LoadYAML(t.Context(), []byte(trustSecrets+`
+preconditions:
+  - condition: test -n "${API_KEY}"
+steps:
+  - id: a
+    run: echo ${GIT_TOKEN} ${API_KEY} > /dev/null
+`))
+	require.NoError(t, err)
+	assert.False(t, dag.SecretStepScope)
+	assert.True(t, dag.SecretScopeOf(dag.Steps[0]).Allows("GIT_TOKEN"))
+}
+
+// An empty list makes the step scope: the step gets no secret.
+func TestStepTrustEmptyList(t *testing.T) {
+	t.Parallel()
+
+	dag, err := spec.LoadYAML(t.Context(), []byte(trustSecrets+`
+steps:
+  - id: a
+    secrets: []
+    run: echo hi
+`))
+	require.NoError(t, err)
+	assert.True(t, dag.SecretStepScope)
+	assert.False(t, dag.SecretScopeOf(dag.Steps[0]).Allows("GIT_TOKEN"))
+}
+
+// Spec 103, "Step scope": a DAG-level value that only Dagu reads, such as the
+// SMTP login or the SSH login, may refer to a secret that no step lists.
+func TestStepTrustDAGOnlyFields(t *testing.T) {
+	t.Parallel()
+
+	_, err := spec.LoadYAML(t.Context(), []byte(trustSecrets+`
+smtp:
+  host: smtp.example.com
+  port: "587"
+  username: bot
+  password: ${API_KEY}
+ssh:
+  user: deploy
+  host: example.com
+  password: ${API_KEY}
+steps:
+  - id: push
+    secrets: [GIT_TOKEN]
+    run: echo hi
+`))
+	require.NoError(t, err)
+}
+
+// A harness step that lists the secret of its remote definition may use it.
+func TestStepTrustHarnessListsSecret(t *testing.T) {
+	t.Parallel()
+
+	_, err := spec.LoadYAML(t.Context(), []byte(trustSecrets+`
+harnesses:
+  adapter:
+    protocol: acp
+    transport: websocket
+    url: wss://agent.example/acp
+    cwd: /remote/workspace
+    headers:
+      Authorization: Bearer ${API_KEY}
+steps:
+  - id: ask
+    secrets: [API_KEY]
+    action: harness.run
+    with:
+      provider: adapter
+      prompt: hello
+`))
+	require.NoError(t, err)
+}
+
+// The loader keeps the list, marks the untrusted steps, and computes the step
+// scope once, also in a DAG with an agent.run step.
+func TestStepTrustBuildUntrusted(t *testing.T) {
 	t.Parallel()
 
 	dag, err := spec.LoadYAML(t.Context(), []byte(trustSecrets+`
@@ -511,21 +986,6 @@ handler_on:
 	assert.True(t, dag.SecretScopeOf(dag.Steps[0]).Allows("GIT_TOKEN"))
 	assert.False(t, dag.SecretScopeOf(dag.Steps[0]).Allows("API_KEY"))
 	assert.False(t, dag.SecretScopeOf(dag.Steps[1]).Allows("GIT_TOKEN"))
-}
-
-// A DAG with no untrusted step and no list keeps Spec 069: each step gets each
-// secret, and a reference to a secret is valid in each step.
-func TestStepTrustNoStepScope(t *testing.T) {
-	t.Parallel()
-
-	dag, err := spec.LoadYAML(t.Context(), []byte(trustSecrets+`
-steps:
-  - id: a
-    run: echo ${GIT_TOKEN} ${API_KEY} > /dev/null
-`))
-	require.NoError(t, err)
-	assert.False(t, dag.SecretStepScope)
-	assert.True(t, dag.SecretScopeOf(dag.Steps[0]).Allows("GIT_TOKEN"))
 }
 
 // An output of an untrusted step is valid in the env, the preconditions, the
@@ -594,21 +1054,6 @@ steps:
 	assert.Contains(t, err.Error(), `an output of the untrusted step "verify"`)
 }
 
-// An empty list makes the step scope: the step gets no secret.
-func TestStepTrustEmptyList(t *testing.T) {
-	t.Parallel()
-
-	dag, err := spec.LoadYAML(t.Context(), []byte(trustSecrets+`
-steps:
-  - id: a
-    secrets: []
-    run: echo hi
-`))
-	require.NoError(t, err)
-	assert.True(t, dag.SecretStepScope)
-	assert.False(t, dag.SecretScopeOf(dag.Steps[0]).Allows("GIT_TOKEN"))
-}
-
 const trustAgentStep = `
   - id: code
     action: agent.run
@@ -620,7 +1065,7 @@ const trustAgentStep = `
         model: claude-test
 `
 
-// Spec 092, "Default of the key": in a DAG that has an agent.run step, a step
+// Spec 103, "Default of the key": in a DAG that has an agent.run step, a step
 // that runs a process is untrusted unless it has untrusted: false. Secrets do
 // not change the default. A step with another action keeps the value false.
 func TestStepTrustAgentDefault(t *testing.T) {

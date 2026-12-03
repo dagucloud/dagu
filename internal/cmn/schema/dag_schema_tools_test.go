@@ -20,27 +20,14 @@ steps:
       prompt: hi
 `
 
-func TestDAGSchemaToolMap(t *testing.T) {
+func TestDAGSchemaToolDAGs(t *testing.T) {
 	t.Parallel()
 
 	resolved := mustResolveDAGSchema(t)
 	doc := mustParseYAMLDocument(t, toolsDAGHead+`
-      max_tools: 8
-      tool_result_max_bytes: 0
       dags:
         - name: lookup
-        - name: refund
-          params:
-            CUSTOMER_ID: ${CUSTOMER}
-            AMOUNT:
-              from_ai: true
-      tools:
-        mcp:
-          - name: docs
-            url: https://mcp.example.com/mcp
-            headers:
-              Authorization: Bearer x
-            allow: [search]
+        - name: ops.refund
 `)
 	require.NoError(t, resolved.Validate(doc))
 }
@@ -71,24 +58,15 @@ steps:
 	require.NoError(t, resolved.Validate(llmDoc))
 }
 
-func TestDAGSchemaRejectsBadToolMaps(t *testing.T) {
+func TestDAGSchemaRejectsBadToolLists(t *testing.T) {
 	t.Parallel()
 
 	resolved := mustResolveDAGSchema(t)
 	for name, tools := range map[string]string{
 		"list of objects":         "- name: lookup",
 		"list with an empty name": "- ''",
-		"string in place of map":  "lookup",
-		"unknown category":        "toolsets:\n          - name: support",
-		"builtin on chat":         "builtin:\n          read: true",
-		"dags in the tool map":    "dags:\n          - name: lookup",
-		"actions category":        "actions:\n          - name: a",
-		"if on an mcp entry":      "mcp:\n          - name: docs\n            url: http://x\n            allow: [a]\n            if: ['true']",
-		"params on mcp":           "mcp:\n          - name: docs\n            url: http://x\n            allow: [a]\n            params: {A: b}",
-		"mcp no allow":            "mcp:\n          - name: docs\n            url: http://x",
-		"mcp no name":             "mcp:\n          - url: http://x\n            allow: [a]",
-		"mcp bad name":            "mcp:\n          - name: Docs\n            url: http://x\n            allow: [a]",
-		"mcp timeout":             "mcp:\n          - name: docs\n            url: http://x\n            allow: [a]\n            timeout: 5s",
+		"string in place of list": "lookup",
+		"map in tools":            "dags:\n          - name: lookup",
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -96,10 +74,14 @@ func TestDAGSchemaRejectsBadToolMaps(t *testing.T) {
 			require.Error(t, resolved.Validate(doc))
 		})
 	}
+
+	// The list form and dags in one with contradict each other.
+	doc := mustParseYAMLDocument(t, toolsDAGHead+"      tools: [a]\n      dags: [{name: b}]\n")
+	require.Error(t, resolved.Validate(doc))
 }
 
-// The key dags of the with holds the DAG tools. Its entries have the keys name
-// and params only.
+// The key dags of the with holds the DAG tools. Its entries have the key name
+// only.
 func TestDAGSchemaRejectsBadDAGEntries(t *testing.T) {
 	t.Parallel()
 
@@ -107,9 +89,10 @@ func TestDAGSchemaRejectsBadDAGEntries(t *testing.T) {
 	for name, dags := range map[string]string{
 		"map in place of list":    "{ name: lookup }",
 		"plain string entry":      "- lookup",
-		"no name":                 "- params: {A: b}",
+		"no name":                 "- {}",
+		"blank name":              "- name: ' '",
 		"unknown key":             "- name: a\n          bogus: 1",
-		"if on a dag entry":       "- name: a\n          if: ['true']",
+		"params":                  "- name: a\n          params: {A: b}",
 		"description on an entry": "- name: a\n          description: d",
 		"name too long":           "- name: " + strings.Repeat("a", 65),
 	} {
@@ -136,13 +119,27 @@ steps:
 llm:
   provider: local
   model: m
-  tools: { dags: [{ name: lookup }] }
+  dags: [{ name: lookup, params: { A: b } }]
 steps:
   - id: ask
     action: chat.completion
     with:
       prompt: hi
 `)))
+}
+
+// The limits of the catalog are keys of the with of chat.completion.
+func TestDAGSchemaToolLimits(t *testing.T) {
+	t.Parallel()
+
+	resolved := mustResolveDAGSchema(t)
+	doc := mustParseYAMLDocument(t, toolsDAGHead+`
+      max_tools: 8
+      tool_result_max_bytes: 0
+      dags:
+        - name: lookup
+`)
+	require.NoError(t, resolved.Validate(doc))
 }
 
 // The skills key lists the names of skill folders, with the name rule of Spec 096:
@@ -289,6 +286,11 @@ func TestDAGSchemaAgentRunRejects(t *testing.T) {
 		"actions category":    "tools: { actions: [{ name: a }] }",
 		"mcp entry if":        "tools: { mcp: [{ name: docs, url: 'http://x', allow: [a], if: ['true'] }] }",
 		"mcp named dagu":      "tools: { mcp: [{ name: dagu, url: 'http://x', allow: [a] }] }",
+		"params on mcp":       "tools: { mcp: [{ name: docs, url: 'http://x', allow: [a], params: { A: b } }] }",
+		"mcp no allow":        "tools: { mcp: [{ name: docs, url: 'http://x' }] }",
+		"mcp no name":         "tools: { mcp: [{ url: 'http://x', allow: [a] }] }",
+		"mcp bad name":        "tools: { mcp: [{ name: Docs, url: 'http://x', allow: [a] }] }",
+		"mcp timeout":         "tools: { mcp: [{ name: docs, url: 'http://x', allow: [a], timeout: 5s }] }",
 		"max tool calls zero": "max_tool_calls: 0",
 		"unknown category":    "tools: { toolsets: [{ name: a }] }",
 		"shell true":          "tools: { builtin: { shell: true } }",

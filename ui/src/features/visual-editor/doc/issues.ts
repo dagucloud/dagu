@@ -200,10 +200,20 @@ function lineRange(
 
 type PathToken = string | number;
 
+// A key that holds a dot, such as a mail address, is written as a quoted
+// JSON string in brackets: mail_accounts["ops@example.com"].connection.
 function parsePath(path: string): PathToken[] {
   const tokens: PathToken[] = [];
-  for (const m of path.matchAll(/\[(\d+)\]|([^.[\]]+)/g)) {
-    tokens.push(m[1] !== undefined ? Number(m[1]) : (m[2] as string));
+  for (const m of path.matchAll(
+    /\[(\d+)\]|\[("(?:[^"\\]|\\.)*")\]|([^.[\]]+)/g
+  )) {
+    if (m[1] !== undefined) {
+      tokens.push(Number(m[1]));
+    } else if (m[2] !== undefined) {
+      tokens.push(JSON.parse(m[2]) as string);
+    } else {
+      tokens.push(m[3] as string);
+    }
   }
   return tokens;
 }

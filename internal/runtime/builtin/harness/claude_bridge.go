@@ -138,7 +138,11 @@ func bridgeReached(stream *claudeStream) (answered, reached bool) {
 // also given in its JSON form.
 func streamSecrets(ctx context.Context, attempt []string) []string {
 	values := slices.Clone(attempt)
-	for _, value := range runtime.SecretsForMasking(ctx) {
+	var secrets map[string]string
+	if env, ok := runtime.LookupEnv(ctx); ok && env.Scope != nil {
+		secrets = env.Scope.AllSecrets()
+	}
+	for _, value := range secrets {
 		values = append(values, value)
 		if data, err := json.Marshal(value); err == nil {
 			if escaped := string(data[1 : len(data)-1]); escaped != value {

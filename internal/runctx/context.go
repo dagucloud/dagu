@@ -80,8 +80,8 @@ type Context struct {
 	// SecretValues, when non-nil, holds the secret values the run resolved
 	// its secrets from in place of their providers.
 	SecretValues map[string]string
-	// RunSecrets holds the values of every secret of the run, for masking. The
-	// scope of a step can hold fewer secrets (Spec 092).
+	// RunSecrets holds the registry secrets that a step fetches when it starts
+	// (Spec 103). It is nil when no secret waits for its step.
 	RunSecrets *RunSecrets
 	// RunWorkDir is the work directory of the run (DAG_RUN_WORK_DIR). Unlike
 	// the variable, a step cannot change it.
@@ -467,8 +467,8 @@ func WithRuntimeProfileValues(defaultEnvs, defaultSecrets, selectedEnvs, selecte
 	}
 }
 
-// WithRunSecrets sets the holder of the secret values of the run. NewContext
-// adds the secrets of the scope to it.
+// WithRunSecrets sets the holder of the registry secrets that a step fetches
+// when it starts.
 func WithRunSecrets(secrets *RunSecrets) ContextOption {
 	return func(o *contextOptions) {
 		o.RunSecrets = secrets
@@ -661,11 +661,18 @@ func NewContext(
 	profileSelectedSecrets := stringutil.KeyValuesToMap(options.profileSelectedSec)
 
 	// Run-scoped values exist only once the run is set up, so loading never saw them.
+	// The DAG env reaches every step, so in a DAG with step scope it reads no
+	// secret: a step gets only the secrets of its list (Spec 103).
+	dagEnvReadsSecrets := !dag.HasSecretStepScope()
 	runScoped := make(map[string]string)
 	maps.Copy(runScoped, profileDefaults)
-	maps.Copy(runScoped, profileDefaultSecrets)
+	if dagEnvReadsSecrets {
+		maps.Copy(runScoped, profileDefaultSecrets)
+	}
 	maps.Copy(runScoped, defaultEnvs)
-	maps.Copy(runScoped, defaultSecretEnvs)
+	if dagEnvReadsSecrets {
+		maps.Copy(runScoped, defaultSecretEnvs)
+	}
 	maps.Copy(runScoped, managedEnvs)
 
 	baseForDAGEnv := maps.Clone(runScoped)
@@ -730,10 +737,6 @@ func NewContext(
 	if hasUntrustedStep {
 		options.StepGate = NewStepGate()
 	}
-	if options.RunSecrets == nil {
-		options.RunSecrets = NewRunSecrets(nil, nil, nil)
-	}
-	options.RunSecrets.AddMap(scope.AllSecrets())
 
 	return context.WithValue(ctx, dagCtxKey{}, options.Context)
 }

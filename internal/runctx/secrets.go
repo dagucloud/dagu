@@ -7,7 +7,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -17,41 +16,90 @@ import (
 	secretref "github.com/dagucloud/dagu/v2/internal/secret/ref"
 )
 
-// SecretsForMasking returns the NAME=value pairs of every secret of the run,
-// also of the secrets that the current step does not get.
-func (e Context) SecretsForMasking() []string {
-	pairs := e.RunSecrets.Pairs()
-	if e.EnvScope != nil {
-		secrets := e.EnvScope.AllSecrets()
-		for _, key := range slices.Sorted(maps.Keys(secrets)) {
-			pairs = append(pairs, key+"="+secrets[key])
-		}
-	}
-	return pairs
-}
+// withheldSecretPrefix starts the label of each secret value that a step does
+// not get, in the masked set of its scope. A variable name holds no ":", so a
+// label never collides with a variable.
+const withheldSecretPrefix = "withheld-secret:" //nolint:gosec // A mask label prefix, not a credential.
 
 // StepContext returns the context of the run for one step. Its scope keeps
-// only the secrets that the step gets (Spec 092): an untrusted step gets no
+// only the secrets that the step gets (Spec 103): an untrusted step gets no
 // secret, and a step of a DAG with step scope gets the secrets of its list. A
-// step with no name stands for the DAG itself and keeps the scope.
-//
-// With fetch, the step makes a request for each deferred registry secret of its
-// list. Without fetch, only a value that the step fetched before joins the
-// scope. On an error, the returned context has the filtered scope without the
-// value.
-func (e Context) StepContext(ctx context.Context, step ir.Step, fetch bool) (Context, error) {
+// step with no name stands for the DAG itself and keeps the scope. AllSecrets
+// of the scope still returns every secret of the run, so that each masker
+// masks them all.
+func (e Context) StepContext(step ir.Step) Context {
 	if step.Name == "" || e.EnvScope == nil {
-		return e, nil
+		return e
 	}
-	policy := e.DAG.SecretScopeOf(step)
+	return e.withSecretScope(e.DAG.SecretScopeOf(step))
+}
+
+// SharedContext returns the context of the run for a DAG-level value that
+// reaches every step, such as the DAG container. In a DAG with step scope its
+// scope holds no secret (Spec 103); AllSecrets still returns every secret of
+// the run.
+func (e Context) SharedContext() Context {
+	if e.EnvScope == nil || !e.DAG.HasSecretStepScope() {
+		return e
+	}
+	return e.withSecretScope(ir.StepSecretScope{Scoped: true})
+}
+
+func (e Context) withSecretScope(policy ir.StepSecretScope) Context {
 	if !policy.Scoped {
-		return e, nil
+		return e
 	}
-	e.EnvScope = e.EnvScope.Without(func(entry cmnvalue.EnvEntry) bool {
+	all := e.EnvScope.AllSecrets()
+	scope := e.EnvScope.Without(func(entry cmnvalue.EnvEntry) bool {
 		return entry.Source == cmnvalue.EnvSourceSecret && !policy.Allows(entry.Key)
 	})
+	kept := scope.AllSecrets()
+	withheld := make(map[string]string)
+	for name, value := range all {
+		if kept[name] != value {
+			withheld[withheldSecretPrefix+name] = value
+		}
+	}
+	e.EnvScope = scope.WithMaskedSecrets(withheld)
+	return e
+}
+
+// WithWithheldSecrets returns scope with each secret that a step scope
+// withheld from it. It is for a DAG-level value that only Dagu reads and never
+// hands to the step, such as the SMTP login of a mail step (Spec 103). A name
+// that scope holds keeps its value.
+func WithWithheldSecrets(scope *cmnvalue.EnvScope) *cmnvalue.EnvScope {
+	restored := make(map[string]string)
+	for label, value := range scope.AllSecrets() {
+		name, ok := strings.CutPrefix(label, withheldSecretPrefix)
+		if !ok {
+			continue
+		}
+		if _, held := scope.Get(name); !held {
+			restored[name] = value
+		}
+	}
+	return scope.WithEntries(restored, cmnvalue.EnvSourceSecret)
+}
+
+// fetchedSecretPrefix starts the label of each deferred registry secret that a
+// step of the run fetched, in the masked set of the scope of another step.
+const fetchedSecretPrefix = "fetched-secret:" //nolint:gosec // A mask label prefix, not a credential.
+
+// StepContextWithDeferred returns StepContext(step) with the deferred registry
+// secrets of the list of the step (Spec 103, "Resolution"). With fetch, the
+// step makes a request for each one that it did not fetch before. Without
+// fetch, only a value that the step fetched before joins the scope. The values
+// that other steps fetched join the masked set. On an error, the returned
+// context has the scope of the step without the value.
+func (e Context) StepContextWithDeferred(ctx context.Context, step ir.Step, fetch bool) (Context, error) {
+	stepCtx := e.StepContext(step)
+	if step.Name == "" || stepCtx.EnvScope == nil || !e.RunSecrets.hasDeferred() {
+		return stepCtx, nil
+	}
+	stepCtx.EnvScope = stepCtx.EnvScope.WithMaskedSecrets(e.RunSecrets.fetchedMasks())
 	fetched := make(map[string]string)
-	for _, name := range policy.Names {
+	for _, name := range e.DAG.SecretScopeOf(step).Names {
 		if !e.RunSecrets.IsDeferred(name) {
 			continue
 		}
@@ -64,25 +112,24 @@ func (e Context) StepContext(ctx context.Context, step ir.Step, fetch bool) (Con
 		}
 		value, err := e.RunSecrets.Fetch(ctx, step.Name, name)
 		if err != nil {
-			return e, err
+			return stepCtx, err
 		}
 		fetched[name] = value
 	}
-	e.EnvScope = e.EnvScope.WithEntries(fetched, cmnvalue.EnvSourceSecret)
-	return e, nil
+	stepCtx.EnvScope = stepCtx.EnvScope.WithEntries(fetched, cmnvalue.EnvSourceSecret)
+	return stepCtx, nil
 }
 
 // StepSecretResolver fetches the value of a registry secret for one step
-// (Spec 092). The coordinator gives the value only to a step that lists it.
+// (Spec 103). The coordinator gives the value only to a step that lists it.
 type StepSecretResolver interface {
 	ResolveStepReference(ctx context.Context, step string, ref secretref.Ref) (string, error)
 }
 
-// RunSecrets holds the values of the secrets of one run. Each log and each
-// record of the run masks every value that it holds, also the values that a
-// step does not get. It also holds the registry secrets that a step fetches
-// when it starts. A RunSecrets is safe for concurrent use; the copies of a
-// Context share one.
+// RunSecrets holds the registry secrets of a run that a step fetches when it
+// starts, and the NAME=value pairs that the status of the run masks, which
+// grow with each fetched value. A RunSecrets is safe for concurrent use; the
+// copies of a Context share one.
 type RunSecrets struct {
 	mu       sync.RWMutex
 	pairs    []string
@@ -134,19 +181,6 @@ func (s *RunSecrets) AddPairs(pairs ...string) {
 	}
 }
 
-// AddMap adds the entries of values to mask.
-func (s *RunSecrets) AddMap(values map[string]string) {
-	if s == nil || len(values) == 0 {
-		return
-	}
-	keys := slices.Sorted(maps.Keys(values))
-	pairs := make([]string, 0, len(keys))
-	for _, key := range keys {
-		pairs = append(pairs, key+"="+values[key])
-	}
-	s.AddPairs(pairs...)
-}
-
 // Pairs returns the NAME=value pairs to mask.
 func (s *RunSecrets) Pairs() []string {
 	if s == nil {
@@ -179,6 +213,15 @@ func (s *RunSecrets) IsDeferred(name string) bool {
 	return ok
 }
 
+func (s *RunSecrets) hasDeferred() bool {
+	if s == nil {
+		return false
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return len(s.deferred) > 0
+}
+
 // Fetched returns the value that the step fetched before, with no request.
 func (s *RunSecrets) Fetched(step, name string) (string, bool) {
 	if s == nil {
@@ -188,6 +231,21 @@ func (s *RunSecrets) Fetched(step, name string) (string, bool) {
 	defer s.mu.RUnlock()
 	value, ok := s.fetched[stepSecretKey{step: step, name: name}]
 	return value, ok
+}
+
+// fetchedMasks returns each value that a step of the run fetched, keyed by a
+// mask label.
+func (s *RunSecrets) fetchedMasks() map[string]string {
+	if s == nil {
+		return nil
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	masks := make(map[string]string, len(s.fetched))
+	for key, value := range s.fetched {
+		masks[fetchedSecretPrefix+key.step+":"+key.name] = value
+	}
+	return masks
 }
 
 // ErrStepSecretUnavailable is the cause of a failed fetch of a deferred

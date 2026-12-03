@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"sync"
 	"testing"
 
@@ -293,6 +294,31 @@ steps:
 			wantErr: "secrets",
 		},
 		{
+			name: "StepList",
+			spec: `
+secrets:
+  - name: GIT_TOKEN
+    ref: prod/git-token
+steps:
+  - id: push
+    secrets: [GIT_TOKEN]
+    run: git push origin HEAD
+`,
+		},
+		{
+			name: "RejectStepListNotAList",
+			spec: `
+secrets:
+  - name: GIT_TOKEN
+    ref: prod/git-token
+steps:
+  - id: push
+    secrets: GIT_TOKEN
+    run: git push origin HEAD
+`,
+			wantErr: "steps",
+		},
+		{
 			name: "RejectInvalidRegistryRef",
 			spec: `
 secrets:
@@ -471,6 +497,19 @@ steps:
       method: GET
       url: https://gmail.googleapis.com/gmail/v1/users/me/messages
       debug: true
+`,
+			wantErr: "did not validate",
+		},
+		{
+			// A run checks the connection before any value is evaluated.
+			name: "RejectActionHTTPRequestConnectionReference",
+			spec: `
+steps:
+  - action: http.request
+    with:
+      connection: ${CONNECTION}
+      method: GET
+      url: https://api.example.com/items
 `,
 			wantErr: "did not validate",
 		},
@@ -3258,6 +3297,44 @@ steps: [{run: "true"}]
 llm: {provider: openai, model: gpt-4o, tools: [calculator], max_tool_iterations: 5}
 steps: [{run: "true"}]
 `, true},
+		{"DAG LLM dags", `
+llm: {provider: openai, model: gpt-4o, dags: [{name: calculator}]}
+steps: [{run: "true"}]
+`, true},
+		{"DAG LLM dags with params", `
+llm: {provider: openai, model: gpt-4o, dags: [{name: calculator, params: {a: 1}}]}
+steps: [{run: "true"}]
+`, false},
+		{"DAG LLM dags and the list form", `
+llm: {provider: openai, model: gpt-4o, dags: [{name: calculator}], tools: [other]}
+steps: [{run: "true"}]
+`, false},
+		{"DAG LLM tool map", `
+llm: {provider: openai, model: gpt-4o, tools: {dags: [{name: calculator}]}}
+steps: [{run: "true"}]
+`, false},
+		{"DAG LLM blank tool name", `
+llm: {provider: openai, model: gpt-4o, dags: [{name: " "}]}
+steps: [{run: "true"}]
+`, false},
+		// The loader trims a name before it applies the limit of 64
+		// characters, in both forms.
+		{"DAG LLM padded name of 64 characters", `
+llm: {provider: openai, model: gpt-4o, dags: [{name: " ` + strings.Repeat("a", 64) + ` "}]}
+steps: [{run: "true"}]
+`, true},
+		{"DAG LLM name above 64 characters", `
+llm: {provider: openai, model: gpt-4o, dags: [{name: ` + strings.Repeat("a", 65) + `}]}
+steps: [{run: "true"}]
+`, false},
+		{"DAG LLM padded list item of 64 characters", `
+llm: {provider: openai, model: gpt-4o, tools: [" ` + strings.Repeat("a", 64) + ` "]}
+steps: [{run: "true"}]
+`, true},
+		{"DAG LLM list item above 64 characters", `
+llm: {provider: openai, model: gpt-4o, tools: [` + strings.Repeat("a", 65) + `]}
+steps: [{run: "true"}]
+`, false},
 		{"DAG-level Redis TLS", `
 redis: {host: localhost, tls: true}
 steps: [{action: redis.ping}]

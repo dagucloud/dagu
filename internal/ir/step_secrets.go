@@ -5,8 +5,8 @@ package ir
 
 import "slices"
 
-// Spec 092, "Secrets of a step" and "Untrusted steps". The rules in this file
-// are the single source for the runtime, which filters the variables of a step,
+// Spec 103, "Step secrets" and "Untrusted steps". The rules in this file are
+// the single source for the runtime, which filters the variables of a step,
 // and for the coordinator, which gives a registry secret to a step.
 
 // IsUntrusted reports whether the step runs as an untrusted step. An agent.run
@@ -64,13 +64,17 @@ func (s StepSecretScope) Allows(name string) bool {
 }
 
 // SecretScopeOf returns the secrets that the step gets. An untrusted step gets
-// no secret. A step of a DAG with step scope gets the secrets of its list. A
-// step of another DAG gets each secret.
+// no secret. In a DAG with step scope, a foreach step gets no secret, since it
+// hands its env, items and key to body steps that get none, and any other step
+// gets the secrets of its list. A step of another DAG gets each secret.
 func (d *DAG) SecretScopeOf(step Step) StepSecretScope {
 	if step.IsUntrusted() {
 		return StepSecretScope{Scoped: true}
 	}
 	if d.HasSecretStepScope() {
+		if step.Foreach != nil {
+			return StepSecretScope{Scoped: true}
+		}
 		return StepSecretScope{Scoped: true, Names: slices.Clone(step.Secrets)}
 	}
 	return StepSecretScope{}

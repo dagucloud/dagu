@@ -15774,6 +15774,177 @@ paths:
         default:
           $ref: "#/components/responses/ConnectionError"
 
+  /notification-settings/connection:
+    parameters:
+      - $ref: "#/components/parameters/RemoteNode"
+    get:
+      summary: "Get the notification connection"
+      description: "Experimental: needs experimental_connections. Returns the connection that the notification SMTP settings sign in with, which belongs to no workspace and that no DAG can name. Needs the role that changes the notification settings."
+      operationId: "getNotificationConnection"
+      tags:
+        - "notifications"
+      responses:
+        "200":
+          description: "Notification connection"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Connection"
+        default:
+          $ref: "#/components/responses/ConnectionError"
+    post:
+      summary: "Create the notification connection"
+      description: "Creates the notification connection in pending status on an oauth2 app, as POST /connections does. A client_credentials connection fetches its token at once and needs admin. Needs the role that changes the notification settings."
+      operationId: "createNotificationConnection"
+      tags:
+        - "notifications"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateNotificationConnectionRequest"
+      responses:
+        "201":
+          description: "Notification connection created"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Connection"
+        default:
+          $ref: "#/components/responses/ConnectionError"
+    delete:
+      summary: "Remove the notification connection"
+      description: "Removes the notification connection as DELETE /connections/{name} removes a connection. Email notifications that sign in through it then fail until it is created and connected again. Needs the role that changes the notification settings."
+      operationId: "deleteNotificationConnection"
+      tags:
+        - "notifications"
+      responses:
+        "204":
+          description: "Notification connection removed"
+        default:
+          $ref: "#/components/responses/ConnectionError"
+
+  /notification-settings/connection/authorization:
+    parameters:
+      - $ref: "#/components/parameters/RemoteNode"
+    post:
+      summary: "Start a connect or reconnect of the notification connection"
+      description: "As POST /connections/{name}/authorization. Needs the role that changes the notification settings."
+      operationId: "startNotificationConnectionAuthorization"
+      tags:
+        - "notifications"
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/StartConnectionAuthorizationRequest"
+      responses:
+        "200":
+          description: "Session started"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ConnectionAuthorizationStart"
+        default:
+          $ref: "#/components/responses/ConnectionError"
+    get:
+      summary: "Read a connect session of the notification connection"
+      description: "As GET /connections/{name}/authorization. Needs the role that changes the notification settings."
+      operationId: "getNotificationConnectionAuthorization"
+      tags:
+        - "notifications"
+      parameters:
+        - $ref: "#/components/parameters/ConnectionSession"
+      responses:
+        "200":
+          description: "Session status"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ConnectionAuthorization"
+        default:
+          $ref: "#/components/responses/ConnectionError"
+    delete:
+      summary: "Cancel a connect session of the notification connection"
+      description: "As DELETE /connections/{name}/authorization. Needs the role that changes the notification settings."
+      operationId: "cancelNotificationConnectionAuthorization"
+      tags:
+        - "notifications"
+      parameters:
+        - $ref: "#/components/parameters/ConnectionSession"
+      responses:
+        "204":
+          description: "Session cancelled"
+        default:
+          $ref: "#/components/responses/ConnectionError"
+
+  /notification-settings/connection/authorization/complete:
+    parameters:
+      - $ref: "#/components/parameters/RemoteNode"
+    post:
+      summary: "Complete a loopback or paste session of the notification connection"
+      description: "As POST /connections/{name}/authorization/complete. Needs the role that changes the notification settings."
+      operationId: "completeNotificationConnectionAuthorization"
+      tags:
+        - "notifications"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CompleteConnectionAuthorizationRequest"
+      responses:
+        "204":
+          description: "Session completed"
+        default:
+          $ref: "#/components/responses/ConnectionError"
+
+  /notification-settings/connection/authorization/confirm:
+    parameters:
+      - $ref: "#/components/parameters/RemoteNode"
+    post:
+      summary: "Confirm the account of a notification connection session"
+      description: "As POST /connections/{name}/authorization/confirm. Needs the role that changes the notification settings."
+      operationId: "confirmNotificationConnectionAuthorization"
+      tags:
+        - "notifications"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ConfirmConnectionAuthorizationRequest"
+      responses:
+        "200":
+          description: "Connection connected"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Connection"
+        default:
+          $ref: "#/components/responses/ConnectionError"
+
+  /notification-settings/connection/token:
+    parameters:
+      - $ref: "#/components/parameters/RemoteNode"
+    post:
+      summary: "Fetch a token for the notification connection without a user"
+      description: "As POST /connections/{name}/token: the reconnect of a client_credentials notification connection. Needs admin."
+      operationId: "fetchNotificationConnectionToken"
+      tags:
+        - "notifications"
+      responses:
+        "200":
+          description: "Connection connected"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Connection"
+        default:
+          $ref: "#/components/responses/ConnectionError"
+
   /connections:
     get:
       summary: "List connections"
@@ -19092,6 +19263,9 @@ components:
           nullable: true
           allOf:
             - $ref: "#/components/schemas/NotificationSMTPOAuthSettingsInput"
+        connection:
+          type: boolean
+          description: "Experimental: needs experimental_connections. Sign in with XOAUTH2 through the notification connection, in place of password or oauth. Needs host, port, and username; the host must be one of the connection's bound hosts."
         from:
           type: string
           description: "Default sender address for notification email channels"
@@ -19113,6 +19287,9 @@ components:
           description: "SMTP username"
         oauth:
           $ref: "#/components/schemas/NotificationSMTPOAuthSettings"
+        connection:
+          type: boolean
+          description: "Whether email signs in through the notification connection"
         from:
           type: string
           description: "Default sender address for notification email channels"
@@ -21250,13 +21427,14 @@ components:
             - notice
         source:
           type: string
-          description: "Stage that produced the issue. A host issue depends on the server host, not only on the spec."
+          description: "Stage that produced the issue. A host issue depends on the server host, not only on the spec. A connection issue depends on the connections of the DAG's workspace."
           enum:
             - load
             - build
             - warning
             - valueReference
             - host
+            - connection
         message:
           type: string
           description: "Human-readable message. For errors, the same text as the matching errors entry."
@@ -21268,7 +21446,7 @@ components:
           description: "Step key such as steps[3] or handler_on.failure, when known."
         fieldPath:
           type: string
-          description: "DAG field path such as steps[3].with.url or consts.image, when known."
+          description: "DAG field path such as steps[3].with.url or consts.image, when known. A key that holds a dot is a quoted string in brackets, such as mail_accounts[\"ops@example.com\"].connection."
         line:
           type: integer
           description: "1-based line in the spec, when known."
@@ -26842,6 +27020,12 @@ components:
           description: "Each workspace the caller can see that has a connection whose account signed in, any status but pending, with how many it has, sorted by workspace."
           items:
             $ref: "#/components/schemas/ConnectionWorkspaceCount"
+        notificationConnection:
+          type: string
+          description: "For a caller who may change the notification settings: needs_reconnect when the notification connection needs reconnecting, or refresh_token_expiring when its refresh token expires within two days. Omitted otherwise. Neither count includes it."
+          enum:
+            - needs_reconnect
+            - refresh_token_expiring
 
     ConnectionWorkspaceCount:
       type: object
@@ -26866,6 +27050,35 @@ components:
             $ref: "#/components/schemas/Connection"
         pagination:
           $ref: "#/components/schemas/Pagination"
+
+    CreateNotificationConnectionRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - app
+        - scopes
+        - boundHosts
+      properties:
+        app:
+          type: string
+          description: "The ID of an oauth2 OAuth app."
+        grant:
+          type: string
+          description: "Defaults to authorization_code. client_credentials, for an app with a client secret, fetches the client's own token at once and needs admin."
+          enum:
+            - authorization_code
+            - client_credentials
+        scopes:
+          type: array
+          minItems: 1
+          items:
+            type: string
+        boundHosts:
+          type: array
+          minItems: 1
+          description: "Hostnames or host:port entries, without a scheme, path, or wildcard. The SMTP host of the notification settings must be one of them."
+          items:
+            type: string
 
     CreateConnectionRequest:
       type: object

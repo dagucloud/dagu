@@ -38,34 +38,24 @@ func validateStep(step ir.Step) error {
 	return validateToolNames(step)
 }
 
-// validateToolNames checks that no tool of the map takes the name of a tool
-// that Dagu adds: respond for an output_schema, and load_skill and read_skill_file for a skill.
+// validateToolNames checks that no tool of the step takes the name of a tool
+// that Dagu adds for a skill: load_skill and read_skill_file. The check of the
+// respond tool is in validateOutputSchema.
 func validateToolNames(step ir.Step) error {
 	cfg := step.LLM
-	if cfg == nil {
+	if cfg == nil || !cfg.HasSkills() {
 		return nil
 	}
-	counts := make(map[string]int)
-	for _, entry := range cfg.ToolEntries {
-		category := entry.Category()
-		path := agenttools.EntryPath(entry, fieldDAGs, fieldTools, counts[category])
-		counts[category]++
-		if !entry.NameFromDAG {
-			// An entry of the list form is a bare name with no key name.
-			path += ".name"
-		}
+	for i, entry := range cfg.ToolEntries {
 		if entry.Kind != ir.ToolEntryDAG {
 			continue
 		}
-		name := entry.ToolName()
-		if name == agentstep.RespondToolName && step.HasOutputSchema() {
-			return ir.NewValidationError(path, entry.Name, reservedToolError())
-		}
-		if name == agenttools.LoadSkillToolName && cfg.HasSkills() {
+		path := agenttools.EntryPath(entry, fieldDAGs, fieldTools, i)
+		switch name := entry.ToolName(); name {
+		case agenttools.LoadSkillToolName:
 			return ir.NewValidationError(path, entry.Name,
 				fmt.Errorf("the tool name %q is reserved for the tool that loads a skill", name))
-		}
-		if name == agenttools.ReadSkillFileToolName && cfg.HasSkills() {
+		case agenttools.ReadSkillFileToolName:
 			return ir.NewValidationError(path, entry.Name,
 				fmt.Errorf("the tool name %q is reserved for the tool that reads a file of a skill", name))
 		}
@@ -101,6 +91,11 @@ func validateOutputSchema(step ir.Step) error {
 		if cfg.WebSearch != nil && cfg.WebSearch.Enabled {
 			return ir.NewValidationError(fieldWebSearch, nil,
 				errors.New("web search cannot be combined with output_schema"))
+		}
+		for i, entry := range cfg.ToolEntries {
+			if entry.ToolName() == agentstep.RespondToolName {
+				return ir.NewValidationError(agenttools.EntryPath(entry, fieldDAGs, fieldTools, i), entry.Name, reservedToolError())
+			}
 		}
 	}
 	return nil

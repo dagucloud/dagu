@@ -172,19 +172,21 @@ func (a *API) ValidateDAGSpecData(ctx context.Context, name, source string) (*ap
 	}
 
 	notices := a.specValueReferenceNotices(ctx, name, source)
-	hostIssues := a.hostCommandIssues(ctx, dag)
+	// These issues depend on the server, not only on the spec.
+	serverIssues := a.hostCommandIssues(ctx, dag)
+	serverIssues = append(serverIssues, a.connectionIssues(ctx, dag)...)
 
 	response := &api.ValidateDAGSpec200JSONResponse{
 		Valid:                 len(errs) == 0,
 		Dag:                   details,
 		Errors:                errs,
-		Issues:                append(slices.Clip(buildValidationIssues(err, dag, notices)), hostIssues...),
+		Issues:                append(slices.Clip(buildValidationIssues(err, dag, notices)), serverIssues...),
 		ValueReferenceNotices: toAPIValueReferenceNotices(notices),
 		ReferenceScope:        buildReferenceScope(dag),
 	}
 	if dag != nil {
 		response.Warnings = slices.Clone(dag.BuildWarnings)
-		for _, issue := range hostIssues {
+		for _, issue := range serverIssues {
 			response.Warnings = append(response.Warnings, issue.Message)
 		}
 	}

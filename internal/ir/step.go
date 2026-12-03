@@ -139,7 +139,7 @@ type Step struct {
 	// Agent is set on a step that was written as action agent.run. The step
 	// then runs as harness.run.
 	Agent *AgentRun `json:"agentRun,omitempty"`
-	// Secrets lists the names of the DAG secrets that the step gets (Spec 092).
+	// Secrets lists the names of the DAG secrets that the step gets (Spec 103).
 	Secrets []string `json:"secrets,omitempty"`
 	// Untrusted marks a step that runs code that an agent wrote or controls. It
 	// is the effective value of the key untrusted (Spec 103, "Default of the

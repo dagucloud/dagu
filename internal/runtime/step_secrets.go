@@ -5,15 +5,12 @@ package runtime
 
 import (
 	"context"
-	"maps"
-	"slices"
-	"strconv"
-	"strings"
 
 	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v2/internal/runctx"
 )
 
-// Spec 092, "Secrets of a step". The run context keeps the secrets of the run.
+// Spec 103, "Step secrets". The run context keeps the secrets of the run.
 // Each step sees a copy of it whose scope holds only the secrets that the step
 // gets, so that neither the expansion of ${NAME} nor the variables of a process
 // reach another secret. Masking still uses every secret of the run.
@@ -21,7 +18,7 @@ import (
 // stepDAGContext returns the run context of the step with the scope that the
 // step gets. It makes no request for a deferred registry secret.
 func stepDAGContext(ctx context.Context, step ir.Step) Context {
-	rCtx, _ := GetDAGContext(ctx).StepContext(ctx, step, false)
+	rCtx, _ := GetDAGContext(ctx).StepContextWithDeferred(ctx, step, false)
 	return rCtx
 }
 
@@ -30,39 +27,29 @@ func stepDAGContext(ctx context.Context, step ir.Step) Context {
 // deferred registry secret of its list. A failed fetch fails the step; the
 // error names the step and the secret and has no value.
 func withStepSecretContext(ctx context.Context, step ir.Step) (context.Context, error) {
-	stepCtx, err := GetDAGContext(ctx).StepContext(ctx, step, true)
+	stepCtx, err := GetDAGContext(ctx).StepContextWithDeferred(ctx, step, true)
 	if err != nil {
 		return ctx, err
 	}
 	return WithDAGContext(ctx, stepCtx), nil
 }
 
-// SecretsForMasking returns the values of every secret of the run by name,
-// also of the secrets that the current step does not get. Use it to mask a text
-// or to refuse a text that holds a secret.
-func SecretsForMasking(ctx context.Context) map[string]string {
-	pairs := GetDAGContext(ctx).SecretsForMasking()
-	if env, ok := LookupEnv(ctx); ok && env.Scope != nil {
-		secrets := env.Scope.AllSecrets()
-		for _, key := range slices.Sorted(maps.Keys(secrets)) {
-			pairs = append(pairs, key+"="+secrets[key])
-		}
+// withSharedSecretContext returns ctx with the run context for a DAG-level
+// value that reaches a process outside any step, such as a DAG precondition:
+// in a DAG with step scope its scope holds no secret (Spec 103).
+func withSharedSecretContext(ctx context.Context) context.Context {
+	rCtx := GetDAGContext(ctx)
+	if !rCtx.DAG.HasSecretStepScope() {
+		return ctx
 	}
-	values := make(map[string]string, len(pairs))
-	for i, pair := range pairs {
-		name, value, ok := strings.Cut(pair, "=")
-		if !ok || value == "" {
-			continue
-		}
-		if previous, exists := values[name]; exists {
-			if previous == value {
-				continue
-			}
-			// A second value with the same name keeps its own key, so that
-			// both are masked. The key never holds the value.
-			name = name + "#" + strconv.Itoa(i)
-		}
-		values[name] = value
-	}
-	return values
+	ctx = WithDAGContext(ctx, rCtx.SharedContext())
+	return WithEnv(ctx, NewEnv(ctx, ir.Step{}))
+}
+
+// dagOnlyEnv returns e with every secret of the run, for a DAG-level value
+// that only Dagu reads and never hands to the step, such as the SMTP login
+// (Spec 103).
+func (e Env) dagOnlyEnv() Env {
+	e.Scope = runctx.WithWithheldSecrets(e.Scope)
+	return e
 }

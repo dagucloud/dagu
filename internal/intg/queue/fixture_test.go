@@ -158,17 +158,6 @@ func queueTestTimeout(timeout time.Duration) time.Duration {
 	}
 }
 
-func queueTestConcurrencyAllowance(maxDiff time.Duration) time.Duration {
-	switch {
-	case runtime.GOOS == "windows" && raceEnabled():
-		return maxDiff + time.Second
-	case runtime.GOOS == "windows":
-		return maxDiff + 500*time.Millisecond
-	default:
-		return maxDiff
-	}
-}
-
 // WithQueue sets a custom queue name.
 func WithQueue(name string) func(*fixture) {
 	return func(f *fixture) { f.queue = name }
@@ -454,22 +443,6 @@ func (f *fixture) WaitForStatusMatch(
 	timeout = queueTestTimeout(timeout)
 	matched := f.Run(runID).RequireStatusMatchWithin(fmt.Sprintf("timed out waiting for matching status for run %s", runID), timeout, match)
 	return matched, nil
-}
-
-// AssertConcurrent verifies all DAGs started within maxDiff of each other.
-func (f *fixture) AssertConcurrent(maxDiff time.Duration) {
-	maxDiff = queueTestConcurrencyAllowance(maxDiff)
-	times := f.collectStartTimes()
-	var max time.Duration
-	for i := range times {
-		for j := i + 1; j < len(times); j++ {
-			if d := times[i].Sub(times[j]).Abs(); d > max {
-				max = d
-			}
-		}
-	}
-	f.t.Logf("Start times: %v, max diff: %v", times, max)
-	require.LessOrEqual(f.t, max, maxDiff)
 }
 
 func (f *fixture) collectStartTimes() []time.Time {

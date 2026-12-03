@@ -46,15 +46,16 @@ func toolNames(registry *ToolRegistry) []string {
 	return names
 }
 
-// dagEntry returns the entry of the category dags that the loader builds.
-func dagEntry(name string) ir.ToolEntry {
-	return ir.ToolEntry{Kind: ir.ToolEntryDAG, Name: name, DAG: name}
-}
-
 // listedEntry returns the entry that the loader builds for a name of the list
 // form of tools.
 func listedEntry(name string) ir.ToolEntry {
 	return ir.ToolEntry{Kind: ir.ToolEntryDAG, Name: name, DAG: name, NameFromDAG: true}
+}
+
+// dagEntry returns the entry that the loader builds for an entry of the key
+// dags.
+func dagEntry(name string) ir.ToolEntry {
+	return ir.ToolEntry{Kind: ir.ToolEntryDAG, Name: name, DAG: name}
 }
 
 func TestBuildToolRegistryKeepsTheOrderWritten(t *testing.T) {
@@ -91,24 +92,6 @@ func TestBuildToolRegistryKeepsOrderAndSource(t *testing.T) {
 	assert.Equal(t, "First", definitions[1].Description)
 }
 
-// The tool name comes from the name of the entry, not from the name that the
-// DAG file gives. A character outside [A-Za-z0-9_-] becomes an underscore.
-func TestBuildToolRegistryToolNameComesFromTheEntry(t *testing.T) {
-	t.Parallel()
-
-	ctx := catalogContext(t, map[string]*ir.DAG{
-		"ops.refund": toolDAG("Some Other Name", "Refund"),
-	})
-	registry, err := BuildToolRegistry(ctx, &ir.LLMConfig{
-		ToolEntries: []ir.ToolEntry{dagEntry("ops.refund")},
-	})
-	require.NoError(t, err)
-	assert.Equal(t, []string{"ops_refund"}, toolNames(registry))
-	name, ok := registry.GetDAGName("ops_refund")
-	require.True(t, ok)
-	assert.Equal(t, "ops.refund", name)
-}
-
 // The tool name of the list form is the name of the loaded DAG, and the DAG
 // that a call runs is the one the entry names.
 func TestBuildToolRegistryListFormNameComesFromTheDAG(t *testing.T) {
@@ -123,6 +106,24 @@ func TestBuildToolRegistryListFormNameComesFromTheDAG(t *testing.T) {
 	name, ok := registry.GetDAGName("lookup")
 	require.True(t, ok)
 	assert.Equal(t, "lookup-file", name)
+}
+
+// The tool name of an entry of dags comes from its name, not from the name of
+// the loaded DAG.
+func TestBuildToolRegistryToolNameComesFromTheEntry(t *testing.T) {
+	t.Parallel()
+
+	ctx := catalogContext(t, map[string]*ir.DAG{
+		"ops.refund": toolDAG("Some Other Name", "Refund"),
+	})
+	registry, err := BuildToolRegistry(ctx, &ir.LLMConfig{
+		ToolEntries: []ir.ToolEntry{dagEntry("ops.refund")},
+	})
+	require.NoError(t, err)
+	assert.Equal(t, []string{"ops_refund"}, toolNames(registry))
+	name, ok := registry.GetDAGName("ops_refund")
+	require.True(t, ok)
+	assert.Equal(t, "ops.refund", name)
 }
 
 // A DAG with no description gets a generated description.

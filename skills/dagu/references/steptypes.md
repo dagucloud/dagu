@@ -1467,7 +1467,7 @@ steps:
 
 ## chat.completion
 
-Send a prompt to a model and print the reply. `with.prompt` (or `with.messages`) is required; every other `with` key (`endpoint`, `provider`, `model`, `system`, `tools`, `max_tool_iterations`, `stream`, `thinking`, `web_search`, `files`, `max_file_chars`) configures the model and replaces the DAG-level `llm` block entirely. `with.model` can be a list of `{provider, name}` or `{endpoint, name}` entries tried in order.
+Send a prompt to a model and print the reply. `with.prompt` (or `with.messages`) is required; every other `with` key (`endpoint`, `provider`, `model`, `system`, `dags`, `max_tool_iterations`, `stream`, `thinking`, `web_search`, `files`, `max_file_chars`) configures the model and replaces the DAG-level `llm` block entirely. `with.model` can be a list of `{provider, name}` or `{endpoint, name}` entries tried in order.
 
 The new method to name a model API is the block `with.endpoint`, with the keys `name`, `model` and `effort`. `name` is the name of an endpoint of the AI page, and `model` is a model name. Both are required. `effort` is optional: it is `low`, `medium`, `high`, `xhigh` or `max`, and it has the same effect as `thinking: { enabled: true, effort: ... }`. An administrator adds the key one time on the AI page. The key stays in the coordinator, and the step never reads it. The provider type comes from the endpoint, so `provider` is not needed. The block is closed. A value that is not a block is a validation error (`endpoint must be a block with name and model`). The keys `model`, `thinking`, `provider`, `base_url` and `api_key_name` contradict the block: each one in the same `with` is a validation error. A step that needs a fallback keeps the list form of `with.model`, and each entry names its own `endpoint` (or uses `provider`). There is no default endpoint for the entries, and an entry with neither is a validation error. The old method with `provider`, `model`, `base_url`, `api_key_name` and `thinking` is deprecated. It stays valid and does not change, and `dagu validate` prints a warning for a step that uses `provider`, `base_url` or `api_key_name` (`Deprecated DAG syntax: <path>: use with.endpoint, an endpoint of the AI page`). Use the block `endpoint` in a new step. `dagu validate` cannot check that the endpoint exists. The step checks it when it starts, and it fails with a reason such as `endpoint_unknown`.
 
@@ -1482,6 +1482,7 @@ steps:
         effort: high
       prompt: "Classify this note."
 ```
+`with.dags` offers other DAGs to the model as tools, as a list of `{name: <dag>}` entries; the tool name is the DAG name with each character outside `[A-Za-z0-9_-]` replaced by `_`. The older list form `tools: [<dag>, ...]` still works but is deprecated, and `dagu validate` warns about it; do not set both.
 
 With `provider: openrouter`, `provider_order` lists the upstream providers OpenRouter tries first, such as `[azure/eu]`; a `with.model` entry can set its own. OpenRouter can pass over an endpoint, such as one with a regional surcharge, unless the request names it, so an account limited to zero-data-retention endpoints may need it to reach some models. Other providers refuse `provider_order`. Every `llm` block takes it, including the DAG-level one and `with.llm` of `browser.run` and `computer.run`. A request that carries tools, or forces a tool call, also sets OpenRouter's `provider.require_parameters`, so it reaches only endpoints that support them.
 
@@ -1548,15 +1549,13 @@ Structured output behavior:
 
 ### Tools for a chat step
 
-`with.dags` is a list of DAG tools. `with.tools` is a map with the category `mcp`. An unknown category, an unknown key, a duplicate key, or a string in place of the map is a validation error. The error gives the path of the key. The list form of `tools` (a list of DAG names) is deprecated. Use the key `dags`. A name in the list is an entry of `dags` with no `params`. The list form and the key `dags` in one step are a validation error. `dagu validate` accepts the list form with exit code 0 and prints a warning.
+`with.dags` is a list of DAG tools. `with.tools` takes only the deprecated list form (a list of DAG names): a map in `with.tools` is a validation error, and so are the list form and the key `dags` in one step. `dagu validate` accepts the list form with exit code 0 and prints a warning. An error gives the path of the key.
 
-- `dags`: each entry has `name` (a DAG of the DAGs directory or of the same file) and `params`. The tool description is the description of the DAG. A DAG with no description gets `Run the DAG <name>.`
+- `dags`: each entry has the key `name` (a DAG of the DAGs directory or of the same file). The tool description is the description of the DAG. A DAG with no description gets `Run the DAG <name>.` The key `params` is not supported on `chat.completion` yet: `dagu validate` refuses it.
 - To offer a custom action to the model, wrap the action in a DAG with one step, and list the DAG in `dags`.
-- `mcp`: each entry has `name`, `url`, `headers` and `allow`. `name` is the label of the server and matches `^[a-z][a-z0-9-]*$`. `allow` is required: it lists the server tools to offer. The tool names are `<name>_<tool>`. The name `dagu` is not valid. `url` and the header values can reference upstream values. Dagu limits the connection, the listing and each call to 30 seconds. This limit is fixed. An entry with `url` is inline: a header value is visible to the agent, so do not put a credential in it. An entry with no `url` and no `headers` is named. Its `name` names a MCP server entry of the MCP tab of the AI page. The URL and the credentials stay in the coordinator, and the step never sees them. The coordinator refuses a `tools/call` for a tool outside `allow`. A named entry is valid on `chat.completion` and `agent.run`, and not in the `llm` block of a DAG. `dagu validate` cannot check that the server entry exists. The step checks it when it starts, and it fails with `mcp_server_unknown` or `mcp_server_forbidden`.
 - The tool name of a `dags` entry is its `name`. Dagu replaces each character outside `[A-Za-z0-9_-]` with `_`. The DAG `ops.notify` gives the tool `ops_notify`. A tool name cannot be longer than 64 characters. Two entries with the same tool name are a validation error. The error names both paths.
-- `params` (on `dags`) fixes an input. The model does not see it, and it can reference upstream values such as `${CUSTOMER}`. `{from_ai: true}` or `{from_ai: {description: ...}}` leaves the input to the model.
 - `max_tools` (default 64) and `tool_result_max_bytes` (default 524288, 0 = no limit) bound the catalog and each tool result. The defaults are the keys `agent_tools.max_tools` and `agent_tools.tool_result_max_bytes` of the Dagu configuration, and a value on the step wins.
-- The run record keeps each offered tool with its source (`dag:<name>`, `mcp:<name>`, `skills`).
+- The run record keeps each offered tool with its source (`dag:<name>`, `skills`).
 
 ```yaml
 steps:
@@ -1569,20 +1568,10 @@ steps:
       prompt: Handle ticket ${TICKET}.
       dags:
         - name: refund
-          params:
-            CUSTOMER_ID: ${CUSTOMER}
-            AMOUNT: {from_ai: {description: Amount in euros}}
-        - name: ops_notify
-      tools:
-        mcp:
-          - name: docs
-            url: ${MCP_URL}
-            allow: [search]
-          - name: wiki
-            allow: [read_page]
+        - name: ops.notify
 ```
 
-The model sees the tools `refund`, `ops_notify`, `docs_search` and `wiki_read_page`. The server `wiki` has no `url`: it is a server entry of the AI page.
+The model sees the tools `refund` and `ops_notify`.
 
 ### Skills
 
@@ -1621,7 +1610,7 @@ How a step uses skills:
 - `chat.completion`: Dagu adds a final `Skills` section to the system message. It lists `- <name>: <description>` for each skill.
 - The model calls the tool `load_skill` with a name. The result is the body inside `<skill_content name="...">`, and a list of the files of `references/` and `scripts/` inside `<skill_resources>`. A repeated call returns a note that the skill is loaded.
 - The model calls the tool `read_skill_file` with a name and a path to read one text file of `references/` or `scripts/`. The file is at most 256 KiB. The model cannot read `assets/`.
-- The two tools count against `max_tools`. A tool of the map named `load_skill` or `read_skill_file` is a validation error.
+- The two tools count against `max_tools`. A DAG tool named `load_skill` or `read_skill_file` is a validation error.
 - `agent.run`: Dagu mounts the skill folder as it is, as `.claude/skills/<name>/` in a directory of the attempt. The mount has all the files, the original bytes of `SKILL.md`, and the mode `0400` on each file. It passes the directory with `--add-dir` and adds the tool `Skill`. The CLI can read the folder and cannot write it. Dagu deletes the directory at the end of the attempt.
 - On an agent worker, the skills reach the worker in the workspace bundle of the run.
 - `dagu validate` rejects a missing skill and each rule above. The error names the skill, the file, the rule and the folders searched.

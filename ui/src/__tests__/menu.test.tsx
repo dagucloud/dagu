@@ -411,6 +411,35 @@ describe('sidebar menu', () => {
     expect(link.querySelector('.bg-error')).toBeNull();
   });
 
+  // The notification connection belongs to no workspace, so Notifications
+  // carries its badge and Connections does not count it.
+  it('marks Notifications while the notification connection needs reconnecting', () => {
+    useConnectionAttentionMock.mockReturnValue({
+      needsReconnect: 0,
+      refreshTokenExpiring: 0,
+      workspaces: [],
+      notificationConnection: 'needs_reconnect',
+    });
+    renderMenu('/cockpit', {}, {}, false);
+
+    const link = within(
+      screen.getByRole('group', { name: 'Monitor' })
+    ).getByRole('link', {
+      name: 'Notifications. The notification connection needs reconnecting.',
+    });
+    expect(link).toHaveAttribute('href', '/notification-channels');
+    expect(link).toHaveAttribute(
+      'title',
+      'The notification connection needs reconnecting.'
+    );
+    expect(link.querySelector('.bg-error')).not.toBeNull();
+    expect(
+      within(screen.getByRole('group', { name: 'Configure' }))
+        .getByRole('link', { name: 'Connections' })
+        .querySelector('.bg-error')
+    ).toBeNull();
+  });
+
   it('shows Git Sync to all-workspace viewers', () => {
     useAuthMock.mockReturnValue({
       user: {

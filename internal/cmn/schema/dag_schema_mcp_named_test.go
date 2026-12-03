@@ -10,8 +10,8 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// An mcp entry has a url, or it has no url and names a MCP server entry of the AI
-// page (Spec 095). A named entry has no headers.
+// An mcp entry of agent.run has a url, or it has no url and names a MCP server
+// entry of the AI page (Spec 095). A named entry has no headers.
 func TestDAGSchemaMCPNamedEntry(t *testing.T) {
 	t.Parallel()
 
@@ -31,13 +31,12 @@ func TestDAGSchemaMCPNamedEntry(t *testing.T) {
 		"tools:\n        mcp:\n          - { name: docs, url: \"\", allow: [search] }",
 		"tools:\n        mcp:\n          - { name: docs, allow: [search], bogus: 1 }",
 	}
-	agentHead := agentRunDAGHead + "      provider: claude\n      endpoint: { name: cle1, model: m }\n"
-	for _, head := range []string{toolsDAGHead, agentHead} {
-		for _, tools := range valid {
-			require.NoError(t, resolved.Validate(mustParseYAMLDocument(t, head+"      "+tools+"\n")), tools)
-		}
-		for _, tools := range invalid {
-			require.Error(t, resolved.Validate(mustParseYAMLDocument(t, head+"      "+tools+"\n")), tools)
-		}
+	// Only agent.run has the tool map: chat.completion refuses a map in tools.
+	head := agentRunDAGHead + "      provider: claude\n      endpoint: { name: cle1, model: m }\n"
+	for _, tools := range valid {
+		require.NoError(t, resolved.Validate(mustParseYAMLDocument(t, head+"      "+tools+"\n")), tools)
+	}
+	for _, tools := range invalid {
+		require.Error(t, resolved.Validate(mustParseYAMLDocument(t, head+"      "+tools+"\n")), tools)
 	}
 }

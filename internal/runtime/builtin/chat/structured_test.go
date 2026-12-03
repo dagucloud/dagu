@@ -77,7 +77,16 @@ func TestValidateStep(t *testing.T) {
 			name:    "RespondTool",
 			schema:  classifySchema(),
 			llm:     &ir.LLMConfig{ToolEntries: listedTools("lookup", "respond")},
-			wantErr: "reserved",
+			wantErr: "field 'llm.tools[1]': the tool name \"respond\" is reserved",
+		},
+		{
+			name:   "RespondDAGEntry",
+			schema: classifySchema(),
+			llm: &ir.LLMConfig{ToolEntries: []ir.ToolEntry{
+				{Kind: ir.ToolEntryDAG, Name: "lookup", DAG: "lookup"},
+				{Kind: ir.ToolEntryDAG, Name: "respond", DAG: "respond"},
+			}},
+			wantErr: "field 'llm.dags[1]': the tool name \"respond\" is reserved",
 		},
 		{
 			name:    "RespondToolOfTheKeyDAGs",

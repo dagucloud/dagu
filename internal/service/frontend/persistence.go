@@ -82,6 +82,10 @@ type Stores struct {
 	ToolCatalog *toolcatalog.Reader
 	// ConnectEvents receives what Connect reports.
 	ConnectEvents *ConnectEvents
+	// NotificationConnections hands out the notification connection and
+	// its tokens to the process's notification service. Its broker caches
+	// tokens, so a burst of notifications reads the token state once.
+	NotificationConnections broker.Connections
 	// RecordConnectionStatus records a status change that this process
 	// made to a connection or an OAuth app.
 	RecordConnectionStatus func(context.Context, broker.StatusChange)
