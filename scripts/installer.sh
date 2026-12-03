@@ -799,18 +799,26 @@ executable_owner() {
 }
 
 # system_package_owner prints the package manager that owns the system-wide
-# install, and fails when none does.
+# install, and fails when none does. dpkg keeps a removed package's
+# /etc/dagu/dagu.env until it is purged, so the deb owns the install until then.
 system_package_owner() {
-    [[ "$OS" == "linux" ]] && install_owner "${PACKAGE_INSTALL_DIR}"
+    [[ "$OS" == "linux" ]] || return 1
+    install_owner "${PACKAGE_INSTALL_DIR}" && return 0
+    if [[ "$(dpkg-query -W -f='${Status}' dagu 2>/dev/null)" == *" config-files" ]]; then
+        printf 'apt\n'
+        return 0
+    fi
+    return 1
 }
 
 # validate_install_targets stops an install on a host where a package manager
 # manages Dagu. A second install would shadow its command or contend for its
 # port, and the package refuses to install beside one.
 validate_install_targets() {
-    local owner
+    local owner removal="dnf remove dagu"
     if owner="$(system_package_owner)"; then
-        ui_error "${owner} manages Dagu on this host. Update it with ${owner}, or remove it with ${owner} to install with this script."
+        [[ "$owner" == "apt" ]] && removal="apt purge dagu"
+        ui_error "${owner} manages Dagu on this host. Update it with ${owner}, or run '${removal}' to install with this script."
         exit 1
     fi
 }
