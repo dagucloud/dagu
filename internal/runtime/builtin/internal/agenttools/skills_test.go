@@ -46,7 +46,7 @@ func TestBuildToolRegistrySkillsAddLoadSkill(t *testing.T) {
 	name, _ := properties["name"].(map[string]any)
 	assert.Equal(t, []any{"refund", "tone"}, name["enum"])
 
-	text := registry.SkillSet().SystemText()
+	text := registry.SkillSet().systemText()
 	assert.Contains(t, text, "## Skills\n")
 	assert.Contains(t, text, "`load_skill`")
 	assert.Contains(t, text, "- refund: About refund")
@@ -60,7 +60,7 @@ func TestBuildToolRegistryNoSkillGivesNoSection(t *testing.T) {
 	registry, err := BuildToolRegistry(catalogContext(t, map[string]*ir.DAG{"a": toolDAG("a", "A")}),
 		&ir.LLMConfig{ToolEntries: []ir.ToolEntry{dagEntry("a")}})
 	require.NoError(t, err)
-	assert.Empty(t, registry.SkillSet().SystemText())
+	assert.Empty(t, registry.SkillSet().systemText())
 	assert.Equal(t, []string{"a"}, toolNames(registry))
 }
 

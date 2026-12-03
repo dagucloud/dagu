@@ -19,13 +19,9 @@ const LoadSkillToolName = "load_skill"
 // skillToolSource is the source of the tool load_skill in the catalog record.
 const skillToolSource = "skills"
 
-// SkillSet is the list of skills of a step. Each skill is loadable: the tool
-// load_skill serves it to a chat.completion step.
+// SkillSet is the list of skills of a chat.completion step, in order. The
+// tool load_skill serves each of them.
 type SkillSet struct {
-	// toolName is the name of the load_skill tool in the catalog. It is empty
-	// when the set belongs to no catalog.
-	toolName string
-	// skills holds the skills, in order.
 	skills []ir.SkillEntry
 }
 
@@ -35,23 +31,13 @@ type skillBinding struct {
 	names  []string
 }
 
-// NewSkillSet returns the set of the skills of a step. It is nil when the step
-// has no skill.
-func NewSkillSet(skills []ir.SkillEntry) *SkillSet {
-	if len(skills) == 0 {
-		return nil
-	}
-	return &SkillSet{skills: skills}
-}
-
 // addSkills puts the tool load_skill into the catalog when the step has a
 // skill.
 func (b *catalogBuilder) addSkills(skills []ir.SkillEntry) error {
-	set := NewSkillSet(skills)
-	if set == nil {
+	if len(skills) == 0 {
 		return nil
 	}
-	b.registry.skills = set
+	b.registry.skills = &SkillSet{skills: skills}
 
 	binding := &skillBinding{skills: make(map[string]ir.SkillEntry, len(skills))}
 	choices := make([]any, 0, len(skills))
@@ -60,9 +46,8 @@ func (b *catalogBuilder) addSkills(skills []ir.SkillEntry) error {
 		binding.names = append(binding.names, entry.Name)
 		choices = append(choices, entry.Name)
 	}
-	set.toolName = LoadSkillToolName
 	return b.register(&toolInfo{
-		Name:        set.toolName,
+		Name:        LoadSkillToolName,
 		Description: "Return the instructions of one skill. Use it when a skill of the Skills section fits the task.",
 		Params: []toolParam{{
 			Name:        "name",
@@ -76,14 +61,14 @@ func (b *catalogBuilder) addSkills(skills []ir.SkillEntry) error {
 	})
 }
 
-// SystemText returns the section Skills of the system message: the list of the
+// systemText returns the section Skills of the system message: the list of the
 // skills and the tool that loads them. It is empty when the step has no skill.
-func (s *SkillSet) SystemText() string {
+func (s *SkillSet) systemText() string {
 	if s == nil || len(s.skills) == 0 {
 		return ""
 	}
 	var list strings.Builder
-	fmt.Fprintf(&list, "## Skills\n\nThese skills hold instructions. Call the tool `%s` with a skill name to read the instructions of that skill.\n\n", s.toolName)
+	fmt.Fprintf(&list, "## Skills\n\nThese skills hold instructions. Call the tool `%s` with a skill name to read the instructions of that skill.\n\n", LoadSkillToolName)
 	for i, entry := range s.skills {
 		if i > 0 {
 			list.WriteString("\n")
@@ -93,10 +78,10 @@ func (s *SkillSet) SystemText() string {
 	return list.String()
 }
 
-// Apply adds the skill sections to the first system message of msgs, or puts a
+// Apply adds the section Skills to the first system message of msgs, or puts a
 // system message first when there is none. The caller owns msgs.
 func (s *SkillSet) Apply(msgs []llmpkg.Message) []llmpkg.Message {
-	text := s.SystemText()
+	text := s.systemText()
 	if text == "" {
 		return msgs
 	}
