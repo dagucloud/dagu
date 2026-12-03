@@ -189,15 +189,18 @@ func TestToolLimitsReachTheStep(t *testing.T) {
       tool_result_max_bytes: 0
 `)
 	require.NoError(t, err)
-	assert.Equal(t, 3, cfg.GetMaxTools())
-	assert.Equal(t, 0, cfg.GetToolResultMaxBytes())
+	require.NotNil(t, cfg.MaxTools)
+	require.NotNil(t, cfg.ToolResultMaxBytes)
+	assert.Equal(t, 3, *cfg.MaxTools)
+	assert.Equal(t, 0, *cfg.ToolResultMaxBytes)
 
+	// A step with no key leaves the limits to the configuration.
 	cfg, err = loadToolDAG(t, `
       dags: [{name: lookup}]
 `)
 	require.NoError(t, err)
-	assert.Equal(t, ir.DefaultMaxTools, cfg.GetMaxTools())
-	assert.Equal(t, ir.DefaultToolResultMaxBytes, cfg.GetToolResultMaxBytes())
+	assert.Nil(t, cfg.MaxTools)
+	assert.Nil(t, cfg.ToolResultMaxBytes)
 }
 
 func TestToolMapErrors(t *testing.T) {
