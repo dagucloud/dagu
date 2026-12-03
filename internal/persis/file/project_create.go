@@ -28,17 +28,25 @@ const projectDirPermission = 0o750
 // or delete runs.
 func CreateProject(ctx context.Context, cfg *config.Config, registry project.Registry, in project.CreateInput) (project.Project, error) {
 	var created project.Project
-	err := withLifecycleLock(ctx, cfg, func(func() error) error {
+	err := withLifecycleLock(ctx, cfg, func(held func() error) error {
 		var err error
-		created, err = createProject(ctx, cfg, registry, in)
+		created, err = createProject(ctx, cfg, registry, in, held)
 		return err
 	})
 	return created, err
 }
 
 // createProject is CreateProject under the lifecycle lock, so that no
-// delete of a project of the same name is removing its directories.
-func createProject(ctx context.Context, cfg *config.Config, registry project.Registry, in project.CreateInput) (project.Project, error) {
+// delete of a project of the same name is removing its directories. held
+// reports that this process holds the lock still; a create that stalled
+// until another process took it over changes nothing more.
+func createProject(
+	ctx context.Context,
+	cfg *config.Config,
+	registry project.Registry,
+	in project.CreateInput,
+	held func() error,
+) (project.Project, error) {
 	if err := project.ValidateName(in.Name); err != nil {
 		return project.Project{}, err
 	}
@@ -68,9 +76,15 @@ func createProject(ctx context.Context, cfg *config.Config, registry project.Reg
 		}
 	}
 
+	if err := held(); err != nil {
+		return project.Project{}, err
+	}
 	created, err := registry.Create(ctx, in)
 	if err != nil {
 		return project.Project{}, err
+	}
+	if err := held(); err != nil {
+		return created, err
 	}
 	if err := prepareProjectDirs(paths, created); err != nil {
 		if rollbackErr := registry.Delete(ctx, created.ID); rollbackErr != nil {

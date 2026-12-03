@@ -15,6 +15,7 @@ import (
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/cmn/dirlock"
+	"github.com/dagucloud/dagu/v2/internal/persis/file/projectregistry"
 	"github.com/dagucloud/dagu/v2/internal/project"
 )
 
@@ -56,4 +57,23 @@ func TestLifecycleLockUncheckable(t *testing.T) {
 	})
 	require.ErrorContains(t, err, "renew the project lifecycle lock")
 	require.NotErrorIs(t, err, project.ErrLifecycleBusy)
+}
+
+// TestCreateProjectLockTakenOver proves that a create whose lifecycle lock
+// another process took over registers and makes nothing.
+func TestCreateProjectLockTakenOver(t *testing.T) {
+	ctx := context.Background()
+	cfg := &config.Config{ProjectsEnabled: true, Paths: config.PathsConfig{
+		DAGsDir:     filepath.Join(t.TempDir(), "dags"),
+		ProjectsDir: filepath.Join(t.TempDir(), "projects"),
+		DataDir:     t.TempDir(),
+	}}
+	registry := projectregistry.New(cfg.Paths.DataDir)
+	lost := func() error { return project.ErrLifecycleBusy }
+
+	_, err := createProject(ctx, cfg, registry, project.CreateInput{Name: "weather"}, lost)
+	require.ErrorIs(t, err, project.ErrLifecycleBusy)
+	_, err = registry.Get(ctx, "weather")
+	require.ErrorIs(t, err, project.ErrNotFound)
+	require.NoDirExists(t, filepath.Join(cfg.Paths.ProjectsDir, "weather"))
 }
