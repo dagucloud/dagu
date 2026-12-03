@@ -5,10 +5,12 @@ package runtime_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -88,21 +90,11 @@ func (e *tokenPrinter) Run(context.Context) error {
 // exec, in a run whose connections are conns. Each of opts changes the step.
 func connectionNode(t *testing.T, conns runtime.Connections, exec runtimeexec.Executor, opts ...func(*ir.Step)) (context.Context, *runtime.Node) {
 	t.Helper()
-	executorType := "test-connection-token-printer-" + t.Name()
-	runtimeexec.RegisterExecutor(executorType, func(context.Context, ir.Step) (runtimeexec.Executor, error) {
-		return exec, nil
-	}, nil, registry.ExecutorCapabilities{
-		Connection: func(*ir.DAG, ir.Step) string { return "work" },
-	})
-	t.Cleanup(func() {
-		runtimeexec.UnregisterExecutor(executorType)
-		registry.UnregisterExecutorCapabilities(executorType)
-	})
 	ctx := runtime.NewContext(context.Background(), &ir.DAG{Name: "connection-dag"}, "run-1", "dag.log",
 		runtime.WithConnections(conns))
 	step := ir.Step{
 		Name:           "print",
-		ExecutorConfig: ir.ExecutorConfig{Type: executorType},
+		ExecutorConfig: ir.ExecutorConfig{Type: registerConnectionExecutor(t, exec)},
 	}
 	for _, opt := range opts {
 		opt(&step)
@@ -124,6 +116,23 @@ func TestConnectionTokensMaskedInStepLog(t *testing.T) {
 	require.NoError(t, err)
 	require.NotContains(t, string(log), "issued-token")
 	require.NotContains(t, string(log), "refreshed-token")
+}
+
+// registerConnectionExecutor registers exec as an executor type whose steps
+// use connection work, and returns the type.
+func registerConnectionExecutor(t *testing.T, exec runtimeexec.Executor) string {
+	t.Helper()
+	executorType := "test-connection-executor-" + t.Name()
+	runtimeexec.RegisterExecutor(executorType, func(context.Context, ir.Step) (runtimeexec.Executor, error) {
+		return exec, nil
+	}, nil, registry.ExecutorCapabilities{
+		Connection: func(*ir.DAG, ir.Step) string { return "work" },
+	})
+	t.Cleanup(func() {
+		runtimeexec.UnregisterExecutor(executorType)
+		registry.UnregisterExecutorCapabilities(executorType)
+	})
+	return executorType
 }
 
 // The tokens a step uses are masked in what becomes its outputs and run
@@ -172,13 +181,50 @@ func TestConnectionTokensMaskedInOutput(t *testing.T) {
 		t.Parallel()
 		ctx, node := connectionNode(t, &tokenConnections{token: "issued-token"}, &tokenPrinter{fail: true})
 		require.NoError(t, node.Prepare(ctx, t.TempDir(), "run-1"))
-		require.Error(t, runtime.NewStepExecutor().Execute(ctx, node))
+		returned := runtime.NewStepExecutor().Execute(ctx, node)
 		require.NoError(t, node.Teardown())
 
-		err := node.NodeData().State.Error
-		require.ErrorContains(t, err, "server refused")
-		notTokens(t, err.Error())
+		// The run logs and returns the error the step returns, and the
+		// status records the stored one.
+		for _, err := range []error{returned, node.NodeData().State.Error} {
+			require.ErrorContains(t, err, "server refused")
+			notTokens(t, err.Error())
+		}
 	})
+}
+
+// flakyStep fails its first attempt with an error that quotes its
+// connection's token, and succeeds after.
+type flakyStep struct {
+	attempts atomic.Int32
+}
+
+func (*flakyStep) SetStdout(io.Writer)  {}
+func (*flakyStep) SetStderr(io.Writer)  {}
+func (*flakyStep) Kill(os.Signal) error { return nil }
+func (e *flakyStep) Run(context.Context) error {
+	if e.attempts.Add(1) == 1 {
+		return errors.New("server refused issued-token")
+	}
+	return nil
+}
+
+// A repeating connection step that fails once with its token in the error,
+// then succeeds, leaves the run succeeded: the masked error the step
+// returns is the one it records, so its repeat clears the run's error.
+func TestRepeatClearsMaskedError(t *testing.T) {
+	t.Parallel()
+
+	exec := &flakyStep{}
+	th := setupRunner(t)
+	plan := th.newPlan(t, ir.Step{
+		Name:           "flaky",
+		ExecutorConfig: ir.ExecutorConfig{Type: registerConnectionExecutor(t, exec)},
+		RepeatPolicy:   ir.RepeatPolicy{RepeatMode: ir.RepeatModeUntil, ExitCode: []int{0}, Limit: 3, Interval: time.Millisecond},
+	})
+	plan.contextOpts = []runtime.ContextOption{runtime.WithConnections(&tokenConnections{token: "issued-token"})}
+	plan.assertRun(t, ir.Succeeded)
+	require.EqualValues(t, 2, exec.attempts.Load())
 }
 
 // A stop of a step that waits for its connection's token, which can take a
