@@ -1088,3 +1088,29 @@ func TestToDAGRunDetailsOmitsProcessForRemoteRun(t *testing.T) {
 
 	assert.Nil(t, details.Process)
 }
+
+func TestToToolDefinitionsKeepsSource(t *testing.T) {
+	got := toToolDefinitions([]ir.ToolDefinition{
+		{Name: "a", Source: "dag:billing"},
+		{Name: "b"},
+	})
+	require.NotNil(t, got)
+	require.Len(t, *got, 2)
+	assert.Equal(t, "dag:billing", *(*got)[0].Source)
+	assert.Nil(t, (*got)[1].Source)
+}
+
+func TestToSkillDefinitionsKeepsTheVersion(t *testing.T) {
+	assert.Nil(t, toSkillDefinitions(nil))
+
+	got := toSkillDefinitions([]ir.SkillDefinition{
+		{Name: "a", Description: "About a", Hash: "h1"},
+		{Name: "b"},
+	})
+	require.NotNil(t, got)
+	require.Len(t, *got, 2)
+	assert.Equal(t, "About a", *(*got)[0].Description)
+	assert.Equal(t, "h1", *(*got)[0].Hash, "the record keeps the version of the skill")
+	assert.Nil(t, (*got)[1].Description)
+	assert.Nil(t, (*got)[1].Hash)
+}

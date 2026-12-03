@@ -33,3 +33,12 @@ type SkillFile struct {
 	// that read_skill_file returns.
 	Text *string `json:"text,omitempty"`
 }
+
+// SkillDefinition is a skill that the effective catalog of a step offered. It
+// is the record of the skill for the run.
+type SkillDefinition struct {
+	Name        string `json:"name"`
+	Description string `json:"description,omitempty"`
+	// Hash is the hash of the version of the skill that the step received.
+	Hash string `json:"hash,omitempty"`
+}

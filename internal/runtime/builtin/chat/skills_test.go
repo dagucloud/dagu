@@ -67,10 +67,12 @@ func TestExecutor_LoadSkillRoundTrip(t *testing.T) {
 	for _, msg := range executor.GetMessages() {
 		assert.NotContains(t, msg.Content, "## Skills")
 	}
+	assert.Equal(t, "skills", executor.GetToolDefinitions()[0].Source)
+	assert.Equal(t, "refund", executor.GetSkillDefinitions()[0].Name)
 }
 
 // A secret value of the run in a skill description is masked in the request,
-// as in the rest of the messages.
+// as in the rest of the messages, and in the skill record of the step.
 func TestExecutor_SkillSectionMasksSecrets(t *testing.T) {
 	t.Parallel()
 
@@ -101,6 +103,31 @@ func TestExecutor_SkillSectionMasksSecrets(t *testing.T) {
 	system := requests[0].Messages[0].Content
 	assert.Contains(t, system, "- deploy: Deploy with token *******")
 	assert.NotContains(t, system, "tok-4242")
+	assert.Equal(t, []ir.SkillDefinition{{Name: "deploy", Description: "Deploy with token *******"}},
+		executor.GetSkillDefinitions())
+}
+
+// A step with an output_schema records load_skill with its source, the
+// respond tool with none, and the version of each skill.
+func TestStructuredOutputRecordsTheSkills(t *testing.T) {
+	t.Parallel()
+
+	step := classifyStep()
+	tone := skillEntry("tone", "Be kind.")
+	tone.Hash = "h-tone"
+	step.LLM.Skills = []ir.SkillEntry{tone}
+	provider := &scriptedProvider{responses: []*llmpkg.ChatResponse{respondWith(`{"category":"refund"}`)}}
+	run := newStructuredRun(t, step, map[string]*scriptedProvider{"gpt-4o": provider})
+
+	require.NoError(t, run.Run(t))
+
+	sources := make(map[string]string)
+	for _, def := range run.executor.GetToolDefinitions() {
+		sources[def.Name] = def.Source
+	}
+	assert.Equal(t, map[string]string{"load_skill": "skills", "respond": ""}, sources)
+	assert.Equal(t, []ir.SkillDefinition{{Name: "tone", Description: "About tone", Hash: "h-tone"}},
+		run.executor.GetSkillDefinitions())
 }
 
 // read_skill_file returns the text of the snapshot, and a secret value of the

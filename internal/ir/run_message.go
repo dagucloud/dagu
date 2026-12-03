@@ -50,6 +50,10 @@ type ToolDefinition struct {
 	Name        string         `json:"name"`
 	Description string         `json:"description,omitempty"`
 	Parameters  map[string]any `json:"parameters,omitempty"`
+	// Source tells where a tool of the catalog of a chat step comes from:
+	// dag:<name> for a DAG tool, or skills for load_skill. It is empty for a
+	// tool outside that catalog, such as respond, and for an older run.
+	Source string `json:"source,omitempty"`
 }
 
 // DeduplicateSystemMessages keeps only the first system message.

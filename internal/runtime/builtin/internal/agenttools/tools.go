@@ -126,6 +126,24 @@ func (r *ToolRegistry) ToLLMTools() []llmpkg.Tool {
 	return tools
 }
 
+// ToolDefinitions lists the offered tools for the record of the step.
+func (r *ToolRegistry) ToolDefinitions() []ir.ToolDefinition {
+	if r == nil {
+		return nil
+	}
+	offered := r.ToLLMTools()
+	definitions := make([]ir.ToolDefinition, 0, len(offered))
+	for _, tool := range offered {
+		definitions = append(definitions, ir.ToolDefinition{
+			Name:        tool.Function.Name,
+			Description: tool.Function.Description,
+			Parameters:  tool.Function.Parameters,
+			Source:      r.tools[tool.Function.Name].Source,
+		})
+	}
+	return definitions
+}
+
 // GetDAGByToolName returns the DAG for a given tool name.
 func (r *ToolRegistry) GetDAGByToolName(toolName string) (*ir.DAG, bool) {
 	if r == nil {

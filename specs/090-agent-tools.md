@@ -34,10 +34,17 @@ Implemented:
   instead of a store of the versions. The limit of 4 MiB of
   [Skill list](#skill-list) bounds this text. A dispatch to a worker of a DAG
   whose steps use skills is refused, because the worker gets no skill yet.
+- The [Record](#record) and the [Skill record](#skill-record) of a
+  `chat.completion` step: the source `dag:<name>` of a DAG tool and
+  `skills` of `load_skill` and `read_skill_file`, and the name, the
+  description and the hash of each skill. A secret value of the run in the
+  description of a skill is masked, as in the system message. The tool
+  `respond` of [Spec 059](059-chat-completion.md) is not a tool of the
+  catalog and has no source.
 
-Not implemented yet: the store of the versions of a skill, the transfer of a
-skill to a worker and the [Skill record](#skill-record); the key `tool_for`;
-the inline entry of `mcp_servers`; and every key of `agent.run`. Each change that implements a
+Not implemented yet: the store of the versions of a skill and the transfer
+of a skill to a worker; the key `tool_for`; the inline entry of
+`mcp_servers`; and every key of `agent.run`. Each change that implements a
 part of this spec updates this status.
 
 ## Scope
