@@ -299,8 +299,12 @@ type DAG struct {
 	// credentials from, each named by field path. They resolve at run start
 	// and never become environment variables.
 	CredentialRefs []secretref.Ref `json:"credentialRefs,omitempty"`
-	// Connections lists the connections that the DAG's steps name, each
-	// once. A run checks each before its first step.
+	// SecretStepScope is true when a step is untrusted or has the key secrets.
+	// A step then gets only the secrets that its list names (Spec 103).
+	SecretStepScope bool `json:"secretStepScope,omitempty"`
+	// Connections lists the connections that the DAG's steps and mail
+	// accounts name, each once. A run checks each before its first step,
+	// except those marked CheckAtUse.
 	Connections []ConnectionRef `json:"connections,omitempty"`
 	// Tools declares external CLI tools that must be installed before the DAG runs.
 	Tools *ToolConfig `json:"tools,omitempty"`
@@ -329,6 +333,9 @@ type ConnectionRef struct {
 	// Origins are the scheme and host of each literal URL that
 	// http.request steps send the connection's token to, each once.
 	Origins []string `json:"origins,omitempty"`
+	// CheckAtUse reports that only mail accounts name the connection, so a
+	// run checks it when a step uses an account, not before its first step.
+	CheckAtUse bool `json:"checkAtUse,omitempty"`
 }
 
 // EnvSpan is the half-open range [Start, End) of DAG.Env indexes.
@@ -1314,6 +1321,9 @@ type SMTPConfig struct {
 	Username string              `json:"username,omitempty"`
 	Password string              `json:"password,omitempty"`
 	OAuth    *oauthconfig.Config `json:"oauth,omitempty"`
+	// Connection names the connection whose token signs in in place of
+	// Password or OAuth.
+	Connection string `json:"connection,omitempty"`
 }
 
 // MailConfig contains the mail configuration.

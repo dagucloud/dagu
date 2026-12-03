@@ -50,7 +50,7 @@ func TestDAGExecutorRefusesWorkerRunsOfOtherProjects(t *testing.T) {
 		_, ok := errors.AsType[*dispatch.DefinitionError](err)
 		assert.True(t, ok, "%s: %v", operation, err)
 		require.ErrorIs(t, err, project.ErrWorkerRun, operation)
-		assert.Contains(t, err.Error(), "project weather cannot run DAGs on workers", operation)
+		assert.Contains(t, err.Error(), "project weather cannot send scheduled or queued runs to workers yet", operation)
 	}
 	assert.Zero(t, dispatcher.dispatched, "a run sent to a worker")
 }

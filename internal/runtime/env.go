@@ -102,7 +102,7 @@ func NewEnv(ctx context.Context, step ir.Step) Env {
 // newEnvWithSteps is NewEnv with working_dir resolved against the outputs of
 // steps, which also seed the env's StepMap.
 func newEnvWithSteps(ctx context.Context, step ir.Step, steps map[string]cmnvalue.StepInfo) Env {
-	rCtx := GetDAGContext(ctx)
+	rCtx := stepDAGContext(ctx, step)
 	workingDir := resolveWorkingDir(ctx, step, rCtx, steps)
 	return newEnv(ctx, step, rCtx, workingDir, steps)
 }
@@ -114,7 +114,7 @@ func NewEnvWithError(ctx context.Context, step ir.Step) (Env, error) {
 
 // newEnvWithStepsStrict is newEnvWithSteps with strict working_dir resolution.
 func newEnvWithStepsStrict(ctx context.Context, step ir.Step, steps map[string]cmnvalue.StepInfo) (Env, error) {
-	rCtx := GetDAGContext(ctx)
+	rCtx := stepDAGContext(ctx, step)
 	workingDir, err := resolveWorkingDirStrict(ctx, step, rCtx, steps)
 	if err != nil {
 		return Env{}, err
@@ -593,7 +593,7 @@ func (e Env) MailerConfig(ctx context.Context) (mailer.Config, error) {
 	if e.DAG.SMTP == nil {
 		return mailer.Config{}, nil
 	}
-	resolver := resolverFromEnv(ctx, e)
+	resolver := resolverFromEnv(ctx, e.dagOnlyEnv())
 	got, err := resolver.Object(ctx, *e.DAG.SMTP, cmnvalue.HostConfigObjectField("smtp"))
 	if err != nil {
 		return mailer.Config{}, err
@@ -613,7 +613,7 @@ func (e Env) MailAccount(ctx context.Context, address string) (*ir.MailAccount, 
 	if account == nil {
 		return nil, fmt.Errorf("mail account %q is not configured", address)
 	}
-	resolver := resolverFromEnv(ctx, e)
+	resolver := resolverFromEnv(ctx, e.dagOnlyEnv())
 	got, err := resolver.Object(ctx, *account, cmnvalue.HostConfigObjectField("mail_accounts."+key))
 	if err != nil {
 		return nil, fmt.Errorf("mail account %q: %w", key, err)

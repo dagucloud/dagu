@@ -13,16 +13,39 @@ import (
 	"testing"
 )
 
-// SMTP is an in-process SMTP server over implicit TLS that accepts AUTH
-// LOGIN and AUTH PLAIN for one user and records delivered messages.
+// SMTP is an in-process SMTP server over implicit TLS, or STARTTLS with
+// WithSMTPSTARTTLS, that accepts AUTH LOGIN and AUTH PLAIN for one user,
+// and XOAUTH2 with WithXOAUTH2, and records delivered messages.
 type SMTP struct {
 	Host     string
 	Port     string
 	Username string
 	Password string
 
+	cfg      smtpConfig
+	tls      *tls.Config
 	mu       sync.Mutex
 	messages []Delivery
+}
+
+// SMTPOption configures StartSMTP.
+type SMTPOption func(*smtpConfig)
+
+type smtpConfig struct {
+	startTLS bool
+	// bearerPrefix, when set, makes the server take XOAUTH2.
+	bearerPrefix string
+}
+
+// WithSMTPSTARTTLS serves plain connections that upgrade with STARTTLS.
+func WithSMTPSTARTTLS() SMTPOption {
+	return func(c *smtpConfig) { c.startTLS = true }
+}
+
+// WithXOAUTH2 also takes AUTH XOAUTH2 for the user, with any bearer token
+// that starts with prefix.
+func WithXOAUTH2(prefix string) SMTPOption {
+	return func(c *smtpConfig) { c.bearerPrefix = prefix }
 }
 
 // Delivery is one message the server accepted.
@@ -33,14 +56,23 @@ type Delivery struct {
 }
 
 // StartSMTP starts a server that stops when the test ends.
-func StartSMTP(t testing.TB) *SMTP {
+func StartSMTP(t testing.TB, options ...SMTPOption) *SMTP {
 	t.Helper()
-	listener, err := tls.Listen("tcp", "127.0.0.1:0", ServerTLSConfig(t))
+	s := &SMTP{Username: "user@example.com", Password: "password", tls: ServerTLSConfig(t)}
+	for _, option := range options {
+		option(&s.cfg)
+	}
+	var listener net.Listener
+	var err error
+	if s.cfg.startTLS {
+		listener, err = net.Listen("tcp", "127.0.0.1:0")
+	} else {
+		listener, err = tls.Listen("tcp", "127.0.0.1:0", s.tls)
+	}
 	if err != nil {
 		t.Fatalf("listen: %v", err)
 	}
 	t.Cleanup(func() { _ = listener.Close() })
-	s := &SMTP{Username: "user@example.com", Password: "password"}
 	s.Host, s.Port = splitAddr(t, listener.Addr())
 	go func() {
 		for {
@@ -54,6 +86,11 @@ func StartSMTP(t testing.TB) *SMTP {
 	return s
 }
 
+// Certificate returns the DER certificate the server presents.
+func (s *SMTP) Certificate() []byte {
+	return s.tls.Certificates[0].Certificate[0]
+}
+
 // Deliveries returns the messages accepted so far.
 func (s *SMTP) Deliveries() []Delivery {
 	s.mu.Lock()
@@ -65,6 +102,11 @@ func (s *SMTP) serve(conn net.Conn) {
 	defer func() { _ = conn.Close() }()
 	reader := bufio.NewReader(conn)
 	writer := bufio.NewWriter(conn)
+	secure := !s.cfg.startTLS
+	mechanisms := "AUTH LOGIN PLAIN"
+	if s.cfg.bearerPrefix != "" {
+		mechanisms += " XOAUTH2"
+	}
 	reply := func(line string) {
 		_, _ = writer.WriteString(line + "\r\n")
 		_ = writer.Flush()
@@ -90,7 +132,23 @@ func (s *SMTP) serve(conn net.Conn) {
 		switch {
 		case strings.HasPrefix(command, "EHLO"), strings.HasPrefix(command, "HELO"):
 			reply("250-mailtest")
-			reply("250 AUTH LOGIN PLAIN")
+			if !secure {
+				reply("250-STARTTLS")
+			}
+			reply("250 " + mechanisms)
+		case command == "STARTTLS" && !secure:
+			reply("220 Ready to start TLS")
+			tlsConn := tls.Server(conn, s.tls)
+			if err := tlsConn.Handshake(); err != nil {
+				return
+			}
+			conn, secure = tlsConn, true
+			reader, writer = bufio.NewReader(conn), bufio.NewWriter(conn)
+			continue
+		case strings.HasPrefix(command, "AUTH XOAUTH2 ") && s.cfg.bearerPrefix != "":
+			fields := strings.Split(decode(strings.TrimSpace(line[len("AUTH XOAUTH2 "):])), "\x01")
+			token, _ := strings.CutPrefix(fields[min(1, len(fields)-1)], "auth=Bearer ")
+			authenticated = fields[0] == "user="+s.Username && strings.HasPrefix(token, s.cfg.bearerPrefix)
 		case strings.HasPrefix(command, "AUTH LOGIN"):
 			reply("334 VXNlcm5hbWU6")
 			user, _ := readLine()

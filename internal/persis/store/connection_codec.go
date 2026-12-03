@@ -86,6 +86,8 @@ type tokenStateRecord struct {
 	RefreshedAt      time.Time `json:"refreshed_at,omitzero"`
 	// RefreshErrors hold provider errors, which carry no secret.
 	RefreshErrors map[string]refreshErrorRecord `json:"refresh_errors,omitempty"`
+	// ImportHash is a one-way hash of a refresh token, not the token.
+	ImportHash string `json:"import_hash,omitempty"`
 }
 
 type refreshErrorRecord struct {
@@ -263,6 +265,7 @@ func (c connectionCodec) tokenStateToRecord(state *connection.TokenState) (*toke
 		Generation:       state.Generation,
 		RefreshedAt:      state.RefreshedAt,
 		ConfirmedSession: state.ConfirmedSession,
+		ImportHash:       state.ImportHash,
 	}
 	for resource, e := range state.RefreshErrors {
 		if rec.RefreshErrors == nil {
@@ -305,6 +308,7 @@ func (c connectionCodec) tokenStateFromRecord(rec *tokenStateRecord) (*connectio
 		Generation:       rec.Generation,
 		RefreshedAt:      rec.RefreshedAt,
 		ConfirmedSession: rec.ConfirmedSession,
+		ImportHash:       rec.ImportHash,
 	}
 	for resource, e := range rec.RefreshErrors {
 		if state.RefreshErrors == nil {

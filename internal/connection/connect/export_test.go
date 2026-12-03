@@ -26,3 +26,19 @@ func SetCallContext(cfg *Config, fn func(context.Context) (context.Context, cont
 func SameClient(a, b *connection.App) bool {
 	return sameClient(a, b)
 }
+
+// SetPollWait makes an engine built from cfg wait between the polls of a
+// device code session on the channel that fn returns for each interval.
+func SetPollWait(cfg *Config, fn func(time.Duration) <-chan time.Time) {
+	cfg.after = fn
+}
+
+// AwaitPolls waits until no device code poll of e runs.
+func AwaitPolls(e *Engine) {
+	for range cap(e.devicePolls) {
+		e.devicePolls <- struct{}{}
+	}
+	for range cap(e.devicePolls) {
+		<-e.devicePolls
+	}
+}

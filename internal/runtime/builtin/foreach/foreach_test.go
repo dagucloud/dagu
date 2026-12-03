@@ -394,3 +394,32 @@ func TestBodyStepsDropForeachTraceContext(t *testing.T) {
 	_, ok = body.Scope.Get(runenv.EnvKeyTraceState)
 	assert.False(t, ok)
 }
+
+// Spec 103, "Step scope": a foreach step hands its items to body steps that
+// get no secret, so in a DAG with step scope its items resolve without one,
+// whatever the foreach step lists.
+func TestExpandItemsWithoutSecrets(t *testing.T) {
+	t.Parallel()
+
+	expand := func(scoped bool) ([]expandedItem, error) {
+		step := ir.Step{Name: "each", Foreach: &ir.ForeachConfig{As: "item", Items: []any{"${GIT_TOKEN}"}}}
+		if scoped {
+			step.Secrets = []string{"GIT_TOKEN"}
+		}
+		dag := &ir.DAG{Name: "each", Steps: []ir.Step{step}}
+		ctx := runtime.NewContext(context.Background(), dag, "run-1", "",
+			runtime.WithSecrets([]string{"GIT_TOKEN=git-value"}))
+		ctx = runtime.WithEnv(ctx, runtime.NewEnv(ctx, step))
+		return (&foreachExecutor{step: step}).expandItems(ctx)
+	}
+
+	items, err := expand(true)
+	require.NoError(t, err)
+	require.Len(t, items, 1)
+	assert.Equal(t, "${GIT_TOKEN}", items[0].value, "the reference finds no secret")
+
+	items, err = expand(false)
+	require.NoError(t, err)
+	require.Len(t, items, 1)
+	assert.Equal(t, "git-value", items[0].value, "a DAG without step scope keeps Spec 069")
+}

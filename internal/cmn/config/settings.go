@@ -58,7 +58,8 @@ type Setting struct {
 // defaults. A key that Load filled from a deprecated key or variable reports
 // the deprecated value and its source instead. auth.mode reports the mode
 // cfg runs in, and an unset peer.insecure the value Load resolved. Keys for projects are left out while projects are off.
-// Secret values are masked. cfg is the Config that Load returned.
+// The keys of the file-only block agent_tools follow, with the values that
+// apply. Secret values are masked. cfg is the Config that Load returned.
 func (l *ConfigLoader) Settings(cfg *Config) []Setting {
 	type keyInfo struct {
 		secret bool
@@ -108,7 +109,7 @@ func (l *ConfigLoader) Settings(cfg *Config) []Setting {
 			Source: source,
 		})
 	}
-	return settings
+	return append(settings, cfg.AgentTools.settings()...)
 }
 
 // envNames returns the environment variables that set key, in the order

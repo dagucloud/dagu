@@ -157,6 +157,51 @@ func TestMailAccountsErrors(t *testing.T) {
 			account: "{imap: {host: h, tls: true}, password: p}",
 			wantErr: `mail account "ops@example.com": unknown field "imap.tls"`,
 		},
+		{
+			name:    "ConnectionAndPassword",
+			account: "{imap: {host: h}, connection: ops-mail, password: p}",
+			wantErr: `mail account "ops@example.com": connection cannot be combined with password or oauth`,
+		},
+		{
+			name:    "ConnectionAndOAuth",
+			account: "{imap: {host: h}, connection: ops-mail, oauth: {provider: microsoft_refresh, client_id: c, refresh_token: r}}",
+			wantErr: `mail account "ops@example.com": connection cannot be combined with password or oauth`,
+		},
+		{
+			name:    "ConnectionAndEmptyPassword",
+			account: "{imap: {host: h}, connection: ops-mail, password: ''}",
+			wantErr: `mail account "ops@example.com": connection cannot be combined with password or oauth`,
+		},
+		{
+			name:    "EmptyConnection",
+			account: "{imap: {host: h}, connection: '', password: p}",
+			wantErr: `mail account "ops@example.com": connection cannot be combined with password or oauth`,
+		},
+		{
+			name:    "ConnectionReference",
+			account: "{imap: {host: h}, connection: '${CONN}'}",
+			wantErr: `mail account "ops@example.com": connection "${CONN}" must be a literal name, not a reference`,
+		},
+		{
+			name:    "ConnectionSkipsTLSVerify",
+			account: "{imap: {host: h}, smtp: {host: s, skip_tls_verify: true}, connection: ops-mail}",
+			wantErr: `mail account "ops@example.com": smtp.skip_tls_verify cannot be combined with connection`,
+		},
+		{
+			name:    "ConnectionHostlessSMTPSkipsTLSVerify",
+			account: "{imap: {host: h}, smtp: {skip_tls_verify: true}, connection: ops-mail}",
+			wantErr: `mail account "ops@example.com": smtp.skip_tls_verify cannot be combined with connection`,
+		},
+		{
+			name:    "ConnectionHostlessSMTPPinsCertificate",
+			account: "{imap: {host: h}, smtp: {tls_cert_sha256: '" + strings.Repeat("ab", 32) + "'}, connection: ops-mail}",
+			wantErr: `mail account "ops@example.com": smtp.tls_cert_sha256 cannot be combined with connection`,
+		},
+		{
+			name:    "ConnectionPinsCertificate",
+			account: "{imap: {host: h, tls_cert_sha256: '" + strings.Repeat("ab", 32) + "'}, connection: ops-mail}",
+			wantErr: `mail account "ops@example.com": imap.tls_cert_sha256 cannot be combined with connection`,
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

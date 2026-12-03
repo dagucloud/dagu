@@ -4,11 +4,18 @@
 
 Partially implemented.
 
-One part is built: `dagu validate` rejects a secret `ref` that starts with `ai/`, as
-[Spec 069](069-secrets-providers.md) also states.
+Dagu has the step key `secrets` and step scope, with the checks of `dagu validate` for the key. A
+worker still resolves each registry secret when the run starts: the request for the value when a
+step that lists the secret starts, in [Resolution](#resolution), is not implemented yet. In a DAG
+of `type: agent`, `dagu validate` rejects the step key `secrets` for now, naming the step, so such
+a DAG has no step scope and each of its steps gets every secret of the run.
 
-No version of Dagu reads the other keys of this spec yet. `dagu validate` rejects the step keys
-`secrets` and `untrusted`, and a configuration that sets the block `untrusted` has no effect.
+Dagu has the step key `untrusted`, the configuration block `untrusted`, and the runtime path of an
+untrusted step: its isolation as the restricted user on Linux and the handoff of the work directory
+to that user. On another system, an untrusted step runs only with `untrusted.isolation: off`. The
+action `agent.run` does not exist yet, so no DAG is an agent DAG, and no step is untrusted by
+default. For now, `dagu validate` also rejects `untrusted: true` on a handler step and on a step of a
+DAG of `type: agent`, naming the step.
 
 ## Scope
 
@@ -114,10 +121,15 @@ steps:
   the key on each step.
 - `secrets` on a step in the body of a `foreach` step. The error has the path
   `<step>.foreach.steps[<i>].secrets`.
-- a `ref` that starts with `ai/`. The AI feature of Spec 093 owns this prefix, and no DAG can read
-  it.
-- in a DAG with step scope, a reference `${NAME}` to a secret, in a field of a step that does not
-  list `NAME`. The error names the step, the field and the name.
+- `secrets` on a `foreach` step. The error names the step.
+- in a DAG with step scope, a reference `${NAME}` to a secret, or to the process variable that a
+  secret with provider `env` reads, in a field of a step that does not list the secret. The error
+  names the step, the field and the secret.
+- in a DAG with step scope, such a reference in `env`, `foreach.items` or `foreach.key` of a
+  `foreach` step. The error names the step, the field and the secret.
+- in a DAG with step scope, a reference `${NAME}` to a secret, or to the process variable that a
+  secret with provider `env` reads, in a DAG-level field that reaches every step. See [Step
+  scope](#step-scope). The error names the field and the secret.
 
 ### Step scope
 
@@ -129,8 +141,40 @@ steps:
 An agent DAG always has step scope, because its agent step is untrusted.
 
 A secret that a step gets is a variable of the step process and a value for `${NAME}` in the fields
-of the step. A secret that the step does not get is absent from both. Dagu masks the values of all
-secrets of the run in every log and every record, as in Spec 069.
+of the step. A secret that the step does not get is absent from both. In a DAG with step scope, a
+`foreach` step gets no secret, so what it hands to the steps of its body, its `env`, its items and
+its key, is resolved without secrets. Dagu masks the values of all secrets of the run in every log
+and every record, as in Spec 069.
+
+A DAG-level field reaches every step, unless only Dagu reads it and never hands its value to a
+process. In a DAG with step scope, a reference in such a field to a secret, or to the process
+variable that a secret with provider `env` reads, is a validation error, and the field gives no
+step a secret through such a reference. These DAG-level fields reach every step:
+
+- `env`, `dotenv`, `params` with their defaults and evals, `shell`, `shell_args` and `working_dir`
+- `container`, the container in which steps run
+- `ssh.shell`, the remote shell that runs the command of each step
+- `preconditions`, which gate every step and run outside any step, so they get no secret
+
+Only Dagu reads these DAG-level fields, and they resolve with every secret of the DAG, as in Spec
+069, also in a DAG with step scope:
+
+- the SSH login: `ssh` except `shell`
+- `smtp`, `mail_accounts`, `error_mail`, `info_mail` and `wait_mail`, also when a mail step signs
+  in with them
+- `registry_auths` and `s3`
+
+A DAG-level default that becomes part of a step, such as `defaults`, the `redis`, `harness` and
+`kubernetes` defaults of a step of that type, or the definition in `harnesses` that a harness step
+uses, is a field of that step.
+
+Step scope follows the name of a secret and where a value comes from. These stay outside it:
+
+- A secret with provider `env` is a variable of the Dagu process. Step scope does not hide it from a
+  step that reads the environment of that process by other means.
+- Dagu does not check a dotenv file for secret values.
+- Dagu does not check a value computed at run time, such as a command substitution or an eval that
+  reads a file.
 
 ### Resolution
 
@@ -179,7 +223,7 @@ A process with no coordinator resolves a registry secret when the run starts.
 ### The key
 
 `untrusted: true` marks a step as untrusted, and `untrusted: false` marks it as trusted. The key is
-valid only on a step that runs a process.
+valid only on a step that runs a process on the Dagu host.
 
 An `agent.run` step with a CLI provider is always untrusted. The key `untrusted` is redundant on
 it, and `untrusted: false` on it is a validation error.
@@ -187,7 +231,9 @@ it, and `untrusted: false` on it is a validation error.
 `dagu validate` also rejects `untrusted`:
 
 - on a step with another action
-- on a step with `container`
+- on a step whose process runs in a container or on another host: a step with `container` or
+  `nodes`, a step that the DAG `container` or the DAG `ssh` runs, and a `harness.run` step whose
+  harness connects to a remote agent
 - in `defaults`. The error names the path `defaults.untrusted` and tells the author to set the key
   on each step.
 - on a step in the body of a `foreach` step. The error has the path
@@ -316,6 +362,20 @@ The rules, in order:
    untrusted step "verify": the working directory /srv is not in the work directory of the run
    ```
 
+   The restricted user MUST be able to pass each folder above the work directory, by its mode and
+   its access ACL, as the kernel checks them. A folder of the worker user at
+   `paths.dag_run_work_dir` or below it that it cannot pass, and that has no access ACL, gets an
+   access ACL until the step ends. The ACL keeps the permissions of the owner, the group and
+   others, and adds the entry `user:<uid>:--x`, so only the restricted user gains access. When the
+   step ends, the folder gets its mode back, and then the ACL is removed. Dagu makes these folders
+   with the mode `0750`, which the restricted user cannot pass. A file system without POSIX ACLs
+   fails the step when a folder needs the entry. Any other folder that the restricted user cannot
+   pass fails the step:
+
+   ```text
+   untrusted step "verify": reach the work directory /data/run: the folder /data has the mode 0700: the restricted user cannot pass it
+   ```
+
 3. **Files.** Before the process starts, Dagu makes the restricted user the owner of every file and
    folder of the work directory, with these exceptions:
    - Each entry named `.git`, and everything in it, keeps the worker user as owner. The restricted
@@ -366,8 +426,10 @@ The rules, in order:
 
 6. **Files of the attempt.** The MCP config of the attempt (Spec 091) holds the secret of the tool
    bridge. The restricted user owns it, with the mode `0400`. The restricted user can read and
-   cannot write the skills folder (Spec 091) and the script of the step. It can write the file of
-   `DAGU_OUTPUT_FILE`.
+   cannot write the skills folder (Spec 091) and the script of the step, and can run the script.
+   The script keeps the worker user as owner and gets the group of the restricted user with the
+   mode `0550`, so only the worker user and the members of that group can read it. The restricted
+   user can write the file of `DAGU_OUTPUT_FILE`.
 
 7. **End.** The step ends after a success, a failure, a timeout or a stop. Dagu then sends
    `SIGKILL` to every process of the restricted user: every thread group that has a live task of
@@ -377,6 +439,15 @@ The rules, in order:
    step. The host MUST set `kernel.yama.ptrace_scope` to 1 or more, so that no process of the
    restricted user can trace the process that sends this `SIGKILL`. Otherwise an untrusted step
    with isolation fails before it starts.
+
+   Before the end, when a root process of the step ends while no other root process of the step
+   runs or starts, Dagu also sends `SIGKILL` to every process of the restricted user, as at the
+   end, and waits until no live task of that user is left. So a process that the root process left
+   cannot keep the output of the step open, and the step ends. This happens before the next root
+   process of the step starts, as between the commands of a step with several commands. A root
+   process of the step starts only when Dagu can watch it, and, when no other root process of the
+   step runs or starts, only once no process of the restricted user is left. Otherwise its start
+   fails.
 
 8. **Checks at the end.** Dagu checks the work directory before it gives it back. It fails the step
    and removes the entry for each of these entries of the restricted user:
@@ -489,10 +560,32 @@ An untrusted step can leave files behind that a later trusted step reads. Dagu c
 - **`.git`.** The restricted user cannot write, rename or replace `.git` or a git folder. See rule 3
   of [Isolation](#isolation).
 - **`HOME` and `XDG_` folders.** With isolation, the restricted user may be able to write the `HOME`
-  of the worker or an `XDG_` folder. So each trusted step of the run gets a private `HOME` and
-  private `XDG_` folders, with the mode `0700`, owned by the worker user. The steps of a child run
-  that an untrusted step started get them too, and the git setting below. The agent cannot plant a
-  file that a later trusted step reads, such as `.gitconfig`.
+  of the worker or an `XDG_` folder, its default below `HOME` included, or replace one through a
+  folder or a link on the way. A folder with an access ACL counts as one it can write. So does a
+  folder in the work directory of the run, or one that a link in it leads to: the restricted user
+  owns it during an untrusted step, and the restore keeps what it wrote there. A relative path
+  counts from the working directory of the step. For a relative `XDG_` value, Dagu checks that
+  path and also the default below `HOME`, which a program that follows the XDG Base Directory
+  Specification reads instead. Then each trusted step of the run gets a new private `HOME`, with
+  the mode `0700`, owned by the worker user, and `XDG_` variables that name folders below it. Dagu
+  does not make these folders; a command makes them as it needs them. Dagu removes the private
+  `HOME` when the step ends. A temp folder of the worker that would let the restricted user replace
+  the private `HOME` fails the step. The steps of a child run that an untrusted step started get
+  them too, and the git setting below. The agent cannot plant a file that a later trusted step
+  reads, such as `.gitconfig`.
+
+  A step with a private `HOME` does not see the files of the `HOME` of the worker, so a trusted
+  step with no model connection does not find the CLI's own sign-in there ([Spec
+  093](093-model-connections.md#policy)). The check stays: such a sign-in is a file that the
+  restricted user could have changed. The step log names the private `HOME`, the folder and the
+  reason:
+
+  ```text
+  untrusted: this trusted step runs with the private HOME /tmp/dagu-home-1234, without the files of the HOME of the worker, such as the CLI's own sign-in: the restricted user can write or replace /tmp, or a folder or a link on the way to it. To keep the HOME of the worker, put it and its XDG_ folders outside the work directory of the run, where only the worker user can write.
+  ```
+
+  A `HOME` and `XDG_` folders that pass the check stay, with the sign-in in them. A run without
+  isolation, or without an untrusted step, keeps the `HOME` of every step.
 - **Bare repositories.** In a run with an untrusted step, every process gets the git setting
   `safe.bareRepository=explicit`. Dagu adds it through `GIT_CONFIG_COUNT`, `GIT_CONFIG_KEY_<n>` and
   `GIT_CONFIG_VALUE_<n>`, after the entries these variables already have. Git reads
@@ -506,11 +599,11 @@ An untrusted step can leave files behind that a later trusted step reads. Dagu c
 - a name in a step `secrets` list that the DAG does not declare, or that appears twice
 - `secrets` on an untrusted step, including `untrusted: true` with `secrets`
 - `secrets` on a step that runs a process and has no key `untrusted`, in an agent DAG
-- a secret `ref` that starts with `ai/`
 - a reference `${NAME}` to a secret that the step does not get, in a DAG with step scope
-- `untrusted` on a step that does not run a process, on a step with `container`, or in `defaults`
+- `untrusted` on a step that does not run a process on the Dagu host, or in `defaults`
 - `secrets` in `defaults`
-- `untrusted` or `secrets` on a step in the body of a `foreach` step
+- `untrusted` or `secrets` on a step in the body of a `foreach` step, and `secrets` on a `foreach`
+  step
 - `untrusted: false` on an `agent.run` step with a CLI provider
 
 These cases stop a process at start with exit code 1:
@@ -549,13 +642,9 @@ Each item has a default. The default applies until the owner decides.
 
 ## Conformance
 
-Black-box tests go in `conformance/spec103_untrusted_steps/`. No test is there yet.
-
-The built part has this test:
-
-| Test | Proves |
-| --- | --- |
-| `TestSecretValidation` (`conformance/spec069_secrets/`) | `dagu validate` rejects a secret `ref` that starts with `ai/`. |
+Black-box tests go in `conformance/spec103_untrusted_steps/`. They cover an untrusted step without
+isolation and with `untrusted.isolation: off`, the errors of the block `untrusted`, and the errors of
+`dagu validate` for the key `untrusted`.
 
 A test that switches to the restricted user needs Linux, user ID 0 and the no-new-privileges flag.
 It skips on other hosts. Run these tests in a root container with the no-new-privileges flag.

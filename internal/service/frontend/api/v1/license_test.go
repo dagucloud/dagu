@@ -215,10 +215,8 @@ func pendingConsole() http.Handler {
 	})
 }
 
-// Uses t.Setenv because a license set in the environment blocks connecting.
 func TestLicenseConnect(t *testing.T) {
-	t.Setenv("DAGU_LICENSE", "")
-	t.Setenv("DAGU_LICENSE_KEY", "")
+	t.Parallel()
 
 	manager, _ := newCloudLicenseManager(t, pendingConsole())
 	server := test.SetupServer(t, test.WithServerOptions(frontend.WithLicenseManager(manager)))
@@ -267,11 +265,9 @@ func TestLicenseConnect_Conflicts(t *testing.T) {
 
 // Choosing what to report when connecting starts reporting once the license
 // is installed, and the approval page learns the level in effect from the
-// connect URL. Uses t.Setenv because a license set in the environment blocks
-// connecting; the subtests run in parallel with one another under it.
+// connect URL.
 func TestLicenseConnect_Report(t *testing.T) {
-	t.Setenv("DAGU_LICENSE", "")
-	t.Setenv("DAGU_LICENSE_KEY", "")
+	t.Parallel()
 
 	connectServer := func(t *testing.T, manager *license.Manager, monitoring *cloudreport.Monitoring) test.Server {
 		t.Helper()
@@ -992,12 +988,9 @@ func TestLicenseMonitoring_Audit(t *testing.T) {
 }
 
 // Choosing remote access when connecting sets the level MCP calls get once
-// the license is installed, unless configuration sets it. Uses t.Setenv
-// because a license set in the environment blocks connecting; the subtests
-// run in parallel with one another under it.
+// the license is installed, unless configuration sets it.
 func TestLicenseConnect_RemoteAccess(t *testing.T) {
-	t.Setenv("DAGU_LICENSE", "")
-	t.Setenv("DAGU_LICENSE_KEY", "")
+	t.Parallel()
 
 	connectServer := func(t *testing.T, cloud config.CloudConfig) test.Server {
 		t.Helper()

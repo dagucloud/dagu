@@ -14,7 +14,6 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"sync"
 	"syscall"
@@ -384,7 +383,7 @@ func (l *dirLock) TryLock() error {
 		}
 		return nil
 	} else if !os.IsNotExist(err) {
-		if isRetryableLockStateError(err) {
+		if fileutil.IsTransientFileError(err) {
 			return ErrLockConflict
 		}
 		return fmt.Errorf("failed to check lock status: %w", err)
@@ -530,7 +529,7 @@ func staleLockError(err error) error {
 	switch {
 	case err == nil:
 		return nil
-	case errors.Is(err, ErrLockConflict), os.IsNotExist(err), os.IsExist(err), isRetryableLockStateError(err):
+	case errors.Is(err, ErrLockConflict), os.IsNotExist(err), os.IsExist(err), fileutil.IsTransientFileError(err):
 		return ErrLockConflict
 	default:
 		return fmt.Errorf("failed to remove stale lock: %w", err)
@@ -623,7 +622,7 @@ func (l *dirLock) createLock(start time.Time) error {
 		return fmt.Errorf("failed to create target directory: %w", err)
 	}
 	if err := os.Mkdir(l.lockPath, 0700); err != nil {
-		if os.IsExist(err) || isRetryableLockStateError(err) {
+		if os.IsExist(err) || fileutil.IsTransientFileError(err) {
 			return ErrLockConflict
 		}
 		return fmt.Errorf("failed to create lock directory: %w", err)
@@ -650,7 +649,7 @@ func (l *dirLock) createLock(start time.Time) error {
 		// only an empty directory never removes a held lock.
 		_ = fileutil.Remove(ownerPath)
 		_ = fileutil.Remove(l.lockPath)
-		if isRetryableLockStateError(err) {
+		if fileutil.IsTransientFileError(err) {
 			return ErrLockConflict
 		}
 		return fmt.Errorf("failed to write lock token: %w", err)
@@ -665,7 +664,7 @@ func (l *dirLock) createLock(start time.Time) error {
 	entries, err := os.ReadDir(l.lockPath)
 	if err != nil || !containsEntry(entries, ownerFile) || staleLockMarker(withoutEntry(entries, ownerFile)) != "" {
 		l.abandonLock(ownerPath)
-		if err != nil && !isLostClaimError(err) && !isRetryableLockStateError(err) {
+		if err != nil && !isLostClaimError(err) && !fileutil.IsTransientFileError(err) {
 			return fmt.Errorf("failed to verify lock directory: %w", err)
 		}
 		return ErrLockConflict
@@ -692,17 +691,6 @@ func (l *dirLock) abandonLock(ownerPath string) {
 	if fileutil.Remove(ownerPath) == nil {
 		_ = fileutil.Remove(l.lockPath)
 	}
-}
-
-func isRetryableLockStateError(err error) bool {
-	if err == nil || runtime.GOOS != "windows" {
-		return false
-	}
-	msg := strings.ToLower(err.Error())
-	return strings.Contains(msg, "access is denied") ||
-		strings.Contains(msg, "cannot access the file") ||
-		strings.Contains(msg, "sharing violation") ||
-		strings.Contains(msg, "used by another process")
 }
 
 // Lock acquires lock, blocking until available or context is cancelled

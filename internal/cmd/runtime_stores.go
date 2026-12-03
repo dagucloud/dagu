@@ -8,6 +8,8 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/build"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
+	"github.com/dagucloud/dagu/v2/internal/connection/broker"
+	"github.com/dagucloud/dagu/v2/internal/connection/mailauth"
 	"github.com/dagucloud/dagu/v2/internal/connection/statusevent"
 	"github.com/dagucloud/dagu/v2/internal/eventstore"
 	"github.com/dagucloud/dagu/v2/internal/inventory"
@@ -93,6 +95,26 @@ func (c *Context) connectionStatusRecorder(service string) *statusevent.Recorder
 	return statusevent.New(cfg)
 }
 
+// notificationConnections returns where the scheduler's notifications get
+// the notification connection and its tokens, or nil while connections are
+// off or their store cannot be opened.
+func (c *Context) notificationConnections() broker.Connections {
+	if !c.Config.ConnectionsEnabled || c.serverStores == nil {
+		return nil
+	}
+	store, err := c.serverStores.ConnectionStore()
+	if err == nil {
+		var conns broker.Connections
+		conns, err = mailauth.NewNotificationConnections(store, c.serverStores.ConnectionLocks(),
+			c.connectionStatusRecorder(eventstore.SourceServiceScheduler).Record)
+		if err == nil {
+			return conns
+		}
+	}
+	logger.Warn(c, "The notification connection is unavailable to the scheduler", tag.Error(err))
+	return nil
+}
+
 // connectionsFor returns the checker of the connections of a run that
 // workerID executes. A run on a worker is not checked against this host's
 // connection store, as a worker's in-process runs are not.
@@ -171,13 +193,8 @@ func (c *Context) workerNodeStore() (*store.WorkerNodeStore, error) {
 }
 
 // runtimeWorkerNodeStore returns the worker nodes for runs, or nil when the
-// backend cannot hold them. A run that cannot go to workers, as one of a
-// project other than the default one or of a library DAG cannot, has no
-// worker nodes, so its steps never match a node they cannot run on.
+// backend cannot hold them.
 func (c *Context) runtimeWorkerNodeStore() inventory.WorkerNodeStore {
-	if c.checkProjectDispatch() != nil {
-		return nil
-	}
 	workers, err := c.workerNodeStore()
 	if err != nil {
 		logger.Warn(c, "Worker nodes are unavailable", tag.Error(err))

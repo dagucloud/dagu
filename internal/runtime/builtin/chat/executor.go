@@ -28,6 +28,7 @@ import (
 	_ "github.com/dagucloud/dagu/v2/internal/llm/allproviders"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
 	"github.com/dagucloud/dagu/v2/internal/runtime/builtin/internal/agentstep"
+	"github.com/dagucloud/dagu/v2/internal/runtime/builtin/internal/agenttools"
 	"github.com/dagucloud/dagu/v2/internal/runtime/executor"
 )
 
@@ -90,8 +91,8 @@ type Executor struct {
 	filesChars int
 
 	// Tool calling support
-	toolRegistry *ToolRegistry
-	toolExecutor *ToolExecutor
+	toolRegistry *agenttools.ToolRegistry
+	toolExecutor *agenttools.ToolExecutor
 
 	// Collected sub-runs from tool executions for UI drill-down
 	collectedSubRuns []ir.SubDAGRun
@@ -114,6 +115,13 @@ func (e *Executor) retryConfig() llmpkg.LogicalRetryConfig {
 		return e.retry
 	}
 	return llmpkg.DefaultLogicalRetryConfig()
+}
+
+// newToolExecutor makes the executor of the tool calls of an attempt.
+func (e *Executor) newToolExecutor(ctx context.Context, workDir string, cfg *ir.LLMConfig) *agenttools.ToolExecutor {
+	executor := agenttools.NewToolExecutor(e.toolRegistry, workDir)
+	executor.SetResultLimit(agenttools.ToolResultMaxBytes(ctx, cfg))
+	return executor
 }
 
 // newChatExecutor creates a new chat executor from a step configuration.
@@ -188,7 +196,7 @@ func newChatExecutor(ctx context.Context, step ir.Step) (executor.Executor, erro
 
 	// Initialize tool registry if tools are configured
 	if cfg.HasTools() {
-		registry, err := NewToolRegistry(ctx, cfg.Tools)
+		registry, err := agenttools.BuildToolRegistry(ctx, cfg)
 		if err != nil {
 			return nil, fmt.Errorf("failed to initialize tool registry: %w", err)
 		}
@@ -594,7 +602,7 @@ func (e *Executor) runWithToolsForModel(ctx context.Context, provider llmpkg.Pro
 	workDir := runtime.GetEnv(ctx).WorkingDir
 
 	// Initialize tool executor for running DAGs
-	e.toolExecutor = NewToolExecutor(e.toolRegistry, workDir)
+	e.toolExecutor = e.newToolExecutor(ctx, workDir, cfg)
 
 	// Get tools in LLM format
 	tools := e.toolRegistry.ToLLMTools()
@@ -830,11 +838,8 @@ func (e *Executor) processToolCalls(
 		result := tcr.Result
 		toolMsg := ir.LLMMessage{
 			Role:       ir.LLMRoleTool,
-			Content:    result.Content,
+			Content:    e.toolExecutor.MessageContent(result),
 			ToolCallID: result.ToolCallID,
-		}
-		if result.Error != "" {
-			toolMsg.Content = fmt.Sprintf("Error: %s", result.Error)
 		}
 		conv.add(toolMsg, nil)
 

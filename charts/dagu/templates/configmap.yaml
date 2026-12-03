@@ -30,6 +30,20 @@
 {{- end }}
 {{- end }}
 {{- end }}
+{{- /* A worker invite needs the coordinator's built-in CA and TLS, which Dagu
+     checks at start, so the render fails instead. */}}
+{{- if .Values.worker.inviteSecret }}
+{{- /* The values Dagu reads as true. */}}
+{{- $true := list "1" "t" "T" "true" "True" "TRUE" }}
+{{- range .Values.extraEnv }}
+{{- if has .name (list "DAGU_PEER_CERT_FILE" "DAGU_PEER_KEY_FILE" "DAGU_PEER_CLIENT_CA_FILE" "DAGU_WORKER_INVITE") }}
+{{- fail (printf "extraEnv entry %q must not be set when worker.inviteSecret is set" .name) }}
+{{- end }}
+{{- if and (has .name (list "DAGU_PEER_INSECURE" "DAGU_PEER_SKIP_TLS_VERIFY")) (has (toString .value) $true) }}
+{{- fail (printf "extraEnv entry %q must not be true when worker.inviteSecret is set" .name) }}
+{{- end }}
+{{- end }}
+{{- end }}
 {{- if .Values.auth.oidc.enabled }}
 {{- if ne .Values.auth.mode "builtin" }}
 {{- fail "auth.oidc.enabled requires auth.mode=builtin" }}

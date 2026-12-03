@@ -176,6 +176,9 @@ func (u *upState) repair(ctx context.Context) error {
 // longer than tolerance counts as active time, when an interval is already
 // recorded. now bounds the buckets that the tiers keep.
 func (u *upState) add(a, b, tolerance, now int64) error {
+	// An interval of days puts thousands of minute lines in a few files,
+	// which then open once each.
+	defer u.st.hold()()
 	run := a // the start of the run, before the gap and the overlap
 	if u.since != 0 && a > u.to && a-u.to <= tolerance {
 		a = u.to

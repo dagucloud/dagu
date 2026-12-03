@@ -24,6 +24,12 @@ func SetCancelRequestPollForTest(a *Agent, interval time.Duration) {
 	a.cancelRequestPoll = interval
 }
 
+// SetStopResendForTest makes the agent send a stop that is under way again
+// at interval instead of the default interval.
+func SetStopResendForTest(a *Agent, interval time.Duration) {
+	a.stopResend = interval
+}
+
 // RetryNodesForTest returns runtime retry nodes for the supplied DAG and status.
 func RetryNodesForTest(dag *ir.DAG, status *ir.DAGRunStatus) ([]*runtime.Node, error) {
 	a := &Agent{

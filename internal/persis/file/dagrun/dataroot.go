@@ -33,6 +33,10 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/persis/file/runpath"
 )
 
+// LockStaleThreshold is how long the lock shared by every run of a DAG
+// outlives a holder that stopped renewing it, such as an interrupted command.
+const LockStaleThreshold = 30 * time.Second
+
 // DataRoot manages the directory structure for run history data.
 // It handles the organization of run data in a hierarchical structure
 // based on year, month, and day.
@@ -67,7 +71,7 @@ func NewDataRootWithArtifactDir(baseDir, dagName, artifactDir string) DataRoot {
 	root.dagRunsDir = filepath.Join(baseDir, root.prefix, "dag-runs")
 	root.globPattern = filepath.Join(root.dagRunsDir, "*", "*", "*", DAGRunDirPrefix+"*")
 	root.DirLock = dirlock.New(root.dagRunsDir, &dirlock.LockOptions{
-		StaleThreshold: 30 * time.Second,      // Default stale threshold
+		StaleThreshold: LockStaleThreshold,
 		RetryInterval:  50 * time.Millisecond, // Default retry interval
 	})
 
@@ -82,6 +86,12 @@ func dagDirName(dagName string) string {
 	}
 	hash := sha256.Sum256([]byte(dagName))
 	return name + "-" + hex.EncodeToString(hash[:])[:4]
+}
+
+// DAGDirName returns the name of the directory in dir that holds the runs
+// of the DAG called dagName.
+func DAGDirName(dir, dagName string) string {
+	return existingDAGDirName(dir, dagName)
 }
 
 // existingDAGDirName returns the directory in dir that holds a DAG's data.

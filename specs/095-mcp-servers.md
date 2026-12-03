@@ -9,9 +9,6 @@ credential for an `mcp` connection yet.
 
 **Open items.** These points are not decided:
 
-- Whether the inline form of `tools.mcp` of
-  [Spec 090](090-agent-tools.md) folds into `mcp_servers`, so that a step
-  names every MCP server with one key.
 - The route by which the MCP gateway of a step on an agent worker reaches
   a server: through the egress proxy with the proxy credential, as
   [On an Agent Worker](#on-an-agent-worker) states, or through the
@@ -31,7 +28,7 @@ through `mcp_servers` and the MCP gateway of
 This spec defines:
 
 - the grant `static` of an `mcp` connection: a bearer token or headers
-- the one key that names an MCP server with a credential in a step
+- the one key that names an MCP server in a step
 - which CLIs can use MCP servers, and the error for one that cannot
 - the UI that adds an MCP server with a static credential
 
@@ -40,8 +37,8 @@ This spec does not define:
 - the MCP gateway, the tool allow-list, approvals, confirmations, and
   tool catalogs. See RFC 026 and Spec 107.
 - the connect flow of an `mcp` connection with OAuth. See Spec 107.
-- the inline form of `tools.mcp`, for a server that needs no credential.
-  See Spec 090.
+- the inline entry of `mcp_servers`, which names a server in the DAG
+  file. See Spec 090.
 - the model of a step. See Spec 093.
 
 ## Goal
@@ -161,9 +158,9 @@ fixed headers.
 
 ### One Key
 
-`mcp_servers` of RFC 026 is the one key that names an MCP server with a
-credential, in `chat.completion`, `agent.run`, `harness.run`, and agent
-DAGs. A static connection is named as an OAuth one is:
+`mcp_servers` of RFC 026 is the one key that names an MCP server, in
+`chat.completion`, `agent.run`, `harness.run`, and agent DAGs. A static
+connection is named as an OAuth one is:
 
 ```yaml
 mcp_servers:
@@ -182,10 +179,10 @@ mcp_servers:
   that `unattended` does not name, as RFC 026 states, and so does
   `agent.run`, whose agent worker cannot wait for a person (Spec 092). The
   editor warns about such a tool.
-- A step never names an MCP credential in `tools.mcp`. The inline form of
-  `tools.mcp`, with `url`, stays for a server that needs no credential, as
-  Spec 090 states. A header value of an inline entry is visible to the
-  agent.
+- An entry with `url` in place of `connection` is the inline entry of
+  [Spec 090](090-agent-tools.md#mcp-servers). The DAG file names the
+  server, so the step needs no connection. The gateway sends its header
+  values only to its `url`, and the agent never sees them.
 
 ### CLIs
 

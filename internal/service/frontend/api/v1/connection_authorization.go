@@ -19,6 +19,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/connection"
 	"github.com/dagucloud/dagu/v2/internal/connection/broker"
 	"github.com/dagucloud/dagu/v2/internal/connection/connect"
+	secretpkg "github.com/dagucloud/dagu/v2/internal/secret"
 )
 
 const localhostHost = "localhost"
@@ -48,18 +49,32 @@ func (a *API) StartConnectionAuthorization(ctx context.Context, request api.Star
 	if err != nil {
 		return nil, err
 	}
-	body := valueOf(request.Body)
+	start, err := a.startAuthorization(ctx, conn, valueOf(request.Body))
+	if err != nil {
+		return nil, err
+	}
+	return api.StartConnectionAuthorization200JSONResponse(start), nil
+}
+
+// startAuthorization starts a connect or reconnect of conn.
+func (a *API) startAuthorization(ctx context.Context, conn *connection.Connection, body api.StartConnectionAuthorizationRequest) (api.ConnectionAuthorizationStart, error) {
 	// An empty mode would choose like an omitted one, also when request
 	// validation is off.
 	if body.Mode != nil && *body.Mode == "" {
-		return nil, badConnectionRequest("mode must be omitted or name a redirect mode")
+		return api.ConnectionAuthorizationStart{}, badConnectionRequest("mode must be omitted or name a redirect mode")
+	}
+	// A client that cannot show a user code, such as the UI, learns where
+	// to sign in instead.
+	if conn.Grant == connection.GrantDeviceCode && valueOf(body.Mode) != api.ConnectionRedirectModeDeviceCode {
+		return api.ConnectionAuthorizationStart{}, badConnectionRequest(fmt.Sprintf("Connection %q signs in with a code entered on another device, which needs mode device_code. Sign in from the CLI with 'dagu connection reconnect %s%s'",
+			conn.Name, conn.Name, workspaceFlag(conn.Workspace)))
 	}
 	state, err := storedTokenState(ctx, a.connectionStore, conn)
 	if err != nil {
-		return nil, fmt.Errorf("connection %q: failed to read token state: %w", conn.Name, err)
+		return api.ConnectionAuthorizationStart{}, fmt.Errorf("connection %q: failed to read token state: %w", conn.Name, err)
 	}
 	if state == nil {
-		return nil, &Error{HTTPStatus: http.StatusConflict, Code: api.ErrorCodeConflict, Message: brokenConnectionReason}
+		return api.ConnectionAuthorizationStart{}, &Error{HTTPStatus: http.StatusConflict, Code: api.ErrorCodeConflict, Message: brokenConnectionReason}
 	}
 	authz, err := a.connectEngine.Start(ctx, conn, connect.StartOptions{
 		User: connectUser(ctx),
@@ -71,7 +86,7 @@ func (a *API) StartConnectionAuthorization(ctx context.Context, request api.Star
 		ExpectedAccount: strings.TrimSpace(valueOf(body.ExpectedAccount)),
 	})
 	if err != nil {
-		return nil, connectError(err)
+		return api.ConnectionAuthorizationStart{}, connectError(err)
 	}
 	action := "connection_connect"
 	if state.Status != connection.TokenStatusPending {
@@ -81,13 +96,15 @@ func (a *API) StartConnectionAuthorization(ctx context.Context, request api.Star
 	details["mode"] = string(authz.Redirect.Mode)
 	details["redirect_uri"] = authz.Redirect.URI
 	a.logAudit(ctx, audit.CategoryConnection, action, details)
-	return api.StartConnectionAuthorization200JSONResponse{
+	return api.ConnectionAuthorizationStart{
 		Session:          authz.SessionID,
 		AuthorizationUrl: authz.URL,
 		Mode:             api.ConnectionRedirectMode(authz.Redirect.Mode),
 		RedirectUri:      authz.Redirect.URI,
 		ClientId:         authz.ClientID,
 		ExpiresAt:        authz.ExpiresAt,
+		UserCode:         ptrOf(authz.UserCode),
+		VerificationUri:  ptrOf(authz.VerificationURI),
 	}, nil
 }
 
@@ -98,11 +115,21 @@ func (a *API) GetConnectionAuthorization(ctx context.Context, request api.GetCon
 	if err != nil {
 		return nil, err
 	}
-	status, err := a.connectEngine.Session(ctx, conn, request.Params.Session)
+	status, err := a.authorizationStatus(ctx, conn, request.Params.Session)
 	if err != nil {
-		return nil, connectError(err)
+		return nil, err
 	}
-	return api.GetConnectionAuthorization200JSONResponse(toConnectionAuthorization(status)), nil
+	return api.GetConnectionAuthorization200JSONResponse(status), nil
+}
+
+// authorizationStatus returns the status of conn's session that session
+// names.
+func (a *API) authorizationStatus(ctx context.Context, conn *connection.Connection, session string) (api.ConnectionAuthorization, error) {
+	status, err := a.connectEngine.Session(ctx, conn, session)
+	if err != nil {
+		return api.ConnectionAuthorization{}, connectError(err)
+	}
+	return toConnectionAuthorization(status), nil
 }
 
 // CompleteConnectionAuthorization completes a loopback or paste session
@@ -112,20 +139,29 @@ func (a *API) CompleteConnectionAuthorization(ctx context.Context, request api.C
 	if err != nil {
 		return nil, err
 	}
-	params, err := callbackParams(request.Body)
-	if err != nil {
+	if err := a.completeAuthorization(ctx, conn, request.Body); err != nil {
 		return nil, err
+	}
+	return api.CompleteConnectionAuthorization204Response{}, nil
+}
+
+// completeAuthorization completes conn's loopback or paste session from
+// the provider's redirect in body.
+func (a *API) completeAuthorization(ctx context.Context, conn *connection.Connection, body *api.CompleteConnectionAuthorizationRequest) error {
+	params, err := callbackParams(body)
+	if err != nil {
+		return err
 	}
 	confirmed, err := a.connectEngine.Complete(ctx, conn, params)
 	if err != nil {
-		return nil, connectError(err)
+		return connectError(err)
 	}
 	if confirmed {
 		// The tokens are live, so a failed read of the account only leaves
 		// it out of the audit entry.
 		_, _ = a.auditConfirm(ctx, conn)
 	}
-	return api.CompleteConnectionAuthorization204Response{}, nil
+	return nil
 }
 
 // ConfirmConnectionAuthorization makes the tokens of the starter's session
@@ -135,17 +171,23 @@ func (a *API) ConfirmConnectionAuthorization(ctx context.Context, request api.Co
 	if err != nil {
 		return nil, err
 	}
-	if request.Body == nil {
-		return nil, badConnectionRequest("Request body is required")
-	}
-	if err := a.connectEngine.Confirm(ctx, conn, request.Body.Session, connectUser(ctx)); err != nil {
-		return nil, connectError(err)
-	}
-	resp, err := a.auditConfirm(ctx, conn)
+	resp, err := a.confirmAuthorization(ctx, conn, request.Body)
 	if err != nil {
 		return nil, err
 	}
 	return api.ConfirmConnectionAuthorization200JSONResponse(resp), nil
+}
+
+// confirmAuthorization makes the tokens of the starter's session of conn
+// live.
+func (a *API) confirmAuthorization(ctx context.Context, conn *connection.Connection, body *api.ConfirmConnectionAuthorizationRequest) (api.Connection, error) {
+	if body == nil {
+		return api.Connection{}, badConnectionRequest("Request body is required")
+	}
+	if err := a.connectEngine.Confirm(ctx, conn, body.Session, connectUser(ctx)); err != nil {
+		return api.Connection{}, connectError(err)
+	}
+	return a.auditConfirm(ctx, conn)
 }
 
 // auditConfirm records that the tokens of conn's session went live, with
@@ -166,11 +208,20 @@ func (a *API) CancelConnectionAuthorization(ctx context.Context, request api.Can
 	if err != nil {
 		return nil, err
 	}
-	if err := a.connectEngine.Cancel(ctx, conn, request.Params.Session); err != nil {
-		return nil, connectError(err)
+	if err := a.cancelAuthorization(ctx, conn, request.Params.Session); err != nil {
+		return nil, err
+	}
+	return api.CancelConnectionAuthorization204Response{}, nil
+}
+
+// cancelAuthorization fails conn's session that session names, unless it
+// has ended.
+func (a *API) cancelAuthorization(ctx context.Context, conn *connection.Connection, session string) error {
+	if err := a.connectEngine.Cancel(ctx, conn, session); err != nil {
+		return connectError(err)
 	}
 	a.logAudit(ctx, audit.CategoryConnection, "connection_connect_cancel", connectionAuditKey(conn))
-	return api.CancelConnectionAuthorization204Response{}, nil
+	return nil
 }
 
 // usablePublicURL returns the server's usable public URL: the configured
@@ -321,6 +372,8 @@ func connectError(err error) error {
 		status, code = http.StatusNotFound, api.ErrorCodeNotFound
 	case errors.Is(err, connect.ErrNotStarter):
 		status, code = http.StatusForbidden, api.ErrorCodeForbidden
+	case errors.Is(err, connect.ErrTooManySessions):
+		status, code = http.StatusTooManyRequests, api.ErrorCodeRateLimited
 	case errors.Is(err, connect.ErrRedirectUnavailable), errors.Is(err, connect.ErrUnsupported),
 		errors.Is(err, connect.ErrConsentFailed):
 		status, code = http.StatusBadRequest, api.ErrorCodeBadRequest
@@ -333,6 +386,15 @@ func connectError(err error) error {
 		return err
 	}
 	return &Error{HTTPStatus: status, Code: code, Message: err.Error()}
+}
+
+// workspaceFlag returns the CLI's --workspace flag for ws, or "" for the
+// connections of DAGs without a workspace label, the CLI's default.
+func workspaceFlag(ws string) string {
+	if ws == secretpkg.GlobalWorkspace {
+		return ""
+	}
+	return " --workspace " + ws
 }
 
 // connectUser names the caller as the starter of a session.

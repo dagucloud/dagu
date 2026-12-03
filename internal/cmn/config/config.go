@@ -25,6 +25,7 @@ type Config struct {
 	OpenCode        OpenCodeConfig
 	Browser         BrowserConfig
 	Untrusted       UntrustedConfig
+	AgentTools      AgentToolsConfig
 	Server          Server
 	EventStore      EventStoreConfig
 	Webhooks        WebhooksConfig

@@ -77,7 +77,7 @@ provider other than `claude`. A `claude` step names an endpoint instead (Spec 09
 | Option | Rule |
 | --- | --- |
 | `--upstream <url>` | The scheme is `http` or `https`. No query and no fragment. The host and port of the URL MUST match an entry of `--allow` or of `--allow-with-credential`. |
-| `--upstream-auth <form>` | `x-api-key` (default), `bearer` or `anthropic-oauth`. |
+| `--upstream-auth <form>` | `x-api-key` (default) or `bearer`. |
 | `--upstream-key-env <name>` | The variable that holds the key. |
 | `--upstream-key-file <path>` | The file that holds the key. Dagu removes the last line end. The file has at most 16384 bytes. |
 
@@ -91,14 +91,11 @@ A request in origin form, such as `POST /v1/messages`, goes to the upstream. The
 
 1. joins the path of the upstream URL and the path of the request, and keeps the query
 2. removes the client headers `x-api-key`, `authorization` and `proxy-authorization`
-3. sets `x-api-key: <key>`, or `authorization: Bearer <key>` with the forms `bearer` and
-   `anthropic-oauth`
-4. with the form `anthropic-oauth`, adds `oauth-2025-04-20` to the list of `anthropic-beta` when the
-   list does not have it, and keeps the betas of the client
-5. sends the request under the same rules as the other destinations
+3. sets `x-api-key: <key>`, or `authorization: Bearer <key>` with the form `bearer`
+4. sends the request under the same rules as the other destinations
 
-The form `anthropic-oauth` is for an OAuth token of a subscription. Claude Code sends the beta
-`oauth-2025-04-20` with such a token. A client with a placeholder API key does not send it.
+The key is a provider's API key, never a subscription token
+([Spec 093](093-model-connections.md#status)).
 
 A request in origin form with the method `TRACE` or `TRACK` gets the status 405 and does not reach
 the upstream, because the answer would echo the key to the client.
@@ -116,7 +113,7 @@ has the first 12 hexadecimal digits of the SHA-256, not the value. The line has 
 path can hold a secret.
 
 ```text
-egress proxy: allow POST api.anthropic.com:443 (upstream): client credential x-api-key sha256:4097889236a2 replaced by the key sha256:0123456789ab (anthropic-oauth)
+egress proxy: allow POST api.anthropic.com:443 (upstream): client credential x-api-key sha256:4097889236a2 replaced by the key sha256:0123456789ab (x-api-key)
 ```
 
 `4097889236a2` is the start of the SHA-256 of `placeholder`.
@@ -238,6 +235,9 @@ sends `POST https://api.openai.com/v1/chat/completions` with the real key.
   the deployment limits who reaches the proxy.
 - An upstream endpoint that echoes request headers returns the key to the client. The proxy does not
   scan answers. It refuses only `TRACE` and `TRACK`.
+- The proxy does not check what the key is, and passes `anthropic-beta` as the client sends it. With
+  the form `bearer`, a subscription token given as the key reaches the API, and the API accepts it
+  when the client sends the beta that the token needs.
 
 ## Open items
 

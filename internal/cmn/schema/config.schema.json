@@ -213,6 +213,39 @@
     "browser": {
       "$ref": "#/definitions/BrowserDef"
     },
+    "untrusted": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "isolation": {
+          "type": "string",
+          "enum": ["on", "off"],
+          "default": "on",
+          "description": "With on, an untrusted step needs uid and gid and fails without them. With off, an untrusted step runs without isolation, as the process user; for development only."
+        },
+        "uid": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 4294967294,
+          "description": "User ID of the restricted user that runs untrusted steps. Not the user ID of the process."
+        },
+        "gid": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 4294967294,
+          "description": "Group ID of the restricted user. Not the group ID of the process."
+        }
+      },
+      "dependencies": { "uid": ["gid"], "gid": ["uid"] },
+      "not": {
+        "properties": { "isolation": { "const": "off" } },
+        "required": ["isolation", "uid"]
+      },
+      "description": "The restricted user of untrusted steps (Spec 103). Read from the configuration file only."
+    },
+    "agent_tools": {
+      "$ref": "#/definitions/AgentToolsDef"
+    },
     "proc": {
       "$ref": "#/definitions/ProcDef"
     },
@@ -1235,6 +1268,25 @@
           "items": {
             "type": "string"
           }
+        }
+      }
+    },
+    "AgentToolsDef": {
+      "type": "object",
+      "description": "Limits of the tool catalog of an agent step. They are the defaults of each step of the process. The block is closed: an unknown key stops Dagu at start. The file is the only source of these values.",
+      "additionalProperties": false,
+      "properties": {
+        "max_tools": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "The most tools in the effective catalog of a step. A larger catalog fails the step.",
+          "default": 64
+        },
+        "tool_result_max_bytes": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "The size limit of one tool result that goes to the model. Zero means no limit.",
+          "default": 524288
         }
       }
     },

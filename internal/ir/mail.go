@@ -51,6 +51,9 @@ type MailAccount struct {
 	Username string
 	Password string
 	OAuth    *oauthconfig.Config
+	// Connection names the connection whose token signs in to the IMAP and
+	// SMTP servers in place of Password or OAuth.
+	Connection string
 }
 
 // GmailAPI reports whether the account reaches its mailbox through the Gmail

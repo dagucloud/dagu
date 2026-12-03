@@ -6,10 +6,7 @@ Not implemented.
 
 This spec describes planned behavior. No version of Dagu accepts a
 connection of the provider `model`, or a model connection in the step key
-`connection`, yet. One rule is already
-enforced: Dagu reserves the secret ref prefix `ai/`, as Spec 069 and
-Spec 103 state. This spec stores no key in the secret store, and the
-prefix stays reserved.
+`connection`, yet.
 
 **Open items.** These points are not decided:
 
@@ -177,8 +174,8 @@ A model connection has the Spec 107 metadata fields `name`, `project`,
   fragment. A local-model preset and `custom` also accept `http`, and the
   UI warns that the key crosses the network unencrypted.
 - `auth` is `x-api-key` or `bearer`, forms of
-  [Key injection](105-egress-proxy.md#key-injection). A model connection
-  has no `anthropic-oauth`, since it holds no subscription token.
+  [Key injection](105-egress-proxy.md#key-injection). Both send an API
+  key: a model connection holds no subscription token.
 - `grant` is `api_key` or `none`. `app` names a shared key, and is empty
   otherwise. See [Credentials](#credentials). Spec 107 lists the provider
   `model` and these grants.

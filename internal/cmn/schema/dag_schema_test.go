@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"sync"
 	"testing"
 
@@ -293,6 +294,31 @@ steps:
 			wantErr: "secrets",
 		},
 		{
+			name: "StepList",
+			spec: `
+secrets:
+  - name: GIT_TOKEN
+    ref: prod/git-token
+steps:
+  - id: push
+    secrets: [GIT_TOKEN]
+    run: git push origin HEAD
+`,
+		},
+		{
+			name: "RejectStepListNotAList",
+			spec: `
+secrets:
+  - name: GIT_TOKEN
+    ref: prod/git-token
+steps:
+  - id: push
+    secrets: GIT_TOKEN
+    run: git push origin HEAD
+`,
+			wantErr: "steps",
+		},
+		{
 			name: "RejectInvalidRegistryRef",
 			spec: `
 secrets:
@@ -317,6 +343,89 @@ steps:
 			}
 			require.Error(t, err)
 			require.Contains(t, err.Error(), tt.wantErr)
+		})
+	}
+}
+
+// The schema and the loader agree on where the step key untrusted is valid,
+// where the schema can tell (Spec 103, "The key").
+func TestDAGSchemaUntrusted(t *testing.T) {
+	t.Parallel()
+
+	resolved := mustResolveDAGSchema(t)
+
+	tests := []struct {
+		name  string
+		spec  string
+		valid bool
+	}{
+		{
+			name: "RunStep",
+			spec: `
+steps:
+  - id: verify
+    untrusted: true
+    run: ./test.sh
+`,
+			valid: true,
+		},
+		{
+			name: "RejectNotBoolean",
+			spec: `
+steps:
+  - id: verify
+    untrusted: "yes"
+    run: ./test.sh
+`,
+		},
+		{
+			name: "RejectInDefaults",
+			spec: `
+defaults:
+  untrusted: true
+steps:
+  - run: ./test.sh
+`,
+		},
+		{
+			name: "RejectOnForeachBodyStep",
+			spec: `
+steps:
+  - id: each
+    foreach:
+      items: [a, b]
+      steps:
+        - id: body
+          untrusted: true
+          run: ./test.sh
+`,
+		},
+		{
+			name: "RejectOnHumanTask",
+			spec: `
+steps:
+  - id: review
+    untrusted: false
+    action: human.task
+    with:
+      prompt: Review the change
+`,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			schemaErr := resolved.Validate(mustParseYAMLDocument(t, tt.spec))
+			_, loadErr := spec.LoadYAML(t.Context(), []byte(tt.spec))
+			if tt.valid {
+				require.NoError(t, schemaErr)
+				require.NoError(t, loadErr)
+				return
+			}
+			require.Error(t, schemaErr)
+			require.Error(t, loadErr)
 		})
 	}
 }
@@ -471,6 +580,19 @@ steps:
       method: GET
       url: https://gmail.googleapis.com/gmail/v1/users/me/messages
       debug: true
+`,
+			wantErr: "did not validate",
+		},
+		{
+			// A run checks the connection before any value is evaluated.
+			name: "RejectActionHTTPRequestConnectionReference",
+			spec: `
+steps:
+  - action: http.request
+    with:
+      connection: ${CONNECTION}
+      method: GET
+      url: https://api.example.com/items
 `,
 			wantErr: "did not validate",
 		},
@@ -3258,6 +3380,48 @@ steps: [{run: "true"}]
 llm: {provider: openai, model: gpt-4o, tools: [calculator], max_tool_iterations: 5}
 steps: [{run: "true"}]
 `, true},
+		{"DAG LLM dags", `
+llm: {provider: openai, model: gpt-4o, dags: [{name: calculator}]}
+steps: [{run: "true"}]
+`, true},
+		{"DAG LLM dags with params", `
+llm: {provider: openai, model: gpt-4o, dags: [{name: calculator, params: {a: 1, b: {from_ai: true}}}]}
+steps: [{run: "true"}]
+`, true},
+		{"DAG LLM dags with a bad from_ai", `
+llm: {provider: openai, model: gpt-4o, dags: [{name: calculator, params: {a: {from_ai: false}}}]}
+steps: [{run: "true"}]
+`, false},
+		{"DAG LLM dags and the list form", `
+llm: {provider: openai, model: gpt-4o, dags: [{name: calculator}], tools: [other]}
+steps: [{run: "true"}]
+`, false},
+		{"DAG LLM tool map", `
+llm: {provider: openai, model: gpt-4o, tools: {dags: [{name: calculator}]}}
+steps: [{run: "true"}]
+`, false},
+		{"DAG LLM blank tool name", `
+llm: {provider: openai, model: gpt-4o, dags: [{name: " "}]}
+steps: [{run: "true"}]
+`, false},
+		// The loader trims a name before it applies the limit of 64
+		// characters, in both forms.
+		{"DAG LLM padded name of 64 characters", `
+llm: {provider: openai, model: gpt-4o, dags: [{name: " ` + strings.Repeat("a", 64) + ` "}]}
+steps: [{run: "true"}]
+`, true},
+		{"DAG LLM name above 64 characters", `
+llm: {provider: openai, model: gpt-4o, dags: [{name: ` + strings.Repeat("a", 65) + `}]}
+steps: [{run: "true"}]
+`, false},
+		{"DAG LLM padded list item of 64 characters", `
+llm: {provider: openai, model: gpt-4o, tools: [" ` + strings.Repeat("a", 64) + ` "]}
+steps: [{run: "true"}]
+`, true},
+		{"DAG LLM list item above 64 characters", `
+llm: {provider: openai, model: gpt-4o, tools: [` + strings.Repeat("a", 65) + `]}
+steps: [{run: "true"}]
+`, false},
 		{"DAG-level Redis TLS", `
 redis: {host: localhost, tls: true}
 steps: [{action: redis.ping}]

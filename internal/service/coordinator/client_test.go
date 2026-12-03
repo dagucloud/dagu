@@ -1517,9 +1517,20 @@ func TestClientTreatsDiscoveredEndpointsAsDistinctOwners(t *testing.T) {
 }
 
 // failoverHeartbeatTimeout bounds heartbeats in failover tests. A stalled
-// first attempt uses half of it, and the other half must cover a new
-// connection, a health check, and the heartbeat on a loaded CI host.
+// first attempt uses half of it, and the other half must cover a health
+// check and the heartbeat on a loaded CI host.
 const failoverHeartbeatTimeout = 4 * time.Second
+
+// connectMembers opens the client's connection to each member before a
+// failover test starts its timed call. A stalled first attempt leaves the
+// next coordinator only the rest of the heartbeat timeout, which a new
+// connection on a loaded host can use up before any RPC is sent.
+func connectMembers(t *testing.T, client coordinator.Client, members []serviceregistry.HostInfo) {
+	t.Helper()
+	for _, member := range members {
+		require.NoError(t, coordinator.ConnectForTest(guardedContext(t), client, member))
+	}
+}
 
 func TestClientHeartbeatFailsOverWithinConfiguredTimeout(t *testing.T) {
 	t.Parallel()
@@ -1555,6 +1566,7 @@ func TestClientHeartbeatFailsOverWithinConfiguredTimeout(t *testing.T) {
 		},
 	}
 	client := coordinator.New(monitor, config)
+	connectMembers(t, client, monitor.members)
 
 	resp, err := client.Heartbeat(context.Background(), &coordinatorv1.HeartbeatRequest{WorkerId: "test-worker"})
 	require.NoError(t, err)
@@ -1823,6 +1835,7 @@ func TestClientHeartbeatFailsOverAfterHealthCheckStalls(t *testing.T) {
 		},
 	}
 	client := coordinator.New(monitor, config)
+	connectMembers(t, client, monitor.members)
 
 	resp, err := client.Heartbeat(context.Background(), &coordinatorv1.HeartbeatRequest{WorkerId: "test-worker"})
 	require.NoError(t, err)
@@ -2018,6 +2031,7 @@ func TestClientHeartbeatReturnsDeadlineAfterFailoverExhaustion(t *testing.T) {
 		},
 	}
 	client := coordinator.New(monitor, config)
+	connectMembers(t, client, monitor.members)
 
 	_, err := client.Heartbeat(t.Context(), &coordinatorv1.HeartbeatRequest{WorkerId: "test-worker"})
 	require.ErrorIs(t, err, context.DeadlineExceeded)

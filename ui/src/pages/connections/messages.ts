@@ -299,6 +299,22 @@ export const connectionMessages = defineMessages({
       '{name} was removed, but adding it again failed: {reason}',
     'Add again with DCR': 'Add again with DCR',
     'MCP server': 'MCP server',
+    'Notification connection': 'Notification connection',
+    'Email notifications sign in through this connection. It belongs to no workspace, and no DAG can name it.':
+      'Email notifications sign in through this connection. It belongs to no workspace, and no DAG can name it.',
+    'No notification connection yet. Create one on an oauth2 app whose bound hosts include the SMTP host.':
+      'No notification connection yet. Create one on an oauth2 app whose bound hosts include the SMTP host.',
+    'No oauth2 app yet. An admin adds one on the Connections page.':
+      'No oauth2 app yet. An admin adds one on the Connections page.',
+    'Remove notification connection': 'Remove notification connection',
+    'Remove the notification connection? Its tokens are deleted, and email notifications that sign in through it fail until one is connected again.':
+      'Remove the notification connection? Its tokens are deleted, and email notifications that sign in through it fail until one is connected again.',
+    "Couldn't load the OAuth apps.": "Couldn't load the OAuth apps.",
+    'Choose an app': 'Choose an app',
+    'The notification connection needs reconnecting.':
+      'The notification connection needs reconnecting.',
+    'The notification connection’s sign-in ends within two days or has ended.':
+      'The notification connection’s sign-in ends within two days or has ended.',
   },
   'zh-CN': {
     'Accounts that DAGs in this workspace use by name. Dagu keeps and refreshes their tokens.':
@@ -584,6 +600,21 @@ export const connectionMessages = defineMessages({
       '{name} 已删除，但重新添加失败：{reason}',
     'Add again with DCR': '使用 DCR 重新添加',
     'MCP server': 'MCP 服务器',
+    'Notification connection': '通知连接',
+    'Email notifications sign in through this connection. It belongs to no workspace, and no DAG can name it.':
+      '邮件通知通过此连接登录。它不属于任何工作区，DAG 也无法引用它。',
+    'No notification connection yet. Create one on an oauth2 app whose bound hosts include the SMTP host.':
+      '尚无通知连接。请在 oauth2 应用上创建一个，其绑定主机需包含 SMTP 主机。',
+    'No oauth2 app yet. An admin adds one on the Connections page.':
+      '尚无 oauth2 应用。管理员可在“连接”页面添加。',
+    'Remove notification connection': '移除通知连接',
+    'Remove the notification connection? Its tokens are deleted, and email notifications that sign in through it fail until one is connected again.':
+      '要移除通知连接吗？其令牌将被删除，通过它登录的邮件通知会失败，直到重新连接一个为止。',
+    "Couldn't load the OAuth apps.": '无法加载 OAuth 应用。',
+    'Choose an app': '选择应用',
+    'The notification connection needs reconnecting.': '通知连接需要重新连接。',
+    'The notification connection’s sign-in ends within two days or has ended.':
+      '通知连接的登录将在两天内到期或已到期。',
   },
   ja: {
     'Accounts that DAGs in this workspace use by name. Dagu keeps and refreshes their tokens.':
@@ -883,6 +914,22 @@ export const connectionMessages = defineMessages({
       '{name} は削除されましたが、再追加に失敗しました: {reason}',
     'Add again with DCR': 'DCR で再追加',
     'MCP server': 'MCP サーバー',
+    'Notification connection': '通知の接続',
+    'Email notifications sign in through this connection. It belongs to no workspace, and no DAG can name it.':
+      'メール通知はこの接続でサインインします。どのワークスペースにも属さず、DAG から名前で指定することはできません。',
+    'No notification connection yet. Create one on an oauth2 app whose bound hosts include the SMTP host.':
+      '通知の接続はまだありません。SMTP ホストをバインド先ホストに含む oauth2 アプリで作成してください。',
+    'No oauth2 app yet. An admin adds one on the Connections page.':
+      'oauth2 アプリはまだありません。管理者が接続ページで追加します。',
+    'Remove notification connection': '通知の接続を削除',
+    'Remove the notification connection? Its tokens are deleted, and email notifications that sign in through it fail until one is connected again.':
+      '通知の接続を削除しますか？トークンは削除され、この接続でサインインするメール通知は、再び接続されるまで失敗します。',
+    "Couldn't load the OAuth apps.": 'OAuth アプリを読み込めませんでした。',
+    'Choose an app': 'アプリを選択',
+    'The notification connection needs reconnecting.':
+      '通知の接続は再接続が必要です。',
+    'The notification connection’s sign-in ends within two days or has ended.':
+      '通知の接続のサインインは 2 日以内に終了するか、すでに終了しています。',
   },
   de: {
     'Accounts that DAGs in this workspace use by name. Dagu keeps and refreshes their tokens.':
@@ -1187,6 +1234,23 @@ export const connectionMessages = defineMessages({
       '{name} wurde entfernt, aber das erneute Hinzufügen ist fehlgeschlagen: {reason}',
     'Add again with DCR': 'Mit DCR erneut hinzufügen',
     'MCP server': 'MCP-Server',
+    'Notification connection': 'Benachrichtigungsverbindung',
+    'Email notifications sign in through this connection. It belongs to no workspace, and no DAG can name it.':
+      'E-Mail-Benachrichtigungen melden sich über diese Verbindung an. Sie gehört zu keinem Workspace, und kein DAG kann sie benennen.',
+    'No notification connection yet. Create one on an oauth2 app whose bound hosts include the SMTP host.':
+      'Noch keine Benachrichtigungsverbindung. Erstellen Sie eine mit einer oauth2-App, deren gebundene Hosts den SMTP-Host enthalten.',
+    'No oauth2 app yet. An admin adds one on the Connections page.':
+      'Noch keine oauth2-App. Ein Admin fügt sie auf der Seite „Verbindungen“ hinzu.',
+    'Remove notification connection': 'Benachrichtigungsverbindung entfernen',
+    'Remove the notification connection? Its tokens are deleted, and email notifications that sign in through it fail until one is connected again.':
+      'Benachrichtigungsverbindung entfernen? Ihre Tokens werden gelöscht, und E-Mail-Benachrichtigungen, die sich über sie anmelden, schlagen fehl, bis wieder eine verbunden ist.',
+    "Couldn't load the OAuth apps.":
+      'Die OAuth-Apps konnten nicht geladen werden.',
+    'Choose an app': 'App auswählen',
+    'The notification connection needs reconnecting.':
+      'Die Benachrichtigungsverbindung muss neu verbunden werden.',
+    'The notification connection’s sign-in ends within two days or has ended.':
+      'Die Anmeldung der Benachrichtigungsverbindung endet innerhalb von zwei Tagen oder ist abgelaufen.',
   },
   fr: {
     'Accounts that DAGs in this workspace use by name. Dagu keeps and refreshes their tokens.':
@@ -1491,5 +1555,23 @@ export const connectionMessages = defineMessages({
       '{name} a été supprimée, mais son nouvel ajout a échoué\u00a0: {reason}',
     'Add again with DCR': 'Ajouter à nouveau avec DCR',
     'MCP server': 'Serveur MCP',
+    'Notification connection': 'Connexion des notifications',
+    'Email notifications sign in through this connection. It belongs to no workspace, and no DAG can name it.':
+      'Les notifications par e-mail se connectent par cette connexion. Elle n’appartient à aucun espace de travail, et aucun DAG ne peut la nommer.',
+    'No notification connection yet. Create one on an oauth2 app whose bound hosts include the SMTP host.':
+      'Pas encore de connexion des notifications. Créez-en une sur une application oauth2 dont les hôtes liés comprennent l’hôte SMTP.',
+    'No oauth2 app yet. An admin adds one on the Connections page.':
+      'Pas encore d’application oauth2. Un administrateur en ajoute une sur la page Connexions.',
+    'Remove notification connection':
+      'Supprimer la connexion des notifications',
+    'Remove the notification connection? Its tokens are deleted, and email notifications that sign in through it fail until one is connected again.':
+      'Supprimer la connexion des notifications ? Ses jetons sont supprimés, et les notifications par e-mail qui se connectent par elle échouent jusqu’à ce qu’une connexion soit rétablie.',
+    "Couldn't load the OAuth apps.":
+      'Impossible de charger les applications OAuth.',
+    'Choose an app': 'Choisir une application',
+    'The notification connection needs reconnecting.':
+      'La connexion des notifications doit être reconnectée.',
+    'The notification connection’s sign-in ends within two days or has ended.':
+      'L’authentification de la connexion des notifications prend fin dans moins de deux jours ou a pris fin.',
   },
 });

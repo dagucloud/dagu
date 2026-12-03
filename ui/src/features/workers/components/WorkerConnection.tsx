@@ -15,11 +15,14 @@ const TRANSPORT_DOCS_URL =
 
 // How each h2c reason reads, and the one change that moves the process to
 // TLS (Spec 108 §Workers Page). A setting is shown as written, untranslated.
+// A worker's change differs where an invite gives it TLS, since only a
+// worker takes one.
 const reasons: Record<
   PlaintextReason,
   {
     text: string;
     change: string;
+    workerChange?: string;
     setting?: string;
   }
 > = {
@@ -31,6 +34,7 @@ const reasons: Record<
   [PlaintextReason.no_TLS_source]: {
     text: 'no TLS source',
     change: 'Set {setting} to use TLS',
+    workerChange: 'Restart it with an invite to use TLS',
     setting: 'peer.ca_cert_file',
   },
   [PlaintextReason.tls_failed_on_the_network_path]: {
@@ -44,7 +48,14 @@ const reasons: Record<
 };
 
 // WorkerConnection shows how a worker's heartbeat reaches the coordinator.
-export function WorkerConnection({ worker }: { worker: Worker }) {
+// With onAddWorker, a change that needs an invite opens Add worker.
+export function WorkerConnection({
+  worker,
+  onAddWorker,
+}: {
+  worker: Worker;
+  onAddWorker?: () => void;
+}) {
   switch (worker.connection) {
     case Connection.certificate:
       return (
@@ -55,7 +66,13 @@ export function WorkerConnection({ worker }: { worker: Worker }) {
     case Connection.tls:
       return <span className="text-xs">TLS</span>;
     case Connection.plaintext:
-      return <PlaintextConnection reason={worker.plaintextReason} />;
+      return (
+        <PlaintextConnection
+          reason={worker.plaintextReason}
+          worker
+          onAddWorker={onAddWorker}
+        />
+      );
     default:
       return (
         <span className="text-xs text-muted-foreground">
@@ -67,9 +84,19 @@ export function WorkerConnection({ worker }: { worker: Worker }) {
 
 // PlaintextConnection shows why a process uses h2c and the change to make,
 // as a neutral line: h2c can be on purpose, as behind a service mesh.
-export function PlaintextConnection({ reason }: { reason?: PlaintextReason }) {
+export function PlaintextConnection({
+  reason,
+  worker = false,
+  onAddWorker,
+}: {
+  reason?: PlaintextReason;
+  /** True for a worker, which can take an invite. */
+  worker?: boolean;
+  onAddWorker?: () => void;
+}) {
   const shown = reason ? reasons[reason] : undefined;
   const values = shown?.setting ? { setting: shown.setting } : undefined;
+  const workerChange = worker ? shown?.workerChange : undefined;
   return (
     <div className="min-w-0 text-xs">
       <div>
@@ -91,7 +118,22 @@ export function PlaintextConnection({ reason }: { reason?: PlaintextReason }) {
       </div>
       {shown && (
         <div className="text-muted-foreground">
-          <I18nText text={shown.change} values={values} />
+          {workerChange && onAddWorker ? (
+            <button
+              type="button"
+              className="text-left underline underline-offset-2 decoration-muted-foreground/50 hover:text-foreground hover:decoration-foreground"
+              onClick={(event) => {
+                event.stopPropagation();
+                onAddWorker();
+              }}
+            >
+              <I18nText text={workerChange} />
+            </button>
+          ) : workerChange ? (
+            <I18nText text={workerChange} />
+          ) : (
+            <I18nText text={shown.change} values={values} />
+          )}
         </div>
       )}
     </div>

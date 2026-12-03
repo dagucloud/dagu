@@ -410,6 +410,6 @@ func toolMessage(res *sdk.CallToolResult) string {
 
 func init() {
 	executor.RegisterExecutor(executorType, newCaller, validateStep, registry.ExecutorCapabilities{
-		Connection: stepConnection,
+		Connection: func(_ *ir.DAG, step ir.Step) string { return stepConnection(step) },
 	})
 }

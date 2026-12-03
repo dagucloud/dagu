@@ -30,6 +30,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/opencodehost"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
 	dockerexec "github.com/dagucloud/dagu/v2/internal/runtime/builtin/docker"
+	"github.com/dagucloud/dagu/v2/internal/runtime/executor"
 	"github.com/dagucloud/dagu/v2/internal/runtime/modelusage"
 	"github.com/dagucloud/dagu/v2/internal/runtime/untrusted"
 	"github.com/stretchr/testify/assert"
@@ -447,21 +448,26 @@ func TestOpenCodeInterruptAwaitsIdle(t *testing.T) {
 		{name: "settles after interrupt", busy: true, wantPolls: 2},
 		{name: "rejected interrupt of idle session", interruptStatus: http.StatusInternalServerError, wantPolls: 1},
 		{name: "missing session", interruptStatus: http.StatusNotFound, busy: true},
-		{name: "still busy at deadline", interruptStatus: http.StatusInternalServerError, busy: true, wantErr: context.DeadlineExceeded},
+		{name: "still busy when canceled", interruptStatus: http.StatusInternalServerError, busy: true, wantErr: context.Canceled},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
 			host := newManagedTestHost(t, func(h *managedTestHost) {
 				h.interruptStatus = tc.interruptStatus
 				h.busy["session-1"] = tc.busy
+				if tc.wantErr != nil {
+					// Polls are sequential, so the second one shows that the
+					// client has read the busy status of the first.
+					h.onStatusPoll = func() {
+						if h.count(statusPoll) == 2 {
+							cancel()
+						}
+					}
+				}
 			})
 			client := &openCodeClient{host: host.config, http: newOpenCodeHTTPClient(time.Second)}
-			ctx := t.Context()
-			if tc.wantErr != nil {
-				var cancel context.CancelFunc
-				ctx, cancel = context.WithTimeout(ctx, 300*time.Millisecond)
-				defer cancel()
-			}
 
 			err := client.interruptAndAwaitIdle(ctx, "session-1")
 
@@ -982,12 +988,14 @@ func onManagedRunning(exec *harnessExecutor, fn func()) func() {
 // that many status polls. A non-zero interruptStatus rejects interrupts with
 // that status. With dropAfterInterrupt, status requests lose their connection
 // once any session is interrupted, and with setStatusDown until it is lifted.
+// onStatusPoll runs as each status poll arrives, before it is answered.
 type managedTestHost struct {
 	config             opencodehost.Config
 	interruptStatus    int
 	startAfterPolls    int
 	dropAfterInterrupt bool
 	onPrompt           func(r *http.Request)
+	onStatusPoll       func()
 
 	// history is session-1's message list; empty means no messages.
 	history string
@@ -1108,6 +1116,9 @@ func (h *managedTestHost) serve(w http.ResponseWriter, r *http.Request) {
 		}
 		_, _ = io.WriteString(w, history)
 	case r.Method == http.MethodGet && r.URL.Path == "/session/status":
+		if h.onStatusPoll != nil {
+			h.onStatusPoll()
+		}
 		h.mu.Lock()
 		if h.statusDown {
 			h.mu.Unlock()
@@ -1347,6 +1358,37 @@ func TestHarnessExecutorPushBackContextAugmentsPromptWithLogPath(t *testing.T) {
 	assert.Contains(t, prompt, "- FEEDBACK: tighten the tests")
 	assert.Contains(t, prompt, "- SCOPE: unit only")
 	assert.NotContains(t, prompt, "previous stdout content")
+}
+
+// A step that repeats until a check passes tells the agent which check failed,
+// where its output is, and that the check decides when the work is done.
+func TestHarnessExecutorRepeatCheckAugmentsPrompt(t *testing.T) {
+	t.Parallel()
+
+	exec := &harnessExecutor{prompt: "Make the tests pass"}
+	exec.SetRepeatCheck(executor.RepeatCheck{
+		Attempt:    2,
+		Limit:      5,
+		Command:    "make test",
+		OutputFile: "/tmp/dagu/step.check",
+	})
+
+	prompt := exec.effectivePrompt()
+
+	assert.Equal(t, "Make the tests pass\n\n"+
+		"## Repeat Context\n\n"+
+		"Attempt: 2 of 5\n"+
+		"The check `make test` failed. Last output: /tmp/dagu/step.check\n"+
+		"The work is done only when this check passes. "+
+		"Read the output and fix what it reports, even if the task above does not mention it.", prompt)
+	assert.NotContains(t, prompt, "Push-back")
+
+	// Without a limit there is no total, and a push-back block comes first.
+	exec.SetPushBackContext(map[string]string{"FEEDBACK": "more tests"}, 1)
+	exec.SetRepeatCheck(executor.RepeatCheck{Attempt: 4, Command: "go test ./...", OutputFile: "/tmp/x.check"})
+	prompt = exec.effectivePrompt()
+	assert.Contains(t, prompt, "Attempt: 4\nThe check `go test ./...` failed")
+	assert.Less(t, strings.Index(prompt, "## Push-back Context"), strings.Index(prompt, "## Repeat Context"))
 }
 
 func TestConfigToFlags(t *testing.T) {
@@ -2423,8 +2465,9 @@ func TestRunContainerOnce_StdinScriptRejected(t *testing.T) {
 	assert.Equal(t, 1, exec.ExitCode())
 }
 
-// An untrusted step runs its agent as a process of the host: a container and
-// the required managed OpenCode service fail the attempt before it starts.
+// An untrusted step runs its agent as a process of the host: a container, a
+// remote agent and the required managed OpenCode service fail the attempt
+// before it starts.
 func TestUntrustedHarnessRunsOnTheHost(t *testing.T) {
 	t.Parallel()
 
@@ -2436,6 +2479,13 @@ func TestUntrustedHarnessRunsOnTheHost(t *testing.T) {
 	inContainer := &harnessExecutor{step: ir.Step{Name: "review", Container: &ir.Container{Image: "localhost/reviewer:latest"}}}
 	_, err = inContainer.runOnce(ctx, providerConfig{name: "claude"})
 	assert.EqualError(t, err, `harness: untrusted step "review" cannot run in a container`)
+
+	remote := &harnessExecutor{step: ir.Step{Name: "review"}}
+	_, err = remote.runOnce(ctx, providerConfig{name: "adapter", definition: &ir.HarnessDefinition{
+		Protocol:  ir.HarnessProtocolACP,
+		Transport: ir.HarnessTransportWebSocket,
+	}})
+	assert.EqualError(t, err, `harness: untrusted step "review" cannot use the remote agent "adapter"`)
 
 	managed := &harnessExecutor{step: ir.Step{Name: "review"}}
 	_, err = managed.runOnce(ctx, providerConfig{name: "opencode", managed: true, required: true})

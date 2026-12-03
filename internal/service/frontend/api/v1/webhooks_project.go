@@ -145,8 +145,14 @@ func (a *API) legacyWebhookProject(ctx context.Context, dagName string) (*Webhoo
 	}
 	target, err := a.webhookProjects.Migrated(ctx, dagName)
 	if err != nil {
-		logger.Error(ctx, "Webhook: failed to find the project of a migrated DAG", tag.Name(dagName), tag.Error(err))
-		return nil, webhookProjectUnavailable()
+		// As for a named project, a sender retries a request the server
+		// cannot serve yet.
+		logger.Warn(ctx, "Webhook: the project of a migrated DAG is not open", tag.Name(dagName), tag.Error(err))
+		return nil, &Error{
+			HTTPStatus: http.StatusServiceUnavailable,
+			Code:       api.ErrorCodeInternalError,
+			Message:    fmt.Sprintf("the project of DAG %s is not available yet", dagName),
+		}
 	}
 	if target == nil {
 		return a.defaultWebhookProject(), nil
@@ -195,13 +201,5 @@ func (p *WebhookProject) runQueue() runQueue {
 		logDir:      p.LogDir,
 		artifactDir: p.ArtifactDir,
 		baseConfig:  p.BaseConfig,
-	}
-}
-
-func webhookProjectUnavailable() *Error {
-	return &Error{
-		HTTPStatus: http.StatusInternalServerError,
-		Code:       api.ErrorCodeInternalError,
-		Message:    "webhook validation failed",
 	}
 }

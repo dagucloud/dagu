@@ -120,6 +120,17 @@ func TestConcurrentRefresh(t *testing.T) {
 				assert.ErrorContains(t, err, "status 503")
 			},
 		},
+		{
+			// A provider that limits its rate fails the waiting callers
+			// the same way, and leaves the status.
+			name:              "RateLimited",
+			callersPerProcess: 1,
+			respond:           func(w http.ResponseWriter) { w.WriteHeader(http.StatusTooManyRequests) },
+			check: func(t *testing.T, _ string, err error) {
+				assert.ErrorIs(t, err, broker.ErrRefreshFailed)
+				assert.ErrorContains(t, err, "status 429")
+			},
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -155,6 +166,54 @@ func TestConcurrentRefresh(t *testing.T) {
 			assert.Equal(t, connection.TokenStatusConnected, f.state(t).Status)
 		})
 	}
+}
+
+// A token endpoint that hangs holds up only its connection's callers.
+// Another connection refreshes meanwhile, and the hanging call ends with
+// one token call's timeout, failing with its error and leaving the status.
+func TestHangingEndpoint(t *testing.T) {
+	t.Parallel()
+
+	t.Run("OthersUnaffected", func(t *testing.T) {
+		t.Parallel()
+		release := make(chan struct{})
+		f := newFixture(t, func(w http.ResponseWriter, r tokenRequest) {
+			select {
+			case <-release:
+				grantToken(w, "at-3", "rt-3")
+			case <-r.ctx.Done():
+			}
+		})
+		conn := f.otherConnection(t, newTokenEndpoint(t, func(w http.ResponseWriter, _ tokenRequest) {
+			grantToken(w, "at-2", "rt-2")
+		}))
+
+		b := f.process(t)
+		hung := make(chan error, 1)
+		go func() {
+			_, _, err := b.Token(f.ctx(t), f.conn, "", minTTL)
+			hung <- err
+		}()
+		require.Eventually(t, func() bool { return f.endpoint.calls() == 1 }, tokenTimeout, 10*time.Millisecond)
+
+		token, _, err := b.Token(f.ctx(t), conn, "", minTTL)
+		require.NoError(t, err)
+		assert.Equal(t, "at-2", token)
+		// The hanging endpoint answers only once released, so its caller
+		// is still waiting.
+		assert.Empty(t, hung)
+		close(release)
+		require.NoError(t, <-hung)
+	})
+
+	t.Run("TimesOut", func(t *testing.T) {
+		t.Parallel()
+		f := newFixture(t, func(_ http.ResponseWriter, r tokenRequest) { <-r.ctx.Done() })
+
+		_, _, err := f.process(t, shortTokenCalls).Token(f.ctx(t), f.conn, "", minTTL)
+		assert.ErrorIs(t, err, broker.ErrRefreshFailed)
+		assert.Equal(t, connection.TokenStatusConnected, f.state(t).Status)
+	})
 }
 
 func TestUnknownResource(t *testing.T) {
@@ -827,6 +886,32 @@ func (f *fixture) app(t *testing.T) *connection.App {
 	return app
 }
 
+// otherConnection adds connection other to the fixture's store, on its own
+// app that refreshes at endpoint, connected with an expired token.
+func (f *fixture) otherConnection(t *testing.T, endpoint *tokenEndpoint) *connection.Connection {
+	t.Helper()
+	ctx := context.Background()
+	app, err := f.store.CreateApp(ctx, &connection.App{
+		Name: "Other", Provider: connection.ProviderOAuth2, Kind: connection.AppKindBYO, ClientID: "client",
+		ClientSecret: "secret", ClientType: connection.ClientTypeWeb,
+		Endpoints: &connection.Endpoints{Token: endpoint.url}, TokenAuth: connection.TokenAuthPost,
+	})
+	require.NoError(t, err)
+	conn, err := f.store.Create(ctx, &connection.Connection{
+		Workspace: "ops", Name: "other", Provider: connection.ProviderOAuth2, App: app.ID, Grant: connection.GrantAuthorizationCode,
+	})
+	require.NoError(t, err)
+	_, err = f.store.UpdateTokenState(ctx, conn, func(st *connection.TokenState) error {
+		st.Status = connection.TokenStatusConnected
+		st.Generation = 1
+		st.RefreshToken = "rt-1"
+		st.AccessTokens = map[string]connection.AccessToken{"": {Token: "at-1", ExpiresAt: time.Now().Add(-time.Minute)}}
+		return nil
+	})
+	require.NoError(t, err)
+	return conn
+}
+
 func cacheTokens(cfg *broker.Config) {
 	cfg.CacheTokens = true
 }
@@ -937,6 +1022,18 @@ func (l observedLocks) WaitUnlocked(ctx context.Context, key connection.Key) err
 	}
 	return l.Locks.WaitUnlocked(ctx, key)
 }
+
+// shortTokenCalls gives a process locks whose stale threshold bounds each
+// of its token calls at one second.
+func shortTokenCalls(cfg *broker.Config) {
+	cfg.Locks = shortLocks{Locks: cfg.Locks}
+}
+
+type shortLocks struct {
+	connection.Locks
+}
+
+func (shortLocks) StaleThreshold() time.Duration { return 2 * time.Second }
 
 var errLockLost = errors.New("lock lost")
 

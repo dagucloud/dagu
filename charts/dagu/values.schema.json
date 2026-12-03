@@ -376,6 +376,9 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
+        "inviteSecret": {
+          "type": "string"
+        },
         "healthPort": {
           "type": "integer",
           "minimum": 1,

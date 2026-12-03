@@ -7,7 +7,7 @@ Partially implemented.
 ## Scope
 
 This spec covers `chat.completion` request construction, response output,
-stream selection, model fallback, the `with.tools` agentic tool-calling
+stream selection, model fallback, the `with.dags` agentic tool-calling
 loop, and structured output through `output_schema`, using a local
 OpenAI-compatible endpoint. No external model service is required.
 
@@ -36,10 +36,24 @@ single model does not activate fallback.
 
 ### Tool calling
 
-`with.tools` names other DAGs as callable functions. Each named DAG's
-declared parameters become the tool's JSON Schema (offered to the model as
-`tools` on every request), and its name becomes the tool name. A tool-calling
-request always uses a non-streaming call, regardless of `with.stream`.
+`with.dags` names other DAGs as callable functions. Each entry has the key
+`name`, the name of a DAG. Each named DAG's declared parameters become the
+tool's JSON Schema (offered to the model as `tools` on every request). The
+tool name is the name of the entry, with each character outside
+`[A-Za-z0-9_-]` replaced by `_`. The tools are offered in the order
+`with.dags` lists them. A DAG with no description is offered with the
+description `Run the DAG <name>.`. A tool-calling request always uses a
+non-streaming call, regardless of `with.stream`.
+
+The list form of `with.tools`, a list of DAG names, is deprecated. Each
+name is an entry of `dags`, and the tool name is the name of the loaded
+DAG. The list form and `with.dags` in one step are an error.
+[Spec 090](090-agent-tools.md#the-key-dags) defines the key `dags` and the
+list form.
+
+A tool name has at most 64 characters, and no two tools of a step share
+one. Two loaded DAGs of the list form with the same name fail the step
+when it starts, with an error that names both entries.
 
 When the model's response includes tool calls, each one runs the
 corresponding DAG as a sub-DAG-run, passing the model's JSON arguments as
@@ -50,7 +64,7 @@ including that tool result, repeating until a response has no tool calls.
 The sub-DAG-run gets the arguments as one JSON object of strings, so a quote
 or a space in a value cannot add or change a param.
 
-A tool call naming a DAG outside `with.tools`, passing an argument that the
+A tool call naming a tool outside the catalog of the step, passing an argument that the
 tool's schema does not list, or whose sub-DAG-run itself fails, is not fatal
 to the step: the result content reports the problem to the model
 (`tool "<name>" not found`, `tool "<name>" has no input "<argument>"`, or the
@@ -108,7 +122,7 @@ message without tool calls, followed by a user message stating why it was
 rejected. When the corrected answer is also unusable, that model has
 failed and the next `with.model` entry is tried.
 
-With `with.tools`, the tool DAGs are offered next to `respond`. A response
+With `with.dags`, the tool DAGs are offered next to `respond`. A response
 that calls `respond` ends the loop; other tool calls in that response do
 not run. Reaching `with.max_tool_iterations` without an answer fails that
 model, like an unusable answer: the next `with.model` entry starts over,
@@ -161,6 +175,11 @@ a DAG-level `llm` block, since they belong with the prompt they go with.
 `dagu validate` rejects missing prompt/message input and a configured
 provider without a model. It exits nonzero with an error identifying the
 invalid configuration.
+
+`dagu validate` also rejects an empty name in `with.dags` or `with.tools`,
+a name above 64 characters, and two names that are the same once each
+character outside `[A-Za-z0-9_-]` becomes `_`. The error names the path of
+the entry, such as `llm.dags[1]`, and the path of the entry it repeats.
 
 With `output_schema`, `dagu validate` also rejects a schema without
 `type: object`, a schema that lists no properties, a `required` name that
@@ -246,8 +265,8 @@ steps:
       model: local-model
       base_url: http://localhost:8080
       prompt: What is the weather in Paris?
-      tools:
-        - get-weather
+      dags:
+        - name: get-weather
       max_tool_iterations: 5
 ---
 name: get-weather

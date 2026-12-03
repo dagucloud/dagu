@@ -55,6 +55,11 @@ type OutputCoordinator struct {
 	outputCapture        *outputCapture // Concurrent output capture handler
 	stderrCapture        *outputCapture // Concurrent stderr capture handler
 
+	// tokenMasker masks the connection tokens the step uses in the output
+	// it captures, which becomes its outputs and run status. The run masks
+	// its own secrets there, but it never sees these tokens.
+	tokenMasker *masking.Masker
+
 	// Masker for environment variable masking
 	masker *masking.Masker
 }
@@ -105,26 +110,81 @@ func (oc *OutputCoordinator) setupMasker(ctx context.Context, data NodeData) err
 	// Create masker if there are secrets to mask. A step that uses a
 	// connection gets one in any case, so that it can mask tokens minted
 	// while it runs and Google token formats in its logs.
-	if len(secretEnvs) > 0 || stepConnection(data.Step) != "" {
+	if len(secretEnvs) > 0 || stepConnection(ctx, data.Step) != "" {
 		oc.masker = masking.NewMasker(masking.SourcedEnvVars{
 			Secrets: secretEnvs,
 		})
 	} else {
 		oc.masker = nil
 	}
+	// A retry keeps masking the tokens of earlier attempts, whose output
+	// the capture keeps.
+	if token := secrets[connectionTokenLabel]; token != "" {
+		oc.tokenMaskerLocked().Add(token)
+	}
 
 	return nil
 }
 
-// addSecrets makes the step's logs mask values from now on. A step without
-// secrets or a connection has no masker, and masks nothing.
+// tokenMaskerLocked returns the masker of the step's connection tokens,
+// creating it on first use. The caller holds oc.mu.
+func (oc *OutputCoordinator) tokenMaskerLocked() *masking.Masker {
+	if oc.tokenMasker == nil {
+		oc.tokenMasker = masking.NewValueMasker(nil)
+	}
+	return oc.tokenMasker
+}
+
+// addSecrets makes the step's logs and captured output mask values from now
+// on. A step without secrets or a connection has no masker, and its logs
+// mask nothing.
 func (oc *OutputCoordinator) addSecrets(values ...string) {
 	oc.mu.Lock()
-	masker := oc.masker
+	masker, tokenMasker := oc.masker, oc.tokenMaskerLocked()
 	oc.mu.Unlock()
 	if masker != nil {
 		masker.Add(values...)
 	}
+	tokenMasker.Add(values...)
+}
+
+// maskCaptured masks the step's connection tokens in text that becomes its
+// outputs or run status, such as a file an output reads.
+func (oc *OutputCoordinator) maskCaptured(text string) string {
+	oc.mu.Lock()
+	defer oc.mu.Unlock()
+	return oc.maskTokens(text)
+}
+
+// maskError returns err with the step's connection tokens masked in its
+// text, which the run status records. The result unwraps to err.
+func (oc *OutputCoordinator) maskError(err error) error {
+	if err == nil {
+		return nil
+	}
+	text := err.Error()
+	if masked := oc.maskCaptured(text); masked != text {
+		return &maskedError{err: err, text: masked}
+	}
+	return err
+}
+
+// maskedError is an error whose text hides the step's connection tokens.
+type maskedError struct {
+	err  error
+	text string
+}
+
+func (e *maskedError) Error() string { return e.text }
+func (e *maskedError) Unwrap() error { return e.err }
+
+// maskTokens masks the step's connection tokens in captured text. The
+// caller holds oc.mu.
+func (oc *OutputCoordinator) maskTokens(text string) string {
+	if oc.tokenMasker == nil {
+		return text
+	}
+	return oc.tokenMasker.MaskString(text)
 }
 
 func (oc *OutputCoordinator) setup(ctx context.Context, data NodeData) (err error) {
@@ -670,11 +730,8 @@ func (oc *OutputCoordinator) capturedOutput(ctx context.Context) (string, error)
 	oc.mu.Lock()
 	defer oc.mu.Unlock()
 
-	// Enrich context with output data for all logging in this function
-	ctx = logger.WithValues(ctx,
-		tag.Output(oc.outputData),
-		tag.Length(len(oc.outputData)),
-	)
+	// The output itself is not logged, since it may hold a secret.
+	ctx = logger.WithValues(ctx, tag.Length(len(oc.outputData)))
 
 	// Return cached result if already captured
 	if oc.outputCaptured {
@@ -706,10 +763,11 @@ func (oc *OutputCoordinator) capturedOutput(ctx context.Context) (string, error)
 		}
 
 		// Accumulate output with previous attempts (for retries)
+		output = oc.maskTokens(strings.TrimSpace(output))
 		if oc.outputData != "" && output != "" {
-			oc.outputData += "\n" + strings.TrimSpace(output)
+			oc.outputData += "\n" + output
 		} else if output != "" {
-			oc.outputData = strings.TrimSpace(output)
+			oc.outputData = output
 		}
 
 		logger.Debug(ctx, "Captured output",
@@ -744,7 +802,7 @@ func (oc *OutputCoordinator) capturedOutput(ctx context.Context) (string, error)
 		return "", fmt.Errorf("io: failed to read output: %w", err)
 	}
 
-	output := strings.TrimSpace(buf.String())
+	output := oc.maskTokens(strings.TrimSpace(buf.String()))
 
 	// Check if output was truncated
 	if buf.Len() == int(oc.maxOutputSize) {
@@ -781,7 +839,8 @@ func (oc *OutputCoordinator) capturedStderr(ctx context.Context) (string, error)
 	oc.mu.Lock()
 	defer oc.mu.Unlock()
 
-	ctx = logger.WithValues(ctx, tag.Output(oc.stderrOutputData), tag.Length(len(oc.stderrOutputData)))
+	// The output itself is not logged, since it may hold a secret.
+	ctx = logger.WithValues(ctx, tag.Length(len(oc.stderrOutputData)))
 
 	if oc.stderrOutputCaptured {
 		return oc.stderrOutputData, nil
@@ -805,10 +864,11 @@ func (oc *OutputCoordinator) capturedStderr(ctx context.Context) (string, error)
 		if err != nil {
 			return "", err
 		}
+		output = oc.maskTokens(strings.TrimSpace(output))
 		if oc.stderrOutputData != "" && output != "" {
-			oc.stderrOutputData += "\n" + strings.TrimSpace(output)
+			oc.stderrOutputData += "\n" + output
 		} else if output != "" {
-			oc.stderrOutputData = strings.TrimSpace(output)
+			oc.stderrOutputData = output
 		}
 
 		oc.stderrOutputCaptured = true
@@ -831,7 +891,7 @@ func (oc *OutputCoordinator) capturedStderr(ctx context.Context) (string, error)
 		return "", fmt.Errorf("io: failed to read stderr output: %w", err)
 	}
 
-	output := strings.TrimSpace(buf.String())
+	output := oc.maskTokens(strings.TrimSpace(buf.String()))
 	if buf.Len() == int(oc.maxOutputSize) {
 		logger.Warn(ctx, "Stderr output truncated due to size limit",
 			slog.Int64("max-size", oc.maxOutputSize),

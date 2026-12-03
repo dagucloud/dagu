@@ -134,12 +134,52 @@ func TestOAuth2ClientCredentials(t *testing.T) {
 	require.Equal(t, []oauth2test.Request{want, want}, provider.Requests())
 }
 
+// An import from the CLI moves a refresh token into a connected
+// connection with no consent, reading the account from the server's ID
+// token, and says to replace each oauth block with the connection. A
+// second import of the token is refused, also after the server rotated it
+// at the first, and stores nothing. No output holds the token.
+func TestOAuth2Import(t *testing.T) {
+	t.Parallel()
+	provider := oauth2test.New(t, oauth2test.Options{
+		ClientID: oauth2ClientID, ClientSecret: oauth2ClientSecret, ExpiresIn: 3600,
+		IDClaims: map[string]any{"sub": "sub-1", "email": "user@example.com"},
+	})
+	s := startServer(t)
+	dagu, env, store, api := s.dagu, s.env, s.store, s.api
+	api.call(t, http.MethodPost, "/oauth-apps", map[string]any{
+		"name": "mail-client", "provider": "oauth2", "clientId": oauth2ClientID, "clientSecret": oauth2ClientSecret,
+		"clientType": "desktop",
+		"endpoints":  map[string]string{"authorizeUrl": provider.AuthorizeURL(), "tokenUrl": provider.TokenURL()},
+	}, nil)
+	refreshToken := provider.Grant()
+	importAs := func(name string) *harness.Result {
+		return dagu.RunWithStdin(env, strings.NewReader(refreshToken+"\n"), "connection", "import", name,
+			"--app", "mail-client", "--scopes", "openid,read", "--bound-host", "api.example.com", "--refresh-token-stdin")
+	}
+
+	imported := importAs("work-api")
+	imported.ExpectExitCode(0)
+	require.Contains(t, imported.Stdout(), "Imported connection work-api, signed in as user@example.com.")
+	require.Contains(t, imported.Stdout(), "connection: work-api")
+	imported.ExpectStdoutNotContains(refreshToken)
+	require.NotEmpty(t, liveToken(t, store))
+
+	again := importAs("copy")
+	again.ExpectNonZeroExitCode()
+	again.ExpectStderrContains("another connection holds this refresh token")
+	again.ExpectStderrNotContains(refreshToken)
+	_, err := store.Get(context.Background(), connection.Key{Workspace: secret.GlobalWorkspace, Name: "copy"})
+	require.ErrorIs(t, err, connection.ErrNotFound)
+}
+
 // serverHome is a dagu home with connections on, and its server.
 type serverHome struct {
-	dagu  *harness.Runner
-	env   []string
-	store connection.Store
-	api   restAPI
+	dagu   *harness.Runner
+	server *harness.Process
+	env    []string
+	store  connection.Store
+	api    restAPI
 }
 
 // startServer starts a server without authentication in a new home whose
@@ -154,7 +194,7 @@ func startServer(t *testing.T, extra ...string) serverHome {
 	server := dagu.StartWithEnv(env, "server")
 	t.Cleanup(server.Stop)
 	waitForListener(t, server, fmt.Sprintf("127.0.0.1:%d", port))
-	return serverHome{dagu: dagu, env: env, store: store, api: restAPI(fmt.Sprintf("http://127.0.0.1:%d/api/v1", port))}
+	return serverHome{dagu: dagu, server: server, env: env, store: store, api: restAPI(fmt.Sprintf("http://127.0.0.1:%d/api/v1", port))}
 }
 
 // liveToken returns the access token that work-api holds.
@@ -174,6 +214,18 @@ type restAPI string
 // the test on a status of 400 or above.
 func (a restAPI) call(t *testing.T, method, path string, body, out any) {
 	t.Helper()
+	status, data := a.send(t, method, path, body)
+	require.Less(t, status, http.StatusBadRequest, "%s %s: %s", method, path, data)
+	require.NotContains(t, data, oauth2ClientSecret)
+	if out != nil {
+		require.NoError(t, json.Unmarshal([]byte(data), out))
+	}
+}
+
+// send sends body as JSON to path and returns the status and the body of
+// the answer.
+func (a restAPI) send(t *testing.T, method, path string, body any) (int, string) {
+	t.Helper()
 	var reader io.Reader
 	if body != nil {
 		data, err := json.Marshal(body)
@@ -188,9 +240,5 @@ func (a restAPI) call(t *testing.T, method, path string, body, out any) {
 	defer func() { _ = resp.Body.Close() }()
 	data, err := io.ReadAll(resp.Body)
 	require.NoError(t, err)
-	require.Less(t, resp.StatusCode, http.StatusBadRequest, "%s %s: %s", method, path, data)
-	require.NotContains(t, string(data), oauth2ClientSecret)
-	if out != nil {
-		require.NoError(t, json.Unmarshal(data, out))
-	}
+	return resp.StatusCode, string(data)
 }

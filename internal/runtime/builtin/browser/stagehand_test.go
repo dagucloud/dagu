@@ -30,7 +30,6 @@ import (
 
 	stagehand "github.com/browserbase/stagehand/packages/sdk-go/v4"
 	"github.com/dagucloud/dagu/v2/internal/browserhost"
-	"github.com/dagucloud/dagu/v2/internal/browserhost/writegate"
 	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 	"github.com/dagucloud/dagu/v2/internal/cmn/procutil"
 	"github.com/dagucloud/dagu/v2/internal/test/chrometest"
@@ -1119,11 +1118,29 @@ func TestStagehandSearchingWindowWaitEndsWithTimeout(t *testing.T) {
 	eng.(*stagehandEngine).settleWait = 200 * time.Millisecond
 
 	timeout := time.Second
-	began := time.Now()
-	require.NoError(t, windowedSearchPress(t.Context(), eng, 1, timeout))
-	// An operation is abandoned callTimeoutSlack after its timeout at the
-	// latest.
-	assert.Less(t, time.Since(began), timeout+callTimeoutSlack, "the search waited past its timeout")
+	searchCtx, cancelSearch := context.WithCancel(t.Context())
+	defer cancelSearch()
+	searched := make(chan error, 1)
+	go func() { searched <- windowedSearchPress(searchCtx, eng, 1, timeout) }()
+	// The answer is held until release below, so a search that returns before
+	// then stopped waiting for it at its timeout. The minute only keeps a
+	// search that waits for the answer from hanging the test.
+	select {
+	case err := <-searched:
+		require.NoError(t, err)
+	case <-time.After(time.Minute):
+		cancelSearch()
+		<-searched
+		require.FailNow(t, "the search waited for the answer past its timeout")
+	}
+	// The wait for the window the search still holds ends at the time it is
+	// given. It reads no page while the window is held, so the browser's own
+	// pace does not count toward it, unlike the replay's checks around it.
+	stagehand := eng.(*stagehandEngine)
+	waited := time.Now()
+	stagehand.settleDocument(t.Context(), waited.Add(stagehand.settleWait), waited.Add(timeout))
+	assert.GreaterOrEqual(t, time.Since(waited), timeout, "the wait held for the window")
+	assert.Less(t, time.Since(waited), timeout+time.Second, "the wait ended at its time")
 	snap, err := eng.Snapshot(t.Context())
 	require.NoError(t, err)
 	assert.Contains(t, snap.Tree, "Choose region", "the page that searched")
@@ -2057,16 +2074,19 @@ func TestStartedBrowserEndsByRequest(t *testing.T) {
 
 	ctx := t.Context()
 	profile := chrometest.ProfileDir(t)
-	port, err := freeLoopbackPort()
-	require.NoError(t, err)
+	var port int
 	var launched *stagehand.Browser
 	require.NoError(t, withStartupSlot(func() (err error) {
-		launched, err = stagehand.LaunchLocalBrowser(ctx, &stagehand.LocalBrowserLaunchOptions{
-			ExecutablePath:  chrometest.Path(),
-			Headless:        true,
-			Port:            port,
-			UserDataDir:     profile,
-			ChromiumSandbox: new(false),
+		launched, err = onFreePort(func(free int) (*stagehand.Browser, error) {
+			port = free
+			browser, err := stagehand.LaunchLocalBrowser(ctx, &stagehand.LocalBrowserLaunchOptions{
+				ExecutablePath:  chrometest.Path(),
+				Headless:        true,
+				Port:            free,
+				UserDataDir:     profile,
+				ChromiumSandbox: new(false),
+			})
+			return browser, markPortTaken(err, free)
 		})
 		return err
 	}))
@@ -2470,9 +2490,9 @@ func loggedStarts(t *testing.T, wrapper string, skip int) []string {
 }
 
 // The user agent an executable sends with a window is learned once, by a
-// browser started for it alone, and asked again only once the executable
-// reports another version, starting the browser again only when the user
-// agent changed with it.
+// browser started for it alone, and kept, so the next launch starts the
+// browser once. TestCheckUserAgent and TestRestartsWith hold the rules for
+// an executable updated since.
 func TestStagehandLearnsUserAgentOnce(t *testing.T) {
 	t.Parallel()
 
@@ -2497,27 +2517,9 @@ func TestStagehandLearnsUserAgentOnce(t *testing.T) {
 	assert.Equal(t, "none", starts[0], "the probe sends its own user agent")
 	assert.Equal(t, header, starts[1])
 	assert.NotContains(t, header, "Headless")
-	headed := header
 
 	starts, _ = launch()
-	assert.Equal(t, []string{headed}, starts, "the kept user agent needs no probe")
-
-	kept, ok := loadUserAgent(browserDir, wrapper)
-	require.True(t, ok)
-	updated := kept
-	updated.Product = "Chrome/1.0.0.0"
-	require.NoError(t, keepUserAgent(browserDir, updated))
-	starts, _ = launch()
-	assert.Equal(t, []string{headed, "none"}, starts, "another version is probed, and the same user agent keeps the browser")
-
-	updated.UserAgent = "Mozilla/5.0 Chrome/1.0.0.0"
-	require.NoError(t, keepUserAgent(browserDir, updated))
-	starts, header = launch()
-	assert.Equal(t, []string{updated.UserAgent, "none", headed}, starts, "a changed user agent starts the browser again")
-	assert.Equal(t, headed, header)
-	kept, ok = loadUserAgent(browserDir, wrapper)
-	require.True(t, ok)
-	assert.Equal(t, headed, kept.UserAgent)
+	assert.Equal(t, []string{header}, starts, "the kept user agent needs no probe")
 }
 
 // A probe that cannot start the browser only warns: the browser starts, its
@@ -2637,10 +2639,19 @@ func testReportsBlockedRequests(t *testing.T, eng engine) {
 // page for. A check frame that is not shown, as an invisible reCAPTCHA's
 // badge, is not a check.
 func testTellsRefusedPages(t *testing.T, eng engine) {
-	// The checks here never pass, so each goto waits for them only briefly.
-	eng.(*stagehandEngine).botCheckWait = 200 * time.Millisecond
 	site := serveRefusals(t)
 	host := urlHost(site)
+	// A check that needs a person never passes on its own, so a goto onto
+	// it does not wait for it.
+	eng.(*stagehandEngine).botCheckWait = time.Minute
+	for _, path := range []string{"/captcha", "/recaptcha", "/hcaptcha"} {
+		began := time.Now()
+		_ = eng.Goto(t.Context(), site+path, time.Minute)
+		assert.Less(t, time.Since(began), 30*time.Second, "%s: waited for a check only a person passes", path)
+	}
+	// The other checks here never pass either, so each goto waits for them
+	// only briefly.
+	eng.(*stagehandEngine).botCheckWait = 200 * time.Millisecond
 	for path, want := range map[string]refusal{
 		"/checked":    {Host: host, Status: http.StatusForbidden, BotCheck: browserhost.BotCheckCloudflare},
 		"/captcha":    {Host: host, Status: http.StatusMethodNotAllowed, BotCheck: browserhost.BotCheckAWSWAFCaptcha},
@@ -2715,7 +2726,7 @@ func TestStagehandWaitEndingMidReadKeepsBrowser(t *testing.T) {
 			e := eng.(*stagehandEngine)
 			tc.limit(e, 0)
 			require.NoError(t, eng.Goto(t.Context(), server.URL+tc.path, time.Minute))
-			require.Equal(t, tc.path == "/checked", e.showsBotCheck(t.Context()))
+			require.Equal(t, tc.path == "/checked", e.showsBotCheckToWaitFor(t.Context()))
 			// Waits a few milliseconds apart end at every moment of a read.
 			for i := range 80 {
 				limit := time.Duration(i) * 1500 * time.Microsecond
@@ -2860,72 +2871,6 @@ func TestStagehandDetachEndsAModelCallItWaitsOn(t *testing.T) {
 
 	reattached := lease.attach(t, borrowOptions{Generate: (&shopModel{}).generate})
 	require.NoError(t, reattached.Goto(t.Context(), "data:text/html,"+strings.ReplaceAll(shopPage, "#", "%23"), time.Minute))
-}
-
-// notesPage saves through a request when Submit is pressed.
-const notesPage = `<!doctype html><html><head><title>Notes</title></head><body>
-<p id="status">ready</p>
-<button onclick="fetch('/save', {method: 'POST', body: new URLSearchParams({note: 'hello'})}).then(() => { document.getElementById('status').textContent = 'saved'; }, () => { document.getElementById('status').textContent = 'not saved'; })">Submit</button>
-</body></html>`
-
-// A browser launched with a write gate has every write decided from its
-// first page on: an act's save is blocked and reported, and the act still
-// completes.
-func TestStagehandWriteGateDecidesFromTheFirstPage(t *testing.T) {
-	t.Parallel()
-	chrometest.Require(t)
-
-	var saves atomic.Int64
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method == http.MethodPost {
-			saves.Add(1)
-		}
-		w.Header().Set("Content-Type", "text/html")
-		_, _ = io.WriteString(w, notesPage)
-	}))
-	t.Cleanup(server.Close)
-	launcher := stagehandLauncher{startGate: func(ctx context.Context, _ string, cfg writegate.Config) (*writegate.Handle, error) {
-		ready := make(chan writegate.Ready, 1)
-		failed := make(chan error, 1)
-		go func() {
-			failed <- writegate.Serve(context.WithoutCancel(ctx), cfg, func(r writegate.Ready) { ready <- r })
-		}()
-		select {
-		case r := <-ready:
-			// No process to end: the gate ends with its browser.
-			return &writegate.Handle{URL: fmt.Sprintf("http://127.0.0.1:%d/%s", r.Port, cfg.Token)}, nil
-		case err := <-failed:
-			return nil, err
-		}
-	}}
-	model := &shopModel{}
-	var eng engine
-	err := withStartupSlot(func() (err error) {
-		eng, err = launcher.Launch(t.Context(), launchOptions{
-			Executable: chrometest.Path(), Headless: true, UserDataDir: chrometest.ProfileDir(t), NoSandbox: true, BrowserDir: testBrowserDir(t),
-			Generate: model.generate, WriteGate: &writeGateOptions{Mode: writegate.ModeRehearse},
-		})
-		return err
-	})
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = eng.Close(context.WithoutCancel(t.Context())) })
-	require.NotNil(t, eng.Handle().WriteGate)
-
-	require.NoError(t, eng.Goto(t.Context(), server.URL, time.Minute))
-	outcome, err := eng.Act(t.Context(), "Click the Submit button", nil, nil, time.Minute)
-	require.NoError(t, err)
-	require.True(t, outcome.Success, outcome.Message)
-	text, err := eng.PageText(t.Context())
-	require.NoError(t, err)
-	assert.Contains(t, text, "not saved")
-	assert.Zero(t, saves.Load())
-
-	writes, err := eng.Writes(t.Context(), 0)
-	require.NoError(t, err)
-	require.Len(t, writes, 1)
-	assert.True(t, writes[0].Consequential())
-	assert.Equal(t, "POST "+server.URL+"/save", writes[0].String())
-	assert.Equal(t, []string{"note"}, writes[0].Fields)
 }
 
 // serveRowForm serves a page built of frames whose form, in a frame, is laid

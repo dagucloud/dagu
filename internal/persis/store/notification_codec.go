@@ -82,6 +82,7 @@ type smtpRecord struct {
 	PasswordEnc string           `json:"passwordEnc,omitempty"`
 	OAuth       *smtpOAuthRecord `json:"oauth,omitempty"`
 	From        string           `json:"from,omitempty"`
+	Connection  bool             `json:"connection,omitempty"`
 }
 
 type smtpOAuthRecord struct {
@@ -210,10 +211,11 @@ func (c notificationCodec) workspaceSettingsToRecord(
 		return stored, nil
 	}
 	stored.SMTP = &smtpRecord{
-		Host:     settings.SMTP.Host,
-		Port:     settings.SMTP.Port,
-		Username: settings.SMTP.Username,
-		From:     settings.SMTP.From,
+		Host:       settings.SMTP.Host,
+		Port:       settings.SMTP.Port,
+		Username:   settings.SMTP.Username,
+		From:       settings.SMTP.From,
+		Connection: settings.SMTP.Connection,
 	}
 	var err error
 	stored.SMTP.PasswordEnc, err = c.encryptSecret(settings.SMTP.Password)
@@ -426,11 +428,12 @@ func (c notificationCodec) workspaceSettingsFromRecord(rec *persis.Record) (*not
 		return nil, err
 	}
 	settings.SMTP = &notification.SMTPConfig{
-		Host:     stored.SMTP.Host,
-		Port:     stored.SMTP.Port,
-		Username: stored.SMTP.Username,
-		Password: password,
-		From:     stored.SMTP.From,
+		Host:       stored.SMTP.Host,
+		Port:       stored.SMTP.Port,
+		Username:   stored.SMTP.Username,
+		Password:   password,
+		From:       stored.SMTP.From,
+		Connection: stored.SMTP.Connection,
 	}
 	if stored.SMTP.OAuth == nil {
 		return settings, nil

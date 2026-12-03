@@ -627,7 +627,7 @@ steps:
       format: json
 ```
 
-The token goes only over HTTPS to the connection's bound hosts. A literal `url` off them fails the run before its first step; a `url` from a reference fails the step before any request. A redirect is followed only to HTTPS on the same host and port. A 401 refreshes the token once and resends the request, unless the request followed a redirect. `connection` cannot be combined with `debug: true`, `skip_tls_verify: true`, `headers.Authorization`, or `headers.Host`.
+The token goes only over HTTPS to the connection's bound hosts. A literal `url` off them fails the run before its first step; a `url` from a reference fails the step before any request. A redirect is followed only to HTTPS on the same host and port. A 401 refreshes the token once and resends the request, unless the request followed a redirect. `connection` cannot be combined with `debug: true`, `skip_tls_verify: true`, `headers.Authorization`, or `headers.Host`. An `mcp` connection fails the step, since its token is only for its MCP server; call that server with `mcp.call`.
 
 `with` fields: `method`, `url`, `timeout`, `headers`, `query`, `body`, `form`, `files`, `silent`, `debug`, `format`, `output`, `json`, `skip_tls_verify`, `connection`.
 
@@ -1057,6 +1057,22 @@ SMTP server settings come from global configuration. With `mailbox`, the message
 goes through that entry of `mail_accounts` instead, and `from` defaults to its
 address.
 
+The DAG's (or base config's) `smtp` may name a `connection` in place of
+`password` or `oauth` (experimental: it needs `experimental_connections: true`,
+otherwise sending through it fails). It needs `host` and `username`, and `port`
+defaults to 587. The token signs in with `XOAUTH2`, over TLS on port 465 and
+STARTTLS on any other, only to a host on the connection's bound hosts with a
+verified certificate. The connection is checked when mail is sent, also for
+`mail_on` notifications, and a server that refuses the token gets one refreshed
+token. An `mcp` connection fails the send. A DAG's own `smtp` replaces a base config's whole.
+
+```yaml
+smtp:
+  host: smtp.example.com
+  username: ops@example.com
+  connection: ops-mail
+```
+
 With `mailbox`, `in_reply_to` answers one found email (its `id`, or the email
 from `mail.search`): `to` defaults to its Reply-To or sender, `subject` to
 `Re: <subject>`, and the reply is threaded under it.
@@ -1083,6 +1099,23 @@ SMTP: it takes no `imap`, `smtp`, or `username`, folders are Gmail labels, and
 its grant needs `https://www.googleapis.com/auth/gmail.modify` or
 `https://mail.google.com/`, and the Google Cloud project of `client_id` must have
 the Gmail API enabled.
+
+Instead of `password` or `oauth`, `connection` names a connection (experimental:
+it needs `experimental_connections: true`, otherwise a step that uses the account
+fails) in the DAG's workspace, a literal name. Its token signs in with `XOAUTH2`
+over IMAP and SMTP, also for `provider: google`, and goes only to servers on the
+connection's bound hosts with a verified certificate, so the server blocks take no
+`skip_tls_verify` or `tls_cert_sha256`. The connection is checked when a step uses
+the account, and a server that refuses the token gets one refreshed token. An
+`mcp` connection, whose token is only for its MCP server, fails the step.
+`dagu connection import` moves an `oauth` block's refresh token into a connection.
+With connections on, the editor warns that each `oauth` block a connection
+replaces is deprecated: a refresh-token block moves with the import, and a
+`microsoft` block becomes an `oauth2` `client_credentials` connection. A
+`provider: google` account reads mail over IMAP with a connection, which needs the
+`https://mail.google.com/` scope, so import its token only when it holds that
+scope. `smtp` with `connection` also needs `host`, which an `oauth` block took from
+its provider. The blocks keep working.
 
 ```yaml
 mail_accounts:
@@ -1405,7 +1438,9 @@ steps:
 
 ## chat.completion
 
-Send a prompt to a model and print the reply. `with.prompt` (or `with.messages`) is required; every other `with` key (`provider`, `model`, `system`, `tools`, `max_tool_iterations`, `stream`, `thinking`, `web_search`, `files`, `max_file_chars`) configures the model and replaces the DAG-level `llm` block entirely. `with.model` can be a list of `{provider, name}` entries tried in order.
+Send a prompt to a model and print the reply. `with.prompt` (or `with.messages`) is required; every other `with` key (`provider`, `model`, `system`, `dags`, `max_tool_iterations`, `max_tools`, `tool_result_max_bytes`, `stream`, `thinking`, `web_search`, `files`, `max_file_chars`) configures the model and replaces the DAG-level `llm` block entirely. `with.model` can be a list of `{provider, name}` entries tried in order.
+
+`with.dags` offers other DAGs to the model as tools, as a list of `{name: <dag>}` entries; the tool name is the DAG name with each character outside `[A-Za-z0-9_-]` replaced by `_`. The older list form `tools: [<dag>, ...]` still works but is deprecated, and `dagu validate` warns about it; do not set both.
 
 With `provider: openrouter`, `provider_order` lists the upstream providers OpenRouter tries first, such as `[azure/eu]`; a `with.model` entry can set its own. OpenRouter can pass over an endpoint, such as one with a regional surcharge, unless the request names it, so an account limited to zero-data-retention endpoints may need it to reach some models. Other providers refuse `provider_order`. Every `llm` block takes it, including the DAG-level one and `with.llm` of `browser.run` and `computer.run`. A request that carries tools, or forces a tool call, also sets OpenRouter's `provider.require_parameters`, so it reaches only endpoints that support them.
 
@@ -1467,7 +1502,7 @@ Structured output behavior:
 - The schema needs `type: object`, at least one property, and every `required` name listed under `properties`. It cannot be combined with `web_search` or a tool named `respond`.
 - An invalid answer gets one correction, then the next `with.model` entry is tried. When none answers, the step fails; the error omits the answer and the step's stderr shows each rejected answer and why.
 - Validation checks shape, not truth. For extraction, leave a field out of `required` when the text may not contain it; a required field makes the model invent a value.
-- With `tools`, the tool DAGs are offered next to `respond`. Reaching `max_tool_iterations` without an answer fails that model like an unusable answer, so the next `with.model` entry starts over, running the tools again. The answer is never streamed.
+- With `dags`, the tool DAGs are offered next to `respond`. Reaching `max_tool_iterations` without an answer fails that model like an unusable answer, so the next `with.model` entry starts over, running the tools again. The answer is never streamed.
 
 ## harness.run
 
@@ -1696,5 +1731,5 @@ steps:
     run: echo "alerting on-call"
 ```
 
-Routes are evaluated in priority order: exact matches first, then regex, then catch-all.
+Every pattern is matched on its own, not first-match-wins: the targets of each matching pattern run, and a value that matches nothing skips every target while the run still succeeds.
 A step listed under several routes runs once when any of their patterns matches.

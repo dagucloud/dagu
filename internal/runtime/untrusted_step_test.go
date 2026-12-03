@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	goruntime "runtime"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -118,6 +119,28 @@ func TestUntrustedStepWithIsolationOff(t *testing.T) {
 	assert.Contains(t, string(stderr), untrusted.IsolationOffLine)
 }
 
+// An untrusted step keeps the PATH of its step environment: the PATH that the
+// process gives every step (Spec 109), or the one that the step declares
+// (Spec 006). Neither the filter of DAGU_ variables nor the private HOME
+// changes it.
+func TestUntrustedStepKeepsThePATH(t *testing.T) {
+	t.Parallel()
+	skipWithoutPosixShell(t)
+
+	const declared = "/opt/spec103/bin:/usr/bin:/bin"
+	printPath := `printf '%s' "$PATH"`
+	result := untrustedPlan(t, config.UntrustedConfig{IsolationOff: true}, t.TempDir(),
+		newStep("trusted", withScript(printPath), withOutput("P")),
+		newStep("verify", withUntrusted(), withScript(printPath), withOutput("P")),
+		newStep("declared", withUntrusted(), withEnvVars("PATH="+declared), withScript(printPath), withOutput("P")),
+	).assertRun(t, ir.Succeeded)
+
+	trusted := result.nodeByName(t, "trusted").OutputVariablesMap()["P"]
+	require.NotEmpty(t, trusted)
+	assert.Equal(t, trusted, result.nodeByName(t, "verify").OutputVariablesMap()["P"])
+	assert.Equal(t, declared, result.nodeByName(t, "declared").OutputVariablesMap()["P"])
+}
+
 // An untrusted step whose action does not start its processes through the
 // rules of an untrusted step fails before the action runs.
 func TestUntrustedStepNeedsUntrustedRunner(t *testing.T) {
@@ -148,6 +171,45 @@ func TestTrustedStepOfUntrustedRunGetsGitSafety(t *testing.T) {
 	).assertRun(t, ir.Succeeded)
 
 	assert.Equal(t, "explicit", result.nodeByName(t, "check").OutputVariablesMap()["SETTING"])
+}
+
+// In a run with isolation, a trusted step whose HOME the restricted user can
+// write gets a new private HOME and XDG folders, which Dagu removes when the
+// step ends, and its log names the folder that caused it (Spec 103,
+// "Protections for later trusted steps").
+func TestTrustedStepGetsAPrivateHome(t *testing.T) {
+	t.Parallel()
+	if goruntime.GOOS != "linux" {
+		t.Skip("the restricted user exists on Linux only")
+	}
+
+	shared := t.TempDir()
+	require.NoError(t, os.Chmod(shared, os.ModeSticky|0o777)) //nolint:gosec // a folder that any user can write, as /tmp
+	cfg := config.UntrustedConfig{Enabled: true, UID: 64011, GID: 64011}
+	result := untrustedPlan(t, cfg, t.TempDir(),
+		newStep("check", withEnvVars("HOME="+shared), withScript(`touch "$HOME/planted"; printf '%s\n%s' "$HOME" "$XDG_CONFIG_HOME"`), withOutput("HOMES")),
+		// The untrusted step makes the run isolated and does not run.
+		newStep("verify", withDepends("check"), withUntrusted(), withPrecondition(&ir.Condition{Condition: "false"}), withCommand("true")),
+	).assertRun(t, ir.Succeeded)
+
+	result.assertNodeStatus(t, "check", ir.NodeSucceeded)
+	check := result.nodeByName(t, "check")
+	// One path per line: a path can hold a space.
+	homes := strings.Split(check.OutputVariablesMap()["HOMES"], "\n")
+	require.Len(t, homes, 2)
+	// The private HOME is below the resolved temp folder.
+	tmp, err := filepath.EvalSymlinks(os.TempDir())
+	require.NoError(t, err)
+	tmp, err = filepath.Abs(tmp)
+	require.NoError(t, err)
+	assert.True(t, strings.HasPrefix(homes[0], filepath.Join(tmp, "dagu-home-")), homes[0])
+	assert.Equal(t, filepath.Join(homes[0], ".config"), homes[1])
+	assert.NoFileExists(t, filepath.Join(shared, "planted"))
+	assert.NoDirExists(t, homes[0], "the private HOME is removed after the step")
+	stderr, err := os.ReadFile(check.NodeData().State.Stderr)
+	require.NoError(t, err)
+	assert.Contains(t, string(stderr), "untrusted: this trusted step runs with the private HOME "+homes[0])
+	assert.Contains(t, string(stderr), "the restricted user can write or replace "+shared)
 }
 
 // In a run with an untrusted step, a redirect into the work directory does not

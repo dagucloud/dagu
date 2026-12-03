@@ -458,12 +458,15 @@ a refused page ends its error with the same sentence, since the refusal
 usually explains the failure. A step that fails on a refused page keeps the
 recordings it replayed, since the refusal says nothing about them.
 
-An action that leaves the browser on a bot check of any of these kinds, such
-as `goto` or an `act` that loads a page, waits up to 10 seconds for the
-check to pass, as a check that needs no person does by loading the page it
-stood in for, and then lets the page settle as any new page does. A check
-still shown after the wait is reported as above and fails the operations
-that follow as above.
+An action that leaves the browser on a bot check that can pass without a
+person, such as `goto` or an `act` that loads a page, waits up to 10 seconds
+for the check to pass, as such a check does by loading the page it stood in
+for, and then lets the page settle as any new page does. Cloudflare's check,
+an AWS WAF challenge, and a Cloudflare Turnstile can pass without a person.
+An AWS WAF CAPTCHA, a reCAPTCHA, and an hCaptcha pass only when a person
+answers them, so no action waits for them. A check still shown after the
+wait, or one that needs a person, is reported as above and fails the
+operations that follow as above.
 
 ### Artifacts
 

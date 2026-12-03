@@ -50,6 +50,45 @@ func TestAgentToolErrorsDoNotFailRun(t *testing.T) {
 	dagu.ExpectFileContent("work.out", "run\n")
 }
 
+// TestAgentUndeclaredArgumentIsToolError proves "An argument that names
+// neither an offered parameter nor one the step supplies MUST be reported back
+// as a tool error, and no child run starts." The second name would otherwise
+// set the pinned TARGET. The loop goes on and the run succeeds, but the child
+// never writes its file.
+func TestAgentUndeclaredArgumentIsToolError(t *testing.T) {
+	t.Parallel()
+
+	llm := newFakeLLM(t, []scriptedTurn{
+		{tool: "lookup", args: `{"QUERY":"orders","LD_PRELOAD":"/tmp/x.so"}`},
+		{tool: "lookup", args: `{"TARGET=evil QUERY":"orders"}`},
+		{tool: "set_task_status", args: setTaskStatusArgs("finish", "completed", "lookup refused")},
+	})
+
+	dagu := harness.NewRunner(t)
+	result := dagu.RunWithEnv(llm.env(), "start", "runtime_child_args.yaml")
+	result.ExpectExitCode(0)
+	dagu.ExpectNoFile("child.out")
+}
+
+// TestAgentArgumentValuesStayLiteral proves "Each argument value MUST reach
+// the child run as the literal value of its own parameter: it cannot add or
+// change another parameter, and the parent run expands no variable or secret
+// in it." QUERY ends in a backslash and names an env value of the agent run,
+// TEXT spells another pair, and an argument for the pinned TARGET is dropped.
+func TestAgentArgumentValuesStayLiteral(t *testing.T) {
+	t.Parallel()
+
+	llm := newFakeLLM(t, []scriptedTurn{
+		{tool: "lookup", args: `{"QUERY":"${API_TOKEN} x\\","TEXT":" TARGET=evil ","TARGET":"evil"}`},
+		{tool: "set_task_status", args: setTaskStatusArgs("finish", "completed", "lookup ran")},
+	})
+
+	dagu := harness.NewRunner(t)
+	result := dagu.RunWithEnv(llm.env(), "start", "runtime_child_args.yaml")
+	result.ExpectExitCode(0)
+	dagu.ExpectFileContent("child.out", `QUERY=${API_TOKEN} x\|TEXT= TARGET=evil |TARGET=prod`)
+}
+
 // TestAgentRepetitionLimitRefusesSixthAttempt proves "A single action may run
 // at most 5 times per DAG run; beyond that, the request is refused as a tool
 // error and the agent must choose differently." The model selects the same

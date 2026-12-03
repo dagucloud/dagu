@@ -2,17 +2,21 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 // Package generic connects any OAuth 2.0 server that an admin registers as
-// an oauth2 app, with the authorization code grant. The app names the
-// server's endpoints, and the connection its scopes and bound hosts, so no
-// preset is involved and no service is probed after consent.
+// an oauth2 app, with the authorization code or device code grant. The
+// app names the server's endpoints, and the connection its scopes and
+// bound hosts, so no preset is involved and no service is probed after
+// consent.
 package generic
 
 import (
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"slices"
 	"strings"
@@ -41,6 +45,8 @@ var (
 	_ connect.Provider = (*Provider)(nil)
 	_ connect.Revoker  = (*Provider)(nil)
 	_ connect.Advisor  = (*Provider)(nil)
+
+	_ connect.DeviceAuthorizer = (*Provider)(nil)
 )
 
 // Provider connects the servers of oauth2 apps.
@@ -67,19 +73,106 @@ func (p *Provider) ParseClientFile([]byte, connect.RedirectOptions) (*connection
 	return nil, fmt.Errorf("%w: an %s app is registered from its endpoints, client ID, and secret, not a client file", connection.ErrInvalid, connection.ProviderOAuth2)
 }
 
-// Endpoint returns the authorization and token URLs that app names. The
-// client sends its secret as the app's TokenAuth says, the same way as the
+// Endpoint returns the authorization, token, and device authorization URLs
+// that app names, of which only the token URL is required. The client
+// sends its secret as the app's TokenAuth says, the same way as the
 // broker's refreshes do, so a server that takes the exchange takes them
 // too. A public client sends only its client ID.
 func (p *Provider) Endpoint(app *connection.App) (oauth2.Endpoint, error) {
-	if app.Endpoints == nil || app.Endpoints.Authorize == "" || app.Endpoints.Token == "" {
-		return oauth2.Endpoint{}, errors.New("the app names no authorize and token URLs")
+	if app.Endpoints == nil || app.Endpoints.Token == "" {
+		return oauth2.Endpoint{}, errors.New("the app names no token URL")
 	}
 	style := oauth2.AuthStyleInParams
 	if app.UsesBasicAuth() {
 		style = oauth2.AuthStyleInHeader
 	}
-	return oauth2.Endpoint{AuthURL: app.Endpoints.Authorize, TokenURL: app.Endpoints.Token, AuthStyle: style}, nil
+	return oauth2.Endpoint{
+		AuthURL:       app.Endpoints.Authorize,
+		TokenURL:      app.Endpoints.Token,
+		DeviceAuthURL: app.Endpoints.Device,
+		AuthStyle:     style,
+	}, nil
+}
+
+// DeviceAuth asks the app's device authorization URL for a device code
+// (RFC 8628, section 3.1), giving up when ctx ends. An app without one
+// fails.
+func (p *Provider) DeviceAuth(ctx context.Context, cfg *oauth2.Config) (*oauth2.DeviceAuthResponse, error) {
+	if cfg.Endpoint.DeviceAuthURL == "" {
+		return nil, errors.New("the app names no device authorization URL")
+	}
+	grant := grantOf(cfg)
+	grant.Scopes = cfg.Scopes
+	auth, err := grant.DeviceAuthorize(ctx, cfg.Endpoint.DeviceAuthURL)
+	if te, ok := errors.AsType[*oauthrefresh.TokenError](err); ok {
+		return nil, &oauth2.RetrieveError{ErrorCode: te.Code, ErrorDescription: te.Description}
+	}
+	if err != nil {
+		return nil, err
+	}
+	resp := &oauth2.DeviceAuthResponse{
+		DeviceCode:              auth.DeviceCode,
+		UserCode:                auth.UserCode,
+		VerificationURI:         auth.VerificationURI,
+		VerificationURIComplete: auth.VerificationURIComplete,
+		Interval:                auth.Interval,
+	}
+	if auth.ExpiresIn > 0 {
+		resp.Expiry = time.Now().Add(time.Duration(auth.ExpiresIn) * time.Second)
+	}
+	return resp, nil
+}
+
+// DeviceToken asks the token URL once for the tokens of deviceCode, sending
+// the client's credentials as the code exchange does. A server error
+// without an OAuth error, and a transport failure other than an unknown
+// host or a certificate that fails verification, may pass.
+func (p *Provider) DeviceToken(ctx context.Context, cfg *oauth2.Config, deviceCode string) (*oauth2.Token, error) {
+	token, err := grantOf(cfg).DeviceCode(ctx, deviceCode)
+	if te, ok := errors.AsType[*oauthrefresh.TokenError](err); ok {
+		return nil, &oauth2.RetrieveError{ErrorCode: te.Code, ErrorDescription: te.Description}
+	}
+	if se, ok := errors.AsType[*oauthrefresh.StatusError](err); ok && se.StatusCode >= http.StatusInternalServerError {
+		return nil, fmt.Errorf("%w: %w", connect.ErrTransient, err)
+	}
+	// A failed request and a response body that stops arriving are both
+	// net errors.
+	if _, ok := errors.AsType[net.Error](err); ok && transportMayPass(err) {
+		return nil, fmt.Errorf("%w: %w", connect.ErrTransient, err)
+	}
+	return token, err
+}
+
+// grantOf returns the requests of cfg's client, which send its secret as
+// the code exchange does.
+func grantOf(cfg *oauth2.Config) oauthrefresh.Grant {
+	return oauthrefresh.Grant{
+		TokenURL:     cfg.Endpoint.TokenURL,
+		ClientID:     cfg.ClientID,
+		ClientSecret: cfg.ClientSecret,
+		BasicAuth:    cfg.Endpoint.AuthStyle == oauth2.AuthStyleInHeader,
+	}
+}
+
+// transportMayPass reports whether err, a request's transport failure, may
+// pass on its own, as a timeout or a reset connection does. A host that
+// does not exist or a certificate that fails verification lasts until an
+// admin fixes the app, so it may not.
+func transportMayPass(err error) bool {
+	if dns, ok := errors.AsType[*net.DNSError](err); ok && dns.IsNotFound {
+		return false
+	}
+	if _, ok := errors.AsType[*tls.CertificateVerificationError](err); ok {
+		return false
+	}
+	if _, ok := errors.AsType[x509.UnknownAuthorityError](err); ok {
+		return false
+	}
+	if _, ok := errors.AsType[x509.HostnameError](err); ok {
+		return false
+	}
+	_, invalid := errors.AsType[x509.CertificateInvalidError](err)
+	return !invalid
 }
 
 // AuthorizationParams adds nothing: what a server needs beyond RFC 6749,

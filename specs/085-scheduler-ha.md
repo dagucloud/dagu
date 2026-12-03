@@ -3,8 +3,8 @@
 ## Status
 
 Partially implemented. Conformance covers roles, takeover, role reporting,
-missed slots, and queued runs. Further sections are added as the behavior they
-describe lands.
+and queued runs. Further sections are added as the behavior they describe
+lands.
 
 ## Scope
 
@@ -138,9 +138,8 @@ the same path on every host, because it is part of each slot's run ID.
 of two schedulers is active and stays so past the stale threshold, that a
 standby takes over within the bound after the active process is killed, that
 a clean stop hands over without waiting for staleness, that losing the lock
-ends `dagu scheduler` and `dagu start-all` with a failure, that a slot that
-passes with no active scheduler runs once after a later takeover, that a slot
-runs once when its scheduler is killed as it comes due, that a scheduler that
-stalls past the stale threshold exits with a failure when it resumes while the
-slot it missed runs once on the new active scheduler, and that a queued run
-finishes after the scheduler that started it stops.
+ends `dagu scheduler` and `dagu start-all` with a failure, and that a queued
+run finishes after the scheduler that started it stops. A slot runs once
+across a takeover through the tick planner's watermark, which the tick planner
+tests in `internal/service/scheduler` check on a fake clock; a binary-level
+check would wait for real minute boundaries.

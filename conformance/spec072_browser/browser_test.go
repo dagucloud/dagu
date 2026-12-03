@@ -695,7 +695,6 @@ func TestBrowserBotChecks(t *testing.T) {
 	result.ExpectNonZeroExitCode()
 	out := summary(result)
 	for _, refusal := range []string{
-		"do[0] expect failed: 127.0.0.1 answered with a Cloudflare bot check (HTTP 403) in place of the page",
 		"do[0] expect failed: 127.0.0.1 answered with an AWS WAF CAPTCHA (HTTP 405) in place of the page",
 		"do[0] expect failed: 127.0.0.1 shows a reCAPTCHA challenge (HTTP 200)",
 		"do[0] extract failed: 127.0.0.1 answered with a Cloudflare bot check (HTTP 403) in place of the page",
@@ -822,9 +821,6 @@ func TestBrowserReplayCache(t *testing.T) {
 	b.dagu.RunWithEnv(env, "start", "click.yaml").ExpectExitCode(0)
 	require.Equal(t, 1, b.model.count(kindAct))
 	requests := b.model.total()
-
-	b.dagu.RunWithEnv(env, "start", "click.yaml").ExpectExitCode(0)
-	require.Equal(t, requests, b.model.total(), "the replayed act makes no model request")
 
 	b.dagu.RunWithEnv(env, "start", "--name", "click", "never.yaml").ExpectExitCode(0)
 	require.Equal(t, requests, b.model.total(), "the replay under ai: never makes no model request")

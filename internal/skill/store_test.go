@@ -445,7 +445,9 @@ func TestWriteRefusesASkillThatDoesNotSettle(t *testing.T) {
 	before, err := os.ReadFile(filepath.Join(s.Dir("demo"), "SKILL.md"))
 	require.NoError(t, err)
 
-	n := 0
+	// Each write changes the size: on Windows, writes within one clock tick
+	// can leave the file time as it was.
+	n := 1
 	skill.AroundReadFiles(t, func() {}, func() {
 		n++
 		require.NoError(t, os.WriteFile(filepath.Join(s.Dir("demo"), "references", "x.md"), []byte(strings.Repeat("y", n)), 0o644))

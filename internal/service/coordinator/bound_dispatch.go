@@ -36,7 +36,7 @@ func (h *Handler) goneWorkerGrace() time.Duration {
 // replacement worker's claim and the failure cannot both happen, and a
 // restart between the two leaves the task for the next pass.
 func (h *Handler) expireGoneWorkerDispatches(ctx context.Context, now time.Time) {
-	if h.dispatchTaskStore == nil || h.dagRunRepository == nil {
+	if h.dispatchTaskStore == nil || h.stores(ctx).DAGRunRepository == nil {
 		return
 	}
 	grace := h.goneWorkerGrace()

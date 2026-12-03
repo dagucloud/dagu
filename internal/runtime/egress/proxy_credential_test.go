@@ -224,7 +224,7 @@ func TestUpstreamBehindTheProxyCredential(t *testing.T) {
 	t.Parallel()
 
 	rec, host, port := startRecorder(t, false, nil)
-	upstream := mustUpstream(t, "http://api.example.test:"+port, egress.AuthAnthropicOAuth)
+	upstream := mustUpstream(t, "http://api.example.test:"+port, egress.AuthBearer)
 	guarded, err := egress.ParseRules([]string{"api.example.test:" + port})
 	require.NoError(t, err)
 	logs := &proxyLogs{}

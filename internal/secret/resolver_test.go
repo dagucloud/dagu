@@ -262,27 +262,22 @@ func TestReferenceResolver_FailsClosedForDisabledSecret(t *testing.T) {
 	require.ErrorIs(t, err, ErrDisabled)
 }
 
-// Secrets under the reserved prefix "ai/" belong to AI features. The DAG
-// resolver must never return them, from the workspace scope or from the global
-// fallback.
-func TestReferenceResolver_RefusesReservedRefs(t *testing.T) {
+// A ref that starts with "ai/" resolves as any other ref, from the
+// workspace scope and through the global fallback.
+func TestReferenceResolver_ResolvesAIRefs(t *testing.T) {
 	t.Parallel()
 
 	ctx := context.Background()
 	store := newMemoryStoreForTest()
 	now := time.Date(2026, 5, 14, 1, 2, 3, 0, time.UTC)
-	// The payments resolver finds ai/endpoint/local in its own scope and the
-	// other refs through the global fallback.
-	reserved := []struct{ workspace, ref string }{
+	stored := []struct{ workspace, ref string }{
 		{GlobalWorkspace, "ai/endpoint/anthropic"},
-		{GlobalWorkspace, "ai/mcp/search/authorization"},
-		{GlobalWorkspace, "ai/other"},
 		{"payments", "ai/endpoint/local"},
 	}
-	for _, stored := range reserved {
+	for _, s := range stored {
 		sec, err := New(CreateInput{
-			Workspace:    stored.workspace,
-			Ref:          stored.ref,
+			Workspace:    s.workspace,
+			Ref:          s.ref,
 			ProviderType: ProviderDaguManaged,
 			CreatedBy:    "admin",
 		}, now)
@@ -294,47 +289,18 @@ func TestReferenceResolver_RefusesReservedRefs(t *testing.T) {
 		}))
 	}
 
-	for _, workspace := range []string{"", "payments"} {
-		resolver := NewReferenceResolver(store, workspace)
-		for _, stored := range reserved {
-			ref := stored.ref
-			r := secretref.Ref{Name: "K", Ref: ref}
+	resolver := NewReferenceResolver(store, "payments")
+	for _, s := range stored {
+		r := secretref.Ref{Name: "K", Ref: s.ref}
 
-			value, err := resolver.ResolveReference(ctx, r)
-			require.ErrorIs(t, err, ErrReservedRef, "ResolveReference %q workspace %q", ref, workspace)
-			assert.Empty(t, value)
+		value, err := resolver.ResolveReference(ctx, r)
+		require.NoError(t, err, s.ref)
+		assert.Equal(t, "provider-key", value)
 
-			sec, value, err := resolver.ReadReference(ctx, r)
-			require.ErrorIs(t, err, ErrReservedRef, "ReadReference %q workspace %q", ref, workspace)
-			assert.Nil(t, sec)
-			assert.Empty(t, value)
+		_, value, err = resolver.ReadReference(ctx, r)
+		require.NoError(t, err, s.ref)
+		assert.Equal(t, "provider-key", value)
 
-			require.ErrorIs(t, resolver.CheckReferenceAccessibility(ctx, r), ErrReservedRef,
-				"CheckReferenceAccessibility %q workspace %q", ref, workspace)
-		}
-	}
-}
-
-// A ref outside the reserved prefix keeps resolving. A ref that only starts with the
-// letters "ai" is not reserved.
-func TestReferenceResolver_ResolvesRefsOutsideReservedPrefix(t *testing.T) {
-	t.Parallel()
-
-	ctx := context.Background()
-	store := newMemoryStoreForTest()
-	now := time.Date(2026, 5, 14, 1, 2, 3, 0, time.UTC)
-	for _, ref := range []string{"aim/key", "ai-tools/key"} {
-		sec, err := New(CreateInput{
-			Workspace:    GlobalWorkspace,
-			Ref:          ref,
-			ProviderType: ProviderDaguManaged,
-			CreatedBy:    "alice",
-		}, now)
-		require.NoError(t, err)
-		require.NoError(t, store.Create(ctx, sec, &WriteValueInput{Value: "v", CreatedBy: "alice", CreatedAt: now}))
-
-		value, err := NewReferenceResolver(store, "").ResolveReference(ctx, secretref.Ref{Name: "K", Ref: ref})
-		require.NoError(t, err, ref)
-		assert.Equal(t, "v", value)
+		require.NoError(t, resolver.CheckReferenceAccessibility(ctx, r), s.ref)
 	}
 }

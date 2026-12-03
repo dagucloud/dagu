@@ -254,8 +254,10 @@ steps:
 
 		ctx, cancel := context.WithTimeout(f.coord.Context, 5*time.Second)
 		defer cancel()
-		err := agent.Run(ctx)
-		require.Error(t, err)
+		// The deadline ends the run while it waits for a worker. A deadline
+		// that lands before the steps start aborts the run without an error,
+		// so only the status is checked.
+		_ = agent.Run(ctx)
 
 		st := agent.Status(f.coord.Context)
 		require.NotEqual(t, ir.Succeeded, st.Status)
@@ -377,6 +379,10 @@ steps:
 			}
 		}()
 
+		// The distributed children start only after a worker claims them, and
+		// the local ones after their processes spawn. A loaded runner can take
+		// longer than a few seconds for that, so the wait has the bound of a run
+		// reaching a status.
 		require.Eventually(t, func() bool {
 			st, err := f.latestStatus()
 			if err != nil || !st.Status.IsActive() {
@@ -398,7 +404,7 @@ steps:
 				}
 			}
 			return started == 2
-		}, distrTestTimeout(5*time.Second), 100*time.Millisecond)
+		}, executionStatusTimeout(), 100*time.Millisecond, "both children should start")
 
 		agent.Signal(f.coord.Context, os.Signal(syscall.SIGTERM))
 

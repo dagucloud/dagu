@@ -283,10 +283,21 @@ var remoteNodeOperationAccess = map[string]remoteNodeAccess{
 	"ConfirmConnectionAuthorization":  remoteNodeAccessDenied,
 	"TestConnection":                  remoteNodeAccessDenied,
 	"FetchConnectionToken":            remoteNodeAccessDenied,
+	"ImportConnection":                remoteNodeAccessDenied,
 	"ListConnectionTools":             remoteNodeAccessDenied,
 	"GetConnectionAttention":          remoteNodeAccessDenied,
 	"CallConnectionTool":              remoteNodeAccessDenied,
 	"AnswerConnectionToolCall":        remoteNodeAccessDenied,
+
+	"GetNotificationConnection":                   remoteNodeAccessDenied,
+	"CreateNotificationConnection":                remoteNodeAccessDenied,
+	"DeleteNotificationConnection":                remoteNodeAccessDenied,
+	"StartNotificationConnectionAuthorization":    remoteNodeAccessDenied,
+	"GetNotificationConnectionAuthorization":      remoteNodeAccessDenied,
+	"CancelNotificationConnectionAuthorization":   remoteNodeAccessDenied,
+	"CompleteNotificationConnectionAuthorization": remoteNodeAccessDenied,
+	"ConfirmNotificationConnectionAuthorization":  remoteNodeAccessDenied,
+	"FetchNotificationConnectionToken":            remoteNodeAccessDenied,
 }
 
 // remoteNodeProfileOperations take a runtime profile in the request body.

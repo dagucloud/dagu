@@ -111,10 +111,12 @@ func TestStopLocalAgentSessionCleanupHonorsShutdownContext(t *testing.T) {
 		result <- stopLocalAgentSessionCleanup(ctx, func() {}, done, nil)
 	}()
 
+	// The bound only ends a cleanup that ignores the context; a loaded
+	// runner can take far longer than a few milliseconds to run the call.
 	select {
 	case err := <-result:
 		require.ErrorIs(t, err, context.Canceled)
-	case <-time.After(100 * time.Millisecond):
+	case <-time.After(10 * time.Second):
 		close(done)
 		<-result
 		t.Fatal("agent session cleanup did not honor the shutdown context")

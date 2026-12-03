@@ -1212,6 +1212,8 @@ export const baseEnglish = {
   'older version': 'older version',
   'Remove {setting} to use TLS': 'Remove {setting} to use TLS',
   'Set {setting} to use TLS': 'Set {setting} to use TLS',
+  'Restart it with an invite to use TLS':
+    'Restart it with an invite to use TLS',
   'Let its network path pass TLS': 'Let its network path pass TLS',
   'Upgrade it to use TLS': 'Upgrade it to use TLS',
   'Plaintext calls in the last 10 minutes':

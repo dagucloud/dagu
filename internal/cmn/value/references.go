@@ -121,6 +121,124 @@ func HasAnyReference(raw string) bool {
 	return false
 }
 
+// EnvReferenceNames returns the environment names that raw refers to with
+// ${NAME}, $NAME, ${NAME:-word}, ${#NAME} or ${env.NAME}, including those in
+// the word, in order and without duplicates. An escaped dollar is not a
+// reference. A quoted reference counts, because the text can reach a shell
+// that expands it.
+func EnvReferenceNames(raw string) []string {
+	var names []string
+	seen := make(map[string]struct{})
+	add := func(name string) {
+		if name == "" {
+			return
+		}
+		if _, ok := seen[name]; ok {
+			return
+		}
+		seen[name] = struct{}{}
+		names = append(names, name)
+	}
+	for _, loc := range reVarSubstitution.FindAllStringSubmatchIndex(raw, -1) {
+		if isEscapedDollar(raw, loc[0]) {
+			continue
+		}
+		switch {
+		case loc[2] >= 0:
+			addBracedEnvNames(raw[loc[2]:loc[3]], add)
+		case loc[4] >= 0:
+			add(raw[loc[4]:loc[5]])
+		}
+	}
+	return names
+}
+
+// InsertedEnvNames returns the environment names whose value Dagu may write
+// into the text of raw, in order and without duplicates: the names of
+// EnvReferenceNames, and a variable read by a path, such as ${NAME.key}. When
+// shellReadsNames is set, a plain $NAME, with no braces and no path, is not
+// one: Dagu leaves it to the POSIX shell that runs the text, which reads the
+// value from its environment.
+func InsertedEnvNames(raw string, shellReadsNames bool) []string {
+	if shellReadsNames {
+		raw = withoutPlainShellVariables(raw)
+	}
+	names := EnvReferenceNames(raw)
+	for _, ref := range scanReferences(raw, true) {
+		if ref.Kind != referenceEval {
+			continue
+		}
+		if name, _, ok := referenceParts(ref.Raw); ok && !slices.Contains(names, name) {
+			names = append(names, name)
+		}
+	}
+	return names
+}
+
+// withoutPlainShellVariables returns raw without each $NAME that has no braces
+// and no path.
+func withoutPlainShellVariables(raw string) string {
+	var b strings.Builder
+	last := 0
+	for _, loc := range reVarSubstitution.FindAllStringSubmatchIndex(raw, -1) {
+		if loc[4] < 0 {
+			continue
+		}
+		end := loc[1]
+		if end+1 < len(raw) && raw[end] == '.' && !unicode.IsSpace(rune(raw[end+1])) {
+			continue
+		}
+		b.WriteString(raw[last:loc[0]])
+		last = end
+	}
+	b.WriteString(raw[last:])
+	return b.String()
+}
+
+// addBracedEnvNames adds the names that the expression of a braced reference
+// refers to: its leading name, and the names in its word, such as B in
+// ${A:-$B}. The expression stops at the first closing brace, so a nested
+// braced reference in it, such as ${B in ${A:-${B}}, has no closing brace.
+func addBracedEnvNames(expr string, add func(string)) {
+	expr = strings.TrimSpace(expr)
+	// ${#NAME} is the length of NAME, so it refers to NAME.
+	expr = strings.TrimPrefix(expr, "#")
+	if after, ok := strings.CutPrefix(expr, "env."); ok {
+		expr = after
+	}
+	name := leadingEnvName(expr)
+	// A dotted expression other than env.NAME names another scope.
+	if name != "" && (len(name) == len(expr) || expr[len(name)] != '.') {
+		add(name)
+	}
+	word := expr[len(name):]
+	nested := len(word)
+	for i := 0; i+1 < len(word); i++ {
+		if word[i] == '$' && word[i+1] == '{' && !isEscapedDollar(word, i) {
+			nested = i
+			break
+		}
+	}
+	for _, n := range EnvReferenceNames(word[:nested]) {
+		add(n)
+	}
+	if nested < len(word) {
+		addBracedEnvNames(word[nested+2:], add)
+	}
+}
+
+// leadingEnvName returns the longest prefix of expr that is an environment
+// name.
+func leadingEnvName(expr string) string {
+	for i, r := range expr {
+		if r == '_' || (r >= 'A' && r <= 'Z') || (r >= 'a' && r <= 'z') || (i > 0 && r >= '0' && r <= '9') {
+			continue
+		}
+		return expr[:i]
+	}
+	return expr
+}
+
 // HasReferenceToNamespace reports whether raw references one of the named scopes.
 func HasReferenceToNamespace(raw string, namespaces ...string) bool {
 	for _, ref := range scanReferences(raw, true) {

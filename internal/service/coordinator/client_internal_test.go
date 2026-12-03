@@ -67,6 +67,9 @@ func (l *callbackLogger) WithGroup(string) logger.Logger {
 
 func (l *callbackLogger) Write(string) {}
 
+// The recovery is logged after the state lock is released, so a logger that
+// reads the client's metrics does not deadlock. TryLock reports a held lock
+// without blocking, so a regression fails instead of hanging.
 func TestClientRecordSuccess_LogsRecoveryWithoutHoldingStateLock(t *testing.T) {
 	t.Parallel()
 
@@ -74,23 +77,19 @@ func TestClientRecordSuccess_LogsRecoveryWithoutHoldingStateLock(t *testing.T) {
 	cli.state.IsConnected = false
 	cli.state.ConsecutiveFails = 3
 
+	var logged, lockFree bool
 	ctx := logger.WithFixedLogger(context.Background(), &callbackLogger{
 		info: func() {
-			_ = cli.Metrics()
+			logged = true
+			if lockFree = cli.stateMu.TryLock(); lockFree {
+				cli.stateMu.Unlock()
+			}
 		},
 	})
 
-	done := make(chan struct{})
-	go func() {
-		cli.recordSuccess(ctx)
-		close(done)
-	}()
-
-	select {
-	case <-done:
-	case <-time.After(500 * time.Millisecond):
-		t.Fatal("recordSuccess deadlocked while logging recovery")
-	}
+	cli.recordSuccess(ctx)
+	require.True(t, logged, "the recovery was not logged")
+	require.True(t, lockFree, "the recovery was logged with the state lock held")
 
 	metrics := cli.Metrics()
 	require.True(t, metrics.IsConnected)
