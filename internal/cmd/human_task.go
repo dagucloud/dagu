@@ -4,6 +4,7 @@
 package cmd
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os/user"
@@ -168,7 +169,7 @@ func runHumanTaskCompleteWith(ctx *Context, args []string, deps humanTaskComplet
 	})
 	if err != nil {
 		if _, ok := errors.AsType[*humantask.ResumeError](err); ok {
-			return fmt.Errorf("%w; run the same completion command again to retry", err)
+			return fmt.Errorf("%w; %s", err, humanTaskRetryHint(err, "completion command"))
 		}
 		return err
 	}
@@ -223,7 +224,7 @@ func runHumanTaskPushBackWith(ctx *Context, args []string, deps humanTaskComplet
 	})
 	if err != nil {
 		if _, ok := errors.AsType[*humantask.PushBackQueueError](err); ok {
-			return fmt.Errorf("%w; run the same command again to retry", err)
+			return fmt.Errorf("%w; %s", err, humanTaskRetryHint(err, "command"))
 		}
 		return err
 	}
@@ -248,6 +249,16 @@ func runHumanTaskPushBackWith(ctx *Context, args []string, deps humanTaskComplet
 		_, err = fmt.Fprintf(out, "%s; DAG-run queued for resume.\n", message)
 	}
 	return err
+}
+
+// humanTaskRetryHint tells how to retry a stored request whose resume was not
+// queued. A timeout usually means an interrupted command left the DAG-run
+// locked, and that lock expires only after about 30 seconds.
+func humanTaskRetryHint(err error, command string) string {
+	if errors.Is(err, context.DeadlineExceeded) {
+		return "wait 30 seconds, then run the same " + command + " again to retry"
+	}
+	return "run the same " + command + " again to retry"
 }
 
 func parseHumanTaskExpectedIteration(command *cobra.Command) (*int, error) {
