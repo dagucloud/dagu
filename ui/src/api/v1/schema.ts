@@ -8023,7 +8023,7 @@ export interface components {
              */
             severity: ValidationIssueSeverity;
             /**
-             * @description Stage that produced the issue. A host issue depends on the server host, not only on the spec.
+             * @description Stage that produced the issue. A host issue depends on the server host, not only on the spec. A connection issue depends on the connections of the DAG's workspace.
              * @enum {string}
              */
             source: ValidationIssueSource;
@@ -8033,7 +8033,7 @@ export interface components {
             stepName?: string;
             /** @description Step key such as steps[3] or handler_on.failure, when known. */
             stepPath?: string;
-            /** @description DAG field path such as steps[3].with.url or consts.image, when known. */
+            /** @description DAG field path such as steps[3].with.url or consts.image, when known. A key that holds a dot is a quoted string in brackets, such as mail_accounts["ops@example.com"].connection. */
             fieldPath?: string;
             /** @description 1-based line in the spec, when known. */
             line?: number;
@@ -31356,7 +31356,8 @@ export enum ValidationIssueSource {
     build = "build",
     warning = "warning",
     valueReference = "valueReference",
-    host = "host"
+    host = "host",
+    connection = "connection"
 }
 export enum ReferenceScopeStepOutputsKnown {
     static = "static",

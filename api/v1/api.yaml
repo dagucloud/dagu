@@ -20384,13 +20384,14 @@ components:
             - notice
         source:
           type: string
-          description: "Stage that produced the issue. A host issue depends on the server host, not only on the spec."
+          description: "Stage that produced the issue. A host issue depends on the server host, not only on the spec. A connection issue depends on the connections of the DAG's workspace."
           enum:
             - load
             - build
             - warning
             - valueReference
             - host
+            - connection
         message:
           type: string
           description: "Human-readable message. For errors, the same text as the matching errors entry."
@@ -20402,7 +20403,7 @@ components:
           description: "Step key such as steps[3] or handler_on.failure, when known."
         fieldPath:
           type: string
-          description: "DAG field path such as steps[3].with.url or consts.image, when known."
+          description: "DAG field path such as steps[3].with.url or consts.image, when known. A key that holds a dot is a quoted string in brackets, such as mail_accounts[\"ops@example.com\"].connection."
         line:
           type: integer
           description: "1-based line in the spec, when known."
