@@ -281,6 +281,60 @@ func TestRunnerRunDispatchesBoundWorkerChild(t *testing.T) {
 	assert.Equal(t, `version="1.2"`, task.Params)
 }
 
+// A dispatched child carries the skills its definition lists. The definition
+// of a local DAG or of a command step with nodes holds the parent's documents,
+// so it also carries the parent's skills; another child carries its own only.
+func TestRunnerRunDispatchesTheSkillsOfTheChild(t *testing.T) {
+	t.Parallel()
+
+	withSkills := func(name string, skills ...string) *ir.DAG {
+		dag := &ir.DAG{Name: name, YamlData: []byte("name: " + name)}
+		for _, skill := range skills {
+			dag.Steps = append(dag.Steps, ir.Step{LLM: &ir.LLMConfig{Skills: []ir.SkillEntry{{Name: skill, Body: skill + " body"}}}})
+		}
+		return dag
+	}
+	local := withSkills("helper", "helper-skill")
+	parent := withSkills("parent", "parent-skill")
+	parent.LocalDAGs = map[string]*ir.DAG{"helper": local}
+	tests := []struct {
+		name     string
+		child    *ir.DAG
+		nodeStep string
+		want     []string
+	}{
+		{name: "OtherDAG", child: withSkills("other", "other-skill"), want: []string{"other-skill"}},
+		{name: "LocalDAG", child: local, want: []string{"helper-skill", "parent-skill"}},
+		{name: "NodeStep", child: withSkills("parent"), nodeStep: "deploy", want: []string{"helper-skill", "parent-skill"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			dispatcher := &mockDispatcher{statuses: []*dispatch.DAGRunStatusResult{
+				{Found: false},
+				{Found: true, Status: &ir.DAGRunStatus{Name: tt.child.Name, DAGRunID: "child-1", Status: ir.Succeeded}},
+			}}
+			_, err := newFastRunner(dispatcher).Run(context.Background(), runtimeexec.SubWorkflowRequest{
+				DAG:            tt.child,
+				ParentDAG:      parent,
+				RootDAGRun:     ir.NewDAGRunRef("parent", "root-1"),
+				ParentDAGRun:   ir.NewDAGRunRef("parent", "root-1"),
+				RunID:          "child-1",
+				TargetWorkerID: "tokyo-gw",
+				NodeStep:       tt.nodeStep,
+			})
+			require.NoError(t, err)
+
+			require.Len(t, dispatcher.dispatches, 1)
+			var names []string
+			for _, entry := range dispatcher.dispatches[0].Skills {
+				names = append(names, entry.Name)
+			}
+			assert.Equal(t, tt.want, names)
+		})
+	}
+}
+
 func TestRunnerRunReportsUnmetRootPrecondition(t *testing.T) {
 	t.Parallel()
 

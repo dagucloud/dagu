@@ -908,6 +908,7 @@ type Task struct {
 	xxx_hidden_NeedsConnectionTokens      bool                   `protobuf:"varint,50,opt,name=needs_connection_tokens,json=needsConnectionTokens,proto3"`
 	xxx_hidden_ConnectionConsumers        []string               `protobuf:"bytes,51,rep,name=connection_consumers,json=connectionConsumers,proto3"`
 	xxx_hidden_Project                    *ProjectScope          `protobuf:"bytes,52,opt,name=project,proto3"`
+	xxx_hidden_SkillsJson                 string                 `protobuf:"bytes,53,opt,name=skills_json,json=skillsJson,proto3"`
 	XXX_raceDetectHookData                protoimpl.RaceDetectHookData
 	XXX_presence                          [2]uint32
 	unknownFields                         protoimpl.UnknownFields
@@ -1299,6 +1300,13 @@ func (x *Task) GetProject() *ProjectScope {
 	return nil
 }
 
+func (x *Task) GetSkillsJson() string {
+	if x != nil {
+		return x.xxx_hidden_SkillsJson
+	}
+	return ""
+}
+
 func (x *Task) SetOperation(v Operation) {
 	x.xxx_hidden_Operation = v
 }
@@ -1449,7 +1457,7 @@ func (x *Task) SetIncludeDownstream(v bool) {
 
 func (x *Task) SetBaseConfigWorkspace(v string) {
 	x.xxx_hidden_BaseConfigWorkspace = &v
-	protoimpl.X.SetPresent(&(x.XXX_presence[1]), 37, 51)
+	protoimpl.X.SetPresent(&(x.XXX_presence[1]), 37, 52)
 }
 
 func (x *Task) SetBypassPreconditions(v bool) {
@@ -1502,6 +1510,10 @@ func (x *Task) SetConnectionConsumers(v []string) {
 
 func (x *Task) SetProject(v *ProjectScope) {
 	x.xxx_hidden_Project = v
+}
+
+func (x *Task) SetSkillsJson(v string) {
+	x.xxx_hidden_SkillsJson = v
 }
 
 func (x *Task) HasPreviousStatus() bool {
@@ -1631,6 +1643,9 @@ type Task_builder struct {
 	ConnectionConsumers []string
 	// Project whose run this is. Unset for the default project's own DAGs.
 	Project *ProjectScope
+	// Skills that the steps of the definition list, as JSON: the snapshot the
+	// run received when it was admitted. Empty when no step lists a skill.
+	SkillsJson string
 }
 
 func (b0 Task_builder) Build() *Task {
@@ -1675,7 +1690,7 @@ func (b0 Task_builder) Build() *Task {
 	x.xxx_hidden_TargetWorkerId = b.TargetWorkerId
 	x.xxx_hidden_IncludeDownstream = b.IncludeDownstream
 	if b.BaseConfigWorkspace != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[1]), 37, 51)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[1]), 37, 52)
 		x.xxx_hidden_BaseConfigWorkspace = b.BaseConfigWorkspace
 	}
 	x.xxx_hidden_BypassPreconditions = b.BypassPreconditions
@@ -1691,6 +1706,7 @@ func (b0 Task_builder) Build() *Task {
 	x.xxx_hidden_NeedsConnectionTokens = b.NeedsConnectionTokens
 	x.xxx_hidden_ConnectionConsumers = b.ConnectionConsumers
 	x.xxx_hidden_Project = b.Project
+	x.xxx_hidden_SkillsJson = b.SkillsJson
 	return m0
 }
 
@@ -10618,7 +10634,7 @@ const file_proto_coordinator_v1_coordinator_proto_rawDesc = "" +
 	"\x0fDispatchRequest\x12(\n" +
 	"\x04task\x18\x01 \x01(\v2\x14.coordinator.v1.TaskR\x04task\x12>\n" +
 	"\x1badmission_reservation_token\x18\x02 \x01(\tR\x19admissionReservationToken\"\x12\n" +
-	"\x10DispatchResponse\"\xdb\x11\n" +
+	"\x10DispatchResponse\"\xfc\x11\n" +
 	"\x04Task\x127\n" +
 	"\toperation\x18\x06 \x01(\x0e2\x19.coordinator.v1.OperationR\toperation\x12)\n" +
 	"\x11root_dag_run_name\x18\x01 \x01(\tR\x0erootDagRunName\x12%\n" +
@@ -10684,7 +10700,9 @@ const file_proto_coordinator_v1_coordinator_proto_rawDesc = "" +
 	"\tnode_step\x181 \x01(\tR\bnodeStep\x126\n" +
 	"\x17needs_connection_tokens\x182 \x01(\bR\x15needsConnectionTokens\x121\n" +
 	"\x14connection_consumers\x183 \x03(\tR\x13connectionConsumers\x126\n" +
-	"\aproject\x184 \x01(\v2\x1c.coordinator.v1.ProjectScopeR\aproject\x1aA\n" +
+	"\aproject\x184 \x01(\v2\x1c.coordinator.v1.ProjectScopeR\aproject\x12\x1f\n" +
+	"\vskills_json\x185 \x01(\tR\n" +
+	"skillsJson\x1aA\n" +
 	"\x13WorkerSelectorEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01B\x18\n" +

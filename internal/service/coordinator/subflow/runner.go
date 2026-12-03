@@ -402,6 +402,7 @@ func (r *Runner) taskOptions(
 		executor.WithRootDagRun(req.RootDAGRun),
 		executor.WithParentDagRun(req.ParentDAGRun),
 		executor.WithWorkerSelector(cloneMap(req.WorkerSelector)),
+		executor.WithSkills(childSkills(req)),
 	}
 	if req.TargetWorkerID != "" {
 		options = append(options,
@@ -460,6 +461,16 @@ func subWorkflowBaseWorkspace(req executor.SubWorkflowRequest) *string {
 		return req.ParentDAG.BaseConfigWorkspace
 	}
 	return req.DAG.BaseConfigWorkspace
+}
+
+// childSkills returns the skills that a load of the child's definition takes.
+// The definition of a local DAG or of a command step with nodes holds
+// documents of the parent's file, so the parent's skills join the child's.
+func childSkills(req executor.SubWorkflowRequest) []ir.SkillEntry {
+	if req.ParentDAG != nil && (req.NodeStep != "" || req.ParentDAG.LocalDAGs[req.DAG.Name] != nil) {
+		return ir.SkillEntries(req.DAG, req.ParentDAG)
+	}
+	return ir.SkillEntries(req.DAG)
 }
 
 func subWorkflowBaseConfig(req executor.SubWorkflowRequest) []byte {

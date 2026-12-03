@@ -29,6 +29,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/persis"
 	persistestutil "github.com/dagucloud/dagu/v2/internal/persis/testutil"
 	"github.com/dagucloud/dagu/v2/internal/proto/convert"
+	_ "github.com/dagucloud/dagu/v2/internal/runtime/builtin/chat"
 	"github.com/dagucloud/dagu/v2/internal/runtime/workspacebundle"
 	coordinatorv1 "github.com/dagucloud/dagu/v2/proto/coordinator/v1"
 	"github.com/stretchr/testify/assert"
@@ -868,6 +869,50 @@ func TestCreateSubAttemptForTaskNarrowsToNodeStep(t *testing.T) {
 	assert.Equal(t, "deploy", dag.Steps[0].Name)
 	assert.Nil(t, dag.Steps[0].Nodes)
 	assert.True(t, dag.NodeRequired)
+}
+
+// The coordinator records a dispatched run with the skills that its task
+// carries and reads no skills directory. A task that lists a skill it does
+// not carry, as one from a dispatcher that sends no skills, is refused.
+func TestCreateAttemptForTaskKeepsTheSkillsOfTheTask(t *testing.T) {
+	t.Parallel()
+
+	const definition = "name: ask\nsteps:\n  - id: ask\n    action: chat.completion\n    with:\n      provider: local\n      model: m\n      prompt: hi\n      skills: [tone]\n"
+	skills := []ir.SkillEntry{{Name: "tone", Description: "Voice", Body: "Be kind.\n", Hash: "h1"}}
+	tasks := map[string]*dispatch.DispatchTask{
+		"Root": {DAGRunID: "run-root", Target: "ask", Definition: definition},
+		"Sub": {
+			RootDAGRunName: "parent", RootDAGRunID: "run-parent",
+			ParentDAGRunName: "parent", ParentDAGRunID: "run-parent",
+			DAGRunID: "run-child", Target: "ask", Definition: definition,
+		},
+	}
+	for name, task := range tasks {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			create := func(skills []ir.SkillEntry) (*preparedDispatchAttempt, error) {
+				h := NewHandler(HandlerConfig{DAGRunRepository: newMockDAGRunStore().repository})
+				withSkills := *task
+				withSkills.Skills = skills
+				protoTask, err := convert.DispatchTaskToProto(&withSkills)
+				require.NoError(t, err)
+				if task.ParentDAGRunID != "" {
+					return h.createSubAttemptForTask(context.Background(), protoTask)
+				}
+				return h.createAttemptForTask(context.Background(), protoTask)
+			}
+
+			prepared, err := create(skills)
+			require.NoError(t, err)
+			dag, err := prepared.attempt.ReadDAG(context.Background())
+			require.NoError(t, err)
+			assert.Equal(t, skills, dag.Steps[0].LLM.Skills)
+
+			_, err = create(nil)
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), `skill "tone" is not among the skills that the run received`)
+		})
+	}
 }
 
 // Fresh starts have no previous status from which to copy the queue identity.

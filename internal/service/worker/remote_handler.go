@@ -611,9 +611,11 @@ func (h *remoteTaskHandler) loadTaskDAG(ctx context.Context, task *coordinatorv1
 	}
 
 	// Remote tasks load the DAG definition received from the coordinator.
-	// Local DAG directories are outside the task payload boundary.
+	// Local DAG directories are outside the task payload boundary, so the
+	// steps take the skills that the task carries.
 	loadOpts := []spec.LoadOption{
 		spec.WithName(task.Target), // Use original DAG name, not temp file path
+		spec.WithSkills(convert.SkillsFromTask(task)),
 	}
 	if task.SourceFile != "" {
 		loadOpts = append(loadOpts, spec.WithSourceFile(task.SourceFile))
@@ -667,7 +669,10 @@ func (h *remoteTaskHandler) loadWorkspaceDAG(ctx context.Context, task *coordina
 		}
 	}
 
-	loadOpts := []spec.LoadOption{spec.WithDefaultWorkingDir(workspace.dir)}
+	loadOpts := []spec.LoadOption{
+		spec.WithDefaultWorkingDir(workspace.dir),
+		spec.WithSkills(convert.SkillsFromTask(task)),
+	}
 	if task.BaseConfig != "" {
 		loadOpts = append(loadOpts, spec.WithBaseConfigContent([]byte(task.BaseConfig)))
 	}

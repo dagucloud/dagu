@@ -56,6 +56,7 @@ func DispatchTaskToProto(task *dispatch.DispatchTask) (*coordinatorv1.Task, erro
 		NextScheduledAt:            formatWindowInstant(task.ScheduleWindow.Next),
 		ScheduleTimezone:           task.ScheduleWindow.Timezone,
 		DatesJson:                  datesJSON(task.Dates),
+		SkillsJson:                 skillsJSON(task.Skills),
 		SourceFile:                 task.SourceFile,
 		WorkerSelector:             maps.Clone(task.WorkerSelector),
 		TargetWorkerId:             task.TargetWorkerID,
@@ -125,6 +126,7 @@ func ProtoToDispatchTask(task *coordinatorv1.Task) (*dispatch.DispatchTask, erro
 		ScheduleTime:               task.ScheduleTime,
 		ScheduleWindow:             ScheduleWindowFromTask(task),
 		Dates:                      DatesFromTask(task),
+		Skills:                     SkillsFromTask(task),
 		SourceFile:                 task.SourceFile,
 		WorkerSelector:             maps.Clone(task.WorkerSelector),
 		TargetWorkerID:             task.TargetWorkerId,
@@ -368,6 +370,31 @@ func datesJSON(dates []ir.DateValue) string {
 		return ""
 	}
 	data, err := json.Marshal(dates)
+	if err != nil {
+		return ""
+	}
+	return string(data)
+}
+
+// SkillsFromTask returns the skills a task carries, or nil when it carries
+// none or they do not decode. A load with nil skills refuses each skill that
+// the definition lists.
+func SkillsFromTask(task *coordinatorv1.Task) []ir.SkillEntry {
+	if task == nil || task.SkillsJson == "" {
+		return nil
+	}
+	var skills []ir.SkillEntry
+	if err := json.Unmarshal([]byte(task.SkillsJson), &skills); err != nil {
+		return nil
+	}
+	return skills
+}
+
+func skillsJSON(skills []ir.SkillEntry) string {
+	if len(skills) == 0 {
+		return ""
+	}
+	data, err := json.Marshal(skills)
 	if err != nil {
 		return ""
 	}

@@ -23,6 +23,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/persis"
 	fileproc "github.com/dagucloud/dagu/v2/internal/persis/file/proc"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
+	"github.com/dagucloud/dagu/v2/internal/spec"
 	"github.com/dagucloud/dagu/v2/internal/testutil"
 	"github.com/stretchr/testify/require"
 )
@@ -45,6 +46,39 @@ steps:
 	require.ErrorIs(t, err, stop)
 	require.Len(t, recorder.dispatched, 1)
 	require.Equal(t, ir.TriggerTypeManual, recorder.dispatched[0].TriggerType)
+}
+
+// A start dispatched to a worker carries the skills that the start read from
+// the DAGs directory.
+func TestManualStartDispatchCarriesTheSkills(t *testing.T) {
+	t.Parallel()
+
+	api, _ := setupEditRetryAPI(t, t.TempDir(), "name: plain\nsteps:\n  - run: echo ok\n")
+	dagsDir := t.TempDir()
+	api.config.Paths.DAGsDir = dagsDir
+	folder := filepath.Join(dagsDir, spec.SkillsDirName, "tone")
+	require.NoError(t, os.MkdirAll(folder, 0o750))
+	require.NoError(t, os.WriteFile(filepath.Join(folder, "SKILL.md"), []byte("---\nname: tone\ndescription: Voice\n---\nBe kind.\n"), 0o600))
+	dag, err := spec.LoadYAML(context.Background(), []byte(`name: ask
+worker_selector:
+  pool: gpu
+steps:
+  - action: chat.completion
+    with:
+      provider: local
+      model: m
+      prompt: hi
+      skills: [tone]
+`), spec.WithDAGsDir(dagsDir))
+	require.NoError(t, err)
+	stop := errors.New("stop after dispatch")
+	recorder := &retryCoordinatorRecorder{dispatchErr: stop}
+	api.coordinatorCli = recorder
+
+	_, err = api.startDAGRun(context.Background(), dag, manualStart{dagRunID: "run-1"})
+	require.ErrorIs(t, err, stop)
+	require.Len(t, recorder.dispatched, 1)
+	require.Equal(t, dag.Steps[0].LLM.Skills, recorder.dispatched[0].Skills)
 }
 
 func TestExecuteDAGSyncWriteDeadlineStartsWithResponse(t *testing.T) {

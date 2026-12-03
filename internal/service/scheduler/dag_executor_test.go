@@ -262,6 +262,28 @@ func TestDAGExecutor_DistributedRetryUsesPreviousStatusParamsList(t *testing.T) 
 	require.Equal(t, previousStatus.ParamsList, dispatcher.req.Task.PreviousStatus.ParamsList)
 }
 
+// A run that the scheduler dispatches carries the skills of the DAG it
+// stored for the run: a queued run (an enqueue, a schedule, a catchup) and a
+// retry.
+func TestDAGExecutorDispatchesTheSkillsOfTheRun(t *testing.T) {
+	t.Parallel()
+
+	skills := []ir.SkillEntry{{Name: "tone", Description: "Voice", Body: "Be kind.\n", Hash: "h1"}}
+	dag := &ir.DAG{
+		Name:     "ask",
+		YamlData: []byte("name: ask\n"),
+		Steps:    []ir.Step{{LLM: &ir.LLMConfig{Skills: skills}}},
+	}
+	for _, status := range []ir.Status{ir.Queued, ir.Failed} {
+		dispatcher := &capturingDispatcher{}
+		executor := scheduler.NewDAGExecutor(dispatcher, nil, config.ExecutionModeDistributed, "")
+		require.NoError(t, executor.ExecuteDAG(t.Context(), dag, dispatch.DispatchOperationRetry,
+			"run-1", &ir.DAGRunStatus{Status: status}, ir.TriggerTypeManual, ""))
+		require.NotNil(t, dispatcher.req.Task)
+		require.Equal(t, skills, dispatcher.req.Task.Skills, status.String())
+	}
+}
+
 func TestDAGExecutor_DistributedRetryTargetsManagedAgentOwner(t *testing.T) {
 	t.Parallel()
 

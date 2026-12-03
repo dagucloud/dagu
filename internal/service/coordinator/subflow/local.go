@@ -760,9 +760,12 @@ func inProcessLoadOptions(
 	workDir string,
 ) []spec.LoadOption {
 	cfg := config.GetConfig(ctx)
+	// The child keeps the skills of the DAG it was resolved to, so the load
+	// reads no skills directory.
 	loadOpts := []spec.LoadOption{
 		spec.WithName(req.DAG.Name),
 		spec.WithSkipBaseHandlers(),
+		spec.WithSkills(childSkills(req)),
 	}
 	if req.DAG.SourceFile != "" {
 		loadOpts = append(loadOpts, spec.WithSourceFile(req.DAG.SourceFile))

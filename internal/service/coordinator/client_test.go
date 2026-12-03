@@ -5,6 +5,7 @@ package coordinator_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -582,12 +583,13 @@ func TestClientDispatchRejectsFileDependenciesWithoutWorkspaceBundleDir(t *testi
 	assert.NoDirExists(t, filepath.Join(root, "staging"))
 }
 
-// A worker gets no skill yet, so each dispatch of a DAG whose steps use skills
-// is refused before it reaches a coordinator: a start (from the CLI, the API,
-// a schedule or the queue), a retry, and a child run, also one that a run on a
-// worker dispatches with the bundle it holds.
-func TestClientDispatchRefusesSkills(t *testing.T) {
+// Each dispatch of a DAG whose steps use skills carries them. The client
+// refuses a task that lists a skill it does not carry before any coordinator
+// sees it: a start, a retry, and a DAG of the file that another one calls.
+func TestClientDispatchChecksTheSkillsOfTheTask(t *testing.T) {
 	t.Parallel()
+
+	errNoCoordinator := errors.New("no coordinator")
 
 	const chatStep = `steps:
   - id: ask
@@ -598,6 +600,7 @@ func TestClientDispatchRefusesSkills(t *testing.T) {
       prompt: hi
       skills: [tone]
 `
+	skills := []ir.SkillEntry{{Name: "tone", Description: "Voice", Body: "Be kind.\n", Hash: "h1"}}
 	tests := []struct {
 		name string
 		task dispatch.DispatchTask
@@ -608,13 +611,6 @@ func TestClientDispatchRefusesSkills(t *testing.T) {
 			Definition:     chatStep,
 			PreviousStatus: &ir.DAGRunStatus{Name: "flow"},
 		}},
-		{name: "ChildWithBundle", task: dispatch.DispatchTask{
-			Operation:             dispatch.DispatchOperationStart,
-			Definition:            chatStep,
-			ParentDAGRunName:      "parent",
-			ParentDAGRunID:        "parent-run",
-			WorkspaceBundleDigest: "sha256-of-the-bundle",
-		}},
 		{name: "LocalDAG", task: dispatch.DispatchTask{
 			Operation:  dispatch.DispatchOperationStart,
 			Definition: "steps:\n  - call: helper\n---\nname: helper\n" + chatStep,
@@ -623,15 +619,26 @@ func TestClientDispatchRefusesSkills(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			task := tt.task
-			task.DAGRunID = "run-1"
-			task.Target = "flow"
-			client := coordinator.New(&mockServiceMonitor{}, coordinator.DefaultConfig())
-			err := client.Dispatch(context.Background(), dispatch.DispatchRequest{Task: &task})
+			dispatchTask := func(skills []ir.SkillEntry) error {
+				task := tt.task
+				task.DAGRunID = "run-1"
+				task.Target = "flow"
+				task.Skills = skills
+				config := coordinator.DefaultConfig()
+				config.MaxRetries = 1
+				config.RetryInterval = time.Millisecond
+				client := coordinator.New(&mockServiceMonitor{err: errNoCoordinator}, config)
+				return client.Dispatch(context.Background(), dispatch.DispatchRequest{Task: &task})
+			}
 
 			var defErr *dispatch.DefinitionError
+			err := dispatchTask(nil)
 			require.ErrorAs(t, err, &defErr)
-			assert.Contains(t, err.Error(), "cannot run on a worker yet")
+			assert.Contains(t, err.Error(), `skill "tone" is not among the skills that the run received`)
+
+			// With its skills the task passes the check and looks for a
+			// coordinator, which the test has none of.
+			assert.ErrorIs(t, dispatchTask(skills), errNoCoordinator)
 		})
 	}
 }

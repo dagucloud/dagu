@@ -32,8 +32,12 @@ Implemented:
   path, the size and the SHA-256 of each text file of `references/` and
   `scripts/`, and the text of each file that `read_skill_file` returns,
   instead of a store of the versions. The limit of 4 MiB of
-  [Skill list](#skill-list) bounds this text. A dispatch to a worker of a DAG
-  whose steps use skills is refused, because the worker gets no skill yet.
+  [Skill list](#skill-list) bounds this text. A run on a worker and a child
+  DAG that runs in the same process use the skills of the DAG of the run, as
+  [Skill list](#skill-list) states: neither reads a skills directory. A
+  run on a worker that calls a DAG of another file whose steps use skills
+  fails when the worker reads that DAG from the coordinator, which sends it
+  without its skills.
 - The [Record](#record) and the [Skill record](#skill-record) of a
   `chat.completion` step: the source `dag:<name>` of a DAG tool and
   `skills` of `load_skill` and `read_skill_file`, and the name, the
@@ -42,8 +46,8 @@ Implemented:
   `respond` of [Spec 059](059-chat-completion.md) is not a tool of the
   catalog and has no source.
 
-Not implemented yet: the store of the versions of a skill and the transfer
-of a skill to a worker; the key `tool_for`; the inline entry of
+Not implemented yet: the store of the versions of a skill; the key
+`tool_for`; the inline entry of
 `mcp_servers`; and every key of `agent.run`. Each change that implements a
 part of this spec updates this status.
 
