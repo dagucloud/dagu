@@ -419,10 +419,45 @@ func removeStateDir(dir string, p project.Project) error {
 	if err == nil && record.ID != p.ID {
 		return nil
 	}
+	if err := removeLinkedState(dir, p); err != nil {
+		return err
+	}
 	if err := fileutil.RemoveAll(dir); err != nil {
 		return fmt.Errorf("remove the state directory %s: %w", dir, err)
 	}
 	return nil
+}
+
+// setApartDirName is the folder of a state root that holds the state of
+// each project apart, under the project's name.
+const setApartDirName = ".projects"
+
+// removeLinkedState removes the state that a link in dir, a state directory
+// of p, leads to when it is p's own: a folder .projects/<name> on another
+// file system, where migration keeps a project's logs and links them. A
+// link that leads anywhere else is removed alone.
+func removeLinkedState(dir string, p project.Project) error {
+	err := filepath.WalkDir(dir, func(path string, entry fs.DirEntry, err error) error {
+		if err != nil || entry.Type()&fs.ModeSymlink == 0 {
+			return err
+		}
+		target, err := filepath.EvalSymlinks(path)
+		if err != nil {
+			// A link that leads nowhere holds nothing.
+			return nil
+		}
+		if filepath.Base(target) != p.Name || filepath.Base(filepath.Dir(target)) != setApartDirName {
+			return nil
+		}
+		if err := fileutil.RemoveAll(target); err != nil {
+			return fmt.Errorf("remove the state %s that %s leads to: %w", target, path, err)
+		}
+		return nil
+	})
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	return err
 }
 
 // removeGrants removes every grant on the project with the given ID, and

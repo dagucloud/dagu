@@ -160,6 +160,30 @@ func TestDeleteProjectFinishesPartialRemoval(t *testing.T) {
 	assert.NoFileExists(t, leftover)
 }
 
+// TestDeleteProjectRemovesLinkedState: a delete removes the state that a
+// link in the project's state directory leads to when it is the project's
+// own set-apart folder on another disk, as migration leaves logs, and only
+// the link when it leads anywhere else.
+func TestDeleteProjectRemovesLinkedState(t *testing.T) {
+	f := newDeleteFixture(t)
+	disk := t.TempDir()
+	logs := filepath.Join(disk, ".projects", "weather")
+	writeFile(t, filepath.Join(logs, "forecast", "run.log"))
+	other := filepath.Join(disk, "shared")
+	writeFile(t, filepath.Join(other, "keep.log"))
+	stateDir := filepath.Join(f.cfg.Paths.DataDir, "projects", "weather")
+	for link, target := range map[string]string{"logs": logs, "shared": other} {
+		if err := os.Symlink(target, filepath.Join(stateDir, link)); err != nil {
+			t.Skipf("symbolic links are not available: %v", err)
+		}
+	}
+
+	_, err := f.delete("weather", persisfile.DeleteProjectOptions{})
+	require.NoError(t, err)
+	assert.NoDirExists(t, logs)
+	assert.FileExists(t, filepath.Join(other, "keep.log"))
+}
+
 // changeOnGet is a collection whose first read of record id is followed by
 // change: a write another process makes between a read and the write after
 // it.
