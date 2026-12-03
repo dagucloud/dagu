@@ -2338,9 +2338,13 @@ func (a *Agent) watchCancelRequested(ctx context.Context, attempt runstate.Attem
 			// This handles cancellation from the worker via heartbeat CancelledRuns.
 			// If the agent already finished normally, sending an extra SIGTERM is unnecessary.
 			if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+				// A run the runner already ended aborted, as on an unmet
+				// precondition, was not stopped by the deadline.
 				a.lock.Lock()
-				a.stoppedByDeadline.Store(a.stopRequest == nil)
+				first := a.stopRequest == nil
+				runner, plan := a.runner, a.plan
 				a.lock.Unlock()
+				a.stoppedByDeadline.Store(first && (runner == nil || runner.Status(ctx, plan) != ir.Aborted))
 			}
 			if !a.finished.Load() {
 				// The run's logger stays, so the stop is logged where the run logs.

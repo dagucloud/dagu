@@ -964,6 +964,31 @@ func TestRunner(t *testing.T) {
 		require.ErrorIs(t, err, context.DeadlineExceeded)
 		assert.Equal(t, ir.NodeFailed, plan.GetNodeByName("1").State().Status)
 	})
+	// A step timeout that ends its executor's setup is not retried, also
+	// when the setup returns the context's cause.
+	t.Run("StepTimeoutCauseDuringSetupSkipsRetry", func(t *testing.T) {
+		t.Parallel()
+		executorType := "test-cause-setup-" + t.Name()
+		runtimeexec.RegisterExecutor(executorType, func(ctx context.Context, _ ir.Step) (runtimeexec.Executor, error) {
+			<-ctx.Done()
+			return nil, context.Cause(ctx)
+		}, nil, registry.ExecutorCapabilities{})
+		t.Cleanup(func() { runtimeexec.UnregisterExecutor(executorType) })
+		r := setupRunner(t)
+		plan := r.newPlan(t,
+			newStep("1",
+				withExecutorType(executorType),
+				withStepTimeout(100*time.Millisecond),
+				withRetryPolicy(3, 0),
+			),
+		)
+
+		result := plan.assertRun(t, ir.Failed)
+
+		require.ErrorIs(t, result.Error, context.DeadlineExceeded)
+		result.assertNodeStatus(t, "1", ir.NodeFailed)
+		assert.Zero(t, result.nodeByName(t, "1").State().RetryCount)
+	})
 	// The run's deadline that passes while a step waits to be retried is the
 	// run's error, as well as the failure that started the retry.
 	t.Run("RunDeadlineDuringRetryBackoff", func(t *testing.T) {

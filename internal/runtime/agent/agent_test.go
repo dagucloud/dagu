@@ -1592,46 +1592,54 @@ handler_on:
 	})
 	// A run stopped before its deadline is not reported as ended by the
 	// deadline, even when the deadline passes while its abort handler runs.
-	t.Run("StopBeforeDeadlineIsNotDeadline", func(t *testing.T) {
-		t.Parallel()
-		th := test.Setup(t)
-		executorType, started := registerContextBoundExecutor(t)
-		handlerType := "test-gated-" + t.Name()
-		handlerRunning, gate := make(chan struct{}), make(chan struct{})
-		runtimeexec.RegisterExecutor(handlerType, func(context.Context, ir.Step) (runtimeexec.Executor, error) {
-			return gatedExecutor{running: handlerRunning, gate: gate}, nil
-		}, nil, registry.ExecutorCapabilities{})
-		t.Cleanup(func() { runtimeexec.UnregisterExecutor(handlerType) })
-		dag := th.DAG(t, `steps:
-  - name: wait
-    action: noop
-handler_on:
-  abort:
-    action: noop
-`)
-		dag.Steps[0].ExecutorConfig = ir.ExecutorConfig{Type: executorType}
-		dag.HandlerOn.Abort.ExecutorConfig = ir.ExecutorConfig{Type: handlerType}
-		dagAgent := dag.Agent()
-		ctx := newEarlyDeadlineContext(dagAgent.Context, time.Now().Add(time.Minute))
-		defer ctx.expire()
-		done := make(chan error, 1)
-		go func() { done <- dagAgent.Run(ctx) }()
+	// A run stopped before its deadline, by hand or by an unmet
+	// precondition, is not reported as ended by the deadline, even when the
+	// deadline passes while its abort handler runs.
+	for _, tc := range []struct {
+		name string
+		yaml string
+		stop bool
+	}{
+		{name: "StopBeforeDeadlineIsNotDeadline", yaml: "steps:\n  - name: wait\n    action: noop\nhandler_on:\n  abort:\n    action: noop\n", stop: true},
+		{name: "PreconditionAbortIsNotDeadline", yaml: "preconditions:\n  - condition: \"0\"\n    expected: \"1\"\nsteps:\n  - name: wait\n    action: noop\nhandler_on:\n  abort:\n    action: noop\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			th := test.Setup(t)
+			executorType, started := registerContextBoundExecutor(t)
+			handlerType := "test-gated-" + t.Name()
+			handlerRunning, gate := make(chan struct{}), make(chan struct{})
+			runtimeexec.RegisterExecutor(handlerType, func(context.Context, ir.Step) (runtimeexec.Executor, error) {
+				return gatedExecutor{running: handlerRunning, gate: gate}, nil
+			}, nil, registry.ExecutorCapabilities{})
+			t.Cleanup(func() { runtimeexec.UnregisterExecutor(handlerType) })
+			dag := th.DAG(t, tc.yaml)
+			dag.Steps[0].ExecutorConfig = ir.ExecutorConfig{Type: executorType}
+			dag.HandlerOn.Abort.ExecutorConfig = ir.ExecutorConfig{Type: handlerType}
+			dagAgent := dag.Agent()
+			ctx := newEarlyDeadlineContext(dagAgent.Context, time.Now().Add(time.Minute))
+			defer ctx.expire()
+			done := make(chan error, 1)
+			go func() { done <- dagAgent.Run(ctx) }()
 
-		waitForCancel(t, started, agentRunStartTimeout())
-		go dagAgent.Signal(th.Context, syscall.SIGTERM)
-		waitForCancel(t, handlerRunning, agentRunCompletionTimeout())
-		ctx.expire()
-		close(gate)
-		select {
-		case err := <-done:
+			if tc.stop {
+				waitForCancel(t, started, agentRunStartTimeout())
+				go dagAgent.Signal(th.Context, syscall.SIGTERM)
+			}
+			waitForCancel(t, handlerRunning, agentRunCompletionTimeout())
+			ctx.expire()
+			close(gate)
+			select {
+			case err := <-done:
+				require.NoError(t, err)
+			case <-time.After(agentRunCompletionTimeout()):
+				require.FailNow(t, "timed out waiting for the run to end")
+			}
+			status, err := th.DAGRunMgr.GetLatestStatus(th.Context, dag.DAG)
 			require.NoError(t, err)
-		case <-time.After(agentRunCompletionTimeout()):
-			require.FailNow(t, "timed out waiting for the run to end")
-		}
-		status, err := th.DAGRunMgr.GetLatestStatus(th.Context, dag.DAG)
-		require.NoError(t, err)
-		require.Equal(t, ir.Aborted, status.Status)
-	})
+			require.Equal(t, ir.Aborted, status.Status)
+		})
+	}
 	t.Run("ExitHandler", func(t *testing.T) {
 		t.Parallel()
 		th := test.Setup(t)

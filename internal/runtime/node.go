@@ -220,7 +220,7 @@ func (n *Node) setupContextWithTimeout(ctx context.Context) (context.Context, co
 		stepTimeout = step.Timeout
 		// The cause tells the step's own timeout from an earlier deadline of
 		// ctx, such as the run's.
-		ctx, cancel := context.WithTimeoutCause(ctx, stepTimeout, errStepTimeout)
+		ctx, cancel := context.WithTimeoutCause(ctx, stepTimeout, stepTimeoutCause)
 		n.setExecCancel(cancel)
 		logExec := logger.Info
 		if isContinuousStep(step) {
@@ -356,6 +356,10 @@ func (n *Node) runCommand(ctx context.Context, cmd executor.Executor, stepTimeou
 
 // errStepTimeout marks the error of a step that its own timeout ended.
 var errStepTimeout = errors.New("step timed out")
+
+// stepTimeoutCause is the cause of a step context that the step's own
+// timeout ended. It is still a deadline to an executor that returns it.
+var stepTimeoutCause = fmt.Errorf("%w: %w", errStepTimeout, context.DeadlineExceeded)
 
 // stepTimeoutMark marks an error as the end of a step by its own timeout,
 // keeping the error's message.
