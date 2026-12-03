@@ -204,3 +204,54 @@ func requireHealthServerStopped(t *testing.T, baseURL string) {
 		return true
 	}, 5*time.Second, 10*time.Millisecond, "health server still responded after stop")
 }
+
+// The coordinator stays listed in the service registry until it accepts no
+// call, so a project delete waits for it while it may still take work.
+func TestServiceUnregistersOnceItStopsServing(t *testing.T) {
+	t.Parallel()
+
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	grpcServer := grpc.NewServer()
+	grpcHealthServer := health.NewServer()
+	grpc_health_v1.RegisterHealthServer(grpcServer, grpcHealthServer)
+	registry := &dialOnUnregister{addr: listener.Addr().String()}
+	srv := NewService(
+		grpcServer,
+		NewHandler(HandlerConfig{}),
+		listener,
+		grpcHealthServer,
+		healthcheck.NewServerWithAddr("coordinator", "127.0.0.1:0"),
+		registry,
+		&config.Config{},
+		"test-coordinator",
+		"127.0.0.1",
+	)
+
+	ctx := context.Background()
+	require.NoError(t, srv.Start(ctx))
+	require.NoError(t, srv.Stop(ctx))
+	require.True(t, registry.unregistered)
+	require.False(t, registry.accepted, "the coordinator still accepted calls once unlisted")
+}
+
+// dialOnUnregister is a service registry that, as the coordinator leaves
+// it, records whether the coordinator still accepts a connection.
+type dialOnUnregister struct {
+	serviceregistry.ServiceRegistry
+	addr         string
+	unregistered bool
+	accepted     bool
+}
+
+func (*dialOnUnregister) Register(context.Context, serviceregistry.ServiceName, serviceregistry.HostInfo) error {
+	return nil
+}
+
+func (r *dialOnUnregister) Unregister(context.Context) {
+	r.unregistered = true
+	if conn, err := net.DialTimeout("tcp", r.addr, time.Second); err == nil {
+		r.accepted = true
+		_ = conn.Close()
+	}
+}
