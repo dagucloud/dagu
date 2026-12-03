@@ -175,10 +175,11 @@ func TestOAuth2Import(t *testing.T) {
 
 // serverHome is a dagu home with connections on, and its server.
 type serverHome struct {
-	dagu  *harness.Runner
-	env   []string
-	store connection.Store
-	api   restAPI
+	dagu   *harness.Runner
+	server *harness.Process
+	env    []string
+	store  connection.Store
+	api    restAPI
 }
 
 // startServer starts a server without authentication in a new home whose
@@ -193,7 +194,7 @@ func startServer(t *testing.T, extra ...string) serverHome {
 	server := dagu.StartWithEnv(env, "server")
 	t.Cleanup(server.Stop)
 	waitForListener(t, server, fmt.Sprintf("127.0.0.1:%d", port))
-	return serverHome{dagu: dagu, env: env, store: store, api: restAPI(fmt.Sprintf("http://127.0.0.1:%d/api/v1", port))}
+	return serverHome{dagu: dagu, server: server, env: env, store: store, api: restAPI(fmt.Sprintf("http://127.0.0.1:%d/api/v1", port))}
 }
 
 // liveToken returns the access token that work-api holds.

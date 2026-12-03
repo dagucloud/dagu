@@ -63,6 +63,9 @@ type Options struct {
 	// ClientMetadataDocuments advertises that the server takes a Client ID
 	// Metadata Document's URL as a client ID.
 	ClientMetadataDocuments bool
+	// TokenPrefix starts every access and refresh token the server issues,
+	// so a test can search output for any of them.
+	TokenPrefix string
 }
 
 // Request is a token request the server answered.
@@ -208,7 +211,7 @@ func (s *Server) Grant() string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.issued++
-	rt := "rt-" + strconv.Itoa(s.issued)
+	rt := s.opts.TokenPrefix + "rt-" + strconv.Itoa(s.issued)
 	s.refresh[rt] = true
 	return rt
 }
@@ -441,7 +444,7 @@ func (s *Server) authenticate(r *http.Request) (basic, ok bool) {
 func (s *Server) issue(scope string, withRefresh bool) map[string]any {
 	s.issued++
 	n := strconv.Itoa(s.issued)
-	body := map[string]any{"access_token": "at-" + n, "token_type": "Bearer"}
+	body := map[string]any{"access_token": s.opts.TokenPrefix + "at-" + n, "token_type": "Bearer"}
 	if scope != "" {
 		body["scope"] = scope
 	}
@@ -449,7 +452,7 @@ func (s *Server) issue(scope string, withRefresh bool) map[string]any {
 		body["expires_in"] = s.opts.ExpiresIn
 	}
 	if withRefresh {
-		rt := "rt-" + n
+		rt := s.opts.TokenPrefix + "rt-" + n
 		s.refresh[rt] = true
 		body["refresh_token"] = rt
 	}
