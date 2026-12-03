@@ -280,9 +280,11 @@ function ManualAudit({ node }: { node: ApiNode }) {
 function ConnectionFacts({
   node,
   holder,
+  onOpenNodes,
 }: {
   node: ApiNode;
   holder: ApiDAGRunDetails;
+  onOpenNodes?(): void;
 }) {
   const conn = node.connection;
   const cause = node.connectionCause ?? [];
@@ -291,7 +293,12 @@ function ConnectionFacts({
     <>
       {conn && <ConnectionLine conn={conn} workspace={holder.workspace} />}
       {cause.length > 0 && (
-        <ConnectionCauseFacts node={node} holder={holder} cause={cause} />
+        <ConnectionCauseFacts
+          node={node}
+          holder={holder}
+          cause={cause}
+          onOpenNodes={onOpenNodes}
+        />
       )}
     </>
   );
@@ -299,17 +306,21 @@ function ConnectionFacts({
 
 /**
  * The connections that caused the sub-DAG runs of a `call` or `parallel`
- * step to fail, each once, with a link to the sub-runs. A cause names only
- * connections that need attention, in the workspace of the step's run.
+ * step, or of a step with nodes, to fail, each once. It links to the
+ * sub-runs, or to the Nodes tab where the panel sends a step with nodes. A
+ * cause names only connections that need attention, in the workspace of
+ * the step's run.
  */
 function ConnectionCauseFacts({
   node,
   holder,
   cause,
+  onOpenNodes,
 }: {
   node: ApiNode;
   holder: ApiDAGRunDetails;
   cause: string[];
+  onOpenNodes?(): void;
 }) {
   const { ts } = useI18n();
   const opener = useStepSubRunsOpener();
@@ -324,21 +335,33 @@ function ConnectionCauseFacts({
           workspace={holder.workspace}
         />
       ))}
-      {count > 0 && (
+      {node.nodeRuns && onOpenNodes ? (
         <Button
           type="button"
           variant="ghost"
           size="xs"
           className="mt-1"
-          onClick={() => opener.open(node, holder)}
+          onClick={onOpenNodes}
         >
-          {several ? (
-            <Layers aria-hidden="true" />
-          ) : (
-            <GitBranch aria-hidden="true" />
-          )}
-          {ts(several ? 'Choose sub-run' : 'Open sub-run')}
+          {ts('Open Nodes')}
         </Button>
+      ) : (
+        count > 0 && (
+          <Button
+            type="button"
+            variant="ghost"
+            size="xs"
+            className="mt-1"
+            onClick={() => opener.open(node, holder)}
+          >
+            {several ? (
+              <Layers aria-hidden="true" />
+            ) : (
+              <GitBranch aria-hidden="true" />
+            )}
+            {ts(several ? 'Choose sub-run' : 'Open sub-run')}
+          </Button>
+        )
       )}
       {opener.picker}
     </div>
@@ -741,7 +764,7 @@ export function StepFacts({
       )}
 
       <ErrorCards node={node} />
-      <ConnectionFacts node={node} holder={holder} />
+      <ConnectionFacts node={node} holder={holder} onOpenNodes={openNodes} />
       <TimingFacts node={node} />
       {full && <RepeatPolicy node={node} />}
       <ManualAudit node={node} />

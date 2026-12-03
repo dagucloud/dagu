@@ -1,7 +1,7 @@
 // Copyright (C) 2026 Yota Hamada
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
@@ -35,11 +35,15 @@ vi.mock('../../data/context', () => ({
 }));
 const gates = vi.hoisted(() => ({ retry: false, setStatus: false }));
 const settings = { connectionsEnabled: true };
-const access = vi.hoisted(() => ({ canManage: true }));
+// The workspaces whose connections the user manages.
+const access = vi.hoisted(() => ({ manages: ['ops'] as string[] }));
 const openSubRun = vi.fn();
 vi.mock('@/pages/connections/shared', async (importOriginal) => ({
   ...(await importOriginal<object>()),
-  useConnectionAccess: () => ({ canTest: true, canManage: access.canManage }),
+  useConnectionAccess: (workspace: string) => ({
+    canTest: true,
+    canManage: access.manages.includes(workspace),
+  }),
 }));
 // The sub-run list reads the run of the workspace, which these tests leave out.
 vi.mock('../StepSubRuns', () => ({ StepSubRuns: () => null }));
@@ -64,7 +68,8 @@ vi.mock('../useStepRunActions', async (importOriginal) => ({
 function renderFacts(
   step: ApiNode,
   status = Status.Success,
-  extra: Partial<ApiDAGRunDetails> = {}
+  extra: Partial<ApiDAGRunDetails> = {},
+  onOpenNodes?: () => void
 ) {
   return render(
     <MemoryRouter>
@@ -76,6 +81,7 @@ function renderFacts(
             target={{ step: step.step.name }}
             holder={run('run-1', [step], status, extra)}
             node={step}
+            onOpenNodes={onOpenNodes}
           />
         </SubRunOpenProvider>
       </ConfigContext.Provider>
@@ -88,7 +94,7 @@ afterEach(() => {
   gates.retry = false;
   gates.setStatus = false;
   settings.connectionsEnabled = true;
-  access.canManage = true;
+  access.manages = ['ops'];
   openSubRun.mockReset();
 });
 
@@ -451,14 +457,67 @@ describe('StepFacts connection', () => {
     ).toBeInTheDocument();
   });
 
+  // A step with nodes links to the Nodes tab, as its Nodes section does,
+  // not to a picker over every node's sub-run.
+  it('links a step with nodes to the Nodes tab', () => {
+    const onOpenNodes = vi.fn();
+    renderFacts(
+      node('deploy', NodeStatus.Failed, {
+        statusLabel: NodeStatusLabel.failed,
+        subRuns: [{ dagRunId: 'child-1' }, { dagRunId: 'child-2' }],
+        nodeRuns: {
+          total: 2,
+          notStarted: 0,
+          running: 0,
+          waiting: 0,
+          succeeded: 0,
+          failed: 2,
+          aborted: 0,
+          disabled: 0,
+          removed: 0,
+        },
+        connectionCause: ['work-google'],
+      }),
+      Status.Failed,
+      { workspace: 'ops' },
+      onOpenNodes
+    );
+
+    const cause = screen.getByTestId('ww-step-connection-cause');
+    expect(
+      within(cause).queryByRole('button', { name: 'Choose sub-run' })
+    ).toBeNull();
+    fireEvent.click(within(cause).getByRole('button', { name: 'Open Nodes' }));
+    expect(onOpenNodes).toHaveBeenCalledTimes(1);
+  });
+
+  // The user manages connections of another workspace, not of the run's.
   it('offers no Reconnect to a user who may not reconnect', () => {
-    access.canManage = false;
+    access.manages = ['other'];
     renderFacts(
       node('fetch', NodeStatus.Failed, {
         step: { call: 'fetch-mail' },
         statusLabel: NodeStatusLabel.failed,
         subRuns: [{ dagRunId: 'child-1', dagName: 'fetch-mail' }],
         connectionCause: ['work-google'],
+      }),
+      Status.Failed,
+      { workspace: 'ops' }
+    );
+
+    expect(screen.getByText('Reconnect required')).toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'Reconnect' })).toBeNull();
+  });
+
+  it('offers no Reconnect on the connection a step used to a non-manager', () => {
+    access.manages = ['other'];
+    renderFacts(
+      node('unread', NodeStatus.Failed, {
+        statusLabel: NodeStatusLabel.failed,
+        connection: {
+          name: 'work-google',
+          failure: NodeConnectionFailure.needs_attention,
+        },
       }),
       Status.Failed,
       { workspace: 'ops' }

@@ -1655,7 +1655,8 @@ dagu connection apps remove APP
   `reconnect_required`. A `call` or `parallel` step, or a step with nodes,
   whose node status records the connections that failed its sub-DAG runs
   ([Run Records](#run-records)) shows each of those connections once, with
-  Reconnect and, when the step lists its sub-runs, a link to them.
+  Reconnect and a link to its sub-runs, or, for a step with nodes, to its
+  node runs.
   Reconnect shows only to a user who may reconnect the connection.
 
 ### MCP Read Targets
