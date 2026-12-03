@@ -37,6 +37,10 @@ import (
 // outlives a holder that stopped renewing it, such as an interrupted command.
 const LockStaleThreshold = 30 * time.Second
 
+// stagingDirName names the directory among a DAG's runs where a new run is
+// assembled before it moves into place. No lookup reads it.
+const stagingDirName = ".staging"
+
 // DataRoot manages the directory structure for run history data.
 // It handles the organization of run data in a hierarchical structure
 // based on year, month, and day.
@@ -281,17 +285,44 @@ func (dr *DataRoot) LatestAfter(ctx context.Context, cutoff persis.TimeInUTC) (*
 // CreateDAGRun creates a new dag-run directory with the specified timestamp and ID.
 // The directory structure follows the pattern: year/month/day/run-YYYYMMDD_HHMMSS_dagRunID
 func (dr *DataRoot) CreateDAGRun(ts persis.TimeInUTC, dagRunID string) (*DAGRun, error) {
-	if err := ir.ValidateDAGRunID(dagRunID); err != nil {
-		return nil, fmt.Errorf("invalid dag-run ID: %w", err)
+	dir, err := dr.dagRunDir(ts, dagRunID)
+	if err != nil {
+		return nil, err
 	}
-	dirName := DAGRunDirPrefix + formatDAGRunTimestamp(ts) + "_" + dagRunID
-	dir := filepath.Join(dr.dagRunsDir, ts.Format("2006"), ts.Format("01"), ts.Format("02"), dirName)
 
 	if err := os.MkdirAll(dir, 0750); err != nil {
 		return nil, fmt.Errorf("failed to create directory %s: %w", dir, err)
 	}
 
 	return newDAGRun(dir, dr.artifactDir, dr.paths)
+}
+
+// stageDAGRun creates an empty run directory where no lookup reads, and
+// returns it with the directory the run takes once complete. It first clears
+// what earlier creations left staged, so the caller must hold the lock.
+func (dr *DataRoot) stageDAGRun(ts persis.TimeInUTC, dagRunID string) (*DAGRun, string, error) {
+	final, err := dr.dagRunDir(ts, dagRunID)
+	if err != nil {
+		return nil, "", err
+	}
+	staging := filepath.Join(dr.dagRunsDir, stagingDirName)
+	if err := fileutil.RemoveAll(staging); err != nil {
+		return nil, "", fmt.Errorf("failed to clear %s: %w", staging, err)
+	}
+	dir := filepath.Join(staging, filepath.Base(final))
+	if err := os.MkdirAll(dir, 0750); err != nil {
+		return nil, "", fmt.Errorf("failed to create directory %s: %w", dir, err)
+	}
+	run, err := newDAGRun(dir, dr.artifactDir, dr.paths)
+	return run, final, err
+}
+
+func (dr *DataRoot) dagRunDir(ts persis.TimeInUTC, dagRunID string) (string, error) {
+	if err := ir.ValidateDAGRunID(dagRunID); err != nil {
+		return "", fmt.Errorf("invalid dag-run ID: %w", err)
+	}
+	dirName := DAGRunDirPrefix + formatDAGRunTimestamp(ts) + "_" + dagRunID
+	return filepath.Join(dr.dagRunsDir, ts.Format("2006"), ts.Format("01"), ts.Format("02"), dirName), nil
 }
 
 // Exists checks if the dag-runs directory exists in the file system.

@@ -80,11 +80,14 @@ func (r *DAGRunRepository) CreateAttempt(
 	if !options.RootDAGRun.Zero() && options.RootDAGRun.ID == "" {
 		return nil, dagrun.ErrDAGRunIDEmpty
 	}
+	if options.QueuedStatus != nil && (options.Retry || !options.RootDAGRun.Zero()) {
+		return nil, errors.New("a queued status applies only to a new top-level run")
+	}
 	store, ephemeral, err := r.createStore(ctx, dag, dagRunID, options)
 	if err != nil {
 		return nil, err
 	}
-	attempt, err := store.CreateAttempt(ctx, DAGRunCreateAttemptRequest{
+	req := DAGRunCreateAttemptRequest{
 		DAG:        dag,
 		RootDAGRun: options.RootDAGRun,
 		Timestamp:  timestamp,
@@ -93,7 +96,21 @@ func (r *DAGRunRepository) CreateAttempt(
 		Retry:      options.Retry,
 
 		UniqueAttemptID: options.UniqueAttemptID,
-	})
+	}
+	var queued *ir.DAGRunStatus
+	if options.QueuedStatus != nil {
+		// The store writes the DAG with the queued status, as Open would.
+		if req.DAG, err = spec.PrepareDAGSnapshot(dag); err != nil {
+			return nil, err
+		}
+		req.QueuedStatus = func(ctx context.Context, attemptID string) (ir.DAGRunStatus, error) {
+			status, err := options.QueuedStatus(ctx, attemptID)
+			status.Ephemeral = status.Ephemeral || ephemeral
+			queued = &status
+			return status, err
+		}
+	}
+	attempt, err := store.CreateAttempt(ctx, req)
 	if err != nil {
 		return nil, err
 	}
@@ -104,6 +121,9 @@ func (r *DAGRunRepository) CreateAttempt(
 	}
 	if r.onRetry != nil && !ephemeral && options.Retry && options.RootDAGRun.Zero() {
 		wrapped.(*eventingAttempt).onRetry = r.onRetry
+	}
+	if queued != nil {
+		wrapped.(*eventingAttempt).written(ctx, queued)
 	}
 	return wrapped, nil
 }

@@ -91,6 +91,8 @@ type DAGRunCreateAttemptRequest struct {
 	// UniqueAttemptID refuses an AttemptID that an attempt of the run already
 	// holds, with dagrun.ErrAttemptIDExists.
 	UniqueAttemptID bool
+	// QueuedStatus is DAGRunCreateAttemptOptions.QueuedStatus.
+	QueuedStatus func(ctx context.Context, attemptID string) (ir.DAGRunStatus, error)
 }
 
 // DAGRunLatestAttemptQuery selects the newest visible attempt for a DAG.
@@ -204,6 +206,12 @@ type DAGRunCreateAttemptOptions struct {
 	// Ephemeral creates the run in the ephemeral store, where no listing,
 	// retention pass or event reaches it. It applies only to a new root run.
 	Ephemeral bool
+	// QueuedStatus, for a new top-level run, builds the queued status of its
+	// attempt from the attempt's ID, and the run becomes visible to readers
+	// only with that status in place. The store calls it under the lock every
+	// run of the DAG shares, after the duplicate check. An error from it, or
+	// from writing the status, leaves nothing created.
+	QueuedStatus func(ctx context.Context, attemptID string) (ir.DAGRunStatus, error)
 }
 
 // DAGRunLatestAttemptOptions configures a latest-attempt lookup.

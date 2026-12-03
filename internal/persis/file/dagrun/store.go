@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"time"
 
@@ -358,6 +359,9 @@ func (store *Store) CreateAttempt(ctx context.Context, req persis.DAGRunCreateAt
 			// Error if the dag-run already exists
 			return nil, fmt.Errorf("%w: %s", dagrun.ErrDAGRunAlreadyExists, req.DAGRunID)
 		}
+		if req.QueuedStatus != nil {
+			return store.createQueuedRun(ctx, &dataRoot, ts, req)
+		}
 		r, err := dataRoot.CreateDAGRun(ts, req.DAGRunID)
 		if err != nil {
 			return nil, fmt.Errorf("failed to create run: %w", err)
@@ -375,6 +379,72 @@ func (store *Store) CreateAttempt(ctx context.Context, req persis.DAGRunCreateAt
 	attempt.SetDAG(req.DAG)
 
 	return attempt, nil
+}
+
+// createQueuedRun creates a new run whose attempt holds the request's queued
+// status. The run is assembled where no lookup reads and then moved into
+// place, so no reader sees it without that status. The caller holds the data
+// root's lock.
+func (store *Store) createQueuedRun(ctx context.Context, dataRoot *DataRoot, ts persis.TimeInUTC, req persis.DAGRunCreateAttemptRequest) (dagrun.Attempt, error) {
+	attemptID := req.AttemptID
+	if attemptID == "" {
+		var err error
+		if attemptID, err = genAttemptID(); err != nil {
+			return nil, err
+		}
+	}
+	status, err := req.QueuedStatus(ctx, attemptID)
+	if err != nil {
+		return nil, err
+	}
+	staged, dir, err := dataRoot.stageDAGRun(ts, req.DAGRunID)
+	if err != nil {
+		return nil, fmt.Errorf("failed to create run: %w", err)
+	}
+	moved := false
+	defer func() {
+		if !moved {
+			_ = fileutil.RemoveAll(staged.baseDir)
+		}
+	}()
+	attempt, err := staged.CreateAttempt(ctx, ts, nil, attemptID)
+	if err != nil {
+		return nil, fmt.Errorf("failed to create attempt: %w", err)
+	}
+	attempt.SetDAG(req.DAG)
+	if err := attempt.Open(ctx); err != nil {
+		return nil, err
+	}
+	if err := attempt.Write(ctx, status); err != nil {
+		_ = attempt.Close(ctx)
+		return nil, err
+	}
+	if err := attempt.Close(ctx); err != nil {
+		return nil, err
+	}
+	created, err := NewAttempt(filepath.Join(dir, filepath.Base(attempt.Dir()), JSONLStatusFile), store.cache, staged.attemptOptions()...)
+	if err != nil {
+		return nil, err
+	}
+	// Nothing renews the lock while the status is written. Past its stale
+	// threshold another process may hold it; renewing first fails once
+	// ownership is lost.
+	if err := dataRoot.Heartbeat(ctx); err != nil {
+		return nil, fmt.Errorf("lock for dag-run %s was lost before the run became visible: %w", req.DAGRunID, err)
+	}
+	if err := os.MkdirAll(filepath.Dir(dir), 0750); err != nil {
+		return nil, fmt.Errorf("failed to create directory %s: %w", filepath.Dir(dir), err)
+	}
+	if err := fileutil.Rename(staged.baseDir, dir); err != nil {
+		return nil, fmt.Errorf("failed to move run into place: %w", err)
+	}
+	moved = true
+	// The write in staging could not name the run as the DAG's latest.
+	if err := updateLatestAttemptPointer(ctx, created.file); err != nil {
+		logger.Warn(ctx, "Failed to update DAG-run latest attempt pointer", tag.Error(err))
+	}
+	created.SetDAG(req.DAG)
+	return created, nil
 }
 
 func (store *Store) newChildAttempt(ctx context.Context, req persis.DAGRunCreateAttemptRequest) (dagrun.Attempt, error) {
