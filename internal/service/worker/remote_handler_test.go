@@ -3102,6 +3102,66 @@ steps:
 	require.NotNil(t, dispatchedTask)
 }
 
+// A worker has no control-plane queue, so a dag.enqueue step must fail with
+// an error that names the restriction.
+func TestExecuteDAGRun_RefusesDAGEnqueue(t *testing.T) {
+	t.Parallel()
+
+	th := test.Setup(t)
+
+	rootDAG := th.DAG(t, `name: worker-enqueue-parent
+steps:
+  - name: enqueue-child
+    action: dag.enqueue
+    with:
+      dag: worker-enqueue-child
+
+---
+
+name: worker-enqueue-child
+steps:
+  - name: child-step
+    run: echo child
+`)
+
+	var (
+		mu    sync.Mutex
+		final *ir.DAGRunStatus
+	)
+	client := newMockRemoteCoordinatorClient()
+	client.ReportStatusFunc = func(_ context.Context, req *coordinatorv1.ReportStatusRequest) (*coordinatorv1.ReportStatusResponse, error) {
+		status, err := convert.ProtoToDAGRunStatus(req.Status)
+		require.NoError(t, err)
+		mu.Lock()
+		final = status
+		mu.Unlock()
+		return &coordinatorv1.ReportStatusResponse{Accepted: true}, nil
+	}
+
+	handler := &remoteTaskHandler{
+		workerID:          "test-worker",
+		coordinatorClient: client,
+		dagRunMgr:         th.DAGRunMgr,
+		config:            th.Config,
+	}
+
+	root := ir.NewDAGRunRef(rootDAG.Name, "run-worker-enqueue")
+	run := remoteRun{
+		task: &coordinatorv1.Task{DagRunId: root.ID},
+		root: root,
+	}
+	run.handlers = handler.createRemoteHandlers(run, rootDAG.Name)
+
+	require.Error(t, handler.executeDAGRun(th.Context, rootDAG.DAG, run))
+
+	mu.Lock()
+	defer mu.Unlock()
+	require.NotNil(t, final)
+	require.Len(t, final.Nodes, 1)
+	assert.Equal(t, ir.NodeFailed, final.Nodes[0].Status)
+	assert.Contains(t, final.Nodes[0].Error, "dag.enqueue is not supported on distributed workers")
+}
+
 func TestExecuteDAGRun_LocalSubDAGKeepsRemoteLoaderForNestedDispatch(t *testing.T) {
 	t.Parallel()
 

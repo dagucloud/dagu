@@ -2922,7 +2922,8 @@ auth:
 	assert.Contains(t, err.Error(), "read auth.basic.password_file:")
 }
 
-// A worker executing dag.enqueue must see the same queue settings as other runtimes.
+// A worker sees the same queue settings as other services, so a dag.enqueue
+// step on it fails with the worker restriction, not with disabled queues.
 func TestLoad_WorkerQueueConfig(t *testing.T) {
 	t.Run("Default", func(t *testing.T) {
 		cfg := testLoad(t, WithService(ServiceWorker))
