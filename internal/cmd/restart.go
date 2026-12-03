@@ -5,6 +5,7 @@ package cmd
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"path/filepath"
 	"slices"
@@ -178,7 +179,7 @@ func handleRestartProcess(
 		}
 	}
 	opts.boundWorker = placement.worker
-	if err := stopDAGIfRunning(ctx, ctx.DAGRunMgr, d, oldDagRunID); err != nil {
+	if err := stopDAGIfRunning(ctx, ctx.DAGRunMgr, ctx.Persistence.ProcRepository, d, oldDagRunID); err != nil {
 		return err
 	}
 
@@ -305,7 +306,7 @@ func executeDAGWithRunID(
 	return nil
 }
 
-func stopDAGIfRunning(ctx context.Context, cli runtime.Manager, dag *ir.DAG, dagRunID string) error {
+func stopDAGIfRunning(ctx context.Context, cli runtime.Manager, procs *persis.ProcRepository, dag *ir.DAG, dagRunID string) error {
 	dagStatus, err := cli.GetCurrentStatus(ctx, dag, dagRunID)
 	if err != nil {
 		return fmt.Errorf("failed to get current status: %w", err)
@@ -314,7 +315,7 @@ func stopDAGIfRunning(ctx context.Context, cli runtime.Manager, dag *ir.DAG, dag
 	if dagStatus.Status == ir.Running {
 		logger.Info(ctx, "Stopping DAG", tag.DAG(dag.Name))
 		local := dagStatus.WorkerID == "" || dagStatus.WorkerID == "local"
-		if err := stopRunningDAG(ctx, cli, dag, dagRunID, local); err != nil {
+		if err := stopRunningDAG(ctx, cli, procs, dag, dagRunID, local); err != nil {
 			return fmt.Errorf("failed to stop running DAG: %w", err)
 		}
 	}
@@ -323,16 +324,23 @@ func stopDAGIfRunning(ctx context.Context, cli runtime.Manager, dag *ir.DAG, dag
 
 // stopRunningDAG stops a run that read as running and returns once it no
 // longer runs.
-func stopRunningDAG(ctx context.Context, cli runtime.Manager, dag *ir.DAG, dagRunID string, local bool) error {
+//
+// A local run's status file can briefly hold no status: the run replaces the
+// file when it compacts it, and on Windows a read during the replace finds no
+// file. The run releases its process record only after it closes the file,
+// so while its status cannot be read, the record tells whether it runs.
+func stopRunningDAG(ctx context.Context, cli runtime.Manager, procs *persis.ProcRepository, dag *ir.DAG, dagRunID string, local bool) error {
 	const stopPollInterval = 100 * time.Millisecond
 	for {
-		if err := cli.Stop(ctx, dag, dagRunID); err != nil {
+		// A stop to a local run whose status cannot be read fails unless its
+		// socket answers, and the check below settles whether it still runs.
+		if err := cli.Stop(ctx, dag, dagRunID); err != nil && !(local && errors.Is(err, dagrun.ErrNoStatusData)) {
 			return err
 		}
 
 		time.Sleep(stopPollInterval)
 
-		running, err := isStillRunning(ctx, cli, dag, dagRunID, local)
+		running, err := isStillRunning(ctx, cli, procs, dag, dagRunID, local)
 		if err != nil {
 			return err
 		}
@@ -343,21 +351,21 @@ func stopRunningDAG(ctx context.Context, cli runtime.Manager, dag *ir.DAG, dagRu
 	}
 }
 
-// isStillRunning reports whether the run has yet to stop. A local run saves
-// its final status and leaves its socket before it closes its status file.
-// The close replaces the file, and on Windows a read at that moment finds no
-// status. A local run whose status cannot be read has therefore stopped,
-// unless its socket answers or its process record is fresh with a running
-// status.
-func isStillRunning(ctx context.Context, cli runtime.Manager, dag *ir.DAG, dagRunID string, local bool) (bool, error) {
+// isStillRunning reports whether the run has yet to stop: by its status, or,
+// for a local run whose status cannot be read, by its process record.
+func isStillRunning(ctx context.Context, cli runtime.Manager, procs *persis.ProcRepository, dag *ir.DAG, dagRunID string, local bool) (bool, error) {
 	dagStatus, err := cli.GetCurrentStatus(ctx, dag, dagRunID)
 	if err == nil {
 		return dagStatus.Status == ir.Running, nil
 	}
-	if local && !cli.IsRunning(ctx, dag, dagRunID) {
-		return false, nil
+	if !local || procs == nil {
+		return false, fmt.Errorf("failed to get current status: %w", err)
 	}
-	return false, fmt.Errorf("failed to get current status: %w", err)
+	alive, aliveErr := procs.IsRunAlive(ctx, dag.ProcGroup(), ir.NewDAGRunRef(dag.Name, dagRunID))
+	if aliveErr != nil {
+		return false, fmt.Errorf("failed to get current status: %w", errors.Join(err, aliveErr))
+	}
+	return alive, nil
 }
 
 // requireWorkerOnline fails unless the coordinator answers and the worker
