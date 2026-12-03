@@ -2556,13 +2556,6 @@
           "deprecated": true,
           "description": "Deprecated top-level messages for chat steps. Use action with with.prompt or with.messages."
         },
-        "tools": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          },
-          "description": "List of tool DAG names available to the LLM for function calling. Only valid when type is 'chat'. Tools are other DAGs that can be called by the LLM to perform specific tasks."
-        },
         "value": {
           "type": "string",
           "deprecated": true,
@@ -7144,6 +7137,14 @@
           "$ref": "#/definitions/thinkingConfig",
           "description": "Extended thinking/reasoning configuration. Enables deeper reasoning for complex tasks."
         },
+        "dags": {
+          "type": "array",
+          "items": { "$ref": "#/definitions/toolDAGEntry" },
+          "description": "DAGs offered to the model as tools. A call runs the DAG as a child run. Do not use it with the list form of tools."
+        },
+        "tools": {
+          "$ref": "#/definitions/toolList"
+        },
         "max_context_tokens": {
           "type": "integer",
           "minimum": 0,
@@ -7155,11 +7156,6 @@
           "minimum": 0,
           "default": 524288,
           "description": "Maximum UTF-8 byte size of one agent-facing tool observation. Only valid in an agent DAG's root llm configuration. Set to zero to disable the limit. The full step output remains stored on the step."
-        },
-        "tools": {
-          "type": "array",
-          "items": { "type": "string", "minLength": 1 },
-          "description": "Names of DAGs that chat.completion steps may call as tools."
         },
         "max_tool_iterations": {
           "type": "integer",
@@ -7186,6 +7182,7 @@
           "description": "Maximum characters of text the files of a chat.completion step may hold together, 1,000,000 by default. Raise it for a model whose context window holds more, lower it for one that holds less."
         }
       },
+      "not": { "required": ["dags", "tools"] },
       "description": "LLM configuration. Supports OpenAI, Anthropic, Google Gemini, OpenRouter, and local models (Ollama/vLLM)."
     },
     "standardLLMConfig": {
@@ -7202,6 +7199,21 @@
         }
       ],
       "description": "LLM configuration without agent-only context management settings."
+    },
+    "toolDAGEntry": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name"],
+      "properties": {
+        "name": { "type": "string", "pattern": "^\\s*\\S([\\s\\S]{0,62}\\S)?\\s*$", "description": "Name of a DAG of the DAGs directory or of the same file. The tool name is this name, with each character outside [A-Za-z0-9_-] replaced by an underscore. It has 64 characters at most, not counting spaces around it." }
+      },
+      "description": "A DAG offered as a tool. The tool description is the description of the DAG."
+    },
+    "toolList": {
+      "type": "array",
+      "items": { "type": "string", "pattern": "^\\s*\\S([\\s\\S]{0,62}\\S)?\\s*$" },
+      "deprecated": true,
+      "description": "The list form of tools: a list of DAG names. It is deprecated. Use the key dags. Each name is an entry of dags."
     },
     "webSearchConfig": {
       "type": "object",
@@ -8368,6 +8380,7 @@
         { "required": ["prompt"] },
         { "required": ["messages"] }
       ],
+      "not": { "required": ["dags", "tools"] },
       "additionalProperties": true,
       "properties": {
         "prompt": {
@@ -8382,6 +8395,12 @@
             "$ref": "#/definitions/llmMessage"
           },
           "description": "Explicit chat messages."
+        },
+        "dags": {
+          "$ref": "#/definitions/llmConfig/properties/dags"
+        },
+        "tools": {
+          "$ref": "#/definitions/llmConfig/properties/tools"
         },
         "files": {
           "$ref": "#/definitions/modelFiles"
