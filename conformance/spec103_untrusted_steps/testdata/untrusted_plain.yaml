@@ -1,0 +1,27 @@
+# Each step prints <step>:token when it gets the secret TOKEN, <step>:marker
+# when it gets the variable DAGU_SPEC103_MARKER, and <step>:done.
+secrets:
+  - name: TOKEN
+    provider: env
+    key: SPEC103_TOKEN
+env:
+  - DAGU_SPEC103_MARKER: "1"
+steps:
+  - id: push
+    secrets: [TOKEN]
+    run: |
+      if env | grep -q '^TOKEN='; then echo push:token; fi
+      if env | grep -q '^DAGU_SPEC103_MARKER='; then echo push:marker; fi
+      echo push:done
+
+  - id: verify
+    depends: [push]
+    untrusted: true
+    run: |
+      if env | grep -q '^TOKEN='; then echo verify:token; fi
+      if env | grep -q '^DAGU_SPEC103_MARKER='; then echo verify:marker; fi
+      echo verify:done
+
+  - id: after
+    depends: [verify]
+    run: echo after:done
