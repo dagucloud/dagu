@@ -336,7 +336,7 @@ func (s *failedAdmissionStore) EnsureRetryAdmission(ctx context.Context, name st
 	return false, s.err
 }
 
-// The publisher holds the dag-run lock across the queue write without renewing
+// The publisher holds the DAG's lock across the queue write without renewing
 // it. If the write outlasts the lock's stale threshold, a dispatcher can take
 // the lock over, acknowledge the item and start the run. The publisher must
 // then fail rather than write back its older queued snapshot.

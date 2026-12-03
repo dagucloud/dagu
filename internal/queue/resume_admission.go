@@ -57,7 +57,7 @@ func ensureResumeAdmission(
 			if err != nil {
 				return err
 			}
-			// Publish while holding the latest-attempt transition lock. A crash
+			// Publish while holding the lock every run of the DAG shares. A crash
 			// before this write leaves the same deterministic item recoverable;
 			// the dispatcher also acknowledges before removing that item.
 			latest.ResumeAdmission = &ir.ResumeAdmission{ID: latest.ResumeAdmission.ID, Admitted: true}
@@ -125,7 +125,7 @@ func AcknowledgeRetryAdmission(ctx context.Context, repository *persis.DAGRunRep
 	return nil
 }
 
-// retryAdmissionAcknowledged reads the item's run without the dag-run lock.
+// retryAdmissionAcknowledged reads the item's run without the DAG's lock.
 // Only a newer attempt or generation replaces an acknowledged admission, so
 // a match here means the locked write would change nothing.
 func retryAdmissionAcknowledged(ctx context.Context, repository *persis.DAGRunRepository, ref, root ir.DAGRunRef, item QueuedItemData) bool {
