@@ -109,6 +109,7 @@ const
   ServiceName = 'Dagu';
   UninstallKey = 'Software\Microsoft\Windows\CurrentVersion\Uninstall';
   WinGetPackageId = 'Dagu.Dagu';
+  InstallOwnerFile = 'install-owner';
 
 var
   PortPage: TInputQueryWizardPage;
@@ -636,19 +637,39 @@ begin
   Result := HasWinGetEntry(HKCU) or HasWinGetEntry(HKLM64) or HasWinGetEntry(HKLM32);
 end;
 
+{ A package manager puts an install-owner file, naming itself, next to the
+  dagu.exe it installed. Returns that name for the setup folder, or ''. }
+function TargetOwner: string;
+var
+  Owner: AnsiString;
+begin
+  Result := '';
+  if LoadStringFromFile(ExpandConstant('{app}\') + InstallOwnerFile, Owner) then begin
+    Result := Trim(String(Owner));
+  end;
+end;
+
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 var
   ResultCode: Integer;
-  Wrapper, Previous: string;
+  Wrapper, Previous, Owner: string;
 begin
   Result := '';
   { One Dagu install per computer: a second copy would shadow WinGet's command
-    or contend for its port, and copying over WinGet's dagu.exe would make
-    WinGet refuse to update or remove it. }
+    or contend for its port. }
   if WinGetManagesDagu then begin
     Result := 'WinGet manages Dagu on this computer. Update it with ' +
       '"winget upgrade --id ' + WinGetPackageId + '", or remove it with ' +
       '"winget uninstall --id ' + WinGetPackageId + '" to install with this setup.';
+    exit;
+  end;
+  { Setup may run as another administrator than the user whose WinGet install
+    is in the setup folder. Replacing that dagu.exe would make WinGet refuse to
+    update or remove it. }
+  Owner := TargetOwner;
+  if Owner <> '' then begin
+    Result := ExpandConstant('{app}\') + '{#AppExeName} belongs to ' + Owner +
+      '. Update it with ' + Owner + ', or choose another folder.';
     exit;
   end;
   if WizardIsTaskSelected('service') then begin

@@ -469,11 +469,17 @@ function Test-WinGetInstall {
     return [bool]$entry
 }
 
-# Validate-InstallTarget stops an install on a host where WinGet manages Dagu.
-# A second copy would shadow its command or contend for its port.
+# Validate-InstallTarget stops an install on a host where WinGet manages Dagu,
+# since a second copy would shadow its command or contend for its port. It also
+# stops one that would replace a package-owned dagu.exe, which the registry
+# check misses when another account's WinGet install is the target.
 function Validate-InstallTarget {
     if (Test-WinGetInstall) {
         throw "WinGet manages Dagu on this host. Update it with 'winget upgrade --id $($Script:WinGetPackageId)', or remove it with 'winget uninstall --id $($Script:WinGetPackageId)' to install with this script."
+    }
+    $owner = Get-InstallOwner $DaguExe
+    if ($owner) {
+        throw "$DaguExe belongs to $owner. Update it with $owner, or rerun with -InstallDir to install elsewhere."
     }
 }
 
