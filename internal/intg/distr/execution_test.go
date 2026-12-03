@@ -6,6 +6,7 @@ package distr_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -906,6 +907,10 @@ steps:
 
 	var statusFiles []string
 	require.NoError(t, filepath.WalkDir(f.coord.Config.Paths.DAGRunsDir, func(path string, d os.DirEntry, err error) error {
+		// Lock directories come and go while the walk reads them.
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
 		if err == nil && d.Name() == filedagrun.JSONLStatusFile && strings.Contains(path, status.DAGRunID) {
 			statusFiles = append(statusFiles, path)
 		}

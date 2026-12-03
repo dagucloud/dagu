@@ -12,14 +12,18 @@ import (
 	api "github.com/dagucloud/dagu/v2/api/v1"
 	"github.com/dagucloud/dagu/v2/internal/audit"
 	"github.com/dagucloud/dagu/v2/internal/inventory"
+	"github.com/dagucloud/dagu/v2/internal/project"
 )
 
 // ForgetWorkerNode forgets an offline worker node until its worker connects
-// again. Workers are shared by the whole server, so it needs the admin role.
+// again. Workers are shared by every project, so it needs the server-wide
+// admin role, whatever project the request addresses.
 func (a *API) ForgetWorkerNode(ctx context.Context, request api.ForgetWorkerNodeRequestObject) (api.ForgetWorkerNodeResponseObject, error) {
 	if err := a.requireAdmin(ctx); err != nil {
 		return nil, err
 	}
+	// A worker node belongs to no project, so its audit entry names none.
+	ctx = withAuditProject(ctx, project.Project{})
 	name := request.NodeName
 	err := inventory.ErrWorkerNodeNotFound
 	if a.workerNodeStore != nil {
