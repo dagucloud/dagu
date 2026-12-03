@@ -505,6 +505,30 @@ func TestDetectInstallMethodInKubernetes(t *testing.T) {
 	require.Equal(t, InstallMethodContainer, DetectInstallMethod())
 }
 
+// The .deb and .rpm packages install the marker next to the binary.
+func TestOwnerInstallMethod(t *testing.T) {
+	tests := []struct {
+		name   string
+		marker string // Empty writes no marker.
+		want   InstallMethod
+	}{
+		{"apt", "apt\n", InstallMethodApt},
+		{"dnf", "dnf\n", InstallMethodDnf},
+		{"unknown owner", "someone\n", InstallMethodUnknown},
+		{"no marker", "", InstallMethodUnknown},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := t.TempDir()
+			if tt.marker != "" {
+				require.NoError(t, os.WriteFile(filepath.Join(dir, installOwnerFile), []byte(tt.marker), 0o644))
+			}
+			require.Equal(t, tt.want, ownerInstallMethod(dir))
+		})
+	}
+}
+
 func TestInstallMethodString(t *testing.T) {
 	tests := []struct {
 		method InstallMethod
@@ -516,6 +540,8 @@ func TestInstallMethodString(t *testing.T) {
 		{InstallMethodSnap, "snap"},
 		{InstallMethodContainer, "container"},
 		{InstallMethodGoInstall, "go install"},
+		{InstallMethodApt, "apt"},
+		{InstallMethodDnf, "dnf"},
 		{InstallMethod(99), "unknown"},
 	}
 

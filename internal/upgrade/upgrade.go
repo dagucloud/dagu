@@ -13,6 +13,7 @@ import (
 
 	"github.com/Masterminds/semver/v3"
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
+	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 )
 
 // Options configures the upgrade operation.
@@ -59,7 +60,18 @@ const (
 	InstallMethodSnap
 	InstallMethodContainer
 	InstallMethodGoInstall
+	InstallMethodApt
+	InstallMethodDnf
 )
+
+// installOwnerFile is the marker that a package installs next to the dagu
+// executable it owns. It holds one of the keys of installOwners.
+const installOwnerFile = "install-owner"
+
+var installOwners = map[string]InstallMethod{
+	"apt": InstallMethodApt,
+	"dnf": InstallMethodDnf,
+}
 
 // containerMarkerFiles are created inside containers by Docker and Podman.
 var containerMarkerFiles = []string{"/.dockerenv", "/run/.containerenv"}
@@ -71,6 +83,8 @@ var installMethodNames = map[InstallMethod]string{
 	InstallMethodSnap:      "snap",
 	InstallMethodContainer: "container",
 	InstallMethodGoInstall: "go install",
+	InstallMethodApt:       "apt",
+	InstallMethodDnf:       "dnf",
 }
 
 var installMethodUpgradeCommands = map[InstallMethod]string{
@@ -102,6 +116,10 @@ func DetectInstallMethod() InstallMethod {
 		return InstallMethodUnknown
 	}
 
+	if method := ownerInstallMethod(filepath.Dir(execPath)); method != InstallMethodUnknown {
+		return method
+	}
+
 	// Homebrew: path contains "/Cellar/" or "/homebrew/"
 	if strings.Contains(execPath, "/Cellar/") || strings.Contains(execPath, "/homebrew/") {
 		return InstallMethodHomebrew
@@ -127,6 +145,16 @@ func DetectInstallMethod() InstallMethod {
 	}
 
 	return InstallMethodBinary
+}
+
+// ownerInstallMethod returns the install method that the install-owner marker
+// in execDir names, or InstallMethodUnknown when there is no known marker.
+func ownerInstallMethod(execDir string) InstallMethod {
+	data, err := fileutil.ReadFile(filepath.Join(execDir, installOwnerFile))
+	if err != nil {
+		return InstallMethodUnknown
+	}
+	return installOwners[strings.TrimSpace(string(data))]
 }
 
 // runningInContainer reports whether dagu runs in an application container,
@@ -156,6 +184,8 @@ func CanSelfUpgrade() (bool, string) {
 		return false, "Running in a container. Pull the latest image instead."
 	case InstallMethodGoInstall:
 		return false, fmt.Sprintf("Installed via go install. Use '%s' instead.", method.UpgradeCommand())
+	case InstallMethodApt, InstallMethodDnf:
+		return false, fmt.Sprintf("Installed via %s. Update it with %s instead.", method, method)
 	case InstallMethodUnknown, InstallMethodBinary:
 		return true, ""
 	}
