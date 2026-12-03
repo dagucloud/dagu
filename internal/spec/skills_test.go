@@ -95,27 +95,52 @@ func TestSkillsComeFromTheDAGsDirectory(t *testing.T) {
 	assert.Equal(t, "Voice of the project", cfg.Skills[0].Description)
 }
 
+// writeSkillFiles writes files into the folder of a skill, by path.
+func writeSkillFiles(t *testing.T, dir, name string, files map[string]string) {
+	t.Helper()
+	for rel, content := range files {
+		file := filepath.Join(dir, spec.SkillsDirName, name, filepath.FromSlash(rel))
+		require.NoError(t, os.MkdirAll(filepath.Dir(file), 0o755))
+		require.NoError(t, os.WriteFile(file, []byte(content), 0o600))
+	}
+}
+
 // The run keeps the name, the description, the hash and the body of a skill,
-// and no other file of its folder.
-func TestSkillSnapshotHoldsTheBodyOnly(t *testing.T) {
+// and the files that read_skill_file serves: the text of references/ and
+// scripts/, and only the size of a file above the limit of the tool.
+func TestSkillSnapshotHoldsTheFilesThatTheModelReads(t *testing.T) {
 	t.Parallel()
 
 	dir := t.TempDir()
 	writeSkill(t, dir, "tone", skillFile("tone", "Rules of the voice", "Be kind.\n"))
-	refs := filepath.Join(dir, spec.SkillsDirName, "tone", "references")
-	require.NoError(t, os.MkdirAll(refs, 0o755))
-	require.NoError(t, os.WriteFile(filepath.Join(refs, "words.md"), []byte("Use the word thanks.\n"), 0o600))
+	writeSkillFiles(t, dir, "tone", map[string]string{
+		"references/words.md":  "Use the word thanks.\n",
+		"references/big.md":    strings.Repeat("x", skill.MaxReadFileBytes+1),
+		"references/.gitkeep":  "",
+		"scripts/check.sh":     "echo ok\n",
+		"assets/template.docx": "binary bytes",
+	})
 
 	dag, err := spec.LoadYAML(t.Context(), []byte(skillChatHead+"      skills: [tone]\n"), spec.WithDAGsDir(dir))
 	require.NoError(t, err)
 	entry := dag.Steps[0].LLM.Skills[0]
 	assert.Len(t, entry.Hash, 64)
 	assert.Equal(t, "Be kind.\n", entry.Body)
+	require.Len(t, entry.Files, 3)
+	assert.Equal(t, "references/big.md", entry.Files[0].Path)
+	assert.Equal(t, int64(skill.MaxReadFileBytes+1), entry.Files[0].Size)
+	assert.Nil(t, entry.Files[0].Text)
+	assert.Equal(t, "references/words.md", entry.Files[1].Path)
+	require.NotNil(t, entry.Files[1].Text)
+	assert.Equal(t, "Use the word thanks.\n", *entry.Files[1].Text)
+	assert.Len(t, entry.Files[1].SHA256, 64)
+	assert.Equal(t, "scripts/check.sh", entry.Files[2].Path)
 
 	data, err := json.Marshal(dag)
 	require.NoError(t, err)
-	assert.NotContains(t, string(data), "words.md")
-	assert.NotContains(t, string(data), "Use the word thanks.")
+	assert.NotContains(t, string(data), "template.docx")
+	assert.NotContains(t, string(data), `"path":"SKILL.md"`)
+	assert.NotContains(t, string(data), strings.Repeat("x", 100))
 }
 
 // A skill folder that is a link is refused, so a skill never reads a folder

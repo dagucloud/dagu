@@ -292,5 +292,7 @@ func IsTextPath(rel string) bool {
 }
 
 // IsReadable reports whether read_skill_file serves the path: a file of
-// references/ or scripts/.
-func IsReadable(rel string) bool { return rel != FileName && IsTextPath(rel) }
+// references/ or scripts/ other than .gitkeep.
+func IsReadable(rel string) bool {
+	return rel != FileName && IsTextPath(rel) && !strings.HasSuffix(rel, "/"+KeepFileName)
+}

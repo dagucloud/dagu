@@ -41,8 +41,8 @@ type skillBinding struct {
 }
 
 // addSkills puts the tool load_skill into the catalog when the step has a
-// skill. It adds the tool read_skill_file when a skill has a file that the
-// model can read.
+// skill. It adds the tool read_skill_file when a skill has a file of
+// references/ or scripts/.
 func (b *catalogBuilder) addSkills(skills []ir.SkillEntry) error {
 	if len(skills) == 0 {
 		return nil
@@ -56,7 +56,7 @@ func (b *catalogBuilder) addSkills(skills []ir.SkillEntry) error {
 		binding.skills[entry.Name] = entry
 		binding.names = append(binding.names, entry.Name)
 		choices = append(choices, entry.Name)
-		if len(readableFiles(entry)) > 0 {
+		if len(entry.Files) > 0 {
 			hasFiles = true
 		}
 	}
@@ -90,12 +90,12 @@ func (b *catalogBuilder) addSkills(skills []ir.SkillEntry) error {
 	})
 }
 
-// readableFiles returns the files of a skill that read_skill_file serves: the
-// text files of references/ and scripts/, sorted by path.
+// readableFiles returns the files of a skill that read_skill_file returns:
+// those within its size limit, sorted by path.
 func readableFiles(entry ir.SkillEntry) []ir.SkillFile {
 	var files []ir.SkillFile
 	for _, f := range entry.Files {
-		if f.Text != nil && skill.IsReadable(f.Path) {
+		if f.Text != nil {
 			files = append(files, f)
 		}
 	}
@@ -187,21 +187,17 @@ func skillContent(entry ir.SkillEntry) string {
 	return out.String()
 }
 
-// readSkillFile returns the content of a file of references/ or scripts/. It
-// returns an error text for any other path: a path outside the skill, an asset
-// or a file that is too large.
+// readSkillFile returns the text of a file of references/ or scripts/ from the
+// snapshot of the run. It returns an error text for any other path, and for a
+// file above the size limit. It never reads the disk.
 func readSkillFile(entry ir.SkillEntry, rel string) (content, errText string) {
 	for _, f := range entry.Files {
 		if f.Path != rel {
 			continue
 		}
-		switch {
-		case !skill.IsReadable(f.Path):
-			return "", fmt.Sprintf("the file %q of the skill %q is not a text file of references/ or scripts/; the model cannot read it", rel, entry.Name)
-		case f.Text == nil:
-			return "", fmt.Sprintf("the file %q of the skill %q is not available as text", rel, entry.Name)
-		case len(*f.Text) > skill.MaxReadFileBytes:
-			return "", fmt.Sprintf("the file %q is %d bytes; the limit of read_skill_file is %d bytes", rel, len(*f.Text), skill.MaxReadFileBytes)
+		if f.Text == nil {
+			return "", fmt.Sprintf("the file %q of the skill %q is %d bytes; the limit of read_skill_file is %d bytes",
+				rel, entry.Name, f.Size, skill.MaxReadFileBytes)
 		}
 		return *f.Text, ""
 	}
@@ -213,5 +209,6 @@ func readSkillFile(entry ir.SkillEntry, rel string) (content, errText string) {
 	if len(paths) > maxListedSkillFiles {
 		paths = paths[:maxListedSkillFiles]
 	}
-	return "", fmt.Sprintf("the skill %q has no file %q; the files that you can read: %s", entry.Name, rel, strings.Join(paths, ", "))
+	return "", fmt.Sprintf("the skill %q has no file %q that read_skill_file returns; the files that you can read: %s",
+		entry.Name, rel, strings.Join(paths, ", "))
 }

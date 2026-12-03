@@ -149,11 +149,15 @@ func loadSkill(ctx buildContext, store *skill.Store, name string) (ir.SkillEntry
 		Description: sk.Meta.Description,
 		Body:        body,
 		Hash:        sk.Hash,
-		Files:       make([]ir.SkillFile, 0, len(sk.Files)),
 	}
+	// The run keeps the files that read_skill_file serves. The tool refuses a
+	// file above its limit, so such a file keeps no text.
 	for _, f := range sk.Files {
+		if !skill.IsReadable(f.Path) {
+			continue
+		}
 		file := ir.SkillFile{Path: f.Path, Size: f.Size, SHA256: f.SHA256}
-		if f.Text {
+		if f.Size <= skill.MaxReadFileBytes {
 			data, err := sk.Text(f.Path)
 			if err != nil {
 				return ir.SkillEntry{}, skillReadError(name, err)

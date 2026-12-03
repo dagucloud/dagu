@@ -17,8 +17,8 @@ type SkillEntry struct {
 	// Hash identifies the version of the skill. It is the hash of Spec 096,
 	// "The hash".
 	Hash string `json:"hash,omitempty"`
-	// Files lists every file of the skill, sorted by path. The text files hold
-	// their content.
+	// Files lists the files that read_skill_file serves, sorted by path: the
+	// files of references/ and scripts/.
 	Files []SkillFile `json:"files,omitempty"`
 }
 
@@ -29,7 +29,7 @@ type SkillFile struct {
 	Size int64  `json:"size"`
 	// SHA256 is the SHA-256 of the content, in lower case hexadecimal.
 	SHA256 string `json:"sha256"`
-	// Text is the content of a text file: SKILL.md, a file of references/ or a
-	// file of scripts/. A binary file has no content here.
+	// Text is the content of the file. It is nil for a file above the size
+	// that read_skill_file returns.
 	Text *string `json:"text,omitempty"`
 }

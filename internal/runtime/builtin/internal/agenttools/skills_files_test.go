@@ -12,15 +12,13 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// withFiles is a skill with a reference, a script, an asset and SKILL.md.
+// withFiles is a skill with a reference and a script, as the loader keeps it.
 func withFiles() ir.SkillEntry {
 	e := skillEntry("guide", "Read the references.")
 	e.Hash = strings.Repeat("a", 64)
 	e.Files = []ir.SkillFile{
-		{Path: "SKILL.md", Text: new("---\nname: guide\n---\nRead the references.\n")},
-		{Path: "assets/logo.bin"},
-		{Path: "references/a.md", Text: new("# A\n")},
-		{Path: "scripts/run.sh", Text: new("echo hi\n")},
+		{Path: "references/a.md", Size: 4, Text: new("# A\n")},
+		{Path: "scripts/run.sh", Size: 8, Text: new("echo hi\n")},
 	}
 	return e
 }
@@ -48,8 +46,6 @@ func TestExecutor_LoadSkillListsTheFilesAndKeepsAHashFreeCatalog(t *testing.T) {
 	assert.True(t, strings.HasPrefix(got.Content, "<skill_content name=\"guide\">\nRead the references."), got.Content)
 	assert.Contains(t, got.Content, "<file>references/a.md</file>")
 	assert.Contains(t, got.Content, "<file>scripts/run.sh</file>")
-	assert.NotContains(t, got.Content, "assets/logo.bin", "the model cannot read an asset")
-	assert.NotContains(t, got.Content, "SKILL.md")
 	assert.True(t, strings.HasSuffix(got.Content, "</skill_content>"))
 
 	// The catalog never changes: no hash, no count, no time.
@@ -70,8 +66,8 @@ func TestExecutor_ReadSkillFile(t *testing.T) {
 	assert.Equal(t, "echo hi\n", ok.Content)
 
 	for _, tc := range []struct{ args, want string }{
-		{`{"name":"guide","path":"assets/logo.bin"}`, "cannot read it"},
-		{`{"name":"guide","path":"SKILL.md"}`, "cannot read it"},
+		{`{"name":"guide","path":"assets/logo.bin"}`, "has no file"},
+		{`{"name":"guide","path":"SKILL.md"}`, "has no file"},
 		{`{"name":"guide","path":"../../etc/passwd"}`, "has no file"},
 		{`{"name":"guide","path":"/etc/passwd"}`, "has no file"},
 		{`{"name":"guide","path":"references/missing.md"}`, "references/a.md"},
@@ -88,9 +84,12 @@ func TestReadSkillFileRefusesALargeFile(t *testing.T) {
 	t.Parallel()
 
 	e := withFiles()
-	e.Files = append(e.Files, ir.SkillFile{Path: "references/big.md", Text: new(strings.Repeat("x", 256*1024+1))})
+	e.Files = append(e.Files, ir.SkillFile{Path: "references/big.md", Size: 256*1024 + 1})
 	registry, err := BuildToolRegistry(catalogContext(t, nil), &ir.LLMConfig{Skills: []ir.SkillEntry{e}})
 	require.NoError(t, err)
-	got := callSkillTool(t, NewToolExecutor(registry, ""), "read_skill_file", `{"name":"guide","path":"references/big.md"}`)
-	assert.Contains(t, got.Error, "limit of read_skill_file")
+	exec := NewToolExecutor(registry, "")
+	got := callSkillTool(t, exec, "read_skill_file", `{"name":"guide","path":"references/big.md"}`)
+	assert.Contains(t, got.Error, `the file "references/big.md" of the skill "guide" is 262145 bytes; the limit of read_skill_file is 262144 bytes`)
+	listed := callSkillTool(t, exec, "load_skill", `{"name":"guide"}`)
+	assert.NotContains(t, listed.Content, "big.md", "load_skill lists only the files that the model can read")
 }
