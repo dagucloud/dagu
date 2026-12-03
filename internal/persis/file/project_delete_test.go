@@ -211,6 +211,9 @@ func TestDeleteProjectRefusals(t *testing.T) {
 		"ProtectedPath": {reason: "paths.calendars_dir", setup: func(_ *testing.T, f *deleteFixture) {
 			f.cfg.Paths.CalendarsDir = filepath.Join(f.cfg.Paths.ProjectsDir, "weather", "calendars")
 		}},
+		"ProtectedPathInState": {reason: "paths.calendars_dir", setup: func(_ *testing.T, f *deleteFixture) {
+			f.cfg.Paths.CalendarsDir = filepath.Join(f.cfg.Paths.DataDir, "projects", "weather", "calendars")
+		}},
 	}
 	for name, refusal := range refusals {
 		t.Run(name, func(t *testing.T) {

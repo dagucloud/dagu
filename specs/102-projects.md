@@ -748,8 +748,9 @@ projects/day-ahead   day-ahead DAG ──dag.run──┘
 The protected paths are each directory or file that another `paths`
 setting names, whether set or defaulted, the default project's wiki
 directory, `paths.base_config`, and `config.yaml`. No project's DAG
-directory is or contains a protected path, so deleting a project never
-removes another project's, the library's, or the server's files.
+directory is or contains a protected path, and a delete is refused while a
+state directory does, so deleting a project never removes another
+project's, the library's, or the server's files.
 
 #### Display Name
 
@@ -797,8 +798,8 @@ Rules:
   and the refusal names the repository.
 - Delete is refused while the registry records a file that runs in place as
   the project's, whether or not the file exists now.
-- Delete is refused while the project's DAG directory is or contains a
-  [protected path](#protected-paths).
+- Delete is refused while the project's DAG directory or one of its state
+  directories is or contains a [protected path](#protected-paths).
 - Delete is refused while `<wiki>/X/`, the wiki folder of the v2 workspace
   that a migrated project came from, holds pages, whether or not
   `<projects_dir>/<name>/wiki/` exists. The default project's wiki leaves
@@ -1381,8 +1382,8 @@ Delete is refused, and changes nothing, when:
 - the project has a run that is not finished;
 - a git checkout tracks files in the project's DAG directory;
 - the registry records a file that runs in place as the project's;
-- the project's DAG directory is or contains a
-  [protected path](#protected-paths);
+- the project's DAG directory or one of its state directories is or
+  contains a [protected path](#protected-paths);
 - the project was made by migration and `<wiki>/X/`, the wiki folder of its
   v2 workspace, holds pages;
 - a live server, scheduler, or coordinator has not released the project

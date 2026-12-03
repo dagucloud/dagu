@@ -85,7 +85,7 @@ type ProjectWiki interface {
 // project.ErrLifecycleBusy while another create or delete runs, and
 // project.ErrDeleteRefused while the project has a run that is not
 // finished, a git checkout tracks files in its DAG directory, its DAG
-// directory holds a protected path, the registry records a file that runs
+// directory or a state directory holds a protected path, the registry records a file that runs
 // in place as the project's, its in-place wiki folder holds pages, or a
 // live process does not release it in time. A refused delete changes
 // nothing, and removes the mark it set. A delete that fails while removing
@@ -175,8 +175,12 @@ func checkDeletable(
 	p project.Project,
 	opts DeleteProjectOptions,
 ) error {
-	if err := cfg.CheckProjectDAGsDir(paths.DAGsDir); err != nil {
-		return fmt.Errorf("%w: %w", project.ErrDeleteRefused, err)
+	// The state directories are removed too, so none may hold a protected
+	// path either.
+	for _, dir := range append([]string{paths.DAGsDir}, paths.RecordDirs...) {
+		if err := cfg.CheckProjectDAGsDir(dir); err != nil {
+			return fmt.Errorf("%w: %w", project.ErrDeleteRefused, err)
+		}
 	}
 	checkout, err := trackingCheckout(paths.DAGsDir)
 	if err != nil {
