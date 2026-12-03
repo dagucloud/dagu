@@ -1091,12 +1091,12 @@ func TestToDAGRunDetailsOmitsProcessForRemoteRun(t *testing.T) {
 
 func TestToToolDefinitionsKeepsSource(t *testing.T) {
 	got := toToolDefinitions([]ir.ToolDefinition{
-		{Name: "a", Source: "mcp:billing"},
+		{Name: "a", Source: "dag:billing"},
 		{Name: "b"},
 	})
 	require.NotNil(t, got)
 	require.Len(t, *got, 2)
-	assert.Equal(t, "mcp:billing", *(*got)[0].Source)
+	assert.Equal(t, "dag:billing", *(*got)[0].Source)
 	assert.Nil(t, (*got)[1].Source)
 }
 

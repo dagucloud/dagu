@@ -6265,7 +6265,7 @@ export interface components {
             parameters?: {
                 [key: string]: unknown;
             };
-            /** @description Where the tool comes from: dag:<name>, mcp:<name> (the label of the server) or skills (the tool load_skill) */
+            /** @description Where a tool of the catalog of a chat step comes from: dag:<name> for a DAG tool, or skills for load_skill. Absent for a tool outside that catalog, such as respond, and for an older run. */
             source?: string;
         };
         /** @description Request body for rejecting a waiting step */

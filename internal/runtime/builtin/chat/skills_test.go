@@ -106,3 +106,26 @@ func TestExecutor_SkillSectionMasksSecrets(t *testing.T) {
 	assert.Equal(t, []ir.SkillDefinition{{Name: "deploy", Description: "Deploy with token *******"}},
 		executor.GetSkillDefinitions())
 }
+
+// A step with an output_schema records load_skill with its source, the
+// respond tool with none, and the version of each skill.
+func TestStructuredOutputRecordsTheSkills(t *testing.T) {
+	t.Parallel()
+
+	step := classifyStep()
+	tone := skillEntry("tone", "Be kind.")
+	tone.Hash = "h-tone"
+	step.LLM.Skills = []ir.SkillEntry{tone}
+	provider := &scriptedProvider{responses: []*llmpkg.ChatResponse{respondWith(`{"category":"refund"}`)}}
+	run := newStructuredRun(t, step, map[string]*scriptedProvider{"gpt-4o": provider})
+
+	require.NoError(t, run.Run(t))
+
+	sources := make(map[string]string)
+	for _, def := range run.executor.GetToolDefinitions() {
+		sources[def.Name] = def.Source
+	}
+	assert.Equal(t, map[string]string{"load_skill": "skills", "respond": ""}, sources)
+	assert.Equal(t, []ir.SkillDefinition{{Name: "tone", Description: "About tone", Hash: "h-tone"}},
+		run.executor.GetSkillDefinitions())
+}
