@@ -5,6 +5,7 @@ package file
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
 	"slices"
 	"sync"
@@ -108,6 +109,24 @@ func (c *ProjectStoreCache) Run(ctx context.Context) {
 		c.change(ctx)
 	})
 	wg.Wait()
+}
+
+// Refresh reads the registry and follows its content as it follows a
+// change of it: it returns once the subscribers have heard the content and
+// the release of each project marked deleting is recorded. A process calls
+// it after it is listed in the service registry, before it uses the
+// stores, so that a project marked deleting before then is not used from
+// what the cache read earlier.
+func (c *ProjectStoreCache) Refresh(ctx context.Context) error {
+	projects, err := c.registry.List(ctx)
+	if err != nil {
+		return fmt.Errorf("read the project registry: %w", err)
+	}
+	c.changeMu.Lock()
+	defer c.changeMu.Unlock()
+	c.projects = projects
+	c.change(ctx)
+	return nil
 }
 
 // change follows the registry's content last heard, tells subscribers, and

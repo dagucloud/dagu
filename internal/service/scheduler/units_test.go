@@ -62,6 +62,32 @@ func TestProjectUnitsFollowRegistry(t *testing.T) {
 		5*time.Second, 10*time.Millisecond, "a project whose DAG directory is gone")
 }
 
+// Units that start read the registry again: a project marked deleting since
+// the cache last heard of the registry, as before the scheduler was listed
+// in the service registry, gets no unit, and its release is recorded.
+func TestProjectUnitsStartFromFreshRegistry(t *testing.T) {
+	t.Parallel()
+	f := newIdleUnitsFixture(t, 0)
+	weather := f.create(t, "weather")
+	f.writeDAG(t, weather, "forecast")
+	released := make(chan []string, 10)
+	f.onRelease = func(marks []string) { released <- marks }
+	f.registry.show(f.defaults, weather)
+
+	deleting, err := projectregistry.New(f.cfg.Paths.DataDir).SetDeleting(context.Background(), weather.ID, true)
+	require.NoError(t, err)
+	f.registry.list(f.defaults, deleting)
+	f.startUnits(t)
+
+	var marks []string
+	for len(released) > 0 {
+		marks = <-released
+	}
+	assert.Contains(t, marks, deleting.DeleteMark, "the release is recorded as the units start")
+	f.awaitPasses(t, 2)
+	assert.False(t, f.units.isRunning(weather.ID))
+}
+
 // A project whose DAG directory does not exist is not missing while a file
 // that runs in place as its exists, as for a v2 workspace that migration
 // made a project. Its unit restarts to read the directory once it exists,
@@ -473,9 +499,22 @@ type unitsFixture struct {
 	onOpen    func(project.Project)
 	onStop    func(project.Project)
 	onRelease func([]string)
+
+	// ctx and wg run the cache and the units until the test ends.
+	ctx context.Context
+	wg  sync.WaitGroup
 }
 
 func newUnitsFixture(t *testing.T, recovery time.Duration) *unitsFixture {
+	t.Helper()
+	f := newIdleUnitsFixture(t, recovery)
+	f.startUnits(t)
+	return f
+}
+
+// newIdleUnitsFixture is newUnitsFixture with the cache running and the
+// units not started yet.
+func newIdleUnitsFixture(t *testing.T, recovery time.Duration) *unitsFixture {
 	t.Helper()
 	root := t.TempDir()
 	data := filepath.Join(root, "data")
@@ -520,15 +559,20 @@ func newUnitsFixture(t *testing.T, recovery time.Duration) *unitsFixture {
 	f.process.units = f.units
 
 	ctx, cancel := context.WithCancel(context.Background())
-	var wg sync.WaitGroup
-	wg.Go(func() { cache.Run(ctx) })
-	f.units.start(ctx, &wg)
+	f.ctx = ctx
+	f.wg.Go(func() { cache.Run(ctx) })
 	t.Cleanup(func() {
 		f.units.stop()
 		cancel()
-		wg.Wait()
+		f.wg.Wait()
 	})
 	return f
+}
+
+// startUnits starts the units, as the scheduler does once it is active.
+func (f *unitsFixture) startUnits(t *testing.T) {
+	t.Helper()
+	require.NoError(t, f.units.start(f.ctx, &f.wg))
 }
 
 func (f *unitsFixture) openUnit(_ context.Context, p project.Project, stores *persisfile.ProjectStores, dirless bool) (*Scheduler, error) {
@@ -678,6 +722,24 @@ type unitsRegistry struct {
 	defaults project.Project
 	contents chan []project.Project
 	followed chan struct{}
+
+	// listed is what List returns: the content last shown, or one set
+	// that Watch has not reported yet.
+	mu     sync.Mutex
+	listed []project.Project
+}
+
+// list sets what List returns, as a change Watch has not reported yet.
+func (r *unitsRegistry) list(projects ...project.Project) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.listed = projects
+}
+
+func (r *unitsRegistry) List(context.Context) ([]project.Project, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return slices.Clone(r.listed), nil
 }
 
 func (r *unitsRegistry) show(projects ...project.Project) {
@@ -695,6 +757,7 @@ func (r *unitsRegistry) Watch(ctx context.Context, onChange func([]project.Proje
 		case <-ctx.Done():
 			return
 		case projects := <-r.contents:
+			r.list(projects...)
 			onChange(projects)
 			r.followed <- struct{}{}
 		}

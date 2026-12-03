@@ -883,7 +883,9 @@ func (s *Scheduler) Start(ctx context.Context) (err error) {
 	if err := s.startUnit(ctx, &wg, &state); err != nil {
 		return err
 	}
-	s.units.start(ctx, &wg)
+	if err := s.units.start(ctx, &wg); err != nil {
+		return fmt.Errorf("start the project units: %w", err)
+	}
 
 	// A hold a previous process left behind would pause this one for nobody.
 	s.wakeHold.clearStale(ctx)
