@@ -28,7 +28,7 @@ const projectDirPermission = 0o750
 // or delete runs.
 func CreateProject(ctx context.Context, cfg *config.Config, registry project.Registry, in project.CreateInput) (project.Project, error) {
 	var created project.Project
-	err := withLifecycleLock(ctx, cfg, func() error {
+	err := withLifecycleLock(ctx, cfg, func(func() error) error {
 		var err error
 		created, err = createProject(ctx, cfg, registry, in)
 		return err

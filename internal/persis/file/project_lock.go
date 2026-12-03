@@ -33,7 +33,12 @@ var lifecycleLockWait = 10 * time.Second
 // paths.data_dir. It returns an error wrapping project.ErrLifecycleBusy
 // when another one holds the lock longer than lifecycleLockWait. A lock
 // left by a process that died is taken over once it goes stale.
-func withLifecycleLock(ctx context.Context, cfg *config.Config, fn func() error) error {
+//
+// fn calls held before each change that only the holder may make. held
+// renews the lock, and returns an error wrapping project.ErrLifecycleBusy
+// once another process has taken it over, as it may after this one
+// stalled past lifecycleLockStale.
+func withLifecycleLock(ctx context.Context, cfg *config.Config, fn func(held func() error) error) error {
 	dir := filepath.Join(cfg.Paths.DataDir, lifecycleLockDirName)
 	if err := fileutil.MkdirAll(dir, projectDirPermission); err != nil {
 		return fmt.Errorf("create the project lifecycle lock %s: %w", dir, err)
@@ -74,5 +79,10 @@ func withLifecycleLock(ctx context.Context, cfg *config.Config, fn func() error)
 		stop()
 		<-beaten
 	}()
-	return fn()
+	return fn(func() error {
+		if err := lock.Heartbeat(ctx); errors.Is(err, dirlock.ErrLockNotHeld) {
+			return fmt.Errorf("%w: another process took the lock over", project.ErrLifecycleBusy)
+		}
+		return nil
+	})
 }

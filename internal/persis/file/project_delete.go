@@ -102,16 +102,17 @@ func DeleteProject(
 		return project.Project{}, project.ErrDefaultProject
 	}
 	var p project.Project
-	err := withLifecycleLock(ctx, cfg, func() error {
+	err := withLifecycleLock(ctx, cfg, func(held func() error) error {
 		var err error
-		p, err = deleteProject(ctx, cfg, server, registry, name, opts)
+		p, err = deleteProject(ctx, cfg, server, registry, name, opts, held)
 		return err
 	})
 	return p, err
 }
 
 // deleteProject is DeleteProject under the lifecycle lock, so no other
-// delete marks or unmarks the project meanwhile.
+// delete marks or unmarks the project meanwhile. held reports that this
+// process holds the lock still.
 func deleteProject(
 	ctx context.Context,
 	cfg *config.Config,
@@ -119,6 +120,7 @@ func deleteProject(
 	registry project.Registry,
 	name string,
 	opts DeleteProjectOptions,
+	held func() error,
 ) (project.Project, error) {
 	p, err := registry.Get(ctx, name)
 	if err != nil {
@@ -147,8 +149,12 @@ func deleteProject(
 		// Files may have changed during the wait.
 		err = checkDeletable(ctx, cfg, server, paths, p, opts)
 	}
+	if err == nil {
+		err = held()
+	}
 	if err != nil {
-		if !resumed {
+		// A lock taken over leaves the mark to the delete that took it.
+		if !resumed && !errors.Is(err, project.ErrLifecycleBusy) {
 			if _, unmarkErr := registry.SetDeleting(ctx, p.ID, false); unmarkErr != nil {
 				// The project stays marked, so the delete did change it.
 				return p, fmt.Errorf("%v; the project stays marked deleting: %w", err, unmarkErr)
@@ -156,7 +162,7 @@ func deleteProject(
 		}
 		return p, err
 	}
-	return p, removeProject(ctx, server, registry, paths, p, opts)
+	return p, removeProject(ctx, server, registry, paths, p, opts, held)
 }
 
 // checkDeletable refuses a delete for what the project's files and the
@@ -313,7 +319,9 @@ func refuseUnfinishedRun(ctx context.Context, s *ProjectStores) error {
 
 // removeProject removes p, which every live process has released, in the
 // order a later delete can resume from: its files first, its registry
-// entry last.
+// entry last. Each step starts only while held reports the lifecycle lock
+// held, so that a delete that stalled while another finished does not
+// remove a project made since under the same name.
 func removeProject(
 	ctx context.Context,
 	server *ServerStores,
@@ -321,19 +329,29 @@ func removeProject(
 	paths config.ProjectPaths,
 	p project.Project,
 	opts DeleteProjectOptions,
+	held func() error,
 ) error {
 	if p.MigratedFrom != "" && opts.Wiki != nil {
 		if err := opts.Wiki.SettleHistory(ctx, p); err != nil {
 			return fmt.Errorf("move the wiki history of project %s: %w", p.Name, err)
 		}
 	}
+	if err := held(); err != nil {
+		return err
+	}
 	if err := fileutil.RemoveAll(paths.DAGsDir); err != nil {
 		return fmt.Errorf("remove the DAG directory %s: %w", paths.DAGsDir, err)
 	}
 	for _, dir := range paths.RecordDirs {
+		if err := held(); err != nil {
+			return err
+		}
 		if err := removeStateDir(dir, p); err != nil {
 			return err
 		}
+	}
+	if err := held(); err != nil {
+		return err
 	}
 	if err := removeGrants(ctx, server, p.ID, opts); err != nil {
 		return err

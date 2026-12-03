@@ -816,7 +816,8 @@ Rules:
   right before anything is removed.
 - One create or delete of a project runs at a time, across every process
   that shares `<data_dir>`. Another one waits up to 10 seconds, and is then
-  refused, changing nothing.
+  refused, changing nothing. A delete that stalls until another process
+  takes its turn over stops before its next removal and keeps the mark.
 - Delete removes, in this order: the DAG directory, the state directories,
   the grants, each API key left with no role, and last the registry entry,
   which holds the Dagu Cloud binding. A state directory that records
