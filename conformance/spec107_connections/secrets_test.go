@@ -85,7 +85,10 @@ func TestSecretSweep(t *testing.T) {
 		smtpHost := net.JoinHostPort(smtp.Host, smtp.Port)
 		boundHosts = append(boundHosts, u.Host, smtpHost)
 		notificationHosts = append(notificationHosts, smtpHost)
+		// http.request writes the body that with.output names as received,
+		// so that file lands outside the searched directories.
 		extra = append(extra, "ECHO_URL="+echo.URL, "SMTP_HOST="+smtp.Host, "SMTP_PORT="+smtp.Port,
+			"BODY_FILE="+filepath.Join(t.TempDir(), "body.txt"),
 			"SSL_CERT_FILE="+trustFile(t, mcpAS.Certificate().Raw, echo.Certificate().Raw, smtp.Certificate()))
 	}
 	s := startServer(t, extra...)
