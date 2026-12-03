@@ -11,6 +11,8 @@ import (
 	"text/tabwriter"
 
 	"github.com/dagucloud/dagu/v2/internal/gitsync"
+	"github.com/dagucloud/dagu/v2/internal/persis/file"
+	"github.com/dagucloud/dagu/v2/internal/project"
 	"github.com/spf13/cobra"
 )
 
@@ -673,7 +675,13 @@ func newSyncService(ctx *Context) (gitsync.Service, error) {
 	}
 	var opts []gitsync.ServiceOption
 	if syncCfg.InventoryPath != "" {
-		inventories, err := ctx.inventoryStore()
+		// git_sync belongs to the default project, whatever project the
+		// command addresses.
+		settings, err := file.NewProjectSettings(ctx.Config, ctx.serverStores, project.DefaultName)
+		if err != nil {
+			return nil, err
+		}
+		inventories, err := settings.InventoryStore()
 		if err != nil {
 			return nil, err
 		}
