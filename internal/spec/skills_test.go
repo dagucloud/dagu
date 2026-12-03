@@ -158,7 +158,6 @@ func TestSkillEntryErrors(t *testing.T) {
 		{"empty name", "skills: [\"\"]", []string{"a skill name must not be empty"}},
 		{"path in name", "skills: [../x]", []string{"field 'llm.skills[0]'", "only lower case letters", "1 to 64 characters"}},
 		{"absolute path", "skills: [/etc]", []string{"only lower case letters"}},
-		{"not a list", "skills: tone", []string{"field 'llm.skills'", "skills must be a list of skill names, got a string"}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -272,4 +271,26 @@ steps:
 `), spec.WithDAGsDir(t.TempDir()))
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "field 'llm.skills': skills work only on a chat.completion step")
+}
+
+// The key skills is a list of skill names in the with of a chat.completion
+// step and in the llm block, with one error for another value. An empty list
+// offers no skill.
+func TestSkillsListInWithAndInTheLLMBlock(t *testing.T) {
+	t.Parallel()
+
+	const dagLLM = "\nllm:\n  provider: local\n  model: m\n  skills: %s\nsteps:\n  - action: chat.completion\n    with:\n      prompt: hi\n"
+	sources := map[string]string{
+		"with": skillChatHead + "      skills: %s\n",
+		"llm":  dagLLM,
+	}
+	for name, source := range sources {
+		_, err := spec.LoadYAML(t.Context(), fmt.Appendf(nil, source, "code-style"), spec.WithDAGsDir(t.TempDir()))
+		require.Error(t, err, name)
+		assert.Contains(t, err.Error(), "field 'llm.skills': skills must be a list of skill names, got a string", name)
+
+		dag, err := spec.LoadYAML(t.Context(), fmt.Appendf(nil, source, "[]"), spec.WithDAGsDir(t.TempDir()))
+		require.NoError(t, err, name)
+		assert.False(t, dag.Steps[0].LLM.HasSkills(), name)
+	}
 }
