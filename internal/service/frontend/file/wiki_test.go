@@ -468,6 +468,27 @@ func TestInPlacePages(t *testing.T) {
 	inPlace := &wikiView{store: f.wikis.shared, root: "ops"}
 	require.NoError(t, inPlace.Delete(ctx, "runbook"))
 	assert.False(t, holds())
+
+	// A page another process writes counts at once, not once the store
+	// checks the folder again.
+	require.NoError(t, os.MkdirAll(filepath.Join(f.cfg.Paths.WikiDir, "ops"), 0o750))
+	require.NoError(t, os.WriteFile(filepath.Join(f.cfg.Paths.WikiDir, "ops", "plan.md"), []byte("v1"), 0o600))
+	assert.True(t, holds())
+}
+
+// TestInPlacePagesOfUnlistedFolder: a v2 workspace whose name is no valid
+// page ID, such as -billing, has no page the wiki shows, so nothing in its
+// folder refuses the delete.
+func TestInPlacePagesOfUnlistedFolder(t *testing.T) {
+	f := newWikiFixture(t)
+	billing, err := f.registry.Create(t.Context(), project.CreateInput{Name: "billing", MigratedFrom: "-billing"})
+	require.NoError(t, err)
+	require.NoError(t, os.MkdirAll(filepath.Join(f.cfg.Paths.WikiDir, "-billing"), 0o750))
+	require.NoError(t, os.WriteFile(filepath.Join(f.cfg.Paths.WikiDir, "-billing", "notes.md"), []byte("v1"), 0o600))
+
+	held, err := f.wikis.InPlacePages(t.Context(), billing)
+	require.NoError(t, err)
+	assert.False(t, held)
 }
 
 // TestInPlaceFolderMatchesCase: where the file system tells case apart,

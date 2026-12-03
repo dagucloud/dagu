@@ -5,8 +5,12 @@ package file
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"io/fs"
+	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 
 	"github.com/dagucloud/dagu/v2/api/v1"
@@ -118,13 +122,45 @@ func (w *projectWikis) InPlacePages(ctx context.Context, p project.Project) (boo
 	if _, err := w.migratedRoots(ctx); err != nil {
 		return false, err
 	}
+	// Read from disk: the store's page index can lag a page written by
+	// another process for as long as it trusts its last check.
 	root := w.inPlaceRoot(p.MigratedFrom)
-	view := &wikiView{store: w.shared, root: root}
-	pages, err := view.ListFlat(ctx, wiki.ListPagesOptions{Page: 1, PerPage: 1})
+	holds, err := holdsPages(filepath.Join(w.cfg.Paths.WikiDir, filepath.FromSlash(root)), root)
 	if err != nil {
-		return false, fmt.Errorf("list the wiki pages in %s: %w", root, err)
+		return false, fmt.Errorf("read the wiki pages in %s: %w", root, err)
 	}
-	return len(pages.Items) > 0, nil
+	return holds, nil
+}
+
+// holdsPages reports whether dir, the folder of the wiki path id, holds a
+// page that the wiki shows: a regular .md file, reached through no symbolic
+// link, whose page ID and folders' page IDs are valid.
+func holdsPages(dir, id string) (bool, error) {
+	if wiki.ValidatePageID(id) != nil {
+		return false, nil
+	}
+	entries, err := os.ReadDir(dir)
+	if errors.Is(err, fs.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	for _, entry := range entries {
+		name := entry.Name()
+		switch {
+		case entry.Type()&fs.ModeSymlink != 0:
+		case entry.IsDir():
+			if holds, err := holdsPages(filepath.Join(dir, name), id+"/"+name); holds || err != nil {
+				return holds, err
+			}
+		case entry.Type().IsRegular() && filepath.Ext(name) == ".md":
+			if wiki.ValidatePageID(id+"/"+strings.TrimSuffix(name, ".md")) == nil {
+				return true, nil
+			}
+		}
+	}
+	return false, nil
 }
 
 // SettleHistory moves the history that the default wiki's stores keep for
