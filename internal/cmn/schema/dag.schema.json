@@ -7220,12 +7220,35 @@
       ],
       "description": "LLM configuration without agent-only context management settings."
     },
+    "toolParams": {
+      "type": "object",
+      "propertyNames": { "pattern": "\\S" },
+      "additionalProperties": {
+        "if": { "type": "object", "required": ["from_ai"], "maxProperties": 1 },
+        "then": {
+          "properties": {
+            "from_ai": {
+              "oneOf": [
+                { "const": true },
+                {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": { "description": { "type": "string", "pattern": "\\S" } }
+                }
+              ]
+            }
+          }
+        }
+      },
+      "description": "Inputs of the tool. A value is fixed and hidden from the model, unless it is an object whose only key is from_ai. { from_ai: true } or { from_ai: { description } } leaves the input to the model."
+    },
     "toolDAGEntry": {
       "type": "object",
       "additionalProperties": false,
       "required": ["name"],
       "properties": {
-        "name": { "type": "string", "pattern": "^\\s*\\S([\\s\\S]{0,62}\\S)?\\s*$", "description": "Name of a DAG of the DAGs directory or of the same file. The tool name is this name, with each character outside [A-Za-z0-9_-] replaced by an underscore. It has 64 characters at most, not counting spaces around it." }
+        "name": { "type": "string", "pattern": "^\\s*\\S([\\s\\S]{0,62}\\S)?\\s*$", "description": "Name of a DAG of the DAGs directory or of the same file. The tool name is this name, with each character outside [A-Za-z0-9_-] replaced by an underscore. It has 64 characters at most, not counting spaces around it." },
+        "params": { "$ref": "#/definitions/toolParams" }
       },
       "description": "A DAG offered as a tool. The tool description is the description of the DAG."
     },

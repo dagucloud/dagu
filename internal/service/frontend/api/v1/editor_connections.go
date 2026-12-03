@@ -4,16 +4,19 @@
 package api
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
 	"slices"
+	"strings"
 
 	"github.com/dagucloud/dagu/v2/api/v1"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
+	"github.com/dagucloud/dagu/v2/internal/cmn/mailer/oauthconfig"
 	"github.com/dagucloud/dagu/v2/internal/connection"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	secretpkg "github.com/dagucloud/dagu/v2/internal/secret"
@@ -37,14 +40,15 @@ type connectionField struct {
 // connectionIssues returns one warning for each connection that dag
 // declares and its workspace lacks, for each that fails the admission
 // checks, and for each field that names a connection of a provider the
-// field cannot use. It reads the record of each connection dag declares
-// once, and no token state. It reports nothing while connections are off,
-// when dag declares none, or when the caller has no role in the workspace.
-func (a *API) connectionIssues(ctx context.Context, dag *ir.DAG) []api.ValidationIssue {
+// field cannot use, located in doc, the DAG's first YAML document. It reads
+// the record of each connection dag declares once, and no token state. It
+// reports nothing while connections are off, when dag declares none, or
+// when the caller has no role in the workspace.
+func (a *API) connectionIssues(ctx context.Context, dag *ir.DAG, doc map[string]any) []api.ValidationIssue {
 	if dag == nil || len(dag.Connections) == 0 || !a.ConnectionsEnabled() || a.connectionStore == nil {
 		return nil
 	}
-	fields := connectionFields(dag)
+	fields := connectionFields(dag, doc)
 	label, state := workspace.WorkspaceLabelFromLabels(dag.Labels)
 	if state == workspace.WorkspaceLabelInvalid {
 		issues := make([]api.ValidationIssue, 0, len(dag.Connections))
@@ -94,6 +98,84 @@ func (a *API) connectionIssues(ctx context.Context, dag *ir.DAG) []api.Validatio
 		}
 	}
 	return issues
+}
+
+// oauthBlockDeprecations are what the editor says of a mail oauth block,
+// keyed by the block's provider. A provider that no connection replaces
+// yet, such as google_service_account, has none.
+var oauthBlockDeprecations = map[string]string{
+	oauthconfig.ProviderGoogleRefresh:    oauthRefreshDeprecation,
+	oauthconfig.ProviderMicrosoftRefresh: oauthRefreshDeprecation,
+	oauthconfig.ProviderMicrosoft: "the oauth block is deprecated, and keeps working; " +
+		"name an oauth2 connection with the client_credentials grant with connection: instead",
+}
+
+const oauthRefreshDeprecation = "the oauth block is deprecated, and keeps working; " +
+	"move its refresh token into a connection with 'dagu connection import', and name the connection with connection: instead"
+
+// gmailAPIDeprecation replaces oauthRefreshDeprecation for a google mail
+// account, which reads mail through the Gmail API with its oauth block but
+// over IMAP with a connection. Its token may lack the scope IMAP needs, and
+// an import asks for no new consent.
+const gmailAPIDeprecation = "the oauth block is deprecated, and keeps working; " +
+	"a connection reads this account over IMAP and SMTP, which need the https://mail.google.com/ scope: " +
+	"move the refresh token into a connection with 'dagu connection import' only when it was granted that scope, " +
+	"otherwise add a connection that asks for it, and name the connection with connection: instead"
+
+// oauthBlockIssues returns one warning for each mail oauth block of doc, the
+// DAG's first YAML document, whose provider a connection replaces: in a mail
+// account, by address, then in smtp. Blocks of a base config or a later
+// document get none. It reports nothing while connections are off.
+func (a *API) oauthBlockIssues(doc map[string]any) []api.ValidationIssue {
+	if !a.ConnectionsEnabled() {
+		return nil
+	}
+	var issues []api.ValidationIssue
+	accounts, _ := doc["mail_accounts"].(map[string]any)
+	for _, address := range slices.Sorted(maps.Keys(accounts)) {
+		account, _ := accounts[address].(map[string]any)
+		message, ok := oauthBlockDeprecations[stringField(account["oauth"], "provider")]
+		if !ok {
+			continue
+		}
+		if message == oauthRefreshDeprecation && stringField(account, "provider") == ir.MailProviderGoogle {
+			message = gmailAPIDeprecation
+		}
+		issues = append(issues, connectionIssue(&connectionField{
+			label:     fmt.Sprintf("mail account %q", address),
+			fieldPath: "mail_accounts[" + jsonQuote(address) + "].oauth",
+		}, message))
+	}
+	smtp, _ := doc["smtp"].(map[string]any)
+	provider := stringField(smtp["oauth"], "provider")
+	if message, ok := oauthBlockDeprecations[provider]; ok {
+		// An oauth block implies its provider's host, which smtp with a
+		// connection must name.
+		if dest, err := oauthconfig.SMTPDestination(provider); err == nil && stringField(smtp, "host") == "" {
+			message += fmt.Sprintf(", and set host: %s, which the oauth block implied", dest.Host)
+		}
+		issues = append(issues, connectionIssue(&connectionField{label: "smtp", fieldPath: "smtp.oauth"}, message))
+	}
+	return issues
+}
+
+// stringField returns the trimmed string at key of node, a YAML mapping, or
+// "".
+func stringField(node any, key string) string {
+	m, _ := node.(map[string]any)
+	s, _ := m[key].(string)
+	return strings.TrimSpace(s)
+}
+
+// mailAccountKeys maps each mail account address of doc, normalized as the
+// spec normalizes it, to its key as written, which a field path names.
+func mailAccountKeys(doc map[string]any) map[string]string {
+	accounts, _ := doc["mail_accounts"].(map[string]any)
+	keys := make(map[string]string, len(accounts))
+	for key := range accounts {
+		keys[strings.ToLower(strings.TrimSpace(key))] = key
+	}
+	return keys
 }
 
 // connectionFits reports whether consumer can use a connection of
@@ -154,8 +236,11 @@ func firstField(fields []connectionField, name string) *connectionField {
 
 // connectionFields returns the fields of dag that name a connection: those
 // of its steps, foreach bodies, and handlers in editor order, then its
-// secrets, then its mail accounts by address, then its smtp.
-func connectionFields(dag *ir.DAG) []connectionField {
+// secrets, then its mail accounts by address, then its smtp. A mail account
+// is named by its key in doc, the DAG's first YAML document, when doc has
+// it, since the spec lowercases the address.
+func connectionFields(dag *ir.DAG, doc map[string]any) []connectionField {
+	keys := mailAccountKeys(doc)
 	var fields []connectionField
 	var visit func(step *ir.Step, stepPath, path string)
 	visit = func(step *ir.Step, stepPath, path string) {
@@ -190,10 +275,11 @@ func connectionFields(dag *ir.DAG) []connectionField {
 	}
 	for _, address := range slices.Sorted(maps.Keys(dag.MailAccounts)) {
 		if account := dag.MailAccounts[address]; account != nil && account.Connection != "" {
+			key := cmp.Or(keys[address], address)
 			fields = append(fields, connectionField{
 				ref: ir.ConnectionRef{Name: account.Connection}, consumer: spec.ConnectionConsumerMail,
-				label:     fmt.Sprintf("mail account %q", address),
-				fieldPath: "mail_accounts[" + jsonQuote(address) + "].connection",
+				label:     fmt.Sprintf("mail account %q", key),
+				fieldPath: "mail_accounts[" + jsonQuote(key) + "].connection",
 			})
 		}
 	}

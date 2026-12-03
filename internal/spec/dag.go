@@ -1267,6 +1267,7 @@ func (s *dagBuildState) validateResult() {
 		}
 		s.errs = append(s.errs, validateNodeRequired(s.result)...)
 		s.errs = append(s.errs, validateStepTrust(s.result, s.spec.Env)...)
+		s.errs = append(s.errs, validateToolInputSecrets(s.result)...)
 		s.errs = append(s.errs, validateWorkspaceNodes(s.result)...)
 	}
 

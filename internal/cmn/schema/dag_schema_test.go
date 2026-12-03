@@ -3302,7 +3302,11 @@ llm: {provider: openai, model: gpt-4o, dags: [{name: calculator}]}
 steps: [{run: "true"}]
 `, true},
 		{"DAG LLM dags with params", `
-llm: {provider: openai, model: gpt-4o, dags: [{name: calculator, params: {a: 1}}]}
+llm: {provider: openai, model: gpt-4o, dags: [{name: calculator, params: {a: 1, b: {from_ai: true}}}]}
+steps: [{run: "true"}]
+`, true},
+		{"DAG LLM dags with a bad from_ai", `
+llm: {provider: openai, model: gpt-4o, dags: [{name: calculator, params: {a: {from_ai: false}}}]}
 steps: [{run: "true"}]
 `, false},
 		{"DAG LLM dags and the list form", `

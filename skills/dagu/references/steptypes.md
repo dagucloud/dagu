@@ -627,7 +627,7 @@ steps:
       format: json
 ```
 
-The token goes only over HTTPS to the connection's bound hosts. A literal `url` off them fails the run before its first step; a `url` from a reference fails the step before any request. A redirect is followed only to HTTPS on the same host and port. A 401 refreshes the token once and resends the request, unless the request followed a redirect. `connection` cannot be combined with `debug: true`, `skip_tls_verify: true`, `headers.Authorization`, or `headers.Host`.
+The token goes only over HTTPS to the connection's bound hosts. A literal `url` off them fails the run before its first step; a `url` from a reference fails the step before any request. A redirect is followed only to HTTPS on the same host and port. A 401 refreshes the token once and resends the request, unless the request followed a redirect. `connection` cannot be combined with `debug: true`, `skip_tls_verify: true`, `headers.Authorization`, or `headers.Host`. An `mcp` connection fails the step, since its token is only for its MCP server; call that server with `mcp.call`.
 
 `with` fields: `method`, `url`, `timeout`, `headers`, `query`, `body`, `form`, `files`, `silent`, `debug`, `format`, `output`, `json`, `skip_tls_verify`, `connection`.
 
@@ -1064,7 +1064,7 @@ defaults to 587. The token signs in with `XOAUTH2`, over TLS on port 465 and
 STARTTLS on any other, only to a host on the connection's bound hosts with a
 verified certificate. The connection is checked when mail is sent, also for
 `mail_on` notifications, and a server that refuses the token gets one refreshed
-token. A DAG's own `smtp` replaces a base config's whole.
+token. An `mcp` connection fails the send. A DAG's own `smtp` replaces a base config's whole.
 
 ```yaml
 smtp:
@@ -1106,8 +1106,16 @@ fails) in the DAG's workspace, a literal name. Its token signs in with `XOAUTH2`
 over IMAP and SMTP, also for `provider: google`, and goes only to servers on the
 connection's bound hosts with a verified certificate, so the server blocks take no
 `skip_tls_verify` or `tls_cert_sha256`. The connection is checked when a step uses
-the account, and a server that refuses the token gets one refreshed token.
+the account, and a server that refuses the token gets one refreshed token. An
+`mcp` connection, whose token is only for its MCP server, fails the step.
 `dagu connection import` moves an `oauth` block's refresh token into a connection.
+With connections on, the editor warns that each `oauth` block a connection
+replaces is deprecated: a refresh-token block moves with the import, and a
+`microsoft` block becomes an `oauth2` `client_credentials` connection. A
+`provider: google` account reads mail over IMAP with a connection, which needs the
+`https://mail.google.com/` scope, so import its token only when it holds that
+scope. `smtp` with `connection` also needs `host`, which an `oauth` block took from
+its provider. The blocks keep working.
 
 ```yaml
 mail_accounts:

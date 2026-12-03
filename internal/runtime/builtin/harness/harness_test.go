@@ -30,6 +30,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/opencodehost"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
 	dockerexec "github.com/dagucloud/dagu/v2/internal/runtime/builtin/docker"
+	"github.com/dagucloud/dagu/v2/internal/runtime/executor"
 	"github.com/dagucloud/dagu/v2/internal/runtime/modelusage"
 	"github.com/dagucloud/dagu/v2/internal/runtime/untrusted"
 	"github.com/stretchr/testify/assert"
@@ -1357,6 +1358,37 @@ func TestHarnessExecutorPushBackContextAugmentsPromptWithLogPath(t *testing.T) {
 	assert.Contains(t, prompt, "- FEEDBACK: tighten the tests")
 	assert.Contains(t, prompt, "- SCOPE: unit only")
 	assert.NotContains(t, prompt, "previous stdout content")
+}
+
+// A step that repeats until a check passes tells the agent which check failed,
+// where its output is, and that the check decides when the work is done.
+func TestHarnessExecutorRepeatCheckAugmentsPrompt(t *testing.T) {
+	t.Parallel()
+
+	exec := &harnessExecutor{prompt: "Make the tests pass"}
+	exec.SetRepeatCheck(executor.RepeatCheck{
+		Attempt:    2,
+		Limit:      5,
+		Command:    "make test",
+		OutputFile: "/tmp/dagu/step.check",
+	})
+
+	prompt := exec.effectivePrompt()
+
+	assert.Equal(t, "Make the tests pass\n\n"+
+		"## Repeat Context\n\n"+
+		"Attempt: 2 of 5\n"+
+		"The check `make test` failed. Last output: /tmp/dagu/step.check\n"+
+		"The work is done only when this check passes. "+
+		"Read the output and fix what it reports, even if the task above does not mention it.", prompt)
+	assert.NotContains(t, prompt, "Push-back")
+
+	// Without a limit there is no total, and a push-back block comes first.
+	exec.SetPushBackContext(map[string]string{"FEEDBACK": "more tests"}, 1)
+	exec.SetRepeatCheck(executor.RepeatCheck{Attempt: 4, Command: "go test ./...", OutputFile: "/tmp/x.check"})
+	prompt = exec.effectivePrompt()
+	assert.Contains(t, prompt, "Attempt: 4\nThe check `go test ./...` failed")
+	assert.Less(t, strings.Index(prompt, "## Push-back Context"), strings.Index(prompt, "## Repeat Context"))
 }
 
 func TestConfigToFlags(t *testing.T) {

@@ -47,6 +47,9 @@ type toolInfo struct {
 	Params      []toolParam
 	// Source tells where the tool comes from: dag:<name>.
 	Source string
+	// Fixed holds the resolved inputs that the workflow fixes. The model does
+	// not see them.
+	Fixed map[string]string
 }
 
 // loadToolDAG returns the DAG that a tool runs: a local DAG of the same file

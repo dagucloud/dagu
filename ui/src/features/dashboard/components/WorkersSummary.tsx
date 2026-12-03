@@ -11,7 +11,11 @@ import {
   WorkerRemovalProgress,
   WorkerRemoveAction,
 } from '../../workers/components/WorkerRemoval';
-import { AddWorker } from '../../workers/add-worker/AddWorker';
+import {
+  AddWorker,
+  AddWorkerDialog,
+  useCanAddWorker,
+} from '../../workers/add-worker/AddWorker';
 import { useRemoteNode } from '../../../contexts/RemoteNodeContext';
 import { buildRunningTaskURL } from '../../dag-runs/lib/dagRunUrls';
 import { useOpenPage } from '../../dag-runs/lib/useOpenPage';
@@ -32,6 +36,9 @@ function WorkersSummary({ workers, isLoading, errors }: WorkersSummaryProps) {
   const [expandedWorkers, setExpandedWorkers] = React.useState<Set<string>>(
     new Set()
   );
+  // A plaintext worker's line opens Add worker for the invite it needs.
+  const [adding, setAdding] = React.useState(false);
+  const onAddWorker = useCanAddWorker() ? () => setAdding(true) : undefined;
 
   const toggleExpanded = (workerId: string) => {
     setExpandedWorkers((prev) => {
@@ -129,6 +136,13 @@ function WorkersSummary({ workers, isLoading, errors }: WorkersSummaryProps) {
           <AddWorker workers={workers} refreshFailed={!!errors?.length} />
         </div>
       </div>
+      {adding && (
+        <AddWorkerDialog
+          workers={workers}
+          refreshFailed={!!errors?.length}
+          onClose={() => setAdding(false)}
+        />
+      )}
 
       {/* Worker list */}
       <div className="flex min-h-0 flex-1 flex-col overflow-auto">
@@ -190,7 +204,10 @@ function WorkersSummary({ workers, isLoading, errors }: WorkersSummaryProps) {
                           {worker.id}
                         </div>
                         <div className="@5xl:hidden">
-                          <WorkerConnection worker={worker} />
+                          <WorkerConnection
+                            worker={worker}
+                            onAddWorker={onAddWorker}
+                          />
                         </div>
                         <WorkerRemovalProgress worker={worker} />
                         <WorkerRemoveAction worker={worker} layout="inline" />
@@ -217,7 +234,10 @@ function WorkersSummary({ workers, isLoading, errors }: WorkersSummaryProps) {
                     </div>
 
                     <div className="hidden w-56 min-w-0 @5xl:block">
-                      <WorkerConnection worker={worker} />
+                      <WorkerConnection
+                        worker={worker}
+                        onAddWorker={onAddWorker}
+                      />
                     </div>
 
                     <div className="w-20 flex items-center gap-1">

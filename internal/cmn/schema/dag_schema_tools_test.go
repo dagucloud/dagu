@@ -80,8 +80,8 @@ func TestDAGSchemaRejectsBadToolLists(t *testing.T) {
 	require.Error(t, resolved.Validate(doc))
 }
 
-// The key dags of the with holds the DAG tools. Its entries have the key name
-// only.
+// The key dags of the with holds the DAG tools. Its entries have the keys name
+// and params.
 func TestDAGSchemaRejectsBadDAGEntries(t *testing.T) {
 	t.Parallel()
 
@@ -92,7 +92,6 @@ func TestDAGSchemaRejectsBadDAGEntries(t *testing.T) {
 		"no name":                 "- {}",
 		"blank name":              "- name: ' '",
 		"unknown key":             "- name: a\n          bogus: 1",
-		"params":                  "- name: a\n          params: {A: b}",
 		"description on an entry": "- name: a\n          description: d",
 		"name too long":           "- name: " + strings.Repeat("a", 65),
 	} {
@@ -115,7 +114,7 @@ steps:
     with:
       prompt: hi
 `)))
-	require.Error(t, resolved.Validate(mustParseYAMLDocument(t, `
+	require.NoError(t, resolved.Validate(mustParseYAMLDocument(t, `
 llm:
   provider: local
   model: m
@@ -157,5 +156,36 @@ steps:
 			doc := mustParseYAMLDocument(t, toolsDAGHead+"      "+limit+"\n")
 			require.Error(t, resolved.Validate(doc))
 		})
+	}
+}
+
+// The schema takes the params that the loader takes: a fixed value of any
+// kind, or an object whose only key is from_ai.
+func TestDAGSchemaToolParams(t *testing.T) {
+	t.Parallel()
+
+	resolved := mustResolveDAGSchema(t)
+	validate := func(params string) error {
+		return resolved.Validate(mustParseYAMLDocument(t, toolsDAGHead+"      dags:\n        - name: a\n          params: "+params+"\n"))
+	}
+	for _, params := range []string{
+		"{A: b, N: 1, L: [x], O: {k: v}}",
+		"{A: {from_ai: true}}",
+		"{A: {from_ai: {}}}",
+		"{A: {from_ai: {description: Amount in euros}}}",
+		"{A: {from_ai: true, mode: strict}}",
+	} {
+		require.NoError(t, validate(params), params)
+	}
+	for _, params := range []string{
+		"[A]",
+		"{' ': b}",
+		"{A: {from_ai: false}}",
+		"{A: {from_ai: yes please}}",
+		"{A: {from_ai: {descripton: d}}}", //nolint:misspell // the typo is the input under test
+		"{A: {from_ai: {description: ' '}}}",
+		"{A: {from_ai: {description: 1}}}",
+	} {
+		require.Error(t, validate(params), params)
 	}
 }
