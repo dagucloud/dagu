@@ -1672,11 +1672,37 @@ func (a *Agent) shouldDelayTerminalStatus(status ir.Status) bool {
 		if a.artifactFinalizer != nil && a.artifactDir != "" {
 			return true
 		}
+		if a.handlerFetchesSecret() {
+			return true
+		}
 		_, streamsSchedulerLog := a.logWriterFactory.(runtime.SchedulerLogStreamer)
 		return streamsSchedulerLog
 	default:
 		return false
 	}
+}
+
+// handlerFetchesSecret reports whether a handler that runs after the steps
+// fetches a registry secret when it starts (Spec 103). The fetch needs the
+// lease of the attempt, which a terminal status ends, so the terminal status
+// waits for the handlers.
+func (a *Agent) handlerFetchesSecret() bool {
+	a.secretMaskerMu.Lock()
+	deferring := a.runSecrets != nil
+	a.secretMaskerMu.Unlock()
+	if !deferring {
+		return false
+	}
+	handlers := a.dag.HandlerOn
+	for _, handler := range []*ir.Step{handlers.Success, handlers.Failure, handlers.Abort, handlers.Exit} {
+		if handler == nil {
+			continue
+		}
+		if slices.ContainsFunc(a.dag.SecretScopeOf(*handler).Names, a.dag.StepFetchesSecret) {
+			return true
+		}
+	}
+	return false
 }
 
 // nodeToModelNode converts a runner NodeData to an ir.Node.
