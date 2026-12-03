@@ -1631,6 +1631,9 @@ dagu connection apps remove APP
 - The consent popup opens before any request, so a browser does not block
   it. A blocked popup falls back to a link. Copy sign-in link gives the
   authorization URL to the account's owner.
+- Scope fields split scopes only at whitespace, since an RFC 6749 scope
+  may hold a comma, and warn on a scope that holds one. The CLI's
+  `--scopes` also splits at commas.
 - Connect and Reconnect of a `device_code` connection open no popup. They
   show the user code and the verification URI, each with a copy button,
   and a link to the URI, and read the session as server callback mode
