@@ -97,6 +97,44 @@ func TestConnectionUnboundServer(t *testing.T) {
 	assert.Empty(t, source.reports())
 }
 
+// An mcp connection's token is for its MCP server, so a mail account or
+// smtp that names one fails, naming the field and the consumer that takes
+// it.
+func TestConnectionMCP(t *testing.T) {
+	t.Parallel()
+	source := &fakeSource{conn: &connection.Connection{
+		Name: "work", Provider: connection.ProviderMCP, BoundHosts: []string{"imap.example.com", "smtp.example.com", "relay.example.com"},
+	}}
+	ctx := connectionContext(source)
+	tests := []struct {
+		name    string
+		step    ir.Step
+		wantErr string
+	}{
+		{
+			name:    "MailAccount",
+			step:    operationStep(opSearch, map[string]any{"mailbox": "support@example.com"}),
+			wantErr: `mail account "support@example.com": connection "work": mail cannot use an mcp connection; its token is only for its MCP server, which mcp.call calls`,
+		},
+		{
+			name:    "SMTP",
+			step:    sendStep(map[string]any{"to": "team@example.com"}),
+			wantErr: `smtp: connection "work": mail cannot use an mcp connection; its token is only for its MCP server, which mcp.call calls`,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			exec, err := newMail(ctx, tt.step)
+			if err == nil {
+				exec.SetStdout(io.Discard)
+				err = exec.Run(ctx)
+			}
+			require.ErrorContains(t, err, tt.wantErr)
+		})
+	}
+}
+
 // A step on an account, or a send through the DAG's smtp, names its
 // connection, so the run records it and masks the token from the step's
 // start. A mailbox known only at run time names none.

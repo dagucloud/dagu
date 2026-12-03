@@ -135,6 +135,33 @@ func dataDir(env []string) string {
 	return ""
 }
 
+// An mcp connection's token is only for its MCP server, so an http.request
+// or a mail account that names one fails its step before sending the
+// token, and the run's other steps run.
+func TestMCPConnectionElsewhere(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		file string
+		want string
+	}{
+		{"http_request_mcp.yaml", `http.request's with.connection cannot use an mcp connection; its token is only for its MCP server, which mcp.call calls`},
+		{"mail_account_mcp.yaml", `mail cannot use an mcp connection; its token is only for its MCP server, which mcp.call calls`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.file, func(t *testing.T) {
+			t.Parallel()
+
+			env, _ := connections(t)
+			dagu := harness.NewRunner(t)
+			result := dagu.RunWithEnv(env, "start", tt.file)
+			result.ExpectNonZeroExitCode()
+			dagu.ExpectFileContains("executed.txt", "executed")
+			expectRecorded(t, tt.want, dataDir(env), dagu.ProjectPath("."))
+		})
+	}
+}
+
 // While experimental_connections is off, a run that declares a connection
 // stops before its first step, also when the connection would pass the
 // checks, and the error says connections are not enabled.
