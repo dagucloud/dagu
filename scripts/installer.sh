@@ -99,9 +99,8 @@ UNINSTALL_MAC_SERVICE=0
 UNINSTALL_MULTIPLE_INSTALLS_CONFIRMED=0
 # The .deb and .rpm packages install dagu here, next to an install-owner
 # marker that names the package manager. While one is installed, it owns the
-# system-wide install: the system dagu.service, /etc/dagu, and the data dir.
+# system-wide install: the system dagu.service, /etc/dagu, and /var/lib/dagu.
 PACKAGE_INSTALL_DIR="/usr/lib/dagu"
-PACKAGE_DATA_DIR="/var/lib/dagu"
 
 usage() {
     cat <<'EOF'
@@ -805,14 +804,6 @@ system_package_owner() {
     [[ "$OS" == "linux" ]] && install_owner "${PACKAGE_INSTALL_DIR}"
 }
 
-# paths_overlap reports whether one of two paths contains the other.
-paths_overlap() {
-    local a b
-    a="$(readlink -f "$1" 2>/dev/null || printf '%s' "${1%/}")/"
-    b="$(readlink -f "$2" 2>/dev/null || printf '%s' "${2%/}")/"
-    [[ "$a" == "$b"* || "$b" == "$a"* ]]
-}
-
 # validate_install_targets stops an install that would replace or shadow
 # files that a package manager owns.
 validate_install_targets() {
@@ -842,6 +833,10 @@ validate_uninstall_targets() {
         ui_error "${owner} installed the system service. Remove it with ${owner}."
         exit 1
     fi
+    if [[ "$PURGE_DATA" == "1" ]] && owner="$(system_package_owner)"; then
+        ui_error "The ${owner} install can keep its data in any directory, so --purge-data could delete it. Delete unused data yourself."
+        exit 1
+    fi
 }
 
 add_uninstall_install_path() {
@@ -861,7 +856,8 @@ add_uninstall_dagu_home() {
     local item="$1"
     local existing
     [[ -z "$item" ]] && return 0
-    if system_package_owner >/dev/null && paths_overlap "$item" "${PACKAGE_DATA_DIR}"; then
+    # The package's configuration can point its service at any directory.
+    if system_package_owner >/dev/null; then
         return 0
     fi
     for existing in "${UNINSTALL_DAGU_HOMES[@]:-}"; do
