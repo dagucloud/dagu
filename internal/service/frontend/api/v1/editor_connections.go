@@ -96,6 +96,38 @@ func (a *API) connectionIssues(ctx context.Context, dag *ir.DAG) []api.Validatio
 	return issues
 }
 
+// oauthBlockDeprecation is what the editor says of each mail oauth block.
+const oauthBlockDeprecation = "the oauth block is deprecated, and keeps working; name a connection with connection:, and move the block's refresh token into one with 'dagu connection import'"
+
+// oauthBlockIssues returns one warning for each mail oauth block that the
+// DAG's source holds: in a mail account, by address, then in smtp. Blocks
+// of a base config are not in the source, so they get none. It reports
+// nothing while connections are off.
+func (a *API) oauthBlockIssues(source string) []api.ValidationIssue {
+	if !a.ConnectionsEnabled() {
+		return nil
+	}
+	doc := firstDocument([]byte(source))
+	var fields []connectionField
+	accounts, _ := doc["mail_accounts"].(map[string]any)
+	for _, address := range slices.Sorted(maps.Keys(accounts)) {
+		if account, ok := accounts[address].(map[string]any); ok && account["oauth"] != nil {
+			fields = append(fields, connectionField{
+				label:     fmt.Sprintf("mail account %q", address),
+				fieldPath: "mail_accounts[" + jsonQuote(address) + "].oauth",
+			})
+		}
+	}
+	if smtp, ok := doc["smtp"].(map[string]any); ok && smtp["oauth"] != nil {
+		fields = append(fields, connectionField{label: "smtp", fieldPath: "smtp.oauth"})
+	}
+	issues := make([]api.ValidationIssue, 0, len(fields))
+	for i := range fields {
+		issues = append(issues, connectionIssue(&fields[i], oauthBlockDeprecation))
+	}
+	return issues
+}
+
 // connectionFits reports whether consumer can use a connection of
 // provider. An mcp connection's token is issued for its MCP server, so only
 // mcp.call and a connection secret take it.

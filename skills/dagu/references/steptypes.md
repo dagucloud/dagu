@@ -1108,6 +1108,8 @@ connection's bound hosts with a verified certificate, so the server blocks take 
 `skip_tls_verify` or `tls_cert_sha256`. The connection is checked when a step uses
 the account, and a server that refuses the token gets one refreshed token.
 `dagu connection import` moves an `oauth` block's refresh token into a connection.
+With connections on, the editor warns that each `oauth` block is deprecated; the
+blocks keep working.
 
 ```yaml
 mail_accounts:

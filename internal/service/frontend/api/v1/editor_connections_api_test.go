@@ -4,6 +4,7 @@
 package api_test
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -110,4 +111,45 @@ func TestEditorConnectionIssues(t *testing.T) {
 			assert.Equal(t, tt.fieldPath, *issue.FieldPath)
 		})
 	}
+}
+
+// With connections on, the editor warns on each mail oauth block, in a
+// mail account and in smtp, pointing to connection: and the import. The
+// blocks stay valid, and with connections off nothing is said.
+func TestEditorOAuthBlockIssues(t *testing.T) {
+	t.Parallel()
+	const spec = `mail_accounts:
+  Support@Example.com:
+    provider: microsoft
+    oauth: {provider: microsoft_refresh, client_id: client, refresh_token: token}
+  team@example.com:
+    password: app-password
+    imap: {host: imap.example.com}
+smtp:
+  username: ops@example.com
+  oauth: {provider: microsoft, tenant_id: tenant, client_id: client, client_secret: secret}
+steps:
+  - run: echo ok
+`
+	on := test.SetupServer(t, test.WithConfigMutator(func(c *config.Config) { c.ConnectionsEnabled = true }))
+	body := validateIssues(t, on, spec)
+	require.True(t, body.Valid)
+	issues := connectionIssues(body)
+	require.Len(t, issues, 2)
+	for i, want := range []struct{ label, fieldPath string }{
+		{`mail account "Support@Example.com"`, `mail_accounts["Support@Example.com"].oauth`},
+		{"smtp", "smtp.oauth"},
+	} {
+		assert.Equal(t, api.ValidationIssueSeverityWarning, issues[i].Severity)
+		assert.True(t, strings.HasPrefix(issues[i].Message, want.label+": the oauth block is deprecated"), issues[i].Message)
+		assert.Contains(t, issues[i].Message, "connection:")
+		assert.Contains(t, issues[i].Message, "dagu connection import")
+		require.NotNil(t, issues[i].FieldPath)
+		assert.Equal(t, want.fieldPath, *issues[i].FieldPath)
+	}
+
+	off := test.SetupServer(t)
+	body = validateIssues(t, off, spec)
+	require.True(t, body.Valid)
+	assert.Empty(t, connectionIssues(body))
 }

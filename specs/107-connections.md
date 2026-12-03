@@ -120,8 +120,10 @@ Implemented so far:
   `POST /connections/{name}/import` and `dagu connection import --app`,
   on an existing `oauth2` app; no client file registers an app yet.
   Imports are serialized per process, so two replicas that import one
-  token at the same moment can both succeed. The editor's warning on mail
-  `oauth` blocks is not implemented yet.
+  token at the same moment can both succeed. The editor warns on each
+  mail `oauth` block in the DAG's own YAML, in `mail_accounts` and
+  `smtp`, pointing to `connection:` and the import; a base config's
+  blocks get no warning. The blocks keep working.
 - The `mcp` provider ([Any MCP Server](#any-mcp-server)) in the API and
   the CLI: `POST /connections` with `resource` runs discovery and picks
   or registers the client, or uses the kind that `client` names, the

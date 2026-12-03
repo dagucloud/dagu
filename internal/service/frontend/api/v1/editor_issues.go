@@ -590,15 +590,9 @@ type rawDoc struct {
 // parseRawDoc reads the first non-empty document of data. It returns nil when
 // the data has no usable document.
 func parseRawDoc(data []byte) *rawDoc {
-	if len(data) == 0 {
+	doc := firstDocument(data)
+	if doc == nil {
 		return nil
-	}
-	decoder := yaml.NewDecoder(bytes.NewReader(yamlutil.ClearEmptyDocumentSeparators(data)))
-	var doc map[string]any
-	for len(doc) == 0 {
-		if err := decoder.Decode(&doc); err != nil {
-			return nil
-		}
 	}
 	raw := &rawDoc{steps: flattenRawSteps(doc["steps"])}
 	handlers, _ := doc["handler_on"].(map[string]any)
@@ -612,6 +606,22 @@ func parseRawDoc(data []byte) *rawDoc {
 		}
 	}
 	return raw
+}
+
+// firstDocument returns the first non-empty YAML document of data as a
+// map, or nil when data has none.
+func firstDocument(data []byte) map[string]any {
+	if len(data) == 0 {
+		return nil
+	}
+	decoder := yaml.NewDecoder(bytes.NewReader(yamlutil.ClearEmptyDocumentSeparators(data)))
+	var doc map[string]any
+	for len(doc) == 0 {
+		if err := decoder.Decode(&doc); err != nil {
+			return nil
+		}
+	}
+	return doc
 }
 
 // flattenRawSteps lists the steps the way the spec builds them. The array
