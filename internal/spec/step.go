@@ -337,10 +337,12 @@ type llmConfig struct {
 	// Tools is the list form of the DAG tools, a list of DAG names. It is
 	// deprecated: the key dags replaces it. The loader parses the raw value.
 	Tools any `yaml:"tools,omitempty"`
-	// MaxTools limits the size of the effective tool catalog (default: 64).
+	// MaxTools limits the size of the effective tool catalog (default: the
+	// key agent_tools.max_tools of the configuration).
 	MaxTools *int `yaml:"max_tools,omitempty"`
 	// ToolResultMaxBytes limits one tool result sent to the model (default:
-	// 524288). Zero disables the limit.
+	// the key agent_tools.tool_result_max_bytes of the configuration). Zero
+	// disables the limit.
 	ToolResultMaxBytes *int `yaml:"tool_result_max_bytes,omitempty"`
 	// MaxToolIterations limits tool calling rounds (default: 10).
 	MaxToolIterations *int `yaml:"max_tool_iterations,omitempty"`

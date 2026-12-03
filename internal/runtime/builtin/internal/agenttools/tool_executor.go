@@ -32,10 +32,6 @@ type ToolCallResult struct {
 	SubRun ir.SubDAGRun
 }
 
-// failedRunText starts the content of a result when the child run of a tool
-// did not succeed.
-const failedRunText = "Tool execution failed with status: "
-
 // ToolExecutor handles the execution of tool calls by running DAGs.
 type ToolExecutor struct {
 	registry *ToolRegistry
@@ -319,7 +315,7 @@ func formatToolResult(result *ir.RunStatus) string {
 
 	// Check if the DAG succeeded
 	if !result.Status.IsSuccess() {
-		return failedRunText + result.Status.String()
+		return fmt.Sprintf("Tool execution failed with status: %s", result.Status.String())
 	}
 
 	// If there are outputs, return them as JSON
