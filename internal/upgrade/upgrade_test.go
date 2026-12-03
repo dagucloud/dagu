@@ -505,22 +505,26 @@ func TestDetectInstallMethodInKubernetes(t *testing.T) {
 	require.Equal(t, InstallMethodContainer, DetectInstallMethod())
 }
 
-// The .deb and .rpm packages install the marker next to the binary.
+// The .deb and .rpm packages install the marker next to the binary, and
+// WinGet extracts its portable package into a directory named after it.
 func TestOwnerInstallMethod(t *testing.T) {
 	tests := []struct {
 		name   string
+		dir    string
 		marker string // Empty writes no marker.
 		want   InstallMethod
 	}{
-		{"apt", "apt\n", InstallMethodApt},
-		{"dnf", "dnf\n", InstallMethodDnf},
-		{"unknown owner", "someone\n", InstallMethodUnknown},
-		{"no marker", "", InstallMethodUnknown},
+		{"apt", "dagu", "apt\n", InstallMethodApt},
+		{"dnf", "dagu", "dnf\n", InstallMethodDnf},
+		{"winget", "Dagu.Dagu_Microsoft.Winget.Source_8wekyb3d8bbwe", "", InstallMethodWinget},
+		{"unknown owner", "dagu", "someone\n", InstallMethodUnknown},
+		{"no marker", "dagu", "", InstallMethodUnknown},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			dir := t.TempDir()
+			dir := filepath.Join(t.TempDir(), tt.dir)
+			require.NoError(t, os.Mkdir(dir, 0o755))
 			if tt.marker != "" {
 				require.NoError(t, os.WriteFile(filepath.Join(dir, installOwnerFile), []byte(tt.marker), 0o644))
 			}
@@ -542,6 +546,7 @@ func TestInstallMethodString(t *testing.T) {
 		{InstallMethodGoInstall, "go install"},
 		{InstallMethodApt, "apt"},
 		{InstallMethodDnf, "dnf"},
+		{InstallMethodWinget, "winget"},
 		{InstallMethod(99), "unknown"},
 	}
 
@@ -565,6 +570,7 @@ func TestInstallMethodUpgradeCommand(t *testing.T) {
 		{InstallMethodHomebrew, "brew upgrade dagu"},
 		{InstallMethodSnap, "snap refresh dagu"},
 		{InstallMethodGoInstall, "go install github.com/dagucloud/dagu/v2/cmd@latest"},
+		{InstallMethodWinget, "winget upgrade --id Dagu.Dagu"},
 		// Updating a container means pulling an image and recreating it.
 		{InstallMethodContainer, ""},
 	}

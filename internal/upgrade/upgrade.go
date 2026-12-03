@@ -62,6 +62,7 @@ const (
 	InstallMethodGoInstall
 	InstallMethodApt
 	InstallMethodDnf
+	InstallMethodWinget
 )
 
 // installOwnerFile is the marker that a package installs next to the dagu
@@ -72,6 +73,10 @@ var installOwners = map[string]InstallMethod{
 	"apt": InstallMethodApt,
 	"dnf": InstallMethodDnf,
 }
+
+// wingetPackageDirPrefix starts the name of the directory that WinGet
+// extracts the portable package into: <PackageIdentifier>_<Source>.
+const wingetPackageDirPrefix = "Dagu.Dagu_"
 
 // containerMarkerFiles are created inside containers by Docker and Podman.
 var containerMarkerFiles = []string{"/.dockerenv", "/run/.containerenv"}
@@ -85,6 +90,7 @@ var installMethodNames = map[InstallMethod]string{
 	InstallMethodGoInstall: "go install",
 	InstallMethodApt:       "apt",
 	InstallMethodDnf:       "dnf",
+	InstallMethodWinget:    "winget",
 }
 
 var installMethodUpgradeCommands = map[InstallMethod]string{
@@ -93,6 +99,7 @@ var installMethodUpgradeCommands = map[InstallMethod]string{
 	InstallMethodHomebrew:  "brew upgrade dagu",
 	InstallMethodSnap:      "snap refresh dagu",
 	InstallMethodGoInstall: "go install github.com/dagucloud/dagu/v2/cmd@latest",
+	InstallMethodWinget:    "winget upgrade --id Dagu.Dagu",
 }
 
 // String returns a human-readable name for the install method.
@@ -147,9 +154,12 @@ func DetectInstallMethod() InstallMethod {
 	return InstallMethodBinary
 }
 
-// ownerInstallMethod returns the install method that the install-owner marker
-// in execDir names, or InstallMethodUnknown when there is no known marker.
+// ownerInstallMethod returns the install method of the package manager that
+// owns execDir, or InstallMethodUnknown when none does.
 func ownerInstallMethod(execDir string) InstallMethod {
+	if strings.HasPrefix(filepath.Base(execDir), wingetPackageDirPrefix) {
+		return InstallMethodWinget
+	}
 	data, err := fileutil.ReadFile(filepath.Join(execDir, installOwnerFile))
 	if err != nil {
 		return InstallMethodUnknown
@@ -186,6 +196,10 @@ func CanSelfUpgrade() (bool, string) {
 		return false, fmt.Sprintf("Installed via go install. Use '%s' instead.", method.UpgradeCommand())
 	case InstallMethodApt, InstallMethodDnf:
 		return false, fmt.Sprintf("Installed via %s. Update it with %s instead.", method, method)
+	case InstallMethodWinget:
+		// WinGet checks the hash of the executable it installed before it
+		// updates or removes the package.
+		return false, fmt.Sprintf("Installed via WinGet. Use '%s' instead.", method.UpgradeCommand())
 	case InstallMethodUnknown, InstallMethodBinary:
 		return true, ""
 	}
