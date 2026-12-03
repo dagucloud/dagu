@@ -642,7 +642,11 @@ func (p *QueueProcessor) processQueueItems(
 		}(item)
 	}
 	wg.Wait()
-	q.deferScan(generation, time.Now().Add(p.fallbackInterval))
+	retryAt := time.Now().Add(p.fallbackInterval)
+	if dispatcher.admissionLost.Load() {
+		retryAt = time.Now()
+	}
+	q.deferScan(generation, retryAt)
 	p.wakeUp()
 }
 

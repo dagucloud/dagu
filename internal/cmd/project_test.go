@@ -14,6 +14,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 	"github.com/dagucloud/dagu/v2/internal/cmn/runenv"
 	"github.com/dagucloud/dagu/v2/internal/dispatch"
 	"github.com/dagucloud/dagu/v2/internal/ir"
@@ -399,6 +400,36 @@ func TestProjectCommands(t *testing.T) {
 	assert.Equal(t, []string{"intraday", "intraday", "missing"}, row(lines[2], filepath.Join(h.dags, "projects", "intraday")))
 	assert.Equal(t, []string{"ops", "ops", "active"}, row(lines[3], filepath.Join(h.dags, "projects", "ops")))
 	assert.Equal(t, []string{"weather", "weather", "active"}, row(lines[4], filepath.Join(h.dags, "projects", "weather")))
+}
+
+// A migrated project with no DAG directory is active while a file that runs
+// in place as its exists, and missing once that file is gone, even with a
+// directory in its place.
+func TestProjectListInPlaceProject(t *testing.T) {
+	t.Parallel()
+	h := newProjectsHome(t, true)
+	file := h.file(t, "invoices.yaml")
+	real, err := filepath.EvalSymlinks(file)
+	require.NoError(t, err)
+	_, err = projectregistry.New(filepath.Join(h.home, "data")).RegisterMigrated(context.Background(),
+		project.CreateInput{Name: "billing", MigratedFrom: "billing", InPlaceFiles: []string{real}})
+	require.NoError(t, err)
+
+	state := func() string {
+		stdout, _, err := h.runDagu(t, []*cobra.Command{Project()}, "project", "list")
+		require.NoError(t, err)
+		for line := range strings.SplitSeq(stdout, "\n") {
+			if fields := strings.Fields(line); len(fields) > 2 && fields[0] == "billing" {
+				return fields[2]
+			}
+		}
+		require.FailNow(t, "billing is not listed", stdout)
+		return ""
+	}
+	assert.Equal(t, projectStateActive, state())
+	require.NoError(t, fileutil.Remove(file))
+	require.NoError(t, os.Mkdir(file, 0o750))
+	assert.Equal(t, projectStateMissing, state())
 }
 
 // TestStartGivesStepsTheProject proves Spec 102 "Steps": each step of a run

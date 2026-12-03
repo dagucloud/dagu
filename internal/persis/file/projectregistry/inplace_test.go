@@ -49,14 +49,18 @@ func TestInPlaceRecords(t *testing.T) {
 	files, err = records.InPlaceFiles(ctx, "unknown")
 	require.NoError(t, err)
 	require.Empty(t, files)
+	byName, err := records.InPlaceFilesOf(ctx, []string{"Billing", "unknown"})
+	require.NoError(t, err)
+	require.Equal(t, map[string][]string{"Billing": {invoices, reports}}, byName,
+		"keyed by the name as given, with no entry for a project without records")
 
 	// The file in the project's DAG directory wins, whatever its extension,
 	// and the record stays ended once that file is gone again.
 	moved := filepath.Join(projects, "billing", "reports.yaml")
 	writeDAGFile(t, moved)
-	files, err = records.InPlaceFiles(ctx, "billing")
+	byName, err = records.InPlaceFilesOf(ctx, []string{"billing"})
 	require.NoError(t, err)
-	require.Equal(t, []string{invoices}, files)
+	require.Equal(t, map[string][]string{"billing": {invoices}}, byName)
 	require.NoError(t, os.Remove(moved))
 	for _, other := range []project.InPlaceRecords{records, reg.InPlace(projects)} {
 		files, err = other.InPlaceFiles(ctx, "billing")
