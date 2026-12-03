@@ -40,7 +40,8 @@ Implemented so far:
 - [Using a Connection](#using-a-connection),
   [Confirmation Requests](#confirmation-requests), and [Masking](#masking)
   for `mcp.call`, in a local run and on a worker, with its
-  [Run Records](#run-records), shown on the run page. The
+  [Run Records](#run-records), shown on the run page, also on the parent
+  `call` or `parallel` step of a sub-DAG run that they failed. The
   `confirmation_required` error names Try it on the connection's page,
   `dagu connection call`, asking the provider's admin to change the
   confirmation rules, and `http.request` with a token from a
@@ -1651,7 +1652,11 @@ dagu connection apps remove APP
   keeps working.
 - The run page shows the connection and account of each step that used
   one, and Reconnect next to a step that failed with
-  `reconnect_required`.
+  `reconnect_required`. A `call` or `parallel` step, or a step with nodes,
+  whose node status records the connections that failed its sub-DAG runs
+  ([Run Records](#run-records)) shows each of those connections once, with
+  Reconnect and, when the step lists its sub-runs, a link to them.
+  Reconnect shows only to a user who may reconnect the connection.
 
 ### MCP Read Targets
 
