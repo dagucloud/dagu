@@ -1108,6 +1108,13 @@ connection's bound hosts with a verified certificate, so the server blocks take 
 `skip_tls_verify` or `tls_cert_sha256`. The connection is checked when a step uses
 the account, and a server that refuses the token gets one refreshed token.
 `dagu connection import` moves an `oauth` block's refresh token into a connection.
+With connections on, the editor warns that each `oauth` block a connection
+replaces is deprecated: a refresh-token block moves with the import, and a
+`microsoft` block becomes an `oauth2` `client_credentials` connection. A
+`provider: google` account reads mail over IMAP with a connection, which needs the
+`https://mail.google.com/` scope, so import its token only when it holds that
+scope. `smtp` with `connection` also needs `host`, which an `oauth` block took from
+its provider. The blocks keep working.
 
 ```yaml
 mail_accounts:
