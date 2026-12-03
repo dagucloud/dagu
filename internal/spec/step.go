@@ -2722,6 +2722,12 @@ func buildStepLLM(ctx stepBuildContext, s *step, result *ir.Step) error {
 		return nil
 	}
 
+	// Only chat.completion offers skills to its model.
+	if s.LLM.Skills != nil && result.ExecutorConfig.Type != ir.ExecutorTypeChat {
+		return ir.NewValidationError("llm.skills", nil,
+			fmt.Errorf("skills work only on a chat.completion step"))
+	}
+
 	// Step has explicit llm: config - use it (full override of DAG-level)
 	cfg, err := llmConfigOf(ctx.buildContext, s.LLM)
 	if err != nil {

@@ -219,6 +219,21 @@ steps:
 `)
 	require.NoError(t, resolved.Validate(llmDoc))
 
+	browserDoc := mustParseYAMLDocument(t, `
+steps:
+  - id: invoice
+    action: browser.run
+    with:
+      llm:
+        provider: openai
+        model: gpt-5
+        skills: [tone]
+      url: https://portal.example.com
+      do:
+        - act: Sign in
+`)
+	require.Error(t, resolved.Validate(browserDoc), "only chat.completion takes skills")
+
 	for name, skills := range map[string]string{
 		"bad name":      "- Refund_Policy",
 		"double hyphen": "- a--b",

@@ -7231,6 +7231,13 @@
       ],
       "description": "LLM configuration without agent-only context management settings."
     },
+    "actionLLMConfig": {
+      "allOf": [
+        { "$ref": "#/definitions/standardLLMConfig" },
+        { "not": { "required": ["skills"] } }
+      ],
+      "description": "LLM configuration of an action other than chat.completion, which offers no skills."
+    },
     "toolParams": {
       "type": "object",
       "propertyNames": { "pattern": "\\S" },
@@ -8518,7 +8525,7 @@
           "description": "Maximum time for the extraction, such as 90s. Defaults to 2m."
         },
         "llm": {
-          "$ref": "#/definitions/standardLLMConfig",
+          "$ref": "#/definitions/actionLLMConfig",
           "description": "Model for this step. Replaces the DAG-level llm block entirely."
         },
         "browser": { "$ref": "#/definitions/browserOptions" },
@@ -8549,7 +8556,7 @@
           "description": "Set false to ask the model every run, the same as ai: every_run. Set ai or cache, not both."
         },
         "llm": {
-          "$ref": "#/definitions/standardLLMConfig",
+          "$ref": "#/definitions/actionLLMConfig",
           "description": "Model for this step. Replaces the DAG-level llm block entirely."
         },
         "browser": { "$ref": "#/definitions/browserOptions" },
@@ -8918,7 +8925,7 @@
           "description": "Maximum time for the extraction, such as 90s. Defaults to 5m."
         },
         "llm": {
-          "$ref": "#/definitions/standardLLMConfig",
+          "$ref": "#/definitions/actionLLMConfig",
           "description": "Model for this step. Replaces the DAG-level llm block entirely."
         },
         "mode": { "$ref": "#/definitions/computerMode" },
@@ -9032,7 +9039,7 @@
           }
         },
         "llm": {
-          "$ref": "#/definitions/standardLLMConfig",
+          "$ref": "#/definitions/actionLLMConfig",
           "description": "Model for this step. Replaces the DAG-level llm block entirely."
         }
       },
@@ -9768,7 +9775,7 @@
           "description": "xlsx.extract: keep the cells the model named by sheet layout, so a repeated layout needs no model call (default true)."
         },
         "llm": {
-          "$ref": "#/definitions/standardLLMConfig",
+          "$ref": "#/definitions/actionLLMConfig",
           "description": "xlsx.extract: the model to ask, replacing the DAG-level llm block; the same fields as that block."
         }
       },

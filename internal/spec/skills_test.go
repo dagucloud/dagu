@@ -251,3 +251,25 @@ func TestRebuildKeepsTheSkillsOfTheRun(t *testing.T) {
 	require.Len(t, rebuilt.Steps[0].LLM.Skills, 1)
 	assert.Equal(t, "Be kind.\n", rebuilt.Steps[0].LLM.Skills[0].Body)
 }
+
+// Only chat.completion offers skills to its model. Another action that takes
+// an llm block refuses the key, so a skill is never accepted and then ignored.
+func TestSkillsOnlyOnChatSteps(t *testing.T) {
+	t.Parallel()
+
+	_, err := spec.LoadYAML(t.Context(), []byte(`
+steps:
+  - id: invoice
+    action: browser.run
+    with:
+      llm:
+        provider: openai
+        model: gpt-5
+        skills: [tone]
+      url: https://portal.example.com
+      do:
+        - act: Sign in
+`), spec.WithDAGsDir(t.TempDir()))
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "field 'llm.skills': skills work only on a chat.completion step")
+}
