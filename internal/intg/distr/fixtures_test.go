@@ -157,11 +157,12 @@ func withStaleThresholds(heartbeat, lease time.Duration) fixtureOption {
 	}
 }
 
-// withDispatchReservationTTL sets how long a task claim or queue admission
-// may go without its worker's acceptance before the coordinator's bind check
-// releases it. The scheduler's admission cleanup still uses the lease
-// threshold from withStaleThresholds, so a later reservation can drop an
-// older admission; the queue rescan dispatches that run again.
+// withDispatchReservationTTL sets the dispatch store's reservation TTL. An
+// unacknowledged task claim older than it returns to pending, and the
+// coordinator's bind check releases a queue admission older than it. The
+// scheduler's admission cleanup still uses the lease threshold from
+// withStaleThresholds, so a later reservation can drop an older admission;
+// the queue rescan dispatches that run again.
 func withDispatchReservationTTL(ttl time.Duration) fixtureOption {
 	return func(c *fixtureConfig) { c.dispatchReservationTTL = ttl }
 }
