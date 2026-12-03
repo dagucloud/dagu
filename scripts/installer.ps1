@@ -329,6 +329,13 @@ function Validate-UninstallArgs {
     if ($ServiceScope -and $ServiceScope -ne "system") {
         Write-WarnMessage "Windows uninstall ignores -ServiceScope user. The Dagu service is machine-scoped when installed."
     }
+    if ($InstallDir) {
+        $explicitExe = Join-Path $InstallDir "dagu.exe"
+        $owner = Get-InstallOwner $explicitExe
+        if ($owner) {
+            throw "$explicitExe belongs to $owner. Remove it with $owner."
+        }
+    }
 }
 
 function Validate-ServiceOnlyArgs {
@@ -418,6 +425,37 @@ function Detect-SkillTargets {
     $Script:DetectedSkillTargets = $count
 }
 
+# Get-InstallOwner returns the package manager named by the install-owner
+# marker next to the dagu.exe that Path resolves to, or "" when there is none.
+# WinGet puts its marker next to dagu.exe and may link to it from its Links
+# directory.
+function Get-InstallOwner {
+    param([string]$Path)
+    $item = Get-Item -LiteralPath $Path -ErrorAction SilentlyContinue
+    if (-not $item) {
+        return ""
+    }
+    $target = $item.FullName
+    if ($item.LinkType -eq "SymbolicLink" -and $item.Target) {
+        $link = [string]@($item.Target)[0]
+        $target = if ([IO.Path]::IsPathRooted($link)) { $link } else { Join-Path $item.DirectoryName $link }
+    }
+    $marker = Join-Path (Split-Path -Parent $target) "install-owner"
+    if (-not (Test-Path -LiteralPath $marker)) {
+        return ""
+    }
+    return (Get-Content -Raw -LiteralPath $marker).Trim()
+}
+
+# Validate-InstallTarget stops an install that would replace a dagu.exe that a
+# package manager owns.
+function Validate-InstallTarget {
+    $owner = Get-InstallOwner $DaguExe
+    if ($owner) {
+        throw "$DaguExe belongs to $owner. Update it with $owner, or rerun with -InstallDir to install elsewhere."
+    }
+}
+
 function Get-ServiceWrapperPath {
     $service = Get-CimInstance Win32_Service -Filter "Name='$($Script:ServiceName)'" -ErrorAction SilentlyContinue
     if (-not $service -or [string]::IsNullOrWhiteSpace($service.PathName)) {
@@ -494,7 +532,8 @@ function Discover-UninstallArtifacts {
     }
 
     $cmd = Get-Command dagu.exe -ErrorAction SilentlyContinue | Select-Object -First 1
-    if ($cmd -and $cmd.Source) {
+    # A package manager's dagu.exe, or a link to it, is left to that manager.
+    if ($cmd -and $cmd.Source -and -not (Get-InstallOwner $cmd.Source)) {
         Add-UniqueItem ([ref]$Script:UninstallInstallPaths) $cmd.Source
         Add-UniqueItem ([ref]$Script:UninstallPathScopes) (Split-Path -Parent $cmd.Source)
     }
@@ -1363,6 +1402,7 @@ Invoke-InstallerWizard
 Resolve-Defaults
 Validate-ServiceOnlyArgs
 Validate-AdminBootstrap
+Validate-InstallTarget
 Ensure-ElevatedForService
 Show-Plan
 
