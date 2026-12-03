@@ -35,6 +35,8 @@ const (
 	// network that drops packets fails over to the last resolved commit
 	// instead of holding the step until its own timeout.
 	remoteRefTimeout = 30 * time.Second
+
+	gitWaitDelay = time.Second
 )
 
 var (
@@ -261,11 +263,23 @@ func isGitCheckout(root string) bool {
 	return err == nil && info.IsDir()
 }
 
-func runGit(ctx context.Context, dir string, args ...string) error {
+// gitCommand returns a git command that ends with ctx together with the
+// processes it starts, such as a transport that waits on the network. Once ctx
+// ends, a process that still holds the output delays the command by at most
+// gitWaitDelay.
+func gitCommand(ctx context.Context, dir string, args ...string) *exec.Cmd {
 	cmd := exec.CommandContext(ctx, "git", args...) //nolint:gosec
 	cmd.Dir = dir
 	cmdutil.SetupCommand(cmd)
-	out, err := cmd.CombinedOutput()
+	cmd.Cancel = func() error {
+		return cmdutil.TerminateProcessGroup(cmd, cmdutil.ForceTermination())
+	}
+	cmd.WaitDelay = gitWaitDelay
+	return cmd
+}
+
+func runGit(ctx context.Context, dir string, args ...string) error {
+	out, err := gitCommand(ctx, dir, args...).CombinedOutput()
 	if err != nil {
 		return fmt.Errorf("%w: %s", err, strings.TrimSpace(string(out)))
 	}
@@ -273,10 +287,7 @@ func runGit(ctx context.Context, dir string, args ...string) error {
 }
 
 func gitOutput(ctx context.Context, dir string, args ...string) ([]byte, error) {
-	cmd := exec.CommandContext(ctx, "git", args...) //nolint:gosec
-	cmd.Dir = dir
-	cmdutil.SetupCommand(cmd)
-	out, err := cmd.CombinedOutput()
+	out, err := gitCommand(ctx, dir, args...).CombinedOutput()
 	if err != nil {
 		return nil, fmt.Errorf("%w: %s", err, strings.TrimSpace(string(out)))
 	}
@@ -284,10 +295,7 @@ func gitOutput(ctx context.Context, dir string, args ...string) ([]byte, error) 
 }
 
 func gitRevParse(ctx context.Context, dir string) (string, error) {
-	cmd := exec.CommandContext(ctx, "git", "rev-parse", "HEAD") //nolint:gosec
-	cmd.Dir = dir
-	cmdutil.SetupCommand(cmd)
-	out, err := cmd.Output()
+	out, err := gitCommand(ctx, dir, "rev-parse", "HEAD").Output()
 	if err != nil {
 		return "", err
 	}
