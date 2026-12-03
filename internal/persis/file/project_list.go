@@ -55,7 +55,7 @@ func (s *ServerStores) ProjectState(ctx context.Context, p project.Project) (Pro
 	if err != nil {
 		return "", err
 	}
-	if slices.ContainsFunc(files, fileutil.FileExists) {
+	if slices.ContainsFunc(files, fileutil.IsFile) {
 		return ProjectStateActive, nil
 	}
 	return ProjectStateMissing, nil
