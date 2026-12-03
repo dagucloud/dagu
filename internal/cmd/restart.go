@@ -13,6 +13,7 @@ import (
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
+	"github.com/dagucloud/dagu/v2/internal/cmn/procutil"
 	"github.com/dagucloud/dagu/v2/internal/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/dispatch"
 	"github.com/dagucloud/dagu/v2/internal/ir"
@@ -314,58 +315,78 @@ func stopDAGIfRunning(ctx context.Context, cli runtime.Manager, procs *persis.Pr
 
 	if dagStatus.Status == ir.Running {
 		logger.Info(ctx, "Stopping DAG", tag.DAG(dag.Name))
-		local := dagStatus.WorkerID == "" || dagStatus.WorkerID == "local"
-		if err := stopRunningDAG(ctx, cli, procs, dag, dagRunID, local); err != nil {
+		if err := stopRunningDAG(ctx, cli, procs, dag, dagStatus); err != nil {
 			return fmt.Errorf("failed to stop running DAG: %w", err)
 		}
 	}
 	return nil
 }
 
-// stopRunningDAG stops a run that read as running and returns once it no
-// longer runs.
+// stopRunningDAG stops the attempt whose status read as running and returns
+// once it no longer runs.
 //
-// A local run's status file can briefly hold no status: the run replaces the
-// file when it compacts it, and on Windows a read during the replace finds no
-// file. The run releases its process record only after it closes the file,
-// so while its status cannot be read, the record tells whether it runs.
-func stopRunningDAG(ctx context.Context, cli runtime.Manager, procs *persis.ProcRepository, dag *ir.DAG, dagRunID string, local bool) error {
+// A local attempt's status file can briefly hold no status: the run replaces
+// the file when it compacts it, and on Windows a read during the replace
+// finds no file. The run's latest status then belongs to an earlier attempt,
+// or to none. The run releases its process record only after it closes the
+// file, so while its own status cannot be read, the attempt runs as long as
+// the record is fresh or, as for a stale-run repair, its process lives.
+func stopRunningDAG(ctx context.Context, cli runtime.Manager, procs *persis.ProcRepository, dag *ir.DAG, running *ir.DAGRunStatus) error {
 	const stopPollInterval = 100 * time.Millisecond
+	local := running.WorkerID == "" || running.WorkerID == "local"
 	for {
 		// A stop to a local run whose status cannot be read fails unless its
 		// socket answers, and the check below settles whether it still runs.
-		if err := cli.Stop(ctx, dag, dagRunID); err != nil && !(local && errors.Is(err, dagrun.ErrNoStatusData)) {
+		if err := cli.Stop(ctx, dag, running.DAGRunID); err != nil && (!local || !errors.Is(err, dagrun.ErrNoStatusData)) {
 			return err
 		}
 
 		time.Sleep(stopPollInterval)
 
-		running, err := isStillRunning(ctx, cli, procs, dag, dagRunID, local)
+		var (
+			stillRunning bool
+			err          error
+		)
+		if local && procs != nil {
+			stillRunning, err = isLocalAttemptRunning(ctx, cli, procs, dag, running)
+		} else {
+			stillRunning, err = isRunRunning(ctx, cli, dag, running.DAGRunID)
+		}
 		if err != nil {
 			return err
 		}
 
-		if !running {
+		if !stillRunning {
 			return nil
 		}
 	}
 }
 
-// isStillRunning reports whether the run has yet to stop: by its status, or,
-// for a local run whose status cannot be read, by its process record.
-func isStillRunning(ctx context.Context, cli runtime.Manager, procs *persis.ProcRepository, dag *ir.DAG, dagRunID string, local bool) (bool, error) {
+// isRunRunning reports whether the run's current status reads as running.
+func isRunRunning(ctx context.Context, cli runtime.Manager, dag *ir.DAG, dagRunID string) (bool, error) {
 	dagStatus, err := cli.GetCurrentStatus(ctx, dag, dagRunID)
-	if err == nil {
-		return dagStatus.Status == ir.Running, nil
-	}
-	if !local || procs == nil {
+	if err != nil {
 		return false, fmt.Errorf("failed to get current status: %w", err)
 	}
-	alive, aliveErr := procs.IsRunAlive(ctx, dag.ProcGroup(), ir.NewDAGRunRef(dag.Name, dagRunID))
-	if aliveErr != nil {
-		return false, fmt.Errorf("failed to get current status: %w", errors.Join(err, aliveErr))
+	return dagStatus.Status == ir.Running, nil
+}
+
+// isLocalAttemptRunning reports whether the local attempt still runs, by its
+// own status when it can be read, and otherwise by its process.
+func isLocalAttemptRunning(ctx context.Context, cli runtime.Manager, procs *persis.ProcRepository, dag *ir.DAG, attempt *ir.DAGRunStatus) (bool, error) {
+	dagStatus, err := cli.GetCurrentStatus(ctx, dag, attempt.DAGRunID)
+	if err == nil && dagStatus.AttemptID == attempt.AttemptID {
+		return dagStatus.Status == ir.Running, nil
 	}
-	return alive, nil
+	alive, aliveErr := procs.IsRunAlive(ctx, dag.ProcGroup(), attempt.DAGRun())
+	if aliveErr != nil {
+		return false, fmt.Errorf("failed to check whether dag-run %s is alive: %w", attempt.DAGRunID, errors.Join(err, aliveErr))
+	}
+	if alive {
+		return true, nil
+	}
+	matched, _, _ := procutil.MatchesStartTime(int(attempt.PID), attempt.PIDStartedAt)
+	return matched, nil
 }
 
 // requireWorkerOnline fails unless the coordinator answers and the worker
