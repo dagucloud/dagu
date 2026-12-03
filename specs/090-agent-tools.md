@@ -2,14 +2,24 @@
 
 ## Status
 
-Not implemented.
+Partially implemented.
 
-This spec describes planned behavior. No version of Dagu reads the keys
-`dags`, `skills`, `max_tools`, `tool_result_max_bytes` and `tool_for`, the
-tool map, the inline entry of `mcp_servers`, or the configuration block
-`agent_tools`, yet. `chat.completion` takes the list form of `tools`, as
-[Spec 059](059-chat-completion.md#tool-calling) states. Each change that
-implements a part of this spec updates this status.
+Implemented:
+
+- The key `dags` in the `with` of a `chat.completion` step and in the `llm`
+  block, with the key `name` of an entry. The tool name of an entry, the
+  limit of 64 characters, and the error of two entries with one tool name
+  follow [Tool names](#tool-names). A tool has the description of its DAG,
+  or `Run the DAG <name>.`.
+- The deprecated list form of `tools` on `chat.completion`, the error of
+  the list form beside `dags`, and the warning of `dagu validate`.
+- The error of a map in `tools` on `chat.completion`.
+
+Not implemented yet: the key `params` of an entry, which `dagu validate`
+refuses; the keys `skills`, `max_tools`, `tool_result_max_bytes` and
+`tool_for`; the inline entry of `mcp_servers`; the configuration block
+`agent_tools`; and every key of `agent.run`. Each change that implements a
+part of this spec updates this status.
 
 ## Scope
 
