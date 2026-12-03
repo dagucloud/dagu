@@ -714,6 +714,144 @@ describe('ConnectionPage', () => {
   });
 });
 
+describe('Device code sign-in', () => {
+  const VERIFICATION_URI = 'https://auth.example.com/device';
+
+  // The start requests' bodies.
+  let starts: unknown[] = [];
+
+  /** Routes for a reconnect of a device_code connection on a public client. */
+  function deviceCodeRoutes(start: Handler = () => deviceCodeStart()) {
+    starts = [];
+    mocks.routes['GET /connections/{name}'] = () =>
+      connection({
+        provider: ConnectionProviderName.oauth2,
+        grant: ConnectionGrant.device_code,
+        services: [],
+      });
+    mocks.routes['GET /connections/{name}/tools'] = () => ({ servers: [] });
+    // Paste needs a desktop client, so no offer fits a public one.
+    mocks.routes['GET /connection-providers'] = () => ({
+      redirects: [
+        {
+          mode: ConnectionRedirectMode.paste,
+          clientType: OAuthClientType.desktop,
+          redirectUri: 'http://127.0.0.1:1/oauth/callback',
+        },
+      ],
+      providers: [],
+    });
+    mocks.routes['GET /oauth-apps/{appId}'] = () => ({
+      id: 'app-1',
+      clientId: 'cli',
+      clientType: OAuthClientType.public,
+      endpoints: { deviceUrl: 'https://auth.example.com/device/code' },
+    });
+    mocks.routes['POST /connections/{name}/authorization'] = (init) => {
+      starts.push(init.body);
+      return start(init);
+    };
+    mocks.routes['DELETE /connections/{name}/authorization'] = (init) => {
+      deletes.push(init);
+      return undefined;
+    };
+  }
+
+  function deviceCodeStart() {
+    return {
+      session: 's1',
+      authorizationUrl: `${VERIFICATION_URI}?user_code=WDJB-MJHT`,
+      mode: ConnectionRedirectMode.device_code,
+      redirectUri: '',
+      clientId: 'cli',
+      expiresAt: new Date(Date.now() + 10 * 60_000).toISOString(),
+      userCode: 'WDJB-MJHT',
+      verificationUri: VERIFICATION_URI,
+    };
+  }
+
+  async function startSignIn(user: ReturnType<typeof userEvent.setup>) {
+    renderAt('/connections/work?workspace=ops');
+    await user.click(await screen.findByRole('button', { name: 'Reconnect' }));
+    const dialog = await screen.findByRole('dialog');
+    await user.click(
+      await within(dialog).findByRole('button', { name: 'Get a sign-in code' })
+    );
+    return dialog;
+  }
+
+  // The server polls the provider; the dialog shows the code without a
+  // popup and reads the session until it reaches confirm.
+  it('shows the code and polls until confirm', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    const open = vi.spyOn(window, 'open');
+    deviceCodeRoutes();
+    const phases = [
+      { phase: ConnectionAuthorizationPhase.waiting },
+      {
+        phase: ConnectionAuthorizationPhase.confirm,
+        account: 'ops@example.com',
+      },
+    ];
+    let polls = 0;
+    mocks.routes['GET /connections/{name}/authorization'] = () =>
+      phases[Math.min(polls++, phases.length - 1)];
+
+    const dialog = await startSignIn(user);
+
+    expect(await within(dialog).findByText('WDJB-MJHT')).toBeVisible();
+    expect(within(dialog).getByText(VERIFICATION_URI)).toBeVisible();
+    expect(
+      within(dialog).getByRole('link', { name: 'Open sign-in page' })
+    ).toHaveAttribute('href', `${VERIFICATION_URI}?user_code=WDJB-MJHT`);
+    expect(open).not.toHaveBeenCalled();
+    expect(starts).toEqual([{ mode: ConnectionRedirectMode.device_code }]);
+
+    await act(() => vi.advanceTimersByTimeAsync(4000));
+    expect(
+      await within(dialog).findByRole('button', { name: 'Confirm account' })
+    ).toBeVisible();
+  });
+
+  it('explains a denied sign-in', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    deviceCodeRoutes();
+    mocks.routes['GET /connections/{name}/authorization'] = () => ({
+      phase: ConnectionAuthorizationPhase.failed,
+      reason: 'access_denied: The user said no',
+    });
+
+    const dialog = await startSignIn(user);
+    await act(() => vi.advanceTimersByTimeAsync(2000));
+
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent(
+      'The sign-in was denied.'
+    );
+    expect(
+      within(dialog).getByRole('button', { name: 'Try again' })
+    ).toBeVisible();
+  });
+
+  it('explains a full server', async () => {
+    const user = userEvent.setup();
+    deviceCodeRoutes(
+      () =>
+        new ApiFailure(429, {
+          code: ErrorCode.rate_limited,
+          message: 'too many device code sessions are waiting',
+        })
+    );
+
+    const dialog = await startSignIn(user);
+
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent(
+      'Too many sign-ins with a code are waiting on this server.'
+    );
+  });
+});
+
 describe('OAuth2 connection page', () => {
   // The body of the last PATCH of the connection.
   let patched: unknown;

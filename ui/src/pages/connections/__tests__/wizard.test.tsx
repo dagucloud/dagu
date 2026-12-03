@@ -786,6 +786,41 @@ describe('OAuth2 wizard', () => {
       boundHosts: ['api.example.com'],
     });
   });
+
+  // A public client with a device URL signs in only with a code, so a
+  // manager's connection on it takes the device code grant.
+  it('signs in with a code on a public client', async () => {
+    const user = userEvent.setup();
+    const device = oauth2App({
+      clientType: OAuthClientType.public,
+      endpoints: {
+        tokenUrl: 'https://auth.example.com/token',
+        deviceUrl: 'https://auth.example.com/device',
+      },
+    });
+    routes([device]);
+    mocks.routes['POST /connections'] = () => ({});
+    createdConnectionRoute(ConnectionGrant.device_code);
+    mocks.routes['GET /oauth-apps/{appId}'] = () => device;
+
+    const dialog = await openOAuth2Wizard(user);
+    await user.click(
+      await within(dialog).findByRole('radio', { name: /Example/ })
+    );
+    await user.click(within(dialog).getByRole('button', { name: 'Next' }));
+    await nameConnection(user, dialog);
+    await user.click(
+      within(dialog).getByRole('button', { name: 'Create and sign in' })
+    );
+
+    const connect = await screen.findByRole('dialog', { name: 'Connect work' });
+    expect(
+      within(connect).getByRole('button', { name: 'Get a sign-in code' })
+    ).toBeEnabled();
+    expect(mocks.bodies['POST /connections']).toMatchObject({
+      grant: 'device_code',
+    });
+  });
 });
 
 const MCP_URL = 'https://mcp.example.com/mcp';

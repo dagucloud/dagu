@@ -133,18 +133,33 @@ export function canSignIn(
 }
 
 /**
+ * Whether app signs in an account with a code entered on another device:
+ * a public client with a device authorization URL.
+ */
+export function canUseDeviceCode(app: OAuthApp): boolean {
+  return (
+    app.clientType === OAuthClientType.public && !!app.endpoints?.deviceUrl
+  );
+}
+
+/**
  * Whether a new oauth2 connection can use app: to sign in an account, or,
  * for an admin, with the client credentials grant, which needs a secret.
+ * With deviceCode, an app that signs in only with the device code grant
+ * fits too; the notification connection refuses that grant.
  */
 export function fitsOAuth2(
   app: OAuthApp,
   isAdmin: boolean,
-  redirects: ConnectionRedirect[]
+  redirects: ConnectionRedirect[],
+  { deviceCode = false }: { deviceCode?: boolean } = {}
 ): boolean {
   return (
     app.provider === ConnectionProviderName.oauth2 &&
     app.kind === OAuthAppKind.byo &&
     app.status === OAuthAppStatus.ok &&
-    (canSignIn(app, redirects) || (isAdmin && app.clientSecretConfigured))
+    (canSignIn(app, redirects) ||
+      (deviceCode && canUseDeviceCode(app)) ||
+      (isAdmin && app.clientSecretConfigured))
   );
 }

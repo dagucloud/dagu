@@ -315,6 +315,24 @@ export const connectionMessages = defineMessages({
       'The notification connection needs reconnecting.',
     'The notification connection’s sign-in ends within two days or has ended.':
       'The notification connection’s sign-in ends within two days or has ended.',
+    'Public client (device code)': 'Public client (device code)',
+    'A public client needs a device authorization URL, where an account signs in with a code.':
+      'A public client needs a device authorization URL, where an account signs in with a code.',
+    'Sign in with a code': 'Sign in with a code',
+    'Steps act as the account that signs in by entering a code on any device.':
+      'Steps act as the account that signs in by entering a code on any device.',
+    'The app is not a public client with a device authorization URL.':
+      'The app is not a public client with a device authorization URL.',
+    'Too many sign-ins with a code are waiting on this server. Try again once one ends.':
+      'Too many sign-ins with a code are waiting on this server. Try again once one ends.',
+    'Get a sign-in code': 'Get a sign-in code',
+    'Waiting for the code to be entered on any device…':
+      'Waiting for the code to be entered on any device…',
+    'Code to enter': 'Code to enter',
+    'Where to enter the code': 'Where to enter the code',
+    'The sign-in was denied.': 'The sign-in was denied.',
+    'The code expired before anyone entered it. Try again for a new code.':
+      'The code expired before anyone entered it. Try again for a new code.',
   },
   'zh-CN': {
     'Accounts that DAGs in this workspace use by name. Dagu keeps and refreshes their tokens.':
@@ -615,6 +633,24 @@ export const connectionMessages = defineMessages({
     'The notification connection needs reconnecting.': '通知连接需要重新连接。',
     'The notification connection’s sign-in ends within two days or has ended.':
       '通知连接的登录将在两天内到期或已到期。',
+    'Public client (device code)': '公共客户端（设备代码）',
+    'A public client needs a device authorization URL, where an account signs in with a code.':
+      '公共客户端需要设备授权 URL，账号在该处用代码登录。',
+    'Sign in with a code': '用代码登录',
+    'Steps act as the account that signs in by entering a code on any device.':
+      '步骤以在任意设备上输入代码登录的账号身份运行。',
+    'The app is not a public client with a device authorization URL.':
+      '该应用不是带设备授权 URL 的公共客户端。',
+    'Too many sign-ins with a code are waiting on this server. Try again once one ends.':
+      '此服务器上等待中的代码登录过多。请在其中一个结束后重试。',
+    'Get a sign-in code': '获取登录代码',
+    'Waiting for the code to be entered on any device…':
+      '正在等待在任意设备上输入代码…',
+    'Code to enter': '要输入的代码',
+    'Where to enter the code': '输入代码的地址',
+    'The sign-in was denied.': '登录被拒绝。',
+    'The code expired before anyone entered it. Try again for a new code.':
+      '代码在输入前已过期。请重试以获取新代码。',
   },
   ja: {
     'Accounts that DAGs in this workspace use by name. Dagu keeps and refreshes their tokens.':
@@ -930,6 +966,24 @@ export const connectionMessages = defineMessages({
       '通知の接続は再接続が必要です。',
     'The notification connection’s sign-in ends within two days or has ended.':
       '通知の接続のサインインは 2 日以内に終了するか、すでに終了しています。',
+    'Public client (device code)': 'パブリッククライアント（デバイスコード）',
+    'A public client needs a device authorization URL, where an account signs in with a code.':
+      'パブリッククライアントには、アカウントがコードでサインインするデバイス認可 URL が必要です。',
+    'Sign in with a code': 'コードでサインイン',
+    'Steps act as the account that signs in by entering a code on any device.':
+      'ステップは、任意のデバイスでコードを入力してサインインしたアカウントとして動作します。',
+    'The app is not a public client with a device authorization URL.':
+      'このアプリは、デバイス認可 URL を持つパブリッククライアントではありません。',
+    'Too many sign-ins with a code are waiting on this server. Try again once one ends.':
+      'このサーバーで待機中のコードによるサインインが多すぎます。いずれかが終了してから再試行してください。',
+    'Get a sign-in code': 'サインインコードを取得',
+    'Waiting for the code to be entered on any device…':
+      '任意のデバイスでコードが入力されるのを待っています…',
+    'Code to enter': '入力するコード',
+    'Where to enter the code': 'コードを入力する場所',
+    'The sign-in was denied.': 'サインインが拒否されました。',
+    'The code expired before anyone entered it. Try again for a new code.':
+      'コードは入力される前に期限切れになりました。再試行して新しいコードを取得してください。',
   },
   de: {
     'Accounts that DAGs in this workspace use by name. Dagu keeps and refreshes their tokens.':
@@ -1251,6 +1305,24 @@ export const connectionMessages = defineMessages({
       'Die Benachrichtigungsverbindung muss neu verbunden werden.',
     'The notification connection’s sign-in ends within two days or has ended.':
       'Die Anmeldung der Benachrichtigungsverbindung endet innerhalb von zwei Tagen oder ist abgelaufen.',
+    'Public client (device code)': 'Öffentlicher Client (Gerätecode)',
+    'A public client needs a device authorization URL, where an account signs in with a code.':
+      'Ein öffentlicher Client braucht eine Geräteautorisierungs-URL, an der sich ein Konto mit einem Code anmeldet.',
+    'Sign in with a code': 'Mit einem Code anmelden',
+    'Steps act as the account that signs in by entering a code on any device.':
+      'Schritte handeln als das Konto, das sich durch Eingabe eines Codes auf einem beliebigen Gerät anmeldet.',
+    'The app is not a public client with a device authorization URL.':
+      'Die App ist kein öffentlicher Client mit einer Geräteautorisierungs-URL.',
+    'Too many sign-ins with a code are waiting on this server. Try again once one ends.':
+      'Auf diesem Server warten zu viele Anmeldungen mit Code. Versuchen Sie es erneut, sobald eine endet.',
+    'Get a sign-in code': 'Anmeldecode anfordern',
+    'Waiting for the code to be entered on any device…':
+      'Warten auf die Eingabe des Codes auf einem beliebigen Gerät…',
+    'Code to enter': 'Einzugebender Code',
+    'Where to enter the code': 'Wo der Code eingegeben wird',
+    'The sign-in was denied.': 'Die Anmeldung wurde abgelehnt.',
+    'The code expired before anyone entered it. Try again for a new code.':
+      'Der Code ist abgelaufen, bevor ihn jemand eingegeben hat. Versuchen Sie es erneut, um einen neuen Code zu erhalten.',
   },
   fr: {
     'Accounts that DAGs in this workspace use by name. Dagu keeps and refreshes their tokens.':
@@ -1573,5 +1645,23 @@ export const connectionMessages = defineMessages({
       'La connexion des notifications doit être reconnectée.',
     'The notification connection’s sign-in ends within two days or has ended.':
       'L’authentification de la connexion des notifications prend fin dans moins de deux jours ou a pris fin.',
+    'Public client (device code)': 'Client public (code d’appareil)',
+    'A public client needs a device authorization URL, where an account signs in with a code.':
+      'Un client public a besoin d’une URL d’autorisation d’appareil, où un compte se connecte avec un code.',
+    'Sign in with a code': 'Se connecter avec un code',
+    'Steps act as the account that signs in by entering a code on any device.':
+      'Les étapes agissent en tant que compte qui se connecte en saisissant un code sur n’importe quel appareil.',
+    'The app is not a public client with a device authorization URL.':
+      'L’application n’est pas un client public doté d’une URL d’autorisation d’appareil.',
+    'Too many sign-ins with a code are waiting on this server. Try again once one ends.':
+      'Trop de connexions avec un code sont en attente sur ce serveur. Réessayez quand l’une d’elles se termine.',
+    'Get a sign-in code': 'Obtenir un code de connexion',
+    'Waiting for the code to be entered on any device…':
+      'En attente de la saisie du code sur un appareil…',
+    'Code to enter': 'Code à saisir',
+    'Where to enter the code': 'Où saisir le code',
+    'The sign-in was denied.': 'La connexion a été refusée.',
+    'The code expired before anyone entered it. Try again for a new code.':
+      'Le code a expiré avant d’être saisi. Réessayez pour obtenir un nouveau code.',
   },
 });

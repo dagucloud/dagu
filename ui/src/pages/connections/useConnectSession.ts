@@ -17,18 +17,27 @@ export type ConnectStart =
 export type ConnectState = components['schemas']['ConnectionAuthorization'];
 
 // Polled only while a server callback session waits for the provider's
-// redirect, until the session's lifetime ends at the latest.
+// redirect, or a device code session for the server's poll of the
+// provider, until the session's lifetime ends at the latest.
 const POLL_INTERVAL_MS = 2000;
+
+// The modes whose session moves on without the browser, so it is polled.
+const POLLED_MODES: ReadonlySet<ConnectionRedirectMode> = new Set([
+  ConnectionRedirectMode.server_callback,
+  ConnectionRedirectMode.device_code,
+]);
 
 // A session expires 10 minutes after it starts (Spec 107, Sessions). The
 // poll measures this on the browser's clock, which may differ from the
 // server's expiresAt.
 const SESSION_LIFETIME_MS = 10 * 60_000;
 
-// The reason the server gives a session that outlived its expiry.
-const EXPIRED_REASON = 'expired';
+/** The reason the server gives a session that outlived its expiry. */
+export const EXPIRED_REASON = 'expired';
 
 const POPUP_FEATURES = 'popup,width=520,height=680';
+
+const TOO_MANY_REQUESTS = 429;
 
 function messageOf(error: unknown, fallback: string): string {
   const message = (error as { message?: unknown } | undefined)?.message;
@@ -38,15 +47,22 @@ function messageOf(error: unknown, fallback: string): string {
 /**
  * Drives one connect or reconnect session of a connection: starts it with
  * the consent popup, follows it until the account is ready to confirm, and
- * confirms or cancels it. `start` opens the popup before any request, so the
- * browser does not block it. A server callback session is polled while it
- * waits; a paste session waits for `complete` with the address the browser
- * ended on. An empty workspace names the notification connection, whose
- * sessions have their own paths.
+ * confirms or cancels it. `start` asks for mode, or for the server's choice
+ * when mode is undefined. It opens the popup before any request, so the
+ * browser does not block it; in device code mode it opens none, since the
+ * user enters the code on any device. A server callback or device code
+ * session is polled while it waits; a paste session waits for `complete`
+ * with the address the browser ended on. An empty workspace names the
+ * notification connection, whose sessions have their own paths.
  */
-export function useConnectSession(name: string, workspace: string) {
+export function useConnectSession(
+  name: string,
+  workspace: string,
+  mode?: ConnectionRedirectMode
+) {
   const client = useClient();
   const { ts } = useI18n();
+  const deviceCode = mode === ConnectionRedirectMode.device_code;
   const [session, setSession] = useState<ConnectStart | null>(null);
   // When the session's lifetime ends, on the browser's clock.
   const [deadline, setDeadline] = useState<number | null>(null);
@@ -123,7 +139,8 @@ export function useConnectSession(name: string, workspace: string) {
   );
 
   const polling =
-    session?.mode === ConnectionRedirectMode.server_callback &&
+    !!session &&
+    POLLED_MODES.has(session.mode) &&
     phase === ConnectionAuthorizationPhase.waiting;
   useEffect(() => {
     if (!polling || !handle || deadline === null) return;
@@ -159,7 +176,9 @@ export function useConnectSession(name: string, workspace: string) {
 
   const start = useCallback(async () => {
     // Opened before any await so the browser treats it as a user action.
-    const popup = window.open('about:blank', '_blank', POPUP_FEATURES);
+    const popup = deviceCode
+      ? null
+      : window.open('about:blank', '_blank', POPUP_FEATURES);
     if (popup) popup.opener = null;
     setBusy(true);
     setError(null);
@@ -174,12 +193,20 @@ export function useConnectSession(name: string, workspace: string) {
     // server's.
     const startedAt = Date.now();
     try {
-      const { data, error: apiError } = await api.start();
+      const { data, error: apiError, response } = await api.start(mode);
       if (started !== generation.current) {
         // Closed while the request was in flight.
         popup?.close();
         if (data) cancel(data.session);
         return;
+      }
+      // The server caps the device code sessions it polls at once.
+      if (response.status === TOO_MANY_REQUESTS) {
+        throw new Error(
+          ts(
+            'Too many sign-ins with a code are waiting on this server. Try again once one ends.'
+          )
+        );
       }
       if (apiError || !data) {
         throw new Error(messageOf(apiError, ts('Could not start signing in.')));
@@ -190,7 +217,7 @@ export function useConnectSession(name: string, workspace: string) {
       setState({ phase: ConnectionAuthorizationPhase.waiting });
       if (popup) {
         popup.location.href = data.authorizationUrl;
-      } else {
+      } else if (!deviceCode) {
         setPopupBlocked(true);
       }
     } catch (err) {
@@ -201,7 +228,7 @@ export function useConnectSession(name: string, workspace: string) {
     } finally {
       if (started === generation.current) setBusy(false);
     }
-  }, [api, cancel, ts]);
+  }, [api, cancel, deviceCode, mode, ts]);
 
   const complete = useCallback(
     async (redirectUrl: string) => {
@@ -295,7 +322,8 @@ function sessionAPI(
     const query = { remoteNode: LOCAL_NODE };
     const path = '/notification-settings/connection/authorization' as const;
     return {
-      start: () => client.POST(path, { params: { query }, body: {} }),
+      start: (mode?: ConnectionRedirectMode) =>
+        client.POST(path, { params: { query }, body: { mode } }),
       read: (session: string) =>
         client.GET(path, { params: { query: { ...query, session } } }),
       cancel: (session: string) =>
@@ -321,8 +349,11 @@ function sessionAPI(
     query: { ...params.query, session },
   });
   return {
-    start: () =>
-      client.POST('/connections/{name}/authorization', { params, body: {} }),
+    start: (mode?: ConnectionRedirectMode) =>
+      client.POST('/connections/{name}/authorization', {
+        params,
+        body: { mode },
+      }),
     read: (session: string) =>
       client.GET('/connections/{name}/authorization', {
         params: withSession(session),
