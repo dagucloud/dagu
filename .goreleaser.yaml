@@ -95,7 +95,9 @@ archives:
   # The zip that WinGet installs. Its install-owner marker sits next to
   # dagu.exe, wherever WinGet puts it, so `dagu upgrade` defers to WinGet.
   # Replacing dagu.exe would change the hash WinGet checks before it updates
-  # or removes the package.
+  # or removes the package. WinGet's --location can be a folder shared with
+  # other files, and WinGet replaces and later deletes any file of the same
+  # name, so the zip leaves out README.md and names the license after Dagu.
   - id: winget-zip
     name_template: "{{ .ProjectName }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}_winget"
     formats:
@@ -105,8 +107,8 @@ archives:
         formats:
           - zip
     files:
-      - LICENSE
-      - README.md
+      - src: LICENSE
+        dst: dagu-LICENSE.txt
       - src: scripts/packaging/windows/winget/install-owner
         strip_parent: true
 
