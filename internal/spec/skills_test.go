@@ -320,6 +320,7 @@ func TestRebuildKeepsTheSkillsOfTheRun(t *testing.T) {
 
 	dir := t.TempDir()
 	writeSkill(t, dir, "tone", skillFile("tone", "Rules of the voice", "Be kind.\n"))
+	writeSkillFiles(t, dir, "tone", map[string]string{"references/words.md": "Use the word thanks.\n"})
 	loaded, err := spec.LoadYAML(t.Context(), []byte(skillChatHead+"      skills: [tone]\n"), spec.WithDAGsDir(dir))
 	require.NoError(t, err)
 	data, err := json.Marshal(loaded)
@@ -331,7 +332,11 @@ func TestRebuildKeepsTheSkillsOfTheRun(t *testing.T) {
 	rebuilt, err := spec.RebuildFromYAML(t.Context(), &stored)
 	require.NoError(t, err)
 	require.Len(t, rebuilt.Steps[0].LLM.Skills, 1)
-	assert.Equal(t, "Be kind.\n", rebuilt.Steps[0].LLM.Skills[0].Body)
+	kept := rebuilt.Steps[0].LLM.Skills[0]
+	assert.Equal(t, "Be kind.\n", kept.Body)
+	require.Len(t, kept.Files, 1)
+	require.NotNil(t, kept.Files[0].Text)
+	assert.Equal(t, "Use the word thanks.\n", *kept.Files[0].Text)
 }
 
 // Only chat.completion offers skills to its model. Another action that takes

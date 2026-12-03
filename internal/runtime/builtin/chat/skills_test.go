@@ -102,3 +102,46 @@ func TestExecutor_SkillSectionMasksSecrets(t *testing.T) {
 	assert.Contains(t, system, "- deploy: Deploy with token *******")
 	assert.NotContains(t, system, "tok-4242")
 }
+
+// read_skill_file returns the text of the snapshot, and a secret value of the
+// run in that text is masked in the request, as in the rest of the messages.
+func TestExecutor_ReadSkillFileRoundTrip(t *testing.T) {
+	t.Parallel()
+
+	var requests []*llmpkg.ChatRequest
+	provider := &mockProvider{
+		chatFunc: func(_ context.Context, req *llmpkg.ChatRequest) (*llmpkg.ChatResponse, error) {
+			requests = append(requests, req)
+			if len(requests) == 1 {
+				return &llmpkg.ChatResponse{ToolCalls: []llmpkg.ToolCall{{
+					ID:   "call-1",
+					Type: "function",
+					Function: llmpkg.ToolCallFunction{Name: "read_skill_file",
+						Arguments: `{"name":"deploy","path":"references/steps.md"}`},
+				}}}, nil
+			}
+			return &llmpkg.ChatResponse{Content: "done"}, nil
+		},
+	}
+	entry := skillEntry("deploy", "Deploy in two steps.")
+	entry.Files = []ir.SkillFile{{Path: "references/steps.md", Size: 26, Text: new("Log in with tok-4242 first")}}
+	cfg := &ir.LLMConfig{Provider: "local", Model: "m", Skills: []ir.SkillEntry{entry}}
+	ctx := runctx.NewContext(context.Background(), &ir.DAG{Name: "test"}, "run-1", "/tmp/log",
+		runctx.WithSecrets([]string{"DEPLOY_TOKEN=tok-4242"}))
+	ctx = runtime.WithEnv(ctx, runtime.NewEnv(ctx, ir.Step{Name: "test"}))
+	registry, err := agenttools.BuildToolRegistry(ctx, cfg)
+	require.NoError(t, err)
+	var stdout bytes.Buffer
+	executor := &Executor{stdout: &stdout, step: ir.Step{LLM: cfg}, toolRegistry: registry}
+
+	err = executor.runWithToolsForModel(ctx, provider,
+		[]ir.LLMMessage{{Role: ir.LLMRoleUser, Content: "deploy"}}, cfg)
+	require.NoError(t, err)
+
+	require.Len(t, requests, 2)
+	require.Len(t, requests[0].Tools, 2)
+	assert.Equal(t, "read_skill_file", requests[0].Tools[1].Function.Name)
+	last := requests[1].Messages[len(requests[1].Messages)-1]
+	assert.Equal(t, llmpkg.RoleTool, last.Role)
+	assert.Equal(t, "Log in with ******* first", last.Content)
+}

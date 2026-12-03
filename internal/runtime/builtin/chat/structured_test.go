@@ -97,6 +97,14 @@ func TestValidateStep(t *testing.T) {
 			wantErr: "reserved for the tool that loads a skill",
 		},
 		{
+			name: "ReadSkillFileTool",
+			llm: &ir.LLMConfig{
+				ToolEntries: []ir.ToolEntry{{Kind: ir.ToolEntryDAG, Name: "read_skill_file", DAG: "read_skill_file"}},
+				Skills:      []ir.SkillEntry{{Name: "tone", Description: "d", Body: "b"}},
+			},
+			wantErr: "field 'llm.dags[0]': the tool name \"read_skill_file\" is reserved for the tool that reads a file of a skill",
+		},
+		{
 			name: "LoadSkillToolWithoutSkill",
 			llm:  &ir.LLMConfig{ToolEntries: []ir.ToolEntry{{Kind: ir.ToolEntryDAG, Name: "load_skill", DAG: "load_skill"}}},
 		},

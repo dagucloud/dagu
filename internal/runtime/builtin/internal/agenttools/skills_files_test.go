@@ -36,6 +36,19 @@ func TestReadSkillFileToolExistsOnlyWhenAFileIsReadable(t *testing.T) {
 	assert.Equal(t, []string{"load_skill", "read_skill_file"}, toolNames(registry))
 }
 
+// Spec 090: read_skill_file takes a place in the catalog.
+func TestBuildToolRegistryReadSkillFileCountsAgainstMaxTools(t *testing.T) {
+	t.Parallel()
+
+	limit := 1
+	_, err := BuildToolRegistry(catalogContext(t, nil), &ir.LLMConfig{
+		Skills:   []ir.SkillEntry{withFiles()},
+		MaxTools: &limit,
+	})
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "2 tools, above max_tools 1")
+}
+
 func TestExecutor_LoadSkillListsTheFilesAndKeepsAHashFreeCatalog(t *testing.T) {
 	t.Parallel()
 
