@@ -31,6 +31,9 @@ type ReferenceField struct {
 	// owns the field, including fields of foreach body steps. It is -1 for
 	// DAG-level and handler fields.
 	topLevelStepIndex int
+	// fixedToolInput marks a text of a fixed input of a DAG tool, which the
+	// child run gets as a param.
+	fixedToolInput bool
 }
 
 type referenceFieldWalker struct {
@@ -255,7 +258,9 @@ func (w *referenceFieldWalker) walkToolEntries(dagsPath string, entries []ir.Too
 				continue
 			}
 			fieldPath := fmt.Sprintf("%s[%d].params.%s", dagsPath, i, name)
-			w.walkStringLeaves(fieldPath, entry.Params[name].Value, base.withField(cmnvalue.WorkflowField(fieldPath)))
+			input := base.withField(cmnvalue.WorkflowField(fieldPath))
+			input.fixedToolInput = true
+			w.walkStringLeaves(fieldPath, entry.Params[name].Value, input)
 		}
 	}
 }

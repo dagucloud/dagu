@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 
+	cmnvalue "github.com/dagucloud/dagu/v2/internal/cmn/value"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 )
 
@@ -264,4 +265,31 @@ func buildToolEntries(tools *toolMap) ([]ir.ToolEntry, error) {
 		return nil, err
 	}
 	return tools.irEntries(), nil
+}
+
+// validateToolInputSecrets rejects a reference to a secret, by its name or by
+// the process variable that an env secret reads, in a fixed input of a DAG
+// tool. The child run gets the value as a param, and its record keeps params
+// unmasked.
+func validateToolInputSecrets(dag *ir.DAG) ir.ErrorList {
+	shared := sharedSecretNames(dag)
+	if len(shared) == 0 {
+		return nil
+	}
+	var errs ir.ErrorList
+	for _, field := range ReferenceFields(dag) {
+		if !field.fixedToolInput {
+			continue
+		}
+		for _, name := range cmnvalue.EnvReferenceNames(field.Value) {
+			secret, ok := shared[name]
+			if !ok {
+				continue
+			}
+			errs = append(errs, ir.NewValidationError(field.Path, nil,
+				fmt.Errorf("step %q: a fixed input of a DAG tool cannot refer to %s, because the child run keeps its params unmasked; declare the secret in the tool DAG instead",
+					field.OwnerStepName, secretReference(name, secret))))
+		}
+	}
+	return errs
 }

@@ -346,3 +346,70 @@ steps:
 		})
 	}
 }
+
+// A fixed input cannot refer to a secret, by its name or by the variable that
+// an env secret reads: the child run keeps its params unmasked. The rule holds
+// with or without step scope, and gives one error.
+func TestToolEntryFixedInputRefusesSecret(t *testing.T) {
+	t.Parallel()
+
+	const secrets = `
+secrets:
+  - name: TOKEN
+    provider: env
+    key: SRC_TOKEN
+`
+	chat := func(stepKeys, params string) string {
+		return secrets + `
+steps:
+  - id: ask
+    action: chat.completion` + stepKeys + `
+    with:
+      provider: local
+      model: m
+      prompt: hi
+      dags:
+        - name: lookup
+          params: ` + params + "\n"
+	}
+	for _, tc := range []struct {
+		name string
+		yaml string
+		want string
+	}{
+		{"secret", chat("", "{ AUTH: 'Bearer ${TOKEN}' }"),
+			`field 'steps[0].llm.dags[0].params.AUTH': step "ask": a fixed input of a DAG tool cannot refer to the secret "TOKEN"`},
+		{"source variable", chat("", "{ AUTH: $SRC_TOKEN }"),
+			`field 'steps[0].llm.dags[0].params.AUTH': step "ask": a fixed input of a DAG tool cannot refer to the variable "SRC_TOKEN", the source of the secret "TOKEN"`},
+		{"text in an object", chat("", "{ CONFIG: { auth: '${TOKEN}' } }"),
+			`field 'steps[0].llm.dags[0].params.CONFIG.auth': step "ask"`},
+		{"step that lists the secret", chat("\n    secrets: [TOKEN]", "{ AUTH: '${TOKEN}' }"),
+			`field 'steps[0].llm.dags[0].params.AUTH': step "ask": a fixed input of a DAG tool cannot refer to the secret "TOKEN"`},
+		{"step scope without the secret", chat("\n    secrets: []", "{ AUTH: '${TOKEN}' }"),
+			`field 'steps[0].llm.dags[0].params.AUTH': step "ask": a fixed input of a DAG tool cannot refer to the secret "TOKEN"`},
+		{"llm block", secrets + `
+llm:
+  provider: local
+  model: m
+  dags: [{ name: lookup, params: { AUTH: '${TOKEN}' } }]
+steps:
+  - id: ask
+    action: chat.completion
+    with:
+      prompt: hi
+`, `field 'steps[0].llm.dags[0].params.AUTH': step "ask": a fixed input of a DAG tool cannot refer to the secret "TOKEN"`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			_, err := spec.LoadYAML(t.Context(), []byte(tc.yaml))
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), tc.want)
+			assert.Equal(t, 1, strings.Count(err.Error(), `the secret "TOKEN"`), err.Error())
+			assert.NotContains(t, err.Error(), "value:")
+		})
+	}
+
+	// A fixed input that refers to a variable that is not a secret loads.
+	_, err := spec.LoadYAML(t.Context(), []byte(chat("", "{ CUSTOMER: '${CUSTOMER_ID}' }")))
+	require.NoError(t, err)
+}
