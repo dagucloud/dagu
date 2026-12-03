@@ -310,12 +310,20 @@ func TestToolEntryObjectBesideFromAIIsFixed(t *testing.T) {
 	assert.Equal(t, ir.ToolParam{Value: map[string]any{"from_ai": true, "mode": "strict"}}, cfg.ToolEntries[0].Params["config"])
 }
 
-// The step resolves the fixed inputs of a dags entry when it starts. A
-// reference to the output of another step in them orders the steps.
+// The step resolves the fixed inputs of a dags entry when it starts, the text
+// of an object or list value included. A reference to the output of another
+// step in them orders the steps.
 func TestToolEntryReferencesInferDependencies(t *testing.T) {
 	t.Parallel()
 
-	dag, err := spec.LoadYAML(t.Context(), []byte(`
+	for name, tc := range map[string]struct{ params, field string }{
+		"string input": {`{ BASE: "${steps.discover.outputs.URL}" }`, "steps[1].llm.dags[0].params.BASE"},
+		"object input": {`{ CONFIG: { base: "${steps.discover.outputs.URL}" } }`, "steps[1].llm.dags[0].params.CONFIG.base"},
+		"list input":   {`{ URLS: [a, "${steps.discover.outputs.URL}"] }`, "steps[1].llm.dags[0].params.URLS[1]"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			dag, err := spec.LoadYAML(t.Context(), []byte(`
 steps:
   - id: discover
     run: printf 'URL=http://127.0.0.1:1\n' >> "$DAGU_OUTPUT_FILE"
@@ -328,11 +336,13 @@ steps:
       model: m
       prompt: hi
       dags:
-        - { name: lookup, params: { BASE: "${steps.discover.outputs.URL}" } }
+        - { name: lookup, params: `+tc.params+` }
 `), spec.WithDAGsDir(t.TempDir()))
-	require.NoError(t, err)
-	ask := dag.Steps[1]
-	require.Len(t, ask.InferredDepends, 1)
-	assert.Equal(t, "discover", ask.InferredDepends[0].Step)
-	assert.Equal(t, "steps[1].llm.dags[0].params.BASE", ask.InferredDepends[0].Field)
+			require.NoError(t, err)
+			ask := dag.Steps[1]
+			require.Len(t, ask.InferredDepends, 1)
+			assert.Equal(t, "discover", ask.InferredDepends[0].Step)
+			assert.Equal(t, tc.field, ask.InferredDepends[0].Field)
+		})
+	}
 }
