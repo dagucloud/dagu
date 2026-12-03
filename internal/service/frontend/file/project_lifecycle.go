@@ -159,14 +159,9 @@ func (w *projectWikis) InPlacePages(ctx context.Context, p project.Project) (boo
 // it too.
 func (w *projectWikis) hiddenFolders(ctx context.Context, p project.Project) ([]string, error) {
 	roots := []string{w.inPlaceRoot(p.MigratedFrom)}
-	projects, err := w.registry.List(ctx)
+	revealed, err := w.revealedDirs(ctx, p)
 	if err != nil {
-		return nil, fmt.Errorf("read the project registry: %w", err)
-	}
-	for _, other := range projects {
-		if other.ID != p.ID && strings.EqualFold(other.MigratedFrom, p.MigratedFrom) {
-			return roots, nil
-		}
+		return nil, err
 	}
 	entries, err := os.ReadDir(w.cfg.Paths.WikiDir)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -178,7 +173,7 @@ func (w *projectWikis) hiddenFolders(ctx context.Context, p project.Project) ([]
 	for _, entry := range entries {
 		// A link counts as a folder, as a read by page ID follows it.
 		folder := entry.IsDir() || entry.Type()&fs.ModeSymlink != 0
-		if folder && strings.EqualFold(entry.Name(), p.MigratedFrom) && !slices.Contains(roots, entry.Name()) {
+		if folder && revealed(entry.Name()) && !slices.Contains(roots, entry.Name()) {
 			roots = append(roots, entry.Name())
 		}
 	}
@@ -256,5 +251,27 @@ func (w *projectWikis) SettleHistory(ctx context.Context, p project.Project) err
 	if err != nil {
 		return fmt.Errorf("wiki store in %s: %w", dir, err)
 	}
-	return shared.MoveHistory(ctx, w.inPlaceDirs(p.MigratedFrom), store)
+	inRoot, err := w.revealedDirs(ctx, p)
+	if err != nil {
+		return err
+	}
+	return shared.MoveHistory(ctx, inRoot, store)
+}
+
+// revealedDirs returns whether a folder of the default wiki directory is
+// one whose history goes with p, a migrated project: its in-place folder,
+// and, unless another migrated project's workspace name matches p's in
+// another case, each folder matching it in any case, which the default
+// wiki shows once p is gone.
+func (w *projectWikis) revealedDirs(ctx context.Context, p project.Project) (func(dir string) bool, error) {
+	projects, err := w.registry.List(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("read the project registry: %w", err)
+	}
+	for _, other := range projects {
+		if other.ID != p.ID && strings.EqualFold(other.MigratedFrom, p.MigratedFrom) {
+			return w.inPlaceDirs(p.MigratedFrom), nil
+		}
+	}
+	return func(dir string) bool { return strings.EqualFold(dir, p.MigratedFrom) }, nil
 }

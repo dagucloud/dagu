@@ -519,10 +519,10 @@ func TestInPlacePagesOfUnlistedFolder(t *testing.T) {
 }
 
 // TestInPlaceFolderMatchesCase: where the file system tells case apart,
-// OPS/ is not the in-place folder of ops, as for its wiki view, and its
-// history stays with it. The default wiki leaves OPS/ out while ops is
-// registered, so its pages refuse the delete of ops, unless another
-// migrated project keeps OPS/ out.
+// OPS/ is not the in-place folder of ops, as for its wiki view. The default
+// wiki leaves OPS/ out while ops is registered, so its pages refuse the
+// delete of ops, and the history of pages gone from it goes with ops,
+// unless another migrated project keeps OPS/ out.
 func TestInPlaceFolderMatchesCase(t *testing.T) {
 	f := newWikiFixture(t)
 	if fileutil.IsCaseInsensitiveFS(f.cfg.Paths.WikiDir) {
@@ -538,10 +538,14 @@ func TestInPlaceFolderMatchesCase(t *testing.T) {
 	require.NoError(t, err)
 	assert.True(t, held)
 
+	require.NoError(t, os.Remove(filepath.Join(f.cfg.Paths.WikiDir, "OPS", "plan.md")))
 	require.NoError(t, f.wikis.SettleHistory(ctx, f.ops))
-	revisions, err := other.ListRevisions(ctx, "plan")
+	fresh, err := newWikiStore(f.cfg)
 	require.NoError(t, err)
-	assert.Len(t, revisions, 1)
+	require.NoError(t, fresh.Create(ctx, "OPS/plan", "new"))
+	revisions, err := fresh.ListRevisions(ctx, "OPS/plan")
+	require.NoError(t, err)
+	assert.Empty(t, revisions, "a page later made in OPS/ sees no history of ops's time")
 
 	// A link in another case counts too, as a read by page ID follows it.
 	elsewhere := t.TempDir()
