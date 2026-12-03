@@ -107,6 +107,8 @@ const
   ServiceSetupLog = '{#ServiceSetupLog}';
   InstallerScript = 'installer.ps1';
   ServiceName = 'Dagu';
+  UninstallKey = 'Software\Microsoft\Windows\CurrentVersion\Uninstall';
+  WinGetPackageId = 'Dagu.Dagu';
 
 var
   PortPage: TInputQueryWizardPage;
@@ -604,12 +606,51 @@ begin
   end;
 end;
 
+{ ---------------------------------------------------------------------------
+  WinGet
+  --------------------------------------------------------------------------- }
+
+function HasWinGetEntry(const RootKey: Integer): Boolean;
+var
+  Names: TArrayOfString;
+  Id: string;
+  I: Integer;
+begin
+  Result := False;
+  if not RegGetSubkeyNames(RootKey, UninstallKey, Names) then begin
+    exit;
+  end;
+  for I := 0 to GetArrayLength(Names) - 1 do begin
+    if RegQueryStringValue(RootKey, UninstallKey + '\' + Names[I], 'WinGetPackageIdentifier', Id) and
+       (CompareText(Id, WinGetPackageId) = 0) then begin
+      Result := True;
+      exit;
+    end;
+  end;
+end;
+
+{ WinGet records each portable package under the Uninstall key of the user or
+  the machine, wherever it put the files. installer.ps1 reads the same record. }
+function WinGetManagesDagu: Boolean;
+begin
+  Result := HasWinGetEntry(HKCU) or HasWinGetEntry(HKLM64) or HasWinGetEntry(HKLM32);
+end;
+
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 var
   ResultCode: Integer;
   Wrapper, Previous: string;
 begin
   Result := '';
+  { One Dagu install per computer: a second copy would shadow WinGet's command
+    or contend for its port, and copying over WinGet's dagu.exe would make
+    WinGet refuse to update or remove it. }
+  if WinGetManagesDagu then begin
+    Result := 'WinGet manages Dagu on this computer. Update it with ' +
+      '"winget upgrade --id ' + WinGetPackageId + '", or remove it with ' +
+      '"winget uninstall --id ' + WinGetPackageId + '" to install with this setup.';
+    exit;
+  end;
   if WizardIsTaskSelected('service') then begin
     { A silent upgrade keeps each port the installed service already uses
       unless the command line sets that one, as the port page does
