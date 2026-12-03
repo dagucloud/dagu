@@ -173,31 +173,56 @@ func TestSkillsNextToTheDAGFileAreNotRead(t *testing.T) {
 	require.Contains(t, result.Stdout()+result.Stderr(), `skill "refund-policy" does not exist`)
 }
 
-// skillTextBytes matches the size that the error of the 4 MiB limit gives.
-var skillTextBytes = regexp.MustCompile(`skill "huge" holds (\d+) bytes of text, above the limit of 4194304 bytes`)
+// referenceFileBytes is the size of the largest file that read_skill_file
+// returns.
+const referenceFileBytes = 256 * 1024
 
 // Spec 090, "Skill list": the text of the skills of a step, the bodies and
 // the files that read_skill_file returns, is at most 4 MiB. dagu validate
-// refuses a larger step, and the error gives the number and the limit.
+// refuses a step above it, with one skill or with several that fit below it
+// alone, and the error gives the number and the limit.
 func TestValidateRejectsSkillTextAboveTheLimit(t *testing.T) {
 	t.Parallel()
 
-	dagu := harness.NewRunner(t)
-	dagu.WriteFile("skills/huge/SKILL.md", "---\nname: huge\ndescription: A skill with many references\n---\nRead the references.\n")
-	// 17 files of 256 KiB, the largest file that read_skill_file returns,
-	// hold 4.25 MiB of text.
-	file := strings.Repeat("x", 256*1024)
-	for i := range 17 {
-		dagu.WriteFile(fmt.Sprintf("skills/huge/references/part-%02d.md", i), file)
-	}
+	for _, tc := range []struct {
+		name    string
+		fixture string
+		// files is the number of reference files of each skill.
+		files   map[string]int
+		path    string
+		message *regexp.Regexp
+	}{
+		// 17 files hold 4.25 MiB of text.
+		{"one skill", "skills_huge.yaml", map[string]int{"huge": 17}, "llm.skills[0]",
+			regexp.MustCompile(`skill "huge" holds (\d+) bytes of text, above the limit of 4194304 bytes`)},
+		// 9 files hold 2.25 MiB in each skill and 4.5 MiB in the two.
+		{"two skills", "skills_huge_pair.yaml", map[string]int{"half-a": 9, "half-b": 9}, "llm.skills",
+			regexp.MustCompile(`the skills of the step up to "half-b" hold (\d+) bytes of text, above the limit of 4194304 bytes`)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 
-	result := dagu.RunWithEnv(skillsEnv(dagu), "validate", "skills_huge.yaml")
-	result.ExpectNonZeroExitCode()
-	output := result.Stdout() + result.Stderr()
-	require.Contains(t, output, "llm.skills[0]")
-	match := skillTextBytes.FindStringSubmatch(output)
-	require.NotNil(t, match, output)
-	size, err := strconv.Atoi(match[1])
-	require.NoError(t, err)
-	require.Greater(t, size, 17*256*1024)
+			dagu := harness.NewRunner(t)
+			file := strings.Repeat("x", referenceFileBytes)
+			total := 0
+			for name, files := range tc.files {
+				dagu.WriteFile("skills/"+name+"/SKILL.md",
+					"---\nname: "+name+"\ndescription: A skill with many references\n---\nRead the references.\n")
+				for i := range files {
+					dagu.WriteFile(fmt.Sprintf("skills/%s/references/part-%02d.md", name, i), file)
+				}
+				total += files * referenceFileBytes
+			}
+
+			result := dagu.RunWithEnv(skillsEnv(dagu), "validate", tc.fixture)
+			result.ExpectNonZeroExitCode()
+			output := result.Stdout() + result.Stderr()
+			require.Contains(t, output, tc.path)
+			match := tc.message.FindStringSubmatch(output)
+			require.NotNil(t, match, output)
+			size, err := strconv.Atoi(match[1])
+			require.NoError(t, err)
+			require.Greater(t, size, total)
+		})
+	}
 }
