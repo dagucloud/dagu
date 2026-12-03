@@ -16,15 +16,15 @@ covered by Go tests, since a worker goes offline only after the
 coordinator's detection interval. With projects on, each project's
 inventories and trusted host keys are reached over the API with `project`;
 Go tests cover them, and conformance covers listing a worker node in a
-project. Further sections are added as they land
-([RFC 012](../rfcs/012-node-inventory.md)).
+project. Git sync applies an inventory file, and Go tests cover it. Further
+sections are added as they land ([RFC 012](../rfcs/012-node-inventory.md)).
 
 ## Scope
 
 This spec defines the inventory record, the rules every stored inventory
 meets, how a selector matches nodes, and how inventories are imported and
-exported, how the server tests a node's connection and trusts its host
-key, and which workers are nodes. It does not define how a step runs on
+exported, how git sync applies an inventory file, how the server tests a
+node's connection and trusts its host key, and which workers are nodes. It does not define how a step runs on
 its nodes ([Spec 089](089-node-targeting.md)), including on worker nodes,
 or Dagu Cloud sync.
 
@@ -187,6 +187,36 @@ compared without case. The records leave out `id`, so the output imports
 into any installation. Importing it into an installation without
 inventories, and exporting again, prints the same JSON.
 
+### Git sync
+
+`git_sync.inventory_path` in `config.yaml`, or `DAGU_GITSYNC_INVENTORY_PATH`,
+names an inventory file in the git sync repository, as a path from the
+repository root. The file holds a JSON array of inventory records, as
+[Import](#import) reads. Without it, a pull leaves the inventories alone.
+
+- Each pull, from `dagu sync pull`, the UI, or auto sync, syncs the DAG
+  files first and then makes the inventories match the file. An inventory
+  whose name exists, compared without case, is replaced and keeps its ID.
+  An inventory whose name is new is created. Every other inventory is
+  deleted.
+- The file is checked as a whole first, under the rules of
+  [Import](#import). When it breaks any rule, the pull fails, lists every
+  broken rule, and changes no inventory.
+- When the repository lacks the file, the pull fails with `inventory file
+  <path> is not in the repository` and changes no inventory.
+- A pull compares the inventories with the file even when the repository
+  has not changed, so the next pull undoes a change made in Dagu. When they
+  already match, the pull stores nothing.
+- When a pull changes the inventories, `dagu sync pull` prints `Node
+  inventories updated`.
+- Trusted host keys follow [Changing inventories](#changing-inventories): a
+  node that keeps its name keeps its key. Keys are not part of an
+  inventory, so a file pins them with `host_key`.
+- Dagu never writes the file. It is not a sync item, so a pull does not
+  copy it into the DAGs directory, even when it lies under `git_sync.path`.
+- When the server stops partway through, the changes stored so far stay,
+  and the next pull finishes them.
+
 ### Changing inventories
 
 A change is checked against every rule and the other inventories, and a
@@ -197,8 +227,8 @@ and over the API the refusal carries the inventory as it is now.
 A node's trusted host key belongs to its name. A change that removes or
 renames a node forgets the key trusted for that name, and a node that is
 added starts with none, so a host never inherits the key a user trusted for
-another host. A node that keeps its name keeps its key. An import and
-`dagu nodes remove` follow the same rule. The keys are forgotten before the
+another host. A node that keeps its name keeps its key. An import, a git
+sync, and `dagu nodes remove` follow the same rule. The keys are forgotten before the
 change is stored, so a key that cannot be forgotten stops the change.
 
 **`dagu nodes add`** builds a node from its flags: `--host`, `--port`,
