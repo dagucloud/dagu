@@ -18,3 +18,15 @@ type SkillEntry struct {
 	// "The hash".
 	Hash string `json:"hash,omitempty"`
 }
+
+// SkillDefinition is a skill that the effective catalog of a step offered. It
+// is the record of the skill for the run.
+type SkillDefinition struct {
+	Name        string `json:"name"`
+	Description string `json:"description,omitempty"`
+	// Hash is the hash of the version of the skill that the step received.
+	Hash string `json:"hash,omitempty"`
+	// Omitted is set in the record of an older run, where a condition left the
+	// skill out. The effective catalog no longer leaves a skill out.
+	Omitted string `json:"omitted,omitempty"`
+}

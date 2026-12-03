@@ -96,6 +96,18 @@ func (s *SkillSet) Apply(msgs []llmpkg.Message, mask func(string) string) []llmp
 	return append([]llmpkg.Message{{Role: llmpkg.RoleSystem, Content: text}}, msgs...)
 }
 
+// Definitions returns the record of the skills of the step, for the run.
+func (s *SkillSet) Definitions() []ir.SkillDefinition {
+	if s == nil || len(s.skills) == 0 {
+		return nil
+	}
+	definitions := make([]ir.SkillDefinition, 0, len(s.skills))
+	for _, entry := range s.skills {
+		definitions = append(definitions, ir.SkillDefinition{Name: entry.Name, Description: entry.Description, Hash: entry.Hash})
+	}
+	return definitions
+}
+
 // executeSkillToolCall runs load_skill.
 func executeSkillToolCall(tc llmpkg.ToolCall, info *toolInfo) ir.ToolResult {
 	result := ir.ToolResult{ToolCallID: tc.ID, Name: info.Name}

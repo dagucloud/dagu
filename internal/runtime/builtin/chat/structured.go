@@ -203,11 +203,13 @@ func (a *answerSchema) accept(resp *llmpkg.ChatResponse) ([]byte, error) {
 // model.
 func (e *Executor) runStructuredForModel(ctx context.Context, provider llmpkg.Provider, allMessages []ir.LLMMessage, cfg *ir.LLMConfig) error {
 	tools := []llmpkg.Tool{e.answer.tool}
+	definitions := toolDefinitions(tools)
 	if e.toolRegistry.HasTools() {
 		e.toolExecutor = e.newToolExecutor(ctx, runtime.GetEnv(ctx).WorkingDir, cfg)
 		tools = append(e.toolRegistry.ToLLMTools(), tools...)
+		definitions = append(e.toolRegistry.ToolDefinitions(), definitions...)
 	}
-	e.savedToolDefinitions = toolDefinitions(tools)
+	e.savedToolDefinitions = definitions
 
 	conv := newConversation(allMessages)
 	corrected := false

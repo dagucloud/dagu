@@ -67,6 +67,8 @@ func TestExecutor_LoadSkillRoundTrip(t *testing.T) {
 	for _, msg := range executor.GetMessages() {
 		assert.NotContains(t, msg.Content, "## Skills")
 	}
+	assert.Equal(t, "skills", executor.GetToolDefinitions()[0].Source)
+	assert.Equal(t, "refund", executor.GetSkillDefinitions()[0].Name)
 }
 
 // A secret value of the run in a skill description is masked in the request,

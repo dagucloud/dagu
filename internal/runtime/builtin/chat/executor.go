@@ -37,6 +37,7 @@ var _ executor.ChatMessageHandler = (*Executor)(nil)
 var _ executor.PushBackAware = (*Executor)(nil)
 var _ executor.SubRunProvider = (*Executor)(nil)
 var _ executor.ToolDefinitionProvider = (*Executor)(nil)
+var _ executor.SkillDefinitionProvider = (*Executor)(nil)
 
 // providerFactory builds a provider for one resolved model configuration.
 type providerFactory func(ctx context.Context, cfg *ir.LLMConfig) (llmpkg.Provider, error)
@@ -256,6 +257,12 @@ func (e *Executor) SetPushBackContext(inputs map[string]string, iteration int) {
 // This implements the SubRunProvider interface for UI drill-down functionality.
 func (e *Executor) GetSubRuns() []ir.SubDAGRun {
 	return e.collectedSubRuns
+}
+
+// GetSkillDefinitions returns the skills that the effective catalog offered to
+// the LLM or left out. This implements the SkillDefinitionProvider interface.
+func (e *Executor) GetSkillDefinitions() []ir.SkillDefinition {
+	return e.toolRegistry.SkillSet().Definitions()
 }
 
 // GetToolDefinitions returns the tool definitions that were available to the LLM.
@@ -616,7 +623,7 @@ func (e *Executor) runWithToolsForModel(ctx context.Context, provider llmpkg.Pro
 	tools := e.toolRegistry.ToLLMTools()
 
 	// Store tool definitions for UI visibility
-	e.savedToolDefinitions = toolDefinitions(tools)
+	e.savedToolDefinitions = e.toolRegistry.ToolDefinitions()
 
 	logger.Info(ctx, "Starting tool-enabled chat execution",
 		slog.Int("tool_count", len(tools)),

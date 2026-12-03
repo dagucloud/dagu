@@ -234,6 +234,12 @@ type ToolDefinitionProvider interface {
 	GetToolDefinitions() []ir.ToolDefinition
 }
 
+// SkillDefinitionProvider is implemented by executors that report the skills
+// that the effective catalog offered to the LLM or left out.
+type SkillDefinitionProvider interface {
+	GetSkillDefinitions() []ir.SkillDefinition
+}
+
 // UntrustedRunner is implemented by executors that can run an untrusted step
 // (Spec 103). Such an executor starts each process of the step through
 // untrusted.StartManagedProcess, which applies the rules of an untrusted step.
