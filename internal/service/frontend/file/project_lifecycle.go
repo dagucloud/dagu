@@ -43,20 +43,14 @@ type projectLifecycle struct {
 var _ apiv1.ProjectLifecycle = (*projectLifecycle)(nil)
 
 // NewProjectLifecycle returns what creates and deletes the projects of the
-// registry in paths.data_dir, for a process that serves no API. It reads
-// the default wiki only when its directory or the history it keeps in
-// paths.data_dir exists.
+// registry in paths.data_dir, for a process that serves no API. A delete
+// reads the default wiki's folders on disk, and opens its stores only when
+// its directory or the history it keeps in paths.data_dir exists then.
 func NewProjectLifecycle(cfg *config.Config, server *persisfile.ServerStores) (apiv1.ProjectLifecycle, error) {
 	registry := projectregistry.New(cfg.Paths.DataDir)
 	var wikis *projectWikis
-	if exists, err := defaultWikiExists(cfg); err != nil {
-		return nil, err
-	} else if exists {
-		shared, err := newWikiStore(cfg)
-		if err != nil {
-			return nil, err
-		}
-		wikis = newProjectWikis(cfg, registry, shared)
+	if cfg.Paths.WikiDir != "" {
+		wikis = newProjectWikis(cfg, registry, nil)
 	}
 	return newProjectLifecycle(cfg, server, registry, wikis, nil, nil), nil
 }
@@ -225,6 +219,18 @@ func (w *projectWikis) SettleHistory(ctx context.Context, p project.Project) err
 	if _, err := w.migratedRoots(ctx); err != nil {
 		return err
 	}
+	shared := w.shared
+	if shared == nil {
+		// Opening the stores makes the wiki directory, so a wiki with no
+		// directory and no history has nothing to move.
+		exists, err := defaultWikiExists(w.cfg)
+		if err != nil || !exists {
+			return err
+		}
+		if shared, err = newWikiStore(w.cfg); err != nil {
+			return err
+		}
+	}
 	paths, err := persisfile.ProjectStorePaths(w.cfg, p.Name)
 	if err != nil {
 		return err
@@ -239,5 +245,5 @@ func (w *projectWikis) SettleHistory(ctx context.Context, p project.Project) err
 	if err != nil {
 		return fmt.Errorf("wiki store in %s: %w", dir, err)
 	}
-	return w.shared.MoveHistory(ctx, w.inPlaceDirs(p.MigratedFrom), store)
+	return shared.MoveHistory(ctx, w.inPlaceDirs(p.MigratedFrom), store)
 }

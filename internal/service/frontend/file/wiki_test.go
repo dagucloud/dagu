@@ -585,3 +585,21 @@ func TestCLIDeleteSettlesHistoryWithoutWikiDir(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, revisions)
 }
+
+// TestCLIDeleteChecksWikiMadeLater: a delete from the CLI reads the default
+// wiki's folders when it checks them, so in-place pages written after the
+// CLI started, into a wiki that had no directory then, refuse the delete.
+func TestCLIDeleteChecksWikiMadeLater(t *testing.T) {
+	f := newWikiFixture(t)
+	ctx := t.Context()
+	require.NoError(t, os.RemoveAll(f.cfg.Paths.WikiDir))
+	require.NoError(t, os.RemoveAll(filepath.Join(f.cfg.Paths.DataDir, "wiki")))
+
+	lifecycle, err := NewProjectLifecycle(f.cfg, persisfile.NewServerStores(f.cfg))
+	require.NoError(t, err)
+	require.NoError(t, os.MkdirAll(filepath.Join(f.cfg.Paths.WikiDir, "ops"), 0o750))
+	require.NoError(t, os.WriteFile(filepath.Join(f.cfg.Paths.WikiDir, "ops", "runbook.md"), []byte("v1"), 0o600))
+
+	_, err = lifecycle.Delete(ctx, "ops", nil)
+	require.ErrorIs(t, err, project.ErrDeleteRefused)
+}
