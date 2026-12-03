@@ -78,9 +78,6 @@ func (r *secretReferenceResolver) CheckReferenceAccessibility(ctx context.Contex
 // ResolveStepReference fetches the value of a registry secret for the step
 // that lists it (Spec 103). The request names the step.
 func (r *secretReferenceResolver) ResolveStepReference(ctx context.Context, step string, ref secretref.Ref) (string, error) {
-	if step == "" {
-		return "", fmt.Errorf("secret %q: the request names no step", ref.Name)
-	}
 	run := r.run
 	run.StepName = step
 	return r.client.ResolveSecretReference(ctx, r.owner, ref, r.workspace, false, run)
