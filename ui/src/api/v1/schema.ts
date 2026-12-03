@@ -8881,7 +8881,7 @@ export interface components {
             agentSession?: components["schemas"]["AgentSession"];
             modelUsage?: components["schemas"]["StepModelUsage"];
             connection?: components["schemas"]["NodeConnection"];
-            /** @description Connections that caused the failure of the sub-DAG runs of the step's latest attempt, each named once, when each failed sub-DAG run of the step's workspace had one */
+            /** @description Connections that caused the failure of the sub-DAG runs of the step's latest attempt, each named once. Set only when every failed sub-DAG run is in the step's workspace and failed on a connection that needs attention */
             connectionCause?: string[];
         };
         /** @description Durable state for a managed coding-agent session */
