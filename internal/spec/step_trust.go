@@ -50,8 +50,9 @@ func buildStepTrust(s *step, result *ir.Step) ir.ErrorList {
 // runsLocalProcess reports whether the step runs a process of the host: the
 // command executor with a command or a script, or harness.run.
 func runsLocalProcess(step *ir.Step) bool {
+	// A step with nodes runs on each matched node, not on this host.
 	if step.HumanTask != nil || step.SubDAG != nil || step.Parallel != nil ||
-		step.Foreach != nil || step.Router != nil || step.Container != nil {
+		step.Foreach != nil || step.Router != nil || step.Container != nil || step.Nodes != nil {
 		return false
 	}
 	switch step.ExecutorConfig.Type {
@@ -144,8 +145,18 @@ func validateStepTrust(dag *ir.DAG, writtenEnv types.EnvValue) ir.ErrorList {
 		step := ts.step
 		// A step that the DAG container runs already failed buildStepTrust.
 		if step.IsUntrusted() && dag.Container != nil && step.ExecutorConfig.Type != "container" {
-			errs = append(errs, ir.NewValidationError(ts.path+".untrusted", step.Name,
+			errs = append(errs, ir.NewValidationError(ts.path+".untrusted", nil,
 				fmt.Errorf("untrusted step %q cannot run in the container of the DAG", step.Name)))
+		}
+		// The runtime path of an untrusted step is not yet tested for a
+		// handler or for the agent loop, so the key is refused there.
+		if step.IsUntrusted() && strings.HasPrefix(ts.path, "handler_on.") {
+			errs = append(errs, ir.NewValidationError(ts.path+".untrusted", nil,
+				fmt.Errorf("handler step %q: untrusted handler steps are not supported yet", step.Name)))
+		}
+		if step.IsUntrusted() && dag.IsAgent() {
+			errs = append(errs, ir.NewValidationError(ts.path+".untrusted", nil,
+				fmt.Errorf("step %q: untrusted steps are not supported in an agent DAG yet", step.Name)))
 		}
 		if step.IsUntrusted() && step.Secrets != nil {
 			errs = append(errs, ir.NewValidationError(ts.path+".secrets", step.Secrets,

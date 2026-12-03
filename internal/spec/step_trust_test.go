@@ -529,6 +529,74 @@ steps:
 			wants: []string{"foreach.steps[0].untrusted", `the key "untrusted" is not valid in a step of foreach.steps`},
 		},
 		{
+			name: "untrusted on a step with nodes",
+			yaml: `
+steps:
+  - id: verify
+    untrusted: true
+    nodes: [web]
+    run: ./test.sh
+`,
+			wants: []string{"untrusted is valid only on a step with run, command or script"},
+		},
+		{
+			name: "untrusted on a step that the DAG ssh runs",
+			yaml: `
+ssh:
+  user: bot
+  host: example.com
+steps:
+  - id: verify
+    untrusted: true
+    run: ./test.sh
+`,
+			wants: []string{"untrusted is valid only on a step with run, command or script"},
+		},
+		{
+			name: "untrusted on a foreach step",
+			yaml: `
+steps:
+  - id: each
+    untrusted: true
+    foreach:
+      items: [a, b]
+      steps:
+        - id: body
+          run: echo ${foreach.item}
+`,
+			wants: []string{"untrusted is valid only on a step with run, command or script"},
+		},
+		{
+			name: "untrusted on a handler step",
+			yaml: `
+steps:
+  - id: build
+    run: echo hi
+handler_on:
+  exit:
+    untrusted: true
+    run: ./cleanup.sh
+`,
+			wants: []string{"field 'handler_on.exit.untrusted'", "untrusted handler steps are not supported yet"},
+		},
+		{
+			name: "untrusted on a step of an agent DAG",
+			yaml: `
+type: agent
+llm:
+  provider: anthropic
+  model: claude-opus-5
+steps:
+  - id: verify
+    untrusted: true
+    run: ./test.sh
+tasks:
+  - name: verified
+    description: The tests pass.
+`,
+			wants: []string{"field 'steps[0].untrusted'", `step "verify": untrusted steps are not supported in an agent DAG yet`},
+		},
+		{
 			name: "untrusted is a boolean",
 			yaml: `
 steps:
@@ -602,6 +670,42 @@ handler_on:
 	assert.False(t, dag.SecretScopeOf(dag.Steps[1]).Allows("GIT_TOKEN"), "a step with no list gets no secret")
 	assert.True(t, dag.SecretScopeOf(dag.Steps[0]).Allows("GIT_TOKEN"))
 	assert.False(t, dag.SecretScopeOf(dag.Steps[0]).Allows("API_KEY"))
+}
+
+// The loader marks the steps with untrusted: true, and such a step makes the
+// step scope: it gets no secret, and a step with no list gets none either.
+func TestStepTrustBuildUntrusted(t *testing.T) {
+	t.Parallel()
+
+	dag, err := spec.LoadYAML(t.Context(), []byte(trustSecrets+`
+steps:
+  - id: verify
+    untrusted: true
+    run: ./test.sh
+  - id: script
+    untrusted: true
+    script: ./test.sh
+  - id: agent
+    untrusted: true
+    action: harness.run
+    with:
+      provider: claude
+      prompt: fix the tests
+  - id: opted_out
+    untrusted: false
+    run: echo hi
+  - id: plain
+    run: echo hi
+`))
+	require.NoError(t, err)
+	untrusted := map[string]bool{}
+	for _, step := range dag.Steps {
+		untrusted[step.Name] = step.Untrusted
+	}
+	assert.Equal(t, map[string]bool{"verify": true, "script": true, "agent": true, "opted_out": false, "plain": false}, untrusted)
+	assert.True(t, dag.SecretStepScope)
+	assert.False(t, dag.SecretScopeOf(dag.Steps[0]).Allows("GIT_TOKEN"), "an untrusted step gets no secret")
+	assert.False(t, dag.SecretScopeOf(dag.Steps[4]).Allows("GIT_TOKEN"), "a step with no list gets no secret")
 }
 
 // A DAG with no list keeps Spec 069: each step gets each secret, and a
