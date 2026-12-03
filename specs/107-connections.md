@@ -116,7 +116,9 @@ Implemented so far:
 - [CLI](#cli): `dagu connection providers`, `add google`, `add oauth2`,
   `add mcp`, `list`, `show`, `test`, `reconnect`, `remove`, `tools`,
   `call`, and `apps list` and `apps remove`, without `--notifications`,
-  through a remote context or this host's server.
+  through a remote context or this host's server. `add google` takes no
+  `--service-account` or `--subject` yet, and `add microsoft` comes with
+  the Microsoft presets.
 - [Import](#import) of a refresh token into an `oauth2` connection, in
   `POST /connections/{name}/import` and `dagu connection import --app`,
   on an existing `oauth2` app; no client file registers an app yet.
@@ -199,7 +201,8 @@ they record otherwise,
 
 [Service Presets](#service-presets) lists the scope sets of the Google
 presets only. The parts that compile the Microsoft presets (C20 and C21)
-add their scope sets to that section.
+add their scope sets to that section. The binary compiles every Google
+preset but `mailbox`, which lands with the mail presets.
 
 A DAG that names no connection behaves as it does without this spec, with
 these exceptions:
@@ -952,8 +955,10 @@ Each of these fails the session.
 
 - `dagu connection import` and `POST /connections/{name}/import` create a
   connection from an existing refresh token, with no consent. The import
-  takes an existing app, or registers one from a client file, which needs
-  `admin`.
+  takes an existing `oauth2` app, the connection's scopes and bound
+  hosts, and the grant a reconnect signs in with, `authorization_code` or
+  `device_code`. Registering an app from a client file, which needs
+  `admin`, is not implemented yet.
 - The import fetches a token with the imported refresh token. When the
   provider accepts it, the connection is created `connected`, with
   `generation` 1, and `account`, `account_id`, and granted scopes read from
@@ -1365,16 +1370,16 @@ The owning specs define each field. Every use follows these rules.
 | --- | --- |
 | `mcp.call` | `connection` replaces `url` and `headers.Authorization`. With a `google` or `microsoft` connection, `server` names a preset. With an `mcp` connection, `server` is not allowed. A `url` must be on the bound hosts. `headers` may not set `Authorization`. An `auth` error carries the connection's name, and `reconnect_required` when it needs reconnecting |
 | `http.request` | The token is added only to an HTTPS request to a bound host. `connection` cannot be combined with `debug: true`, `skip_tls_verify: true`, `headers.Authorization`, `headers.Host`, or a URL in `command` or `args`. A 401 after a redirect is not resent. `connection` takes no `mcp` connection, whose token is only for its MCP server |
-| Mail accounts, a DAG's `smtp`, and the notification SMTP settings | `connection` replaces `oauth` and `password`, and takes a `google` or `microsoft` connection. A `provider` that differs from the connection's fails when the account is used. With `connection`, a mail account takes no `imap` or `smtp` block, and `smtp` takes no host or port. Gmail API actions need `gmail` with `write`. Google SMTP, Microsoft mail, and Microsoft SMTP need `mailbox` |
+| Mail accounts, a DAG's `smtp`, and the notification SMTP settings | `connection` replaces `oauth` and `password`. Until the mail presets land, it takes a connection of any provider but `microsoft` and `mcp`, such as a generic `oauth2` one, and the servers stay in the configuration: a mail account keeps its `imap` and `smtp` blocks, or its `provider`'s servers, and takes no `skip_tls_verify` or `tls_cert_sha256` in them; `smtp` keeps `host` and `port`, and needs `host` and `username`. Each server's host must be a bound host. A DAG's `smtp` without `port` uses 587. No address is checked against the connection's account. With the mail presets, a `google` or `microsoft` connection's presets give the servers: a mail account with one takes no `imap` or `smtp` block, and `smtp` takes no host or port. A `provider` that differs from the connection's fails when the account is used. Gmail API actions need `gmail` with `write`. Google SMTP, Microsoft mail, and Microsoft SMTP need `mailbox` |
 | `connection` secret provider | Works only when `allow_token_export` is set. The token stays valid for at least 50 minutes, or half the provider's token lifetime when that is shorter. Its value is masked like any secret. `options.service`, when set, names one of the connection's services; for a Microsoft connection it selects the resource. No other option is allowed |
 
 - Every `mcp.call`, with or without a connection, fails on HTTP 429 with
   kind `rate_limited`, the provider's message, and any `Retry-After`.
-- A mail address fits a connection when it is the account of a Google user
-  connection, the `subject` of a service account or client credentials
-  connection, or any address a Microsoft delegated connection can open,
-  which Microsoft enforces. A step's `from` on a Google user connection may
-  name a send-as address of the account.
+- With the mail presets, a mail address fits a connection when it is the
+  account of a Google user connection, the `subject` of a service account
+  or client credentials connection, or any address a Microsoft delegated
+  connection can open, which Microsoft enforces. A step's `from` on a
+  Google user connection may name a send-as address of the account.
 - An address that does not fit fails the step or notification, and the
   error names the address and the account or `subject`.
 
@@ -1518,12 +1523,13 @@ dagu connection add google NAME --service-account KEY --subject ADDRESS
 dagu connection add google NAME --app APP --subject ADDRESS
 dagu connection add microsoft NAME --services mail,calendar [--device-code]
 dagu connection add mcp NAME --url URL [--app APP | --client cimd|dcr] [--scopes a,b] [--no-browser]
-dagu connection add oauth2 [NAME] --scopes a,b --bound-host HOST [--grant client_credentials | --device-code] \
+dagu connection add oauth2 [NAME] --scopes a,b --bound-host HOST \
+    [--grant authorization_code|device_code|client_credentials | --device-code] \
     [--app APP | --token-url URL [--authorize-url URL] [--revoke-url URL] [--device-url URL] --client-id ID \
     [--client-secret-stdin] [--client-type web|desktop] [--no-pkce] [--token-auth basic|post]] \
     [--no-browser]
-dagu connection import NAME --provider P --client-file FILE --refresh-token-stdin
-dagu connection import NAME --app APP --scopes a,b --bound-host HOST [--device-code] [--refresh-token-stdin]
+dagu connection import NAME --app APP --scopes a,b --bound-host HOST [--device-code] [--refresh-token-stdin] \
+    [--workspace W]
 dagu connection list
 dagu connection show NAME
 dagu connection test NAME
@@ -1535,9 +1541,16 @@ dagu connection apps list
 dagu connection apps remove APP
 ```
 
+- `add microsoft`, `add google` with `--service-account` or `--subject`,
+  and `--notifications` are not implemented yet, as [Status](#status)
+  states.
 - `connections` is an alias of `connection`.
 - A command acts in the context's workspace, or in the one `--workspace`
   names. `--notifications` acts on the notification connection.
+- `import` takes an existing `oauth2` app with `--app`, the connection's
+  scopes and bound hosts, and, with `--device-code`, a reconnect in
+  device code mode. It reads the refresh token without echo on a
+  terminal, and from a redirected stdin only with `--refresh-token-stdin`.
 - The group works against a remote server through a context. With the
   local context it calls the REST API of the server that the host's
   configuration describes, at `localhost` when that server binds every
@@ -1569,9 +1582,9 @@ dagu connection apps remove APP
   loopback mode needs a browser on the CLI's host, and for a `public`
   client, which signs in in device code mode. Another client takes the
   server's choice.
-- `add oauth2 --device-code` creates a `device_code` connection, and with
-  the endpoint flags registers a `public` client with `--device-url` and
-  no secret. In device code mode, `add` and `reconnect` print the
+- `add oauth2 --device-code`, or `--grant device_code`, creates a
+  `device_code` connection, and with the endpoint flags registers a
+  `public` client with `--device-url` and no secret. In device code mode, `add` and `reconnect` print the
   verification URI and the user code, and the URI that holds the code
   when it differs, and wait for the session as in other modes.
 - Until the account is confirmed, an interrupt, a declined account, or a
@@ -1768,9 +1781,13 @@ Token issuance is not audited. No audit entry holds a secret.
   `http.request` URL off the bound hosts or not HTTPS, or a Google MCP
   preset on a user connection whose app lacks `agent`, fails the run before
   its first step, naming the connection.
-- A mail account with `connection` and an `imap` or `smtp` block, or an
-  `smtp` with `connection` and a host or port, fails validation, naming the
-  field.
+- A mail account with `connection` and `password` or `oauth`, or with
+  `skip_tls_verify` or `tls_cert_sha256` in its `imap` or `smtp` block,
+  fails validation, naming the field. So does an `smtp` with `connection`
+  and `password` or `oauth`, or without `host` or `username`. With the
+  mail presets, a mail account with a `google` or `microsoft` connection
+  and an `imap` or `smtp` block, or such an `smtp` with a host or port,
+  fails validation too.
 - An `mcp.call` with `connection` and a `headers.Authorization`, or an
   `http.request` with `connection` and `debug: true`,
   `skip_tls_verify: true`, `headers.Authorization`, `headers.Host`, or a
@@ -1910,6 +1927,36 @@ resolution, naming `work-google`. With it, `GOOGLE_TOKEN` holds a token
 valid for at least 50 minutes, and its value is masked in the step's log.
 
 ### Mail
+
+Until the mail presets land, a mail account and `smtp` name their
+servers. Here `ops-imap` is an `oauth2` connection in `ops` whose bound
+hosts are `imap.example.com` and `smtp.example.com`:
+
+```yaml
+labels:
+  - workspace=ops
+mail_accounts:
+  ops@example.com:
+    connection: ops-imap
+    imap:
+      host: imap.example.com
+    smtp:
+      host: smtp.example.com
+smtp:
+  connection: ops-imap
+  host: smtp.example.com
+  username: ops@example.com
+```
+
+- Mail actions for `ops@example.com` sign in with `ops-imap`'s token to
+  `imap.example.com:993` and `smtp.example.com:465` over TLS, and a
+  `mail.send` without `with.mailbox` to `smtp.example.com:587` over
+  STARTTLS, each with a verified certificate.
+- A server whose host is not one of `ops-imap`'s bound hosts fails the
+  step that uses it before the server receives a token.
+- Without `host` or `username`, the DAG's `smtp` fails validation.
+
+With the mail presets, a `google` connection's presets give the servers:
 
 ```yaml
 labels:
