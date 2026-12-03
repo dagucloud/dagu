@@ -321,9 +321,17 @@ func stopDAGIfRunning(ctx context.Context, cli runtime.Manager, dag *ir.DAG, dag
 	return nil
 }
 
+// stopRunningDAG stops a run that read as running and returns once it no
+// longer runs.
 func stopRunningDAG(ctx context.Context, cli runtime.Manager, dag *ir.DAG, dagRunID string, local bool) error {
 	const stopPollInterval = 100 * time.Millisecond
 	for {
+		if err := cli.Stop(ctx, dag, dagRunID); err != nil {
+			return err
+		}
+
+		time.Sleep(stopPollInterval)
+
 		running, err := isStillRunning(ctx, cli, dag, dagRunID, local)
 		if err != nil {
 			return err
@@ -332,30 +340,24 @@ func stopRunningDAG(ctx context.Context, cli runtime.Manager, dag *ir.DAG, dagRu
 		if !running {
 			return nil
 		}
-
-		if err := cli.Stop(ctx, dag, dagRunID); err != nil {
-			return err
-		}
-
-		time.Sleep(stopPollInterval)
 	}
 }
 
-// isStillRunning reports whether the run has yet to stop. A local run counts
-// as running only while its socket answers, or while its process record is
-// fresh and its saved status reads running. It leaves its socket only after
-// it saves its final status, and then closes its status file. The close
-// replaces the file, and on Windows a read at that moment finds no status,
-// which a read of the saved status alone would report as an error.
+// isStillRunning reports whether the run has yet to stop. A local run saves
+// its final status and leaves its socket before it closes its status file.
+// The close replaces the file, and on Windows a read at that moment finds no
+// status. A local run whose status cannot be read has therefore stopped,
+// unless its socket answers or its process record is fresh with a running
+// status.
 func isStillRunning(ctx context.Context, cli runtime.Manager, dag *ir.DAG, dagRunID string, local bool) (bool, error) {
-	if local {
-		return cli.IsRunning(ctx, dag, dagRunID), nil
-	}
 	dagStatus, err := cli.GetCurrentStatus(ctx, dag, dagRunID)
-	if err != nil {
-		return false, fmt.Errorf("failed to get current status: %w", err)
+	if err == nil {
+		return dagStatus.Status == ir.Running, nil
 	}
-	return dagStatus.Status == ir.Running, nil
+	if local && !cli.IsRunning(ctx, dag, dagRunID) {
+		return false, nil
+	}
+	return false, fmt.Errorf("failed to get current status: %w", err)
 }
 
 // requireWorkerOnline fails unless the coordinator answers and the worker

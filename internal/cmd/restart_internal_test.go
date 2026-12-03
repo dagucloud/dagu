@@ -7,11 +7,13 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"os"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/dagucloud/dagu/v2/internal/cmn/procutil"
 	"github.com/dagucloud/dagu/v2/internal/cmn/sock"
 	"github.com/dagucloud/dagu/v2/internal/dispatch"
 	"github.com/dagucloud/dagu/v2/internal/ir"
@@ -93,4 +95,38 @@ func TestStopDAGIfRunningUnreadableStatus(t *testing.T) {
 	t.Cleanup(func() { _ = server.Shutdown(context.Background()) })
 
 	require.NoError(t, stopDAGIfRunning(th.Context, th.DAGRunMgr, dag.DAG, runID))
+}
+
+// A run whose process lives without a socket or a fresh process record reads
+// as running through its process identity. A restart asks it to stop and
+// waits until it stops.
+func TestStopDAGIfRunningStaleHeartbeat(t *testing.T) {
+	t.Parallel()
+
+	pidStartedAt, ok := procutil.StartTime(os.Getpid())
+	if !ok {
+		t.Skip("the start time of a process cannot be read on this host")
+	}
+	th := test.Setup(t)
+	dag := th.DAG(t, "steps:\n  - run: echo hold\n")
+	const runID = "stale-heartbeat"
+	// A run that started a minute ago is past the startup grace of a repair.
+	startedAt := time.Now().Add(-time.Minute)
+	attempt, err := th.DAGRunRepository.CreateAttempt(th.Context, dag.DAG, startedAt, runID, persis.DAGRunCreateAttemptOptions{})
+	require.NoError(t, err)
+	require.NoError(t, attempt.Open(th.Context))
+	t.Cleanup(func() { _ = attempt.Close(th.Context) })
+	status := ir.NewStatusBuilder(dag.DAG).Create(runID, ir.Running, os.Getpid(), startedAt,
+		ir.WithAttemptID(attempt.ID()), ir.WithWorkerID("local"), ir.WithPIDStartedAt(pidStartedAt))
+	require.NoError(t, attempt.Write(th.Context, status))
+
+	stopped := make(chan error, 1)
+	go func() { stopped <- stopDAGIfRunning(th.Context, th.DAGRunMgr, dag.DAG, runID) }()
+	require.Eventually(t, func() bool {
+		aborting, err := attempt.IsAborting(th.Context)
+		return err == nil && aborting
+	}, 10*time.Second, 10*time.Millisecond, "the restart did not ask the run to stop")
+	status.Status = ir.Aborted
+	require.NoError(t, attempt.Write(th.Context, status))
+	require.NoError(t, <-stopped)
 }
