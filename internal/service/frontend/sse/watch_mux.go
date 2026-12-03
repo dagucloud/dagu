@@ -97,17 +97,21 @@ func (m *watchMux) Close() {
 }
 
 // hold watches path for c. The caller holds m.mu.
+//
+// A directory watcher holds a path it already holds again only when the
+// directory was made again or events were dropped, so the watch is added
+// again: the earlier one may have gone with the directory it watched.
 func (m *watchMux) hold(c *directoryWatcher, path string) error {
 	holders := m.holders[path]
-	if slices.Contains(holders, c) {
-		return nil
-	}
-	if len(holders) == 0 {
-		if err := m.watcher.Add(path); err != nil {
+	held := slices.Contains(holders, c)
+	if len(holders) == 0 || held {
+		if err := m.watcher.Add(path); err != nil && !held {
 			return err
 		}
 	}
-	m.holders[path] = append(holders, c)
+	if !held {
+		m.holders[path] = append(holders, c)
+	}
 	return nil
 }
 
@@ -140,25 +144,27 @@ func (m *watchMux) releaseAll(c *directoryWatcher) {
 	}
 }
 
-// forget drops the holds on a removed or renamed directory and on the
-// directories below it, so a directory made again at one of those paths is
-// watched anew. The caller holds m.mu.
+// forget drops the holds on a removed or renamed directory, and on the
+// directories below it, that are no longer directories. A directory that
+// exists again keeps its holds, since the removal can be dispatched after the
+// directory was made again and watched. The caller holds m.mu.
 func (m *watchMux) forget(path string) {
 	if _, ok := m.holders[path]; !ok {
 		return
 	}
 	for held := range m.holders {
-		if isWithin(held, path) {
+		if isWithin(held, path) && !isDir(held) {
 			delete(m.holders, held)
 			_ = m.watcher.Remove(held)
 		}
 	}
 }
 
-// resync brings the holds up to date after dropped events, which may have
-// included the removal of a held directory. A held path that is no longer a
-// directory is forgotten, and the others are added again, so a directory
-// made again at a held path gets a watch of its own.
+// resync brings the watches up to date after dropped events, which may have
+// included the removal or creation of directories. Held paths that are no
+// longer directories are forgotten, and every directory watcher adds the
+// watches of its scope again, which also watches the directories made
+// while events were dropped.
 func (m *watchMux) resync() {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -169,9 +175,12 @@ func (m *watchMux) resync() {
 		if !isDir(path) {
 			delete(m.holders, path)
 			_ = m.watcher.Remove(path)
-			continue
 		}
-		_ = m.watcher.Add(path)
+	}
+	for _, c := range m.consumers {
+		// A scope that cannot be walked again keeps the watches it has; the
+		// overflow resets the stream either way.
+		_ = c.rewatch()
 	}
 }
 

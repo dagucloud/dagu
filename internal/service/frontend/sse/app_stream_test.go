@@ -127,21 +127,29 @@ func writeBaseConfig(t *testing.T, service *AppStreamService, path string) {
 	}
 }
 
-// recordingFileWatcher records the paths added to it and delivers the errors
-// sent on errs.
+// recordingFileWatcher records the paths added to it, keeps the set of
+// watched paths, and delivers the errors sent on errs.
 type recordingFileWatcher struct {
-	added []string
-	errs  chan error
+	added   []string
+	watched map[string]bool
+	errs    chan error
 }
 
 func (*recordingFileWatcher) Events() <-chan fsnotify.Event { return nil }
 func (w *recordingFileWatcher) Errors() <-chan error        { return w.errs }
 func (w *recordingFileWatcher) Add(name string) error {
 	w.added = append(w.added, name)
+	if w.watched == nil {
+		w.watched = make(map[string]bool)
+	}
+	w.watched[name] = true
 	return nil
 }
-func (*recordingFileWatcher) Remove(string) error { return nil }
-func (*recordingFileWatcher) Close() error        { return nil }
+func (w *recordingFileWatcher) Remove(name string) error {
+	delete(w.watched, name)
+	return nil
+}
+func (*recordingFileWatcher) Close() error { return nil }
 
 // recordedEvents collects the events that a directory watcher reports, named
 // by their paths relative to its root.
@@ -291,15 +299,17 @@ func TestSharedWatcherRewatchesRecreatedDir(t *testing.T) {
 	}
 }
 
-// Dropped events can hide the removal of a watched directory. The overflow
-// adds the held directories again, so one made again in the meantime is
-// watched, and forgets the removed ones, so they are watched once made again.
+// Dropped events can hide the removal and creation of directories. After an
+// overflow, every directory in scope is watched: one made while events were
+// dropped, one made again whose earlier removal is dispatched only after the
+// overflow, and one removed and made again later.
 func TestSharedWatcherOverflowRewatches(t *testing.T) {
 	t.Parallel()
 
 	root := t.TempDir()
 	recreated := filepath.Join(root, "recreated")
 	removed := filepath.Join(root, "removed")
+	created := filepath.Join(root, "created")
 	require.NoError(t, os.Mkdir(recreated, 0o750))
 	require.NoError(t, os.Mkdir(removed, 0o750))
 	errs := make(chan error)
@@ -310,29 +320,27 @@ func TestSharedWatcherOverflowRewatches(t *testing.T) {
 	watcher := newOneLevelDirectoryWatcher(mux, root, false, func(string, string, fsnotify.Op) {}, func(string) {})
 	require.NoError(t, watcher.Start(t.Context()))
 
+	// None of these changes is dispatched. A watch ends with the directory
+	// it was added on, as inotify's does.
 	require.NoError(t, os.Remove(recreated))
+	delete(recorder.watched, recreated)
 	require.NoError(t, os.Mkdir(recreated, 0o750))
 	require.NoError(t, os.Remove(removed))
+	delete(recorder.watched, removed)
+	require.NoError(t, os.Mkdir(created, 0o750))
 	errs <- fsnotify.ErrEventOverflow
 	select {
 	case <-resets:
 	case <-time.After(5 * time.Second):
 		t.Fatal("the overflow did not reset the stream")
 	}
+	mux.dispatch(fsnotify.Event{Name: recreated, Op: fsnotify.Remove})
 	require.NoError(t, os.Mkdir(removed, 0o750))
 	mux.dispatch(fsnotify.Event{Name: removed, Op: fsnotify.Create})
 
-	adds := func(path string) int {
-		count := 0
-		for _, added := range recorder.added {
-			if added == path {
-				count++
-			}
-		}
-		return count
+	for _, dir := range []string{recreated, removed, created} {
+		assert.True(t, recorder.watched[dir], "%s is not watched", dir)
 	}
-	assert.Equal(t, 2, adds(recreated), "the directory made again during the overflow is watched again")
-	assert.Equal(t, 2, adds(removed), "the directory removed during the overflow is watched once made again")
 }
 
 func TestDirectoryWatcherStopIsIdempotent(t *testing.T) {

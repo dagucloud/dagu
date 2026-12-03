@@ -338,6 +338,21 @@ func (w *directoryWatcher) awaitRoot() error {
 	return w.attachRoot()
 }
 
+// rewatch adds the watches of the scope again, including those of
+// directories whose creation was not seen.
+func (w *directoryWatcher) rewatch() error {
+	if w.awaitDir == "" {
+		return w.addRootWatches()
+	}
+	if err := w.awaitRoot(); err != nil {
+		return err
+	}
+	if w.awaitDir != "" {
+		return w.mux.hold(w, w.awaitDir)
+	}
+	return nil
+}
+
 // attachRoot moves the watch from the awaited ancestor to the root that
 // appeared.
 func (w *directoryWatcher) attachRoot() error {
