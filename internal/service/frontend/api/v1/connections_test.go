@@ -1042,9 +1042,9 @@ func TestConnectionEndpointRoles(t *testing.T) {
 	}
 	// Every connection operation of the OpenAPI document has a row, so one
 	// added later cannot go unchecked.
-	swagger, err := apigen.GetSwagger()
+	spec, err := apigen.GetSpec()
 	require.NoError(t, err)
-	for path, item := range swagger.Paths.Map() {
+	for path, item := range spec.Paths.Map() {
 		if !slices.ContainsFunc([]string{"/connections", "/connection-", "/oauth-apps", "/notification-settings/connection"},
 			func(prefix string) bool { return strings.HasPrefix(path, prefix) }) {
 			continue

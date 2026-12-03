@@ -192,12 +192,12 @@ func TestRemoteNodeAuthorization(t *testing.T) {
 // one added later is checked too.
 func TestRemoteNodeRefusesConnections(t *testing.T) {
 	t.Parallel()
-	swagger, err := api.GetSwagger()
+	spec, err := api.GetSpec()
 	require.NoError(t, err)
 	admin := &auth.User{Role: auth.RoleAdmin, WorkspaceAccess: auth.AllWorkspaceAccess()}
 	params := strings.NewReplacer("{appId}", "app-1", "{name}", "work", "{tool}", "whoami", "{call}", "call-1")
 	var checked int
-	for path, item := range swagger.Paths.Map() {
+	for path, item := range spec.Paths.Map() {
 		if !connectionAPIPath(path) {
 			continue
 		}
