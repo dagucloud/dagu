@@ -59,12 +59,13 @@ Implemented so far:
   local run and on a worker, with its [Run Records](#run-records) and
   [Masking](#masking). A step asks for the connection's only resource, so
   a Microsoft connection sends no token until the Microsoft presets land.
+  An `mcp` connection fails the step before any request.
 - `mail_accounts.<address>.connection`
   ([Declared Connections](#declared-connections),
   [Checks at Use](#checks-at-use), [Binding](#binding),
   [Rejected Tokens](#rejected-tokens)), in a local run and on a worker.
   Until the mail presets land, it takes a connection of any provider but
-  `microsoft`, keeps the account's `imap` and `smtp` blocks, whose hosts
+  `microsoft` and `mcp`, keeps the account's `imap` and `smtp` blocks, whose hosts
   must be bound hosts, and checks no address against the account. With the
   switch off, a step that uses the account fails, not the run. A step
   whose `with.mailbox` is a reference records no connection in its node
@@ -1363,7 +1364,7 @@ The owning specs define each field. Every use follows these rules.
 | Consumer | Rules |
 | --- | --- |
 | `mcp.call` | `connection` replaces `url` and `headers.Authorization`. With a `google` or `microsoft` connection, `server` names a preset. With an `mcp` connection, `server` is not allowed. A `url` must be on the bound hosts. `headers` may not set `Authorization`. An `auth` error carries the connection's name, and `reconnect_required` when it needs reconnecting |
-| `http.request` | The token is added only to an HTTPS request to a bound host. `connection` cannot be combined with `debug: true`, `skip_tls_verify: true`, `headers.Authorization`, `headers.Host`, or a URL in `command` or `args`. A 401 after a redirect is not resent |
+| `http.request` | The token is added only to an HTTPS request to a bound host. `connection` cannot be combined with `debug: true`, `skip_tls_verify: true`, `headers.Authorization`, `headers.Host`, or a URL in `command` or `args`. A 401 after a redirect is not resent. `connection` takes no `mcp` connection, whose token is only for its MCP server |
 | Mail accounts, a DAG's `smtp`, and the notification SMTP settings | `connection` replaces `oauth` and `password`, and takes a `google` or `microsoft` connection. A `provider` that differs from the connection's fails when the account is used. With `connection`, a mail account takes no `imap` or `smtp` block, and `smtp` takes no host or port. Gmail API actions need `gmail` with `write`. Google SMTP, Microsoft mail, and Microsoft SMTP need `mailbox` |
 | `connection` secret provider | Works only when `allow_token_export` is set. The token stays valid for at least 50 minutes, or half the provider's token lifetime when that is shorter. Its value is masked like any secret. `options.service`, when set, names one of the connection's services; for a Microsoft connection it selects the resource. No other option is allowed |
 
@@ -1776,6 +1777,10 @@ Token issuance is not audited. No audit entry holds a secret.
   `command` or `args`, fails validation.
 - An `http.request` URL from a reference that is off the bound hosts or not
   HTTPS fails the step before any request.
+- An `mcp` connection in `http.request`, a mail account, or `smtp` fails
+  the step, or the notification, before any server receives its token.
+  The error names the field and says the token is only for the
+  connection's MCP server, which `mcp.call` calls.
 - A redirect that [Binding](#binding) does not allow fails the request.
 - A `connection` secret on a connection without `allow_token_export` fails
   the run at secret resolution, naming the connection. So does one whose

@@ -51,8 +51,9 @@ type Token struct {
 }
 
 // Resolve returns the token of the connection named name among conns. It
-// fails when conns is nil, when the connection does not resolve, and for a
-// Microsoft connection, whose service presets select its token.
+// fails when conns is nil, when the connection does not resolve, for a
+// Microsoft connection, whose service presets select its token, and for an
+// mcp connection, whose token is for its MCP server alone.
 func Resolve(ctx context.Context, conns broker.Connections, name string) (*Token, error) {
 	if conns == nil {
 		return nil, fmt.Errorf("connection %q: connections are not available to this run", name)
@@ -63,6 +64,9 @@ func Resolve(ctx context.Context, conns broker.Connections, name string) (*Token
 	}
 	if conn.Provider == connection.ProviderMicrosoft {
 		return nil, fmt.Errorf("connection %q: mail cannot use a Microsoft connection yet", name)
+	}
+	if conn.Provider == connection.ProviderMCP {
+		return nil, fmt.Errorf("connection %q: mail cannot use an %s connection; its token is only for its MCP server, which mcp.call calls", name, connection.ProviderMCP)
 	}
 	return &Token{source: conns, conn: conn}, nil
 }
