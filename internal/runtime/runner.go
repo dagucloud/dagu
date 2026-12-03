@@ -329,6 +329,12 @@ func (r *Runner) Run(ctx context.Context, plan *Plan, progressCh chan ProgressUp
 		}
 	}
 
+	// The deadline of ctx ends the run as a stop does, whether it ends the
+	// steps before or after a stop is requested.
+	if errors.Is(parentCtx.Err(), context.DeadlineExceeded) && r.stoppedEarly(plan) {
+		r.setCanceled()
+	}
+
 	// Collect final metrics
 	r.metrics.totalExecutionTime = time.Since(r.metrics.startTime)
 

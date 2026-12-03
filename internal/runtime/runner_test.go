@@ -886,7 +886,7 @@ func TestRunner(t *testing.T) {
 		require.Equal(t, 2, node.State().RetryCount) // 2 retry
 	})
 	// A step that fails with an error of its own once the run's deadline
-	// passes, as a killed process does, is not retried: the deadline ends
+	// passes, as a killed process does, is not retried: the deadline aborts
 	// the run.
 	t.Run("RunDeadlineSkipsRetry", func(t *testing.T) {
 		t.Parallel()
@@ -903,15 +903,18 @@ func TestRunner(t *testing.T) {
 				withRetryPolicy(3, 0),
 			),
 		)
-		ctx, cancel := context.WithTimeout(plan.Context, 100*time.Millisecond)
+		deadlineCtx, cancel := context.WithTimeout(plan.Context, 100*time.Millisecond)
 		defer cancel()
-		plan.Context = ctx
+		plan.Context = deadlineCtx
+		ctx := dagPreconditionContext(r, plan)
 
-		result := plan.assertRun(t, ir.Failed)
+		err := r.runner.Run(ctx, plan.Plan, nil)
 
-		require.ErrorIs(t, result.Error, context.DeadlineExceeded)
-		result.assertNodeStatus(t, "1", ir.NodeAborted)
-		require.Zero(t, result.nodeByName(t, "1").State().RetryCount)
+		require.ErrorIs(t, err, context.DeadlineExceeded)
+		assert.Equal(t, ir.Aborted, r.runner.Status(ctx, plan.Plan))
+		node := plan.GetNodeByName("1")
+		assert.Equal(t, ir.NodeAborted, node.State().Status)
+		assert.Zero(t, node.State().RetryCount)
 	})
 	t.Run("RetryPolicyFailMarkSuccess", func(t *testing.T) {
 		t.Parallel()

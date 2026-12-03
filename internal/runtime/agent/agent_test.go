@@ -1539,10 +1539,10 @@ steps:
 		require.NoError(t, err)
 		require.Equal(t, ir.Aborted, status.Status)
 	})
-	// The deadline reaches the steps only after the run is stopped, so a run
-	// whose steps would see a passed deadline before its context ends still
-	// ends aborted and does not choose the failure handler.
-	t.Run("DeadlineReachesStepsAfterStop", func(t *testing.T) {
+	// The steps' context, with a timer of its own for the run's deadline,
+	// can end the steps before the run's context ends and stops the run. The
+	// run still ends aborted on the deadline, without the failure handler.
+	t.Run("StepsDeadlineAborts", func(t *testing.T) {
 		t.Parallel()
 		th := test.Setup(t)
 		executorType, started := registerContextBoundExecutor(t)
@@ -1555,13 +1555,12 @@ handler_on:
 `)
 		dag.Steps[0].ExecutorConfig = ir.ExecutorConfig{Type: executorType}
 		dagAgent := dag.Agent()
-		ctx := newEarlyDeadlineContext(dagAgent.Context, time.Now())
+		ctx := newEarlyDeadlineContext(dagAgent.Context, time.Now().Add(200*time.Millisecond))
 		defer ctx.expire()
 		done := make(chan error, 1)
 		go func() { done <- dagAgent.Run(ctx) }()
 
 		waitForCancel(t, started, agentRunStartTimeout())
-		ctx.expire()
 		select {
 		case err := <-done:
 			require.ErrorIs(t, err, context.DeadlineExceeded)
