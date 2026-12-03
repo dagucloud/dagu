@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/humantask"
+	filedagrun "github.com/dagucloud/dagu/v2/internal/persis/file/dagrun"
 	"github.com/spf13/cobra"
 )
 
@@ -252,11 +253,12 @@ func runHumanTaskPushBackWith(ctx *Context, args []string, deps humanTaskComplet
 }
 
 // humanTaskRetryHint tells how to retry a stored request whose resume was not
-// queued. A timeout usually means an interrupted command left the DAG-run
-// locked, and that lock expires only after about 30 seconds.
+// queued. A timeout usually means an interrupted command left the lock shared
+// by every run of the DAG, which expires only after it goes stale.
 func humanTaskRetryHint(err error, command string) string {
 	if errors.Is(err, context.DeadlineExceeded) {
-		return "wait 30 seconds, then run the same " + command + " again to retry"
+		return fmt.Sprintf("wait %d seconds, then run the same %s again to retry",
+			int(filedagrun.LockStaleThreshold.Seconds()), command)
 	}
 	return "run the same " + command + " again to retry"
 }
