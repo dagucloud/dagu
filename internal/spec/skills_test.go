@@ -327,3 +327,45 @@ func TestSkillsListInWithAndInTheLLMBlock(t *testing.T) {
 		assert.False(t, dag.Steps[0].LLM.HasSkills(), name)
 	}
 }
+
+// A dispatched run and an in-process child load their definition with the
+// skills the run received. The load reads no skills directory, and a skill
+// that the run did not receive is an error.
+func TestLoadTakesTheSkillsOfTheRun(t *testing.T) {
+	t.Parallel()
+
+	received := []ir.SkillEntry{{Name: "tone", Description: "Voice", Body: "Be kind.\n", Hash: "h1"}}
+	cfg, err := loadSkillDAG(t, "      skills: [tone]\n", spec.WithSkills(received))
+	require.NoError(t, err)
+	assert.Equal(t, received, cfg.Skills)
+
+	_, err = loadSkillDAG(t, "      skills: [tone, refund]\n", spec.WithSkills(received))
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), `field 'llm.skills[1]': skill "refund" is not among the skills that the run received`)
+}
+
+// A DAG can replace the skills of the llm block of its base config. The run
+// then holds only the skills of the DAG, and a load with them still works. A
+// skill of the base config that a step keeps must be among them.
+func TestLoadTakesTheSkillsOfTheRunWithABaseConfig(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	writeSkill(t, dir, "tone", skillFile("tone", "Voice", "Be kind.\n"))
+	writeSkill(t, dir, "refund", skillFile("refund", "Refund rules", "Refund in 30 days.\n"))
+	base := spec.WithBaseConfigContent([]byte("llm:\n  provider: local\n  model: m\n  skills: [tone]\n"))
+	const chat = "steps:\n  - action: chat.completion\n    with:\n      prompt: hi\n"
+	replaced := []byte("llm:\n  provider: local\n  model: m\n  skills: [refund]\n" + chat)
+
+	loaded, err := spec.LoadYAML(t.Context(), replaced, spec.WithDAGsDir(dir), base)
+	require.NoError(t, err)
+	received := ir.SkillEntries(loaded)
+	require.Len(t, received, 1)
+	reloaded, err := spec.LoadYAML(t.Context(), replaced, spec.WithSkills(received), base)
+	require.NoError(t, err)
+	assert.Equal(t, received, reloaded.Steps[0].LLM.Skills)
+
+	_, err = spec.LoadYAML(t.Context(), []byte(chat), spec.WithSkills(received), base)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), `skill "tone" is not among the skills that the run received`)
+}

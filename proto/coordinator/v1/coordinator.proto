@@ -251,6 +251,9 @@ message Task {
   repeated string connection_consumers = 51;
   // Project whose run this is. Unset for the default project's own DAGs.
   ProjectScope project = 52;
+  // Skills that the steps of the definition list, as JSON: the snapshot the
+  // run received when it was admitted. Empty when no step lists a skill.
+  string skills_json = 53;
 }
 
 // ProjectScope addresses the runs of one project: those of its own DAGs, or

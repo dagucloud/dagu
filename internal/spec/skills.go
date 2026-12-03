@@ -100,6 +100,9 @@ func parseSkillEntries(ctx buildContext, raw any, path string) ([]ir.SkillEntry,
 		}
 		return entries, nil
 	}
+	if ctx.opts.Has(buildFlagGivenSkills) {
+		return givenSkills(ctx, names, paths)
+	}
 	if ctx.opts.DAGsDir == "" {
 		return nil, ir.NewValidationError(path, nil,
 			errors.New("this load of the DAG has no DAGs directory, so Dagu cannot read the skills directory"))
@@ -119,6 +122,41 @@ func parseSkillEntries(ctx buildContext, raw any, path string) ([]ir.SkillEntry,
 				tokens, skill.CatalogTokenBudget))
 	}
 	return entries, nil
+}
+
+// givenSkills takes each named skill from the skills that the run received.
+// A DAG can replace the skills of its base config, so the build of a base
+// config keeps the name of a skill that the run did not receive, and
+// checkGivenSkills refuses the DAG if the skill remains in it.
+func givenSkills(ctx buildContext, names, paths []string) ([]ir.SkillEntry, error) {
+	entries := make([]ir.SkillEntry, 0, len(names))
+	for i, name := range names {
+		at := slices.IndexFunc(ctx.opts.Skills, func(e ir.SkillEntry) bool { return e.Name == name })
+		switch {
+		case at >= 0:
+			entries = append(entries, ctx.opts.Skills[at])
+		case ctx.opts.Has(buildFlagBaseDefinition):
+			entries = append(entries, ir.SkillEntry{Name: name})
+		default:
+			return nil, ir.NewValidationError(paths[i], nil, notReceivedError(name))
+		}
+	}
+	return entries, nil
+}
+
+// checkGivenSkills refuses a DAG whose steps kept a skill of the base config
+// that the run did not receive.
+func checkGivenSkills(dag *ir.DAG, given []ir.SkillEntry) error {
+	for _, entry := range ir.SkillEntries(dag) {
+		if !slices.ContainsFunc(given, func(e ir.SkillEntry) bool { return e.Name == entry.Name }) {
+			return notReceivedError(entry.Name)
+		}
+	}
+	return nil
+}
+
+func notReceivedError(name string) error {
+	return fmt.Errorf("skill %q is not among the skills that the run received", name)
 }
 
 // loadSkill reads the folder skills/<name> of the store and returns the entry

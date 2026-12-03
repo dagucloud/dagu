@@ -3,6 +3,11 @@
 
 package ir
 
+import (
+	"maps"
+	"slices"
+)
+
 // SkillEntry is one skill of a chat step, after the loader has read and
 // checked its folder (Spec 096). The entry is a snapshot of one version of the
 // skill: the run keeps it, so an edit of the folder, or a failover to another
@@ -17,4 +22,64 @@ type SkillEntry struct {
 	// Hash identifies the version of the skill. It is the hash of Spec 096,
 	// "The hash".
 	Hash string `json:"hash,omitempty"`
+}
+
+// SkillEntries returns the skills that the llm block, the steps and the
+// handlers of the DAGs and of their local DAGs list, each name once, sorted by name. A load of a
+// DAG with the entries of the DAG it was built from gives each step the skills
+// that the run received.
+func SkillEntries(dags ...*DAG) []SkillEntry {
+	byName := make(map[string]SkillEntry)
+	for _, dag := range dags {
+		dag.collectSkills(byName)
+	}
+	if len(byName) == 0 {
+		return nil
+	}
+	entries := make([]SkillEntry, 0, len(byName))
+	for _, name := range slices.Sorted(maps.Keys(byName)) {
+		entries = append(entries, byName[name])
+	}
+	return entries
+}
+
+func (d *DAG) collectSkills(byName map[string]SkillEntry) {
+	if d == nil {
+		return
+	}
+	addLLM := func(llm *LLMConfig) {
+		if llm == nil {
+			return
+		}
+		for _, entry := range llm.Skills {
+			if _, ok := byName[entry.Name]; !ok {
+				byName[entry.Name] = entry
+			}
+		}
+	}
+	var addStep func(*Step)
+	addStep = func(step *Step) {
+		if step == nil {
+			return
+		}
+		addLLM(step.LLM)
+		if step.Foreach != nil {
+			for i := range step.Foreach.Steps {
+				addStep(&step.Foreach.Steps[i])
+			}
+		}
+	}
+	addLLM(d.LLM)
+	for i := range d.Steps {
+		addStep(&d.Steps[i])
+	}
+	for _, handler := range []*Step{
+		d.HandlerOn.Init, d.HandlerOn.Failure, d.HandlerOn.Success,
+		d.HandlerOn.Abort, d.HandlerOn.Exit, d.HandlerOn.Wait,
+	} {
+		addStep(handler)
+	}
+	for _, local := range d.LocalDAGs {
+		local.collectSkills(byName)
+	}
 }

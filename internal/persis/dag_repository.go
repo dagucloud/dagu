@@ -29,15 +29,6 @@ func NewDAGRepository(store DAGDefinitionStore, options DAGRepositoryOptions) *D
 	return &DAGRepository{store: store, options: options}
 }
 
-// DAGsDir returns the DAGs directory where a definition that has no file finds
-// the skills directory. It is empty when the repository has none.
-func (r *DAGRepository) DAGsDir() string {
-	if r == nil {
-		return ""
-	}
-	return r.options.DAGsDir
-}
-
 func (r *DAGRepository) loadOptions(opts ...spec.LoadOption) []spec.LoadOption {
 	loadOpts := make([]spec.LoadOption, 0, len(opts)+2)
 	if r.options.BaseConfigPath != "" {
