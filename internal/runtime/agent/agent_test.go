@@ -149,6 +149,54 @@ func registerContextBoundExecutor(t *testing.T) (string, <-chan struct{}) {
 	return executorType, started
 }
 
+// gatedExecutor signals running when it starts and returns once gate is
+// closed, whatever stops it.
+type gatedExecutor struct {
+	running chan<- struct{}
+	gate    <-chan struct{}
+}
+
+func (gatedExecutor) SetStdout(io.Writer) {}
+
+func (gatedExecutor) SetStderr(io.Writer) {}
+
+func (gatedExecutor) Kill(os.Signal) error { return nil }
+
+func (e gatedExecutor) Run(context.Context) error {
+	close(e.running)
+	<-e.gate
+	return nil
+}
+
+// earlyDeadlineContext ends with context.DeadlineExceeded when expire is
+// called, whatever deadline it reports, so a test orders its end against a
+// timer another context sets for that deadline.
+type earlyDeadlineContext struct {
+	context.Context
+	deadline time.Time
+	done     chan struct{}
+	once     sync.Once
+}
+
+func newEarlyDeadlineContext(parent context.Context, deadline time.Time) *earlyDeadlineContext {
+	return &earlyDeadlineContext{Context: parent, deadline: deadline, done: make(chan struct{})}
+}
+
+func (c *earlyDeadlineContext) expire() { c.once.Do(func() { close(c.done) }) }
+
+func (c *earlyDeadlineContext) Deadline() (time.Time, bool) { return c.deadline, true }
+
+func (c *earlyDeadlineContext) Done() <-chan struct{} { return c.done }
+
+func (c *earlyDeadlineContext) Err() error {
+	select {
+	case <-c.done:
+		return context.DeadlineExceeded
+	default:
+		return nil
+	}
+}
+
 func waitForTestFile(t *testing.T, path string, timeout time.Duration) {
 	t.Helper()
 	require.Eventually(t, func() bool {
@@ -1480,6 +1528,118 @@ steps:
 		require.Equal(t, ir.Aborted, status.Status)
 		require.Equal(t, ir.NodeAborted, status.Nodes[0].Status)
 	})
+	// The context's deadline timer can fire before the steps' context, which
+	// carries the same deadline, ends. The run must still end aborted on the
+	// deadline and report it.
+	t.Run("ContextDeadlineAborts", func(t *testing.T) {
+		t.Parallel()
+		th := test.Setup(t)
+		executorType, started := registerContextBoundExecutor(t)
+		dag := th.DAG(t, `steps:
+  - name: wait
+    action: noop
+`)
+		dag.Steps[0].ExecutorConfig = ir.ExecutorConfig{Type: executorType}
+		dagAgent := dag.Agent()
+		ctx := newEarlyDeadlineContext(dagAgent.Context, time.Now().Add(time.Minute))
+		defer ctx.expire()
+		done := make(chan error, 1)
+		go func() { done <- dagAgent.Run(ctx) }()
+
+		waitForCancel(t, started, agentRunStartTimeout())
+		ctx.expire()
+		select {
+		case err := <-done:
+			require.ErrorIs(t, err, context.DeadlineExceeded)
+		case <-time.After(agentRunCompletionTimeout()):
+			require.FailNow(t, "timed out waiting for the run to end")
+		}
+		status, err := th.DAGRunMgr.GetLatestStatus(th.Context, dag.DAG)
+		require.NoError(t, err)
+		require.Equal(t, ir.Aborted, status.Status)
+	})
+	// The steps' context, with a timer of its own for the run's deadline,
+	// can end the steps before the run's context ends and stops the run. The
+	// run still ends aborted on the deadline, without the failure handler.
+	t.Run("StepsDeadlineAborts", func(t *testing.T) {
+		t.Parallel()
+		th := test.Setup(t)
+		executorType, _ := registerContextBoundExecutor(t)
+		dag := th.DAG(t, `steps:
+  - name: wait
+    action: noop
+handler_on:
+  failure:
+    action: noop
+`)
+		dag.Steps[0].ExecutorConfig = ir.ExecutorConfig{Type: executorType}
+		dagAgent := dag.Agent()
+		ctx := newEarlyDeadlineContext(dagAgent.Context, time.Now().Add(200*time.Millisecond))
+		defer ctx.expire()
+		done := make(chan error, 1)
+		go func() { done <- dagAgent.Run(ctx) }()
+
+		select {
+		case err := <-done:
+			require.ErrorIs(t, err, context.DeadlineExceeded)
+		case <-time.After(agentRunCompletionTimeout()):
+			require.FailNow(t, "timed out waiting for the run to end")
+		}
+		status, err := th.DAGRunMgr.GetLatestStatus(th.Context, dag.DAG)
+		require.NoError(t, err)
+		require.Equal(t, ir.Aborted, status.Status)
+		require.Equal(t, ir.NodeNotStarted, status.OnFailure.Status)
+	})
+	// A run stopped before its deadline is not reported as ended by the
+	// deadline, even when the deadline passes while its abort handler runs.
+	// A run stopped before its deadline, by hand or by an unmet
+	// precondition, is not reported as ended by the deadline, even when the
+	// deadline passes while its abort handler runs.
+	for _, tc := range []struct {
+		name string
+		yaml string
+		stop bool
+	}{
+		{name: "StopBeforeDeadlineIsNotDeadline", yaml: "steps:\n  - name: wait\n    action: noop\nhandler_on:\n  abort:\n    action: noop\n", stop: true},
+		{name: "PreconditionAbortIsNotDeadline", yaml: "preconditions:\n  - condition: \"0\"\n    expected: \"1\"\nsteps:\n  - name: wait\n    action: noop\nhandler_on:\n  abort:\n    action: noop\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			th := test.Setup(t)
+			executorType, started := registerContextBoundExecutor(t)
+			handlerType := "test-gated-" + t.Name()
+			handlerRunning, gate := make(chan struct{}), make(chan struct{})
+			runtimeexec.RegisterExecutor(handlerType, func(context.Context, ir.Step) (runtimeexec.Executor, error) {
+				return gatedExecutor{running: handlerRunning, gate: gate}, nil
+			}, nil, registry.ExecutorCapabilities{})
+			t.Cleanup(func() { runtimeexec.UnregisterExecutor(handlerType) })
+			dag := th.DAG(t, tc.yaml)
+			dag.Steps[0].ExecutorConfig = ir.ExecutorConfig{Type: executorType}
+			dag.HandlerOn.Abort.ExecutorConfig = ir.ExecutorConfig{Type: handlerType}
+			dagAgent := dag.Agent()
+			ctx := newEarlyDeadlineContext(dagAgent.Context, time.Now().Add(time.Minute))
+			defer ctx.expire()
+			done := make(chan error, 1)
+			go func() { done <- dagAgent.Run(ctx) }()
+
+			if tc.stop {
+				waitForCancel(t, started, agentRunStartTimeout())
+				go dagAgent.Signal(th.Context, syscall.SIGTERM)
+			}
+			waitForCancel(t, handlerRunning, agentRunCompletionTimeout())
+			ctx.expire()
+			close(gate)
+			select {
+			case err := <-done:
+				require.NoError(t, err)
+			case <-time.After(agentRunCompletionTimeout()):
+				require.FailNow(t, "timed out waiting for the run to end")
+			}
+			status, err := th.DAGRunMgr.GetLatestStatus(th.Context, dag.DAG)
+			require.NoError(t, err)
+			require.Equal(t, ir.Aborted, status.Status)
+		})
+	}
 	t.Run("ExitHandler", func(t *testing.T) {
 		t.Parallel()
 		th := test.Setup(t)
@@ -2919,6 +3079,47 @@ steps:
 	result, ok := childStatus.Nodes[0].OutputVariables.Load("RESULT")
 	require.True(t, ok)
 	require.Equal(t, "RESULT=child=from-parent", result)
+}
+
+// The parent step's timeout ends its in-process child through the child
+// run's context deadline. The child ends aborted, as it does on a worker.
+func TestAgent_LocalSubDAGRunAbortsOnParentTimeout(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS == "windows" {
+		t.Skip("the child step is a POSIX sleep")
+	}
+
+	const parentRunID = "parent-run-timeout"
+	th := test.Setup(t)
+	th.CreateDAGFile(t, th.Config.Paths.DAGsDir, "child-timeout", []byte(`
+steps:
+  - name: wait
+    run: sleep 30
+`))
+	parent := th.DAG(t, `
+steps:
+  - name: run-child
+    action: dag.run
+    timeout_sec: 1
+    with:
+      dag: child-timeout
+`)
+
+	a := parent.Agent(test.WithDAGRunID(parentRunID))
+	require.Error(t, a.Run(parent.Context))
+
+	status := a.Status(parent.Context)
+	require.Len(t, status.Nodes, 1)
+	require.Len(t, status.Nodes[0].SubRuns, 1)
+	attempt, err := th.DAGRunRepository.FindSubAttempt(
+		th.Context,
+		ir.NewDAGRunRef(parent.Name, parentRunID),
+		status.Nodes[0].SubRuns[0].DAGRunID,
+	)
+	require.NoError(t, err)
+	childStatus, err := attempt.ReadStatus(th.Context)
+	require.NoError(t, err)
+	require.Equal(t, ir.Aborted, childStatus.Status)
 }
 
 func TestAgent_LocalSubDAGRunSetsArtifactDir(t *testing.T) {
