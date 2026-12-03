@@ -210,7 +210,16 @@ func (s *APIKeyStore) Update(ctx context.Context, key *auth.APIKey) error {
 	if key.Name == "" {
 		return auth.ErrInvalidAPIKeyName
 	}
+	// A write or delete by another process since the read conflicts, and
+	// the update applies again to what it left.
+	return retryConflict(ctx, func(ctx context.Context) error {
+		return s.updateOnce(ctx, key)
+	})
+}
 
+// updateOnce writes key over the stored key as read, and returns
+// [persis.ErrConflict] when the stored key changed before the write.
+func (s *APIKeyStore) updateOnce(ctx context.Context, key *auth.APIKey) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
@@ -244,12 +253,10 @@ func (s *APIKeyStore) Update(ctx context.Context, key *auth.APIKey) error {
 		return err
 	}
 
-	if err := s.col.Put(ctx, &persis.Record{
-		ID:        key.ID,
-		Data:      data,
-		CreatedAt: existingRec.CreatedAt,
-		UpdatedAt: time.Now().UTC(),
-	}); err != nil {
+	if err := s.col.CompareAndSwap(ctx, key.ID, existingRec.Data, data); err != nil {
+		if errors.Is(err, persis.ErrNotFound) {
+			return auth.ErrAPIKeyNotFound
+		}
 		return err
 	}
 	if existingStored.Name != key.Name {
