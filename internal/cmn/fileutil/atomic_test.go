@@ -200,7 +200,7 @@ func TestWriteFileAtomicNoDirSync(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, 1, calls)
 
-		data, err := os.ReadFile(filePath)
+		data, err := ReadFile(filePath)
 		require.NoError(t, err)
 		assert.Equal(t, []byte("new"), data)
 

@@ -11,6 +11,7 @@ import (
 	"syscall"
 	"testing"
 
+	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 	"github.com/dagucloud/dagu/v2/internal/persis/file/proc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -33,7 +34,7 @@ func TestWriteProcFileAtomicRetriesMissingDirectoryRace(t *testing.T) {
 	require.NoError(t, err)
 	assert.GreaterOrEqual(t, calls, 2)
 
-	got, err := os.ReadFile(path)
+	got, err := fileutil.ReadFile(path)
 	require.NoError(t, err)
 	assert.Equal(t, data, got)
 }
@@ -58,7 +59,7 @@ func TestWriteProcFileAtomicRetriesDirectoryRemovedDuringCreate(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, 2, calls)
 
-	got, err := os.ReadFile(path)
+	got, err := fileutil.ReadFile(path)
 	require.NoError(t, err)
 	assert.Equal(t, data, got)
 }
@@ -88,7 +89,7 @@ func TestWriteProcFileAtomicWritesPrivateFileWithoutLeftovers(t *testing.T) {
 	require.NoError(t, proc.WriteProcFileAtomicWithCreateTempForTest(path, []byte("one"), os.CreateTemp))
 	require.NoError(t, proc.WriteProcFileAtomicWithCreateTempForTest(path, []byte("two"), os.CreateTemp))
 
-	got, err := os.ReadFile(path)
+	got, err := fileutil.ReadFile(path)
 	require.NoError(t, err)
 	assert.Equal(t, []byte("two"), got)
 
