@@ -636,7 +636,7 @@ func deleteInlineEnqueueMapValue(ms *yaml.MapSlice, key string) {
 // dagsDirLoadOptions lets a definition that has no file find the skills of
 // the DAGs directory.
 func (a *API) dagsDirLoadOptions() []spec.LoadOption {
-	if a == nil || a.config == nil || a.config.Paths.DAGsDir == "" {
+	if a.config == nil || a.config.Paths.DAGsDir == "" {
 		return nil
 	}
 	return []spec.LoadOption{spec.WithDAGsDir(a.config.Paths.DAGsDir)}
