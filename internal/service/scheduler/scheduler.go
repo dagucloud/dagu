@@ -36,7 +36,6 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/opencodehost"
 	"github.com/dagucloud/dagu/v2/internal/persis"
 	persisfile "github.com/dagucloud/dagu/v2/internal/persis/file"
-	"github.com/dagucloud/dagu/v2/internal/persis/file/projectregistry"
 	"github.com/dagucloud/dagu/v2/internal/proc"
 	"github.com/dagucloud/dagu/v2/internal/profile"
 	"github.com/dagucloud/dagu/v2/internal/project"
@@ -203,6 +202,10 @@ type Dependencies struct {
 	// OpenProject returns for it. Nil schedules the default project alone.
 	Projects    *persisfile.ProjectStoreCache
 	OpenProject func(ctx context.Context, p project.Project, stores *persisfile.ProjectStores) (Dependencies, error)
+	// InPlace records the files that run in place as each project's. A
+	// project with no DAG directory is scheduled while such a file exists.
+	// Nil records none.
+	InPlace project.InPlaceRecords
 }
 
 type startupState struct {
@@ -222,8 +225,7 @@ func New(cfg *config.Config, deps Dependencies) (*Scheduler, error) {
 		return nil, err
 	}
 	if deps.Projects != nil && deps.OpenProject != nil {
-		inPlace := projectregistry.New(cfg.Paths.DataDir).InPlace(cfg.Paths.ProjectsDir)
-		scheduler.units = newProjectUnits(scheduler, deps.Projects, inPlace,
+		scheduler.units = newProjectUnits(scheduler, deps.Projects, deps.InPlace,
 			func(ctx context.Context, p project.Project, stores *persisfile.ProjectStores) (*Scheduler, error) {
 				unitDeps, err := deps.OpenProject(ctx, p, stores)
 				if err != nil {
