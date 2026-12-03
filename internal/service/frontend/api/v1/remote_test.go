@@ -321,6 +321,26 @@ func TestRemoteNodeProjectListNeedsAdmin(t *testing.T) {
 	}
 }
 
+// A project delete forwards to a remote node only for an administrator
+// on a server that allows DAG writes, as the local delete needs both.
+func TestRemoteNodeProjectDeleteNeedsDAGWrites(t *testing.T) {
+	admin := &auth.User{Role: auth.RoleAdmin, WorkspaceAccess: auth.AllWorkspaceAccess()}
+	for _, writes := range []bool{false, true} {
+		var called atomic.Bool
+		remote := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			called.Store(true)
+			w.WriteHeader(http.StatusNoContent)
+		})
+		cfg := &config.Config{ProjectsEnabled: true}
+		cfg.Server.Permissions = map[config.Permission]bool{config.PermissionWriteDAGs: writes}
+		status := serveRemoteNodeRequestWith(t, remote, cfg, admin, http.MethodDelete, "/api/v1/projects/ops", "", nil)
+		assert.Equal(t, writes, called.Load(), "DAG writes %t", writes)
+		if !writes {
+			assert.Equal(t, http.StatusForbidden, status)
+		}
+	}
+}
+
 // Only the remote node knows whether its runtime profile is protected, so a run
 // that names a profile is checked against the remote node before it is
 // forwarded, as the remote node would check it for the caller's own role.
