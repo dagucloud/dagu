@@ -386,8 +386,11 @@ lists them beside its own inventory nodes.
   project. A caller with no role in the project gets 404, and the roles
   this spec names are the caller's roles in that project.
 - `DELETE /nodes/{name}` still needs the server-wide admin role, which no
-  project grant gives.
-- The commands take `--project`, as [Spec 102](102-projects.md) defines.
+  project grant gives, and its audit entry names no project, as for any
+  server-wide action.
+- The commands take `--project`, as [Spec 102](102-projects.md) defines,
+  in the local context. A remote context refuses `--project` (`--project
+  is only supported in the local context`), as for every command.
 - Node names are unique within a project, so two projects may each have a
   node of the same name, each with its own trusted key. A worker whose ID
   names an inventory node of one project is not a node in that project
