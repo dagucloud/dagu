@@ -159,6 +159,16 @@ func (a *API) CreateAPIKey(ctx context.Context, request api.CreateAPIKeyRequestO
 		return nil, err
 	}
 
+	// A delete from another process, which marks the project before it
+	// removes its grants, may have removed them since the check above, so
+	// a key that would keep a grant on such a project is not kept.
+	if err := a.refuseGrantsOnDeleting(ctx, projectGrants); err != nil {
+		if deleteErr := a.authService.DeleteAPIKey(ctx, result.APIKey.ID); deleteErr != nil {
+			return nil, errors.Join(err, deleteErr)
+		}
+		return nil, err
+	}
+
 	createDetails := map[string]any{
 		"key_id":            result.APIKey.ID,
 		"key_name":          result.APIKey.Name,
