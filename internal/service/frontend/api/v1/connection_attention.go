@@ -77,6 +77,9 @@ func (a *API) connectionAttention(ctx context.Context) (api.ConnectionAttention,
 	// connection to reconnect come first.
 	var broken, expiringOnly []string
 	for ws, found := range counts {
+		if ws == "" {
+			continue
+		}
 		expiring := 0
 		for _, expiry := range found.refreshTokenExpiries {
 			if !expiry.After(warnAt) {
@@ -104,7 +107,26 @@ func (a *API) connectionAttention(ctx context.Context) (api.ConnectionAttention,
 	slices.Sort(expiringOnly)
 	attention.Workspaces = append(append(attention.Workspaces, broken...), expiringOnly...)
 	slices.SortFunc(signedIn, func(x, y api.ConnectionWorkspaceCount) int { return strings.Compare(x.Workspace, y.Workspace) })
+	attention.NotificationConnection = a.notificationAttention(ctx, counts[""], warnAt)
 	return attention, nil
+}
+
+// notificationAttention returns what the notification connection needs,
+// from what one read found of it, for a caller who may manage it, or nil.
+func (a *API) notificationAttention(ctx context.Context, found workspaceAttention, warnAt time.Time) *api.ConnectionAttentionNotificationConnection {
+	var need api.ConnectionAttentionNotificationConnection
+	switch {
+	case found.needsReconnect > 0:
+		need = api.ConnectionAttentionNotificationConnectionNeedsReconnect
+	case slices.ContainsFunc(found.refreshTokenExpiries, func(expiry time.Time) bool { return !expiry.After(warnAt) }):
+		need = api.ConnectionAttentionNotificationConnectionRefreshTokenExpiring
+	default:
+		return nil
+	}
+	if a.requireChannelManagement(ctx) != nil {
+		return nil
+	}
+	return &need
 }
 
 // workspaceAttention is what one read found in a workspace.
@@ -125,9 +147,10 @@ type workspaceAttention struct {
 // workspace with the store's tolerant List, so an unreadable record hides
 // only itself, and reads each status with the plain token state read: a
 // missing or undecodable state is not one that needs reconnecting. The
-// notification connection belongs to no workspace and is left out.
+// notification connection, which belongs to no workspace, is under the
+// empty workspace.
 func (a *API) readAttention(ctx context.Context) (map[string]workspaceAttention, error) {
-	workspaces := []string{secretpkg.GlobalWorkspace}
+	workspaces := []string{secretpkg.GlobalWorkspace, ""}
 	if a.workspaceStore != nil {
 		list, err := a.workspaceStore.List(ctx)
 		if err != nil {

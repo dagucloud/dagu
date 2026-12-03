@@ -26,7 +26,8 @@ import (
 )
 
 // Each status change records one event and one audit entry. An app's
-// event names every connection on the app.
+// event names every connection on the app, the notification connection
+// marked as such.
 func TestRecord(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -61,6 +62,7 @@ func TestRecord(t *testing.T) {
 	google, other := newApp("Google"), newApp("Other")
 	work := newConnection("ops", "work", google.ID)
 	newConnection(secret.GlobalWorkspace, "shared", google.ID)
+	newConnection("", connection.NotificationName, google.ID)
 	newConnection("ops", "unrelated", other.ID)
 
 	events, err := fileeventstore.New(filepath.Join(dir, "events"))
@@ -105,6 +107,7 @@ func TestRecord(t *testing.T) {
 	assert.ElementsMatch(t, []eventstore.ConnectionName{
 		{Workspace: "ops", Name: "work"},
 		{Name: "shared"},
+		{Name: connection.NotificationName, Notification: true},
 	}, appChange.Connections)
 
 	connChange, err := eventstore.ConnectionChangeFromEvent(byType[eventstore.TypeConnectionRestored])

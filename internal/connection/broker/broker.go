@@ -6,7 +6,7 @@
 // lock, so callers on one host that need the same refresh cause one
 // provider request:
 //
-//	Token -> in-process cache, in run processes only
+//	Token -> in-process cache, in run processes and for notifications
 //	           |  miss
 //	           v
 //	         token state usable? -- yes --> return it
@@ -128,7 +128,9 @@ type Config struct {
 	// request that the cached token serves reads no state. A cached token
 	// counts as one the process holds: it is handed out until it falls
 	// below the minTTL asked for or is rejected, even after a reconnect or
-	// a status change. Only a run process sets it.
+	// a status change. A run process sets it, and so does the broker of a
+	// process's notifications, which come in bursts; the rest of a
+	// long-lived process reads the state on each request.
 	CacheTokens bool
 	// OnStatusChange, when set, receives each status change that the
 	// broker's own writes make, after the connection's lock is released.
