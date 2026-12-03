@@ -750,10 +750,10 @@ steps:
 ## Conformance
 
 The binary-level tests are in `conformance/spec090_agent_tools/`. They cover
-the parts of [Status](#status) that are implemented, on `chat.completion`
-steps. They use a local OpenAI-compatible endpoint and need no external
-service. The tests of [Spec 091](091-agent-node.md) cover the keys `dags` and
-`tools` of `agent.run` and its tool bridge.
+part of the implemented behavior on `chat.completion` steps. The table lists
+what each test proves. They use a local OpenAI-compatible endpoint and need no
+external service. The tests of [Spec 091](091-agent-node.md) will cover the
+keys `dags` and `tools` of `agent.run` and its tool bridge.
 
 | Test | Proves |
 | --- | --- |
