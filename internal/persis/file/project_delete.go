@@ -441,11 +441,16 @@ func removeStateDir(dir string, p project.Project) error {
 const setApartDirName = ".projects"
 
 // linkedState returns the state that links in dir, a state directory of
-// p, lead to when it is p's own: a folder .projects/<name> on another file
-// system, where migration keeps a project's logs and links them, that
-// records no other project. A link that leads anywhere else is not
-// followed.
+// p, a migrated project, lead to when it is p's own: a folder
+// .projects/<name> on another file system, where migration keeps a
+// project's logs and links them, that records no other project. A link
+// that leads anywhere else is not followed. A folder whose record cannot
+// be read refuses the delete.
 func linkedState(dir string, p project.Project) ([]string, error) {
+	// Only migration makes such links.
+	if p.MigratedFrom == "" {
+		return nil, nil
+	}
 	var targets []string
 	err := filepath.WalkDir(dir, func(path string, entry fs.DirEntry, err error) error {
 		if err != nil || entry.Type()&fs.ModeSymlink == 0 {
@@ -459,7 +464,15 @@ func linkedState(dir string, p project.Project) ([]string, error) {
 		if filepath.Base(target) != p.Name || filepath.Base(filepath.Dir(target)) != setApartDirName {
 			return nil
 		}
-		if record, err := projectrecord.Read(target); err == nil && record.ID != p.ID {
+		// A folder that records a project must record p; one whose record
+		// cannot be read is not known to be p's.
+		record, err := projectrecord.Read(target)
+		switch {
+		case errors.Is(err, fs.ErrNotExist):
+		case err != nil:
+			return fmt.Errorf("%w: the state %s that %s leads to has a record that cannot be read: %w",
+				project.ErrDeleteRefused, target, path, err)
+		case record.ID != p.ID:
 			return nil
 		}
 		targets = append(targets, target)

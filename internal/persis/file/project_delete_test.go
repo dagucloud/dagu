@@ -160,32 +160,49 @@ func TestDeleteProjectFinishesPartialRemoval(t *testing.T) {
 	assert.NoFileExists(t, leftover)
 }
 
-// TestDeleteProjectRemovesLinkedState: a delete removes the state that a
-// link in the project's state directory leads to when it is the project's
-// own set-apart folder on another disk, as migration leaves logs, and only
-// the link when it leads anywhere else.
+// TestDeleteProjectRemovesLinkedState: a delete of a migrated project
+// removes the state that a link in its state directory leads to when it is
+// the project's own set-apart folder on another disk, as migration leaves
+// logs, and only the link when it leads anywhere else. A protected path in
+// that state, or a record there that cannot be read, refuses the delete,
+// and a project not made by migration follows no link.
 func TestDeleteProjectRemovesLinkedState(t *testing.T) {
+	ctx := context.Background()
 	f := newDeleteFixture(t)
+	_, err := persisfile.CreateProject(ctx, f.cfg, f.registry, project.CreateInput{Name: "ops", MigratedFrom: "ops"})
+	require.NoError(t, err)
 	disk := t.TempDir()
-	logs := filepath.Join(disk, ".projects", "weather")
-	writeFile(t, filepath.Join(logs, "forecast", "run.log"))
-	other := filepath.Join(disk, "shared")
-	writeFile(t, filepath.Join(other, "keep.log"))
-	stateDir := filepath.Join(f.cfg.Paths.DataDir, "projects", "weather")
-	for link, target := range map[string]string{"logs": logs, "shared": other} {
-		if err := os.Symlink(target, filepath.Join(stateDir, link)); err != nil {
+	link := func(t *testing.T, name, link, target string) {
+		t.Helper()
+		if err := os.Symlink(target, filepath.Join(f.cfg.Paths.DataDir, "projects", name, link)); err != nil {
 			t.Skipf("symbolic links are not available: %v", err)
 		}
 	}
-
-	// A protected path in the linked state refuses the delete.
-	f.cfg.Paths.CalendarsDir = filepath.Join(logs, "calendars")
-	_, err := f.delete("weather", persisfile.DeleteProjectOptions{})
-	require.ErrorIs(t, err, project.ErrDeleteRefused)
-	assert.DirExists(t, logs)
-	f.cfg.Paths.CalendarsDir = ""
+	weatherLogs := filepath.Join(disk, "w", ".projects", "weather")
+	writeFile(t, filepath.Join(weatherLogs, "run.log"))
+	link(t, "weather", "logs", weatherLogs)
+	logs := filepath.Join(disk, ".projects", "ops")
+	writeFile(t, filepath.Join(logs, "forecast", "run.log"))
+	link(t, "ops", "logs", logs)
+	other := filepath.Join(disk, "shared")
+	writeFile(t, filepath.Join(other, "keep.log"))
+	link(t, "ops", "shared", other)
 
 	_, err = f.delete("weather", persisfile.DeleteProjectOptions{})
+	require.NoError(t, err)
+	assert.FileExists(t, filepath.Join(weatherLogs, "run.log"), "a project not made by migration")
+
+	f.cfg.Paths.CalendarsDir = filepath.Join(logs, "calendars")
+	_, err = f.delete("ops", persisfile.DeleteProjectOptions{})
+	require.ErrorIs(t, err, project.ErrDeleteRefused)
+	f.cfg.Paths.CalendarsDir = ""
+	require.NoError(t, os.WriteFile(filepath.Join(logs, "project.json"), []byte("not a record"), 0o600))
+	_, err = f.delete("ops", persisfile.DeleteProjectOptions{})
+	require.ErrorIs(t, err, project.ErrDeleteRefused)
+	assert.DirExists(t, logs)
+	require.NoError(t, os.Remove(filepath.Join(logs, "project.json")))
+
+	_, err = f.delete("ops", persisfile.DeleteProjectOptions{})
 	require.NoError(t, err)
 	assert.NoDirExists(t, logs)
 	assert.FileExists(t, filepath.Join(other, "keep.log"))
