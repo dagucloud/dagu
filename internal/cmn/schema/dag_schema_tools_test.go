@@ -126,3 +126,34 @@ steps:
       prompt: hi
 `)))
 }
+
+// The schema takes the params that the loader takes: a fixed value of any
+// kind, or an object whose only key is from_ai.
+func TestDAGSchemaToolParams(t *testing.T) {
+	t.Parallel()
+
+	resolved := mustResolveDAGSchema(t)
+	validate := func(params string) error {
+		return resolved.Validate(mustParseYAMLDocument(t, toolsDAGHead+"      dags:\n        - name: a\n          params: "+params+"\n"))
+	}
+	for _, params := range []string{
+		"{A: b, N: 1, L: [x], O: {k: v}}",
+		"{A: {from_ai: true}}",
+		"{A: {from_ai: {}}}",
+		"{A: {from_ai: {description: Amount in euros}}}",
+		"{A: {from_ai: true, mode: strict}}",
+	} {
+		require.NoError(t, validate(params), params)
+	}
+	for _, params := range []string{
+		"[A]",
+		"{' ': b}",
+		"{A: {from_ai: false}}",
+		"{A: {from_ai: yes please}}",
+		"{A: {from_ai: {descripton: d}}}",
+		"{A: {from_ai: {description: ' '}}}",
+		"{A: {from_ai: {description: 1}}}",
+	} {
+		require.Error(t, validate(params), params)
+	}
+}

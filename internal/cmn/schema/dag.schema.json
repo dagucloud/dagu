@@ -7210,8 +7210,25 @@
     },
     "toolParams": {
       "type": "object",
-      "additionalProperties": true,
-      "description": "Inputs of the tool. A plain value is fixed and hidden from the model. { from_ai: true } or { from_ai: { description } } leaves the input to the model."
+      "propertyNames": { "pattern": "\\S" },
+      "additionalProperties": {
+        "if": { "type": "object", "required": ["from_ai"], "maxProperties": 1 },
+        "then": {
+          "properties": {
+            "from_ai": {
+              "oneOf": [
+                { "const": true },
+                {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": { "description": { "type": "string", "pattern": "\\S" } }
+                }
+              ]
+            }
+          }
+        }
+      },
+      "description": "Inputs of the tool. A value is fixed and hidden from the model, unless it is an object whose only key is from_ai. { from_ai: true } or { from_ai: { description } } leaves the input to the model."
     },
     "toolDAGEntry": {
       "type": "object",
