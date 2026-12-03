@@ -633,6 +633,15 @@ func deleteInlineEnqueueMapValue(ms *yaml.MapSlice, key string) {
 	}
 }
 
+// dagsDirLoadOptions lets a definition that has no file find the skills of
+// the DAGs directory.
+func (a *API) dagsDirLoadOptions() []spec.LoadOption {
+	if a == nil || a.config == nil || a.config.Paths.DAGsDir == "" {
+		return nil
+	}
+	return []spec.LoadOption{spec.WithDAGsDir(a.config.Paths.DAGsDir)}
+}
+
 func (a *API) loadInlineDAG(ctx context.Context, specContent string, name *string, dagRunID string, extraLoadOpts ...spec.LoadOption) (*ir.DAG, func(), error) {
 	nameHint := "inline"
 	if name != nil && *name != "" {
@@ -645,9 +654,8 @@ func (a *API) loadInlineDAG(ctx context.Context, specContent string, name *strin
 		}
 		nameHint = *name
 	} else {
-		validateOpts := append([]spec.LoadOption{
-			spec.WithoutEval(),
-		}, extraLoadOpts...)
+		validateOpts := append([]spec.LoadOption{spec.WithoutEval()}, a.dagsDirLoadOptions()...)
+		validateOpts = append(validateOpts, extraLoadOpts...)
 		dag, err := spec.LoadYAML(
 			ctx, []byte(specContent),
 			validateOpts...,
@@ -682,7 +690,7 @@ func (a *API) loadInlineDAG(ctx context.Context, specContent string, name *strin
 		return nil, func() {}, fmt.Errorf("failed to write spec to temp file: %w", err)
 	}
 
-	loadOpts := append([]spec.LoadOption{}, extraLoadOpts...)
+	loadOpts := append(a.dagsDirLoadOptions(), extraLoadOpts...)
 	if name != nil && *name != "" {
 		loadOpts = append(loadOpts, spec.WithName(*name))
 	}

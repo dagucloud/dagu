@@ -340,6 +340,8 @@ type llmConfig struct {
 	// Tools is the list form of the DAG tools, a list of DAG names. It is
 	// deprecated: the key dags replaces it. The loader parses the raw value.
 	Tools any `yaml:"tools,omitempty"`
+	// Skills is a list of skill names.
+	Skills skillEntryList `yaml:"skills,omitempty"`
 	// MaxTools limits the size of the effective tool catalog (default: the
 	// key agent_tools.max_tools of the configuration).
 	MaxTools *int `yaml:"max_tools,omitempty"`
@@ -2721,7 +2723,7 @@ func buildStepLLM(ctx stepBuildContext, s *step, result *ir.Step) error {
 	}
 
 	// Step has explicit llm: config - use it (full override of DAG-level)
-	cfg, err := llmConfigOf(s.LLM)
+	cfg, err := llmConfigOf(ctx.buildContext, s.LLM)
 	if err != nil {
 		return err
 	}
@@ -2736,11 +2738,11 @@ func ParseLLMConfig(data []byte) (*ir.LLMConfig, error) {
 	if err := yaml.UnmarshalWithOptions(data, &cfg, yaml.Strict()); err != nil {
 		return nil, fmt.Errorf("llm: %w", err)
 	}
-	return llmConfigOf(&cfg)
+	return llmConfigOf(buildContext{}, &cfg)
 }
 
 // llmConfigOf checks an llm block and returns the configuration it gives.
-func llmConfigOf(cfg *llmConfig) (*ir.LLMConfig, error) {
+func llmConfigOf(ctx buildContext, cfg *llmConfig) (*ir.LLMConfig, error) {
 	// Validate provider if specified (for single model config)
 	if err := validateLLMProvider(cfg.Provider); err != nil {
 		return nil, ir.NewValidationError("llm.provider", cfg.Provider, err)
@@ -2822,6 +2824,10 @@ func llmConfigOf(cfg *llmConfig) (*ir.LLMConfig, error) {
 	if err != nil {
 		return nil, err
 	}
+	skills, err := parseSkillEntries(ctx, []any(cfg.Skills), "llm.skills")
+	if err != nil {
+		return nil, err
+	}
 	if err := validateToolLimits(cfg); err != nil {
 		return nil, err
 	}
@@ -2840,6 +2846,7 @@ func llmConfigOf(cfg *llmConfig) (*ir.LLMConfig, error) {
 		Stream:            cfg.Stream,
 		Thinking:          thinking,
 		ToolEntries:       toolEntries,
+		Skills:            skills,
 		MaxToolIterations: cfg.MaxToolIterations,
 		WebSearch:         buildWebSearchConfig(cfg.WebSearch),
 		Files:             cfg.Files.Values(),

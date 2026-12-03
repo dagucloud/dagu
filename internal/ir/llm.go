@@ -134,6 +134,9 @@ type LLMConfig struct {
 	Thinking *ThinkingConfig `json:"thinking,omitempty"`
 	// ToolEntries lists the tool entries in the order written.
 	ToolEntries []ToolEntry `json:"toolEntries,omitempty"`
+	// Skills lists the skills offered to the model, with their files already
+	// read.
+	Skills []SkillEntry `json:"skills,omitempty"`
 	// MaxTools limits the number of tools of the effective catalog. Nil
 	// means the limit of the configuration of the process.
 	MaxTools *int `json:"maxTools,omitempty"`
@@ -238,6 +241,11 @@ func (c *LLMConfig) UnmarshalJSON(data []byte) error {
 // HasTools returns true if tools are configured.
 func (c *LLMConfig) HasTools() bool {
 	return len(c.ToolEntries) > 0
+}
+
+// HasSkills returns true if skills are configured.
+func (c *LLMConfig) HasSkills() bool {
+	return len(c.Skills) > 0
 }
 
 // GetModels returns the ordered list of models to try.

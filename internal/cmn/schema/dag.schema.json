@@ -7159,6 +7159,11 @@
         "tools": {
           "$ref": "#/definitions/toolList"
         },
+        "skills": {
+          "type": "array",
+          "items": { "$ref": "#/definitions/skillEntry" },
+          "description": "Names of the skills offered to the model (skills/<name>/SKILL.md). The system message lists the skills, and the model reads one with the tool load_skill."
+        },
         "max_tools": {
           "type": "integer",
           "minimum": 1,
@@ -7257,6 +7262,12 @@
         "params": { "$ref": "#/definitions/toolParams" }
       },
       "description": "A DAG offered as a tool. The tool description is the description of the DAG."
+    },
+    "skillEntry": {
+      "type": "string",
+      "maxLength": 64,
+      "pattern": "^[\\p{Ll}\\p{Nd}]+(-[\\p{Ll}\\p{Nd}]+)*$",
+      "description": "Name of a skill folder in the skills directory (skills/<name>/SKILL.md)."
     },
     "toolList": {
       "type": "array",
@@ -8450,6 +8461,11 @@
         },
         "tools": {
           "$ref": "#/definitions/llmConfig/properties/tools"
+        },
+        "skills": {
+          "type": "array",
+          "items": { "$ref": "#/definitions/skillEntry" },
+          "description": "Names of the skills offered to the model (skills/<name>/SKILL.md). The system message lists the skills, and the model reads one with the tool load_skill."
         },
         "max_tools": {
           "$ref": "#/definitions/llmConfig/properties/max_tools"

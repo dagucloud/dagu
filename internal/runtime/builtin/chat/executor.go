@@ -130,7 +130,7 @@ func newChatExecutor(ctx context.Context, step ir.Step) (executor.Executor, erro
 		return nil, fmt.Errorf("llm configuration is required for chat step")
 	}
 	// Handler steps skip load-time step validation.
-	if err := validateOutputSchema(step); err != nil {
+	if err := validateStep(step); err != nil {
 		return nil, err
 	}
 
@@ -195,7 +195,7 @@ func newChatExecutor(ctx context.Context, step ir.Step) (executor.Executor, erro
 	}
 
 	// Initialize tool registry if tools are configured
-	if cfg.HasTools() {
+	if cfg.HasTools() || cfg.HasSkills() {
 		registry, err := agenttools.BuildToolRegistry(ctx, cfg)
 		if err != nil {
 			return nil, fmt.Errorf("failed to initialize tool registry: %w", err)
@@ -661,7 +661,7 @@ func (e *Executor) executeToolStep(
 
 	req := &llmpkg.ChatRequest{
 		Model:       cfg.Model,
-		Messages:    conv.request(ctx),
+		Messages:    e.toolRegistry.SkillSet().Apply(conv.request(ctx)),
 		Temperature: cfg.Temperature,
 		MaxTokens:   cfg.MaxTokens,
 		TopP:        cfg.TopP,

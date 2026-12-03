@@ -57,6 +57,10 @@ const (
 	// MaxDownloadSkills and MaxDownloadBytes limit one ZIP download.
 	MaxDownloadSkills = 100
 	MaxDownloadBytes  = 256 << 20
+
+	// MaxSkillsPerStep and CatalogTokenBudget limit the skills of one step.
+	MaxSkillsPerStep   = 20
+	CatalogTokenBudget = 2000
 )
 
 // Severity of an issue.

@@ -30,7 +30,27 @@ const (
 // validateStep checks the chat settings that the generic step checks leave
 // out.
 func validateStep(step ir.Step) error {
-	return validateOutputSchema(step)
+	if err := validateOutputSchema(step); err != nil {
+		return err
+	}
+	return validateToolNames(step)
+}
+
+// validateToolNames checks that no tool of the step takes the name of the
+// tool that Dagu adds for a skill: load_skill. The check of the respond tool
+// is in validateOutputSchema.
+func validateToolNames(step ir.Step) error {
+	cfg := step.LLM
+	if cfg == nil || !cfg.HasSkills() {
+		return nil
+	}
+	for i, entry := range cfg.ToolEntries {
+		if name := entry.ToolName(); name == agenttools.LoadSkillToolName {
+			return ir.NewValidationError(agenttools.EntryPath(entry, i), entry.Name,
+				fmt.Errorf("the tool name %q is reserved for the tool that loads a skill", name))
+		}
+	}
+	return nil
 }
 
 // validateOutputSchema checks that the model can answer a step's
@@ -195,7 +215,7 @@ func (e *Executor) runStructuredForModel(ctx context.Context, provider llmpkg.Pr
 	for range maxIterations {
 		req := &llmpkg.ChatRequest{
 			Model:       cfg.Model,
-			Messages:    withInstruction(conv.request(ctx)),
+			Messages:    withInstruction(e.toolRegistry.SkillSet().Apply(conv.request(ctx))),
 			Temperature: cfg.Temperature,
 			MaxTokens:   cfg.MaxTokens,
 			TopP:        cfg.TopP,
