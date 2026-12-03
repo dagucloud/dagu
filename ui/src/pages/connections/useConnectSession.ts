@@ -41,7 +41,8 @@ function messageOf(error: unknown, fallback: string): string {
  * confirms or cancels it. `start` opens the popup before any request, so the
  * browser does not block it. A server callback session is polled while it
  * waits; a paste session waits for `complete` with the address the browser
- * ended on.
+ * ended on. An empty workspace names the notification connection, whose
+ * sessions have their own paths.
  */
 export function useConnectSession(name: string, workspace: string) {
   const client = useClient();
@@ -62,29 +63,18 @@ export function useConnectSession(name: string, workspace: string) {
   // The session still in progress, which a reset or an unmount cancels.
   const inProgress = useRef<string | null>(null);
 
-  const params = useMemo(
-    () => ({ path: { name }, query: { workspace, remoteNode: LOCAL_NODE } }),
-    [name, workspace]
-  );
-  const sessionParams = useCallback(
-    (handle: string) => ({
-      path: params.path,
-      query: { ...params.query, session: handle },
-    }),
-    [params]
+  const api = useMemo(
+    () => sessionAPI(client, name, workspace),
+    [client, name, workspace]
   );
 
   const cancel = useCallback(
     (handle: string) => {
-      void client
-        .DELETE('/connections/{name}/authorization', {
-          params: sessionParams(handle),
-        })
-        .catch(() => {
-          // The session expires on its own.
-        });
+      void api.cancel(handle).catch(() => {
+        // The session expires on its own.
+      });
     },
-    [client, sessionParams]
+    [api]
   );
 
   // Reads the session's state and returns it, or null when the read gave
@@ -92,10 +82,7 @@ export function useConnectSession(name: string, workspace: string) {
   // session here, since no later read can succeed.
   const read = useCallback(
     async (handle: string): Promise<ConnectState | null> => {
-      const { data, error, response } = await client.GET(
-        '/connections/{name}/authorization',
-        { params: sessionParams(handle) }
-      );
+      const { data, error, response } = await api.read(handle);
       if (current.current !== handle) return null;
       if (data) {
         setState(data);
@@ -111,7 +98,7 @@ export function useConnectSession(name: string, workspace: string) {
       }
       return null;
     },
-    [client, sessionParams, ts]
+    [api, ts]
   );
 
   const phase = state?.phase;
@@ -187,10 +174,7 @@ export function useConnectSession(name: string, workspace: string) {
     // server's.
     const startedAt = Date.now();
     try {
-      const { data, error: apiError } = await client.POST(
-        '/connections/{name}/authorization',
-        { params, body: {} }
-      );
+      const { data, error: apiError } = await api.start();
       if (started !== generation.current) {
         // Closed while the request was in flight.
         popup?.close();
@@ -217,7 +201,7 @@ export function useConnectSession(name: string, workspace: string) {
     } finally {
       if (started === generation.current) setBusy(false);
     }
-  }, [client, params, cancel, ts]);
+  }, [api, cancel, ts]);
 
   const complete = useCallback(
     async (redirectUrl: string) => {
@@ -226,10 +210,7 @@ export function useConnectSession(name: string, workspace: string) {
       setBusy(true);
       setError(null);
       try {
-        const { error: apiError } = await client.POST(
-          '/connections/{name}/authorization/complete',
-          { params, body: { redirectUrl } }
-        );
+        const { error: apiError } = await api.complete(redirectUrl);
         if (started !== generation.current) return;
         // A refused consent fails the session, which the read reports.
         if (apiError) setError(messageOf(apiError, ts('Could not sign in.')));
@@ -242,7 +223,7 @@ export function useConnectSession(name: string, workspace: string) {
         if (started === generation.current) setBusy(false);
       }
     },
-    [client, params, session, read, ts]
+    [api, session, read, ts]
   );
 
   const confirm = useCallback(async () => {
@@ -251,10 +232,7 @@ export function useConnectSession(name: string, workspace: string) {
     setBusy(true);
     setError(null);
     try {
-      const { error: apiError } = await client.POST(
-        '/connections/{name}/authorization/confirm',
-        { params, body: { session: session.session } }
-      );
+      const { error: apiError } = await api.confirm(session.session);
       // A reset or a new start while the request ran owns the dialog now.
       // A confirm that went through still reports success, since the
       // connection's tokens changed.
@@ -274,7 +252,7 @@ export function useConnectSession(name: string, workspace: string) {
     } finally {
       if (started === generation.current) setBusy(false);
     }
-  }, [client, params, session, read, ts]);
+  }, [api, session, read, ts]);
 
   // Ends a session that is still in progress, so its tokens never go live,
   // and forgets it.
@@ -301,5 +279,67 @@ export function useConnectSession(name: string, workspace: string) {
     complete,
     confirm,
     reset,
+  };
+}
+
+/**
+ * The session requests of the connection name in workspace, or of the
+ * notification connection when workspace is empty.
+ */
+function sessionAPI(
+  client: ReturnType<typeof useClient>,
+  name: string,
+  workspace: string
+) {
+  if (workspace === '') {
+    const query = { remoteNode: LOCAL_NODE };
+    const path = '/notification-settings/connection/authorization' as const;
+    return {
+      start: () => client.POST(path, { params: { query }, body: {} }),
+      read: (session: string) =>
+        client.GET(path, { params: { query: { ...query, session } } }),
+      cancel: (session: string) =>
+        client.DELETE(path, { params: { query: { ...query, session } } }),
+      complete: (redirectUrl: string) =>
+        client.POST(`${path}/complete`, {
+          params: { query },
+          body: { redirectUrl },
+        }),
+      confirm: (session: string) =>
+        client.POST(`${path}/confirm`, {
+          params: { query },
+          body: { session },
+        }),
+    };
+  }
+  const params = {
+    path: { name },
+    query: { workspace, remoteNode: LOCAL_NODE },
+  };
+  const withSession = (session: string) => ({
+    path: params.path,
+    query: { ...params.query, session },
+  });
+  return {
+    start: () =>
+      client.POST('/connections/{name}/authorization', { params, body: {} }),
+    read: (session: string) =>
+      client.GET('/connections/{name}/authorization', {
+        params: withSession(session),
+      }),
+    cancel: (session: string) =>
+      client.DELETE('/connections/{name}/authorization', {
+        params: withSession(session),
+      }),
+    complete: (redirectUrl: string) =>
+      client.POST('/connections/{name}/authorization/complete', {
+        params,
+        body: { redirectUrl },
+      }),
+    confirm: (session: string) =>
+      client.POST('/connections/{name}/authorization/confirm', {
+        params,
+        body: { session },
+      }),
   };
 }
