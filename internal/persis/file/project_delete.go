@@ -36,6 +36,10 @@ var (
 	releasePollInterval = time.Second
 )
 
+// unmarkTimeout bounds the removal of the mark of a refused delete, which
+// goes on after the caller gives up.
+const unmarkTimeout = 10 * time.Second
+
 // releasingServices are the services whose processes open project stores
 // and record the projects they release.
 var releasingServices = []serviceregistry.ServiceName{
@@ -159,7 +163,12 @@ func deleteProject(
 			if heldErr := held(); heldErr != nil {
 				return p, errors.Join(err, heldErr)
 			}
-			if _, unmarkErr := registry.SetDeleting(ctx, p.ID, false); unmarkErr != nil {
+			// The mark goes also when the caller gave up, or it would keep
+			// the project unavailable.
+			unmarkCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), unmarkTimeout)
+			_, unmarkErr := registry.SetDeleting(unmarkCtx, p.ID, false)
+			cancel()
+			if unmarkErr != nil {
 				// The project stays marked, so the delete did change it.
 				return p, fmt.Errorf("%v; the project stays marked deleting: %w", err, unmarkErr)
 			}

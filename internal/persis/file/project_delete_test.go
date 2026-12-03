@@ -569,6 +569,28 @@ func TestDeleteProjectWaitsForRelease(t *testing.T) {
 		require.NoError(t, <-done)
 	})
 
+	// A delete whose caller gives up during the wait removes its mark, also
+	// while another writer holds the registry for a moment.
+	t.Run("Canceled", func(t *testing.T) {
+		f := newDeleteFixture(t)
+		holder := fileserviceregistry.New(f.cfg.Paths.ServiceRegistryDir)
+		require.NoError(t, holder.Register(ctx, serviceregistry.ServiceNameScheduler, serviceregistry.HostInfo{ID: "scheduler-1"}))
+		t.Cleanup(func() { holder.Unregister(ctx) })
+		deleteCtx, cancel := context.WithCancel(ctx)
+		done := make(chan error, 1)
+		go func() {
+			_, err := persisfile.DeleteProject(deleteCtx, f.cfg, f.server, f.registry, "weather", persisfile.DeleteProjectOptions{})
+			done <- err
+		}()
+		waitMarked(t, f)
+		writer := dirlock.New(filepath.Join(f.cfg.Paths.DataDir, "projects.lock"), nil)
+		require.NoError(t, writer.TryLock())
+		cancel()
+		time.AfterFunc(200*time.Millisecond, func() { _ = writer.Unlock() })
+		require.ErrorIs(t, <-done, context.Canceled)
+		f.requireKept(t)
+	})
+
 	t.Run("LockTakenOver", func(t *testing.T) {
 		for name, refused := range map[string]bool{"Released": false, "Refused": true} {
 			t.Run(name, func(t *testing.T) { testLockTakenOver(t, refused) })
