@@ -17,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/dagucloud/dagu/v2/api/v1"
 	"github.com/dagucloud/dagu/v2/internal/auth"
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/remotenode"
@@ -187,31 +188,41 @@ func TestRemoteNodeAuthorization(t *testing.T) {
 
 // No connection or OAuth app endpoint is forwarded to a remote node, also
 // for an admin, since each server keeps its own connections and callback
-// URL (Spec 107 §REST API).
+// URL (Spec 107 §REST API). The endpoints come from the OpenAPI document, so
+// one added later is checked too.
 func TestRemoteNodeRefusesConnections(t *testing.T) {
 	t.Parallel()
+	swagger, err := api.GetSwagger()
+	require.NoError(t, err)
 	admin := &auth.User{Role: auth.RoleAdmin, WorkspaceAccess: auth.AllWorkspaceAccess()}
-	for _, path := range []string{
-		"GET /oauth-apps", "POST /oauth-apps", "GET /oauth-apps/app-1", "PATCH /oauth-apps/app-1", "DELETE /oauth-apps/app-1",
-		"GET /notification-settings/connection", "POST /notification-settings/connection", "DELETE /notification-settings/connection",
-		"POST /notification-settings/connection/authorization", "GET /notification-settings/connection/authorization",
-		"DELETE /notification-settings/connection/authorization", "POST /notification-settings/connection/authorization/complete",
-		"POST /notification-settings/connection/authorization/confirm", "POST /notification-settings/connection/token",
-		"GET /connections", "POST /connections", "GET /connections/work", "PATCH /connections/work", "DELETE /connections/work",
-		"GET /connection-attention", "GET /connection-providers", "GET /connection-templates",
-		"POST /connections/work/authorization", "GET /connections/work/authorization", "DELETE /connections/work/authorization",
-		"POST /connections/work/authorization/complete", "POST /connections/work/authorization/confirm",
-		"POST /connections/work/token", "POST /connections/work/import", "POST /connections/work/test",
-		"GET /connections/work/tools", "POST /connections/work/tools/whoami/call", "POST /connections/work/calls/call-1/confirmation",
-	} {
-		t.Run(path, func(t *testing.T) {
-			t.Parallel()
-			method, rest, _ := strings.Cut(path, " ")
-			status, called := serveRemoteNodeRequest(t, config.Server{}, admin, method, "/api/v1"+rest)
-			assert.False(t, called)
-			assert.Equal(t, http.StatusForbidden, status)
-		})
+	params := strings.NewReplacer("{appId}", "app-1", "{name}", "work", "{tool}", "whoami", "{call}", "call-1")
+	var checked int
+	for path, item := range swagger.Paths.Map() {
+		if !connectionAPIPath(path) {
+			continue
+		}
+		for method := range item.Operations() {
+			checked++
+			t.Run(method+" "+path, func(t *testing.T) {
+				t.Parallel()
+				status, called := serveRemoteNodeRequest(t, config.Server{}, admin, method, "/api/v1"+params.Replace(path))
+				assert.False(t, called)
+				assert.Equal(t, http.StatusForbidden, status)
+			})
+		}
 	}
+	require.NotZero(t, checked)
+}
+
+// connectionAPIPath reports whether an API path belongs to connections,
+// OAuth apps, or the notification connection.
+func connectionAPIPath(path string) bool {
+	for _, prefix := range []string{"/connections", "/connection-", "/oauth-apps", "/notification-settings/connection"} {
+		if strings.HasPrefix(path, prefix) {
+			return true
+		}
+	}
+	return false
 }
 
 // Only the remote node knows whether its runtime profile is protected, so a run

@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -35,6 +36,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/runtime"
 	apiv1 "github.com/dagucloud/dagu/v2/internal/service/frontend/api/v1"
 	notificationservice "github.com/dagucloud/dagu/v2/internal/service/notification"
+	"github.com/dagucloud/dagu/v2/internal/test/oauth2test"
 	"github.com/dagucloud/dagu/v2/internal/workspace"
 )
 
@@ -828,12 +830,13 @@ func TestConnectionEndpointRoles(t *testing.T) {
 	t.Parallel()
 	ops := new("ops")
 	const missing = "missing"
-	tests := []struct {
+	type roleCase struct {
 		name string
 		// min is the lowest role admitted.
 		min  auth.Role
 		call func(f *connectionsFixture, ctx context.Context) error
-	}{
+	}
+	tests := []roleCase{
 		{"ListOAuthApps", auth.RoleDeveloper, func(f *connectionsFixture, ctx context.Context) error {
 			_, err := f.api.ListOAuthApps(ctx, apigen.ListOAuthAppsRequestObject{})
 			return err
@@ -897,6 +900,13 @@ func TestConnectionEndpointRoles(t *testing.T) {
 			_, err := f.api.UpdateConnection(ctx, apigen.UpdateConnectionRequestObject{
 				Name: "robot", Params: apigen.UpdateConnectionParams{Workspace: ops},
 				Body: &apigen.UpdateConnectionRequest{Scopes: &[]string{"write"}},
+			})
+			return err
+		}},
+		{"UpdateConnection/ClientCredentialsBoundHosts", auth.RoleAdmin, func(f *connectionsFixture, ctx context.Context) error {
+			_, err := f.api.UpdateConnection(ctx, apigen.UpdateConnectionRequestObject{
+				Name: "robot", Params: apigen.UpdateConnectionParams{Workspace: ops},
+				Body: &apigen.UpdateConnectionRequest{BoundHosts: &[]string{"api2.example.com"}},
 			})
 			return err
 		}},
@@ -1030,6 +1040,21 @@ func TestConnectionEndpointRoles(t *testing.T) {
 			return err
 		}},
 	}
+	// Every connection operation of the OpenAPI document has a row, so one
+	// added later cannot go unchecked.
+	swagger, err := apigen.GetSwagger()
+	require.NoError(t, err)
+	for path, item := range swagger.Paths.Map() {
+		if !slices.ContainsFunc([]string{"/connections", "/connection-", "/oauth-apps", "/notification-settings/connection"},
+			func(prefix string) bool { return strings.HasPrefix(path, prefix) }) {
+			continue
+		}
+		for _, op := range item.Operations() {
+			name := strings.ToUpper(op.OperationID[:1]) + op.OperationID[1:]
+			assert.True(t, slices.ContainsFunc(tests, func(tt roleCase) bool { return tt.name == name }), "no row for %s", name)
+		}
+	}
+
 	roles := []auth.Role{auth.RoleViewer, auth.RoleOperator, auth.RoleDeveloper, auth.RoleManager, auth.RoleAdmin}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -1048,14 +1073,16 @@ func TestConnectionEndpointRoles(t *testing.T) {
 }
 
 // newRolesFixture returns a fixture whose workspace ops holds work, an
-// authorization code connection, and robot, a client_credentials one, and
-// whose notification connection waits to connect.
+// authorization code connection, and robot, a client_credentials one whose
+// token endpoint is local, and whose notification connection waits to
+// connect.
 func newRolesFixture(t *testing.T) *connectionsFixture {
 	t.Helper()
 	f := newConnectionsFixture(t, apiv1.WithNotificationService(notificationservice.New(nil, nil)))
 	admin := f.admin()
 	f.createConnection(t, admin, "ops", "work", f.createApp(t, admin).Id)
-	app := f.createOAuth2App(t, endpoints("https://auth.example.com"), testClientSecret)
+	server := oauth2test.New(t, oauth2test.Options{ClientID: "client-id", ClientSecret: testClientSecret, ExpiresIn: 3600})
+	app := f.createOAuth2App(t, endpoints(server.URL), testClientSecret)
 	_, err := f.store.Create(t.Context(), &connection.Connection{
 		Workspace: "ops", Name: "robot", Provider: connection.ProviderOAuth2, App: app.Id,
 		Grant: connection.GrantClientCredentials, Scopes: []string{"read"}, BoundHosts: []string{"api.example.com"},

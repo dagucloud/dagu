@@ -575,11 +575,15 @@ func TestUnfinishedReconnectKeepsTokens(t *testing.T) {
 			t.Parallel()
 			f := newFixture(t)
 			f.connect(t, "sub-1")
+			f.update(t, func(st *connection.TokenState) {
+				st.AccessTokens = map[string]connection.AccessToken{"": {Token: "at-0", ExpiresAt: time.Now().Add(time.Hour)}}
+			})
 			tt.end(t, f, f.start(t, connect.StartOptions{User: starter, Redirect: serverCallback}))
 
 			st := f.state(t)
 			assert.Equal(t, connection.TokenStatusConnected, st.Status)
 			assert.Equal(t, "rt-0", st.RefreshToken)
+			assert.Equal(t, "at-0", st.AccessTokens[""].Token)
 			assert.Equal(t, int64(1), st.Generation)
 			assert.Empty(t, f.changes.list())
 		})
