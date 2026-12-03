@@ -190,6 +190,10 @@ func projectAPIOptions(
 	if err != nil {
 		return nil, fmt.Errorf("open the inventory store: %w", err)
 	}
+	hostKeys, err := stores.HostKeyStore()
+	if err != nil {
+		return nil, fmt.Errorf("open the host key store: %w", err)
+	}
 	settings, err := stores.DAGSettingsStore()
 	if err != nil {
 		return nil, fmt.Errorf("open the DAG settings store: %w", err)
@@ -200,6 +204,7 @@ func projectAPIOptions(
 	}
 	opts = append(opts,
 		apiv1.WithInventoryStore(inventories),
+		apiv1.WithHostKeyStore(hostKeys),
 		apiv1.WithDAGSettingsStore(settings),
 		apiv1.WithDAGPinStore(pins),
 	)
