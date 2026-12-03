@@ -112,6 +112,14 @@ func TestEditorConnectionIssues(t *testing.T) {
 			message:   `mail account "Support@Example.com": the oauth block is deprecated, and keeps working; move its refresh token into a connection with 'dagu connection import', and name the connection with connection: instead`,
 		},
 		{
+			// A google account reads mail through the Gmail API with its
+			// oauth block, but over IMAP with a connection.
+			name:      "GmailAPIOAuthInMailAccount",
+			spec:      "mail_accounts:\n  me@gmail.com:\n    provider: google\n    oauth: {provider: google_refresh, client_id: c, client_secret: s, refresh_token: r}\nsteps:\n  - run: echo ok\n",
+			fieldPath: `mail_accounts["me@gmail.com"].oauth`,
+			message:   `mail account "me@gmail.com": the oauth block is deprecated, and keeps working; a connection reads this account over IMAP and SMTP, which need the https://mail.google.com/ scope: move the refresh token into a connection with 'dagu connection import' only when it was granted that scope, otherwise add a connection that asks for it, and name the connection with connection: instead`,
+		},
+		{
 			name:      "RefreshTokenOAuthInSMTP",
 			spec:      "smtp:\n  username: ops@gmail.com\n  oauth: {provider: google_refresh, client_id: client, client_secret: secret, refresh_token: token}\nsteps:\n  - run: echo ok\n",
 			fieldPath: "smtp.oauth",

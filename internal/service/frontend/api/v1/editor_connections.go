@@ -113,6 +113,15 @@ var oauthBlockDeprecations = map[string]string{
 const oauthRefreshDeprecation = "the oauth block is deprecated, and keeps working; " +
 	"move its refresh token into a connection with 'dagu connection import', and name the connection with connection: instead"
 
+// gmailAPIDeprecation replaces oauthRefreshDeprecation for a google mail
+// account, which reads mail through the Gmail API with its oauth block but
+// over IMAP with a connection. Its token may lack the scope IMAP needs, and
+// an import asks for no new consent.
+const gmailAPIDeprecation = "the oauth block is deprecated, and keeps working; " +
+	"a connection reads this account over IMAP and SMTP, which need the https://mail.google.com/ scope: " +
+	"move the refresh token into a connection with 'dagu connection import' only when it was granted that scope, " +
+	"otherwise add a connection that asks for it, and name the connection with connection: instead"
+
 // oauthBlockIssues returns one warning for each mail oauth block of doc, the
 // DAG's first YAML document, whose provider a connection replaces: in a mail
 // account, by address, then in smtp. Blocks of a base config or a later
@@ -122,26 +131,37 @@ func (a *API) oauthBlockIssues(doc map[string]any) []api.ValidationIssue {
 		return nil
 	}
 	var issues []api.ValidationIssue
-	add := func(block any, field connectionField) {
-		oauth, _ := block.(map[string]any)
-		provider, _ := oauth["provider"].(string)
-		if message, ok := oauthBlockDeprecations[strings.TrimSpace(provider)]; ok {
-			issues = append(issues, connectionIssue(&field, message))
+	add := func(block any, gmailAPI bool, field connectionField) {
+		message, ok := oauthBlockDeprecations[stringField(block, "provider")]
+		if !ok {
+			return
 		}
+		if gmailAPI && message == oauthRefreshDeprecation {
+			message = gmailAPIDeprecation
+		}
+		issues = append(issues, connectionIssue(&field, message))
 	}
 	accounts, _ := doc["mail_accounts"].(map[string]any)
 	for _, address := range slices.Sorted(maps.Keys(accounts)) {
 		if account, ok := accounts[address].(map[string]any); ok {
-			add(account["oauth"], connectionField{
+			add(account["oauth"], stringField(account, "provider") == ir.MailProviderGoogle, connectionField{
 				label:     fmt.Sprintf("mail account %q", address),
 				fieldPath: "mail_accounts[" + jsonQuote(address) + "].oauth",
 			})
 		}
 	}
 	if smtp, ok := doc["smtp"].(map[string]any); ok {
-		add(smtp["oauth"], connectionField{label: "smtp", fieldPath: "smtp.oauth"})
+		add(smtp["oauth"], false, connectionField{label: "smtp", fieldPath: "smtp.oauth"})
 	}
 	return issues
+}
+
+// stringField returns the trimmed string at key of node, a YAML mapping, or
+// "".
+func stringField(node any, key string) string {
+	m, _ := node.(map[string]any)
+	s, _ := m[key].(string)
+	return strings.TrimSpace(s)
 }
 
 // mailAccountKeys maps each mail account address of doc, normalized as the

@@ -123,8 +123,11 @@ Implemented so far:
   token at the same moment can both succeed. The editor warns on each
   mail `oauth` block in the first YAML document of the DAG, in
   `mail_accounts` and `smtp`: a `google_refresh` or `microsoft_refresh`
-  block points to the import and `connection:`, and a `microsoft` block
-  to an `oauth2` connection with the `client_credentials` grant. A
+  block points to the import and `connection:`. For a `provider: google`
+  mail account, which uses the Gmail API, the import fits only a token
+  that holds the `https://mail.google.com/` scope IMAP needs. A
+  `microsoft` block points to an `oauth2` connection with the
+  `client_credentials` grant. A
   `google_service_account` block, which no connection replaces yet, a
   base config's blocks, and a local sub-DAG's blocks get no warning. The
   blocks keep working.
