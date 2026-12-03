@@ -295,6 +295,21 @@ func TestToolEntryDAGKeys(t *testing.T) {
 	assert.Equal(t, ir.ToolParam{FromAI: true}, entry.Params["note"])
 }
 
+// Only an object whose only key is from_ai leaves the input to the model. An
+// object with another key is a fixed value (Spec 090, "params").
+func TestToolEntryObjectBesideFromAIIsFixed(t *testing.T) {
+	t.Parallel()
+
+	cfg, err := loadToolDAG(t, `
+      dags:
+        - name: refund
+          params:
+            config: {from_ai: true, mode: strict}
+`)
+	require.NoError(t, err)
+	assert.Equal(t, ir.ToolParam{Value: map[string]any{"from_ai": true, "mode": "strict"}}, cfg.ToolEntries[0].Params["config"])
+}
+
 // The step resolves the fixed inputs of a dags entry when it starts. A
 // reference to the output of another step in them orders the steps.
 func TestToolEntryReferencesInferDependencies(t *testing.T) {

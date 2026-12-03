@@ -143,13 +143,10 @@ func parseToolParams(raw any, path string) (map[string]ir.ToolParam, error) {
 		if strings.TrimSpace(name) == "" {
 			return nil, ir.NewValidationError(path, nil, errors.New("an input name must not be empty"))
 		}
-		if object, ok := value.(map[string]any); ok {
+		// Only an object whose only key is from_ai leaves the input to the
+		// model. Any other value is fixed.
+		if object, ok := value.(map[string]any); ok && len(object) == 1 {
 			if fromAI, isAI := object["from_ai"]; isAI {
-				for _, key := range sortedKeys(object) {
-					if key != "from_ai" {
-						return nil, unknownEntryKey(paramPath, key, []string{"from_ai"})
-					}
-				}
 				param, err := parseFromAI(fromAI, paramPath+".from_ai")
 				if err != nil {
 					return nil, err
