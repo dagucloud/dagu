@@ -1010,6 +1010,20 @@ func TestLoadDAG(t *testing.T) {
 		assert.Equal(t, []ir.SkillEntry{{Name: "tone", Description: "Voice", Body: "Be kind.\n", Hash: "h1"}}, loaded.dag.Steps[0].LLM.Skills)
 	})
 
+	// A task that names its parent's DAG and a worker, but lost the handler
+	// it runs on a node, is refused, so the parent never runs whole there.
+	t.Run("LostHandlerNodeStep", func(t *testing.T) {
+		t.Parallel()
+		handler := &remoteTaskHandler{config: &config.Config{}}
+		_, err := handler.loadDAG(context.Background(), &coordinatorv1.Task{
+			Target:           "rollout",
+			ParentDagRunName: "rollout",
+			TargetWorkerId:   "tokyo-gw",
+			Definition:       "handler_on:\n  success:\n    run: echo done\n    nodes: web\nsteps:\n  - run: echo deploy\n",
+		})
+		require.ErrorContains(t, err, "without the step it runs on a node")
+	})
+
 	t.Run("FromDefinition", func(t *testing.T) {
 		t.Parallel()
 
