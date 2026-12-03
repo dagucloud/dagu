@@ -157,8 +157,7 @@ func loadSkill(ctx buildContext, store *skill.Store, name string) (ir.SkillEntry
 // skillReadError reports a failed read of a skill. The error of the file
 // system names a path of the server, so only its cause is kept.
 func skillReadError(name string, err error) error {
-	var pathErr *fs.PathError
-	if errors.As(err, &pathErr) {
+	if pathErr, ok := errors.AsType[*fs.PathError](err); ok {
 		return fmt.Errorf("skill %q: Dagu cannot read the folder %s/%s: %w", name, SkillsDirName, name, pathErr.Err)
 	}
 	return fmt.Errorf("skill %q: %w", name, err)
