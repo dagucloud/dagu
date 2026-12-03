@@ -9,9 +9,10 @@ import (
 )
 
 // fileOnlyBlocks lists the blocks that only the configuration file sets:
-// untrusted (Spec 103). Their keys are closed objects, so a variable of the
-// environment cannot set one of them.
+// agent_tools (Spec 090) and untrusted (Spec 103). Their keys are closed
+// objects, so a variable of the environment cannot set one of them.
 var fileOnlyBlocks = []struct{ block, variable string }{
+	{"agent_tools", "DAGU_AGENT_TOOLS"},
 	{"untrusted", "DAGU_UNTRUSTED"},
 }
 

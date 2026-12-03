@@ -134,6 +134,13 @@ type LLMConfig struct {
 	Thinking *ThinkingConfig `json:"thinking,omitempty"`
 	// ToolEntries lists the tool entries in the order written.
 	ToolEntries []ToolEntry `json:"toolEntries,omitempty"`
+	// MaxTools limits the number of tools of the effective catalog. Nil
+	// means the limit of the configuration of the process.
+	MaxTools *int `json:"maxTools,omitempty"`
+	// ToolResultMaxBytes limits one tool result sent to the model. Zero
+	// disables the limit. Nil means the limit of the configuration of the
+	// process.
+	ToolResultMaxBytes *int `json:"toolResultMaxBytes,omitempty"`
 	// MaxToolIterations limits the number of tool calling rounds.
 	// Default is 10 if not specified.
 	MaxToolIterations *int `json:"maxToolIterations,omitempty"`

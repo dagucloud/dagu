@@ -184,7 +184,7 @@ func (a *answerSchema) accept(resp *llmpkg.ChatResponse) ([]byte, error) {
 func (e *Executor) runStructuredForModel(ctx context.Context, provider llmpkg.Provider, allMessages []ir.LLMMessage, cfg *ir.LLMConfig) error {
 	tools := []llmpkg.Tool{e.answer.tool}
 	if e.toolRegistry.HasTools() {
-		e.toolExecutor = agenttools.NewToolExecutor(e.toolRegistry, runtime.GetEnv(ctx).WorkingDir)
+		e.toolExecutor = e.newToolExecutor(ctx, runtime.GetEnv(ctx).WorkingDir, cfg)
 		tools = append(e.toolRegistry.ToLLMTools(), tools...)
 	}
 	e.savedToolDefinitions = toolDefinitions(tools)

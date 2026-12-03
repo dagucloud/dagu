@@ -6,6 +6,7 @@ package agenttools
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"maps"
 	"slices"
 	"strings"
@@ -149,6 +150,30 @@ func TestBuildToolRegistryDuplicateToolNameFails(t *testing.T) {
 	assert.Equal(t, `llm.tools[1]: tool name "same" of dag:b is also the tool name of dag:a`, err.Error())
 }
 
+func TestBuildToolRegistryLimitAndNames(t *testing.T) {
+	t.Parallel()
+
+	locals := map[string]*ir.DAG{
+		"a": toolDAG("a", "A"),
+		"b": toolDAG("b", "B"),
+		"c": toolDAG("c", "C"),
+	}
+	two := 2
+	one := 1
+	entries := []ir.ToolEntry{dagEntry("a"), dagEntry("b"), dagEntry("c")}
+
+	registry, err := BuildToolRegistry(catalogContext(t, locals), &ir.LLMConfig{ToolEntries: entries})
+	require.NoError(t, err)
+	assert.Equal(t, []string{"a", "b", "c"}, toolNames(registry))
+
+	_, err = BuildToolRegistry(catalogContext(t, locals), &ir.LLMConfig{ToolEntries: entries, MaxTools: &two})
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "3 tools, above max_tools 2")
+
+	_, err = BuildToolRegistry(catalogContext(t, locals), &ir.LLMConfig{ToolEntries: entries[:1], MaxTools: &one})
+	require.NoError(t, err)
+}
+
 func TestBuildToolRegistryNameAbove64CharactersFails(t *testing.T) {
 	t.Parallel()
 
@@ -165,6 +190,57 @@ func TestBuildToolRegistryNameAbove64CharactersFails(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "llm.tools[0]: the tool name")
 	assert.Contains(t, err.Error(), "above the limit of 64")
+}
+
+func TestTruncateToolText(t *testing.T) {
+	t.Parallel()
+
+	assert.Equal(t, "short", truncateToolText("short", 100))
+	assert.Equal(t, "whole", truncateToolText("whole", 0), "zero means no limit")
+
+	long := strings.Repeat("a", 200)
+	out := truncateToolText(long, 100)
+	assert.LessOrEqual(t, len(out), 100)
+	assert.Contains(t, out, "[truncated: ")
+
+	multi := strings.Repeat("é", 100)
+	out = truncateToolText(multi, 51)
+	assert.True(t, strings.ToValidUTF8(out, "") == out, "the cut stays on a character boundary")
+	assert.LessOrEqual(t, len(out), 51)
+
+	assert.Equal(t, "aaaa", truncateToolText(long, 4), "a limit below the marker keeps the head")
+
+	// The marker names the bytes that the cut left out.
+	text := strings.Repeat("a", 1000)
+	out = truncateToolText(text, 100)
+	head, marker, found := strings.Cut(out, "\n[truncated: ")
+	require.True(t, found)
+	assert.Equal(t, fmt.Sprintf("%d bytes omitted]", len(text)-len(head)), marker)
+	assert.LessOrEqual(t, len(out), 100)
+}
+
+// The executor cuts each result that goes back to the model, an error result
+// and its prefix included.
+func TestToolExecutorLimitsTheResult(t *testing.T) {
+	t.Parallel()
+
+	exec := NewToolExecutor(NewRegistryOfNames(nil), "")
+	exec.SetResultLimit(60)
+	results := exec.ExecuteToolCalls(t.Context(), []llmpkg.ToolCall{
+		{ID: "1", Type: "function", Function: llmpkg.ToolCallFunction{Name: strings.Repeat("x", 500)}},
+	})
+	require.Len(t, results, 1)
+	failed := exec.MessageContent(results[0].Result)
+	assert.LessOrEqual(t, len(failed), 60)
+	assert.True(t, strings.HasPrefix(failed, "Error: "), failed)
+	assert.Contains(t, failed, "[truncated")
+
+	content := exec.MessageContent(ir.ToolResult{Content: strings.Repeat("y", 500)})
+	assert.LessOrEqual(t, len(content), 60)
+	assert.Contains(t, content, "[truncated")
+
+	exec.SetResultLimit(3)
+	assert.Equal(t, "Err", exec.MessageContent(results[0].Result), "a tiny limit cuts the prefix too")
 }
 
 func TestBuildToolRegistryParams(t *testing.T) {

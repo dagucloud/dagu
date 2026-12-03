@@ -178,6 +178,56 @@ steps:
 	}
 }
 
+// A step's limits reach the IR; a step with no key leaves them nil.
+func TestToolLimitsReachTheStep(t *testing.T) {
+	t.Parallel()
+
+	cfg, err := loadToolDAG(t, `
+      dags: [{name: lookup}]
+      max_tools: 3
+      tool_result_max_bytes: 0
+`)
+	require.NoError(t, err)
+	require.NotNil(t, cfg.MaxTools)
+	require.NotNil(t, cfg.ToolResultMaxBytes)
+	assert.Equal(t, 3, *cfg.MaxTools)
+	assert.Equal(t, 0, *cfg.ToolResultMaxBytes)
+
+	// A step with no key leaves the limits to the configuration.
+	cfg, err = loadToolDAG(t, `
+      dags: [{name: lookup}]
+`)
+	require.NoError(t, err)
+	assert.Nil(t, cfg.MaxTools)
+	assert.Nil(t, cfg.ToolResultMaxBytes)
+}
+
+// A limit out of the range of Spec 090 fails validation and names the key, on
+// a step and in the llm block of the DAG. A step with no llm of its own takes
+// the limits of the llm block.
+func TestToolLimitErrors(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct{ limit, message string }{
+		{"max_tools: 0", "max_tools must be at least 1"},
+		{"tool_result_max_bytes: -1", "tool_result_max_bytes must not be negative"},
+	} {
+		_, err := loadToolDAG(t, "      "+tc.limit+"\n")
+		require.Error(t, err, tc.limit)
+		assert.Contains(t, err.Error(), "llm."+strings.SplitN(tc.limit, ":", 2)[0])
+		assert.Contains(t, err.Error(), tc.message)
+
+		_, err = spec.LoadYAML(t.Context(), []byte("llm:\n  provider: local\n  model: m\n  "+tc.limit+"\nsteps:\n  - type: chat\n    messages: [{role: user, content: hi}]\n"))
+		require.Error(t, err, tc.limit)
+		assert.Contains(t, err.Error(), tc.message)
+	}
+
+	dag, err := spec.LoadYAML(t.Context(), []byte("llm:\n  provider: local\n  model: m\n  max_tools: 5\nsteps:\n  - type: chat\n    messages: [{role: user, content: hi}]\n"))
+	require.NoError(t, err)
+	require.NotNil(t, dag.Steps[0].LLM.MaxTools)
+	assert.Equal(t, 5, *dag.Steps[0].LLM.MaxTools)
+}
+
 // An error names the path as the author wrote it, and never prints a value
 // other than a name.
 func TestToolMapErrors(t *testing.T) {

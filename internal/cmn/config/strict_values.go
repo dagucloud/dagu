@@ -9,8 +9,8 @@ import (
 	"sort"
 )
 
-// The block untrusted is closed. These helpers read its values and make its
-// error messages. The loader changes no value to make it fit.
+// The blocks untrusted and agent_tools are closed. These helpers read their
+// values and make their error messages. The loader changes no value to make it fit.
 
 // showConfigValue shows a raw value in an error message.
 func showConfigValue(value any) string {

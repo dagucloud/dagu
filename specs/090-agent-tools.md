@@ -19,10 +19,14 @@ Implemented:
   by the name of the secret or of the variable that an env secret reads,
   whole or by a JSON path such as `${TOKEN.key}`, because Dagu does not
   mask the params of a child run.
+- The [Limits](#limits) on `chat.completion`: the keys `max_tools` and
+  `tool_result_max_bytes` in `with` and in the `llm` block, the
+  configuration block `agent_tools`, and the stop at start when
+  `DAGU_AGENT_TOOLS` exists. The catalog of DAG tools counts against
+  `max_tools`.
 
-Not implemented yet: the keys `skills`, `max_tools`, `tool_result_max_bytes`
-and `tool_for`; the inline entry of `mcp_servers`; the configuration block
-`agent_tools`; and every key of `agent.run`. Each change that implements a
+Not implemented yet: the keys `skills` and `tool_for`; the inline entry of
+`mcp_servers`; and every key of `agent.run`. Each change that implements a
 part of this spec updates this status.
 
 ## Scope

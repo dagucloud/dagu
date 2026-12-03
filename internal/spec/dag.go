@@ -3297,6 +3297,9 @@ func buildLLM(_ buildContext, d *dag) (*ir.LLMConfig, error) {
 	if err != nil {
 		return nil, err
 	}
+	if err := validateToolLimits(cfg); err != nil {
+		return nil, err
+	}
 
 	return &ir.LLMConfig{
 		Provider:    cfg.Provider,
@@ -3314,6 +3317,8 @@ func buildLLM(_ buildContext, d *dag) (*ir.LLMConfig, error) {
 		WebSearch:   buildWebSearchConfig(cfg.WebSearch),
 
 		ProviderOrder:         cfg.ProviderOrder,
+		MaxTools:              cfg.MaxTools,
+		ToolResultMaxBytes:    cfg.ToolResultMaxBytes,
 		MaxToolIterations:     cfg.MaxToolIterations,
 		MaxContextTokens:      cfg.MaxContextTokens,
 		ObservationMaxBytes:   cfg.ObservationMaxBytes,

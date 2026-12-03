@@ -63,12 +63,13 @@ func TestUntrustedIsolation(t *testing.T) {
 	assert.Equal(t, UntrustedConfig{Enabled: true, UID: uid, GID: gid, IsolationSet: true}, cfg.Untrusted)
 }
 
-// The block untrusted is file only. A variable that names a whole block stops
-// Dagu at start. The error names the variable and the key, and never repeats
-// the value.
+// The blocks untrusted and agent_tools are file only. A variable that names a
+// whole block stops Dagu at start. The error names the variable and the key,
+// and never repeats the value.
 func TestFileOnlyBlockVariablesStopStart(t *testing.T) {
 	for _, tc := range []struct{ variable, block string }{
 		{"DAGU_UNTRUSTED", "untrusted"},
+		{"DAGU_AGENT_TOOLS", "agent_tools"},
 	} {
 		t.Run(tc.variable, func(t *testing.T) {
 			t.Setenv(tc.variable, "super-secret-value")

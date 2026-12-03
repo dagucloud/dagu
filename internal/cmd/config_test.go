@@ -98,6 +98,8 @@ func TestConfigCommand(t *testing.T) {
 		out := runConfigCmd(t, "--values")
 		assert.Regexp(t, `(?m)^KEY\s+VALUE\s+SOURCE$`, out)
 		assert.Regexp(t, `(?m)^host\s+0\.0\.0\.0\s+env:DAGU_HOST$`, out)
+		assert.Regexp(t, `(?m)^agent_tools\.max_tools\s+64\s+default$`, out)
+		assert.Regexp(t, `(?m)^agent_tools\.tool_result_max_bytes\s+524288\s+default$`, out)
 		assert.NotContains(t, out, "DAGs directory:")
 	})
 

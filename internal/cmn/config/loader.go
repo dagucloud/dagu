@@ -584,6 +584,9 @@ func (l *ConfigLoader) buildConfig(def Definition) (*Config, error) {
 	if err := l.loadUntrustedConfig(&cfg); err != nil {
 		return nil, err
 	}
+	if err := l.loadAgentToolsConfig(&cfg); err != nil {
+		return nil, err
+	}
 	if l.requires(SectionServer) {
 		if err := l.readProjectAccess(&cfg); err != nil {
 			return nil, err

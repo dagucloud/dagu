@@ -17,6 +17,7 @@ import (
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
+	"github.com/dagucloud/dagu/v2/internal/cmn/stringutil"
 	cmnvalue "github.com/dagucloud/dagu/v2/internal/cmn/value"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	llmpkg "github.com/dagucloud/dagu/v2/internal/llm"
@@ -39,6 +40,10 @@ type ToolExecutor struct {
 	mu            sync.Mutex
 	runningDAGs   map[string]*executor.SubDAGExecutor
 	parentWorkDir string
+
+	// resultMaxBytes limits one tool result sent to the model. Zero means no
+	// limit.
+	resultMaxBytes int
 }
 
 // NewToolExecutor creates a new ToolExecutor with the given registry.
@@ -48,6 +53,12 @@ func NewToolExecutor(registry *ToolRegistry, workDir string) *ToolExecutor {
 		runningDAGs:   make(map[string]*executor.SubDAGExecutor),
 		parentWorkDir: workDir,
 	}
+}
+
+// SetResultLimit limits the size of each tool result that goes back to the
+// model. Zero means no limit.
+func (e *ToolExecutor) SetResultLimit(maxBytes int) {
+	e.resultMaxBytes = maxBytes
 }
 
 // ExecuteToolCalls executes multiple tool calls and returns the results.
@@ -65,6 +76,16 @@ func (e *ToolExecutor) ExecuteToolCalls(ctx context.Context, toolCalls []llmpkg.
 	}
 
 	return results
+}
+
+// MessageContent returns the text that the model receives for a tool result:
+// its content, or its error after "Error: ". The text fits the result limit.
+func (e *ToolExecutor) MessageContent(result ir.ToolResult) string {
+	text := result.Content
+	if result.Error != "" {
+		text = "Error: " + result.Error
+	}
+	return truncateToolText(text, e.resultMaxBytes)
 }
 
 // executeToolCall executes a single tool call and returns the result with sub-DAG run info.
@@ -207,6 +228,32 @@ func undeclaredArg(args map[string]any, info *toolInfo) (string, bool) {
 		}
 	}
 	return "", false
+}
+
+// truncatedMarker ends a tool result that the limit cut. It names the bytes
+// left out.
+const truncatedMarker = "\n[truncated: %d bytes omitted]"
+
+// truncateToolText cuts text to at most maxBytes bytes of valid UTF-8 and adds
+// a marker. A limit of zero or less keeps the text whole.
+func truncateToolText(text string, maxBytes int) string {
+	if maxBytes <= 0 || len(text) <= maxBytes {
+		return text
+	}
+	// Count the omitted bytes in the text that the model would have seen.
+	text = strings.ToValidUTF8(text, "\uFFFD")
+	if len(text) <= maxBytes {
+		return text
+	}
+	// The marker never names more bytes than the text has, so the marker of
+	// len(text) bounds its size.
+	room := maxBytes - len(fmt.Sprintf(truncatedMarker, len(text)))
+	if room <= 0 {
+		// The limit cannot hold the marker: keep the head only.
+		return stringutil.TruncUTF8Bytes(text, maxBytes)
+	}
+	head := stringutil.TruncUTF8Bytes(text, room)
+	return head + fmt.Sprintf(truncatedMarker, len(text)-len(head))
 }
 
 // applyFixedArgs adds the inputs that the workflow fixes. They win over a model
