@@ -24,10 +24,11 @@ type FileWatcher interface {
 
 // New tries to use an fs-event watcher, and falls back to the poller if there is an error
 func New(interval time.Duration) FileWatcher {
-	if watcher, err := NewEventWatcher(); err == nil {
+	watcher, err := NewEventWatcher()
+	if err == nil {
 		return watcher
 	}
-	log.Printf("filenotify init EventWatcher fail will fallback to PollingWatcher")
+	log.Printf("filenotify: falling back to polling every %s: %v", interval, err)
 	return NewPollingWatcher(interval)
 }
 

@@ -4,10 +4,17 @@
 
 Partially implemented.
 
+Dagu has the step key `secrets` and step scope, with the checks of `dagu validate` for the key. A
+worker still resolves each registry secret when the run starts: the request for the value when a
+step that lists the secret starts, in [Resolution](#resolution), is not implemented yet. In a DAG
+of `type: agent`, `dagu validate` rejects the step key `secrets` for now, naming the step, so such
+a DAG has no step scope and each of its steps gets every secret of the run.
+
 Dagu has the runtime path of an untrusted step: its isolation as the restricted user on Linux and
 the handoff of the work directory to that user. No DAG can mark a step untrusted yet. `dagu
-validate` rejects the step keys `secrets` and `untrusted`, and a configuration that sets the block
-`untrusted` has no effect. So no run has an untrusted step.
+validate` rejects the step key `untrusted`, and a configuration that sets the block `untrusted` has
+no effect. So no run has an untrusted step, and the checks of the key `secrets` that involve an
+untrusted step or an agent DAG do not apply yet.
 
 ## Scope
 
@@ -113,8 +120,15 @@ steps:
   the key on each step.
 - `secrets` on a step in the body of a `foreach` step. The error has the path
   `<step>.foreach.steps[<i>].secrets`.
-- in a DAG with step scope, a reference `${NAME}` to a secret, in a field of a step that does not
-  list `NAME`. The error names the step, the field and the name.
+- `secrets` on a `foreach` step. The error names the step.
+- in a DAG with step scope, a reference `${NAME}` to a secret, or to the process variable that a
+  secret with provider `env` reads, in a field of a step that does not list the secret. The error
+  names the step, the field and the secret.
+- in a DAG with step scope, such a reference in `env`, `foreach.items` or `foreach.key` of a
+  `foreach` step. The error names the step, the field and the secret.
+- in a DAG with step scope, a reference `${NAME}` to a secret, or to the process variable that a
+  secret with provider `env` reads, in a DAG-level field that reaches every step. See [Step
+  scope](#step-scope). The error names the field and the secret.
 
 ### Step scope
 
@@ -126,8 +140,40 @@ steps:
 An agent DAG always has step scope, because its agent step is untrusted.
 
 A secret that a step gets is a variable of the step process and a value for `${NAME}` in the fields
-of the step. A secret that the step does not get is absent from both. Dagu masks the values of all
-secrets of the run in every log and every record, as in Spec 069.
+of the step. A secret that the step does not get is absent from both. In a DAG with step scope, a
+`foreach` step gets no secret, so what it hands to the steps of its body, its `env`, its items and
+its key, is resolved without secrets. Dagu masks the values of all secrets of the run in every log
+and every record, as in Spec 069.
+
+A DAG-level field reaches every step, unless only Dagu reads it and never hands its value to a
+process. In a DAG with step scope, a reference in such a field to a secret, or to the process
+variable that a secret with provider `env` reads, is a validation error, and the field gives no
+step a secret through such a reference. These DAG-level fields reach every step:
+
+- `env`, `dotenv`, `params` with their defaults and evals, `shell`, `shell_args` and `working_dir`
+- `container`, the container in which steps run
+- `ssh.shell`, the remote shell that runs the command of each step
+- `preconditions`, which gate every step and run outside any step, so they get no secret
+
+Only Dagu reads these DAG-level fields, and they resolve with every secret of the DAG, as in Spec
+069, also in a DAG with step scope:
+
+- the SSH login: `ssh` except `shell`
+- `smtp`, `mail_accounts`, `error_mail`, `info_mail` and `wait_mail`, also when a mail step signs
+  in with them
+- `registry_auths` and `s3`
+
+A DAG-level default that becomes part of a step, such as `defaults`, the `redis`, `harness` and
+`kubernetes` defaults of a step of that type, or the definition in `harnesses` that a harness step
+uses, is a field of that step.
+
+Step scope follows the name of a secret and where a value comes from. These stay outside it:
+
+- A secret with provider `env` is a variable of the Dagu process. Step scope does not hide it from a
+  step that reads the environment of that process by other means.
+- Dagu does not check a dotenv file for secret values.
+- Dagu does not check a value computed at run time, such as a command substitution or an eval that
+  reads a file.
 
 ### Resolution
 
@@ -553,7 +599,8 @@ An untrusted step can leave files behind that a later trusted step reads. Dagu c
 - a reference `${NAME}` to a secret that the step does not get, in a DAG with step scope
 - `untrusted` on a step that does not run a process, on a step with `container`, or in `defaults`
 - `secrets` in `defaults`
-- `untrusted` or `secrets` on a step in the body of a `foreach` step
+- `untrusted` or `secrets` on a step in the body of a `foreach` step, and `secrets` on a `foreach`
+  step
 - `untrusted: false` on an `agent.run` step with a CLI provider
 
 These cases stop a process at start with exit code 1:

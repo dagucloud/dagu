@@ -2338,6 +2338,61 @@ steps:
 	dag.Agent().RunSuccess(t)
 }
 
+// Spec 103, "Step scope": in a DAG with step scope, each step and each handler
+// gets only the secrets that its list names, a step with no list gets none, as
+// does a step in the body of a foreach step, and a retry of a step keeps its
+// scope. A DAG precondition runs in no step, so it gets no secret.
+func TestAgent_StepSecretScope(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("fixture uses POSIX shell commands")
+	}
+	t.Parallel()
+	th := test.Setup(t)
+
+	gitFile := th.TempFile(t, "git.txt", []byte("git-secret-4f2a"))
+	apiFile := th.TempFile(t, "api.txt", []byte("api-secret-9c3b"))
+	marker := filepath.Join(t.TempDir(), "attempted")
+	dag := th.DAG(t, `type: graph
+secrets:
+  - name: GIT_TOKEN
+    provider: file
+    key: `+gitFile+`
+  - name: API_KEY
+    provider: file
+    key: `+apiFile+`
+preconditions:
+  - condition: "! env | grep -q -e '^GIT_TOKEN=' -e '^API_KEY='"
+steps:
+  - id: push
+    secrets: [GIT_TOKEN]
+    run: test "$GIT_TOKEN" = git-secret-4f2a && ! env | grep -q '^API_KEY='
+  - id: plain
+    retry_policy:
+      limit: 1
+      interval_sec: 0
+    run: |
+      test -f `+marker+` || { touch `+marker+`; exit 1; }
+      ! env | grep -q -e '^GIT_TOKEN=' -e '^API_KEY='
+  - id: each
+    foreach:
+      items: [a]
+      steps:
+        - run: "! env | grep -q '^GIT_TOKEN='"
+handler_on:
+  exit:
+    secrets: [API_KEY]
+    run: test "$API_KEY" = api-secret-9c3b && ! env | grep -q '^GIT_TOKEN='
+`)
+	dagAgent := dag.Agent()
+	dagAgent.RunSuccess(t)
+
+	status := dagAgent.Status(th.Context)
+	plain, err := status.NodeByName("plain")
+	require.NoError(t, err)
+	require.Equal(t, 1, plain.RetryCount, "the step passes on its retry")
+	require.Equal(t, ir.NodeSucceeded, status.OnExit.Status)
+}
+
 // A later step of the same run reads a published output with the secret
 // intact, while stored run status keeps only the mask.
 func TestAgent_StepOutputSecretMasking(t *testing.T) {

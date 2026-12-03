@@ -267,14 +267,14 @@ func (r *Runner) Run(ctx context.Context, plan *Plan, progressCh chan ProgressUp
 		r.abortRun(ctx, plan, err)
 	} else if len(rCtx.DAG.Preconditions) > 0 {
 		r.setPreconditionResults(conditionResults(rCtx.DAG.Preconditions))
-		shell, err := ResolveDAGShell(ctx)
+		shell, err := ResolveDAGShell(withSharedSecretContext(ctx))
 		if err != nil {
 			logger.Info(ctx, "Preconditions are not met", tag.Error(err))
 			r.setLastError(err)
 			r.setFailed()
 			r.Cancel(plan)
 		} else {
-			checkCtx, stopCheck := r.watchPreconditionStop(executionCtx)
+			checkCtx, stopCheck := r.watchPreconditionStop(withSharedSecretContext(executionCtx))
 			results, conditionErr := evaluateConditions(checkCtx, shell, rCtx.DAG.Preconditions, r.scriptedDAGPrecondition())
 			stopCheck()
 			r.setPreconditionResults(results)
@@ -1246,6 +1246,7 @@ func stepSupportsChatMessages(step ir.Step) bool {
 func (r *Runner) setupVariables(ctx context.Context, plan *Plan, node *Node) (context.Context, error) {
 	// Each execution records the masked outputs its fields read.
 	ctx = cmnvalue.TrackMaskedReads(ctx)
+	ctx = withStepSecretContext(ctx, node.Step())
 	env, err := NewPlanEnvForNodeWithError(ctx, node, plan)
 	if err != nil {
 		return ctx, err
@@ -1388,6 +1389,7 @@ func (r *Runner) setupEnvironEventHandler(
 	// Preserve any extra env vars from the incoming context (e.g., DAG_WAITING_STEPS)
 	existingEnv := GetEnv(ctx)
 
+	ctx = withStepSecretContext(ctx, node.Step())
 	env, err := NewPlanEnvWithError(ctx, node.Step(), plan)
 	if err != nil {
 		return ctx, err

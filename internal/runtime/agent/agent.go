@@ -1258,7 +1258,7 @@ func (a *Agent) Run(ctx context.Context) (runErr error) {
 	// Create a new container if the DAG has a container configuration.
 	if a.dag.Container != nil && a.preparesForRealSteps() {
 		// Expand environment variables in container fields
-		expandedContainer, err := docker.EvalContainerFields(initializationCtx, *a.dag.Container)
+		expandedContainer, err := a.evalDAGContainer(initializationCtx)
 		if err != nil {
 			initErr = fmt.Errorf("failed to evaluate container config: %w", err)
 			return initErr
@@ -1331,7 +1331,7 @@ func (a *Agent) Run(ctx context.Context) (runErr error) {
 			}
 		}
 
-		sshConfig, err := evalSSHConfig(initializationCtx, sshconn.Config{
+		sshConfig, err := evalDAGSSHConfig(initializationCtx, sshconn.Config{
 			User:          a.dag.SSH.User,
 			Host:          a.dag.SSH.Host,
 			Port:          a.dag.SSH.Port,
@@ -1342,7 +1342,7 @@ func (a *Agent) Run(ctx context.Context) (runErr error) {
 			ShellArgs:     a.dag.SSH.ShellArgs,
 			Timeout:       sshTimeout,
 			Bastion:       bastionCfg,
-		}, runtime.GetEnv(ctx).UserEnvsMap())
+		})
 		if err != nil {
 			initErr = fmt.Errorf("failed to evaluate ssh config: %w", err)
 			return initErr
@@ -2329,7 +2329,9 @@ func (a *Agent) watchCancelRequested(ctx context.Context, attempt runstate.Attem
 			// Only signal if the agent hasn't finished yet.
 			// This handles cancellation from the worker via heartbeat CancelledRuns.
 			// If the agent already finished normally, sending an extra SIGTERM is unnecessary.
-			if !a.finished.Load() {
+			// A deadline reaches the steps as it is (see stepsContext); a stop
+			// here would race it and abort the steps it fails.
+			if !a.finished.Load() && !errors.Is(ctx.Err(), context.DeadlineExceeded) {
 				// The run's logger stays, so the stop is logged where the run logs.
 				a.stopChildren(context.WithoutCancel(ctx), syscall.SIGTERM, true)
 			}
@@ -2857,6 +2859,41 @@ func evalSSHConfig(ctx context.Context, cfg sshconn.Config, vars map[string]stri
 	return resolveConfigObject(ctx, resolver, cfg, cmnvalue.ExecutorConfigField("ssh"))
 }
 
+// evalDAGSSHConfig resolves the DAG-level SSH config. The login is for Dagu
+// alone and resolves with every secret of the run. The remote shell reaches
+// the command line of every step, so it resolves as a shared value.
+func evalDAGSSHConfig(ctx context.Context, cfg sshconn.Config) (sshconn.Config, error) {
+	resolved, err := evalSSHConfig(ctx, cfg, runtime.GetEnv(ctx).UserEnvsMap())
+	if err != nil || !runtime.GetDAGContext(ctx).DAG.HasSecretStepScope() {
+		return resolved, err
+	}
+	shared := sharedValueContext(ctx)
+	shell, err := evalSSHConfig(shared, sshconn.Config{Shell: cfg.Shell, ShellArgs: cfg.ShellArgs}, runtime.GetEnv(shared).UserEnvsMap())
+	if err != nil {
+		return resolved, err
+	}
+	resolved.Shell, resolved.ShellArgs = shell.Shell, shell.ShellArgs
+	return resolved, nil
+}
+
+// sharedValueContext returns ctx for a DAG-level value that reaches every
+// step, such as the DAG container: in a DAG with step scope the value
+// resolves with no secret (Spec 103, "Step scope").
+func sharedValueContext(ctx context.Context) context.Context {
+	rCtx := runtime.GetDAGContext(ctx)
+	if !rCtx.DAG.HasSecretStepScope() {
+		return ctx
+	}
+	ctx = runtime.WithDAGContext(ctx, rCtx.SharedContext())
+	return runtime.WithEnv(ctx, runtime.NewEnv(ctx, ir.Step{}))
+}
+
+// evalDAGContainer resolves the DAG container, in which steps run, as a
+// shared value.
+func (a *Agent) evalDAGContainer(ctx context.Context) (ir.Container, error) {
+	return docker.EvalContainerFields(sharedValueContext(ctx), *a.dag.Container)
+}
+
 func hostConfigScope(ctx context.Context, vars map[string]string) *cmnvalue.EnvScope {
 	scope := cmnvalue.GetEnvScope(ctx)
 	if scope == nil {
@@ -2916,7 +2953,8 @@ func (a *Agent) evaluateWorkingDir(ctx context.Context) error {
 		return nil
 	}
 
-	wd, err := runtime.ResolveDAGWorkingDir(ctx, a.dag)
+	// The working directory is that of every step.
+	wd, err := runtime.ResolveDAGWorkingDir(sharedValueContext(ctx), a.dag)
 	if err != nil {
 		return fmt.Errorf("failed to evaluate working directory: %w", err)
 	}

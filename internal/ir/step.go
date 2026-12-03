@@ -136,6 +136,8 @@ type Step struct {
 	Approval *ApprovalConfig `json:"approval,omitempty"`
 	// HumanTask configures a processless step completed by a local operator.
 	HumanTask *HumanTaskConfig `json:"humanTask,omitempty"`
+	// Secrets lists the names of the DAG secrets that the step gets (Spec 103).
+	Secrets []string `json:"secrets,omitempty"`
 	// Untrusted marks a step that runs code that an agent wrote or controls. It
 	// is the effective value of the key untrusted (Spec 103, "Default of the
 	// key").
