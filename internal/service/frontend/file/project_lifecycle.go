@@ -207,8 +207,9 @@ func holdsPages(dir, id string) (bool, error) {
 			if holds, err := holdsPages(filepath.Join(dir, name), id+"/"+name); holds || err != nil {
 				return holds, err
 			}
-		case entry.Type().IsRegular() && filepath.Ext(name) == ".md":
-			if wiki.ValidatePageID(id+"/"+strings.TrimSuffix(name, ".md")) == nil {
+		// A file system that ignores case finds runbook.MD for runbook.
+		case entry.Type().IsRegular() && strings.EqualFold(filepath.Ext(name), ".md"):
+			if wiki.ValidatePageID(id+"/"+strings.TrimSuffix(name, filepath.Ext(name))) == nil {
 				return true, nil
 			}
 		}

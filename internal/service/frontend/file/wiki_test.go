@@ -476,6 +476,18 @@ func TestInPlacePages(t *testing.T) {
 	assert.True(t, holds())
 }
 
+// TestInPlacePagesInOtherCase: a page whose file ends in .MD counts, as a
+// file system that ignores case finds it for a read by page ID.
+func TestInPlacePagesInOtherCase(t *testing.T) {
+	f := newWikiFixture(t)
+	dir := filepath.Join(f.cfg.Paths.WikiDir, "ops")
+	require.NoError(t, os.Rename(filepath.Join(dir, "runbook.md"), filepath.Join(dir, "runbook.MD")))
+
+	held, err := f.wikis.InPlacePages(t.Context(), f.ops)
+	require.NoError(t, err)
+	assert.True(t, held)
+}
+
 // TestInPlacePagesThroughLink: a link in the in-place folder refuses the
 // delete, since a read by page ID follows it to the pages it leads to.
 func TestInPlacePagesThroughLink(t *testing.T) {
