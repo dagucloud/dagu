@@ -570,6 +570,9 @@ type GitSyncDef struct {
 	AutoSync    *GitSyncAutoSyncDef `mapstructure:"auto_sync"`
 	PushEnabled *bool               `mapstructure:"push_enabled"` // Default: true
 	Commit      *GitSyncCommitDef   `mapstructure:"commit"`
+
+	// InventoryPath is the node inventory file, from the repository root.
+	InventoryPath string `mapstructure:"inventory_path"`
 }
 
 // GitSyncAuthDef configures Git authentication.

@@ -181,6 +181,9 @@ func runSyncPull(ctx *Context, _ []string) error {
 		if len(result.Conflicts) > 0 {
 			fmt.Printf("  Conflicts: %d sync items (require resolution)\n", len(result.Conflicts))
 		}
+		if result.InventoriesUpdated {
+			fmt.Println("  Node inventories updated")
+		}
 	} else {
 		fmt.Printf("Pull completed with issues: %s\n", result.Message)
 	}
@@ -668,5 +671,13 @@ func newSyncService(ctx *Context) (gitsync.Service, error) {
 	if !syncCfg.Enabled {
 		return nil, fmt.Errorf("git sync is not enabled, set gitSync.enabled=true in your config")
 	}
-	return gitsync.NewService(syncCfg, ctx.Config.Paths.DAGsDir, ctx.Config.Paths.WikiDir, ctx.Config.Paths.CalendarsDir, ctx.Config.Paths.DataDir), nil
+	var opts []gitsync.ServiceOption
+	if syncCfg.InventoryPath != "" {
+		inventories, err := ctx.inventoryStore()
+		if err != nil {
+			return nil, err
+		}
+		opts = append(opts, gitsync.WithInventories(inventories))
+	}
+	return gitsync.NewService(syncCfg, ctx.Config.Paths.DAGsDir, ctx.Config.Paths.WikiDir, ctx.Config.Paths.CalendarsDir, ctx.Config.Paths.DataDir, opts...), nil
 }

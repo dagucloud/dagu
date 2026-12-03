@@ -25,7 +25,8 @@ import (
 
 // Service defines the interface for Git sync operations.
 type Service interface {
-	// Pull fetches and merges changes from the remote repository.
+	// Pull fetches and merges changes from the remote repository. With an
+	// inventory path, it then makes the node inventories match that file.
 	Pull(ctx context.Context) (*SyncResult, error)
 
 	// Publish commits and pushes a single sync item to the remote.
@@ -90,6 +91,10 @@ type SyncResult struct {
 	Conflicts []string    `json:"conflicts,omitempty"`
 	Errors    []SyncError `json:"errors,omitempty"`
 	Timestamp time.Time   `json:"timestamp"`
+
+	// InventoriesUpdated reports that a pull changed the node inventories
+	// to match the inventory file.
+	InventoriesUpdated bool `json:"inventoriesUpdated,omitempty"`
 }
 
 // SyncError represents an error during sync.
@@ -191,11 +196,15 @@ type serviceImpl struct {
 	mu           sync.Mutex
 	stopCh       chan struct{}
 	running      bool
+
+	// inventories are the node inventories a pull keeps in step with the
+	// inventory file, or nil.
+	inventories InventoryStore
 }
 
 // NewService creates a new Git sync service. Empty Wiki and calendar paths
 // default to folders in dagsDir.
-func NewService(cfg *Config, dagsDir, wikiPath, calendarsPath, dataDir string) Service {
+func NewService(cfg *Config, dagsDir, wikiPath, calendarsPath, dataDir string, opts ...ServiceOption) Service {
 	repoPath := filepath.Join(dataDir, "gitsync", "repo")
 	if wikiPath == "" {
 		wikiPath = filepath.Join(dagsDir, wikiDir)
@@ -203,7 +212,7 @@ func NewService(cfg *Config, dagsDir, wikiPath, calendarsPath, dataDir string) S
 	if calendarsPath == "" {
 		calendarsPath = filepath.Join(dagsDir, calendarsDir)
 	}
-	return &serviceImpl{
+	s := &serviceImpl{
 		cfg:          cfg,
 		dagsDir:      dagsDir,
 		wikiDir:      wikiPath,
@@ -213,6 +222,10 @@ func NewService(cfg *Config, dagsDir, wikiPath, calendarsPath, dataDir string) S
 		stateManager: NewStateManager(dataDir),
 		gitClient:    NewGitClient(cfg, repoPath),
 	}
+	for _, opt := range opts {
+		opt(s)
+	}
+	return s
 }
 
 // Pull fetches and merges changes from the remote repository.
@@ -261,8 +274,23 @@ func (s *serviceImpl) Pull(ctx context.Context) (*SyncResult, error) {
 	result.Synced = syncResult.synced
 	result.Deleted = syncResult.deleted
 	result.Conflicts = syncResult.conflicts
+
+	// Inventories are compared even when the repository is up to date, so
+	// a change made to them in Dagu is undone.
+	result.InventoriesUpdated, err = s.syncInventories(ctx)
+	if err != nil {
+		result.Success = false
+		result.Message = "Failed to sync node inventories"
+		result.Errors = append(result.Errors, SyncError{Message: err.Error()})
+		s.updateLastSyncError(err)
+		return result, err
+	}
+
 	result.Success = true
 	result.Message = s.buildPullMessage(pullResult.AlreadyUpToDate, syncResult.synced, syncResult.deleted, syncResult.conflicts)
+	if result.InventoriesUpdated {
+		result.Message += "; node inventories updated"
+	}
 
 	return result, nil
 }
@@ -546,7 +574,7 @@ func (s *serviceImpl) repoFileItem(file TrackedFile) (repoSyncItem, bool) {
 		prefix := strings.TrimSuffix(filepath.ToSlash(path.Clean(s.cfg.Path)), "/") + "/"
 		relPath = strings.TrimPrefix(repoPath, prefix)
 	}
-	if relPath == "" || relPath == "." {
+	if relPath == "" || relPath == "." || s.isInventoryFile(repoPath) {
 		return repoSyncItem{}, false
 	}
 
