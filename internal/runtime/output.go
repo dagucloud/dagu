@@ -148,6 +148,36 @@ func (oc *OutputCoordinator) addSecrets(values ...string) {
 	tokenMasker.Add(values...)
 }
 
+// maskCaptured masks the step's connection tokens in text that becomes its
+// outputs or run status, such as a file an output reads.
+func (oc *OutputCoordinator) maskCaptured(text string) string {
+	oc.mu.Lock()
+	defer oc.mu.Unlock()
+	return oc.maskTokens(text)
+}
+
+// maskError returns err with the step's connection tokens masked in its
+// text, which the run status records. The result unwraps to err.
+func (oc *OutputCoordinator) maskError(err error) error {
+	if err == nil {
+		return nil
+	}
+	text := err.Error()
+	if masked := oc.maskCaptured(text); masked != text {
+		return &maskedError{err: err, text: masked}
+	}
+	return err
+}
+
+// maskedError is an error whose text hides the step's connection tokens.
+type maskedError struct {
+	err  error
+	text string
+}
+
+func (e *maskedError) Error() string { return e.text }
+func (e *maskedError) Unwrap() error { return e.err }
+
 // maskTokens masks the step's connection tokens in captured text. The
 // caller holds oc.mu.
 func (oc *OutputCoordinator) maskTokens(text string) string {

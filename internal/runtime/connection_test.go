@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -53,10 +54,13 @@ func (c *tokenConnections) Account(context.Context, *connection.Connection) (str
 }
 
 // tokenPrinter prints the token of its connection, then a token it learns
-// while it runs.
+// while it runs. With file set, it writes both tokens there too, and with
+// fail set, it fails with an error that quotes them.
 type tokenPrinter struct {
 	stdout io.Writer
 	mask   func(...string)
+	file   string
+	fail   bool
 }
 
 func (e *tokenPrinter) SetStdout(out io.Writer)              { e.stdout = out }
@@ -65,8 +69,19 @@ func (e *tokenPrinter) Kill(os.Signal) error                 { return nil }
 func (e *tokenPrinter) SetSecretMasker(mask func(...string)) { e.mask = mask }
 func (e *tokenPrinter) Run(context.Context) error {
 	e.mask("refreshed-token")
-	_, err := fmt.Fprintln(e.stdout, "issued-token refreshed-token")
-	return err
+	const tokens = "issued-token refreshed-token"
+	if _, err := fmt.Fprintln(e.stdout, tokens); err != nil {
+		return err
+	}
+	if e.file != "" {
+		if err := os.WriteFile(e.file, []byte(tokens), 0o600); err != nil {
+			return err
+		}
+	}
+	if e.fail {
+		return fmt.Errorf("server refused %s", tokens)
+	}
+	return nil
 }
 
 // connectionNode returns a node whose step uses connection work and runs
@@ -111,22 +126,59 @@ func TestConnectionTokensMaskedInStepLog(t *testing.T) {
 	require.NotContains(t, string(log), "refreshed-token")
 }
 
-// The tokens a step uses are masked in the output it captures too, which
-// becomes its output variable and the run status (Spec 107 §Masking).
+// The tokens a step uses are masked in what becomes its outputs and run
+// status too: its captured stdout, a file an output reads, and its error
+// (Spec 107 §Masking).
 func TestConnectionTokensMaskedInOutput(t *testing.T) {
 	t.Parallel()
+	notTokens := func(t *testing.T, text string) {
+		t.Helper()
+		require.NotContains(t, text, "issued-token")
+		require.NotContains(t, text, "refreshed-token")
+	}
 
-	ctx, node := connectionNode(t, &tokenConnections{token: "issued-token"}, &tokenPrinter{},
-		func(step *ir.Step) { step.Output = "TOKENS" })
-	require.NoError(t, node.Prepare(ctx, t.TempDir(), "run-1"))
-	require.NoError(t, runtime.NewStepExecutor().Execute(ctx, node))
-	require.NoError(t, node.Teardown())
+	t.Run("Stdout", func(t *testing.T) {
+		t.Parallel()
+		ctx, node := connectionNode(t, &tokenConnections{token: "issued-token"}, &tokenPrinter{},
+			func(step *ir.Step) { step.Output = "TOKENS" })
+		require.NoError(t, node.Prepare(ctx, t.TempDir(), "run-1"))
+		require.NoError(t, runtime.NewStepExecutor().Execute(ctx, node))
+		require.NoError(t, node.Teardown())
 
-	value, ok := node.NodeData().State.OutputVariables.Load("TOKENS")
-	require.True(t, ok)
-	require.Contains(t, value, "TOKENS=")
-	require.NotContains(t, value, "issued-token")
-	require.NotContains(t, value, "refreshed-token")
+		value, ok := node.NodeData().State.OutputVariables.Load("TOKENS")
+		require.True(t, ok)
+		require.Contains(t, value, "TOKENS=")
+		notTokens(t, value.(string))
+	})
+
+	t.Run("File", func(t *testing.T) {
+		t.Parallel()
+		file := filepath.Join(t.TempDir(), "tokens.txt")
+		ctx, node := connectionNode(t, &tokenConnections{token: "issued-token"}, &tokenPrinter{file: file},
+			func(step *ir.Step) {
+				step.StructuredOutput = map[string]ir.StepOutputEntry{"body": {From: ir.StepOutputSourceFile, Path: file}}
+			})
+		require.NoError(t, node.Prepare(ctx, t.TempDir(), "run-1"))
+		require.NoError(t, runtime.NewStepExecutor().Execute(ctx, node))
+		require.NoError(t, node.Teardown())
+
+		output := node.NodeData().State.OutputValue
+		require.NotNil(t, output)
+		require.Contains(t, *output, "body")
+		notTokens(t, *output)
+	})
+
+	t.Run("Error", func(t *testing.T) {
+		t.Parallel()
+		ctx, node := connectionNode(t, &tokenConnections{token: "issued-token"}, &tokenPrinter{fail: true})
+		require.NoError(t, node.Prepare(ctx, t.TempDir(), "run-1"))
+		require.Error(t, runtime.NewStepExecutor().Execute(ctx, node))
+		require.NoError(t, node.Teardown())
+
+		err := node.NodeData().State.Error
+		require.ErrorContains(t, err, "server refused")
+		notTokens(t, err.Error())
+	})
 }
 
 // A stop of a step that waits for its connection's token, which can take a
