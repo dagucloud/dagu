@@ -2337,18 +2337,15 @@ func (a *Agent) watchCancelRequested(ctx context.Context, attempt runstate.Attem
 			// Only signal if the agent hasn't finished yet.
 			// This handles cancellation from the worker via heartbeat CancelledRuns.
 			// If the agent already finished normally, sending an extra SIGTERM is unnecessary.
-			if errors.Is(ctx.Err(), context.DeadlineExceeded) {
-				// A run the runner already ended aborted, as on an unmet
-				// precondition, was not stopped by the deadline.
-				a.lock.Lock()
-				first := a.stopRequest == nil
-				runner, plan := a.runner, a.plan
-				a.lock.Unlock()
-				a.stoppedByDeadline.Store(first && (runner == nil || runner.Status(ctx, plan) != ir.Aborted))
-			}
 			if !a.finished.Load() {
 				// The run's logger stays, so the stop is logged where the run logs.
-				a.stopChildren(context.WithoutCancel(ctx), syscall.SIGTERM, true)
+				stopCtx := context.WithoutCancel(ctx)
+				// A run the runner already ended aborted, as on an unmet
+				// precondition, is not stopped by the deadline.
+				if errors.Is(ctx.Err(), context.DeadlineExceeded) && !a.runnerAborted(ctx) {
+					stopCtx = context.WithValue(stopCtx, deadlineStopKey{}, true)
+				}
+				a.stopChildren(stopCtx, syscall.SIGTERM, true)
 			}
 			return
 		case <-ticker.C:
@@ -3079,6 +3076,18 @@ func (a *Agent) dryRun(ctx context.Context) error {
 // allowOverride specifies whether a node can override the stop request with
 // its configured signal on platforms that support signal delivery. If processes
 // do not terminate after MaxCleanUp time, it requests forceful termination.
+// deadlineStopKey marks the context of a stop that the run's deadline
+// requested.
+type deadlineStopKey struct{}
+
+// runnerAborted reports whether the runner already ended the run aborted.
+func (a *Agent) runnerAborted(ctx context.Context) bool {
+	a.lock.Lock()
+	runner, plan := a.runner, a.plan
+	a.lock.Unlock()
+	return runner != nil && runner.Status(ctx, plan) == ir.Aborted
+}
+
 func (a *Agent) stopChildren(ctx context.Context, sig os.Signal, allowOverride bool) {
 	if done := a.requestStop(ctx, sig, allowOverride); done != nil {
 		<-done
@@ -3098,6 +3107,8 @@ func (a *Agent) requestStop(ctx context.Context, sig os.Signal, allowOverride bo
 	if intent.IsTermination() {
 		if a.stopRequest == nil {
 			a.stopRequest = &stopRequest{intent: intent, allowOverride: allowOverride, deadline: time.Now().Add(a.dag.MaxCleanUpTime)}
+			// The first stop decides whether the run's deadline stopped it.
+			a.stoppedByDeadline.Store(ctx.Value(deadlineStopKey{}) != nil)
 		} else if intent.IsForce() {
 			a.stopRequest.intent = intent
 			a.stopRequest.allowOverride = false
