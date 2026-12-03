@@ -188,9 +188,17 @@ func checkDeletable(
 	p project.Project,
 	opts DeleteProjectOptions,
 ) error {
-	// The state directories are removed too, so none may hold a protected
-	// path either.
-	for _, dir := range append([]string{paths.DAGsDir}, paths.RecordDirs...) {
+	// The state directories are removed too, with the state that links in
+	// them lead to, so none may hold a protected path either.
+	removed := append([]string{paths.DAGsDir}, paths.RecordDirs...)
+	for _, dir := range paths.RecordDirs {
+		targets, err := linkedState(dir, p)
+		if err != nil {
+			return err
+		}
+		removed = append(removed, targets...)
+	}
+	for _, dir := range removed {
 		if err := cfg.CheckProjectDAGsDir(dir); err != nil {
 			return fmt.Errorf("%w: %w", project.ErrDeleteRefused, err)
 		}
@@ -432,11 +440,13 @@ func removeStateDir(dir string, p project.Project) error {
 // each project apart, under the project's name.
 const setApartDirName = ".projects"
 
-// removeLinkedState removes the state that a link in dir, a state directory
-// of p, leads to when it is p's own: a folder .projects/<name> on another
-// file system, where migration keeps a project's logs and links them. A
-// link that leads anywhere else is removed alone.
-func removeLinkedState(dir string, p project.Project) error {
+// linkedState returns the state that links in dir, a state directory of
+// p, lead to when it is p's own: a folder .projects/<name> on another file
+// system, where migration keeps a project's logs and links them, that
+// records no other project. A link that leads anywhere else is not
+// followed.
+func linkedState(dir string, p project.Project) ([]string, error) {
+	var targets []string
 	err := filepath.WalkDir(dir, func(path string, entry fs.DirEntry, err error) error {
 		if err != nil || entry.Type()&fs.ModeSymlink == 0 {
 			return err
@@ -449,15 +459,31 @@ func removeLinkedState(dir string, p project.Project) error {
 		if filepath.Base(target) != p.Name || filepath.Base(filepath.Dir(target)) != setApartDirName {
 			return nil
 		}
-		if err := fileutil.RemoveAll(target); err != nil {
-			return fmt.Errorf("remove the state %s that %s leads to: %w", target, path, err)
+		if record, err := projectrecord.Read(target); err == nil && record.ID != p.ID {
+			return nil
 		}
+		targets = append(targets, target)
 		return nil
 	})
 	if errors.Is(err, fs.ErrNotExist) {
-		return nil
+		return nil, nil
 	}
-	return err
+	return targets, err
+}
+
+// removeLinkedState removes the state that links in dir lead to, as
+// linkedState finds it.
+func removeLinkedState(dir string, p project.Project) error {
+	targets, err := linkedState(dir, p)
+	if err != nil {
+		return err
+	}
+	for _, target := range targets {
+		if err := fileutil.RemoveAll(target); err != nil {
+			return fmt.Errorf("remove the state %s that a link in %s leads to: %w", target, dir, err)
+		}
+	}
+	return nil
 }
 
 // removeGrants removes every grant on the project with the given ID, and

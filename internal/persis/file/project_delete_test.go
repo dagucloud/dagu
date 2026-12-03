@@ -178,7 +178,14 @@ func TestDeleteProjectRemovesLinkedState(t *testing.T) {
 		}
 	}
 
+	// A protected path in the linked state refuses the delete.
+	f.cfg.Paths.CalendarsDir = filepath.Join(logs, "calendars")
 	_, err := f.delete("weather", persisfile.DeleteProjectOptions{})
+	require.ErrorIs(t, err, project.ErrDeleteRefused)
+	assert.DirExists(t, logs)
+	f.cfg.Paths.CalendarsDir = ""
+
+	_, err = f.delete("weather", persisfile.DeleteProjectOptions{})
 	require.NoError(t, err)
 	assert.NoDirExists(t, logs)
 	assert.FileExists(t, filepath.Join(other, "keep.log"))
