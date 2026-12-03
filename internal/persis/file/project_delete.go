@@ -424,54 +424,11 @@ func removeGrants(ctx context.Context, server *ServerStores, id string, opts Del
 		opts.GrantsLock.Lock()
 		defer opts.GrantsLock.Unlock()
 	}
-	onProject := func(grant auth.ProjectGrant) bool { return grant.ProjectID == id }
-
-	all, err := users.List(ctx)
-	if err != nil {
-		return fmt.Errorf("list users: %w", err)
+	if err := users.RemoveProjectGrants(ctx, id); err != nil {
+		return fmt.Errorf("remove the user grants: %w", err)
 	}
-	for _, listed := range all {
-		if !slices.ContainsFunc(listed.ProjectGrants, onProject) {
-			continue
-		}
-		// Patched from the current record, so that an account change made
-		// since the list is kept.
-		user, err := users.GetByID(ctx, listed.ID)
-		if errors.Is(err, auth.ErrUserNotFound) {
-			continue
-		}
-		if err != nil {
-			return fmt.Errorf("read user %s: %w", listed.Username, err)
-		}
-		grants := slices.DeleteFunc(slices.Clone(user.ProjectGrants), onProject)
-		if _, err := users.Patch(ctx, user.ID, auth.UserPatch{ProjectGrants: &grants}); err != nil && !errors.Is(err, auth.ErrUserNotFound) {
-			return fmt.Errorf("remove the grant of user %s: %w", user.Username, err)
-		}
-	}
-
-	apiKeys, err := keys.List(ctx)
-	if err != nil {
-		return fmt.Errorf("list API keys: %w", err)
-	}
-	for _, key := range apiKeys {
-		if !slices.ContainsFunc(key.ProjectGrants, onProject) {
-			continue
-		}
-		key.ProjectGrants = slices.DeleteFunc(key.ProjectGrants, onProject)
-		if hasRole(key) {
-			err = keys.Update(ctx, key)
-		} else {
-			err = keys.Delete(ctx, key.ID)
-		}
-		if err != nil && !errors.Is(err, auth.ErrAPIKeyNotFound) {
-			return fmt.Errorf("remove the grant of API key %s: %w", key.Name, err)
-		}
+	if err := keys.RemoveProjectGrants(ctx, id); err != nil {
+		return fmt.Errorf("remove the API key grants: %w", err)
 	}
 	return nil
-}
-
-// hasRole reports whether key has a role in some project: a project grant,
-// or a server-wide role.
-func hasRole(key *auth.APIKey) bool {
-	return len(key.ProjectGrants) > 0 || auth.ServerRole(key.Role, key.WorkspaceAccess).IsSet()
 }

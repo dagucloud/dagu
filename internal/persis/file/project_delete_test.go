@@ -7,6 +7,8 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"slices"
+	"sync"
 	"testing"
 	"time"
 
@@ -23,6 +25,8 @@ import (
 	persisfile "github.com/dagucloud/dagu/v2/internal/persis/file"
 	"github.com/dagucloud/dagu/v2/internal/persis/file/projectregistry"
 	fileserviceregistry "github.com/dagucloud/dagu/v2/internal/persis/file/serviceregistry"
+	"github.com/dagucloud/dagu/v2/internal/persis/store"
+	"github.com/dagucloud/dagu/v2/internal/persis/testutil"
 	"github.com/dagucloud/dagu/v2/internal/project"
 	"github.com/dagucloud/dagu/v2/internal/queue"
 	"github.com/dagucloud/dagu/v2/internal/serviceregistry"
@@ -135,43 +139,100 @@ func TestDeleteProject(t *testing.T) {
 	require.NoError(t, err, "nothing of the deleted project refuses a new one of its name")
 }
 
-// listThenChange is a user store whose List is followed at once by change,
-// an account change made while a delete removes grants.
-type listThenChange struct {
-	auth.UserStore
+// changeOnGet is a collection whose first read of record id is followed by
+// change: a write another process makes between a read and the write after
+// it.
+type changeOnGet struct {
+	persis.Collection
+	id     string
 	change func()
+	once   sync.Once
 }
 
-func (s listThenChange) List(ctx context.Context) ([]*auth.User, error) {
-	users, err := s.UserStore.List(ctx)
-	s.change()
-	return users, err
+func (c *changeOnGet) Get(ctx context.Context, id string) (*persis.Record, error) {
+	rec, err := c.Collection.Get(ctx, id)
+	if id == c.id {
+		c.once.Do(c.change)
+	}
+	return rec, err
 }
 
-// TestDeleteProjectKeepsAccountChanges proves that removing a user's grant
-// keeps an account change made after the delete listed the users.
-func TestDeleteProjectKeepsAccountChanges(t *testing.T) {
+// TestDeleteProjectKeepsConcurrentGrantChanges proves that removing the
+// grants keeps what another process writes to a user or key right after
+// the delete reads it.
+func TestDeleteProjectKeepsConcurrentGrantChanges(t *testing.T) {
 	ctx := context.Background()
-	f := newDeleteFixture(t)
-	users, err := f.server.UserStore()
-	require.NoError(t, err)
-	user := auth.NewUser("alice", "hash", auth.RoleViewer)
-	user.ProjectGrants = []auth.ProjectGrant{{ProjectID: f.weather.ID, Role: auth.RoleOperator}}
-	require.NoError(t, users.Create(ctx, user))
+	onOther := auth.ProjectGrant{ProjectID: "other-project", Role: auth.RoleViewer}
 
-	disabled, hash := true, "new-hash"
-	store := listThenChange{UserStore: users, change: func() {
-		_, err := users.Patch(ctx, user.ID, auth.UserPatch{IsDisabled: &disabled, PasswordHash: &hash})
+	// deleteWithUser deletes weather while change rewrites alice, granted
+	// on weather and on other-project, and returns her as stored after.
+	deleteWithUser := func(t *testing.T, change func(other *store.UserStore, id string)) *auth.User {
+		t.Helper()
+		f := newDeleteFixture(t)
+		user := auth.NewUser("alice", "hash", auth.RoleViewer)
+		user.ProjectGrants = []auth.ProjectGrant{{ProjectID: f.weather.ID, Role: auth.RoleOperator}, onOther}
+		col := testutil.NewMemoryBackend().Collection("users")
+		other, err := store.NewUserStore(col)
 		require.NoError(t, err)
-	}}
-	_, err = f.delete("weather", persisfile.DeleteProjectOptions{Users: store})
-	require.NoError(t, err)
+		require.NoError(t, other.Create(ctx, user))
+		users, err := store.NewUserStore(&changeOnGet{Collection: col, id: user.ID, change: func() { change(other, user.ID) }})
+		require.NoError(t, err)
 
-	stored, err := users.GetByID(ctx, user.ID)
-	require.NoError(t, err)
-	assert.Empty(t, stored.ProjectGrants)
-	assert.True(t, stored.IsDisabled)
-	assert.Equal(t, hash, stored.PasswordHash)
+		_, err = f.delete("weather", persisfile.DeleteProjectOptions{Users: users})
+		require.NoError(t, err)
+		stored, err := other.GetByID(ctx, user.ID)
+		require.NoError(t, err)
+		return stored
+	}
+
+	t.Run("AccountDisabled", func(t *testing.T) {
+		disabled, hash := true, "new-hash"
+		stored := deleteWithUser(t, func(other *store.UserStore, id string) {
+			_, err := other.Patch(ctx, id, auth.UserPatch{IsDisabled: &disabled, PasswordHash: &hash})
+			require.NoError(t, err)
+		})
+		assert.True(t, stored.IsDisabled)
+		assert.Equal(t, hash, stored.PasswordHash)
+		assert.Equal(t, []auth.ProjectGrant{onOther}, stored.ProjectGrants)
+	})
+
+	t.Run("OtherGrantRevoked", func(t *testing.T) {
+		stored := deleteWithUser(t, func(other *store.UserStore, id string) {
+			current, err := other.GetByID(ctx, id)
+			require.NoError(t, err)
+			kept := slices.DeleteFunc(slices.Clone(current.ProjectGrants), func(g auth.ProjectGrant) bool { return g == onOther })
+			_, err = other.SyncAuthorization(ctx, id, current.Role, nil, &kept)
+			require.NoError(t, err)
+		})
+		assert.Empty(t, stored.ProjectGrants)
+	})
+
+	// A key whose only role was on weather gains one on other-project.
+	t.Run("KeyGrantedElsewhere", func(t *testing.T) {
+		f := newDeleteFixture(t)
+		key, err := auth.NewAPIKey("ci", "", auth.RoleViewer, "hash-ci", "ci", "admin")
+		require.NoError(t, err)
+		key.KeyDigest = "digest-ci"
+		key.WorkspaceAccess = &auth.WorkspaceAccess{Grants: []auth.WorkspaceGrant{}}
+		key.ProjectGrants = []auth.ProjectGrant{{ProjectID: f.weather.ID, Role: auth.RoleOperator}}
+		col := testutil.NewMemoryBackend().Collection("api_keys")
+		other, err := store.NewAPIKeyStore(col)
+		require.NoError(t, err)
+		require.NoError(t, other.Create(ctx, key))
+		keys, err := store.NewAPIKeyStore(&changeOnGet{Collection: col, id: key.ID, change: func() {
+			current, err := other.GetByID(ctx, key.ID)
+			require.NoError(t, err)
+			current.ProjectGrants = append(current.ProjectGrants, onOther)
+			require.NoError(t, other.Update(ctx, current))
+		}})
+		require.NoError(t, err)
+
+		_, err = f.delete("weather", persisfile.DeleteProjectOptions{APIKeys: keys})
+		require.NoError(t, err)
+		stored, err := other.GetByID(ctx, key.ID)
+		require.NoError(t, err, "the key has a role on other-project")
+		assert.Equal(t, []auth.ProjectGrant{onOther}, stored.ProjectGrants)
+	})
 }
 
 // fakeWiki reports in-place wiki pages for every migrated project while

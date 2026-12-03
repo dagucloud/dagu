@@ -338,20 +338,7 @@ func (s *UserStore) Patch(ctx context.Context, id string, patch auth.UserPatch) 
 	if id == "" {
 		return nil, auth.ErrInvalidUserID
 	}
-	var user *auth.User
-	// A write by another process since the read conflicts, and the patch
-	// applies again to the record it wrote.
-	err := retryConflict(ctx, func(ctx context.Context) error {
-		var err error
-		user, err = s.patchOnce(ctx, id, patch)
-		return err
-	})
-	return user, err
-}
 
-// patchOnce applies patch to the record as read, and returns
-// [persis.ErrConflict] when the record changed before the write.
-func (s *UserStore) patchOnce(ctx context.Context, id string, patch auth.UserPatch) (*auth.User, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
@@ -413,19 +400,18 @@ func (s *UserStore) patchOnce(ctx context.Context, id string, patch auth.UserPat
 	if patch.IsDisabled != nil {
 		stored.IsDisabled = *patch.IsDisabled
 	}
-	if patch.ProjectGrants != nil {
-		stored.ProjectGrants = slices.Clone(*patch.ProjectGrants)
-	}
 	stored.UpdatedAt = now
 
 	data, err := persis.Encode(&stored)
 	if err != nil {
 		return nil, err
 	}
-	if err := s.col.CompareAndSwap(ctx, id, rec.Data, data); err != nil {
-		if errors.Is(err, persis.ErrNotFound) {
-			return nil, auth.ErrUserNotFound
-		}
+	if err := s.col.Put(ctx, &persis.Record{
+		ID:        id,
+		Data:      data,
+		CreatedAt: rec.CreatedAt,
+		UpdatedAt: now,
+	}); err != nil {
 		return nil, err
 	}
 	if stored.Username != oldUsername {
@@ -575,6 +561,72 @@ func (s *UserStore) Count(ctx context.Context) (int64, error) {
 		}
 	}
 	return s.count, nil
+}
+
+// RemoveProjectGrants removes every user's grant on the project with the
+// given ID. A user is written only if no write changed it since it was
+// read, and is read again otherwise.
+func (s *UserStore) RemoveProjectGrants(ctx context.Context, projectID string) error {
+	recs, err := listAll(ctx, s.col, persis.ListQuery{})
+	if err != nil {
+		return err
+	}
+	for _, rec := range recs {
+		var stored auth.UserForStorage
+		if persis.Decode(rec, &stored) != nil || !hasProjectGrant(stored.ProjectGrants, projectID) {
+			continue
+		}
+		if err := retryConflict(ctx, func(ctx context.Context) error {
+			return s.removeProjectGrant(ctx, rec.ID, projectID)
+		}); err != nil {
+			return fmt.Errorf("user store: remove the project grant of %s: %w", stored.Username, err)
+		}
+	}
+	return nil
+}
+
+// removeProjectGrant removes user id's grant on projectID, and returns
+// [persis.ErrConflict] when the user changed before the write.
+func (s *UserStore) removeProjectGrant(ctx context.Context, id, projectID string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	rec, err := s.col.Get(ctx, id)
+	if errors.Is(err, persis.ErrNotFound) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	var stored auth.UserForStorage
+	if err := persis.Decode(rec, &stored); err != nil {
+		return err
+	}
+	if !hasProjectGrant(stored.ProjectGrants, projectID) {
+		return nil
+	}
+	stored.ProjectGrants = withoutProjectGrant(stored.ProjectGrants, projectID)
+	stored.UpdatedAt = time.Now().UTC()
+	data, err := persis.Encode(&stored)
+	if err != nil {
+		return err
+	}
+	err = s.col.CompareAndSwap(ctx, id, rec.Data, data)
+	if errors.Is(err, persis.ErrNotFound) {
+		return nil
+	}
+	return err
+}
+
+// hasProjectGrant reports whether grants hold one on projectID.
+func hasProjectGrant(grants []auth.ProjectGrant, projectID string) bool {
+	return slices.ContainsFunc(grants, func(grant auth.ProjectGrant) bool { return grant.ProjectID == projectID })
+}
+
+// withoutProjectGrant returns a copy of grants without the ones on
+// projectID.
+func withoutProjectGrant(grants []auth.ProjectGrant, projectID string) []auth.ProjectGrant {
+	return slices.DeleteFunc(slices.Clone(grants), func(grant auth.ProjectGrant) bool { return grant.ProjectID == projectID })
 }
 
 // releaseUsername prepares to drop id's index entry for username. It finds
