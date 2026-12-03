@@ -242,7 +242,8 @@ export function NewConnectionDialog({
     oauth2Wizard && providers
       ? appList?.apps.find(
           (app) =>
-            app.id === appId && fitsOAuth2(app, isAdmin, providers.redirects)
+            app.id === appId &&
+            fitsOAuth2(app, isAdmin, providers.redirects, { deviceCode: true })
         )
       : undefined;
   const google = providers?.providers.find(
@@ -257,7 +258,7 @@ export function NewConnectionDialog({
   // page opens without signing in.
   const signsIn =
     !oauth2Wizard ||
-    oauth2.grant === CreateConnectionRequestGrant.authorization_code;
+    oauth2.grant !== CreateConnectionRequestGrant.client_credentials;
 
   function go(to: Step) {
     setError(null);

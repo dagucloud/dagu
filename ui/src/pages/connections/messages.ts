@@ -200,7 +200,8 @@ export const connectionMessages = defineMessages({
       'Needed to sign in an account. Leave it empty for an app used only with client credentials.',
     'Optional. Where a removed connection’s refresh token is revoked. Without it, Dagu revokes nothing.':
       'Optional. Where a removed connection’s refresh token is revoked. Without it, Dagu revokes nothing.',
-    'Optional.': 'Optional.',
+    'Needed for a public client, which signs in with a code. Optional otherwise.':
+      'Needed for a public client, which signs in with a code. Optional otherwise.',
     'Enter a full URL, such as https://auth.example.com/token.':
       'Enter a full URL, such as https://auth.example.com/token.',
     'The URL names no host.': 'The URL names no host.',
@@ -213,8 +214,8 @@ export const connectionMessages = defineMessages({
     'Use HTTPS. Plain HTTP works only to a loopback address, such as http://127.0.0.1.':
       'Use HTTPS. Plain HTTP works only to a loopback address, such as http://127.0.0.1.',
     'Client secret': 'Client secret',
-    'Optional. Leave it empty for a public client. Dagu stores the secret encrypted and never shows it again.':
-      'Optional. Leave it empty for a public client. Dagu stores the secret encrypted and never shows it again.',
+    'Optional. Leave it empty for a client without a secret, such as a desktop app that uses PKCE. Dagu stores the secret encrypted and never shows it again.':
+      'Optional. Leave it empty for a client without a secret, such as a desktop app that uses PKCE. Dagu stores the secret encrypted and never shows it again.',
     'Client type': 'Client type',
     'Web application': 'Web application',
     'Desktop app': 'Desktop app',
@@ -315,6 +316,24 @@ export const connectionMessages = defineMessages({
       'The notification connection needs reconnecting.',
     'The notification connection’s sign-in ends within two days or has ended.':
       'The notification connection’s sign-in ends within two days or has ended.',
+    'Public client (device code)': 'Public client (device code)',
+    'A public client needs a device authorization URL, where an account signs in with a code.':
+      'A public client needs a device authorization URL, where an account signs in with a code.',
+    'Sign in with a code': 'Sign in with a code',
+    'Steps act as the account that signs in by entering a code on any device.':
+      'Steps act as the account that signs in by entering a code on any device.',
+    'The app is not a public client with a device authorization URL.':
+      'The app is not a public client with a device authorization URL.',
+    'Too many sign-ins with a code are waiting on this server. Try again once one ends.':
+      'Too many sign-ins with a code are waiting on this server. Try again once one ends.',
+    'Get a sign-in code': 'Get a sign-in code',
+    'Waiting for the code to be entered on any device…':
+      'Waiting for the code to be entered on any device…',
+    'Code to enter': 'Code to enter',
+    'Where to enter the code': 'Where to enter the code',
+    'The sign-in was denied.': 'The sign-in was denied.',
+    'The code expired before anyone entered it. Try again for a new code.':
+      'The code expired before anyone entered it. Try again for a new code.',
   },
   'zh-CN': {
     'Accounts that DAGs in this workspace use by name. Dagu keeps and refreshes their tokens.':
@@ -505,7 +524,8 @@ export const connectionMessages = defineMessages({
       '登录账号时需要。仅用于客户端凭据的应用可留空。',
     'Optional. Where a removed connection’s refresh token is revoked. Without it, Dagu revokes nothing.':
       '可选。删除连接时在此撤销其刷新令牌。未填写时，Dagu 不撤销任何令牌。',
-    'Optional.': '可选。',
+    'Needed for a public client, which signs in with a code. Optional otherwise.':
+      '公共客户端需要此项，它用代码登录。其他情况下可选。',
     'Enter a full URL, such as https://auth.example.com/token.':
       '请输入完整的 URL，例如 https://auth.example.com/token。',
     'The URL names no host.': '该 URL 未指定主机。',
@@ -517,8 +537,8 @@ export const connectionMessages = defineMessages({
     'Use HTTPS. Plain HTTP works only to a loopback address, such as http://127.0.0.1.':
       '请使用 HTTPS。纯 HTTP 仅适用于环回地址，例如 http://127.0.0.1。',
     'Client secret': '客户端密钥',
-    'Optional. Leave it empty for a public client. Dagu stores the secret encrypted and never shows it again.':
-      '可选。公共客户端请留空。Dagu 会加密保存密钥，且不会再次显示。',
+    'Optional. Leave it empty for a client without a secret, such as a desktop app that uses PKCE. Dagu stores the secret encrypted and never shows it again.':
+      '可选。没有密钥的客户端（如使用 PKCE 的桌面应用）请留空。Dagu 会加密保存密钥，且不会再次显示。',
     'Client type': '客户端类型',
     'Web application': 'Web 应用',
     'Desktop app': '桌面应用',
@@ -615,6 +635,24 @@ export const connectionMessages = defineMessages({
     'The notification connection needs reconnecting.': '通知连接需要重新连接。',
     'The notification connection’s sign-in ends within two days or has ended.':
       '通知连接的登录将在两天内到期或已到期。',
+    'Public client (device code)': '公共客户端（设备代码）',
+    'A public client needs a device authorization URL, where an account signs in with a code.':
+      '公共客户端需要设备授权 URL，账号在该处用代码登录。',
+    'Sign in with a code': '用代码登录',
+    'Steps act as the account that signs in by entering a code on any device.':
+      '步骤以在任意设备上输入代码登录的账号身份运行。',
+    'The app is not a public client with a device authorization URL.':
+      '该应用不是带设备授权 URL 的公共客户端。',
+    'Too many sign-ins with a code are waiting on this server. Try again once one ends.':
+      '此服务器上等待中的代码登录过多。请在其中一个结束后重试。',
+    'Get a sign-in code': '获取登录代码',
+    'Waiting for the code to be entered on any device…':
+      '正在等待在任意设备上输入代码…',
+    'Code to enter': '要输入的代码',
+    'Where to enter the code': '输入代码的地址',
+    'The sign-in was denied.': '登录被拒绝。',
+    'The code expired before anyone entered it. Try again for a new code.':
+      '代码在输入前已过期。请重试以获取新代码。',
   },
   ja: {
     'Accounts that DAGs in this workspace use by name. Dagu keeps and refreshes their tokens.':
@@ -814,7 +852,8 @@ export const connectionMessages = defineMessages({
       'アカウントのサインインに必要です。クライアント資格情報だけで使うアプリでは空のままにします。',
     'Optional. Where a removed connection’s refresh token is revoked. Without it, Dagu revokes nothing.':
       '任意。削除した接続のリフレッシュ トークンを失効させる場所です。指定しない場合、Dagu は何も失効させません。',
-    'Optional.': '任意。',
+    'Needed for a public client, which signs in with a code. Optional otherwise.':
+      'パブリッククライアントでは必須です。コードでサインインします。それ以外では任意です。',
     'Enter a full URL, such as https://auth.example.com/token.':
       'https://auth.example.com/token のような完全な URL を入力してください。',
     'The URL names no host.': 'URL にホストがありません。',
@@ -827,8 +866,8 @@ export const connectionMessages = defineMessages({
     'Use HTTPS. Plain HTTP works only to a loopback address, such as http://127.0.0.1.':
       'HTTPS を使ってください。プレーンな HTTP はループバック アドレス (http://127.0.0.1 など) にのみ使えます。',
     'Client secret': 'クライアント シークレット',
-    'Optional. Leave it empty for a public client. Dagu stores the secret encrypted and never shows it again.':
-      '任意。パブリック クライアントでは空のままにします。Dagu はシークレットを暗号化して保存し、再び表示することはありません。',
+    'Optional. Leave it empty for a client without a secret, such as a desktop app that uses PKCE. Dagu stores the secret encrypted and never shows it again.':
+      '任意。PKCE を使うデスクトップアプリなど、シークレットのないクライアントでは空のままにします。Dagu はシークレットを暗号化して保存し、再び表示することはありません。',
     'Client type': 'クライアントの種類',
     'Web application': 'Web アプリケーション',
     'Desktop app': 'デスクトップ アプリ',
@@ -930,6 +969,24 @@ export const connectionMessages = defineMessages({
       '通知の接続は再接続が必要です。',
     'The notification connection’s sign-in ends within two days or has ended.':
       '通知の接続のサインインは 2 日以内に終了するか、すでに終了しています。',
+    'Public client (device code)': 'パブリッククライアント（デバイスコード）',
+    'A public client needs a device authorization URL, where an account signs in with a code.':
+      'パブリッククライアントには、アカウントがコードでサインインするデバイス認可 URL が必要です。',
+    'Sign in with a code': 'コードでサインイン',
+    'Steps act as the account that signs in by entering a code on any device.':
+      'ステップは、任意のデバイスでコードを入力してサインインしたアカウントとして動作します。',
+    'The app is not a public client with a device authorization URL.':
+      'このアプリは、デバイス認可 URL を持つパブリッククライアントではありません。',
+    'Too many sign-ins with a code are waiting on this server. Try again once one ends.':
+      'このサーバーで待機中のコードによるサインインが多すぎます。いずれかが終了してから再試行してください。',
+    'Get a sign-in code': 'サインインコードを取得',
+    'Waiting for the code to be entered on any device…':
+      '任意のデバイスでコードが入力されるのを待っています…',
+    'Code to enter': '入力するコード',
+    'Where to enter the code': 'コードを入力する場所',
+    'The sign-in was denied.': 'サインインが拒否されました。',
+    'The code expired before anyone entered it. Try again for a new code.':
+      'コードは入力される前に期限切れになりました。再試行して新しいコードを取得してください。',
   },
   de: {
     'Accounts that DAGs in this workspace use by name. Dagu keeps and refreshes their tokens.':
@@ -1132,7 +1189,8 @@ export const connectionMessages = defineMessages({
       'Nötig, um ein Konto anzumelden. Leer lassen für eine App, die nur Client-Anmeldedaten nutzt.',
     'Optional. Where a removed connection’s refresh token is revoked. Without it, Dagu revokes nothing.':
       'Optional. Hier wird das Refresh-Token einer entfernten Verbindung widerrufen. Ohne sie widerruft Dagu nichts.',
-    'Optional.': 'Optional.',
+    'Needed for a public client, which signs in with a code. Optional otherwise.':
+      'Für einen öffentlichen Client nötig, der sich mit einem Code anmeldet. Sonst optional.',
     'Enter a full URL, such as https://auth.example.com/token.':
       'Geben Sie eine vollständige URL ein, etwa https://auth.example.com/token.',
     'The URL names no host.': 'Die URL nennt keinen Host.',
@@ -1145,8 +1203,8 @@ export const connectionMessages = defineMessages({
     'Use HTTPS. Plain HTTP works only to a loopback address, such as http://127.0.0.1.':
       'Verwenden Sie HTTPS. Reines HTTP geht nur an eine Loopback-Adresse, etwa http://127.0.0.1.',
     'Client secret': 'Client-Secret',
-    'Optional. Leave it empty for a public client. Dagu stores the secret encrypted and never shows it again.':
-      'Optional. Für einen öffentlichen Client leer lassen. Dagu speichert das Secret verschlüsselt und zeigt es nie wieder an.',
+    'Optional. Leave it empty for a client without a secret, such as a desktop app that uses PKCE. Dagu stores the secret encrypted and never shows it again.':
+      'Optional. Für einen Client ohne Secret, etwa eine Desktop-App mit PKCE, leer lassen. Dagu speichert das Secret verschlüsselt und zeigt es nie wieder an.',
     'Client type': 'Client-Typ',
     'Web application': 'Webanwendung',
     'Desktop app': 'Desktop-App',
@@ -1251,6 +1309,24 @@ export const connectionMessages = defineMessages({
       'Die Benachrichtigungsverbindung muss neu verbunden werden.',
     'The notification connection’s sign-in ends within two days or has ended.':
       'Die Anmeldung der Benachrichtigungsverbindung endet innerhalb von zwei Tagen oder ist abgelaufen.',
+    'Public client (device code)': 'Öffentlicher Client (Gerätecode)',
+    'A public client needs a device authorization URL, where an account signs in with a code.':
+      'Ein öffentlicher Client braucht eine Geräteautorisierungs-URL, an der sich ein Konto mit einem Code anmeldet.',
+    'Sign in with a code': 'Mit einem Code anmelden',
+    'Steps act as the account that signs in by entering a code on any device.':
+      'Schritte handeln als das Konto, das sich durch Eingabe eines Codes auf einem beliebigen Gerät anmeldet.',
+    'The app is not a public client with a device authorization URL.':
+      'Die App ist kein öffentlicher Client mit einer Geräteautorisierungs-URL.',
+    'Too many sign-ins with a code are waiting on this server. Try again once one ends.':
+      'Auf diesem Server warten zu viele Anmeldungen mit Code. Versuchen Sie es erneut, sobald eine endet.',
+    'Get a sign-in code': 'Anmeldecode anfordern',
+    'Waiting for the code to be entered on any device…':
+      'Warten auf die Eingabe des Codes auf einem beliebigen Gerät…',
+    'Code to enter': 'Einzugebender Code',
+    'Where to enter the code': 'Wo der Code eingegeben wird',
+    'The sign-in was denied.': 'Die Anmeldung wurde abgelehnt.',
+    'The code expired before anyone entered it. Try again for a new code.':
+      'Der Code ist abgelaufen, bevor ihn jemand eingegeben hat. Versuchen Sie es erneut, um einen neuen Code zu erhalten.',
   },
   fr: {
     'Accounts that DAGs in this workspace use by name. Dagu keeps and refreshes their tokens.':
@@ -1450,7 +1526,8 @@ export const connectionMessages = defineMessages({
       'Nécessaire pour connecter un compte. Laissez-la vide pour une application utilisée uniquement avec les identifiants client.',
     'Optional. Where a removed connection’s refresh token is revoked. Without it, Dagu revokes nothing.':
       'Facultatif. Là où le jeton d’actualisation d’une connexion supprimée est révoqué. Sans elle, Dagu ne révoque rien.',
-    'Optional.': 'Facultatif.',
+    'Needed for a public client, which signs in with a code. Optional otherwise.':
+      'Nécessaire pour un client public, qui se connecte avec un code. Facultatif sinon.',
     'Enter a full URL, such as https://auth.example.com/token.':
       'Saisissez une URL complète, par exemple https://auth.example.com/token.',
     'The URL names no host.': 'L’URL ne nomme aucun hôte.',
@@ -1463,8 +1540,8 @@ export const connectionMessages = defineMessages({
     'Use HTTPS. Plain HTTP works only to a loopback address, such as http://127.0.0.1.':
       'Utilisez HTTPS. Le HTTP simple ne fonctionne que vers une adresse de bouclage, comme http://127.0.0.1.',
     'Client secret': 'Secret client',
-    'Optional. Leave it empty for a public client. Dagu stores the secret encrypted and never shows it again.':
-      'Facultatif. Laissez-le vide pour un client public. Dagu stocke le secret chiffré et ne l’affiche plus jamais.',
+    'Optional. Leave it empty for a client without a secret, such as a desktop app that uses PKCE. Dagu stores the secret encrypted and never shows it again.':
+      'Facultatif. Laissez-le vide pour un client sans secret, comme une application de bureau qui utilise PKCE. Dagu stocke le secret chiffré et ne l’affiche plus jamais.',
     'Client type': 'Type de client',
     'Web application': 'Application Web',
     'Desktop app': 'Application de bureau',
@@ -1573,5 +1650,23 @@ export const connectionMessages = defineMessages({
       'La connexion des notifications doit être reconnectée.',
     'The notification connection’s sign-in ends within two days or has ended.':
       'L’authentification de la connexion des notifications prend fin dans moins de deux jours ou a pris fin.',
+    'Public client (device code)': 'Client public (code d’appareil)',
+    'A public client needs a device authorization URL, where an account signs in with a code.':
+      'Un client public a besoin d’une URL d’autorisation d’appareil, où un compte se connecte avec un code.',
+    'Sign in with a code': 'Se connecter avec un code',
+    'Steps act as the account that signs in by entering a code on any device.':
+      'Les étapes agissent en tant que compte qui se connecte en saisissant un code sur n’importe quel appareil.',
+    'The app is not a public client with a device authorization URL.':
+      'L’application n’est pas un client public doté d’une URL d’autorisation d’appareil.',
+    'Too many sign-ins with a code are waiting on this server. Try again once one ends.':
+      'Trop de connexions avec un code sont en attente sur ce serveur. Réessayez quand l’une d’elles se termine.',
+    'Get a sign-in code': 'Obtenir un code de connexion',
+    'Waiting for the code to be entered on any device…':
+      'En attente de la saisie du code sur un appareil…',
+    'Code to enter': 'Code à saisir',
+    'Where to enter the code': 'Où saisir le code',
+    'The sign-in was denied.': 'La connexion a été refusée.',
+    'The code expired before anyone entered it. Try again for a new code.':
+      'Le code a expiré avant d’être saisi. Réessayez pour obtenir un nouveau code.',
   },
 });
