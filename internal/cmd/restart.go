@@ -390,8 +390,8 @@ func (s runStopper) stopNewerAttempts(ctx context.Context, target stopTarget) er
 }
 
 // newerAttempts returns the attempts of the run that the store created after
-// attemptID, newest first. gone reports that the run no longer exists. A
-// listing that lacks attemptID tells nothing of its order, so it gives none.
+// attemptID, newest first. gone reports that the attempt is no longer listed:
+// the run was removed, or the attempt was hidden, as a dequeue hides it.
 func (s runStopper) newerAttempts(ctx context.Context, ref ir.DAGRunRef, attemptID string) (newer []dagrun.Attempt, gone bool, err error) {
 	attempts, err := s.attempts.ListAttempts(ctx, ref)
 	if errors.Is(err, dagrun.ErrDAGRunIDNotFound) {
@@ -403,7 +403,10 @@ func (s runStopper) newerAttempts(ctx context.Context, ref ir.DAGRunRef, attempt
 	i := slices.IndexFunc(attempts, func(attempt dagrun.Attempt) bool {
 		return attempt.ID() == attemptID
 	})
-	return attempts[:max(i, 0)], false, nil
+	if i < 0 {
+		return nil, true, nil
+	}
+	return attempts[:i], false, nil
 }
 
 // stopNewerAttempt stops an attempt created after the target and returns
@@ -433,8 +436,8 @@ func (s runStopper) stopNewerAttempt(ctx context.Context, target stopTarget, att
 				return nil
 			}
 		} else {
-			// A worker attempt ends once a newer one supersedes it or the run
-			// is removed. Only a missing status file is waited for.
+			// A worker attempt ends once a newer one supersedes it or it is
+			// no longer listed. Only a status not yet readable is waited for.
 			newer, gone, listErr := s.newerAttempts(ctx, target.status.DAGRun(), attempt.ID())
 			if listErr != nil {
 				return listErr
@@ -511,8 +514,7 @@ func (s runStopper) isRunning(ctx context.Context, target stopTarget) (bool, err
 		return true, nil
 	}
 	// A process that hosts runs in itself outlives them, so its identity
-	// counts only while the attempt is still the run's newest and the run
-	// still exists.
+	// counts only while the attempt is still listed as the run's newest.
 	newer, gone, listErr := s.newerAttempts(ctx, st.DAGRun(), st.AttemptID)
 	if listErr != nil {
 		return false, listErr
@@ -528,8 +530,9 @@ func (s runStopper) isRunning(ctx context.Context, target stopTarget) (bool, err
 // run's latest status turned out to be another attempt's, or unreadable. No
 // record on this host tells whether a worker attempt runs. A newer attempt
 // supersedes it, and the coordinator then rejects its final report, so its
-// status can read running for good. A removed run has no status left to
-// read. Otherwise its own status decides, and a status file that is missing,
+// status can read running for good. An attempt that is no longer listed, as
+// in a removed run or after a dequeue hid it, has no status left to read.
+// Otherwise its own status decides, and a status file that is missing,
 // as while it is replaced, is waited for until it reads again.
 func (s runStopper) isWorkerAttemptRunning(ctx context.Context, st, own *ir.DAGRunStatus, ownErr error) (bool, error) {
 	newer, gone, err := s.newerAttempts(ctx, st.DAGRun(), st.AttemptID)

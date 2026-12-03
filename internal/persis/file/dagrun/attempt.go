@@ -166,7 +166,15 @@ func hasCompleteLine(path string, size int64) (bool, error) {
 	defer func() {
 		_ = f.Close()
 	}()
+	return holdsCompleteLine(f, size)
+}
 
+// holdsCompleteLine reports whether the first size bytes of the open file
+// hold a line that ends with a newline.
+func holdsCompleteLine(f *os.File, size int64) (bool, error) {
+	if size <= 0 {
+		return false, nil
+	}
 	last := make([]byte, 1)
 	if _, err := f.ReadAt(last, size-1); err != nil {
 		return false, err
@@ -174,7 +182,7 @@ func hasCompleteLine(path string, size int64) (bool, error) {
 	if last[0] == '\n' {
 		return true, nil
 	}
-	reader := bufio.NewReader(f)
+	reader := bufio.NewReader(io.NewSectionReader(f, 0, size))
 	for {
 		_, err := reader.ReadSlice('\n')
 		switch {
@@ -582,15 +590,15 @@ func (att *Attempt) ReadStatus(ctx context.Context) (*ir.DAGRunStatus, error) {
 // ReadStatusUncached reads the latest status without retaining it in the shared cache.
 func (att *Attempt) ReadStatusUncached(ctx context.Context) (*ir.DAGRunStatus, error) {
 	att.mu.RLock()
-	parsed, parseErr := att.parseLocked(ctx)
+	latest, noLine, parseErr := readLatestStatusSnapshot(ctx, att.file)
 	att.mu.RUnlock()
 
 	if parseErr != nil {
 		if errors.Is(parseErr, io.EOF) {
-			// A file that holds no complete line has no status yet, as before
+			// A file that held no complete line has no status yet, as before
 			// the first write of a new attempt, so the error matches
 			// ErrNoStatusData too.
-			if !statusFileExists(att.file) {
+			if noLine {
 				return nil, fmt.Errorf("%w: %w", dagrun.ErrCorruptedStatusData, dagrun.ErrNoStatusData)
 			}
 			return nil, dagrun.ErrCorruptedStatusData
@@ -598,7 +606,8 @@ func (att *Attempt) ReadStatusUncached(ctx context.Context) (*ir.DAGRunStatus, e
 		return nil, fmt.Errorf("failed to parse status file: %w", parseErr)
 	}
 
-	return parsed, nil
+	resolvePaths(att.paths, latest.Status)
+	return latest.Status, nil
 }
 
 // parseLocked reads the status file and returns the last valid status.
@@ -629,22 +638,34 @@ func parseStatusFileWithContext(ctx context.Context, file string) (*ir.DAGRunSta
 // readLatestStatus reads the newest status in the file. It returns io.EOF when
 // the file holds none.
 func readLatestStatus(ctx context.Context, file string) (statusfile.Latest, error) {
+	latest, _, err := readLatestStatusSnapshot(ctx, file)
+	return latest, err
+}
+
+// readLatestStatusSnapshot is readLatestStatus that also reports, when the
+// file holds no status, whether the contents it read held no complete line,
+// as a file before its first write does.
+func readLatestStatusSnapshot(ctx context.Context, file string) (latest statusfile.Latest, noLine bool, err error) {
 	f, err := openStatusFileWithRetry(file)
 	if err != nil {
-		return statusfile.Latest{}, fmt.Errorf("%w: %w", ErrReadFailed, err)
+		return statusfile.Latest{}, false, fmt.Errorf("%w: %w", ErrReadFailed, err)
 	}
 	defer func() {
 		_ = f.Close()
 	}()
 	info, err := f.Stat()
 	if err != nil {
-		return statusfile.Latest{}, fmt.Errorf("%w: %w", ErrReadFailed, err)
+		return statusfile.Latest{}, false, fmt.Errorf("%w: %w", ErrReadFailed, err)
 	}
-	latest, err := statusfile.ReadLatest(ctx, f, info.Size())
-	if err != nil && !errors.Is(err, io.EOF) {
-		return statusfile.Latest{}, fmt.Errorf("%w: %w", ErrReadFailed, err)
+	latest, err = statusfile.ReadLatest(ctx, f, info.Size())
+	if errors.Is(err, io.EOF) {
+		complete, lineErr := holdsCompleteLine(f, info.Size())
+		return latest, lineErr == nil && !complete, err
 	}
-	return latest, err
+	if err != nil {
+		return statusfile.Latest{}, false, fmt.Errorf("%w: %w", ErrReadFailed, err)
+	}
+	return latest, false, nil
 }
 
 func openStatusFileWithRetry(path string) (*os.File, error) {

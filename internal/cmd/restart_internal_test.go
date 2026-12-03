@@ -691,6 +691,30 @@ func TestRestartStopRemovedHostedRun(t *testing.T) {
 	requireStopReturns(t, stop)
 }
 
+// A dequeue hides a worker attempt's directory, so the attempt's status no
+// longer reads while an earlier attempt keeps the run. The attempt is no
+// longer listed, and the restart stops waiting on it.
+func TestRestartStopHiddenWorkerAttempt(t *testing.T) {
+	t.Parallel()
+
+	th := test.Setup(t)
+	dag := th.DAG(t, "steps:\n  - run: echo hold\n")
+	const runID = "worker-hidden"
+	onWorker := ir.WithWorkerID("worker-1")
+	startedAt := time.Now().Add(-time.Minute)
+	writeAttempt(t, th, dag.DAG, runID, startedAt.Add(-time.Minute), false, ir.Failed, 0, 0, onWorker)
+	attempt := writeAttempt(t, th, dag.DAG, runID, startedAt, true, ir.Running, 0, 0, onWorker)
+	stop := startStop(t, th, dag.DAG, attempt)
+
+	// The dequeue holds an attempt of its own, so the restart's keeps the
+	// path it had.
+	dequeued, err := th.DAGRunRepository.FindAttempt(th.Context, ir.NewDAGRunRef(dag.Name, runID))
+	require.NoError(t, err)
+	require.Equal(t, attempt.ID(), dequeued.ID())
+	require.NoError(t, dequeued.Hide(th.Context))
+	requireStopReturns(t, stop)
+}
+
 // requireStopReturns requires the restart's stop to return without an error.
 func requireStopReturns(t *testing.T, stop *backgroundStop) {
 	t.Helper()
