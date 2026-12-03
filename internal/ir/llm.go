@@ -134,8 +134,7 @@ type LLMConfig struct {
 	Thinking *ThinkingConfig `json:"thinking,omitempty"`
 	// ToolEntries lists the tool entries in the order written.
 	ToolEntries []ToolEntry `json:"toolEntries,omitempty"`
-	// Skills lists the skills offered to the model, with their files already
-	// read.
+	// Skills lists the skills offered to the model, each with its body.
 	Skills []SkillEntry `json:"skills,omitempty"`
 	// MaxTools limits the number of tools of the effective catalog. Nil
 	// means the limit of the configuration of the process.

@@ -3297,7 +3297,7 @@ func buildLLM(ctx buildContext, d *dag) (*ir.LLMConfig, error) {
 	if err != nil {
 		return nil, err
 	}
-	skills, err := parseSkillEntries(ctx, []any(cfg.Skills), "llm.skills")
+	skills, err := parseSkillEntries(ctx, cfg.Skills, "llm.skills")
 	if err != nil {
 		return nil, err
 	}

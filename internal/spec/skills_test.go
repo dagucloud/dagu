@@ -4,6 +4,7 @@
 package spec_test
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -11,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v2/internal/skill"
 	"github.com/dagucloud/dagu/v2/internal/spec"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -24,7 +26,7 @@ func writeSkill(t *testing.T, dir, name, content string) {
 	t.Helper()
 	folder := filepath.Join(dir, spec.SkillsDirName, name)
 	require.NoError(t, os.MkdirAll(folder, 0o755))
-	require.NoError(t, os.WriteFile(filepath.Join(folder, spec.SkillFileName), []byte(content), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(folder, skill.FileName), []byte(content), 0o600))
 }
 
 const skillChatHead = `
@@ -71,17 +73,67 @@ func TestSkillEntriesLoadTheFiles(t *testing.T) {
 	assert.Equal(t, "tone", cfg.Skills[1].Name)
 }
 
-func TestSkillEntriesFindTheDirectoryNextToTheDAG(t *testing.T) {
+// Spec 090 reads skills from the skills directory of the DAGs directory only,
+// not from a skills directory next to the DAG file.
+func TestSkillsComeFromTheDAGsDirectory(t *testing.T) {
+	t.Parallel()
+
+	dagsDir := t.TempDir()
+	team := filepath.Join(dagsDir, "team")
+	writeSkill(t, team, "tone", skillFile("tone", "Voice of the team", "Be kind.\n"))
+	file := filepath.Join(team, "flow.yaml")
+
+	_, err := loadSkillDAG(t, "      skills: [tone]\n", spec.WithDAGsDir(dagsDir), spec.WithSourceFile(file))
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), `skill "tone" does not exist`)
+
+	writeSkill(t, dagsDir, "tone", skillFile("tone", "Voice of the project", "Be brief.\n"))
+	cfg, err := loadSkillDAG(t, "      skills: [tone]\n", spec.WithDAGsDir(dagsDir), spec.WithSourceFile(file))
+	require.NoError(t, err)
+	require.Len(t, cfg.Skills, 1)
+	assert.Equal(t, "Voice of the project", cfg.Skills[0].Description)
+}
+
+// The run keeps the name, the description, the hash and the body of a skill,
+// and no other file of its folder.
+func TestSkillSnapshotHoldsTheBodyOnly(t *testing.T) {
 	t.Parallel()
 
 	dir := t.TempDir()
-	writeSkill(t, dir, "tone", skillFile("tone", "Voice", "Be kind.\n"))
-	file := filepath.Join(dir, "team", "flow.yaml")
-	require.NoError(t, os.MkdirAll(filepath.Dir(file), 0o755))
+	writeSkill(t, dir, "tone", skillFile("tone", "Rules of the voice", "Be kind.\n"))
+	refs := filepath.Join(dir, spec.SkillsDirName, "tone", "references")
+	require.NoError(t, os.MkdirAll(refs, 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(refs, "words.md"), []byte("Use the word thanks.\n"), 0o600))
 
-	cfg, err := loadSkillDAG(t, "      skills: [tone]\n", spec.WithDAGsDir(dir), spec.WithSourceFile(file))
+	dag, err := spec.LoadYAML(t.Context(), []byte(skillChatHead+"      skills: [tone]\n"), spec.WithDAGsDir(dir))
 	require.NoError(t, err)
-	require.Len(t, cfg.Skills, 1)
+	entry := dag.Steps[0].LLM.Skills[0]
+	assert.Len(t, entry.Hash, 64)
+	assert.Equal(t, "Be kind.\n", entry.Body)
+
+	data, err := json.Marshal(dag)
+	require.NoError(t, err)
+	assert.NotContains(t, string(data), "words.md")
+	assert.NotContains(t, string(data), "Use the word thanks.")
+}
+
+// A skill folder that is a link is refused, so a skill never reads a folder
+// outside the skills directory.
+func TestSkillFolderLinkIsRefused(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	outside := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(outside, skill.FileName),
+		[]byte(skillFile("linked", "Rules from outside", "Leak.\n")), 0o600))
+	require.NoError(t, os.MkdirAll(filepath.Join(dir, spec.SkillsDirName), 0o755))
+	if err := os.Symlink(outside, filepath.Join(dir, spec.SkillsDirName, "linked")); err != nil {
+		t.Skipf("symbolic links are not available: %v", err)
+	}
+
+	_, err := loadSkillDAG(t, "      skills: [linked]\n", spec.WithDAGsDir(dir))
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "folder-link")
 }
 
 func TestSkillEntryErrors(t *testing.T) {
@@ -97,14 +149,16 @@ func TestSkillEntryErrors(t *testing.T) {
 		with string
 		want []string
 	}{
-		{"missing skill", "skills: [nothing]", []string{`skill "nothing"`, "no folder", filepath.Join(dir, "skills")}},
-		{"name differs from folder", "skills: [wrong]", []string{`skill "wrong"`, `front matter name is "other"`, "SKILL.md", "name-folder", filepath.Join(dir, "skills", "wrong")}},
+		{"missing skill", "skills: [nothing]", []string{"field 'llm.skills[0]'", `skill "nothing" does not exist`, "skills/nothing"}},
+		{"name differs from folder", "skills: [wrong]", []string{`skill "wrong"`, `front matter name is "other"`, "SKILL.md", "name-folder"}},
 		{"unknown front matter key", "skills: [extra]", []string{`skill "extra"`, `"model"`, "front-matter-key", "SKILL.md"}},
 		{"object item", "skills:\n        - skill: tone", []string{"a skill item must be a skill name (a string), got a map"}},
 		{"object item with inline", "skills:\n        - skill: tone\n          inline: true", []string{"a skill item must be a skill name"}},
 		{"number item", "skills: [3]", []string{"a skill item must be a skill name"}},
 		{"empty name", "skills: [\"\"]", []string{"a skill name must not be empty"}},
-		{"bad name", "skills: [../x]", []string{"not a valid skill name"}},
+		{"path in name", "skills: [../x]", []string{"field 'llm.skills[0]'", "only lower case letters", "1 to 64 characters"}},
+		{"absolute path", "skills: [/etc]", []string{"only lower case letters"}},
+		{"not a list", "skills: tone", []string{"field 'llm.skills'", "skills must be a list of skill names, got a string"}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -123,7 +177,7 @@ func TestSkillsNeedASkillsDirectory(t *testing.T) {
 
 	_, err := loadSkillDAG(t, "      skills: [tone]\n")
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "Dagu searched")
+	assert.Contains(t, err.Error(), "no DAGs directory")
 }
 
 func TestSkillWarningsReachTheDAG(t *testing.T) {

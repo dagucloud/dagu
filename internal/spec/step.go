@@ -340,8 +340,8 @@ type llmConfig struct {
 	// Tools is the list form of the DAG tools, a list of DAG names. It is
 	// deprecated: the key dags replaces it. The loader parses the raw value.
 	Tools any `yaml:"tools,omitempty"`
-	// Skills is a list of skill names.
-	Skills skillEntryList `yaml:"skills,omitempty"`
+	// Skills lists the skills by name. The loader parses the raw value.
+	Skills any `yaml:"skills,omitempty"`
 	// MaxTools limits the size of the effective tool catalog (default: the
 	// key agent_tools.max_tools of the configuration).
 	MaxTools *int `yaml:"max_tools,omitempty"`
@@ -2824,7 +2824,7 @@ func llmConfigOf(ctx buildContext, cfg *llmConfig) (*ir.LLMConfig, error) {
 	if err != nil {
 		return nil, err
 	}
-	skills, err := parseSkillEntries(ctx, []any(cfg.Skills), "llm.skills")
+	skills, err := parseSkillEntries(ctx, cfg.Skills, "llm.skills")
 	if err != nil {
 		return nil, err
 	}
