@@ -5,7 +5,9 @@ package config
 
 import (
 	"fmt"
+	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/dagucloud/dagu/v2/internal/project"
@@ -26,20 +28,12 @@ func (c *Config) CheckProjectDAGsDir(dir string) error {
 		rel := located.relation(other)
 		return rel == relationIs || rel == relationContains
 	}
-	// A path, or a directory on the way to it, that is a link lies in the
-	// link's directory, wherever the link points, and removing dir removes
-	// the link.
+	// A link met on the way to a path lies in the link's directory,
+	// wherever it points, and removing dir removes the link.
 	reachedThrough := func(path string) bool {
-		for entry := filepath.Clean(path); ; {
-			parent := filepath.Dir(entry)
-			if parent == entry {
-				return false
-			}
-			if holds(locateDir(parent, fs)) {
-				return true
-			}
-			entry = parent
-		}
+		return slices.ContainsFunc(linkDirs(path), func(linkDir string) bool {
+			return holds(locateDir(linkDir, fs))
+		})
 	}
 	for _, protected := range locatePaths(c.protectedPaths(), fs) {
 		if holds(protected.dir) || reachedThrough(protected.path) {
@@ -89,4 +83,56 @@ func (c *Config) protectedPaths() []namedPath {
 		paths = append(paths, namedPath{"config.yaml", p.ConfigFileUsed})
 	}
 	return paths
+}
+
+// maxLinkDirHops bounds the links linkDirs follows, as a loop of links
+// would never end.
+const maxLinkDirHops = 40
+
+// linkDirs returns the directory that holds each link met while path is
+// resolved one entry at a time, following each link where it leads. It
+// stops at the first entry that does not exist.
+func linkDirs(path string) []string {
+	var dirs []string
+	current, rest := splitRooted(filepath.Clean(path))
+	for hops := 0; len(rest) > 0; {
+		next := filepath.Join(current, rest[0])
+		info, err := os.Lstat(next)
+		if err != nil {
+			return dirs
+		}
+		if info.Mode()&os.ModeSymlink == 0 {
+			current, rest = next, rest[1:]
+			continue
+		}
+		target, err := os.Readlink(next)
+		if err != nil || hops >= maxLinkDirHops {
+			return dirs
+		}
+		hops++
+		dirs = append(dirs, current)
+		if !filepath.IsAbs(target) {
+			target = filepath.Join(current, target)
+		}
+		var parts []string
+		current, parts = splitRooted(filepath.Clean(target))
+		rest = append(parts, rest[1:]...)
+	}
+	return dirs
+}
+
+// splitRooted splits a clean path into its root, the volume name and the
+// separator after it when the path is absolute, and its entries.
+func splitRooted(path string) (string, []string) {
+	sep := string(filepath.Separator)
+	root := filepath.VolumeName(path)
+	rest := path[len(root):]
+	if strings.HasPrefix(rest, sep) {
+		root += sep
+		rest = strings.TrimLeft(rest, sep)
+	}
+	if rest == "" || rest == "." {
+		return root, nil
+	}
+	return root, strings.Split(rest, sep)
 }
