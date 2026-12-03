@@ -5,7 +5,9 @@ package file
 
 import (
 	"context"
+	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 	"time"
 
@@ -36,4 +38,22 @@ func TestLifecycleLockTakenOver(t *testing.T) {
 		return held()
 	})
 	require.ErrorIs(t, err, project.ErrLifecycleBusy)
+}
+
+// TestLifecycleLockUncheckable proves that held fails when it cannot read
+// the lock to check that it is held.
+func TestLifecycleLockUncheckable(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("file modes do not stop this user's reads")
+	}
+	cfg := &config.Config{Paths: config.PathsConfig{DataDir: t.TempDir()}}
+
+	err := withLifecycleLock(context.Background(), cfg, func(held func() error) error {
+		dir := filepath.Join(cfg.Paths.DataDir, lifecycleLockDirName)
+		require.NoError(t, os.Chmod(dir, 0))
+		defer func() { require.NoError(t, os.Chmod(dir, 0o750)) }()
+		return held()
+	})
+	require.ErrorContains(t, err, "renew the project lifecycle lock")
+	require.NotErrorIs(t, err, project.ErrLifecycleBusy)
 }

@@ -39,7 +39,8 @@ var (
 // fn calls held before each change that only the holder may make. held
 // renews the lock, and returns an error wrapping project.ErrLifecycleBusy
 // once another process has taken it over, as it may after this one
-// stalled past lifecycleLockStale.
+// stalled past lifecycleLockStale, and another error when it cannot check
+// or renew the lock.
 func withLifecycleLock(ctx context.Context, cfg *config.Config, fn func(held func() error) error) error {
 	dir := filepath.Join(cfg.Paths.DataDir, lifecycleLockDirName)
 	if err := fileutil.MkdirAll(dir, projectDirPermission); err != nil {
@@ -82,10 +83,16 @@ func withLifecycleLock(ctx context.Context, cfg *config.Config, fn func(held fun
 		<-beaten
 	}()
 	return fn(func() error {
+		err := lock.Heartbeat(ctx)
+		switch {
+		case err == nil:
+			return nil
 		// ErrNotLocked follows a background renewal that found the lock lost.
-		if err := lock.Heartbeat(ctx); errors.Is(err, dirlock.ErrLockNotHeld) || errors.Is(err, dirlock.ErrNotLocked) {
+		case errors.Is(err, dirlock.ErrLockNotHeld), errors.Is(err, dirlock.ErrNotLocked):
 			return fmt.Errorf("%w: another process took the lock over", project.ErrLifecycleBusy)
+		default:
+			// A lock that cannot be checked is not known to be held.
+			return fmt.Errorf("renew the project lifecycle lock: %w", err)
 		}
-		return nil
 	})
 }
