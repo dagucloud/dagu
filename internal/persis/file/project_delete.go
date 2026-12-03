@@ -156,6 +156,9 @@ func deleteProject(
 	if err != nil {
 		// A lock taken over leaves the mark to the delete that took it.
 		if !resumed && !errors.Is(err, project.ErrLifecycleBusy) {
+			if heldErr := held(); heldErr != nil {
+				return p, errors.Join(err, heldErr)
+			}
 			if _, unmarkErr := registry.SetDeleting(ctx, p.ID, false); unmarkErr != nil {
 				// The project stays marked, so the delete did change it.
 				return p, fmt.Errorf("%v; the project stays marked deleting: %w", err, unmarkErr)

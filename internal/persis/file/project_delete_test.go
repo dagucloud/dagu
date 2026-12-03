@@ -426,34 +426,47 @@ func TestDeleteProjectWaitsForRelease(t *testing.T) {
 		require.NoError(t, <-done)
 	})
 
-	// A delete whose lifecycle lock another process took over, as one may
-	// after the delete stalls, removes nothing and leaves the mark to the
-	// process that took the lock.
 	t.Run("LockTakenOver", func(t *testing.T) {
-		f := newDeleteFixture(t)
-		holder := fileserviceregistry.New(f.cfg.Paths.ServiceRegistryDir)
-		require.NoError(t, holder.Register(ctx, serviceregistry.ServiceNameScheduler, serviceregistry.HostInfo{ID: "scheduler-1"}))
-		t.Cleanup(func() { holder.Unregister(ctx) })
-		done := make(chan error, 1)
-		go func() {
-			_, err := f.delete("weather", persisfile.DeleteProjectOptions{})
-			done <- err
-		}()
-		marked := waitMarked(t, f)
-		lockDir := filepath.Join(f.cfg.Paths.DataDir, "projects-lifecycle.lock")
-		require.NoError(t, dirlock.ForceUnlock(lockDir))
-		taker := dirlock.New(lockDir, nil)
-		require.NoError(t, taker.TryLock())
-		t.Cleanup(func() { _ = taker.Unlock() })
-
-		require.NoError(t, holder.SetReleasedProjects(ctx, []string{marked.DeleteMark}))
-		require.ErrorIs(t, <-done, project.ErrLifecycleBusy)
-		p, err := f.registry.Get(ctx, "weather")
-		require.NoError(t, err)
-		assert.True(t, p.Deleting)
-		assert.FileExists(t, filepath.Join(f.cfg.Paths.ProjectsDir, "weather", "forecast.yaml"))
-		assert.DirExists(t, filepath.Join(f.cfg.Paths.DataDir, "projects", "weather"))
+		for name, refused := range map[string]bool{"Released": false, "Refused": true} {
+			t.Run(name, func(t *testing.T) { testLockTakenOver(t, refused) })
+		}
 	})
+}
+
+// testLockTakenOver proves that a delete whose lifecycle lock another
+// process took over, as one may after the delete stalls, removes nothing
+// and leaves the mark to the process that took the lock, whether every
+// process then releases the project or the delete is refused.
+func testLockTakenOver(t *testing.T, refused bool) {
+	ctx := context.Background()
+	if refused {
+		persisfile.SetReleaseWait(t, 300*time.Millisecond, 10*time.Millisecond)
+	}
+	f := newDeleteFixture(t)
+	holder := fileserviceregistry.New(f.cfg.Paths.ServiceRegistryDir)
+	require.NoError(t, holder.Register(ctx, serviceregistry.ServiceNameScheduler, serviceregistry.HostInfo{ID: "scheduler-1"}))
+	t.Cleanup(func() { holder.Unregister(ctx) })
+	done := make(chan error, 1)
+	go func() {
+		_, err := f.delete("weather", persisfile.DeleteProjectOptions{})
+		done <- err
+	}()
+	marked := waitMarked(t, f)
+	lockDir := filepath.Join(f.cfg.Paths.DataDir, "projects-lifecycle.lock")
+	require.NoError(t, dirlock.ForceUnlock(lockDir))
+	taker := dirlock.New(lockDir, nil)
+	require.NoError(t, taker.TryLock())
+	t.Cleanup(func() { _ = taker.Unlock() })
+
+	if !refused {
+		require.NoError(t, holder.SetReleasedProjects(ctx, []string{marked.DeleteMark}))
+	}
+	require.ErrorIs(t, <-done, project.ErrLifecycleBusy)
+	p, err := f.registry.Get(ctx, "weather")
+	require.NoError(t, err)
+	assert.True(t, p.Deleting)
+	assert.FileExists(t, filepath.Join(f.cfg.Paths.ProjectsDir, "weather", "forecast.yaml"))
+	assert.DirExists(t, filepath.Join(f.cfg.Paths.DataDir, "projects", "weather"))
 }
 
 // waitMarked waits until weather is marked deleting and returns it.
