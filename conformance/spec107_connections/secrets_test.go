@@ -65,7 +65,7 @@ func TestSecretSweep(t *testing.T) {
 	var echo *httptest.Server
 	if withTLS {
 		mcpAS = oauth2test.New(t, oauth2test.Options{
-			ClientID: "dagu-mcp", ClientSecret: sweepClientSecret, TLS: true, Registration: true,
+			ClientID: "dagu-mcp", TLS: true, Registration: true,
 			ExpiresIn: 3600, TokenPrefix: sweepTokenPrefix,
 		})
 		echo = newEchoServer(t, mcpAS.URL)
@@ -152,17 +152,22 @@ func TestSecretSweep(t *testing.T) {
 	sw.call(t, http.MethodPatch, "/oauth-apps/"+app.ID, map[string]any{"clientSecret": sweepClientSecret}, &invalid)
 	require.Equal(t, "ok", invalid.Status)
 
+	// sweep holds the same account and client, so removing imported
+	// revokes nothing.
+	sw.call(t, http.MethodDelete, "/connections/imported", nil, nil)
+	require.Empty(t, provider.Revoked())
+
 	sw.call(t, http.MethodDelete, "/connections/device", nil, nil)
 	require.NotEmpty(t, devices.Revoked(), "the removal revoked the device connection's token")
 
 	for _, path := range []string{
-		"/connections", "/connections/sweep", "/connections/imported", "/oauth-apps", "/connection-attention",
+		"/connections", "/connections/sweep", "/oauth-apps", "/connection-attention",
 		"/connection-providers", "/notification-settings/connection", "/notification-settings", "/dag-runs",
 	} {
 		sw.call(t, http.MethodGet, path, nil, nil)
 	}
 	for _, args := range [][]string{
-		{"connection", "list"}, {"connection", "show", "sweep"}, {"connection", "show", "imported"}, {"connection", "apps", "list"},
+		{"connection", "list"}, {"connection", "show", "sweep"}, {"connection", "apps", "list"},
 		{"status", "secret_sweep.yaml"},
 	} {
 		sw.run(s.dagu.RunWithEnv(s.env, args...), 0)
