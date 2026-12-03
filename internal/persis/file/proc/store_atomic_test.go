@@ -64,14 +64,14 @@ func TestWriteProcFileAtomicRetriesDirectoryRemovedDuringCreate(t *testing.T) {
 }
 
 // Only the prune race is retried by the proc store itself. Any other create
-// error, including one fileutil would call transient on Windows, is returned
-// at once: fileutil retries those inside its own helpers.
+// error is returned at once. The error is one fileutil does not treat as
+// transient on any platform, so its own Windows retry does not run either.
 func TestWriteProcFileAtomicDoesNotRetryOtherErrors(t *testing.T) {
 	t.Parallel()
 
 	path := filepath.Join(t.TempDir(), "queue", "dag", "proc_test.proc")
 	calls := 0
-	createErr := &os.PathError{Op: "open", Path: path, Err: errors.New("used by another process")}
+	createErr := &os.PathError{Op: "open", Path: path, Err: errors.New("disk full")}
 
 	err := proc.WriteProcFileAtomicWithCreateTempForTest(path, []byte("heartbeat"), func(string, string) (*os.File, error) {
 		calls++
