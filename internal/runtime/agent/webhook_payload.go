@@ -33,10 +33,10 @@ type stepPayload struct {
 }
 
 // webhookPayload gives a webhook run's steps the body as a file, since one
-// environment variable holds only so much. When the body would not fit in a
-// variable, the steps' params and params JSON leave it out, since starting a
-// step with it would fail. A run without a webhook body gets its params as
-// they are.
+// environment variable holds only so much, and no NUL byte. When the body
+// would not fit in a variable, the steps' params and params JSON leave it out,
+// since starting a step with it would fail. A run without a webhook body gets
+// its params as they are.
 func webhookPayload(params []string, paramsJSON string) (stepPayload, error) {
 	i := slices.IndexFunc(params, func(p string) bool { return strings.HasPrefix(p, webhookPayloadParam+"=") })
 	if i < 0 {
@@ -54,7 +54,7 @@ func webhookPayload(params []string, paramsJSON string) (stepPayload, error) {
 		return stepPayload{}, fmt.Errorf("failed to write webhook payload file: %w", err)
 	}
 	result := stepPayload{params: params, fileEnv: webhookPayloadFile + "=" + path, cleanup: cleanup}
-	if len(params[i]) >= maxEnvEntry() {
+	if len(params[i]) >= maxEnvEntry() || strings.ContainsRune(payload, '\x00') {
 		result.params = slices.Delete(slices.Clone(params), i, i+1)
 		result.paramsJSON = withoutParam(paramsJSON, webhookPayloadParam)
 	}

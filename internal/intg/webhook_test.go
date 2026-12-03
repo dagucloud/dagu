@@ -168,6 +168,37 @@ steps:
 		_, err = os.Stat(path)
 		require.ErrorIs(t, err, os.ErrNotExist, "the payload file outlives the run")
 	})
+
+	// No environment value can hold a NUL byte, so a body holding one reaches
+	// steps only as a file, byte for byte.
+	t.Run("NULOnlyAsFile", func(t *testing.T) {
+		t.Parallel()
+		th := test.Setup(t)
+
+		dag := th.DAG(t, `
+name: webhook-nul-payload
+
+params:
+  - WEBHOOK_PAYLOAD: "a\0b"
+
+steps:
+  - name: payload
+    run: echo "${#WEBHOOK_PAYLOAD} $(od -An -tx1 "$WEBHOOK_PAYLOAD_FILE" | tr -d ' \n')"
+    with:
+      shell: bash
+    output: PAYLOAD
+  - name: params-json
+    run: echo "$DAG_PARAMS_JSON"
+    with:
+      shell: bash
+    output: PARAMS_JSON
+`)
+		dag.Agent().RunSuccess(t)
+		dag.AssertOutputs(t, map[string]any{
+			"PAYLOAD":     "0 610062",
+			"PARAMS_JSON": "{}",
+		})
+	})
 }
 
 func TestWebhookHMACOnlyTriggerExecutesSignedRequest(t *testing.T) {
