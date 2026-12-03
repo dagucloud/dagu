@@ -142,15 +142,15 @@ func TestUntrustedErrors(t *testing.T) {
 func TestUntrustedNotTheProcessIDs(t *testing.T) {
 	t.Parallel()
 
-	_, err := ParseUntrustedConfig(map[string]any{"uid": 1000, "gid": 2000}, []int{1000}, []int{3000})
+	_, err := parseUntrustedConfig(map[string]any{"uid": 1000, "gid": 2000}, []int{1000}, []int{3000})
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), `"untrusted.uid" is set to 1000, which is the user ID of the process`)
 
-	_, err = ParseUntrustedConfig(map[string]any{"uid": 1000, "gid": 2000}, []int{5}, []int{2000})
+	_, err = parseUntrustedConfig(map[string]any{"uid": 1000, "gid": 2000}, []int{5}, []int{2000})
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), `"untrusted.gid" is set to 2000, which is the group ID of the process`)
 
-	parsed, err := ParseUntrustedConfig(map[string]any{"uid": uint64(4294967294), "gid": int64(1)}, []int{0}, []int{0})
+	parsed, err := parseUntrustedConfig(map[string]any{"uid": uint64(4294967294), "gid": int64(1)}, []int{0}, []int{0})
 	require.NoError(t, err)
 	assert.Equal(t, UntrustedConfig{Enabled: true, UID: 4294967294, GID: 1}, parsed)
 }
