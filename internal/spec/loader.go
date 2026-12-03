@@ -205,7 +205,7 @@ func SkipSkillRead() LoadOption {
 // WithSkills gives the skills that a run received, such as those that a
 // dispatch carries. A skills list takes each skill it names from skills and
 // reads no skill folder. A name that skills does not hold is a validation
-// error.
+// error. SkipSkillRead takes precedence.
 func WithSkills(skills []ir.SkillEntry) LoadOption {
 	return func(o *buildOpts) {
 		o.Flags |= buildFlagGivenSkills
@@ -618,7 +618,7 @@ func loadDAGsFromData(ctx buildContext, data []byte, filePath string, base *base
 		}
 
 		dag, err := processDAGDocument(buildDocumentContext(ctx, doc.index), doc.data, docBase, filePath, data)
-		if err == nil && ctx.opts.Has(buildFlagGivenSkills) {
+		if err == nil && ctx.opts.Has(buildFlagGivenSkills) && !ctx.opts.Has(buildFlagSkipSkillRead) {
 			err = checkGivenSkills(dag, ctx.opts.Skills)
 		}
 		if err != nil {

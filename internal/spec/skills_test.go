@@ -385,3 +385,13 @@ func TestLoadTakesTheSkillsOfTheRunWithABaseConfig(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), `skill "tone" is not among the skills that the run received`)
 }
+
+// A load that keeps the names only, such as the reload of the env of a run,
+// accepts any skill, also with skills given that do not hold it.
+func TestSkipSkillReadWinsOverTheSkillsOfTheRun(t *testing.T) {
+	t.Parallel()
+
+	cfg, err := loadSkillDAG(t, "      skills: [tone]\n", spec.WithSkills(nil), spec.SkipSkillRead())
+	require.NoError(t, err)
+	assert.Equal(t, []ir.SkillEntry{{Name: "tone"}}, cfg.Skills)
+}
