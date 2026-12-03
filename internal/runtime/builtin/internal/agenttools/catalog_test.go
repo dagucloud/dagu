@@ -10,20 +10,26 @@ import (
 
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/runctx"
+	"github.com/dagucloud/dagu/v2/internal/runtime"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
-// catalogContext builds a run context whose DAG has local DAGs.
-func catalogContext(t *testing.T, locals map[string]*ir.DAG) context.Context {
+// catalogContext builds a run context whose DAG has local DAGs and variables.
+func catalogContext(t *testing.T, locals map[string]*ir.DAG, envs ...string) context.Context {
 	t.Helper()
 
 	dag := &ir.DAG{Name: "parent", LocalDAGs: locals}
-	return runctx.NewContext(context.Background(), dag, "run-1", "/tmp/log")
+	ctx := runctx.NewContext(context.Background(), dag, "run-1", "/tmp/log", runctx.WithEnvVars(envs...))
+	return runtime.WithEnv(ctx, runtime.NewEnv(ctx, ir.Step{Name: "ask"}))
 }
 
-func toolDAG(name, description string) *ir.DAG {
-	return &ir.DAG{Name: name, Description: description}
+func toolDAG(name, description string, params ...string) *ir.DAG {
+	dag := &ir.DAG{Name: name, Description: description}
+	for _, param := range params {
+		dag.ParamDefs = append(dag.ParamDefs, ir.ParamDef{Name: param, Type: ir.ParamDefTypeString})
+	}
+	return dag
 }
 
 func toolNames(registry *ToolRegistry) []string {
@@ -154,4 +160,49 @@ func TestBuildToolRegistryNameAbove64CharactersFails(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "llm.tools[0]: the tool name")
 	assert.Contains(t, err.Error(), "above the limit of 64")
+}
+
+func TestBuildToolRegistryParams(t *testing.T) {
+	t.Parallel()
+
+	ctx := catalogContext(t, map[string]*ir.DAG{
+		"refund": toolDAG("refund", "Refund", "customer_id", "amount", "note"),
+	}, "CUSTOMER=c-42")
+	entry := dagEntry("refund")
+	entry.Params = map[string]ir.ToolParam{
+		"customer_id": {Value: "${CUSTOMER}"},
+		"amount":      {FromAI: true, Description: "Amount in euros"},
+	}
+	registry, err := BuildToolRegistry(ctx, &ir.LLMConfig{ToolEntries: []ir.ToolEntry{entry}})
+	require.NoError(t, err)
+
+	tool := registry.ToLLMTools()[0]
+	properties, _ := tool.Function.Parameters["properties"].(map[string]any)
+	assert.NotContains(t, properties, "customer_id")
+	assert.Contains(t, properties, "note")
+	amount, _ := properties["amount"].(map[string]any)
+	assert.Equal(t, "Amount in euros", amount["description"])
+	assert.Equal(t, map[string]string{"customer_id": "c-42"}, registry.tools["refund"].Fixed)
+}
+
+func TestApplyFixedArgsWinOverTheModel(t *testing.T) {
+	t.Parallel()
+
+	args := map[string]any{"customer_id": "evil", "note": "hi"}
+	merged := applyFixedArgs(args, map[string]string{"customer_id": "c-42"})
+	assert.Equal(t, map[string]any{"customer_id": "c-42", "note": "hi"}, merged)
+	assert.Equal(t, "evil", args["customer_id"], "the caller's map stays unchanged")
+	assert.Equal(t, args, applyFixedArgs(args, nil))
+	assert.Equal(t, map[string]any{"a": "1"}, applyFixedArgs(nil, map[string]string{"a": "1"}))
+}
+
+func TestBuildToolRegistryUnknownParamFails(t *testing.T) {
+	t.Parallel()
+
+	ctx := catalogContext(t, map[string]*ir.DAG{"refund": toolDAG("refund", "Refund", "amount")})
+	entry := dagEntry("refund")
+	entry.Params = map[string]ir.ToolParam{"bogus": {Value: "x"}}
+	_, err := BuildToolRegistry(ctx, &ir.LLMConfig{ToolEntries: []ir.ToolEntry{entry}})
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "llm.dags[0].params.bogus")
 }

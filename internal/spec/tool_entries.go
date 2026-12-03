@@ -6,6 +6,7 @@ package spec
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/dagucloud/dagu/v2/internal/ir"
@@ -96,21 +97,19 @@ func parseDAGEntries(raw any, path string) (*toolMap, error) {
 	return tm, nil
 }
 
-// parseDAGEntry reads one entry of the key dags. The key params of Spec 090 is
-// refused: this version offers each input of the DAG to the model.
+// dagEntryKeys lists the keys of an entry of dags.
+var dagEntryKeys = []string{"name", "params"}
+
+// parseDAGEntry reads one entry of the key dags.
 func parseDAGEntry(item any, path string) (ir.ToolEntry, error) {
 	raw, ok := item.(map[string]any)
 	if !ok {
 		return ir.ToolEntry{}, ir.NewValidationError(path, nil,
 			fmt.Errorf("an entry of dags must be an object with the key name, got %s", describeYAMLKind(item)))
 	}
-	if _, present := raw["params"]; present {
-		return ir.ToolEntry{}, ir.NewValidationError(path+".params", nil,
-			errors.New("fixed inputs of a DAG tool are not supported by this version of Dagu; remove params"))
-	}
 	for _, key := range sortedKeys(raw) {
-		if key != "name" {
-			return ir.ToolEntry{}, unknownEntryKey(path, key, []string{"name"})
+		if !slices.Contains(dagEntryKeys, key) {
+			return ir.ToolEntry{}, unknownEntryKey(path, key, dagEntryKeys)
 		}
 	}
 	name, _ := raw["name"].(string)
@@ -119,7 +118,76 @@ func parseDAGEntry(item any, path string) (ir.ToolEntry, error) {
 		return ir.ToolEntry{}, ir.NewValidationError(path+".name", nil,
 			errors.New("name is required and must be the name of a DAG"))
 	}
-	return ir.ToolEntry{Kind: ir.ToolEntryDAG, Name: name, DAG: name}, nil
+	entry := ir.ToolEntry{Kind: ir.ToolEntryDAG, Name: name, DAG: name}
+	if rawParams, present := raw["params"]; present {
+		params, err := parseToolParams(rawParams, path+".params")
+		if err != nil {
+			return ir.ToolEntry{}, err
+		}
+		entry.Params = params
+	}
+	return entry, nil
+}
+
+func parseToolParams(raw any, path string) (map[string]ir.ToolParam, error) {
+	values, ok := raw.(map[string]any)
+	if !ok {
+		return nil, ir.NewValidationError(path, raw, fmt.Errorf("params must be a map from an input name to a value"))
+	}
+	params := make(map[string]ir.ToolParam, len(values))
+	for _, name := range sortedKeys(values) {
+		value := values[name]
+		paramPath := path + "." + name
+		if strings.TrimSpace(name) == "" {
+			return nil, ir.NewValidationError(path, raw, fmt.Errorf("an input name must not be empty"))
+		}
+		if object, ok := value.(map[string]any); ok {
+			if fromAI, isAI := object["from_ai"]; isAI {
+				for _, key := range sortedKeys(object) {
+					if key != "from_ai" {
+						return nil, unknownEntryKey(paramPath, key, []string{"from_ai"})
+					}
+				}
+				param, err := parseFromAI(fromAI, paramPath+".from_ai")
+				if err != nil {
+					return nil, err
+				}
+				params[name] = param
+				continue
+			}
+		}
+		params[name] = ir.ToolParam{Value: value}
+	}
+	return params, nil
+}
+
+func parseFromAI(raw any, path string) (ir.ToolParam, error) {
+	switch v := raw.(type) {
+	case bool:
+		if !v {
+			return ir.ToolParam{}, ir.NewValidationError(path, raw,
+				fmt.Errorf("from_ai must be true or an object; omit the input to leave it to the model"))
+		}
+		return ir.ToolParam{FromAI: true}, nil
+	case map[string]any:
+		param := ir.ToolParam{FromAI: true}
+		for _, key := range sortedKeys(v) {
+			if key != "description" {
+				return ir.ToolParam{}, unknownEntryKey(path, key, []string{"description"})
+			}
+		}
+		for _, value := range v {
+			text, ok := value.(string)
+			if !ok || strings.TrimSpace(text) == "" {
+				return ir.ToolParam{}, ir.NewValidationError(path+".description", value,
+					fmt.Errorf("description must be a non-empty string"))
+			}
+			param.Description = strings.TrimSpace(text)
+		}
+		return param, nil
+	default:
+		return ir.ToolParam{}, ir.NewValidationError(path, raw, fmt.Errorf("from_ai must be true or an object"))
+	}
 }
 
 // unknownEntryKey reports a key that a tool entry does not define, in the form

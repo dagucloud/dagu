@@ -80,8 +80,8 @@ func TestDAGSchemaRejectsBadToolLists(t *testing.T) {
 	require.Error(t, resolved.Validate(doc))
 }
 
-// The key dags of the with holds the DAG tools. Its entries have the key name
-// only.
+// The key dags of the with holds the DAG tools. Its entries have the keys name
+// and params.
 func TestDAGSchemaRejectsBadDAGEntries(t *testing.T) {
 	t.Parallel()
 
@@ -92,7 +92,6 @@ func TestDAGSchemaRejectsBadDAGEntries(t *testing.T) {
 		"no name":                 "- {}",
 		"blank name":              "- name: ' '",
 		"unknown key":             "- name: a\n          bogus: 1",
-		"params":                  "- name: a\n          params: {A: b}",
 		"description on an entry": "- name: a\n          description: d",
 		"name too long":           "- name: " + strings.Repeat("a", 65),
 	} {
@@ -115,7 +114,7 @@ steps:
     with:
       prompt: hi
 `)))
-	require.Error(t, resolved.Validate(mustParseYAMLDocument(t, `
+	require.NoError(t, resolved.Validate(mustParseYAMLDocument(t, `
 llm:
   provider: local
   model: m

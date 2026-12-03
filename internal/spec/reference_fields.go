@@ -239,6 +239,26 @@ func (w *referenceFieldWalker) walkLLM(path string, llm *ir.LLMConfig, base Refe
 		w.add(base.withPathValue(modelPath+".name", model.Name).withField(cmnvalue.ExecutorConfigField(modelPath + ".name")))
 		w.add(base.withPathValue(modelPath+".base_url", model.BaseURL).withField(cmnvalue.ExecutorConfigField(modelPath + ".base_url")))
 	}
+	w.walkToolEntries(path+".dags", llm.ToolEntries, base)
+}
+
+// walkToolEntries adds the fields of the tool entries that the step resolves
+// when it starts: the fixed inputs of a DAG entry. dagsPath is the path of the
+// key dags.
+func (w *referenceFieldWalker) walkToolEntries(dagsPath string, entries []ir.ToolEntry, base ReferenceField) {
+	for i, entry := range entries {
+		if entry.Kind != ir.ToolEntryDAG {
+			continue
+		}
+		for _, name := range sortedKeys(entry.Params) {
+			text, ok := entry.Params[name].Value.(string)
+			if !ok || entry.Params[name].FromAI {
+				continue
+			}
+			fieldPath := fmt.Sprintf("%s[%d].params.%s", dagsPath, i, name)
+			w.add(base.withPathValue(fieldPath, text).withField(cmnvalue.WorkflowField(fieldPath)))
+		}
+	}
 }
 
 func (w *referenceFieldWalker) walkMessages(path string, messages []ir.PromptMessage, base ReferenceField) {

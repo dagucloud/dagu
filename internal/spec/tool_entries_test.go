@@ -201,7 +201,6 @@ func TestToolMapErrors(t *testing.T) {
 		{"name not a string", "dags:\n        - name: {a: 1}\n", "name is required"},
 		{"unknown key", "dags:\n        - name: a\n          retries: 3\n", `llm.dags[0]: unknown field "retries".`},
 		{"misspelled key", "dags:\n        - nme: a\n", `llm.dags[0]: unknown field "nme". Did you mean "name"?`},
-		{"params", "dags:\n        - name: a\n          params: {x: 1}\n", "field 'llm.dags[0].params': fixed inputs of a DAG tool are not supported by this version of Dagu"},
 		{"duplicate dags key", "dags: [{name: a}]\n      dags: [{name: b}]\n", `mapping key "dags" already defined`},
 		{"duplicate entry key", "dags:\n        - name: a\n          name: b\n", `mapping key "name" already defined`},
 	}
@@ -266,4 +265,53 @@ func TestToolNameRules(t *testing.T) {
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "must be the name of a DAG")
 	})
+}
+
+func TestToolEntryDAGKeys(t *testing.T) {
+	t.Parallel()
+
+	cfg, err := loadToolDAG(t, `
+      dags:
+        - name: refund
+          params:
+            customer_id: ${CUSTOMER}
+            amount:
+              from_ai:
+                description: Amount in euros
+            note:
+              from_ai: true
+`)
+	require.NoError(t, err)
+	entry := cfg.ToolEntries[0]
+	assert.Equal(t, "refund", entry.Name)
+	assert.Equal(t, ir.ToolParam{Value: "${CUSTOMER}"}, entry.Params["customer_id"])
+	assert.Equal(t, ir.ToolParam{FromAI: true, Description: "Amount in euros"}, entry.Params["amount"])
+	assert.Equal(t, ir.ToolParam{FromAI: true}, entry.Params["note"])
+}
+
+// The step resolves the fixed inputs of a dags entry when it starts. A
+// reference to the output of another step in them orders the steps.
+func TestToolEntryReferencesInferDependencies(t *testing.T) {
+	t.Parallel()
+
+	dag, err := spec.LoadYAML(t.Context(), []byte(`
+steps:
+  - id: discover
+    run: printf 'URL=http://127.0.0.1:1\n' >> "$DAGU_OUTPUT_FILE"
+    outputs:
+      - name: URL
+  - id: ask
+    action: chat.completion
+    with:
+      provider: local
+      model: m
+      prompt: hi
+      dags:
+        - { name: lookup, params: { BASE: "${steps.discover.outputs.URL}" } }
+`), spec.WithDAGsDir(t.TempDir()))
+	require.NoError(t, err)
+	ask := dag.Steps[1]
+	require.Len(t, ask.InferredDepends, 1)
+	assert.Equal(t, "discover", ask.InferredDepends[0].Step)
+	assert.Equal(t, "steps[1].llm.dags[0].params.BASE", ask.InferredDepends[0].Field)
 }
