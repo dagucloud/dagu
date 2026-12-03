@@ -92,8 +92,12 @@ func newFolderWatcher(cfg folderWatcherConfig) *folderWatcher {
 	}
 }
 
-// Start reads the watched folders until ctx ends.
+// Start reads the watched folders until ctx ends. A nil watcher returns at
+// once.
 func (w *folderWatcher) Start(ctx context.Context) {
+	if w == nil {
+		return
+	}
 	if w.cfg.Store != nil {
 		ledgers, err := w.cfg.Store.LoadWatch(ctx)
 		if err != nil {

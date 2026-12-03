@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"flag"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -110,7 +111,11 @@ type Options struct {
 	WithArtifactPersistence bool          // Enable artifact persistence to filesystem
 	StaleHeartbeatThreshold time.Duration // Override for handler's stale heartbeat threshold
 	StaleLeaseThreshold     time.Duration // Override for handler's stale lease threshold
+	dispatchReservationTTL  time.Duration
 	WorkerWaitTimeout       time.Duration // How long the coordinator holds a dispatch for a matching worker; 0 refuses at once
+
+	// BeforeServe runs in SetupServer before it starts the server.
+	BeforeServe []func(Helper)
 }
 
 // WithCaptureLoggingOutput creates a logging capture option
@@ -171,6 +176,14 @@ func WithArtifactPersistence() HelperOption {
 	}
 }
 
+// WithBeforeServe runs setup once the test home exists and before
+// SetupServer starts the server, for state the server reads as it starts.
+func WithBeforeServe(setup func(Helper)) HelperOption {
+	return func(opts *Options) {
+		opts.BeforeServe = append(opts.BeforeServe, setup)
+	}
+}
+
 // WithServerOptions appends frontend.ServerOption values to be passed when creating the test server.
 func WithServerOptions(serverOpts ...frontend.ServerOption) HelperOption {
 	return func(opts *Options) {
@@ -180,11 +193,20 @@ func WithServerOptions(serverOpts ...frontend.ServerOption) HelperOption {
 
 // WithStaleThresholds overrides the shared heartbeat and lease staleness
 // thresholds used by distributed test helpers. Useful for tests that need
-// faster zombie detection or dispatch reservation expiry.
+// faster zombie detection.
 func WithStaleThresholds(heartbeat, lease time.Duration) HelperOption {
 	return func(opts *Options) {
 		opts.StaleHeartbeatThreshold = heartbeat
 		opts.StaleLeaseThreshold = lease
+	}
+}
+
+// WithDispatchReservationTTL overrides how long a task claim or queue
+// admission may go without its worker's acceptance before the shared
+// dispatch store releases it. Without it, the store's default applies.
+func WithDispatchReservationTTL(ttl time.Duration) HelperOption {
+	return func(opts *Options) {
+		opts.dispatchReservationTTL = ttl
 	}
 }
 
@@ -311,7 +333,8 @@ func Setup(t *testing.T, opts ...HelperOption) Helper {
 		executablePath = buildCurrentExecutable(t, root)
 	}
 
-	ctx := signalctx.WithOSSignalsDisabled(createDefaultContext())
+	logOutput := newTestLogWriter(t)
+	ctx := signalctx.WithOSSignalsDisabled(createDefaultContext(logOutput))
 	// Use a fresh viper instance to avoid any global state issues between tests.
 	v := viper.New()
 	loader := config.NewConfigLoader(v, config.WithAppHomeDir(tmpDir))
@@ -367,6 +390,18 @@ func Setup(t *testing.T, opts ...HelperOption) Helper {
 	cfg.Paths.ConfigFileUsed = configFile
 	cfg.Core.BaseEnv = config.NewBaseEnv(buildHelperChildEnv(cfg.Core.BaseEnv.AsSlice(), tmpDir, configFile, executablePath, cfg.Core.DefaultShell))
 	writeHelperConfigFile(t, cfg, configFile)
+	// A child loads each path the file writes as set, which places the
+	// state of a project other than the default one; see
+	// config.Config.ProjectPaths.
+	cfg.Paths.Explicit = config.ExplicitPaths{
+		LogDir:          cfg.Paths.LogDir != "",
+		ArtifactDir:     cfg.Paths.ArtifactDir != "",
+		DAGRunsDir:      cfg.Paths.DAGRunsDir != "",
+		DAGRunWorkDir:   cfg.Paths.DAGRunWorkDir != "",
+		QueueDir:        cfg.Paths.QueueDir != "",
+		SuspendFlagsDir: cfg.Paths.SuspendFlagsDir != "",
+		ProcDir:         cfg.Paths.ProcDir != "",
+	}
 	if cfg.ProjectsEnabled {
 		// The config file that subprocesses read sets each of these paths,
 		// which places the default project's state under them.
@@ -421,8 +456,8 @@ func Setup(t *testing.T, opts ...HelperOption) Helper {
 	dispatchStoreOpts := []store.DispatchTaskStoreOption{
 		store.WithDispatchAdmissionLiveness(dagRunLeaseStore, activeDistributedRunStore),
 	}
-	if options.StaleLeaseThreshold > 0 {
-		dispatchStoreOpts = append(dispatchStoreOpts, store.WithDispatchReservationTTL(options.StaleLeaseThreshold))
+	if options.dispatchReservationTTL > 0 {
+		dispatchStoreOpts = append(dispatchStoreOpts, store.WithDispatchReservationTTL(options.dispatchReservationTTL))
 	}
 	dispatchTaskStore := store.NewDispatchTaskStore(
 		backend.Collection(persis.CollectionDispatchTasks),
@@ -450,6 +485,7 @@ func Setup(t *testing.T, opts ...HelperOption) Helper {
 		ActiveDistributedRunStore: activeDistributedRunStore,
 		SubCmdBuilder:             launcher.NewSubCmdBuilder(cfg),
 		ServerOptions:             options.ServerOptions,
+		beforeServe:               options.BeforeServe,
 		StaleHeartbeatThreshold:   options.StaleHeartbeatThreshold,
 		StaleLeaseThreshold:       options.StaleLeaseThreshold,
 		WorkerWaitTimeout:         options.WorkerWaitTimeout,
@@ -462,7 +498,8 @@ func Setup(t *testing.T, opts ...HelperOption) Helper {
 		loggerInstance := logger.NewLogger(
 			logger.WithDebug(),
 			logger.WithFormat("text"),
-			logger.WithWriter(helper.LoggingOutput),
+			logger.WithQuiet(),
+			logger.WithWriter(io.MultiWriter(helper.LoggingOutput, logOutput)),
 		)
 		helper.Context = logger.WithFixedLogger(helper.Context, loggerInstance)
 	}
@@ -682,7 +719,8 @@ type Helper struct {
 	StaleLeaseThreshold       time.Duration
 	WorkerWaitTimeout         time.Duration
 
-	tmpDir string
+	beforeServe []func(Helper)
+	tmpDir      string
 }
 
 // Cleanup removes temporary test directories
@@ -1084,13 +1122,48 @@ func (b *SyncBuffer) Reset() {
 	b.buf.Reset()
 }
 
-// createDefaultContext creates a context with default logger settings
-func createDefaultContext() context.Context {
-	ctx := context.Background()
+// createDefaultContext creates a context whose logger writes to out. The
+// loggers that code under test builds for a run, such as a sub-DAG's, write
+// their console output to out too.
+func createDefaultContext(out io.Writer) context.Context {
+	ctx := logger.WithTestConsole(context.Background(), out)
 	return logger.WithLogger(ctx, logger.NewLogger(
 		logger.WithDebug(),
 		logger.WithFormat("text"),
+		logger.WithQuiet(),
+		logger.WithWriter(out),
 	))
+}
+
+// testLogWriter writes a test's log lines to the test's own output, which
+// go test frames per test. Raw lines on the test binary's stdout or stderr
+// can split the framing lines of tests running in parallel, such as a long
+// log line written while another test ends, and go test -json then loses
+// that test's result. Writes after the test's cleanup are dropped, since a
+// background goroutine may still log once the test has ended.
+type testLogWriter struct {
+	mu     sync.Mutex
+	out    io.Writer
+	closed bool
+}
+
+func newTestLogWriter(t *testing.T) *testLogWriter {
+	w := &testLogWriter{out: t.Output()}
+	t.Cleanup(func() {
+		w.mu.Lock()
+		defer w.mu.Unlock()
+		w.closed = true
+	})
+	return w
+}
+
+func (w *testLogWriter) Write(p []byte) (int, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.closed {
+		return len(p), nil
+	}
+	return w.out.Write(p)
 }
 
 func testShellPath(t *testing.T) string {

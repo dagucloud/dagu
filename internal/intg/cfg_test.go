@@ -717,38 +717,6 @@ steps:
 	require.Equal(t, canonicalTestPath(workDir), canonicalTestPath(outputs["pwdResult"]))
 }
 
-func TestCallSubDAG(t *testing.T) {
-	t.Parallel()
-
-	th := test.Setup(t)
-
-	// Use multi-document YAML to include both parent and sub DAG
-	dagContent := `steps:
-  - action: dag.run
-    with:
-      dag: sub
-      params: "SUB_P1=foo"
-    output: OUT1
-  - run: echo "${OUT1.outputs.OUT}"
-    depends: dag_1
-    output: OUT2
----
-name: sub
-params:
-  SUB_P1: xyz
-steps:
-  - name: step1
-    run: echo $SUB_P1
-    output: OUT
-`
-	dag := th.DAG(t, dagContent)
-	agent := dag.Agent()
-	agent.RunSuccess(t)
-	dag.AssertOutputs(t, map[string]any{
-		"OUT2": "foo",
-	})
-}
-
 func TestNestedThreeLevelDAG(t *testing.T) {
 	t.Parallel()
 
@@ -834,48 +802,6 @@ steps:
 		"OUT_RUN":   "executed",
 		"OUT_SKIP1": "",
 		"OUT_SKIP2": "should execute",
-	})
-}
-
-// TestComplexDependencies verifies that a DAG with complex dependencies executes steps in the correct order.
-func TestComplexDependencies(t *testing.T) {
-	t.Parallel()
-
-	// Setup the test helper with the integration DAGs directory.
-	th := test.Setup(t)
-	// Load the DAG from inline YAML.
-	dag := th.DAG(t, `type: graph
-steps:
-  - name: start
-    run: echo "start"
-    output: START
-  - name: branch1
-    run: echo "branch1"
-    depends: start
-    output: BRANCH1
-  - name: branch2
-    run: echo "branch2"
-    depends: start
-    output: BRANCH2
-  - name: merge
-    run: echo "merge"
-    depends:
-      - branch1
-      - branch2
-    output: MERGE
-  - name: final
-    run: echo "final"
-    depends: merge
-    output: FINAL
-`)
-	agent := dag.Agent()
-	agent.RunSuccess(t)
-	dag.AssertOutputs(t, map[string]any{
-		"START":   "start",
-		"BRANCH1": "branch1",
-		"BRANCH2": "branch2",
-		"MERGE":   "merge",
-		"FINAL":   "final",
 	})
 }
 

@@ -1,0 +1,106 @@
+// Copyright (C) 2026 Yota Hamada
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+import { ConnectionProviderName } from '@/api/v1/schema';
+import { realSchema } from '@/features/visual-editor/inspector/__tests__/realSchema';
+import { getSchemaAtPath, type JSONSchema } from '@/lib/schema-utils';
+import { describe, expect, it } from 'vitest';
+import type { EditorConnectionHint } from '../connectionSchema';
+import { buildAugmentedDAGSchema } from '../customActionSchema';
+
+const tracker: EditorConnectionHint = {
+  name: 'tracker',
+  provider: ConnectionProviderName.mcp,
+  servers: [
+    {
+      server: '',
+      tools: [
+        {
+          name: 'create_issue',
+          inputSchema: {
+            type: 'object',
+            properties: {
+              title: { type: 'string', description: 'Issue title' },
+              labels: { type: 'array' },
+            },
+          },
+        },
+        { name: 'list_issues', inputSchema: { type: 'object' } },
+      ],
+    },
+  ],
+};
+const github: EditorConnectionHint = {
+  name: 'github',
+  provider: ConnectionProviderName.oauth2,
+};
+// A connection whose services are presets with MCP servers.
+const notes: EditorConnectionHint = {
+  name: 'notes',
+  provider: ConnectionProviderName.google,
+  servers: [
+    {
+      server: 'drive',
+      tools: [{ name: 'add_note', inputSchema: { type: 'object' } }],
+    },
+  ],
+};
+
+// The with block of an mcp.call step that names tracker.
+const trackerCall = 'connection: tracker\ntool: create_issue\n';
+
+describe.skipIf(!realSchema)('connection completion', () => {
+  const schema = buildAugmentedDAGSchema(
+    realSchema!,
+    [],
+    [],
+    [],
+    [],
+    [tracker, github, notes]
+  );
+  const definitions = schema.definitions!;
+  // The schema of a field of the config named definition, for its YAML.
+  const at = (definition: string, field: string, yaml = '') =>
+    getSchemaAtPath(definitions[definition] as JSONSchema, [field], yaml);
+
+  // An mcp connection's token is only for its MCP server, so a field that
+  // sends the token to bound hosts does not offer it.
+  it('offers each field the connections it can use', () => {
+    expect(at('mcpCallActionConfig', 'connection')?.examples).toEqual([
+      'tracker',
+      'github',
+      'notes',
+    ]);
+    expect(at('httpExecutorConfig', 'connection')?.examples).toEqual([
+      'github',
+      'notes',
+    ]);
+    expect(at('mailAccount', 'connection')?.examples).toEqual([
+      'github',
+      'notes',
+    ]);
+    expect(getSchemaAtPath(schema, ['smtp', 'connection'])?.examples).toEqual([
+      'github',
+      'notes',
+    ]);
+  });
+
+  it('offers the tools and argument keys of the named connection', () => {
+    const tool = at('mcpCallActionConfig', 'tool', trackerCall);
+    expect(tool?.examples).toEqual(['create_issue', 'list_issues']);
+    expect(tool?.description).toBe('Name of the MCP tool to call.');
+    expect(
+      at('mcpCallActionConfig', 'arguments', trackerCall)?.properties
+    ).toEqual({ title: { description: 'Issue title' }, labels: {} });
+  });
+
+  it('offers the tools of the service that server names', () => {
+    const notesCall = 'connection: notes\nserver: drive\ntool: add_note\n';
+    expect(at('mcpCallActionConfig', 'server', notesCall)?.examples).toEqual([
+      'drive',
+    ]);
+    expect(at('mcpCallActionConfig', 'tool', notesCall)?.examples).toEqual([
+      'add_note',
+    ]);
+  });
+});

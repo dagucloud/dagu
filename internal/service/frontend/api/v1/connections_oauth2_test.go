@@ -8,6 +8,7 @@ import (
 	"context"
 	"net/http"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -210,6 +211,120 @@ func TestOAuth2ClientCredentials(t *testing.T) {
 		for _, secret := range []string{testClientSecret, "wrong-secret", "at-1", "at-2"} {
 			assert.NotContains(t, payload, secret)
 		}
+	}
+}
+
+// A device_code connection needs an oauth2 app with a public client and a
+// device URL, and a manager adds it. Its sign-in starts only in
+// device_code mode, and returns the user code and where to enter it, never
+// the device code. The server's poll fails the session with the
+// provider's error when the user denies.
+func TestOAuth2DeviceCode(t *testing.T) {
+	f := newConnectionsFixture(t)
+	server := oauth2test.New(t, oauth2test.Options{ClientID: "client-id"})
+	manager := managerIn("ops", "bob")
+	create := func(e *apigen.OAuthAppEndpoints) error {
+		body := oauth2AppRequest(e)
+		body.ClientSecret, body.ClientType = nil, new(apigen.OAuthClientTypePublic)
+		created, err := f.api.CreateOAuthApp(f.admin(), apigen.CreateOAuthAppRequestObject{Body: body})
+		require.NoError(t, expectResponse[apigen.CreateOAuthApp201JSONResponse](created, err))
+		app := created.(apigen.CreateOAuthApp201JSONResponse)
+		resp, err := f.api.CreateConnection(manager, apigen.CreateConnectionRequestObject{
+			Params: apigen.CreateConnectionParams{Workspace: new("ops")},
+			Body: &apigen.CreateConnectionRequest{
+				Name: "work", App: &app.Id, Grant: new(apigen.CreateConnectionRequestGrantDeviceCode),
+				Services: []apigen.ConnectionServiceRequest{}, Scopes: &[]string{"read"}, BoundHosts: &[]string{"api.example.com"},
+			},
+		})
+		return expectResponse[apigen.CreateConnection201JSONResponse](resp, err)
+	}
+	requireStatus(t, http.StatusBadRequest, create(&apigen.OAuthAppEndpoints{TokenUrl: new(server.TokenURL())}))
+	require.NoError(t, create(&apigen.OAuthAppEndpoints{TokenUrl: new(server.TokenURL()), DeviceUrl: new(server.DeviceURL())}))
+
+	_, err := f.api.StartConnectionAuthorization(manager, apigen.StartConnectionAuthorizationRequestObject{
+		Name: "work", Params: apigen.StartConnectionAuthorizationParams{Workspace: new("ops")},
+	})
+	requireStatus(t, http.StatusBadRequest, err)
+	assert.ErrorContains(t, err, "dagu connection reconnect work --workspace ops")
+	started := f.startAuthorization(t, manager, &apigen.StartConnectionAuthorizationRequest{Mode: new(apigen.ConnectionRedirectModeDeviceCode)})
+	assert.Equal(t, apigen.ConnectionRedirectModeDeviceCode, started.Mode)
+	assert.Empty(t, started.RedirectUri)
+	assert.Equal(t, server.URL+"/activate", valueOf(started.VerificationUri))
+	require.NotEmpty(t, valueOf(started.UserCode))
+	assert.NotContains(t, mustJSON(t, started), "dc-")
+
+	server.AnswerDevice(t, *started.UserCode, false)
+	var status apigen.GetConnectionAuthorization200JSONResponse
+	require.Eventually(t, func() bool {
+		status = f.session(t, manager, started.Session)
+		return status.Phase != apigen.ConnectionAuthorizationPhaseWaiting
+	}, 20*time.Second, 20*time.Millisecond)
+	assert.Equal(t, apigen.ConnectionAuthorizationPhaseFailed, status.Phase)
+	assert.Contains(t, valueOf(status.Reason), "access_denied")
+}
+
+// A manager imports a refresh token into a connected oauth2 connection
+// whose account the server's ID token names. A request that would be
+// refused is refused before the token reaches the server. A token that a
+// connection holds is refused with 409, and one the server refuses with
+// 502, and neither stores a connection. No response or audit entry holds
+// a token.
+func TestOAuth2Import(t *testing.T) {
+	f := newConnectionsFixture(t)
+	server := oauth2test.New(t, oauth2test.Options{
+		ClientID: "client-id", ClientSecret: testClientSecret, ExpiresIn: 3600,
+		IDClaims: map[string]any{"sub": "sub-1", "email": "user@example.com"},
+	})
+	app := f.createOAuth2App(t, endpoints(server.URL), testClientSecret)
+	manager := managerIn("ops", "bob")
+	given := server.Grant()
+	importAs := func(ctx context.Context, name, refreshToken string, change func(*apigen.ImportConnectionRequest)) (apigen.ImportConnectionResponse, error) {
+		body := &apigen.ImportConnectionRequest{
+			App: app.Id, Scopes: []string{"openid", "read"}, BoundHosts: []string{"api.example.com"}, RefreshToken: &refreshToken,
+		}
+		if change != nil {
+			change(body)
+		}
+		resp, err := f.api.ImportConnection(ctx, apigen.ImportConnectionRequestObject{
+			Name: name, Params: apigen.ImportConnectionParams{Workspace: new("ops")}, Body: body,
+		})
+		if err := expectResponse[apigen.ImportConnection201JSONResponse](resp, err); err != nil {
+			return apigen.ImportConnectionResponse{}, err
+		}
+		return apigen.ImportConnectionResponse(resp.(apigen.ImportConnection201JSONResponse)), nil
+	}
+
+	developer := asConnectionUser(auth.RoleViewer, &auth.WorkspaceAccess{Grants: []auth.WorkspaceGrant{{Workspace: "ops", Role: auth.RoleDeveloper}}})
+	_, err := importAs(developer, "mail", given, nil)
+	requireStatus(t, http.StatusForbidden, err)
+	_, err = importAs(manager, "mail", given, func(b *apigen.ImportConnectionRequest) { b.BoundHosts = nil })
+	requireStatus(t, http.StatusBadRequest, err)
+	_, err = importAs(manager, "mail", given, func(b *apigen.ImportConnectionRequest) {
+		b.Grant = new(apigen.ImportConnectionRequestGrantDeviceCode)
+	})
+	requireStatus(t, http.StatusBadRequest, err)
+	assert.Empty(t, server.Requests())
+
+	imported, err := importAs(manager, "mail", given, nil)
+	require.NoError(t, err)
+	assert.Equal(t, apigen.ConnectionStatusConnected, imported.Connection.Status)
+	assert.Equal(t, "user@example.com", valueOf(imported.Connection.Account))
+	assert.True(t, imported.Connection.RefreshTokenConfigured)
+	assert.Empty(t, imported.Duplicates)
+	assert.Len(t, auditActionsOf(f.audit, "connection_import"), 1)
+
+	_, err = importAs(manager, "copy", given, nil)
+	requireStatus(t, http.StatusConflict, err)
+	_, err = importAs(manager, "refused", "rt-unknown", nil)
+	requireStatus(t, http.StatusBadGateway, err)
+	for _, name := range []string{"copy", "refused"} {
+		_, err := f.store.Get(t.Context(), connection.Key{Workspace: "ops", Name: name})
+		require.ErrorIs(t, err, connection.ErrNotFound, name)
+	}
+
+	payload := mustJSON(t, []any{imported, f.audit.entries})
+	for _, secret := range []string{given, f.storedState(t, "mail").RefreshToken, testClientSecret} {
+		assert.NotContains(t, payload, secret)
 	}
 }
 

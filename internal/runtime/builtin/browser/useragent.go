@@ -138,26 +138,63 @@ func (l stagehandLauncher) confirmUserAgent(ctx context.Context, opts launchOpti
 		warnUserAgent(opts, err)
 		return started, nil
 	}
-	if known.Product == version.Product {
+	check := checkUserAgent(known, version, sent)
+	if check == userAgentHolds {
 		return started, nil
 	}
 	learned := headedFrom(key, version)
-	if sent != "" {
-		// The browser sends the user agent it was given, so it cannot tell
-		// its own.
+	if check == userAgentFromProbe {
 		if learned, err = learnUserAgent(ctx, opts, key); err != nil {
 			warnUserAgent(opts, err)
 			return started, nil
 		}
 	}
 	keepLearned(opts, learned)
-	if !opts.Headless || learned.UserAgent == cmp.Or(sent, version.UserAgent) {
+	if !restartsWith(opts.Headless, learned, sent, version) {
 		return started, nil
 	}
 	if err := started.end(ctx); err != nil {
 		return startedBrowser{}, fmt.Errorf("start the browser again with its user agent: %w", err)
 	}
 	return l.start(ctx, opts, learned.UserAgent)
+}
+
+// userAgentCheck is how a launch learns the user agent its executable sends
+// with a window, once the browser it started reports its version.
+type userAgentCheck int
+
+const (
+	// userAgentHolds is a browser of the version the kept user agent was
+	// learned from.
+	userAgentHolds userAgentCheck = iota
+	// userAgentFromVersion is a browser that sends its own user agent, which
+	// tells the one it sends with a window.
+	userAgentFromVersion
+	// userAgentFromProbe is a browser that sends the user agent it was given,
+	// so it cannot tell its own: a browser started for it alone tells it.
+	userAgentFromProbe
+)
+
+// checkUserAgent tells how a launch learns the user agent of a browser that
+// it started sending sent and that reports version, against the user agent
+// kept as known. An executable updated since known was learned is asked
+// again.
+func checkUserAgent(known headedUserAgent, version browserhost.Version, sent string) userAgentCheck {
+	switch {
+	case known.Product == version.Product:
+		return userAgentHolds
+	case sent != "":
+		return userAgentFromProbe
+	default:
+		return userAgentFromVersion
+	}
+}
+
+// restartsWith reports whether a browser started sending sent, which reports
+// version, starts again to send learned: only a browser without a window
+// does, and only when learned is not what it sends.
+func restartsWith(headless bool, learned headedUserAgent, sent string, version browserhost.Version) bool {
+	return headless && learned.UserAgent != cmp.Or(sent, version.UserAgent)
 }
 
 // learnUserAgent starts the executable of opts without a window, on a

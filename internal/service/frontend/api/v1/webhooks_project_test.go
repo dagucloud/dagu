@@ -213,7 +213,7 @@ func (unopenedProjects) Get(_ context.Context, name string) (*apiimpl.WebhookPro
 }
 
 func (unopenedProjects) Migrated(context.Context, string) (*apiimpl.WebhookProject, error) {
-	return nil, nil
+	return nil, errors.New("the stores of project weather are not open")
 }
 
 func (unopenedProjects) Library(context.Context, string) (bool, error) {
@@ -221,7 +221,8 @@ func (unopenedProjects) Library(context.Context, string) (bool, error) {
 }
 
 // A registered project whose stores are not open yet answers 503, which
-// webhook senders retry, rather than 404, which they do not.
+// webhook senders retry, rather than 404, which they do not. So does the
+// URL without a project of a DAG that migration placed in such a project.
 func TestProjectWebhookNotOpenUnavailable(t *testing.T) {
 	t.Parallel()
 	server := setupProjectWebhookServer(t)
@@ -229,6 +230,7 @@ func TestProjectWebhookNotOpenUnavailable(t *testing.T) {
 	server.late.inner.Store(&projects)
 
 	server.trigger(t, "weather/hook", "dagu_wh_token", http.StatusServiceUnavailable)
+	server.trigger(t, "hook", "dagu_wh_token", http.StatusServiceUnavailable)
 }
 
 // While projects are off, a per-project URL is not found.

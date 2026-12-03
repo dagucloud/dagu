@@ -162,7 +162,11 @@ Each declared step is advertised to the model as one function-calling tool.
 The parameters a child DAG run receives are the ones the step supplies, plus an
 argument for each parameter the step left open. An argument naming a parameter
 the step supplies MUST be discarded rather than override it: the model was never
-offered that choice.
+offered that choice. An argument that names neither an offered parameter nor one
+the step supplies MUST be reported back as a tool error, and no child run
+starts. Each argument value MUST reach the child run as the literal value of its
+own parameter: it cannot add or change another parameter, and the parent run
+expands no variable or secret in it.
 
 Two additional tools are always offered.
 

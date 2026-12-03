@@ -67,13 +67,17 @@ func hideConnectionRoutes(mountedAPIPath string) func(http.Handler) http.Handler
 
 // isConnectionPath reports whether path, under mountedAPIPath, is that of
 // a connection endpoint: its first segment is oauth-apps or connections,
-// or starts with connection-.
+// or starts with connection-, or it is the notification connection's.
 func isConnectionPath(path, mountedAPIPath string) bool {
 	relative, ok := strings.CutPrefix(path, strings.TrimSuffix(mountedAPIPath, "/"))
 	if !ok {
 		return false
 	}
-	root, _, _ := strings.Cut(strings.TrimPrefix(relative, "/"), "/")
+	relative = strings.TrimPrefix(relative, "/")
+	if relative == notificationConnectionPath || strings.HasPrefix(relative, notificationConnectionPath+"/") {
+		return true
+	}
+	root, _, _ := strings.Cut(relative, "/")
 	return root == "oauth-apps" || root == "connections" || strings.HasPrefix(root, "connection-")
 }
 
@@ -397,19 +401,25 @@ func (a *API) FetchConnectionToken(ctx context.Context, request api.FetchConnect
 	if err != nil {
 		return nil, err
 	}
-	if conn.Grant != connection.GrantClientCredentials {
-		return nil, badConnectionRequest(fmt.Sprintf("Connection %q uses the %s grant, whose reconnect signs in through /authorization", conn.Name, conn.Grant))
-	}
-	err = a.connectEngine.Fetch(ctx, conn)
-	a.auditTokenFetch(ctx, conn, err)
-	if err != nil {
-		return nil, connectError(err)
-	}
-	resp, err := a.connectionResponse(ctx, conn)
+	resp, err := a.fetchToken(ctx, conn)
 	if err != nil {
 		return nil, err
 	}
 	return api.FetchConnectionToken200JSONResponse(resp), nil
+}
+
+// fetchToken fetches a new token of the client_credentials connection conn
+// with the client's credentials.
+func (a *API) fetchToken(ctx context.Context, conn *connection.Connection) (api.Connection, error) {
+	if conn.Grant != connection.GrantClientCredentials {
+		return api.Connection{}, badConnectionRequest(fmt.Sprintf("Connection %q uses the %s grant, whose reconnect signs in through /authorization", conn.Name, conn.Grant))
+	}
+	err := a.connectEngine.Fetch(ctx, conn)
+	a.auditTokenFetch(ctx, conn, err)
+	if err != nil {
+		return api.Connection{}, connectError(err)
+	}
+	return a.connectionResponse(ctx, conn)
 }
 
 // auditTokenFetch records the outcome of a token fetch of conn, with the
@@ -430,20 +440,27 @@ func (a *API) DeleteConnection(ctx context.Context, request api.DeleteConnection
 	if err != nil {
 		return nil, err
 	}
-	err = a.connectEngine.Remove(ctx, conn)
+	if err := a.removeConnection(ctx, conn); err != nil {
+		return nil, err
+	}
+	return api.DeleteConnection204Response{}, nil
+}
+
+// removeConnection removes conn, with a dcr app that belongs to it alone.
+func (a *API) removeConnection(ctx context.Context, conn *connection.Connection) error {
+	err := a.connectEngine.Remove(ctx, conn)
 	if errors.Is(err, connection.ErrNotFound) {
-		return nil, errConnectionNotFound
+		return errConnectionNotFound
 	}
 	if err != nil {
-		return nil, fmt.Errorf("failed to remove connection: %w", err)
+		return fmt.Errorf("failed to remove connection: %w", err)
 	}
 	a.logAudit(ctx, audit.CategoryConnection, "connection_delete", connectionAuditDetails(conn))
-	// A dcr app belongs to its connection alone, and goes with it.
 	if app, err := a.connectionStore.GetApp(ctx, conn.App); err == nil && app.Kind == connection.AppKindDCR {
 		a.deleteDCRApp(ctx, app)
 	}
 	a.attentionChanged()
-	return api.DeleteConnection204Response{}, nil
+	return nil
 }
 
 // attentionChanged reads the connections again at the next count, and
@@ -684,7 +701,17 @@ func connectableApp(app *connection.App, grant connection.Grant) error {
 		if app.ClientSecret == "" {
 			return badConnectionRequest(fmt.Sprintf("OAuth app %q has no client secret, which the %s grant needs", app.Name, grant))
 		}
-	case connection.GrantDeviceCode, connection.GrantServiceAccount:
+	case connection.GrantDeviceCode:
+		if app.Provider != connection.ProviderOAuth2 {
+			return badConnectionRequest(fmt.Sprintf("The %s grant is taken only for oauth2 apps", grant))
+		}
+		if app.ClientType != connection.ClientTypePublic {
+			return badConnectionRequest(fmt.Sprintf("OAuth app %q has a %s client, but the %s grant needs a public client", app.Name, app.ClientType, grant))
+		}
+		if app.Endpoints == nil || app.Endpoints.Device == "" {
+			return badConnectionRequest(fmt.Sprintf("OAuth app %q names no deviceUrl, which the %s grant needs", app.Name, grant))
+		}
+	case connection.GrantServiceAccount:
 		return badConnectionRequest(fmt.Sprintf("The API does not take the %s grant yet", grant))
 	default:
 		return badConnectionRequest(fmt.Sprintf("Unknown grant %q", grant))

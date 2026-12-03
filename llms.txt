@@ -20,6 +20,7 @@ Load only the reference file that matches the task.
 - For requests against a running Dagu server (list, create, run, stop, schedule), follow `references/server-operations.md`: detect whether a server exists without asking, then prefer MCP, then REST, then a CLI remote context, and use the local CLI or file edits only as a stated last resort. With no server detected, work locally as usual. A local CLI pointed at the server's data directory is not a server request.
 - Prefer `action: template.render` when generating text files, prompts, or artifacts instead of assembling them with shell `echo` or heredocs.
 - Prefer `action: js.run` for transforming data between steps (parsing, filtering, reshaping, extracting with regular expressions, computing values) instead of `python -c`, Python or Node heredocs, or `awk`, `sed`, and `jq` pipelines in `run:`. It needs no interpreter on the host or worker, Dagu passes its script as written so `${...}` and `$` need no escaping, syntax errors fail validation before a run, and its returned value is clean stdout for `output:`. Pass data in with `with.input` or `with.input_file`. Keep `run:` for invoking CLIs and for work that needs the network, the filesystem, environment variables, or a library; `js.run` has none of these. A single jq path such as `.items[].id` is fine in `jq.filter`.
+- Prefer `action: router.route` to choose which steps run next. `with.routes` maps patterns (exact text, `re:`, or `num:`) to target steps. Every matching pattern's targets run, the other targets are skipped, and a value that matches nothing skips them all while the run still succeeds. Targets need no `depends` on the router, but the router needs `depends` on the step that computes its value unless the value is a `${steps.<id>.outputs.<name>}` reference. When several checks decide the branch, compute the route value in a `js.run` step from upstream outputs and route on it, instead of a `run:` script that both decides and acts. Use step `preconditions` to gate one step, not to choose between steps.
 - Prefer `file.*` actions for local file operations such as stat, read, write, copy, move, delete, mkdir, and list instead of shelling out to `cp`, `mv`, `rm`, or `mkdir`.
 - Prefer `xlsx.*` actions for `.xlsx` workbooks: `xlsx.read` for rows, `xlsx.validate` before acting on them, `xlsx.write` or `xlsx.append` for reports, `xlsx.update_rows` to write per-row results back, `xlsx.write_cells` to fill a template, `xlsx.sheet` to manage sheets, `xlsx.convert` to hand a sheet to a tool that reads CSV, and `xlsx.extract` to read named fields out of a form-like sheet whose layout differs by sender, instead of a Python or PowerShell script. Inspect a workbook first with `dagu xlsx inspect` or the MCP `workbook` read target.
 - Prefer `git.worktree.add` and `git.worktree.remove` when steps need isolated branches inside an existing local Git repository. Add an explicit remove step when the workflow should delete the worktree.
@@ -214,7 +215,7 @@ Complete the task from a local CLI context with `dagu human-task complete --run-
 
 Load only the file you need:
 
-- `references/steptypes.md` when choosing an action or checking action-specific behavior such as `human.task`, `dag.run`, `parallel`, `git.worktree.*`, `jq.filter`, `js.run`, `file.*`, `xlsx.*`, `state.*`, `template.render`, `chat.completion`, `browser.*`, or `computer.*`
+- `references/steptypes.md` when choosing an action or checking action-specific behavior such as `human.task`, `dag.run`, `parallel`, `git.worktree.*`, `jq.filter`, `js.run`, `router.route`, `file.*`, `xlsx.*`, `state.*`, `template.render`, `chat.completion`, `browser.*`, or `computer.*`
 - `references/dagu-action.md` when creating a reusable `dagu-action.yaml` package or checking action input/output schema behavior
 - `references/cli.md` when choosing or using Dagu CLI commands, including workflow inspection, execution, and cleanup operations, writing or running workflow tests (`*.test.yaml` files and `dagu test`), and browser sessions for building a browser step on a site you have not seen
 - `references/server-operations.md` when the task targets a running Dagu server: reading or changing DAGs, starting, stopping or retrying runs, or checking run status and logs through MCP, REST, or a remote context
@@ -856,7 +857,7 @@ steps:
       format: json
 ```
 
-The token goes only over HTTPS to the connection's bound hosts. A literal `url` off them fails the run before its first step; a `url` from a reference fails the step before any request. A redirect is followed only to HTTPS on the same host and port. A 401 refreshes the token once and resends the request, unless the request followed a redirect. `connection` cannot be combined with `debug: true`, `skip_tls_verify: true`, `headers.Authorization`, or `headers.Host`.
+The token goes only over HTTPS to the connection's bound hosts. A literal `url` off them fails the run before its first step; a `url` from a reference fails the step before any request. A redirect is followed only to HTTPS on the same host and port. A 401 refreshes the token once and resends the request, unless the request followed a redirect. `connection` cannot be combined with `debug: true`, `skip_tls_verify: true`, `headers.Authorization`, or `headers.Host`. An `mcp` connection fails the step, since its token is only for its MCP server; call that server with `mcp.call`.
 
 `with` fields: `method`, `url`, `timeout`, `headers`, `query`, `body`, `form`, `files`, `silent`, `debug`, `format`, `output`, `json`, `skip_tls_verify`, `connection`.
 
@@ -1286,6 +1287,22 @@ SMTP server settings come from global configuration. With `mailbox`, the message
 goes through that entry of `mail_accounts` instead, and `from` defaults to its
 address.
 
+The DAG's (or base config's) `smtp` may name a `connection` in place of
+`password` or `oauth` (experimental: it needs `experimental_connections: true`,
+otherwise sending through it fails). It needs `host` and `username`, and `port`
+defaults to 587. The token signs in with `XOAUTH2`, over TLS on port 465 and
+STARTTLS on any other, only to a host on the connection's bound hosts with a
+verified certificate. The connection is checked when mail is sent, also for
+`mail_on` notifications, and a server that refuses the token gets one refreshed
+token. An `mcp` connection fails the send. A DAG's own `smtp` replaces a base config's whole.
+
+```yaml
+smtp:
+  host: smtp.example.com
+  username: ops@example.com
+  connection: ops-mail
+```
+
 With `mailbox`, `in_reply_to` answers one found email (its `id`, or the email
 from `mail.search`): `to` defaults to its Reply-To or sender, `subject` to
 `Re: <subject>`, and the reply is threaded under it.
@@ -1312,6 +1329,23 @@ SMTP: it takes no `imap`, `smtp`, or `username`, folders are Gmail labels, and
 its grant needs `https://www.googleapis.com/auth/gmail.modify` or
 `https://mail.google.com/`, and the Google Cloud project of `client_id` must have
 the Gmail API enabled.
+
+Instead of `password` or `oauth`, `connection` names a connection (experimental:
+it needs `experimental_connections: true`, otherwise a step that uses the account
+fails) in the DAG's workspace, a literal name. Its token signs in with `XOAUTH2`
+over IMAP and SMTP, also for `provider: google`, and goes only to servers on the
+connection's bound hosts with a verified certificate, so the server blocks take no
+`skip_tls_verify` or `tls_cert_sha256`. The connection is checked when a step uses
+the account, and a server that refuses the token gets one refreshed token. An
+`mcp` connection, whose token is only for its MCP server, fails the step.
+`dagu connection import` moves an `oauth` block's refresh token into a connection.
+With connections on, the editor warns that each `oauth` block a connection
+replaces is deprecated: a refresh-token block moves with the import, and a
+`microsoft` block becomes an `oauth2` `client_credentials` connection. A
+`provider: google` account reads mail over IMAP with a connection, which needs the
+`https://mail.google.com/` scope, so import its token only when it holds that
+scope. `smtp` with `connection` also needs `host`, which an `oauth` block took from
+its provider. The blocks keep working.
 
 ```yaml
 mail_accounts:
@@ -1634,7 +1668,9 @@ steps:
 
 ## chat.completion
 
-Send a prompt to a model and print the reply. `with.prompt` (or `with.messages`) is required; every other `with` key (`provider`, `model`, `system`, `tools`, `max_tool_iterations`, `stream`, `thinking`, `web_search`, `files`, `max_file_chars`) configures the model and replaces the DAG-level `llm` block entirely. `with.model` can be a list of `{provider, name}` entries tried in order.
+Send a prompt to a model and print the reply. `with.prompt` (or `with.messages`) is required; every other `with` key (`provider`, `model`, `system`, `dags`, `max_tool_iterations`, `max_tools`, `tool_result_max_bytes`, `stream`, `thinking`, `web_search`, `files`, `max_file_chars`) configures the model and replaces the DAG-level `llm` block entirely. `with.model` can be a list of `{provider, name}` entries tried in order.
+
+`with.dags` offers other DAGs to the model as tools, as a list of `{name: <dag>}` entries; the tool name is the DAG name with each character outside `[A-Za-z0-9_-]` replaced by `_`. The older list form `tools: [<dag>, ...]` still works but is deprecated, and `dagu validate` warns about it; do not set both.
 
 With `provider: openrouter`, `provider_order` lists the upstream providers OpenRouter tries first, such as `[azure/eu]`; a `with.model` entry can set its own. OpenRouter can pass over an endpoint, such as one with a regional surcharge, unless the request names it, so an account limited to zero-data-retention endpoints may need it to reach some models. Other providers refuse `provider_order`. Every `llm` block takes it, including the DAG-level one and `with.llm` of `browser.run` and `computer.run`. A request that carries tools, or forces a tool call, also sets OpenRouter's `provider.require_parameters`, so it reaches only endpoints that support them.
 
@@ -1696,7 +1732,7 @@ Structured output behavior:
 - The schema needs `type: object`, at least one property, and every `required` name listed under `properties`. It cannot be combined with `web_search` or a tool named `respond`.
 - An invalid answer gets one correction, then the next `with.model` entry is tried. When none answers, the step fails; the error omits the answer and the step's stderr shows each rejected answer and why.
 - Validation checks shape, not truth. For extraction, leave a field out of `required` when the text may not contain it; a required field makes the model invent a value.
-- With `tools`, the tool DAGs are offered next to `respond`. Reaching `max_tool_iterations` without an answer fails that model like an unusable answer, so the next `with.model` entry starts over, running the tools again. The answer is never streamed.
+- With `dags`, the tool DAGs are offered next to `respond`. Reaching `max_tool_iterations` without an answer fails that model like an unusable answer, so the next `with.model` entry starts over, running the tools again. The answer is never streamed.
 
 ## harness.run
 
@@ -1925,7 +1961,7 @@ steps:
     run: echo "alerting on-call"
 ```
 
-Routes are evaluated in priority order: exact matches first, then regex, then catch-all.
+Every pattern is matched on its own, not first-match-wins: the targets of each matching pattern run, and a value that matches nothing skips every target while the run still succeeds.
 A step listed under several routes runs once when any of their patterns matches.
 
 ---
@@ -2134,7 +2170,7 @@ Flags:
 
 A DAG with `restart_policy: always` or `unless-stopped` has one run at a time: while a run is active, `dagu start`, `dagu enqueue` and `dagu retry` are refused. With no active run they work, which is how a stopped service comes back.
 
-`dagu start` places a run as the start request and the scheduler do. A run of a DAG with `worker_selector`, a run with `--worker-label`, and every run under `default_execution_mode: distributed` goes to the coordinator, and a run bound to a worker node goes to that worker. `worker_selector: local` and `coordinator.enabled: false` keep any other run on the Dagu host. A run bound to a worker node always needs the coordinator: with `coordinator.enabled: false` it fails before it starts, and it never runs on the host. A dispatched run's command waits for the run to end, shows its progress as a local run's does, and exits as the run ended. Ctrl+C cancels the run on its worker. A Ctrl+C during the dispatch itself stops further retries and the fallback to other coordinators, and waits up to the request timeout (5 minutes) for the coordinator to answer the call in flight, so a run the coordinator took is cancelled too. A second Ctrl+C exits at once; a run the coordinator took may then keep running, and a `--only` run may stay queued. When no coordinator answers, the command fails (`no coordinators available`) and the run does not run on the host. With projects on, a run of a non-default project or of a library that the rules send to the coordinator fails before anything runs, since only the default project's runs are dispatched. `dagu exec`, `dagu retry` and `dagu restart` place runs the same way.
+`dagu start` places a run as the start request and the scheduler do. A run of a DAG with `worker_selector`, a run with `--worker-label`, and every run under `default_execution_mode: distributed` goes to the coordinator, and a run bound to a worker node goes to that worker. `worker_selector: local` and `coordinator.enabled: false` keep any other run on the Dagu host. A run bound to a worker node always needs the coordinator: with `coordinator.enabled: false` it fails before it starts, and it never runs on the host. A dispatched run's command waits for the run to end, shows its progress as a local run's does, and exits as the run ended. Ctrl+C cancels the run on its worker. A Ctrl+C during the dispatch itself stops further retries and the fallback to other coordinators, and waits up to the request timeout (5 minutes) for the coordinator to answer the call in flight, so a run the coordinator took is cancelled too. A second Ctrl+C exits at once; a run the coordinator took may then keep running, and a `--only` run may stay queued. When no coordinator answers, the command fails (`no coordinators available`) and the run does not run on the host. `dagu exec`, `dagu retry` and `dagu restart` place runs the same way.
 
 ### dagu enqueue
 
@@ -2558,8 +2594,9 @@ Add and manage connections: named OAuth sign-ins, such as a Google Workspace acc
 ```sh
 dagu connection providers
 dagu connection add google [<name>] --services gmail,calendar:write [--agent] [--app <id|name> | --client-file <file>] [--no-browser] [--workspace <name>]
-dagu connection add oauth2 [<name>] --scopes a,b --bound-host <host> [--bound-host <host>] [--grant authorization_code|client_credentials] [--app <id|name> | --token-url <url> [--authorize-url <url>] [--revoke-url <url>] --client-id <id> [--client-secret-stdin] [--client-type web|desktop] [--no-pkce] [--token-auth basic|post]] [--no-browser] [--workspace <name>]
+dagu connection add oauth2 [<name>] --scopes a,b --bound-host <host> [--bound-host <host>] [--grant authorization_code|client_credentials | --device-code] [--app <id|name> | --token-url <url> [--authorize-url <url>] [--revoke-url <url>] [--device-url <url>] --client-id <id> [--client-secret-stdin] [--client-type web|desktop] [--no-pkce] [--token-auth basic|post]] [--no-browser] [--workspace <name>]
 dagu connection add mcp [<name>] --url <url> [--app <id|name> | --client cimd|dcr] [--scopes a,b] [--no-browser] [--workspace <name>]
+dagu connection import <name> --app <id|name> --scopes a,b --bound-host <host> [--bound-host <host>] [--device-code] [--refresh-token-stdin] [--workspace <name>]
 dagu connection list [--workspace <name>]
 dagu connection show <name> [--workspace <name>]
 dagu connection reconnect <name> [--no-browser] [--workspace <name>]
@@ -2580,9 +2617,10 @@ dagu connection apps remove <id|name>
 - `apps remove` — Removes an app by ID or by name, which must be unique; an app that a connection uses is refused. Needs admin
 
 - `add google` — Creates the connection on an OAuth app and signs in its account. `--app` names an app an admin registered; `--client-file` registers Google's client JSON as a new app named after the connection, which needs admin. Without either, it uses the one Google app whose agent flag matches `--agent`, or asks. `--agent` is for AI agents through `mcp.call`: Google requires a separate client with its agent setting. Without a name or `--services` it asks on a terminal, and fails without one. When the sign-in fails after `--client-file` registered an app, the app stays with the pending connection, and the error names the `apps remove` command that removes it once the connection is gone
-- `add oauth2` — Creates a connection to any OAuth 2.0 server. `--scopes` and `--bound-host` are required: Dagu sends the token only over HTTPS to a bound host (`hostname` or `host:port`); a script given an exported token can send it anywhere. `--app` names an `oauth2` app an admin registered; otherwise the endpoint and client flags register one named after the connection, which needs admin. Every URL is HTTPS, or plain HTTP to a loopback address. The client secret comes from the first line of stdin with `--client-secret-stdin`, or is asked for without echo on a terminal; without one the client is public. With `--client-secret-stdin` and the `authorization_code` grant, the pasted redirect URL and the account question are read from the terminal (`/dev/tty`, or `CONIN$` on Windows), since stdin held the secret; without a terminal the command fails before it registers the app. When the sign-in or token fetch fails after the command registered an app, the app stays with the pending connection, and the error names the `apps remove` command that removes it once the connection is gone. PKCE (S256) is on unless `--no-pkce`. `--token-auth post` sends the secret in the form for a server that refuses HTTP Basic, the default; set it as the client is registered at the server, since Dagu never tries the other way. The default client type is `web` for `client_credentials`; for `authorization_code` it is `web` when the server has a public URL, else `desktop`. With `authorization_code` it signs in as `add google` does; the account comes from the server's ID token when `--scopes` includes `openid`, and otherwise the connection has no account and the sign-in is confirmed as it is. Add the scope the server needs to return a refresh token, such as `offline_access`. `--grant client_credentials`, which needs admin and an app with a secret, fetches the client's own token at once, and the broker fetches a new one at expiry; such a connection has no account and no refresh token. On a terminal it asks for what is missing
+- `add oauth2` — Creates a connection to any OAuth 2.0 server. `--scopes` and `--bound-host` are required: Dagu sends the token only over HTTPS to a bound host (`hostname` or `host:port`); a script given an exported token can send it anywhere. `--app` names an `oauth2` app an admin registered; otherwise the endpoint and client flags register one named after the connection, which needs admin. Every URL is HTTPS, or plain HTTP to a loopback address. The client secret comes from the first line of stdin with `--client-secret-stdin`, or is asked for without echo on a terminal; without one the client is public. With `--client-secret-stdin` and the `authorization_code` grant, the pasted redirect URL and the account question are read from the terminal (`/dev/tty`, or `CONIN$` on Windows), since stdin held the secret; without a terminal the command fails before it registers the app. When the sign-in or token fetch fails after the command registered an app, the app stays with the pending connection, and the error names the `apps remove` command that removes it once the connection is gone. PKCE (S256) is on unless `--no-pkce`. `--token-auth post` sends the secret in the form for a server that refuses HTTP Basic, the default; set it as the client is registered at the server, since Dagu never tries the other way. The default client type is `web` for `client_credentials`; for `authorization_code` it is `web` when the server has a public URL, else `desktop`. With `authorization_code` it signs in as `add google` does; the account comes from the server's ID token when `--scopes` includes `openid`, and otherwise the connection has no account and the sign-in is confirmed as it is. Add the scope the server needs to return a refresh token, such as `offline_access`. `--grant client_credentials`, which needs admin and an app with a secret, fetches the client's own token at once, and the broker fetches a new one at expiry; such a connection has no account and no refresh token. `--device-code` signs in with a code entered on any device (RFC 8628), such as over SSH: it needs a public client and a device authorization URL, so with the endpoint flags it registers a public client with `--device-url` and no secret. The command prints the verification URI and the user code, and the server polls the token endpoint until the person signs in or denies, the code expires, or the sign-in is cancelled; `reconnect` signs in the same way. On a terminal it asks for what is missing
 - `add mcp` — Creates a connection to a remote MCP server that follows the MCP authorization spec, from its HTTPS `--url`, and signs in its account. The server reads the MCP server's protected resource metadata and its authorization server's metadata, accepted only for its issuer, then uses this server's Client ID Metadata Document (`<public_url>/oauth/client-metadata.json`) when the authorization server takes one and `public_url` or the tunnel URL is HTTPS, else registers a client for this connection alone. A manager may do either. `--client dcr` registers a client even then, for a public URL the authorization server cannot reach, which a Client ID Metadata Document needs; `--client cimd` insists on the document. Removing the connection deletes its registered client's app in Dagu, as a best effort; the client stays registered at the authorization server. An authorization server that offers neither fails, naming the client to register there; `--app` then names the `mcp` app an admin added for it, which skips discovery, so pass `--scopes` the server needs. Without `--app`, the scopes default to those the MCP server names, with `offline_access` when offered. The sign-in sends PKCE and the URL as `resource`, and refuses an answer from another issuer (RFC 9207). An `mcp` connection has no bound hosts: its token goes only to the MCP server. `mcp.call` then takes `connection: <name>` without `server` or `url`. On a terminal it asks for a missing name or URL
 - Sign-in: a web client uses the mode the server picks, the server callback; a desktop client uses a listener on `127.0.0.1` when a browser opens on this host, else paste mode, where the person pastes the address the browser lands on (read without echo). `--no-browser`, and SSH, print the URL instead of opening it. Before consent it prints the redirect URI to register in the client and the client ID, and for Google, where a Workspace admin trusts the client. It then waits, asks to confirm the account, warns about another connection of the workspace on the same account and client, and prints each service with its access and check. Ctrl-C, or a failure, at any point before the confirm cancels the session. The cancel discards the unconfirmed tokens; when it cannot reach the server, the tokens stay until a later sign-in or remove touches the session, and the CLI names the command to run. While the server is unreachable for a moment, the CLI says so once and keeps waiting until the 10-minute session ends. A new connection whose sign-in fails stays `pending`. Hints for the next command keep `--workspace` and `--context`
+- `import` — Moves an existing refresh token, such as a mail account's `oauth` block holds, into a new `oauth2` connection with no consent. `--app` names the `oauth2` app an admin registered for the client the token was issued to; `--scopes` and `--bound-host` are as for `add oauth2`, and `--device-code` makes later reconnects use a code. The token comes from the first line of stdin with `--refresh-token-stdin`, or is asked for without echo on a terminal. The server fetches a token with it once and reads the account (from the ID token, with `openid` in the scopes) and the granted scopes. A token that the server refuses fails with 502, and one that a connection on this server stores, or was imported from, also after the provider rotated it, fails with 409; neither stores anything. Replace every `oauth` block that holds the token with `connection:`: a copy left behind refreshes on its own, and a provider that revokes reused tokens can break both. Needs manager in the workspace
 - `reconnect` — Signs the account in again; the previous tokens stay live until the confirm. It expects the account the connection holds, so the same account is confirmed without asking, and its services are then tested. A `client_credentials` connection fetches the client's token again instead
 - `test` — Probes each service with the live token; fails when any service fails
 - `remove` — Removes the connection with its tokens and revokes its refresh token, unless another connection on the server holds the same account and client. Connections on other servers that use the same client, for Google any client of the same Google Cloud project, may lose access. Asks first; without a terminal it needs `--yes`

@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
+	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
 	"github.com/dagucloud/dagu/v2/internal/eventstore"
@@ -85,12 +86,32 @@ func projectScope(p project.Project, stores *persisfile.ProjectStores) scope {
 // newUnit builds the unit of project p from deps. The unit leaves the
 // lock, health server, and service registration to s, and keeps s's clock
 // and OpenCode host. It replays no missed slot unless projectUnits gives
-// it the recovery window of a takeover.
-func (s *Scheduler) newUnit(cfg *config.Config, p project.Project, stores *persisfile.ProjectStores, deps Dependencies) (*Scheduler, error) {
+// it the recovery window of a takeover. A dirless unit, for a project with
+// no DAG directory whose files only run in place, reads no DAG, runs no
+// restart scanner or folder watcher, and leaves the project's saved schedule state, restart
+// backoff, and backfills for a unit that does.
+func (s *Scheduler) newUnit(cfg *config.Config, p project.Project, stores *persisfile.ProjectStores, deps Dependencies, dirless bool) (*Scheduler, error) {
+	if dirless {
+		deps.EntryReader = newNoEntries()
+		// A planner with no DAG would prune the watermarks and catch-up
+		// slots of the DAGs it cannot read and advance the last tick past
+		// the slots they missed, and the backfill dispatcher would cancel
+		// the pending slots of backfills whose DAG file it cannot find.
+		deps.SchedulerStateStore = noopStateStore{}
+		deps.BackfillStore = nil
+	}
 	unit, err := newWithScope(cfg, deps, projectScope(p, stores))
 	if err != nil {
 		return nil, err
 	}
+	if dirless {
+		// With no DAG to restart, the scanner would only read run events
+		// and clear the project's saved restart backoff; with no DAG that
+		// watches a folder, the folder watcher has nothing to read.
+		unit.restartScanner = nil
+		unit.folderWatcher = nil
+	}
+	unit.dirless = dirless
 	unit.disableHealthServer = true
 	unit.serviceRegistry = nil
 	unit.SetClock(s.clock)
@@ -114,13 +135,17 @@ func (s *Scheduler) startAsUnit(ctx context.Context, wg *sync.WaitGroup) error {
 }
 
 // projectUnits runs a unit for each registered project other than the
-// default one, while the project is not marked deleting and its DAG
-// directory exists. It opens no store: the cache does.
+// default one, while the project is not marked deleting and is not missing:
+// its DAG directory exists, or a file that runs in place as its does. It
+// opens no store: the cache does.
 type projectUnits struct {
 	// parent is the scheduler the units run in.
 	parent *Scheduler
 	stores *persisfile.ProjectStoreCache
-	open   func(context.Context, project.Project, *persisfile.ProjectStores) (*Scheduler, error)
+	// inPlace records the files that run in place as each project's.
+	inPlace project.InPlaceRecords
+	// open builds the unit of a project, dirless or not.
+	open func(ctx context.Context, p project.Project, stores *persisfile.ProjectStores, dirless bool) (*Scheduler, error)
 	// recheck is how often the DAG directories are checked.
 	recheck time.Duration
 	// followed, when set, is called after each pass of follow.
@@ -152,8 +177,8 @@ type projectUnits struct {
 	// running and each unit's ticked.
 	tickMu  sync.Mutex
 	running map[string]*unit
-	// missing holds the projects whose DAG directory was last found gone,
-	// so each change is logged once. Only run touches it.
+	// missing holds the projects last found missing, so each change is
+	// logged once. Only run touches it.
 	missing map[string]bool
 }
 
@@ -174,11 +199,13 @@ type unit struct {
 func newProjectUnits(
 	parent *Scheduler,
 	stores *persisfile.ProjectStoreCache,
-	open func(context.Context, project.Project, *persisfile.ProjectStores) (*Scheduler, error),
+	inPlace project.InPlaceRecords,
+	open func(ctx context.Context, p project.Project, stores *persisfile.ProjectStores, dirless bool) (*Scheduler, error),
 ) *projectUnits {
 	u := &projectUnits{
 		parent:  parent,
 		stores:  stores,
+		inPlace: inPlace,
 		open:    open,
 		recheck: missingCheckInterval,
 		changed: make(chan struct{}, 1),
@@ -303,22 +330,39 @@ func (u *projectUnits) follow(ctx context.Context) {
 		defer func() { u.recovery = 0 }()
 	}
 
-	want := make(map[string]project.Project)
 	stores := make(map[string]*persisfile.ProjectStores)
+	// dirless holds whether each project was found with no DAG directory.
+	// A unit is built as its project was found, so a directory that goes
+	// meanwhile is not taken for one the in-place check passed.
+	dirless := make(map[string]bool)
+	var found, noDir []project.Project
 	for _, p := range projects {
 		if p.Deleting || strings.EqualFold(p.Name, project.DefaultName) {
 			continue
 		}
 		opened, ok := u.stores.Get(p.ID)
-		if !ok || u.isMissing(ctx, p, opened) {
+		if !ok {
 			continue
 		}
-		want[p.ID], stores[p.ID] = p, opened
+		found = append(found, p)
+		stores[p.ID], dirless[p.ID] = opened, notExist(opened.Paths.DAGsDir)
+		if dirless[p.ID] {
+			noDir = append(noDir, p)
+		}
+	}
+	inPlace := u.runInPlace(ctx, noDir)
+	want := make(map[string]project.Project)
+	for _, p := range found {
+		if !u.noteMissing(ctx, p, stores[p.ID], dirless[p.ID] && !inPlace[p.ID]) {
+			want[p.ID] = p
+		}
 	}
 
+	// A dirless unit restarts once its project's DAG directory exists, and
+	// the other way round, so it reads the right DAGs.
 	var gone []string
 	for id, r := range u.snapshot() {
-		if _, ok := want[id]; !ok || stores[id] != r.stores {
+		if _, ok := want[id]; !ok || stores[id] != r.stores || r.scheduler.dirless != dirless[id] {
 			gone = append(gone, id)
 		}
 	}
@@ -327,32 +371,94 @@ func (u *projectUnits) follow(ctx context.Context) {
 		if u.isRunning(id) || u.stopping() {
 			continue
 		}
-		u.startUnit(ctx, p, stores[id])
+		u.startUnit(ctx, p, stores[id], dirless[id])
 	}
 	if u.followed != nil {
 		u.followed()
 	}
 }
 
-// isMissing reports whether the DAG directory of p is gone, and logs when
-// that changes.
-func (u *projectUnits) isMissing(ctx context.Context, p project.Project, stores *persisfile.ProjectStores) bool {
-	_, err := os.Stat(stores.Paths.DAGsDir)
-	missing := errors.Is(err, fs.ErrNotExist)
+// noteMissing records whether p is missing, with no DAG directory and no
+// file that runs in place as its, logs when that changes, and returns
+// missing.
+func (u *projectUnits) noteMissing(ctx context.Context, p project.Project, stores *persisfile.ProjectStores, missing bool) bool {
 	switch was := u.missing[p.ID]; {
 	case missing && !was:
 		u.missing[p.ID] = true
-		logger.Warn(ctx, "Not scheduling a project whose DAG directory is missing",
+		logger.Warn(ctx, "Not scheduling a project with no DAG directory or file that runs in place",
 			slog.String("project", p.Name), tag.Dir(stores.Paths.DAGsDir))
 	case !missing && was:
 		delete(u.missing, p.ID)
-		logger.Info(ctx, "Scheduling a project whose DAG directory is back",
+		logger.Info(ctx, "Scheduling a project that is no longer missing",
 			slog.String("project", p.Name), tag.Dir(stores.Paths.DAGsDir))
 	}
 	return missing
 }
 
-func (u *projectUnits) startUnit(ctx context.Context, p project.Project, stores *persisfile.ProjectStores) {
+// runInPlace reports, by ID, which of projects have a file that runs in
+// place as theirs, from one read of the records. When the records cannot
+// be read, a project counts as having one while its dirless unit runs, so
+// a failed read keeps a running dirless unit and starts none.
+func (u *projectUnits) runInPlace(ctx context.Context, projects []project.Project) map[string]bool {
+	if u.inPlace == nil || len(projects) == 0 {
+		return nil
+	}
+	names := make([]string, len(projects))
+	for i, p := range projects {
+		names[i] = p.Name
+	}
+	files, err := u.inPlace.InPlaceFilesOf(ctx, names)
+	found := make(map[string]bool, len(projects))
+	if err != nil {
+		logger.Warn(ctx, "Failed to read the files that run in place", tag.Error(err))
+		u.tickMu.Lock()
+		defer u.tickMu.Unlock()
+		for _, p := range projects {
+			r := u.running[p.ID]
+			found[p.ID] = r != nil && r.scheduler.dirless
+		}
+		return found
+	}
+	for _, p := range projects {
+		found[p.ID] = slices.ContainsFunc(files[p.Name], fileutil.IsFile)
+	}
+	return found
+}
+
+// noEntries is the entry reader of a unit whose project has no DAG
+// directory. It lists no DAG and reports no change.
+type noEntries struct {
+	stopped  chan struct{}
+	stopOnce sync.Once
+}
+
+func newNoEntries() *noEntries {
+	return &noEntries{stopped: make(chan struct{})}
+}
+
+func (r *noEntries) Init(context.Context) error { return nil }
+
+func (r *noEntries) Start(ctx context.Context) {
+	select {
+	case <-ctx.Done():
+	case <-r.stopped:
+	}
+}
+
+func (r *noEntries) Stop() { r.stopOnce.Do(func() { close(r.stopped) }) }
+
+func (r *noEntries) Entries() []DAGEntry { return nil }
+
+// Events returns a channel that never delivers.
+func (r *noEntries) Events() <-chan DAGChangeEvent { return nil }
+
+// notExist reports whether path is known not to exist.
+func notExist(path string) bool {
+	_, err := os.Stat(path)
+	return errors.Is(err, fs.ErrNotExist)
+}
+
+func (u *projectUnits) startUnit(ctx context.Context, p project.Project, stores *persisfile.ProjectStores, dirless bool) {
 	// The check and the mark are one step, so a change that drops the
 	// project either finds the unit starting and waits for it, or comes
 	// first and the unit does not start.
@@ -374,7 +480,7 @@ func (u *projectUnits) startUnit(ctx context.Context, p project.Project, stores 
 	}()
 
 	ctx = logger.WithValues(ctx, slog.String("project", p.Name))
-	scheduler, err := u.open(ctx, p, stores)
+	scheduler, err := u.open(ctx, p, stores, dirless)
 	if err != nil {
 		logger.Error(ctx, "Failed to build the scheduler unit of a project", tag.Error(err))
 		return

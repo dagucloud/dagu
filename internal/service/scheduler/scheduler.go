@@ -23,6 +23,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
 	"github.com/dagucloud/dagu/v2/internal/cmn/signalctx"
 	"github.com/dagucloud/dagu/v2/internal/cmn/stringutil"
+	"github.com/dagucloud/dagu/v2/internal/connection/broker"
 	"github.com/dagucloud/dagu/v2/internal/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/dagsettings"
 	"github.com/dagucloud/dagu/v2/internal/dispatch"
@@ -44,6 +45,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/samples"
 	"github.com/dagucloud/dagu/v2/internal/schedulerstate"
 	"github.com/dagucloud/dagu/v2/internal/service/chatbridge"
+	notificationservice "github.com/dagucloud/dagu/v2/internal/service/notification"
 	"github.com/dagucloud/dagu/v2/internal/serviceregistry"
 )
 
@@ -133,6 +135,9 @@ type Scheduler struct {
 	events *eventstore.Service
 	// units runs the other projects' units; nil while projects are off.
 	units *projectUnits
+	// dirless reports a unit built for a project found with no DAG
+	// directory, which therefore reads no DAG.
+	dirless bool
 }
 
 type schedulerHooks struct {
@@ -162,18 +167,21 @@ type Dependencies struct {
 	WorkerStaleAfter     time.Duration
 	// LeaseStaleAfter overrides how long a distributed run lease counts toward
 	// queue concurrency after its last heartbeat. Zero keeps the default.
-	LeaseStaleAfter      time.Duration
-	DAGSettingsStore     dagsettings.Store
-	ProfileStore         profile.Store
-	EventService         *eventstore.Service
-	EventCollector       func(context.Context)
-	NotificationStore    notification.Store
-	NotificationState    chatbridge.StateStore
-	NewNotificationLease func() chatbridge.Lease
-	IncidentStore        incident.Store
-	IncidentState        chatbridge.StateStore
-	NewIncidentLease     func() chatbridge.Lease
-	LicenseManager       *license.Manager
+	LeaseStaleAfter   time.Duration
+	DAGSettingsStore  dagsettings.Store
+	ProfileStore      profile.Store
+	EventService      *eventstore.Service
+	EventCollector    func(context.Context)
+	NotificationStore notification.Store
+	// NotificationConnections hands out the notification connection and
+	// its tokens, or nil while connections are off.
+	NotificationConnections broker.Connections
+	NotificationState       chatbridge.StateStore
+	NewNotificationLease    func() chatbridge.Lease
+	IncidentStore           incident.Store
+	IncidentState           chatbridge.StateStore
+	NewIncidentLease        func() chatbridge.Lease
+	LicenseManager          *license.Manager
 	// Webhooks, PublicWebhookStore, and CloudCredentials enable public
 	// webhook URLs; the feature is off unless all are set.
 	Webhooks           publicwebhook.Webhooks
@@ -196,6 +204,10 @@ type Dependencies struct {
 	// OpenProject returns for it. Nil schedules the default project alone.
 	Projects    *persisfile.ProjectStoreCache
 	OpenProject func(ctx context.Context, p project.Project, stores *persisfile.ProjectStores) (Dependencies, error)
+	// InPlace records the files that run in place as each project's. A
+	// project with no DAG directory is scheduled while such a file exists.
+	// Nil records none.
+	InPlace project.InPlaceRecords
 }
 
 type startupState struct {
@@ -215,13 +227,13 @@ func New(cfg *config.Config, deps Dependencies) (*Scheduler, error) {
 		return nil, err
 	}
 	if deps.Projects != nil && deps.OpenProject != nil {
-		scheduler.units = newProjectUnits(scheduler, deps.Projects,
-			func(ctx context.Context, p project.Project, stores *persisfile.ProjectStores) (*Scheduler, error) {
+		scheduler.units = newProjectUnits(scheduler, deps.Projects, deps.InPlace,
+			func(ctx context.Context, p project.Project, stores *persisfile.ProjectStores, dirless bool) (*Scheduler, error) {
 				unitDeps, err := deps.OpenProject(ctx, p, stores)
 				if err != nil {
 					return nil, err
 				}
-				return scheduler.newUnit(cfg, p, stores, unitDeps)
+				return scheduler.newUnit(cfg, p, stores, unitDeps, dirless)
 			})
 	}
 	return scheduler, nil
@@ -259,7 +271,8 @@ func newWithScope(cfg *config.Config, deps Dependencies, sc scope) (*Scheduler, 
 	if scheduler.backfills != nil {
 		scheduler.planner.cfg.BackfillGuard = scheduler.guardCatchupSlot
 		if deps.NotificationStore != nil {
-			scheduler.backfillNotifier = newNotificationService(cfg, deps.NotificationStore, deps.DAGRepository, deps.DAGRunRepository)
+			scheduler.backfillNotifier = newNotificationService(cfg, deps.NotificationStore, deps.DAGRepository, deps.DAGRunRepository,
+				notificationservice.WithConnections(deps.NotificationConnections))
 			scheduler.backfillSummaries = make(chan *backfill.Record, backfillSummaryQueueSize)
 			scheduler.backfills.Ended = scheduler.notifyBackfillEnded
 		}
@@ -277,9 +290,13 @@ func newWithScope(cfg *config.Config, deps Dependencies, sc scope) (*Scheduler, 
 	scheduler.folderWatcher.cfg.Store = deps.WatchStore
 	scheduler.libraryRuns = libraryRuns{dagRunRepository: deps.LibraryDAGRunRepository, procRepository: deps.LibraryProcRepository}
 	scheduler.dagExecutor.nodes = deps.Nodes
-	scheduler.queueProcessor.dagRunLeaseStore = deps.DAGRunLeaseStore
-	scheduler.queueProcessor.dispatchTaskStore = deps.DispatchTaskStore
-	scheduler.queueProcessor.dispatchAdmissionStore = dispatchAdmissionStoreFromTaskStore(deps.DispatchTaskStore)
+	// A unit sends no run to a worker, so its queues read no distributed
+	// state; only its restart scanner checks the runs on workers below.
+	if sc.project == "" {
+		scheduler.queueProcessor.dagRunLeaseStore = deps.DAGRunLeaseStore
+		scheduler.queueProcessor.dispatchTaskStore = deps.DispatchTaskStore
+		scheduler.queueProcessor.dispatchAdmissionStore = dispatchAdmissionStoreFromTaskStore(deps.DispatchTaskStore)
+	}
 	scheduler.queueProcessor.workerHeartbeatStore = deps.WorkerHeartbeatStore
 	if deps.WorkerStaleAfter != 0 {
 		scheduler.queueProcessor.workerStaleAfter = deps.WorkerStaleAfter

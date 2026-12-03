@@ -96,9 +96,8 @@ func TestPlaceRunLocalWithoutClient(t *testing.T) {
 	require.ErrorContains(t, err, "invalid coordinator client configuration")
 }
 
-// A run of a project other than the default one cannot be dispatched, so the
-// rules refuse it before the command acts, as before a restart stops a run.
-// The same run on this host is not refused.
+// A run of a project other than the default one is placed by the same rules
+// as a run of the default project.
 func TestPlaceRunOtherProject(t *testing.T) {
 	t.Parallel()
 
@@ -106,10 +105,11 @@ func TestPlaceRunOtherProject(t *testing.T) {
 	ctx.Config.ProjectsEnabled = true
 	ctx.project = project.Project{Name: "weather"}
 
-	_, err := placeRun(ctx, &ir.DAG{WorkerSelector: map[string]string{"gpu": "true"}}, nil, "")
-	require.ErrorIs(t, err, project.ErrWorkerRun)
+	placement, err := placeRun(ctx, &ir.DAG{WorkerSelector: map[string]string{"gpu": "true"}}, nil, "")
+	require.NoError(t, err)
+	assert.True(t, placement.dispatched())
 
-	placement, err := placeRun(ctx, &ir.DAG{}, nil, "")
+	placement, err = placeRun(ctx, &ir.DAG{}, nil, "")
 	require.NoError(t, err)
 	assert.False(t, placement.dispatched())
 }

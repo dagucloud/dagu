@@ -7,6 +7,8 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -17,6 +19,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"golang.org/x/oauth2"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/connection"
@@ -100,6 +103,184 @@ func TestConnect(t *testing.T) {
 			exchange := f.server.Requests()[0]
 			assert.Equal(t, "authorization_code", exchange.GrantType)
 			assert.Equal(t, !tt.disablePKCE, exchange.Verifier != "")
+		})
+	}
+}
+
+// A device code connection of a public client gets its user code at the
+// start, and the server's poll receives the tokens once the user approves
+// on another device. The account comes from the ID token, and the tokens
+// go live on the starter's confirm. A user who denies fails the session
+// with access_denied. Neither the start nor the session shows the device
+// code.
+func TestDeviceCode(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name    string
+		approve bool
+	}{
+		{name: "Approved", approve: true},
+		{name: "Denied"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			f := newFixture(t, oauth2test.Options{})
+			server := oauth2test.New(t, oauth2test.Options{
+				ClientID: clientID, ExpiresIn: 3600,
+				IDClaims: map[string]any{"sub": "sub-1", "email": "user@example.com", "email_verified": true},
+			})
+			conn := f.connection(t, connection.GrantDeviceCode, func(app *connection.App) {
+				app.ClientSecret, app.ClientType = "", connection.ClientTypePublic
+				app.Endpoints = &connection.Endpoints{Token: server.TokenURL(), Device: server.DeviceURL()}
+			})
+
+			auth, err := f.engine.Start(t.Context(), conn, connect.StartOptions{
+				User: starter, Redirect: connect.RedirectOptions{Mode: connect.RedirectDeviceCode},
+			})
+			require.NoError(t, err)
+			assert.Equal(t, server.URL+"/activate", auth.VerificationURI)
+			assert.Equal(t, server.URL+"/activate?user_code="+auth.UserCode, auth.URL)
+			assert.NotContains(t, fmt.Sprintf("%+v", *auth), "dc-")
+			server.AnswerDevice(t, auth.UserCode, tt.approve)
+
+			var status connect.SessionStatus
+			require.Eventually(t, func() bool {
+				status, err = f.engine.Session(t.Context(), conn, auth.SessionID)
+				return err == nil && status.Phase != connect.PhaseWaiting
+			}, 20*time.Second, 20*time.Millisecond)
+			if !tt.approve {
+				assert.Equal(t, connect.PhaseFailed, status.Phase)
+				assert.Contains(t, status.Reason, "access_denied")
+				return
+			}
+			require.Equal(t, connect.PhaseConfirm, status.Phase, status.Reason)
+			assert.Equal(t, "user@example.com", status.Account)
+			require.NoError(t, f.engine.Confirm(t.Context(), conn, auth.SessionID, starter))
+			st := f.state(t, conn)
+			assert.Equal(t, connection.TokenStatusConnected, st.Status)
+			assert.Equal(t, "sub-1", st.AccountID)
+			assert.NotEmpty(t, st.RefreshToken)
+			requests := server.Requests()
+			assert.Equal(t, "urn:ietf:params:oauth:grant-type:device_code", requests[len(requests)-1].GrantType)
+		})
+	}
+}
+
+// A device authorization URL that never answers fails at the context's
+// deadline, so a start that waits on it ends.
+func TestDeviceAuthDeadline(t *testing.T) {
+	t.Parallel()
+	release := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+		<-release
+	}))
+	// Cleanups run last first, so the handler returns before Close waits
+	// for it.
+	t.Cleanup(srv.Close)
+	t.Cleanup(func() { close(release) })
+	cfg := &oauth2.Config{ClientID: clientID, Endpoint: oauth2.Endpoint{DeviceAuthURL: srv.URL, TokenURL: srv.URL}}
+	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
+	defer cancel()
+
+	done := make(chan error, 1)
+	go func() {
+		_, err := generic.New().DeviceAuth(ctx, cfg)
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		assert.Error(t, err)
+	case <-time.After(10 * time.Second):
+		require.FailNow(t, "the device authorization request outlived its deadline")
+	}
+}
+
+// A device authorization response of JSON null holds no device code, and
+// fails without a panic.
+func TestDeviceAuthNull(t *testing.T) {
+	t.Parallel()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte("null"))
+	}))
+	t.Cleanup(srv.Close)
+	cfg := &oauth2.Config{ClientID: clientID, Endpoint: oauth2.Endpoint{DeviceAuthURL: srv.URL, TokenURL: srv.URL}}
+
+	auth, err := generic.New().DeviceAuth(t.Context(), cfg)
+	require.NoError(t, err)
+	assert.Empty(t, auth.DeviceCode)
+}
+
+// A poll that fails on a server error, a refused connection, or a body
+// that stops arriving may pass. One answered without an access token, or
+// whose server's certificate fails verification, cannot, and its error
+// says why.
+func TestDeviceTokenTransient(t *testing.T) {
+	t.Parallel()
+	answer := func(status int) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(status)
+			_, _ = w.Write([]byte("{}"))
+		})
+	}
+	tests := []struct {
+		name string
+		// server returns the token URL to poll.
+		server        func(t *testing.T) string
+		wantTransient bool
+		wantErr       string
+	}{
+		{name: "ServerError", wantTransient: true, server: func(t *testing.T) string {
+			srv := httptest.NewServer(answer(http.StatusServiceUnavailable))
+			t.Cleanup(srv.Close)
+			return srv.URL
+		}},
+		{name: "Refused", wantTransient: true, server: func(*testing.T) string {
+			srv := httptest.NewServer(answer(http.StatusOK))
+			srv.Close()
+			return srv.URL
+		}},
+		{name: "NoAccessToken", wantErr: "no access token", server: func(t *testing.T) string {
+			srv := httptest.NewServer(answer(http.StatusOK))
+			t.Cleanup(srv.Close)
+			return srv.URL
+		}},
+		{name: "UntrustedCertificate", wantErr: "certificate", server: func(t *testing.T) string {
+			srv := httptest.NewTLSServer(answer(http.StatusOK))
+			t.Cleanup(srv.Close)
+			return srv.URL
+		}},
+		// The body stops after the headers, so the read of it times out.
+		{name: "StalledBody", wantTransient: true, server: func(t *testing.T) string {
+			release := make(chan struct{})
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(http.StatusOK)
+				w.(http.Flusher).Flush()
+				<-release
+			}))
+			// Cleanups run last first, so the handler returns before Close
+			// waits for it.
+			t.Cleanup(srv.Close)
+			t.Cleanup(func() { close(release) })
+			return srv.URL
+		}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			cfg := &oauth2.Config{ClientID: clientID, Endpoint: oauth2.Endpoint{TokenURL: tt.server(t)}}
+			ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+			defer cancel()
+
+			_, err := generic.New().DeviceToken(ctx, cfg, "dc")
+			require.Error(t, err)
+			assert.Equal(t, tt.wantTransient, errors.Is(err, connect.ErrTransient))
+			if tt.wantErr != "" {
+				assert.ErrorContains(t, err, tt.wantErr)
+			}
 		})
 	}
 }
@@ -423,6 +604,103 @@ func TestRescopeRacesFetch(t *testing.T) {
 	assert.Equal(t, []string{"read"}, st.GrantedScopes)
 	requests := f.server.Requests()
 	assert.Equal(t, "read", requests[len(requests)-1].Scope)
+}
+
+// An import makes a connection from a refresh token with no consent: the
+// one fetch reads the account from the server's ID token, and the rotated
+// token goes live. The imported token stays held after the rotation, so a
+// second import of it is refused, as is one of the rotated token. A token
+// the server refuses fails the import. A refused import stores nothing,
+// and no error shows the token.
+func TestImport(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, oauth2test.Options{ExpiresIn: 3600, IDClaims: map[string]any{"sub": "sub-1", "email": "user@example.com"}})
+	source := f.connection(t, connection.GrantAuthorizationCode)
+	given := f.server.Grant()
+	imported := func(name, refreshToken string) (*connect.ImportResult, error) {
+		return f.importAs(t, source.App, name, refreshToken)
+	}
+
+	result, err := imported("mail", given)
+	require.NoError(t, err)
+	st := f.state(t, result.Connection)
+	assert.Equal(t, connection.TokenStatusConnected, st.Status)
+	assert.Equal(t, int64(1), st.Generation)
+	assert.Equal(t, "user@example.com", st.Account)
+	assert.Equal(t, "sub-1", st.AccountID)
+	assert.Equal(t, []string{"read", "write"}, st.GrantedScopes)
+	assert.NotEmpty(t, st.RefreshToken)
+	assert.NotEqual(t, given, st.RefreshToken)
+	requests := f.server.Requests()
+	assert.Equal(t, "refresh_token", requests[len(requests)-1].GrantType)
+
+	for name, refreshToken := range map[string]string{"again": given, "rotated": st.RefreshToken, "refused": "rt-unknown"} {
+		_, err := imported(name, refreshToken)
+		if name == "refused" {
+			require.ErrorIs(t, err, connect.ErrFetchFailed)
+			assert.Contains(t, err.Error(), "invalid_grant")
+		} else {
+			require.ErrorIs(t, err, connect.ErrTokenHeld, name)
+		}
+		assert.NotContains(t, err.Error(), refreshToken)
+		_, err = f.store.Get(t.Context(), connection.Key{Workspace: "ops", Name: name})
+		require.ErrorIs(t, err, connection.ErrNotFound, name)
+	}
+}
+
+// Two imports of one name wait for each other, and the one that waits
+// finds the name taken before its token reaches the server, so its token
+// is not spent and still imports under another name. The server holds the
+// first import's fetch until the second has started.
+func TestImportSameName(t *testing.T) {
+	t.Parallel()
+	held, release := make(chan struct{}, 1), make(chan struct{})
+	var once sync.Once
+	f := newFixture(t, oauth2test.Options{ExpiresIn: 3600, OnToken: func(oauth2test.Request) {
+		once.Do(func() {
+			held <- struct{}{}
+			<-release
+		})
+	}})
+	app := f.connection(t, connection.GrantAuthorizationCode).App
+	first, second := f.server.Grant(), f.server.Grant()
+	done := make(chan error, 1)
+	go func() {
+		_, err := f.importAs(t, app, "mail", first)
+		done <- err
+	}()
+	<-held
+	waited := make(chan error, 1)
+	go func() {
+		_, err := f.importAs(t, app, "mail", second)
+		waited <- err
+	}()
+	close(release)
+
+	require.NoError(t, <-done)
+	require.ErrorIs(t, <-waited, connection.ErrAlreadyExists)
+	assert.Len(t, f.server.Requests(), 1)
+	_, err := f.importAs(t, app, "other", second)
+	require.NoError(t, err)
+}
+
+// importAs imports refreshToken into a new connection named name on app,
+// refusing a name that the store already holds.
+func (f *fixture) importAs(t *testing.T, app, name, refreshToken string) (*connect.ImportResult, error) {
+	t.Helper()
+	conn := &connection.Connection{
+		Workspace: "ops", Name: name, Provider: connection.ProviderOAuth2, App: app,
+		Grant: connection.GrantAuthorizationCode, Scopes: []string{"read", "write"}, BoundHosts: []string{"api.example.com"},
+	}
+	precheck := func(ctx context.Context) error {
+		if _, err := f.store.Get(ctx, conn.Key()); err == nil {
+			return connection.ErrAlreadyExists
+		}
+		return nil
+	}
+	return f.engine.Import(t.Context(), conn, refreshToken, precheck, func(ctx context.Context) (*connection.Connection, error) {
+		return f.store.Create(ctx, conn)
+	})
 }
 
 type fixture struct {

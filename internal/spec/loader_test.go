@@ -1306,6 +1306,46 @@ steps:
 		assert.Equal(t, "workspace", dag.SMTP.Username)
 	})
 
+	// A workspace base's smtp replaces a global smtp that names a
+	// connection whole, so its password never sits beside the connection.
+	t.Run("WithWorkspaceBaseConfigDir_ReplacesConnectionSMTPAtomically", func(t *testing.T) {
+		t.Parallel()
+
+		root := t.TempDir()
+		globalBase := filepath.Join(root, "base.yaml")
+		require.NoError(t, os.WriteFile(globalBase, []byte(`
+smtp:
+  host: smtp.global.example.com
+  username: base@example.com
+  connection: ops-mail
+`), 0600))
+
+		workspaceConfigDir := filepath.Join(root, "workspaces")
+		require.NoError(t, os.MkdirAll(filepath.Join(workspaceConfigDir, "ops"), 0750))
+		require.NoError(t, os.WriteFile(filepath.Join(workspaceConfigDir, "ops", "base.yaml"), []byte(`
+smtp:
+  host: smtp.example.com
+  port: 587
+  username: workspace
+  password: password
+`), 0600))
+
+		childDAG := createTempYAMLFile(t, `
+labels:
+  - workspace=ops
+steps:
+  - name: step1
+    run: "true"
+`)
+		dag, err := spec.Load(context.Background(), childDAG,
+			spec.WithBaseConfig(globalBase),
+			spec.WithWorkspaceBaseConfigDir(workspaceConfigDir),
+		)
+		require.NoError(t, err)
+		assert.Equal(t, &ir.SMTPConfig{Host: "smtp.example.com", Port: "587", Username: "workspace", Password: "password"}, dag.SMTP)
+		assert.Empty(t, dag.Connections)
+	})
+
 	t.Run("WithWorkspaceBaseConfigDir_IgnoresDefaultWorkspace", func(t *testing.T) {
 		t.Parallel()
 

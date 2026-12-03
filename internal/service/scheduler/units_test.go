@@ -5,6 +5,7 @@ package scheduler
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -17,6 +18,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
+	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 	"github.com/dagucloud/dagu/v2/internal/dispatch"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	persisfile "github.com/dagucloud/dagu/v2/internal/persis/file"
@@ -58,6 +60,135 @@ func TestProjectUnitsFollowRegistry(t *testing.T) {
 	require.NoError(t, os.RemoveAll(filepath.Join(f.cfg.Paths.ProjectsDir, sim.Name)))
 	require.Eventually(t, func() bool { return !f.units.isRunning(sim.ID) },
 		5*time.Second, 10*time.Millisecond, "a project whose DAG directory is gone")
+}
+
+// A project whose DAG directory does not exist is not missing while a file
+// that runs in place as its exists, as for a v2 workspace that migration
+// made a project. Its unit restarts to read the directory once it exists,
+// restarts to read none once the directory goes while the file stays, and
+// stops once the file is gone too, even with a directory in its place.
+func TestProjectUnitsRunInPlaceProject(t *testing.T) {
+	t.Parallel()
+	f := newUnitsFixture(t, 0)
+	billing, file := f.migrate(t, "billing", "invoices")
+	dir := filepath.Join(f.cfg.Paths.ProjectsDir, billing.Name)
+	require.NoDirExists(t, dir)
+
+	f.registry.show(f.defaults, billing)
+	f.requireDirless(t, billing.ID, true)
+
+	f.writeDAG(t, billing, "ledger")
+	assert.Equal(t, "billing/ledger", f.nextRun(t), "the slot of the minute the restarted unit starts in")
+	f.requireDirless(t, billing.ID, false)
+
+	require.NoError(t, fileutil.RemoveAll(dir))
+	f.requireDirless(t, billing.ID, true)
+
+	require.NoError(t, fileutil.Remove(file))
+	require.NoError(t, os.Mkdir(file, 0o750))
+	require.Eventually(t, func() bool { return !f.units.isRunning(billing.ID) },
+		5*time.Second, 10*time.Millisecond, "a project whose file that runs in place is gone")
+}
+
+// A unit is built as its project was found when the registry was followed:
+// a project whose DAG directory goes as its unit is built, and which has no
+// file that runs in place, gets no unit that reads no DAG.
+func TestProjectUnitsDirectoryGoesWhileStarting(t *testing.T) {
+	t.Parallel()
+	f := newUnitsFixture(t, 0)
+	weather := f.create(t, "weather")
+	dir := filepath.Join(f.cfg.Paths.ProjectsDir, weather.Name)
+	read, release := make(chan struct{}), make(chan struct{})
+	t.Cleanup(func() { close(release) })
+	f.onOpen = func(project.Project) { assert.NoError(t, fileutil.RemoveAll(dir)) }
+	// The next pass reads the records, as the directory is gone, and waits
+	// there before it can stop a unit.
+	var once sync.Once
+	f.inPlace.onRead = func() {
+		once.Do(func() { close(read) })
+		<-release
+	}
+
+	f.registry.show(f.defaults, weather)
+	select {
+	case <-read:
+	case <-time.After(5 * time.Second):
+		require.FailNow(t, "no pass followed the registry after the unit was built")
+	}
+	assert.False(t, f.units.isRunning(weather.ID))
+}
+
+// A pass reads the records of the files that run in place once, whatever
+// the number of projects with no DAG directory, as Spec 102 bounds the
+// reads of the registry by process, not by project.
+func TestProjectUnitsReadInPlaceOncePerPass(t *testing.T) {
+	t.Parallel()
+	f := newUnitsFixture(t, 0)
+	billing, _ := f.migrate(t, "billing", "invoices")
+	sales, _ := f.migrate(t, "sales", "orders")
+	ops, _ := f.migrate(t, "ops", "backups")
+	f.registry.show(f.defaults, billing, sales, ops)
+	for _, p := range []project.Project{billing, sales, ops} {
+		f.requireRunning(t, p.ID)
+	}
+
+	f.awaitPasses(t, 1)
+	reads, passes := f.inPlace.reads.Load(), f.passCount.Load()
+	f.awaitPasses(t, 10)
+	reads, passes = f.inPlace.reads.Load()-reads, f.passCount.Load()-passes
+	// A pass under way at either count adds at most one read.
+	assert.LessOrEqual(t, reads, passes+1, "%d reads in %d passes", reads, passes)
+}
+
+// A failed read of the records of the files that run in place keeps a
+// running unit that reads no DAG and starts none, so a missing project
+// stays stopped, and a project whose DAG directory goes stops as before.
+func TestProjectUnitsInPlaceReadFails(t *testing.T) {
+	t.Parallel()
+	f := newUnitsFixture(t, 0)
+	billing, _ := f.migrate(t, "billing", "invoices")
+	sim, weather := f.create(t, "sim"), f.create(t, "weather")
+	require.NoError(t, os.Remove(filepath.Join(f.cfg.Paths.ProjectsDir, sim.Name)))
+	f.registry.show(f.defaults, billing, sim, weather)
+	f.requireRunning(t, billing.ID)
+	f.requireRunning(t, weather.ID)
+
+	f.inPlace.fail.Store(true)
+	require.NoError(t, fileutil.RemoveAll(filepath.Join(f.cfg.Paths.ProjectsDir, weather.Name)))
+	f.awaitPasses(t, 2)
+	assert.True(t, f.units.isRunning(billing.ID), "a running unit that reads no DAG")
+	assert.False(t, f.units.isRunning(sim.ID), "a missing project")
+	assert.False(t, f.units.isRunning(weather.ID), "a project whose DAG directory is gone")
+}
+
+// The unit of a project with no DAG directory leaves the project's saved
+// schedule state and restart backoff as they are, so the slots its DAGs
+// missed are still replayed once the directory returns.
+func TestProjectUnitsKeepStateWithoutDAGDirectory(t *testing.T) {
+	t.Parallel()
+	f := newUnitsFixture(t, 0)
+	billing, _ := f.migrate(t, "billing", "invoices")
+	lastTick := time.Now().Truncate(time.Minute).Add(-5 * time.Minute)
+	f.saveLastTick(t, billing, "invoices", lastTick)
+	backoff := f.server.RestartBackoffStore.ForProject(billing.ID)
+	saved := map[string]schedulerstate.RestartBackoff{"invoices": {RunID: "run-1", Failures: 2}}
+	require.NoError(t, backoff.Save(context.Background(), saved))
+
+	f.registry.show(f.defaults, billing)
+	f.requireRunning(t, billing.ID)
+	f.process.runTickSafely(context.Background(), time.Now().Truncate(time.Minute).Add(time.Minute))
+	// The restart scanner of a unit saves its backoff as it starts.
+	require.Never(t, func() bool {
+		got, err := backoff.Load(context.Background())
+		return err != nil || len(got) == 0
+	}, 500*time.Millisecond, 10*time.Millisecond, "the saved restart backoff is cleared")
+
+	stores, err := persisfile.NewProjectStores(context.Background(), f.cfg, f.server, billing, persisfile.ProjectStoreOptions{})
+	require.NoError(t, err)
+	state, err := stores.SchedulerStateStore.Load(context.Background())
+	require.NoError(t, err)
+	assert.True(t, state.LastTick.Equal(lastTick), "last tick %v", state.LastTick)
+	assert.Contains(t, state.DAGs, "invoices")
 }
 
 // After a takeover, a unit replays the slots its project missed within the
@@ -330,10 +461,12 @@ type unitsFixture struct {
 	registry *unitsRegistry
 	process  *Scheduler
 	units    *projectUnits
+	inPlace  *fixtureInPlace
 	runs     chan string
 	// passes receives a value after each pass that follows the registry,
-	// when it has room.
-	passes chan struct{}
+	// when it has room, and passCount counts the passes.
+	passes    chan struct{}
+	passCount atomic.Int64
 
 	// onOpen runs as a unit is built, onStop as it stops, and onRelease
 	// as the cache records released projects.
@@ -374,9 +507,11 @@ func newUnitsFixture(t *testing.T, recovery time.Duration) *unitsFixture {
 		func(ctx context.Context, p project.Project) (*persisfile.ProjectStores, error) {
 			return persisfile.NewProjectStores(ctx, cfg, server, p, persisfile.ProjectStoreOptions{})
 		}, fixtureReleases{f})
-	f.units = newProjectUnits(f.process, cache, f.openUnit)
+	f.inPlace = &fixtureInPlace{InPlaceRecords: projectregistry.New(data).InPlace(cfg.Paths.ProjectsDir)}
+	f.units = newProjectUnits(f.process, cache, f.inPlace, f.openUnit)
 	f.units.recheck = 10 * time.Millisecond
 	f.units.followed = func() {
+		f.passCount.Add(1)
 		select {
 		case f.passes <- struct{}{}:
 		default:
@@ -396,7 +531,7 @@ func newUnitsFixture(t *testing.T, recovery time.Duration) *unitsFixture {
 	return f
 }
 
-func (f *unitsFixture) openUnit(_ context.Context, p project.Project, stores *persisfile.ProjectStores) (*Scheduler, error) {
+func (f *unitsFixture) openUnit(_ context.Context, p project.Project, stores *persisfile.ProjectStores, dirless bool) (*Scheduler, error) {
 	if f.onOpen != nil {
 		f.onOpen(p)
 	}
@@ -410,12 +545,13 @@ func (f *unitsFixture) openUnit(_ context.Context, p project.Project, stores *pe
 		QueueStore:          stores.QueueStore,
 		ProcRepository:      stores.ProcRepository,
 		SchedulerStateStore: stores.SchedulerStateStore,
+		RestartBackoffStore: f.server.RestartBackoffStore.ForProject(p.ID),
 		CoordinatorClient: stopHook{onStop: func() {
 			if f.onStop != nil {
 				f.onStop(p)
 			}
 		}},
-	})
+	}, dirless)
 	if err != nil {
 		return nil, err
 	}
@@ -478,6 +614,21 @@ func (f *unitsFixture) create(t *testing.T, name string) project.Project {
 	return p
 }
 
+// migrate registers a project as migration does for a v2 workspace: with no
+// DAG directory, and a DAG file called dagName that runs in place as its.
+// It returns the project and the file.
+func (f *unitsFixture) migrate(t *testing.T, name, dagName string) (project.Project, string) {
+	t.Helper()
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	require.NoError(t, err)
+	file := filepath.Join(dir, dagName+".yaml")
+	require.NoError(t, os.WriteFile(file, []byte("steps:\n  - run: echo ok\n"), 0o600))
+	p, err := projectregistry.New(f.cfg.Paths.DataDir).RegisterMigrated(context.Background(),
+		project.CreateInput{Name: name, MigratedFrom: name, InPlaceFiles: []string{file}})
+	require.NoError(t, err)
+	return p, file
+}
+
 // writeDAG writes a DAG that runs every minute into the DAG directory of p.
 func (f *unitsFixture) writeDAG(t *testing.T, p project.Project, name string) {
 	t.Helper()
@@ -485,6 +636,33 @@ func (f *unitsFixture) writeDAG(t *testing.T, p project.Project, name string) {
 	require.NoError(t, os.MkdirAll(dir, 0o750))
 	require.NoError(t, os.WriteFile(filepath.Join(dir, name+".yaml"),
 		[]byte("schedule: \"* * * * *\"\nsteps:\n  - run: echo ok\n"), 0o600))
+}
+
+// requireDirless requires that a unit of the project with the given ID
+// comes to run, built with or without the project's DAG directory as
+// dirless says.
+func (f *unitsFixture) requireDirless(t *testing.T, id string, dirless bool) {
+	t.Helper()
+	require.Eventually(t, func() bool {
+		r, ok := f.units.snapshot()[id]
+		return ok && r.scheduler.dirless == dirless
+	}, 5*time.Second, 10*time.Millisecond, "no unit of %s running with dirless %v", id, dirless)
+}
+
+// awaitPasses waits for n passes that follow the registry and end after
+// the call, the first of which may have started before it.
+func (f *unitsFixture) awaitPasses(t *testing.T, n int) {
+	t.Helper()
+	for len(f.passes) > 0 {
+		<-f.passes
+	}
+	for range n {
+		select {
+		case <-f.passes:
+		case <-time.After(5 * time.Second):
+			require.FailNow(t, "no pass followed the registry")
+		}
+	}
 }
 
 func (f *unitsFixture) requireRunning(t *testing.T, id string) {
@@ -523,6 +701,41 @@ func (r *unitsRegistry) Watch(ctx context.Context, onChange func([]project.Proje
 	}
 }
 
+// fixtureInPlace reads the records of the files that run in place, counts
+// the reads, and fails each read while fail is set.
+type fixtureInPlace struct {
+	project.InPlaceRecords
+	fail  atomic.Bool
+	reads atomic.Int64
+	// onRead, when set, runs as each read of the records starts.
+	onRead func()
+}
+
+func (r *fixtureInPlace) InPlaceFiles(ctx context.Context, name string) ([]string, error) {
+	if err := r.read(); err != nil {
+		return nil, err
+	}
+	return r.InPlaceRecords.InPlaceFiles(ctx, name)
+}
+
+func (r *fixtureInPlace) InPlaceFilesOf(ctx context.Context, names []string) (map[string][]string, error) {
+	if err := r.read(); err != nil {
+		return nil, err
+	}
+	return r.InPlaceRecords.InPlaceFilesOf(ctx, names)
+}
+
+func (r *fixtureInPlace) read() error {
+	r.reads.Add(1)
+	if r.onRead != nil {
+		r.onRead()
+	}
+	if r.fail.Load() {
+		return errors.New("records unreadable")
+	}
+	return nil
+}
+
 // fixtureReleases hands each record of released projects to onRelease.
 type fixtureReleases struct{ f *unitsFixture }
 
@@ -543,4 +756,55 @@ type stopHook struct {
 func (h stopHook) Cleanup(context.Context) error {
 	h.onStop()
 	return nil
+}
+
+// A unit sends no run to a worker, so its queue scan reads no distributed
+// state, while its restart scanner still sees an attempt of its project
+// that the coordinator holds for a worker and does not fail the run.
+func TestUnitReadsDistributedStateOnlyToRestart(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	root := t.TempDir()
+	cfg := &config.Config{ProjectsEnabled: true}
+	cfg.Core.Location = time.UTC
+	cfg.Paths = config.PathsConfig{
+		DAGsDir:     filepath.Join(root, "dags"),
+		ProjectsDir: filepath.Join(root, "projects"),
+		DataDir:     filepath.Join(root, "data"),
+		LogDir:      filepath.Join(root, "logs"),
+	}
+	server := persisfile.NewServerStores(cfg)
+	weather := project.Project{ID: "weather-id", Name: "weather"}
+	stores, err := persisfile.NewProjectStores(ctx, cfg, server, weather, persisfile.ProjectStoreOptions{})
+	require.NoError(t, err)
+	status := &ir.DAGRunStatus{Name: "service", DAGRunID: "run-1", AttemptID: "attempt-1"}
+	require.NoError(t, server.DispatchTaskStore.Enqueue(ctx, &dispatch.DispatchTask{
+		DAGRunID: "run-1", Target: "service", QueueName: "service", AttemptID: "attempt-1",
+		AttemptKey: dispatch.AttemptKeyForStatus(status, status.AttemptID),
+		Project:    dispatch.ProjectScope{ID: weather.ID},
+	}))
+
+	process := &Scheduler{clock: time.Now, dagExecutor: &DAGExecutor{}}
+	baseConfig, workspaceDir := stores.BaseConfig()
+	unit, err := process.newUnit(cfg, weather, stores, Dependencies{
+		EntryReader: filedag.NewFileEntryReader(stores.Paths.DAGsDir, stores.DAGRepository,
+			false, baseConfig, workspaceDir),
+		DAGRunManager:     runtime.NewManager(stores.DAGRunRepository, stores.ProcRepository, cfg),
+		DAGRepository:     stores.DAGRepository,
+		DAGRunRepository:  stores.DAGRunRepository,
+		QueueStore:        stores.QueueStore,
+		ProcRepository:    stores.ProcRepository,
+		DAGRunLeaseStore:  server.DAGRunLeaseStore,
+		DispatchTaskStore: server.DispatchTaskStore,
+	}, false)
+	require.NoError(t, err)
+
+	assert.Nil(t, unit.queueProcessor.dispatchTaskStore)
+	assert.Nil(t, unit.queueProcessor.dispatchAdmissionStore)
+	assert.Nil(t, unit.queueProcessor.dagRunLeaseStore)
+	require.NotNil(t, unit.restartScanner.cfg.IsDispatchPending)
+	pending, err := unit.restartScanner.cfg.IsDispatchPending(ctx, status)
+	require.NoError(t, err)
+	assert.True(t, pending)
+	assert.NotNil(t, unit.restartScanner.cfg.HasDistributedRun)
 }

@@ -18,18 +18,32 @@ import (
 )
 
 // setupProjectsAuthServer starts a server with projects on and registers
-// the named projects.
+// the named projects. The default project gets no example DAGs.
 func setupProjectsAuthServer(t *testing.T, projects ...string) test.Server {
 	t.Helper()
-	server := setupBuiltinAuthServer(t, func(cfg *config.Config) {
-		cfg.ProjectsEnabled = true
-	})
-	registry := projectregistry.New(server.Config.Paths.DataDir)
-	for _, name := range projects {
-		_, err := registry.Create(context.Background(), project.CreateInput{Name: name})
-		require.NoError(t, err)
-	}
-	return server
+	return setupProjectsAuthServerWith(t, func(*config.Config) {}, projects...)
+}
+
+// setupProjectsAuthServerWith is setupProjectsAuthServer with mutate also
+// applied to the configuration.
+func setupProjectsAuthServerWith(t *testing.T, mutate func(*config.Config), projects ...string) test.Server {
+	t.Helper()
+	return setupBuiltinAuthServerWith(t,
+		test.WithConfigMutator(func(cfg *config.Config) {
+			cfg.ProjectsEnabled = true
+			cfg.Core.SkipExamples = true
+			mutate(cfg)
+		}),
+		// The server opens the projects registered when it starts; one
+		// registered later waits for the registry watch.
+		test.WithBeforeServe(func(helper test.Helper) {
+			registry := projectregistry.New(helper.Config.Paths.DataDir)
+			for _, name := range projects {
+				_, err := registry.Create(context.Background(), project.CreateInput{Name: name})
+				require.NoError(t, err)
+			}
+		}),
+	)
 }
 
 // newProjectAPIKeyRequest returns a request for a key whose only roles are

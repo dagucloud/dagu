@@ -27,7 +27,8 @@ This spec defines:
 This spec does not define:
 
 - the use of a skill by a step: the `skills` key, `chat.completion` and `agent.run`
-- the transfer of a skill to a worker, and the record of the version that a run received
+- the record of the version of a skill that a run uses, and its transfer to a worker. See
+  [Spec 090](090-agent-tools.md#skill-list) and [Spec 091](091-agent-node.md#skills).
 - the UI for skills, and `dagu validate` for skills
 - the upload of a ZIP file, a command that checks a skill, and the other items of [Open items](#open-items)
 
@@ -52,8 +53,9 @@ can share the folder.
 A skill is a folder `skills/<name>/` of the skills directory. The file `SKILL.md` of the folder
 defines it.
 
-The skills directory is the directory `skills` at the root of the DAGs directory. The API reads
-and writes the skills there.
+Each project of [Spec 102](102-projects.md) has one skills directory: the directory `skills` at
+the top of its DAG directory. For the default project, it is the directory `skills` at the root
+of the DAGs directory. The API reads and writes the skills of one project.
 
 DAG discovery never enters the directory `skills` at the root of a directory that it scans for DAG
 files, also when it is recursive. On a file system that ignores case, this is also a directory
@@ -321,8 +323,9 @@ read access to the DAGs directory, to the API or to the ZIP file can read every 
 ## The API
 
 The routes are under `/api/v1`. They use camelCase names. All routes accept the `remoteNode` query
-parameter. A read needs a signed-in user when authentication is on. A write, a delete and a file
-write need the developer role or above, and the permission `write_dags`.
+parameter, and the `project` parameter of [Spec 102](102-projects.md#api). A read needs a
+signed-in user when authentication is on. A write, a delete and a file write need the developer
+role or above, and the permission `write_dags`.
 
 A JSON body of a skill route has a closed schema. An unknown field gives the status 400, and so
 does a second JSON value after the first. A JSON body above 8 MiB gives the status 413. The check applies to every `Content-Type`. The error never quotes
@@ -588,6 +591,7 @@ The binary-level tests are in `conformance/spec096_skills/`. The unit tests are 
 - The upload of a ZIP file to create or replace skills (import).
 - A command `dagu skills validate` that checks a folder without a DAG.
 - Extra skill directories, such as `.agents/skills`, with an explicit key in the configuration file.
+  A skill name in two directories is then an error, not a choice of one.
 - A check that every relative link in the body names an existing file.
 - The limits of the skills (4 MiB, 16 MiB, 256 files) are constants. They become configuration keys when a user needs another value.
 - The rules that this spec adds to the standard (see [Source of the rules](#source-of-the-rules)) are not verified against another client. The rule for XML tags comes from the Anthropic API variant of the standard.

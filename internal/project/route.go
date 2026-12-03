@@ -9,10 +9,10 @@ import (
 	"strings"
 )
 
-// ErrWorkerRun is the error for a run of a project other than the default
-// one sent to a worker: the coordinator records dispatched runs in the
-// default project.
-var ErrWorkerRun = errors.New("cannot run DAGs on workers; only the default project's runs are dispatched")
+// ErrWorkerRun refuses a scheduled or queued run of a project other than the
+// default one that would go to a worker: the scheduler units do not send
+// other projects' runs to workers yet.
+var ErrWorkerRun = errors.New("cannot send scheduled or queued runs to workers yet")
 
 // RefuseOtherProject returns an error wrapping err for the project called
 // name, unless name is empty, as while projects are off, or names the

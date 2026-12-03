@@ -4,6 +4,7 @@
 package cmd
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os/user"
@@ -11,6 +12,7 @@ import (
 	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/humantask"
+	filedagrun "github.com/dagucloud/dagu/v2/internal/persis/file/dagrun"
 	"github.com/spf13/cobra"
 )
 
@@ -168,7 +170,7 @@ func runHumanTaskCompleteWith(ctx *Context, args []string, deps humanTaskComplet
 	})
 	if err != nil {
 		if _, ok := errors.AsType[*humantask.ResumeError](err); ok {
-			return fmt.Errorf("%w; run the same completion command again to retry", err)
+			return fmt.Errorf("%w; %s", err, humanTaskRetryHint(err, "completion command"))
 		}
 		return err
 	}
@@ -223,7 +225,7 @@ func runHumanTaskPushBackWith(ctx *Context, args []string, deps humanTaskComplet
 	})
 	if err != nil {
 		if _, ok := errors.AsType[*humantask.PushBackQueueError](err); ok {
-			return fmt.Errorf("%w; run the same command again to retry", err)
+			return fmt.Errorf("%w; %s", err, humanTaskRetryHint(err, "command"))
 		}
 		return err
 	}
@@ -248,6 +250,17 @@ func runHumanTaskPushBackWith(ctx *Context, args []string, deps humanTaskComplet
 		_, err = fmt.Fprintf(out, "%s; DAG-run queued for resume.\n", message)
 	}
 	return err
+}
+
+// humanTaskRetryHint tells how to retry a stored request whose resume was not
+// queued. A timeout usually means an interrupted command left the lock shared
+// by every run of the DAG, which expires only after it goes stale.
+func humanTaskRetryHint(err error, command string) string {
+	if errors.Is(err, context.DeadlineExceeded) {
+		return fmt.Sprintf("wait %d seconds, then run the same %s again to retry",
+			int(filedagrun.LockStaleThreshold.Seconds()), command)
+	}
+	return "run the same " + command + " again to retry"
 }
 
 func parseHumanTaskExpectedIteration(command *cobra.Command) (*int, error) {

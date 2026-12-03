@@ -110,7 +110,8 @@ func projectListCommand() *cobra.Command {
 		Use:   "list",
 		Short: "List the registered projects",
 	}, cobra.NoArgs, func(ctx *Context, _ []string) error {
-		projects, err := projectregistry.New(ctx.Config.Paths.DataDir).List(ctx)
+		registry := projectregistry.New(ctx.Config.Paths.DataDir)
+		projects, err := registry.List(ctx)
 		if err != nil {
 			return err
 		}
@@ -122,16 +123,30 @@ func projectListCommand() *cobra.Command {
 			return compareProjects(a.Name, b.Name)
 		})
 
-		w := tabwriter.NewWriter(ctx.Command.OutOrStdout(), 0, 2, 2, ' ', 0)
-		if _, err := fmt.Fprintln(w, "NAME\tDISPLAY NAME\tSTATE\tDAG DIRECTORY"); err != nil {
-			return err
-		}
-		for _, p := range projects {
+		dagsDirs, hasDir := make([]string, len(projects)), make([]bool, len(projects))
+		var noDir []string
+		for i, p := range projects {
 			paths, err := ctx.Config.ProjectPaths(p.Name)
 			if err != nil {
 				return err
 			}
-			if _, err := fmt.Fprintf(w, "%s\t%s\t%s\t%s\n", p.Name, p.DisplayName, projectState(p, paths.DAGsDir), paths.DAGsDir); err != nil {
+			dagsDirs[i], hasDir[i] = paths.DAGsDir, fileutil.FileExists(paths.DAGsDir)
+			if !hasDir[i] {
+				noDir = append(noDir, p.Name)
+			}
+		}
+		inPlace, err := registry.InPlace(ctx.Config.Paths.ProjectsDir).InPlaceFilesOf(ctx, noDir)
+		if err != nil {
+			return fmt.Errorf("read the files that run in place: %w", err)
+		}
+
+		w := tabwriter.NewWriter(ctx.Command.OutOrStdout(), 0, 2, 2, ' ', 0)
+		if _, err := fmt.Fprintln(w, "NAME\tDISPLAY NAME\tSTATE\tDAG DIRECTORY"); err != nil {
+			return err
+		}
+		for i, p := range projects {
+			state := projectState(p, hasDir[i], inPlace[p.Name])
+			if _, err := fmt.Fprintf(w, "%s\t%s\t%s\t%s\n", p.Name, p.DisplayName, state, dagsDirs[i]); err != nil {
 				return err
 			}
 		}
@@ -152,15 +167,15 @@ func compareProjects(a, b string) int {
 	return strings.Compare(a, b)
 }
 
-// projectState tells whether p is being deleted, or is missing its DAG
-// directory.
-func projectState(p project.Project, dagsDir string) string {
+// projectState tells whether p is being deleted, or is missing: it has no
+// DAG directory, as hasDir says, and none of inPlace, the files that run in
+// place as its, exists.
+func projectState(p project.Project, hasDir bool, inPlace []string) string {
 	switch {
 	case p.Deleting:
 		return projectStateDeleting
-	case !fileutil.FileExists(dagsDir):
-		return projectStateMissing
-	default:
+	case hasDir, slices.ContainsFunc(inPlace, fileutil.IsFile):
 		return projectStateActive
 	}
+	return projectStateMissing
 }

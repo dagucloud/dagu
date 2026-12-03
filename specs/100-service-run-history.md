@@ -690,8 +690,8 @@ succeeds, and a service DAG whose runs fail when a file exists.
 ## Conformance
 
 `conformance/spec100_service_run_history/` checks the samples, the events and the retention.
-It also checks the gap after a stop of the scheduler, and the three queries and their
-errors. It checks `upMs` in the buckets, and the live part of the run in progress. It checks a window of three years and the activity of a service DAG that a request names. Each
+It also checks the three queries and their errors. The gap after a stop of the scheduler
+waits out more than a minute, so `internal/samples` tests it on a fake clock instead. It checks `upMs` in the buckets, and the live part of the run in progress. It checks a window of three years and the activity of a service DAG that a request names. Each
 test starts a scheduler and a server with static fixtures.
 
 No conformance test runs a worker. `TestRestartScannerHistory/RunOnWorker` in

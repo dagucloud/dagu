@@ -1,5 +1,0 @@
-secrets:
-  - name: MY_SECRET
-    ref: ai/endpoint/anthropic
-steps:
-  - command: echo hi

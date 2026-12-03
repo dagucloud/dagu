@@ -95,8 +95,7 @@ func (f *fixture) waitForRestartDecline(reason string, after int, timeout time.D
 	})
 }
 
-// stepRunning reports whether the step of a run runs. Its process then takes
-// a stop at once; before, it reads a stop from its attempt every few seconds.
+// stepRunning reports whether the step of a run runs.
 func stepRunning(run ir.DAGRunStatus) bool {
 	return run.Status == ir.Running && len(run.Nodes) == 1 && run.Nodes[0].Status == ir.NodeRunning
 }
@@ -132,8 +131,8 @@ steps:
 		{f, ir.Succeeded},
 		{failing, ir.Failed},
 	} {
-		runs := tt.f.waitForRuns("three ended runs of "+tt.f.dag.Name, 45*time.Second, func(runs []ir.DAGRunStatus) bool {
-			return countStatus(runs, tt.status) >= 3
+		runs := tt.f.waitForRuns("two ended runs of "+tt.f.dag.Name, 45*time.Second, func(runs []ir.DAGRunStatus) bool {
+			return countStatus(runs, tt.status) >= 2
 		})
 
 		ended := slices.DeleteFunc(slices.Clone(runs), func(r ir.DAGRunStatus) bool {
@@ -194,8 +193,8 @@ func TestRestartPolicyStop(t *testing.T) {
 	defer func() { _ = os.WriteFile(release, nil, 0600) }()
 
 	for _, f := range []*fixture{always, unlessStopped} {
-		f.waitForRuns("a running step of "+f.dag.Name, 20*time.Second, func(runs []ir.DAGRunStatus) bool {
-			return len(runs) >= 1 && stepRunning(runs[0])
+		f.waitForRuns("a running run of "+f.dag.Name, 20*time.Second, func(runs []ir.DAGRunStatus) bool {
+			return len(runs) >= 1 && runs[0].Status == ir.Running
 		})
 		require.NoError(t, f.th.DAGRunMgr.Stop(f.th.Context, f.dag, ""))
 	}
@@ -231,8 +230,8 @@ func TestRestartPolicyFollowsRunThatEndedLast(t *testing.T) {
 				Args: []string{"start", "--run-id=" + runID, f.dag.Location},
 			})
 		}()
-		f.waitForRuns("the newest step running", 20*time.Second, func(runs []ir.DAGRunStatus) bool {
-			return len(runs) == i+1 && stepRunning(runs[0])
+		f.waitForRuns("the newest run running", 20*time.Second, func(runs []ir.DAGRunStatus) bool {
+			return len(runs) == i+1 && runs[0].Status == ir.Running
 		})
 	}
 

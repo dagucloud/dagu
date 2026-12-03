@@ -99,7 +99,13 @@ func (c *connectionCLI) connect(ctx context.Context, conn *api.Connection, app *
 		body.ExpectedAccount = &opts.expectedAccount
 	}
 	var listener *loopbackListener
-	if app.ClientType == api.OAuthClientTypeDesktop {
+	switch app.ClientType {
+	case api.OAuthClientTypePublic:
+		// A public client signs in only with a code entered on another
+		// device, which the server polls for.
+		mode := api.ConnectionRedirectModeDeviceCode
+		body.Mode = &mode
+	case api.OAuthClientTypeDesktop:
 		// Only the CLI knows whether a browser opens on its host, which
 		// loopback needs. The server picks the mode of other clients.
 		mode := api.ConnectionRedirectModePaste
@@ -113,6 +119,8 @@ func (c *connectionCLI) connect(ctx context.Context, conn *api.Connection, app *
 			body.LoopbackRedirectUri = &l.uri
 		}
 		body.Mode = &mode
+	case api.OAuthClientTypeWeb, api.OAuthClientTypeServiceAccount:
+		// The server picks the mode.
 	}
 	begun := time.Now()
 	started, err := c.client.startAuthorization(ctx, c.workspace, conn.Name, body)
@@ -190,6 +198,11 @@ func isRemoteStatus(err error, statuses ...int) bool {
 // awaitSession shows what to set up before consent and how to sign in, and
 // waits until the session no longer waits for consent.
 func (c *connectionCLI) awaitSession(ctx context.Context, conn *api.Connection, start *signIn, listener *loopbackListener, opts connectOptions) (*api.ConnectionAuthorization, error) {
+	if start.Mode == api.ConnectionRedirectModeDeviceCode {
+		c.showDeviceCode(start.ConnectionAuthorizationStart)
+		c.term.printf("Waiting for the sign-in (Ctrl-C to cancel)...\n")
+		return c.awaitConsent(ctx, conn.Name, start, nil)
+	}
 	paste := start.Mode == api.ConnectionRedirectModePaste
 	var redirects chan consentRedirect
 	if listener != nil {
@@ -242,6 +255,17 @@ func (c *connectionCLI) showBeforeConsent(ctx context.Context, conn *api.Connect
 		// The redirect reaches only a browser on this host.
 		c.term.printf("Sign in from a browser on this host. To sign in from another one, cancel and run '%s --no-browser'.\n",
 			c.command("reconnect", conn.Name))
+	}
+}
+
+// showDeviceCode prints where to sign in on another device and the code to
+// enter there. Both come from the provider, so control characters are
+// escaped.
+func (c *connectionCLI) showDeviceCode(start *api.ConnectionAuthorizationStart) {
+	uri := derefString(start.VerificationUri)
+	c.term.printf("On any device, open %s and enter the code %s\n", printable(uri), printable(derefString(start.UserCode)))
+	if start.AuthorizationUrl != uri {
+		c.term.printf("Or open this URL, which holds the code:\n%s\n", printable(start.AuthorizationUrl))
 	}
 }
 

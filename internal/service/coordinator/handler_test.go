@@ -625,7 +625,7 @@ func TestTransformArtifactPathsCreatesDirectory(t *testing.T) {
 	t.Parallel()
 
 	baseDir := t.TempDir()
-	handler := &Handler{artifactDir: baseDir}
+	handler := &Handler{defaults: ProjectStores{ArtifactDir: baseDir}}
 	attempt := &mockAttempt{
 		dag: &ir.DAG{
 			Name: "test-dag",
@@ -655,7 +655,7 @@ func TestTransformArtifactPathsSanitizesDAGName(t *testing.T) {
 	t.Parallel()
 
 	baseDir := t.TempDir()
-	handler := &Handler{artifactDir: baseDir}
+	handler := &Handler{defaults: ProjectStores{ArtifactDir: baseDir}}
 	attempt := &mockAttempt{
 		dag: &ir.DAG{
 			Name: "../weird/..-dag--name",
@@ -688,7 +688,7 @@ func TestTransformArtifactPathsPreservesLatestArchiveDir(t *testing.T) {
 
 	baseDir := t.TempDir()
 	existingArchiveDir := filepath.Join(baseDir, "test-dag", "dag-run_20260412_000000Z_run-123")
-	handler := &Handler{artifactDir: baseDir}
+	handler := &Handler{defaults: ProjectStores{ArtifactDir: baseDir}}
 	incoming := &ir.DAGRunStatus{DAGRunID: "run-123"}
 	latestStatus := &ir.DAGRunStatus{ArchiveDir: existingArchiveDir}
 
@@ -704,7 +704,7 @@ func TestTransformArtifactPathsPreservesLatestArchiveDir(t *testing.T) {
 func TestTransformArtifactPathsRejectsEmptyExpandedBaseDir(t *testing.T) {
 	t.Setenv("EMPTY_ARTIFACT_DIR", "")
 
-	handler := &Handler{artifactDir: t.TempDir()}
+	handler := &Handler{defaults: ProjectStores{ArtifactDir: t.TempDir()}}
 	attempt := &mockAttempt{
 		dag: &ir.DAG{
 			Name: "test-dag",
@@ -2371,6 +2371,76 @@ func TestHandler_Heartbeat(t *testing.T) {
 		assert.Equal(t, "attempt-1", record.AttemptID)
 		assert.Equal(t, "worker-1", record.WorkerID)
 		assert.Equal(t, ir.Running, record.Status)
+	})
+
+	// The default project holds a failed run of the same ID, as after a
+	// migration, so only a repair in the lease's project revives the run the
+	// worker still runs.
+	t.Run("RunHeartbeatRepairsStaleLeaseFailureInProject", func(t *testing.T) {
+		t.Parallel()
+
+		defaults, weatherRuns := newMockDAGRunStore(), newMockDAGRunStore()
+		weather := dispatch.ProjectScope{ID: "weather-id"}
+		leaseStore := newTestDAGRunLeaseStore(filepath.Join(t.TempDir(), "distributed"))
+		h := NewHandler(HandlerConfig{
+			DAGRunRepository:    defaults.repository,
+			DAGRunLeaseStore:    leaseStore,
+			StaleLeaseThreshold: time.Minute,
+			Projects:            stubProjects{scope: weather, stores: &ProjectStores{DAGRunRepository: weatherRuns.repository}},
+			Owner:               dispatch.CoordinatorEndpoint{ID: "coord-a", Host: "127.0.0.1", Port: 1234},
+		})
+		ctx := context.Background()
+
+		ref := ir.NewDAGRunRef("test-dag", "run-123")
+		reason := dispatch.DistributedLeaseExpiredReason("worker-1")
+		failed := func(runs *mockDAGRunStore) *mockAttempt {
+			return runs.addAttempt(ref, &ir.DAGRunStatus{
+				Name:       "test-dag",
+				DAGRunID:   "run-123",
+				Root:       ref,
+				AttemptID:  "attempt-1",
+				AttemptKey: "attempt-key-1",
+				Status:     ir.Failed,
+				WorkerID:   "worker-1",
+				FinishedAt: "2026-04-20T00:00:01Z",
+				Error:      reason,
+			})
+		}
+		defaultAttempt, weatherAttempt := failed(defaults), failed(weatherRuns)
+
+		fresh := time.Now().Add(-time.Second).UTC()
+		require.NoError(t, leaseStore.Upsert(ctx, dispatch.DAGRunLease{
+			AttemptKey:      "attempt-key-1",
+			DAGRun:          ref,
+			Root:            ref,
+			AttemptID:       "attempt-1",
+			QueueName:       "test-dag",
+			WorkerID:        "worker-1",
+			Owner:           dispatch.CoordinatorEndpoint{ID: "coord-a", Host: "127.0.0.1", Port: 1234},
+			ClaimedAt:       fresh.UnixMilli(),
+			LastHeartbeatAt: fresh.UnixMilli(),
+			Project:         weather,
+		}))
+
+		resp, err := h.RunHeartbeat(ctx, &coordinatorv1.RunHeartbeatRequest{
+			WorkerId:           "worker-1",
+			OwnerCoordinatorId: "coord-a",
+			RunningTasks: []*coordinatorv1.RunningTask{{
+				AttemptKey: "attempt-key-1", DagRunId: "run-123", DagName: "test-dag",
+				Project: convert.ProjectScopeToProto(weather),
+			}},
+		})
+		require.NoError(t, err)
+		require.Empty(t, resp.CancelledRuns)
+
+		status, err := weatherAttempt.ReadStatus(ctx)
+		require.NoError(t, err)
+		assert.Equal(t, ir.Running, status.Status)
+		assert.Empty(t, status.Error)
+		status, err = defaultAttempt.ReadStatus(ctx)
+		require.NoError(t, err)
+		assert.Equal(t, ir.Failed, status.Status)
+		assert.Equal(t, reason, status.Error)
 	})
 
 	// The zombie detector fails a run whose lease expired, then deletes the
@@ -6341,7 +6411,7 @@ func TestHandler_StreamLogs(t *testing.T) {
 		h := NewHandler(HandlerConfig{}) // No logDir
 		// StreamLogs requires a mock stream, but we can test the precondition check
 		// by checking that logDir is empty
-		require.Empty(t, h.logDir)
+		require.Empty(t, h.defaults.LogDir)
 	})
 
 	t.Run("WithLogDirConfigured", func(t *testing.T) {
@@ -6349,7 +6419,7 @@ func TestHandler_StreamLogs(t *testing.T) {
 
 		logDir := t.TempDir()
 		h := NewHandler(HandlerConfig{LogDir: logDir})
-		require.Equal(t, logDir, h.logDir)
+		require.Equal(t, logDir, h.defaults.LogDir)
 	})
 }
 
@@ -6484,7 +6554,7 @@ func TestHandlerOptions(t *testing.T) {
 		store := newMockDAGRunStore()
 		h := NewHandler(HandlerConfig{DAGRunRepository: store.repository})
 
-		require.Same(t, store.repository, h.dagRunRepository)
+		require.Same(t, store.repository, h.defaults.DAGRunRepository)
 	})
 
 	t.Run("WithLogDir", func(t *testing.T) {
@@ -6493,7 +6563,7 @@ func TestHandlerOptions(t *testing.T) {
 		logDir := "/var/log/test"
 		h := NewHandler(HandlerConfig{LogDir: logDir})
 
-		require.Equal(t, logDir, h.logDir)
+		require.Equal(t, logDir, h.defaults.LogDir)
 	})
 
 	t.Run("MultipleOptions", func(t *testing.T) {
@@ -6503,8 +6573,8 @@ func TestHandlerOptions(t *testing.T) {
 		logDir := "/var/log/test"
 		h := NewHandler(HandlerConfig{DAGRunRepository: store.repository, LogDir: logDir})
 
-		require.Same(t, store.repository, h.dagRunRepository)
-		require.Equal(t, logDir, h.logDir)
+		require.Same(t, store.repository, h.defaults.DAGRunRepository)
+		require.Equal(t, logDir, h.defaults.LogDir)
 	})
 }
 
@@ -7090,8 +7160,8 @@ func TestKeepLegacyLogPaths(t *testing.T) {
 	released.Nodes[2].Stdout = filepath.Join(legacyDir, "a_b.stdout.log")
 
 	status := report()
-	h.transformLogPaths(status)
-	h.keepLegacyLogPaths(released, status)
+	h.transformLogPaths(t.Context(), status)
+	h.keepLegacyLogPaths(t.Context(), released, status)
 	assert.Equal(t, filepath.Join(legacyDir, "scheduler.log"), status.Log)
 	assert.Equal(t, filepath.Join(legacyDir, "fetch_data.stdout.log"), status.Nodes[0].Stdout)
 	assert.Equal(t, filepath.Join(newDir, "fetch%20data.stderr.log"), status.Nodes[0].Stderr)
@@ -7099,10 +7169,10 @@ func TestKeepLegacyLogPaths(t *testing.T) {
 	assert.Equal(t, filepath.Join(newDir, "a%20b.stdout.log"), status.Nodes[2].Stdout)
 
 	stored := report()
-	h.transformLogPaths(stored)
+	h.transformLogPaths(t.Context(), stored)
 	status = report()
-	h.transformLogPaths(status)
-	h.keepLegacyLogPaths(stored, status)
+	h.transformLogPaths(t.Context(), status)
+	h.keepLegacyLogPaths(t.Context(), stored, status)
 	assert.Equal(t, filepath.Join(newDir, "scheduler.log"), status.Log)
 	assert.Equal(t, filepath.Join(newDir, "fetch%20data.stdout.log"), status.Nodes[0].Stdout)
 }

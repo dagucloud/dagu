@@ -124,11 +124,11 @@ coordinator:
 
 # Peer connections in distributed mode. The scheduler and UI share the
 # coordinator's data volume, so they use TLS with no value set. Worker pods
-# do not share it, so they connect without TLS until existingCASecret names
-# a Secret in the release namespace with the CA in ca.crt and ca.key, such
-# as the files `dagu peer init` writes. Leave it empty when extraEnv sets
-# DAGU_PEER_CERT_FILE for your own certificates. Dagu releases after 2.27.0
-# use these files.
+# do not share it, so they connect without TLS until worker.inviteSecret is
+# set, or existingCASecret names a Secret in the release namespace with the
+# CA in ca.crt and ca.key, such as the files `dagu peer init` writes. Leave
+# it empty when extraEnv sets DAGU_PEER_CERT_FILE for your own certificates.
+# Dagu releases after 2.27.0 use these files.
 peer:
   existingCASecret: ""
 
@@ -143,6 +143,11 @@ worker:
   # them, after any drain. Empty keeps Dagu's default (60s) and the Kubernetes
   # grace period unless a drain is set.
   shutdownTimeoutSeconds:
+  # A Secret in the release namespace whose `invite` key holds a reusable
+  # worker invite. Every worker pod joins with it and connects over TLS with
+  # its own worker certificate (Dagu 2.28.0 and later). See the README's
+  # Peer TLS.
+  inviteSecret: ""
 
 workerPools:
   general:

@@ -17,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/dagucloud/dagu/v2/api/v1"
 	"github.com/dagucloud/dagu/v2/internal/auth"
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/remotenode"
@@ -157,17 +158,11 @@ func TestRemoteNodeAuthorization(t *testing.T) {
 		{name: "inventory changes are never forwarded", method: http.MethodPut, path: "/api/v1/inventories/inv-1/nodes/web01", user: admin, permissions: writeAndRun},
 		{name: "node tests are never forwarded", method: http.MethodPost, path: "/api/v1/node-connection-tests", user: admin, permissions: writeAndRun},
 		{name: "host key trusts are never forwarded", method: http.MethodPost, path: "/api/v1/node-host-keys", user: admin, permissions: writeAndRun},
-		{name: "connections are never forwarded", method: http.MethodGet, path: "/api/v1/connections", user: admin},
 		{name: "admin lists worker invites", method: http.MethodGet, path: "/api/v1/workers/invites", user: admin, wantCall: true},
 		{name: "manager cannot list worker invites", method: http.MethodGet, path: "/api/v1/workers/invites", user: manager},
 		{name: "worker invites are never created remotely", method: http.MethodPost, path: "/api/v1/workers/invites", user: admin},
 		{name: "worker invites are never deleted remotely", method: http.MethodDelete, path: "/api/v1/workers/invites/invite-1", user: admin},
 		{name: "workers are never removed remotely", method: http.MethodPost, path: "/api/v1/workers/removals", user: admin},
-		{name: "connection removals are never forwarded", method: http.MethodDelete, path: "/api/v1/connections/work", user: admin},
-		{name: "OAuth apps are never forwarded", method: http.MethodPost, path: "/api/v1/oauth-apps", user: admin},
-		{name: "connects are never forwarded", method: http.MethodPost, path: "/api/v1/connections/work/authorization", user: admin},
-		{name: "connection tools are never forwarded", method: http.MethodGet, path: "/api/v1/connections/work/tools", user: admin},
-		{name: "connection providers are never forwarded", method: http.MethodGet, path: "/api/v1/connection-providers", user: admin},
 		{name: "manager reads audit logs", method: http.MethodGet, path: "/api/v1/audit", user: manager, wantCall: true},
 		{name: "developer cannot create an API key", method: http.MethodPost, path: "/api/v1/api-keys", user: developer, permissions: writeAndRun},
 		{name: "admin creates an API key", method: http.MethodPost, path: "/api/v1/api-keys", user: admin, wantCall: true},
@@ -189,6 +184,45 @@ func TestRemoteNodeAuthorization(t *testing.T) {
 			}
 		})
 	}
+}
+
+// No connection or OAuth app endpoint is forwarded to a remote node, also
+// for an admin, since each server keeps its own connections and callback
+// URL (Spec 107 §REST API). The endpoints come from the OpenAPI document, so
+// one added later is checked too.
+func TestRemoteNodeRefusesConnections(t *testing.T) {
+	t.Parallel()
+	spec, err := api.GetSpec()
+	require.NoError(t, err)
+	admin := &auth.User{Role: auth.RoleAdmin, WorkspaceAccess: auth.AllWorkspaceAccess()}
+	params := strings.NewReplacer("{appId}", "app-1", "{name}", "work", "{tool}", "whoami", "{call}", "call-1")
+	var checked int
+	for path, item := range spec.Paths.Map() {
+		if !connectionAPIPath(path) {
+			continue
+		}
+		for method := range item.Operations() {
+			checked++
+			t.Run(method+" "+path, func(t *testing.T) {
+				t.Parallel()
+				status, called := serveRemoteNodeRequest(t, config.Server{}, admin, method, "/api/v1"+params.Replace(path))
+				assert.False(t, called)
+				assert.Equal(t, http.StatusForbidden, status)
+			})
+		}
+	}
+	require.NotZero(t, checked)
+}
+
+// connectionAPIPath reports whether an API path belongs to connections,
+// OAuth apps, or the notification connection.
+func connectionAPIPath(path string) bool {
+	for _, prefix := range []string{"/connections", "/connection-", "/oauth-apps", "/notification-settings/connection"} {
+		if strings.HasPrefix(path, prefix) {
+			return true
+		}
+	}
+	return false
 }
 
 // Only the remote node knows whether its runtime profile is protected, so a run

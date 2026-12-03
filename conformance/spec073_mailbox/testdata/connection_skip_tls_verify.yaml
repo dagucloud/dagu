@@ -1,0 +1,6 @@
+mail_accounts:
+  user@example.com:
+    imap: {host: imap.example.com, skip_tls_verify: true}
+    connection: work-mail
+steps:
+  - run: "true"

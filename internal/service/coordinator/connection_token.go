@@ -177,6 +177,13 @@ func (h *Handler) connectionDAG(ctx context.Context, req *coordinatorv1.ResolveC
 	if !h.dispatchedToCaller(ctx, lease, req.GetClaimToken()) {
 		return nil, status.Error(codes.PermissionDenied, connectionAccessDenied)
 	}
+	// The request names no project, so the run of a lease that names one
+	// is out of its reach.
+	if lease.Project != (dispatch.ProjectScope{}) {
+		return nil, status.Errorf(codes.PermissionDenied,
+			"connection %q: connections are not supported yet on workers for runs of a project other than the default one or of library DAGs",
+			req.GetConnection())
+	}
 	attempt, err := h.authorizedAttempt(ctx, lease, connectionAccessDenied)
 	if err != nil {
 		return nil, notReconnect(err)

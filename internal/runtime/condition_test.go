@@ -490,6 +490,26 @@ func TestEvalConditions_MasksSecrets(t *testing.T) {
 	require.NotContains(t, logs.String(), "s3cr")
 }
 
+// In a DAG with step scope, a secret that the step does not get is still
+// masked in the condition errors of the step (Spec 103, "Step scope").
+func TestEvalConditions_MasksSecretsTheStepDoesNotGet(t *testing.T) {
+	const secret = "s3cret-value"
+	dag := &ir.DAG{SecretStepScope: true, Steps: []ir.Step{{Name: "plain"}}}
+	ctx := runtime.NewContext(context.Background(), dag, "test-run", "test.log",
+		runtime.WithSecrets([]string{"TOKEN=" + secret}))
+	step := dag.Steps[0]
+	ctx = runtime.WithDAGContext(ctx, runtime.GetDAGContext(ctx).StepContext(step))
+	ctx = runtime.WithEnv(ctx, runtime.NewEnv(ctx, step))
+	_, got := runtime.GetEnv(ctx).Scope.Get("TOKEN")
+	require.False(t, got, "the step does not get the secret")
+
+	notMet := &ir.Condition{Condition: secret, Expected: "nope"}
+	results, err := runtime.EvaluateConditions(ctx, nil, []*ir.Condition{notMet})
+	require.ErrorIs(t, err, runtime.ErrConditionNotMet)
+	require.NotContains(t, results[0].Error, secret)
+	require.NotContains(t, err.Error(), secret)
+}
+
 func TestEvalConditions_ValueMatchEvalRunsCommandSubstitution(t *testing.T) {
 	ctx := newTestContext()
 	err := evalConditions(ctx, []string{"sh"}, []*ir.Condition{

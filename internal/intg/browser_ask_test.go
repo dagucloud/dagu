@@ -198,7 +198,7 @@ steps:
 		api.AgentInteractionResponseRequest{Answers: &answers},
 	).ExpectStatus(http.StatusOK).Send(t)
 
-	status := waitForDAGRunStatus(t, server, dagName, runID, ir.Succeeded)
+	status := waitForBrowserRun(t, server, dagName, runID, ir.Succeeded)
 	after := nodeByName(t, status, "after")
 	stdout, err := os.ReadFile(after.Stdout)
 	require.NoError(t, err)
@@ -243,6 +243,31 @@ func waitForBrowserStep(t *testing.T, server test.Server, dagName, runID string,
 		time.Sleep(200 * time.Millisecond)
 	}
 	t.Fatalf("step login did not wait for input within the timeout")
+}
+
+// waitForBrowserRun waits for the run to end, allowing as long as
+// waitForBrowserStep for a browser on a loaded host, and fails with why the
+// run ended when it ends in another status.
+func waitForBrowserRun(t *testing.T, server test.Server, dagName, runID string, want ir.Status) *ir.DAGRunStatus {
+	t.Helper()
+	var status *ir.DAGRunStatus
+	deadline := time.Now().Add(intgTestTimeout(60 * time.Second))
+	for time.Now().Before(deadline) {
+		current, err := server.DAGRunMgr.GetSavedStatus(server.Context, ir.NewDAGRunRef(dagName, runID))
+		if err == nil && current != nil {
+			status = current
+			if status.Status.IsTerminal() {
+				require.Equalf(t, want, status.Status, "run %s ended in another status\n%s", runID, describeBrowserRun(status))
+				return status
+			}
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
+	if status == nil {
+		t.Fatalf("run %s saved no status within the timeout", runID)
+	}
+	t.Fatalf("run %s did not end within the timeout\n%s", runID, describeBrowserRun(status))
+	return nil
 }
 
 // describeBrowserRun reports why a run ended: its error, each step's status

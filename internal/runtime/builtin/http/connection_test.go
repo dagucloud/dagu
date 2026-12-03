@@ -271,6 +271,19 @@ func TestConnectionMicrosoft(t *testing.T) {
 	assert.Empty(t, srv.authorizations())
 }
 
+// An mcp connection's token is for its MCP server, so the step fails
+// before a request, naming the field and the consumer that takes it.
+func TestConnectionMCP(t *testing.T) {
+	t.Parallel()
+	srv := newAPIServer(t, func(w nethttp.ResponseWriter, _ *nethttp.Request) { _, _ = w.Write([]byte("ok")) })
+	source := srv.source()
+	source.conn.Provider = connection.ProviderMCP
+
+	_, _, err := runConnected(t, srv, source, get(srv.srv.URL+"/v1/items"))
+	require.ErrorContains(t, err, `http.request: connection "work": with.connection cannot use an mcp connection; its token is only for its MCP server, which mcp.call calls`)
+	assert.Empty(t, srv.authorizations())
+}
+
 // A redirect is followed only to HTTPS on the same host and port, also
 // when the connection binds the target. A refused target's path and query,
 // which may sign a link, stay out of the error.

@@ -27,10 +27,18 @@ type ReferenceField struct {
 	// "handler_on.exit". It is empty for ir.DAG-level fields.
 	OwnerStepPath string
 	Field         cmnvalue.Field
+	// runsCommand marks a field whose text runs as a command although
+	// Field.ReachesShell does not report it: a shell and its arguments, the
+	// command of a container, a condition with no expected value, and an
+	// eval, which Dagu reads for command substitution.
+	runsCommand bool
 	// topLevelStepIndex is the index into DAG.Steps of the top-level step that
 	// owns the field, including fields of foreach body steps. It is -1 for
 	// DAG-level and handler fields.
 	topLevelStepIndex int
+	// fixedToolInput marks a text of a fixed input of a DAG tool, which the
+	// child run gets as a param.
+	fixedToolInput bool
 }
 
 type referenceFieldWalker struct {
@@ -115,10 +123,10 @@ func (w *referenceFieldWalker) walkStep(path string, step ir.Step) {
 	if !literalJQFilter(step) {
 		w.walkStepCommands(path, step, base, command)
 	}
-	w.add(base.withPathValue(path+".shell", step.Shell).withField(cmnvalue.StepShellField(path + ".shell")))
+	w.add(base.withPathValue(path+".shell", step.Shell).withField(cmnvalue.StepShellField(path + ".shell")).asCommand(true))
 	for i, arg := range step.ShellArgs {
 		fieldPath := fmt.Sprintf("%s.shell_args[%d]", path, i)
-		w.add(base.withPathValue(fieldPath, arg).withField(cmnvalue.StepShellField(fieldPath)))
+		w.add(base.withPathValue(fieldPath, arg).withField(cmnvalue.StepShellField(fieldPath)).asCommand(true))
 	}
 
 	w.walkStringLeaves(path+".with", step.ExecutorConfig.Config, base.withField(registry.ConfigField(step, path+".with")))
@@ -137,7 +145,9 @@ func (w *referenceFieldWalker) walkStep(path string, step ir.Step) {
 	w.walkRepeatPolicy(path+".repeat_policy", step.RepeatPolicy, base)
 	if step.RepeatPolicy.Condition != nil {
 		fieldPath := path + ".repeat_policy.condition"
-		w.add(base.withPathValue(fieldPath, step.RepeatPolicy.Condition.Condition).withField(cmnvalue.ConditionValueField(fieldPath)))
+		w.add(base.withPathValue(fieldPath, step.RepeatPolicy.Condition.Condition).
+			withField(cmnvalue.ConditionValueField(fieldPath)).
+			asCommand(step.RepeatPolicy.Condition.RunsCommand()))
 		w.addNumericExpected(path+".repeat_policy.expected", step.RepeatPolicy.Condition.Expected, base)
 	}
 	w.walkSubDAG(path+".child_dag", step.SubDAG, base)
@@ -239,6 +249,27 @@ func (w *referenceFieldWalker) walkLLM(path string, llm *ir.LLMConfig, base Refe
 		w.add(base.withPathValue(modelPath+".name", model.Name).withField(cmnvalue.ExecutorConfigField(modelPath + ".name")))
 		w.add(base.withPathValue(modelPath+".base_url", model.BaseURL).withField(cmnvalue.ExecutorConfigField(modelPath + ".base_url")))
 	}
+	w.walkToolEntries(path+".dags", llm.ToolEntries, base)
+}
+
+// walkToolEntries adds the fields of the tool entries that the step resolves
+// when it starts: the fixed inputs of a DAG entry, with each text of an object
+// or list value. dagsPath is the path of the key dags.
+func (w *referenceFieldWalker) walkToolEntries(dagsPath string, entries []ir.ToolEntry, base ReferenceField) {
+	for i, entry := range entries {
+		if entry.Kind != ir.ToolEntryDAG {
+			continue
+		}
+		for _, name := range sortedKeys(entry.Params) {
+			if entry.Params[name].FromAI {
+				continue
+			}
+			fieldPath := fmt.Sprintf("%s[%d].params.%s", dagsPath, i, name)
+			input := base.withField(cmnvalue.WorkflowField(fieldPath))
+			input.fixedToolInput = true
+			w.walkStringLeaves(fieldPath, entry.Params[name].Value, input)
+		}
+	}
 }
 
 func (w *referenceFieldWalker) walkMessages(path string, messages []ir.PromptMessage, base ReferenceField) {
@@ -254,9 +285,11 @@ func (w *referenceFieldWalker) walkConditions(path string, conditions []*ir.Cond
 			continue
 		}
 		fieldPath := fmt.Sprintf("%s[%d].condition", path, i)
-		w.add(base.withPathValue(fieldPath, condition.Condition).withField(cmnvalue.ConditionValueField(fieldPath)))
+		w.add(base.withPathValue(fieldPath, condition.Condition).
+			withField(cmnvalue.ConditionValueField(fieldPath)).
+			asCommand(condition.RunsCommand()))
 		evalPath := fmt.Sprintf("%s[%d].eval", path, i)
-		w.add(base.withPathValue(evalPath, condition.Eval).withField(cmnvalue.ConditionEvalField(evalPath)))
+		w.add(base.withPathValue(evalPath, condition.Eval).withField(cmnvalue.ConditionEvalField(evalPath)).asCommand(true))
 		w.addNumericExpected(fmt.Sprintf("%s[%d].expected", path, i), condition.Expected, base)
 		for j, expected := range condition.ExpectedAny {
 			w.addNumericExpected(fmt.Sprintf("%s[%d].expected_any[%d]", path, i, j), expected, base)
@@ -358,7 +391,9 @@ func (w *referenceFieldWalker) walkContainer(path string, container *ir.Containe
 	}
 	for i, value := range container.Command {
 		fieldPath := fmt.Sprintf("%s.command[%d]", path, i)
-		w.add(base.withPathValue(fieldPath, value).withField(cmnvalue.DirectCommandField(fieldPath, cmnvalue.CommandContext{Target: cmnvalue.CommandTargetDocker})))
+		w.add(base.withPathValue(fieldPath, value).
+			withField(cmnvalue.DirectCommandField(fieldPath, cmnvalue.CommandContext{Target: cmnvalue.CommandTargetDocker})).
+			asCommand(true))
 	}
 	for i, value := range container.Shell {
 		fieldPath := fmt.Sprintf("%s.shell[%d]", path, i)
@@ -471,4 +506,16 @@ func (f ReferenceField) withField(field cmnvalue.Field) ReferenceField {
 func (f ReferenceField) withNoticePath(path string) ReferenceField {
 	f.noticePath = path
 	return f
+}
+
+func (f ReferenceField) asCommand(runs bool) ReferenceField {
+	f.runsCommand = runs
+	return f
+}
+
+// runsAsCommand reports whether Dagu runs the resolved text of the field as a
+// command or a script, or gives it to a shell or another interpreter, so text
+// inserted into it can act as code.
+func (f ReferenceField) runsAsCommand() bool {
+	return f.runsCommand || f.Field.ReachesShell()
 }

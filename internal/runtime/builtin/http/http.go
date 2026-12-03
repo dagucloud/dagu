@@ -612,6 +612,6 @@ func init() {
 		Command:    true,
 		Script:     true,
 		PathInputs: []string{"output", "files"},
-		Connection: stepConnection,
+		Connection: func(_ *ir.DAG, step ir.Step) string { return stepConnection(step) },
 	})
 }

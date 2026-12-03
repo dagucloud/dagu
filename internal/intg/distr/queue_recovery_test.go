@@ -182,6 +182,7 @@ steps:
 `, queueName, indentYAMLBlock(waitForReleaseFileScript(releaseFile), 6)),
 		withWorkerMaxActiveRuns(1),
 		withStaleThresholds(testStaleHeartbeatThreshold, testStaleLeaseThreshold),
+		withDispatchReservationTTL(testDispatchReservationTTL),
 		withZombieDetectionInterval(testZombieDetectorInterval),
 		withConfigMutator(func(c *config.Config) {
 			c.Queues.Config = []config.QueueConfig{{Name: queueName, MaxActiveRuns: 2}}
@@ -204,7 +205,7 @@ steps:
 	}
 	require.Eventually(t, oneRunningOneQueued, distrTestTimeout(15*time.Second), 100*time.Millisecond,
 		"both runs should leave the queue, one running and one waiting for the worker")
-	require.Never(t, func() bool { return !oneRunningOneQueued() }, 3*testStaleLeaseThreshold, 200*time.Millisecond,
+	require.Never(t, func() bool { return !oneRunningOneQueued() }, 3*testDispatchReservationTTL, 200*time.Millisecond,
 		"the waiting run should stay queued past the reservation TTL")
 
 	require.NoError(t, os.WriteFile(releaseFile, []byte("ok"), 0o600))

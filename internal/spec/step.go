@@ -146,6 +146,12 @@ type step struct {
 	// Approval configures a human approval gate after step execution.
 	Approval *approvalConfig `yaml:"approval,omitempty"`
 
+	// Secrets lists the names of the DAG secrets that the step gets (Spec 103).
+	Secrets []string `yaml:"secrets,omitempty"`
+	// Untrusted marks a step that runs code that an agent wrote or controls
+	// (Spec 103).
+	Untrusted *bool `yaml:"untrusted,omitempty"`
+
 	// Router configuration (type: router)
 	// Value is the expression to evaluate for routing
 	Value string `yaml:"value,omitempty"`
@@ -329,8 +335,18 @@ type llmConfig struct {
 	Stream *bool `yaml:"stream,omitempty"`
 	// Thinking enables extended thinking/reasoning mode.
 	Thinking *thinkingConfig `yaml:"thinking,omitempty"`
-	// Tools is a list of DAG names to use as callable tools.
-	Tools []string `yaml:"tools,omitempty"`
+	// DAGs lists the DAG tools. The loader parses the raw value.
+	DAGs any `yaml:"dags,omitempty"`
+	// Tools is the list form of the DAG tools, a list of DAG names. It is
+	// deprecated: the key dags replaces it. The loader parses the raw value.
+	Tools any `yaml:"tools,omitempty"`
+	// MaxTools limits the size of the effective tool catalog (default: the
+	// key agent_tools.max_tools of the configuration).
+	MaxTools *int `yaml:"max_tools,omitempty"`
+	// ToolResultMaxBytes limits one tool result sent to the model (default:
+	// the key agent_tools.tool_result_max_bytes of the configuration). Zero
+	// disables the limit.
+	ToolResultMaxBytes *int `yaml:"tool_result_max_bytes,omitempty"`
 	// MaxToolIterations limits tool calling rounds (default: 10).
 	MaxToolIterations *int `yaml:"max_tool_iterations,omitempty"`
 	// MaxContextTokens activates agent observation aging at this prompt size.
@@ -641,6 +657,7 @@ func (s *step) build(ctx stepBuildContext) (*ir.Step, error) {
 	// Final validators run after the executor type is determined
 	// Capabilities-based validators handle all execution type conflicts
 	errs = append(errs, runStepValidationStages(result)...)
+	errs = append(errs, buildStepTrust(s, result)...)
 
 	// Validate executor config against registered schema
 	// Only validate when config has actual values (not just initialized as empty map)
@@ -2628,6 +2645,9 @@ func parseForeachSteps(ctx stepBuildContext, value any, defs *defaults) ([]ir.St
 			return nil, ir.NewValidationError("foreach.steps", rawStep,
 				fmt.Errorf("foreach.steps[%d] must be an object, got %T", idx, rawStep))
 		}
+		if err := rejectStepTrustKeys(fmt.Sprintf("foreach.steps[%d]", idx), stepMap, "a step of foreach.steps", ""); err != nil {
+			return nil, err
+		}
 		builtStep, err := buildStepFromRaw(ctx, idx, stepMap, names, defs)
 		if err != nil {
 			return nil, ir.NewValidationError("foreach.steps", rawStep, err)
@@ -2794,6 +2814,18 @@ func llmConfigOf(cfg *llmConfig) (*ir.LLMConfig, error) {
 		return nil, err
 	}
 
+	tools, err := parseChatTools(cfg.DAGs, cfg.Tools, "llm")
+	if err != nil {
+		return nil, err
+	}
+	toolEntries, err := buildToolEntries(tools)
+	if err != nil {
+		return nil, err
+	}
+	if err := validateToolLimits(cfg); err != nil {
+		return nil, err
+	}
+
 	return &ir.LLMConfig{
 		Provider:          cfg.Provider,
 		Model:             modelString,
@@ -2807,12 +2839,28 @@ func llmConfigOf(cfg *llmConfig) (*ir.LLMConfig, error) {
 		ProviderOrder:     cfg.ProviderOrder,
 		Stream:            cfg.Stream,
 		Thinking:          thinking,
-		Tools:             cfg.Tools,
+		ToolEntries:       toolEntries,
 		MaxToolIterations: cfg.MaxToolIterations,
 		WebSearch:         buildWebSearchConfig(cfg.WebSearch),
 		Files:             cfg.Files.Values(),
 		MaxFileChars:      cfg.MaxFileChars,
+
+		MaxTools:           cfg.MaxTools,
+		ToolResultMaxBytes: cfg.ToolResultMaxBytes,
 	}, nil
+}
+
+// validateToolLimits checks the size limits of the tool catalog.
+func validateToolLimits(cfg *llmConfig) error {
+	if cfg.MaxTools != nil && *cfg.MaxTools < 1 {
+		return ir.NewValidationError("llm.max_tools", *cfg.MaxTools,
+			fmt.Errorf("max_tools must be at least 1"))
+	}
+	if cfg.ToolResultMaxBytes != nil && *cfg.ToolResultMaxBytes < 0 {
+		return ir.NewValidationError("llm.tool_result_max_bytes", *cfg.ToolResultMaxBytes,
+			fmt.Errorf("tool_result_max_bytes must not be negative; 0 disables the limit"))
+	}
+	return nil
 }
 
 func validateAgentLLMLimits(cfg *llmConfig, agentRoot bool) error {

@@ -1,0 +1,6 @@
+mail_accounts:
+  user@example.com:
+    imap: {host: imap.example.com}
+    connection: ${MAIL_CONNECTION}
+steps:
+  - run: "true"

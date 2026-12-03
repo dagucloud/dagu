@@ -13,7 +13,11 @@ import { cn } from '@/lib/utils';
 import { getResponsiveTitleClass } from '@/lib/text-utils';
 import { roleAtLeast } from '@/lib/workspaceAccess';
 import { defaultWorkspaceSelection } from '@/lib/workspace';
-import { UserRole, ViewSpecType } from '@/api/v1/schema';
+import {
+  ConnectionAttentionNotificationConnection,
+  UserRole,
+  ViewSpecType,
+} from '@/api/v1/schema';
 import {
   viewMatchesScope,
   viewScopeForSelection,
@@ -36,7 +40,10 @@ import { WorkspaceSelector } from './components/workspace/WorkspaceSelector';
 import { LanguageSelector } from './components/LanguageSelector';
 import { WorkspaceDeprecationNotice } from './components/WorkspaceDeprecationNotice';
 import { useI18n } from './i18n/I18nProvider';
-import { useNavigationSections } from './hooks/useNavigationSections';
+import {
+  type NavigationLink,
+  useNavigationSections,
+} from './hooks/useNavigationSections';
 import { useScrollFade } from './hooks/useScrollFade';
 import { useConnectionAttention } from '@/hooks/useConnectionAttention';
 import {
@@ -47,6 +54,8 @@ import {
 // The Connections item shows a badge while a connection needs reconnecting
 // or its sign-in ends within two days.
 const CONNECTIONS_PATH = '/connections';
+const NOTIFICATIONS_PATH = '/notifications';
+const NOTIFICATION_CHANNELS_PATH = '/notification-channels';
 
 type NavItemProps = {
   to: string;
@@ -64,6 +73,8 @@ type NavItemProps = {
    * item's text.
    */
   badge?: { title: string; label: string; warning?: boolean };
+  /** Keys the item when a badge changes its link. */
+  navKey?: string;
 };
 
 type MainListItemsProps = {
@@ -480,7 +491,7 @@ export const mainListItems = React.forwardRef<
     config.authMode !== 'builtin'
       ? config.permissions.writeDags
       : roleAtLeast(user?.role ?? null, UserRole.developer);
-  const { t } = useI18n();
+  const { t, ts } = useI18n();
   const navigation = useNavigationSections();
   const pinnedViewActive: Record<string, boolean> = {
     '/dags': isPinnedWorkflowViewActive,
@@ -525,10 +536,42 @@ export const mainListItems = React.forwardRef<
           },
         }
       : {};
+  // The notification connection belongs to no workspace, so the
+  // Notifications item carries its badge and opens the page that manages it.
+  const notificationTitle =
+    attention.notificationConnection ===
+    ConnectionAttentionNotificationConnection.needs_reconnect
+      ? ts('The notification connection needs reconnecting.')
+      : attention.notificationConnection ===
+          ConnectionAttentionNotificationConnection.refresh_token_expiring
+        ? ts(
+            'The notification connection’s sign-in ends within two days or has ended.'
+          )
+        : null;
+  const notificationsItem: Partial<
+    Pick<NavItemProps, 'to' | 'navKey' | 'badge'>
+  > = notificationTitle
+    ? {
+        to: NOTIFICATION_CHANNELS_PATH,
+        navKey: NOTIFICATIONS_PATH,
+        badge: {
+          title: notificationTitle,
+          label: `. ${notificationTitle}`,
+          warning:
+            attention.notificationConnection !==
+            ConnectionAttentionNotificationConnection.needs_reconnect,
+        },
+      }
+    : {};
   const navSections = navigation.sections.map((section) => ({
     ...section,
-    items: section.items.map((item) =>
-      item.to === CONNECTIONS_PATH ? { ...item, ...connectionsItem } : item
+    items: section.items.map(
+      (item): NavigationLink & Pick<NavItemProps, 'navKey' | 'badge'> =>
+        item.to === CONNECTIONS_PATH
+          ? { ...item, ...connectionsItem }
+          : item.to === NOTIFICATIONS_PATH
+            ? { ...item, ...notificationsItem }
+            : item
     ),
   }));
 
@@ -767,7 +810,7 @@ export const mainListItems = React.forwardRef<
                 <NavItem
                   // The path, without the query a badge may add, keeps the
                   // link, and its focus, when the badge comes and goes.
-                  key={item.to.split('?')[0]}
+                  key={item.navKey ?? item.to.split('?')[0]}
                   {...item}
                   isOpen={isOpen}
                   onClick={onNavItemClick}

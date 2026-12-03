@@ -235,36 +235,22 @@ func TestSecretsAPI_CreateRejectsDefaultWorkspaceSelector(t *testing.T) {
 	assert.Contains(t, rejected.Message, "workspace cannot be default")
 }
 
-// Only an administrator may create or change a secret under the reserved
-// prefix "ai/". A manager keeps full access to every other secret.
-func TestSecretsAPI_ReservedRefNeedsAdmin(t *testing.T) {
+// A manager who is not an administrator manages a secret whose ref starts
+// with "ai/" as any other secret.
+func TestSecretsAPI_ManagerManagesAIRef(t *testing.T) {
 	t.Parallel()
 	api, store := newSecretsTestAPI(t)
-	asRole := func(role auth.Role) context.Context {
-		return auth.WithUser(context.Background(), &auth.User{ID: "cloud:user-1", Role: role, AuthProvider: auth.AuthProviderCloud})
-	}
-	manager, admin := asRole(auth.RoleManager), asRole(auth.RoleAdmin)
+	manager := auth.WithUser(context.Background(), &auth.User{ID: "cloud:user-1", Role: auth.RoleManager, AuthProvider: auth.AuthProviderCloud})
 	value := "secret-value"
-	create := func(ctx context.Context, ref string) (string, error) {
-		resp, err := api.CreateSecret(ctx, apigen.CreateSecretRequestObject{
-			Body: &apigen.CreateSecretRequest{
-				Ref:          ref,
-				ProviderType: apigen.CreateSecretRequestProviderTypeDaguManaged,
-				Value:        &value,
-			},
-		})
-		if err := expectResponse[apigen.CreateSecret201JSONResponse](resp, err); err != nil {
-			return "", err
-		}
-		return resp.(apigen.CreateSecret201JSONResponse).Id, nil
-	}
-
-	_, err := create(manager, "ai/endpoint/anthropic")
-	requireForbidden(t, err)
-	reservedID, err := create(admin, "ai/endpoint/anthropic")
-	require.NoError(t, err)
-	plainID, err := create(manager, "prod/api-key")
-	require.NoError(t, err)
+	resp, err := api.CreateSecret(manager, apigen.CreateSecretRequestObject{
+		Body: &apigen.CreateSecretRequest{
+			Ref:          "ai/endpoint/anthropic",
+			ProviderType: apigen.CreateSecretRequestProviderTypeDaguManaged,
+			Value:        &value,
+		},
+	})
+	require.NoError(t, expectResponse[apigen.CreateSecret201JSONResponse](resp, err))
+	id := resp.(apigen.CreateSecret201JSONResponse).Id
 
 	description := "changed"
 	rotated := "rotated-value"
@@ -302,21 +288,9 @@ func TestSecretsAPI_ReservedRefNeedsAdmin(t *testing.T) {
 	}
 
 	for _, change := range changes {
-		requireForbidden(t, change.call(manager, reservedID), change.name)
-		require.NoError(t, change.call(manager, plainID), change.name)
+		require.NoError(t, change.call(manager, id), change.name)
 	}
-	kept, err := store.GetByID(context.Background(), reservedID)
-	require.NoError(t, err)
-	assert.Empty(t, kept.Description)
-	assert.Equal(t, secretpkg.StatusActive, kept.Status)
-	assert.Equal(t, 1, kept.CurrentVersion)
-	_, err = store.GetByID(context.Background(), plainID)
-	require.ErrorIs(t, err, secretpkg.ErrNotFound)
-
-	for _, change := range changes {
-		require.NoError(t, change.call(admin, reservedID), change.name)
-	}
-	_, err = store.GetByID(context.Background(), reservedID)
+	_, err = store.GetByID(context.Background(), id)
 	require.ErrorIs(t, err, secretpkg.ErrNotFound)
 }
 

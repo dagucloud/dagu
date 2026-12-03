@@ -408,9 +408,10 @@ func validateDispatchOperation(operation dispatch.DispatchOperation) error {
 }
 
 // checkProjectDispatch refuses to send a run of a project other than the
-// default one to a worker: a dispatch task does not carry its project, so
-// the coordinator would record the run in the default project. The run can
-// never be dispatched, so the refusal is a definition error.
+// default one to a worker: the executor does not put its project on the
+// dispatch task yet, so the coordinator would record the run in the default
+// project. The run can never be dispatched, so the refusal is a definition
+// error.
 func (e *DAGExecutor) checkProjectDispatch() error {
 	if err := project.RefuseOtherProject(e.project, project.ErrWorkerRun); err != nil {
 		return &dispatch.DefinitionError{Err: err}

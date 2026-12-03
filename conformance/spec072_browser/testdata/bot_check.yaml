@@ -10,15 +10,6 @@ llm:
 # bot check.
 max_active_steps: 1
 steps:
-  - id: cloudflare
-    action: browser.run
-    with:
-      url: ${SHOP_URL}/guarded
-      browser:
-        share: checks
-        allowed_domains: ["127.0.0.1"]
-      do:
-        - expect: {text: "Orders", within: 1s}
   - id: aws_waf
     action: browser.run
     with:

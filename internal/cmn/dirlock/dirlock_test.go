@@ -48,14 +48,20 @@ func TestNew(t *testing.T) {
 	})
 }
 
-func TestRetryableLockStateError_WindowsAccessDenied(t *testing.T) {
+// On Windows a lock directory that another process holds open, or is
+// deleting, fails with one of these errors, which means the lock is taken.
+func TestWindowsBusyFileErrorIsLockConflict(t *testing.T) {
 	if runtime.GOOS != "windows" {
 		t.Skip("Windows-specific lock error")
 	}
 
-	err := errors.New(`CreateFile C:\locks\.dagu_lock: Access is denied.`)
-
-	require.True(t, isRetryableLockStateError(err))
+	for _, message := range []string{
+		`CreateFile C:\locks\.dagu_lock: Access is denied.`,
+		`open C:\locks\.dagu_lock\owner: The process cannot access the file because it is being used by another process.`,
+		`remove C:\locks\.dagu_lock: A sharing violation occurred.`,
+	} {
+		require.ErrorIs(t, staleLockError(errors.New(message)), ErrLockConflict, message)
+	}
 }
 
 func TestTryLock(t *testing.T) {
@@ -1001,13 +1007,17 @@ func TestStaleTakeover_CleansAbandonedTempDirs(t *testing.T) {
 // while. The sweep must not eat into the new lock's lease: right after TryLock
 // returns, the lock must not look stale to other contenders.
 func TestStaleTakeover_SlowSweep(t *testing.T) {
-	const threshold = 200 * time.Millisecond
+	// A sweep that ran inside the lease would age the lock by at least the
+	// sleep, which exceeds the threshold, so a short margin is enough to catch
+	// it. A long threshold leaves slow file operations on a busy runner the
+	// time they need to finish the takeover without the lock looking stale.
+	const threshold = time.Second
 	dir := t.TempDir()
 	require.NoError(t, New(dir, nil).TryLock())
 	backdateLock(t, dir)
 
 	first := New(dir, &LockOptions{StaleThreshold: threshold}).(*dirLock)
-	first.beforeSweep = func() { time.Sleep(2 * threshold) }
+	first.beforeSweep = func() { time.Sleep(threshold + 100*time.Millisecond) }
 	require.NoError(t, first.TryLock())
 
 	second := New(dir, &LockOptions{StaleThreshold: threshold})

@@ -25,7 +25,8 @@ func newNotificationMonitor(cfg *config.Config, deps Dependencies) *chatbridge.N
 	if deps.NewNotificationLease != nil {
 		lease = deps.NewNotificationLease()
 	}
-	service := newNotificationService(cfg, deps.NotificationStore, deps.DAGRepository, deps.DAGRunRepository)
+	service := newNotificationService(cfg, deps.NotificationStore, deps.DAGRepository, deps.DAGRunRepository,
+		notificationservice.WithConnections(deps.NotificationConnections))
 	return chatbridge.NewNotificationMonitor(
 		deps.EventService,
 		deps.NotificationState,

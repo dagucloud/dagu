@@ -63,3 +63,52 @@ func TestUserAgentKeyFollowsChromePath(t *testing.T) {
 	assert.Equal(t, "/opt/chrome", userAgentKey(""))
 	assert.Equal(t, "/opt/edge", userAgentKey("/opt/edge"))
 }
+
+// A launch asks the executable again only once it reports another version
+// than the one its user agent was learned from. The browser's own user agent
+// tells the one it sends with a window, unless the browser was given one;
+// then a browser started for it alone tells it.
+func TestCheckUserAgent(t *testing.T) {
+	t.Parallel()
+
+	const headed = "Mozilla/5.0 Chrome/155.0.0.0"
+	kept := headedUserAgent{Executable: "/opt/chrome", Product: "Chrome/155.0.8059.80", UserAgent: headed}
+	updated := browserhost.Version{Product: "Chrome/156.0.8100.10", UserAgent: "Mozilla/5.0 HeadlessChrome/156.0.0.0"}
+	for name, tc := range map[string]struct {
+		known   headedUserAgent
+		version browserhost.Version
+		sent    string
+		want    userAgentCheck
+	}{
+		"kept for this version": {
+			known: kept, version: browserhost.Version{Product: kept.Product, UserAgent: headed}, sent: headed, want: userAgentHolds,
+		},
+		"none kept":                   {version: updated, want: userAgentFromVersion},
+		"given the kept one, updated": {known: kept, version: browserhost.Version{Product: updated.Product, UserAgent: headed}, sent: headed, want: userAgentFromProbe},
+		"with a window, updated":      {known: kept, version: updated, want: userAgentFromVersion},
+	} {
+		assert.Equal(t, tc.want, checkUserAgent(tc.known, tc.version, tc.sent), name)
+	}
+}
+
+// A browser without a window starts again only to send another user agent
+// than the one it sends; a browser with a window never does.
+func TestRestartsWith(t *testing.T) {
+	t.Parallel()
+
+	learned := headedUserAgent{Executable: "/opt/chrome", Product: "Chrome/155.0.8059.80", UserAgent: "Mozilla/5.0 Chrome/155.0.0.0"}
+	const outdated = "Mozilla/5.0 Chrome/1.0.0.0"
+	for name, tc := range map[string]struct {
+		headless bool
+		sent     string
+		version  browserhost.Version
+		want     bool
+	}{
+		"sending its own":         {headless: true, version: browserhost.Version{UserAgent: "Mozilla/5.0 HeadlessChrome/155.0.0.0"}, want: true},
+		"sending the learned one": {headless: true, sent: learned.UserAgent, version: browserhost.Version{UserAgent: learned.UserAgent}},
+		"sending an outdated one": {headless: true, sent: outdated, version: browserhost.Version{UserAgent: outdated}, want: true},
+		"with a window":           {version: browserhost.Version{UserAgent: "Mozilla/5.0 Chrome/156.0.0.0"}},
+	} {
+		assert.Equal(t, tc.want, restartsWith(tc.headless, learned, tc.sent, tc.version), name)
+	}
+}

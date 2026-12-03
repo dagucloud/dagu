@@ -267,8 +267,9 @@ func TestLoad_Env(t *testing.T) {
 			},
 			BaseEnv: cfg.Core.BaseEnv, // Dynamic, copy from actual
 		},
-		OpenCode: OpenCodeConfig{Executable: "opencode", EnvPassthrough: []string{}},
-		Browser:  BrowserConfig{SlotsDir: userBrowserSlotsDir(t)},
+		OpenCode:   OpenCodeConfig{Executable: "opencode", EnvPassthrough: []string{}},
+		Browser:    BrowserConfig{SlotsDir: userBrowserSlotsDir(t)},
+		AgentTools: defaultAgentTools(t),
 		Server: Server{
 			Host:         "test.example.com",
 			Port:         9876,
@@ -1218,8 +1219,9 @@ scheduler:
 			},
 			BaseEnv: cfg.Core.BaseEnv, // Dynamic, copy from actual
 		},
-		OpenCode: OpenCodeConfig{Executable: "opencode", EnvPassthrough: []string{}},
-		Browser:  BrowserConfig{SlotsDir: userBrowserSlotsDir(t)},
+		OpenCode:   OpenCodeConfig{Executable: "opencode", EnvPassthrough: []string{}},
+		Browser:    BrowserConfig{SlotsDir: userBrowserSlotsDir(t)},
+		AgentTools: defaultAgentTools(t),
 		Server: Server{
 			Host:              "0.0.0.0",
 			Port:              9090,
@@ -2030,6 +2032,14 @@ func loadWithEnv(t *testing.T, yamlContent string, env map[string]string) *Confi
 	}
 
 	return loadFromYAML(t, yamlContent)
+}
+
+// defaultAgentTools returns the block agent_tools of a file that has none.
+func defaultAgentTools(t *testing.T) AgentToolsConfig {
+	t.Helper()
+	cfg, err := parseAgentToolsConfig(nil)
+	require.NoError(t, err)
+	return cfg
 }
 
 func loadFromYAML(t *testing.T, yamlContent string) *Config {
@@ -2920,6 +2930,38 @@ auth:
 	err := testLoadWithError(t, WithConfigFile(configFile), WithService(ServiceServer))
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "read auth.basic.password_file:")
+}
+
+// A worker sees the same queue settings as other services, so a dag.enqueue
+// step on it fails with the worker restriction, not with disabled queues.
+func TestLoad_WorkerQueueConfig(t *testing.T) {
+	t.Run("Default", func(t *testing.T) {
+		cfg := testLoad(t, WithService(ServiceWorker))
+		assert.True(t, cfg.Queues.Enabled)
+	})
+
+	for _, enabled := range []bool{true, false} {
+		t.Run(fmt.Sprintf("enabled=%t", enabled), func(t *testing.T) {
+			configFile := filepath.Join(t.TempDir(), "config.yaml")
+			require.NoError(t, os.WriteFile(configFile, []byte(fmt.Sprintf(`
+queues:
+  enabled: %t
+  config:
+    - name: batch
+      max_concurrency: 2
+`, enabled)), 0o600))
+
+			cfg := testLoad(t, WithConfigFile(configFile), WithService(ServiceWorker))
+			assert.Equal(t, enabled, cfg.Queues.Enabled)
+			assert.Equal(t, []QueueConfig{{Name: "batch", MaxActiveRuns: 2}}, cfg.Queues.Config)
+			if enabled {
+				require.NotNil(t, cfg.FindQueueConfig("batch"))
+				assert.Equal(t, 2, cfg.QueueLimit("batch"))
+			} else {
+				assert.Nil(t, cfg.FindQueueConfig("batch"))
+			}
+		})
+	}
 }
 
 func TestLoad_MetricsAccess(t *testing.T) {

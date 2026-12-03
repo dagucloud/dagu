@@ -13,11 +13,8 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
-	"runtime"
-	"slices"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -162,10 +159,9 @@ func (f peerFixture) enrollWorker(t *testing.T, addr, invite, id string) (coordi
 // invite with their certificate and invite, and removes them through its
 // coordinator: a connected worker becomes removing, with finish or stop, and
 // one that is not connected is removed at once. A removal that names
-// another certificate is refused. A removing worker that holds no run is
-// revoked once its removal is 30 seconds old and then leaves the list; one
-// removed with stop that still holds its run is revoked when the 2-minute
-// wait ends (Spec 108 §REST API, §Removal, §Workers List).
+// another certificate is refused. When a removing worker is revoked is a
+// coordinator timer, which the coordinator's unit tests check on a fake
+// clock (Spec 108 §REST API, §Removal, §Workers List).
 func checkRemovals(t *testing.T, dagu *harness.Runner, peer peerFixture, services startAll) {
 	code, body := services.call(t, http.MethodPost, "/api/v1/workers/invites", `{"reusable": true}`)
 	require.Equal(t, http.StatusCreated, code, body)
@@ -225,18 +221,13 @@ func checkRemovals(t *testing.T, dagu *harness.Runner, peer peerFixture, service
 	}
 	code, body = remove("finish", certs["stop"], "finish")
 	assert.Equal(t, http.StatusConflict, code, body)
-	// The times around each call bracket when its removal began, so a slow
-	// reply does not move the deadlines checked below.
-	calledAt, repliedAt := map[string]time.Time{}, map[string]time.Time{}
 	for _, tt := range []struct{ id, runs, state string }{
 		{"finish", "finish", "removing"},
 		{"stop", "stop", "removing"},
 		{"idle", "finish", "removing"},
 		{"offline", "finish", "removed"},
 	} {
-		calledAt[tt.id] = time.Now()
 		code, body = remove(tt.id, certs[tt.id], tt.runs)
-		repliedAt[tt.id] = time.Now()
 		require.Equal(t, http.StatusOK, code, body)
 		assert.JSONEq(t, `{"state": "`+tt.state+`"}`, body, tt.id)
 	}
@@ -259,55 +250,6 @@ func checkRemovals(t *testing.T, dagu *harness.Runner, peer peerFixture, service
 	code, body = remove("offline", certs["offline"], "finish")
 	assert.Equal(t, http.StatusOK, code, body)
 	assert.JSONEq(t, `{"state": "removed"}`, body, "a retried removal answers removed")
-
-	// A heartbeat each second keeps the idle and stop workers connected
-	// while their removals wait. The idle worker holds no run: it is revoked
-	// at a heartbeat once its removal is 30 seconds old, and the list shows
-	// it until then.
-	listed := func(id string) bool {
-		var list struct {
-			Workers []listedWorker `json:"workers"`
-			Errors  []string       `json:"errors"`
-		}
-		require.NoError(t, services.get(callContext(t), "/api/v1/workers", &list))
-		require.Empty(t, list.Errors)
-		return slices.ContainsFunc(list.Workers, func(w listedWorker) bool { return w.ID == id })
-	}
-	idleDeadline := repliedAt["idle"].Add(removingMinimum + harness.WaitTimeout(t))
-	for listed("idle") {
-		_, _ = heartbeat("idle")
-		_, err := heartbeat("stop")
-		require.NoError(t, err, "the stop worker stays until its deadline")
-		require.True(t, time.Now().Before(idleDeadline), "the workers list still lists the removed worker")
-		time.Sleep(time.Second)
-	}
-	assert.GreaterOrEqual(t, time.Since(calledAt["idle"]), removingMinimum, "not revoked before 30 seconds in removing")
-	_, err = heartbeat("idle")
-	assert.Equal(t, codes.Unauthenticated, status.Code(err), "%v", err)
-	assert.Equal(t, "this worker was removed from the coordinator", status.Convert(err).Message())
-	if runtime.GOOS == "windows" {
-		// The deadline is a timer of the coordinator, the same on every
-		// system, so the 2-minute wait runs on the others only.
-		return
-	}
-
-	// The deadline wakes the coordinator at once; a heartbeat each second
-	// sees the revocation within a second of it.
-	const margin = 3 * time.Second
-	stopDeadline := repliedAt["stop"].Add(2*time.Minute + margin)
-	for {
-		_, err := heartbeat("stop")
-		refusedAt := time.Now()
-		if status.Code(err) == codes.Unauthenticated {
-			assert.Equal(t, "this worker was removed from the coordinator", status.Convert(err).Message())
-			assert.False(t, refusedAt.Before(calledAt["stop"].Add(2*time.Minute)), "held until the 2-minute wait ends")
-			assert.True(t, refusedAt.Before(stopDeadline), "removed by the deadline")
-			return
-		}
-		require.NoError(t, err)
-		require.True(t, refusedAt.Before(stopDeadline), "not removed by the deadline")
-		time.Sleep(time.Second)
-	}
 }
 
 // holdRun enqueues a run of a DAG that only the worker id takes, has the
@@ -337,6 +279,3 @@ func (s startAll) holdRun(t *testing.T, dagu *harness.Runner, worker coordinator
 	require.True(t, ack.Accepted, id)
 	return &coordinatorv1.RunningTask{DagName: "held_" + id, DagRunId: task.DagRunId, AttemptKey: task.AttemptKey}
 }
-
-// removingMinimum is how long a certificate stays removing at least.
-const removingMinimum = 30 * time.Second

@@ -81,6 +81,7 @@ import {
 } from '@/api/v1/schema';
 import { Link } from 'react-router-dom';
 import { I18nText } from '@/i18n/I18nText';
+import { NotificationConnectionPanel } from './NotificationConnection';
 import { I18nProps } from '@/i18n/I18nProps';
 import { useI18n } from '@/i18n/I18nProvider';
 
@@ -91,7 +92,8 @@ type NotificationRouteSetInput =
   components['schemas']['NotificationRouteSetInput'];
 
 type SMTPDraft = {
-  mode: 'password' | 'oauth';
+  // connection signs in through the notification connection.
+  mode: 'password' | 'oauth' | 'connection';
   host: string;
   port: string;
   username: string;
@@ -238,7 +240,7 @@ function smtpDraftFromAPI(settings: NotificationWorkspaceSettings): SMTPDraft {
     return { ...blankSMTPDraft };
   }
   return {
-    mode: smtp.oauth ? 'oauth' : 'password',
+    mode: smtp.connection ? 'connection' : smtp.oauth ? 'oauth' : 'password',
     host: smtp.host || '',
     port: smtp.port || '',
     username: smtp.username || '',
@@ -290,7 +292,7 @@ function routeSetInput(draft: DraftRouteSet): NotificationRouteSetInput {
 function smtpInput(draft: SMTPDraft) {
   const oauthDestination = smtpOAuthDestinations[draft.oauthProvider];
   const hasSMTP =
-    draft.mode === 'oauth' ||
+    draft.mode !== 'password' ||
     draft.host.trim() ||
     draft.port.trim() ||
     draft.username.trim() ||
@@ -322,6 +324,17 @@ function smtpInput(draft: SMTPDraft) {
           refreshToken: draft.refreshToken || undefined,
           serviceAccountJson: draft.serviceAccountJson || undefined,
         },
+      },
+    };
+  }
+  if (draft.mode === 'connection') {
+    return {
+      smtp: {
+        host: draft.host.trim() || undefined,
+        port: draft.port.trim() || undefined,
+        username: draft.username.trim() || undefined,
+        from: draft.from.trim() || undefined,
+        connection: true,
       },
     };
   }
@@ -1554,6 +1567,7 @@ function NotificationChannelsContent({ remoteNode }: { remoteNode: string }) {
   const client = useClient();
   const { ts } = useI18n();
   const appBarContext = useContext(AppBarContext);
+  const connectionsEnabled = useConfig().connectionsEnabled === true;
   const [smtpDraft, setSMTPDraft] = useState<SMTPDraft>(blankSMTPDraft);
   const [isSavingSettings, setIsSavingSettings] = useState(false);
   const [channels, setChannels] = useState<DraftChannel[]>([]);
@@ -1764,7 +1778,7 @@ function NotificationChannelsContent({ remoteNode }: { remoteNode: string }) {
                 </p>
                 <p className="break-all text-sm text-muted-foreground">
                   {emailConfigured
-                    ? `${savedSMTP?.oauth ? 'OAuth 2.0' : 'SMTP'} · ${savedSMTP?.host || ''} · ${ts('Port')} ${savedSMTP?.port || ''}`
+                    ? `${savedSMTP?.oauth ? 'OAuth 2.0' : savedSMTP?.connection ? ts('Connection') : 'SMTP'} · ${savedSMTP?.host || ''} · ${ts('Port')} ${savedSMTP?.port || ''}`
                     : ts(
                         'Configure email delivery before testing an email channel.'
                       )}
@@ -1776,6 +1790,12 @@ function NotificationChannelsContent({ remoteNode }: { remoteNode: string }) {
               <ChevronRight className="size-4" />
             </Button>
           </section>
+          {connectionsEnabled && remoteNode === 'local' && (
+            <NotificationConnectionPanel
+              smtpHost={savedSMTP?.host || ''}
+              usesConnection={!!savedSMTP?.connection}
+            />
+          )}
           <p className="flex flex-wrap items-start gap-2 text-sm text-muted-foreground">
             <Info className="size-4 shrink-0" />
             <I18nText
@@ -1838,10 +1858,10 @@ function NotificationChannelsContent({ remoteNode }: { remoteNode: string }) {
                       value={smtpDraft.mode}
                       onValueChange={(value) =>
                         setSMTPDraft((current) =>
-                          value === 'oauth'
+                          value === 'oauth' || value === 'connection'
                             ? {
                                 ...current,
-                                mode: 'oauth',
+                                mode: value,
                                 password: '',
                                 clearPassword: false,
                               }
@@ -1866,6 +1886,12 @@ function NotificationChannelsContent({ remoteNode }: { remoteNode: string }) {
                         <SelectItem value="oauth">
                           <I18nText text={'OAuth 2.0'} />
                         </SelectItem>
+                        {((connectionsEnabled && remoteNode === 'local') ||
+                          smtpDraft.mode === 'connection') && (
+                          <SelectItem value="connection">
+                            {ts('Notification connection')}
+                          </SelectItem>
+                        )}
                       </SelectContent>
                     </Select>
                   </div>
@@ -2038,7 +2064,7 @@ function NotificationChannelsContent({ remoteNode }: { remoteNode: string }) {
                       </label>
                     </I18nProps>
                   )}
-                  {smtpDraft.mode === 'oauth' && (
+                  {smtpDraft.mode !== 'password' && (
                     <I18nProps>
                       <label className="block space-y-2">
                         <span className="text-sm font-medium">

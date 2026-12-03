@@ -46,7 +46,7 @@ const (
 	ServiceScheduler
 
 	// ServiceWorker is the worker service that polls the coordinator for tasks.
-	// Requires: Core, Paths, Worker, Coordinator (peer config)
+	// Requires: Core, Paths, Worker, Coordinator (peer config), Queues
 	ServiceWorker
 
 	// ServiceCoordinator is the coordinator gRPC server for distributed execution.
@@ -151,7 +151,7 @@ var serviceRequirements = map[Service]ConfigSection{
 	ServiceNone:        SectionAll,
 	ServiceServer:      SectionServer | SectionScheduler | SectionCoordinator | SectionUI | SectionQueues | SectionMonitoring | SectionGitSync | SectionTunnel | SectionLicense | SectionProc,
 	ServiceScheduler:   SectionScheduler | SectionCoordinator | SectionQueues | SectionProc,
-	ServiceWorker:      SectionWorker | SectionCoordinator | SectionProc,
+	ServiceWorker:      SectionWorker | SectionCoordinator | SectionProc | SectionQueues,
 	ServiceCoordinator: SectionCoordinator | SectionProc,
 	ServiceAgent:       SectionQueues | SectionProc | SectionLicense,
 }
@@ -375,6 +375,9 @@ func NewConfigLoader(v *viper.Viper, options ...ConfigLoaderOption) *ConfigLoade
 // Load reads configuration files, applies defaults and environment overrides,
 // and returns a validated Config instance.
 func (l *ConfigLoader) Load() (*Config, error) {
+	if err := checkFileOnlyBlocks(); err != nil {
+		return nil, err
+	}
 	homeDir, err := getHomeDir()
 	if err != nil {
 		return nil, err
@@ -576,6 +579,12 @@ func (l *ConfigLoader) buildConfig(def Definition) (*Config, error) {
 	l.loadLegacyEnv(&cfg)
 	cfg.Paths.Explicit = l.explicitPaths(cfg.Paths, def)
 	if err := l.finalizePaths(&cfg); err != nil {
+		return nil, err
+	}
+	if err := l.loadUntrustedConfig(&cfg); err != nil {
+		return nil, err
+	}
+	if err := l.loadAgentToolsConfig(&cfg); err != nil {
 		return nil, err
 	}
 	if l.requires(SectionServer) {

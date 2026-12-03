@@ -6,7 +6,7 @@
 // lock, so callers on one host that need the same refresh cause one
 // provider request:
 //
-//	Token -> in-process cache, in run processes only
+//	Token -> in-process cache, in run processes and for notifications
 //	           |  miss
 //	           v
 //	         token state usable? -- yes --> return it
@@ -128,7 +128,9 @@ type Config struct {
 	// request that the cached token serves reads no state. A cached token
 	// counts as one the process holds: it is handed out until it falls
 	// below the minTTL asked for or is rejected, even after a reconnect or
-	// a status change. Only a run process sets it.
+	// a status change. A run process sets it, and so does the broker of a
+	// process's notifications, which come in bursts; the rest of a
+	// long-lived process reads the state on each request.
 	CacheTokens bool
 	// OnStatusChange, when set, receives each status change that the
 	// broker's own writes make, after the connection's lock is released.
@@ -461,20 +463,41 @@ func (b *Broker) refresh(ctx context.Context, conn *connection.Connection, app *
 		}
 		return token, GrantedScopes(token, grant.Scopes), nil
 	}
-	grant.RefreshToken = state.RefreshToken
+	token, err := refreshGrant(grant, app, conn, state.RefreshToken, state.GrantedScopes).Refresh(ctx, nil)
+	return token, nil, err
+}
+
+// refreshGrant returns grant, the requests of app's client, set to refresh
+// refreshToken of conn, whose grant holds scopes.
+func refreshGrant(grant oauthrefresh.Grant, app *connection.App, conn *connection.Connection, refreshToken string, scopes []string) oauthrefresh.Grant {
+	grant.RefreshToken = refreshToken
 	// Microsoft requires scopes on a refresh. Other providers grant the
 	// scopes of the original grant when none are sent (RFC 6749, section
 	// 6).
 	if app.Provider == connection.ProviderMicrosoft {
-		grant.Scopes = oauthrefresh.MicrosoftScopes(state.GrantedScopes)
+		grant.Scopes = oauthrefresh.MicrosoftScopes(scopes)
 	}
 	// The MCP authorization spec asks for the resource in every token
 	// request, so the server keeps issuing tokens for the MCP server alone.
 	if app.Provider == connection.ProviderMCP {
 		grant.Resource = conn.Resource
 	}
-	token, err := grant.Refresh(ctx, nil)
-	return token, nil, err
+	return grant
+}
+
+// Refresh asks app's token endpoint for a token of conn with refreshToken,
+// a grant that conn does not hold yet, as an import does. The token keeps
+// refreshToken unless the endpoint rotated it. Its error holds no secret.
+func Refresh(ctx context.Context, app *connection.App, conn *connection.Connection, refreshToken string) (*oauth2.Token, error) {
+	grant, err := tokenGrant(app)
+	if err != nil {
+		return nil, err
+	}
+	token, err := refreshGrant(grant, app, conn, refreshToken, conn.RequestedScopes()).Refresh(ctx, nil)
+	if err != nil {
+		return nil, errors.New(redact(err.Error(), refreshToken, app.ClientSecret))
+	}
+	return token, nil
 }
 
 // GrantedScopes returns the scopes that token, an answer to a request for

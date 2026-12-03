@@ -131,6 +131,10 @@ func newConnectionAuth(ctx context.Context, name, target string, base nethttp.Ro
 	if conn.Provider == connection.ProviderMicrosoft {
 		return nil, fmt.Errorf("connection %q: http.request cannot use a Microsoft connection yet", name)
 	}
+	// An mcp connection's token is minted for its MCP server alone.
+	if conn.Provider == connection.ProviderMCP {
+		return nil, fmt.Errorf("connection %q: with.connection cannot use an %s connection; its token is only for its MCP server, which mcp.call calls", name, connection.ProviderMCP)
+	}
 	u, err := url.Parse(target)
 	if err != nil || !conn.BindsURL(u) {
 		return nil, fmt.Errorf("connection %q: the token is sent only over HTTPS to the connection's bound hosts, and %s is not one", name, origin(target))

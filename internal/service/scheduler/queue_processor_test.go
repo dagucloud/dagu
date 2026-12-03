@@ -10,12 +10,15 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
+	"github.com/dagucloud/dagu/v2/internal/cmn/backoff"
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v2/internal/dagrun"
@@ -32,6 +35,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 )
 
 const freshDistributedTestThreshold = time.Hour
@@ -415,23 +420,64 @@ func TestQueueProcessor_RechecksDistributedCapacityAfterLeaseRelease(t *testing.
 	assert.Equal(t, int32(1), dispatcher.callCount.Load())
 }
 
+// A dispatch failure that changes no queue state parks the queue until the
+// fallback interval, also when a refusal only mentions a lost admission.
 func TestQueueProcessor_DefersUnchangedDistributedDispatchFailure(t *testing.T) {
-	f := newQueueFixture(t).withDAG("distributed-dispatch-error-dag", 1).
-		withProcessor(config.Queues{}).
-		simulateQueue(1, false)
-	dispatcher := &mockDispatcher{errFunc: func(int32) error {
-		return errors.New("dispatch unavailable")
-	}}
+	for name, dispatchErr := range map[string]error{
+		"unavailable": errors.New("dispatch unavailable"),
+		"other refusal": backoff.PermanentError(status.Error(codes.FailedPrecondition,
+			"missing dependency "+dispatch.ErrDispatchAdmissionNotFound.Error()+".txt")),
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newQueueFixture(t).withDAG("distributed-dispatch-error-dag", 1).
+				withProcessor(config.Queues{}).
+				simulateQueue(1, false)
+			dispatcher := &mockDispatcher{errFunc: func(int32) error { return dispatchErr }}
+			f.processor.dagExecutor = NewDAGExecutor(dispatcher, nil, config.ExecutionModeDistributed, "")
+			f.enqueueRuns(1)
+
+			f.processor.ProcessQueueItems(f.ctx, f.dag.Name)
+			f.processor.ProcessQueueItems(f.ctx, f.dag.Name)
+
+			assert.Equal(t, int32(1), dispatcher.callCount.Load())
+			items, err := f.queueStore.List(f.ctx, f.dag.Name)
+			require.NoError(t, err)
+			require.Len(t, items, 1)
+		})
+	}
+}
+
+// A coordinator that finds a queue admission expired deletes it and refuses
+// the handoff. Nothing about the queue's state changes after that, so the next
+// pass must dispatch the run again under a new admission.
+func TestQueueProcessor_RedispatchesAfterAdmissionExpires(t *testing.T) {
+	f := newQueueFixture(t).withDAG("expired-admission-dag", 1)
+	activeStore := store.NewActiveDistributedRunStore(file.NewCollection(filepath.Join(f.distributedDir, "active-runs")))
+	admissionStore := store.NewDispatchTaskStore(
+		file.NewCollection(f.distributedDir),
+		store.WithDispatchAdmissionLiveness(f.leaseStore, activeStore),
+	)
+	f.withProcessor(config.Queues{}, WithDispatchAdmissionStore(admissionStore)).simulateQueue(1, false)
+	dispatcher := &mockDispatcher{}
+	dispatcher.errFunc = func(call int32) error {
+		if call > 1 {
+			return nil
+		}
+		token := dispatcher.LastRequest().AdmissionReservationToken
+		assert.NoError(t, admissionStore.ReleaseAdmissionToken(f.ctx, token))
+		return backoff.PermanentError(fmt.Errorf("failed to dispatch task to coordinator test-coordinator: %w",
+			status.Error(codes.FailedPrecondition, "failed to enqueue task: "+dispatch.ErrDispatchAdmissionNotFound.Error())))
+	}
 	f.processor.dagExecutor = NewDAGExecutor(dispatcher, nil, config.ExecutionModeDistributed, "")
 	f.enqueueRuns(1)
 
 	f.processor.ProcessQueueItems(f.ctx, f.dag.Name)
 	f.processor.ProcessQueueItems(f.ctx, f.dag.Name)
 
-	assert.Equal(t, int32(1), dispatcher.callCount.Load())
+	assert.Equal(t, int32(2), dispatcher.callCount.Load())
 	items, err := f.queueStore.List(f.ctx, f.dag.Name)
 	require.NoError(t, err)
-	require.Len(t, items, 1)
+	assert.Empty(t, items)
 }
 
 func TestQueueProcessor_DistributedDispatchFailsRunOnDefinitionError(t *testing.T) {
@@ -765,6 +811,64 @@ func TestQueueProcessorParksQueueStateErrorsUntilGenerationChanges(t *testing.T)
 	procRepository.setState(1, nil)
 	processor.ProcessQueueItems(t.Context(), "main")
 	assert.Equal(t, int32(2), queueStore.scanCalls.Load(), "queue state recovery should restart the scan")
+}
+
+// A run's end wakes a pass at once, whether the loop is idle or holding a
+// wake to keep passes the minimum interval apart.
+func TestQueueProcessorPassesAtOnceWhenRunEnds(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		queueStore := &countingQueueListStore{}
+		processor := NewQueueProcessor(queueStore, nil, nil, nil, config.Queues{})
+		processor.Start(t.Context(), nil)
+		defer processor.Stop()
+		synctest.Wait()
+		require.Equal(t, int32(1), queueStore.lists.Load(), "the first pass runs at start")
+
+		processor.runEnded()
+		synctest.Wait()
+		require.Equal(t, int32(2), queueStore.lists.Load(), "an idle loop passes at once")
+
+		processor.wakeUp()
+		synctest.Wait()
+		require.Equal(t, int32(2), queueStore.lists.Load(), "another wake waits out the interval")
+
+		processor.runEnded()
+		synctest.Wait()
+		require.Equal(t, int32(3), queueStore.lists.Load(), "a held wake passes at once")
+	})
+}
+
+// The end of a run the processor launched wakes a pass at once.
+func TestQueueProcessorWakesAtOnceOnLaunchedRunEnd(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("launches a shell script as the executable")
+	}
+	executable := filepath.Join(t.TempDir(), "dagu")
+	require.NoError(t, os.WriteFile(executable, []byte("#!/bin/sh\nexit 1\n"), 0o700))
+	f := newQueueFixture(t).
+		withDAG("run-end-dag", 1).
+		withProcessor(config.Queues{}).
+		simulateQueue(1, false).
+		withExecutable(executable)
+	f.enqueueRunWithTrigger("run-1", ir.TriggerTypeManual)
+
+	f.processor.ProcessQueueItems(f.ctx, "run-end-dag")
+	select {
+	case <-f.processor.runEndCh:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the run's end woke no pass at once")
+	}
+}
+
+// countingQueueListStore has no queues and counts the passes that list them.
+type countingQueueListStore struct {
+	queuedomain.QueueStore
+	lists atomic.Int32
+}
+
+func (s *countingQueueListStore) QueueList(context.Context) ([]string, error) {
+	s.lists.Add(1)
+	return nil, nil
 }
 
 func TestWorkerEligibilityGenerationTracksRoutingChanges(t *testing.T) {

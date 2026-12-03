@@ -172,19 +172,27 @@ func (a *API) ValidateDAGSpecData(ctx context.Context, name, source string) (*ap
 	}
 
 	notices := a.specValueReferenceNotices(ctx, name, source)
-	hostIssues := a.hostCommandIssues(ctx, dag)
+	// These issues depend on the server, not only on the spec.
+	serverIssues := a.hostCommandIssues(ctx, dag)
+	// Only the connection checks read the document.
+	var doc map[string]any
+	if a.ConnectionsEnabled() {
+		doc = firstDocument([]byte(source))
+	}
+	serverIssues = append(serverIssues, a.connectionIssues(ctx, dag, doc)...)
+	serverIssues = append(serverIssues, a.oauthBlockIssues(doc)...)
 
 	response := &api.ValidateDAGSpec200JSONResponse{
 		Valid:                 len(errs) == 0,
 		Dag:                   details,
 		Errors:                errs,
-		Issues:                append(slices.Clip(buildValidationIssues(err, dag, notices)), hostIssues...),
+		Issues:                append(slices.Clip(buildValidationIssues(err, dag, notices)), serverIssues...),
 		ValueReferenceNotices: toAPIValueReferenceNotices(notices),
 		ReferenceScope:        buildReferenceScope(dag),
 	}
 	if dag != nil {
 		response.Warnings = slices.Clone(dag.BuildWarnings)
-		for _, issue := range hostIssues {
+		for _, issue := range serverIssues {
 			response.Warnings = append(response.Warnings, issue.Message)
 		}
 	}
@@ -285,9 +293,12 @@ func (a *API) DeleteDAG(ctx context.Context, request api.DeleteDAGRequestObject)
 		return nil, fmt.Errorf("error deleting DAG: %w", err)
 	}
 
-	if a.authService != nil && a.authService.HasWebhookStore() {
-		webhook, _ := a.authService.GetWebhookByDAGName(ctx, request.FileName)
-		if err := a.authService.DeleteWebhook(ctx, request.FileName); err != nil && !errors.Is(err, auth.ErrWebhookNotFound) {
+	webhooks, err := a.dagWebhooks(ctx)
+	if err != nil {
+		logger.Warn(ctx, "Failed to delete webhook for deleted DAG", tag.Name(request.FileName), tag.Error(err))
+	} else if webhooks != nil {
+		webhook, _ := webhooks.GetByDAGName(ctx, request.FileName)
+		if err := webhooks.DeleteByDAGName(ctx, request.FileName); err != nil && !errors.Is(err, auth.ErrWebhookNotFound) {
 			logger.Warn(ctx, "Failed to delete webhook for deleted DAG",
 				tag.Name(request.FileName),
 				tag.Error(err),
@@ -719,7 +730,7 @@ func (a *API) getDAGDetailsData(ctx context.Context, fileName string) (api.GetDA
 // env includes the env of the global base config, which only developers and
 // above may read.
 func (a *API) redactDAGEnvValues(ctx context.Context, details *api.DAGDetails) {
-	if details == nil || details.Env == nil || a.requireDeveloperOrAbove(ctx) == nil {
+	if details == nil || details.Env == nil || a.requireDeveloperInScope(ctx) == nil {
 		return
 	}
 	redacted := make([]string, len(*details.Env))
@@ -1714,8 +1725,10 @@ type startDAGRunOptions struct {
 	scheduleWindow ir.ScheduleWindow
 }
 
-// waitForDAGStatusChange waits until the DAG status transitions from NotStarted.
-// It returns false with nil error when the wait times out normally.
+// waitForDAGStatusChange waits until the run's saved status moves past
+// NotStarted, so a read of the run right after the start finds it; a run
+// can answer on its control socket before it saves a status. It returns
+// false with nil error when the wait times out normally.
 func (a *API) waitForDAGStatusChange(ctx context.Context, dag *ir.DAG, dagRunID string, timeout time.Duration) (bool, error) {
 	timer := time.NewTimer(timeout)
 	defer timer.Stop()
@@ -1730,7 +1743,7 @@ func (a *API) waitForDAGStatusChange(ctx context.Context, dag *ir.DAG, dagRunID 
 		default:
 		}
 
-		status, _ := a.dagRunMgr.GetCurrentStatus(ctx, dag, dagRunID)
+		status, _ := a.dagRunMgr.GetSavedStatus(ctx, ir.NewDAGRunRef(dag.Name, dagRunID))
 		if status != nil && status.Status != ir.NotStarted {
 			return true, nil
 		}

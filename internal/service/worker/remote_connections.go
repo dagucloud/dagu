@@ -49,7 +49,7 @@ var errCoordinatorUpgrade = errors.New("the coordinator must be upgraded to hand
 type remoteConnections struct {
 	client coordinator.ConnectionTokenClient
 	owner  serviceregistry.HostInfo
-	run    coordinator.SecretReferenceRun
+	run    coordinator.WorkerAttempt
 	// claimToken is the claim token of the run's task, which proves to the
 	// coordinator that the attempt was dispatched to this worker.
 	claimToken string
@@ -81,7 +81,7 @@ var (
 	_ rtagent.ConnectionChecker = (*remoteConnections)(nil)
 )
 
-func newRemoteConnections(client coordinator.ConnectionTokenClient, owner serviceregistry.HostInfo, run coordinator.SecretReferenceRun, claimToken string) *remoteConnections {
+func newRemoteConnections(client coordinator.ConnectionTokenClient, owner serviceregistry.HostInfo, run coordinator.WorkerAttempt, claimToken string) *remoteConnections {
 	return &remoteConnections{
 		client:     client,
 		owner:      owner,
