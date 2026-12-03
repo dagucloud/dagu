@@ -24,8 +24,17 @@ Implemented:
   configuration block `agent_tools`, and the stop at start when
   `DAGU_AGENT_TOOLS` exists. The catalog of DAG tools counts against
   `max_tools`.
+- The key `skills` in the `with` of a `chat.completion` step and in the
+  `llm` block, the tool `load_skill`, the section `Skills` of the system
+  message, and the errors of [Skill errors](#skill-errors). For now the DAG
+  that Dagu saves for the run holds the name, the description, the hash and
+  the body of each skill, so at most 20 bodies of 64 KiB for one step,
+  instead of a store of the versions. A dispatch to a worker of a DAG whose steps use
+  skills is refused, because the worker gets no skill yet.
 
-Not implemented yet: the keys `skills` and `tool_for`; the inline entry of
+Not implemented yet: the tool `read_skill_file`, the store of the versions
+of a skill, the transfer of a skill to a worker and the [Skill
+record](#skill-record); the key `tool_for`; the inline entry of
 `mcp_servers`; and every key of `agent.run`. Each change that implements a
 part of this spec updates this status.
 
@@ -135,7 +144,8 @@ The `skills` key is a list of skill names. Each item is a string. An object
 item is a validation error. A value that is not a list gives the same error on
 both actions: `skills must be a list of skill names`. An empty list is valid.
 The key is valid in the `with` of a `chat.completion` step, in the `with` of an
-`agent.run` step, and in the `llm` block. A step names at most 20 skills. Dagu
+`agent.run` step, and in the `llm` block. In the `llm` of another action, such
+as `browser.run`, it is a validation error. A step names at most 20 skills. Dagu
 counts the names before it reads a folder. A name that occurs twice counts
 once. The catalog of the skills is the lines `- <name>: <description>`. Its
 estimate is at most 2000 tokens: the size in bytes divided by 3.7, as for the
