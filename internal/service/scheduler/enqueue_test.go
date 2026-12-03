@@ -52,6 +52,7 @@ steps:
 		th.Config.Paths.ArtifactDir,
 		th.Config.Paths.BaseConfig,
 		"",
+		th.Config.Paths.DAGsDir,
 		"test-dag",
 		dag.DAG,
 		runID,
@@ -134,6 +135,7 @@ steps:
 				th.Config.Paths.ArtifactDir,
 				th.Config.Paths.BaseConfig,
 				"",
+				th.Config.Paths.DAGsDir,
 				dag.Name,
 				dag.DAG,
 				runID,
@@ -195,6 +197,7 @@ steps:
 		th.Config.Paths.ArtifactDir,
 		th.Config.Paths.BaseConfig,
 		"",
+		th.Config.Paths.DAGsDir,
 		metadataOnly.FileName(),
 		metadataOnly,
 		runID,
@@ -279,6 +282,7 @@ steps:
 			th.Config.Paths.ArtifactDir,
 			th.Config.Paths.BaseConfig,
 			workspaceBaseConfigDir,
+			th.Config.Paths.DAGsDir,
 			metadataOnly.FileName(),
 			metadataOnly,
 			runID,
@@ -338,6 +342,7 @@ steps:
 		th.Config.Paths.ArtifactDir,
 		th.Config.Paths.BaseConfig,
 		"",
+		th.Config.Paths.DAGsDir,
 		metadataOnly.FileName(),
 		metadataOnly,
 		runID,
@@ -357,4 +362,57 @@ steps:
 	status, err := attempt.ReadStatus(th.Context)
 	require.NoError(t, err)
 	assert.Equal(t, []string{"mode=full"}, status.ParamsList)
+}
+
+// The DAG of a queued catchup run holds the skills that the DAGs directory
+// gives, so the run does not read them again.
+func TestEnqueueCatchupRun_RehydratesSkills(t *testing.T) {
+	t.Parallel()
+
+	th := test.Setup(t)
+	folder := filepath.Join(th.Config.Paths.DAGsDir, spec.SkillsDirName, "tone")
+	require.NoError(t, os.MkdirAll(folder, 0o750))
+	require.NoError(t, os.WriteFile(filepath.Join(folder, "SKILL.md"),
+		[]byte("---\nname: tone\ndescription: Rules of the voice\n---\nBe kind.\n"), 0o600))
+	file := th.CreateDAGFile(t, th.Config.Paths.DAGsDir, "catchup-skills", []byte(`
+steps:
+  - id: ask
+    action: chat.completion
+    with:
+      provider: local
+      model: m
+      prompt: hi
+      skills: [tone]
+`))
+	metadataOnly, err := spec.Load(th.Context, file, spec.OnlyMetadata(), spec.WithoutEval(), spec.SkipSchemaValidation())
+	require.NoError(t, err)
+
+	runID := "catchup-run-skills"
+	err = scheduler.EnqueueCatchupRun(
+		th.Context,
+		th.DAGRunRepository,
+		th.QueueStore,
+		th.Config.Paths.LogDir,
+		th.Config.Paths.ArtifactDir,
+		th.Config.Paths.BaseConfig,
+		"",
+		th.Config.Paths.DAGsDir,
+		metadataOnly.FileName(),
+		metadataOnly,
+		runID,
+		ir.TriggerTypeCatchUp,
+		time.Date(2026, 2, 7, 12, 0, 0, 0, time.UTC),
+		ir.ScheduleWindow{},
+		"",
+		"",
+	)
+	require.NoError(t, err)
+
+	attempt, err := th.DAGRunRepository.FindAttempt(th.Context, ir.NewDAGRunRef(metadataOnly.Name, runID))
+	require.NoError(t, err)
+	persisted, err := attempt.ReadDAG(th.Context)
+	require.NoError(t, err)
+	require.Len(t, persisted.Steps, 1)
+	require.Len(t, persisted.Steps[0].LLM.Skills, 1)
+	assert.Equal(t, "Be kind.\n", persisted.Steps[0].LLM.Skills[0].Body)
 }

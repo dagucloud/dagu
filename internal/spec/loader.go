@@ -193,6 +193,15 @@ func SkipSchemaValidation() LoadOption {
 	}
 }
 
+// SkipSkillRead keeps the names of a skills list and reads no skill folder:
+// each skill holds its name only. It serves a load whose skills come from the
+// DAG of a stored run, or that never runs the steps.
+func SkipSkillRead() LoadOption {
+	return func(o *buildOpts) {
+		o.Flags |= buildFlagSkipSkillRead
+	}
+}
+
 // WithSkipBaseHandlers skips merging handlerOn from base config.
 // This is used for sub-DAG runs to prevent handler inheritance from base config.
 // Sub-DAGs should have their own handlers defined explicitly if needed.
@@ -584,6 +593,7 @@ func loadDAGsFromData(ctx buildContext, data []byte, filePath string, base *base
 		}
 	}
 
+	ctx.skillLoads = &skillLoads{}
 	ctx.sideFiles = &sideFileCollector{}
 	dags := make([]*ir.DAG, 0, len(docs))
 	for _, doc := range docs {
@@ -609,7 +619,7 @@ func loadDAGsFromData(ctx buildContext, data []byte, filePath string, base *base
 	}
 	sideFiles := ctx.sideFiles.list()
 	skillRefs := ctx.sideFiles.skillRefs()
-	skillWarnings := ctx.sideFiles.warningList()
+	skillWarnings := ctx.skillLoads.warningList()
 	for _, dag := range dags {
 		dag.SideFiles = sideFiles
 		dag.SkillRefs = skillRefs
@@ -1377,11 +1387,6 @@ func typedUnionDecodeHook() mapstructure.DecodeHookFunc {
 				return data, nil
 			}
 			return nil, errLLMEndpoint
-		}
-		if to == reflect.TypeFor[skillEntryList]() && data != nil {
-			if _, ok := data.([]any); !ok {
-				return nil, skillsListError(data)
-			}
 		}
 		if to == reflect.TypeFor[toolsConfig]() {
 			return decodeViaYAML[toolsConfig](data)

@@ -133,6 +133,7 @@ func EffectiveLLMConfig(cfg *ir.LLMConfig, model ir.ModelEntry) *ir.LLMConfig {
 		Stream:                cfg.Stream,
 		Thinking:              cfg.Thinking,
 		ToolEntries:           cfg.ToolEntries,
+		Skills:                cfg.Skills,
 		MaxTools:              cfg.MaxTools,
 		ToolResultMaxBytes:    cfg.ToolResultMaxBytes,
 		MaxToolIterations:     cfg.MaxToolIterations,

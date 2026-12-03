@@ -126,14 +126,8 @@ func newConnectionAuth(ctx context.Context, name, target string, base nethttp.Ro
 	if err != nil {
 		return nil, connectionError(name, err)
 	}
-	// A Microsoft connection has a token per resource, which its service
-	// presets select; a step asks for the only one.
-	if conn.Provider == connection.ProviderMicrosoft {
-		return nil, fmt.Errorf("connection %q: http.request cannot use a Microsoft connection yet", name)
-	}
-	// An mcp connection's token is minted for its MCP server alone.
-	if conn.Provider == connection.ProviderMCP {
-		return nil, fmt.Errorf("connection %q: with.connection cannot use an %s connection; its token is only for its MCP server, which mcp.call calls", name, connection.ProviderMCP)
+	if err := refuseProvider(conn.Provider); err != nil {
+		return nil, fmt.Errorf("connection %q: %w", name, err)
 	}
 	u, err := url.Parse(target)
 	if err != nil || !conn.BindsURL(u) {
@@ -207,6 +201,27 @@ func (a *connectionAuth) renew(ctx context.Context) error {
 		return connectionError(a.conn.Name, err)
 	}
 	a.keep(token)
+	return nil
+}
+
+// acceptsProvider reports whether http.request takes a connection of
+// provider.
+func acceptsProvider(provider connection.Provider) bool {
+	return refuseProvider(provider) == nil
+}
+
+// refuseProvider returns why http.request takes no connection of
+// provider, or nil when it takes one.
+func refuseProvider(provider connection.Provider) error {
+	// A Microsoft connection has a token per resource, which its service
+	// presets select; a step asks for the only one.
+	if provider == connection.ProviderMicrosoft {
+		return errors.New("http.request cannot use a Microsoft connection yet")
+	}
+	// An mcp connection's token is minted for its MCP server alone.
+	if provider == connection.ProviderMCP {
+		return fmt.Errorf("with.connection cannot use an %s connection; its token is only for its MCP server, which mcp.call calls", connection.ProviderMCP)
+	}
 	return nil
 }
 

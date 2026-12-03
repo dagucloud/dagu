@@ -275,6 +275,7 @@ type selectedStepsPlan struct {
 func (a *API) planSelectedSteps(ctx context.Context, dag *ir.DAG, req selectedStepsStart) (*selectedStepsPlan, error) {
 	dag, err := spec.ResolveRuntimeParams(ctx, dag, req.params, spec.ResolveRuntimeParamsOptions{
 		BaseConfig: a.config.Paths.BaseConfig,
+		DAGsDir:    a.config.Paths.DAGsDir,
 	})
 	if err != nil {
 		return nil, badSelectedStepsRequest(err.Error())

@@ -265,6 +265,34 @@ func TestPrepareBuildPlanInfersFileDependency(t *testing.T) {
 	assert.Equal(t, producerNode.Step().Outputs[0].Path, consumerNode.Step().Inputs[0].Path)
 }
 
+// The status writer marshals node snapshots while the runner prepares the
+// plan, so resolving build paths must not write through a snapshot taken
+// earlier.
+func TestPrepareBuildPlanKeepsEarlierSnapshots(t *testing.T) {
+	t.Parallel()
+
+	workingDir := t.TempDir()
+	plan, err := NewPlan(ir.Step{
+		ID:      "build",
+		Name:    "build",
+		Inputs:  []ir.StepInputDeclaration{{Name: "source", Path: "source.txt"}},
+		Outputs: []ir.StepOutputDeclaration{{Name: "artifact", Path: "artifact.txt"}},
+	})
+	require.NoError(t, err)
+	ctx := NewContext(context.Background(), &ir.DAG{
+		Name:       "build-test",
+		Type:       ir.TypeBuild,
+		WorkingDir: workingDir,
+	}, "run-1", filepath.Join(workingDir, "dag.log"))
+
+	snapshot := plan.NodeData()[0].Step
+	require.NoError(t, prepareBuildPlan(ctx, plan))
+
+	assert.Equal(t, "source.txt", snapshot.Inputs[0].Path)
+	assert.Equal(t, "artifact.txt", snapshot.Outputs[0].Path)
+	assert.NotEqual(t, "artifact.txt", plan.GetNodeByName("build").Step().Outputs[0].Path)
+}
+
 func TestRunner_StepRetryWithDownstreamIncludesInferredBuildDescendant(t *testing.T) {
 	t.Parallel()
 

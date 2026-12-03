@@ -53,7 +53,8 @@ func Resolve(ctx context.Context, dag *ir.DAG, params any, opts Options) (runtim
 	}
 
 	loadedEnv := resolved.Env
-	var additional []spec.LoadOption
+	// The reloads read Env and Params only, so they read no skill folder.
+	additional := []spec.LoadOption{spec.SkipSkillRead()}
 	if env := buildenv.ToMap(loadedEnv); len(env) > 0 {
 		additional = append(additional, spec.WithBuildEnvSnapshot(buildenv.Snapshot{
 			Env:             env,
@@ -95,7 +96,7 @@ func resolveRuntimeParams(
 	if !hasDAGSource(dag) {
 		return append([]string(nil), dag.Params...), nil
 	}
-	fresh, err := spec.ReloadRuntimeSnapshot(ctx, dag, params, opts)
+	fresh, err := spec.ReloadRuntimeSnapshot(ctx, dag, params, opts, spec.SkipSkillRead())
 	if err != nil {
 		return nil, err
 	}

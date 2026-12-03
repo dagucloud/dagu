@@ -302,6 +302,7 @@ func init() {
 		PathInputs:             []string{"attachments"},
 		ActionPublishesOutputs: publishesOutputs,
 		Connection:             stepConnection,
+		AcceptsConnection:      mailauth.Accepts,
 	})
 }
 

@@ -582,15 +582,9 @@ examples are added; names stay.`,
 		Example: `  dagu example                  List all available examples
   dagu example parallel-steps   Show the parallel-steps example
   dagu example 1                Show the first example`,
-		ValidArgs: func() []string {
-			args := make([]string, 0, 2*len(examples))
-			for _, e := range examples {
-				args = append(args, e.Name, strconv.Itoa(e.ID))
-			}
-			return args
-		}(),
-		Args: cobra.MaximumNArgs(1),
-		RunE: runExample,
+		ValidArgsFunction: completeExample,
+		Args:              cobra.MaximumNArgs(1),
+		RunE:              runExample,
 	}
 	registerFlag(cmd, configFlag)
 	registerFlag(cmd, daguHomeFlag)
@@ -607,6 +601,20 @@ examples are added; names stay.`,
 		help(c, args)
 	})
 	return cmd
+}
+
+// completeExample completes the names and numbers that 'dagu example'
+// shows, so the starter DAGs complete only while connections are on.
+func completeExample(cmd *cobra.Command, args []string, _ string) ([]string, cobra.ShellCompDirective) {
+	if len(args) > 0 {
+		return nil, cobra.ShellCompDirectiveNoFileComp
+	}
+	list := exampleList(exampleConnectionsEnabled(cmd))
+	names := make([]string, 0, 2*len(list))
+	for _, e := range list {
+		names = append(names, e.Name, strconv.Itoa(e.ID))
+	}
+	return names, cobra.ShellCompDirectiveNoFileComp
 }
 
 func runExample(cmd *cobra.Command, args []string) error {

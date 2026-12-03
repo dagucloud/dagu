@@ -178,6 +178,22 @@ func TestToDAGRunDetailsIncludesConnection(t *testing.T) {
 	assert.Nil(t, details.Nodes[1].Connection)
 }
 
+// A sub-DAG step's detail names the connections that caused its sub-DAG
+// runs to fail, so the parent run offers Reconnect.
+func TestToDAGRunDetailsIncludesConnectionCause(t *testing.T) {
+	t.Parallel()
+	details := ToDAGRunDetails(ir.DAGRunStatus{
+		Name: "test-dag", DAGRunID: "run-1",
+		Nodes: []*ir.Node{
+			{Step: ir.Step{Name: "fan-out"}, Status: ir.NodeFailed, ConnectionCause: []string{"work-google", "work-slack"}},
+			{Step: ir.Step{Name: "copy"}},
+		},
+	})
+
+	assert.Equal(t, &[]string{"work-google", "work-slack"}, details.Nodes[0].ConnectionCause)
+	assert.Nil(t, details.Nodes[1].ConnectionCause)
+}
+
 // A step's usage counts what the tools it ran reported, and names a tool
 // whose usage could not be read.
 func TestToDAGRunDetailsStepModelUsageSources(t *testing.T) {

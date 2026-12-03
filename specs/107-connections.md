@@ -40,7 +40,8 @@ Implemented so far:
 - [Using a Connection](#using-a-connection),
   [Confirmation Requests](#confirmation-requests), and [Masking](#masking)
   for `mcp.call`, in a local run and on a worker, with its
-  [Run Records](#run-records), shown on the run page. The
+  [Run Records](#run-records), shown on the run page, also on the parent
+  `call` or `parallel` step of a sub-DAG run that they failed. The
   `confirmation_required` error names Try it on the connection's page,
   `dagu connection call`, asking the provider's admin to change the
   confirmation rules, and `http.request` with a token from a
@@ -59,7 +60,8 @@ Implemented so far:
   local run and on a worker, with its [Run Records](#run-records) and
   [Masking](#masking). A step asks for the connection's only resource, so
   a Microsoft connection sends no token until the Microsoft presets land.
-  An `mcp` connection fails the step before any request.
+  An `mcp` connection fails the step before any request, without getting
+  a token.
 - `mail_accounts.<address>.connection`
   ([Declared Connections](#declared-connections),
   [Checks at Use](#checks-at-use), [Binding](#binding),
@@ -116,7 +118,9 @@ Implemented so far:
 - [CLI](#cli): `dagu connection providers`, `add google`, `add oauth2`,
   `add mcp`, `list`, `show`, `test`, `reconnect`, `remove`, `tools`,
   `call`, and `apps list` and `apps remove`, without `--notifications`,
-  through a remote context or this host's server.
+  through a remote context or this host's server. `add google` takes no
+  `--service-account` or `--subject` yet, and `add microsoft` comes with
+  the Microsoft presets.
 - [Import](#import) of a refresh token into an `oauth2` connection, in
   `POST /connections/{name}/import` and `dagu connection import --app`,
   on an existing `oauth2` app; no client file registers an app yet.
@@ -151,11 +155,13 @@ Implemented so far:
   grant, signing in through server callback or paste mode; loopback needs
   the CLI's listener. The connection page changes its scopes and bound
   hosts. A `device_code` connection on a `public` client with a device
-  URL signs in through [Device Code](#device-code) in the API and the
-  CLI; the UI does not start it yet.
+  URL signs in through [Device Code](#device-code) in the API, the CLI,
+  and the UI: the Custom OAuth2 tile registers a public client and offers
+  the grant, and Connect and Reconnect show the user code.
 - [MCP Read Targets](#mcp-read-targets), and `GET /connection-templates`
   with one `mcp.call` starter DAG for any connection, shown in the connect
-  dialog's last step and by `dagu example`. The getting started list
+  dialog's last step and by `dagu example`, whose shell completion names
+  it. The getting started list
   offers "Connect an account", done once the workspace has a connection
   that signed in, read from the count the navigation badge uses.
   `GET /connections` takes `page` and `perPage`.
@@ -199,7 +205,8 @@ they record otherwise,
 
 [Service Presets](#service-presets) lists the scope sets of the Google
 presets only. The parts that compile the Microsoft presets (C20 and C21)
-add their scope sets to that section.
+add their scope sets to that section. The binary compiles every Google
+preset but `mailbox`, which lands with the mail presets.
 
 A DAG that names no connection behaves as it does without this spec, with
 these exceptions:
@@ -771,7 +778,7 @@ starter (UI or CLI)          Dagu server                       provider
 | Cloud relay | No usable public URL, and an online license whose Dagu Cloud serves the relay | `<cloud_url>/oauth/callback` | `web` |
 | Loopback | The CLI runs where a browser can open | An `http://127.0.0.1` URL on a random port that the CLI listens on | `desktop` |
 | Paste | None of the above | A loopback URL that fails to load. The user pastes it into the UI or CLI | `desktop` |
-| Device code | A `device_code` connection, when the caller asks for it. `oauth2` now; Microsoft with its presets | None. The CLI shows a code to enter on another device | `public` |
+| Device code | A `device_code` connection, when the caller asks for it. `oauth2` now; Microsoft with its presets | None. The UI or the CLI shows a code to enter on another device | `public` |
 
 - The usable public URL is `public_url`, else the tunnel URL, else
   the UI's origin when the browser reaches Dagu at `localhost` or a
@@ -835,8 +842,8 @@ starter (UI or CLI)          Dagu server                       provider
   answered with `authorization_pending` or `slow_down`, or one that may
   pass, writes nothing.
 - A `POST .../authorization` for a `device_code` connection that names no
-  device code mode, as the UI's does, is refused with a message that
-  names `dagu connection reconnect`.
+  device code mode is refused with a message that names
+  `dagu connection reconnect`.
 - A process polls at most 16 device code sessions at once. A start beyond
   them is refused with `rate_limited`, and no session starts.
 - A session whose process stops is no longer polled, and expires.
@@ -952,8 +959,10 @@ Each of these fails the session.
 
 - `dagu connection import` and `POST /connections/{name}/import` create a
   connection from an existing refresh token, with no consent. The import
-  takes an existing app, or registers one from a client file, which needs
-  `admin`.
+  takes an existing `oauth2` app, the connection's scopes and bound
+  hosts, and the grant a reconnect signs in with, `authorization_code` or
+  `device_code`. Registering an app from a client file, which needs
+  `admin`, is not implemented yet.
 - The import fetches a token with the imported refresh token. When the
   provider accepts it, the connection is created `connected`, with
   `generation` 1, and `account`, `account_id`, and granted scopes read from
@@ -1097,12 +1106,17 @@ Token(connection, resource, minTTL) -> (access token, expiresIn)
   asks again when the token runs low.
 - Token export asks for 50 minutes.
 - A token refreshes only when its remaining life is shorter than the
-  effective `minTTL`, or after a rejection of the stored token.
+  effective `minTTL`, or after a rejection of the stored token obtained at
+  least a minute earlier.
 - A caller whose token a resource rejected reports that token. The broker
-  refreshes only while the reported token is still the stored one.
-  Otherwise the report causes no refresh: it returns the stored token, as
-  any token request does, refreshing only when that token's remaining life
-  is shorter than the effective `minTTL`.
+  refreshes only while the reported token is still the stored one and was
+  obtained at least a minute earlier. Otherwise the report causes no
+  refresh: it returns the stored token, as any token request does,
+  refreshing only when that token's remaining life is shorter than the
+  effective `minTTL`. A server that refuses a token that new refuses it for
+  a reason a refresh does not fix, such as a wrong username, so a server
+  that refuses every token causes at most one refresh per connection and
+  resource a minute.
 - A connection in `pending` or `needs_reconnect`, or whose app is
   `invalid`, fails at once, without calling the provider. A run process
   keeps using a token it already holds, as
@@ -1330,7 +1344,9 @@ the coordinator must be upgraded, and the run's other steps run.
 #### Masking
 
 - A token that a step uses is masked in the step's logs, run status, and
-  outputs, without becoming an environment variable.
+  outputs, without becoming an environment variable. A step whose consumer
+  refuses its connection's provider, such as `http.request` or mail with
+  an `mcp` connection, gets no token.
 - A token minted while the step runs, such as by a forced refresh, is
   masked from then on.
 - The stdout and stderr logs of every step of a run with at least one
@@ -1344,6 +1360,14 @@ the coordinator must be upgraded, and the run's other steps run.
 - Step output that a worker streams to the coordinator is masked as local
   output is.
 
+Masking covers what Dagu captures and stores: a step's stdout and stderr,
+its outputs, including a value read `from: file`, run status, step errors,
+and Dagu's logs. A file that a step writes itself, such as the response
+body that `http.request` writes to `with.output`, is the step's data and is
+not masked. Rewriting it would corrupt the file, and masking keeps the
+token out of Dagu's records, not from the DAG's author, who can read it
+through [Token Export](#token-export) when the connection allows it.
+
 ### Using a Connection
 
 The owning specs define each field. Every use follows these rules.
@@ -1351,6 +1375,8 @@ The owning specs define each field. Every use follows these rules.
 #### Rejected Tokens
 
 - A 401 whose token is the stored one causes one refresh and one retry.
+  When that token was obtained less than a minute earlier, the retry sends
+  it again without a refresh, as [Contract](#contract) states.
 - A 401 whose token is older than the stored one takes the stored token and
   retries once, without a refresh.
 - The grants `api_key` and `static` neither refresh nor retry. Specs 093
@@ -1365,16 +1391,16 @@ The owning specs define each field. Every use follows these rules.
 | --- | --- |
 | `mcp.call` | `connection` replaces `url` and `headers.Authorization`. With a `google` or `microsoft` connection, `server` names a preset. With an `mcp` connection, `server` is not allowed. A `url` must be on the bound hosts. `headers` may not set `Authorization`. An `auth` error carries the connection's name, and `reconnect_required` when it needs reconnecting |
 | `http.request` | The token is added only to an HTTPS request to a bound host. `connection` cannot be combined with `debug: true`, `skip_tls_verify: true`, `headers.Authorization`, `headers.Host`, or a URL in `command` or `args`. A 401 after a redirect is not resent. `connection` takes no `mcp` connection, whose token is only for its MCP server |
-| Mail accounts, a DAG's `smtp`, and the notification SMTP settings | `connection` replaces `oauth` and `password`, and takes a `google` or `microsoft` connection. A `provider` that differs from the connection's fails when the account is used. With `connection`, a mail account takes no `imap` or `smtp` block, and `smtp` takes no host or port. Gmail API actions need `gmail` with `write`. Google SMTP, Microsoft mail, and Microsoft SMTP need `mailbox` |
+| Mail accounts, a DAG's `smtp`, and the notification SMTP settings | `connection` replaces `oauth` and `password`. Until the mail presets land, it takes a connection of any provider but `microsoft` and `mcp`, such as a generic `oauth2` one, and the servers stay in the configuration: a mail account keeps its `imap` and `smtp` blocks, or its `provider`'s servers, and takes no `skip_tls_verify` or `tls_cert_sha256` in them; `smtp` keeps `host` and `port`, and needs `host` and `username`. Each server's host must be a bound host. A DAG's `smtp` without `port` uses 587. No address is checked against the connection's account. With the mail presets, a `google` or `microsoft` connection's presets give the servers: a mail account with one takes no `imap` or `smtp` block, `smtp` takes no host or port, a `provider` that differs from the connection's fails when the account is used, Gmail API actions need `gmail` with `write`, and Google SMTP, Microsoft mail, and Microsoft SMTP need `mailbox` |
 | `connection` secret provider | Works only when `allow_token_export` is set. The token stays valid for at least 50 minutes, or half the provider's token lifetime when that is shorter. Its value is masked like any secret. `options.service`, when set, names one of the connection's services; for a Microsoft connection it selects the resource. No other option is allowed |
 
 - Every `mcp.call`, with or without a connection, fails on HTTP 429 with
   kind `rate_limited`, the provider's message, and any `Retry-After`.
-- A mail address fits a connection when it is the account of a Google user
-  connection, the `subject` of a service account or client credentials
-  connection, or any address a Microsoft delegated connection can open,
-  which Microsoft enforces. A step's `from` on a Google user connection may
-  name a send-as address of the account.
+- With the mail presets, a mail address fits a connection when it is the
+  account of a Google user connection, the `subject` of a service account
+  or client credentials connection, or any address a Microsoft delegated
+  connection can open, which Microsoft enforces. A step's `from` on a
+  Google user connection may name a send-as address of the account.
 - An address that does not fit fails the step or notification, and the
   error names the address and the account or `subject`.
 
@@ -1518,12 +1544,13 @@ dagu connection add google NAME --service-account KEY --subject ADDRESS
 dagu connection add google NAME --app APP --subject ADDRESS
 dagu connection add microsoft NAME --services mail,calendar [--device-code]
 dagu connection add mcp NAME --url URL [--app APP | --client cimd|dcr] [--scopes a,b] [--no-browser]
-dagu connection add oauth2 [NAME] --scopes a,b --bound-host HOST [--grant client_credentials | --device-code] \
+dagu connection add oauth2 [NAME] --scopes a,b --bound-host HOST \
+    [--grant authorization_code|device_code|client_credentials | --device-code] \
     [--app APP | --token-url URL [--authorize-url URL] [--revoke-url URL] [--device-url URL] --client-id ID \
     [--client-secret-stdin] [--client-type web|desktop] [--no-pkce] [--token-auth basic|post]] \
     [--no-browser]
-dagu connection import NAME --provider P --client-file FILE --refresh-token-stdin
-dagu connection import NAME --app APP --scopes a,b --bound-host HOST [--device-code] [--refresh-token-stdin]
+dagu connection import NAME --app APP --scopes a,b --bound-host HOST [--device-code] [--refresh-token-stdin] \
+    [--workspace W]
 dagu connection list
 dagu connection show NAME
 dagu connection test NAME
@@ -1535,9 +1562,18 @@ dagu connection apps list
 dagu connection apps remove APP
 ```
 
+- `add microsoft`, `add google` with `--service-account` or `--subject`,
+  and `--notifications` are not implemented yet, as [Status](#status)
+  states.
 - `connections` is an alias of `connection`.
 - A command acts in the context's workspace, or in the one `--workspace`
   names. `--notifications` acts on the notification connection.
+- `--scopes` separates scopes with commas or spaces, and repeats; empty
+  and repeated scopes are dropped.
+- `import` takes an existing `oauth2` app with `--app`, the connection's
+  scopes and bound hosts, and, with `--device-code`, a reconnect in
+  device code mode. It reads the refresh token without echo on a
+  terminal, and from a redirected stdin only with `--refresh-token-stdin`.
 - The group works against a remote server through a context. With the
   local context it calls the REST API of the server that the host's
   configuration describes, at `localhost` when that server binds every
@@ -1569,11 +1605,12 @@ dagu connection apps remove APP
   loopback mode needs a browser on the CLI's host, and for a `public`
   client, which signs in in device code mode. Another client takes the
   server's choice.
-- `add oauth2 --device-code` creates a `device_code` connection, and with
-  the endpoint flags registers a `public` client with `--device-url` and
-  no secret. In device code mode, `add` and `reconnect` print the
-  verification URI and the user code, and the URI that holds the code
-  when it differs, and wait for the session as in other modes.
+- `add oauth2 --device-code`, or `--grant device_code`, creates a
+  `device_code` connection, and with the endpoint flags registers a
+  `public` client with `--device-url` and no secret. In device code
+  mode, `add` and `reconnect` print the verification URI and the user
+  code, and the URI that holds the code when it differs, and wait for
+  the session as in other modes.
 - Until the account is confirmed, an interrupt, a declined account, or a
   failure that ends the CLI's wait cancels the session, which discards
   its tokens. A cancel that does not arrive leaves them until a request
@@ -1605,6 +1642,14 @@ dagu connection apps remove APP
 - The consent popup opens before any request, so a browser does not block
   it. A blocked popup falls back to a link. Copy sign-in link gives the
   authorization URL to the account's owner.
+- Scope fields split scopes only at whitespace, since an RFC 6749 scope
+  may hold a comma, and warn on a scope that holds one. The CLI's
+  `--scopes` also splits at commas.
+- Connect and Reconnect of a `device_code` connection open no popup. They
+  show the user code and the verification URI, each with a copy button,
+  and a link to the URI, and read the session as server callback mode
+  does until the server's poll moves it on. A denied or expired code, and
+  a start beyond the 16 sessions, each say so.
 - Try it asks before calling a tool that is not marked read-only.
 - The Connections navigation item shows a badge while any connection the
   user can see needs reconnecting, or is connected with a refresh token
@@ -1631,7 +1676,12 @@ dagu connection apps remove APP
   keeps working.
 - The run page shows the connection and account of each step that used
   one, and Reconnect next to a step that failed with
-  `reconnect_required`.
+  `reconnect_required`. A `call` or `parallel` step, or a step with nodes,
+  whose node status records the connections that failed its sub-DAG runs
+  ([Run Records](#run-records)) shows each of those connections once, with
+  Reconnect and a link to its sub-runs, or, for a step with nodes, to its
+  node runs.
+  Reconnect shows only to a user who may reconnect the connection.
 
 ### MCP Read Targets
 
@@ -1768,9 +1818,14 @@ Token issuance is not audited. No audit entry holds a secret.
   `http.request` URL off the bound hosts or not HTTPS, or a Google MCP
   preset on a user connection whose app lacks `agent`, fails the run before
   its first step, naming the connection.
-- A mail account with `connection` and an `imap` or `smtp` block, or an
-  `smtp` with `connection` and a host or port, fails validation, naming the
-  field.
+- A mail account with `connection` and `password` or `oauth`, or with
+  `skip_tls_verify` or `tls_cert_sha256` in its `imap` or `smtp` block,
+  fails validation, naming the field. So does an `smtp` with `connection`
+  and `password` or `oauth`, or, until the mail presets land, without
+  `host` or `username`. With the mail presets, a mail account with a
+  `google` or `microsoft` connection and an `imap` or `smtp` block, or
+  such an `smtp` with a host or port, fails the step or notification that
+  uses it, naming the field.
 - An `mcp.call` with `connection` and a `headers.Authorization`, or an
   `http.request` with `connection` and `debug: true`,
   `skip_tls_verify: true`, `headers.Authorization`, `headers.Host`, or a
@@ -1910,6 +1965,36 @@ resolution, naming `work-google`. With it, `GOOGLE_TOKEN` holds a token
 valid for at least 50 minutes, and its value is masked in the step's log.
 
 ### Mail
+
+Until the mail presets land, a mail account and `smtp` name their
+servers. Here `ops-imap` is an `oauth2` connection in `ops` whose bound
+hosts are `imap.example.com` and `smtp.example.com`:
+
+```yaml
+labels:
+  - workspace=ops
+mail_accounts:
+  ops@example.com:
+    connection: ops-imap
+    imap:
+      host: imap.example.com
+    smtp:
+      host: smtp.example.com
+smtp:
+  connection: ops-imap
+  host: smtp.example.com
+  username: ops@example.com
+```
+
+- Mail actions for `ops@example.com` sign in with `ops-imap`'s token to
+  `imap.example.com:993` and `smtp.example.com:465` over TLS, and a
+  `mail.send` without `with.mailbox` to `smtp.example.com:587` over
+  STARTTLS, each with a verified certificate.
+- A server whose host is not one of `ops-imap`'s bound hosts fails the
+  step that uses it before the server receives a token.
+- Without `host` or `username`, the DAG's `smtp` fails validation.
+
+With the mail presets, a `google` connection's presets give the servers:
 
 ```yaml
 labels:

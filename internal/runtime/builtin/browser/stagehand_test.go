@@ -1037,6 +1037,11 @@ func gatedAnswer() (answer func(context.Context), release func()) {
 	return answer, sync.OnceFunc(func() { close(gate) })
 }
 
+// heldPressTimeout is the timeout of a press that ends while the window it
+// opened is still held. The press waits out the window until then, so the
+// timeout is short, but a loaded host can take over a second to press.
+const heldPressTimeout = 5 * time.Second
+
 // windowedSearchPress replays a press on a button of serveWindowedSearch's
 // menu frame, given by its position.
 func windowedSearchPress(ctx context.Context, eng engine, button int, timeout time.Duration) error {
@@ -1121,7 +1126,7 @@ func TestStagehandSearchingWindowWaitEndsWithTimeout(t *testing.T) {
 	searchCtx, cancelSearch := context.WithCancel(t.Context())
 	defer cancelSearch()
 	searched := make(chan error, 1)
-	go func() { searched <- windowedSearchPress(searchCtx, eng, 1, timeout) }()
+	go func() { searched <- windowedSearchPress(searchCtx, eng, 1, heldPressTimeout) }()
 	// The answer is held until release below, so a search that returns before
 	// then stopped waiting for it at its timeout. The minute only keeps a
 	// search that waits for the answer from hanging the test.
@@ -1145,7 +1150,7 @@ func TestStagehandSearchingWindowWaitEndsWithTimeout(t *testing.T) {
 	require.NoError(t, err)
 	assert.Contains(t, snap.Tree, "Choose region", "the page that searched")
 	assert.NotContains(t, snap.Tree, "Searching")
-	require.NoError(t, windowedSearchPress(t.Context(), eng, 4, timeout), "a press on the page that searched")
+	require.NoError(t, windowedSearchPress(t.Context(), eng, 4, heldPressTimeout), "a press on the page that searched")
 	text, err := eng.PageText(t.Context())
 	require.NoError(t, err)
 	assert.Contains(t, text, "Marked")
@@ -1332,7 +1337,7 @@ func TestStagehandHeldWindowLetGoAfterItsLoad(t *testing.T) {
 	eng.(*stagehandEngine).settleWait = 200 * time.Millisecond
 
 	// The press ends with its timeout while the window is still held.
-	require.NoError(t, windowedSearchPress(t.Context(), eng, 1, time.Second))
+	require.NoError(t, windowedSearchPress(t.Context(), eng, 1, heldPressTimeout))
 	release()
 	select {
 	case <-refreshing:

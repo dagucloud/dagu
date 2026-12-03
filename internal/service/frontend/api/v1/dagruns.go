@@ -4064,6 +4064,7 @@ type runQueue struct {
 	logDir      string
 	artifactDir string
 	baseConfig  string
+	dagsDir     string
 }
 
 func (a *API) defaultRunQueue() runQueue {
@@ -4074,6 +4075,7 @@ func (a *API) defaultRunQueue() runQueue {
 		logDir:      logDir,
 		artifactDir: artifactDir,
 		baseConfig:  a.config.Paths.BaseConfig,
+		dagsDir:     a.config.Paths.DAGsDir,
 	}
 }
 
@@ -4094,6 +4096,7 @@ func (a *API) enqueuePreparedDAGRunIn(
 ) error {
 	resolvedDAG, err := spec.ResolveRuntimeParams(ctx, dag, params, spec.ResolveRuntimeParamsOptions{
 		BaseConfig: target.baseConfig,
+		DAGsDir:    target.dagsDir,
 	})
 	if err != nil {
 		return &Error{

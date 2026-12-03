@@ -6,163 +6,154 @@ package spec
 import (
 	"errors"
 	"fmt"
+	"io/fs"
 	"path/filepath"
 	"slices"
 	"strings"
 
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/skill"
-	"github.com/goccy/go-yaml"
 )
 
 // SkillsDirName is the name of the directory, at the root of a DAG
 // directory, that holds the skill folders. DAG discovery does not enter it.
 const SkillsDirName = "skills"
 
-// SkillFileName is the name of the file that defines a skill. It is in the
-// folder of the skill.
-const SkillFileName = skill.FileName
+// skillLoads keeps the skills that the build of one file reads. Each
+// document of the file shares it, so a skill that several steps list is read
+// once and its warnings join the DAG once.
+type skillLoads struct {
+	entries  map[string]ir.SkillEntry
+	warnings []string
+}
 
-// skillResolver returns the checked skill that the name gives.
-type skillResolver func(name string) (*skill.Skill, error)
+// lookup returns a skill that the build has read. A nil set holds none.
+func (l *skillLoads) lookup(name string) (ir.SkillEntry, bool) {
+	if l == nil {
+		return ir.SkillEntry{}, false
+	}
+	entry, ok := l.entries[name]
+	return entry, ok
+}
 
-// newSkillResolver reads skill folders from the skills directory that the
-// search of the DAG being built finds. The result of a name is cached for the
-// build of one DAG only.
-func newSkillResolver(ctx buildContext) skillResolver {
-	cache := make(map[string]*skill.Skill)
-	return func(name string) (*skill.Skill, error) {
-		if sk, ok := cache[name]; ok {
-			return sk, nil
-		}
-		sk, err := loadSkill(ctx, name)
-		if err != nil {
-			return nil, err
-		}
-		cache[name] = sk
-		return sk, nil
+// add keeps a skill and its warnings. A nil set keeps nothing.
+func (l *skillLoads) add(entry ir.SkillEntry, warnings []skill.Issue) {
+	if l == nil {
+		return
+	}
+	if l.entries == nil {
+		l.entries = make(map[string]ir.SkillEntry)
+	}
+	l.entries[entry.Name] = entry
+	for _, issue := range warnings {
+		l.warnings = append(l.warnings, fmt.Sprintf("skill %q: %s", entry.Name, issue.String()))
 	}
 }
 
-// loadSkill reads the folder <skills directory>/<name>. A skill that is not in
-// the format of Spec 096 is refused. The error names the skill, the file and
-// the rule, and the folders that Dagu searched.
-func loadSkill(ctx buildContext, name string) (*skill.Skill, error) {
-	if !skill.IsSafeFolderName(name) {
-		return nil, fmt.Errorf("skill name %q is not a valid skill name: %s", name, skill.NamePattern)
+// warningList returns the warnings of the skills read so far.
+func (l *skillLoads) warningList() []string {
+	if l == nil {
+		return nil
 	}
-	dirs, found := sideDirs(ctx, SkillsDirName)
-	if found == "" {
-		return nil, fmt.Errorf("skill %q: no folder %s/%s; Dagu searched %s",
-			name, name, SkillFileName, searchedList(dirs))
-	}
-	sk, err := skill.Read(filepath.Join(found, name))
-	if err != nil {
-		if errors.Is(err, skill.ErrNotFound) {
-			return nil, fmt.Errorf("skill %q: no folder %s; Dagu searched %s",
-				name, filepath.Join(found, name), searchedList(dirs))
-		}
-		return nil, fmt.Errorf("skill %q: %w", name, err)
-	}
-	if err := sk.Err(); err != nil {
-		return nil, fmt.Errorf("%w (folder %s; Dagu searched %s)", err, sk.Dir, searchedList(dirs))
-	}
-	for _, f := range sk.Files {
-		ctx.sideFiles.add(filepath.Join(sk.Dir, filepath.FromSlash(f.Path)))
-	}
-	warnings := make([]string, 0, len(sk.Warnings()))
-	for _, w := range sk.Warnings() {
-		warnings = append(warnings, fmt.Sprintf("skill %q: %s", name, w.String()))
-	}
-	ctx.sideFiles.addSkill(ir.SkillRef{Name: name, Dir: sk.Dir, Hash: sk.Hash}, warnings)
-	return sk, nil
+	return slices.Clone(l.warnings)
 }
 
-// skillEntryList holds the raw items of a skills list. The loader parses them
-// once the build context is known.
-type skillEntryList []any
-
-// UnmarshalYAML implements BytesUnmarshaler for goccy/go-yaml.
-func (l *skillEntryList) UnmarshalYAML(data []byte) error {
-	var raw any
-	if err := yaml.Unmarshal(data, &raw); err != nil {
-		return fmt.Errorf("skills unmarshal error: %w", err)
+// parseSkillEntries reads the value of a key skills and loads each skill from
+// the skills directory of the DAGs directory (Spec 090, "Skill files"). An item
+// MUST be a skill name. A name that occurs more than once is listed once: the
+// first entry wins. The names are counted before any folder is read.
+func parseSkillEntries(ctx buildContext, raw any, path string) ([]ir.SkillEntry, error) {
+	if raw == nil {
+		return nil, nil
 	}
 	items, ok := raw.([]any)
 	if !ok {
-		return skillsListError(raw)
+		return nil, ir.NewValidationError(path, nil, skillsListError(raw))
 	}
-	*l = items
-	return nil
-}
-
-// skillsListError is the error of a value of the key skills that is not a list.
-func skillsListError(raw any) error {
-	return fmt.Errorf("skills must be a list of skill names, got %s", describeYAMLKind(raw))
-}
-
-// parseSkillEntries reads the items of a skills list and loads each skill. An
-// item MUST be a skill name. A name that occurs more than once is listed once:
-// the first entry wins. The loader counts the names before it reads a folder.
-func parseSkillEntries(ctx buildContext, items []any, path string) ([]ir.SkillEntry, error) {
 	var names, paths []string
+	seen := make(map[string]bool, len(items))
 	for i, item := range items {
 		itemPath := fmt.Sprintf("%s[%d]", path, i)
 		name, err := parseSkillName(item, itemPath)
 		if err != nil {
 			return nil, err
 		}
-		if !slices.Contains(names, name) {
-			names = append(names, name)
-			paths = append(paths, itemPath)
+		if seen[name] {
+			continue
 		}
-		if len(names) > skill.MaxSkillsPerStep {
-			return nil, ir.NewValidationError(path, len(items), skillCountError(len(items)))
-		}
+		seen[name] = true
+		names = append(names, name)
+		paths = append(paths, itemPath)
 	}
-	resolve := newSkillResolver(ctx)
-	var entries []ir.SkillEntry
-	for i, name := range names {
-		sk, err := resolve(name)
-		if err != nil {
-			return nil, ir.NewValidationError(paths[i], name, err)
+	if len(names) > skill.MaxSkillsPerStep {
+		return nil, ir.NewValidationError(path, nil,
+			fmt.Errorf("a step can use %d skills at most, but the list names %d skills", skill.MaxSkillsPerStep, len(names)))
+	}
+	if len(names) == 0 {
+		return nil, nil
+	}
+	if ctx.opts.Has(buildFlagSkipSkillRead) {
+		entries := make([]ir.SkillEntry, len(names))
+		for i, name := range names {
+			entries[i] = ir.SkillEntry{Name: name}
 		}
-		entry, err := NewSkillEntry(sk)
+		return entries, nil
+	}
+	if ctx.opts.DAGsDir == "" {
+		return nil, ir.NewValidationError(path, nil,
+			errors.New("this load of the DAG has no DAGs directory, so Dagu cannot read the skills directory"))
+	}
+	store := skill.NewStore(filepath.Join(ctx.opts.DAGsDir, SkillsDirName))
+	entries := make([]ir.SkillEntry, 0, len(names))
+	for i, name := range names {
+		entry, err := loadSkill(ctx, store, name)
 		if err != nil {
-			return nil, ir.NewValidationError(paths[i], name, err)
+			return nil, ir.NewValidationError(paths[i], nil, err)
 		}
 		entries = append(entries, entry)
 	}
-	if err := checkSkillCaps(entries); err != nil {
-		return nil, ir.NewValidationError(path, len(entries), err)
+	if tokens := catalogTokens(entries); tokens > skill.CatalogTokenBudget {
+		return nil, ir.NewValidationError(path, nil,
+			fmt.Errorf("the catalog of the skills is about %d tokens, above the budget of %d tokens; shorten the descriptions or use fewer skills",
+				tokens, skill.CatalogTokenBudget))
 	}
 	return entries, nil
 }
 
-// skillCountError is the error of a list with more skills than a step can use.
-func skillCountError(n int) error {
-	return fmt.Errorf("a step can use %d skills at most, but the list has %d", skill.MaxSkillsPerStep, n)
+// loadSkill reads the folder skills/<name> of the store and returns the entry
+// that the run keeps. A skill that is not in the format of Spec 096 is
+// refused: the error names the skill, each file and each rule.
+func loadSkill(ctx buildContext, store *skill.Store, name string) (ir.SkillEntry, error) {
+	if entry, ok := ctx.skillLoads.lookup(name); ok {
+		return entry, nil
+	}
+	sk, err := store.Read(name)
+	if errors.Is(err, skill.ErrNotFound) {
+		return ir.SkillEntry{}, fmt.Errorf("skill %q does not exist: the skills directory has no folder %s/%s",
+			name, SkillsDirName, name)
+	}
+	if err != nil {
+		return ir.SkillEntry{}, skillReadError(name, err)
+	}
+	if err := sk.Err(); err != nil {
+		return ir.SkillEntry{}, err
+	}
+	entry, err := newSkillEntry(sk)
+	if err != nil {
+		return ir.SkillEntry{}, skillReadError(name, err)
+	}
+	ctx.skillLoads.add(entry, sk.Warnings())
+	for _, f := range sk.Files {
+		ctx.sideFiles.add(filepath.Join(sk.Dir, filepath.FromSlash(f.Path)))
+	}
+	ctx.sideFiles.addSkill(ir.SkillRef{Name: sk.Name, Dir: sk.Dir, Hash: sk.Hash})
+	return entry, nil
 }
 
-// parseSkillName reads the written form of one item: a skill name. It does not
-// load the skill.
-func parseSkillName(item any, path string) (string, error) {
-	name, ok := item.(string)
-	if !ok {
-		return "", ir.NewValidationError(path, item,
-			fmt.Errorf("a skill item must be a skill name (a string), got %s", describeYAMLKind(item)))
-	}
-	name = strings.TrimSpace(name)
-	if name == "" {
-		return "", ir.NewValidationError(path, item, errors.New("a skill name must not be empty"))
-	}
-	return name, nil
-}
-
-// NewSkillEntry makes the entry of a checked skill: the snapshot that a run
+// newSkillEntry makes the entry of a checked skill: the snapshot that a run
 // keeps. The text files hold their content. It fails when a text file changed
 // after the read of the skill.
-func NewSkillEntry(sk *skill.Skill) (ir.SkillEntry, error) {
+func newSkillEntry(sk *skill.Skill) (ir.SkillEntry, error) {
 	entry := ir.SkillEntry{
 		Name:        sk.Name,
 		Description: sk.Meta.Description,
@@ -188,21 +179,41 @@ func NewSkillEntry(sk *skill.Skill) (ir.SkillEntry, error) {
 	return entry, nil
 }
 
-// checkSkillCaps applies the limits of the skills of one step: the number of
-// skills and the size of the catalog.
-func checkSkillCaps(entries []ir.SkillEntry) error {
-	if len(entries) > skill.MaxSkillsPerStep {
-		return skillCountError(len(entries))
-	}
-	if tokens := CatalogTokens(entries); tokens > skill.CatalogTokenBudget {
-		return fmt.Errorf("the catalog of the skills is about %d tokens, above the budget of %d tokens; shorten the descriptions or use fewer skills",
-			tokens, skill.CatalogTokenBudget)
-	}
-	return nil
+// skillsListError is the error of a value of the key skills that is not a list.
+func skillsListError(raw any) error {
+	return fmt.Errorf("skills must be a list of skill names, got %s", describeYAMLKind(raw))
 }
 
-// CatalogTokens estimates the tokens of the catalog lines of the skills.
-func CatalogTokens(entries []ir.SkillEntry) int {
+// skillReadError reports a failed read of a skill. The error of the file
+// system names a path of the server, so only its cause is kept.
+func skillReadError(name string, err error) error {
+	if pathErr, ok := errors.AsType[*fs.PathError](err); ok {
+		return fmt.Errorf("skill %q: Dagu cannot read the folder %s/%s: %w", name, SkillsDirName, name, pathErr.Err)
+	}
+	return fmt.Errorf("skill %q: %w", name, err)
+}
+
+// parseSkillName reads one item of a skills list: a name that follows the
+// name rule of Spec 096. It does not load the skill.
+func parseSkillName(item any, path string) (string, error) {
+	name, ok := item.(string)
+	if !ok {
+		return "", ir.NewValidationError(path, nil,
+			fmt.Errorf("a skill item must be a skill name (a string), got %s", describeYAMLKind(item)))
+	}
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return "", ir.NewValidationError(path, nil, errors.New("a skill name must not be empty"))
+	}
+	if issues := skill.CheckName(name, ""); len(issues) > 0 {
+		return "", ir.NewValidationError(path, nil,
+			fmt.Errorf("%s; a skill name has %s", issues[0].Message, skill.NamePattern))
+	}
+	return name, nil
+}
+
+// catalogTokens estimates the tokens of the catalog lines of the skills.
+func catalogTokens(entries []ir.SkillEntry) int {
 	n := 0
 	for _, e := range entries {
 		n += len("- ") + len(e.Name) + len(": ") + len(e.Description) + 1

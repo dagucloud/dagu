@@ -110,6 +110,8 @@ type Scheduler struct {
 	restartScanner      *RestartScanner
 	pauseStore          schedulerstate.PauseStore
 	backfills           *backfill.Dispatcher
+	// backfillWakes advances backfills before the next dispatch interval.
+	backfillWakes       *backfillWakes
 	stopOnce            sync.Once
 	lock                sync.Mutex
 	lifecycleMu         sync.Mutex
@@ -280,6 +282,9 @@ func newWithScope(cfg *config.Config, deps Dependencies, sc scope) (*Scheduler, 
 		scheduler.notificationMonitor = newNotificationMonitor(cfg, deps)
 		scheduler.incidentMonitor = newIncidentMonitor(cfg, deps)
 		scheduler.restartScanner.events = deps.EventService
+		if scheduler.backfills != nil {
+			scheduler.restartScanner.onRunEnd = scheduler.wakeBackfills
+		}
 	}
 	scheduler.publicWebhooks = newPublicWebhooks(cfg, deps, scheduler)
 	scheduler.folderWatcher.cfg.Store = deps.WatchStore
@@ -405,6 +410,7 @@ func newScheduler(
 				sc.artifactDir,
 				sc.baseConfig,
 				sc.workspaceBaseConfigDir,
+				sc.dagsDir,
 				entry.DefinitionID,
 				dag,
 				runID,
@@ -544,6 +550,7 @@ func newScheduler(
 		queueProcessor:   processor,
 		retryScanner:     retryScanner,
 		restartScanner:   restartScanner,
+		backfillWakes:    newBackfillWakes(),
 		planner:          planner,
 		clock:            defaultClock,
 		wakeHold:         newWakeHold(cfg.Scheduler.WakeHold, pauseStore),
@@ -1392,6 +1399,7 @@ func (s *Scheduler) enqueueFileRun(ctx context.Context, entry DAGEntry, runID, p
 		s.scope.artifactDir,
 		s.scope.baseConfig,
 		s.scope.workspaceBaseConfigDir,
+		s.scope.dagsDir,
 		entry.DefinitionID,
 		entry.DAG,
 		runID,

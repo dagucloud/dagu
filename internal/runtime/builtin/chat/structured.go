@@ -227,7 +227,7 @@ func (e *Executor) runStructuredForModel(ctx context.Context, provider llmpkg.Pr
 	for range maxIterations {
 		req := &llmpkg.ChatRequest{
 			Model:       cfg.Model,
-			Messages:    withInstruction(e.toolRegistry.SkillSet().Apply(conv.request(ctx))),
+			Messages:    withInstruction(e.toolRegistry.SkillSet().Apply(conv.request(ctx), maskSecretText(ctx))),
 			Temperature: cfg.Temperature,
 			MaxTokens:   cfg.MaxTokens,
 			TopP:        cfg.TopP,

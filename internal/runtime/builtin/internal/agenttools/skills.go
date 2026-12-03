@@ -128,9 +128,9 @@ func readableFiles(entry ir.SkillEntry) []ir.SkillFile {
 	return files
 }
 
-// SystemText returns the section Skills of the system message: the list of the
+// systemText returns the section Skills of the system message: the list of the
 // skills and the tool that loads them. It is empty when the step has no skill.
-func (s *SkillSet) SystemText() string {
+func (s *SkillSet) systemText() string {
 	if s == nil || len(s.skills) == 0 {
 		return ""
 	}
@@ -145,13 +145,15 @@ func (s *SkillSet) SystemText() string {
 	return list.String()
 }
 
-// Apply adds the skill sections to the first system message of msgs, or puts a
-// system message first when there is none. The caller owns msgs.
-func (s *SkillSet) Apply(msgs []llmpkg.Message) []llmpkg.Message {
-	text := s.SystemText()
+// Apply adds the section Skills to the first system message of msgs, or puts a
+// system message first when there is none. mask hides the secret values of the
+// run in the section, as in the rest of msgs. The caller owns msgs.
+func (s *SkillSet) Apply(msgs []llmpkg.Message, mask func(string) string) []llmpkg.Message {
+	text := s.systemText()
 	if text == "" {
 		return msgs
 	}
+	text = mask(text)
 	for i, msg := range msgs {
 		if msg.Role == llmpkg.RoleSystem {
 			msgs[i].Content = strings.TrimRight(msg.Content, "\n") + "\n\n" + text
@@ -174,7 +176,7 @@ func (s *SkillSet) Definitions() []ir.SkillDefinition {
 }
 
 // executeSkillToolCall runs load_skill or read_skill_file.
-func (e *ToolExecutor) executeSkillToolCall(tc llmpkg.ToolCall, info *toolInfo) ir.ToolResult {
+func executeSkillToolCall(tc llmpkg.ToolCall, info *toolInfo) ir.ToolResult {
 	result := ir.ToolResult{ToolCallID: tc.ID, Name: info.Name}
 	var args struct {
 		Name string `json:"name"`
@@ -197,24 +199,8 @@ func (e *ToolExecutor) executeSkillToolCall(tc llmpkg.ToolCall, info *toolInfo) 
 		result.Content, result.Error = readSkillFile(entry, args.Path)
 		return result
 	}
-	result.Content = e.loadSkill(entry)
+	result.Content = skillContent(entry)
 	return result
-}
-
-// loadSkill returns the result of load_skill. A second call for the same skill
-// in the conversation of the executor returns a short note: the body is
-// already in the conversation.
-func (e *ToolExecutor) loadSkill(entry ir.SkillEntry) string {
-	e.skillsMu.Lock()
-	defer e.skillsMu.Unlock()
-	if e.loadedSkills[entry.Name] {
-		return fmt.Sprintf("The skill %q is already loaded. Its instructions are earlier in this conversation.", entry.Name)
-	}
-	if e.loadedSkills == nil {
-		e.loadedSkills = make(map[string]bool)
-	}
-	e.loadedSkills[entry.Name] = true
-	return skillContent(entry)
 }
 
 // skillContent returns the body of a skill in the tags of the Agent Skills

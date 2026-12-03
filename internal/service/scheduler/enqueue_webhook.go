@@ -35,6 +35,7 @@ func EnqueueWebhookRun(
 	baseArtifactDir string,
 	baseConfig string,
 	workspaceBaseConfigDir string,
+	dagsDir string,
 	definitionID string,
 	dag *ir.DAG,
 	runID string,
@@ -42,7 +43,7 @@ func EnqueueWebhookRun(
 	profileName string,
 	now time.Time,
 ) error {
-	return enqueueTriggeredRun(ctx, dagRunRepository, queueStore, baseLogDir, baseArtifactDir, baseConfig, workspaceBaseConfigDir,
+	return enqueueTriggeredRun(ctx, dagRunRepository, queueStore, baseLogDir, baseArtifactDir, baseConfig, workspaceBaseConfigDir, dagsDir,
 		definitionID, dag, runID, params, profileName, now, ir.TriggerTypeWebhook, publicwebhook.ErrInvalidRun)
 }
 
@@ -58,6 +59,7 @@ func enqueueTriggeredRun(
 	baseArtifactDir string,
 	baseConfig string,
 	workspaceBaseConfigDir string,
+	dagsDir string,
 	definitionID string,
 	dag *ir.DAG,
 	runID string,
@@ -80,7 +82,7 @@ func enqueueTriggeredRun(
 		return fmt.Errorf("failed to check existing %s run: %w", triggerType, err)
 	}
 
-	fullDAG, err := rehydrateExecutionDAG(ctx, dag, params, baseConfig, workspaceBaseConfigDir)
+	fullDAG, err := rehydrateExecutionDAG(ctx, dag, params, baseConfig, workspaceBaseConfigDir, dagsDir)
 	if err != nil {
 		return fmt.Errorf("%w: %w", invalid, err)
 	}

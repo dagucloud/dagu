@@ -68,7 +68,8 @@ type AccessToken struct {
 	Token string
 	// ExpiresAt is zero when the provider reported no expiry.
 	ExpiresAt time.Time
-	// IssuedAt is zero when the token's lifetime is unknown.
+	// IssuedAt is when the token was obtained. It is zero when that, and
+	// so the token's lifetime, is unknown.
 	IssuedAt time.Time
 }
 

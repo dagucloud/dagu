@@ -132,6 +132,7 @@ func rawDAG(ctx context.Context, dag *ir.DAG) (*ir.DAG, error) {
 	opts := []spec.LoadOption{
 		spec.WithoutEval(),
 		spec.SkipSchemaValidation(),
+		spec.SkipSkillRead(),
 		spec.WithSourceFile(cmp.Or(dag.SourceFile, dag.Location)),
 	}
 	if len(dag.BaseConfigData) > 0 {

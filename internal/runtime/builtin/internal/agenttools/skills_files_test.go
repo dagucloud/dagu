@@ -4,12 +4,10 @@
 package agenttools
 
 import (
-	"context"
 	"strings"
 	"testing"
 
 	"github.com/dagucloud/dagu/v2/internal/ir"
-	llmpkg "github.com/dagucloud/dagu/v2/internal/llm"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -25,15 +23,6 @@ func withFiles() ir.SkillEntry {
 		{Path: "scripts/run.sh", Text: new("echo hi\n")},
 	}
 	return e
-}
-
-func callSkillTool(t *testing.T, exec *ToolExecutor, tool, args string) ir.ToolResult {
-	t.Helper()
-	results := exec.ExecuteToolCalls(context.Background(), []llmpkg.ToolCall{{
-		ID: "c", Function: llmpkg.ToolCallFunction{Name: tool, Arguments: args},
-	}})
-	require.Len(t, results, 1)
-	return results[0].Result
 }
 
 func TestReadSkillFileToolExistsOnlyWhenAFileIsReadable(t *testing.T) {
@@ -70,7 +59,7 @@ func TestExecutor_LoadSkillListsTheFilesAndKeepsAHashFreeCatalog(t *testing.T) {
 	assert.NotContains(t, again.Content, "Read the references.")
 
 	// The catalog never changes: no hash, no count, no time.
-	assert.NotContains(t, registry.SkillSet().SystemText(), strings.Repeat("a", 64))
+	assert.NotContains(t, registry.SkillSet().systemText(), strings.Repeat("a", 64))
 }
 
 func TestExecutor_ReadSkillFile(t *testing.T) {

@@ -7,6 +7,7 @@ import (
 	"context"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/runenv"
@@ -32,6 +33,11 @@ func prepareBuildPlan(ctx context.Context, plan *Plan) error {
 
 	for _, node := range plan.Nodes() {
 		step := node.Step()
+		// Step copies share their declaration slices with the node and with
+		// status snapshots read concurrently, so resolve paths into new slices
+		// and publish them through SetStep.
+		step.Inputs = slices.Clone(step.Inputs)
+		step.Outputs = slices.Clone(step.Outputs)
 		env, err := NewPlanEnvForNodeWithError(ctx, node, plan)
 		if err != nil {
 			return err

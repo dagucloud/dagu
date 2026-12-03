@@ -347,8 +347,8 @@ type llmConfig struct {
 	// Tools is the list form of the DAG tools, a list of DAG names. It is
 	// deprecated: the key dags replaces it. The loader parses the raw value.
 	Tools any `yaml:"tools,omitempty"`
-	// Skills is a list of skill names.
-	Skills skillEntryList `yaml:"skills,omitempty"`
+	// Skills lists the skills by name. The loader parses the raw value.
+	Skills any `yaml:"skills,omitempty"`
 	// MaxTools limits the size of the effective tool catalog (default: the
 	// key agent_tools.max_tools of the configuration).
 	MaxTools *int `yaml:"max_tools,omitempty"`
@@ -2742,6 +2742,13 @@ func buildStepContainer(ctx stepBuildContext, s *step, result *ir.Step) error {
 // If step has no llm: config but DAG has one, the DAG config is inherited.
 // If step has llm: config, it completely overrides DAG-level (full override pattern).
 func buildStepLLM(ctx stepBuildContext, s *step, result *ir.Step) error {
+	// Only chat.completion offers skills to its model. The check comes first,
+	// so a step type that ignores the llm block does not drop the skills.
+	if s.LLM != nil && s.LLM.Skills != nil && result.ExecutorConfig.Type != ir.ExecutorTypeChat {
+		return ir.NewValidationError("llm.skills", nil,
+			fmt.Errorf("skills work only on a chat.completion step"))
+	}
+
 	// Only process LLM for executors that support it
 	if !registry.ExecutorCapabilitiesFor(result.ExecutorConfig.Type).LLM {
 		return nil
@@ -2871,7 +2878,7 @@ func llmConfigOf(ctx buildContext, cfg *llmConfig) (*ir.LLMConfig, error) {
 	if err != nil {
 		return nil, err
 	}
-	skills, err := parseSkillEntries(ctx, []any(cfg.Skills), "llm.skills")
+	skills, err := parseSkillEntries(ctx, cfg.Skills, "llm.skills")
 	if err != nil {
 		return nil, err
 	}

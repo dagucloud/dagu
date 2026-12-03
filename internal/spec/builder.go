@@ -28,6 +28,8 @@ type buildContext struct {
 	// sideFiles records the skill files that the build reads.
 	// It is shared by every document of one file.
 	sideFiles *sideFileCollector
+	// skillLoads keeps the skills that the build of one file reads.
+	skillLoads *skillLoads
 	// baseDAG contains the built base-config DAG for the current document.
 	// It is used while building child handlers and steps so DAG-level defaults
 	// inherited from base config are visible during executor inference.
@@ -110,6 +112,7 @@ const (
 	// run, also when the worker selector reads a value.
 	buildFlagDeferAllParamEvals
 	buildFlagKeepActionWith // Each action step keeps its with as written
+	buildFlagSkipSkillRead  // A skills list gives names only; no folder is read
 )
 
 // buildOpts is used to control the behavior of the builder.

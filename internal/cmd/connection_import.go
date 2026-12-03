@@ -77,8 +77,7 @@ func importRequestOf(ctx *Context, name string) (importRequest, error) {
 	if err != nil {
 		return req, err
 	}
-	scopes, err := ctx.StringParam(connectionScopesFlag.name)
-	if err != nil {
+	if req.scopes, err = scopesOf(ctx.Command); err != nil {
 		return req, err
 	}
 	hosts, err := flags.GetStringArray(connectionBoundHostFlag.name)
@@ -93,7 +92,6 @@ func importRequestOf(ctx *Context, name string) (importRequest, error) {
 		return req, err
 	}
 	req.appRef = strings.TrimSpace(appRef)
-	req.scopes = splitList(scopes)
 	req.boundHosts = splitList(strings.Join(hosts, ","))
 	if deviceCode {
 		req.grant = api.ImportConnectionRequestGrantDeviceCode
