@@ -22,6 +22,21 @@ type SkillEntry struct {
 	// Hash identifies the version of the skill. It is the hash of Spec 096,
 	// "The hash".
 	Hash string `json:"hash,omitempty"`
+	// Files lists the files that read_skill_file serves, sorted by path: the
+	// files of references/ and scripts/.
+	Files []SkillFile `json:"files,omitempty"`
+}
+
+// SkillFile is one file of a skill.
+type SkillFile struct {
+	// Path is relative to the skill folder, with / separators.
+	Path string `json:"path"`
+	Size int64  `json:"size"`
+	// SHA256 is the SHA-256 of the content, in lower case hexadecimal.
+	SHA256 string `json:"sha256"`
+	// Text is the content of the file. It is nil for a file above the size
+	// that read_skill_file returns.
+	Text *string `json:"text,omitempty"`
 }
 
 // SkillEntries returns the skills that the llm block, the steps and the

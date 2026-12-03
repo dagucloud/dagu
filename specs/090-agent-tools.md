@@ -25,19 +25,22 @@ Implemented:
   `DAGU_AGENT_TOOLS` exists. The catalog of DAG tools counts against
   `max_tools`.
 - The key `skills` in the `with` of a `chat.completion` step and in the
-  `llm` block, the tool `load_skill`, the section `Skills` of the system
-  message, and the errors of [Skill errors](#skill-errors). For now the DAG
-  that Dagu saves for the run holds the name, the description, the hash and
-  the body of each skill, so at most 20 bodies of 64 KiB for one step,
-  instead of a store of the versions. A run on a worker and a child DAG
-  that runs in the same process use the skills of the DAG of the run, as
+  `llm` block, the tools `load_skill` and `read_skill_file`, the section
+  `Skills` of the system message, and the errors of
+  [Skill errors](#skill-errors). For now the DAG that Dagu saves for the run
+  holds the name, the description, the hash and the body of each skill, the
+  path, the size and the SHA-256 of each text file of `references/` and
+  `scripts/`, and the text of each file that `read_skill_file` returns,
+  instead of a store of the versions. The limit of 4 MiB of
+  [Skill list](#skill-list) bounds this text. A run on a worker and a child
+  DAG that runs in the same process use the skills of the DAG of the run, as
   [Skill list](#skill-list) states: neither reads a skills directory. A
   run on a worker that calls a DAG of another file whose steps use skills
   fails when the worker reads that DAG from the coordinator, which sends it
   without its skills.
 
-Not implemented yet: the tool `read_skill_file`, the store of the versions
-of a skill, the [Skill record](#skill-record); the key `tool_for`; the inline entry of
+Not implemented yet: the store of the versions of a skill and the
+[Skill record](#skill-record); the key `tool_for`; the inline entry of
 `mcp_servers`; and every key of `agent.run`. Each change that implements a
 part of this spec updates this status.
 
@@ -152,7 +155,9 @@ as `browser.run`, it is a validation error. A step names at most 20 skills. Dagu
 counts the names before it reads a folder. A name that occurs twice counts
 once. The catalog of the skills is the lines `- <name>: <description>`. Its
 estimate is at most 2000 tokens: the size in bytes divided by 3.7, as for the
-body in [Spec 096](096-skills.md#the-rules).
+body in [Spec 096](096-skills.md#the-rules). The text of the skills of a step
+is at most 4194304 bytes (4 MiB): the bodies, and the files that
+`read_skill_file` returns.
 
 Dagu reads the skill folders when it loads the DAG. The DAG that Dagu saves for
 the run names each skill by its name and its hash, the version of
@@ -176,9 +181,16 @@ an error result to the model.
 
 When a skill has a text file in `references/` or `scripts/`, Dagu adds the
 tool `read_skill_file` too. It has two inputs, `name` and `path`. It returns
-the text of one such file of the version that the run names. Any other path,
-and a file that Spec 096 marks `file-too-large-to-read`, give an error result
-to the model.
+the text of one such file of the version that the run names. The file
+`.gitkeep` is not such a file. Any other path, and a file that Spec 096 marks
+`file-too-large-to-read`, give an error result to the model. The path is
+the path of the file in the skill folder, with `/` separators, as the result
+of `load_skill` lists it; another spelling gives an error result. Dagu limits
+the result with the limit `tool_result_max_bytes`.
+
+The result of `load_skill` lists the files that `read_skill_file` returns,
+at most 100. When a skill has more, the result gives the number of the files
+that it does not list.
 
 Dagu adds the section `Skills` to the first system message of each request. It
 puts a system message first when the request has none. The section lists each
@@ -210,7 +222,8 @@ names the skill, the file and the rule.
 
 - a skill that does not exist
 - a skill that breaks a rule of the format. See [Spec 096](096-skills.md).
-- more than 20 skills in one step, or a catalog above 2000 tokens
+- more than 20 skills in one step, a catalog above 2000 tokens, or more than
+  4 MiB of skill text in one step. The error gives the number and the limit.
 - an item of `skills` that is not a string
 
 ## The key dags
