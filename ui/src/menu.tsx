@@ -13,7 +13,11 @@ import { cn } from '@/lib/utils';
 import { getResponsiveTitleClass } from '@/lib/text-utils';
 import { roleAtLeast } from '@/lib/workspaceAccess';
 import { defaultWorkspaceSelection } from '@/lib/workspace';
-import { UserRole, ViewSpecType } from '@/api/v1/schema';
+import {
+  ConnectionAttentionNotificationConnection,
+  UserRole,
+  ViewSpecType,
+} from '@/api/v1/schema';
 import {
   viewMatchesScope,
   viewScopeForSelection,
@@ -47,6 +51,7 @@ import {
 // The Connections item shows a badge while a connection needs reconnecting
 // or its sign-in ends within two days.
 const CONNECTIONS_PATH = '/connections';
+const NOTIFICATIONS_PATH = '/notifications';
 
 type NavItemProps = {
   to: string;
@@ -480,7 +485,7 @@ export const mainListItems = React.forwardRef<
     config.authMode !== 'builtin'
       ? config.permissions.writeDags
       : roleAtLeast(user?.role ?? null, UserRole.developer);
-  const { t } = useI18n();
+  const { t, ts } = useI18n();
   const navigation = useNavigationSections();
   const pinnedViewActive: Record<string, boolean> = {
     '/dags': isPinnedWorkflowViewActive,
@@ -525,10 +530,37 @@ export const mainListItems = React.forwardRef<
           },
         }
       : {};
+  // The notification connection belongs to no workspace, so the
+  // Notifications item carries its badge.
+  const notificationTitle =
+    attention.notificationConnection ===
+    ConnectionAttentionNotificationConnection.needs_reconnect
+      ? ts('The notification connection needs reconnecting.')
+      : attention.notificationConnection ===
+          ConnectionAttentionNotificationConnection.refresh_token_expiring
+        ? ts(
+            'The notification connection’s sign-in ends within two days or has ended.'
+          )
+        : null;
+  const notificationsItem = notificationTitle
+    ? {
+        badge: {
+          title: notificationTitle,
+          label: `. ${notificationTitle}`,
+          warning:
+            attention.notificationConnection !==
+            ConnectionAttentionNotificationConnection.needs_reconnect,
+        },
+      }
+    : {};
   const navSections = navigation.sections.map((section) => ({
     ...section,
     items: section.items.map((item) =>
-      item.to === CONNECTIONS_PATH ? { ...item, ...connectionsItem } : item
+      item.to === CONNECTIONS_PATH
+        ? { ...item, ...connectionsItem }
+        : item.to === NOTIFICATIONS_PATH
+          ? { ...item, ...notificationsItem }
+          : item
     ),
   }));
 

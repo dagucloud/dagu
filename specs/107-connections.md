@@ -90,7 +90,11 @@ Implemented so far:
   notification settings page, and mark the connection as the notification
   connection.
   `GET /connection-attention` reports it as `notificationConnection`.
-  The settings page and `dagu connection --notifications` come later.
+  The notification settings page creates it on an `oauth2` app, connects,
+  reconnects, or fetches its token, removes it, naming the settings, and
+  shows its status, which it reads again when the attention stream
+  changes. The Notifications navigation item carries its badge. `dagu
+  connection --notifications` comes later.
 - The [Connect Flow](#connect-flow) for `google` inside the server: the
   authorization request, the server callback, confirmation, the
   [checks after consent](#checks-after-consent), and the

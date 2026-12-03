@@ -21,6 +21,7 @@ const mocks = vi.hoisted(() => ({
   canManageCommandChannels: true,
   commandChannelsEnabled: true,
   connectionsEnabled: false,
+  isAdmin: false,
   useQuery: vi.fn(),
   client: {
     PUT: vi.fn(),
@@ -38,6 +39,15 @@ vi.mock('@/contexts/AuthContext', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/contexts/AuthContext')>()),
   useCanManageCommandChannels: () => mocks.canManageCommandChannels,
   useCommandChannelsEnabled: () => mocks.commandChannelsEnabled,
+  useIsAdmin: () => mocks.isAdmin,
+}));
+
+vi.mock('@/hooks/useConnectionAttention', () => ({
+  useConnectionAttention: () => ({
+    needsReconnect: 0,
+    refreshTokenExpiring: 0,
+    workspaces: [],
+  }),
 }));
 
 vi.mock('@/components/MonitoringOffer', () => ({
@@ -53,6 +63,17 @@ Object.defineProperty(HTMLElement.prototype, 'hasPointerCapture', {
   configurable: true,
   value: () => false,
 });
+
+// Wraps node in the config that the pages read.
+function withConfig(node: React.ReactNode) {
+  return (
+    <ConfigContext.Provider
+      value={{ connectionsEnabled: mocks.connectionsEnabled } as Config}
+    >
+      {node}
+    </ConfigContext.Provider>
+  );
+}
 
 function renderPage() {
   const setTitle = vi.fn();
@@ -71,7 +92,9 @@ function renderPage() {
 function renderChannelsPage(
   settings: object,
   channels: object[] = [],
-  remoteNode = 'local'
+  remoteNode = 'local',
+  // Answers the other paths, such as the notification connection's.
+  extra: Record<string, object> = {}
 ) {
   const settingsQuery = {
     data: settings,
@@ -86,7 +109,9 @@ function renderChannelsPage(
     mutate: vi.fn(),
   };
   mocks.useQuery.mockImplementation((path: string) =>
-    path === '/notification-settings' ? settingsQuery : channelsQuery
+    path === '/notification-settings'
+      ? settingsQuery
+      : (extra[path] ?? channelsQuery)
   );
 
   render(
@@ -99,7 +124,7 @@ function renderChannelsPage(
           } as never
         }
       >
-        <NotificationChannelsPage />
+        {withConfig(<NotificationChannelsPage />)}
       </AppBarContext.Provider>
     </MemoryRouter>
   );
@@ -248,7 +273,7 @@ describe('NotificationChannelsPage', () => {
         <AppBarContext.Provider
           value={{ setTitle: vi.fn(), selectedRemoteNode: remoteNode } as never}
         >
-          <NotificationChannelsPage />
+          {withConfig(<NotificationChannelsPage />)}
         </AppBarContext.Provider>
       </MemoryRouter>
     );
@@ -643,7 +668,7 @@ describe('NotificationChannelsPage', () => {
     render(
       <MemoryRouter>
         <AppBarContext.Provider value={{ setTitle: vi.fn() } as never}>
-          <NotificationChannelsPage />
+          {withConfig(<NotificationChannelsPage />)}
         </AppBarContext.Provider>
       </MemoryRouter>
     );
@@ -735,6 +760,140 @@ describe('NotificationChannelsPage', () => {
     );
 
     expect(clientSecret).toHaveValue('typed-secret');
+  });
+});
+
+describe('Notification connection', () => {
+  const connectionSMTP = {
+    smtp: {
+      host: 'smtp.example.com',
+      port: '587',
+      username: 'ops@example.com',
+      from: 'ops@example.com',
+      connection: true,
+      passwordConfigured: false,
+    },
+  };
+  const connection = {
+    name: 'notifications',
+    workspace: '',
+    provider: 'oauth2',
+    app: 'app-1',
+    grant: 'authorization_code',
+    services: [],
+    scopes: ['mail'],
+    boundHosts: ['smtp.example.com'],
+    allowTokenExport: false,
+    status: 'needs_reconnect',
+    grantedScopes: [],
+    createdAt: '2026-12-01T00:00:00Z',
+    updatedAt: '2026-12-01T00:00:00Z',
+  };
+  const query = (data: object | undefined, error?: object) => ({
+    data,
+    error,
+    isLoading: false,
+    mutate: vi.fn(),
+  });
+
+  beforeEach(() => {
+    mocks.connectionsEnabled = true;
+  });
+
+  it('keeps the connection when it saves email delivery', async () => {
+    const user = userEvent.setup();
+    mocks.client.PUT.mockResolvedValue({ data: connectionSMTP });
+    renderChannelsPage(connectionSMTP, [], 'local', {
+      '/notification-settings/connection': query(connection),
+    });
+    await user.click(screen.getByRole('button', { name: 'Configure' }));
+    expect(screen.queryByPlaceholderText('Password')).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Save changes' }));
+    expect(mocks.client.PUT).toHaveBeenCalledWith(
+      '/notification-settings',
+      expect.objectContaining({
+        body: {
+          smtp: {
+            host: 'smtp.example.com',
+            port: '587',
+            username: 'ops@example.com',
+            from: 'ops@example.com',
+            connection: true,
+          },
+        },
+      })
+    );
+  });
+
+  it('shows its status and removes it after confirmation', async () => {
+    const user = userEvent.setup();
+    mocks.client.DELETE.mockResolvedValue({});
+    renderChannelsPage(connectionSMTP, [], 'local', {
+      '/notification-settings/connection': query(connection),
+    });
+    const panel = screen.getByRole('region', {
+      name: 'Notification connection',
+    });
+    expect(within(panel).getByText('Needs reconnect')).toBeVisible();
+    await user.click(within(panel).getByRole('button', { name: 'Remove' }));
+    const dialog = await screen.findByRole('dialog');
+    expect(
+      within(dialog).getByText(/Remove the notification connection\?/)
+    ).toBeVisible();
+    await user.click(within(dialog).getByRole('button', { name: 'Remove' }));
+    await waitFor(() =>
+      expect(mocks.client.DELETE).toHaveBeenCalledWith(
+        '/notification-settings/connection',
+        { params: { query: { remoteNode: 'local' } } }
+      )
+    );
+  });
+
+  it('fetches the token of a client credentials connection', async () => {
+    const user = userEvent.setup();
+    mocks.client.POST.mockResolvedValue({ data: connection });
+    renderChannelsPage(connectionSMTP, [], 'local', {
+      '/notification-settings/connection': query({
+        ...connection,
+        grant: 'client_credentials',
+      }),
+    });
+    await user.click(screen.getByRole('button', { name: 'Reconnect' }));
+    expect(mocks.client.POST).toHaveBeenCalledWith(
+      '/notification-settings/connection/token',
+      { params: { query: { remoteNode: 'local' } } }
+    );
+  });
+
+  it('creates it on an oauth2 app bound to the SMTP host', async () => {
+    const user = userEvent.setup();
+    mocks.client.POST.mockResolvedValue({ data: connection });
+    renderChannelsPage(connectionSMTP, [], 'local', {
+      '/notification-settings/connection': query(undefined, { status: 404 }),
+      '/oauth-apps': query({
+        apps: [
+          { id: 'app-1', name: 'mail', provider: 'oauth2', kind: 'byo' },
+          { id: 'app-2', name: 'google', provider: 'google', kind: 'byo' },
+        ],
+      }),
+    });
+    await user.click(screen.getByRole('combobox', { name: 'OAuth app' }));
+    expect(screen.queryByRole('option', { name: 'google' })).toBeNull();
+    await user.click(screen.getByRole('option', { name: 'mail' }));
+    await user.type(screen.getByRole('textbox', { name: 'Scopes' }), 'mail');
+    await user.click(screen.getByRole('button', { name: 'Create' }));
+    expect(mocks.client.POST).toHaveBeenCalledWith(
+      '/notification-settings/connection',
+      {
+        params: { query: { remoteNode: 'local' } },
+        body: {
+          app: 'app-1',
+          grant: 'authorization_code',
+          scopes: ['mail'],
+          boundHosts: ['smtp.example.com'],
+        },
+      }
+    );
   });
 });
 
