@@ -21,12 +21,46 @@ import (
 
 // stepTrustKeys are the keys that a foreach body step and the block defaults
 // cannot have.
-var stepTrustKeys = []string{"secrets"}
+var stepTrustKeys = []string{"secrets", "untrusted"}
 
-// buildStepTrust sets the key secrets of the built step.
-func buildStepTrust(s *step, result *ir.Step) {
+// buildStepTrust sets the keys secrets and untrusted of the built step.
+func buildStepTrust(s *step, result *ir.Step) ir.ErrorList {
+	var errs ir.ErrorList
 	if s.Secrets != nil {
 		result.Secrets = slices.Clone(s.Secrets)
+	}
+	if s.Untrusted == nil {
+		return errs
+	}
+	switch {
+	case result.Container != nil:
+		errs = append(errs, ir.NewValidationError("untrusted", *s.Untrusted,
+			fmt.Errorf("untrusted is not valid on a step with container")))
+	case result.ExecutorConfig.Type == "container":
+		errs = append(errs, ir.NewValidationError("untrusted", *s.Untrusted,
+			fmt.Errorf("untrusted is not valid on a step that runs in the container of the DAG")))
+	case !runsLocalProcess(result):
+		errs = append(errs, ir.NewValidationError("untrusted", *s.Untrusted,
+			fmt.Errorf("untrusted is valid only on a step with run, command or script, or with the action harness.run")))
+	}
+	result.Untrusted = *s.Untrusted
+	return errs
+}
+
+// runsLocalProcess reports whether the step runs a process of the host: the
+// command executor with a command or a script, or harness.run.
+func runsLocalProcess(step *ir.Step) bool {
+	if step.HumanTask != nil || step.SubDAG != nil || step.Parallel != nil ||
+		step.Foreach != nil || step.Router != nil || step.Container != nil {
+		return false
+	}
+	switch step.ExecutorConfig.Type {
+	case "", "command", "shell":
+		return len(step.Commands) > 0 || step.Script != ""
+	case "harness":
+		return true
+	default:
+		return false
 	}
 }
 
@@ -108,6 +142,16 @@ func validateStepTrust(dag *ir.DAG, writtenEnv types.EnvValue) ir.ErrorList {
 	steps := trustSteps(dag)
 	for _, ts := range steps {
 		step := ts.step
+		// A step that the DAG container runs already failed buildStepTrust.
+		if step.IsUntrusted() && dag.Container != nil && step.ExecutorConfig.Type != "container" {
+			errs = append(errs, ir.NewValidationError(ts.path+".untrusted", step.Name,
+				fmt.Errorf("untrusted step %q cannot run in the container of the DAG", step.Name)))
+		}
+		if step.IsUntrusted() && step.Secrets != nil {
+			errs = append(errs, ir.NewValidationError(ts.path+".secrets", step.Secrets,
+				fmt.Errorf("untrusted step %q cannot have the key secrets", step.Name)))
+			continue
+		}
 		if step.Foreach != nil && step.Secrets != nil {
 			errs = append(errs, ir.NewValidationError(ts.path+".secrets", step.Secrets,
 				fmt.Errorf("step %q: a foreach step runs no process and the steps of foreach.steps get no secret, so the key \"secrets\" is not valid on it", step.Name)))

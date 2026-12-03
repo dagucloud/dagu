@@ -437,6 +437,107 @@ steps:
 `,
 			wants: []string{"secrets"},
 		},
+		{
+			name: "secrets on an untrusted step",
+			yaml: trustSecrets + `
+steps:
+  - id: verify
+    untrusted: true
+    secrets: [GIT_TOKEN]
+    run: ./test.sh
+`,
+			wants: []string{`untrusted step "verify"`, "cannot have the key secrets"},
+		},
+		{
+			name: "reference in an untrusted step",
+			yaml: trustSecrets + `
+steps:
+  - id: verify
+    untrusted: true
+    run: echo $GIT_TOKEN
+`,
+			wants: []string{`step "verify"`, `"GIT_TOKEN"`, "does not get"},
+		},
+		{
+			name: "untrusted on an action",
+			yaml: `
+steps:
+  - id: log
+    untrusted: true
+    action: log.write
+    with:
+      message: hi
+`,
+			wants: []string{"untrusted is valid only on a step with run, command or script"},
+		},
+		{
+			name: "untrusted false on an action",
+			yaml: `
+steps:
+  - id: log
+    untrusted: false
+    action: log.write
+    with:
+      message: hi
+`,
+			wants: []string{"untrusted is valid only on a step with run, command or script"},
+		},
+		{
+			name: "untrusted with container",
+			yaml: `
+steps:
+  - id: verify
+    untrusted: true
+    container: { image: alpine }
+    run: ./test.sh
+`,
+			wants: []string{"untrusted is not valid on a step with container"},
+		},
+		{
+			name: "untrusted in a DAG with a container",
+			yaml: `
+container: { image: alpine }
+steps:
+  - id: verify
+    untrusted: true
+    run: ./test.sh
+`,
+			wants: []string{"container of the DAG"},
+		},
+		{
+			name: "untrusted in defaults",
+			yaml: `
+defaults:
+  untrusted: true
+steps:
+  - run: echo hi
+`,
+			wants: []string{"defaults.untrusted", `the key "untrusted" is not valid in defaults; set it on each step`},
+		},
+		{
+			name: "untrusted on a foreach body step",
+			yaml: `
+steps:
+  - id: each
+    foreach:
+      items: [a, b]
+      steps:
+        - id: body
+          untrusted: true
+          run: echo ${foreach.item}
+`,
+			wants: []string{"foreach.steps[0].untrusted", `the key "untrusted" is not valid in a step of foreach.steps`},
+		},
+		{
+			name: "untrusted is a boolean",
+			yaml: `
+steps:
+  - id: verify
+    untrusted: "yes"
+    run: ./test.sh
+`,
+			wants: []string{"untrusted"},
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
