@@ -13,8 +13,11 @@ lists nodes and inventories ([Spec 021](021-mcp-read-tool.md)). Worker
 nodes are listed and forgotten through the commands and the API, and
 conformance covers listing them; going offline and forgetting are
 covered by Go tests, since a worker goes offline only after the
-coordinator's detection interval. Further sections are added as they
-land ([RFC 012](../rfcs/012-node-inventory.md)).
+coordinator's detection interval. With projects on, each project's
+inventories and trusted host keys are reached over the API with `project`;
+Go tests cover them, and conformance covers listing a worker node in a
+project. Further sections are added as they land
+([RFC 012](../rfcs/012-node-inventory.md)).
 
 ## Scope
 
@@ -60,7 +63,7 @@ share. Dagu stores each inventory as one JSON record:
 | Field | Meaning |
 | --- | --- |
 | `id` | Set by Dagu when the inventory is created: `inv_` and 10 lowercase letters or digits. It never changes |
-| `name` | Display name, any text of 1 to 200 characters that is not blank. Unique among the installation's inventories, compared without case |
+| `name` | Display name, any text of 1 to 200 characters that is not blank. Unique among the project's inventories, compared without case |
 | `description` | Text |
 | `defaults` | The node fields from `port` through `timeout`, and `labels`, applied to the inventory's nodes |
 | `nodes` | The inventory's nodes |
@@ -91,7 +94,7 @@ Rules:
 
 - A node name is a letter or digit followed by letters, digits, `-`, `_`, or
   `.`, at most 200 characters. Node names are unique across all of the
-  installation's inventories, compared without case.
+  project's inventories, compared without case.
 - `host` is a DNS name, an IPv4 address, or an IPv6 address without a zone.
 - `user` is a letter, digit, or `_` followed by letters, digits, `.`, `_`,
   or `-`.
@@ -274,10 +277,11 @@ count of every node whatever the filters, and `workerConflicts`, each
 worker that is not a node with the inventory that holds its name.
 `DELETE /nodes/{name}` forgets an offline worker node: 409 while the worker
 is online, 400 for an inventory node, and 404 when no node has the name.
-Workers are shared by the whole server, so it needs the admin role, and it
-is written to the audit log. `GET /node-labels` includes the labels of the
-worker nodes. The CLI commands against a remote context print the same as
-against the local installation.
+Workers are shared by every project, so it needs the server-wide admin
+role, whatever project the request names, and it is written to the audit
+log. `GET /node-labels` includes the labels of the worker nodes. The CLI
+commands against a remote context print the same as against the local
+installation.
 
 ### Host keys
 
@@ -368,6 +372,26 @@ line per node as its test ends: `<name>  passed  <fingerprint>  <time>` or
   for the node. Each node's key is asked about once per command.
 - It ends with `<n> passed, <m> failed`, and exits non-zero when any node
   failed its last test.
+
+### Projects
+
+With projects on ([Spec 102](102-projects.md)), inventories and trusted
+host keys belong to a project. Worker nodes belong to none: every project
+lists them beside its own inventory nodes.
+
+- The API paths of this spec, `/nodes`, `/node-labels`, `/inventories`,
+  `/inventory-imports`, `/node-connection-tests`, and `/node-host-keys` and
+  the paths under them, take `project`, and read and change that project's
+  inventories and trusted host keys. Without it they address the default
+  project. A caller with no role in the project gets 404, and the roles
+  this spec names are the caller's roles in that project.
+- `DELETE /nodes/{name}` still needs the server-wide admin role, which no
+  project grant gives.
+- The commands take `--project`, as [Spec 102](102-projects.md) defines.
+- Node names are unique within a project, so two projects may each have a
+  node of the same name, each with its own trusted key. A worker whose ID
+  names an inventory node of one project is not a node in that project
+  alone.
 
 ## Errors
 
