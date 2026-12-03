@@ -120,16 +120,17 @@ func (c *ProjectStoreCache) Run(ctx context.Context) {
 	wg.Wait()
 }
 
-// reread follows the registry as read now, or what its watch last reported
-// when the read fails. The watch reports only content that differs from
-// what it reported last, so while the content followed differs from that,
-// the retry loop reads the registry again, until the two agree. The caller
-// holds changeMu.
+// reread follows the registry as read now. A read that fails keeps the
+// content followed last, which no content read earlier replaces. The
+// watch reports only content that differs from what it reported last, so
+// while the content followed differs from that, or the read failed, the
+// retry loop reads the registry again. The caller holds changeMu.
 func (c *ProjectStoreCache) reread(ctx context.Context) {
 	projects, err := c.registry.List(ctx)
 	if err != nil {
 		logger.Warn(ctx, "Failed to read the project registry", tag.Error(err))
-		projects = c.heard
+		c.diverged = true
+		return
 	}
 	c.projects = projects
 	c.diverged = !reflect.DeepEqual(c.projects, c.heard)

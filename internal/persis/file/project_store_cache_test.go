@@ -281,6 +281,28 @@ func TestProjectStoreCacheRefresh(t *testing.T) {
 	}, 5*time.Second, 10*time.Millisecond, "the registry as the watch reported it last")
 }
 
+// A read of the registry that fails keeps what the cache followed last: a
+// content the watch read earlier does not reopen a project released since.
+func TestProjectStoreCacheKeepsContentOnFailedRead(t *testing.T) {
+	registry, releases := newFakeRegistry(), &releaseLog{}
+	cache := persisfile.NewProjectStoreCache(registry, &persisfile.ProjectStores{},
+		func(context.Context, project.Project) (*persisfile.ProjectStores, error) {
+			return &persisfile.ProjectStores{}, nil
+		}, releases)
+	runCache(t, cache)
+	registry.show(defaultProject, weatherProject)
+	deleting := weatherProject
+	deleting.Deleting, deleting.DeleteMark = true, "mark-1"
+	registry.list(defaultProject, deleting)
+	require.NoError(t, cache.Refresh(context.Background()))
+
+	registry.failing.Store(true)
+	registry.deliver(defaultProject, weatherProject)
+	_, ok := cache.Get(weatherProject.ID)
+	assert.False(t, ok)
+	assert.Equal(t, []string{"mark-1"}, releases.recorded()[len(releases.recorded())-1])
+}
+
 // fakeRegistry hands the cache each registry content a test shows, and
 // waits until the cache has followed it. List returns the content last
 // shown or listed.
@@ -292,6 +314,8 @@ type fakeRegistry struct {
 
 	mu     sync.Mutex
 	listed []project.Project
+	// failing fails each List while set.
+	failing atomic.Bool
 }
 
 func newFakeRegistry() *fakeRegistry {
@@ -318,6 +342,9 @@ func (r *fakeRegistry) deliver(projects ...project.Project) {
 }
 
 func (r *fakeRegistry) List(context.Context) ([]project.Project, error) {
+	if r.failing.Load() {
+		return nil, errors.New("registry unreadable")
+	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return slices.Clone(r.listed), nil
