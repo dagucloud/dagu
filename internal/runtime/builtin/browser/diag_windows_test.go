@@ -25,15 +25,26 @@ import (
 func TestDiagStartedBrowserEnd(t *testing.T) {
 	t.Parallel()
 	chrometest.Require(t)
-	for i := range 12 {
-		t.Run(fmt.Sprintf("run%d", i), func(t *testing.T) {
+	var mu sync.Mutex
+	var durations []string
+	t.Cleanup(func() { t.Logf("durations: %s", strings.Join(durations, " ")) })
+	for w := range 6 {
+		t.Run(fmt.Sprintf("worker%d", w), func(t *testing.T) {
 			t.Parallel()
-			diagEnd(t)
+			for i := range 20 {
+				t.Run(fmt.Sprintf("run%d", i), func(t *testing.T) {
+					d := diagEnd(t)
+					mu.Lock()
+					durations = append(durations, fmt.Sprintf("%.1f", d.Seconds()))
+					mu.Unlock()
+				})
+			}
 		})
 	}
+	t.Error("diagnostic")
 }
 
-func diagEnd(t *testing.T) {
+func diagEnd(t *testing.T) time.Duration {
 	ctx := t.Context()
 	profile := chrometest.ProfileDir(t)
 	var port int
@@ -71,7 +82,7 @@ func diagEnd(t *testing.T) {
 	logf("askToExit: %v", askToExit(ctx, cdpURL))
 	last := ""
 	browserGone := false
-	deadline := time.Now().Add(40 * time.Second)
+	deadline := time.Now().Add(60 * time.Second)
 	for time.Now().Before(deadline) && !tree.exited() {
 		if !browserGone && !tree.browserRunning() {
 			browserGone = true
@@ -84,7 +95,7 @@ func diagEnd(t *testing.T) {
 		time.Sleep(50 * time.Millisecond)
 	}
 	logf("tree exited %v", tree.exited())
-	closeCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	closeCtx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
 	err = closeBrowser(closeCtx, pid, startedAt, func(ctx context.Context) error {
 		err := launched.Close(ctx)
@@ -94,5 +105,8 @@ func diagEnd(t *testing.T) {
 	logf("closeBrowser: %v; still running: %s", err, tree.describeRunning())
 	mu.Lock()
 	defer mu.Unlock()
-	t.Errorf("diagnostic trace:\n%s", strings.Join(lines, "\n"))
+	if elapsed := time.Since(start); elapsed > 4*time.Second {
+		t.Errorf("slow end %s:\n%s", elapsed, strings.Join(lines, "\n"))
+	}
+	return time.Since(start)
 }
