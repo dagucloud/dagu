@@ -108,7 +108,8 @@ func TestReadSkillFile(t *testing.T) {
 
 	role, content := requests[1].lastMessage(t)
 	require.Equal(t, "tool", role)
-	require.Equal(t, contactsText, content)
+	// A Windows checkout can give the fixture CRLF line ends.
+	require.Equal(t, contactsText, strings.ReplaceAll(content, "\r\n", "\n"))
 
 	role, content = requests[2].lastMessage(t)
 	require.Equal(t, "tool", role)
