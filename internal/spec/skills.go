@@ -6,6 +6,7 @@ package spec
 import (
 	"errors"
 	"fmt"
+	"io/fs"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -133,14 +134,14 @@ func loadSkill(ctx buildContext, store *skill.Store, name string) (ir.SkillEntry
 			name, SkillsDirName, name)
 	}
 	if err != nil {
-		return ir.SkillEntry{}, fmt.Errorf("skill %q: %w", name, err)
+		return ir.SkillEntry{}, skillReadError(name, err)
 	}
 	if err := sk.Err(); err != nil {
 		return ir.SkillEntry{}, err
 	}
 	data, err := sk.Text(skill.FileName)
 	if err != nil {
-		return ir.SkillEntry{}, fmt.Errorf("skill %q: %w", name, err)
+		return ir.SkillEntry{}, skillReadError(name, err)
 	}
 	_, body, _ := skill.CheckSkillFile(sk.Name, data)
 	entry := ir.SkillEntry{
@@ -151,6 +152,16 @@ func loadSkill(ctx buildContext, store *skill.Store, name string) (ir.SkillEntry
 	}
 	ctx.skillLoads.add(entry, sk.Warnings())
 	return entry, nil
+}
+
+// skillReadError reports a failed read of a skill. The error of the file
+// system names a path of the server, so only its cause is kept.
+func skillReadError(name string, err error) error {
+	var pathErr *fs.PathError
+	if errors.As(err, &pathErr) {
+		return fmt.Errorf("skill %q: Dagu cannot read the folder %s/%s: %w", name, SkillsDirName, name, pathErr.Err)
+	}
+	return fmt.Errorf("skill %q: %w", name, err)
 }
 
 // parseSkillName reads one item of a skills list: a name that follows the

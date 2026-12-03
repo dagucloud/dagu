@@ -172,6 +172,20 @@ func TestSkillEntryErrors(t *testing.T) {
 	}
 }
 
+// A skills directory that cannot be read gives an error that names no path
+// of the server.
+func TestSkillReadErrorHidesTheServerPath(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(dir, spec.SkillsDirName), []byte("not a folder"), 0o600))
+
+	_, err := loadSkillDAG(t, "      skills: [tone]\n", spec.WithDAGsDir(dir))
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), `skill "tone"`)
+	assert.NotContains(t, err.Error(), dir)
+}
+
 func TestSkillsNeedASkillsDirectory(t *testing.T) {
 	t.Parallel()
 
