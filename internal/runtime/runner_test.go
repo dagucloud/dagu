@@ -983,8 +983,8 @@ func TestRunner(t *testing.T) {
 		assert.Equal(t, ir.Aborted, r.runner.Status(ctx, plan.Plan))
 	})
 	// A deadline of the executor's own, such as a request timeout, fails a
-	// step with a timeout while the run goes on, also when the run's
-	// deadline comes before the step's timeout.
+	// step with a timeout, with the timeout exit code, while the run goes
+	// on, also when the run's deadline comes before the step's timeout.
 	t.Run("ExecutorDeadlineFailsTimedStep", func(t *testing.T) {
 		t.Parallel()
 		executorType := "test-executor-deadline-" + t.Name()
@@ -999,7 +999,9 @@ func TestRunner(t *testing.T) {
 
 		require.Error(t, err)
 		assert.Equal(t, ir.Failed, r.runner.Status(ctx, plan.Plan))
-		assert.Equal(t, ir.NodeFailed, plan.GetNodeByName("1").State().Status)
+		state := plan.GetNodeByName("1").State()
+		assert.Equal(t, ir.NodeFailed, state.Status)
+		assert.Equal(t, 124, state.ExitCode, "the timeout exit code")
 	})
 	t.Run("RetryPolicyFailMarkSuccess", func(t *testing.T) {
 		t.Parallel()
