@@ -39,7 +39,7 @@ type WorkerAttempt struct {
 	AttemptID  string
 	DAGName    string
 	// StepName is the step that fetches a registry secret of its list when it
-	// starts (Spec 092). It is empty at the start of the run.
+	// starts (Spec 103). It is empty at the start of the run.
 	StepName string
 	// Project is the project whose run the attempt runs.
 	Project dispatch.ProjectScope
@@ -76,7 +76,7 @@ func (r *secretReferenceResolver) CheckReferenceAccessibility(ctx context.Contex
 }
 
 // ResolveStepReference fetches the value of a registry secret for the step
-// that lists it (Spec 092). The request names the step.
+// that lists it (Spec 103). The request names the step.
 func (r *secretReferenceResolver) ResolveStepReference(ctx context.Context, step string, ref secretref.Ref) (string, error) {
 	if step == "" {
 		return "", fmt.Errorf("secret %q: the request names no step", ref.Name)

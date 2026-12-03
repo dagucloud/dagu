@@ -15,11 +15,12 @@ import (
 	"google.golang.org/grpc/status"
 )
 
-// Spec 092, "Secrets of a step", "Resolution". In a DAG with step scope, the
-// coordinator gives the value of a registry secret only to a step of the DAG of
-// the attempt that lists the secret, while neither the attempt nor the step has
-// a final status. The check of a secret at the start of the run has no value
-// and names no step.
+// Spec 103, "Resolution". In a DAG with step scope, the coordinator gives the
+// value of a registry secret only to a step of the DAG of the attempt that
+// lists the secret, while neither the attempt nor the step has a final status.
+// The check of a secret at the start of the run has no value and names no
+// step. A secret that a DAG-level field that only Dagu reads refers to
+// resolves at the start of the run.
 
 // authorizeStepSecretReference applies the rules of a step to a request that
 // passed the checks of the lease, the attempt, the DAG and the workspace.
@@ -57,7 +58,8 @@ func (h *Handler) authorizeStepSecretReference(
 		return stepSecretDenied(stepName, ref.Name, fmt.Sprintf("the attempt has the final status %s", runStatus.Status))
 	}
 	// The status of the attempt holds the steps of its own DAG only. A step of a
-	// child DAG that runs in the same process has its status elsewhere.
+	// child DAG that runs in the same process has its status in the child run,
+	// which the request does not name, so only the attempt is checked for it.
 	if runStatus.Name != "" && runStatus.Name != dag.Name {
 		return nil
 	}

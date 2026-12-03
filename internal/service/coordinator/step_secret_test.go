@@ -128,7 +128,7 @@ func (f *stepSecretFixture) request(step string, checkOnly bool) *coordinatorv1.
 	}
 }
 
-// Spec 092, "Resolution": the coordinator gives the value of a registry secret
+// Spec 103, "Resolution": the coordinator gives the value of a registry secret
 // only to a step of the DAG that lists it, while neither the attempt nor the
 // step has a final status. Each refusal is PermissionDenied, names the step and
 // the secret, and has no value.
