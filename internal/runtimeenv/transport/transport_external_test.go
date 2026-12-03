@@ -417,3 +417,35 @@ func runtimeEnvSliceMap(envs []string) map[string]string {
 	}
 	return envMap
 }
+
+// The reloads that give the env and the params of a run read no skill folder,
+// so a DAG whose steps use skills resolves with no DAGs directory.
+func TestResolveRuntimeEnvReadsNoSkillFolder(t *testing.T) {
+	t.Parallel()
+
+	yamlData := []byte(`
+name: skills_env
+params:
+  - name: REGION
+    type: string
+    default: eu
+env:
+  - TARGET: ${REGION}
+steps:
+  - id: ask
+    action: chat.completion
+    with:
+      provider: local
+      model: m
+      prompt: hi
+      skills: [tone]
+`)
+	dag, err := spec.LoadYAML(context.Background(), yamlData, spec.SkipSkillRead())
+	require.NoError(t, err)
+
+	persisted := dag.Clone()
+	persisted.Env = nil
+	result, err := transport.Resolve(context.Background(), persisted, []string{"REGION=us"}, transport.Options{})
+	require.NoError(t, err)
+	require.Equal(t, "us", runtimeEnvSliceMap(result.Env)["TARGET"])
+}

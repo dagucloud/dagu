@@ -37,6 +37,9 @@ type ToolRegistry struct {
 	// order lists the tool names in the order they joined the catalog. A
 	// registry built without it lists the tools sorted by name.
 	order []string
+	// skills is the effective list of skills of the step. It is nil when the
+	// step has none.
+	skills *SkillSet
 }
 
 // toolInfo contains the parsed tool information from a DAG.
@@ -45,11 +48,13 @@ type toolInfo struct {
 	Description string
 	DAG         *ir.DAG
 	Params      []toolParam
-	// Source tells where the tool comes from: dag:<name>.
+	// Source tells where the tool comes from: dag:<name> or skills.
 	Source string
 	// Fixed holds the resolved inputs that the workflow fixes. The model does
 	// not see them.
 	Fixed map[string]string
+	// Skills is set for the tool load_skill.
+	Skills *skillBinding
 }
 
 // loadToolDAG returns the DAG that a tool runs: a local DAG of the same file
@@ -140,6 +145,15 @@ func (r *ToolRegistry) GetDAGName(toolName string) (string, bool) {
 	}
 	name, ok := r.dagNames[toolName]
 	return name, ok
+}
+
+// SkillSet returns the effective skills of the step. It is nil when the step
+// has none.
+func (r *ToolRegistry) SkillSet() *SkillSet {
+	if r == nil {
+		return nil
+	}
+	return r.skills
 }
 
 // HasTools returns true if any tools are registered.
@@ -259,6 +273,7 @@ func rawDAG(ctx context.Context, dag *ir.DAG) (*ir.DAG, error) {
 	opts := []spec.LoadOption{
 		spec.WithoutEval(),
 		spec.SkipSchemaValidation(),
+		spec.SkipSkillRead(),
 		spec.WithSourceFile(cmp.Or(dag.SourceFile, dag.Location)),
 	}
 	if len(dag.BaseConfigData) > 0 {

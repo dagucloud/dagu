@@ -88,6 +88,18 @@ func TestValidateStep(t *testing.T) {
 			}},
 			wantErr: "field 'llm.dags[1]': the tool name \"respond\" is reserved",
 		},
+		{
+			name: "LoadSkillTool",
+			llm: &ir.LLMConfig{
+				ToolEntries: []ir.ToolEntry{{Kind: ir.ToolEntryDAG, Name: "load_skill", DAG: "load_skill"}},
+				Skills:      []ir.SkillEntry{{Name: "tone", Description: "d", Body: "b"}},
+			},
+			wantErr: "reserved for the tool that loads a skill",
+		},
+		{
+			name: "LoadSkillToolWithoutSkill",
+			llm:  &ir.LLMConfig{ToolEntries: []ir.ToolEntry{{Kind: ir.ToolEntryDAG, Name: "load_skill", DAG: "load_skill"}}},
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

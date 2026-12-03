@@ -37,6 +37,9 @@ func (r *DAGRepository) loadOptions(opts ...spec.LoadOption) []spec.LoadOption {
 	if r.options.WorkspaceBaseConfigDir != "" {
 		loadOpts = append(loadOpts, spec.WithWorkspaceBaseConfigDir(r.options.WorkspaceBaseConfigDir))
 	}
+	if r.options.DAGsDir != "" {
+		loadOpts = append(loadOpts, spec.WithDAGsDir(r.options.DAGsDir))
+	}
 	if r.options.Calendars != nil {
 		loadOpts = append(loadOpts, spec.WithCalendars(r.options.Calendars))
 	}

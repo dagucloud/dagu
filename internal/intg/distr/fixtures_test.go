@@ -630,6 +630,7 @@ func (f *testFixture) enqueueCatchup(scheduleTime time.Time) (string, error) {
 		f.coord.Config.Paths.ArtifactDir,
 		f.coord.Config.Paths.BaseConfig,
 		"",
+		f.coord.Config.Paths.DAGsDir,
 		f.dagWrapper.FileName(),
 		f.dagWrapper.DAG,
 		runID,

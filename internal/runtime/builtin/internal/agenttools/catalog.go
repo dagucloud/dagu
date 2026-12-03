@@ -15,10 +15,11 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/runtime"
 )
 
-// BuildToolRegistry builds the effective catalog of a chat step. It returns nil
-// when the step offers no tool.
+// BuildToolRegistry builds the effective catalog of a chat step. It adds the
+// tool load_skill when the step has a skill. It returns nil when the step
+// offers no tool and no skill.
 func BuildToolRegistry(ctx context.Context, cfg *ir.LLMConfig) (*ToolRegistry, error) {
-	if cfg == nil || !cfg.HasTools() {
+	if cfg == nil || (!cfg.HasTools() && !cfg.HasSkills()) {
 		return nil, nil
 	}
 	b := &catalogBuilder{
@@ -32,6 +33,11 @@ func BuildToolRegistry(ctx context.Context, cfg *ir.LLMConfig) (*ToolRegistry, e
 		if err := b.add(entry, EntryPath(entry, i)); err != nil {
 			return nil, err
 		}
+	}
+	// The tool load_skill takes a slot of the catalog, so it joins before the
+	// check of the size.
+	if err := b.addSkills(cfg.Skills); err != nil {
+		return nil, err
 	}
 	if count, limit := len(b.registry.tools), MaxTools(ctx, cfg); count > limit {
 		return nil, fmt.Errorf("the effective tool catalog has %d tools, above max_tools %d", count, limit)

@@ -98,6 +98,11 @@ func (e *ToolExecutor) executeToolCall(ctx context.Context, tc llmpkg.ToolCall) 
 	)
 	logger.Info(ctx, "Executing tool call")
 
+	info, found := e.registry.tools[toolName]
+	if found && info.Skills != nil {
+		return executeSkillToolCall(tc, info), ir.SubDAGRun{}
+	}
+
 	// Get the DAG for this tool
 	dag, ok := e.registry.GetDAGByToolName(toolName)
 	if !ok {

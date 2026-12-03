@@ -110,6 +110,8 @@ type DAGLoadOptions struct {
 type DAGRepositoryOptions struct {
 	BaseConfigPath         string
 	WorkspaceBaseConfigDir string
+	// DAGsDir lets a definition that has no file find the skills directory.
+	DAGsDir string
 	// Calendars loads the calendar files that schedules name.
 	Calendars *spec.CalendarSource
 }

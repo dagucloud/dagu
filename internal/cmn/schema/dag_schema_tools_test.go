@@ -189,3 +189,62 @@ func TestDAGSchemaToolParams(t *testing.T) {
 		require.Error(t, validate(params), params)
 	}
 }
+
+// The skills key lists the names of skill folders, with the name rule of Spec 096:
+// 1 to 64 lower case letters, digits and single hyphens, with no hyphen at an
+// edge. An object item is not valid.
+func TestDAGSchemaSkills(t *testing.T) {
+	t.Parallel()
+
+	resolved := mustResolveDAGSchema(t)
+	doc := mustParseYAMLDocument(t, toolsDAGHead+`
+      skills:
+        - refund-policy
+        - tone-of-voice
+        - 2fa-steps
+        - `+strings.Repeat("a", 64)+`
+`)
+	require.NoError(t, resolved.Validate(doc))
+
+	llmDoc := mustParseYAMLDocument(t, `
+llm:
+  provider: local
+  model: m
+  skills: [refund-policy]
+steps:
+  - id: ask
+    action: chat.completion
+    with:
+      prompt: hi
+`)
+	require.NoError(t, resolved.Validate(llmDoc))
+
+	browserDoc := mustParseYAMLDocument(t, `
+steps:
+  - id: invoice
+    action: browser.run
+    with:
+      llm:
+        provider: openai
+        model: gpt-5
+        skills: [tone]
+      url: https://portal.example.com
+      do:
+        - act: Sign in
+`)
+	require.Error(t, resolved.Validate(browserDoc), "only chat.completion takes skills")
+
+	for name, skills := range map[string]string{
+		"bad name":      "- Refund_Policy",
+		"double hyphen": "- a--b",
+		"edge hyphen":   "- a-",
+		"too long":      "- " + strings.Repeat("a", 65),
+		"object item":   "- skill: a",
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			doc := mustParseYAMLDocument(t, toolsDAGHead+"      skills:\n        "+skills+"\n")
+			require.Error(t, resolved.Validate(doc))
+		})
+	}
+}

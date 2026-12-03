@@ -615,6 +615,7 @@ steps:
 			th.Config.Paths.ArtifactDir,
 			th.Config.Paths.BaseConfig,
 			"",
+			th.Config.Paths.DAGsDir,
 			metadataOnly.FileName(),
 			metadataOnly,
 			runID,

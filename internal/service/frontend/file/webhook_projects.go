@@ -133,6 +133,7 @@ func (w *webhookProjects) target(ctx context.Context, p project.Project) (*apiv1
 		LogDir:           stores.Paths.LogDir,
 		ArtifactDir:      stores.Paths.ArtifactDir,
 		BaseConfig:       baseConfig,
+		DAGsDir:          stores.Paths.DAGsDir,
 	}
 	// Without the encryptor, the next request opens the webhooks again, so
 	// they become readable once the key is.

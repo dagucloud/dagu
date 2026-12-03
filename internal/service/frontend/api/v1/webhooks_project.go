@@ -44,6 +44,8 @@ type WebhookProject struct {
 	// BaseConfig is the project's base config file, or "" when none
 	// applies.
 	BaseConfig string
+	// DAGsDir is the project's DAGs directory, which holds its skills.
+	DAGsDir string
 }
 
 // WebhookProjects finds the projects other than the default one that webhook
@@ -191,6 +193,7 @@ func (a *API) defaultWebhookProject() *WebhookProject {
 		LogDir:           logDir,
 		ArtifactDir:      artifactDir,
 		BaseConfig:       a.config.Paths.BaseConfig,
+		DAGsDir:          a.config.Paths.DAGsDir,
 	}
 }
 
@@ -201,5 +204,6 @@ func (p *WebhookProject) runQueue() runQueue {
 		logDir:      p.LogDir,
 		artifactDir: p.ArtifactDir,
 		baseConfig:  p.BaseConfig,
+		dagsDir:     p.DAGsDir,
 	}
 }
