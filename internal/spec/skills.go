@@ -71,19 +71,23 @@ func parseSkillEntries(ctx buildContext, raw any, path string) ([]ir.SkillEntry,
 			fmt.Errorf("skills must be a list of skill names, got %s", describeYAMLKind(raw)))
 	}
 	var names, paths []string
+	seen := make(map[string]bool, len(items))
 	for i, item := range items {
 		itemPath := fmt.Sprintf("%s[%d]", path, i)
 		name, err := parseSkillName(item, itemPath)
 		if err != nil {
 			return nil, err
 		}
-		if !slices.Contains(names, name) {
-			names = append(names, name)
-			paths = append(paths, itemPath)
+		if seen[name] {
+			continue
 		}
-		if len(names) > skill.MaxSkillsPerStep {
-			return nil, ir.NewValidationError(path, nil, skillCountError(len(items)))
-		}
+		seen[name] = true
+		names = append(names, name)
+		paths = append(paths, itemPath)
+	}
+	if len(names) > skill.MaxSkillsPerStep {
+		return nil, ir.NewValidationError(path, nil,
+			fmt.Errorf("a step can use %d skills at most, but the list names %d skills", skill.MaxSkillsPerStep, len(names)))
 	}
 	if len(names) == 0 {
 		return nil, nil
@@ -147,11 +151,6 @@ func loadSkill(ctx buildContext, store *skill.Store, name string) (ir.SkillEntry
 	}
 	ctx.skillLoads.add(entry, sk.Warnings())
 	return entry, nil
-}
-
-// skillCountError is the error of a list with more skills than a step can use.
-func skillCountError(n int) error {
-	return fmt.Errorf("a step can use %d skills at most, but the list has %d", skill.MaxSkillsPerStep, n)
 }
 
 // parseSkillName reads one item of a skills list: a name that follows the

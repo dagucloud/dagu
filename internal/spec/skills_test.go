@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -202,9 +203,13 @@ func TestSkillCapsOfAStep(t *testing.T) {
 	}
 	_, err := loadSkillDAG(t, "      skills: ["+strings.Join(names[:20], ", ")+"]\n", spec.WithDAGsDir(dir))
 	require.NoError(t, err, "20 skills are allowed")
-	_, err = loadSkillDAG(t, "      skills: ["+strings.Join(names, ", ")+"]\n", spec.WithDAGsDir(dir))
+	twice := append(slices.Clone(names[:20]), names[:20]...)
+	_, err = loadSkillDAG(t, "      skills: ["+strings.Join(twice, ", ")+"]\n", spec.WithDAGsDir(dir))
+	require.NoError(t, err, "a name that occurs twice counts once")
+	// The error counts the names once each, as the limit does.
+	_, err = loadSkillDAG(t, "      skills: ["+strings.Join(append(slices.Clone(names), names[:5]...), ", ")+"]\n", spec.WithDAGsDir(dir))
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "20 skills at most")
+	assert.Contains(t, err.Error(), "20 skills at most, but the list names 21 skills")
 
 	// The loader counts the names before it reads a folder, so a long list does
 	// not make it read each skill.
@@ -214,7 +219,7 @@ func TestSkillCapsOfAStep(t *testing.T) {
 	}
 	_, err = loadSkillDAG(t, "      skills: ["+strings.Join(missing, ", ")+"]\n", spec.WithDAGsDir(dir))
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "20 skills at most, but the list has 1000")
+	assert.Contains(t, err.Error(), "20 skills at most, but the list names 1000 skills")
 
 	// The catalog budget: 8 skills of 1,000 characters are above 2,000 tokens.
 	var big []string
