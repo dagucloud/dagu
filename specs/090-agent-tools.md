@@ -776,5 +776,5 @@ keys `dags` and `tools` of `agent.run` and its tool bridge.
 | `TestLoadSkillCountsAgainstMaxTools` | `load_skill` counts against `max_tools`. |
 | `TestValidateRejectsBadSkills` | `dagu validate` rejects a missing skill, a skill that breaks a rule of Spec 096, an item that is not a name, and a DAG tool named `load_skill`, with the item, the skill and the rule. |
 | `TestSkillsNextToTheDAGFileAreNotRead` | A folder `skills` next to the DAG file is not read: only the folder `skills` of the DAGs directory is. |
-| `TestValidateRejectsSkillTextAboveTheLimit` | `dagu validate` rejects a step with more than 4 MiB of skill text, with the number and the limit. |
+| `TestValidateRejectsSkillTextAboveTheLimit` | `dagu validate` rejects a step with more than 4 MiB of skill text, in one skill or in several that each fit below it, with the number and the limit. |
 | `TestDispatchedRunUsesTheSkillsOfTheRun` | A run on a worker with no skills directory uses the skills of the DAG of the run. The step messages API returns the source of each tool and the name, the description and the hash of each skill. |
