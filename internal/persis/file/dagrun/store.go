@@ -518,6 +518,17 @@ func (store *Store) FindAttempt(ctx context.Context, ref ir.DAGRunRef) (dagrun.A
 	return run.LatestAttempt(ctx, store.cache)
 }
 
+// ListAttempts returns the visible attempts of a DAG run, newest first,
+// including attempts that hold no status yet.
+func (store *Store) ListAttempts(ctx context.Context, ref ir.DAGRunRef) ([]dagrun.Attempt, error) {
+	root := store.dataRoot(ref.Name)
+	run, err := root.FindByDAGRunID(ctx, ref.ID)
+	if err != nil {
+		return nil, err
+	}
+	return run.listAttempts(ctx, store.cache)
+}
+
 // FindSubAttempt finds a sub dag-run by its ID.
 // It returns the latest attempt for the specified sub DAG-run ID.
 func (store *Store) FindSubAttempt(ctx context.Context, ref ir.DAGRunRef, subDAGRunID string) (dagrun.Attempt, error) {

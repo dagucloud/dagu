@@ -334,6 +334,24 @@ func (r *DAGRunRepository) FindAttempt(ctx context.Context, ref ir.DAGRunRef) (d
 	return newEventingAttempt(attempt, nil, false), nil
 }
 
+// ListAttempts returns the visible attempts of a root DAG run, newest first
+// in the order the store created them, including attempts that hold no
+// status yet.
+func (r *DAGRunRepository) ListAttempts(ctx context.Context, ref ir.DAGRunRef) ([]dagrun.Attempt, error) {
+	if ref.ID == "" {
+		return nil, dagrun.ErrDAGRunIDEmpty
+	}
+	store, ephemeral := r.storeHolding(ctx, ref)
+	attempts, err := store.ListAttempts(ctx, ref)
+	if err != nil {
+		return nil, err
+	}
+	for i, attempt := range attempts {
+		attempts[i] = newEventingAttempt(attempt, nil, ephemeral)
+	}
+	return attempts, nil
+}
+
 // FindSubAttempt finds the latest visible attempt for a child DAG run.
 func (r *DAGRunRepository) FindSubAttempt(ctx context.Context, root ir.DAGRunRef, childRunID string) (dagrun.Attempt, error) {
 	if root.ID == "" {

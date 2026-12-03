@@ -418,6 +418,29 @@ func TestAttempt_InvalidJSON(t *testing.T) {
 	assert.Equal(t, ir.Running.String(), dagRunStatus.Status.String())
 }
 
+// A file that holds no status is classified by the contents that were read,
+// so a first status written after the read does not make an empty file read
+// as a corrupt one.
+func TestHoldsCompleteLineReadsSnapshot(t *testing.T) {
+	t.Parallel()
+
+	file := filepath.Join(createTempDir(t), "status.jsonl")
+	require.NoError(t, os.WriteFile(file, []byte("{}\n"), 0600))
+	f, err := os.Open(file)
+	require.NoError(t, err)
+	defer func() { _ = f.Close() }()
+
+	complete, err := holdsCompleteLine(f, 0)
+	require.NoError(t, err)
+	assert.False(t, complete, "an empty snapshot holds no line")
+	complete, err = holdsCompleteLine(f, 2)
+	require.NoError(t, err)
+	assert.False(t, complete, "a snapshot cut before the newline holds no line")
+	complete, err = holdsCompleteLine(f, 3)
+	require.NoError(t, err)
+	assert.True(t, complete)
+}
+
 func TestAttempt_CorruptedStatusFile(t *testing.T) {
 	t.Parallel()
 
@@ -433,9 +456,11 @@ func TestAttempt_CorruptedStatusFile(t *testing.T) {
 		att, err := NewAttempt(file, nil)
 		require.NoError(t, err)
 
-		// An empty status file returns ErrCorruptedStatusData.
+		// An empty status file returns ErrCorruptedStatusData, and as it
+		// holds no status yet, ErrNoStatusData too.
 		_, err = att.ReadStatus(context.Background())
 		assert.ErrorIs(t, err, dagrun.ErrCorruptedStatusData)
+		assert.ErrorIs(t, err, dagrun.ErrNoStatusData)
 	})
 
 	t.Run("OnlyWhitespace", func(t *testing.T) {
@@ -466,8 +491,10 @@ func TestAttempt_CorruptedStatusFile(t *testing.T) {
 		require.NoError(t, err)
 
 		// Status data without a valid record returns ErrCorruptedStatusData.
+		// Its lines are complete, so it is not a status yet to be written.
 		_, err = att.ReadStatus(context.Background())
 		assert.ErrorIs(t, err, dagrun.ErrCorruptedStatusData)
+		assert.NotErrorIs(t, err, dagrun.ErrNoStatusData)
 	})
 }
 

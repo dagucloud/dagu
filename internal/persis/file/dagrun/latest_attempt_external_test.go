@@ -53,6 +53,38 @@ func TestStoreLatestAttemptUsesPersistedLatestPointer(t *testing.T) {
 	require.Equal(t, ir.Succeeded, status.Status)
 }
 
+// ListAttempts lists a run's attempts newest first in the order the store
+// created them, including one that holds no status yet, and leaves out a
+// hidden attempt.
+func TestRepositoryListAttempts(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	repository := newFileRepository(t.TempDir(), persis.DAGRunRepositoryOptions{})
+	dag := &ir.DAG{Name: "list-attempts"}
+	startedAt := time.Date(2026, 6, 10, 12, 0, 0, 0, time.UTC)
+	ref := ir.NewDAGRunRef(dag.Name, "run-1")
+
+	first, err := repository.CreateAttempt(ctx, dag, startedAt, ref.ID, persis.DAGRunCreateAttemptOptions{})
+	require.NoError(t, err)
+	require.NoError(t, first.Open(ctx))
+	require.NoError(t, first.Write(ctx, ir.DAGRunStatus{Name: dag.Name, DAGRunID: ref.ID, AttemptID: first.ID(), Status: ir.Failed}))
+	require.NoError(t, first.Close(ctx))
+	hidden, err := repository.CreateAttempt(ctx, dag, startedAt.Add(time.Minute), ref.ID, persis.DAGRunCreateAttemptOptions{Retry: true})
+	require.NoError(t, err)
+	require.NoError(t, hidden.Hide(ctx))
+	statusless, err := repository.CreateAttempt(ctx, dag, startedAt.Add(2*time.Minute), ref.ID, persis.DAGRunCreateAttemptOptions{Retry: true})
+	require.NoError(t, err)
+
+	attempts, err := repository.ListAttempts(ctx, ref)
+	require.NoError(t, err)
+	ids := make([]string, 0, len(attempts))
+	for _, attempt := range attempts {
+		ids = append(ids, attempt.ID())
+	}
+	require.Equal(t, []string{statusless.ID(), first.ID()}, ids)
+}
+
 // A newer run without a visible attempt, such as one whose creation was cut
 // short, does not hide the latest run when the latest pointer is gone.
 func TestStoreLatestAttemptSkipsStatuslessRun(t *testing.T) {
