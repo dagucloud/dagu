@@ -347,6 +347,89 @@ steps:
 	}
 }
 
+// The schema and the loader agree on where the step key untrusted is valid,
+// where the schema can tell (Spec 103, "The key").
+func TestDAGSchemaUntrusted(t *testing.T) {
+	t.Parallel()
+
+	resolved := mustResolveDAGSchema(t)
+
+	tests := []struct {
+		name  string
+		spec  string
+		valid bool
+	}{
+		{
+			name: "RunStep",
+			spec: `
+steps:
+  - id: verify
+    untrusted: true
+    run: ./test.sh
+`,
+			valid: true,
+		},
+		{
+			name: "RejectNotBoolean",
+			spec: `
+steps:
+  - id: verify
+    untrusted: "yes"
+    run: ./test.sh
+`,
+		},
+		{
+			name: "RejectInDefaults",
+			spec: `
+defaults:
+  untrusted: true
+steps:
+  - run: ./test.sh
+`,
+		},
+		{
+			name: "RejectOnForeachBodyStep",
+			spec: `
+steps:
+  - id: each
+    foreach:
+      items: [a, b]
+      steps:
+        - id: body
+          untrusted: true
+          run: ./test.sh
+`,
+		},
+		{
+			name: "RejectOnHumanTask",
+			spec: `
+steps:
+  - id: review
+    untrusted: false
+    action: human.task
+    with:
+      prompt: Review the change
+`,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			schemaErr := resolved.Validate(mustParseYAMLDocument(t, tt.spec))
+			_, loadErr := spec.LoadYAML(t.Context(), []byte(tt.spec))
+			if tt.valid {
+				require.NoError(t, schemaErr)
+				require.NoError(t, loadErr)
+				return
+			}
+			require.Error(t, schemaErr)
+			require.Error(t, loadErr)
+		})
+	}
+}
+
 func TestDAGSchemaStepOutputObject(t *testing.T) {
 	t.Parallel()
 

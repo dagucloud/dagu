@@ -375,6 +375,9 @@ func NewConfigLoader(v *viper.Viper, options ...ConfigLoaderOption) *ConfigLoade
 // Load reads configuration files, applies defaults and environment overrides,
 // and returns a validated Config instance.
 func (l *ConfigLoader) Load() (*Config, error) {
+	if err := checkFileOnlyBlocks(); err != nil {
+		return nil, err
+	}
 	homeDir, err := getHomeDir()
 	if err != nil {
 		return nil, err
@@ -576,6 +579,9 @@ func (l *ConfigLoader) buildConfig(def Definition) (*Config, error) {
 	l.loadLegacyEnv(&cfg)
 	cfg.Paths.Explicit = l.explicitPaths(cfg.Paths, def)
 	if err := l.finalizePaths(&cfg); err != nil {
+		return nil, err
+	}
+	if err := l.loadUntrustedConfig(&cfg); err != nil {
 		return nil, err
 	}
 	if l.requires(SectionServer) {
