@@ -14,7 +14,6 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
 	"github.com/dagucloud/dagu/v2/internal/cmn/procutil"
-	"github.com/dagucloud/dagu/v2/internal/cmn/stringutil"
 	"github.com/dagucloud/dagu/v2/internal/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/dispatch"
 	"github.com/dagucloud/dagu/v2/internal/ir"
@@ -352,7 +351,7 @@ func (s runStopper) stop(ctx context.Context, target stopTarget) error {
 		if err := s.stopAttempt(ctx, *next); err != nil {
 			return fmt.Errorf("failed to stop running DAG: %w", err)
 		}
-		retry, err := s.runningRetry(ctx, next.status)
+		retry, err := s.runningRetry(ctx, *next)
 		if err != nil {
 			return fmt.Errorf("failed to stop running DAG: %w", err)
 		}
@@ -403,16 +402,22 @@ func (s runStopper) isRunning(ctx context.Context, target stopTarget) (bool, err
 	if err == nil && dagStatus.AttemptID == st.AttemptID {
 		return dagStatus.Status == ir.Running, nil
 	}
-	if !isLocalRun(st) {
-		if err != nil {
-			return false, fmt.Errorf("failed to get current status: %w", err)
-		}
-		// A later attempt of a run on a worker starts only once this one ended.
-		return false, nil
-	}
 	// A retry may be the latest attempt once this one ended, and a process
 	// that hosts runs in itself outlives the attempts it ran.
-	if own, ownErr := target.attempt.ReadStatus(ctx); ownErr == nil && own.Status != ir.Running {
+	own, ownErr := target.attempt.ReadStatus(ctx)
+	if !isLocalRun(st) {
+		switch {
+		case ownErr == nil:
+			return own.Status == ir.Running, nil
+		case err != nil:
+			return false, fmt.Errorf("failed to get current status: %w", err)
+		default:
+			// The latest status is another attempt's while this one's file
+			// cannot be read, as while it is replaced.
+			return true, nil
+		}
+	}
+	if ownErr == nil && own.Status != ir.Running {
 		return false, nil
 	}
 	alive, aliveErr := s.procs.IsAttemptAlive(ctx, s.dag.ProcGroup(), st.DAGRun(), st.AttemptID)
@@ -426,8 +431,8 @@ func (s runStopper) isRunning(ctx context.Context, target stopTarget) (bool, err
 	return matched, nil
 }
 
-// runningRetry returns a retry of the run, an attempt that started after the
-// ended one, that runs, or nil when none does.
+// runningRetry returns a retry of the run, a later attempt than the ended
+// one, that runs, or nil when none does.
 //
 // For a local run, a latest status that is not a running retry is accepted
 // only once no attempt of the run holds a fresh process record. The ended
@@ -435,21 +440,32 @@ func (s runStopper) isRunning(ctx context.Context, target stopTarget) (bool, err
 // replaced the latest status can belong to an earlier attempt. For a run on
 // a worker, the ended attempt's final status was read, and a read that fails
 // while that file is replaced does not undo it.
-func (s runStopper) runningRetry(ctx context.Context, ended *ir.DAGRunStatus) (*stopTarget, error) {
+func (s runStopper) runningRetry(ctx context.Context, ended stopTarget) (*stopTarget, error) {
+	st := ended.status
 	for {
-		dagStatus, err := s.cli.GetCurrentStatus(ctx, s.dag, ended.DAGRunID)
+		dagStatus, err := s.cli.GetCurrentStatus(ctx, s.dag, st.DAGRunID)
+		candidate := err == nil && dagStatus.Status == ir.Running && dagStatus.AttemptID != st.AttemptID
+		retry := false
+		if candidate {
+			var retryErr error
+			if retry, retryErr = s.isRetry(ctx, ended, dagStatus); retryErr != nil {
+				return nil, retryErr
+			}
+		}
 		switch {
-		case err == nil && dagStatus.Status == ir.Running && dagStatus.AttemptID != ended.AttemptID && startedAfter(dagStatus, ended):
+		case retry:
 			attempt, findErr := s.attempts.FindAttempt(ctx, dagStatus.DAGRun())
 			if findErr == nil && attempt.ID() == dagStatus.AttemptID {
 				return &stopTarget{attempt: attempt, status: dagStatus}, nil
 			}
-		case !isLocalRun(ended):
-			return nil, nil
+		case !isLocalRun(st):
+			if !candidate {
+				return nil, nil
+			}
 		default:
-			alive, aliveErr := s.procs.IsRunAlive(ctx, s.dag.ProcGroup(), ended.DAGRun())
+			alive, aliveErr := s.procs.IsRunAlive(ctx, s.dag.ProcGroup(), st.DAGRun())
 			if aliveErr != nil {
-				return nil, fmt.Errorf("failed to check whether dag-run %s is alive: %w", ended.DAGRunID, errors.Join(err, aliveErr))
+				return nil, fmt.Errorf("failed to check whether dag-run %s is alive: %w", st.DAGRunID, errors.Join(err, aliveErr))
 			}
 			if !alive {
 				return nil, nil
@@ -461,12 +477,22 @@ func (s runStopper) runningRetry(ctx context.Context, ended *ir.DAGRunStatus) (*
 	}
 }
 
-// startedAfter reports whether attempt a started after attempt b. A start
-// time that does not parse tells nothing, so it reports false.
-func startedAfter(a, b *ir.DAGRunStatus) bool {
-	aStarted, aErr := stringutil.ParseTime(a.StartedAt)
-	bStarted, bErr := stringutil.ParseTime(b.StartedAt)
-	return aErr == nil && bErr == nil && aStarted.After(bStarted)
+// isRetry reports whether the running attempt is a later attempt than the
+// ended one, and not an earlier one that read as the latest while the ended
+// attempt's file was replaced. A local retry holds a fresh process record
+// from before it runs, which an earlier attempt that only reads as running
+// lacks. For a run on a worker, the running attempt read as the latest while
+// the ended attempt's own file reads, so it is the later one.
+func (s runStopper) isRetry(ctx context.Context, ended stopTarget, running *ir.DAGRunStatus) (bool, error) {
+	if isLocalRun(running) {
+		alive, err := s.procs.IsAttemptAlive(ctx, s.dag.ProcGroup(), running.DAGRun(), running.AttemptID)
+		if err != nil {
+			return false, fmt.Errorf("failed to check whether dag-run %s is alive: %w", running.DAGRunID, err)
+		}
+		return alive, nil
+	}
+	_, err := ended.attempt.ReadStatus(ctx)
+	return err == nil, nil
 }
 
 // waitStopPoll waits one poll interval, or returns the context's error once

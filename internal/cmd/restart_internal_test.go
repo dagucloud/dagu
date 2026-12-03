@@ -350,6 +350,44 @@ func TestRestartStopEarlierRunningAttempt(t *testing.T) {
 	require.False(t, aborting, "the restart asked the earlier attempt to stop")
 }
 
+// A run on a worker has no process record here, so while its attempt's
+// status file is replaced and an earlier attempt reads as the latest, the
+// restart keeps waiting until the attempt's own file reads again.
+func TestRestartStopWorkerStatusReplaced(t *testing.T) {
+	t.Parallel()
+
+	th := test.Setup(t, test.WithCaptureLoggingOutput())
+	dag := th.DAG(t, "steps:\n  - run: echo hold\n")
+	const runID = "worker-replaced"
+	onWorker := ir.WithWorkerID("worker-1")
+	startedAt := time.Now().Add(-time.Minute)
+	writeAttempt(t, th, dag.DAG, runID, startedAt.Add(-time.Minute), false, ir.Failed, 0, 0, onWorker)
+	attempt := writeAttempt(t, th, dag.DAG, runID, startedAt, true, ir.Running, 0, 0, onWorker)
+	stop := startStop(t, th, dag.DAG, attempt)
+
+	// Each stop the restart sends logs a line, so two more lines show that it
+	// kept waiting.
+	require.NoError(t, os.Remove(statusFilePath(t, th, attempt.ID())))
+	stops := strings.Count(th.LoggingOutput.String(), "Stopping DAG")
+	var returned bool
+	require.Eventually(t, func() bool {
+		select {
+		case <-stop.done:
+			returned = true
+			return true
+		default:
+		}
+		return strings.Count(th.LoggingOutput.String(), "Stopping DAG") >= stops+2
+	}, 10*time.Second, 10*time.Millisecond)
+	require.False(t, returned, "the restart returned while the attempt's file was replaced")
+
+	require.NoError(t, attempt.Open(th.Context))
+	require.NoError(t, attempt.Write(th.Context, ir.NewStatusBuilder(dag.DAG).Create(runID, ir.Aborted, 0, startedAt,
+		ir.WithAttemptID(attempt.ID()), onWorker)))
+	require.NoError(t, attempt.Close(th.Context))
+	require.NoError(t, <-stop.done)
+}
+
 // A restart stops waiting once its context ends, also while an attempt that
 // saved its final status still holds its process record.
 func TestRestartStopHonorsContext(t *testing.T) {
