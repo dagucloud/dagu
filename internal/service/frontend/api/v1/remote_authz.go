@@ -505,17 +505,9 @@ func errRemoteNodeProfileCheck(name string) error {
 // signed in unless authentication is off, and server permissions always apply;
 // role and workspace checks apply only where rolesApply does.
 func (a *API) requireRemoteNodeAccess(ctx context.Context, access remoteNodeAccess) error {
-	if access == remoteNodeAccessDenied {
-		return errRemoteNodeOperationUnavailable
-	}
-	// A public path lets a caller in without signing in, and the remote node
-	// would serve the request as its stored credential.
-	if a.config.Server.Auth.Mode != config.AuthModeNone {
-		if _, ok := auth.UserFromContext(ctx); !ok {
-			return errAuthRequired
-		}
-	}
 	switch access {
+	case remoteNodeAccessDenied:
+		return errRemoteNodeOperationUnavailable
 	case remoteNodeAccessExecute:
 		if err := a.isAllowed(config.PermissionRunDAGs); err != nil {
 			return err
@@ -531,9 +523,16 @@ func (a *API) requireRemoteNodeAccess(ctx context.Context, access remoteNodeAcce
 		if err := a.isAllowed(config.PermissionRunDAGs); err != nil {
 			return err
 		}
-	case remoteNodeAccessAdmin, remoteNodeAccessRead, remoteNodeAccessDeveloper, remoteNodeAccessManager, remoteNodeAccessDenied:
+	case remoteNodeAccessAdmin, remoteNodeAccessRead, remoteNodeAccessDeveloper, remoteNodeAccessManager:
 	}
 
+	// A public path lets a caller in without signing in, and the remote node
+	// would serve the request as its stored credential.
+	if a.config.Server.Auth.Mode != config.AuthModeNone {
+		if _, ok := auth.UserFromContext(ctx); !ok {
+			return errAuthRequired
+		}
+	}
 	if !a.rolesApply(ctx) {
 		return nil
 	}
