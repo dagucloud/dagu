@@ -149,7 +149,7 @@ type step struct {
 	// Secrets lists the names of the DAG secrets that the step gets (Spec 103).
 	Secrets []string `yaml:"secrets,omitempty"`
 	// Untrusted marks a step that runs code that an agent wrote or controls
-	// (Spec 092).
+	// (Spec 103).
 	Untrusted *bool `yaml:"untrusted,omitempty"`
 
 	// Router configuration (type: router)

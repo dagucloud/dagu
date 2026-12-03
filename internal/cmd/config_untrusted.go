@@ -11,7 +11,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 )
 
-// printUntrusted prints the restricted user of the block untrusted (Spec 092):
+// printUntrusted prints the restricted user of the block untrusted (Spec 103):
 // the value that applies for each key, and where the value came from. The
 // block has no secret.
 func printUntrusted(ctx *Context) error {

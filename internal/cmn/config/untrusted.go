@@ -8,7 +8,7 @@ import (
 	"os"
 )
 
-// Spec 092, "The restricted user". The block untrusted has a closed schema. An
+// Spec 103, "The restricted user". The block untrusted has a closed schema. An
 // unknown key, a value of the wrong type, a value out of the range, one key
 // without the other, or isolation: off with a restricted user stops Dagu at
 // start. The error names the key, the expected range and the value. The block is
