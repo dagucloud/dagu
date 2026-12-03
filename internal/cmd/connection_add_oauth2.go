@@ -8,7 +8,9 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
+	"unicode"
 
 	"github.com/spf13/cobra"
 
@@ -17,8 +19,9 @@ import (
 
 var (
 	connectionScopesFlag = commandLineFlag{
-		name:  "scopes",
-		usage: "Scopes to ask for, comma-separated (e.g., openid,offline_access,read)",
+		name:          "scopes",
+		usage:         "Scopes to ask for, separated by commas or spaces (e.g., \"openid offline_access\" or openid,offline_access); repeat for more",
+		isStringArray: true,
 	}
 	connectionBoundHostFlag = commandLineFlag{
 		name:          "bound-host",
@@ -106,7 +109,7 @@ returns the client's own token at once.`,
 		Example: `  dagu connection add oauth2 work-api --scopes read,offline_access \
       --bound-host api.example.com --authorize-url https://auth.example.com/authorize \
       --token-url https://auth.example.com/token --client-id dagu --client-secret-stdin
-  dagu connection add oauth2 lab-api --device-code --scopes read,offline_access \
+  dagu connection add oauth2 lab-api --device-code --scopes "read offline_access" \
       --bound-host api.example.com --device-url https://auth.example.com/device \
       --token-url https://auth.example.com/token --client-id dagu-cli
   dagu connection add oauth2 reports --grant client_credentials --app example \
@@ -151,9 +154,9 @@ func oauth2AddRequestOf(ctx *Context, args []string) (oauth2AddRequest, error) {
 		req.name = args[0]
 	}
 	flags := ctx.Command.Flags()
-	var scopes, grant, authorizeURL, tokenURL, revokeURL, deviceURL, clientType, tokenAuth string
+	var grant, authorizeURL, tokenURL, revokeURL, deviceURL, clientType, tokenAuth string
 	for name, dst := range map[string]*string{
-		connectionScopesFlag.name: &scopes, connectionGrantFlag.name: &grant, connectionAppFlag.name: &req.appRef,
+		connectionGrantFlag.name: &grant, connectionAppFlag.name: &req.appRef,
 		connectionAuthorizeURLFlag.name: &authorizeURL, connectionTokenURLFlag.name: &tokenURL,
 		connectionRevokeURLFlag.name: &revokeURL, connectionDeviceURLFlag.name: &deviceURL,
 		connectionClientIDFlag.name:   &req.clientID,
@@ -181,7 +184,9 @@ func oauth2AddRequestOf(ctx *Context, args []string) (oauth2AddRequest, error) {
 		return req, err
 	}
 	req.boundHosts = splitList(strings.Join(req.boundHosts, ","))
-	req.scopes = splitList(scopes)
+	if req.scopes, err = scopesOf(ctx.Command); err != nil {
+		return req, err
+	}
 
 	req.grant = api.CreateConnectionRequestGrant(grant)
 	if !req.grant.Valid() {
@@ -302,7 +307,7 @@ func (c *connectionCLI) completeOAuth2Request(ctx context.Context, req *oauth2Ad
 		answer   func(string)
 	}{
 		{req.name == "", "a connection name", "Connection name", func(v string) { req.name = v }},
-		{len(req.scopes) == 0, "--scopes", "Scopes to ask for, comma-separated", func(v string) { req.scopes = splitList(v) }},
+		{len(req.scopes) == 0, "--scopes", "Scopes to ask for, separated by commas or spaces", func(v string) { req.scopes = splitScopes(v) }},
 		{len(req.boundHosts) == 0, "--bound-host", "Hosts that may receive the token, comma-separated", func(v string) { req.boundHosts = splitList(v) }},
 		{req.appRef == "" && codeGrant && req.endpoints.AuthorizeUrl == nil, "--authorize-url or --app", "Authorization endpoint URL", func(v string) { req.endpoints.AuthorizeUrl = nonEmpty(v) }},
 		{req.appRef == "" && deviceGrant && req.endpoints.DeviceUrl == nil, "--device-url or --app", "Device authorization endpoint URL", func(v string) { req.endpoints.DeviceUrl = nonEmpty(v) }},
@@ -438,6 +443,27 @@ func (c *connectionCLI) defaultClientType(ctx context.Context, grant api.CreateC
 		}
 	}
 	return api.OAuthClientTypeDesktop
+}
+
+// scopesOf returns the scopes that every --scopes of cmd names.
+func scopesOf(cmd *cobra.Command) ([]string, error) {
+	raw, err := cmd.Flags().GetStringArray(connectionScopesFlag.name)
+	if err != nil {
+		return nil, err
+	}
+	return splitScopes(strings.Join(raw, " ")), nil
+}
+
+// splitScopes returns the scopes in raw, separated by commas or
+// whitespace, in order and without empty or repeated ones.
+func splitScopes(raw string) []string {
+	var out []string
+	for _, scope := range strings.FieldsFunc(raw, func(r rune) bool { return r == ',' || unicode.IsSpace(r) }) {
+		if !slices.Contains(out, scope) {
+			out = append(out, scope)
+		}
+	}
+	return out
 }
 
 // splitList returns the comma-separated items of raw, trimmed, without
