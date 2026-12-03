@@ -26,6 +26,7 @@ import (
 	frontendfile "github.com/dagucloud/dagu/v2/internal/service/frontend/file"
 	"github.com/dagucloud/dagu/v2/internal/service/resource"
 	"github.com/dagucloud/dagu/v2/internal/service/scheduler"
+	"github.com/dagucloud/dagu/v2/internal/serviceregistry"
 	"github.com/spf13/cobra"
 )
 
@@ -202,6 +203,9 @@ func runStartAll(ctx *Context, _ []string) error {
 
 	// Initialize all services using the signal-aware context
 	projects := serviceCtx.newProjectStoreCache()
+	if projects != nil {
+		serviceCtx.Persistence.ServiceRegistry = sharedRegistration{serviceCtx.Persistence.ServiceRegistry}
+	}
 	scheduler, err := newScheduler(serviceCtx, schedulerDeps, projects)
 	if err != nil {
 		return fmt.Errorf("failed to initialize scheduler: %w", err)
@@ -358,7 +362,8 @@ func runStartAll(ctx *Context, _ []string) error {
 	// Stop all services gracefully
 	logger.Info(ctx, "Stopping all services")
 
-	// Stop coordinator first to unregister from service registry
+	// Stop coordinator first to unregister from service registry, which,
+	// while projects are on, the process leaves with the server instead
 	if coord != nil {
 		if err := coord.Stop(ctx); err != nil {
 			logger.Error(ctx, "Failed to stop coordinator",
@@ -403,5 +408,22 @@ func awaitStop(runsDone <-chan struct{}, services *sync.WaitGroup, timeout time.
 		return true
 	case <-time.After(timeout):
 		return false
+	}
+}
+
+// sharedRegistration is the service registry of the services that run with
+// the server in one process. Their Unregister does nothing: the process
+// leaves the registry once the server stops, so a project delete waits for
+// a process whose server still serves, as when another service failed.
+type sharedRegistration struct {
+	serviceregistry.ServiceRegistry
+}
+
+func (sharedRegistration) Unregister(context.Context) {}
+
+// OnRefresh passes fn on when the registry runs hooks after a heartbeat.
+func (r sharedRegistration) OnRefresh(name serviceregistry.ServiceName, fn func(context.Context)) {
+	if observer, ok := r.ServiceRegistry.(serviceregistry.RefreshObserver); ok {
+		observer.OnRefresh(name, fn)
 	}
 }
