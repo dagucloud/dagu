@@ -101,12 +101,14 @@ func TestAgentToolsConfigIsClosedAndStrict(t *testing.T) {
 	for _, tc := range []struct {
 		fixture string
 		message []string
+		// hidden is a value of the fixture that the error must not show.
+		hidden string
 	}{
-		{"config_agent_tools_unknown_key.yaml", []string{`"agent_tools.max_tool"`, "valid keys are max_tools, tool_result_max_bytes"}},
-		{"config_agent_tools_wrong_type.yaml", []string{`"agent_tools.max_tools"`, "an integer of at least 1", "got a string"}},
-		{"config_agent_tools_out_of_range.yaml", []string{`"agent_tools.max_tools"`, "an integer of at least 1", "got 0"}},
-		{"config_agent_tools_negative_bytes.yaml", []string{`"agent_tools.tool_result_max_bytes"`, "an integer of at least 0", "got -1"}},
-		{"config_agent_tools_duplicate_key.yaml", []string{`"max_tools"`}},
+		{"config_agent_tools_unknown_key.yaml", []string{`"agent_tools.max_tool"`, "valid keys are max_tools, tool_result_max_bytes"}, ""},
+		{"config_agent_tools_wrong_type.yaml", []string{`"agent_tools.max_tools"`, "an integer of at least 1", "got a string"}, "spec090-config-value"},
+		{"config_agent_tools_out_of_range.yaml", []string{`"agent_tools.max_tools"`, "an integer of at least 1", "got 0"}, ""},
+		{"config_agent_tools_negative_bytes.yaml", []string{`"agent_tools.tool_result_max_bytes"`, "an integer of at least 0", "got -1"}, ""},
+		{"config_agent_tools_duplicate_key.yaml", []string{`"max_tools"`}, ""},
 	} {
 		t.Run(tc.fixture, func(t *testing.T) {
 			t.Parallel()
@@ -115,6 +117,9 @@ func TestAgentToolsConfigIsClosedAndStrict(t *testing.T) {
 			result := dagu.Run("config", "--config", dagu.ProjectPath(tc.fixture))
 			result.ExpectNonZeroExitCode()
 			result.ExpectStderrContains(tc.message...)
+			if tc.hidden != "" {
+				require.NotContains(t, result.Stdout()+result.Stderr(), tc.hidden)
+			}
 		})
 	}
 }
